@@ -217,6 +217,25 @@ func (e *Editor) SetProjectWindowAppearance(appearance string) error {
 	})
 }
 
+// SetProjectWindowTitleBar updates game.yaml's window.titleBar through EditProject (validated and undoable).
+func (e *Editor) SetProjectWindowTitleBar(titleBar string) error {
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	if titleBar == "hidden" {
+		titleBar = ""
+	}
+	if e.Project.Window.TitleBar == titleBar {
+		return nil
+	}
+	return e.EditProject("Set Window Title Bar", func(f *project.File) {
+		f.Window.TitleBar = titleBar
+	})
+}
+
 // SetProjectDisplayEnabled enables or disables game.yaml's virtual display section through EditProject.
 // Enabling initializes display.width and display.height from the project's window size.
 func (e *Editor) SetProjectDisplayEnabled(enabled bool) error {
@@ -1125,6 +1144,10 @@ func psWindowSection(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], disab
 		{Value: "light", Label: ed.T("projectSettings.window.appearanceLight")},
 		{Value: "dark", Label: ed.T("projectSettings.window.appearanceDark")},
 	}
+	titleBarOpts := []ui.Option[string]{
+		{Value: "", Label: ed.T("projectSettings.window.titleBarHidden")},
+		{Value: "system", Label: ed.T("projectSettings.window.titleBarSystem")},
+	}
 
 	return core.View{
 		TestID: "project-settings-section-window",
@@ -1254,6 +1277,16 @@ func psWindowSection(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], disab
 					return ed.Project.Window.Appearance
 				},
 				ed.SetProjectWindowAppearance,
+			),
+			psSelectField(cx, ed, rev,
+				"project-settings-window-title-bar", ed.T("projectSettings.window.titleBar"), ed.T("projectSettings.window.titleBarHelp"), ed.T("projectSettings.window.titleBarLabel"), titleBarOpts, nil, policyAgentMayChange, disabled,
+				func() string {
+					if ed.Project == nil || ed.Project.Window.TitleBar != "system" {
+						return ""
+					}
+					return "system"
+				},
+				ed.SetProjectWindowTitleBar,
 			),
 		},
 	}

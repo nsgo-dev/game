@@ -1141,3 +1141,234 @@ nodes:
 		t.Errorf("FocusOrder = %+v, want [btn, tbtn]", built.FocusOrder)
 	}
 }
+
+func TestScreenTitleBarSafeAreaOrderingAndFullscreenClear(t *testing.T) {
+	src := `version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: backdrop
+    type: color_rect
+    anchor: fill
+    safeArea: false
+    background: '#101216'
+  - id: status
+    type: label
+    anchor: top_left
+    offset:
+      x: 12
+      "y": 12
+    width: 80
+    height: 20
+    textKey: hud.status
+  - id: pause
+    type: button
+    anchor: top_right
+    offset:
+      x: 12
+      "y": 12
+    width: 44
+    height: 44
+    textKey: hud.pause
+  - id: center_menu
+    type: vbox
+    anchor: center
+    width: 200
+    height: 120
+  - id: corner
+    type: label
+    anchor: bottom_right
+    offset:
+      x: 12
+      "y": 12
+    width: 60
+    height: 20
+    textKey: hud.corner
+`
+	doc, err := gameui.ParseScreen([]byte(src))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	winBounds := core.Bounds{Size: core.Size{Width: 640, Height: 360}}
+
+	// Build with Windows-style title bar controls (top 32, right 138):
+	// top HUD sits below 32, center menu stays horizontally centered, bottom_right stays flush, fill reaches y=0.
+	screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		TitleBar: core.Edges{Top: 32, Right: 138},
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+	screen.Layout(winBounds)
+
+	if bg := screen.Widget("backdrop").Bounds(); bg.Origin.Y != 0 || bg.Size.Height != 360 {
+		t.Fatalf("backdrop bounds = %+v, want full-bleed y=0 h=360", bg)
+	}
+	if st := screen.Widget("status").Bounds(); st.Origin.X != 12 || st.Origin.Y != 44 {
+		t.Fatalf("windows status origin = (%v, %v), want (12, 44)", st.Origin.X, st.Origin.Y)
+	}
+	if pb := screen.Widget("pause").Bounds(); pb.Origin.X != 584 || pb.Origin.Y != 44 {
+		t.Fatalf("windows pause origin = (%v, %v), want (584, 44)", pb.Origin.X, pb.Origin.Y)
+	}
+	if cm := screen.Widget("center_menu").Bounds(); cm.Origin.X != 220 {
+		t.Fatalf("windows center_menu x = %v, want 220 (horizontally centered)", cm.Origin.X)
+	}
+	if br := screen.Widget("corner").Bounds(); br.Origin.X != 568 || br.Origin.Y != 328 {
+		t.Fatalf("windows bottom_right origin = (%v, %v), want (568, 328)", br.Origin.X, br.Origin.Y)
+	}
+
+	// SetSafeArea after SetTitleBar preserves the active title bar and merges max(Top).
+	screen.SetTitleBar(core.Edges{Top: 28, Left: 78})
+	screen.SetSafeArea(core.Edges{Top: 10, Bottom: 16})
+	screen.Layout(winBounds)
+	if st := screen.Widget("status").Bounds(); st.Origin.X != 12 || st.Origin.Y != 40 {
+		t.Fatalf("macOS status after SetSafeArea = (%v, %v), want (12, 40)", st.Origin.X, st.Origin.Y)
+	}
+	if br := screen.Widget("corner").Bounds(); br.Origin.Y != 312 { // 360 - 16 - 12 - 20 = 312
+		t.Fatalf("bottom_right y after SetSafeArea = %v, want 312", br.Origin.Y)
+	}
+
+	// Entering full screen reports zero title-bar edges and clears the title-bar inset while retaining SafeArea.
+	screen.SetTitleBar(core.Edges{})
+	screen.Layout(winBounds)
+	if st := screen.Widget("status").Bounds(); st.Origin.Y != 22 { // SafeArea.Top (10) + offset.y (12)
+		t.Fatalf("fullscreen status y = %v, want 22", st.Origin.Y)
+	}
+	screen.SetSafeArea(core.Edges{})
+	screen.Layout(winBounds)
+	if st := screen.Widget("status").Bounds(); st.Origin.Y != 12 {
+		t.Fatalf("fullscreen zero-safe-area status y = %v, want 12", st.Origin.Y)
+	}
+}
+
+func TestCheckScreenTitleBarOverlap(t *testing.T) {
+	// Clean HUD & pause screens with default safeArea=true pass with zero title_bar_overlap issues.
+	for _, name := range []string{"hud.screen.yaml", "pause.screen.yaml"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := gameui.ParseScreen(data)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, iss := range gameui.CheckScreen(doc, gameui.ScreenCheckOptions{}) {
+			if iss.Code == gameui.IssueTitleBarOverlap {
+				t.Fatalf("%s unexpectedly reported title_bar_overlap: %+v", name, iss)
+			}
+		}
+	}
+
+	// Screen placing HUD/menu widgets under macOS top-left and Windows top-right window controls is flagged,
+	// while a full-bleed anchor:fill backdrop is allowed.
+	badYAML := `version: 1
+name: overlap
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: dim
+    type: color_rect
+    anchor: fill
+    safeArea: false
+    background: '#101216'
+  - id: mac_hud
+    type: label
+    anchor: top_left
+    safeArea: false
+    offset:
+      x: 8
+      "y": 6
+    width: 60
+    height: 18
+    textKey: hud.mac
+  - id: win_menu
+    type: button
+    anchor: top_right
+    safeArea: false
+    offset:
+      x: 8
+      "y": 6
+    width: 60
+    height: 24
+    textKey: hud.win
+  - id: safe_hud
+    type: label
+    anchor: top_left
+    offset:
+      x: 8
+      "y": 6
+    width: 60
+    height: 18
+    textKey: hud.safe
+`
+	doc, err := gameui.ParseScreen([]byte(badYAML))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	issues := gameui.CheckScreen(doc, gameui.ScreenCheckOptions{})
+	overlaps := make(map[string]gameui.ScreenIssue)
+	for _, iss := range issues {
+		if iss.Code == gameui.IssueTitleBarOverlap {
+			overlaps[iss.NodeID] = iss
+		}
+	}
+	if _, ok := overlaps["dim"]; ok {
+		t.Fatalf("full-bleed backdrop should not be flagged for title_bar_overlap: %+v", overlaps["dim"])
+	}
+	if _, ok := overlaps["safe_hud"]; ok {
+		t.Fatalf("safeArea=true HUD should stay clear of title bar controls: %+v", overlaps["safe_hud"])
+	}
+	if iss, ok := overlaps["mac_hud"]; !ok || !strings.Contains(strings.Join(iss.Devices, ","), "macOS") {
+		t.Fatalf("expected mac_hud overlap on macOS, got %+v", overlaps)
+	}
+	if iss, ok := overlaps["win_menu"]; !ok || !strings.Contains(strings.Join(iss.Devices, ","), "Windows") {
+		t.Fatalf("expected win_menu overlap on Windows, got %+v", overlaps)
+	}
+
+	// Custom full-screen device profile (zero TitleBar) produces no overlap issues.
+	fullIssues := gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+		Devices: []gameui.DeviceProfile{{
+			ID:     "desktop-fullscreen",
+			Name:   "Desktop Fullscreen",
+			Class:  gameui.DeviceDesktop,
+			Width:  640,
+			Height: 360,
+		}},
+	})
+	for _, iss := range fullIssues {
+		if iss.Code == gameui.IssueTitleBarOverlap {
+			t.Fatalf("fullscreen device with zero TitleBar reported overlap: %+v", iss)
+		}
+	}
+}
+
+func TestTitleBarDragRegionReactsToDesktopTitleBar(t *testing.T) {
+	macEnv := core.Environment{
+		OS:       core.OSMacOS,
+		Idiom:    core.IdiomDesktop,
+		TitleBar: core.Edges{Top: 28, Left: 78},
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.View{
+			Style: core.Style{FlexGrow: 1},
+			Children: []core.Node{
+				gameui.TitleBarDragRegion(cx),
+			},
+		}
+	}, nsgotest.Size(640, 360), nsgotest.Environment(macEnv))
+
+	if !app.Exists("id:gameui-title-bar-drag") {
+		t.Fatal("expected drag strip while hidden title bar has Top > 0")
+	}
+
+	// Entering full screen zeroes TitleBar and unmounts the drag strip.
+	fullEnv := macEnv
+	fullEnv.TitleBar = core.Edges{}
+	fullEnv.FullScreen = true
+	app.SetEnvironment(fullEnv)
+	app.Settle()
+	if app.Exists("id:gameui-title-bar-drag") {
+		t.Fatal("expected drag strip to unmount when TitleBar is zero in full screen")
+	}
+}

@@ -1376,6 +1376,9 @@ func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) [
 				key = node.TextKey
 			}
 			prob.Detail = fmt.Sprintf("key %q is missing in %s", key, hudLocaleLabel(activeLocale))
+		case gameui.IssueTitleBarOverlap:
+			prob.Title = iss.NodeID + " · overlaps window controls"
+			prob.Detail = iss.Message
 		default:
 			prob.Title = iss.NodeID
 			prob.Detail = iss.Message

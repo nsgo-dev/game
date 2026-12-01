@@ -2154,7 +2154,7 @@
       "additionalProperties": false
     },
     "Window": {
-      "description": "Window is the main window's content size in points, its size limits, its title and its appearance.",
+      "description": "Window is the main window's content size in points, its size limits, its title, title bar and appearance.",
       "type": "object",
       "properties": {
         "title": {
@@ -2213,6 +2213,14 @@
           "enum": [
             "light",
             "dark"
+          ]
+        },
+        "titleBar": {
+          "description": "TitleBar controls the desktop title bar: \"hidden\" (the default) lets the game fill the window, while \"system\" keeps the platform title bar.",
+          "type": "string",
+          "enum": [
+            "hidden",
+            "system"
           ]
         }
       },

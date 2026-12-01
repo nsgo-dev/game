@@ -130,7 +130,7 @@ type Origin struct {
 // OriginKeep are the values Origin.Keep accepts, one per template residue warning game check reports.
 var OriginKeep = []string{"rules", "data", "name", "readme", "credits"}
 
-// Window is the main window's content size in points, its size limits, its title and its appearance.
+// Window is the main window's content size in points, its size limits, its title, title bar and appearance.
 type Window struct {
 	// Title is the window's title; empty uses File.Name.
 	Title string `yaml:"title,omitempty"`
@@ -152,6 +152,8 @@ type Window struct {
 	Fullscreen *bool `yaml:"fullscreen,omitempty"`
 	// Appearance starts the app "light" or "dark" whatever the system's; empty follows the system. nsgo.yaml's appearance follows it.
 	Appearance string `yaml:"appearance,omitempty" schema:"enum=light|dark"`
+	// TitleBar controls the desktop title bar: "hidden" (the default) lets the game fill the window, while "system" keeps the platform title bar.
+	TitleBar string `yaml:"titleBar,omitempty" schema:"enum=hidden|system"`
 }
 
 // Display is the virtual resolution a screen.Viewport maps onto the window.
@@ -1199,6 +1201,11 @@ func validateWindow(w *Window) error {
 	case "", "light", "dark":
 	default:
 		return loaderr.Errorf("window.appearance", `set window.appearance to "light", "dark", or omit it`, "project: window appearance %q must be light, dark or empty", w.Appearance)
+	}
+	switch w.TitleBar {
+	case "", "hidden", "system":
+	default:
+		return loaderr.Errorf("window.titleBar", `set window.titleBar to "hidden" or "system"`, "project: window titleBar %q must be hidden, system or empty", w.TitleBar)
 	}
 	return nil
 }

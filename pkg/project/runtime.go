@@ -54,6 +54,14 @@ func (f *File) Appearance() core.Appearance {
 	}
 }
 
+// TitleBar returns the desktop title bar style for nsgo.WindowTitleBar. Game projects hide the system title bar by default; "system" restores it.
+func (f *File) TitleBar() core.TitleBarStyle {
+	if f != nil && f.Window.TitleBar == "system" {
+		return core.TitleBarDefault
+	}
+	return core.TitleBarHidden
+}
+
 // Viewport returns the screen.Viewport of the virtual resolution, and false without a Display.
 func (f *File) Viewport() (screen.Viewport, bool) {
 	d := f.Display

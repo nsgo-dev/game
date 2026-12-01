@@ -3504,6 +3504,11 @@ strings:
   projectSettings.window.resizableHelp: 允许玩家调整桌面窗口大小
   projectSettings.window.resizableLabel: 窗口可调整大小
   projectSettings.window.title: 标题
+  projectSettings.window.titleBar: 标题栏
+  projectSettings.window.titleBarHelp: 桌面窗口标题栏策略（游戏默认隐藏）
+  projectSettings.window.titleBarHidden: 隐藏（默认）
+  projectSettings.window.titleBarLabel: 窗口标题栏
+  projectSettings.window.titleBarSystem: 系统
   projectSettings.window.titleHelp: 窗口标题栏文字（默认为项目名称）
   projectSettings.window.titleLabel: 窗口标题
   projectSettings.window.titlePlaceholder: 默认为项目名称

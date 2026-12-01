@@ -434,6 +434,24 @@ func TestProjectSettingsWindowDisplayAutoloadAndPluginsAllFields(t *testing.T) {
 	if err := ed.SetProjectWindowAppearance("neon"); err == nil {
 		t.Fatal("SetProjectWindowAppearance(neon) succeeded")
 	}
+	if err := ed.SetProjectWindowTitleBar("system"); err != nil {
+		t.Fatal(err)
+	}
+	if ed.Project.Window.TitleBar != "system" {
+		t.Fatalf("Window.TitleBar = %q, want system", ed.Project.Window.TitleBar)
+	}
+	if err := ed.SetProjectWindowTitleBar("custom"); err == nil {
+		t.Fatal("SetProjectWindowTitleBar(custom) succeeded")
+	}
+	if err := ed.SetProjectWindowTitleBar("hidden"); err != nil {
+		t.Fatal(err)
+	}
+	if ed.Project.Window.TitleBar != "" {
+		t.Fatalf("Window.TitleBar after hidden = %q, want empty (default hidden)", ed.Project.Window.TitleBar)
+	}
+	if err := ed.SetProjectWindowTitleBar("system"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Display fields: mode, integerScale, pixelSnap, barColor.
 	if err := ed.SetProjectDisplayMode("fill"); err == nil {
@@ -518,7 +536,7 @@ func TestProjectSettingsWindowDisplayAutoloadAndPluginsAllFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("project.Check: %v", err)
 	}
-	if saved.Window.Title != "Custom Title" || saved.Window.Width != 800 || saved.Window.MinWidth != 320 || saved.Window.MaxHeight != 1080 || saved.Window.Appearance != "light" {
+	if saved.Window.Title != "Custom Title" || saved.Window.Width != 800 || saved.Window.MinWidth != 320 || saved.Window.MaxHeight != 1080 || saved.Window.Appearance != "light" || saved.Window.TitleBar != "system" {
 		t.Fatalf("saved Window = %+v", saved.Window)
 	}
 	if saved.Display == nil || saved.Display.Mode != "expand" || !saved.Display.IntegerScale || !saved.Display.PixelSnap || saved.Display.BarColor != "#112233" {

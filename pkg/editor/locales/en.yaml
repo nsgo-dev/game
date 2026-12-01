@@ -3504,6 +3504,11 @@ strings:
   projectSettings.window.resizableHelp: Allow players to resize the desktop window
   projectSettings.window.resizableLabel: Window Resizable
   projectSettings.window.title: Title
+  projectSettings.window.titleBar: Title bar
+  projectSettings.window.titleBarHelp: Desktop window title bar policy (hidden by default for games)
+  projectSettings.window.titleBarHidden: Hidden (default)
+  projectSettings.window.titleBarLabel: Window Title Bar
+  projectSettings.window.titleBarSystem: System
   projectSettings.window.titleHelp: Window title bar text (defaults to project name)
   projectSettings.window.titleLabel: Window Title
   projectSettings.window.titlePlaceholder: Defaults to project name

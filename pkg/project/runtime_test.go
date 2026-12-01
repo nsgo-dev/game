@@ -5,7 +5,55 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+
+	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/nsgo/core"
 )
+
+func TestTitleBarDefaultsHiddenAndSystemRestores(t *testing.T) {
+	var nilFile *File
+	if got := nilFile.TitleBar(); got != core.TitleBarHidden {
+		t.Fatalf("nil file title bar = %v, want hidden", got)
+	}
+	omitted := MustParse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1}\n"))
+	if got := omitted.TitleBar(); got != core.TitleBarHidden {
+		t.Fatalf("default title bar = %v, want hidden", got)
+	}
+	explicitHiddenSrc := []byte("version: 1\nname: G\nid: dev.example.g\nappVersion: \"1\"\nwindow:\n  width: 1\n  height: 1\n  titleBar: hidden\n")
+	explicitHidden := MustParse(explicitHiddenSrc)
+	if got := explicitHidden.TitleBar(); got != core.TitleBarHidden {
+		t.Fatalf("explicit hidden title bar = %v, want hidden", got)
+	}
+	encodedHidden, err := Encode(explicitHidden)
+	if err != nil {
+		t.Fatalf("Encode explicit hidden: %v", err)
+	}
+	if !bytes.Equal(encodedHidden, explicitHiddenSrc) {
+		t.Fatalf("hidden round-trip mismatch:\ngot:\n%s\nwant:\n%s", encodedHidden, explicitHiddenSrc)
+	}
+
+	systemSrc := []byte("version: 1\nname: G\nid: dev.example.g\nappVersion: \"1\"\nwindow:\n  width: 1\n  height: 1\n  titleBar: system\n")
+	system := MustParse(systemSrc)
+	if got := system.TitleBar(); got != core.TitleBarDefault {
+		t.Fatalf("system title bar = %v, want default", got)
+	}
+	encodedSystem, err := Encode(system)
+	if err != nil {
+		t.Fatalf("Encode system: %v", err)
+	}
+	if !bytes.Equal(encodedSystem, systemSrc) {
+		t.Fatalf("system round-trip mismatch:\ngot:\n%s\nwant:\n%s", encodedSystem, systemSrc)
+	}
+
+	if _, err := Parse([]byte("version: 1\nname: G\nid: dev.example.g\nappVersion: '1'\nwindow: {width: 1, height: 1, titleBar: custom}\n")); err == nil {
+		t.Fatal("Parse accepted invalid window.titleBar")
+	} else {
+		le, ok := loaderr.As(err)
+		if !ok || le.Field != "window.titleBar" {
+			t.Fatalf("invalid titleBar error = %v (loaderr=%+v), want field window.titleBar", err, le)
+		}
+	}
+}
 
 const runtimeYAML = `version: 1
 name: Demo

@@ -424,3 +424,7 @@ canvas := core.Canvas{
 ## 画布退出确认
 
 画布游戏可以使用 `NewCanvasQuitConfirmation`，无需挂载原生 `QuitConfirmation`。它创建使用同一套 gameui 焦点、指针、触控、键盘和手柄输入动作行为的居中模态 `Root` 与 `SpatialNavigator`，无需启用原生焦点导航。每次打开确认界面时初始焦点都会回到“取消”，`CanSave` 会动态控制是否显示“保存并退出”，`NavBack`、`Back()`、Escape 或 Back 都会取消退出。请在游戏画布中调用 `Draw` 绘制它，并将画布输入事件转发给 `StepActions`、`HandleAction`、`OnKeyDown`、`OnPress`、`OnPointerMove`、`OnPointerDown` 和 `OnPointerUp`。
+
+## 桌面标题栏安全区
+
+隐藏桌面标题栏会通过 `desktop.TitleBar(cx)` 报告窗口控件区域。在构建或布局 screen 时把这些边传给 `ScreenBuildOptions.TitleBar` 或 `BuiltScreen.SetTitleBar`，screen 会让启用了 `safeArea` 的 HUD 和菜单控件避开 macOS、Windows 和 Linux 的标题栏控件区域，同时保持水平居中和 `anchor: fill` 全屏背景不受影响；在全屏或使用 `titleBar: system` 时传入零边会清除标题栏边距并保留平台安全区。`CheckScreen` 会按 macOS（左上控件）和 Windows（右上控件）桌面参考尺寸检查每个界面，若控件与窗口控件重叠则报告 `IssueTitleBarOverlap`。在根视图中挂载 `TitleBarDragRegion(cx)` 即可让窗口控件之间的顶部条带可拖动，且在显示系统标题栏、全屏或非桌面平台上不会拦截游戏输入。

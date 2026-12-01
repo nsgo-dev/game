@@ -32,6 +32,8 @@ const (
 	IssueMissingTextKey ScreenIssueCode = "missing_text_key"
 	// IssueLowContrast flags text whose contrast ratio against its fill is under 4.5:1.
 	IssueLowContrast ScreenIssueCode = "low_contrast"
+	// IssueTitleBarOverlap flags a visible HUD or menu node whose laid-out bounds overlap the desktop window controls of a hidden title bar.
+	IssueTitleBarOverlap ScreenIssueCode = "title_bar_overlap"
 )
 
 // ScreenIssue is one problem CheckScreen finds in a ScreenDoc.
@@ -81,7 +83,8 @@ type flatScreenNode struct {
 //   - touch areas under 44 pt on phones and tablets;
 //   - localized text overflowing its box at any reference device size (Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9);
 //   - localization keys, including prompt labels, missing from any project locale;
-//   - text under 4.5:1 WCAG contrast against its own fill.
+//   - text under 4.5:1 WCAG contrast against its own fill;
+//   - HUD and menu nodes overlapping desktop hidden title-bar window controls (macOS- and Windows-style).
 func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	if doc == nil {
 		return nil
@@ -270,6 +273,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				for _, dev := range devices {
 					built, err := BuildScreen(doc, ScreenBuildOptions{
 						SafeArea:       dev.SafeArea,
+						TitleBar:       dev.TitleBar,
 						DeviceClass:    dev.Class,
 						ViewportWidth:  dev.Width,
 						ViewportHeight: dev.Height,
@@ -435,7 +439,117 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		}
 	}
 
+	// 5. Desktop hidden title-bar window-control overlap check (macOS- and Windows-style controls).
+	var titleBarDevices []DeviceProfile
+	if len(opts.Devices) == 0 {
+		titleBarDevices = DesktopTitleBarDevicesFor(doc.DesignWidth, doc.DesignHeight)
+	} else {
+		for _, dev := range opts.Devices {
+			if dev.TitleBar.Top > 0 && (dev.TitleBar.Left > 0 || dev.TitleBar.Right > 0) {
+				titleBarDevices = append(titleBarDevices, dev)
+			}
+		}
+	}
+	if len(titleBarDevices) > 0 {
+		overlapDevices := make(map[string][]string)
+		for _, dev := range titleBarDevices {
+			controls := titleBarControlRects(dev.Width, dev.TitleBar)
+			if len(controls) == 0 {
+				continue
+			}
+			built, err := BuildScreen(doc, ScreenBuildOptions{
+				SafeArea:       dev.SafeArea,
+				TitleBar:       dev.TitleBar,
+				DeviceClass:    dev.Class,
+				ViewportWidth:  dev.Width,
+				ViewportHeight: dev.Height,
+				Theme:          &th,
+			})
+			if err != nil {
+				continue
+			}
+			built.Layout(core.Bounds{
+				Size: core.Size{Width: core.Points(dev.Width), Height: core.Points(dev.Height)},
+			})
+			for _, fn := range nodes {
+				if !fn.isRootCanvas || !fn.effectiveDC.matches(dev.Class) {
+					continue
+				}
+				if fn.doc.Type == NodeContainer || fn.doc.Type == NodeControllerReconnect {
+					continue
+				}
+				if fn.doc.Anchor == AnchorFill && !fn.doc.KeepInSafeArea() {
+					continue
+				}
+				w := built.Widget(fn.doc.ID)
+				if w == nil || w.spec().Hidden {
+					continue
+				}
+				b := w.Bounds()
+				if b.Size.Width <= 0 || b.Size.Height <= 0 {
+					continue
+				}
+				for _, ctrl := range controls {
+					if boundsOverlap(b, ctrl) {
+						overlapDevices[fn.doc.ID] = append(overlapDevices[fn.doc.ID], dev.Name)
+						break
+					}
+				}
+			}
+		}
+		for _, fn := range nodes {
+			devs := overlapDevices[fn.doc.ID]
+			if len(devs) == 0 {
+				continue
+			}
+			field := "id"
+			switch {
+			case fn.doc.SafeArea != nil && !*fn.doc.SafeArea:
+				field = "safeArea"
+			case fn.doc.Offset != nil:
+				field = "offset"
+			case fn.doc.Anchor != "":
+				field = "anchor"
+			}
+			issues = append(issues, ScreenIssue{
+				Code:     IssueTitleBarOverlap,
+				NodeID:   fn.doc.ID,
+				NodePath: appendPath(fn.path, field),
+				Devices:  devs,
+				Message:  fmt.Sprintf("node %q: overlaps desktop window controls (%s)", fn.doc.ID, strings.Join(devs, ", ")),
+			})
+		}
+	}
+
 	return issues
+}
+
+func titleBarControlRects(width float32, tb core.Edges) []core.Bounds {
+	if tb.Top <= 0 {
+		return nil
+	}
+	var rects []core.Bounds
+	if tb.Left > 0 {
+		rects = append(rects, core.Bounds{
+			Origin: core.Point{X: 0, Y: 0},
+			Size:   core.Size{Width: tb.Left, Height: tb.Top},
+		})
+	}
+	if tb.Right > 0 {
+		x := max(core.Points(0), core.Points(width)-tb.Right)
+		rects = append(rects, core.Bounds{
+			Origin: core.Point{X: x, Y: 0},
+			Size:   core.Size{Width: tb.Right, Height: tb.Top},
+		})
+	}
+	return rects
+}
+
+func boundsOverlap(a, b core.Bounds) bool {
+	return a.Origin.X < b.Origin.X+b.Size.Width &&
+		a.Origin.X+a.Size.Width > b.Origin.X &&
+		a.Origin.Y < b.Origin.Y+b.Size.Height &&
+		a.Origin.Y+a.Size.Height > b.Origin.Y
 }
 
 func measurePromptFallback(prefix string, fontSize float32) float32 {

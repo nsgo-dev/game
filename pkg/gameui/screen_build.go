@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 )
 
 // DefaultScreenFontSize is the default virtual font size in points used for screen files when a node omits fontSize.
@@ -25,6 +26,8 @@ type DeviceProfile struct {
 	Height float32
 	// SafeArea specifies the notch, rounded-corner, and home-indicator insets in virtual points.
 	SafeArea core.Edges
+	// TitleBar specifies the desktop hidden title-bar control area in virtual points; zero in full screen or with the system title bar.
+	TitleBar core.Edges
 	// Touch reports whether this device uses touch input (and enforces minimum touch target size).
 	Touch bool
 }
@@ -94,6 +97,60 @@ func ReferenceDevicesFor(designW, designH float32) []DeviceProfile {
 	}
 }
 
+// DesktopTitleBarDevicesFor returns desktop 16:9 and ultrawide 21:9 reference profiles with macOS-style (top-left) and Windows-style (top-right) hidden title-bar controls scaled to a screen's design size.
+func DesktopTitleBarDevicesFor(designW, designH float32) []DeviceProfile {
+	if designW <= 0 {
+		designW = 640
+	}
+	if designH <= 0 {
+		designH = 360
+	}
+	scale := designH / 360
+	ultraW := designH * 21.0 / 9.0
+	macOS := core.Edges{
+		Top:  core.Points(28 * scale),
+		Left: core.Points(78 * scale),
+	}
+	windows := core.Edges{
+		Top:   core.Points(32 * scale),
+		Right: core.Points(138 * scale),
+	}
+	return []DeviceProfile{
+		{
+			ID:       "desktop-macos",
+			Name:     "Desktop 16:9 (macOS)",
+			Class:    DeviceDesktop,
+			Width:    designW,
+			Height:   designH,
+			TitleBar: macOS,
+		},
+		{
+			ID:       "desktop-windows",
+			Name:     "Desktop 16:9 (Windows)",
+			Class:    DeviceDesktop,
+			Width:    designW,
+			Height:   designH,
+			TitleBar: windows,
+		},
+		{
+			ID:       "ultrawide-macos",
+			Name:     "Ultrawide 21:9 (macOS)",
+			Class:    DeviceUltrawide,
+			Width:    ultraW,
+			Height:   designH,
+			TitleBar: macOS,
+		},
+		{
+			ID:       "ultrawide-windows",
+			Name:     "Ultrawide 21:9 (Windows)",
+			Class:    DeviceUltrawide,
+			Width:    ultraW,
+			Height:   designH,
+			TitleBar: windows,
+		},
+	}
+}
+
 // MeasureScreenText estimates single-line text width and height in virtual points for screen layout and overflow checks.
 // Full-width CJK and East Asian glyphs measure at 1.0× fontSize, spaces at 0.25× fontSize, and other glyphs at 0.5× fontSize.
 // When fontSize <= 0, DefaultScreenFontSize (12) is used.
@@ -131,6 +188,8 @@ func screenTextMeasurer(text string, font core.Font) (float32, float32) {
 type ScreenBuildOptions struct {
 	// SafeArea specifies the display safe-area insets in virtual points (for notches, rounded corners, and home indicators).
 	SafeArea core.Edges
+	// TitleBar specifies the desktop hidden title-bar control area in virtual points from desktop.TitleBar; zero in full screen or with the system title bar.
+	TitleBar core.Edges
 	// DeviceClass selects which conditional nodes (ScreenNodeDoc.DeviceClasses) are visible.
 	// When empty, no device-class filtering is applied and all nodes remain visible.
 	DeviceClass DeviceClass
@@ -185,8 +244,18 @@ type BuiltScreen struct {
 	// FocusOrder lists focusable widgets that declared an explicit focusOrder, sorted ascending.
 	FocusOrder []Widget
 
-	records []builtNodeRecord
-	prompts []*screenPrompt
+	records  []builtNodeRecord
+	prompts  []*screenPrompt
+	safeArea core.Edges
+	titleBar core.Edges
+}
+
+func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
+	out := safeArea
+	if titleBar.Top > out.Top {
+		out.Top = titleBar.Top
+	}
+	return out
 }
 
 // Widget returns the built Widget with id, or nil if no node has that ID.
@@ -197,12 +266,45 @@ func (s *BuiltScreen) Widget(id string) Widget {
 	return s.Nodes[id]
 }
 
-// SetSafeArea updates the safe-area insets used by subsequent Layout and Draw calls.
+// SetSafeArea updates the safe-area insets used by subsequent Layout and Draw calls without clearing any active title-bar inset.
 func (s *BuiltScreen) SetSafeArea(insets core.Edges) {
 	if s == nil || s.Canvas == nil {
 		return
 	}
-	s.Canvas.SafeArea = insets
+	s.safeArea = insets
+	s.Canvas.SafeArea = effectiveSafeArea(s.safeArea, s.titleBar)
+}
+
+// SetTitleBar updates the desktop hidden title-bar insets used by subsequent Layout and Draw calls. Pass desktop.TitleBar(cx) from a desktop game; passing zero edges in full screen or with a system title bar clears the title-bar inset while keeping the platform safe area.
+func (s *BuiltScreen) SetTitleBar(insets core.Edges) {
+	if s == nil || s.Canvas == nil {
+		return
+	}
+	s.titleBar = insets
+	s.Canvas.SafeArea = effectiveSafeArea(s.safeArea, s.titleBar)
+}
+
+// TitleBarDragRegion returns a reactive transparent desktop drag strip spanning the hidden title bar between the platform's window controls. It renders nothing when the system title bar is shown, in full screen, or off desktop, so game input outside the top strip is unaffected.
+func TitleBarDragRegion(cx *core.Scope) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		tb := desktop.TitleBar(cx)
+		if tb.Top <= 0 {
+			return nil
+		}
+		return core.View{
+			TestID: "gameui-title-bar-drag",
+			Style: core.Style{
+				Position: core.Absolute,
+				Top:      core.Pt(0),
+				Left:     core.Pt(tb.Left),
+				Right:    core.Pt(tb.Right),
+				Height:   core.Pt(tb.Top),
+			},
+			Desktop: core.DesktopViewProps{
+				WindowDrag: core.WindowDragOn,
+			},
+		}
+	})
 }
 
 // SetDeviceClass updates conditional visibility for all nodes carrying deviceClasses restrictions.
@@ -363,13 +465,15 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 	vp.LetterboxColor = core.Transparent
 
 	canvas := &ScreenCanvas{
-		SafeArea: opts.SafeArea,
+		SafeArea: effectiveSafeArea(opts.SafeArea, opts.TitleBar),
 		Items:    make([]AnchoredItem, 0, len(doc.Nodes)),
 	}
 	built := &BuiltScreen{
-		Doc:    doc.Clone(),
-		Canvas: canvas,
-		Nodes:  make(map[string]Widget),
+		Doc:      doc.Clone(),
+		Canvas:   canvas,
+		Nodes:    make(map[string]Widget),
+		safeArea: opts.SafeArea,
+		titleBar: opts.TitleBar,
 	}
 
 	type focusEntry struct {
