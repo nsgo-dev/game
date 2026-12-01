@@ -1,7 +1,7 @@
 {
   "target": "examples/caverun",
   "ldflags": "-s -w",
-  "max_raw_bytes": 28470484,
-  "max_gzip_bytes": 6827609,
-  "note": "Cave Run WebAssembly release baseline measured 25.86 MiB raw / 6.20 MiB gzipped from examples/caverun (game release -target web with GOOS=js GOARCH=wasm, -trimpath and -ldflags=\"-s -w\"). Budget adds 5% headroom."
+  "max_raw_bytes": 29920000,
+  "max_gzip_bytes": 7160000,
+  "note": "Cave Run WebAssembly release baseline measured 27.17 MiB raw / 6.50 MiB gzipped from examples/caverun after locale-aware formatting and Game UI screen transforms (game release -target web with GOOS=js GOARCH=wasm, -trimpath and -ldflags=\"-s -w\"). Budget adds 5% headroom."
 }
