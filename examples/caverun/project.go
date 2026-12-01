@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io/fs"
+	"math"
 
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -140,36 +141,42 @@ func loadCaveRunConfig(overlay fs.FS) (caveRunConfig, []string, error) {
 		touchLayout:     layout,
 		varsDoc:         varsDoc,
 		vars:            varsStore,
-		maxHearts:       varInt(varsStore, "max_hearts", 3),
-		playerMoveSpeed: varFloat32(varsStore, "player_move_speed", 98),
-		playerGroundAcc: varFloat32(varsStore, "player_ground_acc", 960),
-		playerAirAcc:    varFloat32(varsStore, "player_air_acc", 680),
-		playerFriction:  varFloat32(varsStore, "player_friction", 1150),
-		playerGravity:   varFloat32(varsStore, "player_gravity", 720),
-		playerMaxFall:   varFloat32(varsStore, "player_max_fall", 320),
-		playerJumpVel:   varFloat32(varsStore, "player_jump_vel", -284),
-		slimeSpeedScale: varFloat32(varsStore, "slime_speed_scale", 1),
-		heartClearBonus: varInt(varsStore, "heart_clear_bonus", 50),
+		maxHearts:       varIntRange(varsStore, "max_hearts", 3, 1, 20),
+		playerMoveSpeed: varFloat32Range(varsStore, "player_move_speed", 98, 10, 600),
+		playerGroundAcc: varFloat32Range(varsStore, "player_ground_acc", 960, 50, 5000),
+		playerAirAcc:    varFloat32Range(varsStore, "player_air_acc", 680, 50, 5000),
+		playerFriction:  varFloat32Range(varsStore, "player_friction", 1150, 50, 5000),
+		playerGravity:   varFloat32Range(varsStore, "player_gravity", 720, 50, 4000),
+		playerMaxFall:   varFloat32Range(varsStore, "player_max_fall", 320, 50, 2000),
+		playerJumpVel:   varFloat32Range(varsStore, "player_jump_vel", -284, -1000, -40),
+		slimeSpeedScale: varFloat32Range(varsStore, "slime_speed_scale", 1, 0.05, 10),
+		heartClearBonus: varIntRange(varsStore, "heart_clear_bonus", 50, 0, 10000),
 	}
 	return cfg, applied, nil
 }
 
-func varInt(v *flow.Vars, name string, fallback int) int {
+func varIntRange(v *flow.Vars, name string, fallback, minVal, maxVal int) int {
 	if v == nil {
 		return fallback
 	}
-	if n, err := v.Int(name); err == nil {
-		return n
+	n, err := v.Int(name)
+	if err != nil {
+		return fallback
 	}
-	return fallback
+	return max(minVal, min(maxVal, n))
 }
 
-func varFloat32(v *flow.Vars, name string, fallback float32) float32 {
+func varFloat32Range(v *flow.Vars, name string, fallback, minVal, maxVal float32) float32 {
 	if v == nil {
 		return fallback
 	}
-	if f, err := v.Float(name); err == nil {
-		return float32(f)
+	f, err := v.Float(name)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return fallback
 	}
-	return fallback
+	f32 := float32(f)
+	if math.IsNaN(float64(f32)) || math.IsInf(float64(f32), 0) {
+		return fallback
+	}
+	return max(minVal, min(maxVal, f32))
 }

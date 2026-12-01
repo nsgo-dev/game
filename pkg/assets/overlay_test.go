@@ -38,7 +38,7 @@ func TestNewOverlayFSAndReadOverlayFile(t *testing.T) {
 	}
 
 	// Invalid paths are refused safely.
-	for _, bad := range []string{"", "../secret", "/etc/passwd", `a\b`, "a\x00b"} {
+	for _, bad := range []string{"", "../secret", "a/../vars.yaml", "/etc/passwd", `a\b`, "a\x00b"} {
 		if _, err := assets.NewOverlayFS(map[string][]byte{bad: []byte("x")}); err == nil {
 			t.Errorf("NewOverlayFS accepted invalid path %q", bad)
 		}

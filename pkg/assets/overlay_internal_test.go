@@ -24,9 +24,12 @@ func TestParseWebOverlayJSON(t *testing.T) {
 	if _, err := parseWebOverlayJSON("caverun", []byte(`{"version":2,"example":"caverun","files":{"vars.yaml":"x"}}`)); err == nil {
 		t.Fatal("expected error for unsupported version")
 	}
-	// Example mismatch refused.
+	// Example mismatch or missing example refused when app is specified.
 	if _, err := parseWebOverlayJSON("slidegem", raw); err == nil {
 		t.Fatal("expected error for example mismatch")
+	}
+	if _, err := parseWebOverlayJSON("caverun", []byte(`{"version":1,"files":{"vars.yaml":"x"}}`)); err == nil {
+		t.Fatal("expected error for missing example")
 	}
 	// Path traversal refused.
 	if _, err := parseWebOverlayJSON("caverun", []byte(`{"version":1,"example":"caverun","files":{"../escape":"x"}}`)); err == nil {

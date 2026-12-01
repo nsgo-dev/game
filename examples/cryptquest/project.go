@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io/fs"
+	"math"
 
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -132,38 +133,45 @@ func loadCryptQuestConfig(overlay fs.FS) (cryptQuestConfig, []string, error) {
 		viewport:              vp,
 		touchLayout:           layout,
 		varsDoc:               varsDoc,
-		playerMaxHP:           varInt(varsStore, "player_max_hp", 5),
-		playerSpeed:           varFloat32(varsStore, "player_speed", 68),
-		enemyPatrolSpeed:      varFloat32(varsStore, "enemy_patrol_speed", 34),
-		enemyChaseSpeed:       varFloat32(varsStore, "enemy_chase_speed", 48),
-		senseRadius:           varFloat32(varsStore, "sense_radius_tiles", 5.0) * TileSize,
-		sightRadius:           varFloat32(varsStore, "sight_radius_tiles", 8.0) * TileSize,
-		loseAggroRadius:       varFloat32(varsStore, "lose_aggro_radius_tiles", 10.5) * TileSize,
-		typewriterCharsPerSec: varFloat64(varsStore, "typewriter_chars_per_sec", 48.0),
+		playerMaxHP:           varIntRange(varsStore, "player_max_hp", 5, 1, 100),
+		playerSpeed:           varFloat32Range(varsStore, "player_speed", 68, 5, 600),
+		enemyPatrolSpeed:      varFloat32Range(varsStore, "enemy_patrol_speed", 34, 1, 600),
+		enemyChaseSpeed:       varFloat32Range(varsStore, "enemy_chase_speed", 48, 1, 600),
+		senseRadius:           varFloat32Range(varsStore, "sense_radius_tiles", 5.0, 0.5, 64) * TileSize,
+		sightRadius:           varFloat32Range(varsStore, "sight_radius_tiles", 8.0, 0.5, 64) * TileSize,
+		loseAggroRadius:       varFloat32Range(varsStore, "lose_aggro_radius_tiles", 10.5, 0.5, 64) * TileSize,
+		typewriterCharsPerSec: varFloat64Range(varsStore, "typewriter_chars_per_sec", 48.0, 1.0, 1000.0),
 	}
 	return cfg, applied, nil
 }
 
-func varInt(v *flow.Vars, name string, fallback int) int {
+func varIntRange(v *flow.Vars, name string, fallback, minVal, maxVal int) int {
 	if v == nil {
 		return fallback
 	}
-	if n, err := v.Int(name); err == nil {
-		return n
+	n, err := v.Int(name)
+	if err != nil {
+		return fallback
 	}
-	return fallback
+	return max(minVal, min(maxVal, n))
 }
 
-func varFloat32(v *flow.Vars, name string, fallback float32) float32 {
-	return float32(varFloat64(v, name, float64(fallback)))
+func varFloat32Range(v *flow.Vars, name string, fallback, minVal, maxVal float32) float32 {
+	f := varFloat64Range(v, name, float64(fallback), float64(minVal), float64(maxVal))
+	f32 := float32(f)
+	if math.IsNaN(float64(f32)) || math.IsInf(float64(f32), 0) {
+		return fallback
+	}
+	return max(minVal, min(maxVal, f32))
 }
 
-func varFloat64(v *flow.Vars, name string, fallback float64) float64 {
+func varFloat64Range(v *flow.Vars, name string, fallback, minVal, maxVal float64) float64 {
 	if v == nil {
 		return fallback
 	}
-	if f, err := v.Float(name); err == nil {
-		return f
+	f, err := v.Float(name)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return fallback
 	}
-	return fallback
+	return max(minVal, min(maxVal, f))
 }

@@ -67,4 +67,18 @@ func TestVarsIsCanonicalAndOverlayOverridesConfig(t *testing.T) {
 	if le, ok := loaderr.As(err); !ok || le.File != "vars.yaml" || le.Line == 0 {
 		t.Fatalf("expected *loaderr.Error with file and line, got %v", err)
 	}
+
+	extremeOv, err := assets.NewOverlayFS(map[string][]byte{
+		"vars.yaml": []byte("version: 1\nvars:\n  - name: initial_moves\n    kind: int\n    default: -10\n  - name: swap_duration_ms\n    kind: int\n    default: 0\n  - name: default_seed\n    kind: int\n    default: -3\n"),
+	})
+	if err != nil {
+		t.Fatalf("NewOverlayFS: %v", err)
+	}
+	extremeCfg, _, err := loadSlideGemConfig(extremeOv)
+	if err != nil {
+		t.Fatalf("loadSlideGemConfig(extreme): %v", err)
+	}
+	if extremeCfg.initialMoves < 1 || extremeCfg.swapDuration <= 0 || extremeCfg.defaultSeed < 1 {
+		t.Fatalf("extreme values were not clamped safely: %+v", extremeCfg)
+	}
 }

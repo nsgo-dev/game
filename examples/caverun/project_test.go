@@ -83,4 +83,19 @@ func TestVarsIsCanonicalAndOverlayOverridesConfig(t *testing.T) {
 	if !ok || le.File != "vars.yaml" || le.Line == 0 {
 		t.Fatalf("expected *loaderr.Error with file and line, got %v", err)
 	}
+
+	// Unbounded or extreme values (e.g. min/max removed by user) clamp safely without panicking or overflowing float32.
+	extremeOv, err := assets.NewOverlayFS(map[string][]byte{
+		"vars.yaml": []byte("version: 1\nvars:\n  - name: max_hearts\n    kind: int\n    default: -5\n  - name: player_move_speed\n    kind: float\n    default: 1e300\n  - name: player_jump_vel\n    kind: float\n    default: 100\n"),
+	})
+	if err != nil {
+		t.Fatalf("NewOverlayFS: %v", err)
+	}
+	extremeCfg, _, err := loadCaveRunConfig(extremeOv)
+	if err != nil {
+		t.Fatalf("loadCaveRunConfig(extreme): %v", err)
+	}
+	if extremeCfg.maxHearts < 1 || extremeCfg.playerMoveSpeed <= 0 || extremeCfg.playerJumpVel >= 0 {
+		t.Fatalf("extreme values were not clamped safely: %+v", extremeCfg)
+	}
 }

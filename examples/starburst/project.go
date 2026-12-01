@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io/fs"
+	"math"
 
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -134,35 +135,41 @@ func loadStarburstConfig(overlay fs.FS) (starburstConfig, []string, error) {
 		viewport:        vp,
 		touchLayout:     layout,
 		varsDoc:         varsDoc,
-		playerMaxHP:     varInt(varsStore, "player_max_hp", 5),
-		playerAccel:     varFloat32(varsStore, "player_accel", 840),
-		playerMaxSpeed:  varFloat32(varsStore, "player_max_speed", 168),
-		playerFireRate:  varFloat32(varsStore, "player_fire_rate", 0.11),
-		novaCooldownSec: varFloat32(varsStore, "nova_cooldown_sec", 3.5),
-		novaBlastRadius: varFloat32(varsStore, "nova_blast_radius", 92),
-		orbMagnetRadius: varFloat32(varsStore, "orb_magnet_radius", 68),
-		spawnRateScale:  varFloat32(varsStore, "spawn_rate_scale", 1),
-		enemySpeedScale: varFloat32(varsStore, "enemy_speed_scale", 1),
+		playerMaxHP:     varIntRange(varsStore, "player_max_hp", 5, 1, 100),
+		playerAccel:     varFloat32Range(varsStore, "player_accel", 840, 50, 5000),
+		playerMaxSpeed:  varFloat32Range(varsStore, "player_max_speed", 168, 20, 1000),
+		playerFireRate:  varFloat32Range(varsStore, "player_fire_rate", 0.11, 0.02, 5),
+		novaCooldownSec: varFloat32Range(varsStore, "nova_cooldown_sec", 3.5, 0.1, 60),
+		novaBlastRadius: varFloat32Range(varsStore, "nova_blast_radius", 92, 10, 600),
+		orbMagnetRadius: varFloat32Range(varsStore, "orb_magnet_radius", 68, 1, 600),
+		spawnRateScale:  varFloat32Range(varsStore, "spawn_rate_scale", 1, 0.05, 10),
+		enemySpeedScale: varFloat32Range(varsStore, "enemy_speed_scale", 1, 0.05, 10),
 	}
 	return cfg, applied, nil
 }
 
-func varInt(v *flow.Vars, name string, fallback int) int {
+func varIntRange(v *flow.Vars, name string, fallback, minVal, maxVal int) int {
 	if v == nil {
 		return fallback
 	}
-	if n, err := v.Int(name); err == nil {
-		return n
+	n, err := v.Int(name)
+	if err != nil {
+		return fallback
 	}
-	return fallback
+	return max(minVal, min(maxVal, n))
 }
 
-func varFloat32(v *flow.Vars, name string, fallback float32) float32 {
+func varFloat32Range(v *flow.Vars, name string, fallback, minVal, maxVal float32) float32 {
 	if v == nil {
 		return fallback
 	}
-	if f, err := v.Float(name); err == nil {
-		return float32(f)
+	f, err := v.Float(name)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return fallback
 	}
-	return fallback
+	f32 := float32(f)
+	if math.IsNaN(float64(f32)) || math.IsInf(float64(f32), 0) {
+		return fallback
+	}
+	return max(minVal, min(maxVal, f32))
 }

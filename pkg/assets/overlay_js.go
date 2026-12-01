@@ -89,6 +89,10 @@ func readRawWebOverlay() []byte {
 		if !reg.Truthy() {
 			return
 		}
+		hasOwn := global.Get("Object").Get("prototype").Get("hasOwnProperty").Call("call", reg, token)
+		if !hasOwn.Bool() {
+			return
+		}
 		parentEntry = reg.Get(token)
 	}) && parentEntry.Truthy() {
 		if raw, ok := stringifyJSValue(parentEntry); ok {

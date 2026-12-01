@@ -76,6 +76,10 @@ describe('playground overlay host contract', () => {
       parsePlaygroundStatusMessage({ type: OVERLAY_STATUS_TYPE, version: 1, example: 'slidegem', token: 'ov-other', applied: [] }, 'slidegem', 'ov-1-1'),
       null,
     )
+    assert.equal(
+      parsePlaygroundStatusMessage({ type: OVERLAY_STATUS_TYPE, version: 1, example: 'slidegem', applied: [] }, 'slidegem', 'ov-1-1'),
+      null,
+    )
 
     const withErr = parsePlaygroundStatusMessage(
       {

@@ -76,4 +76,18 @@ func TestVarsIsCanonicalAndOverlayOverridesConfig(t *testing.T) {
 	if le, ok := loaderr.As(err); !ok || le.File != "vars.yaml" || le.Line == 0 {
 		t.Fatalf("expected *loaderr.Error with file and line, got %v", err)
 	}
+
+	extremeOv, err := assets.NewOverlayFS(map[string][]byte{
+		"vars.yaml": []byte("version: 1\nvars:\n  - name: player_max_hp\n    kind: int\n    default: 0\n  - name: nova_cooldown_sec\n    kind: float\n    default: 0\n  - name: orb_magnet_radius\n    kind: float\n    default: -5\n  - name: spawn_rate_scale\n    kind: float\n    default: 1e300\n"),
+	})
+	if err != nil {
+		t.Fatalf("NewOverlayFS: %v", err)
+	}
+	extremeCfg, _, err := loadStarburstConfig(extremeOv)
+	if err != nil {
+		t.Fatalf("loadStarburstConfig(extreme): %v", err)
+	}
+	if extremeCfg.playerMaxHP < 1 || extremeCfg.novaCooldownSec <= 0 || extremeCfg.orbMagnetRadius <= 0 || extremeCfg.spawnRateScale <= 0 {
+		t.Fatalf("extreme values were not clamped safely: %+v", extremeCfg)
+	}
 }

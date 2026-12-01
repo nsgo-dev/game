@@ -59,6 +59,11 @@ describe('playground YAML validator against published schemas', () => {
     const hugeErrs = validatePlaygroundYAML('vars.yaml', 'vars.v1', 'x'.repeat(MAX_YAML_BYTES + 1))
     assert.equal(hugeErrs.length, 1)
     assert.match(hugeErrs[0]!.problem, /limit/)
+
+    // Deep same-line nested block sequences must hit MAX_YAML_DEPTH cleanly.
+    const deepSeqErrs = validatePlaygroundYAML('vars.yaml', 'vars.v1', `${'- '.repeat(64)}x\n`)
+    assert.equal(deepSeqErrs.length, 1)
+    assert.match(deepSeqErrs[0]!.problem, /maximum depth/)
   })
 
   test('refuses unknown fields, wrong version, and out-of-range vars defaults with exact lines and fixes', () => {

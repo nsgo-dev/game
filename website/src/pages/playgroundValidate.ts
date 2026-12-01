@@ -261,7 +261,7 @@ class YamlParser {
 
   constructor(file: string, source: string) {
     this.file = file
-    if (source.length > MAX_YAML_BYTES) {
+    if (source.length > MAX_YAML_BYTES || new TextEncoder().encode(source).byteLength > MAX_YAML_BYTES) {
       fail(file, 1, 1, '', `file exceeds ${MAX_YAML_BYTES} byte playground limit`, 'shorten the YAML file so it fits within 64 KiB')
     }
     const clean = source.startsWith('\uFEFF') ? source.slice(1) : source
@@ -342,6 +342,9 @@ class YamlParser {
 
   private parseSequence(seqIndent: number, depth: number): YamlSequence {
     const first = this.lines[this.index]!
+    if (depth > MAX_YAML_DEPTH) {
+      fail(this.file, first.lineNo, first.indent + 1, '', 'YAML nesting exceeds maximum depth', 'reduce nesting depth')
+    }
     this.bumpNode(first.lineNo, seqIndent + 1)
     const items: YamlNode[] = []
     while (this.index < this.lines.length) {

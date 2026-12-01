@@ -95,6 +95,11 @@ func cleanOverlayPath(name string) (string, error) {
 	if strings.HasPrefix(name, "/") {
 		return "", fmt.Errorf("assets: overlay path %q must be relative", name)
 	}
+	for seg := range strings.SplitSeq(name, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("assets: overlay path %q must not contain \"..\"", name)
+		}
+	}
 	clean := path.Clean(name)
 	if clean == "." || !fs.ValidPath(clean) {
 		return "", fmt.Errorf("assets: invalid overlay path %q", name)
@@ -164,7 +169,7 @@ func parseWebOverlayJSON(app string, raw []byte) (fs.FS, error) {
 	if payload.Version != webOverlayProtocolVersion {
 		return nil, fmt.Errorf("assets: unsupported web overlay version %d", payload.Version)
 	}
-	if app != "" && payload.Example != "" && payload.Example != app {
+	if app != "" && payload.Example != app {
 		return nil, fmt.Errorf("assets: web overlay example %q does not match %q", payload.Example, app)
 	}
 	if len(payload.Files) == 0 {

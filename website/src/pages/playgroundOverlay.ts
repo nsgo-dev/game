@@ -51,6 +51,8 @@ export function makeOverlayToken(run: number): string {
   return `ov-${run}-${tokenSeq}`
 }
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function registerPlaygroundOverlay(
   host: OverlayHostWindow | undefined,
   example: PlaygroundId,
@@ -58,8 +60,11 @@ export function registerPlaygroundOverlay(
   files: Record<string, string>,
 ): { token: string; payload: PlaygroundOverlayPayload } {
   const token = makeOverlayToken(run)
-  const cleanFiles: Record<string, string> = {}
-  for (const [k, v] of Object.entries(files)) cleanFiles[k] = v
+  const cleanFiles: Record<string, string> = Object.create(null) as Record<string, string>
+  for (const [k, v] of Object.entries(files)) {
+    if (FORBIDDEN_KEYS.has(k)) continue
+    cleanFiles[k] = v
+  }
   const payload: PlaygroundOverlayPayload = {
     version: OVERLAY_PROTOCOL_VERSION,
     example,
@@ -102,7 +107,7 @@ export function parsePlaygroundStatusMessage(data: unknown, expectedExample: Pla
   const msg = data as Record<string, unknown>
   if (msg.type !== OVERLAY_STATUS_TYPE || msg.version !== OVERLAY_PROTOCOL_VERSION) return null
   if (msg.example !== expectedExample) return null
-  if (expectedToken && msg.token && msg.token !== expectedToken) return null
+  if (expectedToken && msg.token !== expectedToken) return null
   const applied = Array.isArray(msg.applied) ? msg.applied.filter((x): x is string => typeof x === 'string') : []
   let error: PlaygroundStatusMessage['error']
   if (msg.error && typeof msg.error === 'object' && !Array.isArray(msg.error)) {
@@ -111,8 +116,8 @@ export function parsePlaygroundStatusMessage(data: unknown, expectedExample: Pla
       error = {
         message: e.message,
         ...(typeof e.file === 'string' ? { file: e.file } : {}),
-        ...(typeof e.line === 'number' ? { line: e.line } : {}),
-        ...(typeof e.column === 'number' ? { column: e.column } : {}),
+        ...(typeof e.line === 'number' && Number.isFinite(e.line) && e.line >= 0 ? { line: Math.trunc(e.line) } : {}),
+        ...(typeof e.column === 'number' && Number.isFinite(e.column) && e.column >= 0 ? { column: Math.trunc(e.column) } : {}),
         ...(typeof e.field === 'string' ? { field: e.field } : {}),
         ...(typeof e.problem === 'string' ? { problem: e.problem } : {}),
         ...(typeof e.expected === 'string' ? { expected: e.expected } : {}),

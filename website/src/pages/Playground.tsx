@@ -269,8 +269,10 @@ function PlaygroundWorkspace({ example, name, copy }: { example: PlaygroundExamp
     const allErrors: PlaygroundLoadError[] = []
     for (const file of editableFiles) {
       if (!file.schema) continue
-      const text = Object.hasOwn(drafts, file.name) ? drafts[file.name]! : (defaults[file.name] ?? '')
-      if (text === '') continue
+      const hasDraft = Object.hasOwn(drafts, file.name)
+      const hasDefault = Object.hasOwn(defaults, file.name)
+      if (!hasDraft && !hasDefault) continue
+      const text = hasDraft ? drafts[file.name]! : defaults[file.name]!
       const fileErrors = validatePlaygroundYAML(file.name, file.schema, text)
       allErrors.push(...fileErrors)
     }

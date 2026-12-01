@@ -76,4 +76,18 @@ func TestVarsIsCanonicalAndOverlayOverridesConfig(t *testing.T) {
 	if le, ok := loaderr.As(err); !ok || le.File != "vars.yaml" || le.Line == 0 {
 		t.Fatalf("expected *loaderr.Error with file and line, got %v", err)
 	}
+
+	extremeOv, err := assets.NewOverlayFS(map[string][]byte{
+		"vars.yaml": []byte("version: 1\nvars:\n  - name: player_max_hp\n    kind: int\n    default: 0\n  - name: player_speed\n    kind: float\n    default: 1e300\n  - name: typewriter_chars_per_sec\n    kind: float\n    default: -10\n"),
+	})
+	if err != nil {
+		t.Fatalf("NewOverlayFS: %v", err)
+	}
+	extremeCfg, _, err := loadCryptQuestConfig(extremeOv)
+	if err != nil {
+		t.Fatalf("loadCryptQuestConfig(extreme): %v", err)
+	}
+	if extremeCfg.playerMaxHP < 1 || extremeCfg.playerSpeed <= 0 || extremeCfg.typewriterCharsPerSec <= 0 {
+		t.Fatalf("extreme values were not clamped safely: %+v", extremeCfg)
+	}
 }

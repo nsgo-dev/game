@@ -11,6 +11,11 @@ export const MAX_DECOMPRESSED_BYTES = 131_072
 const SHARE_VERSION = 1
 const EDIT_PREFIX = 'v1.'
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function setSafeOwnProperty(target: Record<string, string>, key: string, value: string): void {
+  Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true })
+}
 
 export type PlaygroundShareDecodeResult =
   | { ok: true; file?: string; edits: Record<string, string> }
@@ -111,19 +116,19 @@ export function diffEditableFiles(defaults: Record<string, string>, current: Rec
   const diff: Record<string, string> = {}
   const keys = Object.keys(defaults).sort()
   for (const name of keys) {
-    if (!Object.hasOwn(current, name)) continue
+    if (FORBIDDEN_KEYS.has(name) || !Object.hasOwn(current, name)) continue
     const val = current[name]!
-    if (val !== defaults[name]) diff[name] = val
+    if (val !== defaults[name]) setSafeOwnProperty(diff, name, val)
   }
   return diff
 }
 
 export async function encodePlaygroundShareHash(file: string | undefined, edits: Record<string, string>): Promise<string> {
-  const keys = Object.keys(edits).sort()
+  const keys = Object.keys(edits).filter((k) => !FORBIDDEN_KEYS.has(k)).sort()
   if (keys.length === 0) {
     return file ? `#${encodeURIComponent(file)}` : ''
   }
-  const canonical: Record<string, string> = {}
+  const canonical: Record<string, string> = Object.create(null) as Record<string, string>
   for (const k of keys) canonical[k] = edits[k]!
   const payload = JSON.stringify({ v: SHARE_VERSION, f: canonical })
   const compressed = await deflateRaw(new TextEncoder().encode(payload))
@@ -202,11 +207,12 @@ export async function decodePlaygroundShareHash(hash: string, allowedEditableFil
   }
 
   const edits: Record<string, string> = Object.create(null) as Record<string, string>
+  const encoder = new TextEncoder()
   for (const [name, content] of Object.entries(obj.f as Record<string, unknown>)) {
-    if (!allowedEditableFiles.has(name)) {
+    if (FORBIDDEN_KEYS.has(name) || !allowedEditableFiles.has(name)) {
       return { ok: false, ...(fileParam ? { file: fileParam } : {}), edits: {}, error: 'invalid' }
     }
-    if (typeof content !== 'string' || content.length > MAX_YAML_BYTES) {
+    if (typeof content !== 'string' || encoder.encode(content).byteLength > MAX_YAML_BYTES) {
       return { ok: false, ...(fileParam ? { file: fileParam } : {}), edits: {}, error: 'invalid' }
     }
     edits[name] = content
@@ -214,6 +220,6 @@ export async function decodePlaygroundShareHash(hash: string, allowedEditableFil
 
   // Copy into a normal plain object with safe own keys.
   const plainEdits: Record<string, string> = {}
-  for (const key of Object.keys(edits)) plainEdits[key] = edits[key]!
+  for (const key of Object.keys(edits)) setSafeOwnProperty(plainEdits, key, edits[key]!)
   return { ok: true, ...(fileParam ? { file: fileParam } : {}), edits: plainEdits }
 }
