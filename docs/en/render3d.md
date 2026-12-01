@@ -1067,9 +1067,34 @@ sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 
 `Build` reuses its storage and does not allocate; `Bounds` and `DrawItem` give the transparent queue a camera-independent box for sorting.
 
-## Render stats, profiler, and GPU budgets
+## Render stats, GPU timing, and GPU budgets
 
-`plan.Stats` (`RenderStats`) reports exact culled/visible counts, draw calls, instanced batches, triangles, vertices, material/pipeline switches, and GPU memory. Track rolling frame timing with `NewFrameProfiler(120)` (`Record`, `AverageFrameTime`, `P95FrameTime`, `FPS`, `PeakDrawCalls`, `PeakTriangles`) and assert budgets in dev builds or tests with `CheckBudget`:
+`plan.Stats` (`RenderStats`) reports exact culled/visible counts, draw calls, instanced batches, triangles, vertices, material/pipeline switches, GPU memory, and optional per-pass GPU durations (`GPUMs` and `Passes []PassTime`).
+
+Measure per-pass GPU execution time alongside CPU frame time with `GPUTimer`:
+
+```go
+timer, err := render3d.NewGPUTimer(cx, dev)
+if errors.Is(err, gpu.ErrUnsupported) {
+	// Device has no GPU timestamp queries; continue without GPU timing.
+	timer = nil
+}
+// Each frame:
+timer.BeginFrame()
+pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+	TimestampQuery: timer.Pass("opaque"),
+})
+// ...
+pass.End()
+frame.Submit()
+for _, pt := range timer.Last() {
+	log.Printf("gpu pass %s: %.2f ms (frame %d)", pt.Label, pt.Ms(), pt.Frame)
+}
+```
+
+`NewGPUTimer` returns `gpu.ErrUnsupported` when `dev.Capabilities().TimestampQueries` is false. Calling `Pass(label)` on a nil timer returns `nil`, so callers do not need conditional branches around render pass descriptors. Repeated uses of the same label in one frame (such as multiple shadow passes) are aggregated under that label, and once labels and pass counts warm up, `BeginFrame`, `Pass`, `Last`, and `TotalDuration` perform zero heap allocations per frame. Call `PostStack3D.SetGPUTimer(timer)` to automatically label active post-processing stages (`"post.ssao"`, `"post.dof"`, `"post.bloom"`, or `"post.blit"`).
+
+Track rolling frame timing with `NewFrameProfiler(120)` (`Record`, `AverageFrameTime`, `P95FrameTime`, `FPS`, `PeakDrawCalls`, `PeakTriangles`) and assert budgets in dev builds or tests with `CheckBudget`:
 
 | Preset | MaxDrawCalls | MaxTriangles | MaxVertices | MaxMaterialSwitches | MaxPipelineSwitches | MaxTextureBytes | MaxBufferBytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1434,7 +1459,7 @@ terrainMesh.Draw(pass)
 
 ## Render pass timing ledger
 
-`GPUTimer` records labeled pass durations for the current frame: call `Begin(label)` and `End(label)` around a pass, read `Last()` for the passes ended so far with their frame number, and call `NextFrame()` to clear the ledger for the next frame. The durations are CPU wall-clock time between the calls; NSGo timestamp queries are not wired in yet, so the ledger does not measure GPU execution time.
+Replaced by NSGo timestamp-query timing in `GPUTimer`; see [Render stats, GPU timing, and GPU budgets](#render-stats-gpu-timing-and-gpu-budgets).
 
 ## Persistent pipeline cache
 

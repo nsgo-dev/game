@@ -3357,8 +3357,10 @@ strings:
   profiler.chart.allocsMax: 峰值 {max} 次分配/帧 · 堆 {heap}
   profiler.chart.assetMemoryOverTime: 资源内存变化
   profiler.chart.budget: 预算 {size}
+  profiler.chart.cpu: CPU
   profiler.chart.disconnected: 未连接 · 连接正在运行的游戏或点击运行以绘制实时指标
   profiler.chart.draw: 绘制
+  profiler.chart.gpu: GPU
   profiler.chart.heap: 堆
   profiler.chart.hitch: 卡顿
   profiler.chart.monitorsEmpty: 未注册命名监视器
@@ -3373,12 +3375,22 @@ strings:
   profiler.col.calls: 调用
   profiler.col.last: 最近
   profiler.col.max: 峰值
+  profiler.col.pass: 通道
+  profiler.col.share: 占比
   profiler.col.zone: 区域
   profiler.connectedLive: 已连接 · 实时
   profiler.disconnected: 未连接
   profiler.errorPrefix: 错误：{error}
   profiler.exportTrace: 导出追踪
   profiler.exportTraceLabel: 将已记录帧导出为 Chrome/Perfetto 追踪 JSON
+  profiler.gpu.boundCPU: CPU 瓶颈
+  profiler.gpu.boundGPU: GPU 瓶颈
+  profiler.gpu.disconnected: 连接正在运行的游戏或点击运行以查看 GPU 通道
+  profiler.gpu.empty: 尚未上报 GPU 通道计时
+  profiler.gpu.passesTitle: GPU 通道 · {count}
+  profiler.gpu.stripSummary: GPU {ms} ms · {bound}
+  profiler.gpu.totalValue: GPU {ms} ms
+  profiler.gpu.unsupported: 此设备不支持 GPU 计时
   profiler.heapSnapshot: 堆快照
   profiler.heapSnapshotLabel: 捕获 Go 堆分配与在用内存快照
   profiler.hideProfiler: 隐藏性能分析器
@@ -3392,18 +3404,22 @@ strings:
   profiler.kpi.frame: 帧耗时
   profiler.kpi.frameSub: 更新 {update} · 绘制 {draw} · p99 {p99}
   profiler.kpi.frameSubEmpty: 更新 — · 绘制 — · p99 —
+  profiler.kpi.frameSubGPU: 更新 {update} · 绘制 {draw} · GPU {gpu}
   profiler.kpi.framesCount: '{count} 帧'
   profiler.kpi.gcSub: 堆 {heap} · {gc} 次 GC · {hitches} 次卡顿
   profiler.kpi.gcSubEmpty: 堆 — · 0 次 GC
   profiler.kpi.memoryBudget: 预算 {budget} · {groups} 个分组
   profiler.kpi.memoryGroups: '{groups} 个分组'
   profiler.kpi.untracked: 未追踪
+  profiler.legendCPU: CPU
+  profiler.legendGPU: GPU
   profiler.legendMissed: 超时 16.7 ms
   profiler.legendOver: 超过 8.3 ms
   profiler.mainChartLabel: 性能分析器时间序列图表
   profiler.metric.allocsGC: 分配与 GC
   profiler.metric.fps: FPS
   profiler.metric.frame: 帧耗时
+  profiler.metric.gpu: GPU
   profiler.metric.memory: 内存
   profiler.metric.monitors: 监视器
   profiler.metric.profiles: 采样

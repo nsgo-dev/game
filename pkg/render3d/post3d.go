@@ -2512,7 +2512,29 @@ type PostStack3D struct {
 	cachedBlitSrc *gpu.Texture
 	cachedBlitBG  *gpu.BindGroup
 
+	gpuTimer *GPUTimer
+	timedRec timedPassRecorder
+
 	closed bool
+}
+
+// SetGPUTimer attaches an optional [GPUTimer] so [PostStack3D.Apply] and
+// [PostStack3D.ApplyScene] automatically label each enabled post-processing
+// pass ("post.ssao", "post.dof", "post.bloom", or "post.blit"). Passing nil
+// disables GPU timing on the stack.
+func (s *PostStack3D) SetGPUTimer(t *GPUTimer) {
+	if s == nil {
+		return
+	}
+	s.gpuTimer = t
+}
+
+// GPUTimer returns the [GPUTimer] attached via [PostStack3D.SetGPUTimer], or nil.
+func (s *PostStack3D) GPUTimer() *GPUTimer {
+	if s == nil {
+		return nil
+	}
+	return s.gpuTimer
 }
 
 // NewPostStack3D creates a scope-owned composable 3D post-processing stack on dev.
@@ -3029,7 +3051,12 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 			s.cachedBlitBG = bg
 		}
 		pipe := postPickPipeline(dstFmt, s.colorFormat, s.blitPipe, s.blitOutPipe)
-		drawPostFullscreen(rec, s.label+".blit", dstColor, pipe, s.cachedBlitBG, s.vb)
+		passRec := rec
+		if s.gpuTimer != nil {
+			s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.blit"}
+			passRec = &s.timedRec
+		}
+		drawPostFullscreen(passRec, s.label+".blit", dstColor, pipe, s.cachedBlitBG, s.vb)
 		return nil
 	}
 
@@ -3051,14 +3078,27 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 			pingNext = !pingNext
 		}
 
+		passRec := rec
 		var err error
 		switch active[i] {
 		case stageSSAO:
-			err = s.ssao.applyTo(dev, rec, cur, depthTex, target, targetFmt)
+			if s.gpuTimer != nil {
+				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.ssao"}
+				passRec = &s.timedRec
+			}
+			err = s.ssao.applyTo(dev, passRec, cur, depthTex, target, targetFmt)
 		case stageDoF:
-			err = s.dof.applyTo(dev, rec, cur, depthTex, target, targetFmt)
+			if s.gpuTimer != nil {
+				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.dof"}
+				passRec = &s.timedRec
+			}
+			err = s.dof.applyTo(dev, passRec, cur, depthTex, target, targetFmt)
 		case stageBloom:
-			err = s.bloom.applyTo(dev, rec, cur, target, targetFmt)
+			if s.gpuTimer != nil {
+				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.bloom"}
+				passRec = &s.timedRec
+			}
+			err = s.bloom.applyTo(dev, passRec, cur, target, targetFmt)
 		}
 		if err != nil {
 			return err

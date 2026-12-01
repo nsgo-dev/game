@@ -44,6 +44,9 @@ func (*Overlay) RecordFrame(time.Duration, time.Duration, time.Duration) {}
 // NoteFrameCause is a no-op in release builds.
 func (*Overlay) NoteFrameCause(string) {}
 
+// NoteFrameGPU is a no-op in release builds.
+func (*Overlay) NoteFrameGPU(time.Duration) {}
+
 // WrapLoop is a no-op in release builds.
 func (*Overlay) WrapLoop(*game.Loop) {}
 

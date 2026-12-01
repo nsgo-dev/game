@@ -3357,8 +3357,10 @@ strings:
   profiler.chart.allocsMax: max {max} allocs/f · heap {heap}
   profiler.chart.assetMemoryOverTime: Asset memory over time
   profiler.chart.budget: budget {size}
+  profiler.chart.cpu: CPU
   profiler.chart.disconnected: Disconnected · connect a running game or press Play to chart live metrics
   profiler.chart.draw: Draw
+  profiler.chart.gpu: GPU
   profiler.chart.heap: Heap
   profiler.chart.hitch: Hitch
   profiler.chart.monitorsEmpty: No named monitors registered
@@ -3373,12 +3375,22 @@ strings:
   profiler.col.calls: CALLS
   profiler.col.last: LAST
   profiler.col.max: MAX
+  profiler.col.pass: PASS
+  profiler.col.share: '%'
   profiler.col.zone: ZONE
   profiler.connectedLive: Connected · live
   profiler.disconnected: Disconnected
   profiler.errorPrefix: 'err: {error}'
   profiler.exportTrace: Export Trace
   profiler.exportTraceLabel: Export recorded frames as Chrome/Perfetto trace JSON
+  profiler.gpu.boundCPU: CPU bound
+  profiler.gpu.boundGPU: GPU bound
+  profiler.gpu.disconnected: Connect a running game or press Play to inspect GPU passes
+  profiler.gpu.empty: No GPU pass timings reported yet
+  profiler.gpu.passesTitle: GPU PASSES · {count}
+  profiler.gpu.stripSummary: GPU {ms} ms · {bound}
+  profiler.gpu.totalValue: GPU {ms} ms
+  profiler.gpu.unsupported: GPU timing not supported on this device
   profiler.heapSnapshot: Heap snapshot
   profiler.heapSnapshotLabel: Capture a Go heap allocation and in-use memory snapshot
   profiler.hideProfiler: Hide Profiler
@@ -3392,18 +3404,22 @@ strings:
   profiler.kpi.frame: FRAME
   profiler.kpi.frameSub: upd {update} · drw {draw} · p99 {p99}
   profiler.kpi.frameSubEmpty: upd — · drw — · p99 —
+  profiler.kpi.frameSubGPU: upd {update} · drw {draw} · gpu {gpu}
   profiler.kpi.framesCount: '{count} frames'
   profiler.kpi.gcSub: heap {heap} · {gc} GC · {hitches} hitches
   profiler.kpi.gcSubEmpty: heap — · 0 GC
   profiler.kpi.memoryBudget: budget {budget} · {groups} groups
   profiler.kpi.memoryGroups: '{groups} groups'
   profiler.kpi.untracked: untracked
+  profiler.legendCPU: CPU
+  profiler.legendGPU: GPU
   profiler.legendMissed: missed 16.7 ms
   profiler.legendOver: over 8.3 ms
   profiler.mainChartLabel: Profiler time-series chart
   profiler.metric.allocsGC: Allocs & GC
   profiler.metric.fps: FPS
   profiler.metric.frame: Frame
+  profiler.metric.gpu: GPU
   profiler.metric.memory: Memory
   profiler.metric.monitors: Monitors
   profiler.metric.profiles: Profiles

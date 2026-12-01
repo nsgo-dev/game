@@ -38,6 +38,8 @@ type (
 	ProfilerSpike = profiler.Spike
 	// ProfilerMonitorSeries is one named runtime monitor's recorded history and selection state in the editor's profiler.
 	ProfilerMonitorSeries = profiler.MonitorSeries
+	// ProfilerGPUPass summarizes one render pass's GPU execution time (last, rolling avg, peak) in the editor's profiler.
+	ProfilerGPUPass = profiler.GPUPassSummary
 	// ProfilerSnapshot is an immutable snapshot of the editor's profiler state for UI rendering and tests.
 	ProfilerSnapshot = profiler.Snapshot
 )
@@ -55,6 +57,8 @@ const (
 	ProfilerMetricMonitors = profiler.MetricMonitors
 	// ProfilerMetricProfiles displays the sampled CPU or heap function table and pprof actions.
 	ProfilerMetricProfiles = profiler.MetricProfiles
+	// ProfilerMetricGPU charts per-pass stacked GPU execution times and lists the per-pass table.
+	ProfilerMetricGPU = profiler.MetricGPU
 
 	// ProfilerSortFlat orders sampled functions by self/flat time or bytes.
 	ProfilerSortFlat = profiler.ProfileSortFlat

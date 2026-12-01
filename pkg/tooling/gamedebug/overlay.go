@@ -41,25 +41,27 @@ type Overlay struct {
 	shapes   ShapeOverlay
 	monitors *Monitors
 
-	visible      bool
-	frameTick    uint64
-	loopTick     uint64
-	scenesTick   uint64
-	scenes       []SceneSnapshot
-	lastScenes   []SceneSnapshot
-	aiTick       uint64
-	aiSnap       AISnapshot
-	hasAI        bool
-	lastAI       AISnapshot
-	netTick      uint64
-	netSnap      NetSnapshot
-	hasNet       bool
-	lastNet      NetSnapshot
-	drawStats    DrawStats
-	hasDrawStats bool
-	pendingCause string
-	loop         *game.Loop
-	keysBound    bool
+	visible       bool
+	frameTick     uint64
+	loopTick      uint64
+	scenesTick    uint64
+	scenes        []SceneSnapshot
+	lastScenes    []SceneSnapshot
+	aiTick        uint64
+	aiSnap        AISnapshot
+	hasAI         bool
+	lastAI        AISnapshot
+	netTick       uint64
+	netSnap       NetSnapshot
+	hasNet        bool
+	lastNet       NetSnapshot
+	drawStats     DrawStats
+	hasDrawStats  bool
+	pendingCause  string
+	pendingGPU    time.Duration
+	hasPendingGPU bool
+	loop          *game.Loop
+	keysBound     bool
 
 	attached  *core.Scope
 	visSig    *core.Signal[bool]
@@ -247,6 +249,18 @@ func (o *Overlay) NoteFrameCause(cause string) {
 	o.pendingCause = cause
 }
 
+// NoteFrameGPU attaches the measured GPU execution duration (for example from render3d.GPUTimer.TotalDuration) to the next frame recorded by RecordFrame. Negative durations are clamped to zero; calling it again before RecordFrame replaces the pending GPU duration.
+func (o *Overlay) NoteFrameGPU(d time.Duration) {
+	if o == nil {
+		return
+	}
+	if d < 0 {
+		d = 0
+	}
+	o.pendingGPU = d
+	o.hasPendingGPU = true
+}
+
 // RecordFrame records one frame's total, update and draw durations into the ring buffer, samples the attached GCMonitor (if any), and refreshes the visible overlay graph.
 func (o *Overlay) RecordFrame(total, update, draw time.Duration) {
 	if o == nil {
@@ -264,7 +278,11 @@ func (o *Overlay) RecordFrame(total, update, draw time.Duration) {
 	}
 	cause := o.pendingCause
 	o.pendingCause = ""
-	o.stats.recordWithCause(total, update, draw, gcHitch, cause)
+	gpuDur := o.pendingGPU
+	hasGPU := o.hasPendingGPU
+	o.pendingGPU = 0
+	o.hasPendingGPU = false
+	o.stats.recordWithCauseAndGPU(total, update, draw, gpuDur, hasGPU, gcHitch, cause)
 	if !o.visible {
 		return
 	}
@@ -508,6 +526,8 @@ func (o *Overlay) ResetStats() {
 		o.opts.DrawCounter.Reset()
 	}
 	o.pendingCause = ""
+	o.pendingGPU = 0
+	o.hasPendingGPU = false
 	if o.visible {
 		o.frameTick++
 		if o.frameSig != nil {

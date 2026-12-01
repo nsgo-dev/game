@@ -492,6 +492,26 @@ type Renderer struct {
 	spotShadowScratch [render3d.SpotShadowUniformSize]byte
 	ptShadowScratch   [render3d.PointShadowUniformSize]byte
 	skyScratch        [skyboxUniformSize]byte
+
+	gpuTimer     *render3d.GPUTimer
+	shadowTarget timedShadowTarget
+	passColors   []gpu.ColorAttachment
+}
+
+type timedShadowTarget struct {
+	target render3d.ShadowPassTarget
+	timer  *render3d.GPUTimer
+	label  string
+}
+
+func (t *timedShadowTarget) BeginRenderPass(desc gpu.RenderPassDesc) *gpu.RenderPass {
+	if t.timer != nil && desc.TimestampQuery == nil {
+		desc.TimestampQuery = t.timer.Pass(t.label)
+		if desc.TimingLabel == "" {
+			desc.TimingLabel = t.label
+		}
+	}
+	return t.target.BeginRenderPass(desc)
 }
 
 // NewRenderer uploads every mesh, texture, material, sky cubemap, IBL prefilter and shadow map of b to dev, scoped to cx, and creates the buffers and pipelines that draw them, through the pipeline cache attached to dev, or one render3d.AttachPipelineCache attaches when dev has none. b's drawables are fixed from here on; their nodes may move, hide and show.
@@ -1238,6 +1258,26 @@ func (r *Renderer) ClusteredLights() *render3d.ClusteredLightSystem {
 	return r.clustered
 }
 
+// SetGPUTimer attaches an optional render3d.GPUTimer so Prepare/PrepareScene
+// populate RenderStats.GPUMs and RenderStats.Passes from completed frames,
+// RecordShadows labels shadow passes as "shadows", and RecordScene labels the
+// "shadows", "sky", "opaque", and "transparent" passes automatically. Passing
+// nil detaches the timer without closing it.
+func (r *Renderer) SetGPUTimer(t *render3d.GPUTimer) {
+	if r == nil {
+		return
+	}
+	r.gpuTimer = t
+}
+
+// GPUTimer returns the render3d.GPUTimer attached via SetGPUTimer, or nil.
+func (r *Renderer) GPUTimer() *render3d.GPUTimer {
+	if r == nil {
+		return nil
+	}
+	return r.gpuTimer
+}
+
 func (r *Renderer) effectiveViewport() (float32, float32) {
 	if r.viewportW > 0 && r.viewportH > 0 {
 		return r.viewportW, r.viewportH
@@ -1394,6 +1434,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		}
 	}
 	r.plan = r.queue.BuildWithOcclusion(viewProj, cam.Pos, r.items, occ)
+	if r.gpuTimer != nil {
+		r.gpuTimer.BeginFrame()
+		r.plan.Stats.Passes = r.gpuTimer.Last()
+		r.plan.Stats.GPUMs = r.gpuTimer.TotalMs()
+	}
 	return r.plan.Stats, nil
 }
 
@@ -1405,13 +1450,18 @@ func (r *Renderer) Plan() render3d.RenderPlan {
 	return r.plan
 }
 
-// RecordShadows records the depth shadow passes for any active shadow-casting lights prepared by PrepareScene into target (a *gpu.Frame or *gpu.Encoder). Call it before BeginRenderPass for the main scene pass. It does nothing when no shadows are active or in ShadingUnlit.
+// RecordShadows records the depth shadow passes for any active shadow-casting lights prepared by PrepareScene into target (a *gpu.Frame or *gpu.Encoder). Call it before BeginRenderPass for the main scene pass. It does nothing when no shadows are active or in ShadingUnlit. When SetGPUTimer is set, shadow passes are timed under the "shadows" label.
 func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 	if r == nil || target == nil || r.cam == nil || r.shading == ShadingUnlit {
 		return
 	}
+	passTarget := target
+	if r.gpuTimer != nil {
+		r.shadowTarget = timedShadowTarget{target: target, timer: r.gpuTimer, label: "shadows"}
+		passTarget = &r.shadowTarget
+	}
 	if r.dirShadowActive && r.dirShadow != nil {
-		if pass := r.dirShadow.BeginShadowPass(r.dev, target); pass != nil {
+		if pass := r.dirShadow.BeginShadowPass(r.dev, passTarget); pass != nil {
 			for i := range r.items {
 				if r.items[i].Blend == render3d.BlendAlphaBlend {
 					continue
@@ -1422,7 +1472,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 		}
 	}
 	if r.spotShadowActive && r.spotShadow != nil {
-		if pass := r.spotShadow.BeginShadowPass(r.dev, target); pass != nil {
+		if pass := r.spotShadow.BeginShadowPass(r.dev, passTarget); pass != nil {
 			for i := range r.items {
 				if r.items[i].Blend == render3d.BlendAlphaBlend {
 					continue
@@ -1434,7 +1484,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 	}
 	if r.ptShadowActive && r.pointShadow != nil {
 		for face := range gpu.CubeFace(render3d.PointShadowFaceCount) {
-			if pass := r.pointShadow.BeginFacePass(r.dev, target, face); pass != nil {
+			if pass := r.pointShadow.BeginFacePass(r.dev, passTarget, face); pass != nil {
 				for i := range r.items {
 					if r.items[i].Blend == render3d.BlendAlphaBlend {
 						continue
@@ -1455,6 +1505,41 @@ func (r *Renderer) DrawSky(pass *gpu.RenderPass) {
 	pass.SetPipeline(r.skyPipe)
 	pass.SetBindGroup(0, r.skyGroup)
 	pass.Draw(3, 0)
+}
+
+func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw) {
+	if len(draws) == 0 {
+		return
+	}
+	pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
+	pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
+	current := -1
+	for _, rd := range draws {
+		di, pi := int(rd.ID>>32), int(uint32(rd.ID))
+		if int(rd.PipelineID) != current {
+			current = int(rd.PipelineID)
+			pass.SetPipeline(r.pipes[r.shading][current])
+		}
+		pass.SetBindGroup(render3d.PBRDrawGroup, r.draws[di][pi].group)
+		pass.SetBindGroup(BaseColorGroup, r.materials[rd.MaterialID])
+		r.meshes[rd.MeshID].Draw(pass)
+	}
+}
+
+// DrawOpaque records the opaque and cutout parts Prepare planned into pass.
+func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
+	if r == nil || pass == nil || r.cam == nil {
+		return
+	}
+	r.drawList(pass, r.plan.Opaque)
+}
+
+// DrawTransparent records the alpha-blended parts Prepare planned into pass, back to front.
+func (r *Renderer) DrawTransparent(pass *gpu.RenderPass) {
+	if r == nil || pass == nil || r.cam == nil {
+		return
+	}
+	r.drawList(pass, r.plan.Transparent)
 }
 
 // Draw records the parts Prepare planned into pass: the opaque and cutout ones first, then the blended ones back to front. pass must have a color attachment of RendererOptions.ColorFormat and a depth attachment of its DepthFormat. It records nothing once the renderer is closed.
@@ -1480,6 +1565,87 @@ func (r *Renderer) Draw(pass *gpu.RenderPass) {
 	}
 	for _, rd := range r.plan.Transparent {
 		draw(rd)
+	}
+}
+
+// RecordScene records the complete prepared scene into target (a *gpu.Frame or *gpu.Encoder):
+// shadow passes followed by sky, opaque, and transparent draws targeting desc.
+//
+// When SetGPUTimer is set, RecordScene splits sky, opaque, and transparent into
+// separate GPU-timed render passes labeled "sky", "opaque", and "transparent"
+// (preserving color and depth across passes with gpu.LoadLoad after the first
+// pass), in addition to "shadows" from RecordShadows. When no GPUTimer is set,
+// sky, opaque, and transparent share a single render pass using desc as given.
+func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.RenderPassDesc) {
+	if r == nil || target == nil || r.cam == nil {
+		return
+	}
+	r.RecordShadows(target)
+	if r.gpuTimer == nil {
+		pass := target.BeginRenderPass(desc)
+		if pass == nil {
+			return
+		}
+		r.DrawSky(pass)
+		r.Draw(pass)
+		pass.End()
+		return
+	}
+
+	r.passColors = append(r.passColors[:0], desc.ColorAttachments...)
+	var depthCopy gpu.DepthStencilAttachment
+	hasDepth := desc.DepthStencil != nil
+	if hasDepth {
+		depthCopy = *desc.DepthStencil
+	}
+
+	makeDesc := func(label string, preserve, keepDepth bool) gpu.RenderPassDesc {
+		d := desc
+		d.Label = label
+		d.TimingLabel = label
+		d.TimestampQuery = r.gpuTimer.Pass(label)
+		if len(r.passColors) > 0 {
+			if preserve {
+				for i := range r.passColors {
+					r.passColors[i].LoadOp = gpu.LoadLoad
+				}
+			}
+			d.ColorAttachments = r.passColors
+		}
+		if hasDepth {
+			if preserve {
+				depthCopy.DepthLoadOp = gpu.LoadLoad
+				depthCopy.StencilLoadOp = gpu.LoadLoad
+			}
+			if keepDepth {
+				depthCopy.DepthStoreOp = gpu.StoreStore
+			} else if desc.DepthStencil != nil {
+				depthCopy.DepthStoreOp = desc.DepthStencil.DepthStoreOp
+			}
+			d.DepthStencil = &depthCopy
+		}
+		return d
+	}
+
+	preserve := false
+	hasTransparent := len(r.plan.Transparent) > 0
+	if r.HasSky() {
+		if pass := target.BeginRenderPass(makeDesc("sky", preserve, true)); pass != nil {
+			r.DrawSky(pass)
+			pass.End()
+			preserve = true
+		}
+	}
+	if pass := target.BeginRenderPass(makeDesc("opaque", preserve, hasTransparent)); pass != nil {
+		r.DrawOpaque(pass)
+		pass.End()
+		preserve = true
+	}
+	if hasTransparent {
+		if pass := target.BeginRenderPass(makeDesc("transparent", preserve, false)); pass != nil {
+			r.DrawTransparent(pass)
+			pass.End()
+		}
 	}
 }
 

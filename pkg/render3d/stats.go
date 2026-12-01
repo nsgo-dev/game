@@ -3,7 +3,7 @@ package render3d
 import "fmt"
 
 // RenderStats captures per-frame culling, batching, state-switch, geometry,
-// and GPU memory telemetry for a [RenderPlan] (#288).
+// GPU memory, and optional GPU pass timing telemetry for a [RenderPlan] (#288, #1439).
 type RenderStats struct {
 	TotalItems       int
 	CulledItems      int
@@ -19,11 +19,19 @@ type RenderStats struct {
 	PipelineSwitches int
 	TextureBytes     uint64
 	BufferBytes      uint64
+	GPUMs            float64
+	Passes           []PassTime
 }
 
 // Add combines s and other, useful when aggregating multiple render passes
 // (for example shadow pass + main pass).
 func (s RenderStats) Add(other RenderStats) RenderStats {
+	var passes []PassTime
+	if n := len(s.Passes) + len(other.Passes); n > 0 {
+		passes = make([]PassTime, 0, n)
+		passes = append(passes, s.Passes...)
+		passes = append(passes, other.Passes...)
+	}
 	return RenderStats{
 		TotalItems:       s.TotalItems + other.TotalItems,
 		CulledItems:      s.CulledItems + other.CulledItems,
@@ -41,12 +49,14 @@ func (s RenderStats) Add(other RenderStats) RenderStats {
 		// same textures and buffers once per pass would fail budget checks.
 		TextureBytes: max(s.TextureBytes, other.TextureBytes),
 		BufferBytes:  max(s.BufferBytes, other.BufferBytes),
+		GPUMs:        s.GPUMs + other.GPUMs,
+		Passes:       passes,
 	}
 }
 
 // Summary returns a concise human-readable diagnostic line for overlays or logs.
 func (s RenderStats) Summary() string {
-	return fmt.Sprintf(
+	base := fmt.Sprintf(
 		"draws=%d (batches=%d transparent=%d) visible=%d/%d (occluded=%d) tris=%d verts=%d switches=pipe:%d/mat:%d mem=tex:%dB/buf:%dB",
 		s.TotalDrawCalls,
 		s.InstancedBatches,
@@ -61,6 +71,10 @@ func (s RenderStats) Summary() string {
 		s.TextureBytes,
 		s.BufferBytes,
 	)
+	if s.GPUMs > 0 || len(s.Passes) > 0 {
+		return fmt.Sprintf("%s gpu=%.2fms", base, s.GPUMs)
+	}
+	return base
 }
 
 // Budget defines upper limits on per-frame draw submission and GPU memory

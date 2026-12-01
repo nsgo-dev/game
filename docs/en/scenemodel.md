@@ -109,6 +109,8 @@ Its shader (`ShaderWGSL`) combines render3d's metallic-roughness direct lighting
 
 `SetShading` switches how `Draw` shades the parts: `ShadingLit`, the default, or `ShadingUnlit`, which draws each surface at its textured base color plus its emissive color and ignores the lights, as an editor's unlit view does; its pipelines are created on the first switch to it.
 
+`SetGPUTimer(timer)` attaches a [`*render3d.GPUTimer`](render3d.md#render-stats-gpu-timing-and-gpu-budgets) to the renderer: `PrepareScene` / `Prepare` advance the timer and populate `RenderStats.GPUMs` and `RenderStats.Passes` from the most recently completed GPU frame, `RecordShadows` labels shadow passes as `"shadows"`, and `RecordScene(frame, desc)` records shadows followed by `"sky"`, `"opaque"`, and `"transparent"` passes (or a single combined main pass when no timer is attached). Call `DrawOpaque` and `DrawTransparent` directly when managing custom render pass boundaries.
+
 ### Light limits per target
 
 `Renderer.PrepareScene` keeps directional lights and the first shadow-casting point and spot lights in the `render3d.LightRig` uniform block, and routes every other visible point and spot light through `render3d.ClusteredLightSystem`:

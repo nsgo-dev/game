@@ -173,7 +173,7 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `game_perf_readout` | `include_history` (opt), `history_limit` (opt), `include_zones` (opt), `zones_limit` (opt) | `fps`, `frame_ms`/`update_ms`/`draw_ms`, percentiles (`p50`/`p95`/`p99`), `draw_calls`/`sprites`/`batches`/`triangles`/`draw_breaks`, `allocs_per_frame`, heap/GC stats, `render3d`, `asset_memory`, latest `monitors`, optional `history` and `zones` |
+| `game_perf_readout` | `include_history` (opt), `history_limit` (opt), `include_zones` (opt), `zones_limit` (opt) | `fps`, `frame_ms`/`update_ms`/`draw_ms`/`gpu_ms`, percentiles (`p50`/`p95`/`p99`), `draw_calls`/`sprites`/`batches`/`triangles`/`draw_breaks`, `allocs_per_frame`, heap/GC stats, `render3d` (including `gpu_ms` and per-pass `passes`), `asset_memory`, latest `monitors`, `sources` (including `gpu_timing`), optional `history` (with `gpu_ms`) and `zones` |
 | `game_perf_zones` | `limit` (opt) | Named `gamedebug.Profiler` zones sorted by recent cost (`last_ms`, `avg_ms`, `max_ms`, `calls`) |
 | `game_perf_monitor` | `name` (req), `limit` (opt) | Chronological sample history and summary (`name`, `unit`, `latest`, `min`, `max`, `avg`, `total_samples`, `samples`) for one named `gamedebug.Monitors` series |
 | `game_perf_reset` | `{}` | Resets overlay frame stats, draw stats, profiler zones, GC monitor history, and named monitor samples |

@@ -283,3 +283,78 @@ func TestProfilerOverlayDisplay(t *testing.T) {
 		t.Fatalf("overlay texts %v missing 4.00ms timing readout", texts)
 	}
 }
+
+func TestProfilerChromeTraceGPUTrack(t *testing.T) {
+	now := time.Unix(1000, 0)
+	p := gamedebug.NewProfiler(10)
+	p.SetNow(func() time.Time { return now })
+	p.StartRecording(2)
+
+	p.BeginFrame()
+	tok := p.Begin("update")
+	now = now.Add(2 * time.Millisecond)
+	p.End(tok)
+	p.RecordGPUPass("shadows", 1500*time.Microsecond)
+	now = now.Add(1500 * time.Microsecond)
+	p.RecordGPUPass("opaque", 3200*time.Microsecond)
+	p.EndFrame()
+
+	var buf bytes.Buffer
+	if err := p.WriteChromeTrace(&buf); err != nil {
+		t.Fatalf("WriteChromeTrace: %v", err)
+	}
+
+	var doc struct {
+		TraceEvents []struct {
+			Name string         `json:"name"`
+			Cat  string         `json:"cat"`
+			Ph   string         `json:"ph"`
+			TID  int            `json:"tid"`
+			Dur  float64        `json:"dur"`
+			Args map[string]any `json:"args"`
+		} `json:"traceEvents"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatalf("decode trace JSON: %v", err)
+	}
+
+	gpuTID := 0
+	var gpuNames []string
+	for _, ev := range doc.TraceEvents {
+		if ev.Ph == "M" && ev.Name == "thread_name" && ev.Args["name"] == "GPU" {
+			gpuTID = ev.TID
+		}
+		if ev.Ph == "X" && ev.Cat == "gpu" {
+			gpuNames = append(gpuNames, ev.Name)
+			if ev.TID != gpuTID {
+				t.Errorf("gpu event %q tid = %d, want %d", ev.Name, ev.TID, gpuTID)
+			}
+		}
+	}
+	if gpuTID == 0 {
+		t.Fatalf("missing GPU thread_name metadata event in trace: %s", buf.String())
+	}
+	if !slices.Equal(gpuNames, []string{"shadows", "opaque"}) {
+		t.Fatalf("gpu events = %v, want [shadows opaque]", gpuNames)
+	}
+}
+
+func TestOverlayNoteFrameGPU(t *testing.T) {
+	dbg := gamedebug.New(gamedebug.Options{})
+	dbg.NoteFrameGPU(5 * time.Millisecond)
+	dbg.RecordFrame(10*time.Millisecond, 2*time.Millisecond, 3*time.Millisecond)
+	dbg.RecordFrame(12*time.Millisecond, 3*time.Millisecond, 4*time.Millisecond)
+
+	s0 := dbg.Stats().At(0)
+	if !s0.HasGPU || s0.GPU != 5*time.Millisecond {
+		t.Fatalf("sample 0 = %+v, want HasGPU=true GPU=5ms", s0)
+	}
+	s1 := dbg.Stats().At(1)
+	if s1.HasGPU || s1.GPU != 0 {
+		t.Fatalf("sample 1 = %+v, want HasGPU=false GPU=0", s1)
+	}
+	avg := dbg.Stats().Average()
+	if !avg.HasGPU || avg.GPU != 5*time.Millisecond {
+		t.Fatalf("average = %+v, want HasGPU=true GPU=5ms", avg)
+	}
+}

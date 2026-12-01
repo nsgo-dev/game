@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -1258,3 +1259,160 @@ func (c *fixtureProfileClient) CallTool(_ context.Context, name string, _ json.R
 }
 
 func (c *fixtureProfileClient) Close() error { return nil }
+
+func TestProfilerGPUTabPassesChartStripBoundAndTraceExport(t *testing.T) {
+	ed := newTestEditor(t)
+	ed.ProfilerPollInterval = time.Hour
+
+	ov := gamedebug.New(gamedebug.Options{})
+	passes := []mcp.PerfPassTime{
+		{Label: "shadows", DurationMs: 3.2, Frame: 1},
+		{Label: "sky", DurationMs: 0.6, Frame: 1},
+		{Label: "opaque", DurationMs: 5.4, Frame: 1},
+		{Label: "transparent", DurationMs: 1.8, Frame: 1},
+		{Label: "post.bloom", DurationMs: 2.1, Frame: 1},
+	}
+
+	bridge := mcp.New(mcp.Config{
+		Overlay: ov,
+		RenderStatsFunc: func() mcp.PerfRender3DStats {
+			return mcp.PerfRender3DStats{
+				TotalDrawCalls: 42,
+				Triangles:      90_000,
+				GPUMs:          13.1,
+				Passes:         passes,
+			}
+		},
+		GPUTimingSupported: func() bool { return true },
+	})
+	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
+
+	// CPU frame time ~4.5 ms while GPU time is ~13.1 ms => clearly GPU bound.
+	for i := range 6 {
+		ov.NoteFrameGPU(time.Duration((12.4 + float64(i)*0.2) * float64(time.Millisecond)))
+		ov.RecordFrame(4500*time.Microsecond, 2000*time.Microsecond, 1800*time.Microsecond)
+	}
+	if err := ed.PollProfiler(context.Background()); err != nil {
+		t.Fatalf("PollProfiler: %v", err)
+	}
+
+	snap := ed.ProfilerSnapshot()
+	if !snap.GPUTimingSupported {
+		t.Fatal("expected GPUTimingSupported == true")
+	}
+	if len(snap.GPUPasses) != 5 {
+		t.Fatalf("GPUPasses len = %d (%+v), want 5", len(snap.GPUPasses), snap.GPUPasses)
+	}
+	if snap.GPUPasses[0].Label != "shadows" || snap.GPUPasses[2].Label != "opaque" || snap.GPUPasses[4].Label != "post.bloom" {
+		t.Fatalf("unexpected GPUPasses order: %+v", snap.GPUPasses)
+	}
+
+	ed.SetProfilerOpen(true)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1280, 820))
+	app.Settle()
+
+	// Frame strip shows CPU vs GPU bound pill.
+	if !app.Exists("id:profiler-strip-gpu-bound") {
+		t.Fatal("expected profiler-strip-gpu-bound pill on frame strip")
+	}
+	if txt := allText(app.Find("id:profiler-strip-gpu-bound")); !strings.Contains(txt, "GPU bound") {
+		t.Fatalf("strip GPU bound pill text = %q, want 'GPU bound'", txt)
+	}
+
+	// Press GPU tab and verify per-pass table and chart render.
+	app.Press("id:profiler-tab-gpu")
+	app.Settle()
+	if ed.ProfilerMetric() != editor.ProfilerMetricGPU {
+		t.Fatalf("ProfilerMetric = %v, want GPU", ed.ProfilerMetric())
+	}
+	if !app.Exists("id:profiler-gpu-passes-panel") {
+		t.Fatal("expected profiler-gpu-passes-panel on GPU tab")
+	}
+	for i := range 5 {
+		if !app.Exists(fmt.Sprintf("id:profiler-gpu-pass-%d", i)) {
+			t.Fatalf("expected profiler-gpu-pass-%d row", i)
+		}
+	}
+	if len(app.Find("id:profiler-chart").Ops) == 0 {
+		t.Fatal("expected stacked GPU chart drawing ops")
+	}
+
+	// Export Chrome trace and verify a dedicated "GPU" track with pass spans.
+	var traceBuf bytes.Buffer
+	if err := ed.ExportProfilerTrace(&traceBuf); err != nil {
+		t.Fatalf("ExportProfilerTrace: %v", err)
+	}
+	var traceDoc struct {
+		TraceEvents []struct {
+			Name string         `json:"name"`
+			Cat  string         `json:"cat"`
+			Ph   string         `json:"ph"`
+			TID  int            `json:"tid"`
+			Dur  float64        `json:"dur"`
+			Args map[string]any `json:"args"`
+		} `json:"traceEvents"`
+	}
+	if err := json.Unmarshal(traceBuf.Bytes(), &traceDoc); err != nil {
+		t.Fatalf("unmarshal exported trace: %v", err)
+	}
+	gpuTID := 0
+	gpuPassesSeen := make(map[string]int)
+	for _, ev := range traceDoc.TraceEvents {
+		if ev.Ph == "M" && ev.Name == "thread_name" && ev.Args["name"] == "GPU" {
+			gpuTID = ev.TID
+		}
+		if ev.Ph == "X" && ev.Cat == "gpu" {
+			gpuPassesSeen[ev.Name]++
+			if ev.TID != gpuTID {
+				t.Errorf("gpu event %q tid = %d, want %d", ev.Name, ev.TID, gpuTID)
+			}
+		}
+	}
+	if gpuTID == 0 {
+		t.Fatalf("exported trace missing GPU thread_name metadata event: %s", traceBuf.String())
+	}
+	for _, want := range []string{"shadows", "sky", "opaque", "transparent", "post.bloom"} {
+		if gpuPassesSeen[want] == 0 {
+			t.Errorf("exported trace missing GPU pass %q (seen=%v)", want, gpuPassesSeen)
+		}
+	}
+}
+
+func TestProfilerGPUUnsupportedMessage(t *testing.T) {
+	ed := newTestEditor(t)
+	ed.ProfilerPollInterval = time.Hour
+
+	ov := gamedebug.New(gamedebug.Options{})
+	ov.RecordFrame(10*time.Millisecond, 4*time.Millisecond, 3*time.Millisecond)
+	bridge := mcp.New(mcp.Config{
+		Overlay: ov,
+		RenderStatsFunc: func() mcp.PerfRender3DStats {
+			return mcp.PerfRender3DStats{TotalDrawCalls: 12}
+		},
+		GPUTimingSupported: func() bool { return false },
+	})
+	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
+	if err := ed.PollProfiler(context.Background()); err != nil {
+		t.Fatalf("PollProfiler: %v", err)
+	}
+
+	ed.SetProfilerOpen(true)
+	ed.SetProfilerMetric(editor.ProfilerMetricGPU)
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1280, 820))
+	app.Settle()
+
+	if app.Exists("id:profiler-strip-gpu-bound") {
+		t.Fatal("strip GPU pill should not appear when timestamp queries are unsupported")
+	}
+	if !app.Exists("id:profiler-gpu-unsupported") {
+		t.Fatal("expected profiler-gpu-unsupported notice when device lacks timestamp queries")
+	}
+	if got := allText(app.Find("id:profiler-gpu-unsupported")); got != "GPU timing not supported on this device" {
+		t.Fatalf("unsupported notice = %q, want %q", got, "GPU timing not supported on this device")
+	}
+}

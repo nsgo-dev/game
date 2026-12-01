@@ -30,8 +30,9 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 	Viewport:        &g.viewport,
 	ViewSizeFunc:    g.currentViewSize,
 	Console:         g.console,
-	Overlay:         g.debugOverlay,
-	RenderStatsFunc: func() mcp.PerfRender3DStats { return mcp.PerfRender3DStats(g.lastRenderStats) },
+	Overlay:            g.debugOverlay,
+	RenderStatsFunc:    g.render3DStats,
+	GPUTimingSupported: func() bool { return g.gpuTimer != nil && g.gpuTimer.Supported() },
 	Assets:          g.assets,
 	Resources:       g.resources,
 	Shaders:         g.shaderReloader,
@@ -230,8 +231,9 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 通过 `Config.Overlay` 传入 [`gamedebug.Overlay`](gamedebug.md)，即可把调试 HUD 显示的帧耗时、绘制统计（`gamedebug.Options.DrawCounter`、`gamedebug.Options.DrawStats` 或 `Overlay.SetDrawStats`）、合批中断原因（`draw_breaks`）、GC 与每帧分配计数（`gamedebug.GCMonitor`）、资源内存（`gamedebug.MemoryTracker`）以及命名计时区间（`gamedebug.Profiler`）以完全一致的数值暴露给智能体。
 
 - `Config.Profiler`、`Config.GC`、`Config.Memory`、`Config.Monitors`、`Config.DrawCounter` 与 `Config.DrawStatsFunc` 既可覆盖 `Config.Overlay` 上的对应组件，也可在不启用浮层时单独使用。
-- `Config.RenderStatsFunc` 会在 `render3d` 字段下附加来自 [`render3d.RenderStats`](render3d.md) 的 3D 裁剪、合批、状态切换与 GPU 内存明细；在未配置 2D 绘制统计来源时，还会自动填充顶层的 `draw_calls`、`batches`、`triangles` 与 `vertices`。`mcp.PerfRender3DStats` 与 `render3d.RenderStats` 字段相同，可直接用 `mcp.PerfRender3DStats(stats)` 转换；`game/mcp` 不导入 `game/render3d`，因此挂接桥接器的 2D 游戏不会链接 3D 渲染器。
-- `game_perf_readout` 始终返回 `sources` 对象，标明哪些遥测来源已启用（`overlay`、`profiler`、`gc`、`memory`、`draw_stats`、`render3d`、`monitors`），并在 `monitors` 字段中列出每个已注册命名监视器的最新值。调用 `game_perf_monitor` 并指定监视器 `name`（以及可选的 `limit`）可获取其时间序采样历史和统计值（`min`、`max`、`avg`、`latest`）。当游戏通过 `Overlay.NoteFrameCause` 标注某帧尖峰的原因时，`history` 条目会附带可选的 `cause` 字符串。
+- `Config.RenderStatsFunc` 会在 `render3d` 字段下附加来自 [`render3d.RenderStats`](render3d.md) 的 3D 裁剪、合批、状态切换、GPU 内存与逐通道 GPU 耗时明细（`gpu_ms`、`passes`）；在未配置 2D 绘制统计或浮层 GPU 耗时来源时，还会自动填充顶层的 `draw_calls`、`batches`、`triangles`、`vertices` 与 `gpu_ms`。`game/mcp` 不导入 `game/render3d`，因此挂接桥接器的 2D 游戏不会链接 3D 渲染器。
+- `Config.GPUTimingSupported` 上报当前 GPU 设备是否支持时间戳查询（`gpu.Device.Capabilities().TimestampQueries`）；未设置时，只要存在 GPU 通道耗时或帧 GPU 耗时，就会自动推断 `sources.gpu_timing` 为 `true`。
+- `game_perf_readout` 始终返回 `sources` 对象，标明哪些遥测来源已启用（`overlay`、`profiler`、`gc`、`memory`、`draw_stats`、`render3d`、`monitors`、`gpu_timing`），并在 `monitors` 字段中列出每个已注册命名监视器的最新值。调用 `game_perf_monitor` 并指定监视器 `name`（以及可选的 `limit`）可获取其时间序采样历史和统计值（`min`、`max`、`avg`、`latest`）。当游戏通过 `Overlay.NoteFrameCause` 或 `Overlay.NoteFrameGPU` 标注帧信息时，`history` 条目会附带可选的 `cause` 字符串与 `gpu_ms` 耗时。
 
 ## 资源检查与热重载
 

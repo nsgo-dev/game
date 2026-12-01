@@ -109,6 +109,8 @@ pass.End()
 
 `SetShading` 切换 `Draw` 对部件的着色方式：默认的 `ShadingLit`，或 `ShadingUnlit`，后者以每个表面带纹理的基础色加自发光色绘制、不考虑光源，就像编辑器的无光照视图那样；它的管线在第一次切换到它时创建。
 
+`SetGPUTimer(timer)` 为渲染器挂接 [`*render3d.GPUTimer`](render3d.md#渲染统计gpu-计时与-gpu-预算)：`PrepareScene` / `Prepare` 会推进计时器并用最近完成的 GPU 帧填充 `RenderStats.GPUMs` 与 `RenderStats.Passes`，`RecordShadows` 将阴影通道标注为 `"shadows"`，而 `RecordScene(frame, desc)` 会依次录制阴影及 `"sky"`、`"opaque"`、`"transparent"` 通道（未挂接计时器时则保持单主通道）。若需自行管理渲染通道边界，也可分别调用 `DrawOpaque` 与 `DrawTransparent`。
+
 ### 各目标平台光源上限
 
 `Renderer.PrepareScene` 将方向光与首个投射阴影的点光和聚光保留在 `render3d.LightRig` uniform 块中，其余所有可见点光与聚光均通过 `render3d.ClusteredLightSystem` 着色：

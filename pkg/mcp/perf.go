@@ -35,6 +35,7 @@ type PerfSources struct {
 	DrawStats bool `json:"draw_stats"`
 	Render3D  bool `json:"render3d"`
 	Monitors  bool `json:"monitors"`
+	GPUTiming bool `json:"gpu_timing"`
 }
 
 // PerfFrameSample is one chronological frame timing entry from the debug overlay's ring buffer.
@@ -42,8 +43,16 @@ type PerfFrameSample struct {
 	FrameMs  float64 `json:"frame_ms"`
 	UpdateMs float64 `json:"update_ms"`
 	DrawMs   float64 `json:"draw_ms"`
+	GPUMs    float64 `json:"gpu_ms,omitempty"`
 	GCHitch  bool    `json:"gc_hitch,omitempty"`
 	Cause    string  `json:"cause,omitempty"`
+}
+
+// PerfPassTime reports one render pass's measured GPU execution duration in milliseconds.
+type PerfPassTime struct {
+	Label      string  `json:"label"`
+	DurationMs float64 `json:"duration_ms"`
+	Frame      uint64  `json:"frame,omitempty"`
 }
 
 // PerfZoneInfo summarizes one named timing scope from gamedebug.Profiler.
@@ -55,22 +64,26 @@ type PerfZoneInfo struct {
 	Calls  int     `json:"calls"`
 }
 
-// PerfRender3DStats is a 3D renderer's per-frame statistics in snake_case JSON form. It has the same fields in the same order as render3d.RenderStats, so a game converts one with mcp.PerfRender3DStats(stats) and game/mcp does not link the 3D renderer.
+// PerfRender3DStats is a 3D renderer's per-frame statistics in snake_case JSON form,
+// mirroring render3d.RenderStats (including optional GPU pass timings) without
+// requiring game/mcp to link game/render3d.
 type PerfRender3DStats struct {
-	TotalItems       int    `json:"total_items"`
-	CulledItems      int    `json:"culled_items"`
-	Occluded         int    `json:"occluded"`
-	VisibleItems     int    `json:"visible_items"`
-	OpaqueDraws      int    `json:"opaque_draws"`
-	TransparentDraws int    `json:"transparent_draws"`
-	InstancedBatches int    `json:"instanced_batches"`
-	TotalDrawCalls   int    `json:"total_draw_calls"`
-	Triangles        uint64 `json:"triangles"`
-	Vertices         uint64 `json:"vertices"`
-	MaterialSwitches int    `json:"material_switches"`
-	PipelineSwitches int    `json:"pipeline_switches"`
-	TextureBytes     uint64 `json:"texture_bytes"`
-	BufferBytes      uint64 `json:"buffer_bytes"`
+	TotalItems       int            `json:"total_items"`
+	CulledItems      int            `json:"culled_items"`
+	Occluded         int            `json:"occluded"`
+	VisibleItems     int            `json:"visible_items"`
+	OpaqueDraws      int            `json:"opaque_draws"`
+	TransparentDraws int            `json:"transparent_draws"`
+	InstancedBatches int            `json:"instanced_batches"`
+	TotalDrawCalls   int            `json:"total_draw_calls"`
+	Triangles        uint64         `json:"triangles"`
+	Vertices         uint64         `json:"vertices"`
+	MaterialSwitches int            `json:"material_switches"`
+	PipelineSwitches int            `json:"pipeline_switches"`
+	TextureBytes     uint64         `json:"texture_bytes"`
+	BufferBytes      uint64         `json:"buffer_bytes"`
+	GPUMs            float64        `json:"gpu_ms,omitempty"`
+	Passes           []PerfPassTime `json:"passes,omitempty"`
 }
 
 // PerfMemoryGroup summarizes tracked asset memory for one gamedebug.MemoryTracker group.
@@ -117,10 +130,12 @@ type PerfReadoutResult struct {
 	FrameMs        float64 `json:"frame_ms"`
 	UpdateMs       float64 `json:"update_ms"`
 	DrawMs         float64 `json:"draw_ms"`
+	GPUMs          float64 `json:"gpu_ms,omitempty"`
 	SampleCount    int     `json:"sample_count"`
 	LatestFrameMs  float64 `json:"latest_frame_ms"`
 	LatestUpdateMs float64 `json:"latest_update_ms"`
 	LatestDrawMs   float64 `json:"latest_draw_ms"`
+	LatestGPUMs    float64 `json:"latest_gpu_ms,omitempty"`
 	MinFrameMs     float64 `json:"min_frame_ms"`
 	MaxFrameMs     float64 `json:"max_frame_ms"`
 	P50FrameMs     float64 `json:"p50_frame_ms"`
@@ -381,6 +396,7 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 	}
 
 	res := PerfReadoutResult{Startup: perfStartup()}
+	var hasOverlayGPU bool
 
 	if ov := b.cfg.Overlay; ov != nil {
 		res.Sources.Overlay = true
@@ -393,17 +409,28 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 			res.FrameMs = durationMs(avg.Total)
 			res.UpdateMs = durationMs(avg.Update)
 			res.DrawMs = durationMs(avg.Draw)
+			if avg.HasGPU {
+				res.GPUMs = durationMs(avg.GPU)
+				hasOverlayGPU = true
+			}
 
 			latest := stats.Latest()
 			res.LatestFrameMs = durationMs(latest.Total)
 			res.LatestUpdateMs = durationMs(latest.Update)
 			res.LatestDrawMs = durationMs(latest.Draw)
+			if latest.HasGPU {
+				res.LatestGPUMs = durationMs(latest.GPU)
+				hasOverlayGPU = true
+			}
 
 			if n > 0 {
 				samples := stats.Samples(make([]gamedebug.FrameSample, 0, n))
 				totals := make([]time.Duration, len(samples))
 				for i, s := range samples {
 					totals[i] = s.Total
+					if s.HasGPU {
+						hasOverlayGPU = true
+					}
 				}
 				slices.Sort(totals)
 				res.MinFrameMs = durationMs(totals[0])
@@ -419,10 +446,15 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 					}
 					hist := make([]PerfFrameSample, 0, len(samples)-start)
 					for _, s := range samples[start:] {
+						var gpuMs float64
+						if s.HasGPU {
+							gpuMs = durationMs(s.GPU)
+						}
 						hist = append(hist, PerfFrameSample{
 							FrameMs:  durationMs(s.Total),
 							UpdateMs: durationMs(s.Update),
 							DrawMs:   durationMs(s.Draw),
+							GPUMs:    gpuMs,
 							GCHitch:  s.GCHitch,
 							Cause:    s.Cause,
 						})
@@ -470,6 +502,30 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 
 	if b.cfg.RenderStatsFunc != nil {
 		rs := b.cfg.RenderStatsFunc()
+		rs.GPUMs = sanitizeJSONFloat(rs.GPUMs)
+		if rs.GPUMs < 0 {
+			rs.GPUMs = 0
+		}
+		if len(rs.Passes) > 0 {
+			passes := make([]PerfPassTime, len(rs.Passes))
+			var sumMs float64
+			for i, pt := range rs.Passes {
+				d := sanitizeJSONFloat(pt.DurationMs)
+				if d < 0 {
+					d = 0
+				}
+				passes[i] = PerfPassTime{
+					Label:      pt.Label,
+					DurationMs: d,
+					Frame:      pt.Frame,
+				}
+				sumMs += d
+			}
+			rs.Passes = passes
+			if rs.GPUMs == 0 && sumMs > 0 {
+				rs.GPUMs = sumMs
+			}
+		}
 		res.Sources.Render3D = true
 		res.Render3D = &rs
 		if !res.Sources.DrawStats {
@@ -478,6 +534,18 @@ func (b *Bridge) handlePerfReadout(_ context.Context, raw json.RawMessage) (any,
 			res.Triangles = rs.Triangles
 			res.Vertices = rs.Vertices
 		}
+		if res.GPUMs == 0 && rs.GPUMs > 0 {
+			res.GPUMs = rs.GPUMs
+		}
+		if res.LatestGPUMs == 0 && rs.GPUMs > 0 {
+			res.LatestGPUMs = rs.GPUMs
+		}
+	}
+
+	if b.cfg.GPUTimingSupported != nil {
+		res.Sources.GPUTiming = b.cfg.GPUTimingSupported()
+	} else if hasOverlayGPU || (res.Render3D != nil && (res.Render3D.GPUMs > 0 || len(res.Render3D.Passes) > 0)) {
+		res.Sources.GPUTiming = true
 	}
 
 	if gc := b.activeGC(); gc != nil {

@@ -30,8 +30,9 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 	Viewport:        &g.viewport,
 	ViewSizeFunc:    g.currentViewSize,
 	Console:         g.console,
-	Overlay:         g.debugOverlay,
-	RenderStatsFunc: func() mcp.PerfRender3DStats { return mcp.PerfRender3DStats(g.lastRenderStats) },
+	Overlay:            g.debugOverlay,
+	RenderStatsFunc:    g.render3DStats,
+	GPUTimingSupported: func() bool { return g.gpuTimer != nil && g.gpuTimer.Supported() },
 	Assets:          g.assets,
 	Resources:       g.resources,
 	Shaders:         g.shaderReloader,
@@ -230,8 +231,9 @@ bridge, err := mcp.Attach(cx, mcp.Config{
 Pass your [`gamedebug.Overlay`](gamedebug.md) via `Config.Overlay` to expose the exact same frame timings, draw statistics (`gamedebug.Options.DrawCounter`, `gamedebug.Options.DrawStats`, or `Overlay.SetDrawStats`), batch-break reasons (`draw_breaks`), GC/allocation counters (`gamedebug.GCMonitor`), asset memory (`gamedebug.MemoryTracker`) and timing scopes (`gamedebug.Profiler`) shown by the on-screen debug HUD.
 
 - `Config.Profiler`, `Config.GC`, `Config.Memory`, `Config.Monitors`, `Config.DrawCounter` and `Config.DrawStatsFunc` override (or work standalone without) `Config.Overlay`.
-- `Config.RenderStatsFunc` attaches detailed 3D culling, batching, state-switch and GPU memory metrics from [`render3d.RenderStats`](render3d.md) under `render3d`, and populates top-level `draw_calls`, `batches`, `triangles` and `vertices` automatically when no 2D draw-stats provider is set. `mcp.PerfRender3DStats` has the same fields as `render3d.RenderStats`, so `mcp.PerfRender3DStats(stats)` converts one; `game/mcp` does not import `game/render3d`, so a 2D game that attaches the bridge does not link the 3D renderer.
-- `game_perf_readout` always includes a `sources` object indicating which telemetry providers are active (`overlay`, `profiler`, `gc`, `memory`, `draw_stats`, `render3d`, `monitors`) and reports the latest value for every registered named monitor under `monitors`. Use `game_perf_monitor` with a monitor's `name` (and optional `limit`) to read its chronological sample history and summary stats (`min`, `max`, `avg`, `latest`). When the game annotates a frame spike via `Overlay.NoteFrameCause`, `history` entries include the optional `cause` string.
+- `Config.RenderStatsFunc` attaches detailed 3D culling, batching, state-switch, GPU memory, and per-pass GPU timing metrics (`gpu_ms`, `passes`) from [`render3d.RenderStats`](render3d.md) under `render3d`, and populates top-level `draw_calls`, `batches`, `triangles`, `vertices`, and `gpu_ms` automatically when no 2D draw-stats or overlay GPU duration is set. `game/mcp` does not import `game/render3d`, so a 2D game that attaches the bridge does not link the 3D renderer.
+- `Config.GPUTimingSupported` reports whether the active GPU device supports timestamp queries (`gpu.Device.Capabilities().TimestampQueries`); when nil, `sources.gpu_timing` is inferred as `true` whenever GPU pass timings or frame GPU durations are present.
+- `game_perf_readout` always includes a `sources` object indicating which telemetry providers are active (`overlay`, `profiler`, `gc`, `memory`, `draw_stats`, `render3d`, `monitors`, `gpu_timing`) and reports the latest value for every registered named monitor under `monitors`. Use `game_perf_monitor` with a monitor's `name` (and optional `limit`) to read its chronological sample history and summary stats (`min`, `max`, `avg`, `latest`). When the game annotates a frame via `Overlay.NoteFrameCause` or `Overlay.NoteFrameGPU`, `history` entries include the optional `cause` string and `gpu_ms` duration.
 
 ## Assets and hot reload
 

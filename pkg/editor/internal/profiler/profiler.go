@@ -79,6 +79,8 @@ const (
 	MetricMonitors
 	// MetricProfiles displays the sampled CPU or heap function table and pprof actions.
 	MetricProfiles
+	// MetricGPU charts stacked per-pass GPU execution times and lists the per-pass table.
+	MetricGPU
 )
 
 // String returns the human-readable label for m.
@@ -96,6 +98,8 @@ func (m Metric) String() string {
 		return "Monitors"
 	case MetricProfiles:
 		return "Profiles"
+	case MetricGPU:
+		return "GPU"
 	default:
 		return "Unknown"
 	}
@@ -114,6 +118,9 @@ type Frame struct {
 	FrameMs            float64
 	UpdateMs           float64
 	DrawMs             float64
+	GPUMs              float64
+	HasGPU             bool
+	GPUPasses          []mcp.PerfPassTime
 	FPS                float64
 	AllocsPerFrame     float64
 	AllocBytesPerFrame float64
@@ -128,6 +135,15 @@ type Frame struct {
 	AssetOverBudget    bool
 	Cause              string
 	Zones              []mcp.PerfZoneInfo
+}
+
+// GPUPassSummary summarizes one render pass's GPU execution time across recent recorded frames.
+type GPUPassSummary struct {
+	Label  string
+	LastMs float64
+	AvgMs  float64
+	MaxMs  float64
+	Frame  uint64
 }
 
 // Spike describes the most prominent frame-time spike in the 60 s strip window.
@@ -159,26 +175,28 @@ type MonitorSeries struct {
 
 // Snapshot is an immutable snapshot of the editor's profiler state for UI rendering and tests.
 type Snapshot struct {
-	Connected         bool
-	InEditorPlay      bool
-	SourceLabel       string
-	Open              bool
-	Metric            Metric
-	HasReadout        bool
-	Readout           mcp.PerfReadoutResult
-	Zones             []mcp.PerfZoneInfo
-	Monitors          []MonitorSeries
-	MonitorSearch     string
-	Recording         bool
-	RecordedFrames    int
-	Frames            []Frame
-	Spike             *Spike
-	LastError         string
-	Profile           *mcp.ProfileResult
-	ProfileRecording  bool
-	ProfileError      string
-	ProfileSortColumn ProfileSortColumn
-	ProfileSortDesc   bool
+	Connected          bool
+	InEditorPlay       bool
+	SourceLabel        string
+	Open               bool
+	Metric             Metric
+	HasReadout         bool
+	Readout            mcp.PerfReadoutResult
+	Zones              []mcp.PerfZoneInfo
+	GPUTimingSupported bool
+	GPUPasses          []GPUPassSummary
+	Monitors           []MonitorSeries
+	MonitorSearch      string
+	Recording          bool
+	RecordedFrames     int
+	Frames             []Frame
+	Spike              *Spike
+	LastError          string
+	Profile            *mcp.ProfileResult
+	ProfileRecording   bool
+	ProfileError       string
+	ProfileSortColumn  ProfileSortColumn
+	ProfileSortDesc    bool
 }
 
 type scopeBoundClient interface {
@@ -546,7 +564,7 @@ func (s *State) SetMetric(metric Metric) {
 	if s == nil {
 		return
 	}
-	if metric < MetricFrame || metric > MetricProfiles {
+	if metric < MetricFrame || metric > MetricGPU {
 		metric = MetricFrame
 	}
 	s.mu.Lock()
@@ -986,20 +1004,58 @@ func (s *State) mergeHistoryLocked(now time.Time, readout mcp.PerfReadoutResult,
 		assetOver = readout.AssetMemory.OverBudget
 	}
 
-	makeFrame := func(sample mcp.PerfFrameSample, withZones bool) Frame {
+	var gpuPasses []mcp.PerfPassTime
+	var latestGPUPassesTotal float64
+	if readout.Render3D != nil && len(readout.Render3D.Passes) > 0 {
+		gpuPasses = slices.Clone(readout.Render3D.Passes)
+		for _, pt := range gpuPasses {
+			latestGPUPassesTotal += pt.DurationMs
+		}
+	}
+
+	makeFrame := func(sample mcp.PerfFrameSample, withDetails bool) Frame {
 		fps := readout.FPS
 		if sample.FrameMs > 0 {
 			fps = 1000.0 / sample.FrameMs
 		}
 		var frameZones []mcp.PerfZoneInfo
-		if withZones && len(zones) > 0 {
+		if withDetails && len(zones) > 0 {
 			frameZones = slices.Clone(zones)
 		}
+		gpuMs := sample.GPUMs
+		var framePasses []mcp.PerfPassTime
+		if withDetails && len(gpuPasses) > 0 {
+			framePasses = slices.Clone(gpuPasses)
+			if gpuMs <= 0 {
+				if readout.LatestGPUMs > 0 {
+					gpuMs = readout.LatestGPUMs
+				} else if readout.GPUMs > 0 {
+					gpuMs = readout.GPUMs
+				} else if latestGPUPassesTotal > 0 {
+					gpuMs = latestGPUPassesTotal
+				}
+			}
+		} else if len(gpuPasses) > 0 && sample.GPUMs > 0 && latestGPUPassesTotal > 0 {
+			// Scale the latest pass proportions to earlier frames in the same batch that reported gpu_ms.
+			scale := sample.GPUMs / latestGPUPassesTotal
+			framePasses = make([]mcp.PerfPassTime, len(gpuPasses))
+			for i, pt := range gpuPasses {
+				framePasses[i] = mcp.PerfPassTime{
+					Label:      pt.Label,
+					DurationMs: pt.DurationMs * scale,
+					Frame:      pt.Frame,
+				}
+			}
+		}
+		hasGPU := sample.GPUMs > 0 || (readout.Sources.GPUTiming && (gpuMs > 0 || len(framePasses) > 0))
 		return Frame{
 			Timestamp:          now,
 			FrameMs:            sample.FrameMs,
 			UpdateMs:           sample.UpdateMs,
 			DrawMs:             sample.DrawMs,
+			GPUMs:              gpuMs,
+			HasGPU:             hasGPU,
+			GPUPasses:          framePasses,
 			FPS:                fps,
 			AllocsPerFrame:     readout.AllocsPerFrame,
 			AllocBytesPerFrame: readout.AllocBytesPerFrame,
@@ -1024,15 +1080,28 @@ func (s *State) mergeHistoryLocked(now time.Time, readout mcp.PerfReadoutResult,
 			isLast := i == len(readout.History)-1
 			s.frames = append(s.frames, makeFrame(readout.History[i], isLast))
 		}
-		if newCount == 0 && len(s.frames) > 0 && len(zones) > 0 {
+		if newCount == 0 && len(s.frames) > 0 {
 			last := &s.frames[len(s.frames)-1]
-			if len(last.Zones) == 0 {
+			if len(zones) > 0 && len(last.Zones) == 0 {
 				last.Zones = slices.Clone(zones)
+			}
+			if len(gpuPasses) > 0 && len(last.GPUPasses) == 0 {
+				last.GPUPasses = slices.Clone(gpuPasses)
+				if last.GPUMs <= 0 {
+					if readout.LatestGPUMs > 0 {
+						last.GPUMs = readout.LatestGPUMs
+					} else if latestGPUPassesTotal > 0 {
+						last.GPUMs = latestGPUPassesTotal
+					}
+				}
+				if readout.Sources.GPUTiming {
+					last.HasGPU = true
+				}
 			}
 		}
 		s.lastHistory = slices.Clone(readout.History)
 		s.lastSampleCount = readout.SampleCount
-	} else if readout.LatestFrameMs > 0 || readout.FrameMs > 0 || len(zones) > 0 {
+	} else if readout.LatestFrameMs > 0 || readout.FrameMs > 0 || len(zones) > 0 || len(gpuPasses) > 0 || readout.GPUMs > 0 {
 		frameMs := readout.LatestFrameMs
 		if frameMs <= 0 {
 			frameMs = readout.FrameMs
@@ -1042,10 +1111,18 @@ func (s *State) mergeHistoryLocked(now time.Time, readout mcp.PerfReadoutResult,
 				frameMs += z.LastMs
 			}
 		}
+		gpuMs := readout.LatestGPUMs
+		if gpuMs <= 0 {
+			gpuMs = readout.GPUMs
+		}
+		if gpuMs <= 0 {
+			gpuMs = latestGPUPassesTotal
+		}
 		sample := mcp.PerfFrameSample{
 			FrameMs:  frameMs,
 			UpdateMs: readout.LatestUpdateMs,
 			DrawMs:   readout.LatestDrawMs,
+			GPUMs:    gpuMs,
 		}
 		if sample.UpdateMs <= 0 {
 			sample.UpdateMs = readout.UpdateMs
@@ -1188,19 +1265,28 @@ func sanitizePerfReadout(r *mcp.PerfReadoutResult) {
 	r.FrameMs = sanitizeNonNegFloat64(r.FrameMs)
 	r.UpdateMs = sanitizeNonNegFloat64(r.UpdateMs)
 	r.DrawMs = sanitizeNonNegFloat64(r.DrawMs)
+	r.GPUMs = sanitizeNonNegFloat64(r.GPUMs)
 	r.LatestFrameMs = sanitizeNonNegFloat64(r.LatestFrameMs)
 	r.LatestUpdateMs = sanitizeNonNegFloat64(r.LatestUpdateMs)
 	r.LatestDrawMs = sanitizeNonNegFloat64(r.LatestDrawMs)
+	r.LatestGPUMs = sanitizeNonNegFloat64(r.LatestGPUMs)
 	r.P99FrameMs = sanitizeNonNegFloat64(r.P99FrameMs)
 	r.FPS = sanitizeNonNegFloat64(r.FPS)
 	r.AllocsPerFrame = sanitizeNonNegFloat64(r.AllocsPerFrame)
 	r.AllocBytesPerFrame = sanitizeNonNegFloat64(r.AllocBytesPerFrame)
 	r.GCLastPauseMs = sanitizeNonNegFloat64(r.GCLastPauseMs)
 	r.GCMaxPauseMs = sanitizeNonNegFloat64(r.GCMaxPauseMs)
+	if r.Render3D != nil {
+		r.Render3D.GPUMs = sanitizeNonNegFloat64(r.Render3D.GPUMs)
+		for i := range r.Render3D.Passes {
+			r.Render3D.Passes[i].DurationMs = sanitizeNonNegFloat64(r.Render3D.Passes[i].DurationMs)
+		}
+	}
 	for i := range r.History {
 		r.History[i].FrameMs = sanitizeNonNegFloat64(r.History[i].FrameMs)
 		r.History[i].UpdateMs = sanitizeNonNegFloat64(r.History[i].UpdateMs)
 		r.History[i].DrawMs = sanitizeNonNegFloat64(r.History[i].DrawMs)
+		r.History[i].GPUMs = sanitizeNonNegFloat64(r.History[i].GPUMs)
 	}
 }
 
@@ -1332,6 +1418,9 @@ func (s *State) Snapshot() Snapshot {
 		if len(frames[i].Zones) > 0 {
 			frames[i].Zones = slices.Clone(frames[i].Zones)
 		}
+		if len(frames[i].GPUPasses) > 0 {
+			frames[i].GPUPasses = slices.Clone(frames[i].GPUPasses)
+		}
 	}
 	zones := slices.Clone(s.zones)
 
@@ -1372,10 +1461,19 @@ func (s *State) Snapshot() Snapshot {
 	}
 	if readout.Render3D != nil {
 		rCopy := *readout.Render3D
+		if len(readout.Render3D.Passes) > 0 {
+			rCopy.Passes = slices.Clone(readout.Render3D.Passes)
+		}
 		readout.Render3D = &rCopy
 	}
 	if len(readout.Monitors) > 0 {
 		readout.Monitors = slices.Clone(readout.Monitors)
+	}
+
+	gpuPasses := summarizeGPUPasses(frames, readout.Render3D)
+	gpuSupported := readout.Sources.GPUTiming
+	if !gpuSupported && len(gpuPasses) > 0 {
+		gpuSupported = true
 	}
 
 	source := s.sourceLabel
@@ -1395,26 +1493,28 @@ func (s *State) Snapshot() Snapshot {
 	}
 
 	return Snapshot{
-		Connected:         s.client != nil,
-		InEditorPlay:      s.inEditorPlay,
-		SourceLabel:       source,
-		Open:              s.open,
-		Metric:            s.metric,
-		HasReadout:        s.hasReadout,
-		Readout:           readout,
-		Zones:             zones,
-		Monitors:          monitors,
-		MonitorSearch:     s.monitorSearch,
-		Recording:         s.recording,
-		RecordedFrames:    s.recordedFrames,
-		Frames:            frames,
-		Spike:             detectSpike(frames),
-		LastError:         s.lastErr,
-		Profile:           profCopy,
-		ProfileRecording:  s.profileRecording,
-		ProfileError:      s.profileErr,
-		ProfileSortColumn: s.profileSortCol,
-		ProfileSortDesc:   s.profileSortDesc,
+		Connected:          s.client != nil,
+		InEditorPlay:       s.inEditorPlay,
+		SourceLabel:        source,
+		Open:               s.open,
+		Metric:             s.metric,
+		HasReadout:         s.hasReadout,
+		Readout:            readout,
+		Zones:              zones,
+		GPUTimingSupported: gpuSupported,
+		GPUPasses:          gpuPasses,
+		Monitors:           monitors,
+		MonitorSearch:      s.monitorSearch,
+		Recording:          s.recording,
+		RecordedFrames:     s.recordedFrames,
+		Frames:             frames,
+		Spike:              detectSpike(frames),
+		LastError:          s.lastErr,
+		Profile:            profCopy,
+		ProfileRecording:   s.profileRecording,
+		ProfileError:       s.profileErr,
+		ProfileSortColumn:  s.profileSortCol,
+		ProfileSortDesc:    s.profileSortDesc,
 	}
 }
 
@@ -1568,6 +1668,23 @@ func (s *State) ExportTrace(w io.Writer) error {
 			}
 		}
 
+		// Record GPU render passes on the dedicated "GPU" Perfetto track aligned to the frame start.
+		if len(f.GPUPasses) > 0 {
+			gpuCursor := frameStart
+			for _, gp := range f.GPUPasses {
+				if gp.Label == "" {
+					continue
+				}
+				dur := msToDuration(gp.DurationMs)
+				clock = gpuCursor
+				prof.RecordGPUPass(gp.Label, dur)
+				gpuCursor = gpuCursor.Add(dur)
+			}
+		} else if f.HasGPU && f.GPUMs > 0 {
+			clock = frameStart
+			prof.RecordGPUPass("gpu", msToDuration(f.GPUMs))
+		}
+
 		if clock.Before(frameEnd) {
 			clock = frameEnd
 		}
@@ -1575,6 +1692,74 @@ func (s *State) ExportTrace(w io.Writer) error {
 	}
 
 	return prof.WriteChromeTrace(w)
+}
+
+func summarizeGPUPasses(frames []Frame, render3dStats *mcp.PerfRender3DStats) []GPUPassSummary {
+	type acc struct {
+		label  string
+		lastMs float64
+		sumMs  float64
+		maxMs  float64
+		count  int
+		frame  uint64
+	}
+	var order []string
+	byLabel := make(map[string]*acc)
+	addSample := func(pt mcp.PerfPassTime) {
+		if pt.Label == "" {
+			return
+		}
+		a, ok := byLabel[pt.Label]
+		if !ok {
+			a = &acc{label: pt.Label}
+			byLabel[pt.Label] = a
+			order = append(order, pt.Label)
+		}
+		a.lastMs = pt.DurationMs
+		a.sumMs += pt.DurationMs
+		if pt.DurationMs > a.maxMs {
+			a.maxMs = pt.DurationMs
+		}
+		a.count++
+		if pt.Frame > 0 {
+			a.frame = pt.Frame
+		}
+	}
+
+	// Summarize over the visible window (last stripBars frames) so avg/max reflect recent gameplay.
+	start := 0
+	if len(frames) > stripBars {
+		start = len(frames) - stripBars
+	}
+	for _, f := range frames[start:] {
+		for _, pt := range f.GPUPasses {
+			addSample(pt)
+		}
+	}
+	if len(order) == 0 && render3dStats != nil {
+		for _, pt := range render3dStats.Passes {
+			addSample(pt)
+		}
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	out := make([]GPUPassSummary, 0, len(order))
+	for _, label := range order {
+		a := byLabel[label]
+		avg := 0.0
+		if a.count > 0 {
+			avg = a.sumMs / float64(a.count)
+		}
+		out = append(out, GPUPassSummary{
+			Label:  a.label,
+			LastMs: a.lastMs,
+			AvgMs:  avg,
+			MaxMs:  a.maxMs,
+			Frame:  a.frame,
+		})
+	}
+	return out
 }
 
 // ExportTraceFile writes the recorded profiler frames as Chrome/Perfetto Trace Event Format JSON to path.

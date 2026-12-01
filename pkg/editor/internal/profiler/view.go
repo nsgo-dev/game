@@ -264,13 +264,14 @@ func StripView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								}),
 							},
 						},
-						// Axis row: −60 s, −30 s, now (or paused).
+						// Axis row: −60 s, −30 s, CPU vs GPU bound readout when supported, and now (or paused).
 						core.View{
 							TestID: "profiler-strip-axis",
 							Style: core.Style{
 								Direction:      core.Row,
 								JustifyContent: core.JustifySpaceBetween,
 								AlignItems:     core.AlignCenter,
+								Gap:            10,
 							},
 							Children: []core.Node{
 								core.Text{
@@ -281,6 +282,64 @@ func StripView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 									Content: st.host.T("profiler.axis30s"),
 									Style:   core.Style{FontSize: 11, Color: p.TextFaint},
 								},
+								core.Dynamic(func(cx *core.Scope) core.Node {
+									s := snap.Get()
+									if !s.GPUTimingSupported {
+										return nil
+									}
+									gpuMs := avgGPUMs(s)
+									if gpuMs <= 0 && len(s.GPUPasses) == 0 {
+										return nil
+									}
+									cpuMs := avgMs(s)
+									gpuBound := isGPUBound(cpuMs, gpuMs)
+									boundKey := "profiler.gpu.boundCPU"
+									fg := p.Accent.Fg
+									bg := ui.Alpha(p.Accent.Fg, 0.12)
+									border := ui.Alpha(p.Accent.Fg, 0.40)
+									if gpuBound {
+										boundKey = "profiler.gpu.boundGPU"
+										fg = p.Warning.Fg
+										bg = ui.Alpha(p.Warning.Fg, 0.14)
+										border = ui.Alpha(p.Warning.Fg, 0.45)
+									}
+									return core.View{
+										TestID: "profiler-strip-gpu-bound",
+										Style: core.Style{
+											Height:       core.Pt(18),
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Gap:          6,
+											Padding:      core.Symmetric(0, 8),
+											CornerRadius: 9,
+											Background:   bg,
+											BorderWidth:  1,
+											BorderColor:  border,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{
+													Width:        core.Pt(8),
+													Height:       core.Pt(2),
+													CornerRadius: 1,
+													Background:   p.Accent.Fg,
+												},
+											},
+											core.Text{
+												Content: st.host.T("profiler.gpu.stripSummary",
+													l10n.Param("ms", fmt.Sprintf("%.1f", gpuMs)),
+													l10n.Param("bound", st.host.T(boundKey)),
+												),
+												Style: core.Style{
+													FontSize:    10.5,
+													FontWeight:  core.FontWeightMedium,
+													FontVariant: core.FontTabularNums,
+													Color:       fg,
+												},
+											},
+										},
+									}
+								}),
 								core.Text{
 									TestID: "profiler-strip-now",
 									ContentFunc: func() string {
@@ -320,6 +379,9 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 	})
 	isProfilesTab := core.NewMemo(cx, func() bool {
 		return snap.Get().Metric == MetricProfiles
+	})
+	isGPUTab := core.NewMemo(cx, func() bool {
+		return snap.Get().Metric == MetricGPU
 	})
 
 	return core.Show{
@@ -597,6 +659,7 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								},
 								core.View{Style: core.Style{Width: core.Pt(8)}},
 								metricTab("profiler-tab-frame", MetricFrame),
+								metricTab("profiler-tab-gpu", MetricGPU),
 								metricTab("profiler-tab-fps", MetricFPS),
 								metricTab("profiler-tab-gc", MetricAllocsGC),
 								metricTab("profiler-tab-memory", MetricMemory),
@@ -700,6 +763,15 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 														s := snap.Get()
 														if !s.HasReadout && len(s.Frames) == 0 {
 															return st.host.T("profiler.kpi.frameSubEmpty")
+														}
+														if s.GPUTimingSupported {
+															if gpuMs := avgGPUMs(s); gpuMs > 0 {
+																return st.host.T("profiler.kpi.frameSubGPU",
+																	l10n.Param("update", fmt.Sprintf("%.1f", s.Readout.UpdateMs)),
+																	l10n.Param("draw", fmt.Sprintf("%.1f", s.Readout.DrawMs)),
+																	l10n.Param("gpu", fmt.Sprintf("%.1f", gpuMs)),
+																)
+															}
 														}
 														return st.host.T("profiler.kpi.frameSub",
 															l10n.Param("update", fmt.Sprintf("%.1f", s.Readout.UpdateMs)),
@@ -823,8 +895,11 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 											},
 										},
 									},
-									// Right column: Profiler zones table (for Frame/FPS/GC/Memory) or searchable grouped Monitors list (for Monitors tab).
+									// Right column: GPU passes table (for GPU tab), searchable grouped Monitors list (for Monitors tab), or Profiler zones table.
 									core.Dynamic(func(cx *core.Scope) core.Node {
+										if isGPUTab.Get() {
+											return gpuPassesRightPanel(st, p, snap)
+										}
 										if isMonitorsTab.Get() {
 											return monitorsRightPanel(st, p, snap)
 										}
@@ -1005,6 +1080,8 @@ func metricLabel(st *State, m Metric) string {
 		return st.host.T("profiler.metric.monitors")
 	case MetricProfiles:
 		return st.host.T("profiler.metric.profiles")
+	case MetricGPU:
+		return st.host.T("profiler.metric.gpu")
 	default:
 		return m.String()
 	}
@@ -1125,6 +1202,9 @@ func drawStripChart(d *core.Drawing, size core.Size, p theme.Palette, s Snapshot
 		if f.FrameMs > maxMs {
 			maxMs = f.FrameMs * 1.1
 		}
+		if s.GPUTimingSupported && f.GPUMs > maxMs {
+			maxMs = f.GPUMs * 1.1
+		}
 	}
 
 	d.Save()
@@ -1197,6 +1277,31 @@ func drawStripChart(d *core.Drawing, size core.Size, p theme.Palette, s Snapshot
 		d.SetFillColor(col).BeginPath().RoundRect(x, h-bh, barW, bh, 1).Fill()
 	}
 
+	// Overlay GPU execution time curve on top of CPU frame bars when supported so CPU vs GPU bound is immediately visible.
+	if s.GPUTimingSupported {
+		started := false
+		d.Save()
+		d.SetStrokeColor(p.Accent.Fg).SetLineWidth(1.75).BeginPath()
+		for i, f := range visible {
+			if !f.HasGPU && f.GPUMs <= 0 {
+				started = false
+				continue
+			}
+			x := float32(startSlot+i)*slotW + barW/2
+			y := yForMs(f.GPUMs)
+			if !started {
+				d.MoveTo(x, y)
+				started = true
+			} else {
+				d.LineTo(x, y)
+			}
+		}
+		if started {
+			d.Stroke()
+		}
+		d.Restore()
+	}
+
 	// Right-edge 2 px "now" playhead bar in text strong.
 	d.SetFillColor(p.TextPrimary).BeginPath().RoundRect(max(float32(0), w-2), 0, 2, h, 1).Fill()
 	d.Restore()
@@ -1215,6 +1320,11 @@ func drawMainChart(st *State, d *core.Drawing, size core.Size, p theme.Palette, 
 
 	if s.Metric == MetricMonitors {
 		drawMonitorsChart(st, d, p, w, h, s)
+		d.Restore()
+		return
+	}
+	if s.Metric == MetricGPU {
+		drawGPUChart(st, d, p, w, h, s)
 		d.Restore()
 		return
 	}
@@ -1237,7 +1347,7 @@ func drawMainChart(st *State, d *core.Drawing, size core.Size, p theme.Palette, 
 
 	switch s.Metric {
 	case MetricFrame:
-		drawFrameBreakdownChart(st, d, p, w, h, frames)
+		drawFrameBreakdownChart(st, d, p, w, h, frames, s.GPUTimingSupported)
 	case MetricFPS:
 		drawFPSChart(d, p, w, h, frames)
 	case MetricAllocsGC:
@@ -1248,13 +1358,20 @@ func drawMainChart(st *State, d *core.Drawing, size core.Size, p theme.Palette, 
 	d.Restore()
 }
 
-func drawFrameBreakdownChart(st *State, d *core.Drawing, p theme.Palette, w, h float32, frames []Frame) {
+func drawFrameBreakdownChart(st *State, d *core.Drawing, p theme.Palette, w, h float32, frames []Frame, showGPU bool) {
 	topPad := float32(18)
 	plotH := max(float32(16), h-topPad)
 	maxMs := 20.0
+	hasGPUData := false
 	for _, f := range frames {
 		if f.FrameMs > maxMs {
 			maxMs = f.FrameMs * 1.1
+		}
+		if showGPU && (f.HasGPU || f.GPUMs > 0) {
+			hasGPUData = true
+			if f.GPUMs > maxMs {
+				maxMs = f.GPUMs * 1.1
+			}
 		}
 	}
 
@@ -1332,14 +1449,520 @@ func drawFrameBreakdownChart(st *State, d *core.Drawing, p theme.Palette, w, h f
 		}
 	}
 
+	if showGPU && hasGPUData {
+		started := false
+		d.Save()
+		d.SetStrokeColor(p.Added.Fg).SetLineWidth(1.75).BeginPath()
+		for i, f := range frames {
+			if !f.HasGPU && f.GPUMs <= 0 {
+				started = false
+				continue
+			}
+			x := float32(startSlot+i)*slotW + barW/2
+			y := yFor(f.GPUMs)
+			if !started {
+				d.MoveTo(x, y)
+				started = true
+			} else {
+				d.LineTo(x, y)
+			}
+		}
+		if started {
+			d.Stroke()
+		}
+		d.Restore()
+	}
+
 	// Compact inline legend in top-right corner using Spec tokens.
 	font := core.Font{Family: core.FontMonospace, Size: 10}
+	if showGPU && hasGPUData {
+		d.SetFillColor(p.Added.Fg).FillRect(w-232, 4, 8, 8)
+		d.SetFillColor(p.TextMuted).FillText(st.host.T("profiler.chart.gpu"), w-220, 12, font)
+	}
 	d.SetFillColor(p.Accent.Fg).FillRect(w-180, 4, 8, 8)
 	d.SetFillColor(p.TextMuted).FillText(st.host.T("profiler.chart.update"), w-168, 12, font)
 	d.SetFillColor(p.Changed.Fg).FillRect(w-116, 4, 8, 8)
 	d.SetFillColor(p.TextMuted).FillText(st.host.T("profiler.chart.draw"), w-104, 12, font)
 	d.SetFillColor(p.Agent.Fg).FillRect(w-64, 4, 8, 8)
 	d.SetFillColor(p.TextMuted).FillText("GC", w-52, 12, font)
+}
+
+func avgGPUMs(s Snapshot) float64 {
+	if s.Readout.GPUMs > 0 {
+		return s.Readout.GPUMs
+	}
+	if s.Readout.Render3D != nil && s.Readout.Render3D.GPUMs > 0 {
+		return s.Readout.Render3D.GPUMs
+	}
+	var sum float64
+	var count int
+	for _, f := range s.Frames {
+		if f.HasGPU || f.GPUMs > 0 {
+			sum += f.GPUMs
+			count++
+		}
+	}
+	if count > 0 {
+		return sum / float64(count)
+	}
+	var passSum float64
+	for _, gp := range s.GPUPasses {
+		passSum += gp.LastMs
+	}
+	return passSum
+}
+
+func isGPUBound(cpuMs, gpuMs float64) bool {
+	return gpuMs > cpuMs
+}
+
+func gpuPassColors(p theme.Palette) []core.Color {
+	return []core.Color{
+		p.Accent.Fg,
+		p.Changed.Fg,
+		p.Added.Fg,
+		p.Agent.Fg,
+		p.Warning.Fg,
+		p.Removed.Fg,
+	}
+}
+
+func drawGPUChart(st *State, d *core.Drawing, p theme.Palette, w, h float32, s Snapshot) {
+	if !s.GPUTimingSupported {
+		msg := st.host.T("profiler.gpu.unsupported")
+		if !s.Connected && !s.HasReadout && len(s.Frames) == 0 {
+			msg = st.host.T("profiler.chart.disconnected")
+		}
+		d.SetFillColor(p.TextFaint).FillText(msg, 12, h/2+4, core.Font{Size: 12})
+		return
+	}
+
+	visibleStart := 0
+	if len(s.Frames) > stripBars {
+		visibleStart = len(s.Frames) - stripBars
+	}
+	frames := s.Frames[visibleStart:]
+	hasAnyGPU := len(s.GPUPasses) > 0
+	for _, f := range frames {
+		if f.HasGPU || f.GPUMs > 0 || len(f.GPUPasses) > 0 {
+			hasAnyGPU = true
+			break
+		}
+	}
+	if !hasAnyGPU {
+		d.SetFillColor(p.TextFaint).FillText(st.host.T("profiler.gpu.empty"), 12, h/2+4, core.Font{Size: 12})
+		return
+	}
+
+	topPad := float32(20)
+	plotH := max(float32(16), h-topPad)
+	maxMs := 20.0
+	for _, f := range frames {
+		gpuSum := f.GPUMs
+		if len(f.GPUPasses) > 0 {
+			var sPass float64
+			for _, gp := range f.GPUPasses {
+				sPass += gp.DurationMs
+			}
+			if sPass > gpuSum {
+				gpuSum = sPass
+			}
+		}
+		if gpuSum > maxMs {
+			maxMs = gpuSum * 1.1
+		}
+		if f.FrameMs > maxMs {
+			maxMs = f.FrameMs * 1.1
+		}
+	}
+
+	yFor := func(ms float64) float32 {
+		r := float32(ms / maxMs)
+		if r < 0 {
+			r = 0
+		}
+		if r > 1 {
+			r = 1
+		}
+		return h - r*plotH
+	}
+
+	// Reference lines at 8.3 ms (dashed) and 16.7 ms (solid).
+	for _, th := range []struct {
+		ms    float64
+		label string
+		dash  bool
+	}{
+		{overThresholdMs, "8.3 ms", true},
+		{missedThresholdMs, "16.7 ms", false},
+	} {
+		y := yFor(th.ms)
+		d.Save()
+		d.SetStrokeColor(p.LineRaised).SetLineWidth(1)
+		if th.dash {
+			d.SetLineDash(3, 3)
+		}
+		d.BeginPath().MoveTo(0, y).LineTo(w, y).Stroke()
+		d.Restore()
+		d.SetFillColor(p.TextFaint).FillText(th.label, 4, max(topPad, y-3), core.Font{Family: core.FontMonospace, Size: 10})
+	}
+
+	// Stable pass label -> color mapping matching the per-pass table on the right.
+	colors := gpuPassColors(p)
+	passColor := make(map[string]core.Color, len(s.GPUPasses))
+	passOrder := make([]string, 0, len(s.GPUPasses))
+	for i, gp := range s.GPUPasses {
+		passColor[gp.Label] = colors[i%len(colors)]
+		passOrder = append(passOrder, gp.Label)
+	}
+
+	slotW := (w - 4) / float32(stripBars)
+	gap := float32(1)
+	if slotW <= 2 {
+		gap = 0
+	}
+	barW := max(float32(1), slotW-gap)
+	startSlot := stripBars - len(frames)
+
+	for i, f := range frames {
+		x := float32(startSlot+i) * slotW
+		if len(f.GPUPasses) > 0 {
+			yTop := h
+			for j, gp := range f.GPUPasses {
+				if gp.DurationMs <= 0 {
+					continue
+				}
+				segH := float32((gp.DurationMs / maxMs) * float64(plotH))
+				if segH < 1 {
+					segH = 1
+				}
+				if yTop-segH < topPad {
+					segH = max(float32(0), yTop-topPad)
+				}
+				if segH <= 0 {
+					continue
+				}
+				col, ok := passColor[gp.Label]
+				if !ok {
+					col = colors[j%len(colors)]
+				}
+				yTop -= segH
+				d.SetFillColor(col).FillRect(x, yTop, barW, segH)
+			}
+		} else if f.HasGPU && f.GPUMs > 0 {
+			bh := float32((f.GPUMs / maxMs) * float64(plotH))
+			if bh < 2 {
+				bh = 2
+			}
+			if bh > plotH {
+				bh = plotH
+			}
+			d.SetFillColor(colors[0]).FillRect(x, h-bh, barW, bh)
+		}
+	}
+
+	// Overlay CPU frame time curve so CPU vs GPU bound is immediately visible against the stacked passes.
+	if len(frames) > 0 {
+		started := false
+		d.Save()
+		d.SetStrokeColor(p.TextSecondary).SetLineWidth(1.5).BeginPath()
+		for i, f := range frames {
+			if f.FrameMs <= 0 {
+				started = false
+				continue
+			}
+			x := float32(startSlot+i)*slotW + barW/2
+			y := yFor(f.FrameMs)
+			if !started {
+				d.MoveTo(x, y)
+				started = true
+			} else {
+				d.LineTo(x, y)
+			}
+		}
+		if started {
+			d.Stroke()
+		}
+		d.Restore()
+	}
+
+	// Inline legend across the top: pass color swatches + CPU line.
+	font := core.Font{Family: core.FontMonospace, Size: 10}
+	lx := float32(4)
+	for _, label := range passOrder {
+		needW := float32(len(label))*6.2 + 22
+		if lx > 4 && lx+needW > w-56 {
+			break
+		}
+		d.SetFillColor(passColor[label]).FillRect(lx, 4, 8, 8)
+		d.SetFillColor(p.TextMuted).FillText(label, lx+12, 12, font)
+		lx += needW
+	}
+	d.SetFillColor(p.TextSecondary).FillRect(w-46, 7, 10, 2)
+	d.SetFillColor(p.TextMuted).FillText(st.host.T("profiler.chart.cpu"), w-32, 12, font)
+}
+
+func gpuPassesRightPanel(st *State, p theme.Palette, snap *core.Memo[Snapshot]) core.Node {
+	passesList := core.Dynamic(func(cx *core.Scope) core.Node {
+		s := snap.Get()
+		if !s.GPUTimingSupported {
+			if !s.Connected && !s.HasReadout && len(s.Frames) == 0 {
+				return core.Text{
+					TestID:  "profiler-gpu-empty",
+					Content: st.host.T("profiler.gpu.disconnected"),
+					Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, Padding: core.Symmetric(8, 0)},
+				}
+			}
+			return core.Text{
+				TestID:  "profiler-gpu-unsupported",
+				Content: st.host.T("profiler.gpu.unsupported"),
+				Style:   core.Style{FontSize: 11.5, Color: p.TextMuted, Padding: core.Symmetric(8, 0)},
+			}
+		}
+		if len(s.GPUPasses) == 0 {
+			msg := st.host.T("profiler.gpu.empty")
+			if !s.Connected {
+				msg = st.host.T("profiler.gpu.disconnected")
+			}
+			return core.Text{
+				TestID:  "profiler-gpu-empty",
+				Content: msg,
+				Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, Padding: core.Symmetric(8, 0)},
+			}
+		}
+
+		colors := gpuPassColors(p)
+		totalLast := 0.0
+		maxCost := 0.0
+		for _, gp := range s.GPUPasses {
+			totalLast += gp.LastMs
+			if gp.LastMs > maxCost {
+				maxCost = gp.LastMs
+			}
+			if gp.AvgMs > maxCost {
+				maxCost = gp.AvgMs
+			}
+		}
+		if maxCost <= 0 {
+			maxCost = 1
+		}
+
+		rows := make([]core.Node, 0, len(s.GPUPasses))
+		for i, gp := range s.GPUPasses {
+			swatch := colors[i%len(colors)]
+			pct := float32(math.Min(100, math.Max(4, (gp.LastMs/maxCost)*100)))
+			share := 0.0
+			if totalLast > 0 {
+				share = (gp.LastMs / totalLast) * 100.0
+			}
+			rows = append(rows, core.View{
+				TestID: fmt.Sprintf("profiler-gpu-pass-%d", i),
+				Style: core.Style{
+					Height:       core.Pt(28),
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          8,
+					Padding:      core.Symmetric(0, 8),
+					CornerRadius: 6,
+					Background:   p.Panel,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{
+							Width:        core.Pt(8),
+							Height:       core.Pt(8),
+							FlexShrink:   core.NoShrink,
+							CornerRadius: 2,
+							Background:   swatch,
+						},
+					},
+					core.Text{
+						Content: gp.Label,
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   11.5,
+							Color:      p.TextSecondary,
+							FlexGrow:   1,
+							FlexShrink: core.Shrink(1),
+							MinWidth:   core.Pt(0),
+							Overflow:   core.Hidden,
+						},
+					},
+					core.View{
+						Style: core.Style{
+							Width:        core.Pt(44),
+							FlexShrink:   core.NoShrink,
+							Height:       core.Pt(6),
+							CornerRadius: 3,
+							Background:   p.LineRaised,
+							Overflow:     core.Hidden,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{
+									Width:        core.Pct(pct),
+									Height:       core.Pct(100),
+									CornerRadius: 3,
+									Background:   swatch,
+								},
+							},
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%.2f ms", gp.LastMs),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextPrimary,
+							Width:       core.Pt(60),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%.2f", gp.AvgMs),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextMuted,
+							Width:       core.Pt(44),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%.2f", gp.MaxMs),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextFaint,
+							Width:       core.Pt(44),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%.0f%%", share),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextFaint,
+							Width:       core.Pt(36),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+				},
+			})
+		}
+		return core.View{Style: core.Style{Gap: 4}, Children: rows}
+	})
+
+	return core.View{
+		TestID: "profiler-gpu-passes-panel",
+		Style: core.Style{
+			Width:        core.Pt(440),
+			FlexShrink:   core.NoShrink,
+			Background:   p.Raised,
+			CornerRadius: 8,
+			BorderWidth:  1,
+			BorderColor:  p.LineRaised,
+			Padding:      core.Symmetric(8, 12),
+			Gap:          8,
+			Overflow:     core.Hidden,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+				},
+				Children: []core.Node{
+					core.Text{
+						TestID: "profiler-gpu-passes-title",
+						ContentFunc: func() string {
+							s := snap.Get()
+							return st.host.T("profiler.gpu.passesTitle", l10n.Param("count", len(s.GPUPasses)))
+						},
+						Style: core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+						},
+					},
+					core.Text{
+						TestID: "profiler-gpu-bound-badge",
+						ContentFunc: func() string {
+							s := snap.Get()
+							if s.LastError != "" {
+								return st.host.T("profiler.errorPrefix", l10n.Param("error", s.LastError))
+							}
+							if s.GPUTimingSupported {
+								gpuMs := avgGPUMs(s)
+								if gpuMs > 0 || len(s.GPUPasses) > 0 {
+									boundKey := "profiler.gpu.boundCPU"
+									if isGPUBound(avgMs(s), gpuMs) {
+										boundKey = "profiler.gpu.boundGPU"
+									}
+									return st.host.T("profiler.gpu.stripSummary",
+										l10n.Param("ms", fmt.Sprintf("%.2f", gpuMs)),
+										l10n.Param("bound", st.host.T(boundKey)),
+									)
+								}
+							}
+							return st.host.T("profiler.recordedFrames", l10n.Param("count", len(s.Frames)))
+						},
+						StyleFunc: func() core.Style {
+							s := snap.Get()
+							c := p.TextFaint
+							if s.LastError != "" {
+								c = p.Removed.Fg
+							} else if s.GPUTimingSupported {
+								gpuMs := avgGPUMs(s)
+								if gpuMs > 0 && isGPUBound(avgMs(s), gpuMs) {
+									c = p.Warning.Fg
+								} else if gpuMs > 0 {
+									c = p.Accent.Fg
+								}
+							}
+							return core.Style{
+								FontSize:    11,
+								FontVariant: core.FontTabularNums,
+								Color:       c,
+							}
+						},
+					},
+				},
+			},
+			core.View{
+				Style: core.Style{
+					Direction:   core.Row,
+					AlignItems:  core.AlignCenter,
+					Gap:         8,
+					Padding:     core.Edges{Left: 8, Right: 8, Bottom: 4},
+					Borders:     core.Edges{Bottom: 1},
+					BorderColor: p.Line,
+				},
+				Children: []core.Node{
+					core.Text{Content: st.host.T("profiler.col.pass"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}},
+					core.View{Style: core.Style{Width: core.Pt(44), FlexShrink: core.NoShrink}},
+					core.Text{Content: st.host.T("profiler.col.last"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(60), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+					core.Text{Content: st.host.T("profiler.col.avg"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(44), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+					core.Text{Content: st.host.T("profiler.col.max"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(44), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+					core.Text{Content: st.host.T("profiler.col.share"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(36), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+				},
+			},
+			ui.ScrollView{
+				Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+				Children: []core.Node{passesList},
+			},
+		},
+	}
 }
 
 func drawFPSChart(d *core.Drawing, p theme.Palette, w, h float32, frames []Frame) {
@@ -2026,9 +2649,11 @@ func snapshotsEqual(a, b Snapshot) bool {
 		a.ProfileError != b.ProfileError ||
 		a.ProfileSortColumn != b.ProfileSortColumn ||
 		a.ProfileSortDesc != b.ProfileSortDesc ||
+		a.GPUTimingSupported != b.GPUTimingSupported ||
 		len(a.Frames) != len(b.Frames) ||
 		len(a.Monitors) != len(b.Monitors) ||
-		!slices.Equal(a.Zones, b.Zones) {
+		!slices.Equal(a.Zones, b.Zones) ||
+		!slices.Equal(a.GPUPasses, b.GPUPasses) {
 		return false
 	}
 	if !profileResultsEqual(a.Profile, b.Profile) {
@@ -2051,6 +2676,8 @@ func snapshotsEqual(a, b Snapshot) bool {
 	}
 	if a.Readout.SampleCount != b.Readout.SampleCount ||
 		a.Readout.FrameMs != b.Readout.FrameMs ||
+		a.Readout.GPUMs != b.Readout.GPUMs ||
+		a.Readout.Sources.GPUTiming != b.Readout.Sources.GPUTiming ||
 		a.Readout.P99FrameMs != b.Readout.P99FrameMs ||
 		a.Readout.FPS != b.Readout.FPS ||
 		a.Readout.AllocsPerFrame != b.Readout.AllocsPerFrame ||
@@ -2061,7 +2688,7 @@ func snapshotsEqual(a, b Snapshot) bool {
 	}
 	if len(a.Frames) > 0 {
 		la, lb := a.Frames[len(a.Frames)-1], b.Frames[len(b.Frames)-1]
-		if la.FrameMs != lb.FrameMs || la.UpdateMs != lb.UpdateMs || la.DrawMs != lb.DrawMs || la.Cause != lb.Cause || la.GCHitch != lb.GCHitch {
+		if la.FrameMs != lb.FrameMs || la.UpdateMs != lb.UpdateMs || la.DrawMs != lb.DrawMs || la.GPUMs != lb.GPUMs || la.HasGPU != lb.HasGPU || la.Cause != lb.Cause || la.GCHitch != lb.GCHitch {
 			return false
 		}
 	}

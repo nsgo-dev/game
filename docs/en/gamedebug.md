@@ -190,6 +190,7 @@ Pass `Sound: mixer` in `gamedebug.Options` to show live active/fading voice coun
 - `overlay.ResetStats()` clears the frame-time ring buffer and any pushed draw statistics and refreshes the HUD. An `Options.DrawStats` callback keeps reporting.
 - `GCMonitor.Reset()` clears the GC frame history, hitch count, pause peaks and per-frame allocation averages, and re-reads the runtime counters so the next frame is measured from that point (see [GC and frame allocations](gc-and-allocations.md)).
 - `Profiler.Reset()` clears every timing scope's accumulated timings and history. Scope names keep their IDs, so a scope still open across the reset is charged to its own name, and a trace recording started with `StartRecording` keeps running and keeps its events.
+- `Overlay.NoteFrameGPU(d)` attaches the frame's measured GPU execution duration (for example from [`render3d.GPUTimer.TotalDuration`](render3d.md#render-stats-gpu-timing-and-gpu-budgets)) to the next `RecordFrame` sample so `FrameSample.GPU` and `game_perf_readout` history entries report `gpu_ms` beside CPU timings. `Profiler.RecordGPUPass(label, dur)` appends GPU render-pass spans to a dedicated `"GPU"` track in `WriteChromeTrace` with zero steady-state allocations. Both compile to no-ops under `-tags release`.
 - `Monitors.Reset()` clears all sampled monitor histories while keeping registered series intact.
 
 [`game/mcp`](mcp.md)'s `game_perf_reset` calls all four.

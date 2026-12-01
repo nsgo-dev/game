@@ -1067,9 +1067,34 @@ sword.Draw(d, basis, cam.ViewProj(), viewportBounds)
 
 `Build` 复用内部存储，不产生分配；`Bounds` 与 `DrawItem` 为透明队列提供与相机无关的包围盒用于排序。
 
-## 渲染统计、分析器与 GPU 预算
+## 渲染统计、GPU 计时与 GPU 预算
 
-`plan.Stats`（`RenderStats`）精确记录裁剪/可见物体数、DrawCall 数、实例化批次数、三角形与顶点数、材质/管线切换次数及显存占用。用 `NewFrameProfiler(120)` 统计滑动窗口帧耗时（`Record`、`AverageFrameTime`、`P95FrameTime`、`FPS`、`PeakDrawCalls`、`PeakTriangles`），并用 `CheckBudget` 在开发构建或 CI 测试中校验预算：
+`plan.Stats`（`RenderStats`）精确记录裁剪/可见物体数、DrawCall 数、实例化批次数、三角形与顶点数、材质/管线切换次数、显存占用以及可选的逐通道 GPU 执行耗时（`GPUMs` 与 `Passes []PassTime`）。
+
+使用 `GPUTimer` 在 CPU 帧耗时之外测量每个渲染通道的 GPU 执行时间：
+
+```go
+timer, err := render3d.NewGPUTimer(cx, dev)
+if errors.Is(err, gpu.ErrUnsupported) {
+	// 当前设备不支持 GPU 时间戳查询，继续无 GPU 计时运行。
+	timer = nil
+}
+// 每帧：
+timer.BeginFrame()
+pass := frame.BeginRenderPass(gpu.RenderPassDesc{
+	TimestampQuery: timer.Pass("opaque"),
+})
+// ...
+pass.End()
+frame.Submit()
+for _, pt := range timer.Last() {
+	log.Printf("gpu pass %s: %.2f ms (frame %d)", pt.Label, pt.Ms(), pt.Frame)
+}
+```
+
+当 `dev.Capabilities().TimestampQueries` 为 `false` 时，`NewGPUTimer` 直接返回 `gpu.ErrUnsupported`。对 `nil` 计时器调用 `Pass(label)` 会安全返回 `nil`，调用方无需在渲染通道描述处写条件分支。同一帧中重复使用同一标签（例如多个阴影通道）会自动汇总到该标签下；预热完成后，`BeginFrame`、`Pass`、`Last` 与 `TotalDuration` 在稳态下每帧零堆分配。调用 `PostStack3D.SetGPUTimer(timer)` 可自动为启用的后处理阶段标注通道名（`"post.ssao"`、`"post.dof"`、`"post.bloom"` 或 `"post.blit"`）。
+
+用 `NewFrameProfiler(120)` 统计滑动窗口帧耗时（`Record`、`AverageFrameTime`、`P95FrameTime`、`FPS`、`PeakDrawCalls`、`PeakTriangles`），并用 `CheckBudget` 在开发构建或 CI 测试中校验预算：
 
 | 预设 | MaxDrawCalls | MaxTriangles | MaxVertices | MaxMaterialSwitches | MaxPipelineSwitches | MaxTextureBytes | MaxBufferBytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1434,7 +1459,7 @@ terrainMesh.Draw(pass)
 
 ## 渲染通道计时账本
 
-`GPUTimer` 记录当前帧中带标签的通道耗时：在通道前后调用 `Begin(label)` 和 `End(label)`，`Last()` 返回目前已结束的通道及其帧号，`NextFrame()` 清空账本进入下一帧。耗时是两次调用之间的 CPU 挂钟时间；NSGo 时间戳查询尚未接入，因此账本并不测量 GPU 执行时间。
+现已接入 NSGo 时间戳查询，详见 [渲染统计、GPU 计时与 GPU 预算](#渲染统计gpu-计时与-gpu-预算)。
 
 ## 持久化管线缓存
 

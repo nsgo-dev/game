@@ -343,12 +343,43 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 		BufferBytes:      4 << 20,
 	}
 
+	toMCPStats := func(s render3d.RenderStats) mcp.PerfRender3DStats {
+		out := mcp.PerfRender3DStats{
+			TotalItems:       s.TotalItems,
+			CulledItems:      s.CulledItems,
+			Occluded:         s.Occluded,
+			VisibleItems:     s.VisibleItems,
+			OpaqueDraws:      s.OpaqueDraws,
+			TransparentDraws: s.TransparentDraws,
+			InstancedBatches: s.InstancedBatches,
+			TotalDrawCalls:   s.TotalDrawCalls,
+			Triangles:        s.Triangles,
+			Vertices:         s.Vertices,
+			MaterialSwitches: s.MaterialSwitches,
+			PipelineSwitches: s.PipelineSwitches,
+			TextureBytes:     s.TextureBytes,
+			BufferBytes:      s.BufferBytes,
+			GPUMs:            s.GPUMs,
+		}
+		if len(s.Passes) > 0 {
+			out.Passes = make([]mcp.PerfPassTime, len(s.Passes))
+			for i, pt := range s.Passes {
+				out.Passes[i] = mcp.PerfPassTime{
+					Label:      pt.Label,
+					DurationMs: pt.Ms(),
+					Frame:      pt.Frame,
+				}
+			}
+		}
+		return out
+	}
+
 	t.Run("RenderStatsFuncOnly", func(t *testing.T) {
 		var cx *core.Scope
 		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
 			cx = scope
 			if _, err := mcp.Attach(cx, mcp.Config{
-				RenderStatsFunc: func() mcp.PerfRender3DStats { return mcp.PerfRender3DStats(r3d) },
+				RenderStatsFunc: func() mcp.PerfRender3DStats { return toMCPStats(r3d) },
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -356,7 +387,7 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 		})
 
 		res := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, nil)
-		if !res.Sources.Render3D || res.Sources.Overlay || res.Sources.DrawStats {
+		if !res.Sources.Render3D || res.Sources.Overlay || res.Sources.DrawStats || res.Sources.GPUTiming {
 			t.Fatalf("sources = %+v, want only render3d=true", res.Sources)
 		}
 		// Top-level draw counts inherit from RenderStatsFunc when no 2D DrawStats is set.
@@ -377,7 +408,7 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 				DrawStatsFunc: func() gamedebug.DrawStats {
 					return gamedebug.DrawStats{DrawCalls: 5, Sprites: 80, Batches: 2, Triangles: 160, Vertices: 320}
 				},
-				RenderStatsFunc: func() mcp.PerfRender3DStats { return mcp.PerfRender3DStats(r3d) },
+				RenderStatsFunc: func() mcp.PerfRender3DStats { return toMCPStats(r3d) },
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -394,6 +425,81 @@ func TestPerfRender3DAndStandaloneProviders(t *testing.T) {
 		}
 		if res.Render3D == nil || res.Render3D.TotalDrawCalls != 16 || res.Render3D.Triangles != 48_000 {
 			t.Fatalf("render3d = %+v, want full 3D breakdown", res.Render3D)
+		}
+	})
+
+	t.Run("GPUTimingsMirroredInReadoutAndHistory", func(t *testing.T) {
+		ov := gamedebug.New(gamedebug.Options{})
+		ov.NoteFrameGPU(6500 * time.Microsecond)
+		ov.RecordFrame(10*time.Millisecond, 2*time.Millisecond, 2*time.Millisecond)
+		ov.NoteFrameGPU(7500 * time.Microsecond)
+		ov.RecordFrame(12*time.Millisecond, 2*time.Millisecond, 3*time.Millisecond)
+
+		timedR3D := r3d
+		timedR3D.GPUMs = 7.5
+		timedR3D.Passes = []render3d.PassTime{
+			{Label: "shadows", Duration: 2500 * time.Microsecond, Frame: 2},
+			{Label: "opaque", Duration: 5000 * time.Microsecond, Frame: 2},
+		}
+
+		var cx *core.Scope
+		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+			cx = scope
+			if _, err := mcp.Attach(cx, mcp.Config{
+				Overlay:            ov,
+				RenderStatsFunc:    func() mcp.PerfRender3DStats { return toMCPStats(timedR3D) },
+				GPUTimingSupported: func() bool { return true },
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return core.View{}
+		})
+
+		res := callTool[mcp.PerfReadoutResult](t, app, cx, mcp.ToolPerfReadout, map[string]any{"include_history": true})
+		if !res.Sources.GPUTiming {
+			t.Fatalf("sources.gpu_timing = false, want true")
+		}
+		if res.GPUMs != 7.0 || res.LatestGPUMs != 7.5 {
+			t.Fatalf("top-level gpu_ms/latest = (%.2f, %.2f), want (7.00, 7.50)", res.GPUMs, res.LatestGPUMs)
+		}
+		if len(res.History) != 2 || res.History[0].GPUMs != 6.5 || res.History[1].GPUMs != 7.5 {
+			t.Fatalf("history gpu_ms = %+v, want [6.5 7.5]", res.History)
+		}
+		if res.Render3D == nil || len(res.Render3D.Passes) != 2 || res.Render3D.Passes[0].Label != "shadows" || res.Render3D.Passes[1].DurationMs != 5.0 {
+			t.Fatalf("render3d.passes = %+v, want [shadows:2.5 opaque:5.0]", res.Render3D)
+		}
+	})
+
+	t.Run("GPUTimingUnsupportedReportsFalseAndOmitsGPUMs", func(t *testing.T) {
+		ov := gamedebug.New(gamedebug.Options{})
+		ov.RecordFrame(10*time.Millisecond, 2*time.Millisecond, 2*time.Millisecond)
+
+		var cx *core.Scope
+		app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+			cx = scope
+			if _, err := mcp.Attach(cx, mcp.Config{
+				Overlay:            ov,
+				RenderStatsFunc:    func() mcp.PerfRender3DStats { return toMCPStats(r3d) },
+				GPUTimingSupported: func() bool { return false },
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return core.View{}
+		})
+
+		raw, err := callToolRaw(t, app, cx, mcp.ToolPerfReadout, map[string]any{"include_history": true})
+		if err != nil {
+			t.Fatalf("game_perf_readout: %v", err)
+		}
+		if strings.Contains(string(raw), `"gpu_ms"`) {
+			t.Fatalf("expected gpu_ms omitted when unsupported, got %s", raw)
+		}
+		var res mcp.PerfReadoutResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if res.Sources.GPUTiming {
+			t.Fatalf("sources.gpu_timing = true, want false")
 		}
 	})
 

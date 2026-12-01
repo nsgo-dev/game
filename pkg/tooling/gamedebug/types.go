@@ -85,6 +85,10 @@ type FrameSample struct {
 	Update time.Duration
 	// Draw is the time spent drawing the frame.
 	Draw time.Duration
+	// GPU is the measured GPU execution time for the frame when available from timestamp queries.
+	GPU time.Duration
+	// HasGPU reports whether GPU was measured for this frame.
+	HasGPU bool
 	// GCHitch reports whether a GC pause occurred during this frame.
 	GCHitch bool
 	// Cause is an optional short explanation of a frame-time spike (such as shader compilation or asset streaming) when known by the game.

@@ -190,6 +190,7 @@ monitors.Add("game/enemies_alive", "count", func() float64 { return float64(enem
 - `overlay.ResetStats()` 清空帧耗时环形缓冲区和已推送的绘制统计，并刷新 HUD。`Options.DrawStats` 回调会继续提供数值。
 - `GCMonitor.Reset()` 清空 GC 帧历史、卡顿计数、停顿峰值和每帧分配均值，并重新读取运行时计数器，下一帧从此刻开始计量（见 [GC 与帧分配预算](gc-and-allocations.md)）。
 - `Profiler.Reset()` 清空每个计时区间累积的耗时和历史。区间名保留原有 ID，因此跨越重置仍未结束的区间会计入它自己的名字；通过 `StartRecording` 开始的追踪录制会继续进行，已录制的事件也会保留。
+- `Overlay.NoteFrameGPU(d)` 将当前帧测得的 GPU 执行耗时（例如来自 [`render3d.GPUTimer.TotalDuration`](render3d.md#渲染统计gpu-计时与-gpu-预算)）附加到下一次 `RecordFrame` 采样中，使 `FrameSample.GPU` 与 `game_perf_readout` 历史记录可在 CPU 耗时旁上报 `gpu_ms`；`Profiler.RecordGPUPass(label, dur)` 会以零稳态分配把 GPU 渲染通道耗时写入 `WriteChromeTrace` 的独立 `"GPU"` 轨道。两者在 `-tags release` 下均编译为空操作。
 - `Monitors.Reset()` 清空所有监视器的采样历史，同时保留已注册的序列。
 
 [`game/mcp`](mcp.md) 的 `game_perf_reset` 会依次调用这四者。

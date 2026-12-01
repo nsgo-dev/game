@@ -66,6 +66,13 @@ type recordedCounter struct {
 	value     float64
 }
 
+type recordedGPUPass struct {
+	passID  int
+	startNs int64
+	durNs   int64
+	frame   int
+}
+
 // Profiler records named timing scopes per frame with zero steady-state allocations, produces top-scope summaries for Overlay, emits optional runtime/trace regions, and exports Chrome/Perfetto Trace Event Format JSON.
 type Profiler struct {
 	mu sync.Mutex
@@ -78,6 +85,8 @@ type Profiler struct {
 	scopes       []scopeRecord
 	counterIndex map[string]int
 	counters     []counterRecord
+	gpuPassIndex map[string]int
+	gpuPasses    []string
 
 	inFrame         bool
 	completedFrames int
@@ -90,6 +99,7 @@ type Profiler struct {
 	recordStartNs     int64
 	events            []recordedEvent
 	counterEvents     []recordedCounter
+	gpuEvents         []recordedGPUPass
 }
 
 // NewProfiler returns a Profiler capable of recording up to maxRecordedFrames frames (defaulting to 300 when <= 0).
@@ -104,6 +114,8 @@ func NewProfiler(maxRecordedFrames int) *Profiler {
 		scopes:            make([]scopeRecord, 0, 32),
 		counterIndex:      make(map[string]int, 16),
 		counters:          make([]counterRecord, 0, 16),
+		gpuPassIndex:      make(map[string]int, 16),
+		gpuPasses:         make([]string, 0, 16),
 		maxRecordedFrames: maxRecordedFrames,
 	}
 }
@@ -293,6 +305,41 @@ func (p *Profiler) StartRecording(frames int) {
 	} else {
 		p.counterEvents = p.counterEvents[:0]
 	}
+	wantGPUCap := frames * 8
+	if cap(p.gpuEvents) < wantGPUCap {
+		p.gpuEvents = make([]recordedGPUPass, 0, wantGPUCap)
+	} else {
+		p.gpuEvents = p.gpuEvents[:0]
+	}
+	p.mu.Unlock()
+}
+
+// RecordGPUPass appends one GPU render pass timing span for the dedicated "GPU" track in Chrome/Perfetto trace export while recording is active.
+// Once a pass label has been seen and the recording buffer is sized, RecordGPUPass allocates nothing.
+func (p *Profiler) RecordGPUPass(label string, dur time.Duration) {
+	if p == nil || label == "" {
+		return
+	}
+	if dur < 0 {
+		dur = 0
+	}
+	p.mu.Lock()
+	if !p.recording {
+		p.mu.Unlock()
+		return
+	}
+	id, ok := p.gpuPassIndex[label]
+	if !ok {
+		id = len(p.gpuPasses)
+		p.gpuPassIndex[label] = id
+		p.gpuPasses = append(p.gpuPasses, label)
+	}
+	p.gpuEvents = append(p.gpuEvents, recordedGPUPass{
+		passID:  id,
+		startNs: p.nowNs(),
+		durNs:   dur.Nanoseconds(),
+		frame:   p.recordedFrames + 1,
+	})
 	p.mu.Unlock()
 }
 
@@ -480,6 +527,10 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 	copy(counters, p.counters)
 	counterEvents := make([]recordedCounter, len(p.counterEvents))
 	copy(counterEvents, p.counterEvents)
+	gpuPasses := make([]string, len(p.gpuPasses))
+	copy(gpuPasses, p.gpuPasses)
+	gpuEvents := make([]recordedGPUPass, len(p.gpuEvents))
+	copy(gpuEvents, p.gpuEvents)
 	baseNs := p.recordStartNs
 	p.mu.Unlock()
 
@@ -493,6 +544,11 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 			baseNs = ev.tsNs
 		}
 	}
+	for _, ev := range gpuEvents {
+		if ev.startNs < baseNs {
+			baseNs = ev.startNs
+		}
+	}
 
 	usedScopes := make([]bool, len(names))
 	for _, ev := range events {
@@ -501,7 +557,7 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 		}
 	}
 
-	traceEvents := make([]any, 0, len(names)+len(events)+len(counterEvents))
+	traceEvents := make([]any, 0, len(names)+len(events)+len(counterEvents)+len(gpuEvents)+1)
 	const pid = 1
 	for id, used := range usedScopes {
 		if !used {
@@ -513,6 +569,16 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 			PID:  pid,
 			TID:  id + 1,
 			Args: map[string]any{"name": names[id]},
+		})
+	}
+	gpuTID := len(names) + 1
+	if len(gpuEvents) > 0 {
+		traceEvents = append(traceEvents, chromeMetaEvent{
+			Name: "thread_name",
+			Ph:   "M",
+			PID:  pid,
+			TID:  gpuTID,
+			Args: map[string]any{"name": "GPU"},
 		})
 	}
 	for _, ev := range events {
@@ -538,6 +604,31 @@ func (p *Profiler) WriteChromeTrace(w io.Writer) error {
 			Args: map[string]any{
 				"frame": ev.frame,
 				"depth": ev.depth,
+			},
+		})
+	}
+	for _, ev := range gpuEvents {
+		if ev.passID < 0 || ev.passID >= len(gpuPasses) {
+			continue
+		}
+		tsUs := float64(ev.startNs-baseNs) / 1000.0
+		if tsUs < 0 {
+			tsUs = 0
+		}
+		durUs := float64(ev.durNs) / 1000.0
+		if durUs < 0 {
+			durUs = 0
+		}
+		traceEvents = append(traceEvents, chromeCompleteEvent{
+			Name: gpuPasses[ev.passID],
+			Cat:  "gpu",
+			Ph:   "X",
+			Ts:   tsUs,
+			Dur:  durUs,
+			PID:  pid,
+			TID:  gpuTID,
+			Args: map[string]any{
+				"frame": ev.frame,
 			},
 		})
 	}

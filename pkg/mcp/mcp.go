@@ -178,8 +178,12 @@ type Config struct {
 	// DrawCounter supplies live per-frame draw submission counts and batch-break reasons from sprite batches, tilemaps, particle emitters, and scenes. When nil, performance tools fall back to Overlay.DrawCounter().
 	DrawCounter *gamedebug.DrawCounter
 
-	// RenderStatsFunc supplies 3D per-frame render statistics (culling, batching, state switches, geometry and GPU memory). A game using game/render3d returns mcp.PerfRender3DStats(stats) for its latest render3d.RenderStats.
+	// RenderStatsFunc supplies 3D per-frame render statistics (culling, batching, state switches, geometry, GPU memory, and optional per-pass GPU timings).
 	RenderStatsFunc func() PerfRender3DStats
+
+	// GPUTimingSupported optionally reports whether the active GPU device supports timestamp queries (gpu.Device.Capabilities().TimestampQueries).
+	// When nil, sources.gpu_timing is inferred as true whenever GPU pass timings or frame GPU durations are present.
+	GPUTimingSupported func() bool
 
 	// Assets is the game's asset manager for listing loaded asset groups/memory and reloading assets or groups.
 	Assets *assets.Manager

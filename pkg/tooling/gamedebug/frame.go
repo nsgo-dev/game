@@ -28,6 +28,10 @@ func (s *FrameStats) record(total, update, draw time.Duration, gcHitch bool) {
 }
 
 func (s *FrameStats) recordWithCause(total, update, draw time.Duration, gcHitch bool, cause string) {
+	s.recordWithCauseAndGPU(total, update, draw, 0, false, gcHitch, cause)
+}
+
+func (s *FrameStats) recordWithCauseAndGPU(total, update, draw, gpuDur time.Duration, hasGPU, gcHitch bool, cause string) {
 	if s == nil {
 		return
 	}
@@ -40,10 +44,13 @@ func (s *FrameStats) recordWithCause(total, update, draw time.Duration, gcHitch 
 	if draw < 0 {
 		draw = 0
 	}
+	if gpuDur < 0 {
+		gpuDur = 0
+	}
 	if total == 0 && update+draw > 0 {
 		total = update + draw
 	}
-	s.samples[s.head] = FrameSample{Total: total, Update: update, Draw: draw, GCHitch: gcHitch, Cause: cause}
+	s.samples[s.head] = FrameSample{Total: total, Update: update, Draw: draw, GPU: gpuDur, HasGPU: hasGPU, GCHitch: gcHitch, Cause: cause}
 	s.head = (s.head + 1) % FrameHistory
 	if s.count < FrameHistory {
 		s.count++
@@ -96,23 +103,34 @@ func (s *FrameStats) Samples(dst []FrameSample) []FrameSample {
 	return dst
 }
 
-// Average returns the mean Total, Update and Draw durations across the retained samples.
+// Average returns the mean Total, Update, Draw, and GPU durations across the retained samples.
 func (s *FrameStats) Average() FrameSample {
 	if s == nil || s.count == 0 {
 		return FrameSample{}
 	}
-	var sumT, sumU, sumD time.Duration
+	var sumT, sumU, sumD, sumG time.Duration
+	var gpuCount int
 	for i := range s.count {
 		sample := s.At(i)
 		sumT += sample.Total
 		sumU += sample.Update
 		sumD += sample.Draw
+		if sample.HasGPU {
+			sumG += sample.GPU
+			gpuCount++
+		}
 	}
 	n := time.Duration(s.count)
+	var avgG time.Duration
+	if gpuCount > 0 {
+		avgG = sumG / time.Duration(gpuCount)
+	}
 	return FrameSample{
 		Total:  sumT / n,
 		Update: sumU / n,
 		Draw:   sumD / n,
+		GPU:    avgG,
+		HasGPU: gpuCount > 0,
 	}
 }
 

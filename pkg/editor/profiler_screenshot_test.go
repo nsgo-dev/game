@@ -58,9 +58,21 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 	overlay.Monitors().Add("net/bytes_out", "bytes/s", func() float64 { return netBytesOut })
 	overlay.Monitors().Add("game/enemies_alive", "count", func() float64 { return enemiesAlive })
 
+	var latestGPUPasses []mcp.PerfPassTime
+	var latestGPUMs float64
+
 	bridge := mcp.New(mcp.Config{
 		Overlay:    overlay,
 		ProfileDir: t.TempDir(),
+		RenderStatsFunc: func() mcp.PerfRender3DStats {
+			return mcp.PerfRender3DStats{
+				TotalDrawCalls: 22,
+				Triangles:      64_000,
+				GPUMs:          latestGPUMs,
+				Passes:         latestGPUPasses,
+			}
+		},
+		GPUTimingSupported: func() bool { return true },
 	})
 	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
 
@@ -108,6 +120,25 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 			total := time.Duration(math.Round(ms * float64(time.Millisecond)))
 			upd := time.Duration(math.Round(ms * 0.45 * float64(time.Millisecond)))
 			drw := time.Duration(math.Round(ms * 0.42 * float64(time.Millisecond)))
+			shadowMs := 2.4 + 0.4*math.Sin(float64(i)*0.15)
+			skyMs := 0.5 + 0.1*math.Cos(float64(i)*0.2)
+			opaqueMs := 4.8 + 0.9*math.Sin(float64(i)*0.3+0.5)
+			transpMs := 1.3 + 0.3*math.Abs(math.Sin(float64(i)*0.25))
+			postMs := 2.2 + 0.4*math.Cos(float64(i)*0.18)
+			if i == 72 {
+				opaqueMs = 9.4
+				postMs = 4.2
+			}
+			gpuTotalMs := shadowMs + skyMs + opaqueMs + transpMs + postMs
+			latestGPUMs = gpuTotalMs
+			latestGPUPasses = []mcp.PerfPassTime{
+				{Label: "shadows", DurationMs: shadowMs, Frame: uint64(i + 1)},
+				{Label: "sky", DurationMs: skyMs, Frame: uint64(i + 1)},
+				{Label: "opaque", DurationMs: opaqueMs, Frame: uint64(i + 1)},
+				{Label: "transparent", DurationMs: transpMs, Frame: uint64(i + 1)},
+				{Label: "post.bloom", DurationMs: postMs, Frame: uint64(i + 1)},
+			}
+			overlay.NoteFrameGPU(time.Duration(math.Round(gpuTotalMs * float64(time.Millisecond))))
 			overlay.RecordFrame(total, upd, drw)
 		}
 		if err := ed.PollProfiler(context.Background()); err != nil {
@@ -134,6 +165,13 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 		t.Fatal("expected full profiler panel open after pressing Profiler button")
 	}
 	app.Screenshot("profiler/panel")
+
+	app.Press("id:profiler-tab-gpu")
+	app.Settle()
+	if !app.Exists("id:profiler-gpu-passes-panel") {
+		t.Fatal("expected GPU passes panel visible after pressing GPU tab")
+	}
+	app.Screenshot("profiler/gpu")
 
 	app.Press("id:profiler-tab-monitors")
 	app.Settle()

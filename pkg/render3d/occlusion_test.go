@@ -3,6 +3,7 @@ package render3d_test
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -276,7 +277,7 @@ func TestOcclusionIndoorScene(t *testing.T) {
 	// Verify Queue.Occluder field produces identical results to BuildWithOcclusion.
 	qField := render3d.Queue{Occluder: occ}
 	planField := qField.Build(vp, camPos, items)
-	if planField.Stats != planOccluded.Stats {
+	if !reflect.DeepEqual(planField.Stats, planOccluded.Stats) {
 		t.Fatalf("Queue.Occluder stats mismatch: %+v vs %+v", planField.Stats, planOccluded.Stats)
 	}
 

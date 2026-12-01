@@ -49,6 +49,9 @@ func (*Profiler) StartRecording(int) {}
 // RecordCounter is a no-op in release builds.
 func (*Profiler) RecordCounter(string, string, float64) {}
 
+// RecordGPUPass is a no-op in release builds.
+func (*Profiler) RecordGPUPass(string, time.Duration) {}
+
 // StopRecording is a no-op in release builds.
 func (*Profiler) StopRecording() {}
 
