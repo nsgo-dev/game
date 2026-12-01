@@ -448,8 +448,9 @@ func flyView3D(cx *core.Scope, ed *Editor) core.Node {
 			dt := min(at.Sub(last), maxFlyStep3D)
 			if ed.RemoteFlying3D() {
 				if r != 0 || u != 0 || f != 0 {
+					speed := ed.FlySpeed3D
 					ed.dispatchRemoteAction(cx, func() error {
-						return ed.RemoteFlyMove3D(r, u, f, fast, dt)
+						return ed.remoteFlyMove3D(r, u, f, fast, dt, speed)
 					})
 				}
 			} else {

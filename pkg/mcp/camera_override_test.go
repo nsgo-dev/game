@@ -17,9 +17,11 @@ import (
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestCameraOverride2DRestoresExactStateAndStepsUnaffected(t *testing.T) {
@@ -272,4 +274,44 @@ func TestCameraOverrideValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCameraOverrideClearedOnDetachAndViewportSizeFallback(t *testing.T) {
+	gameCam := &tilemap.Camera{X: 10, Y: 20, Zoom: 1}
+	vp := screen.Viewport{Width: 320, Height: 180, Mode: screen.ModeFit}
+	var b *mcp.Bridge
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var err error
+		b, err = mcp.Attach(cx, mcp.Config{
+			CameraFunc: func() *tilemap.Camera { return gameCam },
+			Viewport:   &vp,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return core.View{}
+	})
+
+	app.Post(func() {
+		res := callJSONTool[mcp.CameraOverrideResult](t, b, mcp.ToolCameraOverride, map[string]any{
+			"enabled": true,
+			"x":       250,
+			"y":       120,
+			"zoom":    2,
+		})
+		if res.Width == nil || *res.Width != 320 || res.Height == nil || *res.Height != 180 {
+			t.Errorf("override viewport fallback size = (%v, %v), want (320, 180)", res.Width, res.Height)
+		}
+		if drawCam := b.Camera(); drawCam == gameCam || drawCam.Width != 320 || drawCam.Height != 180 {
+			t.Errorf("Camera() while overridden = %+v, want detached 320x180", drawCam)
+		}
+		b.Detach()
+		if b.CameraOverrideActive() {
+			t.Error("CameraOverrideActive() = true after Detach")
+		}
+		if b.Camera() != gameCam {
+			t.Errorf("Camera() after Detach = %p, want %p", b.Camera(), gameCam)
+		}
+	})
+	app.Settle()
 }

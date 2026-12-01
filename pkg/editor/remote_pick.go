@@ -83,6 +83,10 @@ func (e *Editor) RemotePickIndex() int {
 // RemotePickAt calls game_entity_at at (x, y) on the connected running game, switches the scene tree to the Remote tab,
 // and selects the topmost hit (or cycles through overlapping hits when cycle is true, as on Alt-click) in the Remote tab and inspector.
 func (e *Editor) RemotePickAt(x, y float32, cycle bool) (*gamemcp.PickHit, error) {
+	return e.remotePickAtSpace(x, y, "", cycle)
+}
+
+func (e *Editor) remotePickAtSpace(x, y float32, space string, cycle bool) (*gamemcp.PickHit, error) {
 	cs, ctx, err := e.remoteSession()
 	if err != nil {
 		return nil, err
@@ -91,12 +95,16 @@ func (e *Editor) RemotePickAt(x, y float32, cycle bool) (*gamemcp.PickHit, error
 		return nil, errors.New("editor: pick coordinates must be finite")
 	}
 
-	var res gamemcp.EntityAtResult
-	if err := callRemoteToolJSON(ctx, cs, gamemcp.ToolEntityAt, map[string]any{
+	args := map[string]any{
 		"x":   x,
 		"y":   y,
 		"all": true,
-	}, &res); err != nil {
+	}
+	if space != "" {
+		args["space"] = space
+	}
+	var res gamemcp.EntityAtResult
+	if err := callRemoteToolJSON(ctx, cs, gamemcp.ToolEntityAt, args, &res); err != nil {
 		return nil, err
 	}
 
@@ -192,11 +200,12 @@ func pickHitDisplayName(h gamemcp.PickHit) string {
 	}
 }
 
-func (e *Editor) remotePickPointFromCanvas(x, y float32) (float32, float32) {
+func (e *Editor) remotePickPointFromCanvas(x, y float32) (float32, float32, string) {
 	if e == nil || e.ViewMode == ViewMode3D {
-		return x, y
+		return x, y, ""
 	}
-	return e.CanvasToScreen(x, y)
+	gx, gy := e.CanvasToScreen(x, y)
+	return gx, gy, "game"
 }
 
 // RemoteFreeCamera reports whether the detached debug camera override is currently enabled on the connected game.
@@ -335,6 +344,11 @@ func (e *Editor) RemotePanCamera2D(dx, dy float32) error {
 
 // RemoteZoomCamera2D zooms the detached 2D debug camera by factor about canvas point (x, y) and pushes the new pose via game_camera_override.
 func (e *Editor) RemoteZoomCamera2D(x, y, factor float32) error {
+	cw, ch := e.CanvasSize()
+	return e.remoteZoomCamera2D(x, y, factor, cw, ch)
+}
+
+func (e *Editor) remoteZoomCamera2D(x, y, factor, cw, ch float32) error {
 	if !isFiniteFloat32(x) || !isFiniteFloat32(y) || !isFiniteFloat32(factor) || factor <= 0 {
 		return nil
 	}
@@ -342,7 +356,6 @@ func (e *Editor) RemoteZoomCamera2D(x, y, factor float32) error {
 	if err != nil {
 		return err
 	}
-	cw, ch := e.CanvasSize()
 	e.remote.mu.Lock()
 	if e.remote.session != cs || !e.remote.freeCamEnabled || e.remote.freeCam.Mode != "2d" {
 		e.remote.mu.Unlock()
@@ -503,6 +516,14 @@ func (e *Editor) RemoteFlyLook3D(dx, dy float32) error {
 
 // RemoteFlyMove3D translates the detached 3D debug camera along camera right, world up, and camera forward axes and pushes the new pose via game_camera_override.
 func (e *Editor) RemoteFlyMove3D(right, up, forward float32, fast bool, dt time.Duration) error {
+	var speed float32
+	if e != nil {
+		speed = e.FlySpeed3D
+	}
+	return e.remoteFlyMove3D(right, up, forward, fast, dt, speed)
+}
+
+func (e *Editor) remoteFlyMove3D(right, up, forward float32, fast bool, dt time.Duration, speed float32) error {
 	if dt <= 0 || !isFiniteFloat32(right) || !isFiniteFloat32(up) || !isFiniteFloat32(forward) {
 		return nil
 	}
@@ -514,7 +535,6 @@ func (e *Editor) RemoteFlyMove3D(right, up, forward float32, fast bool, dt time.
 	if err != nil {
 		return err
 	}
-	speed := e.FlySpeed3D
 	if speed <= 0 {
 		speed = 10
 	}

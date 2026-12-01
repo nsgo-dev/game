@@ -18,6 +18,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
@@ -25,16 +26,17 @@ import (
 )
 
 type pickFixtureGame struct {
-	mu      sync.Mutex
-	cam2D   *tilemap.Camera
-	scene   *scene.Scene
-	world   *entities.World
-	physics *physics.World
-	loop    *game.Loop
-	bridge  *gamemcp.Bridge
-	knight  entities.Entity
-	slime   entities.Entity
-	crate   entities.Entity
+	mu           sync.Mutex
+	cam2D        *tilemap.Camera
+	scene        *scene.Scene
+	world        *entities.World
+	physics      *physics.World
+	loop         *game.Loop
+	bridge       *gamemcp.Bridge
+	spriteEntity func(*sprite.Sprite) entities.Entity
+	knight       entities.Entity
+	slime        entities.Entity
+	crate        entities.Entity
 }
 
 func newPickFixtureGame(t *testing.T) (*pickFixtureGame, *sceneformat.SceneDoc) {
@@ -111,34 +113,37 @@ layers:
 		},
 	}
 
+	spriteEntity := func(sp *sprite.Sprite) entities.Entity {
+		switch sp {
+		case &knightSp:
+			return knight
+		case &slimeSp:
+			return slime
+		default:
+			return entities.Zero
+		}
+	}
+
 	bridge := gamemcp.New(gamemcp.Config{
-		Scene:      sc,
-		World:      w,
-		Physics:    pw,
-		Loop:       loop,
-		CameraFunc: func() *tilemap.Camera { return cam },
-		SpriteEntity: func(sp *sprite.Sprite) entities.Entity {
-			switch sp {
-			case &knightSp:
-				return knight
-			case &slimeSp:
-				return slime
-			default:
-				return entities.Zero
-			}
-		},
+		Scene:        sc,
+		World:        w,
+		Physics:      pw,
+		Loop:         loop,
+		CameraFunc:   func() *tilemap.Camera { return cam },
+		SpriteEntity: spriteEntity,
 	})
 
 	return &pickFixtureGame{
-		cam2D:   cam,
-		scene:   sc,
-		world:   w,
-		physics: pw,
-		loop:    loop,
-		bridge:  bridge,
-		knight:  knight,
-		slime:   slime,
-		crate:   crate,
+		cam2D:        cam,
+		scene:        sc,
+		world:        w,
+		physics:      pw,
+		loop:         loop,
+		bridge:       bridge,
+		spriteEntity: spriteEntity,
+		knight:       knight,
+		slime:        slime,
+		crate:        crate,
 	}, doc
 }
 
@@ -224,6 +229,44 @@ func TestRemotePickSelectAndAltClickCycleOverlappingHits(t *testing.T) {
 	snap = ed.RemoteSnapshot()
 	if snap.SelectedRef != "" || snap.Inspected != nil {
 		t.Fatalf("after empty click: selected=%q inspected=%+v, want empty", snap.SelectedRef, snap.Inspected)
+	}
+}
+
+func TestRemotePick2DCanvasWithLetterboxedViewport(t *testing.T) {
+	fg, doc := newPickFixtureGame(t)
+	// Configure a letterboxed viewport (640x360 virtual inside a 1280x960 window -> 120pt top/bottom bars, 2x scale)
+	// so window coordinates differ from virtual game coordinates.
+	vp := screen.Viewport{Width: 640, Height: 360, Mode: screen.ModeFit}
+	fg.bridge = gamemcp.New(gamemcp.Config{
+		Scene:        fg.scene,
+		World:        fg.world,
+		Physics:      fg.physics,
+		Loop:         fg.loop,
+		Viewport:     &vp,
+		ViewSizeFunc: func() core.Size { return core.Size{Width: 1280, Height: 960} },
+		CameraFunc:   func() *tilemap.Camera { return fg.cam2D },
+		SpriteEntity: fg.spriteEntity,
+	})
+
+	ed, err := editor.New(doc, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed.RemoteRefreshInterval = 5 * time.Second
+	t.Cleanup(func() { _ = ed.Close() })
+
+	if err := ed.ConnectRemote(context.Background(), fg.startServer(t)); err != nil {
+		t.Fatalf("ConnectRemote: %v", err)
+	}
+	ed.SetRemotePickMode(true)
+
+	// Clicking virtual game coordinate (200, 180) on the editor's 2D canvas must pick the knight sprite
+	// at world (200, 180) rather than double-mapping through the game's 1280x960 letterboxed window.
+	ed.HandleCanvasPressWithModifiers(200, 180, false, false, false)
+	knightRef := gamemcp.FormatEntityRef(fg.knight)
+	snap := ed.RemoteSnapshot()
+	if snap.SelectedRef != knightRef {
+		t.Fatalf("letterboxed 2D canvas pick selected=%q, want knight %q", snap.SelectedRef, knightRef)
 	}
 }
 

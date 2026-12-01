@@ -115,11 +115,9 @@ func (b *Bridge) Camera() *tilemap.Camera {
 	if !b.camOverride.enabled2D {
 		return gameCam
 	}
-	if gameCam != nil {
-		if gameCam.Width > 0 && gameCam.Height > 0 {
-			b.camOverride.cam2D.Width = gameCam.Width
-			b.camOverride.cam2D.Height = gameCam.Height
-		}
+	if gameCam != nil && gameCam.Width > 0 && gameCam.Height > 0 {
+		b.camOverride.cam2D.Width = gameCam.Width
+		b.camOverride.cam2D.Height = gameCam.Height
 	} else if vp, ok := b.activeViewport(); ok {
 		b.camOverride.cam2D.Width = vp.Width
 		b.camOverride.cam2D.Height = vp.Height
@@ -334,6 +332,9 @@ func (b *Bridge) handleCameraOverride(_ context.Context, raw json.RawMessage) (a
 		if gameCam.Width > 0 && gameCam.Height > 0 {
 			b.camOverride.cam2D.Width = gameCam.Width
 			b.camOverride.cam2D.Height = gameCam.Height
+		} else if vp, ok := b.activeViewport(); ok {
+			b.camOverride.cam2D.Width = vp.Width
+			b.camOverride.cam2D.Height = vp.Height
 		}
 		return camera2DOverrideResult(true, &b.camOverride.cam2D), nil
 	}

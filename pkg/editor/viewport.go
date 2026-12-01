@@ -238,8 +238,8 @@ func (e *Editor) HandleCanvasPressWithModifiers(x, y float32, shift, mod, alt bo
 		return
 	}
 	if e.RemoteConnected() && e.RemotePickMode() {
-		px, py := e.remotePickPointFromCanvas(x, y)
-		_, err := e.RemotePickAt(px, py, alt)
+		px, py, space := e.remotePickPointFromCanvas(x, y)
+		_, err := e.remotePickAtSpace(px, py, space, alt)
 		e.report(err)
 		return
 	}
@@ -1105,9 +1105,10 @@ func (g *viewportGestures) pan2D(ed *Editor, dx, dy float32) {
 
 func (g *viewportGestures) zoom2D(ed *Editor, x, y, factor float32) {
 	if ed.remoteFreeCam2DActive() {
-		px, py := ed.remotePickPointFromCanvas(x, y)
+		px, py, _ := ed.remotePickPointFromCanvas(x, y)
+		cw, ch := ed.CanvasSize()
 		ed.dispatchRemoteAction(g.scope, func() error {
-			return ed.RemoteZoomCamera2D(px, py, factor)
+			return ed.remoteZoomCamera2D(px, py, factor, cw, ch)
 		})
 		return
 	}
@@ -1573,9 +1574,9 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 			}
 			if ed.RemoteConnected() && ed.RemotePickMode() {
 				alt := ev.Modifiers.Alt || altHeld()
-				px, py := ed.remotePickPointFromCanvas(float32(ev.Position.X), float32(ev.Position.Y))
+				px, py, space := ed.remotePickPointFromCanvas(float32(ev.Position.X), float32(ev.Position.Y))
 				ed.dispatchRemoteAction(cx, func() error {
-					_, err := ed.RemotePickAt(px, py, alt)
+					_, err := ed.remotePickAtSpace(px, py, space, alt)
 					return err
 				})
 				return
@@ -2177,7 +2178,7 @@ func ViewportView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 						g3.touch(ed, ev)
 					},
 					OnPan: func(ev core.PanEvent) {
-						if ed.ViewMode != ViewMode3D {
+						if ed.remoteFreeCam2DActive() || ed.ViewMode != ViewMode3D {
 							g.pan(ed, ev, spaceHeld, shiftHeld, modHeld, altHeld)
 							return
 						}
