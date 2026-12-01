@@ -4101,6 +4101,19 @@ audioChannels: 2
 
 它记录每个已声明用途的选择（`"unknown"`、`"granted"` 或 `"denied"`）、UTC 时间戳、隐私政策版本和来源（`"prompt"`、`"settings"`、`"default"`、`"gpc"` 或 `"migration"`）。遇到任何未知字段、尾随数据、无法识别的选择或不支持的版本号时，所有模式下都会安全关闭且不覆写该键，直到玩家重新保存有效选择。
 
+<!-- format: online/liveops#age-gate -->
+### 年龄门记录
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `core.Storage` 中的一个键 `Key`（默认 `age_gate`） | `version: 1` | `liveops.AgeGate`，仅供其自身使用 | [liveops](liveops.md#年龄门与儿童模式) |
+
+```json
+{"version":1,"band":"under13","asked_at":"2026-11-30T10:00:00Z"}
+```
+
+它只记录玩家申报的年龄段（`"under13"`、`"13to15"`、`"16to17"` 或 `"adult"`）与回答时的 UTC RFC 3339 时间戳，绝不保存出生日期。遇到任何未知字段、尾随数据、无法识别的年龄段、零值时间戳或不支持的版本号时，一律安全关闭为儿童模式且不覆写该键。
+
 <!-- format: online/liveops#batch-state -->
 ### 分析批量队列状态
 

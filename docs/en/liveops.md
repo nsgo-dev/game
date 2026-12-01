@@ -197,7 +197,54 @@ Apple's App Tracking Transparency (ATT) prompt is separate from in-app consent a
 
 ### Age gate and child mode
 
-`liveops.NewAgeGate` stores only an age band and the time the question was answered through a caller-supplied text storage adapter. An unanswered or corrupt record fails closed as child mode. Games can use `AgeGate.ChildMode()` to disable analytics, personalized offers and links until a parental gate succeeds.
+`liveops.AgeGate` and `gameui.AgeGateScreen` / `gameui.ParentalGate` provide COPPA, GDPR Article 8, Apple Kids category (Guideline 1.3) and Google Play Families compliance across every liveops feature ([#1648](https://github.com/nsgo-dev/game/issues/1648)):
+
+- **Neutral age gate and band-only persistence**: `NewAgeGateWithOptions` stores only the derived `AgeBand` (`Under13`, `Age13To15`, `Age16To17`, `Adult`) and the UTC `asked_at` timestamp as strict versioned JSON text (`AgeRecordVersion = 1`) in `core.Storage` (or any `AgeStorage` adapter) under `Key` (`DefaultAgeGateKey` = `"age_gate"`). `SetBirthDate` and `AgeBandForBirthDate` derive the band and discard the date of birth immediately. Unanswered, unreadable, unknown-field or unsupported-version records fail closed into `ChildMode() == true` without overwriting storage.
+- **Regional digital-consent ages and forced child mode**: configure `AgeGateOptions.Region` (ISO 3166-1 alpha-2, using `DefaultRegionConsentAges()`: 13 for US COPPA/UK, 13–16 across GDPR Article 8 member states, overridable via `RegionConsentAges`), `ConsentAge`, or `ForceChildMode: true` for kids-category apps. Because only the band is stored, any band whose lower bound is below the regional consent age (such as `13to15` in a region with digital-consent age 14, 15 or 16) fails closed as child mode.
+- **Platform age signal hook**: pass `AgeGateOptions.PlatformSignal` (or call `ApplyPlatformSignal` / `SyncPlatformSignal`) to consume Apple's Declared Age Range or Google Play's Age Signals once NSGo exposes them; ranges crossing a band boundary fail closed to the lower bound's band, and unavailable signals fall back to showing `gameui.AgeGateScreen`.
+- **Automatic `ChildMode` gating across liveops**:
+  - `Consent` (`ConsentOptions.AgeGate`): refuses `AnalyticsPurpose`, `PersonalizationPurpose` and `MarketingPurpose` across all regimes (including `OptOut` and previously granted records), returning `ErrChildModeRestricted` on grant attempts and notifying listeners so `Analytics` purges buffered events immediately.
+  - `BatchProvider` (`BatchOptions.AgeGate` / `SetAgeGate`): sends nothing in child mode (`Send` returns `ErrChildModeRestricted`, `Flush` and background uploads are no-ops, no install ID is created, and entering child mode purges queued events and state).
+  - `CrashReporter` (`CrashOptions.AgeGate` or via `ConsentOptions.AgeGate`) and `CrashUploader` (`CrashUploader.AgeGate`): never invoke `CaptureState` and drop `CrashReport.State` snapshots while child mode is on.
+  - `Account` (`AccountOptions.AgeGate`): restricts accounts to email-free guests (`CreateGuest` and `AutoGuest` `Token` succeed with empty email; `Register`, `SignInEmail` and `LinkEmail` return `ErrChildModeRestricted`; `SignInWithApple` and `LinkWithApple` clear `Email` and `FullName` scopes).
+- **Parental gate for purchases and external links**:
+  - `gameui.NewAgeGateScreen` renders a neutral age-band (`AgeGateModeBands`) or empty date-of-birth (`AgeGateModeBirthDate`) prompt with no pre-filled values and no hint toward a preferred answer.
+  - `gameui.NewParentalGate` renders an adult-only two-step multi-digit arithmetic instruction with a numeric keypad, rotating challenges on wrong answers and failing closed after `MaxAttempts` (default 3). Pass `parentalGate.Ask` as `PurchasesOptions.ParentalGate` and to `liveops.OpenURL(cx, url, ageGate, parentalGate.Ask, done)`: when `ChildMode` is on, `Purchases.Buy` and `Purchases.BuyOffer` refuse with `ErrParentalGateRequired` if no gate is set or `ErrParentalGateFailed` if the gate fails, and `liveops.OpenURL` refuses to open the URL until the gate passes.
+
+```go
+ageGate := liveops.NewAgeGateWithOptions(liveops.AgeGateOptions{
+	Storage: cx.Storage(),
+	Region:  "US", // COPPA 13; use "DE" (16), "FR" (15), etc. for GDPR Article 8
+	Now:     cx.Now,
+})
+parental := gameui.NewParentalGate(gameui.ParentalGateConfig{
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+ageScreen := gameui.NewAgeGateScreen(gameui.AgeGateScreenConfig{
+	Gate:    ageGate,
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+
+consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+	Storage: cx.Storage(),
+	Policy:  "2026-11",
+	Regime:  liveops.OptIn,
+	AgeGate: ageGate,
+	Now:     cx.Now,
+})
+shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
+	Ledger:       &progress.Purchases,
+	AgeGate:      ageGate,
+	ParentalGate: parental.Ask,
+	Credit:       creditCoins,
+	Save:         saveProgress,
+})
+
+// External links in child mode require passing the parental gate first:
+liveops.OpenURL(cx, "https://example.com/privacy", ageGate, parental.Ask, nil)
+```
 
 ## Cloud saves
 

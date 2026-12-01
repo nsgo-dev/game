@@ -4101,6 +4101,19 @@ It records the current app version, first-launch timestamp, lifetime session cou
 
 It records each declared purpose's choice (`"unknown"`, `"granted"`, or `"denied"`), UTC timestamp, privacy policy version, and source (`"prompt"`, `"settings"`, `"default"`, `"gpc"`, or `"migration"`). Any unknown field, trailing data, unrecognised choice or unsupported version fails closed across every regime without overwriting the key until the player saves new choices.
 
+<!-- format: online/liveops#age-gate -->
+### Age gate record
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A key in `core.Storage`, `Key` (default `age_gate`) | `version: 1` | `liveops.AgeGate`, which keeps it for itself | [liveops](liveops.md#age-gate-and-child-mode) |
+
+```json
+{"version":1,"band":"under13","asked_at":"2026-11-30T10:00:00Z"}
+```
+
+It records only the player's declared age band (`"under13"`, `"13to15"`, `"16to17"`, or `"adult"`) and the UTC RFC 3339 timestamp when the question was answered — never a date of birth. Any unknown field, trailing data, unrecognised band, zero timestamp or unsupported version fails closed into child mode without overwriting the key.
+
 <!-- format: online/liveops#batch-state -->
 ### Analytics batch queue state
 
