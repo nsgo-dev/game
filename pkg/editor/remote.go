@@ -85,23 +85,23 @@ type RemoteTakenEntity struct {
 
 // RemoteSnapshot is a point-in-time snapshot of the connected game's live scenes, layers, entities, selected entity inspection, loop state, tunables, and taken scene objects.
 type RemoteSnapshot struct {
-	Connected    bool
-	Connecting   bool
-	Error        string
-	Scenes       gamemcp.ScenesListResult
-	ActiveScene  string
-	Layers       []gamemcp.LayerInfo
-	Entities     []gamemcp.EntitySummary
-	SelectedRef  string
-	Inspected    *gamemcp.EntityInspectResult
-	Loop         *gamemcp.LoopStatusResult
-	FPS          float64
-	HasFPS       bool
-	Tunables     []gamemcp.TunableResult
-	HasConsole   bool
-	Vars         []gamemcp.VarResult
-	SelfVars     map[string]map[string]any
-	HasVars      bool
+	Connected      bool
+	Connecting     bool
+	Error          string
+	Scenes         gamemcp.ScenesListResult
+	ActiveScene    string
+	Layers         []gamemcp.LayerInfo
+	Entities       []gamemcp.EntitySummary
+	SelectedRef    string
+	Inspected      *gamemcp.EntityInspectResult
+	Loop           *gamemcp.LoopStatusResult
+	FPS            float64
+	HasFPS         bool
+	Tunables       []gamemcp.TunableResult
+	HasConsole     bool
+	Vars           []gamemcp.VarResult
+	SelfVars       map[string]map[string]any
+	HasVars        bool
 	Taken          []RemoteTakenEntity
 	MovieRecording bool
 	MovieDir       string

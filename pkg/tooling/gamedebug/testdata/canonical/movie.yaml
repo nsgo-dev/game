@@ -1,0 +1,13 @@
+version: 1
+fps: 30
+rate: 60
+frames: 120
+steps: 240
+size:
+  width: 640
+  height: 360
+seed: 42
+replay: replays/boss.replay.yaml
+audio: audio.wav
+audioSampleRate: 48000
+audioChannels: 2

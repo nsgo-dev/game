@@ -47,6 +47,8 @@ type PlayMovieOptions struct {
 type playMovieState struct {
 	mu           sync.Mutex
 	sess         *gamedebug.MovieSession
+	activeSeq    int
+	activeDone   bool
 	dir          string
 	frames       int
 	seq          int
@@ -126,6 +128,8 @@ func (e *Editor) StartPlayMovie(opts PlayMovieOptions) error {
 	}
 	e.playMovie.seq++
 	seq := e.playMovie.seq
+	e.playMovie.activeSeq = seq
+	e.playMovie.activeDone = false
 	e.playMovie.mu.Unlock()
 
 	dir := strings.TrimSpace(opts.Dir)
@@ -189,7 +193,6 @@ func (e *Editor) StartPlayMovie(opts PlayMovieOptions) error {
 		}
 	}
 
-	var sess *gamedebug.MovieSession
 	mopts := gamedebug.MovieOptions{
 		Dir:             dir,
 		FPS:             fps,
@@ -203,16 +206,19 @@ func (e *Editor) StartPlayMovie(opts PlayMovieOptions) error {
 		AudioChannels:   opts.AudioChannels,
 		OnFrame: func(frame int) {
 			e.playMovie.mu.Lock()
-			e.playMovie.frames = frame
+			if e.playMovie.activeSeq == seq {
+				e.playMovie.frames = frame
+			}
 			e.playMovie.mu.Unlock()
 			e.notify()
 		},
 		OnDone: func(manifest gamedebug.MovieManifest, err error) {
 			e.playMovie.mu.Lock()
-			if e.playMovie.sess == sess {
+			if e.playMovie.activeSeq == seq {
 				e.playMovie.sess = nil
+				e.playMovie.activeDone = true
+				e.playMovie.frames = manifest.Frames
 			}
-			e.playMovie.frames = manifest.Frames
 			if err == nil {
 				e.playMovie.lastManifest = manifest
 				e.playMovie.hasLast = true
@@ -227,20 +233,29 @@ func (e *Editor) StartPlayMovie(opts PlayMovieOptions) error {
 		},
 	}
 
-	var err error
-	sess, err = gamedebug.StartMovie(e.scope, e.playLoop, mopts)
+	sess, err := gamedebug.StartMovie(e.scope, e.playLoop, mopts)
 	if err != nil {
+		e.playMovie.mu.Lock()
+		if e.playMovie.activeSeq == seq {
+			e.playMovie.activeDone = true
+		}
+		e.playMovie.mu.Unlock()
 		return err
 	}
 
 	e.playMovie.mu.Lock()
-	e.playMovie.sess = sess
+	alreadyDone := e.playMovie.activeSeq == seq && e.playMovie.activeDone
 	e.playMovie.dir = dir
-	e.playMovie.frames = 0
+	if !alreadyDone && e.playMovie.activeSeq == seq {
+		e.playMovie.sess = sess
+		e.playMovie.frames = 0
+	}
 	e.playMovie.mu.Unlock()
 
-	e.Status = fmt.Sprintf("Recording movie at %d fps to %s", fps, dir)
-	e.notify()
+	if !alreadyDone {
+		e.Status = fmt.Sprintf("Recording movie at %d fps to %s", fps, dir)
+		e.notify()
+	}
 	return nil
 }
 

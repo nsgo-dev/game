@@ -3440,6 +3440,31 @@ runs:
 
 第一行是表头；随后按记录顺序列出所有条目，再列出所有形状。`step` 是记录产生时的固定步，`level` 为 `info`、`warn` 或 `error`，条目带有 `message`、分类快照的 `fields`，或两者都有，`points` 是世界空间中的 `[x, y, z]`。`ReadVLog` 拒绝缺少或无法识别的表头、未知的 `type` 或 `level`，以及未知字段。
 
+<!-- format: tooling/gamedebug#movie -->
+### 影片清单
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 由 `gamedebug.RecordMovie` 或 `gamedebug.StartMovie` 写在 `frame-000001.png`（及可选 `audio.wav`）旁的 `movie.yaml` | `version: 1` | `gamedebug.ParseMovieManifest`、`gamedebug.LoadMovieManifest`、`gamedebug.EncodeMovieManifest` | [gamedebug](gamedebug.md#确定性影片帧) |
+
+```yaml
+version: 1
+fps: 30
+rate: 60
+frames: 120
+steps: 240
+size:
+  width: 640
+  height: 360
+seed: 42
+replay: replays/boss.replay.yaml
+audio: audio.wav
+audioSampleRate: 48000
+audioChannels: 2
+```
+
+`fps` 必须整除 `rate`，`steps` 必须等于 `frames * (rate / fps)`，且 `frames > 0` 时 `size` 必须为正像素尺寸。`audio` 为 `"video-only"`（不写 `audioSampleRate` 和 `audioChannels`）或 `"audio.wav"`（要求正数的 `audioSampleRate` 和 `audioChannels`）。`ParseMovieManifest` 拒绝未知字段、尾随文档以及不支持的版本。
+
 <!-- format: tooling/devstate -->
 ### 开发会话快照
 

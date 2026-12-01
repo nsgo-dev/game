@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
@@ -650,6 +651,10 @@ func (s *MovieSession) finalize(runErr error, onEngine bool) {
 	root := s.root
 	s.root = nil
 
+	audioMode := s.audioMode
+	if audioMode == MovieAudioWAVFile && (s.frames == 0 || len(s.audioSamples) == 0) {
+		audioMode = MovieAudioVideoOnly
+	}
 	manifest := MovieManifest{
 		Version: MovieManifestVersion,
 		FPS:     s.opts.FPS,
@@ -659,9 +664,9 @@ func (s *MovieSession) finalize(runErr error, onEngine bool) {
 		Size:    MovieSize{Width: s.width, Height: s.height},
 		Seed:    s.opts.Seed,
 		Replay:  s.opts.Replay,
-		Audio:   s.audioMode,
+		Audio:   audioMode,
 	}
-	if s.audioMode == MovieAudioWAVFile {
+	if audioMode == MovieAudioWAVFile {
 		manifest.AudioSampleRate = s.audioRate
 		manifest.AudioChannels = s.audioCh
 	}
@@ -671,7 +676,7 @@ func (s *MovieSession) finalize(runErr error, onEngine bool) {
 
 	var writeErr error
 	if root != nil {
-		if runErr == nil && manifest.Audio == MovieAudioWAVFile && manifest.Frames > 0 {
+		if runErr == nil && manifest.Audio == MovieAudioWAVFile && len(audioSamples) > 0 {
 			wavData, err := sound.EncodeWAV(audioSamples, s.audioRate, s.audioCh)
 			if err != nil {
 				writeErr = fmt.Errorf("gamedebug: encode %s: %w", MovieAudioWAVFile, err)
@@ -802,21 +807,42 @@ func EncodeMovieManifest(m MovieManifest) ([]byte, error) {
 // unknown fields, unsupported versions, inconsistent counts, and trailing YAML
 // documents.
 func ParseMovieManifest(data []byte) (MovieManifest, error) {
+	const fixManifest = "regenerate movie.yaml by recording again, or correct the YAML fields"
+	if len(bytes.TrimSpace(data)) == 0 {
+		return MovieManifest{}, loaderr.Locate(loaderr.Errorf("", fixManifest, "gamedebug: parse movie.yaml: empty document"), "", data, "")
+	}
+	// Check version before strict decode so a file of another version reports its version field directly.
+	var probe struct {
+		Version int `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(data, &probe); err != nil {
+		return MovieManifest{}, loaderr.Locate(fmt.Errorf("gamedebug: parse movie.yaml: %w", err), "", data, fixManifest)
+	}
+	if probe.Version != MovieManifestVersion {
+		return MovieManifest{}, loaderr.Locate(
+			loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of movie.yaml", MovieManifestVersion), "gamedebug: unsupported movie.yaml version %d (want %d)", probe.Version, MovieManifestVersion),
+			"", data, "",
+		)
+	}
+
 	var m MovieManifest
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&m); err != nil {
-		return MovieManifest{}, fmt.Errorf("gamedebug: parse movie.yaml: %w", err)
+		return MovieManifest{}, loaderr.Locate(fmt.Errorf("gamedebug: parse movie.yaml: %w", err), "", data, fixManifest)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return MovieManifest{}, errors.New("gamedebug: movie.yaml must contain a single YAML document")
+			return MovieManifest{}, loaderr.Locate(
+				loaderr.Errorf("", "keep a single YAML document in movie.yaml and remove any --- separator", "gamedebug: movie.yaml must contain a single YAML document"),
+				"", data, "",
+			)
 		}
-		return MovieManifest{}, fmt.Errorf("gamedebug: parse movie.yaml trailing data: %w", err)
+		return MovieManifest{}, loaderr.Locate(fmt.Errorf("gamedebug: parse movie.yaml trailing data: %w", err), "", data, fixManifest)
 	}
 	if err := validateMovieManifest(m); err != nil {
-		return MovieManifest{}, err
+		return MovieManifest{}, loaderr.Locate(err, "", data, "")
 	}
 	return m, nil
 }
@@ -835,49 +861,53 @@ func LoadMovieManifest(dir string) (MovieManifest, error) {
 	if err != nil {
 		return MovieManifest{}, err
 	}
-	return ParseMovieManifest(data)
+	m, err := ParseMovieManifest(data)
+	if err != nil {
+		return MovieManifest{}, loaderr.WithFile(err, filepath.Join(dir, "movie.yaml"))
+	}
+	return m, nil
 }
 
 func validateMovieManifest(m MovieManifest) error {
 	if m.Version != MovieManifestVersion {
-		return fmt.Errorf("gamedebug: unsupported movie.yaml version %d (want %d)", m.Version, MovieManifestVersion)
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of movie.yaml", MovieManifestVersion), "gamedebug: unsupported movie.yaml version %d (want %d)", m.Version, MovieManifestVersion)
 	}
 	if m.FPS <= 0 {
-		return fmt.Errorf("gamedebug: movie.yaml fps %d must be positive", m.FPS)
+		return loaderr.Errorf("fps", "set fps to a positive integer that divides rate", "gamedebug: movie.yaml fps %d must be positive", m.FPS)
 	}
 	if m.Rate <= 0 {
-		return fmt.Errorf("gamedebug: movie.yaml rate %d must be positive", m.Rate)
+		return loaderr.Errorf("rate", "set rate to a positive fixed simulation step rate", "gamedebug: movie.yaml rate %d must be positive", m.Rate)
 	}
 	if m.Rate%m.FPS != 0 {
-		return fmt.Errorf("gamedebug: movie.yaml rate %d is not divisible by fps %d", m.Rate, m.FPS)
+		return loaderr.Errorf("fps", fmt.Sprintf("choose an fps that evenly divides rate (%d)", m.Rate), "gamedebug: movie.yaml rate %d is not divisible by fps %d", m.Rate, m.FPS)
 	}
 	if m.Frames < 0 {
-		return fmt.Errorf("gamedebug: movie.yaml frames %d must be non-negative", m.Frames)
+		return loaderr.Errorf("frames", "set frames to a non-negative integer", "gamedebug: movie.yaml frames %d must be non-negative", m.Frames)
 	}
 	wantSteps := m.Frames * (m.Rate / m.FPS)
 	if m.Steps != wantSteps {
-		return fmt.Errorf("gamedebug: movie.yaml steps %d does not match frames*rate/fps (%d)", m.Steps, wantSteps)
+		return loaderr.Errorf("steps", fmt.Sprintf("set steps to %d (frames * rate / fps)", wantSteps), "gamedebug: movie.yaml steps %d does not match frames*rate/fps (%d)", m.Steps, wantSteps)
 	}
 	if m.Size.Width < 0 || m.Size.Height < 0 {
-		return fmt.Errorf("gamedebug: movie.yaml size %dx%d must be non-negative", m.Size.Width, m.Size.Height)
+		return loaderr.Errorf("size", "set size.width and size.height to non-negative pixel dimensions", "gamedebug: movie.yaml size %dx%d must be non-negative", m.Size.Width, m.Size.Height)
 	}
 	if m.Frames > 0 && (m.Size.Width <= 0 || m.Size.Height <= 0) {
-		return fmt.Errorf("gamedebug: movie.yaml size %dx%d must be positive when frames > 0", m.Size.Width, m.Size.Height)
+		return loaderr.Errorf("size", "set positive size.width and size.height when frames > 0", "gamedebug: movie.yaml size %dx%d must be positive when frames > 0", m.Size.Width, m.Size.Height)
 	}
 	if strings.ContainsAny(m.Replay, "\\\x00") {
-		return fmt.Errorf("gamedebug: movie.yaml replay path %q must use forward slashes", m.Replay)
+		return loaderr.Errorf("replay", "use forward slashes in replay paths", "gamedebug: movie.yaml replay path %q must use forward slashes", m.Replay)
 	}
 	switch m.Audio {
 	case MovieAudioVideoOnly:
 		if m.AudioSampleRate != 0 || m.AudioChannels != 0 {
-			return errors.New("gamedebug: movie.yaml audioSampleRate and audioChannels require audio: audio.wav")
+			return loaderr.Errorf("audio", "remove audioSampleRate and audioChannels for video-only, or set audio: audio.wav", "gamedebug: movie.yaml audioSampleRate and audioChannels require audio: audio.wav")
 		}
 	case MovieAudioWAVFile:
 		if m.AudioSampleRate <= 0 || m.AudioChannels <= 0 {
-			return errors.New("gamedebug: movie.yaml audioSampleRate and audioChannels must be positive when audio is audio.wav")
+			return loaderr.Errorf("audio", "set positive audioSampleRate and audioChannels when audio is audio.wav", "gamedebug: movie.yaml audioSampleRate and audioChannels must be positive when audio is audio.wav")
 		}
 	default:
-		return fmt.Errorf("gamedebug: unsupported movie.yaml audio mode %q", m.Audio)
+		return loaderr.Errorf("audio", fmt.Sprintf("set audio to %q or %q", MovieAudioVideoOnly, MovieAudioWAVFile), "gamedebug: unsupported movie.yaml audio mode %q", m.Audio)
 	}
 	return nil
 }

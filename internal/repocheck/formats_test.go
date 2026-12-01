@@ -208,6 +208,7 @@ var formatVersions = map[string]string{
 	"physics.SnapshotVersion":                       "",
 	"physics3d.SnapshotVersion":                     "",
 	"platformer.CurrentVersion":                     "platformer",
+	"tooling/gamedebug.MovieManifestVersion":        "tooling/gamedebug#movie",
 	"tooling/gamedebug.VLogVersion":                 "tooling/gamedebug#vlog",
 	"tooling/playtest.CurrentVersion":               "tooling/playtest",
 	"tooling/playtest.ReportVersion":                "tooling/playtest#report",

@@ -3440,6 +3440,31 @@ The names are those the game registered with `RegisterFloat`, `RegisterInt`, `Re
 
 The first line is the header; every entry follows in recorded order, then every shape. `step` is the fixed step the record was made at, `level` is `info`, `warn` or `error`, an entry carries a `message`, the `fields` of a category snapshot, or both, and `points` are world-space `[x, y, z]`. `ReadVLog` refuses a missing or unknown header, an unknown `type` or `level`, and unknown fields.
 
+<!-- format: tooling/gamedebug#movie -->
+### Movie manifest
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `movie.yaml` written beside `frame-000001.png` (and optional `audio.wav`) by `gamedebug.RecordMovie` or `gamedebug.StartMovie` | `version: 1` | `gamedebug.ParseMovieManifest`, `gamedebug.LoadMovieManifest`, `gamedebug.EncodeMovieManifest` | [gamedebug](gamedebug.md#deterministic-movie-frames) |
+
+```yaml
+version: 1
+fps: 30
+rate: 60
+frames: 120
+steps: 240
+size:
+  width: 640
+  height: 360
+seed: 42
+replay: replays/boss.replay.yaml
+audio: audio.wav
+audioSampleRate: 48000
+audioChannels: 2
+```
+
+`fps` must divide `rate`, `steps` must equal `frames * (rate / fps)`, and `size` holds positive pixel dimensions whenever `frames > 0`. `audio` is `"video-only"` (omitting `audioSampleRate` and `audioChannels`) or `"audio.wav"` (requiring positive `audioSampleRate` and `audioChannels`). `ParseMovieManifest` refuses unknown fields, trailing documents and unsupported versions.
+
 <!-- format: tooling/devstate -->
 ### Dev session snapshot
 
