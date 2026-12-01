@@ -140,6 +140,8 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `game_screenshot` | `scene` (opt), `width`/`height` (opt pair, `1..8192`), `format` (`"png"`), `path` (opt relative path inside `ScreenshotDir`), `baseline` (opt name), `compare_to` (opt baseline name or relative `.png`), `tolerance` (`0..255`), `max_mismatched_pixels`, `max_mismatched_percent`, `diff_path`, `include_diff_image`, top-level booleans or `overlays` object (`bounds`, `collision_shapes` / `physics`, `grid`, `grid_step`, `camera`, `labels`) | Captures the game view as PNG (`png_base64` or written `path`), with `width`, `height`, `bytes`, `overlays_drawn`, optional saved `baseline`, and optional `comparison` (`changed_pixels`, `exact_changed_pixels`, `changed_percent`, `gametest_match`, `within_tolerance`, `changed_bounds`, `changed_regions`, and optional diff PNG) |
+| `game_movie_start` | `dir` (opt relative path under `Config.MovieDir` or `Config.ScreenshotDir`, default `"movie"`), `fps` (opt, must divide the loop step rate; defaults to it), `frames` (opt, `0` records until `game_movie_stop`), `seed` (opt uint64 recorded in `movie.yaml`), `replay` (opt replay path recorded in `movie.yaml`) | Starts deterministic fixed-rate recording via `gamedebug.StartMovie`: pauses real-time loop progression so slow frames are never dropped, writes `frame-000001.png`… and `audio.wav` when `Config.MovieAudio` is set |
+| `game_movie_stop` | `{}` | Stops the active recording, writes `movie.yaml` (and optional `audio.wav`), restores the loop pause state and returns the manifest summary |
 
 ### 6. Debug tunables and console commands
 
