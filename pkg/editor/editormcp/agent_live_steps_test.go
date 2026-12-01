@@ -134,6 +134,28 @@ func waitForPendingAsk(t *testing.T, loop *editorLoop, ed *editor.Editor) *edito
 	return nil
 }
 
+// waitForStepToFinish polls the latest request's steps in the Agent panel until the step leaves the running state and returns it. The bound only catches a step that never finishes: under the race detector on a loaded shard this package's tests have run more than 50 times slower than usual, which put a 3-second wait for a 10 ms run out of reach.
+func waitForStepToFinish(t *testing.T, loop *editorLoop, ed *editor.Editor, stepID string) editor.AgentStep {
+	t.Helper()
+	var step editor.AgentStep
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		found := false
+		loop.Do(func() {
+			steps := ed.AgentSession().Steps
+			if i := slices.IndexFunc(steps, func(s editor.AgentStep) bool { return s.ID == stepID }); i >= 0 {
+				step, found = steps[i], true
+			}
+		})
+		if found && step.Status != editor.AgentStepRunning {
+			return step
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for step %q to finish; last seen %+v", stepID, step)
+	return step
+}
+
 // Acceptance 1: A scripted MCP client drives a request: steps appear in order, an Ask shows a card,
 // Allow once runs the tool, Deny skips it, shows "You denied …" with Allow now, and the agent's next
 // identical call in the same request proceeds without retrying/showing a card; a new request may ask again.
@@ -267,9 +289,10 @@ func TestScriptedMCPClientLiveStepsAskAllowOnceAndDeny(t *testing.T) {
 			t.Errorf("AllowDeniedStepNow(%q) returned false", deniedStepID)
 		}
 	})
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && playtestRuns.Load() < 1 {
-		time.Sleep(5 * time.Millisecond)
+	// Allow now runs the step on its own goroutine through several editor-loop round trips and a checkpoint; wait for the step to finish rather than for a fixed slice of wall-clock time, so a loaded race runner cannot fail it and the next request never overlaps the allowed run.
+	allowedStep := waitForStepToFinish(t, loop, f.ed, deniedStepID)
+	if allowedStep.Status != editor.AgentStepDone {
+		t.Fatalf("Allow now step = %+v, want done", allowedStep)
 	}
 	if playtestRuns.Load() != 1 {
 		t.Fatalf("Allow now playtest runs = %d, want 1", playtestRuns.Load())
