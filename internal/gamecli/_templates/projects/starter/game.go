@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/sprite"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -44,6 +45,15 @@ func Root(cx *core.Scope) core.Node {
 			frame.Update(func(n uint64) uint64 { return n + 1 })
 		},
 	}
+	// The development overlay and console: F3 toggles them, the wrapped loop adds pause, step and time scale keys, and speed and reset show how to add your own tunable and command. Release builds compile it out.
+	console := gamedebug.NewConsole()
+	console.RegisterFloat("speed", 0.25, 4, &g.speed)
+	console.RegisterCommand("reset", "reset the orb to the centre", func([]string) (string, error) {
+		g.reset()
+		return "reset", nil
+	})
+	debug := gamedebug.New(gamedebug.Options{Console: console})
+	debug.WrapLoop(loop)
 	loop.Run(cx)
 
 	return core.View{
@@ -70,6 +80,7 @@ func Root(cx *core.Scope) core.Node {
 				},
 			},
 			hudOverlay(score, g.reset),
+			debug.View(cx),
 		},
 	}
 }
@@ -149,6 +160,8 @@ type starterGame struct {
 	prevX, prevY float32
 	x, y         float32
 	vx, vy       float32
+	// speed scales movement and spin, the console's speed tunable.
+	speed        float64
 	prevRot, rot float32
 	flipX        bool
 	alpha        float64
@@ -169,6 +182,7 @@ func newStarterGame(score *core.Signal[int]) *starterGame {
 	g := &starterGame{
 		vx:    initialVX,
 		vy:    initialVY,
+		speed: 1,
 		anim:  anim,
 		hero:  hero,
 		score: score,
@@ -231,12 +245,13 @@ func (g *starterGame) tap() {
 
 func (g *starterGame) update(dt time.Duration) {
 	secs := float32(dt.Seconds())
+	speed := float32(g.speed)
 	g.prevX, g.prevY = g.x, g.y
 	g.prevRot = g.rot
 
-	g.x += g.vx * secs
-	g.y += g.vy * secs
-	g.rot += spinSpeed * secs
+	g.x += g.vx * secs * speed
+	g.y += g.vy * secs * speed
+	g.rot += spinSpeed * secs * speed
 
 	half := float32(spriteSize) / 2
 	if g.width > spriteSize {

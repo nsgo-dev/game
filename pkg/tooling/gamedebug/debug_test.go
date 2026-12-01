@@ -18,6 +18,9 @@ import (
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
+// testDisplayFrame is one 60 Hz display frame as nsgotest's headless clock stamps it.
+const testDisplayFrame = 16667 * time.Microsecond
+
 var testSheet = &sprite.Atlas{
 	Image: core.ImageSource{URI: "asset:sheet.png"},
 	Frames: map[string]sprite.Frame{
@@ -79,8 +82,8 @@ func TestToggleKeyShowsAndHidesOverlayAndShapes(t *testing.T) {
 			if !app.Exists("debug-overlay") {
 				t.Fatal("debug-overlay not mounted after toggle")
 			}
-			if got := app.Find("debug-overlay").Props.PointerEvents; got != core.PointerEventsNone {
-				t.Fatalf("debug-overlay PointerEvents = %v, want PointerEventsNone", got)
+			if got := app.Find("debug-overlay").Props.PointerEvents; got != core.PointerEventsBoxNone {
+				t.Fatalf("debug-overlay PointerEvents = %v, want PointerEventsBoxNone so its loop control buttons take presses while the rest lets presses through", got)
 			}
 			if n := len(app.Find("game").Ops); n == 0 {
 				t.Fatal("game canvas drew no debug shapes after toggle on")
@@ -221,6 +224,131 @@ func TestOverlayLoopControls(t *testing.T) {
 	loop.StepNow(1)
 	if updates != 1 {
 		t.Fatalf("updates = %d, want 1", updates)
+	}
+}
+
+// TestStepKeyRunsExactlyOneUpdateWhilePaused is #1498's acceptance: the overlay's step key queues one fixed update while the loop is paused, and advancing display time afterward runs that one update and no more.
+func TestStepKeyRunsExactlyOneUpdateWhilePaused(t *testing.T) {
+	dbg := gamedebug.New(gamedebug.Options{})
+	updates := 0
+	loop := &game.Loop{Rate: 60, Paused: true, Update: func(time.Duration) { updates++ }}
+	dbg.WrapLoop(loop)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{
+			Style:    core.Style{Width: core.Pt(400), Height: core.Pt(300)},
+			Children: []core.Node{dbg.View(cx)},
+		}
+	})
+
+	app.Advance(50 * time.Millisecond)
+	if updates != 0 {
+		t.Fatalf("paused loop ran %d updates before a step, want 0", updates)
+	}
+
+	app.Key("f10")
+	app.Advance(50 * time.Millisecond)
+	if updates != 1 {
+		t.Fatalf("step key ran %d updates while paused, want exactly 1", updates)
+	}
+
+	app.Advance(50 * time.Millisecond)
+	if updates != 1 {
+		t.Fatalf("updates after another frame = %d, want the one step to stay a single update", updates)
+	}
+}
+
+// TestLoopControlKeysDrivePauseAndTimeScale checks the default pause, slower and faster keys: pause toggles the wrapped loop, and the scale keys halve and double it within [1/8, 4].
+func TestLoopControlKeysDrivePauseAndTimeScale(t *testing.T) {
+	dbg := gamedebug.New(gamedebug.Options{})
+	loop := &game.Loop{Rate: 60, Update: func(time.Duration) {}}
+	dbg.WrapLoop(loop)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{
+			Style:    core.Style{Width: core.Pt(400), Height: core.Pt(300)},
+			Children: []core.Node{dbg.View(cx)},
+		}
+	})
+
+	app.Key("pause")
+	if !loop.Paused {
+		t.Fatal("pause key did not pause the loop")
+	}
+	app.Key("pause")
+	if loop.Paused {
+		t.Fatal("pause key did not resume the loop")
+	}
+
+	const step = 0.125
+	for range 4 {
+		app.Key("-")
+	}
+	if loop.TimeScale != step {
+		t.Fatalf("TimeScale after four slower keys = %v, want the 1/8 floor %v", loop.TimeScale, step)
+	}
+	for range 6 {
+		app.Key("shift+=")
+	}
+	if loop.TimeScale != 4 {
+		t.Fatalf("TimeScale after six faster keys = %v, want the 4x ceiling", loop.TimeScale)
+	}
+}
+
+// TestLoopControlsPanelShowsStateAndDrivesTheLoop checks the panel's readout and touch controls: the buttons pause, step, halve and double the loop exactly as the keys do.
+func TestLoopControlsPanelShowsStateAndDrivesTheLoop(t *testing.T) {
+	dbg := gamedebug.New(gamedebug.Options{Visible: true})
+	updates := 0
+	loop := &game.Loop{Rate: 60, Update: func(time.Duration) { updates++ }}
+	dbg.WrapLoop(loop)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{
+			Style:    core.Style{Width: core.Pt(400), Height: core.Pt(300)},
+			Children: []core.Node{dbg.View(cx)},
+		}
+	})
+	app.Advance(testDisplayFrame)
+	app.Find("debug-loop-controls")
+	if got := app.Find("debug-loop-state").Text; got != "Running · 1x" {
+		t.Fatalf("loop state = %q, want \"Running · 1x\"", got)
+	}
+
+	app.Press("id:debug-loop-pause")
+	app.Advance(testDisplayFrame)
+	if !loop.Paused {
+		t.Fatal("pause button did not pause the loop")
+	}
+	if got := app.Find("debug-loop-state").Text; got != "Paused · 1x" {
+		t.Fatalf("loop state after pause = %q, want \"Paused · 1x\"", got)
+	}
+
+	app.Press("id:debug-loop-slower")
+	app.Advance(testDisplayFrame)
+	if loop.TimeScale != 0.5 {
+		t.Fatalf("TimeScale after the slower button = %v, want 0.5", loop.TimeScale)
+	}
+	if got := app.Find("debug-loop-state").Text; got != "Paused · 0.5x" {
+		t.Fatalf("loop state after slower = %q, want \"Paused · 0.5x\"", got)
+	}
+
+	app.Press("id:debug-loop-step")
+	before := updates
+	app.Advance(testDisplayFrame)
+	if got := updates - before; got != 1 {
+		t.Fatalf("step button ran %d updates, want exactly 1", got)
+	}
+
+	app.Press("id:debug-loop-faster")
+	app.Advance(testDisplayFrame)
+	if loop.TimeScale != 1 {
+		t.Fatalf("TimeScale after the faster button = %v, want 1", loop.TimeScale)
+	}
+
+	app.Press("id:debug-loop-pause")
+	app.Advance(testDisplayFrame)
+	if loop.Paused {
+		t.Fatal("pause button did not resume the loop")
 	}
 }
 

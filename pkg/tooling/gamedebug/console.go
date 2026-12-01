@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -22,12 +23,15 @@ import (
 const (
 	defaultTunablesKey = "gamedebug.console.tunables"
 	maxConsoleEntries  = 200
+	// maxConsoleStep bounds step's count so a mistyped number cannot queue a frame burst thousands of updates long.
+	maxConsoleStep = 3600
 )
 
 type consoleCommand struct {
-	name string
-	help string
-	fn   func(args []string) (string, error)
+	name    string
+	help    string
+	builtin bool
+	fn      func(args []string) (string, error)
 }
 
 type tunableKind uint8
@@ -314,6 +318,7 @@ type Console struct {
 	history  []string
 	histIdx  int
 	entries  []ConsoleEntry
+	loop     *game.Loop
 
 	rev      uint64
 	watchers map[int]func(uint64)
@@ -352,6 +357,96 @@ func (c *Console) RegisterCommand(name, help string, fn func(args []string) (str
 	c.mu.Lock()
 	c.commands[name] = consoleCommand{name: name, help: help, fn: fn}
 	c.mu.Unlock()
+}
+
+// AttachLoop makes the console's pause, step and timescale built-in commands drive l, replacing the loop attached before. Attaching the same loop again does nothing; before any loop is attached, Exec reports those commands as unknown.
+func (c *Console) AttachLoop(l *game.Loop) {
+	if c == nil || l == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.loop == l {
+		return
+	}
+	c.loop = l
+	c.commands["pause"] = consoleCommand{
+		name:    "pause",
+		help:    "pause [on|off|toggle] - pause, resume or toggle the attached game loop",
+		builtin: true,
+		fn: func(args []string) (string, error) {
+			switch len(args) {
+			case 0:
+				l.SetPaused(!l.Paused)
+			case 1:
+				if strings.EqualFold(strings.TrimSpace(args[0]), "toggle") {
+					l.SetPaused(!l.Paused)
+					break
+				}
+				paused, err := parseConsoleBool(args[0])
+				if err != nil {
+					return "", errors.New("usage: pause [on|off|toggle]")
+				}
+				l.SetPaused(paused)
+			default:
+				return "", errors.New("usage: pause [on|off|toggle]")
+			}
+			if l.Paused {
+				return "paused", nil
+			}
+			return "running", nil
+		},
+	}
+	c.commands["step"] = consoleCommand{
+		name:    "step",
+		help:    fmt.Sprintf("step [n] - advance n fixed updates while paused (default 1, at most %d)", maxConsoleStep),
+		builtin: true,
+		fn: func(args []string) (string, error) {
+			n := 1
+			switch len(args) {
+			case 0:
+			case 1:
+				v, err := strconv.Atoi(args[0])
+				if err != nil || v < 1 || v > maxConsoleStep {
+					return "", fmt.Errorf("usage: step [n] with 1 <= n <= %d", maxConsoleStep)
+				}
+				n = v
+			default:
+				return "", fmt.Errorf("usage: step [n] with 1 <= n <= %d", maxConsoleStep)
+			}
+			if !l.Paused {
+				return "", errors.New("pause the loop before stepping")
+			}
+			l.Step(n)
+			return fmt.Sprintf("queued %d update steps for the next frame", n), nil
+		},
+	}
+	c.commands["timescale"] = consoleCommand{
+		name:    "timescale",
+		help:    "timescale [x] - set the game loop's simulation time scale, or print it (0 resets to 1x)",
+		builtin: true,
+		fn: func(args []string) (string, error) {
+			switch len(args) {
+			case 0:
+			case 1:
+				v, err := strconv.ParseFloat(args[0], 64)
+				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+					return "", fmt.Errorf("timescale must be a finite number >= 0, got %q", args[0])
+				}
+				if v == 0 {
+					v = 1
+				}
+				l.SetTimeScale(v)
+			default:
+				return "", errors.New("usage: timescale [x]")
+			}
+			scale := l.TimeScale
+			if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+				scale = 1
+			}
+			return "timescale " + strconv.FormatFloat(scale, 'g', -1, 64), nil
+		},
+	}
 }
 
 // RegisterFloat registers a range-checked float64 tunable bound to ptr.
@@ -516,7 +611,7 @@ func (c *Console) Commands() []CommandInfo {
 		out = append(out, CommandInfo{
 			Name:    cmd.name,
 			Help:    cmd.help,
-			Builtin: false,
+			Builtin: cmd.builtin,
 		})
 	}
 	slices.SortFunc(out, func(a, b CommandInfo) int {

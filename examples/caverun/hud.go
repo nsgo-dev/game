@@ -55,6 +55,7 @@ func (g *caveRun) render(cx *core.Scope) core.Node {
 			g.renderPauseOverlay(cx),
 			g.renderEndOverlay(cx),
 			g.renderSettingsOverlay(cx),
+			g.debug.View(cx),
 		},
 	}
 }

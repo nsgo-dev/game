@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/sessionstats"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/text"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"
@@ -59,7 +60,9 @@ type caveRun struct {
 	viewSize core.Size
 	gameRef  core.Ref
 
-	loop    game.Loop
+	loop game.Loop
+	// debug is the development overlay and console, F3 toggles it and release builds compile it out.
+	debug   *gamedebug.Overlay
 	scenes  *scene.Manager
 	actions *input.Actions
 	// touch is the on-screen d-pad and jump button, which drive the same left, right and jump actions as the keyboard and controllers.
@@ -175,6 +178,10 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 		Update: g.update,
 		Draw:   g.onLoopDraw,
 	}
+	// The development overlay times the loop, toggles with F3, and with a wrapped loop binds pause, step and time scale keys and the matching console commands. Release builds compile all of it out.
+	debugConsole := gamedebug.NewConsole()
+	g.debug = gamedebug.New(gamedebug.Options{Console: debugConsole})
+	g.debug.WrapLoop(&g.loop)
 
 	g.initSettings(cx)
 

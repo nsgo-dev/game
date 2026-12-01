@@ -155,6 +155,8 @@ While `Paused` is `true`, you can advance the simulation by an exact number of f
 - `StepOnce()` is shorthand for `Step(1)`.
 - `StepNow(n)` runs `n` fixed `Update` steps and a `Draw` synchronously right away (whether `Paused` is `true` or `false`) and returns how many steps ran, which suits deterministic tests and editor replay tools.
 
+In development builds, [`gamedebug`](gamedebug.md#pausing-stepping-and-scaling-the-loop)'s overlay and console drive these same methods: Pause/Break calls `SetPaused`, F10 calls `StepOnce` while paused, `-` and `Shift+=` halve and double `TimeScale` within 1/8 to 4, and the console adds `pause`, `step [n]` and `timescale <x>` commands.
+
 ## Capping the draw rate (`DrawRate`)
 
 Set `DrawRate` to cap how many times `Draw` runs per second while keeping `Update` at `Rate` (for example, 60 Hz physics with 30 fps rendering under low-power mode). Values at or below `0` leave `Draw` uncapped at the display's refresh rate.

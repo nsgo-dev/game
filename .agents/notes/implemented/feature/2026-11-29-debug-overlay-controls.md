@@ -23,6 +23,4 @@ zero-cost no-op stubs.
 
 ## Consequences
 
-Examples and templates can add controls without reaching into loop internals.
-Default key bindings, console commands, and template wiring remain follow-up
-work.
+Examples and templates can add controls without reaching into loop internals. The default key bindings, panel buttons, console commands and template wiring that remained follow-up work here are implemented in [Debug overlay pause, step and time-scale controls](2026-12-01-debug-overlay-controls-1498.md).

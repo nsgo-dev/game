@@ -23,6 +23,7 @@ overlay := gamedebug.New(gamedebug.Options{
 	ToggleKey: "F3", // default when empty
 	TargetFPS: 60,   // reference line on the frame graph
 	LineWidth: 1,
+	Console:   gamedebug.NewConsole(), // adds the pause, step and timescale commands
 	Scenes: func() []gamedebug.SceneSnapshot {
 		return []gamedebug.SceneSnapshot{
 			{
@@ -52,6 +53,30 @@ return core.View{
 - **`WrapLoop(l)`** wraps `l.Update` and `l.Draw` to time each frame and call `RecordFrame(total, update, draw)` into the fixed-size `FrameStats` ring buffer (`FrameHistory = 120` samples, zero per-frame heap allocations).
 - **`overlay.Stats()`** exposes `FPS()`, `Average()`, `Latest()`, `MaxTotal()`, `Len()`, `At(i)`, `Samples(dst)`, `Reset()`, and `DrawGraph(d, size, targetFPS)` if you want to embed metrics elsewhere.
 - **Toggling**: press `ToggleKey` (default `"F3"`) or call `overlay.Toggle()` / `overlay.SetVisible(true)`. Reading `overlay.Visible()` inside a reactive view or `Canvas.Draw` subscribes automatically.
+
+## Pausing, stepping and scaling the loop
+
+`WrapLoop` records the loop and gives it to the console attached through `Options.Console`. Mounting `overlay.View(cx)` then binds these default keys on the same scope:
+
+| Key | Action |
+| --- | --- |
+| `Pause`/`Break` | Pause or resume the wrapped loop |
+| `F10` | Run one fixed update while the loop is paused |
+| `-` | Halve `TimeScale`, down to 1/8 |
+| `Shift+=` (the `+` key) | Double `TimeScale`, up to 4 |
+
+Pass `Options.PauseKey`, `StepKey`, `SlowerKey` and `FasterKey` to rebind any of them. The keys wait for a wrapped loop: an overlay mounted before `WrapLoop` takes none of the game's keys, and the step key never queues a step while the loop runs. The panel shows `Paused` or `Running` with the current scale and carries `Pause`/`Resume`, `Step`, `Slower` and `Faster` buttons, so a touch screen or the mouse drives the same controls; its rest accepts presses through to the game.
+
+The console gets `pause`, `step` and `timescale` built-ins from the same `WrapLoop`:
+
+```text
+pause              pause or resume the loop
+pause off          resume, and pause on pauses
+step 3             queue three fixed updates while paused
+timescale 0.5      set half speed; timescale prints the current scale and 0 resets to 1x
+```
+
+`pause` calls `Loop.SetPaused`, including `OnPause`; `step [n]` queues `Loop.Step(n)` for the next display frame and refuses while the loop runs; `timescale <x>` calls `Loop.SetTimeScale`. [#1498](https://github.com/nsgo-dev/game/issues/1498) added the keys, buttons and commands, and Cave Run and the starter template attach the overlay and console.
 
 ## Startup timing
 
@@ -219,7 +244,7 @@ overlay := gamedebug.New(gamedebug.Options{
 
 `NetMonitor` decodes sent and received packets using the generated `pkg/online/netplay/wire` codecs into reused struct buffers, so steady-state packet observation, rate sampling, and `Overlay.RecordFrame` perform zero heap allocations. Under `-tags release`, `NewNetMonitor` returns a no-op stub and `Wrap` returns the inner transport unchanged.
 
-When an overlay wraps a loop, `SetPaused`, `Step`, and `SetTimeScale` provide the same controls to a keyboard or touch panel. `Step` queues one fixed update while paused, and release builds compile these methods to no-ops.
+The overlay's own pause, step and time scale controls are in [Pausing, stepping and scaling the loop](#pausing-stepping-and-scaling-the-loop).
 
 ## Tracking asset memory
 

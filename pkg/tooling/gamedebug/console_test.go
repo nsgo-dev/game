@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -295,8 +297,8 @@ func TestConsoleViewInteractionAndOverlayComposition(t *testing.T) {
 	if !app.Exists("debug-overlay") || !app.Exists("debug-console") {
 		t.Fatal("expected both debug-overlay and debug-console mounted")
 	}
-	if got := app.Find("debug-overlay").Props.PointerEvents; got != core.PointerEventsNone {
-		t.Fatalf("debug-overlay PointerEvents = %v, want PointerEventsNone", got)
+	if got := app.Find("debug-overlay").Props.PointerEvents; got != core.PointerEventsBoxNone {
+		t.Fatalf("debug-overlay PointerEvents = %v, want PointerEventsBoxNone", got)
 	}
 
 	// Type and submit a tunable update via Return.
@@ -429,5 +431,101 @@ func TestConsoleStructuredInspectionAndStringTunable(t *testing.T) {
 		if want != "spawn" && !cmds[i].Builtin {
 			t.Fatalf("%q not marked builtin: %+v", want, cmds[i])
 		}
+	}
+}
+
+func TestConsoleLoopBuiltinsPauseStepAndTimescale(t *testing.T) {
+	c := gamedebug.NewConsole()
+	if _, err := c.Exec("pause"); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("pause without an attached loop = %v, want an unknown command error", err)
+	}
+
+	updates := 0
+	loop := &game.Loop{Rate: 60, Update: func(time.Duration) { updates++ }}
+	c.AttachLoop(loop)
+
+	for _, name := range []string{"pause", "step", "timescale"} {
+		found := false
+		for _, cmd := range c.Commands() {
+			if cmd.Name == name {
+				found = true
+				if !cmd.Builtin {
+					t.Fatalf("%q is not marked builtin: %+v", name, cmd)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("Commands() does not list the %q builtin", name)
+		}
+	}
+	if out, err := c.Exec("help pause"); err != nil || !strings.Contains(out, "pause") {
+		t.Fatalf("help pause = (%q, %v)", out, err)
+	}
+	if matches := c.Complete("ti"); !slices.Contains(matches, "timescale") {
+		t.Fatalf("Complete(ti) = %v, want timescale", matches)
+	}
+
+	if out, err := c.Exec("timescale"); err != nil || out != "timescale 1" {
+		t.Fatalf("timescale = (%q, %v), want the 1x default", out, err)
+	}
+	if out, err := c.Exec("timescale 0.5"); err != nil || out != "timescale 0.5" || loop.TimeScale != 0.5 {
+		t.Fatalf("timescale 0.5 = (%q, %v), TimeScale=%v", out, err, loop.TimeScale)
+	}
+	if _, err := c.Exec("timescale -1"); err == nil {
+		t.Fatal("timescale -1 succeeded, want an error")
+	}
+
+	if out, err := c.Exec("pause"); err != nil || out != "paused" || !loop.Paused {
+		t.Fatalf("pause = (%q, %v), Paused=%v", out, err, loop.Paused)
+	}
+	if _, err := c.Exec("step 0"); err == nil {
+		t.Fatal("step 0 succeeded, want an error")
+	}
+	if _, err := c.Exec("step 9999"); err == nil {
+		t.Fatal("step beyond the limit succeeded, want an error")
+	}
+	if out, err := c.Exec("step 2"); err != nil || !strings.Contains(out, "2") {
+		t.Fatalf("step 2 = (%q, %v)", out, err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{}
+	})
+	app.Advance(50 * time.Millisecond)
+	if updates != 2 {
+		t.Fatalf("queued steps ran %d updates on the next frames, want 2", updates)
+	}
+
+	if out, err := c.Exec("pause off"); err != nil || out != "running" || loop.Paused {
+		t.Fatalf("pause off = (%q, %v), Paused=%v", out, err, loop.Paused)
+	}
+	if _, err := c.Exec("step"); err == nil {
+		t.Fatal("step while running succeeded, want an error telling the caller to pause first")
+	}
+}
+
+// TestConsoleTimeScaleHalvesUpdatesPerSecond is #1498's acceptance: timescale 0.5 halves the loop's fixed updates over the same display time.
+func TestConsoleTimeScaleHalvesUpdatesPerSecond(t *testing.T) {
+	c := gamedebug.NewConsole()
+	updates := 0
+	loop := &game.Loop{Rate: 60, Update: func(time.Duration) { updates++ }}
+	c.AttachLoop(loop)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop.Run(cx)
+		return core.View{}
+	})
+
+	app.Advance(100 * time.Millisecond)
+	if updates != 6 {
+		t.Fatalf("updates in 100ms at 1x = %d, want 6", updates)
+	}
+	if _, err := c.Exec("timescale 0.5"); err != nil {
+		t.Fatalf("timescale 0.5 error = %v", err)
+	}
+	before := updates
+	app.Advance(100 * time.Millisecond)
+	if got := updates - before; got != 3 {
+		t.Fatalf("updates in 100ms at 0.5x = %d, want 3 (half of 6)", got)
 	}
 }

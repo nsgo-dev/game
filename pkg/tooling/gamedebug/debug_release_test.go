@@ -140,6 +140,13 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 	if dbg.Visible() || app.Exists("debug-overlay") {
 		t.Fatal("pressing F3 showed overlay in release build")
 	}
+	// The loop control keys and panel are stripped too: nothing pauses, steps or rescales the loop.
+	for _, key := range []string{"pause", "F10", "-", "shift+="} {
+		app.Key(key)
+	}
+	if loop.Paused || loop.TimeScale != 0 {
+		t.Fatalf("loop control key changed the loop in release build: Paused=%v TimeScale=%v", loop.Paused, loop.TimeScale)
+	}
 
 	app.Advance(100 * time.Millisecond)
 	if updates == 0 || draws == 0 {
@@ -178,6 +185,7 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 
 	// Console release stubs.
 	c := gamedebug.NewConsole()
+	c.AttachLoop(loop)
 	vFloat := 1.5
 	vInt := 3
 	vBool := true

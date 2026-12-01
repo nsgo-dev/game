@@ -23,6 +23,7 @@ overlay := gamedebug.New(gamedebug.Options{
 	ToggleKey: "F3", // 为空时默认 "F3"
 	TargetFPS: 60,   // 帧耗时图的参考线
 	LineWidth: 1,
+	Console:   gamedebug.NewConsole(), // 提供 pause、step 与 timescale 命令
 	Scenes: func() []gamedebug.SceneSnapshot {
 		return []gamedebug.SceneSnapshot{
 			{
@@ -52,6 +53,30 @@ return core.View{
 - **`WrapLoop(l)`** 会包装 `l.Update` 和 `l.Draw`，自动计时并调用 `RecordFrame(total, update, draw)` 写入固定容量环形缓冲区 `FrameStats`（`FrameHistory = 120` 帧，每帧零堆分配）。
 - **`overlay.Stats()`** 暴露 `FPS()`、`Average()`、`Latest()`、`MaxTotal()`、`Len()`、`At(i)`、`Samples(dst)`、`Reset()` 及 `DrawGraph(d, size, targetFPS)`，方便在其他位置复用统计数据。
 - **显示切换**：按下 `ToggleKey`（默认 `"F3"`）或调用 `overlay.Toggle()` / `overlay.SetVisible(true)`。在响应式视图或 `Canvas.Draw` 中读取 `overlay.Visible()` 会自动订阅开关状态。
+
+## 暂停、单步与缩放循环
+
+`WrapLoop` 会记录循环并把它交给 `Options.Console` 挂接的控制台。随后挂载 `overlay.View(cx)` 会在同一作用域上绑定以下默认按键：
+
+| 按键 | 动作 |
+| --- | --- |
+| `Pause`/`Break` | 暂停或恢复被包装的循环 |
+| `F10` | 循环暂停时执行一次固定更新 |
+| `-` | 将 `TimeScale` 减半，下限 1/8 |
+| `Shift+=`（即 `+` 键） | 将 `TimeScale` 翻倍，上限 4 |
+
+通过 `Options.PauseKey`、`StepKey`、`SlowerKey` 和 `FasterKey` 可以重绑任意一个。按键会等待循环被包装：在 `WrapLoop` 之前挂载的浮层不会占用游戏的任何按键，且循环运行中单步键不会排入任何更新。面板会显示 `Paused` 或 `Running` 及当前缩放，并提供 `Pause`/`Resume`、`Step`、`Slower`、`Faster` 按钮，触摸屏或鼠标可驱动同样的控制；面板其余部分会把按压透传给游戏。
+
+控制台通过同一个 `WrapLoop` 获得 `pause`、`step`、`timescale` 内建命令：
+
+```text
+pause              暂停或恢复循环
+pause off          恢复运行，pause on 则暂停
+step 3             暂停时排队三次固定更新
+timescale 0.5      设为半速；timescale 打印当前缩放，0 重置为 1x
+```
+
+`pause` 调用 `Loop.SetPaused`（包括 `OnPause`）；`step [n]` 为下一显示帧排队 `Loop.Step(n)`，循环运行中会拒绝执行；`timescale <x>` 调用 `Loop.SetTimeScale`。[#1498](https://github.com/nsgo-dev/game/issues/1498) 加入了这些按键、按钮和命令，Cave Run 与初始模板都挂接了调试浮层和控制台。
 
 ## 启动计时
 
@@ -219,7 +244,7 @@ overlay := gamedebug.New(gamedebug.Options{
 
 `NetMonitor` 使用 `pkg/online/netplay/wire` 生成的编解码器解码到复用的结构体缓冲区中，因此稳态下的收发观测、速率采样以及 `Overlay.RecordFrame` 均为零堆分配。在 `-tags release` 构建下，`NewNetMonitor` 返回空实现，`Wrap` 直接返回原始传输。
 
-浮层包装循环后，`SetPaused`、`Step` 和 `SetTimeScale` 可供键盘或触摸面板使用相同的控制。暂停时 `Step` 排队一个固定更新，发布构建会将这些方法编译为空操作。
+浮层的暂停、单步与时间缩放控制见[暂停、单步与缩放循环](#暂停单步与缩放循环)。
 
 ## 跟踪资源内存
 

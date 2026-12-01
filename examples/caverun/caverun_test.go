@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gametest"
 	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/tilemap"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -70,6 +71,26 @@ func startPlaying(t *testing.T, app *nsgotest.App, g *caveRun) {
 	app.Advance(250 * time.Millisecond)
 	if g.phase.Get() != phasePlaying {
 		t.Fatalf("phase = %v, want phasePlaying", g.phase.Get())
+	}
+}
+
+// TestDebugOverlayShowsWithLoopControls is #1498's Cave Run acceptance: a development build attaches the overlay and console, F3 shows them, and the panel carries the pause, step and time scale controls.
+func TestDebugOverlayShowsWithLoopControls(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("release builds strip the debug overlay")
+	}
+	app, _ := startCaveRun(t)
+	if app.Exists("debug-overlay") {
+		t.Fatal("debug overlay started visible, want it hidden until F3")
+	}
+	app.Key("F3")
+	app.Find("debug-overlay")
+	app.Find("debug-console")
+	app.Find("debug-loop-controls")
+	app.Find("debug-loop-state")
+	app.Key("F3")
+	if app.Exists("debug-overlay") {
+		t.Fatal("second F3 press did not hide the debug overlay")
 	}
 }
 

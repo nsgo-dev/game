@@ -17,6 +17,14 @@ const FrameHistory = 120
 type Options struct {
 	// ToggleKey is the key binding that shows and hides the overlay; "F3" when empty.
 	ToggleKey string
+	// PauseKey toggles the wrapped loop between paused and running; "pause" when empty.
+	PauseKey string
+	// StepKey advances the wrapped loop by one fixed update while it is paused; "F10" when empty.
+	StepKey string
+	// SlowerKey halves the wrapped loop's time scale, down to 1/8; "-" when empty.
+	SlowerKey string
+	// FasterKey doubles the wrapped loop's time scale, up to 4; "shift+=" when empty.
+	FasterKey string
 	// Visible sets whether the overlay starts shown.
 	Visible bool
 	// TargetFPS is the reference frame rate drawn on the frame-time graph; 60 when 0 or less.

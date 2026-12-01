@@ -4,6 +4,7 @@ package gamedebug
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,16 @@ import (
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
+)
+
+// The overlay's default loop control keys and the time scale limits its slower and faster controls clamp to.
+const (
+	defaultPauseKey  = "pause"
+	defaultStepKey   = "f10"
+	defaultSlowerKey = "-"
+	defaultFasterKey = "shift+="
+	minLoopTimeScale = 1.0 / 8
+	maxLoopTimeScale = 4
 )
 
 // Enabled reports whether debug overlays are compiled into this build. It is true in default builds and false with -tags release.
@@ -40,6 +51,7 @@ type Overlay struct {
 	hasDrawStats bool
 	pendingCause string
 	loop         *game.Loop
+	keysBound    bool
 
 	attached  *core.Scope
 	visSig    *core.Signal[bool]
@@ -75,9 +87,11 @@ func (o *Overlay) Attach(cx *core.Scope) {
 		key = "f3"
 	}
 	cx.OnKey(key, o.Toggle)
+	o.bindLoopKeys(cx)
 	cx.Cleanup(func() {
 		if o.attached == cx {
 			o.attached = nil
+			o.keysBound = false
 			o.visSig = nil
 			o.frameSig = nil
 			o.scenesSig = nil
@@ -124,6 +138,75 @@ func (o *Overlay) Toggle() {
 		return
 	}
 	o.SetVisible(!o.visible)
+}
+
+// bindLoopKeys binds the pause, step and time scale keys on cx once a loop is wrapped. Called before WrapLoop, it waits: an overlay with no wrapped loop takes none of the game's keys.
+func (o *Overlay) bindLoopKeys(cx *core.Scope) {
+	if o == nil || cx == nil || o.loop == nil || o.keysBound {
+		return
+	}
+	o.keysBound = true
+	cx.OnKey(bindingKey(o.opts.PauseKey, defaultPauseKey), o.TogglePause)
+	cx.OnKey(bindingKey(o.opts.StepKey, defaultStepKey), o.stepWhilePaused)
+	cx.OnKey(bindingKey(o.opts.SlowerKey, defaultSlowerKey), o.slower)
+	cx.OnKey(bindingKey(o.opts.FasterKey, defaultFasterKey), o.faster)
+}
+
+func bindingKey(given, fallback string) string {
+	if key := strings.TrimSpace(given); key != "" {
+		return key
+	}
+	return fallback
+}
+
+// Paused reports whether the wrapped loop is paused, and false when no loop is wrapped.
+func (o *Overlay) Paused() bool {
+	if o == nil || o.loop == nil {
+		return false
+	}
+	return o.loop.Paused
+}
+
+// TogglePause pauses the wrapped loop when it runs and resumes it when paused. It does nothing when no loop is wrapped.
+func (o *Overlay) TogglePause() {
+	if o == nil || o.loop == nil {
+		return
+	}
+	o.loop.SetPaused(!o.loop.Paused)
+}
+
+// stepWhilePaused queues one fixed update while the wrapped loop is paused, so a running loop never gains extra steps from a stray key.
+func (o *Overlay) stepWhilePaused() {
+	if o == nil || o.loop == nil || !o.loop.Paused {
+		return
+	}
+	o.loop.StepOnce()
+}
+
+func (o *Overlay) slower() { o.scaleTime(0.5) }
+
+func (o *Overlay) faster() { o.scaleTime(2) }
+
+// scaleTime multiplies the wrapped loop's time scale by factor and keeps the result within [1/8, 4].
+func (o *Overlay) scaleTime(factor float64) {
+	if o == nil || o.loop == nil {
+		return
+	}
+	scale := o.timeScale() * factor
+	scale = max(minLoopTimeScale, min(maxLoopTimeScale, scale))
+	o.loop.SetTimeScale(scale)
+}
+
+// timeScale returns the wrapped loop's effective time scale, 1 when it is unset (0 or less) or not finite.
+func (o *Overlay) timeScale() float64 {
+	if o == nil || o.loop == nil {
+		return 1
+	}
+	scale := o.loop.TimeScale
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+		return 1
+	}
+	return scale
 }
 
 // NoteFrameCause attaches a short explanation (for example "first use of torch_glow compiled its shader") to the next frame recorded by RecordFrame. Calling it with an empty string is a no-op; calling it again before RecordFrame replaces the pending cause.
@@ -192,12 +275,16 @@ func (o *Overlay) Monitors() *Monitors {
 	return o.opts.Monitors
 }
 
-// WrapLoop wraps l.Update and l.Draw so every frame automatically times Update and Draw and calls RecordFrame.
+// WrapLoop wraps l.Update and l.Draw so every frame automatically times Update and Draw and calls RecordFrame. It also gives the console attached through Options the loop, so its pause, step and timescale commands drive it.
 func (o *Overlay) WrapLoop(l *game.Loop) {
 	if o == nil || l == nil {
 		return
 	}
 	o.loop = l
+	if o.opts.Console != nil {
+		o.opts.Console.AttachLoop(l)
+	}
+	o.bindLoopKeys(o.attached)
 	origUpdate := l.Update
 	origDraw := l.Draw
 	nowFn := o.opts.Now
@@ -491,6 +578,25 @@ var (
 		FontVariant: core.FontTabularNums,
 		Color:       core.RGB(0xE879F9),
 	}
+	loopControlsStyle = core.Style{
+		Gap: 4,
+	}
+	loopControlsRowStyle = core.Style{
+		Direction: core.Row,
+		Wrap:      core.Wrap,
+		Gap:       6,
+	}
+	loopButtonStyle = core.Style{
+		Background:   core.RGBA(0x1E293B, 0.95),
+		CornerRadius: 4,
+		Padding:      core.Edges{Top: 4, Right: 8, Bottom: 4, Left: 8},
+		Active:       &core.Style{Background: core.RGBA(0x334155, 1)},
+	}
+	loopButtonTextStyle = core.Style{
+		FontFamily: core.FontMonospace,
+		FontSize:   11,
+		Color:      core.RGB(0xF8FAFC),
+	}
 	consoleOverlayAnchorStyle = core.Style{
 		Position: core.Absolute,
 		Bottom:   core.Pt(8),
@@ -508,12 +614,16 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 	return core.Show{
 		When: o.Visible,
 		Then: func(cx *core.Scope) core.Node {
-			children := []core.Node{
-				core.Text{
-					TestID:      "debug-frame-stats",
-					Style:       readoutTextStyle,
-					ContentFunc: o.frameReadout,
-				},
+			children := make([]core.Node, 0, 12)
+			if o.loop != nil {
+				children = append(children, o.loopControlsView())
+			}
+			children = append(children, core.Text{
+				TestID:      "debug-frame-stats",
+				Style:       readoutTextStyle,
+				ContentFunc: o.frameReadout,
+			})
+			children = append(children,
 				core.Dynamic(o.startupReadout),
 				core.Canvas{
 					TestID: "debug-frame-graph",
@@ -525,7 +635,7 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 						o.stats.DrawGraph(d, size, o.targetFPS())
 					},
 				},
-			}
+			)
 			if o.opts.GC != nil {
 				children = append(children, o.gcSummaryView())
 			}
@@ -545,7 +655,7 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 
 			hud := core.View{
 				TestID:        "debug-overlay",
-				PointerEvents: core.PointerEventsNone,
+				PointerEvents: core.PointerEventsBoxNone,
 				Style:         overlayPanelStyle,
 				Children:      children,
 			}
@@ -559,6 +669,59 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 					Children: []core.Node{ConsoleView(cx, o.opts.Console)},
 				},
 			})
+		},
+	}
+}
+
+func (o *Overlay) loopControlsView() core.Node {
+	return core.View{
+		TestID: "debug-loop-controls",
+		Style:  loopControlsStyle,
+		Children: []core.Node{
+			core.Text{
+				TestID: "debug-loop-state",
+				Style:  readoutTextStyle,
+				ContentFunc: func() string {
+					if o.frameSig != nil {
+						_ = o.frameSig.Get()
+					}
+					state := "Running"
+					if o.Paused() {
+						state = "Paused"
+					}
+					return fmt.Sprintf("%s · %sx", state, strconv.FormatFloat(o.timeScale(), 'g', -1, 64))
+				},
+			},
+			core.View{
+				Style: loopControlsRowStyle,
+				Children: []core.Node{
+					o.loopButton("debug-loop-pause", func() string {
+						if o.frameSig != nil {
+							_ = o.frameSig.Get()
+						}
+						if o.Paused() {
+							return "Resume"
+						}
+						return "Pause"
+					}, o.TogglePause),
+					o.loopButton("debug-loop-step", func() string { return "Step" }, o.stepWhilePaused),
+					o.loopButton("debug-loop-slower", func() string { return "Slower" }, o.slower),
+					o.loopButton("debug-loop-faster", func() string { return "Faster" }, o.faster),
+				},
+			},
+		},
+	}
+}
+
+func (o *Overlay) loopButton(testID string, label func() string, onPress func()) core.View {
+	return core.View{
+		TestID: testID,
+		Style:  loopButtonStyle,
+		OnPress: func(core.PressEvent) {
+			onPress()
+		},
+		Children: []core.Node{
+			core.Text{Style: loopButtonTextStyle, ContentFunc: label},
 		},
 	}
 }

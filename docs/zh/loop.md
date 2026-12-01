@@ -155,6 +155,8 @@ loop.SetTimeScale(0.25) // 子弹时间慢动作；Update 仍接收固定 dt == 
 - `StepOnce()` 等价于 `Step(1)`。
 - `StepNow(n)` 立即同步执行 `n` 次固定步长 `Update` 和一次 `Draw`（无论 `Paused` 是 `true` 还是 `false`），并返回实际执行的步数，适合确定性测试与编辑器回放工具。
 
+在开发构建中，[`gamedebug`](gamedebug.md#暂停单步与缩放循环) 的浮层与控制台驱动同一组方法：Pause/Break 调用 `SetPaused`，F10 在暂停时调用 `StepOnce`，`-` 与 `Shift+=` 在 1/8 到 4 之间将 `TimeScale` 减半或翻倍，控制台还提供 `pause`、`step [n]` 与 `timescale <x>` 命令。
+
 ## 限制绘制帧率（`DrawRate`）
 
 设置 `DrawRate` 可以限制每秒最多调用 `Draw` 的次数，同时保持 `Update` 按 `Rate` 运行（例如低电量模式下保持 60 Hz 物理更新但以 30 fps 渲染）。小于等于 `0` 时不限制绘制频率，跟随显示器刷新率。
