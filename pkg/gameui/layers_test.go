@@ -815,8 +815,7 @@ func TestLayersNestedPauseSettingsAndConfirmWithGamepad(t *testing.T) {
 	})
 
 	// 4. Confirm dialog (pushed over Settings or Pause)
-	var openConfirm func(onConfirm func())
-	openConfirm = func(onConfirm func()) {
+	openConfirm := func(onConfirm func()) {
 		var confirmLayer *gameui.Layer
 		cancelBtn := &gameui.Button{
 			Text:    "Cancel",
