@@ -856,10 +856,7 @@ func isRelevantDocAPIError(msg string, localTypes map[string]bool) bool {
 	if _, afterType, ok := strings.Cut(msg, "(type "); ok {
 		if typName, _, ok := strings.Cut(afterType, " has no field or method "); ok {
 			base := strings.TrimLeft(typName, "*")
-			if localTypes[base] {
-				return false
-			}
-			return true
+			return !localTypes[base]
 		}
 	}
 
