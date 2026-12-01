@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -181,7 +183,7 @@ func auditHolds(dir string, parts ...string) bool {
 const wait = 20 * time.Second
 
 // signIn starts the console against routes and signs in as operator, waiting until the pages of the cloud save and leaderboard services show, which happens once their sessions are open too.
-func signIn(t *testing.T, routes listeners, operator string) *nsgotest.App {
+func signIn(t *testing.T, routes http.RoundTripper, operator string) *nsgotest.App {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -311,5 +313,61 @@ func TestSmokeViewerSeesNoActions(t *testing.T) {
 	app.WaitFor("text:Permissions", wait)
 	if app.Exists("text:Password") {
 		t.Error("the operators page tells a viewer which operators sign in with a password")
+	}
+}
+
+// staleWhoami answers the console's first whoami call to the leaderboard service only after the console has signed in to that service, as a slow network delivers the answer to the call the console makes when it loads, made before the operator signed in.
+type staleWhoami struct {
+	listeners
+	once     sync.Once
+	release  chan struct{}
+	answered chan struct{}
+}
+
+func (s *staleWhoami) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := s.listeners.RoundTrip(req)
+	if err != nil || req.URL.Host != "leaderboard.admin.test" {
+		return resp, err
+	}
+	if req.Method == http.MethodGet && req.URL.Path == whoamiPath {
+		held := false
+		s.once.Do(func() { held = true })
+		if held {
+			select {
+			case <-s.release:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+			resp.Body = &closeSignal{ReadCloser: resp.Body, closed: s.answered}
+		}
+	}
+	return resp, nil
+}
+
+// closeSignal closes closed when the body is closed, which the console does once it has read the answer.
+type closeSignal struct {
+	io.ReadCloser
+	closed chan struct{}
+}
+
+func (c *closeSignal) Close() error {
+	err := c.ReadCloser.Close()
+	close(c.closed)
+	return err
+}
+
+// TestStaleUnauthorizedKeepsNewerSession checks that the 401 the leaderboard service gave the whoami call the console makes when it loads, delivered only after the operator signed in to that service, leaves the console signed in to it: the 401 answers the call made without a session, not the session the console holds now.
+func TestStaleUnauthorizedKeepsNewerSession(t *testing.T) {
+	_, routes := newSmokeBackend(t)
+	stale := &staleWhoami{listeners: routes, release: make(chan struct{}), answered: make(chan struct{})}
+	// signIn returns once the console shows the leaderboard page's entry, which it does once it holds a session on that service.
+	app := signIn(t, stale, "vic")
+	close(stale.release)
+	<-stale.answered
+
+	app.Press("id:nav-boards")
+	app.WaitUntil(wait, func() bool { return app.Exists("id:board-high-score") || !app.Exists("id:nav-boards") })
+	if !app.Exists("id:nav-boards") {
+		t.Fatal("the late 401 of the whoami call made before signing in signed the console out of the leaderboard service")
 	}
 }
