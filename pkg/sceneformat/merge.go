@@ -1235,6 +1235,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		Z:                mergePtr(m, st, ctx, fn("z"), b.Z, o.Z, t.Z),
 		Sprite:           m.mergeSprite(st, ctx, fn("sprite"), b.Sprite, o.Sprite, t.Sprite),
 		Material:         mergePtr(m, st, ctx, fn("material"), b.Material, o.Material, t.Material),
+		LocalMaterial:    mergePtr(m, st, ctx, fn("localMaterial"), b.LocalMaterial, o.LocalMaterial, t.LocalMaterial),
 		Particles:        m.mergeParticles(st, ctx, fn("particles"), b.Particles, o.Particles, t.Particles),
 		Light:            m.mergeLight(st, ctx, fn("light"), b.Light, o.Light, t.Light),
 		Camera:           m.mergeCamera3D(st, ctx, fn("camera"), b.Camera, o.Camera, t.Camera),
@@ -2389,6 +2390,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		Z:                mergeScalar(m, st, ctx, "z", b.Z, o.Z, t.Z),
 		Sprite:           m.mergeSprite(st, ctx, "sprite", b.Sprite, o.Sprite, t.Sprite),
 		Material:         mergeScalar(m, st, ctx, "material", b.Material, o.Material, t.Material),
+		LocalMaterial:    mergeScalar(m, st, ctx, "localMaterial", b.LocalMaterial, o.LocalMaterial, t.LocalMaterial),
 		Particles:        m.mergeParticles(st, ctx, "particles", b.Particles, o.Particles, t.Particles),
 		Light:            m.mergeLight(st, ctx, "light", b.Light, o.Light, t.Light),
 		Camera:           m.mergeCamera3D(st, ctx, "camera", b.Camera, o.Camera, t.Camera),
@@ -2960,6 +2962,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.Z, b.Z) &&
 		spriteEqual(a.Sprite, b.Sprite) &&
 		ptrEqual(a.Material, b.Material) &&
+		ptrEqual(a.LocalMaterial, b.LocalMaterial) &&
 		particlesEqual(a.Particles, b.Particles) &&
 		lightEqual(a.Light, b.Light) &&
 		camera3DEqual(a.Camera, b.Camera) &&
@@ -3017,6 +3020,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		a.Z == b.Z &&
 		spriteEqual(a.Sprite, b.Sprite) &&
 		a.Material == b.Material &&
+		a.LocalMaterial == b.LocalMaterial &&
 		particlesEqual(a.Particles, b.Particles) &&
 		lightEqual(a.Light, b.Light) &&
 		camera3DEqual(a.Camera, b.Camera) &&
@@ -3182,6 +3186,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		Z:                clonePtr(o.Z),
 		Sprite:           cloneSprite(o.Sprite),
 		Material:         clonePtr(o.Material),
+		LocalMaterial:    clonePtr(o.LocalMaterial),
 		Particles:        cloneParticles(o.Particles),
 		Light:            o.Light.Clone(),
 		Camera:           o.Camera.Clone(),

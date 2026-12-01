@@ -587,6 +587,7 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setValue(&o.Z, ov.Z)
 	setPointer(&o.Sprite, ov.Sprite)
 	setValue(&o.Material, ov.Material)
+	setValue(&o.LocalMaterial, ov.LocalMaterial)
 	setPointer(&o.Particles, ov.Particles)
 	if ov.Light != nil {
 		o.Light = ov.Light.Clone()
@@ -888,6 +889,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.Z = clonePtr(ov.Z)
 		c.Sprite = clonePtr(ov.Sprite)
 		c.Material = clonePtr(ov.Material)
+		c.LocalMaterial = clonePtr(ov.LocalMaterial)
 		c.Particles = clonePtr(ov.Particles)
 		c.Light = ov.Light.Clone()
 		c.Camera = ov.Camera.Clone()

@@ -1,0 +1,182 @@
+package sceneformat
+
+import (
+	"maps"
+
+	"github.com/nsgo-dev/game/pkg/resource"
+)
+
+// syncLocalMaterial merges hot-reloaded changes from src into local relative to
+// *base, updating only fields on local that the object has not modified since
+// *base was captured, and then advances *base to a fresh clone of src.
+func syncLocalMaterial(local, src *resource.Material, base **resource.Material) {
+	if local == nil || src == nil || base == nil || *base == nil {
+		return
+	}
+	b := *base
+	if materialsEqual(src, b) {
+		return
+	}
+	mergeLocalScalar(&local.Header.UID, b.Header.UID, src.Header.UID)
+	mergeLocalScalar(&local.Name, b.Name, src.Name)
+	mergeLocalScalar(&local.BaseColor, b.BaseColor, src.BaseColor)
+	mergeLocalScalar(&local.Texture, b.Texture, src.Texture)
+	mergeLocalPtr(&local.Opacity, b.Opacity, src.Opacity)
+	mergeLocalScalar(&local.Blend, b.Blend, src.Blend)
+	mergeLocalScalar(&local.Metallic, b.Metallic, src.Metallic)
+	mergeLocalPtr(&local.Roughness, b.Roughness, src.Roughness)
+	mergeLocalScalar(&local.Emissive, b.Emissive, src.Emissive)
+	mergeLocalScalar(&local.DoubleSided, b.DoubleSided, src.DoubleSided)
+	mergeLocalScalar(&local.Unlit, b.Unlit, src.Unlit)
+	mergeLocalScalar(&local.Shader, b.Shader, src.Shader)
+	mergeLocalShaderParams(&local.Params, b.Params, src.Params)
+	mergeLocalTextureMap(&local.NormalMap, b.NormalMap, src.NormalMap)
+	mergeLocalScalar(&local.ORMMap, b.ORMMap, src.ORMMap)
+	mergeLocalScalar(&local.MetallicMap, b.MetallicMap, src.MetallicMap)
+	mergeLocalScalar(&local.RoughnessMap, b.RoughnessMap, src.RoughnessMap)
+	mergeLocalTextureMap(&local.EmissiveMap, b.EmissiveMap, src.EmissiveMap)
+	mergeLocalScalar(&local.Alpha.Mode, b.Alpha.Mode, src.Alpha.Mode)
+	mergeLocalPtr(&local.Alpha.Cutoff, b.Alpha.Cutoff, src.Alpha.Cutoff)
+	mergeLocalScalar(&local.Cull, b.Cull, src.Cull)
+	mergeLocalScalar(&local.Depth.Write, b.Depth.Write, src.Depth.Write)
+	mergeLocalPtr(&local.Depth.Test, b.Depth.Test, src.Depth.Test)
+	mergeLocalScalar(&local.UV.Scale, b.UV.Scale, src.UV.Scale)
+	mergeLocalScalar(&local.UV.Offset, b.UV.Offset, src.UV.Offset)
+	mergeLocalScalar(&local.UV.Triplanar, b.UV.Triplanar, src.UV.Triplanar)
+	mergeLocalScalar(&local.Filter, b.Filter, src.Filter)
+	mergeLocalPtr(&local.Repeat, b.Repeat, src.Repeat)
+	mergeLocalScalar(&local.VertexColors, b.VertexColors, src.VertexColors)
+	mergeLocalScalar(&local.Shading, b.Shading, src.Shading)
+	mergeLocalScalar(&local.Toon.Bands, b.Toon.Bands, src.Toon.Bands)
+	mergeLocalScalar(&local.Toon.Rim, b.Toon.Rim, src.Toon.Rim)
+
+	*base = resource.Clone(src)
+}
+
+func mergeLocalScalar[T comparable](local *T, base, src T) {
+	if *local == base && src != base {
+		*local = src
+	}
+}
+
+func mergeLocalPtr[T comparable](local **T, base, src *T) {
+	if ptrEqual(*local, base) && !ptrEqual(src, base) {
+		*local = clonePtr(src)
+	}
+}
+
+func cloneTextureMapCopy(m *resource.TextureMap) *resource.TextureMap {
+	if m == nil {
+		return nil
+	}
+	return &resource.TextureMap{
+		Texture:  m.Texture,
+		Scale:    clonePtr(m.Scale),
+		Strength: clonePtr(m.Strength),
+	}
+}
+
+func textureMapsEqual(a, b *resource.TextureMap) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Texture == b.Texture && ptrEqual(a.Scale, b.Scale) && ptrEqual(a.Strength, b.Strength)
+}
+
+func mergeLocalTextureMap(local **resource.TextureMap, base, src *resource.TextureMap) {
+	if textureMapsEqual(*local, base) {
+		if !textureMapsEqual(src, base) {
+			*local = cloneTextureMapCopy(src)
+		}
+		return
+	}
+	if *local != nil && base != nil && src != nil {
+		mergeLocalScalar(&(*local).Texture, base.Texture, src.Texture)
+		mergeLocalPtr(&(*local).Scale, base.Scale, src.Scale)
+		mergeLocalPtr(&(*local).Strength, base.Strength, src.Strength)
+	}
+}
+
+func mergeLocalShaderParams(local *resource.ShaderParams, base, src resource.ShaderParams) {
+	mergeLocalMap(&local.Scalars, base.Scalars, src.Scalars)
+	mergeLocalMap(&local.Vec2, base.Vec2, src.Vec2)
+	mergeLocalMap(&local.Vec3, base.Vec3, src.Vec3)
+	mergeLocalMap(&local.Vec4, base.Vec4, src.Vec4)
+	mergeLocalMap(&local.Colors, base.Colors, src.Colors)
+	mergeLocalMap(&local.Textures, base.Textures, src.Textures)
+}
+
+func mergeLocalMap[V comparable](local *map[string]V, base, src map[string]V) {
+	if maps.Equal(src, base) {
+		return
+	}
+	// Apply additions and updates from src where local still matches base.
+	for k, sv := range src {
+		bv, inBase := base[k]
+		if inBase && bv == sv {
+			continue
+		}
+		lv, inLocal := (*local)[k]
+		if (!inBase && !inLocal) || (inBase && inLocal && lv == bv) {
+			if *local == nil {
+				*local = make(map[string]V, len(src))
+			}
+			(*local)[k] = sv
+		}
+	}
+	// Apply deletions from src where local still matches base.
+	for k, bv := range base {
+		if _, inSrc := src[k]; inSrc {
+			continue
+		}
+		if lv, inLocal := (*local)[k]; inLocal && lv == bv {
+			delete(*local, k)
+		}
+	}
+	if len(*local) == 0 && src == nil {
+		*local = nil
+	}
+}
+
+func materialsEqual(a, b *resource.Material) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Header == b.Header &&
+		a.Name == b.Name &&
+		a.BaseColor == b.BaseColor &&
+		a.Texture == b.Texture &&
+		ptrEqual(a.Opacity, b.Opacity) &&
+		a.Blend == b.Blend &&
+		a.Metallic == b.Metallic &&
+		ptrEqual(a.Roughness, b.Roughness) &&
+		a.Emissive == b.Emissive &&
+		a.DoubleSided == b.DoubleSided &&
+		a.Unlit == b.Unlit &&
+		a.Shader == b.Shader &&
+		maps.Equal(a.Params.Scalars, b.Params.Scalars) &&
+		maps.Equal(a.Params.Vec2, b.Params.Vec2) &&
+		maps.Equal(a.Params.Vec3, b.Params.Vec3) &&
+		maps.Equal(a.Params.Vec4, b.Params.Vec4) &&
+		maps.Equal(a.Params.Colors, b.Params.Colors) &&
+		maps.Equal(a.Params.Textures, b.Params.Textures) &&
+		textureMapsEqual(a.NormalMap, b.NormalMap) &&
+		a.ORMMap == b.ORMMap &&
+		a.MetallicMap == b.MetallicMap &&
+		a.RoughnessMap == b.RoughnessMap &&
+		textureMapsEqual(a.EmissiveMap, b.EmissiveMap) &&
+		a.Alpha.Mode == b.Alpha.Mode &&
+		ptrEqual(a.Alpha.Cutoff, b.Alpha.Cutoff) &&
+		a.Cull == b.Cull &&
+		a.Depth.Write == b.Depth.Write &&
+		ptrEqual(a.Depth.Test, b.Depth.Test) &&
+		a.UV == b.UV &&
+		a.Filter == b.Filter &&
+		ptrEqual(a.Repeat, b.Repeat) &&
+		a.VertexColors == b.VertexColors &&
+		a.Shading == b.Shading &&
+		a.Toon == b.Toon
+}

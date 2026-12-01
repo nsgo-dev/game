@@ -40,6 +40,7 @@ level1 := mgr.Group("level1").
 | `AddCustomSized(name, uri, parse, release)` | 与 `AddCustom` 相同，但 `parse` 还会返回解码值的内存字节数，供 `WithMemoryTracker` 统计。 |
 | `AddScene(name, path, scenes)` | 在后台解析并展开 YAML 场景文件，将其全部依赖（`sceneformat.Dependencies`）加入资源组计入进度并在后台加载，全部就绪后在引擎 goroutine 上构建 `*sceneformat.BuiltScene`，全程不进行同步文件读取。 |
 | `AddStepped(name, uri, load, release)` | 读取 `uri` 后在时间预算内（`WithStepBudget`，默认 `DefaultStepBudget`）分步推进 `load` 返回的增量 `Stepper`，使 `js/wasm` 等单线程目标在加载期间持续绘制界面（例如配合 `render3d.StartLoadKTX2`）。 |
+| `AddResource(name, path, lib)` | 在后台读取并解析 YAML 资源文件（`resource.Parse`，支持内置与插件注册类型），回到引擎 goroutine 后存入或复用 `lib` 中的值并增加引用计数（`lib.Retain`），直到资源组释放。 |
 
 对于不需要分组的单次加载，`Manager` 也提供 `LoadAtlas`、`LoadSound`、`LoadBytes` 和 `LoadCustom`。
 
@@ -63,6 +64,7 @@ heroAtlas, ok := mgr.Atlas("hero")
 jumpSound, ok := mgr.Sound("jump")
 bgImage, ok := mgr.Image("bg")
 levelScene, ok := mgr.Scene("level1")
+enemyMat, ok := assets.GroupResource[*resource.Material](level1, "enemyMat")
 rawLevel, ok := mgr.Get("map")
 ```
 
@@ -76,7 +78,7 @@ rawLevel, ok := mgr.Get("map")
 mgr.ReleaseGroup("level1")
 ```
 
-释放操作会关闭组内所有已加载的 `*audio.Sound`，执行自定义 `release` 回调，丢弃图集、图片与字节引用供 GC 回收，取消尚未完成的加载，并将进度重置为 `0` 以便日后重新加载。当 `Manager` 所属的 `cx` 作用域销毁时，所有资源组也会自动释放，延迟返回的结果会被安全丢弃而不会泄漏。
+释放操作会关闭组内所有已加载的 `*audio.Sound`，执行自定义 `release` 回调，在对应的 `*resource.Library` 中释放每个 `AddResource` 条目（当不再有任何资源组持有且没有直接 `Library.Load` 占用时驱逐缓存），丢弃图集、图片与字节引用供 GC 回收，取消尚未完成的加载，并将进度重置为 `0` 以便日后重新加载。当 `Manager` 所属的 `cx` 作用域销毁时，所有资源组也会自动释放，延迟返回的结果会被安全丢弃而不会泄漏。
 
 > 将解码后的图集图片固定在 NSGo 的 64 源画布缓存之外由 [nsgo#1127](https://github.com/nsgo-dev/nsgo/issues/1127) 跟踪。
 

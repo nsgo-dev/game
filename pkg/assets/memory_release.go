@@ -21,5 +21,6 @@ func (*Manager) trackImageMemory(*Group, assetSpec, core.Size)                {}
 func (*Manager) trackSoundMemory(*Group, assetSpec)                           {}
 func (*Manager) trackBytesMemory(*Group, assetSpec)                           {}
 func (*Manager) trackCustomMemory(*Group, assetSpec, any, int64, int64, bool) {}
+func (*Manager) trackResourceMemory(*Group, assetSpec, int64)                 {}
 func (*Manager) trackReloadedMemory(*Group, assetSpec)                        {}
 func (*Manager) releaseGroupMemory(string)                                    {}

@@ -291,7 +291,7 @@ type BuiltObject struct {
 	Line *sprite.Line
 	// Polygon is the live 2D polygon mesh built from the object's "polygon2d" component, or nil when none is configured.
 	Polygon *sprite.Polygon
-	// Material is the shared material resolved from Doc.Material, or nil when the object names none. It is the resolver's value, not a copy, so an edit reloaded into it reaches every scene that uses it.
+	// Material is the material resolved from Doc.Material, or nil when the object names none. When Doc.LocalMaterial is false it is the resolver's shared value, so an edit reloaded into it reaches every scene that uses it; when Doc.LocalMaterial is true it is an independent clone (resource.Clone) whose unmodified fields still follow hot reloads via SyncMaterials.
 	Material *resource.Material
 	// Emitter is the live 2D particle emitter built from Doc.Particles, or nil when the object has none. BuiltScene.Update steps it and BuiltScene.Draw draws it at the object's world transform.
 	Emitter *particles.Emitter
@@ -314,6 +314,8 @@ type BuiltObject struct {
 	// VisibilityLayers is the 32-bit visibility bitmask resolved from Doc.VisibilityLayers; 0 matches every cull mask.
 	VisibilityLayers uint32
 
+	materialSource    *resource.Material
+	materialBase      *resource.Material
 	inheritedModulate core.Color
 	hasInheritedMod   bool
 	emitterBaseRot    float32
@@ -669,7 +671,14 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 		if err != nil {
 			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
 		}
-		bo.Material = mat
+		if od.LocalMaterial {
+			bo.Material = resource.Clone(mat)
+			bo.materialSource = mat
+			bo.materialBase = resource.Clone(mat)
+		} else {
+			bo.Material = mat
+		}
+		built.materialed = append(built.materialed, bo)
 	}
 	if od.Sprite != nil {
 		atlas, err := getAtlas(od.Sprite.Atlas)
@@ -702,7 +711,7 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 		bo.Sprite = &sp
 		bo.syncSpriteAppearance()
 		if bo.Material != nil {
-			built.materialed = append(built.materialed, bo)
+			bo.syncMaterial()
 		}
 		*drawables = append(*drawables, layerDrawable{z: sp.Z, sprite: bo})
 	}
@@ -1262,9 +1271,15 @@ func (bo *BuiltObject) syncSkeleton() bool {
 	return true
 }
 
-// syncMaterial sets the object's sprite to draw with its material: the object's world alpha and modulate times the material's opacity, and the material's blend mode.
+// syncMaterial merges any hot-reloaded fields into a local material copy and sets the object's sprite to draw with its material: the object's world alpha and modulate times the material's opacity, and the material's blend mode.
 func (bo *BuiltObject) syncMaterial() {
-	if bo.Sprite == nil || bo.Material == nil {
+	if bo.Material == nil {
+		return
+	}
+	if bo.materialSource != nil && bo.materialBase != nil {
+		syncLocalMaterial(bo.Material, bo.materialSource, &bo.materialBase)
+	}
+	if bo.Sprite == nil {
 		return
 	}
 	bo.syncSpriteAppearance()
@@ -1333,7 +1348,7 @@ func (s *BuiltScene) SetParticleQuality(level quality.Level) {
 	}
 }
 
-// SyncMaterials copies the current state of every object's material onto its sprite, so a material reloaded in place (resource.Library.Reload) shows on the next draw. Draw calls it first; call it directly to read the sprites without drawing.
+// SyncMaterials merges hot-reloaded changes into any local material copies (keeping fields modified on the object's copy) and copies the current state of every object's material onto its sprite, so a material reloaded in place (resource.Library.Reload) shows on the next draw. Draw calls it first; call it directly to read the materials or sprites without drawing.
 func (s *BuiltScene) SyncMaterials() {
 	if s == nil {
 		return

@@ -38,7 +38,7 @@
 | `AnimatedSprite3D` | `render3d.AnimatedSprite3D` 由 `animclip` 翻页剪辑（`FromFrames`、`FromAsepriteTag`、`FromSpriteAnimation`）驱动 `Sprite3D`，支持 `Play`、`Seek`、`Update` 与 `OnEvent` | [3D 渲染](render3d.md#深度测试-gpu-公告板sprite3danimatedsprite3d-与-label3d) |
 | `Label3D` | `render3d.Label3D`、`GPUSDFTextAtlas` 与 `GPUSDFTextBatch`，基于 `text.SDFFont.AppendWorldQuads` 实现深度测试的 SDF/MSDF/MTSDF 3D 文本，支持描边、投影、固定屏幕尺寸与可选 `LightRig` 光照 | [3D 渲染](render3d.md#深度测试-gpu-公告板sprite3danimatedsprite3d-与-label3d)、[text](text.md#3d-世界空间中的文字) |
 | `FogVolume` | 仅片元解析实现的 `render3d.FogVolume` + `render3d.FogVolumePass`（支持盒体、椭球、圆柱，带密度、颜色、发光、高度衰减、边缘淡化、Henyey-Greenstein 各向异性与可选平行光阴影光束）以及场景对象 `fogVolume`，无需计算着色器即可运行于 WebGL 2 / GLES 3.0；Godot 的 froxel 体积网格、3D 密度纹理与 GI 注入不在范围内 | [3D 渲染](render3d.md#局部雾体积) |
-| `Resource`、`.tres`、`ResourceLoader` | 放进 `resource.Library` 的 YAML 资源文件；`resources/` 下的图像和声音；数据通过带 `WithFS` 的 `assets.Manager` 读取 | [resource](resources.md)、[assets](assets.md) |
+| `Resource`、`.tres`、`ResourceLoader`（`duplicate(true)`、`resource_local_to_scene`、`load_threaded_request`） | 放进 `resource.Library` 的 YAML 资源文件（用 `Release`/`Retain` 卸载未用文件）、按对象深拷贝的 `resource.Clone`、场景对象的 `localMaterial: true`，以及后台加载进库的 `assets.Group.AddResource` 与 `assets.GroupResource`；图像和声音放在 `resources/` 下 | [resource](resources.md)、[assets](assets.md) |
 | `ProceduralSkyMaterial`、`PhysicalSkyMaterial`、天空旋转 | `sceneformat.SkyDoc` 的 procedural/physical 类型与更新字段 | [3D 渲染](render3d.md) |
 | 环境色彩调整、LUT、自动曝光与 SSR | `EnvironmentDoc.adjustments`、`autoExposure` 与 `ssr` | [3D 渲染](render3d.md) |
 | `Environment`、`CameraAttributesPractical`、`Compositor` | 场景文件中的环境 glow/SSAO/AA 与相机 `dof` 设置 | [3D 渲染](render3d.md) |
@@ -91,7 +91,7 @@ Godot 的场景是一棵保存下来的节点树，可以实例化，也可以�
 
 ## 资源
 
-Godot 的 `.tres` 资源对应 [resource](resources.md) 文件：每个文件是一个带 `type` 和 `version` 头的 YAML 文档，用于材质、曲线、渐变、动画片段、UI 主题、声音总线布局和物理材质。`resource.Library` 按路径从 `fs.FS` 加载它们，每个路径只保留一个值，就像 `ResourceLoader` 缓存已加载的资源。
+Godot 的 `.tres` 资源对应 [resource](resources.md) 文件：每个文件是一个带 `type` 和 `version` 头的 YAML 文档，用于材质、曲线、渐变、动画片段、UI 主题、声音总线布局和物理材质。`resource.Library` 按路径从 `fs.FS` 加载它们，每个路径只保留一个值，就像 `ResourceLoader` 缓存已加载的资源。当单个对象需要自己的可变副本时调用 `resource.Clone`（对应 `Resource.duplicate(true)`），或在场景对象上设置 `localMaterial: true`（对应 `resource_local_to_scene`），让 `sceneformat.Build` 克隆该材质，同时 `SyncMaterials` 仍能热重载未修改的字段。调用 `Library.Release` 可从缓存中卸载不再使用的文件，或者通过 `assets.Group.AddResource` 与 `assets.GroupResource` 在后台预加载资源文件：资源组会在库中持有引用并在释放时归还。
 
 游戏运行时加载的图像和声音放在 `resources/` 下，在所有目标平台上都用 `"asset:<路径>"` URI 打开，例如 `core.Src("asset:hero.png")`。`assets.Manager` 自己读取的数据，例如图集 JSON、原始字节和你自己解析的文件，来自你交给它的文件系统：用 `//go:embed` 嵌入后传入 `assets.NewManager(cx, assets.WithFS(fsys))`，或者用 `WithReadAsset` 接入自定义存储。两者都不传时，它读取相对于工作目录的 `assets/` 目录，只有在项目根目录下运行桌面版时才能用。`assets.Manager` 在引擎 goroutine 之外按命名资源组加载图集、声音、图像、字节和你自己解析的文件，以信号形式报告进度供加载界面使用，并在场景结束时释放资源组。见 [assets](assets.md)。
 

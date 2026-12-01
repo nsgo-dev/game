@@ -40,6 +40,7 @@ Chainable builders on `*Group`:
 | `AddCustomSized(name, uri, parse, release)` | Same as `AddCustom`, with `parse` also returning the decoded value's memory size in bytes for `WithMemoryTracker`. |
 | `AddScene(name, path, scenes)` | Parses and resolves a YAML scene file off-thread, adds all of its dependencies (`sceneformat.Dependencies`) to the group so progress counts them, loads them off-thread, and builds the `*sceneformat.BuiltScene` on the engine goroutine with no synchronous file reads. |
 | `AddStepped(name, uri, load, release)` | Reads `uri` and advances `load`'s incremental `Stepper` across time-budgeted steps (`WithStepBudget`, default `DefaultStepBudget`) so single-threaded targets such as `js/wasm` keep painting loading UI (for example, `render3d.StartLoadKTX2`). |
+| `AddResource(name, path, lib)` | Reads and parses a YAML resource file (`resource.Parse`, built-in or plugin-registered) off-thread, stores or reuses it in `lib` on the engine goroutine, and retains it (`lib.Retain`) until the group is released. |
 
 For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSound`, `LoadBytes`, and `LoadCustom`.
 
@@ -63,6 +64,7 @@ heroAtlas, ok := mgr.Atlas("hero")
 jumpSound, ok := mgr.Sound("jump")
 bgImage, ok := mgr.Image("bg")
 levelScene, ok := mgr.Scene("level1")
+enemyMat, ok := assets.GroupResource[*resource.Material](level1, "enemyMat")
 rawLevel, ok := mgr.Get("map")
 ```
 
@@ -76,7 +78,7 @@ Release a scene's assets when leaving the scene with `mgr.ReleaseGroup("level1")
 mgr.ReleaseGroup("level1")
 ```
 
-Releasing closes every loaded `*audio.Sound`, calls custom `release` hooks, drops atlas/image/byte references for garbage collection, cancels any in-flight load, and resets progress to `0` so the group can be loaded again later. Disposing `Manager`'s `cx` scope releases all groups automatically and discards late completions without leaking.
+Releasing closes every loaded `*audio.Sound`, calls custom `release` hooks, releases every `AddResource` entry from its `*resource.Library` (dropping paths once no group retains them and no direct `Library.Load` holds them), drops atlas/image/byte references for garbage collection, cancels any in-flight load, and resets progress to `0` so the group can be loaded again later. Disposing `Manager`'s `cx` scope releases all groups automatically and discards late completions without leaking.
 
 > Keeping decoded atlas images pinned outside NSGo's 64-source canvas cache is tracked in [nsgo#1127](https://github.com/nsgo-dev/nsgo/issues/1127).
 

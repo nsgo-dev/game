@@ -161,6 +161,11 @@ func (g *Group) assetStats(spec assetSpec) AssetStats {
 			as.Loaded = true
 			as.Bytes = g.rawBytes[spec.name]
 		}
+	case kindResource:
+		if g.resource != nil && g.resource.loaded(spec.name) {
+			as.Loaded = true
+			as.Bytes = g.rawBytes[spec.name]
+		}
 	}
 	return as
 }
@@ -194,6 +199,8 @@ func assetKindName(k assetKind) string {
 		return "scene"
 	case kindSceneDep:
 		return "scene_dep"
+	case kindResource:
+		return "resource"
 	default:
 		return "unknown"
 	}

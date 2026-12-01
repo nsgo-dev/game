@@ -138,3 +138,275 @@ func TestMaterialOnNestedChildMultipliesItsWorldAlpha(t *testing.T) {
 		t.Fatalf("moss after the edit = alpha %v blend %v, want 0.1 multiply", moss.Sprite.Alpha, moss.Sprite.Blend)
 	}
 }
+
+func TestLocalMaterialRoundTripValidationAndOverride(t *testing.T) {
+	doc := sceneUsingMaterial("Cave", "enemy", 1)
+	doc.Layers[0].Objects[0].LocalMaterial = true
+
+	raw, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !strings.Contains(string(raw), "localMaterial: true\n") {
+		t.Fatalf("Encode omitted localMaterial:\n%s", raw)
+	}
+	back, err := sceneformat.Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	again, err := sceneformat.Encode(back)
+	if err != nil || string(again) != string(raw) {
+		t.Fatalf("round-trip mismatch: %v\n%s", err, again)
+	}
+
+	// localMaterial without material is refused.
+	bad := sceneUsingMaterial("Cave", "enemy", 1)
+	bad.Layers[0].Objects[0].Material = ""
+	bad.Layers[0].Objects[0].LocalMaterial = true
+	if err := sceneformat.Validate(bad); err == nil || !strings.Contains(err.Error(), "localMaterial") {
+		t.Fatalf("Validate accepted localMaterial without material: %v", err)
+	}
+
+	// ObjectOverride.LocalMaterial resolves on instanced scenes.
+	prefab := sceneUsingMaterial("Enemy", "body", 1)
+	prefabRaw, err := sceneformat.Encode(prefab)
+	if err != nil {
+		t.Fatalf("Encode prefab: %v", err)
+	}
+	trueVal := true
+	falseVal := false
+	level := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "Level",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "actors",
+			Objects: []sceneformat.ObjectDoc{
+				{
+					ID:        "enemy_local",
+					Scene:     "prefabs/enemy.scene.yaml",
+					Overrides: map[string]sceneformat.ObjectOverride{"body": {LocalMaterial: &trueVal}},
+				},
+				{
+					ID:        "enemy_shared",
+					Scene:     "prefabs/enemy.scene.yaml",
+					Overrides: map[string]sceneformat.ObjectOverride{"body": {LocalMaterial: &falseVal}},
+				},
+			},
+		}},
+	}
+	scenes := mapScenes{"prefabs/enemy.scene.yaml": string(prefabRaw)}
+	resolved, err := sceneformat.Resolve(level, scenes)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	localBody := resolved.Layers[0].Objects[0].Children[0]
+	sharedBody := resolved.Layers[0].Objects[1].Children[0]
+	if !localBody.LocalMaterial {
+		t.Fatal("override did not set LocalMaterial = true")
+	}
+	if sharedBody.LocalMaterial {
+		t.Fatal("override did not keep LocalMaterial = false")
+	}
+
+	// Clearing material while setting localMaterial via override fails validation during Resolve.
+	empty := ""
+	badOverride := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "BadOverride",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "actors",
+			Objects: []sceneformat.ObjectDoc{{
+				ID:    "e",
+				Scene: "prefabs/enemy.scene.yaml",
+				Overrides: map[string]sceneformat.ObjectOverride{
+					"body": {Material: &empty, LocalMaterial: &trueVal},
+				},
+			}},
+		}},
+	}
+	if _, err := sceneformat.Resolve(badOverride, scenes); err == nil || !strings.Contains(err.Error(), "localMaterial") {
+		t.Fatalf("Resolve accepted cleared material with localMaterial override: %v", err)
+	}
+
+	// 3-way merge preserves LocalMaterial changes on ObjectDoc and ObjectOverride.
+	base := sceneUsingMaterial("Merge", "enemy", 1)
+	ours := sceneUsingMaterial("Merge", "enemy", 1)
+	ours.Layers[0].Objects[0].LocalMaterial = true
+	theirs := sceneUsingMaterial("Merge", "enemy", 1)
+	theirs.Layers[0].Objects[0].X = 42
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if len(res.Conflicts) != 0 {
+		t.Fatalf("unexpected merge conflicts: %+v", res.Conflicts)
+	}
+	if !res.Doc.Layers[0].Objects[0].LocalMaterial || res.Doc.Layers[0].Objects[0].X != 42 {
+		t.Fatalf("merged object = %+v, want LocalMaterial=true X=42", res.Doc.Layers[0].Objects[0])
+	}
+}
+
+func TestLocalMaterialBuildIsolationAndHotReload(t *testing.T) {
+	matV1 := "type: material\nversion: 1\nbaseColor: '#ffffff'\nopacity: 0.5\n"
+	matV2 := "type: material\nversion: 1\nbaseColor: '#00ff00'\nopacity: 0.8\nblend: multiply\nroughness: 0.4\nemissive: '#220000'\n"
+	matV3 := "type: material\nversion: 1\nbaseColor: '#0000ff'\nopacity: 0.9\nblend: screen\nroughness: 0.2\nemissive: '#440000'\n"
+
+	lib := resource.NewLibrary(fstest.MapFS{
+		"materials/enemy.material.yaml": &fstest.MapFile{Data: []byte(matV1)},
+	})
+	resolver := materialResolver{AtlasMap: caveResolver, Library: lib}
+
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "Arena",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "actors",
+			Objects: []sceneformat.ObjectDoc{
+				{
+					ID:            "enemy_local",
+					Sprite:        &sceneformat.SpriteRef{Atlas: "actors", Frame: "hero"},
+					Material:      "materials/enemy.material.yaml",
+					LocalMaterial: true,
+				},
+				{
+					ID:       "enemy_shared",
+					Sprite:   &sceneformat.SpriteRef{Atlas: "actors", Frame: "hero"},
+					Material: "materials/enemy.material.yaml",
+				},
+				{
+					ID:            "enemy_nosprite",
+					Material:      "materials/enemy.material.yaml",
+					LocalMaterial: true,
+				},
+			},
+		}},
+	}
+
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	localObj := built.Object("enemy_local")
+	sharedObj := built.Object("enemy_shared")
+	noSpriteObj := built.Object("enemy_nosprite")
+
+	sharedMat, err := lib.Material("materials/enemy.material.yaml")
+	if err != nil {
+		t.Fatalf("lib.Material: %v", err)
+	}
+	if sharedObj.Material != sharedMat {
+		t.Fatal("shared object does not share Library's material pointer")
+	}
+	if localObj.Material == sharedMat || noSpriteObj.Material == sharedMat || localObj.Material == noSpriteObj.Material {
+		t.Fatal("localMaterial objects did not receive distinct cloned material pointers")
+	}
+
+	// Flash enemy_local red and lower its opacity in place; shared and other local copy stay untouched.
+	localObj.Material.BaseColor = "#ff0000"
+	*localObj.Material.Opacity = 0.2
+	built.SyncMaterials()
+	if sharedMat.BaseColor != "#ffffff" || sharedMat.EffectiveOpacity() != 0.5 {
+		t.Fatalf("mutating local material affected shared material: %+v", sharedMat)
+	}
+	if !near(localObj.Sprite.Alpha, 0.2) || !near(sharedObj.Sprite.Alpha, 0.5) {
+		t.Fatalf("sprite alphas = (%v, %v), want (0.2, 0.5)", localObj.Sprite.Alpha, sharedObj.Sprite.Alpha)
+	}
+
+	// Hot reload v2: enemy_local keeps its modified BaseColor and Opacity, while picking up Blend, Roughness, Emissive.
+	if loaded, err := lib.Reload("materials/enemy.material.yaml", []byte(matV2)); !loaded || err != nil {
+		t.Fatalf("Reload v2 = (%v, %v)", loaded, err)
+	}
+	built.SyncMaterials()
+
+	if localObj.Material.BaseColor != "#ff0000" {
+		t.Errorf("local BaseColor overwritten by reload: got %q, want #ff0000", localObj.Material.BaseColor)
+	}
+	if !near(localObj.Material.EffectiveOpacity(), 0.2) {
+		t.Errorf("local Opacity overwritten by reload: got %v, want 0.2", localObj.Material.EffectiveOpacity())
+	}
+	if localObj.Material.Blend != "multiply" {
+		t.Errorf("local Blend not updated by reload: got %q, want multiply", localObj.Material.Blend)
+	}
+	if localObj.Material.Roughness == nil || !near(*localObj.Material.Roughness, 0.4) {
+		t.Errorf("local Roughness not updated by reload: got %v, want 0.4", localObj.Material.Roughness)
+	}
+	if localObj.Material.Roughness == sharedMat.Roughness {
+		t.Error("local Roughness shares pointer with shared material after reload")
+	}
+	if localObj.Material.Emissive != "#220000" {
+		t.Errorf("local Emissive not updated by reload: got %q, want #220000", localObj.Material.Emissive)
+	}
+	if !near(localObj.Sprite.Alpha, 0.2) || localObj.Sprite.Blend != core.CompositeMultiply {
+		t.Errorf("local sprite after v2 = alpha %v blend %v, want 0.2 multiply", localObj.Sprite.Alpha, localObj.Sprite.Blend)
+	}
+	if !near(sharedObj.Sprite.Alpha, 0.8) || sharedObj.Sprite.Blend != core.CompositeMultiply {
+		t.Errorf("shared sprite after v2 = alpha %v blend %v, want 0.8 multiply", sharedObj.Sprite.Alpha, sharedObj.Sprite.Blend)
+	}
+	if noSpriteObj.Material.BaseColor != "#00ff00" || !near(noSpriteObj.Material.EffectiveOpacity(), 0.8) || noSpriteObj.Material.Blend != "multiply" {
+		t.Errorf("no-sprite local object not updated by reload: %+v", noSpriteObj.Material)
+	}
+
+	// Second edit on enemy_local, followed by a second hot reload v3.
+	localObj.Material.Blend = "lighter"
+	if loaded, err := lib.Reload("materials/enemy.material.yaml", []byte(matV3)); !loaded || err != nil {
+		t.Fatalf("Reload v3 = (%v, %v)", loaded, err)
+	}
+	built.SyncMaterials()
+
+	if localObj.Material.Blend != "lighter" {
+		t.Errorf("local Blend overwritten by v3 reload: got %q, want lighter", localObj.Material.Blend)
+	}
+	if localObj.Material.Emissive != "#440000" {
+		t.Errorf("local Emissive not updated by v3 reload: got %q, want #440000", localObj.Material.Emissive)
+	}
+	if localObj.Material.Roughness == nil || !near(*localObj.Material.Roughness, 0.2) {
+		t.Errorf("local Roughness not updated by v3 reload: got %v, want 0.2", localObj.Material.Roughness)
+	}
+}
+
+func TestLocalMaterialHotReloadMergesShaderParamsKeyByKey(t *testing.T) {
+	shaderV1 := "type: material\nversion: 1\nshader: shaders/hit.wgsl\nparams:\n  float:\n    flash: 0\n    old: 1\n    rim: 0.2\n"
+	shaderV2 := "type: material\nversion: 1\nshader: shaders/hit.wgsl\nparams:\n  float:\n    flash: 0.5\n    glow: 0.3\n    rim: 0.6\n"
+
+	lib := resource.NewLibrary(fstest.MapFS{
+		"materials/hit.material.yaml": &fstest.MapFile{Data: []byte(shaderV1)},
+	})
+	resolver := materialResolver{AtlasMap: caveResolver, Library: lib}
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "ShaderScene",
+		Layers: []sceneformat.LayerDoc{{
+			Name: "actors",
+			Objects: []sceneformat.ObjectDoc{{
+				ID:            "boss",
+				Material:      "materials/hit.material.yaml",
+				LocalMaterial: true,
+			}},
+		}},
+	}
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	boss := built.Object("boss")
+	boss.Material.Params.Scalars["flash"] = 1.0
+
+	if loaded, err := lib.Reload("materials/hit.material.yaml", []byte(shaderV2)); !loaded || err != nil {
+		t.Fatalf("Reload: %v, %v", loaded, err)
+	}
+	built.SyncMaterials()
+
+	got := boss.Material.Params.Scalars
+	if !near(got["flash"], 1.0) {
+		t.Errorf("flash = %v, want 1.0 (locally modified)", got["flash"])
+	}
+	if !near(got["rim"], 0.6) {
+		t.Errorf("rim = %v, want 0.6 (updated by reload)", got["rim"])
+	}
+	if !near(got["glow"], 0.3) {
+		t.Errorf("glow = %v, want 0.3 (added by reload)", got["glow"])
+	}
+	if _, exists := got["old"]; exists {
+		t.Errorf("old key still present after reload removed it: %v", got)
+	}
+}

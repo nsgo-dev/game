@@ -7,29 +7,79 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/nsgo-dev/game/internal/resourcelib"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
+
+func init() {
+	resourcelib.ReadFile = func(lib any, path string) ([]byte, bool, error) {
+		l, ok := lib.(*Library)
+		if !ok || l == nil {
+			return nil, false, nil
+		}
+		return l.readFile(path)
+	}
+	resourcelib.RetainExisting = func(lib any, path string) (any, bool) {
+		l, ok := lib.(*Library)
+		if !ok || l == nil {
+			return nil, false
+		}
+		return l.retainExisting(path)
+	}
+	resourcelib.StoreRetain = func(lib any, path string, r any, data []byte) (any, error) {
+		l, ok := lib.(*Library)
+		if !ok || l == nil {
+			return nil, fmt.Errorf("resource: nil library")
+		}
+		res, ok := r.(Resource)
+		if !ok || res == nil {
+			return nil, fmt.Errorf("resource: nil resource")
+		}
+		return l.storeRetain(path, res, data)
+	}
+}
+
+type libraryEntry struct {
+	res    Resource
+	refs   int
+	direct bool
+}
+
+type inflightLoad struct {
+	done chan struct{}
+	res  Resource
+	err  error
+}
 
 // Library loads resource files from a file system and shares them: every Load of one path returns the same pointer, so the scenes and code that use a resource all see one value, and Reload changes that value in place.
 //
 // Paths are slash-separated and relative to the file system's root, as fs.ValidPath requires, such as "materials/stone.material.yaml".
 //
-// Load and Reload are safe to call from any goroutine, but Reload writes the shared value that readers hold, so call it on the goroutine that reads resources, usually the engine's; hotreload.Watcher.WatchResources does.
+// Values loaded directly with Load stay cached until Release is called for their path. Asset groups (assets.Group.AddResource) retain each resource they load and release it when the group is released; a path is dropped from the cache once no group retains it and no direct Load holds it.
+//
+// Load, Retain, Release and Reload are safe to call from any goroutine, but Reload writes the shared value that readers hold, so call it on the goroutine that reads resources, usually the engine's; hotreload.Watcher.WatchResources does.
 type Library struct {
 	fsys fs.FS
 
 	mu       sync.Mutex
-	items    map[string]Resource
+	items    map[string]*libraryEntry
+	inflight map[string]*inflightLoad
 	raw      map[string][]byte
 	revision uint64
 }
 
 // NewLibrary returns a Library that reads files from fsys, such as os.DirFS(projectRoot) or an embed.FS.
 func NewLibrary(fsys fs.FS) *Library {
-	return &Library{fsys: fsys, items: make(map[string]Resource), raw: make(map[string][]byte)}
+	return &Library{
+		fsys:     fsys,
+		items:    make(map[string]*libraryEntry),
+		inflight: make(map[string]*inflightLoad),
+		raw:      make(map[string][]byte),
+	}
 }
 
 // Load returns the resource at path, parsing it on first use and returning the shared value after that.
+// Reading and parsing run outside the library lock so concurrent loads of different paths proceed in parallel, while concurrent loads of the same path parse once and share the resulting pointer.
 func (l *Library) Load(path string) (Resource, error) {
 	if l == nil {
 		return nil, fmt.Errorf("resource: nil library")
@@ -38,26 +88,155 @@ func (l *Library) Load(path string) (Resource, error) {
 		return nil, fmt.Errorf("resource: %q is not a slash-separated path relative to the library root", path)
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if r, ok := l.items[path]; ok {
-		return r, nil
+	if entry, ok := l.items[path]; ok {
+		res := entry.res
+		l.mu.Unlock()
+		return res, nil
 	}
-	if l.fsys == nil {
+	if call, ok := l.inflight[path]; ok {
+		l.mu.Unlock()
+		<-call.done
+		return call.res, call.err
+	}
+	fsys := l.fsys
+	if fsys == nil {
+		l.mu.Unlock()
 		return nil, fmt.Errorf("resource: library has no file system to load %q from", path)
 	}
-	data, err := fs.ReadFile(l.fsys, path)
-	if err != nil {
-		return nil, loaderr.Locate(fmt.Errorf("resource: load %s: %w", path, err), path, nil, "check that the resource file exists and is readable")
+	call := &inflightLoad{done: make(chan struct{})}
+	if l.inflight == nil {
+		l.inflight = make(map[string]*inflightLoad)
 	}
-	r, err := Parse(data)
-	if err != nil {
-		return nil, loaderr.WithFile(err, path)
+	l.inflight[path] = call
+	l.mu.Unlock()
+
+	var (
+		r   Resource
+		err error
+	)
+	data, readErr := fs.ReadFile(fsys, path)
+	if readErr != nil {
+		err = loaderr.Locate(fmt.Errorf("resource: load %s: %w", path, readErr), path, nil, "check that the resource file exists and is readable")
+	} else {
+		r, err = Parse(data)
+		if err != nil {
+			err = loaderr.WithFile(err, path)
+		}
 	}
-	l.items[path] = r
+
+	l.mu.Lock()
+	delete(l.inflight, path)
+	if err == nil {
+		if l.items == nil {
+			l.items = make(map[string]*libraryEntry)
+		}
+		if entry, ok := l.items[path]; ok {
+			// Another loader (such as assets.Group.AddResource) stored path while we were parsing; keep the canonical shared pointer and record the direct load hold.
+			entry.direct = true
+			r = entry.res
+			if _, ok := l.raw[path]; !ok {
+				l.setRaw(path, data)
+			}
+		} else {
+			l.items[path] = &libraryEntry{res: r, direct: true}
+			l.setRaw(path, data)
+		}
+		call.res = r
+	} else {
+		call.err = err
+	}
+	close(call.done)
+	l.mu.Unlock()
+
+	return call.res, call.err
+}
+
+// Retain increments the reference count for path when it is loaded in l.
+// Asset groups use Retain and Release to keep shared resources cached while any group references them. Calling Retain on an unloaded path or nil Library is a no-op.
+func (l *Library) Retain(path string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if entry, ok := l.items[path]; ok {
+		entry.refs++
+	}
+}
+
+// Release drops one reference to path and evicts its cached value once no Retain calls remain and no direct Load holds it.
+// It reports whether the cached value was evicted; the next Load of an evicted path reads and parses the file again.
+// Calling Release on a path loaded directly with Load (with no outstanding Retain calls) evicts it immediately and returns true.
+func (l *Library) Release(path string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.items[path]
+	if !ok {
+		return false
+	}
+	if entry.refs > 0 {
+		entry.refs--
+		if entry.refs > 0 || entry.direct {
+			return false
+		}
+	}
+	delete(l.items, path)
+	delete(l.raw, path)
+	return true
+}
+
+func (l *Library) setRaw(path string, data []byte) {
 	if l.raw == nil {
 		l.raw = make(map[string][]byte)
 	}
 	l.raw[path] = slices.Clone(data)
+}
+
+func (l *Library) readFile(path string) ([]byte, bool, error) {
+	if l == nil {
+		return nil, false, nil
+	}
+	if !fs.ValidPath(path) || path == "." {
+		return nil, false, fmt.Errorf("resource: %q is not a slash-separated path relative to the library root", path)
+	}
+	l.mu.Lock()
+	fsys := l.fsys
+	l.mu.Unlock()
+	if fsys == nil {
+		return nil, false, nil
+	}
+	data, err := fs.ReadFile(fsys, path)
+	return data, true, err
+}
+
+func (l *Library) retainExisting(path string) (Resource, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if entry, ok := l.items[path]; ok {
+		entry.refs++
+		return entry.res, true
+	}
+	return nil, false
+}
+
+func (l *Library) storeRetain(path string, r Resource, data []byte) (Resource, error) {
+	if !fs.ValidPath(path) || path == "." {
+		return nil, fmt.Errorf("resource: %q is not a slash-separated path relative to the library root", path)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.items == nil {
+		l.items = make(map[string]*libraryEntry)
+	}
+	if entry, ok := l.items[path]; ok {
+		entry.refs++
+		return entry.res, nil
+	}
+	l.items[path] = &libraryEntry{res: r, refs: 1}
+	l.setRaw(path, data)
 	return r, nil
 }
 
@@ -112,13 +291,17 @@ func (l *Library) Source(path string) ([]byte, bool) {
 	return slices.Clone(data), true
 }
 
-// Reload parses data as the new contents of path and, when path is loaded, copies them into the shared value so every holder sees them. It reports whether path was loaded; an unloaded path is ignored. On an error, including a file that changed its type, the loaded value is left as it was.
+// Reload parses data as the new contents of path and, when path is loaded, copies them into the shared value so every holder sees them. It reports whether path was loaded; an unloaded or released path is ignored. On an error, including a file that changed its type, the loaded value is left as it was.
 func (l *Library) Reload(path string, data []byte) (bool, error) {
 	if l == nil {
 		return false, nil
 	}
 	l.mu.Lock()
-	old, ok := l.items[path]
+	entry, ok := l.items[path]
+	var old Resource
+	if ok {
+		old = entry.res
+	}
 	l.mu.Unlock()
 	if !ok {
 		return false, nil
@@ -132,6 +315,10 @@ func (l *Library) Reload(path string, data []byte) (bool, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	cur, ok := l.items[path]
+	if !ok || cur.res != old {
+		return false, nil
+	}
 	switch dst := old.(type) {
 	case *Material:
 		*dst = *r.(*Material)
@@ -161,7 +348,7 @@ func (l *Library) Reload(path string, data []byte) (bool, error) {
 		if dstVal.Kind() == reflect.Pointer && srcVal.Kind() == reflect.Pointer && !dstVal.IsNil() && !srcVal.IsNil() && dstVal.Type() == srcVal.Type() {
 			dstVal.Elem().Set(srcVal.Elem())
 		} else {
-			l.items[path] = r
+			cur.res = r
 		}
 	}
 	if l.raw == nil {

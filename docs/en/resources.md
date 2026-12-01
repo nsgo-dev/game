@@ -265,9 +265,13 @@ jump, err := resource.LoadAs[*resource.Curve](lib, "curves/jump.curve.yaml")
 
 `Library.Reload(path, data)` parses new contents and copies them into the loaded value in place, so everything holding it sees the edit. A file that no longer parses, or that changed its type, leaves the last good value and returns an error. `Library.Revision()` counts successful reloads, for code that derives values from resources, such as a `gameui.Theme` built with `Theme.Apply`. Call `Reload` on the goroutine that reads resources, usually the engine's.
 
+`Library.Load` reads and parses outside the library lock, so concurrent loads of different paths proceed in parallel while concurrent loads of the same path parse once and share the same pointer. To unload unused files, call `Library.Release(path)`: it drops a directly loaded entry immediately and reports `true` so the next `Load` parses the file again and `Reload` ignores the path until it is loaded again. Asset groups (`assets.Group.AddResource`) load and parse resource files off the engine goroutine, store them in the library on the engine goroutine, and retain them (`Library.Retain`); `Group.Release` calls `Release` so a path is evicted once no group retains it and no direct `Load` holds it.
+
+To tweak a shared resource for one object without changing other holders (such as flashing one enemy's material or adjusting one body's friction), call `resource.Clone(r)`. `Clone` returns a deep copy with no shared slices, maps or nested pointers, keeping `Header.UID` so tools still identify the source file.
+
 ## Materials in scenes
 
-A `sceneformat` object references a material file by path with `material`:
+A `sceneformat` object references a material file by path with `material`, and can set `localMaterial: true` (`ObjectDoc.LocalMaterial`, also overridable via `ObjectOverride.LocalMaterial`) to give that object its own cloned copy on `Build`:
 
 ```yaml
 objects:
@@ -276,6 +280,12 @@ objects:
       atlas: cave_tiles
       frame: "1"
     material: materials/stone.material.yaml
+  - id: enemy
+    sprite:
+      atlas: actors
+      frame: slime
+    material: materials/enemy.material.yaml
+    localMaterial: true
 ```
 
 `sceneformat.Build` resolves it through a resolver that implements `sceneformat.MaterialResolver`; a `Library` does, so a resolver can embed one beside the atlases:
@@ -290,7 +300,7 @@ cave, err := sceneformat.Build(caveDoc, resolver{atlases, lib})
 keep, err := sceneformat.Build(keepDoc, resolver{atlases, lib})
 ```
 
-The object's sprite draws with its own alpha times the material's opacity, and with the material's blend mode. `BuiltScene.Draw` copies the material's current state onto the sprites first (`SyncMaterials`), so when the file is reloaded both scenes draw the edit.
+The object's sprite draws with its own alpha times the material's opacity, and with the material's blend mode. `BuiltScene.Draw` copies the material's current state onto the sprites first (`SyncMaterials`), so when the file is reloaded both scenes draw the edit. For objects with `localMaterial: true`, `SyncMaterials` merges reloaded changes into any fields the object has not modified while keeping per-instance edits intact.
 
 ## Reloading on edit
 
@@ -340,4 +350,4 @@ func registerDialogueKind() error {
 }
 ```
 
-Once registered, `resource.New`, `resource.Parse`, `resource.ParseAs`, `resource.Encode`, `Library.Load`, `resource.LoadAs`, and `Library.Reload` all work with the plugin kind using the same strict YAML decoding (unknown fields refused), `version: 1`, and `uid` rules as built-in resources. Opening a file whose `<plugin>.<name>` kind is not registered fails with an error naming both the kind and the missing plugin prefix.
+Once registered, `resource.New`, `resource.Parse`, `resource.ParseAs`, `resource.Encode`, `resource.Clone`, `Library.Load`, `resource.LoadAs`, `Library.Reload`, `Library.Retain`, `Library.Release`, and `assets.Group.AddResource` / `assets.GroupResource` all work with the plugin kind using the same strict YAML decoding (unknown fields refused), `version: 1`, and `uid` rules as built-in resources. Opening a file whose `<plugin>.<name>` kind is not registered fails with an error naming both the kind and the missing plugin prefix.

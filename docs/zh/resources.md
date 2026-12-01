@@ -265,9 +265,13 @@ jump, err := resource.LoadAs[*resource.Curve](lib, "curves/jump.curve.yaml")
 
 `Library.Reload(path, data)` 解析新内容并原地复制到已加载的值中，所有持有者都能看到修改。无法解析或改变了类型的文件会保留上一个有效值并返回错误。`Library.Revision()` 统计成功重载的次数，供从资源派生值的代码判断何时需要重新派生，例如用 `Theme.Apply` 生成的 `gameui.Theme`。请在读取资源的 goroutine（通常是引擎的 goroutine）上调用 `Reload`。
 
+`Library.Load` 在锁外读取并解析文件，因此不同路径的并发加载可以并行执行，而同一路径的并发加载只会解析一次并共享同一指针。要卸载不再使用的文件，调用 `Library.Release(path)`：它会立刻驱逐直接加载的条目并返回 `true`，下次 `Load` 会重新解析文件，重新加载前 `Reload` 会忽略该路径。资源组（`assets.Group.AddResource`）会在引擎 goroutine 之外读取和解析资源文件，回到引擎 goroutine 后存入 `Library` 并增加引用计数（`Library.Retain`）；`Group.Release` 会调用 `Release`，当不再有任何资源组持有且没有直接 `Load` 占用时，该路径便从缓存中移除。
+
+如果只想为单个对象修改共享资源而不影响其他持有者（例如让单个敌人的材质闪红或调整某个刚体的摩擦系数），调用 `resource.Clone(r)`。`Clone` 返回不共享任何切片、映射或嵌套指针的深拷贝，并保留 `Header.UID`，以便工具仍能识别源文件。
+
 ## 场景中的材质
 
-`sceneformat` 的对象通过 `material` 按路径引用材质文件：
+`sceneformat` 的对象通过 `material` 按路径引用材质文件，并可设置 `localMaterial: true`（`ObjectDoc.LocalMaterial`，也可通过 `ObjectOverride.LocalMaterial` 覆写），让 `Build` 为该对象克隆一份独立材质：
 
 ```yaml
 objects:
@@ -276,6 +280,12 @@ objects:
       atlas: cave_tiles
       frame: "1"
     material: materials/stone.material.yaml
+  - id: enemy
+    sprite:
+      atlas: actors
+      frame: slime
+    material: materials/enemy.material.yaml
+    localMaterial: true
 ```
 
 `sceneformat.Build` 通过实现了 `sceneformat.MaterialResolver` 的解析器解析它；`Library` 实现了该接口，因此解析器可以把它与图集一起嵌入：
@@ -290,7 +300,7 @@ cave, err := sceneformat.Build(caveDoc, resolver{atlases, lib})
 keep, err := sceneformat.Build(keepDoc, resolver{atlases, lib})
 ```
 
-对象的精灵以自身 alpha 乘以材质的 opacity 绘制，并使用材质的混合模式。`BuiltScene.Draw` 会先把材质的当前状态复制到精灵上（`SyncMaterials`），因此文件重载后两个场景都会绘制出修改后的效果。
+对象的精灵以自身 alpha 乘以材质的 opacity 绘制，并使用材质的混合模式。`BuiltScene.Draw` 会先把材质的当前状态复制到精灵上（`SyncMaterials`），因此文件重载后两个场景都会绘制出修改后的效果。对于设置了 `localMaterial: true` 的对象，`SyncMaterials` 会把热重载带来的改动合并到对象尚未修改的字段中，同时保留每个实例自己的改动。
 
 ## 编辑时重载
 
@@ -340,4 +350,4 @@ func registerDialogueKind() error {
 }
 ```
 
-注册完成后，`resource.New`、`resource.Parse`、`resource.ParseAs`、`resource.Encode`、`Library.Load`、`resource.LoadAs` 与 `Library.Reload` 均支持该插件类型，并遵循与内置资源一致的严格 YAML 解码（拒绝未知字段）、`version: 1` 与 `uid` 校验规则。若文件使用的 `<插件>.<名称>` 类型尚未注册，加载错误会同时指出缺失的类型名与插件前缀。
+注册完成后，`resource.New`、`resource.Parse`、`resource.ParseAs`、`resource.Encode`、`resource.Clone`、`Library.Load`、`resource.LoadAs`、`Library.Reload`、`Library.Retain`、`Library.Release` 以及 `assets.Group.AddResource` / `assets.GroupResource` 均支持该插件类型，并遵循与内置资源一致的严格 YAML 解码（拒绝未知字段）、`version: 1` 与 `uid` 校验规则。若文件使用的 `<插件>.<名称>` 类型尚未注册，加载错误会同时指出缺失的类型名与插件前缀。

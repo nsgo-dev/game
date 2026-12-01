@@ -886,6 +886,8 @@ type ObjectDoc struct {
 	Sprite *SpriteRef `yaml:"sprite,omitempty"`
 	// Material optionally names a shared material resource file by its slash-separated path from the project root, such as "materials/stone.material.yaml". Build resolves it through a MaterialResolver; the sprite draws with the material's opacity and blend mode, so every scene that uses the file changes when it is edited. In 3D it replaces every material of the object's Model, or gives its Mesh primitive its surface (package scenemodel).
 	Material string `yaml:"material,omitempty"`
+	// LocalMaterial gives this object its own copy of Material (resource.Clone) when Build runs, so changing fields on BuiltObject.Material does not affect other objects using the same file. Hot reload updates any fields on the local copy that the object has not changed. Requires Material.
+	LocalMaterial bool `yaml:"localMaterial,omitempty"`
 	// Particles optionally binds the object to a 2D particle emitter YAML file (particles.Config) and optional sprite atlas, so Build constructs a live particles.Emitter that BuiltScene.Update steps and BuiltScene.Draw renders at the object's world transform. Version 2.
 	Particles *ParticlesRef `yaml:"particles,omitempty"`
 	// Light optionally attaches a directional, point or spot 3D light to this object, placed and aimed by its 3D transform (local -Z). Version 4.
@@ -998,6 +1000,8 @@ type ObjectOverride struct {
 	Sprite *SpriteRef `yaml:"sprite,omitempty"`
 	// Material replaces the material resource file the object names, a slash-separated path from the project root.
 	Material *string `yaml:"material,omitempty"`
+	// LocalMaterial replaces whether the object clones its material file on Build.
+	LocalMaterial *bool `yaml:"localMaterial,omitempty"`
 	// Particles replaces the particle emitter file and optional atlas the object runs.
 	Particles *ParticlesRef `yaml:"particles,omitempty"`
 	// Light replaces the 3D light attached to the object. Version 4.
@@ -1676,6 +1680,9 @@ func validateObjects(version int, path []string, layer, parent string, parentWor
 		}
 		if err := checkModelRefs(op, where, o); err != nil {
 			return err
+		}
+		if o.LocalMaterial && o.Material == "" {
+			return fieldErr(at(op, "localMaterial"), "sceneformat: %s localMaterial requires material", where)
 		}
 		if err := validateInstance(version, op, layer, o); err != nil {
 			return err

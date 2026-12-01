@@ -81,6 +81,10 @@ func (m *Manager) trackCustomMemory(g *Group, spec assetSpec, value any, rawByte
 	m.trackMemory(g.name, spec.name, "other", bytes)
 }
 
+func (m *Manager) trackResourceMemory(g *Group, spec assetSpec, rawBytes int64) {
+	m.trackMemory(g.name, spec.name, "other", rawBytes)
+}
+
 func (m *Manager) trackReloadedMemory(g *Group, spec assetSpec) {
 	switch spec.kind {
 	case kindAtlas:
