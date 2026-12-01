@@ -134,3 +134,51 @@ func ExampleWorld_Snapshot() {
 	// Output:
 	// Entity(0:1) 7
 }
+
+// Commands buffers spawns, destroys and component edits recorded during a query and applies them in order.
+func ExampleCommands() {
+	w := entities.NewWorld()
+	defer w.Dispose()
+
+	a := w.Spawn()
+	b := w.Spawn()
+	entities.Set(w, a, Hitpoints{HP: 0})
+	entities.Set(w, b, Hitpoints{HP: 4})
+
+	c := w.Commands()
+	entities.Each1(w, func(e entities.Entity, h *Hitpoints) bool {
+		if h.HP <= 0 {
+			c.Destroy(e)
+		}
+		return true
+	})
+	fresh := c.Spawn(nil)
+	entities.SetLater(c, fresh, Hitpoints{HP: 9})
+	fmt.Println(w.Alive(a), w.Alive(fresh))
+	fmt.Println(w.ApplyCommands(), w.Alive(a), w.Alive(fresh))
+	// Output:
+	// true false
+	// 3 false true
+}
+
+// Lifecycle hooks run OnRemove for each component before OnDestroy when an entity is destroyed.
+func ExampleWorld_OnDestroy() {
+	w := entities.NewWorld()
+	defer w.Dispose()
+
+	removeHP := entities.OnRemove[Hitpoints](w, func(e entities.Entity, h *Hitpoints) {
+		fmt.Println("remove", e, h.HP)
+	})
+	defer removeHP()
+	removeDestroy := w.OnDestroy(func(e entities.Entity) {
+		fmt.Println("destroy", e)
+	})
+	defer removeDestroy()
+
+	e := w.Spawn()
+	entities.Set(w, e, Hitpoints{HP: 5})
+	w.Destroy(e)
+	// Output:
+	// remove Entity(0:1) 5
+	// destroy Entity(0:1)
+}

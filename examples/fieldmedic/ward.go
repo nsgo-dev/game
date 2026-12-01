@@ -38,6 +38,11 @@ type Patient struct {
 // Lost reports whether the patient has no hit points left.
 func (p Patient) Lost() bool { return p.HP <= 0 }
 
+// patientSlot links an active patient entity in Ward's entities.World back to its document-order index in Ward.Patients.
+type patientSlot struct {
+	index int
+}
+
 // Ward is the game's state: the patients of the scene, who lose a hit point every BleedSteps, staggered so they do not all bleed on the same step, and the steps the player has kept at least one of them alive.
 type Ward struct {
 	// Width and Height are the scene's virtual size in points.
@@ -49,7 +54,10 @@ type Ward struct {
 	// Steps counts the fixed steps run since the ward was loaded or reset; it stops once every patient is lost.
 	Steps int
 
-	start []Patient
+	start   []Patient
+	world   *entities.World
+	sched   *entities.Scheduler
+	handles []entities.Entity
 }
 
 // LoadWard installs health.Plugin into a gameplugin.Host, parses a scene file, applies plugin codecs to an entities.World, spawns its objects so each health component populates its typed health.Stats store, and returns the ward its top-level patients make. file names the scene in errors. A scene without patients is refused.
@@ -102,6 +110,24 @@ func LoadWard(data []byte, file string) (*Ward, error) {
 	if len(w.start) == 0 {
 		return nil, fmt.Errorf("%s: no object has a %s component", file, health.Name)
 	}
+	w.world = entities.NewWorld()
+	w.sched = entities.NewScheduler()
+	if err := w.sched.AddSystem("bleed", func(world *entities.World, _ time.Duration) {
+		n := len(w.Patients)
+		cmds := world.Commands()
+		entities.Each2(world, func(e entities.Entity, slot *patientSlot, stats *health.Stats) bool {
+			if (w.Steps+slot.index*BleedSteps/n)%BleedSteps == 0 {
+				stats.HP--
+				w.Patients[slot.index].HP = stats.HP
+				if stats.HP <= 0 {
+					cmds.Destroy(e)
+				}
+			}
+			return true
+		})
+	}); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
 	w.Reset()
 	return w, nil
 }
@@ -110,6 +136,16 @@ func LoadWard(data []byte, file string) (*Ward, error) {
 func (w *Ward) Reset() {
 	w.Patients = append(w.Patients[:0], w.start...)
 	w.Steps = 0
+	if w.world != nil {
+		w.world.Clear()
+		w.handles = w.handles[:0]
+		for i, p := range w.Patients {
+			e := w.world.Spawn()
+			entities.Set(w.world, e, patientSlot{index: i})
+			entities.Set(w.world, e, health.Stats{HP: p.HP, Max: p.Max})
+			w.handles = append(w.handles, e)
+		}
+	}
 }
 
 // Over reports whether every patient is lost.
@@ -139,17 +175,13 @@ func (w *Ward) Survived() time.Duration {
 }
 
 // Step runs one fixed update: patient i loses a hit point on the steps where Steps+i*BleedSteps/len(Patients) is a multiple of BleedSteps. It does nothing once the ward is over.
-func (w *Ward) Step(time.Duration) {
+func (w *Ward) Step(dt time.Duration) {
 	if w.Over() {
 		return
 	}
 	w.Steps++
-	n := len(w.Patients)
-	for i := range w.Patients {
-		p := &w.Patients[i]
-		if !p.Lost() && (w.Steps+i*BleedSteps/n)%BleedSteps == 0 {
-			p.HP--
-		}
+	if err := w.sched.Step(w.world, dt); err != nil {
+		panic(err)
 	}
 }
 
@@ -173,6 +205,11 @@ func (w *Ward) HealAt(x, y float32) bool {
 	}
 	p := &w.Patients[i]
 	p.HP = min(p.Max, p.HP+HealAmount)
+	if w.world != nil && i < len(w.handles) {
+		if stats, ok := entities.Get[health.Stats](w.world, w.handles[i]); ok {
+			stats.HP = p.HP
+		}
+	}
 	return true
 }
 

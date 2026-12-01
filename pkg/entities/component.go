@@ -12,7 +12,15 @@ func typeKeyOf[T any]() typeKey {
 
 type anyStore interface {
 	key() typeKey
-	removeIndex(idx uint32)
+	hasIndex(idx uint32) bool
+	isIterating() bool
+	removeForDestroy(idx uint32, deferHooks bool) (bool, int)
+	fireRemoveScratch(e Entity, scratchIdx int)
+	popRemoveScratch(scratchIdx int)
+	fireDeferredAdd(e Entity, valIdx int)
+	fireDeferredRemove(e Entity, valIdx int)
+	clearDeferred()
+	resetDeferred()
 	clear()
 	reset()
 	len() int
@@ -29,6 +37,17 @@ type Store[T any] struct {
 	values []T
 	// sparse stores (denseIndex + 1) indexed by Entity.Index(); 0 marks absence.
 	sparse []int32
+
+	iterDepth        int
+	addHooks         []componentHook[T]
+	addHookDepth     int
+	addHooksDirty    bool
+	removeHooks      []componentHook[T]
+	removeHookDepth  int
+	removeHooksDirty bool
+	removeScratch    []T
+	deferredAdds     []T
+	deferredRemoves  []T
 }
 
 // Component returns the typed component Store for T in w, creating it if it does not yet exist.
@@ -109,6 +128,20 @@ func (s *Store[T]) Set(e Entity, v T) {
 	s.values = append(s.values, v)
 	s.sparse[idx] = int32(d + 1)
 	s.world.recordChange(s.key(), e, ChangeAdded)
+	if !s.world.suppressHooks && len(s.addHooks) > 0 {
+		if s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
+			valIdx := len(s.deferredAdds)
+			s.deferredAdds = append(s.deferredAdds, v)
+			s.world.enqueueDeferredHook(deferredHook{
+				kind:   deferredHookAdd,
+				entity: e,
+				store:  s,
+				valIdx: valIdx,
+			})
+		} else {
+			s.fireAddHooks(e)
+		}
+	}
 }
 
 // Get returns a pointer to e's component value and true, or (nil, false) if e is not alive or lacks T.
@@ -132,16 +165,32 @@ func (s *Store[T]) Remove(e Entity) {
 	if !s.Has(e) {
 		return
 	}
-	s.removeIndex(e.Index())
+	s.removeOne(e.Index())
 }
 
 // Each calls fn for every entity carrying T in deterministic dense order until fn returns false.
-// Each visits every entity carrying T in dense (insertion) order until fn returns false.
 //
 // A callback may destroy the entity it was handed, but not add or remove other
 // entities/components of this store: a removal elsewhere swaps the last entry
-// into the removed slot, which can skip or revisit an entity. When the callback needs to touch other entities of the same store, collect them during Each and act after it returns. The *T is valid only until the callback adds a component to this store, which can grow it and move its values (#546).
+// into the removed slot, which can skip or revisit an entity. When the callback needs to touch other entities of the same store, use World.Commands or collect them during Each and act after it returns. The *T is valid only until the callback adds a component to this store, which can grow it and move its values (#546).
 func (s *Store[T]) Each(fn func(Entity, *T) bool) {
+	if s == nil || len(s.dense) == 0 {
+		return
+	}
+	w := s.world
+	s.iterDepth++
+	if w != nil {
+		w.queryDepth++
+	}
+	defer func() {
+		s.iterDepth--
+		if w != nil {
+			w.queryDepth--
+			if len(w.deferredHooks) > 0 {
+				w.flushDeferredHooks()
+			}
+		}
+	}()
 	for i := 0; i < len(s.dense); {
 		e := s.dense[i]
 		if !fn(e, &s.values[i]) {
@@ -151,6 +200,15 @@ func (s *Store[T]) Each(fn func(Entity, *T) bool) {
 			i++
 		}
 	}
+}
+
+func (s *Store[T]) hasIndex(idx uint32) bool {
+	i := int(idx)
+	return i < len(s.sparse) && s.sparse[i] != 0
+}
+
+func (s *Store[T]) isIterating() bool {
+	return s.iterDepth > 0
 }
 
 func (s *Store[T]) denseIndex(e Entity) (int, bool) {
@@ -172,17 +230,19 @@ func (s *Store[T]) denseIndex(e Entity) (int, bool) {
 	return d, true
 }
 
-func (s *Store[T]) removeIndex(idx uint32) {
+func (s *Store[T]) detachIndex(idx uint32) (Entity, T, bool) {
+	var zero T
 	i := int(idx)
 	if i >= len(s.sparse) {
-		return
+		return Zero, zero, false
 	}
 	entry := s.sparse[i]
 	if entry == 0 {
-		return
+		return Zero, zero, false
 	}
 	d := int(entry - 1)
 	e := s.dense[d]
+	val := s.values[d]
 	s.world.recordChange(s.key(), e, ChangeRemoved)
 	last := len(s.dense) - 1
 	if d != last {
@@ -191,11 +251,227 @@ func (s *Store[T]) removeIndex(idx uint32) {
 		s.values[d] = s.values[last]
 		s.sparse[moved.Index()] = entry
 	}
-	var zero T
 	s.values[last] = zero
 	s.dense = s.dense[:last]
 	s.values = s.values[:last]
 	s.sparse[i] = 0
+	return e, val, true
+}
+
+func (s *Store[T]) removeOne(idx uint32) {
+	e, val, ok := s.detachIndex(idx)
+	if !ok || s.world.suppressHooks || len(s.removeHooks) == 0 {
+		return
+	}
+	if s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
+		valIdx := len(s.deferredRemoves)
+		s.deferredRemoves = append(s.deferredRemoves, val)
+		s.world.enqueueDeferredHook(deferredHook{
+			kind:   deferredHookRemove,
+			entity: e,
+			store:  s,
+			valIdx: valIdx,
+		})
+		return
+	}
+	depth := len(s.removeScratch)
+	s.removeScratch = append(s.removeScratch, val)
+	defer s.popRemoveScratch(depth)
+	s.fireRemoveHooks(e, &s.removeScratch[depth])
+}
+
+func (s *Store[T]) removeForDestroy(idx uint32, deferHooks bool) (bool, int) {
+	e, val, ok := s.detachIndex(idx)
+	if !ok || s.world.suppressHooks || len(s.removeHooks) == 0 {
+		return false, 0
+	}
+	if deferHooks || s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
+		valIdx := len(s.deferredRemoves)
+		s.deferredRemoves = append(s.deferredRemoves, val)
+		s.world.enqueueDeferredHook(deferredHook{
+			kind:   deferredHookRemove,
+			entity: e,
+			store:  s,
+			valIdx: valIdx,
+		})
+		return false, 0
+	}
+	scratchIdx := len(s.removeScratch)
+	s.removeScratch = append(s.removeScratch, val)
+	return true, scratchIdx
+}
+
+func (s *Store[T]) fireRemoveScratch(e Entity, scratchIdx int) {
+	if scratchIdx < len(s.removeScratch) {
+		s.fireRemoveHooks(e, &s.removeScratch[scratchIdx])
+	}
+}
+
+func (s *Store[T]) popRemoveScratch(scratchIdx int) {
+	if scratchIdx < len(s.removeScratch) {
+		var zero T
+		s.removeScratch[scratchIdx] = zero
+		if scratchIdx == len(s.removeScratch)-1 {
+			s.removeScratch = s.removeScratch[:scratchIdx]
+		}
+	}
+}
+
+func (s *Store[T]) removeAddHook(id uint64) {
+	for i := range s.addHooks {
+		if s.addHooks[i].id == id {
+			if s.addHookDepth > 0 {
+				s.addHooks[i].fn = nil
+				s.addHooksDirty = true
+			} else {
+				copy(s.addHooks[i:], s.addHooks[i+1:])
+				s.addHooks[len(s.addHooks)-1] = componentHook[T]{}
+				s.addHooks = s.addHooks[:len(s.addHooks)-1]
+			}
+			return
+		}
+	}
+}
+
+func (s *Store[T]) removeRemoveHook(id uint64) {
+	for i := range s.removeHooks {
+		if s.removeHooks[i].id == id {
+			if s.removeHookDepth > 0 {
+				s.removeHooks[i].fn = nil
+				s.removeHooksDirty = true
+			} else {
+				copy(s.removeHooks[i:], s.removeHooks[i+1:])
+				s.removeHooks[len(s.removeHooks)-1] = componentHook[T]{}
+				s.removeHooks = s.removeHooks[:len(s.removeHooks)-1]
+			}
+			return
+		}
+	}
+}
+
+func (s *Store[T]) compactAddHooks() {
+	dst := 0
+	for i := range s.addHooks {
+		if s.addHooks[i].fn != nil {
+			s.addHooks[dst] = s.addHooks[i]
+			dst++
+		}
+	}
+	clear(s.addHooks[dst:])
+	s.addHooks = s.addHooks[:dst]
+	s.addHooksDirty = false
+}
+
+func (s *Store[T]) compactRemoveHooks() {
+	dst := 0
+	for i := range s.removeHooks {
+		if s.removeHooks[i].fn != nil {
+			s.removeHooks[dst] = s.removeHooks[i]
+			dst++
+		}
+	}
+	clear(s.removeHooks[dst:])
+	s.removeHooks = s.removeHooks[:dst]
+	s.removeHooksDirty = false
+}
+
+func (s *Store[T]) fireAddHooks(e Entity) {
+	n := len(s.addHooks)
+	if n == 0 || s.world.suppressHooks || s.world.disposed {
+		return
+	}
+	s.addHookDepth++
+	defer func() {
+		s.addHookDepth--
+		if s.addHookDepth == 0 && s.addHooksDirty {
+			s.compactAddHooks()
+		}
+	}()
+	for i := 0; i < n; i++ {
+		fn := s.addHooks[i].fn
+		if fn == nil {
+			continue
+		}
+		d, ok := s.denseIndex(e)
+		if !ok {
+			return
+		}
+		fn(e, &s.values[d])
+	}
+}
+
+func (s *Store[T]) fireAddHooksWithPtr(e Entity, ptr *T) {
+	n := len(s.addHooks)
+	if n == 0 || s.world.suppressHooks || s.world.disposed {
+		return
+	}
+	s.addHookDepth++
+	defer func() {
+		s.addHookDepth--
+		if s.addHookDepth == 0 && s.addHooksDirty {
+			s.compactAddHooks()
+		}
+	}()
+	for i := 0; i < n; i++ {
+		if fn := s.addHooks[i].fn; fn != nil {
+			fn(e, ptr)
+		}
+	}
+}
+
+func (s *Store[T]) fireRemoveHooks(e Entity, ptr *T) {
+	n := len(s.removeHooks)
+	if n == 0 || s.world.suppressHooks || s.world.disposed {
+		return
+	}
+	s.removeHookDepth++
+	defer func() {
+		s.removeHookDepth--
+		if s.removeHookDepth == 0 && s.removeHooksDirty {
+			s.compactRemoveHooks()
+		}
+	}()
+	for i := 0; i < n; i++ {
+		if fn := s.removeHooks[i].fn; fn != nil {
+			fn(e, ptr)
+		}
+	}
+}
+
+func (s *Store[T]) fireDeferredAdd(e Entity, valIdx int) {
+	if len(s.addHooks) == 0 {
+		return
+	}
+	if _, ok := s.denseIndex(e); ok {
+		s.fireAddHooks(e)
+		return
+	}
+	if valIdx < len(s.deferredAdds) {
+		s.fireAddHooksWithPtr(e, &s.deferredAdds[valIdx])
+	}
+}
+
+func (s *Store[T]) fireDeferredRemove(e Entity, valIdx int) {
+	if len(s.removeHooks) == 0 || valIdx >= len(s.deferredRemoves) {
+		return
+	}
+	s.fireRemoveHooks(e, &s.deferredRemoves[valIdx])
+}
+
+func (s *Store[T]) clearDeferred() {
+	if len(s.deferredAdds) > 0 {
+		clear(s.deferredAdds)
+		s.deferredAdds = s.deferredAdds[:0]
+	}
+	if len(s.deferredRemoves) > 0 {
+		clear(s.deferredRemoves)
+		s.deferredRemoves = s.deferredRemoves[:0]
+	}
+}
+
+func (s *Store[T]) resetDeferred() {
+	s.deferredAdds = nil
+	s.deferredRemoves = nil
 }
 
 func (s *Store[T]) clear() {
@@ -205,12 +481,19 @@ func (s *Store[T]) clear() {
 	clear(s.values)
 	s.dense = s.dense[:0]
 	s.values = s.values[:0]
+	if len(s.removeScratch) > 0 {
+		clear(s.removeScratch)
+		s.removeScratch = s.removeScratch[:0]
+	}
+	s.clearDeferred()
 }
 
 func (s *Store[T]) reset() {
 	s.dense = nil
 	s.values = nil
 	s.sparse = nil
+	s.removeScratch = nil
+	s.resetDeferred()
 }
 
 // Set attaches or replaces component v on entity e in w. It is a no-op if e is not alive in w.

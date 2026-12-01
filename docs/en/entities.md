@@ -48,7 +48,7 @@ world.Alive(hero) // false, even after the slot is recycled
 Each component type `T` is stored in a typed sparse set (`*Store[T]`). Top-level generic functions operate directly on a `*World`, and `Component[T](w)` returns the underlying `*Store[T]` for direct inner-loop access.
 
 - `Set[T](w, e, v)`, `Get[T](w, e)`, `Has[T](w, e)` and `Remove[T](w, e)` attach, read, check and detach components in O(1) time.
-- `Each1[A]`, `Each2[A, B]`, `Each3[A, B, C]` and `Each4[A, B, C, D]` iterate over the smallest sparse set and check O(1) membership in the others, visiting exact matches in deterministic order with zero reflection and zero heap allocations. Returning `false` stops iteration early. The component pointers are valid only inside the callback and only until it adds a component of an iterated type: adding can grow the store and move its values, so collect entities and add components after the loop. A callback may destroy the entity it was handed, but not add or remove other entities of the iterated stores; collect those and act after the loop.
+- `Each1[A]`, `Each2[A, B]`, `Each3[A, B, C]` and `Each4[A, B, C, D]` iterate over the smallest sparse set and check O(1) membership in the others, visiting exact matches in deterministic order with zero reflection and zero heap allocations. Returning `false` stops iteration early. The component pointers are valid only inside the callback and only until it adds a component of an iterated type: adding can grow the store and move its values, so prefer `w.Commands()` (or collect entities and act after the loop). A callback may destroy the entity it was handed, but not add or remove other entities of the iterated stores; record those on `w.Commands()` instead.
 
 ```go
 type Position struct{ X, Y float64 }
@@ -72,7 +72,7 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 - `HasSystem(name)` reports whether a system with `name` is already registered on the scheduler.
 - `Build()` validates constraints and resolves execution order with Kahn's algorithm, breaking ties by registration order. Unknown targets return `ErrUnknownSystem` and cycles return `ErrSystemCycle`.
 - `Order()` returns the resolved names and `String()` formats them as `"a -> b -> c"` for debug overlays.
-- `Step(w, dt)` resolves if needed and runs each system in order with zero steady-state allocations.
+- `Step(w, dt)` resolves if needed, runs each system in order, and calls `w.ApplyCommands()` after any system configured with `FlushAfter()` and again at the end of the step, with zero steady-state allocations.
 - For reusable plugins, `game/pkg/gameplugin` adds four standard stage anchor pairs (`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`) once per scheduler so plugin systems can attach to a stage without knowing the game's system names; see [Plugins](plugins.md#standard-scheduler-stages).
 
 ```go
@@ -202,3 +202,42 @@ Compose predicates with `Not`, `And` and `Or`. Each condition runs immediately b
 ## Optional query components
 
 `Each2Opt[A, B, C]` iterates required `A`/`B` stores while passing a nil `C` pointer when the optional component is absent, preserving smallest-store deterministic traversal without per-entity `Get` lookups.
+
+## Deferred commands
+
+`w.Commands()` returns the world's deferred `*Commands` buffer so query callbacks and systems can spawn, destroy, or add and remove components without mutating stores during iteration.
+
+- `c.Spawn(p)` reserves an `Entity` handle immediately and schedules the spawn (with optional `*Prefab` `p`). The handle is not alive until `ApplyCommands()` runs (`Alive` is false and `Count`, `Each` and `Snapshot` exclude it), yet it can be passed straight to `SetLater`, `RemoveLater`, `Destroy` or stored in another component. Immediate `w.Spawn()` calls never reuse a reserved slot.
+- `c.Destroy(e)`, `SetLater[T](c, e, v)`, `RemoveLater[T](c, e)` and `c.Defer(fn)` record operations in order. Destroying the same entity twice or destroying an already-dead entity is a safe no-op when applied.
+- `w.ApplyCommands()` runs every recorded command in exact record order and returns how many ran. Commands recorded while `ApplyCommands()` is running (from `Defer` callbacks or lifecycle hooks) append to the queue and run in FIFO order before `ApplyCommands()` returns. Buffers are reused across flushes for zero steady-state heap allocations.
+- `Scheduler.Step` automatically applies pending commands at the end of the step. Pass `FlushAfter()` to `Scheduler.AddSystem` to flush immediately after a specific system runs so later systems in the same step observe its structural changes.
+- `Clear()`, `Reset()` and `Restore()` discard pending commands and bump reserved slot generations so discarded handles never alias future spawns.
+
+```go
+_ = sched.AddSystem("combat", func(w *entities.World, _ time.Duration) {
+	cmds := w.Commands()
+	entities.Each2(w, func(e entities.Entity, p *Position, h *Health) bool {
+		if h.HP <= 0 {
+			cmds.Destroy(e)
+			drop := cmds.Spawn(lootPrefab)
+			entities.SetLater(cmds, drop, *p)
+		}
+		return true
+	})
+}, entities.FlushAfter())
+```
+
+## Lifecycle hooks
+
+Register hooks to release engine resources (sprites, audio voices, physics bodies) or react when entities and components enter or leave the world:
+
+- `w.OnSpawn(fn)` runs when an entity becomes alive via `World.Spawn`, `Prefab.Spawn`, or an applied `Commands.Spawn`.
+- `w.OnDestroy(fn)` runs when a live entity is destroyed.
+- `entities.OnAdd[T](w, fn)` runs when component `T` is attached to an entity that did not already carry `T` (replacing an existing `T` with `Set` does not run `OnAdd`).
+- `entities.OnRemove[T](w, fn)` runs when component `T` is detached via `Remove` or `World.Destroy`.
+
+Every registration returns an idempotent `remove` function. Hooks execute in registration order:
+
+- **Destroy order**: `OnRemove` runs for each of the entity's components before `OnDestroy`. Under `Hierarchy2D`'s `RemoveCascade` policy, descendants run their `OnRemove` and `OnDestroy` hooks before their parents (children in sibling order); under `RemoveDetach` and `RemoveDetachKeepWorld`, children stay alive and only the destroyed parent runs its removal and destroy hooks.
+- **Query safety**: hooks never run while the same component's store is being queried (`Store.Each`, `Each1`, `Each1Without`, `Each2`, `Each2Opt`, `Each3`, `Each4`). If a callback mutates a queried store directly, its hooks wait and run in causal order as soon as the query exits.
+- **Bulk state transitions**: `Restore`, `Clear`, `Reset` and `Dispose` do **not** run hooks. Hooks registered on `w` remain registered across `Clear`, `Reset` and `Restore`.

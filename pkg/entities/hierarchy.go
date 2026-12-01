@@ -143,7 +143,6 @@ type Hierarchy2D struct {
 	ancestors     []Entity
 	destroyBuf    []Entity
 	defaultPolicy RemovePolicy
-	inDestroy     bool
 }
 
 // NewHierarchy2D returns the 2D transform hierarchy bound to w, creating and attaching it on first call.
@@ -566,25 +565,14 @@ func (h *Hierarchy2D) WorldTransform(e Entity) (WorldTransform2D, bool) {
 // DestroyWithPolicy destroys e in the World after applying policy to its children:
 //   - RemoveDetach: detaches direct children to root, keeping each child's local Transform2D.
 //   - RemoveDetachKeepWorld: detaches direct children to root while preserving their world transforms.
-//   - RemoveCascade: recursively destroys e and all of its descendants.
+//   - RemoveCascade: recursively destroys e and all of its descendants, children before parents.
 //
 // In all cases, parent/child links are cleaned up so no dangling handles remain.
 func (h *Hierarchy2D) DestroyWithPolicy(e Entity, policy RemovePolicy) {
 	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
 		return
 	}
-	h.prepareRemove(e, policy)
-	prev := h.inDestroy
-	h.inDestroy = true
-	h.world.Destroy(e)
-	h.inDestroy = prev
-}
-
-func (h *Hierarchy2D) onWorldDestroy(e Entity) {
-	if h.inDestroy {
-		return
-	}
-	h.prepareRemove(e, h.defaultPolicy)
+	h.world.destroy(e, policy)
 }
 
 func (h *Hierarchy2D) prepareRemove(e Entity, policy RemovePolicy) {
@@ -595,37 +583,52 @@ func (h *Hierarchy2D) prepareRemove(e Entity, policy RemovePolicy) {
 	switch policy {
 	case RemoveCascade:
 		h.unlinkFromParent(e)
-		h.destroyBuf = h.destroyBuf[:0]
-		// Collect all descendants iteratively (excluding e itself, which the caller destroys).
+		base := len(h.destroyBuf)
+		stackBase := len(h.stack)
+		// Collect descendants in iterative post-order DFS (children before parents, sibling order preserved)
+		// by pushing children in sibling order onto h.stack, recording pops into h.destroyBuf[base:], and reversing.
 		for ch := h.nodes[idx].firstChild; ch != Zero; ch = h.nodes[ch.Index()].nextSibling {
-			h.destroyBuf = append(h.destroyBuf, ch)
+			h.stack = append(h.stack, ch)
 		}
-		for i := 0; i < len(h.destroyBuf); i++ {
-			cur := h.destroyBuf[i]
+		for len(h.stack) > stackBase {
+			last := len(h.stack) - 1
+			cur := h.stack[last]
+			h.stack = h.stack[:last]
 			cn := &h.nodes[cur.Index()]
 			if cn.entity != cur {
 				continue
 			}
+			h.destroyBuf = append(h.destroyBuf, cur)
 			for ch := cn.firstChild; ch != Zero; ch = h.nodes[ch.Index()].nextSibling {
-				h.destroyBuf = append(h.destroyBuf, ch)
+				h.stack = append(h.stack, ch)
 			}
+		}
+		h.stack = h.stack[:stackBase]
+		end := len(h.destroyBuf)
+		for lo, hi := base, end-1; lo < hi; lo, hi = lo+1, hi-1 {
+			h.destroyBuf[lo], h.destroyBuf[hi] = h.destroyBuf[hi], h.destroyBuf[lo]
 		}
 		// Clear all node slots before destroying entities in World.
 		h.nodes[idx] = hierarchyNode{}
-		for _, desc := range h.destroyBuf {
-			h.nodes[desc.Index()] = hierarchyNode{}
+		for i := base; i < end; i++ {
+			h.nodes[h.destroyBuf[i].Index()] = hierarchyNode{}
 		}
-		prev := h.inDestroy
-		h.inDestroy = true
-		for _, desc := range h.destroyBuf {
-			h.world.Destroy(desc)
+		defer func() {
+			if base <= len(h.destroyBuf) {
+				h.destroyBuf = h.destroyBuf[:base]
+			}
+		}()
+		for i := base; i < end; i++ {
+			if i >= len(h.destroyBuf) {
+				break
+			}
+			h.world.destroy(h.destroyBuf[i], RemoveDetach)
 		}
-		h.inDestroy = prev
-		h.destroyBuf = h.destroyBuf[:0]
 
 	case RemoveDetachKeepWorld:
 		// Resolve direct children while parent is still attached, then update their local transforms.
-		for ch := h.nodes[idx].firstChild; ch != Zero; ch = h.nodes[ch.Index()].nextSibling {
+		for ch := h.nodes[idx].firstChild; ch != Zero; {
+			next := h.nodes[ch.Index()].nextSibling
 			if cw, ok := h.resolveWorld(ch); ok {
 				var hidden bool
 				if lp, has := h.localStore.Get(ch); has {
@@ -640,6 +643,7 @@ func (h *Hierarchy2D) prepareRemove(e Entity, policy RemovePolicy) {
 					Hidden:   hidden,
 				})
 			}
+			ch = next
 		}
 		h.detachAllChildren(idx)
 		h.unlinkFromParent(e)

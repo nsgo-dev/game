@@ -43,6 +43,10 @@ func After(other string) SystemOption {
 // RunIf runs the system only when cond is true for the current world. The condition is evaluated in Step immediately before the system, in resolved order; a nil condition always holds.
 func RunIf(cond WorldCondition) SystemOption { return func(s *systemEntry) { s.cond = cond } }
 
+// FlushAfter applies World.ApplyCommands immediately after this system runs in Scheduler.Step, so later systems in the same step see its deferred spawns, destroys and component changes.
+// Without FlushAfter, Scheduler.Step applies pending commands once after the last system finishes.
+func FlushAfter() SystemOption { return func(s *systemEntry) { s.flushAfter = true } }
+
 // Not negates a world condition. A nil condition always holds, as it does for RunIf, so Not(nil) never holds.
 func Not(cond WorldCondition) WorldCondition {
 	return func(w *World) bool { return cond != nil && !cond(w) }
@@ -73,11 +77,12 @@ func Or(conds ...WorldCondition) WorldCondition {
 }
 
 type systemEntry struct {
-	name   string
-	fn     func(w *World, dt time.Duration)
-	before []string
-	after  []string
-	cond   WorldCondition
+	name       string
+	fn         func(w *World, dt time.Duration)
+	before     []string
+	after      []string
+	cond       WorldCondition
+	flushAfter bool
 }
 
 // Scheduler runs named systems over a World in a deterministic topological order derived from Before and After constraints.
@@ -245,6 +250,7 @@ func (s *Scheduler) String() string {
 }
 
 // Step resolves the schedule if needed and runs every system on w with dt in exact resolved order.
+// Systems configured with FlushAfter apply w's deferred commands immediately after running; Step also calls w.ApplyCommands at the end of the step.
 // Once built, Step performs zero heap allocations of its own.
 func (s *Scheduler) Step(w *World, dt time.Duration) error {
 	if s.dirty {
@@ -257,9 +263,16 @@ func (s *Scheduler) Step(w *World, dt time.Duration) error {
 			// Each system run starts a new change tick, so a tick saved by one system orders every change made by later systems after it.
 			w.changeTick++
 		}
-		if s.systems[idx].cond == nil || s.systems[idx].cond(w) {
-			s.systems[idx].fn(w, dt)
+		sys := &s.systems[idx]
+		if sys.cond == nil || sys.cond(w) {
+			sys.fn(w, dt)
+			if sys.flushAfter && w != nil {
+				w.ApplyCommands()
+			}
 		}
+	}
+	if w != nil {
+		w.ApplyCommands()
 	}
 	return nil
 }

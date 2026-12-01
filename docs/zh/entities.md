@@ -48,7 +48,7 @@ world.Alive(hero) // false，即使槽位被复用后仍为 false
 每种组件类型 `T` 保存在独立的强类型稀疏集合 `*Store[T]` 中。顶层泛型函数直接操作 `*World`，也可以通过 `Component[T](w)` 获取 `*Store[T]` 在紧密循环中直接访问。
 
 - `Set[T](w, e, v)`、`Get[T](w, e)`、`Has[T](w, e)` 和 `Remove[T](w, e)` 以 O(1) 复杂度添加、读取、判断和移除组件。
-- `Each1[A]`、`Each2[A, B]`、`Each3[A, B, C]` 和 `Each4[A, B, C, D]` 从最小的稀疏集合出发，在其余集合中做 O(1) 成员检查，按确定顺序访问精确匹配的实体，零反射且零堆分配。回调返回 `false` 即可提前结束遍历。组件指针只在回调内有效，并且在回调为被遍历的组件类型新增组件后失效：新增可能让存储扩容并移动数据，因此请先收集实体，遍历结束后再添加组件。回调可以销毁传入的实体，但不能增删被遍历存储中的其他实体，需要时请先收集，遍历结束后再处理。
+- `Each1[A]`、`Each2[A, B]`、`Each3[A, B, C]` 和 `Each4[A, B, C, D]` 从最小的稀疏集合出发，在其余集合中做 O(1) 成员检查，按确定顺序访问精确匹配的实体，零反射且零堆分配。回调返回 `false` 即可提前结束遍历。组件指针只在回调内有效，并且在回调为被遍历的组件类型新增组件后失效：新增可能让存储扩容并移动数据，因此建议改用 `w.Commands()`（或先收集实体，遍历结束后再处理）。回调可以销毁传入的实体，但不能增删被遍历存储中的其他实体，请改用 `w.Commands()` 记录延迟操作。
 
 ```go
 type Position struct{ X, Y float64 }
@@ -72,7 +72,7 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 - `HasSystem(name)` 报告调度器中是否已注册名为 `name` 的系统。
 - `Build()` 校验约束并通过 Kahn 算法解析顺序，无约束冲突时按注册顺序决胜；引用不存在的目标返回 `ErrUnknownSystem`，存在环路返回 `ErrSystemCycle`。
 - `Order()` 返回解析后的系统名称列表，`String()` 将其格式化为 `"a -> b -> c"`，便于调试叠层显示。
-- `Step(w, dt)` 在必要时完成解析并按顺序执行所有系统，稳态运行零分配。
+- `Step(w, dt)` 在必要时完成解析并按顺序执行所有系统，会在配置了 `FlushAfter()` 的系统执行后立即调用 `w.ApplyCommands()`，并在整步结束时再次调用，稳态运行零分配。
 - 对于可复用插件，`game/pkg/gameplugin` 会为每个调度器一次性添加四组标准阶段锚点（`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`），让插件系统无需知晓游戏内部系统名即可挂载到对应阶段；见[插件](plugins.md#标准调度阶段)。
 
 ```go
@@ -202,3 +202,42 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 ## 可选查询组件
 
 `Each2Opt[A, B, C]` 只遍历必需的 `A`/`B` 存储，并在可选组件缺失时传入 nil 的 `C` 指针，保留最小存储驱动的确定性遍历，避免逐实体 `Get` 查询。
+
+## 延迟命令
+
+`w.Commands()` 返回世界所属的延迟命令缓冲区 `*Commands`，让查询回调和系统可以安全地生成、销毁实体或增删组件，而不在遍历期间修改存储。
+
+- `c.Spawn(p)` 立即预留一个 `Entity` 句柄并排入延迟生成（可传入可选的 `*Prefab` `p`）。在 `ApplyCommands()` 执行之前，该句柄尚未存活（`Alive` 为 `false`，且 `Count`、`Each` 和 `Snapshot` 都不会包含它），但可以立即传给 `SetLater`、`RemoveLater`、`Destroy` 或写入其他组件。直接调用 `w.Spawn()` 永远不会复用已预留的槽位。
+- `c.Destroy(e)`、`SetLater[T](c, e, v)`、`RemoveLater[T](c, e)` 与 `c.Defer(fn)` 按调用顺序记录命令。重复销毁同一个实体或销毁已死亡的实体在执行时都是安全的空操作。
+- `w.ApplyCommands()` 按记录顺序执行所有待处理命令并返回执行的条数。执行期间（来自 `Defer` 回调或生命周期钩子）新记录的命令会追加到队尾，并在同一次 `ApplyCommands()` 返回前按先进先出顺序执行完毕。底层缓冲区在多次冲刷之间复用，稳态零堆分配。
+- `Scheduler.Step` 会在每步结束时自动应用待处理命令。向 `Scheduler.AddSystem` 传入 `FlushAfter()` 可在该系统执行完后立即冲刷，使同一步中排在后面的系统立即看到结构变更。
+- `Clear()`、`Reset()` 和 `Restore()` 会丢弃待处理命令，并递增预留槽位的代数，使被丢弃的句柄永不误指后续新生成的实体。
+
+```go
+_ = sched.AddSystem("combat", func(w *entities.World, _ time.Duration) {
+	cmds := w.Commands()
+	entities.Each2(w, func(e entities.Entity, p *Position, h *Health) bool {
+		if h.HP <= 0 {
+			cmds.Destroy(e)
+			drop := cmds.Spawn(lootPrefab)
+			entities.SetLater(cmds, drop, *p)
+		}
+		return true
+	})
+}, entities.FlushAfter())
+```
+
+## 生命周期钩子
+
+注册钩子即可在实体和组件进入或离开世界时及时释放引擎资源（精灵、音频声道、物理刚体等）或触发响应：
+
+- `w.OnSpawn(fn)` 在实体通过 `World.Spawn`、`Prefab.Spawn` 或 `Commands.Spawn` 生效而存活时触发。
+- `w.OnDestroy(fn)` 在存活实体被销毁时触发。
+- `entities.OnAdd[T](w, fn)` 在实体首次附着组件 `T` 时触发（用 `Set` 覆盖已有组件 `T` 不会触发 `OnAdd`）。
+- `entities.OnRemove[T](w, fn)` 在组件 `T` 通过 `Remove` 或 `World.Destroy` 被移除时触发。
+
+每次注册都会返回一个幂等的 `remove` 取消函数。钩子按注册顺序执行：
+
+- **销毁顺序**：销毁实体时先为其每个组件运行 `OnRemove`，再运行 `OnDestroy`。在 `Hierarchy2D` 的 `RemoveCascade` 策略下，后代节点先于父节点执行 `OnRemove` 和 `OnDestroy`（同级保持子节点顺序）；在 `RemoveDetach` 和 `RemoveDetachKeepWorld` 策略下，子节点保持存活，仅被销毁的父节点触发移除与销毁钩子。
+- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`、`Each1Without`、`Each2`、`Each2Opt`、`Each3`、`Each4`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
+- **批量状态切换**：`Restore`、`Clear`、`Reset` 和 `Dispose` **不会**触发钩子；已注册在 `w` 上的钩子在 `Clear`、`Reset` 和 `Restore` 之后继续保持有效。

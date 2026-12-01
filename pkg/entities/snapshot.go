@@ -284,8 +284,8 @@ func (w *World) Snapshot() (WorldSnapshot, error) {
 	snap := WorldSnapshot{
 		Entities: make([]EntitySnapshot, 0, w.count),
 	}
-	for i := 0; i < len(w.alive); i++ {
-		if !w.alive[i] {
+	for i := 0; i < len(w.states); i++ {
+		if w.states[i] != slotAlive {
 			continue
 		}
 		e := makeEntity(uint32(i), w.gens[i])
@@ -430,7 +430,7 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 		}
 	}
 	if aliveSize > 0 {
-		tmp.alive = make([]bool, aliveSize)
+		tmp.states = make([]uint8, aliveSize)
 		for _, es := range snap.Entities {
 			// If this world already issued generations beyond es.Generation for
 			// es.Index, keep a floor so destroying this restored entity never
@@ -442,11 +442,11 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 				tmp.floorGens[es.Index] = prevNext
 			}
 			tmp.gens[es.Index] = es.Generation
-			tmp.alive[es.Index] = true
+			tmp.states[es.Index] = slotAlive
 			tmp.count++
 		}
 		for i := aliveSize - 1; i >= 0; i-- {
-			if !tmp.alive[i] {
+			if tmp.states[i] != slotAlive {
 				tmp.free = append(tmp.free, uint32(i))
 			}
 		}
@@ -469,11 +469,23 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 }
 
 // commitRestore moves r, which prepareRestore made for w, into w.
+// Restore does not run lifecycle hooks.
 func (w *World) commitRestore(r *restored) error {
 	tmp, links := r.tmp, r.links
+	w.clearEpoch++
+	w.commands.clear()
+	w.clearDeferredHooks()
+	if len(w.destroyRemoves) > 0 {
+		clear(w.destroyRemoves)
+		w.destroyRemoves = w.destroyRemoves[:0]
+	}
+	prevSuppress := w.suppressHooks
+	w.suppressHooks = true
+	defer func() { w.suppressHooks = prevSuppress }()
+
 	// Commit decoded state into w, preserving existing *Store[T] pointers where present.
 	w.gens = tmp.gens
-	w.alive = tmp.alive
+	w.states = tmp.states
 	w.free = tmp.free
 	w.floorGens = tmp.floorGens
 	w.count = tmp.count

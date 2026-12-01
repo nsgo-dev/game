@@ -48,13 +48,20 @@ func (e Entity) String() string {
 	return fmt.Sprintf("Entity(%d:%d)", e.Index(), e.Generation())
 }
 
+const (
+	slotDead       uint8 = 0
+	slotAlive      uint8 = 1
+	slotReserved   uint8 = 2
+	slotDestroying uint8 = 3
+)
+
 // World owns entities, their typed component stores, and registered serialization codecs.
 //
 // The zero value of World is ready to use; NewWorld returns a freshly allocated one.
 type World struct {
-	gens  []uint32
-	alive []bool
-	free  []uint32
+	gens   []uint32
+	states []uint8
+	free   []uint32
 	// floorGens is lazily allocated only when Restore rolls a live slot back to
 	// a generation below the next unused generation this World already reached.
 	// A non-zero floorGens[i] requires slot i to advance to at least floorGens[i]
@@ -71,6 +78,22 @@ type World struct {
 	codecByKey map[typeKey]string
 
 	hierarchy *Hierarchy2D
+	commands  Commands
+
+	nextHookID        uint64
+	spawnHooks        []entityHook
+	spawnHookDepth    int
+	spawnHooksDirty   bool
+	destroyHooks      []entityHook
+	destroyHookDepth  int
+	destroyHooksDirty bool
+	deferredHooks     []deferredHook
+	deferredHead      int
+	flushingHooks     bool
+	queryDepth        int
+	suppressHooks     bool
+	clearEpoch        uint64
+	destroyRemoves    []destroyRemove
 
 	disposed       bool
 	changeTick     uint64
@@ -233,7 +256,7 @@ func (w *World) nextSlotGen(idx int) uint32 {
 		return 1
 	}
 	gen := w.gens[idx]
-	if idx < len(w.alive) && w.alive[idx] {
+	if idx < len(w.states) && w.states[idx] != slotDead {
 		gen = nextGen(gen)
 	} else if gen == 0 {
 		gen = 1
@@ -245,13 +268,16 @@ func (w *World) nextSlotGen(idx int) uint32 {
 }
 
 // Dispose releases all entities and component storage in w and marks w as disposed.
-// Calling Dispose more than once is a no-op.
+// Calling Dispose more than once is a no-op. Dispose does not run lifecycle hooks.
 func (w *World) Dispose() {
 	if w.disposed {
 		return
 	}
 	w.Reset()
 	w.gens = nil
+	w.spawnHooks = nil
+	w.destroyHooks = nil
+	w.commands = Commands{}
 	w.disposed = true
 }
 
@@ -260,20 +286,18 @@ func (w *World) Disposed() bool {
 	return w.disposed
 }
 
-// Spawn creates a new live entity, recycling a previously destroyed slot when available.
-// It returns Zero if w has been disposed.
-func (w *World) Spawn() Entity {
+// allocSlot allocates a slot index and generation in state without updating count or running hooks.
+func (w *World) allocSlot(state uint8) Entity {
 	if w.disposed {
 		return Zero
 	}
 	if n := len(w.free); n > 0 {
 		idx := w.free[n-1]
 		w.free = w.free[:n-1]
-		w.alive[idx] = true
-		w.count++
+		w.states[idx] = state
 		return makeEntity(idx, w.gens[idx])
 	}
-	idx := uint32(len(w.alive))
+	idx := uint32(len(w.states))
 	gen := uint32(1)
 	if int(idx) < len(w.gens) {
 		gen = w.gens[idx]
@@ -284,40 +308,186 @@ func (w *World) Spawn() Entity {
 	} else {
 		w.gens = append(w.gens, 1)
 	}
-	w.alive = append(w.alive, true)
-	w.count++
+	w.states = append(w.states, state)
 	return makeEntity(idx, gen)
+}
+
+func (w *World) reserve() Entity {
+	return w.allocSlot(slotReserved)
+}
+
+func (w *World) releaseReserved(e Entity) {
+	if w.disposed || e == Zero {
+		return
+	}
+	idx := e.Index()
+	if int(idx) >= len(w.states) || w.states[idx] != slotReserved || w.gens[idx] != e.Generation() {
+		return
+	}
+	w.states[idx] = slotDead
+	w.gens[idx] = w.advanceGen(idx)
+	w.free = append(w.free, idx)
+}
+
+func (w *World) applySpawn(e Entity, p *Prefab) {
+	if w.disposed || e == Zero {
+		return
+	}
+	idx := e.Index()
+	if int(idx) >= len(w.states) || w.states[idx] != slotReserved || w.gens[idx] != e.Generation() {
+		return
+	}
+	w.states[idx] = slotAlive
+	w.count++
+	if !w.suppressHooks && len(w.spawnHooks) > 0 {
+		if len(w.deferredHooks) > 0 {
+			w.enqueueDeferredHook(deferredHook{kind: deferredHookSpawn, entity: e})
+		} else {
+			w.fireSpawnHooks(e)
+		}
+	}
+	if p != nil {
+		for _, b := range p.builders {
+			if !w.Alive(e) {
+				break
+			}
+			b.apply(w, e)
+		}
+	}
+}
+
+// Spawn creates a new live entity, recycling a previously destroyed slot when available.
+// It returns Zero if w has been disposed.
+func (w *World) Spawn() Entity {
+	e := w.allocSlot(slotAlive)
+	if e == Zero {
+		return Zero
+	}
+	w.count++
+	if !w.suppressHooks && len(w.spawnHooks) > 0 {
+		if len(w.deferredHooks) > 0 {
+			w.enqueueDeferredHook(deferredHook{kind: deferredHookSpawn, entity: e})
+		} else {
+			w.fireSpawnHooks(e)
+		}
+	}
+	return e
 }
 
 // Destroy removes e and all of its components from w and returns its slot to the free list with an incremented generation.
 // Destroying Zero or an entity that is not alive in w is a no-op.
+// Registered OnRemove hooks run for each component on e before OnDestroy; under Hierarchy2D's RemoveCascade policy, children run their hooks before parents.
 func (w *World) Destroy(e Entity) {
+	if w == nil || !w.Alive(e) {
+		return
+	}
+	policy := RemoveDetach
+	if w.hierarchy != nil {
+		policy = w.hierarchy.defaultPolicy
+	}
+	w.destroy(e, policy)
+}
+
+func (w *World) destroy(e Entity, policy RemovePolicy) {
 	if !w.Alive(e) {
 		return
 	}
-	if w.hierarchy != nil {
-		w.hierarchy.onWorldDestroy(e)
-	}
 	idx := e.Index()
-	w.alive[idx] = false
+	w.states[idx] = slotDestroying
+	w.count--
+	if w.hierarchy != nil {
+		w.hierarchy.prepareRemove(e, policy)
+	}
+	if w.disposed || int(idx) >= len(w.states) || w.states[idx] != slotDestroying || w.gens[idx] != e.Generation() {
+		return
+	}
+
+	deferHooks := len(w.deferredHooks) > 0
+	if !deferHooks && w.queryDepth > 0 {
+		for _, s := range w.stores {
+			if s.isIterating() && s.hasIndex(idx) {
+				deferHooks = true
+				break
+			}
+		}
+	}
+
+	base := len(w.destroyRemoves)
+	for i := 0; i < len(w.stores); i++ {
+		s := w.stores[i]
+		if ok, scratchIdx := s.removeForDestroy(idx, deferHooks); ok {
+			w.destroyRemoves = append(w.destroyRemoves, destroyRemove{
+				store:      s,
+				entity:     e,
+				scratchIdx: scratchIdx,
+			})
+		}
+	}
+	end := len(w.destroyRemoves)
+
+	if w.disposed || int(idx) >= len(w.states) || w.states[idx] != slotDestroying || w.gens[idx] != e.Generation() {
+		for i := end - 1; i >= base; i-- {
+			w.destroyRemoves[i].store.popRemoveScratch(w.destroyRemoves[i].scratchIdx)
+			w.destroyRemoves[i] = destroyRemove{}
+		}
+		if base <= len(w.destroyRemoves) {
+			w.destroyRemoves = w.destroyRemoves[:base]
+		}
+		return
+	}
+
+	w.states[idx] = slotDead
 	w.gens[idx] = w.advanceGen(idx)
 	w.free = append(w.free, idx)
-	w.count--
-	for _, s := range w.stores {
-		s.removeIndex(idx)
+
+	startEpoch := w.clearEpoch
+	if end > base {
+		w.runDestroyRemoves(base, end, startEpoch)
+	}
+	if w.disposed || w.clearEpoch != startEpoch {
+		return
+	}
+	if !w.suppressHooks && len(w.destroyHooks) > 0 {
+		if deferHooks || len(w.deferredHooks) > 0 {
+			w.enqueueDeferredHook(deferredHook{kind: deferredHookDestroy, entity: e})
+		} else {
+			w.fireDestroyHooks(e)
+		}
+	}
+}
+
+func (w *World) runDestroyRemoves(base, end int, startEpoch uint64) {
+	defer func() {
+		for i := end - 1; i >= base; i-- {
+			if i < len(w.destroyRemoves) && w.destroyRemoves[i].store != nil {
+				w.destroyRemoves[i].store.popRemoveScratch(w.destroyRemoves[i].scratchIdx)
+				w.destroyRemoves[i] = destroyRemove{}
+			}
+		}
+		if base <= len(w.destroyRemoves) {
+			w.destroyRemoves = w.destroyRemoves[:base]
+		}
+	}()
+	for i := base; i < end; i++ {
+		if w.disposed || w.clearEpoch != startEpoch || i >= len(w.destroyRemoves) {
+			break
+		}
+		item := w.destroyRemoves[i]
+		item.store.fireRemoveScratch(item.entity, item.scratchIdx)
 	}
 }
 
 // Alive reports whether e refers to a currently live entity in w.
+// Reserved handles returned by Commands.Spawn are not alive until ApplyCommands runs.
 func (w *World) Alive(e Entity) bool {
 	if e == Zero || w.disposed {
 		return false
 	}
 	idx := e.Index()
-	if int(idx) >= len(w.alive) {
+	if int(idx) >= len(w.states) {
 		return false
 	}
-	return w.alive[idx] && w.gens[idx] == e.Generation()
+	return w.states[idx] == slotAlive && w.gens[idx] == e.Generation()
 }
 
 // Resolve reconstructs the entity handle for (index, generation) and reports whether it is currently live in w.
@@ -345,9 +515,9 @@ func (w *World) Each(fn func(Entity) bool) {
 	}
 	// Entities spawned during iteration are not visited: the bound is the
 	// live set as it stood when Each began.
-	limit := len(w.alive)
+	limit := len(w.states)
 	for i := 0; i < limit; i++ {
-		if !w.alive[i] {
+		if w.states[i] != slotAlive {
 			continue
 		}
 		if !fn(makeEntity(uint32(i), w.gens[i])) {
@@ -356,11 +526,18 @@ func (w *World) Each(fn func(Entity) bool) {
 	}
 }
 
-// Clear removes all live entities and their components while preserving slot generations, allocated capacities and registered codecs for zero-allocation reuse.
-// All entity handles issued before Clear become stale.
+// Clear removes all live entities and their components while preserving slot generations, allocated capacities, registered codecs and registered hooks for zero-allocation reuse.
+// All entity handles (including reserved command handles) issued before Clear become stale, pending commands are discarded, and Clear does not run hooks.
 func (w *World) Clear() {
 	if w.disposed {
 		return
+	}
+	w.clearEpoch++
+	w.commands.clear()
+	w.clearDeferredHooks()
+	if len(w.destroyRemoves) > 0 {
+		clear(w.destroyRemoves)
+		w.destroyRemoves = w.destroyRemoves[:0]
 	}
 	if w.hierarchy != nil {
 		w.hierarchy.clear()
@@ -369,9 +546,9 @@ func (w *World) Clear() {
 		s.clear()
 	}
 	w.free = w.free[:0]
-	for i := len(w.alive) - 1; i >= 0; i-- {
-		if w.alive[i] {
-			w.alive[i] = false
+	for i := len(w.states) - 1; i >= 0; i-- {
+		if w.states[i] != slotDead {
+			w.states[i] = slotDead
 			w.gens[i] = w.advanceGen(uint32(i))
 		}
 		w.free = append(w.free, uint32(i))
@@ -381,11 +558,16 @@ func (w *World) Clear() {
 	w.changes = w.changes[:0]
 }
 
-// Reset removes all entities and releases component and active entity backing storage while keeping bumped slot generations (so stale handles never alias newly spawned entities) and registered codecs intact.
+// Reset removes all entities and releases component and active entity backing storage while keeping bumped slot generations (so stale handles never alias newly spawned entities), registered codecs and registered hooks intact.
+// Pending commands are discarded and Reset does not run hooks.
 func (w *World) Reset() {
 	if w.disposed {
 		return
 	}
+	w.clearEpoch++
+	w.commands.reset()
+	w.resetDeferredHooks()
+	w.destroyRemoves = nil
 	if w.hierarchy != nil {
 		w.hierarchy.reset()
 	}
@@ -393,8 +575,8 @@ func (w *World) Reset() {
 		s.reset()
 	}
 	if len(w.gens) > 0 {
-		for i := 0; i < len(w.alive); i++ {
-			if w.alive[i] {
+		for i := 0; i < len(w.states); i++ {
+			if w.states[i] != slotDead {
 				w.gens[i] = w.advanceGen(uint32(i))
 			}
 		}
@@ -404,7 +586,7 @@ func (w *World) Reset() {
 			w.gens = trimmed
 		}
 	}
-	w.alive = nil
+	w.states = nil
 	w.free = nil
 	w.floorGens = nil
 	w.count = 0

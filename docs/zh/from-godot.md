@@ -24,6 +24,7 @@
 | `DisplayServer` 剪贴板、虚拟键盘与输入法位置（`clipboard_get`/`set`、`virtual_keyboard_show`/`hide`/`get_height`、`window_set_ime_position`） | `core.Scope.ReadClipboard`/`SetClipboard`/`ReadClipboardItems`/`WriteClipboardItems`/`DismissKeyboard`、`core.Env.KeyboardHeight`，以及 `gameui.Root.AttachInput`（`IMEBounds`、`KeyboardOffset`、`DismissKeyboard`、`OnScreenKeyboard`） | [gameui](gameui.md#文本框输入法剪贴板与屏幕键盘) |
 | `Decal`、`GPUParticles3D`、`Sprite3D`、`Label3D`、`Path3D` | 场景对象的 `decal`、`particles3d`、`sprite3d`、`label3d` 与 `path3d` 记录 | [3D 场景](scene3d.md) |
 | 把场景当模板实例化 | `entities.Prefab`，或场景对象的 `prefab` 字段 | [实体](entities.md) |
+| `queue_free()`、`call_deferred()`、`_enter_tree()` / `_exit_tree()` | `world.Commands()`（`Destroy`、`Spawn`、`Defer`、`SetLater`、`RemoveLater`，由 `ApplyCommands` / `Scheduler.Step` / `FlushAfter` 应用）与生命周期钩子（`OnSpawn`、`OnDestroy`、`OnAdd`、`OnRemove`） | [实体](entities.md#延迟命令) |
 | `Sprite3D`、`AnimatedSprite3D`、`Label3D` | 用于深度测试 GPU 绘制的 `render3d.BillboardBatch` 实例记录 | [3D 渲染](render3d.md) |
 | `FogVolume` | 经过校验的解析 `render3d.FogVolume` 体积；froxel 体积雾暂不支持 | [3D 渲染](render3d.md) |
 | `Resource`、`.tres`、`ResourceLoader` | 放进 `resource.Library` 的 YAML 资源文件；`resources/` 下的图像和声音；数据通过带 `WithFS` 的 `assets.Manager` 读取 | [resource](resources.md)、[assets](assets.md) |
@@ -68,7 +69,7 @@ Godot 的场景是一棵保存下来的节点树，可以实例化，也可以�
 
 - **2D 绘制**：`scene.Scene` 持有图层；`SpaceWorld` 图层在场景相机下绘制（相当于 `Camera2D` 下的 `Node2D`），`SpaceScreen` 图层在视图空间绘制（相当于 `CanvasLayer`）。图层中可以放瓦片地图、精灵批次，以及带自己 `Draw`、`Update` 和命中测试钩子的 `scene.Drawable`。见 [scene](scene.md)、[sprite](sprite.md) 和 [tilemap](tilemap.md)。
 - **3D 层级**：`scene3d.Node` 有父节点、子节点、局部变换、标签（即 Godot 的分组，用 `FindByTag` 查找）、用于挂接物体的命名插槽，以及用 `SetAttachment` 设置的类型化数据。见 [scene3d](scene3d.md)。
-- **带行为的游戏对象**：不是给每个节点挂脚本，而是把数据放在 `entities.World` 的组件里，再写系统，每个固定步按声明的顺序运行。`Prefab` 把同一组组件盖到新实体上，就像实例化一个小场景。见[实体](entities.md)。
+- **带行为的游戏对象**：不是给每个节点挂脚本，而是把数据放在 `entities.World` 的组件里，再写系统，每个固定步按声明的顺序运行。`Prefab` 把同一组组件盖到新实体上，就像实例化一个小场景；`world.Commands()` 把生成、销毁（`queue_free()`）和组件改动延后到 `ApplyCommands`（或 `Scheduler.Step` 结束时、带 `FlushAfter()` 的系统之后）再执行，`OnSpawn`/`OnDestroy`/`OnAdd`/`OnRemove` 钩子则承担 `_enter_tree()` 和 `_exit_tree()` 的资源释放职责。见[实体](entities.md)。
 - **HUD 和菜单**：Godot 的 `Control` 节点在这里是叠在画布上的普通 NSGo 视图，或在画布内绘制的 [gameui](gameui.md) 控件。
 
 2D 坐标与 Godot 一致：X 向右，Y 向下，旋转以弧度计、顺时针为正。3D 也一致：右手系，Y 向上，`-Z` 朝前，一个单位为一米（见 [math3d](math3d.md) 和[从 Blender 导入 3D 模型](3d-models-blender.md)）。

@@ -79,6 +79,9 @@ func (p *Prefab) Spawn(w *World) Entity {
 		return e
 	}
 	for _, b := range p.builders {
+		if !w.Alive(e) {
+			break
+		}
 		b.apply(w, e)
 	}
 	return e
