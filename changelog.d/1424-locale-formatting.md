@@ -1,6 +1,6 @@
 ### Added
 
-- `game/l10n`: add styled localization placeholder syntax `{name, style[, option]}` (`number`, `integer`, `percent`, `compact`, `list`, `duration`) backed by `golang.org/x/text/message`, `golang.org/x/text/number`, `golang.org/x/text/language/display`, and generated CLDR 48.2 compact/list/duration rules (`tools/cldrformat`), with `FormatInteger`, `FormatCompact`, `FormatList`, `FormatListOr`, `LanguageNameIn`, `Decimals`, `LatinDigits`, `Catalog.SetLatinDigits`, `ParsePlaceholders`, and `CheckPlaceholderStyles` while keeping plain `{name}` placeholders unchanged (#1424).
+- `game/l10n`: add styled localization placeholder syntax `{name, style[, option]}` (`number`, `integer`, `percent`, `compact`, `list`, `duration`) backed by `golang.org/x/text/message`, `golang.org/x/text/number`, and generated CLDR 48.2 compact/list/duration/language-name tables (`tools/cldrformat`), with `FormatInteger`, `FormatCompact`, `FormatList`, `FormatListOr`, `LanguageNameIn`, `Decimals`, `LatinDigits`, `Catalog.SetLatinDigits`, `ParsePlaceholders`, and `CheckPlaceholderStyles` while keeping plain `{name}` placeholders unchanged (#1424).
 - `game/gameui`: `SettingsMenu` fills missing `SettingsLocale.Label` entries using `l10n.LanguageName` (#1424).
 - `game/tooling/assetcheck`: `game check` refuses localization keys whose placeholder styles differ across locales (#1424).
 

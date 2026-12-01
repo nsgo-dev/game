@@ -11,494 +11,980 @@ type cldrCompactAffix struct {
 }
 
 type cldrCompactScale struct {
-	divisor float64
-	other   cldrCompactAffix
-	forms   map[PluralCategory]cldrCompactAffix
+	divExp uint8
+	suffix string
 }
 
 type cldrDurationRules struct {
-	day, hour, minute, second PluralForms
-	join                      cldrListPattern
+	day, hour, minute, second string
+	join                      uint8
 }
 
 var cldrRootListAnd = cldrListPattern{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, {1}", two: "{0}, {1}"}
 var cldrRootListOr = cldrListPattern{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, or {1}", two: "{0} or {1}"}
-var cldrRootDuration = cldrDurationRules{
-	day:    PluralForms{Other: "{0} d"},
-	hour:   PluralForms{Other: "{0} h"},
-	minute: PluralForms{Other: "{0} min"},
-	second: PluralForms{Other: "{0} s"},
-	join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
+var cldrRootDuration = cldrDurationRules{day: "{0} d", hour: "{0} h", minute: "{0} min", second: "{0} s", join: 0}
+
+var cldrDurationJoins = [3]cldrListPattern{
+	{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
+	{start: "{0} و{1}", middle: "{0} و{1}", end: "{0} و{1}", two: "{0} و{1}"},
+	{start: "{0}{1}", middle: "{0}{1}", end: "{0}{1}", two: "{0}{1}"},
 }
 
-var cldrCompactRules = map[string][12]cldrCompactScale{
-	"ar": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0ألف"}, forms: map[PluralCategory]cldrCompactAffix{PluralFew: {suffix: "\u00a0آلاف"}}}, // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0ألف"}},                                                                                // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0ألف"}},                                                                                // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0مليون"}},                                                                              // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0مليون"}},                                                                              // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0مليون"}},                                                                              // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0مليار"}},                                                                              // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0مليار"}},                                                                              // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0مليار"}},                                                                              // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0ترليون"}},                                                                            // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0ترليون"}},                                                                            // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0ترليون"}},                                                                            // 1e14
+func cldrLocaleIndex(tag string) int {
+	switch tag {
+	case "ar":
+		return 0
+	case "de":
+		return 1
+	case "en":
+		return 2
+	case "es":
+		return 3
+	case "fr":
+		return 4
+	case "hi":
+		return 5
+	case "id":
+		return 6
+	case "it":
+		return 7
+	case "ja":
+		return 8
+	case "ko":
+		return 9
+	case "nl":
+		return 10
+	case "pl":
+		return 11
+	case "pt":
+		return 12
+	case "ru":
+		return 13
+	case "th":
+		return 14
+	case "tr":
+		return 15
+	case "uk":
+		return 16
+	case "vi":
+		return 17
+	case "zh":
+		return 18
+	case "zh-Hant":
+		return 19
+	default:
+		return -1
+	}
+}
+
+func cldrLangTargetIndex(tag string) int {
+	switch tag {
+	case "ar":
+		return 0
+	case "de":
+		return 1
+	case "en":
+		return 2
+	case "es":
+		return 3
+	case "fr":
+		return 4
+	case "hi":
+		return 5
+	case "id":
+		return 6
+	case "it":
+		return 7
+	case "ja":
+		return 8
+	case "ko":
+		return 9
+	case "nl":
+		return 10
+	case "pl":
+		return 11
+	case "pt":
+		return 12
+	case "ru":
+		return 13
+	case "th":
+		return 14
+	case "tr":
+		return 15
+	case "uk":
+		return 16
+	case "vi":
+		return 17
+	case "zh":
+		return 18
+	case "zh-Hans":
+		return 19
+	case "zh-Hant":
+		return 20
+	default:
+		return -1
+	}
+}
+
+var cldrSelfLanguageNames = [21]string{
+	"العربية",    // ar
+	"Deutsch",    // de
+	"English",    // en
+	"español",    // es
+	"français",   // fr
+	"हिन्दी",     // hi
+	"Indonesia",  // id
+	"italiano",   // it
+	"日本語",        // ja
+	"한국어",        // ko
+	"Nederlands", // nl
+	"polski",     // pl
+	"português",  // pt
+	"русский",    // ru
+	"ไทย",        // th
+	"Türkçe",     // tr
+	"українська", // uk
+	"Tiếng Việt", // vi
+	"中文",         // zh
+	"简体中文",       // zh-Hans
+	"繁體中文",       // zh-Hant
+}
+
+var cldrLanguageNames = [20][21]string{
+	{ // ar
+		"العربية",
+		"الألمانية",
+		"الإنجليزية",
+		"الإسبانية",
+		"الفرنسية",
+		"الهندية",
+		"الإندونيسية",
+		"الإيطالية",
+		"اليابانية",
+		"الكورية",
+		"الهولندية",
+		"البولندية",
+		"البرتغالية",
+		"الروسية",
+		"التايلاندية",
+		"التركية",
+		"الأوكرانية",
+		"الفيتنامية",
+		"الصينية",
+		"الصينية المبسطة",
+		"الصينية التقليدية",
 	},
-	"de": {
-		{},
-		{},
-		{},
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mio."}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mio."}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mio."}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mrd."}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mrd."}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mrd."}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bio."}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bio."}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bio."}}, // 1e14
+	{ // de
+		"Arabisch",
+		"Deutsch",
+		"Englisch",
+		"Spanisch",
+		"Französisch",
+		"Hindi",
+		"Indonesisch",
+		"Italienisch",
+		"Japanisch",
+		"Koreanisch",
+		"Niederländisch",
+		"Polnisch",
+		"Portugiesisch",
+		"Russisch",
+		"Thailändisch",
+		"Türkisch",
+		"Ukrainisch",
+		"Vietnamesisch",
+		"Chinesisch",
+		"Chinesisch (vereinfacht)",
+		"Chinesisch (traditionell)",
 	},
-	"en": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "K"}},  // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "K"}},  // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "K"}},  // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "M"}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "M"}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "M"}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "B"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "B"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "B"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "T"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "T"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "T"}}, // 1e14
+	{ // en
+		"Arabic",
+		"German",
+		"English",
+		"Spanish",
+		"French",
+		"Hindi",
+		"Indonesian",
+		"Italian",
+		"Japanese",
+		"Korean",
+		"Dutch",
+		"Polish",
+		"Portuguese",
+		"Russian",
+		"Thai",
+		"Turkish",
+		"Ukrainian",
+		"Vietnamese",
+		"Chinese",
+		"Simplified Chinese",
+		"Traditional Chinese",
 	},
-	"es": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0mil"}},        // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0mil"}},        // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0mil"}},        // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},          // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},          // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},          // 1e8
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},          // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mil\u00a0M"}}, // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mil\u00a0M"}}, // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0B"}},         // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0B"}},         // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0B"}},         // 1e14
+	{ // es
+		"árabe",
+		"alemán",
+		"inglés",
+		"español",
+		"francés",
+		"hindi",
+		"indonesio",
+		"italiano",
+		"japonés",
+		"coreano",
+		"neerlandés",
+		"polaco",
+		"portugués",
+		"ruso",
+		"tailandés",
+		"turco",
+		"ucraniano",
+		"vietnamita",
+		"chino",
+		"chino simplificado",
+		"chino tradicional",
 	},
-	"fr": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0k"}},   // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0k"}},   // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0k"}},   // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},   // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},   // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0M"}},   // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Md"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Md"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Md"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bn"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bn"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bn"}}, // 1e14
+	{ // fr
+		"arabe",
+		"allemand",
+		"anglais",
+		"espagnol",
+		"français",
+		"hindi",
+		"indonésien",
+		"italien",
+		"japonais",
+		"coréen",
+		"néerlandais",
+		"polonais",
+		"portugais",
+		"russe",
+		"thaï",
+		"turc",
+		"ukrainien",
+		"vietnamien",
+		"chinois",
+		"chinois simplifié",
+		"chinois traditionnel",
 	},
-	"hi": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0हज़ार"}}, // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0हज़ार"}}, // 1e4
-		{divisor: 1e5, other: cldrCompactAffix{suffix: "\u00a0लाख"}},   // 1e5
-		{divisor: 1e5, other: cldrCompactAffix{suffix: "\u00a0लाख"}},   // 1e6
-		{divisor: 1e7, other: cldrCompactAffix{suffix: "\u00a0क॰"}},    // 1e7
-		{divisor: 1e7, other: cldrCompactAffix{suffix: "\u00a0क॰"}},    // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0अ॰"}},    // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0अ॰"}},    // 1e10
-		{divisor: 1e11, other: cldrCompactAffix{suffix: "\u00a0ख॰"}},   // 1e11
-		{divisor: 1e11, other: cldrCompactAffix{suffix: "\u00a0ख॰"}},   // 1e12
-		{divisor: 1e13, other: cldrCompactAffix{suffix: "\u00a0नील"}},  // 1e13
-		{divisor: 1e13, other: cldrCompactAffix{suffix: "\u00a0नील"}},  // 1e14
+	{ // hi
+		"अरबी",
+		"जर्मन",
+		"अंग्रेज़ी",
+		"स्पेनिश",
+		"फ़्रेंच",
+		"हिन्दी",
+		"इंडोनेशियाई",
+		"इतालवी",
+		"जापानी",
+		"कोरियाई",
+		"डच",
+		"पोलिश",
+		"पुर्तगाली",
+		"रूसी",
+		"थाई",
+		"तुर्की",
+		"यूक्रेनियाई",
+		"वियतनामी",
+		"चीनी",
+		"सरलीकृत चीनी",
+		"पारंपरिक चीनी",
 	},
-	"id": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0rb"}}, // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0rb"}}, // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0rb"}}, // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0jt"}}, // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0jt"}}, // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0jt"}}, // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0M"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0M"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0M"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0T"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0T"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0T"}}, // 1e14
+	{ // id
+		"Arab",
+		"Jerman",
+		"Inggris",
+		"Spanyol",
+		"Prancis",
+		"Hindi",
+		"Indonesia",
+		"Italia",
+		"Jepang",
+		"Korea",
+		"Belanda",
+		"Polski",
+		"Portugis",
+		"Rusia",
+		"Thai",
+		"Turki",
+		"Ukraina",
+		"Vietnam",
+		"Tionghoa",
+		"",
+		"",
 	},
-	"it": {
-		{},
-		{},
-		{},
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mln"}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mln"}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mln"}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mld"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mld"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mld"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bln"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bln"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Bln"}}, // 1e14
+	{ // it
+		"arabo",
+		"tedesco",
+		"inglese",
+		"spagnolo",
+		"francese",
+		"hindi",
+		"indonesiano",
+		"italiano",
+		"giapponese",
+		"coreano",
+		"olandese",
+		"polacco",
+		"portoghese",
+		"russo",
+		"thailandese",
+		"turco",
+		"ucraino",
+		"vietnamita",
+		"cinese",
+		"cinese semplificato",
+		"cinese tradizionale",
 	},
-	"ja": {
-		{},
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},  // 1e4
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},  // 1e5
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},  // 1e6
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},  // 1e7
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e8
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e9
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e10
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "兆"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "兆"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "兆"}}, // 1e14
+	{ // ja
+		"アラビア語",
+		"ドイツ語",
+		"英語",
+		"スペイン語",
+		"フランス語",
+		"ヒンディー語",
+		"インドネシア語",
+		"イタリア語",
+		"日本語",
+		"韓国語",
+		"オランダ語",
+		"ポーランド語",
+		"ポルトガル語",
+		"ロシア語",
+		"タイ語",
+		"トルコ語",
+		"ウクライナ語",
+		"ベトナム語",
+		"中国語",
+		"簡体中国語",
+		"繁体中国語",
 	},
-	"ko": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "천"}},  // 1e3
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "만"}},  // 1e4
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "만"}},  // 1e5
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "만"}},  // 1e6
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "만"}},  // 1e7
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "억"}},  // 1e8
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "억"}},  // 1e9
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "억"}},  // 1e10
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "억"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "조"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "조"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "조"}}, // 1e14
+	{ // ko
+		"아랍어",
+		"독일어",
+		"영어",
+		"스페인어",
+		"프랑스어",
+		"힌디어",
+		"인도네시아어",
+		"이탈리아어",
+		"일본어",
+		"한국어",
+		"네덜란드어",
+		"폴란드어",
+		"포르투갈어",
+		"러시아어",
+		"태국어",
+		"튀르키예어",
+		"우크라이나어",
+		"베트남어",
+		"중국어",
+		"",
+		"",
 	},
-	"nl": {
-		{},
-		{},
-		{},
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mln."}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mln."}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mln."}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mld."}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mld."}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mld."}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0bln."}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0bln."}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0bln."}}, // 1e14
+	{ // nl
+		"Arabisch",
+		"Duits",
+		"Engels",
+		"Spaans",
+		"Frans",
+		"Hindi",
+		"Indonesisch",
+		"Italiaans",
+		"Japans",
+		"Koreaans",
+		"Nederlands",
+		"Pools",
+		"Portugees",
+		"Russisch",
+		"Thai",
+		"Turks",
+		"Oekraïens",
+		"Vietnamees",
+		"Chinees",
+		"",
+		"",
 	},
-	"pl": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0tys."}}, // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0tys."}}, // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0tys."}}, // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mln"}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mln"}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mln"}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mld"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mld"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0mld"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0bln"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0bln"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0bln"}}, // 1e14
+	{ // pl
+		"arabski",
+		"niemiecki",
+		"angielski",
+		"hiszpański",
+		"francuski",
+		"hindi",
+		"indonezyjski",
+		"włoski",
+		"japoński",
+		"koreański",
+		"niderlandzki",
+		"polski",
+		"portugalski",
+		"rosyjski",
+		"tajski",
+		"turecki",
+		"ukraiński",
+		"wietnamski",
+		"chiński",
+		"chiński uproszczony",
+		"chiński tradycyjny",
 	},
-	"pt": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0mil"}},  // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0mil"}},  // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0mil"}},  // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mi"}},   // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mi"}},   // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0mi"}},   // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0bi"}},   // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0bi"}},   // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0bi"}},   // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0tri"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0tri"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0tri"}}, // 1e14
+	{ // pt
+		"árabe",
+		"alemão",
+		"inglês",
+		"espanhol",
+		"francês",
+		"hindi",
+		"indonésio",
+		"italiano",
+		"japonês",
+		"coreano",
+		"holandês",
+		"polonês",
+		"português",
+		"russo",
+		"tailandês",
+		"turco",
+		"ucraniano",
+		"vietnamita",
+		"chinês",
+		"chinês simplificado",
+		"chinês tradicional",
 	},
-	"ru": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0тыс."}},  // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0тыс."}},  // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0тыс."}},  // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0млн"}},   // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0млн"}},   // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0млн"}},   // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0млрд"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0млрд"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0млрд"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0трлн"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0трлн"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0трлн"}}, // 1e14
+	{ // ru
+		"арабский",
+		"немецкий",
+		"английский",
+		"испанский",
+		"французский",
+		"хинди",
+		"индонезийский",
+		"итальянский",
+		"японский",
+		"корейский",
+		"нидерландский",
+		"польский",
+		"португальский",
+		"русский",
+		"тайский",
+		"турецкий",
+		"украинский",
+		"вьетнамский",
+		"китайский",
+		"китайский, упрощенное письмо",
+		"китайский, традиционное письмо",
 	},
-	"th": {
-		{},
-		{},
-		{},
-		{},
-		{},
-		{},
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "B"}}, // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "B"}}, // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "B"}}, // 1e11
-		{},
-		{},
-		{},
+	{ // th
+		"อาหรับ",
+		"เยอรมัน",
+		"อังกฤษ",
+		"สเปน",
+		"ฝรั่งเศส",
+		"ฮินดี",
+		"อินโดนีเซีย",
+		"อิตาลี",
+		"ญี่ปุ่น",
+		"เกาหลี",
+		"ดัตช์",
+		"โปแลนด์",
+		"โปรตุเกส",
+		"รัสเซีย",
+		"ไทย",
+		"ตุรกี",
+		"ยูเครน",
+		"เวียดนาม",
+		"จีน",
+		"จีนตัวย่อ",
+		"จีนตัวเต็ม",
 	},
-	"tr": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0B"}},   // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0B"}},   // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0B"}},   // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mn"}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mn"}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Mn"}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mr"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mr"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0Mr"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Tn"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Tn"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0Tn"}}, // 1e14
+	{ // tr
+		"Arapça",
+		"Almanca",
+		"İngilizce",
+		"İspanyolca",
+		"Fransızca",
+		"Hintçe",
+		"Endonezce",
+		"İtalyanca",
+		"Japonca",
+		"Korece",
+		"Felemenkçe",
+		"Lehçe",
+		"Portekizce",
+		"Rusça",
+		"Tayca",
+		"Türkçe",
+		"Ukraynaca",
+		"Vietnamca",
+		"Çince",
+		"Basitleştirilmiş Çince",
+		"Geleneksel Çince",
 	},
-	"uk": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0тис."}},  // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0тис."}},  // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0тис."}},  // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0млн"}},   // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0млн"}},   // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0млн"}},   // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0млрд"}},  // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0млрд"}},  // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0млрд"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0трлн"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0трлн"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0трлн"}}, // 1e14
+	{ // uk
+		"арабська",
+		"німецька",
+		"англійська",
+		"іспанська",
+		"французька",
+		"гінді",
+		"індонезійська",
+		"італійська",
+		"японська",
+		"корейська",
+		"нідерландська",
+		"польська",
+		"португальська",
+		"російська",
+		"тайська",
+		"турецька",
+		"українська",
+		"вʼєтнамська",
+		"китайська",
+		"китайська (спрощене письмо)",
+		"китайська (традиційне письмо)",
 	},
-	"vi": {
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0N"}},   // 1e3
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0N"}},   // 1e4
-		{divisor: 1e3, other: cldrCompactAffix{suffix: "\u00a0N"}},   // 1e5
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Tr"}},  // 1e6
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Tr"}},  // 1e7
-		{divisor: 1e6, other: cldrCompactAffix{suffix: "\u00a0Tr"}},  // 1e8
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0T"}},   // 1e9
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0T"}},   // 1e10
-		{divisor: 1e9, other: cldrCompactAffix{suffix: "\u00a0T"}},   // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0NT"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0NT"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "\u00a0NT"}}, // 1e14
+	{ // vi
+		"Tiếng Ả Rập",
+		"Tiếng Đức",
+		"Tiếng Anh",
+		"Tiếng Tây Ban Nha",
+		"Tiếng Pháp",
+		"Tiếng Hindi",
+		"Tiếng Indonesia",
+		"Tiếng Italy",
+		"Tiếng Nhật",
+		"Tiếng Hàn",
+		"Tiếng Hà Lan",
+		"Tiếng Ba Lan",
+		"Tiếng Bồ Đào Nha",
+		"Tiếng Nga",
+		"Tiếng Thái",
+		"Tiếng Thổ Nhĩ Kỳ",
+		"Tiếng Ukraina",
+		"Tiếng Việt",
+		"Tiếng Trung",
+		"",
+		"",
 	},
-	"zh": {
-		{},
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},   // 1e4
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},   // 1e5
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},   // 1e6
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "万"}},   // 1e7
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "亿"}},   // 1e8
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "亿"}},   // 1e9
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "亿"}},   // 1e10
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "亿"}},   // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "万亿"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "万亿"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "万亿"}}, // 1e14
+	{ // zh
+		"阿拉伯语",
+		"德语",
+		"英语",
+		"西班牙语",
+		"法语",
+		"印地语",
+		"印度尼西亚语",
+		"意大利语",
+		"日语",
+		"韩语",
+		"荷兰语",
+		"波兰语",
+		"葡萄牙语",
+		"俄语",
+		"泰语",
+		"土耳其语",
+		"乌克兰语",
+		"越南语",
+		"中文",
+		"简体中文",
+		"繁体中文",
 	},
-	"zh-Hant": {
-		{},
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "萬"}},  // 1e4
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "萬"}},  // 1e5
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "萬"}},  // 1e6
-		{divisor: 1e4, other: cldrCompactAffix{suffix: "萬"}},  // 1e7
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e8
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e9
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e10
-		{divisor: 1e8, other: cldrCompactAffix{suffix: "億"}},  // 1e11
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "兆"}}, // 1e12
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "兆"}}, // 1e13
-		{divisor: 1e12, other: cldrCompactAffix{suffix: "兆"}}, // 1e14
+	{ // zh-Hant
+		"阿拉伯文",
+		"德文",
+		"英文",
+		"西班牙文",
+		"法文",
+		"印地文",
+		"印尼文",
+		"義大利文",
+		"日文",
+		"韓文",
+		"荷蘭文",
+		"波蘭文",
+		"葡萄牙文",
+		"俄文",
+		"泰文",
+		"土耳其文",
+		"烏克蘭文",
+		"越南文",
+		"中文",
+		"簡體中文",
+		"繁體中文",
 	},
 }
 
-var cldrListAndRules = map[string]cldrListPattern{
-	"ar":      {start: "{0} و{1}", middle: "{0} و{1}", end: "{0} و{1}", two: "{0} و{1}"},
-	"de":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} und {1}", two: "{0} und {1}"},
-	"en":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, and {1}", two: "{0} and {1}"},
-	"es":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} y {1}", two: "{0} y {1}"},
-	"fr":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} et {1}", two: "{0} et {1}"},
-	"hi":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, और {1}", two: "{0} और {1}"},
-	"id":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, dan {1}", two: "{0} dan {1}"},
-	"it":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} e {1}", two: "{0} e {1}"},
-	"ja":      {start: "{0}、{1}", middle: "{0}、{1}", end: "{0}、{1}", two: "{0}、{1}"},
-	"ko":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} 및 {1}", two: "{0} 및 {1}"},
-	"nl":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} en {1}", two: "{0} en {1}"},
-	"pl":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} i {1}", two: "{0} i {1}"},
-	"pt":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} e {1}", two: "{0} e {1}"},
-	"ru":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} и {1}", two: "{0} и {1}"},
-	"th":      {start: "{0} {1}", middle: "{0} {1}", end: "{0} และ{1}", two: "{0}และ{1}"},
-	"tr":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} ve {1}", two: "{0} ve {1}"},
-	"uk":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} і {1}", two: "{0} і {1}"},
-	"vi":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} và {1}", two: "{0} và {1}"},
-	"zh":      {start: "{0}、{1}", middle: "{0}、{1}", end: "{0}和{1}", two: "{0}和{1}"},
-	"zh-Hant": {start: "{0}、{1}", middle: "{0}、{1}", end: "{0}和{1}", two: "{0}和{1}"},
+var cldrCompactRules = [20][12]cldrCompactScale{
+	{ // ar
+		{divExp: 3, suffix: "\u00a0ألف"},     // 1e3
+		{divExp: 3, suffix: "\u00a0ألف"},     // 1e4
+		{divExp: 3, suffix: "\u00a0ألف"},     // 1e5
+		{divExp: 6, suffix: "\u00a0مليون"},   // 1e6
+		{divExp: 6, suffix: "\u00a0مليون"},   // 1e7
+		{divExp: 6, suffix: "\u00a0مليون"},   // 1e8
+		{divExp: 9, suffix: "\u00a0مليار"},   // 1e9
+		{divExp: 9, suffix: "\u00a0مليار"},   // 1e10
+		{divExp: 9, suffix: "\u00a0مليار"},   // 1e11
+		{divExp: 12, suffix: "\u00a0ترليون"}, // 1e12
+		{divExp: 12, suffix: "\u00a0ترليون"}, // 1e13
+		{divExp: 12, suffix: "\u00a0ترليون"}, // 1e14
+	},
+	{ // de
+		{},
+		{},
+		{},
+		{divExp: 6, suffix: "\u00a0Mio."},  // 1e6
+		{divExp: 6, suffix: "\u00a0Mio."},  // 1e7
+		{divExp: 6, suffix: "\u00a0Mio."},  // 1e8
+		{divExp: 9, suffix: "\u00a0Mrd."},  // 1e9
+		{divExp: 9, suffix: "\u00a0Mrd."},  // 1e10
+		{divExp: 9, suffix: "\u00a0Mrd."},  // 1e11
+		{divExp: 12, suffix: "\u00a0Bio."}, // 1e12
+		{divExp: 12, suffix: "\u00a0Bio."}, // 1e13
+		{divExp: 12, suffix: "\u00a0Bio."}, // 1e14
+	},
+	{ // en
+		{divExp: 3, suffix: "K"},  // 1e3
+		{divExp: 3, suffix: "K"},  // 1e4
+		{divExp: 3, suffix: "K"},  // 1e5
+		{divExp: 6, suffix: "M"},  // 1e6
+		{divExp: 6, suffix: "M"},  // 1e7
+		{divExp: 6, suffix: "M"},  // 1e8
+		{divExp: 9, suffix: "B"},  // 1e9
+		{divExp: 9, suffix: "B"},  // 1e10
+		{divExp: 9, suffix: "B"},  // 1e11
+		{divExp: 12, suffix: "T"}, // 1e12
+		{divExp: 12, suffix: "T"}, // 1e13
+		{divExp: 12, suffix: "T"}, // 1e14
+	},
+	{ // es
+		{divExp: 3, suffix: "\u00a0mil"},        // 1e3
+		{divExp: 3, suffix: "\u00a0mil"},        // 1e4
+		{divExp: 3, suffix: "\u00a0mil"},        // 1e5
+		{divExp: 6, suffix: "\u00a0M"},          // 1e6
+		{divExp: 6, suffix: "\u00a0M"},          // 1e7
+		{divExp: 6, suffix: "\u00a0M"},          // 1e8
+		{divExp: 6, suffix: "\u00a0M"},          // 1e9
+		{divExp: 9, suffix: "\u00a0mil\u00a0M"}, // 1e10
+		{divExp: 9, suffix: "\u00a0mil\u00a0M"}, // 1e11
+		{divExp: 12, suffix: "\u00a0B"},         // 1e12
+		{divExp: 12, suffix: "\u00a0B"},         // 1e13
+		{divExp: 12, suffix: "\u00a0B"},         // 1e14
+	},
+	{ // fr
+		{divExp: 3, suffix: "\u00a0k"},   // 1e3
+		{divExp: 3, suffix: "\u00a0k"},   // 1e4
+		{divExp: 3, suffix: "\u00a0k"},   // 1e5
+		{divExp: 6, suffix: "\u00a0M"},   // 1e6
+		{divExp: 6, suffix: "\u00a0M"},   // 1e7
+		{divExp: 6, suffix: "\u00a0M"},   // 1e8
+		{divExp: 9, suffix: "\u00a0Md"},  // 1e9
+		{divExp: 9, suffix: "\u00a0Md"},  // 1e10
+		{divExp: 9, suffix: "\u00a0Md"},  // 1e11
+		{divExp: 12, suffix: "\u00a0Bn"}, // 1e12
+		{divExp: 12, suffix: "\u00a0Bn"}, // 1e13
+		{divExp: 12, suffix: "\u00a0Bn"}, // 1e14
+	},
+	{ // hi
+		{divExp: 3, suffix: "\u00a0हज़ार"}, // 1e3
+		{divExp: 3, suffix: "\u00a0हज़ार"}, // 1e4
+		{divExp: 5, suffix: "\u00a0लाख"},   // 1e5
+		{divExp: 5, suffix: "\u00a0लाख"},   // 1e6
+		{divExp: 7, suffix: "\u00a0क॰"},    // 1e7
+		{divExp: 7, suffix: "\u00a0क॰"},    // 1e8
+		{divExp: 9, suffix: "\u00a0अ॰"},    // 1e9
+		{divExp: 9, suffix: "\u00a0अ॰"},    // 1e10
+		{divExp: 11, suffix: "\u00a0ख॰"},   // 1e11
+		{divExp: 11, suffix: "\u00a0ख॰"},   // 1e12
+		{divExp: 13, suffix: "\u00a0नील"},  // 1e13
+		{divExp: 13, suffix: "\u00a0नील"},  // 1e14
+	},
+	{ // id
+		{divExp: 3, suffix: "\u00a0rb"}, // 1e3
+		{divExp: 3, suffix: "\u00a0rb"}, // 1e4
+		{divExp: 3, suffix: "\u00a0rb"}, // 1e5
+		{divExp: 6, suffix: "\u00a0jt"}, // 1e6
+		{divExp: 6, suffix: "\u00a0jt"}, // 1e7
+		{divExp: 6, suffix: "\u00a0jt"}, // 1e8
+		{divExp: 9, suffix: "\u00a0M"},  // 1e9
+		{divExp: 9, suffix: "\u00a0M"},  // 1e10
+		{divExp: 9, suffix: "\u00a0M"},  // 1e11
+		{divExp: 12, suffix: "\u00a0T"}, // 1e12
+		{divExp: 12, suffix: "\u00a0T"}, // 1e13
+		{divExp: 12, suffix: "\u00a0T"}, // 1e14
+	},
+	{ // it
+		{divExp: 3, suffix: "K"},          // 1e3
+		{divExp: 3, suffix: "K"},          // 1e4
+		{divExp: 3, suffix: "K"},          // 1e5
+		{divExp: 6, suffix: "\u00a0Mln"},  // 1e6
+		{divExp: 6, suffix: "\u00a0Mln"},  // 1e7
+		{divExp: 6, suffix: "\u00a0Mln"},  // 1e8
+		{divExp: 9, suffix: "\u00a0Mld"},  // 1e9
+		{divExp: 9, suffix: "\u00a0Mld"},  // 1e10
+		{divExp: 9, suffix: "\u00a0Mld"},  // 1e11
+		{divExp: 12, suffix: "\u00a0Bln"}, // 1e12
+		{divExp: 12, suffix: "\u00a0Bln"}, // 1e13
+		{divExp: 12, suffix: "\u00a0Bln"}, // 1e14
+	},
+	{ // ja
+		{},
+		{divExp: 4, suffix: "万"},  // 1e4
+		{divExp: 4, suffix: "万"},  // 1e5
+		{divExp: 4, suffix: "万"},  // 1e6
+		{divExp: 4, suffix: "万"},  // 1e7
+		{divExp: 8, suffix: "億"},  // 1e8
+		{divExp: 8, suffix: "億"},  // 1e9
+		{divExp: 8, suffix: "億"},  // 1e10
+		{divExp: 8, suffix: "億"},  // 1e11
+		{divExp: 12, suffix: "兆"}, // 1e12
+		{divExp: 12, suffix: "兆"}, // 1e13
+		{divExp: 12, suffix: "兆"}, // 1e14
+	},
+	{ // ko
+		{divExp: 3, suffix: "천"},  // 1e3
+		{divExp: 4, suffix: "만"},  // 1e4
+		{divExp: 4, suffix: "만"},  // 1e5
+		{divExp: 4, suffix: "만"},  // 1e6
+		{divExp: 4, suffix: "만"},  // 1e7
+		{divExp: 8, suffix: "억"},  // 1e8
+		{divExp: 8, suffix: "억"},  // 1e9
+		{divExp: 8, suffix: "억"},  // 1e10
+		{divExp: 8, suffix: "억"},  // 1e11
+		{divExp: 12, suffix: "조"}, // 1e12
+		{divExp: 12, suffix: "조"}, // 1e13
+		{divExp: 12, suffix: "조"}, // 1e14
+	},
+	{ // nl
+		{divExp: 3, suffix: "K"},           // 1e3
+		{divExp: 3, suffix: "K"},           // 1e4
+		{divExp: 3, suffix: "K"},           // 1e5
+		{divExp: 6, suffix: "\u00a0mln."},  // 1e6
+		{divExp: 6, suffix: "\u00a0mln."},  // 1e7
+		{divExp: 6, suffix: "\u00a0mln."},  // 1e8
+		{divExp: 9, suffix: "\u00a0mld."},  // 1e9
+		{divExp: 9, suffix: "\u00a0mld."},  // 1e10
+		{divExp: 9, suffix: "\u00a0mld."},  // 1e11
+		{divExp: 12, suffix: "\u00a0bln."}, // 1e12
+		{divExp: 12, suffix: "\u00a0bln."}, // 1e13
+		{divExp: 12, suffix: "\u00a0bln."}, // 1e14
+	},
+	{ // pl
+		{divExp: 3, suffix: "\u00a0tys."}, // 1e3
+		{divExp: 3, suffix: "\u00a0tys."}, // 1e4
+		{divExp: 3, suffix: "\u00a0tys."}, // 1e5
+		{divExp: 6, suffix: "\u00a0mln"},  // 1e6
+		{divExp: 6, suffix: "\u00a0mln"},  // 1e7
+		{divExp: 6, suffix: "\u00a0mln"},  // 1e8
+		{divExp: 9, suffix: "\u00a0mld"},  // 1e9
+		{divExp: 9, suffix: "\u00a0mld"},  // 1e10
+		{divExp: 9, suffix: "\u00a0mld"},  // 1e11
+		{divExp: 12, suffix: "\u00a0bln"}, // 1e12
+		{divExp: 12, suffix: "\u00a0bln"}, // 1e13
+		{divExp: 12, suffix: "\u00a0bln"}, // 1e14
+	},
+	{ // pt
+		{divExp: 3, suffix: "\u00a0mil"},  // 1e3
+		{divExp: 3, suffix: "\u00a0mil"},  // 1e4
+		{divExp: 3, suffix: "\u00a0mil"},  // 1e5
+		{divExp: 6, suffix: "\u00a0mi"},   // 1e6
+		{divExp: 6, suffix: "\u00a0mi"},   // 1e7
+		{divExp: 6, suffix: "\u00a0mi"},   // 1e8
+		{divExp: 9, suffix: "\u00a0bi"},   // 1e9
+		{divExp: 9, suffix: "\u00a0bi"},   // 1e10
+		{divExp: 9, suffix: "\u00a0bi"},   // 1e11
+		{divExp: 12, suffix: "\u00a0tri"}, // 1e12
+		{divExp: 12, suffix: "\u00a0tri"}, // 1e13
+		{divExp: 12, suffix: "\u00a0tri"}, // 1e14
+	},
+	{ // ru
+		{divExp: 3, suffix: "\u00a0тыс."},  // 1e3
+		{divExp: 3, suffix: "\u00a0тыс."},  // 1e4
+		{divExp: 3, suffix: "\u00a0тыс."},  // 1e5
+		{divExp: 6, suffix: "\u00a0млн"},   // 1e6
+		{divExp: 6, suffix: "\u00a0млн"},   // 1e7
+		{divExp: 6, suffix: "\u00a0млн"},   // 1e8
+		{divExp: 9, suffix: "\u00a0млрд"},  // 1e9
+		{divExp: 9, suffix: "\u00a0млрд"},  // 1e10
+		{divExp: 9, suffix: "\u00a0млрд"},  // 1e11
+		{divExp: 12, suffix: "\u00a0трлн"}, // 1e12
+		{divExp: 12, suffix: "\u00a0трлн"}, // 1e13
+		{divExp: 12, suffix: "\u00a0трлн"}, // 1e14
+	},
+	{ // th
+		{divExp: 3, suffix: "K"},  // 1e3
+		{divExp: 3, suffix: "K"},  // 1e4
+		{divExp: 3, suffix: "K"},  // 1e5
+		{divExp: 6, suffix: "M"},  // 1e6
+		{divExp: 6, suffix: "M"},  // 1e7
+		{divExp: 6, suffix: "M"},  // 1e8
+		{divExp: 9, suffix: "B"},  // 1e9
+		{divExp: 9, suffix: "B"},  // 1e10
+		{divExp: 9, suffix: "B"},  // 1e11
+		{divExp: 12, suffix: "T"}, // 1e12
+		{divExp: 12, suffix: "T"}, // 1e13
+		{divExp: 12, suffix: "T"}, // 1e14
+	},
+	{ // tr
+		{divExp: 3, suffix: "\u00a0B"},   // 1e3
+		{divExp: 3, suffix: "\u00a0B"},   // 1e4
+		{divExp: 3, suffix: "\u00a0B"},   // 1e5
+		{divExp: 6, suffix: "\u00a0Mn"},  // 1e6
+		{divExp: 6, suffix: "\u00a0Mn"},  // 1e7
+		{divExp: 6, suffix: "\u00a0Mn"},  // 1e8
+		{divExp: 9, suffix: "\u00a0Mr"},  // 1e9
+		{divExp: 9, suffix: "\u00a0Mr"},  // 1e10
+		{divExp: 9, suffix: "\u00a0Mr"},  // 1e11
+		{divExp: 12, suffix: "\u00a0Tn"}, // 1e12
+		{divExp: 12, suffix: "\u00a0Tn"}, // 1e13
+		{divExp: 12, suffix: "\u00a0Tn"}, // 1e14
+	},
+	{ // uk
+		{divExp: 3, suffix: "\u00a0тис."},  // 1e3
+		{divExp: 3, suffix: "\u00a0тис."},  // 1e4
+		{divExp: 3, suffix: "\u00a0тис."},  // 1e5
+		{divExp: 6, suffix: "\u00a0млн"},   // 1e6
+		{divExp: 6, suffix: "\u00a0млн"},   // 1e7
+		{divExp: 6, suffix: "\u00a0млн"},   // 1e8
+		{divExp: 9, suffix: "\u00a0млрд"},  // 1e9
+		{divExp: 9, suffix: "\u00a0млрд"},  // 1e10
+		{divExp: 9, suffix: "\u00a0млрд"},  // 1e11
+		{divExp: 12, suffix: "\u00a0трлн"}, // 1e12
+		{divExp: 12, suffix: "\u00a0трлн"}, // 1e13
+		{divExp: 12, suffix: "\u00a0трлн"}, // 1e14
+	},
+	{ // vi
+		{divExp: 3, suffix: "\u00a0N"},   // 1e3
+		{divExp: 3, suffix: "\u00a0N"},   // 1e4
+		{divExp: 3, suffix: "\u00a0N"},   // 1e5
+		{divExp: 6, suffix: "\u00a0Tr"},  // 1e6
+		{divExp: 6, suffix: "\u00a0Tr"},  // 1e7
+		{divExp: 6, suffix: "\u00a0Tr"},  // 1e8
+		{divExp: 9, suffix: "\u00a0T"},   // 1e9
+		{divExp: 9, suffix: "\u00a0T"},   // 1e10
+		{divExp: 9, suffix: "\u00a0T"},   // 1e11
+		{divExp: 12, suffix: "\u00a0NT"}, // 1e12
+		{divExp: 12, suffix: "\u00a0NT"}, // 1e13
+		{divExp: 12, suffix: "\u00a0NT"}, // 1e14
+	},
+	{ // zh
+		{},
+		{divExp: 4, suffix: "万"},   // 1e4
+		{divExp: 4, suffix: "万"},   // 1e5
+		{divExp: 4, suffix: "万"},   // 1e6
+		{divExp: 4, suffix: "万"},   // 1e7
+		{divExp: 8, suffix: "亿"},   // 1e8
+		{divExp: 8, suffix: "亿"},   // 1e9
+		{divExp: 8, suffix: "亿"},   // 1e10
+		{divExp: 8, suffix: "亿"},   // 1e11
+		{divExp: 12, suffix: "万亿"}, // 1e12
+		{divExp: 12, suffix: "万亿"}, // 1e13
+		{divExp: 12, suffix: "万亿"}, // 1e14
+	},
+	{ // zh-Hant
+		{},
+		{divExp: 4, suffix: "萬"},  // 1e4
+		{divExp: 4, suffix: "萬"},  // 1e5
+		{divExp: 4, suffix: "萬"},  // 1e6
+		{divExp: 4, suffix: "萬"},  // 1e7
+		{divExp: 8, suffix: "億"},  // 1e8
+		{divExp: 8, suffix: "億"},  // 1e9
+		{divExp: 8, suffix: "億"},  // 1e10
+		{divExp: 8, suffix: "億"},  // 1e11
+		{divExp: 12, suffix: "兆"}, // 1e12
+		{divExp: 12, suffix: "兆"}, // 1e13
+		{divExp: 12, suffix: "兆"}, // 1e14
+	},
 }
 
-var cldrListOrRules = map[string]cldrListPattern{
-	"ar":      {start: "{0} أو {1}", middle: "{0} أو {1}", end: "{0} أو {1}", two: "{0} أو {1}"},
-	"de":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} oder {1}", two: "{0} oder {1}"},
-	"en":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, or {1}", two: "{0} or {1}"},
-	"es":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} o {1}", two: "{0} o {1}"},
-	"fr":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} ou {1}", two: "{0} ou {1}"},
-	"hi":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} या {1}", two: "{0} या {1}"},
-	"id":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, atau {1}", two: "{0} atau {1}"},
-	"it":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} o {1}", two: "{0} o {1}"},
-	"ja":      {start: "{0}、{1}", middle: "{0}、{1}", end: "{0}、または{1}", two: "{0}または{1}"},
-	"ko":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} 또는 {1}", two: "{0} 또는 {1}"},
-	"nl":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} of {1}", two: "{0} of {1}"},
-	"pl":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} lub {1}", two: "{0} lub {1}"},
-	"pt":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} ou {1}", two: "{0} ou {1}"},
-	"ru":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} или {1}", two: "{0} или {1}"},
-	"th":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} หรือ {1}", two: "{0} หรือ {1}"},
-	"tr":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} veya {1}", two: "{0} veya {1}"},
-	"uk":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} або {1}", two: "{0} або {1}"},
-	"vi":      {start: "{0}, {1}", middle: "{0}, {1}", end: "{0} hoặc {1}", two: "{0} hoặc {1}"},
-	"zh":      {start: "{0}、{1}", middle: "{0}、{1}", end: "{0}或{1}", two: "{0}或{1}"},
-	"zh-Hant": {start: "{0}、{1}", middle: "{0}、{1}", end: "{0}或{1}", two: "{0}或{1}"},
+func cldrCompactPrefix(locIdx, expIdx int) string {
+	return ""
 }
 
-var cldrDurationLocaleRules = map[string]cldrDurationRules{
-	"ar": {
-		day:    PluralForms{Other: "{0} ي"},
-		hour:   PluralForms{Other: "{0} س"},
-		minute: PluralForms{Other: "{0} د"},
-		second: PluralForms{Other: "{0} ث"},
-		join:   cldrListPattern{start: "{0} و{1}", middle: "{0} و{1}", end: "{0} و{1}", two: "{0} و{1}"},
-	},
-	"de": {
-		day:    PluralForms{Other: "{0} T"},
-		hour:   PluralForms{Other: "{0}h"},
-		minute: PluralForms{Other: "{0} Min."},
-		second: PluralForms{Other: "{0} Sek."},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"en": {
-		day:    PluralForms{Other: "{0}d"},
-		hour:   PluralForms{Other: "{0}h"},
-		minute: PluralForms{Other: "{0}m"},
-		second: PluralForms{Other: "{0}s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"es": {
-		day:    PluralForms{Other: "{0}d"},
-		hour:   PluralForms{Other: "{0}h"},
-		minute: PluralForms{Other: "{0}min"},
-		second: PluralForms{Other: "{0}s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"fr": {
-		day:    PluralForms{Other: "{0}j"},
-		hour:   PluralForms{Other: "{0}h"},
-		minute: PluralForms{Other: "{0}min"},
-		second: PluralForms{Other: "{0}s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"hi": {
-		day:    PluralForms{Other: "{0} दि"},
-		hour:   PluralForms{Other: "{0} घं"},
-		minute: PluralForms{Other: "{0} मि"},
-		second: PluralForms{Other: "{0} से"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"id": {
-		day:    PluralForms{Other: "{0} hr"},
-		hour:   PluralForms{Other: "{0} j"},
-		minute: PluralForms{Other: "{0} mnt"},
-		second: PluralForms{Other: "{0} dtk"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"it": {
-		day:    PluralForms{One: "{0}g", Other: "{0}gg"},
-		hour:   PluralForms{Other: "{0}h"},
-		minute: PluralForms{Other: "{0}min"},
-		second: PluralForms{Other: "{0}s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"ja": {
-		day:    PluralForms{Other: "{0}日"},
-		hour:   PluralForms{Other: "{0}時間"},
-		minute: PluralForms{Other: "{0}分"},
-		second: PluralForms{Other: "{0}秒"},
-		join:   cldrListPattern{start: "{0}{1}", middle: "{0}{1}", end: "{0}{1}", two: "{0}{1}"},
-	},
-	"ko": {
-		day:    PluralForms{Other: "{0}일"},
-		hour:   PluralForms{Other: "{0}시간"},
-		minute: PluralForms{Other: "{0}분"},
-		second: PluralForms{Other: "{0}초"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"nl": {
-		day:    PluralForms{Other: "{0} d"},
-		hour:   PluralForms{Other: "{0} u"},
-		minute: PluralForms{Other: "{0} m"},
-		second: PluralForms{Other: "{0} s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"pl": {
-		day:    PluralForms{Other: "{0} d."},
-		hour:   PluralForms{Other: "{0} h"},
-		minute: PluralForms{Other: "{0} min"},
-		second: PluralForms{Other: "{0} s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"pt": {
-		day:    PluralForms{One: "{0} dia", Other: "{0} dias"},
-		hour:   PluralForms{Other: "{0} h"},
-		minute: PluralForms{Other: "{0} min"},
-		second: PluralForms{Other: "{0} s"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"ru": {
-		day:    PluralForms{Other: "{0} д."},
-		hour:   PluralForms{Other: "{0} ч"},
-		minute: PluralForms{Other: "{0} мин"},
-		second: PluralForms{Other: "{0} с"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"th": {
-		day:    PluralForms{Other: "{0}วัน"},
-		hour:   PluralForms{Other: "{0}ชม."},
-		minute: PluralForms{Other: "{0}นาที"},
-		second: PluralForms{Other: "{0}วิ"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"tr": {
-		day:    PluralForms{Other: "{0}g"},
-		hour:   PluralForms{One: "{0} sa", Other: "{0}s"},
-		minute: PluralForms{Other: "{0}d"},
-		second: PluralForms{Other: "{0}sn"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"uk": {
-		day:    PluralForms{Other: "{0}д"},
-		hour:   PluralForms{Other: "{0}г"},
-		minute: PluralForms{Other: "{0}х"},
-		second: PluralForms{Other: "{0}с"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"vi": {
-		day:    PluralForms{Other: "{0} ngày"},
-		hour:   PluralForms{Other: "{0} giờ"},
-		minute: PluralForms{Other: "{0} phút"},
-		second: PluralForms{Other: "{0} giây"},
-		join:   cldrListPattern{start: "{0} {1}", middle: "{0} {1}", end: "{0} {1}", two: "{0} {1}"},
-	},
-	"zh": {
-		day:    PluralForms{Other: "{0}天"},
-		hour:   PluralForms{Other: "{0}小时"},
-		minute: PluralForms{Other: "{0}分钟"},
-		second: PluralForms{Other: "{0}秒"},
-		join:   cldrListPattern{start: "{0}{1}", middle: "{0}{1}", end: "{0}{1}", two: "{0}{1}"},
-	},
-	"zh-Hant": {
-		day:    PluralForms{Other: "{0} 天"},
-		hour:   PluralForms{Other: "{0} 小時"},
-		minute: PluralForms{Other: "{0} 分鐘"},
-		second: PluralForms{Other: "{0} 秒"},
-		join:   cldrListPattern{start: "{0}{1}", middle: "{0}{1}", end: "{0}{1}", two: "{0}{1}"},
-	},
+func cldrCompactPluralAffix(locIdx, expIdx int, cat PluralCategory) (cldrCompactAffix, bool) {
+	switch {
+	case locIdx == 0 && expIdx == 0 && cat == PluralFew:
+		return cldrCompactAffix{suffix: "\u00a0آلاف"}, true
+	}
+	return cldrCompactAffix{}, false
+}
+
+var cldrListAndRules = [20]cldrListPattern{
+	{start: "{0} و{1}", middle: "{0} و{1}", end: "{0} و{1}", two: "{0} و{1}"},        // ar
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} und {1}", two: "{0} und {1}"},  // de
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, and {1}", two: "{0} and {1}"}, // en
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} y {1}", two: "{0} y {1}"},      // es
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} et {1}", two: "{0} et {1}"},    // fr
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, और {1}", two: "{0} और {1}"},   // hi
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, dan {1}", two: "{0} dan {1}"}, // id
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} e {1}", two: "{0} e {1}"},      // it
+	{start: "{0}、{1}", middle: "{0}、{1}", end: "{0}、{1}", two: "{0}、{1}"},            // ja
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} 및 {1}", two: "{0} 및 {1}"},      // ko
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} en {1}", two: "{0} en {1}"},    // nl
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} i {1}", two: "{0} i {1}"},      // pl
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} e {1}", two: "{0} e {1}"},      // pt
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} и {1}", two: "{0} и {1}"},      // ru
+	{start: "{0} {1}", middle: "{0} {1}", end: "{0} และ{1}", two: "{0}และ{1}"},       // th
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} ve {1}", two: "{0} ve {1}"},    // tr
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} і {1}", two: "{0} і {1}"},      // uk
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} và {1}", two: "{0} và {1}"},    // vi
+	{start: "{0}、{1}", middle: "{0}、{1}", end: "{0}和{1}", two: "{0}和{1}"},            // zh
+	{start: "{0}、{1}", middle: "{0}、{1}", end: "{0}和{1}", two: "{0}和{1}"},            // zh-Hant
+}
+
+var cldrListOrRules = [20]cldrListPattern{
+	{start: "{0} أو {1}", middle: "{0} أو {1}", end: "{0} أو {1}", two: "{0} أو {1}"},  // ar
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} oder {1}", two: "{0} oder {1}"},  // de
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, or {1}", two: "{0} or {1}"},     // en
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} o {1}", two: "{0} o {1}"},        // es
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} ou {1}", two: "{0} ou {1}"},      // fr
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} या {1}", two: "{0} या {1}"},      // hi
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0}, atau {1}", two: "{0} atau {1}"}, // id
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} o {1}", two: "{0} o {1}"},        // it
+	{start: "{0}、{1}", middle: "{0}、{1}", end: "{0}、または{1}", two: "{0}または{1}"},         // ja
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} 또는 {1}", two: "{0} 또는 {1}"},      // ko
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} of {1}", two: "{0} of {1}"},      // nl
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} lub {1}", two: "{0} lub {1}"},    // pl
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} ou {1}", two: "{0} ou {1}"},      // pt
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} или {1}", two: "{0} или {1}"},    // ru
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} หรือ {1}", two: "{0} หรือ {1}"},  // th
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} veya {1}", two: "{0} veya {1}"},  // tr
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} або {1}", two: "{0} або {1}"},    // uk
+	{start: "{0}, {1}", middle: "{0}, {1}", end: "{0} hoặc {1}", two: "{0} hoặc {1}"},  // vi
+	{start: "{0}、{1}", middle: "{0}、{1}", end: "{0}或{1}", two: "{0}或{1}"},              // zh
+	{start: "{0}、{1}", middle: "{0}、{1}", end: "{0}或{1}", two: "{0}或{1}"},              // zh-Hant
+}
+
+var cldrDurationLocaleRules = [20]cldrDurationRules{
+	{day: "{0} ي", hour: "{0} س", minute: "{0} د", second: "{0} ث", join: 1},            // ar
+	{day: "{0} T", hour: "{0}h", minute: "{0} Min.", second: "{0} Sek.", join: 0},       // de
+	{day: "{0}d", hour: "{0}h", minute: "{0}m", second: "{0}s", join: 0},                // en
+	{day: "{0}d", hour: "{0}h", minute: "{0}min", second: "{0}s", join: 0},              // es
+	{day: "{0}j", hour: "{0}h", minute: "{0}min", second: "{0}s", join: 0},              // fr
+	{day: "{0} दि", hour: "{0} घं", minute: "{0} मि", second: "{0} से", join: 0},        // hi
+	{day: "{0} hr", hour: "{0} j", minute: "{0} mnt", second: "{0} dtk", join: 0},       // id
+	{day: "{0}gg", hour: "{0}h", minute: "{0}min", second: "{0}s", join: 0},             // it
+	{day: "{0}日", hour: "{0}時間", minute: "{0}分", second: "{0}秒", join: 2},               // ja
+	{day: "{0}일", hour: "{0}시간", minute: "{0}분", second: "{0}초", join: 0},               // ko
+	{day: "{0} d", hour: "{0} u", minute: "{0} m", second: "{0} s", join: 0},            // nl
+	{day: "{0} d.", hour: "{0} h", minute: "{0} min", second: "{0} s", join: 0},         // pl
+	{day: "{0} dias", hour: "{0} h", minute: "{0} min", second: "{0} s", join: 0},       // pt
+	{day: "{0} д.", hour: "{0} ч", minute: "{0} мин", second: "{0} с", join: 0},         // ru
+	{day: "{0}วัน", hour: "{0}ชม.", minute: "{0}นาที", second: "{0}วิ", join: 0},        // th
+	{day: "{0}g", hour: "{0}s", minute: "{0}d", second: "{0}sn", join: 0},               // tr
+	{day: "{0}д", hour: "{0}г", minute: "{0}х", second: "{0}с", join: 0},                // uk
+	{day: "{0} ngày", hour: "{0} giờ", minute: "{0} phút", second: "{0} giây", join: 0}, // vi
+	{day: "{0}天", hour: "{0}小时", minute: "{0}分钟", second: "{0}秒", join: 2},              // zh
+	{day: "{0} 天", hour: "{0} 小時", minute: "{0} 分鐘", second: "{0} 秒", join: 2},          // zh-Hant
+}
+
+func cldrDurationPluralForm(locIdx, unit int, cat PluralCategory) string {
+	switch {
+	case locIdx == 7 && unit == 0 && cat == PluralOne:
+		return "{0}g"
+	case locIdx == 12 && unit == 0 && cat == PluralOne:
+		return "{0} dia"
+	case locIdx == 15 && unit == 1 && cat == PluralOne:
+		return "{0} sa"
+	}
+	return ""
 }

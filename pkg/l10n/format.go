@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"golang.org/x/text/language"
-	"golang.org/x/text/language/display"
 	"golang.org/x/text/message"
 	"golang.org/x/text/number"
 )
@@ -141,10 +140,11 @@ func FormatCompact(locale string, v float64, opts ...NumberOption) string {
 	if abs < 1000 {
 		return FormatNumber(locale, v, opts...)
 	}
-	scales, ok := lookupCompactRules(locale)
-	if !ok {
+	locIdx := lookupCLDRLocaleIndex(locale)
+	if locIdx < 0 {
 		return FormatNumber(locale, v, opts...)
 	}
+	scales := &cldrCompactRules[locIdx]
 
 	exp := int(math.Floor(math.Log10(abs)))
 	if exp < 3 {
@@ -153,13 +153,15 @@ func FormatCompact(locale string, v float64, opts ...NumberOption) string {
 	if exp > 14 {
 		exp = 14
 	}
-	scale := scales[exp-3]
-	if scale.divisor == 0 {
+	expIdx := exp - 3
+	scale := scales[expIdx]
+	if scale.divExp == 0 {
 		return FormatNumber(locale, v, opts...)
 	}
 
 	cfg := applyNumberOptions(opts)
-	scaled := v / scale.divisor
+	divisor := math.Pow10(int(scale.divExp))
+	scaled := v / divisor
 
 	maxFrac := 0
 	if cfg.hasDecimals {
@@ -170,14 +172,15 @@ func FormatCompact(locale string, v float64, opts ...NumberOption) string {
 
 	// Promote magnitude if rounding pushes the scaled value into the next scale
 	// (for example 999,950 rounding up from 1000K to 1M).
-	if exp < 14 {
+	if exp < 14 && maxFrac <= 15 {
 		pow := math.Pow10(maxFrac)
 		roundedAbs := math.Round(math.Abs(scaled)*pow) / pow
-		if roundedAbs*scale.divisor >= math.Pow10(exp+1) {
-			if next := scales[exp+1-3]; next.divisor > scale.divisor {
-				exp++
+		if roundedAbs*divisor >= math.Pow10(exp+1) {
+			if next := scales[expIdx+1]; next.divExp > scale.divExp {
+				expIdx++
 				scale = next
-				scaled = v / scale.divisor
+				divisor = math.Pow10(int(scale.divExp))
+				scaled = v / divisor
 				if !cfg.hasDecimals {
 					if math.Abs(scaled) < 10 {
 						maxFrac = 1
@@ -189,10 +192,9 @@ func FormatCompact(locale string, v float64, opts ...NumberOption) string {
 		}
 	}
 
-	affix := scale.other
-	if len(scale.forms) > 0 {
-		cat := PluralCategoryFor(locale, int(math.Round(math.Abs(scaled))))
-		if alt, exists := scale.forms[cat]; exists {
+	affix := cldrCompactAffix{prefix: cldrCompactPrefix(locIdx, expIdx), suffix: scale.suffix}
+	if absScaled := math.Round(math.Abs(scaled)); absScaled <= math.MaxInt32 {
+		if alt, ok := cldrCompactPluralAffix(locIdx, expIdx, PluralCategoryFor(locale, int(absScaled))); ok {
 			affix = alt
 		}
 	}
@@ -211,14 +213,14 @@ func FormatCompact(locale string, v float64, opts ...NumberOption) string {
 // FormatList joins items using locale's CLDR conjunction ("and") list pattern
 // (for example "A, B, and C" in en, "A, B und C" in de, "A、B、C" in ja).
 func FormatList(locale string, items []string) string {
-	pat := lookupListRule(locale, cldrListAndRules, cldrRootListAnd)
+	pat := lookupListRule(locale, &cldrListAndRules, cldrRootListAnd)
 	return formatListWithPattern(pat, items)
 }
 
 // FormatListOr joins items using locale's CLDR disjunction ("or") list pattern
 // (for example "A, B, or C" in en, "A, B oder C" in de).
 func FormatListOr(locale string, items []string) string {
-	pat := lookupListRule(locale, cldrListOrRules, cldrRootListOr)
+	pat := lookupListRule(locale, &cldrListOrRules, cldrRootListOr)
 	return formatListWithPattern(pat, items)
 }
 
@@ -280,27 +282,36 @@ func FormatDuration(locale string, d time.Duration, opts ...NumberOption) string
 	minutes := abs / 60
 	seconds := abs % 60
 
-	rules := lookupDurationRule(locale)
+	locIdx := lookupCLDRLocaleIndex(locale)
+	rules := cldrRootDuration
+	if locIdx >= 0 {
+		rules = cldrDurationLocaleRules[locIdx]
+	}
 	parts := make([]string, 0, 4)
-	addUnit := func(val uint64, forms PluralForms) {
+	addUnit := func(unit int, val uint64, other string) {
 		numStr := FormatInteger(locale, int64(val), opts...)
-		tmpl := selectPluralForm(locale, int(val), forms)
+		tmpl := other
+		if locIdx >= 0 {
+			if alt := cldrDurationPluralForm(locIdx, unit, PluralCategoryFor(locale, int(val))); alt != "" {
+				tmpl = alt
+			}
+		}
 		parts = append(parts, strings.ReplaceAll(tmpl, "{0}", numStr))
 	}
 	if days > 0 {
-		addUnit(days, rules.day)
+		addUnit(0, days, rules.day)
 	}
 	if hours > 0 {
-		addUnit(hours, rules.hour)
+		addUnit(1, hours, rules.hour)
 	}
 	if minutes > 0 {
-		addUnit(minutes, rules.minute)
+		addUnit(2, minutes, rules.minute)
 	}
 	if seconds > 0 || len(parts) == 0 {
-		addUnit(seconds, rules.second)
+		addUnit(3, seconds, rules.second)
 	}
 
-	out := formatListWithPattern(rules.join, parts)
+	out := formatListWithPattern(cldrDurationJoins[rules.join], parts)
 	if neg {
 		return "-" + out
 	}
@@ -308,58 +319,43 @@ func FormatDuration(locale string, d time.Duration, opts ...NumberOption) string
 }
 
 // LanguageName returns the native (self) display name of a BCP-47 locale tag
-// (for example "日本語" for "ja", "Deutsch" for "de", "简体中文" for "zh-Hans",
-// "العربية" for "ar", "हिन्दी" for "hi"). Unknown or empty tags are returned as
-// their trimmed/normalized input.
+// from Unicode CLDR 48.2 (for example "日本語" for "ja", "Deutsch" for "de",
+// "简体中文" for "zh-Hans", "العربية" for "ar", "हिन्दी" for "hi"). Unknown or
+// empty tags are returned as their trimmed/normalized input.
 func LanguageName(tag string) string {
 	trimmed := strings.TrimSpace(tag)
 	if trimmed == "" {
 		return ""
 	}
 	norm := NormalizeLocale(trimmed)
-	parsed, err := language.Parse(norm)
-	if err != nil || parsed == language.Und {
-		return norm
-	}
-	if name := display.Self.Name(parsed); name != "" {
-		return name
-	}
-	// Try base language in Self when a regional/script tag has no dedicated self entry.
-	base, _ := parsed.Base()
-	if baseTag, err := language.Raw.Compose(base); err == nil {
-		if name := display.Self.Name(baseTag); name != "" {
-			return name
+	for _, k := range cldrLookupKeys(norm) {
+		if idx := cldrLangTargetIndex(k); idx >= 0 {
+			if name := cldrSelfLanguageNames[idx]; name != "" {
+				return name
+			}
 		}
 	}
 	return norm
 }
 
-// LanguageNameIn returns the display name of tag written in displayLocale
-// (for example LanguageNameIn("ja", "en") == "Japanese",
-// LanguageNameIn("en", "ja") == "英語"). If displayLocale has no display table,
-// it falls back to LanguageName(tag).
+// LanguageNameIn returns the display name of tag written in displayLocale from
+// Unicode CLDR 48.2 (for example LanguageNameIn("ja", "en") == "Japanese",
+// LanguageNameIn("en", "ja") == "英語"). If displayLocale or tag has no entry
+// in the CLDR table, it falls back to LanguageName(tag).
 func LanguageNameIn(tag, displayLocale string) string {
 	trimmed := strings.TrimSpace(tag)
 	if trimmed == "" {
 		return ""
 	}
 	norm := NormalizeLocale(trimmed)
-	parsed, err := language.Parse(norm)
-	if err != nil || parsed == language.Und {
-		return norm
-	}
-	inTag, err := language.Parse(NormalizeLocale(displayLocale))
-	if err != nil || inTag == language.Und {
-		return LanguageName(norm)
-	}
-	if namer := display.Tags(inTag); namer != nil {
-		if name := namer.Name(parsed); name != "" {
-			return name
-		}
-	}
-	if namer := display.Languages(inTag); namer != nil {
-		if name := namer.Name(parsed); name != "" {
-			return name
+	locIdx := lookupCLDRLocaleIndex(displayLocale)
+	if locIdx >= 0 {
+		for _, k := range cldrLookupKeys(norm) {
+			if tIdx := cldrLangTargetIndex(k); tIdx >= 0 {
+				if name := cldrLanguageNames[locIdx][tIdx]; name != "" {
+					return name
+				}
+			}
 		}
 	}
 	return LanguageName(norm)
@@ -403,29 +399,18 @@ func cldrLookupKeys(locale string) []string {
 	return keys
 }
 
-func lookupCompactRules(locale string) ([12]cldrCompactScale, bool) {
+func lookupCLDRLocaleIndex(locale string) int {
 	for _, k := range cldrLookupKeys(locale) {
-		if rules, ok := cldrCompactRules[k]; ok {
-			return rules, true
+		if idx := cldrLocaleIndex(k); idx >= 0 {
+			return idx
 		}
 	}
-	return [12]cldrCompactScale{}, false
+	return -1
 }
 
-func lookupListRule(locale string, table map[string]cldrListPattern, fallback cldrListPattern) cldrListPattern {
-	for _, k := range cldrLookupKeys(locale) {
-		if pat, ok := table[k]; ok {
-			return pat
-		}
+func lookupListRule(locale string, table *[20]cldrListPattern, fallback cldrListPattern) cldrListPattern {
+	if idx := lookupCLDRLocaleIndex(locale); idx >= 0 {
+		return table[idx]
 	}
 	return fallback
-}
-
-func lookupDurationRule(locale string) cldrDurationRules {
-	for _, k := range cldrLookupKeys(locale) {
-		if r, ok := cldrDurationLocaleRules[k]; ok {
-			return r
-		}
-	}
-	return cldrRootDuration
 }

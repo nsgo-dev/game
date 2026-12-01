@@ -128,13 +128,23 @@ func TestFormatCompact(t *testing.T) {
 		{"ar", 12000, []NumberOption{LatinDigits()}, "12\u00a0ألف"},
 		{"hi", 12000, nil, "12\u00a0हज़ार"},
 		{"hi", 120000, nil, "1.2\u00a0लाख"},
+		// Thai inherits K/M/T from root and overrides 10^9 to B in CLDR 48.2.
+		{"th", 12000, nil, "12K"},
+		{"th", 1200000, nil, "1.2M"},
+		{"th", 1200000000, nil, "1.2B"},
+		{"th", 1200000000000, nil, "1.2T"},
 		// Unlisted locale falls back to plain locale grouping via x/text/number.
 		{"eo", 12345, nil, "12\u00a0345"},
+		// Huge values and large Decimals stay finite and never panic.
+		{"en", 1e30, nil, "1,000,000,000,000,000,000T"},
 	}
 	for _, tc := range cases {
 		if got := FormatCompact(tc.locale, tc.v, tc.opts...); got != tc.want {
 			t.Errorf("FormatCompact(%q, %v) = %q, want %q", tc.locale, tc.v, got, tc.want)
 		}
+	}
+	if got := FormatCompact("en", 999950, Decimals(400)); !strings.HasSuffix(got, "K") || strings.Contains(got, "NaN") {
+		t.Errorf("FormatCompact with huge Decimals = %q", got)
 	}
 }
 
@@ -214,8 +224,13 @@ func TestLanguageNames(t *testing.T) {
 		{"fr", "français"},
 		{"ja", "日本語"},
 		{"zh-Hans", "简体中文"},
+		{"zh-Hant", "繁體中文"},
+		{"zh-CN", "简体中文"},
+		{"zh-TW", "繁體中文"},
+		{"en-US", "English"},
 		{"ar", "العربية"},
 		{"hi", "हिन्दी"},
+		{"xx", "xx"},
 		{"", ""},
 	}
 	for _, tc := range selfCases {
@@ -233,8 +248,13 @@ func TestLanguageNames(t *testing.T) {
 		{"fr", "en", "French"},
 		{"ar", "en", "Arabic"},
 		{"hi", "en", "Hindi"},
+		{"zh-Hans", "en", "Simplified Chinese"},
+		{"zh-Hant", "en", "Traditional Chinese"},
 		{"en", "ja", "英語"},
 		{"ja", "de", "Japanisch"},
+		{"ja", "zh-Hans", "日语"},
+		{"ja", "zh-Hant", "日文"},
+		{"ja", "xx", "日本語"},
 	}
 	for _, tc := range inCases {
 		if got := LanguageNameIn(tc.tag, tc.inLocale); got != tc.want {
@@ -316,6 +336,16 @@ plurals:
 	if got := cat.T("ja", "hud.timer", Param("elapsed", 95*time.Second)); got != "Time: 1分35秒" {
 		t.Errorf("ja hud.timer = %q", got)
 	}
+	if got := cat.T("en", "hud.timer", Param("elapsed", float32(95))); got != "Time: 1m 35s" {
+		t.Errorf("en hud.timer float32 = %q", got)
+	}
+	if got := cat.T("en", "hud.timer", Param("elapsed", int32(95))); got != "Time: 1m 35s" {
+		t.Errorf("en hud.timer int32 = %q", got)
+	}
+	// Out-of-range duration seconds fall back safely instead of wrapping negative.
+	if got := cat.T("en", "hud.timer", Param("elapsed", 1e15)); strings.Contains(got, "-") {
+		t.Errorf("en hud.timer overflow wrapped negative: %q", got)
+	}
 	if got := cat.T("de", "stats.hp", Param("hp", 1234.6)); got != "1.235" {
 		t.Errorf("de stats.hp = %q", got)
 	}
@@ -361,6 +391,16 @@ func TestValidateStringTableRefusesUnknownPlaceholderStyle(t *testing.T) {
 			name:    "invalid percent decimals",
 			yaml:    "version: 1\nlocale: en\nstrings:\n  off: '{off, percent, -1}'\n",
 			wantSub: "invalid percent option",
+		},
+		{
+			name:    "negative zero decimals rejected",
+			yaml:    "version: 1\nlocale: en\nstrings:\n  off: '{off, number, -0}'\n",
+			wantSub: "invalid number option",
+		},
+		{
+			name:    "plus sign decimals rejected",
+			yaml:    "version: 1\nlocale: en\nstrings:\n  off: '{off, number, +2}'\n",
+			wantSub: "invalid number option",
 		},
 		{
 			name:    "invalid list option",
@@ -432,5 +472,14 @@ func TestCheckPlaceholderStyles(t *testing.T) {
 	}
 	if got[1].Locale != "de" || got[1].Key != "hud.gold" || got[1].IsPlural || got[1].Style != "percent" || got[1].BaseStyle != "number" {
 		t.Errorf("mismatch[1] = %+v", got[1])
+	}
+
+	// BaseLocale reflects the locale that actually introduced the placeholder.
+	en2 := &StringTable{Version: StringTableVersion, Locale: "en", Strings: map[string]string{"note": "Hello"}}
+	de2 := &StringTable{Version: StringTableVersion, Locale: "de", Strings: map[string]string{"note": "Bonus: {bonus, number}"}}
+	fr2 := &StringTable{Version: StringTableVersion, Locale: "fr", Strings: map[string]string{"note": "Bonus: {bonus, percent}"}}
+	got2 := CheckPlaceholderStyles(en2, de2, fr2)
+	if len(got2) != 1 || got2[0].BaseLocale != "de" || got2[0].Locale != "fr" || got2[0].BaseStyle != "number" || got2[0].Style != "percent" {
+		t.Errorf("CheckPlaceholderStyles base attribution = %+v", got2)
 	}
 }

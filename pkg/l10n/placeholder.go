@@ -80,8 +80,8 @@ func validatePlaceholderOption(raw, style, opt string) (string, error) {
 				latin = true
 				continue
 			}
-			n, err := strconv.Atoi(tok)
-			if err != nil || n < 0 || n > 15 {
+			n, ok := parseDecimalCount(tok)
+			if !ok {
 				return "", fmt.Errorf("placeholder {%s} has invalid %s option %q (want decimal count 0-15 and/or \"latin\")", raw, style, tok)
 			}
 			if hasDecimals {
@@ -113,6 +113,22 @@ func validatePlaceholderOption(raw, style, opt string) (string, error) {
 	default:
 		return "", fmt.Errorf("placeholder {%s} has unknown style %q", raw, style)
 	}
+}
+
+func parseDecimalCount(tok string) (int, bool) {
+	if tok == "" {
+		return 0, false
+	}
+	for i := 0; i < len(tok); i++ {
+		if tok[i] < '0' || tok[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(tok)
+	if err != nil || n < 0 || n > 15 {
+		return 0, false
+	}
+	return n, true
 }
 
 // ParsePlaceholders extracts and validates every placeholder in tmpl using the
@@ -331,21 +347,29 @@ func asStringSlice(v any) ([]string, bool) {
 }
 
 func asDuration(v any) (time.Duration, bool) {
-	switch x := v.(type) {
-	case time.Duration:
-		return x, true
-	case int:
-		return time.Duration(x) * time.Second, true
-	case int64:
-		return time.Duration(x) * time.Second, true
-	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
+	const (
+		maxDurationSec = math.MaxInt64 / int64(time.Second)
+		minDurationSec = math.MinInt64 / int64(time.Second)
+	)
+	if d, ok := v.(time.Duration); ok {
+		return d, true
+	}
+	if iv, ok := asInt64(v); ok {
+		if iv > maxDurationSec || iv < minDurationSec {
 			return 0, false
 		}
-		return time.Duration(x * float64(time.Second)), true
-	default:
-		return 0, false
+		return time.Duration(iv) * time.Second, true
 	}
+	if fv, ok := asFloat64(v); ok {
+		if math.IsNaN(fv) || math.IsInf(fv, 0) {
+			return 0, false
+		}
+		if fv > float64(maxDurationSec) || fv < float64(minDurationSec) {
+			return 0, false
+		}
+		return time.Duration(fv * float64(time.Second)), true
+	}
+	return 0, false
 }
 
 // PlaceholderStyleMismatch reports a placeholder whose style (plain "" vs
@@ -420,12 +444,15 @@ func CheckPlaceholderStyles(tables ...*StringTable) []PlaceholderStyleMismatch {
 		locales = append([]string{"en"}, append(locales[:idx], locales[idx+1:]...)...)
 	}
 
+	type baseEntry struct {
+		locale string
+		style  string
+	}
 	var mismatches []PlaceholderStyleMismatch
 
 	// Check string keys.
 	for _, key := range sortedKeys(stringKeys) {
-		baseLocale := ""
-		baseStyles := map[string]string{}
+		baseByName := map[string]baseEntry{}
 		for _, loc := range locales {
 			tmpl, ok := byLocale[loc].strings[key]
 			if !ok {
@@ -435,38 +462,20 @@ func CheckPlaceholderStyles(tables ...*StringTable) []PlaceholderStyleMismatch {
 			if err != nil {
 				continue
 			}
-			if baseLocale == "" {
-				baseLocale = loc
-				for _, ph := range phs {
-					if prev, seen := baseStyles[ph.Name]; seen && prev != ph.Style {
-						mismatches = append(mismatches, PlaceholderStyleMismatch{
-							Key:         key,
-							Placeholder: ph.Name,
-							BaseLocale:  baseLocale,
-							BaseStyle:   prev,
-							Locale:      loc,
-							Style:       ph.Style,
-						})
-					} else if !seen {
-						baseStyles[ph.Name] = ph.Style
-					}
-				}
-				continue
-			}
 			seenMismatch := map[string]bool{}
 			for _, ph := range phs {
-				wantStyle, exists := baseStyles[ph.Name]
+				base, exists := baseByName[ph.Name]
 				if !exists {
-					baseStyles[ph.Name] = ph.Style
+					baseByName[ph.Name] = baseEntry{locale: loc, style: ph.Style}
 					continue
 				}
-				if ph.Style != wantStyle && !seenMismatch[ph.Name] {
+				if ph.Style != base.style && !seenMismatch[ph.Name] {
 					seenMismatch[ph.Name] = true
 					mismatches = append(mismatches, PlaceholderStyleMismatch{
 						Key:         key,
 						Placeholder: ph.Name,
-						BaseLocale:  baseLocale,
-						BaseStyle:   wantStyle,
+						BaseLocale:  base.locale,
+						BaseStyle:   base.style,
 						Locale:      loc,
 						Style:       ph.Style,
 					})
@@ -477,15 +486,11 @@ func CheckPlaceholderStyles(tables ...*StringTable) []PlaceholderStyleMismatch {
 
 	// Check plural keys.
 	for _, key := range sortedKeys(pluralKeys) {
-		baseLocale := ""
-		baseStyles := map[string]string{}
+		baseByName := map[string]baseEntry{}
 		for _, loc := range locales {
 			pf, ok := byLocale[loc].plurals[key]
 			if !ok {
 				continue
-			}
-			if baseLocale == "" {
-				baseLocale = loc
 			}
 			pf.EachForm(func(cat PluralCategory, tmpl string) {
 				phs, err := ParsePlaceholders(tmpl)
@@ -494,18 +499,18 @@ func CheckPlaceholderStyles(tables ...*StringTable) []PlaceholderStyleMismatch {
 				}
 				seenMismatch := map[string]bool{}
 				for _, ph := range phs {
-					wantStyle, exists := baseStyles[ph.Name]
+					base, exists := baseByName[ph.Name]
 					if !exists {
-						baseStyles[ph.Name] = ph.Style
+						baseByName[ph.Name] = baseEntry{locale: loc, style: ph.Style}
 						continue
 					}
-					if ph.Style != wantStyle && !seenMismatch[ph.Name] {
+					if ph.Style != base.style && !seenMismatch[ph.Name] {
 						seenMismatch[ph.Name] = true
 						mismatches = append(mismatches, PlaceholderStyleMismatch{
 							Key:            key,
 							Placeholder:    ph.Name,
-							BaseLocale:     baseLocale,
-							BaseStyle:      wantStyle,
+							BaseLocale:     base.locale,
+							BaseStyle:      base.style,
 							Locale:         loc,
 							Style:          ph.Style,
 							IsPlural:       true,

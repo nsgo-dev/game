@@ -1,6 +1,6 @@
-// Command cldrformat generates compact decimal, list, and short duration
-// formatting tables for github.com/nsgo-dev/game/pkg/l10n from pinned
-// Unicode CLDR 48.2 common/main/*.xml files.
+// Command cldrformat generates compact decimal, list, short duration, and
+// language display name tables for github.com/nsgo-dev/game/pkg/l10n from
+// pinned Unicode CLDR 48.2 common/main/*.xml files.
 //
 // Run from tools/:
 //
@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -32,6 +33,15 @@ const (
 	cldrVersion = "48.2"
 	cldrBaseURL = "https://raw.githubusercontent.com/unicode-org/cldr/release-48-2/common/main/"
 )
+
+var cldrHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
+// cldrLangTargets lists the BCP-47 tags for which localized and self language
+// display names are extracted from the pinned CLDR 48.2 XML files.
+var cldrLangTargets = []string{
+	"ar", "de", "en", "es", "fr", "hi", "id", "it", "ja", "ko",
+	"nl", "pl", "pt", "ru", "th", "tr", "uk", "vi", "zh", "zh-Hans", "zh-Hant",
+}
 
 type localeSource struct {
 	file   string // CLDR XML basename without .xml (e.g. "zh_Hant")
@@ -160,7 +170,7 @@ func readSource(inDir string, src localeSource, verify bool) ([]byte, error) {
 			return nil, fmt.Errorf("read %s.xml: %w", src.file, err)
 		}
 	} else {
-		resp, err := http.Get(cldrBaseURL + src.file + ".xml")
+		resp, err := cldrHTTPClient.Get(cldrBaseURL + src.file + ".xml")
 		if err != nil {
 			return nil, fmt.Errorf("fetch %s.xml: %w", src.file, err)
 		}
@@ -168,7 +178,7 @@ func readSource(inDir string, src localeSource, verify bool) ([]byte, error) {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("fetch %s.xml: HTTP %s", src.file, resp.Status)
 		}
-		data, err = io.ReadAll(resp.Body)
+		data, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 		if err != nil {
 			return nil, fmt.Errorf("read %s.xml response: %w", src.file, err)
 		}
@@ -183,12 +193,27 @@ func readSource(inDir string, src localeSource, verify bool) ([]byte, error) {
 	return data, nil
 }
 
-// LDML XML structures (subset needed for compact decimals, lists, and duration units).
+// LDML XML structures (subset needed for compact decimals, lists, duration units, and language display names).
 
 type ldmlDoc struct {
-	Numbers      ldmlNumbers      `xml:"numbers"`
-	ListPatterns ldmlListPatterns `xml:"listPatterns"`
-	Units        ldmlUnits        `xml:"units"`
+	LocaleDisplayNames ldmlLocaleDisplayNames `xml:"localeDisplayNames"`
+	Numbers            ldmlNumbers            `xml:"numbers"`
+	ListPatterns       ldmlListPatterns       `xml:"listPatterns"`
+	Units              ldmlUnits              `xml:"units"`
+}
+
+type ldmlLocaleDisplayNames struct {
+	Languages ldmlLanguages `xml:"languages"`
+}
+
+type ldmlLanguages struct {
+	Items []ldmlLanguage `xml:"language"`
+}
+
+type ldmlLanguage struct {
+	Type string `xml:"type,attr"`
+	Alt  string `xml:"alt,attr"`
+	Text string `xml:",chardata"`
 }
 
 type ldmlNumbers struct {
@@ -288,11 +313,12 @@ type durationData struct {
 }
 
 type localeData struct {
-	Tag      string
-	Compact  [12]compactEntry // powers 10^3 .. 10^14
-	ListAnd  listPattern
-	ListOr   listPattern
-	Duration durationData
+	Tag       string
+	Compact   [12]compactEntry // powers 10^3 .. 10^14
+	ListAnd   listPattern
+	ListOr    listPattern
+	Duration  durationData
+	LangNames map[string]string
 }
 
 func resolveAll(docs map[string]*ldmlDoc) ([]localeData, error) {
@@ -308,13 +334,10 @@ func resolveAll(docs map[string]*ldmlDoc) ([]localeData, error) {
 		}
 
 		ld := localeData{Tag: src.tag}
-		// Compact short decimals (skip inheritance from root so unlisted magnitudes/locales don't use root's 0G).
-		var compactParent *localeData
-		if src.parent != "" && src.parent != "root" {
-			compactParent = parent
-		}
+		// Compact short decimals: inherit from non-root parents by default, and
+		// also honor explicit CLDR inheritMarker ("↑↑↑") against root (for example th).
 		var err error
-		ld.Compact, err = resolveCompact(doc, compactParent)
+		ld.Compact, err = resolveCompact(doc, parent, src.parent == "root")
 		if err != nil {
 			return nil, fmt.Errorf("%s compact: %w", src.tag, err)
 		}
@@ -334,6 +357,13 @@ func resolveAll(docs map[string]*ldmlDoc) ([]localeData, error) {
 		}
 		ld.Duration = resolveDuration(src.tag, doc, pDur)
 
+		// Language display names (inherit from parent).
+		var pLang map[string]string
+		if parent != nil {
+			pLang = parent.LangNames
+		}
+		ld.LangNames = resolveLanguageNames(doc, pLang)
+
 		cp := ld
 		byTag[src.tag] = &cp
 		out = append(out, ld)
@@ -341,9 +371,30 @@ func resolveAll(docs map[string]*ldmlDoc) ([]localeData, error) {
 	return out, nil
 }
 
-func resolveCompact(doc *ldmlDoc, parent *localeData) ([12]compactEntry, error) {
+func resolveLanguageNames(doc *ldmlDoc, parent map[string]string) map[string]string {
+	out := make(map[string]string, len(cldrLangTargets))
+	for k, v := range parent {
+		out[k] = v
+	}
+	want := make(map[string]struct{}, len(cldrLangTargets))
+	for _, t := range cldrLangTargets {
+		want[t] = struct{}{}
+	}
+	for _, item := range doc.LocaleDisplayNames.Languages.Items {
+		if item.Alt != "" || item.Text == "" || item.Text == inheritMarker {
+			continue
+		}
+		tag := strings.ReplaceAll(item.Type, "_", "-")
+		if _, ok := want[tag]; ok {
+			out[tag] = item.Text
+		}
+	}
+	return out
+}
+
+func resolveCompact(doc *ldmlDoc, parent *localeData, parentIsRoot bool) ([12]compactEntry, error) {
 	var out [12]compactEntry
-	if parent != nil {
+	if parent != nil && !parentIsRoot {
 		for i := range out {
 			out[i] = compactEntry{
 				Divisor: parent.Compact[i].Divisor,
@@ -394,7 +445,16 @@ func resolveCompact(doc *ldmlDoc, parent *localeData) ([12]compactEntry, error) 
 			continue
 		}
 		otherRaw := m["other"]
-		if otherRaw == "" || otherRaw == inheritMarker {
+		if otherRaw == "" {
+			continue
+		}
+		if otherRaw == inheritMarker {
+			if parent != nil && parent.Compact[idx].Divisor > 0 {
+				out[idx] = compactEntry{
+					Divisor: parent.Compact[idx].Divisor,
+					Forms:   cloneAffixMap(parent.Compact[idx].Forms),
+				}
+			}
 			continue
 		}
 		divisor, otherAffix, err := parseCompactPattern(exp, otherRaw)
@@ -686,93 +746,233 @@ func generateCode(locales []localeData) ([]byte, error) {
 	b.WriteString("}\n\n")
 
 	b.WriteString("type cldrCompactScale struct {\n")
-	b.WriteString("\tdivisor float64\n")
-	b.WriteString("\tother   cldrCompactAffix\n")
-	b.WriteString("\tforms   map[PluralCategory]cldrCompactAffix\n")
+	b.WriteString("\tdivExp uint8\n")
+	b.WriteString("\tsuffix string\n")
 	b.WriteString("}\n\n")
 
 	b.WriteString("type cldrDurationRules struct {\n")
-	b.WriteString("\tday, hour, minute, second PluralForms\n")
-	b.WriteString("\tjoin                      cldrListPattern\n")
+	b.WriteString("\tday, hour, minute, second string\n")
+	b.WriteString("\tjoin                      uint8\n")
 	b.WriteString("}\n\n")
 
-	// Emit root list & duration fallbacks.
 	var rootData localeData
+	nonRoot := make([]localeData, 0, len(locales))
+	byTag := make(map[string]localeData, len(locales))
 	for _, ld := range locales {
+		byTag[ld.Tag] = ld
 		if ld.Tag == "root" {
 			rootData = ld
-			break
-		}
-	}
-	fmt.Fprintf(&b, "var cldrRootListAnd = %s\n", formatListPatternLiteral(rootData.ListAnd))
-	fmt.Fprintf(&b, "var cldrRootListOr = %s\n", formatListPatternLiteral(rootData.ListOr))
-	fmt.Fprintf(&b, "var cldrRootDuration = %s\n\n", formatDurationLiteral(rootData.Duration))
-
-	// Emit compact rules map (excluding root so unlisted locales fall back to plain grouping).
-	b.WriteString("var cldrCompactRules = map[string][12]cldrCompactScale{\n")
-	for _, ld := range locales {
-		if ld.Tag == "root" {
 			continue
 		}
-		fmt.Fprintf(&b, "\t%s: {\n", strconv.Quote(ld.Tag))
+		nonRoot = append(nonRoot, ld)
+	}
+
+	// Deduplicate duration join patterns (index 0 is root's join pattern).
+	durationJoins := []listPattern{rootData.Duration.Join}
+	joinIndex := func(lp listPattern) int {
+		for i, existing := range durationJoins {
+			if existing == lp {
+				return i
+			}
+		}
+		durationJoins = append(durationJoins, lp)
+		return len(durationJoins) - 1
+	}
+	locJoinIdx := make([]int, len(nonRoot))
+	for i, ld := range nonRoot {
+		locJoinIdx[i] = joinIndex(ld.Duration.Join)
+	}
+
+	fmt.Fprintf(&b, "var cldrRootListAnd = %s\n", formatListPatternLiteral(rootData.ListAnd))
+	fmt.Fprintf(&b, "var cldrRootListOr = %s\n", formatListPatternLiteral(rootData.ListOr))
+	fmt.Fprintf(&b, "var cldrRootDuration = cldrDurationRules{day: %s, hour: %s, minute: %s, second: %s, join: 0}\n\n",
+		strconv.Quote(rootData.Duration.Day.Other),
+		strconv.Quote(rootData.Duration.Hour.Other),
+		strconv.Quote(rootData.Duration.Minute.Other),
+		strconv.Quote(rootData.Duration.Second.Other))
+
+	fmt.Fprintf(&b, "var cldrDurationJoins = [%d]cldrListPattern{\n", len(durationJoins))
+	for _, lp := range durationJoins {
+		fmt.Fprintf(&b, "\t%s,\n", formatListPatternBody(lp))
+	}
+	b.WriteString("}\n\n")
+
+	// Zero-init locale index switch.
+	b.WriteString("func cldrLocaleIndex(tag string) int {\n")
+	b.WriteString("\tswitch tag {\n")
+	for i, ld := range nonRoot {
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %d\n", strconv.Quote(ld.Tag), i)
+	}
+	b.WriteString("\tdefault:\n\t\treturn -1\n")
+	b.WriteString("\t}\n")
+	b.WriteString("}\n\n")
+
+	// Zero-init language target index switch.
+	b.WriteString("func cldrLangTargetIndex(tag string) int {\n")
+	b.WriteString("\tswitch tag {\n")
+	for i, tag := range cldrLangTargets {
+		fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %d\n", strconv.Quote(tag), i)
+	}
+	b.WriteString("\tdefault:\n\t\treturn -1\n")
+	b.WriteString("\t}\n")
+	b.WriteString("}\n\n")
+
+	// Self language display names.
+	fmt.Fprintf(&b, "var cldrSelfLanguageNames = [%d]string{\n", len(cldrLangTargets))
+	for _, tag := range cldrLangTargets {
+		srcTag := tag
+		if tag == "zh-Hans" {
+			srcTag = "zh"
+		}
+		name := byTag[srcTag].LangNames[tag]
+		fmt.Fprintf(&b, "\t%s, // %s\n", strconv.Quote(name), tag)
+	}
+	b.WriteString("}\n\n")
+
+	// Localized language display names matrix ([locale][target]).
+	fmt.Fprintf(&b, "var cldrLanguageNames = [%d][%d]string{\n", len(nonRoot), len(cldrLangTargets))
+	for _, ld := range nonRoot {
+		fmt.Fprintf(&b, "\t{ // %s\n", ld.Tag)
+		for _, target := range cldrLangTargets {
+			fmt.Fprintf(&b, "\t\t%s,\n", strconv.Quote(ld.LangNames[target]))
+		}
+		b.WriteString("\t},\n")
+	}
+	b.WriteString("}\n\n")
+
+	// Emit compact rules fixed array (excluding root so unlisted locales fall back to plain grouping).
+	fmt.Fprintf(&b, "var cldrCompactRules = [%d][12]cldrCompactScale{\n", len(nonRoot))
+	for _, ld := range nonRoot {
+		fmt.Fprintf(&b, "\t{ // %s\n", ld.Tag)
 		for i, e := range ld.Compact {
 			if e.Divisor == 0 {
 				b.WriteString("\t\t{},\n")
 				continue
 			}
 			other := e.Forms["other"]
-			fmt.Fprintf(&b, "\t\t{divisor: 1e%d, other: %s", int(math.Round(math.Log10(e.Divisor))), formatAffixLiteral(other))
-			if len(e.Forms) > 1 {
-				b.WriteString(", forms: map[PluralCategory]cldrCompactAffix{")
-				for _, cat := range []struct {
-					name string
-					goID string
-				}{
-					{"zero", "PluralZero"},
-					{"one", "PluralOne"},
-					{"two", "PluralTwo"},
-					{"few", "PluralFew"},
-					{"many", "PluralMany"},
-				} {
-					if af, ok := e.Forms[cat.name]; ok {
-						fmt.Fprintf(&b, "%s: %s, ", cat.goID, formatAffixBody(af))
-					}
-				}
-				b.WriteString("}")
-			}
-			fmt.Fprintf(&b, "}, // 1e%d\n", i+3)
+			fmt.Fprintf(&b, "\t\t{divExp: %d, suffix: %s}, // 1e%d\n",
+				int(math.Round(math.Log10(e.Divisor))), strconv.Quote(other.Suffix), i+3)
 		}
 		b.WriteString("\t},\n")
 	}
 	b.WriteString("}\n\n")
 
-	// Emit list patterns maps.
-	b.WriteString("var cldrListAndRules = map[string]cldrListPattern{\n")
-	for _, ld := range locales {
-		if ld.Tag == "root" {
-			continue
+	// Emit compact prefix overrides (only when CLDR defines a non-empty prefix).
+	b.WriteString("func cldrCompactPrefix(locIdx, expIdx int) string {\n")
+	hasPrefix := false
+	for locIdx, ld := range nonRoot {
+		for expIdx, e := range ld.Compact {
+			if e.Divisor == 0 {
+				continue
+			}
+			if pre := e.Forms["other"].Prefix; pre != "" {
+				if !hasPrefix {
+					b.WriteString("\tswitch {\n")
+					hasPrefix = true
+				}
+				fmt.Fprintf(&b, "\tcase locIdx == %d && expIdx == %d:\n\t\treturn %s\n", locIdx, expIdx, strconv.Quote(pre))
+			}
 		}
-		fmt.Fprintf(&b, "\t%s: %s,\n", strconv.Quote(ld.Tag), formatListPatternBody(ld.ListAnd))
+	}
+	if hasPrefix {
+		b.WriteString("\t}\n")
+	}
+	b.WriteString("\treturn \"\"\n")
+	b.WriteString("}\n\n")
+
+	// Emit compact plural affix overrides (only when CLDR defines plural variants).
+	b.WriteString("func cldrCompactPluralAffix(locIdx, expIdx int, cat PluralCategory) (cldrCompactAffix, bool) {\n")
+	hasCompactForms := false
+	pluralOrder := []struct {
+		name string
+		goID string
+	}{
+		{"zero", "PluralZero"},
+		{"one", "PluralOne"},
+		{"two", "PluralTwo"},
+		{"few", "PluralFew"},
+		{"many", "PluralMany"},
+	}
+	for locIdx, ld := range nonRoot {
+		for expIdx, e := range ld.Compact {
+			if e.Divisor == 0 || len(e.Forms) <= 1 {
+				continue
+			}
+			for _, cat := range pluralOrder {
+				if af, ok := e.Forms[cat.name]; ok {
+					if !hasCompactForms {
+						b.WriteString("\tswitch {\n")
+						hasCompactForms = true
+					}
+					fmt.Fprintf(&b, "\tcase locIdx == %d && expIdx == %d && cat == %s:\n\t\treturn %s, true\n",
+						locIdx, expIdx, cat.goID, formatAffixLiteral(af))
+				}
+			}
+		}
+	}
+	if hasCompactForms {
+		b.WriteString("\t}\n")
+	}
+	b.WriteString("\treturn cldrCompactAffix{}, false\n")
+	b.WriteString("}\n\n")
+
+	// Emit list patterns fixed arrays.
+	fmt.Fprintf(&b, "var cldrListAndRules = [%d]cldrListPattern{\n", len(nonRoot))
+	for _, ld := range nonRoot {
+		fmt.Fprintf(&b, "\t%s, // %s\n", formatListPatternBody(ld.ListAnd), ld.Tag)
 	}
 	b.WriteString("}\n\n")
 
-	b.WriteString("var cldrListOrRules = map[string]cldrListPattern{\n")
-	for _, ld := range locales {
-		if ld.Tag == "root" {
-			continue
-		}
-		fmt.Fprintf(&b, "\t%s: %s,\n", strconv.Quote(ld.Tag), formatListPatternBody(ld.ListOr))
+	fmt.Fprintf(&b, "var cldrListOrRules = [%d]cldrListPattern{\n", len(nonRoot))
+	for _, ld := range nonRoot {
+		fmt.Fprintf(&b, "\t%s, // %s\n", formatListPatternBody(ld.ListOr), ld.Tag)
 	}
 	b.WriteString("}\n\n")
 
-	// Emit duration rules map.
-	b.WriteString("var cldrDurationLocaleRules = map[string]cldrDurationRules{\n")
-	for _, ld := range locales {
-		if ld.Tag == "root" {
-			continue
-		}
-		fmt.Fprintf(&b, "\t%s: %s,\n", strconv.Quote(ld.Tag), formatDurationBody(ld.Duration))
+	// Emit duration rules fixed array (other templates + join index).
+	fmt.Fprintf(&b, "var cldrDurationLocaleRules = [%d]cldrDurationRules{\n", len(nonRoot))
+	for i, ld := range nonRoot {
+		fmt.Fprintf(&b, "\t{day: %s, hour: %s, minute: %s, second: %s, join: %d}, // %s\n",
+			strconv.Quote(ld.Duration.Day.Other),
+			strconv.Quote(ld.Duration.Hour.Other),
+			strconv.Quote(ld.Duration.Minute.Other),
+			strconv.Quote(ld.Duration.Second.Other),
+			locJoinIdx[i], ld.Tag)
 	}
+	b.WriteString("}\n\n")
+
+	// Emit duration plural overrides (only when a unit has non-other plural forms).
+	b.WriteString("func cldrDurationPluralForm(locIdx, unit int, cat PluralCategory) string {\n")
+	hasDurForms := false
+	for locIdx, ld := range nonRoot {
+		units := [4]pluralTemplates{ld.Duration.Day, ld.Duration.Hour, ld.Duration.Minute, ld.Duration.Second}
+		for unitIdx, p := range units {
+			forms := []struct {
+				goID string
+				val  string
+			}{
+				{"PluralZero", p.Zero},
+				{"PluralOne", p.One},
+				{"PluralTwo", p.Two},
+				{"PluralFew", p.Few},
+				{"PluralMany", p.Many},
+			}
+			for _, f := range forms {
+				if f.val != "" {
+					if !hasDurForms {
+						b.WriteString("\tswitch {\n")
+						hasDurForms = true
+					}
+					fmt.Fprintf(&b, "\tcase locIdx == %d && unit == %d && cat == %s:\n\t\treturn %s\n",
+						locIdx, unitIdx, f.goID, strconv.Quote(f.val))
+				}
+			}
+		}
+	}
+	if hasDurForms {
+		b.WriteString("\t}\n")
+	}
+	b.WriteString("\treturn \"\"\n")
 	b.WriteString("}\n")
 
 	formatted, err := format.Source(b.Bytes())
@@ -804,40 +1004,4 @@ func formatListPatternBody(lp listPattern) string {
 
 func formatListPatternLiteral(lp listPattern) string {
 	return "cldrListPattern" + formatListPatternBody(lp)
-}
-
-func formatPluralFormsLiteral(p pluralTemplates) string {
-	var parts []string
-	if p.Zero != "" {
-		parts = append(parts, "Zero: "+strconv.Quote(p.Zero))
-	}
-	if p.One != "" {
-		parts = append(parts, "One: "+strconv.Quote(p.One))
-	}
-	if p.Two != "" {
-		parts = append(parts, "Two: "+strconv.Quote(p.Two))
-	}
-	if p.Few != "" {
-		parts = append(parts, "Few: "+strconv.Quote(p.Few))
-	}
-	if p.Many != "" {
-		parts = append(parts, "Many: "+strconv.Quote(p.Many))
-	}
-	if p.Other != "" {
-		parts = append(parts, "Other: "+strconv.Quote(p.Other))
-	}
-	return "PluralForms{" + strings.Join(parts, ", ") + "}"
-}
-
-func formatDurationBody(d durationData) string {
-	return fmt.Sprintf("{\n\t\tday: %s,\n\t\thour: %s,\n\t\tminute: %s,\n\t\tsecond: %s,\n\t\tjoin: %s,\n\t}",
-		formatPluralFormsLiteral(d.Day),
-		formatPluralFormsLiteral(d.Hour),
-		formatPluralFormsLiteral(d.Minute),
-		formatPluralFormsLiteral(d.Second),
-		formatListPatternLiteral(d.Join))
-}
-
-func formatDurationLiteral(d durationData) string {
-	return "cldrDurationRules" + formatDurationBody(d)
 }
