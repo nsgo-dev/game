@@ -9,9 +9,10 @@ import (
 
 func TestFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*inventory.Catalog]{
-		Decode: inventory.Parse,
-		Encode: (*inventory.Catalog).Encode,
-		Files:  []string{"testdata/*.yaml"},
-		Doc:    "inventory",
+		Decode:     inventory.Parse,
+		Encode:     (*inventory.Catalog).Encode,
+		Files:      []string{"testdata/*.yaml"},
+		MaxVersion: inventory.CurrentVersion,
+		Doc:        "inventory",
 	})
 }

@@ -2,6 +2,7 @@ package sound
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -742,7 +743,13 @@ type Music struct {
 	Group string
 	// Loop has each track Play starts after it is set start over at its end.
 	Loop bool
-	m    *Mixer
+	// OnError receives a playback error that permanently ends a track. The error
+	// is a *MusicError with the failed source and the underlying audio error.
+	// NotAllowed
+	// is omitted because it is reported through Blocked and can be retried with
+	// Mixer.Unblock. The callback runs on the engine goroutine.
+	OnError func(error)
+	m       *Mixer
 	// current is the track playing or fading in, nil before Play and after Stop; out are the tracks fading out.
 	current *track
 	out     []*track
@@ -752,9 +759,37 @@ type Music struct {
 	blocked *core.Signal[bool]
 }
 
+// MusicError identifies the source whose player failed and unwraps the
+// platform's audio error. It is passed to Music.OnError.
+type MusicError struct {
+	Source audio.Source
+	Err    error
+}
+
+// Error returns a message identifying the failed music source and underlying playback error.
+func (e *MusicError) Error() string {
+	if e == nil {
+		return "music playback failed"
+	}
+	name := e.Source.URI
+	if name == "" {
+		name = "inline audio"
+	}
+	return fmt.Sprintf("music %q: %v", name, e.Err)
+}
+
+// Unwrap returns the underlying platform audio error for errors.Is/errors.As.
+func (e *MusicError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
 // track is a player of music and how loud it plays within its group.
 type track struct {
-	p *audio.Player
+	p      *audio.Player
+	source audio.Source
 	// level is from 0 to 1, and from is where a fade out started.
 	level, from float32
 	// playing says the track was asked to play and not to pause since; done that it ended or failed permanently, so it plays no more; blocked that playback was refused with audio.NotAllowed and waits for Mixer.Unblock.
@@ -815,6 +850,9 @@ func (mu *Music) unblock() bool {
 }
 
 func (mu *Music) handleError(t *track, err error, isIntro bool) {
+	if t.done {
+		return
+	}
 	if errors.Is(err, audio.NotAllowed) {
 		t.playing = false
 		t.blocked = true
@@ -830,6 +868,9 @@ func (mu *Music) handleError(t *track, err error, isIntro bool) {
 	}
 	mu.syncBlocked()
 	mu.m.syncBusDucking()
+	if mu.OnError != nil {
+		mu.OnError(&MusicError{Source: t.source, Err: err})
+	}
 }
 
 func (mu *Music) activeForDucking() bool {

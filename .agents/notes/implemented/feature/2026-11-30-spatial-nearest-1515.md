@@ -19,4 +19,4 @@ The hash visits cell rings around the query point until the next ring cannot imp
 
 ## Consequences
 
-Callers can reuse a result buffer. The indexes store an insertion sequence per entry and keep reusable candidate storage for the largest warmed `KNearest` query. Adopting the queries in Starburst and the RTS template remains separate work. Starburst already maintains a collision grid and needs a shared index to avoid a second per-frame rebuild. The generated RTS template uses a published dependency pin that predates these methods.
+Callers can reuse a result buffer. The indexes store an insertion sequence per entry and keep reusable candidate storage for the largest warmed `KNearest` query. Starburst and the RTS template now adopt the queries, as [the target-adoption note](2026-12-01-spatial-target-adoption-1515.md) records: Starburst shares the nearest index with its collision queries, and the RTS template's published dependency pin now exposes the methods.

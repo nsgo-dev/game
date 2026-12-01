@@ -41,7 +41,7 @@ items:
 | `tags` | Unique free-form labels; `ItemDef.HasTag` checks one. |
 | `stats` | Finite numbers such as damage, armor, weight or price. |
 
-`inventory.Parse(data)` returns a `*Catalog`. It refuses a missing or unsupported `version`, unknown fields, duplicate IDs or tags, invalid stack sizes, non-finite stats and trailing YAML documents. `Catalog.Encode` writes deterministic 2-space YAML (definitions in file order, stat names sorted) that `Parse` reads back unchanged, so an editor or tool can rewrite the file without noise in review. `inventory.NewCatalog(defs...)` builds a catalog in code with the same checks. A catalog is immutable: `Item(id)` and `Items()` return copies.
+`inventory.Parse(data)` returns a `*Catalog`. A catalog is `version: 1` (`inventory.MinVersion`) with items only, or `version: 2` (`inventory.CurrentVersion`) with the `renamed` and `retired` sections described under [Changing content after release](#changing-content-after-release); a version 1 catalog is written back as version 1, so existing files keep round-tripping byte for byte. `Parse` refuses a missing or unsupported `version`, unknown fields, duplicate IDs or tags, invalid stack sizes, non-finite stats and trailing YAML documents. `Catalog.Encode` writes deterministic 2-space YAML (definitions in file order, stat names sorted, retired entries in file order) that `Parse` reads back unchanged, so an editor or tool can rewrite the file without noise in review. `inventory.NewCatalog(defs...)` builds a current-version catalog in code with the same checks. A catalog is immutable: `Version`, `Item`, `Items`, `Renamed` and `Retired` return copies.
 
 ## Containers
 
@@ -118,7 +118,7 @@ The saved JSON is deterministic:
 {"level":4,"bag":{"slots":[{"slot":0,"item":"potion","count":20},{"slot":1,"item":"arrow","count":40}]},"gear":{"slots":[{"slot":"head","item":"iron-helm"}]}}
 ```
 
-`Restore` validates the whole snapshot before replacing anything: an unknown item, a count above the item's `maxStack`, an out-of-range or repeated slot, or an item in an equipment slot of the wrong kind returns an error and leaves the container or equipment as it was. When an update renames or removes items, migrate the save with a `save.Migration` before restoring it.
+`Restore` validates the whole snapshot before replacing anything: an unknown item, a count above the item's `maxStack`, an out-of-range or repeated slot, or an item in an equipment slot of the wrong kind returns an error and leaves the container or equipment as it was. When an update renames or removes items, declare them in the catalog and restore with `RestoreContent` (see [Changing content after release](#changing-content-after-release)), or migrate the save with a `save.Migration`.
 
 ## Errors
 
@@ -137,9 +137,33 @@ The saved JSON is deterministic:
 
 Containers and equipment are deterministic and hold no global state, so the same code runs on a headless [server](gameserver.md). They are not safe for concurrent use.
 
-`inventory.Schema` returns a draft-07 JSON Schema for `items.yaml`, including the version constant and strict item fields, for editor completion and CI validation.
+`inventory.Schema` returns a draft-07 JSON Schema for `items.yaml`, including the supported versions and the strict item, `renamed`, `retired` and refund fields, for editor completion and CI validation.
 
-## Migrating content IDs
+## Changing content after release
 
-When a release renames or retires content, `Container.RestoreMigrated` can map old item IDs through a rename map and drop retired IDs while returning a `RestoreReport` for notices or refunds. When the renamed item stacks lower than the saved count, the rest goes into slots the save leaves empty, never into a slot another saved stack holds, and the restore fails without changing the container when there are not enough of them. The regular `Restore` method remains strict for games that do not define migration policy.
+A live game renames and retires items between releases, and saves written before the change still name the old IDs. A version 2 catalog declares what happened to them, and `RestoreContent` applies the declarations:
+
+```yaml
+version: 2
+renamed:
+  rusty-sword: copper-sword
+retired:
+  - id: torch
+    replacement: lantern
+  - id: old-map
+    refund:
+      item: coin
+      count: 3
+items:
+  - id: copper-sword
+  - id: lantern
+  - id: coin
+    maxStack: 999
+```
+
+`renamed` maps an old item ID to the item that has it now; chains are followed, so `a: b` and `b: c` both end at `c`. `retired` lists items the catalog no longer defines: `replacement` turns their stacks into that item, an entry without one drops them, and `refund` names what the game may grant for each retired unit (`item` must be a current item and `count` defaults to 1). Every old ID must end at an item the catalog defines, `renamed` and `retired` must not overlap, and neither may name a current item or form a cycle; `Parse` refuses each of those with the field at fault.
+
+`Container.RestoreContent` and `Equipment.RestoreContent` restore a snapshot through the catalog's declarations and return a `RestoreReport` with one `RestoreChange` per saved stack: its `Slot`, the old ID (`From`), the current ID (`To`, empty when the stack was dropped), and the saved `Count`. When a replacement's `maxStack` is lower than the saved count, the rest goes into slots the save leaves empty, never into a slot another saved stack holds, and the restore fails without changing the container when there are not enough. The game uses the report to grant the declared refunds, show a notice or record analytics. `Catalog.Renamed` and `Catalog.Retired` expose the declarations, with the rename chains resolved.
+
+`Restore` remains strict and refuses such a save. `Container.SavePartContent` and `Equipment.SavePartContent` apply the declarations inside a `save.Game` part and pass each `RestoreReport` to a callback, so a game that restores through the parts handles removed items too; `SavePart` stays strict. `RestoreMigrated` takes the rename map and the dropped IDs directly, for a catalog built in code or a migration policy stored outside the catalog.
 

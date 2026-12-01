@@ -378,7 +378,7 @@ func (c *Container) Snapshot() ContainerState {
 	return st
 }
 
-// Restore replaces the container's contents with st after checking every entry: the slot must be in range and listed once, the item defined by the catalog, and the count in [1, the item's maximum stack]. On error the container is left unchanged.
+// Restore replaces the container's contents with st after checking every entry: the slot must be in range and listed once, the item defined by the catalog, and the count in [1, the item's maximum stack]. On error the container is left unchanged. Use RestoreContent to apply the catalog's declared renames and retirements instead.
 func (c *Container) Restore(st ContainerState) error {
 	slots, err := c.prepareRestore(st)
 	if err != nil {
@@ -413,7 +413,7 @@ func (c *Container) prepareRestore(st ContainerState) ([]Stack, error) {
 
 // RestoreChange describes one content migration applied while restoring a save.
 type RestoreChange struct {
-	// Slot is the slot index the saved stack was in, written in decimal.
+	// Slot is the slot index the saved stack was in for a container, written in decimal, or the slot name for equipment.
 	Slot string
 	// From is the item ID the save held.
 	From string
@@ -430,6 +430,20 @@ type RestoreReport struct {
 
 // RestoreMigrated restores a snapshot while applying declared ID changes. A rename maps an old ID to a current ID. A retired ID is dropped. Counts are split into slots the snapshot leaves empty when the replacement's max stack is lower; the slots of the snapshot's other stacks are never used for a split.
 func (c *Container) RestoreMigrated(st ContainerState, renamed map[string]string, retired map[string]struct{}) (RestoreReport, error) {
+	slots, report, err := c.prepareMigrated(st, renamed, retired)
+	if err != nil {
+		return RestoreReport{}, err
+	}
+	c.slots = slots
+	return report, nil
+}
+
+// RestoreContent restores a snapshot through the content updates its catalog declares: old item IDs are renamed or replaced and retired items without a replacement are dropped, as RestoreMigrated does with the maps passed in. It returns the changes it applied so the game can grant the declared refunds or show a notice. Restore stays strict for games without a migration policy.
+func (c *Container) RestoreContent(st ContainerState) (RestoreReport, error) {
+	return c.RestoreMigrated(st, c.catalog.rename, c.catalog.drops)
+}
+
+func (c *Container) prepareMigrated(st ContainerState, renamed map[string]string, retired map[string]struct{}) ([]Stack, RestoreReport, error) {
 	var report RestoreReport
 	migrated := ContainerState{Slots: make([]SlotState, 0, len(st.Slots))}
 	targets := make([]string, len(st.Slots))
@@ -440,7 +454,7 @@ func (c *Container) RestoreMigrated(st ContainerState, renamed map[string]string
 		seen := map[string]struct{}{}
 		for renamed[item] != "" {
 			if _, cycle := seen[item]; cycle {
-				return RestoreReport{}, fmt.Errorf("inventory: rename cycle at %q", item)
+				return nil, RestoreReport{}, fmt.Errorf("inventory: rename cycle at %q", item)
 			}
 			seen[item] = struct{}{}
 			item = renamed[item]
@@ -479,12 +493,13 @@ func (c *Container) RestoreMigrated(st ContainerState, renamed map[string]string
 				}
 			}
 			if target >= c.Len() {
-				return RestoreReport{}, fmt.Errorf("inventory: migration needs more slots for %q", item)
+				return nil, RestoreReport{}, fmt.Errorf("inventory: migration needs more slots for %q", item)
 			}
 		}
 	}
-	if err := c.Restore(migrated); err != nil {
-		return RestoreReport{}, err
+	slots, err := c.prepareRestore(migrated)
+	if err != nil {
+		return nil, RestoreReport{}, err
 	}
-	return report, nil
+	return slots, report, nil
 }

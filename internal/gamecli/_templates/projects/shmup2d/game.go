@@ -22,6 +22,9 @@ const (
 	phaseEnded
 )
 
+// firstFrameBackground is the color behind the playfield, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+const firstFrameBackground = 0x02040c
+
 // fadeTime is how long a screen takes to fade into the next.
 const fadeTime = 250 * time.Millisecond
 
@@ -295,7 +298,7 @@ func (g *shooter) drawBombButton(d *core.Drawing) {
 func (g *shooter) view() core.Node {
 	gameView := core.View{
 		TestID: "game-view",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x02040c)},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(firstFrameBackground)},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
 				g.viewBounds = b.Size

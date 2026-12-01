@@ -41,7 +41,7 @@ items:
 | `tags` | 不重复的自由标签；用 `ItemDef.HasTag` 检查。 |
 | `stats` | 有限数值，如伤害、护甲、重量或价格。 |
 
-`inventory.Parse(data)` 返回 `*Catalog`。缺少或不支持的 `version`、未知字段、重复的 ID 或标签、非法堆叠上限、非有限数值以及多余的 YAML 文档都会被拒绝。`Catalog.Encode` 输出确定的 2 空格缩进 YAML（定义保持文件顺序，数值名排序），`Parse` 读回后不变，因此编辑器或工具重写文件不会在评审中产生噪音。`inventory.NewCatalog(defs...)` 在代码中构建目录，校验规则相同。目录不可变：`Item(id)` 与 `Items()` 返回副本。
+`inventory.Parse(data)` 返回 `*Catalog`。目录可以是只含物品的 `version: 1`（`inventory.MinVersion`），或带 `renamed` 与 `retired` 两节的 `version: 2`（`inventory.CurrentVersion`，见[发布后变更内容](#发布后变更内容)）；version 1 目录仍以 version 1 写回，已有文件可以逐字节往返。缺少或不支持的 `version`、未知字段、重复的 ID 或标签、非法堆叠上限、非有限数值以及多余的 YAML 文档都会被拒绝。`Catalog.Encode` 输出确定的 2 空格缩进 YAML（定义保持文件顺序，数值名排序，停用条目保持文件顺序），`Parse` 读回后不变，因此编辑器或工具重写文件不会在评审中产生噪音。`inventory.NewCatalog(defs...)` 在代码中构建当前版本的目录，校验规则相同。目录不可变：`Version`、`Item`、`Items`、`Renamed` 与 `Retired` 都返回副本。
 
 ## 容器
 
@@ -118,7 +118,7 @@ if err := gear.Restore(p.Gear); err != nil {
 {"level":4,"bag":{"slots":[{"slot":0,"item":"potion","count":20},{"slot":1,"item":"arrow","count":40}]},"gear":{"slots":[{"slot":"head","item":"iron-helm"}]}}
 ```
 
-`Restore` 在替换任何内容之前先校验整个快照：未知道具、数量超过 `maxStack`、格子越界或重复、装备格类别不符，都会返回错误并保持容器或装备原样。更新中重命名或删除道具时，先用 `save.Migration` 迁移存档再恢复。
+`Restore` 在替换任何内容之前先校验整个快照：未知道具、数量超过 `maxStack`、格子越界或重复、装备格类别不符，都会返回错误并保持容器或装备原样。更新中重命名或删除道具时，在目录中声明并用 `RestoreContent` 恢复（见[发布后变更内容](#发布后变更内容)），或用 `save.Migration` 迁移存档。
 
 ## 错误
 
@@ -137,9 +137,33 @@ if err := gear.Restore(p.Gear); err != nil {
 
 容器与装备是确定性的，不持有全局状态，同样的代码可以在无头[服务器](gameserver.md)上运行。它们不支持并发使用。
 
-`inventory.Schema` 返回 `items.yaml` 的 draft-07 JSON Schema，包含版本常量和严格的物品字段，可用于编辑器补全与 CI 校验。
+`inventory.Schema` 返回 `items.yaml` 的 draft-07 JSON Schema，包含版本与严格的物品、`renamed`、`retired` 和退款字段，可用于编辑器补全与 CI 校验。
 
-## 迁移内容 ID
+## 发布后变更内容
 
-版本更新重命名或停用内容时，`Container.RestoreMigrated` 可以通过重命名映射转换旧物品 ID，并丢弃停用 ID，同时返回 `RestoreReport` 供游戏显示提示或发放退款。重命名后的物品堆叠上限低于存档数量时，多出的部分放入存档中空着的格子，不会占用其他存档物品所在的格子；空格不够时还原失败，容器保持不变。没有迁移策略的游戏仍可使用严格的 `Restore`。
+线上游戏会在版本之间重命名和停用道具，而变更之前的存档仍会引用旧 ID。version 2 目录声明这些变化，`RestoreContent` 按声明恢复：
+
+```yaml
+version: 2
+renamed:
+  rusty-sword: copper-sword
+retired:
+  - id: torch
+    replacement: lantern
+  - id: old-map
+    refund:
+      item: coin
+      count: 3
+items:
+  - id: copper-sword
+  - id: lantern
+  - id: coin
+    maxStack: 999
+```
+
+`renamed` 把旧道具 ID 映射到它现在的道具；链式映射会被跟随，因此 `a: b` 与 `b: c` 最终都到 `c`。`retired` 列出目录不再定义的道具：`replacement` 把存档中的堆叠换成该道具，没有 `replacement` 的条目直接丢弃，`refund` 声明游戏可为每个停用单位发放什么（`item` 必须是当前道具，`count` 省略即为 1）。每个旧 ID 都必须最终落到目录定义的道具上，`renamed` 与 `retired` 不能重叠，也不能引用当前道具或形成环；`Parse` 会拒绝这些情况并指出出错的字段。
+
+`Container.RestoreContent` 与 `Equipment.RestoreContent` 按目录声明恢复快照，并返回 `RestoreReport`，每个存档堆叠对应一条 `RestoreChange`：`Slot`、旧 ID（`From`）、当前 ID（`To`，堆叠被丢弃时为空）以及存档数量 `Count`。替换道具的 `maxStack` 低于存档数量时，多出的部分放入存档中空着的格子，不会占用其他存档堆叠所在的格子；空格不够时还原失败，容器保持不变。游戏用这份报告发放声明的退款、显示提示或记录分析事件。`Catalog.Renamed` 与 `Catalog.Retired` 暴露声明，重命名链已解析为最终 ID。
+
+`Restore` 保持严格，会拒绝这类存档。`Container.SavePartContent` 与 `Equipment.SavePartContent` 在 `save.Game` 的 part 内应用声明，并把每份 `RestoreReport` 传给回调，因此通过 part 恢复的游戏也能处理已删除的道具；`SavePart` 保持严格。`RestoreMigrated` 直接接收重命名映射和被丢弃的 ID，用于代码中构建的目录或存放在目录之外的迁移策略。
 

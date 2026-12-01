@@ -284,3 +284,86 @@ func TestInventoryRoundTripsThroughSave(t *testing.T) {
 		t.Fatal("Clear left items behind")
 	}
 }
+
+const contentGearCatalog = `version: 2
+renamed:
+  old-helm: helm
+retired:
+  - id: old-ring
+items:
+  - id: helm
+    equip: head
+  - id: torch
+    equip: hand
+`
+
+func TestRestoreContentRenamesAndRetiresEquippedItems(t *testing.T) {
+	cat, err := inventory.Parse([]byte(contentGearCatalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gear, err := inventory.NewEquipment(cat, inventory.EquipSlot{Name: "head", Kind: "head"}, inventory.EquipSlot{Name: "hand", Kind: "hand"}, inventory.EquipSlot{Name: "ring", Kind: "ring"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := inventory.EquipmentState{Slots: []inventory.EquippedState{
+		{Slot: "head", Item: "old-helm"},
+		{Slot: "hand", Item: "torch"},
+		{Slot: "ring", Item: "old-ring"},
+	}}
+	report, err := gear.RestoreContent(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEquipped(t, gear, "head", "helm")
+	wantEquipped(t, gear, "hand", "torch")
+	wantEquipped(t, gear, "ring", "")
+	want := []inventory.RestoreChange{
+		{Slot: "head", From: "old-helm", To: "helm"},
+		{Slot: "ring", From: "old-ring"},
+	}
+	if !reflect.DeepEqual(report.Changes, want) {
+		t.Fatalf("report = %+v, want %+v", report.Changes, want)
+	}
+	if err := gear.Restore(st); !errors.Is(err, inventory.ErrUnknownItem) {
+		t.Fatalf("strict Restore = %v, want ErrUnknownItem", err)
+	}
+}
+
+func TestEquipmentSavePartContentAppliesCatalogOnLoad(t *testing.T) {
+	cat, err := inventory.Parse([]byte(contentGearCatalog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gear, err := inventory.NewEquipment(cat, inventory.EquipSlot{Name: "head", Kind: "head"}, inventory.EquipSlot{Name: "ring", Kind: "ring"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports []inventory.RestoreReport
+	part := gear.SavePartContent(func(r inventory.RestoreReport) { reports = append(reports, r) })
+	staged, ok := part.(save.StagedPart)
+	if !ok {
+		t.Fatalf("SavePartContent returned %T, want save.StagedPart", part)
+	}
+	raw, err := json.Marshal(inventory.EquipmentState{Slots: []inventory.EquippedState{
+		{Slot: "head", Item: "old-helm"},
+		{Slot: "ring", Item: "old-ring"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply, err := staged.PrepareLoad(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply()
+	wantEquipped(t, gear, "head", "helm")
+	wantEquipped(t, gear, "ring", "")
+	if len(reports) != 1 {
+		t.Fatalf("reports = %d, want 1", len(reports))
+	}
+	want := []inventory.RestoreChange{{Slot: "head", From: "old-helm", To: "helm"}, {Slot: "ring", From: "old-ring"}}
+	if !reflect.DeepEqual(reports[0].Changes, want) {
+		t.Fatalf("report = %+v, want %+v", reports[0].Changes, want)
+	}
+}

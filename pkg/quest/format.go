@@ -13,12 +13,16 @@ import (
 )
 
 const (
-	fixBook     = "write the quest book as version: 1 YAML with valid quests, objectives and rewards"
+	fixBook     = "write the quest book as version: 1 or version: 2 YAML with valid quests, objectives and rewards"
 	fixReadBook = "check that the quest book file exists and is readable"
 )
 
-// FormatVersion is the quest book schema version this package reads and writes.
-const FormatVersion = 1
+const (
+	// MinVersion is the oldest quest book format version this package reads and writes: quests only.
+	MinVersion = 1
+	// FormatVersion is the newest quest book format version this package reads and writes. Version 2 adds the renamed and retired sections that keep saves holding quest or objective IDs a release removed restorable.
+	FormatVersion = 2
+)
 
 // ErrInvalidBook reports that a quest book breaks the schema: a wrong version, a missing or duplicate ID, an unknown objective kind or reference, a negative count, or a prerequisite cycle.
 var ErrInvalidBook = errors.New("quest: invalid book")
@@ -48,8 +52,12 @@ func (k Kind) Valid() bool {
 
 // Book is the root of a versioned YAML quest file.
 type Book struct {
-	// Version is the schema version; it must equal FormatVersion.
+	// Version is the schema version, from MinVersion (1) to FormatVersion (2).
 	Version int `yaml:"version"`
+	// Renamed declares quest and objective IDs a release renamed, so saves that name them still restore; version 2 only.
+	Renamed *Renames `yaml:"renamed,omitempty"`
+	// Retired declares quests and objectives a release removed, so saves that name them still restore; version 2 only.
+	Retired *Retirements `yaml:"retired,omitempty"`
 	// Quests lists the book's quests; Log reports them in this order.
 	Quests []Quest `yaml:"quests,omitempty"`
 }
@@ -166,7 +174,7 @@ func parseBook(data []byte) (*Book, error) {
 	return &b, nil
 }
 
-// normalize turns empty lists into nil, the form Encode omits, so Parse(Encode(b)) is deeply equal to b.
+// normalize turns empty lists and maps into nil, the form Encode omits, so Parse(Encode(b)) is deeply equal to b.
 func normalize(b *Book) {
 	if len(b.Quests) == 0 {
 		b.Quests = nil
@@ -178,6 +186,28 @@ func normalize(b *Book) {
 		}
 		if len(q.Rewards) == 0 {
 			q.Rewards = nil
+		}
+	}
+	if b.Renamed != nil {
+		if len(b.Renamed.Quests) == 0 {
+			b.Renamed.Quests = nil
+		}
+		if len(b.Renamed.Objectives) == 0 {
+			b.Renamed.Objectives = nil
+		}
+		if b.Renamed.Quests == nil && b.Renamed.Objectives == nil {
+			b.Renamed = nil
+		}
+	}
+	if b.Retired != nil {
+		if len(b.Retired.Quests) == 0 {
+			b.Retired.Quests = nil
+		}
+		if len(b.Retired.Objectives) == 0 {
+			b.Retired.Objectives = nil
+		}
+		if b.Retired.Quests == nil && b.Retired.Objectives == nil {
+			b.Retired = nil
 		}
 	}
 }
@@ -213,13 +243,13 @@ func Encode(b *Book) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks b against the schema: the version, unique non-empty IDs, known objective kinds with targets, non-negative counts and amounts, prerequisites that name other quests in the book, and no prerequisite cycles. Errors wrap ErrInvalidBook.
+// Validate checks b against the schema: the version, unique non-empty IDs, known objective kinds with targets, non-negative counts and amounts, prerequisites that name other quests in the book, no prerequisite cycles, and content update declarations that resolve to current quests and objectives. Errors wrap ErrInvalidBook.
 func Validate(b *Book) error {
 	if b == nil {
 		return loaderr.Errorf("", fixBook, "%w: nil book", ErrInvalidBook)
 	}
-	if b.Version != FormatVersion {
-		return loaderr.Errorf("version", fmt.Sprintf("set version to %d", FormatVersion), "%w: unsupported version %d (want %d)", ErrInvalidBook, b.Version, FormatVersion)
+	if b.Version != FormatVersion && b.Version != MinVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version to %d or %d", MinVersion, FormatVersion), "%w: unsupported version %d (want %d..%d)", ErrInvalidBook, b.Version, MinVersion, FormatVersion)
 	}
 	index := make(map[string]int, len(b.Quests))
 	for i := range b.Quests {
@@ -237,7 +267,10 @@ func Validate(b *Book) error {
 			return err
 		}
 	}
-	return checkCycles(b, index)
+	if err := checkCycles(b, index); err != nil {
+		return err
+	}
+	return validateContent(b, index)
 }
 
 func validateQuest(qi int, q *Quest, index map[string]int) error {

@@ -14,10 +14,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-const fixCatalog = "write the item catalog as version: 1 YAML with valid items"
+const fixCatalog = "write the item catalog as version: 1 or version: 2 YAML with valid items and content updates"
 
-// CurrentVersion is the item catalog schema version this package reads and writes.
-const CurrentVersion = 1
+const (
+	// MinVersion is the oldest item catalog version this package reads: items only, with no content update declarations.
+	MinVersion = 1
+	// CurrentVersion is the newest item catalog version this package reads and writes. Version 2 adds the renamed and retired sections that keep saves holding item IDs a release removed loadable.
+	CurrentVersion = 2
+)
 
 // MaxStackLimit is the largest MaxStack an item definition may declare.
 const MaxStackLimit = 1 << 30
@@ -70,28 +74,70 @@ func (d ItemDef) clone() ItemDef {
 	return d
 }
 
-// catalogFile is the YAML document layout of a Catalog.
+// Grant is an item and how many of it someone is granted; Count 0 means 1 and is written by omitting the field.
+type Grant struct {
+	// Item is the granted item's ID.
+	Item string `yaml:"item"`
+	// Count is how many are granted; 0 means 1.
+	Count int `yaml:"count,omitempty"`
+}
+
+// Quantity returns how many the grant is for: Count, or 1 when Count is 0.
+func (g Grant) Quantity() int {
+	if g.Count <= 0 {
+		return 1
+	}
+	return g.Count
+}
+
+// Retirement declares an item the catalog no longer defines, so a save that holds it still restores: its stacks become the replacement item when one is declared and are dropped otherwise, and Refund says what the game may grant for each saved unit. The package reports the change and never grants the refund itself.
+type Retirement struct {
+	// ID is the retired item's ID, which the catalog must not define.
+	ID string `yaml:"id"`
+	// Replacement is the item ID the retired item's stacks become; empty drops them.
+	Replacement string `yaml:"replacement,omitempty"`
+	// Refund is what the game may grant for each retired unit, such as the currency its price converted to; nil grants nothing.
+	Refund *Grant `yaml:"refund,omitempty"`
+}
+
+func (r Retirement) clone() Retirement {
+	if r.Refund != nil {
+		refund := *r.Refund
+		r.Refund = &refund
+	}
+	return r
+}
+
+// catalogFile is the YAML document layout of a Catalog. Renamed and Retired are pointers so a version 1 file that writes the section, even empty, is refused rather than silently dropped on save.
 type catalogFile struct {
-	Version int       `yaml:"version"`
-	Items   []ItemDef `yaml:"items"`
+	Version int                `yaml:"version"`
+	Renamed *map[string]string `yaml:"renamed,omitempty"`
+	Retired *[]Retirement      `yaml:"retired,omitempty"`
+	Items   []ItemDef          `yaml:"items"`
 }
 
-// Catalog is an immutable, validated set of item definitions. Build one with Parse or NewCatalog.
+// Catalog is an immutable, validated set of item definitions and the content update declarations a release made, built with Parse or NewCatalog.
 type Catalog struct {
-	items []ItemDef
-	byID  map[string]int
+	version int
+	renamed map[string]string
+	retired []Retirement
+	items   []ItemDef
+	byID    map[string]int
+	// rename maps every old item ID the catalog declares, with chains followed, to the item that defines it now. drops holds the retired IDs that have no replacement.
+	rename map[string]string
+	drops  map[string]struct{}
 }
 
-// NewCatalog validates defs and returns a catalog holding copies of them in the given order.
+// NewCatalog validates defs and returns a version 2 catalog holding copies of them in the given order, with no content update declarations.
 func NewCatalog(defs ...ItemDef) (*Catalog, error) {
 	items := make([]ItemDef, len(defs))
 	for i, d := range defs {
 		items[i] = d.clone()
 	}
-	return newCatalog(items)
+	return newCatalog(CurrentVersion, nil, nil, items)
 }
 
-func newCatalog(items []ItemDef) (*Catalog, error) {
+func newCatalog(version int, renamed map[string]string, retired []Retirement, items []ItemDef) (*Catalog, error) {
 	byID := make(map[string]int, len(items))
 	for i := range items {
 		d := &items[i]
@@ -103,10 +149,143 @@ func newCatalog(items []ItemDef) (*Catalog, error) {
 		}
 		byID[d.ID] = i
 	}
-	return &Catalog{items: items, byID: byID}, nil
+	rename, drops, err := resolveContentUpdates(version, byID, renamed, retired)
+	if err != nil {
+		return nil, err
+	}
+	if version == MinVersion {
+		renamed, retired = nil, nil
+	}
+	return &Catalog{
+		version: version,
+		renamed: renamed,
+		retired: retired,
+		items:   items,
+		byID:    byID,
+		rename:  rename,
+		drops:   drops,
+	}, nil
 }
 
-// Parse decodes a version 1 YAML item catalog and validates it. Unknown fields, duplicate item IDs, invalid definitions and trailing YAML documents are refused.
+// resolveContentUpdates checks the renamed and retired declarations of a catalog and returns the resolved rename map and the set of retired IDs that drop their stacks. Every declared old ID must resolve, through any chain of renames and replacements, to an item the catalog defines, so a save that holds it restores.
+func resolveContentUpdates(version int, byID map[string]int, renamed map[string]string, retired []Retirement) (map[string]string, map[string]struct{}, error) {
+	if version == MinVersion && (len(renamed) > 0 || len(retired) > 0) {
+		return nil, nil, loaderr.Errorf("version", fmt.Sprintf("set version to %d to declare renamed or retired items, or remove the sections", CurrentVersion), "inventory: version %d does not support renamed or retired items (use version %d)", version, CurrentVersion)
+	}
+	if version != CurrentVersion && version != MinVersion {
+		return nil, nil, loaderr.Errorf("version", fmt.Sprintf("set version to %d", CurrentVersion), "inventory: unsupported item catalog version %d (want %d..%d)", version, MinVersion, CurrentVersion)
+	}
+	replacement := make(map[string]string, len(retired))
+	drops := make(map[string]struct{}, len(retired))
+	retiredIDs := make(map[string]int, len(retired))
+	for i, r := range retired {
+		base := loaderr.Path("retired", i)
+		if !validName(r.ID) {
+			return nil, nil, loaderr.Errorf(loaderr.Join(base, "id"), "set id to a non-empty identifier without whitespace or control characters", "inventory: retired item %d has invalid id %q", i, r.ID)
+		}
+		if _, dup := retiredIDs[r.ID]; dup {
+			return nil, nil, loaderr.Errorf(loaderr.Join(base, "id"), "list each retired item once", "inventory: duplicate retired item id %q", r.ID)
+		}
+		retiredIDs[r.ID] = i
+		if _, defined := byID[r.ID]; defined {
+			return nil, nil, loaderr.Errorf(loaderr.Join(base, "id"), "remove the retired entry or the item of the same id", "inventory: retired item %q is still defined in items", r.ID)
+		}
+		if _, ok := renamed[r.ID]; ok {
+			return nil, nil, loaderr.Errorf(loaderr.Join(base, "id"), "keep the id in renamed or retired, not both", "inventory: item %q is listed as renamed and retired", r.ID)
+		}
+		if r.Replacement != "" {
+			if !validName(r.Replacement) {
+				return nil, nil, loaderr.Errorf(loaderr.Join(base, "replacement"), "set replacement to a current item id without whitespace or control characters, or omit it", "inventory: retired item %q has invalid replacement %q", r.ID, r.Replacement)
+			}
+			replacement[r.ID] = r.Replacement
+		} else {
+			drops[r.ID] = struct{}{}
+		}
+		if r.Refund != nil {
+			if !validName(r.Refund.Item) {
+				return nil, nil, loaderr.Errorf(loaderr.Join(base, "refund", "item"), "set refund.item to an item id without whitespace or control characters", "inventory: retired item %q refund has invalid item %q", r.ID, r.Refund.Item)
+			}
+			if _, ok := byID[r.Refund.Item]; !ok {
+				return nil, nil, loaderr.Errorf(loaderr.Join(base, "refund", "item"), "name an item declared in items", "inventory: retired item %q refund names unknown item %q", r.ID, r.Refund.Item)
+			}
+			if r.Refund.Count < 0 {
+				return nil, nil, loaderr.Errorf(loaderr.Join(base, "refund", "count"), "set count to a positive integer or omit it for 1", "inventory: retired item %q refund count %d is negative", r.ID, r.Refund.Count)
+			}
+		}
+	}
+	oldIDs := make(map[string]struct{}, len(renamed)+len(retired))
+	for old := range renamed {
+		oldIDs[old] = struct{}{}
+	}
+	for i, r := range retired {
+		if _, dup := oldIDs[r.ID]; dup {
+			return nil, nil, loaderr.Errorf(loaderr.Path("retired", i, "id"), "list each retired item once", "inventory: duplicate retired item id %q", r.ID)
+		}
+		oldIDs[r.ID] = struct{}{}
+	}
+	for old, to := range renamed {
+		base := loaderr.Path("renamed", old)
+		if !validName(old) {
+			return nil, nil, loaderr.Errorf(base, "name an old item id without whitespace or control characters", "inventory: renamed id %q is invalid", old)
+		}
+		if _, defined := byID[old]; defined {
+			return nil, nil, loaderr.Errorf(base, "remove the renamed entry or the item of the same id", "inventory: renamed item %q is still defined in items", old)
+		}
+		if !validName(to) {
+			return nil, nil, loaderr.Errorf(base, "set the rename target to an item id without whitespace or control characters", "inventory: renamed item %q has invalid target %q", old, to)
+		}
+	}
+	// Follow every declared old ID that has a target through renames and replacements and check that it ends at an item the catalog defines. Retirements without a replacement drop their stacks instead, so they resolve to nothing.
+	rename := make(map[string]string, len(oldIDs))
+	step := func(id string) (string, bool) {
+		if next, ok := renamed[id]; ok {
+			return next, true
+		}
+		if next, ok := replacement[id]; ok {
+			return next, true
+		}
+		return "", false
+	}
+	toResolve := make([]string, 0, len(oldIDs))
+	for old := range renamed {
+		toResolve = append(toResolve, old)
+	}
+	for _, r := range retired {
+		if r.Replacement != "" {
+			toResolve = append(toResolve, r.ID)
+		}
+	}
+	for _, old := range toResolve {
+		seen := make(map[string]struct{}, len(oldIDs)+1)
+		cur := old
+		for {
+			if _, cycle := seen[cur]; cycle {
+				field := loaderr.Path("renamed", old)
+				if i, retired := retiredIDs[old]; retired {
+					field = loaderr.Path("retired", i, "replacement")
+				}
+				return nil, nil, loaderr.Errorf(field, "break the rename cycle so every old id ends at an item in items", "inventory: rename cycle at %q", cur)
+			}
+			seen[cur] = struct{}{}
+			next, ok := step(cur)
+			if !ok {
+				break
+			}
+			cur = next
+		}
+		if _, ok := byID[cur]; !ok {
+			field := loaderr.Path("renamed", old)
+			if i, retired := retiredIDs[old]; retired {
+				field = loaderr.Path("retired", i, "replacement")
+			}
+			return nil, nil, loaderr.Errorf(field, "name an item declared in items, directly or through a rename or replacement", "inventory: item %q resolves to %q, which is not defined", old, cur)
+		}
+		rename[old] = cur
+	}
+	return rename, drops, nil
+}
+
+// Parse decodes a version 1 or version 2 YAML item catalog and validates it. Unknown fields, duplicate item IDs, invalid definitions, content update declarations that do not resolve to a current item, and trailing YAML documents are refused.
 func Parse(data []byte) (*Catalog, error) {
 	c, err := parseCatalog(data)
 	if err != nil {
@@ -132,23 +311,40 @@ func parseCatalog(data []byte) (*Catalog, error) {
 		}
 		return nil, fmt.Errorf("inventory: decode item catalog: %w", err)
 	}
-	if doc.Version != CurrentVersion {
-		return nil, loaderr.Errorf("version", fmt.Sprintf("set version to %d", CurrentVersion), "inventory: unsupported item catalog version %d (want %d)", doc.Version, CurrentVersion)
+	if doc.Version != CurrentVersion && doc.Version != MinVersion {
+		return nil, loaderr.Errorf("version", fmt.Sprintf("set version to %d or %d", MinVersion, CurrentVersion), "inventory: unsupported item catalog version %d (want %d..%d)", doc.Version, MinVersion, CurrentVersion)
+	}
+	if doc.Version == MinVersion && (doc.Renamed != nil || doc.Retired != nil) {
+		return nil, loaderr.Errorf("version", fmt.Sprintf("set version to %d to declare renamed or retired items, or remove the sections", CurrentVersion), "inventory: version %d does not support renamed or retired items (use version %d)", doc.Version, CurrentVersion)
 	}
 	if err := refuseExplicitZeroStack(data); err != nil {
 		return nil, err
 	}
 	yamlzero.Normalize(&doc)
-	return newCatalog(doc.Items)
+	var renamed map[string]string
+	if doc.Renamed != nil {
+		renamed = *doc.Renamed
+	}
+	var retired []Retirement
+	if doc.Retired != nil {
+		retired = *doc.Retired
+	}
+	return newCatalog(doc.Version, renamed, retired, doc.Items)
 }
 
-// refuseExplicitZeroStack rejects a written "maxStack: 0". ItemDef.MaxStack treats 0 as omitted and Encode leaves it out, so accepting the explicit spelling would make a load-and-save round trip drop the line.
+// refuseExplicitZeroStack rejects a written "maxStack: 0" or refund "count: 0". ItemDef.MaxStack and Grant.Count treat 0 as omitted and Encode leaves it out, so accepting the explicit spelling would make a load-and-save round trip drop the line.
 func refuseExplicitZeroStack(data []byte) error {
 	var stacks struct {
 		Items []struct {
 			ID       string `yaml:"id"`
 			MaxStack *int   `yaml:"maxStack"`
 		} `yaml:"items"`
+		Retired []struct {
+			ID     string `yaml:"id"`
+			Refund *struct {
+				Count *int `yaml:"count"`
+			} `yaml:"refund"`
+		} `yaml:"retired"`
 	}
 	if err := yaml.Unmarshal(data, &stacks); err != nil {
 		return fmt.Errorf("inventory: decode item catalog: %w", err)
@@ -158,12 +354,27 @@ func refuseExplicitZeroStack(data []byte) error {
 			return loaderr.Errorf(loaderr.Path("items", i, "maxStack"), fmt.Sprintf("set maxStack to an integer in [1, %d] or omit it for 1", MaxStackLimit), "inventory: item %q maxStack 0 must be in [1, %d] or omitted", it.ID, MaxStackLimit)
 		}
 	}
+	for i, r := range stacks.Retired {
+		if r.Refund != nil && r.Refund.Count != nil && *r.Refund.Count == 0 {
+			return loaderr.Errorf(loaderr.Path("retired", i, "refund", "count"), "set count to a positive integer or omit it for 1", "inventory: retired item %q refund count 0 must be positive or omitted", r.ID)
+		}
+	}
 	return nil
 }
 
-// Encode writes the catalog as deterministic 2-space YAML (definitions in catalog order, stats keys sorted) that Parse reads back unchanged.
+// Encode writes the catalog as deterministic 2-space YAML (definitions in catalog order, stats keys sorted, retired entries in catalog order) that Parse reads back unchanged. A version 1 catalog is written as version 1; a version 2 catalog adds its renamed and retired sections.
 func (c *Catalog) Encode() ([]byte, error) {
-	doc := catalogFile{Version: CurrentVersion, Items: c.items}
+	doc := catalogFile{Version: c.version, Items: c.items}
+	if c.version >= CurrentVersion {
+		if len(c.renamed) > 0 {
+			renamed := c.renamed
+			doc.Renamed = &renamed
+		}
+		if len(c.retired) > 0 {
+			retired := c.retired
+			doc.Retired = &retired
+		}
+	}
 	if doc.Items == nil {
 		doc.Items = []ItemDef{}
 	}
@@ -200,6 +411,27 @@ func (c *Catalog) Items() []ItemDef {
 	out := make([]ItemDef, len(c.items))
 	for i := range c.items {
 		out[i] = c.items[i].clone()
+	}
+	return out
+}
+
+// Version returns the catalog's format version, from MinVersion (1) to CurrentVersion (2).
+func (c *Catalog) Version() int { return c.version }
+
+// Renamed returns a copy of the catalog's rename map with chains followed, so every old ID maps to the item that defines it now.
+func (c *Catalog) Renamed() map[string]string {
+	out := make(map[string]string, len(c.rename))
+	for old, to := range c.rename {
+		out[old] = to
+	}
+	return out
+}
+
+// Retired returns copies of the catalog's retirement entries in catalog order.
+func (c *Catalog) Retired() []Retirement {
+	out := make([]Retirement, len(c.retired))
+	for i, r := range c.retired {
+		out[i] = r.clone()
 	}
 	return out
 }

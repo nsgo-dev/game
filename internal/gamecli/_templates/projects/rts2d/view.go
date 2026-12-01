@@ -15,6 +15,9 @@ import (
 	"github.com/nsgo-dev/nsgo/gamepad"
 )
 
+// firstFrameBackground is the color behind the battlefield, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+const firstFrameBackground = 0x0b1120
+
 // Root is the game's root NSGo component: a HUD bar, the battlefield drawn on a Canvas and driven by a fixed-step game.Loop, and the command bar, with the pause and result screens over them.
 func Root(cx *core.Scope) core.Node { return rootWith(cx, nil) }
 
@@ -103,7 +106,7 @@ func (g *rootSkirmish) hudNow() hudState {
 
 func (g *rootSkirmish) view(cx *core.Scope) core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x0b1120), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(firstFrameBackground), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
 		Children: []core.Node{
 			g.topBar(),
 			g.battlefield(),

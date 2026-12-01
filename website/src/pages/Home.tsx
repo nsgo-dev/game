@@ -7,7 +7,7 @@ import { ExampleMedia, mediaUrl } from '../components/Media'
 import { type FeaturedId, featured } from '../content/featured'
 import { isPlaygroundId } from '../content/playground'
 import type { PackageCategory, Snippet } from '../content/types'
-import { copies, count } from '../copy'
+import { copies, count, release } from '../copy'
 import { type Lang, pageHead, useLang } from '../i18n'
 import { repoTreeUrl } from '../links'
 import { CATEGORY_ORDER, PackageLink } from './Packages'
@@ -52,7 +52,7 @@ export function Home() {
           <div className="hero__copy rise">
             <span className="pill">
               <span className="pill__tag">Go 1.27+</span>
-              {home.eyebrow}
+              {release(home.eyebrow)}
             </span>
             <h1 id="home-title">
               <span>{home.title[0]}</span>
@@ -292,7 +292,7 @@ export function Home() {
         <div className="finale__cave cave reveal">
           <div className="finale__copy">
             <span className="px sprite-gem hover" aria-hidden="true" />
-            <h2 id="home-finale">{home.finalTitle}</h2>
+            <h2 id="home-finale">{release(home.finalTitle)}</h2>
             <p>{home.finalLead}</p>
             <div className="finale__actions">
               <LocaleLink page="doc" slug="getting-started" lang={lang} className="btn btn--primary btn--large">

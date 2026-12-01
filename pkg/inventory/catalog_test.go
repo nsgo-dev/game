@@ -63,6 +63,51 @@ func TestParseReadsDefinitions(t *testing.T) {
 	}
 }
 
+func TestParseReadsContentUpdates(t *testing.T) {
+	cat, err := inventory.Parse(readTestdata(t, "content-updates.yaml"))
+	if err != nil {
+		t.Fatalf("Parse content-updates.yaml: %v", err)
+	}
+	if cat.Version() != inventory.CurrentVersion {
+		t.Fatalf("Version = %d, want %d", cat.Version(), inventory.CurrentVersion)
+	}
+	if cat.Len() != 3 {
+		t.Fatalf("Len = %d, want 3", cat.Len())
+	}
+	renamed := cat.Renamed()
+	if renamed["rusty-sword"] != "copper-sword" || renamed["torch"] != "lantern" {
+		t.Fatalf("Renamed = %v", renamed)
+	}
+	renamed["rusty-sword"] = "changed"
+	if again := cat.Renamed(); again["rusty-sword"] != "copper-sword" {
+		t.Fatal("Renamed returned a map the catalog shares")
+	}
+	retired := cat.Retired()
+	if len(retired) != 2 || retired[0].ID != "torch" || retired[0].Replacement != "lantern" {
+		t.Fatalf("Retired = %+v", retired)
+	}
+	if retired[1].ID != "old-map" || retired[1].Refund == nil || retired[1].Refund.Item != "coin" || retired[1].Refund.Quantity() != 3 {
+		t.Fatalf("old-map retirement = %+v", retired[1])
+	}
+	*retired[1].Refund = inventory.Grant{Item: "lantern"}
+	if again := cat.Retired(); again[1].Refund.Item != "coin" {
+		t.Fatal("Retired returned entries the catalog shares")
+	}
+	if cat.Has("rusty-sword") || cat.Has("torch") {
+		t.Fatal("catalog still defines a removed item")
+	}
+}
+
+func TestParseReadsLegacyVersion1Catalog(t *testing.T) {
+	cat := testCatalog(t)
+	if cat.Version() != inventory.MinVersion {
+		t.Fatalf("Version = %d, want %d", cat.Version(), inventory.MinVersion)
+	}
+	if len(cat.Renamed()) != 0 || len(cat.Retired()) != 0 {
+		t.Fatalf("version 1 catalog declares content updates: %v %v", cat.Renamed(), cat.Retired())
+	}
+}
+
 func TestEncodeRoundTripsCanonicalYAML(t *testing.T) {
 	raw := readTestdata(t, "items.yaml")
 	cat := testCatalog(t)
@@ -91,7 +136,7 @@ func TestEncodeIsDeterministicForBuiltCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "version: 1\nitems:\n  - id: gem\n    stats:\n      a: 2\n      m: 3\n      z: 1\n"
+	want := "version: 2\nitems:\n  - id: gem\n    stats:\n      a: 2\n      m: 3\n      z: 1\n"
 	for range 5 {
 		out, err := cat.Encode()
 		if err != nil {
@@ -109,7 +154,7 @@ func TestEncodeIsDeterministicForBuiltCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != "version: 1\nitems: []\n" {
+	if string(out) != "version: 2\nitems: []\n" {
 		t.Fatalf("empty Encode = %q", out)
 	}
 	if _, err := inventory.Parse(out); err != nil {
@@ -119,25 +164,38 @@ func TestEncodeIsDeterministicForBuiltCatalog(t *testing.T) {
 
 func TestParseRejectsInvalidCatalogs(t *testing.T) {
 	cases := map[string]string{
-		"empty":           "  \n",
-		"no version":      "items: []\n",
-		"future version":  "version: 2\nitems: []\n",
-		"unknown field":   "version: 1\nitems:\n  - id: a\n    weight: 3\n",
-		"unknown top":     "version: 1\nitems: []\nextra: true\n",
-		"empty id":        "version: 1\nitems:\n  - name: x\n",
-		"space in id":     "version: 1\nitems:\n  - id: \"a b\"\n",
-		"duplicate id":    "version: 1\nitems:\n  - id: a\n  - id: a\n",
-		"negative stack":  "version: 1\nitems:\n  - id: a\n    maxStack: -1\n",
-		"zero stack":      "version: 1\nitems:\n  - id: a\n    maxStack: 0\n",
-		"huge stack":      "version: 1\nitems:\n  - id: a\n    maxStack: 2000000000\n",
-		"bad equip":       "version: 1\nitems:\n  - id: a\n    equip: \"left hand\"\n",
-		"empty tag":       "version: 1\nitems:\n  - id: a\n    tags: [\"\"]\n",
-		"duplicate tag":   "version: 1\nitems:\n  - id: a\n    tags: [x, x]\n",
-		"nan stat":        "version: 1\nitems:\n  - id: a\n    stats:\n      dmg: .nan\n",
-		"inf stat":        "version: 1\nitems:\n  - id: a\n    stats:\n      dmg: .inf\n",
-		"empty stat name": "version: 1\nitems:\n  - id: a\n    stats:\n      \"\": 1\n",
-		"trailing doc":    "version: 1\nitems: []\n---\nversion: 1\n",
-		"not a mapping":   "- 1\n- 2\n",
+		"empty":                       "  \n",
+		"no version":                  "items: []\n",
+		"future version":              "version: 3\nitems: []\n",
+		"version 1 renamed":           "version: 1\nrenamed:\n  a: b\nitems:\n  - id: b\n",
+		"version 1 retired":           "version: 1\nretired:\n  - id: a\nitems: []\n",
+		"version 1 empty renamed":     "version: 1\nrenamed: {}\nitems: []\n",
+		"unknown field":               "version: 1\nitems:\n  - id: a\n    weight: 3\n",
+		"unknown top":                 "version: 1\nitems: []\nextra: true\n",
+		"empty id":                    "version: 1\nitems:\n  - name: x\n",
+		"space in id":                 "version: 1\nitems:\n  - id: \"a b\"\n",
+		"duplicate id":                "version: 1\nitems:\n  - id: a\n  - id: a\n",
+		"negative stack":              "version: 1\nitems:\n  - id: a\n    maxStack: -1\n",
+		"zero stack":                  "version: 1\nitems:\n  - id: a\n    maxStack: 0\n",
+		"huge stack":                  "version: 1\nitems:\n  - id: a\n    maxStack: 2000000000\n",
+		"bad equip":                   "version: 1\nitems:\n  - id: a\n    equip: \"left hand\"\n",
+		"empty tag":                   "version: 1\nitems:\n  - id: a\n    tags: [\"\"]\n",
+		"duplicate tag":               "version: 1\nitems:\n  - id: a\n    tags: [x, x]\n",
+		"nan stat":                    "version: 1\nitems:\n  - id: a\n    stats:\n      dmg: .nan\n",
+		"inf stat":                    "version: 1\nitems:\n  - id: a\n    stats:\n      dmg: .inf\n",
+		"empty stat name":             "version: 1\nitems:\n  - id: a\n    stats:\n      \"\": 1\n",
+		"trailing doc":                "version: 1\nitems: []\n---\nversion: 1\n",
+		"not a mapping":               "- 1\n- 2\n",
+		"rename to missing":           "version: 2\nrenamed:\n  old: new\nitems: []\n",
+		"rename cycle":                "version: 2\nrenamed:\n  a: b\n  b: a\nitems: []\n",
+		"rename of defined":           "version: 2\nrenamed:\n  a: b\nitems:\n  - id: a\n  - id: b\n",
+		"retired and renamed":         "version: 2\nrenamed:\n  a: b\nretired:\n  - id: a\nitems:\n  - id: b\n",
+		"retired still defined":       "version: 2\nretired:\n  - id: a\nitems:\n  - id: a\n",
+		"duplicate retired":           "version: 2\nretired:\n  - id: a\n  - id: a\nitems: []\n",
+		"retired missing replacement": "version: 2\nretired:\n  - id: a\n    replacement: gone\nitems: []\n",
+		"retirement cycle":            "version: 2\nretired:\n  - id: a\n    replacement: b\n  - id: b\n    replacement: a\nitems: []\n",
+		"refund unknown item":         "version: 2\nretired:\n  - id: a\n    refund:\n      item: coin\nitems: []\n",
+		"refund zero count":           "version: 2\nretired:\n  - id: a\n    refund:\n      item: coin\n      count: 0\nitems:\n  - id: coin\n",
 	}
 	for name, src := range cases {
 		t.Run(name, func(t *testing.T) {

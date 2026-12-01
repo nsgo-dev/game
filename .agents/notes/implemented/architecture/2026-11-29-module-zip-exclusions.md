@@ -16,4 +16,4 @@ Moving the directories out of the repository would break the website and design 
 
 ## Consequences
 
-Root module downloads omit website and design trees. Tools that intentionally work inside those directories must address their nested module explicitly.
+Root module downloads omit website and design trees. Tools that intentionally work inside those directories must address their nested module explicitly. A repocheck test keeps the root module zip within a recorded size budget, so a tree that loses its boundary, or the module growing past what a download should carry, fails the suite ([Module zip size budget](../testing/2026-12-01-module-zip-budget.md)).

@@ -98,6 +98,8 @@ The button is on the title screen and in the pause menu. `SetMaster` fails only 
 
 On the web, browsers play no sound before the page's first user gesture. The first sound in Star Catcher follows a press of Start, so it is always allowed.
 
+For long tracks, set `Music.OnError` to learn when a file cannot load or decode. The callback receives a `*sound.MusicError`, which identifies the source and unwraps the platform error. Autoplay refusals are reported separately by `Music.Blocked` and can be retried with `Mixer.Unblock`.
+
 ## Test the sound
 
 The test platform plays sounds only in an environment that has audio, and decodes only the sources the test gives lengths to. `withSounds` sets both up:

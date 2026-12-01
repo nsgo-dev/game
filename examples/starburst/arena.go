@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/screen"
+	"github.com/nsgo-dev/game/pkg/spatial"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/nsgo/core"
@@ -53,12 +54,13 @@ const (
 	stressTargetBullets = 200
 	stressTargetOrbs    = 100
 
-	// Fixed-size spatial hash grid for O(N) zero-alloc circle collision queries.
-	gridCols  = 16
-	gridRows  = 9
-	gridCells = gridCols * gridRows
-	gridCellW = float32(ArenaWidth) / float32(gridCols)
-	gridCellH = float32(ArenaHeight) / float32(gridRows)
+	// gridCellSize is the edge of each spatial hash cell: the arena is 16 cells
+	// wide and 9 tall, matching the former intrusive collision grid.
+	gridCellSize = ArenaWidth / 16
+
+	swarmRadius    = 6.0
+	droneRadius    = 8.5
+	maxEnemyRadius = droneRadius
 
 	keyHoldDuration = 0.19
 )
@@ -89,6 +91,9 @@ type Player struct {
 
 // Enemy is a pooled hostile unit in the arena.
 type Enemy struct {
+	// id is the enemy's stable spatial hash identity, assigned on spawn and
+	// never reused, so compaction can move entries without invalidating it.
+	id        uint64
 	Kind      EnemyKind
 	X, Y      float32
 	VX, VY    float32
@@ -177,9 +182,14 @@ type Arena struct {
 	bullets []Bullet
 	orbs    []Orb
 
-	// Preallocated intrusive spatial grid for O(N) circle-circle collision queries.
-	cellHead  [gridCells]int
-	enemyNext [maxEnemies]int
+	// grid indexes the live enemies for O(1) bullet circle queries and
+	// nearest-target queries; it is rebuilt once after enemy movement.
+	grid *spatial.Hash[uint64]
+	// enemyIndex maps a stable enemy id to its current slot in enemies;
+	// compactEnemies keeps it current when dead enemies are dropped.
+	enemyIndex  map[uint64]int
+	nextEnemyID uint64
+	bulletHits  []uint64
 
 	// Quality is the preset the arena draws with: it scales particle budgets and bursts, and Effects draws the parallax starfield, the floor grid and screen flashes.
 	Quality quality.Preset
@@ -249,6 +259,9 @@ func NewArena(seed uint64) *Arena {
 		Quality:    quality.DefaultPreset(quality.High),
 		aimAssist:  input.AimAssist{Strength: 0.7},
 		aimTargets: make([]input.AimTarget2D, 0, maxEnemies),
+		grid:       spatial.NewHash[uint64](gridCellSize),
+		enemyIndex: make(map[uint64]int, maxEnemies),
+		bulletHits: make([]uint64, 0, 16),
 		Viewport:   gameViewport,
 		worldBounds: core.Bounds{
 			Origin: core.Point{X: 0, Y: 0},
@@ -305,6 +318,9 @@ func (a *Arena) Reset(seed uint64) {
 	a.enemies = a.enemies[:0]
 	a.bullets = a.bullets[:0]
 	a.orbs = a.orbs[:0]
+	a.grid.Clear()
+	clear(a.enemyIndex)
+	a.nextEnemyID = 0
 
 	a.Wave = 1
 	a.Score = 0
@@ -329,6 +345,7 @@ func (a *Arena) Reset(seed uint64) {
 	a.initStarfield()
 	a.initEmitters()
 	a.beginWave(1)
+	a.rebuildSpatialGrid()
 	a.rebuildBatch()
 }
 
@@ -347,6 +364,7 @@ func (a *Arena) SetStressMode(on bool) {
 	if a.StressMode == on {
 		if on {
 			a.ensureStressPopulation()
+			a.rebuildSpatialGrid()
 			a.rebuildBatch()
 		}
 		return
@@ -362,6 +380,7 @@ func (a *Arena) SetStressMode(on bool) {
 	a.Player.ShieldedStress = true
 	a.Player.InvulnTimer = 0
 	a.ensureStressPopulation()
+	a.rebuildSpatialGrid()
 	a.explosions.X = a.Player.X
 	a.explosions.Y = a.Player.Y
 	a.explosions.Burst(a.Quality.Particles(48))
@@ -854,25 +873,26 @@ func (a *Arena) executeNova() {
 	a.novaRingY = p.Y
 
 	blast := physics.Circle{X: p.X, Y: p.Y, R: novaBlastRadius}
-	write := 0
+	killed := false
 	for i := range a.enemies {
-		e := a.enemies[i]
+		e := &a.enemies[i]
 		ec := physics.Circle{X: e.X, Y: e.Y, R: e.Radius}
 		if hit := physics.TestCircleCircle(ec, blast); hit.Hit {
 			e.HP -= 3
 			e.HitFlash = 0.14
 			if e.HP <= 0 {
-				a.onEnemyDestroyed(e)
+				a.onEnemyDestroyed(*e)
+				killed = true
 				continue
 			}
 			// Push surviving armored drones outward along the contact normal.
 			e.VX += hit.NormalX * 190
 			e.VY += hit.NormalY * 190
 		}
-		a.enemies[write] = e
-		write++
 	}
-	a.enemies = a.enemies[:write]
+	if killed {
+		a.compactEnemies()
+	}
 
 	a.explosions.X = p.X
 	a.explosions.Y = p.Y
@@ -983,13 +1003,16 @@ func (a *Arena) spawnEnemyAt(kind EnemyKind, x, y float32) {
 	if a.spawnRNG.Bool() {
 		orbit = -1
 	}
+	id := a.nextEnemyID
+	a.nextEnemyID++
 	switch kind {
 	case EnemyDrone:
 		a.enemies = append(a.enemies, Enemy{
+			id:        id,
 			Kind:      EnemyDrone,
 			X:         x,
 			Y:         y,
-			Radius:    8.5,
+			Radius:    droneRadius,
 			Speed:     54 + float32(a.Wave)*2.2 + a.spawnRNG.Range32(0, 12),
 			Spin:      a.spawnRNG.Range32(-2.2, 2.2),
 			OrbitSign: orbit,
@@ -999,10 +1022,11 @@ func (a *Arena) spawnEnemyAt(kind EnemyKind, x, y float32) {
 		})
 	default:
 		a.enemies = append(a.enemies, Enemy{
+			id:        id,
 			Kind:      EnemySwarm,
 			X:         x,
 			Y:         y,
-			Radius:    6.0,
+			Radius:    swarmRadius,
 			Speed:     86 + float32(a.Wave)*3.0 + a.spawnRNG.Range32(0, 18),
 			OrbitSign: orbit,
 			HP:        1,
@@ -1110,36 +1134,41 @@ func (a *Arena) stepEnemies(dtSec float32) {
 	}
 }
 
+// rebuildSpatialGrid indexes every live enemy once after it has moved, so
+// bullet circle queries and the next step's nearest-target query share one
+// spatial hash instead of a second per-frame rebuild.
 func (a *Arena) rebuildSpatialGrid() {
-	for i := range a.cellHead {
-		a.cellHead[i] = -1
-	}
+	a.grid.Clear()
+	clear(a.enemyIndex)
 	for i := range a.enemies {
-		c := cellIndex(a.enemies[i].X, a.enemies[i].Y)
-		a.enemyNext[i] = a.cellHead[c]
-		a.cellHead[c] = i
+		e := &a.enemies[i]
+		a.enemyIndex[e.id] = i
+		r := core.Points(e.Radius)
+		a.grid.Insert(e.id, core.Bounds{
+			Origin: core.Point{X: core.Points(e.X) - r, Y: core.Points(e.Y) - r},
+			Size:   core.Size{Width: r * 2, Height: r * 2},
+		})
 	}
 }
 
-func cellCoord(x, y float32) (col, row int) {
-	col = int(x / gridCellW)
-	if col < 0 {
-		col = 0
-	} else if col >= gridCols {
-		col = gridCols - 1
+// compactEnemies drops enemies with no health and moves enemyIndex with the
+// survivors, so their stable ids keep resolving to their new slots.
+func (a *Arena) compactEnemies() {
+	write := 0
+	for i := range a.enemies {
+		e := a.enemies[i]
+		if e.HP > 0 {
+			if write != i {
+				a.enemies[write] = e
+				a.enemyIndex[e.id] = write
+			}
+			write++
+			continue
+		}
+		a.grid.Remove(e.id)
+		delete(a.enemyIndex, e.id)
 	}
-	row = int(y / gridCellH)
-	if row < 0 {
-		row = 0
-	} else if row >= gridRows {
-		row = gridRows - 1
-	}
-	return col, row
-}
-
-func cellIndex(x, y float32) int {
-	col, row := cellCoord(x, y)
-	return row*gridCols + col
+	a.enemies = a.enemies[:write]
 }
 
 func (a *Arena) stepBullets(dtSec float32) {
@@ -1157,41 +1186,42 @@ func (a *Arena) stepBullets(dtSec float32) {
 		}
 
 		bc := physics.Circle{X: b.X, Y: b.Y, R: b.Radius}
-		col, row := cellCoord(b.X, b.Y)
 		hitEnemy := false
 
-		// Probe the bullet's 3x3 neighborhood in the spatial grid using physics.TestCircleCircle.
-		for ry := max(0, row-1); ry <= min(gridRows-1, row+1) && !hitEnemy; ry++ {
-			rowOff := ry * gridCols
-			for cx := max(0, col-1); cx <= min(gridCols-1, col+1) && !hitEnemy; cx++ {
-				for ei := a.cellHead[rowOff+cx]; ei >= 0; ei = a.enemyNext[ei] {
-					e := &a.enemies[ei]
-					if e.HP <= 0 {
-						continue
-					}
-					ec := physics.Circle{X: e.X, Y: e.Y, R: e.Radius}
-					if contact := physics.TestCircleCircle(bc, ec); contact.Hit {
-						e.HP -= b.Damage
-						e.HitFlash = 0.11
-						e.VX += b.VX * 0.14
-						e.VY += b.VY * 0.14
-						a.sparks.X = contact.PointX
-						a.sparks.Y = contact.PointY
-						if a.StressMode {
-							a.sparks.Burst(a.Quality.Particles(2))
-						} else {
-							a.sparks.Burst(a.Quality.Particles(6))
-						}
-						if e.HP <= 0 {
-							a.onEnemyDestroyed(*e)
-							anyKilled = true
-						}
-						hitEnemy = true
-						break
-					}
+		// Probe the bullet's reach in the shared spatial hash, then run the
+		// exact circle test on each broad-phase candidate.
+		hits := a.grid.QueryCircle(core.Point{X: core.Points(b.X), Y: core.Points(b.Y)}, b.Radius+maxEnemyRadius, a.bulletHits[:0])
+		for _, id := range hits {
+			ei, exists := a.enemyIndex[id]
+			if !exists {
+				continue
+			}
+			e := &a.enemies[ei]
+			if e.HP <= 0 {
+				continue
+			}
+			ec := physics.Circle{X: e.X, Y: e.Y, R: e.Radius}
+			if contact := physics.TestCircleCircle(bc, ec); contact.Hit {
+				e.HP -= b.Damage
+				e.HitFlash = 0.11
+				e.VX += b.VX * 0.14
+				e.VY += b.VY * 0.14
+				a.sparks.X = contact.PointX
+				a.sparks.Y = contact.PointY
+				if a.StressMode {
+					a.sparks.Burst(a.Quality.Particles(2))
+				} else {
+					a.sparks.Burst(a.Quality.Particles(6))
 				}
+				if e.HP <= 0 {
+					a.onEnemyDestroyed(*e)
+					anyKilled = true
+				}
+				hitEnemy = true
+				break
 			}
 		}
+		a.bulletHits = hits[:0]
 
 		if !hitEnemy {
 			a.bullets[bWrite] = b
@@ -1201,14 +1231,7 @@ func (a *Arena) stepBullets(dtSec float32) {
 	a.bullets = a.bullets[:bWrite]
 
 	if anyKilled {
-		eWrite := 0
-		for i := range a.enemies {
-			if a.enemies[i].HP > 0 {
-				a.enemies[eWrite] = a.enemies[i]
-				eWrite++
-			}
-		}
-		a.enemies = a.enemies[:eWrite]
+		a.compactEnemies()
 	}
 }
 
@@ -1321,23 +1344,28 @@ func (a *Arena) stepOrbs(dtSec float32) {
 	a.orbs = a.orbs[:write]
 }
 
+// nearestEnemyIndex returns the slot of the live enemy whose bounds are closest
+// to the player. The grid was rebuilt after the previous step's movement, so
+// its entries hold the current positions; enemies killed afterwards were
+// removed from the grid and index when they were compacted. If the enemy slice
+// no longer matches the grid (a caller replaced it wholesale), rebuild first so
+// the answer never points at a stale slot.
 func (a *Arena) nearestEnemyIndex() int {
-	if len(a.enemies) == 0 {
+	if a.grid.Len() != len(a.enemies) {
+		a.rebuildSpatialGrid()
+	}
+	if a.grid.Len() == 0 {
 		return -1
 	}
-	px, py := a.Player.X, a.Player.Y
-	bestIdx := -1
-	bestDistSq := float32(math.MaxFloat32)
-	for i := range a.enemies {
-		dx := a.enemies[i].X - px
-		dy := a.enemies[i].Y - py
-		d2 := dx*dx + dy*dy
-		if d2 < bestDistSq {
-			bestDistSq = d2
-			bestIdx = i
-		}
+	id, _, ok := a.grid.Nearest(core.Point{X: core.Points(a.Player.X), Y: core.Points(a.Player.Y)}, math.MaxFloat32, nil)
+	if !ok {
+		return -1
 	}
-	return bestIdx
+	idx, exists := a.enemyIndex[id]
+	if !exists || idx < 0 || idx >= len(a.enemies) {
+		return -1
+	}
+	return idx
 }
 
 func (a *Arena) triggerFlash(c core.Color, alpha float32) {

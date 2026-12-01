@@ -53,7 +53,7 @@ quests:
 
 | 字段 | 含义 |
 | --- | --- |
-| `version` | 结构版本号，为 `1`（`quest.FormatVersion`） |
+| `version` | 结构版本号，为 `1`（`quest.MinVersion`）或 `2`（`quest.FormatVersion`，新增 `renamed` 与 `retired`） |
 | `id` | 任务 ID，在任务书内唯一，存档中也用它 |
 | `title`、`description` | 显示文本或本地化键；本包不读取 |
 | `requires` | 本任务开始前必须完成的任务 |
@@ -65,7 +65,7 @@ quests:
 
 每个目标包含 `id`（在所属任务内唯一）、`kind`（`collect`、`reach`、`defeat` 或 `talk`）、`target`（事件必须指明的物品、地点、敌人或角色 ID），以及可选的 `count`（默认 1）、`optional` 和 `text`。奖励包含可选的 `kind`（如 `item`、`xp` 或 `gold`）、`id` 和 `amount`（默认 1）。本包只报告奖励，因此奖励可以指向游戏定义的任何东西，包括背包物品或属性。
 
-`quest.Parse` 与 `quest.LoadFS` 会拒绝未知字段、错误的版本号、重复或为空的 ID、未知的目标类型、负数计数、指向不存在任务的前置条件以及前置条件环；所有错误都包装 `quest.ErrInvalidBook`。`quest.Encode` 以规范形式写回任务书：2 空格缩进的 YAML，字段顺序固定，`requires` 用流式写法、其余用块式写法，省略空列表和默认值，不含生成值。像上面示例那样已是规范形式的任务书，加载后再保存不会改变任何内容，而且 `quest.Parse(quest.Encode(book))` 总是等于解析得到的任务书。其他形式的文件会被写成规范形式，YAML 注释不会保留，因此给设计者看的说明请写在 `description` 或 `text` 里。
+`quest.Parse` 与 `quest.LoadFS` 会拒绝未知字段、错误的版本号、重复或为空的 ID、未知的目标类型、负数计数、指向不存在任务的前置条件、前置条件环，以及指向当前任务或目标、无法解析到当前对象或形成环的 `renamed`、`retired` 条目；所有错误都包装 `quest.ErrInvalidBook`。version 1 任务书没有 `renamed` 与 `retired` 两节，并仍以 version 1 写回，已有文件可以逐字节往返。`quest.Encode` 以规范形式写回任务书：2 空格缩进的 YAML，字段顺序固定，`requires` 与 `retired.quests` 用流式写法、其余用块式写法，省略空列表和默认值，不含生成值。像上面示例那样已是规范形式的任务书，加载后再保存不会改变任何内容，而且 `quest.Parse(quest.Encode(book))` 总是等于解析得到的任务书。其他形式的文件会被写成规范形式，YAML 注释不会保留，因此给设计者看的说明请写在 `description` 或 `text` 里。
 
 ## 运行任务
 
@@ -151,6 +151,38 @@ if err := log.Restore(s.Quests); err != nil {
 log.StartReady()
 ```
 
-`Restore` 在改动任何状态前先检查整个快照，并且不发送任何更新。它会拒绝（返回 `ErrInvalidSnapshot`）错误的版本号、任务书中已不存在的任务或目标、超出目标范围的进度，以及 Log 不可能达到的进度：前置任务不在快照中（或前置任务不是 `repeatable` 却未完成）的任务、带有进度的已放弃任务、`ordered` 任务中越过未完成必需目标的进度，以及必需目标已全部完成却仍为 Active 的任务。内容更新删除或重命名了任务或目标、调低了计数或新增了前置条件时，注册一个 `save.Migration` 改写旧快照。
+`Restore` 在改动任何状态前先检查整个快照，并且不发送任何更新。它会拒绝（返回 `ErrInvalidSnapshot`）错误的版本号、任务书中已不存在的任务或目标、超出目标范围的进度，以及 Log 不可能达到的进度：前置任务不在快照中（或前置任务不是 `repeatable` 却未完成）的任务、带有进度的已放弃任务、`ordered` 任务中越过未完成必需目标的进度，以及必需目标已全部完成却仍为 Active 的任务。内容更新删除或重命名了任务或目标时，在 version 2 任务书中声明并用 `RestoreContent` 恢复（见[发布后变更内容](#发布后变更内容)）；快照本身的结构变化仍需 `save.Migration`。
 
 在游戏开始记录任务之前写下的存档槽，缺失的字段会解码为零值 `quest.Snapshot`；`Restore` 把它当作没有任何进度，把所有任务重置为 `Inactive`。
+
+## 发布后变更内容
+
+线上游戏会在版本之间重命名和停用任务与目标，而变更之前的存档仍引用旧 ID。version 2 任务书声明这些变化，`RestoreContent` 按声明恢复：
+
+```yaml
+version: 2
+renamed:
+  quests:
+    old-welcome: welcome
+  objectives:
+    - quest: welcome
+      from: old-meet-elder
+      to: meet-elder
+retired:
+  quests: [old-quest]
+  objectives:
+    - quest: welcome
+      id: old-marker
+      replacement: meet-elder
+quests:
+  - id: welcome
+    autoStart: true
+    objectives:
+      - id: meet-elder
+        kind: talk
+        target: elder
+```
+
+`renamed.quests` 把旧任务 ID 映射到当前 ID，链式映射会被跟随。`renamed.objectives` 在以其当前 ID 命名的任务内重命名目标：`from` 不能是该任务当前定义的目标，`to` 必须能解析到一个当前目标。`retired.quests` 列出任务书不再定义的任务，其存档记录被丢弃。`retired.objectives` 列出当前任务内停用的目标：`replacement` 把进度移到该目标，没有 `replacement` 的条目丢弃进度。version 1 任务书没有这两节，仍然有效。
+
+`Log.RestoreContent` 按声明恢复快照并返回 `RestoreReport`：重命名、停用或完成的任务对应一条 `QuestChange`（`From`、`To`、存档的 `State`、结果 `NewState` 与存档进度），重命名、替换、丢弃或截断的进度对应一条 `ObjectiveChange`（`Quest`、`From`、`To`、存档的 `Progress` 与恢复后的 `Count`）。超过调低后目标 `count` 的进度会被截断到新计数；如果因此让一个 Active 任务的必需目标全部完成，任务会变为 `Completed`，游戏可据报告发放奖励。被停用任务的记录连同进度一起丢弃。变更后的任务书仍无法达到的其他快照（例如新增的前置任务从未开始，或 `ordered` 任务中较早的必需目标被无替换停用而后续仍有进度）仍会失败，需要 `save.Migration`。`Log.Restore` 保持严格，`Log.SavePartContent` 在 `save.Game` 的 part 内应用声明并把每份报告传给回调。

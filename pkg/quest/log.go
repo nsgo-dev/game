@@ -3,6 +3,7 @@ package quest
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -208,6 +209,12 @@ func cloneBook(b *Book) Book {
 		q.Objectives = slices.Clone(q.Objectives)
 		q.Rewards = slices.Clone(q.Rewards)
 		out.Quests[i] = q
+	}
+	if b.Renamed != nil {
+		out.Renamed = &Renames{Quests: maps.Clone(b.Renamed.Quests), Objectives: slices.Clone(b.Renamed.Objectives)}
+	}
+	if b.Retired != nil {
+		out.Retired = &Retirements{Quests: slices.Clone(b.Retired.Quests), Objectives: slices.Clone(b.Retired.Objectives)}
 	}
 	return out
 }

@@ -2,6 +2,7 @@ package gamecli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,5 +36,34 @@ func TestDoctorReportsModuleAndDefaultID(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("findings=%+v missing %q", got, want)
 		}
+	}
+}
+
+func TestDoctorReportsMalformedGoMod(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module [broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := doctor(dir)
+	if len(got) != 1 || !strings.Contains(got[0].Message, "cannot parse module file") {
+		t.Fatalf("findings=%+v", got)
+	}
+}
+
+func TestDoctorDoesNotTreatReplaceAsRequirement(t *testing.T) {
+	dir := t.TempDir()
+	mod := "module example.com/replace-only\n\ngo 1.27.3\n\nreplace github.com/nsgo-dev/game => ../game\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := doctor(dir)
+	var required bool
+	for _, finding := range got {
+		if finding.Message == "the game module is not required" {
+			required = true
+		}
+	}
+	if !required {
+		t.Fatalf("findings=%+v", got)
 	}
 }

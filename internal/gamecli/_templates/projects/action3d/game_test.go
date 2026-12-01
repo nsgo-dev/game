@@ -1,10 +1,13 @@
 package main
 
 import (
+	"math"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/physics3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 )
 
 // step is one fixed step of the game's loop.
@@ -266,4 +269,49 @@ func BenchmarkStep(b *testing.B) {
 		}
 		g.step(bt.next(g), step)
 	}
+}
+
+// TestTheCameraSpringArmClearsACorner places a pillar corner just beside the camera's arm, close enough that the lens would clip it and far enough off the line that a center ray misses, and checks that the sphere cast pulls the camera in and keeps the lens clear of the corner.
+func TestTheCameraSpringArmClearsACorner(t *testing.T) {
+	g := newTestGame(t)
+	g.hero.pos, g.hero.prevPos = math3d.Vec3{}, math3d.Vec3{}
+	g.camYaw, g.prevCamYaw = math.Pi/4, math.Pi/4
+	target := math3d.Vec3{Y: cameraLift}
+
+	// The camera the arm would give without collision, then the pillar corner just off its line beside the camera. The offset is perpendicular to the arm, so the camera is the segment's closest point to the corner and the ray still misses.
+	orbit := scene3d.NewOrbitController(target, cameraDistance)
+	orbit.SetAngles(g.camYaw, cameraPitch)
+	want := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, 1, cameraNear, cameraFar)
+	orbit.Apply(want)
+	const cornerGap = 0.05 // the corner's distance from the arm's line, inside cameraProbeRadius
+	off := float32(cornerGap / math.Sqrt2)
+	corner := math3d.Vec3{X: want.Pos.X + off, Y: want.Pos.Y, Z: want.Pos.Z - off}
+	const pillarHalf = 0.6
+	center := math3d.Vec3{X: corner.X + pillarHalf, Y: 3, Z: corner.Z - pillarHalf}
+	half := math3d.Vec3{X: pillarHalf, Y: 3, Z: pillarHalf}
+	g.world = physics3d.NewWorld()
+	g.world.AddBody(physics3d.NewStaticBody(physics3d.BoxShape(physics3d.Box{HalfExtents: p3(half)}), p3(center)))
+
+	if _, ok := g.world.RaycastFirst(p3(target), p3(want.Pos)); ok {
+		t.Fatal("a ray along the arm hits the pillar, so the corner no longer tests what a ray misses")
+	}
+	if gap := boxGap(want.Pos, center, half); gap > cameraProbeRadius {
+		t.Fatalf("the unpulled camera sits %v from the pillar, beyond the probe's %v", gap, cameraProbeRadius)
+	}
+
+	cam := g.camera(1, 1)
+	if pulled := target.Sub(cam.Pos).Len(); pulled >= cameraDistance {
+		t.Fatalf("the camera stayed %v from the hero, want it pulled in from %v", pulled, cameraDistance)
+	}
+	if gap := boxGap(cam.Pos, center, half); gap < cameraProbeRadius-0.01 {
+		t.Fatalf("the camera sits %v from the pillar, inside the probe's %v", gap, cameraProbeRadius)
+	}
+}
+
+// boxGap is the distance from p to the box at c with half extents half, and zero when p is inside it.
+func boxGap(p, c, half math3d.Vec3) float32 {
+	dx := max(0, abs32(p.X-c.X)-half.X)
+	dy := max(0, abs32(p.Y-c.Y)-half.Y)
+	dz := max(0, abs32(p.Z-c.Z)-half.Z)
+	return float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
 }

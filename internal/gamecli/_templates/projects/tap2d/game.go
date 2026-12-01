@@ -17,6 +17,8 @@ const (
 	actionTap  = "tap"
 	bestKey    = "best"
 	bestPrefix = "tap2d"
+	// firstFrameBackground is the color behind the arena, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+	firstFrameBackground = 0x111827
 )
 
 type bestScore struct {
@@ -55,7 +57,7 @@ func Root(cx *core.Scope) core.Node {
 	g.actions.WatchGamepads(cx)
 	loop := &game.Loop{Rate: 60, Update: g.update, Draw: func(float64) { g.frame.Update(func(n uint64) uint64 { return n + 1 }) }}
 	loop.Run(cx)
-	return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(0x111827)}, Children: []core.Node{
+	return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(firstFrameBackground)}, Children: []core.Node{
 		core.Show{
 			When: func() bool { return g.saveNotice.Get().diagnostic.Code != "" },
 			Then: g.saveNoticeView,

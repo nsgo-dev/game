@@ -193,7 +193,7 @@ func DialWebSocketResume(rawURL string, token []byte, resume string) (*WebSocket
 	return DialWebSocketWith(rawURL, DialOptions{Token: token, Resume: resume})
 }
 
-// ResumeToken returns an opaque credential for the current session, empty before the first welcome. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialWebSocketResume presents it.
+// ResumeToken returns an opaque credential for the current session, empty before the first welcome on a fresh join. A client created with DialWebSocketResume reports the stored token until the first welcome replaces it. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialWebSocketResume presents it.
 func (wt *WebSocketTransport) ResumeToken() string {
 	if wt == nil {
 		return ""
@@ -1164,6 +1164,16 @@ func (s *WebSocketServer) Kick(peer PeerID, reason string) error {
 	}
 	link.shutdown(wsClosePayload(wsCloseKicked, reason), time.Now().Add(wsCloseFlushTimeout))
 	return nil
+}
+
+// ExtendGrace gives peer's session a grace period of at least d from its drop, clamped to Auth.MaxGracePeriod when that is nonzero. A game calls it to keep one peer's seat longer than Auth.GracePeriod, for example a ranked match that allows a dropped player more time to come back. Called while the peer is connected, it sets the window for its next drop; called inside its grace period, it extends the current one. It never shortens a window, and a non-positive d does nothing. ExtendGrace returns ErrUnknownPeer for an ID with no session (including a handshake still in Verify) and ErrClosed once the server is closed.
+func (s *WebSocketServer) ExtendGrace(peer PeerID, d time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	return s.table.extendGrace(peer, d)
 }
 
 // SetInboxLimits bounds the packets the server keeps until Recv takes them (see InboxLimits). A client whose queued reliable packets would pass InboxLimits.Reliable has its session ended, as if it had left.

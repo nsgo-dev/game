@@ -60,7 +60,7 @@ Running the command as `nsgo game` through NSGo's generic extension mechanism (a
 
 ### doctor
 
-Run `go tool game doctor` from a project root, or pass its directory. It checks that `go.mod` declares the pinned `game` and `nsgo` tools and that both modules resolve, validates `game.yaml`, checks its agreement with `nsgo.yaml`, flags default `dev.nsgo.*` IDs, and reports release targets that need another host. With Apple presets it also runs the same release-readiness checks used by the editor. Human output is one `file: severity: message; fix: ...` finding per line. `-json` writes stable finding objects for agents and editor integrations. Errors exit 1, warnings and notes exit 0.
+Run `go tool game doctor` from a project root, or pass its directory. It parses `go.mod` and checks that it declares the pinned `game` and `nsgo` tools (including block-form `tool (...)` declarations) and that both modules resolve, validates `game.yaml`, checks its agreement with `nsgo.yaml`, flags default `dev.nsgo.*` IDs, and reports release targets that need another host. With Apple presets it also runs the same release-readiness checks used by the editor. Human output is one `file: severity: message; fix: ...` finding per line. `-json` writes stable finding objects for agents and editor integrations. Errors exit 1, warnings and notes exit 0.
 
 ### Project CLI extensions
 

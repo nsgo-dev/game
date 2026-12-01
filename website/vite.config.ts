@@ -4,6 +4,7 @@ import viteReact from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { siteContent } from './plugins/content.ts'
 import { llmsTxt } from './plugins/llms.ts'
+import { releaseVersionDefine } from './plugins/release.ts'
 import { PLAYGROUND_BUILDS } from './src/content/playground.ts'
 import { NON_DEFAULT_LANGS } from './src/locales.ts'
 import { LLMS_FULL, LLMS_INDEX } from './src/links.ts'
@@ -19,6 +20,7 @@ export default defineConfig({
   base,
   define: { __SITE_ORIGIN__: JSON.stringify(origin) },
   plugins: [
+    releaseVersionDefine(),
     siteContent(),
     llmsTxt({ origin }),
     tanstackStart({

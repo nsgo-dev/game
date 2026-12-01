@@ -51,13 +51,14 @@ Movement uses responsive platformer feel: short coyote time (`~100 ms`), jump in
   1. `background` (tilelayer): Atmospheric cave masonry, arches, and crystal clusters.
   2. `terrain` (tilelayer): Three interconnected chambers designed so every gap is `≤ 3` tiles wide and every vertical rise is `≤ 2` tiles high:
      - **Chamber 1 — Entrance Alcove** (cols `1–11`): Safe mossy floor, starter one-way bridge with first gem, and entry ledge.
-     - **Chamber 2 — Sunken Crystal Cavern** (cols `12–26`): Two lava pits spanned by wooden bridges, a central island patrolled by `slime_1`, and an upper timber bridge holding a gem pair.
+     - **Chamber 2 — Sunken Crystal Cavern** (cols `12–26`): Two lava pits spanned by wooden bridges, a polyline ramp out of the first pit to the central island, a central island patrolled by `slime_1`, and an upper timber bridge holding a gem pair.
      - **Chamber 3 — Upper Shrine** (cols `27–38`): Patrol floor guarded by `slime_2`, a bonus gem tucked in the lower-right alcove, and ascending bridges leading up to the exit portal ledge.
   3. `objects` (objectgroup):
      - `spawn` (1): Explorer start position in Chamber 1.
      - `gem` (8): Collectible cave gems (`value: 100` each; `800` max gem score).
      - `slime` (2): Patrolling enemies with `patrolMinX`, `patrolMaxX`, and `speed` custom properties.
      - `goal` (1): Exit portal at the Upper Shrine.
+  4. `collision` (objectgroup, hidden): A `ground` polyline drawn as a slope from the first lava pit's ledge to the central island, which the game turns into static terrain with `tilemap.ObjectLayer.PhysicsBodies`.
 
 ## 5. Sprites, Animations & Bitmap Font
 

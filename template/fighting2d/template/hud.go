@@ -14,6 +14,9 @@ var (
 	panelColor = core.RGBA(0x0f172a, 0.88)
 )
 
+// firstFrameBackground is the color behind the arena, which nsgo.yaml's launch screen matches so a cold start does not flash a different color.
+const firstFrameBackground = 0x05060a
+
 // render is the game's view: the arena Canvas, which hears touch, the mouse and focused keys for the first player, under the native HUD and menus.
 func (g *fightingGame) render() core.Node {
 	arena := core.View{
@@ -35,7 +38,7 @@ func (g *fightingGame) render() core.Node {
 	}
 	g.controls.attach(&arena)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x05060a)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(firstFrameBackground)},
 		Children: []core.Node{
 			arena,
 			core.Show{When: func() bool { s := g.screen.Get(); return s == screenFight || s == screenPaused || s == screenReconnect }, Then: func(*core.Scope) core.Node { return g.fightHUD() }},

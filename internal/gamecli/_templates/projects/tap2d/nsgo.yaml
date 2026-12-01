@@ -5,9 +5,9 @@ game: true
 
 # Match the first frame so iOS and Android 12+ do not flash a platform default splash.
 launch_screen:
-  background: "#10162b"
+  background: "#111827"
   dark:
-    background: "#10162b"
+    background: "#111827"
 
 # macOS and iOS use assets/AppIcon.icon, or assets/AppIcon.icns on macOS; the
 # other targets, and Apple ones without those, use assets/Icon.png.

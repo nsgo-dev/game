@@ -12,7 +12,7 @@ or, without the `game` tool, `nsgo init -template github.com/nsgo-dev/game/templ
 
 ## What it shows
 
-- **Orbit camera.** A [`scene3d.OrbitController`](scene3d.md) follows the hero at a fixed height and distance, turns when the player turns it, and moves in front of any wall between it and the hero, found with a [physics3d](physics3d.md) raycast.
+- **Orbit camera.** A [`scene3d.OrbitController`](scene3d.md) follows the hero at a fixed height and distance, turns when the player turns it, and moves in front of any wall between it and the hero, found by sweeping a [physics3d](physics3d.md) sphere along the camera's arm, so the lens keeps clear of a wall corner that a center ray alone would let it clip.
 - **Character movement.** Each actor is a `physics3d.CharacterController` capsule in a world of static boxes: running relative to the camera, jumping onto a ledge too high to step up, and a door whose body leaves the world when it opens.
 - **Animation blended by a state machine.** Run, jump, attack, flinch and fall clips play on a rig of boxes through an [`anim3d.StateMachine`](anim3d.md). Its locomotion state blends idle into run by the actor's speed with an `anim3d.BlendSpace1D`, conditional transitions start the jump when the actor leaves the ground and return to locomotion when a swing ends, and each blow lands on the attack clip's `hit` event, so the animation decides when a hit happens.
 - **Melee enemies.** Enemies chase the hero inside their sight and leash, wind up a slow swing that a hit from the hero interrupts, and walk home when the hero gets away.

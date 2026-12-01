@@ -33,7 +33,7 @@
 
 `go run github.com/nsgo-dev/game/cmd/game@latest new -list` 由命令自身打印同样的列表，默认模板排在最前。
 
-每个模板都在 `nsgo.yaml` 中设置了与首帧一致的 `launch_screen.background` 及暗色值，避免 iOS 和 Android 12+ 启动时闪过明亮或平台默认画面。游戏有标志时可再添加透明的 `image`。
+每个模板都在 `nsgo.yaml` 中设置了与首帧一致的 `launch_screen.background` 及暗色值，避免 iOS 和 Android 12+ 启动时闪过明亮或平台默认画面。每个模板都有测试在启动背景与首帧颜色不一致时失败。游戏有标志时可再添加透明的 `image`。
 
 ## 用模板创建项目
 

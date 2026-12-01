@@ -98,6 +98,8 @@ func (s *starCatcher) soundButton() core.Node {
 
 在 Web 上，页面收到用户的第一次操作之前，浏览器不播放任何声音。Star Catcher 的第一个声音总在按下 Start 之后，所以总是被允许的。
 
+对于较长的音乐，设置 `Music.OnError` 可以获知文件无法加载或解码的情况。回调接收 `*sound.MusicError`，它标识出错的音源并通过 `Unwrap` 提供平台错误。自动播放被拒绝时会单独反映在 `Music.Blocked` 中，可用 `Mixer.Unblock` 重试。
+
 ## 测试声音
 
 测试平台只在有音频的环境里播放声音，并且只解码测试给出了时长的音源。`withSounds` 同时设置这两项：

@@ -9,7 +9,7 @@ export const zhTwPages: PagesCopy = {
     "search": "搜尋"
   },
   "home": {
-    "eyebrow": "v0.1.0 · 純 Go",
+    "eyebrow": "{version} · 純 Go",
     "title": [
       "用 Go 寫遊戲，",
       "一份程式碼跑遍六個平台"
@@ -99,7 +99,7 @@ export const zhTwPages: PagesCopy = {
     ],
     "requirements": "需要 Go 1.27+ 與 NSGo v0.4.0+；建置 iOS 需要 macOS 與 Xcode。",
     "migrate": "從其他引擎遷移：",
-    "finalTitle": "v0.1.0 現已發布，用純 Go 打造並發布你的遊戲",
+    "finalTitle": "{version} 現已發布，用純 Go 打造並發布你的遊戲",
     "finalLead": "每個套件都有完整指南，並在 API 穩定性政策中標明穩定或實驗狀態。從範本開始，或瀏覽以 NSGo Game 打造的作品展示。",
     "finalStart": "閱讀快速開始",
     "finalShowcase": "瀏覽作品展示"

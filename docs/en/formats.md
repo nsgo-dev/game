@@ -1707,23 +1707,22 @@ cues:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `items.yaml` | `version: 1` | `inventory.Parse`, `inventory.Catalog.Encode` | [inventory](inventory.md) |
+| Any `.yaml` file the game loads, such as `items.yaml` | `version: 1` (items) or `version: 2` (items with `renamed` and `retired`) | `inventory.Parse`, `inventory.Catalog.Encode` | [inventory](inventory.md) |
 
 ```yaml
-version: 1
+version: 2
+renamed:
+  rusty-sword: copper-sword
+retired:
+  - id: torch
+    replacement: lantern
+  - id: old-map
 items:
-  - id: potion
-    name: items.potion.name
-    icon: asset:icons/potion.png
-    maxStack: 20
-    tags: [consumable, healing]
-    stats:
-      heal: 25
-  - id: iron-helm
-    name: items.iron-helm.name
-    equip: head
-    stats:
-      armor: 3
+  - id: copper-sword
+    name: items.copper-sword.name
+    equip: weapon
+  - id: lantern
+    name: items.lantern.name
 ```
 
 <!-- format: quest -->
@@ -1731,10 +1730,23 @@ items:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `village.yaml` | `version: 1` | `quest.Parse`, `quest.Encode` | [quest](quest.md) |
+| Any `.yaml` file the game loads, such as `village.yaml` | `version: 1` (quests) or `version: 2` (quests with `renamed` and `retired`) | `quest.Parse`, `quest.Encode` | [quest](quest.md) |
 
 ```yaml
-version: 1
+version: 2
+renamed:
+  quests:
+    old-welcome: welcome
+  objectives:
+    - quest: welcome
+      from: old-meet-elder
+      to: meet-elder
+retired:
+  quests: [old-quest]
+  objectives:
+    - quest: welcome
+      id: old-marker
+      replacement: meet-elder
 quests:
   - id: welcome
     title: quest.welcome.title
@@ -3353,7 +3365,7 @@ These formats are JSON: a program writes most of them for itself, and the rest a
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Inside a save slot, as JSON or YAML | `version: 1` | `quest.Log.Snapshot`, `quest.Log.Restore` | [quest](quest.md) |
+| Inside a save slot, as JSON or YAML | `version: 1` | `quest.Log.Snapshot`, `quest.Log.Restore`, `quest.Log.RestoreContent` | [quest](quest.md) |
 
 ```json
 {"version":1,"quests":[{"id":"find-key","state":"active","progress":{"rats":3}},{"id":"intro","state":"completed"}]}
