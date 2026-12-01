@@ -9,3 +9,4 @@
 
 - `game/pkg/online/achievements`: bump `CurrentVersion` from 1 to 2 (`MinVersion = 1`, `ProgressVersion = 1`) and change `Platforms.Steam` from `string` to `SteamTarget` supporting bare string shorthand and version-2 `{achievement, stat, thresholds}` mappings while remaining lossless for version-1 files (#1764).
 - `game/pkg/online/leaderboard`: bump `CurrentVersion` from 1 to 2 (`MinVersion = 1`) and change `Board.Steam` from `string` to `SteamBoard` supporting bare string shorthand and version-2 `{name, sort, display, upload}` mappings while remaining lossless for version-1 catalogs (#1764).
+- `game/pkg/online/steam`: add an internal mutex to `Platform` for thread-safe stat/achievement calls, making `Platform` non-comparable (#1764).
