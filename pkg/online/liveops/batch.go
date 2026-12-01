@@ -615,6 +615,10 @@ func (b *BatchProvider) Send(ev Event) error {
 	}
 	b.metaMu.Unlock()
 
+	if b.isChildMode() {
+		return ErrChildModeRestricted
+	}
+
 	select {
 	case b.inbox <- queuedEvent{gen: gen, ev: ev}:
 		return nil
@@ -632,6 +636,9 @@ func (b *BatchProvider) sendSync(ev Event) error {
 	raw = append(raw, '\n')
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.isChildMode() {
+		return ErrChildModeRestricted
+	}
 	f, e := os.OpenFile(b.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if e != nil {
 		return e
@@ -871,7 +878,7 @@ func (b *BatchProvider) run() {
 			}
 		}
 	doneDrain:
-		if len(batch) == 0 {
+		if len(batch) == 0 || b.isChildMode() {
 			return
 		}
 		if err := b.appendEventsToDisk(batch); err != nil {
@@ -937,7 +944,7 @@ func (b *BatchProvider) run() {
 				}
 			}
 		persist:
-			if len(batch) == 0 {
+			if len(batch) == 0 || b.isChildMode() {
 				continue
 			}
 			if err := b.appendEventsToDisk(batch); err != nil {

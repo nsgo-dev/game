@@ -109,15 +109,63 @@ func TestAgeGatePersistsAndFailsClosed(t *testing.T) {
 		}
 	}
 
-	// Storage write failure must fail closed and never retain an unpersisted Adult band.
-	failMem := &ageMem{v: map[string]string{}, err: errors.New("disk full")}
-	fg := NewAgeGate(failMem, "")
+	// Storage write failure must fail closed and never expose an unpersisted Adult band
+	// even while store.Set is executing.
+	var fg *AgeGate
+	observedChildDuringSet := false
+	failStore := &callbackAgeStore{
+		set: func(string, string) error {
+			observedChildDuringSet = fg.ChildMode()
+			return errors.New("disk full")
+		},
+	}
+	fg = NewAgeGate(failStore, "")
 	if err := fg.SetBand(Adult); err == nil {
 		t.Fatal("expected storage write error")
+	}
+	if !observedChildDuringSet {
+		t.Fatal("ChildMode must remain true while SetBand(Adult) is persisting and before it succeeds")
 	}
 	if !fg.ChildMode() {
 		t.Fatal("failed SetBand(Adult) must fail closed in ChildMode")
 	}
+
+	// Re-entrant OnChange callbacks reading ChildMode/Band and unsubscribing must not deadlock.
+	reent := NewAgeGate(&ageMem{v: map[string]string{}}, "")
+	var unsub func()
+	var seenBand AgeBand
+	var seenChild bool
+	unsub = reent.OnChange(func(b AgeBand, child bool) {
+		seenBand = b
+		seenChild = reent.ChildMode()
+		_, _ = reent.Band()
+		unsub()
+	})
+	if err := reent.SetBand(Adult); err != nil {
+		t.Fatal(err)
+	}
+	if seenBand != Adult || seenChild {
+		t.Fatalf("re-entrant callback saw band=%q child=%v, want adult/false", seenBand, seenChild)
+	}
+}
+
+type callbackAgeStore struct {
+	get func(string) (string, bool)
+	set func(string, string) error
+}
+
+func (s *callbackAgeStore) Get(k string) (string, bool) {
+	if s.get != nil {
+		return s.get(k)
+	}
+	return "", false
+}
+
+func (s *callbackAgeStore) Set(k, v string) error {
+	if s.set != nil {
+		return s.set(k, v)
+	}
+	return nil
 }
 
 func TestAgeBandsAndBoundaries(t *testing.T) {
@@ -335,6 +383,9 @@ func TestAgeGatePlatformSignalHook(t *testing.T) {
 	}
 	if _, ok := (PlatformAgeSignal{Available: true, LowerBound: 18, UpperBound: 12}).AgeBand(); ok {
 		t.Fatal("inverted range must not resolve")
+	}
+	if _, ok := (PlatformAgeSignal{Available: true, LowerBound: 18, UpperBound: -1}).AgeBand(); ok {
+		t.Fatal("negative UpperBound must not resolve")
 	}
 
 	m := &ageMem{v: map[string]string{}}
@@ -820,5 +871,110 @@ func TestPurchasesBuyAndOpenURLRequireParentalGateInChildMode(t *testing.T) {
 	app.Settle()
 	if !opened || len(app.OpenedURLs) != 2 {
 		t.Fatalf("adult OpenURL without gate opened=%v urls=%v", opened, app.OpenedURLs)
+	}
+
+	// 6. Disallowed or invalid URL schemes fail closed immediately without invoking ParentalGate.
+	if err := ageGate.SetBand(Under13); err != nil {
+		t.Fatal(err)
+	}
+	for _, badURL := range []string{"", "javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi"} {
+		gateCalled := false
+		opened = true
+		OpenURL(cx, badURL, ageGate, func(done func(bool)) {
+			gateCalled = true
+			done(true)
+		}, func(ok bool) { opened = ok })
+		app.Settle()
+		if gateCalled || opened || len(app.OpenedURLs) != 2 {
+			t.Fatalf("OpenURL(%q) gateCalled=%v opened=%v urls=%v, want false/false", badURL, gateCalled, opened, app.OpenedURLs)
+		}
+	}
+}
+
+func TestChildModeClearsAppleSignInEmailAndFullName(t *testing.T) {
+	sv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/signin/identity":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"account": "apple-kid-1",
+				"session": "sess-apple-1",
+				"token":   "tok-apple-1",
+				"expires": time.Now().Add(time.Hour),
+			})
+		case "/v1/refresh":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"account": "apple-kid-1",
+				"token":   "svc-tok-1",
+				"expires": time.Now().Add(time.Hour),
+			})
+		case "/v1/link/identity":
+			w.WriteHeader(http.StatusOK)
+		case "/v1/me":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"account": "apple-kid-1",
+				"guest":   false,
+			})
+		default:
+			http.Error(w, "unexpected path "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer sv.Close()
+
+	var acct *Account
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		ageGate := NewAgeGateWithOptions(AgeGateOptions{
+			Storage: cx.Storage(),
+			Region:  "US",
+		})
+		_ = ageGate.SetBand(Under13)
+		acct = NewAccountForScope(cx, AccountOptions{
+			URL:     sv.URL,
+			AgeGate: ageGate,
+		})
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, SignInWithApple: true, Lifecycle: core.LifecycleActive}))
+
+	var mu sync.Mutex
+	var gotReqs []nsgotest.AppleSignInRequest
+	app.AppleSignIn = func(req nsgotest.AppleSignInRequest) (core.AppleCredential, error) {
+		mu.Lock()
+		gotReqs = append(gotReqs, req)
+		mu.Unlock()
+		return core.AppleCredential{User: "apple-u1", IdentityToken: "id-tok-1"}, nil
+	}
+
+	runAsync := func(fn func() error) error {
+		done := make(chan error, 1)
+		go func() { done <- fn() }()
+		for {
+			select {
+			case err := <-done:
+				return err
+			default:
+				app.Settle()
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
+
+	if err := runAsync(func() error {
+		return acct.SignInWithApple(context.Background(), core.AppleSignInOptions{Email: true, FullName: true})
+	}); err != nil {
+		t.Fatalf("SignInWithApple in child mode: %v", err)
+	}
+	if err := runAsync(func() error {
+		return acct.LinkWithApple(context.Background(), core.AppleSignInOptions{Email: true, FullName: true})
+	}); err != nil {
+		t.Fatalf("LinkWithApple in child mode: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(gotReqs) != 2 {
+		t.Fatalf("captured %d Apple sign-in requests, want 2", len(gotReqs))
+	}
+	for i, req := range gotReqs {
+		if req.Email || req.FullName {
+			t.Fatalf("request %d retained PII scopes in child mode: %+v", i, req)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package gameui
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -160,11 +161,14 @@ func (s *AgeGateScreen) Open() {
 	s.bumpRev()
 }
 
-// Close hides the screen without modifying stored state.
+// Close hides the screen and clears transient birth-date inputs without modifying stored state.
 func (s *AgeGateScreen) Close() {
 	if s == nil {
 		return
 	}
+	s.yearInput = ""
+	s.monthInput = ""
+	s.dayInput = ""
 	if s.shown != nil {
 		s.shown.Set(false)
 	}
@@ -232,7 +236,7 @@ func (s *AgeGateScreen) Submit() error {
 		b, err := s.gate.SetBirthDate(y, time.Month(m), d)
 		if err != nil {
 			s.lastErr = err
-			if err == liveops.ErrInvalidBirthDate {
+			if errors.Is(err, liveops.ErrInvalidBirthDate) {
 				s.errMsg = resolveConsentString(s.catalog, s.locale, s.text.InvalidDate, AgeGateKeyInvalidDate, def.InvalidDate)
 			} else {
 				s.errMsg = resolveConsentString(s.catalog, s.locale, s.text.SaveError, AgeGateKeySaveError, def.SaveError)

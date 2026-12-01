@@ -232,12 +232,12 @@ func TestParentalGateChallengeSolveWrongRotateAndMaxAttempts(t *testing.T) {
 		t.Fatalf("results = %v, want [true]", results)
 	}
 
-	// Exhausting MaxAttempts (2 wrong answers) closes gate with false.
+	// Exhausting MaxAttempts (2 wrong answers, including empty input) closes gate with false.
 	app.Post(func() {
 		pg.Ask(func(passed bool) { results = append(results, passed) })
 	})
 	app.Settle()
-	app.Press("id:parental-gate-key-1")
+	// Empty submission must count against MaxAttempts and never bypass the gate.
 	app.Press("id:parental-gate-submit")
 	app.Press("id:parental-gate-key-2")
 	app.Press("id:parental-gate-submit")
@@ -247,6 +247,23 @@ func TestParentalGateChallengeSolveWrongRotateAndMaxAttempts(t *testing.T) {
 	if len(results) != 2 || results[1] {
 		t.Fatalf("results = %v, want [true false]", results)
 	}
+
+	// Built-in generator produces valid arithmetic challenges and rotates on wrong answer.
+	builtin := gameui.NewParentalGate(gameui.ParentalGateConfig{MaxAttempts: 3})
+	builtin.Ask(func(bool) {})
+	first := builtin.Challenge()
+	if first.Prompt == "" || first.Answer == "" {
+		t.Fatalf("built-in challenge empty: %+v", first)
+	}
+	builtin.SetAnswer("0")
+	if builtin.Submit() {
+		t.Fatal("zero should never solve built-in arithmetic challenge")
+	}
+	second := builtin.Challenge()
+	if second.Prompt == "" || second.Prompt == first.Prompt {
+		t.Fatalf("built-in challenge did not rotate: first=%q second=%q", first.Prompt, second.Prompt)
+	}
+	builtin.Cancel()
 
 	// Cancel closes gate with false.
 	app.Post(func() {
@@ -347,6 +364,25 @@ func TestConsentScreenChildModeLocksRestrictedPurposes(t *testing.T) {
 	}
 	if !consent.Allowed(liveops.CrashPurpose) {
 		t.Fatal("crash purpose should be granted after AcceptAll")
+	}
+
+	// Switching an existing ConsentScreen into child mode immediately forces Draft(restricted) to false.
+	dynGate := liveops.NewAgeGateWithOptions(liveops.AgeGateOptions{Region: "US"})
+	_ = dynGate.SetBand(liveops.Adult)
+	dynConsent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+		Policy:  "2026-11",
+		Regime:  liveops.OptIn,
+		AgeGate: dynGate,
+	})
+	defer dynConsent.Close()
+	dynScreen := gameui.NewConsentScreen(gameui.ConsentScreenConfig{Consent: dynConsent})
+	dynScreen.SetDraft(liveops.AnalyticsPurpose, true)
+	if !dynScreen.Draft(liveops.AnalyticsPurpose) {
+		t.Fatal("adult draft should be true before switching to child mode")
+	}
+	_ = dynGate.SetBand(liveops.Under13)
+	if dynScreen.Draft(liveops.AnalyticsPurpose) {
+		t.Fatal("Draft(analytics) must report false once child mode activates")
 	}
 }
 

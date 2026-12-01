@@ -3,7 +3,6 @@ package gameui
 import (
 	"crypto/rand"
 	"io"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -143,11 +142,18 @@ func (g *ParentalGate) randInt(min, max int) int {
 	if span <= 1 {
 		return min
 	}
-	n, err := rand.Int(g.rnd, big.NewInt(int64(span)))
-	if err != nil {
-		return min
+	// Rejection sampling over single bytes avoids modulo bias and keeps math/big out of pkg/gameui.
+	limit := 256 - (256 % span)
+	var b [1]byte
+	for range 32 {
+		if _, err := io.ReadFull(g.rnd, b[:]); err != nil {
+			return min
+		}
+		if v := int(b[0]); v < limit {
+			return min + v%span
+		}
 	}
-	return min + int(n.Int64())
+	return min
 }
 
 func (g *ParentalGate) nextChallenge() ParentalChallenge {
@@ -312,7 +318,17 @@ func (g *ParentalGate) Submit() bool {
 		return false
 	}
 	def := DefaultParentalGateText()
-	g.challenge = g.nextChallenge()
+	prevPrompt := g.challenge.Prompt
+	next := g.nextChallenge()
+	if g.generator == nil {
+		for range 8 {
+			if next.Prompt != prevPrompt {
+				break
+			}
+			next = g.nextChallenge()
+		}
+	}
+	g.challenge = next
 	g.answer = ""
 	g.errMsg = resolveConsentString(g.catalog, g.locale, g.text.WrongAnswer, ParentalGateKeyWrongAnswer, def.WrongAnswer)
 	g.bumpRev()

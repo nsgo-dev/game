@@ -246,7 +246,7 @@ func (s PlatformAgeSignal) AgeBand() (AgeBand, bool) {
 		}
 		return "", false
 	}
-	if s.LowerBound < 0 || (s.UpperBound > 0 && s.UpperBound < s.LowerBound) {
+	if s.LowerBound < 0 || s.UpperBound < 0 || (s.UpperBound > 0 && s.UpperBound < s.LowerBound) {
 		return "", false
 	}
 	if s.LowerBound == 0 && s.UpperBound == 0 {
@@ -332,6 +332,7 @@ type ageChangeListener struct {
 type AgeGate struct {
 	mu             sync.Mutex
 	storage        AgeStorage
+	coreBacked     bool
 	key            string
 	consentAge     int
 	forceChildMode bool
@@ -371,15 +372,17 @@ func NewAgeGateWithOptions(opts AgeGateOptions) *AgeGate {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	_, coreBacked := store.(coreAgeStorage)
 	g := &AgeGate{
 		storage:        store,
+		coreBacked:     coreBacked,
 		key:            key,
 		consentAge:     consentAge,
 		forceChildMode: opts.ForceChildMode,
 		platformSignal: opts.PlatformSignal,
 		now:            nowFn,
 	}
-	g.syncFromStoreLocked()
+	g.loadFromStoreLocked()
 	return g
 }
 
@@ -423,6 +426,16 @@ func (g *AgeGate) SetClock(now func() time.Time) {
 }
 
 func (g *AgeGate) syncFromStoreLocked() {
+	// core.Storage touches the single-goroutine NSGo reactive runtime on GetItem, so
+	// read methods that may run on background goroutines (such as Account or BatchProvider)
+	// must read the mutex-protected cached state populated at construction and SetBand.
+	if g.storage == nil || g.coreBacked {
+		return
+	}
+	g.loadFromStoreLocked()
+}
+
+func (g *AgeGate) loadFromStoreLocked() {
 	if g.storage == nil {
 		return
 	}
@@ -556,7 +569,7 @@ func (g *AgeGate) NeedsPrompt() bool {
 // ForceChildMode is enabled, no valid band is stored, the stored record is corrupt, or the
 // stored band is below the configured digital-consent age.
 func (g *AgeGate) ChildMode() bool {
-	if g == nil {
+	if g == nil || g.forceChildMode {
 		return true
 	}
 	g.mu.Lock()
@@ -587,18 +600,20 @@ func (g *AgeGate) SetBand(b AgeBand) error {
 		g.mu.Unlock()
 		return err
 	}
-	prevRecord := g.record
-	prevLoaded := g.loaded
-	prevCorrupt := g.corrupt
 	prevLastRaw := g.lastRaw
 	prevHasLastRaw := g.hasLastRaw
 	store := g.storage
 	key := g.key
 	newIsChild := g.forceChildMode || b.BelowConsentAge(g.consentAge)
 
-	g.record = r
-	g.loaded = true
-	g.corrupt = false
+	// Update in-memory state immediately when there is no store or when entering/staying in
+	// child mode (fail closed immediately). For non-child bands backed by storage, wait until
+	// store.Set succeeds so concurrent readers never observe an unpersisted non-child band.
+	if store == nil || newIsChild {
+		g.record = r
+		g.loaded = true
+		g.corrupt = false
+	}
 	listeners := slices.Clone(g.listeners)
 	g.mu.Unlock()
 
@@ -609,6 +624,9 @@ func (g *AgeGate) SetBand(b AgeBand) error {
 		if err == nil {
 			g.mu.Lock()
 			if g.lastRaw == prevLastRaw && g.hasLastRaw == prevHasLastRaw {
+				g.record = r
+				g.loaded = true
+				g.corrupt = false
 				g.lastRaw = rawStr
 				g.hasLastRaw = true
 			}
@@ -616,12 +634,6 @@ func (g *AgeGate) SetBand(b AgeBand) error {
 			g.mu.Unlock()
 		} else {
 			g.mu.Lock()
-			if !newIsChild {
-				// Fail closed on save failure: never keep an unpersisted adult/non-child band in memory.
-				g.record = prevRecord
-				g.loaded = prevLoaded
-				g.corrupt = prevCorrupt
-			}
 			listeners = slices.Clone(g.listeners)
 			g.mu.Unlock()
 			if newIsChild {
@@ -761,7 +773,7 @@ func OpenURL(cx *core.Scope, u string, ageGate *AgeGate, parentalGate ParentalGa
 			done(opened)
 		}
 	}
-	if cx == nil {
+	if cx == nil || core.CheckURL(u) != nil {
 		answer(false)
 		return
 	}

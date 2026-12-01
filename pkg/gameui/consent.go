@@ -201,6 +201,9 @@ func (s *ConsentScreen) Draft(p liveops.Purpose) bool {
 	if s == nil {
 		return false
 	}
+	if s.consent != nil && s.consent.ChildRestricted(p) {
+		return false
+	}
 	return s.draft[p]
 }
 
@@ -422,7 +425,7 @@ func (s *ConsentScreen) overlay() core.Node {
 	for _, spec := range s.consent.Purposes() {
 		p := spec.Purpose
 		pTitle, pDesc := resolveConsentPurposeCopy(s.catalog, s.locale, spec)
-		checked := s.draft[p]
+		checked := s.draft[p] && !s.consent.ChildRestricted(p)
 		stateLabel := deniedText
 		toggleBg := theme.Background
 		toggleBorder := theme.Border
