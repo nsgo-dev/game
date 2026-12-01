@@ -1761,6 +1761,11 @@ strings:
   datatable.pickRefPlaceholder: Select {table}…
   datatable.renameRefsAction: Rewrite References
   datatable.renameRefsBanner: Renamed "{old}" → "{new}". Update {count} reference(s) across {files} table(s)?
+  datatable.rpgCat.actors: Actors
+  datatable.rpgCat.classes: Classes
+  datatable.rpgCat.enemies: Enemies
+  datatable.rpgCat.skills: Skills
+  datatable.rpgCat.troops: Troops
   datatable.saveTable: Save Table
   datatable.sortAsc: asc
   datatable.sortBy: Sort by {col}

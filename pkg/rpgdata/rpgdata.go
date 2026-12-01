@@ -250,7 +250,7 @@ type Enemy struct {
 	Actions []EnemyAction `yaml:"actions,omitempty"`
 }
 
-// Stat returns the enemy's value for name, checking the shorthand fields ("hp", "attack", "defense") and falling back to Stats.
+// Stat returns the enemy's value for name, checking Stats first and falling back to the shorthand fields ("hp", "attack", "defense").
 func (e Enemy) Stat(name string) int {
 	if v, ok := e.Stats[name]; ok {
 		return v
@@ -852,7 +852,11 @@ func compileLevelExpr(src string, requirePositive bool, maxLevel int) (*expr.Exp
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, fmt.Errorf("at level %d: non-finite result %v", lvl, v)
 		}
-		if requirePositive && int(math.Round(v)) < 1 {
+		n, ok := roundToInt(v)
+		if !ok {
+			return nil, fmt.Errorf("at level %d: result %v overflows int", lvl, v)
+		}
+		if requirePositive && n < 1 {
 			return nil, fmt.Errorf("at level %d: result %v rounds below 1", lvl, v)
 		}
 	}
@@ -1173,10 +1177,14 @@ func (c Class) StatAt(name string, level int) int {
 			return 0
 		}
 		v, err := evalLevelExpr(e, level)
-		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		if err != nil {
 			return 0
 		}
-		return int(math.Round(v))
+		n, ok := roundToInt(v)
+		if !ok {
+			return 0
+		}
+		return n
 	}
 	return 0
 }
@@ -1206,6 +1214,9 @@ func (c Class) ExperienceForNext(level int) int {
 	if c.LevelXP <= 0 {
 		return 0
 	}
+	if level > math.MaxInt/c.LevelXP {
+		return math.MaxInt
+	}
 	return level * c.LevelXP
 }
 
@@ -1220,6 +1231,9 @@ func (c Class) TotalExperienceFor(level int) int {
 		if need <= 0 {
 			break
 		}
+		if need > math.MaxInt-total {
+			return math.MaxInt
+		}
 		total += need
 	}
 	return total
@@ -1227,14 +1241,26 @@ func (c Class) TotalExperienceFor(level int) int {
 
 func evalExpFormula(e *expr.Expr, level int) int {
 	v, err := evalLevelExpr(e, level)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+	if err != nil {
 		return 0
 	}
-	n := int(math.Round(v))
-	if n < 1 {
+	n, ok := roundToInt(v)
+	if !ok || n < 1 {
 		return 0
 	}
 	return n
+}
+
+func roundToInt(v float64) (int, bool) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	r := math.Round(v)
+	const maxIntPlusOne = float64(math.MaxInt/2+1) * 2
+	if r < float64(math.MinInt) || r >= maxIntPlusOne {
+		return 0, false
+	}
+	return int(r), true
 }
 
 // SkillsLearnedAt returns the IDs of the skills the class learns on reaching level, in the order the class lists them.

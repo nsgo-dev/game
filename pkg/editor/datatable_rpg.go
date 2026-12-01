@@ -472,6 +472,9 @@ func (r *rpgDataTableState) applyCell(row int, col string, val datatable.Value) 
 			s.Name = val.Display()
 		case "scope":
 			s.Scope = val.Display()
+			if s.Scope != rpgdata.ScopeRandomEnemies {
+				s.TargetCount = 0
+			}
 		case "formula":
 			s.Formula = val.Display()
 		case "cost":

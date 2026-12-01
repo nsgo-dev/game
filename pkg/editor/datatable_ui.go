@@ -101,7 +101,7 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				}
 				name := filepath.Base(path)
 				if cat := ed.DataTableRPGCategory(); cat != "" {
-					return name + " [" + cat + "]"
+					return name + " [" + dataTableRPGCategoryLabel(ed, cat) + "]"
 				}
 				if rt := ed.DataTableRowType(); rt != nil {
 					return name + " (" + rt.Name() + ")"
@@ -334,10 +334,11 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 					if cat == active {
 						variant = specBtnSecondary
 					}
+					catLabel := dataTableRPGCategoryLabel(ed, cat)
 					tabs = append(tabs, specPanelButton(p, specPanelButtonSpec{
 						TestID:   "datatable-rpg-cat-" + cat,
-						Text:     cat,
-						Label:    cat,
+						Text:     catLabel,
+						Label:    catLabel,
 						Variant:  variant,
 						Compact:  true,
 						Disabled: disabled,
@@ -349,11 +350,11 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				return core.View{
 					TestID: "datatable-rpg-categories",
 					Style: core.Style{
-						Direction:   core.Row,
-						AlignItems:  core.AlignCenter,
-						Gap:         specSpace4,
-						Padding:     core.Edges{Top: specSpace4, Left: specSpace16, Right: specSpace16},
-						FlexShrink:  core.NoShrink,
+						Direction:  core.Row,
+						AlignItems: core.AlignCenter,
+						Gap:        specSpace4,
+						Padding:    core.Edges{Top: specSpace4, Left: specSpace16, Right: specSpace16},
+						FlexShrink: core.NoShrink,
 					},
 					Children: tabs,
 				}
@@ -362,6 +363,15 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 	}
 
 	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, rpgCategoryBar, errorBanner, renameBanner, grid)
+}
+
+func dataTableRPGCategoryLabel(ed *Editor, cat string) string {
+	switch cat {
+	case "classes", "actors", "skills", "enemies", "troops":
+		return ed.T("datatable.rpgCat." + cat)
+	default:
+		return cat
+	}
 }
 
 func dataTableSortOrderLabel(ed *Editor, order SortOrder) string {

@@ -1761,6 +1761,11 @@ strings:
   datatable.pickRefPlaceholder: 选择 {table}…
   datatable.renameRefsAction: 更新引用
   datatable.renameRefsBanner: 已将“{old}”重命名为“{new}”。是否更新 {files} 张表中的 {count} 处引用？
+  datatable.rpgCat.actors: 角色
+  datatable.rpgCat.classes: 职业
+  datatable.rpgCat.enemies: 敌人
+  datatable.rpgCat.skills: 技能
+  datatable.rpgCat.troops: 敌群
   datatable.saveTable: 保存数据表
   datatable.sortAsc: 升序
   datatable.sortBy: 按 {col} 排序

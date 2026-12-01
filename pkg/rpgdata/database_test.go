@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -226,11 +227,11 @@ func TestCategoryFilesDirAndFSRoundTrip(t *testing.T) {
 func TestLoadDirBrokenReferencesReportFileAndPath(t *testing.T) {
 	baseFS := func() fstest.MapFS {
 		return fstest.MapFS{
-			"rpg/skills.yaml": {Data: []byte("version: 1\nskills:\n  - id: slash\n    name: Slash\n    scope: one_enemy\n")},
+			"rpg/skills.yaml":  {Data: []byte("version: 1\nskills:\n  - id: slash\n    name: Slash\n    scope: one_enemy\n")},
 			"rpg/classes.yaml": {Data: []byte("version: 1\nclasses:\n  - id: knight\n    name: Knight\n    skills:\n      - id: slash\n        level: 1\n    traits:\n      - iron_will\n")},
-			"rpg/actors.yaml": {Data: []byte("version: 1\nactors:\n  - id: alaric\n    name: Alaric\n    class: knight\n    equipment:\n      weapon: broadsword\n")},
+			"rpg/actors.yaml":  {Data: []byte("version: 1\nactors:\n  - id: alaric\n    name: Alaric\n    class: knight\n    equipment:\n      weapon: broadsword\n")},
 			"rpg/enemies.yaml": {Data: []byte("version: 1\nenemies:\n  - id: goblin\n    name: Goblin\n    hp: 15\n    drops: goblin_pouch\n    actions:\n      - skill: slash\n        weight: 5\n")},
-			"rpg/troops.yaml": {Data: []byte("version: 1\ntroops:\n  - id: ambush\n    members:\n      - enemy: goblin\n        x: 0\n        y: 0\n")},
+			"rpg/troops.yaml":  {Data: []byte("version: 1\ntroops:\n  - id: ambush\n    members:\n      - enemy: goblin\n        x: 0\n        y: 0\n")},
 		}
 	}
 
@@ -632,5 +633,52 @@ func TestPerCategoryFileRoundTripsAndRefusals(t *testing.T) {
 	}
 	if _, err := rpgdata.LoadDir(t.TempDir()); err == nil {
 		t.Fatal("LoadDir accepted empty directory")
+	}
+}
+
+func TestProgressionAndFormulaOverflowAndNaNSafety(t *testing.T) {
+	// Formula overflowing int must be rejected deterministically across architectures.
+	if _, err := rpgdata.Parse([]byte("version: 1\nclasses:\n  - id: huge\n    expCurve:\n      formula: '1e30'\n")); err == nil {
+		t.Fatal("expected expCurve.formula overflowing int to be refused")
+	}
+	if _, err := rpgdata.Parse([]byte("version: 1\nclasses:\n  - id: huge\n    statCurves:\n      hp: '1e30'\n")); err == nil {
+		t.Fatal("expected statCurves formula overflowing int to be refused")
+	}
+
+	// Unvalidated Class methods handle huge formulas and int multiplication overflow safely.
+	hugeClass := rpgdata.Class{
+		ID:         "huge",
+		LevelXP:    math.MaxInt/2 + 1,
+		StatCurves: map[string]string{"hp": "1e30"},
+	}
+	if got := hugeClass.StatAt("hp", 1); got != 0 {
+		t.Fatalf("StatAt overflow = %d, want 0", got)
+	}
+	if got := hugeClass.ExperienceForNext(3); got != math.MaxInt {
+		t.Fatalf("ExperienceForNext overflow = %d, want MaxInt", got)
+	}
+	if got := hugeClass.TotalExperienceFor(5); got != math.MaxInt {
+		t.Fatalf("TotalExperienceFor overflow = %d, want MaxInt", got)
+	}
+
+	// Progression.NeedForNext and AddExperience saturate cleanly without wrapping negative.
+	p := rpgdata.NewProgression(3, 5, math.MaxInt/2+1)
+	if got := p.NeedForNext(); got != math.MaxInt {
+		t.Fatalf("NeedForNext overflow = %d, want MaxInt", got)
+	}
+	p = rpgdata.NewProgression(5, 5, 10)
+	p.AddExperience(math.MaxInt - 10)
+	p.AddExperience(100)
+	if p.Experience != math.MaxInt || p.Experience < 0 {
+		t.Fatalf("AddExperience at cap wrapped: got %d, want MaxInt", p.Experience)
+	}
+
+	// NaN in ActionCondition.Matches and EvalFormulaMap is handled safely.
+	cond := rpgdata.ActionCondition{Kind: rpgdata.ConditionHPRatio, MinRatio: 0, MaxRatio: 1}
+	if cond.Matches(1, math.NaN(), nil) {
+		t.Fatal("hp_ratio condition matched NaN")
+	}
+	if _, err := rpgdata.EvalFormulaMap("a.attack", map[string]float64{"attack": math.NaN()}, nil); err == nil {
+		t.Fatal("EvalFormulaMap accepted NaN result")
 	}
 }

@@ -3,6 +3,7 @@ package rpgdata
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -153,6 +154,9 @@ func (p Progression) NeedForNext() int {
 	if p.LevelXP <= 0 {
 		return 0
 	}
+	if p.Level > math.MaxInt/p.LevelXP {
+		return math.MaxInt
+	}
 	return p.Level * p.LevelXP
 }
 
@@ -161,9 +165,16 @@ func (p *Progression) AddExperience(xp int) []int {
 	if p == nil || xp <= 0 {
 		return nil
 	}
-	p.Experience += xp
+	if xp > math.MaxInt-p.Experience {
+		p.Experience = math.MaxInt
+	} else {
+		p.Experience += xp
+	}
 	var levels []int
 	for need := p.NeedForNext(); need > 0 && p.Experience >= need; need = p.NeedForNext() {
+		if p.Level == math.MaxInt {
+			break
+		}
 		p.Experience -= need
 		p.Level++
 		levels = append(levels, p.Level)

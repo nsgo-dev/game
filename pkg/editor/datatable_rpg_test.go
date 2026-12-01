@@ -199,4 +199,11 @@ enemies:
 	if got := ed.DataTableRPGCategory(); got != "enemies" {
 		t.Fatalf("category after clicking enemies tab = %q, want enemies", got)
 	}
+
+	// Verify Chinese localization translates RPG category tabs.
+	ed.SetLanguage(editor.LanguageChinese)
+	app.Settle()
+	if !app.Exists("text:敌人") || !app.Exists("text:职业") || !app.Exists("text:敌群") {
+		t.Fatal("expected localized Chinese RPG category tab labels")
+	}
 }

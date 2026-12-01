@@ -393,7 +393,9 @@ func (e *Editor) SaveDataTableFile(path string) error {
 	}
 	e.table.path = path
 	e.table.fromDisk = true
-	e.table.rowType = e.DataTableRowTypeFor(path)
+	if e.table.rpg == nil {
+		e.table.rowType = e.DataTableRowTypeFor(path)
+	}
 	e.table.lastErr = nil
 	e.tableSaved = append([]byte(nil), data...)
 	e.filesRev++
