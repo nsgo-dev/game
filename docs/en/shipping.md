@@ -195,6 +195,15 @@ GOFLAGS=-tags=release go tool nsgo build -channel store -target macos,windows,li
 
 Pass `-installers=false` if you only want the raw unpacked app directories on desktop targets. Pass `-run` to launch a built package immediately on this machine, a connected device, or a local web server.
 
+### Asset delivery and package caps
+
+When an export preset in `game.yaml` declares `delivery` (`main`, `subpackages`, `remote`, and `caps`), `go tool game release` validates the group mapping against `resources/` before building, lays out each built target directory after `nsgo build`, and enforces the preset's `caps` (`main` and `total` packaged bytes, excluding `remote`):
+
+- On mini-program targets (`miniprogram_*`), subpackage asset groups move into `subpackages/<name>/resources/` and their declarations are merged deterministically into `app.json` or `game.json` alongside NSGo's `nsgo-app` module subpackage.
+- On web, desktop, and mobile targets without subpackages, `subpackages` collapse into the main package so one `game.yaml` serves every target.
+- Groups listed under `remote` are removed from the built package and written to `<output>/remote/<target>/` with content-hashed filenames and a canonical `remote.yaml` manifest for CDN hosting (`assets.WithRemote`).
+- If either `caps.main` or `caps.total` is exceeded, `game release` fails and prints the exceeded byte counts alongside the largest files per package. See [Asset delivery](project.md#asset-delivery) and [Assets](assets.md#delivery-per-export-preset) for the YAML format and runtime `SubpackageHost` loading.
+
 ## Sample game builds
 
 Prebuilt playable packages of Cave Run (`examples/caverun`), built with `go tool game release`, are attached to every release on [GitHub Releases](https://github.com/nsgo-dev/game/releases) (see the **Sample game (Cave Run)** section of the [latest release](https://github.com/nsgo-dev/game/releases/latest)):

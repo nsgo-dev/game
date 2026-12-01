@@ -109,6 +109,7 @@ type Manager struct {
 	cx               *core.Scope
 	fs               fs.FS
 	remote           *remoteLoader
+	subpackages      *subpackageLoader
 	sizes            map[string]int64
 	itemRetries      int
 	itemRetryBackoff time.Duration

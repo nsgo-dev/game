@@ -640,12 +640,119 @@ type AssetDelivery struct {
 	Caps *AssetCaps `yaml:"caps,omitempty"`
 }
 
-// AssetCaps are the package size limits of one export preset, in bytes; 0 leaves a limit unset.
+// AssetCaps are the package size limits of one export preset, in bytes; 0 leaves a limit unset. In YAML each field accepts either an integer byte count or a byte-size string such as 4MiB, 30MiB, 512KiB, 4MB or 1024B.
 type AssetCaps struct {
 	// Main is the largest size of the main package in bytes.
 	Main int64 `yaml:"main,omitempty" schema:"minimum=0"`
 	// Total is the largest size of all packages together in bytes.
 	Total int64 `yaml:"total,omitempty" schema:"minimum=0"`
+}
+
+// UnmarshalYAML decodes an AssetCaps mapping whose main and total fields may be integer bytes or byte-size strings such as 4MiB or 30MiB, refusing unknown or duplicate keys.
+func (c *AssetCaps) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: asset delivery caps must be a mapping", value.Line)
+	}
+	seen := make(map[string]bool, 2)
+	for i := 0; i+1 < len(value.Content); i += 2 {
+		k := value.Content[i]
+		v := value.Content[i+1]
+		if k.Kind == yaml.AliasNode && k.Alias != nil {
+			k = k.Alias
+		}
+		if v.Kind == yaml.AliasNode && v.Alias != nil {
+			v = v.Alias
+		}
+		if seen[k.Value] {
+			return fmt.Errorf("line %d: duplicate key %q in asset delivery caps", k.Line, k.Value)
+		}
+		seen[k.Value] = true
+		switch k.Value {
+		case "main":
+			n, err := decodeCapBytes(v)
+			if err != nil {
+				return fmt.Errorf("line %d: caps.main: %w", v.Line, err)
+			}
+			c.Main = n
+		case "total":
+			n, err := decodeCapBytes(v)
+			if err != nil {
+				return fmt.Errorf("line %d: caps.total: %w", v.Line, err)
+			}
+			c.Total = n
+		default:
+			return fmt.Errorf("line %d: field %s not found in type project.AssetCaps", k.Line, k.Value)
+		}
+	}
+	return nil
+}
+
+func decodeCapBytes(n *yaml.Node) (int64, error) {
+	if n.Kind != yaml.ScalarNode {
+		return 0, fmt.Errorf("must be an integer byte count or byte-size string such as 4MiB")
+	}
+	if n.Tag == "!!null" {
+		return 0, nil
+	}
+	if n.Tag == "!!int" {
+		var v int64
+		if err := n.Decode(&v); err != nil {
+			return 0, err
+		}
+		return v, nil
+	}
+	if n.Tag == "!!str" {
+		return parseByteSize(n.Value)
+	}
+	return 0, fmt.Errorf("invalid byte size %q; use integer bytes or a unit such as 4MiB", n.Value)
+}
+
+func parseByteSize(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("empty byte size")
+	}
+	if s[0] == '-' {
+		return 0, fmt.Errorf("byte size %q must be non-negative", raw)
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0, fmt.Errorf("invalid byte size %q; expected a non-negative integer and unit such as 4MiB", raw)
+	}
+	num, err := strconv.ParseInt(s[:i], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid byte size %q: %w", raw, err)
+	}
+	unit := strings.TrimSpace(s[i:])
+	var mult int64
+	switch unit {
+	case "", "B":
+		mult = 1
+	case "KiB":
+		mult = 1 << 10
+	case "MiB":
+		mult = 1 << 20
+	case "GiB":
+		mult = 1 << 30
+	case "KB":
+		mult = 1_000
+	case "MB":
+		mult = 1_000_000
+	case "GB":
+		mult = 1_000_000_000
+	default:
+		return 0, fmt.Errorf("unknown byte-size unit %q in %q (use B, KiB, MiB, GiB, KB, MB or GB)", unit, raw)
+	}
+	if num > math.MaxInt64/mult {
+		return 0, fmt.Errorf("byte size %q overflows int64", raw)
+	}
+	return num * mult, nil
 }
 
 // Editor is the scene editor's settings for one project.
@@ -1792,6 +1899,19 @@ func validatePresetWords(field, what string, words []string, bad func(rune) bool
 	return nil
 }
 
+// Validate checks d's asset group placement, subpackage names and package caps.
+func (d *AssetDelivery) Validate() error {
+	if d == nil {
+		return nil
+	}
+	return validateAssetDelivery("delivery", d)
+}
+
+// Clone returns a deep copy of d, or nil when d is nil.
+func (d *AssetDelivery) Clone() *AssetDelivery {
+	return cloneAssetDelivery(d)
+}
+
 func validateAssetDelivery(field string, d *AssetDelivery) error {
 	claimed := map[string]string{}
 	claim := func(group, where string) error {
@@ -1813,6 +1933,12 @@ func validateAssetDelivery(field string, d *AssetDelivery) error {
 	for _, name := range slices.Sorted(maps.Keys(d.Subpackages)) {
 		if err := validateNameAt(field+".subpackages", "subpackage", name); err != nil {
 			return err
+		}
+		if name == "main" {
+			return loaderr.Errorf(field+".subpackages", "use a subpackage name other than main", "project: subpackage name %q is reserved", name)
+		}
+		if name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+			return loaderr.Errorf(field+".subpackages", "use a single directory name for each subpackage", "project: subpackage name %q must be a single path segment", name)
 		}
 		for _, g := range d.Subpackages[name] {
 			if err := claim(g, "subpackage "+name); err != nil {

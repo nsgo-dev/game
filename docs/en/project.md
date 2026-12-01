@@ -168,19 +168,18 @@ A preset's `delivery` says where its asset groups ship, for platforms that split
 ```yaml
 export:
   presets:
-    - platform: miniprogram
+    - name: wechat
+      platform: miniprogram
       targets: [miniprogram_wechat]
       delivery:
         main: [boot, ui]
         subpackages:
           chapter1: [level1, level2]
         remote: [music]
-        caps:
-          main: 4194304
-          total: 31457280
+        caps: { main: 4MiB, total: 30MiB }
 ```
 
-`main` lists the groups in the main package, `subpackages` maps each subpackage name (no spaces or control characters) to its groups, and `remote` lists the groups served from the remote origin. `caps` sets the largest size in bytes of the main package and of all packages together; 0 or an omitted cap leaves it unset. `Parse` refuses an empty group name, a group in more than one place, and a negative cap. A preset without `delivery` builds a single package as before. Only the placement is recorded and checked so far: `game release` does not yet lay the files out per package or fail on a cap.
+`main` lists the groups in the main package, `subpackages` maps each subpackage name (a single path segment other than `main`, with no spaces or control characters) to its groups, and `remote` lists the groups served from the remote origin. Any group not listed stays in `main`. `caps` sets the largest size of the main package (`main`) and of all packages together (`total`, excluding `remote`) as either integer bytes (`4194304`) or byte-size strings (`4MiB`, `30MiB`, `512KiB`, `4MB`, `1024B`); `0` or an omitted cap leaves it unset. `Parse` refuses an empty group name, a group in more than one place, a subpackage named `main` or containing path separators, and a negative cap. A preset without `delivery` builds a single package as before. During `game release`, each preset's `delivery` lays files out for its target (splitting subpackages and writing `subPackages` into `app.json` or `game.json` on mini-program targets, collapsing subpackages into `main` on web and native targets, and staging `remote` files with `remote.yaml`), and fails when a package exceeds its `caps`, listing the largest files per package.
 
 ## Planning generated assets
 

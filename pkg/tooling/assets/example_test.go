@@ -23,6 +23,6 @@ func ExampleLayout() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(report.Main.Name, report.Main.Bytes, len(report.Subpackages), report.TotalBytes, len(report.Remote))
-	// Output: main 8 1 47 1
+	fmt.Println(report.Main.Name, report.Main.Bytes, len(report.Subpackages), report.TotalBytes, report.RemoteBytes, len(report.Remote))
+	// Output: main 8 1 17 30 1
 }

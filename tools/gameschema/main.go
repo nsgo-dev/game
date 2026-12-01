@@ -652,6 +652,15 @@ func generate(root string) ([]schemaFile, error) {
 				}
 			}
 		}
+		if f.url == project.SchemaURL {
+			if capsDef := s.Definitions["AssetCaps"]; capsDef != nil {
+				for _, propName := range []string{"main", "total"} {
+					if p := capsDef.Property(propName); p != nil {
+						p.Types = []jsonschema.Type{jsonschema.TypeInteger, jsonschema.TypeString}
+					}
+				}
+			}
+		}
 		if f.url == pluginmanifest.SchemaURL {
 			if p := s.Property("platforms"); p != nil && p.Items != nil {
 				p.Items.Enum = make([]any, 0, len(pluginmanifest.Platforms)+1)

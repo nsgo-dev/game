@@ -66,6 +66,7 @@ type Group struct {
 	state        groupState
 	gen          uint64
 	loaded       int
+	subpkgWeight float64
 	loadStart    time.Time
 	loadDuration time.Duration
 	loadCancel   context.CancelFunc
@@ -411,12 +412,18 @@ func (g *Group) Load(onDone func(error)) {
 	}
 
 	total := len(g.specs)
-	if total == 0 {
+	subpkgName, needsSubpkg := g.m.needsSubpackageLoad(g.name)
+	subpkgInitErr := error(nil)
+	if g.m.subpackages != nil {
+		subpkgInitErr = g.m.subpackages.initErr
+	}
+	if total == 0 && !needsSubpkg && subpkgInitErr == nil {
 		g.state = stateLoaded
 		g.loaded = 0
 		g.bytesLoaded = 0
 		g.bytesTotal = 0
 		g.loadDuration = 0
+		g.subpkgWeight = 0
 		startuptime.MarkFirstGroup(g.name, 0)
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)
@@ -439,6 +446,7 @@ func (g *Group) Load(onDone func(error)) {
 	g.state = stateLoading
 	g.loadStart = g.m.nowTime()
 	g.loadDuration = 0
+	g.subpkgWeight = 0
 	if onDone != nil {
 		g.waiters = append(g.waiters[:0], onDone)
 	} else {
@@ -493,7 +501,7 @@ func (g *Group) Load(onDone func(error)) {
 	bytesLoaded, progress := g.computeProgress(false)
 	g.bytesLoaded = bytesLoaded
 
-	if g.loaded >= total {
+	if g.loaded >= total && !needsSubpkg && subpkgInitErr == nil {
 		g.state = stateLoaded
 		cancel()
 		g.loadCancel = nil
@@ -530,11 +538,62 @@ func (g *Group) Load(onDone func(error)) {
 		g.errSig.Set(nil)
 	})
 
+	if subpkgInitErr != nil {
+		g.failLoad(gen, subpkgInitErr)
+		return
+	}
 	if g.m.remote != nil && g.m.remote.initErr != nil {
 		g.failLoad(gen, g.m.remote.initErr)
 		return
 	}
 
+	if !needsSubpkg {
+		g.startSpecs(gen, loadCtx, ratio)
+		return
+	}
+
+	if total == 0 {
+		g.subpkgWeight = 1
+	} else {
+		g.subpkgWeight = g.m.subpackages.weight
+	}
+	weight := g.subpkgWeight
+	go func() {
+		err := g.m.subpackages.ensure(loadCtx, subpkgName, func(frac float64) {
+			if g.m.isDisposed() {
+				return
+			}
+			g.m.cx.Post(func() {
+				if !g.isActive(gen) {
+					return
+				}
+				p := frac * weight
+				if p > g.progressSig.GetUntracked() {
+					g.progressSig.Set(p)
+				}
+			})
+		})
+		g.m.postWithCleanup(nil, func() {
+			if !g.isActive(gen) {
+				return
+			}
+			if err != nil {
+				g.failLoad(gen, err)
+				return
+			}
+			if total == 0 {
+				g.finishEmptySubpackage(gen)
+				return
+			}
+			if weight > g.progressSig.GetUntracked() {
+				g.progressSig.Set(weight)
+			}
+			g.startSpecs(gen, loadCtx, ratio)
+		})
+	}()
+}
+
+func (g *Group) startSpecs(gen uint64, loadCtx context.Context, ratio float32) {
 	g.pinRemote(ratio)
 
 	readFn := g.readAssetFunc()
@@ -652,6 +711,9 @@ func (g *Group) computeProgress(monotonic bool) (int64, float64) {
 	case g.totalWeight > 0:
 		progress = min(max(loadedWeight/g.totalWeight, 0), 1)
 	}
+	if g.subpkgWeight > 0 {
+		progress = g.subpkgWeight + (1-g.subpkgWeight)*progress
+	}
 	if monotonic {
 		if prev := g.bytesLoadedSig.GetUntracked(); bytesLoaded < prev {
 			bytesLoaded = prev
@@ -687,6 +749,35 @@ func (g *Group) reportSpecBytes(gen uint64, name string, loaded int64) {
 			g.progressSig.Set(progress)
 		})
 	})
+}
+
+func (g *Group) finishEmptySubpackage(gen uint64) {
+	if !g.isActive(gen) {
+		return
+	}
+	g.state = stateLoaded
+	if g.loadCancel != nil {
+		g.loadCancel()
+		g.loadCancel = nil
+	}
+	waiters := g.waiters
+	g.waiters = nil
+	g.m.cx.Batch(func() {
+		g.loadedSig.Set(0)
+		g.totalSig.Set(0)
+		g.bytesLoadedSig.Set(0)
+		g.bytesTotalSig.Set(0)
+		g.progressSig.Set(1)
+		g.loadingSig.Set(false)
+		g.doneSig.Set(true)
+		g.errSig.Set(nil)
+	})
+	for _, fn := range waiters {
+		if g.m.isDisposed() {
+			break
+		}
+		fn(nil)
+	}
 }
 
 func (g *Group) pinRemote(ratio float32) {
@@ -1125,6 +1216,7 @@ func (g *Group) failLoad(gen uint64, err error) {
 	g.unpinRemote()
 	g.specProgress = nil
 	g.loadDuration = 0
+	g.subpkgWeight = 0
 
 	var budgetErr *MemoryBudgetError
 	if errors.As(err, &budgetErr) {
@@ -1207,6 +1299,7 @@ func (g *Group) releaseResources(updateSignals bool) {
 	g.state = stateIdle
 	g.loaded = 0
 	g.loadDuration = 0
+	g.subpkgWeight = 0
 	if updateSignals {
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)

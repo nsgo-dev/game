@@ -266,7 +266,13 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 ## 按导出预设交付
 
-`game.yaml` 中的导出预设可以声明每个资源组放在哪里：`delivery.main` 列出主包中的资源组，`delivery.subpackages` 把每个分包名映射到它的资源组，`delivery.remote` 列出从远程源获取的资源组。`delivery.caps` 以字节为单位设置主包（`main`）和全部包合计（`total`）的大小上限。每个资源组只能出现在其中一个位置，分包名不能包含空白；格式见[资源交付](project.md#资源交付)。`game.yaml` 目前只记录并校验这份布局：`game release` 尚不会按包摆放文件或检查上限，`Manager.LoadGroup` 也尚不会通过宿主加载分包。
+`game.yaml` 中的导出预设可以声明每个资源组放在哪里：`delivery.main` 列出主包中的资源组，`delivery.subpackages` 把每个分包名映射到它的资源组，`delivery.remote` 列出从远程源获取的资源组。`delivery.caps` 设置主包（`main`）和全部包合计（`total`）的大小上限，支持整数字节数或带单位字符串（如 `4MiB`、`30MiB`；远程资源不计入包容量上限）。每个资源组只能出现在其中一个位置，分包名必须是除 `main` 之外、不含空白、控制字符或路径分隔符的单个目录名；格式见[资源交付](project.md#资源交付)。
+
+在运行时，把 `assets.WithSubpackages(assets.SubpackageOptions{Host: host, Subpackages: ...})` 传给 `assets.NewManager`：
+
+- 对属于某个分包的资源组调用 `Manager.LoadGroup` 时，会先通过 `SubpackageHost.LoadSubpackage` 加载该分包，把下载进度（`SubpackageProgress`）折算进 `Group.Progress()`，再开始加载组内各个资源。并发加载同一分包下的多个组会复用同一次宿主下载，加载完成后再次加载同分包内的其他组不会重复下载。
+- `Manager.Prefetch(group)` 在引擎 goroutine 之外转发给 `SubpackageHost.PreDownloadSubpackage`，对主包资源组或已加载分包自动空操作。
+- 当 `SubpackageOptions.Host` 为 `nil`（Web、桌面端与移动端等没有分包机制的目标）时，所有分包映射自动折叠到主包，一套游戏代码即可服务全部导出预设。
 
 `tooling/refs.ParseLFSPointer` 识别 Git LFS 指针并提供真实内容 SHA-256 与声明大小，使索引和加载工具能明确报告尚未获取的内容。
 
@@ -282,4 +288,4 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 ## 导出分包与容量上限（#1735）
 
-`pkg/tooling/assets.Layout` 根据已测量的资源组和导出预设的 `delivery` 映射生成确定性的分包报告。未列出的组留在 `main`，命名子包和 `remote` 组分别报告。`AssetCaps.Main` 与 `AssetCaps.Total` 超限时返回带超限字节数的报告，发布前即可让构建失败。每个包内的文件按路径排序，子包按名称排序，保证 CI 输出稳定。名为 `main` 的子包会被拒绝，否则它的组会被并入主包。
+`pkg/tooling/assets.Layout` 与 `LayoutForPlatform` 根据已测量的资源组（`MeasureDir`）和导出预设的 `delivery` 映射生成确定性的分包报告。未列出的组留在 `main`；命名子包在支持分包的平台（`miniprogram` 目标）上保持拆分，在 Web 与原生目标上折叠进 `main`；`remote` 组单独计入 `RemoteBytes`，不计入打包总字节数 `TotalBytes`。`AssetCaps.Main` 与 `AssetCaps.Total` 超限时返回 `*CapExceededError`，列出超限字节数以及每个包中最大的文件（`Package.LargestFiles`、`Report.Format`）。`ApplyLayout`（由 `game release` 调用）会把分包文件移到 `subpackages/<name>/resources/`，按排序更新 `app.json` 或 `game.json` 中的 `subPackages` 声明，把 `remote` 文件以内容哈希文件名和规范 `remote.yaml` 导出到远程目录，并对落盘后的实际包体积再次校验上限。每个包内的文件按路径排序，子包按名称排序，保证 CI 输出稳定。名为 `main` 的子包会被拒绝，否则它的组会被并入主包。

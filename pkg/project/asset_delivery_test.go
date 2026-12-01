@@ -76,6 +76,40 @@ func TestAssetDeliveryOmittedStaysNil(t *testing.T) {
 	}
 }
 
+func TestAssetDeliveryCapsByteSizeStrings(t *testing.T) {
+	raw := assetsHead + `export:
+  presets:
+    - name: wechat
+      platform: miniprogram
+      targets: [miniprogram_wechat]
+      delivery:
+        main: [boot, ui]
+        subpackages:
+          chapter1: [level1, level2]
+        remote: [music]
+        caps: { main: 4MiB, total: 30MiB }
+`
+	f, err := project.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	caps := f.Export.Presets[0].Delivery.Caps
+	if caps == nil || caps.Main != 4<<20 || caps.Total != 30<<20 {
+		t.Fatalf("Caps = %+v, want {Main:%d Total:%d}", caps, 4<<20, 30<<20)
+	}
+	out, err := project.Encode(f)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	again, err := project.Parse(out)
+	if err != nil {
+		t.Fatalf("Parse(Encode): %v", err)
+	}
+	if !reflect.DeepEqual(again, f) {
+		t.Fatalf("round trip changed: got %+v, want %+v", again, f)
+	}
+}
+
 func TestAssetDeliveryRejectsInvalidPlacement(t *testing.T) {
 	head := assetsHead + "export:\n  presets:\n    - platform: miniprogram\n      delivery:\n"
 	for _, tc := range []struct {
@@ -86,8 +120,14 @@ func TestAssetDeliveryRejectsInvalidPlacement(t *testing.T) {
 		{"group twice in main", "        main: [ui, ui]\n", `asset group "ui" appears in both main and main`},
 		{"empty group", "        remote: ['']\n", "empty asset group in remote"},
 		{"subpackage name with a space", "        subpackages:\n          'chapter one': [lvl]\n", "must have no spaces"},
+		{"subpackage named main", "        subpackages:\n          main: [lvl]\n", `subpackage name "main" is reserved`},
+		{"subpackage with slash", "        subpackages:\n          a/b: [lvl]\n", "single path segment"},
+		{"subpackage dotdot", "        subpackages:\n          '..': [lvl]\n", "single path segment"},
 		{"negative main cap", "        caps: {main: -1}\n", "caps must be non-negative"},
 		{"negative total cap", "        caps: {total: -1}\n", "caps must be non-negative"},
+		{"negative string cap", "        caps: {main: -4MiB}\n", "must be non-negative"},
+		{"unknown cap unit", "        caps: {main: 4XB}\n", "unknown byte-size unit"},
+		{"unknown cap field", "        caps: {extra: 4MiB}\n", "extra"},
 		{"unknown field", "        cdn: [music]\n", "cdn"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

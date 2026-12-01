@@ -168,19 +168,18 @@ assets:
 ```yaml
 export:
   presets:
-    - platform: miniprogram
+    - name: wechat
+      platform: miniprogram
       targets: [miniprogram_wechat]
       delivery:
         main: [boot, ui]
         subpackages:
           chapter1: [level1, level2]
         remote: [music]
-        caps:
-          main: 4194304
-          total: 31457280
+        caps: { main: 4MiB, total: 30MiB }
 ```
 
-`main` 列出主包中的资源组，`subpackages` 把每个分包名（不含空白或控制字符）映射到它的资源组，`remote` 列出从远程源获取的资源组。`caps` 以字节为单位设置主包和全部包合计的大小上限；为 0 或省略表示不设上限。`Parse` 会拒绝空的资源组名、出现在多个位置的资源组和负数上限。没有 `delivery` 的预设仍像以前一样构建单个包。目前只记录并校验这份布局：`game release` 尚不会按包摆放文件，也不会在超出上限时失败。
+`main` 列出主包中的资源组，`subpackages` 把每个分包名（除 `main` 之外、不含空白、控制字符或路径分隔符的单个目录名）映射到它的资源组，`remote` 列出从远程源获取的资源组；未列出的资源组留在 `main`。`caps` 设置主包（`main`）和全部包合计（`total`，不含 `remote`）的大小上限，可写整数字节数（如 `4194304`）或字节大小字符串（如 `4MiB`、`30MiB`、`512KiB`、`4MB`、`1024B`）；为 `0` 或省略表示不设上限。`Parse` 会拒绝空的资源组名、出现在多个位置的资源组、名为 `main` 或包含路径分隔符的分包名，以及负数上限。没有 `delivery` 的预设仍像以前一样构建单个包。在 `game release` 构建发布包时，每个预设的 `delivery` 会按目标平台摆放文件（小程序目标拆分分包并把 `subPackages` 写入 `app.json` 或 `game.json`，Web 和原生目标把分包折叠回 `main`，远程资源连同 `remote.yaml` 导出到远程目录），并在超出 `caps` 时失败且列出每个包中最大的文件。
 
 ## 规划生成资源
 

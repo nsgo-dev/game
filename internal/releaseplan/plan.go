@@ -17,7 +17,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nsgo-dev/game/pkg/project"
+	toolingassets "github.com/nsgo-dev/game/pkg/tooling/assets"
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
+	"github.com/nsgo-dev/game/pkg/tooling/sizecheck"
 )
 
 // ReleaseTag is the Go build tag passed to nsgo build so development-only code (pkg/tooling/gamedebug, pkg/tooling/hotreload, pkg/tooling/devstate, and physics/AI debug drawing) compiles its release stubs.
@@ -432,6 +434,8 @@ type Settings struct {
 	Output string
 	// Targets are the presets' targets in order, a preset without targets giving its platform name; nil without presets.
 	Targets []string
+	// Presets are the export presets declared in game.yaml, carrying optional per-preset asset delivery placement and caps.
+	Presets []project.Preset
 	// Assets is the assets section as package project parses it with the whole file; nil when game.yaml has none, and then no credits file is written.
 	Assets *project.Assets
 	// AllowResources lists intentionally shipped dotfiles under resources/.
@@ -448,6 +452,19 @@ func SettingsFromProject(f *project.File) Settings {
 		s.Output = f.Export.Output
 		if len(f.Export.Presets) > 0 {
 			s.Targets = f.BuildTargets()
+			s.Presets = make([]project.Preset, len(f.Export.Presets))
+			for i, p := range f.Export.Presets {
+				s.Presets[i] = project.Preset{
+					Name:     p.Name,
+					Platform: p.Platform,
+					Targets:  slices.Clone(p.Targets),
+					Features: slices.Clone(p.Features),
+					Tags:     slices.Clone(p.Tags),
+					Include:  slices.Clone(p.Include),
+					Exclude:  slices.Clone(p.Exclude),
+					Delivery: p.Delivery.Clone(),
+				}
+			}
 		}
 		s.AllowResources = slices.Clone(f.Export.AllowResources)
 	}
@@ -767,6 +784,22 @@ func formatEnvCommand(env, cmdArgs []string) string {
 	return strings.Join(parts, " ")
 }
 
+// DeliveryPlan records the planned asset package layout and caps for one built target whose export preset declared delivery.
+type DeliveryPlan struct {
+	// PresetName is the export preset's optional name.
+	PresetName string
+	// Platform is the export preset's platform.
+	Platform string
+	// Target is the concrete NSGo build target.
+	Target string
+	// Delivery is the preset's asset delivery mapping and caps.
+	Delivery *project.AssetDelivery
+	// RemoteBase is the remote origin URL prefix from assets.remote.base, if configured.
+	RemoteBase string
+	// Report is the deterministic pre-build (or post-layout) asset package report.
+	Report toolingassets.Report
+}
+
 // Plan is a validated release build plan ready for dry-run printing or execution.
 type Plan struct {
 	// Dir is the absolute project directory.
@@ -797,6 +830,8 @@ type Plan struct {
 	Credits []credits.Entry
 	// CreditsPath is the full path where CREDITS.md will be written, or empty when AssetsConfigured is false.
 	CreditsPath string
+	// Deliveries lists per-target asset delivery plans for presets that configure delivery.
+	Deliveries []DeliveryPlan
 }
 
 // Build resolves nsgo.yaml, command arguments, output directory, experimental target warnings, and asset credits for a release build in dir. It fails before building when nsgo.yaml is missing, options are invalid, Options.Strict refuses an experimental target (*ExperimentalTargetsError), or any declared asset has no credit (*credits.MissingError).
@@ -863,12 +898,120 @@ func Build(dir string, opts Options, settings Settings) (*Plan, error) {
 			return nil, err
 		}
 	}
+	deliveries, err := planDeliveries(absDir, targets, settings)
+	if err != nil {
+		return nil, err
+	}
+	p.Deliveries = deliveries
 	return p, nil
+}
+
+func planDeliveries(absDir string, targets []string, settings Settings) ([]DeliveryPlan, error) {
+	if len(settings.Presets) == 0 {
+		return nil, nil
+	}
+	var matched []struct {
+		preset project.Preset
+		target string
+	}
+	for _, t := range targets {
+		plat := PlatformOf(t)
+		for _, preset := range settings.Presets {
+			if preset.Delivery == nil || preset.Platform != plat {
+				continue
+			}
+			if len(preset.Targets) > 0 && !slices.Contains(preset.Targets, t) && t != preset.Platform {
+				continue
+			}
+			matched = append(matched, struct {
+				preset project.Preset
+				target string
+			}{preset: preset, target: t})
+			break
+		}
+	}
+	if len(matched) == 0 {
+		return nil, nil
+	}
+
+	groups, loose, err := toolingassets.MeasureDir(filepath.Join(absDir, "resources"))
+	if err != nil {
+		return nil, fmt.Errorf("asset delivery: %w", err)
+	}
+	remoteBase := ""
+	if settings.Assets != nil && settings.Assets.Remote != nil {
+		remoteBase = settings.Assets.Remote.Base
+	}
+	out := make([]DeliveryPlan, 0, len(matched))
+	for _, m := range matched {
+		rep, err := toolingassets.LayoutWithOptions(toolingassets.LayoutOptions{
+			Platform:   m.target,
+			Delivery:   m.preset.Delivery,
+			Groups:     groups,
+			MainExtras: loose,
+		})
+		if err != nil {
+			label := m.target
+			if m.preset.Name != "" {
+				label = m.preset.Name + "/" + m.target
+			}
+			return nil, fmt.Errorf("asset delivery (%s): %w", label, err)
+		}
+		out = append(out, DeliveryPlan{
+			PresetName: m.preset.Name,
+			Platform:   m.preset.Platform,
+			Target:     m.target,
+			Delivery:   m.preset.Delivery.Clone(),
+			RemoteBase: remoteBase,
+			Report:     rep,
+		})
+	}
+	return out, nil
+}
+
+// ApplyDeliveries lays out built target directories according to p.Deliveries,
+// writes platform subpackage declarations and remote manifests, and enforces
+// each preset's package caps against the resulting on-disk packages.
+func ApplyDeliveries(p *Plan) ([]DeliveryPlan, error) {
+	if p == nil || len(p.Deliveries) == 0 {
+		return nil, nil
+	}
+	out := make([]DeliveryPlan, 0, len(p.Deliveries))
+	for _, dp := range p.Deliveries {
+		pkgDir := sizecheck.PackageDir(p.OutputDir, p.AppName, p.AppVersion, dp.Target)
+		st, err := os.Stat(pkgDir)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && !st.IsDir()) {
+			out = append(out, dp)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		remoteDir := ""
+		if len(dp.Report.Remote) > 0 {
+			remoteDir = filepath.Join(p.OutputDir, "remote", dp.Target)
+		}
+		measured, err := toolingassets.ApplyLayout(pkgDir, dp.Target, dp.Delivery, dp.Report, remoteDir, dp.RemoteBase)
+		if err != nil {
+			label := dp.Target
+			if dp.PresetName != "" {
+				label = dp.PresetName + "/" + dp.Target
+			}
+			return nil, fmt.Errorf("asset delivery (%s): %w", label, err)
+		}
+		dp.Report = measured
+		out = append(out, dp)
+	}
+	return out, nil
 }
 
 // WriteDryRun writes the exact dry-run lines printed by `game release -dry-run` for p.
 func WriteDryRun(w io.Writer, p *Plan) {
 	fmt.Fprintln(w, p.CommandLine)
+	for _, dp := range p.Deliveries {
+		fmt.Fprintf(w, "# delivery %s: main %d B, %d subpackages, %d remote files (total packaged %d B)\n",
+			dp.Target, dp.Report.Main.Bytes, len(dp.Report.Subpackages), len(dp.Report.Remote), dp.Report.TotalBytes)
+	}
 	if p.CreditsPath != "" {
 		fmt.Fprintf(w, "# then writes the credits of %d assets to %s\n", len(p.Credits), p.CreditsPath)
 	}

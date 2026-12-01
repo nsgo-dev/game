@@ -113,10 +113,16 @@ type exportSection struct {
 	Presets        []exportPreset   `yaml:"presets"`
 }
 
-// exportPreset is one export preset: a platform and the NSGo targets of it to build.
+// exportPreset is one export preset: a platform, the NSGo targets of it to build, and optional asset delivery settings.
 type exportPreset struct {
-	Platform string   `yaml:"platform"`
-	Targets  []string `yaml:"targets"`
+	Name     string                 `yaml:"name"`
+	Platform string                 `yaml:"platform"`
+	Targets  []string               `yaml:"targets"`
+	Features []string               `yaml:"features"`
+	Tags     []string               `yaml:"tags"`
+	Include  []string               `yaml:"include"`
+	Exclude  []string               `yaml:"exclude"`
+	Delivery *project.AssetDelivery `yaml:"delivery"`
 }
 
 // noCreditsNote is what game release prints when game.yaml has no assets section, and so no credits file is written.
@@ -201,8 +207,17 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 			return releaseSettings{}, false, fmt.Errorf("line %d: export presets must name at least one platform; leave presets out to build the default platforms", presets.Line)
 		}
 		for _, p := range presets.Content {
-			if err := knownFields(p, "export preset", "platform", "targets"); err != nil {
+			if err := knownFields(p, "export preset", "name", "platform", "targets", "features", "tags", "include", "exclude", "delivery"); err != nil {
 				return releaseSettings{}, false, err
+			}
+			if delivery := field(p, "delivery"); delivery != nil && delivery.Tag != "!!null" {
+				delivery = resolveAlias(delivery)
+				if delivery.Kind != yaml.MappingNode {
+					return releaseSettings{}, false, fmt.Errorf("line %d: export preset delivery must be a mapping of fields", delivery.Line)
+				}
+				if err := knownFields(delivery, "export preset delivery", "main", "subpackages", "remote", "caps"); err != nil {
+					return releaseSettings{}, false, err
+				}
 			}
 		}
 	}
@@ -240,6 +255,19 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 			return releaseSettings{}, false, fmt.Errorf("duplicate export preset for platform %q", p.Platform)
 		}
 		seenPlatforms[p.Platform] = true
+		if err := p.Delivery.Validate(); err != nil {
+			return releaseSettings{}, false, err
+		}
+		settings.Presets = append(settings.Presets, project.Preset{
+			Name:     p.Name,
+			Platform: p.Platform,
+			Targets:  slices.Clone(p.Targets),
+			Features: slices.Clone(p.Features),
+			Tags:     slices.Clone(p.Tags),
+			Include:  slices.Clone(p.Include),
+			Exclude:  slices.Clone(p.Exclude),
+			Delivery: p.Delivery.Clone(),
+		})
 		if len(p.Targets) == 0 {
 			settings.Targets = append(settings.Targets, p.Platform)
 			continue
@@ -423,6 +451,9 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 		}
 		if err := verifyRelease(plan); err != nil {
 			return fmt.Errorf("verify release: %w", err)
+		}
+		if _, err := releaseplan.ApplyDeliveries(plan); err != nil {
+			return err
 		}
 		if plan.CreditsPath != "" {
 			name, err := credits.Write(plan.OutputDir, plan.Credits)

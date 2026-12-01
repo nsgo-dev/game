@@ -71,6 +71,7 @@ var notJSONFormats = map[string]string{
 	"editor/internal/acp":               "decodes the JSON-RPC messages of the Agent Client Protocol exchanged with a coding agent over stdio, which are RPC messages on the wire",
 	"online/accounts/identity":          "decodes the claims of signed identity tokens and the provider key sets it fetches, which are data on the wire",
 	"tooling/godebug":                   "merges its attach configuration into .vscode/launch.json, a file format VS Code defines",
+	"tooling/assets":                    "merges subPackages entries into mini-program app.json or game.json manifests defined by the host platforms",
 }
 
 // codeFormat is an entry of the File Formats page for a format that is not a YAML format with conformance checks: a JSON format, a Yarn script or another tool's format.

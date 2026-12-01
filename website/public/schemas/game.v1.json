@@ -185,18 +185,24 @@
       "additionalProperties": false
     },
     "AssetCaps": {
-      "description": "AssetCaps are the package size limits of one export preset, in bytes; 0 leaves a limit unset.",
+      "description": "AssetCaps are the package size limits of one export preset, in bytes; 0 leaves a limit unset. In YAML each field accepts either an integer byte count or a byte-size string such as 4MiB, 30MiB, 512KiB, 4MB or 1024B.",
       "type": "object",
       "properties": {
         "main": {
           "description": "Main is the largest size of the main package in bytes.",
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "minimum": 0,
           "maximum": 9223372036854776000
         },
         "total": {
           "description": "Total is the largest size of all packages together in bytes.",
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "minimum": 0,
           "maximum": 9223372036854776000
         }
