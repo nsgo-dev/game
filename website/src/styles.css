@@ -3813,6 +3813,206 @@ html.playground-playing body {
   min-width: 0;
 }
 
+.playground__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--editor-border);
+  background: var(--editor-bar);
+}
+
+.playground__toolbar-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.playground__toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.playground__tool-btn {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.playground__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.playground__badge--editable {
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+}
+
+.playground__badge--readonly {
+  border: 1px solid var(--editor-border);
+  color: var(--editor-muted);
+}
+
+.playground__edited-count {
+  color: var(--editor-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.playground__source .editor__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.editor__tab--modified {
+  color: var(--blue-ink);
+}
+
+.editor__tab--error {
+  color: #f87171;
+}
+
+.editor__dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue-light);
+}
+
+.playground__notice {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--editor-border);
+  background: var(--blue-soft);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.playground__errors {
+  padding: 10px 14px;
+  border-bottom: 1px solid rgb(248 113 113 / 35%);
+  background: rgb(239 68 68 / 14%);
+  color: #fecaca;
+  font-size: 12.5px;
+}
+
+.playground__errors-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.playground__errors-kept {
+  color: #fca5a5;
+  font-size: 12px;
+}
+
+.playground__errors-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.playground__error-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.playground__error-loc {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid rgb(248 113 113 / 60%);
+  border-radius: 4px;
+  background: rgb(239 68 68 / 18%);
+  color: #fee2e2;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.playground__error-msg {
+  min-width: 0;
+}
+
+.playground__editor-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--editor);
+}
+
+.playground__gutter {
+  flex: 0 0 42px;
+  overflow: hidden;
+  padding: 14px 8px 14px 6px;
+  border-right: 1px solid var(--editor-border);
+  background: var(--editor-bar);
+  color: var(--editor-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: right;
+  user-select: none;
+}
+
+.playground__line-num {
+  display: block;
+}
+
+.playground__line-num--error {
+  color: #f87171;
+  font-weight: 700;
+}
+
+.playground__textarea {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--editor-text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+
+.playground__readonly-note {
+  color: var(--editor-muted);
+}
+
 /* The code fills the pane, as tall as the stage beside it, and scrolls inside it, so a long file never stretches the page. */
 .playground__code {
   position: relative;

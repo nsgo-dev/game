@@ -78,6 +78,13 @@ func WithFS(fsys fs.FS) Option {
 	return func(m *Manager) { m.fs = fsys }
 }
 
+// WithOverlay layers fsys ahead of the manager's base asset source (remote,
+// ReadAsset, WithFS, or core.Scope.ReadAsset). When a requested asset is not
+// present in fsys, Manager falls through to the base source.
+func WithOverlay(fsys fs.FS) Option {
+	return func(m *Manager) { m.overlay = fsys }
+}
+
 // WithSizes provides expected byte sizes keyed by asset URI (such as the Sizes
 // map written by `game assets` / `pkg/tooling/manifest`). Group.Progress weights
 // sized items by their expected byte size and falls back to item counts for
@@ -147,6 +154,7 @@ type Manager struct {
 
 	cx               *core.Scope
 	fs               fs.FS
+	overlay          fs.FS
 	remote           *remoteLoader
 	subpackages      *subpackageLoader
 	sizes            map[string]int64
@@ -697,18 +705,30 @@ func (m *Manager) readAssetFunc() func(context.Context, string) ([]byte, error) 
 			return m.defaultReadAsset(ctx, uri)
 		}
 	}
-	if m.remote == nil {
-		return localRead
+	baseRead := localRead
+	if m.remote != nil {
+		remote := m.remote
+		baseRead = func(ctx context.Context, uri string) ([]byte, error) {
+			if remote.initErr != nil {
+				return nil, remote.initErr
+			}
+			if remote.has(uri) {
+				return remote.fetchBytes(ctx, uri)
+			}
+			return localRead(ctx, uri)
+		}
 	}
-	remote := m.remote
+	if m.overlay == nil {
+		return baseRead
+	}
+	overlay := m.overlay
 	return func(ctx context.Context, uri string) ([]byte, error) {
-		if remote.initErr != nil {
-			return nil, remote.initErr
+		if data, ok, err := readOverlayURI(overlay, ctx, uri); err != nil {
+			return nil, err
+		} else if ok {
+			return data, nil
 		}
-		if remote.has(uri) {
-			return remote.fetchBytes(ctx, uri)
-		}
-		return localRead(ctx, uri)
+		return baseRead(ctx, uri)
 	}
 }
 

@@ -17,24 +17,14 @@ import (
 )
 
 const (
-	maxHearts = 3
-
-	playerBoxW      float32 = 10
-	playerBoxH      float32 = 14
-	playerSpriteOX  float32 = -3
-	playerSpriteOY  float32 = -2
-	playerMoveSpeed float32 = 98
-	playerGroundAcc float32 = 960
-	playerAirAcc    float32 = 680
-	playerFriction  float32 = 1150
-	playerGravity   float32 = 720
-	playerMaxFall   float32 = 320
-	playerJumpVel   float32 = -284
+	playerBoxW     float32 = 10
+	playerBoxH     float32 = 14
+	playerSpriteOX float32 = -3
+	playerSpriteOY float32 = -2
 
 	coyoteDuration     = 100 * time.Millisecond
 	jumpBufferDuration = 100 * time.Millisecond
 	invulnDuration     = 1200 * time.Millisecond
-	heartClearBonus    = 50
 )
 
 type levelOutcome uint8
@@ -595,7 +585,7 @@ func (l *levelState) update(dt time.Duration, in stepInput) {
 
 func (l *levelState) updateSlime(s *slimeEntity, dt time.Duration) {
 	s.anim.Update(dt)
-	s.x += s.dir * s.speed * float32(dt.Seconds())
+	s.x += s.dir * s.speed * slimeSpeedScale * float32(dt.Seconds())
 	if s.x <= s.minX {
 		s.x = s.minX
 		s.dir = 1

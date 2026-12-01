@@ -44,16 +44,22 @@ export interface Snippet {
   html: string
 }
 
+export type PlaygroundSchemaId = 'vars.v1' | 'game.v1' | 'touchlayout.v1'
+
 // A file of a playground example, as its source tab lists it.
 export interface PlaygroundFile {
-  // name is the file's path in the example's directory, such as game.go.
+  // name is the file's path in the example's directory, such as vars.yaml or game.go.
   name: string
   lines: number
+  // editable is true when the browser playground can edit and validate the file and pass it via the overlay.
+  editable?: boolean
+  // schema names the published JSON Schema under public/schemas/ used to validate editable files.
+  schema?: PlaygroundSchemaId
 }
 
 // A playground example's files, highlighted for both themes; each example's is a module of its own, loaded by its page alone.
 export interface PlaygroundSource {
-  files: (PlaygroundFile & { html: string })[]
+  files: (PlaygroundFile & { html: string; text?: string })[]
 }
 
 // What every playground page knows of an example without loading its sources: its files, and whether this build of the site holds its web build.

@@ -67,7 +67,7 @@ func loadTitleAssets(cx *core.Scope) (*gameAssets, error) {
 	}
 
 	if cx != nil {
-		ga.mgr = assets.NewManager(cx)
+		ga.mgr = assets.NewManager(cx, assets.WithOverlay(playgroundOverlay))
 		ga.mgr.Group("level1").
 			AddAtlas("sprites", "asset:sprites.json", core.ImageSource{
 				URI:  "asset:sprites.png",

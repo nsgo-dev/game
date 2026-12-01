@@ -1,0 +1,43 @@
+version: 1
+vars:
+  - name: initial_moves
+    kind: int
+    default: 25
+    min: 5
+    max: 99
+    doc: Starting move budget for each puzzle run.
+  - name: match_base_score
+    kind: int
+    default: 30
+    min: 10
+    max: 300
+    doc: Base score awarded per cleared gem in a match.
+  - name: extra_gem_bonus
+    kind: int
+    default: 40
+    min: 0
+    max: 300
+    doc: Bonus points for each extra gem beyond a 3-gem run.
+  - name: multi_group_bonus
+    kind: int
+    default: 50
+    min: 0
+    max: 400
+    doc: Bonus points per additional simultaneous match group.
+  - name: swap_duration_ms
+    kind: int
+    default: 135
+    min: 40
+    max: 400
+    doc: Gem swap animation duration in milliseconds.
+  - name: pop_duration_ms
+    kind: int
+    default: 180
+    min: 60
+    max: 500
+    doc: Matched gem pop animation duration in milliseconds.
+  - name: default_seed
+    kind: int
+    default: 20260303
+    min: 1
+    doc: Deterministic RNG seed for the starting board layout.

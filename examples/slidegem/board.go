@@ -25,8 +25,6 @@ const (
 	BoardSize = 6
 	// GemKinds is the number of distinct gem types on the board.
 	GemKinds = 6
-	// InitialMoves is the starting move budget for each puzzle run.
-	InitialMoves = 25
 )
 
 // GemKind identifies one of the 6 gem varieties (or GemNone for an empty/colorless cell).
@@ -88,7 +86,10 @@ type Board struct {
 // NewBoard creates a deterministic seeded 6x6 match3 board with no initial
 // matches and at least one guaranteed valid move.
 func NewBoard(seed uint64) *Board {
-	inner, err := match3.NewBoard(slideGemLevel, random.New(seed))
+	// The move budget comes from vars.yaml (initial_moves) so a playground edit changes both the HUD and the board.
+	lvl := slideGemLevel
+	lvl.Moves = InitialMoves
+	inner, err := match3.NewBoard(lvl, random.New(seed))
 	if err != nil {
 		panic("slidegem: new board: " + err.Error())
 	}

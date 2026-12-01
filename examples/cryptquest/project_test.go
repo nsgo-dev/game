@@ -6,7 +6,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -37,5 +40,40 @@ func TestRootTitlesTheWindowFromTheProject(t *testing.T) {
 	app := nsgotest.Start(t, Root)
 	if app.Title != gameProject.Title() {
 		t.Fatalf("window title = %q, want %q", app.Title, gameProject.Title())
+	}
+}
+
+func TestVarsIsCanonicalAndOverlayOverridesConfig(t *testing.T) {
+	canonical, err := flow.EncodeVars(activeConfig.varsDoc)
+	if err != nil || !bytes.Equal(canonical, varsYAML) {
+		t.Fatalf("vars.yaml is not canonical (%v):\n%s", err, canonical)
+	}
+
+	ov, err := assets.NewOverlayFS(map[string][]byte{
+		"vars.yaml": []byte("version: 1\nvars:\n  - name: player_max_hp\n    kind: int\n    default: 12\n    min: 1\n    max: 20\n  - name: player_speed\n    kind: float\n    default: 120\n    min: 25\n    max: 180\n"),
+	})
+	if err != nil {
+		t.Fatalf("NewOverlayFS: %v", err)
+	}
+	cfg, applied, err := loadCryptQuestConfig(ov)
+	if err != nil {
+		t.Fatalf("loadCryptQuestConfig(overlay): %v", err)
+	}
+	if len(applied) != 1 || applied[0] != "vars.yaml" {
+		t.Fatalf("applied = %v, want [vars.yaml]", applied)
+	}
+	if cfg.playerMaxHP != 12 || cfg.playerSpeed != 120 {
+		t.Fatalf("overlay values = (hp=%d, speed=%v), want (12, 120)", cfg.playerMaxHP, cfg.playerSpeed)
+	}
+
+	badOv, err := assets.NewOverlayFS(map[string][]byte{
+		"vars.yaml": []byte("version: 2\nvars: []\n"),
+	})
+	if err != nil {
+		t.Fatalf("NewOverlayFS: %v", err)
+	}
+	_, _, err = loadCryptQuestConfig(badOv)
+	if le, ok := loaderr.As(err); !ok || le.File != "vars.yaml" || le.Line == 0 {
+		t.Fatalf("expected *loaderr.Error with file and line, got %v", err)
 	}
 }

@@ -3,9 +3,14 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"io/fs"
 
+	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/screen"
 )
 
 // gameYAML is CryptQuest's project file, which holds its settings: window, virtual resolution, input map and export presets.
@@ -13,11 +18,41 @@ import (
 //go:embed game.yaml
 var gameYAML []byte
 
-// gameProject is the parsed game.yaml.
-var gameProject = project.MustParse(gameYAML)
+// touchLayoutYAML is CryptQuest's on-screen touch controls: a floating stick on the left and Attack and Use buttons at the bottom right.
+//
+//go:embed controls.touch.yaml
+var touchLayoutYAML []byte
+
+// varsYAML holds CryptQuest's editable gameplay tuning values (hero HP, movement/enemy speeds, detection ranges, dialogue speed).
+//
+//go:embed vars.yaml
+var varsYAML []byte
+
+type cryptQuestConfig struct {
+	project     *project.File
+	viewport    screen.Viewport
+	touchLayout input.TouchLayout
+	varsDoc     *flow.VarsDoc
+
+	playerMaxHP           int
+	playerSpeed           float32
+	enemyPatrolSpeed      float32
+	enemyChaseSpeed       float32
+	senseRadius           float32
+	sightRadius           float32
+	loseAggroRadius       float32
+	typewriterCharsPerSec float64
+}
+
+var playgroundOverlay = assets.WebOverlay("cryptquest")
+
+var activeConfig = mustLoadInitialConfig()
+
+// gameProject is the parsed game.yaml (with any playground overlay applied).
+var gameProject = activeConfig.project
 
 // gameViewport maps the window onto the virtual resolution game.yaml sets.
-var gameViewport, _ = gameProject.Viewport()
+var gameViewport = activeConfig.viewport
 
 // VirtualWidth and VirtualHeight are the virtual canvas size in game points.
 var (
@@ -25,18 +60,110 @@ var (
 	VirtualHeight = gameViewport.Height
 )
 
-// touchLayoutYAML is CryptQuest's on-screen touch controls: a floating stick on the left and Attack and Use buttons at the bottom right.
-//
-//go:embed controls.touch.yaml
-var touchLayoutYAML []byte
+// touchLayout is the parsed controls.touch.yaml (with any playground overlay applied).
+var touchLayout = activeConfig.touchLayout
 
-// touchLayout is the parsed controls.touch.yaml.
-var touchLayout = mustParseTouchLayout(touchLayoutYAML)
+// Gameplay tuning values loaded from vars.yaml (with any playground overlay applied).
+var (
+	playerDefaultMaxHP    = activeConfig.playerMaxHP
+	playerSpeed           = activeConfig.playerSpeed
+	enemyPatrolSpeed      = activeConfig.enemyPatrolSpeed
+	enemyChaseSpeed       = activeConfig.enemyChaseSpeed
+	senseRadius           = activeConfig.senseRadius
+	sightRadius           = activeConfig.sightRadius
+	loseAggroRadius       = activeConfig.loseAggroRadius
+	typewriterCharsPerSec = activeConfig.typewriterCharsPerSec
+)
 
-func mustParseTouchLayout(data []byte) input.TouchLayout {
-	l, err := input.ParseTouchLayout(data)
-	if err != nil {
-		panic(fmt.Sprintf("cryptquest: controls.touch.yaml: %v", err))
+func mustLoadInitialConfig() cryptQuestConfig {
+	cfg, applied, err := loadCryptQuestConfig(playgroundOverlay)
+	if err != nil && playgroundOverlay != nil {
+		assets.ReportWebOverlay("cryptquest", nil, err)
+		cfg, _, err = loadCryptQuestConfig(nil)
+		if err != nil {
+			panic(fmt.Sprintf("cryptquest: embedded config invalid: %v", err))
+		}
+		return cfg
 	}
-	return l
+	if err != nil {
+		panic(fmt.Sprintf("cryptquest: config invalid: %v", err))
+	}
+	assets.ReportWebOverlay("cryptquest", applied, nil)
+	return cfg
+}
+
+func loadCryptQuestConfig(overlay fs.FS) (cryptQuestConfig, []string, error) {
+	var applied []string
+
+	projBytes, ok := assets.ReadOverlayFile(overlay, project.FileName, gameYAML)
+	if ok {
+		applied = append(applied, project.FileName)
+	}
+	proj, err := project.Parse(projBytes)
+	if err != nil {
+		return cryptQuestConfig{}, nil, loaderr.WithFile(err, project.FileName)
+	}
+	vp, _ := proj.Viewport()
+
+	touchBytes, ok := assets.ReadOverlayFile(overlay, "controls.touch.yaml", touchLayoutYAML)
+	if ok {
+		applied = append(applied, "controls.touch.yaml")
+	}
+	layout, err := input.ParseTouchLayout(touchBytes)
+	if err != nil {
+		return cryptQuestConfig{}, nil, loaderr.WithFile(err, "controls.touch.yaml")
+	}
+
+	varsBytes, ok := assets.ReadOverlayFile(overlay, flow.VarsFileName, varsYAML)
+	if ok {
+		applied = append(applied, flow.VarsFileName)
+	}
+	varsDoc, err := flow.ParseVars(varsBytes)
+	if err != nil {
+		return cryptQuestConfig{}, nil, loaderr.WithFile(err, flow.VarsFileName)
+	}
+	varsStore, err := flow.NewVars(varsDoc)
+	if err != nil {
+		return cryptQuestConfig{}, nil, loaderr.WithFile(err, flow.VarsFileName)
+	}
+
+	cfg := cryptQuestConfig{
+		project:               proj,
+		viewport:              vp,
+		touchLayout:           layout,
+		varsDoc:               varsDoc,
+		playerMaxHP:           varInt(varsStore, "player_max_hp", 5),
+		playerSpeed:           varFloat32(varsStore, "player_speed", 68),
+		enemyPatrolSpeed:      varFloat32(varsStore, "enemy_patrol_speed", 34),
+		enemyChaseSpeed:       varFloat32(varsStore, "enemy_chase_speed", 48),
+		senseRadius:           varFloat32(varsStore, "sense_radius_tiles", 5.0) * TileSize,
+		sightRadius:           varFloat32(varsStore, "sight_radius_tiles", 8.0) * TileSize,
+		loseAggroRadius:       varFloat32(varsStore, "lose_aggro_radius_tiles", 10.5) * TileSize,
+		typewriterCharsPerSec: varFloat64(varsStore, "typewriter_chars_per_sec", 48.0),
+	}
+	return cfg, applied, nil
+}
+
+func varInt(v *flow.Vars, name string, fallback int) int {
+	if v == nil {
+		return fallback
+	}
+	if n, err := v.Int(name); err == nil {
+		return n
+	}
+	return fallback
+}
+
+func varFloat32(v *flow.Vars, name string, fallback float32) float32 {
+	return float32(varFloat64(v, name, float64(fallback)))
+}
+
+func varFloat64(v *flow.Vars, name string, fallback float64) float64 {
+	if v == nil {
+		return fallback
+	}
+	if f, err := v.Float(name); err == nil {
+		return f
+	}
+	return fallback
 }

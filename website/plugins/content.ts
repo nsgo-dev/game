@@ -13,7 +13,7 @@ import { codeToHtml } from 'shiki'
 import { type Plugin as UnifiedPlugin, unified } from 'unified'
 import type { Plugin } from 'vite'
 import { PLAYGROUND_BUILDS, PLAYGROUND_IDS, type PlaygroundId, isPlaygroundId } from '../src/content/playground.ts'
-import type { ApiPackage, ApiReference, ApiSummary, DocHeading, DocPackage, DocPage, DocSummary, PackageStatus, PlaygroundExample, PlaygroundFile, PlaygroundSource, Snippet } from '../src/content/types'
+import type { ApiPackage, ApiReference, ApiSummary, DocHeading, DocPackage, DocPage, DocSummary, PackageStatus, PlaygroundExample, PlaygroundFile, PlaygroundSchemaId, PlaygroundSource, Snippet } from '../src/content/types'
 import { LANGS, type Lang, NON_DEFAULT_LANGS } from '../src/locales.ts'
 import { gitTags, injectDocVersion, resolveContentRoot, resolveSiteVersion } from './release.ts'
 import { loadSite, toTraditional } from './site.ts'
@@ -487,13 +487,28 @@ async function loadSnippetsModule(ctx: Context): Promise<string> {
 
 // ---- Playground ----
 
-// playgroundFiles are the files an example's source tabs show: its main package's Go files, main.go first, without its tests, then its nsgo.yaml.
+const PLAYGROUND_EDITABLE_SCHEMAS: Record<string, PlaygroundSchemaId> = {
+  'vars.yaml': 'vars.v1',
+  'game.yaml': 'game.v1',
+  'controls.touch.yaml': 'touchlayout.v1',
+}
+
+const PLAYGROUND_EDITABLE_ORDER = ['vars.yaml', 'game.yaml', 'controls.touch.yaml'] as const
+
+function playgroundFileMeta(name: string, lines: number): PlaygroundFile {
+  const schema = Object.hasOwn(PLAYGROUND_EDITABLE_SCHEMAS, name) ? PLAYGROUND_EDITABLE_SCHEMAS[name] : undefined
+  return schema ? { name, lines, editable: true, schema } : { name, lines }
+}
+
+// playgroundFiles are the files an example's source tabs show: its editable YAML data files first (vars.yaml, game.yaml, controls.touch.yaml), then its main package's Go files (main.go first, without tests), then nsgo.yaml.
 async function playgroundFiles(dir: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true })
   const names = entries.filter((e) => e.isFile()).map((e) => e.name)
+  const editableFiles = PLAYGROUND_EDITABLE_ORDER.filter((n) => names.includes(n))
   const goFiles = names.filter((n) => n.endsWith('.go') && !n.endsWith('_test.go')).sort((a, b) => Number(b === 'main.go') - Number(a === 'main.go') || a.localeCompare(b))
   if (goFiles.length === 0) throw new Error(`playground: ${dir} has no Go files`)
-  return names.includes('nsgo.yaml') ? [...goFiles, 'nsgo.yaml'] : goFiles
+  const tail = names.includes('nsgo.yaml') ? ['nsgo.yaml'] : []
+  return [...editableFiles, ...goFiles, ...tail]
 }
 
 const lineCount = (code: string) => code.split('\n').length
@@ -505,7 +520,10 @@ async function loadPlaygroundModule(ctx: Context): Promise<string> {
   for (const id of PLAYGROUND_IDS) {
     const dir = path.join(ctx.examplesDir, id)
     const files: PlaygroundFile[] = []
-    for (const name of await playgroundFiles(dir)) files.push({ name, lines: lineCount((await readFile(path.join(dir, name), 'utf8')).trimEnd()) })
+    for (const name of await playgroundFiles(dir)) {
+      const code = (await readFile(path.join(dir, name), 'utf8')).trimEnd()
+      files.push(playgroundFileMeta(name, lineCount(code)))
+    }
     const wasm = await playgroundWasmSize(path.join(ctx.publicDir, PLAYGROUND_BUILDS, id))
     if (wasm === 0) missing.push(id)
     examples.push({ id, files, built: wasm > 0, wasm })
@@ -544,7 +562,12 @@ async function loadPlaygroundSource(ctx: Context, id: PlaygroundId): Promise<str
   for (const name of await playgroundFiles(dir)) {
     const code = (await readFile(path.join(dir, name), 'utf8')).trimEnd()
     const lang = name.endsWith('.go') ? 'go' : 'yaml'
-    source.files.push({ name, lines: lineCount(code), html: await codeToHtml(code, { lang, themes: THEMES, defaultColor: false }) })
+    const meta = playgroundFileMeta(name, lineCount(code))
+    source.files.push({
+      ...meta,
+      html: await codeToHtml(code, { lang, themes: THEMES, defaultColor: false }),
+      ...(meta.editable ? { text: `${code}\n` } : {}),
+    })
   }
   return `export const files = ${JSON.stringify(source.files)}`
 }
