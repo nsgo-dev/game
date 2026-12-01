@@ -6,10 +6,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// TestMain points every fixture subprocess of this package (the agent's run_command, the grader's vet and the MCP verification test) at Go's native disk cache on Windows instead of the runner's GOCACHEPROG. Depot's external cache can fail to replace an entry while vet runs, and every test here builds the same fixture, so a single cache backend lets the first test's cold build warm the rest instead of leaving whichever test first reaches the other backend to pay a cold build inside its agent budget.
+func TestMain(m *testing.M) {
+	if runtime.GOOS == "windows" {
+		os.Unsetenv("GOCACHEPROG")
+	}
+	os.Exit(m.Run())
+}
 
 func testRepoRoot(t *testing.T) string {
 	t.Helper()

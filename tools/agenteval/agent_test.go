@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -136,10 +135,6 @@ func TestSkipIfUnconfigured(t *testing.T) {
 }
 
 func TestCommandModeUsesEnvFallback(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		// Depot's external cache can fail to replace an entry while the fixture vets its app.
-		t.Setenv("GOCACHEPROG", "")
-	}
 	root := testRepoRoot(t)
 	ref := filepath.Join(root, "tools", "agenteval", "testdata", "fixtures", "add-menu", "reference")
 
@@ -193,6 +188,8 @@ func TestAgentModeAnthropicEndToEnd(t *testing.T) {
 	var turn atomic.Int32
 	var sawSkillRead atomic.Bool
 	var sawSecretScrubbed atomic.Bool
+	var lastToolResult atomic.Value
+	lastToolResult.Store("")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/messages" {
@@ -298,6 +295,7 @@ func TestAgentModeAnthropicEndToEnd(t *testing.T) {
 			})
 		default:
 			last := string(req.Messages[len(req.Messages)-1].Content)
+			lastToolResult.Store(last)
 			if strings.Contains(last, "SCRUB_OK") {
 				sawSecretScrubbed.Store(true)
 			}
@@ -344,7 +342,7 @@ func TestAgentModeAnthropicEndToEnd(t *testing.T) {
 		t.Fatal("mock agent did not observe staged skills/nsgo-game/SKILL.md content")
 	}
 	if !sawSecretScrubbed.Load() {
-		t.Fatal("run_command tool did not scrub secrets or pass nsgo check")
+		t.Fatalf("run_command tool did not scrub secrets or pass nsgo check; last tool results: %s\n%s", lastToolResult.Load(), report.RenderMarkdown())
 	}
 	if !report.Passed || report.TotalTasks != 1 || report.Tasks[0].Score != 100 {
 		t.Fatalf("anthropic agent run failed:\n%s", report.RenderMarkdown())
