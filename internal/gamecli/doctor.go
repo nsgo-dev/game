@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/nsgo-dev/game/internal/releaseplan"
 	"github.com/nsgo-dev/game/pkg/project"
 )
@@ -76,21 +78,43 @@ func doctor(dir string) []doctorFinding {
 		add("error", "go.mod", "cannot read module file", "run doctor in a Go module")
 		return out
 	}
-	text := string(data)
-	if !strings.Contains(text, "tool github.com/nsgo-dev/game/cmd/game") {
+	mod, err := modfile.Parse(filepath.Join(dir, "go.mod"), data, nil)
+	if err != nil {
+		add("error", "go.mod", fmt.Sprintf("cannot parse module file: %v", err), "fix the go.mod syntax")
+		return out
+	}
+	hasGameTool, hasNSGoTool := false, false
+	for _, tool := range mod.Tool {
+		switch tool.Path {
+		case "github.com/nsgo-dev/game/cmd/game":
+			hasGameTool = true
+		case "github.com/nsgo-dev/nsgo/cmd/nsgo":
+			hasNSGoTool = true
+		}
+	}
+	if !hasGameTool {
 		add("error", "go.mod", "the game tool is not declared", "run go get -tool github.com/nsgo-dev/game/cmd/game")
 	}
-	if !strings.Contains(text, "tool github.com/nsgo-dev/nsgo/cmd/nsgo") {
+	if !hasNSGoTool {
 		add("error", "go.mod", "the nsgo tool is not declared", "run go get -tool github.com/nsgo-dev/nsgo/cmd/nsgo")
 	}
-	if !strings.Contains(text, "github.com/nsgo-dev/game") {
+	hasGameModule, hasNSGoModule := false, false
+	for _, req := range mod.Require {
+		switch req.Mod.Path {
+		case "github.com/nsgo-dev/game":
+			hasGameModule = true
+		case "github.com/nsgo-dev/nsgo":
+			hasNSGoModule = true
+		}
+	}
+	if !hasGameModule {
 		add("error", "go.mod", "the game module is not required", "run go get github.com/nsgo-dev/game")
 	} else if version, err := doctorGoList(dir, "github.com/nsgo-dev/game"); err != nil {
 		add("error", "go.mod", fmt.Sprintf("the game module cannot be resolved: %v", err), "run go mod download and check the pinned version")
 	} else if strings.TrimSpace(version) == "" {
 		add("error", "go.mod", "the game module has no resolved version", "pin github.com/nsgo-dev/game in go.mod")
 	}
-	if !strings.Contains(text, "github.com/nsgo-dev/nsgo") {
+	if !hasNSGoModule {
 		add("error", "go.mod", "the NSGo module is not required", "run go get -tool github.com/nsgo-dev/nsgo/cmd/nsgo")
 	} else if version, err := doctorGoList(dir, "github.com/nsgo-dev/nsgo"); err != nil {
 		add("error", "go.mod", fmt.Sprintf("the NSGo module cannot be resolved: %v", err), "run go mod download and check the pinned version")
