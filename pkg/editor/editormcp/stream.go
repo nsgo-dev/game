@@ -333,7 +333,7 @@ func (s *Server) changed() {
 	}
 }
 
-// queue records a notice for uri, replacing one not sent yet, so a burst of edits sends one notice with the latest revision. It runs on the editor's goroutine; while an agent call runs there, the notices wait for the call to end (flushNotices), so the states an edit passes through on the way, such as its object being held by the agent's step, are not sent as changes of their own.
+// queue records a notice for uri, replacing one not sent yet, so a burst of edits sends one notice with the latest revision. It runs on the editor's goroutine; while an agent call runs there, the notices wait for the call to end (flushNotices), and those of a tool call's runs wait for the whole tool call, which reaches the editor several times (endToolCall), so the states an edit passes through on the way, such as its object being held by the agent's step, are not sent as changes of their own.
 func (s *Server) queue(uri string, meta mcp.Meta) {
 	s.pendingMu.Lock()
 	s.pending[uri] = meta

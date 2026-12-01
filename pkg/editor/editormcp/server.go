@@ -102,7 +102,7 @@ type Call struct {
 // Editor runs fn on the editor's goroutine and returns its error; see Server.Editor.
 func (c *Call) Editor(ctx context.Context, fn func(ed *editor.Editor) error) error {
 	if c.onEditor {
-		return c.s.asAgent(fn)
+		return c.s.asAgent(ctx, fn)
 	}
 	return c.s.Editor(ctx, fn)
 }
@@ -434,7 +434,7 @@ func (s *Server) Editor(ctx context.Context, fn func(ed *editor.Editor) error) e
 	done := make(chan error, 1)
 	if s.run == nil {
 		if s.ed == nil {
-			return s.asAgent(fn)
+			return s.asAgent(ctx, fn)
 		}
 		if s.isClosed() {
 			return errors.New("editormcp: the editor's server is closed")
@@ -447,7 +447,7 @@ func (s *Server) Editor(ctx context.Context, fn func(ed *editor.Editor) error) e
 		}()
 		var callErr error
 		err := s.ed.RunHeadlessContext(callCtx, func() {
-			callErr = s.asAgent(fn)
+			callErr = s.asAgent(ctx, fn)
 		})
 		if err != nil {
 			if s.isClosed() && ctx.Err() == nil {
@@ -461,7 +461,7 @@ func (s *Server) Editor(ctx context.Context, fn func(ed *editor.Editor) error) e
 		if !state.CompareAndSwap(pending, started) {
 			return
 		}
-		done <- s.asAgent(fn)
+		done <- s.asAgent(ctx, fn)
 	})
 	select {
 	case err := <-done:
@@ -479,8 +479,44 @@ func (s *Server) Editor(ctx context.Context, fn func(ed *editor.Editor) error) e
 	}
 }
 
-// asAgent runs fn as the agent's, recovering a panic as an error.
-func (s *Server) asAgent(fn func(ed *editor.Editor) error) (err error) {
+// toolCallKey keys the toolCall in the context of a tool call, whose change notices wait for the whole call to end (endToolCall) rather than for each of its runs on the editor's goroutine.
+type toolCallKey struct{}
+
+// toolCall is one running tool call.
+type toolCall struct {
+	// ended is set when the call has returned, so work it started that outlives it, with its context, sends its notices at once again.
+	ended atomic.Bool
+}
+
+// inToolCall reports whether ctx belongs to a tool call that has not ended.
+func inToolCall(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	tc, ok := ctx.Value(toolCallKey{}).(*toolCall)
+	return ok && !tc.ended.Load()
+}
+
+// beginToolCall marks ctx as a tool call's. It returns a nil toolCall when ctx already belongs to a running one, as for a tool another tool calls.
+func beginToolCall(ctx context.Context) (context.Context, *toolCall) {
+	if inToolCall(ctx) {
+		return ctx, nil
+	}
+	tc := &toolCall{}
+	return context.WithValue(ctx, toolCallKey{}, tc), tc
+}
+
+// endToolCall ends tc and sends the notices it queued. On the editor's goroutine it leaves them to the agent's run it is nested in, if any; off it, the call's runs there have all ended.
+func (s *Server) endToolCall(tc *toolCall, onEditor bool) {
+	tc.ended.Store(true)
+	if onEditor && s.agent > 0 {
+		return
+	}
+	s.flushNotices()
+}
+
+// asAgent runs fn as the agent's, recovering a panic as an error. The notices fn's changes queue are sent when it ends, or, when ctx belongs to a tool call, when the call ends.
+func (s *Server) asAgent(ctx context.Context, fn func(ed *editor.Editor) error) (err error) {
 	s.agent++
 	if s.ed != nil {
 		s.ed.EnterAgentContext()
@@ -490,7 +526,7 @@ func (s *Server) asAgent(fn func(ed *editor.Editor) error) (err error) {
 			s.ed.LeaveAgentContext()
 		}
 		s.agent--
-		if s.agent == 0 {
+		if s.agent == 0 && !inToolCall(ctx) {
 			s.flushNotices()
 		}
 		if failure := recover(); failure != nil {
@@ -1065,6 +1101,10 @@ func (s *Server) callWithSessionManaged(ctx context.Context, t Tool, args json.R
 	if !s.isToolEnabled(t.Name) {
 		return nil, false, toolDisabledError(t.Name)
 	}
+	ctx, tc := beginToolCall(ctx)
+	if tc != nil {
+		defer s.endToolCall(tc, onEditor)
+	}
 	res, managed, err = s.runManagedToolCall(ctx, t, args, onEditor, session)
 	if warn := s.saveFailureWarning(ctx, onEditor); warn != nil {
 		if err != nil {
@@ -1098,7 +1138,7 @@ func (s *Server) saveFailureWarning(ctx context.Context, onEditor bool) *SaveWar
 	}
 	var err error
 	if onEditor {
-		err = s.asAgent(read)
+		err = s.asAgent(ctx, read)
 	} else {
 		err = s.Editor(ctx, read)
 	}

@@ -754,6 +754,63 @@ func TestChangeStream(t *testing.T) {
 	}
 }
 
+// A tool reaches the editor several times in one call, as scene_edit does around its edit; the change stream sends the call's changes once it ends, so a subscriber never hears of the states between.
+func TestChangeStreamSendsOneNoticePerToolCall(t *testing.T) {
+	f := openFixture(t)
+	s := editormcp.New(f.ed, editormcp.Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	got := make(chan *mcp.ResourceUpdatedNotificationParams, 16)
+	cs := connect(t, s, &mcp.ClientOptions{ResourceUpdatedHandler: func(_ context.Context, req *mcp.ResourceUpdatedNotificationRequest) {
+		got <- req.Params
+	}})
+	if err := cs.Subscribe(context.Background(), &mcp.SubscribeParams{URI: editormcp.SelectionURI}); err != nil {
+		t.Fatal(err)
+	}
+	f.ed.SelectObject("hero")
+	if n := <-got; n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != "person" {
+		t.Fatalf("notice %+v, want the selection by person", n)
+	}
+
+	var midCall *mcp.ResourceUpdatedNotificationParams
+	err := s.AddTool(editormcp.Tool{
+		Name:   "select_twice",
+		Action: editormcp.ActionRead,
+		Handler: func(ctx context.Context, c *editormcp.Call) (*editormcp.Result, error) {
+			if err := c.Editor(ctx, func(ed *editor.Editor) error {
+				ed.SelectObject("")
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+			// A notice sent here would report a selection the call is about to change again. Without one, this waits out the timer, which bounds how long a wrongly sent notice takes to arrive, not the result.
+			select {
+			case midCall = <-got:
+			case <-time.After(500 * time.Millisecond):
+			}
+			return &editormcp.Result{Text: "selected"}, c.Editor(ctx, func(ed *editor.Editor) error {
+				ed.SelectObject("hero")
+				ed.SelectObject("")
+				return nil
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, call(t, cs, "select_twice", nil))
+	if midCall != nil {
+		t.Fatalf("notice %+v sent while the call was still running", midCall)
+	}
+	if n := <-got; n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != "agent" {
+		t.Fatalf("notice %+v, want the selection by agent", n)
+	}
+	// The next notice is the person's: the call sent no other.
+	f.ed.SelectObject("hero")
+	if n := <-got; n.URI != editormcp.SelectionURI || n.Meta[editormcp.MetaBy] != "person" {
+		t.Fatalf("notice %+v, want the selection by person", n)
+	}
+}
+
 // A session that ends without unsubscribing no longer counts as subscribed, so the editor stops encoding the scene and the selection for it on every change.
 func TestEndedSessionDropsItsSubscriptions(t *testing.T) {
 	f := openFixture(t)
