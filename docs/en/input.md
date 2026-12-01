@@ -99,6 +99,8 @@ loop.Run(cx)
 
 `WatchKeys` follows NSGo's `core.KeysDown` and `core.KeyCodesDown` until the scope is disposed or the returned `stop` is called. Keys typed into a text input or composed by an input method are never held.
 
+Escape is NSGo's back key, together with the platform back button or gesture and the browser's back. `WatchKeys` reports Escape as held for any action that binds it, but it does not consume the key, so that action and `cx.OnBackPress` can both run for one press. Leave Escape unbound for pause and menu actions and handle back through `OnBackPress` so a pause cannot immediately navigate away.
+
 `WatchLifecycle` calls `Reset` whenever the scope becomes inactive or backgrounded, releasing held keyboard, pointer, touch and controller input so a game cannot resume with a stuck action.
 
 `Attach` also wires `OnKeyDown` and `OnKeyUp`, which hear keys while the view itself has the keyboard focus, such as a `Focusable` game view on a desktop. `OnKeyDown` consumes a key bound to an action, so the keymap's bindings and the view's own Return and Space do not take it too; an unbound key passes on. A held key's auto-repeat changes nothing.
