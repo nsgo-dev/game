@@ -36,15 +36,8 @@ func TestPlayBarMovieButtonRecordsAndWritesManifest(t *testing.T) {
 	ed.PlayMovieDir = movieBase
 	ed.PlayMovieFPS = 30
 	ed.PlaySeed = 12345
-	ed.PlayMovieCapture = func(_ context.Context) (*image.RGBA, error) {
-		img := image.NewRGBA(image.Rect(0, 0, 24, 16))
-		for y := range 16 {
-			for x := range 24 {
-				img.SetRGBA(x, y, color.RGBA{R: 30, G: 120, B: 200, A: 255})
-			}
-		}
-		return img, nil
-	}
+	// Four frames' worth of captures, then the fifth blocks until Stop cancels it, so the headless Settle that Press and the waits run can quiesce.
+	ed.PlayMovieCapture = gatedMovieCapture(4, 24, 16, color.RGBA{R: 30, G: 120, B: 200, A: 255})
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return editor.EditorView(cx, ed)
@@ -103,6 +96,28 @@ func TestPlayBarMovieButtonRecordsAndWritesManifest(t *testing.T) {
 		_ = ed.Stop()
 	})
 	app.Settle()
+}
+
+// gatedMovieCapture returns a Play movie capture that fills a w×h frame with c for the first frames calls and then blocks until the session's context is canceled. An unbounded recording posts its next frame as soon as the previous one is written, so a headless nsgotest Settle, which runs until no posts or batches are left, never returns while it is active; gating the capture bounds how many frames are recorded before the test stops it.
+func gatedMovieCapture(frames, w, h int, c color.RGBA) func(context.Context) (*image.RGBA, error) {
+	gate := make(chan struct{}, frames)
+	for range frames {
+		gate <- struct{}{}
+	}
+	return func(ctx context.Context) (*image.RGBA, error) {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				img.SetRGBA(x, y, c)
+			}
+		}
+		return img, nil
+	}
 }
 
 func TestRemotePlayBarMovieActionCallsMCP(t *testing.T) {

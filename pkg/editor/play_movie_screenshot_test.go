@@ -1,8 +1,6 @@
 package editor_test
 
 import (
-	"context"
-	"image"
 	"image/color"
 	"testing"
 	"time"
@@ -27,16 +25,8 @@ func TestPlayBarMovieScreenshots(t *testing.T) {
 	ed.WaitForProblems()
 	ed.PlayMovieDir = t.TempDir()
 	ed.PlayMovieFPS = 30
-	ed.PlayMovieCapture = func(_ context.Context) (*image.RGBA, error) {
-		time.Sleep(15 * time.Millisecond)
-		img := image.NewRGBA(image.Rect(0, 0, 64, 36))
-		for y := range 36 {
-			for x := range 64 {
-				img.SetRGBA(x, y, color.RGBA{R: 28, G: 44, B: 68, A: 255})
-			}
-		}
-		return img, nil
-	}
+	// Two frames, then the capture blocks until Stop cancels it, so the recording state stays on screen while headless Settle quiesces.
+	ed.PlayMovieCapture = gatedMovieCapture(2, 64, 36, color.RGBA{R: 28, G: 44, B: 68, A: 255})
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return editor.EditorView(cx, ed)
