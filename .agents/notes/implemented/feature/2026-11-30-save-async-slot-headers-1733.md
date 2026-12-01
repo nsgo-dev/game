@@ -26,4 +26,4 @@ Existing envelopes remain readable, and callers can list headers before loading 
 
 ## Verification
 
-The save package tests cover ordered same-slot saves, worker load completion and flush waiting. `TestStorageAsyncRunsOnOwningScope` uses real NSGo storage and updates a scope signal from completions on both direct and wrapped storage backends.
+The save package tests cover ordered same-slot saves, worker load completion and flush waiting. `TestStorageAsyncRunsOnOwningScope` uses real NSGo storage and updates a scope signal from completions on both direct and wrapped storage backends. `BenchmarkSave5MB` and `BenchmarkSaveAsync5MBEngineGoroutine` compare synchronous persistence with the caller-side marshal and enqueue cost of asynchronous persistence using a 5 MiB payload; the asynchronous benchmark stops timing before `Flush` so worker I/O is not counted as engine-goroutine work.
