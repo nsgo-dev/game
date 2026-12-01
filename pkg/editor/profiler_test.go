@@ -37,13 +37,7 @@ func startFixturePerfMCPServer(t *testing.T, b *mcp.Bridge) sdkmcp.Transport {
 			InputSchema: tl.InputSchema,
 		}, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			rawArgs := json.RawMessage(req.Params.Arguments)
-			val, err := tl.Handler(ctx, rawArgs)
-			if err != nil {
-				r := &sdkmcp.CallToolResult{}
-				r.SetError(err)
-				return r, nil
-			}
-			encoded, err := json.Marshal(val)
+			encoded, err := b.CallTool(ctx, tl.Name, rawArgs)
 			if err != nil {
 				r := &sdkmcp.CallToolResult{}
 				r.SetError(err)
@@ -979,3 +973,253 @@ func TestProfilerMonitorsTabGroupingSearchSelectionAndTraceCounters(t *testing.T
 		t.Fatalf("frames after reset = %d, want 0", len(after.Frames))
 	}
 }
+
+// #1434: Profiler panel records sampled CPU and heap profiles over MCP, renders a sortable function table,
+// opens a clicked row's source file:line in the external editor via OpenCodeReviewInExternalEditor,
+// and launches pprof on the saved .pprof file.
+func TestProfilerCPUAndHeapSamplingTableSortAndActions(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("runtime profiling is disabled in release builds")
+	}
+
+	projectDir := t.TempDir()
+	profileDir := filepath.Join(projectDir, ".nsgo", "profiles")
+	srcDir := filepath.Join(projectDir, "internal", "combat")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcFile := filepath.Join(srcDir, "damage.go")
+	if err := os.WriteFile(srcFile, []byte("package combat\n\nfunc ApplyDamage() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Custom client that returns deterministic CPU/heap profiles referencing our project source file,
+	// while also testing real bridge integration separately below.
+	fakeCPUPath := filepath.Join(profileDir, "cpu-fixture.pprof")
+	if err := os.MkdirAll(profileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeCPUPath, []byte("pprof-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeClient := &fixtureProfileClient{
+		cpuRes: mcp.ProfileResult{
+			Kind:            "cpu",
+			SampleType:      "cpu",
+			Unit:            "nanoseconds",
+			DurationSeconds: 5,
+			Path:            "cpu-fixture.pprof",
+			AbsPath:         fakeCPUPath,
+			Bytes:           11,
+			Total:           100_000_000,
+			TotalFunctions:  3,
+			Functions: []mcp.ProfileFunctionResult{
+				{
+					Function: "mygame/internal/combat.ApplyDamage",
+					File:     srcFile,
+					Line:     3,
+					Location: srcFile + ":3",
+					Flat:     60_000_000,
+					FlatPct:  60.0,
+					Cum:      65_000_000,
+					CumPct:   65.0,
+				},
+				{
+					Function: "mygame/internal/world.Step",
+					File:     srcFile,
+					Line:     1,
+					Location: srcFile + ":1",
+					Flat:     10_000_000,
+					FlatPct:  10.0,
+					Cum:      95_000_000,
+					CumPct:   95.0,
+				},
+				{
+					Function: "mygame/internal/ai.FindPath",
+					File:     srcFile,
+					Line:     2,
+					Location: srcFile + ":2",
+					Flat:     30_000_000,
+					FlatPct:  30.0,
+					Cum:      30_000_000,
+					CumPct:   30.0,
+				},
+			},
+		},
+		heapRes: mcp.ProfileResult{
+			Kind:           "heap",
+			SampleType:     "inuse_space",
+			Unit:           "bytes",
+			Path:           "heap-fixture.pprof",
+			AbsPath:        fakeCPUPath,
+			Bytes:          11,
+			Total:          4 << 20,
+			TotalFunctions: 1,
+			Functions: []mcp.ProfileFunctionResult{
+				{
+					Function:   "mygame/internal/combat.ApplyDamage",
+					File:       srcFile,
+					Line:       3,
+					Location:   srcFile + ":3",
+					Flat:       3 << 20,
+					FlatPct:    75.0,
+					Cum:        4 << 20,
+					CumPct:     100.0,
+					InuseBytes: 3 << 20,
+				},
+			},
+		},
+	}
+
+	ed := newTestEditor(t)
+	ed.ProjectPath = filepath.Join(projectDir, "game.yaml")
+	ed.ProfilerPollInterval = time.Hour
+	ed.ProfilerCPUSeconds = 0.05
+	t.Cleanup(func() { _ = ed.Close() })
+
+	var openedPath string
+	var openedLine int
+	ed.OnOpenSourceFile = func(path string, line int) error {
+		openedPath = path
+		openedLine = line
+		return nil
+	}
+	var openedPprof string
+	ed.OnOpenProfilerPprof = func(path string) error {
+		openedPprof = path
+		return nil
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+	ed.ConnectProfiler(fakeClient)
+	ed.SetProfilerOpen(true)
+	app.Settle()
+
+	if !app.Exists("id:profiler-record-cpu") || !app.Exists("id:profiler-heap-snapshot") {
+		t.Fatal("expected Record CPU and Heap snapshot buttons in Profiler panel")
+	}
+
+	// Record CPU profile and verify Profiles tab opens with functions sorted by Flat desc by default.
+	if _, err := ed.RecordProfilerCPU(context.Background(), 5); err != nil {
+		t.Fatalf("RecordProfilerCPU: %v", err)
+	}
+	app.Settle()
+	if ed.ProfilerMetric() != editor.ProfilerMetricProfiles {
+		t.Fatalf("metric = %v, want Profiles", ed.ProfilerMetric())
+	}
+	if !app.Exists("id:profiler-functions-table") {
+		t.Fatal("expected profiler-functions-table rendered")
+	}
+	snap := ed.ProfilerSnapshot()
+	if snap.Profile == nil || len(snap.Profile.Functions) != 3 {
+		t.Fatalf("snapshot profile = %+v, want 3 functions", snap.Profile)
+	}
+	if snap.Profile.Functions[0].Function != "mygame/internal/combat.ApplyDamage" {
+		t.Fatalf("default flat-desc top function = %q, want ApplyDamage", snap.Profile.Functions[0].Function)
+	}
+
+	// Sort by Cum desc -> world.Step (95 ms) should be first.
+	app.Press("id:profiler-sort-cum")
+	app.Settle()
+	snap = ed.ProfilerSnapshot()
+	if snap.Profile.Functions[0].Function != "mygame/internal/world.Step" {
+		t.Fatalf("cum-desc top function = %q, want world.Step", snap.Profile.Functions[0].Function)
+	}
+
+	// Sort by Function asc -> ai.FindPath should be first.
+	app.Press("id:profiler-sort-function")
+	app.Settle()
+	snap = ed.ProfilerSnapshot()
+	if snap.Profile.Functions[0].Function != "mygame/internal/ai.FindPath" {
+		t.Fatalf("function-asc top function = %q, want ai.FindPath", snap.Profile.Functions[0].Function)
+	}
+
+	// Sort back to Flat desc and click the top row -> opens internal/combat/damage.go:3 via OpenCodeReviewInExternalEditor.
+	app.Press("id:profiler-sort-flat")
+	app.Settle()
+	app.Press("id:profiler-func-0")
+	app.Settle()
+	if openedLine != 3 || !strings.HasSuffix(filepath.ToSlash(openedPath), "/internal/combat/damage.go") {
+		t.Fatalf("clicked row opened (%q, %d), want (.../internal/combat/damage.go, 3)", openedPath, openedLine)
+	}
+
+	// Click Open in pprof -> invokes OnOpenProfilerPprof with saved profile path.
+	app.Press("id:profiler-open-pprof")
+	app.Settle()
+	if openedPprof != fakeCPUPath {
+		t.Fatalf("Open in pprof path = %q, want %q", openedPprof, fakeCPUPath)
+	}
+
+	// Click Heap snapshot button -> switches to heap profile summary.
+	app.Press("id:profiler-heap-snapshot")
+	app.Settle()
+	snap = ed.ProfilerSnapshot()
+	if snap.Profile == nil || snap.Profile.Kind != "heap" || snap.Profile.Total != 4<<20 {
+		t.Fatalf("heap snapshot = %+v, want heap with 4 MiB total", snap.Profile)
+	}
+}
+
+func TestProfilerLiveBridgeCPUAndHeapProfiles(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("runtime profiling is disabled in release builds")
+	}
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		t.Skip("CPU profiling unavailable in WebAssembly")
+	}
+
+	profileDir := t.TempDir()
+	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
+	ed := newTestEditor(t)
+	ed.ProfilerPollInterval = time.Hour
+	t.Cleanup(func() { _ = ed.Close() })
+	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
+
+	heapRes, err := ed.CaptureProfilerHeap(context.Background())
+	if err != nil {
+		t.Fatalf("CaptureProfilerHeap over live bridge: %v", err)
+	}
+	if heapRes.Kind != "heap" || heapRes.Path == "" || heapRes.Bytes <= 0 {
+		t.Fatalf("unexpected heap result: %+v", heapRes)
+	}
+	if _, err := os.Stat(heapRes.AbsPath); err != nil {
+		t.Fatalf("saved heap profile missing: %v", err)
+	}
+
+	cpuRes, err := ed.RecordProfilerCPU(context.Background(), 0.15)
+	if err != nil {
+		t.Fatalf("RecordProfilerCPU over live bridge: %v", err)
+	}
+	if cpuRes.Kind != "cpu" || cpuRes.Path == "" || cpuRes.Bytes <= 0 {
+		t.Fatalf("unexpected CPU result: %+v", cpuRes)
+	}
+	if _, err := os.Stat(cpuRes.AbsPath); err != nil {
+		t.Fatalf("saved CPU profile missing: %v", err)
+	}
+}
+
+type fixtureProfileClient struct {
+	cpuRes  mcp.ProfileResult
+	heapRes mcp.ProfileResult
+}
+
+func (c *fixtureProfileClient) CallTool(_ context.Context, name string, _ json.RawMessage) (json.RawMessage, error) {
+	switch name {
+	case mcp.ToolPerfReadout:
+		return json.RawMessage(`{"fps":60,"frame_ms":16.6}`), nil
+	case mcp.ToolPerfZones:
+		return json.RawMessage(`{"zones":[]}`), nil
+	case mcp.ToolProfileCPU:
+		raw, err := json.Marshal(c.cpuRes)
+		return json.RawMessage(raw), err
+	case mcp.ToolProfileHeap:
+		raw, err := json.Marshal(c.heapRes)
+		return json.RawMessage(raw), err
+	default:
+		return json.RawMessage(`{}`), nil
+	}
+}
+
+func (c *fixtureProfileClient) Close() error { return nil }

@@ -107,6 +107,7 @@ var uiLiteralAllowedWords = map[string]bool{
 	"appimage":   true,
 	"chrome":     true,
 	"perfetto":   true,
+	"pprof":      true,
 	"markdown":   true,
 	"developer":  true,
 	"gc":         true,

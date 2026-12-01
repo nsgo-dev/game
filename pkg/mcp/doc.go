@@ -41,6 +41,8 @@
 //   - game_perf_readout: read live frame timing (FPS, frame/update/draw costs and percentiles), draw statistics, allocations per frame, heap/GC counters, asset memory, and optional frame history or profiler zones matching the debug overlay.
 //   - game_perf_zones: list named profiler timing zones sorted by recent per-frame cost.
 //   - game_perf_reset: reset accumulated debug overlay frame timings, pushed draw statistics, profiler zones and GC monitor history.
+//   - game_profile_cpu: record a sampled Go CPU pprof profile for a capped number of seconds, write the raw profile under Config.ProfileDir through os.Root, and return a JSON function summary with flat/cumulative shares and file:line locations.
+//   - game_profile_heap: trigger a GC and capture a Go heap pprof profile (in-use and allocation samples), write the raw profile under Config.ProfileDir through os.Root, and return a JSON function summary with flat/cumulative bytes and file:line locations.
 //   - game_assets_list: list loaded asset groups, asset keys/types, load states, and estimated memory usage in bytes.
 //   - game_asset_reload: reload a named asset, URI, or path (or all loaded assets) in place and report structured reload diagnostics.
 //   - game_assets_reload_group: reload every loaded asset in a named asset group in place.

@@ -3,6 +3,8 @@ package editor
 import (
 	"context"
 	"io"
+	"path/filepath"
+	"strings"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,12 +19,18 @@ var (
 	ErrProfilerNotConnected = profiler.ErrNotConnected
 	// ErrNoProfilerFrames is returned by ExportProfilerTrace when no frames have been recorded yet.
 	ErrNoProfilerFrames = profiler.ErrNoFrames
+	// ErrProfilerProfileInProgress is returned when a second CPU profile is requested while one is already running.
+	ErrProfilerProfileInProgress = profiler.ErrProfileInProgress
+	// ErrNoProfilerProfileFile is returned by OpenProfilerInPprof when no saved .pprof profile file is available.
+	ErrNoProfilerProfileFile = profiler.ErrNoProfileFile
 )
 
 type (
 	// ProfilerMetric selects which time-series chart is shown in the full Profiler panel.
 	ProfilerMetric = profiler.Metric
-	// ProfilerClient invokes a running game's MCP performance tools (game_perf_readout, game_perf_zones, game_perf_reset). Implementations must be safe to Close more than once.
+	// ProfilerProfileSortColumn selects which column orders the sampled CPU/heap function table.
+	ProfilerProfileSortColumn = profiler.ProfileSortColumn
+	// ProfilerClient invokes a running game's MCP performance tools (game_perf_readout, game_perf_zones, game_perf_reset, game_profile_cpu, game_profile_heap). Implementations must be safe to Close more than once.
 	ProfilerClient = profiler.Client
 	// ProfilerFrame is one chronological sample recorded by the editor's profiler from game_perf_readout and game_perf_zones.
 	ProfilerFrame = profiler.Frame
@@ -45,6 +53,15 @@ const (
 	ProfilerMetricMemory = profiler.MetricMemory
 	// ProfilerMetricMonitors charts selected named runtime monitors with their units over time.
 	ProfilerMetricMonitors = profiler.MetricMonitors
+	// ProfilerMetricProfiles displays the sampled CPU or heap function table and pprof actions.
+	ProfilerMetricProfiles = profiler.MetricProfiles
+
+	// ProfilerSortFlat orders sampled functions by self/flat time or bytes.
+	ProfilerSortFlat = profiler.ProfileSortFlat
+	// ProfilerSortCum orders sampled functions by cumulative time or bytes.
+	ProfilerSortCum = profiler.ProfileSortCum
+	// ProfilerSortFunction orders sampled functions alphabetically by function name.
+	ProfilerSortFunction = profiler.ProfileSortFunction
 )
 
 // ConnectProfilerMCP connects to a running game's MCP server over transport using the official MCP Go SDK.
@@ -104,12 +121,41 @@ func (e *Editor) newProfilerHost() profiler.Host {
 			}
 			return e.Project.Name
 		},
-		Palette:       func(cx *core.Scope) theme.Palette { return e.Palette(cx) },
-		T:             e.T,
-		DockedStyle:   dockedStyle,
-		OnExportTrace: func() func(data []byte) error { return e.OnExportProfilerTrace },
-		PollInterval:  func() time.Duration { return e.ProfilerPollInterval },
+		Palette:           func(cx *core.Scope) theme.Palette { return e.Palette(cx) },
+		T:                 e.T,
+		DockedStyle:       dockedStyle,
+		OnExportTrace:     func() func(data []byte) error { return e.OnExportProfilerTrace },
+		OpenSourceFile:    e.openProfilerSourceFile,
+		OnOpenPprof:       func() func(profilePath string) error { return e.OnOpenProfilerPprof },
+		CPUProfileSeconds: func() float64 { return e.ProfilerCPUSeconds },
+		PollInterval:      func() time.Duration { return e.ProfilerPollInterval },
 	}
+}
+
+func (e *Editor) openProfilerSourceFile(file string, line int) error {
+	clean := strings.TrimSpace(file)
+	if filepath.IsAbs(clean) {
+		if root := e.codeReviewProjectRoot(); root != "" {
+			if rel, ok := profilerRelativeToRoot(root, clean); ok {
+				clean = rel
+			}
+		}
+	}
+	return e.OpenCodeReviewInExternalEditor(filepath.ToSlash(clean), line)
+}
+
+func profilerRelativeToRoot(root, target string) (string, bool) {
+	if rel, err := filepath.Rel(root, target); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		return rel, true
+	}
+	rootEval, rErr := filepath.EvalSymlinks(root)
+	targetEval, tErr := filepath.EvalSymlinks(target)
+	if rErr == nil && tErr == nil {
+		if rel, err := filepath.Rel(rootEval, targetEval); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return rel, true
+		}
+	}
+	return "", false
 }
 
 // prof returns the editor's profiler, nil for a nil editor or one not made by New, which the profiler treats as disconnected.
@@ -173,3 +219,33 @@ func (e *Editor) ExportProfilerTrace(w io.Writer) error { return e.prof().Export
 
 // ExportProfilerTraceFile writes the recorded profiler frames as Chrome/Perfetto Trace Event Format JSON to path.
 func (e *Editor) ExportProfilerTraceFile(path string) error { return e.prof().ExportTraceFile(path) }
+
+// RecordProfilerCPU invokes game_profile_cpu on the connected game for seconds (default 5 when <= 0), stores the summary, and switches the Profiler panel to the Profiles tab.
+func (e *Editor) RecordProfilerCPU(ctx context.Context, seconds float64) (*mcp.ProfileResult, error) {
+	return e.prof().RecordCPUProfile(ctx, seconds)
+}
+
+// CaptureProfilerHeap invokes game_profile_heap on the connected game, stores the summary, and switches the Profiler panel to the Profiles tab.
+func (e *Editor) CaptureProfilerHeap(ctx context.Context) (*mcp.ProfileResult, error) {
+	return e.prof().CaptureHeapProfile(ctx)
+}
+
+// SetProfilerProfileSort sets the sort column and direction of the sampled function table.
+func (e *Editor) SetProfilerProfileSort(col ProfilerProfileSortColumn, desc bool) {
+	e.prof().SetProfileSort(col, desc)
+}
+
+// ToggleProfilerProfileSort toggles the active sort column of the sampled function table.
+func (e *Editor) ToggleProfilerProfileSort(col ProfilerProfileSortColumn) {
+	e.prof().ToggleProfileSort(col)
+}
+
+// OpenProfilerFunction opens entry's source file and line in the author's external editor via OpenCodeReviewInExternalEditor.
+func (e *Editor) OpenProfilerFunction(entry mcp.ProfileFunctionResult) error {
+	return e.prof().OpenProfileFunction(entry)
+}
+
+// OpenProfilerInPprof launches `go tool pprof -http` on the latest saved profile file on desktop (or calls OnOpenProfilerPprof when set).
+func (e *Editor) OpenProfilerInPprof() error {
+	return e.prof().OpenProfileInPprof()
+}

@@ -69,6 +69,16 @@ func TestPhysicsStepZeroAllocs(t *testing.T) {
 
 需要记录具体分配次数或断言非零上限时，可使用 `gamedebug.MeasureAllocs`。
 
+### 定位分配来源（`WriteHeapProfile` 与 `game_profile_heap`）
+
+`GCMonitor` 能告诉你每帧发生了*多少次*分配；要找出*哪些函数*产生了这些分配，可以捕获一份 Go 堆 profile：
+
+- **代码中调用**：调用 `gamedebug.WriteHeapProfile(w)`（或 `gamedebug.ProfileHeap()`），它会先运行 `runtime.GC()` 再以标准 pprof 格式写出 `inuse_*` 与 `alloc_*` 样本，随后交给 `gamedebug.Summarize(data, top)` 或 `go tool pprof` 分析。
+- **通过 MCP**：在运行中游戏的 `mcp.Bridge` 上调用 `game_profile_heap`，将原始 `.pprof` 文件通过 `os.Root` 保存到 `Config.ProfileDir`，并在 JSON 摘要中直接查看按函数聚合的 `file:line` 与分配/在用字节占比。
+- **在编辑器中**：点击性能分析器面板的 **堆快照** 按钮即可查看可排序的函数表，点击任意行在外部编辑器中跳转到分配源码行，或在桌面端点击 **在 pprof 中打开** 启动 `go tool pprof -http`。
+
+在 `-tags release` 构建下，所有 `gamedebug` 性能分析函数都会编译为空操作。
+
 ## 各平台注意事项
 
 | 目标平台 | 内存与 GC 注意事项 |

@@ -58,7 +58,10 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 	overlay.Monitors().Add("net/bytes_out", "bytes/s", func() float64 { return netBytesOut })
 	overlay.Monitors().Add("game/enemies_alive", "count", func() float64 { return enemiesAlive })
 
-	bridge := mcp.New(mcp.Config{Overlay: overlay})
+	bridge := mcp.New(mcp.Config{
+		Overlay:    overlay,
+		ProfileDir: t.TempDir(),
+	})
 	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
 
 	seed := 7
@@ -138,4 +141,13 @@ func TestEditorProfilerScreenshots(t *testing.T) {
 		t.Fatal("expected monitors panel visible after pressing Monitors tab")
 	}
 	app.Screenshot("profiler/monitors")
+
+	if gamedebug.Enabled() {
+		app.Press("id:profiler-heap-snapshot")
+		app.Settle()
+		if !app.Exists("id:profiler-profiles-panel") {
+			t.Fatal("expected profiles panel visible after pressing Heap snapshot")
+		}
+		app.Screenshot("profiler/profiles")
+	}
 }

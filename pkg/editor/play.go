@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"time"
 
@@ -473,10 +475,15 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 	})
 	useLocalProfiler := !e.ProfilerConnected()
 	if useLocalProfiler {
+		profileDir := filepath.Join(os.TempDir(), "nsgo-editor-profiles")
+		if root := e.codeReviewProjectRoot(); root != "" {
+			profileDir = filepath.Join(root, ".nsgo", "profiles")
+		}
 		bridge := mcp.New(mcp.Config{
-			Overlay:  playOverlay,
-			Profiler: playProf,
-			GC:       playGC,
+			Overlay:    playOverlay,
+			Profiler:   playProf,
+			GC:         playGC,
+			ProfileDir: profileDir,
 		})
 		e.profiler.Attach(profiler.NewBridgeClient(bridge), true, "Play · live")
 	}

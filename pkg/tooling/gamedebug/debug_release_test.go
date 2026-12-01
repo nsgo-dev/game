@@ -359,6 +359,25 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 	if _, ok, err := gamedebug.DevMovieOptions(); ok || err != nil {
 		t.Fatalf("DevMovieOptions in release = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
+
+	// Runtime CPU/heap profiling release stubs.
+	var cpuBuf, heapBuf bytes.Buffer
+	if err := gamedebug.StartCPUProfile(&cpuBuf); err != nil || cpuBuf.Len() != 0 {
+		t.Fatalf("StartCPUProfile in release = (len=%d, err=%v), want (0, nil)", cpuBuf.Len(), err)
+	}
+	gamedebug.StopCPUProfile()
+	if b, err := gamedebug.ProfileCPU(10 * time.Millisecond); err != nil || len(b) != 0 {
+		t.Fatalf("ProfileCPU in release = (len=%d, err=%v), want (0, nil)", len(b), err)
+	}
+	if err := gamedebug.WriteHeapProfile(&heapBuf); err != nil || heapBuf.Len() != 0 {
+		t.Fatalf("WriteHeapProfile in release = (len=%d, err=%v), want (0, nil)", heapBuf.Len(), err)
+	}
+	if b, err := gamedebug.ProfileHeap(); err != nil || len(b) != 0 {
+		t.Fatalf("ProfileHeap in release = (len=%d, err=%v), want (0, nil)", len(b), err)
+	}
+	if sum, err := gamedebug.Summarize([]byte("ignored"), 10); err != nil || sum.Total != 0 || len(sum.Entries) != 0 {
+		t.Fatalf("Summarize in release = (%+v, %v), want zero", sum, err)
+	}
 }
 
 func TestReleaseBuildLinksNoOverlayCode(t *testing.T) {
@@ -381,6 +400,8 @@ func TestReleaseBuildLinksNoOverlayCode(t *testing.T) {
 		"game/pkg/tooling/gamedebug.resolveSteeringColors",
 		"game/pkg/tooling/gamedebug.overlayPanelStyle",
 		"game/pkg/tooling/gamedebug.(*Overlay).sceneInspectorView",
+		"game/pkg/tooling/gamedebug.summarizePprof",
+		"github.com/google/pprof/profile.ParseData",
 	} {
 		if strings.Contains(syms, forbidden) {
 			t.Fatalf("release binary linked debug overlay symbol %q", forbidden)

@@ -135,7 +135,35 @@ func NewRemoteBridgeServer(bridge *gamemcp.Bridge, run func(func())) *sdkmcp.Ser
 			}
 			var val any
 			var err error
-			if run != nil {
+			switch {
+			case t.Start != nil:
+				type replyRes struct {
+					val any
+					err error
+				}
+				ch := make(chan replyRes, 1)
+				reply := func(v any, e error) {
+					select {
+					case ch <- replyRes{val: v, err: e}:
+					default:
+					}
+				}
+				if run != nil {
+					run(func() {
+						t.Start(ctx, rawArgs, reply)
+					})
+				} else {
+					t.Start(ctx, rawArgs, reply)
+				}
+				select {
+				case r := <-ch:
+					val, err = r.val, r.err
+				case <-ctx.Done():
+					r := &sdkmcp.CallToolResult{}
+					r.SetError(ctx.Err())
+					return r, nil
+				}
+			case run != nil:
 				done := make(chan struct{})
 				run(func() {
 					defer close(done)
@@ -148,7 +176,7 @@ func NewRemoteBridgeServer(bridge *gamemcp.Bridge, run func(func())) *sdkmcp.Ser
 					r.SetError(ctx.Err())
 					return r, nil
 				}
-			} else {
+			default:
 				val, err = t.Handler(ctx, rawArgs)
 			}
 			if err != nil {

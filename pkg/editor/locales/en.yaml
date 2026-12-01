@@ -3349,6 +3349,8 @@ strings:
   profiler.errorPrefix: 'err: {error}'
   profiler.exportTrace: Export Trace
   profiler.exportTraceLabel: Export recorded frames as Chrome/Perfetto trace JSON
+  profiler.heapSnapshot: Heap snapshot
+  profiler.heapSnapshotLabel: Capture a Go heap allocation and in-use memory snapshot
   profiler.hideProfiler: Hide Profiler
   profiler.inspectCardLabel: Inspect {title}
   profiler.kpi.allocsEmpty: 0 /f
@@ -3374,6 +3376,7 @@ strings:
   profiler.metric.frame: Frame
   profiler.metric.memory: Memory
   profiler.metric.monitors: Monitors
+  profiler.metric.profiles: Profiles
   profiler.monitorToggleLabel: Toggle monitor {name}
   profiler.monitorsDisconnected: Connect a running game or press Play to inspect monitors
   profiler.monitorsEmpty: No named monitors reported
@@ -3382,11 +3385,31 @@ strings:
   profiler.monitorsSearchLabel: Filter monitors
   profiler.monitorsSearchPlaceholder: Filter monitors…
   profiler.monitorsTitle: MONITORS · {selected}/{total}
+  profiler.openInPprof: Open in pprof
+  profiler.openInPprofLabel: Open the saved profile in go tool pprof -http
   profiler.openPanelLabel: Open full Profiler panel
   profiler.p99Empty: p99 — ms
   profiler.p99Value: p99 {ms} ms
   profiler.panelTitle: PROFILER
+  profiler.profiles.col.cum: CUM
+  profiler.profiles.col.cumPct: CUM %
+  profiler.profiles.col.flat: FLAT
+  profiler.profiles.col.flatPct: FLAT %
+  profiler.profiles.col.function: FUNCTION
+  profiler.profiles.col.location: LOCATION
+  profiler.profiles.disconnected: Connect a running game or press Play to record CPU and heap profiles.
+  profiler.profiles.empty: Press Record CPU (5 s) or Heap snapshot to sample functions in the running game.
+  profiler.profiles.noFunctions: Profile captured with no function samples.
+  profiler.profiles.openFuncLabel: Open {function} at {location} in external editor
+  profiler.profiles.recordingBanner: Recording CPU samples…
+  profiler.profiles.sortLabel: Sort functions by {column}
+  profiler.profiles.title: SAMPLED FUNCTIONS
+  profiler.profiles.titleCPU: CPU PROFILE · {total} · {count} functions
+  profiler.profiles.titleHeap: HEAP SNAPSHOT · {total} · {count} functions
+  profiler.recordCPU: Record CPU (5 s)
+  profiler.recordCPULabel: Record a 5-second sampled CPU profile of the running game
   profiler.recordedFrames: '{count} recorded frames'
+  profiler.recordingCPU: Recording CPU…
   profiler.reset: Reset
   profiler.resetLabel: Reset profiler timings, zones and GC history
   profiler.stripChartLabel: Frame time chart over the last 60 seconds

@@ -177,6 +177,8 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 | `game_perf_zones` | `limit` (opt) | Named `gamedebug.Profiler` zones sorted by recent cost (`last_ms`, `avg_ms`, `max_ms`, `calls`) |
 | `game_perf_monitor` | `name` (req), `limit` (opt) | Chronological sample history and summary (`name`, `unit`, `latest`, `min`, `max`, `avg`, `total_samples`, `samples`) for one named `gamedebug.Monitors` series |
 | `game_perf_reset` | `{}` | Resets overlay frame stats, draw stats, profiler zones, GC monitor history, and named monitor samples |
+| `game_profile_cpu` | `seconds` (opt, default `5`, max `60`), `top` (opt, `0..200`, default `25`), `path` (opt rel `.pprof`/`.prof`/`.pb.gz` under `ProfileDir`) | Samples CPU asynchronously without blocking the loop, writes raw pprof under `Config.ProfileDir` via `os.Root`, returns top functions with `file:line`, flat/cum time & `%` (refuses concurrent profile, path escapes, release builds; reports unavailable on WebAssembly) |
+| `game_profile_heap` | `top` (opt, `0..200`, default `25`), `path` (opt rel `.pprof`/`.prof`/`.pb.gz` under `ProfileDir`) | Runs `runtime.GC()`, writes raw heap pprof under `Config.ProfileDir` via `os.Root`, returns top functions with `file:line`, flat/cum bytes & `inuse_bytes`/`alloc_bytes` shares |
 | `game_sound_readout` | `{}` | Live audio voice telemetry (`active_voices`, `fading_voices`, `max_voices`, per-concurrency-group `groups` counts/counters, and per-bus `buses` active counts and `duck_gain`) |
 
 ### 9. Assets and live hot reload

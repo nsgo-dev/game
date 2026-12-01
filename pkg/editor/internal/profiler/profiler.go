@@ -3,6 +3,7 @@ package profiler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,22 @@ var (
 	ErrNotConnected = errors.New("editor: profiler is not connected to a running game")
 	// ErrNoFrames is returned by ExportTrace when no frames have been recorded yet.
 	ErrNoFrames = errors.New("editor: no profiler frames recorded to export")
+	// ErrProfileInProgress is returned when a second CPU profile is requested while one is already running.
+	ErrProfileInProgress = errors.New("editor: CPU profile is already recording")
+	// ErrNoProfileFile is returned by OpenProfileInPprof when no saved .pprof file is available to open.
+	ErrNoProfileFile = errors.New("editor: no saved pprof profile file available")
+)
+
+// ProfileSortColumn selects which column orders the sampled CPU/heap function table.
+type ProfileSortColumn int
+
+const (
+	// ProfileSortFlat orders functions by self/flat time or bytes.
+	ProfileSortFlat ProfileSortColumn = iota
+	// ProfileSortCum orders functions by cumulative time or bytes.
+	ProfileSortCum
+	// ProfileSortFunction orders functions alphabetically by name.
+	ProfileSortFunction
 )
 
 // Metric selects which time-series chart is shown in the full Profiler panel.
@@ -60,6 +77,8 @@ const (
 	MetricMemory
 	// MetricMonitors charts selected named runtime monitors with their units over time.
 	MetricMonitors
+	// MetricProfiles displays the sampled CPU or heap function table and pprof actions.
+	MetricProfiles
 )
 
 // String returns the human-readable label for m.
@@ -75,6 +94,8 @@ func (m Metric) String() string {
 		return "Memory"
 	case MetricMonitors:
 		return "Monitors"
+	case MetricProfiles:
+		return "Profiles"
 	default:
 		return "Unknown"
 	}
@@ -138,21 +159,26 @@ type MonitorSeries struct {
 
 // Snapshot is an immutable snapshot of the editor's profiler state for UI rendering and tests.
 type Snapshot struct {
-	Connected      bool
-	InEditorPlay   bool
-	SourceLabel    string
-	Open           bool
-	Metric         Metric
-	HasReadout     bool
-	Readout        mcp.PerfReadoutResult
-	Zones          []mcp.PerfZoneInfo
-	Monitors       []MonitorSeries
-	MonitorSearch  string
-	Recording      bool
-	RecordedFrames int
-	Frames         []Frame
-	Spike          *Spike
-	LastError      string
+	Connected         bool
+	InEditorPlay      bool
+	SourceLabel       string
+	Open              bool
+	Metric            Metric
+	HasReadout        bool
+	Readout           mcp.PerfReadoutResult
+	Zones             []mcp.PerfZoneInfo
+	Monitors          []MonitorSeries
+	MonitorSearch     string
+	Recording         bool
+	RecordedFrames    int
+	Frames            []Frame
+	Spike             *Spike
+	LastError         string
+	Profile           *mcp.ProfileResult
+	ProfileRecording  bool
+	ProfileError      string
+	ProfileSortColumn ProfileSortColumn
+	ProfileSortDesc   bool
 }
 
 type scopeBoundClient interface {
@@ -286,12 +312,41 @@ func (c *scopeClient) CallTool(ctx context.Context, name string, args json.RawMe
 	return automation.Call(c.cx, ctx, name, args)
 }
 
+func (c *scopeClient) callToolAsync(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+	if c == nil || c.cx == nil || c.cx.Disposed() {
+		return nil, ErrNotConnected
+	}
+	type asyncRes struct {
+		raw json.RawMessage
+		err error
+	}
+	ch := make(chan asyncRes, 1)
+	c.cx.Post(func() {
+		if c.cx.Disposed() {
+			ch <- asyncRes{err: ErrNotConnected}
+			return
+		}
+		automation.CallAsync(c.cx, ctx, name, args, func(raw json.RawMessage, err error) {
+			select {
+			case ch <- asyncRes{raw: raw, err: err}:
+			default:
+			}
+		})
+	})
+	select {
+	case res := <-ch:
+		return res.raw, res.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (c *scopeClient) Close() error {
 	return nil
 }
 
 type bridgeClient struct {
-	handlers map[string]func(context.Context, json.RawMessage) (any, error)
+	tools map[string]automation.Tool
 }
 
 // NewBridgeClient returns a Client backed directly by b's tool handlers without registering tools on a core.Scope.
@@ -300,30 +355,60 @@ func NewBridgeClient(b *mcp.Bridge) Client {
 		return nil
 	}
 	tools := b.Tools()
-	handlers := make(map[string]func(context.Context, json.RawMessage) (any, error), len(tools))
+	byName := make(map[string]automation.Tool, len(tools))
 	for _, tool := range tools {
-		handlers[tool.Name] = tool.Handler
+		byName[tool.Name] = tool
 	}
-	return &bridgeClient{handlers: handlers}
+	return &bridgeClient{tools: byName}
 }
 
 func (c *bridgeClient) CallTool(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
 	if c == nil {
 		return nil, ErrNotConnected
 	}
-	h, ok := c.handlers[name]
+	tool, ok := c.tools[name]
 	if !ok {
 		return nil, fmt.Errorf("editor: tool %q is not available on profiler bridge", name)
 	}
-	val, err := h(ctx, args)
-	if err != nil {
-		return nil, err
+	switch {
+	case tool.Handler != nil:
+		val, err := tool.Handler(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(val)
+		if err != nil {
+			return nil, err
+		}
+		return json.RawMessage(raw), nil
+	case tool.Start != nil:
+		type replyRes struct {
+			val any
+			err error
+		}
+		ch := make(chan replyRes, 1)
+		tool.Start(ctx, args, func(val any, err error) {
+			select {
+			case ch <- replyRes{val: val, err: err}:
+			default:
+			}
+		})
+		select {
+		case r := <-ch:
+			if r.err != nil {
+				return nil, r.err
+			}
+			raw, err := json.Marshal(r.val)
+			if err != nil {
+				return nil, err
+			}
+			return json.RawMessage(raw), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	default:
+		return nil, fmt.Errorf("editor: tool %q has no handler on profiler bridge", name)
 	}
-	raw, err := json.Marshal(val)
-	if err != nil {
-		return nil, err
-	}
-	return json.RawMessage(raw), nil
 }
 
 func (c *bridgeClient) Close() error {
@@ -356,6 +441,12 @@ type Host struct {
 	DockedStyle func(cx *core.Scope, fallback core.Style) core.Style
 	// OnExportTrace returns the callback the Export Trace button hands the trace JSON to, or nil to open a Save File dialog. It is read on every export.
 	OnExportTrace func() func(data []byte) error
+	// OpenSourceFile opens file at 1-based line in the author's external editor (e.g. Editor.OpenCodeReviewInExternalEditor).
+	OpenSourceFile func(file string, line int) error
+	// OnOpenPprof returns an optional test/override callback for Open in pprof; when nil, desktop builds launch `go tool pprof -http`.
+	OnOpenPprof func() func(profilePath string) error
+	// CPUProfileSeconds optionally overrides the duration (in seconds) of the Record CPU button; <= 0 defaults to 5.
+	CPUProfileSeconds func() float64
 	// T translates key into the editor's current language, filling in args, as Editor.T does.
 	T func(key string, args ...l10n.Arg) string
 	// PollInterval returns how often to poll a connected running game; zero or less means 250 ms. It is read each time polling starts.
@@ -401,11 +492,21 @@ type State struct {
 	lastSampleCount int
 	lastHistory     []mcp.PerfFrameSample
 	lastErr         string
+
+	profile          *mcp.ProfileResult
+	profileRecording bool
+	profileErr       string
+	profileSortCol   ProfileSortColumn
+	profileSortDesc  bool
 }
 
 // New returns a disconnected profiler that calls back into host.
 func New(host Host) *State {
-	return &State{host: host}
+	return &State{
+		host:            host,
+		profileSortCol:  ProfileSortFlat,
+		profileSortDesc: true,
+	}
 }
 
 // SetScope binds the editor's UI scope, onto which background polls post their UI refreshes and from which the Save File dialog of a trace export opens.
@@ -490,7 +591,7 @@ func (s *State) SetMetric(metric Metric) {
 	if s == nil {
 		return
 	}
-	if metric < MetricFrame || metric > MetricMonitors {
+	if metric < MetricFrame || metric > MetricProfiles {
 		metric = MetricFrame
 	}
 	s.mu.Lock()
@@ -631,6 +732,10 @@ func (s *State) Attach(client Client, inEditorPlay bool, label string) {
 	s.readout = mcp.PerfReadoutResult{}
 	s.recording = false
 	s.recordedFrames = 0
+	s.profile = nil
+	s.profileErr = ""
+	s.profileSortCol = ProfileSortFlat
+	s.profileSortDesc = true
 	hasScope := s.scope != nil
 	s.mu.Unlock()
 
@@ -1194,6 +1299,8 @@ func (s *State) Reset(ctx context.Context) error {
 	s.lastSampleCount = 0
 	s.lastHistory = nil
 	s.recordedFrames = 0
+	s.profile = nil
+	s.profileErr = ""
 	if resetErr != nil {
 		s.lastErr = resetErr.Error()
 	} else {
@@ -1311,22 +1418,34 @@ func (s *State) Snapshot() Snapshot {
 		}
 	}
 
+	var profCopy *mcp.ProfileResult
+	if s.profile != nil {
+		cp := *s.profile
+		cp.Functions = sortProfileFunctions(slices.Clone(s.profile.Functions), s.profileSortCol, s.profileSortDesc)
+		profCopy = &cp
+	}
+
 	return Snapshot{
-		Connected:      s.client != nil,
-		InEditorPlay:   s.inEditorPlay,
-		SourceLabel:    source,
-		Open:           s.open,
-		Metric:         s.metric,
-		HasReadout:     s.hasReadout,
-		Readout:        readout,
-		Zones:          zones,
-		Monitors:       monitors,
-		MonitorSearch:  s.monitorSearch,
-		Recording:      s.recording,
-		RecordedFrames: s.recordedFrames,
-		Frames:         frames,
-		Spike:          detectSpike(frames),
-		LastError:      s.lastErr,
+		Connected:         s.client != nil,
+		InEditorPlay:      s.inEditorPlay,
+		SourceLabel:       source,
+		Open:              s.open,
+		Metric:            s.metric,
+		HasReadout:        s.hasReadout,
+		Readout:           readout,
+		Zones:             zones,
+		Monitors:          monitors,
+		MonitorSearch:     s.monitorSearch,
+		Recording:         s.recording,
+		RecordedFrames:    s.recordedFrames,
+		Frames:            frames,
+		Spike:             detectSpike(frames),
+		LastError:         s.lastErr,
+		Profile:           profCopy,
+		ProfileRecording:  s.profileRecording,
+		ProfileError:      s.profileErr,
+		ProfileSortColumn: s.profileSortCol,
+		ProfileSortDesc:   s.profileSortDesc,
 	}
 }
 
@@ -1559,6 +1678,401 @@ func (s *State) ExportTraceFromUI() {
 		return
 	}
 	s.host.ReportStatusError("Profiler export failed: no export destination configured")
+}
+
+// RecordCPUProfile invokes game_profile_cpu on the connected game for seconds (defaults to 5 when <= 0), stores the resulting summary, switches the Profiler panel to the Profiles tab, and refreshes the UI. It returns ErrProfileInProgress while another CPU profile recording is active.
+func (s *State) RecordCPUProfile(ctx context.Context, seconds float64) (*mcp.ProfileResult, error) {
+	if s == nil {
+		return nil, ErrNotConnected
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if seconds <= 0 {
+		seconds = mcp.DefaultProfileCPUSeconds
+	}
+
+	s.mu.Lock()
+	client := s.client
+	if client == nil {
+		s.mu.Unlock()
+		return nil, ErrNotConnected
+	}
+	if s.profileRecording {
+		s.mu.Unlock()
+		return nil, ErrProfileInProgress
+	}
+	gen := s.generation
+	s.profileRecording = true
+	s.profileErr = ""
+	s.metric = MetricProfiles
+	s.seq++
+	s.mu.Unlock()
+	s.postOrNotify()
+
+	args, err := json.Marshal(struct {
+		Seconds float64 `json:"seconds"`
+	}{Seconds: seconds})
+	if err != nil {
+		s.finishProfileError(gen, client, err)
+		return nil, err
+	}
+
+	var raw json.RawMessage
+	if sc, ok := client.(*scopeClient); ok {
+		raw, err = sc.callToolAsync(ctx, mcp.ToolProfileCPU, json.RawMessage(args))
+	} else {
+		raw, err = client.CallTool(ctx, mcp.ToolProfileCPU, json.RawMessage(args))
+	}
+	if err != nil {
+		s.finishProfileError(gen, client, err)
+		return nil, err
+	}
+
+	var res mcp.ProfileResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		decErr := fmt.Errorf("editor: decode %s result: %w", mcp.ToolProfileCPU, err)
+		s.finishProfileError(gen, client, decErr)
+		return nil, decErr
+	}
+
+	s.mu.Lock()
+	s.profileRecording = false
+	if s.generation == gen && s.client == client {
+		cp := res
+		cp.Functions = slices.Clone(res.Functions)
+		s.profile = &cp
+		s.profileErr = ""
+		s.metric = MetricProfiles
+		s.seq++
+	}
+	s.mu.Unlock()
+	s.postOrNotify()
+	return &res, nil
+}
+
+func (s *State) finishProfileError(gen uint64, client Client, err error) {
+	s.mu.Lock()
+	s.profileRecording = false
+	if s.generation == gen && s.client == client && err != nil {
+		s.profileErr = err.Error()
+		s.seq++
+	}
+	s.mu.Unlock()
+	s.postOrNotify()
+}
+
+// RecordCPUProfileFromUI starts a 5 s CPU profile (or Host.CPUProfileSeconds when positive) off the UI goroutine for the Record CPU button and reports errors in the status bar.
+func (s *State) RecordCPUProfileFromUI() {
+	if s == nil {
+		return
+	}
+	seconds := mcp.DefaultProfileCPUSeconds
+	if s.host.CPUProfileSeconds != nil {
+		if override := s.host.CPUProfileSeconds(); override > 0 {
+			seconds = override
+		}
+	}
+	s.mu.Lock()
+	if s.client == nil {
+		s.mu.Unlock()
+		s.host.Report(ErrNotConnected)
+		return
+	}
+	if s.profileRecording {
+		s.mu.Unlock()
+		s.host.Report(ErrProfileInProgress)
+		return
+	}
+	s.mu.Unlock()
+
+	go func() {
+		timeout := time.Duration(seconds*float64(time.Second)) + 10*time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		res, err := s.RecordCPUProfile(ctx, seconds)
+		cancel()
+		s.postUIAction(func() {
+			if err != nil {
+				s.host.Report(err)
+				return
+			}
+			if res != nil && res.Path != "" {
+				s.host.SetStatus("Recorded CPU profile: " + res.Path)
+			} else {
+				s.host.SetStatus("Recorded CPU profile")
+			}
+			s.host.Notify()
+		})
+	}()
+}
+
+// CaptureHeapProfile invokes game_profile_heap on the connected game, stores the resulting summary, switches the Profiler panel to the Profiles tab, and refreshes the UI.
+func (s *State) CaptureHeapProfile(ctx context.Context) (*mcp.ProfileResult, error) {
+	if s == nil {
+		return nil, ErrNotConnected
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	s.mu.Lock()
+	client := s.client
+	gen := s.generation
+	s.mu.Unlock()
+	if client == nil {
+		return nil, ErrNotConnected
+	}
+
+	var raw json.RawMessage
+	var err error
+	if sc, ok := client.(*scopeClient); ok {
+		raw, err = sc.callToolAsync(ctx, mcp.ToolProfileHeap, json.RawMessage(`{}`))
+	} else {
+		raw, err = client.CallTool(ctx, mcp.ToolProfileHeap, json.RawMessage(`{}`))
+	}
+	if err != nil {
+		s.mu.Lock()
+		if s.generation == gen && s.client == client {
+			s.profileErr = err.Error()
+			s.metric = MetricProfiles
+			s.seq++
+		}
+		s.mu.Unlock()
+		s.postOrNotify()
+		return nil, err
+	}
+
+	var res mcp.ProfileResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		decErr := fmt.Errorf("editor: decode %s result: %w", mcp.ToolProfileHeap, err)
+		s.mu.Lock()
+		if s.generation == gen && s.client == client {
+			s.profileErr = decErr.Error()
+			s.metric = MetricProfiles
+			s.seq++
+		}
+		s.mu.Unlock()
+		s.postOrNotify()
+		return nil, decErr
+	}
+
+	s.mu.Lock()
+	if s.generation == gen && s.client == client {
+		cp := res
+		cp.Functions = slices.Clone(res.Functions)
+		s.profile = &cp
+		s.profileErr = ""
+		s.metric = MetricProfiles
+		s.seq++
+	}
+	s.mu.Unlock()
+	s.postOrNotify()
+	return &res, nil
+}
+
+// CaptureHeapProfileFromUI triggers a heap profile snapshot for the Heap snapshot button, off the UI goroutine for remote clients, and reports errors in the status bar.
+func (s *State) CaptureHeapProfileFromUI() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	client := s.client
+	isLocal := client == nil || s.inEditorPlay
+	if !isLocal {
+		_, isLocal = client.(*bridgeClient)
+	}
+	s.mu.Unlock()
+
+	if client == nil {
+		s.host.Report(ErrNotConnected)
+		return
+	}
+	if isLocal {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		res, err := s.CaptureHeapProfile(ctx)
+		cancel()
+		if err != nil {
+			s.host.Report(err)
+			return
+		}
+		if res != nil && res.Path != "" {
+			s.host.SetStatus("Captured heap snapshot: " + res.Path)
+		} else {
+			s.host.SetStatus("Captured heap snapshot")
+		}
+		s.host.Notify()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		res, err := s.CaptureHeapProfile(ctx)
+		cancel()
+		s.postUIAction(func() {
+			if err != nil {
+				s.host.Report(err)
+				return
+			}
+			if res != nil && res.Path != "" {
+				s.host.SetStatus("Captured heap snapshot: " + res.Path)
+			} else {
+				s.host.SetStatus("Captured heap snapshot")
+			}
+			s.host.Notify()
+		})
+	}()
+}
+
+func (s *State) postUIAction(fn func()) {
+	s.mu.Lock()
+	scope := s.scope
+	s.mu.Unlock()
+	if scope != nil && !scope.Disposed() {
+		scope.Post(fn)
+		return
+	}
+	fn()
+}
+
+// SetProfileSort explicitly sets the active sort column and direction for the sampled function table.
+func (s *State) SetProfileSort(col ProfileSortColumn, desc bool) {
+	if s == nil {
+		return
+	}
+	if col < ProfileSortFlat || col > ProfileSortFunction {
+		col = ProfileSortFlat
+	}
+	s.mu.Lock()
+	changed := s.profileSortCol != col || s.profileSortDesc != desc
+	if changed {
+		s.profileSortCol = col
+		s.profileSortDesc = desc
+		s.seq++
+	}
+	s.mu.Unlock()
+	if changed {
+		s.host.Notify()
+	}
+}
+
+// ToggleProfileSort selects col for the sampled function table, flipping direction when col is already active.
+func (s *State) ToggleProfileSort(col ProfileSortColumn) {
+	if s == nil {
+		return
+	}
+	if col < ProfileSortFlat || col > ProfileSortFunction {
+		col = ProfileSortFlat
+	}
+	s.mu.Lock()
+	if s.profileSortCol == col {
+		s.profileSortDesc = !s.profileSortDesc
+	} else {
+		s.profileSortCol = col
+		s.profileSortDesc = col != ProfileSortFunction
+	}
+	s.seq++
+	s.mu.Unlock()
+	s.host.Notify()
+}
+
+// OpenProfileFunction opens entry's source file and line in the external editor via Host.OpenSourceFile.
+func (s *State) OpenProfileFunction(entry mcp.ProfileFunctionResult) error {
+	if s == nil {
+		return errors.New("editor: nil profiler")
+	}
+	file := strings.TrimSpace(entry.File)
+	if file == "" {
+		return errors.New("editor: profiled function has no source file")
+	}
+	if s.host.OpenSourceFile == nil {
+		return errors.New("editor: external source opener is not configured")
+	}
+	return s.host.OpenSourceFile(file, entry.Line)
+}
+
+// OpenProfileFunctionFromUI opens entry's source location in the external editor and reports any error in the status bar.
+func (s *State) OpenProfileFunctionFromUI(entry mcp.ProfileFunctionResult) {
+	if err := s.OpenProfileFunction(entry); err != nil {
+		s.host.Report(err)
+	}
+}
+
+// OpenProfileInPprof opens the latest captured profile file in `go tool pprof -http` on desktop (or calls Host.OnOpenPprof when configured).
+func (s *State) OpenProfileInPprof() error {
+	if s == nil {
+		return ErrNoProfileFile
+	}
+	s.mu.Lock()
+	var profilePath string
+	if s.profile != nil {
+		profilePath = strings.TrimSpace(s.profile.AbsPath)
+		if profilePath == "" {
+			profilePath = strings.TrimSpace(s.profile.Path)
+		}
+	}
+	s.mu.Unlock()
+	if profilePath == "" {
+		return ErrNoProfileFile
+	}
+	if s.host.OnOpenPprof != nil {
+		if fn := s.host.OnOpenPprof(); fn != nil {
+			if err := fn(profilePath); err != nil {
+				return err
+			}
+			s.host.SetStatus("Opened pprof: " + filepath.Base(profilePath))
+			s.host.Notify()
+			return nil
+		}
+	}
+	if err := launchPprofHTTP(profilePath); err != nil {
+		return err
+	}
+	s.host.SetStatus("Opened pprof: " + filepath.Base(profilePath))
+	s.host.Notify()
+	return nil
+}
+
+// OpenProfileInPprofFromUI invokes OpenProfileInPprof for the Open in pprof button and reports errors in the status bar.
+func (s *State) OpenProfileInPprofFromUI() {
+	if err := s.OpenProfileInPprof(); err != nil {
+		s.host.Report(err)
+	}
+}
+
+func sortProfileFunctions(fns []mcp.ProfileFunctionResult, col ProfileSortColumn, desc bool) []mcp.ProfileFunctionResult {
+	if len(fns) <= 1 {
+		return fns
+	}
+	slices.SortFunc(fns, func(a, b mcp.ProfileFunctionResult) int {
+		var c int
+		switch col {
+		case ProfileSortCum:
+			c = cmp.Compare(a.Cum, b.Cum)
+			if c == 0 {
+				c = cmp.Compare(a.Flat, b.Flat)
+			}
+		case ProfileSortFunction:
+			c = strings.Compare(strings.ToLower(a.Function), strings.ToLower(b.Function))
+			if c == 0 {
+				c = strings.Compare(a.Function, b.Function)
+			}
+		default: // ProfileSortFlat
+			c = cmp.Compare(a.Flat, b.Flat)
+			if c == 0 {
+				c = cmp.Compare(a.Cum, b.Cum)
+			}
+		}
+		if desc {
+			c = -c
+		}
+		if c != 0 {
+			return c
+		}
+		if c = strings.Compare(a.Function, b.Function); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Location, b.Location)
+	})
+	return fns
 }
 
 func msToDuration(ms float64) time.Duration {

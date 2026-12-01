@@ -78,6 +78,8 @@ func ExampleNew() {
 	// game_perf_zones
 	// game_perf_monitor
 	// game_perf_reset
+	// game_profile_cpu
+	// game_profile_heap
 	// game_sound_readout
 	// game_assets_list
 	// game_asset_reload

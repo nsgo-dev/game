@@ -889,13 +889,16 @@ func TestEditorChineseScreensHaveNoEnglishLabels(t *testing.T) {
 	app.Post(func() { ed.CloseSettings() })
 	app.Settle()
 
-	// 4. Profiler panel (Frame and Monitors tabs).
+	// 4. Profiler panel (Frame, Monitors, and Profiles tabs).
 	app.Post(func() { ed.SetProfilerOpen(true) })
 	app.Settle()
 	assertNoEnglish(t, "Profiler", app.Find("id:profiler-panel"))
 	app.Post(func() { ed.SetProfilerMetric(editor.ProfilerMetricMonitors) })
 	app.Settle()
 	assertNoEnglish(t, "Profiler/Monitors", app.Find("id:profiler-panel"))
+	app.Post(func() { ed.SetProfilerMetric(editor.ProfilerMetricProfiles) })
+	app.Settle()
+	assertNoEnglish(t, "Profiler/Profiles", app.Find("id:profiler-panel"))
 	app.Post(func() {
 		ed.SetProfilerMetric(editor.ProfilerMetricFrame)
 		ed.SetProfilerOpen(false)

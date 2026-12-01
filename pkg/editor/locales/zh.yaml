@@ -3349,6 +3349,8 @@ strings:
   profiler.errorPrefix: 错误：{error}
   profiler.exportTrace: 导出追踪
   profiler.exportTraceLabel: 将已记录帧导出为 Chrome/Perfetto 追踪 JSON
+  profiler.heapSnapshot: 堆快照
+  profiler.heapSnapshotLabel: 捕获 Go 堆分配与在用内存快照
   profiler.hideProfiler: 隐藏性能分析器
   profiler.inspectCardLabel: 检查 {title}
   profiler.kpi.allocsEmpty: 0 次/帧
@@ -3374,6 +3376,7 @@ strings:
   profiler.metric.frame: 帧耗时
   profiler.metric.memory: 内存
   profiler.metric.monitors: 监视器
+  profiler.metric.profiles: 采样
   profiler.monitorToggleLabel: 切换监视器 {name}
   profiler.monitorsDisconnected: 连接正在运行的游戏或点击运行以查看监视器
   profiler.monitorsEmpty: 尚未上报命名监视器
@@ -3382,11 +3385,31 @@ strings:
   profiler.monitorsSearchLabel: 筛选监视器
   profiler.monitorsSearchPlaceholder: 筛选监视器…
   profiler.monitorsTitle: 监视器 · {selected}/{total}
+  profiler.openInPprof: 在 pprof 中打开
+  profiler.openInPprofLabel: 使用 pprof 打开已保存的采样文件
   profiler.openPanelLabel: 打开完整性能分析器面板
   profiler.p99Empty: p99 — ms
   profiler.p99Value: p99 {ms} ms
   profiler.panelTitle: 性能分析器
+  profiler.profiles.col.cum: 累计
+  profiler.profiles.col.cumPct: 累计 %
+  profiler.profiles.col.flat: 自身
+  profiler.profiles.col.flatPct: 自身 %
+  profiler.profiles.col.function: 函数
+  profiler.profiles.col.location: 位置
+  profiler.profiles.disconnected: 连接正在运行的游戏或点击运行以录制 CPU 和堆采样。
+  profiler.profiles.empty: 点击“录制 CPU（5 秒）”或“堆快照”以对运行中的游戏函数进行采样。
+  profiler.profiles.noFunctions: 已捕获采样，但未包含函数样本。
+  profiler.profiles.openFuncLabel: 在外部编辑器中打开 {function}（{location}）
+  profiler.profiles.recordingBanner: 正在采集 CPU 样本…
+  profiler.profiles.sortLabel: 按{column}排序函数
+  profiler.profiles.title: 采样函数
+  profiler.profiles.titleCPU: CPU 采样 · {total} · {count} 个函数
+  profiler.profiles.titleHeap: 堆快照 · {total} · {count} 个函数
+  profiler.recordCPU: 录制 CPU（5 秒）
+  profiler.recordCPULabel: 对运行中的游戏录制 5 秒 CPU 采样分析
   profiler.recordedFrames: 已记录 {count} 帧
+  profiler.recordingCPU: 正在录制 CPU…
   profiler.reset: 重置
   profiler.resetLabel: 重置性能分析器耗时、区域与 GC 历史记录
   profiler.stripChartLabel: 最近 60 秒帧耗时图表

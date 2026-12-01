@@ -504,6 +504,10 @@ type Editor struct {
 	OnReloadAssets func(result ReloadAssetsResult)
 	// OnExportProfilerTrace is invoked by the Profiler panel's Export Trace button with the Chrome/Perfetto Trace Event Format JSON bytes; when nil the button opens a Save File dialog.
 	OnExportProfilerTrace func(data []byte) error
+	// OnOpenProfilerPprof is invoked by the Profiler panel's Open in pprof button with the saved .pprof file path; when nil on desktop, the editor launches `go tool pprof -http=localhost:0 <path>`.
+	OnOpenProfilerPprof func(profilePath string) error
+	// ProfilerCPUSeconds optionally overrides the duration (in seconds) of the Profiler panel's Record CPU button (defaults to 5 when <= 0).
+	ProfilerCPUSeconds float64
 	// ProfilerPollInterval configures how often the editor polls game_perf_readout and game_perf_zones while connected to a running game (defaults to 250ms when <= 0).
 	ProfilerPollInterval time.Duration
 	// RecentProjectsPath is the per-user YAML file where recently opened projects are stored outside any project directory. When empty, recent projects stay in memory without writing to disk.

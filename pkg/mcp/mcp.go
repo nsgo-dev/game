@@ -219,6 +219,9 @@ type Config struct {
 	// ScreenshotDir confines relative output paths written when game_screenshot is called with a path or diff_path argument, and serves as the fallback root for relative compare_to PNG paths when ProjectDir is empty. When empty, writing to disk via path or diff_path is refused.
 	ScreenshotDir string
 
+	// ProfileDir confines relative output paths written by game_profile_cpu and game_profile_heap through os.Root. When set, each call writes the raw pprof profile inside ProfileDir (using the requested relative path or an auto-generated .pprof filename) alongside returning the JSON summary. When empty, explicit path arguments are refused and summaries are returned in memory without writing to disk.
+	ProfileDir string
+
 	// ProjectDir optionally confines project-relative PNG paths read by game_screenshot's compare_to argument (read-only via os.Root). Writes never target ProjectDir; they always require ScreenshotDir.
 	ProjectDir string
 
@@ -486,6 +489,7 @@ func (b *Bridge) Tools() []automation.Tool {
 	out = append(out, b.editTools()...)
 	out = append(out, b.replayTools()...)
 	out = append(out, b.perfTools()...)
+	out = append(out, b.profileTools()...)
 	out = append(out, b.soundTools()...)
 	out = append(out, b.assetTools()...)
 	out = append(out, b.screenshotTools()...)
@@ -512,14 +516,37 @@ func (b *Bridge) CallTool(ctx context.Context, name string, args json.RawMessage
 	}
 	for _, tool := range b.Tools() {
 		if tool.Name == name {
-			if tool.Handler == nil {
+			switch {
+			case tool.Handler != nil:
+				val, err := tool.Handler(ctx, args)
+				if err != nil {
+					return nil, err
+				}
+				return encodeValue(val)
+			case tool.Start != nil:
+				type replyRes struct {
+					val any
+					err error
+				}
+				ch := make(chan replyRes, 1)
+				tool.Start(ctx, args, func(val any, err error) {
+					select {
+					case ch <- replyRes{val: val, err: err}:
+					default:
+					}
+				})
+				select {
+				case r := <-ch:
+					if r.err != nil {
+						return nil, r.err
+					}
+					return encodeValue(r.val)
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			default:
 				return nil, fmt.Errorf("mcp: tool %q has no handler", name)
 			}
-			val, err := tool.Handler(ctx, args)
-			if err != nil {
-				return nil, err
-			}
-			return encodeValue(val)
 		}
 	}
 	return nil, fmt.Errorf("mcp: unknown tool %q", name)

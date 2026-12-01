@@ -318,6 +318,9 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 	isMonitorsTab := core.NewMemo(cx, func() bool {
 		return snap.Get().Metric == MetricMonitors
 	})
+	isProfilesTab := core.NewMemo(cx, func() bool {
+		return snap.Get().Metric == MetricProfiles
+	})
 
 	return core.Show{
 		When: open.Get,
@@ -598,7 +601,33 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								metricTab("profiler-tab-gc", MetricAllocsGC),
 								metricTab("profiler-tab-memory", MetricMemory),
 								metricTab("profiler-tab-monitors", MetricMonitors),
+								metricTab("profiler-tab-profiles", MetricProfiles),
 								core.View{Style: core.Style{FlexGrow: 1}},
+								actionButton(
+									p,
+									"profiler-record-cpu",
+									func() string {
+										if snap.Get().ProfileRecording {
+											return st.host.T("profiler.recordingCPU")
+										}
+										return st.host.T("profiler.recordCPU")
+									},
+									st.host.T("profiler.recordCPULabel"),
+									false,
+									func() {
+										st.RecordCPUProfileFromUI()
+									},
+								),
+								actionButton(
+									p,
+									"profiler-heap-snapshot",
+									func() string { return st.host.T("profiler.heapSnapshot") },
+									st.host.T("profiler.heapSnapshotLabel"),
+									false,
+									func() {
+										st.CaptureHeapProfileFromUI()
+									},
+								),
 								actionButton(
 									p,
 									"profiler-reset",
@@ -631,252 +660,258 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								),
 							},
 						},
-						// Main split body: left charts + KPIs, right sorted profiler zones table.
-						core.View{
-							Style: core.Style{
-								Direction: core.Row,
-								FlexGrow:  1,
-								FlexBasis: core.Pt(0),
-								Gap:       16,
-								Overflow:  core.Hidden,
-							},
-							Children: []core.Node{
-								// Left column: 4 KPI cards + main time-series chart.
-								core.View{
-									Style: core.Style{
-										FlexGrow:  1,
-										FlexBasis: core.Pt(0),
-										Gap:       8,
-										Overflow:  core.Hidden,
-									},
-									Children: []core.Node{
-										core.View{
-											Style: core.Style{
-												Direction: core.Row,
-												Gap:       8,
-											},
-											Children: []core.Node{
-												kpiCard(st, p, "profiler-kpi-frame", st.host.T("profiler.kpi.frame"), func() string {
-													s := snap.Get()
-													if !s.HasReadout && len(s.Frames) == 0 {
-														return "— ms"
-													}
-													return fmt.Sprintf("%.2f ms", avgMs(s))
-												}, func() string {
-													s := snap.Get()
-													if !s.HasReadout && len(s.Frames) == 0 {
-														return st.host.T("profiler.kpi.frameSubEmpty")
-													}
-													return st.host.T("profiler.kpi.frameSub",
-														l10n.Param("update", fmt.Sprintf("%.1f", s.Readout.UpdateMs)),
-														l10n.Param("draw", fmt.Sprintf("%.1f", s.Readout.DrawMs)),
-														l10n.Param("p99", fmt.Sprintf("%.1f", p99Ms(s))),
-													)
-												}, func() core.Color {
-													avg := avgMs(snap.Get())
-													if avg > missedThresholdMs {
-														return p.Removed.Fg
-													}
-													if avg > overThresholdMs {
-														return p.Warning.Fg
-													}
-													return p.TextPrimary
-												}, func() bool { return snap.Get().Metric == MetricFrame }, func() { st.SetMetric(MetricFrame) }),
-
-												kpiCard(st, p, "profiler-kpi-fps", st.host.T("profiler.kpi.fps"), func() string {
-													s := snap.Get()
-													if !s.HasReadout && len(s.Frames) == 0 {
-														return "— fps"
-													}
-													return fmt.Sprintf("%.1f fps", s.Readout.FPS)
-												}, func() string {
-													s := snap.Get()
-													if !s.Readout.Sources.DrawStats && !s.Readout.Sources.Render3D {
-														return st.host.T("profiler.kpi.framesCount", l10n.Param("count", len(s.Frames)))
-													}
-													return st.host.T("profiler.kpi.drawStats",
-														l10n.Param("calls", s.Readout.DrawCalls),
-														l10n.Param("sprites", s.Readout.Sprites),
-													)
-												}, func() core.Color {
-													s := snap.Get()
-													if !s.HasReadout {
-														return p.TextPrimary
-													}
-													if s.Readout.FPS > 0 && s.Readout.FPS < 30 {
-														return p.Removed.Fg
-													}
-													if s.Readout.FPS > 0 && s.Readout.FPS < 55 {
-														return p.Warning.Fg
-													}
-													return p.Added.Fg
-												}, func() bool { return snap.Get().Metric == MetricFPS }, func() { st.SetMetric(MetricFPS) }),
-
-												kpiCard(st, p, "profiler-kpi-gc", st.host.T("profiler.kpi.allocsGC"), func() string {
-													s := snap.Get()
-													if !s.HasReadout {
-														return st.host.T("profiler.kpi.allocsEmpty")
-													}
-													return st.host.T("profiler.kpi.allocsValue", l10n.Param("count", fmt.Sprintf("%.1f", s.Readout.AllocsPerFrame)))
-												}, func() string {
-													s := snap.Get()
-													if !s.HasReadout {
-														return st.host.T("profiler.kpi.gcSubEmpty")
-													}
-													return st.host.T("profiler.kpi.gcSub",
-														l10n.Param("heap", formatUintBytes(s.Readout.HeapBytes)),
-														l10n.Param("gc", s.Readout.GCCount),
-														l10n.Param("hitches", s.Readout.GCRecentHitches),
-													)
-												}, func() core.Color {
-													if snap.Get().Readout.GCRecentHitches > 0 {
-														return p.Warning.Fg
-													}
-													return p.TextPrimary
-												}, func() bool { return snap.Get().Metric == MetricAllocsGC }, func() { st.SetMetric(MetricAllocsGC) }),
-
-												kpiCard(st, p, "profiler-kpi-memory", st.host.T("profiler.kpi.assetMemory"), func() string {
-													s := snap.Get()
-													if s.Readout.AssetMemory == nil {
-														return "—"
-													}
-													return formatBytes(s.Readout.AssetMemory.TotalBytes)
-												}, func() string {
-													s := snap.Get()
-													if s.Readout.AssetMemory == nil {
-														return st.host.T("profiler.kpi.untracked")
-													}
-													am := s.Readout.AssetMemory
-													if am.TotalBudget > 0 {
-														return st.host.T("profiler.kpi.memoryBudget",
-															l10n.Param("budget", formatBytes(am.TotalBudget)),
-															l10n.Param("groups", len(am.Groups)),
-														)
-													}
-													return st.host.T("profiler.kpi.memoryGroups", l10n.Param("groups", len(am.Groups)))
-												}, func() core.Color {
-													if am := snap.Get().Readout.AssetMemory; am != nil && am.OverBudget {
-														return p.Removed.Fg
-													}
-													return p.TextPrimary
-												}, func() bool { return snap.Get().Metric == MetricMemory }, func() { st.SetMetric(MetricMemory) }),
-											},
-										},
-										core.View{
-											Style: core.Style{
-												FlexGrow:     1,
-												FlexBasis:    core.Pt(0),
-												Background:   p.Bg,
-												CornerRadius: 8,
-												BorderWidth:  1,
-												BorderColor:  p.LineRaised,
-												Padding:      core.All(8),
-												Overflow:     core.Hidden,
-											},
-											Children: []core.Node{
-												core.Canvas{
-													TestID: "profiler-chart",
-													Label:  st.host.T("profiler.mainChartLabel"),
-													Style: core.Style{
-														Width:  core.Pct(100),
-														Height: core.Pct(100),
-													},
-													Draw: func(d *core.Drawing, size core.Size) {
-														drawMainChart(st, d, size, p, snap.Get())
-													},
-												},
-											},
-										},
-									},
+						// Main body: either the full-width sampled CPU/heap functions view (Profiles tab)
+						// or the split charts + KPIs + zones/monitors view.
+						core.Dynamic(func(cx *core.Scope) core.Node {
+							if isProfilesTab.Get() {
+								return profilesMainView(st, p, snap)
+							}
+							return core.View{
+								Style: core.Style{
+									Direction: core.Row,
+									FlexGrow:  1,
+									FlexBasis: core.Pt(0),
+									Gap:       16,
+									Overflow:  core.Hidden,
 								},
-								// Right column: Profiler zones table (for Frame/FPS/GC/Memory) or searchable grouped Monitors list (for Monitors tab).
-								core.Dynamic(func(cx *core.Scope) core.Node {
-									if isMonitorsTab.Get() {
-										return monitorsRightPanel(st, p, snap)
-									}
-									return core.View{
-										TestID: "profiler-zones-panel",
+								Children: []core.Node{
+									// Left column: 4 KPI cards + main time-series chart.
+									core.View{
 										Style: core.Style{
-											Width:        core.Pt(440),
-											FlexShrink:   core.NoShrink,
-											Background:   p.Raised,
-											CornerRadius: 8,
-											BorderWidth:  1,
-											BorderColor:  p.LineRaised,
-											Padding:      core.Symmetric(8, 12),
-											Gap:          8,
-											Overflow:     core.Hidden,
+											FlexGrow:  1,
+											FlexBasis: core.Pt(0),
+											Gap:       8,
+											Overflow:  core.Hidden,
 										},
 										Children: []core.Node{
 											core.View{
 												Style: core.Style{
-													Direction:      core.Row,
-													AlignItems:     core.AlignCenter,
-													JustifyContent: core.JustifySpaceBetween,
+													Direction: core.Row,
+													Gap:       8,
 												},
 												Children: []core.Node{
-													core.Text{
-														TestID: "profiler-zones-title",
-														ContentFunc: func() string {
-															s := snap.Get()
-															return st.host.T("profiler.zonesTitle", l10n.Param("count", len(s.Zones)))
-														},
-														Style: core.Style{
-															FontSize:   11,
-															FontWeight: core.FontWeightSemibold,
-															Color:      p.TextFaint,
-														},
-													},
-													core.Text{
-														TestID: "profiler-frames-count",
-														ContentFunc: func() string {
-															s := snap.Get()
-															if s.LastError != "" {
-																return st.host.T("profiler.errorPrefix", l10n.Param("error", s.LastError))
-															}
-															return st.host.T("profiler.recordedFrames", l10n.Param("count", len(s.Frames)))
-														},
-														StyleFunc: func() core.Style {
-															c := p.TextFaint
-															if snap.Get().LastError != "" {
-																c = p.Removed.Fg
-															}
-															return core.Style{
-																FontSize:    11,
-																FontVariant: core.FontTabularNums,
-																Color:       c,
-															}
-														},
-													},
+													kpiCard(st, p, "profiler-kpi-frame", st.host.T("profiler.kpi.frame"), func() string {
+														s := snap.Get()
+														if !s.HasReadout && len(s.Frames) == 0 {
+															return "— ms"
+														}
+														return fmt.Sprintf("%.2f ms", avgMs(s))
+													}, func() string {
+														s := snap.Get()
+														if !s.HasReadout && len(s.Frames) == 0 {
+															return st.host.T("profiler.kpi.frameSubEmpty")
+														}
+														return st.host.T("profiler.kpi.frameSub",
+															l10n.Param("update", fmt.Sprintf("%.1f", s.Readout.UpdateMs)),
+															l10n.Param("draw", fmt.Sprintf("%.1f", s.Readout.DrawMs)),
+															l10n.Param("p99", fmt.Sprintf("%.1f", p99Ms(s))),
+														)
+													}, func() core.Color {
+														avg := avgMs(snap.Get())
+														if avg > missedThresholdMs {
+															return p.Removed.Fg
+														}
+														if avg > overThresholdMs {
+															return p.Warning.Fg
+														}
+														return p.TextPrimary
+													}, func() bool { return snap.Get().Metric == MetricFrame }, func() { st.SetMetric(MetricFrame) }),
+
+													kpiCard(st, p, "profiler-kpi-fps", st.host.T("profiler.kpi.fps"), func() string {
+														s := snap.Get()
+														if !s.HasReadout && len(s.Frames) == 0 {
+															return "— fps"
+														}
+														return fmt.Sprintf("%.1f fps", s.Readout.FPS)
+													}, func() string {
+														s := snap.Get()
+														if !s.Readout.Sources.DrawStats && !s.Readout.Sources.Render3D {
+															return st.host.T("profiler.kpi.framesCount", l10n.Param("count", len(s.Frames)))
+														}
+														return st.host.T("profiler.kpi.drawStats",
+															l10n.Param("calls", s.Readout.DrawCalls),
+															l10n.Param("sprites", s.Readout.Sprites),
+														)
+													}, func() core.Color {
+														s := snap.Get()
+														if !s.HasReadout {
+															return p.TextPrimary
+														}
+														if s.Readout.FPS > 0 && s.Readout.FPS < 30 {
+															return p.Removed.Fg
+														}
+														if s.Readout.FPS > 0 && s.Readout.FPS < 55 {
+															return p.Warning.Fg
+														}
+														return p.Added.Fg
+													}, func() bool { return snap.Get().Metric == MetricFPS }, func() { st.SetMetric(MetricFPS) }),
+
+													kpiCard(st, p, "profiler-kpi-gc", st.host.T("profiler.kpi.allocsGC"), func() string {
+														s := snap.Get()
+														if !s.HasReadout {
+															return st.host.T("profiler.kpi.allocsEmpty")
+														}
+														return st.host.T("profiler.kpi.allocsValue", l10n.Param("count", fmt.Sprintf("%.1f", s.Readout.AllocsPerFrame)))
+													}, func() string {
+														s := snap.Get()
+														if !s.HasReadout {
+															return st.host.T("profiler.kpi.gcSubEmpty")
+														}
+														return st.host.T("profiler.kpi.gcSub",
+															l10n.Param("heap", formatUintBytes(s.Readout.HeapBytes)),
+															l10n.Param("gc", s.Readout.GCCount),
+															l10n.Param("hitches", s.Readout.GCRecentHitches),
+														)
+													}, func() core.Color {
+														if snap.Get().Readout.GCRecentHitches > 0 {
+															return p.Warning.Fg
+														}
+														return p.TextPrimary
+													}, func() bool { return snap.Get().Metric == MetricAllocsGC }, func() { st.SetMetric(MetricAllocsGC) }),
+
+													kpiCard(st, p, "profiler-kpi-memory", st.host.T("profiler.kpi.assetMemory"), func() string {
+														s := snap.Get()
+														if s.Readout.AssetMemory == nil {
+															return "—"
+														}
+														return formatBytes(s.Readout.AssetMemory.TotalBytes)
+													}, func() string {
+														s := snap.Get()
+														if s.Readout.AssetMemory == nil {
+															return st.host.T("profiler.kpi.untracked")
+														}
+														am := s.Readout.AssetMemory
+														if am.TotalBudget > 0 {
+															return st.host.T("profiler.kpi.memoryBudget",
+																l10n.Param("budget", formatBytes(am.TotalBudget)),
+																l10n.Param("groups", len(am.Groups)),
+															)
+														}
+														return st.host.T("profiler.kpi.memoryGroups", l10n.Param("groups", len(am.Groups)))
+													}, func() core.Color {
+														if am := snap.Get().Readout.AssetMemory; am != nil && am.OverBudget {
+															return p.Removed.Fg
+														}
+														return p.TextPrimary
+													}, func() bool { return snap.Get().Metric == MetricMemory }, func() { st.SetMetric(MetricMemory) }),
 												},
 											},
 											core.View{
 												Style: core.Style{
-													Direction:   core.Row,
-													AlignItems:  core.AlignCenter,
-													Gap:         8,
-													Padding:     core.Edges{Left: 8, Right: 8, Bottom: 4},
-													Borders:     core.Edges{Bottom: 1},
-													BorderColor: p.Line,
+													FlexGrow:     1,
+													FlexBasis:    core.Pt(0),
+													Background:   p.Bg,
+													CornerRadius: 8,
+													BorderWidth:  1,
+													BorderColor:  p.LineRaised,
+													Padding:      core.All(8),
+													Overflow:     core.Hidden,
 												},
 												Children: []core.Node{
-													core.Text{Content: st.host.T("profiler.col.zone"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}},
-													core.View{Style: core.Style{Width: core.Pt(48), FlexShrink: core.NoShrink}},
-													core.Text{Content: st.host.T("profiler.col.last"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(62), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
-													core.Text{Content: st.host.T("profiler.col.avg"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
-													core.Text{Content: st.host.T("profiler.col.max"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
-													core.Text{Content: st.host.T("profiler.col.calls"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(44), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+													core.Canvas{
+														TestID: "profiler-chart",
+														Label:  st.host.T("profiler.mainChartLabel"),
+														Style: core.Style{
+															Width:  core.Pct(100),
+															Height: core.Pct(100),
+														},
+														Draw: func(d *core.Drawing, size core.Size) {
+															drawMainChart(st, d, size, p, snap.Get())
+														},
+													},
 												},
 											},
-											ui.ScrollView{
-												Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
-												Children: []core.Node{zonesList},
-											},
 										},
-									}
-								}),
-							},
-						},
+									},
+									// Right column: Profiler zones table (for Frame/FPS/GC/Memory) or searchable grouped Monitors list (for Monitors tab).
+									core.Dynamic(func(cx *core.Scope) core.Node {
+										if isMonitorsTab.Get() {
+											return monitorsRightPanel(st, p, snap)
+										}
+										return core.View{
+											TestID: "profiler-zones-panel",
+											Style: core.Style{
+												Width:        core.Pt(440),
+												FlexShrink:   core.NoShrink,
+												Background:   p.Raised,
+												CornerRadius: 8,
+												BorderWidth:  1,
+												BorderColor:  p.LineRaised,
+												Padding:      core.Symmetric(8, 12),
+												Gap:          8,
+												Overflow:     core.Hidden,
+											},
+											Children: []core.Node{
+												core.View{
+													Style: core.Style{
+														Direction:      core.Row,
+														AlignItems:     core.AlignCenter,
+														JustifyContent: core.JustifySpaceBetween,
+													},
+													Children: []core.Node{
+														core.Text{
+															TestID: "profiler-zones-title",
+															ContentFunc: func() string {
+																s := snap.Get()
+																return st.host.T("profiler.zonesTitle", l10n.Param("count", len(s.Zones)))
+															},
+															Style: core.Style{
+																FontSize:   11,
+																FontWeight: core.FontWeightSemibold,
+																Color:      p.TextFaint,
+															},
+														},
+														core.Text{
+															TestID: "profiler-frames-count",
+															ContentFunc: func() string {
+																s := snap.Get()
+																if s.LastError != "" {
+																	return st.host.T("profiler.errorPrefix", l10n.Param("error", s.LastError))
+																}
+																return st.host.T("profiler.recordedFrames", l10n.Param("count", len(s.Frames)))
+															},
+															StyleFunc: func() core.Style {
+																c := p.TextFaint
+																if snap.Get().LastError != "" {
+																	c = p.Removed.Fg
+																}
+																return core.Style{
+																	FontSize:    11,
+																	FontVariant: core.FontTabularNums,
+																	Color:       c,
+																}
+															},
+														},
+													},
+												},
+												core.View{
+													Style: core.Style{
+														Direction:   core.Row,
+														AlignItems:  core.AlignCenter,
+														Gap:         8,
+														Padding:     core.Edges{Left: 8, Right: 8, Bottom: 4},
+														Borders:     core.Edges{Bottom: 1},
+														BorderColor: p.Line,
+													},
+													Children: []core.Node{
+														core.Text{Content: st.host.T("profiler.col.zone"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}},
+														core.View{Style: core.Style{Width: core.Pt(48), FlexShrink: core.NoShrink}},
+														core.Text{Content: st.host.T("profiler.col.last"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(62), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+														core.Text{Content: st.host.T("profiler.col.avg"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+														core.Text{Content: st.host.T("profiler.col.max"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(48), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+														core.Text{Content: st.host.T("profiler.col.calls"), Style: core.Style{FontSize: 11, FontWeight: core.FontWeightSemibold, Color: p.TextFaint, Width: core.Pt(44), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}},
+													},
+												},
+												ui.ScrollView{
+													Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+													Children: []core.Node{zonesList},
+												},
+											},
+										}
+									}),
+								},
+							}
+						}),
 					},
 				}
 			})
@@ -968,6 +1003,8 @@ func metricLabel(st *State, m Metric) string {
 		return st.host.T("profiler.metric.memory")
 	case MetricMonitors:
 		return st.host.T("profiler.metric.monitors")
+	case MetricProfiles:
+		return st.host.T("profiler.metric.profiles")
 	default:
 		return m.String()
 	}
@@ -1985,10 +2022,31 @@ func snapshotsEqual(a, b Snapshot) bool {
 		a.RecordedFrames != b.RecordedFrames ||
 		a.LastError != b.LastError ||
 		a.MonitorSearch != b.MonitorSearch ||
+		a.ProfileRecording != b.ProfileRecording ||
+		a.ProfileError != b.ProfileError ||
+		a.ProfileSortColumn != b.ProfileSortColumn ||
+		a.ProfileSortDesc != b.ProfileSortDesc ||
 		len(a.Frames) != len(b.Frames) ||
 		len(a.Monitors) != len(b.Monitors) ||
 		!slices.Equal(a.Zones, b.Zones) {
 		return false
+	}
+	if (a.Profile == nil) != (b.Profile == nil) {
+		return false
+	}
+	if a.Profile != nil {
+		pa, pb := a.Profile, b.Profile
+		if pa.Kind != pb.Kind ||
+			pa.SampleType != pb.SampleType ||
+			pa.Unit != pb.Unit ||
+			pa.Path != pb.Path ||
+			pa.AbsPath != pb.AbsPath ||
+			pa.Bytes != pb.Bytes ||
+			pa.Total != pb.Total ||
+			pa.TotalFunctions != pb.TotalFunctions ||
+			!slices.Equal(pa.Functions, pb.Functions) {
+			return false
+		}
 	}
 	for i := range a.Monitors {
 		ma, mb := a.Monitors[i], b.Monitors[i]
@@ -2022,4 +2080,426 @@ func snapshotsEqual(a, b Snapshot) bool {
 		}
 	}
 	return true
+}
+
+func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) core.Node {
+	sortHeader := func(testID, colTitle string, col ProfileSortColumn, width core.Length, align core.TextAlign, grow bool) core.Node {
+		style := core.Style{
+			Direction:      core.Row,
+			AlignItems:     core.AlignCenter,
+			Height:         core.Pt(22),
+			CornerRadius:   4,
+			Padding:        core.Symmetric(0, 4),
+			Hover:          &core.Style{Background: p.Panel},
+			FocusVisible:   p.FocusRing(-2),
+			FlexShrink:     core.NoShrink,
+			JustifyContent: core.JustifyEnd,
+		}
+		if grow {
+			style.FlexGrow = 1
+			style.FlexShrink = core.Shrink(1)
+			style.MinWidth = core.Pt(0)
+			style.JustifyContent = core.JustifyStart
+		} else {
+			style.Width = width
+		}
+		return core.View{
+			TestID: testID,
+			Role:   core.RoleButton,
+			Label:  st.host.T("profiler.profiles.sortLabel", l10n.Param("column", colTitle)),
+			Style:  style,
+			OnPress: func(core.PressEvent) {
+				st.ToggleProfileSort(col)
+			},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: func() string {
+						s := snap.Get()
+						if s.ProfileSortColumn != col {
+							return colTitle
+						}
+						if s.ProfileSortDesc {
+							return colTitle + " ▼"
+						}
+						return colTitle + " ▲"
+					},
+					StyleFunc: func() core.Style {
+						fg := p.TextFaint
+						if snap.Get().ProfileSortColumn == col {
+							fg = p.TextPrimary
+						}
+						return core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      fg,
+							TextAlign:  align,
+						}
+					},
+				},
+			},
+		}
+	}
+
+	rowsView := core.Dynamic(func(cx *core.Scope) core.Node {
+		s := snap.Get()
+		if s.ProfileRecording && s.Profile == nil {
+			return core.Text{
+				TestID:  "profiler-profiles-recording",
+				Content: st.host.T("profiler.profiles.recordingBanner"),
+				Style:   core.Style{FontSize: 12, Color: p.Accent.Fg, Padding: core.Symmetric(12, 8)},
+			}
+		}
+		if s.Profile == nil {
+			msg := st.host.T("profiler.profiles.empty")
+			if !s.Connected {
+				msg = st.host.T("profiler.profiles.disconnected")
+			}
+			return core.Text{
+				TestID:  "profiler-profiles-empty",
+				Content: msg,
+				Style:   core.Style{FontSize: 12, Color: p.TextFaint, Padding: core.Symmetric(12, 8)},
+			}
+		}
+		if len(s.Profile.Functions) == 0 {
+			return core.Text{
+				TestID:  "profiler-profiles-empty",
+				Content: st.host.T("profiler.profiles.noFunctions"),
+				Style:   core.Style{FontSize: 12, Color: p.TextFaint, Padding: core.Symmetric(12, 8)},
+			}
+		}
+
+		maxBar := 0.0
+		for _, fn := range s.Profile.Functions {
+			if fn.FlatPct > maxBar {
+				maxBar = fn.FlatPct
+			}
+			if fn.CumPct > maxBar && maxBar == 0 {
+				maxBar = fn.CumPct
+			}
+		}
+		if maxBar <= 0 {
+			maxBar = 100
+		}
+
+		unit := s.Profile.Unit
+		rows := make([]core.Node, 0, len(s.Profile.Functions))
+		for i, fn := range s.Profile.Functions {
+			entry := fn
+			barPctVal := fn.FlatPct
+			if barPctVal <= 0 {
+				barPctVal = fn.CumPct
+			}
+			pct := float32(math.Min(100, math.Max(2, (barPctVal/maxBar)*100)))
+			barColor := p.Accent.Fg
+			if fn.FlatPct >= 40 {
+				barColor = p.Removed.Fg
+			} else if fn.FlatPct >= 15 {
+				barColor = p.Warning.Fg
+			}
+			locDisplay := shortProfileLocation(fn.Location)
+			rowLabel := fn.Function
+			if fn.Location != "" {
+				rowLabel = st.host.T("profiler.profiles.openFuncLabel",
+					l10n.Param("function", fn.Function),
+					l10n.Param("location", locDisplay),
+				)
+			}
+			rows = append(rows, core.View{
+				TestID: fmt.Sprintf("profiler-func-%d", i),
+				Role:   core.RoleButton,
+				Label:  rowLabel,
+				Style: core.Style{
+					Height:       core.Pt(28),
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          8,
+					Padding:      core.Symmetric(0, 8),
+					CornerRadius: 6,
+					Background:   p.Panel,
+					Hover:        &core.Style{Background: p.LineRaised},
+					FocusVisible: p.FocusRing(-2),
+				},
+				OnPress: func(core.PressEvent) {
+					st.OpenProfileFunctionFromUI(entry)
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: fn.Function,
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   11.5,
+							Color:      p.TextPrimary,
+							FlexGrow:   1,
+							FlexShrink: core.Shrink(1),
+							MinWidth:   core.Pt(0),
+							Overflow:   core.Hidden,
+						},
+					},
+					core.Text{
+						Content: locDisplay,
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   11,
+							Color:      p.TextMuted,
+							Width:      core.Pt(220),
+							FlexShrink: core.NoShrink,
+							Overflow:   core.Hidden,
+						},
+					},
+					core.View{
+						Style: core.Style{
+							Width:        core.Pt(56),
+							FlexShrink:   core.NoShrink,
+							Height:       core.Pt(6),
+							CornerRadius: 3,
+							Background:   p.LineRaised,
+							Overflow:     core.Hidden,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{
+									Width:        core.Pct(pct),
+									Height:       core.Pct(100),
+									CornerRadius: 3,
+									Background:   barColor,
+								},
+							},
+						},
+					},
+					core.Text{
+						Content: formatProfileValue(fn.Flat, unit),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextPrimary,
+							Width:       core.Pt(78),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%.1f%%", fn.FlatPct),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextSecondary,
+							Width:       core.Pt(54),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+					core.Text{
+						Content: formatProfileValue(fn.Cum, unit),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextSecondary,
+							Width:       core.Pt(78),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+					core.Text{
+						Content: fmt.Sprintf("%.1f%%", fn.CumPct),
+						Style: core.Style{
+							FontFamily:  core.FontMonospace,
+							FontSize:    11.5,
+							FontVariant: core.FontTabularNums,
+							Color:       p.TextMuted,
+							Width:       core.Pt(54),
+							FlexShrink:  core.NoShrink,
+							TextAlign:   core.TextAlignRight,
+						},
+					},
+				},
+			})
+		}
+		return core.View{
+			TestID:   "profiler-functions-table",
+			Style:    core.Style{Gap: 4},
+			Children: rows,
+		}
+	})
+
+	return core.View{
+		TestID: "profiler-profiles-panel",
+		Style: core.Style{
+			FlexGrow:     1,
+			FlexBasis:    core.Pt(0),
+			Background:   p.Raised,
+			CornerRadius: 8,
+			BorderWidth:  1,
+			BorderColor:  p.LineRaised,
+			Padding:      core.Symmetric(8, 12),
+			Gap:          8,
+			Overflow:     core.Hidden,
+		},
+		Children: []core.Node{
+			// Header row: summary title, saved file / error status, and Open in pprof button.
+			core.View{
+				Style: core.Style{
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Height:     core.Pt(28),
+					Gap:        10,
+				},
+				Children: []core.Node{
+					core.Text{
+						TestID: "profiler-profiles-title",
+						ContentFunc: func() string {
+							s := snap.Get()
+							if s.ProfileRecording {
+								return st.host.T("profiler.profiles.recordingBanner")
+							}
+							if s.Profile == nil {
+								return st.host.T("profiler.profiles.title")
+							}
+							totalStr := formatProfileValue(s.Profile.Total, s.Profile.Unit)
+							if s.Profile.Kind == "heap" {
+								return st.host.T("profiler.profiles.titleHeap",
+									l10n.Param("total", totalStr),
+									l10n.Param("count", len(s.Profile.Functions)),
+								)
+							}
+							return st.host.T("profiler.profiles.titleCPU",
+								l10n.Param("total", totalStr),
+								l10n.Param("count", len(s.Profile.Functions)),
+							)
+						},
+						Style: core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+						},
+					},
+					core.Text{
+						TestID: "profiler-profiles-status",
+						ContentFunc: func() string {
+							s := snap.Get()
+							if s.ProfileError != "" {
+								return st.host.T("profiler.errorPrefix", l10n.Param("error", s.ProfileError))
+							}
+							if s.Profile != nil && s.Profile.Path != "" {
+								return s.Profile.Path
+							}
+							return ""
+						},
+						StyleFunc: func() core.Style {
+							c := p.TextMuted
+							if snap.Get().ProfileError != "" {
+								c = p.Removed.Fg
+							}
+							return core.Style{
+								FontFamily: core.FontMonospace,
+								FontSize:   11,
+								Color:      c,
+								FlexGrow:   1,
+								FlexShrink: core.Shrink(1),
+								MinWidth:   core.Pt(0),
+								Overflow:   core.Hidden,
+							}
+						},
+					},
+					actionButton(
+						p,
+						"profiler-open-pprof",
+						func() string { return st.host.T("profiler.openInPprof") },
+						st.host.T("profiler.openInPprofLabel"),
+						false,
+						func() {
+							st.OpenProfileInPprofFromUI()
+						},
+					),
+				},
+			},
+			// Sortable column header row.
+			core.View{
+				Style: core.Style{
+					Direction:   core.Row,
+					AlignItems:  core.AlignCenter,
+					Gap:         8,
+					Padding:     core.Edges{Left: 8, Right: 8, Bottom: 4},
+					Borders:     core.Edges{Bottom: 1},
+					BorderColor: p.Line,
+				},
+				Children: []core.Node{
+					sortHeader("profiler-sort-function", st.host.T("profiler.profiles.col.function"), ProfileSortFunction, core.Pt(0), core.TextAlignLeft, true),
+					core.Text{
+						Content: st.host.T("profiler.profiles.col.location"),
+						Style: core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+							Width:      core.Pt(220),
+							FlexShrink: core.NoShrink,
+						},
+					},
+					core.View{Style: core.Style{Width: core.Pt(56), FlexShrink: core.NoShrink}},
+					sortHeader("profiler-sort-flat", st.host.T("profiler.profiles.col.flat"), ProfileSortFlat, core.Pt(78), core.TextAlignRight, false),
+					core.Text{
+						Content: st.host.T("profiler.profiles.col.flatPct"),
+						Style: core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+							Width:      core.Pt(54),
+							FlexShrink: core.NoShrink,
+							TextAlign:  core.TextAlignRight,
+						},
+					},
+					sortHeader("profiler-sort-cum", st.host.T("profiler.profiles.col.cum"), ProfileSortCum, core.Pt(78), core.TextAlignRight, false),
+					core.Text{
+						Content: st.host.T("profiler.profiles.col.cumPct"),
+						Style: core.Style{
+							FontSize:   11,
+							FontWeight: core.FontWeightSemibold,
+							Color:      p.TextFaint,
+							Width:      core.Pt(54),
+							FlexShrink: core.NoShrink,
+							TextAlign:  core.TextAlignRight,
+						},
+					},
+				},
+			},
+			ui.ScrollView{
+				Style:    core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+				Children: []core.Node{rowsView},
+			},
+		},
+	}
+}
+
+func formatProfileValue(v int64, unit string) string {
+	switch unit {
+	case "nanoseconds":
+		switch {
+		case v >= 1_000_000_000:
+			return fmt.Sprintf("%.2f s", float64(v)/1e9)
+		case v >= 1_000_000:
+			return fmt.Sprintf("%.1f ms", float64(v)/1e6)
+		case v >= 1_000:
+			return fmt.Sprintf("%.0f µs", float64(v)/1e3)
+		default:
+			return fmt.Sprintf("%d ns", v)
+		}
+	case "bytes":
+		return formatBytes(v)
+	default:
+		return fmt.Sprintf("%d", v)
+	}
+}
+
+func shortProfileLocation(loc string) string {
+	if loc == "" {
+		return "—"
+	}
+	norm := strings.ReplaceAll(loc, "\\", "/")
+	parts := strings.Split(norm, "/")
+	if len(parts) <= 2 {
+		return norm
+	}
+	return strings.Join(parts[len(parts)-2:], "/")
 }

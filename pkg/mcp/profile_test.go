@@ -1,0 +1,295 @@
+package mcp_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
+	"github.com/nsgo-dev/nsgo/automation"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+//go:noinline
+func mcpTestHotCPUWork(n int) uint64 {
+	var acc uint64 = 7
+	for i := range n {
+		acc = acc*2862933555777941757 + uint64(i) + 3037000493
+		acc ^= acc >> 17
+	}
+	return acc
+}
+
+var mcpHotSink uint64
+
+//go:noinline
+func mcpTestHeapBurst(chunks int) [][]byte {
+	out := make([][]byte, chunks)
+	for i := range chunks {
+		buf := make([]byte, 32*1024)
+		buf[0] = byte(i)
+		out[i] = buf
+	}
+	return out
+}
+
+func TestProfileCPUMCPHotFunctionAndConfinedFile(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("profiling disabled in release builds")
+	}
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		t.Skip("CPU profiling unavailable in WebAssembly")
+	}
+
+	profileDir := t.TempDir()
+	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
+
+	stopHot := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stopHot:
+				return
+			default:
+				mcpHotSink ^= mcpTestHotCPUWork(150_000)
+			}
+		}
+	}()
+
+	raw, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.25,"top":15,"path":"runs/hot.pprof"}`))
+	close(stopHot)
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("game_profile_cpu: %v", err)
+	}
+
+	var res mcp.ProfileResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatalf("unmarshal ProfileResult: %v", err)
+	}
+	if res.Kind != "cpu" {
+		t.Fatalf("Kind = %q, want cpu", res.Kind)
+	}
+	if res.Path != "runs/hot.pprof" {
+		t.Fatalf("Path = %q, want runs/hot.pprof", res.Path)
+	}
+	if res.AbsPath == "" || !strings.HasSuffix(filepath.ToSlash(res.AbsPath), "/runs/hot.pprof") {
+		t.Fatalf("unexpected AbsPath %q", res.AbsPath)
+	}
+	if res.Bytes <= 0 || res.Total <= 0 || len(res.Functions) == 0 {
+		t.Fatalf("expected non-empty CPU profile summary, got bytes=%d total=%d funcs=%d", res.Bytes, res.Total, len(res.Functions))
+	}
+
+	// Verify the raw file on disk is a valid pprof profile that Summarize reads back cleanly.
+	diskBytes, err := os.ReadFile(filepath.Join(profileDir, "runs", "hot.pprof"))
+	if err != nil {
+		t.Fatalf("read saved CPU profile: %v", err)
+	}
+	if len(diskBytes) != res.Bytes {
+		t.Fatalf("disk bytes = %d, want %d", len(diskBytes), res.Bytes)
+	}
+	if _, err := gamedebug.Summarize(diskBytes, 5); err != nil {
+		t.Fatalf("Summarize saved disk file: %v", err)
+	}
+
+	found := false
+	for _, fn := range res.Functions {
+		if strings.Contains(fn.Function, "mcpTestHotCPUWork") {
+			found = true
+			if fn.File == "" || fn.Line <= 0 || !strings.Contains(fn.Location, ":") {
+				t.Errorf("hot function missing file:line: %+v", fn)
+			}
+			if fn.Flat <= 0 || fn.Cum <= 0 {
+				t.Errorf("hot function expected positive flat/cum: %+v", fn)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("mcpTestHotCPUWork not found in top functions: %+v", res.Functions)
+	}
+}
+
+func TestProfileHeapMCPAndAutoFilename(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("profiling disabled in release builds")
+	}
+
+	// 8 MiB >> default MemProfileRate (512 KiB) so sampling is virtually deterministic (P(miss) < 1e-7).
+	kept := mcpTestHeapBurst(256)
+	defer runtime.KeepAlive(kept)
+
+	profileDir := t.TempDir()
+	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
+
+	raw, err := bridge.CallTool(context.Background(), mcp.ToolProfileHeap, json.RawMessage(`{"top":20}`))
+	if err != nil {
+		t.Fatalf("game_profile_heap: %v", err)
+	}
+	var res mcp.ProfileResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatalf("unmarshal heap ProfileResult: %v", err)
+	}
+	if res.Kind != "heap" {
+		t.Fatalf("Kind = %q, want heap", res.Kind)
+	}
+	if res.Path == "" || !strings.HasPrefix(res.Path, "heap-") || !strings.HasSuffix(res.Path, ".pprof") {
+		t.Fatalf("unexpected auto heap Path = %q", res.Path)
+	}
+	if _, err := os.Stat(filepath.Join(profileDir, res.Path)); err != nil {
+		t.Fatalf("saved heap profile missing: %v", err)
+	}
+	if res.Total <= 0 || len(res.Functions) == 0 {
+		t.Fatalf("expected non-empty heap summary: %+v", res)
+	}
+	found := false
+	for _, fn := range res.Functions {
+		if strings.Contains(fn.Function, "mcpTestHeapBurst") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("mcpTestHeapBurst not found in heap top entries: %+v", res.Functions)
+	}
+}
+
+func TestProfileToolsRefuseConcurrentProfileAndPathEscape(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("profiling disabled in release builds")
+	}
+
+	profileDir := t.TempDir()
+	outsideDir := t.TempDir()
+	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
+
+	// Path traversal, absolute path, backslash, wrong extension, and symlink escape must all be refused.
+	badPaths := []string{
+		`../escape.pprof`,
+		`sub/../../escape.pprof`,
+		`/tmp/abs.pprof`,
+		`bad\slash.pprof`,
+		`not-a-profile.txt`,
+	}
+	for _, p := range badPaths {
+		args, _ := json.Marshal(map[string]any{"path": p})
+		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileHeap, args); err == nil {
+			t.Errorf("game_profile_heap accepted bad path %q, want error", p)
+		}
+		argsCPU, _ := json.Marshal(map[string]any{"seconds": 0.05, "path": p})
+		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, argsCPU); err == nil {
+			t.Errorf("game_profile_cpu accepted bad path %q, want error", p)
+		}
+	}
+
+	// Symlink escape inside ProfileDir must be refused by os.Root.
+	linkPath := filepath.Join(profileDir, "linkout")
+	if err := os.Symlink(outsideDir, linkPath); err == nil {
+		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileHeap, json.RawMessage(`{"path":"linkout/escape.pprof"}`)); err == nil {
+			t.Error("game_profile_heap followed symlink outside ProfileDir, want error")
+		}
+	}
+
+	// Explicit path when ProfileDir is empty must be refused.
+	noDirBridge := mcp.New(mcp.Config{})
+	if _, err := noDirBridge.CallTool(context.Background(), mcp.ToolProfileHeap, json.RawMessage(`{"path":"heap.pprof"}`)); err == nil {
+		t.Error("game_profile_heap accepted path with empty ProfileDir, want error")
+	}
+
+	// Invalid seconds cap (> 60 or <= 0) must be refused.
+	if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":61}`)); err == nil {
+		t.Error("game_profile_cpu accepted seconds=61, want error")
+	}
+	if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0}`)); err == nil {
+		t.Error("game_profile_cpu accepted seconds=0, want error")
+	}
+
+	// Concurrent CPU profile must be refused.
+	if runtime.GOOS != "js" && runtime.GOOS != "wasip1" {
+		firstDone := make(chan error, 1)
+		go func() {
+			_, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.25}`))
+			firstDone <- err
+		}()
+		// Give the first call a brief moment to acquire the CPU profiler.
+		time.Sleep(50 * time.Millisecond)
+		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.1}`)); err == nil {
+			t.Error("second concurrent game_profile_cpu succeeded, want error")
+		}
+		if err := <-firstDone; err != nil {
+			t.Fatalf("first game_profile_cpu failed: %v", err)
+		}
+	}
+}
+
+func TestProfileCPUAsyncOverAttachedScopeDoesNotBlockGraph(t *testing.T) {
+	if !gamedebug.Enabled() {
+		bridge := mcp.New(mcp.Config{ProfileDir: t.TempDir()})
+		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.1}`)); err == nil {
+			t.Fatal("game_profile_cpu succeeded in release build, want disabled error")
+		}
+		if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileHeap, json.RawMessage(`{}`)); err == nil {
+			t.Fatal("game_profile_heap succeeded in release build, want disabled error")
+		}
+		return
+	}
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		t.Skip("CPU profiling unavailable in WebAssembly")
+	}
+
+	profileDir := t.TempDir()
+	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
+	var rootScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rootScope = cx
+		if err := bridge.Attach(cx); err != nil {
+			t.Fatalf("bridge.Attach: %v", err)
+		}
+		return core.View{}
+	})
+	app.Settle()
+
+	done := make(chan struct {
+		raw json.RawMessage
+		err error
+	}, 1)
+	app.Post(func() {
+		automation.CallAsync(rootScope, context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.15,"path":"async.pprof"}`), func(raw json.RawMessage, err error) {
+			done <- struct {
+				raw json.RawMessage
+				err error
+			}{raw: raw, err: err}
+		})
+	})
+
+	// While the CPU profile is running asynchronously, the graph goroutine must stay responsive.
+	graphResponsive := false
+	app.Post(func() { graphResponsive = true })
+	app.Settle()
+	if !graphResponsive {
+		t.Fatal("graph goroutine was blocked during async game_profile_cpu")
+	}
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("CallAsync(game_profile_cpu): %v", res.err)
+	}
+	var out mcp.ProfileResult
+	if err := json.Unmarshal(res.raw, &out); err != nil {
+		t.Fatalf("unmarshal async ProfileResult: %v", err)
+	}
+	if out.Kind != "cpu" || out.Path != "async.pprof" || out.Bytes <= 0 {
+		t.Fatalf("unexpected async CPU profile result: %+v", out)
+	}
+}

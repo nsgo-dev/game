@@ -69,6 +69,16 @@ func TestPhysicsStepZeroAllocs(t *testing.T) {
 
 Use `gamedebug.MeasureAllocs` when you want to assert an explicit upper bound or log allocation counts during optimization.
 
+### Locating Allocation Sites (`WriteHeapProfile` & `game_profile_heap`)
+
+`GCMonitor` tells you *how many* allocations happen each frame; to see *which functions* allocate them, capture a Go heap profile:
+
+- **In code**: call `gamedebug.WriteHeapProfile(w)` (or `gamedebug.ProfileHeap()`), which runs `runtime.GC()` first and writes both `inuse_*` and `alloc_*` samples in standard pprof format, then pass the bytes to `gamedebug.Summarize(data, top)` or `go tool pprof`.
+- **Over MCP**: call `game_profile_heap` on the running game's `mcp.Bridge` to save a raw `.pprof` file under `Config.ProfileDir` (through `os.Root`) and inspect the top allocating and retaining functions with `file:line` in JSON.
+- **In the editor**: click **Heap snapshot** in the Profiler panel to browse the sortable function table, jump directly to any allocation site in your external editor, or launch **Open in pprof** (`go tool pprof -http`) on desktop.
+
+All `gamedebug` profiling helpers compile to no-ops under `-tags release`.
+
 ## Platform Notes
 
 | Target | Memory & GC Considerations |

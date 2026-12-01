@@ -323,6 +323,10 @@ Under `-tags release`, `RecordMovie` and `StartMovie` return an unavailable erro
 
 ## Runtime profiles
 
-`ProfileCPU` and `ProfileHeap` provide bounded pprof snapshots for editor diagnostics. Callers should keep collection behind an explicit developer action.
+`StartCPUProfile`, `StopCPUProfile`, `ProfileCPU`, `WriteHeapProfile`, `ProfileHeap`, and `Summarize` expose Go's sampled CPU and heap profiler (`runtime/pprof`) without requiring manual scope instrumentation:
 
-For a start and stop control, `StartCPUProfile` streams Go's sampled CPU profile into a writer until `StopCPUProfile`, and `WriteHeapProfile` writes the heap profile to a writer. Only one CPU profile runs at a time, so `StartCPUProfile` returns an error while another one, including a `ProfileCPU` snapshot, is running.
+- **`StartCPUProfile(w)` / `StopCPUProfile()`** stream Go's sampled CPU profile into `w` until stopped; **`ProfileCPU(duration)`** samples for a bounded duration and returns the raw pprof bytes. Only one CPU profile runs in a process at a time, so a second concurrent call returns `ErrCPUProfileActive`.
+- **`WriteHeapProfile(w)` / `ProfileHeap()`** run `runtime.GC()` first so live in-use counts are current, then write the standard heap profile containing both `inuse_*` and `alloc_*` sample types.
+- **`Summarize(profile, top)`** parses raw CPU or heap pprof bytes through `github.com/google/pprof/profile` into a deterministic `ProfileSummary` of top functions with `Flat`, `FlatPct`, `Cum`, `CumPct`, and `File`/`Line`/`Location` (`file:line`), plus `InuseBytes` and `AllocBytes` breakdowns for heap profiles.
+- **WebAssembly (`js`, `wasip1`)**: `StartCPUProfile` and `ProfileCPU` return `ErrCPUProfileUnsupported` ("CPU profiling is unavailable in WebAssembly") instead of failing silently.
+- **Release builds (`-tags release`)**: all runtime profiling functions compile to zero-cost no-ops and link neither `runtime/pprof` sampling hooks nor `github.com/google/pprof/profile`.

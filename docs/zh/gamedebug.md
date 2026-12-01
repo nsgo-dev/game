@@ -323,6 +323,10 @@ ffmpeg -framerate 60 -i out/frame-%06d.png -i out/audio.wav -c:v libx264 -pix_fm
 
 ## 运行时性能分析
 
-`ProfileCPU` 与 `ProfileHeap` 为编辑器诊断提供受控的 pprof 快照。调用方应将采集放在明确的开发者操作之后。
+`StartCPUProfile`、`StopCPUProfile`、`ProfileCPU`、`WriteHeapProfile`、`ProfileHeap` 与 `Summarize` 暴露了 Go 运行时的 CPU 采样与堆分析能力（`runtime/pprof`），无需手动插桩即可按函数定位热点与内存分配点：
 
-需要开始和停止按钮时，`StartCPUProfile` 把 Go 采样的 CPU profile 持续写入一个 writer，直到调用 `StopCPUProfile`；`WriteHeapProfile` 把堆 profile 写入 writer。同一时间只能运行一个 CPU profile，因此另一个 profile（包括 `ProfileCPU` 快照）正在运行时，`StartCPUProfile` 会返回错误。
+- **`StartCPUProfile(w)` / `StopCPUProfile()`** 将 Go 采样的 CPU profile 持续写入 `w` 直到停止；**`ProfileCPU(duration)`** 在限定时长内采样并返回原始 pprof 字节。同一进程内同时只能运行一个 CPU profile，并发发起的第二次调用会返回 `ErrCPUProfileActive`。
+- **`WriteHeapProfile(w)` / `ProfileHeap()`** 会先执行 `runtime.GC()` 以刷新存活对象统计，再写出同时包含 `inuse_*` 与 `alloc_*` 采样类型的标准堆 profile。
+- **`Summarize(profile, top)`** 使用 `github.com/google/pprof/profile` 解析 CPU 或堆 pprof 字节，返回确定性的 `ProfileSummary` 函数列表，包含 `Flat`、`FlatPct`、`Cum`、`CumPct` 以及 `File`/`Line`/`Location`（`file:line`）；堆分析还附带 `InuseBytes` 与 `AllocBytes` 明细。
+- **WebAssembly（`js`、`wasip1`）**：`StartCPUProfile` 与 `ProfileCPU` 会明确返回 `ErrCPUProfileUnsupported`（提示 WebAssembly 不支持 CPU 采样），而不会静默失败。
+- **发布构建（`-tags release`）**：所有运行时性能分析函数都会编译为零开销空操作，不链接 `github.com/google/pprof/profile`。

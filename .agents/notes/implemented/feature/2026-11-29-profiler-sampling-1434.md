@@ -19,4 +19,4 @@ The branch first added these to a stray `pkg/debug` package and an untitled `doc
 
 ## Consequences
 
-Editor and MCP layers can request standard pprof artifacts. Like `ProfileCPU`, the helpers are not stubbed under `-tags release`, since a shipped build can still be asked for a profile behind an explicit developer action. Profile summaries and path policy remain follow-up work.
+Editor and MCP layers can request standard pprof artifacts. Like `ProfileCPU`, the helpers are not stubbed under `-tags release`, since a shipped build can still be asked for a profile behind an explicit developer action. Profile summaries and path policy remain follow-up work. (The release-build behavior and follow-up summary/MCP/editor integration are updated in [sampled CPU and heap profiling](2026-12-01-profiler-cpu-heap-sampling-1434.md).)
