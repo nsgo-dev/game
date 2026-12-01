@@ -700,7 +700,7 @@ func hasAssetMediaExt(lower string) bool {
 }
 
 func normalizeProjectRelPath(p string) string {
-	s := strings.TrimSpace(filepath.ToSlash(p))
+	s := strings.TrimSpace(strings.ReplaceAll(filepath.ToSlash(p), "\\", "/"))
 	for strings.HasPrefix(s, "./") {
 		s = strings.TrimPrefix(s, "./")
 	}

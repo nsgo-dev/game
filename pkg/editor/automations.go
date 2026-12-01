@@ -1862,8 +1862,18 @@ func (e *Editor) automationRunner() AgentRunner {
 }
 
 func (e *Editor) automationTargetScenePath(relPath string) string {
-	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(relPath)), ".scene.yaml") {
-		return strings.TrimSpace(relPath)
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
+		return e.effectiveScenePath()
+	}
+	norm := normalizeProjectRelPath(strings.ReplaceAll(trimmed, "\\", "/"))
+	if norm != "" && strings.HasSuffix(strings.ToLower(norm), ".scene.yaml") {
+		return norm
+	}
+	if strings.HasSuffix(strings.ToLower(trimmed), ".scene.yaml") {
+		// Preserve non-project or traversal .scene.yaml paths as normalized non-open paths
+		// so captureAgentTurnContext refuses to pin the open scene's selection.
+		return normalizeScenePathForCompare(trimmed)
 	}
 	return e.effectiveScenePath()
 }
@@ -2022,6 +2032,10 @@ func (e *Editor) startAutomationTaskWithPin(rule AutomationRule, triggerDetail, 
 	e.automations.mu.Unlock()
 	e.notify()
 
+	taskScenePath := normalizeScenePathForCompare(scenePath)
+	if !validTaskScenePath(taskScenePath) {
+		taskScenePath = ""
+	}
 	// Register matching background task in the shared Tasks list (Tasks.dc.html / #1022).
 	_, _ = e.submitTask(TaskRequest{
 		ID:           turnID,
@@ -2030,7 +2044,7 @@ func (e *Editor) startAutomationTaskWithPin(rule AutomationRule, triggerDetail, 
 		Source:       TaskSourceAutomation,
 		StartMode:    TaskStartParallel,
 		InitialState: TaskRunning,
-		ScenePath:    scenePath,
+		ScenePath:    taskScenePath,
 		StepSummary:  triggerDetail,
 	}, &pin)
 

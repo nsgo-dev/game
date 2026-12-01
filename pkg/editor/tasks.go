@@ -1313,11 +1313,18 @@ func (e *Editor) submitTask(req TaskRequest, pinned *agentSelectionPin) (AgentTa
 	}
 
 	scenePath := req.ScenePath
-	if scenePath == "" {
+	captureScenePath := scenePath
+	if scenePath == "" && pinned == nil {
 		if open := e.effectiveScenePath(); open != "" {
-			scenePath = open
+			captureScenePath = open
+			if norm := normalizeScenePathForCompare(open); validTaskScenePath(norm) {
+				scenePath = norm
+			}
 		} else if e.Doc != nil && e.Doc.Name != "" {
-			scenePath = e.Doc.Name
+			captureScenePath = e.Doc.Name
+			if validTaskScenePath(e.Doc.Name) {
+				scenePath = e.Doc.Name
+			}
 		}
 	}
 	var pin AgentTurnContext
@@ -1326,7 +1333,7 @@ func (e *Editor) submitTask(req TaskRequest, pinned *agentSelectionPin) (AgentTa
 		pin = cloneAgentTurnContext(pinned.ctx)
 		primarySelectionID = pinned.primaryID
 	} else if req.InitialState == "" || (source == TaskSourceAutomation && req.InitialState == TaskRunning) {
-		captured := e.captureAgentSelectionPin(scenePath)
+		captured := e.captureAgentSelectionPin(captureScenePath)
 		pin = captured.ctx
 		primarySelectionID = captured.primaryID
 	}

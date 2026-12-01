@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -327,18 +328,34 @@ func cloneAgentTurnContext(ctx AgentTurnContext) AgentTurnContext {
 	return ctx
 }
 
+func normalizeScenePathForCompare(p string) string {
+	s := strings.TrimSpace(p)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "/")
+	return path.Clean(s)
+}
+
 func (e *Editor) isOpenScenePath(scenePath string) bool {
 	if e == nil {
 		return false
 	}
-	if scenePath == "" {
+	normTarget := normalizeScenePathForCompare(scenePath)
+	if normTarget == "" {
 		return true
 	}
-	openPath := e.effectiveScenePath()
+	openPath := normalizeScenePathForCompare(e.effectiveScenePath())
 	if openPath != "" {
-		return scenePath == openPath
+		if normTarget == openPath {
+			return true
+		}
+		if rel, ok := e.projectRel(scenePath); ok {
+			return normalizeScenePathForCompare(rel) == openPath
+		}
+		return false
 	}
-	return e.Doc != nil && e.Doc.Name != "" && scenePath == e.Doc.Name
+	return e.Doc != nil && e.Doc.Name != "" && strings.TrimSpace(scenePath) == strings.TrimSpace(e.Doc.Name)
 }
 
 func (e *Editor) captureAgentSelectionPin(scenePath string) agentSelectionPin {
@@ -1843,11 +1860,13 @@ func (e *Editor) OpenAgentTurnPin(taskID string) (AgentTurnPin, bool) {
 	}
 	var turn *AgentTurn
 	if taskID != "" {
-		task, ok := e.Task(taskID)
-		if !ok || task.TurnID == "" {
+		if task, ok := e.Task(taskID); ok && task.TurnID != "" {
+			turn = e.findAgentTurn(task.TurnID)
+		} else if t := e.findAgentTurn(taskID); t != nil && t.Source == "automation" {
+			turn = t
+		} else {
 			return AgentTurnPin{}, false
 		}
-		turn = e.findAgentTurn(task.TurnID)
 	} else {
 		for i := len(e.agent.turns) - 1; i >= 0; i-- {
 			t := &e.agent.turns[i]
