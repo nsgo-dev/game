@@ -259,9 +259,9 @@ func TestCurveCapRampAndBudgets(t *testing.T) {
 
 	// Jump to t=150s (halfway): cap should be floor(15 + 145*0.5) = 87.
 	dir.SkipDue()
-	_ = dir.Step(149, view, Vec2{})
-	if dir.Live() != 87 {
-		t.Fatalf("at t=150s live = %d (CurveMaxLive=%d), want 87", dir.Live(), dir.CurveMaxLive(0))
+	got = dir.Step(149, view, Vec2{})
+	if len(got) != 72 || dir.Live() != 87 {
+		t.Fatalf("at t=150s emitted %d live = %d (CurveMaxLive=%d), want 72 and 87", len(got), dir.Live(), dir.CurveMaxLive(0))
 	}
 	// Release golem budget and confirm golems can spawn again.
 	dir.SetLive(0)
@@ -408,5 +408,165 @@ func TestLoadFSAndValidationRefusals(t *testing.T) {
 		if _, err := Parse([]byte(src)); err == nil {
 			t.Errorf("%s: Parse accepted invalid YAML:\n%s", name, src)
 		}
+	}
+}
+
+func TestCurveZeroRateBreatherAndZeroMixEndpoint(t *testing.T) {
+	// Area on [0,10] is 0.5*(2+0)*10 = 10, so spawn #10 lands at exact t=10
+	// where keyframe 1 has rate=0 and an empty mix. The director must take the
+	// left-limit mix instead of deadlocking the curve forever.
+	d := &Document{
+		Version: 1,
+		MaxLive: 100,
+		Curves: []Curve{
+			{
+				Keyframes: []Keyframe{
+					{At: 0, Rate: 2, Mix: map[string]float64{"bat": 1}},
+					{At: 10, Rate: 0, Mix: map[string]float64{}},
+					{At: 15, Rate: 0, Mix: map[string]float64{}},
+					{At: 25, Rate: 2, Mix: map[string]float64{"golem": 1}},
+				},
+			},
+		},
+	}
+	if err := Validate(d); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	dir := NewDirector(d, random.New(5))
+	view := Rect{Min: Vec2{-10, -10}, Max: Vec2{10, 10}}
+
+	first := dir.Step(10, view, Vec2{})
+	if len(first) != 10 {
+		t.Fatalf("t=10 emitted %d spawns, want 10", len(first))
+	}
+	for i, s := range first {
+		if s.Enemy != "bat" {
+			t.Fatalf("spawn %d = %q, want bat", i, s.Enemy)
+		}
+	}
+	// Zero-rate breather [10, 15] emits nothing.
+	if mid := dir.Step(5, view, Vec2{}); len(mid) != 0 {
+		t.Fatalf("zero-rate segment emitted %+v", mid)
+	}
+	// Ramp back up on [15, 25] emits 10 golems.
+	second := dir.Step(10, view, Vec2{})
+	if len(second) != 10 {
+		t.Fatalf("t=25 emitted %d spawns, want 10", len(second))
+	}
+	for i, s := range second {
+		if s.Enemy != "golem" {
+			t.Fatalf("second spawn %d = %q, want golem", i, s.Enemy)
+		}
+	}
+
+	// Ensure left-limit fallback never bypasses budgets when raw mix is non-empty.
+	budgetDoc := &Document{
+		Version: 1,
+		MaxLive: 100,
+		Curves: []Curve{
+			{
+				Budgets: map[string]int{"golem": 1},
+				Keyframes: []Keyframe{
+					{At: 0, Rate: 2, Mix: map[string]float64{"bat": 1}},
+					{At: 10, Rate: 0, Mix: map[string]float64{"golem": 1}},
+				},
+			},
+		},
+	}
+	bdir := NewDirector(budgetDoc, random.New(6))
+	bdir.SetLiveKind("golem", 1)
+	got := bdir.Step(10, view, Vec2{})
+	if len(got) != 9 {
+		t.Fatalf("budgeted endpoint emitted %d spawns, want 9 (10th blocked by golem budget)", len(got))
+	}
+	bdir.SetLiveKind("golem", 0)
+	got = bdir.Step(1, view, Vec2{})
+	if len(got) != 1 || got[0].Enemy != "golem" {
+		t.Fatalf("after releasing golem budget got %+v, want 1 golem", got)
+	}
+}
+
+func TestCurveHugeFiniteDtDoesNotOverflow(t *testing.T) {
+	d := &Document{
+		Version: 1,
+		MaxLive: 5,
+		Curves: []Curve{
+			{
+				Keyframes: []Keyframe{
+					{At: 0, Rate: 10, Mix: map[string]float64{"bat": 1}},
+				},
+			},
+		},
+	}
+	dir := NewDirector(d, random.New(1))
+	got := dir.Step(1e20, Rect{Min: Vec2{-10, -10}, Max: Vec2{10, 10}}, Vec2{})
+	if len(got) != 5 {
+		t.Fatalf("huge finite dt emitted %d spawns, want MaxLive=5", len(got))
+	}
+}
+
+func TestRectEdgePositionDegenerateAndBadMargins(t *testing.T) {
+	s := random.New(13)
+	// Point rect with 0, negative, NaN, and Inf margins must not panic and must stay finite.
+	pt := Rect{Min: Vec2{X: 5, Y: -3}, Max: Vec2{X: 5, Y: -3}}
+	for _, margin := range []float64{0, -4, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		for _, edge := range []string{"", "any", "top", "bottom", "left", "right"} {
+			p := RectEdgePosition(s, pt, margin, edge)
+			if p != (Vec2{X: 5, Y: -3}) {
+				t.Fatalf("RectEdgePosition(point, margin=%v, edge=%q) = %+v, want {5 -3}", margin, edge, p)
+			}
+		}
+	}
+	// Inverted rect and degenerate line segments stay on the expanded perimeter.
+	inv := Rect{Min: Vec2{X: 20, Y: 10}, Max: Vec2{X: 0, Y: -10}}
+	for range 50 {
+		p := RectEdgePosition(s, inv, 2, "any")
+		if p.X < -2 || p.X > 22 || p.Y < -12 || p.Y > 12 {
+			t.Fatalf("inverted rect produced out-of-bounds %+v", p)
+		}
+	}
+	// Extreme aspect ratio must stay within [minY, maxY] on every edge.
+	wide := Rect{Min: Vec2{X: 0, Y: 0}, Max: Vec2{X: 1e16, Y: 1.5}}
+	for range 100 {
+		p := RectEdgePosition(s, wide, 0, "any")
+		if p.X < 0 || p.X > 1e16 || p.Y < 0 || p.Y > 1.5 {
+			t.Fatalf("extreme aspect ratio rect produced out-of-bounds %+v", p)
+		}
+	}
+}
+
+func TestCalledWaveDelayAndSkipDue(t *testing.T) {
+	d := &Document{
+		Version: 1,
+		MaxLive: 10,
+		Waves: []Wave{
+			{At: 2, Clear: ClearCalled, Groups: []Group{{Enemy: "bat", Count: 2, Interval: 0.5}}},
+		},
+	}
+	dir := NewDirector(d, random.New(2))
+	if _, _, ok := dir.NextWaveIn(); ok {
+		t.Fatal("uncalled wave should not report NextWaveIn")
+	}
+	idx, ok := dir.CallWave()
+	if !ok || idx != 0 || !dir.WaveSpawning(0) {
+		t.Fatalf("CallWave = (%d, %v), WaveSpawning=%v", idx, ok, dir.WaveSpawning(0))
+	}
+	w, wait, ok := dir.NextWaveIn()
+	if !ok || w != 0 || wait != 2 {
+		t.Fatalf("NextWaveIn = (%d, %v, %v), want (0, 2, true)", w, wait, ok)
+	}
+	// SkipDue before the wave's start delay drops nothing.
+	if dropped := dir.SkipDue(); dropped != 0 {
+		t.Fatalf("SkipDue before wave start dropped %d, want 0", dropped)
+	}
+	if got := dir.Step(1.5, Rect{}, Vec2{}); len(got) != 0 {
+		t.Fatalf("during called wave delay emitted %+v", got)
+	}
+	// Save/restore mid-delay preserves remaining delay.
+	st := dir.State()
+	clone := NewDirector(d, random.New(99))
+	clone.SetState(st)
+	if got := clone.Step(0.5, Rect{}, Vec2{}); len(got) != 1 || got[0].Enemy != "bat" {
+		t.Fatalf("after called wave delay emitted %+v, want 1 bat", got)
 	}
 }

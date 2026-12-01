@@ -29,7 +29,7 @@ func RingPosition(s *random.Stream, target Vec2, view Rect, margin float64) Vec2
 // "left" (Min.X - margin), or "right" (Max.X + margin); "" or "any" picks uniformly by
 // perimeter length. A negative margin counts as 0. It draws one value from s.
 func RectEdgePosition(s *random.Stream, rect Rect, margin float64, edge string) Vec2 {
-	if margin < 0 {
+	if !(margin > 0) || math.IsInf(margin, 0) {
 		margin = 0
 	}
 	minX, maxX := rect.Min.X, rect.Max.X
@@ -57,17 +57,20 @@ func RectEdgePosition(s *random.Stream, rect Rect, margin float64, edge string) 
 	default:
 		w := maxX - minX
 		h := maxY - minY
-		perim := (w + w) + (h + h)
+		e1 := w
+		e2 := e1 + h
+		e3 := e2 + w
+		perim := e3 + h
 		d := s.Range(0, perim)
 		switch {
-		case d < w:
+		case d < e1:
 			return Vec2{X: minX + d, Y: minY}
-		case d < w+h:
-			return Vec2{X: maxX, Y: minY + (d - w)}
-		case d < (w+h)+w:
-			return Vec2{X: maxX - (d - (w + h)), Y: maxY}
+		case d < e2:
+			return Vec2{X: maxX, Y: minY + (d - e1)}
+		case d < e3:
+			return Vec2{X: maxX - (d - e2), Y: maxY}
 		default:
-			return Vec2{X: minX, Y: maxY - (d - ((w + h) + w))}
+			return Vec2{X: minX, Y: maxY - (d - e3)}
 		}
 	}
 }

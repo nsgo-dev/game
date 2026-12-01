@@ -109,11 +109,18 @@ func (cs *curveSpec) integral(t float64) float64 {
 	return detmath.MulAdd64(avg, u, cs.cumArea[i])
 }
 
+// maxCurveDue caps float64-to-int conversions below both 2^53 (exact float64 integers)
+// and math.MaxInt32 so huge finite dt values behave identically on amd64, arm64, and 32-bit targets.
+const maxCurveDue = math.MaxInt32 - 1
+
 // dueCount returns the total number of spawns due by elapsed time t.
 func (cs *curveSpec) dueCount(t float64) int {
 	n := cs.integral(t)
-	if n <= 0 {
+	if !(n > 0) {
 		return 0
+	}
+	if n >= float64(maxCurveDue) {
+		return maxCurveDue
 	}
 	return int(math.Floor(n + countEps))
 }
@@ -201,6 +208,19 @@ func (cs *curveSpec) capAt(t float64) int {
 	return int(math.Floor(v + countEps))
 }
 
+func (cs *curveSpec) fillRow(row []float64, liveKind []int, scratch []float64) (rawTotal, total float64) {
+	for i := range len(cs.enemies) {
+		w := row[i]
+		rawTotal += w
+		if b := cs.budgets[i]; b > 0 && liveKind[cs.kindIdx[i]] >= b {
+			w = 0
+		}
+		scratch[i] = w
+		total += w
+	}
+	return rawTotal, total
+}
+
 // pickEnemy evaluates the interpolated mix at time t, filters out enemies that have
 // reached their per-kind budget, and draws one enemy deterministically from s.
 // It uses scratch (len >= len(cs.enemies)) to avoid heap allocations.
@@ -214,24 +234,12 @@ func (cs *curveSpec) pickEnemy(s *random.Stream, t float64, liveKind []int, scra
 	var total float64
 	switch {
 	case t <= kfs[0].At:
-		row := cs.weights[0]
-		for i := range n {
-			w := row[i]
-			if b := cs.budgets[i]; b > 0 && liveKind[cs.kindIdx[i]] >= b {
-				w = 0
-			}
-			scratch[i] = w
-			total += w
-		}
+		_, total = cs.fillRow(cs.weights[0], liveKind, scratch)
 	case t >= kfs[last].At:
-		row := cs.weights[last]
-		for i := range n {
-			w := row[i]
-			if b := cs.budgets[i]; b > 0 && liveKind[cs.kindIdx[i]] >= b {
-				w = 0
-			}
-			scratch[i] = w
-			total += w
+		var rawTotal float64
+		rawTotal, total = cs.fillRow(cs.weights[last], liveKind, scratch)
+		if rawTotal <= 0 && last > 0 {
+			_, total = cs.fillRow(cs.weights[last-1], liveKind, scratch)
 		}
 	default:
 		i := 0
@@ -239,17 +247,25 @@ func (cs *curveSpec) pickEnemy(s *random.Stream, t float64, liveKind []int, scra
 			i++
 		}
 		frac := (t - kfs[i].At) / (kfs[i+1].At - kfs[i].At)
-		r0, r1 := cs.weights[i], cs.weights[i+1]
-		for ei := range n {
-			w := detmath.MulAdd64(r1[ei]-r0[ei], frac, r0[ei])
-			if w < 0 {
-				w = 0
+		if frac <= 0 {
+			var rawTotal float64
+			rawTotal, total = cs.fillRow(cs.weights[i], liveKind, scratch)
+			if rawTotal <= 0 && i > 0 {
+				_, total = cs.fillRow(cs.weights[i-1], liveKind, scratch)
 			}
-			if b := cs.budgets[ei]; b > 0 && liveKind[cs.kindIdx[ei]] >= b {
-				w = 0
+		} else {
+			r0, r1 := cs.weights[i], cs.weights[i+1]
+			for ei := range n {
+				w := detmath.MulAdd64(r1[ei]-r0[ei], frac, r0[ei])
+				if w < 0 {
+					w = 0
+				}
+				if b := cs.budgets[ei]; b > 0 && liveKind[cs.kindIdx[ei]] >= b {
+					w = 0
+				}
+				scratch[ei] = w
+				total += w
 			}
-			scratch[ei] = w
-			total += w
 		}
 	}
 	if !(total > 0) {
