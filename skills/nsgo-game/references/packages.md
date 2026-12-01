@@ -88,7 +88,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/physics3d` | Experimental | 3D rigid bodies, shapes, raycasts, sweeps and character movement |
 | `game/pkg/world3d` | Experimental | Heightmap terrain, 3D `GridMap`, foliage, floating-origin chunk streaming |
 | `game/pkg/world3d/csg` | Experimental | Pure-Go BSP CSG booleans (`union`, `intersection`, `subtract`), parametric shapes, polygon Depth/Spin/Path extrusion, `TriMeshCollider` and `.glb` baking |
-| `game/pkg/pathfind3d` | Experimental | Multi-level 3D navmeshes with areas, off-mesh links and reusable queries, navigation agents, tiled meshes with dynamic obstacles streamed with `world3d` chunks |
+| `game/pkg/pathfind3d` | Experimental | Multi-level 3D navmeshes with areas, off-mesh links and reusable queries, `NavAgent` / `NavCrowd` (ORCA + boundary walls + surface separation), tiled meshes with dynamic obstacles streamed with `world3d` chunks |
 | `game/pkg/pathfind3d/navbake3d` | Experimental | Navigation mesh baking from glTF, scenes, terrain, GridMaps and static colliders, one mesh per agent type, versioned YAML output, debug draw |
 | `game/pkg/voxel` | Experimental | Chunked 3D voxel worlds, greedy meshing, cross-chunk AO, DDA raycasting, YAML saves |
 | `game/pkg/gltf` | Experimental | glTF 2.0 (`.gltf`/`.glb`) loader for meshes, materials, skins and animations |
@@ -98,7 +98,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 
 | Package | Status | Purpose |
 | --- | --- | --- |
-| `game/pkg/ai` | Stable | Steering behaviors, ORCA avoidance, behavior trees, utility AI, GOAP, tactical queries and perception (sight, hearing, memory) |
+| `game/pkg/ai` | Stable | Steering behaviors, ORCA avoidance, 2D `NavCrowd`, behavior trees, utility AI, GOAP, tactical queries and perception (sight, hearing, memory) |
 | `game/pkg/ai/cover3d` | Experimental | `ai` cover points generated from the colliders of a `physics3d` world on the XZ plane |
 | `game/pkg/ai/perception3d` | Experimental | `ai` perception for 3D agents on `math3d.Vec3`, with `physics3d` line of sight |
 | `game/pkg/pathfind` | Stable | Grid `AStar`, HPA*, JPS, graph and waypoint search, 2D `NavMesh` with `NavAgent`, tiled meshes and budgeted path queues |

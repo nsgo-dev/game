@@ -121,7 +121,35 @@ solver.Step(agents, walls, dt)
 - **共享 2D 与 3D XZ 平面**：2D 场景使用 `ORCAAgent` / `ORCAObstacle`（`math2d.Vec2`）配合 `Solve`、`SolveAgent` 与 `Step`；3D 地面导航网格智能体使用 `ORCAAgent3D` / `ORCAObstacle3D`（`ai.Vec3`）配合 `SolveXZ`、`SolveAgentXZ` 与 `StepXZ`，复用同一套核心求解器并保留 `Pos.Y`（`Vel.Y` 置零）。
 - **静态障碍线段**：`ORCAObstacle` 线段按双面处理（与端点顺序无关），并在 LP3 不可行回退时作为硬约束保留，使拥挤人群在窄门与墙角处也不会穿墙。
 - **避障层级、掩码与优先级**：通过 `Layer`（`0` 默认 `ORCALayerDefault`，第 0 位）与 `Mask`（`0` 默认 `ORCAMaskAll`；障碍物 `Layer` 为 `0` 时同样默认 `ORCAMaskAll`）隔离地面与空中等移动层级。当智能体避让不互惠的邻居（对方 `Mask` 忽略自己）或 `Stationary` / `MaxSpeed <= 0` 的静止邻居时，会自动承担 `1.0` 的全部避让责任；互惠邻居之间按 `pB / (pA + pB)` 平滑分配责任，使高优先级或固守位置的单位少让路甚至原地不动，低优先级单位主动绕行。
-- **确定性与零堆分配**：内部空间哈希邻居查询会在进入线性规划前按距离与智能体固有属性对邻居和障碍物做规范排序，无论邻居或障碍切片如何打乱顺序，输出速度都按位一致，回放每一步的位置完全相同。复用 `ORCASolver` 与输出缓冲区在预热后每步 `0 B/op`、`0 allocs/op`。
+- **确定性与零堆分配**：内部空间哈希邻居查询会在进入线性规划前按距离与智能体固有属性对邻居和障碍物做规范排序，无论邻居或障碍切片如何打乱顺序，输出速度都按位一致，回放每一步的位置完全相同。复用 `ORCASolver` 与输出缓冲区在预热后每步 `0 B/op`、`0 allocs/op`。对于每个智能体持有各自局部障碍列表的调用方，`Prepare` / `SolveIndex` 与 `PrepareXZ` / `SolveIndexXZ` 每步仅构建一次空间哈希且保持零分配；`ORCAConfig.MaxVerticalDist` 可在 3D XZ 避障中自动过滤位于不同楼层高度的邻居。
+
+### 导航网格群体控制（`NavCrowd`）
+
+`ai.NavCrowd` 将 2D `pathfind.NavAgent` 走廊（支持 `NavMesh` 与动态 `TiledNavMesh`）、`ORCASolver`、缓存的局部导航网格边界线段、预算化重规划与贴合表面的重叠分离整合在一起，使大群智能体能够顺畅通过窄门与动态障碍物而不重叠、不离网：
+
+```go
+crowd := ai.NewNavCrowd(ai.NavCrowdConfig{
+	Group: pathfind.NavAgentGroupConfig{MaxReplansPerStep: 16},
+	ORCA:  ai.ORCAConfig{TimeHorizon: 2.0, TimeHorizonObst: 0.75, MaxNeighbors: 16},
+})
+defer crowd.Close()
+
+a := crowd.Add(mesh, startA, pathfind.NavAgentConfig{MaxSpeed: 4, Radius: 0.5})
+b := crowd.AddTiledWithOptions(tiledMesh, startB, pathfind.NavAgentConfig{MaxSpeed: 4, Radius: 0.5}, ai.NavCrowdAgentOptions{
+	Priority: 2,
+	Layer:    ai.ORCALayerDefault,
+	Mask:     ai.ORCAMaskAll,
+})
+a.SetTarget(goalA)
+b.SetTarget(goalB)
+
+// 在 game.Loop.Update 中：
+crowd.Step(dt)
+```
+
+- **局部导航网格边界墙**：每个智能体通过 `NavAgent.CollectBoundarySegments` 缓存 `BoundaryRadius` 范围内的不可通行边界边（包含门框与被禁用多边形的边界），仅当智能体移动超过 `BoundaryRefreshDist` 或网格/瓦片修订号变化时刷新，并结合 `DesiredVelocityWithClearance` 平滑绕过门框墙角。
+- **预算化重规划、表面移动与分离**：`Step(dt)` 先执行 `NavAgentGroup.PrepareStep`（走廊校验、局部修复与受 `MaxReplansPerStep` 限制的预算重规划），再按确定性注册顺序针对邻居、局部边界与可选 `StaticObstacles` 求解 ORCA，接着通过 `MoveWithVelocities` 沿表面推进，最后借助空间哈希与 `NavAgent.MoveOnSurface` 执行最多 `SeparationIterations`（默认 4）轮表面分离，在不离开导航网格的前提下消除残余重叠。预热后稳态步进保持 `0 B/op`、`0 allocs/op`。
+- **3D 对应实现与示例**：在包含斜坡与多层叠构的 3D 导航网格上请使用 `pathfind3d.NavCrowd`（见 [pathfind3d](pathfind3d.md)）；可运行示例见 [`examples/crowdroom`](https://github.com/nsgo-dev/game/tree/main/examples/crowdroom)（动态 `TiledNavMesh` 上 64 智能体穿门对穿演示）。
 
 ## 行为树
 

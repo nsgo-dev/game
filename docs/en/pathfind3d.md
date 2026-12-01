@@ -167,8 +167,33 @@ group.Step(dt)
 - **Local corridor repair & vertical separation**: `NavAgent` checks connected shared-edge neighbors first so agents on upper bridges never snap down to floors underneath, and repairs pushed start positions (`SetPosition`), shifted targets, or watched-tile rebuilds locally within `MaxRepairDepth` (default 2) without a full A* replan.
 - **Dynamic & streamed `TiledNavMesh` integration**: `NewNavAgentTiled`, `SetTiledMesh`, and `NavAgentGroup.AddTiled` store salted `NavPolyRef` corridors (`CorridorRefs`) and register per-tile `WatchPath` callbacks on the corridor's tile footprint (plus previously blocked detour tiles so removing an obstacle shortens the path again). Only agents crossing a modified tile validate their corridor—trimming at the first stale reference, attempting local repair within `MaxRepairDepth`, and falling back to `NavAgentGroup`'s replan budget. Agents whose current polygon is carved away snap to the nearest valid surface point within `RecoveryRadius` (default `max(Radius*4, ArrivalRadius, 2)`) or report `NavAgentUnreachable`; unloading a tile ahead stops the agent at the loaded tile's edge and resumes automatically once the tile streams back in. Call `Close` when removing an agent from a long-lived `TiledNavMesh`.
 - **Throttled & staggered replanning**: `NavAgentGroup.Step(dt)` strictly bounds full A* replans to `MaxReplansPerStep` per fixed step in deterministic round-robin order (optionally staggered by `StaggerStride`), and automatically detects mesh changes (including runtime area/flag updates, off-mesh links, and watched tile mutations).
-- **External avoidance velocity**: `DesiredVelocity()` returns the XZ velocity `Step` would steer toward (zero when idle, unreachable, arrived or traversing a link) for a solver such as `ai.ORCASolver`'s XZ step, and `StepWithVelocity(v, dt)` moves a standalone agent with the chosen velocity instead: `v.Y` is ignored because elevation follows the walked surface, the velocity is reached under `MaxAcceleration` and clamped to `MaxSpeed`, and corridor repair, surface tracking, link traversal and arrival work as in `Step`. A `NavAgentGroup` moves its agents in `group.Step`.
+- **External avoidance velocity**: `DesiredVelocity()` (and `DesiredVelocityWithClearance(radius)` for portal corner clearance) returns the XZ velocity `Step` would steer toward, `CollectBoundarySegments` gathers same-level impassable boundary walls, `StepWithVelocity(v, dt)` / `NavAgentGroup.StepWithVelocities` / `PrepareStep` + `MoveWithVelocities` drive agents under `MaxAcceleration` and `MaxSpeed` while tracking exact surface elevation, and `MoveOnSurface(target)` applies surface-clamped separation nudges without crossing floors.
 - **Deterministic fixed-step replay**: replaying the same inputs produces bit-identical 3D positions every step.
+
+### 3D NavMesh crowd (`NavCrowd`)
+
+`pathfind3d.NavCrowd` owns 3D `NavAgent`s over plain `NavMesh`es or dynamic `TiledNavMesh`es, running budgeted corridor validation/replanning, cached same-level boundary extraction, deterministic XZ `ai.ORCASolver` avoidance, surface-tracking movement, and multi-level-aware surface separation with zero steady-state allocations:
+
+```go
+crowd := pathfind3d.NewNavCrowd(pathfind3d.NavCrowdConfig{
+	Group:              pathfind3d.NavAgentGroupConfig{MaxReplansPerStep: 16},
+	VerticalSeparation: 2.0, // bridges/stacked floors farther apart in Y never avoid each other
+})
+defer crowd.Close()
+
+a := crowd.Add(nav, startA, pathfind3d.NavAgentConfig{MaxSpeed: 4, Radius: 0.5})
+b := crowd.AddTiledWithOptions(tm, startB, pathfind3d.NavAgentConfig{MaxSpeed: 4, Radius: 0.5}, pathfind3d.NavCrowdAgentOptions{
+	Priority: 2,
+})
+a.SetTarget(goalA)
+b.SetTarget(goalB)
+
+// Inside game.Loop.Update:
+crowd.Step(dt)
+```
+
+- **Multi-level safety**: `CollectBoundarySegments` traverses only shared-edge polygons on the agent's walked surface, `VerticalSeparation` (default `2.0`, forwarded to `ai.ORCAConfig.MaxVerticalDist`) prevents agents on upper bridges from avoiding or separating against agents below, and `MoveOnSurface` keeps every separation nudge on the walked slope with exact `HeightAt` elevation.
+- **Layers, priorities, and dynamic obstacles**: configure per-agent `Priority`, `Stationary`, `Layer`, and `Mask` via `AddWithOptions`, `AddTiledWithOptions`, `AddAgent`, or `SetAgentOptions`. Local boundary caches automatically refresh when an agent moves past `BoundaryRefreshDist` or when a `TiledNavMesh` obstacle or tile revision changes. Call `Close` to release all tiled watchers.
 
 ## Tiled 3D NavMesh, dynamic obstacles, and chunk streaming (`TiledNavMesh`, `NavTileStreamer`)
 

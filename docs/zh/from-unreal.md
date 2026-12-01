@@ -100,9 +100,9 @@ Unreal 围绕拥有 `USceneComponent` 变换和 `UActorComponent` 逻辑的 `AAc
 - **行为树与黑板**：可在 Go 或带版本的 `*.bt.yaml` 文件中编写 `ai.Node` 行为树，支持子树引用、参数替换与黑板键重映射。组合节点（`Sequence`、`Selector`、`Parallel`、`WeightedSelector`、`UtilitySelector`）、装饰节点（`Guard`、`Cooldown`、`TimeLimit`、`Retry`、`Service`）以及带 Unreal 风格观察者中止（`AbortNone`、`AbortSelf`、`AbortLower`、`AbortBoth`）的 `BlackboardCondition` 运行在类型化 `ai.Blackboard` 上，并支持共享父级小队黑板（`NewChildBlackboard`）。`ai` 还包含 GOAP（`GOAPPlanner`）、攻击令牌池（`TokenPool`）、围攻站位环（`SlotAssigner`）、小队角色与指令（`Squad`）以及影响力图（`InfluenceLayer`）。
 - **EQS（环境查询系统）**：`ai.TacticalQuery` 串联候选点生成器（`CoverPointGenerator`、`RingGenerator`、`GridGenerator`、`NavMeshGenerator`）与按顺序执行的筛选/评分测试（`DistanceTest`、`AngleTest`、`InfluenceTest`、`CoverHeightTest`、`LOSTest`、`PathDistanceTest`、`CustomTest`），配合避免多人抢同一掩体的 `PointReservations` 与每步 `QueryBudget` 预算。
 - **AI 感知**：`ai.Perception` / `PerceptionSystem`（2D）与 `ai/perception3d`（3D）整合了带外围视野与射线预算的视锥（`PhysicsLineOfSight`、`lights2d.LineOfSight`、`perception3d.PhysicsLineOfSight`）、听觉（`PostNoise`）、阵营态度（`Hostile`、`Neutral`、`Friendly`）和随时间衰减的记忆（`EventGained`、`EventUpdated`、`EventLost`、`EventForgotten`）。见 [ai](ai.md) 与 [3D 感知](ai.md#3d)。
-- **导航**：2D 的 `pathfind.NavMesh` / `TiledNavMesh`（用 [navbake](navbake.md) 烘焙）与多层 3D 的 `pathfind3d.NavMesh` / `TiledNavMesh` / `NavTileStreamer`（用 [navbake3d](navbake3d.md) 和 `go tool game navmesh` 烘焙）支持多边形区域、运行时标志、网格外链接、`NavAgent` / `NavAgentGroup` 与 `ORCASolver` 局部避障。
+- **导航与群体移动**：2D 的 `pathfind.NavMesh` / `TiledNavMesh`（用 [navbake](navbake.md) 烘焙）与多层 3D 的 `pathfind3d.NavMesh` / `TiledNavMesh` / `NavTileStreamer`（用 [navbake3d](navbake3d.md) 和 `go tool game navmesh` 烘焙）支持多边形区域、运行时标志、网格外链接、`NavAgent` / `NavAgentGroup`、`ORCASolver` 局部避障，以及整合局部边界墙与表面分离的导航网格群体控制器（2D `ai.NavCrowd` 与 3D `pathfind3d.NavCrowd`）。
 
-已跟踪的 AI 缺口：整合 NavMesh 与 ORCA 的群体移动控制器（[#1718](https://github.com/nsgo-dev/game/issues/1718)），以及可申领交互槽位的 Smart Objects（[#1726](https://github.com/nsgo-dev/game/issues/1726)）。
+已跟踪的 AI 缺口：可申领交互槽位的 Smart Objects（[#1726](https://github.com/nsgo-dev/game/issues/1726)）。
 
 ## 粒子与音频
 

@@ -182,6 +182,7 @@ type NavAgent struct {
 	partialGoal        math3d.Vec3
 	allowPartialOnFail bool
 	failedRev          uint64
+	boundaryScratch    navBoundaryScratch
 
 	group *NavAgentGroup
 	id    uint64
@@ -320,6 +321,105 @@ func (a *NavAgent) CorridorRefs() []NavPolyRef {
 	out := make([]NavPolyRef, len(a.corridor))
 	copy(out, a.corridor)
 	return out
+}
+
+// CurrentPolyRef returns the polygon reference currently occupied by the agent without allocating.
+// When the agent has a valid active corridor, it returns corridor[0]; otherwise it queries the
+// attached mesh at the agent's 3D position.
+func (a *NavAgent) CurrentPolyRef() (NavPolyRef, bool) {
+	if a == nil || a.mesh == nil || a.mesh.isEmpty() {
+		return NavPolyRef{}, false
+	}
+	if len(a.corridor) > 0 && a.mesh.validRef(a.corridor[0]) {
+		return a.corridor[0], true
+	}
+	return a.mesh.findPolyRef(a.pos, a.navFilter())
+}
+
+// MeshRevision returns the current revision counter of the agent's attached NavMesh or TiledNavMesh,
+// or 0 when no mesh is attached.
+func (a *NavAgent) MeshRevision() uint64 {
+	if a == nil || a.mesh == nil {
+		return 0
+	}
+	return a.mesh.Revision()
+}
+
+// CollectBoundarySegments appends impassable boundary wall segments of the agent's 3D navigation
+// mesh within horizontal radius of the agent's current position to dst[:0], traversing only
+// shared-edge walkable polygons allowed by the agent's NavFilter (so stacked floors above or
+// below are never mixed). Reuses dst and internal scratch storage for zero heap allocations
+// after warm-up.
+func (a *NavAgent) CollectBoundarySegments(dst []NavBoundarySegment, radius float32) []NavBoundarySegment {
+	dst = dst[:0]
+	if a == nil || a.mesh == nil || a.mesh.isEmpty() || !isFinite32(radius) || radius <= 0 {
+		return dst
+	}
+	filter := a.navFilter()
+	startRef, ok := a.CurrentPolyRef()
+	if !ok {
+		startRef, _, ok = a.mesh.nearestPolyRef(a.pos, filter)
+		if !ok {
+			return dst
+		}
+	}
+	return a.mesh.collectBoundarySegments(startRef, a.pos, float64(radius), filter, &a.boundaryScratch, dst)
+}
+
+// MoveOnSurface displaces the agent from its current 3D position toward target along the attached
+// navmesh surface without leaving walkable polygons allowed by its NavFilter or jumping between
+// vertically separated floors, updates Y to the walked polygon's HeightAt, advances or locally
+// repairs the active corridor as needed, and returns the resulting position.
+// Non-finite targets and agents currently traversing a link are left unchanged.
+func (a *NavAgent) MoveOnSurface(target math3d.Vec3) math3d.Vec3 {
+	if a == nil {
+		return math3d.Vec3{}
+	}
+	if !isFiniteVec3(target) || a.mesh == nil || a.mesh.isEmpty() || a.traversingLink {
+		return a.pos
+	}
+	filter := a.navFilter()
+	hasCorridor := len(a.corridor) > 0 && a.mesh.validRef(a.corridor[0])
+	var curPoly NavPolyRef
+	if hasCorridor {
+		curPoly = a.corridor[0]
+	} else {
+		var ok bool
+		curPoly, ok = a.mesh.findPolyRef(a.pos, filter)
+		if !ok {
+			var clamped math3d.Vec3
+			curPoly, clamped, ok = a.mesh.nearestPolyRef(a.pos, filter)
+			if !ok {
+				return a.pos
+			}
+			a.pos = clamped
+		}
+	}
+
+	var preferRef NavPolyRef
+	if hasCorridor && len(a.corridor) > 1 && !a.portals[0].offMesh && (a.portals[0].flags == 0 || a.cfg.OnLink == nil) {
+		preferRef = a.corridor[1]
+	}
+
+	endRef, endPos := a.mesh.stepSurface(curPoly, target, preferRef, filter)
+	if endPos != a.pos {
+		a.failedRev = 0
+	}
+	a.pos = endPos
+	if hasCorridor && endRef != curPoly {
+		if preferRef.Valid() && endRef == preferRef {
+			a.corridor = a.corridor[1:]
+			a.portals = a.portals[1:]
+		} else if !a.repairCorridorStart(endRef, true) {
+			a.needsReplan = true
+		} else {
+			a.rewatchTiledCorridorIfNeeded()
+		}
+	}
+	if a.state == NavAgentArrived && a.hasTarget && a.pos.Dist(a.target) > a.cfg.StoppingDistance {
+		a.state = NavAgentMoving
+	}
+	return a.pos
 }
 
 // Close releases any tile watcher registered on a TiledNavMesh. It is safe to call more than once.
@@ -706,14 +806,27 @@ func (a *NavAgent) Step(dt time.Duration) {
 
 // DesiredVelocity returns the horizontal (XZ) velocity Step would steer toward this step to follow the corridor: MaxSpeed toward the next funnel corner, slowed inside ArrivalRadius on the final segment. It is the preferred velocity to hand to an avoidance solver such as ai.ORCASolver's XZ step before StepWithVelocity, and is zero while the agent has no corridor, is idle or unreachable, rests within StoppingDistance of its target, or is traversing a link.
 func (a *NavAgent) DesiredVelocity() math3d.Vec3 {
+	return a.DesiredVelocityWithClearance(0)
+}
+
+// DesiredVelocityWithClearance returns the horizontal (XZ) desired velocity like DesiredVelocity,
+// but shrinks intermediate shared-edge portals inward by up to clearance (capped at 45% of each
+// portal's horizontal width) so agents with physical radius steer cleanly past doorway jambs and
+// wall corners instead of aiming directly at corner vertices. Non-finite or non-positive clearance
+// behaves identically to DesiredVelocity.
+func (a *NavAgent) DesiredVelocityWithClearance(clearance float32) math3d.Vec3 {
 	if a == nil || !a.hasTarget || a.mesh == nil || len(a.corridor) == 0 || a.traversingLink {
 		return math3d.Vec3{}
 	}
 	if a.state == NavAgentIdle || a.state == NavAgentUnreachable {
 		return math3d.Vec3{}
 	}
+	c := float64(clearance)
+	if !isFinite32(clearance) || c <= 0 {
+		c = 0
+	}
 	goal := a.effectiveTarget()
-	corner, isGoal, offMeshIdx := nextAgentFunnelCorner(a.pos, goal, a.portals)
+	corner, isGoal, offMeshIdx := nextAgentFunnelCornerInset(a.pos, goal, a.portals, c)
 	if isGoal && a.pos.Dist(goal) <= a.cfg.StoppingDistance {
 		return math3d.Vec3{}
 	}
@@ -1928,8 +2041,11 @@ func (g *NavAgentGroup) Step(dt time.Duration) {
 	g.step(dt, nil)
 }
 
-// step runs one group step, steering agent i toward velocities[i] when it is given and toward its DesiredVelocity otherwise.
-func (g *NavAgentGroup) step(dt time.Duration, velocities []math3d.Vec3) {
+// PrepareStep runs the pre-step validation, local corridor repairs, and budgeted round-robin
+// replans for dt without advancing agent positions yet. Pair with MoveWithVelocities when a
+// crowd solver (such as NavCrowd) needs up-to-date corridors and DesiredVelocity values after
+// budgeted replans before steering agents.
+func (g *NavAgentGroup) PrepareStep(dt time.Duration) {
 	if g == nil || dt <= 0 {
 		return
 	}
@@ -1968,7 +2084,15 @@ func (g *NavAgentGroup) step(dt time.Duration, velocities []math3d.Vec3) {
 		nextCursor = (idx + 1) % n
 	}
 	g.cursor = nextCursor
+}
 
+// MoveWithVelocities runs the movement phase of a group step for dt after PrepareStep,
+// steering agent i toward horizontal velocity velocities[i] (or toward DesiredVelocity when
+// i >= len(velocities)). Non-finite velocities are treated as zero.
+func (g *NavAgentGroup) MoveWithVelocities(velocities []math3d.Vec3, dt time.Duration) {
+	if g == nil || dt <= 0 {
+		return
+	}
 	for i, a := range g.agents {
 		if i >= len(velocities) {
 			a.stepMovement(dt)
@@ -1981,4 +2105,13 @@ func (g *NavAgentGroup) step(dt time.Duration, velocities []math3d.Vec3) {
 		}
 		a.stepMovementWith(dt, &vel)
 	}
+}
+
+// step runs one group step, steering agent i toward velocities[i] when it is given and toward its DesiredVelocity otherwise.
+func (g *NavAgentGroup) step(dt time.Duration, velocities []math3d.Vec3) {
+	if g == nil || dt <= 0 {
+		return
+	}
+	g.PrepareStep(dt)
+	g.MoveWithVelocities(velocities, dt)
 }

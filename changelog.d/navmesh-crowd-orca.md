@@ -1,0 +1,3 @@
+### Added
+
+- `game/pkg/ai`, `game/pkg/pathfind`, `game/pkg/pathfind3d`: add 2D `ai.NavCrowd` and 3D `pathfind3d.NavCrowd` navmesh crowd controllers that combine `NavAgent` corridors (over `NavMesh` and `TiledNavMesh`) with cached local boundary wall extraction (`CollectBoundarySegments`), corner-clearance steering (`DesiredVelocityWithClearance`), deterministic `ORCASolver` avoidance (`Prepare` / `SolveIndex`, `PrepareXZ` / `SolveIndexXZ`, and `MaxVerticalDist` floor isolation), two-phase budgeted group stepping (`PrepareStep` / `MoveWithVelocities` / `StepWithVelocities`), and surface-constrained residual overlap separation (`MoveOnSurface`) with zero steady-state allocations, plus the `examples/crowdroom` demo and 1000-agent benchmark baseline (#1718).

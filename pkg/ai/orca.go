@@ -43,6 +43,10 @@ type ORCAConfig struct {
 	// CellSize is the spatial hash cell size used during batch Solve/Step queries.
 	// When <= 0 or non-finite, it is derived automatically from NeighborDist or agent speeds and radii.
 	CellSize float32
+	// MaxVerticalDist optionally ignores 3D neighbors whose Y elevation differs by more than
+	// this distance during XZ-plane avoidance (SolveXZ, StepXZ, SolveAgentXZ, SolveIndexXZ).
+	// When <= 0 or non-finite, vertical distance is ignored.
+	MaxVerticalDist float32
 }
 
 // ORCAAgent describes a 2D agent participating in ORCA velocity-based local avoidance.
@@ -155,9 +159,15 @@ type ORCASolver struct {
 
 	// XZ projection scratch buffers.
 	agents2D []ORCAAgent
+	agentsY  []float64
 	obst2D   []ORCAObstacle
 	vels2D   []math2d.Vec2
 	step3D   []Vec3
+
+	// Prepared batch state for Prepare/SolveIndex and PrepareXZ/SolveIndexXZ.
+	preparedCount     int
+	preparedMaxRadius float64
+	preparedMaxSpeed  float64
 }
 
 // NewORCASolver creates an ORCASolver configured with cfg.
@@ -196,6 +206,9 @@ func sanitizeORCAConfig(cfg ORCAConfig) ORCAConfig {
 	}
 	if !(cfg.CellSize > 0) || !isFinite32(cfg.CellSize) {
 		cfg.CellSize = 0
+	}
+	if !(cfg.MaxVerticalDist > 0) || !isFinite32(cfg.MaxVerticalDist) {
+		cfg.MaxVerticalDist = 0
 	}
 	return cfg
 }
@@ -339,31 +352,29 @@ func (s *ORCASolver) SolveAgent(agent ORCAAgent, neighbors []ORCAAgent, obstacle
 	return s.solveFromCandidates(agent, neighbors, dtSecs, cfg)
 }
 
-// Solve computes collision-free 2D velocities for every agent in agents and appends them to
-// dst[:0]. Neighbor lookups use an internal spatial hash grid; results are deterministic and
-// independent of input order.
-func (s *ORCASolver) Solve(dst []math2d.Vec2, agents []ORCAAgent, obstacles []ORCAObstacle, dt time.Duration) []math2d.Vec2 {
+// Prepare builds the internal spatial hash grid and global radius/speed bounds for agents so
+// callers with per-agent obstacle lists (such as NavCrowd) can call SolveIndex for each agent
+// with zero heap allocations after warm-up.
+func (s *ORCASolver) Prepare(agents []ORCAAgent) {
 	if s == nil {
-		var tmp ORCASolver
-		return tmp.Solve(dst, agents, obstacles, dt)
+		return
 	}
+	s.prepare2D(agents, false)
+}
+
+func (s *ORCASolver) prepare2D(agents []ORCAAgent, keepY bool) {
 	n := len(agents)
-	if cap(dst) < n {
-		dst = make([]math2d.Vec2, n)
-	} else {
-		dst = dst[:n]
+	s.preparedCount = n
+	if !keepY {
+		s.agentsY = s.agentsY[:0]
 	}
 	if n == 0 {
-		return dst
+		s.preparedMaxRadius = 0
+		s.preparedMaxSpeed = 0
+		return
 	}
 	cfg := sanitizeORCAConfig(s.cfg)
-	dtSecs := dt.Seconds()
-	if !(dtSecs > 0) || !isFinite64(dtSecs) {
-		clear(dst)
-		return dst
-	}
 
-	// Scan global radius/speed bounds for automatic NeighborDist and CellSize.
 	maxRadius := 0.0
 	maxSpeed := 0.0
 	for i := range agents {
@@ -376,6 +387,8 @@ func (s *ORCASolver) Solve(dst []math2d.Vec2, agents []ORCAAgent, obstacles []OR
 			maxSpeed = sp
 		}
 	}
+	s.preparedMaxRadius = maxRadius
+	s.preparedMaxSpeed = maxSpeed
 
 	autoDist := 2*maxSpeed*float64(cfg.TimeHorizon) + 2*maxRadius
 	if minD := 4 * maxRadius; autoDist < minD {
@@ -398,7 +411,74 @@ func (s *ORCASolver) Solve(dst []math2d.Vec2, agents []ORCAAgent, obstacles []OR
 	}
 
 	s.rebuildGrid(agents, cellSize)
+}
+
+// SolveIndex computes a collision-free 2D velocity for agents[index] using the spatial hash
+// built by the most recent Prepare(agents) call and that agent's local obstacle segments.
+// Returns zero when s is nil, index is out of range, len(agents) does not match Prepare, or dt <= 0.
+func (s *ORCASolver) SolveIndex(index int, agents []ORCAAgent, obstacles []ORCAObstacle, dt time.Duration) math2d.Vec2 {
+	if s == nil || index < 0 || index >= len(agents) || len(agents) != s.preparedCount {
+		return math2d.Vec2{}
+	}
+	dtSecs := dt.Seconds()
+	if !(dtSecs > 0) || !isFinite64(dtSecs) {
+		return math2d.Vec2{}
+	}
+	cfg := sanitizeORCAConfig(s.cfg)
+	a := agents[index]
+	aMaxSpeed := sanitizeNonNeg32(a.MaxSpeed)
+	if a.Stationary || aMaxSpeed <= 0 {
+		return math2d.Vec2{}
+	}
+	aPos := sanitizeVec2(a.Pos)
+	aRadius := sanitizeNonNeg32(a.Radius)
+	aMask := effectiveAgentMask(a.Mask)
+
+	searchDist := float64(cfg.NeighborDist)
+	if searchDist <= 0 {
+		searchDist = (aMaxSpeed+s.preparedMaxSpeed)*float64(cfg.TimeHorizon) + aRadius + s.preparedMaxRadius
+		if minD := 4 * max(aRadius, s.preparedMaxRadius); searchDist < minD {
+			searchDist = minD
+		}
+	}
+
+	s.queryNeighbors(index, aPos, aMask, searchDist, cfg.MaxNeighbors, float64(cfg.MaxVerticalDist), agents)
+	s.collectObstacles(aPos, aRadius, aMaxSpeed, aMask, float64(cfg.TimeHorizonObst), obstacles, nil)
+	return s.solveFromCandidates(a, agents, dtSecs, cfg)
+}
+
+// Solve computes collision-free 2D velocities for every agent in agents and appends them to
+// dst[:0]. Neighbor lookups use an internal spatial hash grid; results are deterministic and
+// independent of input order.
+func (s *ORCASolver) Solve(dst []math2d.Vec2, agents []ORCAAgent, obstacles []ORCAObstacle, dt time.Duration) []math2d.Vec2 {
+	return s.solveBatch(dst, agents, obstacles, dt, false)
+}
+
+func (s *ORCASolver) solveBatch(dst []math2d.Vec2, agents []ORCAAgent, obstacles []ORCAObstacle, dt time.Duration, keepY bool) []math2d.Vec2 {
+	if s == nil {
+		var tmp ORCASolver
+		return tmp.solveBatch(dst, agents, obstacles, dt, keepY)
+	}
+	n := len(agents)
+	if cap(dst) < n {
+		dst = make([]math2d.Vec2, n)
+	} else {
+		dst = dst[:n]
+	}
+	if n == 0 {
+		return dst
+	}
+	cfg := sanitizeORCAConfig(s.cfg)
+	dtSecs := dt.Seconds()
+	if !(dtSecs > 0) || !isFinite64(dtSecs) {
+		clear(dst)
+		return dst
+	}
+
+	s.prepare2D(agents, keepY)
 	s.buildObstacleBounds(obstacles)
+	maxRadius := s.preparedMaxRadius
+	maxSpeed := s.preparedMaxSpeed
 
 	for i := range agents {
 		a := agents[i]
@@ -419,7 +499,7 @@ func (s *ORCASolver) Solve(dst []math2d.Vec2, agents []ORCAAgent, obstacles []OR
 			}
 		}
 
-		s.queryNeighbors(i, aPos, aMask, searchDist, cfg.MaxNeighbors, agents)
+		s.queryNeighbors(i, aPos, aMask, searchDist, cfg.MaxNeighbors, float64(cfg.MaxVerticalDist), agents)
 		s.collectObstacles(aPos, aRadius, aMaxSpeed, aMask, float64(cfg.TimeHorizonObst), obstacles, s.obstBounds)
 		dst[i] = s.solveFromCandidates(a, agents, dtSecs, cfg)
 	}
@@ -450,6 +530,29 @@ func (s *ORCASolver) Step(agents []ORCAAgent, obstacles []ORCAObstacle, dt time.
 	}
 }
 
+// PrepareXZ projects 3D agents onto the horizontal XZ plane (preserving Y elevations for
+// MaxVerticalDist filtering) and builds the internal spatial hash grid so callers with per-agent
+// obstacle lists (such as pathfind3d.NavCrowd) can call SolveIndexXZ with zero heap allocations
+// after warm-up.
+func (s *ORCASolver) PrepareXZ(agents []ORCAAgent3D) {
+	if s == nil {
+		return
+	}
+	s.projectAgentsXZ(agents)
+	s.prepare2D(s.agents2D, true)
+}
+
+// SolveIndexXZ computes a collision-free horizontal XZ-plane velocity (Y = 0) for the 3D agent
+// at index from the most recent PrepareXZ call and that agent's local obstacles.
+func (s *ORCASolver) SolveIndexXZ(index int, obstacles []ORCAObstacle3D, dt time.Duration) Vec3 {
+	if s == nil || index < 0 || index >= len(s.agents2D) || len(s.agents2D) != s.preparedCount {
+		return Vec3{}
+	}
+	s.projectObstaclesXZ(obstacles)
+	v := s.SolveIndex(index, s.agents2D, s.obst2D, dt)
+	return Vec3{X: v.X, Y: 0, Z: v.Y}
+}
+
 // SolveAgentXZ computes a collision-free horizontal XZ-plane velocity for a 3D agent.
 // The returned velocity has Y = 0; X and Z map directly to the 2D ORCA plane.
 func (s *ORCASolver) SolveAgentXZ(agent ORCAAgent3D, neighbors []ORCAAgent3D, obstacles []ORCAObstacle3D, dt time.Duration) Vec3 {
@@ -457,7 +560,26 @@ func (s *ORCASolver) SolveAgentXZ(agent ORCAAgent3D, neighbors []ORCAAgent3D, ob
 		var tmp ORCASolver
 		return tmp.SolveAgentXZ(agent, neighbors, obstacles, dt)
 	}
-	s.projectAgentsXZ(neighbors)
+	cfg := sanitizeORCAConfig(s.cfg)
+	if cfg.MaxVerticalDist > 0 {
+		ay := float64(agent.Pos.Y)
+		if !isFinite64(ay) {
+			ay = 0
+		}
+		maxV := float64(cfg.MaxVerticalDist)
+		s.agents2D = s.agents2D[:0]
+		for i := range neighbors {
+			ny := float64(neighbors[i].Pos.Y)
+			if !isFinite64(ny) {
+				ny = 0
+			}
+			if math.Abs(ny-ay) <= maxV {
+				s.agents2D = append(s.agents2D, agent3DTo2D(neighbors[i]))
+			}
+		}
+	} else {
+		s.projectAgentsXZ(neighbors)
+	}
 	s.projectObstaclesXZ(obstacles)
 	v := s.SolveAgent(agent3DTo2D(agent), s.agents2D, s.obst2D, dt)
 	return Vec3{X: v.X, Y: 0, Z: v.Y}
@@ -481,7 +603,7 @@ func (s *ORCASolver) SolveXZ(dst []Vec3, agents []ORCAAgent3D, obstacles []ORCAO
 	}
 	s.projectAgentsXZ(agents)
 	s.projectObstaclesXZ(obstacles)
-	s.vels2D = s.Solve(s.vels2D, s.agents2D, s.obst2D, dt)
+	s.vels2D = s.solveBatch(s.vels2D, s.agents2D, s.obst2D, dt, true)
 	for i := range n {
 		dst[i] = Vec3{X: s.vels2D[i].X, Y: 0, Z: s.vels2D[i].Y}
 	}
@@ -535,8 +657,18 @@ func (s *ORCASolver) projectAgentsXZ(agents []ORCAAgent3D) {
 	} else {
 		s.agents2D = s.agents2D[:n]
 	}
+	if cap(s.agentsY) < n {
+		s.agentsY = make([]float64, n)
+	} else {
+		s.agentsY = s.agentsY[:n]
+	}
 	for i := range agents {
 		s.agents2D[i] = agent3DTo2D(agents[i])
+		y := float64(agents[i].Pos.Y)
+		if !isFinite64(y) {
+			y = 0
+		}
+		s.agentsY[i] = y
 	}
 }
 
@@ -605,10 +737,15 @@ func (s *ORCASolver) rebuildGrid(agents []ORCAAgent, cellSize float64) {
 	}
 }
 
-func (s *ORCASolver) queryNeighbors(selfIdx int, pos vec2, mask uint32, radius float64, maxNeighbors int, agents []ORCAAgent) {
+func (s *ORCASolver) queryNeighbors(selfIdx int, pos vec2, mask uint32, radius float64, maxNeighbors int, maxVerticalDist float64, agents []ORCAAgent) {
 	s.candidates = s.candidates[:0]
 	if len(agents) <= 1 || maxNeighbors <= 0 {
 		return
+	}
+	checkY := maxVerticalDist > 0 && len(s.agentsY) == len(agents)
+	var selfY float64
+	if checkY {
+		selfY = s.agentsY[selfIdx]
 	}
 	rSq := radius * radius
 	cellSize := s.cellSize
@@ -625,6 +762,9 @@ func (s *ORCASolver) queryNeighbors(selfIdx int, pos vec2, mask uint32, radius f
 	if overflowCoords || spanX <= 0 || spanY <= 0 || spanX > len(agents) || spanY > len(agents) || spanX*spanY > len(agents) {
 		for j := range agents {
 			if j == selfIdx {
+				continue
+			}
+			if checkY && math.Abs(s.agentsY[j]-selfY) > maxVerticalDist {
 				continue
 			}
 			o := &agents[j]
@@ -685,6 +825,9 @@ func (s *ORCASolver) queryNeighbors(selfIdx int, pos vec2, mask uint32, radius f
 			for idx := s.buckets[b]; idx != -1; idx = s.next[idx] {
 				j := int(idx)
 				if j == selfIdx {
+					continue
+				}
+				if checkY && math.Abs(s.agentsY[j]-selfY) > maxVerticalDist {
 					continue
 				}
 				o := &agents[j]
