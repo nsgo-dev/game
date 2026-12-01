@@ -197,6 +197,34 @@ func createAndOptionalPlaceTargets(args json.RawMessage, ed *editor.Editor) []ed
 	return reqs
 }
 
+func validatePlaceTarget(ed *editor.Editor, layer string) error {
+	if ed == nil || ed.Doc == nil {
+		return errors.New("editor: no open scene")
+	}
+	if ed.Playing() {
+		return editor.ErrPlaying
+	}
+	if ed.HistoryPreviewActive() {
+		return editor.ErrHistoryPreview
+	}
+	target := strings.TrimSpace(layer)
+	if target == "" {
+		target = ed.ActiveLayer
+	}
+	if target == "" {
+		if len(ed.Doc.Layers) == 0 {
+			return errors.New("editor: scene has no layers")
+		}
+		return nil
+	}
+	for i := range ed.Doc.Layers {
+		if ed.Doc.Layers[i].Name == target {
+			return nil
+		}
+	}
+	return fmt.Errorf("editor: unknown layer %q", target)
+}
+
 func rigCreate(ctx context.Context, c *Call) (*Result, error) {
 	var args rigCreateArgs
 	if err := c.Decode(&args); err != nil {
@@ -208,6 +236,11 @@ func rigCreate(ctx context.Context, c *Call) (*Result, error) {
 	}
 	var res RigCreateResult
 	if err := c.Editor(ctx, func(ed *editor.Editor) error {
+		if args.Place {
+			if err := validatePlaceTarget(ed, args.Layer); err != nil {
+				return fmt.Errorf("rig_create: place: %w", err)
+			}
+		}
 		if err := ed.NewRigProjectFile(clean, strings.TrimSpace(args.Name), strings.TrimSpace(args.Atlas)); err != nil {
 			return fmt.Errorf("rig_create: %w", err)
 		}
@@ -274,6 +307,11 @@ func gridMapCreate(ctx context.Context, c *Call) (*Result, error) {
 	}
 	var res GridMapCreateResult
 	if err := c.Editor(ctx, func(ed *editor.Editor) error {
+		if args.Place {
+			if err := validatePlaceTarget(ed, args.Layer); err != nil {
+				return fmt.Errorf("gridmap_create: place: %w", err)
+			}
+		}
 		if err := ed.NewGridMapProjectFile(clean, meshLib, cellSize); err != nil {
 			return fmt.Errorf("gridmap_create: %w", err)
 		}

@@ -2,17 +2,22 @@ package editor_test
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/skeletal"
@@ -493,5 +498,178 @@ func TestNewTilesetProjectFileValidationAndSafety(t *testing.T) {
 	// Refuses to overwrite existing file.
 	if err := ed.NewTilesetProjectFile("tilesets/from_atlas.tileset.yaml", editor.NewTilesetOptions{Atlas: "tiles"}); err == nil {
 		t.Fatal("overwriting existing tileset was accepted")
+	}
+}
+
+func makeDimensionBombPNGHeader(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], w)
+	binary.BigEndian.PutUint32(ihdr[4:8], h)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 6 // RGBA
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(ihdr)))
+	buf.Write(lenBuf[:])
+	buf.WriteString("IHDR")
+	buf.Write(ihdr)
+	crc := crc32.ChecksumIEEE(append([]byte("IHDR"), ihdr...))
+	binary.BigEndian.PutUint32(lenBuf[:], crc)
+	buf.Write(lenBuf[:])
+	return buf.Bytes()
+}
+
+func TestNewAssetsConfinementOverflowAndConversionEdgeCases(t *testing.T) {
+	dir := makeNewAssetProject(t)
+	outside := t.TempDir()
+	outsideGLB := filepath.Join(outside, "escape.glb")
+	if err := os.WriteFile(outsideGLB, makeTestLibraryGLB(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outsideGM := filepath.Join(outside, "escape.gridmap.yaml")
+	if err := os.WriteFile(outsideGM, []byte("version: 1\ncellSize: [1, 1, 1]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ed := &editor.Editor{
+		History:     editor.NewHistory(),
+		ProjectPath: filepath.Join(dir, "game.yaml"),
+		Resolver:    tilemapSetupResolver(),
+		Doc: &sceneformat.SceneDoc{
+			Version:       1,
+			Name:          "EdgeCases",
+			VirtualWidth:  64,
+			VirtualHeight: 48,
+			Layers: []sceneformat.LayerDoc{
+				{
+					Name:  "ground",
+					Space: sceneformat.SpaceWorld,
+					Tilemap: &sceneformat.TilemapDoc{
+						TileWidth:  16,
+						TileHeight: 16,
+						Width:      3,
+						Height:     1,
+						Tileset:    "tiles",
+						Data:       []int{1, 2, 3},
+					},
+				},
+			},
+		},
+		ActiveLayer: "ground",
+	}
+
+	// 1. NUL bytes are rejected before touching the filesystem.
+	if err := ed.NewRigProjectFile("rigs/bad\x00.skel.yaml", "", ""); err == nil {
+		t.Fatal("NewRigProjectFile accepted NUL byte")
+	}
+	if err := ed.NewGridMapProjectFile("levels/bad\x00.gridmap.yaml", "", math3d.Vec3{X: 1, Y: 1, Z: 1}); err == nil {
+		t.Fatal("NewGridMapProjectFile accepted NUL byte")
+	}
+	if err := ed.NewTilesetProjectFile("tilesets/bad\x00.tileset.yaml", editor.NewTilesetOptions{Image: "art/tiles.png"}); err == nil {
+		t.Fatal("NewTilesetProjectFile accepted NUL byte")
+	}
+	if err := ed.OpenGridMapProjectFile("levels/bad\x00.gridmap.yaml"); err == nil {
+		t.Fatal("OpenGridMapProjectFile accepted NUL byte")
+	}
+
+	// 2. Non-finite GridMap cellSize (NaN, +Inf) is refused.
+	if err := ed.NewGridMapProjectFile("levels/nan.gridmap.yaml", "", math3d.Vec3{X: float32(math.NaN()), Y: 1, Z: 1}); err == nil {
+		t.Fatal("NewGridMapProjectFile accepted NaN cellSize")
+	}
+	if err := ed.NewGridMapProjectFile("levels/inf.gridmap.yaml", "", math3d.Vec3{X: 1, Y: float32(math.Inf(1)), Z: 1}); err == nil {
+		t.Fatal("NewGridMapProjectFile accepted +Inf cellSize")
+	}
+
+	// 3. Symlink escapes are refused for NewGridMapProjectFile meshLibrary and OpenGridMapProjectFile.
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(outsideGLB, filepath.Join(dir, "models", "escape.glb")); err != nil {
+			t.Fatal(err)
+		}
+		if err := ed.NewGridMapProjectFile("levels/sym_lib.gridmap.yaml", "models/escape.glb", math3d.Vec3{X: 1, Y: 1, Z: 1}); err == nil {
+			t.Fatal("NewGridMapProjectFile loaded symlinked meshLibrary outside project")
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "levels"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideGM, filepath.Join(dir, "levels", "sym.gridmap.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if err := ed.OpenGridMapProjectFile("levels/sym.gridmap.yaml"); err == nil {
+			t.Fatal("OpenGridMapProjectFile opened symlinked gridmap outside project")
+		}
+	}
+
+	// 4. OpenGridMapProjectFile works even when Project == nil (only ProjectPath is set), and PlaceOpenGridMap dismisses the place-new toast.
+	if err := ed.NewGridMapProjectFile("levels/ok.gridmap.yaml", "models/kit.glb", math3d.Vec3{X: 1, Y: 1, Z: 1}); err != nil {
+		t.Fatalf("NewGridMapProjectFile: %v", err)
+	}
+	if toast, ok := ed.ActiveToast(); !ok || toast.ID != "place-new-gridmap:levels/ok.gridmap.yaml" {
+		t.Fatalf("expected place-new-gridmap toast, got %+v ok=%v", toast, ok)
+	}
+	if _, err := ed.PlaceOpenGridMap("ground", 0, 0, 0); err != nil {
+		t.Fatalf("PlaceOpenGridMap: %v", err)
+	}
+	if toast, ok := ed.ActiveToast(); ok && toast.ID == "place-new-gridmap:levels/ok.gridmap.yaml" {
+		t.Fatal("PlaceOpenGridMap did not dismiss the place-new-gridmap toast")
+	}
+	ed.CloseGridMap()
+	if err := ed.OpenGridMapProjectFile("levels/ok.gridmap.yaml"); err != nil {
+		t.Fatalf("OpenGridMapProjectFile with nil Project: %v", err)
+	}
+
+	// 5. PlaceOpenRig dismisses the place-new-rig toast too.
+	if err := ed.NewRigProjectFile("rigs/toast.skel.yaml", "toast", ""); err != nil {
+		t.Fatalf("NewRigProjectFile: %v", err)
+	}
+	if toast, ok := ed.ActiveToast(); !ok || toast.ID != "place-new-rig:rigs/toast.skel.yaml" {
+		t.Fatalf("expected place-new-rig toast, got %+v ok=%v", toast, ok)
+	}
+	if _, err := ed.PlaceOpenRig("ground", 0, 0); err != nil {
+		t.Fatalf("PlaceOpenRig: %v", err)
+	}
+	if toast, ok := ed.ActiveToast(); ok && toast.ID == "place-new-rig:rigs/toast.skel.yaml" {
+		t.Fatal("PlaceOpenRig did not dismiss the place-new-rig toast")
+	}
+
+	// 6. Dimension-bomb PNG header (100000x100000 at 1x1 tiles > MaxTilesetTiles) does not overflow or create an invalid tileset.
+	if err := os.WriteFile(filepath.Join(dir, "art", "bomb.png"), makeDimensionBombPNGHeader(100000, 100000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.NewTilesetProjectFile("tilesets/bomb.tileset.yaml", editor.NewTilesetOptions{
+		TileWidth:  1,
+		TileHeight: 1,
+		Image:      "art/bomb.png",
+	}); err != nil {
+		t.Fatalf("NewTilesetProjectFile(bomb.png): %v", err)
+	}
+	if doc := ed.TilesetDoc(); doc == nil || doc.TileCount <= 0 || doc.TileCount > tilemap.MaxTilesetTiles {
+		t.Fatalf("dimension-bomb tileset doc = %+v", doc)
+	}
+
+	// 7. Converting an atlas-backed tilemap to a same-atlas YAML tileset refuses missing frames instead of silently remapping them,
+	//    and accurately remaps reordered frames when all painted frames are present.
+	if err := ed.NewTilesetProjectFile("tilesets/partial.tileset.yaml", editor.NewTilesetOptions{
+		Atlas:  "tiles",
+		Frames: []string{"1", "2", "99"}, // missing frame "3" even though Count()==3
+	}); err != nil {
+		t.Fatalf("NewTilesetProjectFile(partial): %v", err)
+	}
+	if err := ed.SetLayerTilemapTilesetFile("ground", "tilesets/partial.tileset.yaml"); err == nil {
+		t.Fatal("SetLayerTilemapTilesetFile silently remapped missing atlas frame \"3\"")
+	}
+	if err := ed.NewTilesetProjectFile("tilesets/reordered.tileset.yaml", editor.NewTilesetOptions{
+		Atlas:  "tiles",
+		Frames: []string{"3", "1", "2"},
+	}); err != nil {
+		t.Fatalf("NewTilesetProjectFile(reordered): %v", err)
+	}
+	if err := ed.SetLayerTilemapTilesetFile("ground", "tilesets/reordered.tileset.yaml"); err != nil {
+		t.Fatalf("SetLayerTilemapTilesetFile(reordered): %v", err)
+	}
+	// Original Data=[1, 2, 3] maps to indices in ["3", "1", "2"] => [1, 2, 0] (0-based row tokens).
+	wantRows := []string{"1 2 0"}
+	if tm := ed.Doc.Layers[0].Tilemap; tm == nil || len(tm.TileLayers) != 1 || !slices.Equal(tm.TileLayers[0].Rows, wantRows) {
+		t.Fatalf("reordered rows = %+v, want %v", tm.TileLayers, wantRows)
 	}
 }

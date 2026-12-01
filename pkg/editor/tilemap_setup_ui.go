@@ -403,9 +403,11 @@ func layerTilemapSection(
 	tmNow, refNow := tmSnap.tm, tmSnap.ref
 	if tmNow != nil && tmNow.IsInline() {
 		if !tmNow.IsLayered() {
-			convertFile := core.NewSignal(cx, "")
-			if files := ed.TilesetFiles(); len(files) > 0 {
-				convertFile.Set(files[0])
+			convertFile := core.NewSignal(cx, tmNow.TilesetFile)
+			if convertFile.Get() == "" {
+				if files := ed.TilesetFiles(); len(files) > 0 {
+					convertFile.Set(files[0])
+				}
 			}
 			convertPicker := core.Dynamic(func(cx *core.Scope) core.Node {
 				_ = rev.Get()

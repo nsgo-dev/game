@@ -67,13 +67,36 @@ func validateProjectRelPath(relPath string) error {
 	if relPath == "" {
 		return errors.New("editor: path must not be empty")
 	}
-	if strings.ContainsRune(relPath, '\\') || filepath.VolumeName(relPath) != "" || filepath.IsAbs(relPath) {
+	if strings.ContainsRune(relPath, 0) || strings.ContainsRune(relPath, '\\') || filepath.VolumeName(relPath) != "" || filepath.IsAbs(relPath) {
 		return fmt.Errorf("editor: path %q is outside the project", relPath)
 	}
 	if !fs.ValidPath(relPath) || relPath == "." {
 		return fmt.Errorf("editor: path %q is outside the project", relPath)
 	}
 	return nil
+}
+
+func projectRelFromPath(projectPath, p string) (string, bool) {
+	if projectPath == "" || p == "" {
+		return "", false
+	}
+	root, err := filepath.Abs(filepath.Dir(projectPath))
+	if err != nil {
+		return "", false
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return "", false
+	}
+	rel = filepath.ToSlash(rel)
+	if !validScenePath(rel) {
+		return "", false
+	}
+	return rel, true
 }
 
 // projectAssetPath validates relPath as a project-relative slash path inside the project root of projectPath and returns its absolute OS path.

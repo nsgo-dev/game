@@ -557,7 +557,7 @@ func (e *Editor) SaveRigFile(filePath string) error {
 	e.invalidateProjectIndex()
 	e.Status = "Saved rig " + filePath
 	if wasJustCreated {
-		if rel, ok := e.projectRel(filePath); ok {
+		if rel, ok := projectRelFromPath(e.ProjectPath, filePath); ok {
 			e.offerPlaceRigToast(rel)
 		}
 	}
@@ -2026,7 +2026,7 @@ func (e *Editor) PlaceRig(layer, rigPath, atlas, skin, animation string, x, y fl
 	if name == "" {
 		name = "rig"
 	}
-	return e.PlaceObject(layer, sceneformat.ObjectDoc{
+	id, err := e.PlaceObject(layer, sceneformat.ObjectDoc{
 		Name: name,
 		X:    x,
 		Y:    y,
@@ -2034,6 +2034,11 @@ func (e *Editor) PlaceRig(layer, rigPath, atlas, skin, animation string, x, y fl
 			sceneformat.SkeletalComponentName: comp,
 		},
 	})
+	if err != nil {
+		return "", err
+	}
+	e.DismissToastByID("place-new-rig:" + rigPath)
+	return id, nil
 }
 
 // PlaceOpenRig places the rig currently open in the rig editor into layer (active layer when empty)
@@ -2046,7 +2051,7 @@ func (e *Editor) PlaceOpenRig(layer string, x, y float32) (string, error) {
 	if rigPath == "" {
 		return "", errors.New("editor: save the rig to a file before placing it in a scene")
 	}
-	if rel, ok := e.projectRel(rigPath); ok {
+	if rel, ok := projectRelFromPath(e.ProjectPath, rigPath); ok {
 		rigPath = rel
 	} else {
 		rigPath = filepath.ToSlash(rigPath)

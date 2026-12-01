@@ -613,10 +613,13 @@ func (e *Editor) SetLayerTilemapTilesetFile(layerName, tilesetFile string) error
 					continue
 				}
 				if frameIndex != nil {
-					if fi, ok := frameIndex[strconv.Itoa(gid)]; ok {
-						rowCells[c] = uint32(fi + 1)
-						continue
+					key := strconv.Itoa(gid)
+					fi, ok := frameIndex[key]
+					if !ok {
+						return fmt.Errorf("editor: tileset %q does not include atlas frame %q painted in layer %q", tilesetFile, key, l.Name)
 					}
+					rowCells[c] = uint32(fi + 1)
+					continue
 				}
 				if doc != nil && gid > doc.Count() {
 					return fmt.Errorf("editor: tileset %q has %d tiles, missing tile %d painted in layer %q", tilesetFile, doc.Count(), gid-1, l.Name)

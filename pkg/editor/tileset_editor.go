@@ -362,14 +362,19 @@ func inferImageTilesetGrid(projectPath, imageRel string, tileW, tileH, spacing, 
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return 0, 0, false
 	}
-	stepW := tileW + spacing
-	stepH := tileH + spacing
+	stepW := int64(tileW) + int64(spacing)
+	stepH := int64(tileH) + int64(spacing)
 	if stepW <= 0 || stepH <= 0 {
 		return 0, 0, false
 	}
-	cols = max((cfg.Width-2*margin+spacing)/stepW, 1)
-	rows := max((cfg.Height-2*margin+spacing)/stepH, 1)
-	return cols, cols * rows, true
+	usableW := int64(cfg.Width) - 2*int64(margin) + int64(spacing)
+	usableH := int64(cfg.Height) - 2*int64(margin) + int64(spacing)
+	cols64 := max(usableW/stepW, 1)
+	rows64 := max(usableH/stepH, 1)
+	if cols64 > tilemap.MaxTilesetTiles || rows64 > tilemap.MaxTilesetTiles || cols64 > int64(tilemap.MaxTilesetTiles)/rows64 {
+		return 0, 0, false
+	}
+	return int(cols64), int(cols64 * rows64), true
 }
 
 // NewTilesetProjectFile creates a canonical YAML tileset (*.tileset.yaml or *.tileset.yml) at relPath beneath the open project (making its parent folders), writes it safely without overwriting existing files, and opens it in the Tileset Editor.

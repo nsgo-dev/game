@@ -3,8 +3,10 @@ package editormcp_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/skeletal"
@@ -122,6 +124,93 @@ func TestNewAssetsCreateToolsViaMCP(t *testing.T) {
 	} {
 		if res := call(t, cs, tc.tool, tc.args); !res.IsError {
 			t.Fatalf("%s accepted path traversal", tc.tool)
+		}
+	}
+}
+
+func TestNewAssetsMCPPermissionsPrivacyAndPrevalidatePlace(t *testing.T) {
+	f := openFixture(t)
+	reg := components()
+	if err := sceneformat.RegisterSkeletalComponent(reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ed.SetComponentRegistry(reg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Pre-validating placement preconditions prevents leaving orphaned files on disk when layer is invalid.
+	s := editormcp.New(f.ed, editormcp.Options{OnPermissionAsk: allowAsk})
+	t.Cleanup(func() { _ = s.Close() })
+	cs := connect(t, s, nil)
+
+	if res := call(t, cs, editormcp.ToolRigCreate, map[string]any{
+		"file":  "rigs/orphan.skel.yaml",
+		"place": true,
+		"layer": "no_such_layer",
+	}); !res.IsError {
+		t.Fatal("rig_create accepted unknown placement layer")
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "rigs", "orphan.skel.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("rig_create left orphaned file on disk after placement validation error: %v", err)
+	}
+	if res := call(t, cs, editormcp.ToolGridMapCreate, map[string]any{
+		"file":  "levels/orphan.gridmap.yaml",
+		"place": true,
+		"layer": "no_such_layer",
+	}); !res.IsError {
+		t.Fatal("gridmap_create accepted unknown placement layer")
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "levels", "orphan.gridmap.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("gridmap_create left orphaned file on disk after placement validation error: %v", err)
+	}
+
+	// 2. PermissionActionCreate deny rule blocks file creation; PermissionActionEdit deny on scenes/** blocks place:true while allowing place:false.
+	if err := f.ed.SetPermissions(editor.PermissionsFile{
+		Version: editor.PermissionsVersion,
+		Profile: editor.PermissionProfileBalanced,
+		Rules: []editor.PermissionRule{
+			{Action: editor.PermissionActionCreate, Patterns: []string{"blocked/**"}, Decision: editor.PermissionDeny},
+			{Action: editor.PermissionActionEdit, Patterns: []string{"scenes/**"}, Decision: editor.PermissionDeny},
+			{Action: editor.PermissionActionCreate, Patterns: []string{"**"}, Decision: editor.PermissionAllow},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if res := call(t, cs, editormcp.ToolTilesetCreate, map[string]any{
+		"file":  "blocked/deny.tileset.yaml",
+		"image": "art/cave.png",
+	}); !res.IsError || !strings.Contains(strings.ToLower(text(res)), "denied") {
+		t.Fatalf("tileset_create on denied path = (isErr=%v, %q)", res.IsError, text(res))
+	}
+	if res := call(t, cs, editormcp.ToolRigCreate, map[string]any{
+		"file":  "rigs/no_place.skel.yaml",
+		"place": true,
+	}); !res.IsError || !strings.Contains(strings.ToLower(text(res)), "denied") {
+		t.Fatalf("rig_create with place:true on denied scene = (isErr=%v, %q)", res.IsError, text(res))
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "rigs", "no_place.skel.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("denied rig_create(place:true) wrote file to disk: %v", err)
+	}
+	// Without place:true, creating the rig is allowed.
+	mustOK(t, call(t, cs, editormcp.ToolRigCreate, map[string]any{
+		"file": "rigs/no_place.skel.yaml",
+	}))
+
+	// 3. PrivacySceneAndData = false refuses all three asset creation tools.
+	if err := f.ed.SetAgentPrivacy(editor.PrivacySceneAndData, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{editormcp.ToolRigCreate, map[string]any{"file": "rigs/priv.skel.yaml"}},
+		{editormcp.ToolGridMapCreate, map[string]any{"file": "levels/priv.gridmap.yaml"}},
+		{editormcp.ToolTilesetCreate, map[string]any{"file": "tilesets/priv.tileset.yaml", "image": "art/cave.png"}},
+	} {
+		res := call(t, cs, tc.tool, tc.args)
+		if !res.IsError || !strings.Contains(text(res), "Scene and data") {
+			t.Fatalf("%s with PrivacySceneAndData off = (isErr=%v, %q)", tc.tool, res.IsError, text(res))
 		}
 	}
 }
