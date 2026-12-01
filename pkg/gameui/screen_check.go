@@ -64,6 +64,8 @@ type ScreenCheckOptions struct {
 	Theme *Theme
 	// FallbackBackdrop is the backdrop color used to composite translucent fills when no opaque ancestor fill exists (defaults to #101216).
 	FallbackBackdrop core.Color
+	// PromptFallback returns the readable binding prefix rendered before a prompt's localized label when no prompt icon is available. It is called with the prompt action name. A nil function checks only the localized label.
+	PromptFallback func(action string) string
 }
 
 type flatScreenNode struct {
@@ -78,7 +80,7 @@ type flatScreenNode struct {
 // CheckScreen checks doc against the HUD/menu screen quality rules:
 //   - touch areas under 44 pt on phones and tablets;
 //   - localized text overflowing its box at any reference device size (Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9);
-//   - localization keys missing from any project locale;
+//   - localization keys, including prompt labels, missing from any project locale;
 //   - text under 4.5:1 WCAG contrast against its own fill.
 func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	if doc == nil {
@@ -228,8 +230,9 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			// Report missing keys for this locale first.
 			present := make(map[string]string)
 			for _, fn := range nodes {
+				primaryField, primaryKey := fn.doc.localizationKey()
 				for _, field := range []struct{ name, key string }{
-					{"textKey", fn.doc.TextKey},
+					{primaryField, primaryKey},
 					{"titleKey", fn.doc.TitleKey},
 					{"messageKey", fn.doc.MessageKey},
 				} {
@@ -245,7 +248,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							Locale:   loc,
 							Message:  fmt.Sprintf("node %q (locale %q): %s %q is missing from locale %q", fn.doc.ID, loc, field.name, field.key, loc),
 						})
-					} else if field.name == "textKey" {
+					} else if field.name == primaryField {
 						present[fn.doc.ID] = txt
 					}
 				}
@@ -304,6 +307,9 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							fontSize = float32(th.Font.Size)
 						}
 						tw, _ := MeasureScreenText(txt, fontSize*scale)
+						if fn.doc.Type == NodePrompt && opts.PromptFallback != nil {
+							tw += measurePromptFallback(opts.PromptFallback(fn.doc.Action), fontSize*scale)
+						}
 						var padX float32
 						if fn.doc.Padding != nil {
 							padX = fn.doc.Padding.Left + fn.doc.Padding.Right
@@ -349,7 +355,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				if rec == nil {
 					continue
 				}
-				field := "textKey"
+				field, key := fn.doc.localizationKey()
 				if fn.doc.SizeMode != SizeFitText && fn.doc.Width > 0 {
 					field = "width"
 				}
@@ -365,7 +371,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					Devices:  rec.devices,
 					Message: fmt.Sprintf(
 						"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt; %s)",
-						fn.doc.ID, loc, fn.doc.TextKey,
+						fn.doc.ID, loc, key,
 						formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW),
 						strings.Join(rec.devices, ", "),
 					),
@@ -377,7 +383,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	// 4. Text contrast check (< 4.5:1 against its own fill).
 	for _, fn := range nodes {
 		n := fn.doc
-		if n.TextKey == "" {
+		if _, key := n.localizationKey(); key == "" && n.Type != NodePrompt && n.Type != NodeActionBar {
 			continue
 		}
 		var bg core.Color
@@ -430,6 +436,14 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	}
 
 	return issues
+}
+
+func measurePromptFallback(prefix string, fontSize float32) float32 {
+	if prefix == "" {
+		return 0
+	}
+	width, _ := MeasureScreenText(prefix, fontSize)
+	return width
 }
 
 func widestPluralForm(pf l10n.PluralForms, fontSize float32) string {

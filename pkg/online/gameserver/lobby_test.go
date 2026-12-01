@@ -90,6 +90,7 @@ func TestLobbySettingsChangeClearsReady(t *testing.T) {
 	if err := room.SetReady(2, true); err != nil {
 		t.Fatal(err)
 	}
+	rooms.LobbyEvents()
 	if !room.AllReady() {
 		t.Fatal("the lobby should be ready before the settings change")
 	}
@@ -101,6 +102,10 @@ func TestLobbySettingsChangeClearsReady(t *testing.T) {
 	}
 	if room.Ready(2) {
 		t.Fatal("a settings change kept the ready flag")
+	}
+	events := rooms.LobbyEvents()
+	if len(events) != 1 || events[0].Kind != gameserver.LobbyReadyChanged || events[0].Peer != 2 || events[0].Ready {
+		t.Fatalf("settings ready reset events = %+v, want peer 2 ready=false", events)
 	}
 	if v, ok := room.Setting("mode"); !ok || v != "dm" {
 		t.Fatalf("mode = %q, %v, want dm", v, ok)

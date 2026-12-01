@@ -38,17 +38,18 @@ const (
 )
 
 type node struct {
-	op   op
-	kind Kind
-	pos  int
-	num  float64
-	str  string
-	name string
-	fn   *Func
-	a    *node
-	b    *node
-	c    *node
-	args []*node
+	op      op
+	kind    Kind
+	pos     int
+	num     float64
+	str     string
+	name    string
+	fn      *Func
+	builtin bool
+	a       *node
+	b       *node
+	c       *node
+	args    []*node
 }
 
 // builtins are the functions every expression may call; a funcs map passed to Parse may not redefine them.
@@ -76,7 +77,11 @@ func Parse(src string, names []string, funcs map[string]Func) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	known := builtins()
+	builtinFuncs := builtins()
+	known := make(map[string]Func, len(builtinFuncs)+len(funcs))
+	for name, fn := range builtinFuncs {
+		known[name] = fn
+	}
 	for name, fn := range funcs {
 		if _, ok := known[name]; ok {
 			return nil, &ParseError{Pos: 1, Msg: fmt.Sprintf("function %q is built in and cannot be replaced", name)}
@@ -87,7 +92,7 @@ func Parse(src string, names []string, funcs map[string]Func) (*Expr, error) {
 	for _, name := range names {
 		vars[name] = struct{}{}
 	}
-	p := &parser{toks: toks, funcs: known, vars: vars, depth: 0}
+	p := &parser{toks: toks, funcs: known, builtinFuncs: builtinFuncs, vars: vars, depth: 0}
 	n, err := p.parseTernary()
 	if err != nil {
 		return nil, err
@@ -116,12 +121,13 @@ func countNodes(n *node) int {
 }
 
 type parser struct {
-	toks  []token
-	i     int
-	funcs map[string]Func
-	vars  map[string]struct{}
-	depth int
-	nodes int
+	toks         []token
+	i            int
+	funcs        map[string]Func
+	builtinFuncs map[string]Func
+	vars         map[string]struct{}
+	depth        int
+	nodes        int
 }
 
 func (p *parser) peek() token { return p.toks[p.i] }
@@ -439,7 +445,8 @@ func (p *parser) parseCall(name token) (*node, error) {
 			return nil, &ParseError{Pos: args[i].pos, Msg: fmt.Sprintf("%s argument %d is %s, want %s", name.text, i+1, args[i].kind, param)}
 		}
 	}
-	return p.node(&node{op: opCall, kind: fn.Result, pos: name.pos, name: name.text, fn: &fn, args: args}), nil
+	_, builtin := p.builtinFuncs[name.text]
+	return p.node(&node{op: opCall, kind: fn.Result, pos: name.pos, name: name.text, fn: &fn, builtin: builtin, args: args}), nil
 }
 
 func boolNumber(v bool) float64 {

@@ -389,6 +389,12 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: template/coop2d/template/go.sum
+      - name: Make NSGo's pinned downloads ready
+        if: needs.scope.outputs.full == 'true' && matrix.target == 'linux_x64'
+        uses: ./.github/actions/nsgo-downloads
+        with:
+          files: appimage-runtime
+          go-mod: template/coop2d/template/go.mod.tmpl
       - name: Test and build coop2d
         if: needs.scope.outputs.full == 'true'
         env:

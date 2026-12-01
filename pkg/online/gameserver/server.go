@@ -216,6 +216,13 @@ type Runner struct {
 	nextIdx int
 }
 
+// isRunning reports whether Run has completed its setup and accepts runtime matches. Host uses this gate because Run starts in another goroutine; a lifecycle tick that arrives before setup must be retried rather than recording a match that Start could not run.
+func (r *Runner) isRunning() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
 // interval returns the match's fixed step, defaulting to 60 Hz.
 func (m *Match) interval() time.Duration {
 	rate := m.Rate

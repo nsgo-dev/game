@@ -74,12 +74,19 @@ func evalNode(n *node, env *Env) (Value, error) {
 		}
 		return v, nil
 	case opCall:
-		fn, ok := env.Funcs[n.name]
-		if !ok {
-			if n.fn == nil {
-				return Value{}, fmt.Errorf("expr: column %d: %w: %q", n.pos, ErrUnknownFunction, n.name)
-			}
+		var fn Func
+		ok := n.fn != nil
+		if ok {
 			fn = *n.fn
+		}
+		if !n.builtin {
+			if override, found := env.Funcs[n.name]; found {
+				fn = override
+				ok = true
+			}
+		}
+		if !ok {
+			return Value{}, fmt.Errorf("expr: column %d: %w: %q", n.pos, ErrUnknownFunction, n.name)
 		}
 		if fn.Call == nil {
 			return Value{}, fmt.Errorf("expr: column %d: %w: %q", n.pos, ErrUnknownFunction, n.name)

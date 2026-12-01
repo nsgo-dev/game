@@ -191,3 +191,33 @@ func TestSetDeviceClassPreservesApplicationHiddenState(t *testing.T) {
 		t.Fatal("SetDeviceClass cleared application-hidden unrestricted node after a second update")
 	}
 }
+
+func TestSetHiddenPreservesVisibilityWhileDeviceFiltered(t *testing.T) {
+	doc := &ScreenDoc{
+		Version:      ScreenFormatVersion,
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []ScreenNodeDoc{
+			{ID: "phone-only", Type: NodeLabel, Width: 80, Height: 20, DeviceClasses: []DeviceClass{DevicePhone}},
+		},
+	}
+	built, err := buildScreen(doc, ScreenBuildOptions{DeviceClass: DeviceDesktop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := built.Widget("phone-only")
+	if !node.spec().Hidden {
+		t.Fatal("phone-only node should start hidden on desktop")
+	}
+
+	built.SetHidden("phone-only", true)
+	built.SetDeviceClass(DevicePhone)
+	if !node.spec().Hidden {
+		t.Fatal("SetDeviceClass showed a node hidden by the application")
+	}
+
+	built.SetHidden("phone-only", false)
+	if node.spec().Hidden {
+		t.Fatal("SetHidden(false) did not reveal a node on its matching device class")
+	}
+}

@@ -70,6 +70,103 @@ func TestVariablesAndFunctions(t *testing.T) {
 	}
 }
 
+func TestBuiltinsCannotBeOverriddenAtEvaluation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want float64
+	}{
+		{"floor", "floor(1.9)", 1},
+		{"round", "round(1.9)", 2},
+		{"abs", "abs(-3)", 3},
+		{"min", "min(4, 5)", 4},
+		{"max", "max(4, 5)", 5},
+		{"clamp", "clamp(7, 0, 6)", 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, err := expr.Parse(tc.src, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := &expr.Env{Funcs: map[string]expr.Func{
+				tc.name: {Call: func([]expr.Value) (expr.Value, error) {
+					return expr.Value{}, errors.New("called the environment implementation of " + tc.name)
+				}},
+			}}
+			if got, err := e.Number(env); err != nil || got != tc.want {
+				t.Fatalf("%s = %v, %v, want %v", tc.src, got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCustomFunctionEnvironmentOverride(t *testing.T) {
+	custom := expr.Func{
+		Result: expr.KindNumber,
+		Call:   func([]expr.Value) (expr.Value, error) { return expr.Number(1), nil },
+	}
+	e, err := expr.Parse("level()", nil, map[string]expr.Func{"level": custom})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.Number(nil); err != nil || got != 1 {
+		t.Fatalf("level() with the parsed function = %v, %v, want 1", got, err)
+	}
+	custom.Call = func([]expr.Value) (expr.Value, error) { return expr.Number(2), nil }
+	env := &expr.Env{Funcs: map[string]expr.Func{"level": custom}}
+	if got, err := e.Number(env); err != nil || got != 2 {
+		t.Fatalf("level() with the environment function = %v, %v, want 2", got, err)
+	}
+}
+
+func TestConcurrentEvaluationKeepsBuiltinRegistryStable(t *testing.T) {
+	parsed, err := expr.Parse("floor(1.9) + round(1.9) + abs(-3) + min(4, 5) + max(4, 5) + clamp(7, 0, 6) + level()", nil, map[string]expr.Func{
+		"level": {Result: expr.KindNumber, Call: func([]expr.Value) (expr.Value, error) { return expr.Number(1), nil }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep one shared environment and expression to exercise the immutable
+	// parsed registry under concurrent evaluation. Every builtin entry is an
+	// intentionally wrong runtime shadow; custom functions remain overridable.
+	env := &expr.Env{Funcs: map[string]expr.Func{
+		"floor": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"round": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"abs":   {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"min":   {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"max":   {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"clamp": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(100), nil }},
+		"level": {Call: func([]expr.Value) (expr.Value, error) { return expr.Number(2), nil }},
+	}}
+	const want = 23.0
+	const workers = 16
+	const iterations = 100
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				got, err := parsed.Number(env)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if got != want {
+					errs <- fmt.Errorf("got %v, want %v", got, want)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
 func TestBoolAndStringResults(t *testing.T) {
 	e, err := expr.Parse("hp > 0 && hp < max", []string{"hp", "max"}, nil)
 	if err != nil {

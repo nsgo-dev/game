@@ -221,7 +221,7 @@ Mount `overlay.View(cx)` above your `Canvas` inside a `core.Stack`. Anchors that
 
 Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schema `https://nsgo.games/schemas/screen.v1.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
 
-A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`):
+A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`):
 
 - **Anchors and safe areas:** set `anchor` to one of nine points (`top_left`, `top_center`, `top_right`, `center_left`, `center`, `center_right`, `bottom_left`, `bottom_center`, `bottom_right`) or `fill`, `offset` (`x`, `y` inset inward from right/bottom edges), and `safeArea` (defaults to `true` for non-fill anchors and `false` for `fill`).
 - **Sizing and localized text:** store localization keys in `textKey` (never literal strings), use `sizeMode: fixed` with `width` or `sizeMode: fit_text` to grow with localized text on `label` and `button` nodes, and style nodes with the fields their type supports (listed below).
@@ -243,6 +243,8 @@ Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `hei
 | `touch_stick` | `touchHitSize`, `textColor` (knob color) |
 | `touch_button` | `textKey`, `fontSize`, `textColor`, `focusOrder`, `touchHitSize` |
 | `image_progress` | `under`, `progress`, `over`, `fill`, `startAngle`, `span`, `min`, `max`, `value` |
+| `prompt` | `action`, `label`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
+| `action_bar` | `actions`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
 
 Build a parsed screen into a `gameui.Root` and `SpatialNavigator` at runtime with `BuildScreen`:
 
@@ -267,7 +269,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 })
 ```
 
-Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`. Device filtering is kept separate from each widget's `Hidden` field, so application-controlled visibility survives a device-class update.
+Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`. Use `screen.SetHidden(id, hidden)` to record application-controlled visibility for a node, including while a `deviceClasses` filter hides it. Device filtering is kept separate from each widget's `Hidden` field, so application-controlled visibility survives a device-class update. Direct writes to a restricted widget's `Hidden` field are observed while that node matches the current device class. Use `SetHidden` for writes made while the node is filtered out.
 
 ### Screen-file reconnect overlay
 
@@ -297,24 +299,35 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 `titleKey` and `messageKey` select localized copy and default to the panel's English title and message when omitted. `promptAction` selects a prompt-table entry by action. The game keeps stepping input and updates `waiting` according to its recovery policy.
 
+### Input binding prompts
+
+A `prompt` displays the current binding of one `action`. Its optional `label` is a localization key for the caption beside the binding. An `action_bar` displays the screen's `actions` in authored order, with each binding beside its action name. Give each screen its own list of actions to display.
+
+Pass the game's live `*input.Actions`, `*input.DeviceTracker`, and `*input.PromptTable` with a glyph set through `ScreenBuildOptions.Actions`, `DeviceTracker`, and `Prompts`. Layout and drawing refresh the prompts from the current device, bindings, and input context. A nil `DeviceTracker` uses the keyboard. `PromptSprites` can resolve a glyph's `Icon` key to an image and source rectangle. A missing image falls back to text from the prompt. The [placeholder pack](placeholder.md#loading-it-in-code) ships a CC0 glyph set and matching atlas.
+
+See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a macOS run of the Platformer template, the jump prompt shows K after a rebind and Cross after PlayStation input becomes active. [Original HUD](../screenshots/input-prompts/before.png), [keyboard K](../screenshots/input-prompts/keyboard-k.png), [PlayStation Cross](../screenshots/input-prompts/playstation-cross.png).
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
 `game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project and reports the file, line, and node for:
 
 - touch areas under `44 pt` on phones and tablets;
 - localized text that overflows its box in any project locale at the four reference sizes (`Phone 19.5:9 (notch)`, `Tablet 4:3`, `Desktop 16:9`, `Ultrawide 21:9`), accounting for full-width CJK glyphs;
-- a `textKey`, `titleKey`, or `messageKey` missing from any project locale string table;
+- a `textKey`, `titleKey`, `messageKey`, or `prompt.label` missing from any project locale string table;
 - text under `4.5:1` WCAG contrast against its fill;
 - missing `sprite` images or atlas frames;
+- actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes.
 
-`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
 
 ## Text scale (`TextScale`)
 
 `Theme.TextScale` and `Root.TextScale` multiply every widget font size during layout and drawing: the theme's default `Font` and a widget's own `Font.Size`, including a screen file's `fontSize`, so labels, buttons, toggles, sliders, progress bars, lists and touch buttons grow and re-measure while explicit widget sizes and touch targets stay as they are. The scale is clamped to `MinTextScale`–`MaxTextScale` (1–2); `Root.TextScale` replaces the theme's when it is set, and `Root.SetTextScale` stores and returns the clamped value. A `BuiltScreen` takes it through `built.Root.SetTextScale`.
 
 `ScreenCheckOptions.TextScale` names the largest scale the game supports. `CheckScreen` then lays the screen out at that scale as well as the theme's own and reports a `text_overflow` that appears only at the larger one with the scale in its message (`at text scale 200%`).
+
+When a game uses readable fallback text for prompt bindings, pass `ScreenCheckOptions.PromptFallback` with the binding prefix for each action, such as `"[Space] "`. The checker includes that prefix when measuring a prompt without an icon. Return an empty string when the runtime always resolves an icon for that action.
 
 The settings menu applies the player's `TextScale` setting to its own theme font across the complete validated `save.MinCaptionScale`–`save.MaxCaptionScale` range (`0.5`–`3.0`), including the 200% and 300% choices. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest scale those roots support.
 
