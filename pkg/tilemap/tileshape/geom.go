@@ -87,8 +87,11 @@ func buildCellPoly(orient tilemap.Orientation, staggerAxis tilemap.StaggerAxis, 
 	case tilemap.OrientationHexagonal:
 		if staggerAxis == tilemap.StaggerX {
 			s := hexSide
-			if s <= 0 {
+			if !(s > 0) || math.IsInf(s, 0) {
 				s = tw / 2
+			}
+			if s > tw {
+				s = tw
 			}
 			return []vec{
 				{(tw - s) / 2, 0},
@@ -100,8 +103,11 @@ func buildCellPoly(orient tilemap.Orientation, staggerAxis tilemap.StaggerAxis, 
 			}
 		}
 		s := hexSide
-		if s <= 0 {
+		if !(s > 0) || math.IsInf(s, 0) {
 			s = th / 2
+		}
+		if s > th {
+			s = th
 		}
 		return []vec{
 			{tw / 2, 0},

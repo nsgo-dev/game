@@ -71,15 +71,25 @@ func TestTilesetV2AddAndFlips(t *testing.T) {
 	if !ok || flipped.VelocityX != -60 {
 		t.Fatalf("flipped TilePhysics VelocityX = %v, want -60", flipped.VelocityX)
 	}
-	// Check angular velocity flip under horizontal mirror.
+	// Check angular velocity flip under horizontal mirror, diagonal transpose, and 90-degree rotation.
 	ts.TilePhysics[1]["world"] = tilemap.TilePhysics{
 		Shapes:          tp.Shapes,
 		VelocityX:       60,
+		VelocityY:       10,
 		AngularVelocity: 2.5,
 	}
 	flippedAng, _ := m.TilePhysics(2|tilemap.FlipHorizontal, "world")
-	if flippedAng.VelocityX != -60 || flippedAng.AngularVelocity != -2.5 {
-		t.Fatalf("flipped angular = (%v, %v), want (-60, -2.5)", flippedAng.VelocityX, flippedAng.AngularVelocity)
+	if flippedAng.VelocityX != -60 || flippedAng.VelocityY != 10 || flippedAng.AngularVelocity != -2.5 {
+		t.Fatalf("flipped horizontal = (%v, %v, %v), want (-60, 10, -2.5)", flippedAng.VelocityX, flippedAng.VelocityY, flippedAng.AngularVelocity)
+	}
+	flippedDiag, _ := m.TilePhysics(2|tilemap.FlipDiagonal, "world")
+	if flippedDiag.VelocityX != 10 || flippedDiag.VelocityY != 60 || flippedDiag.AngularVelocity != -2.5 {
+		t.Fatalf("flipped diagonal = (%v, %v, %v), want (10, 60, -2.5)", flippedDiag.VelocityX, flippedDiag.VelocityY, flippedDiag.AngularVelocity)
+	}
+	// FlipDiagonal|FlipHorizontal is a proper 90-degree rotation (det=+1), preserving AngularVelocity sign.
+	flippedRot90, _ := m.TilePhysics(2|tilemap.FlipDiagonal|tilemap.FlipHorizontal, "world")
+	if flippedRot90.VelocityX != -10 || flippedRot90.VelocityY != 60 || flippedRot90.AngularVelocity != 2.5 {
+		t.Fatalf("flipped rot90 = (%v, %v, %v), want (-10, 60, 2.5)", flippedRot90.VelocityX, flippedRot90.VelocityY, flippedRot90.AngularVelocity)
 	}
 
 	// Navigation layers and flipped polygon.
@@ -109,8 +119,23 @@ func TestTilesetV2ValidationErrors(t *testing.T) {
 			want: "version 2",
 		},
 		{
+			name: "v1 refuses empty physicsLayers",
+			yaml: "version: 1\ntileWidth: 16\ntileHeight: 16\nimage: a.png\ncolumns: 1\ntileCount: 1\nphysicsLayers: []\n",
+			want: "version 2",
+		},
+		{
 			name: "v1 refuses navigationLayers",
 			yaml: "version: 1\ntileWidth: 16\ntileHeight: 16\nimage: a.png\ncolumns: 1\ntileCount: 1\nnavigationLayers:\n  - name: ground\n",
+			want: "version 2",
+		},
+		{
+			name: "v1 refuses empty tile physics",
+			yaml: "version: 1\ntileWidth: 16\ntileHeight: 16\nimage: a.png\ncolumns: 1\ntileCount: 1\ntiles:\n  - id: 0\n    physics: {}\n",
+			want: "version 2",
+		},
+		{
+			name: "v1 refuses empty tile navigation",
+			yaml: "version: 1\ntileWidth: 16\ntileHeight: 16\nimage: a.png\ncolumns: 1\ntileCount: 1\ntiles:\n  - id: 0\n    navigation: {}\n",
 			want: "version 2",
 		},
 		{

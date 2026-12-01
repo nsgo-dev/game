@@ -121,7 +121,7 @@ func (w *RigidWorld) sweepFastBodies(starts []rigidPose, manifolds []rigidManifo
 	}
 	w.scratch.statics = statics
 	w.scratch.movers = movers
-	if len(statics) == 0 && !w.tilesActive() && (!hasBullet || len(movers) < 2) {
+	if len(statics) == 0 && !w.anyTilesActive() && (!hasBullet || len(movers) < 2) {
 		return
 	}
 	contacts := w.scratch.ccdContacts[:0]

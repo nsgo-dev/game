@@ -35,7 +35,7 @@ ctl.Step(in, v, slopes, platforms, dt)
 
 `View` 实现了 `physics.TileGrid`、`physics.TileGridOrigin`、`physics.TileGridLayers` 与 `physics.TileGridSurface`，返回的所有线段、斜坡和盒子都位于包含地图 `Origin` 的世界坐标中，因此同一个值可以传给 `physics.MoveAndSlide`、`CharacterBody.Move`、`platformer.Controller.Step`、`physics.World{Tiles: v}`（或 `World.TileLayers`）以及 `physics.RigidWorld{Tiles: v}`（或 `RigidWorld.TileLayers`）。`Options.Layers` 与 `Options.LayerNames` 选择参与碰撞的瓦片图层；两者都为空时所有瓦片图层都参与，包括之后追加到 `m.Layers` 的图层。
 
-设置 `Options.PhysicsLayer` 可针对版本 2 图块集（或带类型 Tiled 碰撞对象）中的单个命名物理层构建 `View`，或调用 `tileshape.NewPhysicsLayers(m, opts)` 为 `m` 图块集声明的每个物理层创建一个 `View`（未声明时回退到单个默认视图）。每个物理层视图通过 `TileLayers()` 报告碰撞 `Layer`/`Mask`（`View.Layer()` 返回完整的 `tilemap.TilesetPhysicsLayer`），通过 `TileSurfaceAt(col, row)` 暴露逐格材质与传送带表面速度，并可通过 `StaticRigidBodies()` 生成可直接加入 `RigidWorld` 的静态刚体（保留层、掩码、摩擦、弹性与表面速度）。
+设置 `Options.PhysicsLayer` 可针对版本 2 图块集（或带类型 Tiled 碰撞对象）中的单个命名物理层构建 `View`，或调用 `tileshape.NewPhysicsLayers(m, opts)` 为 `m` 图块集声明的每个物理层创建一个 `View`（未声明时返回 `nil`）。每个物理层视图通过 `TileLayers()` 报告碰撞 `Layer`/`Mask`，通过 `PhysicsLayer()` 返回所属物理层名称（并用 `Layer(name)` 构造同一地图其他物理层的兄弟视图），通过 `TileSurfaceAt(col, row)` 暴露逐格材质与传送带表面速度，并可通过 `StaticRigidBodies()` 生成可直接加入 `RigidWorld` 的静态刚体（保留层、掩码、摩擦、弹性与表面速度）。
 
 当格子中的瓦片带有 `TileSolid` 或 `TileOneWay`（来自 `SetFlags`、瓦片的 `solid` 或 `oneWay` 属性，或 `SetCellFlags` 覆盖，覆盖优先于该格的所有瓦片），或某个瓦片的形状填满整个格子时，该格整体参与碰撞。形状没有填满格子的瓦片通过形状参与碰撞：`TileFlagsAt` 对该格既不报告 `TileSolid` 也不报告 `TileOneWay`，形状的边成为斜坡。设置 `Options.ShapedSolid` 可把这类格子当作整块实心格报告，供只认识整格的代码使用，例如单独使用 `MoveAndSlide` 或 `World` 的射线检测。折线是角色可以站立的开放边：它是斜坡，但不属于轮廓和遮挡体，也不会让所在格子变成实心。
 
@@ -44,7 +44,7 @@ ctl.Step(in, v, slopes, platforms, dt)
 | `TileFlagsAt(col, row)` | 供物理使用的格子碰撞标志 |
 | `TileLayers()` | 视图的碰撞 `(layer, mask)` 位掩码，实现 `physics.TileGridLayers` |
 | `TileSurfaceAt(col, row)` | 逐格材质（摩擦、弹性、材质路径）与恒定表面速度，实现 `physics.TileGridSurface` |
-| `Layer()` | 此视图解析后的 `tilemap.TilesetPhysicsLayer` 元数据 |
+| `PhysicsLayer()` / `Layer(name)` | 当前视图读取的物理层名称（默认层为 `""`），以及同一地图上指定物理层的兄弟 `*View` |
 | `Slopes()` | 实心形状朝上和竖直的边、单向形状朝上的边以及所有折线，作为 `physics.Slope` 线段 |
 | `AppendSlopesIn(dst, r)` | `r` 附近区块的斜坡，在大地图上只把附近的斜坡传给 `CharacterBody.Move` |
 | `Outline()` | 所有实心格子与实心形状的边界：去掉共享边、合并共线边，实心一侧在右 |

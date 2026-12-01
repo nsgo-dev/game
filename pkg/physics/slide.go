@@ -258,7 +258,7 @@ func (w *World) moveAndSlideCore(body *Body, dt time.Duration, opts MoveOptions,
 		}
 	}
 
-	if dst.OnFloor && carry.has && (carry.vx != 0 || carry.vy != 0) {
+	if dst.OnFloor && carry.has && (carry.vx != 0 || carry.vy != 0) && !math.IsNaN(carry.vx) && !math.IsInf(carry.vx, 0) && !math.IsNaN(carry.vy) && !math.IsInf(carry.vy, 0) {
 		dst.PlatformVelocity = core.Point{X: core.Points(carry.vx), Y: core.Points(carry.vy)}
 		carryDX := float64(float64(carry.vx*secs) * carry.remFrac)
 		carryDY := float64(float64(carry.vy*secs) * carry.remFrac)
@@ -809,8 +809,12 @@ func (w *World) sweepAll(
 			cand := sweepHullVsShape(cur, other.Shape, dx, dy, dLen, other.OneWay, cfg)
 			if cand.hit {
 				cand.body = other
-				cand.surfVX = float64(other.VX)
-				cand.surfVY = float64(other.VY)
+				if isFinite32(other.VX) {
+					cand.surfVX = float64(other.VX)
+				}
+				if isFinite32(other.VY) {
+					cand.surfVY = float64(other.VY)
+				}
 				keep(cand)
 			}
 		}
@@ -955,18 +959,35 @@ func (w *World) sweepAll(
 	return best
 }
 
+func rigidHasSurfaceVel(rb *RigidBody) bool {
+	if rb == nil || !rb.Static {
+		return false
+	}
+	return (rb.SurfaceVX != 0 && isFinite32(rb.SurfaceVX)) ||
+		(rb.SurfaceVY != 0 && isFinite32(rb.SurfaceVY)) ||
+		(rb.SurfaceAngularVel != 0 && isFinite32(rb.SurfaceAngularVel))
+}
+
 func rigidSurfaceVelocityAt(rb *RigidBody, px, py float64) (float64, float64) {
-	if rb == nil || (rb.SurfaceVX == 0 && rb.SurfaceVY == 0 && rb.SurfaceAngularVel == 0) {
+	if !rigidHasSurfaceVel(rb) {
 		return 0, 0
 	}
-	vx := float64(rb.SurfaceVX)
-	vy := float64(rb.SurfaceVY)
-	if rb.SurfaceAngularVel != 0 {
+	var vx, vy float64
+	if isFinite32(rb.SurfaceVX) {
+		vx = float64(rb.SurfaceVX)
+	}
+	if isFinite32(rb.SurfaceVY) {
+		vy = float64(rb.SurfaceVY)
+	}
+	if rb.SurfaceAngularVel != 0 && isFinite32(rb.SurfaceAngularVel) {
 		w := float64(rb.SurfaceAngularVel)
 		rx := px - float64(rb.X)
 		ry := py - float64(rb.Y)
 		vx -= float64(w * ry)
 		vy += float64(w * rx)
+	}
+	if math.IsNaN(vx) || math.IsInf(vx, 0) || math.IsNaN(vy) || math.IsInf(vy, 0) {
+		return 0, 0
 	}
 	return vx, vy
 }

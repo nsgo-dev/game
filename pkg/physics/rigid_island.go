@@ -299,10 +299,10 @@ func (w *RigidWorld) wakeDisturbed(areas []activeAreaEntry) {
 				}
 				continue
 			}
-			if a.fixed() && (a.movedSinceStep() || a.movingKinematic() || (a.Static && (a.SurfaceVX != 0 || a.SurfaceVY != 0 || a.SurfaceAngularVel != 0))) {
+			if a.fixed() && (a.movedSinceStep() || a.movingKinematic() || rigidHasSurfaceVel(a)) {
 				b.wakeIfSleeping()
 			}
-			if b.fixed() && (b.movedSinceStep() || b.movingKinematic() || (b.Static && (b.SurfaceVX != 0 || b.SurfaceVY != 0 || b.SurfaceAngularVel != 0))) {
+			if b.fixed() && (b.movedSinceStep() || b.movingKinematic() || rigidHasSurfaceVel(b)) {
 				a.wakeIfSleeping()
 			}
 		}

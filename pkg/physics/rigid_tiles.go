@@ -89,6 +89,19 @@ func (g *rigidTileGeom) cellRange(minX, minY, maxX, maxY float64) (minCol, minRo
 // tilesActive reports whether the current Step collides bodies with Tiles.
 func (w *RigidWorld) tilesActive() bool { return w.tileGeom.valid && w.Tiles != nil }
 
+// anyTilesActive reports whether the current Step collides bodies with Tiles or any entry of TileLayers.
+func (w *RigidWorld) anyTilesActive() bool {
+	if w.tilesActive() {
+		return true
+	}
+	for i := range w.TileLayers {
+		if w.TileLayers[i] != nil && i < len(w.tileLayerGeoms) && w.tileLayerGeoms[i].valid {
+			return true
+		}
+	}
+	return false
+}
+
 // isTileBody reports whether b is a static sentinel body standing for Tiles or an entry of TileLayers.
 func (w *RigidWorld) isTileBody(b *RigidBody) bool {
 	if b == nil {
@@ -242,16 +255,7 @@ func collidesWithTileSlot(b, tb *RigidBody) bool {
 
 // detectTileContacts appends to manifolds the contacts of every awake dynamic body with Tiles and TileLayers, prepared for solving, in body order and, for each body, in grid then row-major tile order.
 func (w *RigidWorld) detectTileContacts(manifolds []rigidManifold, h, subH float64) []rigidManifold {
-	anyActive := w.tilesActive()
-	if !anyActive {
-		for i := range w.TileLayers {
-			if w.TileLayers[i] != nil && i < len(w.tileLayerGeoms) && w.tileLayerGeoms[i].valid {
-				anyActive = true
-				break
-			}
-		}
-	}
-	if !anyActive {
+	if !w.anyTilesActive() {
 		return manifolds
 	}
 	// A one-way tile keeps holding a body it held on the last step, however deep the body has sunk.
@@ -358,13 +362,13 @@ func (w *RigidWorld) collideTilesOn(grid TileGrid, tb *RigidBody, g *rigidTileGe
 			if hasSurface {
 				surf := surfaceGrid.TileSurfaceAt(col, row)
 				cur.tileSurf = surf
-				if surf.HasFriction {
+				if surf.HasFriction && isFinite32(surf.Friction) {
 					cur.hasTileFriction = true
-					cur.tileFriction = float64(surf.Friction)
+					cur.tileFriction = max(0, float64(surf.Friction))
 				}
-				if surf.HasRestitution {
+				if surf.HasRestitution && isFinite32(surf.Restitution) {
 					cur.hasTileRestitution = true
-					cur.tileRestitution = float64(surf.Restitution)
+					cur.tileRestitution = min(1, max(0, float64(surf.Restitution)))
 				}
 				if tileSurfaceHasVelocity(surf) {
 					cur.hasSurfaceVel = true

@@ -555,10 +555,10 @@ func ValidateTileset(doc *TilesetDoc) error {
 		}
 	}
 	if doc.Version == TilesetFormatVersion {
-		if len(doc.PhysicsLayers) > 0 {
+		if doc.PhysicsLayers != nil {
 			return loaderr.Errorf("physicsLayers", "set version: 2 to declare physicsLayers, or remove physicsLayers", "tilemap: tileset: physicsLayers require version 2")
 		}
-		if len(doc.NavigationLayers) > 0 {
+		if doc.NavigationLayers != nil {
 			return loaderr.Errorf("navigationLayers", "set version: 2 to declare navigationLayers, or remove navigationLayers", "tilemap: tileset: navigationLayers require version 2")
 		}
 	}
@@ -692,10 +692,10 @@ func ValidateTileset(doc *TilesetDoc) error {
 			}
 		}
 		if doc.Version == TilesetFormatVersion {
-			if len(tile.Physics) > 0 {
+			if tile.Physics != nil {
 				return loaderr.Errorf(loaderr.Join(tp, "physics"), "set version: 2 to use per-tile physics layers, or remove physics", "tilemap: tileset: tile %d physics requires version 2", tile.ID)
 			}
-			if len(tile.Navigation) > 0 {
+			if tile.Navigation != nil {
 				return loaderr.Errorf(loaderr.Join(tp, "navigation"), "set version: 2 to use per-tile navigation layers, or remove navigation", "tilemap: tileset: tile %d navigation requires version 2", tile.ID)
 			}
 		}
@@ -976,7 +976,7 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 	if len(doc.NavigationLayers) > 0 {
 		ts.NavigationLayers = make([]TilesetNavigationLayer, len(doc.NavigationLayers))
 		for i, nl := range doc.NavigationLayers {
-			ts.NavigationLayers[i] = TilesetNavigationLayer{Name: nl.Name, Flags: nl.Flags}
+			ts.NavigationLayers[i] = TilesetNavigationLayer(nl)
 		}
 	}
 

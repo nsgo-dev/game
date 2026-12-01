@@ -111,20 +111,30 @@ func tileSurfaceAt(grid TileGrid, col, row int) TileSurface {
 }
 
 func tileSurfaceHasVelocity(s TileSurface) bool {
-	return s.VelocityX != 0 || s.VelocityY != 0 || s.AngularVelocity != 0
+	return (s.VelocityX != 0 && isFinite32(s.VelocityX)) ||
+		(s.VelocityY != 0 && isFinite32(s.VelocityY)) ||
+		(s.AngularVelocity != 0 && isFinite32(s.AngularVelocity))
 }
 
 // tileSurfaceVelocityAt computes the world-space velocity of a tile surface at point (px, py)
-// given the tile's center (cx, cy).
+// given the tile's center (cx, cy). Non-finite components are treated as zero.
 func tileSurfaceVelocityAt(s TileSurface, px, py, cx, cy float64) (float64, float64) {
-	vx := float64(s.VelocityX)
-	vy := float64(s.VelocityY)
-	if s.AngularVelocity != 0 {
+	var vx, vy float64
+	if isFinite32(s.VelocityX) {
+		vx = float64(s.VelocityX)
+	}
+	if isFinite32(s.VelocityY) {
+		vy = float64(s.VelocityY)
+	}
+	if s.AngularVelocity != 0 && isFinite32(s.AngularVelocity) {
 		w := float64(s.AngularVelocity)
 		rx := px - cx
 		ry := py - cy
 		vx -= float64(w * ry)
 		vy += float64(w * rx)
+	}
+	if math.IsNaN(vx) || math.IsInf(vx, 0) || math.IsNaN(vy) || math.IsInf(vy, 0) {
+		return 0, 0
 	}
 	return vx, vy
 }

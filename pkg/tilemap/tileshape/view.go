@@ -568,7 +568,7 @@ func (v *View) markCells(c0, r0, c1, r1 int) {
 // sync resets the cache when the map's size, tile size, Origin, orientation or layer count has changed, applies the map's tile changes since the last call, and reports whether the map has any cells.
 func (v *View) sync() bool {
 	m := v.m
-	if m == nil || m.Width <= 0 || m.Height <= 0 || m.TileWidth <= 0 || m.TileHeight <= 0 || unbounded(m) {
+	if m == nil || m.Width <= 0 || m.Height <= 0 || !(m.TileWidth > 0) || !(m.TileHeight > 0) || math.IsInf(float64(m.TileWidth), 0) || math.IsInf(float64(m.TileHeight), 0) || unbounded(m) {
 		v.chunks = nil
 		v.cols, v.rows = 0, 0
 		return false
@@ -689,6 +689,9 @@ func (v *View) chunkRange(r core.Bounds) (c0, r0, c1, r1 int, ok bool) {
 		return 0, 0, 0, 0, false
 	}
 	if v.orient != tilemap.OrientationOrthogonal {
+		if r.Size.Width < 0 || r.Size.Height < 0 {
+			return 0, 0, 0, 0, false
+		}
 		x0, y0 := float64(r.Origin.X), float64(r.Origin.Y)
 		x1, y1 := x0+float64(r.Size.Width), y0+float64(r.Size.Height)
 		if math.IsNaN(x0+y0+x1+y1) || math.IsInf(x0+y0+x1+y1, 0) {

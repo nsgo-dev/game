@@ -325,4 +325,37 @@ func TestIsometricStaggeredAndHexCollisionOutlines(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("hex stagger even, oversized HexSideLength, and negative bounds", func(t *testing.T) {
+		m := tilemap.New(4, 4, 32, 32)
+		m.Orientation = tilemap.OrientationHexagonal
+		m.StaggerAxis = tilemap.StaggerY
+		m.StaggerIndex = tilemap.StaggerEven
+		m.HexSideLength = 64 // exceeds tileHeight=32; clamped cleanly without self-intersection
+		m.Origin = core.Point{X: -64, Y: -64}
+		m.SetFlags(1, tilemap.TileSolid)
+		data := make([]uint32, 16)
+		data[1*4+1] = 1
+		m.Layers = append(m.Layers, tilemap.NewTileLayer("hex", 4, 4, data))
+
+		v := tileshape.New(m, tileshape.Options{})
+		if shapes := v.StaticShapes(); len(shapes) == 0 {
+			t.Fatalf("expected valid static shape for clamped HexSideLength")
+		}
+		// Negative size bounds should yield no shapes.
+		if got := v.AppendStaticShapesIn(nil, core.Bounds{
+			Origin: core.Point{X: -64, Y: -64},
+			Size:   core.Size{Width: -10, Height: 64},
+		}); len(got) != 0 {
+			t.Fatalf("negative-width bounds returned %d shapes, want 0", len(got))
+		}
+		// Valid bounds around negative Origin finds the tile.
+		center := m.TileToWorld(1, 1)
+		if got := v.AppendStaticShapesIn(nil, core.Bounds{
+			Origin: core.Point{X: center.X - 32, Y: center.Y - 32},
+			Size:   core.Size{Width: 64, Height: 64},
+		}); len(got) == 0 {
+			t.Fatalf("expected shapes around negative-origin hex center %v", center)
+		}
+	})
 }

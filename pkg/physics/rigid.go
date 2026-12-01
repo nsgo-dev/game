@@ -1205,8 +1205,8 @@ func prepareManifold(m *rigidManifold, h, subH float64) {
 	tx, ty := -ny, nx
 	invMA, invIA := float64(a.InvMass), float64(a.InvInertia)
 	invMB, invIB := float64(b.InvMass), float64(b.InvInertia)
-	bodySurfA := a.Static && (a.SurfaceVX != 0 || a.SurfaceVY != 0 || a.SurfaceAngularVel != 0)
-	bodySurfB := b.Static && (b.SurfaceVX != 0 || b.SurfaceVY != 0 || b.SurfaceAngularVel != 0)
+	bodySurfA := rigidHasSurfaceVel(a)
+	bodySurfB := rigidHasSurfaceVel(b)
 	if bodySurfA || bodySurfB {
 		m.hasSurfaceVel = true
 	}

@@ -373,3 +373,102 @@ func TestRigidWorldTileLayersConveyorAndMaterials(t *testing.T) {
 		t.Fatalf("ball on 0-restitution tile should stay near floor, got Y=%v", deadBall.Y)
 	}
 }
+
+func TestRigidWorldTileLayersBulletCCD(t *testing.T) {
+	const (
+		layerPlayer = physics.LayerMask(1 << 0)
+		layerEnemy  = physics.LayerMask(1 << 1)
+		layerFence  = physics.LayerMask(1 << 2)
+	)
+	const dt = time.Second / 60
+
+	fenceGrid := &layeredSurfaceGrid{
+		Grid:  physics.NewGrid(20, 10, 16, 16),
+		layer: layerFence,
+		mask:  layerEnemy,
+	}
+	fenceGrid.FillRect(6, 0, 1, 10, physics.TileSolid) // thin 16px wall at X=[96, 112)
+
+	rw := &physics.RigidWorld{
+		TileLayers: []physics.TileGrid{fenceGrid},
+	}
+	enemyBullet := physics.NewRigidCircle(32, 80, 5, 1)
+	enemyBullet.Bullet = true
+	enemyBullet.Layer = layerEnemy
+	enemyBullet.Mask = physics.LayerAll
+	enemyBullet.VX = 6000 // 100 px/step — tunnels without CCD!
+
+	playerBullet := physics.NewRigidCircle(32, 80, 5, 1)
+	playerBullet.Bullet = true
+	playerBullet.Layer = layerPlayer
+	playerBullet.Mask = physics.LayerAll
+	playerBullet.VX = 6000
+
+	rw.AddBody(enemyBullet, playerBullet)
+	rw.Step(dt)
+	if enemyBullet.X > 96 {
+		t.Fatalf("enemy bullet tunneled through TileLayers wall at X=96, got X=%v", enemyBullet.X)
+	}
+	if playerBullet.X <= 112 {
+		t.Fatalf("player bullet should pass through enemy-only TileLayers wall, got X=%v", playerBullet.X)
+	}
+}
+
+func TestTileSurfaceNaNInfAndClampingGuards(t *testing.T) {
+	const dt = time.Second / 60
+	nan32 := float32(math.NaN())
+	inf32 := float32(math.Inf(1))
+
+	badGrid := &layeredSurfaceGrid{
+		Grid:     physics.NewGrid(10, 8, 16, 16),
+		surfaces: map[[2]int]physics.TileSurface{},
+	}
+	badGrid.FillRect(0, 5, 10, 1, physics.TileSolid) // Y=80
+	for col := 0; col < 10; col++ {
+		badGrid.surfaces[[2]int{col, 5}] = physics.TileSurface{
+			VelocityX:       nan32,
+			VelocityY:       inf32,
+			AngularVelocity: nan32,
+			Friction:        nan32,
+			HasFriction:     true,
+			Restitution:     5.0, // clamped to 1.0
+			HasRestitution:  true,
+		}
+	}
+
+	// MoveAndSlide stays finite.
+	b := physics.NewBoxBody(32, 68, 12, 12)
+	b.VY = 120
+	physics.MoveAndSlide(b, badGrid, dt)
+	if math.IsNaN(float64(b.Shape.Box.X)) || math.IsInf(float64(b.Shape.Box.X), 0) ||
+		math.IsNaN(float64(b.Shape.Box.Y)) || math.IsInf(float64(b.Shape.Box.Y), 0) {
+		t.Fatalf("MoveAndSlide produced non-finite position: %+v", b.Shape.Box)
+	}
+
+	// World.MoveAndSlideWith stays finite and reports zero PlatformVelocity.
+	w := &physics.World{Tiles: badGrid}
+	wb := physics.NewBoxBody(32, 68, 12, 12)
+	wb.VY = 120
+	w.Add(wb)
+	res := w.MoveAndSlideWith(wb, dt, physics.MoveOptions{})
+	if math.IsNaN(float64(wb.Shape.Box.X)) || math.IsNaN(float64(wb.Shape.Box.Y)) ||
+		math.IsNaN(float64(res.PlatformVelocity.X)) || math.IsNaN(float64(res.PlatformVelocity.Y)) {
+		t.Fatalf("World.MoveAndSlideWith produced non-finite state: box=%+v pv=%+v", wb.Shape.Box, res.PlatformVelocity)
+	}
+
+	// RigidWorld stays finite and clamps restitution to [0, 1] (no energy explosion from Restitution=5.0).
+	rw := &physics.RigidWorld{GravityY: 600, Tiles: badGrid}
+	rb := physics.NewRigidCircle(48, 40, 6, 1)
+	rw.AddBody(rb)
+	for range 90 {
+		rw.Step(dt)
+		if math.IsNaN(float64(rb.X)) || math.IsInf(float64(rb.X), 0) ||
+			math.IsNaN(float64(rb.Y)) || math.IsInf(float64(rb.Y), 0) ||
+			math.IsNaN(float64(rb.VX)) || math.IsNaN(float64(rb.VY)) {
+			t.Fatalf("RigidWorld produced non-finite body state: pos=(%v,%v) vel=(%v,%v)", rb.X, rb.Y, rb.VX, rb.VY)
+		}
+		if rb.Y < 20 {
+			t.Fatalf("clamped restitution should not gain energy above drop height Y=40, got Y=%v", rb.Y)
+		}
+	}
+}
