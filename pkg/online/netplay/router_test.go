@@ -6,6 +6,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -625,5 +627,157 @@ func TestRouterGeneratedWireCodecIntegration(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("decoded = %+v, want %+v", got, want)
+	}
+}
+
+func TestRouterClosedLifecycle(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	txA := hub.AddPeer(1)
+	txB := hub.AddPeer(2)
+	rA := netplay.NewRouter(txA)
+	rB := netplay.NewRouter(txB)
+
+	calls := 0
+	netplay.Handle(rB, chatEmoteID, func(from netplay.PeerID, m *chatEmoteMsg) error {
+		calls++
+		// Close the router mid-Poll on the first packet.
+		return rB.Close()
+	})
+
+	for i := uint32(1); i <= 3; i++ {
+		if err := netplay.Send(rA, 2, netplay.ChannelReliableOrdered, chatEmoteID, &chatEmoteMsg{Code: i}); err != nil {
+			t.Fatalf("Send %d: %v", i, err)
+		}
+	}
+
+	if got := rB.Poll(); got != 1 {
+		t.Fatalf("Poll() = %d, want 1 (should stop after handler closes router)", got)
+	}
+	if calls != 1 {
+		t.Fatalf("handler calls = %d, want 1", calls)
+	}
+	// Polling again after Close must not drain or count remaining packets as unknown/malformed.
+	if got := rB.Poll(); got != 0 {
+		t.Fatalf("Poll() after Close = %d, want 0", got)
+	}
+
+	// Registering a new handler after Close must stay closed.
+	afterCloseCalled := false
+	rB.HandleRaw(3999, func(netplay.MessageID, netplay.Packet) error {
+		afterCloseCalled = true
+		return nil
+	})
+
+	validPkt := netplay.Packet{
+		From:    1,
+		Channel: netplay.ChannelReliableOrdered,
+		Payload: netplay.AppendEnvelope(nil, 3999, []byte("late")),
+	}
+	if err := rB.Dispatch(validPkt); !errors.Is(err, netplay.ErrClosed) {
+		t.Fatalf("Dispatch(valid) after Close = %v, want ErrClosed", err)
+	}
+	if afterCloseCalled {
+		t.Fatal("handler registered after Close ran on Dispatch")
+	}
+	if err := rB.Dispatch(netplay.Packet{From: 1, Payload: nil}); !errors.Is(err, netplay.ErrClosed) {
+		t.Fatalf("Dispatch(malformed) after Close = %v, want ErrClosed", err)
+	}
+	if st := rB.Stats(); st.UnknownIDs != 0 || st.Malformed != 0 || st.Dispatched != 1 {
+		t.Fatalf("Stats() after Close = %+v, want Dispatched=1 UnknownIDs=0 Malformed=0", st)
+	}
+}
+
+func TestRouterConcurrentDispatchRaceFree(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	r := netplay.NewRouter(hub.AddPeer(1))
+	_ = hub.AddPeer(2)
+
+	var handled atomic.Uint64
+	var mismatch atomic.Uint64
+	netplay.Handle(r, chatSayID, func(from netplay.PeerID, m *chatSayMsg) error {
+		if uint64(m.Channel) != uint64(from) || len(m.Body) != int(from) {
+			mismatch.Add(1)
+		}
+		handled.Add(1)
+		return nil
+	})
+	sub := r.Sub(netplay.KindReplication)
+
+	const workers = 6
+	const iters = 100
+	var wg sync.WaitGroup
+	for w := 1; w <= workers; w++ {
+		w := w
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			payload := netplay.AppendEnvelope(nil, chatSayID, (&chatSayMsg{
+				Channel: uint16(w),
+				Body:    bytes.Repeat([]byte{byte('a' + w)}, w),
+			}).AppendWire(nil))
+			subPayload := netplay.AppendEnvelope(nil, netplay.KindReplication, []byte{byte(w)})
+			for range iters {
+				if err := r.Dispatch(netplay.Packet{
+					From:    netplay.PeerID(w),
+					Channel: netplay.ChannelReliableOrdered,
+					Payload: payload,
+				}); err != nil {
+					t.Errorf("Dispatch chatSay: %v", err)
+				}
+				if err := r.Dispatch(netplay.Packet{
+					From:    netplay.PeerID(w),
+					Channel: netplay.ChannelUnreliable,
+					Payload: subPayload,
+				}); err != nil {
+					t.Errorf("Dispatch sub: %v", err)
+				}
+				_ = r.Stats()
+				_ = netplay.Send(r, 2, netplay.ChannelReliableOrdered, chatEmoteID, &chatEmoteMsg{Code: uint32(w)})
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := handled.Load(); got != workers*iters {
+		t.Fatalf("handled = %d, want %d", got, workers*iters)
+	}
+	if mismatch.Load() != 0 {
+		t.Fatalf("detected %d corrupted concurrent decodes", mismatch.Load())
+	}
+	subCount := 0
+	for {
+		if _, ok := sub.Recv(); !ok {
+			break
+		}
+		subCount++
+	}
+	if subCount == 0 {
+		t.Fatal("expected packets queued in SubTransport")
+	}
+}
+
+type panickingEncoder struct{}
+
+func (p *panickingEncoder) AppendWire(_ []byte) []byte {
+	panic("boom")
+}
+
+func TestRouterSendPanicUnlocks(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	rA := netplay.NewRouter(hub.AddPeer(1))
+	_ = hub.AddPeer(2)
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected panic from panickingEncoder")
+			}
+		}()
+		_ = netplay.Send(rA, 2, netplay.ChannelReliableOrdered, chatEmoteID, &panickingEncoder{})
+	}()
+
+	// Subsequent Send must not deadlock.
+	if err := netplay.Send(rA, 2, netplay.ChannelReliableOrdered, chatEmoteID, &chatEmoteMsg{Code: 7}); err != nil {
+		t.Fatalf("Send after panic failed: %v", err)
 	}
 }

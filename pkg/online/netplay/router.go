@@ -116,7 +116,7 @@ type Router struct {
 	tx Transport
 
 	mu          sync.RWMutex
-	closed      bool
+	closed      atomic.Bool
 	reserved    [ReservedMessageIDMax + 1]*routeEntry
 	routes      map[MessageID]*routeEntry
 	middlewares []Middleware
@@ -216,15 +216,16 @@ func (r *Router) Sub(id MessageID) *SubTransport {
 	if r.lookupLocked(id) != nil {
 		panic(fmt.Sprintf("netplay: duplicate route for message ID %d", id))
 	}
+	closed := r.closed.Load()
 	sub := &SubTransport{
 		router: r,
 		id:     id,
-		closed: r.closed,
+		closed: closed,
 	}
 	entry := &routeEntry{
 		id:     id,
 		sub:    sub,
-		closed: r.closed,
+		closed: closed,
 		base: func(_ MessageID, pkt Packet) error {
 			sub.enqueue(pkt)
 			return nil
@@ -256,8 +257,9 @@ func (r *Router) HandleRaw(id MessageID, fn Handler) {
 		panic(fmt.Sprintf("netplay: duplicate route for message ID %d", id))
 	}
 	entry := &routeEntry{
-		id:   id,
-		base: fn,
+		id:     id,
+		base:   fn,
+		closed: r.closed.Load(),
 	}
 	entry.wrapped = r.wrapLocked(entry.base)
 	r.storeLocked(id, entry)
@@ -268,8 +270,9 @@ func (r *Router) HandleRaw(id MessageID, fn Handler) {
 //
 // The router allocates one reusable value of T at registration time and decodes each
 // arriving packet into it before calling fn, so steady-state dispatch makes zero heap
-// allocations. Because the *T passed to fn is reused on the next packet of the same ID,
-// fn must copy any slice or data it retains past its return.
+// allocations. Access to the reusable value is serialized per message ID so concurrent
+// Dispatch calls remain race-free; because the *T passed to fn is reused on the next
+// packet of the same ID, fn must copy any slice or data it retains past its return.
 //
 // Handle panics if r or fn is nil, if id is 0 or in the reserved range 1..15, or if id
 // is already registered.
@@ -280,9 +283,12 @@ func Handle[T any, PT interface {
 	if fn == nil {
 		panic("netplay: router handler must not be nil")
 	}
+	var mu sync.Mutex
 	var msg T
 	ptr := PT(&msg)
 	r.HandleRaw(id, func(_ MessageID, pkt Packet) error {
+		mu.Lock()
+		defer mu.Unlock()
 		n, err := ptr.DecodeWire(pkt.Payload)
 		if err != nil {
 			return err
@@ -310,18 +316,15 @@ func Send[T any, PT interface {
 	if msg == nil {
 		return ErrInvalidPacket
 	}
-	r.mu.RLock()
-	closed := r.closed
-	r.mu.RUnlock()
-	if closed {
+	if r.closed.Load() {
 		return ErrClosed
 	}
 	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
 	buf := binary.AppendUvarint(r.sendBuf[:0], uint64(id))
 	buf = msg.AppendWire(buf)
 	err := r.tx.Send(to, ch, buf)
 	r.recycleSendBufLocked(buf)
-	r.sendMu.Unlock()
 	return err
 }
 
@@ -333,17 +336,14 @@ func (r *Router) SendRaw(to PeerID, ch Channel, id MessageID, payload []byte) er
 	if id == 0 {
 		return ErrInvalidMessageID
 	}
-	r.mu.RLock()
-	closed := r.closed
-	r.mu.RUnlock()
-	if closed {
+	if r.closed.Load() {
 		return ErrClosed
 	}
 	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
 	buf := AppendEnvelope(r.sendBuf[:0], id, payload)
 	err := r.tx.Send(to, ch, buf)
 	r.recycleSendBufLocked(buf)
-	r.sendMu.Unlock()
 	return err
 }
 
@@ -355,17 +355,14 @@ func (r *Router) SendManyRaw(peers []PeerID, ch Channel, id MessageID, payload [
 	if id == 0 {
 		return append([]PeerID(nil), peers...), ErrInvalidMessageID
 	}
-	r.mu.RLock()
-	closed := r.closed
-	r.mu.RUnlock()
-	if closed {
+	if r.closed.Load() {
 		return append([]PeerID(nil), peers...), ErrClosed
 	}
 	r.sendMu.Lock()
+	defer r.sendMu.Unlock()
 	buf := AppendEnvelope(r.sendBuf[:0], id, payload)
 	failed, err = SendMany(r.tx, peers, ch, buf)
 	r.recycleSendBufLocked(buf)
-	r.sendMu.Unlock()
 	return failed, err
 }
 
@@ -387,6 +384,9 @@ func (r *Router) Poll() int {
 	}
 	dispatched := 0
 	for {
+		if r.closed.Load() {
+			return dispatched
+		}
 		pkt, ok := r.tx.Recv()
 		if !ok {
 			return dispatched
@@ -399,8 +399,9 @@ func (r *Router) Poll() int {
 
 // Dispatch decodes the envelope of a single already-received packet and dispatches it
 // through r's middleware to its registered handler or Sub view.
-// It returns ErrInvalidPacket for malformed envelopes, ErrUnknownMessageID when no
-// route is registered for the decoded ID, or the error returned by middleware/handler.
+// It returns ErrClosed when r is nil or closed, ErrInvalidPacket for malformed envelopes,
+// ErrUnknownMessageID when no route is registered for the decoded ID, or the error
+// returned by middleware/handler.
 func (r *Router) Dispatch(pkt Packet) error {
 	if r == nil {
 		return ErrClosed
@@ -410,6 +411,9 @@ func (r *Router) Dispatch(pkt Packet) error {
 }
 
 func (r *Router) dispatch(pkt Packet) (matched bool, err error) {
+	if r.closed.Load() {
+		return false, ErrClosed
+	}
 	id, payload, err := DecodeEnvelope(pkt.Payload)
 	if err != nil {
 		r.malformed.Add(1)
@@ -417,6 +421,10 @@ func (r *Router) dispatch(pkt Packet) (matched bool, err error) {
 	}
 
 	r.mu.RLock()
+	if r.closed.Load() {
+		r.mu.RUnlock()
+		return false, ErrClosed
+	}
 	entry := r.lookupLocked(id)
 	var wrapped Handler
 	var onError func(MessageID, Packet, error)
@@ -462,7 +470,7 @@ func (r *Router) Close() error {
 		return nil
 	}
 	r.mu.Lock()
-	r.closed = true
+	r.closed.Store(true)
 	for i := MessageID(1); i <= ReservedMessageIDMax; i++ {
 		if e := r.reserved[i]; e != nil {
 			e.closed = true
