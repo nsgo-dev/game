@@ -102,7 +102,7 @@ func TestCanvasDrawsArena(t *testing.T) {
 }
 
 func TestCanvasResolutionScaleFollowsDeviceQuality(t *testing.T) {
-	lowApp := nsgotest.Start(t, Root, nsgotest.Environment(core.Environment{
+	lowApp := startTapApp(t, nsgotest.Environment(core.Environment{
 		OS:          core.OSAndroid,
 		Idiom:       core.IdiomPhone,
 		DeviceModel: "Samsung SM-A045F",
@@ -112,7 +112,7 @@ func TestCanvasResolutionScaleFollowsDeviceQuality(t *testing.T) {
 		t.Fatalf("low-end Android canvas resolution scale = %v, want 0.5", got)
 	}
 
-	highApp := nsgotest.Start(t, Root, nsgotest.Environment(core.Environment{
+	highApp := startTapApp(t, nsgotest.Environment(core.Environment{
 		OS:          core.OSIOS,
 		Idiom:       core.IdiomPhone,
 		DeviceModel: "iPhone15,2",
