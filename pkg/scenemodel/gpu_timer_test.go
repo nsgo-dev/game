@@ -143,4 +143,40 @@ func TestRendererGPUTimerLabelsPassesAndPopulatesRenderStats(t *testing.T) {
 	if stats.GPUMs <= 0 {
 		t.Errorf("stats.GPUMs = %v, want > 0", stats.GPUMs)
 	}
+
+	// Frame 2 submission + Frame 3 PrepareScene must not mutate Frame 2's returned stats.Passes.
+	enc2 := dev.BeginEncoder()
+	r.RecordScene(enc2, passDesc)
+	dev.Submit(enc2.Finish())
+	sr.WaitIdle()
+	stats3, err := r.PrepareScene(cam)
+	if err != nil {
+		t.Fatalf("PrepareScene frame 3: %v", err)
+	}
+	if len(stats3.Passes) != len(wantLabels) || stats3.Passes[0].Frame != 2 {
+		t.Fatalf("frame 3 stats.Passes = %+v, want frame 2 results", stats3.Passes)
+	}
+	if stats.Passes[0].Frame != 1 {
+		t.Fatalf("previous stats.Passes[0].Frame mutated to %d, want 1 (slice aliasing bug)", stats.Passes[0].Frame)
+	}
+
+	// Detaching the timer via SetGPUTimer(nil) clears it and returns to untimed rendering.
+	r.SetGPUTimer(nil)
+	if r.GPUTimer() != nil {
+		t.Fatal("SetGPUTimer(nil) did not clear timer")
+	}
+	statsUntimed, err := r.PrepareScene(cam)
+	if err != nil {
+		t.Fatalf("PrepareScene untimed: %v", err)
+	}
+	if len(statsUntimed.Passes) != 0 || statsUntimed.GPUMs != 0 {
+		t.Fatalf("expected no GPU timings after SetGPUTimer(nil), got GPUMs=%v Passes=%+v", statsUntimed.GPUMs, statsUntimed.Passes)
+	}
+	enc3 := dev.BeginEncoder()
+	r.RecordScene(enc3, passDesc)
+	dev.Submit(enc3.Finish())
+	sr.WaitIdle()
+	if err := sr.LastError(); err != nil {
+		t.Fatalf("untimed software error: %v", err)
+	}
 }

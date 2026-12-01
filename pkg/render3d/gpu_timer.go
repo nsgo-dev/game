@@ -20,6 +20,14 @@ func (p PassTime) Ms() float64 {
 	return float64(p.Duration) / float64(time.Millisecond)
 }
 
+const (
+	// maxGPUTimerLabels caps distinct pass labels pooled by a single GPUTimer so
+	// dynamic/high-cardinality labels cannot leak unbounded timestamp queries.
+	maxGPUTimerLabels = 128
+	// maxGPUTimerQueriesPerLabel caps repeated occurrences of one label per frame.
+	maxGPUTimerQueriesPerLabel = 64
+)
+
 type gpuTimerSlot struct {
 	label   string
 	queries []*gpu.TimestampQuery
@@ -132,14 +140,27 @@ func (t *GPUTimer) Pass(label string) *gpu.TimestampQuery {
 
 	idx, ok := t.slotIndex[label]
 	if !ok {
+		if len(t.slots) >= maxGPUTimerLabels {
+			return nil
+		}
+		q, err := t.dev.CreateTimestampQuery(t.cx, label)
+		if err != nil {
+			return nil
+		}
 		idx = len(t.slots)
 		t.slotIndex[label] = idx
-		t.slots = append(t.slots, gpuTimerSlot{label: label})
+		t.slots = append(t.slots, gpuTimerSlot{
+			label:   label,
+			queries: []*gpu.TimestampQuery{q},
+			uses:    1,
+		})
+		t.activeOrder = append(t.activeOrder, idx)
+		return q
 	}
 	slot := &t.slots[idx]
 	occ := slot.uses
-	if occ == 0 {
-		t.activeOrder = append(t.activeOrder, idx)
+	if occ >= maxGPUTimerQueriesPerLabel {
+		return nil
 	}
 	if occ >= len(slot.queries) {
 		q, err := t.dev.CreateTimestampQuery(t.cx, label)
@@ -147,6 +168,9 @@ func (t *GPUTimer) Pass(label string) *gpu.TimestampQuery {
 			return nil
 		}
 		slot.queries = append(slot.queries, q)
+	}
+	if occ == 0 {
+		t.activeOrder = append(t.activeOrder, idx)
 	}
 	slot.uses++
 	return slot.queries[occ]
@@ -262,9 +286,12 @@ func (t *GPUTimer) collect() {
 	if !hasData {
 		// Fallback for frames where every pass completed in 0 ns (for example on a
 		// coarse software timer). Checking Timings() on an empty query allocates 0 bytes.
-		s0 := &t.slots[primary[0]]
-		if len(s0.queries) > 0 && s0.queries[0] != nil && len(s0.queries[0].Timings()) > 0 {
-			hasData = true
+		for _, idx := range primary {
+			s := &t.slots[idx]
+			if len(s.queries) > 0 && s.queries[0] != nil && len(s.queries[0].Timings()) > 0 {
+				hasData = true
+				break
+			}
 		}
 	}
 	if !hasData {
@@ -290,7 +317,9 @@ func (t *GPUTimer) collect() {
 			if q == nil {
 				continue
 			}
-			dur += q.LastDuration()
+			if d := q.LastDuration(); d > 0 {
+				dur += d
+			}
 			q.Reset()
 		}
 		if requirePositive && dur == 0 {

@@ -328,6 +328,9 @@ func (p *Profiler) RecordGPUPass(label string, dur time.Duration) {
 		p.mu.Unlock()
 		return
 	}
+	if p.gpuPassIndex == nil {
+		p.gpuPassIndex = make(map[string]int, 16)
+	}
 	id, ok := p.gpuPassIndex[label]
 	if !ok {
 		id = len(p.gpuPasses)

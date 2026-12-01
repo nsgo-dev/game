@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -1436,7 +1437,9 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	r.plan = r.queue.BuildWithOcclusion(viewProj, cam.Pos, r.items, occ)
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
-		r.plan.Stats.Passes = r.gpuTimer.Last()
+		if last := r.gpuTimer.Last(); len(last) > 0 {
+			r.plan.Stats.Passes = slices.Clone(last)
+		}
 		r.plan.Stats.GPUMs = r.gpuTimer.TotalMs()
 	}
 	return r.plan.Stats, nil
@@ -1581,7 +1584,7 @@ func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.Render
 		return
 	}
 	r.RecordShadows(target)
-	if r.gpuTimer == nil {
+	if !r.gpuTimer.Supported() {
 		pass := target.BeginRenderPass(desc)
 		if pass == nil {
 			return

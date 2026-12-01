@@ -2,6 +2,7 @@ package render3d_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +263,7 @@ func TestGPUTimerDesktopNonZeroPassTimes(t *testing.T) {
 	var (
 		timer      *render3d.GPUTimer
 		gotPasses  []render3d.PassTime
+		gotTotal   time.Duration
 		supported  bool
 		frameCount int
 	)
@@ -269,7 +271,7 @@ func TestGPUTimerDesktopNonZeroPassTimes(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return gpu.View(cx, gpu.ViewProps{
 			TestID: "gpu-timer-view",
-			Style:  core.Style{Width: core.Pt(128), Height: core.Pt(128)},
+			Style:  core.Style{Width: core.Pt(512), Height: core.Pt(512)},
 			OnReady: func(dev *gpu.Device) {
 				supported = dev.Capabilities().TimestampQueries
 				if !supported {
@@ -290,30 +292,41 @@ func TestGPUTimerDesktopNonZeroPassTimes(t *testing.T) {
 					return
 				}
 				frameCount++
-				if last := timer.Last(); len(last) > 0 && len(gotPasses) == 0 {
-					gotPasses = append([]render3d.PassTime(nil), last...)
+				if last := timer.Last(); len(last) > 0 && gotTotal == 0 {
+					gotPasses = append(gotPasses[:0], last...)
+					gotTotal = timer.TotalDuration()
 				}
 				timer.BeginFrame()
 				p1 := frame.BeginRenderPass(gpu.RenderPassDesc{TimestampQuery: timer.Pass("sky")})
 				p1.ClearColor(core.RGB(0x102030))
 				p1.End()
-				p2 := frame.BeginRenderPass(gpu.RenderPassDesc{TimestampQuery: timer.Pass("opaque")})
-				p2.ClearColor(core.RGB(0x405060))
-				p2.End()
+				// Issue enough clear work across repeated "opaque" passes that even coarse
+				// Windows software timers measure a non-zero duration.
+				for range 8 {
+					p2 := frame.BeginRenderPass(gpu.RenderPassDesc{TimestampQuery: timer.Pass("opaque")})
+					p2.ClearColor(core.RGB(0x405060))
+					p2.End()
+				}
 				frame.Submit()
 			},
 		})
-	}, nsgotest.Size(128, 128), nsgotest.ManualFrames())
+	}, nsgotest.Size(512, 512), nsgotest.ManualFrames())
 
-	for range 4 {
+	for range 8 {
 		app.Advance(16 * time.Millisecond)
+		if gotTotal > 0 {
+			break
+		}
 	}
 
 	if !supported {
 		t.Skip("device does not support GPU timestamp queries")
 	}
-	if len(gotPasses) == 0 && timer != nil {
-		gotPasses = append([]render3d.PassTime(nil), timer.Last()...)
+	if gotTotal == 0 && timer != nil {
+		if last := timer.Last(); len(last) > 0 {
+			gotPasses = append(gotPasses[:0], last...)
+			gotTotal = timer.TotalDuration()
+		}
 	}
 	if len(gotPasses) != 2 {
 		t.Fatalf("got %d timed passes (%+v) after %d frames, want 2 [sky opaque]", len(gotPasses), gotPasses, frameCount)
@@ -352,7 +365,59 @@ func TestRenderStatsGPUFieldsAddAndSummary(t *testing.T) {
 	if len(sum.Passes) != 2 || sum.Passes[0].Label != "shadows" || sum.Passes[1].Label != "opaque" {
 		t.Fatalf("sum.Passes = %+v, want [shadows opaque]", sum.Passes)
 	}
+	// Mutating sum.Passes must not alias a.Passes or b.Passes.
+	sum.Passes[0].Label = "mutated"
+	sum.Passes[1].Label = "mutated"
+	if a.Passes[0].Label != "shadows" || b.Passes[0].Label != "opaque" {
+		t.Fatalf("Add aliased input Passes slices: a=%+v b=%+v", a.Passes, b.Passes)
+	}
 	if !strings.Contains(sum.Summary(), "gpu=3.75ms") {
 		t.Fatalf("Summary() = %q, want gpu=3.75ms", sum.Summary())
+	}
+}
+
+func TestGPUTimerPoolCapsAndIdempotentClose(t *testing.T) {
+	sr := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+	dev := sr.Device()
+
+	timer, err := render3d.NewGPUTimer(nil, dev)
+	if err != nil {
+		t.Fatalf("NewGPUTimer: %v", err)
+	}
+
+	// Dynamic labels beyond the cap must safely return nil instead of growing unboundedly.
+	timer.BeginFrame()
+	nonNilLabels := 0
+	for i := range 200 {
+		if q := timer.Pass(fmt.Sprintf("dyn-%d", i)); q != nil {
+			nonNilLabels++
+		}
+	}
+	if nonNilLabels != 128 {
+		t.Fatalf("distinct pooled labels = %d, want cap 128", nonNilLabels)
+	}
+
+	// Repeated occurrences of one label in a single frame must also cap cleanly.
+	timer.BeginFrame()
+	nonNilOcc := 0
+	for range 100 {
+		if q := timer.Pass("dyn-0"); q != nil {
+			nonNilOcc++
+		}
+	}
+	if nonNilOcc != 64 {
+		t.Fatalf("pooled occurrences for dyn-0 = %d, want cap 64", nonNilOcc)
+	}
+
+	// Close disposes every pooled query cleanly and is idempotent.
+	if err := timer.Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := timer.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	timer.Reset()
+	if q := timer.Pass("dyn-0"); q != nil {
+		t.Fatalf("Pass after Close = %v, want nil", q)
 	}
 }
