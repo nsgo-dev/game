@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -263,11 +264,33 @@ func connect(t testing.TB, s *editormcp.Server, opts *mcp.ClientOptions) *mcp.Cl
 	if opts != nil && opts.ResourceUpdatedHandler != nil {
 		session = &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocol}
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, opts).Connect(context.Background(), ct, session)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test"}, opts)
+	// Under the 2026-07-28 protocol, Connect sends subscriptions/listen without awaiting it, and the server drops a tools/list_changed that fires before it has registered the listen stream. A test that changes the tool list right after connecting would then wait forever, so wait for the server's acknowledgement, which it sends only after registering the subscription.
+	var acked chan struct{}
+	if session == nil && opts != nil && opts.ToolListChangedHandler != nil {
+		acked = make(chan struct{})
+		var once sync.Once
+		client.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "notifications/subscriptions/acknowledged" {
+					once.Do(func() { close(acked) })
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
+	cs, err := client.Connect(context.Background(), ct, session)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
+	if acked != nil {
+		select {
+		case <-acked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the server did not acknowledge the client's subscriptions/listen within 10s")
+		}
+	}
 	return cs
 }
 
