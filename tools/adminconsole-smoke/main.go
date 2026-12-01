@@ -258,8 +258,15 @@ func (s *stack) stop() {
 	}
 	s.daemons = nil
 	if s.dir != "" {
-		_ = os.RemoveAll(s.dir)
+		dir := s.dir
 		s.dir = ""
+		for range 20 {
+			err := os.RemoveAll(dir)
+			if err == nil || os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }
 
@@ -416,11 +423,12 @@ func stopDaemon(d *daemonProcess) {
 		return
 	default:
 	}
-	_ = d.cmd.Process.Signal(syscall.SIGTERM)
-	select {
-	case <-d.done:
-		return
-	case <-time.After(5 * time.Second):
+	if err := d.cmd.Process.Signal(syscall.SIGTERM); err == nil {
+		select {
+		case <-d.done:
+			return
+		case <-time.After(5 * time.Second):
+		}
 	}
 	_ = d.cmd.Process.Kill()
 	<-d.done

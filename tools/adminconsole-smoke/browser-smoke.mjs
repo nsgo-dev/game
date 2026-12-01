@@ -5,6 +5,17 @@ import { chromium } from "playwright"
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const withTimeout = (promise, ms) => {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, ms)
+      timer.unref?.()
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
 const isAlive = (pid) => {
   if (!pid || pid <= 0) return false
   try {
@@ -60,6 +71,8 @@ let helperChildPid = null
 let browserServer = null
 let browser = null
 let browserPid = null
+let primaryError = null
+const cleanupErrors = []
 
 try {
   helper = spawn("go", ["run", "./tools/adminconsole-smoke"], {
@@ -214,8 +227,12 @@ try {
   if (!cloudsaveRestoreRequest?.["x-csrf-token"]) {
     throw new Error("cross-origin cloudsave restore did not send X-CSRF-Token")
   }
-  if (!cloudsaveRestoreRequest?.["x-admin-reason"]) {
+  const rawRestoreReason = cloudsaveRestoreRequest?.["x-admin-reason"]
+  if (!rawRestoreReason) {
     throw new Error("cross-origin cloudsave restore did not send X-Admin-Reason")
+  }
+  if (!rawRestoreReason.includes("%") || decodeURIComponent(rawRestoreReason.replace(/\+/g, "%20")) !== restoreReason) {
+    throw new Error(`cross-origin cloudsave restore X-Admin-Reason = ${JSON.stringify(rawRestoreReason)}, want percent-encoded ${JSON.stringify(restoreReason)}`)
   }
   console.log("cross-origin cloud save restore completed")
 
@@ -263,17 +280,19 @@ try {
   if (pageErrors.length > 0) {
     throw new Error(`browser page errors: ${pageErrors.join("; ")}`)
   }
+} catch (err) {
+  primaryError = err
 } finally {
   if (browser) {
     try {
-      await Promise.race([browser.close(), sleep(5_000)])
+      await withTimeout(browser.close(), 5_000)
     } catch {
       // Close the server and force-kill below if the browser did not close cleanly.
     }
   }
   if (browserServer) {
     try {
-      await Promise.race([browserServer.close(), sleep(5_000)])
+      await withTimeout(browserServer.close(), 5_000)
     } catch {
       // Force-kill below if the browser server did not exit cleanly.
     }
@@ -282,7 +301,7 @@ try {
     await killProcess(browserPid, false)
   }
   if (browserPid && isAlive(browserPid)) {
-    throw new Error(`browser process ${browserPid} was left behind`)
+    cleanupErrors.push(new Error(`browser process ${browserPid} was left behind`))
   }
   if (helperLines) {
     helperLines.close()
@@ -298,5 +317,18 @@ try {
       await killProcess(helperChildPid, false)
     }
     await killProcess(helper.pid, true)
+    if (isGroupAlive(helper.pid)) {
+      cleanupErrors.push(new Error(`admin smoke helper process group ${helper.pid} was left behind`))
+    }
   }
+}
+
+if (primaryError) {
+  for (const err of cleanupErrors) {
+    console.error(err.message)
+  }
+  throw primaryError
+}
+if (cleanupErrors.length > 0) {
+  throw cleanupErrors[0]
 }
