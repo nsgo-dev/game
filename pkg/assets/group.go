@@ -95,6 +95,7 @@ type Group struct {
 	localeReloadPending bool
 
 	atlases     map[string]*sprite.Atlas
+	atlasURIs   map[string]string
 	sounds      map[string]*audio.Sound
 	images      map[string]core.ImageSource
 	bytes       map[string][]byte
@@ -354,6 +355,7 @@ func (g *Group) releaseSpecValue(name string) {
 		delete(g.custom, name)
 	}
 	delete(g.atlases, name)
+	delete(g.atlasURIs, name)
 	delete(g.images, name)
 	delete(g.bytes, name)
 	if g.scene != nil {
@@ -537,6 +539,7 @@ func (g *Group) Load(onDone func(error)) {
 
 	if !retrying {
 		g.atlases = map[string]*sprite.Atlas{}
+		g.atlasURIs = map[string]string{}
 		g.sounds = map[string]*audio.Sound{}
 		g.images = map[string]core.ImageSource{}
 		g.bytes = map[string][]byte{}
@@ -546,6 +549,9 @@ func (g *Group) Load(onDone func(error)) {
 	} else {
 		if g.atlases == nil {
 			g.atlases = map[string]*sprite.Atlas{}
+		}
+		if g.atlasURIs == nil {
+			g.atlasURIs = map[string]string{}
 		}
 		if g.sounds == nil {
 			g.sounds = map[string]*audio.Sound{}
@@ -573,7 +579,8 @@ func (g *Group) Load(onDone func(error)) {
 	g.specFrac = map[string]float64{}
 
 	ratio := core.Untracked(g.m.cx, func() float32 { return g.m.cx.Env().PixelRatio() })
-	g.prepareWeights(ratio)
+	atlasScale := g.m.effectiveAtlasScale()
+	g.prepareWeights(ratio, atlasScale)
 
 	alreadyLoaded := 0
 	for _, spec := range g.specs {
@@ -634,7 +641,7 @@ func (g *Group) Load(onDone func(error)) {
 	}
 
 	if !needsSubpkg {
-		g.startSpecs(gen, loadCtx, ratio)
+		g.startSpecs(gen, loadCtx, ratio, atlasScale)
 		return
 	}
 
@@ -674,13 +681,13 @@ func (g *Group) Load(onDone func(error)) {
 			if weight > g.progressSig.GetUntracked() {
 				g.progressSig.Set(weight)
 			}
-			g.startSpecs(gen, loadCtx, ratio)
+			g.startSpecs(gen, loadCtx, ratio, atlasScale)
 		})
 	}()
 }
 
-func (g *Group) startSpecs(gen uint64, loadCtx context.Context, ratio float32) {
-	g.pinRemote(ratio)
+func (g *Group) startSpecs(gen uint64, loadCtx context.Context, ratio, atlasScale float32) {
+	g.pinRemote(ratio, atlasScale)
 
 	readFn := g.readAssetFunc()
 	specs := make([]assetSpec, len(g.specs))
@@ -690,11 +697,11 @@ func (g *Group) startSpecs(gen uint64, loadCtx context.Context, ratio float32) {
 		if g.loadedSpecs[spec.name] {
 			continue
 		}
-		g.startSpec(gen, loadCtx, readFn, ratio, g.m.resolveSpec(spec))
+		g.startSpec(gen, loadCtx, readFn, ratio, atlasScale, g.m.resolveSpec(spec))
 	}
 }
 
-func (g *Group) specExpectedBytes(spec assetSpec, ratio float32) (int64, bool) {
+func (g *Group) specExpectedBytes(spec assetSpec, ratio, atlasScale float32) (int64, bool) {
 	spec = g.m.resolveSpec(spec)
 	imageBytes := func(img core.ImageSource) (int64, bool) {
 		if img.Scales != 0 && ratio > 0 {
@@ -723,6 +730,15 @@ func (g *Group) specExpectedBytes(spec assetSpec, ratio float32) (int64, bool) {
 	case kindImage:
 		return imageBytes(spec.img)
 	case kindAtlas:
+		if atlasScale < 1 && canScaleAtlasImage(spec.img) {
+			if variantJSON := scaleAtlasURI(spec.uri, atlasScale); variantJSON != spec.uri {
+				vJSONBytes, hasVJSON := g.m.expectedURIBytes(variantJSON)
+				vImgBytes, hasVImg := imageBytes(scaleAtlasImage(spec.img, atlasScale))
+				if hasVJSON || hasVImg {
+					return vJSONBytes + vImgBytes, true
+				}
+			}
+		}
 		jsonBytes, hasJSON := g.m.expectedURIBytes(spec.uri)
 		imgBytes, hasImg := imageBytes(spec.img)
 		if hasJSON || hasImg {
@@ -734,13 +750,13 @@ func (g *Group) specExpectedBytes(spec assetSpec, ratio float32) (int64, bool) {
 	}
 }
 
-func (g *Group) prepareWeights(ratio float32) {
+func (g *Group) prepareWeights(ratio, atlasScale float32) {
 	g.expectedBytes = make(map[string]int64, len(g.specs))
 	g.specWeight = make(map[string]float64, len(g.specs))
 	var knownTotal int64
 	sizedCount := 0
 	for _, spec := range g.specs {
-		if sz, ok := g.specExpectedBytes(spec, ratio); ok && sz > 0 {
+		if sz, ok := g.specExpectedBytes(spec, ratio, atlasScale); ok && sz > 0 {
 			g.expectedBytes[spec.name] = sz
 			knownTotal += sz
 			sizedCount++
@@ -896,7 +912,7 @@ func (g *Group) finishEmptySubpackage(gen uint64) {
 	}
 }
 
-func (g *Group) pinRemote(ratio float32) {
+func (g *Group) pinRemote(ratio, atlasScale float32) {
 	if g.m.remote == nil {
 		return
 	}
@@ -919,13 +935,28 @@ func (g *Group) pinRemote(ratio float32) {
 				}
 			}
 		case kindAtlas:
-			if !g.readsFromPack(spec.uri) {
-				if _, key, ok := g.m.remote.Entry(spec.uri); ok {
-					pinKey(key)
+			pinnedVariant := false
+			if atlasScale < 1 && canScaleAtlasImage(spec.img) {
+				if variantJSON := scaleAtlasURI(spec.uri, atlasScale); variantJSON != spec.uri && !g.readsFromPack(variantJSON) {
+					if _, key, ok := g.m.remote.Entry(variantJSON); ok {
+						pinKey(key)
+						pinnedVariant = true
+					}
+					if _, key, ok := g.m.remote.ResolveImageURI(scaleAtlasImage(spec.img, atlasScale), ratio); ok {
+						pinKey(key)
+						pinnedVariant = true
+					}
 				}
 			}
-			if _, key, ok := g.m.remote.ResolveImageURI(spec.img, ratio); ok {
-				pinKey(key)
+			if !pinnedVariant {
+				if !g.readsFromPack(spec.uri) {
+					if _, key, ok := g.m.remote.Entry(spec.uri); ok {
+						pinKey(key)
+					}
+				}
+				if _, key, ok := g.m.remote.ResolveImageURI(spec.img, ratio); ok {
+					pinKey(key)
+				}
 			}
 		case kindImage:
 			if _, key, ok := g.m.remote.ResolveImageURI(spec.img, ratio); ok {
@@ -973,10 +1004,10 @@ func (g *Group) readAssetFunc() func(context.Context, string) ([]byte, error) {
 	}
 }
 
-func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec) {
+func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio, atlasScale float32, spec assetSpec) {
 	switch spec.kind {
 	case kindAtlas:
-		g.startAtlas(gen, loadCtx, readFn, ratio, spec)
+		g.startAtlas(gen, loadCtx, readFn, ratio, atlasScale, spec)
 	case kindSound:
 		g.startSound(gen, loadCtx, spec)
 	case kindImage:
@@ -1015,7 +1046,94 @@ func (g *Group) readSpecBytes(ctx context.Context, gen uint64, readFn func(conte
 	return g.readWithRetry(ctx, uri, readFn)
 }
 
-func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec) {
+func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio, atlasScale float32, spec assetSpec) {
+	variantJSON := ""
+	if atlasScale < 1 && canScaleAtlasImage(spec.img) {
+		if cand := scaleAtlasURI(spec.uri, atlasScale); cand != spec.uri {
+			variantJSON = cand
+		}
+	}
+	if variantJSON != "" {
+		go func() {
+			chosenJSON := variantJSON
+			chosenImg := scaleAtlasImage(spec.img, atlasScale)
+			data, err := g.readSpecBytes(loadCtx, gen, readFn, spec.name, variantJSON, 0)
+			if err != nil {
+				if loadCtx.Err() == nil && isNotFoundError(err) {
+					chosenJSON = spec.uri
+					chosenImg = spec.img
+					data, err = g.readSpecBytes(loadCtx, gen, readFn, spec.name, spec.uri, 0)
+				}
+				if err != nil {
+					g.m.postWithCleanup(nil, func() {
+						if g.isActive(gen) {
+							g.failLoad(gen, fmt.Errorf("assets: atlas %q: read %q: %w", spec.name, chosenJSON, err))
+						}
+					})
+					return
+				}
+			}
+			resolvedImg := chosenImg
+			remoteImgURI, _, remoteImg := g.m.resolveRemoteImageURI(chosenImg, ratio)
+			if remoteImg {
+				imgData, err := g.fetchRemoteWithRetry(loadCtx, gen, spec.name, remoteImgURI, int64(len(data)))
+				if err != nil {
+					g.m.postWithCleanup(nil, func() {
+						if g.isActive(gen) {
+							g.failLoad(gen, fmt.Errorf("assets: atlas %q: read image %q: %w", spec.name, remoteImgURI, err))
+						}
+					})
+					return
+				}
+				resolvedImg.Data = imgData
+			}
+			atlas, err := sprite.LoadAtlas(resolvedImg, data)
+			if err != nil {
+				g.m.postWithCleanup(nil, func() {
+					if g.isActive(gen) {
+						g.failLoad(gen, loaderr.WithFile(err, chosenJSON))
+					}
+				})
+				return
+			}
+			dataLen := int64(len(data))
+			g.m.postWithCleanup(nil, func() {
+				if !g.isActive(gen) {
+					return
+				}
+				complete := func(imgW, imgH int) {
+					if !g.isActive(gen) {
+						return
+					}
+					if atlas.PageWidth <= 0 || atlas.PageHeight <= 0 {
+						atlas.PageWidth, atlas.PageHeight = imgW, imgH
+					}
+					g.atlases[spec.name] = atlas
+					g.atlasURIs[spec.name] = chosenJSON
+					g.rawBytes[spec.name] = dataLen
+					g.m.trackAtlasMemory(g, spec)
+					g.completeItem(gen, spec.name)
+				}
+				if !remoteImg && needsPrefetch(chosenImg) {
+					g.m.cx.Run(func() {
+						prefetchImage(g.m.cx, chosenImg, func(pixels core.Size, ok bool) {
+							if !g.isActive(gen) {
+								return
+							}
+							if !ok {
+								g.failLoad(gen, fmt.Errorf("assets: atlas %q: failed to prefetch image %q", spec.name, chosenImg.URI))
+								return
+							}
+							complete(int(pixels.Width), int(pixels.Height))
+						})
+					})
+					return
+				}
+				complete(0, 0)
+			})
+		}()
+		return
+	}
 	remoteImgURI, _, remoteImg := g.m.resolveRemoteImageURI(spec.img, ratio)
 	prefetch := needsPrefetch(spec.img) && !remoteImg
 	var (
@@ -1040,6 +1158,7 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 				parsed.PageWidth, parsed.PageHeight = imgWidth, imgHeight
 			}
 			g.atlases[spec.name] = parsed
+			g.atlasURIs[spec.name] = spec.uri
 			g.rawBytes[spec.name] = parsedLen
 			g.m.trackAtlasMemory(g, spec)
 			g.completeItem(gen, spec.name)
@@ -1559,6 +1678,7 @@ func (g *Group) releaseLoadedValues() {
 		}
 	}
 	g.atlases = nil
+	g.atlasURIs = nil
 	g.sounds = nil
 	g.images = nil
 	g.bytes = nil

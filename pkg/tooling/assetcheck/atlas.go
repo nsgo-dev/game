@@ -1,8 +1,12 @@
 package assetcheck
 
 import (
+	"cmp"
 	"io/fs"
+	"math"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/project"
@@ -19,6 +23,9 @@ type atlasInfo struct {
 	frames map[string]bool
 	// slices are the atlas's nine-slice names from sprite.Atlas.Slices, set once it loaded with sprite.LoadAtlas.
 	slices map[string]bool
+	// scale is meta.scale (1 when omitted), and loaded reports whether sprite.LoadAtlas succeeded.
+	scale  float64
+	loaded bool
 }
 
 // sniffAtlas reads the JSON file at p and records it as an atlas when it has top-level frames and meta objects, as TexturePacker and Aseprite exports do. Any other JSON file, valid or not, is kept aside as a non-atlas, which is reported only when a scene names it as an atlas, since a project holds JSON files of other kinds that are none of the check's business.
@@ -76,6 +83,8 @@ func (c *checker) checkAtlas(a *atlasInfo) {
 		c.problem(a.path, 0, "%v", err)
 		return
 	}
+	a.loaded = true
+	a.scale = atlasMetaScale(a.tree)
 	a.frames = make(map[string]bool, len(loaded.Frames))
 	for name := range loaded.Frames {
 		a.frames[name] = true
@@ -86,6 +95,251 @@ func (c *checker) checkAtlas(a *atlasInfo) {
 			a.slices[name] = true
 		}
 	}
+}
+
+func atlasMetaScale(tree *jsonValue) float64 {
+	sc := tree.field("meta").field("scale")
+	if n, ok := sc.number(); ok {
+		return n
+	}
+	if s, _ := tree.field("meta").str("scale"); s != "" {
+		if n, err := strconv.ParseFloat(s, 64); err == nil {
+			return n
+		}
+	}
+	return 1
+}
+
+// checkAtlasVariants verifies that reduced-scale atlas variants (name@<s>x.json,
+// 0 < s < 1) carry a matching meta.scale, match the frame names of their base
+// atlas (or sibling variants declared in game.yaml), and that multi-scale atlas
+// targets in game.yaml have all declared variants present once any variant is
+// built.
+func (c *checker) checkAtlasVariants(gameYAMLs []string) {
+	// Track declared multi-scale atlas bases so multi-page names group accurately.
+	type dirBase struct {
+		dir, base string
+	}
+	declaredBases := make(map[dirBase]bool)
+	type declaredTarget struct {
+		gameYAML string
+		outDir   string
+		resDir   string
+		name     string
+		scales   []float64
+	}
+	var declared []declaredTarget
+	for _, p := range gameYAMLs {
+		data, err := fs.ReadFile(c.fsys, p)
+		if err != nil {
+			continue
+		}
+		pf, err := project.Parse(data)
+		if err != nil || pf.Assets == nil {
+			continue
+		}
+		projRoot := path.Dir(p)
+		for _, at := range pf.Assets.Atlases {
+			scales := at.NormalizedScales()
+			if len(scales) <= 1 {
+				continue
+			}
+			outDir := joinProjectDir(projRoot, at.Out)
+			resDir := joinProjectDir(projRoot, redirectAtlasDir(at.Out, "resources"))
+			declaredBases[dirBase{dir: outDir, base: at.Name}] = true
+			declaredBases[dirBase{dir: resDir, base: at.Name}] = true
+			declared = append(declared, declaredTarget{
+				gameYAML: p,
+				outDir:   outDir,
+				resDir:   resDir,
+				name:     at.Name,
+				scales:   scales,
+			})
+		}
+	}
+
+	// Detect multi-page atlas bases (those with a -0 page at any scale).
+	hasPageZero := make(map[dirBase]bool)
+	for _, p := range c.atlasPaths {
+		dir := path.Dir(p)
+		stem, _, _ := splitAtlasScale(strings.TrimSuffix(path.Base(p), path.Ext(p)))
+		if base, ok := strings.CutSuffix(stem, "-0"); ok && base != "" {
+			hasPageZero[dirBase{dir: dir, base: base}] = true
+		}
+	}
+
+	// Group discovered atlases by (dir, base) -> scale -> pages.
+	grouped := make(map[dirBase]map[float64][]*atlasInfo)
+	for _, p := range c.atlasPaths {
+		a := c.atlases[p]
+		dir := path.Dir(p)
+		stemNoScale, scale, reduced := splitAtlasScale(strings.TrimSuffix(path.Base(p), path.Ext(p)))
+		if reduced && a.loaded && math.Abs(a.scale-scale) > 1e-4 {
+			line := a.tree.field("meta").field("scale").line
+			c.problem(a.path, line, "atlas variant %q has meta.scale %g, want %g", path.Base(a.path), a.scale, scale)
+		}
+		base := stemNoScale
+		if stripped, ok := stripPageDigits(stemNoScale); ok {
+			cand := dirBase{dir: dir, base: stripped}
+			if hasPageZero[cand] || declaredBases[cand] {
+				base = stripped
+			}
+		}
+		key := dirBase{dir: dir, base: base}
+		if grouped[key] == nil {
+			grouped[key] = make(map[float64][]*atlasInfo)
+		}
+		grouped[key][scale] = append(grouped[key][scale], a)
+	}
+
+	// Compare reduced-scale variants against their 1x base atlas whenever both exist.
+	for _, byScale := range grouped {
+		basePages := byScale[1]
+		if len(basePages) == 0 {
+			continue
+		}
+		baseFrames, ok := unionAtlasFrames(basePages)
+		if !ok {
+			continue
+		}
+		var scales []float64
+		for s := range byScale {
+			if s > 0 && s < 1 {
+				scales = append(scales, s)
+			}
+		}
+		slices.SortFunc(scales, func(a, b float64) int { return cmp.Compare(b, a) })
+		for _, s := range scales {
+			c.compareVariantFrames(basePages[0].path, baseFrames, byScale[s])
+		}
+	}
+
+	// Verify declared multi-scale atlas targets in game.yaml.
+	for _, dt := range declared {
+		outDir := dt.outDir
+		byScale := grouped[dirBase{dir: outDir, base: dt.name}]
+		if !anyScalePresent(byScale, dt.scales) && dt.resDir != outDir {
+			if resByScale := grouped[dirBase{dir: dt.resDir, base: dt.name}]; anyScalePresent(resByScale, dt.scales) {
+				outDir = dt.resDir
+				byScale = resByScale
+			}
+		}
+		if !anyScalePresent(byScale, dt.scales) {
+			continue // Not built yet.
+		}
+		var refPages []*atlasInfo
+		var refFrames map[string]bool
+		for _, s := range dt.scales {
+			pages := byScale[s]
+			if len(pages) == 0 {
+				wantFile := dt.name + project.AtlasScaleSuffix(s) + ".json"
+				c.problem(dt.gameYAML, 0, "atlas %q in %s is missing scale %s variant (%s); rerun game assets", dt.name, outDir, project.FormatAtlasScale(s), wantFile)
+				continue
+			}
+			if refPages == nil {
+				if frames, ok := unionAtlasFrames(pages); ok {
+					refPages = pages
+					refFrames = frames
+				}
+				continue
+			}
+			c.compareVariantFrames(refPages[0].path, refFrames, pages)
+		}
+	}
+}
+
+func (c *checker) compareVariantFrames(refPath string, refFrames map[string]bool, variantPages []*atlasInfo) {
+	varFrames, ok := unionAtlasFrames(variantPages)
+	if !ok {
+		return
+	}
+	var missing, extra []string
+	for name := range refFrames {
+		if !varFrames[name] {
+			missing = append(missing, name)
+		}
+	}
+	for name := range varFrames {
+		if !refFrames[name] {
+			extra = append(extra, name)
+		}
+	}
+	slices.Sort(missing)
+	slices.Sort(extra)
+	target := variantPages[0].path
+	if len(missing) > 0 {
+		c.problem(target, 0, "atlas variant is missing frames present in %s: %s", path.Base(refPath), strings.Join(missing, ", "))
+	}
+	if len(extra) > 0 {
+		c.problem(target, 0, "atlas variant has extra frames absent from %s: %s", path.Base(refPath), strings.Join(extra, ", "))
+	}
+}
+
+func unionAtlasFrames(pages []*atlasInfo) (map[string]bool, bool) {
+	out := make(map[string]bool)
+	for _, p := range pages {
+		if !p.loaded {
+			return nil, false
+		}
+		for name := range p.frames {
+			out[name] = true
+		}
+	}
+	return out, true
+}
+
+func anyScalePresent(byScale map[float64][]*atlasInfo, scales []float64) bool {
+	for _, s := range scales {
+		if len(byScale[s]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func splitAtlasScale(stem string) (base string, scale float64, reduced bool) {
+	at := strings.LastIndexByte(stem, '@')
+	if at > 0 && strings.HasSuffix(stem, "x") {
+		if s, err := strconv.ParseFloat(stem[at+1:len(stem)-1], 64); err == nil && s > 0 && s < 1 {
+			return stem[:at], s, true
+		}
+	}
+	return stem, 1, false
+}
+
+func stripPageDigits(stem string) (string, bool) {
+	dash := strings.LastIndexByte(stem, '-')
+	if dash <= 0 || dash == len(stem)-1 {
+		return "", false
+	}
+	for _, ch := range stem[dash+1:] {
+		if ch < '0' || ch > '9' {
+			return "", false
+		}
+	}
+	return stem[:dash], true
+}
+
+func joinProjectDir(projRoot, rel string) string {
+	rel = path.Clean(rel)
+	if projRoot == "." || projRoot == "" {
+		return rel
+	}
+	return path.Join(projRoot, rel)
+}
+
+func redirectAtlasDir(p, dir string) string {
+	p = path.Clean(p)
+	if p == dir || strings.HasPrefix(p, dir+"/") {
+		return p
+	}
+	if p == "assets" {
+		return dir
+	}
+	if rest, ok := strings.CutPrefix(p, "assets/"); ok {
+		return path.Join(dir, rest)
+	}
+	return path.Join(dir, p)
 }
 
 // namedFrame is one frame entry of an atlas's JSON.

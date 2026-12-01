@@ -161,6 +161,7 @@ type Manager struct {
 	localeResolve    func(string) (string, bool)
 	stopLocale       func()
 	sizes            map[string]int64
+	atlasScaleFn     func() float32
 	itemRetries      int
 	itemRetryBackoff time.Duration
 	stepBudget       time.Duration
@@ -474,6 +475,83 @@ func (m *Manager) LoadAtlas(jsonURI string, img core.ImageSource, done func(*spr
 	readFn := m.readAssetFunc()
 	ctx := m.ctx
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
+	atlasScale := m.effectiveAtlasScale()
+	variantJSON := ""
+	if atlasScale < 1 && canScaleAtlasImage(img) {
+		if cand := scaleAtlasURI(jsonURI, atlasScale); cand != jsonURI {
+			variantJSON = cand
+		}
+	}
+	if variantJSON != "" {
+		go func() {
+			chosenJSON := variantJSON
+			chosenImg := scaleAtlasImage(img, atlasScale)
+			data, err := readFn(ctx, variantJSON)
+			if err != nil {
+				if ctx.Err() == nil && isNotFoundError(err) {
+					chosenJSON = jsonURI
+					chosenImg = img
+					data, err = readFn(ctx, jsonURI)
+				}
+				if err != nil {
+					m.postWithCleanup(nil, func() {
+						if done != nil {
+							done(nil, fmt.Errorf("assets: read %q: %w", chosenJSON, err))
+						}
+					})
+					return
+				}
+			}
+			resolvedImg := chosenImg
+			remoteImgURI, _, remoteImg := m.resolveRemoteImageURI(chosenImg, ratio)
+			if remoteImg {
+				imgData, err := m.remote.Fetch(ctx, remoteImgURI, nil)
+				if err != nil {
+					m.postWithCleanup(nil, func() {
+						if done != nil {
+							done(nil, fmt.Errorf("assets: atlas %q: read image %q: %w", chosenJSON, remoteImgURI, err))
+						}
+					})
+					return
+				}
+				resolvedImg.Data = imgData
+			}
+			atlas, err := sprite.LoadAtlas(resolvedImg, data)
+			if err != nil {
+				m.postWithCleanup(nil, func() {
+					if done != nil {
+						done(nil, loaderr.WithFile(err, chosenJSON))
+					}
+				})
+				return
+			}
+			m.postWithCleanup(nil, func() {
+				if !remoteImg && needsPrefetch(chosenImg) {
+					m.cx.Run(func() {
+						m.cx.PrefetchImage(chosenImg, func(ok bool) {
+							if m.isDisposed() {
+								return
+							}
+							if !ok {
+								if done != nil {
+									done(nil, fmt.Errorf("assets: atlas %q: failed to prefetch image %q", chosenJSON, chosenImg.URI))
+								}
+								return
+							}
+							if done != nil {
+								done(atlas, nil)
+							}
+						})
+					})
+					return
+				}
+				if done != nil {
+					done(atlas, nil)
+				}
+			})
+		}()
+		return
+	}
 	remoteImgURI, _, remoteImg := m.resolveRemoteImageURI(img, ratio)
 	prefetch := needsPrefetch(img) && !remoteImg
 

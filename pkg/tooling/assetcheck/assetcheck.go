@@ -260,6 +260,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	for _, p := range c.atlasPaths {
 		c.checkAtlas(c.atlases[p])
 	}
+	c.checkAtlasVariants(gameYAMLs)
 	for _, p := range tilesets {
 		c.checkTiledTileset(p)
 	}

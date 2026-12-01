@@ -318,7 +318,7 @@ game check: 1 problem
 | Tiled 地图（`.tmj`）和图块集（`.tsj`） | 外部图块集是存在的 JSON 图块集（`.tsj`，或旧版 Tiled 使用的 `.json`；不是 `.tsx`）；图块集图片和图像图层的图片存在，组图层里的也算；地图能用 `tilemap.LoadTiled` 加载。场景引用的 Tiled XML 地图（`.tmx`）连同其外部图块集（`.tsx` 或 `.tsj`）能用 `tilemap.LoadTiled` 加载，且它绘制的每张图块集图片和图像图层图片都存在 |
 | YAML 图块集（`*.tileset.yaml`、`*.tileset.yml`） | 按[图块集格式](tilemap.md#yaml-图块集)解析并校验通过；网格图块集的 `image` 存在，且大小足以容纳它的 `columns`、`tileCount`、`spacing` 和 `margin`；图集图块集的 `atlas` 存在，且含有它的每个 `frames` |
 | LDtk 项目（`.ldtk`） | 图块集图片和关卡背景存在；没有关卡保存在单独的 `.ldtkl` 文件中，因为 `tilemap.LoadLDtkAll` 不读取这些文件（在 LDtk 中关闭“Save levels to separate files”）；项目能用 `tilemap.LoadLDtkAll` 加载 |
-| 精灵图集（顶层有 `frames` 和 `meta` 的 JSON，即 TexturePacker 和 Aseprite 导出的格式） | `meta.image` 存在；每一帧都落在图片之内；图集能用 `sprite.LoadAtlas` 加载 |
+| 精灵图集（顶层有 `frames` 和 `meta` 的 JSON，即 TexturePacker 和 Aseprite 导出的格式） | `meta.image` 存在；每一帧都落在图片之内；图集能用 `sprite.LoadAtlas` 加载；缩小比例变体（`name@<s>x.json`，`0 < s < 1`）的 `meta.scale` 与文件名匹配、帧名集合与基础图集一致，且只要已构建任一变体，`game.yaml` 的 `scales` 声明的每个比例都必须齐全 |
 | `game.yaml` 以及文件之间的其他所有引用 | `game.yaml` 按[项目文件](project.md)解析并校验通过；每个自动加载的场景和资源都存在，每个 `assets` 目标的 `in`（图集或字形图片字体的是文件夹）、字体目标的 `charsFrom` 与 `charsFile` 输入以及上面各行没有覆盖到的其他引用所指的文件同样必须存在：场景 `inherits` 的场景和对象实例化的场景（`scene`，不论其文件名是什么）、覆盖项中以及不以 `*.scene.yaml` 命名的场景中的材质、模型和瓦片地图 `source`，材质的 `texture`（无论该材质在哪里被使用），以及 `.gltf` 模型存放在单独文件中的缓冲区和图片。`game assets` 写出的路径（`out`、`cache`、`manifest.in`）以及场景 `navMesh` 指定、由 `game navmesh` 写出的导航网格文件可以暂不存在。对于指定了语言的字体目标（通过 `locale` 显式声明，或通过 `charsFrom` 引用该语言的字符串表推断），该语言字符串表中的每条字符串和复数形式都必须能被该字体目标绘制（已有烘焙 `.fnt` 时检查 `.fnt`，尚未烘焙时检查源字体与字符来源），并指出缺失的键名和字符 |
 | 项目索引（`game.index.yaml`） | 能够解析，且同一项目中没有两个场景或资源文件共用同一个 `uid`（复制出的文件在 `game index` 给它分配新 uid 之前就是这种情况）；不同的项目（例如由同一模板创建的两个游戏）可以共用 |
 
@@ -395,8 +395,12 @@ assets:
       extrude: 1
       maxWidth: 2048
       maxHeight: 2048
-      scale: 1
+      scale: 1            # 或 scales: [1, 0.5]（互斥）
       trim: true          # 省略时为 true
+    - name: actors        # 写出 actors.json/png 与 actors@0.5x.json/png（多页时为 actors-0@0.5x）
+      in: art/actors
+      out: assets/atlases
+      scales: [1, 0.5]    # 每项位于 (0, 1]，去重并降序排序；与 scale 互斥
   textures:
     - in: art/albedo.png
       out: assets/albedo.ktx2

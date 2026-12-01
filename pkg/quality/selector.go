@@ -86,6 +86,14 @@ func (s *Selector) CanvasSampling() core.ImageSampling {
 	return core.ImageSamplingSmooth
 }
 
+// AtlasScale returns the current preset's sprite atlas scale in (0, 1], or 1 when unset or invalid.
+func (s *Selector) AtlasScale() float32 {
+	if scale := s.Preset().AtlasScale; unitScale(scale) {
+		return scale
+	}
+	return 1
+}
+
 // StartLevel returns the level the device started at, the one auto returns to.
 func (s *Selector) StartLevel() Level { return s.start }
 

@@ -684,3 +684,131 @@ func TestPackNineSliceMatchesAsepriteExport(t *testing.T) {
 		})
 	}
 }
+
+func TestScaleFactorPacksVariantEqualInPoints(t *testing.T) {
+	// Hero image: 32x32 with a 4px transparent margin and a 24x24 opaque red block.
+	hero := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := 4; y < 28; y++ {
+		for x := 4; x < 28; x++ {
+			hero.SetNRGBA(x, y, color.NRGBA{R: 220, G: 40, B: 60, A: 255})
+		}
+	}
+	// Panel image: 40x32 with nine-slice insets divisible by 2.
+	panel := image.NewNRGBA(image.Rect(0, 0, 40, 32))
+	for y := range 32 {
+		for x := range 40 {
+			panel.SetNRGBA(x, y, color.NRGBA{R: 80, G: 160, B: 240, A: 255})
+		}
+	}
+
+	inputs := []atlaspack.Input{
+		{
+			Name:  "hero.png",
+			Image: hero,
+			Pivot: &atlaspack.Pivot{X: 0.5, Y: 1},
+			Shapes: []atlaspack.Polygon{
+				{{X: 4, Y: 4}, {X: 28, Y: 4}, {X: 28, Y: 28}, {X: 4, Y: 28}},
+			},
+			Points: map[string]atlaspack.Point{
+				"muzzle": {X: 26, Y: 12},
+				"feet":   {X: 16, Y: 32},
+			},
+		},
+		{
+			Name:      "panel.png",
+			Image:     panel,
+			NineSlice: &atlaspack.NineSlice{Left: 8, Top: 6, Right: 8, Bottom: 6},
+		},
+	}
+
+	fullOpts := atlaspack.DefaultOptions()
+	fullOpts.Name = "actors"
+	fullOpts.ScaleFactor = 1
+	fullRes, err := atlaspack.PackImages(inputs, fullOpts)
+	if err != nil {
+		t.Fatalf("PackImages(1x): %v", err)
+	}
+	halfOpts := atlaspack.DefaultOptions()
+	halfOpts.Name = "actors"
+	halfOpts.ScaleFactor = 0.5
+	halfRes, err := atlaspack.PackImages(inputs, halfOpts)
+	if err != nil {
+		t.Fatalf("PackImages(0.5x): %v", err)
+	}
+	halfRes2, err := atlaspack.PackImages(inputs, halfOpts)
+	if err != nil {
+		t.Fatalf("PackImages(0.5x repeat): %v", err)
+	}
+
+	if fullRes.Pages[0].ImageName != "actors.png" || fullRes.Pages[0].JSONName != "actors.json" {
+		t.Fatalf("1x page names = (%q, %q)", fullRes.Pages[0].ImageName, fullRes.Pages[0].JSONName)
+	}
+	if halfRes.Pages[0].ImageName != "actors@0.5x.png" || halfRes.Pages[0].JSONName != "actors@0.5x.json" {
+		t.Fatalf("0.5x page names = (%q, %q)", halfRes.Pages[0].ImageName, halfRes.Pages[0].JSONName)
+	}
+	if !bytes.Equal(halfRes.Pages[0].JSON, halfRes2.Pages[0].JSON) || !bytes.Equal(halfRes.Pages[0].Image.Pix, halfRes2.Pages[0].Image.Pix) {
+		t.Fatal("0.5x pack is not deterministic")
+	}
+
+	fullAtlas, err := sprite.LoadAtlas(core.Src("asset:actors.png"), fullRes.Pages[0].JSON)
+	if err != nil {
+		t.Fatalf("LoadAtlas(1x): %v", err)
+	}
+	halfAtlas, err := sprite.LoadAtlas(core.Src("asset:actors@0.5x.png"), halfRes.Pages[0].JSON)
+	if err != nil {
+		t.Fatalf("LoadAtlas(0.5x): %v", err)
+	}
+	if halfAtlas.Image.Density() != 0.5 {
+		t.Fatalf("0.5x image density = %v, want 0.5", halfAtlas.Image.Density())
+	}
+	if halfAtlas.PageWidth >= fullAtlas.PageWidth || halfAtlas.PageHeight >= fullAtlas.PageHeight {
+		t.Fatalf("0.5x page %dx%d should be smaller than 1x page %dx%d", halfAtlas.PageWidth, halfAtlas.PageHeight, fullAtlas.PageWidth, fullAtlas.PageHeight)
+	}
+
+	// Frames must compare equal in points (size, offset, pivot, shapes, points) and slices must match.
+	if len(halfAtlas.Frames) != len(fullAtlas.Frames) {
+		t.Fatalf("frame count mismatch: 0.5x=%d 1x=%d", len(halfAtlas.Frames), len(fullAtlas.Frames))
+	}
+	for name, f1 := range fullAtlas.Frames {
+		f2, ok := halfAtlas.Frames[name]
+		if !ok {
+			t.Fatalf("missing frame %q in 0.5x atlas", name)
+		}
+		if f1.W != f2.W || f1.H != f2.H || f1.Width != f2.Width || f1.Height != f2.Height ||
+			f1.OffsetX != f2.OffsetX || f1.OffsetY != f2.OffsetY ||
+			f1.PivotX != f2.PivotX || f1.PivotY != f2.PivotY ||
+			!reflect.DeepEqual(f1.Shapes, f2.Shapes) || !reflect.DeepEqual(f1.Points, f2.Points) {
+			t.Errorf("frame %q differs in points:\n1x:   %+v\n0.5x: %+v", name, f1, f2)
+		}
+	}
+	if !reflect.DeepEqual(fullAtlas.Slices, halfAtlas.Slices) {
+		t.Fatalf("slices differ: 1x=%+v 0.5x=%+v", fullAtlas.Slices, halfAtlas.Slices)
+	}
+
+	// Multi-page reduced scale places @<s>x before the extension so NSGo ImageSource.Density reads 0.5.
+	multiOpts := halfOpts
+	multiOpts.MaxWidth = 22
+	multiOpts.MaxHeight = 20
+	multiRes, err := atlaspack.PackImages(inputs, multiOpts)
+	if err != nil {
+		t.Fatalf("PackImages(multi 0.5x): %v", err)
+	}
+	if len(multiRes.Pages) != 2 {
+		t.Fatalf("multi pages = %d, want 2", len(multiRes.Pages))
+	}
+	if multiRes.Pages[0].ImageName != "actors-0@0.5x.png" || multiRes.Pages[1].ImageName != "actors-1@0.5x.png" {
+		t.Fatalf("multi page names = %q, %q", multiRes.Pages[0].ImageName, multiRes.Pages[1].ImageName)
+	}
+	if d := core.Src("asset:" + multiRes.Pages[0].ImageName).Density(); d != 0.5 {
+		t.Fatalf("multi page density = %v, want 0.5", d)
+	}
+
+	// Invalid ScaleFactor values are refused.
+	for _, bad := range []float64{-0.5, 1.5, 2} {
+		o := atlaspack.DefaultOptions()
+		o.ScaleFactor = bad
+		if _, err := atlaspack.PackImages(inputs, o); err == nil {
+			t.Errorf("expected error for ScaleFactor %v", bad)
+		}
+	}
+}

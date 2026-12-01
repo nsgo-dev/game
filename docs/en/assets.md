@@ -31,7 +31,7 @@ Chainable builders on `*Group`:
 
 | Method | What it loads |
 | --- | --- |
-| `AddAtlas(name, jsonURI, img)` | Reads & parses `sprite.LoadAtlas` off-thread, and prefetches `img` when URI-backed. |
+| `AddAtlas(name, jsonURI, img)` | Reads & parses `sprite.LoadAtlas` off-thread, and prefetches `img` when URI-backed. Resolves `name@<s>x` when `WithAtlasScale` / `SetAtlasScale` requests a reduced scale and the variant exists, falling back to the full atlas. |
 | `AddSound(name, src)` | Decodes a short sound via `audio.LoadSound`. |
 | `AddImage(name, src)` | Prefetches a URI-backed `core.ImageSource` through `core.Scope`'s image loader. |
 | `AddBytes(name, uri)` | Reads raw bytes from `uri` off-thread. |
@@ -99,6 +99,22 @@ mgr.ReleaseGroup("level1")
 Releasing closes every loaded `*audio.Sound`, calls custom `release` hooks, drops atlas/image/byte references for garbage collection, cancels any in-flight load, and resets progress to `0` so the group can be loaded again later. Disposing `Manager`'s `cx` scope releases all groups automatically and discards late completions without leaking.
 
 > Keeping decoded atlas images pinned outside NSGo's 64-source canvas cache is tracked in [nsgo#1127](https://github.com/nsgo-dev/nsgo/issues/1127).
+
+## Scaled atlases
+
+One build can ship an atlas at both full resolution and reduced scales (such as `actors.json`/`actors.png` and `actors@0.5x.json`/`actors@0.5x.png`, packed with [`scales: [1, 0.5]`](cli.md#assets) in `game.yaml`). Pass `assets.WithAtlasScale` to `NewManager`—for example wired to [`quality.Selector.AtlasScale`](quality.md#presets)—or call `Manager.SetAtlasScale(scale)`:
+
+```go
+mgr := assets.NewManager(cx,
+	assets.WithAtlasScale(sel.AtlasScale),
+)
+mgr.Group("level1").
+	AddAtlas("actors", "asset:atlases/actors.json", core.Src("asset:atlases/actors.png"))
+```
+
+When the callback returns a scale `s` in `(0, 1)`, `AddAtlas` and `LoadAtlas` try `name@<s>x.json` and `name@<s>x.png` first and fall back to the full atlas if the variant is not present (`fs.ErrNotExist`, `core.ErrAssetNotFound`, or HTTP 404). Because `sprite.LoadAtlas` divides packed frame rectangles by `meta.scale` and NSGo's `ImageSource.Density()` reads `@<s>x`, frame sizes, offsets, pivots, collision polygons, named points and nine-slice insets stay in the same game points while decoded RGBA memory drops to a quarter at `0.5`.
+
+Changing the scale at run time does not hot-swap already-loaded groups; it takes effect the next time a group loads (after `ReleaseGroup` and `LoadGroup`).
 
 ## Tracking decoded asset memory
 

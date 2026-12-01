@@ -389,10 +389,17 @@
           "maximum": 9223372036854776000
         },
         "scale": {
-          "description": "Scale is written to the pages' meta.scale; 0 is 1.",
+          "description": "Scale is written to the pages' meta.scale; 0 is 1. Mutually exclusive with Scales.",
           "type": "integer",
           "minimum": -9223372036854776000,
           "maximum": 9223372036854776000
+        },
+        "scales": {
+          "description": "Scales packs one page set per scale in (0, 1] (such as [1, 0.5]), writing name.json/png for 1 and name@<s>x.json/png for reduced scales, deduplicated and sorted descending for deterministic output. Mutually exclusive with Scale.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
         },
         "trim": {
           "description": "Trim removes transparent borders around each image; nil is true.",

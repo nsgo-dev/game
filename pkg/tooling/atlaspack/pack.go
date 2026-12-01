@@ -38,8 +38,10 @@ type Options struct {
 	// MaxWidth and MaxHeight limit each atlas page in pixels (2048 when 0).
 	MaxWidth  int
 	MaxHeight int
-	// Scale is written to meta.scale so sprite.LoadAtlas converts pixels to points (1 when 0).
+	// Scale is written to meta.scale so sprite.LoadAtlas converts pixels to points (1 when 0). Ignored when ScaleFactor is set.
 	Scale int
+	// ScaleFactor, when in (0, 1], packs a reduced-scale variant: input images, collision shapes, named points and nine-slice insets are scaled by ScaleFactor before packing, meta.scale is written as ScaleFactor, and page filenames carry "@<s>x" before the extension when ScaleFactor < 1 (for example "actors@0.5x.png" or "actors-0@0.5x.png"). When 0, Scale is used without resizing or suffixing.
+	ScaleFactor float64
 	// Trim removes transparent borders around each input image before packing.
 	Trim bool
 }
@@ -246,6 +248,14 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 			return nil, fmt.Errorf("atlaspack: input %q has empty bounds %v", in.Name, b)
 		}
 
+		img := in.Image
+		coordScale := 1.0
+		if cfg.ScaleFactor > 0 && cfg.ScaleFactor < 1 {
+			img = downscaleImage(in.Image, cfg.ScaleFactor)
+			srcSize = img.Bounds().Size()
+			coordScale = cfg.ScaleFactor
+		}
+
 		var pivot *Pivot
 		if in.Pivot != nil {
 			if math.IsNaN(in.Pivot.X) || math.IsInf(in.Pivot.X, 0) || math.IsNaN(in.Pivot.Y) || math.IsInf(in.Pivot.Y, 0) {
@@ -273,7 +283,7 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 					if math.IsNaN(pt.X) || math.IsInf(pt.X, 0) || math.IsNaN(pt.Y) || math.IsInf(pt.Y, 0) {
 						return nil, fmt.Errorf("atlaspack: input %q shape %d vertex %d (%v, %v) must be finite", in.Name, si, vi, pt.X, pt.Y)
 					}
-					cp[vi] = Point{X: roundCoord4(pt.X), Y: roundCoord4(pt.Y)}
+					cp[vi] = Point{X: roundCoord4(pt.X * coordScale), Y: roundCoord4(pt.Y * coordScale)}
 				}
 				shapes[si] = cp
 			}
@@ -289,12 +299,13 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 				if math.IsNaN(pt.X) || math.IsInf(pt.X, 0) || math.IsNaN(pt.Y) || math.IsInf(pt.Y, 0) {
 					return nil, fmt.Errorf("atlaspack: input %q point %q (%v, %v) must be finite", in.Name, name, pt.X, pt.Y)
 				}
-				points[name] = Point{X: roundCoord4(pt.X), Y: roundCoord4(pt.Y)}
+				points[name] = Point{X: roundCoord4(pt.X * coordScale), Y: roundCoord4(pt.Y * coordScale)}
 			}
 		}
 
 		var nineSlice *NineSlice
 		if in.NineSlice != nil {
+			origSize := b.Size()
 			ns := *in.NineSlice
 			if ns.Left < 0 || ns.Top < 0 || ns.Right < 0 || ns.Bottom < 0 {
 				return nil, fmt.Errorf("atlaspack: input %q nine-slice insets (%d, %d, %d, %d) must not be negative", in.Name, ns.Left, ns.Top, ns.Right, ns.Bottom)
@@ -302,18 +313,25 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 			if ns.Left == 0 && ns.Top == 0 && ns.Right == 0 && ns.Bottom == 0 {
 				return nil, fmt.Errorf("atlaspack: input %q nine-slice must set at least one positive inset", in.Name)
 			}
-			if ns.Left >= srcSize.X || ns.Right >= srcSize.X-ns.Left {
-				return nil, fmt.Errorf("atlaspack: input %q nine-slice left (%d) + right (%d) overlaps across %dpx width", in.Name, ns.Left, ns.Right, srcSize.X)
+			if ns.Left >= origSize.X || ns.Right >= origSize.X-ns.Left {
+				return nil, fmt.Errorf("atlaspack: input %q nine-slice left (%d) + right (%d) overlaps across %dpx width", in.Name, ns.Left, ns.Right, origSize.X)
 			}
-			if ns.Top >= srcSize.Y || ns.Bottom >= srcSize.Y-ns.Top {
-				return nil, fmt.Errorf("atlaspack: input %q nine-slice top (%d) + bottom (%d) overlaps across %dpx height", in.Name, ns.Top, ns.Bottom, srcSize.Y)
+			if ns.Top >= origSize.Y || ns.Bottom >= origSize.Y-ns.Top {
+				return nil, fmt.Errorf("atlaspack: input %q nine-slice top (%d) + bottom (%d) overlaps across %dpx height", in.Name, ns.Top, ns.Bottom, origSize.Y)
 			}
-			nineSlice = &ns
+			if coordScale < 1 {
+				scaled := scaleNineSlice(ns, coordScale, srcSize.X, srcSize.Y)
+				if scaled.Left > 0 || scaled.Top > 0 || scaled.Right > 0 || scaled.Bottom > 0 {
+					nineSlice = &scaled
+				}
+			} else {
+				nineSlice = &ns
+			}
 		}
 
 		item := preparedInput{
 			name:      in.Name,
-			img:       in.Image,
+			img:       img,
 			srcSize:   srcSize,
 			trim:      image.Rect(0, 0, srcSize.X, srcSize.Y),
 			pivot:     pivot,
@@ -322,7 +340,7 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 			points:    points,
 		}
 		if cfg.Trim && nineSlice == nil {
-			trimRect, hasPixels := trimBounds(in.Image)
+			trimRect, hasPixels := trimBounds(img)
 			if !hasPixels {
 				item.trim = image.Rectangle{}
 				item.trimmed = true
@@ -444,14 +462,22 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 		}
 		slices.SortFunc(frames, func(a, b Frame) int { return cmp.Compare(a.Name, b.Name) })
 
-		imgName := cfg.Name + ".png"
-		jsonName := cfg.Name + ".json"
+		suffix := ""
+		scaleStr := strconv.Itoa(cfg.Scale)
+		if cfg.ScaleFactor > 0 {
+			scaleStr = strconv.FormatFloat(cfg.ScaleFactor, 'f', -1, 64)
+			if cfg.ScaleFactor < 1 {
+				suffix = "@" + scaleStr + "x"
+			}
+		}
+		imgName := cfg.Name + suffix + ".png"
+		jsonName := cfg.Name + suffix + ".json"
 		if multi {
-			imgName = fmt.Sprintf("%s-%d.png", cfg.Name, i)
-			jsonName = fmt.Sprintf("%s-%d.json", cfg.Name, i)
+			imgName = fmt.Sprintf("%s-%d%s.png", cfg.Name, i, suffix)
+			jsonName = fmt.Sprintf("%s-%d%s.json", cfg.Name, i, suffix)
 		}
 
-		data, err := encodeAtlasJSON(imgName, image.Pt(pageW, pageH), cfg.Scale, frames)
+		data, err := encodeAtlasJSON(imgName, image.Pt(pageW, pageH), scaleStr, frames)
 		if err != nil {
 			return nil, fmt.Errorf("atlaspack: encode metadata for %s: %w", jsonName, err)
 		}
@@ -500,6 +526,9 @@ func normalizeOptions(opts Options) (Options, error) {
 	}
 	if opts.Scale < 0 {
 		return Options{}, fmt.Errorf("atlaspack: scale %d must be positive", opts.Scale)
+	}
+	if opts.ScaleFactor != 0 && (math.IsNaN(opts.ScaleFactor) || math.IsInf(opts.ScaleFactor, 0) || opts.ScaleFactor <= 0 || opts.ScaleFactor > 1) {
+		return Options{}, fmt.Errorf("atlaspack: scale factor %v must be in (0, 1]", opts.ScaleFactor)
 	}
 	if opts.Name == "" {
 		opts.Name = defaultName
@@ -677,7 +706,7 @@ type jsonSliceKey struct {
 	Center *jsonRect `json:"center,omitempty"`
 }
 
-func encodeAtlasJSON(imageName string, size image.Point, scale int, frames []Frame) ([]byte, error) {
+func encodeAtlasJSON(imageName string, size image.Point, scale string, frames []Frame) ([]byte, error) {
 	doc := jsonAtlas{
 		Frames: make(map[string]jsonFrame, len(frames)),
 		Meta: jsonMeta{
@@ -686,7 +715,7 @@ func encodeAtlasJSON(imageName string, size image.Point, scale int, frames []Fra
 			Image:   imageName,
 			Format:  "RGBA8888",
 			Size:    jsonSize{W: size.X, H: size.Y},
-			Scale:   strconv.Itoa(scale),
+			Scale:   scale,
 		},
 	}
 	for _, f := range frames {
@@ -760,4 +789,124 @@ func writePNG(path string, img image.Image) error {
 		return err
 	}
 	return f.Close()
+}
+
+// downscaleImage resizes src by scale in (0, 1) with an exact area (box) filter
+// in premultiplied RGBA so transparent borders never bleed dark halos into
+// opaque sprite edges.
+func downscaleImage(src image.Image, scale float64) *image.NRGBA {
+	b := src.Bounds()
+	srcW, srcH := b.Dx(), b.Dy()
+	dstW := max(1, int(math.Round(float64(srcW)*scale)))
+	dstH := max(1, int(math.Round(float64(srcH)*scale)))
+	dst := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))
+
+	nrgba, ok := src.(*image.NRGBA)
+	if !ok {
+		nrgba = image.NewNRGBA(image.Rect(0, 0, srcW, srcH))
+		for y := range srcH {
+			for x := range srcW {
+				c := color.NRGBAModel.Convert(src.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA)
+				nrgba.SetNRGBA(x, y, c)
+			}
+		}
+		b = nrgba.Rect
+	}
+
+	scaleX := float64(srcW) / float64(dstW)
+	scaleY := float64(srcH) / float64(dstH)
+	for dy := range dstH {
+		sy0 := float64(dy) * scaleY
+		sy1 := float64(dy+1) * scaleY
+		iy0 := int(math.Floor(sy0))
+		iy1 := min(srcH, int(math.Ceil(sy1)))
+		for dx := range dstW {
+			sx0 := float64(dx) * scaleX
+			sx1 := float64(dx+1) * scaleX
+			ix0 := int(math.Floor(sx0))
+			ix1 := min(srcW, int(math.Ceil(sx1)))
+
+			var sumR, sumG, sumB, sumA, sumW float64
+			for iy := iy0; iy < iy1; iy++ {
+				wy := min(float64(iy+1), sy1) - max(float64(iy), sy0)
+				if wy <= 0 {
+					continue
+				}
+				rowOff := (b.Min.Y + iy - nrgba.Rect.Min.Y) * nrgba.Stride
+				for ix := ix0; ix < ix1; ix++ {
+					wx := min(float64(ix+1), sx1) - max(float64(ix), sx0)
+					if wx <= 0 {
+						continue
+					}
+					w := wx * wy
+					off := rowOff + (b.Min.X+ix-nrgba.Rect.Min.X)*4
+					a := float64(nrgba.Pix[off+3])
+					if a > 0 {
+						wa := w * (a / 255.0)
+						sumR += float64(nrgba.Pix[off]) * wa
+						sumG += float64(nrgba.Pix[off+1]) * wa
+						sumB += float64(nrgba.Pix[off+2]) * wa
+						sumA += a * w
+					}
+					sumW += w
+				}
+			}
+			if sumW <= 0 || sumA <= 0 {
+				continue
+			}
+			outA := clampByte(math.Round(sumA / sumW))
+			if outA == 0 {
+				continue
+			}
+			invA := 255.0 / sumA
+			dstOff := dy*dst.Stride + dx*4
+			dst.Pix[dstOff] = clampByte(math.Round(sumR * invA))
+			dst.Pix[dstOff+1] = clampByte(math.Round(sumG * invA))
+			dst.Pix[dstOff+2] = clampByte(math.Round(sumB * invA))
+			dst.Pix[dstOff+3] = outA
+		}
+	}
+	return dst
+}
+
+func clampByte(v float64) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 255 {
+		return 255
+	}
+	return uint8(v)
+}
+
+func scaleNineSlice(ns NineSlice, scale float64, dstW, dstH int) NineSlice {
+	l := scaleInset(ns.Left, scale)
+	r := scaleInset(ns.Right, scale)
+	t := scaleInset(ns.Top, scale)
+	b := scaleInset(ns.Bottom, scale)
+	l, r = clampInsetPair(l, r, dstW)
+	t, b = clampInsetPair(t, b, dstH)
+	return NineSlice{Left: l, Top: t, Right: r, Bottom: b}
+}
+
+func scaleInset(v int, scale float64) int {
+	if v <= 0 {
+		return 0
+	}
+	return max(0, int(math.Round(float64(v)*scale)))
+}
+
+func clampInsetPair(a, b, limit int) (int, int) {
+	if limit <= 1 {
+		return 0, 0
+	}
+	maxSum := limit - 1
+	if a+b <= maxSum {
+		return a, b
+	}
+	if a > maxSum {
+		a = maxSum
+	}
+	b = max(0, maxSum-a)
+	return a, b
 }

@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -79,10 +81,35 @@ type AtlasTarget struct {
 	MaxWidth int `yaml:"maxWidth,omitempty"`
 	// MaxHeight bounds a page's height in pixels; 0 is 2048.
 	MaxHeight int `yaml:"maxHeight,omitempty"`
-	// Scale is written to the pages' meta.scale; 0 is 1.
+	// Scale is written to the pages' meta.scale; 0 is 1. Mutually exclusive with Scales.
 	Scale int `yaml:"scale,omitempty"`
+	// Scales packs one page set per scale in (0, 1] (such as [1, 0.5]), writing name.json/png for 1 and name@<s>x.json/png for reduced scales, deduplicated and sorted descending for deterministic output. Mutually exclusive with Scale.
+	Scales []float64 `yaml:"scales,omitempty,flow"`
 	// Trim removes transparent borders around each image; nil is true.
 	Trim *bool `yaml:"trim,omitempty"`
+}
+
+// FormatAtlasScale formats a positive atlas scale for variant filenames and metadata (for example 0.5 -> "0.5", 1 -> "1").
+func FormatAtlasScale(scale float64) string {
+	return strconv.FormatFloat(scale, 'f', -1, 64)
+}
+
+// AtlasScaleSuffix returns the filename suffix placed before the extension for an atlas variant at scale: "" for 1 and "@<s>x" (such as "@0.5x") for scales in (0, 1).
+func AtlasScaleSuffix(scale float64) string {
+	if scale == 1 {
+		return ""
+	}
+	return "@" + FormatAtlasScale(scale) + "x"
+}
+
+// NormalizedScales returns a deduplicated copy of t.Scales sorted from highest to lowest, or nil when t.Scales is empty.
+func (t AtlasTarget) NormalizedScales() []float64 {
+	if len(t.Scales) == 0 {
+		return nil
+	}
+	out := slices.Clone(t.Scales)
+	slices.SortFunc(out, func(a, b float64) int { return cmp.Compare(b, a) })
+	return slices.Compact(out)
 }
 
 // TextureTarget is one PNG or JPEG image encoded into a KTX2 container, as game tex encodes it.
@@ -303,7 +330,7 @@ func (a *Assets) IsOutput(p string) bool {
 	}
 	for _, f := range a.Fonts {
 		dir, name := f.FontPages()
-		if p == path.Clean(f.Out) || path.Dir(p) == dir && path.Ext(p) == ".png" && isPage(name, path.Base(p)) {
+		if p == path.Clean(f.Out) || path.Dir(p) == dir && path.Ext(p) == ".png" && isPage(name, "", path.Base(p)) {
 			return true
 		}
 	}
@@ -328,7 +355,18 @@ func (a *Assets) IsOutput(p string) bool {
 		}
 	}
 	for _, at := range a.Atlases {
-		if path.Dir(p) == path.Clean(at.Out) && isPage(at.Name, path.Base(p)) {
+		if path.Dir(p) != path.Clean(at.Out) {
+			continue
+		}
+		if len(at.Scales) > 0 {
+			for _, s := range at.Scales {
+				if isPage(at.Name, AtlasScaleSuffix(s), path.Base(p)) {
+					return true
+				}
+			}
+			continue
+		}
+		if isPage(at.Name, "", path.Base(p)) {
 			return true
 		}
 	}
@@ -368,7 +406,13 @@ func (a *Assets) Validate() error {
 		if err := validateAtlasTarget(at); err != nil {
 			return loaderr.Errorf("assets."+where, "fix the atlas target settings in game.yaml", "project: assets %s: %w", where, err)
 		}
-		pagers = append(pagers, pager{name: at.Name, dir: at.Out, owner: where})
+		if scales := at.NormalizedScales(); len(scales) > 0 {
+			for _, s := range scales {
+				pagers = append(pagers, pager{name: at.Name, suffix: AtlasScaleSuffix(s), dir: at.Out, owner: where})
+			}
+		} else {
+			pagers = append(pagers, pager{name: at.Name, dir: at.Out, owner: where})
+		}
 	}
 	for i, f := range a.Fonts {
 		where := fmt.Sprintf("fonts[%d]", i)
@@ -383,10 +427,10 @@ func (a *Assets) Validate() error {
 	}
 	for i, pg := range pagers {
 		for _, prev := range pagers[:i] {
-			if prev.dir != pg.dir {
+			if prev.dir != pg.dir || prev.owner == pg.owner {
 				continue
 			}
-			if page, clash := pagesClash(prev.name, pg.name); clash {
+			if page, clash := pagesClash(prev, pg); clash {
 				return loaderr.Errorf("assets."+pg.owner, "use distinct output names or folders for atlas and font targets", "project: assets %s writes %s, which %s also writes", pg.owner, path.Join(pg.dir, page), prev.owner)
 			}
 		}
@@ -541,7 +585,7 @@ func (a *Assets) Validate() error {
 	// Fonts build after the textures and models, so one of those reading a font's page would encode the page of the previous run, or fail on a fresh checkout, and the font would overwrite an image written by hand under that name.
 	for in, reader := range reads {
 		for _, pg := range pagers {
-			if pg.font && path.Dir(in) == pg.dir && path.Ext(in) == ".png" && isPage(pg.name, path.Base(in)) {
+			if pg.font && path.Dir(in) == pg.dir && path.Ext(in) == ".png" && isPage(pg.name, pg.suffix, path.Base(in)) {
 				return loaderr.Errorf("assets."+reader, "do not read a font target's generated page as another target's input", "project: assets %s reads %s, a page %s writes", reader, in, pg.owner)
 			}
 		}
@@ -556,7 +600,7 @@ func (a *Assets) Validate() error {
 			return loaderr.Errorf(field, "write asset outputs to a path not read as another target's input", "project: assets %s writes %s, which %s reads", files[f], f, reader)
 		}
 		for _, pg := range pagers {
-			if path.Dir(f) == pg.dir && isPage(pg.name, path.Base(f)) {
+			if path.Dir(f) == pg.dir && isPage(pg.name, pg.suffix, path.Base(f)) {
 				return loaderr.Errorf(field, "choose an output path that does not collide with generated pages", "project: assets %s writes %s, which %s also writes", files[f], f, pg.owner)
 			}
 		}
@@ -582,6 +626,10 @@ func (a *Assets) Validate() error {
 func (a *Assets) normalize() {
 	if len(a.Atlases) == 0 {
 		a.Atlases = nil
+	} else {
+		for i := range a.Atlases {
+			a.Atlases[i].Scales = a.Atlases[i].NormalizedScales()
+		}
 	}
 	if len(a.Textures) == 0 {
 		a.Textures = nil
@@ -627,6 +675,7 @@ func (a *Assets) clone() *Assets {
 		c.Atlases = make([]AtlasTarget, len(a.Atlases))
 		for i, at := range a.Atlases {
 			at.Padding = clonePtr(at.Padding)
+			at.Scales = slices.Clone(at.Scales)
 			at.Trim = clonePtr(at.Trim)
 			c.Atlases[i] = at
 		}
@@ -660,20 +709,27 @@ func (a *Assets) clone() *Assets {
 	return &c
 }
 
-// pager is a target that writes pages named after name into the folder dir: an atlas, or a font beside its .fnt file.
+// pager is a target that writes pages named after name (plus optional scale suffix such as "@0.5x") into the folder dir: an atlas, or a font beside its .fnt file.
 type pager struct {
-	name, dir, owner string
+	name, suffix, dir, owner string
 	// font is set for a font target, which builds after the targets that read files, so its pages must not be one of their inputs.
 	font bool
 }
 
-// isPage reports whether base is the name of a page file game pack writes for the atlas name: name.png and name.json, or name-N.png and name-N.json when the atlas needs several pages.
-func isPage(name, base string) bool {
+// isPage reports whether base is the name of a page file game pack writes for the atlas name and optional scale suffix: name<suffix>.png and name<suffix>.json, or name-N<suffix>.png and name-N<suffix>.json when the atlas needs several pages.
+func isPage(name, suffix, base string) bool {
 	ext := path.Ext(base)
 	if ext != ".png" && ext != ".json" {
 		return false
 	}
 	stem := strings.TrimSuffix(base, ext)
+	if suffix != "" {
+		var ok bool
+		stem, ok = strings.CutSuffix(stem, suffix)
+		if !ok {
+			return false
+		}
+	}
 	if stem == name {
 		return true
 	}
@@ -689,13 +745,15 @@ func isPage(name, base string) bool {
 	return true
 }
 
-// pagesClash reports whether atlases named a and b, written to one folder, can write a page file of the same name, and returns that file's name.
-func pagesClash(a, b string) (string, bool) {
+// pagesClash reports whether two pagers written to one folder can write a page file of the same name, and returns that file's name.
+func pagesClash(a, b pager) (string, bool) {
+	aBase := a.name + a.suffix + ".png"
+	bBase := b.name + b.suffix + ".png"
 	switch {
-	case a == b || isPage(a, b+".png"):
-		return b + ".png", true
-	case isPage(b, a+".png"):
-		return a + ".png", true
+	case aBase == bBase || isPage(a.name, a.suffix, bBase):
+		return bBase, true
+	case isPage(b.name, b.suffix, aBase):
+		return aBase, true
 	}
 	return "", false
 }
@@ -740,6 +798,14 @@ func validateAtlasTarget(a AtlasTarget) error {
 	}{{"extrude", a.Extrude}, {"maxWidth", a.MaxWidth}, {"maxHeight", a.MaxHeight}, {"scale", a.Scale}} {
 		if f.v < 0 {
 			return fmt.Errorf("%s %d must not be negative", f.name, f.v)
+		}
+	}
+	if a.Scale != 0 && len(a.Scales) > 0 {
+		return errors.New("scale and scales may not both be set")
+	}
+	for i, s := range a.Scales {
+		if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 || s > 1 {
+			return fmt.Errorf("scales[%d] %v must be a finite number in (0, 1]", i, s)
 		}
 	}
 	return nil

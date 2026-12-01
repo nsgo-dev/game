@@ -103,6 +103,8 @@ type Preset struct {
 	ResolutionScale float32 `yaml:"resolution_scale"`
 	// ParticleScale scales particle budgets and burst counts, in (0, 1]. Read it through Particles.
 	ParticleScale float32 `yaml:"particle_scale"`
+	// AtlasScale is the sprite atlas scale in (0, 1] requested when loading atlases (such as through assets.WithAtlasScale); 0 defaults to 1 (full resolution) when omitted from YAML.
+	AtlasScale float32 `yaml:"atlas_scale,omitempty"`
 	// Effects turns on effects that only decorate the frame, such as screen flashes, parallax backdrops, post effects and trails.
 	Effects bool `yaml:"effects"`
 	// Shadows turns on shadow casting, such as lights2d's occluder clipping (lights2d.Scene.DisableShadows is its inverse).
@@ -111,15 +113,15 @@ type Preset struct {
 	Sampling string `yaml:"sampling,omitempty"`
 }
 
-// DefaultPreset returns the built-in preset for l: Low renders at half resolution with a quarter of the particles and no effects or shadows, Medium at three quarters with 60% of the particles and effects, and High at full resolution with everything on. It returns the Medium preset for an invalid level.
+// DefaultPreset returns the built-in preset for l: Low renders at half resolution with a quarter of the particles, half-scale atlases and no effects or shadows, Medium at three quarters with 60% of the particles, full-scale atlases and effects, and High at full resolution with everything on. It returns the Medium preset for an invalid level.
 func DefaultPreset(l Level) Preset {
 	switch l {
 	case Low:
-		return Preset{ResolutionScale: 0.5, ParticleScale: 0.25}
+		return Preset{ResolutionScale: 0.5, ParticleScale: 0.25, AtlasScale: 0.5}
 	case High:
-		return Preset{ResolutionScale: 1, ParticleScale: 1, Effects: true, Shadows: true}
+		return Preset{ResolutionScale: 1, ParticleScale: 1, AtlasScale: 1, Effects: true, Shadows: true}
 	default:
-		return Preset{ResolutionScale: 0.75, ParticleScale: 0.6, Effects: true}
+		return Preset{ResolutionScale: 0.75, ParticleScale: 0.6, AtlasScale: 1, Effects: true}
 	}
 }
 
@@ -140,6 +142,9 @@ func (p Preset) validateAt(prefix string) error {
 	}
 	if !unitScale(p.ParticleScale) {
 		return loaderr.Errorf(field("particle_scale"), "set particle_scale to a number in (0, 1] such as 0.6 or 1", "quality: %s %v outside (0, 1]", field("particle_scale"), p.ParticleScale)
+	}
+	if p.AtlasScale != 0 && !unitScale(p.AtlasScale) {
+		return loaderr.Errorf(field("atlas_scale"), "set atlas_scale to a number in (0, 1] such as 0.5 or 1", "quality: %s %v outside (0, 1]", field("atlas_scale"), p.AtlasScale)
 	}
 	switch p.Sampling {
 	case "", "smooth", "nearest":

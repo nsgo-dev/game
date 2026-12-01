@@ -17,8 +17,10 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
 	"github.com/nsgo-dev/game/pkg/tooling/audioconv"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 // sampleProject declares two atlases, a texture, an audio file and the manifest of the folder they are written to.
@@ -799,6 +801,133 @@ func TestResourcesDirRedirectsOutputsAndManifestToURIs(t *testing.T) {
 	for _, tgt := range r3.Targets {
 		if tgt.Status != assetbuild.UpToDate {
 			t.Fatalf("check target %s status = %q, want up to date", tgt.ID, tgt.Status)
+		}
+	}
+}
+
+func TestBuildAtlasScalesDeterministicAndCleansRemovedVariants(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+name: Scaled
+id: dev.example.scaled
+appVersion: '1'
+window: {width: 320, height: 240}
+assets:
+  atlases:
+    - name: actors
+      in: art/actors
+      out: assets/atlases
+      scales: [0.5, 1, 0.5]
+`))
+	// hero.png has a 4px transparent border (even margin), so trimmed rect and offset compare equal in points at 0.5x.
+	heroImg := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := 4; y < 28; y++ {
+		for x := 4; x < 28; x++ {
+			heroImg.SetNRGBA(x, y, color.NRGBA{R: 200, G: 40, B: 60, A: 255})
+		}
+	}
+	var heroBuf bytes.Buffer
+	if err := png.Encode(&heroBuf, heroImg); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "art/actors/hero.png"), heroBuf.Bytes())
+	writePNG(t, filepath.Join(dir, "art/actors/slime.png"), 16, 16, color.NRGBA{R: 40, G: 200, B: 80, A: 255})
+
+	r := build(t, dir, assetbuild.Builder{})
+	if len(r.Targets) != 1 || r.Targets[0].Status != assetbuild.Built {
+		t.Fatalf("first build = %+v", r.Targets)
+	}
+	wantOutputs := []string{
+		"assets/atlases/actors.json",
+		"assets/atlases/actors.png",
+		"assets/atlases/actors@0.5x.json",
+		"assets/atlases/actors@0.5x.png",
+	}
+	if !slices.Equal(r.Targets[0].Outputs, wantOutputs) {
+		t.Fatalf("outputs = %v, want %v", r.Targets[0].Outputs, wantOutputs)
+	}
+
+	fullJSON1, err := os.ReadFile(filepath.Join(dir, "assets/atlases/actors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	halfJSON1, err := os.ReadFile(filepath.Join(dir, "assets/atlases/actors@0.5x.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	halfPNG1, err := os.ReadFile(filepath.Join(dir, "assets/atlases/actors@0.5x.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Loaded frames compare equal in points across scales.
+	fullAtlas, err := sprite.LoadAtlas(core.Src("asset:atlases/actors.png"), fullJSON1)
+	if err != nil {
+		t.Fatalf("LoadAtlas(1x): %v", err)
+	}
+	halfAtlas, err := sprite.LoadAtlas(core.Src("asset:atlases/actors@0.5x.png"), halfJSON1)
+	if err != nil {
+		t.Fatalf("LoadAtlas(0.5x): %v", err)
+	}
+	if len(fullAtlas.Frames) != len(halfAtlas.Frames) {
+		t.Fatalf("frame counts differ: 1x=%d 0.5x=%d", len(fullAtlas.Frames), len(halfAtlas.Frames))
+	}
+	for name, f1 := range fullAtlas.Frames {
+		f2, ok := halfAtlas.Frames[name]
+		if !ok {
+			t.Fatalf("0.5x missing frame %q", name)
+		}
+		if f1.Width != f2.Width || f1.Height != f2.Height {
+			t.Errorf("frame %q untrimmed size differs in points: 1x=%+v 0.5x=%+v", name, f1, f2)
+		}
+		if name == "hero.png" && (f1.W != f2.W || f1.H != f2.H || f1.OffsetX != f2.OffsetX || f1.OffsetY != f2.OffsetY) {
+			t.Errorf("frame %q trimmed rect differs in points: 1x=%+v 0.5x=%+v", name, f1, f2)
+		}
+	}
+
+	// Second build is up to date; forced rebuild writes byte-identical outputs.
+	if r2 := build(t, dir, assetbuild.Builder{}); r2.Targets[0].Status != assetbuild.UpToDate {
+		t.Fatalf("second build status = %q, want up to date", r2.Targets[0].Status)
+	}
+	if rForce := build(t, dir, assetbuild.Builder{Force: true}); rForce.Targets[0].Status != assetbuild.Built {
+		t.Fatalf("forced build status = %q, want built", rForce.Targets[0].Status)
+	}
+	halfJSON2, _ := os.ReadFile(filepath.Join(dir, "assets/atlases/actors@0.5x.json"))
+	halfPNG2, _ := os.ReadFile(filepath.Join(dir, "assets/atlases/actors@0.5x.png"))
+	if !bytes.Equal(halfJSON1, halfJSON2) || !bytes.Equal(halfPNG1, halfPNG2) {
+		t.Fatal("forced rebuild changed scaled atlas bytes")
+	}
+
+	// Check passes without a cache on a fresh checkout.
+	if err := os.Remove(filepath.Join(dir, project.DefaultAssetsCache)); err != nil {
+		t.Fatal(err)
+	}
+	if rCheck := build(t, dir, assetbuild.Builder{Check: true}); rCheck.Targets[0].Status != assetbuild.UpToDate {
+		t.Fatalf("check without cache status = %q, want up to date", rCheck.Targets[0].Status)
+	}
+
+	// Dropping 0.5 from scales makes Check report Stale (even without cache) and Build remove the stale variant.
+	writeFile(t, filepath.Join(dir, project.FileName), []byte(`version: 1
+name: Scaled
+id: dev.example.scaled
+appVersion: '1'
+window: {width: 320, height: 240}
+assets:
+  atlases:
+    - name: actors
+      in: art/actors
+      out: assets/atlases
+      scales: [1]
+`))
+	if rStale := build(t, dir, assetbuild.Builder{Check: true}); rStale.Targets[0].Status != assetbuild.Stale {
+		t.Fatalf("check with removed scale status = %q, want stale", rStale.Targets[0].Status)
+	}
+	if rClean := build(t, dir, assetbuild.Builder{}); rClean.Targets[0].Status != assetbuild.Built {
+		t.Fatalf("rebuild after scale removal status = %q, want built", rClean.Targets[0].Status)
+	}
+	for _, gone := range []string{"assets/atlases/actors@0.5x.json", "assets/atlases/actors@0.5x.png"} {
+		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s was not removed after scale removal: err=%v", gone, err)
 		}
 	}
 }

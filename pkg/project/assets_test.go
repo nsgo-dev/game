@@ -220,3 +220,125 @@ func TestAssetsIsOutput(t *testing.T) {
 		t.Error("a nil assets section writes a file")
 	}
 }
+
+func TestAtlasScalesParseEncodeValidateAndIsOutput(t *testing.T) {
+	src := assetsHead + `assets:
+  atlases:
+    - name: actors
+      in: art/actors
+      out: assets/atlases
+      scales: [0.5, 1, 0.5, 0.75]
+`
+	f, err := project.Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	wantScales := []float64{1, 0.75, 0.5}
+	got := f.Assets.Atlases[0].Scales
+	if len(got) != len(wantScales) || got[0] != wantScales[0] || got[1] != wantScales[1] || got[2] != wantScales[2] {
+		t.Fatalf("normalized scales = %v, want %v", got, wantScales)
+	}
+
+	enc1, err := project.Encode(f)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if !strings.Contains(string(enc1), "scales: [1, 0.75, 0.5]") {
+		t.Fatalf("encoded YAML did not write sorted deduplicated scales:\n%s", enc1)
+	}
+	f2, err := project.Parse(enc1)
+	if err != nil {
+		t.Fatalf("re-Parse: %v", err)
+	}
+	enc2, err := project.Encode(f2)
+	if err != nil {
+		t.Fatalf("re-Encode: %v", err)
+	}
+	if string(enc1) != string(enc2) {
+		t.Fatalf("round-trip mismatch:\n%s\nvs\n%s", enc2, enc1)
+	}
+
+	// Encoding an unsorted in-memory File writes deterministic sorted scales without mutating caller.
+	inMem := f.Clone()
+	inMem.Assets.Atlases[0].Scales = []float64{0.5, 1, 0.5}
+	encMem, err := project.Encode(inMem)
+	if err != nil {
+		t.Fatalf("Encode in-memory: %v", err)
+	}
+	if !strings.Contains(string(encMem), "scales: [1, 0.5]") {
+		t.Fatalf("Encode in-memory = %s", encMem)
+	}
+	if len(inMem.Assets.Atlases[0].Scales) != 3 || inMem.Assets.Atlases[0].Scales[0] != 0.5 {
+		t.Fatalf("Encode mutated caller scales: %v", inMem.Assets.Atlases[0].Scales)
+	}
+
+	// IsOutput covers full, scaled, and multi-page scaled outputs.
+	for p, want := range map[string]bool{
+		"assets/atlases/actors.png":         true,
+		"assets/atlases/actors.json":        true,
+		"assets/atlases/actors-0.png":       true,
+		"assets/atlases/actors@0.5x.png":    true,
+		"assets/atlases/actors@0.5x.json":   true,
+		"assets/atlases/actors-1@0.5x.png":  true,
+		"assets/atlases/actors-1@0.5x.json": true,
+		"assets/atlases/actors@0.75x.png":   true,
+		"assets/atlases/actors@0.25x.png":   false,
+		"assets/atlases/actors@0.5x-1.png":  false,
+		"assets/atlases/actors-x@0.5x.png":  false,
+	} {
+		if got := f.Assets.IsOutput(p); got != want {
+			t.Errorf("IsOutput(%q) = %v, want %v", p, got, want)
+		}
+	}
+
+	// Invalid configs are refused.
+	for _, tc := range []struct {
+		name, yaml, want string
+	}{
+		{
+			"scale and scales both set",
+			assetsHead + "assets:\n  atlases:\n    - name: a\n      in: art\n      out: out\n      scale: 2\n      scales: [1, 0.5]\n",
+			"mutually",
+		},
+		{
+			"zero scale",
+			assetsHead + "assets:\n  atlases:\n    - name: a\n      in: art\n      out: out\n      scales: [1, 0]\n",
+			"(0, 1]",
+		},
+		{
+			"negative scale",
+			assetsHead + "assets:\n  atlases:\n    - name: a\n      in: art\n      out: out\n      scales: [-0.5]\n",
+			"(0, 1]",
+		},
+		{
+			"scale above one",
+			assetsHead + "assets:\n  atlases:\n    - name: a\n      in: art\n      out: out\n      scales: [1, 2]\n",
+			"(0, 1]",
+		},
+		{
+			"nan scale",
+			assetsHead + "assets:\n  atlases:\n    - name: a\n      in: art\n      out: out\n      scales: [.nan]\n",
+			"(0, 1]",
+		},
+		{
+			"variant name clashes with another atlas",
+			assetsHead + "assets:\n  atlases:\n    - name: actors\n      in: art/a\n      out: out\n      scales: [1, 0.5]\n    - name: actors@0.5x\n      in: art/b\n      out: out\n",
+			"also writes",
+		},
+		{
+			"variant name clashes with texture output",
+			assetsHead + "assets:\n  atlases:\n    - name: actors\n      in: art/a\n      out: out\n      scales: [1, 0.5]\n  textures:\n    - in: art/x.png\n      out: out/actors@0.5x.png\n",
+			"also writes",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := project.Parse([]byte(tc.yaml))
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if tc.want != "" && !strings.Contains(err.Error(), tc.want) && !(tc.want == "mutually" && strings.Contains(err.Error(), "may not both be set")) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.want)
+			}
+		})
+	}
+}

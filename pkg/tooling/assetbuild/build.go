@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/datatable"
@@ -171,7 +172,21 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 	}
 	var steps []step
 	for _, at := range a.Atlases {
-		steps = append(steps, step{id: "atlas " + path.Join(at.Out, at.Name), kind: KindAtlas, prepare: func() (prepared, error) { return b.atlas(at) }, pages: &pageSet{dir: at.Out, name: at.Name}})
+		scales := at.NormalizedScales()
+		var otherNames []string
+		if len(scales) > 0 {
+			for _, other := range a.Atlases {
+				if other.Out == at.Out && other.Name != at.Name {
+					otherNames = append(otherNames, other.Name)
+				}
+			}
+		}
+		steps = append(steps, step{
+			id:      "atlas " + path.Join(at.Out, at.Name),
+			kind:    KindAtlas,
+			prepare: func() (prepared, error) { return b.atlas(at) },
+			pages:   &pageSet{dir: at.Out, name: at.Name, scales: scales, otherNames: otherNames},
+		})
 	}
 	for _, t := range a.Textures {
 		steps = append(steps, step{id: "texture " + t.Out, kind: KindTexture, prepare: func() (prepared, error) { return b.texture(t) }})
@@ -465,7 +480,15 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 	if a.Trim != nil {
 		opts.Trim = *a.Trim
 	}
-	k, err := newKeyer(b, KindAtlas, opts)
+	scales := a.NormalizedScales()
+	var keySettings any = opts
+	if len(scales) > 0 {
+		keySettings = struct {
+			atlaspack.Options
+			Scales []float64
+		}{Options: opts, Scales: scales}
+	}
+	k, err := newKeyer(b, KindAtlas, keySettings)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -548,12 +571,31 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 			}
 			seen[in.Name] = true
 		}
-		res, err := atlaspack.PackImages(inputs, opts)
-		if err != nil {
-			return nil, nil, err
+		if len(scales) == 0 {
+			res, err := atlaspack.PackImages(inputs, opts)
+			if err != nil {
+				return nil, nil, err
+			}
+			outs, err := res.Write(under(root, a.Out))
+			return outs, nil, err
 		}
-		outs, err := res.Write(under(root, a.Out))
-		return outs, nil, err
+		outDir := under(root, a.Out)
+		var outs []string
+		for _, s := range scales {
+			scaleOpts := opts
+			scaleOpts.Scale = 0
+			scaleOpts.ScaleFactor = s
+			res, err := atlaspack.PackImages(inputs, scaleOpts)
+			if err != nil {
+				return nil, nil, err
+			}
+			w, err := res.Write(outDir)
+			if err != nil {
+				return nil, nil, err
+			}
+			outs = append(outs, w...)
+		}
+		return outs, nil, nil
 	}}, nil
 }
 
@@ -1162,16 +1204,30 @@ func (b *Builder) remove(paths []string, written map[string]string) error {
 	return nil
 }
 
-// pageSet names the pages an atlas or font target writes: name.png, or name-N.png when it needs several, in dir, with a .json file beside each atlas page.
+// pageSet names the pages an atlas or font target writes: name.png, or name-N.png when it needs several, in dir, with a .json file beside each atlas page, and optional @<s>x scale variants when scales is set.
 type pageSet struct {
-	dir, name string
+	dir, name  string
+	scales     []float64
+	otherNames []string
 	// pngOnly is set for a font, whose pages are PNG images only.
 	pngOnly bool
 }
 
 // extraPages returns the slash-separated paths of the page files of ps's name in its folder, as game pack names them, that outputs does not list, sorted. A missing folder has none.
 func (b *Builder) extraPages(ps pageSet, outputs []string) ([]string, error) {
-	entries, err := os.ReadDir(b.abs(ps.dir))
+	dir := path.Clean(ps.dir)
+	if !fs.ValidPath(dir) {
+		return nil, fmt.Errorf("invalid page directory %q", ps.dir)
+	}
+	root, err := os.OpenRoot(b.Root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -1180,24 +1236,72 @@ func (b *Builder) extraPages(ps pageSet, outputs []string) ([]string, error) {
 	}
 	var extra []string
 	for _, e := range entries {
-		p := path.Join(ps.dir, e.Name())
+		p := path.Join(dir, e.Name())
 		if ps.pngOnly && path.Ext(p) != ".png" {
 			continue
 		}
-		if e.Type().IsRegular() && isPage(ps.name, e.Name()) && !slices.Contains(outputs, p) {
+		if e.Type().IsRegular() && isPageForSet(ps, e.Name()) && !slices.Contains(outputs, p) {
 			extra = append(extra, p)
 		}
 	}
 	return extra, nil
 }
 
-// isPage reports whether base is the name of a page file game pack writes for the atlas name: name.png and name.json, or name-N.png and name-N.json when the atlas needs several pages. It matches the rule package project's Validate uses to keep other targets' files out of those names.
-func isPage(name, base string) bool {
+func isPageForSet(ps pageSet, base string) bool {
+	if len(ps.scales) == 0 {
+		return isPage(ps.name, "", base)
+	}
+	for _, s := range ps.scales {
+		if isPage(ps.name, project.AtlasScaleSuffix(s), base) {
+			return true
+		}
+	}
+	if isPage(ps.name, "", base) || isAnyReducedScalePage(ps.name, base) {
+		for _, other := range ps.otherNames {
+			if isPage(other, "", base) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func isAnyReducedScalePage(name, base string) bool {
 	ext := path.Ext(base)
 	if ext != ".png" && ext != ".json" {
 		return false
 	}
 	stem := strings.TrimSuffix(base, ext)
+	at := strings.LastIndexByte(stem, '@')
+	if at <= 0 || !strings.HasSuffix(stem, "x") {
+		return false
+	}
+	s, err := strconv.ParseFloat(stem[at+1:len(stem)-1], 64)
+	if err != nil || s <= 0 || s >= 1 {
+		return false
+	}
+	return isPageStem(name, stem[:at])
+}
+
+// isPage reports whether base is the name of a page file game pack writes for the atlas name and optional scale suffix: name<suffix>.png and name<suffix>.json, or name-N<suffix>.png and name-N<suffix>.json when the atlas needs several pages. It matches the rule package project's Validate uses to keep other targets' files out of those names.
+func isPage(name, suffix, base string) bool {
+	ext := path.Ext(base)
+	if ext != ".png" && ext != ".json" {
+		return false
+	}
+	stem := strings.TrimSuffix(base, ext)
+	if suffix != "" {
+		var ok bool
+		stem, ok = strings.CutSuffix(stem, suffix)
+		if !ok {
+			return false
+		}
+	}
+	return isPageStem(name, stem)
+}
+
+func isPageStem(name, stem string) bool {
 	if stem == name {
 		return true
 	}
@@ -1243,6 +1347,7 @@ func redirectAssets(a *project.Assets, dir string) (*project.Assets, error) {
 	}
 	for i := range out.Atlases {
 		out.Atlases[i].Out = redirectOutputPath(out.Atlases[i].Out, dir)
+		out.Atlases[i].Scales = slices.Clone(out.Atlases[i].Scales)
 	}
 	for i := range out.Textures {
 		out.Textures[i].Out = redirectOutputPath(out.Textures[i].Out, dir)

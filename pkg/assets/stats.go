@@ -120,6 +120,12 @@ func (g *Group) assetStats(spec assetSpec) AssetStats {
 			as.Loaded = true
 			as.Frames = len(a.Frames)
 			as.Bytes = EstimateAtlasBytes(a, g.rawBytes[spec.name])
+			if u := g.atlasURIs[spec.name]; u != "" {
+				as.URI = u
+			}
+			if a.Image.URI != "" {
+				as.ImageURI = a.Image.URI
+			}
 		}
 	case kindSound:
 		if s, ok := g.sounds[spec.name]; ok && s != nil {

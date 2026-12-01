@@ -31,7 +31,7 @@ level1 := mgr.Group("level1").
 
 | 方法 | 加载内容 |
 | --- | --- |
-| `AddAtlas(name, jsonURI, img)` | 后台读取并用 `sprite.LoadAtlas` 解析，若 `img` 为 URI 则同时预取图片。 |
+| `AddAtlas(name, jsonURI, img)` | 后台读取并用 `sprite.LoadAtlas` 解析，若 `img` 为 URI 则同时预取图片；通过 `WithAtlasScale` / `SetAtlasScale` 请求缩小比例且变体存在时解析 `name@<s>x`，否则回退到完整图集。 |
 | `AddSound(name, src)` | 通过 `audio.LoadSound` 解码短音效。 |
 | `AddImage(name, src)` | 通过 `core.Scope` 的图片加载器预取 URI 图片源。 |
 | `AddBytes(name, uri)` | 后台读取 `uri` 的原始字节。 |
@@ -99,6 +99,22 @@ mgr.ReleaseGroup("level1")
 释放操作会关闭组内所有已加载的 `*audio.Sound`，执行自定义 `release` 回调，丢弃图集、图片与字节引用供 GC 回收，取消尚未完成的加载，并将进度重置为 `0` 以便日后重新加载。当 `Manager` 所属的 `cx` 作用域销毁时，所有资源组也会自动释放，延迟返回的结果会被安全丢弃而不会泄漏。
 
 > 将解码后的图集图片固定在 NSGo 的 64 源画布缓存之外由 [nsgo#1127](https://github.com/nsgo-dev/nsgo/issues/1127) 跟踪。
+
+## 缩放图集
+
+同一次构建可以同时打包完整分辨率和缩小比例的图集变体（例如在 `game.yaml` 中使用 [`scales: [1, 0.5]`](cli.md#assets) 写出 `actors.json`/`actors.png` 与 `actors@0.5x.json`/`actors@0.5x.png`）。向 `NewManager` 传入 `assets.WithAtlasScale`——例如直接接入 [`quality.Selector.AtlasScale`](quality.md#预设)——或调用 `Manager.SetAtlasScale(scale)`：
+
+```go
+mgr := assets.NewManager(cx,
+	assets.WithAtlasScale(sel.AtlasScale),
+)
+mgr.Group("level1").
+	AddAtlas("actors", "asset:atlases/actors.json", core.Src("asset:atlases/actors.png"))
+```
+
+当回调返回 `(0, 1)` 内的比例 `s` 时，`AddAtlas` 与 `LoadAtlas` 会优先尝试读取 `name@<s>x.json` 和 `name@<s>x.png`，若该变体不存在（`fs.ErrNotExist`、`core.ErrAssetNotFound` 或 HTTP 404）则自动回退到完整图集。由于 `sprite.LoadAtlas` 会用 `meta.scale` 换算帧矩形，而 NSGo 的 `ImageSource.Density()` 会读取 `@<s>x`，帧尺寸、偏移、枢轴、碰撞多边形、具名点位与九宫格边距在游戏点坐标中保持一致，同时 `0.5` 变体的解码 RGBA 内存降至四分之一。
+
+运行时更改比例不会热切换已加载的资源组，而是在下一次资源组加载（`ReleaseGroup` 后再次 `LoadGroup`）时生效。
 
 ## 跟踪解码后的资源内存
 

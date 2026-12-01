@@ -402,7 +402,7 @@ func (s *groupSceneState) startScene(gen uint64, loadCtx context.Context, readFn
 			s.plans[spec.name] = plan
 
 			if len(newSpecs) > 0 {
-				g.prepareWeights(ratio)
+				g.prepareWeights(ratio, g.m.effectiveAtlasScale())
 				bytesLoaded, progress := g.computeProgress(true)
 				g.bytesLoaded = bytesLoaded
 				g.m.cx.Batch(func() {
@@ -415,7 +415,7 @@ func (s *groupSceneState) startScene(gen uint64, loadCtx context.Context, readFn
 					if !g.isActive(gen) {
 						return
 					}
-					g.startSpec(gen, loadCtx, readFn, ratio, ds)
+					g.startSpec(gen, loadCtx, readFn, ratio, g.m.effectiveAtlasScale(), ds)
 				}
 			}
 
@@ -510,7 +510,24 @@ func (s *groupSceneState) loadSceneAtlasDep(ctx context.Context, gen uint64, rea
 	if !strings.HasSuffix(strings.ToLower(jsonPath), ".json") {
 		jsonPath += ".json"
 	}
-	data, err := g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, jsonPath, sd.scenes)
+	var (
+		data []byte
+		err  error
+	)
+	if atlasScale := g.m.effectiveAtlasScale(); atlasScale < 1 {
+		if variantPath := scaleAtlasURI(jsonPath, atlasScale); variantPath != jsonPath {
+			data, err = g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, variantPath, sd.scenes)
+			if err == nil {
+				jsonPath = variantPath
+			} else if ctx.Err() == nil && isNotFoundError(err) {
+				data, err = g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, jsonPath, sd.scenes)
+			}
+		} else {
+			data, err = g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, jsonPath, sd.scenes)
+		}
+	} else {
+		data, err = g.readSceneFile(ctx, gen, readFn, caps, spec.name, sd.sceneURI, jsonPath, sd.scenes)
+	}
 	if err != nil {
 		if ar, ok := sd.scenes.(sceneformat.AssetResolver); ok && ctx.Err() == nil {
 			if a, aerr := ar.Atlas(sd.depPath); aerr == nil && a != nil {

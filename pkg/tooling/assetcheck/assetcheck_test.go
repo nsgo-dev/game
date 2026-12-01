@@ -756,3 +756,128 @@ overrides:
 		}
 	}
 }
+
+func TestCheckVerifiesScaledAtlasVariants(t *testing.T) {
+	png32 := pngBytes(t, 32, 32)
+	png16 := pngBytes(t, 16, 16)
+	gameYAML := `version: 1
+name: Scaled
+id: dev.example.scaled
+appVersion: '1'
+window: {width: 320, height: 240}
+assets:
+  atlases:
+    - name: actors
+      in: art/actors
+      out: assets/atlases
+      scales: [1, 0.5]
+`
+	fullJSON := `{
+  "frames": {
+    "hero.png": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}},
+    "slime.png": {"frame": {"x": 16, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}}
+  },
+  "meta": {"image": "actors.png", "size": {"w": 32, "h": 32}, "scale": "1"}
+}`
+	halfJSON := `{
+  "frames": {
+    "hero.png": {"frame": {"x": 0, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}},
+    "slime.png": {"frame": {"x": 8, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}}
+  },
+  "meta": {"image": "actors@0.5x.png", "size": {"w": 16, "h": 16}, "scale": "0.5"}
+}`
+	base := func() fstest.MapFS {
+		return fstest.MapFS{
+			"game.yaml":                       {Data: []byte(gameYAML)},
+			"art/actors/hero.png":             {Data: png32},
+			"assets/atlases/actors.json":      {Data: []byte(fullJSON)},
+			"assets/atlases/actors.png":       {Data: png32},
+			"assets/atlases/actors@0.5x.json": {Data: []byte(halfJSON)},
+			"assets/atlases/actors@0.5x.png":  {Data: png16},
+		}
+	}
+
+	t.Run("matching variants pass", func(t *testing.T) {
+		r := mustCheck(t, base())
+		if !r.OK() {
+			t.Fatalf("unexpected problems: %v", r.Problems)
+		}
+	})
+
+	t.Run("unbuilt outputs pass", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"game.yaml":           {Data: []byte(gameYAML)},
+			"art/actors/hero.png": {Data: png32},
+		}
+		r := mustCheck(t, fsys)
+		if !r.OK() {
+			t.Fatalf("unexpected problems: %v", r.Problems)
+		}
+	})
+
+	t.Run("missing frame in variant", func(t *testing.T) {
+		fsys := base()
+		fsys["assets/atlases/actors@0.5x.json"] = &fstest.MapFile{Data: []byte(`{
+  "frames": {
+    "hero.png": {"frame": {"x": 0, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}}
+  },
+  "meta": {"image": "actors@0.5x.png", "size": {"w": 16, "h": 16}, "scale": "0.5"}
+}`)}
+		r := mustCheck(t, fsys)
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Message, "missing frames") || !strings.Contains(r.Problems[0].Message, "slime.png") {
+			t.Fatalf("problems = %v, want missing slime.png", r.Problems)
+		}
+	})
+
+	t.Run("extra frame in variant", func(t *testing.T) {
+		fsys := base()
+		fsys["assets/atlases/actors@0.5x.json"] = &fstest.MapFile{Data: []byte(`{
+  "frames": {
+    "hero.png": {"frame": {"x": 0, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}},
+    "slime.png": {"frame": {"x": 8, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}},
+    "ghost.png": {"frame": {"x": 0, "y": 8, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}}
+  },
+  "meta": {"image": "actors@0.5x.png", "size": {"w": 16, "h": 16}, "scale": "0.5"}
+}`)}
+		r := mustCheck(t, fsys)
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Message, "extra frames") || !strings.Contains(r.Problems[0].Message, "ghost.png") {
+			t.Fatalf("problems = %v, want extra ghost.png", r.Problems)
+		}
+	})
+
+	t.Run("mismatched meta.scale", func(t *testing.T) {
+		fsys := base()
+		fsys["assets/atlases/actors@0.5x.json"] = &fstest.MapFile{Data: []byte(strings.Replace(halfJSON, `"0.5"`, `"1"`, 1))}
+		r := mustCheck(t, fsys)
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Message, "meta.scale") {
+			t.Fatalf("problems = %v, want meta.scale mismatch", r.Problems)
+		}
+	})
+
+	t.Run("missing declared scale variant", func(t *testing.T) {
+		fsys := base()
+		delete(fsys, "assets/atlases/actors@0.5x.json")
+		delete(fsys, "assets/atlases/actors@0.5x.png")
+		r := mustCheck(t, fsys)
+		if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Message, "missing scale 0.5 variant") {
+			t.Fatalf("problems = %v, want missing scale 0.5 variant", r.Problems)
+		}
+	})
+
+	t.Run("multi-page 1x matches single-page 0.5x", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"game.yaml":                       {Data: []byte(gameYAML)},
+			"art/actors/hero.png":             {Data: png32},
+			"assets/atlases/actors-0.json":    {Data: []byte(`{"frames":{"hero.png":{"frame":{"x":0,"y":0,"w":16,"h":16},"sourceSize":{"w":16,"h":16}}},"meta":{"image":"actors-0.png","size":{"w":32,"h":32},"scale":"1"}}`)},
+			"assets/atlases/actors-0.png":     {Data: png32},
+			"assets/atlases/actors-1.json":    {Data: []byte(`{"frames":{"slime.png":{"frame":{"x":0,"y":0,"w":16,"h":16},"sourceSize":{"w":16,"h":16}}},"meta":{"image":"actors-1.png","size":{"w":32,"h":32},"scale":"1"}}`)},
+			"assets/atlases/actors-1.png":     {Data: png32},
+			"assets/atlases/actors@0.5x.json": {Data: []byte(halfJSON)},
+			"assets/atlases/actors@0.5x.png":  {Data: png16},
+		}
+		r := mustCheck(t, fsys)
+		if !r.OK() {
+			t.Fatalf("unexpected problems: %v", r.Problems)
+		}
+	})
+}

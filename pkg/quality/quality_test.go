@@ -88,6 +88,9 @@ func TestDefaultPresetsGrowFromLowToHigh(t *testing.T) {
 	if !(low.ParticleScale < med.ParticleScale && med.ParticleScale < high.ParticleScale) {
 		t.Fatal("particle scales do not grow")
 	}
+	if low.AtlasScale != 0.5 || med.AtlasScale != 1 || high.AtlasScale != 1 {
+		t.Fatalf("atlas scales: low=%v medium=%v high=%v, want 0.5 / 1 / 1", low.AtlasScale, med.AtlasScale, high.AtlasScale)
+	}
 	if low.Effects || low.Shadows || !med.Effects || med.Shadows || !high.Effects || !high.Shadows {
 		t.Fatalf("effects and shadows: low %+v, medium %+v, high %+v", low, med, high)
 	}
@@ -101,16 +104,19 @@ presets:
   low:
     resolution_scale: 0.5
     particle_scale: 0.25
+    atlas_scale: 0.5
     effects: false
     shadows: false
   medium:
     resolution_scale: 0.75
     particle_scale: 0.6
+    atlas_scale: 1
     effects: true
     shadows: false
   high:
     resolution_scale: 1
     particle_scale: 1
+    atlas_scale: 1
     effects: true
     shadows: true
 `
@@ -157,34 +163,37 @@ func TestConfigFileRoundTripsUnchanged(t *testing.T) {
 
 func TestParseConfigRefusesBadDocuments(t *testing.T) {
 	cases := map[string]string{
-		"empty":             "",
-		"no version":        strings.Replace(defaultYAML, "version: 2\n", "", 1),
-		"future version":    strings.Replace(defaultYAML, "version: 2", "version: 3", 1),
-		"old version":       strings.Replace(defaultYAML, "version: 2", "version: 1", 1),
-		"unknown field":     defaultYAML + "bloom: true\n",
-		"unknown preset":    defaultYAML + "  ultra:\n    resolution_scale: 1\n",
-		"missing preset":    strings.SplitAfter(defaultYAML, "shadows: false\n")[0] + "",
-		"zero scale":        strings.Replace(defaultYAML, "resolution_scale: 0.5", "resolution_scale: 0", 1),
-		"scale above one":   strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: 1.5", 1),
-		"nan scale":         strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: .nan", 1),
-		"trailing doc":      defaultYAML + "---\nversion: 2\n",
-		"numeric level":     defaultYAML + "devices:\n  - model: X\n    level: 2\n",
-		"unknown level":     defaultYAML + "devices:\n  - model: X\n    level: ultra\n",
-		"empty model":       defaultYAML + "devices:\n  - model: \" \"\n    level: low\n",
-		"no model or idiom": defaultYAML + "devices:\n  - level: low\n",
-		"unknown idiom":     defaultYAML + "devices:\n  - idiom: toaster\n    level: low\n",
-		"unknown os":        defaultYAML + "devices:\n  - model: X\n    os: amiga\n    level: low\n",
-		"duplicate model":   defaultYAML + "devices:\n  - model: Pixel\n    level: low\n  - model: pixel\n    level: high\n",
-		"duplicate idiom":   defaultYAML + "devices:\n  - os: web\n    idiom: phone\n    level: low\n  - os: web\n    idiom: phone\n    level: high\n",
-		"target fps":        defaultYAML + "adapt:\n  target_fps: 500\n",
-		"target fps low":    defaultYAML + "adapt:\n  target_fps: 2\n",
-		"padded model":      defaultYAML + "devices:\n  - model: \" Google Pixel 8\"\n    level: low\n",
-		"window":            defaultYAML + "adapt:\n  window_frames: 3\n",
-		"upgrades":          defaultYAML + "adapt:\n  upgrade_windows: -1\n",
-		"sampling":          strings.Replace(defaultYAML, "shadows: false", "shadows: false\n    sampling: cubic", 1),
-		"unordered steps":   defaultYAML + "adapt:\n  resolution_steps: [0.8, 1]\n",
-		"duplicate steps":   defaultYAML + "adapt:\n  resolution_steps: [0.8, 0.8]\n",
-		"invalid step":      defaultYAML + "adapt:\n  resolution_steps: [0.8, 0]\n",
+		"empty":                 "",
+		"no version":            strings.Replace(defaultYAML, "version: 2\n", "", 1),
+		"future version":        strings.Replace(defaultYAML, "version: 2", "version: 3", 1),
+		"old version":           strings.Replace(defaultYAML, "version: 2", "version: 1", 1),
+		"unknown field":         defaultYAML + "bloom: true\n",
+		"unknown preset":        defaultYAML + "  ultra:\n    resolution_scale: 1\n",
+		"missing preset":        strings.SplitAfter(defaultYAML, "shadows: false\n")[0] + "",
+		"zero scale":            strings.Replace(defaultYAML, "resolution_scale: 0.5", "resolution_scale: 0", 1),
+		"scale above one":       strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: 1.5", 1),
+		"atlas scale above one": strings.Replace(defaultYAML, "atlas_scale: 0.5", "atlas_scale: 1.5", 1),
+		"negative atlas scale":  strings.Replace(defaultYAML, "atlas_scale: 0.5", "atlas_scale: -0.5", 1),
+		"nan atlas scale":       strings.Replace(defaultYAML, "atlas_scale: 0.5", "atlas_scale: .nan", 1),
+		"nan scale":             strings.Replace(defaultYAML, "particle_scale: 1", "particle_scale: .nan", 1),
+		"trailing doc":          defaultYAML + "---\nversion: 2\n",
+		"numeric level":         defaultYAML + "devices:\n  - model: X\n    level: 2\n",
+		"unknown level":         defaultYAML + "devices:\n  - model: X\n    level: ultra\n",
+		"empty model":           defaultYAML + "devices:\n  - model: \" \"\n    level: low\n",
+		"no model or idiom":     defaultYAML + "devices:\n  - level: low\n",
+		"unknown idiom":         defaultYAML + "devices:\n  - idiom: toaster\n    level: low\n",
+		"unknown os":            defaultYAML + "devices:\n  - model: X\n    os: amiga\n    level: low\n",
+		"duplicate model":       defaultYAML + "devices:\n  - model: Pixel\n    level: low\n  - model: pixel\n    level: high\n",
+		"duplicate idiom":       defaultYAML + "devices:\n  - os: web\n    idiom: phone\n    level: low\n  - os: web\n    idiom: phone\n    level: high\n",
+		"target fps":            defaultYAML + "adapt:\n  target_fps: 500\n",
+		"target fps low":        defaultYAML + "adapt:\n  target_fps: 2\n",
+		"padded model":          defaultYAML + "devices:\n  - model: \" Google Pixel 8\"\n    level: low\n",
+		"window":                defaultYAML + "adapt:\n  window_frames: 3\n",
+		"upgrades":              defaultYAML + "adapt:\n  upgrade_windows: -1\n",
+		"sampling":              strings.Replace(defaultYAML, "shadows: false", "shadows: false\n    sampling: cubic", 1),
+		"unordered steps":       defaultYAML + "adapt:\n  resolution_steps: [0.8, 1]\n",
+		"duplicate steps":       defaultYAML + "adapt:\n  resolution_steps: [0.8, 0.8]\n",
+		"invalid step":          defaultYAML + "adapt:\n  resolution_steps: [0.8, 0]\n",
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -566,6 +575,39 @@ func TestLowestAdaptTargetCanStepDown(t *testing.T) {
 func TestNewSelectorRefusesAnInvalidConfig(t *testing.T) {
 	if _, err := quality.NewSelector(quality.Config{}, quality.Device{}); err == nil {
 		t.Fatal("NewSelector accepted a zero Config")
+	}
+}
+
+func TestSelectorAtlasScale(t *testing.T) {
+	sel, err := quality.NewSelector(quality.DefaultConfig(), quality.Device{OS: core.OSAndroid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sel.AtlasScale(); got != 0.5 {
+		t.Fatalf("Low AtlasScale = %v, want 0.5", got)
+	}
+	if err := sel.SetSetting("medium"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sel.AtlasScale(); got != 1 {
+		t.Fatalf("Medium AtlasScale = %v, want 1", got)
+	}
+	if err := sel.SetSetting("high"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sel.AtlasScale(); got != 1 {
+		t.Fatalf("High AtlasScale = %v, want 1", got)
+	}
+
+	// Config with atlas_scale omitted defaults Selector.AtlasScale() to 1.
+	cfg := quality.DefaultConfig()
+	cfg.Presets.Low.AtlasScale = 0
+	sel2, err := quality.NewSelector(cfg, quality.Device{OS: core.OSAndroid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sel2.AtlasScale(); got != 1 {
+		t.Fatalf("omitted AtlasScale = %v, want 1", got)
 	}
 }
 

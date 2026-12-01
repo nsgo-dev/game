@@ -1232,10 +1232,20 @@ func Encode(f *File) ([]byte, error) {
 	if err := Validate(f); err != nil {
 		return nil, err
 	}
+	out := f
+	if f.Assets != nil {
+		for _, at := range f.Assets.Atlases {
+			if len(at.Scales) > 0 && !slices.Equal(at.Scales, at.NormalizedScales()) {
+				out = f.Clone()
+				out.Assets.normalize()
+				break
+			}
+		}
+	}
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(yamlzero.Clean(f)); err != nil {
+	if err := enc.Encode(yamlzero.Clean(out)); err != nil {
 		_ = enc.Close()
 		return nil, fmt.Errorf("project: encode: %w", err)
 	}

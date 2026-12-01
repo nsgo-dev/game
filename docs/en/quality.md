@@ -14,6 +14,7 @@ A `Preset` is what one level turns on and how far it scales the game's costs:
 | --- | --- | --- | --- | --- |
 | `ResolutionScale` | 0.5 | 0.75 | 1 | Sets the base canvas scale and scales game-owned buffers through `Scale` and `ScaleSize` |
 | `ParticleScale` | 0.25 | 0.6 | 1 | Scales particle budgets and burst counts; read it with `Particles` |
+| `AtlasScale` | 0.5 | 1 | 1 | Sprite atlas variant scale in `(0, 1]` passed to [`assets.WithAtlasScale`](assets.md#scaled-atlases) via `Selector.AtlasScale`; omitted in YAML defaults to `1` |
 | `Effects` | off | on | on | Effects that only decorate the frame: screen flashes, parallax backdrops, post effects, trails |
 | `Shadows` | off | off | on | Shadow casting, such as `lights2d.Scene.DisableShadows` |
 | `Sampling` | smooth | smooth | smooth | Use `smooth` or `nearest` when enlarging a reduced-resolution canvas |
@@ -137,16 +138,19 @@ presets:
   low:
     resolution_scale: 0.5
     particle_scale: 0.25
+    atlas_scale: 0.5
     effects: false
     shadows: false
   medium:
     resolution_scale: 0.75
     particle_scale: 0.6
+    atlas_scale: 1
     effects: true
     shadows: false
   high:
     resolution_scale: 1
     particle_scale: 1
+    atlas_scale: 1
     effects: true
     shadows: true
 devices:

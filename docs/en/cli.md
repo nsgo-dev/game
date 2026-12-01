@@ -318,7 +318,7 @@ game check: 1 problem
 | Tiled maps (`.tmj`) and tilesets (`.tsj`) | External tilesets are JSON tilesets (`.tsj`, or `.json` as older Tiled versions named them; not `.tsx`) that exist; tileset and image-layer images exist, also inside group layers; the map loads with `tilemap.LoadTiled`. A Tiled XML map (`.tmx`) that a scene names loads with `tilemap.LoadTiled` together with its external tilesets (`.tsx` or `.tsj`), and every tileset and image-layer image it draws exists |
 | YAML tilesets (`*.tileset.yaml`, `*.tileset.yml`) | They parse and validate as the [tileset format](tilemap.md#yaml-tilesets); a grid tileset's `image` exists and is large enough for its `columns`, `tileCount`, `spacing` and `margin`; an atlas tileset's `atlas` exists and has each of its `frames` |
 | LDtk projects (`.ldtk`) | Tileset images and level backgrounds exist; no level is saved in a separate `.ldtkl` file, which `tilemap.LoadLDtkAll` does not read (turn off "Save levels to separate files" in LDtk); the project loads with `tilemap.LoadLDtkAll` |
-| Sprite atlases (JSON with top-level `frames` and `meta`, as TexturePacker and Aseprite export) | `meta.image` exists; every frame lies inside the image; the atlas loads with `sprite.LoadAtlas` |
+| Sprite atlases (JSON with top-level `frames` and `meta`, as TexturePacker and Aseprite export) | `meta.image` exists; every frame lies inside the image; the atlas loads with `sprite.LoadAtlas`; reduced-scale variants (`name@<s>x.json`, `0 < s < 1`) carry a matching `meta.scale`, hold the same frame names as their base atlas, and every scale declared in `game.yaml`'s `scales` is present once any variant is built |
 | `game.yaml` and every other reference between files | `game.yaml` parses and validates as the [project file](project.md); each autoloaded scene and resource exists, as does each `assets` target's `in` (a folder for an atlas or glyph-image font), each font target's `charsFrom` and `charsFile` inputs, and every other file a reference names that the rows above do not reach: the scene a scene `inherits` and the scene an object instances (`scene`), whatever its file is called, the materials, models and tilemap sources in overrides and in scenes not named `*.scene.yaml`, a material's `texture` wherever the material is used, and the buffers and images a `.gltf` model keeps in separate files. What `game assets` writes (`out`, `cache`, `manifest.in`) and the navigation mesh file a scene's `navMesh` names, which `game navmesh` writes, need not exist yet. For every font target meant for a locale (either via `locale` or by listing that locale's string table in `charsFrom`), every string and plural form in that locale's localization tables must be drawable by the font target (checking the baked `.fnt` when present, or the source font and character sources before baking), naming each missing key and character |
 | Project indexes (`game.index.yaml`) | They parse, and no two scene or resource files of one project share a `uid`, as a copied file does until `game index` gives it its own; separate projects, such as two games made from one template, may |
 
@@ -395,8 +395,12 @@ assets:
       extrude: 1
       maxWidth: 2048
       maxHeight: 2048
-      scale: 1
+      scale: 1            # or scales: [1, 0.5] (mutually exclusive)
       trim: true          # true when omitted
+    - name: actors        # writes actors.json/png and actors@0.5x.json/png (actors-0@0.5x for multi-page)
+      in: art/actors
+      out: assets/atlases
+      scales: [1, 0.5]    # each in (0, 1], deduplicated and sorted descending; mutually exclusive with scale
   textures:
     - in: art/albedo.png
       out: assets/albedo.ktx2

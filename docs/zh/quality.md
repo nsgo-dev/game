@@ -14,6 +14,7 @@ import "github.com/nsgo-dev/game/pkg/quality"
 | --- | --- | --- | --- | --- |
 | `ResolutionScale` | 0.5 | 0.75 | 1 | 设置画布的基础分辨率比例，也可通过 `Scale` 与 `ScaleSize` 缩放游戏自行分配的缓冲区 |
 | `ParticleScale` | 0.25 | 0.6 | 1 | 缩放粒子上限与爆发数量；通过 `Particles` 读取 |
+| `AtlasScale` | 0.5 | 1 | 1 | `(0, 1]` 内的精灵图集变体比例，可通过 `Selector.AtlasScale` 传入 [`assets.WithAtlasScale`](assets.md#缩放图集)；YAML 中省略时默认为 `1` |
 | `Effects` | 关 | 开 | 开 | 只起装饰作用的效果：闪屏、视差背景、后期效果、拖尾 |
 | `Shadows` | 关 | 关 | 开 | 阴影投射，如 `lights2d.Scene.DisableShadows` |
 | `Sampling` | smooth | smooth | smooth | 用 `smooth` 或 `nearest` 放大低分辨率画布 |
@@ -137,16 +138,19 @@ presets:
   low:
     resolution_scale: 0.5
     particle_scale: 0.25
+    atlas_scale: 0.5
     effects: false
     shadows: false
   medium:
     resolution_scale: 0.75
     particle_scale: 0.6
+    atlas_scale: 1
     effects: true
     shadows: false
   high:
     resolution_scale: 1
     particle_scale: 1
+    atlas_scale: 1
     effects: true
     shadows: true
 devices:
