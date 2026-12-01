@@ -68,7 +68,7 @@ func (mu *Music) PlaySections(intro, loop audio.Source, fade time.Duration) {
 
 	var introTrack, loopTrack *track
 	mu.m.cx.Run(func() {
-		loopTrack = &track{}
+		loopTrack = &track{source: loop}
 		endLoop := func() {
 			loopTrack.playing, loopTrack.blocked, loopTrack.done = false, false, true
 			mu.syncBlocked()
@@ -81,7 +81,7 @@ func (mu *Music) PlaySections(intro, loop audio.Source, fade time.Duration) {
 			},
 		})
 
-		introTrack = &track{next: loopTrack}
+		introTrack = &track{next: loopTrack, source: intro}
 		introTrack.p = audio.NewPlayer(mu.m.cx, intro, audio.PlayerOptions{
 			ProgressInterval: sectionProgressInterval,
 			OnLoad: func(dur time.Duration) {
@@ -121,7 +121,7 @@ func (mu *Music) PlaySections(intro, loop audio.Source, fade time.Duration) {
 func (mu *Music) playSingle(src audio.Source, loop bool, loopStart, fade time.Duration) {
 	var t *track
 	mu.m.cx.Run(func() {
-		t = &track{}
+		t = &track{source: src}
 		end := func() {
 			t.playing, t.blocked, t.done = false, false, true
 			mu.syncBlocked()

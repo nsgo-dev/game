@@ -1,6 +1,7 @@
 package sound_test
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -124,6 +125,8 @@ func TestMusicBlockedPreservesCrossfadeAndDecodeStillEnds(t *testing.T) {
 
 	// 3. A decode failure (source absent from AudioDurations) ends the track; Blocked stays false and Unblock does not retry it.
 	m3 := startMixed(t)
+	var musicErrs []error
+	m3.music.OnError = func(err error) { musicErrs = append(musicErrs, err) }
 	m3.music.Play(audio.Source{URI: "asset:music/corrupt.m4a"}, 0)
 	bad := m3.player(t, 0)
 	if bad.Playing || m3.music.Blocked() {
@@ -134,6 +137,13 @@ func TestMusicBlockedPreservesCrossfadeAndDecodeStillEnds(t *testing.T) {
 	m3.app.Settle()
 	if bad.Playing || countCommand(bad.Commands, "resume") != resumesBad {
 		t.Fatalf("Unblock retried decode-failed track: playing=%v commands=%v", bad.Playing, bad.Commands)
+	}
+	if len(musicErrs) != 1 || !errors.Is(musicErrs[0], audio.Decode) {
+		t.Fatalf("music errors = %v, want one decode error", musicErrs)
+	}
+	var musicErr *sound.MusicError
+	if !errors.As(musicErrs[0], &musicErr) || musicErr.Source.URI != "asset:music/corrupt.m4a" {
+		t.Fatalf("music error = %#v, want source URI", musicErrs[0])
 	}
 }
 
