@@ -4,10 +4,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,9 +23,9 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
-// serving is a running serve: the player listener's address and the metrics listener's, empty when it has none.
+// serving is a running serve: the player, metrics and admin listeners' addresses, empty when absent.
 type serving struct {
-	addr, metrics string
+	addr, metrics, admin string
 }
 
 // startServe runs serve with args until the test ends and returns the addresses it logs.
@@ -54,6 +56,8 @@ func startServe(t *testing.T, args []string) serving {
 			t.Fatalf("log line %q: %v", sc.Text(), err)
 		}
 		switch line.Msg {
+		case "admin: serving":
+			s.admin = line.Addr
 		case "accountsd: serving metrics":
 			s.metrics = line.Addr
 		case "accountsd: serving":
@@ -147,9 +151,60 @@ func TestServeExportsHealthAndMetrics(t *testing.T) {
 			t.Errorf("/metrics is missing %q:\n%s", line, body)
 		}
 	}
+	// Without an admin block there is no audit log, so nsgo_audit_dropped_total is absent.
+	if strings.Contains(body, "nsgo_audit_dropped_total") {
+		t.Errorf("/metrics unexpectedly exported nsgo_audit_dropped_total without admin:\n%s", body)
+	}
 	// The player listener never carries the probes.
 	if code, _ := call(t, http.MethodGet, "http://"+s.addr+"/metrics", ""); code != http.StatusNotFound {
 		t.Errorf("GET /metrics on the player listener = %d", code)
+	}
+}
+
+func TestServeAdminExportsAuditDroppedMetric(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminAddr := ln.Addr().String()
+	_ = ln.Close()
+	args := setUp(t, "metrics: 127.0.0.1:0\nadmin:\n  addr: "+adminAddr+"\n  operators: operators.yaml\n  audit: audit\n")
+	cfg, key := args[2], args[4]
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "operators.yaml"), []byte("version: 1\noperators:\n  - id: ci\n    role: viewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runAdminToken([]string{"-config", cfg, "-key", key, "-operator", "ci"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimSpace(out.String())
+	s := startServe(t, args)
+	if s.metrics == "" || s.admin == "" {
+		t.Fatalf("serve listeners = %+v, want metrics and admin", s)
+	}
+	code, body := call(t, http.MethodGet, "http://"+s.metrics+"/metrics", "")
+	if code != http.StatusOK || !strings.Contains(body, "nsgo_audit_dropped_total 0\n") {
+		t.Fatalf("GET /metrics = %d, want nsgo_audit_dropped_total 0:\n%s", code, body)
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://"+s.admin+"/admin/v1/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var got struct {
+		Ready   bool   `json:"ready"`
+		Metrics string `json:"metrics"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /admin/v1/health = %d, err %v", resp.StatusCode, err)
+	}
+	if !got.Ready || !strings.Contains(got.Metrics, "nsgo_audit_dropped_total 0\n") {
+		t.Fatalf("/admin/v1/health = %+v, want ready and nsgo_audit_dropped_total 0", got)
 	}
 }
 

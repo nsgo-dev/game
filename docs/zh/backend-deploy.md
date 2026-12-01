@@ -92,7 +92,7 @@ metrics: 127.0.0.1:9101
 | `GET /readyz` | 数据库在 2 秒内响应 ping 时返回 `200`，否则返回 `503`；`leaderboardd -data` 检查分数目录是否存在 |
 | `GET /metrics` | 下表中的序列，使用 Prometheus 文本格式 |
 
-把负载均衡器的就绪探针指向 `/readyz`，失去数据库的实例会离开轮转，等数据库恢复后再回来；把存活探针指向不依赖数据库的 `/healthz`，这样数据库故障时编排器不会重启所有实例。使用 SQLite 时，`/readyz` 和存储统计通过数据库文件上另开的一个只读句柄读取，所以存储唯一连接上的长时间写入（例如慢磁盘上的大存档）既不会让探针失败，也不必排在抓取之后。这些端点没有身份验证：把 `metrics` 绑定到 `127.0.0.1`、私有网卡，或代理不转发的端口。`metrics` 地址不是回环地址（例如为集群内 Prometheus 设的 `:9101`）时，守护进程启动时会记录一条警告作为提醒。
+把负载均衡器的就绪探针指向 `/readyz`，失去数据库的实例会离开轮转，等数据库恢复后再回来；把存活探针指向不依赖数据库的 `/healthz`，这样数据库故障时编排器不会重启所有实例。使用 SQLite 且配置了 `metrics` 或 `admin` 时，`/readyz`、`GET /admin/v1/health` 和存储统计通过数据库文件上另开的一个只读句柄读取，所以存储唯一连接上的长时间写入（例如慢磁盘上的大存档）既不会让探针失败，也不必排在抓取之后。`metrics` 端点没有身份验证：把 `metrics` 绑定到 `127.0.0.1`、私有网卡，或代理不转发的端口。`metrics` 地址不是回环地址（例如为集群内 Prometheus 设的 `:9101`）时，守护进程启动时会记录一条警告作为提醒。配置了 `admin:` 块时，管理监听器也会在需要身份验证的 `GET /admin/v1/health` 上为拥有 `health.read` 权限的运维人员提供相同的就绪检查和 Prometheus 指标。
 
 | 序列 | 守护进程 | 含义 |
 | --- | --- | --- |
@@ -105,5 +105,6 @@ metrics: 127.0.0.1:9101
 | `nsgo_cloudsave_slots` | `cloudsaved` | 最新版本是存档而不是删除的槽位数 |
 | `nsgo_cloudsave_stored_bytes` | `cloudsaved` | 所有槽位所有保留版本的载荷字节数 |
 | `nsgo_leaderboard_entries{board}` | `leaderboardd` | 在排行榜当前周期有分数的账号数 |
+| `nsgo_audit_dropped_total` | 全部（配置 `admin:` 时） | 在到达审计日志前被丢弃的审计记录数 |
 
 账号、会话、槽位和字节数的统计会全表扫描，所以守护进程每 15 秒最多统计一次，其间的抓取都返回上一次的结果；抓取间隔短于 15 秒时会看到重复的值。每次统计 5 秒内未完成就放弃，下一次统计之前的抓取都不含这些序列，并在日志中记录一条警告。围绕 `accounts.New`、`cloudsave.New` 或 `selfhost.New` 构建自己服务器的程序，可以从 `servicehealth` 包得到相同的端点：用 `servicehealth.Requests` 包装玩家处理器，向 `servicehealth.Health` 添加收集器，再用 `servicehealth.Listen` 提供服务，或用 `Register` 挂到另一个监听器上。`servicehealth.AuditCollector` 把 `audit.Writer` 丢弃的记录导出为 `nsgo_audit_dropped_total`。

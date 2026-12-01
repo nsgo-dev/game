@@ -17,6 +17,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/audit"
+	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
 // reloadEvery is how often a Listener checks its operators and TOTP secrets files for changes.
@@ -67,7 +68,7 @@ type ListenOptions struct {
 	Routes []Route
 	// Logger receives the listener's operational messages; nil discards them.
 	Logger *slog.Logger
-	// Health is the service's readiness check and metrics, which GET /admin/v1/health reports; see Options.Health. Nil answers that route with 404.
+	// Health is the service's readiness check and metrics, which GET /admin/v1/health reports; see Options.Health. Nil answers that route with 404. When Health is a *servicehealth.Health, Listen also adds servicehealth.AuditCollector for its audit writer, so /metrics and GET /admin/v1/health export nsgo_audit_dropped_total.
 	Health HealthSource
 	// Console builds the operator console the listener serves at /admin/ (Options.Console) from the path of Config.Console, empty when it is not set, and Service; console.Serve is one. Nil serves no console, and refuses a Config with a console field. The admin package leaves it to the daemon, so only binaries that serve the console link its build.
 	Console func(configPath, service string) (http.Handler, error)
@@ -172,6 +173,9 @@ func Listen(ctx context.Context, c Config, base string, o ListenOptions) (*Liste
 	if err != nil {
 		_ = w.Close()
 		return nil, fmt.Errorf("admin: %w", err)
+	}
+	if h, ok := o.Health.(*servicehealth.Health); ok && h != nil {
+		h.AddCollector(servicehealth.AuditCollector(w))
 	}
 	l := &Listener{
 		Server:   srv,

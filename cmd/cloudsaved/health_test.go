@@ -22,9 +22,9 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/servicehealth"
 )
 
-// serving is a running serve: the player listener's address and the metrics listener's, empty when it has none.
+// serving is a running serve: the player, metrics and admin listeners' addresses, empty when absent.
 type serving struct {
-	addr, metrics string
+	addr, metrics, admin string
 }
 
 // startServe runs serve with args until the test ends and returns the addresses it logs.
@@ -55,6 +55,8 @@ func startServe(t *testing.T, args []string) serving {
 			t.Fatalf("log line %q: %v", sc.Text(), err)
 		}
 		switch line.Msg {
+		case "admin: serving":
+			s.admin = line.Addr
 		case "cloudsaved: serving metrics":
 			s.metrics = line.Addr
 		case "cloudsaved: serving":
@@ -165,8 +167,70 @@ func TestServeExportsHealthAndMetrics(t *testing.T) {
 			t.Errorf("/metrics is missing %q:\n%s", line, body)
 		}
 	}
+	if strings.Contains(body, "nsgo_audit_dropped_total") {
+		t.Errorf("/metrics unexpectedly exported nsgo_audit_dropped_total without admin:\n%s", body)
+	}
 	if code, _ := call(t, http.MethodGet, "http://"+s.addr+"/metrics", "", ""); code != http.StatusNotFound {
 		t.Errorf("GET /metrics on the player listener = %d", code)
+	}
+}
+
+func TestServeAdminExportsAuditDroppedMetric(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, ksPath := filepath.Join(dir, "cloudsave.yaml"), filepath.Join(dir, "keys.yaml")
+	if err := run(context.Background(), []string{"init", "-config", cfgPath}, io.Discard, nil); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(cfgPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("metrics: 127.0.0.1:0\nadmin:\n  addr: " + freeAddr(t) + "\n  operators: operators.yaml\n  audit: audit\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "operators.yaml"), []byte("version: 1\noperators:\n  - id: ci\n    role: viewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	key, err := authtoken.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := authtoken.NewSigner(key, "https://accounts.example.com", "game", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, err := signer.KeySet().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ksPath, ks, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	adminTok, _, err := signer.IssueFor("op:ci", authtoken.AdminAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := startServe(t, []string{"serve", "-config", cfgPath, "-keyset", ksPath, "-sqlite", filepath.Join(dir, "saves.db"), "-addr", "127.0.0.1:0"})
+	if s.metrics == "" || s.admin == "" {
+		t.Fatalf("serve listeners = %+v, want metrics and admin", s)
+	}
+	code, body := call(t, http.MethodGet, "http://"+s.metrics+"/metrics", "", "")
+	if code != http.StatusOK || !strings.Contains(body, "nsgo_audit_dropped_total 0\n") {
+		t.Fatalf("GET /metrics = %d, want nsgo_audit_dropped_total 0:\n%s", code, body)
+	}
+	code, healthBody := call(t, http.MethodGet, "http://"+s.admin+"/admin/v1/health", adminTok, "")
+	var got struct {
+		Ready   bool   `json:"ready"`
+		Metrics string `json:"metrics"`
+	}
+	if err := json.Unmarshal([]byte(healthBody), &got); err != nil || code != http.StatusOK {
+		t.Fatalf("GET /admin/v1/health = %d %s (err %v)", code, healthBody, err)
+	}
+	if !got.Ready || !strings.Contains(got.Metrics, "nsgo_audit_dropped_total 0\n") {
+		t.Fatalf("/admin/v1/health = %+v, want ready and nsgo_audit_dropped_total 0", got)
 	}
 }
 
