@@ -120,16 +120,17 @@ func (a *app) reachable() []string {
 	return out
 }
 
-// run calls the admin API of the service name off the engine's goroutine and then calls done on it with the call's error; out receives the answer. A 401 signs the console out of that service.
+// run calls the admin API of the service name off the engine's goroutine and then calls done on it with the call's error; out receives the answer. A 401 signs the console out of that service, unless the console signed in to it again while the call was in flight: the 401 then answers the session the call was made with, or none, and not the one the console holds now.
 func (a *app) run(name string, rq request, out any, done func(err error)) {
 	s := a.services[name]
-	if who := s.who.GetUntracked(); who != nil {
-		rq.csrf = who.CSRF
+	sent := s.who.GetUntracked()
+	if sent != nil {
+		rq.csrf = sent.CSRF
 	}
 	go func() {
 		err := s.do(context.Background(), rq, out)
 		a.cx.Post(func() {
-			if statusOf(err) == http.StatusUnauthorized && rq.path != sessionPath {
+			if statusOf(err) == http.StatusUnauthorized && rq.path != sessionPath && s.who.GetUntracked() == sent {
 				s.who.Set(nil)
 			}
 			done(err)
