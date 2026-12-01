@@ -49,10 +49,22 @@ Run some tasks or change the passing score:
 go run ./tools/agenteval -task platformer-level,add-menu -min-score 80
 ```
 
-Run every task several times, each in a fresh workspace, and report per-task `trials`, `pass_rate`, `mean_score` and `stddev` ([Agent Evaluation](../../docs/en/agent-eval.md)); a task passes only when every trial passes:
+Run every task several times, each in a fresh workspace, gate each task on a minimum pass rate (`-min-pass-rate`, default `1.0` or task `min_pass_rate`), diff against a previous report or `history.jsonl`, and save scrubbed failing-trial transcripts ([Agent Evaluation](../../docs/en/agent-eval.md)):
 
 ```sh
-go run ./tools/agenteval -trials 3
+go run ./tools/agenteval \
+  -trials 3 \
+  -min-pass-rate 0.66 \
+  -compare history.jsonl \
+  -transcripts-dir transcripts
+```
+
+Manage JSON Lines history, rolling-median drop checks, and the history branch `README.md`:
+
+```sh
+go run ./tools/agenteval history check-drop -history history.jsonl -report agent-eval-agent-report.json -out alert.json -markdown-out alert.md
+go run ./tools/agenteval history append -history history.jsonl -report agent-eval-agent-report.json -readme README.md
+go run ./tools/agenteval history render-readme -history history.jsonl -out README.md
 ```
 
 ### Agent mode (built-in coding agent)
@@ -100,12 +112,13 @@ Environment variables passed to `-agent-cmd` (and `run_command` in `-mode=agent`
 
 ## Scheduled CI
 
-`.github/workflows/agent-eval.yml` runs daily on Depot (`depot-ubuntu-24.04-4`), on demand through `workflow_dispatch`, and when `tools/agenteval/**` (apart from this README), the tools module's `tools/go.mod` and `tools/go.sum`, `skills/nsgo-game/**` or the workflow itself changes. It has two jobs:
+`.github/workflows/agent-eval.yml` runs daily on Depot (`depot-ubuntu-24.04-4` and `depot-ubuntu-24.04`), on demand through `workflow_dispatch`, and when `tools/agenteval/**` (apart from this README), the tools module's `tools/go.mod` and `tools/go.sum`, `skills/nsgo-game/**` or the workflow itself changes. It has three jobs:
 
 1. **`eval` (reference)**: runs on pull requests, pushes to `main`, `schedule`, and `workflow_dispatch`. It runs `go tool nsgo test ./agenteval/...` in the `tools` module, grades the reference solutions with `-mode=reference`, appends the per-task score table and criterion breakdown to `$GITHUB_STEP_SUMMARY`, and uploads `agent-eval-reference-report` (`agent-eval-reference-report.json` and `agent-eval-reference-summary.md`).
-2. **`eval-agent` (coding agent)**: runs on `schedule` and `workflow_dispatch` (never on untrusted pull requests). When configured with repository secrets or variables, it runs an actual coding agent on the starter workspaces against the staged docs, skill, and MCP config, reports per-task scores, turns/tool counts, and criterion breakdowns to `$GITHUB_STEP_SUMMARY`, and uploads `agent-eval-agent-report` (`agent-eval-agent-report.json` and `agent-eval-agent-summary.md`). In `auto` / scheduled mode, if no credentials are configured yet, it runs with `-skip-if-unconfigured` so CI records a clear `SKIPPED` summary instead of failing.
+2. **`eval-agent` (coding agent)**: runs on `schedule` and `workflow_dispatch` (never on untrusted pull requests) with `contents: read` only. It fetches `agent-eval-history` read-only for `-compare`, runs repeated trials (`3` by default on schedule) with `-min-pass-rate` gating and `-transcripts-dir`, reports per-task scores, turns/tool counts, and criterion changes to `$GITHUB_STEP_SUMMARY`, and uploads `agent-eval-agent-report` plus `agent-eval-agent-transcripts` (scrubbed failing-trial transcripts). In `auto` / scheduled mode, if no credentials are configured yet, it runs with `-skip-if-unconfigured` so CI records a clear `SKIPPED` summary instead of failing.
+3. **`publish-history`**: runs after `eval-agent` (even when the pass-rate gate fails) on `schedule` and non-reference `workflow_dispatch`. It checks each task's `pass_rate` against its rolling median from prior comparable runs, appends one compact JSONL line and regenerates `README.md` on the dedicated `agent-eval-history` branch using the branch-scoped `AGENT_EVAL_HISTORY_TOKEN` secret (skipping the push cleanly when unset), and opens or updates a single regression tracking issue (`<!-- agent-eval-regression-tracker -->`) linking the commits in between whenever a task drops below its rolling median by more than the configured margin.
 
-Repository secrets and variables read by `eval-agent`:
+Repository secrets and variables read by `eval-agent` and `publish-history`:
 
-- **Secrets**: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AGENT_EVAL_API_KEY` (for `-mode=agent`), or `AGENT_EVAL_COMMAND` (to run a custom agent CLI via `-mode=command`).
-- **Variables**: `AGENT_EVAL_COMMAND`, `AGENT_EVAL_PROVIDER` (`auto`, `anthropic`, `openai`), `AGENT_EVAL_MODEL`, `AGENT_EVAL_BASE_URL`, `AGENT_EVAL_MAX_TURNS`, and `AGENT_EVAL_MIN_SCORE`.
+- **Secrets**: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `AGENT_EVAL_API_KEY` (for `-mode=agent`), `AGENT_EVAL_COMMAND` (to run a custom agent CLI via `-mode=command`), and `AGENT_EVAL_HISTORY_TOKEN` (fine-grained token scoped to the `agent-eval-history` branch).
+- **Variables**: `AGENT_EVAL_COMMAND`, `AGENT_EVAL_PROVIDER` (`auto`, `anthropic`, `openai`), `AGENT_EVAL_MODEL`, `AGENT_EVAL_BASE_URL`, `AGENT_EVAL_MAX_TURNS`, `AGENT_EVAL_AGENT_VERSION`, `AGENT_EVAL_MIN_SCORE`, `AGENT_EVAL_TRIALS`, `AGENT_EVAL_MIN_PASS_RATE`, `AGENT_EVAL_DROP_WINDOW`, `AGENT_EVAL_DROP_MARGIN`, and `AGENT_EVAL_DROP_MIN_RUNS`.

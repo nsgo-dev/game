@@ -75,6 +75,7 @@ type AgentRunResult struct {
 	PromptTokens     int
 	CompletionTokens int
 	Output           string
+	Transcript       *Transcript
 	Err              error
 }
 
@@ -346,6 +347,8 @@ type agentEnv struct {
 	task          *Task
 	cmdTimeout    time.Duration
 	mcpState      *agentMCPState
+	trialNum      int
+	knownSecrets  []string
 }
 
 type agentMCPClient interface {
@@ -440,6 +443,17 @@ func runBuiltinAgent(ctx context.Context, cfg AgentConfig, env agentEnv, prompt 
 		transcript.WriteString(s)
 	}
 
+	secrets := append([]string(nil), env.knownSecrets...)
+	if cfg.APIKey != "" {
+		secrets = append(secrets, cfg.APIKey)
+	}
+	secrets = normalizeSecrets(secrets)
+	taskID := ""
+	if env.task != nil {
+		taskID = env.task.ID
+	}
+	tb := newTranscriptBuilder(taskID, env.trialNum, ModeAgent, cfg.Provider, cfg.Model, secrets)
+
 	wsFiles, _ := listScopedFiles(env.workspaceDir, "")
 	userMsg := prompt
 	if len(wsFiles) > 0 {
@@ -454,14 +468,16 @@ func runBuiltinAgent(ctx context.Context, cfg AgentConfig, env agentEnv, prompt 
 
 	switch cfg.Provider {
 	case ProviderAnthropic:
-		runAnthropicLoop(ctx, cfg, env, userMsg, &res, appendTranscript)
+		runAnthropicLoop(ctx, cfg, env, userMsg, &res, appendTranscript, tb)
 	case ProviderOpenAI:
-		runOpenAILoop(ctx, cfg, env, userMsg, &res, appendTranscript)
+		runOpenAILoop(ctx, cfg, env, userMsg, &res, appendTranscript, tb)
 	default:
 		res.Err = fmt.Errorf("unsupported agent provider %q", cfg.Provider)
+		tb.addEntry(TranscriptEntry{Turn: 0, Kind: "error", Text: res.Err.Error()})
 	}
 
-	res.Output = strings.TrimSpace(transcript.String())
+	res.Output = scrubSecrets(strings.TrimSpace(transcript.String()), secrets)
+	res.Transcript = tb.build()
 	return res
 }
 
@@ -483,7 +499,7 @@ func marshalToolSchema(schema map[string]any) json.RawMessage {
 	return raw
 }
 
-func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg string, res *AgentRunResult, logFn func(string)) {
+func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg string, res *AgentRunResult, logFn func(string), tb *transcriptBuilder) {
 	tools := make([]modelclient.AnthropicTool, len(builtinAgentTools))
 	for i, t := range builtinAgentTools {
 		tools[i] = modelclient.AnthropicTool{Name: t.Name, Description: t.Description, InputSchema: marshalToolSchema(t.Schema)}
@@ -493,6 +509,7 @@ func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMs
 	for turn := 1; turn <= cfg.MaxTurns; turn++ {
 		if ctx.Err() != nil {
 			res.Err = ctx.Err()
+			tb.addEntry(TranscriptEntry{Turn: turn, Kind: "error", Text: ctx.Err().Error()})
 			return
 		}
 		reqBody := modelclient.AnthropicRequest{
@@ -505,6 +522,7 @@ func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMs
 		reply, rawBlocks, err := callAnthropic(ctx, cfg, reqBody)
 		if err != nil {
 			res.Err = err
+			tb.addEntry(TranscriptEntry{Turn: turn, Kind: "error", Text: err.Error()})
 			return
 		}
 		res.Turns++
@@ -512,6 +530,7 @@ func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMs
 		res.CompletionTokens += reply.CompletionTokens
 		if strings.TrimSpace(reply.Text) != "" {
 			logFn(fmt.Sprintf("[turn %d] %s\n", turn, strings.TrimSpace(reply.Text)))
+			tb.addEntry(TranscriptEntry{Turn: turn, Kind: "assistant", Text: strings.TrimSpace(reply.Text)})
 		}
 		messages = append(messages, modelclient.AnthropicMessage{Role: "assistant", Content: rawBlocks})
 
@@ -522,8 +541,23 @@ func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMs
 		toolResults := make([]modelclient.AnthropicContentBlock, 0, len(reply.ToolCalls))
 		for _, tc := range reply.ToolCalls {
 			res.ToolCalls++
+			tb.addEntry(TranscriptEntry{
+				Turn:       turn,
+				Kind:       "tool_call",
+				ToolCallID: tc.ID,
+				ToolName:   tc.Name,
+				Arguments:  string(tc.Arguments),
+			})
 			out, isErr := executeAgentTool(ctx, env, tc)
 			logFn(fmt.Sprintf("[turn %d tool %s] ok=%v (%d bytes)\n", turn, tc.Name, !isErr, len(out)))
+			tb.addEntry(TranscriptEntry{
+				Turn:       turn,
+				Kind:       "tool_result",
+				ToolCallID: tc.ID,
+				ToolName:   tc.Name,
+				Result:     out,
+				IsError:    isErr,
+			})
 			toolResults = append(toolResults, modelclient.AnthropicContentBlock{
 				Type:      "tool_result",
 				ToolUseID: tc.ID,
@@ -534,6 +568,7 @@ func runAnthropicLoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMs
 		messages = append(messages, modelclient.AnthropicMessage{Role: "user", Content: toolResults})
 	}
 	res.Err = fmt.Errorf("agent reached max turns (%d)", cfg.MaxTurns)
+	tb.addEntry(TranscriptEntry{Turn: cfg.MaxTurns, Kind: "error", Text: res.Err.Error()})
 }
 
 func callAnthropic(ctx context.Context, cfg AgentConfig, payload modelclient.AnthropicRequest) (agentTurnReply, []modelclient.AnthropicContentBlock, error) {
@@ -576,7 +611,7 @@ func callAnthropic(ctx context.Context, cfg AgentConfig, payload modelclient.Ant
 	return reply, parsed.Content, nil
 }
 
-func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg string, res *AgentRunResult, logFn func(string)) {
+func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg string, res *AgentRunResult, logFn func(string), tb *transcriptBuilder) {
 	tools := make([]modelclient.OpenAITool, len(builtinAgentTools))
 	for i, t := range builtinAgentTools {
 		tools[i] = modelclient.OpenAITool{
@@ -596,6 +631,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 	for turn := 1; turn <= cfg.MaxTurns; turn++ {
 		if ctx.Err() != nil {
 			res.Err = ctx.Err()
+			tb.addEntry(TranscriptEntry{Turn: turn, Kind: "error", Text: ctx.Err().Error()})
 			return
 		}
 		reqBody := modelclient.OpenAIRequest{
@@ -606,6 +642,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 		reply, rawCalls, err := callOpenAI(ctx, cfg, reqBody)
 		if err != nil {
 			res.Err = err
+			tb.addEntry(TranscriptEntry{Turn: turn, Kind: "error", Text: err.Error()})
 			return
 		}
 		res.Turns++
@@ -613,6 +650,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 		res.CompletionTokens += reply.CompletionTokens
 		if strings.TrimSpace(reply.Text) != "" {
 			logFn(fmt.Sprintf("[turn %d] %s\n", turn, strings.TrimSpace(reply.Text)))
+			tb.addEntry(TranscriptEntry{Turn: turn, Kind: "assistant", Text: strings.TrimSpace(reply.Text)})
 		}
 
 		assistantMsg := modelclient.OpenAIMessage{
@@ -630,8 +668,23 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 
 		for _, tc := range reply.ToolCalls {
 			res.ToolCalls++
+			tb.addEntry(TranscriptEntry{
+				Turn:       turn,
+				Kind:       "tool_call",
+				ToolCallID: tc.ID,
+				ToolName:   tc.Name,
+				Arguments:  string(tc.Arguments),
+			})
 			out, isErr := executeAgentTool(ctx, env, tc)
 			logFn(fmt.Sprintf("[turn %d tool %s] ok=%v (%d bytes)\n", turn, tc.Name, !isErr, len(out)))
+			tb.addEntry(TranscriptEntry{
+				Turn:       turn,
+				Kind:       "tool_result",
+				ToolCallID: tc.ID,
+				ToolName:   tc.Name,
+				Result:     out,
+				IsError:    isErr,
+			})
 			messages = append(messages, modelclient.OpenAIMessage{
 				Role:       "tool",
 				ToolCallID: tc.ID,
@@ -640,6 +693,7 @@ func runOpenAILoop(ctx context.Context, cfg AgentConfig, env agentEnv, userMsg s
 		}
 	}
 	res.Err = fmt.Errorf("agent reached max turns (%d)", cfg.MaxTurns)
+	tb.addEntry(TranscriptEntry{Turn: cfg.MaxTurns, Kind: "error", Text: res.Err.Error()})
 }
 
 func callOpenAI(ctx context.Context, cfg AgentConfig, payload modelclient.OpenAIRequest) (agentTurnReply, []modelclient.OpenAIToolCall, error) {
@@ -1081,6 +1135,7 @@ var scrubbedAgentEnvKeys = map[string]bool{
 	"OPENAI_API_KEY":                 true,
 	"AGENT_EVAL_API_KEY":             true,
 	"AGENT_EVAL_COMMAND":             true,
+	"AGENT_EVAL_HISTORY_TOKEN":       true,
 	"GITHUB_TOKEN":                   true,
 	"GH_TOKEN":                       true,
 	"ACTIONS_RUNTIME_TOKEN":          true,

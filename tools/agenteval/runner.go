@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,13 +32,17 @@ type RunOptions struct {
 	Mode               string
 	AgentCmd           string
 	Agent              AgentConfig
+	AgentVersion       string
 	SkipIfUnconfigured bool
 	Getenv             func(string) string
 	TaskFilter         []string
-	MinScoreOverride   int           // < 0 uses each task's min_score (or 100 in reference mode).
-	Timeout            time.Duration // grading budget per task (nsgo check and the MCP verification test)
-	AgentTimeout       time.Duration // agent budget per task in command/agent mode, separate from Timeout
-	Trials             int           // repeated independent trials per task, default 1
+	MinScoreOverride   int                 // < 0 uses each task's min_score (or 100 in reference mode).
+	MinPassRate        *float64            // nil uses each task's min_pass_rate (default 1.0).
+	Timeout            time.Duration       // grading budget per task (nsgo check and the MCP verification test)
+	AgentTimeout       time.Duration       // agent budget per task in command/agent mode, separate from Timeout
+	Trials             int                 // repeated independent trials per task, default 1
+	Now                func() time.Time    // optional clock for deterministic timestamps
+	MCPTools           map[string][]string // optional MCP tool list override for tests
 }
 
 // RunSuite loads tasks, executes each selected task in an isolated temporary workspace, and returns the SuiteReport.
@@ -51,6 +54,33 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 	if opts.Mode == "" {
 		opts.Mode = ModeReference
 	}
+	if opts.MinPassRate != nil && (*opts.MinPassRate < 0 || *opts.MinPassRate > 1) {
+		return SuiteReport{}, fmt.Errorf("min pass rate must be in [0, 1] (got %v)", *opts.MinPassRate)
+	}
+
+	knownSecrets := collectKnownSecrets(opts.Agent.APIKey, opts.Getenv)
+	stampSkipped := func(rep SuiteReport) SuiteReport {
+		var tasks []*Task
+		if loaded, loadErr := LoadTasksDir(opts.TasksDir); loadErr == nil {
+			if sel, filtErr := filterTasks(loaded, opts.TaskFilter); filtErr == nil {
+				tasks = sel
+			} else {
+				tasks = loaded
+			}
+		}
+		meta := collectRunMetadata(ctx, opts, tasks, getenv, knownSecrets)
+		rep.Timestamp = meta.Timestamp
+		rep.CommitSHA = meta.CommitSHA
+		rep.ContextHash = meta.ContextHash
+		rep.MCPTools = meta.MCPTools
+		rep.MCPToolsHash = meta.MCPToolsHash
+		rep.AgentVersion = meta.AgentVersion
+		if model := strings.TrimSpace(firstNonEmpty(opts.Agent.Model, getenv("AGENT_EVAL_MODEL"))); model != "" {
+			rep.Model = model
+		}
+		return rep
+	}
+
 	switch opts.Mode {
 	case ModeReference:
 	case ModeCommand:
@@ -59,7 +89,7 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 		}
 		if strings.TrimSpace(opts.AgentCmd) == "" {
 			if opts.SkipIfUnconfigured {
-				return BuildSkippedSuiteReport(ModeCommand, "no agent command configured (set -agent-cmd or AGENT_EVAL_COMMAND)"), nil
+				return stampSkipped(BuildSkippedSuiteReport(ModeCommand, "no agent command configured (set -agent-cmd or AGENT_EVAL_COMMAND)")), nil
 			}
 			return SuiteReport{}, errors.New("mode=command requires -agent-cmd or AGENT_EVAL_COMMAND")
 		}
@@ -67,11 +97,12 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 		resolved, err := ResolveAgentConfig(opts.Agent, getenv)
 		if err != nil {
 			if opts.SkipIfUnconfigured && errors.Is(err, ErrAgentUnconfigured) {
-				return BuildSkippedSuiteReport(ModeAgent, err.Error()), nil
+				return stampSkipped(BuildSkippedSuiteReport(ModeAgent, err.Error())), nil
 			}
 			return SuiteReport{}, err
 		}
 		opts.Agent = resolved
+		knownSecrets = collectKnownSecrets(opts.Agent.APIKey, opts.Getenv)
 	default:
 		return SuiteReport{}, fmt.Errorf("unknown mode %q (want %q, %q, or %q)", opts.Mode, ModeReference, ModeCommand, ModeAgent)
 	}
@@ -99,44 +130,37 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 	for _, task := range selected {
 		trials := make([]TaskReport, 0, opts.Trials)
 		for i := 0; i < opts.Trials; i++ {
-			rep, err := runSingleTask(ctx, opts, task)
+			rep, err := runSingleTask(ctx, opts, task, i+1, knownSecrets)
 			if err != nil {
 				return SuiteReport{}, fmt.Errorf("task %s trial %d: %w", task.ID, i+1, err)
 			}
 			trials = append(trials, rep)
 		}
-		rep := AggregateTaskReports(trials)
+		minPassRate := task.EffectiveMinPassRate(1.0)
+		if opts.MinPassRate != nil {
+			minPassRate = *opts.MinPassRate
+		}
+		rep := AggregateTaskReportsWithThreshold(trials, minPassRate)
 		results = append(results, rep)
 	}
 	report := BuildSuiteReport(opts.Mode, results)
-	report.CommitSHA, report.ContextHash = evaluationMetadata(opts.RepoRoot)
-	if opts.Mode == ModeAgent {
+	meta := collectRunMetadata(ctx, opts, selected, getenv, knownSecrets)
+	report.Timestamp = meta.Timestamp
+	report.CommitSHA = meta.CommitSHA
+	report.ContextHash = meta.ContextHash
+	report.MCPTools = meta.MCPTools
+	report.MCPToolsHash = meta.MCPToolsHash
+	report.AgentVersion = meta.AgentVersion
+	switch opts.Mode {
+	case ModeAgent:
 		report.Provider = opts.Agent.Provider
 		report.Model = opts.Agent.Model
+	case ModeCommand:
+		if model := strings.TrimSpace(firstNonEmpty(opts.Agent.Model, getenv("AGENT_EVAL_MODEL"))); model != "" {
+			report.Model = model
+		}
 	}
 	return report, nil
-}
-
-func evaluationMetadata(root string) (commit, contextHash string) {
-	if out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output(); err == nil {
-		commit = strings.TrimSpace(string(out))
-	}
-	h := sha256.New()
-	for _, rel := range []string{"docs/en", "docs/zh", "skills/nsgo-game"} {
-		base := filepath.Join(root, rel)
-		_ = filepath.Walk(base, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info == nil || info.IsDir() {
-				return nil
-			}
-			data, readErr := os.ReadFile(path)
-			if readErr == nil {
-				fmt.Fprintf(h, "%s\x00", filepath.ToSlash(path[len(root)+1:]))
-				h.Write(data)
-			}
-			return nil
-		})
-	}
-	return commit, fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func filterTasks(tasks []*Task, filter []string) ([]*Task, error) {
@@ -174,7 +198,7 @@ func filterTasks(tasks []*Task, filter []string) ([]*Task, error) {
 	return out, nil
 }
 
-func runSingleTask(ctx context.Context, opts RunOptions, task *Task) (TaskReport, error) {
+func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum int, knownSecrets []string) (TaskReport, error) {
 	start := time.Now()
 
 	stageRoot, err := os.MkdirTemp("", "agenteval-"+task.ID+"-*")
@@ -230,6 +254,7 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task) (TaskReport
 		agentToolCalls        int
 		agentPromptTokens     int
 		agentCompletionTokens int
+		trialTranscript       *Transcript
 	)
 
 	if opts.Mode == ModeCommand || opts.Mode == ModeAgent {
@@ -248,12 +273,19 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task) (TaskReport
 		case ModeCommand:
 			out, runErr := runAgentCommand(agentCtx, workspaceDir, workFile, promptPath, contextDir, skillDir, mcpConfigPath, opts.AgentCmd, task)
 			agentTimedOut = errors.Is(agentCtx.Err(), context.DeadlineExceeded)
-			agentOut = out
+			agentOut = scrubSecrets(out, knownSecrets)
 			if agentTimedOut {
 				agentOut = strings.TrimSpace(agentOut + "\n[agent command timed out after " + opts.AgentTimeout.String() + "]")
 			} else if runErr != nil {
-				agentErrMsg = runErr.Error()
-				agentOut = strings.TrimSpace(agentOut + "\n[agent command error: " + runErr.Error() + "]")
+				agentErrMsg = scrubSecrets(runErr.Error(), knownSecrets)
+				agentOut = strings.TrimSpace(agentOut + "\n[agent command error: " + agentErrMsg + "]")
+			}
+			trialTranscript = &Transcript{
+				TaskID:        task.ID,
+				Trial:         trialNum,
+				Mode:          ModeCommand,
+				Model:         opts.Agent.Model,
+				CommandOutput: truncateUTF8(agentOut, transcriptMaxTotalBytes),
 			}
 		case ModeAgent:
 			res := runBuiltinAgent(agentCtx, opts.Agent, agentEnv{
@@ -265,19 +297,22 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task) (TaskReport
 				promptPath:    promptPath,
 				task:          task,
 				cmdTimeout:    opts.Agent.CommandTimeout,
+				trialNum:      trialNum,
+				knownSecrets:  knownSecrets,
 			}, promptText)
 			agentTimedOut = errors.Is(agentCtx.Err(), context.DeadlineExceeded)
 			agentTurns = res.Turns
 			agentToolCalls = res.ToolCalls
 			agentPromptTokens = res.PromptTokens
 			agentCompletionTokens = res.CompletionTokens
-			agentOut = res.Output
+			agentOut = scrubSecrets(res.Output, knownSecrets)
 			if agentTimedOut {
 				agentOut = strings.TrimSpace(agentOut + "\n[agent timed out after " + opts.AgentTimeout.String() + "]")
 			} else if res.Err != nil {
-				agentErrMsg = res.Err.Error()
-				agentOut = strings.TrimSpace(agentOut + "\n[agent error: " + res.Err.Error() + "]")
+				agentErrMsg = scrubSecrets(res.Err.Error(), knownSecrets)
+				agentOut = strings.TrimSpace(agentOut + "\n[agent error: " + agentErrMsg + "]")
 			}
+			trialTranscript = res.Transcript
 		}
 		cancelAgent()
 	}
@@ -306,6 +341,14 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task) (TaskReport
 	rep.AgentToolCalls = agentToolCalls
 	rep.AgentPromptTokens = agentPromptTokens
 	rep.AgentCompletionTokens = agentCompletionTokens
+	if !rep.Passed && trialTranscript != nil {
+		trialTranscript.Score = rep.Score
+		trialTranscript.Passed = rep.Passed
+		trialTranscript.AgentTimedOut = rep.AgentTimedOut
+		trialTranscript.AgentError = rep.AgentError
+		trialTranscript.Criteria = append([]CriterionResult(nil), rep.Criteria...)
+		rep.failingTranscript = trialTranscript
+	}
 	return rep, nil
 }
 

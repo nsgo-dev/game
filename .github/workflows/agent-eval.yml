@@ -2,7 +2,8 @@ name: Agent Eval
 
 # Runs the agent evaluation suite on a daily schedule (and on demand or when the suite or skill changes):
 # - `eval` runs unit/integration tests and grades the hand-written reference solutions deterministically (zero secrets).
-# - `eval-agent` runs a live coding agent (`-mode=command` via AGENT_EVAL_COMMAND or `-mode=agent` via ANTHROPIC_API_KEY / OPENAI_API_KEY / AGENT_EVAL_API_KEY) on schedule and manual dispatch, reporting per-task scores to $GITHUB_STEP_SUMMARY and uploading JSON + Markdown artifacts. When no credentials are configured in auto/scheduled mode, it writes a skipped summary cleanly instead of failing.
+# - `eval-agent` runs a live coding agent (`-mode=command` via AGENT_EVAL_COMMAND or `-mode=agent` via ANTHROPIC_API_KEY / OPENAI_API_KEY / AGENT_EVAL_API_KEY) on schedule and manual dispatch with repeated trials, pass-rate gating, comparison against the last comparable history entry, and scrubbed failing-trial transcripts.
+# - `publish-history` records the run as one JSON Lines entry on the dedicated `agent-eval-history` branch using a branch-scoped token (`AGENT_EVAL_HISTORY_TOKEN`), updates the branch's trend README, and opens or updates a single tracking issue when a task's pass rate drops below its rolling median.
 on:
   schedule:
     - cron: "0 4 * * *"
@@ -33,6 +34,21 @@ on:
         required: false
         default: ""
         type: string
+      trials:
+        description: "Optional repeated trials per task for live agent mode (defaults to AGENT_EVAL_TRIALS or 3 on schedule, 1 on dispatch)"
+        required: false
+        default: ""
+        type: string
+      min_pass_rate:
+        description: "Optional minimum pass rate threshold in 0..1 (defaults to AGENT_EVAL_MIN_PASS_RATE, 0.66 when trials > 1, else 1)"
+        required: false
+        default: ""
+        type: string
+      publish_history:
+        description: "Publish this dispatch run to agent-eval-history and open/update drop alerts (always enabled on schedule)"
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - main
@@ -113,7 +129,9 @@ jobs:
     name: Agent evaluation suite (coding agent)
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'reference')
     runs-on: depot-ubuntu-24.04-4
-    timeout-minutes: 45
+    timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,6 +145,20 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
+      - name: Fetch previous eval history for comparison (read-only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            fetch --no-tags --depth=1 origin refs/heads/agent-eval-history:refs/remotes/origin/agent-eval-history 2>/dev/null; then
+            if git show refs/remotes/origin/agent-eval-history:history.jsonl > "$RUNNER_TEMP/compare-history.jsonl" 2>/dev/null; then
+              echo "Loaded previous history.jsonl for comparison."
+            fi
+          else
+            echo "No agent-eval-history branch exists yet; skipping comparison."
+          fi
       - name: Run coding agent evaluation suite and report scores
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -137,9 +169,13 @@ jobs:
           AGENT_EVAL_MODEL: ${{ inputs.agent_model || vars.AGENT_EVAL_MODEL }}
           AGENT_EVAL_BASE_URL: ${{ vars.AGENT_EVAL_BASE_URL }}
           AGENT_EVAL_MAX_TURNS: ${{ vars.AGENT_EVAL_MAX_TURNS }}
+          AGENT_EVAL_AGENT_VERSION: ${{ vars.AGENT_EVAL_AGENT_VERSION }}
+          EVAL_EVENT: ${{ github.event_name }}
           EVAL_MODE: ${{ inputs.mode || 'auto' }}
           EVAL_TASK: ${{ inputs.task }}
           EVAL_MIN_SCORE: ${{ inputs.min_score || vars.AGENT_EVAL_MIN_SCORE }}
+          EVAL_TRIALS: ${{ inputs.trials || vars.AGENT_EVAL_TRIALS }}
+          EVAL_MIN_PASS_RATE: ${{ inputs.min_pass_rate || vars.AGENT_EVAL_MIN_PASS_RATE }}
         run: |
           set -euo pipefail
           mode="$EVAL_MODE"
@@ -150,10 +186,29 @@ jobs:
               mode="agent"
             fi
           fi
+          trials="$EVAL_TRIALS"
+          if [ -z "$trials" ]; then
+            if [ "$EVAL_EVENT" = "schedule" ]; then
+              trials="3"
+            else
+              trials="1"
+            fi
+          fi
+          min_pass_rate="$EVAL_MIN_PASS_RATE"
+          if [ -z "$min_pass_rate" ]; then
+            if [ "$trials" -gt 1 ]; then
+              min_pass_rate="0.66"
+            else
+              min_pass_rate="1"
+            fi
+          fi
           args=(
             "-mode=$mode"
+            "-trials=$trials"
+            "-min-pass-rate=$min_pass_rate"
             -out agent-eval-agent-report.json
             -markdown-out agent-eval-agent-summary.md
+            -transcripts-dir agent-eval-transcripts
           )
           if [ "$EVAL_MODE" = "auto" ]; then
             args+=(-skip-if-unconfigured)
@@ -163,6 +218,9 @@ jobs:
           fi
           if [ -n "$EVAL_MIN_SCORE" ]; then
             args+=("-min-score=$EVAL_MIN_SCORE")
+          fi
+          if [ -s "$RUNNER_TEMP/compare-history.jsonl" ]; then
+            args+=("-compare=$RUNNER_TEMP/compare-history.jsonl")
           fi
           go run ./tools/agenteval "${args[@]}"
       - name: Upload coding agent evaluation report
@@ -174,3 +232,221 @@ jobs:
             agent-eval-agent-report.json
             agent-eval-agent-summary.md
           if-no-files-found: warn
+      - name: Upload failing trial transcripts (secrets scrubbed)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-eval-agent-transcripts
+          path: agent-eval-transcripts/
+          if-no-files-found: ignore
+
+  publish-history:
+    name: Record eval history and check for score drops
+    needs: eval-agent
+    if: always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'reference')) && (needs.eval-agent.result == 'success' || needs.eval-agent.result == 'failure')
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 100
+          persist-credentials: false
+      - name: Download coding agent evaluation report
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-eval-agent-report
+          path: ${{ runner.temp }}/eval-report
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Check rolling median for pass-rate drops and append history
+        id: history
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVAL_EVENT: ${{ github.event_name }}
+          PUBLISH_INPUT: ${{ inputs.publish_history }}
+          DROP_WINDOW: ${{ vars.AGENT_EVAL_DROP_WINDOW || '7' }}
+          DROP_MARGIN: ${{ vars.AGENT_EVAL_DROP_MARGIN || '0.20' }}
+          DROP_MIN_RUNS: ${{ vars.AGENT_EVAL_DROP_MIN_RUNS || '3' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          report_file="$RUNNER_TEMP/eval-report/agent-eval-agent-report.json"
+          if [ ! -f "$report_file" ]; then
+            echo "No coding agent report artifact was produced; skipping history update." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "has_report=false"
+              echo "dropped=false"
+              echo "should_publish=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "has_report=true" >> "$GITHUB_OUTPUT"
+
+          should_publish="false"
+          if [ "$EVAL_EVENT" = "schedule" ] || [ "$PUBLISH_INPUT" = "true" ]; then
+            should_publish="true"
+          fi
+          echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
+
+          hist_dir="$RUNNER_TEMP/history-branch"
+          rm -rf "$hist_dir"
+          mkdir -p "$hist_dir"
+
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
+          repo_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            clone --branch agent-eval-history --single-branch --depth=1 "$repo_url" "$hist_dir" 2>/dev/null; then
+            echo "branch_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "branch_exists=false" >> "$GITHUB_OUTPUT"
+            git -C "$hist_dir" init -b agent-eval-history
+            git -C "$hist_dir" remote add origin "$repo_url"
+          fi
+
+          hist_file="$hist_dir/history.jsonl"
+          readme_file="$hist_dir/README.md"
+          alert_json="$RUNNER_TEMP/alert.json"
+          alert_md="$RUNNER_TEMP/alert.md"
+
+          # Check against prior runs BEFORE appending the current run.
+          go run ./tools/agenteval history check-drop \
+            -history "$hist_file" \
+            -report "$report_file" \
+            -window "$DROP_WINDOW" \
+            -margin "$DROP_MARGIN" \
+            -min-runs "$DROP_MIN_RUNS" \
+            -repo "$GITHUB_REPOSITORY" \
+            -repo-root "$GITHUB_WORKSPACE" \
+            -run-url "$RUN_URL" \
+            -out "$alert_json" \
+            -markdown-out "$alert_md"
+
+          dropped=$(jq -r '.dropped' "$alert_json")
+          echo "dropped=$dropped" >> "$GITHUB_OUTPUT"
+
+          go run ./tools/agenteval history append \
+            -history "$hist_file" \
+            -report "$report_file" \
+            -readme "$readme_file"
+      - name: Push history to agent-eval-history with scoped token
+        if: steps.history.outputs.has_report == 'true' && steps.history.outputs.should_publish == 'true'
+        env:
+          HISTORY_TOKEN: ${{ secrets.AGENT_EVAL_HISTORY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HISTORY_TOKEN:-}" ]; then
+            echo "History push skipped: configure the branch-scoped \`AGENT_EVAL_HISTORY_TOKEN\` secret to publish to \`agent-eval-history\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          hist_dir="$RUNNER_TEMP/history-branch"
+          branch=$(git -C "$hist_dir" rev-parse --abbrev-ref HEAD)
+          if [ "$branch" != "agent-eval-history" ]; then
+            echo "Refusing to push unexpected branch: $branch" >&2
+            exit 1
+          fi
+
+          git -C "$hist_dir" config user.name "github-actions[bot]"
+          git -C "$hist_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$hist_dir" add history.jsonl README.md
+          if git -C "$hist_dir" diff --cached --quiet; then
+            echo "No changes to history.jsonl or README.md." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          short_sha="${GITHUB_SHA:0:12}"
+          git -C "$hist_dir" commit -m "chore(agenteval): record eval run for ${short_sha}"
+
+          auth=$(printf 'x-access-token:%s' "$HISTORY_TOKEN" | base64 | tr -d '\n')
+          push_cmd() {
+            git -C "$hist_dir" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+              push origin HEAD:refs/heads/agent-eval-history
+          }
+          if ! push_cmd; then
+            # Retry once in case another run pushed to agent-eval-history concurrently.
+            git -C "$hist_dir" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+              fetch --depth=1 origin refs/heads/agent-eval-history:refs/remotes/origin/agent-eval-history
+            git -C "$hist_dir" reset --hard refs/remotes/origin/agent-eval-history
+            go run ./tools/agenteval history append \
+              -history "$hist_dir/history.jsonl" \
+              -report "$RUNNER_TEMP/eval-report/agent-eval-agent-report.json" \
+              -readme "$hist_dir/README.md"
+            git -C "$hist_dir" add history.jsonl README.md
+            git -C "$hist_dir" commit -m "chore(agenteval): record eval run for ${short_sha}"
+            push_cmd
+          fi
+          echo "Published eval history to \`agent-eval-history\`." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload history snapshot artifact
+        if: steps.history.outputs.has_report == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-eval-history-snapshot
+          path: |
+            ${{ runner.temp }}/history-branch/history.jsonl
+            ${{ runner.temp }}/history-branch/README.md
+            ${{ runner.temp }}/alert.json
+          if-no-files-found: ignore
+      - name: Open or update pass-rate regression tracking issue
+        if: steps.history.outputs.dropped == 'true' && steps.history.outputs.should_publish == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const alertPath = path.join(process.env.RUNNER_TEMP, 'alert.json');
+            const bodyPath = path.join(process.env.RUNNER_TEMP, 'alert.md');
+            const alert = JSON.parse(fs.readFileSync(alertPath, 'utf8'));
+            const body = fs.readFileSync(bodyPath, 'utf8');
+            const marker = alert.marker || '<!-- agent-eval-regression-tracker -->';
+            const title = alert.title || 'Agent eval: pass rate drop detected';
+            const { owner, repo } = context.repo;
+
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const existing = openIssues.find((issue) => !issue.pull_request && typeof issue.body === 'string' && issue.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: existing.number,
+                title,
+                body,
+              });
+              const shortSha = (alert.current_commit_sha || '').slice(0, 12) || 'unknown';
+              const summaryTasks = (alert.tasks || [])
+                .map((t) => `\`${t.task_id}\` (${Math.round(t.current_pass_rate * 100)}% vs ${Math.round(t.median_pass_rate * 100)}% median)`)
+                .join(', ');
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body: `Updated from commit \`${shortSha}\`: ${summaryTasks}.\n${alert.compare_url ? `Compare: ${alert.compare_url}` : ''}`.trim(),
+              });
+              core.info(`Updated regression tracking issue #${existing.number}`);
+              return;
+            }
+
+            const created = await github.rest.issues.create({
+              owner,
+              repo,
+              title,
+              body,
+              labels: ['area/agents', 'area/ci'],
+            });
+            core.info(`Opened regression tracking issue #${created.data.number}`);

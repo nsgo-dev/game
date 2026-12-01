@@ -18,7 +18,7 @@ Repeating grading in one workspace would be faster but would let one trial's edi
 
 Keeping every trial's full report in the JSON would preserve more evidence, but it changes the report's shape for every consumer of `tasks[]`; the single aggregated entry keeps the shape and adds four fields.
 
-A pass-rate threshold gate (pass when `pass_rate` is at or above a value) is what #1750 proposes; it is left for a later change, together with history publishing and drop alerts in the scheduled workflow.
+A pass-rate threshold gate (pass when `pass_rate` is at or above a value), history publishing, scrubbed transcripts, and rolling-median drop alerts in the scheduled workflow were subsequently implemented in [agent-eval-history-and-alerts](2026-12-01-agent-eval-history-and-alerts.md).
 
 ## Consequences
 

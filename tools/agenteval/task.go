@@ -26,6 +26,7 @@ type Task struct {
 	Description  string     `yaml:"description"`
 	Prompt       string     `yaml:"prompt"`
 	MinScore     *int       `yaml:"min_score,omitempty"`
+	MinPassRate  *float64   `yaml:"min_pass_rate,omitempty"`
 	ContextDocs  []string   `yaml:"context_docs"`
 	StarterDir   string     `yaml:"starter_dir"`
 	ReferenceDir string     `yaml:"reference_dir"`
@@ -178,6 +179,9 @@ func (t *Task) Validate() error {
 	}
 	if t.MinScore != nil && (*t.MinScore < 0 || *t.MinScore > 100) {
 		return fmt.Errorf("task %q: min_score must be in [0, 100] (got %d)", t.ID, *t.MinScore)
+	}
+	if t.MinPassRate != nil && (math.IsNaN(*t.MinPassRate) || math.IsInf(*t.MinPassRate, 0) || *t.MinPassRate < 0 || *t.MinPassRate > 1) {
+		return fmt.Errorf("task %q: min_pass_rate must be a finite number in [0, 1] (got %v)", t.ID, *t.MinPassRate)
 	}
 	if len(t.ContextDocs) == 0 {
 		return fmt.Errorf("task %q: context_docs must list at least one document", t.ID)
@@ -388,6 +392,14 @@ func (w CriteriaWeights) validate(taskID string) error {
 func (t *Task) EffectiveMinScore(fallback int) int {
 	if t.MinScore != nil {
 		return *t.MinScore
+	}
+	return fallback
+}
+
+// EffectiveMinPassRate returns the passing trial-rate threshold in [0, 1] for t, falling back to fallback when min_pass_rate is unset (an explicit 0 is kept).
+func (t *Task) EffectiveMinPassRate(fallback float64) float64 {
+	if t.MinPassRate != nil {
+		return *t.MinPassRate
 	}
 	return fallback
 }

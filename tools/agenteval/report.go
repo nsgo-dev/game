@@ -38,40 +38,61 @@ type TaskReport struct {
 	AgentCompletionTokens int     `json:"agent_completion_tokens,omitempty"`
 	Trials                int     `json:"trials"`
 	PassRate              float64 `json:"pass_rate"`
+	MinPassRate           float64 `json:"min_pass_rate,omitempty"`
 	MeanScore             float64 `json:"mean_score"`
 	StdDev                float64 `json:"stddev"`
+	failingTranscript     *Transcript
 }
 
 // SuiteReport aggregates scores across every evaluated task.
 type SuiteReport struct {
-	Version      int          `json:"version"`
-	Mode         string       `json:"mode"`
-	Provider     string       `json:"provider,omitempty"`
-	Model        string       `json:"model,omitempty"`
-	Skipped      bool         `json:"skipped,omitempty"`
-	SkipReason   string       `json:"skip_reason,omitempty"`
-	PassedTasks  int          `json:"passed_tasks"`
-	TotalTasks   int          `json:"total_tasks"`
-	AverageScore float64      `json:"average_score"`
-	Passed       bool         `json:"passed"`
-	Tasks        []TaskReport `json:"tasks"`
-	CommitSHA    string       `json:"commit_sha,omitempty"`
-	ContextHash  string       `json:"context_hash,omitempty"`
+	Version      int                 `json:"version"`
+	Timestamp    string              `json:"timestamp,omitempty"`
+	Mode         string              `json:"mode"`
+	Provider     string              `json:"provider,omitempty"`
+	Model        string              `json:"model,omitempty"`
+	AgentVersion string              `json:"agent_version,omitempty"`
+	Skipped      bool                `json:"skipped,omitempty"`
+	SkipReason   string              `json:"skip_reason,omitempty"`
+	PassedTasks  int                 `json:"passed_tasks"`
+	TotalTasks   int                 `json:"total_tasks"`
+	AverageScore float64             `json:"average_score"`
+	Passed       bool                `json:"passed"`
+	Tasks        []TaskReport        `json:"tasks"`
+	CommitSHA    string              `json:"commit_sha,omitempty"`
+	ContextHash  string              `json:"context_hash,omitempty"`
+	MCPTools     map[string][]string `json:"mcp_tools,omitempty"`
+	MCPToolsHash string              `json:"mcp_tools_hash,omitempty"`
 }
 
-// AggregateTaskReports combines repeated independent trials of one task into one report. The criteria, agent output and agent error come from the first failing trial (or the first trial when all pass), so a failed task shows the evidence of a failure; duration, turns, tool calls and tokens are summed over every trial. The task passes only when every trial passed.
+// AggregateTaskReports combines repeated independent trials of one task into one report using a 100% pass-rate threshold (1.0).
 func AggregateTaskReports(trials []TaskReport) TaskReport {
+	return AggregateTaskReportsWithThreshold(trials, 1.0)
+}
+
+// AggregateTaskReportsWithThreshold combines repeated independent trials of one task into one report. The criteria, agent output, agent error, and failing transcript come from the first failing trial (or the first trial when all pass, without a failing transcript); duration, turns, tool calls, and tokens are summed over every trial. The task passes when pass_rate is at or above minPassRate.
+func AggregateTaskReportsWithThreshold(trials []TaskReport, minPassRate float64) TaskReport {
 	if len(trials) == 0 {
 		return TaskReport{}
 	}
+	if minPassRate < 0 {
+		minPassRate = 0
+	}
+	if minPassRate > 1 {
+		minPassRate = 1
+	}
 	out := trials[0]
+	var failingTranscript *Transcript
 	for _, t := range trials {
 		if !t.Passed {
 			out = t
+			failingTranscript = t.failingTranscript
 			break
 		}
 	}
+	out.failingTranscript = failingTranscript
 	out.Trials = len(trials)
+	out.MinPassRate = minPassRate
 	out.DurationMS = 0
 	out.AgentTurns = 0
 	out.AgentToolCalls = 0
@@ -102,7 +123,7 @@ func AggregateTaskReports(trials []TaskReport) TaskReport {
 	}
 	out.StdDev = math.Sqrt(variance / n)
 	out.Score = int(math.Round(out.MeanScore))
-	out.Passed = pass == n
+	out.Passed = out.PassRate+1e-9 >= minPassRate
 	return out
 }
 
@@ -156,6 +177,18 @@ func (r SuiteReport) RenderMarkdown() string {
 	}
 	if r.Model != "" {
 		fmt.Fprintf(&b, "- **Model**: `%s`\n", r.Model)
+	}
+	if r.AgentVersion != "" {
+		fmt.Fprintf(&b, "- **Agent version**: `%s`\n", r.AgentVersion)
+	}
+	if r.CommitSHA != "" {
+		fmt.Fprintf(&b, "- **Commit**: `%s`\n", shortSHA(r.CommitSHA))
+	}
+	if r.ContextHash != "" {
+		fmt.Fprintf(&b, "- **Context hash**: `%s`\n", shortHash(r.ContextHash))
+	}
+	if r.MCPToolsHash != "" {
+		fmt.Fprintf(&b, "- **MCP tools hash**: `%s`\n", shortHash(r.MCPToolsHash))
 	}
 	if r.Skipped {
 		b.WriteString("- **Status**: SKIPPED\n")
@@ -220,7 +253,11 @@ func (r SuiteReport) RenderMarkdown() string {
 	for _, t := range r.Tasks {
 		fmt.Fprintf(&b, "\n#### `%s` — %d/%d\n\n", t.ID, t.Score, t.MaxScore)
 		if t.Trials > 1 {
-			fmt.Fprintf(&b, "%d trials: pass rate %.0f%%, mean score %.1f, standard deviation %.1f. The criteria below are from the first failing trial, or the first trial when all passed.\n\n", t.Trials, t.PassRate*100, t.MeanScore, t.StdDev)
+			if t.MinPassRate > 0 && t.MinPassRate < 1 {
+				fmt.Fprintf(&b, "%d trials: pass rate %.0f%%, mean score %.1f, standard deviation %.1f (min pass rate %.0f%%). The criteria below are from the first failing trial, or the first trial when all passed.\n\n", t.Trials, t.PassRate*100, t.MeanScore, t.StdDev, t.MinPassRate*100)
+			} else {
+				fmt.Fprintf(&b, "%d trials: pass rate %.0f%%, mean score %.1f, standard deviation %.1f. The criteria below are from the first failing trial, or the first trial when all passed.\n\n", t.Trials, t.PassRate*100, t.MeanScore, t.StdDev)
+			}
 		}
 		if t.AgentError != "" {
 			fmt.Fprintf(&b, "> Agent error: %s\n\n", mdCell(t.AgentError))
@@ -268,4 +305,61 @@ func (r SuiteReport) WriteMarkdown(path string) error {
 		return fmt.Errorf("write markdown report %s: %w", path, err)
 	}
 	return nil
+}
+
+// WriteFailingTranscripts writes the scrubbed transcript of the first failing trial for each task that had a failing trial under dir, returning the written file paths in task order.
+func (r SuiteReport) WriteFailingTranscripts(dir string) ([]string, error) {
+	var written []string
+	for _, task := range r.Tasks {
+		if task.failingTranscript == nil {
+			continue
+		}
+		outPath := filepath.Join(dir, fmt.Sprintf("%s.transcript.json", task.ID))
+		if err := task.failingTranscript.WriteJSON(outPath); err != nil {
+			return nil, err
+		}
+		written = append(written, outPath)
+	}
+	return written, nil
+}
+
+// CompactForHistory returns a copy of r suitable for one compact JSONL history line: verbose agent transcripts are dropped while metadata, scores, trial statistics, and criterion outcomes stay intact.
+func (r SuiteReport) CompactForHistory() SuiteReport {
+	cp := r
+	if r.MCPTools != nil {
+		cp.MCPTools = normalizeMCPTools(r.MCPTools)
+	}
+	if len(r.Tasks) > 0 {
+		cp.Tasks = make([]TaskReport, len(r.Tasks))
+		for i, t := range r.Tasks {
+			tc := t
+			tc.AgentOutput = ""
+			tc.failingTranscript = nil
+			if len(tc.AgentError) > 512 {
+				tc.AgentError = truncateUTF8(tc.AgentError, 512)
+			}
+			if len(t.Criteria) > 0 {
+				tc.Criteria = make([]CriterionResult, len(t.Criteria))
+				copy(tc.Criteria, t.Criteria)
+			}
+			cp.Tasks[i] = tc
+		}
+	}
+	return cp
+}
+
+func shortSHA(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
+func shortHash(h string) string {
+	h = strings.TrimSpace(h)
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
 }
