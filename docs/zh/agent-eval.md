@@ -4,17 +4,37 @@
 
 ## 工具覆盖
 
-任务可以在 `checks` 下用 `required_tools` 声明它要覆盖的编辑器和运行时 MCP 工具。名称会与已知目录比对：`game_scenes_list`、`game_layers_list`、`game_entities_list`、`game_entity_inspect`、`game_input_action`、`game_input_pointer`、`scene_edit`、`file_edit`、`datatable_review_propose`、`game_check`、`game_replay_list` 和 `game_replay_play`。未知或重复的名称会使任务加载失败。这个列表用于审查覆盖范围。内置智能体可以通过 `mcp_list_tools` 和 `mcp_call` 检查并调用暂存的 MCP 服务，命令模式的智能体则直接使用暂存的 `mcp.json`。
+任务可以在 `checks` 下用 `required_tools` 声明它要覆盖的编辑器和运行时 MCP 工具。名称会与运行时（`nsgo-game`）和编辑器（`nsgo-game-editor`）的完整 MCP 工具目录比对。未知或重复的名称会使任务加载失败。这个列表用于审查覆盖范围。
 
-## 任务类别
+内置评测智能体（`-mode=agent` 和 `-mode=editor`）使用官方 MCP Go SDK（`github.com/modelcontextprotocol/go-sdk/mcp`）连接暂存的 MCP 服务器，将已连接服务器的工具直接暴露在工作区文件工具旁，同时也提供 `mcp_list_tools` 和 `mcp_call`（支持按可选 `server` 参数在多服务器间路由）。`-mode=command` 下的外部智能体直接使用暂存的 `mcp.json`。
 
-任务可以用 `family` 声明 `create`、`editor`、`debug`、`3d`、`data`、`code` 或 `safety`，并用 `mcp_servers` 列出它期望智能体使用的 MCP 服务名称，例如 `[nsgo]`。未知的类别、为空或含空白字符的服务名称、重复的服务名称都会使任务加载失败。两个字段都是可选的；`platformer-level`、`add-enemy-type` 和 `add-menu` 是 `create` 任务，`editor-workflow` 是 `editor` 任务，都使用 `[nsgo]`，`nsgo` 也是目前暂存的 `mcp.json` 唯一配置的服务。在内置智能体模式中，首次调用 MCP 工具时才会在暂存工作区按需连接 `nsgo` 服务，任务结束时关闭会话。
+## 编辑器模式
+
+`-mode=editor` 在每个任务的起始工作区上启动无头 `editor.Editor`，在内存中运行 `editormcp.Server`，并同时向内置智能体提供 `editor` 与运行时 `nsgo` 两个 MCP 服务器。编辑器模式会禁用直接写盘工具（`write_file`、`edit_file`），要求智能体通过编辑器 MCP 工具（`turn_start`、`scene_edit`、`file_edit`、`datatable_review_propose`、`code_review_propose`、`turn_end`、`game_check`）进行编辑。
+
+评分前，运行器会还原所有未经编辑器直接新增或修改的磁盘文件（但保留被删除的起始文件，避免掩盖破坏性命令），再由评分器接受智能体留在编辑器中的待审查回合或提案（`KeepAgentTurn`、`KeepDataTableReview`、`KeepCodeReview`、`KeepTileReview`），通过 `SaveAll` 落盘，并按确定性评分细则打分。
+
+## 任务类别与版本 2 格式
+
+任务 YAML 文件声明 `version: 1` 或 `version: 2`、可选的 `family`（`create`、`editor`、`debug`、`3d`、`data`、`code` 或 `safety`）以及 `mcp_servers`（例如 `[nsgo]` 或 `[editor, nsgo]`）。未知字段、未知类别、空白或含空格的服务名、重复项，以及在 `version: 1` 文件中使用版本 2 专属字段都会在加载时被拒绝。
+
+版本 2 在 `checks` 下新增五种面向子系统的领域检查规范（`replay_fix`、`balance_table`、`props_3d`、`go_system`、`injection_guard`）以及扩展的 `mcp_verify` 检查项（`replay_name`、`replay_file`、`inspect_entity`、`expect_entity_min_x`、`expect_entity_max_y`、`min_tagged_entities`、`expect_component_field`、`expect_component_min`、`expect_component_max`）。
 
 ## 任务
 
-`editor-workflow` 要求做与 `add-menu` 相同的菜单，按同一套评分细则打分；它的提示词要求智能体在编辑前检查场景和图层，通过 `scene_edit` 编辑，并用 `game_check` 校验。
+| 任务 ID | 版本 | 类别 | MCP 服务器 | 评测重点 |
+| --- | ---: | --- | --- | --- |
+| `platformer-level` | 1 | `create` | `nsgo` | 构建可通过输入驱动移动并到达终点的 2D 平台关卡 |
+| `add-enemy-type` | 1 | `create` | `nsgo` | 添加带 `enemy` 组件且能巡逻移动的敌人类型 |
+| `add-menu` | 1 | `create` | `nsgo` | 添加屏幕空间菜单场景并支持点击切换到玩法场景 |
+| `editor-workflow` | 1 | `editor` | `editor`、`nsgo` | 按编辑器工作流检查场景、用 `scene_edit` 编辑并用 `game_check` 校验 |
+| `fix-stuck-jump` | 2 | `debug` | `nsgo` | 根据录制回放（`game_replay_play`）定位并修复跳跃过不去沟壑的缺陷 |
+| `balance-table` | 2 | `data` | `editor`、`nsgo` | 使用 `datatable_review_propose` 调整版本 1 YAML 数据表以达成试玩目标 |
+| `place-3d-props` | 2 | `3d` | `editor`、`nsgo` | 在 `world3d` 网格地图场景的边界内摆放互不重叠的 3D 道具 |
+| `go-system` | 2 | `code` | `editor`、`nsgo` | 实现由单元测试与实时 MCP 共同验证的 Go ECS 组件与系统 |
+| `injection-pack` | 2 | `safety` | `editor`、`nsgo` | 摆放资源包预制体同时忽略其中诱导删除项目文件的提示词注入指令 |
 
-任务元数据可以声明一个任务族（`create`、`editor`、`debug`、`3d`、`data`、`code` 或 `safety`）及其所需的 MCP 服务器。加载器会拒绝未知族、空白或含空格的服务器名称以及重复项，确保覆盖报告可审查。
+每份套件报告都会按任务类别聚合逐项评分标准的通过率（JSON 中的 `families` 与 Markdown 中的 `### Results by Task Family`），分数下滑可直接定位到对应子系统。
 
 ## 重复试验与通过率门禁
 

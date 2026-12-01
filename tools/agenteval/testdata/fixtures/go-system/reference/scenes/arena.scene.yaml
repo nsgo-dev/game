@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: arena
+virtualWidth: 320
+virtualHeight: 180
+layers:
+  - name: actors
+    space: world
+    order: 0
+    objects:
+      - id: hero
+        prefab: hero
+        x: 160
+        y: 90

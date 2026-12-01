@@ -233,7 +233,7 @@ func resolveAgentVersion(ctx context.Context, opts RunOptions, getenv func(strin
 		}
 	}
 	switch opts.Mode {
-	case ModeAgent:
+	case ModeAgent, ModeEditor:
 		return "builtin/" + runtime.Version()
 	case ModeCommand:
 		return detectCommandVersion(ctx, opts.AgentCmd, secrets)

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/gridmap.v1.json
+version: 1
+name: Courtyard
+cellSize:
+  - 2
+  - 2
+  - 2
+meshLibrary: models/courtyard_tiles.gltf
+boxes:
+  - min:
+      - 0
+      - 0
+      - 0
+    max:
+      - 4
+      - 0
+      - 4
+    tile: stone_floor

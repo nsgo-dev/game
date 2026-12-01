@@ -1,0 +1,11 @@
+version: 1
+rows:
+  - id: sword
+    damage: 4
+    cost: 50
+  - id: bow
+    damage: 3
+    cost: 60
+  - id: axe
+    damage: 5
+    cost: 80

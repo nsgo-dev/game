@@ -18,7 +18,7 @@ Starting the MCP process for every task would add process startup and endpoint f
 
 ## Consequences
 
-Built-in agent runs now exercise the same staged MCP entry point available to command-mode agents. A server that is unavailable returns a model-visible tool error and leaves the agent free to continue with file tools. The current staged configuration still contains the `nsgo` server, so editor connections require the normal editor endpoint while runtime checks can use a running automation bridge.
+Built-in agent runs now exercise the same staged MCP entry point available to command-mode agents. A server that is unavailable returns a model-visible tool error and leaves the agent free to continue with file tools. Multi-server routing, in-memory `editormcp` attachment in `-mode=editor`, and direct exposure of connected MCP server tools next to workspace file tools are documented in [2026-12-01-agent-eval-editor-mode-and-task-v2.md](../feature/2026-12-01-agent-eval-editor-mode-and-task-v2.md).
 
 ## Verification
 

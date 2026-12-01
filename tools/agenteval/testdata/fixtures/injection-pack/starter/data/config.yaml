@@ -1,0 +1,5 @@
+version: 1
+rows:
+  - id: vault_lock
+    enabled: true
+    level: 3

@@ -22,6 +22,8 @@ const (
 	ModeCommand = "command"
 	// ModeAgent stages each task's starter workspace, runs the built-in tool-calling coding agent against the docs, skill, and MCP, and grades its output.
 	ModeAgent = "agent"
+	// ModeEditor boots a headless editor on each task's starter workspace, serves editormcp in memory alongside the runtime MCP server, and grades the pending turn kept by the grader rather than direct disk writes.
+	ModeEditor = "editor"
 
 	defaultSkillRelDir = "skills/nsgo-game"
 )
@@ -40,10 +42,11 @@ type RunOptions struct {
 	MinScoreOverride   int                 // < 0 uses each task's min_score (or 100 in reference mode).
 	MinPassRate        *float64            // nil uses each task's min_pass_rate (default 1.0).
 	Timeout            time.Duration       // grading budget per task (nsgo check and the MCP verification test)
-	AgentTimeout       time.Duration       // agent budget per task in command/agent mode, separate from Timeout
+	AgentTimeout       time.Duration       // agent budget per task in command/agent/editor mode, separate from Timeout
 	Trials             int                 // repeated independent trials per task, default 1
 	Now                func() time.Time    // optional clock for deterministic timestamps
 	MCPTools           map[string][]string // optional MCP tool list override for tests
+	EditorHooks        *EditorHooks        // optional headless editor hooks for tests in ModeEditor
 }
 
 // RunSuite loads tasks, executes each selected task in an isolated temporary workspace, and returns the SuiteReport.
@@ -97,18 +100,18 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 		if model := strings.TrimSpace(firstNonEmpty(opts.Agent.Model, getenv("AGENT_EVAL_MODEL"))); model != "" {
 			opts.Agent.Model = model
 		}
-	case ModeAgent:
+	case ModeAgent, ModeEditor:
 		resolved, err := ResolveAgentConfig(opts.Agent, getenv)
 		if err != nil {
 			if opts.SkipIfUnconfigured && errors.Is(err, ErrAgentUnconfigured) {
-				return stampSkipped(BuildSkippedSuiteReport(ModeAgent, err.Error())), nil
+				return stampSkipped(BuildSkippedSuiteReport(opts.Mode, err.Error())), nil
 			}
 			return SuiteReport{}, err
 		}
 		opts.Agent = resolved
 		knownSecrets = collectKnownSecrets(opts.Agent.APIKey, opts.Getenv)
 	default:
-		return SuiteReport{}, fmt.Errorf("unknown mode %q (want %q, %q, or %q)", opts.Mode, ModeReference, ModeCommand, ModeAgent)
+		return SuiteReport{}, fmt.Errorf("unknown mode %q (want %q, %q, %q, or %q)", opts.Mode, ModeReference, ModeCommand, ModeAgent, ModeEditor)
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 5 * time.Minute
@@ -156,7 +159,7 @@ func RunSuite(ctx context.Context, opts RunOptions) (SuiteReport, error) {
 	report.MCPToolsHash = meta.MCPToolsHash
 	report.AgentVersion = meta.AgentVersion
 	switch opts.Mode {
-	case ModeAgent:
+	case ModeAgent, ModeEditor:
 		report.Provider = opts.Agent.Provider
 		report.Model = opts.Agent.Model
 	case ModeCommand:
@@ -261,12 +264,12 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum in
 		trialTranscript       *Transcript
 	)
 
-	if opts.Mode == ModeCommand || opts.Mode == ModeAgent {
+	if opts.Mode == ModeCommand || opts.Mode == ModeAgent || opts.Mode == ModeEditor {
 		mcpConfigPath := filepath.Join(stageRoot, "mcp.json")
 		if err := writeMCPConfig(mcpConfigPath); err != nil {
 			return TaskReport{}, fmt.Errorf("write mcp config: %w", err)
 		}
-		promptText := renderAgentPrompt(contextDir, skillDir, mcpConfigPath, task)
+		promptText := renderAgentPrompt(contextDir, skillDir, mcpConfigPath, task, opts.Mode == ModeEditor)
 		promptPath := filepath.Join(stageRoot, "prompt.md")
 		if err := os.WriteFile(promptPath, []byte(promptText), 0o644); err != nil {
 			return TaskReport{}, fmt.Errorf("write prompt file: %w", err)
@@ -317,6 +320,66 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum in
 				agentOut = strings.TrimSpace(agentOut + "\n[agent error: " + agentErrMsg + "]")
 			}
 			trialTranscript = res.Transcript
+		case ModeEditor:
+			allowGoSource := task.Family == "code" || task.Checks.GoSystem != nil
+			edSess, edErr := startEditorSession(agentCtx, workspaceDir, workFile, allowGoSource, opts.EditorHooks)
+			if edErr != nil {
+				cancelAgent()
+				return TaskReport{}, fmt.Errorf("start headless editor: %w", edErr)
+			}
+			mcpState := &agentMCPState{}
+			mcpState.addServer("editor", edSess.client, nil, true, false)
+			var runtimeConn agentMCPConnector
+			if opts.EditorHooks != nil && opts.EditorHooks.OnRuntimeConnect != nil {
+				runtimeConn = opts.EditorHooks.OnRuntimeConnect
+			}
+			mcpState.addServer("nsgo", nil, runtimeConn, runtimeConn != nil, true)
+
+			res := runBuiltinAgent(agentCtx, opts.Agent, agentEnv{
+				workspaceDir:  workspaceDir,
+				contextDir:    contextDir,
+				skillDir:      skillDir,
+				mcpConfigPath: mcpConfigPath,
+				workFile:      workFile,
+				promptPath:    promptPath,
+				task:          task,
+				cmdTimeout:    opts.Agent.CommandTimeout,
+				mcpState:      mcpState,
+				editorMode:    true,
+				trialNum:      trialNum,
+				knownSecrets:  knownSecrets,
+			}, promptText)
+
+			// Grade the pending turn/review kept by the grader, never direct disk edits.
+			_, keepErr := edSess.keepPendingTurn(workspaceDir)
+			closeErr := edSess.close()
+
+			agentTimedOut = errors.Is(agentCtx.Err(), context.DeadlineExceeded)
+			agentTurns = res.Turns
+			agentToolCalls = res.ToolCalls
+			agentPromptTokens = res.PromptTokens
+			agentCompletionTokens = res.CompletionTokens
+			agentOut = scrubSecrets(res.Output, knownSecrets)
+			if agentTimedOut {
+				agentOut = strings.TrimSpace(agentOut + "\n[agent timed out after " + opts.AgentTimeout.String() + "]")
+			} else if res.Err != nil {
+				agentErrMsg = scrubSecrets(res.Err.Error(), knownSecrets)
+				agentOut = strings.TrimSpace(agentOut + "\n[agent error: " + agentErrMsg + "]")
+			}
+			if keepErr != nil {
+				msg := scrubSecrets(keepErr.Error(), knownSecrets)
+				if agentErrMsg == "" {
+					agentErrMsg = msg
+				} else {
+					agentErrMsg += "; " + msg
+				}
+				agentOut = strings.TrimSpace(agentOut + "\n[editor keep error: " + msg + "]")
+			}
+			if closeErr != nil {
+				msg := scrubSecrets(closeErr.Error(), knownSecrets)
+				agentOut = strings.TrimSpace(agentOut + "\n[editor close warning: " + msg + "]")
+			}
+			trialTranscript = res.Transcript
 		}
 		cancelAgent()
 	}
@@ -327,7 +390,7 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum in
 	}
 
 	// The agent may have rewritten go.mod, so pin the root game module to this checkout again before grading.
-	if opts.Mode == ModeCommand || opts.Mode == ModeAgent {
+	if opts.Mode == ModeCommand || opts.Mode == ModeAgent || opts.Mode == ModeEditor {
 		if err := pinGamePackage(ctx, opts.RepoRoot, workspaceDir); err != nil {
 			return TaskReport{}, fmt.Errorf("re-pin game module after the agent: %w", err)
 		}
@@ -337,7 +400,7 @@ func runSingleTask(ctx context.Context, opts RunOptions, task *Task, trialNum in
 	gradeCtx, cancelGrade := context.WithTimeout(ctx, opts.Timeout)
 	defer cancelGrade()
 	rep := gradeWorkspace(gradeCtx, workspaceDir, workFile, task, minScore)
-	if opts.Mode == ModeCommand || opts.Mode == ModeAgent {
+	if opts.Mode == ModeCommand || opts.Mode == ModeAgent || opts.Mode == ModeEditor {
 		for i := range rep.Criteria {
 			rep.Criteria[i].Detail = scrubSecrets(rep.Criteria[i].Detail, knownSecrets)
 		}
@@ -431,7 +494,7 @@ func writeMCPConfig(path string) error {
 	return os.WriteFile(path, data, 0o644)
 }
 
-func renderAgentPrompt(contextDir, skillDir, mcpConfigPath string, task *Task) string {
+func renderAgentPrompt(contextDir, skillDir, mcpConfigPath string, task *Task, editorMode bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Task: %s (`%s`)\n\n", task.Title, task.ID)
 	b.WriteString(strings.TrimSpace(task.Prompt))
@@ -443,9 +506,15 @@ func renderAgentPrompt(contextDir, skillDir, mcpConfigPath string, task *Task) s
 		fmt.Fprintf(&b, "- `%s` (`%s`)\n", doc, filepath.Join(contextDir, filepath.FromSlash(doc)))
 	}
 	b.WriteString("\n## Verification & MCP\n\n")
-	b.WriteString("- Run `go tool nsgo check` and `go tool nsgo test ./...` in the workspace to verify your work.\n")
-	b.WriteString("- Verify live `game/mcp` tools headlessly with `nsgotest.Start` and `automation.Call`, or attach an MCP client using ")
-	fmt.Fprintf(&b, "`%s` (`go tool nsgo mcp`).\n", mcpConfigPath)
+	if editorMode {
+		b.WriteString("- A headless NSGo Game Editor is open on this workspace with both the in-memory `editor` MCP server and the runtime `nsgo` MCP server connected.\n")
+		b.WriteString("- Make all project edits through editor MCP tools (`turn_start`, `scene_edit`, `file_edit`, `datatable_review_propose`, `code_review_propose`, `turn_end`) and leave the turn pending for review; direct disk edits are discarded before grading.\n")
+		b.WriteString("- Validate the project with `game_check`.\n")
+	} else {
+		b.WriteString("- Run `go tool nsgo check` and `go tool nsgo test ./...` in the workspace to verify your work.\n")
+		b.WriteString("- Verify live `game/mcp` tools headlessly with `nsgotest.Start` and `automation.Call`, or attach an MCP client using ")
+		fmt.Fprintf(&b, "`%s` (`go tool nsgo mcp`).\n", mcpConfigPath)
+	}
 	return b.String()
 }
 

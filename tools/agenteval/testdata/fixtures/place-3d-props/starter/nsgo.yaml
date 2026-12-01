@@ -1,0 +1,4 @@
+name: 3D Props Eval
+id: dev.nsgo.agenteval.place3dprops
+version: 0.1.0
+game: true

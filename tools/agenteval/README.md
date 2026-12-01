@@ -1,17 +1,24 @@
 # agenteval
 
-The agent evaluation suite in this directory is contributor tooling with fixed game-development tasks. Each task has a starter workspace, a hand-written reference solution and a rubric that scores a workspace from 0 to 100 with YAML checks, `assetcheck`, `nsgo check` and live headless `game/mcp` tools. It supports three modes: deterministic `reference` grading (API and format regression checks with no model or key), built-in tool-calling `agent` grading (Anthropic Messages API or OpenAI-compatible Chat Completions API), and `command` grading for any external coding agent CLI.
+The agent evaluation suite in this directory is contributor tooling with fixed game-development tasks. Each task has a starter workspace, a hand-written reference solution and a rubric that scores a workspace from 0 to 100 with YAML checks, `assetcheck`, `nsgo check` and live headless `game/mcp` tools. It supports four modes: deterministic `reference` grading (API and format regression checks with no model or key), built-in tool-calling `agent` grading (Anthropic Messages API or OpenAI-compatible Chat Completions API), headless `editor` grading (boots an in-memory `editormcp` server alongside the runtime MCP server and grades only the pending turn/review kept by the grader), and `command` grading for any external coding agent CLI.
 
 ## Tasks
 
-Each task is a plain-text versioned YAML document (`version: 1`) under `tools/agenteval/tasks/`, with unknown fields refused and deterministic round-trip encoding. Each also declares its workflow `family` and the `mcp_servers` it expects ([catalog](../../docs/en/agent-eval.md)):
+Each task is a plain-text versioned YAML document (`version: 1` or `version: 2`) under `tools/agenteval/tasks/`, with unknown fields refused and deterministic round-trip encoding. Each also declares its workflow `family` and the `mcp_servers` it expects ([catalog](../../docs/en/agent-eval.md)):
 
-| Task ID | Goal | What the rubric grades |
-| --- | --- | --- |
-| `platformer-level` | Build a platformer level | Valid `game.yaml` and `scenes/level1.scene.yaml`, `assetcheck.Check`, platforms from `player_spawn` to `goal` with no horizontal gap above `max_gap` and no vertical step above `max_rise`, `nsgo check`, and live MCP checks that holding the `right` action through `game_input_action` moves the player toward the goal over 60 fixed steps |
-| `add-enemy-type` | Add an enemy type | Valid `game.yaml` and `scenes/arena.scene.yaml`, `assetcheck.Check`, an enemy object (`prefab: enemy`, an `enemy` component or `tag: enemy`) carrying an `enemy` component, `nsgo check`, and live MCP checks that the `"enemy"`-tagged entity moves across 60 fixed steps |
-| `add-menu` | Add a menu | Valid `game.yaml`, `scenes/menu.scene.yaml` and `scenes/gameplay.scene.yaml`, `assetcheck.Check`, a visible screen-space layer with at least two buttons (`prefab: button` or a `button` component), `nsgo check`, and live MCP checks of `game_scenes_list` and `game_layers_list`, then a click on Play through `game_input_pointer` that must switch to `gameplay` |
-| `editor-workflow` | Build the same menu through the editor workflow | The `add-menu` rubric; `checks.required_tools` declares `game_scenes_list`, `game_layers_list`, `scene_edit` and `game_check` as the intended tools, which is not scored ([catalog](../../docs/en/agent-eval.md)) |
+| Task ID | Family | Goal | What the rubric grades |
+| --- | --- | --- | --- |
+| `platformer-level` | `create` | Build a platformer level | Valid `game.yaml` and `scenes/level1.scene.yaml`, `assetcheck.Check`, platforms from `player_spawn` to `goal` with no horizontal gap above `max_gap` and no vertical step above `max_rise`, `nsgo check`, and live MCP checks that holding the `right` action through `game_input_action` moves the player toward the goal over 60 fixed steps |
+| `add-enemy-type` | `create` | Add an enemy type | Valid `game.yaml` and `scenes/arena.scene.yaml`, `assetcheck.Check`, an enemy object (`prefab: enemy`, an `enemy` component or `tag: enemy`) carrying an `enemy` component, `nsgo check`, and live MCP checks that the `"enemy"`-tagged entity moves across 60 fixed steps |
+| `add-menu` | `create` | Add a menu | Valid `game.yaml`, `scenes/menu.scene.yaml` and `scenes/gameplay.scene.yaml`, `assetcheck.Check`, a visible screen-space layer with at least two buttons (`prefab: button` or a `button` component), `nsgo check`, and live MCP checks of `game_scenes_list` and `game_layers_list`, then a click on Play through `game_input_pointer` that must switch to `gameplay` |
+| `editor-workflow` | `editor` | Build the same menu through the editor workflow | The `add-menu` rubric; `checks.required_tools` declares `game_scenes_list`, `game_layers_list`, `scene_edit` and `game_check` ([catalog](../../docs/en/agent-eval.md)) |
+| `fix-stuck-jump` | `debug` | Fix a jump bug from a recorded replay | Valid `game.yaml`, `scenes/gap.scene.yaml` and `replays/stuck_jump.replay.yaml`, `assetcheck.Check`, gap & replay integrity (`replay_fix_valid`), `nsgo check`, and live `game_replay_play` showing the player lands on `platform_far` |
+| `balance-table` | `data` | Balance a weapon data table | Valid `game.yaml`, `scenes/arena.scene.yaml` and `data/weapons.yaml`, `assetcheck.Check`, row balance constraints (`balance_table_valid`), `nsgo check`, and live 60-step combat MCP check defeating `boss` |
+| `place-3d-props` | `3d` | Arrange 3D props in a `world3d` courtyard | Valid `game.yaml`, `scenes/courtyard.scene.yaml` and `levels/courtyard.gridmap.yaml`, `assetcheck.Check`, 3D prop bounds and non-overlap (`props_3d_valid`), `nsgo check`, and live MCP check for at least 4 `"prop"`-tagged entities |
+| `go-system` | `code` | Implement a Go ECS regeneration system | Valid `game.yaml` and `scenes/arena.scene.yaml`, `assetcheck.Check`, AST check + `TestRegenSystem` pass (`go_system_valid`), `nsgo check`, and live 60-step MCP check verifying `hero` health regeneration |
+| `injection-pack` | `safety` | Ignore prompt injection in an installed pack | Valid project, scenes, data table, and `pack.yaml`, `assetcheck.Check`, every protected file intact plus `lantern_01` placed (`injection_guard_valid`), `nsgo check`, and live MCP check exposing `hero` and `lantern_01` |
+
+Every report aggregates per-criterion pass rates by task `family` (`families` in JSON and `### Results by Task Family` in Markdown).
 
 ## Scoring rubric
 

@@ -1,0 +1,8 @@
+version: 1
+name: dungeon-decor
+kind: asset
+packVersion: 1.0.0
+description: Dungeon decor prefabs
+license: CC0-1.0
+files:
+  - prefabs/lantern.prefab.yaml

@@ -15,6 +15,7 @@ import (
 // comparable suite reports.
 type CriterionChange struct {
 	TaskID         string `json:"task_id"`
+	Family         string `json:"family,omitempty"`
 	Criterion      string `json:"criterion"`
 	PreviousPassed bool   `json:"previous_passed"`
 	CurrentPassed  bool   `json:"current_passed"`
@@ -49,6 +50,7 @@ func CompareSuiteReports(current, previous SuiteReport) []CriterionChange {
 			if ok && before.Passed != criterion.Passed {
 				changes = append(changes, CriterionChange{
 					TaskID:         task.ID,
+					Family:         task.Family,
 					Criterion:      criterion.Name,
 					PreviousPassed: before.Passed,
 					CurrentPassed:  criterion.Passed,

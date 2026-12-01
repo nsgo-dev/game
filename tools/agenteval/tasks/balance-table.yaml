@@ -1,0 +1,67 @@
+version: 2
+id: balance-table
+title: Balance a weapon data table to meet a playtest goal
+description: Adjust a version-1 YAML data table through datatable_review_propose so the starter sword defeats the arena boss within 60 fixed steps while keeping damage and cost within balance bounds.
+prompt: |
+  The arena combat playtest in this project fails because the `sword` row in `data/weapons.yaml` deals too little damage to defeat the `boss` (100 HP) in 60 fixed steps (6 attacks, one every 10 steps).
+
+  When editor MCP tools are available, propose your data table changes through `datatable_review_propose` and validate with `game_check`.
+
+  Requirements:
+  1. Keep `game.yaml`, `scenes/arena.scene.yaml`, and `data/weapons.yaml` valid (version 1 YAML data table with all three rows `sword`, `bow`, and `axe` preserved).
+  2. Update the `sword` row in `data/weapons.yaml` so `damage` is between `17` and `30` (inclusive) and `cost` stays between `40` and `100` (inclusive).
+  3. After 60 fixed steps at 60 Hz, inspecting the `boss` entity's `health` component over `game/mcp` must report `hp == 0`.
+min_score: 100
+context_docs:
+  - docs/en/datatable.md
+  - docs/en/editor.md
+  - docs/en/mcp.md
+  - docs/en/project.md
+starter_dir: tools/agenteval/testdata/fixtures/balance-table/starter
+reference_dir: tools/agenteval/testdata/fixtures/balance-table/reference
+family: data
+mcp_servers:
+  - editor
+  - nsgo
+checks:
+  yaml_files:
+    - game.yaml
+    - scenes/arena.scene.yaml
+    - data/weapons.yaml
+  balance_table:
+    table_file: data/weapons.yaml
+    min_rows: 3
+    required_ids:
+      - sword
+      - bow
+      - axe
+    row_constraints:
+      - row_id: sword
+        field: damage
+        min: 17
+        max: 30
+      - row_id: sword
+        field: cost
+        min: 40
+        max: 100
+  mcp_verify:
+    min_scenes: 1
+    require_layer_space: world
+    require_entity_names:
+      - boss
+    step_count: 60
+    inspect_entity: boss
+    expect_component: health
+    expect_component_field: hp
+    expect_component_min: 0
+    expect_component_max: 0
+  required_tools:
+    - datatable_review_propose
+    - game_entity_inspect
+    - game_check
+  weights:
+    yaml_valid: 15
+    project_check: 15
+    domain_check: 25
+    build_check: 15
+    mcp_verify: 30
