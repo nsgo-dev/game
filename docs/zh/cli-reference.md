@@ -395,7 +395,7 @@ go tool game mv [flags] <from> <to>
 | `-dry-run` |  | print what would change without changing anything |
 | `-in string` |  | project directory (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
 | `-tag` |  | rename a gameplay tag across the tag registry and YAML files instead of moving a file |
-| `-text-key` |  | rename a localization text key across screen files and YAML string tables instead of moving a file |
+| `-text-key` |  | rename a localization text key across screen files, YAML string tables, and registered data tables instead of moving a file |
 
 ## game index
 
