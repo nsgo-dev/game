@@ -183,7 +183,7 @@ func decodeCell(filename string, row int, field string, val Value, fb fieldBindi
 			Err:   err,
 		}
 	}
-	if err, _ := checkFieldConstraints(fb, fv, formatYAMLNode(node)); err != nil {
+	if _, err := checkFieldConstraints(fb, fv, formatYAMLNode(node)); err != nil {
 		return reflect.Value{}, &CellError{
 			File:  filename,
 			Row:   row + 1,

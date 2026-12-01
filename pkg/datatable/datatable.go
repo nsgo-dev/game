@@ -332,7 +332,7 @@ func LoadCSV[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(line, col, "", fixCell(fb.typ))
 			}
-			if err, fix := checkFieldConstraints(*fb, fv, val); err != nil {
+			if fix, err := checkFieldConstraints(*fb, fv, val); err != nil {
 				line, col := r.FieldPos(c)
 				return nil, (&CellError{
 					File:  filename,
@@ -447,7 +447,7 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(line, col, field, fixCell(fb.typ))
 			}
-			if err, fix := checkFieldConstraints(fb, fv, formatAny(val)); err != nil {
+			if fix, err := checkFieldConstraints(fb, fv, formatAny(val)); err != nil {
 				field := loaderr.Path(i, k)
 				line, col := loaderr.FindField(data, field)
 				return nil, (&CellError{

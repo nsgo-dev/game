@@ -209,7 +209,7 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 					Err:   err,
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, fieldName), fixCell(fb.typ))
 			}
-			if err, fix := checkFieldConstraints(fb, fv, formatYAMLNode(vNode)); err != nil {
+			if fix, err := checkFieldConstraints(fb, fv, formatYAMLNode(vNode)); err != nil {
 				return nil, (&CellError{
 					File:  filename,
 					Row:   rowNum,

@@ -104,15 +104,15 @@ func (fb fieldBinding) hasValueConstraints() bool {
 }
 
 // checkFieldConstraints verifies the decoded field value fv against fb's `schema`
-// tag constraints. On violation it returns an error wrapping ErrConstraint and a
-// human-readable fix.
-func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (error, string) {
+// tag constraints. On violation it returns a human-readable fix and an error
+// wrapping ErrConstraint.
+func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (string, error) {
 	if !fb.hasValueConstraints() {
-		return nil, ""
+		return "", nil
 	}
 	for fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
-			return nil, ""
+			return "", nil
 		}
 		fv = fv.Elem()
 	}
@@ -124,7 +124,7 @@ func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (e
 		if tm, ok := asTextMarshaler(fv); ok {
 			b, err := tm.MarshalText()
 			if err != nil {
-				return fmt.Errorf("%w: marshal text: %v", ErrConstraint, err), fixCell(fb.typ)
+				return fixCell(fb.typ), fmt.Errorf("%w: marshal text: %v", ErrConstraint, err)
 			}
 			textVal = string(b)
 		} else if fv.Kind() == reflect.String {
@@ -137,8 +137,8 @@ func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (e
 	if tag.Const != nil && !fieldValueEquals(fv, isText, textVal, tag.Const) {
 		want := describeConstraintValue(tag.Const)
 		got := describeFieldValue(fv, isText, textVal)
-		return fmt.Errorf("%w: %s is not the allowed value %s", ErrConstraint, got, want),
-			fmt.Sprintf("set %q to %s", fb.name, want)
+		return fmt.Sprintf("set %q to %s", fb.name, want),
+			fmt.Errorf("%w: %s is not the allowed value %s", ErrConstraint, got, want)
 	}
 
 	if len(tag.Enum) > 0 {
@@ -156,8 +156,8 @@ func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (e
 			}
 			list := strings.Join(allowed, ", ")
 			got := describeFieldValue(fv, isText, textVal)
-			return fmt.Errorf("%w: %s is not one of %s", ErrConstraint, got, list),
-				fmt.Sprintf("set %q to one of %s", fb.name, list)
+			return fmt.Sprintf("set %q to one of %s", fb.name, list),
+				fmt.Errorf("%w: %s is not one of %s", ErrConstraint, got, list)
 		}
 	}
 
@@ -166,23 +166,23 @@ func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (e
 			isF32 := fv.Kind() == reflect.Float32
 			if tag.Minimum != nil && lessThanBound(n, *tag.Minimum, isF32) {
 				b := formatConstraintNumber(*tag.Minimum)
-				return fmt.Errorf("%w: %s is less than minimum %s", ErrConstraint, formatConstraintNumber(n), b),
-					fmt.Sprintf("set %q to at least %s", fb.name, b)
+				return fmt.Sprintf("set %q to at least %s", fb.name, b),
+					fmt.Errorf("%w: %s is less than minimum %s", ErrConstraint, formatConstraintNumber(n), b)
 			}
 			if tag.ExclusiveMinimum != nil && lessOrEqualBound(n, *tag.ExclusiveMinimum, isF32) {
 				b := formatConstraintNumber(*tag.ExclusiveMinimum)
-				return fmt.Errorf("%w: %s is not greater than %s", ErrConstraint, formatConstraintNumber(n), b),
-					fmt.Sprintf("set %q to a value greater than %s", fb.name, b)
+				return fmt.Sprintf("set %q to a value greater than %s", fb.name, b),
+					fmt.Errorf("%w: %s is not greater than %s", ErrConstraint, formatConstraintNumber(n), b)
 			}
 			if tag.Maximum != nil && greaterThanBound(n, *tag.Maximum, isF32) {
 				b := formatConstraintNumber(*tag.Maximum)
-				return fmt.Errorf("%w: %s is greater than maximum %s", ErrConstraint, formatConstraintNumber(n), b),
-					fmt.Sprintf("set %q to at most %s", fb.name, b)
+				return fmt.Sprintf("set %q to at most %s", fb.name, b),
+					fmt.Errorf("%w: %s is greater than maximum %s", ErrConstraint, formatConstraintNumber(n), b)
 			}
 			if tag.ExclusiveMaximum != nil && greaterOrEqualBound(n, *tag.ExclusiveMaximum, isF32) {
 				b := formatConstraintNumber(*tag.ExclusiveMaximum)
-				return fmt.Errorf("%w: %s is not less than %s", ErrConstraint, formatConstraintNumber(n), b),
-					fmt.Sprintf("set %q to a value less than %s", fb.name, b)
+				return fmt.Sprintf("set %q to a value less than %s", fb.name, b),
+					fmt.Errorf("%w: %s is not less than %s", ErrConstraint, formatConstraintNumber(n), b)
 			}
 		}
 	}
@@ -190,29 +190,29 @@ func checkFieldConstraints(fb fieldBinding, fv reflect.Value, rawText string) (e
 	if tag.MinLength != nil {
 		if isText {
 			if utf8.RuneCountInString(textVal) < *tag.MinLength {
-				return fmt.Errorf("%w: string is shorter than %d characters", ErrConstraint, *tag.MinLength),
-					fmt.Sprintf("give %q at least %d characters", fb.name, *tag.MinLength)
+				return fmt.Sprintf("give %q at least %d characters", fb.name, *tag.MinLength),
+					fmt.Errorf("%w: string is shorter than %d characters", ErrConstraint, *tag.MinLength)
 			}
 		} else if fv.Kind() == reflect.String {
 			if utf8.RuneCountInString(fv.String()) < *tag.MinLength {
-				return fmt.Errorf("%w: string is shorter than %d characters", ErrConstraint, *tag.MinLength),
-					fmt.Sprintf("give %q at least %d characters", fb.name, *tag.MinLength)
+				return fmt.Sprintf("give %q at least %d characters", fb.name, *tag.MinLength),
+					fmt.Errorf("%w: string is shorter than %d characters", ErrConstraint, *tag.MinLength)
 			}
 		}
 	}
 
 	if !isText && (fv.Kind() == reflect.Slice || fv.Kind() == reflect.Array) {
 		if tag.MinItems != nil && fv.Len() < *tag.MinItems {
-			return fmt.Errorf("%w: list has %d items, want at least %d", ErrConstraint, fv.Len(), *tag.MinItems),
-				fmt.Sprintf("give %q at least %d items", fb.name, *tag.MinItems)
+			return fmt.Sprintf("give %q at least %d items", fb.name, *tag.MinItems),
+				fmt.Errorf("%w: list has %d items, want at least %d", ErrConstraint, fv.Len(), *tag.MinItems)
 		}
 		if tag.MaxItems != nil && fv.Len() > *tag.MaxItems {
-			return fmt.Errorf("%w: list has %d items, want at most %d", ErrConstraint, fv.Len(), *tag.MaxItems),
-				fmt.Sprintf("give %q at most %d items", fb.name, *tag.MaxItems)
+			return fmt.Sprintf("give %q at most %d items", fb.name, *tag.MaxItems),
+				fmt.Errorf("%w: list has %d items, want at most %d", ErrConstraint, fv.Len(), *tag.MaxItems)
 		}
 	}
 
-	return nil, ""
+	return "", nil
 }
 
 func fieldNumber(fv reflect.Value) (float64, bool) {

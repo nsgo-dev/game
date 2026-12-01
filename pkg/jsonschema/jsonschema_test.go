@@ -571,6 +571,8 @@ func TestParseTag(t *testing.T) {
 		{Name: "I", Type: reflect.TypeFor[struct{}](), Tag: `schema:"const=x"`},
 		{Name: "J", Type: reflect.TypeFor[string](), Tag: `schema:"unknown=1"`},
 		{Name: "K", Type: nil, Tag: `schema:"const=x"`},
+		{Name: "L", Type: reflect.TypeFor[float64](), Tag: `schema:"const=NaN"`},
+		{Name: "M", Type: reflect.TypeFor[float32](), Tag: `schema:"enum=1|Inf"`},
 	}
 	for _, f := range badFields {
 		if _, err := jsonschema.ParseTag(f); err == nil {

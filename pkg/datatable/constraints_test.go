@@ -748,4 +748,107 @@ func TestInvalidSchemaTagRejected(t *testing.T) {
 	}
 }
 
+type decodeOnlyCode struct {
+	Raw string
+}
+
+func (c *decodeOnlyCode) UnmarshalText(b []byte) error {
+	if len(b) == 0 {
+		return errors.New("empty code")
+	}
+	c.Raw = string(b)
+	return nil
+}
+
+type failingMarshalText struct {
+	Raw string
+}
+
+func (f *failingMarshalText) UnmarshalText(b []byte) error {
+	f.Raw = string(b)
+	return nil
+}
+
+func (f failingMarshalText) MarshalText() ([]byte, error) {
+	return nil, errors.New("cannot marshal text")
+}
+
+func TestConstraintEdgeCases(t *testing.T) {
+	// Non-string const/enum, embedded struct constraints, TextUnmarshaler-only struct,
+	// failing TextMarshaler, CSV empty cells, and CheckFS missing required column.
+	type embeddedBase struct {
+		ID string `table:"id" schema:"required,minLength=1"`
+	}
+	type typedRow struct {
+		embeddedBase
+		Tier   int            `table:"tier" schema:"enum=1|2|3"`
+		Flags  uint16         `table:"flags" schema:"const=7"`
+		Active bool           `table:"active" schema:"const=true"`
+		Ratio  float32        `table:"ratio" schema:"const=0.3"`
+		Weight float64        `table:"weight" schema:"enum=0.5|1.5"`
+		Code   decodeOnlyCode `table:"code" schema:"enum=alpha|beta,minLength=4"`
+		Opt    *int           `table:"opt" schema:"minimum=1"`
+	}
+
+	validYAML := "version: 1\nrows:\n  - id: a\n    tier: 2\n    flags: 7\n    active: true\n    ratio: 0.3\n    weight: 1.5\n    code: alpha\n"
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte(validYAML)); err != nil {
+		t.Fatalf("LoadYAML(valid typedRow): %v", err)
+	}
+	validCSV := "id,tier,flags,active,ratio,weight,code,opt\na,2,7,true,0.3,1.5,alpha,\n"
+	if rows, err := datatable.LoadCSV[typedRow]("t.csv", []byte(validCSV)); err != nil || len(rows) != 1 || rows[0].Opt != nil || rows[0].Code.Raw != "alpha" {
+		t.Fatalf("LoadCSV(valid typedRow) = %+v, %v", rows, err)
+	}
+	validJSON := `[{"id":"a","tier":2,"flags":7,"active":true,"ratio":0.3,"weight":1.5,"code":"beta","opt":null}]`
+	if _, err := datatable.LoadJSON[typedRow]("t.json", []byte(validJSON)); err != nil {
+		t.Fatalf("LoadJSON(valid typedRow): %v", err)
+	}
+
+	// Violations on embedded required, typed const/enum, CSV empty cell on non-pointer, and decode-only TextUnmarshaler.
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte("version: 1\nrows:\n  - tier: 2\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("missing embedded required = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadCSV[typedRow]("t.csv", []byte("id,tier\na,\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("CSV empty cell for constrained int = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte("version: 1\nrows:\n  - id: a\n    flags: 8\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("uint const violation = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte("version: 1\nrows:\n  - id: a\n    active: false\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("bool const violation = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte("version: 1\nrows:\n  - id: a\n    ratio: 0.4\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("float32 const violation = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte("version: 1\nrows:\n  - id: a\n    weight: 2.0\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("float64 enum violation = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.LoadYAML[typedRow]("t.yaml", []byte("version: 1\nrows:\n  - id: a\n    code: gamma\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("decode-only TextUnmarshaler enum violation = %v, want ErrConstraint", err)
+	}
+
+	// Failing TextMarshaler reports errors in both checkFieldConstraints and MarshalYAML.
+	type failRow struct {
+		Val failingMarshalText `table:"val" schema:"minLength=1"`
+	}
+	if _, err := datatable.LoadYAML[failRow]("f.yaml", []byte("version: 1\nrows:\n  - val: ok\n")); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("failing MarshalText during constraint check = %v, want ErrConstraint", err)
+	}
+	if _, err := datatable.MarshalYAML([]failRow{{Val: failingMarshalText{Raw: "ok"}}}); err == nil || !strings.Contains(err.Error(), "cannot marshal text") {
+		t.Fatalf("MarshalYAML failing TextMarshaler = %v", err)
+	}
+
+	// CheckFS reports missing required column at the row's line.
+	reg := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[typedRow](reg, "t.yaml"); err != nil {
+		t.Fatalf("RegisterRowType: %v", err)
+	}
+	fsys := fstest.MapFS{
+		"t.yaml": {Data: []byte("version: 1\nrows:\n  - tier: 1\n")},
+	}
+	problems := reg.CheckFS(fsys)
+	if len(problems) != 1 || problems[0].Line != 3 || !strings.Contains(problems[0].Message, "missing required column") {
+		t.Fatalf("CheckFS missing required = %+v, want 1 problem at line 3", problems)
+	}
+}
+
 func ptrVal(v datatable.Value) *datatable.Value { return &v }

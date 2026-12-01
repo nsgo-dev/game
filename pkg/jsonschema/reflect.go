@@ -477,7 +477,14 @@ func parseTagValue(t reflect.Type, raw string) (any, error) {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return strconv.ParseUint(raw, 10, 64)
 	case reflect.Float32, reflect.Float64:
-		return strconv.ParseFloat(raw, 64)
+		n, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return nil, err
+		}
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("non-finite float %q", raw)
+		}
+		return n, nil
 	default:
 		return nil, fmt.Errorf("type %v takes no const or enum value", t)
 	}
