@@ -364,6 +364,9 @@ func (e *Editor) SaveDataTableFile(path string) error {
 	if err := writeFileAtomic(path, data); err != nil {
 		return err
 	}
+	if e.table.path != path {
+		e.table.renameOffer = nil
+	}
 	e.table.path = path
 	e.table.fromDisk = true
 	e.table.rowType = e.DataTableRowTypeFor(path)

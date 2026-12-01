@@ -364,3 +364,103 @@ func TestDataTableKeyRenameListAndIntegerRefsAndDuplicateKeyRefusal(t *testing.T
 		t.Fatalf("loaded drops after int key rename = %+v", drops)
 	}
 }
+
+func TestDataTableAddRowConstrainedKeyFailsFast(t *testing.T) {
+	type enumKeyRow struct {
+		ID string `table:"id,key" schema:"required,enum=alpha|beta"`
+	}
+	type boundedIntKeyRow struct {
+		ID int `table:"id,key" schema:"minimum=1,maximum=1"`
+	}
+
+	t.Run("string enum constraint", func(t *testing.T) {
+		ed, err := editor.New(nil, testResolver())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := editor.RegisterDataTableType[enumKeyRow](ed, "enum.yaml"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ed.OpenDataTableYAML("enum.yaml", []byte("version: 1\nrows:\n  - id: alpha\n")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ed.AddDataTableRow(); !errors.Is(err, datatable.ErrConstraint) {
+			t.Fatalf("AddDataTableRow error = %v, want ErrConstraint", err)
+		}
+	})
+
+	t.Run("bounded integer range exhausted", func(t *testing.T) {
+		ed, err := editor.New(nil, testResolver())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := editor.RegisterDataTableType[boundedIntKeyRow](ed, "bounded.yaml"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ed.OpenDataTableYAML("bounded.yaml", []byte("version: 1\nrows:\n  - id: 1\n")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ed.AddDataTableRow(); !errors.Is(err, datatable.ErrConstraint) {
+			t.Fatalf("AddDataTableRow error = %v, want ErrConstraint", err)
+		}
+	})
+}
+
+func TestDataTableKeyRenameIgnoresUnrelatedBrokenTableAndHandlesPreSavedUndo(t *testing.T) {
+	type questRow struct {
+		ID   string `table:"id,key"`
+		Item string `table:"item,ref=items"`
+	}
+
+	dir, bossesPath, _, dungeonsPath := writeRefTableProject(t)
+	// Write a broken unrelated YAML file that references "items" (not "bosses").
+	brokenQuestPath := filepath.Join(dir, "data", "quests.yaml")
+	if err := os.WriteFile(brokenQuestPath, []byte("version: 1\nrows: [unterminated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerRefTables(t, ed)
+	if err := editor.RegisterDataTableType[questRow](ed, "data/quests.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenDataTableProjectFile("data/enemy_bosses.yaml"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rename key, then save the open table BEFORE accepting "Rewrite References".
+	if err := ed.SetDataTableCellText(0, "id", "great_owl"); err != nil {
+		t.Fatalf("SetDataTableCellText: %v", err)
+	}
+	if err := ed.SaveDataTableFile(bossesPath); err != nil {
+		t.Fatalf("SaveDataTableFile: %v", err)
+	}
+	if err := ed.ApplyDataTableKeyRenameRefs(); err != nil {
+		t.Fatalf("ApplyDataTableKeyRenameRefs: %v", err)
+	}
+
+	// Single Undo must revert BOTH enemy_bosses.yaml and dungeons.yaml on disk consistently.
+	if !ed.Undo() {
+		t.Fatal("Undo failed")
+	}
+	bossesUndone, err := os.ReadFile(bossesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dungeonsUndone, err := os.ReadFile(dungeonsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(bossesUndone, []byte(sampleBossesTable)) {
+		t.Fatalf("bosses.yaml not reverted on Undo after pre-save:\n%s", bossesUndone)
+	}
+	if !bytes.Equal(dungeonsUndone, []byte(sampleDungeonsTable)) {
+		t.Fatalf("dungeons.yaml not reverted on Undo after pre-save:\n%s", dungeonsUndone)
+	}
+}

@@ -353,7 +353,7 @@ func (e *Editor) prepareKeyRenameOffer(cmd *dataTableEditCmd, beforeDoc, afterDo
 	totalRefs := 0
 	var files []string
 	for _, tbl := range tables {
-		if tbl.rowType == nil || len(tbl.rowType.RefColumns()) == 0 {
+		if !rowTypeRefsTable(tbl.rowType, tableName) {
 			continue
 		}
 		var doc *datatable.Document
@@ -411,7 +411,7 @@ func (e *Editor) buildKeyRenameCmd(beforeDoc, renamedDoc *datatable.Document, op
 	if tableName != "" && e.tableTypes != nil {
 		tables := e.scanRegisteredDataTables()
 		for _, tbl := range tables {
-			if tbl.rowType == nil || len(tbl.rowType.RefColumns()) == 0 {
+			if !rowTypeRefsTable(tbl.rowType, tableName) {
 				continue
 			}
 			if tbl.isOpen {
@@ -459,6 +459,7 @@ func (e *Editor) buildKeyRenameCmd(beforeDoc, renamedDoc *datatable.Document, op
 		}
 	}
 
+	beforeSaved := slices.Clone(e.tableSaved)
 	if openFromDisk && openPath != "" {
 		openRel := e.dataTableMatchPath(openPath)
 		if e.AgentMutating() {
@@ -473,6 +474,15 @@ func (e *Editor) buildKeyRenameCmd(beforeDoc, renamedDoc *datatable.Document, op
 		afterOpenBytes, err := afterOpen.Marshal()
 		if err != nil {
 			return nil, err
+		}
+		if bytes.Equal(beforeDisk, afterOpenBytes) {
+			// If the user already saved the renamed open table before accepting the
+			// rewrite offer, use the pre-rename document bytes for Undo so both the
+			// key table and referencing tables revert together on disk.
+			if preRenameBytes, err := beforeDoc.Marshal(); err == nil && !bytes.Equal(preRenameBytes, afterOpenBytes) {
+				beforeDisk = preRenameBytes
+				beforeSaved = slices.Clone(preRenameBytes)
+			}
 		}
 		if !bytes.Equal(beforeDisk, afterOpenBytes) {
 			fileUpdates = append([]renamedRefFile{{
@@ -491,7 +501,7 @@ func (e *Editor) buildKeyRenameCmd(beforeDoc, renamedDoc *datatable.Document, op
 		openPath:    openPath,
 		beforeDoc:   beforeDoc.Clone(),
 		afterDoc:    afterOpen,
-		beforeSaved: slices.Clone(e.tableSaved),
+		beforeSaved: beforeSaved,
 		files:       fileUpdates,
 	}, nil
 }
@@ -647,17 +657,20 @@ func (e *Editor) loadScannedTableDoc(tbl scannedDataTable) *datatable.Document {
 	return doc
 }
 
-func rewriteDocumentRefs(doc *datatable.Document, rt *datatable.RowType, file, targetTable string, keyKind datatable.ValueKind, oldKey, newKey string) (int, error) {
-	if doc == nil || rt == nil {
-		return 0, nil
+func rowTypeRefsTable(rt *datatable.RowType, targetTable string) bool {
+	if rt == nil || targetTable == "" {
+		return false
 	}
-	var refCols []datatable.ColumnSpec
 	for _, spec := range rt.RefColumns() {
 		if spec.Ref == targetTable {
-			refCols = append(refCols, spec)
+			return true
 		}
 	}
-	if len(refCols) == 0 {
+	return false
+}
+
+func rewriteDocumentRefs(doc *datatable.Document, rt *datatable.RowType, file, targetTable string, keyKind datatable.ValueKind, oldKey, newKey string) (int, error) {
+	if doc == nil || !rowTypeRefsTable(rt, targetTable) {
 		return 0, nil
 	}
 	count := 0
@@ -676,14 +689,22 @@ func rewriteDocumentRefs(doc *datatable.Document, rt *datatable.RowType, file, t
 				if elemKind == datatable.KindNull {
 					elemKind = keyKind
 				}
-				newElem, err := datatable.ParseValue(elemKind, newKey)
-				if err != nil {
-					return 0, err
-				}
+				var (
+					newElem      datatable.Value
+					parsedNewVal bool
+				)
 				changed := false
 				updated := make([]datatable.Value, len(cell.Value.List))
 				for i, item := range cell.Value.List {
 					if valueMatchesKey(item, elemKind, oldKey) {
+						if !parsedNewVal {
+							var err error
+							newElem, err = datatable.ParseValue(elemKind, newKey)
+							if err != nil {
+								return 0, err
+							}
+							parsedNewVal = true
+						}
 						updated[i] = newElem.Clone()
 						changed = true
 						count++
@@ -760,18 +781,23 @@ func nextUniqueDefaultKey(doc *datatable.Document, rt *datatable.RowType, spec d
 	if !used[zero.Display()] && rt.ValidateCell("", doc.RowCount(), spec.Name, zero) == nil {
 		return zero
 	}
+	// Cap search attempts so restrictive schema constraints (e.g. pattern, enum, maxLength, or
+	// bounded integer ranges) fail fast through ValidateRow/ValidateDocument instead of looping forever.
+	maxAttempts := doc.RowCount() + 1024
 	if spec.Kind == datatable.KindNumber {
-		for n := int64(1); ; n++ {
+		for n := int64(1); n <= int64(maxAttempts); n++ {
 			cand := datatable.IntValue(n)
 			if !used[cand.Display()] && rt.ValidateCell("", doc.RowCount(), spec.Name, cand) == nil {
 				return cand
 			}
 		}
+		return zero
 	}
-	for n := 1; ; n++ {
+	for n := 1; n <= maxAttempts; n++ {
 		cand := datatable.StringValue(fmt.Sprintf("row_%d", n))
 		if !used[cand.Display()] && rt.ValidateCell("", doc.RowCount(), spec.Name, cand) == nil {
 			return cand
 		}
 	}
+	return zero
 }

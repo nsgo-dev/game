@@ -600,6 +600,7 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 		picker := ui.Select[string]{
 			TestID:      testID,
 			Label:       label,
+			Placeholder: ed.T("datatable.pickRefPlaceholder", l10n.Param("table", refTable)),
 			OptionsFunc: optionsFunc,
 			Disabled:    disabled,
 			Invalid: func() bool {
