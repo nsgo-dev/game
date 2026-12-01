@@ -137,9 +137,10 @@ func (r *wsIdleReader) Read(p []byte) (int, error) {
 //
 // The first message each way is the connection handshake: the client presents its token and the server answers with the ID it assigned, or a reason for refusing. A dropped client keeps its session on the server for Auth.GracePeriod, and Reconnect resumes it with the same ID.
 type WebSocketTransport struct {
-	rawURL string
-	token  []byte
-	ka     wsKeepAlive
+	rawURL        string
+	token         []byte
+	clientVersion string
+	ka            wsKeepAlive
 
 	dialMu  sync.Mutex // serializes Reconnect
 	writeMu sync.Mutex
@@ -171,16 +172,25 @@ func webSocketHostPort(u *url.URL) (string, error) {
 //
 // The client pings the server every 2 seconds and counts the connection as dropped, reporting ConnDisconnected, when no frame arrives for 10 seconds.
 func DialWebSocket(rawURL string, token []byte) (*WebSocketTransport, error) {
-	return dialWebSocket(rawURL, token, clientKeepAlive, resumeState{})
+	return dialWebSocket(rawURL, DialOptions{Token: token}, clientKeepAlive, resumeState{})
+}
+
+// DialWebSocketWith is DialWebSocket taking the client's options: its token, the build string it reports to the server and an optional resume token.
+func DialWebSocketWith(rawURL string, o DialOptions) (*WebSocketTransport, error) {
+	var res resumeState
+	if o.Resume != "" {
+		r, err := decodeResumeToken(o.Resume)
+		if err != nil {
+			return nil, err
+		}
+		res = r
+	}
+	return dialWebSocket(rawURL, o, clientKeepAlive, res)
 }
 
 // DialWebSocketResume is DialWebSocket for a client that stored a ResumeToken, for example across an app restart: within the server's grace period it resumes the session, keeping the peer ID, and Resumed reports true. Past it, or when the server replaced the token's secret, the handshake is a fresh join that Auth.Verify checks as usual. A malformed token returns ErrInvalidResumeToken without dialing.
 func DialWebSocketResume(rawURL string, token []byte, resume string) (*WebSocketTransport, error) {
-	r, err := decodeResumeToken(resume)
-	if err != nil {
-		return nil, err
-	}
-	return dialWebSocket(rawURL, token, clientKeepAlive, r)
+	return DialWebSocketWith(rawURL, DialOptions{Token: token, Resume: resume})
 }
 
 // ResumeToken returns an opaque credential for the current session, empty before the first welcome. Store it after every handshake, because each one replaces the secret it carries, treat it like a password, and clear it after Close. DialWebSocketResume presents it.
@@ -196,16 +206,17 @@ func (wt *WebSocketTransport) ResumeToken() string {
 	return encodeResumeToken(wt.resume)
 }
 
-func dialWebSocket(rawURL string, token []byte, ka wsKeepAlive, resume resumeState) (*WebSocketTransport, error) {
-	if len(token) > MaxTokenSize {
+func dialWebSocket(rawURL string, o DialOptions, ka wsKeepAlive, resume resumeState) (*WebSocketTransport, error) {
+	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
 	wt := &WebSocketTransport{
-		rawURL:  rawURL,
-		token:   slices.Clone(token),
-		ka:      ka,
-		resume:  resume,
-		changed: make(chan struct{}, 1),
+		rawURL:        rawURL,
+		token:         slices.Clone(o.Token),
+		clientVersion: o.ClientVersion,
+		ka:            ka,
+		resume:        resume,
+		changed:       make(chan struct{}, 1),
 	}
 	if err := wt.connect(); err != nil {
 		return nil, err
@@ -246,7 +257,7 @@ func (wt *WebSocketTransport) connect() error {
 	if err != nil {
 		return wt.fail(err)
 	}
-	w, err := clientHandshake(conn, br, wt.token, res)
+	w, err := clientHandshake(conn, br, wt.token, wt.clientVersion, res)
 	if err != nil {
 		_ = conn.Close()
 		return wt.fail(err)
@@ -289,8 +300,8 @@ func (wt *WebSocketTransport) fail(err error) error {
 }
 
 // clientHandshake sends the hello and reads the server's answer within the dial's deadline.
-func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, res resumeState) (welcome, error) {
-	h, err := newHello(token, res)
+func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVersion string, res resumeState) (welcome, error) {
+	h, err := newHello(token, res, clientVersion)
 	if err != nil {
 		return welcome{}, err
 	}
@@ -822,7 +833,7 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 	h, err := decodeHello(payload)
 	if err != nil {
 		if errors.Is(err, errHandshakeVersion) {
-			_ = writeWSFrame(conn, wsOpBinary, false, encodeReject(h.nonce, hsReasonVersion, 0))
+			_ = writeWSFrame(conn, wsOpBinary, false, encodeRejectV1(h.nonce, hsReasonVersion, 0))
 		}
 		_ = writeWSFrame(conn, wsOpClose, false, nil)
 		_ = conn.Close()
@@ -918,10 +929,10 @@ func (s *WebSocketServer) admit(h hello, c *wsClientConn) ([]byte, bool) {
 	id, ok := s.table.reserve()
 	s.mu.Unlock()
 	if !ok {
-		return encodeReject(h.nonce, reasonServerFull, 0), false
+		return encodeReject(h.nonce, RejectServerFull, reasonServerFull, 0, 0), false
 	}
 
-	reason, ok := s.table.verify(id, h.token)
+	code, reason, retryAfter, ok := s.table.verify(id, h)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -930,7 +941,7 @@ func (s *WebSocketServer) admit(h hello, c *wsClientConn) ([]byte, bool) {
 		if ok {
 			reason = "server closed"
 		}
-		return encodeReject(h.nonce, reason, 0), false
+		return encodeReject(h.nonce, code, reason, retryAfter, 0), false
 	}
 	sess := s.table.commit(id, s.table.now())
 	sess.link = c

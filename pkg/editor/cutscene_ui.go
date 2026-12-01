@@ -320,7 +320,7 @@ func cutsceneLeftRail(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sig
 		TestID: "cutscene-left-rail",
 		Style: core.Style{
 			Width:       core.Pt(232),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Bg,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -1087,7 +1087,7 @@ func cutsceneTimelineDrawer(cx *core.Scope, p theme.Palette, ed *Editor, rev *co
 		TestID: "cutscene-timeline-drawer",
 		Style: core.Style{
 			Height:      core.Pt(364),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Panel,
 			Borders:     core.Edges{Top: 1},
 			BorderColor: p.Line,
@@ -1129,7 +1129,7 @@ func cutsceneRightRail(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Si
 		TestID: "cutscene-right-rail",
 		Style: core.Style{
 			Width:       core.Pt(380),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Panel,
 			Borders:     core.Edges{Left: 1},
 			BorderColor: p.Line,
@@ -1245,7 +1245,7 @@ func cutsceneRightRail(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Si
 																Style: core.Style{
 																	Width:          core.Pt(22),
 																	Height:         core.Pt(22),
-																	FlexShrink:     0,
+																	FlexShrink:     core.NoShrink,
 																	CornerRadius:   6,
 																	Background:     markBg,
 																	AlignItems:     core.AlignCenter,

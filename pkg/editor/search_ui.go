@@ -165,7 +165,7 @@ func SearchPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 						FontFamily: core.FontMonospace,
 						FontSize:   11.5,
 						Color:      p.TextFaint,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				specPanelButton(p, specPanelButtonSpec{
@@ -261,7 +261,7 @@ func searchResultsList(p theme.Palette, ed *Editor, query string, results []Sear
 						BorderColor:    p.LineRaised,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
@@ -281,7 +281,7 @@ func searchResultsList(p theme.Palette, ed *Editor, query string, results []Sear
 						FontSize:   11.5,
 						FontWeight: core.FontWeightSemibold,
 						Color:      p.TextPrimary,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -290,7 +290,7 @@ func searchResultsList(p theme.Palette, ed *Editor, query string, results []Sear
 						FontSize:   12.5,
 						Color:      p.TextMuted,
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 					},
 				},
 			},
@@ -334,7 +334,7 @@ func searchRefsList(p theme.Palette, ed *Editor, target string, found []refs.Ref
 						FontSize:   11.5,
 						FontWeight: core.FontWeightSemibold,
 						Color:      p.TextPrimary,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -344,7 +344,7 @@ func searchRefsList(p theme.Palette, ed *Editor, target string, found []refs.Ref
 						FontSize:   11.5,
 						Color:      p.TextMuted,
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 					},
 				},
 			},

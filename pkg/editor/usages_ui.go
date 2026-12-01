@@ -374,7 +374,7 @@ func referencesHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
 				Height:         core.Pt(44),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Padding:        core.Symmetric(0, 12),
 				Gap:            12,
 				Background:     p.Bg,
@@ -397,7 +397,7 @@ func referencesHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *
 						Direction:  core.Row,
 						AlignItems: core.AlignCenter,
 						Gap:        8,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 					Children: rightNodes,
 				},
@@ -443,7 +443,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 					Gap:         8,
 					Borders:     core.Edges{Bottom: 1},
 					BorderColor: p.Line,
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -468,7 +468,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 									return core.Dynamic(func(*core.Scope) core.Node {
 										return core.Text{
 											Content: renameFolder.Get(),
-											Style:   core.Style{FontSize: 11.5, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: 0},
+											Style:   core.Style{FontSize: 11.5, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: core.NoShrink},
 										}
 									})
 								},
@@ -507,7 +507,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 									return core.Dynamic(func(*core.Scope) core.Node {
 										return core.Text{
 											Content: renameSuffix.Get(),
-											Style:   core.Style{FontSize: 11.5, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: 0},
+											Style:   core.Style{FontSize: 11.5, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: core.NoShrink},
 										}
 									})
 								},
@@ -606,7 +606,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 					ed.FocusUsage(movedFocusSentinel, 0)
 				},
 				Children: []core.Node{
-					core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 2, Background: p.Agent.Fg, FlexShrink: 0}},
+					core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 2, Background: p.Agent.Fg, FlexShrink: core.NoShrink}},
 					core.Text{
 						Content:  st.Plan.From + " → " + st.Plan.NewStem,
 						MaxLines: 1,
@@ -614,7 +614,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 					},
 					core.Text{
 						Content: ed.T("usages.movedTag"),
-						Style:   core.Style{FontSize: 11, Color: p.TextFaint, FlexShrink: 0},
+						Style:   core.Style{FontSize: 11, Color: p.TextFaint, FlexShrink: core.NoShrink},
 					},
 				},
 			})
@@ -654,7 +654,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 							BorderColor:  p.Warning.Edge,
 							AlignItems:   core.AlignCenter,
 							Direction:    core.Row,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Text{Content: ed.T("usages.notRewritten"), Style: core.Style{FontSize: 10.5, Color: p.Warning.Fg}},
@@ -666,7 +666,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 						n = fd.ChangeCount
 					}
 					rightBadge = core.View{
-						Style: core.Style{Direction: core.Row, Gap: 4, FlexShrink: 0},
+						Style: core.Style{Direction: core.Row, Gap: 4, FlexShrink: core.NoShrink},
 						Children: []core.Node{
 							core.Text{Content: fmt.Sprintf("−%d", n), Style: core.Style{FontSize: 11, FontFamily: specRefMonoFamily, Color: p.Removed.Fg}},
 							core.Text{Content: fmt.Sprintf("+%d", n), Style: core.Style{FontSize: 11, FontFamily: specRefMonoFamily, Color: p.Added.Fg}},
@@ -675,7 +675,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 				default:
 					rightBadge = core.Text{
 						Content: strconv.Itoa(len(fg.Refs)),
-						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: 0},
+						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: core.NoShrink},
 					}
 				}
 
@@ -699,8 +699,8 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 						ed.FocusUsage(filePath, 0)
 					},
 					Children: []core.Node{
-						core.Icon{SVG: chevIcon, Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: p.TextFaint, FlexShrink: 0}},
-						core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 2, Background: dotColor, FlexShrink: 0}},
+						core.Icon{SVG: chevIcon, Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: p.TextFaint, FlexShrink: core.NoShrink}},
+						core.View{Style: core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: 2, Background: dotColor, FlexShrink: core.NoShrink}},
 						core.Text{
 							Content:  filePath,
 							MaxLines: 1,
@@ -762,7 +762,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 							Children: []core.Node{
 								core.Text{
 									Content: strconv.Itoa(uItem.Line),
-									Style:   core.Style{Width: core.Pt(30), FontSize: 11, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: 0},
+									Style:   core.Style{Width: core.Pt(30), FontSize: 11, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: core.NoShrink},
 								},
 								core.Text{
 									Content:  uItem.Label,
@@ -771,7 +771,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 								},
 								core.Text{
 									Content: noteText,
-									Style:   core.Style{FontSize: 11, Color: noteColor, FlexShrink: 0},
+									Style:   core.Style{FontSize: 11, Color: noteColor, FlexShrink: core.NoShrink},
 								},
 							},
 						})
@@ -827,7 +827,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 		TestID: "refs-sidebar",
 		Style: core.Style{
 			Width:       core.Pt(360),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Bg,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -843,7 +843,7 @@ func referencesSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev 
 					Padding:     core.Symmetric(10, 14),
 					Borders:     core.Edges{Top: 1},
 					BorderColor: p.Line,
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -1052,7 +1052,7 @@ func referencesRenamePlanCard(ed *Editor, p theme.Palette, plan *SafeRenamePlan)
 						Background:     iconBg,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{iconNode},
 				},
@@ -1062,7 +1062,7 @@ func referencesRenamePlanCard(ed *Editor, p theme.Palette, plan *SafeRenamePlan)
 				},
 				core.Text{
 					Content: it.meta,
-					Style:   core.Style{FontSize: 11, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: 0},
+					Style:   core.Style{FontSize: 11, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: core.NoShrink},
 				},
 			},
 		})
@@ -1097,7 +1097,7 @@ func referencesDoneProblemsCard(p theme.Palette, ed *Editor, problems []SafeRena
 				Padding:    core.Symmetric(6, 0),
 			},
 			Children: []core.Node{
-				core.Text{Content: "!", Style: core.Style{FontSize: 12, FontWeight: 700, Color: p.Warning.Fg, FlexShrink: 0}},
+				core.Text{Content: "!", Style: core.Style{FontSize: 12, FontWeight: 700, Color: p.Warning.Fg, FlexShrink: core.NoShrink}},
 				core.Text{Content: text, Style: core.Style{FontSize: 12, Color: p.TextSecondary, FlexGrow: 1, MinWidth: core.Pt(0)}},
 				ui.Button{
 					Text:    ed.T("usages.inspect"),
@@ -1300,11 +1300,11 @@ func referencesCodeView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *co
 				Children: []core.Node{
 					core.Text{
 						Content: lineNo,
-						Style:   core.Style{Width: core.Pt(30), FontSize: 11, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: 0},
+						Style:   core.Style{Width: core.Pt(30), FontSize: 11, FontFamily: specRefMonoFamily, Color: p.TextFaint, FlexShrink: core.NoShrink},
 					},
 					core.Text{
 						Content: l.Sign,
-						Style:   core.Style{Width: core.Pt(12), FontSize: 11.5, FontFamily: specRefMonoFamily, Color: fg, FlexShrink: 0},
+						Style:   core.Style{Width: core.Pt(12), FontSize: 11.5, FontFamily: specRefMonoFamily, Color: fg, FlexShrink: core.NoShrink},
 					},
 					core.Text{
 						Content: l.Text,
@@ -1326,7 +1326,7 @@ func referencesCodeView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *co
 					Gap:            8,
 					Borders:        core.Edges{Bottom: 1},
 					BorderColor:    p.Line,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -1337,7 +1337,7 @@ func referencesCodeView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *co
 					core.Text{
 						TestID:  "refs-code-meta",
 						Content: codeMeta,
-						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: 0},
+						Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: core.NoShrink},
 					},
 				},
 			},
@@ -1375,7 +1375,7 @@ func referencesCodeView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *co
 					Background:   p.Warning.Fill,
 					BorderWidth:  1,
 					BorderColor:  p.Warning.Edge,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -1438,7 +1438,7 @@ func referencesCodeView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *co
 				Padding:     core.Symmetric(10, 14),
 				Borders:     core.Edges{Top: 1},
 				BorderColor: p.Line,
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{
@@ -1452,7 +1452,7 @@ func referencesCodeView(cx *core.Scope, p theme.Palette, ed *Editor, refsRev *co
 			TestID: "refs-code-panel",
 			Style: core.Style{
 				Width:       core.Pt(420),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,

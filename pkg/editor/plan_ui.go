@@ -52,7 +52,7 @@ func planHeaderPillView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							Background:     ui.Alpha(p.Agent.Fg, 0.25),
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.View{
@@ -72,7 +72,7 @@ func planHeaderPillView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							Height:       core.Pt(7),
 							CornerRadius: 4,
 							Background:   p.Agent.Fg,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					}
 				}
@@ -90,7 +90,7 @@ func planHeaderPillView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						Background:   p.Agent.Fill,
 						BorderWidth:  1,
 						BorderColor:  p.Agent.Edge,
-						FlexShrink:   1,
+						FlexShrink:   core.Shrink(1),
 						MinWidth:     core.Pt(0),
 					},
 					Children: []core.Node{
@@ -107,7 +107,7 @@ func planHeaderPillView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 								FontSize:   12,
 								FontWeight: 500,
 								Color:      p.Agent.Fg,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 							},
 						},
 					},
@@ -223,7 +223,7 @@ func planLegendSwatch(stroke, fill core.Color, dashed bool) core.Node {
 		Style: core.Style{
 			Width:      core.Pt(12),
 			Height:     core.Pt(12),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			w, h := float32(size.Width), float32(size.Height)
@@ -340,7 +340,7 @@ func planFilesFooterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 								EllipsizeMode: core.EllipsizeTail,
 								Style: core.Style{
 									FlexGrow:       1,
-									FlexShrink:     1,
+									FlexShrink:     core.Shrink(1),
 									MinWidth:       core.Pt(0),
 									FontFamily:     core.FontMonospace,
 									FontSize:       10.5,
@@ -353,7 +353,7 @@ func planFilesFooterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 								Style: core.Style{
 									FontSize:   10.5,
 									Color:      tagCol,
-									FlexShrink: 0,
+									FlexShrink: core.NoShrink,
 								},
 							},
 						},
@@ -366,7 +366,7 @@ func planFilesFooterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 						BorderColor: p.Line,
 						Padding:     core.Edges{Top: 8, Bottom: 4, Left: 2, Right: 2},
 						Gap:         2,
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 					},
 					Children: rows,
 				}
@@ -431,7 +431,7 @@ func sceneTreePlannedNodesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 								EllipsizeMode: core.EllipsizeTail,
 								Style: core.Style{
 									FlexGrow:   1,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									MinWidth:   core.Pt(0),
 									FontSize:   11.5,
 									Color:      p.Agent.Fg,
@@ -446,7 +446,7 @@ func sceneTreePlannedNodesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 					Style: core.Style{
 						Gap:        2,
 						Padding:    core.Edges{Top: 4, Bottom: 4},
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 					Children: rows,
 				}
@@ -466,7 +466,7 @@ func planStepSmallBadge(p theme.Palette, step int) core.Node {
 			BorderColor:    p.Agent.Edge,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Text{
@@ -604,7 +604,7 @@ func planCardHeaderView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 							Width:      core.Pt(13),
 							Height:     core.Pt(13),
 							Color:      p.Agent.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -674,7 +674,7 @@ func planQuestionsSectionView(ed *Editor, pl *AgentPlan, p theme.Palette) core.N
 						Width:      core.Pt(14),
 						Height:     core.Pt(14),
 						Color:      p.Agent.Fg,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -713,7 +713,7 @@ func planQuestionsSectionView(ed *Editor, pl *AgentPlan, p theme.Palette) core.N
 							Width:      core.Pt(48),
 							FontSize:   12,
 							Color:      p.TextFaint,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -722,7 +722,7 @@ func planQuestionsSectionView(ed *Editor, pl *AgentPlan, p theme.Palette) core.N
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12,
 							Color:      p.TextPrimary,
@@ -963,7 +963,7 @@ func planStepsListView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 					BorderColor:    p.Agent.Edge,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.View{
@@ -985,7 +985,7 @@ func planStepsListView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 					Background:     p.Added.Fill,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.SVGView{
@@ -1007,7 +1007,7 @@ func planStepsListView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 					Background:     p.LineRaised,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -1136,7 +1136,7 @@ func planStepsListView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 			core.View{
 				Style: core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					Gap:        4,
 				},
@@ -1155,7 +1155,7 @@ func planStepsListView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 				Style: core.Style{
 					Direction:  core.Row,
 					Gap:        2,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					core.View{
@@ -1226,7 +1226,7 @@ func planStepsListView(ed *Editor, pl *AgentPlan, p theme.Palette) core.Node {
 					CornerRadius:   6,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					FocusVisible:   p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {
@@ -1465,7 +1465,7 @@ func planStepEditorDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 					Background:     p.LineRaised,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					FocusVisible:   p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {
@@ -1529,7 +1529,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 						Style: core.Style{
 							FontSize:   11.5,
 							Color:      p.TextMuted,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 					},
 					core.View{
@@ -1661,7 +1661,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 							Height:       core.Pt(8),
 							CornerRadius: 4,
 							Background:   p.Agent.Fg,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.Text{
@@ -1671,7 +1671,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 							l10n.Param("total", strconv.Itoa(liveTotal))),
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12.5,
 							Color:      p.TextPrimary,
@@ -1690,7 +1690,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 							Background:     p.LineRaised,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							FocusVisible:   p.FocusRing(2),
 						},
 						OnPress: func(core.PressEvent) {
@@ -1755,7 +1755,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 						Content: stoppedText,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12,
 							Color:      p.TextMuted,
@@ -1772,7 +1772,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 							Background:     p.LineRaised,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							FocusVisible:   p.FocusRing(2),
 						},
 						OnPress: func(core.PressEvent) {
@@ -1803,7 +1803,7 @@ func planCardFooterView(ed *Editor, pl *AgentPlan, p theme.Palette, draft, runni
 							Background:     runBg,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							FocusVisible:   p.FocusRing(2),
 						},
 						OnPress: func(core.PressEvent) {
@@ -1897,7 +1897,7 @@ func agentTurnPlanReviewView(ed *Editor, turnIdx int, review *AgentPlanReview, p
 					CornerRadius: 7,
 					BorderWidth:  1,
 					BorderColor:  p.LineRaised,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 			}
 		case st.Status == PlanStepDone:
@@ -1909,7 +1909,7 @@ func agentTurnPlanReviewView(ed *Editor, turnIdx int, review *AgentPlanReview, p
 					Background:     p.Added.Fill,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.SVGView{
@@ -1931,7 +1931,7 @@ func agentTurnPlanReviewView(ed *Editor, turnIdx int, review *AgentPlanReview, p
 					Background:     p.Removed.Fill,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.SVGView{
@@ -1953,7 +1953,7 @@ func agentTurnPlanReviewView(ed *Editor, turnIdx int, review *AgentPlanReview, p
 					CornerRadius: 7,
 					BorderWidth:  1.5,
 					BorderColor:  p.Agent.Edge,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 			}
 		}
@@ -1971,7 +1971,7 @@ func agentTurnPlanReviewView(ed *Editor, turnIdx int, review *AgentPlanReview, p
 					Content: fmt.Sprintf("%d. %s", st.Number, st.Title),
 					Style: core.Style{
 						FlexGrow:       1,
-						FlexShrink:     1,
+						FlexShrink:     core.Shrink(1),
 						MinWidth:       core.Pt(0),
 						FontSize:       12,
 						Color:          textCol,

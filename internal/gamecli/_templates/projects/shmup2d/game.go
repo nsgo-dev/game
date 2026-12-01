@@ -294,7 +294,7 @@ func (g *shooter) drawBombButton(d *core.Drawing) {
 func (g *shooter) view() core.Node {
 	gameView := core.View{
 		TestID: "game-view",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(0x02040c)},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x02040c)},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
 				g.viewBounds = b.Size
@@ -322,7 +322,7 @@ func (g *shooter) view() core.Node {
 	}
 	g.actions.Attach(&gameView)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 		Children: []core.Node{
 			gameView,
 			g.hud(),

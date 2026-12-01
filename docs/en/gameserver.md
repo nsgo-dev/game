@@ -198,7 +198,28 @@ stats := room.InboxStats()                          // Queued, Dropped, Refused,
 - `Drain` reads every member fairly: each member's oldest packet, then each member's next, up to the budget per member, so a peer that floods the room does not delay the others. Its callback runs without the room's lock held. `Members` returns peers in join order.
 - `InboxStats().Warnings` counts once when the room's whole backlog passes `Warning` and again only after it has fallen to half of it (zero uses `DefaultRoomInboxWarning`, 1024; negative turns it off).
 - `End`, `Leave` (for the leaving member) and `Tick` closing a room discard the packets still queued.
+### Lobby
+`Rooms.CreateWith(host, RoomOptions{...})` opens a room with a lobby: a display name, an optional password, and initial settings such as a mode or a map. `Create(capacity, private)` keeps its old behavior and opens a lobby without a name, password or settings.
 
+```go
+room, _ := rs.CreateWith(0, gameserver.RoomOptions{
+	Capacity: 4,
+	Name:     "Friday night",
+	Password: "secret",                    // stored as a salted scrypt hash, never in plain text
+	Settings: map[string]string{"mode": "ctf"},
+})
+join, err := rs.JoinPassword(room.ID(), peer, "secret") // ErrPasswordRequired or ErrWrongPassword otherwise
+ready, err := rs.Find(gameserver.RoomFilter{Mode: "ctf", NotFull: true}) // private rooms only with IncludePrivate
+```
+
+- `Room.Host` is the peer named at creation while it is the host, otherwise the earliest-joined member. On the default `HostOldest` policy a host that leaves hands the room to the next member in join order, so the transfer is deterministic; `HostServer` leaves the host at 0 and lets only the server start the room.
+- `Room.SetReady(peer, ready)` and `Room.AllReady()` require every member except the host to be ready, with at least two members, so the host starts the room rather than marking itself ready. `Room.StartBy(peer)` refuses a non-host with `ErrNotHost` and a lobby that is not all ready with `ErrNotReady`.
+- `Room.SetSetting(by, key, value)` is host-only and clears every ready flag, so members ready again against the new rules; an unchanged value changes nothing. `Room.Settings` returns a copy.
+- A password-protected room refuses `Join` and `JoinCode` with `ErrPasswordRequired`; `JoinPassword` compares the password in constant time and admits on a match. A room without a password ignores the argument.
+- `Rooms.List` and `Find` report the name, host, ready count, whether a password is set and the settings beside the old fields; `Find` filters by mode, free seats, waiting state and private rooms.
+- `Rooms.LobbyEvents` drains the ready and host changes a game should broadcast.
+
+`Rooms.QuickJoin(mode, peer)` places a peer in the fullest public room of `mode` with a free seat and opens one when every room is full, so rooms fill before new ones appear; the fullest room wins and the lowest ID breaks ties, so the result is deterministic. `Rooms.Modes` configures each mode's capacity and whether QuickJoin may place a peer in a room whose match already runs (that peer receives the room's Snapshot). Concurrent calls are serialized, so a burst of players fills rooms instead of opening one room each. An unconfigured mode is `ErrUnknownMode`, and a server at `Capacity.MaxRooms` with no free seat is `ErrNoCapacity`.
 ### Capacity and load shedding
 
 The per-room capacity and inbox limits above protect one match. `SetCapacity` caps the whole process, so a host that is full or behind refuses new matches quickly and the matchmaker places them elsewhere, instead of every running match slowing down:

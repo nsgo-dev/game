@@ -51,14 +51,19 @@ func (s RoomState) String() string {
 
 // RoomInfo is a snapshot of a room for listing.
 type RoomInfo struct {
-	ID       uint64
-	Capacity int
-	State    RoomState
-	Epoch    uint64
-	Tick     uint64
-	Members  int
-	Private  bool
-	Label    map[string]string
+	ID          uint64
+	Capacity    int
+	State       RoomState
+	Epoch       uint64
+	Tick        uint64
+	Members     int
+	Private     bool
+	Label       map[string]string
+	Name        string
+	Host        netplay.PeerID
+	Ready       int
+	HasPassword bool
+	Settings    map[string]string
 }
 
 // Join reports a peer's admission and, for a running match, the full snapshot
@@ -99,6 +104,15 @@ type Room struct {
 	backlog  bool
 	handler  MatchHandler
 	label    map[string]string
+
+	name         string
+	host         netplay.PeerID
+	hostPolicy   HostPolicy
+	ready        map[netplay.PeerID]bool
+	settings     map[string]string
+	passwordSalt []byte
+	passwordHash []byte
+	owner        *Rooms
 }
 
 // Reservation is an opaque seat claim for one account until Expires.
@@ -234,6 +248,10 @@ func (r *Room) Start() error {
 func (r *Room) StartWithData(data *datatable.Snapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.startLocked(data)
+}
+
+func (r *Room) startLocked(data *datatable.Snapshot) error {
 	if r.closed || len(r.members) == 0 {
 		return ErrRoomNotFound
 	}
@@ -241,6 +259,7 @@ func (r *Room) StartWithData(data *datatable.Snapshot) error {
 	r.epoch++
 	r.matchData = data
 	r.tick = 0
+	clear(r.ready)
 	return nil
 }
 
@@ -292,6 +311,17 @@ type Rooms struct {
 	limits RoomLimits
 	rooms  map[uint64]*Room
 	codes  map[string]*Room
+
+	// HostPolicy decides who a room's host is when no peer was named at creation; the zero value is HostOldest.
+	HostPolicy HostPolicy
+	// Modes are the modes QuickJoin may place peers in, keyed by the mode name a room carries in its "mode" setting.
+	Modes map[string]ModeConfig
+	// quickMu serializes QuickJoin, so concurrent calls fill existing rooms instead of each opening one.
+	quickMu sync.Mutex
+
+	// lobbyMu guards the lobby events, which are appended while a room's mu is held and drained by the game.
+	lobbyMu     sync.Mutex
+	lobbyEvents []LobbyEvent
 
 	// admitMu guards the process-wide admission state. It is a leaf lock: it may be taken while holding rs.mu or a room's mu, and nothing else is locked while it is held.
 	admitMu  sync.Mutex
@@ -349,8 +379,18 @@ func (rs *Rooms) Get(id uint64) (*Room, bool) {
 // Create opens a room. capacity <= 0 uses four players. A private room gets a
 // code that JoinCode accepts.
 func (rs *Rooms) Create(capacity int, private bool) (*Room, error) {
+	return rs.createRoom(0, RoomOptions{Capacity: capacity, Private: private})
+}
+
+// createRoom opens a room with a lobby, the common path of Create and CreateWith.
+func (rs *Rooms) createRoom(host netplay.PeerID, o RoomOptions) (*Room, error) {
+	capacity := o.Capacity
 	if capacity <= 0 {
 		capacity = 4
+	}
+	passwordSalt, passwordHash, err := hashPassword(o.Password)
+	if err != nil {
+		return nil, err
 	}
 	if rs.overloaded() {
 		return nil, ErrServerBusy
@@ -372,16 +412,24 @@ func (rs *Rooms) Create(capacity int, private bool) (*Room, error) {
 	r := &Room{
 		id:           rs.nextID,
 		capacity:     capacity,
-		private:      private,
+		private:      o.Private,
 		created:      now,
 		emptyAt:      now,
 		state:        RoomWaiting,
 		members:      make(map[netplay.PeerID]struct{}),
 		reservations: make(map[string]time.Time),
 		inbox:        make(map[netplay.PeerID][]netplay.Packet),
+		ready:        make(map[netplay.PeerID]bool),
+		name:         o.Name,
+		host:         host,
+		hostPolicy:   rs.HostPolicy,
+		settings:     cloneSettings(o.Settings),
+		passwordSalt: passwordSalt,
+		passwordHash: passwordHash,
+		owner:        rs,
 	}
 	r.applyLimits(rs.limits)
-	if private {
+	if r.private {
 		for attempt := 0; attempt < 8; attempt++ {
 			code := rs.code()
 			if code == "" {
@@ -417,6 +465,9 @@ func (rs *Rooms) JoinWithMeta(id uint64, peer netplay.PeerID, account string, me
 	if !ok {
 		return Join{}, ErrRoomNotFound
 	}
+	if r.HasPassword() {
+		return Join{}, ErrPasswordRequired
+	}
 	return rs.join(r, peer, account, meta, false)
 }
 
@@ -427,6 +478,9 @@ func (rs *Rooms) JoinCode(code string, peer netplay.PeerID) (Join, error) {
 	rs.mu.Unlock()
 	if !ok {
 		return Join{}, ErrRoomNotFound
+	}
+	if r.HasPassword() {
+		return Join{}, ErrPasswordRequired
 	}
 	return rs.join(r, peer, "", nil, false)
 }
@@ -541,6 +595,11 @@ func (rs *Rooms) LeaveWithReason(id uint64, peer netplay.PeerID, reason LeaveRea
 	if i := slices.Index(r.order, peer); i >= 0 {
 		r.order = slices.Delete(r.order, i, i+1)
 	}
+	delete(r.ready, peer)
+	if r.host == peer {
+		r.host = 0
+		r.emitLocked(LobbyEvent{Kind: LobbyHostChanged, Room: r.id, Host: r.hostLocked()})
+	}
 	r.dropQueueLocked(peer)
 	h := r.handler
 	if member && len(r.members) == 0 {
@@ -567,6 +626,8 @@ func (rs *Rooms) List() []RoomInfo {
 		out = append(out, RoomInfo{
 			ID: r.id, Capacity: r.capacity, State: r.state, Epoch: r.epoch,
 			Tick: r.tick, Members: len(r.members), Private: r.private, Label: label,
+			Name: r.name, Host: r.hostLocked(), Ready: r.readyCountLocked(),
+			HasPassword: len(r.passwordHash) > 0, Settings: cloneSettings(r.settings),
 		})
 		r.mu.Unlock()
 	}

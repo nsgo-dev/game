@@ -254,7 +254,7 @@ func AgentTaskNotificationCard(p theme.Palette, n AgentTaskNotification, when st
 				Style: core.Style{
 					Width:          core.Pt(36),
 					Height:         core.Pt(36),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					CornerRadius:   8,
 					Background:     p.Accent.Fg,
 					AlignItems:     core.AlignCenter,

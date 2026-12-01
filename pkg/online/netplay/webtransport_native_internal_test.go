@@ -353,7 +353,7 @@ func TestWebTransportOriginCheckAndFiles(t *testing.T) {
 	_, rawURL, opts := listenWT(t, Auth{}, []string{"https://allowed.example/"})
 
 	// Allowed Origin succeeds.
-	cli, err := dialWebTransport(rawURL, nil, opts, wtDialConfig{
+	cli, err := dialWebTransport(rawURL, DialOptions{}, opts, wtDialConfig{
 		headers: http.Header{"Origin": {"https://allowed.example"}},
 	})
 	if err != nil {
@@ -369,7 +369,7 @@ func TestWebTransportOriginCheckAndFiles(t *testing.T) {
 	_ = cliNative.Close()
 
 	// Foreign Origin is rejected with 403.
-	if _, err := dialWebTransport(rawURL, nil, opts, wtDialConfig{
+	if _, err := dialWebTransport(rawURL, DialOptions{}, opts, wtDialConfig{
 		headers: http.Header{"Origin": {"https://evil.example"}},
 	}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("foreign Origin err = %v, want 403", err)

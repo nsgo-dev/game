@@ -122,7 +122,7 @@ func LeftRailSwitchView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 			cur := ed.Palette(cx)
 			return core.Style{
 				Height:      core.Pt(specHeaderHeight),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Padding:     core.Symmetric(0, specSpace8),
@@ -203,7 +203,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						Style: core.Style{
 							Width:      core.Pt(14),
 							Height:     core.Pt(14),
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 							Color:      fg,
 						},
 					},
@@ -212,7 +212,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12.5,
 							Color:      fg,
@@ -224,7 +224,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						Style: core.Style{
 							FontSize:   11,
 							Color:      p.TextFaint,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 				},
@@ -276,7 +276,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						Style: core.Style{
 							Width:        core.Pt(10),
 							Height:       core.Pt(10),
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 							CornerRadius: 3,
 							BorderWidth:  1.5,
 							BorderColor:  f.color,
@@ -287,7 +287,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontSize:   12.5,
 							Color:      fg,
@@ -299,7 +299,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						Style: core.Style{
 							FontSize:   11,
 							Color:      p.TextFaint,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 				},
@@ -351,7 +351,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 			p := ed.Palette(cx)
 			return core.Style{
 				Width:       core.Pt(232),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Bg,
 				Borders:     core.Edges{Right: 1},
 				BorderColor: p.Line,
@@ -386,7 +386,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							Style: core.Style{
 								Width:      core.Pt(16),
 								Height:     core.Pt(16),
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 								Color:      p.TextFaint,
 							},
 						},
@@ -394,7 +394,7 @@ func AssetsLeftRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							Content: ed.T("assetDrawer.dropHint"),
 							Style: core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								FontSize:   12,
 								Color:      p.TextFaint,
 							},
@@ -464,7 +464,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 			TestID: "asset-drawer-header",
 			Style: core.Style{
 				Height:      core.Pt(44),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Gap:         8,
@@ -480,7 +480,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 						FontSize:   11,
 						FontWeight: 600,
 						Color:      p.TextFaint,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.View{
@@ -492,7 +492,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 						Background:   p.Raised,
 						BorderWidth:  1,
 						BorderColor:  p.LineRaised,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 					Children: []core.Node{
 						kindBtn("asset-kind-all", ed.T("assetDrawer.kindAll"), AssetKindAll),
@@ -505,7 +505,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 				core.View{
 					Style: core.Style{
 						FlexGrow:     1,
-						FlexShrink:   1,
+						FlexShrink:   core.Shrink(1),
 						MinWidth:     core.Pt(96),
 						Height:       core.Pt(30),
 						Direction:    core.Row,
@@ -523,7 +523,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 							Style: core.Style{
 								Width:      core.Pt(13),
 								Height:     core.Pt(13),
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 								Color:      p.TextFaint,
 							},
 						},
@@ -533,7 +533,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 							Placeholder: ed.T("assetDrawer.searchPlaceholder"),
 							Style: core.Style{
 								FlexGrow:    1,
-								FlexShrink:  1,
+								FlexShrink:  core.Shrink(1),
 								MinWidth:    core.Pt(0),
 								Height:      core.Pt(26),
 								BorderWidth: 0,
@@ -571,7 +571,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 						CornerRadius: 8,
 						BorderWidth:  1,
 						BorderColor:  p.LineRaised,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 					OnPress: func() {
 						if ed.AssetDrawerSort() == AssetSortRecent {
@@ -599,7 +599,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 						Height:       core.Pt(30),
 						CornerRadius: 8,
 						Padding:      core.Symmetric(0, 12),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 					OnPress: func() {
 						ed.TriggerAssetImport()
@@ -623,7 +623,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 						Height:       core.Pt(30),
 						CornerRadius: 8,
 						Padding:      core.Symmetric(0, 12),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 					OnPress: func() {
 						ed.TriggerAssetGenerate()
@@ -714,7 +714,7 @@ func AssetDrawerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 			TestID: "asset-drawer-footer",
 			Style: core.Style{
 				Height:         core.Pt(32),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
@@ -1343,7 +1343,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 					TestID: "asset-preview-box",
 					Style: core.Style{
 						Height:       core.Pt(168),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 						CornerRadius: 12,
 						Position:     core.Relative,
 						BorderWidth:  1,
@@ -1619,7 +1619,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							MaxLines: 1,
 							Style: core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								MinWidth:   core.Pt(0),
 								FontSize:   11.5,
 								Color:      p.TextMuted,
@@ -1631,7 +1631,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							Style: core.Style{
 								FontSize:   11.5,
 								Color:      p.TextFaint,
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 							},
 						},
 					},
@@ -1651,7 +1651,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 					TestID: "asset-inspector-header",
 					Style: core.Style{
 						Height:      core.Pt(44),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Direction:   core.Row,
 						AlignItems:  core.AlignCenter,
 						Gap:         8,
@@ -1668,13 +1668,13 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 								FontSize:   14,
 								FontWeight: 600,
 								Color:      p.TextPrimary,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 							},
 						},
 						core.Text{
 							TestID:  "asset-inspector-kind",
 							Content: sel.KindLabel,
-							Style:   core.Style{FontSize: 12, Color: p.TextFaint, FlexShrink: 0},
+							Style:   core.Style{FontSize: 12, Color: p.TextFaint, FlexShrink: core.NoShrink},
 						},
 					},
 				},
@@ -1687,7 +1687,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 				core.View{
 					Style: core.Style{
 						Height:      core.Pt(44),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Direction:   core.Row,
 						AlignItems:  core.AlignCenter,
 						Padding:     core.Symmetric(0, 16),
@@ -1713,7 +1713,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 			p := ed.Palette(cx)
 			return core.Style{
 				Width:       core.Pt(380),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,

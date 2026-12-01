@@ -123,7 +123,7 @@ func newSession(cx *core.Scope) *session {
 // view is the session's component tree.
 func (s *session) view(cx *core.Scope) core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(skyHex)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(skyHex)},
 		Children: []core.Node{
 			s.arenaView(cx),
 			s.hudView(),

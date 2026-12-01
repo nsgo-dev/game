@@ -126,7 +126,7 @@ func step(items []menuItem, from, dir int) int {
 func (n *novel) view() core.Node {
 	full := core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)}
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackdrop},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: colorBackdrop},
 		Children: []core.Node{
 			core.View{
 				TestID:  "stage",

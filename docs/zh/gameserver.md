@@ -198,7 +198,28 @@ stats := room.InboxStats()                          // Queued、Dropped、Refuse
 - `Drain` 公平地读取每个成员：先取每个成员最旧的包，再取每个成员的下一个，每个成员最多取 budget 个，所以刷包的 peer 不会拖慢其他人。回调执行时不持有房间的锁。`Members` 按加入顺序返回 peer。
 - 房间全部积压超过 `Warning` 时 `InboxStats().Warnings` 计一次，回落到一半（含）后才会再计（零使用 `DefaultRoomInboxWarning`，即 1024；负数关闭警告）。
 - `End`、`Leave`（针对离开的成员）以及 `Tick` 关闭房间时，会丢弃仍在排队的包。
+### 大厅
+`Rooms.CreateWith(host, RoomOptions{...})` 打开带大厅的房间：显示名、可选密码，以及 mode、地图之类的初始设置。`Create(capacity, private)` 保持原有行为，打开没有名称、密码和设置的大厅。
 
+```go
+room, _ := rs.CreateWith(0, gameserver.RoomOptions{
+	Capacity: 4,
+	Name:     "周五晚场",
+	Password: "secret",                    // 只保存加盐 scrypt 哈希，从不存明文
+	Settings: map[string]string{"mode": "ctf"},
+})
+join, err := rs.JoinPassword(room.ID(), peer, "secret") // 否则 ErrPasswordRequired 或 ErrWrongPassword
+ready, err := rs.Find(gameserver.RoomFilter{Mode: "ctf", NotFull: true}) // 私有房间需 IncludePrivate
+```
+
+- `Room.Host` 在创建时指定了 host 时就是它，否则是最早加入的成员。默认的 `HostOldest` 策略下，房主离开后房间交给加入顺序中的下一位，因此移交是确定性的；`HostServer` 让房主恒为 0，只允许服务器开局。
+- `Room.SetReady(peer, ready)` 与 `Room.AllReady()` 要求除房主外的所有成员都就绪，且至少两人，因此是房主开局而不是自己标就绪。`Room.StartBy(peer)` 对非房主返回 `ErrNotHost`，对未全员就绪返回 `ErrNotReady`。
+- `Room.SetSetting(by, key, value)` 仅限房主，并清除所有就绪标记，让成员按新规则重新就绪；写入相同的值不做任何改动。`Room.Settings` 返回副本。
+- 设置密码的房间会让 `Join` 与 `JoinCode` 返回 `ErrPasswordRequired`；`JoinPassword` 以常量时间比较密码，匹配才放行。没有密码的房间忽略该参数。
+- `Rooms.List` 与 `Find` 在原有字段之外报告名称、房主、就绪人数、是否设置密码与设置内容；`Find` 可按 mode、是否还有空位、是否等待中、是否包含私有房间过滤。
+- `Rooms.LobbyEvents` 排空应当广播的就绪与房主变更。
+
+`Rooms.QuickJoin(mode, peer)` 把对端放进 `mode` 下有免费座位且人最多的公开房间，所有房间都满时新开一间，因此先填满再开新房间；人最多者优先、ID 最小者破同，结果是确定性的。`Rooms.Modes` 配置每个 mode 的容量，以及 QuickJoin 是否可以把对端放进已经开始比赛的房间（此时对端会拿到该房间的 Snapshot）。并发调用是串行的，一波玩家会把已有房间填满，而不是各自开一间。未配置的 mode 返回 `ErrUnknownMode`，在 `Capacity.MaxRooms` 上限且没有空位时返回 `ErrNoCapacity`。
 ### 容量与负载削减
 
 上面的房间容量和收件箱上限保护的是单场比赛。`SetCapacity` 给整个进程设上限，主机已满或跟不上时会很快拒绝新的比赛，让匹配服务把它放到别的主机上，而不是让所有正在进行的比赛一起变慢：

@@ -297,7 +297,7 @@ func TestWebSocketResumeNeedsTheSecret(t *testing.T) {
 	// Another client claims the victim's ID with a guessed secret: it is admitted, if at all, only as a new peer.
 	conn, br := rawUpgrade(t, srv)
 	defer func() { _ = conn.Close() }()
-	h, _ := newHello([]byte("good"), resumeState{peer: victim.LocalID()})
+	h, _ := newHello([]byte("good"), resumeState{peer: victim.LocalID()}, "")
 	if err := writeWSFrame(conn, wsOpBinary, true, encodeHello(h, 0)); err != nil {
 		t.Fatalf("write hello: %v", err)
 	}
@@ -703,7 +703,7 @@ func TestWebSocketReconnectCloseCodeKeepsTheSession(t *testing.T) {
 	clock := newFakeClock()
 	srv, _ := listenWS(t, tokenAuth(clock, time.Minute, nil))
 
-	h, _ := newHello([]byte("good"), resumeState{})
+	h, _ := newHello([]byte("good"), resumeState{}, "")
 	conn, br, w, err := rawWSHello(t, srv, h)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
@@ -719,7 +719,7 @@ func TestWebSocketReconnectCloseCodeKeepsTheSession(t *testing.T) {
 	}
 	_, _, _, _, _ = readWSFrame(br)
 
-	h, _ = newHello([]byte("good"), resumeState{peer: w.peer, secret: w.secret})
+	h, _ = newHello([]byte("good"), resumeState{peer: w.peer, secret: w.secret}, "")
 	conn, _, w2, err := rawWSHello(t, srv, h)
 	if err != nil || w2.peer != w.peer || !w2.resumed {
 		t.Fatalf("resume after a reconnect close = %+v, %v", w2, err)
@@ -788,7 +788,7 @@ func TestWebSocketResumeReplacesALiveConnection(t *testing.T) {
 	cli.mu.Lock()
 	res := cli.resume
 	cli.mu.Unlock()
-	h, _ := newHello([]byte("good"), res)
+	h, _ := newHello([]byte("good"), res, "")
 	_, br, w, err := rawWSHello(t, srv, h)
 	if err != nil || w.peer != id || !w.resumed {
 		t.Fatalf("resume of a live session = %+v, %v", w, err)
@@ -853,7 +853,7 @@ func dialRawUDP(t *testing.T, srv *UDPServer) stdnet.Conn {
 func TestUDPServerResendsTheWelcomeForARetransmittedHello(t *testing.T) {
 	srv := listenUDPServer(t, Auth{})
 	raw := dialRawUDP(t, srv)
-	h, _ := newHello(nil, resumeState{})
+	h, _ := newHello(nil, resumeState{}, "")
 	dgram, init := cookieHello(t, raw, srv, h)
 
 	// The first welcome is lost on the way, so the client sends the same hello again.
@@ -909,7 +909,7 @@ func TestUDPResumeMovesALiveSession(t *testing.T) {
 	res := cli.resume
 	cli.mu.Unlock()
 	raw := dialRawUDP(t, srv)
-	h, _ := newHello([]byte("good"), res)
+	h, _ := newHello([]byte("good"), res, "")
 	dgram, init := cookieHello(t, raw, srv, h)
 	w, _, s2cKey, err := acceptUDPServerHandshakeV2(init, h.nonce, udpExchange(t, raw, dgram))
 	if err != nil || w.peer != id || !w.resumed {
@@ -939,7 +939,7 @@ func TestUDPServerRejectsAHelloFloodPastMaxPeers(t *testing.T) {
 	raw := dialRawUDP(t, srv)
 	var welcomed, full int
 	for range 8 {
-		h, _ := newHello(nil, resumeState{})
+		h, _ := newHello(nil, resumeState{}, "")
 		dgram, init := cookieHello(t, raw, srv, h)
 		reply := udpExchange(t, raw, dgram)
 		if len(reply) > len(dgram) {

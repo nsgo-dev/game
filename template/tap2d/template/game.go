@@ -65,7 +65,7 @@ func Root(cx *core.Scope) core.Node {
 }
 
 func (g *tapGame) arenaView() core.Node {
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)}, Children: []core.Node{
 		core.Canvas{TestID: "game-canvas", Label: "Tap arena", Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0)}, OnPress: func(core.PressEvent) { g.tap() }, Draw: func(d *core.Drawing, size core.Size) { g.draw(d, size) }},
 		hud(g.score, g.best, g.run, g.reset),
 	}}

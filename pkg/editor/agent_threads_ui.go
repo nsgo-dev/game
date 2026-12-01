@@ -28,7 +28,7 @@ func agentThreadHeaderBar(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], 
 			p := ed.Palette(cx)
 			return core.Style{
 				Height:      core.Pt(specHeaderHeight),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Padding:     core.Symmetric(0, 8),
@@ -94,7 +94,7 @@ func agentThreadHeaderBar(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], 
 							p := ed.Palette(cx)
 							return core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								FontSize:   12.5,
 								FontWeight: core.FontWeightMedium,
 								Color:      p.TextPrimary,
@@ -123,7 +123,7 @@ func agentThreadHeaderBar(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], 
 						return core.Style{
 							Width:          core.Pt(28),
 							Height:         core.Pt(28),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							CornerRadius:   specRadiusControl,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
@@ -210,7 +210,7 @@ func agentThreadSwitcherPopover(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 							p := ed.Palette(cx)
 							return core.Style{
 								Height:         core.Pt(28),
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 								Direction:      core.Row,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
@@ -339,7 +339,7 @@ func agentThreadSwitcherPopover(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 					p := ed.Palette(cx)
 					return core.Style{
 						Height:      core.Pt(30),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Direction:   core.Row,
 						AlignItems:  core.AlignCenter,
 						Padding:     core.Symmetric(0, 12),
@@ -430,7 +430,7 @@ func agentEmptyThreadBody(cx *core.Scope, ed *Editor, p theme.Palette) core.Node
 					Content: prompt,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						FontSize:   12.5,
 						LineHeight: 18,
 						Color:      p.TextSecondary,
@@ -574,7 +574,7 @@ func agentThreadConversationBody(
 				Label:  reqTitle + " · " + meta,
 				Style: core.Style{
 					Height:       core.Pt(specRowHeight),
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 					Direction:    core.Row,
 					AlignItems:   core.AlignCenter,
 					Padding:      core.Symmetric(0, 8),
@@ -592,7 +592,7 @@ func agentThreadConversationBody(
 						Style: core.Style{
 							Width:          core.Pt(16),
 							Height:         core.Pt(16),
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							CornerRadius:   8,
 							Background:     iconBg,
 							AlignItems:     core.AlignCenter,
@@ -607,7 +607,7 @@ func agentThreadConversationBody(
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							FontSize:   12.5,
 							Color:      p.TextSecondary,
 						},
@@ -616,7 +616,7 @@ func agentThreadConversationBody(
 						Content:  meta,
 						MaxLines: 1,
 						Style: core.Style{
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 							FontSize:   11.5,
 							Color:      p.TextFaint,
 						},
@@ -656,7 +656,7 @@ func agentThreadConversationBody(
 								MaxLines: 1,
 								Style: core.Style{
 									FlexGrow:   1,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									FontSize:   11.5,
 									Color:      p.TextMuted,
 								},
@@ -757,7 +757,7 @@ func agentThreadConversationBody(
 						Content: step.Label,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							FontSize:   12,
 							Color:      p.TextFaint,
 						},
@@ -786,7 +786,7 @@ func agentThreadConversationBody(
 						CornerRadius: 7,
 						BorderWidth:  2,
 						BorderColor:  p.TextFaint,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				},
 				core.Text{
@@ -831,7 +831,7 @@ func agentThreadConversationBody(
 					Content: summary,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						FontSize:   12.5,
 						FontWeight: core.FontWeightMedium,
 						Color:      p.TextPrimary,
@@ -1041,7 +1041,7 @@ func agentStepGlyph(p theme.Palette, status AgentThreadStepStatus) core.Node {
 				Background:     p.Added.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{specIcon(lucide.Check, 9, p.Added.Fg)},
 		}
@@ -1054,7 +1054,7 @@ func agentStepGlyph(p theme.Palette, status AgentThreadStepStatus) core.Node {
 				Background:     p.Removed.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{specIcon(lucide.X, 9, p.Removed.Fg)},
 		}
@@ -1066,7 +1066,7 @@ func agentStepGlyph(p theme.Palette, status AgentThreadStepStatus) core.Node {
 				CornerRadius: 7,
 				BorderWidth:  2,
 				BorderColor:  p.Agent.Edge,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 		}
 	default:
@@ -1077,7 +1077,7 @@ func agentStepGlyph(p theme.Palette, status AgentThreadStepStatus) core.Node {
 				CornerRadius: 7,
 				BorderWidth:  2,
 				BorderColor:  p.TextFaint,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 		}
 	}
@@ -1111,7 +1111,7 @@ func AgentHistoryView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 					p := ed.Palette(cx)
 					return core.Style{
 						Height:         core.Pt(specHeaderHeight),
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifySpaceBetween,
@@ -1212,7 +1212,7 @@ func AgentHistoryView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 								},
 								Children: []core.Node{
 									core.View{
-										Style: core.Style{AlignItems: core.AlignCenter, Width: core.Pt(14), FlexShrink: 0, Padding: core.Edges{Top: 3}},
+										Style: core.Style{AlignItems: core.AlignCenter, Width: core.Pt(14), FlexShrink: core.NoShrink, Padding: core.Edges{Top: 3}},
 										Children: []core.Node{
 											core.View{
 												Style: core.Style{
@@ -1228,7 +1228,7 @@ func AgentHistoryView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 										},
 									},
 									core.View{
-										Style: core.Style{FlexGrow: 1, FlexShrink: 1, Gap: 2},
+										Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 2},
 										Children: append([]core.Node{
 											core.Text{
 												Content: entry.Title,
@@ -1280,7 +1280,7 @@ func inspectorThreadFooterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 		)
 		return core.View{
 			Style: core.Style{
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Padding:     core.All(10),
 				Borders:     core.Edges{Top: 1},
 				BorderColor: p.Line,
@@ -1315,7 +1315,7 @@ func inspectorThreadFooterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 							MaxLines: 2,
 							Style: core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								FontSize:   11.5,
 								LineHeight: 16,
 								Color:      p.TextSecondary,

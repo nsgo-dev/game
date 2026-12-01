@@ -543,7 +543,7 @@ func SketchPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 			Label:  ed.T("sketchExtra.panelLabel"),
 			Style: dockedStyle(cx, core.Style{
 				Width:       core.Pt(360),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -554,7 +554,7 @@ func SketchPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 				core.View{
 					Style: core.Style{
 						Height:      core.Pt(44),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Direction:   core.Row,
 						AlignItems:  core.AlignCenter,
 						Gap:         8,
@@ -699,7 +699,7 @@ func SketchPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.
 												Style: core.Style{
 													Width:          core.Pt(18),
 													Height:         core.Pt(18),
-													FlexShrink:     0,
+													FlexShrink:     core.NoShrink,
 													CornerRadius:   9,
 													Background:     pal.TextPrimary,
 													AlignItems:     core.AlignCenter,
@@ -834,7 +834,7 @@ func sketchReadingCardView(ed *Editor, p theme.Palette, rd *SketchReading) core.
 					Style: core.Style{
 						Width:          core.Pt(18),
 						Height:         core.Pt(18),
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						CornerRadius:   9,
 						Background:     p.TextPrimary,
 						AlignItems:     core.AlignCenter,
@@ -1006,7 +1006,7 @@ func sketchReviewCardView(ed *Editor, p theme.Palette) core.Node {
 					Style: core.Style{
 						Width:        core.Pt(10),
 						Height:       core.Pt(10),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 						CornerRadius: 2,
 						BorderWidth:  1.5,
 						BorderColor:  swatchCol,
@@ -1027,7 +1027,7 @@ func sketchReviewCardView(ed *Editor, p theme.Palette) core.Node {
 					Style: core.Style{
 						Width:      core.Pt(10),
 						Height:     core.Pt(2),
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 						Background: ui.Alpha(p.TextPrimary, 0.6),
 					},
 				},
@@ -1253,7 +1253,7 @@ func sketchComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], p 
 	return core.View{
 		TestID: "sketch-composer",
 		Style: core.Style{
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.All(12),
 			Borders:     core.Edges{Top: 1},
 			BorderColor: p.Line,

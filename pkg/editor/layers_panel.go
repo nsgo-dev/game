@@ -100,7 +100,7 @@ func LayersView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node 
 		TestID: "layers-panel",
 		Style: dockedStyle(cx, core.Style{
 			Height:      core.Pt(200),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  colors.Surface(),
 			Borders:     core.Edges{Top: 1, Right: 1},
 			BorderColor: colors.Line(),
@@ -216,7 +216,7 @@ func layerPanelRow(cx *core.Scope, ed *Editor, layers func() []LayerInfo, name s
 		},
 		Else: func(cx *core.Scope) core.Node {
 			return core.View{
-				Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{
 					core.Text{
 						TestID:  "layers-name-" + name,

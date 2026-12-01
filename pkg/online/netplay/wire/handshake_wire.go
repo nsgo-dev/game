@@ -7,15 +7,16 @@ import (
 )
 
 const (
-	HandshakeHelloVersion uint8 = 1
+	HandshakeHelloVersion uint8 = 2
 )
 
-// HandshakeHello is the client-to-server version 1 connection handshake body following tag 0xA1.
+// HandshakeHello is the client-to-server version 2 connection handshake body following tag 0xA1.
 type HandshakeHello struct {
-	Nonce        [16]uint8
-	ResumePeer   uint32
-	ResumeSecret [16]uint8
-	Token        []byte
+	Nonce         [16]uint8
+	ResumePeer    uint32
+	ResumeSecret  [16]uint8
+	Token         []byte
+	ClientVersion string
 }
 
 // AppendHandshakeHello encodes m onto dst in wire format without allocating when dst has capacity.
@@ -30,6 +31,8 @@ func AppendHandshakeHello(dst []byte, m *HandshakeHello) []byte {
 	}
 	dst = binary.BigEndian.AppendUint16(dst, uint16(len(m.Token)))
 	dst = append(dst, m.Token...)
+	dst = append(dst, byte(len(m.ClientVersion)))
+	dst = append(dst, m.ClientVersion...)
 	return dst
 }
 
@@ -87,14 +90,35 @@ func DecodeHandshakeHello(src []byte, m *HandshakeHello) (int, error) {
 		}
 		off += blen
 	}
+	{
+		var rawLen uint64
+		if len(src)-off < 1 {
+			return 0, ErrShortBuffer
+		}
+		rawLen = uint64(src[off])
+		off++
+		if rawLen > 64 {
+			return 0, ErrLimitExceeded
+		}
+		if rawLen > uint64(len(src)-off) {
+			return 0, ErrShortBuffer
+		}
+		blen := int(rawLen)
+		if blen == 0 {
+			m.ClientVersion = ""
+		} else if len(m.ClientVersion) != blen || m.ClientVersion != string(src[off:off+blen]) {
+			m.ClientVersion = string(src[off : off+blen])
+		}
+		off += blen
+	}
 	return off, nil
 }
 
 const (
-	HandshakeWelcomeVersion uint8 = 1
+	HandshakeWelcomeVersion uint8 = 2
 )
 
-// HandshakeWelcome is the server-to-client version 1 acceptance body following tag 0xA2.
+// HandshakeWelcome is the server-to-client version 2 acceptance body following tag 0xA2.
 type HandshakeWelcome struct {
 	Nonce   [16]uint8
 	Peer    uint32
@@ -187,13 +211,15 @@ func DecodeHandshakeWelcome(src []byte, m *HandshakeWelcome) (int, error) {
 }
 
 const (
-	HandshakeRejectVersion uint8 = 1
+	HandshakeRejectVersion uint8 = 2
 )
 
-// HandshakeReject is the server-to-client version 1 rejection body following tag 0xA3.
+// HandshakeReject is the server-to-client version 2 rejection body following tag 0xA3.
 type HandshakeReject struct {
-	Nonce  [16]uint8
-	Reason string
+	Nonce             [16]uint8
+	Code              uint8
+	RetryAfterSeconds uint32
+	Reason            string
 }
 
 // AppendHandshakeReject encodes m onto dst in wire format without allocating when dst has capacity.
@@ -202,6 +228,8 @@ func AppendHandshakeReject(dst []byte, m *HandshakeReject) []byte {
 	for i := range m.Nonce {
 		dst = append(dst, byte(m.Nonce[i]))
 	}
+	dst = append(dst, byte(m.Code))
+	dst = binary.BigEndian.AppendUint32(dst, uint32(m.RetryAfterSeconds))
 	dst = binary.BigEndian.AppendUint16(dst, uint16(len(m.Reason)))
 	dst = append(dst, m.Reason...)
 	return dst
@@ -228,6 +256,16 @@ func DecodeHandshakeReject(src []byte, m *HandshakeReject) (int, error) {
 		m.Nonce[i] = src[off]
 		off++
 	}
+	if len(src)-off < 1 {
+		return 0, ErrShortBuffer
+	}
+	m.Code = src[off]
+	off++
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.RetryAfterSeconds = binary.BigEndian.Uint32(src[off : off+4])
+	off += 4
 	{
 		var rawLen uint64
 		if len(src)-off < 2 {
@@ -261,7 +299,7 @@ const (
 	HandshakeMessageTagReject uint8 = 163
 )
 
-// HandshakeMessage is a tag-discriminated version 1 connection handshake message.
+// HandshakeMessage is a tag-discriminated version 2 connection handshake message.
 type HandshakeMessage struct {
 	Tag     uint8
 	Hello   HandshakeHello

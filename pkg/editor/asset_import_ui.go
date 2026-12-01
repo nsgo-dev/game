@@ -98,7 +98,7 @@ func assetImportInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 			Children: []core.Node{
 				labelNode,
 				core.View{
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{right},
 				},
 			},
@@ -504,7 +504,7 @@ func imageImportFields(
 				Gap: 4,
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 						Children: []core.Node{
 							ui.NumberInput{
 								TestID:   "import-image-pivot-default-x",
@@ -528,7 +528,7 @@ func imageImportFields(
 						},
 					},
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 						Children: []core.Node{
 							ui.NumberInput{
 								TestID:   "import-image-pivot-default-y",
@@ -694,7 +694,7 @@ func imageImportFields(
 								Gap: 4,
 								Children: []core.Node{
 									core.View{
-										Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+										Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 										Children: []core.Node{
 											ui.NumberInput{
 												TestID:   "import-image-pivot-cell-x",
@@ -725,7 +725,7 @@ func imageImportFields(
 										},
 									},
 									core.View{
-										Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+										Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 										Children: []core.Node{
 											ui.NumberInput{
 												TestID:   "import-image-pivot-cell-y",
@@ -1209,7 +1209,7 @@ func imageImportFields(
 				Gap: 4,
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 						Children: []core.Node{
 							ui.Input{
 								TestID:      "import-image-point-add-name",
@@ -1274,7 +1274,7 @@ func imageImportFields(
 						Gap: 4,
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 								Children: []core.Node{
 									ui.NumberInput{
 										TestID:   "import-image-point-" + ptName + "-x",
@@ -1296,7 +1296,7 @@ func imageImportFields(
 								},
 							},
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 								Children: []core.Node{
 									ui.NumberInput{
 										TestID:   "import-image-point-" + ptName + "-y",
@@ -1927,7 +1927,7 @@ func creditImportSection(
 					},
 				},
 				core.View{
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{ctrl},
 				},
 			},

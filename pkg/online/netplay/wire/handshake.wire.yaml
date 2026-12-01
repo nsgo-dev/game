@@ -4,11 +4,11 @@ package: wire
 order: be
 messages:
   - name: HandshakeHello
-    doc: HandshakeHello is the client-to-server version 1 connection handshake body following tag 0xA1.
+    doc: HandshakeHello is the client-to-server version 2 connection handshake body following tag 0xA1.
     fields:
       - name: version
         type: u8
-        const: 1
+        const: 2
       - name: nonce
         type: array
         array:
@@ -25,12 +25,16 @@ messages:
         type: bytes
         length: u16
         maxLength: 4096
+      - name: client_version
+        type: string
+        length: u8
+        maxLength: 64
   - name: HandshakeWelcome
-    doc: HandshakeWelcome is the server-to-client version 1 acceptance body following tag 0xA2.
+    doc: HandshakeWelcome is the server-to-client version 2 acceptance body following tag 0xA2.
     fields:
       - name: version
         type: u8
-        const: 1
+        const: 2
       - name: nonce
         type: array
         array:
@@ -53,23 +57,27 @@ messages:
           count: 32
           of: u8
   - name: HandshakeReject
-    doc: HandshakeReject is the server-to-client version 1 rejection body following tag 0xA3.
+    doc: HandshakeReject is the server-to-client version 2 rejection body following tag 0xA3.
     fields:
       - name: version
         type: u8
-        const: 1
+        const: 2
       - name: nonce
         type: array
         array:
           count: 16
           of: u8
+      - name: code
+        type: u8
+      - name: retry_after_seconds
+        type: u32
       - name: reason
         type: string
         length: u16
         maxLength: 256
 unions:
   - name: HandshakeMessage
-    doc: HandshakeMessage is a tag-discriminated version 1 connection handshake message.
+    doc: HandshakeMessage is a tag-discriminated version 2 connection handshake message.
     discriminator:
       type: u8
     cases:

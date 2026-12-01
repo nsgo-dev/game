@@ -94,7 +94,7 @@ func startWhatHappensNextView(p theme.Palette, ed *Editor) core.Node {
 						Background:     p.LineRaised,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
@@ -114,7 +114,7 @@ func startWhatHappensNextView(p theme.Palette, ed *Editor) core.Node {
 						FontSize:   12.5,
 						FontWeight: core.FontWeightMedium,
 						Color:      p.TextPrimary,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -210,7 +210,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 							FontSize:   11.5,
 							FontFamily: core.FontMonospace,
 							Color:      p.TextMuted,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					specPanelButton(p, specPanelButtonSpec{
@@ -246,7 +246,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 						},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 4},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 4},
 								Children: []core.Node{
 									core.Text{
 										Content: ed.T("firstRun.connectTitle"),
@@ -319,7 +319,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 										Background:   dotBg,
 										BorderWidth:  5,
 										BorderColor:  p.Accent.Fg,
-										FlexShrink:   0,
+										FlexShrink:   core.NoShrink,
 									},
 								}
 							} else {
@@ -334,7 +334,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 										CornerRadius: 8,
 										BorderWidth:  1.5,
 										BorderColor:  dotEdge,
-										FlexShrink:   0,
+										FlexShrink:   core.NoShrink,
 									},
 								}
 							}
@@ -342,7 +342,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 							rowChildren := []core.Node{
 								radioDot,
 								core.View{
-									Style: core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2},
+									Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2},
 									Children: []core.Node{
 										core.Text{
 											Content: opt.Name,
@@ -463,7 +463,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 												Background:     p.Added.Fill,
 												AlignItems:     core.AlignCenter,
 												JustifyContent: core.JustifyCenter,
-												FlexShrink:     0,
+												FlexShrink:     core.NoShrink,
 											},
 											Children: []core.Node{specIcon(lucide.Check, 10, p.Added.Fg)},
 										}
@@ -475,7 +475,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 												CornerRadius: 7,
 												BorderWidth:  2,
 												BorderColor:  p.Accent.Fg,
-												FlexShrink:   0,
+												FlexShrink:   core.NoShrink,
 											},
 										}
 									}
@@ -499,7 +499,7 @@ func firstRunConnectInPlaceView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 												Content: s.Text,
 												Style: core.Style{
 													FlexGrow:   1,
-													FlexShrink: 1,
+													FlexShrink: core.Shrink(1),
 													FlexBasis:  core.Pt(0),
 													MinWidth:   core.Pt(0),
 													FontSize:   12.5,
@@ -1031,7 +1031,7 @@ func firstRunPlanView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 							Background:     p.LineRaised,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Text{
@@ -1134,7 +1134,7 @@ func firstRunPlanView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 			core.View{
 				Style: core.Style{
 					Height:         core.Pt(specHeaderHeight),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
@@ -1310,7 +1310,7 @@ func firstRunPlanView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 						TestID: "first-run-plan-agent-panel",
 						Style: core.Style{
 							Width:       core.Pt(380),
-							FlexShrink:  0,
+							FlexShrink:  core.NoShrink,
 							Background:  p.Panel,
 							Borders:     core.Edges{Left: 1},
 							BorderColor: p.Line,
@@ -1319,7 +1319,7 @@ func firstRunPlanView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core
 							core.View{
 								Style: core.Style{
 									Height:         core.Pt(specHeaderHeight),
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 									Direction:      core.Row,
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifySpaceBetween,
@@ -1600,7 +1600,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 						Background:     p.Added.Fill,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{specIcon(lucide.Check, 10, p.Added.Fg)},
 				}
@@ -1613,7 +1613,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 						CornerRadius: 7,
 						BorderWidth:  2,
 						BorderColor:  p.Agent.Fg,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				}
 			case FirstRunBuildStageFail:
@@ -1628,7 +1628,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 						BorderColor:    p.Removed.Edge,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{specIcon(lucide.X, 10, p.Removed.Fg)},
 				}
@@ -1641,7 +1641,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 						CornerRadius: 7,
 						BorderWidth:  1.5,
 						BorderColor:  p.LineRaised,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				}
 			}
@@ -1882,7 +1882,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 			core.View{
 				Style: core.Style{
 					Height:         core.Pt(specHeaderHeight),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
@@ -1960,7 +1960,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 				TestID: "first-run-build-stage-bar",
 				Style: core.Style{
 					Height:      core.Pt(44),
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Direction:   core.Row,
 					AlignItems:  core.AlignCenter,
 					Gap:         8,
@@ -1996,7 +1996,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 						TestID: "first-run-build-agent-panel",
 						Style: core.Style{
 							Width:       core.Pt(340),
-							FlexShrink:  0,
+							FlexShrink:  core.NoShrink,
 							Background:  p.Panel,
 							Borders:     core.Edges{Left: 1},
 							BorderColor: p.Line,
@@ -2005,7 +2005,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 							core.View{
 								Style: core.Style{
 									Height:         core.Pt(specHeaderHeight),
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 									Direction:      core.Row,
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifySpaceBetween,
@@ -2048,7 +2048,7 @@ func firstRunBuildingView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 											Direction:      core.Row,
 											AlignItems:     core.AlignCenter,
 											JustifyContent: core.JustifySpaceBetween,
-											FlexShrink:     0,
+											FlexShrink:     core.NoShrink,
 										},
 										Children: []core.Node{
 											core.Text{
@@ -2241,7 +2241,7 @@ func firstRunReviewView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							Background:     p.Added.Fill,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Text{
@@ -2381,7 +2381,7 @@ func firstRunReviewView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 			core.View{
 				Style: core.Style{
 					Height:         core.Pt(specHeaderHeight),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
@@ -2412,7 +2412,7 @@ func firstRunReviewView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 				TestID: "first-run-review-plan-bar",
 				Style: core.Style{
 					MinHeight:   core.Pt(36),
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Direction:   core.Row,
 					Wrap:        core.Wrap,
 					AlignItems:  core.AlignCenter,
@@ -2437,7 +2437,7 @@ func firstRunReviewView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 						TestID: "first-run-review-changes",
 						Style: core.Style{
 							Width:       core.Pt(260),
-							FlexShrink:  0,
+							FlexShrink:  core.NoShrink,
 							Background:  p.Bg,
 							Borders:     core.Edges{Right: 1},
 							BorderColor: p.Line,

@@ -162,7 +162,7 @@ func (p *play) onMouseUp(ev core.MouseButtonEvent) {
 func (p *play) view(cx *core.Scope) core.Node {
 	root := core.View{
 		TestID:      "game-view",
-		Style:       core.Style{FlexGrow: 1, FlexShrink: 1, Background: skyColor, Overflow: core.Hidden},
+		Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
 		OnMouseDown: p.onMouseDown,
 		OnMouseMove: p.onMouseMove,
 		OnMouseUp:   p.onMouseUp,

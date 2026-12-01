@@ -182,7 +182,7 @@ func diskComparePanelView(_ *core.Scope, ed *Editor, conflict DiskConflict, colo
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{Gap: 2, FlexGrow: 1, FlexShrink: 1},
+					Style: core.Style{Gap: 2, FlexGrow: 1, FlexShrink: core.Shrink(1)},
 					Children: []core.Node{
 						core.Text{
 							Content: ent.ObjectName,

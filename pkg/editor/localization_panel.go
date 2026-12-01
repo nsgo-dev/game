@@ -863,7 +863,7 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				Background:   bg,
 				BorderWidth:  1,
 				BorderColor:  border,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			}
 		},
 		Children: []core.Node{
@@ -1015,7 +1015,7 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				OnPress: ed.ClearLocalizationError,
 			})
 			return core.View{
-				Style: core.Style{Padding: core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16}, FlexShrink: 0},
+				Style: core.Style{Padding: core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16}, FlexShrink: core.NoShrink},
 				Children: []core.Node{
 					specStatusBanner(p, "l10n-error", false, "", func() string {
 						_ = rev.Get()

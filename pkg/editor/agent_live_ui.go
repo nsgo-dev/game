@@ -658,7 +658,7 @@ func inspectorAgentWorkingBannerView(cx *core.Scope, ed *Editor, rev *core.Signa
 				},
 				Children: []core.Node{
 					core.Canvas{
-						Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: 0},
+						Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: core.NoShrink},
 						Draw: func(d *core.Drawing, _ core.Size) {
 							p := ed.Palette(cx)
 							d.SetFillColor(p.Agent.Fg).BeginPath().
@@ -674,7 +674,7 @@ func inspectorAgentWorkingBannerView(cx *core.Scope, ed *Editor, rev *core.Signa
 						Style: core.Style{
 							FontSize:   11.5,
 							FontWeight: 500,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 						StyleFunc: func() core.Style {
 							return core.Style{Color: ed.Palette(cx).TextSecondary}

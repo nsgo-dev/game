@@ -149,7 +149,7 @@ func (s *Server) checkPermission(ctx context.Context, t Tool, args json.RawMessa
 	)
 	runOnEditor := func(fn func(ed *editor.Editor) error) error {
 		if onEditor {
-			return s.asAgent(fn)
+			return s.asAgent(ctx, fn)
 		}
 		return s.Editor(ctx, fn)
 	}

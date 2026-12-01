@@ -482,7 +482,7 @@ func viewportOverlayRowView(ed *Editor, rev *core.Signal[uint64], p theme.Palett
 		Style: core.Style{
 			Width:      core.Pt(16),
 			Height:     core.Pt(10),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			w, h := float32(size.Width), float32(size.Height)

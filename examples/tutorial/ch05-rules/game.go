@@ -155,7 +155,7 @@ func (s *starCatcher) view() core.Node {
 	}
 	s.actions.Attach(&field)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: barColor},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: barColor},
 		Children: []core.Node{
 			field,
 			s.hud(),

@@ -76,7 +76,7 @@ func mergeDriverBannerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 							Children: []core.Node{
 								ui.Icon(lucide.GitMerge, 14, colors.Warn),
 								core.View{
-									Style:    core.Style{Gap: 2, FlexShrink: 1},
+									Style:    core.Style{Gap: 2, FlexShrink: core.Shrink(1)},
 									Children: msgChildren,
 								},
 							},

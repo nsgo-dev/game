@@ -8,7 +8,7 @@ Plain tilemap layers emitted one image operation per visible tile, even when com
 
 ## Decision
 
-`Tilemap.SetAtlasBatching(true)` enables `DrawAtlas` runs for compatible plain tiles in orthogonal, projected and chunked layers. Tinted, flipped, animated and incompatible image runs flush separately, while the default keeps legacy operation ordering.
+`Tilemap.SetAtlasBatching(true)` enables `DrawAtlas` runs for compatible tiles in orthogonal, projected and chunked layers. Tinted and flipped tiles flush separately, while animated tiles use their current frame rectangles and remain batchable when they share the same texture.
 
 ## Alternatives considered
 

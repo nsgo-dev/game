@@ -49,7 +49,7 @@ func TestHandshakeMessagesRoundTrip(t *testing.T) {
 		t.Fatalf("welcome round trip = %+v, %v", gw, err)
 	}
 
-	_, err = decodeServerHandshake(encodeReject(h.nonce, "bad token", 0))
+	_, err = decodeServerHandshake(encodeReject(h.nonce, RejectInvalidToken, "bad token", 0, 0))
 	var rej *RejectError
 	if !errors.As(err, &rej) || rej.Reason != "bad token" || !errors.Is(err, ErrRejected) {
 		t.Fatalf("reject = %v", err)
@@ -81,7 +81,7 @@ func TestHandshakeRejectsMalformedMessages(t *testing.T) {
 		"peer zero":   encodeWelcome(welcome{peer: 0, server: 1}),
 		"same as srv": encodeWelcome(welcome{peer: 1, server: 1}),
 		"bad flag":    func() []byte { b := bytes.Clone(w); b[26] = 2; return b }(),
-		"reject len":  func() []byte { b := encodeReject([16]byte{}, "x", 0); b[19] = 5; return b }(),
+		"reject len":  func() []byte { b := encodeReject([16]byte{}, RejectInvalidToken, "x", 0, 0); b[23] = 5; return b }(),
 	} {
 		if _, err := decodeServerHandshake(b); !errors.Is(err, ErrInvalidPacket) {
 			t.Errorf("%s: decodeServerHandshake = %v, want ErrInvalidPacket", name, err)
@@ -91,10 +91,10 @@ func TestHandshakeRejectsMalformedMessages(t *testing.T) {
 
 func TestRejectNeverOutgrowsTheHello(t *testing.T) {
 	long := strings.Repeat("r", 1000)
-	if b := encodeReject([16]byte{}, long, udpMinHello); len(b) != udpMinHello {
+	if b := encodeReject([16]byte{}, RejectInvalidToken, long, 0, udpMinHello); len(b) != udpMinHello {
 		t.Fatalf("limited reject = %d bytes, want %d", len(b), udpMinHello)
 	}
-	if b := encodeReject([16]byte{}, long, 0); len(b) != hsRejectHeader+hsMaxReason {
+	if b := encodeReject([16]byte{}, RejectInvalidToken, long, 0, 0); len(b) != hsRejectHeader+hsMaxReason {
 		t.Fatalf("unlimited reject = %d bytes, want reason capped at %d", len(b), hsMaxReason)
 	}
 	if hsWelcomeSize > udpMinHello {
@@ -322,7 +322,7 @@ func TestAcceptServerHandshake(t *testing.T) {
 		t.Fatalf("welcome for another hello = %v, want ErrInvalidPacket", err)
 	}
 	var rej *RejectError
-	if _, err := acceptServerHandshake(encodeReject(nonce, reasonServerFull, 0), nonce); !errors.As(err, &rej) || rej.Reason != reasonServerFull {
+	if _, err := acceptServerHandshake(encodeReject(nonce, RejectInvalidToken, reasonServerFull, 0, 0), nonce); !errors.As(err, &rej) || rej.Reason != reasonServerFull {
 		t.Fatalf("reject = %v", err)
 	}
 	if _, err := acceptServerHandshake(encodeWireFrame(ChannelReliableOrdered, 1, []byte("game")), nonce); !errors.Is(err, ErrInvalidPacket) {
@@ -363,7 +363,7 @@ func FuzzDecodeHello(f *testing.F) {
 
 func FuzzDecodeServerHandshake(f *testing.F) {
 	f.Add(encodeWelcome(welcome{peer: 2, server: 1}))
-	f.Add(encodeReject([16]byte{1}, "no", 0))
+	f.Add(encodeReject([16]byte{1}, RejectInvalidToken, "no", 0, 0))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		w, err := decodeServerHandshake(b)
 		if err != nil {

@@ -103,7 +103,7 @@ func agentImagePreviewPopover(ed *Editor, p theme.Palette) core.Node {
 					Content: target.Name,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontSize:   13,
 						FontWeight: 600,
@@ -117,7 +117,7 @@ func agentImagePreviewPopover(ed *Editor, p theme.Palette) core.Node {
 						FontSize:   11.5,
 						FontFamily: core.FontMonospace,
 						Color:      p.TextFaint,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 			},
@@ -233,7 +233,7 @@ func agentBriefPreviewPopover(ed *Editor, p theme.Palette) core.Node {
 							BorderWidth:  1,
 							BorderColor:  p.LineRaised,
 							Overflow:     core.Hidden,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Image{
@@ -250,7 +250,7 @@ func agentBriefPreviewPopover(ed *Editor, p theme.Palette) core.Node {
 					core.View{
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							Gap:        2,
 						},
@@ -326,7 +326,7 @@ func agentPinNoticeCardView(ed *Editor, p theme.Palette) core.Node {
 					Content: sign,
 					Style: core.Style{
 						Width:      core.Pt(10),
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 						FontFamily: core.FontMonospace,
 						FontSize:   11,
 						Color:      signCol,
@@ -336,7 +336,7 @@ func agentPinNoticeCardView(ed *Editor, p theme.Palette) core.Node {
 					Content: line.Text,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontFamily: core.FontMonospace,
 						FontSize:   11,
@@ -354,7 +354,7 @@ func agentPinNoticeCardView(ed *Editor, p theme.Palette) core.Node {
 				Width:      core.Pt(14),
 				Height:     core.Pt(14),
 				Color:      p.Added.Fg,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		},
 		core.Text{
@@ -362,7 +362,7 @@ func agentPinNoticeCardView(ed *Editor, p theme.Palette) core.Node {
 			Content: fmt.Sprintf("%s %s", ed.T("agent.ref.pinned"), notice.Name),
 			Style: core.Style{
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				FontSize:   12.5,
 				FontWeight: 500,
@@ -548,7 +548,7 @@ func agentAttachErrorBannerView(ed *Editor, p theme.Palette) core.Node {
 					Width:      core.Pt(14),
 					Height:     core.Pt(14),
 					Color:      p.Removed.Fg,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.Text{
@@ -556,7 +556,7 @@ func agentAttachErrorBannerView(ed *Editor, p theme.Palette) core.Node {
 				Content: msg,
 				Style: core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					FontSize:   11.5,
 					Color:      p.Removed.Fg,
@@ -573,7 +573,7 @@ func agentAttachErrorBannerView(ed *Editor, p theme.Palette) core.Node {
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 					FocusVisible:   p.FocusRing(2),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				OnPress: func(core.PressEvent) {
 					ed.DismissAgentAttachError()
@@ -636,7 +636,7 @@ func agentAttachedImageChipsView(ed *Editor, p theme.Palette) []core.Node {
 				CornerRadius:   6,
 				Background:     pinBg,
 				FocusVisible:   p.FocusRing(2),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			OnPress: func(core.PressEvent) {
 				if item.Pinned {
@@ -652,7 +652,7 @@ func agentAttachedImageChipsView(ed *Editor, p theme.Palette) []core.Node {
 						Width:      core.Pt(11),
 						Height:     core.Pt(11),
 						Color:      pinFg,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 				core.Text{
@@ -724,7 +724,7 @@ func agentAttachedImageChipsView(ed *Editor, p theme.Palette) []core.Node {
 								CornerRadius: 4,
 								Background:   p.Inset,
 								Overflow:     core.Hidden,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							},
 							Children: []core.Node{
 								core.Image{
@@ -763,7 +763,7 @@ func agentAttachedImageChipsView(ed *Editor, p theme.Palette) []core.Node {
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
 						FocusVisible:   p.FocusRing(2),
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					OnPress: func(core.PressEvent) {
 						ed.RemoveAgentReferenceImage(item.ID)
@@ -819,7 +819,7 @@ func agentBriefAlwaysChipView(ed *Editor, p theme.Palette, chipID string) core.N
 				Width:      core.Pt(10),
 				Height:     core.Pt(10),
 				Color:      textCol,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 			},
 		},
 		core.Text{
@@ -901,7 +901,7 @@ func agentAttachImageButtonView(ed *Editor, p theme.Palette) core.Node {
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
 			FocusVisible:   p.FocusRing(2),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		OnPress: func(core.PressEvent) {
 			ed.PickAndAttachAgentReferenceImages()
@@ -940,7 +940,7 @@ func agentTurnImagesRowView(turnIdx int, imgs []AgentReferenceImage, p theme.Pal
 				BorderWidth:  1,
 				BorderColor:  p.LineRaised,
 				Overflow:     core.Hidden,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Image{

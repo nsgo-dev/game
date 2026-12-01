@@ -219,7 +219,7 @@ func modelListView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.No
 						},
 					},
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								Content: m.Name(),
@@ -381,11 +381,11 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 						SVG: lucide.Sparkles(),
 						StyleFunc: func() core.Style {
 							cur := ed.Palette(cx)
-							return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: cur.Agent.Fg, FlexShrink: 0}
+							return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: cur.Agent.Fg, FlexShrink: core.NoShrink}
 						},
 					},
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 						Children: []core.Node{
 							core.Dynamic(func(cx *core.Scope) core.Node {
 								ph := promptPlaceholder.Get()
@@ -416,7 +416,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 								Direction:      core.Row,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 								FocusVisible:   cur.FocusRing(2),
 							}
 						},
@@ -473,7 +473,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 					return core.Style{
 						Width:          core.Pt(88),
 						Height:         core.Pt(68),
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyEnd,
 						Gap:            4,
@@ -587,7 +587,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 			}
 			return core.Style{
 				Height:         core.Pt(68),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
@@ -616,7 +616,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 				SVG: lucide.Sparkles(),
 				StyleFunc: func() core.Style {
 					p := ed.Palette(cx)
-					return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: p.Agent.Fg, FlexShrink: 0}
+					return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: p.Agent.Fg, FlexShrink: core.NoShrink}
 				},
 			},
 			core.Text{
@@ -638,7 +638,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 			p := ed.Palette(cx)
 			return core.Style{
 				Height:      core.Pt(88),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Gap:         8,
@@ -652,7 +652,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 			core.View{
 				Style: core.Style{
 					Width:      core.Pt(64),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					Gap:        4,
 				},
 				Children: []core.Node{
@@ -685,7 +685,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 				Horizontal: true,
 				Style: core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					Height:     core.Pt(76),
 				},
@@ -701,7 +701,7 @@ func Viewport3DModelsStripView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 	}
 
 	return ownDragArea(cx, core.View{
-		Style: core.Style{FlexShrink: 1, MinHeight: core.Pt(0), Overflow: core.Hidden},
+		Style: core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Overflow: core.Hidden},
 		Children: []core.Node{
 			promptBar,
 			strip,
@@ -880,7 +880,7 @@ func inspectorModel3DSections(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 											Height:       core.Pt(44),
 											CornerRadius: 6,
 											Background:   p.Inset,
-											FlexShrink:   0,
+											FlexShrink:   core.NoShrink,
 										}
 									},
 									Draw: func(d *core.Drawing, size core.Size) {
@@ -900,7 +900,7 @@ func inspectorModel3DSections(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 									},
 								},
 								core.View{
-									Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+									Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 									Children: []core.Node{
 										core.Text{
 											TestID:   "inspector-model-path",
@@ -969,7 +969,7 @@ func inspectorModel3DSections(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 							p := ed.Palette(cx)
 							return core.Style{
 								Width:      core.Pt(68),
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 								FontSize:   12,
 								Color:      p.TextMuted,
 							}
@@ -978,7 +978,7 @@ func inspectorModel3DSections(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 					core.Canvas{
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(32),
 							Height:     core.Pt(16),
 						},
@@ -1009,7 +1009,7 @@ func inspectorModel3DSections(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 							p := ed.Palette(cx)
 							return core.Style{
 								Width:      core.Pt(34),
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 								FontFamily: core.FontMonospace,
 								FontSize:   11.5,
 								Color:      p.TextSecondary,
@@ -1180,7 +1180,7 @@ func inspectorModel3DSections(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 					SVG: lucide.Sparkles(),
 					StyleFunc: func() core.Style {
 						p := ed.Palette(cx)
-						return core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: p.Agent.Fg, FlexShrink: 0}
+						return core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: p.Agent.Fg, FlexShrink: core.NoShrink}
 					},
 				},
 				core.Text{

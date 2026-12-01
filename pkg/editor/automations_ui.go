@@ -119,7 +119,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 							Children: []core.Node{
 								core.Text{
 									Content: ed.T("settings.automations.heldTitle"),
@@ -161,7 +161,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 							Children: []core.Node{
 								core.Text{
 									Content: ed.T("settings.automations.pausedTitle"),
@@ -244,7 +244,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 						core.View{
 							Style: core.Style{
 								Width:      core.Pt(196),
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 								Gap:        2,
 							},
 							Children: whenChildren,
@@ -254,13 +254,13 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 							Style: core.Style{
 								FontSize:   12.5,
 								Color:      p.TextFaint,
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 							},
 						},
 						core.View{
 							Style: core.Style{
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								MinWidth:   core.Pt(0),
 								Gap:        3,
 							},
@@ -367,7 +367,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 						CornerRadius: 8,
 						BorderWidth:  1,
 						BorderColor:  p.LineRaised,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 						FocusVisible: focusRing,
 					},
 					OnPress: func() {
@@ -523,7 +523,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 			TestID: "settings-agent-card",
 			Style: core.Style{
 				Width:       core.Pt(280),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -544,7 +544,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 								Height:       core.Pt(7),
 								CornerRadius: 4,
 								Background:   p.Agent.Fg,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							},
 						},
 						core.Text{

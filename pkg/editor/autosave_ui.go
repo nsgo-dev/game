@@ -51,7 +51,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 					Background:   prob.Fill,
 					BorderWidth:  1,
 					BorderColor:  prob.Edge,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Icon{
@@ -60,7 +60,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 							Width:      core.Pt(13),
 							Height:     core.Pt(13),
 							Color:      prob.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -75,7 +75,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 							FontSize:   11.5,
 							Color:      p.TextPrimary,
 							MaxWidth:   core.Pt(360),
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 					},
 					ui.Button{
@@ -140,7 +140,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 					Gap:        8,
 					Height:     core.Pt(22),
 					Padding:    core.Symmetric(0, 8),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Canvas{
@@ -148,7 +148,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 						Style: core.Style{
 							Width:      core.Pt(12),
 							Height:     core.Pt(12),
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 						Draw: func(d *core.Drawing, size core.Size) {
 							cx := float32(size.Width) / 2
@@ -190,7 +190,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 						Gap:        6,
 						Height:     core.Pt(22),
 						Padding:    core.Symmetric(0, 6),
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Icon{
@@ -199,7 +199,7 @@ func saveStatusBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 								Width:      core.Pt(13),
 								Height:     core.Pt(13),
 								Color:      p.Added.Fg,
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 							},
 						},
 						core.Text{

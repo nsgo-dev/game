@@ -226,7 +226,7 @@ func mergeHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *core
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
 				Height:         core.Pt(44),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Padding:        core.Symmetric(0, 12),
 				Gap:            12,
 				Background:     p.Bg,
@@ -398,7 +398,7 @@ func mergeSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *cor
 								Style: core.Style{
 									Width:        core.Pt(7),
 									Height:       core.Pt(7),
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 									CornerRadius: 2,
 									Background:   dotColor,
 								},
@@ -471,7 +471,7 @@ func mergeSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *cor
 						Style: core.Style{
 							Width:        core.Pt(8),
 							Height:       core.Pt(8),
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 							CornerRadius: 2,
 							BorderWidth:  1.5,
 							BorderColor:  markColor,
@@ -506,7 +506,7 @@ func mergeSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *cor
 			TestID: "merge-sidebar",
 			Style: core.Style{
 				Width:       core.Pt(300),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Height:      core.Pct(100),
 				Background:  p.Bg,
 				Borders:     core.Edges{Right: 1},
@@ -867,7 +867,7 @@ func mergeCenterView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *core
 					Style: core.Style{
 						Direction:  core.Row,
 						Gap:        12,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 					Children: []core.Node{
 						sideCard("merge-card-mine", "merge-canvas-mine", mineHeading, sess.Mine, focusedChoice == MergeChoiceMine, sess.MineDoc, sess.mineBuilt, "mine", func() {
@@ -895,7 +895,7 @@ func mergeCenterView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *core
 								Direction:  core.Row,
 								AlignItems: core.AlignCenter,
 								Gap:        8,
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 							},
 							Children: append([]core.Node{
 								core.Text{
@@ -959,7 +959,7 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 			return core.View{
 				Style: core.Style{
 					Width:       core.Pt(400),
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Background:  p.Panel,
 					Borders:     core.Edges{Left: 1},
 					BorderColor: p.Line,
@@ -1010,7 +1010,7 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 							Style: core.Style{
 								Width:          core.Pt(16),
 								Height:         core.Pt(16),
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 								CornerRadius:   8,
 								BorderWidth:    1.5,
 								BorderColor:    radioBorder,
@@ -1069,7 +1069,7 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 							Style: core.Style{
 								Width:      core.Pt(13),
 								Height:     core.Pt(13),
-								FlexShrink: 0,
+								FlexShrink: core.NoShrink,
 								Margin:     core.Edges{Top: 2},
 								Color:      p.Agent.Fg,
 							},
@@ -1386,7 +1386,7 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 			TestID: "merge-inspector",
 			Style: core.Style{
 				Width:       core.Pt(400),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Height:      core.Pct(100),
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
@@ -1399,7 +1399,7 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 						Direction:   core.Row,
 						AlignItems:  core.AlignCenter,
 						Height:      core.Pt(44),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Padding:     core.Symmetric(0, 16),
 						Gap:         8,
 						Borders:     core.Edges{Bottom: 1},

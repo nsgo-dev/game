@@ -170,7 +170,7 @@ func TestHUD3DWrapMouseDownMoveAndTouchPassThrough(t *testing.T) {
 
 		view3D := core.View{
 			TestID: "viewport3d",
-			Style:  core.Style{FlexGrow: 1, FlexShrink: 1},
+			Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 			OnPress: func(core.PressEvent) {
 				scenePresses++
 			},
@@ -190,7 +190,7 @@ func TestHUD3DWrapMouseDownMoveAndTouchPassThrough(t *testing.T) {
 				gpu.View(cx, gpu.ViewProps{
 					TestID:      "gpu-surface",
 					DepthFormat: gpu.FormatDepth24Plus,
-					Style:       core.Style{FlexGrow: 1, FlexShrink: 1},
+					Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 				}),
 			},
 		}

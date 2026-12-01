@@ -108,7 +108,7 @@ Top-level keys:
 
 ### Constant fields (`const`)
 
-Setting `const` on an unsigned integer, `bits`, or enum field emits a generated Go constant (`<Message><Field>`), omits the field from the struct, writes the constant value automatically in `AppendX`, and verifies it in `DecodeX` (returning `ErrInvalidConst` on mismatch). `pkg/net` uses this for fixed protocol headers such as `HandshakeHello.version = 1` and `RelayFrame.version = 1`.
+Setting `const` on an unsigned integer, `bits`, or enum field emits a generated Go constant (`<Message><Field>`), omits the field from the struct, writes the constant value automatically in `AppendX`, and verifies it in `DecodeX` (returning `ErrInvalidConst` on mismatch). `pkg/net` uses this for fixed protocol headers such as `HandshakeHello.version = 2` and `RelayFrame.version = 1`.
 
 ### Bit packing and `qfloat` alignment
 
@@ -209,7 +209,7 @@ Every existing `pkg/online/netplay` wire format is described verbatim under `pkg
 | --- | --- | --- |
 | `transport.wire.yaml` | `be` | `Channel`, `TransportFrame` (`channel(1) seq(4) payload`), `UDPPeerFrame` (`from(4) channel(1) seq(4) payload`) |
 | `udp_sealed.wire.yaml` | `be` | `UDPDatagramType` (`0xB1`..`0xB7`), `UDPSealedDatagram` (`type(1) peer(4) seq(4) channel(1) sealed`, ChaCha20-Poly1305 ciphertext + 16-byte tag) |
-| `handshake.wire.yaml` | `be` | `HandshakeMessage` (`0xA1` `HandshakeHello`, `0xA2` `HandshakeWelcome`, `0xA3` `HandshakeReject`, version 1) |
+| `handshake.wire.yaml` | `be` | `HandshakeMessage` (`0xA1` `HandshakeHello`, `0xA2` `HandshakeWelcome`, `0xA3` `HandshakeReject`, version 2) |
 | `relay.wire.yaml` | `be` | `RelayFrame` (version 1), `RelayMembers` (`0x01`), `RelayBody` (`0x01` `RelayUnreliable`, `0x02` `RelayReliable`, `0x03` `RelayAck`) |
 | `replication.wire.yaml` | `le` | `EntityRecord` (delta-masked fields), `ReplicationMessage` (nibble version 2 + types `1..5`: `SnapshotFull`, `SnapshotDelta`, `SnapshotAck`, `ResyncRequest`, `SnapshotFullPart`) |
 | `rollback.wire.yaml` | `be` | `InputFrame` (20 bytes), `RollbackMessage` (tags `10..12`: `SingleInput`, `InputBundle`, `ChecksumMsg`) |

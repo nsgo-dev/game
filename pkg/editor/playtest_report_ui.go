@@ -162,7 +162,7 @@ func playtestHeaderView(ed *Editor, sess *PlaytestReportSession, entry *Playtest
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Height:      core.Pt(52),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.Symmetric(0, 16),
 			Gap:         12,
 			Background:  p.Bg,
@@ -394,7 +394,7 @@ func playtestBotProfileView(ed *Editor, sess *PlaytestReportSession, entry *Play
 			Style: core.Style{
 				FontSize:   12.5,
 				Color:      p.TextMuted,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 			},
 		},
 		core.View{Style: core.Style{FlexGrow: 1}},
@@ -410,7 +410,7 @@ func playtestBotProfileView(ed *Editor, sess *PlaytestReportSession, entry *Play
 				Direction:    core.Row,
 				AlignItems:   core.AlignCenter,
 				Height:       core.Pt(28),
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 				Gap:          8,
 				Padding:      core.Edges{Left: 12, Right: 4},
 				CornerRadius: 8,
@@ -469,7 +469,7 @@ func playtestBotProfileView(ed *Editor, sess *PlaytestReportSession, entry *Play
 		Role:   core.RoleRegion,
 		Label:  ed.T("playtestReport.botProfileLabel"),
 		Style: core.Style{
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.Symmetric(12, 16),
 			Gap:         8,
 			Background:  p.Panel,
@@ -539,7 +539,7 @@ func playtestDrawersView(ed *Editor, sess *PlaytestReportSession, p theme.Palett
 				Role:   core.RoleRegion,
 				Label:  ed.T("playtestReport.reviewProposalDrawerLabel"),
 				Style: core.Style{
-					FlexShrink:  0,
+					FlexShrink:  core.NoShrink,
 					Padding:     core.Symmetric(12, 16),
 					Gap:         8,
 					Background:  p.Raised,
@@ -667,7 +667,7 @@ func playtestDrawersView(ed *Editor, sess *PlaytestReportSession, p theme.Palett
 			Role:   core.RoleRegion,
 			Label:  ed.T("playtestReport.configPreviewLabel"),
 			Style: core.Style{
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Padding:     core.Symmetric(12, 16),
 				Gap:         8,
 				Background:  p.Raised,
@@ -792,7 +792,7 @@ func playtestMetricCardsRowView(ed *Editor, cards []PlaytestMetricCard, p theme.
 		Style: core.Style{
 			Direction:  core.Row,
 			Height:     core.Pt(132),
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 			Gap:        16,
 		},
 		Children: nodes,
@@ -872,7 +872,7 @@ func playtestMetricCardView(c PlaytestMetricCard, p theme.Palette) core.Node {
 							Direction:    core.Row,
 							AlignItems:   core.AlignCenter,
 							Height:       core.Pt(20),
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 							Gap:          4,
 							Padding:      core.Symmetric(0, 8),
 							CornerRadius: 10,
@@ -916,7 +916,7 @@ func playtestMetricCardView(c PlaytestMetricCard, p theme.Palette) core.Node {
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							FontSize:   11.5,
 							Color:      p.TextMuted,
 						},
@@ -927,7 +927,7 @@ func playtestMetricCardView(c PlaytestMetricCard, p theme.Palette) core.Node {
 						Style: core.Style{
 							FontFamily: core.FontMonospace,
 							FontSize:   11.5,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 							Color:      p.TextFaint,
 						},
 					},
@@ -960,7 +960,7 @@ func playtestChartCardView(ed *Editor, spec PlaytestChartSpec, p theme.Palette) 
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Gap:            12,
 				},
 				Children: []core.Node{
@@ -1114,7 +1114,7 @@ func playtestAgentReadCardView(ed *Editor, sess *PlaytestReportSession, entry *P
 					Style: core.Style{
 						FontSize:   11.5,
 						Color:      p.TextSecondary,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 					},
 				},
 			},

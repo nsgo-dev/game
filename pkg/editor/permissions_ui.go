@@ -257,7 +257,7 @@ func permissionsSidebarView(cx *core.Scope, ed *Editor, railKey *core.Memo[permi
 			Label:  ed.T("permissions.settingsTitle"),
 			Style: core.Style{
 				Width:       core.Pt(264),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Right: 1},
 				BorderColor: p.Line,
@@ -481,7 +481,7 @@ func permissionsMainPaneView(
 
 		headerChildren := []core.Node{
 			core.View{
-				Style: core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 4},
+				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 4},
 				Children: []core.Node{
 					core.Text{
 						TestID:  "perm-page-title",
@@ -505,7 +505,7 @@ func permissionsMainPaneView(
 					BorderColor:    p.Accent.Edge,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 				},
 				Children: []core.Node{
 					core.Text{
@@ -990,7 +990,7 @@ func permissionsMainPaneView(
 					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 							Children: []core.Node{
 								core.Text{
 									Content: title,
@@ -1136,7 +1136,7 @@ func permissionsMainPaneView(
 				Children: []core.Node{
 					specYouOnlyPill(p, "perm-you-only-domains-badge", ed.T("settings.policyYouOnly")),
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								Content: ed.T("permissions.youOnlyDomains"),
@@ -1241,7 +1241,7 @@ func permissionsAgentRailView(cx *core.Scope, ed *Editor, railKey *core.Memo[per
 			TestID: "permissions-agent-rail",
 			Style: core.Style{
 				Width:       core.Pt(300),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -1287,7 +1287,7 @@ func permissionsBlockedCardNode(p theme.Palette, ed *Editor, step BlockedPermiss
 							Background:     p.LineRaised,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Icon{
@@ -1298,7 +1298,7 @@ func permissionsBlockedCardNode(p theme.Palette, ed *Editor, step BlockedPermiss
 					},
 					core.Text{
 						Content: ed.T("permissions.blockedPrefix", l10n.Param("summary", step.Summary)),
-						Style:   core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Color: p.TextPrimary, FontSize: 12, FontWeight: 500},
+						Style:   core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Color: p.TextPrimary, FontSize: 12, FontWeight: 500},
 					},
 				},
 			},
@@ -1322,7 +1322,7 @@ func permissionsBlockedCardNode(p theme.Palette, ed *Editor, step BlockedPermiss
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								Content: ruleSummary,
@@ -1336,7 +1336,7 @@ func permissionsBlockedCardNode(p theme.Palette, ed *Editor, step BlockedPermiss
 					},
 					core.Icon{
 						SVG:   lucide.ChevronRight(),
-						Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), FlexShrink: 0, Color: p.TextFaint},
+						Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), FlexShrink: core.NoShrink, Color: p.TextFaint},
 					},
 				},
 			},

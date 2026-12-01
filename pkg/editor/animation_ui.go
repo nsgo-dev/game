@@ -211,7 +211,7 @@ func animationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 				FontSize:    11.5,
 				FontVariant: core.FontTabularNums,
 				Color:       p.TextMuted,
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 			},
 		},
 		core.View{Style: core.Style{FlexGrow: 1}},
@@ -504,7 +504,7 @@ func animationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		Style: core.Style{
 			Padding:    core.Symmetric(specSpace8, specSpace16),
 			Gap:        specSpace8,
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Children: []core.Node{
 			scrubber,
@@ -891,7 +891,7 @@ func trackLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 					FontFamily: core.FontMonospace,
 					FontSize:   11.5,
 					Color:      p.TextSecondary,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.View{
@@ -952,7 +952,7 @@ func frameTrackLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signa
 				Height:       core.Pt(28),
 				Background:   p.Bg,
 				CornerRadius: 4,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 			Draw: func(d *core.Drawing, size core.Size) {
 				if !hasEntry {
@@ -1043,7 +1043,7 @@ func frameTrackLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signa
 					FontFamily: core.FontMonospace,
 					FontSize:   11.5,
 					Color:      p.TextSecondary,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.View{
@@ -1142,7 +1142,7 @@ func eventLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace8,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					specIcon(lucide.Sparkles, 13, p.Warning.Fg),
