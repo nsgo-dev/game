@@ -664,7 +664,7 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 						// or the split charts + KPIs + zones/monitors view.
 						core.Dynamic(func(cx *core.Scope) core.Node {
 							if isProfilesTab.Get() {
-								return profilesMainView(st, p, snap)
+								return profilesMainView(cx, st, p, snap)
 							}
 							return core.View{
 								Style: core.Style{
@@ -2031,22 +2031,8 @@ func snapshotsEqual(a, b Snapshot) bool {
 		!slices.Equal(a.Zones, b.Zones) {
 		return false
 	}
-	if (a.Profile == nil) != (b.Profile == nil) {
+	if !profileResultsEqual(a.Profile, b.Profile) {
 		return false
-	}
-	if a.Profile != nil {
-		pa, pb := a.Profile, b.Profile
-		if pa.Kind != pb.Kind ||
-			pa.SampleType != pb.SampleType ||
-			pa.Unit != pb.Unit ||
-			pa.Path != pb.Path ||
-			pa.AbsPath != pb.AbsPath ||
-			pa.Bytes != pb.Bytes ||
-			pa.Total != pb.Total ||
-			pa.TotalFunctions != pb.TotalFunctions ||
-			!slices.Equal(pa.Functions, pb.Functions) {
-			return false
-		}
 	}
 	for i := range a.Monitors {
 		ma, mb := a.Monitors[i], b.Monitors[i]
@@ -2082,7 +2068,60 @@ func snapshotsEqual(a, b Snapshot) bool {
 	return true
 }
 
-func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) core.Node {
+func profileResultsEqual(a, b *mcp.ProfileResult) bool {
+	if (a == nil) != (b == nil) {
+		return false
+	}
+	if a == nil {
+		return true
+	}
+	return a.Kind == b.Kind &&
+		a.SampleType == b.SampleType &&
+		a.Unit == b.Unit &&
+		a.DurationSeconds == b.DurationSeconds &&
+		a.DurationNanos == b.DurationNanos &&
+		a.Path == b.Path &&
+		a.AbsPath == b.AbsPath &&
+		a.Bytes == b.Bytes &&
+		a.Total == b.Total &&
+		a.TotalInuseBytes == b.TotalInuseBytes &&
+		a.TotalAllocBytes == b.TotalAllocBytes &&
+		a.TotalFunctions == b.TotalFunctions &&
+		slices.Equal(a.Functions, b.Functions)
+}
+
+type profileTabViewState struct {
+	Connected         bool
+	Profile           *mcp.ProfileResult
+	ProfileRecording  bool
+	ProfileError      string
+	ProfileSortColumn ProfileSortColumn
+	ProfileSortDesc   bool
+}
+
+func profileTabViewStatesEqual(a, b profileTabViewState) bool {
+	return a.Connected == b.Connected &&
+		a.ProfileRecording == b.ProfileRecording &&
+		a.ProfileError == b.ProfileError &&
+		a.ProfileSortColumn == b.ProfileSortColumn &&
+		a.ProfileSortDesc == b.ProfileSortDesc &&
+		profileResultsEqual(a.Profile, b.Profile)
+}
+
+func profilesMainView(cx *core.Scope, st *State, p theme.Palette, snap *core.Memo[Snapshot]) core.Node {
+	// Memoize only profile-specific fields so periodic frame polling never remounts the function table.
+	profSnap := core.NewMemoFunc(cx, func() profileTabViewState {
+		s := snap.Get()
+		return profileTabViewState{
+			Connected:         s.Connected,
+			Profile:           s.Profile,
+			ProfileRecording:  s.ProfileRecording,
+			ProfileError:      s.ProfileError,
+			ProfileSortColumn: s.ProfileSortColumn,
+			ProfileSortDesc:   s.ProfileSortDesc,
+		}
+	}, profileTabViewStatesEqual)
+
 	sortHeader := func(testID, colTitle string, col ProfileSortColumn, width core.Length, align core.TextAlign, grow bool) core.Node {
 		style := core.Style{
 			Direction:      core.Row,
@@ -2114,7 +2153,7 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 			Children: []core.Node{
 				core.Text{
 					ContentFunc: func() string {
-						s := snap.Get()
+						s := profSnap.Get()
 						if s.ProfileSortColumn != col {
 							return colTitle
 						}
@@ -2125,7 +2164,7 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 					},
 					StyleFunc: func() core.Style {
 						fg := p.TextFaint
-						if snap.Get().ProfileSortColumn == col {
+						if profSnap.Get().ProfileSortColumn == col {
 							fg = p.TextPrimary
 						}
 						return core.Style{
@@ -2141,7 +2180,7 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 	}
 
 	rowsView := core.Dynamic(func(cx *core.Scope) core.Node {
-		s := snap.Get()
+		s := profSnap.Get()
 		if s.ProfileRecording && s.Profile == nil {
 			return core.Text{
 				TestID:  "profiler-profiles-recording",
@@ -2170,11 +2209,12 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 
 		maxBar := 0.0
 		for _, fn := range s.Profile.Functions {
-			if fn.FlatPct > maxBar {
-				maxBar = fn.FlatPct
+			v := fn.FlatPct
+			if v <= 0 {
+				v = fn.CumPct
 			}
-			if fn.CumPct > maxBar && maxBar == 0 {
-				maxBar = fn.CumPct
+			if v > maxBar {
+				maxBar = v
 			}
 		}
 		if maxBar <= 0 {
@@ -2350,7 +2390,7 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 					core.Text{
 						TestID: "profiler-profiles-title",
 						ContentFunc: func() string {
-							s := snap.Get()
+							s := profSnap.Get()
 							if s.ProfileRecording {
 								return st.host.T("profiler.profiles.recordingBanner")
 							}
@@ -2378,7 +2418,7 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 					core.Text{
 						TestID: "profiler-profiles-status",
 						ContentFunc: func() string {
-							s := snap.Get()
+							s := profSnap.Get()
 							if s.ProfileError != "" {
 								return st.host.T("profiler.errorPrefix", l10n.Param("error", s.ProfileError))
 							}
@@ -2389,7 +2429,7 @@ func profilesMainView(st *State, p theme.Palette, snap *core.Memo[Snapshot]) cor
 						},
 						StyleFunc: func() core.Style {
 							c := p.TextMuted
-							if snap.Get().ProfileError != "" {
+							if profSnap.Get().ProfileError != "" {
 								c = p.Removed.Fg
 							}
 							return core.Style{

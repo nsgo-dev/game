@@ -5,6 +5,7 @@ package profiler
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
@@ -14,6 +15,9 @@ func launchPprofHTTP(profilePath string) error {
 	clean := strings.TrimSpace(profilePath)
 	if clean == "" {
 		return ErrNoProfileFile
+	}
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
 	}
 	if _, err := os.Stat(clean); err != nil {
 		return fmt.Errorf("editor: profile file unavailable: %w", err)

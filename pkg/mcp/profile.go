@@ -192,23 +192,60 @@ func (b *Bridge) handleProfileCPUStart(ctx context.Context, raw json.RawMessage,
 		duration = time.Millisecond
 	}
 
+	runCtx, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	b.profileMu.Lock()
+	b.profileCancel = cancel
+	b.profileDone = stopped
+	b.profileMu.Unlock()
+
 	go func() {
+		defer cancel()
 		timer := time.NewTimer(duration)
 		defer timer.Stop()
 		var canceled bool
 		select {
 		case <-timer.C:
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			canceled = true
 		}
 		gamedebug.StopCPUProfile()
+		b.profileMu.Lock()
+		if b.profileDone == stopped {
+			b.profileCancel = nil
+			b.profileDone = nil
+		}
+		b.profileMu.Unlock()
+		close(stopped)
 		if canceled {
-			reply(nil, ctx.Err())
+			cancelErr := runCtx.Err()
+			if ctx.Err() != nil {
+				cancelErr = ctx.Err()
+			}
+			reply(nil, cancelErr)
 			return
 		}
 		res, err := finalizeProfileResult(gamedebug.ProfileKindCPU, seconds, buf.Bytes(), top, profileDir, relPath)
 		reply(res, err)
 	}()
+}
+
+func (b *Bridge) stopProfileOnCleanup() {
+	if b == nil {
+		return
+	}
+	b.profileMu.Lock()
+	cancel := b.profileCancel
+	done := b.profileDone
+	b.profileCancel = nil
+	b.profileDone = nil
+	b.profileMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 func (b *Bridge) handleProfileHeap(_ context.Context, raw json.RawMessage) (any, error) {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/assets"
@@ -323,6 +324,9 @@ type Bridge struct {
 	logBuf              *LogBuffer
 	movieSess           *gamedebug.MovieSession
 	movieRelDir         string
+	profileMu           sync.Mutex
+	profileCancel       context.CancelFunc
+	profileDone         chan struct{}
 	lastSeed            uint64
 	hasLastSeed         bool
 	camOverride         cameraOverrideState
@@ -390,6 +394,7 @@ func (b *Bridge) Attach(cx *core.Scope) error {
 	b.sub = sub
 	sub.Run(func() {
 		sub.Cleanup(func() {
+			b.stopProfileOnCleanup()
 			b.stopMovieOnCleanup()
 			b.clearCameraOverride()
 			restoreLog()
@@ -408,6 +413,7 @@ func (b *Bridge) Detach() {
 	if b == nil || b.sub == nil {
 		return
 	}
+	b.stopProfileOnCleanup()
 	b.clearCameraOverride()
 	sub := b.sub
 	b.sub = nil
@@ -542,6 +548,9 @@ func (b *Bridge) CallTool(ctx context.Context, name string, args json.RawMessage
 					}
 					return encodeValue(r.val)
 				case <-ctx.Done():
+					if tool.Name == ToolProfileCPU {
+						b.stopProfileOnCleanup()
+					}
 					return nil, ctx.Err()
 				}
 			default:

@@ -293,3 +293,67 @@ func TestProfileCPUAsyncOverAttachedScopeDoesNotBlockGraph(t *testing.T) {
 		t.Fatalf("unexpected async CPU profile result: %+v", out)
 	}
 }
+
+func TestProfileCPUCancelAndDetachStopProfilerPromptly(t *testing.T) {
+	if !gamedebug.Enabled() {
+		t.Skip("profiling disabled in release builds")
+	}
+	if runtime.GOOS == "js" || runtime.GOOS == "wasip1" {
+		t.Skip("CPU profiling unavailable in WebAssembly")
+	}
+
+	profileDir := t.TempDir()
+	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
+
+	// 1. Canceling CallTool context must stop the CPU profiler before returning so a follow-up profile succeeds immediately.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	if _, err := bridge.CallTool(ctx, mcp.ToolProfileCPU, json.RawMessage(`{"seconds":10}`)); err == nil {
+		t.Fatal("canceled game_profile_cpu succeeded, want error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("canceled game_profile_cpu took %v, want prompt stop", elapsed)
+	}
+	if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.05,"path":"after-cancel.pprof"}`)); err != nil {
+		t.Fatalf("follow-up game_profile_cpu after cancel failed: %v", err)
+	}
+
+	// 2. Detaching an attached Bridge during an active async CPU profile must stop the CPU profiler cleanly.
+	var rootScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rootScope = cx
+		if err := bridge.Attach(cx); err != nil {
+			t.Fatalf("bridge.Attach: %v", err)
+		}
+		return core.View{}
+	})
+	app.Settle()
+
+	asyncDone := make(chan error, 1)
+	app.Post(func() {
+		automation.CallAsync(rootScope, context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":10}`), func(_ json.RawMessage, err error) {
+			asyncDone <- err
+		})
+	})
+	app.Settle()
+
+	app.Post(func() { bridge.Detach() })
+	app.Settle()
+
+	select {
+	case err := <-asyncDone:
+		if err == nil {
+			t.Fatal("async game_profile_cpu succeeded after Detach, want error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async game_profile_cpu to stop on Detach")
+	}
+
+	if _, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.05,"path":"after-detach.pprof"}`)); err != nil {
+		t.Fatalf("follow-up game_profile_cpu after detach failed: %v", err)
+	}
+}

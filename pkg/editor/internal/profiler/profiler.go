@@ -346,7 +346,7 @@ func (c *scopeClient) Close() error {
 }
 
 type bridgeClient struct {
-	tools map[string]automation.Tool
+	bridge *mcp.Bridge
 }
 
 // NewBridgeClient returns a Client backed directly by b's tool handlers without registering tools on a core.Scope.
@@ -354,61 +354,14 @@ func NewBridgeClient(b *mcp.Bridge) Client {
 	if b == nil {
 		return nil
 	}
-	tools := b.Tools()
-	byName := make(map[string]automation.Tool, len(tools))
-	for _, tool := range tools {
-		byName[tool.Name] = tool
-	}
-	return &bridgeClient{tools: byName}
+	return &bridgeClient{bridge: b}
 }
 
 func (c *bridgeClient) CallTool(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-	if c == nil {
+	if c == nil || c.bridge == nil {
 		return nil, ErrNotConnected
 	}
-	tool, ok := c.tools[name]
-	if !ok {
-		return nil, fmt.Errorf("editor: tool %q is not available on profiler bridge", name)
-	}
-	switch {
-	case tool.Handler != nil:
-		val, err := tool.Handler(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := json.Marshal(val)
-		if err != nil {
-			return nil, err
-		}
-		return json.RawMessage(raw), nil
-	case tool.Start != nil:
-		type replyRes struct {
-			val any
-			err error
-		}
-		ch := make(chan replyRes, 1)
-		tool.Start(ctx, args, func(val any, err error) {
-			select {
-			case ch <- replyRes{val: val, err: err}:
-			default:
-			}
-		})
-		select {
-		case r := <-ch:
-			if r.err != nil {
-				return nil, r.err
-			}
-			raw, err := json.Marshal(r.val)
-			if err != nil {
-				return nil, err
-			}
-			return json.RawMessage(raw), nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	default:
-		return nil, fmt.Errorf("editor: tool %q has no handler on profiler bridge", name)
-	}
+	return c.bridge.CallTool(ctx, name, args)
 }
 
 func (c *bridgeClient) Close() error {
@@ -495,6 +448,8 @@ type State struct {
 
 	profile          *mcp.ProfileResult
 	profileRecording bool
+	profileToken     uint64
+	profileCancel    context.CancelFunc
 	profileErr       string
 	profileSortCol   ProfileSortColumn
 	profileSortDesc  bool
@@ -714,6 +669,7 @@ func (s *State) Attach(client Client, inEditorPlay bool, label string) {
 
 	s.mu.Lock()
 	prev := s.client
+	prevProfileCancel := s.profileCancel
 	s.generation++
 	s.seq++
 	s.client = client
@@ -733,12 +689,18 @@ func (s *State) Attach(client Client, inEditorPlay bool, label string) {
 	s.recording = false
 	s.recordedFrames = 0
 	s.profile = nil
+	s.profileRecording = false
+	s.profileToken++
+	s.profileCancel = nil
 	s.profileErr = ""
 	s.profileSortCol = ProfileSortFlat
 	s.profileSortDesc = true
 	hasScope := s.scope != nil
 	s.mu.Unlock()
 
+	if prevProfileCancel != nil {
+		prevProfileCancel()
+	}
 	if prev != nil && prev != client {
 		_ = prev.Close()
 	}
@@ -760,15 +722,22 @@ func (s *State) Disconnect() error {
 
 	s.mu.Lock()
 	prev := s.client
-	if prev != nil || s.inEditorPlay || s.sourceLabel != "" {
+	prevProfileCancel := s.profileCancel
+	if prev != nil || s.inEditorPlay || s.sourceLabel != "" || s.profileRecording {
 		s.generation++
 		s.seq++
 	}
 	s.client = nil
 	s.inEditorPlay = false
 	s.sourceLabel = ""
+	s.profileRecording = false
+	s.profileToken++
+	s.profileCancel = nil
 	s.mu.Unlock()
 
+	if prevProfileCancel != nil {
+		prevProfileCancel()
+	}
 	var closeErr error
 	if prev != nil {
 		closeErr = prev.Close()
@@ -1692,6 +1661,9 @@ func (s *State) RecordCPUProfile(ctx context.Context, seconds float64) (*mcp.Pro
 		seconds = mcp.DefaultProfileCPUSeconds
 	}
 
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+
 	s.mu.Lock()
 	client := s.client
 	if client == nil {
@@ -1703,7 +1675,10 @@ func (s *State) RecordCPUProfile(ctx context.Context, seconds float64) (*mcp.Pro
 		return nil, ErrProfileInProgress
 	}
 	gen := s.generation
+	s.profileToken++
+	token := s.profileToken
 	s.profileRecording = true
+	s.profileCancel = runCancel
 	s.profileErr = ""
 	s.metric = MetricProfiles
 	s.seq++
@@ -1714,30 +1689,33 @@ func (s *State) RecordCPUProfile(ctx context.Context, seconds float64) (*mcp.Pro
 		Seconds float64 `json:"seconds"`
 	}{Seconds: seconds})
 	if err != nil {
-		s.finishProfileError(gen, client, err)
+		s.finishProfileError(gen, token, client, err)
 		return nil, err
 	}
 
 	var raw json.RawMessage
 	if sc, ok := client.(*scopeClient); ok {
-		raw, err = sc.callToolAsync(ctx, mcp.ToolProfileCPU, json.RawMessage(args))
+		raw, err = sc.callToolAsync(runCtx, mcp.ToolProfileCPU, json.RawMessage(args))
 	} else {
-		raw, err = client.CallTool(ctx, mcp.ToolProfileCPU, json.RawMessage(args))
+		raw, err = client.CallTool(runCtx, mcp.ToolProfileCPU, json.RawMessage(args))
 	}
 	if err != nil {
-		s.finishProfileError(gen, client, err)
+		s.finishProfileError(gen, token, client, err)
 		return nil, err
 	}
 
 	var res mcp.ProfileResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		decErr := fmt.Errorf("editor: decode %s result: %w", mcp.ToolProfileCPU, err)
-		s.finishProfileError(gen, client, decErr)
+		s.finishProfileError(gen, token, client, decErr)
 		return nil, decErr
 	}
 
 	s.mu.Lock()
-	s.profileRecording = false
+	if s.profileToken == token {
+		s.profileRecording = false
+		s.profileCancel = nil
+	}
 	if s.generation == gen && s.client == client {
 		cp := res
 		cp.Functions = slices.Clone(res.Functions)
@@ -1751,15 +1729,27 @@ func (s *State) RecordCPUProfile(ctx context.Context, seconds float64) (*mcp.Pro
 	return &res, nil
 }
 
-func (s *State) finishProfileError(gen uint64, client Client, err error) {
+func (s *State) finishProfileError(gen, token uint64, client Client, err error) {
 	s.mu.Lock()
-	s.profileRecording = false
+	changed := false
+	if s.profileToken == token {
+		if s.profileRecording {
+			changed = true
+		}
+		s.profileRecording = false
+		s.profileCancel = nil
+	}
 	if s.generation == gen && s.client == client && err != nil {
 		s.profileErr = err.Error()
+		changed = true
+	}
+	if changed {
 		s.seq++
 	}
 	s.mu.Unlock()
-	s.postOrNotify()
+	if changed {
+		s.postOrNotify()
+	}
 }
 
 // RecordCPUProfileFromUI starts a 5 s CPU profile (or Host.CPUProfileSeconds when positive) off the UI goroutine for the Record CPU button and reports errors in the status bar.
@@ -1784,6 +1774,7 @@ func (s *State) RecordCPUProfileFromUI() {
 		s.host.Report(ErrProfileInProgress)
 		return
 	}
+	gen := s.generation
 	s.mu.Unlock()
 
 	go func() {
@@ -1793,6 +1784,12 @@ func (s *State) RecordCPUProfileFromUI() {
 		cancel()
 		s.postUIAction(func() {
 			if err != nil {
+				s.mu.Lock()
+				stale := s.generation != gen
+				s.mu.Unlock()
+				if stale && errors.Is(err, context.Canceled) {
+					return
+				}
 				s.host.Report(err)
 				return
 			}

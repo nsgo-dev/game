@@ -1198,6 +1198,41 @@ func TestProfilerLiveBridgeCPUAndHeapProfiles(t *testing.T) {
 	if _, err := os.Stat(cpuRes.AbsPath); err != nil {
 		t.Fatalf("saved CPU profile missing: %v", err)
 	}
+
+	// Disconnecting while a long CPU profile is recording must cancel it promptly, clear ProfileRecording,
+	// and allow reconnecting and recording immediately.
+	recErr := make(chan error, 1)
+	go func() {
+		_, err := ed.RecordProfilerCPU(context.Background(), 10)
+		recErr <- err
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for !ed.ProfilerSnapshot().ProfileRecording {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for ProfileRecording=true")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := ed.DisconnectProfiler(); err != nil {
+		t.Fatalf("DisconnectProfiler: %v", err)
+	}
+	if ed.ProfilerSnapshot().ProfileRecording {
+		t.Fatal("ProfileRecording remained true after DisconnectProfiler")
+	}
+	select {
+	case err := <-recErr:
+		if err == nil {
+			t.Fatal("in-flight RecordProfilerCPU succeeded after DisconnectProfiler, want error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for canceled RecordProfilerCPU to return after DisconnectProfiler")
+	}
+
+	// Reconnect and verify a new CPU profile succeeds right away.
+	ed.ConnectProfiler(editor.NewBridgeProfilerClient(bridge))
+	if _, err := ed.RecordProfilerCPU(context.Background(), 0.05); err != nil {
+		t.Fatalf("follow-up RecordProfilerCPU after Disconnect/Reconnect failed: %v", err)
+	}
 }
 
 type fixtureProfileClient struct {
