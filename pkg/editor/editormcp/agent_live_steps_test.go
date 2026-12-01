@@ -117,9 +117,10 @@ func fakePlaytestRunner(_ context.Context, req editormcp.PlaytestRunRequest) (*p
 	}, nil
 }
 
+// waitForPendingAsk polls until the permission card appears and returns it. The card shows only after the tool call has crossed the MCP transport and the editor loop, so the test waits for that state change; the bound only catches a card that never appears, because under the race detector on a loaded shard this package's tests have run more than 50 times slower than usual.
 func waitForPendingAsk(t *testing.T, loop *editorLoop, ed *editor.Editor) *editor.AgentPermissionPrompt {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		var ask *editor.AgentPermissionPrompt
 		loop.Do(func() {
@@ -134,7 +135,7 @@ func waitForPendingAsk(t *testing.T, loop *editorLoop, ed *editor.Editor) *edito
 	return nil
 }
 
-// waitForStepToFinish polls the latest request's steps in the Agent panel until the step leaves the running state and returns it. The bound only catches a step that never finishes: under the race detector on a loaded shard this package's tests have run more than 50 times slower than usual, which put a 3-second wait for a 10 ms run out of reach.
+// waitForStepToFinish polls the steps of every request in the Agent panel, since an Allow now run can outlive its request, until the step leaves the running state and returns it. The bound only catches a step that never finishes: under the race detector on a loaded shard this package's tests have run more than 50 times slower than usual, which put a 3-second wait for a 10 ms run out of reach.
 func waitForStepToFinish(t *testing.T, loop *editorLoop, ed *editor.Editor, stepID string) editor.AgentStep {
 	t.Helper()
 	var step editor.AgentStep
@@ -142,9 +143,10 @@ func waitForStepToFinish(t *testing.T, loop *editorLoop, ed *editor.Editor, step
 	for time.Now().Before(deadline) {
 		found := false
 		loop.Do(func() {
-			steps := ed.AgentSession().Steps
-			if i := slices.IndexFunc(steps, func(s editor.AgentStep) bool { return s.ID == stepID }); i >= 0 {
-				step, found = steps[i], true
+			for _, turn := range ed.AgentTurns() {
+				if i := slices.IndexFunc(turn.Steps, func(s editor.AgentStep) bool { return s.ID == stepID }); i >= 0 {
+					step, found = turn.Steps[i], true
+				}
 			}
 		})
 		if found && step.Status != editor.AgentStepRunning {
@@ -312,6 +314,93 @@ func TestScriptedMCPClientLiveStepsAskAllowOnceAndDeny(t *testing.T) {
 	if playtestRuns.Load() != 2 {
 		t.Fatalf("expected playtest to run twice total, got %d", playtestRuns.Load())
 	}
+}
+
+// Allow now on a denied step of a finished request runs on its own goroutine; when the person starts a new request before that run ends, the step still lives in the older request and must finish there instead of staying "running" forever.
+func TestAllowNowStepFinishesAfterNewRequestStarts(t *testing.T) {
+	f := openFixture(t)
+	writePlaytestFixture(t, f.dir)
+	if err := f.ed.SelectPermissionProfile(editor.PermissionProfileCautious); err != nil {
+		t.Fatalf("SelectPermissionProfile: %v", err)
+	}
+
+	var playtestRuns atomic.Int32
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	loop, s := startTestMCPServer(t, f.ed, editormcp.Options{
+		RunPlaytest: func(ctx context.Context, req editormcp.PlaytestRunRequest) (*playtest.Report, error) {
+			playtestRuns.Add(1)
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return fakePlaytestRunner(ctx, req)
+		},
+	})
+	cs := connect(t, s, nil)
+
+	var firstTurnID string
+	loop.Do(func() {
+		f.ed.StartAgentRequest("Check the room.")
+		if turn, ok := f.ed.LatestAgentTurn(); ok {
+			firstTurnID = turn.ID
+		}
+	})
+	ptDone := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		ptDone <- call(t, cs, editormcp.ToolGamePlaytest, map[string]any{})
+	}()
+	waitForPendingAsk(t, loop, f.ed)
+	loop.Do(func() { f.ed.DenyPermission() })
+	if res := <-ptDone; res.IsError {
+		t.Fatalf("denied playtest = %s, want a non-fatal denial", text(res))
+	}
+	var deniedStepID string
+	loop.Do(func() {
+		for _, step := range f.ed.AgentSession().Steps {
+			if step.Status == editor.AgentStepDenied {
+				deniedStepID = step.ID
+			}
+		}
+		f.ed.CompleteAgentRequest("")
+	})
+	if deniedStepID == "" {
+		t.Fatal("no denied step recorded for the playtest")
+	}
+
+	loop.Do(func() {
+		if !f.ed.AllowDeniedStepNow(deniedStepID) {
+			t.Errorf("AllowDeniedStepNow(%q) returned false", deniedStepID)
+		}
+	})
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Allow now never started the playtest")
+	}
+
+	// The person starts a new request while the allowed run is still in flight.
+	loop.Do(func() { f.ed.StartAgentRequest("Now move the slime.") })
+	close(release)
+
+	step := waitForStepToFinish(t, loop, f.ed, deniedStepID)
+	if step.Status != editor.AgentStepDone {
+		t.Fatalf("Allow now step = %+v, want done", step)
+	}
+	if playtestRuns.Load() != 1 {
+		t.Fatalf("Allow now playtest runs = %d, want 1", playtestRuns.Load())
+	}
+	loop.Do(func() {
+		turn, ok := f.ed.AgentTurn(firstTurnID)
+		if !ok || !slices.ContainsFunc(turn.Steps, func(s editor.AgentStep) bool { return s.ID == deniedStepID && s.Status == editor.AgentStepDone }) {
+			t.Errorf("first request %q = %+v, want step %q done", firstTurnID, turn.Steps, deniedStepID)
+		}
+		if latest, _ := f.ed.LatestAgentTurn(); slices.ContainsFunc(latest.Steps, func(s editor.AgentStep) bool { return s.ID == deniedStepID }) {
+			t.Errorf("new request %q holds the older request's step %q", latest.ID, deniedStepID)
+		}
+	})
 }
 
 // Acceptance 2: Always adds a rule to permissions.yaml and the next identical call runs without a card.

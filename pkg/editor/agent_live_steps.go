@@ -127,6 +127,17 @@ func (e *Editor) latestAgentTurnPtr() *AgentTurn {
 	return &e.agent.turns[len(e.agent.turns)-1]
 }
 
+// agentTurnWithStepPtr returns the turn holding stepID, searching newest first, or nil when no turn holds it.
+func (e *Editor) agentTurnWithStepPtr(stepID string) *AgentTurn {
+	for ti := len(e.agent.turns) - 1; ti >= 0; ti-- {
+		turn := &e.agent.turns[ti]
+		if slices.ContainsFunc(turn.Steps, func(s AgentStep) bool { return s.ID == stepID }) {
+			return turn
+		}
+	}
+	return nil
+}
+
 func (e *Editor) closeLiveStopChLocked() {
 	if e.agent.liveStopCh == nil {
 		return
@@ -406,12 +417,12 @@ func (e *Editor) BeginAgentToolStep(tool, text, activity string, objects []strin
 	return id
 }
 
-// FinishAgentToolStep marks stepID done (or failed) with its plain-words result summary.
+// FinishAgentToolStep marks stepID done (or failed) with its plain-words result summary. It looks in every turn, newest first, like AttachDeniedStepAllowNow and AllowDeniedStepNow: an "Allow now" run started from a finished request can end after the person has started a new one.
 func (e *Editor) FinishAgentToolStep(stepID, text, detail string, objects []string, failed bool) {
 	if e == nil || stepID == "" {
 		return
 	}
-	turn := e.latestAgentTurnPtr()
+	turn := e.agentTurnWithStepPtr(stepID)
 	if turn == nil {
 		return
 	}
