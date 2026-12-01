@@ -90,7 +90,7 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 | `-kind` | 包类型：`aab`、`apk`、`ipa` 或 `wasm`。省略时根据文件后缀推断，未提供文件时默认为 `wasm`。 |
 | `-file` | 包文件路径（`.aab`、`.apk`、`.ipa` 或 `.wasm`），也可作为位置参数传入。 |
 | `-budget` | JSON 预算文件路径。`wasm` 模式默认读取相对于工作目录的 `benchmarks/web-budget.json`，移动端模式默认使用内置平台预算。 |
-| `-budget-mb` | 以 MiB 为单位覆盖总包体积上限（需 `> 0`）。 |
+| `-budget-mb` | 以 MiB 为单位覆盖总包体积上限（需 `> 0`）；在 `wasm` 模式下仅替换原始字节上限。 |
 | `-abi-budget-mb` | 以 MiB 为单位覆盖 Android 单 ABI 原生库压缩体积上限（需 `> 0`）。 |
 | `-wasm` | 在 `wasm` 模式下指定已构建的 `.wasm` 文件（跳过构建 `target`）。 |
 | `-json` | 将结构化报告以 JSON 输出到标准输出。 |
@@ -137,8 +137,9 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 
 - 发布构建中剥离符号表和调试信息（`-ldflags="-s -w"` 与 `-trimpath`）。
 - 面向 Google Play 发布 `.aab`，让商店只下发目标设备对应的 ABI，避免用户下载多余架构的原生库。
-- 背景音乐优先使用压缩格式（`.m4a` / `.ogg`），精灵图片尽量打包为图集，避免散落大量未压缩资源。
+- 背景音乐优先使用压缩格式（`.m4a` / `.mp3`），精灵图片尽量打包为图集，避免散落大量未压缩资源。
 - 引入新依赖或新资源后，留意 CI 摘要中的 `Largest Files` 表格变化。
+- 关于 `resources/` 与 `//go:embed` 取舍、资源分组、DLC、Web 离线缓存与音频设置的完整流程，请参见[更小的下载与更快的启动](small-downloads.md)。
 
 ## Cave Run 预算
 

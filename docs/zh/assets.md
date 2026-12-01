@@ -25,7 +25,7 @@ level1 := mgr.Group("level1").
 	AddCustom("map", "asset:maps/level1.tmj", parseMap, nil)
 ```
 
-需要覆写 `"asset:"` 字节读取来源时，可传入 `assets.WithFS(fsys)` 使用 `embed.FS` 或 `os.DirFS`（例如嵌入二进制的少量首屏资源，或在 `game dev` 下使用 `os.DirFS(hotreload.DevAssetsDir())`），或传入 `assets.WithReadAsset(fn)` 接入自定义存储。
+需要覆写 `"asset:"` 字节读取来源时，可传入 `assets.WithFS(fsys)` 使用 `embed.FS` 或 `os.DirFS`（例如嵌入二进制的少量首屏资源，或在 `game dev` 下使用 `os.DirFS(hotreload.DevAssetsDir())`），或传入 `assets.WithReadAsset(fn)` 接入自定义存储。大部分运行时资源应放在 `resources/` 而非 `//go:embed`：嵌入的文件会编进二进制本身，在 Web 上不仅要在首帧之前全部下载完成，还会贯穿整个会话常驻内存；而 `resources/` 中的文件按需加载，并可在所属资源组释放时回收。
 
 `*Group` 支持的链式添加方法：
 

@@ -90,7 +90,7 @@ go run github.com/nsgo-dev/game/cmd/game size -kind aab release/MyGame.aab
 | `-kind` | Package format: `aab`, `apk`, `ipa`, or `wasm`. Inferred from the file extension when omitted; defaults to `wasm`. |
 | `-file` | Path to the package file (`.aab`, `.apk`, `.ipa`, or `.wasm`). May also be passed as a positional argument. |
 | `-budget` | Path to a JSON budget file. Defaults to `benchmarks/web-budget.json`, relative to the working directory, for `wasm` and built-in platform defaults for mobile. |
-| `-budget-mb` | Override the total package size limit in MiB (`> 0`). |
+| `-budget-mb` | Override the total package size limit in MiB (`> 0`); in `wasm` mode replaces only the raw-byte limit. |
 | `-abi-budget-mb` | Override the per-ABI native library compressed size limit in MiB (`> 0`, Android only). |
 | `-wasm` | Existing `.wasm` path in `wasm` mode (skips building `target`). |
 | `-json` | Write the structured report as JSON to stdout. |
@@ -137,8 +137,9 @@ When a budget fails, `game size` still renders the full violation list, category
 
 - Strip Go symbol and DWARF tables in release builds (`-ldflags="-s -w"` and `-trimpath`).
 - Ship `.aab` bundles to Google Play so users download only their device's ABI instead of every architecture.
-- Prefer compressed audio (`.m4a` / `.ogg`) for music and packed sprite atlases over loose uncompressed PNGs or WAVs.
+- Prefer compressed audio (`.m4a` / `.mp3`) for music and packed sprite atlases over loose uncompressed PNGs or WAVs.
 - Watch the `Largest Files` table in CI summaries whenever adding new dependencies or assets.
+- For an end-to-end guide covering `resources/` vs `//go:embed`, loading groups, DLC packs, `web.offline` and audio settings, see [Small downloads and fast starts](small-downloads.md).
 
 ## Cave Run budgets
 

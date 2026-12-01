@@ -48,6 +48,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
       'placeholder',
       'agent-skill',
       'agent-eval',
+      'small-downloads',
       'package-size-budgets',
       'gc-and-allocations',
       'determinism',
