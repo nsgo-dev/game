@@ -226,7 +226,12 @@ func TestBundleHandlerContentEncodingNegotiation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := newBundleHandler(dir)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	h := newBundleHandler(root)
 	for _, tc := range []struct {
 		accept   string
 		wantEnc  string
@@ -251,6 +256,35 @@ func TestBundleHandlerContentEncodingNegotiation(t *testing.T) {
 		}
 		if got := rec.Body.String(); got != tc.wantBody {
 			t.Fatalf("accept=%q body=%q, want %q", tc.accept, got, tc.wantBody)
+		}
+	}
+}
+
+func TestBundleHandlerStaysInsideRoot(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "bundle")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "secret.txt"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "secret.txt"), filepath.Join(dir, "link.txt")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	h := newBundleHandler(root)
+	for _, target := range []string{"/link.txt", "/../secret.txt"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Path = target
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s status=%d body=%q, want 404", target, rec.Code, rec.Body.String())
 		}
 	}
 }
