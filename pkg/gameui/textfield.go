@@ -155,12 +155,16 @@ type TextField struct {
 	NineSlice        *NineSlice
 	TextDrawer       TextDrawer
 
+	Transform Transform
+
 	bounds core.Bounds
 	state  textFieldState
 }
 
 // Bounds returns the text field's laid-out rectangle.
 func (t *TextField) Bounds() core.Bounds { return t.bounds }
+
+func (t *TextField) widgetTransform() *Transform { return &t.Transform }
 
 func (t *TextField) spec() layoutSpec {
 	return layoutSpec{
@@ -354,12 +358,16 @@ type TextArea struct {
 	NineSlice        *NineSlice
 	TextDrawer       TextDrawer
 
+	Transform Transform
+
 	bounds core.Bounds
 	state  textFieldState
 }
 
 // Bounds returns the text area's laid-out rectangle.
 func (t *TextArea) Bounds() core.Bounds { return t.bounds }
+
+func (t *TextArea) widgetTransform() *Transform { return &t.Transform }
 
 func (t *TextArea) spec() layoutSpec {
 	return layoutSpec{

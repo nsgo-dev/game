@@ -930,6 +930,31 @@ nodes:
       - jump
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: reward
+designWidth: 640
+designHeight: 360
+animations:
+  reward_in: anims/reward_in.animation.yaml
+nodes:
+  - id: title
+    type: label
+    anchor: top_center
+    offset:
+      "y": 24
+    width: 240
+    height: 36
+    textKey: reward.title
+    alpha: 0
+    scaleX: 0.5
+    scaleY: 0.5
+    pivot:
+      x: 0.5
+      "y": 0.5
+```
+
 <!-- format: input#touch -->
 ### 触屏控件布局
 

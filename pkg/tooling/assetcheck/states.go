@@ -72,18 +72,36 @@ func (c *checker) checkStates(p string) *animclip.StateMachineDoc {
 	return doc
 }
 
+type clipCacheEntry struct {
+	clip *resource.Animation
+	data []byte
+}
+
 func (c *checker) checkClipFile(p string) {
-	if c.clips[p] {
-		return
+	c.loadClipFile(p)
+}
+
+func (c *checker) loadClipFile(p string) (*resource.Animation, []byte, bool) {
+	if ent, seen := c.clips[p]; seen {
+		if ent == nil || ent.clip == nil {
+			return nil, nil, false
+		}
+		return ent.clip, ent.data, true
 	}
-	c.clips[p] = true
+	ent := &clipCacheEntry{}
+	c.clips[p] = ent
 	data, ok := c.readFile(p)
 	if !ok {
-		return
+		return nil, nil, false
 	}
-	if _, err := resource.ParseAs[*resource.Animation](data); err != nil {
+	clip, err := resource.ParseAs[*resource.Animation](data)
+	if err != nil {
 		c.yamlError(p, data, err)
+		return nil, nil, false
 	}
+	ent.clip = clip
+	ent.data = data
+	return clip, data, true
 }
 
 // animator checks an object's built-in "animator" component: its fields, states file reference and optional startClip.

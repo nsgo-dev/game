@@ -51,7 +51,7 @@ roughness: 0.9
 
 ### curve
 
-随时间变化的数值，例如缓动或粒子在生命周期内的大小。关键帧按 `time` 严格递增排列，`interp` 决定从当前关键帧到下一个关键帧的过渡方式：`linear`（默认）、`step` 或 `smooth`。
+随时间变化的数值，例如缓动或粒子在生命周期内的大小。关键帧按 `time` 严格递增排列，`interp` 决定从当前关键帧到下一个关键帧的过渡方式：`linear`（默认）、`step`、`smooth`，或具名缓动曲线（`sine`、`quad`、`cubic`、`expo`、`back`、`bounce`、`elastic` 与 `_in`、`_out`、`_in_out` 组合，例如 `back_out` 或 `expo_out`）。`resource.Interps()` 返回全部支持的值，`Interp.Eval(t)` 在 `[0, 1]` 上求值。
 
 ```yaml
 type: curve

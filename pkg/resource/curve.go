@@ -20,7 +20,232 @@ const (
 	InterpStep Interp = "step"
 	// InterpSmooth eases in and out with a smoothstep.
 	InterpSmooth Interp = "smooth"
+
+	// InterpSineIn starts slowly and accelerates along a quarter sine wave.
+	InterpSineIn Interp = "sine_in"
+	// InterpSineOut decelerates smoothly along a quarter sine wave.
+	InterpSineOut Interp = "sine_out"
+	// InterpSineInOut eases in and out along a half sine wave.
+	InterpSineInOut Interp = "sine_in_out"
+
+	// InterpQuadIn accelerates quadratically from zero velocity.
+	InterpQuadIn Interp = "quad_in"
+	// InterpQuadOut decelerates quadratically to zero velocity.
+	InterpQuadOut Interp = "quad_out"
+	// InterpQuadInOut accelerates quadratically for the first half and decelerates for the second.
+	InterpQuadInOut Interp = "quad_in_out"
+
+	// InterpCubicIn accelerates cubically from zero velocity.
+	InterpCubicIn Interp = "cubic_in"
+	// InterpCubicOut decelerates cubically to zero velocity.
+	InterpCubicOut Interp = "cubic_out"
+	// InterpCubicInOut accelerates cubically for the first half and decelerates for the second.
+	InterpCubicInOut Interp = "cubic_in_out"
+
+	// InterpExpoIn stays near the start and accelerates sharply near the end.
+	InterpExpoIn Interp = "expo_in"
+	// InterpExpoOut shoots out quickly and settles exponentially at the target.
+	InterpExpoOut Interp = "expo_out"
+	// InterpExpoInOut accelerates and decelerates exponentially around the midpoint.
+	InterpExpoInOut Interp = "expo_in_out"
+
+	// InterpBackIn pulls slightly past the start before accelerating toward the target.
+	InterpBackIn Interp = "back_in"
+	// InterpBackOut overshoots the target slightly and settles back onto it.
+	InterpBackOut Interp = "back_out"
+	// InterpBackInOut pulls back at the start and overshoots at the end.
+	InterpBackInOut Interp = "back_in_out"
+
+	// InterpBounceIn bounces away from the start before accelerating into the target.
+	InterpBounceIn Interp = "bounce_in"
+	// InterpBounceOut bounces off the target until settling onto it.
+	InterpBounceOut Interp = "bounce_out"
+	// InterpBounceInOut bounces at both the start and the end.
+	InterpBounceInOut Interp = "bounce_in_out"
+
+	// InterpElasticIn oscillates with growing amplitude before snapping toward the target.
+	InterpElasticIn Interp = "elastic_in"
+	// InterpElasticOut overshoots the target and oscillates with decaying amplitude onto it.
+	InterpElasticOut Interp = "elastic_out"
+	// InterpElasticInOut oscillates elastically at both the start and the end.
+	InterpElasticInOut Interp = "elastic_in_out"
 )
+
+var allInterps = []Interp{
+	InterpLinear,
+	InterpSmooth,
+	InterpStep,
+	InterpSineIn,
+	InterpSineOut,
+	InterpSineInOut,
+	InterpQuadIn,
+	InterpQuadOut,
+	InterpQuadInOut,
+	InterpCubicIn,
+	InterpCubicOut,
+	InterpCubicInOut,
+	InterpExpoIn,
+	InterpExpoOut,
+	InterpExpoInOut,
+	InterpBackIn,
+	InterpBackOut,
+	InterpBackInOut,
+	InterpBounceIn,
+	InterpBounceOut,
+	InterpBounceInOut,
+	InterpElasticIn,
+	InterpElasticOut,
+	InterpElasticInOut,
+}
+
+// Interps returns every supported key interpolation mode in canonical display order.
+func Interps() []Interp {
+	return slices.Clone(allInterps)
+}
+
+// Valid reports whether interp is one of the recognized interpolation modes (not empty).
+func (interp Interp) Valid() bool {
+	switch interp {
+	case InterpLinear, InterpStep, InterpSmooth,
+		InterpSineIn, InterpSineOut, InterpSineInOut,
+		InterpQuadIn, InterpQuadOut, InterpQuadInOut,
+		InterpCubicIn, InterpCubicOut, InterpCubicInOut,
+		InterpExpoIn, InterpExpoOut, InterpExpoInOut,
+		InterpBackIn, InterpBackOut, InterpBackInOut,
+		InterpBounceIn, InterpBounceOut, InterpBounceInOut,
+		InterpElasticIn, InterpElasticOut, InterpElasticInOut:
+		return true
+	default:
+		return false
+	}
+}
+
+const (
+	interpBackS     = 1.70158
+	interpElasticC4 = 2 * math.Pi / 3
+)
+
+// Eval evaluates interp at normalized segment progress t in [0, 1], pinning endpoints exactly
+// so Eval(0) == 0 and Eval(1) == 1 (including for InterpStep, which holds 0 for t < 1 and steps to 1 at t >= 1).
+// An empty or unrecognized interp evaluates as InterpLinear.
+func (interp Interp) Eval(t float64) float64 {
+	if t <= 0 || math.IsNaN(t) {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	switch interp {
+	case InterpStep:
+		return 0
+	case InterpSmooth:
+		return t * t * (3 - 2*t)
+	case InterpSineIn:
+		return evalSineIn(t)
+	case InterpSineOut:
+		return 1 - evalSineIn(1-t)
+	case InterpSineInOut:
+		return evalInOut(t, evalSineIn, func(u float64) float64 { return 1 - evalSineIn(1-u) })
+	case InterpQuadIn:
+		return evalQuadIn(t)
+	case InterpQuadOut:
+		return 1 - evalQuadIn(1-t)
+	case InterpQuadInOut:
+		return evalInOut(t, evalQuadIn, func(u float64) float64 { return 1 - evalQuadIn(1-u) })
+	case InterpCubicIn:
+		return evalCubicIn(t)
+	case InterpCubicOut:
+		return 1 - evalCubicIn(1-t)
+	case InterpCubicInOut:
+		return evalInOut(t, evalCubicIn, func(u float64) float64 { return 1 - evalCubicIn(1-u) })
+	case InterpExpoIn:
+		return evalExpoIn(t)
+	case InterpExpoOut:
+		return evalExpoOut(t)
+	case InterpExpoInOut:
+		return evalInOut(t, evalExpoIn, evalExpoOut)
+	case InterpBackIn:
+		return t * t * ((interpBackS+1)*t - interpBackS)
+	case InterpBackOut:
+		u := t - 1
+		return 1 + u*u*((interpBackS+1)*u+interpBackS)
+	case InterpBackInOut:
+		const c2 = interpBackS * 1.525
+		if t < 0.5 {
+			x := 2 * t
+			return 0.5 * x * x * ((c2+1)*x - c2)
+		}
+		x := 2*t - 2
+		return 0.5*x*x*((c2+1)*x+c2) + 1
+	case InterpBounceIn:
+		return evalBounceIn(t)
+	case InterpBounceOut:
+		return evalBounceOut(t)
+	case InterpBounceInOut:
+		return evalInOut(t, evalBounceIn, evalBounceOut)
+	case InterpElasticIn:
+		return evalElasticIn(t)
+	case InterpElasticOut:
+		return evalElasticOut(t)
+	case InterpElasticInOut:
+		return evalInOut(t, evalElasticIn, evalElasticOut)
+	default:
+		return t
+	}
+}
+
+func evalInOut(t float64, in, out func(float64) float64) float64 {
+	if t < 0.5 {
+		return 0.5 * in(2*t)
+	}
+	return 0.5 + 0.5*out(2*t-1)
+}
+
+func evalSineIn(t float64) float64  { return 1 - math.Cos(t*math.Pi/2) }
+func evalQuadIn(t float64) float64  { return t * t }
+func evalCubicIn(t float64) float64 { return t * t * t }
+func evalExpoIn(t float64) float64 {
+	if t <= 0 {
+		return 0
+	}
+	return math.Pow(2, 10*(t-1))
+}
+func evalExpoOut(t float64) float64 {
+	if t >= 1 {
+		return 1
+	}
+	return 1 - math.Pow(2, -10*t)
+}
+func evalBounceOut(t float64) float64 {
+	const n1 = 7.5625
+	const d1 = 2.75
+	switch {
+	case t < 1/d1:
+		return n1 * t * t
+	case t < 2/d1:
+		t -= 1.5 / d1
+		return n1*t*t + 0.75
+	case t < 2.5/d1:
+		t -= 2.25 / d1
+		return n1*t*t + 0.9375
+	default:
+		t -= 2.625 / d1
+		return n1*t*t + 0.984375
+	}
+}
+func evalBounceIn(t float64) float64 { return 1 - evalBounceOut(1-t) }
+func evalElasticIn(t float64) float64 {
+	if t <= 0 || t >= 1 {
+		return t
+	}
+	return -math.Pow(2, 10*(t-1)) * math.Sin((10*t-10.75)*interpElasticC4)
+}
+func evalElasticOut(t float64) float64 {
+	if t <= 0 || t >= 1 {
+		return t
+	}
+	return math.Pow(2, -10*t)*math.Sin((10*t-0.75)*interpElasticC4) + 1
+}
 
 // Key is one keyed value on a Curve or a numeric animation Track.
 type Key struct {
@@ -58,10 +283,8 @@ func validateKeys(fieldPrefix, where string, keys []Key, minTime, maxTime float3
 		if i > 0 && k.Time <= keys[i-1].Time {
 			return loaderr.Errorf(kPath+".time", fmt.Sprintf("order keys in strictly increasing time order (after %v)", keys[i-1].Time), "resource: %s key %d time %v must be after the previous key's %v", where, i, k.Time, keys[i-1].Time)
 		}
-		switch k.Interp {
-		case "", InterpLinear, InterpStep, InterpSmooth:
-		default:
-			return loaderr.Errorf(kPath+".interp", fmt.Sprintf("set interp to %q, %q, or %q (or omit it for linear)", InterpLinear, InterpStep, InterpSmooth), "resource: %s key %d interp %q must be %q, %q or %q", where, i, k.Interp, InterpLinear, InterpStep, InterpSmooth)
+		if k.Interp != "" && !k.Interp.Valid() {
+			return loaderr.Errorf(kPath+".interp", `set interp to "linear", "step", "smooth", or a named ease such as "back_out" or "expo_out" (or omit it for linear)`, "resource: %s key %d has unknown interp %q", where, i, k.Interp)
 		}
 	}
 	return nil
@@ -121,14 +344,12 @@ func evalKeys(keys []Key, t float32) float32 {
 	// The first key after t; t is strictly inside (keys[i-1].Time, keys[i].Time].
 	i := sort.Search(n, func(i int) bool { return keys[i].Time > t })
 	a, b := keys[i-1], keys[i]
-	u := (t - a.Time) / (b.Time - a.Time)
-	switch a.Interp {
-	case InterpStep:
+	if a.Interp == InterpStep {
 		return a.Value
-	case InterpSmooth:
-		u = u * u * (3 - 2*u)
 	}
-	return a.Value + (b.Value-a.Value)*u
+	u := float64(t-a.Time) / float64(b.Time-a.Time)
+	e := a.Interp.Eval(u)
+	return float32(float64(a.Value) + (float64(b.Value)-float64(a.Value))*e)
 }
 
 // Curve is a value keyed over time, such as an easing, a particle's size over its life or damage over distance.

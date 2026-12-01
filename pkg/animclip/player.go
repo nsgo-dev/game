@@ -47,7 +47,20 @@ func Seconds(s float32) time.Duration {
 
 // NewPlayer checks clip against reg (Check), binds every track through bind, and returns a player at time 0. Each pair of neighboring keys becomes one tween from the first key's value to the second's, eased by the first key's interp; a track's value holds its first key before it and its last key after it, as resource.Animation.Sample does.
 func NewPlayer(clip *resource.Animation, reg *sceneformat.ComponentRegistry, bind Binder) (*Player, error) {
-	if err := Check(clip, reg); err != nil {
+	return newPlayer(clip, func(name string) (Property, error) {
+		return Lookup(reg, name)
+	}, bind)
+}
+
+// NewPlayerProps checks clip against an explicit property set (such as ScreenProperties), binds every track through bind, and returns a player at time 0.
+func NewPlayerProps(clip *resource.Animation, props []Property, bind Binder) (*Player, error) {
+	return newPlayer(clip, func(name string) (Property, error) {
+		return LookupProp(props, name)
+	}, bind)
+}
+
+func newPlayer(clip *resource.Animation, lookup func(name string) (Property, error), bind Binder) (*Player, error) {
+	if err := checkWith(clip, lookup); err != nil {
 		return nil, err
 	}
 	if bind == nil {
@@ -63,7 +76,7 @@ func NewPlayer(clip *resource.Animation, reg *sceneformat.ComponentRegistry, bin
 	p := &Player{clip: clip, tl: tween.NewTimeline(), length: length}
 	for i := range clip.Tracks {
 		tr := &clip.Tracks[i]
-		prop, err := Lookup(reg, tr.Property)
+		prop, err := lookup(tr.Property)
 		if err != nil {
 			return nil, err
 		}
@@ -121,12 +134,16 @@ func NewPlayer(clip *resource.Animation, reg *sceneformat.ComponentRegistry, bin
 
 func lerpFor(interp resource.Interp) func(a, b, t float64) float64 {
 	switch interp {
+	case "", resource.InterpLinear:
+		return lerpLinear
 	case resource.InterpStep:
 		return lerpStep
 	case resource.InterpSmooth:
 		return lerpSmooth
 	default:
-		return lerpLinear
+		return func(a, b, t float64) float64 {
+			return a + (b-a)*interp.Eval(t)
+		}
 	}
 }
 
@@ -135,6 +152,13 @@ func lerpLinear(a, b, t float64) float64 { return a + (b-a)*t }
 func lerpSmooth(a, b, t float64) float64 { return a + (b-a)*(t*t*(3-2*t)) }
 
 func lerpStep(a, _, _ float64) float64 { return a }
+
+// SetOnEvent sets the event callback invoked when playback crosses a clip event.
+func (p *Player) SetOnEvent(fn func(name string)) {
+	if p != nil {
+		p.OnEvent = fn
+	}
+}
 
 // Clip returns the clip the player was made from.
 func (p *Player) Clip() *resource.Animation { return p.clip }

@@ -42,6 +42,13 @@
         "integer"
       ]
     },
+    "animations": {
+      "description": "Animations maps named screen animation clips (such as \"reward_in\") to project-relative *.animation.yaml paths, followed by refs and game mv.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "nodes": {
       "description": "Nodes are the top-level UI nodes of the screen. Canvas widgets render in slice order.",
       "type": "array",
@@ -57,6 +64,25 @@
   ],
   "additionalProperties": false,
   "definitions": {
+    "Pivot": {
+      "description": "Pivot is a normalized anchor inside a widget's laid-out bounds used as the origin for Scale and Rotation. (0, 0) is the top-left corner, (0.5, 0.5) is the center, and (1, 1) is the bottom-right corner.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the normalized horizontal pivot coordinate inside the node's bounds (0 = left, 0.5 = center, 1 = right).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the normalized vertical pivot coordinate inside the node's bounds (0 = top, 0.5 = center, 1 = bottom).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
     "ScreenNodeDoc": {
       "description": "ScreenNodeDoc is one node in a *.screen.yaml tree.",
       "type": "object",
@@ -372,6 +398,38 @@
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
+        },
+        "alpha": {
+          "description": "Alpha sets the node's initial opacity from 0 to 1 (nil defaults to 1).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "scaleX": {
+          "description": "ScaleX sets the node's initial horizontal scale about Pivot (nil defaults to 1; negative mirrors).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scaleY": {
+          "description": "ScaleY sets the node's initial vertical scale about Pivot (nil defaults to 1; negative mirrors).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation sets the node's initial clockwise rotation in radians about Pivot.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "pivot": {
+          "description": "Pivot sets the normalized origin inside the node's bounds for scale and rotation (nil defaults to center 0.5, 0.5).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Pivot"
+            }
+          ]
         },
         "children": {
           "description": "Children are nested child nodes for container types (vbox, hbox, container).",

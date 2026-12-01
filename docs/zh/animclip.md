@@ -48,7 +48,7 @@ player.Play()
 player.Update(dt)
 ```
 
-`NewPlayer` 把片段转换为一个 `tween.Timeline`：每对相邻关键帧对应一个补间，按前一个关键帧的 `interp`（`linear`、`smooth` 或 `step`）缓动，因此播放与其他[时间轴](tween.md)运行在同一个确定性时钟上。轨道在第一个关键帧之前保持其值，在最后一个关键帧之后保持最后的值，与 `Animation.Sample` 一致。在第一次 `Seek` 或 `Update` 之前，播放器不会写入任何值。
+`NewPlayer` 把片段转换为一个 `tween.Timeline`：每对相邻关键帧对应一个补间，按前一个关键帧的 `interp`（`linear`、`smooth`、`step`，或 `resource.Interp` 上的任意具名缓动曲线，如 `back_out`、`expo_out`、`bounce_out`、`elastic_out`）缓动，因此播放与其他[时间轴](tween.md)运行在同一个确定性时钟上。`NewPlayerProps(clip, props, bind)` 与 `CheckProps(clip, props)` 可针对显式属性列表（如 `ScreenProperties()`）而不是场景组件注册表来校验并播放片段。轨道在第一个关键帧之前保持其值，在最后一个关键帧之后保持最后的值，与 `Animation.Sample` 一致。在第一次 `Seek` 或 `Update` 之前，播放器不会写入任何值。
 
 - `Play`、`Pause` 和 `Restart` 开始、暂停和重新播放；`Done` 表示不循环的片段已播放到结尾。
 - `Seek(at)` 写入每条轨道在 `at` 处的值，不触发事件。循环片段把早于 `0` 或晚于 `Length` 的时间折回 `[0, Length)`，恰好为 `Length` 时显示片段末尾，因此拖到末尾的播放头显示最后的关键帧；不循环的片段则将 `at` 钳制。
@@ -64,6 +64,7 @@ player.Update(dt)
 
 - `BindDoc(doc, self)` 写入 `sceneformat.SceneDoc` 中的对象，并对没有精灵的对象拒绝 `sprite.frame` 轨道。
 - `BindScene(built, self)` 写入 `sceneformat.BuiltScene` 中的对象，并同步每个被写入的对象（`BuiltObject.Sync`），因此下一次 `Draw` 会按新的世界变换、精灵帧和透明度显示该对象及其子对象，透明度与 `Build` 一样乘以材质的不透明度。对于 `sprite.frame` 轨道，绑定阶段会预先检查目标对象是否有精灵，以及其图集中是否包含每个关键帧指定的帧名。轨道的目标可以是嵌套子对象的 ID。
+- `ScreenProperties()` 与 `BindScreen(screen)` 配合 `NewPlayerProps`，按节点 ID 驱动 `gameui.BuiltScreen` 节点的 `x`、`y`、`scaleX`、`scaleY`、`rotation`、`alpha` 和 `visible`。将 `ScreenAnimations(clips)` 传给 `gameui.ScreenBuildOptions.Animations`（或调用 `BindScreenAnimations(screen, clips)`）即可加载 `*.screen.yaml` 中 `animations` 映射声明的全部片段，使 `screen.Play(name)` 播放它们并将片段事件转发到 `screen.OnEvent`。
 
 组件字段以 `float64`、`int` 或 `bool` 写入对象的 `components` 映射，对象没有该组件的映射时会创建，因此用 `ComponentRegistry.Resolve` 读取它们的代码能看到动画后的值。自定义 `Binder` 在绑定 `KindFrame` 轨道时会收到 `Property.Frames`，可用 `p.Frame(v)` 将索引还原为帧名：
 

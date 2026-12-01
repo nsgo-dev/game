@@ -36,7 +36,9 @@ type Custom struct {
 	Hidden bool
 	// FocusOrder controls explicit keyboard/gamepad focus ordering.
 	FocusOrder int
-	bounds     core.Bounds
+	// Transform holds per-node translation, scale, rotation, pivot, and opacity.
+	Transform Transform
+	bounds    core.Bounds
 }
 
 // Bounds returns the rectangle assigned by the last layout pass.
@@ -78,9 +80,10 @@ func (c *Custom) focusable() bool {
 	}
 	return true
 }
-func (c *Custom) childWidgets() []Widget  { return nil }
-func (c *Custom) setBounds(b core.Bounds) { c.bounds = b }
-func (c *Custom) focusOrder() int         { return c.FocusOrder }
+func (c *Custom) childWidgets() []Widget    { return nil }
+func (c *Custom) setBounds(b core.Bounds)   { c.bounds = b }
+func (c *Custom) focusOrder() int           { return c.FocusOrder }
+func (c *Custom) widgetTransform() *Transform { return &c.Transform }
 func (c *Custom) hitTestPoint(p core.Point) bool {
 	if h, ok := c.Impl.(customHitTester); ok {
 		return h.HitTest(p)

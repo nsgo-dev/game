@@ -612,3 +612,54 @@ func TestEventLaneFollowsAnOpenedClip(t *testing.T) {
 		t.Fatal("undoing the open left the other clip's event marker")
 	}
 }
+
+func TestEditorInterpPickerListsAndAppliesNamedEases(t *testing.T) {
+	ed := animatedEditor(t)
+	if err := ed.NewClip("hero", "Pop", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	tr, k0, err := ed.KeyProperty("", "x", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetKeyValue(tr, k0, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, k1, err := ed.KeyProperty("", "x", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetKeyValue(tr, k1, 100); err != nil {
+		t.Fatal(err)
+	}
+	ed.SelectClipKey(tr, k0)
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return editor.EditorView(cx, ed) }, nsgotest.Size(1280, 900))
+	if !app.Exists("id:anim-interp-ease") {
+		t.Fatal("missing named ease picker id:anim-interp-ease")
+	}
+	// Open the ease picker dropdown and check that new named eases (such as Back Out and Expo Out) are listed.
+	app.Press("id:anim-interp-ease")
+	for _, label := range []string{"Back Out", "Expo Out", "Bounce Out", "Elastic Out"} {
+		if !app.Exists("text:" + label) {
+			t.Errorf("interp picker did not list %q", label)
+		}
+	}
+	app.Press("text:Back Out")
+	if got := ed.Clip().Tracks[0].Keys[0].Interp; got != resource.InterpBackOut {
+		t.Fatalf("selected interp = %q, want %q", got, resource.InterpBackOut)
+	}
+	// Preview at 0.5s should show BackOut overshoot (> 100).
+	app.Post(func() { ed.SeekClip(500 * time.Millisecond) })
+	app.Settle()
+	if x := ed.ActiveScene().Object("hero").Sprite.X; x <= 100 {
+		t.Fatalf("hero.Sprite.X at midpoint with back_out = %v, want overshoot > 100", x)
+	}
+	raw, err := ed.SaveClipYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte("interp: back_out")) {
+		t.Fatalf("saved clip YAML missing interp: back_out:\n%s", raw)
+	}
+}

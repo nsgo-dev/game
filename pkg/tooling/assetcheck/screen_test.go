@@ -502,3 +502,119 @@ strings:
 		}
 	}
 }
+
+func TestCheckScreenAnimations(t *testing.T) {
+	validScreen := []byte(`version: 1
+name: reward
+designWidth: 640
+designHeight: 360
+animations:
+  reward_in: anims/reward_in.animation.yaml
+nodes:
+  - id: title
+    type: label
+    anchor: top_center
+    width: 200
+    height: 36
+    textKey: reward.title
+`)
+	validClip := []byte(`type: animation
+version: 1
+name: reward_in
+length: 0.5
+tracks:
+  - target: title
+    property: alpha
+    keys:
+      - time: 0
+        value: 0
+        interp: back_out
+      - time: 0.5
+        value: 1
+  - target: title
+    property: scaleX
+    keys:
+      - time: 0
+        value: 0.5
+        interp: expo_out
+      - time: 0.5
+        value: 1
+`)
+	okFS := fstest.MapFS{
+		"game.yaml":                      {Data: []byte(gameHead)},
+		"screens/reward.screen.yaml":     {Data: validScreen},
+		"anims/reward_in.animation.yaml": {Data: validClip},
+	}
+	report, err := assetcheck.Check(okFS)
+	if err != nil {
+		t.Fatalf("Check(valid): %v", err)
+	}
+	if !report.OK() {
+		t.Fatalf("expected valid screen animation to pass, got:\n%v", report.Problems)
+	}
+
+	// Bad target, bad property, empty target, and out-of-range alpha are reported with exact file and line.
+	badClip := []byte(`type: animation
+version: 1
+name: broken
+length: 0.5
+tracks:
+  - target: ghost_node
+    property: alpha
+    keys:
+      - time: 0
+        value: 0
+  - target: title
+    property: flipX
+    keys:
+      - time: 0
+        value: 1
+  - property: x
+    keys:
+      - time: 0
+        value: 10
+  - target: title
+    property: alpha
+    keys:
+      - time: 0
+        value: 2
+`)
+	badFS := fstest.MapFS{
+		"game.yaml":                      {Data: []byte(gameHead)},
+		"screens/reward.screen.yaml":     {Data: validScreen},
+		"anims/reward_in.animation.yaml": {Data: badClip},
+	}
+	badReport, err := assetcheck.Check(badFS)
+	if err != nil {
+		t.Fatalf("Check(bad): %v", err)
+	}
+	var got []string
+	for _, pr := range badReport.Problems {
+		got = append(got, pr.String())
+	}
+	wantSubstrings := []struct {
+		file string
+		line int
+		sub  string
+	}{
+		{"anims/reward_in.animation.yaml", 6, `targets unknown screen node "ghost_node"`},
+		{"anims/reward_in.animation.yaml", 12, `property "flipX"`},
+		{"anims/reward_in.animation.yaml", 16, `must name a target screen node id`},
+		{"anims/reward_in.animation.yaml", 24, `above the maximum 1`},
+	}
+	if len(badReport.Problems) != len(wantSubstrings) {
+		t.Fatalf("got %d problems, want %d:\n%s", len(badReport.Problems), len(wantSubstrings), strings.Join(got, "\n"))
+	}
+	for _, w := range wantSubstrings {
+		matched := false
+		for _, pr := range badReport.Problems {
+			if pr.File == w.file && pr.Line == w.line && strings.Contains(pr.Message, w.sub) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			t.Errorf("missing problem %s:%d containing %q in:\n%s", w.file, w.line, w.sub, strings.Join(got, "\n"))
+		}
+	}
+}

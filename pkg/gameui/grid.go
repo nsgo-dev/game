@@ -37,6 +37,7 @@ type Grid struct {
 	Flex           float32
 	Align          Align
 	Hidden         bool
+	Transform      Transform
 	DrawBackground func(*core.Drawing, core.Bounds)
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
@@ -65,6 +66,9 @@ func (g *Grid) spec() layoutSpec {
 func (g *Grid) focusable() bool         { return false }
 func (g *Grid) childWidgets() []Widget  { return g.Children }
 func (g *Grid) setBounds(r core.Bounds) { g.bounds = r }
+func (g *Grid) widgetTransform() *Transform {
+	return &g.Transform
+}
 
 func (g *Grid) measure(theme *Theme) core.Size {
 	padX := float32(g.Padding.Left + g.Padding.Right)

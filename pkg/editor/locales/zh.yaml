@@ -338,8 +338,30 @@ strings:
   anim.fromTag: 从标签创建
   anim.fromTagLabel: 从 Aseprite 标签创建片段
   anim.fromTagTooltip: 根据所选 Aseprite 标签生成帧动画
+  anim.interpBackIn: 回弹缓入
+  anim.interpBackInOut: 回弹缓入缓出
+  anim.interpBackOut: 回弹缓出
+  anim.interpBounceIn: 弹跳缓入
+  anim.interpBounceInOut: 弹跳缓入缓出
+  anim.interpBounceOut: 弹跳缓出
+  anim.interpCubicIn: 三次缓入
+  anim.interpCubicInOut: 三次缓入缓出
+  anim.interpCubicOut: 三次缓出
+  anim.interpEaseLabel: 关键帧缓动曲线
+  anim.interpElasticIn: 弹性缓入
+  anim.interpElasticInOut: 弹性缓入缓出
+  anim.interpElasticOut: 弹性缓出
+  anim.interpExpoIn: 指数缓入
+  anim.interpExpoInOut: 指数缓入缓出
+  anim.interpExpoOut: 指数缓出
   anim.interpLabel: 插值方式：{mode}
   anim.interpLinear: 线性
+  anim.interpQuadIn: 二次缓入
+  anim.interpQuadInOut: 二次缓入缓出
+  anim.interpQuadOut: 二次缓出
+  anim.interpSineIn: 正弦缓入
+  anim.interpSineInOut: 正弦缓入缓出
+  anim.interpSineOut: 正弦缓出
   anim.interpSmooth: 平滑
   anim.interpStep: 阶跃
   anim.interpTooltip: 将关键帧插值设为{mode}

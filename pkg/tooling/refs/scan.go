@@ -95,6 +95,8 @@ const (
 	FieldSkeletalRig = "skeletal rig"
 	// FieldScreenSprite is a sprite image or atlas path referenced by a *.screen.yaml node.
 	FieldScreenSprite = "sprite"
+	// FieldScreenAnimation is an animation clip path referenced in a *.screen.yaml animations map.
+	FieldScreenAnimation = "animation"
 	// FieldTextKey is a localization text key referenced by a *.screen.yaml node.
 	FieldTextKey = "text key"
 	// FieldStringKey is a localization string entry key in a YAML string table.
@@ -515,6 +517,9 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 	case isScreenName(name):
 		f.Kind = KindScreen
 		p.add(f)
+		for _, kv := range pairs(field(doc, "animations")) {
+			p.ref(f, kv[1], FieldScreenAnimation)
+		}
 		p.screenRefs(f, field(doc, "nodes"), 0)
 		return true
 	case isStatesName(name):

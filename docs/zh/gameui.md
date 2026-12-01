@@ -363,6 +363,48 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 
 完整的屏幕文件示例见[文件格式](formats.md#游戏界面hud-与菜单屏幕)。在 macOS 上运行平台跳跃模板时，把跳跃改绑到 K 键后，提示显示 K。激活 PlayStation 手柄输入后，提示换成交叉键图标。[原 HUD](../screenshots/input-prompts/before.png)、[键盘 K](../screenshots/input-prompts/keyboard-k.png)、[PlayStation 交叉键](../screenshots/input-prompts/playstation-cross.png)。
 
+### 屏幕动画与单节点变换
+
+每个 `gameui` 控件都带有 `Transform`（`X`、`Y`、`ScaleX`、`ScaleY`、`Rotation`、`Alpha`、`Pivot`）。`Root.Draw` 会围绕归一化锚点 `Pivot`（默认为中心 `(0.5, 0.5)`）应用平移、旋转与缩放，并将 `Alpha` 沿嵌套子树相乘；`Root.HitTest` 与指针处理器会对嵌套变换栈求逆，因此旋转、缩放和平移后的按钮、滑块、列表和文本框依然能准确命中。
+
+`*.screen.yaml` 中的画布节点支持初始 `alpha`、`scaleX`、`scaleY`、`rotation` 与 `pivot`（`x`、`y`），屏幕文件可在 `animations` 下声明具名 `*.animation.yaml` 片段：
+
+```yaml
+version: 1
+name: reward
+designWidth: 640
+designHeight: 360
+animations:
+  reward_in: anims/reward_in.animation.yaml
+nodes:
+  - id: card
+    type: vbox
+    anchor: center
+    width: 340
+    height: 156
+    pivot:
+      x: 0.5
+      "y": 0.5
+```
+
+使用 `animclip.ScreenAnimations(lib)` 加载并绑定屏幕片段（或通过 `animclip.NewPlayerProps(clip, animclip.ScreenProperties(), animclip.BindScreen(screen))` 手动绑定），调用 `screen.Play("reward_in")` 播放、在每个固定步长调用 `screen.Update(dt)` 推进，并在 `screen.OnEvent` 中处理音效或玩法事件：
+
+```go
+screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+	Animations: animclip.ScreenAnimations(lib),
+	OnEvent: func(name string) {
+		if name == "fanfare" {
+			mixer.Play(fanfareSound)
+		}
+	},
+})
+screen.Play("reward_in")
+// 在 game.Loop.Update 中：
+screen.Update(dt)
+```
+
+屏幕节点轨道支持 `x`、`y`、`scaleX`、`scaleY`、`rotation`、`alpha` 和 `visible` 属性，关键帧可使用 `resource.Interp` 上的任意具名缓动（`sine`、`quad`、`cubic`、`expo`、`back`、`bounce`、`elastic` 与 `_in`、`_out`、`_in_out` 组合）。奖励弹窗入场途中与落定后的实机截图对比：[入场中](../screenshots/screen-animations/before.png)、[落定后](../screenshots/screen-animations/after.png)。
+
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
 `game check`（及 `gameui.CheckScreen`）会检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
@@ -374,9 +416,10 @@ reconnectPanel := doc.ControllerReconnectPanel(gameui.ScreenReconnectOptions{
 - 引用的 `sprite` 图片或图集帧缺失；
 - `scale: nine_slice` 的 `image` 节点引用了没有 `meta.slices` 的图集帧（或缺少有效 `image.nineSlice` 伴随文件的普通 PNG）；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
-- `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失。
+- `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失；
+- `animations` 引用的片段文件缺失、轨道目标为空或指向不存在的屏幕节点 ID、使用了未知屏幕属性，或关键帧数值越界。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `animations` 片段路径、`sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
 
 ## 文本效果
 

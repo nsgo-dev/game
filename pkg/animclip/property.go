@@ -431,8 +431,33 @@ func boolNumber(b bool) float64 {
 	return 0
 }
 
+// LookupProp resolves name from an explicit property slice such as ScreenProperties.
+func LookupProp(props []Property, name string) (Property, error) {
+	names := make([]string, len(props))
+	for i, p := range props {
+		if p.Name == name {
+			return cloneProperty(p), nil
+		}
+		names[i] = p.Name
+	}
+	return Property{}, fmt.Errorf("animclip: property %q is not in property set (%s)", name, strings.Join(names, ", "))
+}
+
 // Check checks clip against reg: every track's property must resolve with Lookup, KindFrame tracks must hold valid frame keys, and numeric tracks must hold keys whose values their property can take (CheckValue). The error names the track's target and property.
 func Check(clip *resource.Animation, reg *sceneformat.ComponentRegistry) error {
+	return checkWith(clip, func(name string) (Property, error) {
+		return Lookup(reg, name)
+	})
+}
+
+// CheckProps checks clip against an explicit property set (such as ScreenProperties): every track's property must exist in props, KindFrame tracks must hold valid frame keys, and numeric tracks must hold keys whose values their property can take (CheckValue).
+func CheckProps(clip *resource.Animation, props []Property) error {
+	return checkWith(clip, func(name string) (Property, error) {
+		return LookupProp(props, name)
+	})
+}
+
+func checkWith(clip *resource.Animation, lookup func(name string) (Property, error)) error {
 	if clip == nil {
 		return errors.New("animclip: nil clip")
 	}
@@ -441,7 +466,7 @@ func Check(clip *resource.Animation, reg *sceneformat.ComponentRegistry) error {
 	}
 	for i := range clip.Tracks {
 		tr := &clip.Tracks[i]
-		p, err := Lookup(reg, tr.Property)
+		p, err := lookup(tr.Property)
 		if err != nil {
 			return fmt.Errorf("animclip: track %d (target %q): %s", i, tr.Target, strings.TrimPrefix(err.Error(), "animclip: "))
 		}

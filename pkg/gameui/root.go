@@ -144,11 +144,11 @@ func (r *Root) Draw(d *core.Drawing, bounds core.Bounds) {
 			d.Save()
 			d.Translate(0, -shiftY)
 			r.Viewport.Apply(d)
-			r.drawWidget(d, r.Child, &th)
+			r.drawWidget(d, r.Child, &th, 1)
 			d.Restore()
 		} else {
 			r.Viewport.Draw(d, func(d *core.Drawing, _ core.Bounds) {
-				r.drawWidget(d, r.Child, &th)
+				r.drawWidget(d, r.Child, &th, 1)
 			})
 		}
 		d.Restore()
@@ -157,7 +157,7 @@ func (r *Root) Draw(d *core.Drawing, bounds core.Bounds) {
 		if shiftY > 0 {
 			d.Translate(0, -shiftY)
 		}
-		r.drawWidget(d, r.Child, &th)
+		r.drawWidget(d, r.Child, &th, 1)
 		d.Restore()
 	}
 	if r.oskOpen() {
@@ -178,13 +178,37 @@ func (r *Root) DrawWithViewport(d *core.Drawing, vp Viewport) {
 	r.Viewport = prev
 }
 
-func (r *Root) drawWidget(d *core.Drawing, w Widget, theme *Theme) {
-	if w == nil || w.spec().Hidden {
+func (r *Root) drawWidget(d *core.Drawing, w Widget, theme *Theme, parentAlpha float32) {
+	if w == nil || w.spec().Hidden || parentAlpha <= 0 {
 		return
+	}
+	alpha := parentAlpha
+	saved := false
+	if tr := WidgetTransform(w); tr != nil && !tr.IsIdentity() {
+		localAlpha := tr.EffectiveAlpha()
+		alpha = parentAlpha * localAlpha
+		if alpha <= 0 {
+			return
+		}
+		sx, sy := tr.EffectiveScaleX(), tr.EffectiveScaleY()
+		if sx == 0 || sy == 0 {
+			return
+		}
+		d.Save()
+		saved = true
+		if tr.HasSpatialTransform() {
+			tr.applyToDrawing(d, w.Bounds())
+		}
+		if localAlpha < 1 {
+			d.SetAlpha(alpha)
+		}
 	}
 	w.draw(d, theme, r.StateOf(w))
 	for _, c := range w.childWidgets() {
-		r.drawWidget(d, c, theme)
+		r.drawWidget(d, c, theme, alpha)
+	}
+	if saved {
+		d.Restore()
 	}
 }
 
@@ -785,34 +809,70 @@ func (r *Root) HitTest(p core.Point) Widget {
 }
 
 func (r *Root) hitTest(p core.Point) Widget {
+	w, _ := r.hitTestAt(p)
+	return w
+}
+
+func (r *Root) hitTestAt(p core.Point) (Widget, core.Point) {
 	if r.Child == nil {
-		return nil
+		return nil, core.Point{}
 	}
 	return hitTestWidget(r.Child, p)
 }
 
-func hitTestWidget(w Widget, p core.Point) Widget {
+func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
 	if w == nil || w.spec().Hidden {
-		return nil
+		return nil, core.Point{}
+	}
+	local := p
+	if tr := WidgetTransform(w); tr != nil && tr.HasSpatialTransform() {
+		inv, ok := tr.InvertPoint(w.Bounds(), p)
+		if !ok {
+			return nil, core.Point{}
+		}
+		local = inv
 	}
 	children := w.childWidgets()
 	for i := len(children) - 1; i >= 0; i-- {
-		if hit := hitTestWidget(children[i], p); hit != nil {
-			return hit
+		if hit, pt := hitTestWidget(children[i], local); hit != nil {
+			return hit, pt
 		}
 	}
 	if w.focusable() {
 		if ht, ok := w.(customHitTestWidget); ok {
-			if ht.hitTestPoint(p) {
-				return w
+			if ht.hitTestPoint(local) {
+				return w, local
 			}
-			return nil
+			return nil, core.Point{}
 		}
-		if w.Bounds().Contains(p) {
-			return w
+		if w.Bounds().Contains(local) {
+			return w, local
 		}
 	}
-	return nil
+	return nil, core.Point{}
+}
+
+func mapPointToWidget(root, target Widget, p core.Point) (core.Point, bool) {
+	if root == nil || target == nil {
+		return core.Point{}, false
+	}
+	local := p
+	if tr := WidgetTransform(root); tr != nil && tr.HasSpatialTransform() {
+		inv, ok := tr.InvertPoint(root.Bounds(), p)
+		if !ok {
+			return core.Point{}, false
+		}
+		local = inv
+	}
+	if root == target {
+		return local, true
+	}
+	for _, c := range root.childWidgets() {
+		if pt, ok := mapPointToWidget(c, target, local); ok {
+			return pt, true
+		}
+	}
+	return core.Point{}, false
 }
 
 // OnPointerMove updates hover state and smoothly drags any active Slider.
@@ -825,7 +885,9 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 	vp, ok := r.mapPoint(p)
 	if r.dragging != nil {
 		r.hovered = r.dragging
-		r.dragging.setFromX(float32(vp.X))
+		if pt, mapped := mapPointToWidget(r.Child, r.dragging, vp); mapped {
+			r.dragging.setFromX(float32(pt.X))
+		}
 		return true
 	}
 	if !ok {
@@ -833,13 +895,13 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 		r.hovered = nil
 		return false
 	}
-	hit := r.hitTest(vp)
+	hit, localPt := r.hitTestAt(vp)
 	if r.hovered != hit {
 		clearListHover(r.hovered)
 	}
 	r.hovered = hit
 	if l, isList := hit.(*List); isList {
-		if idx := l.ItemAt(vp); idx >= 0 {
+		if idx := l.ItemAt(localPt); idx >= 0 {
 			l.hoveredOne = idx + 1
 		} else {
 			l.hoveredOne = 0
@@ -867,7 +929,7 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 		}
 		return false
 	}
-	hit := r.hitTest(vp)
+	hit, localPt := r.hitTestAt(vp)
 	if r.hovered != hit {
 		clearListHover(r.hovered)
 	}
@@ -884,15 +946,15 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 	switch w := hit.(type) {
 	case *Slider:
 		r.dragging = w
-		w.setFromX(float32(vp.X))
+		w.setFromX(float32(localPt.X))
 	case *List:
-		if idx := w.ItemAt(vp); idx >= 0 {
+		if idx := w.ItemAt(localPt); idx >= 0 {
 			w.hoveredOne = idx + 1
 			w.pressedOne = idx + 1
 		}
 	case textInputWidget:
 		th := r.theme()
-		w.placeCaretAt(vp, &th)
+		w.placeCaretAt(localPt, &th)
 		r.focusNativeInput()
 	}
 	return true
@@ -920,19 +982,21 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 		clearListHover(r.hovered)
 		r.hovered = nil
 		if wasDragging != nil {
-			wasDragging.setFromX(float32(vp.X))
+			if pt, mapped := mapPointToWidget(r.Child, wasDragging, vp); mapped {
+				wasDragging.setFromX(float32(pt.X))
+			}
 			return true
 		}
 		return wasPressed != nil
 	}
 
-	hit := r.hitTest(vp)
+	hit, localPt := r.hitTestAt(vp)
 	if r.hovered != hit {
 		clearListHover(r.hovered)
 	}
 	r.hovered = hit
 	if l, isList := hit.(*List); isList {
-		if idx := l.ItemAt(vp); idx >= 0 {
+		if idx := l.ItemAt(localPt); idx >= 0 {
 			l.hoveredOne = idx + 1
 		} else {
 			l.hoveredOne = 0
@@ -940,12 +1004,14 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 	}
 
 	if wasDragging != nil {
-		wasDragging.setFromX(float32(vp.X))
+		if pt, mapped := mapPointToWidget(r.Child, wasDragging, vp); mapped {
+			wasDragging.setFromX(float32(pt.X))
+		}
 		return true
 	}
 	if wasPressed != nil && wasPressed == hit {
 		if l, isList := wasPressed.(*List); isList {
-			if idx := l.ItemAt(vp); idx >= 0 && (pressedListIdx < 0 || pressedListIdx == idx) {
+			if idx := l.ItemAt(localPt); idx >= 0 && (pressedListIdx < 0 || pressedListIdx == idx) {
 				l.Select(idx)
 				return true
 			}
@@ -973,7 +1039,7 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 		}
 		return false
 	}
-	hit := r.hitTest(vp)
+	hit, localPt := r.hitTestAt(vp)
 	if hit == nil {
 		if _, isText := r.focused.(textInputWidget); isText {
 			r.ClearFocus()
@@ -984,16 +1050,16 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 	r.hovered = hit
 	switch w := hit.(type) {
 	case *Slider:
-		w.setFromX(float32(vp.X))
+		w.setFromX(float32(localPt.X))
 		return true
 	case *List:
-		if idx := w.ItemAt(vp); idx >= 0 {
+		if idx := w.ItemAt(localPt); idx >= 0 {
 			return w.Select(idx)
 		}
 		return activateWidget(w)
 	case textInputWidget:
 		th := r.theme()
-		w.placeCaretAt(vp, &th)
+		w.placeCaretAt(localPt, &th)
 		r.focusNativeInput()
 		return true
 	default:

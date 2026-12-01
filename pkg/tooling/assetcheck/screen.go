@@ -3,10 +3,13 @@ package assetcheck
 import (
 	"image"
 	"io/fs"
+	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/l10n"
@@ -243,10 +246,14 @@ func (c *checker) checkScreen(p string) {
 		}
 	}
 
-	// Check references to input actions, sprite files, and optional atlas frames.
+	// Check references to input actions, sprite files, and optional atlas frames, and collect canvas node IDs.
+	canvasNodes := make(map[string]bool)
 	var checkNodes func(nodes []gameui.ScreenNodeDoc, prefix []string)
 	checkNodes = func(nodes []gameui.ScreenNodeDoc, prefix []string) {
 		for i, n := range nodes {
+			if n.Type != gameui.NodeControllerReconnect {
+				canvasNodes[n.ID] = true
+			}
 			np := make([]string, 0, len(prefix)+1)
 			np = append(np, prefix...)
 			np = append(np, strconv.Itoa(i))
@@ -308,6 +315,7 @@ func (c *checker) checkScreen(p string) {
 		}
 	}
 	checkNodes(doc.Nodes, []string{"nodes"})
+	c.checkScreenAnimations(p, proj, doc, &root, lines, canvasNodes)
 
 	var checkOpts gameui.ScreenCheckOptions
 	if pl := c.localeTables[proj]; pl != nil {
@@ -343,6 +351,57 @@ func (c *checker) checkImageNineSliceSidecar(screenFile string, scaleLine int, p
 	if img.sized {
 		if err := sc.Image.NineSlice.ValidateBounds(image.Rect(0, 0, img.width, img.height)); err != nil {
 			c.yamlError(scPath, scData, err)
+		}
+	}
+}
+
+func (c *checker) checkScreenAnimations(screenFile, proj string, doc *gameui.ScreenDoc, screenRoot *yaml.Node, screenLines int, canvasNodes map[string]bool) {
+	if len(doc.Animations) == 0 {
+		return
+	}
+	screenProps := animclip.ScreenProperties()
+	for _, name := range slices.Sorted(maps.Keys(doc.Animations)) {
+		animPath := doc.Animations[name]
+		animLine := min(yamlLine(screenRoot, []string{"animations", name}), screenLines)
+		resolved, ok := c.fileRef(screenFile, animLine, proj, animPath, "animation")
+		if !ok {
+			continue
+		}
+		clip, clipData, ok := c.loadClipFile(resolved)
+		if !ok {
+			continue
+		}
+		var clipRoot yaml.Node
+		hasClipRoot := yaml.Unmarshal(clipData, &clipRoot) == nil
+		clipLines := yamlLineCount(clipData)
+		clipLine := func(steps ...string) int {
+			if !hasClipRoot {
+				return 0
+			}
+			return min(yamlLine(&clipRoot, steps), clipLines)
+		}
+		for i := range clip.Tracks {
+			tr := &clip.Tracks[i]
+			ti := strconv.Itoa(i)
+			if tr.Target == "" {
+				c.problem(resolved, clipLine("tracks", ti), "screen %q animation %q: track %d (%q) must name a target screen node id", screenFile, name, i, tr.Property)
+			} else if !canvasNodes[tr.Target] {
+				c.problem(resolved, clipLine("tracks", ti, "target"), "screen %q animation %q: track %d targets unknown screen node %q", screenFile, name, i, tr.Target)
+			}
+			prop, err := animclip.LookupProp(screenProps, tr.Property)
+			if err != nil {
+				c.problem(resolved, clipLine("tracks", ti, "property"), "screen %q animation %q: track %d (target %q): %s", screenFile, name, i, tr.Target, strings.TrimPrefix(err.Error(), "animclip: "))
+				continue
+			}
+			if len(tr.Frames) > 0 {
+				c.problem(resolved, clipLine("tracks", ti, "frames"), "screen %q animation %q: track %d (target %q): property %q requires numeric keys, not frame keys", screenFile, name, i, tr.Target, tr.Property)
+				continue
+			}
+			for j, k := range tr.Keys {
+				if err := prop.CheckValue(animclip.KeyValue(k.Value)); err != nil {
+					c.problem(resolved, clipLine("tracks", ti, "keys", strconv.Itoa(j), "value"), "screen %q animation %q: track %d (target %q) key %d: %s", screenFile, name, i, tr.Target, j, strings.TrimPrefix(err.Error(), "animclip: "))
+				}
+			}
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -139,6 +140,8 @@ type ScreenDoc struct {
 	DesignHeight float32 `yaml:"designHeight" schema:"required,exclusiveMinimum=0"`
 	// ScaleMode controls how the screen scales to different window sizes: fit (default), fill, stretch, or integer.
 	ScaleMode ScreenScaleMode `yaml:"scaleMode,omitempty" schema:"enum=fit|fill|stretch|integer"`
+	// Animations maps named screen animation clips (such as "reward_in") to project-relative *.animation.yaml paths, followed by refs and game mv.
+	Animations map[string]string `yaml:"animations,omitempty"`
 	// Nodes are the top-level UI nodes of the screen. Canvas widgets render in slice order.
 	Nodes []ScreenNodeDoc `yaml:"nodes,omitempty"`
 }
@@ -277,6 +280,16 @@ type ScreenNodeDoc struct {
 	Background string `yaml:"background,omitempty"`
 	// CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect, prompt, action_bar).
 	CornerRadius float32 `yaml:"cornerRadius,omitempty" schema:"minimum=0"`
+	// Alpha sets the node's initial opacity from 0 to 1 (nil defaults to 1).
+	Alpha *float32 `yaml:"alpha,omitempty" schema:"minimum=0,maximum=1"`
+	// ScaleX sets the node's initial horizontal scale about Pivot (nil defaults to 1; negative mirrors).
+	ScaleX *float32 `yaml:"scaleX,omitempty"`
+	// ScaleY sets the node's initial vertical scale about Pivot (nil defaults to 1; negative mirrors).
+	ScaleY *float32 `yaml:"scaleY,omitempty"`
+	// Rotation sets the node's initial clockwise rotation in radians about Pivot.
+	Rotation float32 `yaml:"rotation,omitempty"`
+	// Pivot sets the normalized origin inside the node's bounds for scale and rotation (nil defaults to center 0.5, 0.5).
+	Pivot *Pivot `yaml:"pivot,omitempty"`
 	// Children are nested child nodes for container types (vbox, hbox, container).
 	Children []ScreenNodeDoc `yaml:"children,omitempty"`
 }
@@ -452,6 +465,15 @@ func ValidateScreen(doc *ScreenDoc) error {
 	if doc.ScaleMode != "" && !isValidScaleMode(doc.ScaleMode) {
 		return loaderr.Errorf("scaleMode", "use one of fit, fill, stretch, or integer", "gameui: unknown scaleMode %q", doc.ScaleMode)
 	}
+	for _, name := range slices.Sorted(maps.Keys(doc.Animations)) {
+		if name == "" || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return loaderr.Errorf("animations", "give each screen animation a non-empty name without surrounding spaces or control characters", "gameui: invalid screen animation name %q", name)
+		}
+		animPath := doc.Animations[name]
+		if !validScreenAssetPath(animPath) {
+			return loaderr.Errorf(loaderr.Path("animations", name), "set the animation path to a slash-separated project-relative path such as anims/reward_in.animation.yaml", "gameui: screen animation %q has invalid path %q", name, animPath)
+		}
+	}
 
 	seenIDs := make(map[string]bool)
 	seenFocus := make(map[int]string)
@@ -508,6 +530,11 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 			{"height", n.Height != 0},
 			{"deviceClasses", len(n.DeviceClasses) != 0},
 			{"background", n.Background != ""},
+			{"alpha", n.Alpha != nil},
+			{"scaleX", n.ScaleX != nil},
+			{"scaleY", n.ScaleY != nil},
+			{"rotation", n.Rotation != 0},
+			{"pivot", n.Pivot != nil},
 		} {
 			if field.set {
 				return loaderr.Errorf(fieldPath(field.name), fmt.Sprintf("remove %s; the reconnect panel covers the host view", field.name), "gameui: controller_reconnect node %q does not support %s", n.ID, field.name)
@@ -848,6 +875,26 @@ func validateScreenNode(n *ScreenNodeDoc, path []any, depth int, parentClasses d
 	if !isNonNegFinite32(n.CornerRadius) {
 		return loaderr.Errorf(fieldPath("cornerRadius"), "set cornerRadius to a non-negative number", "gameui: node %q cornerRadius must be non-negative, got %v", n.ID, n.CornerRadius)
 	}
+	if n.Alpha != nil && (!isFinite32(*n.Alpha) || *n.Alpha < 0 || *n.Alpha > 1) {
+		return loaderr.Errorf(fieldPath("alpha"), "set alpha to a finite number between 0 and 1", "gameui: node %q alpha must be in [0, 1], got %v", n.ID, *n.Alpha)
+	}
+	if n.ScaleX != nil && !isFinite32(*n.ScaleX) {
+		return loaderr.Errorf(fieldPath("scaleX"), "set scaleX to a finite number", "gameui: node %q scaleX must be finite", n.ID)
+	}
+	if n.ScaleY != nil && !isFinite32(*n.ScaleY) {
+		return loaderr.Errorf(fieldPath("scaleY"), "set scaleY to a finite number", "gameui: node %q scaleY must be finite", n.ID)
+	}
+	if !isFinite32(n.Rotation) {
+		return loaderr.Errorf(fieldPath("rotation"), "set rotation to a finite angle in radians", "gameui: node %q rotation must be finite", n.ID)
+	}
+	if n.Pivot != nil {
+		if !isFinite32(n.Pivot.X) {
+			return loaderr.Errorf(fieldPath("pivot", "x"), "set pivot.x to a finite number", "gameui: node %q pivot.x must be finite", n.ID)
+		}
+		if !isFinite32(n.Pivot.Y) {
+			return loaderr.Errorf(fieldPath("pivot", "y"), "set pivot.y to a finite number", "gameui: node %q pivot.y must be finite", n.ID)
+		}
+	}
 	if len(n.Children) > 0 && !n.Type.IsContainer() {
 		return loaderr.Errorf(fieldPath("children"), "only vbox, hbox, and container nodes may have children", "gameui: node %q of type %q cannot have children", n.ID, n.Type)
 	}
@@ -1029,12 +1076,21 @@ func validScreenUID(s string) bool {
 	return true
 }
 
+func validScreenAssetPath(p string) bool {
+	return fs.ValidPath(p) && p != "." && strings.TrimSpace(p) == p && strings.IndexFunc(p, unicode.IsControl) < 0 && !strings.ContainsRune(p, '\\')
+}
+
 // Clone returns a deep copy of doc.
 func (doc *ScreenDoc) Clone() *ScreenDoc {
 	if doc == nil {
 		return nil
 	}
 	out := *doc
+	if len(doc.Animations) > 0 {
+		out.Animations = maps.Clone(doc.Animations)
+	} else {
+		out.Animations = nil
+	}
 	if len(doc.Nodes) > 0 {
 		out.Nodes = make([]ScreenNodeDoc, len(doc.Nodes))
 		for i := range doc.Nodes {
@@ -1062,6 +1118,22 @@ func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 	if n.Shadow != nil {
 		sh := *n.Shadow
 		out.Shadow = &sh
+	}
+	if n.Alpha != nil {
+		v := *n.Alpha
+		out.Alpha = &v
+	}
+	if n.ScaleX != nil {
+		v := *n.ScaleX
+		out.ScaleX = &v
+	}
+	if n.ScaleY != nil {
+		v := *n.ScaleY
+		out.ScaleY = &v
+	}
+	if n.Pivot != nil {
+		p := *n.Pivot
+		out.Pivot = &p
 	}
 	if len(n.DeviceClasses) > 0 {
 		out.DeviceClasses = slices.Clone(n.DeviceClasses)

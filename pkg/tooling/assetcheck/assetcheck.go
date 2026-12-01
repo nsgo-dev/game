@@ -131,7 +131,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		broken:          make(map[string]bool),
 		images:          make(map[string]*imageInfo),
 		materials:       make(map[string]bool),
-		clips:           make(map[string]bool),
+		clips:           make(map[string]*clipCacheEntry),
 		statesDocs:      make(map[string]*animclip.StateMachineDoc),
 		particles:       make(map[string]*particles.Config),
 		hdrs:            make(map[string]bool),
@@ -296,8 +296,8 @@ type checker struct {
 	images map[string]*imageInfo
 	// materials marks the material files already checked.
 	materials map[string]bool
-	// clips marks the animation clip files already checked.
-	clips map[string]bool
+	// clips caches each animation clip file checked (clip is nil when invalid).
+	clips map[string]*clipCacheEntry
 	// statesDocs caches parsed *.states.yaml files (nil when invalid).
 	statesDocs map[string]*animclip.StateMachineDoc
 	// particles caches each particle emitter file checked, nil for one that did not parse.

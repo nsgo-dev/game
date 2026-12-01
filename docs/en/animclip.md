@@ -48,7 +48,7 @@ player.Play()
 player.Update(dt)
 ```
 
-`NewPlayer` turns the clip into a `tween.Timeline`, one tween per pair of neighboring keys eased by the first key's `interp` (`linear`, `smooth` or `step`), so playback runs on the same deterministic clock as every other [timeline](tween.md). A track holds its first key's value before it and its last key's value after it, as `Animation.Sample` does. The player writes nothing until the first `Seek` or `Update`.
+`NewPlayer` turns the clip into a `tween.Timeline`, one tween per pair of neighboring keys eased by the first key's `interp` (`linear`, `smooth`, `step`, or any named ease on `resource.Interp` such as `back_out`, `expo_out`, `bounce_out`, or `elastic_out`), so playback runs on the same deterministic clock as every other [timeline](tween.md). `NewPlayerProps(clip, props, bind)` and `CheckProps(clip, props)` validate and play clips against an explicit property slice (such as `ScreenProperties()`) instead of a scene component registry. A track holds its first key's value before it and its last key's value after it, as `Animation.Sample` does. The player writes nothing until the first `Seek` or `Update`.
 
 - `Play`, `Pause` and `Restart` start, stop and replay it; `Done` reports a clip that does not loop at its end.
 - `Seek(at)` writes every track's value at `at` without firing events. A looping clip wraps a time before `0` or past `Length` into `[0, Length)` and shows its end at exactly `Length`, so a playhead dragged to the end shows the last keys; one that does not loop clamps `at`.
@@ -64,6 +64,7 @@ A `Binder` connects each track to what it drives. It receives the track's target
 
 - `BindDoc(doc, self)` writes into the objects of a `sceneformat.SceneDoc`, refusing a `sprite.frame` track on an object without a sprite.
 - `BindScene(built, self)` writes into the objects of a `sceneformat.BuiltScene` and syncs each object it writes (`BuiltObject.Sync`), so the next `Draw` shows the object and its children at their new world transform, sprite frame and alpha, multiplied by the material's opacity as `Build` does. For a `sprite.frame` track, binding checks up front that the target object has a sprite and that its atlas holds every keyed frame name. A track's target may be a nested child object's ID.
+- `ScreenProperties()` and `BindScreen(screen)` drive `gameui.BuiltScreen` nodes by node ID over `x`, `y`, `scaleX`, `scaleY`, `rotation`, `alpha`, and `visible` with `NewPlayerProps`. Pass `ScreenAnimations(clips)` to `gameui.ScreenBuildOptions.Animations` (or call `BindScreenAnimations(screen, clips)`) to load every clip named in a `*.screen.yaml` file's `animations` map so `screen.Play(name)` plays them and forwards clip events to `screen.OnEvent`.
 
 Component fields are written into the object's `components` mapping as `float64`, `int` or `bool`, creating the component's mapping when the object has none, so code that reads them with `ComponentRegistry.Resolve` sees the animated value. A custom `Binder` receives `Property.Frames` on `KindFrame` tracks and maps keyed indices to frame names with `p.Frame(v)`:
 

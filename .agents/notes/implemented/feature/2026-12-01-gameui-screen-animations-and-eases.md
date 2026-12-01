@@ -1,0 +1,32 @@
+# Agent Note: Game UI screen animation clips and named key eases
+
+Status: implemented
+
+## Problem
+
+Menus, HUDs, and popups need entrance, overshoot, bounce, and fade animations driven by the same plain-text `*.animation.yaml` clips the editor previews, rather than a separate UI animation format. Three gaps blocked that:
+
+1. `resource.Interp` only supported `linear`, `step`, and `smooth`, which cannot express overshoot (`back_out`), exponential slides (`expo_out`), bounces (`bounce_out`), or elastic springs (`elastic_out`).
+2. `gameui` widgets had no per-node `alpha`, `scale`, `rotation`, or `pivot`, so clips could not fade, pop, or wobble screen nodes during drawing and hit testing.
+3. `pkg/animclip` only validated and bound clips against `sceneformat.ComponentRegistry` and scene objects (`BindDoc`, `BindScene`), and `*.screen.yaml` had no way to declare named clips or validate their targets and properties in `game check` or track them in `tooling/refs`.
+
+## Decision
+
+Extend the existing animation and screen formats instead of inventing a second UI transition format, aligning with [screen files](2026-11-25-gameui-screen-files-yaml.md), [modal layers](2026-12-01-gameui-modal-layers.md), and [tween eases](2026-11-27-tween-sequences-eases.md):
+
+- **Named eases on `resource.Interp` (`pkg/resource/curve.go`)**: add 21 snake-case interpolation constants across `sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, and `elastic`, each in `_in`, `_out`, and `_in_out` variants, alongside `resource.Interps()`, `Interp.Valid()`, and `Interp.Eval(t)`. Both `resource.Curve.Eval` / `Animation.Sample` and `animclip.Player` evaluate through `Interp.Eval`, matching `pkg/tween`'s Robert Penner easing formulas and keeping existing `linear`, `smooth`, and `step` clips unchanged. The editor's animation keyframe bar (`pkg/editor/animation_ui.go`) keeps its quick `Linear` / `Smooth` / `Step` toggle group for keyboard navigation and adds a searchable `anim-interp-ease` selector listing all 24 modes.
+- **Per-node `Transform` in `pkg/gameui` (`pkg/gameui/transform.go`, `root.go`)**: every `gameui` widget carries a zero-value-safe `Transform` (`X`, `Y`, `*float32` `ScaleX`/`ScaleY`/`Alpha`, `Rotation`, `*Pivot`) where nil `Alpha`/`ScaleX`/`ScaleY` default to `1` and nil `Pivot` defaults to `(0.5, 0.5)`, so animating to `0` is unambiguous without breaking zero-value struct literals. `Root.drawWidget` skips drawing when effective opacity or either scale axis is `0`, multiplies `Alpha` across nested subtrees (because `core.Drawing.SetAlpha` overwrites rather than multiplies canvas global alpha), and applies translation, rotation, and scale around the pivot. `Root.HitTest` and pointer handlers invert the composed transform stack into widget-local coordinates so rotated, scaled, and translated buttons, sliders, lists, and text fields hit-test accurately.
+- **Generic property sets and screen binding in `pkg/animclip` (`property.go`, `player.go`, `screen.go`)**: add `LookupProp`, `CheckProps`, and `NewPlayerProps(clip, props, bind)` so clips validate against any property list, plus `ScreenProperties()` (`x`, `y`, `scaleX`, `scaleY`, `rotation`, `alpha`, `visible`), `BindScreen(screen)`, `ScreenAnimations(clips)`, and `BindScreenAnimations(screen, clips)`.
+- **Screen format `animations` and playback (`pkg/gameui/screen_format.go`, `screen_build.go`)**: `ScreenDoc` adds `animations: map[string]string` (mapping clip names to slash-separated project-relative `*.animation.yaml` paths) and `ScreenNodeDoc` adds optional initial `alpha`, `scaleX`, `scaleY`, `rotation`, and `pivot` (disallowed on `controller_reconnect`). `BuiltScreen` holds registered `ScreenClip` instances (satisfied by `*animclip.Player` via the `SetOnEvent` hook), exposes `Play(name)`, `Stop(name)`, `StopAll()`, `Animation(name)`, `Update(dt)`, and `OnEvent`, and forwards clip cue events to `OnEvent`.
+- **Tooling integration (`pkg/tooling/refs`, `pkg/tooling/assetcheck`)**: `refs.Scan` records `animations` values as `FieldScreenAnimation` so `game mv` rewrites them in place; `assetcheck` validates every screen animation file, refusing missing files, empty or unknown target node IDs (excluding `controller_reconnect`), unknown screen properties, frame tracks, and out-of-range key values with exact file and line numbers.
+
+## Alternatives considered
+
+- **Placing `ScreenProperties` and `BindScreen` inside `pkg/gameui`**: rejected because `pkg/resource` imports `pkg/gameui` (for `Theme.Apply` and `LabelStyle.ApplyLabel`) and `pkg/animclip` imports `pkg/resource`, so importing `pkg/animclip` from `pkg/gameui` would create a Go import cycle. Keeping the screen binder and property set in `pkg/animclip` matches `BindDoc` / `BindScene` (which live in `pkg/animclip`, not `pkg/sceneformat`) and matches `gameui.LayerClip` (interface boundary without importing `pkg/animclip`).
+- **Importing `pkg/tween` from `pkg/resource` to evaluate named eases**: rejected because `pkg/tween` imports `pkg/tilemap` (and transitively `image`, `compress/flate`, etc.), which would bloat `pkg/resource`'s dependency graph. Implementing the 21 Penner formulas directly in `pkg/resource` in float64 keeps `pkg/resource` lightweight and is verified against `pkg/tween`'s ease functions in `pkg/animclip/screen_test.go`.
+- **Replacing the editor's `Linear` / `Smooth` / `Step` toggle buttons with 24 toggle buttons**: rejected because 24 inline buttons overflow the animation keyframe bar and break existing keyboard arrow-navigation contracts (`TestAnimationPanelSpecStatesAndKeyboardActivation`). Pairing the existing 3 quick toggles with a searchable `ui.Select[resource.Interp]` exposes all 24 modes cleanly.
+
+## Consequences
+
+- **Benefits**: games animate menus, HUDs, and popups with the same text `*.animation.yaml` clips and editor preview used for scenes, with expressive eases, accurate hit testing under arbitrary nested transforms, deterministic `game check` diagnostics, and safe `game mv` path rewrites.
+- **Costs and limits**: games using `BuiltScreen` animations must call `screen.Update(dt)` on each fixed step, and `ScreenProperties` / `BindScreen` are imported from `pkg/animclip` rather than `pkg/gameui` due to the package graph. `x` and `y` screen tracks animate `Transform.X` and `Transform.Y` (offsets from the node's responsive anchored layout) rather than mutating layout anchors, so layouts stay responsive across aspect ratios without re-laying out siblings.

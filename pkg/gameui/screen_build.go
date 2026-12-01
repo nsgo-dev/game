@@ -2,7 +2,9 @@ package gameui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
@@ -185,6 +187,22 @@ func screenTextMeasurer(text string, font core.Font) (float32, float32) {
 	return MeasureScreenText(text, float32(font.Size))
 }
 
+// ScreenClip is a playable animation clip registered on a BuiltScreen by name.
+// *animclip.Player implements ScreenClip.
+type ScreenClip interface {
+	Play()
+	Pause()
+	Restart()
+	Seek(at time.Duration)
+	Update(dt time.Duration)
+	Playing() bool
+	Done() bool
+}
+
+type screenEventClip interface {
+	SetOnEvent(fn func(name string))
+}
+
 // ScreenBuildOptions configures BuildScreen.
 type ScreenBuildOptions struct {
 	// SafeArea specifies the display safe-area insets in virtual points (for notches, rounded corners, and home indicators).
@@ -224,6 +242,12 @@ type ScreenBuildOptions struct {
 	// PromptSprites resolves a prompt's Icon key into an image and source rectangle.
 	// When nil or the key is missing, the prompt displays text.
 	PromptSprites func(icon string) (core.ImageSource, core.Bounds, bool)
+	// Animations optionally loads and binds each animation declared in ScreenDoc.Animations
+	// (called with the built screen, animation name, and project-relative animation path).
+	// Pass animclip.ScreenAnimations(clips) to load *.animation.yaml files through a resource.Library or animclip.ClipMap.
+	Animations func(screen *BuiltScreen, name, path string) (ScreenClip, error)
+	// OnEvent optionally handles named cue events emitted by playing screen animations.
+	OnEvent func(name string)
 }
 
 type builtNodeRecord struct {
@@ -249,11 +273,15 @@ type BuiltScreen struct {
 	Nodes map[string]Widget
 	// FocusOrder lists focusable widgets that declared an explicit focusOrder, sorted ascending.
 	FocusOrder []Widget
+	// OnEvent, when set, is called with the name of each animation clip event playback crosses.
+	OnEvent func(name string)
 
-	records  []builtNodeRecord
-	prompts  []*screenPrompt
-	safeArea core.Edges
-	titleBar core.Edges
+	records   []builtNodeRecord
+	prompts   []*screenPrompt
+	safeArea  core.Edges
+	titleBar  core.Edges
+	anims     map[string]ScreenClip
+	animOrder []string
 }
 
 func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
@@ -432,6 +460,87 @@ func (s *BuiltScreen) AttachInput(cx *core.Scope) core.Node {
 	return s.Root.AttachInput(cx)
 }
 
+// SetAnimation registers or replaces a named animation clip on s.
+// If clip supports event callbacks (such as *animclip.Player), its events are routed to s.OnEvent.
+// Passing nil removes the named animation.
+func (s *BuiltScreen) SetAnimation(name string, clip ScreenClip) {
+	if s == nil || name == "" {
+		return
+	}
+	if clip == nil {
+		if s.anims != nil {
+			delete(s.anims, name)
+			s.animOrder = slices.Sorted(maps.Keys(s.anims))
+		}
+		return
+	}
+	if s.anims == nil {
+		s.anims = make(map[string]ScreenClip)
+	}
+	if ec, ok := clip.(screenEventClip); ok {
+		ec.SetOnEvent(func(ev string) {
+			if s.OnEvent != nil {
+				s.OnEvent(ev)
+			}
+		})
+	}
+	_, existed := s.anims[name]
+	s.anims[name] = clip
+	if !existed {
+		s.animOrder = slices.Sorted(maps.Keys(s.anims))
+	}
+}
+
+// Animation returns the registered ScreenClip named name, or nil if none is registered.
+func (s *BuiltScreen) Animation(name string) ScreenClip {
+	if s == nil || s.anims == nil {
+		return nil
+	}
+	return s.anims[name]
+}
+
+// Play restarts and plays the named animation clip from time 0.
+// It returns true if name is registered on s and false otherwise.
+func (s *BuiltScreen) Play(name string) bool {
+	clip := s.Animation(name)
+	if clip == nil {
+		return false
+	}
+	clip.Restart()
+	return true
+}
+
+// Stop pauses the named animation clip if registered.
+func (s *BuiltScreen) Stop(name string) {
+	if clip := s.Animation(name); clip != nil {
+		clip.Pause()
+	}
+}
+
+// StopAll pauses every animation clip registered on s.
+func (s *BuiltScreen) StopAll() {
+	if s == nil {
+		return
+	}
+	for _, name := range s.animOrder {
+		if clip := s.anims[name]; clip != nil {
+			clip.Pause()
+		}
+	}
+}
+
+// Update advances every currently playing animation clip on s by dt in deterministic name order.
+func (s *BuiltScreen) Update(dt time.Duration) {
+	if s == nil || dt <= 0 {
+		return
+	}
+	for _, name := range s.animOrder {
+		if clip := s.anims[name]; clip != nil && clip.Playing() {
+			clip.Update(dt)
+		}
+	}
+}
+
 // BuildScreen constructs a runtime BuiltScreen (including a configured gameui.Root, Viewport, safe-area anchoring,
 // localized text, device-class visibility, and focus-order navigation) from doc.
 func BuildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) {
@@ -494,6 +603,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		Doc:      doc.Clone(),
 		Canvas:   canvas,
 		Nodes:    make(map[string]Widget),
+		OnEvent:  opts.OnEvent,
 		safeArea: opts.SafeArea,
 		titleBar: opts.TitleBar,
 	}
@@ -851,6 +961,22 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			}
 		}
 
+		if tr := WidgetTransform(w); tr != nil {
+			if n.Alpha != nil {
+				tr.SetAlpha(*n.Alpha)
+			}
+			if n.ScaleX != nil {
+				tr.SetScaleX(*n.ScaleX)
+			}
+			if n.ScaleY != nil {
+				tr.SetScaleY(*n.ScaleY)
+			}
+			tr.Rotation = n.Rotation
+			if n.Pivot != nil {
+				tr.SetPivot(n.Pivot.X, n.Pivot.Y)
+			}
+		}
+
 		built.Nodes[n.ID] = w
 		built.records = append(built.records, builtNodeRecord{
 			doc:            n,
@@ -917,6 +1043,17 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 
 	built.Root = root
 	built.Navigator = nav
+	if opts.Animations != nil && len(doc.Animations) > 0 {
+		for _, name := range slices.Sorted(maps.Keys(doc.Animations)) {
+			clip, err := opts.Animations(built, name, doc.Animations[name])
+			if err != nil {
+				return nil, fmt.Errorf("gameui: screen animation %q (%s): %w", name, doc.Animations[name], err)
+			}
+			if clip != nil {
+				built.SetAnimation(name, clip)
+			}
+		}
+	}
 	return built, nil
 }
 

@@ -52,12 +52,14 @@ type ColorRect struct {
 	Flex         float32
 	Align        Align
 	Hidden       bool
+	Transform    Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the rectangle's laid-out bounds.
-func (c *ColorRect) Bounds() core.Bounds { return c.bounds }
+func (c *ColorRect) Bounds() core.Bounds         { return c.bounds }
+func (c *ColorRect) widgetTransform() *Transform { return &c.Transform }
 
 func (c *ColorRect) spec() layoutSpec {
 	return layoutSpec{
@@ -107,12 +109,14 @@ type SpriteRow struct {
 	Flex        float32
 	Align       Align
 	Hidden      bool
+	Transform   Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the sprite row's laid-out bounds.
-func (s *SpriteRow) Bounds() core.Bounds { return s.bounds }
+func (s *SpriteRow) Bounds() core.Bounds         { return s.bounds }
+func (s *SpriteRow) widgetTransform() *Transform { return &s.Transform }
 
 func (s *SpriteRow) effectiveCount() int {
 	if s.Count > 0 {
@@ -211,12 +215,14 @@ type Image struct {
 	Flex        float32
 	Align       Align
 	Hidden      bool
+	Transform   Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the image's laid-out bounds.
-func (im *Image) Bounds() core.Bounds { return im.bounds }
+func (im *Image) Bounds() core.Bounds         { return im.bounds }
+func (im *Image) widgetTransform() *Transform { return &im.Transform }
 
 func (im *Image) spec() layoutSpec {
 	return layoutSpec{
@@ -316,12 +322,14 @@ type TouchStick struct {
 	Flex      float32
 	Align     Align
 	Hidden    bool
+	Transform Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the stick's visual bounds.
-func (t *TouchStick) Bounds() core.Bounds { return t.bounds }
+func (t *TouchStick) Bounds() core.Bounds         { return t.bounds }
+func (t *TouchStick) widgetTransform() *Transform { return &t.Transform }
 
 // HitBounds returns the stick's interactive touch target bounds, expanded to HitSize when larger than Bounds.
 func (t *TouchStick) HitBounds() core.Bounds {
@@ -402,12 +410,14 @@ type TouchButton struct {
 	Align      Align
 	Hidden     bool
 	TextDrawer TextDrawer
+	Transform  Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the touch button's visual bounds.
-func (b *TouchButton) Bounds() core.Bounds { return b.bounds }
+func (b *TouchButton) Bounds() core.Bounds         { return b.bounds }
+func (b *TouchButton) widgetTransform() *Transform { return &b.Transform }
 
 // HitBounds returns the touch button's interactive hit area, expanded to HitSize when larger than Bounds.
 func (b *TouchButton) HitBounds() core.Bounds {
@@ -521,13 +531,15 @@ type ScreenCanvas struct {
 	Flex         float32
 	Align        Align
 	Hidden       bool
+	Transform    Transform
 
 	bounds       core.Bounds
 	beforeLayout func()
 }
 
 // Bounds returns the canvas's laid-out rectangle.
-func (c *ScreenCanvas) Bounds() core.Bounds { return c.bounds }
+func (c *ScreenCanvas) Bounds() core.Bounds         { return c.bounds }
+func (c *ScreenCanvas) widgetTransform() *Transform { return &c.Transform }
 
 // ChildWidgets returns the direct child widgets in render order.
 func (c *ScreenCanvas) ChildWidgets() []Widget {

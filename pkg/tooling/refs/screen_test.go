@@ -171,3 +171,72 @@ nodes:
 		t.Fatalf("rewritten screen = %s, want %s", got, want)
 	}
 }
+
+func TestScanAndMoveScreenAnimations(t *testing.T) {
+	const rewardScreen = `# Reward popup
+version: 1
+name: reward
+designWidth: 640
+designHeight: 360
+animations:
+  reward_in: anims/reward_in.animation.yaml
+nodes:
+  - id: title
+    type: label
+    textKey: reward.title
+`
+	const clipYAML = `type: animation
+version: 1
+name: reward_in
+length: 0.5
+tracks:
+  - target: title
+    property: alpha
+    keys:
+      - time: 0
+        value: 0
+        interp: back_out
+      - time: 0.5
+        value: 1
+`
+	fsys := fstest.MapFS{
+		"game.yaml":                      {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/reward.screen.yaml":     {Data: []byte(rewardScreen)},
+		"anims/reward_in.animation.yaml": {Data: []byte(clipYAML)},
+	}
+
+	proj, err := refs.Scan(fsys)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(proj.Problems) != 0 {
+		t.Fatalf("Problems: %v", proj.Problems)
+	}
+	var found bool
+	for _, r := range proj.Refs {
+		if r.File == "screens/reward.screen.yaml" && r.Field == refs.FieldScreenAnimation && r.Value == "anims/reward_in.animation.yaml" && r.Target == "anims/reward_in.animation.yaml" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected screen animation ref in %+v", proj.Refs)
+	}
+
+	plan, err := refs.PlanMove(fsys, "anims/reward_in.animation.yaml", "anims/ui/reward_in.animation.yaml")
+	if err != nil {
+		t.Fatalf("PlanMove: %v", err)
+	}
+	var rewritten bool
+	for _, w := range plan.Writes {
+		if w.Path == "screens/reward.screen.yaml" {
+			got := string(w.Data)
+			if !strings.HasPrefix(got, "# Reward popup\n") || !strings.Contains(got, "reward_in: anims/ui/reward_in.animation.yaml\n") {
+				t.Fatalf("unexpected rewritten screen:\n%s", got)
+			}
+			rewritten = true
+		}
+	}
+	if !rewritten {
+		t.Fatalf("PlanMove did not rewrite screens/reward.screen.yaml; writes=%+v", plan.Writes)
+	}
+}

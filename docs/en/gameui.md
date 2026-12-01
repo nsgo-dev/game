@@ -363,6 +363,48 @@ Pass the game's live `*input.Actions`, `*input.DeviceTracker`, and `*input.Promp
 
 See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a macOS run of the Platformer template, the jump prompt shows K after a rebind and Cross after PlayStation input becomes active. [Original HUD](../screenshots/input-prompts/before.png), [keyboard K](../screenshots/input-prompts/keyboard-k.png), [PlayStation Cross](../screenshots/input-prompts/playstation-cross.png).
 
+### Screen animations and per-node transforms
+
+Every `gameui` widget carries a `Transform` (`X`, `Y`, `ScaleX`, `ScaleY`, `Rotation`, `Alpha`, `Pivot`). `Root.Draw` applies translation, rotation and scale about the normalized `Pivot` (defaulting to the center `(0.5, 0.5)`) and multiplies `Alpha` through nested subtrees; `Root.HitTest` and pointer handlers invert the composed transform stack so rotated, scaled, and translated buttons, sliders, lists, and text fields stay accurately clickable.
+
+Canvas nodes in `*.screen.yaml` accept initial `alpha`, `scaleX`, `scaleY`, `rotation`, and `pivot` (`x`, `y`), and a screen can name `*.animation.yaml` clips under `animations`:
+
+```yaml
+version: 1
+name: reward
+designWidth: 640
+designHeight: 360
+animations:
+  reward_in: anims/reward_in.animation.yaml
+nodes:
+  - id: card
+    type: vbox
+    anchor: center
+    width: 340
+    height: 156
+    pivot:
+      x: 0.5
+      "y": 0.5
+```
+
+Load and bind the screen's clips with `animclip.ScreenAnimations(lib)` (or manually with `animclip.NewPlayerProps(clip, animclip.ScreenProperties(), animclip.BindScreen(screen))`), play them with `screen.Play("reward_in")`, advance playing clips on each fixed step with `screen.Update(dt)`, and handle sound or gameplay cues in `screen.OnEvent`:
+
+```go
+screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+	Animations: animclip.ScreenAnimations(lib),
+	OnEvent: func(name string) {
+		if name == "fanfare" {
+			mixer.Play(fanfareSound)
+		}
+	},
+})
+screen.Play("reward_in")
+// Inside game.Loop.Update:
+screen.Update(dt)
+```
+
+Track properties on screen nodes are `x`, `y`, `scaleX`, `scaleY`, `rotation`, `alpha`, and `visible`, and keys can use any named ease on `resource.Interp` (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, `elastic` with `_in`, `_out`, or `_in_out`). Animated reward screen captured mid-entrance and after settling: [before](../screenshots/screen-animations/before.png), [after](../screenshots/screen-animations/after.png).
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
 `game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project and reports the file, line, and node for:
@@ -374,9 +416,10 @@ See [File Formats](formats.md#game-ui-screen) for a complete screen file. In a m
 - missing `sprite` images or atlas frames;
 - `image` nodes with `scale: nine_slice` whose atlas frame has no entry in `meta.slices` (or whose plain PNG lacks a valid `image.nineSlice` sidecar);
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
-- missing `under`, `progress`, or `over` images on `image_progress` nodes.
+- missing `under`, `progress`, or `over` images on `image_progress` nodes;
+- missing `animations` clip files, tracks targeting unknown or empty screen node IDs, unknown screen properties, or out-of-range key values.
 
-`tooling/refs` and `game mv` follow `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+`tooling/refs` and `game mv` follow `animations` clip paths, `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
 
 ## Text effects
 

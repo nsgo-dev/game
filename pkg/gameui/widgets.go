@@ -32,12 +32,14 @@ type Panel struct {
 	DrawBackground func(*core.Drawing, core.Bounds)
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the panel's laid-out rectangle.
-func (p *Panel) Bounds() core.Bounds { return p.bounds }
+func (p *Panel) Bounds() core.Bounds         { return p.bounds }
+func (p *Panel) widgetTransform() *Transform { return &p.Transform }
 
 // ChildWidgets returns the panel's child if non-nil.
 func (p *Panel) ChildWidgets() []Widget {
@@ -79,12 +81,14 @@ type VBox struct {
 	DrawBackground func(*core.Drawing, core.Bounds)
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the VBox's laid-out rectangle.
-func (b *VBox) Bounds() core.Bounds { return b.bounds }
+func (b *VBox) Bounds() core.Bounds         { return b.bounds }
+func (b *VBox) widgetTransform() *Transform { return &b.Transform }
 
 // ChildWidgets returns the VBox's direct children.
 func (b *VBox) ChildWidgets() []Widget { return b.Children }
@@ -119,12 +123,14 @@ type HBox struct {
 	DrawBackground func(*core.Drawing, core.Bounds)
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the HBox's laid-out rectangle.
-func (b *HBox) Bounds() core.Bounds { return b.bounds }
+func (b *HBox) Bounds() core.Bounds         { return b.bounds }
+func (b *HBox) widgetTransform() *Transform { return &b.Transform }
 
 // ChildWidgets returns the HBox's direct children.
 func (b *HBox) ChildWidgets() []Widget { return b.Children }
@@ -164,12 +170,14 @@ type Label struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the label's laid-out rectangle.
-func (l *Label) Bounds() core.Bounds { return l.bounds }
+func (l *Label) Bounds() core.Bounds         { return l.bounds }
+func (l *Label) widgetTransform() *Transform { return &l.Transform }
 
 func (l *Label) spec() layoutSpec {
 	return layoutSpec{
@@ -211,12 +219,14 @@ type Button struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the button's laid-out rectangle.
-func (b *Button) Bounds() core.Bounds { return b.bounds }
+func (b *Button) Bounds() core.Bounds         { return b.bounds }
+func (b *Button) widgetTransform() *Transform { return &b.Transform }
 
 // HitBounds returns the button's interactive hit area, expanded to TouchHitSize when larger than Bounds.
 func (b *Button) HitBounds() core.Bounds {
@@ -261,12 +271,14 @@ type Toggle struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the toggle's laid-out rectangle.
-func (t *Toggle) Bounds() core.Bounds { return t.bounds }
+func (t *Toggle) Bounds() core.Bounds         { return t.bounds }
+func (t *Toggle) widgetTransform() *Transform { return &t.Transform }
 
 func (t *Toggle) spec() layoutSpec {
 	return layoutSpec{
@@ -312,13 +324,15 @@ type Slider struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
+	Transform      Transform
 
 	bounds    core.Bounds
 	trackRect core.Bounds
 }
 
 // Bounds returns the slider's laid-out rectangle.
-func (s *Slider) Bounds() core.Bounds { return s.bounds }
+func (s *Slider) Bounds() core.Bounds         { return s.bounds }
+func (s *Slider) widgetTransform() *Transform { return &s.Transform }
 
 // TrackBounds returns the slider's interactive track rectangle from the last Layout pass.
 func (s *Slider) TrackBounds() core.Bounds { return s.trackRect }
@@ -420,12 +434,14 @@ type ProgressBar struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
+	Transform      Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the progress bar's laid-out rectangle.
-func (p *ProgressBar) Bounds() core.Bounds { return p.bounds }
+func (p *ProgressBar) Bounds() core.Bounds         { return p.bounds }
+func (p *ProgressBar) widgetTransform() *Transform { return &p.Transform }
 
 // Fraction returns Value normalized into [0, 1].
 func (p *ProgressBar) Fraction() float32 {
@@ -549,12 +565,14 @@ type ImageProgress struct {
 	Flex       float32
 	Align      Align
 	Hidden     bool
+	Transform  Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the image progress's laid-out rectangle.
-func (p *ImageProgress) Bounds() core.Bounds { return p.bounds }
+func (p *ImageProgress) Bounds() core.Bounds         { return p.bounds }
+func (p *ImageProgress) widgetTransform() *Transform { return &p.Transform }
 
 // Fraction returns Value normalized into [0, 1].
 func (p *ImageProgress) Fraction() float32 {
@@ -599,12 +617,14 @@ type Spacer struct {
 	MinHeight float32
 	Flex      float32
 	Hidden    bool
+	Transform Transform
 
 	bounds core.Bounds
 }
 
 // Bounds returns the spacer's laid-out rectangle.
-func (s *Spacer) Bounds() core.Bounds { return s.bounds }
+func (s *Spacer) Bounds() core.Bounds         { return s.bounds }
+func (s *Spacer) widgetTransform() *Transform { return &s.Transform }
 
 func (s *Spacer) spec() layoutSpec {
 	flex := s.Flex
@@ -646,6 +666,7 @@ type List struct {
 	FrameDrawer    FrameDrawer
 	NineSlice      *NineSlice
 	TextDrawer     TextDrawer
+	Transform      Transform
 
 	bounds     core.Bounds
 	itemRects  []core.Bounds
@@ -654,7 +675,8 @@ type List struct {
 }
 
 // Bounds returns the list's laid-out rectangle.
-func (l *List) Bounds() core.Bounds { return l.bounds }
+func (l *List) Bounds() core.Bounds         { return l.bounds }
+func (l *List) widgetTransform() *Transform { return &l.Transform }
 
 // ItemBounds returns the laid-out rectangle for item at index, or zero Bounds if out of range.
 func (l *List) ItemBounds(index int) core.Bounds {

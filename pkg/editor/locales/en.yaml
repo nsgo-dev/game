@@ -338,8 +338,30 @@ strings:
   anim.fromTag: From Tag
   anim.fromTagLabel: Create clip from Aseprite tag
   anim.fromTagTooltip: Build flipbook frames from the selected Aseprite tag
+  anim.interpBackIn: Back In
+  anim.interpBackInOut: Back In Out
+  anim.interpBackOut: Back Out
+  anim.interpBounceIn: Bounce In
+  anim.interpBounceInOut: Bounce In Out
+  anim.interpBounceOut: Bounce Out
+  anim.interpCubicIn: Cubic In
+  anim.interpCubicInOut: Cubic In Out
+  anim.interpCubicOut: Cubic Out
+  anim.interpEaseLabel: Keyframe Ease
+  anim.interpElasticIn: Elastic In
+  anim.interpElasticInOut: Elastic In Out
+  anim.interpElasticOut: Elastic Out
+  anim.interpExpoIn: Expo In
+  anim.interpExpoInOut: Expo In Out
+  anim.interpExpoOut: Expo Out
   anim.interpLabel: Interpolation {mode}
   anim.interpLinear: Linear
+  anim.interpQuadIn: Quad In
+  anim.interpQuadInOut: Quad In Out
+  anim.interpQuadOut: Quad Out
+  anim.interpSineIn: Sine In
+  anim.interpSineInOut: Sine In Out
+  anim.interpSineOut: Sine Out
   anim.interpSmooth: Smooth
   anim.interpStep: Step
   anim.interpTooltip: Set keyframe interpolation to {mode}

@@ -51,7 +51,7 @@ roughness: 0.9
 
 ### curve
 
-A value keyed over time, such as an easing or a particle's size over its life. Keys are in strictly increasing `time` order, and `interp` is how a key's value moves to the next: `linear` (the default), `step` or `smooth`.
+A value keyed over time, such as an easing or a particle's size over its life. Keys are in strictly increasing `time` order, and `interp` is how a key's value moves to the next: `linear` (the default), `step`, `smooth`, or a named ease (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, `elastic`, each with `_in`, `_out`, or `_in_out`, such as `back_out` or `expo_out`). `resource.Interps()` lists every supported value and `Interp.Eval(t)` evaluates it on `[0, 1]`.
 
 ```yaml
 type: curve

@@ -764,6 +764,29 @@ func keyEditor(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 								interpBtn(p, "anim-interp-smooth", ed.T("anim.interpSmooth"), resource.InterpSmooth),
 								interpBtn(p, "anim-interp-step", ed.T("anim.interpStep"), resource.InterpStep),
 							),
+							core.View{
+								Style: core.Style{Width: core.Pt(148)},
+								Children: []core.Node{ui.Select[resource.Interp]{
+									TestID:     "anim-interp-ease",
+									Label:      ed.T("anim.interpEaseLabel"),
+									Searchable: true,
+									Style:      specSelectStyle(p),
+									Disabled:   disabled,
+									Options:    interpOptions(ed),
+									Value: func() resource.Interp {
+										k, _, _, ok := selectedNumeric()
+										if !ok || k.Interp == "" {
+											return resource.InterpLinear
+										}
+										return k.Interp
+									},
+									OnChange: func(interp resource.Interp) {
+										if _, ti, ki, ok := selectedNumeric(); ok {
+											ed.report(ed.SetKeyInterp(ti, ki, interp))
+										}
+									},
+								}},
+							},
 						},
 					}
 				},
@@ -1207,5 +1230,70 @@ func eventLane(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uin
 				},
 			}),
 		},
+	}
+}
+
+func interpOptions(ed *Editor) []ui.Option[resource.Interp] {
+	interps := resource.Interps()
+	opts := make([]ui.Option[resource.Interp], len(interps))
+	for i, interp := range interps {
+		opts[i] = ui.Option[resource.Interp]{
+			Value: interp,
+			Label: ed.T(interpLocaleKey(interp)),
+		}
+	}
+	return opts
+}
+
+func interpLocaleKey(interp resource.Interp) string {
+	switch interp {
+	case resource.InterpSmooth:
+		return "anim.interpSmooth"
+	case resource.InterpStep:
+		return "anim.interpStep"
+	case resource.InterpSineIn:
+		return "anim.interpSineIn"
+	case resource.InterpSineOut:
+		return "anim.interpSineOut"
+	case resource.InterpSineInOut:
+		return "anim.interpSineInOut"
+	case resource.InterpQuadIn:
+		return "anim.interpQuadIn"
+	case resource.InterpQuadOut:
+		return "anim.interpQuadOut"
+	case resource.InterpQuadInOut:
+		return "anim.interpQuadInOut"
+	case resource.InterpCubicIn:
+		return "anim.interpCubicIn"
+	case resource.InterpCubicOut:
+		return "anim.interpCubicOut"
+	case resource.InterpCubicInOut:
+		return "anim.interpCubicInOut"
+	case resource.InterpExpoIn:
+		return "anim.interpExpoIn"
+	case resource.InterpExpoOut:
+		return "anim.interpExpoOut"
+	case resource.InterpExpoInOut:
+		return "anim.interpExpoInOut"
+	case resource.InterpBackIn:
+		return "anim.interpBackIn"
+	case resource.InterpBackOut:
+		return "anim.interpBackOut"
+	case resource.InterpBackInOut:
+		return "anim.interpBackInOut"
+	case resource.InterpBounceIn:
+		return "anim.interpBounceIn"
+	case resource.InterpBounceOut:
+		return "anim.interpBounceOut"
+	case resource.InterpBounceInOut:
+		return "anim.interpBounceInOut"
+	case resource.InterpElasticIn:
+		return "anim.interpElasticIn"
+	case resource.InterpElasticOut:
+		return "anim.interpElasticOut"
+	case resource.InterpElasticInOut:
+		return "anim.interpElasticInOut"
+	default:
+		return "anim.interpLinear"
 	}
 }
