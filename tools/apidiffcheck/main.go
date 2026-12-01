@@ -427,7 +427,7 @@ func packagePresent(root, packagePath string) bool {
 func hasChangelog(root, pkg string) bool {
 	names := []string{pkg}
 	if short, ok := strings.CutPrefix(pkg, "game/pkg/"); ok {
-		names = append(names, short, "game/"+short)
+		names = append(names, "pkg/"+short, short, "game/"+short)
 	} else if short, ok := strings.CutPrefix(pkg, "game/"); ok {
 		names = append(names, short)
 	}

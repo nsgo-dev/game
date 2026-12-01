@@ -230,6 +230,10 @@ func TestHasChangelogNeedsAChangedOrRemovedFragmentBullet(t *testing.T) {
 	if !hasChangelog(root, "game/pkg/editor") || hasChangelog(root, "game/pkg/sprite") {
 		t.Fatal("the bullet was credited to another package")
 	}
+	write("changed-pkg.md", "### Changed\n\n- `pkg/netplay`: wire protocol changed (#4).\n")
+	if !hasChangelog(root, "game/pkg/netplay") {
+		t.Fatal("a bullet using the pkg/ path was not found")
+	}
 }
 
 func TestAllDeprecatedInRelease(t *testing.T) {
