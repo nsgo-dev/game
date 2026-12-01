@@ -156,18 +156,18 @@ func (n NineSlice) ValidateBounds(bounds image.Rectangle) error {
 			"importsettings: image: nineSlice: image bounds %dx%d must be positive", w, h,
 		)
 	}
-	if n.Left+n.Right >= w {
+	if n.Left >= w || n.Right >= w-n.Left {
 		return loaderr.Errorf(
 			"image.nineSlice",
 			fmt.Sprintf("reduce left (%d) and right (%d) so their sum is less than the image width %d", n.Left, n.Right, w),
-			"importsettings: image: nineSlice: left (%d) + right (%d) = %d overlaps across %dpx width", n.Left, n.Right, n.Left+n.Right, w,
+			"importsettings: image: nineSlice: left (%d) + right (%d) = %d overlaps across %dpx width", n.Left, n.Right, uint64(n.Left)+uint64(n.Right), w,
 		)
 	}
-	if n.Top+n.Bottom >= h {
+	if n.Top >= h || n.Bottom >= h-n.Top {
 		return loaderr.Errorf(
 			"image.nineSlice",
 			fmt.Sprintf("reduce top (%d) and bottom (%d) so their sum is less than the image height %d", n.Top, n.Bottom, h),
-			"importsettings: image: nineSlice: top (%d) + bottom (%d) = %d overlaps across %dpx height", n.Top, n.Bottom, n.Top+n.Bottom, h,
+			"importsettings: image: nineSlice: top (%d) + bottom (%d) = %d overlaps across %dpx height", n.Top, n.Bottom, uint64(n.Top)+uint64(n.Bottom), h,
 		)
 	}
 	return nil

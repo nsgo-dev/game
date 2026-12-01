@@ -530,4 +530,7 @@ func TestNineSliceValidationAndBounds(t *testing.T) {
 			}
 		})
 	}
+	if err := (importsettings.NineSlice{Left: math.MaxInt, Right: 1}).ValidateBounds(image.Rect(0, 0, 32, 32)); err == nil || !strings.Contains(err.Error(), "overlaps across 32px width") {
+		t.Fatalf("ValidateBounds(MaxInt+1) = %v, want width overlap error", err)
+	}
 }

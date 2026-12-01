@@ -302,10 +302,10 @@ func PackImages(inputs []Input, opts Options) (*Result, error) {
 			if ns.Left == 0 && ns.Top == 0 && ns.Right == 0 && ns.Bottom == 0 {
 				return nil, fmt.Errorf("atlaspack: input %q nine-slice must set at least one positive inset", in.Name)
 			}
-			if ns.Left+ns.Right >= srcSize.X {
+			if ns.Left >= srcSize.X || ns.Right >= srcSize.X-ns.Left {
 				return nil, fmt.Errorf("atlaspack: input %q nine-slice left (%d) + right (%d) overlaps across %dpx width", in.Name, ns.Left, ns.Right, srcSize.X)
 			}
-			if ns.Top+ns.Bottom >= srcSize.Y {
+			if ns.Top >= srcSize.Y || ns.Bottom >= srcSize.Y-ns.Top {
 				return nil, fmt.Errorf("atlaspack: input %q nine-slice top (%d) + bottom (%d) overlaps across %dpx height", in.Name, ns.Top, ns.Bottom, srcSize.Y)
 			}
 			nineSlice = &ns
