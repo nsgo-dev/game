@@ -4042,7 +4042,7 @@ strings:
   settings.models.connectionTesting: 正在测试连接…
   settings.models.endpointLabel: 端点 URL
   settings.models.fastModelLabel: 快速模型
-  settings.models.formatAnthropic: Anthropic Messages
+  settings.models.formatAnthropic: Anthropic 协议
   settings.models.formatLabel: API 格式
   settings.models.formatOpenAI: OpenAI 兼容
   settings.models.localDefault: 此计算机 · MCP · 默认

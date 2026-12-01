@@ -267,8 +267,11 @@ func TestBuiltInAgentUsesOpenAICompatibleEndpointAndTools(t *testing.T) {
 	})
 	ed.AgentTools = &fakeProviderTools{}
 	ed.BuiltInHTTPClient = srv.Client()
+	var app *nsgotest.App
 	ed.AgentScheduleAfter = func(_ time.Duration, fn func()) func() {
-		go fn()
+		if app != nil {
+			app.Post(fn)
+		}
 		return func() {}
 	}
 	s := ed.Settings()
@@ -276,7 +279,7 @@ func TestBuiltInAgentUsesOpenAICompatibleEndpointAndTools(t *testing.T) {
 	if err := ed.ApplySettings(s); err != nil {
 		t.Fatal(err)
 	}
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node { return editor.EditorView(cx, ed) }, nsgotest.Size(1280, 800))
+	app = nsgotest.Start(t, func(cx *core.Scope) core.Node { return editor.EditorView(cx, ed) }, nsgotest.Size(1280, 800))
 	if err := ed.SubmitAgentTaskPrompt(editor.AgentTaskSceneEdit, "test"); err != nil {
 		t.Fatalf("SubmitAgentTaskPrompt = %v", err)
 	}
