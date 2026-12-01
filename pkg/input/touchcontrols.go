@@ -378,10 +378,16 @@ func (t *TouchControls) Pad() *VirtualPad {
 	return t.pad
 }
 
-// BindActions connects t's controls to a, so their actions and axes read through a's Pressed and Axis beside the keyboard's and controllers', a routes the touches it hears to them, and t watches a for keyboard and controller use. A nil a disconnects t.
+// BindActions connects t's controls to a, so their actions and axes read through a's Pressed and Axis beside the keyboard's and controllers', a routes the touches it hears to them, and t watches a for keyboard and controller use. a's GestureRecognizers then ignore touches that start on t's controls. A nil a disconnects t.
 func (t *TouchControls) BindActions(a *Actions) {
+	if t.actions != nil && t.actions != a {
+		t.actions.unbindTouchControls(t)
+	}
 	t.pad.BindActions(a)
 	t.actions = a
+	if a != nil {
+		a.bindTouchControls(t)
+	}
 }
 
 // Tracker returns the DeviceTracker that shows t on touch and hides it on keyboard and controller use. Feed it more events, such as a game's own key handler, to switch t the same way.
@@ -445,6 +451,11 @@ func (t *TouchControls) claimsTouch(p core.Point) bool {
 	if t.actions != nil {
 		return false
 	}
+	return t.ownsPoint(p)
+}
+
+// ownsPoint reports whether p lies inside the placed frame of one of t's controls.
+func (t *TouchControls) ownsPoint(p core.Point) bool {
 	for _, e := range t.entries {
 		if e.frame.Contains(p) {
 			return true

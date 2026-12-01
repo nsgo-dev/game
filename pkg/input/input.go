@@ -93,6 +93,8 @@ type Actions struct {
 	motionInit        map[string]bool
 	motionGap         uint64
 	pads              []*VirtualPad
+	// touchControls are the TouchControls bound to a: a touch that starts on one of their controls is theirs, so a GestureRecognizer bound to a ignores it.
+	touchControls []*TouchControls
 
 	// Relative mouse motion under the pointer lock: pending adds up between steps, step is the current snapshot.
 	pointerAxes        map[string]pointerAxisBinding
@@ -455,6 +457,42 @@ func (a *Actions) UnbindVirtualPad(pad *VirtualPad) {
 		pad.actions = nil
 	}
 	a.syncRaw()
+}
+
+// bindTouchControls makes a's gesture recognizers ignore touches that begin on t's placed controls.
+func (a *Actions) bindTouchControls(t *TouchControls) {
+	if t != nil && !slices.Contains(a.touchControls, t) {
+		a.touchControls = append(a.touchControls, t)
+	}
+}
+
+// unbindTouchControls stops a's gesture recognizers from ignoring touches that begin on t's placed controls.
+func (a *Actions) unbindTouchControls(t *TouchControls) {
+	a.touchControls = slices.DeleteFunc(a.touchControls, func(bound *TouchControls) bool { return bound == t })
+}
+
+// claimsTouch reports whether a touch that starts at view point p belongs to an on-screen control rather than to gesture recognition: a control of a TouchControls bound to a covers p, or a touch region bound to a contains p after MapPoint.
+func (a *Actions) claimsTouch(p core.Point) bool {
+	if a == nil {
+		return false
+	}
+	for _, t := range a.touchControls {
+		if t.ownsPoint(p) {
+			return true
+		}
+	}
+	mapped, ok := a.mapPoint(p)
+	if !ok {
+		return false
+	}
+	for _, inputs := range a.liveBindings() {
+		for _, in := range inputs {
+			if in.Kind == InputTouchRegion && in.Bounds.Contains(mapped) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Step samples the current input state into the step snapshot. Call it once at the start of each game.Loop.Update step.

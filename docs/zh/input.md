@@ -4,7 +4,7 @@
 
 `game/input` 将触摸区域、鼠标按键、指针锁定下的鼠标相对移动、键盘按键与游戏手柄映射为命名动作（action）和轴（axis），在每个 `game.Loop` 固定步长采样一次，并支持通过 `core.Storage` 跨启动持久化。
 
-`GestureRecognizer.Pan` 报告两根手指的中点在上一次 `Update` 与最近一次 `Update` 之间移动的距离（累加其间的每次触摸移动），以及最近一次 `Update` 时是否恰好有两根手指按下，让相机代码可以每步一次把捏合缩放与双指移动结合起来，而不必自行跟踪触点 ID。手指静止时得到有效的零位移；某一步中有手指按下或抬起时，只计入其后的移动。
+`GestureRecognizer` 从触摸中识别轻点、双击、长按、四方向滑动、双指捏合与双指平移，并可触发绑定到这些手势的动作（见[触摸手势](#触摸手势)）；`tilemap.Camera.ApplyPinchPan` 可用识别器的双指状态驱动相机。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/input"
@@ -391,6 +391,42 @@ loop := &game.Loop{
 - **轻点锁存（Tap latching）**：在两个固定步长之间完成按下并抬起的快速点击会被锁存，确保在下一个步长仍能触发一次 `Pressed` / `JustPressed`，并在再下一步触发 `JustReleased`。
 - **`Axis(name)`**：仅负向动作按下时返回 `-1`，仅正向动作按下时返回 `+1`，两者都不按或同时按下时返回 `0`。若 `name` 未绑定为轴，则回退为同名动作按下时返回 `1`、否则返回 `0`。
 - **`Reset()`**：清空活动触摸、按住的鼠标键与按键、最近一次手柄状态、待处理的锁存、鼠标相对移动、锁存的运动辅助切换状态与当前步长快照，同时保留所有绑定、辅助配置和指针锁定，因此切换场景后鼠标视角仍然有效。跨越 `Reset` 一直按住的手柄按键在松开之前保持未激活，与按住的鼠标键一致。请在失焦、切后台或切换场景时调用，防止按键卡死。
+
+## 触摸手势
+
+`GestureRecognizer` 把视图的 `core.TouchEvent` 流识别为轻点、双击、长按、四方向滑动、双指捏合与双指平移，并可在与 `Actions` 相同的步长上触发这些手势绑定的动作：
+
+```go
+g := input.NewGestureRecognizer(actions)
+g.BindGesture("dash", input.GestureSwipeRight)
+g.BindGesture("zoom_in", input.GesturePinchOut)
+g.BindGesture("zoom_out", input.GesturePinchIn)
+g.BindGesture("pan", input.GesturePan)
+g.Attach(&view)
+
+loop := &game.Loop{
+	Rate: 60,
+	Update: func(dt time.Duration) {
+		g.Update(dt) // 在 Actions.Step 之前，手势绑定的动作才能在当前步按下
+		actions.Step()
+	},
+}
+```
+
+在 `Update` 之后读取 `Triggered(kind)`、`Events()` 或绑定的动作。`GestureConfig` 调整阈值，`MapPoint` 在识别前把触点映射到游戏坐标，与 `Actions.MapPoint` 对区域的处理一致。
+
+当某一步恰好有两根手指按下时，`Pan()` 返回两指中点自上一次 `Update` 以来的移动量以及该步是否有效，`PinchCenter()` 返回经过 `MapPoint` 后的中点。`PinchScale()` 是捏合开始以来的总间距比例，`PinchStepScale()` 则是相对上一次 `Update` 的比例，方便相机直接应用该步的缩放。`GesturePan` 会在中点发生移动的每个 `Update` 上触发，移动量在 `GestureEvent.Delta`，中点在 `GestureEvent.Position`；手指静止时 `Pan` 返回有效的零位移，但不会触发 `GesturePan`。
+
+`tilemap.Camera.ApplyPinchPan` 一次应用这两者，并保持手指中点下方的世界坐标点不动：
+
+```go
+g.Update(dt)
+if cam.ApplyPinchPan(g) && cam.Bounds != nil {
+	cam.Clamp()
+}
+```
+
+起点落在绑定到同一 `Actions` 的 `TouchRegion` 内、或落在绑定到它的 `TouchControls` 控件内的触摸，归该屏幕控件所有，识别器会忽略它直到抬起。因此点按 `fire` 区域只按下 `fire`，不会再触发 `GestureTap`，在摇杆上快速划一下也不会触发滑动。起点在这些控件之外的触摸在其整个生命周期内仍是手势，即使之后经过某个区域。对于 `Actions` 与 `TouchControls` 之外的屏幕控件，设置 `GestureRecognizer.Ignore`。
 
 ## 玩家运动辅助
 

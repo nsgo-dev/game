@@ -83,6 +83,63 @@ func (c *Camera) halfExtents() (halfW, halfH float64) {
 	return (hw*acos + hh*asin) / z, (hw*asin + hh*acos) / z
 }
 
+// TwoFingerGesture is the per-step continuous state of a two-finger pan and pinch that ApplyPinchPan applies, such as input.GestureRecognizer.
+type TwoFingerGesture interface {
+	// Pan returns the midpoint movement since the previous step and whether exactly two fingers are down.
+	Pan() (core.Point, bool)
+	// PinchCenter returns the midpoint of the two fingers in view points.
+	PinchCenter() core.Point
+	// PinchStepScale returns how much the fingers' spacing changed since the previous step, as a ratio, or 1 when it did not change.
+	PinchStepScale() float64
+}
+
+// ApplyPinchPan zooms and moves the camera so the world point under the two fingers' midpoint stays under it, combining a two-finger pan and a pinch in one step. It reports whether two fingers were down.
+//
+// It does not clamp to Bounds or change the shake offset; call Clamp afterwards if the camera is bounded.
+func (c *Camera) ApplyPinchPan(g TwoFingerGesture) bool {
+	if c == nil || g == nil {
+		return false
+	}
+	delta, ok := g.Pan()
+	if !ok {
+		return false
+	}
+	scale := g.PinchStepScale()
+	if !(scale > 0) || math.IsInf(scale, 0) || math.IsNaN(scale) {
+		scale = 1
+	}
+	z := c.zoom() * scale
+	if !(z > 0) || math.IsInf(z, 0) || math.IsNaN(z) {
+		return false
+	}
+
+	center := g.PinchCenter()
+	previous := core.Point{X: center.X - delta.X, Y: center.Y - delta.Y}
+	anchor := c.anchorPoint(previous)
+	c.Zoom = float32(z)
+	dx, dy := c.viewOffset(center, z)
+	c.X = float32(float64(anchor.X) - dx)
+	c.Y = float32(float64(anchor.Y) - dy)
+	return true
+}
+
+// anchorPoint returns the world point at view point p without the shake offset, which moves the world on screen without moving the camera.
+func (c *Camera) anchorPoint(p core.Point) core.Point {
+	dx, dy := c.viewOffset(p, c.zoom())
+	return core.Point{X: core.Points(float64(c.X) + dx), Y: core.Points(float64(c.Y) + dy)}
+}
+
+// viewOffset returns the world-space offset from the camera's center to view point p at zoom z, turned by the camera's rotation.
+func (c *Camera) viewOffset(p core.Point, z float64) (float64, float64) {
+	rx := (float64(p.X) - float64(c.Width)/2) / z
+	ry := (float64(p.Y) - float64(c.Height)/2) / z
+	if c.Rotation == 0 {
+		return rx, ry
+	}
+	sin, cos := math.Sincos(float64(c.Rotation))
+	return rx*cos - ry*sin, rx*sin + ry*cos
+}
+
 // WorldToView converts a point in world coordinates to its position in the view.
 func (c *Camera) WorldToView(p core.Point) core.Point {
 	z := c.zoom()

@@ -41,6 +41,19 @@ if tookDamage {
 - `Shake(intensity, duration)` 按 `ShakeSeed` 生成确定性偏移并在 `duration` 内衰减归零（传入非正参数会取消当前震动）。可通过 `ShakeOffset()` 读取当前偏移。
 - 使用 `WorldToView(p)` 和 `ViewToWorld(p)` 在世界与视图坐标间换算，使用 `VisibleBounds()` 获取当前可见世界矩形。
 
+### 双指平移与捏合
+
+`ApplyPinchPan` 在单个步长内应用 `input.GestureRecognizer` 的双指状态：按两指间距的变化缩放，并移动相机，使两指中点下方的世界坐标点保持不动。
+
+```go
+g.Update(dt) // 游戏的 input.GestureRecognizer
+if cam.ApplyPinchPan(g) && cam.Bounds != nil {
+	cam.Clamp() // ApplyPinchPan 不会自动限制边界
+}
+```
+
+它返回是否有两根手指按下；否则不做任何事。它接收的 `TwoFingerGesture` 接口只要求 `Pan`、`PinchCenter` 与 `PinchStepScale`，因此回放或测试无需真实触摸也能驱动相机。屏幕震动偏移不参与该计算。
+
 ### 绘制时应用相机
 
 用 `d.Save()` / `d.Restore()` 包裹世界空间绘制，在绘制地图和世界精灵前调用 `cam.Apply(d)`：

@@ -41,6 +41,19 @@ if tookDamage {
 - `Shake(intensity, duration)` applies a deterministic displacement seeded by `ShakeSeed` (decays linearly to zero over `duration`; non-positive arguments cancel any active shake). Inspect the current offset with `ShakeOffset()`.
 - Convert coordinates with `WorldToView(p)` and `ViewToWorld(p)`, and inspect the axis-aligned visible world box with `VisibleBounds()`.
 
+### Two-finger pan and pinch
+
+`ApplyPinchPan` applies an `input.GestureRecognizer`'s two-finger state in one step: it zooms by the change in the fingers' spacing and moves the camera so the world point under their midpoint stays under it.
+
+```go
+g.Update(dt) // the game's input.GestureRecognizer
+if cam.ApplyPinchPan(g) && cam.Bounds != nil {
+	cam.Clamp() // ApplyPinchPan does not clamp
+}
+```
+
+It reports whether two fingers were down and does nothing otherwise. The `TwoFingerGesture` interface it takes needs only `Pan`, `PinchCenter` and `PinchStepScale`, so a replay or a test can drive the camera without real touches. The shake offset does not affect the calculation.
+
 ### Applying the camera during draw
 
 Wrap world-space drawing in `d.Save()` / `d.Restore()` and call `cam.Apply(d)` before drawing tilemaps and world sprites:

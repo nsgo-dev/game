@@ -22,6 +22,8 @@ const (
 	GestureSwipeDown
 	GesturePinchIn
 	GesturePinchOut
+	// GesturePan fires on each Update in which two fingers move their midpoint, with the movement in GestureEvent.Delta and the midpoint in GestureEvent.Position.
+	GesturePan
 )
 
 // String returns a human-readable name for g.
@@ -47,6 +49,8 @@ func (g GestureKind) String() string {
 		return "pinch_in"
 	case GesturePinchOut:
 		return "pinch_out"
+	case GesturePan:
+		return "pan"
 	default:
 		return "unknown"
 	}
@@ -123,6 +127,8 @@ type GestureEvent struct {
 	Position core.Point
 	// Scale is the current pinch ratio (currentDistance / initialDistance) for GesturePinchIn and GesturePinchOut, and 0 for non-pinch gestures.
 	Scale float64
+	// Delta is how far the two fingers' midpoint moved since the previous Update for GesturePan, and the zero point for other gestures.
+	Delta core.Point
 }
 
 type gestureTouch struct {
@@ -136,9 +142,11 @@ type gestureTouch struct {
 	usedInPinch bool
 }
 
-// GestureRecognizer deterministically recognizes taps, double-taps, long-presses, four-direction swipes, and two-finger pinches from core.TouchEvent streams stepped by game.Loop's Update(dt).
+// GestureRecognizer deterministically recognizes taps, double-taps, long-presses, four-direction swipes, two-finger pinches, and two-finger panning from core.TouchEvent streams stepped by game.Loop's Update(dt).
 //
 // Call OnTouch from the view (or Attach to wire it) and call Update(dt) once per game.Loop.Update step before Actions.Step so gesture-bound actions trigger on that exact step.
+//
+// A touch that starts inside a touch region bound to the Actions g triggers, or inside a TouchControls control bound to it, belongs to that on-screen control and is ignored by g until it lifts, so a gesture and a region action never fire for the same touch. Set Ignore to claim touches for other on-screen controls.
 //
 // The zero value is ready to use.
 type GestureRecognizer struct {
@@ -148,6 +156,8 @@ type GestureRecognizer struct {
 	MapPoint func(core.Point) (core.Point, bool)
 	// OnGesture, when set, runs during Update for each gesture recognized on that step.
 	OnGesture func(GestureEvent)
+	// Ignore, when set, reports whether a touch that starts at a view point belongs to an on-screen control, so g ignores it until it lifts. It receives view coordinates before MapPoint. A bound Actions claims touches on its bound TouchRegions and on its TouchControls on its own; set Ignore for controls outside those.
+	Ignore func(core.Point) bool
 	// Wake, when set (for example to loop.MarkDirty on an OnDemand game.Loop), is called when touch input arrives on g so an idle loop wakes to run Update. When Wake is nil and g is bound to an Actions with Wake set, g wakes through Actions.
 	Wake func()
 
@@ -156,6 +166,8 @@ type GestureRecognizer struct {
 
 	now     time.Duration
 	touches map[int]*gestureTouch
+	// ignored holds the touches that started on an on-screen control, by ID, so they stay out of gestures whatever they do until they lift.
+	ignored map[int]struct{}
 
 	hasLastTap  bool
 	lastTapTime time.Duration
@@ -164,8 +176,10 @@ type GestureRecognizer struct {
 	pinchActive    bool
 	pinchStartDist float32
 	pinchRefDist   float32
+	pinchStepDist  float32
 	pinchScale     float64
 	stepPinchScale float64
+	pinchStepScale float64
 	pendingPan     core.Point
 	stepPan        core.Point
 	stepPanValid   bool
@@ -249,15 +263,42 @@ func (g *GestureRecognizer) Pan() (core.Point, bool) {
 	return g.stepPan, g.stepPanValid
 }
 
-// Reset clears active touches, pinch state, pending tap history, and the current step's events while keeping Config, MapPoint, OnGesture, and gesture bindings.
+// PinchCenter returns the midpoint of the two fingers after MapPoint, or the zero point when exactly two fingers are not down.
+func (g *GestureRecognizer) PinchCenter() core.Point {
+	return g.pinchCenter()
+}
+
+// PinchStepScale returns the ratio the two fingers' spacing changed by between the previous Update and the most recent one: 1.5 when it grew by half, 0.5 when it halved, and 1 when it did not change or a two-finger pinch is not active.
+func (g *GestureRecognizer) PinchStepScale() float64 {
+	if g.pinchStepScale > 0 {
+		return g.pinchStepScale
+	}
+	return 1
+}
+
+func (g *GestureRecognizer) pinchCenter() core.Point {
+	if len(g.touches) != 2 {
+		return core.Point{}
+	}
+	a, b := g.twoTouches()
+	if a == nil || b == nil {
+		return core.Point{}
+	}
+	return core.Point{X: (a.pos.X + b.pos.X) / 2, Y: (a.pos.Y + b.pos.Y) / 2}
+}
+
+// Reset clears active touches, ignored touches, pinch state, pending tap history, and the current step's events while keeping Config, MapPoint, Ignore, OnGesture, and gesture bindings.
 func (g *GestureRecognizer) Reset() {
 	clear(g.touches)
+	clear(g.ignored)
 	g.hasLastTap = false
 	g.pinchActive = false
 	g.pinchStartDist = 0
 	g.pinchRefDist = 0
+	g.pinchStepDist = 0
 	g.pinchScale = 0
 	g.stepPinchScale = 0
+	g.pinchStepScale = 0
 	g.pendingPan = core.Point{}
 	g.stepPan = core.Point{}
 	g.stepPanValid = false
@@ -277,7 +318,7 @@ func (g *GestureRecognizer) Attach(v *core.View) {
 	}
 }
 
-// Update advances the deterministic gesture clock by dt, evaluates held long-presses, promotes pending touch gestures into the current step, and triggers any bound Actions.
+// Update advances the deterministic gesture clock by dt, evaluates held long-presses, promotes pending touch gestures into the current step, raises GesturePan for a step in which two fingers moved their midpoint, and triggers any bound Actions.
 func (g *GestureRecognizer) Update(dt time.Duration) {
 	if dt > 0 {
 		g.now += dt
@@ -303,6 +344,22 @@ func (g *GestureRecognizer) Update(dt time.Duration) {
 		if ev.Kind == GesturePinchIn || ev.Kind == GesturePinchOut {
 			g.stepPinchScale = ev.Scale
 		}
+	}
+
+	g.pinchStepScale = 0
+	if g.pinchActive && len(g.touches) == 2 {
+		a, b := g.twoTouches()
+		dist := pointDist(a.pos, b.pos)
+		if g.pinchStepDist > 0 && dist > 0 {
+			g.pinchStepScale = float64(dist) / float64(g.pinchStepDist)
+		}
+		g.pinchStepDist = dist
+	}
+
+	if g.stepPanValid && g.stepPan != (core.Point{}) {
+		ev := GestureEvent{Kind: GesturePan, Position: g.pinchCenter(), Delta: g.stepPan}
+		g.current = append(g.current, ev)
+		g.triggerBound(GesturePan)
 	}
 
 	if len(g.touches) == 1 {
@@ -336,6 +393,9 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 			g.touches = make(map[int]*gestureTouch, len(ev.Touches))
 		}
 		for _, t := range ev.Touches {
+			if _, owned := g.ignored[t.ID]; owned {
+				continue
+			}
 			pos, ok := g.mapPoint(t.Position)
 			if !ok {
 				continue
@@ -345,6 +405,13 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 				if d := pointDist(existing.startPos, pos); d > existing.maxDist {
 					existing.maxDist = d
 				}
+				continue
+			}
+			if g.claimed(t.Position) {
+				if g.ignored == nil {
+					g.ignored = make(map[int]struct{}, len(ev.Touches))
+				}
+				g.ignored[t.ID] = struct{}{}
 				continue
 			}
 			g.touches[t.ID] = &gestureTouch{
@@ -382,6 +449,13 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 	case core.TouchEnd:
 		hasChanged := touchesHaveChanged(ev.Touches)
 		for _, t := range ev.Touches {
+			released := t.Changed || !hasChanged
+			if _, owned := g.ignored[t.ID]; owned {
+				if released {
+					delete(g.ignored, t.ID)
+				}
+				continue
+			}
 			existing, ok := g.touches[t.ID]
 			if !ok {
 				continue
@@ -392,7 +466,7 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 					existing.maxDist = d
 				}
 			}
-			if !t.Changed && hasChanged {
+			if !released {
 				continue
 			}
 			delete(g.touches, t.ID)
@@ -409,6 +483,7 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 	case core.TouchCancel:
 		if len(ev.Touches) == 0 {
 			clear(g.touches)
+			clear(g.ignored)
 			g.pinchActive = false
 			if hadTouches {
 				g.notifyWake(false)
@@ -419,6 +494,7 @@ func (g *GestureRecognizer) OnTouch(ev core.TouchEvent) {
 		for _, t := range ev.Touches {
 			if t.Changed || !hasChanged {
 				delete(g.touches, t.ID)
+				delete(g.ignored, t.ID)
 			}
 		}
 		if len(g.touches) < 2 {
@@ -597,4 +673,12 @@ func (g *GestureRecognizer) mapPoint(p core.Point) (core.Point, bool) {
 		return p, true
 	}
 	return g.MapPoint(p)
+}
+
+// claimed reports whether a touch starting at view point p belongs to an on-screen control: an Ignore hook says so, or a bound Actions lists it on a TouchRegion or TouchControls control.
+func (g *GestureRecognizer) claimed(p core.Point) bool {
+	if g.Ignore != nil && g.Ignore(p) {
+		return true
+	}
+	return g.actions != nil && g.actions.claimsTouch(p)
 }

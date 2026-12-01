@@ -4,7 +4,7 @@
 
 `game/input` turns touch regions, mouse buttons, relative mouse motion under a pointer lock, keyboard keys and game controllers into named actions and axes, sampled once per `game.Loop` step and persisted across launches in `core.Storage`.
 
-`GestureRecognizer.Pan` reports how far the midpoint of two fingers moved between the previous `Update` and the latest one, adding up every touch move in between, and whether exactly two fingers were down at that `Update`, so camera code can combine pinch zoom with two-finger movement once per step without tracking raw touch IDs. Fingers resting still give a valid zero delta, and a step on which a finger touches down or lifts counts only the movement after it.
+`GestureRecognizer` recognizes taps, double taps, long presses, directional swipes, two-finger pinches and two-finger panning from touches and can trigger actions bound to them (see [Touch gestures](#touch-gestures)), and `tilemap.Camera.ApplyPinchPan` drives a camera with the recognizer's two-finger state.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/input"
@@ -391,6 +391,42 @@ loop := &game.Loop{
 - **Tap latching**: a brief tap that both starts and ends between two fixed steps is latched so `Pressed` and `JustPressed` still register for one step, followed by `JustReleased` on the next step.
 - **`Axis(name)`**: returns `-1` when only the negative action is pressed, `+1` when only the positive action is pressed, and `0` when neither or both are pressed. For an unbound axis name, it falls back to `1` if an action of that name is pressed, else `0`.
 - **`Reset()`**: clears active touches, held buttons, held keys, the last controller state read, pending latches, relative mouse motion, latched motor-assist toggles and the current snapshot, while keeping all bindings, assist configuration and any pointer lock, so mouselook survives a scene change. A controller button held across `Reset` stays inactive until it is released, as a held mouse button does. Call it on focus loss, backgrounding, or scene changes so inputs never stick.
+
+## Touch gestures
+
+`GestureRecognizer` turns the view's `core.TouchEvent` stream into taps, double taps, long presses, four-direction swipes, two-finger pinches and two-finger panning, and can trigger actions for them on the same step as `Actions`:
+
+```go
+g := input.NewGestureRecognizer(actions)
+g.BindGesture("dash", input.GestureSwipeRight)
+g.BindGesture("zoom_in", input.GesturePinchOut)
+g.BindGesture("zoom_out", input.GesturePinchIn)
+g.BindGesture("pan", input.GesturePan)
+g.Attach(&view)
+
+loop := &game.Loop{
+	Rate: 60,
+	Update: func(dt time.Duration) {
+		g.Update(dt) // before Actions.Step, so a gesture-bound action presses on this step
+		actions.Step()
+	},
+}
+```
+
+Read `Triggered(kind)`, `Events()` or the bound actions after `Update`. `GestureConfig` tunes the thresholds, and `MapPoint` maps touch points into game coordinates before recognition, as `Actions.MapPoint` does for regions.
+
+For a step with exactly two fingers down, `Pan()` returns how far their midpoint moved since the previous `Update` and whether the step is valid, and `PinchCenter()` returns their midpoint after `MapPoint`. `PinchScale()` is the total spacing ratio since the pinch began, while `PinchStepScale()` is the ratio since the previous `Update`, so a camera can apply the step's zoom at once. `GesturePan` fires on every `Update` in which the midpoint moved, with the movement in `GestureEvent.Delta` and the midpoint in `GestureEvent.Position`; resting fingers report a valid zero `Pan` but raise no `GesturePan`.
+
+`tilemap.Camera.ApplyPinchPan` applies both in one call, keeping the world point under the fingers' midpoint fixed:
+
+```go
+g.Update(dt)
+if cam.ApplyPinchPan(g) && cam.Bounds != nil {
+	cam.Clamp()
+}
+```
+
+A touch that starts inside a `TouchRegion` bound to the same `Actions`, or inside a `TouchControls` control bound to it, belongs to that on-screen control and is ignored by the recognizer until it lifts. A tap on a `fire` region therefore presses `fire` without also raising `GestureTap`, and a quick flick on a stick raises no swipe. A touch that starts outside such a control stays a gesture for its whole life, even when it later crosses a region. For on-screen controls outside `Actions` and `TouchControls`, set `GestureRecognizer.Ignore`.
 
 ## Player motor assists
 
