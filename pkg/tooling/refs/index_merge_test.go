@@ -175,6 +175,47 @@ func TestResolveIndexMergeNeighboursAndTreeResolution(t *testing.T) {
 			t.Fatalf("merged files = %#v, want theirs entry", got.Files)
 		}
 	})
+
+	t.Run("unparsable_one_side_does_not_delete_unchanged_base_entries", func(t *testing.T) {
+		conflicted := []byte("<<<<<<< HEAD\nversion: 1\n=======\nversion: 1\n>>>>>>> main\n")
+		base := mustEncode(&refs.Index{Version: 1, Files: []refs.IndexEntry{
+			{Path: "scenes/a.scene.yaml", UID: mergeUIDA},
+		}})
+		ours := mustEncode(&refs.Index{Version: 1, Files: []refs.IndexEntry{
+			{Path: "scenes/a.scene.yaml", UID: mergeUIDA},
+			{Path: "scenes/b.scene.yaml", UID: mergeUIDB},
+		}})
+		got := refs.ResolveIndexMerge(base, ours, conflicted, nil)
+		if err := got.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		if len(got.Files) != 2 || got.Files[0].Path != "scenes/a.scene.yaml" || got.Files[1].Path != "scenes/b.scene.yaml" {
+			t.Fatalf("merged files = %#v, want both a and b preserved when theirs is conflicted", got.Files)
+		}
+
+		// Symmetrically, conflicted ours must not delete unchanged base entries present in theirs.
+		gotSym := refs.ResolveIndexMerge(base, conflicted, ours, nil)
+		if err := gotSym.Validate(); err != nil {
+			t.Fatalf("Validate symmetric: %v", err)
+		}
+		if len(gotSym.Files) != 2 || gotSym.Files[0].Path != "scenes/a.scene.yaml" || gotSym.Files[1].Path != "scenes/b.scene.yaml" {
+			t.Fatalf("merged files symmetric = %#v, want both a and b preserved when ours is conflicted", gotSym.Files)
+		}
+	})
+
+	t.Run("path_traversal_in_index_input_is_rejected_safely", func(t *testing.T) {
+		malicious := []byte("version: 1\nfiles:\n  - path: ../escape.yaml\n    sha256: " + sha256Hex("x") + "\n")
+		ours := mustEncode(&refs.Index{Version: 1, Files: []refs.IndexEntry{
+			{Path: "scenes/a.scene.yaml", UID: mergeUIDA},
+		}})
+		got := refs.ResolveIndexMerge(nil, ours, malicious, fstest.MapFS{})
+		if err := got.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		if len(got.Files) != 1 || got.Files[0].Path != "scenes/a.scene.yaml" {
+			t.Fatalf("merged files = %#v, want traversal input ignored", got.Files)
+		}
+	})
 }
 
 func TestPlanIndexRebuildRecoversConflictedIndex(t *testing.T) {

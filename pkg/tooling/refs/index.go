@@ -120,19 +120,23 @@ func MergeIndex(base, ours, theirs *Index) (*Index, []IndexMergeConflict, error)
 // indexes so an already-conflicted game.index.yaml never blocks Git merges. The returned Index is
 // always sorted and valid per Index.Validate.
 func ResolveIndexMerge(baseData, oursData, theirsData []byte, tree fs.FS) *Index {
-	parseTolerant := func(data []byte) *Index {
+	parseTolerant := func(data []byte) (*Index, bool) {
 		if len(bytes.TrimSpace(data)) == 0 {
-			return &Index{Version: IndexVersion}
+			return &Index{Version: IndexVersion}, false
 		}
 		ix, err := ParseIndex(data)
 		if err != nil || ix == nil {
-			return &Index{Version: IndexVersion}
+			return &Index{Version: IndexVersion}, true
 		}
-		return ix
+		return ix, false
 	}
-	base := parseTolerant(baseData)
-	ours := parseTolerant(oursData)
-	theirs := parseTolerant(theirsData)
+	base, _ := parseTolerant(baseData)
+	ours, oursFailed := parseTolerant(oursData)
+	theirs, theirsFailed := parseTolerant(theirsData)
+	if oursFailed || theirsFailed {
+		// Never treat an unparsable/conflicted side as having deleted unchanged base entries.
+		base = &Index{Version: IndexVersion}
+	}
 
 	b, o, t := indexEntries(base), indexEntries(ours), indexEntries(theirs)
 	paths := make([]string, 0, len(b)+len(o)+len(t))

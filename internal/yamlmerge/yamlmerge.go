@@ -284,29 +284,57 @@ func ParseValue(data []byte) (*Value, error) {
 		}
 		return nil, err
 	}
+	budget := maxYAMLNodes
 	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		return nodeToValue(doc.Content[0], 0)
+		return nodeToValue(doc.Content[0], 0, &budget)
 	}
-	return nodeToValue(&doc, 0)
+	return nodeToValue(&doc, 0, &budget)
 }
 
-func nodeToValue(n *yaml.Node, depth int) (*Value, error) {
+const maxYAMLNodes = 200_000
+
+func derefAlias(n *yaml.Node, depth int, remaining *int) (*yaml.Node, error) {
+	for n != nil && n.Kind == yaml.AliasNode && n.Alias != nil {
+		depth++
+		if depth > 128 {
+			return nil, errors.New("YAML nesting exceeds maximum depth")
+		}
+		*remaining--
+		if *remaining < 0 {
+			return nil, errors.New("YAML document exceeds maximum expanded node limit")
+		}
+		n = n.Alias
+	}
+	return n, nil
+}
+
+func nodeToValue(n *yaml.Node, depth int, remaining *int) (*Value, error) {
 	if depth > 128 {
 		return nil, errors.New("YAML nesting exceeds maximum depth")
+	}
+	*remaining--
+	if *remaining < 0 {
+		return nil, errors.New("YAML document exceeds maximum expanded node limit")
 	}
 	if n == nil {
 		return &Value{Kind: KindNull, Tag: "!!null"}, nil
 	}
 	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		return nodeToValue(n.Alias, depth+1)
+		return nodeToValue(n.Alias, depth+1, remaining)
 	}
 	switch n.Kind {
 	case yaml.MappingNode:
 		entries := make([]MapEntry, 0, len(n.Content)/2)
 		seen := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			kNode := n.Content[i]
+			kNode, err := derefAlias(n.Content[i], depth, remaining)
+			if err != nil {
+				return nil, err
+			}
 			vNode := n.Content[i+1]
+			if kNode == nil || kNode.Kind != yaml.ScalarNode {
+				return nil, errors.New("YAML mapping keys must be scalars")
+			}
 			if kNode.Tag == "!!merge" {
 				return nil, errors.New("YAML merge keys (<<) are not supported")
 			}
@@ -315,7 +343,7 @@ func nodeToValue(n *yaml.Node, depth int) (*Value, error) {
 				return nil, fmt.Errorf("duplicate mapping key %q", key)
 			}
 			seen[key] = true
-			val, err := nodeToValue(vNode, depth+1)
+			val, err := nodeToValue(vNode, depth+1, remaining)
 			if err != nil {
 				return nil, err
 			}
@@ -325,7 +353,7 @@ func nodeToValue(n *yaml.Node, depth int) (*Value, error) {
 	case yaml.SequenceNode:
 		items := make([]*Value, 0, len(n.Content))
 		for _, child := range n.Content {
-			val, err := nodeToValue(child, depth+1)
+			val, err := nodeToValue(child, depth+1, remaining)
 			if err != nil {
 				return nil, err
 			}
@@ -544,11 +572,28 @@ func Equal(a, b *Value) bool {
 		if a.Tag == b.Tag && a.Scalar == b.Scalar {
 			return true
 		}
+		if a.Tag == "!!bool" && b.Tag == "!!bool" {
+			ba, ea := strconv.ParseBool(a.Scalar)
+			bb, eb := strconv.ParseBool(b.Scalar)
+			if ea == nil && eb == nil {
+				return ba == bb
+			}
+		}
+		if a.Tag == "!!int" && b.Tag == "!!int" {
+			ia, ea := strconv.ParseInt(a.Scalar, 0, 64)
+			ib, eb := strconv.ParseInt(b.Scalar, 0, 64)
+			if ea == nil && eb == nil {
+				return ia == ib
+			}
+		}
 		// Compare integer/float numbers numerically when both are numeric tags.
 		if (a.Tag == "!!int" || a.Tag == "!!float") && (b.Tag == "!!int" || b.Tag == "!!float") {
-			fa, ea := strconv.ParseFloat(a.Scalar, 64)
-			fb, eb := strconv.ParseFloat(b.Scalar, 64)
+			fa, ea := parseYAMLNumber(a.Tag, a.Scalar)
+			fb, eb := parseYAMLNumber(b.Tag, b.Scalar)
 			if ea == nil && eb == nil {
+				if math.IsNaN(fa) && math.IsNaN(fb) {
+					return true
+				}
 				return fa == fb
 			}
 		}
@@ -577,6 +622,15 @@ func Equal(a, b *Value) bool {
 	default:
 		return false
 	}
+}
+
+func parseYAMLNumber(tag, s string) (float64, error) {
+	if tag == "!!int" {
+		if i, err := strconv.ParseInt(s, 0, 64); err == nil {
+			return float64(i), nil
+		}
+	}
+	return strconv.ParseFloat(s, 64)
 }
 
 // --- Three-way merger ---
@@ -1108,11 +1162,15 @@ func extractItemKey(item *Value, fields []string) (string, bool) {
 	nonEmpty := false
 	for i, f := range fields {
 		v, ok := item.Get(f)
-		if ok && v != nil && v.Kind == KindScalar {
-			parts[i] = v.Scalar
-			if v.Scalar != "" {
-				nonEmpty = true
-			}
+		if !ok || v == nil || v.Kind == KindNull {
+			continue
+		}
+		if v.Kind != KindScalar {
+			return "", false
+		}
+		parts[i] = v.Scalar
+		if v.Scalar != "" {
+			nonEmpty = true
 		}
 	}
 	if !nonEmpty {
@@ -1332,6 +1390,22 @@ func Resolve(res *Result, resolutions map[string]Resolution, canonicalize bool) 
 			continue
 		}
 		itemPath := cs[0].ItemPath
+		if len(itemPath) == 0 {
+			switch r.Kind {
+			case ResolveMine:
+				doc = res.OursTree.Clone()
+			case ResolveTheirs:
+				doc = res.TheirsTree.Clone()
+			case ResolveCustom:
+				if r.Custom == nil || r.Custom.Kind != KindMap {
+					return nil, errors.New("yamlmerge: custom document resolution must be a mapping")
+				}
+				doc = r.Custom.Clone()
+			case ResolveDelete:
+				return nil, errors.New("yamlmerge: cannot delete root document")
+			}
+			continue
+		}
 		switch r.Kind {
 		case ResolveMine:
 			if v, ok := LookupPath(res.OursTree, itemPath); ok {

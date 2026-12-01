@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/internal/yamlmerge"
+	_ "github.com/nsgo-dev/game/internal/yamlmerge/allformats"
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/datatable"
@@ -12,9 +13,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/resource"
-	_ "github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tilemap"
-	_ "github.com/nsgo-dev/game/pkg/tooling/hotreload"
 )
 
 func TestMergeDataTableIndependentRowsAndSameFieldConflict(t *testing.T) {
@@ -563,6 +562,159 @@ autoload:
 		}
 		if len(pf.Autoload.Scenes) != 3 {
 			t.Fatalf("autoload scenes = %+v, want 3", pf.Autoload.Scenes)
+		}
+	})
+}
+
+func TestSecurityAndEdgeCases(t *testing.T) {
+	t.Run("alias_bomb_rejected_without_oom", func(t *testing.T) {
+		bomb := []byte(`
+a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]
+c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]
+d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
+e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]
+f: &f [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e]
+g: &g [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]
+`)
+		_, err := yamlmerge.ParseDocumentValue(bomb)
+		if err == nil || !strings.Contains(err.Error(), "expanded node limit") {
+			t.Fatalf("ParseDocumentValue(bomb) err = %v, want expanded node limit error", err)
+		}
+	})
+
+	t.Run("duplicate_keys_and_merge_keys_rejected", func(t *testing.T) {
+		if _, err := yamlmerge.ParseDocumentValue([]byte("a: 1\na: 2\n")); err == nil || !strings.Contains(err.Error(), "duplicate mapping key") {
+			t.Fatalf("duplicate key err = %v", err)
+		}
+		if _, err := yamlmerge.ParseDocumentValue([]byte("base: &b\n  x: 1\nchild:\n  <<: *b\n")); err == nil || !strings.Contains(err.Error(), "merge keys") {
+			t.Fatalf("merge key err = %v", err)
+		}
+		if _, err := yamlmerge.ParseDocumentValue([]byte("[1, 2]: bad\n")); err == nil || !strings.Contains(err.Error(), "must be scalars") {
+			t.Fatalf("complex key err = %v", err)
+		}
+	})
+
+	t.Run("keyed_sequence_duplicate_key_or_non_mapping_falls_back_to_conflict", func(t *testing.T) {
+		base := []byte("version: 1\nrows:\n  - id: a\n    v: 1\n")
+		ours := []byte("version: 1\nrows:\n  - id: a\n    v: 1\n  - id: a\n    v: 2\n")
+		theirs := []byte("version: 1\nrows:\n  - id: a\n    v: 1\n  - id: b\n    v: 3\n")
+		res, err := yamlmerge.MergeWithFormat(base, ours, theirs, "test.yaml", &yamlmerge.Format{
+			Name:  "test",
+			Lists: []yamlmerge.ListKeySpec{{Path: "rows", Fields: []string{"id"}, Label: "row"}},
+		})
+		if err != nil {
+			t.Fatalf("Merge: %v", err)
+		}
+		if !res.HasConflicts() {
+			t.Fatal("expected conflict when keyed sequence has duplicate keys")
+		}
+
+		oursNonMap := []byte("version: 1\nrows:\n  - id: a\n    v: 1\n  - plain-scalar\n")
+		res2, err := yamlmerge.MergeWithFormat(base, oursNonMap, theirs, "test.yaml", &yamlmerge.Format{
+			Name:  "test",
+			Lists: []yamlmerge.ListKeySpec{{Path: "rows", Fields: []string{"id"}, Label: "row"}},
+		})
+		if err != nil {
+			t.Fatalf("Merge non-map: %v", err)
+		}
+		if !res2.HasConflicts() {
+			t.Fatal("expected conflict when keyed sequence contains non-mapping element")
+		}
+	})
+
+	t.Run("monotonic_version_upgrade_and_validation_conflict_resolution", func(t *testing.T) {
+		base := []byte("version: 1\nentry: idle\nstates:\n  - name: idle\n    clip: a.animation.yaml\n")
+		ours := []byte("version: 2\nentry: idle\nstates:\n  - name: idle\n    clip: a.animation.yaml\n  - name: run\n    clip: b.animation.yaml\n")
+		theirs := []byte("version: 1\nentry: idle\nstates:\n  - name: idle\n    clip: a.animation.yaml\n  - name: jump\n    clip: c.animation.yaml\n")
+		res, err := yamlmerge.MergeWithFormat(base, ours, theirs, "custom.yaml", &yamlmerge.Format{
+			Name:  "custom",
+			Lists: []yamlmerge.ListKeySpec{{Path: "states", Fields: []string{"name"}, Label: "state"}},
+		})
+		if err != nil || res.HasConflicts() {
+			t.Fatalf("monotonic version merge = conflicts=%+v err=%v", res.Conflicts, err)
+		}
+		if !strings.Contains(string(res.Encoded), "version: 2") {
+			t.Fatalf("expected version: 2 in merged output:\n%s", res.Encoded)
+		}
+
+		// Validation conflict: ours sets entry to "run" (removing "jump"), theirs sets entry to "jump" (removing "run")
+		// or canonicalize fails on combined state. Verify ResolveMine/ResolveTheirs/ResolveCustom replace root doc!
+		vBase := []byte("version: 1\nname: Knight\nentry: idle\nstates:\n  - name: idle\n    clip: a.animation.yaml\n  - name: run\n    clip: b.animation.yaml\n")
+		vOurs := []byte("version: 1\nname: Knight\nentry: run\nstates:\n  - name: idle\n    clip: a.animation.yaml\n  - name: run\n    clip: b.animation.yaml\n")
+		vTheirs := []byte("version: 1\nname: Knight\nentry: idle\nstates:\n  - name: idle\n    clip: a.animation.yaml\n")
+		vres, err := yamlmerge.Merge(vBase, vOurs, vTheirs, "anim/knight.states.yaml")
+		if err != nil {
+			t.Fatalf("Merge validation conflict: %v", err)
+		}
+		if len(vres.Conflicts) != 1 || vres.Conflicts[0].Kind != yamlmerge.ConflictValidation {
+			t.Fatalf("conflicts = %+v, want 1 ConflictValidation", vres.Conflicts)
+		}
+		gk := vres.Conflicts[0].GroupKey()
+		mineResolved, err := yamlmerge.Resolve(vres, map[string]yamlmerge.Resolution{
+			gk: {Kind: yamlmerge.ResolveMine},
+		}, true)
+		if err != nil {
+			t.Fatalf("Resolve(ResolveMine) on ConflictValidation: %v", err)
+		}
+		if _, err := animclip.ParseStateMachine(mineResolved); err != nil {
+			t.Fatalf("ParseStateMachine(mineResolved): %v\n%s", err, mineResolved)
+		}
+		if !strings.Contains(string(mineResolved), "entry: run") {
+			t.Errorf("mineResolved missing entry: run:\n%s", mineResolved)
+		}
+
+		theirsResolved, err := yamlmerge.Resolve(vres, map[string]yamlmerge.Resolution{
+			gk: {Kind: yamlmerge.ResolveTheirs},
+		}, true)
+		if err != nil {
+			t.Fatalf("Resolve(ResolveTheirs) on ConflictValidation: %v", err)
+		}
+		if _, err := animclip.ParseStateMachine(theirsResolved); err != nil {
+			t.Fatalf("ParseStateMachine(theirsResolved): %v\n%s", err, theirsResolved)
+		}
+		if !strings.Contains(string(theirsResolved), "entry: idle") {
+			t.Errorf("theirsResolved missing entry: idle:\n%s", theirsResolved)
+		}
+
+		customDoc, err := yamlmerge.ParseDocumentValue(vOurs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := yamlmerge.Resolve(vres, map[string]yamlmerge.Resolution{
+			gk: {Kind: yamlmerge.ResolveCustom, Custom: customDoc},
+		}, true); err != nil {
+			t.Fatalf("Resolve(ResolveCustom) on ConflictValidation: %v", err)
+		}
+		if _, err := yamlmerge.Resolve(vres, map[string]yamlmerge.Resolution{
+			gk: {Kind: yamlmerge.ResolveDelete},
+		}, true); err == nil {
+			t.Fatal("expected error when calling ResolveDelete on root document conflict")
+		}
+	})
+
+	t.Run("large_int64_equality_preserves_precision", func(t *testing.T) {
+		a, err := yamlmerge.ParseValue([]byte("9007199254740992\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := yamlmerge.ParseValue([]byte("9007199254740993\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if yamlmerge.Equal(a, b) {
+			t.Fatal("Equal(9007199254740992, 9007199254740993) = true, want false")
+		}
+		hexVal, err := yamlmerge.ParseValue([]byte("0x10\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decVal, err := yamlmerge.ParseValue([]byte("16\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !yamlmerge.Equal(hexVal, decVal) {
+			t.Fatal("Equal(0x10, 16) = false, want true")
 		}
 	})
 }
