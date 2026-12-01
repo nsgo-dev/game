@@ -172,7 +172,6 @@ type compiledPool struct {
 	rarityCurve []compiledRarityStep
 	options     []compiledOption
 	byID        map[string]int
-	hasFinite   bool
 }
 
 func compilePool(pool *Pool) (*compiledPool, error) {
@@ -300,9 +299,6 @@ func compilePool(pool *Pool) (*compiledPool, error) {
 		}
 		if o.Copies < 0 || o.Copies > MaxCount {
 			return nil, loaderr.Errorf(loaderr.Join(oPath, "copies"), fmt.Sprintf("set copies to an integer in [0, %d]", MaxCount), "loot: option %q: copies %d must be in [0, %d]", o.ID, o.Copies, MaxCount)
-		}
-		if o.Copies > 0 {
-			cp.hasFinite = true
 		}
 
 		cp.options[i] = compiledOption{

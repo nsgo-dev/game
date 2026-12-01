@@ -230,7 +230,7 @@ func (d *Drafter) Offer(k int) Offer {
 	clear(d.inOfferMark)
 
 	// Collect kept locked choices deterministically: first those already in the previous offer (in offer order), then any other locked options (in pool order). Ineligible locked options are automatically unlocked.
-	kept := make([]int, 0, k)
+	kept := make([]int, 0, min(k, len(d.pool.options)))
 	for _, idx := range d.offer {
 		if !d.locked[idx] {
 			continue
@@ -417,7 +417,7 @@ func (d *Drafter) Unlock(id string) error {
 	return nil
 }
 
-// Return returns one copy of option id back to the pool (such as selling a unit in an auto-battler). For finite-copies options, stock increases by 1 (refused with ErrStockFull if already at full Copies) and rank decreases by 1 if currently positive. For unlimited-copies options, rank decreases by 1 (refused with ErrStockFull if rank is already 0).
+// Return returns one copy of option id back to the pool (such as selling a unit in an auto-battler). For finite-copies options, stock increases by 1 (refused with ErrStockFull if already at full Copies) and rank decreases by 1 if currently positive. For unlimited-copies options, rank decreases by 1 (refused with ErrStockFull if rank is already 0). Any active offer or locked option whose Requires prerequisites become unmet is pruned.
 func (d *Drafter) Return(id string) error {
 	idx, ok := d.pool.byID[id]
 	if !ok {
@@ -431,6 +431,7 @@ func (d *Drafter) Return(id string) error {
 		d.stock[idx]++
 		if d.ranks[idx] > 0 {
 			d.ranks[idx]--
+			d.pruneIneligibleActive()
 		}
 		return nil
 	}
@@ -438,6 +439,7 @@ func (d *Drafter) Return(id string) error {
 		return fmt.Errorf("%w %q", ErrStockFull, id)
 	}
 	d.ranks[idx]--
+	d.pruneIneligibleActive()
 	return nil
 }
 
@@ -493,10 +495,10 @@ func (d *Drafter) State() DrafterState {
 	return st
 }
 
-// SetState restores d from a snapshot returned by State, including its random.Stream state. Unknown option IDs in st are ignored so saves outlive edits to the pool file; missing finite-copies options default to full stock. Invalid values (negative ranks, ranks above MaxRank, negative stock, stock above Copies, or negative OfferSize) are refused without modifying d.
+// SetState restores d from a snapshot returned by State, including its random.Stream state. Unknown option IDs in st are ignored so saves outlive edits to the pool file; missing finite-copies options default to full stock. Invalid values (negative or out-of-range ranks, ranks above MaxRank, negative or out-of-range stock, stock above Copies, or negative/out-of-range OfferSize) are refused without modifying d.
 func (d *Drafter) SetState(st DrafterState) error {
-	if st.OfferSize < 0 {
-		return fmt.Errorf("loot: offerSize %d must be >= 0", st.OfferSize)
+	if st.OfferSize < 0 || st.OfferSize > MaxCount {
+		return fmt.Errorf("loot: offerSize %d must be in [0, %d]", st.OfferSize, MaxCount)
 	}
 	for id, r := range st.Ranks {
 		if r < 0 || r > MaxCount {

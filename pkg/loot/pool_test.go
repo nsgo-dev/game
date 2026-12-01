@@ -155,6 +155,8 @@ func TestParsePoolRejects(t *testing.T) {
 		{"curve empty weights", "version: 1\nrarityCurve:\n  - at: 1\n    weights: {}\noptions:\n  - id: a\n    weight: 1\n    rarity: common\n", "weights must not be empty"},
 		{"curve all zero weights", "version: 1\nrarityCurve:\n  - at: 1\n    weights:\n      common: 0\noptions:\n  - id: a\n    weight: 1\n    rarity: common\n", "at least one rarity weight must be positive"},
 		{"curve negative weight", "version: 1\nrarityCurve:\n  - at: 1\n    weights:\n      common: -1\noptions:\n  - id: a\n    weight: 1\n    rarity: common\n", `rarity "common" weight -1`},
+		{"curve nan weight", "version: 1\nrarityCurve:\n  - at: 1\n    weights:\n      common: .nan\noptions:\n  - id: a\n    weight: 1\n    rarity: common\n", `rarity "common" weight NaN`},
+		{"curve inf weight", "version: 1\nrarityCurve:\n  - at: 1\n    weights:\n      common: .inf\noptions:\n  - id: a\n    weight: 1\n    rarity: common\n", `rarity "common" weight +Inf`},
 		{"curve missing option rarity", "version: 1\nrarityCurve:\n  - at: 1\n    weights:\n      common: 1\noptions:\n  - id: a\n    weight: 1\n", "rarity is required"},
 		{"curve unknown option rarity", "version: 1\nrarityCurve:\n  - at: 1\n    weights:\n      common: 1\noptions:\n  - id: a\n    weight: 1\n    rarity: rare\n", `unknown rarity "rare"`},
 		{"requires self", head + "  - id: a\n    weight: 1\n    requires:\n      - id: a\n        rank: 1\n", "cannot require itself"},

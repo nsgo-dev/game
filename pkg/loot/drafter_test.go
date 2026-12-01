@@ -3,7 +3,6 @@ package loot_test
 import (
 	"encoding/json"
 	"errors"
-	"math"
 	"reflect"
 	"slices"
 	"testing"
@@ -679,10 +678,13 @@ options:
 	// Invalid states must be refused without mutating d.
 	bad := []loot.DrafterState{
 		{OfferSize: -1},
+		{OfferSize: loot.MaxCount + 1},
 		{Ranks: map[string]int{"a": -1}},
 		{Ranks: map[string]int{"a": 3}},
+		{Ranks: map[string]int{"b": loot.MaxCount + 1}},
 		{Stock: map[string]int{"a": -1}},
 		{Stock: map[string]int{"a": 6}},
+		{Stock: map[string]int{"b": loot.MaxCount + 1}},
 	}
 	for i, st := range bad {
 		if err := d.SetState(st); err == nil {
@@ -771,9 +773,16 @@ options:
 		t.Fatalf("Rank(a) after Return = %d, want 0", d.Rank("a"))
 	}
 
-	// Offer(0) clears active offer without Short.
+	// Offer(0) and Offer(-3) clear active offer without Short.
 	if o0 := d.Offer(0); len(o0.Choices) != 0 || o0.Requested != 0 || o0.Short {
 		t.Fatalf("Offer(0) = %+v", o0)
+	}
+	if oNeg := d.Offer(-3); len(oNeg.Choices) != 0 || oNeg.Requested != 0 || oNeg.Short {
+		t.Fatalf("Offer(-3) = %+v", oNeg)
+	}
+	// Offer with k far larger than the pool size caps allocations and reports Short=true.
+	if oHuge := d.Offer(1 << 30); len(oHuge.Choices) != 1 || oHuge.Requested != 1<<30 || !oHuge.Short {
+		t.Fatalf("Offer(1<<30) = %+v", oHuge)
 	}
 	// Offer when all options are banished returns Short=true with empty choices.
 	if err := d.Banish("a"); err != nil {
@@ -782,6 +791,100 @@ options:
 	if empty := d.Offer(3); len(empty.Choices) != 0 || empty.Requested != 3 || !empty.Short {
 		t.Fatalf("Offer(3) on exhausted pool = %+v", empty)
 	}
-	// Sanity check math import usage (avoid unused import if refactored).
-	_ = math.Abs(0)
+}
+
+func TestDrafterIneligibleLocksAndActiveOfferPruning(t *testing.T) {
+	const src = `
+version: 1
+rarityCurve:
+  - at: 1
+    weights:
+      common: 100
+  - at: 3
+    weights:
+      common: 50
+      epic: 50
+options:
+  - id: base
+    weight: 10
+    rarity: common
+    copies: 2
+  - id: evo
+    weight: 10
+    rarity: common
+    requires:
+      - id: base
+        rank: 1
+  - id: holy
+    weight: 10
+    rarity: common
+    excludes:
+      - shadow
+  - id: shadow
+    weight: 10
+    rarity: common
+    excludes:
+      - holy
+  - id: dragon
+    weight: 10
+    rarity: epic
+`
+	d := mustDrafter(t, src, 88)
+
+	// Unlock evo by taking base, offer and lock evo, then Return(base) so evo's requirement becomes unmet.
+	if err := d.Take("base"); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Offer(4)
+	if err := d.Lock("evo"); err != nil {
+		t.Fatalf("Lock(evo): %v", err)
+	}
+	if err := d.Return("base"); err != nil {
+		t.Fatalf("Return(base): %v", err)
+	}
+	if d.IsLocked("evo") {
+		t.Fatal("Return(base) did not unlock dependent evo")
+	}
+	if slices.Contains(choiceIDs(d.CurrentOffer()), "evo") {
+		t.Fatal("Return(base) did not prune dependent evo from CurrentOffer")
+	}
+	if slices.Contains(choiceIDs(d.Reroll()), "evo") {
+		t.Fatal("Reroll offered evo after prerequisite was returned")
+	}
+
+	// Taking holy excludes locked shadow and prunes shadow from CurrentOffer.
+	_ = d.Offer(3)
+	if err := d.Lock("shadow"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Take("holy"); err != nil {
+		t.Fatal(err)
+	}
+	if d.IsLocked("shadow") || slices.Contains(choiceIDs(d.CurrentOffer()), "shadow") {
+		t.Fatal("Take(holy) did not unlock or prune excluded shadow")
+	}
+
+	// Banish clears lock and removes from active offer.
+	_ = d.Offer(3)
+	if err := d.Lock("holy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Banish("holy"); err != nil {
+		t.Fatal(err)
+	}
+	if d.IsLocked("holy") || slices.Contains(choiceIDs(d.CurrentOffer()), "holy") {
+		t.Fatal("Banish did not clear lock or remove from CurrentOffer")
+	}
+
+	// Locking dragon at level 3 then lowering level to 1 (epic weight 0) unlocks dragon on Reroll.
+	d.SetLevel(3)
+	_ = d.Offer(3)
+	if err := d.Lock("dragon"); err != nil {
+		t.Fatal(err)
+	}
+	d.SetLevel(1)
+	o := d.Reroll()
+	if d.IsLocked("dragon") || slices.Contains(choiceIDs(o), "dragon") {
+		t.Fatalf("Reroll at level 1 kept zero-weight locked dragon: %+v", o)
+	}
 }
