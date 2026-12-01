@@ -156,7 +156,7 @@ func TestNetDecodeStdinHexBase64AndJSONL(t *testing.T) {
 		Ack: wire.SnapshotAck{Epoch: 3, Tick: 77},
 	})
 	tf := wire.AppendTransportFrame(nil, &wire.TransportFrame{
-		Channel: wire.ChannelUnreliable,
+		Channel: uint8(wire.ChannelUnreliable),
 		Seq:     9,
 		Payload: payload,
 	})
