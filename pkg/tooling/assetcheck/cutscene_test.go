@@ -214,8 +214,8 @@ tracks:
         state: idle
 `
 	fsysValid := fstest.MapFS{
-		"nsgo.yaml":                      {Data: []byte("name: test\n")},
-		"scenes/keep.scene.yaml":         {Data: []byte(testCutsceneScene3D)},
+		"nsgo.yaml":                       {Data: []byte("name: test\n")},
+		"scenes/keep.scene.yaml":          {Data: []byte(testCutsceneScene3D)},
 		"cutscenes/intro3d.cutscene.yaml": {Data: []byte(valid3D)},
 	}
 	rep, err := assetcheck.Check(fsysValid)
@@ -283,12 +283,12 @@ tracks:
         path: hero
 `
 	fsysBad := fstest.MapFS{
-		"nsgo.yaml":                           {Data: []byte("name: test\n")},
-		"scenes/keep.scene.yaml":              {Data: []byte(testCutsceneScene3D)},
-		"scenes/level_01.scene.yaml":          {Data: []byte(testCutsceneScene)},
-		"cutscenes/two_d_in_3d.cutscene.yaml": {Data: []byte(twoDIn3D)},
+		"nsgo.yaml":                             {Data: []byte("name: test\n")},
+		"scenes/keep.scene.yaml":                {Data: []byte(testCutsceneScene3D)},
+		"scenes/level_01.scene.yaml":            {Data: []byte(testCutsceneScene)},
+		"cutscenes/two_d_in_3d.cutscene.yaml":   {Data: []byte(twoDIn3D)},
 		"cutscenes/three_d_in_2d.cutscene.yaml": {Data: []byte(threeDIn2D)},
-		"cutscenes/bad_targets.cutscene.yaml": {Data: []byte(badTargets3D)},
+		"cutscenes/bad_targets.cutscene.yaml":   {Data: []byte(badTargets3D)},
 	}
 	repBad, err := assetcheck.Check(fsysBad)
 	if err != nil {

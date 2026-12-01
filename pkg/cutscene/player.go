@@ -361,16 +361,21 @@ func (p *Player) end(reason Reason, err error, notify bool) {
 	if pb == nil {
 		return
 	}
+	p.cur.Set(nil)
 	if pb.tl != nil {
 		pb.position = pb.tl.Time()
 		pb.tl.onStateHook = nil
 		pb.tl.target.OnDone = nil
 		if reason == Skipped {
+			pb.tl.playing = false
+			pb.tl.started = false
+			pb.tl.done = true
 			pb.tl.applyFinalForSkip()
+			pb.tl.finish(Skipped, false)
+		} else {
+			pb.tl.stopQuiet()
 		}
-		pb.tl.stopQuiet()
 	}
-	p.cur.Set(nil)
 	p.dialogue.Set(DialogueLine{})
 	p.restore(pb)
 	if notify && pb.done != nil {

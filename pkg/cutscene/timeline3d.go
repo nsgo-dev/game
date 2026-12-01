@@ -90,7 +90,9 @@ func objectHas3DFeatures(o *sceneformat.ObjectDoc) bool {
 		o.Mesh != "" ||
 		o.Model != "" ||
 		o.GridMap != "" ||
+		o.Terrain != "" ||
 		o.CSG != nil ||
+		o.Lightmap != nil ||
 		o.Path3D != nil ||
 		o.Decal != nil ||
 		o.Particles3D != nil ||
@@ -401,11 +403,14 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				p.curActors3D[tr.Target] = actorPose3D{}
 			}
 			if s3 != nil {
+				foundSM := false
 				if s3.StateMachine != nil {
 					if sm := s3.StateMachine(tr.Target); sm != nil {
 						p.initAnimStates[tr.Target] = sm.CurrentState()
+						foundSM = true
 					}
-				} else if s3.Graph != nil {
+				}
+				if !foundSM && s3.Graph != nil {
 					if g := s3.Graph(tr.Target); g != nil {
 						p.initAnimStates[tr.Target] = g.CurrentState()
 					}
@@ -618,7 +623,7 @@ func (p *TimelinePlayer) ActorPose3D(actorID string) (pos math3d.Vec3, yaw float
 	return v.pos, v.yaw, ok
 }
 
-func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool) {
+func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) {
 	// 1. Evaluate 3D actors first so camera tracks can target their live positions.
 	for _, id := range p.actorOrder {
 		pose, state, crossfade := p.evalActor3D(id, at)
@@ -626,12 +631,18 @@ func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool) {
 		p.writeActor3D(id, pose)
 		if p.target.Scene3D != nil && p.target.Scene3D.OnActorPose3D != nil {
 			p.target.Scene3D.OnActorPose3D(id, pose.pos, pose.yaw)
+			if p.poseGen != gen {
+				return
+			}
 		}
 		if prev := p.actorStates[id]; prev != state {
 			p.actorStates[id] = state
 			p.applyActorAnim3D(id, state, crossfade)
 			if notify && p.target.OnActorState != nil {
 				p.target.OnActorState(id, state)
+				if p.poseGen != gen {
+					return
+				}
 			}
 		}
 	}

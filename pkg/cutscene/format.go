@@ -703,6 +703,12 @@ func checkClip(ti, ci int, kind TrackKind, cl *Clip, length time.Duration, clipI
 	if cl.Crossfade < 0 {
 		return loaderr.Errorf(loaderr.Join(cPath, "crossfade"), "set crossfade to a non-negative duration such as 200ms", "%s: negative crossfade %v", prefix, time.Duration(cl.Crossfade))
 	}
+	if cl.Target != "" && strings.TrimSpace(cl.Target) == "" {
+		return loaderr.Errorf(loaderr.Join(cPath, "target"), "set target to a non-blank scene object id or omit it", "%s: target cannot be blank", prefix)
+	}
+	if cl.Path != "" && strings.TrimSpace(cl.Path) == "" {
+		return loaderr.Errorf(loaderr.Join(cPath, "path"), "set path to a non-blank Path3D scene object id or omit it", "%s: path cannot be blank", prefix)
+	}
 
 	switch kind {
 	case TrackCamera:

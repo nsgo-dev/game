@@ -26,7 +26,7 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
-func f32Ptr(v float32) *float32         { return &v }
+func f32Ptr(v float32) *float32           { return &v }
 func vec3Ptr(x, y, z float32) *[3]float32 { return &[3]float32{x, y, z} }
 
 func assertVec3Near(t *testing.T, label string, got, want math3d.Vec3, tol float32) {
@@ -228,6 +228,8 @@ func TestParseRefusesInvalid3DFieldsAndMixing(t *testing.T) {
 		"neg crossfade":       "version: 2\nkind: timeline\nlength: 2s\ntracks:\n  - kind: actor\n    target: hero\n    clips:\n      - start: 0s\n        duration: 2s\n        action: state\n        state: idle\n        crossfade: -50ms\n",
 		"2d walk with 3d":     "version: 2\nkind: timeline\nlength: 2s\ntracks:\n  - kind: actor\n    target: hero\n    clips:\n      - start: 0s\n        duration: 2s\n        action: walk\n        toX: 10\n        crossfade: 100ms\n",
 		"dialogue with fov":   "version: 2\nkind: timeline\nlength: 2s\ntracks:\n  - kind: dialogue\n    clips:\n      - start: 0s\n        duration: 1s\n        line: a.b\n        fov: 60\n",
+		"blank target":        "version: 2\nkind: timeline\nlength: 2s\ntracks:\n  - kind: camera\n    clips:\n      - start: 0s\n        duration: 1s\n        action: shot\n        pos: [0, 1, 5]\n        lookAt: [0, 0, 0]\n        target: \"   \"\n",
+		"blank path":          "version: 2\nkind: timeline\nlength: 2s\ntracks:\n  - kind: actor\n    target: hero\n    clips:\n      - start: 0s\n        duration: 1s\n        action: move3d\n        toPos: [1, 0, 0]\n        path: \"   \"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if c, err := cutscene.Parse([]byte(text)); err == nil {
@@ -894,5 +896,335 @@ func assertGolden3D(t *testing.T, path string, got *image.RGBA) {
 		_ = gametest.WritePNG(filepath.Join(dir, name+".got.png"), got)
 		_ = gametest.WritePNG(filepath.Join(dir, name+".diff.png"), diff)
 		t.Fatalf("%s: %d pixels differ from reference (limit %d); got and diff written to %s", name, far, limit, dir)
+	}
+}
+
+func isFiniteVec3(v math3d.Vec3) bool {
+	return !math.IsNaN(float64(v.X)) && !math.IsInf(float64(v.X), 0) &&
+		!math.IsNaN(float64(v.Y)) && !math.IsInf(float64(v.Y), 0) &&
+		!math.IsNaN(float64(v.Z)) && !math.IsInf(float64(v.Z), 0)
+}
+
+func isFiniteQuat(q math3d.Quat) bool {
+	return !math.IsNaN(float64(q.X)) && !math.IsInf(float64(q.X), 0) &&
+		!math.IsNaN(float64(q.Y)) && !math.IsInf(float64(q.Y), 0) &&
+		!math.IsNaN(float64(q.Z)) && !math.IsInf(float64(q.Z), 0) &&
+		!math.IsNaN(float64(q.W)) && !math.IsInf(float64(q.W), 0)
+}
+
+func TestTimeline3DDegenerateGeometryBlendOutShortestArcAndSceneIs3D(t *testing.T) {
+	// Degenerate zero-length Path3D, pos == lookAt, straight-down lookAt, BlendOut == Length, and shortest-arc yaw across +-180deg.
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "hero", X: 0, Y: 0, PosZ: 0, Mesh: "capsule"},
+				{
+					ID: "zero_path",
+					Path3D: &sceneformat.Path3DDoc{
+						Points: []sceneformat.Path3DPoint{
+							{P: [3]float32{2, 1, 3}},
+							{P: [3]float32{2, 1, 3}},
+						},
+					},
+				},
+			},
+		}},
+	}
+	c := cutscene.Cutscene{
+		Version:  cutscene.CurrentVersion,
+		Kind:     cutscene.KindTimeline,
+		Length:   cutscene.Duration(3 * time.Second),
+		BlendOut: cutscene.Duration(3 * time.Second), // BlendOut == Length
+		Tracks: []cutscene.Track{
+			{
+				Kind: cutscene.TrackCamera,
+				Clips: []cutscene.Clip{
+					{
+						Start:    0,
+						Duration: cutscene.Duration(time.Second),
+						Action:   cutscene.ActionShot,
+						Pos:      vec3Ptr(1, 2, 3),
+						LookAt:   vec3Ptr(1, 2, 3), // pos == lookAt
+					},
+					{
+						Start:    cutscene.Duration(time.Second),
+						Duration: cutscene.Duration(time.Second),
+						Action:   cutscene.ActionShot,
+						Pos:      vec3Ptr(0, 5, 0),
+						LookAt:   vec3Ptr(0, 0, 0), // straight down collinear with up
+					},
+					{
+						Start:    cutscene.Duration(2 * time.Second),
+						Duration: cutscene.Duration(time.Second),
+						Action:   cutscene.ActionDolly,
+						Path:     "zero_path",
+					},
+				},
+			},
+			{
+				Kind:   cutscene.TrackActor,
+				Target: "hero",
+				Clips: []cutscene.Clip{
+					{
+						Start:    0,
+						Duration: cutscene.Duration(2 * time.Second),
+						Action:   cutscene.ActionMove3D,
+						FromPos:  vec3Ptr(0, 0, 0),
+						ToPos:    vec3Ptr(0, 0, 0),
+						FromYaw:  f32Ptr(170),
+						ToYaw:    f32Ptr(-170), // shortest arc is +20deg through 180deg
+					},
+					{
+						Start:    cutscene.Duration(2 * time.Second),
+						Duration: cutscene.Duration(time.Second),
+						Action:   cutscene.ActionMove3D,
+						Path:     "zero_path",
+					},
+				},
+			},
+		},
+	}
+
+	gameplayCam := *scene3d.NewPerspectiveCamera(math3d.Vec3{X: 10, Y: 4, Z: 10}, math3d.DegToRad(60), 16.0/9.0, 0.1, 200)
+	tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+		Scene3D: &cutscene.Scene3DTarget{
+			Doc:            doc,
+			GameplayCamera: func() scene3d.Camera { return gameplayCam },
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, at := range []time.Duration{0, 500 * time.Millisecond, time.Second, 1500 * time.Millisecond, 2500 * time.Millisecond, 3 * time.Second} {
+		tl.Seek(at)
+		cam, ok := tl.Camera3D()
+		if !ok {
+			t.Fatalf("at %v: Camera3D false", at)
+		}
+		if !isFiniteVec3(cam.Pos) || !isFiniteQuat(cam.Rot) {
+			t.Fatalf("at %v: non-finite camera pos=%v rot=%v", at, cam.Pos, cam.Rot)
+		}
+		pos, yaw, ok := tl.ActorPose3D("hero")
+		if !ok || !isFiniteVec3(pos) || math.IsNaN(float64(yaw)) || math.IsInf(float64(yaw), 0) {
+			t.Fatalf("at %v: invalid hero pose pos=%v yaw=%v ok=%v", at, pos, yaw, ok)
+		}
+	}
+
+	// Shortest-arc check at t = 1s (midpoint of 170 -> -170 deg is +-180 deg = +-pi rad, NOT 0).
+	tl.Seek(time.Second)
+	_, midYaw, _ := tl.ActorPose3D("hero")
+	if math.Abs(math.Abs(float64(midYaw))-math.Pi) > 1e-3 {
+		t.Fatalf("shortest-arc midYaw = %v rad, want +-pi", midYaw)
+	}
+
+	// BlendOut == Length: at t = 0 alpha = 0 (pure shot), at t = 3s alpha = 1 (gameplayCam).
+	tl.Seek(0)
+	cam0, _ := tl.Camera3D()
+	assertVec3Near(t, "BlendOut==Length @0", cam0.Pos, math3d.Vec3{X: 1, Y: 2, Z: 3}, 1e-4)
+	tl.Seek(3 * time.Second)
+	camEnd, _ := tl.Camera3D()
+	assertCamNear(t, "BlendOut==Length @end", camEnd, gameplayCam, 1e-4)
+
+	// SceneIs3D recognizes Terrain and Lightmap objects in v4 scenes.
+	terrainDoc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers:  []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{{ID: "t", Terrain: "maps/h.terrain.yaml"}}}},
+	}
+	if !cutscene.SceneIs3D(terrainDoc) {
+		t.Fatal("SceneIs3D returned false for Terrain scene")
+	}
+	lmDoc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers:  []sceneformat.LayerDoc{{Name: "world", Objects: []sceneformat.ObjectDoc{{ID: "m", Lightmap: &sceneformat.LightmapDoc{Static: true}}}}},
+	}
+	if !cutscene.SceneIs3D(lmDoc) {
+		t.Fatal("SceneIs3D returned false for Lightmap scene")
+	}
+}
+
+func TestTimeline3DReentrantSkipAndSeekPreserveNewPose(t *testing.T) {
+	c := cutscene.Cutscene{
+		Version:   cutscene.CurrentVersion,
+		Kind:      cutscene.KindTimeline,
+		Length:    cutscene.Duration(4 * time.Second),
+		BlendOut:  cutscene.Duration(time.Second),
+		Skippable: true,
+		Tracks: []cutscene.Track{
+			{
+				Kind: cutscene.TrackCamera,
+				Clips: []cutscene.Clip{
+					{
+						Start:    0,
+						Duration: cutscene.Duration(4 * time.Second),
+						Action:   cutscene.ActionShot,
+						Pos:      vec3Ptr(0, 2, 10),
+						LookAt:   vec3Ptr(0, 0, 0),
+					},
+				},
+			},
+			{
+				Kind:   cutscene.TrackActor,
+				Target: "hero",
+				Clips: []cutscene.Clip{
+					{
+						Start:    0,
+						Duration: cutscene.Duration(4 * time.Second),
+						Action:   cutscene.ActionMove3D,
+						FromPos:  vec3Ptr(0, 0, 0),
+						ToPos:    vec3Ptr(8, 0, 0),
+					},
+				},
+			},
+			{
+				Kind: cutscene.TrackDialogue,
+				Clips: []cutscene.Clip{
+					{
+						Start:    cutscene.Duration(time.Second),
+						Duration: cutscene.Duration(2 * time.Second),
+						Line:     "intro.line",
+					},
+				},
+			},
+		},
+	}
+
+	gameplayCam := *scene3d.NewPerspectiveCamera(math3d.Vec3{X: 20, Y: 5, Z: 20}, math3d.DegToRad(60), 16.0/9.0, 0.1, 200)
+	var doneCount int
+	var dialogueAfterDone bool
+	var tl *cutscene.TimelinePlayer
+	var err error
+	tl, err = cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+		Scene3D: &cutscene.Scene3DTarget{
+			GameplayCamera: func() scene3d.Camera { return gameplayCam },
+			OnActorPose3D: func(actorID string, pos math3d.Vec3, yaw float32) {
+				if tl != nil && tl.Time() == 2*time.Second && tl.CanSkip() {
+					tl.Skip()
+				}
+			},
+		},
+		OnDialogue: func(dl cutscene.DialogueLine) {
+			if doneCount > 0 && dl.Active {
+				dialogueAfterDone = true
+			}
+		},
+		OnDone: func(r cutscene.Result) { doneCount++ },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl.Play()
+	tl.Update(2 * time.Second)
+	if !tl.Done() || doneCount != 1 {
+		t.Fatalf("after re-entrant Skip: done=%v doneCount=%d, want true/1", tl.Done(), doneCount)
+	}
+	if dialogueAfterDone || tl.ActiveDialogue().Active {
+		t.Fatalf("dialogue leaked after re-entrant Skip: afterDone=%v active=%v", dialogueAfterDone, tl.ActiveDialogue().Active)
+	}
+	// Final skipped camera (gameplayCam) and final actor pos [8,0,0] must NOT be overwritten by the stale outer Update(2s).
+	cam, ok := tl.Camera3D()
+	if !ok {
+		t.Fatal("Camera3D false")
+	}
+	assertCamNear(t, "camera after re-entrant Skip", cam, gameplayCam, 1e-4)
+	heroPos, _, _ := tl.ActorPose3D("hero")
+	assertVec3Near(t, "hero after re-entrant Skip", heroPos, math3d.Vec3{X: 8, Y: 0, Z: 0}, 1e-4)
+}
+
+func TestTimeline3DStateMachineFallbackToGraphRestoresInitState(t *testing.T) {
+	doc := &gltf.Document{
+		Nodes: []gltf.Node{{Name: "root", Parent: -1, Rotation: math3d.QuatIdentity(), Scale: math3d.Vec3One()}},
+		Animations: []gltf.Animation{
+			{
+				Name:     "idle",
+				Duration: 1,
+				Channels: []gltf.AnimationChannel{{
+					TargetNode:    0,
+					Path:          gltf.PathTranslation,
+					Interpolation: gltf.InterpolationLinear,
+					Times:         []float32{0, 1},
+					Values:        []float32{0, 0, 0, 0, 0, 0},
+					Stride:        3,
+				}},
+			},
+			{
+				Name:     "wave",
+				Duration: 1,
+				Channels: []gltf.AnimationChannel{{
+					TargetNode:    0,
+					Path:          gltf.PathTranslation,
+					Interpolation: gltf.InterpolationLinear,
+					Times:         []float32{0, 1},
+					Values:        []float32{0, 1, 0, 0, 1, 0},
+					Stride:        3,
+				}},
+			},
+		},
+	}
+	agYAML := []byte(`type: animgraph
+version: 1
+model: models/hero.glb
+root:
+  layers:
+    - name: base
+      machine:
+        entry: idle
+        states:
+          - name: idle
+            clip: idle
+          - name: wave
+            clip: wave
+`)
+	lib := resource.NewLibrary(fstest.MapFS{"hero.animgraph.yaml": {Data: agYAML}})
+	graph, err := anim3d.LoadGraph(lib, "hero.animgraph.yaml", doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cutscene.Cutscene{
+		Version: cutscene.CurrentVersion,
+		Kind:    cutscene.KindTimeline,
+		Length:  cutscene.Duration(3 * time.Second),
+		Tracks: []cutscene.Track{{
+			Kind:   cutscene.TrackActor,
+			Target: "hero",
+			Clips: []cutscene.Clip{{
+				Start:    cutscene.Duration(time.Second),
+				Duration: cutscene.Duration(time.Second),
+				Action:   cutscene.ActionState,
+				State:    "wave",
+			}},
+		}},
+	}
+	tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+		Scene3D: &cutscene.Scene3DTarget{
+			// Both callbacks provided; StateMachine returns nil for "hero", falling through to Graph.
+			StateMachine: func(actorID string) *anim3d.StateMachine { return nil },
+			Graph: func(actorID string) *anim3d.Graph {
+				if actorID == "hero" {
+					return graph
+				}
+				return nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl.Play()
+	tl.Seek(1500 * time.Millisecond)
+	if graph.CurrentState() != "wave" {
+		t.Fatalf("graph @1.5s = %q, want wave", graph.CurrentState())
+	}
+	// Leaving the state clip (gap at 2.5s) and Reset() must restore initial state "idle" via Graph!
+	tl.Seek(2500 * time.Millisecond)
+	if graph.CurrentState() != "idle" {
+		t.Fatalf("graph @2.5s (gap) = %q, want idle", graph.CurrentState())
+	}
+	tl.Seek(1500 * time.Millisecond)
+	tl.Reset()
+	if graph.CurrentState() != "idle" {
+		t.Fatalf("graph after Reset = %q, want idle", graph.CurrentState())
 	}
 }

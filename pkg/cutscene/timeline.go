@@ -113,6 +113,8 @@ type TimelinePlayer struct {
 	fired       [][]bool
 	playingMus  []*activeMusic
 	onStateHook func()
+	// poseGen increments on every applyPose, Reset and finish so a re-entrant callback (Skip/Stop/Seek/Reset) aborts the stale outer applyPose without overwriting the newer state.
+	poseGen uint64
 
 	// 3D mode state (populated when running against a 3D scene or 3D actions).
 	mode3D         bool
@@ -296,6 +298,7 @@ func (p *TimelinePlayer) Pause() {
 
 // Reset rewinds to time 0, restores initial actor and camera poses, stops active cutscene music and clears done state.
 func (p *TimelinePlayer) Reset() {
+	p.poseGen++
 	p.stopAllMusic(0)
 	p.playing = false
 	p.started = false
@@ -386,6 +389,10 @@ func (p *TimelinePlayer) Skip() bool {
 	if !p.CanSkip() {
 		return false
 	}
+	// Mark ended before applying final poses so a re-entrant callback (OnActorPose3D / OnActorState / OnDialogue) cannot recurse into Skip or Stop.
+	p.playing = false
+	p.started = false
+	p.done = true
 	p.applyFinalForSkip()
 	p.finish(Skipped, true)
 	return true
@@ -414,6 +421,7 @@ func (p *TimelinePlayer) stopQuiet() {
 }
 
 func (p *TimelinePlayer) finish(reason Reason, notify bool) {
+	p.poseGen++
 	p.playing = false
 	p.started = false
 	p.done = true
@@ -438,8 +446,10 @@ func (p *TimelinePlayer) notifyHook() {
 
 // applyPose evaluates all actor, camera and dialogue tracks purely at timestamp at.
 func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
+	p.poseGen++
+	gen := p.poseGen
 	if p.mode3D {
-		p.applyPose3D(at, notify)
+		p.applyPose3D(at, notify, gen)
 		return
 	}
 	// 1. Evaluate actors first so camera tracks can follow/pan to their live positions.
@@ -451,6 +461,9 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
 			p.actorStates[id] = state
 			if notify && p.target.OnActorState != nil {
 				p.target.OnActorState(id, state)
+				if p.poseGen != gen {
+					return
+				}
 			}
 		}
 	}
