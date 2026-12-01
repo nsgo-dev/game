@@ -86,7 +86,10 @@ func (a *AppStore) SignPromotionalOffer(key OfferKey, productID, offerID, appAcc
 	if strings.TrimSpace(key.KeyID) == "" || strings.Contains(key.KeyID, invisibleSeparator) {
 		return PromotionalOffer{}, fmt.Errorf("%w: KeyID is required", ErrInvalidOffer)
 	}
-	if key.PrivateKey == nil || key.PrivateKey.Curve != elliptic.P256() || key.PrivateKey.D == nil || key.PrivateKey.D.Sign() <= 0 {
+	if key.PrivateKey == nil || key.PrivateKey.Curve != elliptic.P256() || key.PrivateKey.PublicKey.X == nil || key.PrivateKey.PublicKey.Y == nil {
+		return PromotionalOffer{}, fmt.Errorf("%w: PrivateKey must be ECDSA P-256", ErrInvalidOffer)
+	}
+	if _, err := x509.MarshalECPrivateKey(key.PrivateKey); err != nil {
 		return PromotionalOffer{}, fmt.Errorf("%w: PrivateKey must be ECDSA P-256", ErrInvalidOffer)
 	}
 	if strings.TrimSpace(productID) == "" || strings.Contains(productID, invisibleSeparator) {
