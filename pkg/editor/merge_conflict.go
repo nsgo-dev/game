@@ -335,8 +335,10 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 		source := "rule"
 		fallbackNote := ""
 		if e.MergeSuggester != nil {
+			itemCtx, cancel := context.WithTimeout(ctx, defaultAgentDraftTimeout)
 			var serr error
-			sug, serr = e.MergeSuggester(ctx, req)
+			sug, serr = e.MergeSuggester(itemCtx, req)
+			cancel()
 			if serr != nil {
 				sug = DefaultMergeSuggestion(req)
 				if !errors.Is(serr, ErrNoAgentConnected) {
@@ -2867,9 +2869,18 @@ func parseCustomObjectYAML(item *MergeConflictItem, raw string, mergedDoc *scene
 	}
 
 	// Accept either a single YAML mapping (`id: door\nx: 580`) or a 1-element sequence (`- id: door\n  x: 580`).
+	// Reject multi-document YAML streams so trailing documents cannot be smuggled past validation.
+	rawDec := yaml.NewDecoder(strings.NewReader(raw))
 	var root yaml.Node
-	if err := yaml.Unmarshal([]byte(raw), &root); err != nil {
+	if err := rawDec.Decode(&root); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, true, nil
+		}
 		return nil, false, fmt.Errorf("invalid YAML: %w", err)
+	}
+	var extraDoc yaml.Node
+	if err := rawDec.Decode(&extraDoc); !errors.Is(err, io.EOF) {
+		return nil, false, errors.New("expected a single YAML document for the object")
 	}
 	if root.Kind == 0 || len(root.Content) == 0 {
 		return nil, true, nil

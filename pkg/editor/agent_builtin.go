@@ -1182,6 +1182,7 @@ type builtInAgentRunner struct {
 	ed         *Editor
 	provider   string
 	tools      AgentToolExecutor
+	ephemeral  bool
 	endpoint   string
 	format     string
 	isLoopback bool
@@ -1467,9 +1468,9 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		priorMessages []anthropicMessage
 		historyEpoch  uint64
 	)
-	if r.ed != nil {
+	if r.ed != nil && !r.ephemeral {
 		priorMessages, historyEpoch = r.ed.snapshotBuiltInThreadHistory(threadID, req, input.HasCompactedSummary)
-	} else if !input.HasCompactedSummary && len(req.PriorTurns) > 0 {
+	} else if !r.ephemeral && !input.HasCompactedSummary && len(req.PriorTurns) > 0 {
 		priorMessages = buildMessagesFromPriorTurns(req.PriorTurns)
 	}
 
@@ -1551,7 +1552,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		}
 
 		if len(toolUses) == 0 {
-			if r.ed != nil && ctx.Err() == nil {
+			if r.ed != nil && !r.ephemeral && ctx.Err() == nil {
 				turnMsgs := make([]anthropicMessage, 0, len(messages)-turnStartIdx+1)
 				turnMsgs = append(turnMsgs, messages[turnStartIdx:]...)
 				turnMsgs = append(turnMsgs, anthropicMessage{
@@ -1562,6 +1563,9 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 			}
 			emit(AgentEvent{Kind: AgentEventDone})
 			return nil
+		}
+		if r.ephemeral {
+			return fmt.Errorf("%w: unexpected tool call during one-shot draft", ErrMalformedAgentDraft)
 		}
 
 		if maxBudgetUSD > 0 && turnCostUSD >= maxBudgetUSD {
@@ -1704,9 +1708,9 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 	}
 	var prior []anthropicMessage
 	var historyEpoch uint64
-	if r.ed != nil {
+	if r.ed != nil && !r.ephemeral {
 		prior, historyEpoch = r.ed.snapshotBuiltInThreadHistory(threadID, req, input.HasCompactedSummary)
-	} else if !input.HasCompactedSummary && len(req.PriorTurns) > 0 {
+	} else if !r.ephemeral && !input.HasCompactedSummary && len(req.PriorTurns) > 0 {
 		prior = buildMessagesFromPriorTurns(req.PriorTurns)
 	}
 	var toolDefs []openAITool
@@ -1764,13 +1768,16 @@ func (r *builtInAgentRunner) runOpenAI(ctx context.Context, apiKey string, req A
 			emit(AgentEvent{Kind: AgentEventMessage, Text: redactSecret(choice.Content, apiKey)})
 		}
 		if len(choice.ToolCalls) == 0 {
-			if r.ed != nil && ctx.Err() == nil {
+			if r.ed != nil && !r.ephemeral && ctx.Err() == nil {
 				turnMsgs := append([]anthropicMessage(nil), history[turnStart:]...)
 				turnMsgs = append(turnMsgs, anthropicMessage{Role: "assistant", Content: []anthropicContentBlock{{Type: "text", Text: choice.Content}}})
 				r.ed.commitBuiltInThreadTurn(threadID, historyEpoch, r.turnID, sanitizeBuiltInTurnMessages(turnMsgs, apiKey))
 			}
 			emit(AgentEvent{Kind: AgentEventDone})
 			return nil
+		}
+		if r.ephemeral {
+			return fmt.Errorf("%w: unexpected tool call during one-shot draft", ErrMalformedAgentDraft)
 		}
 		if maxBudgetUSD > 0 && turnCostUSD >= maxBudgetUSD {
 			return fmt.Errorf("%w (%s)", ErrAgentRequestSpendLimitReached, formatUSD(maxBudgetUSD))

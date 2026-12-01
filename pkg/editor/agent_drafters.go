@@ -19,6 +19,7 @@ import (
 
 const (
 	defaultAgentDraftTimeout = 30 * time.Second
+	maxAgentDraftReplyBytes  = 256 * 1024
 	maxCommitDraftFiles      = 64
 	maxCommitDraftDiffRunes  = 1200
 )
@@ -68,21 +69,33 @@ func (e *Editor) resolveDraftRouteAndRunner(task AgentTaskKind) (route AgentMode
 	return e.resolveRouteAndRunnerOptions(task, false, true)
 }
 
-func (e *Editor) runOneShotAgentDraft(ctx context.Context, kind string, task AgentTaskKind, prompt string) (raw string, messages []string, agentName string, err error) {
+func (e *Editor) runOneShotAgentDraft(ctx context.Context, kind string, task AgentTaskKind, prompt string) (raw string, lastMessage string, agentName string, err error) {
 	route, runner, agentName, model, err := e.resolveDraftRouteAndRunner(task)
 	if err != nil {
-		return "", nil, "", err
+		return "", "", "", err
 	}
 
-	runCtx := ctx
-	var cancel context.CancelFunc
-	if runCtx == nil {
-		runCtx = context.Background()
+	if br, ok := runner.(*builtInAgentRunner); ok {
+		// One-shot drafters only request a single JSON reply from potentially untrusted diffs,
+		// scene YAML, or user words: never expose editor MCP tools or touch interactive thread history.
+		br.tools = nil
+		br.ephemeral = true
 	}
-	if _, hasDeadline := runCtx.Deadline(); !hasDeadline {
-		runCtx, cancel = context.WithTimeout(runCtx, defaultAgentDraftTimeout)
-		defer cancel()
+
+	baseCtx := ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
 	}
+	var (
+		runCtx context.Context
+		cancel context.CancelFunc
+	)
+	if _, hasDeadline := baseCtx.Deadline(); !hasDeadline {
+		runCtx, cancel = context.WithTimeout(baseCtx, defaultAgentDraftTimeout)
+	} else {
+		runCtx, cancel = context.WithCancel(baseCtx)
+	}
+	defer cancel()
 
 	seq := agentDraftSeq.Add(1)
 	threadID := fmt.Sprintf("draft-%s-%d", kind, seq)
@@ -102,7 +115,8 @@ func (e *Editor) runOneShotAgentDraft(ctx context.Context, kind string, task Age
 		ScenePath:   e.ScenePath,
 		SelectedID:  e.SelectedID,
 		AgentKind:   agentKind,
-		Permissions: e.agent.permissions,
+		// One-shot drafters are strictly read-only text generation.
+		Permissions: AgentPermissions{},
 		Task:        task,
 		Route:       route,
 		Model:       model,
@@ -111,21 +125,37 @@ func (e *Editor) runOneShotAgentDraft(ctx context.Context, kind string, task Age
 	var (
 		mu       sync.Mutex
 		combined strings.Builder
-		msgList  []string
+		lastMsg  string
 		doneText string
 		evErr    string
+		tooLarge bool
 	)
 	runErr := runner.Run(runCtx, req, func(ev AgentEvent) {
 		mu.Lock()
 		defer mu.Unlock()
+		if tooLarge {
+			return
+		}
 		switch ev.Kind {
 		case AgentEventMessage:
 			if ev.Text != "" {
+				if combined.Len()+len(ev.Text) > maxAgentDraftReplyBytes {
+					tooLarge = true
+					cancel()
+					return
+				}
 				combined.WriteString(ev.Text)
-				msgList = append(msgList, ev.Text)
+				if strings.TrimSpace(ev.Text) != "" {
+					lastMsg = ev.Text
+				}
 			}
 		case AgentEventDone:
 			if ev.Text != "" {
+				if len(ev.Text) > maxAgentDraftReplyBytes {
+					tooLarge = true
+					cancel()
+					return
+				}
 				doneText = ev.Text
 			}
 		case AgentEventError:
@@ -134,11 +164,14 @@ func (e *Editor) runOneShotAgentDraft(ctx context.Context, kind string, task Age
 			}
 		}
 	})
+	if tooLarge {
+		return "", "", agentName, fmt.Errorf("%w: reply exceeds %d bytes", ErrMalformedAgentDraft, maxAgentDraftReplyBytes)
+	}
 	if runErr != nil {
-		return "", nil, agentName, runErr
+		return "", "", agentName, runErr
 	}
 	if evErr != "" {
-		return "", nil, agentName, errors.New(evErr)
+		return "", "", agentName, errors.New(evErr)
 	}
 
 	reply := strings.TrimSpace(combined.String())
@@ -146,9 +179,9 @@ func (e *Editor) runOneShotAgentDraft(ctx context.Context, kind string, task Age
 		reply = strings.TrimSpace(doneText)
 	}
 	if reply == "" {
-		return "", nil, agentName, fmt.Errorf("%w: empty agent reply", ErrMalformedAgentDraft)
+		return "", "", agentName, fmt.Errorf("%w: empty agent reply", ErrMalformedAgentDraft)
 	}
-	return reply, msgList, agentName, nil
+	return reply, lastMsg, agentName, nil
 }
 
 func unwrapJSONCodeFence(s string) string {
@@ -157,7 +190,7 @@ func unwrapJSONCodeFence(s string) string {
 		return trimmed
 	}
 	nl := strings.IndexByte(trimmed, '\n')
-	if nl < 0 {
+	if nl < 0 || nl+1 > len(trimmed)-3 {
 		return trimmed
 	}
 	header := strings.TrimSpace(trimmed[3:nl])
@@ -169,6 +202,9 @@ func unwrapJSONCodeFence(s string) string {
 }
 
 func decodeStrictDraftJSONObject(raw string, dst any) error {
+	if len(raw) > maxAgentDraftReplyBytes {
+		return fmt.Errorf("%w: reply exceeds %d bytes", ErrMalformedAgentDraft, maxAgentDraftReplyBytes)
+	}
 	body := unwrapJSONCodeFence(raw)
 	if !strings.HasPrefix(body, "{") || !strings.HasSuffix(body, "}") {
 		return fmt.Errorf("%w: reply must be a single JSON object", ErrMalformedAgentDraft)
@@ -185,19 +221,16 @@ func decodeStrictDraftJSONObject(raw string, dst any) error {
 	return nil
 }
 
-func decodeAgentDraftReply[T any](raw string, messages []string) (T, error) {
+func decodeAgentDraftReply[T any](raw, lastMessage string) (T, error) {
 	var zero T
 	var out T
 	if err := decodeStrictDraftJSONObject(raw, &out); err == nil {
 		return out, nil
 	} else {
 		// If a runner streamed multiple separate message blocks (e.g. a thought followed by JSON),
-		// accept the final non-empty message block when it is itself a strict JSON object.
-		for i := len(messages) - 1; i >= 0; i-- {
-			candidate := strings.TrimSpace(messages[i])
-			if candidate == "" || candidate == raw {
-				continue
-			}
+		// accept ONLY the final non-empty message block when it is itself a strict JSON object.
+		candidate := strings.TrimSpace(lastMessage)
+		if candidate != "" && candidate != raw {
 			var alt T
 			if altErr := decodeStrictDraftJSONObject(candidate, &alt); altErr == nil {
 				return alt, nil
@@ -312,15 +345,15 @@ func (e *Editor) AgentMergeSuggestion(ctx context.Context, req MergeSuggestReque
 	if err != nil {
 		return MergeSuggestion{}, err
 	}
-	raw, messages, _, err := e.runOneShotAgentDraft(ctx, "merge", AgentTaskSceneEdit, prompt)
+	raw, lastMsg, _, err := e.runOneShotAgentDraft(ctx, "merge", AgentTaskSceneEdit, prompt)
 	if err != nil {
 		return MergeSuggestion{}, err
 	}
-	return parseMergeSuggestAnswer(req, raw, messages)
+	return parseMergeSuggestAnswer(req, raw, lastMsg)
 }
 
-func parseMergeSuggestAnswer(req MergeSuggestRequest, raw string, messages []string) (MergeSuggestion, error) {
-	ans, err := decodeAgentDraftReply[agentMergeSuggestionJSON](raw, messages)
+func parseMergeSuggestAnswer(req MergeSuggestRequest, raw, lastMsg string) (MergeSuggestion, error) {
+	ans, err := decodeAgentDraftReply[agentMergeSuggestionJSON](raw, lastMsg)
 	if err != nil {
 		return MergeSuggestion{}, err
 	}
@@ -570,11 +603,11 @@ func (e *Editor) AgentCommitDraft(ctx context.Context, req CommitDraftRequest) (
 	if err != nil {
 		return CommitDraft{}, err
 	}
-	raw, messages, agentName, err := e.runOneShotAgentDraft(ctx, "commit", AgentTaskSceneEdit, prompt)
+	raw, lastMsg, agentName, err := e.runOneShotAgentDraft(ctx, "commit", AgentTaskSceneEdit, prompt)
 	if err != nil {
 		return CommitDraft{}, err
 	}
-	return parseCommitDraftAnswer(req, agentName, raw, messages)
+	return parseCommitDraftAnswer(req, agentName, raw, lastMsg)
 }
 
 func defaultAgentCommitProvenance(req CommitDraftRequest, agentName string) string {
@@ -600,8 +633,8 @@ func defaultAgentCommitProvenance(req CommitDraftRequest, agentName string) stri
 	}
 }
 
-func parseCommitDraftAnswer(req CommitDraftRequest, agentName, raw string, messages []string) (CommitDraft, error) {
-	ans, err := decodeAgentDraftReply[agentCommitDraftJSON](raw, messages)
+func parseCommitDraftAnswer(req CommitDraftRequest, agentName, raw, lastMsg string) (CommitDraft, error) {
+	ans, err := decodeAgentDraftReply[agentCommitDraftJSON](raw, lastMsg)
 	if err != nil {
 		return CommitDraft{}, err
 	}
@@ -633,8 +666,17 @@ func validateCommitDraft(draft CommitDraft) error {
 	if summary == "" {
 		return fmt.Errorf("%w: commit draft requires a non-empty summary", ErrMalformedAgentDraft)
 	}
-	if strings.ContainsAny(summary, "\r\n") {
-		return fmt.Errorf("%w: commit summary must be a single line", ErrMalformedAgentDraft)
+	if strings.ContainsAny(summary, "\r\n\x00") {
+		return fmt.Errorf("%w: commit summary must be a single line without NUL bytes", ErrMalformedAgentDraft)
+	}
+	if strings.IndexByte(draft.Description, 0) >= 0 {
+		return fmt.Errorf("%w: commit description must not contain NUL bytes", ErrMalformedAgentDraft)
+	}
+	if strings.ContainsAny(draft.Provenance, "\r\n\x00") {
+		return fmt.Errorf("%w: commit provenance must be a single line without NUL bytes", ErrMalformedAgentDraft)
+	}
+	if strings.ContainsAny(draft.Attribution, "\r\n\x00") {
+		return fmt.Errorf("%w: commit attribution must be a single line without NUL bytes", ErrMalformedAgentDraft)
 	}
 	return nil
 }
@@ -685,15 +727,15 @@ func (e *Editor) AgentAutomationDraft(ctx context.Context, words string) (Automa
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	raw, messages, _, err := e.runOneShotAgentDraft(ctx, "automation", AgentTaskSceneEdit, prompt)
+	raw, lastMsg, _, err := e.runOneShotAgentDraft(ctx, "automation", AgentTaskSceneEdit, prompt)
 	if err != nil {
 		return AutomationRule{}, err
 	}
-	return parseAutomationDraftAnswer(raw, messages)
+	return parseAutomationDraftAnswer(raw, lastMsg)
 }
 
-func parseAutomationDraftAnswer(raw string, messages []string) (AutomationRule, error) {
-	ans, err := decodeAgentDraftReply[agentAutomationRuleJSON](raw, messages)
+func parseAutomationDraftAnswer(raw, lastMsg string) (AutomationRule, error) {
+	ans, err := decodeAgentDraftReply[agentAutomationRuleJSON](raw, lastMsg)
 	if err != nil {
 		return AutomationRule{}, err
 	}

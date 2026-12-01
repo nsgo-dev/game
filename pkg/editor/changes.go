@@ -2006,7 +2006,9 @@ func (e *Editor) applyCommitDraft(sess *ChangesSession) error {
 	source := "rule"
 	fallbackNote := ""
 	if e.CommitMessageDrafter != nil && len(included) > 0 {
-		d, err := e.CommitMessageDrafter(context.Background(), req)
+		ctx, cancel := context.WithTimeout(context.Background(), defaultAgentDraftTimeout)
+		d, err := e.CommitMessageDrafter(ctx, req)
+		cancel()
 		if err != nil {
 			draft = DefaultCommitDraft(req)
 			if !errors.Is(err, ErrNoAgentConnected) {
@@ -2016,6 +2018,7 @@ func (e *Editor) applyCommitDraft(sess *ChangesSession) error {
 			draft = DefaultCommitDraft(req)
 			fallbackNote = e.draftFallbackNote(verr)
 		} else {
+			d.Summary = strings.TrimSpace(d.Summary)
 			if strings.TrimSpace(d.Provenance) == "" {
 				d.Provenance = defaultAgentCommitProvenance(req, "")
 			}

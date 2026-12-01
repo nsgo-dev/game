@@ -964,7 +964,7 @@ func (e *Editor) DraftAutomationFromWords(words string) (*AutomationDraft, error
 			e.automations.mu.Unlock()
 			if verr := validateAutomationRule(cand, "automations[0]"); verr != nil {
 				rule = defaultDraftAutomationFromWords(trimmed)
-				fallbackNote = e.draftFallbackNote(verr)
+				fallbackNote = e.draftFallbackNote(fmt.Errorf("%w: %v", ErrMalformedAgentDraft, verr))
 			} else {
 				rule = cand
 				source = "agent"
