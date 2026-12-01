@@ -269,6 +269,9 @@ func (r Report) Validate() error {
 				if strings.TrimSpace(m.Match) == "" {
 					return loaderr.Errorf(fmt.Sprintf("serverMetrics.samples[%d].matches[%d].match", i, j), "set match to a non-empty match name", "match name is required")
 				}
+				if m.TickMean < 0 || m.TickP95 < 0 || m.TickP99 < 0 {
+					return loaderr.Errorf(fmt.Sprintf("serverMetrics.samples[%d].matches[%d]", i, j), "use non-negative match tick durations", "match tick durations must be non-negative")
+				}
 			}
 		}
 	}

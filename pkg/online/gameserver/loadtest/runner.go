@@ -375,7 +375,7 @@ func RunWith(ctx context.Context, cfg Config, scripts map[string]func(i int) Cli
 		go func() {
 			defer close(metricsDone)
 			recordScrape := func() {
-				scrapeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				scrapeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				sample, err := scrapeMetrics(scrapeCtx, httpClient, cfg.MetricsURL)
 				cancel()
 				metricsMu.Lock()
@@ -624,6 +624,12 @@ func RunCLI(ctx context.Context, args []string, scripts map[string]func(i int) C
 	}
 	if visited["metrics-url"] {
 		cfg.MetricsURL = *metricsURL
+	}
+	if *clients < 0 {
+		return fmt.Errorf("loadtest: -clients must be 0 or more, got %d", *clients)
+	}
+	if *duration < 0 {
+		return fmt.Errorf("loadtest: -duration must be 0 or more, got %s", *duration)
 	}
 	if *clients > 0 {
 		cfg.Clients = *clients

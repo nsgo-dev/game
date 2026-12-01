@@ -55,9 +55,9 @@ func ParseMetrics(r io.Reader) (ServerMetricsSample, error) {
 		}
 		switch name {
 		case "nsgo_server_peers":
-			sample.Peers = int(math.Round(val))
+			sample.Peers = floatToNonNegInt(val)
 		case "nsgo_server_rooms":
-			sample.Rooms = int(math.Round(val))
+			sample.Rooms = floatToNonNegInt(val)
 		case "nsgo_server_tick_duration_seconds":
 			sample.TickDuration = secondsToDuration(val)
 		case "nsgo_server_bytes_in_total":
@@ -222,6 +222,9 @@ func parsePromLabels(s string) map[string]string {
 		}
 		key := strings.TrimSpace(s[i : i+eq])
 		i += eq + 1
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
 		if i >= len(s) || s[i] != '"' {
 			break
 		}
@@ -257,7 +260,11 @@ func parseBound(s string) (float64, error) {
 	if s == "+Inf" || s == "Inf" {
 		return math.Inf(1), nil
 	}
-	return strconv.ParseFloat(s, 64)
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, -1) {
+		return 0, fmt.Errorf("invalid histogram bound %q", s)
+	}
+	return v, nil
 }
 
 func histogramQuantile(q float64, raw []histogramBucket) float64 {
@@ -283,10 +290,10 @@ func histogramQuantile(q float64, raw []histogramBucket) float64 {
 				}
 				return 0
 			}
-			delta := b.count - prevCount
-			if delta == 0 {
+			if b.count <= prevCount {
 				return b.le
 			}
+			delta := b.count - prevCount
 			frac := (rank - float64(prevCount)) / float64(delta)
 			if frac < 0 {
 				frac = 0
@@ -321,4 +328,15 @@ func floatToUint64(v float64) uint64 {
 		return 0
 	}
 	return uint64(math.Round(v))
+}
+
+func floatToNonNegInt(v float64) int {
+	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	r := math.Round(v)
+	if r >= float64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(r)
 }

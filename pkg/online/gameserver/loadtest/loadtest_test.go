@@ -340,3 +340,110 @@ func TestRunWithCustomDialRejectsAndLoss(t *testing.T) {
 		t.Fatalf("channels = %+v", rep.Channels)
 	}
 }
+
+func TestParseMetricsEdgeCasesAndReportValidation(t *testing.T) {
+	// Malformed Prometheus inputs: negative gauges, NaN/-Inf bucket bounds, non-monotonic counts.
+	sample, err := loadtest.ParseMetrics(strings.NewReader(`
+nsgo_server_peers -3
+nsgo_server_rooms -1
+nsgo_server_match_tick_seconds_bucket{le = "NaN", match = "room-1"} 10
+nsgo_server_match_tick_seconds_bucket{le="-Inf",match="room-1"} 5
+nsgo_server_match_tick_seconds_bucket{le="0.001",match="room-1"} 80
+nsgo_server_match_tick_seconds_bucket{le="0.002",match="room-1"} 50
+nsgo_server_match_tick_seconds_bucket{le="0.005",match="room-1"} 100
+nsgo_server_match_tick_seconds_bucket{le="+Inf",match="room-1"} 100
+nsgo_server_match_tick_seconds_sum{match="room-1"} 0.1
+nsgo_server_match_tick_seconds_count{match="room-1"} 100
+`))
+	if err != nil {
+		t.Fatalf("ParseMetrics: %v", err)
+	}
+	if sample.Peers != 0 || sample.Rooms != 0 {
+		t.Fatalf("negative gauges not clamped: peers=%d rooms=%d", sample.Peers, sample.Rooms)
+	}
+	rep := loadtest.Report{
+		Version:  loadtest.ReportVersion,
+		Target:   "ws://127.0.0.1:8443/game",
+		Script:   "ping",
+		Duration: time.Second,
+		ServerMetrics: &loadtest.ServerMetricsReport{
+			URL:     "http://127.0.0.1:8081/metrics",
+			Samples: []loadtest.ServerMetricsSample{sample},
+		},
+	}
+	if err := rep.Validate(); err != nil {
+		t.Fatalf("Report.Validate on clamped sample: %v", err)
+	}
+
+	// Negative match tick durations must be rejected by Report.Validate.
+	bad := rep
+	badSM := *rep.ServerMetrics
+	badSM.Samples = []loadtest.ServerMetricsSample{{
+		Matches: []loadtest.MatchMetricsSample{{Match: "room-1", TickP95: -time.Millisecond}},
+	}}
+	bad.ServerMetrics = &badSM
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected Validate to reject negative match TickP95")
+	}
+}
+
+func TestRunWithCancelsPromptlyDuringBlockedMetricsScrape(t *testing.T) {
+	scrapeStarted := make(chan struct{}, 1)
+	metricsSrv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case scrapeStarted <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer metricsSrv.Close()
+
+	cfg := loadtest.Config{
+		Version:         loadtest.ConfigVersion,
+		Target:          "ws://127.0.0.1:8443/game",
+		Clients:         1,
+		Duration:        5 * time.Second,
+		StepInterval:    20 * time.Millisecond,
+		Script:          "noop",
+		MetricsURL:      metricsSrv.URL + "/metrics",
+		MetricsInterval: 10 * time.Millisecond,
+	}
+	scripts := map[string]func(int) loadtest.Client{
+		"noop": func(int) loadtest.Client {
+			return loadtest.ClientFunc(func(context.Context, netplay.Transport, time.Time) error { return nil })
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-scrapeStarted
+		cancel()
+	}()
+
+	start := time.Now()
+	_, err := loadtest.RunWith(ctx, cfg, scripts, loadtest.Options{
+		Dial: func(_ context.Context, _ int, _ string, _ netplay.DialOptions) (netplay.Transport, error) {
+			hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+			return hub.AddPeer(2), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunWith: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("RunWith took %s after cancel during blocked scrape, want < 2s", elapsed)
+	}
+}
+
+func TestRunCLIRejectsNegativeFlags(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	for _, args := range [][]string{
+		{"-clients", "-1", "testdata/sample.loadtest.yaml"},
+		{"-duration", "-1s", "testdata/sample.loadtest.yaml"},
+	} {
+		err := loadtest.RunCLI(context.Background(), args, map[string]func(int) loadtest.Client{}, loadtest.Options{}, &stdout, &stderr)
+		if err == nil {
+			t.Errorf("RunCLI(%v) unexpectedly succeeded", args)
+		}
+	}
+}
