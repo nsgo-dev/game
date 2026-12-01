@@ -558,10 +558,8 @@ func (s *MovieSession) finishEngineWrite(wd chan struct{}, frame int) {
 		s.finalize(nil, false)
 		return
 	}
-	if s.cx.Disposed() {
-		s.finalize(nil, false)
-		return
-	}
+	// Scope.Post is safe from worker goroutines and skips the callback when the scope
+	// has already been disposed; reading Scope.Disposed here would race disposal.
 	s.cx.Post(func() {
 		if s.opts.OnFrame != nil {
 			s.opts.OnFrame(frame)
@@ -706,7 +704,9 @@ func (s *MovieSession) finalize(runErr error, onEngine bool) {
 
 	if s.cx == nil || onEngine {
 		s.loop.SetPaused(s.prevPaused)
-	} else if !s.cx.Disposed() {
+	} else {
+		// Scope.Post is safe from worker goroutines and skips the callback when the
+		// scope has already been disposed.
 		s.cx.Post(func() {
 			s.loop.SetPaused(s.prevPaused)
 		})
@@ -733,9 +733,9 @@ func (s *MovieSession) postOrCall(fn func()) {
 		fn()
 		return
 	}
-	if !s.cx.Disposed() {
-		s.cx.Post(fn)
-	}
+	// Scope.Post is safe from worker goroutines and skips the callback when the
+	// scope has already been disposed.
+	s.cx.Post(fn)
 }
 
 func encodeMoviePNG(img *image.RGBA, frame int) ([]byte, int, int, error) {
