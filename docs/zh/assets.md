@@ -296,7 +296,7 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 可以用 `texseam.Height` 从模糊后的亮度生成灰度高度图，用 `texseam.Normal` 生成 RGBA8 切线空间法线图，用 `texseam.Roughness` 生成反转并拉伸对比度的灰度粗糙度图。`Height` 与 `Normal` 对循环纹理使用 `texseam.Wrap`，使派生贴图保持无缝，对精灵使用 `texseam.Clamp`。平坦区域编码为 `(128, 128, 255)`；用于 `render3d` 材质的法线纹理（glTF，+Y 向上）时传 `texseam.GreenUp`，用于 `lights2d.ShadeNormalMap`（屏幕 y 向下）时传 `texseam.GreenDown`。
 
-`game tex` 命令提供相同的确定性操作。`-seamless-check` 输出两条接缝比值，并在瓦片不通过时返回非零；`-seamless-fix` 写入修复后的 PNG；`-normal` 或 `-roughness` 写入派生 PNG，可通过 `-out` 指定路径。
+`game tex` 命令提供相同的确定性操作。`-seamless-check` 输出两条接缝比值，并在瓦片不通过时返回非零；`-seamless-fix` 写入修复后的 PNG；`-normal` 或 `-roughness` 使用包内默认参数（高度模糊 1、法线强度 1、粗糙度对比度 1）写入派生 PNG。输出文件按最后执行的阶段命名为源文件旁的 `<name>_seamless.png`、`<name>_pot.png`、`<name>_normal.png` 或 `<name>_roughness.png`，也可以用唯一的 `-out` 指定路径。`-pot` 用循环感知的三角滤波把每条轴放大到下一个 2 的幂，放大或缩小的瓦片仍保持接缝。`-material` 写入 `<name>.material.yaml`，含 `texture`、`normalMap.texture`、`roughnessMap` 和 `repeat: true`；纹理指向输入文件或本次写出的纹理，本次未写出的贴图指向 `<name>_normal.png` 与 `<name>_roughness.png`。输入位于项目内时，草稿中的路径相对于存有 `game.yaml` 的项目根目录。加 `-sprite` 可为不循环的精灵派生贴图：边缘取样改为钳制，法线图使用 `lights2d` 解码的绿色通道向下约定。
 
 ## 导出分包与容量上限（#1735）
 

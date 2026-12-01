@@ -3,12 +3,73 @@ package editor
 import (
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
 	"math"
 	"strings"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestEvaluateTextureCandidateReportsTiling(t *testing.T) {
+	tile := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			v := uint8(((x%7)*31 + (y%7)*17) % 256)
+			tile.SetRGBA(x, y, color.RGBA{v, v, v, 255})
+		}
+	}
+	seamed := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			v := uint8(0)
+			if x >= 4 {
+				v = 255
+			}
+			seamed.SetRGBA(x, y, color.RGBA{v, v, v, 255})
+		}
+	}
+	brief := DefaultAssetStyleBrief()
+	bg := brief.Backgrounds[0]
+	for _, tc := range []struct {
+		name   string
+		kind   AssetGeneratorKind
+		pixels *image.RGBA
+		pass   bool
+	}{
+		{"tileable texture", AssetGenTextures, tile, true},
+		{"seamed texture", AssetGenTextures, seamed, false},
+		{"image is not checked for tiling", AssetGenImages, seamed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := GeneratedCandidate{ID: "A", Width: 8, Height: 8, Pixels: tc.pixels}
+			req := AssetGenerationRequest{Kind: tc.kind}
+			evaluateImageCandidate(&cand, &req, brief, bg)
+			var tiling *AssetStyleCheck
+			for i := range cand.Checks {
+				if cand.Checks[i].Title == "Tiles seamlessly" {
+					tiling = &cand.Checks[i]
+				}
+			}
+			if tc.kind != AssetGenTextures {
+				if tiling != nil {
+					t.Fatalf("%s candidate got a tiling check: %+v", tc.kind, *tiling)
+				}
+				return
+			}
+			if tiling == nil {
+				t.Fatal("texture candidate has no Tiles seamlessly check")
+			}
+			if tiling.Pass != tc.pass {
+				t.Fatalf("check pass = %v, want %v (%+v)", tiling.Pass, tc.pass, *tiling)
+			}
+			if !strings.Contains(tiling.Detail, "limit") {
+				t.Fatalf("detail does not state the limit: %q", tiling.Detail)
+			}
+		})
+	}
+}
 
 func TestParseUntrustedMCPGeneratorResultCapsBeforeDecode(t *testing.T) {
 	// 1. Oversized base64 string containing invalid base64 chars MUST be rejected by length check BEFORE DecodeString.

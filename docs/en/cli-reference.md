@@ -106,7 +106,7 @@ go tool game manifest [flags]
 
 ## game tex
 
-Encode a PNG or JPEG texture into a KTX2 container as BC1, BC3, BC7, ETC2, ETC2 RGBA, ASTC 4x4, UASTC or RGBA8, with optional mipmaps.
+Encode a PNG or JPEG texture into KTX2 as BC1, BC3, BC7, ETC2, ETC2 RGBA, ASTC 4x4, UASTC or RGBA8 with optional mipmaps, or check seams, rescale to a power of two and derive normal and roughness maps and a material draft.
 
 ```sh
 go tool game tex [flags] [input.png|input.jpg]
@@ -116,13 +116,16 @@ go tool game tex [flags] [input.png|input.jpg]
 | --- | --- | --- |
 | `-format string` | `rgba8` | output format: bc1, bc3, bc7, etc2, etc2-rgba, astc4x4, uastc, or rgba8 |
 | `-in string` |  | input PNG/JPEG file path (alternative to the positional argument) |
+| `-material` |  | write a .material.yaml draft naming the texture and its normal and roughness maps |
 | `-mipmaps` |  | generate full mipmap chain down to 1x1 |
 | `-normal` |  | derive a tangent-space normal PNG from the input |
 | `-o string` |  | shorthand for -out |
-| `-out string` |  | output .ktx2 path (defaults to the input path with a .ktx2 extension) |
+| `-out string` |  | output path of the one PNG or .ktx2 this run writes (defaults to a name beside the input) |
+| `-pot` |  | rescale each axis up to the next power of two and write a PNG output |
 | `-roughness` |  | derive a roughness PNG from the input |
 | `-seamless-check` |  | check wrap seams and fail when the edge ratio exceeds 1.3 |
 | `-seamless-fix` |  | repair wrap seams and write a PNG output |
+| `-sprite` |  | treat the input as a sprite that does not repeat: clamp edge sampling and use the screen-down green channel for normals |
 | `-srgb` |  | encode as sRGB with linear-light mipmap filtering |
 
 ## game editor

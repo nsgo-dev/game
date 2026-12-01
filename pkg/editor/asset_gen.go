@@ -38,6 +38,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
 	"github.com/nsgo-dev/game/pkg/tooling/genjob"
 	"github.com/nsgo-dev/game/pkg/tooling/genparams"
+	"github.com/nsgo-dev/game/pkg/tooling/texseam"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -3507,7 +3508,7 @@ func loadRequestReferenceFromDir(root string, req *AssetGenerationRequest) {
 func recheckRequestLocked(req *AssetGenerationRequest, brief AssetStyleBrief, bg AssetPreviewBackground) {
 	for i := range req.Candidates {
 		switch req.Kind {
-		case AssetGenImages:
+		case AssetGenImages, AssetGenTextures:
 			evaluateImageCandidate(&req.Candidates[i], req, brief, bg)
 		case AssetGenSound:
 			evaluateSoundCandidate(&req.Candidates[i], req, brief)
@@ -3617,6 +3618,29 @@ func evaluateImageCandidate(cand *GeneratedCandidate, req *AssetGenerationReques
 		Summary: fmt.Sprintf("%.1f : 1 contrast", ratio),
 		Detail:  detail,
 	})
+
+	// 5. Tiling check for texture generators: a floor, wall or terrain tile repeats, so its wrap edges must not differ from interior neighbors by more than texseam's limit.
+	if req.Kind == AssetGenTextures && cand.Pixels != nil {
+		report := texseam.Check(cand.Pixels)
+		summary := fmt.Sprintf("Edges %.2f× interior", math.Max(report.WrapXRatio, report.WrapYRatio))
+		detail := fmt.Sprintf("left/right %.2f×, top/bottom %.2f× interior neighbor difference; the limit is %.2f×", report.WrapXRatio, report.WrapYRatio, report.Threshold)
+		if !report.Pass {
+			var edges []string
+			if report.WrapXRatio > report.Threshold {
+				edges = append(edges, "left/right")
+			}
+			if report.WrapYRatio > report.Threshold {
+				edges = append(edges, "top/bottom")
+			}
+			summary = strings.Join(edges, " and ") + " seam visible"
+		}
+		checks = append(checks, AssetStyleCheck{
+			Pass:    report.Pass,
+			Title:   "Tiles seamlessly",
+			Summary: summary,
+			Detail:  detail,
+		})
+	}
 
 	cand.Checks = checks
 }

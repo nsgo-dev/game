@@ -62,7 +62,7 @@ lighting.Occluders = []lights2d.Occluder{
 
 ## 法线贴图精灵
 
-可以用 `texseam.Height` 从灰度图生成高度图，再用 `texseam.Normal` 生成精灵法线图。精灵应使用 `texseam.Clamp`，这样模糊和有限差分取样不会从相对边缘循环过去；绿色通道用 `texseam.GreenDown`，即 `ShadeNormalMap` 解码的屏幕 y 向下约定。结果以 `(128, 128, 255)` 表示平面的切线空间法线，可以作为 `ShadeNormalMap` 的 `normalMap` 参数。
+可以用 `texseam.Height` 从灰度图生成高度图，再用 `texseam.Normal` 生成精灵法线图。精灵应使用 `texseam.Clamp`，这样模糊和有限差分取样不会从相对边缘循环过去；绿色通道用 `texseam.GreenDown`，即 `ShadeNormalMap` 解码的屏幕 y 向下约定。结果以 `(128, 128, 255)` 表示平面的切线空间法线，可以作为 `ShadeNormalMap` 的 `normalMap` 参数。在命令行中，`game tex -normal -sprite sprite.png` 用同样的钳制取样和绿色通道向下约定写入 `<name>_normal.png`。
 
 为像素画或手绘 2D 精灵配上一张切线空间法线贴图（`*image.NRGBA`），即可获得随光源方向变化的立体高光与凹凸感：
 

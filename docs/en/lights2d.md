@@ -62,7 +62,7 @@ When `light.CastShadows` is `true`, `Scene.Draw` clips that light against `Visib
 
 ## Normal-mapped sprites
 
-Generate a sprite normal map from a grayscale height image with `texseam.Height` and `texseam.Normal`. Use `texseam.Clamp` for sprites so the blur and finite-difference samples do not wrap across opposite edges, and `texseam.GreenDown`, the screen-y-down green channel that `ShadeNormalMap` decodes. The result uses `(128, 128, 255)` for a flat tangent-space normal and can be passed as the `normalMap` argument to `ShadeNormalMap`.
+Generate a sprite normal map from a grayscale height image with `texseam.Height` and `texseam.Normal`. Use `texseam.Clamp` for sprites so the blur and finite-difference samples do not wrap across opposite edges, and `texseam.GreenDown`, the screen-y-down green channel that `ShadeNormalMap` decodes. The result uses `(128, 128, 255)` for a flat tangent-space normal and can be passed as the `normalMap` argument to `ShadeNormalMap`. From the command line, `game tex -normal -sprite sprite.png` writes `<name>_normal.png` with the same clamped sampling and green-down channel.
 
 Give 2D pixel art or painted sprites directional rim and bump highlights using a tangent-space normal map (`*image.NRGBA`):
 

@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"math/bits"
 )
 
 // DefaultThreshold is the wrap-edge to interior difference ratio at or below which Check reports a seamless tile.
@@ -281,6 +282,136 @@ func Roughness(height image.Image, contrast float64) *image.Gray {
 		}
 	}
 	return out
+}
+
+// PowerOfTwoSize returns the smallest power of two at or above n, and 1 for any n at or below 1. A texture axis already a power of two keeps its size.
+func PowerOfTwoSize(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	return 1 << bits.Len(uint(n-1))
+}
+
+// Scale resamples img to a width×height RGBA image with a separable triangle
+// filter. Enlarging interpolates linearly; shrinking averages every source pixel
+// inside an output pixel's footprint, so reducing a tile does not alias away a
+// row or column. mode selects how samples past the edges are taken: Wrap keeps
+// a seamless tile seamless at the new size, Clamp suits sprites. A width or
+// height already equal to the source size is left alone. Output is
+// byte-identical across runs.
+func Scale(img image.Image, width, height int, mode SampleMode) *image.RGBA {
+	if width < 0 {
+		width = 0
+	}
+	if height < 0 {
+		height = 0
+	}
+	out := image.NewRGBA(image.Rect(0, 0, width, height))
+	b := bounds(img)
+	if img == nil || b.Empty() || width == 0 || height == 0 {
+		return out
+	}
+	if width == b.Dx() && height == b.Dy() {
+		for y := 0; y < height; y++ {
+			for x := 0; x < width; x++ {
+				out.SetRGBA(x, y, color.RGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.RGBA))
+			}
+		}
+		return out
+	}
+	xTaps := scaleTaps(b.Dx(), width)
+	yTaps := scaleTaps(b.Dy(), height)
+	rows := make(map[int][]float64)
+	row := func(i int) []float64 {
+		if cached, ok := rows[i]; ok {
+			return cached
+		}
+		sy := resolveSample(i, b.Dy(), mode)
+		resampled := make([]float64, width*4)
+		for x := 0; x < width; x++ {
+			for _, t := range xTaps[x] {
+				sx := resolveSample(t.index, b.Dx(), mode)
+				r, g, bl, a := img.At(b.Min.X+sx, b.Min.Y+sy).RGBA()
+				resampled[x*4] += float64(r) / 257 * t.weight
+				resampled[x*4+1] += float64(g) / 257 * t.weight
+				resampled[x*4+2] += float64(bl) / 257 * t.weight
+				resampled[x*4+3] += float64(a) / 257 * t.weight
+			}
+		}
+		rows[i] = resampled
+		return resampled
+	}
+	for y := 0; y < height; y++ {
+		acc := make([]float64, width*4)
+		low := yTaps[y][0].index
+		for _, t := range yTaps[y] {
+			for k, v := range row(t.index) {
+				acc[k] += v * t.weight
+			}
+		}
+		for key := range rows {
+			if key < low {
+				delete(rows, key)
+			}
+		}
+		for x := 0; x < width; x++ {
+			out.SetRGBA(x, y, color.RGBA{
+				R: toByteRange(acc[x*4]),
+				G: toByteRange(acc[x*4+1]),
+				B: toByteRange(acc[x*4+2]),
+				A: toByteRange(acc[x*4+3]),
+			})
+		}
+	}
+	return out
+}
+
+// scaleTap is one source sample of an output pixel, with its share of the filter.
+type scaleTap struct {
+	// index is the source coordinate the tap weights, which may fall past either edge for Wrap and Clamp to resolve.
+	index  int
+	weight float64
+}
+
+// scaleTaps returns the triangle-filter taps for every output coordinate of one axis. The filter spans one source pixel in each direction when enlarging and the whole source footprint when shrinking, so a large reduction averages many source pixels instead of picking one.
+func scaleTaps(src, dst int) [][]scaleTap {
+	taps := make([][]scaleTap, dst)
+	step := float64(src) / float64(dst)
+	radius := math.Max(1, step)
+	for o := 0; o < dst; o++ {
+		center := (float64(o)+0.5)*step - 0.5
+		first := int(math.Floor(center - radius))
+		last := int(math.Ceil(center + radius))
+		var sum float64
+		for i := first; i <= last; i++ {
+			if w := 1 - math.Abs(float64(i)-center)/radius; w > 0 {
+				sum += w
+			}
+		}
+		list := make([]scaleTap, 0, last-first+1)
+		for i := first; i <= last; i++ {
+			w := 1 - math.Abs(float64(i)-center)/radius
+			if w <= 0 {
+				continue
+			}
+			list = append(list, scaleTap{index: i, weight: w / sum})
+		}
+		taps[o] = list
+	}
+	return taps
+}
+
+// resolveSample maps a source coordinate that may be negative or past size to a real pixel under mode.
+func resolveSample(i, size int, mode SampleMode) int {
+	if mode == Wrap {
+		return ((i % size) + size) % size
+	}
+	return min(max(i, 0), size-1)
+}
+
+// toByteRange rounds a 0-255 channel value to 8 bits.
+func toByteRange(v float64) uint8 {
+	return uint8(math.Round(clamp(v/255) * 255))
 }
 
 func bounds(img image.Image) image.Rectangle {
