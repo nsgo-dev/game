@@ -227,6 +227,9 @@ func (m *Players) reconcileGamepads(syncActions bool) {
 				break
 			}
 			prevID := slot.disconnectedPadID
+			if m.haptics != nil {
+				m.haptics.stopPlayerRumble(slot)
+			}
 			slot.gamepadID = pad.ID
 			slot.gpDisconnected = false
 			slot.gpWasConnected = true
@@ -370,6 +373,9 @@ func (m *Players) waitRAFFrame(time.Time) {
 func (m *Players) activateFallback(p *Player) {
 	if p.fallbackActive {
 		return
+	}
+	if m.haptics != nil {
+		m.haptics.stopPlayerRumble(p)
 	}
 	p.fallbackActive = true
 	p.preFallbackKeyboard = p.usesKeyboard

@@ -43,6 +43,17 @@ func (p *Player) Actions() *Actions {
 	return p.actions
 }
 
+// Haptics returns the Haptics routed to p: it rumbles p's assigned controller via NSGo's
+// gamepad.Rumble/StopRumble when p has a controller (and is not in keyboard/touch fallback),
+// or emits mobile PlayHaptic pulses when p has no controller. Returns nil if p is nil or has
+// no owning Players group.
+func (p *Player) Haptics() *Haptics {
+	if p == nil || p.players == nil {
+		return nil
+	}
+	return p.players.Haptics().For(p)
+}
+
 // Pressed reports whether action name is held for p during the current step.
 func (p *Player) Pressed(name string) bool {
 	if p == nil {
@@ -206,7 +217,40 @@ type Players struct {
 	watchedKeys  []string
 	watchedCodes []string
 
-	stepRate int
+	stepRate     int
+	haptics      *Haptics
+	ownedHaptics bool
+}
+
+// Haptics returns the root Haptics for m, creating one bound to m's WatchGamepads scope if
+// none has been attached with SetHaptics. Call Haptics().Update(dt) from game.Loop.Update to
+// advance per-player rumble patterns, and configure shared Enabled, VibrationScale, or
+// SetPaused settings on it (or via Players.SetPaused). Returns nil if m is nil.
+func (m *Players) Haptics() *Haptics {
+	if m == nil {
+		return nil
+	}
+	if m.haptics == nil {
+		m.haptics = NewHaptics(m.gpScope)
+		m.ownedHaptics = true
+	}
+	return m.haptics
+}
+
+// SetHaptics attaches h as m's root Haptics so Player.Haptics routes through h and
+// Players.SetPaused pauses h. Passing nil detaches any previously attached Haptics.
+func (m *Players) SetHaptics(h *Haptics) {
+	if m == nil {
+		return
+	}
+	if m.haptics == h {
+		return
+	}
+	if m.haptics != nil && m.ownedHaptics {
+		m.haptics.StopRumble()
+	}
+	m.haptics = h
+	m.ownedHaptics = false
 }
 
 // NewPlayers returns a Players group with count player slots (0 to count-1), each with an empty Actions and no assigned devices. A non-positive count returns an empty Players.
@@ -292,6 +336,9 @@ func (m *Players) AssignGamepad(index, padID int) bool {
 	if p.hasGamepad && p.gamepadID == padID {
 		return true
 	}
+	if p.hasGamepad && m.haptics != nil {
+		m.haptics.stopPlayerRumble(p)
+	}
 	if prev := m.PlayerByGamepad(padID); prev != nil && prev != p {
 		m.clearPlayerGamepad(prev)
 	}
@@ -337,6 +384,9 @@ func (m *Players) UnassignGamepad(index int) bool {
 }
 
 func (m *Players) clearPlayerGamepad(p *Player) {
+	if m.haptics != nil {
+		m.haptics.stopPlayerRumble(p)
+	}
 	p.hasGamepad = false
 	p.gamepadID = 0
 	p.gpWasConnected = false
@@ -464,6 +514,9 @@ func (m *Players) WatchGamepads(cx *core.Scope) {
 		m.gpWatchGen++
 		m.stopWaitRAF()
 		m.gpScope = nil
+		if m.haptics != nil && m.ownedHaptics {
+			m.haptics.bindScope(nil)
+		}
 		m.gpPads = m.gpPads[:0]
 		m.prevPadButtons = m.prevPadButtons[:0]
 		m.dispatchGamepads(true)
@@ -477,6 +530,9 @@ func (m *Players) WatchGamepads(cx *core.Scope) {
 	gen := m.gpWatchGen
 	m.stopWaitRAF()
 	m.gpScope = cx
+	if m.haptics != nil && m.ownedHaptics {
+		m.haptics.bindScope(cx)
+	}
 	cx.Cleanup(func() {
 		if m.gpWatchGen != gen {
 			return
@@ -587,10 +643,15 @@ func (m *Players) ReleaseToggles() {
 	}
 }
 
-// SetPaused forwards pause state to every player's Actions, releasing latched toggles when paused. Suitable for loop.OnPause.
+// SetPaused forwards pause state to every player's Actions (releasing latched toggles when
+// paused) and to m's Haptics (stopping and suppressing rumble when paused). Suitable for
+// loop.OnPause.
 func (m *Players) SetPaused(paused bool) {
 	for _, p := range m.players {
 		p.actions.SetPaused(paused)
+	}
+	if m.haptics != nil {
+		m.haptics.SetPaused(paused)
 	}
 }
 

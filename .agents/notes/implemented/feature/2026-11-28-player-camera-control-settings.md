@@ -29,7 +29,7 @@ Vertical axes are `AxisLeftY`/`AxisRightY`, `PointerY`, `TiltY` and `GyroX` (pit
 
 ### Vibration
 
-`Haptics.SetVibrationScale` keeps an unexported attenuation (1 minus the scale) so a zero-value or `NewHaptics` instance plays at full strength. `PlayPattern`, and through it `Rumble`, multiply step strengths by the scale; at 0 nothing is emitted and an active rumble stops. `input.ApplyControlSettingsToHaptics` bridges the setting because `Actions` does not own a `Haptics`.
+`Haptics.SetVibrationScale` keeps the player's vibration strength unexported (`scaleSet` + `scale`, defaulting to 1 when unset) so a zero-value or `NewHaptics` instance plays at full strength without float32 subtraction rounding drift. `PlayPattern`, and through it `Rumble` and `PlayPreset`, multiply step strengths by the scale, `Play` steps impact haptics down at reduced strength, and at 0 nothing is emitted and an active rumble stops. `input.ApplyControlSettingsToHaptics` bridges the setting because `Actions` does not own a `Haptics`. See [hardware gamepad rumble and per-player haptics routing](2026-12-01-haptics-gamepad-player-routing.md) for per-player routing and `Haptics.Save`/`Load` persistence.
 
 ### Cameras and menu
 

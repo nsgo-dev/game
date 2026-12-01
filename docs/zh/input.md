@@ -167,7 +167,25 @@ actions.WatchGamepads(cx)
 
 ## 触觉反馈
 
-`input.NewHaptics(cx)` 发送手机触觉反馈，并通过 `GamepadRumble` 接口更新手柄马达。`PlayPreset` 提供 `PresetHit`、`PresetHeavyHit`、`PresetExplosion` 和短时的 `PresetEngine` 片段。调用 `SetVibrationScale` 设置玩家的无障碍震动强度，暂停菜单打开时调用 `SetPaused(true)`。暂停会立即停止正在播放的序列，并在 `SetPaused(false)` 前抑制新的反馈。
+`input.NewHaptics(cx)` 会为已分配的手柄通过 NSGo 的 `gamepad.Rumble` 与 `gamepad.StopRumble` 驱动手柄震动，并在未分配手柄时回退到 iOS 与 Android 的 `core.Scope.PlayHaptic` 手机触觉脉冲。设置 `GamepadRumble` 可覆盖默认硬件震动输出，供自定义后端或测试使用。
+
+```go
+haptics := input.NewHaptics(cx)
+haptics.SetVibrationScale(0.75) // 设为 0 会静音所有反馈；随 Save/Load 持久化
+loop.OnPause = haptics.SetPaused
+
+// 本地多人按玩家路由反馈（或直接调用 players.Player(0).Haptics()）：
+haptics.For(players.Player(0)).PlayPreset(input.PresetHit)
+haptics.For(players.Player(1)).PlayPreset(input.PresetExplosion)
+
+// 在 Loop.Update 中：
+haptics.Update(dt)
+```
+
+- **手柄与按玩家路由**：独立使用 `Haptics` 时可调用 `SelectGamepad(id)` / `ClearGamepad()` 指定单个手柄；配合 `Players` 使用时可调用 `haptics.For(player)`（以及 `player.Haptics()` / `players.Haptics()` / `players.SetHaptics`）。已分配手柄的玩家只震动其自身手柄；未分配手柄（或因 `DisconnectPolicy.FallbackToKeyboardTouch` 临时回退到键鼠/触控）的玩家则改为触发手机 `PlayHaptic` 脉冲。可通过 `GamepadID()` 查询当前目标手柄。
+- **预设与自定义序列**：`PlayPreset` 提供 `PresetHit`、`PresetHeavyHit`、`PresetExplosion` 和可循环触发的短时 `PresetEngine` 片段；`RumblePreset.Steps()` 返回新的 `[]RumbleStep` 切片供检查或组合；`Rumble` 与 `PlayPattern` 运行自定义定时步骤并由 `Update(dt)` 推进。
+- **强度、无障碍与持久化**：`SetVibrationScale`（范围 0 到 1，默认 1）会按比例缩放 `Rumble`、`PlayPattern` 和 `PlayPreset` 的马达强度，在强度降低时将 `Play` 的碰撞触觉下调档位，并在设为 0 时立即停止并静音所有输出。`SetEnabled(false)` 关闭全部反馈。`Save` 与 `Load` 会将 `Enabled` 与 `VibrationScale()` 以带版本号的 JSON 一并持久化到 `core.Storage`，同时兼容旧版 `"true"`/`"false"` 布尔值。
+- **暂停与生命周期**：将 `loop.OnPause = haptics.SetPaused`（或 `loop.OnPause = players.SetPaused`，可同时暂停运动辅助与 `Players.Haptics()`）接上后，打开暂停菜单会立即停止所有玩家正在运行的震动序列，并在 `SetPaused(false)` 前抑制新反馈。应用进入 `core.LifecycleBackground` 或作用域 `cx` 销毁时，震动也会自动停止。
 
 ## 屏幕触控控件
 

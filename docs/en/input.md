@@ -167,7 +167,25 @@ Run the evaluation from the fixed-step update and use the same target order in r
 
 ## Haptic feedback
 
-`input.NewHaptics(cx)` sends mobile haptics and timed motor updates through its `GamepadRumble` sink. `PlayPreset` provides `PresetHit`, `PresetHeavyHit`, `PresetExplosion` and a short `PresetEngine` segment. Call `SetVibrationScale` for the player's accessibility strength, and call `SetPaused(true)` when a pause menu opens. Pausing stops an active pattern and suppresses new feedback until `SetPaused(false)`.
+`input.NewHaptics(cx)` drives controller rumble through NSGo's `gamepad.Rumble` and `gamepad.StopRumble` for an assigned controller, and falls back to mobile `core.Scope.PlayHaptic` pulses on iOS and Android when no controller is assigned. Setting `GamepadRumble` overrides the default hardware rumble sink for custom backends or tests.
+
+```go
+haptics := input.NewHaptics(cx)
+haptics.SetVibrationScale(0.75) // 0 silences all feedback; saved with Save/Load
+loop.OnPause = haptics.SetPaused
+
+// Route feedback per player in local multiplayer (or call players.Player(0).Haptics()):
+haptics.For(players.Player(0)).PlayPreset(input.PresetHit)
+haptics.For(players.Player(1)).PlayPreset(input.PresetExplosion)
+
+// In Loop.Update:
+haptics.Update(dt)
+```
+
+- **Controller and per-player routing**: Call `SelectGamepad(id)` / `ClearGamepad()` to target a single controller on a standalone `Haptics`, or use `haptics.For(player)` (and `player.Haptics()` / `players.Haptics()` / `players.SetHaptics`) with `Players`. A player with an assigned controller rumbles only that controller's pad; a player without a controller (or temporarily in `DisconnectPolicy.FallbackToKeyboardTouch` fallback) emits mobile `PlayHaptic` pulses instead. `GamepadID()` reports the currently targeted controller.
+- **Presets and custom patterns**: `PlayPreset` plays `PresetHit`, `PresetHeavyHit`, `PresetExplosion`, or the short loopable `PresetEngine` segment; `RumblePreset.Steps()` returns a fresh `[]RumbleStep` slice for inspection or composition, and `Rumble` / `PlayPattern` run custom timed steps advanced by `Update(dt)`.
+- **Strength, accessibility, and persistence**: `SetVibrationScale` (0 to 1, default 1) multiplies motor strengths for `Rumble`, `PlayPattern`, and `PlayPreset`, steps `Play` impact haptics down a weight level at reduced strength, and stops and silences all output at 0. `SetEnabled(false)` disables all feedback. `Save` and `Load` persist both `Enabled` and `VibrationScale()` as versioned JSON in `core.Storage` while continuing to load legacy `"true"`/`"false"` values.
+- **Pause and lifecycle**: Wire `loop.OnPause = haptics.SetPaused` (or `loop.OnPause = players.SetPaused`, which pauses both motor assists and `Players.Haptics()`) so opening a pause menu stops active rumble immediately across all players and suppresses new feedback until `SetPaused(false)`. Active rumble also stops automatically in `core.LifecycleBackground` and when `cx` is disposed.
 
 ## On-screen touch controls
 
