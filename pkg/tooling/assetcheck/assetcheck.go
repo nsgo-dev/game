@@ -91,6 +91,8 @@ type Report struct {
 	Screens int
 	// States counts the sprite animation state machine YAML files (*.states.yaml) that were checked.
 	States int
+	// AnimGraphs counts the 3D animation graph YAML files (*.animgraph.yaml / *.animgraph.yml) that were checked.
+	AnimGraphs int
 	// Sounds counts the sound YAML files (*.sound.yaml / *.sound.yml) that were checked.
 	Sounds int
 	// Vars counts the flow variable declaration files (vars.yaml / *.vars.yaml) that were checked.
@@ -151,7 +153,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -178,6 +180,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			screens = append(screens, p)
 		case strings.HasSuffix(name, ".states.yaml"), strings.HasSuffix(name, ".states.yml"):
 			statesFiles = append(statesFiles, p)
+		case strings.HasSuffix(name, ".animgraph.yaml"), strings.HasSuffix(name, ".animgraph.yml"):
+			animGraphFiles = append(animGraphFiles, p)
 		case strings.HasSuffix(name, ".sound.yaml"), strings.HasSuffix(name, ".sound.yml"):
 			soundFiles = append(soundFiles, p)
 		case name == "vars.yaml", name == "vars.yml", strings.HasSuffix(name, ".vars.yaml"), strings.HasSuffix(name, ".vars.yml"):
@@ -244,6 +248,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range statesFiles {
 		c.checkStates(p)
+	}
+	for _, p := range animGraphFiles {
+		c.checkAnimGraph(p)
 	}
 	for _, p := range soundFiles {
 		c.checkSoundFile(p)

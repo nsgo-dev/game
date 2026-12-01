@@ -1,22 +1,154 @@
 package resource_test
 
 import (
+	"bytes"
 	"testing"
+	"testing/fstest"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/resource"
 )
 
 func TestAnimGraphRoundTrip(t *testing.T) {
-	g, err := resource.ParseAs[*resource.AnimGraph]([]byte("type: animgraph\nversion: 1\nmodel: models/hero.glb\nparams: [{name: speed, type: float}]\nroot:\n  layers:\n    - name: base\n      machine:\n        entry: locomotion\n        states:\n          - {name: locomotion, blend1d: {param: speed, samples: [{at: 0, clip: Idle}, {at: 2, clip: Walk}]}}\n"))
+	const full = `type: animgraph
+version: 1
+name: HeroFull
+model: models/hero.glb
+params:
+  - name: speed
+    type: float
+  - name: strafe
+    type: float
+  - name: forward
+    type: float
+  - name: rate
+    type: float
+  - name: scrub
+    type: float
+  - name: recoilAmt
+    type: float
+  - name: mixWeight
+    type: float
+  - name: upperWeight
+    type: float
+  - name: airborne
+    type: bool
+  - name: attack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                  footPhaseOffset: 0.25
+                - at: 6
+                  clip: Run
+            timeScale:
+              scale: 1
+              param: rate
+          - name: strafe2d
+            blend2d:
+              paramX: strafe
+              paramY: forward
+              samples:
+                - x: 0
+                  "y": 1
+                  clip: WalkFwd
+                - x: -1
+                  "y": 0
+                  clip: StrafeL
+                  footPhaseOffset: 0.5
+          - name: jump
+            clip: Jump
+            loop: false
+            speed: 1.25
+          - name: poseScrub
+            clip: Idle
+            timeSeek:
+              param: scrub
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+          - from: '*'
+            to: locomotion
+            when: '!airborne'
+            xfade: 0.15
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+        bones:
+          - bone: Head
+            weight: 0.5
+      mode: override
+      weight: 0.9
+      weightParam: upperWeight
+    - name: recoil
+      add:
+        clip: Recoil
+        ref: Idle
+        param: recoilAmt
+        amount: 0.8
+        loop: false
+      mask:
+        branch: Spine
+        weight: 1
+      mode: additive
+    - name: lean
+      blend:
+        a: Idle
+        b: Walk
+        param: mixWeight
+        weight: 0.5
+        loop: true
+      timeScale:
+        scale: 0.5
+      timeSeek:
+        time: 0.25
+`
+	g, err := resource.ParseAs[*resource.AnimGraph]([]byte(full))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ParseAs: %v", err)
 	}
 	if g.Root.Layers[0].Machine.States[0].Blend1D == nil {
-		t.Fatal("graph not decoded")
+		t.Fatal("blend1d not decoded")
 	}
-	if _, err := resource.Encode(g); err != nil {
-		t.Fatal(err)
+	if g.Root.Layers[0].Machine.States[1].Blend2D == nil {
+		t.Fatal("blend2d not decoded")
+	}
+	out1, err := resource.Encode(g)
+	if err != nil {
+		t.Fatalf("Encode 1: %v", err)
+	}
+	g2, err := resource.ParseAs[*resource.AnimGraph](out1)
+	if err != nil {
+		t.Fatalf("ParseAs 2: %v", err)
+	}
+	out2, err := resource.Encode(g2)
+	if err != nil {
+		t.Fatalf("Encode 2: %v", err)
+	}
+	if !bytes.Equal(out1, out2) {
+		t.Fatalf("round-trip not deterministic:\n--- out1\n%s\n--- out2\n%s", out1, out2)
+	}
+	if !bytes.Equal(out1, []byte(full)) {
+		t.Fatalf("encoded output differs from canonical YAML:\n--- want\n%s\n--- got\n%s", full, out1)
 	}
 }
 
@@ -28,13 +160,33 @@ func TestAnimGraphRefusesInconsistentGraphs(t *testing.T) {
 		{"BadParamType", "type: animgraph\nversion: 1\nmodel: models/hero.glb\nparams: [{name: speed, type: vector}]\nroot:\n  layers:\n" + base, "params[0].type"},
 		{"DuplicateLayer", head + base + base, "root.layers[1].name"},
 		{"LayerWithoutContent", head + "    - name: base\n", "root.layers[0]"},
+		{"LayerTwoSources", head + "    - name: base\n      clip: Idle\n      oneShot: {clip: Slash, fire: attack}\n", "root.layers[0]"},
 		{"UnknownEntry", head + "    - name: base\n      machine:\n        entry: run\n        states:\n          - {name: idle, clip: Idle}\n", "root.layers[0].machine.entry"},
 		{"StateWithoutClip", head + "    - name: base\n      machine:\n        entry: idle\n        states:\n          - {name: idle}\n", "root.layers[0].machine.states[0]"},
+		{"StateTwoSources", head + "    - name: base\n      machine:\n        entry: idle\n        states:\n          - {name: idle, clip: Idle, blend1d: {param: speed, samples: [{at: 0, clip: Idle}]}}\n", "root.layers[0].machine.states[0]"},
 		{"TransitionToUnknownState", head + base + "        transitions:\n          - {from: idle, to: jump}\n", "root.layers[0].machine.transitions[0].to"},
 		{"BlendByTrigger", head + "    - name: base\n      machine:\n        entry: move\n        states:\n          - {name: move, blend1d: {param: attack, samples: [{at: 0, clip: Idle}]}}\n", "root.layers[0].machine.states[0].blend1d.param"},
 		{"SamplesOutOfOrder", head + "    - name: base\n      machine:\n        entry: move\n        states:\n          - {name: move, blend1d: {param: speed, samples: [{at: 2, clip: Walk}, {at: 0, clip: Idle}]}}\n", "root.layers[0].machine.states[0].blend1d.samples[1].at"},
+		{"Blend2DBadParamX", head + "    - name: base\n      blend2d: {paramX: attack, paramY: speed, samples: [{x: 0, y: 0, clip: Idle}]}\n", "root.layers[0].blend2d.paramX"},
+		{"Blend2DBadParamY", head + "    - name: base\n      blend2d: {paramX: speed, paramY: missing, samples: [{x: 0, y: 0, clip: Idle}]}\n", "root.layers[0].blend2d.paramY"},
+		{"Blend2DNoSamples", head + "    - name: base\n      blend2d: {paramX: speed, paramY: speed, samples: []}\n", "root.layers[0].blend2d.samples"},
+		{"BlendMissingA", head + "    - name: base\n      blend: {b: Walk}\n", "root.layers[0].blend.a"},
+		{"BlendWeightOutOfRange", head + "    - name: base\n      blend: {a: Idle, b: Walk, weight: 1.5}\n", "root.layers[0].blend.weight"},
+		{"AddMissingClip", head + "    - name: base\n      add: {amount: 0.5}\n", "root.layers[0].add.clip"},
+		{"AddBadParam", head + "    - name: base\n      add: {clip: Recoil, param: attack}\n", "root.layers[0].add.param"},
+		{"AddAmountOutOfRange", head + "    - name: base\n      add: {clip: Recoil, amount: -0.1}\n", "root.layers[0].add.amount"},
+		{"TimeScaleEmpty", head + base + "      timeScale: {}\n", "root.layers[0].timeScale"},
+		{"TimeScaleNegative", head + base + "      timeScale: {scale: -1}\n", "root.layers[0].timeScale.scale"},
+		{"TimeScaleBadParam", head + base + "      timeScale: {param: attack}\n", "root.layers[0].timeScale.param"},
+		{"TimeSeekEmpty", head + base + "      timeSeek: {}\n", "root.layers[0].timeSeek"},
+		{"TimeSeekNegative", head + base + "      timeSeek: {time: -0.5}\n", "root.layers[0].timeSeek.time"},
+		{"TimeSeekBadParam", head + base + "      timeSeek: {param: attack}\n", "root.layers[0].timeSeek.param"},
 		{"FireByFloat", head + "    - name: upper\n      oneShot: {clip: Slash, fire: speed}\n", "root.layers[0].oneShot.fire"},
 		{"MaskWeight", head + base + "      mask: {branch: Spine, weight: 2}\n", "root.layers[0].mask.weight"},
+		{"MaskBoneEmpty", head + base + "      mask: {bones: [{bone: '', weight: 1}]}\n", "root.layers[0].mask.bones[0].bone"},
+		{"MaskBoneWeight", head + base + "      mask: {bones: [{bone: Spine, weight: 1.5}]}\n", "root.layers[0].mask.bones[0].weight"},
+		{"LayerWeight", head + base + "      weight: 2\n", "root.layers[0].weight"},
+		{"LayerWeightParam", head + base + "      weightParam: attack\n", "root.layers[0].weightParam"},
 		{"BadMode", head + base + "      mode: multiply\n", "root.layers[0].mode"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,5 +196,32 @@ func TestAnimGraphRefusesInconsistentGraphs(t *testing.T) {
 				t.Fatalf("Parse err = %v, want a *loaderr.Error at %s", err, tc.field)
 			}
 		})
+	}
+}
+
+func TestLibraryAnimGraphAndSource(t *testing.T) {
+	raw := []byte("type: animgraph\nversion: 1\nmodel: models/hero.glb\nroot:\n  layers:\n    - name: base\n      clip: Idle\n")
+	fsys := fstest.MapFS{
+		"anims/hero.animgraph.yaml": {Data: raw},
+	}
+	lib := resource.NewLibrary(fsys)
+	ag, err := lib.AnimGraph("anims/hero.animgraph.yaml")
+	if err != nil {
+		t.Fatalf("AnimGraph: %v", err)
+	}
+	if ag.Model != "models/hero.glb" {
+		t.Fatalf("Model = %q, want models/hero.glb", ag.Model)
+	}
+	src, ok := lib.Source("anims/hero.animgraph.yaml")
+	if !ok || !bytes.Equal(src, raw) {
+		t.Fatalf("Source = (%q, %v), want original bytes", src, ok)
+	}
+	updated := []byte("type: animgraph\nversion: 1\nmodel: models/hero2.glb\nroot:\n  layers:\n    - name: base\n      clip: Walk\n")
+	if reloaded, err := lib.Reload("anims/hero.animgraph.yaml", updated); err != nil || !reloaded {
+		t.Fatalf("Reload = (%v, %v)", reloaded, err)
+	}
+	src2, ok := lib.Source("anims/hero.animgraph.yaml")
+	if !ok || !bytes.Equal(src2, updated) {
+		t.Fatalf("Source after Reload = (%q, %v), want updated bytes", src2, ok)
 	}
 }

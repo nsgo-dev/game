@@ -137,6 +137,71 @@ A step that crosses the end of a looping clip, whether passed as wrapped times (
 
 `ModifierStack` applies deterministic post-animation pose modifiers in order, each at an influence from 0 to 1 (`SetInfluence`): 0 skips the modifier, 1 keeps the pose it produces, and a value in between blends each joint from the pose before it toward that result, translation and scale linearly and rotation by slerp. `Apply` returns a new pose and leaves its input unchanged. Look-at, IK, limits and foot-placement modifiers can plug into this contract.
 
-### Animation graph resources
+## Animation graph files (`*.animgraph.yaml`)
 
-`resource.AnimGraph` files describe 3D animation layers, state machines, one-shots, bone-name masks and one-dimensional blend samples in deterministic YAML.
+Define multi-layer 3D animation graphs as versioned YAML (`type: animgraph`, `version: 1`, `resource.AnimGraph`) and instantiate them against a loaded `*gltf.Document` with `anim3d.LoadGraph` (or `ParseGraph` / `BuildGraph`):
+
+```yaml
+type: animgraph
+version: 1
+model: models/hero.glb
+params:
+  - name: speed
+    type: float
+  - name: airborne
+    type: bool
+  - name: attack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                - at: 6
+                  clip: Run
+          - name: jump
+            clip: Jump
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override
+```
+
+```go
+g, err := anim3d.LoadGraph(lib, "anims/hero.animgraph.yaml", doc)
+if err != nil {
+	return err
+}
+g.SetFloat("speed", moveSpeed) // or g.SetFloat("parameters/locomotion/blend_position", moveSpeed)
+g.SetBool("airborne", isAirborne)
+g.Trigger("attack")
+pose := g.Update(dt)
+g.Travel("jump")
+_ = pose
+```
+
+- **Strict validation with file and line**: unknown fields, unknown glTF animation names, unknown or non-skin bone names in masks, invalid condition expressions, and undeclared or mistyped parameters are refused with a `*loaderr.Error` pointing at the file, line, column, and field path. `game check` (`pkg/tooling/assetcheck`) runs the same checks on every `*.animgraph.yaml` file in a project against its referenced `model`.
+- **Conditions and parameters**: transition `when` expressions are compiled with `animclip.CompileCondition` against the declared `float`, `bool`, and `trigger` parameters. Parameters can be addressed by declared name (`speed`, `attack`) or by path (`parameters/speed`, `parameters/<state>/blend_position`, `parameters/<state>/blend_position.x`, `parameters/<state>/blend_position.y`, `parameters/<node>/time_scale`, `parameters/<node>/time_seek`, `parameters/<layer>/weight`, `parameters/<layer>/add_amount`, `parameters/<layer>/blend_amount`, `parameters/<layer>/fire`).
+- **Named bone masks**: `mask.branch` resolves a bone name through the glTF skin (or node hierarchy when the document has no skins) and weights that joint and all descendants; `mask.bones` applies per-bone weight overrides by bone name.
+- **Layer sources and modifiers**: layers accept `machine` (with `clip`, `blend1d`, and `blend2d` states, `speed`, `loop`, `timeScale`, `timeSeek`, and `*` wildcard transitions), `oneShot`, `clip`, `blend1d`, `blend2d`, `blend` (two-clip blend by `weight` or float `param`), and `add` (additive clip by name, optionally relative to a reference clip `ref` sampled at time 0, scaled by `amount` or float `param`). State clips, blend spaces, `clip`, `add`, and `blend` default to looping unless `loop: false` is set; `oneShot` always plays once and fades back out automatically.
+- **Standalone nodes and `Travel`**: the same runtime nodes are available directly in Go as `OneShot` (fades in over `FadeIn`, fades out over `FadeOut`, and auto-returns to `Base` or zero weight inside a `LayerStack`), `TimeScale` (`Scale: 0` pauses), `TimeSeek`, `AddNode`, and `BlendNode`, and `StateMachine.Travel` (and `Graph.Travel` / `Graph.TravelLayer`) follows the shortest path of registered transitions hop by hop across each transition's crossfade while pausing conflicting automatic transitions until arrival.

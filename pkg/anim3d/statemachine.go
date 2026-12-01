@@ -301,6 +301,11 @@ type Transition struct {
 	When          func() bool
 }
 
+type travelHop struct {
+	to    string
+	blend time.Duration
+}
+
 // StateMachine drives 3D skeletal clip and blend-space playback, event dispatch,
 // and smooth crossfades between named animation states on fixed Update steps.
 type StateMachine struct {
@@ -318,6 +323,9 @@ type StateMachine struct {
 	prevTime      time.Duration
 	hasSnapshot   bool
 	prevSnapshot  Pose
+
+	travelQueue  []travelHop
+	travelTarget string
 
 	dispatcher     EventDispatcher
 	eventMinWeight float32
@@ -414,12 +422,13 @@ func (sm *StateMachine) EventWeightThreshold() float32 {
 	return sm.eventMinWeight
 }
 
-// SetState transitions directly to name over blendDuration. It returns false if
-// name is not a registered state.
+// SetState transitions directly to name over blendDuration and cancels any active
+// Travel path. It returns false if name is not a registered state.
 func (sm *StateMachine) SetState(name string, blendDuration time.Duration) bool {
 	if _, ok := sm.states[name]; !ok {
 		return false
 	}
+	sm.CancelTravel()
 	if name == sm.current {
 		// Asking for the state that is already playing (or fading in) is a
 		// no-op; a caller that wants to replay it calls Restart.
@@ -430,16 +439,121 @@ func (sm *StateMachine) SetState(name string, blendDuration time.Duration) bool 
 }
 
 // Restart replays a state from its beginning, crossfading from itself when
-// name is the current state and blendDuration is positive.
+// name is the current state and blendDuration is positive, and cancels any active
+// Travel path.
 func (sm *StateMachine) Restart(name string, blendDuration time.Duration) bool {
 	if _, ok := sm.states[name]; !ok {
 		return false
 	}
+	sm.CancelTravel()
 	if name != sm.current {
 		return sm.SetState(name, blendDuration)
 	}
 	sm.beginTransition(name, blendDuration)
 	return true
+}
+
+// Travel follows the shortest path of registered transitions from the current
+// state to target, crossfading along each transition's BlendDuration. Automatic
+// conditional transitions are paused until the travel finishes or is cancelled by
+// SetState, Restart, or CancelTravel.
+//
+// Travel returns false without changing state when target is not a registered
+// state or no transition path leads from the current state to target. Asking to
+// travel to the already-current state cancels any active travel and returns true.
+func (sm *StateMachine) Travel(target string) bool {
+	if sm == nil {
+		return false
+	}
+	if _, ok := sm.states[target]; !ok {
+		return false
+	}
+	if target == sm.current {
+		sm.CancelTravel()
+		return true
+	}
+	path := sm.shortestTravelPath(sm.current, target)
+	if len(path) == 0 {
+		return false
+	}
+	sm.travelQueue = nil
+	sm.travelTarget = target
+	sm.beginTransition(path[0].to, path[0].blend)
+	if len(path) > 1 {
+		sm.travelQueue = path[1:]
+	} else if !sm.blending {
+		sm.travelTarget = ""
+	}
+	return true
+}
+
+// TravelTarget returns the destination state of an in-progress Travel, or ""
+// when no travel is active.
+func (sm *StateMachine) TravelTarget() string {
+	if sm == nil {
+		return ""
+	}
+	if len(sm.travelQueue) > 0 || (sm.travelTarget != "" && sm.blending) {
+		return sm.travelTarget
+	}
+	return ""
+}
+
+// CancelTravel stops advancing along any queued Travel path without interrupting
+// the current state or active crossfade.
+func (sm *StateMachine) CancelTravel() {
+	if sm == nil {
+		return
+	}
+	sm.travelQueue = nil
+	sm.travelTarget = ""
+}
+
+func (sm *StateMachine) shortestTravelPath(from, target string) []travelHop {
+	type bfsEdge struct {
+		prev  string
+		blend time.Duration
+	}
+	visited := map[string]bfsEdge{from: {}}
+	queue := []string{from}
+	found := false
+	for len(queue) > 0 && !found {
+		curr := queue[0]
+		queue = queue[1:]
+		for _, tr := range sm.transitions {
+			if tr.From != "" && tr.From != curr {
+				continue
+			}
+			if tr.To == curr {
+				continue
+			}
+			if _, ok := sm.states[tr.To]; !ok {
+				continue
+			}
+			if _, seen := visited[tr.To]; seen {
+				continue
+			}
+			visited[tr.To] = bfsEdge{prev: curr, blend: tr.BlendDuration}
+			if tr.To == target {
+				found = true
+				break
+			}
+			queue = append(queue, tr.To)
+		}
+	}
+	if !found {
+		return nil
+	}
+	var rev []travelHop
+	for s := target; s != from; {
+		e := visited[s]
+		rev = append(rev, travelHop{to: s, blend: e.blend})
+		s = e.prev
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev
 }
 
 // CurrentState returns the name of the active (or target, while blending) state.
@@ -482,24 +596,33 @@ func (sm *StateMachine) Update(dt time.Duration) Pose {
 		return sm.Pose()
 	}
 
-	// Evaluate conditional transitions before advancing dt so a transition with
-	// BlendDuration D completes after exactly D of Update steps.
-	for _, tr := range sm.transitions {
-		if tr.When == nil {
-			continue
+	if sm.travelTarget == "" {
+		// Evaluate conditional transitions before advancing dt so a transition with
+		// BlendDuration D completes after exactly D of Update steps.
+		for _, tr := range sm.transitions {
+			if tr.When == nil {
+				continue
+			}
+			if tr.From != "" && tr.From != sm.current {
+				continue
+			}
+			if tr.To == sm.current {
+				continue
+			}
+			if _, ok := sm.states[tr.To]; !ok {
+				continue
+			}
+			if tr.When() {
+				sm.beginTransition(tr.To, tr.BlendDuration)
+				break
+			}
 		}
-		if tr.From != "" && tr.From != sm.current {
-			continue
-		}
-		if tr.To == sm.current {
-			continue
-		}
-		if _, ok := sm.states[tr.To]; !ok {
-			continue
-		}
-		if tr.When() {
-			sm.beginTransition(tr.To, tr.BlendDuration)
-			break
+	} else if !sm.blending && len(sm.travelQueue) > 0 {
+		hop := sm.travelQueue[0]
+		sm.travelQueue = sm.travelQueue[1:]
+		sm.beginTransition(hop.to, hop.blend)
+		if !sm.blending && len(sm.travelQueue) == 0 {
+			sm.travelTarget = ""
 		}
 	}
 
@@ -538,6 +661,16 @@ func (sm *StateMachine) Update(dt time.Duration) Pose {
 			sm.prevState = ""
 			sm.hasSnapshot = false
 			sm.prevSnapshot = Pose{}
+			if len(sm.travelQueue) > 0 {
+				hop := sm.travelQueue[0]
+				sm.travelQueue = sm.travelQueue[1:]
+				sm.beginTransition(hop.to, hop.blend)
+				if !sm.blending && len(sm.travelQueue) == 0 {
+					sm.travelTarget = ""
+				}
+			} else {
+				sm.travelTarget = ""
+			}
 		}
 	}
 

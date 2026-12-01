@@ -1282,6 +1282,53 @@ events:
     name: footstep
 ```
 
+```yaml
+type: animgraph
+version: 1
+name: Hero
+model: models/hero.glb
+params:
+  - name: speed
+    type: float
+  - name: airborne
+    type: bool
+  - name: attack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                - at: 6
+                  clip: Run
+          - name: jump
+            clip: Jump
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override
+```
+
 <!-- format: animclip -->
 ### 精灵状态机
 

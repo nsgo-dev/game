@@ -20,12 +20,13 @@ type Library struct {
 
 	mu       sync.Mutex
 	items    map[string]Resource
+	raw      map[string][]byte
 	revision uint64
 }
 
 // NewLibrary returns a Library that reads files from fsys, such as os.DirFS(projectRoot) or an embed.FS.
 func NewLibrary(fsys fs.FS) *Library {
-	return &Library{fsys: fsys, items: make(map[string]Resource)}
+	return &Library{fsys: fsys, items: make(map[string]Resource), raw: make(map[string][]byte)}
 }
 
 // Load returns the resource at path, parsing it on first use and returning the shared value after that.
@@ -53,6 +54,10 @@ func (l *Library) Load(path string) (Resource, error) {
 		return nil, loaderr.WithFile(err, path)
 	}
 	l.items[path] = r
+	if l.raw == nil {
+		l.raw = make(map[string][]byte)
+	}
+	l.raw[path] = slices.Clone(data)
 	return r, nil
 }
 
@@ -86,6 +91,25 @@ func (l *Library) Animation(path string) (*Animation, error) {
 // LabelStyle loads the label style at path.
 func (l *Library) LabelStyle(path string) (*LabelStyle, error) {
 	return LoadAs[*LabelStyle](l, path)
+}
+
+// AnimGraph loads the 3D animation graph resource at path.
+func (l *Library) AnimGraph(path string) (*AnimGraph, error) {
+	return LoadAs[*AnimGraph](l, path)
+}
+
+// Source returns a copy of the raw YAML bytes last loaded or reloaded for path, or (nil, false) when path has not been loaded. Downstream loaders such as anim3d.LoadGraph use it to locate cross-resource errors at their exact file and line.
+func (l *Library) Source(path string) ([]byte, bool) {
+	if l == nil {
+		return nil, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	data, ok := l.raw[path]
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(data), true
 }
 
 // Reload parses data as the new contents of path and, when path is loaded, copies them into the shared value so every holder sees them. It reports whether path was loaded; an unloaded path is ignored. On an error, including a file that changed its type, the loaded value is left as it was.
@@ -140,6 +164,10 @@ func (l *Library) Reload(path string, data []byte) (bool, error) {
 			l.items[path] = r
 		}
 	}
+	if l.raw == nil {
+		l.raw = make(map[string][]byte)
+	}
+	l.raw[path] = slices.Clone(data)
 	l.revision++
 	return true, nil
 }

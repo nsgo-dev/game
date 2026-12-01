@@ -368,6 +368,13 @@ func (ls *LayerStack) Evaluate() Pose {
 		var clip *Clip
 		switch {
 		case layer.Sampler != nil:
+			if mult, c, active := samplerLayerOverlay(layer.Sampler); active {
+				w *= mult
+				if w <= 0 {
+					continue
+				}
+				clip = c
+			}
 			layerPose = layer.Sampler.Pose()
 		case layer.Clip != nil:
 			clip = layer.Clip

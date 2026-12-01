@@ -137,6 +137,71 @@ characterTransform = anim3d.ApplyRootMotion(characterTransform, rm)
 
 `ModifierStack` 按顺序应用确定性的动画后姿态修改器，每个修改器有一个 0 到 1 的 influence（`SetInfluence`）：0 跳过该修改器，1 保留它产生的姿态，介于两者之间时把每个关节从修改前的姿态向修改结果混合，位移和缩放线性插值，旋转用 slerp。`Apply` 返回新的姿态，不修改输入。look-at、IK、关节限制和脚部贴地修改器均可接入此契约。
 
-### 动画图资源
+## 动画图文件（`*.animgraph.yaml`）
 
-`resource.AnimGraph` 文件以确定性的 YAML 描述 3D 动画层、状态机、one-shot、骨骼名称遮罩和一维 blend 样本。
+以带版本号的 YAML（`type: animgraph`、`version: 1`、`resource.AnimGraph`）编写多层 3D 动画图，并通过 `anim3d.LoadGraph`（或 `ParseGraph` / `BuildGraph`）绑定到已加载的 `*gltf.Document`：
+
+```yaml
+type: animgraph
+version: 1
+model: models/hero.glb
+params:
+  - name: speed
+    type: float
+  - name: airborne
+    type: bool
+  - name: attack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                - at: 6
+                  clip: Run
+          - name: jump
+            clip: Jump
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override
+```
+
+```go
+g, err := anim3d.LoadGraph(lib, "anims/hero.animgraph.yaml", doc)
+if err != nil {
+	return err
+}
+g.SetFloat("speed", moveSpeed) // 或 g.SetFloat("parameters/locomotion/blend_position", moveSpeed)
+g.SetBool("airborne", isAirborne)
+g.Trigger("attack")
+pose := g.Update(dt)
+g.Travel("jump")
+_ = pose
+```
+
+- **带文件与行号的严格校验**：未知字段、不存在的 glTF 动画名、遮罩中未知或不属于蒙皮的骨骼名、无效条件表达式以及未声明或类型不匹配的参数都会返回 `*loaderr.Error`，指明文件路径、行号、列号与字段路径。`game check`（`pkg/tooling/assetcheck`）也会对照引用的 `model` 对项目中的每个 `*.animgraph.yaml` 执行同样校验。
+- **条件表达式与参数路径**：过渡的 `when` 条件复用 `animclip.CompileCondition` 对照声明的 `float`、`bool`、`trigger` 参数编译。参数既可按声明名称（`speed`、`attack`）设置，也可按路径（`parameters/speed`、`parameters/<state>/blend_position`、`parameters/<state>/blend_position.x`、`parameters/<state>/blend_position.y`、`parameters/<node>/time_scale`、`parameters/<node>/time_seek`、`parameters/<layer>/weight`、`parameters/<layer>/add_amount`、`parameters/<layer>/blend_amount`、`parameters/<layer>/fire`）寻址。
+- **按骨骼名称配置遮罩**：`mask.branch` 通过 glTF 蒙皮（文档无蒙皮时回退到节点树）按骨骼名称解析起始关节及其全部后代；`mask.bones` 可按骨骼名称覆写单个关节权重。
+- **层节点与时间修改器**：层支持 `machine`（状态支持 `clip`、`blend1d`、`blend2d`、`speed`、`loop`、`timeScale`、`timeSeek` 以及 `*` 通配过渡）、`oneShot`、`clip`、`blend1d`、`blend2d`、`blend`（按 `weight` 或浮点 `param` 混合两个片段）与 `add`（按名称引用叠加片段，可选以 `ref` 片段第 0 帧为参考姿态，由 `amount` 或浮点 `param` 控制强度）。状态片段、混合空间、`clip`、`add` 与 `blend` 默认循环，设 `loop: false` 可单次播放；`oneShot` 始终只播一遍并自动淡出恢复。
+- **独立节点与 `Travel`**：同类运行时节点也可直接在 Go 中组合使用：`OneShot`（按 `FadeIn` / `FadeOut` 淡入淡出并在播完后自动回到 `Base` 或在 `LayerStack` 中归零）、`TimeScale`（`Scale: 0` 暂停）、`TimeSeek`、`AddNode` 与 `BlendNode`；`StateMachine.Travel`（以及 `Graph.Travel` / `Graph.TravelLayer`）会沿已注册过渡的最短路径逐跳交叉淡化到目标状态，并在到达前暂停冲突的自动条件过渡。

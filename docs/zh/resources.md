@@ -201,6 +201,57 @@ friction: 0.02
 restitution: 0.1
 ```
 
+### animgraph
+
+3D 动画图资源（`*.animgraph.yaml`），描述面向 glTF 模型的类型化参数（`float`、`bool`、`trigger`）、有序动画层（`machine`、`oneShot`、`clip`、`blend1d`、`blend2d`、`blend`、`add`）、可选的 `timeScale` / `timeSeek` 时间修改器，以及按骨骼名称配置的遮罩（`branch` 与按骨骼覆写的 `bones`）。使用 `anim3d.LoadGraph(lib, path, doc)` 加载并驱动（参见 [anim3d](anim3d.md)）；`Library.AnimGraph(path)` 加载解析后的 `*AnimGraph`，`Library.Source(path)` 提供原始字节以便报告精确的文件与行号。
+
+```yaml
+type: animgraph
+version: 1
+name: Hero
+model: models/hero.glb
+params:
+  - name: speed
+    type: float
+  - name: airborne
+    type: bool
+  - name: attack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                - at: 6
+                  clip: Run
+          - name: jump
+            clip: Jump
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override
+```
+
 ## 用 Library 共享资源
 
 `Library` 按以斜杠分隔的路径（例如 `materials/stone.material.yaml`）从 `fs.FS` 加载资源文件，每个路径只保留一个值：对同一路径的每次 `Load` 都返回同一个指针，因此使用该文件的所有场景和代码持有的是同一个值。

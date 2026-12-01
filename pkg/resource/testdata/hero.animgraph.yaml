@@ -5,6 +5,8 @@ model: models/hero.glb
 params:
   - name: speed
     type: float
+  - name: airborne
+    type: bool
   - name: attack
     type: trigger
 root:

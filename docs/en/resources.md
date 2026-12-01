@@ -201,6 +201,57 @@ friction: 0.02
 restitution: 0.1
 ```
 
+### animgraph
+
+A 3D animation graph (`*.animgraph.yaml`) describing typed parameters (`float`, `bool`, `trigger`), ordered layers (`machine`, `oneShot`, `clip`, `blend1d`, `blend2d`, `blend`, `add`), optional `timeScale` / `timeSeek` modifiers, and named bone masks (`branch` and per-bone `bones` overrides) targeting a glTF model. Load and run it with `anim3d.LoadGraph(lib, path, doc)` (see [anim3d](anim3d.md)); `Library.AnimGraph(path)` loads the parsed `*AnimGraph` and `Library.Source(path)` returns the raw bytes for file-and-line diagnostics.
+
+```yaml
+type: animgraph
+version: 1
+name: Hero
+model: models/hero.glb
+params:
+  - name: speed
+    type: float
+  - name: airborne
+    type: bool
+  - name: attack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                - at: 6
+                  clip: Run
+          - name: jump
+            clip: Jump
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+    - name: upper
+      oneShot:
+        clip: Slash
+        fire: attack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override
+```
+
 ## Sharing resources with a Library
 
 A `Library` loads resource files from an `fs.FS` by slash-separated path, such as `materials/stone.material.yaml`, and keeps one value per path: every `Load` of a path returns the same pointer, so every scene and piece of code using the file holds one value.
