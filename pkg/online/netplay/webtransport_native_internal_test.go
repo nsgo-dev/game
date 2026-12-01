@@ -556,17 +556,18 @@ func TestWebTransportRelayAndRollback(t *testing.T) {
 	}
 }
 
-// shapingPacketConn wraps a real UDP PacketConn and drops the next N outgoing UDP packets whose size is at least minDropSize, so tests can trigger deterministic QUIC packet loss on a chosen large message without dropping small ACKs or subsequent small datagrams. A drop armed with hold also holds back every later packet of at least minDropSize, which carries QUIC's retransmission of what was dropped, until release writes them, so a test can check what reaches the peer while the lost data is still missing.
+// shapingPacketConn wraps a real UDP PacketConn and shapes the packets QUIC sends through it by size, since the packets are encrypted: it drops the next packet whose size is in [dropMin, dropMax], and once it has dropped one it holds back every later packet smaller than holdBelow until release writes them. A test picks the sizes so that only the message it means to lose is in the drop range, and so that what it means to let through while the lost data is missing is never smaller than holdBelow.
 type shapingPacketConn struct {
 	stdnet.PacketConn
 	dropped atomic.Int32
 
-	mu            sync.Mutex
-	dropRemaining int32
-	minDropSize   int
-	holdAfterDrop bool
-	holding       bool
-	held          []heldPacket
+	mu        sync.Mutex
+	armed     bool
+	dropMin   int
+	dropMax   int
+	holdBelow int
+	holding   bool
+	held      []heldPacket
 }
 
 // heldPacket is a UDP packet shapingPacketConn holds back until release.
@@ -575,27 +576,29 @@ type heldPacket struct {
 	addr stdnet.Addr
 }
 
-func (s *shapingPacketConn) armDrop(count int32, minSize int, hold bool) {
+// quicInitialPacketSize is the largest UDP packet QUIC sends before path MTU discovery finds the path takes more. Its MTU probes are always larger, so a drop range that ends here never takes one of them.
+const quicInitialPacketSize = 1280
+
+// armDrop drops the next packet of dropMin to dropMax bytes and, when holdBelow is not zero, holds back every later packet smaller than holdBelow until release.
+func (s *shapingPacketConn) armDrop(dropMin, dropMax, holdBelow int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.dropRemaining, s.minDropSize, s.holdAfterDrop = count, minSize, hold
+	s.armed, s.dropMin, s.dropMax, s.holdBelow = true, dropMin, dropMax, holdBelow
 }
 
 func (s *shapingPacketConn) WriteTo(p []byte, addr stdnet.Addr) (int, error) {
 	s.mu.Lock()
-	if s.minDropSize > 0 && len(p) >= s.minDropSize {
-		if s.dropRemaining > 0 {
-			s.dropRemaining--
-			s.holding = s.holdAfterDrop
-			s.mu.Unlock()
-			s.dropped.Add(1)
-			return len(p), nil // silently drop this UDP packet
-		}
-		if s.holding {
-			s.held = append(s.held, heldPacket{data: slices.Clone(p), addr: addr})
-			s.mu.Unlock()
-			return len(p), nil
-		}
+	switch {
+	case s.armed && len(p) >= s.dropMin && len(p) <= s.dropMax:
+		s.armed = false
+		s.holding = s.holdBelow > 0
+		s.mu.Unlock()
+		s.dropped.Add(1)
+		return len(p), nil // silently drop this UDP packet
+	case s.holding && len(p) < s.holdBelow:
+		s.held = append(s.held, heldPacket{data: slices.Clone(p), addr: addr})
+		s.mu.Unlock()
+		return len(p), nil
 	}
 	s.mu.Unlock()
 	return s.PacketConn.WriteTo(p, addr)
@@ -615,10 +618,21 @@ func (s *shapingPacketConn) release() error {
 	return nil
 }
 
-// TestWebTransportUnreliableNotBlockedByLostPacket verifies that ChannelUnreliable datagrams bypass a lost QUIC packet without TCP-like head-of-line blocking:
-//  1. When a reliable stream packet is dropped on the wire, an unreliable datagram sent after it arrives while the reliable packet is still missing, BEFORE its retransmission.
-//  2. When an unreliable datagram is dropped on the wire, subsequent unreliable datagrams arrive promptly and the lost datagram is not retransmitted.
-func TestWebTransportUnreliableNotBlockedByLostPacket(t *testing.T) {
+// awaitDrop waits until s has dropped more than before packets.
+func (s *shapingPacketConn) awaitDrop(t *testing.T, before int32, what string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for s.dropped.Load() <= before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s.dropped.Load() <= before {
+		t.Fatalf("the shaper did not drop %s", what)
+	}
+}
+
+// shapedWebTransport starts a WebTransport server whose packets go through a shapingPacketConn and connects a client to it.
+func shapedWebTransport(t *testing.T) (*shapingPacketConn, *WebTransportServer, *WebTransportTransport) {
+	t.Helper()
 	rawPC, err := stdnet.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("ListenPacket: %v", err)
@@ -630,34 +644,42 @@ func TestWebTransportUnreliableNotBlockedByLostPacket(t *testing.T) {
 		_ = rawPC.Close()
 		t.Fatalf("listenWebTransportConn: %v", err)
 	}
-	defer func() { _ = srv.Close() }()
-
-	rawURL := "https://" + srv.Addr().String() + "/game"
-	cli, err := DialWebTransport(rawURL, nil, WebTransportOptions{ServerCertificateHashes: [][]byte{hash}})
+	t.Cleanup(func() { _ = srv.Close() })
+	cli, err := DialWebTransport("https://"+srv.Addr().String()+"/game", nil, WebTransportOptions{ServerCertificateHashes: [][]byte{hash}})
 	if err != nil {
 		t.Fatalf("DialWebTransport: %v", err)
 	}
-	defer func() { _ = cli.Close() }()
+	t.Cleanup(func() { _ = cli.Close() })
 	_ = nextEvent(t, srv, srv.changed)
+	return shaper, srv, cli
+}
 
-	// Subtest 1: drop the first transmission of a 600-byte reliable packet and hold back its retransmissions; wait until the shaper confirms it was dropped so QUIC does not coalesce the following datagram into the same UDP packet. An unreliable datagram sent right after must reach the client while the reliable packet is still held back.
-	//
-	// Holding the retransmissions back is what makes the order deterministic (#1916). On loopback the client's acknowledgement of the datagram's packet has QUIC declare the reliable packet lost and resend it within a fraction of a millisecond, and the client reads datagrams and its stream on goroutines of their own, so a retransmission let through can be delivered first even though QUIC received the datagram first. A datagram that waited behind the stream would not arrive at all until release.
+// TestWebTransportUnreliableNotBlockedByLostPacket verifies that ChannelUnreliable datagrams bypass a lost QUIC packet without TCP-like head-of-line blocking:
+//  1. When a reliable stream packet is dropped on the wire, an unreliable datagram sent after it arrives while the reliable packet is still missing, BEFORE its retransmission.
+//  2. When an unreliable datagram is dropped on the wire, subsequent unreliable datagrams arrive promptly and the lost datagram is not retransmitted.
+//
+// Each part runs on a connection of its own, so the second does not see retransmissions of what the first lost.
+func TestWebTransportUnreliableNotBlockedByLostPacket(t *testing.T) {
+	t.Run("lost reliable packet", testUnreliablePassesLostReliablePacket)
+	t.Run("lost datagram", testLostDatagramNotRetransmitted)
+}
+
+// testUnreliablePassesLostReliablePacket drops the first transmission of a 600-byte reliable packet and holds back its retransmissions; it waits until the shaper confirms the drop so QUIC does not coalesce the following datagram into the same UDP packet. An unreliable datagram sent right after must reach the client while the reliable packet is still held back.
+//
+// Holding the retransmissions back is what makes the order deterministic (#1916). On loopback the client's acknowledgement of the datagram's packet has QUIC declare the reliable packet lost and resend it within a fraction of a millisecond, and the client reads datagrams and its stream on goroutines of their own, so a retransmission let through can be delivered first even though QUIC received the datagram first. A datagram that waited behind the stream would not arrive at all until release.
+//
+// The shaper tells the packets apart by size. The reliable packet and every retransmission of it alone are 500 to 899 bytes, so the shaper drops the first packet of that size and then holds back every packet under 900 bytes. The datagram is over 900 bytes, so its packet is never held back. QUIC fills the room left in a datagram's packet with stream data it has to send, the lost packet's retransmission included, when QUIC's probe timeout has queued it (about 26 ms after the drop on loopback, which a busy runner can take to get from the drop to the Send); the datagram leaves too little room for the whole reliable packet, so the rest of it is in a smaller packet the shaper holds back, and the reliable packet stays incomplete until release. With a small datagram and a hold of only the packets of 500 bytes and more, that packet was held back with the datagram in it, and the test waited for a datagram only release would deliver.
+func testUnreliablePassesLostReliablePacket(t *testing.T) {
+	shaper, srv, cli := shapedWebTransport(t)
 	relPayload := append([]byte("REL-LOST:"), bytes.Repeat([]byte{'R'}, 600)...)
-	shaper.armDrop(1, 500, true)
+	shaper.armDrop(500, 899, 900)
 	if err := srv.Send(cli.LocalID(), ChannelReliableOrdered, relPayload); err != nil {
 		t.Fatalf("Send reliable: %v", err)
 	}
-	dropDeadline := time.Now().Add(2 * time.Second)
-	for shaper.dropped.Load() < 1 && time.Now().Before(dropDeadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if shaper.dropped.Load() < 1 {
-		t.Fatalf("shaper dropped %d packets, expected at least 1", shaper.dropped.Load())
-	}
+	shaper.awaitDrop(t, 0, "the reliable packet")
 
-	// Send one small unreliable datagram right behind the dropped reliable packet (sending just one avoids triggering QUIC's 3-packet fast-retransmit threshold before the client processes the datagram).
-	firstUnrel := []byte("UNREL:0")
+	// Send one unreliable datagram right behind the dropped reliable packet (sending just one avoids triggering QUIC's 3-packet fast-retransmit threshold before the client processes the datagram).
+	firstUnrel := append([]byte("UNREL:0"), bytes.Repeat([]byte{'u'}, 900)...)
 	if err := srv.Send(cli.LocalID(), ChannelUnreliable, firstUnrel); err != nil {
 		t.Fatalf("Send unreliable 0: %v", err)
 	}
@@ -670,7 +692,7 @@ func TestWebTransportUnreliableNotBlockedByLostPacket(t *testing.T) {
 		return ok
 	})
 	if first.Channel != ChannelUnreliable || !bytes.Equal(first.Payload, firstUnrel) {
-		t.Fatalf("first packet after loss = {ch:%v payload:%q}, want unreliable %q before retransmitted reliable packet", first.Channel, first.Payload, firstUnrel)
+		t.Fatalf("first packet after loss = {ch:%v payload:%q}, want the unreliable datagram before the retransmitted reliable packet", first.Channel, first.Payload)
 	}
 	if err := shaper.release(); err != nil {
 		t.Fatalf("release held packets: %v", err)
@@ -704,21 +726,19 @@ func TestWebTransportUnreliableNotBlockedByLostPacket(t *testing.T) {
 			t.Fatalf("timed out waiting for retransmitted reliable packet (dropped=%d)", shaper.dropped.Load())
 		}
 	}
+}
 
-	// Subtest 2: drop a 600-byte unreliable datagram; wait until it is dropped, then send small unreliable datagrams that must arrive promptly while the dropped datagram is never retransmitted.
+// testLostDatagramNotRetransmitted drops a 600-byte unreliable datagram; it waits until the datagram is dropped, then sends small unreliable datagrams that must arrive promptly while the dropped datagram is never retransmitted.
+//
+// The shaper drops the first packet of 500 to 1280 bytes, which on a connection with nothing else to send is the datagram's: QUIC's path MTU probes are larger. On the connection of the first part a late retransmission of its reliable packet could be the one dropped instead, and the datagram got through.
+func testLostDatagramNotRetransmitted(t *testing.T) {
+	shaper, srv, cli := shapedWebTransport(t)
 	droppedDgram := append([]byte("UNREL-DROP:"), bytes.Repeat([]byte{'U'}, 600)...)
-	droppedBefore := shaper.dropped.Load()
-	shaper.armDrop(1, 500, false)
+	shaper.armDrop(500, quicInitialPacketSize, 0)
 	if err := srv.Send(cli.LocalID(), ChannelUnreliable, droppedDgram); err != nil {
 		t.Fatalf("Send dropped datagram: %v", err)
 	}
-	dropDeadline = time.Now().Add(2 * time.Second)
-	for shaper.dropped.Load() <= droppedBefore && time.Now().Before(dropDeadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if shaper.dropped.Load() <= droppedBefore {
-		t.Fatal("expected shaper to drop the large unreliable datagram")
-	}
+	shaper.awaitDrop(t, 0, "the large unreliable datagram")
 	for i := range 5 {
 		if err := srv.Send(cli.LocalID(), ChannelUnreliable, []byte("AFTER:"+string(rune('a'+i)))); err != nil {
 			t.Fatalf("Send after-drop datagram %d: %v", i, err)
@@ -730,7 +750,8 @@ func TestWebTransportUnreliableNotBlockedByLostPacket(t *testing.T) {
 
 	afterCount := 0
 	gotSentinel := false
-	deadline.Reset(5 * time.Second)
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
 	for !gotSentinel || afterCount == 0 {
 		for {
 			pkt, ok := cli.Recv()
