@@ -1395,7 +1395,7 @@ func (r *builtInAgentRunner) Run(ctx context.Context, req AgentRequest, emit fun
 		var err error
 		apiKey, err = r.readKey()
 		if err != nil {
-			if allowEmptyKey && errors.Is(err, ErrAgentAPIKeyMissing) {
+			if allowEmptyKey && (errors.Is(err, ErrAgentAPIKeyMissing) || errors.Is(err, keychain.ErrUnavailable)) {
 				apiKey = ""
 			} else {
 				r.markAPIKeyFailure("No API key found in the system keychain.")

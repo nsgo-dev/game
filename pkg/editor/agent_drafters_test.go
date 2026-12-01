@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
+	"github.com/nsgo-dev/game/pkg/editor/keychain"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -633,6 +634,8 @@ func TestAgentDraftersBuiltInRouteLoopbackServer(t *testing.T) {
 	if err := ed.OpenProject(dir); err != nil {
 		t.Fatal(err)
 	}
+	ed.SettingsPath = filepath.Join(t.TempDir(), "editor.yaml")
+	ed.Keychain = unavailableKeychainStub{}
 	ed.BuiltInHTTPClient = srv.Client()
 	if err := ed.SetBuiltInConnectionConfig(editor.BuiltInConnectionConfig{
 		Provider:  "Local model",
@@ -759,6 +762,8 @@ func TestAgentDraftersHardeningAndHookPreservation(t *testing.T) {
 		if err := ed.OpenProject(dir); err != nil {
 			t.Fatal(err)
 		}
+		ed.SettingsPath = filepath.Join(t.TempDir(), "editor.yaml")
+		ed.Keychain = keychain.NewMemory()
 		ed.BuiltInHTTPClient = srv.Client()
 		if err := ed.SetBuiltInConnectionConfig(editor.BuiltInConnectionConfig{
 			Provider:  "Local model",
@@ -967,3 +972,9 @@ func TestAgentDraftersHardeningAndHookPreservation(t *testing.T) {
 		}
 	})
 }
+
+type unavailableKeychainStub struct{}
+
+func (unavailableKeychainStub) Set(string, string, string) error   { return keychain.ErrUnavailable }
+func (unavailableKeychainStub) Get(string, string) (string, error) { return "", keychain.ErrUnavailable }
+func (unavailableKeychainStub) Delete(string, string) error        { return keychain.ErrUnavailable }
