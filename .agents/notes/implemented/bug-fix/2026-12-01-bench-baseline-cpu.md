@@ -27,6 +27,7 @@ Both checked-in baselines name `AMD EPYC 9R45 96-Core Processor`; their numbers 
 
 - **Benefits**: a run on a processor other than the baseline's no longer fails on time, and says so with both names; allocation regressions still fail everywhere; `-in` files of `go test -bench` output carry their processor too.
 - **Costs and known limits**: on a processor other than the baseline's, a real time regression goes unnoticed until a run lands on the baseline's processor. `-update` records the run's processor for the whole file, so a partial update on another machine relabels times it did not measure; record a baseline's benchmarks in one run. `Evaluate`, `EvaluateStrict`, `Update` and `ParseOutput` changed signatures, which the experimental `tooling/bench` package allows. If Depot's label stops handing out the EPYC, times are never compared until a baseline is recorded again on the new processor.
+- Superseded in CI by [holding times to the base commit measured on the same machine](2026-12-01-bench-against-base-commit.md): machines that name this same processor still differ by up to 28%, so the Performance baselines job now runs `game bench -against`, which compares ns/op on any processor; this rule still applies to `game bench` without `-against`.
 - Related: `2026-11-28-bench-parse-gomaxprocs-suffix.md` noted that `nsgo test` prints no `cpu:` header, which is why `game bench` now reads the `-json` stream; `2026-11-28-benchmark-strict-1662.md` covers `-strict`, which is unchanged.
 
 ## Testing

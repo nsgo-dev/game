@@ -1,7 +1,7 @@
 version: 1
 note: Performance baselines for game benchmarks. Update with go tool game bench -baseline benchmarks/baseline.yaml -update ./pkg/sprite ./pkg/tilemap ./pkg/bullets ./pkg/rts ./pkg/pathfind3d/navbake3d ./pkg/physics
 cpu: AMD EPYC 9R45 96-Core Processor
-max_regression_pct: {ns_per_op: 25, bytes_per_op: 25, allocs_per_op: 25}
+max_regression_pct: {ns_per_op: 15, bytes_per_op: 25, allocs_per_op: 25}
 benchmarks:
   BenchmarkBakeReferenceLevel: {ns_per_op: 10000000, bytes_per_op: 3100000, allocs_per_op: 860}
   BenchmarkBakeTileIndexed/alone: {ns_per_op: 2000000, bytes_per_op: 760000, allocs_per_op: 400}

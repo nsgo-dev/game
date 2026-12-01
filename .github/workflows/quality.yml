@@ -75,6 +75,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Set up Go
         if: needs.scope.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -82,18 +83,28 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      # The baselines are absolute times, and this runner label hands out an AMD EPYC 9R45 and an Intel Xeon 6975P-C, on which the same commit measures 35-85% slower. The baselines name the EPYC in cpu, so game bench compares ns/op only on it and allocations everywhere; this line shows which one a run got.
+      # This runner label hands out machines whose speed differs by up to 30% for the same commit even with the same processor (AMD EPYC 9R45 96-Core Processor), and by 35-85% across processors, so stored times cannot hold ns/op to 25%. game bench -against runs the benchmarks of the commit this one is based on interleaved with this commit's on the same machine and holds ns/op to those; this line shows which machine a run got.
       - name: Show the runner's CPU
         if: needs.scope.outputs.full == 'true'
         run: |
           grep -m1 'model name' /proc/cpuinfo
           nproc
+      # A pull request's checkout is the merge commit, whose first parent is the base branch; a push compares with the commit main was at before it.
+      - name: Check out the commit to compare times with
+        if: needs.scope.outputs.full == 'true'
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base="${BEFORE:-$(git rev-parse HEAD^1)}"
+          git fetch --no-tags --depth=1 origin "$base"
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          git -C "$RUNNER_TEMP/base" log -1 --format='%H %s'
       - name: Run benchmarks and check baselines
         if: needs.scope.outputs.full == 'true'
-        run: go tool game bench -baseline benchmarks/baseline.yaml ./pkg/sprite ./pkg/tilemap ./pkg/bullets ./pkg/rts ./pkg/pathfind3d/navbake3d ./pkg/physics
+        run: go tool game bench -baseline benchmarks/baseline.yaml -against "$RUNNER_TEMP/base" ./pkg/sprite ./pkg/tilemap ./pkg/bullets ./pkg/rts ./pkg/pathfind3d/navbake3d ./pkg/physics
       - name: Check A* and HPA* search baselines
         if: needs.scope.outputs.full == 'true'
-        run: go tool game bench -baseline benchmarks/hpa-baseline.yaml -bench 'Benchmark(AStar|HPA)1024$' ./pkg/pathfind
+        run: go tool game bench -baseline benchmarks/hpa-baseline.yaml -against "$RUNNER_TEMP/base" -bench 'Benchmark(AStar|HPA)1024$' ./pkg/pathfind
       - name: Check the self-hosted leaderboard's 50 ms query budget on a million entries
         if: needs.scope.outputs.full == 'true'
         run: go test -run='^$' -bench='Top|Around|Friends' -benchtime=50x ./pkg/online/leaderboard/selfhost

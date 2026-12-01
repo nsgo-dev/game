@@ -227,6 +227,13 @@ benchmarks:
 
 Benchmarks are named without their `-GOMAXPROCS` suffix, so a baseline recorded on one machine is read on another, but time per operation depends on the machine: record the baseline on the kind of machine CI checks it on, all of its benchmarks in one run. When the baseline names a `cpu` and a run is on another processor, or does not name one, ns/op is printed with its change but not held to its limit, and the report says so with both processor names; B/op and allocs/op, which do not depend on the processor, are checked on every run. A baseline without `cpu` compares times on every machine. The format is read and written by the `tooling/bench` package.
 
+`-against` names a checkout of another commit, usually the one a change is based on, and holds ns/op to that commit's times measured in the same run instead of the stored ones. Each of the `-count` rounds runs both checkouts' benchmarks in a directory on the same machine, taking turns and swapping which goes first every other round, so both see the same processor and the same load from other tenants; the reference's benchmarks run with its own `go tool nsgo`. ns/op is then compared on any processor, and the report names the reference. When the change records a different ns/op for a benchmark in the baseline than the reference's own baseline file at the same path does, the reference's time is scaled by that ratio, so a change that means to make a benchmark costlier records the new cost in the baseline as before. A benchmark the reference does not have, or a directory missing from it, is reported without a time limit. B/op and allocs/op are still held to the stored baseline. `-against` cannot be combined with `-in` or `-update`.
+
+```sh
+git worktree add --detach ../base origin/main
+go tool game bench -against ../base ./sprite ./tilemap
+```
+
 ### size
 
 ```sh

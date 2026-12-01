@@ -488,6 +488,8 @@ type Result struct {
 	Delta Metrics
 	// Regressions describe each metric that grew past its limit.
 	Regressions []string
+	// NoReferenceTime reports that a report made by [EvaluateAgainst] did not hold ns/op to its limit because the reference did not measure the benchmark.
+	NoReferenceTime bool
 }
 
 // Passed reports whether the benchmark was measured, is in the baseline and no metric grew past its limit.
@@ -501,6 +503,8 @@ type Report struct {
 	BaselineCPU, CPU string
 	// TimesNotCompared reports that ns/op was not held to its limit because the baseline names a CPU and the run names another one or none. ns/op and its change are still reported but never count as a regression.
 	TimesNotCompared bool
+	// Reference names the [Reference] a report made by [EvaluateAgainst] held ns/op to, or is "" when ns/op was held to the baseline's stored times.
+	Reference string
 	// Results are the baseline's benchmarks in name order; a strict report also lists each benchmark of New, as an unbaselined failure.
 	Results []Result
 	// New are the measured benchmarks the baseline does not hold, in name order; they neither pass nor fail unless Strict is set.
@@ -543,9 +547,33 @@ func EvaluateStrict(b *Baseline, run Run) Report {
 	return evaluate(b, run, true)
 }
 
+// Reference is the same benchmarks of another commit, usually the one a change is based on, measured on the same machine as the run being checked and interleaved with it, so that both see the same processor and the same load from other tenants of the machine.
+type Reference struct {
+	// Name says what the reference is, such as its commit; reports print it.
+	Name string
+	// Run is the reference's measurement.
+	Run Run
+	// Baseline is the baseline file the reference's commit stores, or nil when it has none.
+	Baseline *Baseline
+}
+
+// EvaluateAgainst is [Evaluate], or [EvaluateStrict] when strict is set, with ns/op held to its limit against ref's time for the same benchmark instead of b's stored time, on any CPU. When b and ref.Baseline both store the benchmark and their stored times differ, ref's time is scaled by their ratio, so a change that records a new cost for a benchmark in b is held to that cost. A benchmark ref did not measure is not held to a time limit and has [Result.NoReferenceTime] set. B/op and allocs/op are held to b's stored values, as Evaluate holds them.
+//
+// Times measured on one machine in one job differ far less than times measured on different machines, even machines with the same processor, so this is the comparison to use on shared CI runners.
+func EvaluateAgainst(b *Baseline, run Run, ref Reference, strict bool) Report {
+	return evaluateWith(b, run, strict, &ref)
+}
+
 func evaluate(b *Baseline, run Run, strict bool) Report {
+	return evaluateWith(b, run, strict, nil)
+}
+
+func evaluateWith(b *Baseline, run Run, strict bool, ref *Reference) Report {
 	measured := run.Benchmarks
-	rep := Report{Limits: b.Limits, BaselineCPU: b.CPU, CPU: run.CPU, TimesNotCompared: b.CPU != "" && b.CPU != run.CPU, Strict: strict}
+	rep := Report{Limits: b.Limits, BaselineCPU: b.CPU, CPU: run.CPU, TimesNotCompared: ref == nil && b.CPU != "" && b.CPU != run.CPU, Strict: strict}
+	if ref != nil {
+		rep.Reference = ref.Name
+	}
 	names := make([]string, 0, len(b.Benchmarks))
 	for name := range b.Benchmarks {
 		names = append(names, name)
@@ -558,28 +586,42 @@ func evaluate(b *Baseline, run Run, strict bool) Report {
 			rep.Results = append(rep.Results, Result{Name: name, Missing: true, Baseline: base})
 			continue
 		}
+		nsLimit := b.Limits.NsPerOp
+		if rep.TimesNotCompared {
+			nsLimit = math.Inf(1)
+		}
+		noRef := false
+		if ref != nil {
+			if refGot, ok := ref.Run.Benchmarks[name]; ok {
+				base.NsPerOp = refGot.NsPerOp * storedScale(base, ref.Baseline, name)
+			} else {
+				noRef, nsLimit = true, math.Inf(1)
+			}
+		}
 		res := Result{
-			Name:     name,
-			Baseline: base,
-			Measured: got,
+			Name:            name,
+			Baseline:        base,
+			Measured:        got,
+			NoReferenceTime: noRef,
 			Delta: Metrics{
 				NsPerOp:     deltaPct(base.NsPerOp, got.NsPerOp),
 				BytesPerOp:  deltaPct(base.BytesPerOp, got.BytesPerOp),
 				AllocsPerOp: deltaPct(base.AllocsPerOp, got.AllocsPerOp),
 			},
 		}
-		nsLimit := b.Limits.NsPerOp
-		if rep.TimesNotCompared {
-			nsLimit = math.Inf(1)
+		nsAgainst := "baseline"
+		if ref != nil {
+			nsAgainst = "reference"
 		}
 		for _, c := range []struct {
 			unit             string
 			delta, limit     float64
 			got, baselineVal float64
+			against          string
 		}{
-			{"ns/op", res.Delta.NsPerOp, nsLimit, got.NsPerOp, base.NsPerOp},
-			{"B/op", res.Delta.BytesPerOp, b.Limits.BytesPerOp, got.BytesPerOp, base.BytesPerOp},
-			{"allocs/op", res.Delta.AllocsPerOp, b.Limits.AllocsPerOp, got.AllocsPerOp, base.AllocsPerOp},
+			{"ns/op", res.Delta.NsPerOp, nsLimit, got.NsPerOp, base.NsPerOp, nsAgainst},
+			{"B/op", res.Delta.BytesPerOp, b.Limits.BytesPerOp, got.BytesPerOp, base.BytesPerOp, "baseline"},
+			{"allocs/op", res.Delta.AllocsPerOp, b.Limits.AllocsPerOp, got.AllocsPerOp, base.AllocsPerOp, "baseline"},
 		} {
 			if math.IsNaN(c.got) || math.IsInf(c.got, 0) || c.got < 0 {
 				// ParseOutput never yields such a value, but a caller that builds measured itself may, and a NaN delta compares as no regression.
@@ -587,8 +629,8 @@ func evaluate(b *Baseline, run Run, strict bool) Report {
 				continue
 			}
 			if c.delta > c.limit {
-				res.Regressions = append(res.Regressions, fmt.Sprintf("%s regressed by %s (got %s, baseline %s, limit +%s%%)",
-					c.unit, formatPct(c.delta), formatNum(c.got), formatNum(c.baselineVal), formatNum(c.limit)))
+				res.Regressions = append(res.Regressions, fmt.Sprintf("%s regressed by %s (got %s, %s %s, limit +%s%%)",
+					c.unit, formatPct(c.delta), formatNum(c.got), c.against, formatNum(c.baselineVal), formatNum(c.limit)))
 			}
 		}
 		rep.Results = append(rep.Results, res)
@@ -606,6 +648,18 @@ func evaluate(b *Baseline, run Run, strict bool) Report {
 		slices.SortFunc(rep.Results, func(a, b Result) int { return strings.Compare(a.Name, b.Name) })
 	}
 	return rep
+}
+
+// storedScale returns how much the time b stores for the benchmark name in stored has changed from the time the reference's baseline refB stores for it, or 1 when either does not store a positive time.
+func storedScale(stored Metrics, refB *Baseline, name string) float64 {
+	if refB == nil {
+		return 1
+	}
+	old, ok := refB.Benchmarks[name]
+	if !ok || old.NsPerOp <= 0 || stored.NsPerOp <= 0 {
+		return 1
+	}
+	return stored.NsPerOp / old.NsPerOp
 }
 
 func deltaPct(base, got float64) float64 {
@@ -641,6 +695,9 @@ func (r Report) String() string {
 		}
 		fmt.Fprintf(&b, "  ns/op not compared: the baseline was measured on %q and this run on %s; B/op and allocs/op are still checked\n", r.BaselineCPU, run)
 	}
+	if r.Reference != "" {
+		fmt.Fprintf(&b, "  ns/op compared with %s, measured on this machine in the same run: its base is that time, scaled by any change to the stored ns/op\n", r.Reference)
+	}
 	for _, res := range r.Results {
 		status := "PASS"
 		if !res.Passed() {
@@ -661,6 +718,9 @@ func (r Report) String() string {
 			res.Measured.AllocsPerOp, res.Baseline.AllocsPerOp, formatPct(res.Delta.AllocsPerOp))
 		for _, msg := range res.Regressions {
 			fmt.Fprintf(&b, "         -> %s\n", msg)
+		}
+		if res.NoReferenceTime {
+			fmt.Fprintf(&b, "         ns/op not compared: %s did not measure it, so its base is the stored time\n", r.Reference)
 		}
 	}
 	if !r.Strict {

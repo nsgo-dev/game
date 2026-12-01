@@ -142,6 +142,70 @@ func TestBenchComparesTimesOnlyOnTheBaselineCPU(t *testing.T) {
 	}
 }
 
+func TestBenchComparesTimesWithAnotherCheckout(t *testing.T) {
+	const xeon = "Intel(R) Xeon(R) 6975P-C"
+	head, ref := t.TempDir(), t.TempDir()
+	t.Chdir(head)
+	withCPU := strings.Replace(testBaseline, "max_regression_pct", "cpu: "+fakeCPU+"\nmax_regression_pct", 1)
+	writeFile(t, filepath.Join(head, "benchmarks", "baseline.yaml"), withCPU)
+	// The reference stored half the time for BenchmarkLoad, so this change recorded it as twice as costly.
+	writeFile(t, filepath.Join(ref, "benchmarks", "baseline.yaml"), strings.Replace(withCPU, "BenchmarkLoad: {ns_per_op: 500", "BenchmarkLoad: {ns_per_op: 250", 1))
+	if err := os.Mkdir(filepath.Join(ref, "sprite"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// bench runs the change's benchmarks with nsgo and the reference's with go tool nsgo in its checkout, recording which side each run was.
+	check := func(headNs, refNs map[string][]float64) (int, string, []string) {
+		a, stdout, _ := newTestApp(t)
+		var order []string
+		headCalls := fakeBenchOn(a, xeon, headNs)
+		headNSGo := a.nsgo
+		a.nsgo = func(args []string, stdout, stderr io.Writer) error {
+			order = append(order, "head "+args[4])
+			return headNSGo(args, stdout, stderr)
+		}
+		refApp := &app{}
+		fakeBenchOn(refApp, xeon, refNs)
+		a.goRun = func(dir string, args []string, stdout, stderr io.Writer) error {
+			if dir != ref || args[0] != "tool" || args[1] != "nsgo" {
+				t.Fatalf("go run in %q with %q, want go tool nsgo in %q", dir, args, ref)
+			}
+			order = append(order, "ref "+args[6])
+			return refApp.nsgo(args[2:], stdout, stderr)
+		}
+		code := run([]string{"bench", "-baseline", "benchmarks/baseline.yaml", "-against", ref, "./sprite", "./tilemap"}, a)
+		if len(*headCalls) == 0 {
+			t.Fatal("the change's benchmarks did not run")
+		}
+		return code, stdout.String(), order
+	}
+
+	// A machine 30% slower than the stored times, alike for both checkouts, passes on a CPU the baseline does not name.
+	code, out, order := check(map[string][]float64{"BenchmarkDraw": {1300}, "BenchmarkLoad": {650}}, map[string][]float64{"BenchmarkDraw": {1250}, "BenchmarkLoad": {320}})
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	// The checkouts take turns, in the opposite order every other round; the reference has no ./tilemap, so only this side measures it.
+	want := []string{"head ./sprite", "ref ./sprite", "ref ./sprite", "head ./sprite", "head ./sprite", "ref ./sprite", "head ./tilemap", "head ./tilemap", "head ./tilemap"}
+	if !reflect.DeepEqual(order, want) {
+		t.Fatalf("runs = %q, want %q", order, want)
+	}
+	for _, line := range []string{"ns/op compared with " + ref + ", measured on this machine in the same run", "ns/op:      1300.0 (base      1250.0,   +4.0%)", "ns/op:       650.0 (base       640.0,   +1.6%)"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("stdout does not contain %q:\n%s", line, out)
+		}
+	}
+	if strings.Contains(out, "ns/op not compared: the baseline was measured on") {
+		t.Errorf("times against another checkout are compared on any CPU:\n%s", out)
+	}
+
+	// 28% slower than the reference fails, after one retry.
+	code, out, order = check(map[string][]float64{"BenchmarkDraw": {1600}, "BenchmarkLoad": {640}}, map[string][]float64{"BenchmarkDraw": {1250}, "BenchmarkLoad": {320}})
+	if code != 1 || !strings.Contains(out, "ns/op regressed by +28.0% (got 1600, reference 1250, limit +25%)") || len(order) != 2*len(want) {
+		t.Fatalf("exit %d after %d runs:\n%s", code, len(order), out)
+	}
+}
+
 func TestBenchRetriesATimingOnlyRegressionOnce(t *testing.T) {
 	baseline := writeFile(t, filepath.Join(t.TempDir(), "baseline.yaml"), testBaseline)
 	a, stdout, stderr := newTestApp(t)
@@ -154,6 +218,19 @@ func TestBenchRetriesATimingOnlyRegressionOnce(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "ns/op-only regression did not reproduce on retry") {
 		t.Fatalf("stdout = %q, want a warning for the noisy first run", stdout)
+	}
+}
+
+func TestBenchRetriesATimingRegressionWhoseAllocationsDriftedWithinTheirLimits(t *testing.T) {
+	// The stored B/op is lower than what the benchmark allocates now, but within the limit: the failure is still a timing one and is retried.
+	baseline := writeFile(t, filepath.Join(t.TempDir(), "baseline.yaml"), strings.Replace(testBaseline, "bytes_per_op: 64", "bytes_per_op: 60", 1))
+	a, stdout, stderr := newTestApp(t)
+	calls := fakeBench(a, map[string][]float64{"BenchmarkDraw": {1600, 1000}, "BenchmarkLoad": {500}})
+	if code := run([]string{"bench", "-baseline", baseline, "-count", "1", "./sprite"}, a); code != 0 {
+		t.Fatalf("exit %d (stdout: %s, stderr: %s)", code, stdout, stderr)
+	}
+	if len(*calls) != 2 || !strings.Contains(stdout.String(), "ns/op-only regression did not reproduce on retry") {
+		t.Fatalf("nsgo calls = %d, want an initial run and one retry:\n%s", len(*calls), stdout)
 	}
 }
 
@@ -254,6 +331,8 @@ func TestBenchErrors(t *testing.T) {
 		{[]string{"bench", "-bench", ""}, 2, "-bench must match the benchmarks to run"},
 		{[]string{"bench", "-benchtime", ""}, 2, "-benchtime must not be empty"},
 		{[]string{"bench", "-in", results, "./sprite"}, 2, "-in reads results instead of running the benchmarks"},
+		{[]string{"bench", "-against", dir, "-in", results}, 2, "-against runs the benchmarks of two checkouts and cannot read results with -in"},
+		{[]string{"bench", "-against", dir, "-update"}, 2, "-against compares two checkouts and cannot record a baseline with -update"},
 		{[]string{"bench", "-baseline", baseline, "-in", noResults}, 1, "no benchmark results in " + noResults},
 		{[]string{"bench", "-baseline", missing, "-in", results}, 1, "record a baseline with -update"},
 		{[]string{"bench", "-baseline", empty, "-in", results}, 1, "holds no benchmarks; record them with -update"},

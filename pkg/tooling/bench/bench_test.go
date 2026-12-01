@@ -512,6 +512,70 @@ func TestEvaluateComparesTimesOnlyOnTheBaselineCPU(t *testing.T) {
 	}
 }
 
+func TestEvaluateAgainstHoldsTimesToTheReference(t *testing.T) {
+	const epyc, xeon = "AMD EPYC 9R45 96-Core Processor", "Intel(R) Xeon(R) 6975P-C"
+	b := bench.NewBaseline()
+	b.CPU = epyc
+	b.Benchmarks = map[string]bench.Metrics{
+		"BenchmarkDraw":  {NsPerOp: 1000, BytesPerOp: 64, AllocsPerOp: 2},
+		"BenchmarkLoad":  {NsPerOp: 500},
+		"BenchmarkAdded": {NsPerOp: 100},
+	}
+	// The machine runs 30% slower than the one the baseline was recorded on, the same for both commits: against the stored times both would fail.
+	ref := bench.Reference{Name: "base", Run: bench.Run{CPU: xeon, Benchmarks: map[string]bench.Metrics{
+		"BenchmarkDraw": {NsPerOp: 1300},
+		"BenchmarkLoad": {NsPerOp: 650},
+	}}}
+	run := bench.Run{CPU: xeon, Benchmarks: map[string]bench.Metrics{
+		"BenchmarkDraw":  {NsPerOp: 1350, BytesPerOp: 64, AllocsPerOp: 2},
+		"BenchmarkLoad":  {NsPerOp: 650},
+		"BenchmarkAdded": {NsPerOp: 900},
+	}}
+	if stored := bench.Evaluate(b, bench.Run{CPU: epyc, Benchmarks: run.Benchmarks}); stored.Passed() {
+		t.Fatalf("30%% slower against the stored times passed:\n%s", stored)
+	}
+	rep := bench.EvaluateAgainst(b, run, ref, false)
+	if !rep.Passed() || rep.TimesNotCompared || rep.Reference != "base" {
+		t.Fatalf("the same machine slowdown on both commits failed, or was reported as another CPU:\n%s", rep)
+	}
+	byName := map[string]bench.Result{}
+	for _, res := range rep.Results {
+		byName[res.Name] = res
+	}
+	if got := byName["BenchmarkDraw"]; got.Baseline.NsPerOp != 1300 || math.Abs(got.Delta.NsPerOp-100*50.0/1300) > 1e-9 || got.Baseline.BytesPerOp != 64 {
+		t.Fatalf("BenchmarkDraw is not compared with the reference's time and the stored allocations: %+v", got)
+	}
+	// A benchmark the reference did not measure is reported, not held to a time.
+	if got := byName["BenchmarkAdded"]; !got.NoReferenceTime || !got.Passed() || !strings.Contains(rep.String(), "ns/op not compared: base did not measure it") {
+		t.Fatalf("BenchmarkAdded without a reference time: %+v\n%s", got, rep)
+	}
+	if !strings.Contains(rep.String(), "ns/op compared with base, measured on this machine in the same run") {
+		t.Fatalf("report does not say what times were compared with:\n%s", rep)
+	}
+
+	// 30% slower than the reference on the same machine fails, naming the reference.
+	slow := bench.Run{CPU: xeon, Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1690, BytesPerOp: 64, AllocsPerOp: 2}, "BenchmarkLoad": {NsPerOp: 650}, "BenchmarkAdded": {NsPerOp: 100}}}
+	if rep := bench.EvaluateAgainst(b, slow, ref, false); rep.Passed() || !strings.Contains(rep.String(), "ns/op regressed by +30.0% (got 1690, reference 1300, limit +25%)") {
+		t.Fatalf("30%% slower than the reference:\n%s", rep)
+	}
+
+	// A change that records a higher cost in the stored baseline is held to it: the reference stored 1000, the change stores 1400, so 1.4 times the reference's time is expected.
+	ref.Baseline = bench.NewBaseline()
+	ref.Baseline.Benchmarks = map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1000}}
+	b.Benchmarks["BenchmarkDraw"] = bench.Metrics{NsPerOp: 1400, BytesPerOp: 64, AllocsPerOp: 2}
+	heavier := bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1820 * 1.1, BytesPerOp: 64, AllocsPerOp: 2}, "BenchmarkLoad": {NsPerOp: 650}, "BenchmarkAdded": {NsPerOp: 100}}}
+	if rep := bench.EvaluateAgainst(b, heavier, ref, false); !rep.Passed() || math.Abs(rep.Results[1].Baseline.NsPerOp-1820) > 1e-9 {
+		t.Fatalf("a recorded new cost is not the reference:\n%s", rep)
+	}
+
+	// Allocations are still held to the stored values, and strict still fails an unbaselined benchmark.
+	allocs := bench.Run{Benchmarks: map[string]bench.Metrics{"BenchmarkDraw": {NsPerOp: 1820, BytesPerOp: 128, AllocsPerOp: 2}, "BenchmarkLoad": {NsPerOp: 650}, "BenchmarkAdded": {NsPerOp: 100}, "BenchmarkNew": {NsPerOp: 1}}}
+	rep = bench.EvaluateAgainst(b, allocs, ref, true)
+	if rep.Passed() || rep.Failed() != 2 || !strings.Contains(rep.String(), "B/op regressed by +100.0% (got 128, baseline 64") {
+		t.Fatalf("B/op regression or unbaselined benchmark not failed:\n%s", rep)
+	}
+}
+
 func TestValidateRefusesACPUThatIsNotOneLine(t *testing.T) {
 	for _, cpu := range []string{" AMD", "AMD ", "AMD\nEPYC", "AMD\tEPYC"} {
 		b := bench.NewBaseline()

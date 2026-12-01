@@ -223,6 +223,7 @@ go tool game bench [flags] [directory ...]
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-against directory` |  | a checkout of another commit, usually the one this change is based on, in this directory: run its benchmarks interleaved with these on this machine and hold ns/op to their times instead of the stored ones, on any CPU |
 | `-baseline file` | `benchmarks/baseline.yaml` | the baseline file to check against, or to write with -update |
 | `-bench regexp` | `.` | run the benchmarks matching this regexp, as go test's -bench |
 | `-benchtime duration` | `200ms` | run each benchmark for this duration, or Nx times, as go test's -benchtime |
