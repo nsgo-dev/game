@@ -8,6 +8,7 @@ use (
 	./examples/fieldmedic
 	./examples/fountain
 	./examples/lantern3d
+	./examples/netarena
 	./examples/observatory
 	./examples/slidegem
 	./examples/starburst

@@ -406,3 +406,89 @@ func TestHostDropsMatchBuiltForStaleRoomEpoch(t *testing.T) {
 	<-done
 	t.Logf("starts=%d ticks=%d epoch=%d state=%v", starts.Load(), ticks.Load(), room.Epoch(), room.State())
 }
+
+func TestHostOnEventRunsInOrderBeforePackets(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var leftRoomMembers atomic.Int64
+	leftRoomMembers.Store(-1)
+	h := &Host{
+		Transport: tr,
+		Rooms:     rooms,
+		Runner:    &Runner{},
+		Step:      time.Millisecond,
+		OnEvent: func(ev netplay.PeerEvent) {
+			switch ev.Kind {
+			case netplay.PeerJoined:
+				_, _ = rooms.Join(room.ID(), ev.Peer)
+			case netplay.PeerLeft:
+				leftRoomMembers.Store(int64(len(room.Members())))
+			}
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+
+	// Queue PeerJoined and a packet from the same peer before the next drain: OnEvent must seat the peer before Recv routes the packet.
+	tr.pushEvent(netplay.PeerJoined, 11)
+	tr.pushPacket(11, []byte("hi"))
+	waitFor(t, func() bool {
+		pkt, ok := room.Recv(11)
+		return ok && string(pkt.Payload) == "hi"
+	}, "packet sent after PeerJoined did not reach the room OnEvent joined")
+
+	tr.pushEvent(netplay.PeerLeft, 11)
+	waitFor(t, func() bool { return leftRoomMembers.Load() == 0 }, "OnEvent did not observe the peer removed from its room on PeerLeft")
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Host.Run: %v", err)
+	}
+}
+
+func TestHostStopsMatchWhenRoomCloses(t *testing.T) {
+	tr := &hostStubTransport{}
+	rooms := NewRooms()
+	// EmptyTimeout is shorter than Host.IdleTimeout so Rooms.Tick closes the room first.
+	rooms.EmptyTimeout = 2 * time.Millisecond
+	var ticks, stops atomic.Int64
+	h := &Host{
+		Transport:   tr,
+		Rooms:       rooms,
+		Runner:      &Runner{},
+		Step:        time.Millisecond,
+		IdleTimeout: time.Hour,
+		NewMatch: func(*Room) *Match {
+			return &Match{Rate: 200, Update: func(time.Duration) { ticks.Add(1) }, OnStop: func() { stops.Add(1) }}
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+
+	room, err := rooms.Create(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Join(room.ID(), 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return ticks.Load() > 0 }, "room match never ticked")
+	if !rooms.Leave(room.ID(), 3) {
+		t.Fatal("leaving the room failed")
+	}
+	waitFor(t, func() bool { return stops.Load() == 1 }, "match was not stopped after Rooms.Tick closed its room")
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Host.Run: %v", err)
+	}
+}

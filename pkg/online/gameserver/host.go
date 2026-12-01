@@ -39,6 +39,9 @@ type Host struct {
 	IdleTimeout time.Duration
 	// Route, when set, decides where an accepted packet goes: a nil return drops it. When nil, the packet is delivered into the room its sender is in.
 	Route func(room *Room, packet netplay.Packet) *Room
+	// OnEvent, when set, is called for every peer event drained from Transport.NextEvent.
+	// For PeerLeft and PeerDropped, Host removes the peer from its rooms and resets Guard before calling OnEvent.
+	OnEvent func(netplay.PeerEvent)
 	// Now is the clock for idle timeouts; nil uses time.Now.
 	Now func() time.Time
 	// Step is how often Run drains the transport and checks room lifecycles; 0 uses 5ms.
@@ -100,6 +103,9 @@ func (h *Host) drain() {
 				h.Guard.Reset(ev.Peer)
 			}
 		}
+		if h.OnEvent != nil {
+			h.OnEvent(ev)
+		}
 	}
 	for packet, ok := h.Transport.Recv(); ok; packet, ok = h.Transport.Recv() {
 		if h.Guard != nil {
@@ -107,6 +113,7 @@ func (h *Host) drain() {
 			if action == GuardDisconnect {
 				_ = h.Transport.Kick(packet.From, err.Error())
 				h.leaveEveryRoom(packet.From)
+				h.Guard.Reset(packet.From)
 				continue
 			}
 			if action != GuardAllow {
@@ -125,10 +132,13 @@ func (h *Host) drain() {
 	h.Rooms.Tick()
 }
 
-// lifecycle starts a match for every room that entered RoomRunning and stops it once the room leaves it or stays empty past IdleTimeout.
+// lifecycle starts a match for every room that entered RoomRunning and stops it once the room leaves it, closes, or stays empty past IdleTimeout.
 func (h *Host) lifecycle() {
 	now := h.now()
-	for _, info := range h.Rooms.List() {
+	listed := h.Rooms.List()
+	seen := make(map[uint64]struct{}, len(listed))
+	for _, info := range listed {
+		seen[info.ID] = struct{}{}
 		h.mu.Lock()
 		hosted := h.rooms[info.ID]
 		h.mu.Unlock()
@@ -165,6 +175,17 @@ func (h *Host) lifecycle() {
 			continue
 		}
 		hosted.emptySince = time.Time{}
+	}
+	h.mu.Lock()
+	var closed []uint64
+	for id := range h.rooms {
+		if _, ok := seen[id]; !ok {
+			closed = append(closed, id)
+		}
+	}
+	h.mu.Unlock()
+	for _, id := range closed {
+		h.stop(id)
 	}
 }
 

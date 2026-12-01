@@ -65,14 +65,33 @@ if err := h.Run(ctx); err != nil { ... }
 
 The loop each `Step` (5ms by default) applies this order:
 
-1. `Transport.NextEvent`: a `PeerLeft` or `PeerDropped` leaves every room and resets the peer's guard state.
-2. `Transport.Recv`: each packet goes through `Guard.Check`; `GuardDisconnect` kicks the peer and leaves its rooms, and a throttled packet is dropped.
+1. `Transport.NextEvent`: a `PeerLeft` or `PeerDropped` leaves every room and resets the peer's guard state, then `OnEvent` (when set) receives the event.
+2. `Transport.Recv`: each packet goes through `Guard.Check`; `GuardDisconnect` kicks the peer, leaves its rooms and resets its guard state, and a throttled packet is dropped.
 3. The packet is delivered into `Room.Deliver` for the room its sender is in, or through `Route` when that is set.
 4. `Rooms.Tick` closes empty rooms, then each room's lifecycle is checked.
 
-A room that enters `RoomRunning` gets `NewMatch(room)` started through `Runner.Start`, and a room that leaves it, or holds no members for `IdleTimeout`, has its match stopped; a room never runs two matches, and `Host.Run` stops every hosted match when it returns. `Host` waits for the asynchronous `Runner.Run` setup before starting a room match, so the first lifecycle tick cannot lose a match to `Runner.Start`'s pre-run no-op. `Route` may return another room to move a packet across rooms, which is how a lobby forwards a joining peer; a nil return drops it.
+A room that enters `RoomRunning` gets `NewMatch(room)` started through `Runner.Start`, and a room that leaves it, closes, or holds no members for `IdleTimeout` has its match stopped; a room never runs two matches, and `Host.Run` stops every hosted match when it returns. `Host` waits for the asynchronous `Runner.Run` setup before starting a room match, so the first lifecycle tick cannot lose a match to `Runner.Start`'s pre-run no-op. `Route` may return another room to move a packet across rooms, which is how a lobby forwards a joining peer; a nil return drops it.
 
 `Runner` also gained `Start`, so a match can be added while `Run` is running: it returns a stop function that ends that match alone and waits for its current tick, and it is a no-op before `Run` and after it returns. `Runner.Run` no longer refuses an empty `Matches` list, since a host may start every match at run time.
+
+### Networked example (`examples/netarena`)
+
+[`examples/netarena`](../../examples/netarena/README.md) wires a full client and dedicated server through `gameserver.Host` and `netplay`:
+
+- `arena/` holds the NSGo-free simulation, wire protocol, client session, `LoopbackServerTransport`, and `Server` (`Host` + `Rooms` + `Runner` + `Guard`).
+- `cmd/server/` runs a dedicated server over WebSocket (`netplay.ListenWebSocket`) and/or UDP (`netplay.ListenUDPServer`), one `Host` per transport.
+- The root package is a playable NSGo client that connects with `-ws ws://127.0.0.1:8443` or starts an embedded loopback `Host` when `-ws` is omitted.
+
+```sh
+# Dedicated server
+cd examples/netarena && go run ./cmd/server -ws :8443 -udp :8444
+
+# Client (or omit -- -ws ... to play against the embedded loopback Host)
+cd examples/netarena && go tool nsgo dev -- -ws ws://127.0.0.1:8443
+
+# Loopback, real WebSocket, real UDP, 16-client multi-room load and headless client tests
+cd examples/netarena && go tool nsgo test ./...
+```
 
 ## Asynchronous jobs
 

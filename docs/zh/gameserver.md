@@ -65,14 +65,33 @@ if err := h.Run(ctx); err != nil { ... }
 
 每次 `Step`（默认 5ms）按这个顺序执行：
 
-1. `Transport.NextEvent`：`PeerLeft` 或 `PeerDropped` 会让该对端退出所有房间并重置它的守卫状态。
-2. `Transport.Recv`：每个包都经 `Guard.Check`；`GuardDisconnect` 会踢掉对端并让它退出房间，被限流丢弃的包直接跳过。
+1. `Transport.NextEvent`：`PeerLeft` 或 `PeerDropped` 会让该对端退出所有房间并重置它的守卫状态，随后若设置了 `OnEvent` 则把该事件交给回调。
+2. `Transport.Recv`：每个包都经 `Guard.Check`；`GuardDisconnect` 会踢掉对端、让它退出房间并重置守卫状态，被限流丢弃的包直接跳过。
 3. 包经 `Room.Deliver` 进入发送者所在房间；设置了 `Route` 时由它决定去向。
 4. `Rooms.Tick` 关闭空房间，然后检查每个房间的生命周期。
 
-进入 `RoomRunning` 的房间会通过 `Runner.Start` 启动 `NewMatch(room)`；离开运行状态、或超过 `IdleTimeout` 没有成员的房间会停止它的比赛；一个房间不会同时跑两局，`Host.Run` 返回时会停止所有它启动的比赛。`Host` 会等待异步的 `Runner.Run` 初始化完成后再启动房间比赛，因此第一次生命周期检查不会因 `Runner.Start` 在运行前是空操作而丢失比赛。`Route` 可以返回另一个房间以把包跨房间转发（大厅把新加入的对端转进房间时就是这样），返回 nil 则丢弃。
+进入 `RoomRunning` 的房间会通过 `Runner.Start` 启动 `NewMatch(room)`；离开运行状态、已关闭、或超过 `IdleTimeout` 没有成员的房间会停止它的比赛；一个房间不会同时跑两局，`Host.Run` 返回时会停止所有它启动的比赛。`Host` 会等待异步的 `Runner.Run` 初始化完成后再启动房间比赛，因此第一次生命周期检查不会因 `Runner.Start` 在运行前是空操作而丢失比赛。`Route` 可以返回另一个房间以把包跨房间转发（大厅把新加入的对端转进房间时就是这样），返回 nil 则丢弃。
 
 `Runner` 同时新增了 `Start`，可以在 `Run` 运行期间加入比赛：它返回的停止函数只结束那一局并等待当前 tick 完成，在 `Run` 之前或返回之后调用它不做任何事。`Runner.Run` 不再拒绝空的 `Matches`，因为 Host 可能在运行期间才启动全部比赛。
+
+### 联机示例（`examples/netarena`）
+
+[`examples/netarena`](../../examples/netarena/README.zh.md) 通过 `gameserver.Host` 与 `netplay` 串联起完整的客户端和专用服务器：
+
+- `arena/` 包含不依赖 NSGo 的模拟、线协议、客户端会话、`LoopbackServerTransport`，以及基于 `Host`、`Rooms`、`Runner` 和 `Guard` 的 `Server`。
+- `cmd/server/` 启动专用服务器，支持 WebSocket（`netplay.ListenWebSocket`）和/或 UDP（`netplay.ListenUDPServer`），每个传输各自运行一个 `Host`。
+- 根包是可运行的 NSGo 客户端：传入 `-ws ws://127.0.0.1:8443` 连接专用服务器，留空时直接运行嵌入式 loopback `Host`。
+
+```sh
+# 专用服务器
+cd examples/netarena && go run ./cmd/server -ws :8443 -udp :8444
+
+# 客户端（省略 -- -ws ... 时连接嵌入式 loopback Host）
+cd examples/netarena && go tool nsgo dev -- -ws ws://127.0.0.1:8443
+
+# Loopback、真实 WebSocket、真实 UDP、16 客户端多房间负载与无头客户端测试
+cd examples/netarena && go tool nsgo test ./...
+```
 
 ## 异步任务
 
