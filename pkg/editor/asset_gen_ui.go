@@ -137,7 +137,7 @@ func AssetGeneratorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							TestID: "asset-gen-inspector",
 							Style: core.Style{
 								Width:       core.Pt(380),
-								FlexShrink:  0,
+								FlexShrink:  core.NoShrink,
 								Background:  p.Panel,
 								Borders:     core.Edges{Left: 1},
 								BorderColor: p.Line,
@@ -368,7 +368,7 @@ func assetGenHeaderView(ed *Editor, snap assetGenViewSnapshot, p theme.Palette) 
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Height:      core.Pt(44),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.Symmetric(0, 12),
 			Gap:         12,
 			Background:  p.Bg,
@@ -580,7 +580,7 @@ func assetGenLeftRailView(ed *Editor, snap assetGenViewSnapshot, p theme.Palette
 			Style: core.Style{
 				Width:        core.Pt(32),
 				Height:       core.Pt(32),
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 				CornerRadius: 6,
 				Background:   p.Raised,
 			},
@@ -607,7 +607,7 @@ func assetGenLeftRailView(ed *Editor, snap assetGenViewSnapshot, p theme.Palette
 			Children: []core.Node{
 				thumb,
 				core.View{
-					Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 					Children: []core.Node{
 						core.Text{
 							Content:  r.name,
@@ -666,7 +666,7 @@ func assetGenLeftRailView(ed *Editor, snap assetGenViewSnapshot, p theme.Palette
 		TestID: "asset-gen-left-rail",
 		Style: core.Style{
 			Width:       core.Pt(232),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Background:  p.Bg,
 			Borders:     core.Edges{Right: 1},
 			BorderColor: p.Line,
@@ -991,7 +991,7 @@ func assetGenParameterControl(ed *Editor, gen string, spec *genparams.Param, p t
 		},
 		Children: []core.Node{
 			core.View{
-				Style:    core.Style{Width: core.Pt(120), FlexShrink: 0},
+				Style:    core.Style{Width: core.Pt(120), FlexShrink: core.NoShrink},
 				Children: []core.Node{label},
 			},
 			control,
@@ -1012,7 +1012,7 @@ func assetGenRefineBarView(ed *Editor, genRev *core.Memo[uint64], activeImgReqID
 			Background:  p.Bg,
 			Borders:     core.Edges{Top: 1},
 			BorderColor: p.Line,
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 		},
 		Children: []core.Node{
 			core.View{
@@ -1215,7 +1215,7 @@ func assetGenImageRequestSection(ed *Editor, req *AssetGenerationRequest, snap a
 					},
 				},
 				core.View{
-					Style: core.Style{AlignItems: core.AlignEnd, Gap: 4, FlexShrink: 0},
+					Style: core.Style{AlignItems: core.AlignEnd, Gap: 4, FlexShrink: core.NoShrink},
 					Children: []core.Node{
 						core.Text{Content: ed.T("assetGen.previewOn"), Style: core.Style{FontSize: 11, FontWeight: 600, Color: p.TextFaint}},
 						core.View{
@@ -1360,7 +1360,7 @@ func assetGenCandidateCard(ed *Editor, req *AssetGenerationRequest, cand Generat
 				core.Text{
 					Content:  chk.Summary,
 					MaxLines: 1,
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, FontSize: 11.5, Color: txtCol},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FontSize: 11.5, Color: txtCol},
 				},
 			},
 		})
@@ -1628,7 +1628,7 @@ func assetGenSoundRequestSection(ed *Editor, req *AssetGenerationRequest, snap a
 							l10n.Param("prompt", firstNonEmpty(req.UserPrompt, req.Prompt)),
 						),
 						MaxLines: 1,
-						Style:    core.Style{FlexGrow: 1, FlexShrink: 1, FontSize: 12, Color: p.TextFaint},
+						Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FontSize: 12, Color: p.TextFaint},
 					},
 					core.Text{
 						Content: formatSeedRangeMeta(ed, req),
@@ -1654,7 +1654,7 @@ func assetGenRightInspectorHeader(ed *Editor, snap assetGenViewSnapshot, p theme
 			Direction:   core.Row,
 			AlignItems:  core.AlignCenter,
 			Height:      core.Pt(44),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Padding:     core.Symmetric(0, 16),
 			Gap:         8,
 			Borders:     core.Edges{Bottom: 1},
@@ -1766,7 +1766,7 @@ func assetGenRightInspectorBody(ed *Editor, snap assetGenViewSnapshot, onBeginEd
 				},
 				Children: []core.Node{
 					core.Text{Content: kv[0], Style: core.Style{FontSize: 11.5, FontFamily: core.FontMonospace, Color: p.TextFaint}},
-					core.Text{Content: kv[1], MaxLines: 1, Style: core.Style{FlexGrow: 1, FlexShrink: 1, FontSize: 11.5, FontFamily: core.FontMonospace, Color: valCol}},
+					core.Text{Content: kv[1], MaxLines: 1, Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FontSize: 11.5, FontFamily: core.FontMonospace, Color: valCol}},
 				},
 			})
 		}
@@ -1920,7 +1920,7 @@ func assetGenLicenseEditorBar(ed *Editor, licEditPath *core.Memo[string], licDra
 			Background:  p.Raised,
 			Borders:     core.Edges{Top: 1},
 			BorderColor: p.LineRaised,
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Dynamic(func(cx *core.Scope) core.Node {

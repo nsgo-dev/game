@@ -62,7 +62,7 @@ actions.BindAxis("move_x", "left", "right")
 
 ```go
 view := core.View{
-	Style: core.Style{FlexGrow: 1, FlexShrink: 1},
+	Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 	Children: []core.Node{gameCanvas},
 }
 actions.Attach(&view)

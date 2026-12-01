@@ -932,7 +932,7 @@ func pluginPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], dp do
 		TestID: "plugin-panel-" + dp.plugin + "-" + dp.panel.ID,
 		Style: core.Style{
 			FlexGrow:   1,
-			FlexShrink: 1,
+			FlexShrink: core.Shrink(1),
 			FlexBasis:  core.Pt(0),
 			MinWidth:   core.Pt(0),
 			MinHeight:  core.Pt(0),

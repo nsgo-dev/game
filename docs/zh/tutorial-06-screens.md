@@ -77,7 +77,7 @@ func (s *starCatcher) update(dt time.Duration) {
 
 ```go
 return core.View{
-	Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: barColor},
+	Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: barColor},
 	Children: []core.Node{
 		field,
 		s.when(phasePlaying, s.hud),

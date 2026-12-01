@@ -35,7 +35,7 @@ func (g *fightingGame) render() core.Node {
 	}
 	g.controls.attach(&arena)
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(0x05060a)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x05060a)},
 		Children: []core.Node{
 			arena,
 			core.Show{When: func() bool { s := g.screen.Get(); return s == screenFight || s == screenPaused || s == screenReconnect }, Then: func(*core.Scope) core.Node { return g.fightHUD() }},
@@ -78,7 +78,7 @@ func (g *fightingGame) fightHUD() core.Node {
 		p := g.m.players[i]
 		return core.View{
 			PointerEvents: core.PointerEventsNone,
-			Style:         core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), AlignItems: align, Gap: 4},
+			Style:         core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), AlignItems: align, Gap: 4},
 			Children: []core.Node{
 				core.View{
 					TestID: fmt.Sprintf("p%d-health", i+1),

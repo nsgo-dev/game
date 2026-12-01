@@ -26,7 +26,7 @@ func dockedStyle(cx *core.Scope, fallback core.Style) core.Style {
 	s.Width = core.Length{}
 	s.Height = core.Length{}
 	s.FlexGrow = 1
-	s.FlexShrink = 1
+	s.FlexShrink = core.Shrink(1)
 	s.FlexBasis = core.Pt(0)
 	s.MinWidth = core.Pt(0)
 	s.MinHeight = core.Pt(0)
@@ -313,7 +313,7 @@ func renderDockedPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], key
 			StyleFunc: func() core.Style {
 				base := core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					FlexBasis:  core.Pt(0),
 					MinWidth:   core.Pt(0),
 					MinHeight:  core.Pt(0),
@@ -358,7 +358,7 @@ func renderDockedPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], key
 			StyleFunc: func() core.Style {
 				base := core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					FlexBasis:  core.Pt(0),
 					MinWidth:   core.Pt(0),
 					MinHeight:  core.Pt(0),

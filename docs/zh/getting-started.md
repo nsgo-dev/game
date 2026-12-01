@@ -152,7 +152,7 @@ func Game(cx *core.Scope) core.Node {
 	loop.Run(cx)
 
 	return core.Canvas{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(0x181c24)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x181c24)},
 		OnPress: func(e core.PressEvent) {
 			targetX = float32(e.Position.X)
 			targetY = float32(e.Position.Y)
@@ -179,7 +179,7 @@ func main() { nsgo.Run(Game) }
 
 ```go
 return core.View{
-	Style: core.Style{FlexGrow: 1, FlexShrink: 1},
+	Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 	OnMouseMove: func(e core.MouseEvent) {
 		if e.PressedButton == core.MouseButtonLeft {
 			targetX, targetY = float32(e.Position.X), float32(e.Position.Y)

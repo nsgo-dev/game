@@ -22,7 +22,7 @@ func specYouOnlyPill(p theme.Palette, testID, text string) core.Node {
 			BorderColor:    p.Warning.Edge,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Text{
@@ -88,7 +88,7 @@ func specDecisionBadgeWithText(p theme.Palette, dec PermissionDecision, text str
 			BorderColor:    border,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 		},
 		Children: []core.Node{
 			core.Text{
@@ -158,10 +158,10 @@ func PermissionsDraftCardView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 				Padding:    core.Symmetric(8, 12),
 			},
 			Children: []core.Node{
-				core.View{Style: core.Style{Width: core.Pt(24), FlexShrink: 0}},
+				core.View{Style: core.Style{Width: core.Pt(24), FlexShrink: core.NoShrink}},
 				core.Text{Content: ed.T("permissions.draft.colRule"), Style: core.Style{FlexGrow: 1, FontSize: 11, FontWeight: 600, LetterSpacing: 0.66, Color: p.TextFaint}},
 				core.Text{Content: ed.T("permissions.draft.colNow"), Style: core.Style{Width: core.Pt(68), FontSize: 11, FontWeight: 600, LetterSpacing: 0.66, Color: p.TextFaint}},
-				core.View{Style: core.Style{Width: core.Pt(18), FlexShrink: 0}},
+				core.View{Style: core.Style{Width: core.Pt(18), FlexShrink: core.NoShrink}},
 				core.Text{Content: ed.T("permissions.draft.colDraft"), Style: core.Style{Width: core.Pt(68), FontSize: 11, FontWeight: 600, LetterSpacing: 0.66, Color: p.TextFaint}},
 			},
 		})
@@ -201,7 +201,7 @@ func PermissionsDraftCardView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Width: core.Pt(24), AlignItems: core.AlignCenter, FlexShrink: 0},
+						Style: core.Style{Width: core.Pt(24), AlignItems: core.AlignCenter, FlexShrink: core.NoShrink},
 						Children: []core.Node{
 							core.View{
 								TestID: fmt.Sprintf("perm-draft-tick-%d", idx),
@@ -233,7 +233,7 @@ func PermissionsDraftCardView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 						},
 					},
 					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								Content: ed.localizedActionName(rule.Action),
@@ -248,7 +248,7 @@ func PermissionsDraftCardView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 					specDecisionBadgeLocalized(p, ed, rule.CurrentDecision, false),
 					core.Text{
 						Content: "→",
-						Style:   core.Style{Width: core.Pt(18), TextAlign: core.TextAlignCenter, FontSize: 12, Color: p.TextFaint, FlexShrink: 0},
+						Style:   core.Style{Width: core.Pt(18), TextAlign: core.TextAlignCenter, FontSize: 12, Color: p.TextFaint, FlexShrink: core.NoShrink},
 					},
 					specDecisionBadgeLocalized(p, ed, rule.DraftDecision, !rule.Ticked),
 				},

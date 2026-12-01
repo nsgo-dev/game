@@ -285,13 +285,13 @@ func (g *hearthGame) num(n idle.Number) string { return g.format.Format(n) }
 // render builds the views: the HUD, the canvas and the overlay.
 func (g *hearthGame) render() core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackground, PaddingEnv: core.EnvAll(core.EnvSafeArea)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: colorBackground, PaddingEnv: core.EnvAll(core.EnvSafeArea)},
 		Children: []core.Node{
 			g.renderHUD(),
 			core.Canvas{
 				TestID: "hearth",
 				Label:  "Hearth and shop",
-				Style:  core.Style{FlexGrow: 1, FlexShrink: 1},
+				Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 				OnPress: func(ev core.PressEvent) {
 					// Keys reach the shop through the input map, and an overlay takes every press while it shows.
 					if ev.Keyboard || g.shown.Get() != overlayNone {

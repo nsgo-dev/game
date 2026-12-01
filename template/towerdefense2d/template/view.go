@@ -22,11 +22,11 @@ var (
 // view returns the game's view: a status bar, the battlefield canvas with the end-of-game banner over it, and the toolbar.
 func (g *Game) view() core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: colorBackground},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: colorBackground},
 		Children: []core.Node{
 			g.statusBar(),
 			core.View{
-				Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinHeight: core.Pt(120)},
+				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(120)},
 				Children: []core.Node{
 					core.Canvas{
 						TestID: "battlefield",

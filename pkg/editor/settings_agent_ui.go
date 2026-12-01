@@ -119,7 +119,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								Height:       core.Pt(8),
 								CornerRadius: 4,
 								Background:   col,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						},
 					},
@@ -227,7 +227,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								Height:       core.Pt(8),
 								CornerRadius: 4,
 								Background:   col,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						},
 					},
@@ -290,7 +290,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 									CornerRadius: 8,
 									BorderWidth:  1,
 									BorderColor:  p.LineRaised,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 									FocusVisible: p.FocusRing(2),
 								},
 								OnPress: func() {
@@ -459,7 +459,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{Width: core.Pt(200), FlexShrink: 0, Gap: 2},
+					Style: core.Style{Width: core.Pt(200), FlexShrink: core.NoShrink, Gap: 2},
 					Children: []core.Node{
 						core.Text{
 							Content: ed.T(rd.LabelKey),
@@ -496,7 +496,7 @@ func settingsModelsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 					Content: ed.T(rd.CostHintKey),
 					Style: core.Style{
 						Width:      core.Pt(148),
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 						FontSize:   11.5,
 						Color:      p.TextFaint,
 					},
@@ -645,7 +645,7 @@ func settingsToolsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 							Children: []core.Node{
 								core.Text{
 									Content: t.Name,
@@ -711,12 +711,12 @@ func settingsToolsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 							Height:       core.Pt(8),
 							CornerRadius: 4,
 							Background:   col,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						}
 					},
 				},
 				core.View{
-					Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 					Children: []core.Node{
 						core.Text{
 							Content: localizedMCPServerTitle(ed, srv),
@@ -732,7 +732,7 @@ func settingsToolsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 			if srv.Description != "" {
 				rowChildren = append(rowChildren, core.Text{
 					Content: localizedMCPServerDesc(ed, srv),
-					Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: 1},
+					Style:   core.Style{FontSize: 11.5, Color: p.TextFaint, FlexShrink: core.Shrink(1)},
 				})
 			}
 			rowChildren = append(rowChildren, ui.Switch{
@@ -1222,7 +1222,7 @@ func settingsUsagePageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 					Children: []core.Node{
 						core.Text{
 							Content: ed.T(titleKey),

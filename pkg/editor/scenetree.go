@@ -838,7 +838,7 @@ func layerRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTreeK
 							Height:       core.Pt(7),
 							CornerRadius: 2,
 							Background:   ed.LayerKindColor(ed.Palette(cx), k.layer),
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						}
 					},
 				},
@@ -855,7 +855,7 @@ func layerRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTreeK
 							col = cur.TextPrimary
 							weight = core.FontWeightSemibold
 						}
-						return core.Style{FontSize: 12.5, FontWeight: weight, Color: col, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)}
+						return core.Style{FontSize: 12.5, FontWeight: weight, Color: col, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0)}
 					},
 				},
 				core.Text{
@@ -865,7 +865,7 @@ func layerRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTreeK
 						return localizedLayerKind(ed, ed.LayerKindLabel(k.layer))
 					},
 					StyleFunc: func() core.Style {
-						return core.Style{FontSize: 11, Color: ed.Palette(cx).TextFaint, FlexShrink: 0}
+						return core.Style{FontSize: 11, Color: ed.Palette(cx).TextFaint, FlexShrink: core.NoShrink}
 					},
 				},
 				core.Show{
@@ -891,7 +891,7 @@ func layerRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTreeK
 									BorderColor:    spec.Agent.Edge,
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifyCenter,
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 								},
 								Children: []core.Node{
 									core.Text{
@@ -1001,7 +1001,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 		},
 		Else: func(cx *core.Scope) core.Node {
 			return core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: specSpace4, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: specSpace4, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
 				Children: []core.Node{
 					core.View{
 						TestID: "scene-tree-dot-" + id,
@@ -1012,7 +1012,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 								Height:       core.Pt(7),
 								CornerRadius: 2,
 								Background:   ed.ObjectKindColor(ed.Palette(cx), id),
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						},
 					},
@@ -1029,7 +1029,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 									Height:       core.Pt(6),
 									CornerRadius: 3,
 									Background:   colors.Warn(),
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 								},
 							}
 						},
@@ -1045,7 +1045,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 						},
 						MaxLines:      1,
 						EllipsizeMode: core.EllipsizeTail,
-						Style:         core.Style{FontSize: 12.5, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
+						Style:         core.Style{FontSize: 12.5, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
 						StyleFunc: func() core.Style {
 							_ = rev.Get()
 							cur := ed.Palette(cx)
@@ -1075,7 +1075,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 										FontSize:   10,
 										FontWeight: core.FontWeightSemibold,
 										Color:      ed.Palette(cx).Added.Fg,
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									}
 								},
 							}
@@ -1093,7 +1093,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 									}
 									return ed.T("sceneTree.inheritedTag")
 								},
-								Style: core.Style{FontSize: 9, Color: colors.Muted(), FlexShrink: 0},
+								Style: core.Style{FontSize: 9, Color: colors.Muted(), FlexShrink: core.NoShrink},
 							}
 						},
 					},
@@ -1104,7 +1104,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 							return localizedObjectKind(ed, ed.SceneRailObjectKind(id))
 						},
 						StyleFunc: func() core.Style {
-							return core.Style{FontSize: 11, Color: ed.Palette(cx).TextFaint, FlexShrink: 0}
+							return core.Style{FontSize: 11, Color: ed.Palette(cx).TextFaint, FlexShrink: core.NoShrink}
 						},
 					},
 					core.Show{
@@ -1130,7 +1130,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 								Style: core.Style{
 									FontSize:   10.5,
 									FontWeight: 500,
-									FlexShrink: 0,
+									FlexShrink: core.NoShrink,
 								},
 								StyleFunc: func() core.Style {
 									_ = rev.Get()
@@ -1156,7 +1156,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 									Width:        core.Pt(7),
 									Height:       core.Pt(7),
 									CornerRadius: 4,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 								},
 								StyleFunc: func() core.Style {
 									return core.Style{Background: ed.Palette(cx).Agent.Fg}
@@ -1175,7 +1175,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 								Style: core.Style{
 									Padding:      core.Symmetric(1, 5),
 									CornerRadius: 4,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 								},
 								StyleFunc: func() core.Style {
 									_ = rev.Get()
@@ -1245,7 +1245,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 
 	content := core.View{
 		TestID: "scene-tree-row-" + id,
-		Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2, CornerRadius: 6},
+		Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2, CornerRadius: 6},
 		StyleFunc: func() core.Style {
 			_ = rev.Get()
 			st := dropStyle(cx, hint, k)
@@ -1276,7 +1276,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 							Padding:      core.Symmetric(1, 5),
 							CornerRadius: 6,
 							BorderWidth:  1,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 						StyleFunc: func() core.Style {
 							p := ed.Palette(cx)
@@ -1331,7 +1331,7 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 
 	return ui.ContextMenu{
 		TestID: "scene-tree-menu-" + id,
-		Style:  core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
+		Style:  core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
 		Open:   menuOpen.Get,
 		OnOpenChange: func(open bool, _ base.Reason) {
 			if open {
@@ -1345,10 +1345,10 @@ func objectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sceneTree
 		Trigger: dragdrop.Target{
 			View: core.View{
 				Ref:   rowRef,
-				Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
+				Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
 				Children: []core.Node{dragdrop.Source{
 					View: core.View{
-						Style:    core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
+						Style:    core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0)},
 						Children: []core.Node{content},
 					},
 					Data: func() any {
@@ -1427,7 +1427,7 @@ func removedObjectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sc
 					FontSize:       12,
 					TextDecoration: core.TextDecorationLineThrough,
 					FlexGrow:       1,
-					FlexShrink:     1,
+					FlexShrink:     core.Shrink(1),
 					MinWidth:       core.Pt(0),
 				},
 				StyleFunc: func() core.Style {
@@ -1438,7 +1438,7 @@ func removedObjectRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], k sc
 				Style: core.Style{
 					Padding:      core.Symmetric(1, 5),
 					CornerRadius: 4,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				StyleFunc: func() core.Style {
 					return core.Style{Background: ed.Palette(cx).Removed.Fill}

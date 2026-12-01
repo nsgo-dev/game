@@ -164,14 +164,14 @@ func AgentReviewPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 									Background:     badgeBg,
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifyCenter,
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 								},
 								Children: []core.Node{
 									core.Text{Content: sign, Style: core.Style{FontSize: 12.5, FontWeight: 600, Color: badgeFg}},
 								},
 							},
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 								Children: []core.Node{
 									core.Text{Content: chg.Title, Style: core.Style{FontSize: 12.5, FontWeight: 500, Color: p.TextPrimary}},
 									core.Text{Content: chg.Detail, Style: core.Style{FontSize: 11.5, Color: p.TextFaint}},
@@ -212,14 +212,14 @@ func AgentReviewPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 										Background:     p.Removed.Fill,
 										AlignItems:     core.AlignCenter,
 										JustifyContent: core.JustifyCenter,
-										FlexShrink:     0,
+										FlexShrink:     core.NoShrink,
 									},
 									Children: []core.Node{
 										core.Text{Content: "−", Style: core.Style{FontSize: 13, FontWeight: 600, Color: p.Removed.Fg}},
 									},
 								},
 								core.View{
-									Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2},
+									Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 									Children: []core.Node{
 										core.Text{
 											TestID:  fmt.Sprintf("agent-review-del-title-%d", i),
@@ -444,7 +444,7 @@ func AgentReviewPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 						core.View{
 							Style: core.Style{
 								Height:      core.Pt(44),
-								FlexShrink:  0,
+								FlexShrink:  core.NoShrink,
 								Direction:   core.Row,
 								AlignItems:  core.AlignCenter,
 								Gap:         8,

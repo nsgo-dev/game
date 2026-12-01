@@ -118,7 +118,7 @@ func shortcutsSettingsPageView(
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{
 						ui.Input{
 							TestID: "shortcuts-search",
@@ -381,7 +381,7 @@ func shortcutsSettingsPageView(
 									AlignItems: core.AlignCenter,
 									Gap:        8,
 									FlexGrow:   1,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									MinWidth:   core.Pt(0),
 								},
 								Children: labelChildren,
@@ -437,7 +437,7 @@ func shortcutsSettingsPageView(
 									FontWeight: 500,
 									Color:      curPal.Warning.Fg,
 									FlexGrow:   1,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 								},
 							},
 							core.View{
@@ -613,7 +613,7 @@ func ShortcutsSheetView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 								FontSize:   12.5,
 								Color:      p.TextSecondary,
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 							},
 						},
 					},

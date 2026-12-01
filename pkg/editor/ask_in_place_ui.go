@@ -232,7 +232,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							Background:     p.Accent.Fg,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Text{
@@ -274,7 +274,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 										Height:       core.Pt(6),
 										CornerRadius: 2,
 										Background:   p.Added.Fg,
-										FlexShrink:   0,
+										FlexShrink:   core.NoShrink,
 									},
 								},
 								core.Text{
@@ -318,7 +318,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								AlignItems: core.AlignCenter,
 								Gap:        6,
 								FlexGrow:   1,
-								FlexShrink: 1,
+								FlexShrink: core.Shrink(1),
 								MinWidth:   core.Pt(0),
 							},
 							Children: chipChildren,
@@ -340,7 +340,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 										CornerRadius:   6,
 										AlignItems:     core.AlignCenter,
 										JustifyContent: core.JustifyCenter,
-										FlexShrink:     0,
+										FlexShrink:     core.NoShrink,
 										FocusVisible:   p.FocusRing(2),
 									},
 									Children: []core.Node{
@@ -361,7 +361,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								CornerRadius:   6,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 								FocusVisible:   p.FocusRing(2),
 							},
 							OnPress: func(core.PressEvent) {
@@ -440,7 +440,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 						Padding:        core.Symmetric(0, 10),
 						CornerRadius:   8,
 						Background:     p.TextPrimary,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 						FocusVisible:   p.FocusRing(2),
 					},
 					OnPress: func(core.PressEvent) {
@@ -491,7 +491,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 									Style: core.Style{
 										FontSize:   11.5,
 										Color:      sp.TextFaint,
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									},
 								})
 								for i, s := range curSnap.Suggestions {
@@ -551,7 +551,7 @@ func AskInPlaceComposerView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 									AlignItems: core.AlignCenter,
 									Gap:        6,
 									FlexGrow:   1,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									MinWidth:   core.Pt(0),
 								},
 								Children: footerChildren,

@@ -251,7 +251,7 @@ func toastAnimatedBranch(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], i
 			base := core.Style{
 				CornerRadius: 12,
 				MaxWidth:     core.Pct(100),
-				FlexShrink:   1,
+				FlexShrink:   core.Shrink(1),
 				MinWidth:     core.Pt(0),
 			}
 			if ed == nil || ed.focus.ctrl == nil {
@@ -273,7 +273,7 @@ func toastAnimatedBranch(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], i
 		PointerEvents: core.PointerEventsBoxNone,
 		Style: core.Style{
 			MaxWidth:   core.Pct(100),
-			FlexShrink: 1,
+			FlexShrink: core.Shrink(1),
 			MinWidth:   core.Pt(0),
 			Animated:   motion.Style(),
 		},
@@ -320,7 +320,7 @@ func specLiveToastCard(
 				FontSize:   12.5,
 				FontWeight: 400,
 				Color:      p.TextSecondary,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				Margin:     core.Edges{Right: 6},
 			},
@@ -346,7 +346,7 @@ func specLiveToastCard(
 						FontSize:   11.5,
 						FontWeight: 400,
 						Color:      p.TextMuted,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 						Margin:     core.Edges{Right: 4},
 					},
 				}
@@ -364,7 +364,7 @@ func specLiveToastCard(
 				TestID: "editor-toast-waiting",
 				Style: core.Style{
 					Height:         core.Pt(20),
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					Padding:        core.Symmetric(0, 6),
 					CornerRadius:   6,
 					Background:     badgeBg,
@@ -534,7 +534,7 @@ func specToastActionButton(p theme.Palette, label, shortcut string, bg, border c
 	actionStyle := core.Style{
 		Direction:      core.Row,
 		AlignItems:     core.AlignCenter,
-		FlexShrink:     0,
+		FlexShrink:     core.NoShrink,
 		Gap:            6,
 		Height:         core.Pt(28),
 		Padding:        core.Symmetric(0, 10),
@@ -573,7 +573,7 @@ func specToastDismissButton(ed *Editor, p theme.Palette, ref *core.Ref, onDismis
 		Style: core.Style{
 			Width:          core.Pt(28),
 			Height:         core.Pt(28),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 			CornerRadius:   6,
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
@@ -616,7 +616,7 @@ func specToastCardWithRefs(p theme.Palette, t Toast, waiting int, onDismiss func
 				FontSize:   12.5,
 				FontWeight: 400,
 				Color:      p.TextSecondary,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				Margin:     core.Edges{Right: 6},
 			},
@@ -633,7 +633,7 @@ func specToastCardWithRefs(p theme.Palette, t Toast, waiting int, onDismiss func
 				FontSize:   11.5,
 				FontWeight: 400,
 				Color:      p.TextMuted,
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 				Margin:     core.Edges{Right: 4},
 			},
 		})
@@ -652,7 +652,7 @@ func specToastCardWithRefs(p theme.Palette, t Toast, waiting int, onDismiss func
 			TestID: "editor-toast-waiting",
 			Style: core.Style{
 				Height:         core.Pt(20),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Padding:        core.Symmetric(0, 6),
 				CornerRadius:   6,
 				Background:     badgeBg,
@@ -737,7 +737,7 @@ func specToastCardWithRefs(p theme.Palette, t Toast, waiting int, onDismiss func
 func specToastIcon(p theme.Palette, kind ToastKind) core.Node {
 	return core.Canvas{
 		TestID: "editor-toast-icon-" + string(kind),
-		Style:  core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: 0},
+		Style:  core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: core.NoShrink},
 		Draw: func(d *core.Drawing, _ core.Size) {
 			d.SetLineWidth(1.6).SetLineCap(core.CapRound).SetLineJoin(core.JoinRound)
 			switch kind {
@@ -862,7 +862,7 @@ func viewportOverlayLegendView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 					label := legendLabel(kindCopy)
 
 					swatch := core.Canvas{
-						Style: core.Style{Width: core.Pt(18), Height: core.Pt(12), FlexShrink: 0},
+						Style: core.Style{Width: core.Pt(18), Height: core.Pt(12), FlexShrink: core.NoShrink},
 						Draw: func(d *core.Drawing, _ core.Size) {
 							_ = rev.Get()
 							swatchAlpha := float32(1)
@@ -948,7 +948,7 @@ func viewportOverlayLegendView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 								Background:   chipBg,
 								BorderWidth:  1,
 								BorderColor:  chipBorder,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 								FocusVisible: p.FocusRing(2),
 							}
 						},

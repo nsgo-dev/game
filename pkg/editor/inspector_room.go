@@ -49,7 +49,7 @@ func roomInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 					},
 				},
 				core.View{
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{control},
 				},
 			},
@@ -263,7 +263,7 @@ func roomInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Gap: 2, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+						Style: core.Style{Gap: 2, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 						Children: []core.Node{
 							core.Text{
 								TestID: "inspector-room-header-id",

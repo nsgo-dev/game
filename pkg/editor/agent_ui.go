@@ -75,7 +75,7 @@ func RightRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.No
 											TestID: "right-rail-history-wrap",
 											Style: dockedStyle(cx, core.Style{
 												Width:       core.Pt(380),
-												FlexShrink:  0,
+												FlexShrink:  core.NoShrink,
 												Background:  p.Panel,
 												Borders:     core.Edges{Left: 1},
 												BorderColor: p.Line,
@@ -99,7 +99,7 @@ func RightRailView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.No
 											TestID: "right-rail-inspector-wrap",
 											Style: dockedStyle(cx, core.Style{
 												Width:       core.Pt(380),
-												FlexShrink:  0,
+												FlexShrink:  core.NoShrink,
 												Background:  p.Panel,
 												Borders:     core.Edges{Left: 1},
 												BorderColor: p.Line,
@@ -292,7 +292,7 @@ func rightRailTabBar(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], p the
 			return core.Style{
 				Width:          core.Pt(26),
 				Height:         core.Pt(26),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				CornerRadius:   6,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
@@ -322,7 +322,7 @@ func rightRailTabBar(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], p the
 		TestID: "right-rail-header",
 		Style: core.Style{
 			MinHeight:   core.Pt(specHeaderHeight),
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 			Direction:   core.Row,
 			Wrap:        core.Wrap,
 			AlignItems:  core.AlignCenter,
@@ -340,7 +340,7 @@ func rightRailTabBar(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], p the
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					Gap:        specSpace4,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					tabBtn(agentTabRef, "right-tab-agent", ed.T("agent.tab"), CmdAgentTab, RightTabAgent),
@@ -554,7 +554,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 							Height:       core.Pt(6),
 							CornerRadius: 3,
 							Background:   p.Added.Fg,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.Text{
@@ -615,7 +615,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 								JustifyContent: core.JustifyCenter,
 								Background:     halo,
 								Opacity:        core.Alpha(op),
-								FlexShrink:     0,
+								FlexShrink:     core.NoShrink,
 							}
 						},
 						Children: []core.Node{
@@ -683,7 +683,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 							Width:      core.Pt(13),
 							Height:     core.Pt(13),
 							Color:      p.Warning.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -721,7 +721,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 							Width:      core.Pt(13),
 							Height:     core.Pt(13),
 							Color:      p.TextMuted,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -767,7 +767,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 									Width:      core.Pt(13),
 									Height:     core.Pt(13),
 									Color:      p.Removed.Fg,
-									FlexShrink: 0,
+									FlexShrink: core.NoShrink,
 								},
 							},
 							core.Text{
@@ -867,7 +867,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 									Width:      core.Pt(13),
 									Height:     core.Pt(13),
 									Color:      p.Removed.Fg,
-									FlexShrink: 0,
+									FlexShrink: core.NoShrink,
 								},
 							},
 							core.Text{
@@ -929,7 +929,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 							Width:      core.Pt(13),
 							Height:     core.Pt(13),
 							Color:      p.Removed.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -972,7 +972,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 							Height:       core.Pt(6),
 							CornerRadius: 3,
 							Background:   p.Changed.Fg,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					core.Text{
@@ -999,7 +999,7 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 		Style: core.Style{
 			Direction:  core.Row,
 			AlignItems: core.AlignCenter,
-			FlexShrink: 0,
+			FlexShrink: core.NoShrink,
 		},
 		Children: []core.Node{chipContent},
 	}
@@ -1389,7 +1389,7 @@ func AgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 			p := theme.PaletteFor(darkMemo.Get().dark)
 			return dockedStyle(cx, core.Style{
 				Width:       core.Pt(380),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -1508,7 +1508,7 @@ func agentReadyToReviewBanner(ed *Editor, p theme.Palette, count int) core.Node 
 					Height:       core.Pt(8),
 					CornerRadius: 4,
 					Background:   p.Accent.Fg,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 			},
 			core.Text{
@@ -1616,7 +1616,7 @@ func agentTurnView(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn Agent
 						FontWeight: 600,
 						Color:      p.Agent.Fg,
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 					},
 				},
 				core.View{
@@ -1630,7 +1630,7 @@ func agentTurnView(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn Agent
 						Background:     stateBg,
 						BorderWidth:    1,
 						BorderColor:    stateEdge,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
@@ -1774,7 +1774,7 @@ func agentTurnView(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn Agent
 										Width:      core.Pt(13),
 										Height:     core.Pt(13),
 										Color:      p.TextMuted,
-										FlexShrink: 0,
+										FlexShrink: core.NoShrink,
 									},
 								},
 								core.Text{
@@ -1865,7 +1865,7 @@ func agentTurnView(ed *Editor, rev *core.Signal[uint64], turnIdx int, turn Agent
 						Height:       core.Pt(7),
 						CornerRadius: 4,
 						Background:   p.Agent.Fg,
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				},
 				core.Text{
@@ -2085,7 +2085,7 @@ func agentContextChip(p theme.Palette, testID string, dotColor core.Color, label
 					Height:       core.Pt(6),
 					CornerRadius: 2,
 					Background:   dotColor,
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 			},
 			core.Text{
@@ -2242,7 +2242,7 @@ func agentLimitReachedCard(ed *Editor, p theme.Palette) core.Node {
 							Width:      core.Pt(14),
 							Height:     core.Pt(14),
 							Color:      p.Removed.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -2296,7 +2296,7 @@ func agentQueuedRequestsView(ed *Editor, queued []AgentQueuedRequest, limitReach
 			core.View{
 				Style: core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					Gap:        2,
 				},
@@ -2385,7 +2385,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				Background:     p.Added.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -2407,7 +2407,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				CornerRadius: 8,
 				BorderWidth:  2,
 				BorderColor:  p.Agent.Fg,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 		}
 	case AgentStepWaiting:
@@ -2420,7 +2420,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				Background:     p.Warning.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -2443,7 +2443,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				Background:     p.Warning.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{
@@ -2467,7 +2467,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				BorderColor:    p.TextFaint,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -2490,7 +2490,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				Background:     p.Removed.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -2512,7 +2512,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				CornerRadius: 8,
 				BorderWidth:  1.5,
 				BorderColor:  p.LineRaised,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 		}
 	}
@@ -2537,7 +2537,7 @@ func agentStepRow(turnIdx, stepIdx int, step AgentStep, p theme.Palette) core.No
 				Content: label,
 				Style: core.Style{
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					FontSize:   12.5,
 					Color:      textCol,
@@ -2655,7 +2655,7 @@ func agentRewindPopoverView(ed *Editor, rev *core.Signal[uint64], turnID string,
 								BorderWidth:  4,
 								BorderColor:  p.Accent.Fg,
 								Background:   p.Raised,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						}
 						return core.Style{
@@ -2664,14 +2664,14 @@ func agentRewindPopoverView(ed *Editor, rev *core.Signal[uint64], turnID string,
 							CornerRadius: 7,
 							BorderWidth:  1.5,
 							BorderColor:  p.TextFaint,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						}
 					},
 				},
 				core.View{
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						Gap:        2,
 					},
@@ -2818,7 +2818,7 @@ func agentRewindBannerView(ed *Editor, rev *core.Signal[uint64], p theme.Palette
 				Style: core.Style{
 					Padding:    core.Edges{Left: 12, Right: 12, Top: 8},
 					Background: p.Panel,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					core.View{
@@ -2845,7 +2845,7 @@ func agentRewindBannerView(ed *Editor, rev *core.Signal[uint64], p theme.Palette
 									Width:      core.Pt(15),
 									Height:     core.Pt(15),
 									Color:      p.TextMuted,
-									FlexShrink: 0,
+									FlexShrink: core.NoShrink,
 								},
 							},
 							core.Text{
@@ -2860,7 +2860,7 @@ func agentRewindBannerView(ed *Editor, rev *core.Signal[uint64], p theme.Palette
 								},
 								Style: core.Style{
 									FlexGrow:   1,
-									FlexShrink: 1,
+									FlexShrink: core.Shrink(1),
 									MinWidth:   core.Pt(0),
 									FontSize:   12,
 									Color:      p.TextPrimary,
@@ -2881,7 +2881,7 @@ func agentRewindBannerView(ed *Editor, rev *core.Signal[uint64], p theme.Palette
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifyCenter,
 									Background:     p.LineRaised,
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 									FocusVisible:   p.FocusRing(2),
 								},
 								OnPress: func(core.PressEvent) {
@@ -2973,7 +2973,7 @@ func ConnectAgentDialogView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 									BorderWidth:  5,
 									BorderColor:  p.Accent.Fg,
 									Background:   dotBg,
-									FlexShrink:   0,
+									FlexShrink:   core.NoShrink,
 								}
 							}
 							return core.Style{
@@ -2982,14 +2982,14 @@ func ConnectAgentDialogView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 								CornerRadius: 8,
 								BorderWidth:  1.5,
 								BorderColor:  p.TextFaint,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							}
 						},
 					},
 					core.View{
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							Gap:        3,
 						},
@@ -3024,7 +3024,7 @@ func ConnectAgentDialogView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 									BorderColor:    p.Added.Edge,
 									AlignItems:     core.AlignCenter,
 									JustifyContent: core.JustifyCenter,
-									FlexShrink:     0,
+									FlexShrink:     core.NoShrink,
 								},
 								Children: []core.Node{
 									core.Text{
@@ -3419,7 +3419,7 @@ func ConnectAgentDialogView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 													Height:       core.Pt(7),
 													CornerRadius: 4,
 													Background:   col,
-													FlexShrink:   0,
+													FlexShrink:   core.NoShrink,
 												}
 											},
 										},

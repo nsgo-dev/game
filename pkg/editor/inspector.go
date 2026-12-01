@@ -688,7 +688,7 @@ func renderInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 							Borders:        core.Edges{Bottom: 1},
 							BorderColor:    hdrSpec.Line,
 							Gap:            8,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Text{
@@ -875,7 +875,7 @@ func layerInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], la
 							Height:       core.Pt(6),
 							CornerRadius: 3,
 							Background:   colors.Warn(),
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					}, tip)
 				},
@@ -930,7 +930,7 @@ func layerInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], la
 				},
 			},
 			core.View{
-				Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{control},
 			},
 		}
@@ -1241,7 +1241,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 						Height:       core.Pt(6),
 						CornerRadius: 3,
 						Background:   colors.Warn(),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				}, ovTip)
 			},
@@ -1291,7 +1291,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 			MaxLines: 1,
 			Style: core.Style{
 				Width:      core.Pt(68),
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 				FontSize:   12,
 				Color:      spec.TextMuted,
 			},
@@ -1305,7 +1305,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 		return core.View{
 			Style: core.Style{
 				Width:      core.Pt(68),
-				FlexShrink: 0,
+				FlexShrink: core.NoShrink,
 				Direction:  core.Row,
 				AlignItems: core.AlignCenter,
 				Gap:        4,
@@ -1324,12 +1324,12 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				AlignItems: core.AlignCenter,
 				Gap:        4,
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 			},
 			Children: []core.Node{
 				core.View{
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{control},
 				},
 				overrideRevertBtn(overrideKey, label),
@@ -1344,7 +1344,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 			Content:  label,
 			MaxLines: 1,
 			Style: core.Style{
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				FontSize:   12,
 				Color:      spec.TextMuted,
 			},
@@ -1364,7 +1364,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 			Children: []core.Node{
 				labelCell,
 				core.View{
-					Style:    core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 					Children: []core.Node{controlWithRevert(overrideKey, label, control)},
 				},
 			},
@@ -1386,7 +1386,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				Content:  label,
 				MaxLines: 1,
 				Style: core.Style{
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					FontSize:   12,
 					Color:      spec.TextMuted,
 				},
@@ -1415,7 +1415,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 			core.Style{
 				Height:     core.Pt(28),
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 			},
 			core.Text{
@@ -1435,7 +1435,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 			lbl = core.View{
 				Style: core.Style{
 					Width:      core.Pt(68),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 				},
@@ -1510,7 +1510,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				})
 			}
 			rowCtrl = core.View{
-				Style: core.Style{Gap: 3, FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+				Style: core.Style{Gap: 3, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Children: []core.Node{
 					rowCtrl,
 					core.Show{
@@ -1562,7 +1562,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 					Direction:  core.Row,
 					AlignItems: core.AlignCenter,
 					FlexGrow:   1,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 					Gap:        10,
 				},
@@ -1572,14 +1572,14 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 							Width:        core.Pt(28),
 							Height:       core.Pt(28),
 							CornerRadius: 7,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 							Background:   objectSwatchColor(spec, objInit),
 						},
 					},
 					core.View{
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							Gap:        2,
 						},
@@ -1658,7 +1658,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				},
 				Style: core.Style{
 					FlexGrow:         1,
-					FlexShrink:       1,
+					FlexShrink:       core.Shrink(1),
 					MinWidth:         core.Pt(0),
 					Height:           core.Pt(26),
 					FontSize:         12,
@@ -1710,7 +1710,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 					Content:  ed.T("inspector.name"),
 					MaxLines: 1,
 					Style: core.Style{
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						FontSize:   12,
 						Color:      spec.TextMuted,
 					},
@@ -1833,7 +1833,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 									TestID:   "inspector-object-scene",
 									Content:  info.SourceScene,
 									MaxLines: 1,
-									Style:    core.Style{FontSize: 11, Color: spec.TextSecondary, FlexGrow: 1, FlexShrink: 1},
+									Style:    core.Style{FontSize: 11, Color: spec.TextSecondary, FlexGrow: 1, FlexShrink: core.Shrink(1)},
 								},
 							},
 						},
@@ -2566,13 +2566,13 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 						}
 						lblInner := inspectorScrubHandle(
 							ed, cfg.TestID+"-scrub", "", cfg.Scrub, disabled,
-							core.Style{Height: core.Pt(28), FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+							core.Style{Height: core.Pt(28), FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 							core.Text{Content: key, MaxLines: 1, Style: core.Style{FontSize: 12, Color: spec.TextMuted}},
 						)
 						lbl := labelWithOverride(ovKey, lblInner)
 						if isLocal {
 							lbl = core.View{
-								Style:    core.Style{Width: core.Pt(68), FlexShrink: 0, Direction: core.Row, AlignItems: core.AlignCenter},
+								Style:    core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter},
 								Children: []core.Node{lblInner},
 							}
 						}
@@ -2604,13 +2604,13 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 						}
 						lblInner := inspectorScrubHandle(
 							ed, cfg.TestID+"-scrub", "", cfg.Scrub, disabled,
-							core.Style{Height: core.Pt(28), FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0)},
+							core.Style{Height: core.Pt(28), FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 							core.Text{Content: key, MaxLines: 1, Style: core.Style{FontSize: 12, Color: spec.TextMuted}},
 						)
 						lbl := labelWithOverride(ovKey, lblInner)
 						if isLocal {
 							lbl = core.View{
-								Style:    core.Style{Width: core.Pt(68), FlexShrink: 0, Direction: core.Row, AlignItems: core.AlignCenter},
+								Style:    core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter},
 								Children: []core.Node{lblInner},
 							}
 						}
@@ -2635,7 +2635,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 						lbl := labelWithOverride(ovKey, withTooltip(core.Text{
 							Content:  key,
 							MaxLines: 1,
-							Style:    core.Style{FlexShrink: 1, FontSize: 12, Color: spec.TextMuted},
+							Style:    core.Style{FlexShrink: core.Shrink(1), FontSize: 12, Color: spec.TextMuted},
 						}, ""))
 						if isLocal {
 							lbl = plainLabel(key, "", "")
@@ -2784,7 +2784,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 							TestID:   labelID,
 							Content:  field.Name,
 							MaxLines: 1,
-							Style:    core.Style{FlexShrink: 1, FontSize: 12, Color: spec.TextMuted},
+							Style:    core.Style{FlexShrink: core.Shrink(1), FontSize: 12, Color: spec.TextMuted},
 						}, tip))
 						if isLocal {
 							lbl = plainLabel(field.Name, labelID, tip)
@@ -2956,7 +2956,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 							TestID:   labelID,
 							Content:  fk,
 							MaxLines: 1,
-							Style:    core.Style{FlexShrink: 1, FontSize: 12, Color: spec.TextMuted},
+							Style:    core.Style{FlexShrink: core.Shrink(1), FontSize: 12, Color: spec.TextMuted},
 						}, ""))
 						if isLocal {
 							lbl = plainLabel(fk, labelID, "")

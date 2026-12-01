@@ -199,7 +199,7 @@ func (a *app) view() core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.View{
 		StyleFunc: func() core.Style {
-			return core.Style{Width: core.Pct(100), Height: core.Pct(100), FlexGrow: 1, FlexShrink: 1, Background: colors.Background(), Color: colors.Text()}
+			return core.Style{Width: core.Pct(100), Height: core.Pct(100), FlexGrow: 1, FlexShrink: core.Shrink(1), Background: colors.Background(), Color: colors.Text()}
 		},
 		Children: []core.Node{
 			core.Show{
@@ -284,7 +284,7 @@ func (a *app) shell(cx *core.Scope) core.Node {
 			})
 		}})
 	}
-	return core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+	return core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1)}, Children: []core.Node{
 		core.View{
 			StyleFunc: func() core.Style {
 				return core.Style{Width: core.Pt(200), Padding: core.All(12), Gap: 4, Background: colors.Surface(), BorderColor: colors.Border(), BorderWidth: 0}
@@ -293,14 +293,14 @@ func (a *app) shell(cx *core.Scope) core.Node {
 				core.Text{ContentFunc: a.heading, Style: ui.TypeTitle.Merge(core.Style{Padding: core.Symmetric(8, 8)}), Role: core.RoleHeader},
 			}, nav...),
 		},
-		core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, Children: []core.Node{
+		core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)}, Children: []core.Node{
 			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, Padding: core.Symmetric(10, 20)}, Children: []core.Node{
 				core.View{Style: core.Style{FlexGrow: 1}},
 				ui.Textf(func() string { return locales.SignedInAs(cx, a.operator()) }, 13, 0, colors.Muted),
 				ui.Button{Text: locales.SignOut(cx), Variant: ui.ButtonOutline, Size: ui.SizeSmall, OnPress: a.signOut, TestID: "signout"},
 			}},
 			core.View{Style: core.Style{Padding: core.Symmetric(0, 20)}, Children: []core.Node{a.noticeBar()}},
-			ui.ScrollView{Style: core.Style{FlexGrow: 1, FlexShrink: 1}, ContentStyle: core.Style{Padding: core.All(20), Gap: 16}, Children: []core.Node{
+			ui.ScrollView{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)}, ContentStyle: core.Style{Padding: core.All(20), Gap: 16}, Children: []core.Node{
 				core.Dynamic(func(cx *core.Scope) core.Node {
 					switch a.page.Get() {
 					case pageSignIn:
@@ -337,7 +337,7 @@ func (a *app) noticeBar() core.Node {
 					return core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, Padding: core.Symmetric(8, 12), CornerRadius: 6, Background: colors.Inset()}
 				},
 				Children: []core.Node{
-					core.Text{ContentFunc: a.notice.Get, Style: core.Style{FlexGrow: 1, FlexShrink: 1}, TestID: "notice"},
+					core.Text{ContentFunc: a.notice.Get, Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)}, TestID: "notice"},
 					ui.Button{Text: locales.Dismiss(cx), Variant: ui.ButtonGhost, Size: ui.SizeSmall, OnPress: func() { a.notice.Set("") }},
 				},
 			}

@@ -263,7 +263,7 @@ func objectContextMenuItems(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 							Height:       core.Pt(7),
 							CornerRadius: 2,
 							Background:   dotColor,
-							FlexShrink:   0,
+							FlexShrink:   core.NoShrink,
 						},
 					},
 					Trailing: core.Text{

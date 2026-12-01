@@ -139,7 +139,7 @@ func dtReviewHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *
 				Style: core.Style{
 					Height:       core.Pt(specRowHeight),
 					MinWidth:     core.Pt(specRowHeight),
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 					Direction:    core.Row,
 					AlignItems:   core.AlignCenter,
 					Gap:          specSpace8,
@@ -189,7 +189,7 @@ func dtReviewHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *
 					Width:      core.Pt(1),
 					Height:     core.Pt(20),
 					Background: p.Line,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.Text{
@@ -199,7 +199,7 @@ func dtReviewHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *
 					FontSize:   14,
 					FontWeight: core.FontWeightSemibold,
 					Color:      p.TextPrimary,
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 		}
@@ -212,7 +212,7 @@ func dtReviewHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *
 				Style: core.Style{
 					FontSize:   12.5,
 					Color:      p.TextFaint,
-					FlexShrink: 1,
+					FlexShrink: core.Shrink(1),
 					MinWidth:   core.Pt(0),
 				},
 			})
@@ -249,7 +249,7 @@ func dtReviewHeaderView(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *
 			TestID: "dt-review-header",
 			Style: core.Style{
 				Height:      core.Pt(specHeaderHeight),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Gap:         specSpace12,
@@ -318,7 +318,7 @@ func dtReviewLeftSidebar(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev 
 						MaxLines: 1,
 						Style: core.Style{
 							FlexGrow:   1,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 							MinWidth:   core.Pt(0),
 							FontFamily: core.FontMonospace,
 							FontSize:   11.5,
@@ -331,7 +331,7 @@ func dtReviewLeftSidebar(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev 
 						Style: core.Style{
 							FontSize:   11.5,
 							Color:      p.TextFaint,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 				},
@@ -346,7 +346,7 @@ func dtReviewLeftSidebar(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev 
 			TestID: "dt-review-sidebar",
 			Style: core.Style{
 				Width:       core.Pt(280),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Right: 1},
 				BorderColor: p.Line,
@@ -394,7 +394,7 @@ func dtReviewChecksCard(p theme.Palette, ed *Editor, checks []DataTableReviewChe
 				Background:   p.Warning.Fill,
 				BorderWidth:  1,
 				BorderColor:  p.Warning.Edge,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 			Children: []core.Node{
 				specIcon(lucide.TriangleAlert, 11, p.Warning.Fg),
@@ -440,7 +440,7 @@ func dtReviewChecksCard(p theme.Palette, ed *Editor, checks []DataTableReviewChe
 					Content: ch.Label,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontSize:   12.5,
 						Color:      p.TextMuted,
@@ -451,7 +451,7 @@ func dtReviewChecksCard(p theme.Palette, ed *Editor, checks []DataTableReviewChe
 					Style: core.Style{
 						FontSize:   12.5,
 						Color:      p.TextPrimary,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				},
 			},
@@ -657,7 +657,7 @@ func dtReviewToolbar(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *cor
 					Cursor:       core.CursorPointer,
 					Hover:        &core.Style{Background: p.Raised},
 					FocusVisible: p.FocusRing(-2),
-					FlexShrink:   0,
+					FlexShrink:   core.NoShrink,
 				},
 				OnChange: func(bool) {
 					ed.SetDataTableReviewFilter(cd.id)
@@ -702,7 +702,7 @@ func dtReviewToolbar(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *cor
 			Padding:     core.Symmetric(specSpace12, specSpace16),
 			Borders:     core.Edges{Bottom: 1},
 			BorderColor: p.Line,
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 		},
 		Children: []core.Node{
 			chipsView,
@@ -722,7 +722,7 @@ func dtReviewErrorBanner(p theme.Palette, ed *Editor, reviewRev *core.Memo[uint6
 			return core.View{
 				Style: core.Style{
 					Padding:    core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16},
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 				Children: []core.Node{
 					specStatusBanner(p, "dt-review-error", false, "", func() string {
@@ -740,7 +740,7 @@ func dtReviewErrorBanner(p theme.Palette, ed *Editor, reviewRev *core.Memo[uint6
 
 func dtReviewColumnWidth(col DataTableReviewColumn, deltaCount int) core.Style {
 	if col.IsPrimary {
-		return core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(140)}
+		return core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(140)}
 	}
 	if col.HasDelta {
 		w := core.Points(132)
@@ -750,12 +750,12 @@ func dtReviewColumnWidth(col DataTableReviewColumn, deltaCount int) core.Style {
 		if col.Name == "price" {
 			w = 156
 		}
-		return core.Style{Width: core.Pt(w), FlexShrink: 0}
+		return core.Style{Width: core.Pt(w), FlexShrink: core.NoShrink}
 	}
 	if col.Kind == datatable.KindNumber {
-		return core.Style{Width: core.Pt(56), FlexShrink: 0}
+		return core.Style{Width: core.Pt(56), FlexShrink: core.NoShrink}
 	}
-	return core.Style{Width: core.Pt(96), FlexShrink: 0}
+	return core.Style{Width: core.Pt(96), FlexShrink: core.NoShrink}
 }
 
 func dtReviewTable(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *core.Memo[uint64], dropHint *core.Signal[dtReviewDropHint]) core.Node {
@@ -784,7 +784,7 @@ func dtReviewTable(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *core.
 		headCells = append(headCells, core.View{
 			Role:  core.RoleColumnHeader,
 			Label: ed.T("dtReview.colOrder"),
-			Style: core.Style{Width: core.Pt(20), FlexShrink: 0},
+			Style: core.Style{Width: core.Pt(20), FlexShrink: core.NoShrink},
 		})
 		for _, col := range cols {
 			c := col
@@ -858,7 +858,7 @@ func dtReviewTable(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *core.
 		headCells = append(headCells, core.View{
 			Role:  core.RoleColumnHeader,
 			Label: ed.T("dtReview.colAction"),
-			Style: core.Style{Width: core.Pt(76), FlexShrink: 0},
+			Style: core.Style{Width: core.Pt(76), FlexShrink: core.NoShrink},
 		})
 
 		headerRow := core.View{
@@ -866,7 +866,7 @@ func dtReviewTable(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *core.
 			Role:   core.RoleRow,
 			Style: core.Style{
 				Height:      core.Pt(32),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Direction:   core.Row,
 				AlignItems:  core.AlignCenter,
 				Gap:         specSpace8,
@@ -984,7 +984,7 @@ func dtReviewDataRow(
 
 	gripCell := core.View{
 		Role:  core.RoleCell,
-		Style: core.Style{Width: core.Pt(20), FlexShrink: 0},
+		Style: core.Style{Width: core.Pt(20), FlexShrink: core.NoShrink},
 		Children: []core.Node{
 			dragdrop.Source{
 				View: core.View{Children: []core.Node{gripBtn}},
@@ -1029,7 +1029,7 @@ func dtReviewDataRow(
 			nameStyle := core.Style{
 				FontSize:   12.5,
 				Color:      p.TextPrimary,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 			}
 			if rec.Changed && rec.Reverted {
@@ -1043,7 +1043,7 @@ func dtReviewDataRow(
 						Height:       core.Pt(7),
 						CornerRadius: 2,
 						Background:   dtReviewKindDotColor(p, rec.KindTag),
-						FlexShrink:   0,
+						FlexShrink:   core.NoShrink,
 					},
 				})
 			}
@@ -1059,7 +1059,7 @@ func dtReviewDataRow(
 					Style: core.Style{
 						FontSize:   11.5,
 						Color:      p.TextFaint,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				})
 			}
@@ -1153,7 +1153,7 @@ func dtReviewDataRow(
 		Role: core.RoleCell,
 		Style: core.Style{
 			Width:          core.Pt(76),
-			FlexShrink:     0,
+			FlexShrink:     core.NoShrink,
 			Direction:      core.Row,
 			JustifyContent: core.JustifyEnd,
 			AlignItems:     core.AlignCenter,
@@ -1562,7 +1562,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 					Content: strconv.Itoa(ln.Line),
 					Style: core.Style{
 						Width:       core.Pt(32),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						TextAlign:   core.TextAlignEnd,
 						FontFamily:  core.FontMonospace,
 						FontSize:    11.5,
@@ -1574,7 +1574,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 					Content: ln.Sign,
 					Style: core.Style{
 						Width:      core.Pt(14),
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 						FontFamily: core.FontMonospace,
 						FontSize:   11.5,
 						Color:      fg,
@@ -1584,7 +1584,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 					Content: ln.Text,
 					Style: core.Style{
 						FlexGrow:   1,
-						FlexShrink: 1,
+						FlexShrink: core.Shrink(1),
 						MinWidth:   core.Pt(0),
 						FontFamily: core.FontMonospace,
 						FontSize:   11.5,
@@ -1599,7 +1599,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 					Style: core.Style{
 						FontSize:   11,
 						Color:      p.TextFaint,
-						FlexShrink: 0,
+						FlexShrink: core.NoShrink,
 					},
 				})
 			}
@@ -1621,7 +1621,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 			TestID: "dt-review-yaml-pane",
 			Style: core.Style{
 				Width:       core.Pt(360),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				Background:  p.Panel,
 				Borders:     core.Edges{Left: 1},
 				BorderColor: p.Line,
@@ -1631,7 +1631,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 					TestID: "dt-review-yaml-header",
 					Style: core.Style{
 						Height:      core.Pt(specHeaderHeight),
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 						Direction:   core.Row,
 						AlignItems:  core.AlignCenter,
 						Gap:         6,
@@ -1675,7 +1675,7 @@ func dtReviewRightYAML(cx *core.Scope, p theme.Palette, ed *Editor, reviewRev *c
 						Borders:     core.Edges{Top: 1},
 						BorderColor: p.Line,
 						Gap:         specSpace4,
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{

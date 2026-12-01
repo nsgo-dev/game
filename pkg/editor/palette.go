@@ -556,7 +556,7 @@ func (e *Editor) buildPaletteItemsForUI(cx *core.Scope, files []ProjectFile, que
 				},
 				MaxLines:      1,
 				EllipsizeMode: core.EllipsizeTail,
-				Style:         core.Style{FontSize: 12, MaxWidth: core.Pt(240), FlexShrink: 1},
+				Style:         core.Style{FontSize: 12, MaxWidth: core.Pt(240), FlexShrink: core.Shrink(1)},
 				StyleFunc: func() core.Style {
 					return core.Style{Color: e.Palette(cx).Agent.Fg}
 				},

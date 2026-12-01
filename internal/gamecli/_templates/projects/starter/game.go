@@ -47,7 +47,7 @@ func Root(cx *core.Scope) core.Node {
 	return core.View{
 		Style: core.Style{
 			FlexGrow:   1,
-			FlexShrink: 1,
+			FlexShrink: core.Shrink(1),
 			Background: core.RGB(0x0f172a),
 		},
 		Children: []core.Node{

@@ -74,7 +74,7 @@ func agentTurnSection(cx *core.Scope, ed *Editor, p theme.Palette, snap AgentTur
 							Background:     p.Added.Fill,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 						},
 						Children: []core.Node{
 							core.Canvas{
@@ -91,7 +91,7 @@ func agentTurnSection(cx *core.Scope, ed *Editor, p theme.Palette, snap AgentTur
 						Style: core.Style{
 							FontSize:   12,
 							Color:      p.TextFaint,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 					},
 				},
@@ -356,7 +356,7 @@ func agentTurnSummaryCard(cx *core.Scope, ed *Editor, p theme.Palette, snap Agen
 							FontSize:   11,
 							FontWeight: 500,
 							Color:      p.TextMuted,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 					},
 					core.View{
@@ -371,7 +371,7 @@ func agentTurnSummaryCard(cx *core.Scope, ed *Editor, p theme.Palette, snap Agen
 							Background:     p.Inset,
 							AlignItems:     core.AlignCenter,
 							JustifyContent: core.JustifyCenter,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							FocusVisible:   p.FocusRing(2),
 						},
 						OnPress: func(core.PressEvent) {
@@ -635,7 +635,7 @@ func agentTurnChangeRow(ed *Editor, p theme.Palette, idx int, ch AgentTurnChange
 					FontWeight: 600,
 					Color:      signColor,
 					Width:      core.Pt(10),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 				},
 			},
 			core.Text{
@@ -646,7 +646,7 @@ func agentTurnChangeRow(ed *Editor, p theme.Palette, idx int, ch AgentTurnChange
 					Color:          titleColor,
 					TextDecoration: deco,
 					FlexGrow:       1,
-					FlexShrink:     1,
+					FlexShrink:     core.Shrink(1),
 					MinWidth:       core.Pt(0),
 				},
 			},
@@ -662,7 +662,7 @@ func agentTurnChangeRow(ed *Editor, p theme.Palette, idx int, ch AgentTurnChange
 					Background:     p.Inset,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
-					FlexShrink:     0,
+					FlexShrink:     core.NoShrink,
 					FocusVisible:   p.FocusRing(2),
 				},
 				OnPress: func(core.PressEvent) {

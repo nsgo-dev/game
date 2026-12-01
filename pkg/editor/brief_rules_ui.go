@@ -401,7 +401,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 	p0 := curPalette()
 	return core.Scroll{
 		TestID: "editor-settings-brief-page",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinHeight: core.Pt(0)},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinHeight: core.Pt(0)},
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{Gap: 10, Padding: core.Edges{Right: 4, Bottom: 8}},
@@ -430,7 +430,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 							Children: []core.Node{
 								core.Text{
 									Content: loadErr.Error(),
-									Style:   core.Style{FontSize: 12, Color: p.Removed.Fg, FlexGrow: 1, FlexShrink: 1},
+									Style:   core.Style{FontSize: 12, Color: p.Removed.Fg, FlexGrow: 1, FlexShrink: core.Shrink(1)},
 								},
 								ui.Button{
 									TestID:   "brief-reload",
@@ -496,7 +496,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 										},
 										StyleFunc: func() core.Style {
 											p := curPalette()
-											return core.Style{FontSize: 12, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: 1}
+											return core.Style{FontSize: 12, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: core.Shrink(1)}
 										},
 									},
 								},
@@ -546,7 +546,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 						Style: core.Style{Direction: core.Row, Gap: 14},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 6},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 6},
 								Children: []core.Node{
 									sectionLabel("settings.briefGenre", project.BriefSectionGenre),
 									chipSection(
@@ -569,7 +569,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 								},
 							},
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 6},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 6},
 								Children: []core.Node{
 									sectionLabel("settings.briefPlatforms", project.BriefSectionPlatforms),
 									chipSection(
@@ -643,7 +643,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 						Style: core.Style{Direction: core.Row, Gap: 14},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 6},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 6},
 								Children: []core.Node{
 									sectionLabel("settings.briefArtDirection", project.BriefSectionArtDirection,
 										basisSelect("brief-art-basis", "settings.briefArtBasisLabel", artBasisDraft.Get, artBasisDraft.Set)),
@@ -678,7 +678,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 								},
 							},
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 6},
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 6},
 								Children: []core.Node{
 									sectionLabel("settings.briefFeel", project.BriefSectionFeel,
 										basisSelect("brief-feel-basis", "settings.briefFeelBasisLabel", feelBasisDraft.Get, feelBasisDraft.Set)),
@@ -789,7 +789,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 											Children: []core.Node{
 												core.Text{
 													Content: desc,
-													Style:   core.Style{FontSize: 11.5, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: 1},
+													Style:   core.Style{FontSize: 11.5, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: core.Shrink(1)},
 												},
 												basisSelect(fmt.Sprintf("brief-target-basis-%d", i), "settings.briefTargetBasisLabel",
 													func() string { return t.Basis }, func(basis string) { setTargetBasis(t, basis) }),
@@ -998,7 +998,7 @@ func briefSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 								},
 								StyleFunc: func() core.Style {
 									p := curPalette()
-									return core.Style{FontSize: 12, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: 1}
+									return core.Style{FontSize: 12, Color: p.TextSecondary, FlexGrow: 1, FlexShrink: core.Shrink(1)}
 								},
 							},
 							core.Text{
@@ -1100,7 +1100,7 @@ func rulesSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 	p0 := curPalette()
 	return core.Scroll{
 		TestID: "editor-settings-rules-page",
-		Style:  core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinHeight: core.Pt(0)},
+		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinHeight: core.Pt(0)},
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{Gap: 10, Padding: core.Edges{Right: 4, Bottom: 8}},
@@ -1261,7 +1261,7 @@ func rulesSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 								Children: []core.Node{
 									core.Text{
 										Content: s.Reason,
-										Style:   core.Style{FontSize: 12, Color: p.TextMuted, FlexGrow: 1, FlexShrink: 1},
+										Style:   core.Style{FontSize: 12, Color: p.TextMuted, FlexGrow: 1, FlexShrink: core.Shrink(1)},
 									},
 									ui.Button{
 										TestID:   "rules-suggestion-add-" + s.ID,
@@ -1342,7 +1342,7 @@ func docReviewCardView(p theme.Palette, ed *Editor, r DocReview, disabled func()
 				Children: []core.Node{
 					core.Text{
 						Content: ed.T("settings.reviewPending", l10n.Param("summary", r.Summary)),
-						Style:   core.Style{FontSize: 12, FontWeight: 600, Color: p.TextPrimary, FlexGrow: 1, FlexShrink: 1},
+						Style:   core.Style{FontSize: 12, FontWeight: 600, Color: p.TextPrimary, FlexGrow: 1, FlexShrink: core.Shrink(1)},
 					},
 					core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
@@ -1520,7 +1520,7 @@ func settingsAgentCardView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64],
 			p := curPalette()
 			return core.Style{
 				Width:       core.Pt(272),
-				FlexShrink:  0,
+				FlexShrink:  core.NoShrink,
 				MinHeight:   core.Pt(0),
 				Overflow:    core.Hidden,
 				Background:  p.Panel,

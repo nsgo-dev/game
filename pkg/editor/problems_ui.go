@@ -23,7 +23,7 @@ func problemAlertIcon(col core.Color, size core.Points) core.Node {
 // reactive color callback so live Dark ↔ Light theme switches repaint without remounting.
 func problemAlertIconFunc(colorFunc func() core.Color, size core.Points) core.Node {
 	return core.Canvas{
-		Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: 0},
+		Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink},
 		Draw: func(d *core.Drawing, sz core.Size) {
 			col := colorFunc()
 			w, h := float32(sz.Width), float32(sz.Height)
@@ -187,7 +187,7 @@ func ProblemsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 							FontSize:   11.5,
 							FontWeight: core.FontWeightSemibold,
 							Color:      locColor,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -197,7 +197,7 @@ func ProblemsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 							Color:      p.TextSecondary,
 							FlexGrow:   1,
 							MinWidth:   core.Pt(0),
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 					},
 				},
@@ -216,7 +216,7 @@ func ProblemsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 						BorderWidth: 1,
 						BorderColor: p.Agent.Edge,
 						Color:       p.Agent.Fg,
-						FlexShrink:  0,
+						FlexShrink:  core.NoShrink,
 					},
 					OnPress: func() {
 						ed.report(ed.ShowProblem(item))
@@ -229,7 +229,7 @@ func ProblemsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Nod
 				Label:   ed.T("problems.ignore"),
 				Variant: specBtnGhost,
 				Compact: true,
-				Style:   core.Style{FlexShrink: 0},
+				Style:   core.Style{FlexShrink: core.NoShrink},
 				OnPress: func() {
 					ed.IgnoreProblem(item)
 				},
@@ -801,7 +801,7 @@ func ProblemAgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 				TestID: "problem-agent-panel",
 				Style: dockedStyle(cx, core.Style{
 					Width:      core.Pt(380),
-					FlexShrink: 0,
+					FlexShrink: core.NoShrink,
 					Borders:    core.Edges{Left: 1},
 				}),
 				StyleFunc: func() core.Style {
@@ -819,7 +819,7 @@ func ProblemAgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 							Height:     core.Pt(44),
 							Padding:    core.Symmetric(0, 14),
 							Borders:    core.Edges{Bottom: 1},
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 						StyleFunc: func() core.Style {
 							return core.Style{BorderColor: ed.Palette(cx).Line}
@@ -881,7 +881,7 @@ func ProblemAgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64])
 							Gap:        8,
 							Padding:    core.All(12),
 							Borders:    core.Edges{Top: 1},
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 						StyleFunc: func() core.Style {
 							return core.Style{BorderColor: ed.Palette(cx).Line}

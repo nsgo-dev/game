@@ -121,7 +121,7 @@ func row(nodes ...core.Node) core.Node {
 
 // grow wraps n so it takes the row's free space.
 func grow(n core.Node) core.Node {
-	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(120)}, Children: []core.Node{n}}
+	return core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(120)}, Children: []core.Node{n}}
 }
 
 // cells is one row of a table: texts in equal columns, then its actions.
@@ -129,7 +129,7 @@ func cells(cx *core.Scope, texts []string, actions ...core.Node) core.Node {
 	colors := ui.ColorsOf(cx)
 	var nodes []core.Node
 	for _, t := range texts {
-		nodes = append(nodes, core.Text{Content: t, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0)})})
+		nodes = append(nodes, core.Text{Content: t, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0)})})
 	}
 	nodes = append(nodes, actions...)
 	return core.View{
@@ -146,7 +146,7 @@ func header(cx *core.Scope, names ...string) core.Node {
 	var nodes []core.Node
 	for _, n := range names {
 		nodes = append(nodes, core.Text{Content: n, StyleFunc: func() core.Style {
-			return ui.TypeCaption.Merge(core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), Color: colors.Muted()})
+			return ui.TypeCaption.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), Color: colors.Muted()})
 		}})
 	}
 	return core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: nodes}

@@ -41,7 +41,7 @@ overlay.WrapLoop(loop)
 loop.Run(cx)
 
 return core.View{
-	Style: core.Style{FlexGrow: 1, FlexShrink: 1},
+	Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 	Children: []core.Node{
 		gameCanvas,
 		overlay.View(cx), // 在 -tags release 下返回 nil

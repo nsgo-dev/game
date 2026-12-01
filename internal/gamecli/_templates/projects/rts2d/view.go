@@ -103,7 +103,7 @@ func (g *rootSkirmish) hudNow() hudState {
 
 func (g *rootSkirmish) view(cx *core.Scope) core.Node {
 	return core.View{
-		Style: core.Style{FlexGrow: 1, FlexShrink: 1, Background: core.RGB(0x0b1120), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x0b1120), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
 		Children: []core.Node{
 			g.topBar(),
 			g.battlefield(),
@@ -118,7 +118,7 @@ func (g *rootSkirmish) view(cx *core.Scope) core.Node {
 func (g *rootSkirmish) battlefield() core.Node {
 	return core.View{
 		TestID:      "battlefield",
-		Style:       core.Style{FlexGrow: 1, FlexShrink: 1},
+		Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1)},
 		OnLayout:    func(b core.Bounds) { g.viewSize = b.Size },
 		OnMouseDown: g.mouseDown,
 		OnMouseMove: g.mouseMove,

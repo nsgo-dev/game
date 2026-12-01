@@ -31,7 +31,7 @@ func moveAgentCardFocus(refs []*core.Ref, delta int) {
 
 func agentRunningSpinnerIcon(col core.Color) core.Node {
 	return core.Canvas{
-		Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: 0},
+		Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), FlexShrink: core.NoShrink},
 		Draw: func(d *core.Drawing, _ core.Size) {
 			d.SetStrokeColor(col).SetLineWidth(2).SetLineCap(core.CapRound)
 			d.BeginPath().Arc(8, 8, 6.2, -float32(math.Pi/2), float32(math.Pi), false).Stroke()
@@ -56,7 +56,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Height:         core.Pt(16),
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.View{
@@ -78,7 +78,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.Added.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -104,7 +104,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.Warning.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -127,7 +127,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.Warning.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.Text{
@@ -151,7 +151,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				BorderColor:    p.TextFaint,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -174,7 +174,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.LineRaised,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -197,7 +197,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.LineRaised,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -220,7 +220,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.LineRaised,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.View{
@@ -243,7 +243,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				Background:     p.Removed.Fill,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifyCenter,
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 			},
 			Children: []core.Node{
 				core.SVGView{
@@ -265,7 +265,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 				CornerRadius: 8,
 				BorderWidth:  1.5,
 				BorderColor:  p.LineRaised,
-				FlexShrink:   0,
+				FlexShrink:   core.NoShrink,
 			},
 		}
 	}
@@ -324,7 +324,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 		core.View{
 			Style: core.Style{
 				FlexGrow:   1,
-				FlexShrink: 1,
+				FlexShrink: core.Shrink(1),
 				MinWidth:   core.Pt(0),
 				Gap:        4,
 			},
@@ -341,7 +341,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 			Focusable: func() bool { return true },
 			Style: core.Style{
 				Height:         core.Pt(28),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Padding:        core.Symmetric(0, 8),
 				CornerRadius:   6,
 				AlignItems:     core.AlignCenter,
@@ -372,7 +372,7 @@ func agentLiveStepRow(ed *Editor, turnIdx, stepIdx int, step AgentStep, p theme.
 			Focusable: func() bool { return true },
 			Style: core.Style{
 				Height:         core.Pt(28),
-				FlexShrink:     0,
+				FlexShrink:     core.NoShrink,
 				Padding:        core.Symmetric(0, 8),
 				CornerRadius:   6,
 				AlignItems:     core.AlignCenter,
@@ -498,7 +498,7 @@ func agentPermissionCardView(
 						Background:     hintBg,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifyCenter,
-						FlexShrink:     0,
+						FlexShrink:     core.NoShrink,
 					},
 					Children: []core.Node{
 						core.Text{
@@ -573,7 +573,7 @@ func agentPermissionCardView(
 							Width:      core.Pt(14),
 							Height:     core.Pt(14),
 							Color:      p.Warning.Fg,
-							FlexShrink: 0,
+							FlexShrink: core.NoShrink,
 						},
 					},
 					core.Text{
@@ -583,7 +583,7 @@ func agentPermissionCardView(
 							FontSize:   13.5,
 							FontWeight: 600,
 							Color:      p.Warning.Fg,
-							FlexShrink: 1,
+							FlexShrink: core.Shrink(1),
 						},
 					},
 				},
@@ -830,7 +830,7 @@ func agentWorkingFooterView(cx *core.Scope, ed *Editor, p theme.Palette, addDraf
 			Borders:     core.Edges{Top: 1},
 			BorderColor: p.Line,
 			Background:  p.Panel,
-			FlexShrink:  0,
+			FlexShrink:  core.NoShrink,
 		},
 		Children: []core.Node{
 			SpecFocusWithinCard{
@@ -884,7 +884,7 @@ func agentWorkingFooterView(cx *core.Scope, ed *Editor, p theme.Palette, addDraf
 							Gap:            6,
 							CornerRadius:   8,
 							Background:     p.LineRaised,
-							FlexShrink:     0,
+							FlexShrink:     core.NoShrink,
 							FocusVisible:   p.FocusRing(2),
 						},
 						OnPress: func(core.PressEvent) {
@@ -967,7 +967,7 @@ func agentStatusBarActivityView(cx *core.Scope, ed *Editor, rev *core.Signal[uin
 								Height:       core.Pt(6),
 								CornerRadius: 3,
 								Background:   dotColor,
-								FlexShrink:   0,
+								FlexShrink:   core.NoShrink,
 							},
 						},
 						core.Text{
