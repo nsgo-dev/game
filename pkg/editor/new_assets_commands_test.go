@@ -306,6 +306,17 @@ func TestTilemapSetupUIPointsLayerAtNewTilesetFileAndCollides(t *testing.T) {
 	app.Press("id:tileset-coll-solid")
 	app.Press("id:tileset-editor-save")
 	app.Press("id:tileset-editor-close")
+	tsBytes, err := os.ReadFile(filepath.Join(dir, "tilesets", "solid.tileset.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsDoc, err := tilemap.ParseTileset(tsBytes)
+	if err != nil {
+		t.Fatalf("ParseTileset: %v", err)
+	}
+	if !slices.ContainsFunc(tsDoc.Tiles, func(td tilemap.TileDoc) bool { return td.ID == 0 && td.Solid }) {
+		t.Fatalf("saved tileset does not mark tile 0 solid; status=%q\n%s", ed.Status, tsBytes)
+	}
 
 	// 3. Open tilemap setup UI for layer "ground", pick the new tileset file, configure 4x3 grid of 16x16 tiles, and add it.
 	runEditorCommand(t, app, ed, editor.CmdToolPaintTile)
@@ -356,6 +367,11 @@ func TestTilemapSetupUIPointsLayerAtNewTilesetFileAndCollides(t *testing.T) {
 	m := built.Layer("ground").Map
 	if m == nil {
 		t.Fatal("built ground layer has nil Map")
+	}
+	for col := 0; col < 4; col++ {
+		if m.TileFlagsAt(col, 2)&physics.TileSolid == 0 {
+			t.Fatalf("built ground cell (%d,2) flags=%v tile=%d, want solid; scene:\n%s", col, m.TileFlagsAt(col, 2), m.TileAt(0, col, 2), sceneBytes)
+		}
 	}
 
 	for name, grid := range map[string]physics.TileGrid{
