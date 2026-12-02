@@ -104,7 +104,7 @@ rows:
 		t.Fatalf("conflicts = %+v, want 1", cres.Conflicts)
 	}
 	c := cres.Conflicts[0]
-	if c.Kind != yamlmerge.ConflictField || c.Scope != "item" || c.Target != "rows[sword]" || c.Field != "damage" || c.Base != 12 || c.Ours != 15 || c.Theirs != 20 {
+	if c.Kind != yamlmerge.ConflictField || c.Scope != "item" || c.Target != "rows[sword]" || c.Field != "damage" || c.Base != int64(12) || c.Ours != int64(15) || c.Theirs != int64(20) {
 		t.Errorf("conflict = %+v", c)
 	}
 
@@ -255,7 +255,7 @@ components:
 		t.Fatalf("conflicts = %+v, want 1 (components.patrol.speed)", res.Conflicts)
 	}
 	c := res.Conflicts[0]
-	if c.Scope != "entry" || c.Target != "components.patrol" || c.Field != "speed" || c.Ours != 40 || c.Theirs != 28 {
+	if c.Scope != "entry" || c.Target != "components.patrol" || c.Field != "speed" || c.Base != int64(32) || c.Ours != int64(40) || c.Theirs != int64(28) {
 		t.Errorf("conflict = %+v", c)
 	}
 
