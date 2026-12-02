@@ -1,0 +1,190 @@
+package lightbake
+
+import (
+	"fmt"
+	"math"
+	"sync"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+)
+
+// BakeLightProbeGrid path-traces an L2 spherical-harmonic [render3d.LightProbeGrid] covering bounds
+// with lattice counts [nx, ny, nz] over scene's static geometry, static lights, emissive surfaces,
+// and sky, using deterministic per-probe RNG seeds.
+func BakeLightProbeGrid(bvh *BVH, scene *Scene, bounds math3d.AABB, counts [3]int, opts Options) (*render3d.LightProbeGrid, error) {
+	if scene == nil {
+		return nil, fmt.Errorf("lightbake: nil scene for probe grid bake")
+	}
+	opts, err := opts.normalized()
+	if err != nil {
+		return nil, err
+	}
+	grid, err := render3d.NewLightProbeGrid(bounds, counts[0], counts[1], counts[2])
+	if err != nil {
+		return nil, fmt.Errorf("lightbake: probe grid: %w", err)
+	}
+	materials := make([]Material, len(scene.Meshes))
+	for i := range scene.Meshes {
+		materials[i] = scene.Meshes[i].Material
+	}
+	var tris []bvhTriangle
+	if bvh != nil {
+		tris = bvh.tris
+	}
+	emissives, totalFlux := buildEmissiveTable(tris, materials)
+	rt := &rayTracer{
+		bvh:               bvh,
+		tris:              tris,
+		materials:         materials,
+		lights:            scene.Lights,
+		sky:               &scene.Sky,
+		emissives:         emissives,
+		totalEmissiveFlux: totalFlux,
+		opts:              opts,
+	}
+
+	nx, ny, nz := counts[0], counts[1], counts[2]
+	total := nx * ny * nz
+	idxCh := make(chan int, total)
+	for i := range total {
+		idxCh <- i
+	}
+	close(idxCh)
+
+	workers := min(opts.Workers, total)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range idxCh {
+				iz := idx / (nx * ny)
+				rem := idx % (nx * ny)
+				iy := rem / nx
+				ix := rem % nx
+				pos := grid.ProbePosition(ix, iy, iz)
+				rng := newTexelRNG(opts.Seed^0x517cc1b727220a95, uint64(ix), uint64(iy), uint64(iz))
+				grid.Probes[idx] = rt.bakeSingleProbe(pos, &rng)
+			}
+		}()
+	}
+	wg.Wait()
+	return grid, nil
+}
+
+// bakeSingleProbe integrates incoming radiance over the full 4π sphere at pos (including direct static
+// lights at pos plus multi-bounce path-traced environment radiance) and projects it onto L2 IrradianceSH.
+func (rt *rayTracer) bakeSingleProbe(pos math3d.Vec3, rng *texelRNG) render3d.IrradianceSH {
+	nRays := rt.opts.ProbeSamples
+	dOmega := float32(4 * math.Pi / float64(nRays))
+	goldenAngle := math.Pi * (3 - math.Sqrt(5))
+
+	var sh render3d.IrradianceSH
+
+	// 1. Add direct static lights visible from the probe position into SH.
+	for i := range rt.lights {
+		l := &rt.lights[i]
+		if l.Intensity <= 0 {
+			continue
+		}
+		var toLight math3d.Vec3
+		var maxT float32
+		var atten float32 = 1
+		switch l.Kind {
+		case LightDirectional:
+			toLight = l.Direction.Scale(-1)
+			if ll := toLight.Len(); ll > 1e-8 {
+				toLight = toLight.Scale(1 / ll)
+			} else {
+				continue
+			}
+			maxT = float32(math.Inf(1))
+		case LightPoint:
+			delta := l.Position.Sub(pos)
+			distSq := delta.LenSq()
+			if distSq <= 1e-12 {
+				continue
+			}
+			dist := float32(math.Sqrt(float64(distSq)))
+			toLight = delta.Scale(1 / dist)
+			// Clamp minimum probe-to-light distance so a probe placed near a point light never explodes SH energy.
+			atten = render3d.PointLightAttenuation(max(distSq, 0.25), l.Range)
+			if atten <= 0 {
+				continue
+			}
+			maxT = max(dist-rayNormalBias, shadowTMin)
+		case LightSpot:
+			delta := l.Position.Sub(pos)
+			distSq := delta.LenSq()
+			if distSq <= 1e-12 {
+				continue
+			}
+			dist := float32(math.Sqrt(float64(distSq)))
+			toLight = delta.Scale(1 / dist)
+			spotDir := l.Direction
+			if sl := spotDir.Len(); sl > 1e-8 {
+				spotDir = spotDir.Scale(1 / sl)
+			}
+			atten = render3d.PointLightAttenuation(max(distSq, 0.25), l.Range) * render3d.SpotConeAttenuation(spotDir, toLight, l.InnerConeAngle, l.OuterConeAngle)
+			if atten <= 0 {
+				continue
+			}
+			maxT = max(dist-rayNormalBias, shadowTMin)
+		}
+		if rt.bvh != nil && rt.bvh.Occluded(Ray{Origin: pos, Dir: toLight}, shadowTMin, maxT) {
+			continue
+		}
+		// Directional delta light radiance integrated against cosine lobe: ProjectDirectionIrradianceSH(toLight, E).
+		e := l.Color.Scale(l.Intensity * atten)
+		sh = sh.Add(render3d.ProjectDirectionIrradianceSH(toLight, [3]float32{e.X, e.Y, e.Z}))
+	}
+
+	// 2. Sample Fibonacci sphere directions for bounced indirect light, emissives, and sky.
+	for i := range nRays {
+		y := 1 - (2 * (float64(i) + float64(rng.float32())) / float64(nRays))
+		y = math.Max(-1, math.Min(1, y))
+		r := math.Sqrt(math.Max(0, 1-y*y))
+		theta := goldenAngle * float64(i)
+		dir := math3d.Vec3{
+			X: float32(math.Cos(theta) * r),
+			Y: float32(y),
+			Z: float32(math.Sin(theta) * r),
+		}
+		rad := rt.traceProbeRay(pos, dir, rng)
+		rad = clampRadiance(rad)
+		sampleSH := render3d.ProjectDirectionIrradianceSH(dir, [3]float32{rad.X, rad.Y, rad.Z})
+		sh = sh.Add(sampleSH.Scale(dOmega))
+	}
+	return sh
+}
+
+func (rt *rayTracer) traceProbeRay(orig, dir math3d.Vec3, rng *texelRNG) math3d.Vec3 {
+	if rt.bvh == nil {
+		return rt.sky.eval(dir)
+	}
+	hit, ok := rt.bvh.Intersect(Ray{Origin: orig, Dir: dir}, shadowTMin, float32(math.Inf(1)))
+	if !ok {
+		return rt.sky.eval(dir)
+	}
+	mat := &rt.materials[hit.MatIdx]
+	rad := mat.Emissive
+	albedo := mat.diffuseAlbedo(hit.UV0)
+	if albedo.X > 1e-4 || albedo.Y > 1e-4 || albedo.Z > 1e-4 {
+		dl, _, _ := rt.evalDirectLights(hit.Pos, hit.Normal, hit.FaceNormal)
+		if len(rt.emissives) > 0 {
+			ec, _ := rt.sampleDirectEmissive(hit.Pos, hit.Normal, hit.FaceNormal, rng)
+			dl = dl.Add(ec)
+		}
+		rad = rad.Add(mulVec3(albedo, dl))
+		if rt.opts.Bounces > 1 {
+			nextDir := sampleCosineHemisphere(hit.Normal, rng.float32(), rng.float32())
+			if nextDir.Dot(hit.FaceNormal) <= 0 {
+				nextDir = sampleCosineHemisphere(hit.FaceNormal, rng.float32(), rng.float32())
+			}
+			ind := rt.traceIndirectPath(hit.Pos.Add(hit.FaceNormal.Scale(rayNormalBias)), nextDir, rt.opts.Bounces-1, rng)
+			rad = rad.Add(mulVec3(albedo, ind))
+		}
+	}
+	return rad
+}

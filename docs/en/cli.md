@@ -50,6 +50,7 @@ Running the command as `nsgo game` through NSGo's generic extension mechanism (a
 | `credits` | Writes the credits file `release` ships: every asset's author and license, from the import settings sidecar beside it, failing when an asset has none |
 | `pixelfx` | Renders a pixelfx effect, or the effect acted out, to a PNG sprite sheet and Aseprite JSON for `sprite.LoadAtlas` |
 | `navmesh` | Bakes a scene's glTF level geometry into a navigation mesh for each agent type `game.yaml` declares, written to the file the scene's `navMesh` names |
+| `bake` | Bakes a scene's CSG subtree into a `.glb` model (`bake csg`) or bakes static scene lightmaps and light probes into a `*.lightmaps.yaml` sidecar (`bake lightmaps`) |
 | `merge` | Merges scene YAML files object by object for Git, or sets up and checks the `nsgo-scene` Git merge driver in a project |
 | `schema` | Writes the project's scene JSON Schema, including its registered components and plugins, or the built-in scene schema when the project has no editor command of its own |
 | `admin` | Adds an operator to a service's operators file, sets its password, enrolls it for TOTP sign-in, or revokes its bearer tokens |
@@ -673,6 +674,19 @@ go tool game navmesh -out build/level1.navmesh.yaml scenes/level1.scene.yaml
 ```
 
 Bakes the [navigation meshes](navbake3d.md) of a 3D scene: it resolves the scenes the scene instances and inherits, loads the glTF model (`.gltf` or `.glb`) each object's `mesh` names, from the project root, at the object's 3D transform, and bakes the triangles once for each agent type in the `navigation` section of the [project file](project.md), with that section's settings; without one, it bakes one agent type called `default` with the default settings. It writes the [navigation mesh file](formats.md#3d-navigation-meshes) to `-out`, or to the file the scene's `navMesh` names from the project root, and prints the file and each agent type's number of polygons. The project directory is `-in`, or the nearest directory at or above the working directory that holds `game.yaml`, `nsgo.yaml` or `go.mod`, and the scene must be inside it. The same scene and settings always write the same bytes, so the file belongs in version control beside the scene, and a bake that changes nothing shows no diff. A scene without a `navMesh` and no `-out` exits with 2, and one with no geometry to bake exits with 1.
+
+### bake
+
+```sh
+go tool game bake csg scenes/level.scene.yaml room
+go tool game bake lightmaps scenes/level.scene.yaml
+go tool game bake -res 512 -samples 64 -bounces 2 -format rgbm lightmaps scenes/level.scene.yaml
+```
+
+Bakes offline 3D scene assets in pure Go:
+
+- `bake csg <scene.yaml> <object>` evaluates a scene's CSG subtree into a static `.glb` mesh (defaulting to `<object>.glb` beside the scene, or `-out`) and replaces the CSG subtree in the scene file with a `model:` reference.
+- `bake lightmaps <scene.yaml>` runs `pkg/render3d/lightbake` over all static objects (`lightmap.static: true`) and static lights (`bake: static`), unwrapping missing UV2 channels into a glTF-style `.uv2.bin` buffer, path-tracing direct and indirect lighting, emissives, sky, ambient occlusion, and optional L1 SH directional maps (`-directional`), writing RGBM PNG (`-format rgbm`) or Radiance `.hdr` (`-format hdr`) atlases, a `LightProbeGrid` (`*.probes.yaml`, unless `-no-probes`), and a versioned `<scene>.lightmaps.yaml` sidecar beside the scene (or at `-out`). Output is deterministic for a fixed `-seed`, and `game check` reports a stale sidecar whenever the scene's `sceneHash` no longer matches.
 
 ### merge
 

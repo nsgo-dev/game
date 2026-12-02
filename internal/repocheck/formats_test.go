@@ -269,6 +269,7 @@ var formatVersions = map[string]string{
 	"tooling/refs.IndexVersion":                     "tooling/refs",
 	"tooling/storecapture.Version":                  "tooling/storecapture",
 	"render3d.LightProbeGridVersion":                "render3d#lightprobes",
+	"render3d.LightmapSidecarVersion":               "render3d#lightmaps",
 	"replay.FormatVersion":                          "replay",
 	"resource.CurrentVersion":                       "resource",
 	"rhythm.BeatMapVersion":                         "rhythm",

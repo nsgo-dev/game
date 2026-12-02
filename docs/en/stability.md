@@ -236,6 +236,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/quest` | Experimental | [quest](quest.md) |
 | `game/pkg/random` | Stable | [Determinism](determinism.md) |
 | `game/pkg/render3d` | Experimental | [render3d](render3d.md) |
+| `game/pkg/render3d/lightbake` | Experimental | [render3d](render3d.md) |
 | `game/pkg/replay` | Experimental | [replay](replay.md) |
 | `game/pkg/resource` | Experimental | [resources](resources.md) |
 | `game/pkg/rhythm` | Experimental | [rhythm](rhythm.md) |

@@ -421,6 +421,7 @@ type partDraw struct {
 	tex0     *gpu.Texture
 	tex1     *gpu.Texture
 	texSky   *gpu.Texture
+	lm       *render3d.GPUPBRLightmap
 }
 
 // Renderer draws a Built scene's drawables, lights, shadows, reflection probes, light probe grids and environment on a gpu.Device, culled and ordered by a render3d.Queue (frustum culling, software occlusion culling when Built has occluders, LOD selection with hysteresis, opaque surfaces front to back by pipeline, material and mesh, blended ones back to front). Each frame, call PrepareScene (or Prepare with custom lights), call RecordShadows before the main render pass when any light casts shadows, and call DrawSky and Draw inside the render pass. Its GPU resources belong to the scope given to NewRenderer, or are released by Close. Use it from the engine goroutine, like the device.
@@ -476,6 +477,18 @@ type Renderer struct {
 	materials []*gpu.BindGroup
 	// draws holds the per-draw uniform and probe IBL bind group of each part, by drawable and part.
 	draws [][]partDraw
+
+	// PBR lightmap resources, allocated only when built.HasLightmaps() is true.
+	lmLightBuf    *render3d.GPULightBuffer
+	lmMatDefaults *render3d.MaterialDefaults
+	lmLayout      *gpu.BindGroupLayout
+	lmFallbackTex *render3d.GPUTexture
+	lmDefaultSamp *render3d.GPUSampler
+	lmPipes       [4]*gpu.Pipeline
+	lmMeshes      []*render3d.GPULightmapMesh
+	lmMaterials   []*render3d.GPUMaterial
+	lmTextures    []*render3d.GPUTexture
+	lmSamplers    []*render3d.GPUSampler
 
 	queue         render3d.Queue
 	occ           *render3d.OcclusionBuffer
@@ -686,8 +699,250 @@ func (r *Renderer) setup(cx *core.Scope, opts RendererOptions) error {
 	if err := r.setupSkybox(cx, label, opts); err != nil {
 		return err
 	}
+	if err := r.createPipelines(ShadingLit); err != nil {
+		return err
+	}
+	if r.built.HasLightmaps() {
+		if err := r.setupLightmaps(cx, label, opts); err != nil {
+			return err
+		}
+	}
 	r.textureBytes = r.residentTextureBytes()
-	return r.createPipelines(ShadingLit)
+	return nil
+}
+
+// setupLightmaps uploads GPULightmapMeshes, full PBR GPUMaterials, baked lightmap textures,
+// per-part GPUPBRLightmap bindings, dynamic-only light buffer, and PBR lightmap pipelines
+// (pkg/render3d/pbr_lightmap.go) for every part in r.built carrying a baked lightmap.
+func (r *Renderer) setupLightmaps(cx *core.Scope, label string, opts RendererOptions) error {
+	dev := r.dev
+	retained := opts.Retained
+	var err error
+
+	if r.lmLightBuf, err = render3d.NewLightBuffer(cx, dev, render3d.LightRig{}, render3d.LightBufferOptions{
+		Label:    label + ".lm.lights",
+		Retained: retained,
+	}); err != nil {
+		return fmt.Errorf("scenemodel: lightmap light buffer: %w", err)
+	}
+	if r.lmMatDefaults, err = render3d.NewMaterialDefaults(cx, dev, render3d.MaterialDefaultsOptions{
+		Label:    label + ".lm.mat",
+		Retained: retained,
+	}); err != nil {
+		return fmt.Errorf("scenemodel: lightmap material defaults: %w", err)
+	}
+	if r.lmLayout, err = render3d.PBRLightmapBindGroupLayout(cx, dev); err != nil {
+		return fmt.Errorf("scenemodel: lightmap layout: %w", err)
+	}
+	if r.lmFallbackTex, err = render3d.UploadTexturePixels(cx, dev, render3d.PixelBuffer{
+		Width:  1,
+		Height: 1,
+		Format: gpu.FormatRGBA8Unorm,
+		Pixels: []byte{255, 255, 255, 255},
+	}, render3d.TextureUpload{Label: label + ".lm.fallback", Retained: retained}); err != nil {
+		return fmt.Errorf("scenemodel: lightmap fallback texture: %w", err)
+	}
+	defSamp := render3d.SamplerLinearClamp()
+	defSamp.Label = label + ".lm.sampler"
+	defSamp.Retained = retained
+	if r.lmDefaultSamp, err = render3d.NewGPUSampler(cx, dev, defSamp); err != nil {
+		return fmt.Errorf("scenemodel: lightmap sampler: %w", err)
+	}
+
+	colorFormat := opts.ColorFormat
+	if colorFormat == gpu.FormatUndefined {
+		colorFormat = dev.SurfaceFormat()
+	}
+	depthFormat := opts.DepthFormat
+	if depthFormat == gpu.FormatUndefined {
+		depthFormat = gpu.FormatDepth24Plus
+	}
+	for id := range r.lmPipes {
+		doubleSided, blend := id&1 != 0, id&2 != 0
+		alphaMode := render3d.AlphaOpaque
+		if blend {
+			alphaMode = render3d.AlphaBlend
+		}
+		pipe, err := render3d.NewPBRLightmapPipeline(cx, dev, r.cam.Layout(), r.lmLightBuf.Layout(), r.lmMatDefaults.Layout(), r.lmLayout, render3d.PBRLightmapPipelineOptions{
+			Label:        fmt.Sprintf("%s.lm.pipeline.%d", label, id),
+			ColorFormat:  colorFormat,
+			DepthFormat:  depthFormat,
+			AlphaMode:    alphaMode,
+			DoubleSided:  doubleSided,
+			LinearOutput: opts.LinearOutput,
+			Retained:     retained,
+		})
+		if err != nil {
+			return fmt.Errorf("scenemodel: lightmap pipeline %d: %w", id, err)
+		}
+		r.lmPipes[id] = pipe
+	}
+
+	r.lmMeshes = make([]*render3d.GPULightmapMesh, r.built.Meshes)
+	r.lmMaterials = make([]*render3d.GPUMaterial, r.built.Materials)
+
+	uploadedTex := make(map[*Texture]*render3d.GPUTexture)
+	uploadedLM := make(map[*LightmapTexture]*render3d.GPUTexture)
+	samplers := make(map[render3d.SamplerOptions]*render3d.GPUSampler)
+	getSampler := func(so render3d.SamplerOptions) (*render3d.GPUSampler, error) {
+		so.Retained = retained
+		if s, ok := samplers[so]; ok {
+			return s, nil
+		}
+		s, err := render3d.NewGPUSampler(cx, dev, so)
+		if err != nil {
+			return nil, err
+		}
+		samplers[so] = s
+		r.lmSamplers = append(r.lmSamplers, s)
+		return s, nil
+	}
+	uploadMatTex := func(t *Texture, srgb bool) (*render3d.GPUTexture, *render3d.GPUSampler, error) {
+		if t == nil {
+			return nil, nil, nil
+		}
+		gt, ok := uploadedTex[t]
+		if !ok {
+			gt, err = render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{
+				Label:    label + ".lm." + t.Name,
+				SRGB:     srgb,
+				Mipmaps:  t.Mipmaps,
+				Retained: retained,
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			uploadedTex[t] = gt
+			r.lmTextures = append(r.lmTextures, gt)
+		}
+		samp, err := getSampler(t.Sampler)
+		if err != nil {
+			return nil, nil, err
+		}
+		return gt, samp, nil
+	}
+	uploadLMTex := func(lt *LightmapTexture) (*render3d.GPUTexture, *render3d.GPUSampler, error) {
+		gt, ok := uploadedLM[lt]
+		if !ok {
+			if lt.HDR != nil {
+				hdrVec := make([]math3d.Vec3, len(lt.HDR.RGB))
+				for i, c := range lt.HDR.RGB {
+					hdrVec[i] = math3d.Vec3{X: c[0], Y: c[1], Z: c[2]}
+				}
+				gt, err = render3d.UploadLightmapRGBA16F(cx, dev, hdrVec, lt.HDR.Width, lt.HDR.Height, render3d.TextureUpload{
+					Label:    label + ".lm.hdr." + lt.Name,
+					Retained: retained,
+				})
+			} else if lt.Image != nil {
+				gt, err = render3d.UploadTexture(cx, dev, lt.Image, render3d.TextureUpload{
+					Label:    label + ".lm.tex." + lt.Name,
+					SRGB:     lt.Encoding == render3d.LightmapSRGB,
+					Retained: retained,
+				})
+			} else {
+				return nil, nil, fmt.Errorf("lightmap texture %q has neither image nor HDR data", lt.Name)
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			uploadedLM[lt] = gt
+			r.lmTextures = append(r.lmTextures, gt)
+		}
+		so := lt.Sampler
+		if so == (render3d.SamplerOptions{}) {
+			so = render3d.SamplerLinearClamp()
+		}
+		samp, err := getSampler(so)
+		if err != nil {
+			return nil, nil, err
+		}
+		return gt, samp, nil
+	}
+
+	for di, d := range r.built.Drawables {
+		for pi := range d.Parts {
+			p := &d.Parts[pi]
+			if p.Lightmap == nil || p.Lightmap.Texture == nil {
+				continue
+			}
+			if r.lmMeshes[p.MeshID] == nil {
+				lmMesh := render3d.LightmapMeshFromAttributes(p.Mesh.Positions, p.Mesh.Normals, p.Mesh.UVs, p.Mesh.UV2s, p.Mesh.Indices)
+				gm, err := render3d.UploadLightmapMesh(cx, dev, lmMesh, render3d.MeshUpload{
+					Label:    fmt.Sprintf("%s.lm.mesh.%d", label, p.MeshID),
+					Retained: retained,
+				})
+				if err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap mesh: %w", d.Object, err)
+				}
+				r.lmMeshes[p.MeshID] = gm
+			}
+			if r.lmMaterials[p.MaterialID] == nil {
+				m := &p.Material
+				rm := render3d.DefaultMaterial()
+				rm.BaseColorFactor = [4]float32{m.BaseColor.X, m.BaseColor.Y, m.BaseColor.Z, m.BaseColor.W}
+				rm.MetallicFactor = m.Metallic
+				rm.RoughnessFactor = m.Roughness
+				rm.EmissiveFactor = [3]float32{m.Emissive.X, m.Emissive.Y, m.Emissive.Z}
+				rm.AlphaMode = m.AlphaMode
+				rm.AlphaCutoff = m.AlphaCutoff
+				rm.DoubleSided = m.DoubleSided
+				if rm.BaseColorTexture, rm.BaseColorSampler, err = uploadMatTex(m.BaseColorTexture, true); err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap base color texture: %w", d.Object, err)
+				}
+				if rm.MetallicRoughnessTexture, rm.MetallicRoughnessSampler, err = uploadMatTex(m.MetallicRoughnessTexture, false); err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap metallic-roughness texture: %w", d.Object, err)
+				}
+				if rm.NormalTexture, rm.NormalSampler, err = uploadMatTex(m.NormalTexture, false); err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap normal texture: %w", d.Object, err)
+				}
+				if m.NormalTexture != nil {
+					rm.NormalScale = m.NormalScale
+				}
+				if rm.OcclusionTexture, rm.OcclusionSampler, err = uploadMatTex(m.OcclusionTexture, false); err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap occlusion texture: %w", d.Object, err)
+				}
+				if m.OcclusionTexture != nil {
+					rm.OcclusionStrength = m.OcclusionStrength
+				}
+				if rm.EmissiveTexture, rm.EmissiveSampler, err = uploadMatTex(m.EmissiveTexture, true); err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap emissive texture: %w", d.Object, err)
+				}
+				gmat, err := render3d.NewGPUMaterial(cx, dev, r.lmMatDefaults, rm, render3d.MaterialUpload{
+					Label:    fmt.Sprintf("%s.lm.mat.%d", label, p.MaterialID),
+					Retained: retained,
+				})
+				if err != nil {
+					return fmt.Errorf("scenemodel: object %q lightmap material: %w", d.Object, err)
+				}
+				r.lmMaterials[p.MaterialID] = gmat
+			}
+			lmTex, lmSamp, err := uploadLMTex(p.Lightmap.Texture)
+			if err != nil {
+				return fmt.Errorf("scenemodel: object %q lightmap texture: %w", d.Object, err)
+			}
+			cfg := render3d.PBRLightmap{
+				Model:           d.Node.WorldMatrix(),
+				Lightmap:        lmTex,
+				LightmapSampler: lmSamp,
+				Encoding:        p.Lightmap.Encoding,
+				Intensity:       p.Lightmap.Intensity,
+				RGBMMaxRange:    p.Lightmap.RGBMMaxRange,
+				UVTransform:     p.Lightmap.UVTransform.Normalized(),
+			}
+			gpuLM, err := render3d.NewGPUPBRLightmap(cx, dev, cfg, render3d.PBRLightmapOptions{
+				Label:           fmt.Sprintf("%s.lm.draw.%d.%d", label, di, pi),
+				SharedLayout:    r.lmLayout,
+				FallbackTexture: r.lmFallbackTex,
+				FallbackSampler: r.lmDefaultSamp,
+				Retained:        retained,
+			})
+			if err != nil {
+				return fmt.Errorf("scenemodel: object %q lightmap binding: %w", d.Object, err)
+			}
+			r.draws[di][pi].lm = gpuLM
+		}
+	}
+	return nil
 }
 
 // residentTextureBytes sums the GPU memory of every texture, cubemap, and shadow depth texture held by r for render3d.RenderStats.TextureBytes.
@@ -695,6 +950,12 @@ func (r *Renderer) residentTextureBytes() uint64 {
 	var total uint64
 	for _, t := range r.textures {
 		total += t.ByteSize()
+	}
+	for _, t := range r.lmTextures {
+		total += t.ByteSize()
+	}
+	if r.lmFallbackTex != nil {
+		total += r.lmFallbackTex.ByteSize()
 	}
 	total += r.skyCube.ByteSize()
 	total += r.iblCube.ByteSize()
@@ -1406,7 +1667,8 @@ func (r *Renderer) PrepareScene(cam *scene3d.Camera) (render3d.RenderStats, erro
 	if r == nil || r.built == nil {
 		return render3d.RenderStats{}, errors.New("scenemodel: PrepareScene on a nil renderer")
 	}
-	rig, local, err := r.built.appendSceneLights(r.clusterLights[:0])
+	skipStaticForDynamic := r.built.HasLightmaps() && r.built.HasBakedLightProbeGrid() && !r.opts.DisableProbes
+	rig, local, err := r.built.appendSceneLightsFiltered(r.clusterLights[:0], skipStaticForDynamic)
 	r.clusterLights = local
 	if err != nil {
 		return render3d.RenderStats{}, fmt.Errorf("scenemodel: lights: %w", err)
@@ -1424,6 +1686,17 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	vpW, vpH := r.effectiveViewport()
 	if _, err := r.clustered.UpdateCamera(r.dev, cam, vpW, vpH, lights, localLights); err != nil {
 		return render3d.RenderStats{}, fmt.Errorf("scenemodel: lights: %w", err)
+	}
+	if r.lmLightBuf != nil {
+		lmRig := lights
+		if useSceneShadows {
+			lmRig = r.built.DynamicLightRig()
+		} else {
+			lmRig.Ambient = render3d.AmbientLight{}
+		}
+		if err := r.lmLightBuf.Update(r.dev, lmRig); err != nil {
+			return render3d.RenderStats{}, fmt.Errorf("scenemodel: lightmap lights: %w", err)
+		}
 	}
 	r.cam.WriteCamera(cam)
 	r.writeSkyUniform(cam)
@@ -1496,6 +1769,11 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		pd := &r.draws[di][pi]
 		u := drawUniform(d, p)
 		r.dev.WriteBuffer(pd.drawBuf, 0, u.Encode(r.drawScratch[:]))
+		if pd.lm != nil {
+			if err := pd.lm.SetModel(r.dev, d.Node.WorldMatrix()); err != nil {
+				return render3d.RenderStats{}, fmt.Errorf("scenemodel: lightmap transform for %q: %w", d.Object, err)
+			}
+		}
 
 		worldCenter := d.Node.WorldMatrix().TransformPoint(p.Mesh.Bounds().Center())
 		blend := render3d.ProbeBlendResult{SkyWeight: 1}
@@ -1783,18 +2061,39 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	}
 	fc := r.activeCapture()
 	pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
-	pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
-	current := -1
+	var currentPipe *gpu.Pipeline
+	var currentLightGroup *gpu.BindGroup
 	for _, rd := range draws {
 		if fc != nil && !fc.RecordDraw(r.capturedSceneDraw(rd)) {
 			continue
 		}
 		di, pi := int(rd.ID>>32), int(uint32(rd.ID))
-		if int(rd.PipelineID) != current {
-			current = int(rd.PipelineID)
-			pass.SetPipeline(r.pipes[r.shading][current])
+		pd := &r.draws[di][pi]
+		if r.shading == ShadingLit && pd.lm != nil {
+			if currentLightGroup != r.lmLightBuf.BindGroup() {
+				currentLightGroup = r.lmLightBuf.BindGroup()
+				pass.SetBindGroup(render3d.LightGroup, currentLightGroup)
+			}
+			pipe := r.lmPipes[rd.PipelineID]
+			if pipe != currentPipe {
+				currentPipe = pipe
+				pass.SetPipeline(pipe)
+			}
+			pass.SetBindGroup(render3d.PBRLightmapMaterialGroup, r.lmMaterials[rd.MaterialID].BindGroup())
+			pd.lm.Bind(pass)
+			r.lmMeshes[rd.MeshID].Draw(pass)
+			continue
 		}
-		pass.SetBindGroup(render3d.PBRDrawGroup, r.draws[di][pi].group)
+		if currentLightGroup != r.sceneGroup {
+			currentLightGroup = r.sceneGroup
+			pass.SetBindGroup(render3d.LightGroup, currentLightGroup)
+		}
+		pipe := r.pipes[r.shading][rd.PipelineID]
+		if pipe != currentPipe {
+			currentPipe = pipe
+			pass.SetPipeline(pipe)
+		}
+		pass.SetBindGroup(render3d.PBRDrawGroup, pd.group)
 		pass.SetBindGroup(BaseColorGroup, r.materials[rd.MaterialID])
 		r.meshes[rd.MeshID].Draw(pass)
 	}
@@ -2126,6 +2425,9 @@ func (r *Renderer) Close() error {
 	var err error
 	for _, row := range r.draws {
 		for i := range row {
+			if row[i].lm != nil {
+				err = errors.Join(err, row[i].lm.Close())
+			}
 			if row[i].group != nil {
 				err = errors.Join(err, row[i].group.Close())
 			}
@@ -2136,6 +2438,46 @@ func (r *Renderer) Close() error {
 				err = errors.Join(err, row[i].probeBuf.Close())
 			}
 		}
+	}
+	for _, m := range r.lmMeshes {
+		if m != nil {
+			err = errors.Join(err, m.Close())
+		}
+	}
+	for _, mat := range r.lmMaterials {
+		if mat != nil {
+			err = errors.Join(err, mat.Close())
+		}
+	}
+	for _, t := range r.lmTextures {
+		if t != nil {
+			err = errors.Join(err, t.Close())
+		}
+	}
+	for _, s := range r.lmSamplers {
+		if s != nil {
+			err = errors.Join(err, s.Close())
+		}
+	}
+	for _, p := range r.lmPipes {
+		if p != nil {
+			err = errors.Join(err, p.Close())
+		}
+	}
+	if r.lmFallbackTex != nil {
+		err = errors.Join(err, r.lmFallbackTex.Close())
+	}
+	if r.lmDefaultSamp != nil {
+		err = errors.Join(err, r.lmDefaultSamp.Close())
+	}
+	if r.lmLayout != nil {
+		err = errors.Join(err, r.lmLayout.Close())
+	}
+	if r.lmMatDefaults != nil {
+		err = errors.Join(err, r.lmMatDefaults.Close())
+	}
+	if r.lmLightBuf != nil {
+		err = errors.Join(err, r.lmLightBuf.Close())
 	}
 	for _, m := range r.meshes {
 		if m != nil {

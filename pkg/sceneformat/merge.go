@@ -127,6 +127,7 @@ func (m *sceneMerger) run() *MergeResult {
 	out.Inherits = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "inherits", m.base.Inherits, m.ours.Inherits, m.theirs.Inherits)
 	out.Name = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "name", m.base.Name, m.ours.Name, m.theirs.Name)
 	out.NavMesh = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "navMesh", m.base.NavMesh, m.ours.NavMesh, m.theirs.NavMesh)
+	out.Lightmaps = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "lightmaps", m.base.Lightmaps, m.ours.Lightmaps, m.theirs.Lightmaps)
 	out.VirtualWidth = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "virtualWidth", m.base.VirtualWidth, m.ours.VirtualWidth, m.theirs.VirtualWidth)
 	out.VirtualHeight = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "virtualHeight", m.base.VirtualHeight, m.ours.VirtualHeight, m.theirs.VirtualHeight)
 	out.BackgroundColor = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "backgroundColor", m.base.BackgroundColor, m.ours.BackgroundColor, m.theirs.BackgroundColor)

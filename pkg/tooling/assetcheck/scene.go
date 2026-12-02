@@ -88,6 +88,8 @@ func (c *checker) checkScene(p string) {
 	}
 	if doc.RefersToScenes() {
 		s.sceneRefs(doc, registry, ownLocalWarn, ownDirWarn)
+	} else {
+		s.checkSceneLightmapSidecar(doc)
 	}
 }
 
@@ -201,6 +203,7 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 	if !ownLocalWarn || !ownDirWarn {
 		s.checkResolvedSceneLights(doc, resolved, ownLocalWarn, ownDirWarn)
 	}
+	s.checkSceneLightmapSidecar(resolved)
 	missing := false
 	for i, c := range conns {
 		for _, end := range []struct{ field, id, other string }{{"from", c.From, c.To}, {"to", c.To, c.From}} {

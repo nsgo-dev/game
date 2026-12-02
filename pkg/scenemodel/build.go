@@ -85,6 +85,8 @@ type Part struct {
 	Material Material
 	// MaterialID identifies Material among the materials of one Built, from 0 up, shared by the parts that use the same glTF material or material file.
 	MaterialID uint32
+	// Lightmap optionally binds this part to a baked lightmap from the scene's .lightmaps.yaml sidecar or a glTF MOZ_lightmap/EXT_lightmap/extras.lightmap material extension.
+	Lightmap *PartLightmap
 	// LODs are the detail levels for this part, ordered from finest (index 0, matching Mesh and MeshID) to coarsest. Empty when the part has only one detail level.
 	LODs []PartLOD
 
@@ -124,6 +126,8 @@ type Built struct {
 	ReflectionProbes []*ReflectionProbe
 	// LightProbeGrids are the scene's 3D light probe grid objects in depth-first document order, linked to their scene3d nodes and any loaded baked SH irradiance grids.
 	LightProbeGrids []*LightProbeGrid
+	// LightmapSidecar holds the parsed *.lightmaps.yaml sidecar loaded for the scene, or nil when none was loaded.
+	LightmapSidecar *render3d.LightmapSidecarDoc
 	// Environment holds the resolved sky, ambient/IBL lighting, fog, tone mapping and exposure from SceneDoc.Environment.
 	Environment Environment
 	// Meshes and Materials count the distinct MeshID and MaterialID values the parts use.
@@ -142,6 +146,11 @@ type Built struct {
 //
 // Build returns an error and leaves parent unchanged when doc is invalid or still instances or inherits other scene files (pass it through sceneformat.Resolve first), when parent is nil, or when a model, node, mesh, grid map, material or image cannot be loaded or found.
 func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver) (*Built, error) {
+	return BuildWith(doc, parent, models, BuildOptions{})
+}
+
+// BuildWith is [Build] with additional options such as a scene path or explicit lightmap sidecar path for loading baked *.lightmaps.yaml lightmaps.
+func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver, opts BuildOptions) (*Built, error) {
 	if parent == nil {
 		return nil, scene3d.ErrNilNode
 	}
@@ -167,6 +176,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 		fileMats:      make(map[string]Material),
 		textures:      make(map[textureKey]*Texture),
 		fileTexts:     make(map[fileTexKey]*Texture),
+		gltfLightmaps: make(map[gltfLightmapKey]*LightmapTexture),
 	}
 	b.initCSGIndex(doc)
 	for li := range doc.Layers {
@@ -183,6 +193,9 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 			return nil, objErr
 		}
 	}
+	if err := b.applyLightmapSidecar(doc, opts); err != nil {
+		return nil, err
+	}
 	// Move the finished layer nodes under parent last, so a failure above leaves parent untouched.
 	layers := staging.Children()
 	for i, ln := range layers {
@@ -194,7 +207,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 		}
 	}
 	b.finalizeCSGColliders()
-	b.built.Meshes, b.built.Materials = len(b.meshIDs), len(b.matIDs)
+	b.built.Meshes, b.built.Materials = int(b.nextMeshID), len(b.matIDs)
 	return b.built, nil
 }
 
@@ -243,11 +256,13 @@ type builder struct {
 	sidecars      map[string]*importsettings.File
 	sidecarLoaded map[string]bool
 	meshIDs       map[meshKey]uint32
+	nextMeshID    uint32
 	matIDs        map[materialKey]uint32
 	gltfMats      map[materialKey]Material
 	fileMats      map[string]Material
 	textures      map[textureKey]*Texture
 	fileTexts     map[fileTexKey]*Texture
+	gltfLightmaps map[gltfLightmapKey]*LightmapTexture
 	// shapes caches the geometry of each primitive shape.
 	shapes map[string]render3d.Mesh
 	// path3Ds maps object ID -> ObjectDoc for Path3D objects in the scene.
@@ -334,8 +349,16 @@ func (b *builder) meshID(k meshKey) uint32 {
 	if id, ok := b.meshIDs[k]; ok {
 		return id
 	}
-	id := uint32(len(b.meshIDs))
+	id := b.nextMeshID
+	b.nextMeshID++
 	b.meshIDs[k] = id
+	return id
+}
+
+// allocUniqueMeshID allocates a fresh MeshID for a part whose geometry was customized (such as per-object UV2 from a lightmap sidecar).
+func (b *builder) allocUniqueMeshID() uint32 {
+	id := b.nextMeshID
+	b.nextMeshID++
 	return id
 }
 
@@ -742,6 +765,10 @@ func (g *gltfObject) meshParts(mi int, weights []float32) ([]Part, error) {
 		if err != nil {
 			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
 		}
+		plm, lmRef, err := g.gltfPartLightmap(prim.Material)
+		if err != nil {
+			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
+		}
 		// The base color texture may read another UV set or transform it; a material file's texture reads TEXCOORD_0.
 		var uvRef *gltf.TextureRef
 		uvFrom := -1
@@ -754,11 +781,11 @@ func (g *gltfObject) meshParts(mi int, weights []float32) ([]Part, error) {
 		if len(prim.Targets) > 0 && anyNonZero(weights) {
 			key.weights = fmt.Sprint(weights)
 		}
-		mesh, err := g.primitiveMesh(prim, uvRef, weights)
+		mesh, err := g.primitiveMesh(prim, uvRef, lmRef, weights)
 		if err != nil {
 			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
 		}
-		parts = append(parts, Part{Mesh: mesh, MeshID: g.meshID(key), Material: mat, MaterialID: matID})
+		parts = append(parts, Part{Mesh: mesh, MeshID: g.meshID(key), Material: mat, MaterialID: matID, Lightmap: plm})
 	}
 	return parts, nil
 }
@@ -773,8 +800,8 @@ func anyNonZero(weights []float32) bool {
 	return false
 }
 
-// primitiveMesh converts a glTF triangle primitive into a triangle list, with UVs from uvRef's UV set and transform when it is not nil, and morph weights applied.
-func (g *gltfObject) primitiveMesh(prim *gltf.Primitive, uvRef *gltf.TextureRef, weights []float32) (render3d.Mesh, error) {
+// primitiveMesh converts a glTF triangle primitive into a triangle list, with UVs from uvRef's UV set and transform when it is not nil, UV2s from lmRef (or TEXCOORD_1 when present), and morph weights applied.
+func (g *gltfObject) primitiveMesh(prim *gltf.Primitive, uvRef *gltf.TextureRef, lmRef *gltf.LightmapRef, weights []float32) (render3d.Mesh, error) {
 	m := render3d.Mesh{Positions: prim.Positions, Normals: prim.Normals, UVs: prim.TexCoords0}
 	if len(prim.Targets) > 0 && anyNonZero(weights) {
 		m.Positions = gltf.EvaluateMorphPositions(*prim, weights, nil)
@@ -788,6 +815,15 @@ func (g *gltfObject) primitiveMesh(prim *gltf.Primitive, uvRef *gltf.TextureRef,
 			return render3d.Mesh{}, err
 		}
 		m.UVs = uvs
+	}
+	if lmRef != nil {
+		uv2, _, err := g.doc.LightmapTexCoords(*prim, lmRef)
+		if err != nil {
+			return render3d.Mesh{}, err
+		}
+		m.UV2s = uv2
+	} else if len(prim.TexCoords1) == len(m.Positions) && len(prim.TexCoords1) > 0 {
+		m.UV2s = prim.TexCoords1
 	}
 	indices, err := triangleList(prim.Mode, prim.Indices, len(m.Positions))
 	if err != nil {
@@ -847,6 +883,9 @@ func flatShaded(m render3d.Mesh) render3d.Mesh {
 	if len(m.UVs) == len(m.Positions) {
 		out.UVs = make([]math3d.Vec2, len(idx))
 	}
+	if len(m.UV2s) == len(m.Positions) {
+		out.UV2s = make([]math3d.Vec2, len(idx))
+	}
 	for t := 0; t+2 < len(idx); t += 3 {
 		var p [3]math3d.Vec3
 		for k := range 3 {
@@ -858,6 +897,9 @@ func flatShaded(m render3d.Mesh) render3d.Mesh {
 			out.Positions[t+k] = p[k]
 			if out.UVs != nil {
 				out.UVs[t+k] = m.UVs[v]
+			}
+			if out.UV2s != nil {
+				out.UV2s[t+k] = m.UV2s[v]
 			}
 		}
 		n := p[1].Sub(p[0]).Cross(p[2].Sub(p[0]))

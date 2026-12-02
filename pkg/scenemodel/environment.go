@@ -86,9 +86,9 @@ type Environment struct {
 	ToneMap render3d.ToneMapOptions
 }
 
-// HasSceneLighting reports whether the built scene declares any 3D lights, an environment section, or baked reflection/light probes.
+// HasSceneLighting reports whether the built scene declares any 3D lights, an environment section, baked reflection/light probes, or baked lightmaps.
 func (b *Built) HasSceneLighting() bool {
-	return b != nil && (len(b.Lights) > 0 || b.Environment.Present || b.HasBakedProbes())
+	return b != nil && (len(b.Lights) > 0 || b.Environment.Present || b.HasBakedProbes() || b.HasLightmaps())
 }
 
 // ActiveCameraObject returns the scene's active visible, enabled 3D camera object: the one marked Current, or the first visible, enabled 3D camera in document order when none is marked.
@@ -137,6 +137,26 @@ func (b *Built) LightRig() render3d.LightRig {
 
 // LightRigNear is [Built.LightRig] using cameraPos to choose the nearest point and spot lights whenever a category exceeds render3d.MaxPointLights (16) or render3d.MaxSpotLights (8). When a category fits within its cap, lights keep document order with shadow casters first.
 func (b *Built) LightRigNear(cameraPos math3d.Vec3) render3d.LightRig {
+	return b.lightRigNear(cameraPos, false)
+}
+
+// DynamicLightRig evaluates every visible, enabled light node in b excluding lights marked bake: "static",
+// with Ambient set to zero. Renderer binds this rig for baked lightmapped static parts so static-baked
+// lights are not evaluated a second time at runtime while dynamic lights still illuminate those parts.
+func (b *Built) DynamicLightRig() render3d.LightRig {
+	if b == nil {
+		return render3d.LightRig{}
+	}
+	var camPos math3d.Vec3
+	if cam, ok := b.ActiveCameraObject(); ok && cam != nil && cam.Node != nil {
+		camPos = cam.Node.WorldTransform().Pos
+	}
+	rig := b.lightRigNear(camPos, true)
+	rig.Ambient = render3d.AmbientLight{}
+	return rig
+}
+
+func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.LightRig {
 	if b == nil {
 		return render3d.LightRig{}
 	}
@@ -161,6 +181,9 @@ func (b *Built) LightRigNear(cameraPos math3d.Vec3) render3d.LightRig {
 
 	for idx, l := range b.Lights {
 		if l == nil || l.Node == nil || !l.Node.EffectiveVisible() || !l.Node.EffectiveEnabled() {
+			continue
+		}
+		if skipStatic && l.Doc.Bake == "static" {
 			continue
 		}
 		wt := l.Node.WorldTransform()
@@ -287,6 +310,10 @@ func (b *Built) SceneLights() (rig render3d.LightRig, local []render3d.ClusterLi
 
 // appendSceneLights is SceneLights appending local lights onto dst[:0] and returning any validation error from converting a mutated LightDoc.
 func (b *Built) appendSceneLights(dst []render3d.ClusterLight) (render3d.LightRig, []render3d.ClusterLight, error) {
+	return b.appendSceneLightsFiltered(dst, false)
+}
+
+func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, skipStatic bool) (render3d.LightRig, []render3d.ClusterLight, error) {
 	dst = dst[:0]
 	if b == nil {
 		return render3d.LightRig{}, dst, nil
@@ -294,12 +321,18 @@ func (b *Built) appendSceneLights(dst []render3d.ClusterLight) (render3d.LightRi
 	rig := render3d.LightRig{
 		Ambient: b.Environment.Ambient,
 	}
+	if skipStatic {
+		rig.Ambient = render3d.AmbientLight{}
+	}
 	var dirShadow, dirOther []render3d.DirectionalLight
 	var firstErr error
 	hasShadowPt, hasShadowSpot := false, false
 
 	for _, l := range b.Lights {
 		if l == nil || l.Node == nil || !l.Node.EffectiveVisible() || !l.Node.EffectiveEnabled() {
+			continue
+		}
+		if skipStatic && l.Doc.Bake == "static" {
 			continue
 		}
 		wt := l.Node.WorldTransform()

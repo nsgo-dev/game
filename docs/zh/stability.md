@@ -236,6 +236,7 @@
 | `game/pkg/quest` | 实验性 | [quest](quest.md) |
 | `game/pkg/random` | 稳定 | [Determinism](determinism.md) |
 | `game/pkg/render3d` | 实验性 | [render3d](render3d.md) |
+| `game/pkg/render3d/lightbake` | 实验性 | [render3d](render3d.md) |
 | `game/pkg/replay` | 实验性 | [replay](replay.md) |
 | `game/pkg/resource` | 实验性 | [resources](resources.md) |
 | `game/pkg/rhythm` | 实验性 | [rhythm](rhythm.md) |

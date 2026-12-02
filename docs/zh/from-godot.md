@@ -20,7 +20,7 @@
 | `Node3D` 树、分组 | `scene3d.Node` 树（`FindByTag`、`FindByName`）；场景对象 `groups`（`BuiltScene.InGroup`、`World.InGroup`/`FirstInGroup`/`AddToGroup`/`RemoveFromGroup`，以及 `BuildNodes3D` 自动设置的节点标签） | [scene3d](scene3d.md)、[实体](entities.md#分组)、[编辑器与场景格式](editor.md) |
 | `get_node("Body/Sprite")`、`move_child`、`get_index`、`is_ancestor_of` | `BuiltObject.Find("body/sprite")`（或 `"Body/Sprite"`）、`Hierarchy2D.MoveChild`、`Index`、`EachDescendant` 与 `IsAncestor` | [实体](entities.md#2d-变换层级)、[编辑器与场景格式](editor.md) |
 | `CSGCombiner3D`、`CSGBox3D`、`CSGSphere3D`、`CSGCylinder3D`、`CSGTorus3D`、`CSGPolygon3D`、`CSGMesh3D` | `pkg/world3d/csg` 布尔运算与多边形 Depth/Spin/Path 挤出，由 `scenemodel.Build` 按子树哈希缓存并生成 `TriMeshCollider`，支持 `go tool game bake csg` 烘焙为 `.glb` | [3D 世界](world3d.md#csg-灰盒建模world3dcsg) |
-| `LightmapGI`、`LightmapGIData` | 场景 `lightmap` 参与和光源 `bake` 模式字段 | [3D 渲染](render3d.md) |
+| `LightmapGI`、`LightmapGIData` | `game bake lightmaps <scene.yaml>`（`pkg/render3d/lightbake`）、`*.lightmaps.yaml` 附属文件、对象 `lightmap: {static, texelScale}`、光源 `bake: static\|dynamic\|off` 与 `scenemodel` PBR 光照贴图渲染 | [3D 渲染](render3d.md) |
 | `Control`、`TextureProgressBar` | [gameui](gameui.md) 控件；`gameui.ImageProgress` 用 under/progress/over 三层图像按方向或径向填充进度 | [gameui](gameui.md) |
 | `OptionButton` | `gameui.Dropdown`，显示当前选中的 `MenuItem`（图标与文字），并在 `Layers` 上打开适配安全区的弹窗或手机端 `MenuSheet`，支持键盘、手柄、指针与触控 | [gameui](gameui.md#下拉与弹出菜单) |
 | `PopupMenu` | 通过 `Layers.OpenMenu`（`MenuAt`、`MenuAtPoint`、`MenuSheet`）或控件 `OnContextMenu`（右键 / 触控长按）打开的 `gameui.Menu`，支持图标、分隔线、禁用项、复选框、单选框、首字母定位与嵌套子菜单 | [gameui](gameui.md#下拉与弹出菜单) |

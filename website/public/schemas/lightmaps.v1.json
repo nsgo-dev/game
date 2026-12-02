@@ -1,0 +1,219 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/lightmaps.v1.json",
+  "title": "NSGo game baked scene lightmap sidecar (version 1)",
+  "description": "LightmapSidecarDoc is the versioned YAML sidecar (<scene>.lightmaps.yaml) written by `game bake lightmaps` and read at runtime by scenemodel and validated by `game check`.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must be LightmapSidecarVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "sceneHash": {
+      "description": "SceneHash is the deterministic digest of the scene's lighting-relevant state when baked, checked by `game check` to detect stale lightmaps.",
+      "type": "string",
+      "minLength": 1
+    },
+    "directional": {
+      "description": "Directional reports whether companion directional (L1 SH) atlases were baked alongside the irradiance atlases.",
+      "type": "boolean"
+    },
+    "probeGrid": {
+      "description": "ProbeGrid is an optional slash-separated path from the project root to a baked LightProbeGrid YAML file (*.probes.yaml) generated for dynamic objects.",
+      "type": "string"
+    },
+    "atlases": {
+      "description": "Atlases lists the baked lightmap atlas files referenced by Objects.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LightmapAtlasDoc"
+      }
+    },
+    "objects": {
+      "description": "Objects lists the per-object baked lightmap bindings in deterministic order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LightmapObjectDoc"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "sceneHash",
+    "atlases",
+    "objects"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "LightmapAtlasDoc": {
+      "description": "LightmapAtlasDoc describes one baked lightmap atlas image written beside a scene.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies this atlas within the sidecar (for example \"atlas0\").",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "description": "Path is the slash-separated path from the project root to the atlas image (PNG for rgbm/rgbd/srgb/linear, or .hdr for Radiance HDR).",
+          "type": "string",
+          "minLength": 1
+        },
+        "directionalPath": {
+          "description": "DirectionalPath is an optional slash-separated path from the project root to the companion L1 SH directional atlas PNG when directional lightmaps were baked.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Width is the atlas width in texels (must be positive).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "height": {
+          "description": "Height is the atlas height in texels (must be positive).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "encoding": {
+          "description": "Encoding specifies how texels store linear irradiance: \"rgbm\", \"hdr\", \"linear\", \"srgb\", or \"rgbd\".",
+          "type": "string",
+          "enum": [
+            "rgbm",
+            "hdr",
+            "linear",
+            "srgb",
+            "rgbd"
+          ]
+        },
+        "rgbmMaxRange": {
+          "description": "RGBMMaxRange is the HDR peak scale for \"rgbm\" atlases; 0 defaults to DefaultRGBMMaxRange (8.0).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "width",
+        "height",
+        "encoding"
+      ],
+      "additionalProperties": false
+    },
+    "LightmapObjectDoc": {
+      "description": "LightmapObjectDoc binds one static scene object (or one part of a multi-part object) to its baked lightmap region and UV2 source.",
+      "type": "object",
+      "properties": {
+        "object": {
+          "description": "Object is the scene object ID (for example \"room\" or \"wall_north\").",
+          "type": "string",
+          "minLength": 1
+        },
+        "part": {
+          "description": "Part is the 0-based part index within the object's drawables/parts when an object draws more than one part; 0 for the first or only part.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "atlas": {
+          "description": "Atlas is the ID of an entry in LightmapSidecarDoc.Atlases.",
+          "type": "string",
+          "minLength": 1
+        },
+        "scale": {
+          "description": "Scale scales UV2 into the atlas sub-rectangle (uv * scale + offset); both components must be finite and positive.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "offset": {
+          "description": "Offset offsets scaled UV2 into the atlas sub-rectangle; both components must be finite.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "intensity": {
+          "description": "Intensity scales decoded irradiance when drawing; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "encoding": {
+          "description": "Encoding optionally overrides the atlas encoding (\"rgbm\", \"hdr\", \"linear\", \"srgb\", \"rgbd\"); empty inherits the atlas encoding.",
+          "type": "string",
+          "enum": [
+            "rgbm",
+            "hdr",
+            "linear",
+            "srgb",
+            "rgbd"
+          ]
+        },
+        "uv2": {
+          "description": "UV2 specifies whether lightmap coordinates come from the model's TEXCOORD_1 or a generated .bin buffer.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LightmapUV2Doc"
+            }
+          ]
+        }
+      },
+      "required": [
+        "object",
+        "atlas",
+        "scale",
+        "offset",
+        "intensity",
+        "uv2"
+      ],
+      "additionalProperties": false
+    },
+    "LightmapUV2Doc": {
+      "description": "LightmapUV2Doc describes where a baked object's secondary lightmap UV coordinates are stored.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "Source selects \"texcoord1\" (the model's TEXCOORD_1) or \"bin\" (a generated float32x2 binary buffer).",
+          "type": "string",
+          "enum": [
+            "texcoord1",
+            "bin"
+          ]
+        },
+        "buffer": {
+          "description": "Buffer is the slash-separated path from the project root to the little-endian float32x2 .bin file when Source is \"bin\".",
+          "type": "string"
+        },
+        "byteOffset": {
+          "description": "ByteOffset is the byte offset of this entry's UV2 slice inside Buffer (a non-negative multiple of 8).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "vertexCount": {
+          "description": "VertexCount is the number of float32x2 UV2 coordinates stored at ByteOffset when Source is \"bin\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "perCorner": {
+          "description": "PerCorner reports that the generated UV2 entries correspond 1:1 to triangle corners (expanded from an indexed mesh along UV chart seams) rather than original mesh vertices.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

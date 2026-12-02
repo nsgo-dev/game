@@ -57,41 +57,47 @@ const (
 	KindGridMap FileKind = "gridmap"
 	// KindStates is a *.states.yaml sprite animation state machine file.
 	KindStates FileKind = "states"
+	// KindLightmaps is a *.lightmaps.yaml baked scene lightmap sidecar file.
+	KindLightmaps FileKind = "lightmaps"
 )
 
 // Fields name what a reference is, in Ref.Field and in messages. A reference in game.yaml has the Field project.PathRefs gives it, such as project.FieldAtlasIn; the two autoload ones are repeated here.
 const (
-	FieldAutoloadScene    = project.FieldAutoloadScene
-	FieldAutoloadResource = project.FieldAutoloadResource
-	FieldInherits         = "inherits"
-	FieldNavMesh          = "navigation mesh"
-	FieldScene            = "scene"
-	FieldPrefab           = "prefab"
-	FieldDataTable        = "data table"
-	FieldMaterial         = "material"
-	FieldModel            = "model"
-	FieldGridMap          = "grid map"
-	FieldMeshLibrary      = "mesh library"
-	FieldStates           = "states"
-	FieldClip             = "clip"
-	FieldParticles        = "particles"
-	FieldSkyHDR           = "sky hdr"
-	FieldReflectionProbe  = "reflection probe cubemap"
-	FieldLightProbeGrid   = "light probe grid"
-	FieldTilemapSource    = "tilemap source"
-	FieldTilesetFile      = "tileset file"
-	FieldTexture          = "texture"
-	FieldExternalTileset  = "external tileset"
-	FieldTilesetImage     = "tileset image"
-	FieldTileImage        = "tile image"
-	FieldImageLayer       = "image layer"
-	FieldLevelBackground  = "level background"
-	FieldExternalLevel    = "external level"
-	FieldAtlasImage       = "atlas image"
-	FieldModelBuffer      = "model buffer"
-	FieldModelImage       = "model image"
-	FieldCutsceneSource   = "cutscene source"
-	FieldCutsceneAudio    = "cutscene audio"
+	FieldAutoloadScene       = project.FieldAutoloadScene
+	FieldAutoloadResource    = project.FieldAutoloadResource
+	FieldInherits            = "inherits"
+	FieldNavMesh             = "navigation mesh"
+	FieldLightmaps           = "lightmaps"
+	FieldLightmapAtlas       = "lightmap atlas"
+	FieldLightmapDirectional = "lightmap directional atlas"
+	FieldLightmapUV2Buffer   = "lightmap uv2 buffer"
+	FieldScene               = "scene"
+	FieldPrefab              = "prefab"
+	FieldDataTable           = "data table"
+	FieldMaterial            = "material"
+	FieldModel               = "model"
+	FieldGridMap             = "grid map"
+	FieldMeshLibrary         = "mesh library"
+	FieldStates              = "states"
+	FieldClip                = "clip"
+	FieldParticles           = "particles"
+	FieldSkyHDR              = "sky hdr"
+	FieldReflectionProbe     = "reflection probe cubemap"
+	FieldLightProbeGrid      = "light probe grid"
+	FieldTilemapSource       = "tilemap source"
+	FieldTilesetFile         = "tileset file"
+	FieldTexture             = "texture"
+	FieldExternalTileset     = "external tileset"
+	FieldTilesetImage        = "tileset image"
+	FieldTileImage           = "tile image"
+	FieldImageLayer          = "image layer"
+	FieldLevelBackground     = "level background"
+	FieldExternalLevel       = "external level"
+	FieldAtlasImage          = "atlas image"
+	FieldModelBuffer         = "model buffer"
+	FieldModelImage          = "model image"
+	FieldCutsceneSource      = "cutscene source"
+	FieldCutsceneAudio       = "cutscene audio"
 	// FieldSkeletalRig is a .skel.yaml rig path referenced by an object's "skeletal" component.
 	FieldSkeletalRig = "skeletal rig"
 	// FieldScreen is a *.screen.yaml fragment path referenced by a *.screen.yaml node.
@@ -412,6 +418,12 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 				changed = true
 				break
 			}
+			if r.Field == FieldLightmaps && slices.Contains(pending, r.Target) {
+				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
+				p.readLightmapsYAML(r.Target)
+				changed = true
+				break
+			}
 		}
 	}
 	// Classify .tsx files before scanning data tables so Project.IsAsset distinguishes Tiled XML tilesets from TSX mod scripts.
@@ -575,7 +587,7 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
-		if asScene || isSceneName(name) || isPrefabName(name) || isCutsceneName(name) || isScreenName(name) || isGridMapName(name) || isTilesetName(name) {
+		if asScene || isSceneName(name) || isPrefabName(name) || isCutsceneName(name) || isScreenName(name) || isGridMapName(name) || isTilesetName(name) || isLightmapsName(name) {
 			p.unread = append(p.unread, name)
 		}
 		return false
@@ -649,8 +661,43 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 		p.add(f)
 		p.terrainRefs(f, doc)
 		return true
+	case isLightmapsName(name):
+		f.Kind = KindLightmaps
+		p.add(f)
+		p.lightmapsRefs(f, doc)
+		return true
 	}
 	return false
+}
+
+// readLightmapsYAML reads the YAML file at name as a baked lightmap sidecar referenced by a scene.
+func (p *Project) readLightmapsYAML(name string) {
+	data, err := fs.ReadFile(p.fsys, name)
+	if err != nil {
+		return
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		p.unread = append(p.unread, name)
+		return
+	}
+	doc := root.Content[0]
+	f := &File{Path: name, Kind: KindLightmaps, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
+	p.add(f)
+	p.lightmapsRefs(f, doc)
+}
+
+func (p *Project) lightmapsRefs(f *File, doc *yaml.Node) {
+	p.ref(f, field(doc, "probeGrid"), FieldLightProbeGrid)
+	for _, a := range items(field(doc, "atlases")) {
+		p.ref(f, field(a, "path"), FieldLightmapAtlas)
+		p.ref(f, field(a, "directionalPath"), FieldLightmapDirectional)
+	}
+	for _, o := range items(field(doc, "objects")) {
+		if uv2 := field(o, "uv2"); uv2 != nil {
+			p.ref(f, field(uv2, "buffer"), FieldLightmapUV2Buffer)
+		}
+	}
 }
 
 // readScreenYAML reads the YAML file at name as a gameui screen document referenced by another screen's screen field.
@@ -1054,6 +1101,7 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 	if r := p.ref(f, field(doc, "navMesh"), FieldNavMesh); r != nil {
 		r.Output = true
 	}
+	p.ref(f, field(doc, "lightmaps"), FieldLightmaps)
 	if env := field(doc, "environment"); env != nil {
 		if sky := field(env, "sky"); sky != nil {
 			p.ref(f, field(sky, "hdr"), FieldSkyHDR)
@@ -1102,6 +1150,12 @@ func isTilesetName(name string) bool {
 func isTerrainName(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.HasSuffix(lower, ".terrain.yaml") || strings.HasSuffix(lower, ".terrain.yml")
+}
+
+// isLightmapsName reports whether name is a baked scene lightmap sidecar by its name, *.lightmaps.yaml or *.lightmaps.yml.
+func isLightmapsName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".lightmaps.yaml") || strings.HasSuffix(lower, ".lightmaps.yml")
 }
 
 // terrainRefs records the asset references of a *.terrain.yaml document: its heightmap, splat maps, per-layer materials/weight maps/textures, and foliage meshes/materials/density maps.

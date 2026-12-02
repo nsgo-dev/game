@@ -60,37 +60,51 @@ type LightProbeGridResolver interface {
 	LightProbeGrid(path string) (*render3d.LightProbeGrid, error)
 }
 
-// Assets loads models, grid maps, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps and baked light probe grids from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded, so it serves Build as a ModelResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver and a LightProbeGridResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS.
+// LightmapSidecarResolver loads a baked scene lightmap sidecar YAML file at path (*.lightmaps.yaml), a slash-separated path from the project root.
+type LightmapSidecarResolver interface {
+	LightmapSidecar(path string) (*render3d.LightmapSidecarDoc, error)
+}
+
+// BytesResolver reads raw binary asset bytes at path, a slash-separated path from the project root, such as a generated UV2 .bin buffer referenced by a lightmap sidecar.
+type BytesResolver interface {
+	Bytes(path string) ([]byte, error)
+}
+
+// Assets loads models, grid maps, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded, so it serves Build as a ModelResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
 //
 // Its methods are safe to call from any goroutine.
 type Assets struct {
 	fsys      fs.FS
 	materials *resource.Library
 
-	mu            sync.Mutex
-	models        map[string]*gltf.Document
-	gridMaps      map[string]*world3d.GridMapDoc
-	images        map[string]image.Image
-	ktx2s         map[string][]byte
-	sidecars      map[string]*importsettings.File
-	sidecarLoaded map[string]bool
-	hdrs          map[string]*render3d.HDRImage
-	lightProbes   map[string]*render3d.LightProbeGrid
+	mu               sync.Mutex
+	models           map[string]*gltf.Document
+	gridMaps         map[string]*world3d.GridMapDoc
+	images           map[string]image.Image
+	ktx2s            map[string][]byte
+	sidecars         map[string]*importsettings.File
+	sidecarLoaded    map[string]bool
+	hdrs             map[string]*render3d.HDRImage
+	lightProbes      map[string]*render3d.LightProbeGrid
+	lightmapSidecars map[string]*render3d.LightmapSidecarDoc
+	rawBytes         map[string][]byte
 }
 
 // NewAssets returns Assets that read from fsys, rooted at the project root.
 func NewAssets(fsys fs.FS) *Assets {
 	return &Assets{
-		fsys:          fsys,
-		materials:     resource.NewLibrary(fsys),
-		models:        make(map[string]*gltf.Document),
-		gridMaps:      make(map[string]*world3d.GridMapDoc),
-		images:        make(map[string]image.Image),
-		ktx2s:         make(map[string][]byte),
-		sidecars:      make(map[string]*importsettings.File),
-		sidecarLoaded: make(map[string]bool),
-		hdrs:          make(map[string]*render3d.HDRImage),
-		lightProbes:   make(map[string]*render3d.LightProbeGrid),
+		fsys:             fsys,
+		materials:        resource.NewLibrary(fsys),
+		models:           make(map[string]*gltf.Document),
+		gridMaps:         make(map[string]*world3d.GridMapDoc),
+		images:           make(map[string]image.Image),
+		ktx2s:            make(map[string][]byte),
+		sidecars:         make(map[string]*importsettings.File),
+		sidecarLoaded:    make(map[string]bool),
+		hdrs:             make(map[string]*render3d.HDRImage),
+		lightProbes:      make(map[string]*render3d.LightProbeGrid),
+		lightmapSidecars: make(map[string]*render3d.LightmapSidecarDoc),
+		rawBytes:         make(map[string][]byte),
 	}
 }
 
@@ -347,6 +361,42 @@ func (a *Assets) LightProbeGrid(path string) (*render3d.LightProbeGrid, error) {
 	}
 	a.lightProbes[path] = g
 	return g, nil
+}
+
+// LightmapSidecar parses the baked lightmap sidecar YAML file at path on first use and returns the same document after that.
+func (a *Assets) LightmapSidecar(path string) (*render3d.LightmapSidecarDoc, error) {
+	if err := a.check(path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if doc, ok := a.lightmapSidecars[path]; ok {
+		return doc, nil
+	}
+	doc, err := render3d.LoadLightmapSidecarFS(a.fsys, path)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: lightmap sidecar %s: %w", path, err)
+	}
+	a.lightmapSidecars[path] = doc
+	return doc, nil
+}
+
+// Bytes reads the raw bytes of the file at path on first use and returns the same slice after that.
+func (a *Assets) Bytes(path string) ([]byte, error) {
+	if err := a.check(path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if b, ok := a.rawBytes[path]; ok {
+		return b, nil
+	}
+	b, err := fs.ReadFile(a.fsys, path)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: read %s: %w", path, err)
+	}
+	a.rawBytes[path] = b
+	return b, nil
 }
 
 // check returns why a cannot read path, or nil.

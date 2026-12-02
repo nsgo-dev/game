@@ -1,0 +1,394 @@
+package lightbake
+
+import (
+	"bytes"
+	"fmt"
+	"image/png"
+	"path"
+	"strings"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+// BakeScene builds doc using resolver, bakes lightmaps for every static object (`lightmap.static: true`)
+// lit by every `bake: static` light plus sky and emissive surfaces, optionally bakes a LightProbeGrid
+// for dynamic objects, and returns the encoded sidecar YAML, atlas images, optional UV2 .bin buffer,
+// and optional probe grid YAML ready to write beside scenePath.
+//
+// Pass a resolved *sceneformat.SceneDoc (via sceneformat.Resolve) when doc inherits or instances other scenes.
+func BakeScene(doc *sceneformat.SceneDoc, resolver scenemodel.ModelResolver, scenePath string, opts Options) (*BakeResult, error) {
+	if doc == nil {
+		return nil, fmt.Errorf("lightbake: nil scene document")
+	}
+	opts, err := opts.normalized()
+	if err != nil {
+		return nil, err
+	}
+
+	root := scene3d.NewNode("")
+	built, err := scenemodel.Build(doc, root, resolver)
+	if err != nil {
+		return nil, fmt.Errorf("lightbake: build scene: %w", err)
+	}
+
+	// Collect per-object lightmap settings from the scene document.
+	staticSettings := make(map[string]sceneformat.LightmapDoc)
+	for li := range doc.Layers {
+		l := &doc.Layers[li]
+		if l.Visible != nil && !*l.Visible {
+			continue
+		}
+		sceneformat.WalkObjects(l.Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			if o.Lightmap != nil && o.Lightmap.Static {
+				staticSettings[o.ID] = *o.Lightmap
+			}
+			return true
+		})
+	}
+
+	// Flatten drawables/parts per static object in deterministic document order matching scenemodel.
+	partCounters := make(map[string]int)
+	var staticMeshes []StaticMesh
+	staticBounds := math3d.AABBEmpty()
+
+	for _, d := range built.Drawables {
+		if d == nil || d.Node == nil || !d.Node.EffectiveVisible() || !d.Node.EffectiveEnabled() {
+			continue
+		}
+		lmDoc, isStatic := staticSettings[d.Object]
+		if !isStatic {
+			continue
+		}
+		world := d.Node.WorldMatrix()
+		tScale := lmDoc.EffectiveTexelScale()
+		for pi := range d.Parts {
+			p := &d.Parts[pi]
+			partIdx := partCounters[d.Object]
+			partCounters[d.Object] = partIdx + 1
+			mat := Material{
+				BaseColor:   p.Material.BaseColor.XYZ(),
+				Metallic:    p.Material.Metallic,
+				Roughness:   p.Material.Roughness,
+				Emissive:    p.Material.Emissive,
+				DoubleSided: p.Material.DoubleSided,
+			}
+			if p.Material.BaseColorTexture != nil {
+				mat.BaseColorTexture = p.Material.BaseColorTexture.Image
+			}
+			hasUV2 := len(p.Mesh.UV2s) == len(p.Mesh.Positions) && len(p.Mesh.UV2s) > 0
+			staticMeshes = append(staticMeshes, StaticMesh{
+				Object:     d.Object,
+				Part:       partIdx,
+				Mesh:       p.Mesh,
+				World:      world,
+				Material:   mat,
+				TexelScale: tScale,
+				HasUV2:     hasUV2,
+			})
+			staticBounds = staticBounds.Union(p.Mesh.Bounds().Transform(world))
+		}
+	}
+
+	if len(staticMeshes) == 0 {
+		return nil, fmt.Errorf("lightbake: scene has no visible static objects marked lightmap.static: true")
+	}
+
+	// Collect static lights (bake: static).
+	var staticLights []StaticLight
+	for _, l := range built.Lights {
+		if l == nil || l.Node == nil || !l.Node.EffectiveVisible() || !l.Node.EffectiveEnabled() {
+			continue
+		}
+		if l.Doc.Bake != "static" {
+			continue
+		}
+		wt := l.Node.WorldTransform()
+		dir := wt.Rot.Norm().RotateVec3(math3d.Vec3Forward())
+		if dir.LenSq() <= 1e-12 {
+			dir = math3d.Vec3Forward()
+		}
+		col := parseCSSLinearRGB(l.Doc.EffectiveColor())
+		intensity := l.Doc.EffectiveIntensity()
+		var kind LightKind
+		switch l.Doc.Kind {
+		case sceneformat.LightDirectional:
+			kind = LightDirectional
+		case sceneformat.LightPoint:
+			kind = LightPoint
+		case sceneformat.LightSpot:
+			kind = LightSpot
+		default:
+			continue
+		}
+		staticLights = append(staticLights, StaticLight{
+			Kind:           kind,
+			Position:       wt.Pos,
+			Direction:      dir,
+			Color:          col,
+			Intensity:      intensity,
+			Range:          l.Doc.Range,
+			InnerConeAngle: math3d.DegToRad(l.Doc.InnerCone),
+			OuterConeAngle: math3d.DegToRad(l.Doc.EffectiveOuterCone()),
+		})
+	}
+
+	sky := buildBakeSky(&built.Environment)
+	bakeScene := &Scene{
+		Meshes: staticMeshes,
+		Lights: staticLights,
+		Sky:    sky,
+	}
+
+	low, err := Bake(bakeScene, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	sidecarPath := strings.TrimSpace(opts.SidecarPath)
+	if sidecarPath == "" {
+		if strings.TrimSpace(doc.Lightmaps) != "" {
+			sidecarPath = strings.TrimSpace(doc.Lightmaps)
+		} else if scenePath != "" {
+			sidecarPath = render3d.LightmapSidecarPath(scenePath)
+		} else {
+			sidecarPath = "scene.lightmaps.yaml"
+		}
+	}
+	stem := strings.TrimSuffix(sidecarPath, render3d.LightmapSidecarSuffix)
+	if stem == sidecarPath {
+		stem = strings.TrimSuffix(sidecarPath, path.Ext(sidecarPath))
+	}
+
+	files := make(map[string][]byte)
+	atlasDocs := make([]render3d.LightmapAtlasDoc, len(low.Atlases))
+	for ai := range low.Atlases {
+		a := &low.Atlases[ai]
+		id := fmt.Sprintf("atlas%d", ai)
+		var atlasPath string
+		var encoding string
+		var rgbmMax float32
+		if opts.Format == AtlasHDR {
+			atlasPath = fmt.Sprintf("%s.lightmap_%d.hdr", stem, ai)
+			encoding = "hdr"
+			hdrImg, err := render3d.NewHDRImage(a.Width, a.Height)
+			if err != nil {
+				return nil, fmt.Errorf("lightbake: atlas %d HDR image: %w", ai, err)
+			}
+			for i, c := range a.Irradiance {
+				hdrImg.RGB[i] = [3]float32{max(c.X, 0), max(c.Y, 0), max(c.Z, 0)}
+			}
+			var buf bytes.Buffer
+			if err := render3d.EncodeHDR(&buf, hdrImg); err != nil {
+				return nil, fmt.Errorf("lightbake: encode atlas %d HDR: %w", ai, err)
+			}
+			files[atlasPath] = buf.Bytes()
+		} else {
+			atlasPath = fmt.Sprintf("%s.lightmap_%d.png", stem, ai)
+			encoding = "rgbm"
+			rgbmMax = opts.RGBMMaxRange
+			rgbmImg, err := render3d.EncodeRGBMImage(a.Irradiance, a.Width, a.Height, rgbmMax)
+			if err != nil {
+				return nil, fmt.Errorf("lightbake: encode atlas %d RGBM: %w", ai, err)
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, rgbmImg); err != nil {
+				return nil, fmt.Errorf("lightbake: encode atlas %d PNG: %w", ai, err)
+			}
+			files[atlasPath] = buf.Bytes()
+		}
+
+		var dirPath string
+		if opts.Directional && len(a.Direction) == a.Width*a.Height {
+			dirPath = fmt.Sprintf("%s.lightmap_%d_dir.png", stem, ai)
+			dimg := encodeDirectionalImage(a.Direction, a.Directionality, a.Width, a.Height)
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, dimg); err != nil {
+				return nil, fmt.Errorf("lightbake: encode atlas %d directional PNG: %w", ai, err)
+			}
+			files[dirPath] = buf.Bytes()
+		}
+
+		atlasDocs[ai] = render3d.LightmapAtlasDoc{
+			ID:              id,
+			Path:            atlasPath,
+			DirectionalPath: dirPath,
+			Width:           a.Width,
+			Height:          a.Height,
+			Encoding:        encoding,
+			RGBMMaxRange:    rgbmMax,
+		}
+	}
+
+	// Pack any generated UV2 slices into one shared glTF-style .bin buffer beside the sidecar.
+	uv2BinPath := stem + ".uv2.bin"
+	var uv2Bin bytes.Buffer
+	objDocs := make([]render3d.LightmapObjectDoc, len(low.Objects))
+	for i, bo := range low.Objects {
+		var uv2Doc render3d.LightmapUV2Doc
+		if bo.UsedTexCoord {
+			uv2Doc = render3d.LightmapUV2Doc{Source: render3d.LightmapUV2TexCoord1}
+		} else {
+			offset := uv2Bin.Len()
+			rawUV2, err := render3d.EncodeUV2Buffer(bo.GeneratedUV2)
+			if err != nil {
+				return nil, fmt.Errorf("lightbake: encode UV2 for %q: %w", bo.Object, err)
+			}
+			uv2Bin.Write(rawUV2)
+			uv2Doc = render3d.LightmapUV2Doc{
+				Source:      render3d.LightmapUV2Bin,
+				Buffer:      uv2BinPath,
+				ByteOffset:  offset,
+				VertexCount: len(bo.GeneratedUV2),
+				PerCorner:   bo.PerCorner,
+			}
+		}
+		objDocs[i] = render3d.LightmapObjectDoc{
+			Object:    bo.Object,
+			Part:      bo.Part,
+			Atlas:     atlasDocs[bo.AtlasIndex].ID,
+			Scale:     render3d.LightmapVec2{bo.Scale[0], bo.Scale[1]},
+			Offset:    render3d.LightmapVec2{bo.Offset[0], bo.Offset[1]},
+			Intensity: 1,
+			UV2:       uv2Doc,
+		}
+	}
+	if uv2Bin.Len() > 0 {
+		files[uv2BinPath] = uv2Bin.Bytes()
+	}
+
+	// Bake LightProbeGrid for dynamic objects.
+	var probeGrid *render3d.LightProbeGrid
+	var probeGridPath string
+	stats := low.Stats
+	if opts.GenerateProbeGrid {
+		probeBounds := staticBounds
+		probeCounts := opts.ProbeCounts
+		probeGridPath = stem + ".probes.yaml"
+		// If the scene explicitly declares a visible LightProbeGrid object, match its bounds, counts, and data path.
+		for _, lpg := range built.LightProbeGrids {
+			if lpg == nil || (lpg.Node != nil && (!lpg.Node.EffectiveVisible() || !lpg.Node.EffectiveEnabled())) {
+				continue
+			}
+			probeBounds = lpg.WorldBounds()
+			probeCounts = lpg.Doc.EffectiveCounts()
+			if lpg.Doc.Data != "" {
+				probeGridPath = lpg.Doc.Data
+			}
+			break
+		}
+		if probeBounds.Empty() {
+			probeBounds = math3d.AABB{Min: math3d.Vec3{X: -1, Y: 0, Z: -1}, Max: math3d.Vec3{X: 1, Y: 2, Z: 1}}
+		}
+		// Inset slightly inside room geometry so corner probes sit inside open space rather than buried inside walls.
+		probeBounds = insetProbeBounds(probeBounds)
+		probeGrid, err = BakeLightProbeGrid(low.BVH, bakeScene, probeBounds, probeCounts, opts)
+		if err != nil {
+			return nil, err
+		}
+		pgDoc, err := render3d.LightProbeGridToDoc(probeGrid)
+		if err != nil {
+			return nil, fmt.Errorf("lightbake: probe grid doc: %w", err)
+		}
+		pgYAML, err := render3d.EncodeLightProbeGrid(pgDoc)
+		if err != nil {
+			return nil, fmt.Errorf("lightbake: encode probe grid: %w", err)
+		}
+		files[probeGridPath] = pgYAML
+		stats.Probes = len(probeGrid.Probes)
+	}
+
+	sidecar := &render3d.LightmapSidecarDoc{
+		Version:     render3d.LightmapSidecarVersion,
+		SceneHash:   sceneformat.LightmapSceneHash(doc),
+		Directional: opts.Directional,
+		ProbeGrid:   probeGridPath,
+		Atlases:     atlasDocs,
+		Objects:     objDocs,
+	}
+	sidecarYAML, err := render3d.EncodeLightmapSidecar(sidecar)
+	if err != nil {
+		return nil, fmt.Errorf("lightbake: encode sidecar: %w", err)
+	}
+	files[sidecarPath] = sidecarYAML
+
+	return &BakeResult{
+		SidecarPath: sidecarPath,
+		Sidecar:     sidecar,
+		ProbeGrid:   probeGrid,
+		Files:       files,
+		Stats:       stats,
+	}, nil
+}
+
+func insetProbeBounds(b math3d.AABB) math3d.AABB {
+	sz := b.Size()
+	inset := math3d.Vec3{
+		X: min(sz.X*0.15, 0.5),
+		Y: min(sz.Y*0.18, 0.6),
+		Z: min(sz.Z*0.15, 0.5),
+	}
+	lo := b.Min.Add(inset)
+	hi := b.Max.Sub(inset)
+	if lo.X > hi.X {
+		mid := 0.5 * (b.Min.X + b.Max.X)
+		lo.X, hi.X = mid, mid
+	}
+	if lo.Y > hi.Y {
+		mid := 0.5 * (b.Min.Y + b.Max.Y)
+		lo.Y, hi.Y = mid, mid
+	}
+	if lo.Z > hi.Z {
+		mid := 0.5 * (b.Min.Z + b.Max.Z)
+		lo.Z, hi.Z = mid, mid
+	}
+	return math3d.AABB{Min: lo, Max: hi}
+}
+
+func buildBakeSky(env *scenemodel.Environment) Sky {
+	if env == nil || !env.Present {
+		return Sky{}
+	}
+	s := Sky{
+		Ambient: env.Ambient.Color.Scale(env.Ambient.Intensity),
+	}
+	if env.Doc.Sky == nil {
+		return s
+	}
+	s.Enabled = true
+	s.Intensity = 1
+	switch env.SkyKind {
+	case sceneformat.SkyColor:
+		s.SolidColor = env.SkyColor
+	case sceneformat.SkyGradient:
+		s.Gradient = true
+		s.Zenith = parseCSSLinearRGB(env.Doc.Sky.EffectiveZenith())
+		s.Horizon = parseCSSLinearRGB(env.Doc.Sky.EffectiveHorizon())
+		s.Ground = parseCSSLinearRGB(env.Doc.Sky.EffectiveGround())
+	case sceneformat.SkyHDR:
+		s.Cubemap = env.SkyCubemap
+		if env.IBLIntensity > 0 {
+			s.Intensity = env.IBLIntensity
+		}
+	default:
+		s.Enabled = false
+	}
+	return s
+}
+
+func parseCSSLinearRGB(css string) math3d.Vec3 {
+	c, err := core.ParseColor(css)
+	if err != nil {
+		return math3d.Vec3One()
+	}
+	r, g, b, _ := c.Components()
+	return math3d.Vec3{
+		X: render3d.SRGBToLinearChannel(float32(r)),
+		Y: render3d.SRGBToLinearChannel(float32(g)),
+		Z: render3d.SRGBToLinearChannel(float32(b)),
+	}
+}

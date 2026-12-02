@@ -50,6 +50,7 @@ go tool game help
 | `credits` | 写出 `release` 随发布附带的署名文件：每个资源的作者和许可证，取自它旁边的导入设置附属文件，有资源缺少署名时失败 |
 | `pixelfx` | 把 pixelfx 特效或其表演版本渲染为 PNG 精灵表和供 `sprite.LoadAtlas` 读取的 Aseprite JSON |
 | `navmesh` | 把场景的 glTF 关卡几何体为 `game.yaml` 声明的每种代理类型烘焙成导航网格，写入场景的 `navMesh` 指定的文件 |
+| `bake` | 把场景的 CSG 子树烘焙为 `.glb` 模型（`bake csg`），或将静态场景光照贴图与光照探针烘焙为 `*.lightmaps.yaml` 附属文件（`bake lightmaps`） |
 | `merge` | 为 Git 按对象合并场景 YAML 文件，或在项目中配置与检查 `nsgo-scene` Git 合并驱动 |
 | `schema` | 输出项目的场景 JSON Schema（含项目注册的组件与插件），项目没有自己的编辑器命令时输出内置场景 Schema |
 | `admin` | 向服务的运维人员文件添加运维人员、设置其密码、为其启用 TOTP 登录，或吊销其持有者令牌 |
@@ -673,6 +674,19 @@ go tool game navmesh -out build/level1.navmesh.yaml scenes/level1.scene.yaml
 ```
 
 烘焙一个 3D 场景的[导航网格](navbake3d.md)：它解析该场景实例化和继承的场景，从项目根目录加载每个对象的 `mesh` 指定的 glTF 模型（`.gltf` 或 `.glb`），放在对象的 3D 变换处，再按[项目文件](project.md)中 `navigation` 部分的设置，为其中的每种代理类型各烘焙一次；没有该部分时，用默认设置烘焙一种名为 `default` 的代理类型。它把[导航网格文件](formats.md#3d-导航网格)写到 `-out`，或写到场景的 `navMesh` 从项目根目录指定的文件，并输出该文件以及每种代理类型的多边形数。项目目录为 `-in`，或工作目录及其上级目录中最近一个含有 `game.yaml`、`nsgo.yaml` 或 `go.mod` 的目录，场景必须位于其中。同样的场景和设置总是写出同样的字节，因此该文件应与场景一起纳入版本控制，未改变任何东西的烘焙不会产生差异。场景没有 `navMesh` 且未给出 `-out` 时退出码为 2，没有可烘焙的几何体时退出码为 1。
+
+### bake
+
+```sh
+go tool game bake csg scenes/level.scene.yaml room
+go tool game bake lightmaps scenes/level.scene.yaml
+go tool game bake -res 512 -samples 64 -bounces 2 -format rgbm lightmaps scenes/level.scene.yaml
+```
+
+以纯 Go 离线烘焙 3D 场景资源：
+
+- `bake csg <scene.yaml> <object>` 将场景中的 CSG 子树求值并导出为静态 `.glb` 网格（默认写入场景旁的 `<object>.glb` 或 `-out`），并把场景文件中的 CSG 子树替换为 `model:` 引用。
+- `bake lightmaps <scene.yaml>` 对场景中所有静态对象（`lightmap.static: true`）与静态光源（`bake: static`）运行 `pkg/render3d/lightbake`：为缺少 `TEXCOORD_1` 的网格展开 UV2 并写出 glTF 风格的 `.uv2.bin` 缓冲区，通过 CPU 路径追踪计算直接光、多反弹间接光、自发光、天空光、环境光遮蔽与可选的 L1 球谐方向图（`-directional`），输出 RGBM PNG（`-format rgbm`）或 Radiance `.hdr`（`-format hdr`）图集、供动态物体使用的 `LightProbeGrid`（`*.probes.yaml`，除非指定 `-no-probes`），以及位于场景旁（或 `-out`）的带版本号 `<scene>.lightmaps.yaml` 附属文件。固定 `-seed` 下输出逐字节确定，场景改动导致 `sceneHash` 失配时 `game check` 会报告附属文件过期。
 
 ### merge
 

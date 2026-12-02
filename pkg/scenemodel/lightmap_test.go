@@ -1,0 +1,353 @@
+package scenemodel_test
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"image"
+	"image/png"
+	"math"
+	"testing"
+	"testing/fstest"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+func renderSceneCamera(t *testing.T, built *scenemodel.Built, cam *scene3d.Camera, w, h int) *image.RGBA {
+	t.Helper()
+	sr := gpu.NewSoftwareRenderer(w, h, gpu.FormatDepth24Plus)
+	t.Cleanup(sr.Close)
+	dev := sr.Device()
+	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{Label: "lm-test"})
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	r.SetViewport(float32(w), float32(h))
+	if _, err := r.PrepareScene(cam); err != nil {
+		t.Fatalf("PrepareScene: %v", err)
+	}
+	enc := dev.BeginEncoder()
+	r.RecordShadows(enc)
+	pass := enc.BeginRenderPass(gpu.RenderPassDesc{
+		Label:            "lm-test",
+		ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore, ClearColor: core.RGB(0x080a10)}},
+		DepthStencil:     &gpu.DepthStencilAttachment{DepthLoadOp: gpu.LoadClear, DepthStoreOp: gpu.StoreDiscard, ClearDepth: 1},
+	})
+	r.DrawSky(pass)
+	r.Draw(pass)
+	pass.End()
+	dev.Submit(enc.Finish())
+	sr.WaitIdle()
+	if err := sr.LastError(); err != nil {
+		t.Fatalf("software renderer: %v", err)
+	}
+	src := sr.Image()
+	out := image.NewRGBA(src.Bounds())
+	copy(out.Pix, src.Pix)
+	return out
+}
+
+// TestSidecarLightmapSkipsStaticLightsAndLightsDynamicWithProbes verifies:
+//   - a static floor bound via .lightmaps.yaml draws through render3d's PBR lightmap path with baked irradiance,
+//   - a bright green light marked bake: static is skipped at runtime for the baked static floor,
+//   - a dynamic sphere still receives baked LightProbeGrid irradiance plus dynamic lights.
+func TestSidecarLightmapSkipsStaticLightsAndLightsDynamicWithProbes(t *testing.T) {
+	// 1. Build a 4x4 RGBM lightmap atlas filled with warm orange irradiance (0.7, 0.3, 0.05).
+	const lmSize = 4
+	irr := make([]math3d.Vec3, lmSize*lmSize)
+	for i := range irr {
+		irr[i] = math3d.Vec3{X: 0.7, Y: 0.3, Z: 0.05}
+	}
+	rgbmImg, err := render3d.EncodeRGBMImage(irr, lmSize, lmSize, 8)
+	if err != nil {
+		t.Fatalf("EncodeRGBMImage: %v", err)
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, rgbmImg); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+
+	// Build UV2 .bin matching PrimitiveMesh("plane") vertex count.
+	planeMesh, err := scenemodel.PrimitiveMesh("plane")
+	if err != nil {
+		t.Fatalf("PrimitiveMesh(plane): %v", err)
+	}
+	uv2Bin, err := render3d.EncodeUV2Buffer(planeMesh.UVs)
+	if err != nil {
+		t.Fatalf("EncodeUV2Buffer: %v", err)
+	}
+
+	// Build a baked LightProbeGrid filled with cool blue irradiance so the dynamic sphere reads it.
+	grid, err := render3d.NewLightProbeGrid(math3d.AABB{
+		Min: math3d.Vec3{X: -3, Y: -1, Z: -3},
+		Max: math3d.Vec3{X: 3, Y: 3, Z: 3},
+	}, 2, 2, 2)
+	if err != nil {
+		t.Fatalf("NewLightProbeGrid: %v", err)
+	}
+	if err := grid.Bake(4, func(_, _ math3d.Vec3) [3]float32 {
+		return [3]float32{0.1, 0.3, 0.9}
+	}); err != nil {
+		t.Fatalf("grid.Bake: %v", err)
+	}
+	gridDoc, err := render3d.LightProbeGridToDoc(grid)
+	if err != nil {
+		t.Fatalf("LightProbeGridToDoc: %v", err)
+	}
+	gridYAML, err := render3d.EncodeLightProbeGrid(gridDoc)
+	if err != nil {
+		t.Fatalf("EncodeLightProbeGrid: %v", err)
+	}
+
+	sceneYAML := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: floor
+        mesh: plane
+        scaleX: 4
+        scaleZ: 4
+        lightmap:
+          static: true
+      - id: dyn_ball
+        x: 0.8
+        y: 0.5
+        mesh: sphere
+        scaleX: 0.6
+        scaleY: 0.6
+        scaleZ: 0.6
+      - id: static_green_sun
+        y: 3
+        rotX: -1.5707963
+        light:
+          kind: directional
+          color: "#00ff00"
+          intensity: 10
+          bake: static
+`
+	doc, err := sceneformat.Parse([]byte(sceneYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	sidecar := &render3d.LightmapSidecarDoc{
+		Version:   render3d.LightmapSidecarVersion,
+		SceneHash: sceneformat.LightmapSceneHash(doc),
+		ProbeGrid: "scenes/test.probes.yaml",
+		Atlases: []render3d.LightmapAtlasDoc{{
+			ID:           "atlas0",
+			Path:         "scenes/test.lightmap_0.png",
+			Width:        lmSize,
+			Height:       lmSize,
+			Encoding:     "rgbm",
+			RGBMMaxRange: 8,
+		}},
+		Objects: []render3d.LightmapObjectDoc{{
+			Object:    "floor",
+			Atlas:     "atlas0",
+			Scale:     render3d.LightmapVec2{1, 1},
+			Offset:    render3d.LightmapVec2{0, 0},
+			Intensity: 1,
+			UV2: render3d.LightmapUV2Doc{
+				Source:      render3d.LightmapUV2Bin,
+				Buffer:      "scenes/test.uv2.bin",
+				ByteOffset:  0,
+				VertexCount: len(planeMesh.UVs),
+			},
+		}},
+	}
+	sidecarYAML, err := render3d.EncodeLightmapSidecar(sidecar)
+	if err != nil {
+		t.Fatalf("EncodeLightmapSidecar: %v", err)
+	}
+
+	fsys := fstest.MapFS{
+		"scenes/test.scene.yaml":     {Data: []byte(sceneYAML)},
+		"scenes/test.lightmaps.yaml": {Data: sidecarYAML},
+		"scenes/test.lightmap_0.png": {Data: pngBuf.Bytes()},
+		"scenes/test.uv2.bin":        {Data: uv2Bin},
+		"scenes/test.probes.yaml":    {Data: gridYAML},
+	}
+
+	built, err := scenemodel.BuildWith(doc, scene3d.NewNode("root"), scenemodel.NewAssets(fsys), scenemodel.BuildOptions{
+		ScenePath: "scenes/test.scene.yaml",
+	})
+	if err != nil {
+		t.Fatalf("BuildWith: %v", err)
+	}
+	if !built.HasLightmaps() {
+		t.Fatal("expected HasLightmaps() == true")
+	}
+
+	const w, h = 96, 72
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 2.5, Z: 3.5}, math3d.DegToRad(50), float32(w)/h, 0.1, 20)
+	cam.LookAt(math3d.Vec3{X: 0, Y: 0.2, Z: 0}, math3d.Vec3Up())
+
+	img := renderSceneCamera(t, built, cam, w, h)
+
+	proj := func(p math3d.Vec3) (int, int) {
+		clip := cam.ViewProj().MulVec4(p.Vec4(1))
+		x := int((clip.X/clip.W + 1) / 2 * w)
+		y := int((1 - clip.Y/clip.W) / 2 * h)
+		return x, y
+	}
+
+	// Floor sample on the left (clear of the ball): must be warm orange from the baked lightmap, NOT bright green from static_green_sun!
+	fx, fy := proj(math3d.Vec3{X: -0.9, Y: 0, Z: 0})
+	fc := img.RGBAAt(fx, fy)
+	if fc.R < 150 || fc.R <= fc.G+30 || fc.G <= fc.B+40 {
+		t.Errorf("lightmapped floor pixel at (%d,%d) = %v; expected warm orange baked irradiance with static green light skipped", fx, fy, fc)
+	}
+
+	// Dynamic ball sample: must be cool blue from the baked LightProbeGrid!
+	bx, by := proj(math3d.Vec3{X: 0.8, Y: 0.55, Z: 0.25})
+	bc := img.RGBAAt(bx, by)
+	if bc.B < 100 || bc.B <= bc.R+30 {
+		t.Errorf("dynamic sphere pixel at (%d,%d) = %v; expected cool blue irradiance from baked LightProbeGrid", bx, by, bc)
+	}
+}
+
+// TestBuildLoadsGLTFMOZLightmap verifies scenemodel.Build reads glTF MOZ_lightmap materials and TEXCOORD_1
+// and Renderer draws them through the PBR lightmap path.
+func TestBuildLoadsGLTFMOZLightmap(t *testing.T) {
+	// Build a minimal glTF with one quad having TEXCOORD_0, TEXCOORD_1, and a MOZ_lightmap RGBM texture.
+	var lmPix bytes.Buffer
+	lmImg, err := render3d.EncodeRGBMImage([]math3d.Vec3{
+		{X: 0.9, Y: 0.2, Z: 0.8}, {X: 0.9, Y: 0.2, Z: 0.8},
+		{X: 0.9, Y: 0.2, Z: 0.8}, {X: 0.9, Y: 0.2, Z: 0.8},
+	}, 2, 2, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(&lmPix, lmImg); err != nil {
+		t.Fatal(err)
+	}
+
+	var bin bytes.Buffer
+	writeFloats := func(vals ...float32) (int, int) {
+		off := bin.Len()
+		for _, v := range vals {
+			_ = binary.Write(&bin, binary.LittleEndian, math.Float32bits(v))
+		}
+		return off, bin.Len() - off
+	}
+	posOff, posLen := writeFloats(
+		-1, 0, 1, 1, 0, 1, 1, 0, -1, -1, 0, -1,
+	)
+	normOff, normLen := writeFloats(
+		0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
+	)
+	uv0Off, uv0Len := writeFloats(0, 0, 1, 0, 1, 1, 0, 1)
+	uv1Off, uv1Len := writeFloats(0, 0, 1, 0, 1, 1, 0, 1)
+	idxOff := bin.Len()
+	for _, idx := range []uint16{0, 1, 2, 0, 2, 3} {
+		_ = binary.Write(&bin, binary.LittleEndian, idx)
+	}
+	idxLen := bin.Len() - idxOff
+
+	gltfDoc := map[string]any{
+		"asset": map[string]any{"version": "2.0"},
+		"buffers": []map[string]any{{
+			"byteLength": bin.Len(),
+			"uri":        "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(bin.Bytes()),
+		}},
+		"bufferViews": []map[string]any{
+			{"buffer": 0, "byteOffset": posOff, "byteLength": posLen},
+			{"buffer": 0, "byteOffset": normOff, "byteLength": normLen},
+			{"buffer": 0, "byteOffset": uv0Off, "byteLength": uv0Len},
+			{"buffer": 0, "byteOffset": uv1Off, "byteLength": uv1Len},
+			{"buffer": 0, "byteOffset": idxOff, "byteLength": idxLen},
+		},
+		"accessors": []map[string]any{
+			{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": []float32{-1, 0, -1}, "max": []float32{1, 0, 1}},
+			{"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+			{"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+			{"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC2"},
+			{"bufferView": 4, "componentType": 5123, "count": 6, "type": "SCALAR"},
+		},
+		"images": []map[string]any{{
+			"mimeType": "image/png",
+			"uri":      "data:image/png;base64," + base64.StdEncoding.EncodeToString(lmPix.Bytes()),
+		}},
+		"textures": []map[string]any{{"source": 0}},
+		"materials": []map[string]any{{
+			"name": "baked",
+			"pbrMetallicRoughness": map[string]any{
+				"baseColorFactor": []float32{1, 1, 1, 1},
+				"metallicFactor":  0,
+				"roughnessFactor": 1,
+			},
+			"extensions": map[string]any{
+				"MOZ_lightmap": map[string]any{
+					"index":        0,
+					"texCoord":     1,
+					"intensity":    1,
+					"encoding":     "rgbm",
+					"rgbmMaxRange": 8,
+				},
+			},
+		}},
+		"meshes": []map[string]any{{
+			"primitives": []map[string]any{{
+				"attributes": map[string]any{
+					"POSITION":   0,
+					"NORMAL":     1,
+					"TEXCOORD_0": 2,
+					"TEXCOORD_1": 3,
+				},
+				"indices":  4,
+				"material": 0,
+			}},
+		}},
+		"nodes":  []map[string]any{{"mesh": 0}},
+		"scenes": []map[string]any{{"nodes": []int{0}}},
+		"scene":  0,
+	}
+	rawGLTF, err := json.Marshal(gltfDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sceneYAML := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: panel
+        model: models/panel.gltf
+`
+	doc, err := sceneformat.Parse([]byte(sceneYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{
+		"models/panel.gltf": {Data: rawGLTF},
+	}
+	built, err := scenemodel.Build(doc, scene3d.NewNode("root"), scenemodel.NewAssets(fsys))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if !built.HasLightmaps() {
+		t.Fatal("expected glTF MOZ_lightmap to be loaded onto Part.Lightmap")
+	}
+
+	const w, h = 64, 64
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 2.2, Z: 0.01}, math3d.DegToRad(50), 1, 0.1, 10)
+	cam.LookAt(math3d.Vec3Zero(), math3d.Vec3{Z: -1})
+	img := renderSceneCamera(t, built, cam, w, h)
+	c := img.RGBAAt(w/2, h/2)
+	// Magenta baked lightmap (0.9, 0.2, 0.8) with zero scene lights: R and B should both be bright, G much lower.
+	if c.R < 180 || c.B < 170 || c.G >= c.R-40 {
+		t.Errorf("glTF MOZ_lightmap center pixel = %v, want bright magenta", c)
+	}
+}

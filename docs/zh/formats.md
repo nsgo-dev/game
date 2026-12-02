@@ -1217,6 +1217,44 @@ probes:
       - [0, 0, 0]
 ```
 
+<!-- format: render3d#lightmaps -->
+### 烘焙光照贴图附属文件
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `*.lightmaps.yaml`，如 `scenes/room.lightmaps.yaml`，位于场景旁或由 `SceneDoc.Lightmaps` 指定 | `version: 1` | `render3d.ParseLightmapSidecar`、`render3d.EncodeLightmapSidecar`、`render3d.LoadLightmapSidecarFS`；由 `game bake lightmaps`（`render3d/lightbake.BakeScene`）写出 | [render3d](render3d.md)；Schema 为 `https://nsgo.games/schemas/lightmaps.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightmaps.v1.json
+version: 1
+sceneHash: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+probeGrid: scenes/room.probes.yaml
+atlases:
+  - id: atlas0
+    path: scenes/room.lightmap_0.png
+    width: 256
+    height: 256
+    encoding: rgbm
+    rgbmMaxRange: 8
+objects:
+  - object: floor
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0, 0]
+    intensity: 1
+    uv2:
+      source: bin
+      buffer: scenes/room.uv2.bin
+      vertexCount: 4
+  - object: wall
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0.5, 0]
+    intensity: 1
+    uv2:
+      source: texcoord1
+```
+
 <!-- format: tilemap#tileset -->
 ### 图块集
 

@@ -1,0 +1,17 @@
+// Package lightbake is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package lightbake is an offline, pure-Go 3D lightmap and light probe baker
+// invoked by `game bake lightmaps <scene.yaml>`.
+//
+// It unwraps non-overlapping UV2 charts for static meshes lacking TEXCOORD_1,
+// packs charts into lightmap atlases with texel padding, path-traces direct
+// lighting from `bake: static` lights plus multi-bounce indirect lighting,
+// sky light, emissive surfaces, ambient occlusion, and optional directional
+// (L1 SH) lightmaps over a static BVH, applies edge-stopping denoising and
+// texel dilation, bakes a LightProbeGrid for dynamic objects, and emits a
+// versioned YAML sidecar (*.lightmaps.yaml) alongside RGBM PNG or Radiance
+// .hdr atlases and optional glTF-style .bin UV2 buffers.
+//
+// Game runtimes never import this package; runtime scenes load the baked
+// outputs directly through pkg/render3d and pkg/scenemodel.
+package lightbake

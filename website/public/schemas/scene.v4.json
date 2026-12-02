@@ -26,6 +26,10 @@
       "description": "NavMesh optionally names the scene's baked navigation mesh file by its slash-separated path from the project root, such as \"levels/level1.navmesh.yaml\": a navbake3d file with one mesh per agent type, which the game navmesh command writes from the scene's geometry. In a scene that inherits another, a NavMesh set replaces the base's. Both versions accept it.",
       "type": "string"
     },
+    "lightmaps": {
+      "description": "Lightmaps optionally names the scene's baked lightmap sidecar file by its slash-separated path from the project root, such as \"levels/level1.lightmaps.yaml\", written by `game bake lightmaps`. In a scene that inherits another, a Lightmaps set replaces the base's.",
+      "type": "string"
+    },
     "virtualWidth": {
       "description": "VirtualWidth and VirtualHeight are the scene's virtual viewport size in points. Both must be 0 or both positive.",
       "type": "number",

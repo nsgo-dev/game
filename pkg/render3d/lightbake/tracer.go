@@ -1,0 +1,1089 @@
+package lightbake
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"sync"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+)
+
+// Material describes the surface reflectance and emission of a static mesh during baking.
+type Material struct {
+	// BaseColor is the linear RGB base color multiplier.
+	BaseColor math3d.Vec3
+	// Metallic is the surface metalness in [0, 1]; diffuse albedo is (1 - Metallic) * BaseColor.
+	Metallic float32
+	// Roughness is the perceptual roughness in [0, 1].
+	Roughness float32
+	// Emissive is the linear RGB emitted radiance of the surface.
+	Emissive math3d.Vec3
+	// BaseColorTexture is an optional sRGB albedo image sampled at UV0.
+	BaseColorTexture image.Image
+	// DoubleSided allows rays to intersect both sides of triangles with this material.
+	DoubleSided bool
+}
+
+func (m *Material) diffuseAlbedo(uv0 math3d.Vec2) math3d.Vec3 {
+	c := m.BaseColor
+	if m.BaseColorTexture != nil {
+		tex := sampleSRGBImage(m.BaseColorTexture, uv0)
+		c = math3d.Vec3{X: c.X * tex.X, Y: c.Y * tex.Y, Z: c.Z * tex.Z}
+	}
+	kd := 1 - math3d.Clamp(m.Metallic, 0, 1)
+	return math3d.Vec3{
+		X: max(c.X*kd, 0),
+		Y: max(c.Y*kd, 0),
+		Z: max(c.Z*kd, 0),
+	}
+}
+
+func sampleSRGBImage(img image.Image, uv math3d.Vec2) math3d.Vec3 {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return math3d.Vec3One()
+	}
+	u := uv.X - float32(math.Floor(float64(uv.X)))
+	v := uv.Y - float32(math.Floor(float64(uv.Y)))
+	x := min(max(int(u*float32(w)), 0), w-1)
+	y := min(max(int(v*float32(h)), 0), h-1)
+	r16, g16, b16, _ := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
+	return math3d.Vec3{
+		X: render3d.SRGBToLinearChannel(float32(r16) / 65535.0),
+		Y: render3d.SRGBToLinearChannel(float32(g16) / 65535.0),
+		Z: render3d.SRGBToLinearChannel(float32(b16) / 65535.0),
+	}
+}
+
+// LightKind selects the kind of static analytical light baked into lightmaps.
+type LightKind uint8
+
+const (
+	LightDirectional LightKind = iota
+	LightPoint
+	LightSpot
+)
+
+// StaticLight is a light marked `bake: static` evaluated during lightmap and probe baking.
+type StaticLight struct {
+	Kind           LightKind
+	Position       math3d.Vec3
+	Direction      math3d.Vec3 // direction light travels (normalized)
+	Color          math3d.Vec3 // linear RGB
+	Intensity      float32
+	Range          float32 // 0 = unbounded inverse square
+	InnerConeAngle float32 // radians (spot only)
+	OuterConeAngle float32 // radians (spot only)
+}
+
+// Sky evaluates directional background sky radiance for rays that escape static scene geometry.
+type Sky struct {
+	// Enabled activates sky evaluation on escaped rays.
+	Enabled bool
+	// SolidColor is used when Gradient is false and Cubemap is nil.
+	SolidColor math3d.Vec3
+	// Gradient blends Zenith, Horizon, and Ground by direction Y.
+	Gradient bool
+	Zenith   math3d.Vec3
+	Horizon  math3d.Vec3
+	Ground   math3d.Vec3
+	// Cubemap samples a linear HDR sky cubemap when non-nil.
+	Cubemap *render3d.HDRCubemap
+	// Intensity scales sky radiance (0 defaults to 1 when Enabled is true).
+	Intensity float32
+	// Ambient is a uniform fallback ambient irradiance (linear RGB) added when no sky is active or scaled alongside sky.
+	Ambient math3d.Vec3
+}
+
+func (s *Sky) eval(dir math3d.Vec3) math3d.Vec3 {
+	if s == nil {
+		return math3d.Vec3Zero()
+	}
+	out := s.Ambient
+	if !s.Enabled {
+		return out
+	}
+	scale := s.Intensity
+	if scale == 0 {
+		scale = 1
+	}
+	var skyCol math3d.Vec3
+	switch {
+	case s.Cubemap != nil:
+		c := sampleHDRCubemapDir(s.Cubemap, dir)
+		skyCol = math3d.Vec3{X: c[0], Y: c[1], Z: c[2]}
+	case s.Gradient:
+		y := math3d.Clamp(dir.Y, -1, 1)
+		if y >= 0 {
+			t := float32(math.Sqrt(float64(y)))
+			skyCol = s.Horizon.Lerp(s.Zenith, t)
+		} else {
+			t := float32(math.Sqrt(float64(-y)))
+			skyCol = s.Horizon.Lerp(s.Ground, t)
+		}
+	default:
+		skyCol = s.SolidColor
+	}
+	return out.Add(skyCol.Scale(scale))
+}
+
+func sampleHDRCubemapDir(cm *render3d.HDRCubemap, dir math3d.Vec3) [3]float32 {
+	if cm == nil || cm.Size <= 0 {
+		return [3]float32{}
+	}
+	ax := float32(math.Abs(float64(dir.X)))
+	ay := float32(math.Abs(float64(dir.Y)))
+	az := float32(math.Abs(float64(dir.Z)))
+	var face int
+	var sc, tc, ma float32
+	switch {
+	case ax >= ay && ax >= az:
+		ma = ax
+		if dir.X >= 0 {
+			face, sc, tc = 0, -dir.Z, -dir.Y
+		} else {
+			face, sc, tc = 1, dir.Z, -dir.Y
+		}
+	case ay >= ax && ay >= az:
+		ma = ay
+		if dir.Y >= 0 {
+			face, sc, tc = 2, dir.X, dir.Z
+		} else {
+			face, sc, tc = 3, dir.X, -dir.Z
+		}
+	default:
+		ma = az
+		if dir.Z >= 0 {
+			face, sc, tc = 4, dir.X, -dir.Y
+		} else {
+			face, sc, tc = 5, -dir.X, -dir.Y
+		}
+	}
+	if ma < 1e-8 {
+		return [3]float32{}
+	}
+	u := 0.5*(sc/ma) + 0.5
+	v := 0.5*(tc/ma) + 0.5
+	px := min(max(int(u*float32(cm.Size)), 0), cm.Size-1)
+	py := min(max(int(v*float32(cm.Size)), 0), cm.Size-1)
+	return cm.Faces[face][py*cm.Size+px]
+}
+
+// StaticMesh is one static object part participating in lightmap baking.
+type StaticMesh struct {
+	Object     string
+	Part       int
+	Mesh       render3d.Mesh
+	World      math3d.Mat4
+	Material   Material
+	TexelScale float32
+	// HasUV2 indicates Mesh.UV2s already holds authored non-overlapping UV2 coordinates (e.g. glTF TEXCOORD_1).
+	HasUV2 bool
+}
+
+// Scene holds the static geometry, static lights, and sky baked by [Bake].
+type Scene struct {
+	Meshes []StaticMesh
+	Lights []StaticLight
+	Sky    Sky
+}
+
+// AtlasData holds the baked floating-point irradiance and optional L1 SH direction buffers for one atlas.
+type AtlasData struct {
+	Width  int
+	Height int
+	// Irradiance stores linear diffuse irradiance / pi (matching render3d.PBRLightmapWGSL) in row-major order.
+	Irradiance []math3d.Vec3
+	// Direction stores normalized dominant incoming light direction (XYZ in [-1, 1]) when Directional is enabled.
+	Direction []math3d.Vec3
+	// Directionality stores directional coherence in [0, 1] when Directional is enabled.
+	Directionality []float32
+	// Valid marks texels covered by static geometry (before dilation).
+	Valid []bool
+}
+
+// BakedObject records the UV2 source and atlas placement produced for one [StaticMesh].
+type BakedObject struct {
+	Object       string
+	Part         int
+	AtlasIndex   int
+	Scale        [2]float32
+	Offset       [2]float32
+	GeneratedUV2 []math3d.Vec2
+	PerCorner    bool
+	UsedTexCoord bool
+	Charts       []UV2Chart
+}
+
+// LowLevelBakeResult is returned by [Bake] before encoding into sidecar/atlas files.
+type LowLevelBakeResult struct {
+	Atlases []AtlasData
+	Objects []BakedObject
+	BVH     *BVH
+	Stats   Stats
+}
+
+type emissiveTri struct {
+	triIdx int
+	cdf    float32
+	pdfA   float32
+}
+
+type texelSample struct {
+	worldPos   math3d.Vec3
+	normal     math3d.Vec3
+	faceNormal math3d.Vec3
+	chartID    int32
+	priority   uint8 // 0 = empty, 1 = conservative edge, 2 = exact center
+}
+
+// Bake unwraps missing UV2s, packs all static meshes into lightmap atlas(es), builds a BVH over
+// static geometry, and runs the deterministic multithreaded CPU path tracer, denoiser, and dilation.
+func Bake(scene *Scene, opts Options) (*LowLevelBakeResult, error) {
+	if scene == nil {
+		return nil, fmt.Errorf("lightbake: nil scene")
+	}
+	opts, err := opts.normalized()
+	if err != nil {
+		return nil, err
+	}
+	if len(scene.Meshes) == 0 {
+		return &LowLevelBakeResult{}, nil
+	}
+
+	// 1. Unwrap meshes lacking UV2 (or when ForceUnwrap is set) and compute object UV2 grid sizes.
+	bakedObjs := make([]BakedObject, len(scene.Meshes))
+	objSizes := make([][2]int, len(scene.Meshes))
+	objUV2s := make([][]math3d.Vec2, len(scene.Meshes))
+	objPerCorner := make([]bool, len(scene.Meshes))
+
+	maxObjSize := max(minChartTexels, opts.Resolution-2*opts.Padding)
+	for i := range scene.Meshes {
+		sm := &scene.Meshes[i]
+		world := sm.World
+		if world == (math3d.Mat4{}) {
+			world = math3d.Mat4Identity()
+		}
+		tScale := sm.TexelScale
+		if tScale <= 0 {
+			tScale = 1
+		}
+		effTPU := opts.TexelsPerUnit * tScale
+		if sm.HasUV2 && !opts.ForceUnwrap && len(sm.Mesh.UV2s) == len(sm.Mesh.Positions) {
+			area := meshWorldArea(sm.Mesh, world)
+			side := max(minChartTexels*2, int(math.Ceil(math.Sqrt(float64(area))*float64(effTPU))))
+			side = min(side, maxObjSize)
+			objSizes[i] = [2]int{side, side}
+			objUV2s[i] = sm.Mesh.UV2s
+			bakedObjs[i] = BakedObject{
+				Object:       sm.Object,
+				Part:         sm.Part,
+				UsedTexCoord: true,
+			}
+			continue
+		}
+		unwrapped, err := UnwrapMesh(sm.Mesh, world, effTPU, opts.Padding, maxObjSize)
+		if err != nil {
+			return nil, fmt.Errorf("lightbake: object %q part %d: %w", sm.Object, sm.Part, err)
+		}
+		objSizes[i] = [2]int{unwrapped.Width, unwrapped.Height}
+		objUV2s[i] = unwrapped.UV2
+		objPerCorner[i] = unwrapped.PerCorner
+		bakedObjs[i] = BakedObject{
+			Object:       sm.Object,
+			Part:         sm.Part,
+			GeneratedUV2: unwrapped.UV2,
+			PerCorner:    unwrapped.PerCorner,
+			Charts:       unwrapped.Charts,
+		}
+	}
+
+	// 2. Pack all objects into one or more Resolution x Resolution atlases.
+	placements, numAtlases := packObjectsIntoAtlases(objSizes, opts.Resolution, opts.Padding)
+	for i := range bakedObjs {
+		bakedObjs[i].AtlasIndex = placements[i].AtlasIndex
+		bakedObjs[i].Scale = placements[i].Scale
+		bakedObjs[i].Offset = placements[i].Offset
+	}
+
+	// 3. Build world-space BVH triangles and emissive CDF.
+	materials := make([]Material, len(scene.Meshes))
+	var bvhTris []bvhTriangle
+	type triAtlasInfo struct {
+		atlasIdx int
+		chartID  int32
+		uv0, uv1 math3d.Vec2
+		uv2      math3d.Vec2
+	}
+	var triAtlas []triAtlasInfo
+
+	nextChartID := int32(1)
+	for i := range scene.Meshes {
+		sm := &scene.Meshes[i]
+		materials[i] = sm.Material
+		world := sm.World
+		if world == (math3d.Mat4{}) {
+			world = math3d.Mat4Identity()
+		}
+		nm3, okNM := math3d.NormalMatrix(world)
+		transformNormal := func(n math3d.Vec3) math3d.Vec3 {
+			if !okNM {
+				return n
+			}
+			out := math3d.Vec3{
+				X: nm3[0]*n.X + nm3[3]*n.Y + nm3[6]*n.Z,
+				Y: nm3[1]*n.X + nm3[4]*n.Y + nm3[7]*n.Z,
+				Z: nm3[2]*n.X + nm3[5]*n.Y + nm3[8]*n.Z,
+			}
+			if l := out.Len(); l > 1e-8 {
+				return out.Scale(1 / l)
+			}
+			return math3d.Vec3{Y: 1}
+		}
+
+		// Map triangle index -> chart ID for chart-isolated denoising.
+		m := sm.Mesh
+		triCount := len(m.Positions) / 3
+		if len(m.Indices) > 0 {
+			triCount = len(m.Indices) / 3
+		}
+		triChart := make([]int32, triCount)
+		if len(bakedObjs[i].Charts) > 0 {
+			for _, ch := range bakedObjs[i].Charts {
+				cid := nextChartID
+				nextChartID++
+				for _, t := range ch.Triangles {
+					if t >= 0 && t < triCount {
+						triChart[t] = cid
+					}
+				}
+			}
+		} else {
+			cid := nextChartID
+			nextChartID++
+			for t := range triCount {
+				triChart[t] = cid
+			}
+		}
+
+		uv2Data := objUV2s[i]
+		perCorner := objPerCorner[i]
+		pl := placements[i]
+		hasNormals := len(m.Normals) == len(m.Positions)
+		hasUV0 := len(m.UVs) == len(m.Positions)
+
+		for t := range triCount {
+			var idx [3]uint32
+			if len(m.Indices) > 0 {
+				idx[0], idx[1], idx[2] = m.Indices[t*3], m.Indices[t*3+1], m.Indices[t*3+2]
+			} else {
+				idx[0], idx[1], idx[2] = uint32(t*3), uint32(t*3+1), uint32(t*3+2)
+			}
+			p0 := world.TransformPoint(m.Positions[idx[0]])
+			p1 := world.TransformPoint(m.Positions[idx[1]])
+			p2 := world.TransformPoint(m.Positions[idx[2]])
+			e1 := p1.Sub(p0)
+			e2 := p2.Sub(p0)
+			cross := e1.Cross(e2)
+			area2 := cross.Len()
+			if area2 <= 1e-10 {
+				continue
+			}
+			fn := cross.Scale(1 / area2)
+			var n0, n1, n2 math3d.Vec3
+			if hasNormals {
+				n0 = transformNormal(m.Normals[idx[0]])
+				n1 = transformNormal(m.Normals[idx[1]])
+				n2 = transformNormal(m.Normals[idx[2]])
+			} else {
+				n0, n1, n2 = fn, fn, fn
+			}
+			var uv0_0, uv0_1, uv0_2 math3d.Vec2
+			if hasUV0 {
+				uv0_0, uv0_1, uv0_2 = m.UVs[idx[0]], m.UVs[idx[1]], m.UVs[idx[2]]
+			}
+			var luv [3]math3d.Vec2
+			for k := range 3 {
+				var raw math3d.Vec2
+				if perCorner {
+					raw = uv2Data[t*3+k]
+				} else if int(idx[k]) < len(uv2Data) {
+					raw = uv2Data[idx[k]]
+				}
+				luv[k] = math3d.Vec2{
+					X: raw.X*pl.Scale[0] + pl.Offset[0],
+					Y: raw.Y*pl.Scale[1] + pl.Offset[1],
+				}
+			}
+
+			box := math3d.AABBEmpty().ExpandPoint(p0).ExpandPoint(p1).ExpandPoint(p2)
+			origIdx := len(bvhTris)
+			bvhTris = append(bvhTris, bvhTriangle{
+				v0:          p0,
+				e1:          e1,
+				e2:          e2,
+				n0:          n0,
+				n1:          n1,
+				n2:          n2,
+				uv0:         uv0_0,
+				uv1:         uv0_1,
+				uv2:         uv0_2,
+				faceNormal:  fn,
+				centroid:    p0.Add(p1).Add(p2).Scale(1.0 / 3.0),
+				bounds:      box,
+				area:        0.5 * area2,
+				matIdx:      i,
+				doubleSided: sm.Material.DoubleSided,
+				origIdx:     origIdx,
+			})
+			triAtlas = append(triAtlas, triAtlasInfo{
+				atlasIdx: pl.AtlasIndex,
+				chartID:  triChart[t],
+				uv0:      luv[0],
+				uv1:      luv[1],
+				uv2:      luv[2],
+			})
+		}
+	}
+
+	bvh := buildBVH(bvhTris)
+	emissives, totalEmissiveFlux := buildEmissiveTable(bvhTris, materials)
+
+	// 4. Rasterize static triangles into per-atlas texel G-buffers.
+	res := opts.Resolution
+	gbufs := make([][]texelSample, numAtlases)
+	for ai := range numAtlases {
+		gbufs[ai] = make([]texelSample, res*res)
+	}
+	for ti := range bvhTris {
+		t := &bvhTris[ti]
+		info := triAtlas[ti]
+		rasterizeTriangleTexels(gbufs[info.atlasIdx], res, res, t, info.uv0, info.uv1, info.uv2, info.chartID)
+	}
+
+	// 5. Path-trace every covered texel in parallel with deterministic per-texel RNG seeds.
+	atlases := make([]AtlasData, numAtlases)
+	totalCovered := 0
+
+	rt := &rayTracer{
+		bvh:               bvh,
+		tris:              bvhTris,
+		materials:         materials,
+		lights:            scene.Lights,
+		sky:               &scene.Sky,
+		emissives:         emissives,
+		totalEmissiveFlux: totalEmissiveFlux,
+		opts:              opts,
+	}
+
+	for ai := range numAtlases {
+		gb := gbufs[ai]
+		irr := make([]math3d.Vec3, res*res)
+		valid := make([]bool, res*res)
+		var dirBuf []math3d.Vec3
+		var dirWeight []float32
+		if opts.Directional {
+			dirBuf = make([]math3d.Vec3, res*res)
+			dirWeight = make([]float32, res*res)
+		}
+
+		// Collect covered rows for balanced parallel work distribution.
+		var wg sync.WaitGroup
+		rowCh := make(chan int, res)
+		for y := range res {
+			rowCh <- y
+		}
+		close(rowCh)
+
+		workers := min(opts.Workers, res)
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for y := range rowCh {
+					rowOff := y * res
+					for x := range res {
+						idx := rowOff + x
+						ts := &gb[idx]
+						if ts.priority == 0 {
+							continue
+						}
+						valid[idx] = true
+						rng := newTexelRNG(opts.Seed, uint64(ai), uint64(y), uint64(x))
+						col, domDir, domCoh := rt.integrateTexel(ts, &rng)
+						irr[idx] = col
+						if opts.Directional {
+							dirBuf[idx] = domDir
+							dirWeight[idx] = domCoh
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
+
+		for _, v := range valid {
+			if v {
+				totalCovered++
+			}
+		}
+
+		// 6. Denoise (before dilation so chart edges are clean).
+		switch opts.Denoise {
+		case DenoiseATrous:
+			irr = denoiseATrous(irr, gb, res, res, opts.DenoiseIterations)
+		case DenoiseBilateral:
+			irr = denoiseBilateral(irr, gb, res, res)
+		}
+
+		// 7. Dilate across chart boundaries to prevent dark seam bleeding under bilinear filtering.
+		if opts.Dilation > 0 {
+			dilateAtlas(irr, dirBuf, dirWeight, valid, res, res, opts.Dilation)
+		}
+
+		atlases[ai] = AtlasData{
+			Width:          res,
+			Height:         res,
+			Irradiance:     irr,
+			Direction:      dirBuf,
+			Directionality: dirWeight,
+			Valid:          valid,
+		}
+	}
+
+	return &LowLevelBakeResult{
+		Atlases: atlases,
+		Objects: bakedObjs,
+		BVH:     bvh,
+		Stats: Stats{
+			Atlases:         numAtlases,
+			Objects:         len(bakedObjs),
+			StaticTriangles: len(bvhTris),
+			CoveredTexels:   totalCovered,
+		},
+	}, nil
+}
+
+func meshWorldArea(m render3d.Mesh, world math3d.Mat4) float32 {
+	triCount := len(m.Positions) / 3
+	if len(m.Indices) > 0 {
+		triCount = len(m.Indices) / 3
+	}
+	var sum float32
+	for t := range triCount {
+		var i0, i1, i2 uint32
+		if len(m.Indices) > 0 {
+			i0, i1, i2 = m.Indices[t*3], m.Indices[t*3+1], m.Indices[t*3+2]
+		} else {
+			i0, i1, i2 = uint32(t*3), uint32(t*3+1), uint32(t*3+2)
+		}
+		p0 := world.TransformPoint(m.Positions[i0])
+		p1 := world.TransformPoint(m.Positions[i1])
+		p2 := world.TransformPoint(m.Positions[i2])
+		sum += 0.5 * p1.Sub(p0).Cross(p2.Sub(p0)).Len()
+	}
+	return max(sum, 1e-4)
+}
+
+func buildEmissiveTable(tris []bvhTriangle, mats []Material) ([]emissiveTri, float32) {
+	var list []emissiveTri
+	var totalFlux float64
+	for i := range tris {
+		em := mats[tris[i].matIdx].Emissive
+		lum := luminance(em)
+		if lum <= 1e-6 || tris[i].area <= 1e-8 {
+			continue
+		}
+		flux := float64(lum) * float64(tris[i].area)
+		totalFlux += flux
+		list = append(list, emissiveTri{triIdx: i, cdf: float32(totalFlux)})
+	}
+	if len(list) == 0 || totalFlux <= 0 {
+		return nil, 0
+	}
+	invFlux := 1.0 / totalFlux
+	for i := range list {
+		list[i].cdf = float32(float64(list[i].cdf) * invFlux)
+		lum := luminance(mats[tris[list[i].triIdx].matIdx].Emissive)
+		list[i].pdfA = float32(float64(lum) * invFlux)
+	}
+	list[len(list)-1].cdf = 1
+	return list, float32(totalFlux)
+}
+
+func luminance(c math3d.Vec3) float32 {
+	return 0.2126*c.X + 0.7152*c.Y + 0.0722*c.Z
+}
+
+// rasterizeTriangleTexels conservatively covers every texel whose center or cell overlaps triangle t in UV2 space.
+func rasterizeTriangleTexels(gbuf []texelSample, w, h int, t *bvhTriangle, uv0, uv1, uv2 math3d.Vec2, chartID int32) {
+	p0 := math3d.Vec2{X: uv0.X * float32(w), Y: uv0.Y * float32(h)}
+	p1 := math3d.Vec2{X: uv1.X * float32(w), Y: uv1.Y * float32(h)}
+	p2 := math3d.Vec2{X: uv2.X * float32(w), Y: uv2.Y * float32(h)}
+
+	denom := signedArea2D(p0, p1, p2)
+	if math.Abs(float64(denom)) < 1e-8 {
+		return
+	}
+	invDenom := 1 / denom
+
+	minX := max(0, int(math.Floor(float64(min(p0.X, min(p1.X, p2.X)))))-1)
+	maxX := min(w-1, int(math.Ceil(float64(max(p0.X, max(p1.X, p2.X))))))
+	minY := max(0, int(math.Floor(float64(min(p0.Y, min(p1.Y, p2.Y)))))-1)
+	maxY := min(h-1, int(math.Ceil(float64(max(p0.Y, max(p1.Y, p2.Y))))))
+
+	bary := func(pt math3d.Vec2) (float32, float32, float32) {
+		b0 := signedArea2D(p1, p2, pt) * invDenom
+		b1 := signedArea2D(p2, p0, pt) * invDenom
+		b2 := 1 - b0 - b1
+		return b0, b1, b2
+	}
+
+	writeTexel := func(x, y int, b0, b1, b2 float32, prio uint8) {
+		idx := y*w + x
+		if gbuf[idx].priority >= prio {
+			return
+		}
+		v1 := t.v0.Add(t.e1)
+		v2 := t.v0.Add(t.e2)
+		wp := t.v0.Scale(b0).Add(v1.Scale(b1)).Add(v2.Scale(b2))
+		n := t.n0.Scale(b0).Add(t.n1.Scale(b1)).Add(t.n2.Scale(b2))
+		if nl := n.Len(); nl > 1e-8 {
+			n = n.Scale(1 / nl)
+		} else {
+			n = t.faceNormal
+		}
+		gbuf[idx] = texelSample{
+			worldPos:   wp,
+			normal:     n,
+			faceNormal: t.faceNormal,
+			chartID:    chartID,
+			priority:   prio,
+		}
+	}
+
+	for y := minY; y <= maxY; y++ {
+		cy := float32(y) + 0.5
+		for x := minX; x <= maxX; x++ {
+			cx := float32(x) + 0.5
+			b0, b1, b2 := bary(math3d.Vec2{X: cx, Y: cy})
+			if b0 >= -1e-4 && b1 >= -1e-4 && b2 >= -1e-4 {
+				// Clamp tiny negative epsilons to stay strictly on triangle.
+				b0, b1, b2 = clampBary(b0, b1, b2)
+				writeTexel(x, y, b0, b1, b2, 2)
+				continue
+			}
+			// Conservative edge check: project center onto closest point of triangle in texel space.
+			cp := closestPointOnTriangle2D(math3d.Vec2{X: cx, Y: cy}, p0, p1, p2)
+			dx, dy := cp.X-cx, cp.Y-cy
+			if dx*dx+dy*dy <= 0.5625 { // within 0.75 texel radius (covers cell corners & edges cleanly)
+				cb0, cb1, cb2 := bary(cp)
+				cb0, cb1, cb2 = clampBary(cb0, cb1, cb2)
+				writeTexel(x, y, cb0, cb1, cb2, 1)
+			}
+		}
+	}
+}
+
+func clampBary(b0, b1, b2 float32) (float32, float32, float32) {
+	b0 = max(b0, 0)
+	b1 = max(b1, 0)
+	b2 = max(b2, 0)
+	s := b0 + b1 + b2
+	if s <= 1e-8 {
+		return 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0
+	}
+	inv := 1 / s
+	return b0 * inv, b1 * inv, b2 * inv
+}
+
+func closestPointOnSegment2D(p, a, b math3d.Vec2) math3d.Vec2 {
+	ab := b.Sub(a)
+	d2 := ab.X*ab.X + ab.Y*ab.Y
+	if d2 < 1e-10 {
+		return a
+	}
+	t := ((p.X-a.X)*ab.X + (p.Y-a.Y)*ab.Y) / d2
+	t = math3d.Clamp(t, 0, 1)
+	return math3d.Vec2{X: a.X + ab.X*t, Y: a.Y + ab.Y*t}
+}
+
+func closestPointOnTriangle2D(p, a, b, c math3d.Vec2) math3d.Vec2 {
+	q0 := closestPointOnSegment2D(p, a, b)
+	q1 := closestPointOnSegment2D(p, b, c)
+	q2 := closestPointOnSegment2D(p, c, a)
+	d0 := (q0.X-p.X)*(q0.X-p.X) + (q0.Y-p.Y)*(q0.Y-p.Y)
+	d1 := (q1.X-p.X)*(q1.X-p.X) + (q1.Y-p.Y)*(q1.Y-p.Y)
+	d2 := (q2.X-p.X)*(q2.X-p.X) + (q2.Y-p.Y)*(q2.Y-p.Y)
+	if d0 <= d1 && d0 <= d2 {
+		return q0
+	}
+	if d1 <= d2 {
+		return q1
+	}
+	return q2
+}
+
+// --- Deterministic SplitMix64 RNG ---
+
+type texelRNG struct {
+	state uint64
+}
+
+func splitMix64(x uint64) uint64 {
+	x += 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}
+
+func newTexelRNG(seed, a, b, c uint64) texelRNG {
+	s := splitMix64(seed ^ 0x243f6a8885a308d3)
+	s = splitMix64(s ^ (a * 0x9e3779b97f4a7c15))
+	s = splitMix64(s ^ (b * 0xbf58476d1ce4e5b9))
+	s = splitMix64(s ^ (c * 0x94d049bb133111eb))
+	return texelRNG{state: s}
+}
+
+func (r *texelRNG) nextUint64() uint64 {
+	r.state += 0x9e3779b97f4a7c15
+	z := r.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return z ^ (z >> 31)
+}
+
+func (r *texelRNG) float32() float32 {
+	// 24 bits of mantissa in [0, 1).
+	return float32(r.nextUint64()>>40) * (1.0 / (1 << 24))
+}
+
+// --- Path Tracer ---
+
+type rayTracer struct {
+	bvh               *BVH
+	tris              []bvhTriangle
+	materials         []Material
+	lights            []StaticLight
+	sky               *Sky
+	emissives         []emissiveTri
+	totalEmissiveFlux float32
+	opts              Options
+}
+
+const (
+	rayNormalBias    float32 = 1e-3
+	shadowTMin       float32 = 1e-4
+	invPi            float32 = 1.0 / math.Pi
+	maxSampleClamp   float32 = 32.0
+	maxIndirectClamp float32 = 16.0
+)
+
+func (rt *rayTracer) integrateTexel(ts *texelSample, rng *texelRNG) (irr math3d.Vec3, domDir math3d.Vec3, coherence float32) {
+	p := ts.worldPos
+	n := ts.normal
+	fn := ts.faceNormal
+	samples := rt.opts.Samples
+	bounces := rt.opts.Bounces
+
+	// Deterministic direct analytical lights (exact, zero variance).
+	directLight, dirSum, lumSum := rt.evalDirectLights(p, n, fn)
+
+	// Stratified 2D grid dimensions for bounce-1 hemisphere sampling.
+	gridN := int(math.Ceil(math.Sqrt(float64(samples))))
+	invGrid := 1.0 / float32(gridN)
+
+	var emissiveAccum math3d.Vec3
+	var indirectAccum math3d.Vec3
+	var indDirSum math3d.Vec3
+	var indLumSum float32
+
+	for s := range samples {
+		// 1. Direct emissive surface NEE.
+		if len(rt.emissives) > 0 {
+			ec, eDir := rt.sampleDirectEmissive(p, n, fn, rng)
+			emissiveAccum = emissiveAccum.Add(ec)
+			if rt.opts.Directional {
+				el := luminance(ec)
+				indDirSum = indDirSum.Add(eDir.Scale(el))
+				indLumSum += el
+			}
+		}
+
+		if bounces == 0 {
+			continue
+		}
+
+		// 2. Multi-bounce indirect path starting with cosine-weighted hemisphere ray.
+		gx := s % gridN
+		gy := s / gridN
+		u1 := (float32(gx) + rng.float32()) * invGrid
+		u2 := (float32(gy) + rng.float32()) * invGrid
+		if u2 >= 1 {
+			u2 = rng.float32()
+		}
+		firstDir := sampleCosineHemisphere(n, u1, u2)
+		if firstDir.Dot(fn) <= 0 {
+			firstDir = sampleCosineHemisphere(fn, u1, u2)
+		}
+
+		pathRad := rt.traceIndirectPath(p.Add(fn.Scale(rayNormalBias)), firstDir, bounces, rng)
+		pathRad = clampRadianceMax(pathRad, maxIndirectClamp)
+		indirectAccum = indirectAccum.Add(pathRad)
+		if rt.opts.Directional {
+			pl := luminance(pathRad)
+			indDirSum = indDirSum.Add(firstDir.Scale(pl))
+			indLumSum += pl
+		}
+	}
+
+	invS := 1.0 / float32(samples)
+	directTotal := directLight.Add(emissiveAccum.Scale(invS))
+	indirectTotal := indirectAccum.Scale(invS)
+
+	// Optional extra AO modulation on indirect lighting.
+	if rt.opts.AORadius > 0 && rt.opts.AOStrength > 0 {
+		ao := rt.evalAO(p, n, fn, rng)
+		aoFactor := 1 - rt.opts.AOStrength*(1-ao)
+		indirectTotal = indirectTotal.Scale(aoFactor)
+	}
+
+	irr = directTotal.Add(indirectTotal)
+	if rt.opts.Directional {
+		totalDir := dirSum.Add(indDirSum.Scale(invS))
+		totalLum := lumSum + indLumSum*invS
+		if totalLum > 1e-6 {
+			dlen := totalDir.Len()
+			if dlen > 1e-6 {
+				domDir = totalDir.Scale(1 / dlen)
+				coherence = math3d.Clamp(dlen/totalLum, 0, 1)
+			} else {
+				domDir = n
+			}
+		} else {
+			domDir = n
+		}
+	}
+	return irr, domDir, coherence
+}
+
+func (rt *rayTracer) traceIndirectPath(orig, dir math3d.Vec3, bounces int, rng *texelRNG) math3d.Vec3 {
+	var total math3d.Vec3
+	throughput := math3d.Vec3One()
+	ray := Ray{Origin: orig, Dir: dir}
+
+	for b := 1; b <= bounces; b++ {
+		hit, ok := rt.bvh.Intersect(ray, shadowTMin, float32(math.Inf(1)))
+		if !ok {
+			skyRad := rt.sky.eval(ray.Dir)
+			total = total.Add(mulVec3(throughput, skyRad))
+			break
+		}
+		mat := &rt.materials[hit.MatIdx]
+		albedo := mat.diffuseAlbedo(hit.UV0)
+		throughput = mulVec3(throughput, albedo)
+		if throughput.X < 1e-4 && throughput.Y < 1e-4 && throughput.Z < 1e-4 {
+			break
+		}
+
+		// Next-event estimation at hit point: direct static lights + direct emissive surfaces.
+		dl, _, _ := rt.evalDirectLights(hit.Pos, hit.Normal, hit.FaceNormal)
+		if len(rt.emissives) > 0 {
+			ec, _ := rt.sampleDirectEmissive(hit.Pos, hit.Normal, hit.FaceNormal, rng)
+			dl = dl.Add(ec)
+		}
+		total = total.Add(mulVec3(throughput, dl))
+
+		if b == bounces {
+			break
+		}
+		nextDir := sampleCosineHemisphere(hit.Normal, rng.float32(), rng.float32())
+		if nextDir.Dot(hit.FaceNormal) <= 0 {
+			nextDir = sampleCosineHemisphere(hit.FaceNormal, rng.float32(), rng.float32())
+		}
+		ray = Ray{
+			Origin: hit.Pos.Add(hit.FaceNormal.Scale(rayNormalBias)),
+			Dir:    nextDir,
+		}
+	}
+	return total
+}
+
+func (rt *rayTracer) evalDirectLights(pos, n, fn math3d.Vec3) (rad math3d.Vec3, dirSum math3d.Vec3, lumSum float32) {
+	if len(rt.lights) == 0 {
+		return rad, dirSum, lumSum
+	}
+	origin := pos.Add(fn.Scale(rayNormalBias))
+	for i := range rt.lights {
+		l := &rt.lights[i]
+		if l.Intensity <= 0 {
+			continue
+		}
+		var toLight math3d.Vec3
+		var maxT float32
+		var atten float32 = 1
+
+		switch l.Kind {
+		case LightDirectional:
+			toLight = l.Direction.Scale(-1)
+			if lenL := toLight.Len(); lenL > 1e-8 {
+				toLight = toLight.Scale(1 / lenL)
+			} else {
+				continue
+			}
+			maxT = float32(math.Inf(1))
+		case LightPoint:
+			delta := l.Position.Sub(pos)
+			distSq := delta.LenSq()
+			if distSq <= 1e-12 {
+				continue
+			}
+			dist := float32(math.Sqrt(float64(distSq)))
+			toLight = delta.Scale(1 / dist)
+			atten = render3d.PointLightAttenuation(distSq, l.Range)
+			if atten <= 0 {
+				continue
+			}
+			maxT = max(dist-rayNormalBias, shadowTMin)
+		case LightSpot:
+			delta := l.Position.Sub(pos)
+			distSq := delta.LenSq()
+			if distSq <= 1e-12 {
+				continue
+			}
+			dist := float32(math.Sqrt(float64(distSq)))
+			toLight = delta.Scale(1 / dist)
+			spotDir := l.Direction
+			if sl := spotDir.Len(); sl > 1e-8 {
+				spotDir = spotDir.Scale(1 / sl)
+			}
+			atten = render3d.PointLightAttenuation(distSq, l.Range) * render3d.SpotConeAttenuation(spotDir, toLight, l.InnerConeAngle, l.OuterConeAngle)
+			if atten <= 0 {
+				continue
+			}
+			maxT = max(dist-rayNormalBias, shadowTMin)
+		}
+
+		ndotl := n.Dot(toLight)
+		if ndotl <= 0 {
+			continue
+		}
+		if rt.bvh.Occluded(Ray{Origin: origin, Dir: toLight}, shadowTMin, maxT) {
+			continue
+		}
+		// Divide by pi so baked lightmap matches render3d.PBRLightmapWGSL's (1-m)*baseColor*lightmap convention.
+		c := l.Color.Scale(l.Intensity * atten * ndotl * invPi)
+		rad = rad.Add(c)
+		if rt.opts.Directional {
+			cl := luminance(c)
+			dirSum = dirSum.Add(toLight.Scale(cl))
+			lumSum += cl
+		}
+	}
+	return rad, dirSum, lumSum
+}
+
+func (rt *rayTracer) sampleDirectEmissive(pos, n, fn math3d.Vec3, rng *texelRNG) (math3d.Vec3, math3d.Vec3) {
+	u := rng.float32()
+	// Binary search CDF.
+	lo, hi := 0, len(rt.emissives)-1
+	for lo < hi {
+		mid := (lo + hi) >> 1
+		if rt.emissives[mid].cdf < u {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	et := rt.emissives[lo]
+	tri := &rt.tris[et.triIdx]
+	mat := &rt.materials[tri.matIdx]
+
+	// Uniform point on emissive triangle.
+	su0 := float32(math.Sqrt(float64(rng.float32())))
+	b0 := 1 - su0
+	b1 := rng.float32() * su0
+	q := tri.v0.Add(tri.e1.Scale(b1)).Add(tri.e2.Scale(1 - b0 - b1))
+
+	delta := q.Sub(pos)
+	distSq := delta.LenSq()
+	if distSq < 1e-6 {
+		return math3d.Vec3Zero(), math3d.Vec3Zero()
+	}
+	dist := float32(math.Sqrt(float64(distSq)))
+	lDir := delta.Scale(1 / dist)
+
+	cosSurf := n.Dot(lDir)
+	if cosSurf <= 0 {
+		return math3d.Vec3Zero(), math3d.Vec3Zero()
+	}
+	cosEmit := tri.faceNormal.Dot(lDir.Scale(-1))
+	if tri.doubleSided {
+		cosEmit = float32(math.Abs(float64(cosEmit)))
+	}
+	if cosEmit <= 0 {
+		return math3d.Vec3Zero(), math3d.Vec3Zero()
+	}
+
+	origin := pos.Add(fn.Scale(rayNormalBias))
+	maxT := dist - rayNormalBias*2
+	if maxT > shadowTMin && rt.bvh.Occluded(Ray{Origin: origin, Dir: lDir}, shadowTMin, maxT) {
+		return math3d.Vec3Zero(), math3d.Vec3Zero()
+	}
+
+	geom := (cosSurf * cosEmit) / max(distSq, 1e-4)
+	weight := geom * invPi / max(et.pdfA, 1e-12)
+	return clampRadiance(mat.Emissive.Scale(weight)), lDir
+}
+
+func (rt *rayTracer) evalAO(pos, n, fn math3d.Vec3, rng *texelRNG) float32 {
+	count := rt.opts.AOSamples
+	if count <= 0 {
+		return 1
+	}
+	origin := pos.Add(fn.Scale(rayNormalBias))
+	unoccluded := 0
+	for range count {
+		d := sampleCosineHemisphere(n, rng.float32(), rng.float32())
+		if d.Dot(fn) <= 0 {
+			d = sampleCosineHemisphere(fn, rng.float32(), rng.float32())
+		}
+		if !rt.bvh.Occluded(Ray{Origin: origin, Dir: d}, shadowTMin, rt.opts.AORadius) {
+			unoccluded++
+		}
+	}
+	return float32(unoccluded) / float32(count)
+}
+
+func sampleCosineHemisphere(n math3d.Vec3, u1, u2 float32) math3d.Vec3 {
+	r := float32(math.Sqrt(float64(max(u1, 0))))
+	phi := 2 * math.Pi * float64(u2)
+	lx := r * float32(math.Cos(phi))
+	ly := r * float32(math.Sin(phi))
+	lz := float32(math.Sqrt(float64(max(1-u1, 0))))
+	t, b := orthonormalBasis(n)
+	d := t.Scale(lx).Add(b.Scale(ly)).Add(n.Scale(lz))
+	if l := d.Len(); l > 1e-8 {
+		return d.Scale(1 / l)
+	}
+	return n
+}
+
+func mulVec3(a, b math3d.Vec3) math3d.Vec3 {
+	return math3d.Vec3{X: a.X * b.X, Y: a.Y * b.Y, Z: a.Z * b.Z}
+}
+
+func clampRadiance(c math3d.Vec3) math3d.Vec3 {
+	return clampRadianceMax(c, maxSampleClamp)
+}
+
+func clampRadianceMax(c math3d.Vec3, limit float32) math3d.Vec3 {
+	return math3d.Vec3{
+		X: min(max(c.X, 0), limit),
+		Y: min(max(c.Y, 0), limit),
+		Z: min(max(c.Z, 0), limit),
+	}
+}

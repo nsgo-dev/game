@@ -149,6 +149,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		hdrs:            make(map[string]bool),
 		reflProbes:      make(map[string]bool),
 		probeGrids:      make(map[string]bool),
+		lightmaps:       make(map[string]bool),
 		meshLibs:        make(map[string]*meshLibInfo),
 		models:          make(map[string]*gltf.Document),
 		tilesetDocs:     make(map[string]*tilemap.TilesetDoc),
@@ -159,7 +160,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -210,6 +211,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			terrains = append(terrains, p)
 		case strings.HasSuffix(name, ".foliage.yaml"), strings.HasSuffix(name, ".foliage.yml"):
 			foliages = append(foliages, p)
+		case strings.HasSuffix(name, ".lightmaps.yaml"), strings.HasSuffix(name, ".lightmaps.yml"):
+			lightmapFiles = append(lightmapFiles, p)
 		case strings.HasSuffix(name, ".tmj"):
 			tiledMaps = append(tiledMaps, p)
 		case strings.HasSuffix(name, ".tsj"):
@@ -265,6 +268,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range scenes {
 		c.checkScene(p)
+	}
+	for _, p := range lightmapFiles {
+		c.checkLightmapSidecar(p, nil)
 	}
 	for _, p := range cutscenes {
 		c.checkCutscene(p)
@@ -339,6 +345,8 @@ type checker struct {
 	reflProbes map[string]bool
 	// probeGrids marks the baked light probe grid YAML files already checked.
 	probeGrids map[string]bool
+	// lightmaps marks the baked lightmap sidecar YAML files already checked.
+	lightmaps map[string]bool
 	// meshLibs caches parsed glTF 2.0 mesh libraries referenced by *.gridmap.yaml files.
 	meshLibs map[string]*meshLibInfo
 	// models holds each glTF model loaded so far, nil for one that does not load.

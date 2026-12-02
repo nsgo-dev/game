@@ -1,0 +1,233 @@
+package sceneformat
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"hash"
+	"math"
+)
+
+// LightmapSceneHash returns a deterministic SHA-256 digest ("sha256:<64 hex>") of every field
+// in doc that affects baked lightmaps and baked light probe grids: environment sky/ambient/IBL,
+// static lightmapped geometry (and parent transforms/visibility), 3D lights, and light probe grids
+// (excluding LightProbeGridDoc.Data so writing baked outputs does not self-invalidate the hash).
+//
+// Pass a resolved scene (from Resolve) when the scene inherits or instances other scenes so
+// changes in inherited or instanced geometry and lights are reflected in the hash.
+func LightmapSceneHash(doc *SceneDoc) string {
+	h := sha256.New()
+	writeTag(h, "nsgo-lightmap-scene-hash-v1")
+	if doc == nil {
+		return "sha256:" + hex.EncodeToString(h.Sum(nil))
+	}
+	hashEnvironment(h, doc.Environment)
+	for li := range doc.Layers {
+		l := &doc.Layers[li]
+		if l.Visible != nil && !*l.Visible {
+			continue
+		}
+		writeTag(h, "layer")
+		writeString(h, l.Name)
+		hashObjectsForLightmap(h, l.Objects)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+func hashEnvironment(h hash.Hash, env *EnvironmentDoc) {
+	if env == nil {
+		writeTag(h, "env:nil")
+		return
+	}
+	writeTag(h, "env")
+	writeString(h, env.EffectiveAmbientColor())
+	writeFloat32(h, env.EffectiveAmbientIntensity())
+	writeFloat32(h, env.EffectiveIBLIntensity())
+	if env.Sky != nil {
+		s := env.Sky
+		writeTag(h, "sky")
+		writeString(h, string(s.Kind))
+		writeString(h, s.EffectiveColor())
+		writeString(h, s.EffectiveZenith())
+		writeString(h, s.EffectiveHorizon())
+		writeString(h, s.EffectiveGround())
+		writeString(h, s.HDR)
+		writeString(h, s.Top)
+		writeFloat32(h, s.HorizonCurve)
+		writeFloat32(h, s.Rotation[0])
+		writeFloat32(h, s.Rotation[1])
+		writeFloat32(h, s.Rotation[2])
+		writeFloat32(h, s.SunDiskScale)
+	} else {
+		writeTag(h, "sky:nil")
+	}
+}
+
+// subtreeAffectsLightmap reports whether o or any descendant contributes static geometry, a 3D light, or a light probe grid.
+func subtreeAffectsLightmap(o *ObjectDoc) bool {
+	if o == nil {
+		return false
+	}
+	if (o.Lightmap != nil && o.Lightmap.Static) || o.Light != nil || o.LightProbeGrid != nil {
+		return true
+	}
+	for i := range o.Children {
+		if subtreeAffectsLightmap(&o.Children[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hashObjectsForLightmap(h hash.Hash, objs []ObjectDoc) {
+	for i := range objs {
+		o := &objs[i]
+		if !subtreeAffectsLightmap(o) {
+			continue
+		}
+		writeTag(h, "obj")
+		writeString(h, o.ID)
+		writeFloat32(h, o.X)
+		writeFloat32(h, o.Y)
+		writeFloat32(h, o.PosZ)
+		writeFloat32(h, o.Rotation)
+		writeFloat32(h, o.RotX)
+		writeFloat32(h, o.RotY)
+		writeFloat32(h, o.RotZ)
+		writeFloat32(h, effectiveScale(o.ScaleX))
+		writeFloat32(h, effectiveScale(o.ScaleY))
+		writeFloat32(h, effectiveScale(o.ScaleZ))
+		if o.Lightmap != nil && o.Lightmap.Static {
+			writeTag(h, "static")
+			writeFloat32(h, o.Lightmap.EffectiveTexelScale())
+			writeString(h, o.Mesh)
+			writeString(h, o.Model)
+			writeString(h, o.ModelNode)
+			writeString(h, o.ModelMesh)
+			writeString(h, o.Material)
+			writeString(h, o.GridMap)
+			hashCSGForLightmap(h, o.CSG, o.Children)
+		}
+		if o.Light != nil {
+			l := o.Light
+			writeTag(h, "light")
+			writeString(h, string(l.Kind))
+			writeString(h, l.EffectiveColor())
+			writeFloat32(h, l.EffectiveIntensity())
+			writeFloat32(h, l.Range)
+			writeFloat32(h, l.InnerCone)
+			writeFloat32(h, l.EffectiveOuterCone())
+			writeBool(h, l.Shadows)
+			writeString(h, l.Bake)
+		}
+		if o.LightProbeGrid != nil {
+			g := o.LightProbeGrid
+			writeTag(h, "probegrid")
+			c := g.EffectiveCenter()
+			sz := g.EffectiveSize()
+			cnt := g.EffectiveCounts()
+			writeFloat32(h, c[0])
+			writeFloat32(h, c[1])
+			writeFloat32(h, c[2])
+			writeFloat32(h, sz[0])
+			writeFloat32(h, sz[1])
+			writeFloat32(h, sz[2])
+			writeInt(h, cnt[0])
+			writeInt(h, cnt[1])
+			writeInt(h, cnt[2])
+			writeFloat32(h, g.EffectiveIntensity())
+		}
+		writeTag(h, "children")
+		hashObjectsForLightmap(h, o.Children)
+		writeTag(h, "endobj")
+	}
+}
+
+func hashCSGForLightmap(h hash.Hash, c *CSGDoc, children []ObjectDoc) {
+	if c == nil {
+		return
+	}
+	writeTag(h, "csg")
+	writeString(h, c.Op)
+	writeString(h, c.Shape)
+	writeFloat32(h, c.Size[0])
+	writeFloat32(h, c.Size[1])
+	writeFloat32(h, c.Size[2])
+	writeFloat32(h, c.Radius)
+	writeFloat32(h, c.TubeRadius)
+	writeFloat32(h, c.Height)
+	writeInt(h, c.Segments)
+	writeInt(h, c.Rings)
+	writeString(h, c.Mode)
+	writeFloat32(h, c.Depth)
+	writeFloat32(h, c.SpinDegrees)
+	writeInt(h, c.SpinSides)
+	writeInt(h, len(c.Points))
+	for _, pt := range c.Points {
+		writeFloat32(h, pt[0])
+		writeFloat32(h, pt[1])
+	}
+	// Include CSG children of a static CSG combiner even if they omit lightmap.static.
+	if c.Shape == "" {
+		for i := range children {
+			ch := &children[i]
+			if ch.CSG == nil {
+				continue
+			}
+			writeTag(h, "csgchild")
+			writeString(h, ch.ID)
+			writeString(h, ch.Material)
+			writeFloat32(h, ch.X)
+			writeFloat32(h, ch.Y)
+			writeFloat32(h, ch.PosZ)
+			writeFloat32(h, ch.RotX)
+			writeFloat32(h, ch.RotY)
+			writeFloat32(h, ch.RotZ)
+			writeFloat32(h, effectiveScale(ch.ScaleX))
+			writeFloat32(h, effectiveScale(ch.ScaleY))
+			writeFloat32(h, effectiveScale(ch.ScaleZ))
+			hashCSGForLightmap(h, ch.CSG, ch.Children)
+		}
+	}
+}
+
+func effectiveScale(p *float32) float32 {
+	if p == nil {
+		return 1
+	}
+	return *p
+}
+
+func writeTag(h hash.Hash, s string) {
+	writeString(h, s)
+}
+
+func writeString(h hash.Hash, s string) {
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], uint32(len(s)))
+	_, _ = h.Write(b[:])
+	_, _ = h.Write([]byte(s))
+}
+
+func writeInt(h hash.Hash, v int) {
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], uint64(v))
+	_, _ = h.Write(b[:])
+}
+
+func writeBool(h hash.Hash, v bool) {
+	if v {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+}
+
+func writeFloat32(h hash.Hash, v float32) {
+	if v == 0 {
+		v = 0 // normalize -0 to +0
+	}
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], math.Float32bits(v))
+	_, _ = h.Write(b[:])
+}

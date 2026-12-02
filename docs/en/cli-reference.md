@@ -503,16 +503,26 @@ go tool game navmesh [flags] <scene.yaml>
 
 ## game bake
 
-Bake a scene CSG subtree into a .glb model and replace the CSG subtree with a model object.
+Bake a scene's CSG subtree into a .glb model or bake scene lightmaps and light probes.
 
 ```sh
-go tool game bake [flags] csg <scene.yaml> <object>
+go tool game bake [flags] <csg|lightmaps> <scene.yaml> [object]
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
+| `-bounces int` | `2` | indirect light bounces (lightmaps) |
+| `-denoise string` | `atrous` | post-bake denoise filter: atrous, bilateral, or none (lightmaps) |
+| `-directional` |  | bake companion L1 SH directional lightmap atlases (lightmaps) |
+| `-format string` | `rgbm` | lightmap atlas format: rgbm or hdr (lightmaps) |
 | `-in string` |  | project directory from which the scene's paths start (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
-| `-out file` |  | output .glb file to write (defaults to \<object>.glb beside the scene) |
+| `-no-probes` |  | skip baking a LightProbeGrid for dynamic objects (lightmaps) |
+| `-out file` |  | output .glb file for csg or output .lightmaps.yaml sidecar \`file\` for lightmaps (defaults beside the scene) |
+| `-padding int` | `2` | chart gutter padding in texels (lightmaps) |
+| `-res int` | `512` | lightmap atlas resolution in texels (lightmaps) |
+| `-samples int` | `64` | path-tracing samples per texel (lightmaps) |
+| `-seed uint` | `1` | deterministic path-tracer RNG seed (lightmaps) |
+| `-texels-per-unit float` | `8` | lightmap texels per world unit (lightmaps) |
 
 ## game merge
 

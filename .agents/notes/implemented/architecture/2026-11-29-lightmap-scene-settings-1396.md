@@ -17,4 +17,4 @@ Scenes had no way to mark static geometry for baked lightmaps or classify lights
 
 ## Consequences
 
-A future lightmap baker and scenemodel renderer can consume explicit scene intent. UV2 unwrap, atlas baking, sidecar generation and runtime binding remain follow-up work.
+The offline lightmap baker (`pkg/render3d/lightbake`), versioned sidecar format (`*.lightmaps.yaml`), and `scenemodel` PBR lightmap renderer now consume these explicit scene fields; see [lightmap baker pipeline and sidecar format](2026-12-02-lightmap-baker-and-sidecar-1396.md).

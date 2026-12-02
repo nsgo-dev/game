@@ -42,7 +42,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game credits` | `game credits [-in game.yaml -out file]` | Generate the asset author/license credits file from `.import.yaml` sidecars |
 | `game pixelfx` | `game pixelfx [-out -name -fps -act -flip -set name=value -list] <category/name>` | Render a pixelfx effect (or it acted out) to a PNG sprite sheet + Aseprite JSON for `sprite.LoadAtlas` |
 | `game navmesh` | `game navmesh [-in project-dir -out file] <scene.yaml>` | Bake a scene's glTF level geometry into a `*.navmesh.yaml` navigation mesh per agent type of `game.yaml`'s `navigation` section |
-| `game bake` | `game bake csg [-out file] <scene.yaml>` | Bake a scene's CSG blockout geometry into a static `.glb` mesh for release builds |
+| `game bake` | `game bake [-in dir -out file -res -samples -bounces -padding -format -directional -denoise -seed -no-probes] csg\|lightmaps <scene.yaml> [object]` | Bake a scene's CSG blockout geometry into a static `.glb` mesh (`csg`) or bake static scene lightmaps, UV2 buffers and light probes (`lightmaps`) |
 
 ### Testing, performance, shipping and shell support
 
@@ -79,6 +79,7 @@ Every file authored by a human or coding agent is plain-text YAML:
 | `<asset>.import.yaml` | `importsettings` | Per-asset texture filter, slicing, audio settings and license/author credits (`version: 1`) |
 | `*.scene.yaml` | `sceneformat` | Scenes and prefabs (`version: 1`); version 2 adds scene instancing and inheritance, glTF models, particle emitters, layered tilemaps and LDtk levels; version 3 adds parallax and repeating layers and tilemap offsets; version 4 (current) adds 3D lights, cameras, reflection probes, light probe grids and scene environment settings |
 | `*.navmesh.yaml`, named by a scene's `navMesh` | `navbake3d` | Baked 3D navigation meshes, one per agent type, written by `game navmesh` (`version: 1`) |
+| `*.lightmaps.yaml`, beside a scene or named by `lightmaps` | `render3d` | Baked 3D scene lightmap sidecars (`sceneHash`, atlases, per-object UV2/transform entries, optional `probeGrid`), written by `game bake lightmaps` (`version: 1`) |
 | `*.tileset.yaml` | `tilemap` | Tilesets: grid image or atlas frames, per-tile properties, collision flags and shapes, animations and terrains, placed by scenes' layered tilemaps (`version: 1`) |
 | `<name>.<type>.yaml`, such as `stone.material.yaml` | `resource` | Shared resources; `type` is `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout` or `physicsMaterial` (`version: 1`) |
 | `*.replay.yaml` | `replay` | Editable deterministic input recordings (seed, step rate, per-step action/axis transitions; `version: 2`) |

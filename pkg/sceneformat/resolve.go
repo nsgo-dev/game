@@ -129,6 +129,7 @@ func (r *sceneResolver) resolve(doc *SceneDoc, path string) (*SceneDoc, error) {
 		Version:         doc.Version,
 		Name:            doc.Name,
 		NavMesh:         doc.NavMesh,
+		Lightmaps:       doc.Lightmaps,
 		VirtualWidth:    doc.VirtualWidth,
 		VirtualHeight:   doc.VirtualHeight,
 		BackgroundColor: doc.BackgroundColor,
@@ -199,6 +200,9 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 	}
 	if own.NavMesh != "" {
 		out.NavMesh = own.NavMesh
+	}
+	if own.Lightmaps != "" {
+		out.Lightmaps = own.Lightmaps
 	}
 	if own.VirtualWidth != 0 || own.VirtualHeight != 0 {
 		out.VirtualWidth, out.VirtualHeight = own.VirtualWidth, own.VirtualHeight

@@ -88,6 +88,8 @@ type SceneDoc struct {
 	Name string `yaml:"name,omitempty"`
 	// NavMesh optionally names the scene's baked navigation mesh file by its slash-separated path from the project root, such as "levels/level1.navmesh.yaml": a navbake3d file with one mesh per agent type, which the game navmesh command writes from the scene's geometry. In a scene that inherits another, a NavMesh set replaces the base's. Both versions accept it.
 	NavMesh string `yaml:"navMesh,omitempty"`
+	// Lightmaps optionally names the scene's baked lightmap sidecar file by its slash-separated path from the project root, such as "levels/level1.lightmaps.yaml", written by `game bake lightmaps`. In a scene that inherits another, a Lightmaps set replaces the base's.
+	Lightmaps string `yaml:"lightmaps,omitempty"`
 	// VirtualWidth and VirtualHeight are the scene's virtual viewport size in points. Both must be 0 or both positive.
 	VirtualWidth  float32 `yaml:"virtualWidth,omitempty" schema:"minimum=0"`
 	VirtualHeight float32 `yaml:"virtualHeight,omitempty" schema:"minimum=0"`
@@ -519,6 +521,14 @@ type LightmapDoc struct {
 	Static bool `yaml:"static,omitempty"`
 	// TexelScale multiplies the scene's lightmap texel density for this object; 0 uses 1.
 	TexelScale float32 `yaml:"texelScale,omitempty" schema:"minimum=0"`
+}
+
+// EffectiveTexelScale returns l.TexelScale, defaulting to 1 when l is nil or TexelScale is 0.
+func (l *LightmapDoc) EffectiveTexelScale() float32 {
+	if l == nil || l.TexelScale == 0 {
+		return 1
+	}
+	return l.TexelScale
 }
 
 // DecalDoc places a projected texture on nearby geometry (ObjectDoc.Decal). The scene format records it; Build does not create a decal from it yet.
@@ -1261,6 +1271,9 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 	}
 	if doc.NavMesh != "" && !validFilePath(doc.NavMesh) {
 		return fieldErr([]string{"navMesh"}, "sceneformat: navMesh %q must be a slash-separated path relative to the project root", doc.NavMesh)
+	}
+	if doc.Lightmaps != "" && !validFilePath(doc.Lightmaps) {
+		return fieldErr([]string{"lightmaps"}, "sceneformat: lightmaps %q must be a slash-separated path relative to the project root", doc.Lightmaps)
 	}
 	if !isFinite(doc.VirtualWidth) || !isFinite(doc.VirtualHeight) || doc.VirtualWidth < 0 || doc.VirtualHeight < 0 {
 		field := "virtualHeight"

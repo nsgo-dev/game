@@ -275,6 +275,13 @@ var formats = []format{
 		version: render3d.LightProbeGridVersion,
 	},
 	{
+		url:     render3d.LightmapSidecarSchemaURL,
+		title:   "NSGo game baked scene lightmap sidecar (version 1)",
+		typ:     reflect.TypeFor[render3d.LightmapSidecarDoc](),
+		pkg:     "render3d",
+		version: render3d.LightmapSidecarVersion,
+	},
+	{
 		url:     project.SchemaURL,
 		title:   "NSGo game project (version 1)",
 		typ:     reflect.TypeFor[project.File](),

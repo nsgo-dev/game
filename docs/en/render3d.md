@@ -1254,6 +1254,27 @@ lmMesh.Draw(pass)
 - **Use `LightmapRenderer`** for lightweight static architecture, low-end/mobile fill-rate budgets, or diffuse-only baked geometry that only needs an albedo texture (`UV0`), a baked lightmap (`UV1`), and at most one dynamic Lambertian directional sun light — it binds only 2 textures per draw and handles per-frame dynamic uniform ring offsets automatically via `BeginFrame` / `Draw`.
 - **Use the PBR lightmap path (`NewPBRLightmapPipeline` + `GPUPBRLightmap`)** whenever baked geometry also needs metallic-roughness maps, tangent-space normal maps, ambient occlusion maps, emissive maps, alpha masking/blending, double-sided surfaces, HDR `LinearOutput`, or dynamic directional/point/spot specular and diffuse lighting from a `LightRig` in a single pipeline.
 
+### Baking scene lightmaps (`render3d/lightbake` and `game bake lightmaps`)
+
+To bake lightmaps directly from a scene YAML file without a round trip through Blender, mark static geometry with `lightmap: {static: true, texelScale: 1}`, mark baked lights with `bake: static` (`dynamic` keeps them real-time and `off` excludes them from bakes), and run:
+
+```sh
+go tool game bake lightmaps scenes/level.scene.yaml
+```
+
+The offline pure-Go baker in `github.com/nsgo-dev/game/pkg/render3d/lightbake` (never imported by game runtimes) runs four stages:
+
+1. **UV2 unwrap and packing**: meshes lacking `TEXCOORD_1` are segmented into non-overlapping planar-projected charts and packed into lightmap atlas(es) with configurable texel padding (`-padding`). Existing glTF `TEXCOORD_1` channels are reused unless forced; generated UV2s are written as a glTF-style little-endian `float32x2` `.uv2.bin` buffer beside the scene.
+2. **Deterministic multithreaded CPU path tracing**: builds a binned-SAH BVH over all visible static geometry and integrates direct light from `bake: static` lights, configurable indirect bounces (`-bounces`), sky light, emissive surfaces, ambient occlusion, and optional L1 spherical-harmonic directional maps (`-directional`). Each texel derives its SplitMix64 seed from `(seed, atlas, y, x)` so output is bit-for-bit deterministic across worker counts.
+3. **Edge-stopping denoise and dilation**: applies a chart- and normal-aware à-trous wavelet (`-denoise atrous`) or bilateral (`-denoise bilateral`) filter before dilating valid texels outward across chart seams to prevent bilinear border bleeding.
+4. **Sidecar and light probe output**: writes RGBM PNG (`-format rgbm`) or Radiance `.hdr` (`-format hdr`) atlases, a `LightProbeGrid` (`*.probes.yaml`) for dynamic objects, and a versioned YAML sidecar (`<scene>.lightmaps.yaml`, see [Baked lightmap sidecars](formats.md#baked-lightmap-sidecars)) recording `sceneHash` (`sceneformat.LightmapSceneHash`). `game check` validates every reference and reports a stale sidecar whenever the scene's lighting or static geometry changes.
+
+At run time, `scenemodel.Build` (via `SceneDoc.Lightmaps`) or `scenemodel.BuildWith` (auto-discovering `<scene>.lightmaps.yaml` from `BuildOptions.ScenePath`, plus glTF `MOZ_lightmap` / `EXT_lightmap` / `extras.lightmap`) attaches the baked lightmaps and probe grid. `scenemodel.Renderer` draws lightmapped static parts through `NewPBRLightmapPipeline`, skipping `bake: static` lights on those parts while lighting dynamic objects with dynamic lights and the baked `LightProbeGrid`.
+
+| Before (`direct point light only`) | After (`game bake lightmaps`) |
+| --- | --- |
+| ![Room before lightmap baking](../screenshots/render3d-lightmaps/before.png) | ![Room after lightmap baking with baked shadows, red/green color bleed, and probe-lit dynamic orb](../screenshots/render3d-lightmaps/after.png) |
+
 ## Point and spot light shadows (`SpotShadowMap`, `PointShadowMap`)
 
 `SpotShadowMap` and `PointShadowMap` shadow the first spot light (`rig.Spot[0]`) and the first point light (`rig.Point[0]`) of a `LightRig`. They render depth-only `FormatDepth32Float` maps from the rig's own `SpotLight` and `PointLight`, and the lit PBR pipelines multiply that light's contribution by the shadow, so a shadowed light is shaded exactly like the same light in `LitPBRWGSL` (Cook-Torrance GGX, energy-conserving Lambert, `PointLightAttenuation`, glTF cone falloff). Everything runs on every NSGo backend, the WebGL 2 / OpenGL ES 3.0 profile (`nsgotest.NoGPUCompute`) and the software renderer included:

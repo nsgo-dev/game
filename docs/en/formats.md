@@ -1217,6 +1217,44 @@ probes:
       - [0, 0, 0]
 ```
 
+<!-- format: render3d#lightmaps -->
+### Baked lightmap sidecars
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `*.lightmaps.yaml`, such as `scenes/room.lightmaps.yaml`, beside a scene or named by `SceneDoc.Lightmaps` | `version: 1` | `render3d.ParseLightmapSidecar`, `render3d.EncodeLightmapSidecar`, `render3d.LoadLightmapSidecarFS`; written by `game bake lightmaps` (`render3d/lightbake.BakeScene`) | [render3d](render3d.md); schema `https://nsgo.games/schemas/lightmaps.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightmaps.v1.json
+version: 1
+sceneHash: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+probeGrid: scenes/room.probes.yaml
+atlases:
+  - id: atlas0
+    path: scenes/room.lightmap_0.png
+    width: 256
+    height: 256
+    encoding: rgbm
+    rgbmMaxRange: 8
+objects:
+  - object: floor
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0, 0]
+    intensity: 1
+    uv2:
+      source: bin
+      buffer: scenes/room.uv2.bin
+      vertexCount: 4
+  - object: wall
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0.5, 0]
+    intensity: 1
+    uv2:
+      source: texcoord1
+```
+
 <!-- format: tilemap#tileset -->
 ### Tileset
 

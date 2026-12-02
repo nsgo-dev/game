@@ -1,0 +1,412 @@
+package lightbake
+
+import (
+	"math"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+)
+
+// Ray is a world-space ray used by the lightmap path tracer.
+type Ray struct {
+	Origin math3d.Vec3
+	Dir    math3d.Vec3
+}
+
+// Hit describes the closest intersection of a Ray with static scene geometry.
+type Hit struct {
+	T          float32
+	TriIdx     int
+	U, V       float32 // barycentric coordinates (w = 1 - u - v)
+	Pos        math3d.Vec3
+	Normal     math3d.Vec3 // shading normal, oriented against incoming ray for double-sided hits
+	FaceNormal math3d.Vec3
+	UV0        math3d.Vec2
+	MatIdx     int
+}
+
+// bvhTriangle holds precomputed world-space geometry for fast ray-triangle intersection.
+type bvhTriangle struct {
+	v0, e1, e2  math3d.Vec3
+	n0, n1, n2  math3d.Vec3
+	uv0, uv1    math3d.Vec2
+	uv2         math3d.Vec2
+	faceNormal  math3d.Vec3
+	centroid    math3d.Vec3
+	bounds      math3d.AABB
+	area        float32
+	matIdx      int
+	doubleSided bool
+	origIdx     int
+}
+
+type bvhNode struct {
+	bounds    math3d.AABB
+	leftFirst uint32
+	triCount  uint32 // 0 = interior node (left = leftFirst, right = leftFirst + 1)
+}
+
+// BVH is a flat binned-SAH bounding volume hierarchy over static world-space triangles.
+type BVH struct {
+	tris  []bvhTriangle
+	order []int
+	nodes []bvhNode
+}
+
+// buildBVH constructs a deterministic binned-SAH BVH over tris.
+func buildBVH(tris []bvhTriangle) *BVH {
+	b := &BVH{
+		tris:  tris,
+		order: make([]int, len(tris)),
+	}
+	if len(tris) == 0 {
+		return b
+	}
+	for i := range tris {
+		b.order[i] = i
+	}
+	b.nodes = make([]bvhNode, 1, max(1, 2*len(tris)))
+	b.nodes[0] = bvhNode{leftFirst: 0, triCount: uint32(len(tris))}
+	b.updateBounds(0)
+	b.subdivide(0, 0)
+	return b
+}
+
+func (b *BVH) updateBounds(nodeIdx int) {
+	n := &b.nodes[nodeIdx]
+	box := math3d.AABBEmpty()
+	end := n.leftFirst + n.triCount
+	for i := n.leftFirst; i < end; i++ {
+		box = box.Union(b.tris[b.order[i]].bounds)
+	}
+	n.bounds = box
+}
+
+const (
+	bvhMaxLeafTris = 4
+	bvhMaxDepth    = 32
+	bvhNumBins     = 8
+)
+
+func (b *BVH) subdivide(nodeIdx, depth int) {
+	n := b.nodes[nodeIdx]
+	if n.triCount <= bvhMaxLeafTris || depth >= bvhMaxDepth {
+		return
+	}
+	start := int(n.leftFirst)
+	end := start + int(n.triCount)
+
+	// Compute centroid bounds.
+	cbox := math3d.AABBEmpty()
+	for i := start; i < end; i++ {
+		cbox = cbox.ExpandPoint(b.tris[b.order[i]].centroid)
+	}
+	ext := cbox.Size()
+	parentArea := aabbSurfaceArea(n.bounds)
+	bestCost := float32(n.triCount) * parentArea
+	bestAxis := -1
+	var bestSplit float32
+
+	type bin struct {
+		bounds math3d.AABB
+		count  int
+	}
+	for axis := range 3 {
+		axisLen := vec3Axis(ext, axis)
+		if axisLen < 1e-6 {
+			continue
+		}
+		cmin := vec3Axis(cbox.Min, axis)
+		scale := float32(bvhNumBins) / axisLen
+		var bins [bvhNumBins]bin
+		for bi := range bins {
+			bins[bi].bounds = math3d.AABBEmpty()
+		}
+		for i := start; i < end; i++ {
+			t := &b.tris[b.order[i]]
+			bi := int((vec3Axis(t.centroid, axis) - cmin) * scale)
+			if bi < 0 {
+				bi = 0
+			}
+			if bi >= bvhNumBins {
+				bi = bvhNumBins - 1
+			}
+			bins[bi].count++
+			bins[bi].bounds = bins[bi].bounds.Union(t.bounds)
+		}
+		var leftArea [bvhNumBins - 1]float32
+		var leftCount [bvhNumBins - 1]int
+		lbox := math3d.AABBEmpty()
+		lcnt := 0
+		for i := range bvhNumBins - 1 {
+			lcnt += bins[i].count
+			lbox = lbox.Union(bins[i].bounds)
+			leftCount[i] = lcnt
+			leftArea[i] = aabbSurfaceArea(lbox)
+		}
+		rbox := math3d.AABBEmpty()
+		rcnt := 0
+		for i := bvhNumBins - 1; i >= 1; i-- {
+			rcnt += bins[i].count
+			rbox = rbox.Union(bins[i].bounds)
+			lc := leftCount[i-1]
+			if lc == 0 || rcnt == 0 {
+				continue
+			}
+			cost := parentArea*0.5 + float32(lc)*leftArea[i-1] + float32(rcnt)*aabbSurfaceArea(rbox)
+			if cost < bestCost {
+				bestCost = cost
+				bestAxis = axis
+				bestSplit = cmin + float32(i)*(axisLen/float32(bvhNumBins))
+			}
+		}
+	}
+	if bestAxis < 0 {
+		// Fallback to longest centroid axis midpoint if leaf is still large.
+		if n.triCount <= 8 {
+			return
+		}
+		bestAxis = 0
+		if ext.Y > ext.X {
+			bestAxis = 1
+		}
+		if ext.Z > vec3Axis(ext, bestAxis) {
+			bestAxis = 2
+		}
+		if vec3Axis(ext, bestAxis) < 1e-6 {
+			return
+		}
+		bestSplit = vec3Axis(cbox.Min, bestAxis) + 0.5*vec3Axis(ext, bestAxis)
+	}
+
+	i, j := start, end-1
+	for i <= j {
+		if vec3Axis(b.tris[b.order[i]].centroid, bestAxis) < bestSplit {
+			i++
+		} else {
+			b.order[i], b.order[j] = b.order[j], b.order[i]
+			j--
+		}
+	}
+	leftCount := i - start
+	if leftCount == 0 || leftCount == int(n.triCount) {
+		return
+	}
+
+	leftIdx := len(b.nodes)
+	b.nodes = append(b.nodes,
+		bvhNode{leftFirst: uint32(start), triCount: uint32(leftCount)},
+		bvhNode{leftFirst: uint32(i), triCount: uint32(end - i)},
+	)
+	b.nodes[nodeIdx].leftFirst = uint32(leftIdx)
+	b.nodes[nodeIdx].triCount = 0
+	b.updateBounds(leftIdx)
+	b.updateBounds(leftIdx + 1)
+	b.subdivide(leftIdx, depth+1)
+	b.subdivide(leftIdx+1, depth+1)
+}
+
+func aabbSurfaceArea(a math3d.AABB) float32 {
+	if a.Empty() {
+		return 0
+	}
+	s := a.Size()
+	return 2 * (s.X*s.Y + s.Y*s.Z + s.Z*s.X)
+}
+
+func vec3Axis(v math3d.Vec3, axis int) float32 {
+	switch axis {
+	case 0:
+		return v.X
+	case 1:
+		return v.Y
+	default:
+		return v.Z
+	}
+}
+
+func invRayDir(d math3d.Vec3) math3d.Vec3 {
+	inv := func(c float32) float32 {
+		if math.Abs(float64(c)) < 1e-12 {
+			if c < 0 {
+				return -1e12
+			}
+			return 1e12
+		}
+		return 1 / c
+	}
+	return math3d.Vec3{X: inv(d.X), Y: inv(d.Y), Z: inv(d.Z)}
+}
+
+func intersectAABB(box math3d.AABB, orig, invDir math3d.Vec3, tMin, tMax float32) (float32, bool) {
+	tx1 := (box.Min.X - orig.X) * invDir.X
+	tx2 := (box.Max.X - orig.X) * invDir.X
+	tmin := max(tMin, min(tx1, tx2))
+	tmax := min(tMax, max(tx1, tx2))
+
+	ty1 := (box.Min.Y - orig.Y) * invDir.Y
+	ty2 := (box.Max.Y - orig.Y) * invDir.Y
+	tmin = max(tmin, min(ty1, ty2))
+	tmax = min(tmax, max(ty1, ty2))
+
+	tz1 := (box.Min.Z - orig.Z) * invDir.Z
+	tz2 := (box.Max.Z - orig.Z) * invDir.Z
+	tmin = max(tmin, min(tz1, tz2))
+	tmax = min(tmax, max(tz1, tz2))
+
+	return tmin, tmax >= tmin
+}
+
+func intersectTriangle(t *bvhTriangle, ray Ray, tMin, tMax float32) (dist, u, v float32, hit bool) {
+	pvec := ray.Dir.Cross(t.e2)
+	det := t.e1.Dot(pvec)
+	if !t.doubleSided {
+		if det < 1e-8 {
+			return 0, 0, 0, false
+		}
+	} else if det > -1e-8 && det < 1e-8 {
+		return 0, 0, 0, false
+	}
+	invDet := 1 / det
+	tvec := ray.Origin.Sub(t.v0)
+	u = tvec.Dot(pvec) * invDet
+	if u < 0 || u > 1 {
+		return 0, 0, 0, false
+	}
+	qvec := tvec.Cross(t.e1)
+	v = ray.Dir.Dot(qvec) * invDet
+	if v < 0 || u+v > 1 {
+		return 0, 0, 0, false
+	}
+	dist = t.e2.Dot(qvec) * invDet
+	if dist < tMin || dist > tMax {
+		return 0, 0, 0, false
+	}
+	return dist, u, v, true
+}
+
+// Intersect finds the closest intersection of ray within [tMin, tMax].
+func (b *BVH) Intersect(ray Ray, tMin, tMax float32) (Hit, bool) {
+	if b == nil || len(b.nodes) == 0 {
+		return Hit{}, false
+	}
+	invDir := invRayDir(ray.Dir)
+	if _, ok := intersectAABB(b.nodes[0].bounds, ray.Origin, invDir, tMin, tMax); !ok {
+		return Hit{}, false
+	}
+	var stack [64]int
+	sp := 1
+	stack[0] = 0
+	bestT := tMax
+	bestTri := -1
+	var bestU, bestV float32
+
+	for sp > 0 {
+		sp--
+		n := &b.nodes[stack[sp]]
+		if n.triCount > 0 {
+			end := n.leftFirst + n.triCount
+			for i := n.leftFirst; i < end; i++ {
+				ti := b.order[i]
+				if d, u, v, ok := intersectTriangle(&b.tris[ti], ray, tMin, bestT); ok {
+					bestT = d
+					bestTri = ti
+					bestU = u
+					bestV = v
+				}
+			}
+			continue
+		}
+		lIdx := int(n.leftFirst)
+		rIdx := lIdx + 1
+		tl, okL := intersectAABB(b.nodes[lIdx].bounds, ray.Origin, invDir, tMin, bestT)
+		tr, okR := intersectAABB(b.nodes[rIdx].bounds, ray.Origin, invDir, tMin, bestT)
+		if okL && okR {
+			if tl < tr {
+				stack[sp] = rIdx
+				sp++
+				stack[sp] = lIdx
+				sp++
+			} else {
+				stack[sp] = lIdx
+				sp++
+				stack[sp] = rIdx
+				sp++
+			}
+		} else if okL {
+			stack[sp] = lIdx
+			sp++
+		} else if okR {
+			stack[sp] = rIdx
+			sp++
+		}
+	}
+	if bestTri < 0 {
+		return Hit{}, false
+	}
+	t := &b.tris[bestTri]
+	w := 1 - bestU - bestV
+	n := t.n0.Scale(w).Add(t.n1.Scale(bestU)).Add(t.n2.Scale(bestV))
+	if nl := n.Len(); nl > 1e-8 {
+		n = n.Scale(1 / nl)
+	} else {
+		n = t.faceNormal
+	}
+	fn := t.faceNormal
+	if t.doubleSided && fn.Dot(ray.Dir) > 0 {
+		n = n.Scale(-1)
+		fn = fn.Scale(-1)
+	}
+	uv0 := math3d.Vec2{
+		X: t.uv0.X*w + t.uv1.X*bestU + t.uv2.X*bestV,
+		Y: t.uv0.Y*w + t.uv1.Y*bestU + t.uv2.Y*bestV,
+	}
+	return Hit{
+		T:          bestT,
+		TriIdx:     t.origIdx,
+		U:          bestU,
+		V:          bestV,
+		Pos:        ray.Origin.Add(ray.Dir.Scale(bestT)),
+		Normal:     n,
+		FaceNormal: fn,
+		UV0:        uv0,
+		MatIdx:     t.matIdx,
+	}, true
+}
+
+// Occluded reports whether any triangle blocks ray within [tMin, tMax].
+func (b *BVH) Occluded(ray Ray, tMin, tMax float32) bool {
+	if b == nil || len(b.nodes) == 0 {
+		return false
+	}
+	invDir := invRayDir(ray.Dir)
+	if _, ok := intersectAABB(b.nodes[0].bounds, ray.Origin, invDir, tMin, tMax); !ok {
+		return false
+	}
+	var stack [64]int
+	sp := 1
+	stack[0] = 0
+	for sp > 0 {
+		sp--
+		n := &b.nodes[stack[sp]]
+		if n.triCount > 0 {
+			end := n.leftFirst + n.triCount
+			for i := n.leftFirst; i < end; i++ {
+				if _, _, _, ok := intersectTriangle(&b.tris[b.order[i]], ray, tMin, tMax); ok {
+					return true
+				}
+			}
+			continue
+		}
+		lIdx := int(n.leftFirst)
+		rIdx := lIdx + 1
+		if _, ok := intersectAABB(b.nodes[lIdx].bounds, ray.Origin, invDir, tMin, tMax); ok {
+			stack[sp] = lIdx
+			sp++
+		}
+		if _, ok := intersectAABB(b.nodes[rIdx].bounds, ray.Origin, invDir, tMin, tMax); ok {
+			stack[sp] = rIdx
+			sp++
+		}
+	}
+	return false
+}

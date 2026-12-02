@@ -1254,6 +1254,27 @@ lmMesh.Draw(pass)
 - **使用 `LightmapRenderer`**：适合轻量级静态建筑、移动端/低端设备填充率预算紧张的场景，或只需要反照率贴图（`UV0`）、烘焙光照贴图（`UV1`）以及至多一盏 Lambert 方向光的纯漫反射烘焙几何——每次绘制只绑定两张纹理，并通过 `BeginFrame` / `Draw` 自动管理动态 uniform 环形缓冲。
 - **使用 PBR 光照贴图路径（`NewPBRLightmapPipeline` + `GPUPBRLightmap`）**：只要烘焙几何还需要金属度-粗糙度贴图、切线空间法线贴图、环境遮蔽贴图、自发光贴图、Alpha Mask/Blend、双面材质、HDR `LinearOutput`，或需要在同一条管线中叠加 `LightRig` 的方向光、点光源与聚光灯动态直接光，就应选择 PBR 光照贴图路径。
 
+### 场景光照贴图烘焙（`render3d/lightbake` 与 `game bake lightmaps`）
+
+要在不往返 Blender 的情况下直接从场景 YAML 烘焙光照贴图，可为静态几何体设置 `lightmap: {static: true, texelScale: 1}`、为静态光源设置 `bake: static`（`dynamic` 保持实时照明，`off` 排除在烘焙之外），然后运行：
+
+```sh
+go tool game bake lightmaps scenes/level.scene.yaml
+```
+
+`github.com/nsgo-dev/game/pkg/render3d/lightbake` 中的离线纯 Go 烘焙器（游戏运行时不会引入）按四个阶段执行：
+
+1. **UV2 展开与打包**：对缺少 `TEXCOORD_1` 的网格按法线和无重叠投影切分 UV 岛，并以可配置的纹素间距（`-padding`）打包进光照图集。已有 glTF `TEXCOORD_1` 时直接复用；生成的 UV2 以 glTF 风格的小端 `float32x2` `.uv2.bin` 缓冲区写在场景旁。
+2. **确定性多线程 CPU 路径追踪**：在所有可见静态几何体上构建分桶 SAH BVH，积分 `bake: static` 光源的直接光、可配置间接反弹次数（`-bounces`）、天空光、自发光表面、环境光遮蔽以及可选的 L1 球谐方向图（`-directional`）。每个纹素从 `(seed, atlas, y, x)` 派生 SplitMix64 种子，不同线程数下产出逐比特一致的结果。
+3. **保边去噪与边缘膨胀**：先按 UV 岛编号、法线与世界坐标执行 à-trous 小波（`-denoise atrous`）或双边滤波（`-denoise bilateral`），再沿 UV 岛边界向外膨胀有效纹素，避免双线性采样渗出黑边。
+4. **附属文件与光照探针输出**：写出 RGBM PNG（`-format rgbm`）或 Radiance `.hdr`（`-format hdr`）图集、供动态物体采样的 `LightProbeGrid`（`*.probes.yaml`）以及带版本号的 YAML 附属文件（`<scene>.lightmaps.yaml`，参见[烘焙光照贴图附属文件](formats.md#烘焙光照贴图附属文件)），其中记录由 `sceneformat.LightmapSceneHash` 计算的 `sceneHash`。`game check` 会校验全部引用，并在场景光源或静态几何体改动后报告附属文件过期。
+
+运行时，`scenemodel.Build`（读取 `SceneDoc.Lightmaps`）或 `scenemodel.BuildWith`（按 `BuildOptions.ScenePath` 自动发现 `<scene>.lightmaps.yaml`，并同时支持 glTF `MOZ_lightmap` / `EXT_lightmap` / `extras.lightmap`）会挂载烘焙光照贴图和探针网格。`scenemodel.Renderer` 通过 `NewPBRLightmapPipeline` 绘制带光照贴图的静态部件，跳过这些部件上 `bake: static` 光源的实时计算，同时继续用动态光源与烘焙 `LightProbeGrid` 照亮动态物体。
+
+| 烘焙前（仅实时点光源直接光） | 烘焙后（`game bake lightmaps`） |
+| --- | --- |
+| ![烘焙光照贴图前的房间渲染](../screenshots/render3d-lightmaps/before.png) | ![烘焙光照贴图后的房间渲染，带有柔和阴影、红绿间接溢色与探针照亮的动态球体](../screenshots/render3d-lightmaps/after.png) |
+
 ## 点光源与聚光灯阴影（`SpotShadowMap`、`PointShadowMap`）
 
 `SpotShadowMap` 与 `PointShadowMap` 为 `LightRig` 的第一盏聚光灯（`rig.Spot[0]`）和第一盏点光源（`rig.Point[0]`）生成阴影。它们根据光照组自身的 `SpotLight` 与 `PointLight` 渲染纯深度 `FormatDepth32Float` 阴影贴图，带阴影的 PBR 管线再把该光源的贡献乘以阴影可见度，因此带阴影的光源与 `LitPBRWGSL` 中同一光源的着色完全一致（Cook-Torrance GGX、能量守恒的 Lambert、`PointLightAttenuation`、glTF 锥角衰减）。所有功能在每个 NSGo 后端上都能运行，包括 WebGL 2 / OpenGL ES 3.0 配置（`nsgotest.NoGPUCompute`）与软件渲染器：
