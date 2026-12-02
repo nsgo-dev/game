@@ -176,7 +176,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/accounts/sqlitestore` | Experimental | SQLite store backend for `game/online/accounts` |
 | `game/pkg/online/accounts/sqlstore` | Experimental | Shared SQL helpers for `game/online/accounts` stores |
 | `game/pkg/online/accounts/storetest` | Experimental | Conformance test suite for `game/online/accounts` stores |
-| `game/pkg/online/backend` | Experimental | Embeddable mux: mounted online services plus authenticated compiled game RPCs at `POST /v1/rpc/{name}` |
+| `game/pkg/online/backend` | Experimental | Embeddable mux: mounted online services plus authenticated compiled game RPCs at `POST /v1/rpc/{name}`, optional RPC CORS (`AllowedOrigins`), and bounded per-client rate limiting with separate guest-creation limits |
 | `game/pkg/online/cloudsave` | Experimental | Self-hosted HTTPS cloud save service behind `liveops.CloudSync` |
 | `game/cmd/cloudsaved` | Experimental | Self-hosted cloud save daemon |
 | `game/pkg/online/cloudsave/pgstore` | Experimental | PostgreSQL store backend for `game/online/cloudsave` |

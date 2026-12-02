@@ -7,14 +7,78 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"path"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/online/internal/cors"
 )
 
 // maxRPCBody is the largest JSON request body an RPC accepts.
 const maxRPCBody = 1 << 20
+
+// DefaultMaxRateLimitBuckets is the default cap on distinct client addresses
+// tracked in memory by each rate limiter when Options.MaxRateLimitBuckets is zero.
+const DefaultMaxRateLimitBuckets = 10_000
+
+// RateLimit limits how many requests one client address may make within Window.
+// Both Limit and Window must be positive when configured; the zero value leaves
+// the limit disabled.
+type RateLimit struct {
+	// Limit is the maximum burst of requests allowed per client address within Window.
+	Limit int
+	// Window is the rolling duration over which Limit refills.
+	Window time.Duration
+}
+
+// Options configures CORS and per-client rate limiting on a Backend.
+type Options struct {
+	// AllowedOrigins lists the web origins (such as "https://play.example.com")
+	// allowed to call composed RPC routes from a browser. Entries are validated
+	// with the same rules as the self-hosted online services: http or https
+	// scheme, non-empty host, no path, query, fragment, userinfo, wildcard or
+	// duplicate. When empty, cross-origin RPC preflight requests are refused
+	// with 403 and no Access-Control-Allow-Origin header is sent.
+	AllowedOrigins []string
+
+	// RateLimit sets an optional per-client-address rate limit applied to every
+	// non-preflight request handled by the backend (both mounted services and
+	// RPCs). When zero, general rate limiting is disabled.
+	RateLimit RateLimit
+
+	// GuestCreateRateLimit sets an optional, separate per-client-address rate
+	// limit for guest account creation routes (POST .../v1/guest on any mounted
+	// accounts service, or the paths listed in GuestCreatePaths). When set, it
+	// is enforced independently of RateLimit so guest-creation bursts can be
+	// capped tightly without starving normal RPCs or mounted routes. When zero,
+	// guest creation uses RateLimit if configured.
+	GuestCreateRateLimit RateLimit
+
+	// GuestCreatePaths optionally overrides the exact POST request paths (such
+	// as "/accounts/v1/guest") subject to GuestCreateRateLimit. Each entry must
+	// be a clean path starting with "/". When empty, POST requests whose cleaned
+	// path is "/v1/guest" or ends with "/v1/guest" are matched.
+	GuestCreatePaths []string
+
+	// TrustedProxies lists reverse-proxy IP addresses or CIDR ranges (such as
+	// "127.0.0.1" or "10.0.0.0/8") whose X-Forwarded-For header is trusted when
+	// determining the client address for rate limiting. When empty,
+	// X-Forwarded-For is ignored and r.RemoteAddr is always used.
+	TrustedProxies []string
+
+	// MaxRateLimitBuckets caps the number of distinct client-address buckets
+	// tracked in memory per limiter so floods from random addresses cannot grow
+	// memory without bound. Zero uses DefaultMaxRateLimitBuckets.
+	MaxRateLimitBuckets int
+
+	// Now returns the current time for rate-limit windows. Nil uses time.Now.
+	Now func() time.Time
+}
 
 // Caller identifies the authenticated account invoking an RPC.
 type Caller struct{ AccountID string }
@@ -45,19 +109,107 @@ func (e StatusError) Error() string {
 // Unwrap returns the wrapped error.
 func (e StatusError) Unwrap() error { return e.Err }
 
-// Backend is an embeddable service mux. Hooks and service-specific auth remain owned by the mounted handlers, while RPC authorization is supplied by the auth function given to New. Register mounts and RPCs before serving; registration is not safe to run concurrently with itself or with ServeHTTP.
+// Backend is an embeddable service mux. Hooks and service-specific auth remain owned by the mounted handlers, while RPC authorization is supplied by the auth function given to New or NewWithOptions. Register mounts and RPCs before serving; registration is not safe to run concurrently with itself or with ServeHTTP.
 type Backend struct {
-	mux    *http.ServeMux
-	auth   func(*http.Request) (Caller, error)
-	mounts map[string]struct{}
-	rpcs   map[string]struct{}
-	before []BeforeHook
-	after  []AfterHook
+	mux            *http.ServeMux
+	rpcMux         *http.ServeMux
+	rpcHandler     http.Handler
+	auth           func(*http.Request) (Caller, error)
+	mounts         map[string]struct{}
+	rpcs           map[string]struct{}
+	before         []BeforeHook
+	after          []AfterHook
+	allowedOrigins map[string]bool
+	limiter        *rateLimiter
+	guestLimiter   *rateLimiter
+	guestPaths     map[string]struct{}
+	trustedProxies []netip.Prefix
+	now            func() time.Time
 }
 
-// New returns an empty backend. Auth is required for RPC calls and may inspect the request's bearer token using the application's verifier.
+// New returns an empty backend with no allowed browser origins and no rate
+// limiting. Auth is required for RPC calls and may inspect the request's bearer
+// token using the application's verifier. Use NewWithOptions to configure CORS
+// for RPCs or per-client rate limiting.
 func New(auth func(*http.Request) (Caller, error)) *Backend {
-	return &Backend{mux: http.NewServeMux(), auth: auth, mounts: make(map[string]struct{}), rpcs: make(map[string]struct{})}
+	b, err := NewWithOptions(auth, Options{})
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// NewWithOptions returns an empty backend configured with opts. It validates
+// opts.AllowedOrigins, rate limits, guest paths, bucket cap, and trusted
+// proxies, returning an error if any setting is invalid.
+func NewWithOptions(auth func(*http.Request) (Caller, error), opts Options) (*Backend, error) {
+	if err := cors.ValidateOrigins(opts.AllowedOrigins); err != nil {
+		return nil, fmt.Errorf("backend: %w", err)
+	}
+	if err := validateRateLimit("rateLimit", opts.RateLimit); err != nil {
+		return nil, err
+	}
+	if err := validateRateLimit("guestCreateRateLimit", opts.GuestCreateRateLimit); err != nil {
+		return nil, err
+	}
+	if opts.MaxRateLimitBuckets < 0 {
+		return nil, errors.New("backend: maxRateLimitBuckets must be non-negative")
+	}
+	maxBuckets := opts.MaxRateLimitBuckets
+	if maxBuckets == 0 {
+		maxBuckets = DefaultMaxRateLimitBuckets
+	}
+	guestPaths, err := parseGuestPaths(opts.GuestCreatePaths)
+	if err != nil {
+		return nil, err
+	}
+	trustedProxies, err := parseTrustedProxies(opts.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
+	origins := slices.Clone(opts.AllowedOrigins)
+	allowedSet := make(map[string]bool, len(origins))
+	for _, o := range origins {
+		allowedSet[o] = true
+	}
+
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	mux := http.NewServeMux()
+	rpcMux := http.NewServeMux()
+	rpcHandler := cors.Wrap(rpcMux, cors.Policy{
+		Origins: origins,
+		Methods: []string{http.MethodPost},
+		Headers: []string{"Authorization", "Content-Type"},
+	})
+	mux.Handle("/v1/rpc/", rpcHandler)
+
+	var limiter, guestLimiter *rateLimiter
+	if opts.RateLimit.Limit > 0 {
+		limiter = newRateLimiter(opts.RateLimit, maxBuckets)
+	}
+	if opts.GuestCreateRateLimit.Limit > 0 {
+		guestLimiter = newRateLimiter(opts.GuestCreateRateLimit, maxBuckets)
+	}
+
+	return &Backend{
+		mux:            mux,
+		rpcMux:         rpcMux,
+		rpcHandler:     rpcHandler,
+		auth:           auth,
+		mounts:         make(map[string]struct{}),
+		rpcs:           make(map[string]struct{}),
+		allowedOrigins: allowedSet,
+		limiter:        limiter,
+		guestLimiter:   guestLimiter,
+		guestPaths:     guestPaths,
+		trustedProxies: trustedProxies,
+		now:            nowFn,
+	}, nil
 }
 
 // Mount mounts an existing service handler below prefix, such as /accounts/. The handler sees request paths with the prefix removed. A prefix without a trailing slash gets one; a prefix of "/", one that is not a clean path, one under /v1/rpc/, or one with characters other than letters, digits, '-', '_', '.' and '/' is refused, as is a prefix mounted twice.
@@ -104,7 +256,7 @@ func (b *Backend) AddAfterHook(fn AfterHook) error {
 //
 // The handler's result is encoded as JSON. A StatusError with a 4xx or 5xx code is answered with that code and its message; any other error is answered with 500 and a generic message, so internal error text never reaches the client.
 func (b *Backend) RPC(name string, fn RPCFunc) error {
-	if b == nil || b.mux == nil || fn == nil || name == "" || name == "." || name == ".." || strings.Contains(name, "/") || !validPath(name) {
+	if b == nil || b.mux == nil || b.rpcMux == nil || fn == nil || name == "" || name == "." || name == ".." || strings.Contains(name, "/") || !validPath(name) {
 		return errors.New("backend: invalid rpc")
 	}
 	if b.rpcs == nil {
@@ -114,7 +266,7 @@ func (b *Backend) RPC(name string, fn RPCFunc) error {
 		return errors.New("backend: duplicate rpc")
 	}
 	b.rpcs[name] = struct{}{}
-	b.mux.HandleFunc("POST /v1/rpc/"+name, func(w http.ResponseWriter, r *http.Request) {
+	b.rpcMux.HandleFunc("POST /v1/rpc/"+name, func(w http.ResponseWriter, r *http.Request) {
 		if b.auth == nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -177,11 +329,24 @@ func writeRPCError(w http.ResponseWriter, err error) {
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
-// ServeHTTP serves mounted services and RPCs.
+// ServeHTTP serves mounted services and RPCs, enforcing any configured rate
+// limits and applying CORS handling to RPC routes.
 func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b == nil || b.mux == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if !isCORSPreflight(r) {
+		if lim := b.rateLimiterFor(r); lim != nil {
+			now := time.Now
+			if b.now != nil {
+				now = b.now
+			}
+			if ok, wait := lim.allow(b.clientAddr(r), now()); !ok {
+				b.writeRateLimited(w, r, wait)
+				return
+			}
+		}
 	}
 	b.mux.ServeHTTP(w, r)
 }
