@@ -203,6 +203,10 @@
 | `game/pkg/online/records` | 实验性 | [records](records.md) |
 | `game/pkg/online/servicehealth` | 实验性 | [部署后端服务](backend-deploy.md) |
 | `game/pkg/online/social` | 实验性 | [social](social.md) |
+| `game/pkg/online/social/pgstore` | 实验性 | [social](social.md) |
+| `game/pkg/online/social/sqlitestore` | 实验性 | [social](social.md) |
+| `game/pkg/online/social/sqlstore` | 实验性 | [social](social.md) |
+| `game/pkg/online/social/storetest` | 实验性 | [social](social.md) |
 | `game/pkg/online/steam` | 实验性 | [steam](steam-stats.md) |
 | `game/pkg/online/steamworks` | 实验性 | [steamworks](steamworks.md) |
 | `game/pkg/online/storeverify` | 实验性 | [liveops](liveops.md) |

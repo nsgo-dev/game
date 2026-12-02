@@ -1,6 +1,6 @@
 # Social
 
-`online/social` holds the in-memory cores of a game service's social features, `online/realtime` serves the authenticated realtime WebSocket, online status fan-out, and persistent notification inbox, and `online/realtime/client` connects NSGo games to it on native targets and the web.
+`online/social` provides the server-side social layer for a game: the friend and block graph (`Graph`, persistent `Store` backends in SQLite and Postgres, and the configured HTTP `Service`), groups with roles (`Groups`), parties that queue together (`Parties`), and moderated chat channels (`Chat`). `online/realtime` serves the authenticated realtime WebSocket, online status fan-out, and persistent notification inbox, and `online/realtime/client` connects NSGo games to it on native targets and the web.
 
 ## Parties
 
@@ -8,7 +8,52 @@
 
 ## Friends and blocks
 
-`social.Graph` keeps friend invitations, friendships and blocks between accounts. `AddFriend(a, b)` invites `b`, or makes the two friends when `b` has already invited `a`; adding a friend or invitee again changes nothing. A block in either direction refuses it with `ErrBlocked`, and `MaxFriends` (on either side when accepting) or `MaxPendingInvites` with `ErrLimit`. `RemoveFriend` cancels, declines or ends a friendship on both sides. `Block(a, b)` records that `a` blocks `b` and removes any friendship or invitation between them; only `Unblock(a, b)` by the blocker lifts it, and `Blocked` reports a block in either direction. `Friends(a, state)` lists `a`'s relations in one state, or all of them, sorted.
+Every relationship between two accounts is modeled as two directed `Edge{Account, Other, State, Updated}` rows (`StateFriend`, `StateInviteSent`, `StateInviteReceived`, `StateBlocked`) updated atomically in one transaction:
+
+- `AddFriend(a, b)` invites `b`, or makes both accounts mutual friends (`StateFriend`) when `b` already invited `a`; re-adding a friend or pending invitee leaves both rows unchanged. A block in either direction refuses with `ErrBlocked`, and exceeding `MaxFriends` (checked on both sides when accepting) or `MaxPendingInvites` refuses with `ErrLimit`.
+- `RemoveFriend(a, b)` cancels an outgoing invite, declines an incoming invite, or ends a mutual friendship on both sides; it never lifts a block.
+- `Block(a, b)` sets `a -> b` to `StateBlocked` and removes any non-block edge `b -> a` atomically while preserving a block `b` already holds on `a`. Only `Unblock(a, b)` by the blocker lifts it, and `Blocked(a, b)` reports a block in either direction for chat, parties, and leaderboards.
+- `Friends(ctx, account, state, cursor, limit)` returns a cursor-paginated `EdgePage` ordered by `Other` ascending in byte order (`COLLATE "C"` on Postgres), filtered by `state` or returning all states when empty.
+
+### Service, YAML config, friend codes, import, and HTTP
+
+`social.Service` wraps a `social.Store` (`NewMemoryStore`, `pkg/online/social/sqlitestore.Open`, or `pkg/online/social/pgstore.Open`, all verified by `pkg/online/social/storetest.Run`) with a versioned YAML `Config` (`version: 1`; see [File formats](formats.md)):
+
+```yaml
+version: 1
+audience: social
+maxFriends: 100
+maxPendingInvites: 50
+inviteRateLimit:
+  limit: 20
+  window: 1h
+allowedOrigins:
+  - https://play.example.com
+```
+
+- **Invite rate limiting**: `inviteRateLimit` caps new outgoing invitations per account over a rolling window (`ErrRateLimited` / HTTP 429). Accepting an incoming invite, re-adding an existing friend/invitee, or hitting a block does not consume quota.
+- **Friend codes**: `FriendCode` deterministically derives and stores a unique 8-character code (`XXXX-XXXX`, retrying on collision). `AccountByFriendCode` and `AddFriendByCode` normalize casing/spacing and enforce the exact same invite, accept, block, limit, and rate-limit rules. Set `disableFriendCodes: true` in config to disable friend codes.
+- **Identity import**: `ImportFriends(ctx, account, provider, subjects)` resolves platform friend IDs (such as Steam or Game Center subjects) through `Options.Identities` (`accounts.Store.AccountByIdentity`) and passes each matched account through `AddFriend`, respecting blocks, limits, and rate limits.
+- **Notifications**: `Options.Notifier` receives `Event{Kind, To, From, At}` for `EventInviteReceived` and `EventInviteAccepted`, which can be forwarded directly to `pkg/online/realtime.Service.Notify`.
+- **HTTP routes**: `Service.Handler()` serves `/v1/friends` authenticated with a Bearer account token for `Config.TokenAudience()` (default `"social"`), and `backend.Backend.MountSocial(svc.Handler())` mounts it directly on an embeddable `pkg/online/backend.Backend`:
+
+| Request | Response |
+| --- | --- |
+| `GET /v1/friends?state=&cursor=&limit=` | `{"edges": [...], "next": "..."}` |
+| `POST /v1/friends` `{"account"}` or `{"code"}` | `{"account", "result": "invited"\|"accepted"\|"unchanged"}` |
+| `DELETE /v1/friends/{account}` | `{"removed": true\|false}` |
+| `POST /v1/friends/blocks` `{"account"}` | `{"blocked": true}` |
+| `DELETE /v1/friends/blocks/{account}` | `{"unblocked": true\|false}` |
+| `GET /v1/friends/code` | `{"code": "XXXX-XXXX"}` |
+| `POST /v1/friends/import` `{"provider", "subjects"}` | `ImportResult` |
+
+### Server-side friends scope for leaderboards
+
+Both `*social.Service` and `*social.Graph` implement `FriendIDs(ctx, account, limit) ([]string, error)`, satisfying `pkg/online/leaderboard/selfhost.FriendGraph`. Passing `selfhost.Options{Friends: socialSvc}` switches the leaderboard's `GET /v1/boards/{board}/friends` and `POST /v1/boards/{board}/friends` routes (and `Service.FriendsOf`) to read mutual friends strictly from the server-side social graph instead of trusting a client-supplied account list.
+
+### In-memory graph
+
+For lightweight tests or embedded callers that do not need SQL persistence or HTTP routes, `social.NewGraph()` provides the original synchronous in-memory `Graph` with `MaxFriends`, `MaxPendingInvites`, and `FriendIDs`.
 
 ## Groups
 

@@ -89,6 +89,7 @@ var notJSONFormats = map[string]string{
 	"assets":                            "reads meta.image from packed sprite atlas JSON files",
 	"online/liveops/consent":            "decodes the JSON consent envelope whose format is documented under online/liveops#consent",
 	"online/liveops/inbox":              "decodes JSON bodies of its HTTP API and internal server-owned records, not a standalone file format",
+	"online/social":                     "decodes the JSON bodies of its HTTP API, which is data on the wire",
 }
 
 // codeFormat is an entry of the File Formats page for a format that is not a YAML format with conformance checks: a JSON format, a Yarn script or another tool's format.
@@ -344,6 +345,8 @@ var formatVersions = map[string]string{
 	"online/liveops/analytics/pgstore.SchemaVersion":     "",
 	"online/realtime/sqlstore.SchemaVersion":             "",
 	"online/realtime.ProtocolVersion":                    "",
+	"online/social.ConfigVersion":                        "online/social",
+	"online/social/sqlstore.SchemaVersion":               "",
 }
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
@@ -376,6 +379,7 @@ var notFormatVersions = map[string]string{
 	"online/realtime/sqlstore.SchemaVersion":             "the version of the realtime notification SQLite or PostgreSQL schema, which lives in the database",
 	"online/realtime.ProtocolVersion":                    "the version of the realtime WebSocket JSON envelope on the wire rather than a file format; docs/en/social.md documents it",
 	"online/liveops/analytics/pgstore.SchemaVersion":     "the version of the analytics PostgreSQL schema, which lives in the database",
+	"online/social/sqlstore.SchemaVersion":               "the version of the social SQLite or PostgreSQL schema, which lives in the database",
 }
 
 // readStrict loads data as a T, refusing unknown fields and trailing data, for a type whose own UnmarshalJSON is the format's reader or that a save slot holds as it is.

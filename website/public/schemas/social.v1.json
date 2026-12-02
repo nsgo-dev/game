@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/social.v1.json",
+  "title": "NSGo game social service configuration (version 1)",
+  "description": "Config is the social service's configuration, kept in a YAML file:\n\nversion: 1 audience: social maxFriends: 100 maxPendingInvites: 50 inviteRateLimit: limit: 20 window: 1h allowedOrigins: - https://play.example.com\n\nUnknown fields, duplicate keys and trailing documents are refused. Optional fields keep what the file says, so a parsed file marshals back to the same fields in fixed key order with 2-space indentation, and a file in that form round-trips byte for byte.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must be ConfigVersion.",
+      "type": "integer",
+      "const": 1
+    },
+    "audience": {
+      "description": "Audience is the token audience Handler accepts; empty means DefaultAudience. It must not be \"accounts\" or \"admin\".",
+      "type": "string"
+    },
+    "maxFriends": {
+      "description": "MaxFriends caps mutual friends per account; 0 uses DefaultMaxFriends.",
+      "type": "integer",
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000
+    },
+    "maxPendingInvites": {
+      "description": "MaxPendingInvites caps outgoing pending invitations per account; 0 uses DefaultMaxPendingInvites.",
+      "type": "integer",
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000
+    },
+    "inviteRateLimit": {
+      "description": "InviteRateLimit optionally caps outgoing friend invitations per account over a rolling window.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/RateLimitConfig"
+        }
+      ]
+    },
+    "disableFriendCodes": {
+      "description": "DisableFriendCodes disables friend code lookup and generation when true.",
+      "type": "boolean"
+    },
+    "allowedOrigins": {
+      "description": "AllowedOrigins lists browser origins allowed to call Handler via CORS.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "RateLimitConfig": {
+      "description": "RateLimitConfig caps how many outgoing friend invitations one account may send within Window. Both Limit and Window must be positive when configured; the zero value disables rate limiting.",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "description": "Limit is the maximum outgoing invites allowed per account within Window.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "window": {
+          "description": "Window is the rolling duration over which Limit applies (whole seconds from 1s to 24h).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -16,4 +16,4 @@ Letting clients submit friend lists cannot enforce blocks or mutual acceptance. 
 
 ## Consequences
 
-The in-memory graph provides the lifecycle contract for SQL and HTTP adapters. Account identity verification and notification delivery remain service integrations.
+The in-memory graph provides the lifecycle contract for SQL and HTTP adapters. Durable SQLite/Postgres persistence, cursor pagination, YAML configuration, friend codes, identity import, `/v1/friends` HTTP routes, and server-side leaderboard integration landed in [Social friends SQL schema, service and leaderboard friends scope](../architecture/2026-12-02-social-friends-sql-and-service-1677.md).

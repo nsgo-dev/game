@@ -1,12 +1,28 @@
 package social_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/social"
 )
+
+// Service adds durable storage, YAML configuration, friend codes, invite rate limits and notifications around the friend and block graph.
+func ExampleService() {
+	ctx := context.Background()
+	svc, _ := social.New(social.DefaultConfig(), social.Options{
+		FriendCodeKey: []byte("example-key"),
+	})
+	code, _ := svc.FriendCode(ctx, "ben")
+	target, res1, _ := svc.AddFriendByCode(ctx, "ana", code)
+	res2, _ := svc.AddFriend(ctx, "ben", "ana")
+	page, _ := svc.Friends(ctx, "ana", social.StateFriend, "", 10)
+	fmt.Println(target, res1, res2, len(page.Edges), page.Edges[0].Other)
+	// Output:
+	// ben invited accepted 1 ben
+}
 
 // A Graph turns two matching invitations into a friendship and refuses requests across a block.
 func ExampleGraph() {

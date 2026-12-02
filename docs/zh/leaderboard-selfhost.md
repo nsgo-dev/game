@@ -130,7 +130,10 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 | `POST /v1/boards/{board}/scores` `{"score", "subscore", "metadata", "proof"}` | `{"period", "entry", "total", "improved"}` |
 | `GET /v1/boards/{board}/top?period=&offset=&limit=` | 一页条目；缺省 `limit` 为 25 |
 | `GET /v1/boards/{board}/around?period=&radius=` | 令牌所属账号附近的一页条目；缺省 `radius` 为 5 |
-| `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | 这些账号的一页条目 |
+| `GET /v1/boards/{board}/friends?period=` | 从 `Options.Friends` 读取的令牌所属账号及其好友的一页条目（未配置时返回 `400 bad_request`） |
+| `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | 这些账号的一页条目（配置了 `Options.Friends` 时忽略请求体，直接按服务端好友图排名） |
+
+将 `Options.Friends` 设为 `FriendGraph`（例如 `pkg/online/social` 中的 `*social.Service` 或 `*social.Graph`）后，`Service.FriendsOf`、`GET /v1/boards/{board}/friends` 与 `POST /v1/boards/{board}/friends` 都从服务端好友图读取调用者的互为好友，不再信任客户端请求体中的账号列表，始终包含调用者自身并限制在 `MaxFriends` 以内。不设置 `Options.Friends` 则保持原有客户端传入账号列表的 `POST` 模式以向后兼容。
 
 页面会去掉运维人员隐藏的账号（见[运维路由](#运维路由)），令牌自己的账号除外，被隐藏账号之下的名次随之前移。一页是 `{"board", "period", "total", "entries"}`，周期是 `{"id", "start", "end"}`（总榜没有 `start` 和 `end`），条目是 `{"rank", "account", "score", "subscore", "metadata", "achieved"}`。错误是 `{"error": code}`：`invalid_token` 401；`proof_required`、`invalid_proof` 和 `proof_expired` 403；`unknown_board`、`unknown_period` 和 `not_ranked` 404；`bad_request`、`invalid_account`、`invalid_metadata` 和 `score_out_of_range` 400；`request_too_large` 413；`unavailable` 503；`internal` 500。
 

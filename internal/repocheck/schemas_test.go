@@ -57,6 +57,7 @@ var schemaDocs = map[string][]string{
 	"online/liveops/inbox#codes": {"https://nsgo.games/schemas/liveops-codes.v1.json"},
 	"online/netplay/wire":        {"https://nsgo.games/schemas/wire.v1.json"},
 	"online/netplay#replication": {"https://nsgo.games/schemas/replication.v1.json"},
+	"online/social":              {"https://nsgo.games/schemas/social.v1.json"},
 	"flow#vars":                  {"https://nsgo.games/schemas/vars.v1.json"},
 	"tooling/library":            {"https://nsgo.games/schemas/pack.v1.json"},
 	"tooling/library#index":      {"https://nsgo.games/schemas/library.v1.json"},

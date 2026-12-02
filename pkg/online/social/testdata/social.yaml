@@ -1,0 +1,9 @@
+version: 1
+audience: social
+maxFriends: 100
+maxPendingInvites: 50
+inviteRateLimit:
+  limit: 20
+  window: 1h
+allowedOrigins:
+  - https://play.example.com

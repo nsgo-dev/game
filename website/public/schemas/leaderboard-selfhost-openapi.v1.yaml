@@ -270,13 +270,75 @@ paths:
     parameters:
       - $ref: "#/components/parameters/Board"
       - $ref: "#/components/parameters/Period"
+    get:
+      operationId: getFriendsFromGraph
+      summary: Fetch ranked entries for the authenticated account and its server-side friends
+      description: >-
+        Reads the authenticated account's mutual friends from the server-configured
+        FriendGraph (Options.Friends), includes the authenticated account itself, and
+        returns those with scores in rank order, each carrying its overall rank on the
+        board. Returns 400 bad_request when no server-side FriendGraph is configured.
+      responses:
+        "200":
+          description: Ranked entries for the authenticated account and its friends that have a score.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Page"
+        "400":
+          description: No server-side FriendGraph is configured, or the account ID is invalid.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - error
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - bad_request
+                      - invalid_account
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          description: Board or period does not exist or is no longer kept.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                  - error
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - unknown_board
+                      - unknown_period
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
     post:
       operationId: getFriends
       summary: Fetch ranked entries for a list of accounts
       description: >-
         Looks up up to 200 accounts in the selected period and returns those with
         scores in rank order, each carrying its overall rank on the board.
-        Duplicate account IDs are ignored.
+        Duplicate account IDs are ignored. When the service is configured with a
+        server-side FriendGraph (Options.Friends), the request body's accounts list is
+        ignored and the authenticated account's server-side friends are ranked instead.
       requestBody:
         required: true
         content:

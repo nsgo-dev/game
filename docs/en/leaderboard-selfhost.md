@@ -130,7 +130,10 @@ A board may declare `operator: best|set|increment|decrement`, `metadataMaxBytes`
 | `POST /v1/boards/{board}/scores` `{"score", "subscore", "metadata", "proof"}` | `{"period", "entry", "total", "improved"}` |
 | `GET /v1/boards/{board}/top?period=&offset=&limit=` | a page; `limit` 25 when absent |
 | `GET /v1/boards/{board}/around?period=&radius=` | a page around the token's account; `radius` 5 when absent |
-| `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | a page of those accounts |
+| `GET /v1/boards/{board}/friends?period=` | a page of the token's account and its friends from `Options.Friends` (`400 bad_request` when unset) |
+| `POST /v1/boards/{board}/friends?period=` `{"accounts": [id]}` | a page of those accounts (or, when `Options.Friends` is set, the token's account and its server-side friends, ignoring the request body) |
+
+When `Options.Friends` is set to a `FriendGraph` (such as `*social.Service` or `*social.Graph` from `pkg/online/social`), `Service.FriendsOf`, `GET /v1/boards/{board}/friends` and `POST /v1/boards/{board}/friends` read the caller's mutual friends from the server-side graph instead of trusting a client-supplied account list, always include the caller itself, and cap the query at `MaxFriends`. Leaving `Options.Friends` nil keeps the client-supplied `POST` mode for backwards compatibility.
 
 Pages leave out the accounts an operator hid (see [Operator routes](#operator-routes)), except the token's own account, and the ranks below a hidden account close up. A page is `{"board", "period", "total", "entries"}`, a period `{"id", "start", "end"}` (no `start` or `end` for an all-time board) and an entry `{"rank", "account", "score", "subscore", "metadata", "achieved"}`. Errors are `{"error": code}`: `invalid_token` 401; `proof_required`, `invalid_proof` and `proof_expired` 403; `unknown_board`, `unknown_period` and `not_ranked` 404; `bad_request`, `invalid_account`, `invalid_metadata` and `score_out_of_range` 400; `request_too_large` 413; `unavailable` 503; `internal` 500.
 

@@ -1,6 +1,6 @@
 # 社交
 
-`online/social` 包含游戏服务社交功能的内存核心，`online/realtime` 提供经过鉴权的实时 WebSocket、在线状态广播和持久通知收件箱，`online/realtime/client` 则供原生端与 Web 端的 NSGo 游戏连接该服务。
+`online/social` 提供游戏服务端的社交层：好友与屏蔽关系图（内存版 `Graph`、SQLite 与 Postgres 持久化 `Store` 以及带配置与 HTTP 接口的 `Service`）、带角色的群组（`Groups`）、一起排队的队伍（`Parties`）以及带审核的聊天频道（`Chat`）。`online/realtime` 提供经过鉴权的实时 WebSocket、在线状态广播和持久通知收件箱，`online/realtime/client` 则供原生端与 Web 端的 NSGo 游戏连接该服务。
 
 ## 队伍
 
@@ -8,7 +8,52 @@
 
 ## 好友与屏蔽
 
-`social.Graph` 维护账号之间的好友邀请、好友关系和屏蔽。`AddFriend(a, b)` 向 `b` 发出邀请；若 `b` 已经邀请过 `a`，二者直接成为好友。再次添加好友或已邀请的账号不会改变任何状态。任一方向的屏蔽会以 `ErrBlocked` 拒绝；超过 `MaxFriends`（接受邀请时双方都检查）或 `MaxPendingInvites` 则返回 `ErrLimit`。`RemoveFriend` 在双方同时取消邀请、拒绝邀请或解除好友关系。`Block(a, b)` 记录 `a` 屏蔽了 `b`，并删除二者之间的好友关系或邀请；只有屏蔽者调用 `Unblock(a, b)` 才能解除，`Blocked` 报告任一方向的屏蔽。`Friends(a, state)` 按排序列出 `a` 处于某一状态（或全部状态）的关系。
+两个账号之间的每种关系都以两条有向边 `Edge{Account, Other, State, Updated}`（`StateFriend`、`StateInviteSent`、`StateInviteReceived`、`StateBlocked`）保存在存储中，并在单个事务里原子更新：
+
+- `AddFriend(a, b)` 向 `b` 发出邀请；若 `b` 已经邀请过 `a`，则双方同时变为互为好友（`StateFriend`）；重复添加好友或已邀请对象不会改变状态。任一方向的屏蔽以 `ErrBlocked` 拒绝；超过 `MaxFriends`（接受邀请时同时检查双方）或 `MaxPendingInvites` 则以 `ErrLimit` 拒绝。
+- `RemoveFriend(a, b)` 在双方同时取消发出的邀请、拒绝收到的邀请或解除互为好友关系，但绝不会解除屏蔽。
+- `Block(a, b)` 将 `a -> b` 设为 `StateBlocked`，并原子删除 `b -> a` 的非屏蔽边，同时保留 `b` 原本对 `a` 的屏蔽。只有屏蔽者调用 `Unblock(a, b)` 才能解除屏蔽，`Blocked(a, b)` 报告任一方向的屏蔽，供聊天、队伍和排行榜检查。
+- `Friends(ctx, account, state, cursor, limit)` 返回按 `Other` 字节升序（Postgres 使用 `COLLATE "C"`）排列的游标分页 `EdgePage`，可按 `state` 过滤，空值返回全部状态。
+
+### 服务、YAML 配置、好友码、导入与 HTTP
+
+`social.Service` 在 `social.Store`（`NewMemoryStore`、`pkg/online/social/sqlitestore.Open` 或 `pkg/online/social/pgstore.Open`，均由 `pkg/online/social/storetest.Run` 校验）之上提供带版本 YAML `Config`（`version: 1`，见[文件格式](formats.md)）：
+
+```yaml
+version: 1
+audience: social
+maxFriends: 100
+maxPendingInvites: 50
+inviteRateLimit:
+  limit: 20
+  window: 1h
+allowedOrigins:
+  - https://play.example.com
+```
+
+- **邀请限流**：`inviteRateLimit` 按滚动时间窗口限制单个账号发送新好友邀请的频率（超限时返回 `ErrRateLimited` / HTTP 429）。接受收到的邀请、重复添加已有好友或已邀请对象，以及命中屏蔽均不消耗配额。
+- **好友码**：`FriendCode` 确定性地生成并持久化唯一的 8 位好友码（`XXXX-XXXX`，发生碰撞时自动重试）。`AccountByFriendCode` 与 `AddFriendByCode` 会规范化大小写和空格，并严格走相同的邀请、接受、屏蔽、上限与限流规则。配置 `disableFriendCodes: true` 可关闭好友码功能。
+- **平台好友导入**：`ImportFriends(ctx, account, provider, subjects)` 通过 `Options.Identities`（即 `accounts.Store.AccountByIdentity`）把 Steam 或 Game Center 等平台好友 ID 映射到账号，并逐个调用 `AddFriend`，遵守屏蔽、上限与限流规则。
+- **通知回调**：`Options.Notifier` 接收 `EventInviteReceived` 和 `EventInviteAccepted` 事件（`Event{Kind, To, From, At}`），可直接转发给 `pkg/online/realtime.Service.Notify`。
+- **HTTP 路由**：`Service.Handler()` 在 `/v1/friends` 下提供基于 `Config.TokenAudience()`（默认 `"social"`）Bearer 令牌认证的接口；可通过 `backend.Backend.MountSocial(svc.Handler())` 直接挂载到可嵌入的 `pkg/online/backend.Backend`：
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET /v1/friends?state=&cursor=&limit=` | `{"edges": [...], "next": "..."}` |
+| `POST /v1/friends` `{"account"}` 或 `{"code"}` | `{"account", "result": "invited"\|"accepted"\|"unchanged"}` |
+| `DELETE /v1/friends/{account}` | `{"removed": true\|false}` |
+| `POST /v1/friends/blocks` `{"account"}` | `{"blocked": true}` |
+| `DELETE /v1/friends/blocks/{account}` | `{"unblocked": true\|false}` |
+| `GET /v1/friends/code` | `{"code": "XXXX-XXXX"}` |
+| `POST /v1/friends/import` `{"provider", "subjects"}` | `ImportResult` |
+
+### 排行榜服务端好友范围
+
+`*social.Service` 与 `*social.Graph` 均实现了 `FriendIDs(ctx, account, limit) ([]string, error)`，直接满足 `pkg/online/leaderboard/selfhost.FriendGraph`。传入 `selfhost.Options{Friends: socialSvc}` 后，排行榜的 `GET /v1/boards/{board}/friends`、`POST /v1/boards/{board}/friends` 以及 `Service.FriendsOf` 会直接从服务端好友图读取调用者的互为好友，而不再信任客户端请求体提供的账号列表。
+
+### 内存关系图
+
+对于不需要 SQL 持久化或 HTTP 路由的轻量测试或内嵌调用方，`social.NewGraph()` 保留了原有的同步内存版 `Graph`（支持 `MaxFriends`、`MaxPendingInvites` 和 `FriendIDs`）。
 
 ## 群组
 

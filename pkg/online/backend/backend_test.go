@@ -247,7 +247,6 @@ func TestMountNormalizesAndRejectsDuplicates(t *testing.T) {
 		t.Error("nil handler was accepted")
 	}
 }
-
 func TestMountRealtimeRoutesAndRejectsConflicts(t *testing.T) {
 	b := New(nil)
 	var gotPath string
@@ -287,5 +286,41 @@ func TestMountRealtimeRoutesAndRejectsConflicts(t *testing.T) {
 	}
 	if err := b2.MountRealtime(h); err == nil {
 		t.Fatal("MountRealtime after Mount(/v1/notifications/sub) accepted")
+	}
+}
+
+func TestMountSocialRoutesAndRejectsDuplicates(t *testing.T) {
+	b := New(nil)
+	if err := b.MountSocial(nil); err == nil {
+		t.Fatal("nil social handler was accepted")
+	}
+	var gotMethod, gotPath string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := b.MountSocial(h); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MountSocial(h); err == nil {
+		t.Fatal("duplicate MountSocial was accepted")
+	}
+	if err := b.Mount("/v1/friends", h); err == nil {
+		t.Fatal("conflicting Mount(/v1/friends) after MountSocial was accepted")
+	}
+	for _, tc := range []struct {
+		method, target string
+	}{
+		{"GET", "/v1/friends"},
+		{"POST", "/v1/friends"},
+		{"DELETE", "/v1/friends/ben"},
+		{"GET", "/v1/friends/code"},
+		{"POST", "/v1/friends/blocks"},
+		{"POST", "/v1/friends/import"},
+	} {
+		rec := serve(b, tc.method, tc.target, "", "")
+		if rec.Code != http.StatusNoContent || gotMethod != tc.method || gotPath != tc.target {
+			t.Fatalf("%s %s: status=%d got=(%s %q)", tc.method, tc.target, rec.Code, gotMethod, gotPath)
+		}
 	}
 }

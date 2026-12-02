@@ -260,6 +260,24 @@ func (b *Backend) MountRealtime(h http.Handler) error {
 	return nil
 }
 
+// MountSocial mounts a social service HTTP handler (such as social.Service.Handler) directly at /v1/friends and /v1/friends/ without stripping the /v1/friends prefix. It returns an error when h is nil or /v1/friends/ has already been mounted.
+func (b *Backend) MountSocial(h http.Handler) error {
+	if b == nil || b.mux == nil || h == nil {
+		return errors.New("backend: invalid mount")
+	}
+	if b.mounts == nil {
+		b.mounts = make(map[string]struct{})
+	}
+	const prefix = "/v1/friends/"
+	if _, exists := b.mounts[prefix]; exists {
+		return errors.New("backend: duplicate mount")
+	}
+	b.mux.Handle("/v1/friends", h)
+	b.mux.Handle(prefix, h)
+	b.mounts[prefix] = struct{}{}
+	return nil
+}
+
 // AddBeforeHook registers a hook for every RPC. Hooks run in registration order. Register hooks before serving; registration is not safe to run concurrently with ServeHTTP.
 func (b *Backend) AddBeforeHook(fn BeforeHook) error {
 	if b == nil || b.mux == nil || fn == nil {

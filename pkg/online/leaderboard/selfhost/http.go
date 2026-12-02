@@ -36,7 +36,8 @@ const (
 //	POST /v1/boards/{board}/scores   {"score", "proof"}          -> {"period", "entry", "total", "improved"}
 //	GET  /v1/boards/{board}/top?period=&offset=&limit=           -> page
 //	GET  /v1/boards/{board}/around?period=&radius=               -> page around the token's account
-//	POST /v1/boards/{board}/friends?period=   {"accounts": [id]} -> page of those accounts
+//	GET  /v1/boards/{board}/friends?period=                      -> page of the token's account and its friends from Options.Friends
+//	POST /v1/boards/{board}/friends?period=   {"accounts": [id]} -> page of those accounts (or, when Options.Friends is set, the token's account and its friends from the graph, ignoring the request body)
 //
 // Pages leave out the accounts operators hid (Service.Hide), except the token's own account, which still sees its entry; the ranks below a hidden account close up.
 //
@@ -132,9 +133,24 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 			return s.Around(r.Context(), r.PathValue("board"), q.Get("period"), account, radius)
 		})
 	})
+	handle("GET /v1/boards/{board}/friends", func(w http.ResponseWriter, r *http.Request) {
+		account, ok := s.bearer(w, r)
+		if !ok {
+			return
+		}
+		writePage(w, func() (Page, error) {
+			return s.FriendsOf(r.Context(), r.PathValue("board"), r.URL.Query().Get("period"), account)
+		})
+	})
 	handle("POST /v1/boards/{board}/friends", func(w http.ResponseWriter, r *http.Request) {
 		account, ok := s.bearer(w, r)
 		if !ok {
+			return
+		}
+		if s.friends != nil {
+			writePage(w, func() (Page, error) {
+				return s.FriendsOf(r.Context(), r.PathValue("board"), r.URL.Query().Get("period"), account)
+			})
 			return
 		}
 		var req friendsRequest

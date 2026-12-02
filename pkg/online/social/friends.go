@@ -1,6 +1,7 @@
 package social
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"sync"
@@ -11,17 +12,32 @@ import (
 type EdgeState string
 
 const (
-	StateFriend         EdgeState = "friend"
-	StateInviteSent     EdgeState = "invite_sent"
+	// StateFriend means both accounts have accepted a mutual friendship.
+	StateFriend EdgeState = "friend"
+	// StateInviteSent means Account has sent a pending friend invitation to Other.
+	StateInviteSent EdgeState = "invite_sent"
+	// StateInviteReceived means Other has sent a pending friend invitation to Account.
 	StateInviteReceived EdgeState = "invite_received"
-	StateBlocked        EdgeState = "blocked"
+	// StateBlocked means Account blocks Other.
+	StateBlocked EdgeState = "blocked"
 )
+
+// Valid reports whether s is one of the defined EdgeState values.
+func (s EdgeState) Valid() bool {
+	switch s {
+	case StateFriend, StateInviteSent, StateInviteReceived, StateBlocked:
+		return true
+	default:
+		return false
+	}
+}
 
 // Edge is Account's relation to Other and when it last changed. StateBlocked means Account blocks Other.
 type Edge struct {
-	Account, Other string
-	State          EdgeState
-	Updated        time.Time
+	Account string    `json:"account"`
+	Other   string    `json:"other"`
+	State   EdgeState `json:"state"`
+	Updated time.Time `json:"updated"`
 }
 
 // ErrBlocked is returned for a friend request between accounts when either blocks the other.
@@ -132,6 +148,25 @@ func (g *Graph) Blocked(a, b string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.edges[a][b].State == StateBlocked || g.edges[b][a].State == StateBlocked
+}
+
+// FriendIDs returns up to limit of account's mutual friend IDs (all of them when limit <= 0), sorted ascending. It satisfies the selfhost leaderboard FriendGraph interface directly.
+func (g *Graph) FriendIDs(ctx context.Context, account string, limit int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if g == nil || account == "" {
+		return []string{}, nil
+	}
+	edges := g.Friends(account, StateFriend)
+	if limit > 0 && len(edges) > limit {
+		edges = edges[:limit]
+	}
+	out := make([]string, len(edges))
+	for i, e := range edges {
+		out[i] = e.Other
+	}
+	return out, nil
 }
 func (g *Graph) set(a, b string, s EdgeState) {
 	if g.edges[a] == nil {

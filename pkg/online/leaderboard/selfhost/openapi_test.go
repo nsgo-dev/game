@@ -738,6 +738,26 @@ func TestOpenAPIContract(t *testing.T) {
 			wantErrorCode: "unknown_period",
 		},
 
+		// GET /v1/boards/{board}/friends
+		{
+			name:          "friends-get/unconfigured",
+			opKey:         "GET /v1/boards/{board}/friends",
+			method:        http.MethodGet,
+			target:        "/v1/boards/high-score/friends?period=current",
+			wantStatus:    http.StatusBadRequest,
+			wantErrorCode: "bad_request",
+		},
+		{
+			name:          "friends-get/unauthorized",
+			opKey:         "GET /v1/boards/{board}/friends",
+			method:        http.MethodGet,
+			target:        "/v1/boards/high-score/friends",
+			noAuth:        true,
+			skipReqCheck:  true,
+			wantStatus:    http.StatusUnauthorized,
+			wantErrorCode: "invalid_token",
+		},
+
 		// POST /v1/boards/{board}/friends
 		{
 			name:   "friends/ok",

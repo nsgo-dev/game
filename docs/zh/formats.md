@@ -3471,6 +3471,25 @@ allowedOrigins:
 metrics: 127.0.0.1:9103
 ```
 
+<!-- format: online/social -->
+### 社交服务
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `social.yaml`，传入 `social.New` | `version: 1` | `social.ParseConfig`、`social.Config.Marshal` | [social](social.md#好友与屏蔽) |
+
+```yaml
+version: 1
+audience: social
+maxFriends: 100
+maxPendingInvites: 50
+inviteRateLimit:
+  limit: 20
+  window: 1h
+allowedOrigins:
+  - https://play.example.com
+```
+
 <!-- format: online/admin -->
 ### 运维人员
 

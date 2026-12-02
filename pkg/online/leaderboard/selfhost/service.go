@@ -58,12 +58,23 @@ var (
 	ErrResetTooSoon = errors.New("selfhost: the current period began less than a second ago")
 )
 
+// FriendGraph supplies an account's mutual friend IDs for server-side Friends queries.
+// When Options.Friends is set, Service.FriendsOf and the HTTP friends routes resolve the
+// authenticated account's friends from the graph instead of trusting a client-supplied account list.
+// Package pkg/online/social's *Service and *Graph both satisfy FriendGraph.
+type FriendGraph interface {
+	// FriendIDs returns up to limit of account's mutual friend IDs (all of them when limit <= 0).
+	FriendIDs(ctx context.Context, account string, limit int) ([]string, error)
+}
+
 // Options are what a Service needs besides its Config.
 type Options struct {
 	// Store keeps the records; required unless Ranker is set. When Store also implements Ranker (as selfhost/sqlstore.Store does), the service ranks directly through it instead of keeping an in-process skip list in memory.
 	Store Store
 	// Ranker, when set, stores and ranks entries directly (for example selfhost/sqlstore.Store or a custom Ranker). When Store is nil and Ranker also implements Store, Store defaults to Ranker.
 	Ranker Ranker
+	// Friends, when set, enables server-side friend leaderboard queries (Service.FriendsOf, GET /v1/boards/{board}/friends, and server-side mode on POST /v1/boards/{board}/friends) reading the caller's friends from the graph instead of trusting a client-supplied list.
+	Friends FriendGraph
 	// Tokens verifies the account service's tokens for Handler, which needs it; a Service used only from Go may leave it nil. Build it for Config.TokenAudience with authtoken.NewVerifierFor: New refuses a verifier for any other audience, such as the game servers' one authtoken.NewVerifier gives.
 	Tokens *authtoken.Verifier
 	// Logger receives resets and store errors, never tokens or proofs; nil discards them.
@@ -79,6 +90,7 @@ type Service struct {
 	cfg        Config
 	store      Store
 	ranker     Ranker
+	friends    FriendGraph
 	mem        *MemoryRanker
 	periods    periodLister
 	adminStore adminQueryStore
@@ -236,6 +248,7 @@ func New(ctx context.Context, cfg Config, opts Options) (*Service, error) {
 		cfg:        cfg,
 		store:      store,
 		ranker:     ranker,
+		friends:    opts.Friends,
 		mem:        mem,
 		periods:    periods,
 		adminStore: adminStore,
@@ -732,6 +745,37 @@ func (s *Service) FriendsAs(ctx context.Context, viewer, board, period string, a
 		entries = []Entry{}
 	}
 	return Page{Board: board, Period: p, Total: total, Entries: entries}, nil
+}
+
+// FriendsOf reads account's mutual friends from Options.Friends (up to MaxFriends-1), adds account
+// itself, and ranks those accounts in the period as account sees the board. It returns ErrInvalidQuery
+// when Options.Friends is nil and ErrInvalidAccount when account is invalid.
+func (s *Service) FriendsOf(ctx context.Context, board, period, account string) (Page, error) {
+	if s.friends == nil {
+		return Page{}, ErrInvalidQuery
+	}
+	if !validAccount(account) {
+		return Page{}, ErrInvalidAccount
+	}
+	ids, err := s.friends.FriendIDs(ctx, account, MaxFriends-1)
+	if err != nil {
+		return Page{}, fmt.Errorf("selfhost: read friend graph: %w", err)
+	}
+	seen := make(map[string]struct{}, len(ids)+1)
+	seen[account] = struct{}{}
+	accounts := make([]string, 0, min(len(ids)+1, MaxFriends))
+	accounts = append(accounts, account)
+	for _, id := range ids {
+		if len(accounts) >= MaxFriends {
+			break
+		}
+		if _, dup := seen[id]; dup || !validAccount(id) {
+			continue
+		}
+		seen[id] = struct{}{}
+		accounts = append(accounts, id)
+	}
+	return s.FriendsAs(ctx, account, board, period, accounts)
 }
 
 // Rank returns the account's entry in a period as the account sees it (Around), or ErrNotRanked when it has none.

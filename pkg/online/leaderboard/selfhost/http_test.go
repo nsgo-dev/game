@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
+	"github.com/nsgo-dev/game/pkg/online/social"
 )
 
 // fixture is an account service and a leaderboard service that trusts its tokens through the published key set, as two separate deployments would.
@@ -502,5 +503,166 @@ func TestHTTPCORS(t *testing.T) {
 	f.h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "" || rec.Header().Get("Vary") != "" {
 		t.Fatalf("native GET top = %d %v", rec.Code, rec.Header())
+	}
+}
+
+func TestHTTPFriendsServerSideGraph(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{t0}
+	accCfg := accounts.DefaultConfig("https://accounts.example.com", "my-game")
+	acc, err := accounts.New(accCfg, accounts.Options{
+		Store: accounts.NewMemoryStore(),
+		Key:   seedKey(1),
+		Now:   c.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ksYAML, err := acc.KeySet().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, err := authtoken.ParseKeySet(ksYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := selfhost.ParseConfig([]byte(testConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := authtoken.NewVerifierFor(ks, cfg.TokenAudience())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Now = c.Now
+
+	soc, err := social.New(social.DefaultConfig(), social.Options{Now: c.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boards, err := selfhost.New(ctx, cfg, selfhost.Options{
+		Store:   selfhost.NewMemoryStore(),
+		Friends: soc,
+		Tokens:  v,
+		Now:     c.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := boards.Handler()
+
+	// Create 4 accounts: alice, bob (mutual friend), carol (pending invite only), dave (stranger).
+	alice, err := acc.CreateGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := acc.CreateGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carol, err := acc.CreateGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dave, err := acc.CreateGuest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Establish mutual friendship between alice and bob; leave carol pending.
+	if _, err := soc.AddFriend(ctx, alice.AccountID, bob.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := soc.AddFriend(ctx, bob.AccountID, alice.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := soc.AddFriend(ctx, alice.AccountID, carol.AccountID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Submit scores for all four players.
+	for _, s := range []struct {
+		id    string
+		score int64
+	}{
+		{dave.AccountID, 999},
+		{bob.AccountID, 500},
+		{carol.AccountID, 400},
+		{alice.AccountID, 300},
+	} {
+		if _, err := boards.Submit(ctx, selfhost.Submission{Board: "high-score", Account: s.id, Score: s.score}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	aliceRef, err := acc.RefreshFor(ctx, alice.Session, cfg.TokenAudience())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := aliceRef.Token.Reveal()
+
+	// GET /v1/boards/high-score/friends returns only bob (#2) and alice (#4), never carol or dave.
+	req := httptest.NewRequest(http.MethodGet, "/v1/boards/high-score/friends", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET friends = %d %s", rec.Code, rec.Body.String())
+	}
+	var got pageJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 2 || got.Entries[0].Account != bob.AccountID || got.Entries[0].Rank != 2 || got.Entries[1].Account != alice.AccountID || got.Entries[1].Rank != 4 {
+		t.Fatalf("GET friends entries = %+v, want [bob(#2), alice(#4)]", got.Entries)
+	}
+
+	// POST /v1/boards/high-score/friends with a spoofed body containing dave & carol ignores the body
+	// and still ranks only alice's server-side friends.
+	req = httptest.NewRequest(http.MethodPost, "/v1/boards/high-score/friends", strings.NewReader(fmt.Sprintf(`{"accounts":[%q,%q]}`, dave.AccountID, carol.AccountID)))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST friends server-side = %d %s", rec.Code, rec.Body.String())
+	}
+	got = pageJSON{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 2 || got.Entries[0].Account != bob.AccountID || got.Entries[1].Account != alice.AccountID {
+		t.Fatalf("POST friends server-side leaked spoofed accounts: %+v", got.Entries)
+	}
+
+	// Blocking bob immediately removes bob from alice's friend leaderboard.
+	if err := soc.Block(ctx, alice.AccountID, bob.AccountID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := boards.FriendsOf(ctx, "high-score", "current", alice.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) != 1 || page.Entries[0].Account != alice.AccountID {
+		t.Fatalf("after block FriendsOf = %+v, want [alice]", page.Entries)
+	}
+
+	// In-memory *social.Graph also satisfies FriendGraph directly.
+	g := social.NewGraph()
+	_ = g.AddFriend(alice.AccountID, dave.AccountID)
+	_ = g.AddFriend(dave.AccountID, alice.AccountID)
+	boardsFromGraph, err := selfhost.New(ctx, cfg, selfhost.Options{
+		Store:   selfhost.NewMemoryStore(),
+		Friends: g,
+		Now:     c.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = boardsFromGraph.Submit(ctx, selfhost.Submission{Board: "high-score", Account: alice.AccountID, Score: 10})
+	_, _ = boardsFromGraph.Submit(ctx, selfhost.Submission{Board: "high-score", Account: dave.AccountID, Score: 20})
+	page, err = boardsFromGraph.FriendsOf(ctx, "high-score", "current", alice.AccountID)
+	if err != nil || len(page.Entries) != 2 || page.Entries[0].Account != dave.AccountID {
+		t.Fatalf("Graph-backed FriendsOf = (%+v, %v)", page, err)
 	}
 }

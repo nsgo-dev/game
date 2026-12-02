@@ -170,7 +170,11 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/economy/sqlstore` | Experimental | Shared SQL record store for `game/online/economy` |
 | `game/pkg/online/economy/storetest` | Experimental | Conformance test suite for `game/online/economy` stores |
 | `game/pkg/online/records` | Experimental | Server-authoritative JSON records (`Store`) per owner, collection and key with optimistic versions, read permissions and atomic `Tx` |
-| `game/pkg/online/social` | Experimental | Server-side social cores: friend and block `Graph`, `Groups` with roles, `Parties` with leader handover, moderated `Chat` channels |
+| `game/pkg/online/social` | Experimental | Server-side social service and cores: friend/block `Store`, `Service` with YAML config, friend codes, invite rate limits, identity import and `/v1/friends` HTTP handler, plus `Graph`, `Groups`, `Parties`, `Chat` |
+| `game/pkg/online/social/pgstore` | Experimental | PostgreSQL store backend for `game/pkg/online/social` |
+| `game/pkg/online/social/sqlitestore` | Experimental | SQLite store backend for `game/pkg/online/social` |
+| `game/pkg/online/social/sqlstore` | Experimental | Shared SQL store (`Store`, `Dialect`) for `game/pkg/online/social` |
+| `game/pkg/online/social/storetest` | Experimental | Conformance test suite for `game/pkg/online/social` `Store` implementations |
 | `game/pkg/online/realtime` | Experimental | Authenticated realtime WebSocket service (`Service`, `Handler`), versioned JSON envelope, online status fan-out with follow caps and friend auto-follow, persistent notification inbox (`Store`, `MemoryStore`), and cross-process `Bus` (`MemoryBus`) |
 | `game/pkg/online/realtime/client` | Experimental | Reconnecting native and `js/wasm` realtime WebSocket and HTTP notification inbox client with non-blocking game-loop `Poll`/`Drain` |
 | `game/pkg/online/realtime/pgstore` | Experimental | PostgreSQL persistent notification store (`Open`) and `LISTEN/NOTIFY` cross-replica `Bus` (`OpenBus`) over `pgx/v5` |

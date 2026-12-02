@@ -39,6 +39,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/liveops/inbox"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
+	"github.com/nsgo-dev/game/pkg/online/social"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
 	"github.com/nsgo-dev/game/pkg/progression"
@@ -678,6 +679,13 @@ var formats = []format{
 		pkg:     "progression",
 		version: progression.FormatVersion,
 	},
+	{
+		url:     social.SchemaURL,
+		title:   "NSGo game social service configuration (version 1)",
+		typ:     reflect.TypeFor[social.Config](),
+		pkg:     "online/social",
+		version: social.ConfigVersion,
+	},
 }
 
 // lootSchemaTypes maps loot.Range to the two forms its loader reads: a single integer, or a mapping with both min and max.
@@ -743,6 +751,7 @@ var durationTypes = map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[time.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString, jsonschema.TypeInteger}},
 	reflect.TypeFor[cutscene.Duration](): {Types: []jsonschema.Type{jsonschema.TypeString}},
 	reflect.TypeFor[cues.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString}},
+	reflect.TypeFor[social.Duration]():   {Types: []jsonschema.Type{jsonschema.TypeString}},
 }
 
 // durationStringTypes allows a time.Duration written only as a Go duration string such as "250ms", for formats whose loader decodes it with no integer fallback.
