@@ -4,14 +4,14 @@
 import "github.com/nsgo-dev/game/pkg/online/achievements"
 ```
 
-`achievements` 用一个带版本号的 YAML 文件一次性声明游戏的成就，跟踪玩家在每个成就上的进度，并通过 NSGo 的 [`gameservices`](https://nsgo.dev/zh/docs/services/) 包上报：macOS、iOS 和 tvOS 上是 Game Center，Android 上是 Google Play 游戏服务（Play Games）。它只依赖 Go 标准库、NSGo 的公开 API 和本模块已经依赖的 YAML 库。
+`achievements` 用一个带版本号的 YAML 文件一次性声明游戏的成就，跟踪玩家在每个成就上的进度，并通过 NSGo 的 [`gameservices`](https://nsgo.dev/zh/docs/services/) 包（macOS、iOS 和 tvOS 上是 Game Center，Android 上是 Google Play 游戏服务）或在桌面端（Windows、Linux、macOS）打开了共享 [`steamworks.Client`](steamworks.md) 时通过 Steamworks `ISteamUserStats` 上报。
 
 ## 成就文件
 
-每个成就都有一个游戏内通用的 `id` 供游戏代码使用，以及它在各平台服务上的 ID。Game Center 的 ID 由开发者在 App Store Connect 中自行指定，Play Games 的 ID 由 Play 管理中心生成，所以两者都要明确写出；某个服务没有 ID 的成就不会上报到该服务。
+每个成就都有一个游戏内通用的 `id` 供游戏代码使用，以及它在各平台服务上的 ID。Game Center 的 ID 由开发者在 App Store Connect 中指定，Play Games 的 ID 由 Play 管理中心生成，Steam 的 API 名称在 Steamworks 中配置；某个服务没有 ID 的成就不会上报到该服务。
 
 ```yaml
-version: 1
+version: 2
 achievements:
   - id: first-match
     title: First Match
@@ -19,6 +19,7 @@ achievements:
     platforms:
       gameCenter: com.example.mygame.first_match
       playGames: CgkIxxxxxxxxxxEAIQAQ
+      steam: ACH_FIRST_MATCH
   - id: gem-collector
     title: Gem Collector
     description: Clear 300 gems.
@@ -26,6 +27,12 @@ achievements:
     platforms:
       gameCenter: com.example.mygame.gem_collector
       playGames: CgkIxxxxxxxxxxEAIQAg
+      steam:
+        achievement: ACH_GEMS
+        stat: gems
+        thresholds:
+          - 100
+          - 200
   - id: high-roller
     title: High Roller
     hidden: true
@@ -35,14 +42,15 @@ achievements:
 
 | 字段 | 含义 |
 | --- | --- |
-| `version` | 结构版本，`1` |
+| `version` | 结构版本，`1` 或 `2`（`version: 1` 文件保持原样兼容加载；`version: 2` 新增 `steam.stat` 和 `steam.thresholds`） |
 | `id` | 1 到 128 个 ASCII 字母、数字、`.`、`_` 或 `-`，在文件内唯一 |
 | `title`、`description` | 可选，供游戏自己的界面使用；平台自带的成就界面显示的是各自后台中填写的内容 |
 | `hidden` | 成就解锁前，游戏自己的界面不应展示它 |
 | `steps` | 完成成就所需的步数，1 到 `MaxSteps`；省略表示 1，即一次性成就 |
 | `platforms.gameCenter`、`platforms.playGames` | 成就在各服务上的 ID：不含空白或控制字符，最多 255 字节，同一服务上不能被两个成就共用 |
+| `platforms.steam` | 纯 Steamworks 成就 API 名称（如 `ACH_FIRST_MATCH`），或在 `version: 2` 中使用映射 `{achievement, stat, thresholds}`，将分步成就关联到 `INT` 统计项，并在 `1..steps-1` 的严格递增步数阈值处调用 `IndicateAchievementProgress` 显示进度提示 |
 
-`Parse` 拒绝未知字段、非 1 的版本、多余的 YAML 文档、重复 ID 和格式错误的平台 ID。`Encode` 按上表顺序输出确定性的 2 空格缩进 YAML，`Encode` 写出的文件解析后再编码会得到完全相同的字节，因此可以用测试保证文件始终是规范形式：
+`Parse` 拒绝未知字段、超出 `1..2` 的版本、在 `version: 1` 文件中使用 version 2 的 Steam 字段、多余的 YAML 文档、重复 ID 和格式错误的平台 ID。`Encode` 按上表顺序输出确定性的 2 空格缩进 YAML，`Encode` 写出的文件解析后再编码会得到完全相同的字节，因此可以用测试保证文件始终是规范形式：
 
 ```go
 //go:embed achievements.yaml
@@ -101,12 +109,12 @@ achievements:
 
 `Progress` 和 `Restore` 在内存中取出和替换同样的状态，`ParseProgress` 和 `EncodeProgress` 按与成就文件相同的规则读写它。恢复时会丢弃集合中已不存在的成就记录，并把步数限制在成就的步数以内。保存失败时进度仍留在内存中，并返回包装了 `ErrSave` 的错误；下一次成功写入时会一并保存。
 
-## 上报到 Game Center 和 Play Games
+## 上报到 Game Center、Play Games 和 Steam
 
-`SignIn(cx, tracker, done)` 用 `ServiceFor` 选出当前平台的服务，通过 `gameservices.Authenticate` 让玩家登录，登录成功后把 `Tracker` 连接到该服务，并上报所有该服务尚未确认的进度。`done` 在引擎 goroutine 上收到玩家或错误：
+`SignIn(cx, tracker, done)` 用 `ServiceFor` 选出当前平台的服务：桌面端（Windows、Linux 和 macOS）只要共享 [`steamworks.Client`](steamworks.md) 已打开就选择 `Steam`，否则回落到 macOS/iOS 上的 Game Center 和 Android 上的 Play Games。它会登录玩家（读取已登录的 Steam 用户或调用 `gameservices.Authenticate`），然后把 `Tracker` 连接到该服务并上报所有未确认的进度。`done` 在引擎 goroutine 上收到玩家或错误：
 
-- 平台没有游戏服务（Windows、Linux、Web、watchOS）或 `cx.Env().CanUseGameServices()` 为 false 时，返回 `gameservices.ErrUnsupported`。
-- 服务应答时没有已登录的玩家，返回 `gameservices.ErrUnauthenticated`；玩家关闭登录界面，返回 `gameservices.ErrCancelled`。
+- 平台没有游戏服务（未打开 Steamworks 客户端的 Windows 和 Linux、Web、watchOS）或 `cx.Env().CanUseGameServices()` 为 false 时，返回 `gameservices.ErrUnsupported`。
+- 服务应答时没有已登录的玩家（或 Steam 返回的 SteamID 为 0），返回 `gameservices.ErrUnauthenticated`；玩家关闭登录界面，返回 `gameservices.ErrCancelled`。
 
 登录失败时 `Tracker` 会继续计数，之后再次调用 `SignIn` 会上报期间产生的进度。服务的应答经由 `cx` 送达，因此释放 `cx`，或让它的当前所有者重新运行（视图正文每次渲染都会如此），都会断开 `Tracker`；请在事件处理函数或 effect 中登录，或用与游戏同寿命的作用域（例如根作用域）登录，也可以在下一个界面中再次调用 `SignIn`。`gameservices.ShowAchievements(cx)` 打开平台自带的成就界面。
 
@@ -149,6 +157,13 @@ got := app.GameServicesAchievements() // [{ID: "com.example.mygame.first_match",
 
 `App.SetGameServicesError` 和 `App.SetGameServicesAuthError` 可以模拟服务故障和取消登录。[SlideGem 示例](https://github.com/nsgo-dev/game/tree/main/examples/slidegem)就是这样在 Game Center 和 Play Games 上各解锁它的第一个成就。
 
-## Steam 成就 ID
+## Steamworks 成就与统计
 
-可在 `platforms` 下添加可选的 `steam` ID，填写该成就在 Steamworks 中的 API 名称。它与 Game Center、Play Games 的 ID 一样会被校验、检查重复并原样写回，不含该字段的文件照常加载。`Tracker` 目前还不会向 Steam 上报：`ServiceFor` 从不选择 `Steam`，请自行把 `Platforms.ID(achievements.Steam)` 传给 `online/steam` 的 `Platform.Unlock`。
+先用 `steamworks.Open` 打开共享客户端，再调用 `achievements.SignIn(cx, tracker, done)`（或直接用 `tracker.Connect(achievements.Steam, achievements.Steamworks(cx, client))` 接入）：
+
+- **一次性成就**（`steam: ACH_FIRST_MATCH`）在解锁时调用 `ISteamUserStats::SetAchievement`。
+- **分步成就**（`steam: {achievement: ACH_GEMS, stat: gems, thresholds: [100, 200]}`）在每次进度更新时调用 `ISteamUserStats::SetStatInt32`，在完成前跨越任意配置的阈值时调用 `ISteamUserStats::IndicateAchievementProgress`，达到 `steps` 时调用 `SetAchievement`。
+- **批量提交**：同一轮内产生的多次解锁或统计更新（或离线游玩重连后的批量补报）先在本地暂存，再合并为一次 `ISteamUserStats::StoreStats` 提交。Steam 离线或 `StoreStats` 失败时进度保持待上报状态，并在下次变化、`Flush` 或 `SignIn` 时重试。
+- **普通 Steam 统计**：不关联成就的普通统计项（整数、浮点、平均速率）使用 [`steamworks`](steamworks.md#统计成就与排行榜) 的 `client.Stats()`（`GetInt`、`SetInt`、`GetFloat`、`SetFloat`、`UpdateAvgRate`、`Store`）。
+
+测试中把 `steamworks.NewFakeDriver()` 传给 `steamworks.Open`，无需加载 `libsteam_api` 即可验证解锁、进度提示、`StoreStats` 批处理和离线重连补报。

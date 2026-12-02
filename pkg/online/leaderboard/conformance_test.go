@@ -9,9 +9,10 @@ import (
 
 func TestFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*leaderboard.Catalog]{
-		Decode: leaderboard.Parse,
-		Encode: (*leaderboard.Catalog).Encode,
-		Files:  []string{"testdata/leaderboards.yaml"},
-		Doc:    "online/leaderboard",
+		Decode:     leaderboard.Parse,
+		Encode:     (*leaderboard.Catalog).Encode,
+		Files:      []string{"testdata/leaderboards.yaml", "testdata/leaderboards_v2.yaml"},
+		MaxVersion: leaderboard.CurrentVersion,
+		Doc:        "online/leaderboard",
 	})
 }
