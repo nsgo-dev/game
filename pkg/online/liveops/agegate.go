@@ -9,10 +9,17 @@ import (
 
 const (
 	DefaultAgeGateKey = consent.DefaultAgeGateKey
-	AgeRecordVersion  = consent.AgeRecordVersion
+	AgeRecordVersion  = 1
 	DefaultConsentAge = consent.DefaultConsentAge
 	DefaultMinorAge   = consent.DefaultMinorAge
 )
+
+// ageGateEnvelope documents the JSON wire schema verified by TestAgeRecordExamplesOnFormatsPage.
+type ageGateEnvelope struct {
+	Version int       `json:"version"`
+	Band    AgeBand   `json:"band"`
+	AskedAt time.Time `json:"asked_at"`
+}
 
 var (
 	ErrInvalidAgeBand       = consent.ErrInvalidAgeBand
@@ -46,10 +53,10 @@ func ConsentAgeForRegion(region string, overrides map[string]int) int {
 type PlatformAgeSignalSource = consent.PlatformAgeSignalSource
 
 const (
-	PlatformAgeSignalNone             = consent.PlatformAgeSignalNone
-	PlatformAgeSignalAppleDeclaredAge = consent.PlatformAgeSignalAppleDeclaredAge
-	PlatformAgeSignalGooglePlayAge    = consent.PlatformAgeSignalGooglePlayAge
-	PlatformAgeSignalSystem           = consent.PlatformAgeSignalSystem
+	PlatformAgeSignalNone       = consent.PlatformAgeSignalNone
+	PlatformAgeSignalApple      = consent.PlatformAgeSignalApple
+	PlatformAgeSignalGooglePlay = consent.PlatformAgeSignalGooglePlay
+	PlatformAgeSignalCustom     = consent.PlatformAgeSignalCustom
 )
 
 type PlatformAgeSignal = consent.PlatformAgeSignal

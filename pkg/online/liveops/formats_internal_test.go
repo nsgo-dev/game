@@ -59,13 +59,15 @@ func TestConsentRecordExamplesOnFormatsPage(t *testing.T) {
 // TestAgeRecordExamplesOnFormatsPage decodes each example of the age-gate record entry on the File Formats page through AgeGate's strict loader.
 func TestAgeRecordExamplesOnFormatsPage(t *testing.T) {
 	for _, ex := range formattest.Examples(t, "online/liveops#age-gate", "json") {
-		rec, err := decodeAgeRecord(string(ex.Data))
-		if err != nil {
-			t.Errorf("%s:%d: the example failed strict AgeGate decoding: %v", ex.Page, ex.Line, err)
+		store := &ageMem{v: map[string]string{DefaultAgeGateKey: string(ex.Data)}}
+		g := NewAgeGate(store, DefaultAgeGateKey)
+		if g.Corrupt() {
+			t.Errorf("%s:%d: the example failed strict AgeGate decoding", ex.Page, ex.Line)
 			continue
 		}
-		if !rec.Band.Valid() || rec.AskedAt.IsZero() {
-			t.Errorf("%s:%d: decoded %+v, want valid band and asked_at", ex.Page, ex.Line, rec)
+		rec, ok := g.Record()
+		if !ok || !rec.Band.Valid() || rec.AskedAt.IsZero() {
+			t.Errorf("%s:%d: decoded %+v (ok=%v), want valid band and asked_at", ex.Page, ex.Line, rec, ok)
 		}
 	}
 }

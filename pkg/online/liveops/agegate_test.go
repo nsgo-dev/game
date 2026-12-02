@@ -71,10 +71,12 @@ func TestAgeGatePersistsAndFailsClosed(t *testing.T) {
 	if !ok || rec.Band != Adult || !rec.AskedAt.Equal(fixed) {
 		t.Fatalf("reloaded record = %+v ok=%v, want Adult @ %v", rec, ok, fixed)
 	}
-	roundTrip, err := encodeAgeRecord(rec)
-	if err != nil {
+	store3 := &ageMem{v: map[string]string{}}
+	g3 := NewAgeGateWithOptions(AgeGateOptions{Store: store3, Now: func() time.Time { return rec.AskedAt }})
+	if err := g3.SetBand(rec.Band); err != nil {
 		t.Fatal(err)
 	}
+	roundTrip, _ := store3.Get(DefaultAgeGateKey)
 	if roundTrip != raw {
 		t.Fatalf("round-trip mismatch:\n got: %s\nwant: %s", roundTrip, raw)
 	}
