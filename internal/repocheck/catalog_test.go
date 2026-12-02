@@ -4,6 +4,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -148,8 +149,8 @@ func indexImportPaths(t *testing.T, lang string) []string {
 	return paths
 }
 
-// TestLabelerCoversEveryPackage checks that every directory under pkg/, a flat package or a group such as pkg/online, has a pkg/<name>/** glob in .github/labeler.yml, so a pull request touching it gets a label.
-func TestLabelerCoversEveryPackage(t *testing.T) {
+// TestLabelerKeepsCoarseAreas checks that .github/labeler.yml applies only the coarse area labels, so a pull request's label row stays short. Per-package labels were dropped because the title's Conventional Commit scope already names the packages, and documentation, area/agents and area/skill because nearly every pull request touches what they match.
+func TestLabelerKeepsCoarseAreas(t *testing.T) {
 	data, err := os.ReadFile(".github/labeler.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -158,19 +159,20 @@ func TestLabelerCoversEveryPackage(t *testing.T) {
 	if err := yaml.Unmarshal(data, &rules); err != nil {
 		t.Fatalf(".github/labeler.yml: %v", err)
 	}
-	globs := map[string]bool{}
-	for _, label := range rules {
-		for _, rule := range label {
+	want := []string{"area/ci", "area/examples", "area/template", "area/tools", "area/website", "dependencies"}
+	got := slices.Sorted(maps.Keys(rules))
+	if !slices.Equal(got, want) {
+		t.Errorf(".github/labeler.yml applies %q, want only the coarse areas %q", got, want)
+	}
+	for label, rs := range rules {
+		globs := 0
+		for _, rule := range rs {
 			for _, cf := range rule.ChangedFiles {
-				for _, g := range cf.AnyGlobToAnyFile {
-					globs[g] = true
-				}
+				globs += len(cf.AnyGlobToAnyFile)
 			}
 		}
-	}
-	for _, name := range subdirs(t, "pkg") {
-		if glob := "pkg/" + name + "/**"; !globs[glob] {
-			t.Errorf(".github/labeler.yml has no %s glob: add a pkg/%s label for it", glob, name)
+		if globs == 0 {
+			t.Errorf(".github/labeler.yml: %s matches no files", label)
 		}
 	}
 }
