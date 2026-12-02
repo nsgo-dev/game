@@ -133,3 +133,36 @@ Elder: Now you have {$gold} gold.
 		t.Fatalf("final gold = %d, want 40", g)
 	}
 }
+
+func TestDialogueCallNonFiniteStringArgsPreserved(t *testing.T) {
+	reg := flow.NewCommandRegistry()
+	var labels []string
+	reg.MustRegister(flow.CommandSpec{
+		Name: "note",
+		Params: []flow.CommandParam{
+			{Name: "label", Kind: flow.ParamString, Required: true},
+		},
+		Run: func(_ *flow.CommandContext, args map[string]any) (flow.CommandResult, error) {
+			labels = append(labels, args["label"].(string))
+			return flow.CommandResult{}, nil
+		},
+	})
+
+	script, err := dialogue.ParseYarn("title: Start\n---\n<<call note label=inf>>\n<<call note label=nan>>\n===\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := dialogue.NewRunner(script, dialogue.Options{
+		Commands: flow.NewCommands(flow.CommandsOptions{Registry: reg}),
+	})
+	step, err := runner.Start("Start")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if step.Kind != dialogue.StepEnded {
+		t.Fatalf("step.Kind = %v, want StepEnded", step.Kind)
+	}
+	if !slices.Equal(labels, []string{"inf", "nan"}) {
+		t.Fatalf("labels = %v, want [inf nan]", labels)
+	}
+}

@@ -373,8 +373,8 @@ type CallCommand struct {
 	Args map[string]any `yaml:"args,omitempty"`
 }
 
-// maxWaitSeconds is the longest wait a time.Duration holds.
-const maxWaitSeconds = float64(math.MaxInt64) / float64(time.Second)
+// maxWaitSeconds is the longest wait a time.Duration holds without int64 overflow in float64 conversion.
+const maxWaitSeconds = float64(math.MaxInt64-1024) / float64(time.Second)
 
 // ParseMapEvent decodes and validates a versioned map-event document. Unknown fields and commands, duplicate keys, missing or unsupported versions and trailing YAML documents are refused. Every error is a *loaderr.Error pointing to the offending field and line with a fix.
 func ParseMapEvent(data []byte) (MapEventDoc, error) {
@@ -969,6 +969,9 @@ func (r *EventRunner) Err() error {
 // Update advances the running page by dt, running commands until one waits or the page ends, and reports whether the runner is idle afterwards. Time left over when a wait ends carries into the commands after it.
 func (r *EventRunner) Update(dt time.Duration) bool {
 	if !r.Running() {
+		if r != nil && r.cmds != nil {
+			r.cmds.stepBackground(dt)
+		}
 		return true
 	}
 	if r.cmds == nil {
@@ -1034,6 +1037,12 @@ func (r *EventRunner) Restore(s EventSnapshot) error {
 	if s.Page >= 0 {
 		if s.Commands != nil {
 			cmdsSnap = *s.Commands
+			if len(cmdsSnap.Self) == 0 && len(s.Self) > 0 {
+				cmdsSnap.Self = cloneBoolMap(s.Self)
+			}
+			if len(cmdsSnap.Variables) == 0 && len(s.Variables) > 0 {
+				cmdsSnap.Variables = cloneIntMap(s.Variables)
+			}
 		} else {
 			if s.Waiting > 0 && (s.Command == 0 || r.doc.Pages[s.Page].Commands[s.Command-1].Wait == nil) {
 				return fmt.Errorf("%w: a wait is left but command %d is not a wait", ErrInvalidEventSnapshot, s.Command-1)
@@ -1043,14 +1052,20 @@ func (r *EventRunner) Restore(s EventSnapshot) error {
 				wk = WaitTime
 			}
 			cmdsSnap = CommandsSnapshot{
-				Version:  CommandsSnapshotVersion,
-				Frames:   []CommandFrameSnapshot{{Kind: frameRoot, Next: s.Command}},
-				WaitKind: wk,
-				Waiting:  s.Waiting,
+				Version:   CommandsSnapshotVersion,
+				Frames:    []CommandFrameSnapshot{{Kind: frameRoot, Next: s.Command}},
+				WaitKind:  wk,
+				Waiting:   s.Waiting,
+				Self:      cloneBoolMap(s.Self),
+				Variables: cloneIntMap(s.Variables),
 			}
 		}
 	} else {
-		cmdsSnap = CommandsSnapshot{Version: CommandsSnapshotVersion}
+		cmdsSnap = CommandsSnapshot{
+			Version:   CommandsSnapshotVersion,
+			Self:      cloneBoolMap(s.Self),
+			Variables: cloneIntMap(s.Variables),
+		}
 	}
 
 	if r.cmds == nil {

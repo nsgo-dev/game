@@ -3,6 +3,7 @@ package flow_test
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -520,5 +521,88 @@ func TestCommandsCallDepthLimit(t *testing.T) {
 	idle, err := c.Update(16 * time.Millisecond)
 	if !idle || !errors.Is(err, flow.ErrCallDepthExceeded) {
 		t.Fatalf("idle=%v err=%v, want true and ErrCallDepthExceeded", idle, err)
+	}
+}
+
+func TestEventRunnerRestorePreservesSelfAndVariables(t *testing.T) {
+	doc, err := flow.ParseMapEvent([]byte(`version: 1
+pages:
+  - trigger: action
+    commands:
+      - self: {name: opened, value: true}
+      - set: {name: gold, value: 42}
+      - wait: {seconds: 1.0}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mid-root wait (Commands == nil on EventSnapshot) must keep Self & Variables.
+	r := flow.NewEventRunner(doc)
+	if err := r.Start(0); err != nil {
+		t.Fatal(err)
+	}
+	if idle := r.Update(250 * time.Millisecond); idle {
+		t.Fatal("expected pause on wait")
+	}
+	midSnap := r.Snapshot()
+	// Also test restoring a compact legacy EventSnapshot (Commands == nil) with Self & Variables.
+	compactSnap := midSnap
+	compactSnap.Commands = nil
+	rMid := flow.NewEventRunner(doc)
+	if err := rMid.Restore(compactSnap); err != nil {
+		t.Fatalf("Restore mid-wait: %v", err)
+	}
+	if !rMid.Self["opened"] || rMid.Variables["gold"] != 42 {
+		t.Fatalf("mid-wait Self/Variables lost: self=%v vars=%v", rMid.Self, rMid.Variables)
+	}
+
+	// Idle runner (Page == -1) must also keep Self & Variables on Restore.
+	if idle := rMid.Update(750 * time.Millisecond); !idle {
+		t.Fatal("expected wait to finish")
+	}
+	idleSnap := rMid.Snapshot()
+	if idleSnap.Page != -1 {
+		t.Fatalf("expected idle Page=-1, got %d", idleSnap.Page)
+	}
+	rIdle := flow.NewEventRunner(doc)
+	if err := rIdle.Restore(idleSnap); err != nil {
+		t.Fatalf("Restore idle: %v", err)
+	}
+	if !rIdle.Self["opened"] || rIdle.Variables["gold"] != 42 {
+		t.Fatalf("idle Self/Variables lost: self=%v vars=%v", rIdle.Self, rIdle.Variables)
+	}
+	if got := rIdle.ActivePage(nil); got != 0 {
+		t.Fatalf("ActivePage = %d, want 0", got)
+	}
+}
+
+func TestCommandsWaitMaxSecondsNoOverflowAndRestoreDepthGuard(t *testing.T) {
+	maxSec := float64(math.MaxInt64-1024) / float64(time.Second)
+	cmds := []flow.EventCommand{{Wait: &flow.WaitCommand{Seconds: maxSec}}}
+	if err := flow.ValidateCommands(cmds, nil); err != nil {
+		t.Fatalf("ValidateCommands maxSec: %v", err)
+	}
+	c := flow.NewCommands(flow.CommandsOptions{})
+	if err := c.Start(cmds); err != nil {
+		t.Fatal(err)
+	}
+	idle, err := c.Update(100 * time.Millisecond)
+	if err != nil || idle {
+		t.Fatalf("max wait overflowed or errored: idle=%v err=%v", idle, err)
+	}
+	if c.Waiting() != flow.WaitTime {
+		t.Fatalf("Waiting = %q, want time", c.Waiting())
+	}
+
+	deep := make([]flow.CommandFrameSnapshot, 65)
+	deep[0] = flow.CommandFrameSnapshot{Kind: "root", Next: 0}
+	for i := 1; i < len(deep); i++ {
+		deep[i] = flow.CommandFrameSnapshot{Kind: "list", List: "sub", Next: 0}
+	}
+	c2 := flow.NewCommands(flow.CommandsOptions{Lists: map[string][]flow.EventCommand{"sub": cmds}})
+	err = c2.Restore(flow.CommandsSnapshot{Version: flow.CommandsSnapshotVersion, Frames: deep}, cmds)
+	if !errors.Is(err, flow.ErrInvalidEventSnapshot) {
+		t.Fatalf("Restore deep stack err = %v, want ErrInvalidEventSnapshot", err)
 	}
 }

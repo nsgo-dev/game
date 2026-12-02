@@ -101,6 +101,10 @@ func (c *checker) checkYarn(p string) {
 // checkMapEventFile parses and validates a standalone *.event.yaml / *.event.yml file
 // and verifies any variable references against vars.yaml when declared.
 func (c *checker) checkMapEventFile(p string) {
+	if c.checked[p] {
+		return
+	}
+	c.checked[p] = true
 	c.report.MapEvents++
 	data, ok := c.readFile(p)
 	if !ok {

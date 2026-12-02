@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -1776,7 +1777,7 @@ func parseDialogueCallValue(v string) any {
 	if iv, err := strconv.Atoi(v); err == nil {
 		return iv
 	}
-	if fv, err := strconv.ParseFloat(v, 64); err == nil {
+	if fv, err := strconv.ParseFloat(v, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
 		return fv
 	}
 	return v

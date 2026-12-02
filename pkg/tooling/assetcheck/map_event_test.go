@@ -38,6 +38,11 @@ layers:
               - trigger: action
                 commands:
                   - set: {name: missing_scene_var, value: 1}
+      - id: sign
+        components:
+          map_event:
+            version: 1
+            source: events/bad_var.event.yaml
 `)},
 	}
 

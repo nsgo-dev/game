@@ -191,6 +191,30 @@ type mapEventRuntime struct {
 	runningPage int
 	wasTouching bool
 	activeMove  *tileMoveRouteStep
+	bgMoves     []*tileMoveRouteStep
+}
+
+func (me *mapEventRuntime) hasActiveBgMoves() bool {
+	for _, st := range me.bgMoves {
+		if st != nil && !st.done {
+			return true
+		}
+	}
+	return false
+}
+
+func (me *mapEventRuntime) pruneBgMoves() {
+	if len(me.bgMoves) == 0 {
+		return
+	}
+	kept := me.bgMoves[:0]
+	for _, st := range me.bgMoves {
+		if st != nil && !st.done {
+			kept = append(kept, st)
+		}
+	}
+	clear(me.bgMoves[len(kept):])
+	me.bgMoves = kept
 }
 
 func checkEventPages(v any) ([]flow.EventPage, string) {
@@ -307,6 +331,14 @@ func buildMapEventForObject(s *BuiltScene, bo *BuiltObject, resolver AssetResolv
 			Msg:       "cannot set both source and inline pages",
 		}
 	case source != "":
+		if !validFilePath(source) {
+			return nil, false, &ComponentError{
+				Object:    bo.ID,
+				Component: MapEventComponentName,
+				Field:     "source",
+				Msg:       fmt.Sprintf("source %q must be a slash-separated path relative to the project root", source),
+			}
+		}
 		fr, ok := resolver.(FileResolver)
 		if !ok || fr == nil {
 			return nil, false, &ComponentError{
@@ -416,7 +448,11 @@ func (s *BuiltScene) mapEventRunnerOptions(me *mapEventRuntime) flow.CommandsOpt
 		},
 		OnMove: func(cmd flow.MoveCommand) flow.Step {
 			st := s.newTileMoveRouteStep(id, cmd)
-			me.activeMove = st
+			if cmd.Wait {
+				me.activeMove = st
+			} else {
+				me.bgMoves = append(me.bgMoves, st)
+			}
 			return st
 		},
 		OnTransfer: func(cmd flow.TransferCommand) error {
@@ -512,13 +548,14 @@ func (s *BuiltScene) startMapEventPage(me *mapEventRuntime, page int) error {
 	}
 	s.syncMapEventOptions(me)
 	me.activeMove = nil
+	me.bgMoves = nil
 	me.runningPage = page
 	if err := me.runner.Start(page); err != nil {
 		me.runningPage = -1
 		return err
 	}
 	trigger := me.doc.Pages[page].Trigger
-	if trigger == flow.TriggerAutorun {
+	if trigger == flow.TriggerAutorun && s.activeAutorun == "" {
 		s.activeAutorun = me.bo.ID
 	}
 	s.emitBehaviorEvent(me.bo.ID, MapEventComponentName+".started", MapEventStartedEvent{
@@ -529,19 +566,32 @@ func (s *BuiltScene) startMapEventPage(me *mapEventRuntime, page int) error {
 	return nil
 }
 
+func (s *BuiltScene) refreshActiveAutorun() {
+	if s.activeAutorun != "" {
+		aut := s.mapEventByID[s.activeAutorun]
+		if aut != nil && !aut.bo.isDead() && aut.runner.Running() &&
+			aut.runningPage >= 0 && aut.runningPage < len(aut.doc.Pages) &&
+			aut.doc.Pages[aut.runningPage].Trigger == flow.TriggerAutorun {
+			return
+		}
+		s.activeAutorun = ""
+	}
+	for _, me := range s.mapEvents {
+		if me != nil && !me.bo.isDead() && me.runner.Running() &&
+			me.runningPage >= 0 && me.runningPage < len(me.doc.Pages) &&
+			me.doc.Pages[me.runningPage].Trigger == flow.TriggerAutorun {
+			s.activeAutorun = me.bo.ID
+			return
+		}
+	}
+}
+
 func (s *BuiltScene) stepMapEvents(dt time.Duration) {
 	if s == nil || len(s.mapEvents) == 0 {
 		return
 	}
 	s.reconcileMapEventPages()
-
-	// Clear stale autorun lock if its object died or stopped running.
-	if s.activeAutorun != "" {
-		aut := s.mapEventByID[s.activeAutorun]
-		if aut == nil || aut.bo.isDead() || !aut.runner.Running() {
-			s.activeAutorun = ""
-		}
-	}
+	s.refreshActiveAutorun()
 
 	// Start first eligible autorun if none is currently blocking.
 	if s.activeAutorun == "" {
@@ -598,14 +648,20 @@ func (s *BuiltScene) stepMapEvents(dt time.Duration) {
 		}
 	}
 
-	// Step all running events (autorun + parallels, or active action/touch).
+	// Step all running events (autorun + parallels, or active action/touch) and any background move routes.
 	for _, me := range s.mapEvents {
-		if me == nil || me.bo.isDead() || !me.runner.Running() {
+		if me == nil || me.bo.isDead() {
+			continue
+		}
+		wasRunning := me.runner.Running()
+		hasBG := me.hasActiveBgMoves()
+		if !wasRunning && !hasBG {
 			continue
 		}
 		s.syncMapEventOptions(me)
 		idle := me.runner.Update(dt)
-		if idle {
+		me.pruneBgMoves()
+		if wasRunning && idle {
 			finishedPage := me.runningPage
 			me.runningPage = -1
 			me.activeMove = nil
@@ -618,6 +674,7 @@ func (s *BuiltScene) stepMapEvents(dt time.Duration) {
 			})
 		}
 	}
+	s.refreshActiveAutorun()
 
 	s.reconcileMapEventPages()
 }
@@ -944,7 +1001,7 @@ func (st *tileMoveRouteStep) Update(dt time.Duration) (time.Duration, bool) {
 		default:
 			if rest, ok := strings.CutPrefix(step, "wait:"); ok {
 				sec, err := strconv.ParseFloat(rest, 64)
-				if err != nil || sec <= 0 {
+				if err != nil || !finite64(sec) || sec <= 0 || sec >= float64(math.MaxInt64-1024)/float64(time.Second) {
 					st.index++
 					continue
 				}
@@ -991,6 +1048,7 @@ func (s *BuiltScene) removeMapEventObject(id string) {
 	if s.stepping == 0 {
 		s.mapEvents = removeMapEventCompact(s.mapEvents, me)
 	}
+	s.refreshActiveAutorun()
 }
 
 func removeMapEventCompact(list []*mapEventRuntime, target *mapEventRuntime) []*mapEventRuntime {
@@ -1095,6 +1153,7 @@ func (s *BuiltScene) commitMapEventSnapshots(snaps []MapEventObjectSnapshot, res
 		s.syncMapEventOptions(me)
 		_ = me.runner.Restore(ms.Event)
 		me.runningPage = ms.Event.Page
+		me.bgMoves = nil
 		if mr := ms.MoveRoute; mr != nil {
 			me.activeMove = &tileMoveRouteStep{
 				scene:         s,

@@ -622,13 +622,13 @@ func (c *Commands) Choose(index int) error {
 	}
 	origIdx := c.pendingOrig[index]
 	opt := top.cmds[cmdIdx].Choose.Choices[origIdx]
+	if len(opt.Commands) > 0 && len(c.frames) >= maxCallDepth {
+		return ErrCallDepthExceeded
+	}
 	c.waitKind = WaitNone
 	c.pendingPrompt = ChoosePrompt{}
 	c.pendingOrig = nil
 	if len(opt.Commands) > 0 {
-		if len(c.frames) >= maxCallDepth {
-			return ErrCallDepthExceeded
-		}
 		c.frames = append(c.frames, commandFrame{
 			kind:        frameChoice,
 			cmdIndex:    cmdIdx,
@@ -833,7 +833,12 @@ func (c *Commands) execCommand(cmd EventCommand, cmdIndex int, dt time.Duration)
 		}
 
 	case cmd.Wait != nil:
-		w := time.Duration(cmd.Wait.Seconds * float64(time.Second))
+		var w time.Duration
+		if f := cmd.Wait.Seconds * float64(time.Second); f >= float64(math.MaxInt64-1024) {
+			w = time.Duration(math.MaxInt64 - 1024)
+		} else if f > 0 {
+			w = time.Duration(f)
+		}
 		if w > rem {
 			c.waitKind = WaitTime
 			c.waiting = w - rem
@@ -1041,6 +1046,9 @@ func (c *Commands) topIndex() int {
 
 // Snapshot returns a deterministic YAML/JSON snapshot of the interpreter state.
 func (c *Commands) Snapshot() CommandsSnapshot {
+	if c == nil {
+		return CommandsSnapshot{Version: CommandsSnapshotVersion}
+	}
 	snap := CommandsSnapshot{
 		Version:   CommandsSnapshotVersion,
 		WaitKind:  c.waitKind,
@@ -1145,6 +1153,9 @@ func (c *Commands) validateRestore(snap CommandsSnapshot, rootCmds []EventComman
 }
 
 func (c *Commands) reconstructFrames(snaps []CommandFrameSnapshot, rootCmds []EventCommand) ([]commandFrame, error) {
+	if len(snaps) > maxCallDepth {
+		return nil, fmt.Errorf("%w: frame stack depth %d exceeds maximum %d", ErrInvalidEventSnapshot, len(snaps), maxCallDepth)
+	}
 	frames := make([]commandFrame, 0, len(snaps))
 	for i, fs := range snaps {
 		var cmds []EventCommand

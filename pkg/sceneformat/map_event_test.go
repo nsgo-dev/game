@@ -2,6 +2,7 @@ package sceneformat_test
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -421,5 +422,113 @@ layers:
 `)
 	if _, err := sceneformat.ParseWith(badScene, sceneformat.ParseOptions{Components: reg}); err == nil {
 		t.Fatal("expected unknown command inside map_event component to be refused")
+	}
+}
+
+type failOnReadAssets struct{}
+
+func (failOnReadAssets) Atlas(string) (*sprite.Atlas, error) { return nil, errors.New("no atlas") }
+func (failOnReadAssets) ReadFile(p string) ([]byte, error) {
+	return nil, errors.New("unexpected ReadFile for " + p)
+}
+
+func TestMapEventSourcePathConfinement(t *testing.T) {
+	reg := sceneformat.MapEventComponentRegistry()
+	for _, badSource := range []string{"../escape.event.yaml", "/etc/passwd", "events//bad.yaml"} {
+		sceneYAML := []byte("version: 1\nlayers:\n  - name: world\n    objects:\n      - id: sign\n        components:\n          map_event:\n            version: 1\n            source: " + badSource + "\n")
+		doc, err := sceneformat.ParseWith(sceneYAML, sceneformat.ParseOptions{Components: reg})
+		if err != nil {
+			t.Fatalf("ParseWith(%q): %v", badSource, err)
+		}
+		_, err = sceneformat.Build(doc, failOnReadAssets{})
+		var ce *sceneformat.ComponentError
+		if !errors.As(err, &ce) || ce.Field != "source" {
+			t.Fatalf("Build(%q) err = %v, want *ComponentError on source", badSource, err)
+		}
+	}
+}
+
+func TestMapEventNonBlockingMoveAndMultiAutorun(t *testing.T) {
+	sceneYAML := []byte(`version: 1
+layers:
+  - name: world
+    objects:
+      - id: npc
+        x: 0
+        y: 0
+        components:
+          tile_movement:
+            version: 1
+            tileSize: 16
+            speed: 4
+            axis: npc_axis
+          map_event:
+            version: 1
+            pages:
+              - trigger: action
+                commands:
+                  - move: {route: [right], wait: false}
+      - id: auto_a
+        components:
+          map_event:
+            version: 1
+            pages:
+              - trigger: autorun
+                commands:
+                  - wait: {seconds: 0.05}
+                  - self: {name: done, value: true}
+              - when: {self: {done: true}}
+                trigger: action
+      - id: auto_b
+        components:
+          map_event:
+            version: 1
+            pages:
+              - trigger: autorun
+                commands:
+                  - wait: {seconds: 0.15}
+                  - self: {name: done, value: true}
+              - when: {self: {done: true}}
+                trigger: action
+`)
+	reg := sceneformat.MapEventComponentRegistry()
+	if err := sceneformat.RegisterInputBehaviorComponents(reg); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := sceneformat.ParseWith(sceneYAML, sceneformat.ParseOptions{Components: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := sceneformat.Build(doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built.Vars, _ = flow.NewVars(nil)
+
+	// Non-blocking move (`wait: false`) must finish moving even though runner page ends immediately.
+	if err := built.TriggerMapEvent("npc"); err != nil {
+		t.Fatal(err)
+	}
+	// Also trigger both autorun events concurrently; blocking must hold until auto_b finishes.
+	if err := built.TriggerMapEvent("auto_a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := built.TriggerMapEvent("auto_b"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		built.Step(20 * time.Millisecond)
+	}
+	if !built.IsMapEventBlocking() {
+		t.Fatal("expected IsMapEventBlocking = true after auto_a finished while auto_b is still running")
+	}
+	for range 11 {
+		built.Step(20 * time.Millisecond)
+	}
+	if npc := built.Object("npc").Doc; npc.X != 16 || npc.Y != 0 {
+		t.Fatalf("non-blocking move pos = (%v, %v), want (16, 0)", npc.X, npc.Y)
+	}
+	if built.IsMapEventBlocking() {
+		t.Fatal("expected IsMapEventBlocking = false after both autoruns finished")
 	}
 }
