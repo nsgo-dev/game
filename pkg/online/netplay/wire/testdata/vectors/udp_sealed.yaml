@@ -136,6 +136,24 @@ vectors:
       seq: 270544974
       channel: 2
       sealed: "08131c78680cdf850b7b0ba51c3817b7d023730fd3da993b0ad3a3dcaceaade9f933d0fec1bf63a30adca127ab9abb83fd1cdd39223476d4d92ff25c098cd24f5138301d7ac07cef"
+  - name: sealed_type_192
+    type: UDPSealedDatagram
+    hex: "c0000000731020304f033ba4f7af2466e49c22ed24d65343af21171b1fcf3344d048eb368664dfe625e9d7aa5f517eea1b779be903c22142705dbf7d651e2d0576d4040d2e2f575f0bc010935669727804eff263e6f3"
+    value:
+      type: 192
+      peer: 115
+      seq: 270544975
+      channel: 3
+      sealed: "3ba4f7af2466e49c22ed24d65343af21171b1fcf3344d048eb368664dfe625e9d7aa5f517eea1b779be903c22142705dbf7d651e2d0576d4040d2e2f575f0bc010935669727804eff263e6f3"
+  - name: sealed_type_193
+    type: UDPSealedDatagram
+    hex: "c10000007410203050002deab447a6fc310707a53ea2ff7ccfa64238f676a2e4378be7104bf61fd9379415e5de10a0ed9d7a0514b4f3a640a26b7e29ca703c0146485c22f8b259a6bf2c411885dcab2e0fa430d165be5c7e6854"
+    value:
+      type: 193
+      peer: 116
+      seq: 270544976
+      channel: 0
+      sealed: "2deab447a6fc310707a53ea2ff7ccfa64238f676a2e4378be7104bf61fd9379415e5de10a0ed9d7a0514b4f3a640a26b7e29ca703c0146485c22f8b259a6bf2c411885dcab2e0fa430d165be5c7e6854"
   - name: udp_reliable_single
     type: UDPReliablePayload
     hex: "000000010000000168656c6c6f"
@@ -146,12 +164,12 @@ vectors:
       data: "68656c6c6f"
   - name: udp_reliable_fragment
     type: UDPReliablePayload
-    hex: "0000002a000200053ba4f7af2466e49c22ed24d65343af21"
+    hex: "0000002a000200054aabe838efa56e426528706b0d9cb5e2"
     value:
       relSeq: 42
       fragIndex: 2
       fragCount: 5
-      data: "3ba4f7af2466e49c22ed24d65343af21"
+      data: "4aabe838efa56e426528706b0d9cb5e2"
   - name: udp_ack_sample
     type: UDPAckPayload
     hex: "000000640102030405060708"
@@ -160,17 +178,32 @@ vectors:
       mask: "72623859790382856"
   - name: udp_fragment_sample
     type: UDPFragmentPayload
-    hex: "0000004d00010003171b1fcf3344d048eb368664dfe625e9d7aa5f51"
+    hex: "0000004d0001000319f319b9b25946961e512cf7afdb1db0f369c029"
     value:
       msgID: 77
       fragIndex: 1
       fragCount: 3
-      data: "171b1fcf3344d048eb368664dfe625e9d7aa5f51"
+      data: "19f319b9b25946961e512cf7afdb1db0f369c029"
   - name: udp_ping_timestamp
     type: UDPPingPayload
     hex: "0102030405060708"
     value:
       timestampNs: "72623859790382856"
+  - name: udp_packed_sample
+    type: UDPPackedPayload
+    hex: "01000000002a000000000000000502b800000a00000001000000016869b101000175"
+    value:
+      acks:
+        - channel: 0
+          next: 42
+          mask: "5"
+      items:
+        - type: 184
+          channel: 0
+          body: "00000001000000016869"
+        - type: 177
+          channel: 1
+          body: "75"
 invalid:
   - name: sealed_short
     type: UDPSealedDatagram

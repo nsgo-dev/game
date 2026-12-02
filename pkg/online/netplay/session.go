@@ -70,6 +70,8 @@ type Auth struct {
 	Channels ChannelConfig
 	// Compression configures optional payload compression for the server transport: RFC 7692 permessage-deflate negotiation on WebSocketServer, and opt-in per-packet deflate compression on UDPServer. Off by default (Enabled: false); UDPServer still inflates compressed packets from peers that enable compression.
 	Compression CompressionConfig
+	// Congestion configures per-peer send-rate control, pacing, coalescing, and over-budget unreliable policy on UDPServer. Zero uses DefaultCongestionConfig (with MTU defaulting to Channels.mtu()).
+	Congestion CongestionConfig
 }
 
 // DialOptions is what a client presents in the connection handshake: its credential, the build string the server may gate on, an optional resume token, channel configuration, and optional compression configuration.
@@ -84,6 +86,8 @@ type DialOptions struct {
 	Channels ChannelConfig
 	// Compression configures optional payload compression for the client transport: RFC 7692 permessage-deflate negotiation on native WebSocketTransport, and opt-in per-packet deflate compression on UDPClient. Off by default (Enabled: false); UDPClient still inflates compressed packets from servers that enable compression.
 	Compression CompressionConfig
+	// Congestion configures per-peer send-rate control, pacing, coalescing, and over-budget unreliable policy on UDPClient. Zero uses DefaultCongestionConfig (with MTU defaulting to Channels.mtu()).
+	Congestion CongestionConfig
 }
 
 // PeerEventKind is what happened to a peer's session.

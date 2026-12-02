@@ -109,6 +109,7 @@ type UDPServer struct {
 	customClock  bool
 	pingInterval time.Duration
 	channels     ChannelConfig
+	congestion   CongestionConfig
 	compression  CompressionConfig
 	compEnabled  atomic.Bool
 	byNonce      map[[hsNonceSize]byte]PeerID
@@ -184,6 +185,7 @@ func newUDPServerWithKey(conn stdnet.PacketConn, serverID PeerID, auth Auth, sta
 		customClock:  auth.Now != nil,
 		pingInterval: udpKeepAlive,
 		channels:     auth.Channels,
+		congestion:   auth.Congestion,
 		compression:  auth.Compression,
 		byNonce:      make(map[[hsNonceSize]byte]PeerID),
 		admitted:     make(map[[hsNonceSize]byte]time.Time),
@@ -201,6 +203,11 @@ func (s *UDPServer) SetChannelConfig(cfg ChannelConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.channels = cfg
+	for _, sess := range s.table.sessions {
+		if link, ok := linkOf(sess); ok && link.state != nil {
+			link.state.reconfigurePacer(s.congestion, s.channels)
+		}
+	}
 }
 
 // ChannelConfig returns the server's active channel and fragmentation configuration.
@@ -208,6 +215,25 @@ func (s *UDPServer) ChannelConfig() ChannelConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.channels
+}
+
+// SetCongestionConfig updates the server's per-peer send-rate bounds, initial rate, MTU, and over-budget unreliable policy.
+func (s *UDPServer) SetCongestionConfig(cfg CongestionConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.congestion = cfg
+	for _, sess := range s.table.sessions {
+		if link, ok := linkOf(sess); ok && link.state != nil {
+			link.state.reconfigurePacer(s.congestion, s.channels)
+		}
+	}
+}
+
+// CongestionConfig returns the server's active congestion control configuration.
+func (s *UDPServer) CongestionConfig() CongestionConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.congestion
 }
 
 // SetCompression updates the server's opt-in per-packet deflate compression settings and decompression cap. Even when Enabled is false, UDPServer still inflates compressed packets from peers up to MaxInflated (capped at maxUDPPayloadSize).
@@ -251,7 +277,6 @@ func (s *UDPServer) pumpPeers() {
 		s.mu.Unlock()
 		return
 	}
-	now := s.table.now()
 	wallNow := time.Now()
 	pingEvery := s.pingInterval
 	if pingEvery <= 0 {
@@ -268,14 +293,17 @@ func (s *UDPServer) pumpPeers() {
 		}
 		peerID := sess.id
 		maxInflated := s.compression.effectiveMaxInflated(maxUDPPayloadSize)
-		dgrams := link.state.pumpCompressed(
+		dgrams := link.state.pumpPaced(
 			peerID,
 			s.channels,
-			now,
+			wallNow,
 			udpDirServerToClient,
 			peerID,
+			udpServerData,
 			udpServerReliable,
+			udpServerFragment,
 			udpServerAck,
+			udpServerPacked,
 			&link.sendSeq,
 			&link.sendCipher,
 			maxInflated,
@@ -340,7 +368,7 @@ func (s *UDPServer) readLoop() {
 		switch b[0] {
 		case hsHello:
 			s.handleHello(b, from)
-		case udpData, udpReliable, udpAck, udpFragment, udpPing, udpClientPong, udpBye:
+		case udpData, udpReliable, udpAck, udpFragment, udpPing, udpClientPong, udpBye, udpPacked:
 			s.handleSealed(b, from, plainBuf)
 		}
 	}
@@ -555,6 +583,8 @@ func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsN
 	recvCipher := newUDPCipher(c2sKey)
 	clear(c2sKey[:])
 	clear(s2cKey[:])
+	st := &udpPeerState{}
+	st.initPacer(s.congestion, s.channels)
 	sess.link = &udpLink{
 		addr:         from,
 		nonce:        nonce,
@@ -565,7 +595,7 @@ func (s *UDPServer) bindLocked(resp *noiseNKResponder, sess *session, nonce [hsN
 		welcome:      reply,
 		sendCipher:   sendCipher,
 		recvCipher:   recvCipher,
-		state:        &udpPeerState{},
+		state:        st,
 		metrics:      udpLinkMetrics{lastPing: time.Now()},
 	}
 	s.byNonce[nonce] = sess.id
@@ -627,12 +657,13 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 	}
 	link.recv.accept(hdr.seq)
 	link.metrics.recordRecv(hdr.seq, len(b))
-	now := s.table.now()
-	sess.lastSeen = now
+	sess.lastSeen = s.table.now()
+	now := time.Now()
 	if link.state == nil {
 		link.state = &udpPeerState{}
+		link.state.initPacer(s.congestion, s.channels)
 	}
-	var reply []byte
+	var replies [][]byte
 	maxInflated := s.compression.effectiveMaxInflated(maxUDPPayloadSize)
 	switch hdr.typ {
 	case udpData:
@@ -641,36 +672,57 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 		link.state.handleFragmentCompressed(hdr.ch, pt, hdr.compressed, hdr.peer, s.channels, now, maxInflated, s.inbox.refuseDecompression, s.inbox.push)
 	case udpReliable:
 		peerID := hdr.peer
-		reply = link.state.handleReliableCompressed(
+		link.state.handleReliableAt(
 			hdr.ch,
 			pt,
 			hdr.compressed,
 			peerID,
 			s.channels,
-			udpDirServerToClient,
-			sess.id,
-			udpServerAck,
-			&link.sendSeq,
-			&link.sendCipher,
+			now,
 			maxInflated,
 			s.inbox.refuseDecompression,
 			func() bool { return s.inbox.hasReliableRoom(peerID) },
 			s.inbox.admit,
 		)
-		if reply != nil {
-			link.metrics.recordSent(len(reply))
+		replies = link.state.pollSend(now, udpDirServerToClient, sess.id, udpServerData, udpServerReliable, udpServerFragment, udpServerPacked, &link.sendSeq, &link.sendCipher)
+		if acks := link.state.flushIdleAcks(now, udpDirServerToClient, sess.id, udpServerAck, &link.sendSeq, &link.sendCipher); len(acks) > 0 {
+			replies = append(replies, acks...)
 		}
 	case udpAck:
 		if !hdr.compressed {
 			if res := link.state.handleAck(hdr.ch, hdr.seq, pt, s.channels, now); res.hasRTT && !s.customClock {
 				link.metrics.rtt.sample(res.lastRTT)
 			}
+			replies = link.state.pollSend(now, udpDirServerToClient, sess.id, udpServerData, udpServerReliable, udpServerFragment, udpServerPacked, &link.sendSeq, &link.sendCipher)
+		}
+	case udpPacked:
+		if !hdr.compressed {
+			peerID := hdr.peer
+			if rtt, hasRTT := link.state.handlePacked(
+				hdr.seq,
+				pt,
+				peerID,
+				s.channels,
+				now,
+				maxInflated,
+				udpData,
+				udpReliable,
+				udpFragment,
+				s.inbox.refuseDecompression,
+				func() bool { return s.inbox.hasReliableRoom(peerID) },
+				s.inbox.admit,
+			); hasRTT && !s.customClock {
+				link.metrics.rtt.sample(rtt)
+			}
+			replies = link.state.pollSend(now, udpDirServerToClient, sess.id, udpServerData, udpServerReliable, udpServerFragment, udpServerPacked, &link.sendSeq, &link.sendCipher)
+			if acks := link.state.flushIdleAcks(now, udpDirServerToClient, sess.id, udpServerAck, &link.sendSeq, &link.sendCipher); len(acks) > 0 {
+				replies = append(replies, acks...)
+			}
 		}
 	case udpPing:
 		if !hdr.compressed && (len(pt) == 0 || len(pt) == pingPayloadSize) {
 			if seq, ok := nextSeq(&link.sendSeq); ok {
-				reply = link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, pt)
-				link.metrics.recordSent(len(reply))
+				replies = append(replies, link.sendCipher.seal(nil, udpDirServerToClient, udpPong, sess.id, seq, ChannelUnreliable, pt))
 			}
 		}
 	case udpClientPong:
@@ -678,6 +730,7 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 			if tok, ok := decodeUDPPingPayload(pt); ok {
 				if rtt, matched := link.metrics.pings.match(tok, time.Now()); matched {
 					link.metrics.rtt.sample(rtt)
+					link.state.rate.onRTT(now, rtt)
 				}
 			}
 		}
@@ -687,10 +740,13 @@ func (s *UDPServer) handleSealed(b []byte, from stdnet.Addr, plainBuf []byte) {
 			s.table.leave(sess)
 		}
 	}
+	for _, dg := range replies {
+		link.metrics.recordSent(len(dg))
+	}
 	s.mu.Unlock()
 	s.notify()
-	if reply != nil {
-		_, _ = s.conn.WriteTo(reply, from)
+	for _, dg := range replies {
+		_, _ = s.conn.WriteTo(dg, from)
 	}
 }
 
@@ -743,7 +799,7 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 		}
 		ids = []PeerID{to}
 	}
-	now := s.table.now()
+	now := time.Now()
 	var firstErr error
 	targets := make([]target, 0, len(ids))
 	for _, id := range ids {
@@ -751,22 +807,9 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 		link := sess.link.(*udpLink)
 		if link.state == nil {
 			link.state = &udpPeerState{}
+			link.state.initPacer(s.congestion, s.channels)
 		}
-		dgrams, err := link.state.prepareSendCompressed(
-			ch,
-			wirePayload,
-			compressed,
-			s.channels,
-			now,
-			udpDirServerToClient,
-			id,
-			udpServerData,
-			udpServerReliable,
-			udpServerFragment,
-			&link.sendSeq,
-			&link.sendCipher,
-		)
-		if err != nil {
+		if err := link.state.enqueueSend(ch, wirePayload, compressed, s.channels, &link.sendSeq); err != nil {
 			if to != PeerBroadcast {
 				s.mu.Unlock()
 				return err
@@ -776,10 +819,23 @@ func (s *UDPServer) Send(to PeerID, ch Channel, payload []byte) error {
 			}
 			continue
 		}
+		dgrams := link.state.pollSend(
+			now,
+			udpDirServerToClient,
+			id,
+			udpServerData,
+			udpServerReliable,
+			udpServerFragment,
+			udpServerPacked,
+			&link.sendSeq,
+			&link.sendCipher,
+		)
 		for _, dg := range dgrams {
 			link.metrics.recordSent(len(dg))
 		}
-		targets = append(targets, target{addr: link.addr, dgrams: dgrams})
+		if len(dgrams) > 0 {
+			targets = append(targets, target{addr: link.addr, dgrams: dgrams})
+		}
 	}
 	s.mu.Unlock()
 
@@ -884,7 +940,13 @@ func (s *UDPServer) LinkStats(peer PeerID) (LinkStats, bool) {
 	if !ok {
 		return LinkStats{}, false
 	}
-	return link.metrics.linkStats(), true
+	st := link.metrics.linkStats()
+	if link.state != nil {
+		st.SendRate = link.state.sendRate()
+		st.QueuedBytes = link.state.queuedBytes()
+		st.DrainTime = link.state.drainTime()
+	}
+	return st, true
 }
 
 // Recv pops the next authenticated and decrypted packet without blocking.
@@ -900,7 +962,8 @@ func (s *UDPServer) Recv() (Packet, bool) {
 					peerID := pkt.From
 					maxBytes := s.channels.maxReassemblyBytes()
 					maxInflated := s.compression.effectiveMaxInflated(maxUDPPayloadSize)
-					ln.stream.drainBufferedFlags(func(_ uint32, segBody []byte, segFlags byte, fromOOO bool) bool {
+					now := time.Now()
+					ln.stream.drainBufferedFlagsAt(now, func(_ uint32, segBody []byte, segFlags byte, fromOOO bool) bool {
 						return link.state.deliverReliableSegment(pkt.Channel, ln, peerID, segBody, segFlags, fromOOO, maxBytes, maxInflated, s.inbox.refuseDecompression, func() bool { return s.inbox.hasReliableRoom(peerID) }, s.inbox.admit)
 					})
 					if next, mask, ready := ln.stream.takeAck(); ready {
@@ -1004,6 +1067,7 @@ type UDPClient struct {
 	localID      PeerID
 	serverID     PeerID
 	channels     ChannelConfig
+	congestion   CongestionConfig
 	compression  CompressionConfig
 	compEnabled  atomic.Bool
 	sendCipher   udpCipher
@@ -1079,6 +1143,7 @@ func dialUDPResume(addr string, serverKey *ecdh.PublicKey, o DialOptions, resume
 		clientVersion:    o.ClientVersion,
 		handshakeTimeout: timeout,
 		channels:         o.Channels,
+		congestion:       o.Congestion,
 		compression:      o.Compression,
 		resume:           resume,
 		changed:          make(chan struct{}, 1),
@@ -1095,6 +1160,9 @@ func (c *UDPClient) SetChannelConfig(cfg ChannelConfig) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.channels = cfg
+	if c.peer != nil {
+		c.peer.reconfigurePacer(c.congestion, c.channels)
+	}
 }
 
 // ChannelConfig returns the client's active channel and fragmentation configuration.
@@ -1102,6 +1170,23 @@ func (c *UDPClient) ChannelConfig() ChannelConfig {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.channels
+}
+
+// SetCongestionConfig updates the client's send-rate bounds, initial rate, MTU, and over-budget unreliable policy.
+func (c *UDPClient) SetCongestionConfig(cfg CongestionConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.congestion = cfg
+	if c.peer != nil {
+		c.peer.reconfigurePacer(c.congestion, c.channels)
+	}
+}
+
+// CongestionConfig returns the client's active congestion control configuration.
+func (c *UDPClient) CongestionConfig() CongestionConfig {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.congestion
 }
 
 // SetCompression updates the client's opt-in per-packet deflate compression settings and decompression cap. Even when Enabled is false, UDPClient still inflates compressed packets from the server up to MaxInflated (capped at maxUDPPayloadSize).
@@ -1195,7 +1280,12 @@ func (c *UDPClient) connect() error {
 	c.localID, c.serverID = w.peer, w.server
 	c.sendCipher, c.recvCipher = sendCipher, recvCipher
 	c.sendSeq, c.recv = 0, replayWindow{}
-	c.peer = &udpPeerState{}
+	p := &udpPeerState{}
+	p.initPacer(c.congestion, c.channels)
+	if hasInitialRTT {
+		p.rate.onRTT(now, initialRTT)
+	}
+	c.peer = p
 	c.metrics = udpLinkMetrics{lastPing: now}
 	if hasInitialRTT {
 		c.metrics.rtt.sample(initialRTT)
@@ -1322,7 +1412,7 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 		}
 		b := buf[:n]
 		hdr, ok := parseSealed(b)
-		if !ok || (hdr.typ != udpServerData && hdr.typ != udpServerReliable && hdr.typ != udpServerAck && hdr.typ != udpServerFragment && hdr.typ != udpPong && hdr.typ != udpServerPing && hdr.typ != udpKick) {
+		if !ok || (hdr.typ != udpServerData && hdr.typ != udpServerReliable && hdr.typ != udpServerAck && hdr.typ != udpServerFragment && hdr.typ != udpPong && hdr.typ != udpServerPing && hdr.typ != udpKick && hdr.typ != udpServerPacked) {
 			continue
 		}
 		c.mu.Lock()
@@ -1351,8 +1441,9 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 		}
 		if c.peer == nil {
 			c.peer = &udpPeerState{}
+			c.peer.initPacer(c.congestion, c.channels)
 		}
-		var reply []byte
+		var replies [][]byte
 		maxInflated := c.compression.effectiveMaxInflated(maxUDPPayloadSize)
 		switch hdr.typ {
 		case udpServerData:
@@ -1360,30 +1451,50 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 		case udpServerFragment:
 			c.peer.handleFragmentCompressed(hdr.ch, pt, hdr.compressed, c.serverID, c.channels, now, maxInflated, c.inbox.refuseDecompression, c.inbox.push)
 		case udpServerReliable:
-			reply = c.peer.handleReliableCompressed(
+			c.peer.handleReliableAt(
 				hdr.ch,
 				pt,
 				hdr.compressed,
 				c.serverID,
 				c.channels,
-				udpDirClientToServer,
-				c.localID,
-				udpAck,
-				&c.sendSeq,
-				&c.sendCipher,
+				now,
 				maxInflated,
 				c.inbox.refuseDecompression,
 				nil,
 				func(p Packet) bool { c.inbox.push(p); return true },
 			)
-			if reply != nil {
-				c.lastSend = now
-				c.metrics.recordSent(len(reply))
+			replies = c.peer.pollSend(now, udpDirClientToServer, c.localID, udpData, udpReliable, udpFragment, udpPacked, &c.sendSeq, &c.sendCipher)
+			if acks := c.peer.flushIdleAcks(now, udpDirClientToServer, c.localID, udpAck, &c.sendSeq, &c.sendCipher); len(acks) > 0 {
+				replies = append(replies, acks...)
 			}
 		case udpServerAck:
 			if !hdr.compressed {
 				if res := c.peer.handleAck(hdr.ch, hdr.seq, pt, c.channels, now); res.hasRTT {
 					c.metrics.rtt.sample(res.lastRTT)
+				}
+				replies = c.peer.pollSend(now, udpDirClientToServer, c.localID, udpData, udpReliable, udpFragment, udpPacked, &c.sendSeq, &c.sendCipher)
+			}
+		case udpServerPacked:
+			if !hdr.compressed {
+				if rtt, hasRTT := c.peer.handlePacked(
+					hdr.seq,
+					pt,
+					c.serverID,
+					c.channels,
+					now,
+					maxInflated,
+					udpServerData,
+					udpServerReliable,
+					udpServerFragment,
+					c.inbox.refuseDecompression,
+					nil,
+					func(p Packet) bool { c.inbox.push(p); return true },
+				); hasRTT {
+					c.metrics.rtt.sample(rtt)
+				}
+				replies = c.peer.pollSend(now, udpDirClientToServer, c.localID, udpData, udpReliable, udpFragment, udpPacked, &c.sendSeq, &c.sendCipher)
+				if acks := c.peer.flushIdleAcks(now, udpDirClientToServer, c.localID, udpAck, &c.sendSeq, &c.sendCipher); len(acks) > 0 {
+					replies = append(replies, acks...)
 				}
 			}
 		case udpPong:
@@ -1391,22 +1502,27 @@ func (c *UDPClient) readLoop(conn stdnet.Conn) {
 				if tok, ok := decodeUDPPingPayload(pt); ok {
 					if rtt, matched := c.metrics.pings.match(tok, now); matched {
 						c.metrics.rtt.sample(rtt)
+						c.peer.rate.onRTT(now, rtt)
 					}
 				}
 			}
 		case udpServerPing:
 			if !hdr.compressed && (len(pt) == 0 || len(pt) == pingPayloadSize) {
 				if seq, ok := nextSeq(&c.sendSeq); ok {
-					reply = c.sendCipher.seal(nil, udpDirClientToServer, udpClientPong, c.localID, seq, ChannelUnreliable, pt)
-					c.lastSend = now
-					c.metrics.recordSent(len(reply))
+					replies = append(replies, c.sendCipher.seal(nil, udpDirClientToServer, udpClientPong, c.localID, seq, ChannelUnreliable, pt))
 				}
+			}
+		}
+		if len(replies) > 0 {
+			c.lastSend = now
+			for _, dg := range replies {
+				c.metrics.recordSent(len(dg))
 			}
 		}
 		c.mu.Unlock()
 		c.notify()
-		if reply != nil {
-			_, _ = conn.Write(reply)
+		for _, dg := range replies {
+			_, _ = conn.Write(dg)
 		}
 	}
 }
@@ -1450,14 +1566,17 @@ func (c *UDPClient) keepAlive(conn stdnet.Conn, stop chan struct{}) {
 			var out [][]byte
 			if c.peer != nil {
 				maxInflated := c.compression.effectiveMaxInflated(maxUDPPayloadSize)
-				out = c.peer.pumpCompressed(
+				out = c.peer.pumpPaced(
 					c.serverID,
 					c.channels,
 					now,
 					udpDirClientToServer,
 					c.localID,
+					udpData,
 					udpReliable,
+					udpFragment,
 					udpAck,
+					udpPacked,
 					&c.sendSeq,
 					&c.sendCipher,
 					maxInflated,
@@ -1536,29 +1655,29 @@ func (c *UDPClient) Send(to PeerID, ch Channel, payload []byte) error {
 	}
 	if c.peer == nil {
 		c.peer = &udpPeerState{}
+		c.peer.initPacer(c.congestion, c.channels)
 	}
 	now := time.Now()
-	dgrams, err := c.peer.prepareSendCompressed(
-		ch,
-		wirePayload,
-		compressed,
-		c.channels,
+	if err := c.peer.enqueueSend(ch, wirePayload, compressed, c.channels, &c.sendSeq); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	dgrams := c.peer.pollSend(
 		now,
 		udpDirClientToServer,
 		c.localID,
 		udpData,
 		udpReliable,
 		udpFragment,
+		udpPacked,
 		&c.sendSeq,
 		&c.sendCipher,
 	)
-	if err != nil {
-		c.mu.Unlock()
-		return err
-	}
-	c.lastSend = now
-	for _, dg := range dgrams {
-		c.metrics.recordSent(len(dg))
+	if len(dgrams) > 0 {
+		c.lastSend = now
+		for _, dg := range dgrams {
+			c.metrics.recordSent(len(dg))
+		}
 	}
 	conn := c.conn
 	c.mu.Unlock()
@@ -1591,7 +1710,13 @@ func (c *UDPClient) LinkStats(peer PeerID) (LinkStats, bool) {
 	if c.state != ConnOpen || peer != c.serverID {
 		return LinkStats{}, false
 	}
-	return c.metrics.linkStats(), true
+	st := c.metrics.linkStats()
+	if c.peer != nil {
+		st.SendRate = c.peer.sendRate()
+		st.QueuedBytes = c.peer.queuedBytes()
+		st.DrainTime = c.peer.drainTime()
+	}
+	return st, true
 }
 
 // Recv pops the next authenticated and decrypted packet from the server without blocking.

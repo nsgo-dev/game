@@ -150,12 +150,105 @@ export function decodeRelayAck(r: Reader, m: RelayAck): void {
   m.mask = r.readU64(false);
 }
 
+// RelayPackedItem is one framed end-to-end message inside RelayPacked.
+export interface RelayPackedItem {
+  kind: number;
+  seq: number;
+  payload: Uint8Array;
+}
+
+export function createRelayPackedItem(): RelayPackedItem {
+  return {
+    kind: 0,
+    seq: 0,
+    payload: EMPTY_BYTES,
+  };
+}
+
+export function encodeRelayPackedItem(m: RelayPackedItem, w: Writer): void {
+  w.writeU8(m.kind);
+  w.writeU32(m.seq, false);
+  w.writeU16(m.payload.byteLength, false);
+  w.writeBytes(m.payload);
+}
+
+export function decodeRelayPackedItem(r: Reader, m: RelayPackedItem): void {
+  m.kind = r.readU8();
+  m.seq = r.readU32(false);
+  {
+    const blen = r.readU16(false);
+    if (blen > r.remaining()) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    m.payload = r.readBytes(blen);
+  }
+}
+
+// RelayPacked carries optional piggybacked acknowledgements and one or more coalesced peer messages following tag 0x04.
+export interface RelayPacked {
+  acks: RelayAck[];
+  items: RelayPackedItem[];
+}
+
+export function createRelayPacked(): RelayPacked {
+  return {
+    acks: [],
+    items: [],
+  };
+}
+
+export function encodeRelayPacked(m: RelayPacked, w: Writer): void {
+  w.writeU8(m.acks.length);
+  for (let i = 0; i < m.acks.length; i++) {
+    encodeRelayAck(m.acks[i]!, w);
+  }
+  w.writeU8(m.items.length);
+  for (let i = 0; i < m.items.length; i++) {
+    encodeRelayPackedItem(m.items[i]!, w);
+  }
+}
+
+export function decodeRelayPacked(r: Reader, m: RelayPacked): void {
+  {
+    const count = r.readU8();
+    if (count > Math.floor(r.remaining() / 12)) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    for (let i = 0; i < count; i++) {
+      let elem = m.acks[i];
+      if (elem === undefined) {
+        elem = createRelayAck();
+        m.acks[i] = elem;
+      }
+      decodeRelayAck(r, elem);
+    }
+    m.acks.length = count;
+  }
+  {
+    const count = r.readU8();
+    if (count > Math.floor(r.remaining() / 7)) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    for (let i = 0; i < count; i++) {
+      let elem = m.items[i];
+      if (elem === undefined) {
+        elem = createRelayPackedItem();
+        m.items[i] = elem;
+      }
+      decodeRelayPackedItem(r, elem);
+    }
+    m.items.length = count;
+  }
+}
+
 // Unreliable peer datagram (0x01).
 export const RelayBodyTagUnreliable = 1;
 // Reliable ordered peer segment (0x02).
 export const RelayBodyTagReliable = 2;
 // Cumulative + 64-bit SACK acknowledgment (0x03).
 export const RelayBodyTagAck = 3;
+// Piggybacked acknowledgements and coalesced messages (0x04).
+export const RelayBodyTagPacked = 4;
 // Raw deflate-compressed unreliable peer datagram (0x81).
 export const RelayBodyTagUnreliableCompressed = 129;
 // Raw deflate-compressed reliable ordered peer segment (0x82).
@@ -167,6 +260,7 @@ export interface RelayBody {
   unreliable: RelayUnreliable;
   reliable: RelayReliable;
   ack: RelayAck;
+  packed: RelayPacked;
   unreliableCompressed: RelayUnreliable;
   reliableCompressed: RelayReliable;
 }
@@ -177,6 +271,7 @@ export function createRelayBody(): RelayBody {
     unreliable: createRelayUnreliable(),
     reliable: createRelayReliable(),
     ack: createRelayAck(),
+    packed: createRelayPacked(),
     unreliableCompressed: createRelayUnreliable(),
     reliableCompressed: createRelayReliable(),
   };
@@ -193,6 +288,9 @@ export function encodeRelayBody(m: RelayBody, w: Writer): void {
       break;
     case RelayBodyTagAck:
       encodeRelayAck(m.ack, w);
+      break;
+    case RelayBodyTagPacked:
+      encodeRelayPacked(m.packed, w);
       break;
     case RelayBodyTagUnreliableCompressed:
       encodeRelayUnreliable(m.unreliableCompressed, w);
@@ -215,6 +313,9 @@ export function decodeRelayBody(r: Reader, m: RelayBody): void {
       break;
     case RelayBodyTagAck:
       decodeRelayAck(r, m.ack);
+      break;
+    case RelayBodyTagPacked:
+      decodeRelayPacked(r, m.packed);
       break;
     case RelayBodyTagUnreliableCompressed:
       decodeRelayUnreliable(r, m.unreliableCompressed);

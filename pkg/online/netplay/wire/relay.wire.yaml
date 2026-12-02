@@ -50,6 +50,29 @@ messages:
         type: u32
       - name: mask
         type: u64
+  - name: RelayPackedItem
+    doc: RelayPackedItem is one framed end-to-end message inside RelayPacked.
+    fields:
+      - name: kind
+        type: u8
+      - name: seq
+        type: u32
+      - name: payload
+        type: bytes
+        length: u16
+  - name: RelayPacked
+    doc: RelayPacked carries optional piggybacked acknowledgements and one or more coalesced peer messages following tag 0x04.
+    fields:
+      - name: acks
+        type: array
+        array:
+          length: u8
+          of: RelayAck
+      - name: items
+        type: array
+        array:
+          length: u8
+          of: RelayPackedItem
 unions:
   - name: RelayBody
     doc: RelayBody is the tag-discriminated end-to-end body carried inside a peer-addressed RelayFrame.
@@ -68,6 +91,10 @@ unions:
         tag: 3
         message: RelayAck
         doc: Cumulative + 64-bit SACK acknowledgment (0x03).
+      - name: packed
+        tag: 4
+        message: RelayPacked
+        doc: Piggybacked acknowledgements and coalesced messages (0x04).
       - name: unreliable_compressed
         tag: 129
         message: RelayUnreliable

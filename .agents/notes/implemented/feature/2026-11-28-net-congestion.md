@@ -24,7 +24,7 @@ The component is independent of `RelayTransport` and UDP framing because the sha
 
 ## Consequences
 
-Reliable endpoint implementations gain a reusable queue, rate telemetry and piggyback-ready ack state. This change does not alter wire framing of any existing transport or `LoopbackHub` loss behavior, so existing transports stay compatible until the shared endpoint work lands; the issue's goodput and packet-count acceptance criteria are measured then. `docs/en/netplay.md` and `docs/zh/netplay.md` state that no transport paces yet.
+Reliable endpoint implementations gained a reusable queue, rate telemetry, and piggyback-ready ack state (`Pacer`, `AckTracker`). Transport-level pacing, coalescing, 3-SACK fast retransmit, piggybacked ACKs, and shared reliable/unreliable send-budget enforcement on `UDPServer`, `UDPClient`, and opt-in `RelayTransport` later landed in [transport congestion pacing and piggybacked ACKs](../architecture/2026-12-03-net-congestion-pacing-piggyback-1715.md); `Pacer` and `AckTracker` remain exported as deterministic building blocks for explicit-clock callers.
 
 ## Verification
 

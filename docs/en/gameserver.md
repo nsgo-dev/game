@@ -501,6 +501,7 @@ Observe each server tick with `health.ObserveTick(time.Since(start))`. For per-m
 | `nsgo_net_inbox_unreliable_dropped_total`, `nsgo_net_inbox_reliable_refused_total`, `nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | Transport inbox drops, refusals and backlog warnings |
 | `nsgo_net_link_rtt_seconds`, `nsgo_net_link_rttvar_seconds`, `nsgo_net_link_loss_ratio` | gauge | `transport`, `peer` | Per-peer smoothed RTT, RTT variance and packet loss ratio (`LinkCollector`) |
 | `nsgo_net_link_bytes_sent_total`, `nsgo_net_link_bytes_recv_total`, `nsgo_net_link_packets_sent_total`, `nsgo_net_link_packets_recv_total` | counter | `transport`, `peer` | Per-peer byte and packet counters (`LinkCollector`) |
+| `nsgo_net_link_send_rate_bytes_per_second`, `nsgo_net_link_queued_bytes`, `nsgo_net_link_drain_seconds` | gauge | `transport`, `peer` | Per-peer paced send rate, queued outbound bytes, and estimated queue drain time (`LinkCollector`) |
 
 `Health` answers the three endpoints through package `servicehealth`, which the account, cloud save and leaderboard daemons serve theirs with too (see [Health and metrics](backend-deploy.md#health-and-metrics)), so every service answers its probes, methods and unknown paths the same way.
 

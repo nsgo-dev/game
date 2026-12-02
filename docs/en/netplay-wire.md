@@ -227,9 +227,9 @@ Every existing `pkg/online/netplay` wire format is described verbatim under `pkg
 | Schema file | Byte order | Protocol and messages |
 | --- | --- | --- |
 | `transport.wire.yaml` | `be` | `Channel`, `TransportFrame` (`channel(1) seq(4) payload`), `UDPPeerFrame` (`from(4) channel(1) seq(4) payload`) |
-| `udp_sealed.wire.yaml` | `be` | `UDPDatagramType` (`0xB1`..`0xBD`), `UDPSealedDatagram` (`type(1) peer(4) seq(4) channel(1) sealed`, ChaCha20-Poly1305 ciphertext + 16-byte tag), `UDPReliablePayload`, `UDPAckPayload`, `UDPFragmentPayload` |
+| `udp_sealed.wire.yaml` | `be` | `UDPDatagramType` (`0xB1`..`0xC1`), `UDPSealedDatagram` (`type(1) peer(4) seq(4) channel(1) sealed`, ChaCha20-Poly1305 ciphertext + 16-byte tag), `UDPReliablePayload`, `UDPAckPayload`, `UDPFragmentPayload`, `UDPPackedAck`, `UDPPackedItem`, `UDPPackedPayload` |
 | `handshake.wire.yaml` | `be` | `HandshakeMessage` (`0xA1` `HandshakeHello`, `0xA2` `HandshakeWelcome`, `0xA3` `HandshakeReject`, version 2) |
-| `relay.wire.yaml` | `be` | `RelayFrame` (version 1), `RelayMembers` (`0x01`), `RelayBody` (`0x01` `RelayUnreliable`, `0x02` `RelayReliable`, `0x03` `RelayAck`) |
+| `relay.wire.yaml` | `be` | `RelayFrame` (version 1), `RelayMembers` (`0x01`), `RelayBody` (`0x01` `RelayUnreliable`, `0x02` `RelayReliable`, `0x03` `RelayAck`, `0x04` `RelayPacked` with `RelayPackedItem`) |
 | `replication.wire.yaml` | `le` | `EntityRecord` (delta-masked fields), `ReplicationMessage` (nibble version 2 + types `1..5`: `SnapshotFull`, `SnapshotDelta`, `SnapshotAck`, `ResyncRequest`, `SnapshotFullPart`) |
 | `rollback.wire.yaml` | `be` | `InputFrame` (20 bytes), `RollbackMessage` (tags `10..12`: `SingleInput`, `InputBundle`, `ChecksumMsg`) |
 | `membership.wire.yaml` | `be` | `MemberChangeKind`, `MatchMember`, `JoinState`, `MembershipMessage` (tags `13..14`: `MemberChange`, `JoinStatePart`) |

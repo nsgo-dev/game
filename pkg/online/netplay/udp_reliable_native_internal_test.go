@@ -138,7 +138,7 @@ func TestLockstepDirectlyOnUDPServerAndClient(t *testing.T) {
 
 	// Drop 1 out of every 7 reliable datagrams to prove direct UDP retransmission keeps Lockstep running.
 	proxy := newUDPTestProxy(t, srv.Addr(), func(fromClient bool, count int, dgram []byte) bool {
-		if len(dgram) > 0 && (dgram[0] == udpReliable || dgram[0] == udpServerReliable) {
+		if len(dgram) > 0 && (dgram[0] == udpReliable || dgram[0] == udpServerReliable || dgram[0] == udpPacked || dgram[0] == udpServerPacked) {
 			return count%7 == 0
 		}
 		return false

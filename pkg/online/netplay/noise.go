@@ -68,6 +68,8 @@ const (
 	udpServerFragment = 0xBD // server to client fragmented unreliable/sequenced datagram
 	udpServerPing     = 0xBE // server to client ping carrying 8-byte monotonic timestamp
 	udpClientPong     = 0xBF // client to server pong echoing 8-byte monotonic timestamp
+	udpPacked         = 0xC0 // client to server packed datagram (piggybacked acks + coalesced items)
+	udpServerPacked   = 0xC1 // server to client packed datagram (piggybacked acks + coalesced items)
 
 	udpDirClientToServer uint32 = 1
 	udpDirServerToClient uint32 = 2

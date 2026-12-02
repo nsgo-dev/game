@@ -331,6 +331,37 @@ const codecs: Record<string, VectorCodec<any>> = {
       expect(got.timestampNs, `${label}.timestampNs`).toBe(want.timestampNs);
     },
   },
+  UDPPackedPayload: {
+    fromYAML: (raw): wire.UDPPackedPayload => ({
+      acks: ((raw.acks as RawObj[]) ?? []).map((a) => ({
+        channel: asNum(a.channel),
+        next: asNum(a.next),
+        mask: asBigInt(a.mask),
+      })),
+      items: ((raw.items as RawObj[]) ?? []).map((it) => ({
+        type: asNum(it.type),
+        channel: asNum(it.channel),
+        body: asBytes(it.body),
+      })),
+    }),
+    create: wire.createUDPPackedPayload,
+    encode: wire.encodeUDPPackedPayload,
+    decode: wire.decodeUDPPackedPayload,
+    assertEqual: (want, got, label) => {
+      expect(got.acks.length, `${label}.acks.length`).toBe(want.acks.length);
+      for (let i = 0; i < want.acks.length; i++) {
+        expect(got.acks[i]!.channel, `${label}.acks[${i}].channel`).toBe(want.acks[i]!.channel);
+        expect(got.acks[i]!.next, `${label}.acks[${i}].next`).toBe(want.acks[i]!.next);
+        expect(got.acks[i]!.mask, `${label}.acks[${i}].mask`).toBe(want.acks[i]!.mask);
+      }
+      expect(got.items.length, `${label}.items.length`).toBe(want.items.length);
+      for (let i = 0; i < want.items.length; i++) {
+        expect(got.items[i]!.type, `${label}.items[${i}].type`).toBe(want.items[i]!.type);
+        expect(got.items[i]!.channel, `${label}.items[${i}].channel`).toBe(want.items[i]!.channel);
+        assertBytesEq(want.items[i]!.body, got.items[i]!.body, `${label}.items[${i}].body`);
+      }
+    },
+  },
   HandshakeMessage: {
     fromYAML: (raw): wire.HandshakeMessage => {
       const m = wire.createHandshakeMessage();
@@ -433,6 +464,16 @@ const codecs: Record<string, VectorCodec<any>> = {
       } else if (m.tag === wire.RelayBodyTagAck) {
         const a = raw.ack as RawObj;
         m.ack = { next: asNum(a.next), mask: asBigInt(a.mask) };
+      } else if (m.tag === wire.RelayBodyTagPacked) {
+        const p = raw.packed as RawObj;
+        m.packed = {
+          acks: ((p.acks as RawObj[]) ?? []).map((a) => ({ next: asNum(a.next), mask: asBigInt(a.mask) })),
+          items: ((p.items as RawObj[]) ?? []).map((it) => ({
+            kind: asNum(it.kind),
+            seq: asNum(it.seq),
+            payload: asBytes(it.payload),
+          })),
+        };
       }
       return m;
     },
@@ -453,6 +494,18 @@ const codecs: Record<string, VectorCodec<any>> = {
       } else if (want.tag === wire.RelayBodyTagReliableCompressed) {
         expect(got.reliableCompressed.seq).toBe(want.reliableCompressed.seq);
         assertBytesEq(want.reliableCompressed.payload, got.reliableCompressed.payload, `${label}.reliableCompressed.payload`);
+      } else if (want.tag === wire.RelayBodyTagPacked) {
+        expect(got.packed.acks.length).toBe(want.packed.acks.length);
+        for (let i = 0; i < want.packed.acks.length; i++) {
+          expect(got.packed.acks[i]!.next).toBe(want.packed.acks[i]!.next);
+          expect(got.packed.acks[i]!.mask).toBe(want.packed.acks[i]!.mask);
+        }
+        expect(got.packed.items.length).toBe(want.packed.items.length);
+        for (let i = 0; i < want.packed.items.length; i++) {
+          expect(got.packed.items[i]!.kind).toBe(want.packed.items[i]!.kind);
+          expect(got.packed.items[i]!.seq).toBe(want.packed.items[i]!.seq);
+          assertBytesEq(want.packed.items[i]!.payload, got.packed.items[i]!.payload, `${label}.packed.items[${i}].payload`);
+        }
       } else {
         expect(got.ack.next).toBe(want.ack.next);
         expect(got.ack.mask).toBe(want.ack.mask);

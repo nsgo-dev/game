@@ -36,11 +36,14 @@ const (
 	relayBodyUnreliable = 0x01
 	relayBodyReliable   = 0x02
 	relayBodyAck        = 0x03
+	relayBodyPacked     = 0x04
 	// relayBodyFlagCompressed is bit 7 (0x80) of the RelayBody discriminator byte, marking a raw deflate-compressed payload (0x81 unreliable, 0x82 reliable). Peers that do not enable compression still inflate frames carrying this flag.
 	relayBodyFlagCompressed = 0x80
 
-	relayDataHeader = 5
-	relayAckSize    = 13
+	relayDataHeader         = 5
+	relayAckSize            = 13
+	relayPackedOverhead     = 3 // kind(1) + ack_count(1) + item_count(1)
+	relayPackedItemOverhead = 7 // kind(1) + seq(4) + len(2)
 
 	// relayWindow is how many reliable messages may be in flight to one peer, and how far ahead of the next expected one a receiver buffers.
 	relayWindow = reliableWindow
@@ -127,6 +130,84 @@ func encodeRelayAck(next uint32, mask uint64) []byte {
 	return b
 }
 
+type relayPackedItem struct {
+	kind    byte
+	seq     uint32
+	payload []byte
+}
+
+func encodeRelayPacked(acks []AckHeader, items []relayPackedItem) []byte {
+	size := relayPackedOverhead + len(acks)*12
+	for _, it := range items {
+		size += relayPackedItemOverhead + len(it.payload)
+	}
+	b := make([]byte, 0, size)
+	b = append(b, relayBodyPacked, byte(len(acks)))
+	for _, a := range acks {
+		b = binary.BigEndian.AppendUint32(b, a.Next)
+		b = binary.BigEndian.AppendUint64(b, a.Mask)
+	}
+	b = append(b, byte(len(items)))
+	for _, it := range items {
+		b = append(b, it.kind)
+		b = binary.BigEndian.AppendUint32(b, it.seq)
+		b = binary.BigEndian.AppendUint16(b, uint16(len(it.payload)))
+		b = append(b, it.payload...)
+	}
+	return b
+}
+
+func decodeRelayPacked(body []byte) (acks []AckHeader, items []relayPackedItem, ok bool) {
+	if len(body) < relayPackedOverhead || body[0] != relayBodyPacked {
+		return nil, nil, false
+	}
+	off := 1
+	ackCount := int(body[off])
+	off++
+	if ackCount*12 > len(body)-off {
+		return nil, nil, false
+	}
+	if ackCount > 0 {
+		acks = make([]AckHeader, ackCount)
+		for i := range ackCount {
+			acks[i] = AckHeader{
+				Next: binary.BigEndian.Uint32(body[off : off+4]),
+				Mask: binary.BigEndian.Uint64(body[off+4 : off+12]),
+			}
+			off += 12
+		}
+	}
+	if len(body)-off < 1 {
+		return nil, nil, false
+	}
+	itemCount := int(body[off])
+	off++
+	if itemCount*relayPackedItemOverhead > len(body)-off {
+		return nil, nil, false
+	}
+	if itemCount > 0 {
+		items = make([]relayPackedItem, itemCount)
+		for i := range itemCount {
+			if len(body)-off < relayPackedItemOverhead {
+				return nil, nil, false
+			}
+			kind := body[off]
+			seq := binary.BigEndian.Uint32(body[off+1 : off+5])
+			plen := int(binary.BigEndian.Uint16(body[off+5 : off+7]))
+			off += relayPackedItemOverhead
+			if plen > len(body)-off {
+				return nil, nil, false
+			}
+			items[i] = relayPackedItem{kind: kind, seq: seq, payload: body[off : off+plen]}
+			off += plen
+		}
+	}
+	if off != len(body) {
+		return nil, nil, false
+	}
+	return acks, items, true
+}
+
 // RelayTransportConfig configures a RelayTransport.
 type RelayTransportConfig struct {
 	// Now is the clock for retransmission timers; nil uses time.Now.
@@ -135,6 +216,8 @@ type RelayTransportConfig struct {
 	Inbox InboxLimits
 	// Compression configures opt-in per-packet deflate compression on end-to-end relay payloads. Off by default (Enabled: false); RelayTransport still inflates compressed frames from peers up to MaxInflated (capped at MaxRelayPayload).
 	Compression CompressionConfig
+	// Congestion configures per-peer send-rate pacing, coalescing, and piggybacked acknowledgements on RelayTransport. When non-zero, reliable and unreliable sends share the per-peer rate budget, small reliable messages coalesce up to MTU, and acknowledgements piggyback onto outgoing frames.
+	Congestion CongestionConfig
 }
 
 // RelayTransport is a peer-to-peer Transport whose packets travel through a Relay, so peers that cannot reach each other, behind NAT or in a browser, still exchange packets. It wraps a client transport connected to the relay: a WebSocketTransport (native or browser), a WebTransportTransport (native or browser), or a UDPClient.
@@ -155,18 +238,30 @@ type RelayTransport struct {
 	peers       map[PeerID]*relayPeer
 	compression CompressionConfig
 	compEnabled atomic.Bool
+	congestion  CongestionConfig
+	paced       bool
 	inbox       packetQueue
+}
+
+type relayPendingMsg struct {
+	kind    byte
+	payload []byte
 }
 
 // relayPeer is the end-to-end state for one remote peer.
 type relayPeer struct {
-	unrelSeq    uint32
-	unrelLoss   seqLossWindow
-	relLoss     lossRing
-	bytesSent   uint64
-	bytesRecv   uint64
-	packetsSent uint64
-	packetsRecv uint64
+	unrelSeq         uint32
+	unrelLoss        seqLossWindow
+	relLoss          lossRing
+	bytesSent        uint64
+	bytesRecv        uint64
+	packetsSent      uint64
+	packetsRecv      uint64
+	rate             rateController
+	unrelPending     []relayPendingMsg
+	relPending       []relayPendingMsg
+	unrelQueuedBytes int64
+	relQueuedBytes   int64
 	reliableStream
 }
 
@@ -176,13 +271,44 @@ func NewRelayTransport(inner Transport, cfg RelayTransportConfig) *RelayTranspor
 	if now == nil {
 		now = time.Now
 	}
-	rt := &RelayTransport{inner: inner, now: now, localID: inner.LocalID(), admissions: relayAdmissionsOf(inner), peers: make(map[PeerID]*relayPeer)}
+	rt := &RelayTransport{
+		inner:      inner,
+		now:        now,
+		localID:    inner.LocalID(),
+		admissions: relayAdmissionsOf(inner),
+		peers:      make(map[PeerID]*relayPeer),
+		congestion: cfg.Congestion,
+		paced:      cfg.Congestion != (CongestionConfig{}),
+	}
 	rt.inbox.setLimits(cfg.Inbox)
 	if cfg.Compression.Validate() == nil {
 		rt.compression = cfg.Compression
 		rt.compEnabled.Store(cfg.Compression.Enabled)
 	}
 	return rt
+}
+
+// SetCongestionConfig enables or updates per-peer rate control, pacing, coalescing, and piggybacked acknowledgements on RelayTransport.
+func (rt *RelayTransport) SetCongestionConfig(cfg CongestionConfig) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.congestion = cfg
+	rt.paced = cfg != (CongestionConfig{})
+	if rt.paced {
+		resolved := resolveCongestionConfig(cfg, DefaultMTU)
+		for _, p := range rt.peers {
+			p.rate.reconfigure(resolved)
+			p.minRTO = udpMinRTO
+			p.ackSlack = udpAckSlack
+		}
+	}
+}
+
+// CongestionConfig returns the active congestion control configuration for RelayTransport.
+func (rt *RelayTransport) CongestionConfig() CongestionConfig {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.congestion
 }
 
 // SetCompression updates opt-in per-packet deflate compression settings and the decompression cap for RelayTransport. Even when Enabled is false, RelayTransport still inflates compressed frames from peers up to MaxInflated (capped at MaxRelayPayload).
@@ -265,7 +391,12 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	}
 	if ch == ChannelReliableOrdered {
 		for _, id := range targets {
-			if !rt.peerLocked(id).canSend(1) {
+			p := rt.peerLocked(id)
+			pending := 0
+			if rt.paced {
+				pending = len(p.relPending)
+			}
+			if len(p.unacked)+pending+1 > relayWindow {
 				return ErrRelayBacklog
 			}
 		}
@@ -274,6 +405,38 @@ func (rt *RelayTransport) Send(to PeerID, ch Channel, payload []byte) error {
 	var firstErr error
 	for _, id := range targets {
 		p := rt.peerLocked(id)
+		if rt.paced {
+			if ch == ChannelUnreliable {
+				budget := p.rate.unrelBudgetBytes()
+				if p.unrelQueuedBytes > 0 && p.unrelQueuedBytes+int64(len(wirePayload)) > budget {
+					if p.rate.cfg.UnreliablePolicy == UnreliableRefuse {
+						if to != PeerBroadcast {
+							return ErrCongestionBudget
+						}
+						if firstErr == nil {
+							firstErr = ErrCongestionBudget
+						}
+						continue
+					}
+					continue
+				}
+				p.unrelPending = append(p.unrelPending, relayPendingMsg{
+					kind:    relayBodyUnreliable | compFlag,
+					payload: slices.Clone(wirePayload),
+				})
+				p.unrelQueuedBytes += int64(len(wirePayload))
+			} else {
+				p.relPending = append(p.relPending, relayPendingMsg{
+					kind:    relayBodyReliable | compFlag,
+					payload: slices.Clone(wirePayload),
+				})
+				p.relQueuedBytes += int64(len(wirePayload))
+			}
+			if err := rt.flushPeerLocked(id, p, now); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
 		if ch == ChannelUnreliable {
 			p.unrelSeq++
 			frame := encodeRelayFrame(id, encodeRelayData(relayBodyUnreliable|compFlag, p.unrelSeq, wirePayload))
@@ -339,7 +502,11 @@ func (rt *RelayTransport) LinkStats(peer PeerID) (LinkStats, bool) {
 	}
 	p := rt.peers[peer]
 	if p == nil {
-		return LinkStats{}, true
+		var st LinkStats
+		if rt.paced {
+			st.SendRate = resolveCongestionConfig(rt.congestion, DefaultMTU).InitialRate
+		}
+		return st, true
 	}
 	var rtt, rttvar time.Duration
 	if p.sampled {
@@ -347,7 +514,7 @@ func (rt *RelayTransport) LinkStats(peer PeerID) (LinkStats, bool) {
 	}
 	uSent, uRecv := p.unrelLoss.counts()
 	rSent, rRecv := p.relLoss.counts()
-	return LinkStats{
+	st := LinkStats{
 		RTT:         rtt,
 		RTTVar:      rttvar,
 		Loss:        LossFraction(uSent+rSent, uRecv+rRecv),
@@ -355,7 +522,14 @@ func (rt *RelayTransport) LinkStats(peer PeerID) (LinkStats, bool) {
 		BytesRecv:   p.bytesRecv,
 		PacketsSent: p.packetsSent,
 		PacketsRecv: p.packetsRecv,
-	}, true
+	}
+	if rt.paced {
+		q := p.unrelQueuedBytes + p.relQueuedBytes
+		st.SendRate = p.rate.sendRate()
+		st.QueuedBytes = q
+		st.DrainTime = p.rate.drainTime(q)
+	}
+	return st, true
 }
 
 // Close closes the inner transport.
@@ -382,10 +556,208 @@ func (rt *RelayTransport) peerLocked(id PeerID) *relayPeer {
 	p := rt.peers[id]
 	if p == nil {
 		p = &relayPeer{}
-		p.init(relayMaxBuffered)
+		if rt.paced {
+			p.initWithRTO(relayMaxBuffered, udpMinRTO, udpAckSlack)
+			p.rate.init(resolveCongestionConfig(rt.congestion, DefaultMTU))
+		} else {
+			p.init(relayMaxBuffered)
+		}
 		rt.peers[id] = p
 	}
 	return p
+}
+
+func (p *relayPeer) hasDueRetransmit(now time.Time) bool {
+	for _, seg := range p.unacked {
+		if !seg.sacked && (seg.fastDue || !now.Before(seg.due)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *relayPeer) unackedBytes() int64 {
+	var total int64
+	for _, seg := range p.unacked {
+		if !seg.sacked {
+			total += int64(max(seg.wireBytes, len(seg.payload)))
+		}
+	}
+	return total
+}
+
+func (p *relayPeer) hasQueued(now time.Time) bool {
+	if len(p.unrelPending) > 0 || p.hasDueRetransmit(now) {
+		return true
+	}
+	return len(p.relPending) > 0 && p.unackedBytes() < p.rate.inFlightLimit()
+}
+
+func (rt *RelayTransport) flushPeerLocked(id PeerID, p *relayPeer, now time.Time) error {
+	if !rt.paced || !p.rate.beginPoll(now, p.hasQueued(now)) {
+		return nil
+	}
+	mtu := p.rate.cfg.MTU
+	var firstErr error
+	unrelBurst := 0
+	retxLeft := relayMaxRetransmits
+
+	for p.rate.canSendMore(now) {
+		hasRelWork := (retxLeft > 0 && p.hasDueRetransmit(now)) || len(p.relPending) > 0
+		if len(p.unrelPending) > 0 && (unrelBurst < 2 || !hasRelWork) {
+			u := p.unrelPending[0]
+			p.unrelPending[0] = relayPendingMsg{}
+			p.unrelPending = p.unrelPending[1:]
+			if len(p.unrelPending) == 0 {
+				p.unrelPending = nil
+			}
+			p.unrelQueuedBytes -= int64(len(u.payload))
+			if p.unrelQueuedBytes < 0 {
+				p.unrelQueuedBytes = 0
+			}
+			p.unrelSeq++
+
+			var body []byte
+			if relayFrameHeader+relayPackedOverhead+12+relayPackedItemOverhead+len(u.payload) <= mtu {
+				if next, mask, ok := p.piggybackAck(); ok {
+					body = encodeRelayPacked([]AckHeader{{Next: next, Mask: mask}}, []relayPackedItem{{
+						kind:    u.kind,
+						seq:     p.unrelSeq,
+						payload: u.payload,
+					}})
+				}
+			}
+			if body == nil {
+				body = encodeRelayData(u.kind, p.unrelSeq, u.payload)
+			}
+			frame := encodeRelayFrame(id, body)
+			p.rate.onPacketSent(len(frame))
+			if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				p.packetsSent++
+				p.bytesSent += uint64(len(frame))
+			}
+			unrelBurst++
+			continue
+		}
+
+		unrelBurst = 0
+		if !hasRelWork {
+			break
+		}
+
+		var acks []AckHeader
+		if next, mask, ok := p.piggybackAck(); ok {
+			acks = []AckHeader{{Next: next, Mask: mask}}
+		}
+		ackBytes := len(acks) * 12
+
+		var items []relayPackedItem
+		itemsBytes := 0
+		fits := func(payloadLen int) bool {
+			if len(items) >= maxPackedCount {
+				return false
+			}
+			if len(items) == 0 {
+				return true
+			}
+			return relayFrameHeader+relayPackedOverhead+ackBytes+itemsBytes+relayPackedItemOverhead+payloadLen <= mtu
+		}
+
+		if retxLeft > 0 {
+			rto := p.rto
+			if rto <= 0 {
+				rto = reliableInitialRTO
+			}
+			for _, seg := range p.unacked {
+				if retxLeft == 0 || len(items) >= maxPackedCount {
+					break
+				}
+				if seg.sacked || (!seg.fastDue && now.Before(seg.due)) {
+					continue
+				}
+				if len(seg.payload) < relayDataHeader {
+					continue
+				}
+				rawPl := seg.payload[relayDataHeader:]
+				if !fits(len(rawPl)) {
+					break
+				}
+				isRTO := !seg.fastDue
+				p.rate.onLoss(now, seg.seq, p.sendSeq, isRTO)
+				p.relLoss.record(true)
+				seg.fastDue = false
+				seg.fastRetxFence = p.sendSeq
+				seg.retries++
+				seg.sentAt = now
+				seg.due = now.Add(min(rto<<min(seg.retries, 6), reliableMaxRTO))
+				retxLeft--
+				items = append(items, relayPackedItem{
+					kind:    seg.payload[0],
+					seq:     seg.seq,
+					payload: rawPl,
+				})
+				itemsBytes += relayPackedItemOverhead + len(rawPl)
+			}
+		}
+
+		inFlight := p.unackedBytes()
+		inFlightCap := p.rate.inFlightLimit()
+		for len(p.relPending) > 0 && len(items) < maxPackedCount && inFlight < inFlightCap {
+			m := p.relPending[0]
+			if !fits(len(m.payload)) {
+				break
+			}
+			p.relPending[0] = relayPendingMsg{}
+			p.relPending = p.relPending[1:]
+			if len(p.relPending) == 0 {
+				p.relPending = nil
+			}
+			p.relQueuedBytes -= int64(len(m.payload))
+			if p.relQueuedBytes < 0 {
+				p.relQueuedBytes = 0
+			}
+			seg := p.enqueue(now, func(seq uint32) []byte {
+				return encodeRelayData(m.kind, seq, m.payload)
+			})
+			seg.wireBytes = relayFrameHeader + relayPackedItemOverhead + len(m.payload)
+			inFlight += int64(seg.wireBytes)
+			items = append(items, relayPackedItem{
+				kind:    m.kind,
+				seq:     seg.seq,
+				payload: m.payload,
+			})
+			itemsBytes += relayPackedItemOverhead + len(m.payload)
+		}
+
+		if len(items) == 0 {
+			break
+		}
+		var body []byte
+		if len(items) == 1 && (len(acks) == 0 || len(items[0].payload) > 0xFFFF) {
+			body = encodeRelayData(items[0].kind, items[0].seq, items[0].payload)
+		} else {
+			body = encodeRelayPacked(acks, items)
+		}
+		frame := encodeRelayFrame(id, body)
+		p.rate.onPacketSent(len(frame))
+		if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame); err != nil {
+			if errors.Is(err, ErrClosed) && firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			p.packetsSent++
+			p.bytesSent += uint64(len(frame))
+		}
+	}
+
+	if !p.hasQueued(now) {
+		p.rate.markIdle()
+	}
+	return firstErr
 }
 
 // pumpLocked drains the inner transport, then sends due acknowledgements and retransmissions.
@@ -406,7 +778,20 @@ func (rt *RelayTransport) pumpLocked() {
 	slices.Sort(ids)
 	for _, id := range ids {
 		p := rt.peers[id]
-		rt.deliverBufferedLocked(id, p)
+		rt.deliverBufferedLocked(id, p, now)
+		if rt.paced {
+			_ = rt.flushPeerLocked(id, p, now)
+			if p.shouldSendIdleAck(now, udpAckDelay, udpAckEveryN) {
+				if next, mask, ok := p.takeAck(); ok {
+					ackFrame := encodeRelayFrame(id, encodeRelayAck(next, mask))
+					if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, ackFrame); err == nil {
+						p.packetsSent++
+						p.bytesSent += uint64(len(ackFrame))
+					}
+				}
+			}
+			continue
+		}
 		if next, mask, ok := p.takeAck(); ok {
 			ackFrame := encodeRelayFrame(id, encodeRelayAck(next, mask))
 			if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, ackFrame); err == nil {
@@ -468,7 +853,7 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 		}
 		p.packetsRecv++
 		p.bytesRecv += uint64(len(frame))
-		rt.reliableLocked(from, p, binary.BigEndian.Uint32(body[1:5]), body[relayDataHeader:], body[0]&relayBodyFlagCompressed)
+		rt.reliableLocked(from, p, binary.BigEndian.Uint32(body[1:5]), body[relayDataHeader:], body[0]&relayBodyFlagCompressed, now)
 	case relayBodyAck:
 		if len(body) != relayAckSize {
 			return
@@ -478,6 +863,55 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 		res := p.ack(binary.BigEndian.Uint32(body[1:5]), binary.BigEndian.Uint64(body[5:13]), now)
 		for range res.firstAcked {
 			p.relLoss.record(false)
+		}
+		if rt.paced {
+			if res.hasRTT {
+				p.rate.onRTT(now, res.lastRTT)
+			}
+			if res.ackedBytes > 0 {
+				p.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+			}
+		}
+	case relayBodyPacked:
+		acks, items, ok := decodeRelayPacked(body)
+		if !ok {
+			return
+		}
+		p.packetsRecv++
+		p.bytesRecv += uint64(len(frame))
+		for _, a := range acks {
+			res := p.ack(a.Next, a.Mask, now)
+			for range res.firstAcked {
+				p.relLoss.record(false)
+			}
+			if rt.paced {
+				if res.hasRTT {
+					p.rate.onRTT(now, res.lastRTT)
+				}
+				if res.ackedBytes > 0 {
+					p.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+				}
+			}
+		}
+		for _, it := range items {
+			switch it.kind {
+			case relayBodyUnreliable, relayBodyUnreliable | relayBodyFlagCompressed:
+				p.unrelLoss.record(it.seq)
+				var payload []byte
+				if (it.kind & relayBodyFlagCompressed) != 0 {
+					inflated, err := DecompressPayload(it.payload, rt.compression.effectiveMaxInflated(MaxRelayPayload))
+					if err != nil {
+						rt.inbox.refuseDecompression()
+						continue
+					}
+					payload = inflated
+				} else {
+					payload = slices.Clone(it.payload)
+				}
+				rt.inbox.push(Packet{From: from, Channel: ChannelUnreliable, Payload: payload, Seq: it.seq})
+			case relayBodyReliable, relayBodyReliable | relayBodyFlagCompressed:
+				rt.reliableLocked(from, p, it.seq, it.payload, it.kind&relayBodyFlagCompressed, now)
+			}
 		}
 	}
 }
@@ -523,15 +957,15 @@ func (rt *RelayTransport) deliverReliableLocked(from PeerID, seq uint32, data []
 }
 
 // reliableLocked accepts a reliable message, delivering it and any buffered successors in order.
-func (rt *RelayTransport) reliableLocked(from PeerID, p *relayPeer, seq uint32, payload []byte, flags byte) {
-	p.receiveFlags(seq, payload, flags, relayMaxBuffered, func(s uint32, data []byte, f byte, fromOOO bool) bool {
+func (rt *RelayTransport) reliableLocked(from PeerID, p *relayPeer, seq uint32, payload []byte, flags byte, now time.Time) {
+	p.receiveFlagsAt(seq, payload, flags, relayMaxBuffered, now, func(s uint32, data []byte, f byte, fromOOO bool) bool {
 		return rt.deliverReliableLocked(from, s, data, f, fromOOO)
 	})
 }
 
 // deliverBufferedLocked delivers a peer's buffered messages that follow the last one delivered, while its reliable inbox has room. A sender never resends a message the receiver reported as buffered, so pumpLocked calls it again after Recv has made room, and a message held back by the cap is still delivered.
-func (rt *RelayTransport) deliverBufferedLocked(from PeerID, p *relayPeer) {
-	p.drainBufferedFlags(func(s uint32, data []byte, f byte, _ bool) bool {
+func (rt *RelayTransport) deliverBufferedLocked(from PeerID, p *relayPeer, now time.Time) {
+	p.drainBufferedFlagsAt(now, func(s uint32, data []byte, f byte, _ bool) bool {
 		return rt.deliverReliableLocked(from, s, data, f, true)
 	})
 }

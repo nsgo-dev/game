@@ -40,12 +40,16 @@ const (
 	UDPDatagramTypeServerPing UDPDatagramType = 190
 	// Client-to-server RTT probe reply echoing timestamp_ns (0xBF).
 	UDPDatagramTypeClientPong UDPDatagramType = 191
+	// Client-to-server packed datagram carrying piggybacked acknowledgements and one or more coalesced items (0xC0).
+	UDPDatagramTypePacked UDPDatagramType = 192
+	// Server-to-client packed datagram carrying piggybacked acknowledgements and one or more coalesced items (0xC1).
+	UDPDatagramTypeServerPacked UDPDatagramType = 193
 )
 
 // Valid reports whether v is a declared UDPDatagramType value.
 func (v UDPDatagramType) Valid() bool {
 	switch v {
-	case UDPDatagramTypeData, UDPDatagramTypeServerData, UDPDatagramTypePing, UDPDatagramTypePong, UDPDatagramTypeBye, UDPDatagramTypePeerData, UDPDatagramTypeKick, UDPDatagramTypeReliable, UDPDatagramTypeServerReliable, UDPDatagramTypeAck, UDPDatagramTypeServerAck, UDPDatagramTypeFragment, UDPDatagramTypeServerFragment, UDPDatagramTypeServerPing, UDPDatagramTypeClientPong:
+	case UDPDatagramTypeData, UDPDatagramTypeServerData, UDPDatagramTypePing, UDPDatagramTypePong, UDPDatagramTypeBye, UDPDatagramTypePeerData, UDPDatagramTypeKick, UDPDatagramTypeReliable, UDPDatagramTypeServerReliable, UDPDatagramTypeAck, UDPDatagramTypeServerAck, UDPDatagramTypeFragment, UDPDatagramTypeServerFragment, UDPDatagramTypeServerPing, UDPDatagramTypeClientPong, UDPDatagramTypePacked, UDPDatagramTypeServerPacked:
 		return true
 	default:
 		return false
@@ -313,3 +317,190 @@ func (m *UDPPingPayload) AppendWire(dst []byte) []byte { return AppendUDPPingPay
 
 // DecodeWire decodes one UDPPingPayload from src into m without heap allocations once slices have capacity.
 func (m *UDPPingPayload) DecodeWire(src []byte) (int, error) { return DecodeUDPPingPayload(src, m) }
+
+// UDPPackedAck is one per-channel cumulative plus 64-bit SACK entry carried inside UDPPackedPayload.
+type UDPPackedAck struct {
+	Channel uint8
+	Next    uint32
+	Mask    uint64
+}
+
+// AppendUDPPackedAck encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPPackedAck(dst []byte, m *UDPPackedAck) []byte {
+	dst = append(dst, byte(m.Channel))
+	dst = binary.BigEndian.AppendUint32(dst, uint32(m.Next))
+	dst = binary.BigEndian.AppendUint64(dst, uint64(m.Mask))
+	return dst
+}
+
+// DecodeUDPPackedAck decodes one UDPPackedAck from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPPackedAck(src []byte, m *UDPPackedAck) (int, error) {
+	off := 0
+	if len(src)-off < 1 {
+		return 0, ErrShortBuffer
+	}
+	m.Channel = src[off]
+	off++
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.Next = binary.BigEndian.Uint32(src[off : off+4])
+	off += 4
+	if len(src)-off < 8 {
+		return 0, ErrShortBuffer
+	}
+	m.Mask = binary.BigEndian.Uint64(src[off : off+8])
+	off += 8
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPPackedAck) AppendWire(dst []byte) []byte { return AppendUDPPackedAck(dst, m) }
+
+// DecodeWire decodes one UDPPackedAck from src into m without heap allocations once slices have capacity.
+func (m *UDPPackedAck) DecodeWire(src []byte) (int, error) { return DecodeUDPPackedAck(src, m) }
+
+// UDPPackedItem is one framed sub-datagram inside UDPPackedPayload.
+type UDPPackedItem struct {
+	Type    UDPDatagramType
+	Channel uint8
+	Body    []byte
+}
+
+// AppendUDPPackedItem encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPPackedItem(dst []byte, m *UDPPackedItem) []byte {
+	dst = AppendUDPDatagramType(dst, m.Type)
+	dst = append(dst, byte(m.Channel))
+	dst = binary.BigEndian.AppendUint16(dst, uint16(len(m.Body)))
+	dst = append(dst, m.Body...)
+	return dst
+}
+
+// DecodeUDPPackedItem decodes one UDPPackedItem from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPPackedItem(src []byte, m *UDPPackedItem) (int, error) {
+	off := 0
+	{
+		n, err := DecodeUDPDatagramType(src[off:], &m.Type)
+		if err != nil {
+			return 0, err
+		}
+		off += n
+	}
+	if len(src)-off < 1 {
+		return 0, ErrShortBuffer
+	}
+	m.Channel = src[off]
+	off++
+	{
+		var rawLen uint64
+		if len(src)-off < 2 {
+			return 0, ErrShortBuffer
+		}
+		rawLen = uint64(binary.BigEndian.Uint16(src[off : off+2]))
+		off += 2
+		if rawLen > uint64(len(src)-off) {
+			return 0, ErrShortBuffer
+		}
+		blen := int(rawLen)
+		if blen == 0 {
+			m.Body = m.Body[:0]
+		} else {
+			m.Body = append(m.Body[:0], src[off:off+blen]...)
+		}
+		off += blen
+	}
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPPackedItem) AppendWire(dst []byte) []byte { return AppendUDPPackedItem(dst, m) }
+
+// DecodeWire decodes one UDPPackedItem from src into m without heap allocations once slices have capacity.
+func (m *UDPPackedItem) DecodeWire(src []byte) (int, error) { return DecodeUDPPackedItem(src, m) }
+
+// UDPPackedPayload is the decrypted payload of a UDP packed or server_packed datagram (0xC0 / 0xC1) carrying piggybacked acknowledgements and coalesced items.
+type UDPPackedPayload struct {
+	Acks  []UDPPackedAck
+	Items []UDPPackedItem
+}
+
+// AppendUDPPackedPayload encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendUDPPackedPayload(dst []byte, m *UDPPackedPayload) []byte {
+	dst = append(dst, byte(len(m.Acks)))
+	for i := range m.Acks {
+		dst = AppendUDPPackedAck(dst, &m.Acks[i])
+	}
+	dst = append(dst, byte(len(m.Items)))
+	for i := range m.Items {
+		dst = AppendUDPPackedItem(dst, &m.Items[i])
+	}
+	return dst
+}
+
+// DecodeUDPPackedPayload decodes one UDPPackedPayload from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeUDPPackedPayload(src []byte, m *UDPPackedPayload) (int, error) {
+	off := 0
+	{
+		var rawCount uint64
+		if len(src)-off < 1 {
+			return 0, ErrShortBuffer
+		}
+		rawCount = uint64(src[off])
+		off++
+		if rawCount > uint64(len(src)-off)/13 {
+			return 0, ErrShortBuffer
+		}
+		count := int(rawCount)
+		if count == 0 {
+			m.Acks = m.Acks[:0]
+		} else {
+			if cap(m.Acks) < count {
+				m.Acks = make([]UDPPackedAck, count)
+			} else {
+				m.Acks = m.Acks[:count]
+			}
+			for i := 0; i < count; i++ {
+				n, err := DecodeUDPPackedAck(src[off:], &m.Acks[i])
+				if err != nil {
+					return 0, err
+				}
+				off += n
+			}
+		}
+	}
+	{
+		var rawCount uint64
+		if len(src)-off < 1 {
+			return 0, ErrShortBuffer
+		}
+		rawCount = uint64(src[off])
+		off++
+		if rawCount > uint64(len(src)-off)/4 {
+			return 0, ErrShortBuffer
+		}
+		count := int(rawCount)
+		if count == 0 {
+			m.Items = m.Items[:0]
+		} else {
+			if cap(m.Items) < count {
+				m.Items = make([]UDPPackedItem, count)
+			} else {
+				m.Items = m.Items[:count]
+			}
+			for i := 0; i < count; i++ {
+				n, err := DecodeUDPPackedItem(src[off:], &m.Items[i])
+				if err != nil {
+					return 0, err
+				}
+				off += n
+			}
+		}
+	}
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *UDPPackedPayload) AppendWire(dst []byte) []byte { return AppendUDPPackedPayload(dst, m) }
+
+// DecodeWire decodes one UDPPackedPayload from src into m without heap allocations once slices have capacity.
+func (m *UDPPackedPayload) DecodeWire(src []byte) (int, error) { return DecodeUDPPackedPayload(src, m) }

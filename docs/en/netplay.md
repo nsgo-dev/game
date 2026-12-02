@@ -20,7 +20,7 @@ Every transport implements the same non-blocking `Transport` interface (`Send`, 
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | In-memory deterministic tests with configurable `Latency`, `Jitter`, `LossRate`, `DuplicateRate`, `Channels`, and `Seed`. |
 | `ListenHost` / `ListenServerTransport` / `ListenLocalTransport` | `NewListenHost` | Wraps any server `Transport` (`UDPServer`, `WebSocketServer`, `WebTransportServer`, or loopback) with an in-process local player peer so the host plays on its own server with no socket overhead. |
 
-`UDPServer` and `UDPClient` support `ChannelReliableOrdered` (plus extra reliable lanes) directly over UDP using cumulative and 64-bit selective acknowledgements with an RFC 6298 retransmission timeout, so `LockstepSession` and `RollbackSession` run directly on `UDPServer`/`UDPClient` without a relay. Raw peer-to-peer `UDPTransport` has no retransmission and still refuses reliable channels with `ErrUnsupportedChannel`. Neither UDP sessions nor the relay's reliable layer pace or coalesce yet: every datagram leaves at once, bounded by the reliable window, MTU fragmentation, and inbox limits. [`Pacer`](#congestion-pacing-and-piggyback-acknowledgements) is the building block for that work.
+`UDPServer` and `UDPClient` support `ChannelReliableOrdered` (plus extra reliable lanes) directly over UDP using cumulative and 64-bit selective acknowledgements with an RFC 6298 retransmission timeout, 3-SACK fast retransmit, piggybacked ACKs, small-message coalescing, and per-peer delay/rate congestion pacing (`Auth.Congestion`, `DialOptions.Congestion`), so `LockstepSession` and `RollbackSession` run directly on `UDPServer`/`UDPClient` without a relay. `RelayTransport` supports the same congestion pacing, coalescing, and piggybacked ACKs when `RelayTransportConfig.Congestion` (or `SetCongestionConfig`) is configured. Raw peer-to-peer `UDPTransport` has no retransmission and still refuses reliable channels with `ErrUnsupportedChannel`. See [`Congestion pacing and piggyback acknowledgements`](#congestion-pacing-and-piggyback-acknowledgements).
 
 ### Channels, lanes and UDP MTU fragmentation
 
@@ -65,6 +65,8 @@ hub.Advance(60 * time.Millisecond)
 pkt, ok := clientTx.Recv()
 _, _ = pkt, ok
 ```
+
+`LoopbackConfig` also accepts `Bandwidth` (directional byte/s serialization rate), `MaxQueueBytes`, `MaxQueuePackets` (bottleneck tail-drop queue limits when `Bandwidth > 0`), and `ImpairReliable` (apply `LossRate`, `DuplicateRate`, `Jitter` reordering, and queue-overflow drops to reliable channels as well when testing transports that add reliability above `LoopbackHub`). All fields can be updated at runtime via `SetConfig`.
 
 ### WebTransport (unreliable browser transport)
 
@@ -209,13 +211,13 @@ type LinkReporter interface {
 }
 ```
 
-`LinkStats` reports smoothed round-trip time (`RTT`), RFC 6298 RTT variance (`RTTVar`), recent packet loss ratio in `[0, 1]` (`Loss`), and per-peer `BytesSent`, `BytesRecv`, `PacketsSent`, and `PacketsRecv` counters. It returns `false` when `peer` is not connected or the transport is closed.
+`LinkStats` reports smoothed round-trip time (`RTT`), RFC 6298 RTT variance (`RTTVar`), recent packet loss ratio in `[0, 1]` (`Loss`), per-peer `BytesSent`, `BytesRecv`, `PacketsSent`, and `PacketsRecv` counters, and pacing telemetry (`SendRate` in bytes/second, `QueuedBytes` waiting in the outbound pacing queue, and estimated `DrainTime`). It returns `false` when `peer` is not connected or the transport is closed.
 
 - **WebSocket (`WebSocketServer`, `WebSocketTransport`)**: Native peers measure RTT by sending an 8-byte monotonic ping token inside WebSocket control `Ping` frames and matching the echoed `Pong`. Browser clients (`js/wasm`), where the WebSocket API does not expose control frames, send periodic application-level ping frames (`0xFE`) that `WebSocketServer` echoes as `0xFF` without delivering them to `Recv`. Because WebSocket runs over TCP, `Loss` is `0`.
-- **UDP (`UDPServer`, `UDPClient`, `UDPTransport`)**: `UDPClient` captures an initial RTT sample from the handshake cookie round trip, and both `UDPClient` and `UDPServer` exchange periodic 8-byte monotonic ping tokens (encrypted inside sealed `udpPing`/`udpPong` and `udpServerPing`/`udpClientPong` frames) alongside reliable-channel ACK timings. Packet loss is estimated from a 256-packet sliding window of sequence-number gaps on received datagrams.
+- **UDP (`UDPServer`, `UDPClient`, `UDPTransport`)**: `UDPClient` captures an initial RTT sample from the handshake cookie round trip, and both `UDPClient` and `UDPServer` exchange periodic 8-byte monotonic ping tokens (encrypted inside sealed `udpPing`/`udpPong` and `udpServerPing`/`udpClientPong` frames) alongside reliable-channel ACK timings. Packet loss is estimated from a 256-packet sliding window of sequence-number gaps on received datagrams. `UDPServer` and `UDPClient` also populate `SendRate`, `QueuedBytes`, and `DrainTime` from each peer's pacer.
 - **WebTransport (`WebTransportServer`, `WebTransportTransport`)**: Measures RTT over periodic stream ping/pong frames (on both native and `js/wasm` peers) and tracks datagram loss from sequence-number gaps on `ChannelUnreliable`.
-- **Relay (`RelayTransport`)**: Exposes its existing RFC 6298 smoothed RTT and RTT variance together with combined unreliable-gap and reliable-retransmission loss.
-- **Loopback (`LoopbackTransport`)**: Reports `2 * Latency` as `RTT`, `(2/3) * Jitter` as `RTTVar`, and the sliding-window observed loss rate (falling back to the configured `LossRate` before packets are exchanged).
+- **Relay (`RelayTransport`)**: Exposes its RFC 6298 smoothed RTT and RTT variance together with combined unreliable-gap and reliable-retransmission loss, plus `SendRate`, `QueuedBytes`, and `DrainTime` when `Congestion` pacing is enabled.
+- **Loopback (`LoopbackTransport`)**: Reports `2 * Latency` as `RTT`, `(2/3) * Jitter` as `RTTVar`, the sliding-window observed loss rate (falling back to the configured `LossRate` before packets are exchanged), and `Bandwidth`/`QueuedBytes`/`DrainTime` when `LoopbackConfig.Bandwidth > 0`.
 
 `Router`, `SubTransport`, and `NewCaptureTransport` forward `LinkReporter` to their underlying transport. See [gamedebug](gamedebug.md#network-inspector) to render per-peer RTT and loss in the debug overlay, and [gameserver](gameserver.md#tls-origins-health-and-metrics) to export them to Prometheus with `gameserver.LinkCollector`.
 ## Connection handshake and reconnect
@@ -783,11 +785,13 @@ Pair `NewListenHost` with [`pkg/online/lan`](lan.md) to advertise the listen ser
 
 ### Congestion pacing and piggyback acknowledgements
 
-`netplay.Pacer` is a deterministic byte-rate building block for reliable endpoints; no transport uses it yet. `Enqueue` copies a message no larger than the MTU (`CongestionConfig.MTU`, framing included) into a queue; `Poll(now)` returns the datagrams due at `now`, spread over time at the current rate, with each reliable message coalesced with the reliable messages queued after it while they fit. Each message in a datagram carries a 2-byte big-endian length prefix, and `SplitDatagram` splits a received datagram back into messages. A pacer whose queue ran empty does not save the idle time for a burst.
+`UDPServer` and `UDPClient` pace, coalesce, and piggyback acknowledgements per peer by default using `Auth.Congestion` / `DialOptions.Congestion` (and runtime `SetCongestionConfig` / `CongestionConfig`); `RelayTransport` enables the same transport-level pacing when `RelayTransportConfig.Congestion` or `RelayTransport.SetCongestionConfig` is set with a non-zero `CongestionConfig`.
 
-Rates are bytes per second. `Acked(bytes)` raises the rate by an eighth of the acknowledged bytes and `Lost` cuts it to 70%, both within `CongestionConfig.RateMin` and `RateMax`; `DefaultCongestionConfig` starts at 256 KiB/s (about 2 Mbit/s) with 1200-byte datagrams. `Rate`, `QueueBytes` and `DrainTime` expose the backlog for link stats.
+- **Shared rate budget across reliable and unreliable channels**: Both reliable and unreliable traffic share the peer's byte-rate controller (`RateMin`..`RateMax`, `InitialRate` from `CongestionConfig`; `DefaultCongestionConfig` starts at `256 KiB/s` with bounds `32 KiB/s`..`8 MiB/s` and `1200`-byte MTU). When over budget, reliable segments queue and eventually fail with `ErrReliableBacklog` if the 1024-segment reliable window fills, while unreliable sends (`ChannelUnreliable` / `ChannelUnreliableSequenced`) exceeding `MaxUnreliableQueueBytes` (`max(8*MTU, rate/10)` when zero) follow `CongestionConfig.UnreliablePolicy`: `UnreliableDrop` (default, silent drop so stale snapshots do not build queue bloat) or `UnreliableRefuse` (returns `ErrCongestionBudget`).
+- **Coalescing, piggybacked ACKs, and 3-SACK fast retransmit**: Outbound packets coalesce small queued reliable messages (and up to one unreliable item) into packed datagrams (`udpPacked` `0xC0` / `udpServerPacked` `0xC1` on UDP sessions, `RelayPacked` `0x04` on relay) up to `MTU`, carrying per-lane cumulative + 64-bit selective ACK headers (`AckHeader`) on outgoing datagrams. Standalone ACK frames are sent only on out-of-order gaps, every 8 unacknowledged segments, or after a brief idle delay (`25 ms`) when no outgoing data piggybacks them. Three later SACKed segments trigger immediate fast retransmit without waiting for RFC 6298 RTO.
+- **Delay- and delivery-rate-aware control**: The internal rate controller tracks baseline `minRTT`, smoothed queuing delay, and windowed delivery-rate estimates alongside loss recovery so queues drain quickly without saturating bottleneck buffers, exposing `SendRate`, `QueuedBytes`, and `DrainTime` in `LinkStats`.
 
-`AckTracker` records reliable sequence arrivals and emits `AckHeader`: the next missing sequence and a 64-bit mask of later arrivals, 12 bytes encoded, small enough to piggyback on every outgoing datagram. When to send a standalone acknowledgement is the transport's policy. Neither type reads a clock or starts a goroutine; `Poll` takes the caller's fixed-step `time.Time`, so tests and replays drive exact timestamps.
+`netplay.Pacer`, `SplitDatagram`, `AckTracker`, and `AckHeader` remain exported as deterministic, allocation-conscious building blocks for callers driving explicit fixed-step `time.Time` schedules: `Pacer.Acked(bytes)` raises the rate by an eighth of acknowledged bytes, `Pacer.Lost()` cuts it to 70%, and an idle pacer never spends past idle time as a burst.
 
 ### Persisted resume tokens
 

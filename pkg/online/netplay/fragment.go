@@ -253,6 +253,7 @@ type reliableLane struct {
 	fragNext       uint16
 	fragCompressed bool
 	fragBuf        []byte
+	pending        []udpPendingRel
 }
 
 func (l *reliableLane) discardPartial(reasm *fragReassembler) {
@@ -266,12 +267,18 @@ func (l *reliableLane) discardPartial(reasm *fragReassembler) {
 	l.fragCompressed = false
 }
 
-// udpPeerState holds all per-peer reliable streams, unreliable-sequenced high-water marks, and fragment reassembly state shared by UDPServer (one per session) and UDPClient (one for the server). Its owner serializes access with its mutex.
+// udpPeerState holds all per-peer reliable streams, unreliable-sequenced high-water marks, fragment reassembly state, and per-peer pacing/congestion state shared by UDPServer (one per session) and UDPClient (one for the server). Its owner serializes access with its mutex.
 type udpPeerState struct {
-	lanes      map[Channel]*reliableLane
-	seqHigh    map[Channel]uint32
-	lastAckSeq map[Channel]uint32
-	reasm      fragReassembler
+	lanes            map[Channel]*reliableLane
+	seqHigh          map[Channel]uint32
+	lastAckSeq       map[Channel]uint32
+	reasm            fragReassembler
+	paced            bool
+	rate             rateController
+	unrelPending     []udpPendingUnrel
+	unrelQueuedBytes int64
+	relQueuedBytes   int64
+	relOrder         []Channel
 }
 
 func (st *udpPeerState) lane(ch Channel) *reliableLane {
@@ -750,7 +757,16 @@ func (st *udpPeerState) handleAck(ch Channel, aeadSeq uint32, pt []byte, cfg Cha
 		st.lastAckSeq[ch] = aeadSeq
 	}
 	if ln := st.lanes[ch]; ln != nil {
-		return ln.stream.ackMonotonic(next, mask, now)
+		res := ln.stream.ackMonotonic(next, mask, now)
+		if st.paced {
+			if res.hasRTT {
+				st.rate.onRTT(now, res.lastRTT)
+			}
+			if res.ackedBytes > 0 {
+				st.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+			}
+		}
+		return res
 	}
 	return ackResult{}
 }

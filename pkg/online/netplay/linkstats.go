@@ -14,6 +14,12 @@ type LinkStats struct {
 	RTT, RTTVar                                    time.Duration
 	Loss                                           float64
 	BytesSent, BytesRecv, PacketsSent, PacketsRecv uint64
+	// SendRate is the current congestion-controlled send rate in bytes per second (zero if the transport does not pace).
+	SendRate int64
+	// QueuedBytes is the payload bytes waiting in the peer's outbound pacing queue.
+	QueuedBytes int64
+	// DrainTime is how long QueuedBytes will take to leave at SendRate.
+	DrainTime time.Duration
 }
 
 // LinkReporter is implemented by every transport in this package:

@@ -298,6 +298,27 @@ func (ins *Inspector) tryDecodeRelay(payload []byte, requireKnownInner bool) ([]
 			}, true
 		}
 	}
+	if du.Message == "RelayPacked" {
+		if requireKnownInner {
+			itemsVal, _ := du.Fields.Get("items")
+			if items, ok := itemsVal.([]any); ok {
+				for _, rawItem := range items {
+					fields, ok := rawItem.(DecodedObject)
+					if !ok {
+						continue
+					}
+					plVal, _ := fields.Get("payload")
+					plBytes, _ := plVal.(WireBytes)
+					if len(plBytes) > 0 {
+						if _, decoded := ins.tryDecodeAppLayer(plBytes); !decoded {
+							return nil, false
+						}
+					}
+				}
+			}
+		}
+		return []DecodedLayer{frameLayer, bodyLayer}, true
+	}
 	return []DecodedLayer{frameLayer, bodyLayer}, true
 }
 

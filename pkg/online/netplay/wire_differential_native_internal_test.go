@@ -23,7 +23,7 @@ func FuzzWireUDPSealedDatagram(f *testing.F) {
 	types := []byte{
 		udpData, udpServerData, udpPing, udpPong, udpBye, udpPeerData, udpKick,
 		udpReliable, udpServerReliable, udpAck, udpServerAck, udpFragment, udpServerFragment,
-		udpServerPing, udpClientPong,
+		udpServerPing, udpClientPong, udpPacked, udpServerPacked,
 	}
 
 	f.Fuzz(func(t *testing.T, typIdx uint8, peer, seq uint32, rawCh uint8, payload []byte) {
@@ -35,7 +35,7 @@ func FuzzWireUDPSealedDatagram(f *testing.F) {
 		}
 		dir := udpDirClientToServer
 		switch typ {
-		case udpServerData, udpPong, udpKick, udpServerReliable, udpServerAck, udpServerFragment, udpServerPing:
+		case udpServerData, udpPong, udpKick, udpServerReliable, udpServerAck, udpServerFragment, udpServerPing, udpServerPacked:
 			dir = udpDirServerToClient
 		case udpPeerData:
 			dir = peer + 1
@@ -140,6 +140,30 @@ func FuzzWireUDPSealedDatagram(f *testing.F) {
 		var decPing wire.UDPPingPayload
 		if n, err := wire.DecodeUDPPingPayload(wantPing, &decPing); err != nil || n != len(wantPing) || decPing.TimestampNs != ts {
 			t.Fatalf("UDPPingPayload decode mismatch")
+		}
+
+		// Verify UDPPackedPayload against generated wire codec.
+		if len(payload) <= 0xFFFF {
+			wantPacked := encodeUDPPackedPayload(
+				nil,
+				[]udpPackedAck{{ch: ch, next: relSeq, mask: mask}},
+				[]udpPackedItem{{typ: udpReliable, rawCh: byte(ch), body: payload}},
+			)
+			gotPacked := wire.AppendUDPPackedPayload(nil, &wire.UDPPackedPayload{
+				Acks:  []wire.UDPPackedAck{{Channel: uint8(ch), Next: relSeq, Mask: mask}},
+				Items: []wire.UDPPackedItem{{Type: wire.UDPDatagramTypeReliable, Channel: uint8(ch), Body: payload}},
+			})
+			if !bytes.Equal(gotPacked, wantPacked) {
+				t.Fatalf("UDPPackedPayload encode mismatch: got %x, want %x", gotPacked, wantPacked)
+			}
+			var decPacked wire.UDPPackedPayload
+			if n, err := wire.DecodeUDPPackedPayload(wantPacked, &decPacked); err != nil || n != len(wantPacked) || len(decPacked.Acks) != 1 || len(decPacked.Items) != 1 || Channel(decPacked.Acks[0].Channel) != ch || decPacked.Acks[0].Next != relSeq || decPacked.Acks[0].Mask != mask || !bytes.Equal(decPacked.Items[0].Body, payload) {
+				t.Fatalf("UDPPackedPayload decode mismatch: err=%v n=%d/%d", err, n, len(wantPacked))
+			}
+			acks, items, ok := decodeUDPPackedPayload(wantPacked)
+			if !ok || len(acks) != 1 || len(items) != 1 || acks[0].ch != ch || acks[0].next != relSeq || acks[0].mask != mask || !bytes.Equal(items[0].body, payload) {
+				t.Fatalf("decodeUDPPackedPayload mismatch: ok=%v", ok)
+			}
 		}
 	})
 }

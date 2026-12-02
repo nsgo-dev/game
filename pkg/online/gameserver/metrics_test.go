@@ -178,9 +178,10 @@ func TestHealthCollectors(t *testing.T) {
 		UnreliableDropped: 2, ReliableRefused: 3, ReliableWarnings: 1,
 	}}))
 	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{
-		Latency:  25 * time.Millisecond,
-		Jitter:   6 * time.Millisecond,
-		LossRate: 0.1,
+		Latency:   25 * time.Millisecond,
+		Jitter:    6 * time.Millisecond,
+		LossRate:  0.1,
+		Bandwidth: 250000,
 	})
 	srvTx := hub.AddPeer(1)
 	cliTx := hub.AddPeer(2)
@@ -223,6 +224,9 @@ func TestHealthCollectors(t *testing.T) {
 	}
 	if got := labeledValue(t, samples, "nsgo_net_link_packets_recv_total", peerLabels); got != 1 {
 		t.Fatalf("link packets recv = %v, want 1", got)
+	}
+	if got := labeledValue(t, samples, "nsgo_net_link_send_rate_bytes_per_second", peerLabels); got != 250000 {
+		t.Fatalf("link send rate = %v, want 250000", got)
 	}
 	peer3Labels := map[string]string{"transport": "loop", "peer": "3"}
 	if got := labeledValue(t, samples, "nsgo_net_link_rtt_seconds", peer3Labels); math.Abs(got-0.05) > 1e-9 {

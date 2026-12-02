@@ -465,6 +465,50 @@ func fromYAMLUDPPingPayload(t *testing.T, n *yaml.Node) wire.UDPPingPayload {
 	return wire.UDPPingPayload{TimestampNs: f.u64(t, "timestampNs")}
 }
 
+func toYAMLUDPPackedPayload(m wire.UDPPackedPayload) yaml.Node {
+	acks := make([]*yaml.Node, len(m.Acks))
+	for i, a := range m.Acks {
+		acks[i] = nodePtr(yamlMap(
+			"channel", yamlUint(uint64(a.Channel)),
+			"next", yamlUint(uint64(a.Next)),
+			"mask", yamlBigUint(a.Mask),
+		))
+	}
+	items := make([]*yaml.Node, len(m.Items))
+	for i, it := range m.Items {
+		items[i] = nodePtr(yamlMap(
+			"type", yamlUint(uint64(it.Type)),
+			"channel", yamlUint(uint64(it.Channel)),
+			"body", yamlHex(it.Body),
+		))
+	}
+	return yamlMap("acks", yamlSeq(acks...), "items", yamlSeq(items...))
+}
+func fromYAMLUDPPackedPayload(t *testing.T, n *yaml.Node) wire.UDPPackedPayload {
+	f := asFieldMap(t, n)
+	ackNodes := f.seq(t, "acks")
+	acks := make([]wire.UDPPackedAck, len(ackNodes))
+	for i, an := range ackNodes {
+		af := asFieldMap(t, an)
+		acks[i] = wire.UDPPackedAck{
+			Channel: uint8(af.u64(t, "channel")),
+			Next:    uint32(af.u64(t, "next")),
+			Mask:    af.u64(t, "mask"),
+		}
+	}
+	itemNodes := f.seq(t, "items")
+	items := make([]wire.UDPPackedItem, len(itemNodes))
+	for i, in := range itemNodes {
+		itf := asFieldMap(t, in)
+		items[i] = wire.UDPPackedItem{
+			Type:    wire.UDPDatagramType(itf.u64(t, "type")),
+			Channel: uint8(itf.u64(t, "channel")),
+			Body:    itf.hexBytes(t, "body"),
+		}
+	}
+	return wire.UDPPackedPayload{Acks: acks, Items: items}
+}
+
 func toYAMLHandshakeMessage(m wire.HandshakeMessage) yaml.Node {
 	switch m.Tag {
 	case wire.HandshakeMessageTagHello:
@@ -571,6 +615,16 @@ func toYAMLRelayBody(m wire.RelayBody) yaml.Node {
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "unreliable_compressed", nodePtr(yamlMap("seq", yamlUint(uint64(m.UnreliableCompressed.Seq)), "payload", yamlHex(m.UnreliableCompressed.Payload))))
 	case wire.RelayBodyTagReliableCompressed:
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "reliable_compressed", nodePtr(yamlMap("seq", yamlUint(uint64(m.ReliableCompressed.Seq)), "payload", yamlHex(m.ReliableCompressed.Payload))))
+	case wire.RelayBodyTagPacked:
+		acks := make([]*yaml.Node, len(m.Packed.Acks))
+		for i, a := range m.Packed.Acks {
+			acks[i] = nodePtr(yamlMap("next", yamlUint(uint64(a.Next)), "mask", yamlBigUint(a.Mask)))
+		}
+		items := make([]*yaml.Node, len(m.Packed.Items))
+		for i, it := range m.Packed.Items {
+			items[i] = nodePtr(yamlMap("kind", yamlUint(uint64(it.Kind)), "seq", yamlUint(uint64(it.Seq)), "payload", yamlHex(it.Payload)))
+		}
+		return yamlMap("tag", yamlUint(uint64(m.Tag)), "packed", nodePtr(yamlMap("acks", yamlSeq(acks...), "items", yamlSeq(items...))))
 	default:
 		return yamlMap("tag", yamlUint(uint64(m.Tag)), "ack", nodePtr(yamlMap("next", yamlUint(uint64(m.Ack.Next)), "mask", yamlBigUint(m.Ack.Mask))))
 	}
@@ -596,6 +650,20 @@ func fromYAMLRelayBody(t *testing.T, n *yaml.Node) wire.RelayBody {
 		r := f.obj(t, "reliable_compressed")
 		m.ReliableCompressed.Seq = uint32(r.u64(t, "seq"))
 		m.ReliableCompressed.Payload = r.hexBytes(t, "payload")
+	case wire.RelayBodyTagPacked:
+		p := f.obj(t, "packed")
+		ackNodes := p.seq(t, "acks")
+		m.Packed.Acks = make([]wire.RelayAck, len(ackNodes))
+		for i, an := range ackNodes {
+			af := asFieldMap(t, an)
+			m.Packed.Acks[i] = wire.RelayAck{Next: uint32(af.u64(t, "next")), Mask: af.u64(t, "mask")}
+		}
+		itemNodes := p.seq(t, "items")
+		m.Packed.Items = make([]wire.RelayPackedItem, len(itemNodes))
+		for i, in := range itemNodes {
+			itf := asFieldMap(t, in)
+			m.Packed.Items[i] = wire.RelayPackedItem{Kind: uint8(itf.u64(t, "kind")), Seq: uint32(itf.u64(t, "seq")), Payload: itf.hexBytes(t, "payload")}
+		}
 	case wire.RelayBodyTagAck:
 		a := f.obj(t, "ack")
 		m.Ack.Next = uint32(a.u64(t, "next"))
@@ -1128,6 +1196,17 @@ func vectorCodecs() map[string]vectorCodec {
 				return n, toYAMLUDPPingPayload(m), err
 			},
 		},
+		"UDPPackedPayload": {
+			encode: func(t *testing.T, n *yaml.Node) []byte {
+				m := fromYAMLUDPPackedPayload(t, n)
+				return wire.AppendUDPPackedPayload(nil, &m)
+			},
+			decode: func(t *testing.T, raw []byte) (int, yaml.Node, error) {
+				var m wire.UDPPackedPayload
+				n, err := wire.DecodeUDPPackedPayload(raw, &m)
+				return n, toYAMLUDPPackedPayload(m), err
+			},
+		},
 		"HandshakeMessage": {
 			encode: func(t *testing.T, n *yaml.Node) []byte {
 				m := fromYAMLHandshakeMessage(t, n)
@@ -1655,6 +1734,8 @@ func generateAllGoldenVectors(t *testing.T) {
 		wire.UDPDatagramTypeServerFragment,
 		wire.UDPDatagramTypeServerPing,
 		wire.UDPDatagramTypeClientPong,
+		wire.UDPDatagramTypePacked,
+		wire.UDPDatagramTypeServerPacked,
 	} {
 		var m wire.UDPSealedDatagram
 		m.Type = dt
@@ -1676,6 +1757,13 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeVector(t, codecs, "udp_ack_sample", "UDPAckPayload", toYAMLUDPAckPayload(wire.UDPAckPayload{Next: 100, Mask: 0x0102030405060708})),
 		makeVector(t, codecs, "udp_fragment_sample", "UDPFragmentPayload", toYAMLUDPFragmentPayload(wire.UDPFragmentPayload{MsgID: 77, FragIndex: 1, FragCount: 3, Data: extraBytes(20)})),
 		makeVector(t, codecs, "udp_ping_timestamp", "UDPPingPayload", toYAMLUDPPingPayload(wire.UDPPingPayload{TimestampNs: 0x0102030405060708})),
+		makeVector(t, codecs, "udp_packed_sample", "UDPPackedPayload", toYAMLUDPPackedPayload(wire.UDPPackedPayload{
+			Acks: []wire.UDPPackedAck{{Channel: 0, Next: 42, Mask: 0x05}},
+			Items: []wire.UDPPackedItem{
+				{Type: wire.UDPDatagramTypeReliable, Channel: 0, Body: []byte{0, 0, 0, 1, 0, 0, 0, 1, 'h', 'i'}},
+				{Type: wire.UDPDatagramTypeData, Channel: 1, Body: []byte("u")},
+			},
+		})),
 	)
 	udpVec.Invalid = []invalidVector{
 		{Name: "sealed_short", Type: "UDPSealedDatagram", Hex: "b100000001", Error: "short_buffer"},
@@ -1752,11 +1840,21 @@ func generateAllGoldenVectors(t *testing.T) {
 		makeVector(t, codecs, "body_reliable_compressed", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagReliableCompressed, ReliableCompressed: wire.RelayReliable{Seq: 99, Payload: []byte{0x03, 0x00}}})),
 		makeVector(t, codecs, "body_ack_above_2p53", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagAck, Ack: wire.RelayAck{Next: 77, Mask: 0xfedcba9876543211}})),
 		makeVector(t, codecs, "body_ack_max_u64", "RelayBody", toYAMLRelayBody(wire.RelayBody{Tag: wire.RelayBodyTagAck, Ack: wire.RelayAck{Next: 0, Mask: math.MaxUint64}})),
+		makeVector(t, codecs, "body_packed", "RelayBody", toYAMLRelayBody(wire.RelayBody{
+			Tag: wire.RelayBodyTagPacked,
+			Packed: wire.RelayPacked{
+				Acks: []wire.RelayAck{{Next: 10, Mask: 0x03}},
+				Items: []wire.RelayPackedItem{
+					{Kind: 2, Seq: 11, Payload: []byte("one")},
+					{Kind: 2, Seq: 12, Payload: []byte("two")},
+				},
+			},
+		})),
 	)
 	relayVec.Invalid = []invalidVector{
 		{Name: "frame_bad_version", Type: "RelayFrame", Hex: "0200000001", Error: "invalid_const"},
 		{Name: "members_bad_kind", Type: "RelayMembers", Hex: "09000000010000", Error: "invalid_const"},
-		{Name: "body_bad_tag", Type: "RelayBody", Hex: "0400000001", Error: "invalid_tag"},
+		{Name: "body_bad_tag", Type: "RelayBody", Hex: "0500000001", Error: "invalid_tag"},
 	}
 	writeYAMLFile(t, filepath.Join(vecDir, "relay.yaml"), relayVec)
 

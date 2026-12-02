@@ -20,7 +20,7 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate`、`DuplicateRate`、`Channels` 与 `Seed`。 |
 | `ListenHost` / `ListenServerTransport` / `ListenLocalTransport` | `NewListenHost` | 包装任意服务端 `Transport`（`UDPServer`、`WebSocketServer`、`WebTransportServer` 或回环），在进程内加入本地房主对等端，让房主直接在自己的服务端上游玩且无本地套接字开销。 |
 
-`UDPServer` 与 `UDPClient` 已在 UDP 上原生实现端到端可靠有序通道（`ChannelReliableOrdered` 及额外可靠车道），采用累计确认 + 64 位选择性确认（SACK）与 RFC 6298 重传超时，因此 `LockstepSession` 与 `RollbackSession` 可以直接运行在 `UDPServer`/`UDPClient` 上而无需经过中继。原始点对点 `UDPTransport` 不做重传，仍会以 `ErrUnsupportedChannel` 拒绝可靠通道。UDP 会话和 relay 的可靠层目前都不做节流或合并：每个数据报都会立即发出，只受可靠窗口、MTU 分片与收件箱上限约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
+`UDPServer` 与 `UDPClient` 已在 UDP 上原生实现端到端可靠有序通道（`ChannelReliableOrdered` 及额外可靠车道），采用累计确认 + 64 位选择性确认（SACK）、RFC 6298 重传超时、3-SACK 快速重传、捎带确认、小消息合并与每对等端延迟/速率拥塞节流（`Auth.Congestion`、`DialOptions.Congestion`），因此 `LockstepSession` 与 `RollbackSession` 可以直接运行在 `UDPServer`/`UDPClient` 上而无需经过中继。`RelayTransport` 在配置了 `RelayTransportConfig.Congestion`（或调用 `SetCongestionConfig`）时也启用同样的拥塞节流、合并与捎带确认。原始点对点 `UDPTransport` 不做重传，仍会以 `ErrUnsupportedChannel` 拒绝可靠通道。参见 [`拥塞节流与捎带确认`](#拥塞节流与捎带确认)。
 
 ### 通道、独立车道与 UDP MTU 分片
 
@@ -65,6 +65,8 @@ hub.Advance(60 * time.Millisecond)
 pkt, ok := clientTx.Recv()
 _, _ = pkt, ok
 ```
+
+`LoopbackConfig` 还支持 `Bandwidth`（单向链路序列化字节速率上限，单位字节/秒）、`MaxQueueBytes`、`MaxQueuePackets`（`Bandwidth > 0` 时的瓶颈队尾丢弃阈值）以及 `ImpairReliable`（同时对可靠通道施加 `LossRate`、`DuplicateRate`、`Jitter` 乱序与队列溢出丢包，用于测试在 `LoopbackHub` 之上自行实现可靠性的传输层）。这些字段均可通过 `SetConfig` 在运行时更新。
 
 ### WebTransport（浏览器不可靠传输）
 
@@ -209,13 +211,13 @@ type LinkReporter interface {
 }
 ```
 
-`LinkStats` 报告平滑往返时延（`RTT`）、RFC 6298 RTT 方差（`RTTVar`）、`[0, 1]` 区间内的近期丢包率（`Loss`）以及每个对等端的 `BytesSent`、`BytesRecv`、`PacketsSent` 与 `PacketsRecv` 计数。当 `peer` 未连接或传输层已关闭时返回 `false`。
+`LinkStats` 报告平滑往返时延（`RTT`）、RFC 6298 RTT 方差（`RTTVar`）、`[0, 1]` 区间内的近期丢包率（`Loss`）、每个对等端的 `BytesSent`、`BytesRecv`、`PacketsSent` 与 `PacketsRecv` 计数，以及节流遥测（字节/秒发送速率 `SendRate`、出站节流队列待发负载字节 `QueuedBytes` 与预计排空时间 `DrainTime`）。当 `peer` 未连接或传输层已关闭时返回 `false`。
 
 - **WebSocket（`WebSocketServer`、`WebSocketTransport`）**：原生端在 WebSocket 控制 `Ping` 帧中发送 8 字节单调递增令牌，并匹配回显的 `Pong` 计算 RTT。浏览器端（`js/wasm`）无法直接访问控制帧，因此会定期发送应用层 ping 帧（`0xFE`），由 `WebSocketServer` 原样回显为 `0xFF` 且不送入 `Recv`。由于 WebSocket 运行在 TCP 之上，`Loss` 始终为 `0`。
-- **UDP（`UDPServer`、`UDPClient`、`UDPTransport`）**：`UDPClient` 在握手 cookie 往返阶段即可采集首个 RTT 样本，随后 `UDPClient` 与 `UDPServer` 在加密的 `udpPing`/`udpPong` 与 `udpServerPing`/`udpClientPong` 数据报中定期交换 8 字节单调令牌，并结合可靠通道 ACK 计时更新估计。丢包率通过接收数据报序列号空洞的 256 包滑动窗口估算。
+- **UDP（`UDPServer`、`UDPClient`、`UDPTransport`）**：`UDPClient` 在握手 cookie 往返阶段即可采集首个 RTT 样本，随后 `UDPClient` 与 `UDPServer` 在加密的 `udpPing`/`udpPong` 与 `udpServerPing`/`udpClientPong` 数据报中定期交换 8 字节单调令牌，并结合可靠通道 ACK 计时更新估计。丢包率通过接收数据报序列号空洞的 256 包滑动窗口估算。`UDPServer` 与 `UDPClient` 还会从各对等端的节流器填充 `SendRate`、`QueuedBytes` 与 `DrainTime`。
 - **WebTransport（`WebTransportServer`、`WebTransportTransport`）**：原生与 `js/wasm` 端均通过流上定期应用层 ping/pong 测量 RTT，并通过 `ChannelUnreliable` 数据报序列号空洞估算丢包率。
-- **中继（`RelayTransport`）**：直接暴露其现有的 RFC 6298 平滑 RTT 与方差，以及不可靠空洞与可靠重传合并的丢包率。
-- **回环（`LoopbackTransport`）**：以 `2 * Latency` 报告 `RTT`、以 `(2/3) * Jitter` 报告 `RTTVar`，并在滑动窗口中统计实际观测到的丢包率（收发前按配置的 `LossRate` 报告）。
+- **中继（`RelayTransport`）**：直接暴露其 RFC 6298 平滑 RTT 与方差，以及不可靠空洞与可靠重传合并的丢包率；启用 `Congestion` 节流时还会填充 `SendRate`、`QueuedBytes` 与 `DrainTime`。
+- **回环（`LoopbackTransport`）**：以 `2 * Latency` 报告 `RTT`、以 `(2/3) * Jitter` 报告 `RTTVar`，在滑动窗口中统计实际观测到的丢包率（收发前按配置的 `LossRate` 报告），并在 `LoopbackConfig.Bandwidth > 0` 时报告 `Bandwidth`/`QueuedBytes`/`DrainTime`。
 
 `Router`、`SubTransport` 与 `NewCaptureTransport` 均会将 `LinkReporter` 透传到底层传输层。配合 [gamedebug](gamedebug.md#网络检查面板) 可在调试浮层实时查看每个对等端的 RTT 与丢包，配合 [gameserver](gameserver.md#tlsorigin健康检查与指标) 的 `gameserver.LinkCollector` 可导出到 Prometheus。
 ## 连接握手与重连
@@ -783,11 +785,13 @@ local.Poll()
 
 ### 拥塞节流与捎带确认
 
-`netplay.Pacer` 是供可靠端点使用的确定性字节速率基础组件，目前还没有传输使用它。`Enqueue` 把不超过 MTU（`CongestionConfig.MTU`，含分帧开销）的消息复制进队列；`Poll(now)` 返回在 `now` 时刻到期的数据报，按当前速率在时间上分散发送，每条可靠消息会与其后排队的可靠消息合并，直到放不下为止。数据报中的每条消息带 2 字节大端长度前缀，`SplitDatagram` 把收到的数据报拆回各条消息。队列清空后的空闲时间不会被攒成一次突发。
+`UDPServer` 与 `UDPClient` 默认通过 `Auth.Congestion` / `DialOptions.Congestion`（以及运行时的 `SetCongestionConfig` / `CongestionConfig`）按对等端启用拥塞节流、合并与捎带确认；`RelayTransport` 在配置非零 `RelayTransportConfig.Congestion` 或调用 `RelayTransport.SetCongestionConfig` 时启用同等的传输层节流。
 
-速率单位是字节每秒。`Acked(bytes)` 把速率提高确认字节数的八分之一，`Lost` 把速率降到 70%，两者都限制在 `CongestionConfig.RateMin` 与 `RateMax` 之间；`DefaultCongestionConfig` 从 256 KiB/s（约 2 Mbit/s）起步，数据报最大 1200 字节。`Rate`、`QueueBytes` 和 `DrainTime` 暴露积压情况，供链路统计使用。
+- **可靠与不可靠通道共享速率预算**：可靠与不可靠流量共享对等端的字节速率控制器（范围为 `RateMin`..`RateMax`，初始值 `InitialRate`；`DefaultCongestionConfig` 从 `256 KiB/s` 起步，范围为 `32 KiB/s`..`8 MiB/s`，MTU 为 `1200` 字节）。超出预算时，可靠分段排队等待并在 1024 分段窗口写满时返回 `ErrReliableBacklog`；不可靠发送（`ChannelUnreliable` / `ChannelUnreliableSequenced`）超过 `MaxUnreliableQueueBytes`（为零时取 `max(8*MTU, rate/10)`）则按 `CongestionConfig.UnreliablePolicy` 处理：`UnreliableDrop`（默认，静默丢弃以免陈旧快照堆积队列）或 `UnreliableRefuse`（返回 `ErrCongestionBudget`）。
+- **小包合并、捎带确认与 3-SACK 快速重传**：出站数据包会把排队的可靠小消息（及至多一条不可靠消息）合并成打包数据报（UDP 会话为 `udpPacked` `0xC0` / `udpServerPacked` `0xC1`，中继为 `RelayPacked` `0x04`），上限为 `MTU`，并在出站数据报上捎带各车道的累计确认 + 64 位 SACK 位图（`AckHeader`）。独立确认包仅在乱序空洞出现、每累积 8 个未确认分段，或空闲 25 ms 仍无出站流量可捎带时才发送。收到连续 3 个后续序号的 SACK 会立即触发快速重传，无需等待 RFC 6298 RTO 超时。
+- **基于排队延迟与交付速率的控制**：内部速率控制器同时追踪基准 `minRTT`、平滑排队延迟与滑动窗口交付速率估算，在不挤满瓶颈队列的前提下快速排空积压，并在 `LinkStats` 中暴露 `SendRate`、`QueuedBytes` 与 `DrainTime`。
 
-`AckTracker` 记录可靠序号的到达情况并生成 `AckHeader`：下一个缺失的序号和一个 64 位的后续到达掩码，编码后 12 字节，足够小，可以捎带在每个出站数据报上。何时发送独立确认由传输层决定。两者都不读取时钟、不创建协程；`Poll` 接受调用方固定步长提供的 `time.Time`，因此测试和回放可以驱动精确的时间戳。
+`netplay.Pacer`、`SplitDatagram`、`AckTracker` 与 `AckHeader` 仍作为确定性、低分配基础组件导出，供由固定步长 `time.Time` 驱动的调用方使用：`Pacer.Acked(bytes)` 将速率提高确认字节数的八分之一，`Pacer.Lost()` 降到 70%，队列清空后的空闲时间不会被攒成突发。
 
 ### 持久化恢复令牌
 

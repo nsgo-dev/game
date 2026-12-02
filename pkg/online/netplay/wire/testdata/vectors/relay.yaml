@@ -76,6 +76,22 @@ vectors:
       ack:
         next: 0
         mask: "18446744073709551615"
+  - name: body_packed
+    type: RelayBody
+    hex: "04010000000a000000000000000302020000000b00036f6e65020000000c000374776f"
+    value:
+      tag: 4
+      packed:
+        acks:
+          - next: 10
+            mask: "3"
+        items:
+          - kind: 2
+            seq: 11
+            payload: "6f6e65"
+          - kind: 2
+            seq: 12
+            payload: "74776f"
 invalid:
   - name: frame_bad_version
     type: RelayFrame
@@ -87,5 +103,5 @@ invalid:
     error: invalid_const
   - name: body_bad_tag
     type: RelayBody
-    hex: "0400000001"
+    hex: "0500000001"
     error: invalid_tag

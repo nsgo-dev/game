@@ -501,6 +501,7 @@ http.ListenAndServe(":8080", health)
 | `nsgo_net_inbox_unreliable_dropped_total`、`nsgo_net_inbox_reliable_refused_total`、`nsgo_net_inbox_reliable_warnings_total` | counter | `transport` | 传输层收件箱的丢弃、拒绝与积压告警计数 |
 | `nsgo_net_link_rtt_seconds`、`nsgo_net_link_rttvar_seconds`、`nsgo_net_link_loss_ratio` | gauge | `transport`、`peer` | 每个 peer 的平滑 RTT、RTT 方差与丢包率（`LinkCollector`） |
 | `nsgo_net_link_bytes_sent_total`、`nsgo_net_link_bytes_recv_total`、`nsgo_net_link_packets_sent_total`、`nsgo_net_link_packets_recv_total` | counter | `transport`、`peer` | 每个 peer 的字节与包计数器（`LinkCollector`） |
+| `nsgo_net_link_send_rate_bytes_per_second`、`nsgo_net_link_queued_bytes`、`nsgo_net_link_drain_seconds` | gauge | `transport`、`peer` | 每个 peer 的节流发送速率、待发排队字节数与预计排空时间（`LinkCollector`） |
 
 `Health` 通过 `servicehealth` 包响应这三个端点，账号、云存档和排行榜守护进程也用它提供各自的端点（见[健康检查与指标](backend-deploy.md#健康检查与指标)），因此每个服务对探针、请求方法和未知路径的响应都一致。
 

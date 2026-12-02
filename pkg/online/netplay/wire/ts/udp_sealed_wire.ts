@@ -34,6 +34,10 @@ export const UDPDatagramType = {
   ServerPing: 190,
   // Client-to-server RTT probe reply echoing timestamp_ns (0xBF).
   ClientPong: 191,
+  // Client-to-server packed datagram carrying piggybacked acknowledgements and one or more coalesced items (0xC0).
+  Packed: 192,
+  // Server-to-client packed datagram carrying piggybacked acknowledgements and one or more coalesced items (0xC1).
+  ServerPacked: 193,
 } as const;
 export type UDPDatagramType = (typeof UDPDatagramType)[keyof typeof UDPDatagramType];
 
@@ -54,6 +58,8 @@ export function isValidUDPDatagramType(v: number): v is UDPDatagramType {
     case UDPDatagramType.ServerFragment:
     case UDPDatagramType.ServerPing:
     case UDPDatagramType.ClientPong:
+    case UDPDatagramType.Packed:
+    case UDPDatagramType.ServerPacked:
       return true;
     default:
       return false;
@@ -220,5 +226,123 @@ export function encodeUDPPingPayload(m: UDPPingPayload, w: Writer): void {
 
 export function decodeUDPPingPayload(r: Reader, m: UDPPingPayload): void {
   m.timestampNs = r.readU64(false);
+}
+
+// UDPPackedAck is one per-channel cumulative plus 64-bit SACK entry carried inside UDPPackedPayload.
+export interface UDPPackedAck {
+  channel: number;
+  next: number;
+  mask: bigint;
+}
+
+export function createUDPPackedAck(): UDPPackedAck {
+  return {
+    channel: 0,
+    next: 0,
+    mask: 0n,
+  };
+}
+
+export function encodeUDPPackedAck(m: UDPPackedAck, w: Writer): void {
+  w.writeU8(m.channel);
+  w.writeU32(m.next, false);
+  w.writeU64(m.mask, false);
+}
+
+export function decodeUDPPackedAck(r: Reader, m: UDPPackedAck): void {
+  m.channel = r.readU8();
+  m.next = r.readU32(false);
+  m.mask = r.readU64(false);
+}
+
+// UDPPackedItem is one framed sub-datagram inside UDPPackedPayload.
+export interface UDPPackedItem {
+  type: UDPDatagramType;
+  channel: number;
+  body: Uint8Array;
+}
+
+export function createUDPPackedItem(): UDPPackedItem {
+  return {
+    type: UDPDatagramType.Data,
+    channel: 0,
+    body: EMPTY_BYTES,
+  };
+}
+
+export function encodeUDPPackedItem(m: UDPPackedItem, w: Writer): void {
+  encodeUDPDatagramType(m.type, w);
+  w.writeU8(m.channel);
+  w.writeU16(m.body.byteLength, false);
+  w.writeBytes(m.body);
+}
+
+export function decodeUDPPackedItem(r: Reader, m: UDPPackedItem): void {
+  m.type = decodeUDPDatagramType(r);
+  m.channel = r.readU8();
+  {
+    const blen = r.readU16(false);
+    if (blen > r.remaining()) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    m.body = r.readBytes(blen);
+  }
+}
+
+// UDPPackedPayload is the decrypted payload of a UDP packed or server_packed datagram (0xC0 / 0xC1) carrying piggybacked acknowledgements and coalesced items.
+export interface UDPPackedPayload {
+  acks: UDPPackedAck[];
+  items: UDPPackedItem[];
+}
+
+export function createUDPPackedPayload(): UDPPackedPayload {
+  return {
+    acks: [],
+    items: [],
+  };
+}
+
+export function encodeUDPPackedPayload(m: UDPPackedPayload, w: Writer): void {
+  w.writeU8(m.acks.length);
+  for (let i = 0; i < m.acks.length; i++) {
+    encodeUDPPackedAck(m.acks[i]!, w);
+  }
+  w.writeU8(m.items.length);
+  for (let i = 0; i < m.items.length; i++) {
+    encodeUDPPackedItem(m.items[i]!, w);
+  }
+}
+
+export function decodeUDPPackedPayload(r: Reader, m: UDPPackedPayload): void {
+  {
+    const count = r.readU8();
+    if (count > Math.floor(r.remaining() / 13)) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    for (let i = 0; i < count; i++) {
+      let elem = m.acks[i];
+      if (elem === undefined) {
+        elem = createUDPPackedAck();
+        m.acks[i] = elem;
+      }
+      decodeUDPPackedAck(r, elem);
+    }
+    m.acks.length = count;
+  }
+  {
+    const count = r.readU8();
+    if (count > Math.floor(r.remaining() / 4)) {
+      throw new WireError("short_buffer", "wire: short buffer");
+    }
+    for (let i = 0; i < count; i++) {
+      let elem = m.items[i];
+      if (elem === undefined) {
+        elem = createUDPPackedItem();
+        m.items[i] = elem;
+      }
+      decodeUDPPackedItem(r, elem);
+    }
+    m.items.length = count;
+  }
 }
 

@@ -126,8 +126,10 @@ func InboxCollector(name string, r netplay.InboxReporter) func(io.Writer) {
 // per-peer link quality metrics from tx when tx implements netplay.LinkReporter:
 // nsgo_net_link_rtt_seconds, nsgo_net_link_rttvar_seconds,
 // nsgo_net_link_loss_ratio, nsgo_net_link_bytes_sent_total,
-// nsgo_net_link_bytes_recv_total, nsgo_net_link_packets_sent_total and
-// nsgo_net_link_packets_recv_total, each labeled transport="name",peer="<id>".
+// nsgo_net_link_bytes_recv_total, nsgo_net_link_packets_sent_total,
+// nsgo_net_link_packets_recv_total, nsgo_net_link_send_rate_bytes_per_second,
+// nsgo_net_link_queued_bytes and nsgo_net_link_drain_seconds, each labeled
+// transport="name",peer="<id>".
 func LinkCollector(name string, tx netplay.Transport) func(io.Writer) {
 	return func(w io.Writer) {
 		if tx == nil {
@@ -191,6 +193,21 @@ func LinkCollector(name string, tx netplay.Transport) func(io.Writer) {
 		fmt.Fprintf(w, "# TYPE nsgo_net_link_packets_recv_total counter\n")
 		for _, row := range rows {
 			fmt.Fprintf(w, "nsgo_net_link_packets_recv_total{%s} %d\n", row.labels, row.stats.PacketsRecv)
+		}
+		fmt.Fprintf(w, "# HELP nsgo_net_link_send_rate_bytes_per_second Current paced send rate in bytes per second for a peer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_send_rate_bytes_per_second gauge\n")
+		for _, row := range rows {
+			fmt.Fprintf(w, "nsgo_net_link_send_rate_bytes_per_second{%s} %d\n", row.labels, row.stats.SendRate)
+		}
+		fmt.Fprintf(w, "# HELP nsgo_net_link_queued_bytes Outbound bytes queued in the peer's pacer.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_queued_bytes gauge\n")
+		for _, row := range rows {
+			fmt.Fprintf(w, "nsgo_net_link_queued_bytes{%s} %d\n", row.labels, row.stats.QueuedBytes)
+		}
+		fmt.Fprintf(w, "# HELP nsgo_net_link_drain_seconds Estimated time to drain queued outbound bytes at the current send rate.\n")
+		fmt.Fprintf(w, "# TYPE nsgo_net_link_drain_seconds gauge\n")
+		for _, row := range rows {
+			fmt.Fprintf(w, "nsgo_net_link_drain_seconds{%s} %s\n", row.labels, servicehealth.FormatFloat(row.stats.DrainTime.Seconds()))
 		}
 	}
 }

@@ -284,6 +284,32 @@ func FuzzWireRelay(f *testing.F) {
 		if n, err := wire.DecodeRelayBody(wantAck, &decAck); err != nil || n != len(wantAck) || decAck.Ack.Next != seq || decAck.Ack.Mask != mask {
 			t.Fatalf("RelayAck decode mismatch: err=%v n=%d dec=%+v", err, n, decAck)
 		}
+
+		// RelayBody: Packed.
+		if len(payload) <= 0xFFFF {
+			wantPacked := encodeRelayPacked(
+				[]AckHeader{{Next: seq, Mask: mask}},
+				[]relayPackedItem{{kind: relayBodyReliable, seq: seq + 1, payload: payload}},
+			)
+			gotPacked := wire.AppendRelayBody(nil, &wire.RelayBody{
+				Tag: wire.RelayBodyTagPacked,
+				Packed: wire.RelayPacked{
+					Acks:  []wire.RelayAck{{Next: seq, Mask: mask}},
+					Items: []wire.RelayPackedItem{{Kind: relayBodyReliable, Seq: seq + 1, Payload: payload}},
+				},
+			})
+			if !bytes.Equal(gotPacked, wantPacked) {
+				t.Fatalf("RelayPacked encode mismatch: got %x, want %x", gotPacked, wantPacked)
+			}
+			var decPacked wire.RelayBody
+			if n, err := wire.DecodeRelayBody(wantPacked, &decPacked); err != nil || n != len(wantPacked) || decPacked.Tag != wire.RelayBodyTagPacked || len(decPacked.Packed.Acks) != 1 || len(decPacked.Packed.Items) != 1 || decPacked.Packed.Acks[0].Next != seq || decPacked.Packed.Acks[0].Mask != mask || !bytes.Equal(decPacked.Packed.Items[0].Payload, payload) {
+				t.Fatalf("RelayPacked decode mismatch: err=%v n=%d/%d", err, n, len(wantPacked))
+			}
+			acks, items, ok := decodeRelayPacked(wantPacked)
+			if !ok || len(acks) != 1 || len(items) != 1 || acks[0].Next != seq || acks[0].Mask != mask || items[0].seq != seq+1 || !bytes.Equal(items[0].payload, payload) {
+				t.Fatalf("decodeRelayPacked mismatch: ok=%v", ok)
+			}
+		}
 	})
 }
 

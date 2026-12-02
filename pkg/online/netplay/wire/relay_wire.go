@@ -251,6 +251,149 @@ func (m *RelayAck) AppendWire(dst []byte) []byte { return AppendRelayAck(dst, m)
 // DecodeWire decodes one RelayAck from src into m without heap allocations once slices have capacity.
 func (m *RelayAck) DecodeWire(src []byte) (int, error) { return DecodeRelayAck(src, m) }
 
+// RelayPackedItem is one framed end-to-end message inside RelayPacked.
+type RelayPackedItem struct {
+	Kind    uint8
+	Seq     uint32
+	Payload []byte
+}
+
+// AppendRelayPackedItem encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendRelayPackedItem(dst []byte, m *RelayPackedItem) []byte {
+	dst = append(dst, byte(m.Kind))
+	dst = binary.BigEndian.AppendUint32(dst, uint32(m.Seq))
+	dst = binary.BigEndian.AppendUint16(dst, uint16(len(m.Payload)))
+	dst = append(dst, m.Payload...)
+	return dst
+}
+
+// DecodeRelayPackedItem decodes one RelayPackedItem from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeRelayPackedItem(src []byte, m *RelayPackedItem) (int, error) {
+	off := 0
+	if len(src)-off < 1 {
+		return 0, ErrShortBuffer
+	}
+	m.Kind = src[off]
+	off++
+	if len(src)-off < 4 {
+		return 0, ErrShortBuffer
+	}
+	m.Seq = binary.BigEndian.Uint32(src[off : off+4])
+	off += 4
+	{
+		var rawLen uint64
+		if len(src)-off < 2 {
+			return 0, ErrShortBuffer
+		}
+		rawLen = uint64(binary.BigEndian.Uint16(src[off : off+2]))
+		off += 2
+		if rawLen > uint64(len(src)-off) {
+			return 0, ErrShortBuffer
+		}
+		blen := int(rawLen)
+		if blen == 0 {
+			m.Payload = m.Payload[:0]
+		} else {
+			m.Payload = append(m.Payload[:0], src[off:off+blen]...)
+		}
+		off += blen
+	}
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayPackedItem) AppendWire(dst []byte) []byte { return AppendRelayPackedItem(dst, m) }
+
+// DecodeWire decodes one RelayPackedItem from src into m without heap allocations once slices have capacity.
+func (m *RelayPackedItem) DecodeWire(src []byte) (int, error) { return DecodeRelayPackedItem(src, m) }
+
+// RelayPacked carries optional piggybacked acknowledgements and one or more coalesced peer messages following tag 0x04.
+type RelayPacked struct {
+	Acks  []RelayAck
+	Items []RelayPackedItem
+}
+
+// AppendRelayPacked encodes m onto dst in wire format without allocating when dst has capacity.
+func AppendRelayPacked(dst []byte, m *RelayPacked) []byte {
+	dst = append(dst, byte(len(m.Acks)))
+	for i := range m.Acks {
+		dst = AppendRelayAck(dst, &m.Acks[i])
+	}
+	dst = append(dst, byte(len(m.Items)))
+	for i := range m.Items {
+		dst = AppendRelayPackedItem(dst, &m.Items[i])
+	}
+	return dst
+}
+
+// DecodeRelayPacked decodes one RelayPacked from src into caller-owned storage m without heap allocations once slices have capacity.
+func DecodeRelayPacked(src []byte, m *RelayPacked) (int, error) {
+	off := 0
+	{
+		var rawCount uint64
+		if len(src)-off < 1 {
+			return 0, ErrShortBuffer
+		}
+		rawCount = uint64(src[off])
+		off++
+		if rawCount > uint64(len(src)-off)/12 {
+			return 0, ErrShortBuffer
+		}
+		count := int(rawCount)
+		if count == 0 {
+			m.Acks = m.Acks[:0]
+		} else {
+			if cap(m.Acks) < count {
+				m.Acks = make([]RelayAck, count)
+			} else {
+				m.Acks = m.Acks[:count]
+			}
+			for i := 0; i < count; i++ {
+				n, err := DecodeRelayAck(src[off:], &m.Acks[i])
+				if err != nil {
+					return 0, err
+				}
+				off += n
+			}
+		}
+	}
+	{
+		var rawCount uint64
+		if len(src)-off < 1 {
+			return 0, ErrShortBuffer
+		}
+		rawCount = uint64(src[off])
+		off++
+		if rawCount > uint64(len(src)-off)/7 {
+			return 0, ErrShortBuffer
+		}
+		count := int(rawCount)
+		if count == 0 {
+			m.Items = m.Items[:0]
+		} else {
+			if cap(m.Items) < count {
+				m.Items = make([]RelayPackedItem, count)
+			} else {
+				m.Items = m.Items[:count]
+			}
+			for i := 0; i < count; i++ {
+				n, err := DecodeRelayPackedItem(src[off:], &m.Items[i])
+				if err != nil {
+					return 0, err
+				}
+				off += n
+			}
+		}
+	}
+	return off, nil
+}
+
+// AppendWire encodes m onto dst in wire format without allocating when dst has capacity.
+func (m *RelayPacked) AppendWire(dst []byte) []byte { return AppendRelayPacked(dst, m) }
+
+// DecodeWire decodes one RelayPacked from src into m without heap allocations once slices have capacity.
+func (m *RelayPacked) DecodeWire(src []byte) (int, error) { return DecodeRelayPacked(src, m) }
+
 const (
 	// Unreliable peer datagram (0x01).
 	RelayBodyTagUnreliable uint8 = 1
@@ -258,6 +401,8 @@ const (
 	RelayBodyTagReliable uint8 = 2
 	// Cumulative + 64-bit SACK acknowledgment (0x03).
 	RelayBodyTagAck uint8 = 3
+	// Piggybacked acknowledgements and coalesced messages (0x04).
+	RelayBodyTagPacked uint8 = 4
 	// Raw deflate-compressed unreliable peer datagram (0x81).
 	RelayBodyTagUnreliableCompressed uint8 = 129
 	// Raw deflate-compressed reliable ordered peer segment (0x82).
@@ -270,6 +415,7 @@ type RelayBody struct {
 	Unreliable           RelayUnreliable
 	Reliable             RelayReliable
 	Ack                  RelayAck
+	Packed               RelayPacked
 	UnreliableCompressed RelayUnreliable
 	ReliableCompressed   RelayReliable
 }
@@ -284,6 +430,8 @@ func AppendRelayBody(dst []byte, m *RelayBody) []byte {
 		dst = AppendRelayReliable(dst, &m.Reliable)
 	case RelayBodyTagAck:
 		dst = AppendRelayAck(dst, &m.Ack)
+	case RelayBodyTagPacked:
+		dst = AppendRelayPacked(dst, &m.Packed)
 	case RelayBodyTagUnreliableCompressed:
 		dst = AppendRelayUnreliable(dst, &m.UnreliableCompressed)
 	case RelayBodyTagReliableCompressed:
@@ -317,6 +465,12 @@ func DecodeRelayBody(src []byte, m *RelayBody) (int, error) {
 		return off + n, nil
 	case RelayBodyTagAck:
 		n, err := DecodeRelayAck(src[off:], &m.Ack)
+		if err != nil {
+			return 0, err
+		}
+		return off + n, nil
+	case RelayBodyTagPacked:
+		n, err := DecodeRelayPacked(src[off:], &m.Packed)
 		if err != nil {
 			return 0, err
 		}

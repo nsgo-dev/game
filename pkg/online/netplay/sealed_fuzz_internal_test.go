@@ -53,6 +53,7 @@ func FuzzUDPReliableAndFragmentDatagrams(f *testing.F) {
 	f.Add(uint8(udpAck), uint8(ChannelReliableOrdered), encodeUDPAckPayload(1, 0x05))
 	f.Add(uint8(udpFragment), uint8(ChannelUnreliable), encodeUDPFragmentPayload(7, 0, 3, []byte("frag0")))
 	f.Add(uint8(udpServerFragment), uint8(ChannelUnreliableSequenced), encodeUDPFragmentPayload(9, 1, 2, []byte("frag1")))
+	f.Add(uint8(udpPacked), uint8(ChannelReliableOrdered), encodeUDPPackedPayload(nil, []udpPackedAck{{ch: ChannelReliableOrdered, next: 2, mask: 0x05}}, []udpPackedItem{{typ: udpReliable, rawCh: byte(ChannelReliableOrdered), body: encodeUDPReliablePayload(1, 0, 1, []byte("packed"))}}))
 	f.Add(uint8(udpData), uint8(ChannelUnreliableSequenced), []byte("seq-data"))
 	f.Add(uint8(udpReliable), uint8(ChannelReliableOrdered), []byte{})
 	f.Add(uint8(udpAck), uint8(ChannelReliableOrdered), make([]byte, udpAckPayloadSize-1))
@@ -103,10 +104,41 @@ func FuzzUDPReliableAndFragmentDatagrams(f *testing.F) {
 				_ = st.handleReliableCompressed(ch, payload, compressed, 2, cfg, udpDirServerToClient, 2, udpServerAck, &sendSeq, &cipher, maxReasm, nil, nil, func(Packet) bool { return true })
 			case udpAck, udpServerAck:
 				st.handleAck(ch, 1, payload, cfg, now)
+			case udpPacked:
+				st.handlePacked(1, payload, 2, cfg, now, maxReasm, udpData, udpReliable, udpFragment, nil, nil, func(Packet) bool { return true })
+			case udpServerPacked:
+				st.handlePacked(1, payload, 2, cfg, now, maxReasm, udpServerData, udpServerReliable, udpServerFragment, nil, nil, func(Packet) bool { return true })
 			}
 		})
 		if held := st.partialBytes(); held > maxReasm {
 			t.Fatalf("udpPeerState held %d partial bytes (> cap %d)", held, maxReasm)
 		}
+	})
+}
+
+func FuzzDecodePackedHeaders(f *testing.F) {
+	f.Add(encodeUDPPackedPayload(nil, []udpPackedAck{{ch: ChannelReliableOrdered, next: 12, mask: 0x15}}, []udpPackedItem{{typ: udpReliable, rawCh: byte(ChannelReliableOrdered), body: []byte("abc")}}))
+	f.Add(encodeRelayPacked([]AckHeader{{Next: 9, Mask: 0x03}}, []relayPackedItem{{kind: relayBodyReliable, seq: 9, payload: []byte("xyz")}}))
+	f.Add([]byte{1, 0})
+	f.Add([]byte{relayBodyPacked, 1, 0})
+	f.Add([]byte{})
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		fuzztest.CheckAlloc(t, "decodeUDPPackedPayload", len(data), 16, 1<<20, func() {
+			if acks, items, ok := decodeUDPPackedPayload(data); ok {
+				rt := encodeUDPPackedPayload(nil, acks, items)
+				if !bytes.Equal(rt, data) {
+					t.Fatalf("UDPPackedPayload round-trip mismatch")
+				}
+			}
+		})
+		fuzztest.CheckAlloc(t, "decodeRelayPacked", len(data), 16, 1<<20, func() {
+			if acks, items, ok := decodeRelayPacked(data); ok {
+				rt := encodeRelayPacked(acks, items)
+				if !bytes.Equal(rt, data) {
+					t.Fatalf("RelayPacked round-trip mismatch")
+				}
+			}
+		})
 	})
 }
