@@ -192,6 +192,11 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/portmap` | Experimental | [portmap](portmap.md) |
 | `game/pkg/online/presence` | Experimental | [presence](presence.md) |
 | `game/pkg/online/realtime` | Experimental | [social](social.md) |
+| `game/pkg/online/realtime/client` | Experimental | [social](social.md) |
+| `game/pkg/online/realtime/pgstore` | Experimental | [social](social.md) |
+| `game/pkg/online/realtime/sqlitestore` | Experimental | [social](social.md) |
+| `game/pkg/online/realtime/sqlstore` | Experimental | [social](social.md) |
+| `game/pkg/online/realtime/storetest` | Experimental | [social](social.md) |
 | `game/pkg/online/records` | Experimental | [records](records.md) |
 | `game/pkg/online/servicehealth` | Experimental | [Deploying backend services](backend-deploy.md) |
 | `game/pkg/online/social` | Experimental | [social](social.md) |

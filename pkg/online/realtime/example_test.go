@@ -1,6 +1,7 @@
 package realtime_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -8,44 +9,48 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/realtime"
 )
 
-// A Store delivers a notification to an online account's subscribers and keeps the persistent ones for History.
-func ExampleStore() {
-	store := realtime.NewStore()
-	store.SetOnline("ana", true)
-	ch, unsubscribe := store.Subscribe("ana", 4)
-	defer unsubscribe()
+// A Service delivers notifications to connected sessions, stores persistent
+// notifications in its Store for cursor-paginated listing, and drops
+// non-persistent notifications for offline recipients.
+func ExampleService() {
+	ctx := context.Background()
+	svc, err := realtime.NewService(realtime.Config{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() { _ = svc.Close() }()
 
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	for _, code := range []string{"friend_request", "gift", "match_found"} {
-		n := realtime.Notification{To: "ana", Code: code, Content: json.RawMessage(`{"from":"ben"}`), Persistent: code != "match_found", Created: created}
-		if _, err := store.Notify(n); err != nil {
-			fmt.Println(err)
-			return
-		}
-	}
-	for range 3 {
-		n := <-ch
-		fmt.Println("live", n.ID, n.Code)
-	}
+	_, _ = svc.Notify(ctx, realtime.Notification{
+		To:         "ana",
+		Code:       realtime.CodeFriendRequest,
+		Subject:    "Friend request",
+		Sender:     "ben",
+		Content:    json.RawMessage(`{"from":"ben"}`),
+		Persistent: true,
+		Created:    created,
+	})
+	_, _ = svc.Notify(ctx, realtime.Notification{
+		To:         "ana",
+		Code:       100,
+		Subject:    "Match ping",
+		Persistent: false,
+		Created:    created,
+	})
 
-	// History lists the persistent notifications, newest first.
-	for _, n := range store.History("ana", 0, 0) {
-		fmt.Println("kept", n.ID, n.Code)
+	page, err := svc.ListNotifications(ctx, "ana", "", 10)
+	if err != nil {
+		fmt.Println(err)
+		return
 	}
-	fmt.Println(store.Delete("ana", 2))
-	fmt.Println(store.Delete("ana", 2))
-	fmt.Println(len(store.History("ana", 0, 0)))
-
-	_, err := store.Notify(realtime.Notification{To: "ana"})
-	fmt.Println(err)
+	for _, n := range page.Notifications {
+		fmt.Println("stored", n.ID, n.Code, n.Subject)
+	}
+	fmt.Println(svc.DeleteNotification(ctx, "ana", 1))
+	fmt.Println(svc.DeleteNotification(ctx, "ana", 1))
 	// Output:
-	// live 1 friend_request
-	// live 2 gift
-	// live 3 match_found
-	// kept 2 gift
-	// kept 1 friend_request
+	// stored 1 -1 Friend request
 	// <nil>
 	// realtime: notification not found
-	// 1
-	// realtime: invalid notification
 }

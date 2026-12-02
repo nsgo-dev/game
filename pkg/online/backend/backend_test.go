@@ -247,3 +247,34 @@ func TestMountNormalizesAndRejectsDuplicates(t *testing.T) {
 		t.Error("nil handler was accepted")
 	}
 }
+
+func TestMountRealtimeRoutesAndRejectsConflicts(t *testing.T) {
+	b := New(nil)
+	var gotPath string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := b.MountRealtime(nil); err == nil {
+		t.Fatal("nil realtime handler accepted")
+	}
+	if err := b.MountRealtime(h); err != nil {
+		t.Fatalf("MountRealtime: %v", err)
+	}
+	if err := b.MountRealtime(h); err == nil {
+		t.Fatal("duplicate MountRealtime accepted")
+	}
+	if err := b.Mount("/v1/socket", h); err == nil {
+		t.Fatal("colliding Mount(/v1/socket) accepted")
+	}
+	if err := b.Mount("/v1/notifications", h); err == nil {
+		t.Fatal("colliding Mount(/v1/notifications) accepted")
+	}
+	for _, target := range []string{"/v1/socket", "/v1/notifications", "/v1/notifications/42"} {
+		gotPath = ""
+		rec := serve(b, "GET", target, "", "")
+		if rec.Code != http.StatusNoContent || gotPath != target {
+			t.Fatalf("GET %s => status=%d path=%q", target, rec.Code, gotPath)
+		}
+	}
+}

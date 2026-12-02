@@ -117,7 +117,7 @@ NSGo Game 现已内置完整的服务端与客户端合规构件，无需引入�
 | `pkg/online/netplay` | 可用 | 纯 Go 实现的 UDP、WebSocket、WebTransport 与回环传输（含 `netplay/wire` 与 `netplay/roomstate`），无 Google 依赖。建议部署在已完成 ICP 备案的中国大陆服务器与域名上以保证连通性与延迟。 |
 | `pkg/online/portmap` | 部分可用 | 网关端口映射契约（`pkg/online/portmap`），无 Google 依赖；在游戏为目标平台安装 UPnP、NAT-PMP 或 PCP 提供方之前，`Open` 返回 `ErrUnsupported`。 |
 | `pkg/online/presence` | 不可用 | 仅限桌面端的丰富状态集成（Steam `ISteamFriends` 与 Discord 本地 IPC）；在 Android、iOS 与 Web 上返回 `ErrUnavailable`。无 Google 依赖（中国大陆桌面端 Steam 可用，Discord 通常不可达）。 |
-| `pkg/online/realtime` | 可用 | 纯服务端通知存储，向在线订阅者实时投递（`pkg/online/realtime`），无客户端或 Google 依赖。通过游戏自己的连接把通知送达设备，而不是 Firebase Cloud Messaging。 |
+| `pkg/online/realtime` | 可用 | 自部署实时 WebSocket、在线状态广播与持久通知收件箱（`pkg/online/realtime`，含 `client`、`sqlstore`、`sqlitestore`、`pgstore`、`storetest`）；原生与 Web 均为纯 Go 实现，无 Google 或 Firebase Cloud Messaging 依赖。 |
 | `pkg/online/records` | 可用 | 纯服务端版本化 JSON 记录（`pkg/online/records`），无客户端或 Google 依赖。 |
 | `pkg/online/servicehealth` | 可用 | 自托管守护进程和游戏服务器的纯服务端部署端点（`/healthz`、`/readyz`、Prometheus `/metrics`，`pkg/online/servicehealth`），无客户端或 Google 依赖。 |
 | `pkg/online/social` | 可用 | 纯服务端好友、屏蔽、群组、队伍与聊天（`pkg/online/social`），无客户端或 Google 依赖。 |

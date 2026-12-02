@@ -69,6 +69,9 @@ var notJSONFormats = map[string]string{
 	"physics3d":                         "decodes a ConvexHull's geometry inside WorldSnapshot, an in-memory/JSON world snapshot for Save/Restore and rollback netcode rather than a standalone file format, as physics3d.SnapshotVersion explains",
 	"online/backend":                    "decodes the JSON bodies of game RPC calls, which are data on the wire",
 	"online/presence":                   "decodes JSON frames of Discord's local IPC protocol, which are RPC messages on the wire",
+	"online/realtime":                   "decodes JSON WebSocket envelopes and HTTP notification bodies on the wire, not a standalone file format",
+	"online/realtime/client":            "decodes JSON WebSocket envelopes and HTTP notification inbox responses on the wire, not a standalone file format",
+	"online/realtime/pgstore":           "decodes JSON PostgreSQL LISTEN/NOTIFY bus events on the wire, not a standalone file format",
 	"online/storeverify":                "decodes Apple App Store StoreKit 2 JWS transaction, renewal info and Server Notifications V2 payloads, which are data on the wire",
 	"online/storeverify/wechatpay":      "decodes the Payload of WeChat's goods delivery pushes, which is data on the wire",
 	"online/liveops/analytics/pgstore":  "marshals and unmarshals JSONB properties columns inside PostgreSQL rather than a standalone file format",
@@ -329,6 +332,8 @@ var formatVersions = map[string]string{
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "",
 	"online/liveops/analytics/pgstore.SchemaVersion":     "",
+	"online/realtime/sqlstore.SchemaVersion":             "",
+	"online/realtime.ProtocolVersion":                    "",
 }
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
@@ -359,6 +364,8 @@ var notFormatVersions = map[string]string{
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",
+	"online/realtime/sqlstore.SchemaVersion":             "the version of the realtime notification SQLite or PostgreSQL schema, which lives in the database",
+	"online/realtime.ProtocolVersion":                    "the version of the realtime WebSocket JSON envelope on the wire rather than a file format; docs/en/social.md documents it",
 	"online/liveops/analytics/pgstore.SchemaVersion":     "the version of the analytics PostgreSQL schema, which lives in the database",
 }
 

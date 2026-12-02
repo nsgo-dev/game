@@ -168,7 +168,12 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/economy/storetest` | Experimental | Conformance test suite for `game/online/economy` stores |
 | `game/pkg/online/records` | Experimental | Server-authoritative JSON records (`Store`) per owner, collection and key with optimistic versions, read permissions and atomic `Tx` |
 | `game/pkg/online/social` | Experimental | Server-side social cores: friend and block `Graph`, `Groups` with roles, `Parties` with leader handover, moderated `Chat` channels |
-| `game/pkg/online/realtime` | Experimental | Account notifications (`Store`): live delivery to online subscribers and persistent history |
+| `game/pkg/online/realtime` | Experimental | Authenticated realtime WebSocket service (`Service`, `Handler`), versioned JSON envelope, online status fan-out with follow caps and friend auto-follow, persistent notification inbox (`Store`, `MemoryStore`), and cross-process `Bus` (`MemoryBus`) |
+| `game/pkg/online/realtime/client` | Experimental | Reconnecting native and `js/wasm` realtime WebSocket and HTTP notification inbox client with non-blocking game-loop `Poll`/`Drain` |
+| `game/pkg/online/realtime/pgstore` | Experimental | PostgreSQL persistent notification store (`Open`) and `LISTEN/NOTIFY` cross-replica `Bus` (`OpenBus`) over `pgx/v5` |
+| `game/pkg/online/realtime/sqlitestore` | Experimental | SQLite persistent notification store (`Open`) over `modernc.org/sqlite` |
+| `game/pkg/online/realtime/sqlstore` | Experimental | Shared `database/sql` persistent notification store for SQLite and PostgreSQL |
+| `game/pkg/online/realtime/storetest` | Experimental | Conformance contract test suite for `game/pkg/online/realtime` stores |
 | `game/pkg/online/lan` | Experimental | DNS-SD LAN game discovery (`Advertise`, `Browse`, `Advertisement.Update`/`SetPlayers`/`SetLobby`) with validated `Game` records, deterministic RFC 6763 TXT metadata, and `ErrDiscoveryUnavailable` on web |
 | `game/pkg/online/portmap` | Experimental | Gateway port-mapping contract (`Request`, `Mapping`, `Provider`) for player-hosted servers |
 | `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`, `Calendar`), versioned YAML holiday/workday calendar, 18-digit Resident ID validation (`ParseResidentID`), guest trial (`GuestPolicy`), fen spending caps (`SpendAllowedFen`, `SpendTracker`) |

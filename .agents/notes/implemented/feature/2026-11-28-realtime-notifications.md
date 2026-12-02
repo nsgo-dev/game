@@ -8,7 +8,7 @@ Online services had no common notification inbox or in-process delivery primitiv
 
 ## Decision
 
-`realtime.Store` tracks online state, persists notifications marked persistent, exposes cursor-friendly history and deletion, and fans out online notifications through bounded subscriptions. Socket authentication, SQL persistence, and cross-process Bus remain separate interfaces.
+`realtime.Store` originally provided an in-memory notification primitive; it has since been expanded into the full authenticated WebSocket service, SQL `Store` implementations, cross-process `Bus`, and native/web client described in [realtime socket envelope and inbox](2026-12-02-realtime-socket-envelope-and-inbox.md).
 
 ## Alternatives considered
 

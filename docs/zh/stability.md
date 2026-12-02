@@ -192,6 +192,11 @@
 | `game/pkg/online/portmap` | 实验性 | [portmap](portmap.md) |
 | `game/pkg/online/presence` | 实验性 | [presence](presence.md) |
 | `game/pkg/online/realtime` | 实验性 | [social](social.md) |
+| `game/pkg/online/realtime/client` | 实验性 | [social](social.md) |
+| `game/pkg/online/realtime/pgstore` | 实验性 | [social](social.md) |
+| `game/pkg/online/realtime/sqlitestore` | 实验性 | [social](social.md) |
+| `game/pkg/online/realtime/sqlstore` | 实验性 | [social](social.md) |
+| `game/pkg/online/realtime/storetest` | 实验性 | [social](social.md) |
 | `game/pkg/online/records` | 实验性 | [records](records.md) |
 | `game/pkg/online/servicehealth` | 实验性 | [部署后端服务](backend-deploy.md) |
 | `game/pkg/online/social` | 实验性 | [social](social.md) |

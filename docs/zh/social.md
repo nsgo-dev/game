@@ -1,6 +1,6 @@
 # 社交
 
-`online/social` 包含游戏服务社交功能的内存核心，`online/realtime` 则负责把相关通知送达玩家。二者都是服务器端代码：游戏客户端通过嵌入它们的服务访问，需要保留的数据由服务自行持久化。
+`online/social` 包含游戏服务社交功能的内存核心，`online/realtime` 提供经过鉴权的实时 WebSocket、在线状态广播和持久通知收件箱，`online/realtime/client` 则供原生端与 Web 端的 NSGo 游戏连接该服务。
 
 ## 队伍
 
@@ -20,4 +20,39 @@
 
 ## 实时通知
 
-`online/realtime.Store` 管理持久化和仅在线通知。持久通知会在离线时保留，在线订阅者可立即收到事件：`Subscribe` 返回一个带缓冲的通道和关闭它的函数，缓冲已满的订阅者会错过该事件，而不会阻塞发送方。
+`online/realtime.Service` 在 `GET /v1/socket` 为每个 `(account, device)` 提供一条经过鉴权的 WebSocket 连接，同时提供基于 HTTP 的持久通知收件箱（支持游标分页的 `GET /v1/notifications` 和 `DELETE /v1/notifications/{id}`）。可通过 `backend.Backend.MountRealtime(svc.Handler())` 直接挂载到组合后端的 `/v1/socket` 与 `/v1/notifications` 路由，或使用 `Mount` 挂载到自定义前缀下。
+
+### 握手鉴权与信封格式
+
+客户端在 WebSocket 握手阶段携带由 `Config.Verify` 校验的账号令牌：
+
+- 原生客户端通过 `Authorization: Bearer <token>` 请求头鉴权，并协商子协议 `nsgo-realtime.v1`。
+- 浏览器（`js/wasm`）客户端无法为 `WebSocket` 设置自定义 HTTP 头，因此通过 `Sec-WebSocket-Protocol` 携带 `realtime.EncodeAuthSubprotocol(token)` 与 `nsgo-realtime.v1`，服务端响应中仅返回 `nsgo-realtime.v1`。
+- 可选的 `?device=<id>` 查询参数或 `X-Device-ID` 请求头将连接绑定到 `(account, device)`。同一 `(account, device)` 的重复登录默认使用 `DuplicateReplaceOld`（以关闭码 `4000` 关闭旧连接），也可配置 `DuplicateRejectNew` 以 HTTP `409 Conflict` 拒绝新连接。
+
+所有消息均以 UTF-8 JSON 文本帧传输，采用严格校验的版本化信封 `{v, type, id, body}`（`v: 1`）：
+
+- 服务端到客户端：`welcome`、`notification`、`status`、`ack`、`error`。
+- 客户端到服务端：`follow`、`unfollow`、`status`、`ping`。
+
+### 在线状态与好友自动关注
+
+客户端通过 `follow` 和 `unfollow` 信封关注或取消关注其他账号（受 `Config.MaxFollow` 上限约束，默认 200），并通过 `status` 更新最长 128 字节（`MaxStatusBytes`）的状态文本。只要账号仍有至少一个设备在线，该账号即保持在线；上下线与状态变更会推送给本进程及跨副本的所有关注者。配置 `Config.Friends`（`FriendLister` 接口，可适配 `social.Graph` 或数据库好友存储）后，账号连入时会自动关注其好友并立即收到对方当前的在线状态。
+
+### 持久通知收件箱与 SQL 存储
+
+服务端代码通过 `Service.Notify(ctx, realtime.Notification{To, Code, Subject, Content, Sender, Persistent})` 发送通知：
+
+- 小于 `0` 的事件码保留给内置事件（`CodeFriendRequest = -1`、`CodeFriendAccepted = -2`、`CodeGroupJoinRequest = -3`、`CodeGroupJoinAccepted = -4`、`CodeTournamentRoundEnd = -5`、`CodeReward = -6`）；游戏自定义通知使用 `>= 0` 的事件码。
+- 当 `Persistent` 为 `true` 时，通知先写入 `Config.Store` 再实时推送，离线玩家之后可通过 `GET /v1/notifications?cursor=&limit=` 分页拉取，并仅能由收件人通过 `DELETE /v1/notifications/{id}` 删除。
+- 当 `Persistent` 为 `false` 时，通知仅推送给当前在线会话，收件人离线时直接丢弃。
+
+`MemoryStore` 在内存中保存持久通知；`online/realtime/sqlitestore`（基于纯 Go `modernc.org/sqlite`）与 `online/realtime/pgstore`（基于 `pgx/v5`）共用 `online/realtime/sqlstore` 中的表结构与查询，并全部通过 `online/realtime/storetest` 契约测试。
+
+### 跨进程总线
+
+在多副本部署中，`Service` 通过 `realtime.Bus` 分发实时通知、在线状态变更和重复会话踢出事件。默认使用进程内 `MemoryBus`；`pgstore.OpenBus(ctx, dsn, channel)` 基于已有 `pgx/v5` 依赖使用 PostgreSQL `LISTEN/NOTIFY`。超过 `MaxBusPayloadBytes` 的持久通知会以紧凑 ID 引用经总线广播，由接收副本从共享 SQL 存储加载完整内容后推送给本地连接。
+
+### 游戏客户端
+
+`online/realtime/client` 为原生与浏览器（`GOOS=js GOARCH=wasm`）上的 NSGo 游戏提供实时客户端。调用 `client.New` 与 `Start(ctx)` 在后台以指数退避维持连接；在游戏主循环的 `Update` 中非阻塞调用 `Poll()` 或 `Drain(fn)` 即可消费 `EventConnected`、`EventDisconnected`、`EventNotification`、`EventStatus` 和 `EventError`。`Follow`、`Unfollow` 与 `SetStatus` 会在重连后自动重放，`ListNotifications` 与 `DeleteNotification` 用于访问 HTTP 收件箱。

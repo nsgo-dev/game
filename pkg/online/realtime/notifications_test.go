@@ -1,82 +1,97 @@
-package realtime
+package realtime_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/nsgo-dev/game/pkg/online/realtime"
+	"github.com/nsgo-dev/game/pkg/online/realtime/storetest"
 )
 
-func TestPersistentOfflineAndOnlineDelivery(t *testing.T) {
-	s := NewStore()
-	s.SetOnline("a", false)
-	n, err := s.Notify(Notification{To: "a", Code: "gift", Persistent: true})
+func TestMemoryStoreContract(t *testing.T) {
+	storetest.Run(t, func(*testing.T) realtime.Store {
+		return realtime.NewMemoryStore()
+	})
+}
+
+func TestEnvelopeStrictCodec(t *testing.T) {
+	raw, err := realtime.EncodeEnvelope(realtime.TypeFollow, "req-1", realtime.FollowBody{Accounts: []string{"bob"}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("EncodeEnvelope: %v", err)
 	}
-	if len(s.History("a", 0, 10)) != 1 {
-		t.Fatal("missing")
+	env, err := realtime.DecodeEnvelope(raw)
+	if err != nil {
+		t.Fatalf("DecodeEnvelope: %v", err)
 	}
-	s.SetOnline("a", true)
-	ch, stop := s.Subscribe("a", 1)
-	defer stop()
-	_, _ = s.Notify(Notification{To: "a", Code: "ping"})
-	select {
-	case got := <-ch:
-		if got.Code != "ping" {
-			t.Fatal(got.Code)
+	if env.V != realtime.ProtocolVersion || env.Type != realtime.TypeFollow || env.ID != "req-1" {
+		t.Fatalf("envelope = %+v", env)
+	}
+	var body realtime.FollowBody
+	if err := realtime.DecodeBody(env.Body, &body); err != nil {
+		t.Fatalf("DecodeBody: %v", err)
+	}
+	if len(body.Accounts) != 1 || body.Accounts[0] != "bob" {
+		t.Fatalf("body = %+v", body)
+	}
+
+	// Refuse wrong version, unknown envelope fields, unknown body fields, and trailing JSON.
+	for _, bad := range []string{
+		`{"v":2,"type":"ping"}`,
+		`{"v":1,"type":"ping","extra":true}`,
+		`{"v":1,"type":""}`,
+		`{"v":1,"type":"ping"} {"v":1,"type":"ping"}`,
+	} {
+		if _, err := realtime.DecodeEnvelope([]byte(bad)); err == nil {
+			t.Errorf("DecodeEnvelope(%s) succeeded, want error", bad)
 		}
-	default:
-		t.Fatal("not delivered")
 	}
-	_ = n
-}
-
-func TestNonPersistentOfflineIsDroppedAndHistoryCursorDeletes(t *testing.T) {
-	s := NewStore()
-	s.SetOnline("a", false)
-	if _, err := s.Notify(Notification{To: "a", Code: "ping"}); err != nil {
-		t.Fatal(err)
-	}
-	n, err := s.Notify(Notification{To: "a", Code: "gift", Persistent: true, Content: []byte(`{"coins":1}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := s.History("a", n.ID, 10); len(got) != 0 {
-		t.Fatalf("history before cursor = %+v, want empty", got)
-	}
-	rows := s.History("a", 0, 10)
-	if len(rows) != 1 || rows[0].Code != "gift" {
-		t.Fatalf("history = %+v", rows)
-	}
-	if err := s.Delete("a", n.ID); err != nil {
-		t.Fatal(err)
-	}
-	if len(s.History("a", 0, 10)) != 0 {
-		t.Fatal("deleted notification remained in history")
+	if err := realtime.DecodeBody(json.RawMessage(`{"accounts":["bob"],"unknown":1}`), &body); err == nil {
+		t.Fatal("DecodeBody accepted unknown field")
 	}
 }
 
-func TestSubscribeStopIsIdempotentAndContentIsCopied(t *testing.T) {
-	s := NewStore()
-	s.SetOnline("a", true)
-	ch, stop := s.Subscribe("a", 1)
-	stop()
-	stop()
-	if _, open := <-ch; open {
-		t.Fatal("channel still open after stop")
+func TestReservedCodesAndValidation(t *testing.T) {
+	for _, code := range []int{
+		realtime.CodeFriendRequest,
+		realtime.CodeFriendAccepted,
+		realtime.CodeGroupJoinRequest,
+		realtime.CodeGroupJoinAccepted,
+		realtime.CodeTournamentRoundEnd,
+		realtime.CodeReward,
+	} {
+		if !realtime.IsReservedCode(code) {
+			t.Errorf("IsReservedCode(%d) = false, want true", code)
+		}
 	}
-	payload := json.RawMessage(`{"x":1}`)
-	if _, err := s.Notify(Notification{To: "a", Code: "x", Content: payload, Persistent: true}); err != nil {
-		t.Fatal(err)
+	for _, code := range []int{0, 1, 100} {
+		if realtime.IsReservedCode(code) {
+			t.Errorf("IsReservedCode(%d) = true, want false", code)
+		}
 	}
-	payload[5] = '2'
-	if got := s.History("a", 0, 1); len(got) != 1 || string(got[0].Content) != `{"x":1}` {
-		t.Fatalf("stored content = %+v, want the content as sent", got)
-	}
-}
 
-func TestNotifyRefusesInvalidContent(t *testing.T) {
-	s := NewStore()
-	if _, err := s.Notify(Notification{To: "a", Code: "x", Content: json.RawMessage(`{`)}); err == nil {
-		t.Fatal("invalid JSON content accepted")
+	if err := realtime.ValidateStatus(strings.Repeat("a", realtime.MaxStatusBytes)); err != nil {
+		t.Fatalf("128-byte status rejected: %v", err)
+	}
+	if err := realtime.ValidateStatus(strings.Repeat("a", realtime.MaxStatusBytes+1)); err == nil {
+		t.Fatal("129-byte status accepted")
+	}
+	if err := realtime.ValidateStatus("hello\nworld"); err == nil {
+		t.Fatal("status with newline accepted")
+	}
+	if err := realtime.ValidateStatus(string([]byte{0xff, 0xfe})); err == nil {
+		t.Fatal("invalid UTF-8 status accepted")
+	}
+
+	// Auth subprotocol round-trip for both token-safe JWTs and tokens needing base64url.
+	for _, tok := range []string{
+		"eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhbGljZSJ9.sig_123-abc",
+		"acct:alice/dev+1==",
+	} {
+		encoded := realtime.EncodeAuthSubprotocol(tok)
+		got, ok := realtime.ParseAuthSubprotocol(encoded)
+		if !ok || got != tok {
+			t.Fatalf("auth subprotocol round-trip(%q) -> %q -> (%q, %v)", tok, encoded, got, ok)
+		}
 	}
 }

@@ -111,19 +111,20 @@ func (e StatusError) Unwrap() error { return e.Err }
 
 // Backend is an embeddable service mux. Hooks and service-specific auth remain owned by the mounted handlers, while RPC authorization is supplied by the auth function given to New or NewWithOptions. Register mounts and RPCs before serving; registration is not safe to run concurrently with itself or with ServeHTTP.
 type Backend struct {
-	mux            *http.ServeMux
-	rpcMux         *http.ServeMux
-	auth           func(*http.Request) (Caller, error)
-	mounts         map[string]struct{}
-	rpcs           map[string]struct{}
-	before         []BeforeHook
-	after          []AfterHook
-	allowedOrigins map[string]bool
-	limiter        *rateLimiter
-	guestLimiter   *rateLimiter
-	guestPaths     map[string]struct{}
-	trustedProxies []netip.Prefix
-	now            func() time.Time
+	mux             *http.ServeMux
+	rpcMux          *http.ServeMux
+	auth            func(*http.Request) (Caller, error)
+	mounts          map[string]struct{}
+	rpcs            map[string]struct{}
+	realtimeMounted bool
+	before          []BeforeHook
+	after           []AfterHook
+	allowedOrigins  map[string]bool
+	limiter         *rateLimiter
+	guestLimiter    *rateLimiter
+	guestPaths      map[string]struct{}
+	trustedProxies  []netip.Prefix
+	now             func() time.Time
 }
 
 // New returns an empty backend with no allowed browser origins and no rate
@@ -227,8 +228,34 @@ func (b *Backend) Mount(prefix string, h http.Handler) error {
 	if _, exists := b.mounts[prefix]; exists {
 		return errors.New("backend: duplicate mount")
 	}
+	if b.realtimeMounted && (prefix == "/v1/socket/" || prefix == "/v1/notifications/") {
+		return errors.New("backend: duplicate mount")
+	}
 	b.mux.Handle(prefix, http.StripPrefix(strings.TrimSuffix(prefix, "/"), h))
 	b.mounts[prefix] = struct{}{}
+	return nil
+}
+
+// MountRealtime wires a realtime service handler (such as realtime.Service.Handler) directly onto the combined server's /v1/socket and /v1/notifications routes without stripping a prefix. Register it before serving; calling it with a nil handler, calling it twice, or colliding with an existing mount returns an error.
+func (b *Backend) MountRealtime(h http.Handler) error {
+	if b == nil || b.mux == nil || h == nil {
+		return errors.New("backend: invalid realtime mount")
+	}
+	if b.realtimeMounted {
+		return errors.New("backend: duplicate realtime mount")
+	}
+	if b.mounts != nil {
+		if _, ok := b.mounts["/v1/socket/"]; ok {
+			return errors.New("backend: duplicate mount")
+		}
+		if _, ok := b.mounts["/v1/notifications/"]; ok {
+			return errors.New("backend: duplicate mount")
+		}
+	}
+	b.mux.Handle("/v1/socket", h)
+	b.mux.Handle("/v1/notifications", h)
+	b.mux.Handle("/v1/notifications/", h)
+	b.realtimeMounted = true
 	return nil
 }
 

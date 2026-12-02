@@ -1,6 +1,6 @@
 # Social
 
-`online/social` holds the in-memory cores of a game service's social features, and `online/realtime` the notifications that carry them to players. Both are server-side code: a game client reaches them through the service that embeds them, and the service persists what it must keep.
+`online/social` holds the in-memory cores of a game service's social features, `online/realtime` serves the authenticated realtime WebSocket, online status fan-out, and persistent notification inbox, and `online/realtime/client` connects NSGo games to it on native targets and the web.
 
 ## Parties
 
@@ -20,4 +20,39 @@
 
 ## Realtime notifications
 
-`online/realtime.Store` models persistent and online-only notifications. Persistent notifications remain in history while offline, and online subscribers receive live events: `Subscribe` returns a buffered channel and a function that closes it, and a subscriber whose buffer is full misses the event rather than blocking the sender.
+`online/realtime.Service` serves one authenticated WebSocket per `(account, device)` at `GET /v1/socket` alongside the HTTP persistent notification inbox (`GET /v1/notifications` with cursor pagination and `DELETE /v1/notifications/{id}`). Mount it into the combined backend with `backend.Backend.MountRealtime(svc.Handler())` (or under a custom prefix with `Mount`).
+
+### Socket handshake and envelope
+
+Clients authenticate during the opening handshake with an account token verified by `Config.Verify`:
+
+- Native clients send `Authorization: Bearer <token>` and negotiate subprotocol `nsgo-realtime.v1`.
+- Browser (`js/wasm`) clients cannot attach custom HTTP headers to `WebSocket`; they pass the token via `Sec-WebSocket-Protocol` using `realtime.EncodeAuthSubprotocol(token)` alongside `nsgo-realtime.v1`, and the server replies with only `nsgo-realtime.v1`.
+- An optional `device` query parameter (`?device=<id>`) or `X-Device-ID` header binds one socket per `(account, device)`. Duplicate sessions on the same `(account, device)` either replace the older socket with close code `4000` (`DuplicateReplaceOld`, the default) or reject the new handshake with HTTP `409 Conflict` (`DuplicateRejectNew`).
+
+All messages travel as UTF-8 JSON text frames carrying a strict versioned envelope `{v, type, id, body}` (`v: 1`):
+
+- Server to client: `welcome`, `notification`, `status`, `ack`, `error`.
+- Client to server: `follow`, `unfollow`, `status`, `ping`.
+
+### Online status and auto-follow
+
+Clients send `follow` and `unfollow` envelopes (subject to `Config.MaxFollow`, default 200) and update their own short status text up to 128 bytes (`MaxStatusBytes`) with `status`. An account stays online while at least one device socket is active; transitions and status updates fan out to all followers on the local process and across replicas. Setting `Config.Friends` (a `FriendLister`, which adapts `social.Graph` or a database friend store) automatically follows an account's friends when its socket connects and immediately pushes their current online status.
+
+### Persistent notification inbox and SQL stores
+
+Server code sends notifications with `Service.Notify(ctx, realtime.Notification{To, Code, Subject, Content, Sender, Persistent})`:
+
+- Codes below `0` are reserved for built-in events (`CodeFriendRequest = -1`, `CodeFriendAccepted = -2`, `CodeGroupJoinRequest = -3`, `CodeGroupJoinAccepted = -4`, `CodeTournamentRoundEnd = -5`, `CodeReward = -6`). Game-defined notifications use codes `>= 0`.
+- When `Persistent` is true, the notification is saved in `Config.Store` before live delivery so offline recipients can retrieve it later with cursor pagination (`GET /v1/notifications?cursor=&limit=`) and delete it (`DELETE /v1/notifications/{id}`, recipient-only).
+- When `Persistent` is false, the notification is pushed only to currently connected sessions and dropped if the recipient is offline.
+
+`MemoryStore` keeps persistent notifications in memory; `online/realtime/sqlitestore` (SQLite via `modernc.org/sqlite`) and `online/realtime/pgstore` (PostgreSQL via `pgx/v5`) share the schema and queries in `online/realtime/sqlstore` and pass the contract suite in `online/realtime/storetest`.
+
+### Cross-process bus
+
+Across multiple backend replicas, `Service` distributes live notifications, online status transitions, and duplicate-session kicks through `realtime.Bus`. `MemoryBus` runs in-process by default; `pgstore.OpenBus(ctx, dsn, channel)` uses PostgreSQL `LISTEN/NOTIFY` with `pgx/v5` and no extra dependencies. Persistent notifications whose JSON exceeds `MaxBusPayloadBytes` are sent across the bus as compact ID references and loaded from the shared SQL store by receiving replicas.
+
+### Game client
+
+`online/realtime/client` connects NSGo games to `realtime.Service` on native targets and in the browser (`GOOS=js GOARCH=wasm`). Call `client.New` and `Start(ctx)` to maintain the socket with exponential reconnect backoff; inside the game loop's `Update`, call `Poll()` or `Drain(fn)` without blocking to consume `EventConnected`, `EventDisconnected`, `EventNotification`, `EventStatus`, and `EventError`. `Follow`, `Unfollow`, and `SetStatus` automatically replay after reconnects, and `ListNotifications` / `DeleteNotification` access the HTTP inbox.

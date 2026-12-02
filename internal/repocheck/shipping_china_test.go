@@ -63,6 +63,11 @@ var onlineHelperSubpackages = map[string]string{
 	"pkg/online/netplay/roomstate":                "pkg/online/netplay",
 	"pkg/online/netplay/wire":                     "pkg/online/netplay",
 	"pkg/online/netplay/worldsync":                "pkg/online/netplay",
+	"pkg/online/realtime/client":                  "pkg/online/realtime",
+	"pkg/online/realtime/pgstore":                 "pkg/online/realtime",
+	"pkg/online/realtime/sqlitestore":             "pkg/online/realtime",
+	"pkg/online/realtime/sqlstore":                "pkg/online/realtime",
+	"pkg/online/realtime/storetest":               "pkg/online/realtime",
 }
 
 func parseShippingChinaOnlineTable(lang string, content string) ([]onlinePackageRow, []string) {
@@ -247,6 +252,12 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 		"pkg/online/netplay/roomstate",
 		"pkg/online/netplay/wire",
 		"pkg/online/netplay/worldsync",
+		"pkg/online/realtime",
+		"pkg/online/realtime/client",
+		"pkg/online/realtime/pgstore",
+		"pkg/online/realtime/sqlitestore",
+		"pkg/online/realtime/sqlstore",
+		"pkg/online/realtime/storetest",
 	}
 
 	makeClean := func(t *testing.T) string {
@@ -265,6 +276,7 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 			"| `pkg/online/leaderboard/selfhost` | Works | Self-hosted. |",
 			"| `pkg/online/liveops` | Partial | Mixed. |",
 			"| `pkg/online/netplay` | Works | Pure Go. |",
+			"| `pkg/online/realtime` | Works | Self-hosted. |",
 			"",
 		}, "\n"))
 		write(dir, "docs/zh/shipping-china.md", strings.Join([]string{
@@ -280,6 +292,7 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 			"| `pkg/online/leaderboard/selfhost` | 可用 | 自部署。 |",
 			"| `pkg/online/liveops` | 部分可用 | 混合。 |",
 			"| `pkg/online/netplay` | 可用 | 纯 Go。 |",
+			"| `pkg/online/realtime` | 可用 | 自部署。 |",
 			"",
 		}, "\n"))
 		write(dir, "docs/en/shipping.md", "See [China](shipping-china.md).\n")
@@ -325,6 +338,7 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 			"| `pkg/online/leaderboard/selfhost` | 可用 | 自部署。 |",
 			"| `pkg/online/liveops` | 部分可用 | 混合。 |",
 			"| `pkg/online/netplay` | 可用 | 纯 Go。 |",
+			"| `pkg/online/realtime` | 可用 | 自部署。 |",
 			"",
 		}, "\n"))
 		problems, err := checkShippingChinaDocs(dir, allPkgs)

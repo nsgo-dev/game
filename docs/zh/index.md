@@ -112,7 +112,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `economy` | `github.com/nsgo-dev/game/pkg/online/economy` | [economy](economy.md) | 基于 `records.Tx` 的自托管服务端钱包与物品栏服务（`cmd/economyd`、`economy/sqlitestore`、`economy/pgstore`）：版本化 `economy.yaml`、幂等发放/消费/兑换、目录兑换、App Store 购买入账与退款撤销、只追加流水账本、运维接口与 `liveops.EconomyClient` |
 | `records` | `github.com/nsgo-dev/game/pkg/online/records` | [records](records.md) | 按所有者、集合和键存储的服务器权威 JSON 记录：乐观版本、读取权限与全有或全无的事务 |
 | `social` | `github.com/nsgo-dev/game/pkg/online/social` | [social](social.md) | 服务器端社交核心：好友与屏蔽关系、带角色的群组、可交接队长的队伍，以及带审核与保留期限的聊天频道 |
-| `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#实时通知) | 发给账号的通知：在线订阅者实时收到，持久通知在离线期间保留为历史 |
+| `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#实时通知) | 鉴权实时 WebSocket、在线状态广播、支持 SQL 存储与 Postgres `LISTEN/NOTIFY` 总线的持久通知收件箱，以及原生与 Web 自动重连客户端 |
 | `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [lan](lan.md) | 基于 DNS-SD 的局域网游戏发布与发现（`Advertise`、`Browse`、TXT 实时刷新）、校验后的 `Game` 元数据与 Web 端 `ErrDiscoveryUnavailable` |
 | `portmap` | `github.com/nsgo-dev/game/pkg/online/portmap` | [portmap](portmap.md) | 玩家自建服务器的网关端口映射契约，按目标接入 UPnP、NAT-PMP 或 PCP 提供方 |
 | `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人游戏时段、带版本的 YAML 节假日/调休日历、18 位身份证校验、游客试玩策略、按分消费上限与并发安全的 `SpendTracker`（另含纯标准库 NPPA 实名认证与批量上下线上报客户端 `antiaddiction/nppa`） |
