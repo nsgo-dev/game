@@ -6,24 +6,6 @@ vars:
     min: 5
     max: 99
     doc: Starting move budget for each puzzle run.
-  - name: match_base_score
-    kind: int
-    default: 30
-    min: 10
-    max: 300
-    doc: Base score awarded per cleared gem in a match.
-  - name: extra_gem_bonus
-    kind: int
-    default: 40
-    min: 0
-    max: 300
-    doc: Bonus points for each extra gem beyond a 3-gem run.
-  - name: multi_group_bonus
-    kind: int
-    default: 50
-    min: 0
-    max: 400
-    doc: Bonus points per additional simultaneous match group.
   - name: swap_duration_ms
     kind: int
     default: 135

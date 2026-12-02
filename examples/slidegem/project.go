@@ -28,13 +28,10 @@ type slideGemConfig struct {
 	viewport screen.Viewport
 	varsDoc  *flow.VarsDoc
 
-	initialMoves    int
-	matchBaseScore  int
-	extraGemBonus   int
-	multiGroupBonus int
-	swapDuration    time.Duration
-	popDuration     time.Duration
-	defaultSeed     uint64
+	initialMoves int
+	swapDuration time.Duration
+	popDuration  time.Duration
+	defaultSeed  uint64
 }
 
 var playgroundOverlay = assets.WebOverlay("slidegem")
@@ -56,13 +53,10 @@ var (
 // Gameplay tuning values loaded from vars.yaml (with any playground overlay applied).
 var (
 	// InitialMoves is the starting move budget for each puzzle run.
-	InitialMoves    = activeConfig.initialMoves
-	matchBaseScore  = activeConfig.matchBaseScore
-	extraGemBonus   = activeConfig.extraGemBonus
-	multiGroupBonus = activeConfig.multiGroupBonus
-	swapDuration    = activeConfig.swapDuration
-	popDuration     = activeConfig.popDuration
-	defaultSeed     = activeConfig.defaultSeed
+	InitialMoves = activeConfig.initialMoves
+	swapDuration = activeConfig.swapDuration
+	popDuration  = activeConfig.popDuration
+	defaultSeed  = activeConfig.defaultSeed
 )
 
 func mustLoadInitialConfig() slideGemConfig {
@@ -109,16 +103,13 @@ func loadSlideGemConfig(overlay fs.FS) (slideGemConfig, []string, error) {
 	}
 
 	cfg := slideGemConfig{
-		project:         proj,
-		viewport:        vp,
-		varsDoc:         varsDoc,
-		initialMoves:    varIntRange(varsStore, "initial_moves", 25, 1, 999),
-		matchBaseScore:  varIntRange(varsStore, "match_base_score", 30, 1, 10000),
-		extraGemBonus:   varIntRange(varsStore, "extra_gem_bonus", 40, 0, 10000),
-		multiGroupBonus: varIntRange(varsStore, "multi_group_bonus", 50, 0, 10000),
-		swapDuration:    time.Duration(varIntRange(varsStore, "swap_duration_ms", 135, 16, 2000)) * time.Millisecond,
-		popDuration:     time.Duration(varIntRange(varsStore, "pop_duration_ms", 180, 16, 2000)) * time.Millisecond,
-		defaultSeed:     uint64(varIntRange(varsStore, "default_seed", 20260303, 1, 1<<31-1)),
+		project:      proj,
+		viewport:     vp,
+		varsDoc:      varsDoc,
+		initialMoves: varIntRange(varsStore, "initial_moves", 25, 1, 999),
+		swapDuration: time.Duration(varIntRange(varsStore, "swap_duration_ms", 135, 16, 2000)) * time.Millisecond,
+		popDuration:  time.Duration(varIntRange(varsStore, "pop_duration_ms", 180, 16, 2000)) * time.Millisecond,
+		defaultSeed:  uint64(varIntRange(varsStore, "default_seed", 20260303, 1, 1<<31-1)),
 	}
 	return cfg, applied, nil
 }

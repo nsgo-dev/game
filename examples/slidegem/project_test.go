@@ -82,3 +82,9 @@ func TestVarsIsCanonicalAndOverlayOverridesConfig(t *testing.T) {
 		t.Fatalf("extreme values were not clamped safely: %+v", extremeCfg)
 	}
 }
+
+func TestInitialMovesDrivesTheBoardMoveBudget(t *testing.T) {
+	if got := NewBoard(1).MovesLeft(); got != InitialMoves {
+		t.Fatalf("NewBoard MovesLeft = %d, want InitialMoves %d from vars.yaml", got, InitialMoves)
+	}
+}
