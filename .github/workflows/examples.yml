@@ -564,8 +564,6 @@ jobs:
       ANDROID_ABI: x86_64
       ANDROID_NDK_VERSION: 27.2.12479018
       AVD_NAME: nsgo-smoke-api35
-      ANDROID_EMULATOR_HOME: ${{ runner.temp }}/android-emulator
-      ANDROID_AVD_HOME: ${{ runner.temp }}/android-emulator/avd
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -591,6 +589,10 @@ jobs:
               sdk="$HOME/Android/Sdk"
             fi
           fi
+          export ANDROID_EMULATOR_HOME="$RUNNER_TEMP/android-emulator"
+          export ANDROID_AVD_HOME="$ANDROID_EMULATOR_HOME/avd"
+          echo "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           mkdir -p "$sdk" "$ANDROID_AVD_HOME"
           mkdir -p "$ANDROID_EMULATOR_HOME"
           {
