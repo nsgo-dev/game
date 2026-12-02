@@ -636,13 +636,23 @@ func (c *ScreenCanvas) draw(d *core.Drawing, _ *Theme, _ WidgetState) {
 	d.SetFillColor(c.Background).FillPath(rectPath(x, y, w, h, max(0, c.CornerRadius)), core.NonZero)
 }
 
+func clampSafeInset(p core.Points) float32 {
+	v := float32(p)
+	if !isFinite32(v) || v < 0 {
+		return 0
+	}
+	return v
+}
+
 func insetSafeBounds(bounds core.Bounds, safe core.Edges) core.Bounds {
-	l := max(float32(0), float32(safe.Left))
-	r := max(float32(0), float32(safe.Right))
-	t := max(float32(0), float32(safe.Top))
-	b := max(float32(0), float32(safe.Bottom))
-	w := max(float32(0), float32(bounds.Size.Width)-l-r)
-	h := max(float32(0), float32(bounds.Size.Height)-t-b)
+	bw := max(float32(0), float32(bounds.Size.Width))
+	bh := max(float32(0), float32(bounds.Size.Height))
+	l := min(clampSafeInset(safe.Left), bw)
+	r := clampSafeInset(safe.Right)
+	t := min(clampSafeInset(safe.Top), bh)
+	b := clampSafeInset(safe.Bottom)
+	w := max(float32(0), bw-l-r)
+	h := max(float32(0), bh-t-b)
 	return core.Bounds{
 		Origin: core.Point{
 			X: core.Points(float32(bounds.Origin.X) + l),

@@ -1551,12 +1551,15 @@ func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) [
 		return nil
 	}
 
-	totalDevices := len(gameui.ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
+	var totalDevices int
 	switch doc.EffectiveOrientation() {
+	case gameui.ScreenOrientationLandscape:
+		totalDevices = len(gameui.ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
 	case gameui.ScreenOrientationPortrait:
 		totalDevices = len(gameui.PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
-	case gameui.ScreenOrientationAny:
-		totalDevices += len(gameui.PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
+	default:
+		totalDevices = len(gameui.ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight)) +
+			len(gameui.PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
 	}
 
 	out := make([]HUDProblem, 0, len(rawIssues))

@@ -356,7 +356,8 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							safeHits[k] = append(safeHits[k], safeAreaLocaleHit{locale: loc, over: over})
 						})
 					}
-					safeW := max(float32(0), dev.Width-float32(dev.SafeArea.Left+dev.SafeArea.Right))
+					safeMinX, _, safeMaxX, _, _ := deviceSafeRect(dev)
+					safeW := max(float32(0), safeMaxX-safeMinX)
 
 					for _, fn := range nodes {
 						exp, ok := present[fn.doc.ID]
@@ -724,17 +725,10 @@ func deviceSafeRect(dev DeviceProfile) (minX, minY, maxX, maxY float32, ok bool)
 	if !isPositiveFinite32(dev.Width) || !isPositiveFinite32(dev.Height) {
 		return 0, 0, 0, 0, false
 	}
-	clampInset := func(p core.Points) float32 {
-		v := float32(p)
-		if !isFinite32(v) || v < 0 {
-			return 0
-		}
-		return v
-	}
-	l := clampInset(dev.SafeArea.Left)
-	r := clampInset(dev.SafeArea.Right)
-	t := clampInset(dev.SafeArea.Top)
-	b := clampInset(dev.SafeArea.Bottom)
+	l := clampSafeInset(dev.SafeArea.Left)
+	r := clampSafeInset(dev.SafeArea.Right)
+	t := clampSafeInset(dev.SafeArea.Top)
+	b := clampSafeInset(dev.SafeArea.Bottom)
 	minX = min(l, dev.Width)
 	maxX = max(minX, dev.Width-r)
 	minY = min(t, dev.Height)

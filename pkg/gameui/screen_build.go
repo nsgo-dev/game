@@ -350,9 +350,14 @@ type BuiltScreen struct {
 }
 
 func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
-	out := safeArea
-	if titleBar.Top > out.Top {
-		out.Top = titleBar.Top
+	out := core.Edges{
+		Top:    core.Points(clampSafeInset(safeArea.Top)),
+		Right:  core.Points(clampSafeInset(safeArea.Right)),
+		Bottom: core.Points(clampSafeInset(safeArea.Bottom)),
+		Left:   core.Points(clampSafeInset(safeArea.Left)),
+	}
+	if tbTop := core.Points(clampSafeInset(titleBar.Top)); tbTop > out.Top {
+		out.Top = tbTop
 	}
 	return out
 }

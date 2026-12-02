@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -112,14 +113,43 @@ func TestScreenOrientationParseValidateAndRoundTrip(t *testing.T) {
 		})
 	}
 
-	// Unknown orientation is refused with field path "orientation".
-	_, err := gameui.ParseScreen([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\norientation: diagonal\n"))
-	if err == nil {
-		t.Fatal("expected error for unknown orientation")
+	// Unknown, differently cased, or whitespace-padded orientations are refused with field path "orientation".
+	for _, bad := range []string{"diagonal", "Landscape", `" landscape "`, `"portrait\n"`} {
+		_, err := gameui.ParseScreen([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\norientation: " + bad + "\n"))
+		if err == nil {
+			t.Fatalf("expected error for invalid orientation %s", bad)
+		}
+		le, ok := loaderr.As(err)
+		if !ok || le.Field != "orientation" {
+			t.Fatalf("orientation %s: expected loaderr on field orientation, got %T %v", bad, err, err)
+		}
 	}
-	le, ok := loaderr.As(err)
-	if !ok || le.Field != "orientation" {
-		t.Fatalf("expected loaderr on field orientation, got %T %v", err, err)
+
+	// Version 2 screens preserve orientation across ResolveScreen with fragments.
+	v2Raw := `version: 2
+name: pause_v2
+designWidth: 640
+designHeight: 360
+orientation: landscape
+nodes:
+  - id: card
+    screen: parts/card.screen.yaml
+`
+	v2Doc, err := gameui.ParseScreen([]byte(v2Raw))
+	if err != nil {
+		t.Fatalf("ParseScreen v2: %v", err)
+	}
+	resolved, err := gameui.ResolveScreen(v2Doc, fstest.MapFS{
+		"parts/card.screen.yaml": {Data: []byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: bg\n    type: color_rect\n    anchor: center\n    width: 506\n    height: 180\n    background: '#171a21'\n")},
+	})
+	if err != nil {
+		t.Fatalf("ResolveScreen v2: %v", err)
+	}
+	if resolved.Orientation != gameui.ScreenOrientationLandscape {
+		t.Fatalf("resolved.Orientation = %q, want landscape", resolved.Orientation)
+	}
+	if issues := gameui.CheckScreen(resolved, gameui.ScreenCheckOptions{}); len(issues) != 0 {
+		t.Fatalf("resolved v2 landscape screen failed CheckScreen: %+v", issues)
 	}
 }
 
@@ -475,7 +505,7 @@ nodes:
 		}
 	}
 
-	// 4. Degenerate / NaN / Inf custom DeviceProfiles and epsilon-exact fits do not panic or false-positive.
+	// 4. Epsilon boundary (<=0.5 pt passes, >0.5 pt fails) and degenerate / NaN / Inf custom DeviceProfiles.
 	exactFitYAML := `version: 1
 name: exact
 designWidth: 640
@@ -492,28 +522,52 @@ nodes:
 	if err != nil {
 		t.Fatalf("ParseScreen exactFit: %v", err)
 	}
+	cleanPortrait := gameui.DeviceProfile{
+		ID:     "clean-portrait",
+		Name:   "Clean Portrait",
+		Class:  gameui.DevicePhone,
+		Width:  360,
+		Height: 780,
+		SafeArea: core.Edges{
+			Top:    core.Points(44),
+			Bottom: core.Points(34),
+		},
+	}
+	nonFiniteInsetPortrait := gameui.DeviceProfile{
+		ID:     "nan-inset-portrait",
+		Name:   "NaN Inset Portrait",
+		Class:  gameui.DevicePhone,
+		Width:  360,
+		Height: 780,
+		SafeArea: core.Edges{
+			Top:    core.Points(44),
+			Bottom: core.Points(34),
+			Left:   core.Points(float32(math.NaN())),
+			Right:  core.Points(-10),
+		},
+	}
 	degenerateIssues := gameui.CheckScreen(exactDoc, gameui.ScreenCheckOptions{
 		Devices: []gameui.DeviceProfile{
 			{ID: "nan", Name: "NaN", Class: gameui.DevicePhone, Width: float32(math.NaN()), Height: 780},
 			{ID: "inf", Name: "Inf", Class: gameui.DevicePhone, Width: 360, Height: float32(math.Inf(1))},
 			{ID: "zero", Name: "Zero", Class: gameui.DevicePhone, Width: 0, Height: 0},
-			{
-				ID:     "exact-portrait",
-				Name:   "Exact Portrait",
-				Class:  gameui.DevicePhone,
-				Width:  360,
-				Height: 780,
-				SafeArea: core.Edges{
-					Top:    core.Points(44),
-					Bottom: core.Points(34),
-					Left:   core.Points(float32(math.NaN())),
-					Right:  core.Points(-10),
-				},
-			},
+			cleanPortrait,
+			nonFiniteInsetPortrait,
 		},
 	})
 	if len(degenerateIssues) != 0 {
 		t.Fatalf("expected 0 issues for degenerate profiles and <=0.5pt rounding fit, got %+v", degenerateIssues)
+	}
+
+	// Just over 0.5 pt per side (width 361.2 -> 0.6 pt left and right) must fail on both clean and non-finite-inset profiles
+	// (NaN/negative safe-area insets must clamp to 0 rather than poisoning widget bounds to NaN and skipping the violation).
+	overEpsDoc := exactDoc.Clone()
+	overEpsDoc.Nodes[0].Width = 361.2
+	overEpsIssues := gameui.CheckScreen(overEpsDoc, gameui.ScreenCheckOptions{
+		Devices: []gameui.DeviceProfile{cleanPortrait, nonFiniteInsetPortrait},
+	})
+	if len(overEpsIssues) != 2 || overEpsIssues[0].Code != gameui.IssueOutsideSafeArea || overEpsIssues[1].Code != gameui.IssueOutsideSafeArea {
+		t.Fatalf("expected 2 outside_safe_area issues for 0.6pt overshoot (including NaN-inset profile), got %+v", overEpsIssues)
 	}
 }
 
