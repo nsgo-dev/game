@@ -137,6 +137,8 @@ type Built struct {
 	LightProbeGrids []*LightProbeGrid
 	// LightmapSidecar holds the parsed *.lightmaps.yaml sidecar loaded for the scene, or nil when none was loaded.
 	LightmapSidecar *render3d.LightmapSidecarDoc
+	// FogVolumes are the scene's local analytic 3D fog volume objects in depth-first document order, linked to their scene3d nodes.
+	FogVolumes []*FogVolume
 	// Environment holds the resolved sky, ambient/IBL lighting, fog, tone mapping and exposure from SceneDoc.Environment.
 	Environment Environment
 	// Meshes and Materials count the distinct MeshID and MaterialID values the parts use.
@@ -449,6 +451,9 @@ func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) e
 	}
 	if o.Camera != nil {
 		b.built.Cameras = append(b.built.Cameras, &Camera{Node: n, Object: o.ID, Doc: *o.Camera.Clone()})
+	}
+	if o.FogVolume != nil {
+		b.built.FogVolumes = append(b.built.FogVolumes, &FogVolume{Node: n, Object: o.ID, Doc: *o.FogVolume.Clone()})
 	}
 	if err := b.buildReflectionProbe(o, n); err != nil {
 		return err

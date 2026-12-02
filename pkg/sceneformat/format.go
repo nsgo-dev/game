@@ -896,6 +896,8 @@ type ObjectDoc struct {
 	ReflectionProbe *ReflectionProbeDoc `yaml:"reflectionProbe,omitempty"`
 	// LightProbeGrid optionally attaches a regular 3D lattice of diffuse L2 spherical harmonic irradiance probes to this object. Version 4.
 	LightProbeGrid *LightProbeGridDoc `yaml:"lightProbeGrid,omitempty"`
+	// FogVolume optionally attaches an analytic local 3D fog volume (box, ellipsoid or cylinder) sized by this object's 3D transform and scale. Version 4.
+	FogVolume *FogVolumeDoc `yaml:"fogVolume,omitempty"`
 	// CSG optionally makes this object a constructive-solid-geometry primitive, or a combiner of its CSG children.
 	CSG *CSGDoc `yaml:"csg,omitempty"`
 	// Sound optionally attaches a looping or one-shot sound emitter to this object.
@@ -1006,6 +1008,8 @@ type ObjectOverride struct {
 	ReflectionProbe *ReflectionProbeDoc `yaml:"reflectionProbe,omitempty"`
 	// LightProbeGrid replaces the 3D light probe grid attached to the object. Version 4.
 	LightProbeGrid *LightProbeGridDoc `yaml:"lightProbeGrid,omitempty"`
+	// FogVolume replaces the local 3D fog volume attached to the object. Version 4.
+	FogVolume *FogVolumeDoc `yaml:"fogVolume,omitempty"`
 	// CSG replaces the object's constructive-solid-geometry node.
 	CSG *CSGDoc `yaml:"csg,omitempty"`
 	// Sound replaces the sound emitter attached to the object.
@@ -2065,6 +2069,9 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 		return err
 	}
 	if err := validateLightProbeGrid(version, path, where, o.LightProbeGrid); err != nil {
+		return err
+	}
+	if err := validateFogVolume(version, path, where, o.FogVolume); err != nil {
 		return err
 	}
 	if err := validateCSG(path, where, o); err != nil {

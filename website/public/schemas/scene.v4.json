@@ -1140,6 +1140,54 @@
       },
       "additionalProperties": false
     },
+    "FogVolumeDoc": {
+      "description": "FogVolumeDoc configures a local analytic 3D fog volume attached to an object (ObjectDoc.FogVolume). Its position, rotation and world-space extents come from the object's 3D transform and scale. Version 4.",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "description": "Shape selects FogVolumeBox (\"box\"), FogVolumeEllipsoid (\"ellipsoid\") or FogVolumeCylinder (\"cylinder\"); empty defaults to box.",
+          "type": "string",
+          "enum": [
+            "box",
+            "ellipsoid",
+            "cylinder"
+          ]
+        },
+        "density": {
+          "description": "Density is the base volumetric extinction coefficient in inverse world units; nil defaults to 0.3. Must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "color": {
+          "description": "Color is the optional CSS scattering albedo color (sRGB, converted to linear light when shaded); empty defaults to \"#ffffff\".",
+          "type": "string"
+        },
+        "emission": {
+          "description": "Emission is the optional CSS self-luminous emission color (sRGB, converted to linear light when shaded); empty defaults to \"#000000\".",
+          "type": "string"
+        },
+        "heightFalloff": {
+          "description": "HeightFalloff is the vertical exponential decay rate above the volume's bottom; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "edgeFade": {
+          "description": "EdgeFade is the soft boundary fade thickness as a fraction of the local half-extent; must be finite and non-negative.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "anisotropy": {
+          "description": "Anisotropy is the Henyey-Greenstein scattering phase asymmetry in [-1, 1] (0 is isotropic, positive favors forward scattering toward the directional light).",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        }
+      },
+      "additionalProperties": false
+    },
     "GlowDoc": {
       "description": "GlowDoc configures bloom/glow extraction and compositing (EnvironmentDoc.Glow). The scene format records it for the renderer, which does not read it yet.",
       "type": "object",
@@ -2048,6 +2096,14 @@
             }
           ]
         },
+        "fogVolume": {
+          "description": "FogVolume optionally attaches an analytic local 3D fog volume (box, ellipsoid or cylinder) sized by this object's 3D transform and scale. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/FogVolumeDoc"
+            }
+          ]
+        },
         "csg": {
           "description": "CSG optionally makes this object a constructive-solid-geometry primitive, or a combiner of its CSG children.",
           "allOf": [
@@ -2514,6 +2570,14 @@
           "allOf": [
             {
               "$ref": "#/definitions/LightProbeGridDoc"
+            }
+          ]
+        },
+        "fogVolume": {
+          "description": "FogVolume replaces the local 3D fog volume attached to the object. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/FogVolumeDoc"
             }
           ]
         },

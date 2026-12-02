@@ -1539,7 +1539,45 @@ textBatch.Draw(pass)
 
 ## 局部雾体积
 
-`render3d.FogVolume` 描述带密度、颜色、发光、高度衰减、边缘淡化和各向异性的解析盒体、椭球或圆柱。`Validate` 会拒绝未知形状、为负或非有限的参数以及不可逆的变换。目前还没有绘制这些体积的通道：它们是后续深度感知、仅片元实现并兼容 WebGL 2 的通道所用的契约。
+`render3d.FogVolume` 描述局部空间占 `[-0.5, 0.5]^3`（因此 `Transform` 缩放直接对应米制尺寸）的解析盒体（`FogBox`）、椭球（`FogEllipsoid`）或圆柱（`FogCylinder`），包含密度 `Density`、线性 `Color` 与发光 `Emission`、高度衰减 `HeightFalloff`、边缘淡化 `EdgeFade` 以及取值 `[-1, 1]` 的 Henyey-Greenstein 各向异性 `Anisotropy`。`Validate` 会拒绝未知形状、负数或非有限控制参数以及不可逆变换；`Sanitized` 将非法输入规整为安全默认值；`IntersectRay`、`EvaluateRay`、`EvaluateRayShadowed`、`EvaluateRayWithShadowGrid` 与 `FogVolumePhaseHG` 提供纯 Go CPU 参考实现。
+
+`render3d.FogVolumePass` 在不透明几何体之后，通过仅包含颜色附件的通道把最多 `MaxVolumes`（默认 `DefaultMaxFogVolumes` = 64，上限 `MaxFogVolumes` = 256）个雾体积作为背面代理盒（`gpu.CullFront`）绘制，并将场景深度作为 `texture_depth_2d` 绑定（完全兼容 WebGL 2、OpenGL ES 3.0 与 `nsgotest.NoGPUCompute`——无需计算着色器、存储缓冲或 3D 纹理）。每个片元对像素视线与形状进行解析求交，在近平面（支持相机位于体积内部）和不透明深度处裁剪线段，对常密度或指数高度衰减密度做解析闭式积分并叠加 4 点 Gauss-Legendre 表面距离边缘淡化 `EdgeFade`，计算环境光与首个平行光（含 Henyey-Greenstein 相位函数及可选的平行光阴影贴图采样，`ShadowSamples` 取值 `[0, 8]` 以生成体积光束），再使用 `gpu.BlendPremultipliedAlpha` 把预乘后的 `(Color * light + Emission) * (1 - T)` 混合到画面上。全局 `render3d.Fog` 保持不变，局部雾体积叠加在其之上。每帧调用 `Stage` / `Prepare`（通过 `Queue` 视锥裁剪并从后向前排序）或 `PrepareSlots`（与调用方 `Queue` 中的透明绘制交错排序），再调用 `Draw`、`DrawRange` 或 `Apply`。稳态下 `Stage` 零堆分配，且零雾体积时走快速空路径。
+
+```go
+fvPass, _ := render3d.NewFogVolumePass(cx, dev, render3d.FogVolumePassOptions{
+	ColorFormat:   gpu.FormatRGBA16Float,
+	ShadowSamples: 4, // 0 关闭阴影采样；最高 8 次采样以生成平行光体积光束
+})
+if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow, volumes); err == nil {
+	_ = fvPass.Apply(dev, frame, hdr.ColorTexture(), hdr.DepthTexture())
+}
+```
+
+在版本 4 的 YAML 场景文件中，可为任意 3D 对象附加 `fogVolume`（由对象的 `scaleX`/`scaleY`/`scaleZ` 控制尺寸）：
+
+```yaml
+- id: swamp-mist
+  x: 0
+  y: 1.05
+  posZ: -2.6
+  scaleX: 11.5
+  scaleY: 2.1
+  scaleZ: 8.5
+  fogVolume:
+    shape: box          # box | ellipsoid | cylinder
+    density: 0.36
+    color: '#88b4c8'
+    emission: '#0a1c26'
+    heightFalloff: 0.75
+    edgeFade: 0.22
+    anisotropy: 0.35
+```
+
+`scenemodel.Build` 会把每个 `fogVolume` 关联到其 `scene3d.Node` 并收入 `Built.FogVolumes`（可通过 `Built.ActiveFogVolumes` 查询），`scenemodel.Renderer` 会通过 `render3d.Queue` 自动把可见雾体积与透明几何体按从后向前的顺序交错排序并在 `RecordScene` 中绘制（也可显式调用 `DrawFogVolumes` / `RecordFogVolumes`）；当场景不包含雾体积时零 GPU 开销。
+
+| 之前（仅全局雾） | 之后（盒体、椭球与圆柱局部雾体积） |
+| --- | --- |
+| ![添加局部雾体积前的庭院场景](../screenshots/fog-volumes/before.png) | ![添加局部雾体积后的庭院场景](../screenshots/fog-volumes/after.png) |
 
 ## 场景光源阴影设置
 

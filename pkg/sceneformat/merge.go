@@ -1240,6 +1240,7 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		Camera:           m.mergeCamera3D(st, ctx, fn("camera"), b.Camera, o.Camera, t.Camera),
 		ReflectionProbe:  m.mergeReflectionProbe(st, ctx, fn("reflectionProbe"), b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
 		LightProbeGrid:   m.mergeLightProbeGrid(st, ctx, fn("lightProbeGrid"), b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
+		FogVolume:        m.mergeFogVolume(st, ctx, fn("fogVolume"), b.FogVolume, o.FogVolume, t.FogVolume),
 		CSG:              mergeScene3DPtr(m, st, ctx, fn("csg"), b.CSG, o.CSG, t.CSG),
 		Sound:            mergePtr(m, st, ctx, fn("sound"), b.Sound, o.Sound, t.Sound),
 		SoundZone:        mergePtr(m, st, ctx, fn("soundZone"), b.SoundZone, o.SoundZone, t.SoundZone),
@@ -1727,6 +1728,55 @@ func (m *sceneMerger) mergeLightProbeGrid(st *sideTracker, ctx conflictCtx, pref
 		Counts:    mergePtr(m, st, ctx, prefix+".counts", b.Counts, ours.Counts, theirs.Counts),
 		Intensity: mergePtr(m, st, ctx, prefix+".intensity", b.Intensity, ours.Intensity, theirs.Intensity),
 		Data:      mergeScalar(m, st, ctx, prefix+".data", b.Data, ours.Data, theirs.Data),
+	}
+}
+
+func (m *sceneMerger) mergeFogVolume(st *sideTracker, ctx conflictCtx, prefix string, base, ours, theirs *FogVolumeDoc) *FogVolumeDoc {
+	if fogVolumeEqual(ours, theirs) {
+		if !fogVolumeEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if fogVolumeEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if fogVolumeEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   ctx.scope,
+			Layer:   ctx.layer,
+			Object:  ctx.object,
+			Target:  ctx.target,
+			Field:   prefix,
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &FogVolumeDoc{}
+	}
+	return &FogVolumeDoc{
+		Shape:         mergeScalar(m, st, ctx, prefix+".shape", b.Shape, ours.Shape, theirs.Shape),
+		Density:       mergePtr(m, st, ctx, prefix+".density", b.Density, ours.Density, theirs.Density),
+		Color:         mergeScalar(m, st, ctx, prefix+".color", b.Color, ours.Color, theirs.Color),
+		Emission:      mergeScalar(m, st, ctx, prefix+".emission", b.Emission, ours.Emission, theirs.Emission),
+		HeightFalloff: mergeScalar(m, st, ctx, prefix+".heightFalloff", b.HeightFalloff, ours.HeightFalloff, theirs.HeightFalloff),
+		EdgeFade:      mergeScalar(m, st, ctx, prefix+".edgeFade", b.EdgeFade, ours.EdgeFade, theirs.EdgeFade),
+		Anisotropy:    mergeScalar(m, st, ctx, prefix+".anisotropy", b.Anisotropy, ours.Anisotropy, theirs.Anisotropy),
 	}
 }
 func (m *sceneMerger) mergeAnyMap(st *sideTracker, ctx conflictCtx, prefix string, base, ours, theirs map[string]any) map[string]any {
@@ -2344,6 +2394,7 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		Camera:           m.mergeCamera3D(st, ctx, "camera", b.Camera, o.Camera, t.Camera),
 		ReflectionProbe:  m.mergeReflectionProbe(st, ctx, "reflectionProbe", b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
 		LightProbeGrid:   m.mergeLightProbeGrid(st, ctx, "lightProbeGrid", b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
+		FogVolume:        m.mergeFogVolume(st, ctx, "fogVolume", b.FogVolume, o.FogVolume, t.FogVolume),
 		CSG:              mergeScene3DPtr(m, st, ctx, "csg", b.CSG, o.CSG, t.CSG),
 		Sound:            mergePtr(m, st, ctx, "sound", b.Sound, o.Sound, t.Sound),
 		SoundZone:        mergePtr(m, st, ctx, "soundZone", b.SoundZone, o.SoundZone, t.SoundZone),
@@ -2776,6 +2827,19 @@ func lightProbeGridEqual(a, b *LightProbeGridDoc) bool {
 		a.Data == b.Data
 }
 
+func fogVolumeEqual(a, b *FogVolumeDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Shape == b.Shape &&
+		ptrEqual(a.Density, b.Density) &&
+		a.Color == b.Color &&
+		a.Emission == b.Emission &&
+		a.HeightFalloff == b.HeightFalloff &&
+		a.EdgeFade == b.EdgeFade &&
+		a.Anisotropy == b.Anisotropy
+}
+
 func tilemapEqual(a, b *TilemapDoc) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -2901,6 +2965,7 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		camera3DEqual(a.Camera, b.Camera) &&
 		reflectionProbeEqual(a.ReflectionProbe, b.ReflectionProbe) &&
 		lightProbeGridEqual(a.LightProbeGrid, b.LightProbeGrid) &&
+		fogVolumeEqual(a.FogVolume, b.FogVolume) &&
 		reflect.DeepEqual(a.CSG, b.CSG) &&
 		ptrEqual(a.Sound, b.Sound) &&
 		ptrEqual(a.SoundZone, b.SoundZone) &&
@@ -2957,6 +3022,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		camera3DEqual(a.Camera, b.Camera) &&
 		reflectionProbeEqual(a.ReflectionProbe, b.ReflectionProbe) &&
 		lightProbeGridEqual(a.LightProbeGrid, b.LightProbeGrid) &&
+		fogVolumeEqual(a.FogVolume, b.FogVolume) &&
 		reflect.DeepEqual(a.CSG, b.CSG) &&
 		ptrEqual(a.Sound, b.Sound) &&
 		ptrEqual(a.SoundZone, b.SoundZone) &&
@@ -3121,6 +3187,7 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		Camera:           o.Camera.Clone(),
 		ReflectionProbe:  o.ReflectionProbe.Clone(),
 		LightProbeGrid:   o.LightProbeGrid.Clone(),
+		FogVolume:        o.FogVolume.Clone(),
 		CSG:              cloneScene3D(o.CSG),
 		Sound:            clonePtr(o.Sound),
 		SoundZone:        clonePtr(o.SoundZone),
@@ -3169,6 +3236,7 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 	cp.Camera = o.Camera.Clone()
 	cp.ReflectionProbe = o.ReflectionProbe.Clone()
 	cp.LightProbeGrid = o.LightProbeGrid.Clone()
+	cp.FogVolume = o.FogVolume.Clone()
 	cp.CSG = cloneScene3D(o.CSG)
 	cp.Sound = clonePtr(o.Sound)
 	cp.SoundZone = clonePtr(o.SoundZone)

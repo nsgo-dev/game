@@ -391,6 +391,8 @@ type RendererOptions struct {
 	PrecompileUnlit bool
 	// Uploader optionally streams GPU meshes and textures for dynamically added objects (Renderer.Add) across frames within its per-frame byte budget so spawning a large prefab does not stall the frame. When nil, Renderer.Add uploads synchronously and Handle.Ready is immediately true. NewRenderer always uploads the initial Built synchronously. The caller owns Uploader and drives it via Uploader.Step each frame.
 	Uploader *render3d.Uploader
+	// FogVolumeShadowSamples sets how many points along each local fog volume ray sample the directional shadow map for light shafts (0 disables shadow sampling; capped at render3d.MaxFogVolumeShadowSamples).
+	FogVolumeShadowSamples int
 }
 
 // Shading says how Renderer shades the parts it draws (Renderer.SetShading).
@@ -525,6 +527,7 @@ type Renderer struct {
 	frameCapture *render3d.FrameCapture
 	shadowTarget timedShadowTarget
 	passColors   []gpu.ColorAttachment
+	fogVols      fogVolumeState
 }
 
 type gpuDebugGroupTarget interface {
@@ -672,6 +675,9 @@ func (r *Renderer) setup(opts RendererOptions) error {
 		r.queue.LODHysteresis = r.built.LODHysteresis
 	}
 	if err := r.setupSkybox(nil, label, opts); err != nil {
+		return err
+	}
+	if err := r.setupFogVolumes(nil, label, opts); err != nil {
 		return err
 	}
 	if err := r.createPipelines(ShadingLit); err != nil {
@@ -1778,11 +1784,15 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			occ = r.occ
 		}
 	}
+	r.appendFogVolumeItems()
 	r.plan = r.queue.BuildWithOcclusion(viewProj, cam.Pos, r.items, occ)
 	// RenderStats reports render3d's live GPU resource totals (render3d.ResourceTotals), which render3d.Resources and frame captures sum to; the renderer's own resident counts stand in only when nothing is tracked.
 	if r.plan.Stats.TextureBytes == 0 && r.plan.Stats.BufferBytes == 0 {
 		r.plan.Stats.TextureBytes = r.residentTextureBytes + r.fixedTextureBytes
 		r.plan.Stats.BufferBytes = r.residentBufferBytes
+	}
+	if err := r.uploadFogVolumes(cam, vpW, vpH, lights); err != nil {
+		return render3d.RenderStats{}, err
 	}
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
@@ -2111,6 +2121,9 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
 	var st drawState
 	for _, rd := range draws {
+		if rd.PipelineID == fogVolumePipelineID {
+			continue
+		}
 		if fc != nil && !fc.RecordDraw(r.capturedSceneDraw(rd)) {
 			continue
 		}
@@ -2166,6 +2179,11 @@ func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.Render
 	}
 	pushDebugGroup(target, "render3d.scene")
 	defer popDebugGroup(target)
+
+	if r.fogVols.activeCount() > 0 {
+		r.recordSceneWithFogVolumes(target, desc)
+		return
+	}
 
 	capturing := r.frameCapture != nil && r.frameCapture.Armed()
 	if capturing {
@@ -2568,6 +2586,7 @@ func (r *Renderer) Close() error {
 	if r.cam != nil {
 		err = errors.Join(err, r.cam.Close())
 	}
+	err = errors.Join(err, r.fogVols.close())
 	*r = Renderer{closed: true}
 	return err
 }

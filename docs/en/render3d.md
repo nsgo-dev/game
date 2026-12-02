@@ -1539,7 +1539,45 @@ Call `render3d.AttachPipelineCache(cx, dev)` once after the device is created. N
 
 ## Local fog volumes
 
-`render3d.FogVolume` describes an analytic box, ellipsoid or cylinder with density, color, emission, height falloff, edge fade and anisotropy. `Validate` refuses an unknown shape, negative or non-finite controls and a transform that cannot be inverted. No pass draws the volumes yet: they are the contract for a depth-aware, fragment-only pass that stays compatible with WebGL 2.
+`render3d.FogVolume` describes an analytic box (`FogBox`), ellipsoid (`FogEllipsoid`) or cylinder (`FogCylinder`) spanning `[-0.5, 0.5]^3` in local space (so `Transform` scale reads directly in meters) with `Density`, linear `Color` and `Emission`, `HeightFalloff`, `EdgeFade`, and Henyey-Greenstein `Anisotropy` in `[-1, 1]`. `Validate` refuses unknown shapes, negative or non-finite controls, and singular transforms; `Sanitized` canonicalizes invalid inputs; `IntersectRay`, `EvaluateRay`, `EvaluateRayShadowed`, `EvaluateRayWithShadowGrid` and `FogVolumePhaseHG` provide the pure-Go CPU reference.
+
+`render3d.FogVolumePass` draws up to `MaxVolumes` (default `DefaultMaxFogVolumes` = 64, cap `MaxFogVolumes` = 256) volumes as back faces (`gpu.CullFront`) in a color-only pass after opaque geometry, with the opaque scene depth bound as `texture_depth_2d` (compatible with WebGL 2, OpenGL ES 3.0 and `nsgotest.NoGPUCompute` — no compute shaders, storage buffers, or 3D textures). Each fragment analytically intersects the pixel's view ray with the shape, clips the segment at the near plane (for cameras inside a volume) and opaque depth, integrates constant or exponential-height density in closed form with 4-point Gauss-Legendre surface-distance `EdgeFade`, evaluates ambient plus first directional light scattering with Henyey-Greenstein phase and optional directional shadow-map sampling (`ShadowSamples` in `[0, 8]` for light shafts), and blends premultiplied `(Color * light + Emission) * (1 - T)` over the scene using `gpu.BlendPremultipliedAlpha`. Global `render3d.Fog` stays unchanged and local volumes compose on top. Call `Stage` / `Prepare` (which frustum-culls and sorts back-to-front via `Queue`) or `PrepareSlots` (for back-to-front interleaving with transparent draws in a caller's `Queue`), then `Draw`, `DrawRange`, or `Apply`. Steady-state `Stage` makes zero heap allocations, and zero-volume frames take a no-op fast path.
+
+```go
+fvPass, _ := render3d.NewFogVolumePass(cx, dev, render3d.FogVolumePassOptions{
+	ColorFormat:   gpu.FormatRGBA16Float,
+	ShadowSamples: 4, // 0 for fast path; up to 8 for directional light shafts
+})
+if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow, volumes); err == nil {
+	_ = fvPass.Apply(dev, frame, hdr.ColorTexture(), hdr.DepthTexture())
+}
+```
+
+In version 4 YAML scenes, attach `fogVolume` to any 3D object (sized by `scaleX`/`scaleY`/`scaleZ`):
+
+```yaml
+- id: swamp-mist
+  x: 0
+  y: 1.05
+  posZ: -2.6
+  scaleX: 11.5
+  scaleY: 2.1
+  scaleZ: 8.5
+  fogVolume:
+    shape: box          # box | ellipsoid | cylinder
+    density: 0.36
+    color: '#88b4c8'
+    emission: '#0a1c26'
+    heightFalloff: 0.75
+    edgeFade: 0.22
+    anisotropy: 0.35
+```
+
+`scenemodel.Build` links each `fogVolume` to its `scene3d.Node` in `Built.FogVolumes` (queryable via `Built.ActiveFogVolumes`), and `scenemodel.Renderer` automatically sorts visible volumes back-to-front with transparent geometry through `render3d.Queue` and renders them inside `RecordScene` (or explicitly via `DrawFogVolumes` / `RecordFogVolumes`), with zero GPU overhead when a scene has no fog volumes.
+
+| Before (global fog only) | After (local box, ellipsoid and cylinder fog volumes) |
+| --- | --- |
+| ![Courtyard before local fog volumes](../screenshots/fog-volumes/before.png) | ![Courtyard with local fog volumes](../screenshots/fog-volumes/after.png) |
 
 ## Scene light shadow settings
 
