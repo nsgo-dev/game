@@ -228,12 +228,16 @@ func (b *Backend) Mount(prefix string, h http.Handler) error {
 	if _, exists := b.mounts[prefix]; exists {
 		return errors.New("backend: duplicate mount")
 	}
-	if b.realtimeMounted && (prefix == "/v1/socket/" || prefix == "/v1/notifications/") {
+	if b.realtimeMounted && isRealtimePrefix(prefix) {
 		return errors.New("backend: duplicate mount")
 	}
 	b.mux.Handle(prefix, http.StripPrefix(strings.TrimSuffix(prefix, "/"), h))
 	b.mounts[prefix] = struct{}{}
 	return nil
+}
+
+func isRealtimePrefix(prefix string) bool {
+	return strings.HasPrefix(prefix, "/v1/socket/") || strings.HasPrefix(prefix, "/v1/notifications/")
 }
 
 // MountRealtime wires a realtime service handler (such as realtime.Service.Handler) directly onto the combined server's /v1/socket and /v1/notifications routes without stripping a prefix. Register it before serving; calling it with a nil handler, calling it twice, or colliding with an existing mount returns an error.
@@ -244,11 +248,8 @@ func (b *Backend) MountRealtime(h http.Handler) error {
 	if b.realtimeMounted {
 		return errors.New("backend: duplicate realtime mount")
 	}
-	if b.mounts != nil {
-		if _, ok := b.mounts["/v1/socket/"]; ok {
-			return errors.New("backend: duplicate mount")
-		}
-		if _, ok := b.mounts["/v1/notifications/"]; ok {
+	for prefix := range b.mounts {
+		if isRealtimePrefix(prefix) {
 			return errors.New("backend: duplicate mount")
 		}
 	}

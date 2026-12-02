@@ -51,11 +51,10 @@ type Bus struct {
 	channel string
 	pubDB   *sql.DB
 
-	mu         sync.RWMutex
-	closed     bool
-	nextSubID  uint64
-	subs       map[uint64]func(realtime.BusEvent)
-	listenConn *pgx.Conn
+	mu        sync.RWMutex
+	closed    bool
+	nextSubID uint64
+	subs      map[uint64]func(realtime.BusEvent)
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -97,12 +96,11 @@ func OpenBus(ctx context.Context, dsn string, channel string) (*Bus, error) {
 
 	loopCtx, cancel := context.WithCancel(context.Background())
 	b := &Bus{
-		cfg:        cfg,
-		channel:    channel,
-		pubDB:      pubDB,
-		subs:       make(map[uint64]func(realtime.BusEvent)),
-		listenConn: listenConn,
-		cancel:     cancel,
+		cfg:     cfg,
+		channel: channel,
+		pubDB:   pubDB,
+		subs:    make(map[uint64]func(realtime.BusEvent)),
+		cancel:  cancel,
 	}
 	b.wg.Add(1)
 	go b.listenLoop(loopCtx, listenConn)
@@ -173,22 +171,36 @@ func (b *Bus) Close() error {
 	}
 	b.closed = true
 	clear(b.subs)
-	conn := b.listenConn
-	b.listenConn = nil
 	b.mu.Unlock()
 
 	b.cancel()
-	if conn != nil {
-		_ = conn.Close(context.Background())
-	}
 	b.wg.Wait()
 	return b.pubDB.Close()
 }
 
 func (b *Bus) listenLoop(ctx context.Context, conn *pgx.Conn) {
 	defer b.wg.Done()
-	backoff := 100 * time.Millisecond
+	defer func() {
+		if conn != nil {
+			_ = conn.Close(context.Background())
+		}
+	}()
+	const initialBackoff = 100 * time.Millisecond
 	const maxBackoff = 5 * time.Second
+	backoff := initialBackoff
+	connectedAt := time.Now()
+
+	sleepBackoff := func() bool {
+		timer := time.NewTimer(backoff)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			backoff = min(backoff*2, maxBackoff)
+			return true
+		}
+	}
 
 	for {
 		if conn == nil {
@@ -205,41 +217,30 @@ func (b *Bus) listenLoop(ctx context.Context, conn *pgx.Conn) {
 				}
 			}
 			if err != nil {
-				timer := time.NewTimer(backoff)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
+				if !sleepBackoff() {
 					return
-				case <-timer.C:
 				}
-				backoff = min(backoff*2, maxBackoff)
 				continue
 			}
-			backoff = 100 * time.Millisecond
-			b.mu.Lock()
-			if b.closed {
-				b.mu.Unlock()
-				_ = conn.Close(context.Background())
-				return
-			}
-			b.listenConn = conn
-			b.mu.Unlock()
+			connectedAt = time.Now()
 		}
 
 		notif, err := conn.WaitForNotification(ctx)
 		if err != nil {
 			_ = conn.Close(context.Background())
-			b.mu.Lock()
-			if b.listenConn == conn {
-				b.listenConn = nil
-			}
-			b.mu.Unlock()
 			conn = nil
 			if ctx.Err() != nil {
 				return
 			}
+			if time.Since(connectedAt) >= maxBackoff {
+				backoff = initialBackoff
+			}
+			if !sleepBackoff() {
+				return
+			}
 			continue
 		}
+		backoff = initialBackoff
 
 		var ev realtime.BusEvent
 		if err := json.Unmarshal([]byte(notif.Payload), &ev); err != nil {
@@ -262,6 +263,18 @@ func (b *Bus) dispatch(ev realtime.BusEvent) {
 	b.mu.RUnlock()
 
 	for _, fn := range fns {
-		fn(ev)
+		fn(cloneBusEvent(ev))
 	}
+}
+
+func cloneBusEvent(ev realtime.BusEvent) realtime.BusEvent {
+	if ev.Notification != nil {
+		cp := realtime.CloneNotification(*ev.Notification)
+		ev.Notification = &cp
+	}
+	if ev.Status != nil {
+		cp := *ev.Status
+		ev.Status = &cp
+	}
+	return ev
 }

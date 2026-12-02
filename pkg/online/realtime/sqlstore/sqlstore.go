@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -205,7 +206,7 @@ func (s *Store) Get(ctx context.Context, account string, id uint64) (realtime.No
 	if err := realtime.ValidateAccount(account); err != nil {
 		return realtime.Notification{}, err
 	}
-	if id == 0 {
+	if id == 0 || id > math.MaxInt64 {
 		return realtime.Notification{}, realtime.ErrNotFound
 	}
 	var (
@@ -248,7 +249,7 @@ func (s *Store) List(ctx context.Context, account string, cursor string, limit i
 	limit = realtime.NormalizeLimit(limit)
 
 	var rows *sql.Rows
-	if before > 0 {
+	if before > 0 && before <= math.MaxInt64 {
 		rows, err = s.db.QueryContext(
 			ctx,
 			s.q(`SELECT id, account_id, code, subject, sender, content, created_at
@@ -316,7 +317,7 @@ func (s *Store) Delete(ctx context.Context, account string, id uint64) error {
 	if err := realtime.ValidateAccount(account); err != nil {
 		return err
 	}
-	if id == 0 {
+	if id == 0 || id > math.MaxInt64 {
 		return realtime.ErrNotFound
 	}
 	res, err := s.db.ExecContext(

@@ -231,6 +231,7 @@ func resolveURLs(rawURL, device string) (wsURL, httpBase string, err error) {
 	wsu := *u
 	wsu.Scheme = wsScheme
 	wsu.Path = socketPath
+	wsu.Fragment = ""
 	if device != "" {
 		q := wsu.Query()
 		q.Set("device", device)
@@ -260,9 +261,9 @@ func (c *Client) Start(ctx context.Context) {
 	c.started = true
 	loopCtx, cancel := context.WithCancel(ctx)
 	c.cancel = cancel
+	c.wg.Add(1)
 	c.mu.Unlock()
 
-	c.wg.Add(1)
 	go c.runLoop(loopCtx)
 }
 
@@ -522,10 +523,11 @@ func (c *Client) token(ctx context.Context) (string, error) {
 func (c *Client) pushEvent(ev Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.opts.MaxEvents >= 0 && len(c.events) >= c.opts.MaxEvents {
-		c.events[0] = Event{}
-		c.events = c.events[1:]
+	if c.opts.MaxEvents > 0 && len(c.events) >= c.opts.MaxEvents {
+		copy(c.events, c.events[1:])
+		c.events[len(c.events)-1] = ev
 		c.dropped++
+		return
 	}
 	c.events = append(c.events, ev)
 }
@@ -540,7 +542,14 @@ func (c *Client) sendEnvelope(sock Socket, msgType string, body any) error {
 }
 
 func (c *Client) runLoop(ctx context.Context) {
-	defer c.wg.Done()
+	defer func() {
+		c.mu.Lock()
+		c.closed = true
+		c.state = StateClosed
+		c.sock = nil
+		c.mu.Unlock()
+		c.wg.Done()
+	}()
 	backoff := c.opts.InitialBackoff
 
 	for {
@@ -631,11 +640,11 @@ func (c *Client) pumpSocket(ctx context.Context, sock Socket) (welcomed bool, st
 	ticker := time.NewTicker(c.opts.PollInterval)
 	defer ticker.Stop()
 
-	for {
+	drainIncoming := func() {
 		for {
 			msg, ok := sock.Recv()
 			if !ok {
-				break
+				return
 			}
 			if !msg.Text {
 				continue
@@ -649,8 +658,14 @@ func (c *Client) pumpSocket(ctx context.Context, sock Socket) (welcomed bool, st
 				welcomed = true
 			}
 		}
+	}
+
+	for {
+		drainIncoming()
 
 		if sock.State() == wsclient.Closed {
+			// Drain one final time in case a message arrived right before close.
+			drainIncoming()
 			code, reason := sock.CloseStatus()
 			err := sock.Err()
 			c.pushEvent(Event{

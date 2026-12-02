@@ -498,3 +498,155 @@ func TestTwoServicesOverSharedBusIncludingLargeRefAndBackendMount(t *testing.T) 
 		t.Fatalf("got ID=%d contentLen=%d, want ID=%d contentLen=%d", got.ID, len(got.Content), sent.ID, len(bigPayload))
 	}
 }
+
+func TestMultiReplicaMultiDeviceAndCrossReplicaKickPresence(t *testing.T) {
+	sharedBus := realtime.NewMemoryBus()
+	t.Cleanup(func() { _ = sharedBus.Close() })
+
+	svcA, err := realtime.NewService(realtime.Config{Verify: testVerifier, Bus: sharedBus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svcA.Close() })
+
+	svcB, err := realtime.NewService(realtime.Config{Verify: testVerifier, Bus: sharedBus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svcB.Close() })
+
+	srvA := httptest.NewServer(svcA.Handler())
+	t.Cleanup(srvA.Close)
+	srvB := httptest.NewServer(svcB.Handler())
+	t.Cleanup(srvB.Close)
+
+	// Observer Carol connects to replica B and follows Alice.
+	carolWS := dialRealtime(t, srvB.URL, "tok:carol", "obs", false)
+	_ = recvEnvelope(t, carolWS, 2*time.Second) // welcome
+	sendEnvelope(t, carolWS, realtime.TypeFollow, "f-alice", realtime.FollowBody{Accounts: []string{"alice"}})
+	_ = recvEnvelope(t, carolWS, 2*time.Second) // initial alice offline
+	_ = recvEnvelope(t, carolWS, 2*time.Second) // ack
+
+	// Alice connects dev-1 on replica A and dev-2 on replica B.
+	aliceA := dialRealtime(t, srvA.URL, "tok:alice", "dev-1", false)
+	_ = recvEnvelope(t, aliceA, 2*time.Second)
+	onEv := recvEnvelope(t, carolWS, 2*time.Second)
+	var st realtime.StatusEvent
+	_ = realtime.DecodeBody(onEv.Body, &st)
+	if !st.Online || st.Account != "alice" {
+		t.Fatalf("expected alice online, got %+v", st)
+	}
+
+	aliceB := dialRealtime(t, srvB.URL, "tok:alice", "dev-2", false)
+	_ = recvEnvelope(t, aliceB, 2*time.Second)
+
+	// Disconnect dev-1 on replica A -> Alice is still on replica B, so both replicas stay online.
+	_ = aliceA.Close(wsclient.CloseNormal, "")
+	deadline := time.Now().Add(2 * time.Second)
+	for svcA.ActiveSessions() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, ok := svcA.Online("alice"); !ok {
+		t.Fatal("svcA reported alice offline while dev-2 still connected on svcB")
+	}
+	if _, ok := svcB.Online("alice"); !ok {
+		t.Fatal("svcB reported alice offline while dev-2 still connected on svcB")
+	}
+
+	// Disconnect dev-2 on replica B -> Alice is now offline everywhere and Carol gets offline status.
+	_ = aliceB.Close(wsclient.CloseNormal, "")
+	offEv := recvEnvelope(t, carolWS, 2*time.Second)
+	st = realtime.StatusEvent{}
+	_ = realtime.DecodeBody(offEv.Body, &st)
+	if st.Online || st.Account != "alice" {
+		t.Fatalf("expected alice offline after last device closed, got %+v", st)
+	}
+	if _, ok := svcA.Online("alice"); ok {
+		t.Fatal("svcA still reports alice online after all devices disconnected")
+	}
+	if _, ok := svcB.Online("alice"); ok {
+		t.Fatal("svcB still reports alice online after all devices disconnected")
+	}
+
+	// Cross-replica kick: Alice connects dev-1 on replica A, then reconnects dev-1 on replica B.
+	aliceKickA := dialRealtime(t, srvA.URL, "tok:alice", "dev-1", false)
+	_ = recvEnvelope(t, aliceKickA, 2*time.Second)
+	_ = recvEnvelope(t, carolWS, 2*time.Second) // alice online
+
+	aliceKickB := dialRealtime(t, srvB.URL, "tok:alice", "dev-1", false)
+	_ = recvEnvelope(t, aliceKickB, 2*time.Second)
+
+	deadline = time.Now().Add(2 * time.Second)
+	for aliceKickA.State() != wsclient.Closed && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if code, _ := aliceKickA.CloseStatus(); code != realtime.CloseReplaced {
+		t.Fatalf("kicked cross-replica close code = %d, want %d", code, realtime.CloseReplaced)
+	}
+	// Closing aliceKickB must now cleanly mark Alice offline on both replicas.
+	_ = aliceKickB.Close(wsclient.CloseNormal, "")
+	offEv2 := recvEnvelope(t, carolWS, 2*time.Second)
+	st = realtime.StatusEvent{}
+	_ = realtime.DecodeBody(offEv2.Body, &st)
+	if st.Online || st.Account != "alice" {
+		t.Fatalf("expected alice offline after kicked session closed, got %+v", st)
+	}
+	if _, ok := svcA.Online("alice"); ok {
+		t.Fatal("svcA still reports alice online after cross-replica kick session closed")
+	}
+	if _, ok := svcB.Online("alice"); ok {
+		t.Fatal("svcB still reports alice online after cross-replica kick session closed")
+	}
+}
+
+func TestHandshakeOriginAndCredentialValidation(t *testing.T) {
+	svc, err := realtime.NewService(realtime.Config{
+		Verify:         testVerifier,
+		AllowedOrigins: []string{"https://play.example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	srv := httptest.NewServer(svc.Handler())
+	t.Cleanup(srv.Close)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/socket"
+
+	// Malformed Origin with path or wrong scheme is rejected with 403.
+	for _, badOrigin := range []string{"https://play.example.com/evil", "javascript://play.example.com", "https://evil.example.com"} {
+		_, err := wsclient.Dial(context.Background(), wsURL, wsclient.Options{
+			Header: http.Header{
+				"Authorization": []string{"Bearer tok:alice"},
+				"Origin":        []string{badOrigin},
+			},
+			Protocols: []string{realtime.Subprotocol},
+		})
+		if err == nil || !strings.Contains(err.Error(), "403") {
+			t.Errorf("Origin %q dial err = %v, want 403", badOrigin, err)
+		}
+	}
+
+	// Explicit bad Authorization header must not fall back to subprotocol token.
+	_, err = wsclient.Dial(context.Background(), wsURL, wsclient.Options{
+		Header: http.Header{
+			"Authorization": []string{"Bearer bad-token"},
+		},
+		Protocols: []string{realtime.Subprotocol, realtime.EncodeAuthSubprotocol("tok:alice")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("bad Authorization with valid subprotocol err = %v, want 401", err)
+	}
+
+	// Offering only the auth subprotocol (without nsgo-realtime.v1) must never echo the auth token back.
+	ws, err := wsclient.Dial(context.Background(), wsURL, wsclient.Options{
+		Protocols: []string{realtime.EncodeAuthSubprotocol("tok:alice")},
+	})
+	if err != nil {
+		t.Fatalf("subprotocol-only dial: %v", err)
+	}
+	t.Cleanup(func() { _ = ws.Close(wsclient.CloseNormal, "") })
+	if proto := ws.Protocol(); proto != "" {
+		t.Fatalf("server echoed protocol %q when only auth subprotocol was offered, want empty", proto)
+	}
+}

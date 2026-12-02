@@ -132,10 +132,12 @@ type Service struct {
 	byID      map[string]*wsSession
 	followers map[string]map[*wsSession]struct{}
 	presence  map[string]presenceEntry
-	remote    map[string]presenceEntry
+	remote    map[string]map[string]presenceEntry
 
-	closeOnce sync.Once
-	wg        sync.WaitGroup
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+	closeOnce  sync.Once
+	wg         sync.WaitGroup
 }
 
 // NewService constructs a Service from cfg, subscribing to cfg.Bus so events
@@ -185,6 +187,8 @@ func NewService(cfg Config) (*Service, error) {
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
 
+	baseCtx, baseCancel := context.WithCancel(context.Background())
+
 	s := &Service{
 		cfg:            cfg,
 		nodeID:         hex.EncodeToString(rnd[:]),
@@ -196,11 +200,14 @@ func NewService(cfg Config) (*Service, error) {
 		byID:           make(map[string]*wsSession),
 		followers:      make(map[string]map[*wsSession]struct{}),
 		presence:       make(map[string]presenceEntry),
-		remote:         make(map[string]presenceEntry),
+		remote:         make(map[string]map[string]presenceEntry),
+		baseCtx:        baseCtx,
+		baseCancel:     baseCancel,
 	}
 
 	cancel, err := bus.Subscribe(context.Background(), s.handleBusEvent)
 	if err != nil {
+		baseCancel()
 		return nil, fmt.Errorf("realtime: subscribe bus: %w", err)
 	}
 	s.busCancel = cancel
@@ -214,6 +221,9 @@ func (s *Service) Store() Store { return s.store }
 // with close code 1001 (Going Away), and waits for session goroutines to exit.
 func (s *Service) Close() error {
 	s.closeOnce.Do(func() {
+		if s.baseCancel != nil {
+			s.baseCancel()
+		}
 		if s.busCancel != nil {
 			s.busCancel()
 		}
@@ -390,21 +400,28 @@ func (s *Service) nextSessionID() string {
 }
 
 func (s *Service) statusLocked(account string) (StatusEvent, bool) {
+	var best presenceEntry
+	var found bool
 	if len(s.byAccount[account]) > 0 {
-		p := s.presence[account]
-		return StatusEvent{
-			Account: account,
-			Online:  true,
-			Status:  p.status,
-			Updated: p.updated,
-		}, true
+		best = s.presence[account]
+		best.online = true
+		found = true
 	}
-	if r, ok := s.remote[account]; ok && r.online {
+	for _, r := range s.remote[account] {
+		if !r.online {
+			continue
+		}
+		if !found || r.updated.After(best.updated) || (r.updated.Equal(best.updated) && r.status != "" && best.status == "") {
+			best = r
+			found = true
+		}
+	}
+	if found {
 		return StatusEvent{
 			Account: account,
 			Online:  true,
-			Status:  r.status,
-			Updated: r.updated,
+			Status:  best.status,
+			Updated: best.updated,
 		}, true
 	}
 	return StatusEvent{Account: account, Online: false}, false
@@ -457,18 +474,18 @@ func (s *Service) pushStatusToSessions(sessions []*wsSession, st StatusEvent) {
 	}
 }
 
-func (s *Service) registerSession(sess *wsSession) (replaced *wsSession, becameOnline bool, statusEv StatusEvent, followers []*wsSession, err error) {
+func (s *Service) registerSession(sess *wsSession) (replaced *wsSession, publishOnline bool, emitOnline bool, statusEv StatusEvent, followers []*wsSession, err error) {
 	key := sessionKey{account: sess.account, device: sess.device}
 	now := s.now()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, false, StatusEvent{}, nil, ErrClosed
+		return nil, false, false, StatusEvent{}, nil, ErrClosed
 	}
 	existing := s.byDevice[key]
 	if existing != nil && s.cfg.DuplicatePolicy == DuplicateRejectNew {
-		return nil, false, StatusEvent{}, nil, ErrDuplicateSession
+		return nil, false, false, StatusEvent{}, nil, ErrDuplicateSession
 	}
 	if existing != nil {
 		replaced = existing
@@ -488,7 +505,8 @@ func (s *Service) registerSession(sess *wsSession) (replaced *wsSession, becameO
 	}
 
 	acctSet := s.byAccount[sess.account]
-	wasOnline := len(acctSet) > 0 || replaced != nil
+	wasLocalOnline := len(acctSet) > 0 || replaced != nil
+	remotePrev, wasRemoteOnline := s.statusLocked(sess.account)
 	if acctSet == nil {
 		acctSet = make(map[*wsSession]struct{})
 		s.byAccount[sess.account] = acctSet
@@ -496,17 +514,26 @@ func (s *Service) registerSession(sess *wsSession) (replaced *wsSession, becameO
 	acctSet[sess] = struct{}{}
 	s.byDevice[key] = sess
 	s.byID[sess.id] = sess
+	// Increment wg while holding s.mu and !s.closed so Close()'s wg.Wait() can never race with Add(1).
+	s.wg.Add(1)
 
-	if !wasOnline {
-		becameOnline = true
-		s.presence[sess.account] = presenceEntry{online: true, updated: now}
-		statusEv = StatusEvent{Account: sess.account, Online: true, Updated: now}
-		followers = s.followerSnapshotLocked(sess.account)
+	if !wasLocalOnline {
+		publishOnline = true
+		inheritedStatus := ""
+		if wasRemoteOnline {
+			inheritedStatus = remotePrev.Status
+		}
+		s.presence[sess.account] = presenceEntry{online: true, status: inheritedStatus, updated: now}
+		statusEv = StatusEvent{Account: sess.account, Online: true, Status: inheritedStatus, Updated: now}
+		if !wasRemoteOnline {
+			emitOnline = true
+			followers = s.followerSnapshotLocked(sess.account)
+		}
 	}
-	return replaced, becameOnline, statusEv, followers, nil
+	return replaced, publishOnline, emitOnline, statusEv, followers, nil
 }
 
-func (s *Service) unregisterSession(sess *wsSession) (becameOffline bool, statusEv StatusEvent, followers []*wsSession) {
+func (s *Service) unregisterSession(sess *wsSession) (publishOffline bool, emitOffline bool, statusEv StatusEvent, followers []*wsSession) {
 	key := sessionKey{account: sess.account, device: sess.device}
 	now := s.now()
 
@@ -515,7 +542,7 @@ func (s *Service) unregisterSession(sess *wsSession) (becameOffline bool, status
 
 	if s.byID[sess.id] != sess {
 		// Already removed (e.g. replaced by a newer socket).
-		return false, StatusEvent{}, nil
+		return false, false, StatusEvent{}, nil
 	}
 	delete(s.byID, sess.id)
 	if s.byDevice[key] == sess {
@@ -536,25 +563,29 @@ func (s *Service) unregisterSession(sess *wsSession) (becameOffline bool, status
 		if len(acctSet) == 0 {
 			delete(s.byAccount, sess.account)
 			delete(s.presence, sess.account)
-			if r, ok := s.remote[sess.account]; !ok || !r.online {
-				becameOffline = true
-				statusEv = StatusEvent{Account: sess.account, Online: false, Updated: now}
+			publishOffline = true
+			statusEv = StatusEvent{Account: sess.account, Online: false, Updated: now}
+			if len(s.remote[sess.account]) == 0 {
+				emitOffline = true
 				followers = s.followerSnapshotLocked(sess.account)
 			}
 		}
 	}
-	return becameOffline, statusEv, followers
+	return publishOffline, emitOffline, statusEv, followers
 }
 
 func (s *Service) followSession(sess *wsSession, accounts []string) error {
-	unique := make([]string, 0, len(accounts))
-	seen := make(map[string]struct{}, len(accounts))
+	unique := make([]string, 0, min(len(accounts), s.cfg.MaxFollow))
+	seen := make(map[string]struct{}, min(len(accounts), s.cfg.MaxFollow))
 	for _, acct := range accounts {
 		if err := ValidateAccount(acct); err != nil {
 			return err
 		}
 		if _, dup := seen[acct]; dup {
 			continue
+		}
+		if len(unique) >= s.cfg.MaxFollow {
+			return ErrFollowLimit
 		}
 		seen[acct] = struct{}{}
 		unique = append(unique, acct)
@@ -598,9 +629,12 @@ func (s *Service) followSession(sess *wsSession, accounts []string) error {
 }
 
 func (s *Service) unfollowSession(sess *wsSession, accounts []string) {
+	if len(accounts) == 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.byID[sess.id] != sess {
+	if s.byID[sess.id] != sess || len(sess.following) == 0 {
 		return
 	}
 	for _, acct := range accounts {
@@ -613,6 +647,9 @@ func (s *Service) unfollowSession(sess *wsSession, accounts []string) {
 			if len(fset) == 0 {
 				delete(s.followers, acct)
 			}
+		}
+		if len(sess.following) == 0 {
+			return
 		}
 	}
 }
@@ -656,7 +693,7 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 		}
 	case BusEventNotificationRef:
 		if ev.To != "" && ev.NotificationID > 0 {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(s.baseCtx, 5*time.Second)
 			defer cancel()
 			if n, err := s.store.Get(ctx, ev.To, ev.NotificationID); err == nil {
 				s.deliverNotificationLocal(n)
@@ -667,18 +704,37 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 			return
 		}
 		st := *ev.Status
+		origin := ev.Origin
+		if origin == "" {
+			origin = "remote"
+		}
 		s.mu.Lock()
+		prev, wasOnline := s.statusLocked(st.Account)
 		if st.Online {
-			s.remote[st.Account] = presenceEntry{
+			origins := s.remote[st.Account]
+			if origins == nil {
+				origins = make(map[string]presenceEntry)
+				s.remote[st.Account] = origins
+			}
+			origins[origin] = presenceEntry{
 				online:  true,
 				status:  st.Status,
 				updated: st.Updated,
 			}
+			if wasOnline && st.Status == prev.Status {
+				s.mu.Unlock()
+				return
+			}
 		} else {
-			delete(s.remote, st.Account)
-			// If the account is still connected locally on this replica, do not
-			// fan out a false offline transition.
-			if len(s.byAccount[st.Account]) > 0 {
+			if origins := s.remote[st.Account]; origins != nil {
+				delete(origins, origin)
+				if len(origins) == 0 {
+					delete(s.remote, st.Account)
+				}
+			}
+			// If the account is still connected locally or on another replica,
+			// do not fan out a false offline transition.
+			if len(s.byAccount[st.Account]) > 0 || len(s.remote[st.Account]) > 0 {
 				s.mu.Unlock()
 				return
 			}
@@ -691,6 +747,8 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 			return
 		}
 		key := sessionKey{account: ev.To, device: ev.Device}
+		var publishOffline bool
+		var offlineAccount string
 		s.mu.Lock()
 		existing := s.byDevice[key]
 		if existing != nil && existing.id != ev.SessionID {
@@ -701,6 +759,8 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 				if len(acctSet) == 0 {
 					delete(s.byAccount, existing.account)
 					delete(s.presence, existing.account)
+					publishOffline = true
+					offlineAccount = existing.account
 				}
 			}
 			for target := range existing.following {
@@ -719,6 +779,18 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 		if existing != nil {
 			existing.closeWith(CloseReplaced, "replaced by newer session")
 		}
+		if publishOffline {
+			// Inform other replicas that this node no longer holds a session for offlineAccount.
+			st := StatusEvent{Account: offlineAccount, Online: false, Updated: s.now()}
+			pubCtx, pubCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+			_ = s.bus.Publish(pubCtx, BusEvent{
+				V:      ProtocolVersion,
+				Kind:   BusEventStatus,
+				Origin: s.nodeID,
+				Status: &st,
+			})
+			pubCancel()
+		}
 	}
 }
 
@@ -728,7 +800,7 @@ func (s *Service) originAllowed(origin, reqHost string) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return false
 	}
 	normalized := strings.ToLower(u.Scheme + "://" + u.Host)

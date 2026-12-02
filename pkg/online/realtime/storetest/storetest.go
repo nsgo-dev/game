@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -173,6 +175,25 @@ func Run(t *testing.T, open func(t *testing.T) realtime.Store) {
 		}
 		if err := s.Delete(ctx, "alice", 9999); !errors.Is(err, realtime.ErrNotFound) {
 			t.Fatalf("missing Delete err = %v, want ErrNotFound", err)
+		}
+
+		// High uint64 IDs (> math.MaxInt64) must not overflow signed SQL casts.
+		saved, err := s.Save(ctx, realtime.Notification{To: "high", Code: 1, Persistent: true})
+		if err != nil {
+			t.Fatalf("Save(high): %v", err)
+		}
+		if _, err := s.Get(ctx, "high", math.MaxUint64); !errors.Is(err, realtime.ErrNotFound) {
+			t.Fatalf("Get(MaxUint64) err = %v, want ErrNotFound", err)
+		}
+		if err := s.Delete(ctx, "high", math.MaxUint64); !errors.Is(err, realtime.ErrNotFound) {
+			t.Fatalf("Delete(MaxUint64) err = %v, want ErrNotFound", err)
+		}
+		page, err := s.List(ctx, "high", strconv.FormatUint(math.MaxUint64, 10), 10)
+		if err != nil {
+			t.Fatalf("List(MaxUint64 cursor): %v", err)
+		}
+		if len(page.Notifications) != 1 || page.Notifications[0].ID != saved.ID {
+			t.Fatalf("List(MaxUint64 cursor) = %+v, want [%d]", page, saved.ID)
 		}
 	})
 

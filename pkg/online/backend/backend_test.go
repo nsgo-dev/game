@@ -270,11 +270,22 @@ func TestMountRealtimeRoutesAndRejectsConflicts(t *testing.T) {
 	if err := b.Mount("/v1/notifications", h); err == nil {
 		t.Fatal("colliding Mount(/v1/notifications) accepted")
 	}
+	if err := b.Mount("/v1/notifications/sub", h); err == nil {
+		t.Fatal("colliding Mount(/v1/notifications/sub) accepted")
+	}
 	for _, target := range []string{"/v1/socket", "/v1/notifications", "/v1/notifications/42"} {
 		gotPath = ""
 		rec := serve(b, "GET", target, "", "")
 		if rec.Code != http.StatusNoContent || gotPath != target {
 			t.Fatalf("GET %s => status=%d path=%q", target, rec.Code, gotPath)
 		}
+	}
+
+	b2 := New(nil)
+	if err := b2.Mount("/v1/notifications/sub", h); err != nil {
+		t.Fatalf("Mount(/v1/notifications/sub): %v", err)
+	}
+	if err := b2.MountRealtime(h); err == nil {
+		t.Fatal("MountRealtime after Mount(/v1/notifications/sub) accepted")
 	}
 }

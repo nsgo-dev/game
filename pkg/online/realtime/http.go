@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/internal/cors"
 	"github.com/nsgo-dev/game/pkg/online/internal/wsproto"
@@ -34,6 +35,7 @@ type wsSession struct {
 	out       chan outboundFrame
 	done      chan struct{}
 	closeOnce sync.Once
+	closed    bool
 	closeCode int
 	closeMsg  string
 	closeMu   sync.Mutex
@@ -84,13 +86,24 @@ func (sess *wsSession) enqueueControl(opcode byte, payload []byte) {
 func (sess *wsSession) closeWith(code int, reason string) {
 	sess.closeOnce.Do(func() {
 		sess.closeMu.Lock()
+		sess.closed = true
 		sess.closeCode = code
 		sess.closeMsg = reason
+		// Best-effort unblock any pending ReadFrame immediately while serialized with refreshReadDeadline.
+		_ = sess.conn.SetReadDeadline(time.Now())
 		sess.closeMu.Unlock()
 		close(sess.done)
-		// Best-effort unblock read/write deadlines immediately after close frame.
-		_ = sess.conn.SetReadDeadline(time.Now())
 	})
+}
+
+func (sess *wsSession) refreshReadDeadline(d time.Duration) bool {
+	sess.closeMu.Lock()
+	defer sess.closeMu.Unlock()
+	if sess.closed {
+		return false
+	}
+	_ = sess.conn.SetReadDeadline(time.Now().Add(d))
+	return true
 }
 
 func formatClosePayload(code int, reason string) []byte {
@@ -167,7 +180,6 @@ func (s *Service) authenticateBearer(r *http.Request) (string, bool) {
 }
 
 func (s *Service) authenticateSocket(r *http.Request) (account string, selectedProto string, ok bool) {
-	var offeredProtos []string
 	var subprotoToken string
 	for _, hdr := range r.Header.Values("Sec-WebSocket-Protocol") {
 		for _, part := range strings.Split(hdr, ",") {
@@ -175,7 +187,6 @@ func (s *Service) authenticateSocket(r *http.Request) (account string, selectedP
 			if p == "" {
 				continue
 			}
-			offeredProtos = append(offeredProtos, p)
 			if p == Subprotocol {
 				selectedProto = Subprotocol
 			} else if subprotoToken == "" {
@@ -185,10 +196,12 @@ func (s *Service) authenticateSocket(r *http.Request) (account string, selectedP
 			}
 		}
 	}
-	_ = offeredProtos
 
-	if acct, ok := s.authenticateBearer(r); ok {
-		return acct, selectedProto, true
+	if r.Header.Get("Authorization") != "" {
+		if acct, ok := s.authenticateBearer(r); ok {
+			return acct, selectedProto, true
+		}
+		return "", "", false
 	}
 	if s.cfg.Verify == nil || subprotoToken == "" {
 		return "", "", false
@@ -351,7 +364,7 @@ func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
 		sess.enqueueText(welcomeFrame)
 	}
 
-	replaced, becameOnline, onlineEv, followers, err := s.registerSession(sess)
+	replaced, publishOnline, emitOnline, onlineEv, followers, err := s.registerSession(sess)
 	if err != nil {
 		code := 1011
 		reason := "unavailable"
@@ -363,12 +376,28 @@ func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		return
 	}
+	defer s.wg.Done()
+
 	if replaced != nil {
 		replaced.closeWith(CloseReplaced, "replaced by newer session")
 	}
 
+	if emitOnline {
+		s.pushStatusToSessions(followers, onlineEv)
+	}
+	if publishOnline {
+		pubCtx, pubCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+		_ = s.bus.Publish(pubCtx, BusEvent{
+			V:      ProtocolVersion,
+			Kind:   BusEventStatus,
+			Origin: s.nodeID,
+			Status: &onlineEv,
+		})
+		pubCancel()
+	}
 	if s.cfg.DuplicatePolicy == DuplicateReplaceOld {
-		_ = s.bus.Publish(context.Background(), BusEvent{
+		kickCtx, kickCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+		_ = s.bus.Publish(kickCtx, BusEvent{
 			V:         ProtocolVersion,
 			Kind:      BusEventKick,
 			Origin:    s.nodeID,
@@ -376,21 +405,12 @@ func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
 			Device:    device,
 			SessionID: sess.id,
 		})
-	}
-	if becameOnline {
-		s.pushStatusToSessions(followers, onlineEv)
-		_ = s.bus.Publish(context.Background(), BusEvent{
-			V:      ProtocolVersion,
-			Kind:   BusEventStatus,
-			Origin: s.nodeID,
-			Status: &onlineEv,
-		})
+		kickCancel()
 	}
 
-	s.autoFollowFriends(context.Background(), sess)
-
-	s.wg.Add(1)
-	defer s.wg.Done()
+	friendCtx, friendCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+	s.autoFollowFriends(friendCtx, sess)
+	friendCancel()
 
 	var writerWG sync.WaitGroup
 	writerWG.Add(1)
@@ -404,14 +424,19 @@ func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
 	writerWG.Wait()
 	_ = conn.Close()
 
-	if becameOffline, offlineEv, offFollowers := s.unregisterSession(sess); becameOffline {
+	publishOffline, emitOffline, offlineEv, offFollowers := s.unregisterSession(sess)
+	if emitOffline {
 		s.pushStatusToSessions(offFollowers, offlineEv)
-		_ = s.bus.Publish(context.Background(), BusEvent{
+	}
+	if publishOffline {
+		pubCtx, pubCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+		_ = s.bus.Publish(pubCtx, BusEvent{
 			V:      ProtocolVersion,
 			Kind:   BusEventStatus,
 			Origin: s.nodeID,
 			Status: &offlineEv,
 		})
+		pubCancel()
 	}
 }
 
@@ -466,7 +491,9 @@ func (s *Service) readLoop(sess *wsSession) {
 	inFrag := false
 
 	for {
-		_ = sess.conn.SetReadDeadline(time.Now().Add(s.cfg.PongTimeout))
+		if !sess.refreshReadDeadline(s.cfg.PongTimeout) {
+			return
+		}
 		fin, rsv, op, payload, masked, err := wsproto.ReadFrameLimitRSV(sess.br, MaxClientFrameBytes)
 		if err != nil {
 			if errors.Is(err, wsproto.ErrPayloadTooLarge) {
@@ -499,6 +526,10 @@ func (s *Service) readLoop(sess *wsSession) {
 				return
 			}
 			if fin {
+				if !utf8.Valid(payload) {
+					sess.closeWith(1007, "invalid utf-8")
+					return
+				}
 				s.handleClientText(sess, payload)
 			} else {
 				fragBuf.Reset()
@@ -519,6 +550,10 @@ func (s *Service) readLoop(sess *wsSession) {
 				msg := append([]byte(nil), fragBuf.Bytes()...)
 				fragBuf.Reset()
 				inFrag = false
+				if !utf8.Valid(msg) {
+					sess.closeWith(1007, "invalid utf-8")
+					return
+				}
 				s.handleClientText(sess, msg)
 			}
 		default:
@@ -567,7 +602,10 @@ func (s *Service) handleClientText(sess *wsSession, payload []byte) {
 			s.sendSessionError(sess, env.ID, "bad_request", "invalid status body")
 			return
 		}
-		if err := s.SetStatus(context.Background(), sess.account, body.Status); err != nil {
+		stCtx, stCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+		err := s.SetStatus(stCtx, sess.account, body.Status)
+		stCancel()
+		if err != nil {
 			code := "bad_request"
 			if errors.Is(err, ErrInvalidStatus) {
 				code = "invalid_status"

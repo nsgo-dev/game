@@ -223,3 +223,67 @@ func TestClientLoopbackReconnectAndReplay(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+func TestClientBoundedQueueAndContextCancelState(t *testing.T) {
+	sock := newLoopbackSocket(nil)
+	welcome, _ := realtime.EncodeEnvelope(realtime.TypeWelcome, "", realtime.WelcomeBody{
+		Account:   "alice",
+		Session:   "s-1",
+		MaxFollow: 200,
+	})
+	sock.pushText(string(welcome))
+	for i := uint64(1); i <= 5; i++ {
+		notif, _ := realtime.EncodeEnvelope(realtime.TypeNotification, "", realtime.Notification{
+			ID:      i,
+			To:      "alice",
+			Code:    int(i),
+			Subject: "msg",
+		})
+		sock.pushText(string(notif))
+	}
+
+	cli, err := client.New(client.Options{
+		URL:            "https://api.example.com#ignored",
+		Token:          "tok:alice",
+		MaxEvents:      2,
+		InitialBackoff: 10 * time.Millisecond,
+		PollInterval:   5 * time.Millisecond,
+		Dial: func(_ context.Context, _ string, _ wsclient.Options) (client.Socket, error) {
+			return sock, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cli.Start(ctx)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for cli.Dropped() < 4 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if cli.Buffered() != 2 || cli.Dropped() < 4 {
+		t.Fatalf("Buffered=%d Dropped=%d, want Buffered=2 Dropped>=4", cli.Buffered(), cli.Dropped())
+	}
+	var ids []uint64
+	cli.Drain(func(ev client.Event) {
+		if ev.Notification != nil {
+			ids = append(ids, ev.Notification.ID)
+		}
+	})
+	if len(ids) != 2 || ids[0] != 4 || ids[1] != 5 {
+		t.Fatalf("retained notification IDs = %v, want [4 5]", ids)
+	}
+
+	// Cancelling Start's context cleanly transitions State() to StateClosed.
+	cancel()
+	deadline = time.Now().Add(2 * time.Second)
+	for cli.State() != client.StateClosed && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if cli.State() != client.StateClosed {
+		t.Fatalf("state after ctx cancel = %v, want StateClosed", cli.State())
+	}
+}
