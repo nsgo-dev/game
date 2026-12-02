@@ -440,7 +440,41 @@ Client ownership trades strict server simulation for responsiveness and simpler 
 
 By default `Step` sends every peer a snapshot every tick, so a peer that has not acknowledged yet gets the whole world each time. `server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` caps what each peer receives on average: every peer has a bucket that fills by `bytesPerSecond/ticksPerSecond` on each `Step` and holds at most one second's worth. A snapshot is sent whole when the bucket covers it; otherwise it is held back and the next `Step` sends a newer one, so the client sees fewer, still complete, snapshots. A snapshot larger than one second's worth is sent once the bucket is full and leaves the bucket in debt, so a large world still reaches a joining peer, and a new peer starts with a full bucket so its first snapshot goes out at once. `Stats().SnapshotsDeferred` and `Stats().BytesDeferred` count the snapshots held back, once per tick. A `ticksPerSecond` of 0 means 60, and a `bytesPerSecond` of 0 removes the limit.
 
-The budget applies to whole snapshots: it does not yet choose which entities to send first, so a peer under a tight budget updates every entity less often rather than distant ones less often than near ones.
+The budget applies to whole snapshots: it does not choose which entities to send first, so a peer under a tight budget updates every entity less often rather than distant ones less often than near ones. To avoid sending distant or hidden entities at all, combine it with interest management below.
+
+### Interest management
+
+By default `ServerWorld.Step` replicates every entity to every peer and shares one encoded full snapshot across peers that need one. For open-world, large-arena, or fog-of-war games, attach an interest filter so each peer receives only the entities it is allowed to see:
+
+```go
+avatarOf := map[netplay.PeerID]netplay.EntityID{}
+grid := &netplay.GridInterest{
+	CellSize: 200, // uniform grid cell width/height in world units
+	Radius:   2,   // peer sees a (2*Radius+1)x(2*Radius+1) cell square around Focus
+	Focus: func(peer netplay.PeerID) (float32, float32, bool) {
+		id, ok := avatarOf[peer]
+		if !ok {
+			return 0, 0, false
+		}
+		e, ok := server.Entity(id)
+		return e.X, e.Y, ok
+	},
+	Always: func(e netplay.EntityState) bool {
+		return e.Kind == 999 // global entities such as scoreboard or match state
+	},
+}
+server.SetInterestProvider(grid)
+
+// Or use a custom predicate (passing nil restores unfiltered replication):
+server.SetInterest(func(peer netplay.PeerID, e netplay.EntityState) bool {
+	return grid.Visible(peer, e)
+})
+```
+
+- **Per-peer delta baselines without a protocol change**: while a filter is active, `ServerWorld` records the sorted set of entity IDs actually sent to each peer per tick inside the snapshot history window (pruned in lockstep with world history and discarded on disconnect or `SetEpoch`). A peer's delta baseline at its acknowledged tick is the authoritative world snapshot restricted to that peer's sent IDs: an entity leaving a peer's interest becomes a despawn for that peer only, and an entity entering or re-entering arrives with complete full state (all non-zero fields diffed from zero). `ReplicationVersion` and the wire bytes are unchanged, so `ClientWorld` needs no protocol changes.
+- **Per-peer full snapshots and pruned-baseline fallback**: full snapshots (including split snapshots under `SetMaxSnapshotSize`) are built per peer when a filter is active rather than shared. If a peer's acknowledged baseline falls out of the history window or was never sent to that peer, `Step` falls back to a filtered full snapshot for that peer.
+- **Once-per-step spatial bucketing (`GridInterest`)**: passing `*GridInterest` to `SetInterestProvider` buckets all entities into a uniform `X`/`Y` grid once per `Step` in `O(entities)` time and queries only the `(2*Radius+1)^2` neighbor cells plus `Always` entities per peer, avoiding an `O(peers * entities)` scan. `GridInterest.Visible` evaluates the same cell rule directly for standalone checks or composition inside `SetInterest`. Negative coordinates use floor division (`int64` cell keys), non-finite coordinates and invalid `CellSize` (`<= 0`, `NaN`, `Inf`) or negative `Radius` safely restrict visibility to `Always` entities, and a peer whose `Focus` returns `ok == false` receives only `Always` entities.
+- **Unfiltered fast path**: calling `SetInterest(nil)` or `SetInterestProvider(nil)` restores the default unfiltered behavior (shared full-snapshot cache, byte-identical output, and no per-peer ID history). When switching from filtered back to unfiltered mid-session, `ServerWorld` resets peer baselines so every peer receives a fresh full snapshot before resuming unfiltered deltas.
 
 ### Replication epoch
 

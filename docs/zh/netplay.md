@@ -440,7 +440,41 @@ if client.Owns(id) {
 
 默认情况下 `Step` 每个 tick 都给每个对等端发一份快照，还没有确认的对等端每次都会收到整个世界。`server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` 限制每个对等端平均收到的字节数：每个对等端有一个桶，每次 `Step` 补充 `bytesPerSecond/ticksPerSecond`，最多存一秒的量。桶里的量够时快照整份发出，不够时这一份不发，下一次 `Step` 发更新的一份，所以客户端收到的快照变少，但每份仍然完整。大于一秒额度的快照在桶满时发出，桶随之欠账，因此再大的世界也能送到新加入的对等端；新对等端从满桶开始，第一份快照立即发出。`Stats().SnapshotsDeferred` 和 `Stats().BytesDeferred` 统计被压下的快照，每个 tick 计一次。`ticksPerSecond` 为 0 时按 60 计，`bytesPerSecond` 为 0 时取消限制。
 
-预算按整份快照计算，还不会挑选先发哪些实体，所以预算紧张的对等端是所有实体都更新得更少，而不是远处的实体比近处的更新得少。
+预算按整份快照计算，不会挑选先发哪些实体，所以预算紧张的对等端是所有实体都更新得更少，而不是远处的实体比近处的更新得少。若要彻底避免发送远处或不可见的实体，请配合下面的兴趣管理使用。
+
+### 兴趣管理
+
+默认情况下，`ServerWorld.Step` 会把所有实体同步给每个对等端，并在需要完整快照的对等端之间共享同一份编码结果。对于开放世界、大型竞技场或战争迷雾类游戏，可以挂接兴趣过滤器，让每个对等端只接收它被允许看到的实体：
+
+```go
+avatarOf := map[netplay.PeerID]netplay.EntityID{}
+grid := &netplay.GridInterest{
+	CellSize: 200, // 世界单位下的均匀网格单元宽高
+	Radius:   2,   // 对等端可见 Focus 周围 (2*Radius+1)x(2*Radius+1) 个网格单元
+	Focus: func(peer netplay.PeerID) (float32, float32, bool) {
+		id, ok := avatarOf[peer]
+		if !ok {
+			return 0, 0, false
+		}
+		e, ok := server.Entity(id)
+		return e.X, e.Y, ok
+	},
+	Always: func(e netplay.EntityState) bool {
+		return e.Kind == 999 // 全局实体，例如记分板或对局状态
+	},
+}
+server.SetInterestProvider(grid)
+
+// 或使用自定义谓词（传入 nil 恢复未过滤复制）：
+server.SetInterest(func(peer netplay.PeerID, e netplay.EntityState) bool {
+	return grid.Visible(peer, e)
+})
+```
+
+- **无需改动协议的按对等端增量基线**：启用过滤后，`ServerWorld` 会在快照历史窗口内为每个对等端记录每个 tick 实际发送给它的有序实体 ID 集合（随世界历史同步裁剪，并在对等端断开或调用 `SetEpoch` 时立即释放）。对等端在已确认 tick 上的增量基线等于该 tick 的权威世界快照裁剪到其已发送 ID 集合：离开视野的实体仅对该对等端生成销毁（despawn），进入或重新进入视野的实体则携带完整状态（所有非零字段相对零值求差）到达。`ReplicationVersion` 与线路字节格式完全不变，`ClientWorld` 无需任何协议改动。
+- **按对等端构建完整快照与基线裁剪回退**：启用过滤时，完整快照（包含受 `SetMaxSnapshotSize` 拆分的多分片快照）按对等端单独编码，不再跨对等端共享。当对等端已确认的基线滑出历史窗口或从未发送给该对等端时，`Step` 会自动为该对等端回退到过滤后的完整快照。
+- **每步一次空间分桶（`GridInterest`）**：将 `*GridInterest` 传给 `SetInterestProvider` 后，每次 `Step` 仅以 `O(entities)` 将实体分桶进均匀的 `X`/`Y` 网格一次，随后每个对等端只需查询 `(2*Radius+1)^2` 个邻近单元加上 `Always` 实体，避免 `O(peers * entities)` 全量扫描。`GridInterest.Visible` 使用完全相同的网格规则，可直接独立调用或在 `SetInterest` 中组合自定义逻辑。负坐标采用向下取整（`int64` 单元键），非有限坐标、无效 `CellSize`（`<= 0`、`NaN`、`Inf`）或负 `Radius` 都会安全回退为仅可见 `Always` 实体，`Focus` 返回 `ok == false` 的对等端也只接收 `Always` 实体。
+- **未过滤快速路径**：传入 `SetInterest(nil)` 或 `SetInterestProvider(nil)` 会恢复默认未过滤行为（共享完整快照缓存、与原实现逐字节一致，且无按对等端 ID 历史开销）。在对局中途从已过滤切回未过滤时，`ServerWorld` 会重置对等端基线，确保各对等端先收到一份完整快照再恢复未过滤增量同步。
 
 ### 复制 epoch
 

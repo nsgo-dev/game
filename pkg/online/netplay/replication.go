@@ -340,6 +340,37 @@ type peerReplState struct {
 	err error
 	// budget is the peer's token bucket in bytes under SetPeerBudget; it goes negative after a snapshot larger than what was left.
 	budget float64
+	// sentTicks records, for each tick in the history window sent to this peer
+	// while an interest filter was active, the sorted EntityIDs included in that
+	// snapshot. Slices stored here are immutable and shared across consecutive
+	// ticks when the peer's visible set is unchanged.
+	sentTicks   map[uint32][]EntityID
+	lastSentIDs []EntityID
+	hasLastSent bool
+}
+
+func (ps *peerReplState) recordSent(tick uint32, sortedIDs []EntityID) {
+	if ps.sentTicks == nil {
+		ps.sentTicks = make(map[uint32][]EntityID)
+	}
+	var stored []EntityID
+	if ps.hasLastSent && slices.Equal(ps.lastSentIDs, sortedIDs) {
+		stored = ps.lastSentIDs
+	} else {
+		if len(sortedIDs) > 0 {
+			stored = make([]EntityID, len(sortedIDs))
+			copy(stored, sortedIDs)
+		}
+		ps.lastSentIDs = stored
+		ps.hasLastSent = true
+	}
+	ps.sentTicks[tick] = stored
+}
+
+type encodedDeltaUpdate struct {
+	id   EntityID
+	mask uint16
+	ent  EntityState
 }
 
 type entityReplMeta struct {
@@ -373,10 +404,20 @@ type ServerWorld struct {
 
 	layouts *LayoutDocument
 
-	historyCap   int
-	historyOrder []uint32
-	history      map[uint32]map[EntityID]EntityState
-	peers        map[PeerID]*peerReplState
+	interest         func(peer PeerID, e EntityState) bool
+	interestProvider InterestProvider
+
+	historyCap      int
+	historyOrder    []uint32
+	history         map[uint32]map[EntityID]EntityState
+	historyFiltered map[uint32]struct{}
+	peers           map[PeerID]*peerReplState
+
+	// Reusable scratch buffers for filtered Step passes.
+	stepEntities  []EntityState
+	stepPeerIDs   []EntityID
+	deltaDespawns []EntityID
+	deltaUpdates  []encodedDeltaUpdate
 
 	stats     ReplicationStats
 	stepTicks uint64
@@ -478,9 +519,58 @@ func (w *ServerWorld) SetEpoch(epoch uint32) {
 	w.epoch = epoch
 	w.historyOrder = nil
 	w.history = make(map[uint32]map[EntityID]EntityState)
+	w.historyFiltered = nil
 	w.meta = make(map[EntityID]*entityReplMeta)
 	for _, ps := range w.peers {
 		ps.ackedTick, ps.hasAck = 0, false
+		ps.sentTicks = nil
+		ps.lastSentIDs = nil
+		ps.hasLastSent = false
+	}
+}
+
+func (w *ServerWorld) hasInterest() bool {
+	return w.interest != nil || w.interestProvider != nil
+}
+
+// SetInterest filters which entities each peer receives in Step. Passing nil
+// (the default) restores unfiltered replication where every peer sees every
+// entity and full snapshots are encoded once per Step and shared across peers.
+//
+// When a filter is active, each peer's delta baseline is the authoritative
+// snapshot at its acknowledged tick restricted to the entity IDs sent to that
+// peer on that tick: entities leaving a peer's interest become despawns for
+// that peer only, and entities entering or re-entering arrive with full state.
+// Setting a predicate clears any provider attached via SetInterestProvider.
+func (w *ServerWorld) SetInterest(visible func(peer PeerID, e EntityState) bool) {
+	wasFiltered := w.hasInterest()
+	w.interest = visible
+	w.interestProvider = nil
+	if wasFiltered && !w.hasInterest() {
+		w.resetFilteredPeerBaselines()
+	}
+}
+
+// SetInterestProvider attaches a spatial or indexed InterestProvider (such as
+// *GridInterest) so Step prepares the index once per tick and queries only
+// each peer's visible entities instead of scanning every entity per peer.
+// Passing nil removes the provider and restores the default unfiltered behavior.
+// Setting a provider clears any predicate attached via SetInterest.
+func (w *ServerWorld) SetInterestProvider(p InterestProvider) {
+	wasFiltered := w.hasInterest()
+	w.interestProvider = p
+	w.interest = nil
+	if wasFiltered && !w.hasInterest() {
+		w.resetFilteredPeerBaselines()
+	}
+}
+
+func (w *ServerWorld) resetFilteredPeerBaselines() {
+	for _, ps := range w.peers {
+		ps.ackedTick, ps.hasAck = 0, false
+		ps.sentTicks = nil
+		ps.lastSentIDs = nil
+		ps.hasLastSent = false
 	}
 }
 
@@ -634,10 +724,22 @@ func (w *ServerWorld) Step(tick uint32) error {
 	}
 
 	w.stampCorrections(tick)
-	w.recordSnapshot(tick)
+	filtered := w.hasInterest()
+	w.recordSnapshot(tick, filtered)
 
 	if len(connected) == 0 {
 		return nil
+	}
+
+	if w.interestProvider != nil {
+		w.stepEntities = w.stepEntities[:0]
+		for _, e := range w.entities {
+			w.stepEntities = append(w.stepEntities, e)
+		}
+		w.interestProvider.Prepare(w.stepEntities)
+		// Clear Props slice references so despawned entities are not retained across ticks.
+		clear(w.stepEntities)
+		w.stepEntities = w.stepEntities[:0]
 	}
 
 	w.stepTicks++
@@ -656,26 +758,55 @@ func (w *ServerWorld) Step(tick uint32) error {
 
 		var parts [][]byte
 		isDelta := false
-		if ps.hasAck && tickAfter(tick, ps.ackedTick) {
-			if base, ok := w.history[ps.ackedTick]; ok {
-				// A delta that outgrew the packet limit falls back to a split full snapshot.
-				if delta := w.encodeDeltaForPeer(tick, ps.ackedTick, base, peerID); len(delta) <= w.maxSize {
-					parts = [][]byte{delta}
-					isDelta = true
+		var curIDs []EntityID
+
+		if filtered {
+			curIDs = w.visibleIDsForPeer(peerID)
+			if ps.hasAck && tickAfter(tick, ps.ackedTick) {
+				if base, ok := w.history[ps.ackedTick]; ok {
+					if baseIDs, okSent := ps.sentTicks[ps.ackedTick]; okSent {
+						// A delta that outgrew the packet limit falls back to a split full snapshot.
+						if delta := w.encodeDeltaSubset(tick, ps.ackedTick, base, baseIDs, curIDs, peerID); len(delta) <= w.maxSize {
+							parts = [][]byte{delta}
+							isDelta = true
+						}
+					}
 				}
 			}
-		}
-		if !isDelta {
-			if fullParts == nil && fullErr == nil {
-				fullParts, fullErr = w.encodeFull(tick)
-			}
-			if fullErr != nil {
-				if firstErr == nil {
-					firstErr = fullErr
+			if !isDelta {
+				var err error
+				parts, err = w.encodeFullSubset(tick, curIDs)
+				if err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
 				}
-				continue
 			}
-			parts = fullParts
+		} else {
+			if ps.hasAck && tickAfter(tick, ps.ackedTick) {
+				if base, ok := w.history[ps.ackedTick]; ok {
+					if _, wasFiltered := w.historyFiltered[ps.ackedTick]; !wasFiltered {
+						// A delta that outgrew the packet limit falls back to a split full snapshot.
+						if delta := w.encodeDeltaForPeer(tick, ps.ackedTick, base, peerID); len(delta) <= w.maxSize {
+							parts = [][]byte{delta}
+							isDelta = true
+						}
+					}
+				}
+			}
+			if !isDelta {
+				if fullParts == nil && fullErr == nil {
+					fullParts, fullErr = w.encodeFull(tick)
+				}
+				if fullErr != nil {
+					if firstErr == nil {
+						firstErr = fullErr
+					}
+					continue
+				}
+				parts = fullParts
+			}
 		}
 
 		if w.peerBudget > 0 {
@@ -709,6 +840,9 @@ func (w *ServerWorld) Step(tick uint32) error {
 		if !sent {
 			continue
 		}
+		if filtered {
+			ps.recordSent(tick, curIDs)
+		}
 		w.stats.SnapshotsSent++
 		if isDelta {
 			w.stats.DeltaSnapshotsSent++
@@ -717,6 +851,35 @@ func (w *ServerWorld) Step(tick uint32) error {
 		}
 	}
 	return firstErr
+}
+
+func (w *ServerWorld) visibleIDsForPeer(peerID PeerID) []EntityID {
+	ids := w.stepPeerIDs[:0]
+	if w.interestProvider != nil {
+		ids = w.interestProvider.Query(peerID, ids)
+		slices.Sort(ids)
+		n := 0
+		for i, id := range ids {
+			if i > 0 && id == ids[i-1] {
+				continue
+			}
+			if _, ok := w.entities[id]; !ok {
+				continue
+			}
+			ids[n] = id
+			n++
+		}
+		ids = ids[:n]
+	} else if w.interest != nil {
+		for id, e := range w.entities {
+			if w.interest(peerID, e) {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+	}
+	w.stepPeerIDs = ids
+	return ids
 }
 
 // encodeFull encodes the full snapshot for tick as one payload when it fits the size limit, and as parts otherwise.
@@ -729,6 +892,19 @@ func (w *ServerWorld) encodeFull(tick uint32) ([][]byte, error) {
 		return [][]byte{full}, nil
 	}
 	return encodeFullSnapshotParts(w.epoch, tick, w.entities, maxSize)
+}
+
+// encodeFullSubset encodes a full snapshot containing only sorted ids as one
+// payload when it fits the size limit, and as parts otherwise.
+func (w *ServerWorld) encodeFullSubset(tick uint32, ids []EntityID) ([][]byte, error) {
+	maxSize := w.maxSize
+	if maxSize == 0 {
+		maxSize = DefaultMaxSnapshotSize
+	}
+	if full := encodeFullSnapshotIDs(w.epoch, tick, w.entities, ids); len(full) <= maxSize {
+		return [][]byte{full}, nil
+	}
+	return encodeFullSnapshotPartsIDs(w.epoch, tick, w.entities, ids, maxSize)
 }
 
 type pendingOwnerUpdate struct {
@@ -771,6 +947,11 @@ func (w *ServerWorld) drainAcks() {
 			}
 			ps := w.peerState(pkt.From)
 			ps.err = nil
+			if _, wasFiltered := w.historyFiltered[t]; wasFiltered {
+				if _, sent := ps.sentTicks[t]; !sent {
+					continue
+				}
+			}
 			if !ps.hasAck || tickAfter(t, ps.ackedTick) {
 				ps.ackedTick = t
 				ps.hasAck = true
@@ -870,20 +1051,42 @@ func (w *ServerWorld) peerState(peer PeerID) *peerReplState {
 	return ps
 }
 
-func (w *ServerWorld) recordSnapshot(tick uint32) {
+func (w *ServerWorld) recordSnapshot(tick uint32, filtered bool) {
 	snap := make(map[EntityID]EntityState, len(w.entities))
 	for id, e := range w.entities {
 		snap[id] = e.Clone()
 	}
 	if _, exists := w.history[tick]; !exists {
 		w.historyOrder = append(w.historyOrder, tick)
+	} else {
+		for _, ps := range w.peers {
+			if ps.sentTicks != nil {
+				delete(ps.sentTicks, tick)
+			}
+		}
 	}
 	w.history[tick] = snap
+	if filtered {
+		if w.historyFiltered == nil {
+			w.historyFiltered = make(map[uint32]struct{})
+		}
+		w.historyFiltered[tick] = struct{}{}
+	} else if w.historyFiltered != nil {
+		delete(w.historyFiltered, tick)
+	}
 
 	for len(w.historyOrder) > w.historyCap {
 		oldest := w.historyOrder[0]
 		w.historyOrder = w.historyOrder[1:]
 		delete(w.history, oldest)
+		if w.historyFiltered != nil {
+			delete(w.historyFiltered, oldest)
+		}
+		for _, ps := range w.peers {
+			if ps.sentTicks != nil {
+				delete(ps.sentTicks, oldest)
+			}
+		}
 	}
 }
 
@@ -1055,7 +1258,10 @@ func encodeFullSnapshot(epoch, tick uint32, entities map[EntityID]EntityState) [
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	return encodeFullSnapshotIDs(epoch, tick, entities, ids)
+}
 
+func encodeFullSnapshotIDs(epoch, tick uint32, entities map[EntityID]EntityState, ids []EntityID) []byte {
 	buf := make([]byte, 0, replHeaderSize+16+len(ids)*24)
 	buf = appendReplHeader(buf, replMsgSnapshotFull, epoch)
 	buf = binary.AppendUvarint(buf, uint64(tick))
@@ -1076,7 +1282,10 @@ func encodeFullSnapshotParts(epoch, tick uint32, entities map[EntityID]EntitySta
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	return encodeFullSnapshotPartsIDs(epoch, tick, entities, ids, maxSize)
+}
 
+func encodeFullSnapshotPartsIDs(epoch, tick uint32, entities map[EntityID]EntityState, ids []EntityID, maxSize int) ([][]byte, error) {
 	budget := maxSize - snapshotPartHeader
 	type group struct {
 		body  []byte
@@ -1123,6 +1332,82 @@ func (w *ServerWorld) encodeDeltaForPeer(tick, baselineTick uint32, baseline map
 	return encodeDeltaSnapshotFiltered(w.epoch, tick, baselineTick, baseline, w.entities, peerID, w.layouts, w.meta)
 }
 
+// encodeDeltaSubset encodes a bitmask delta snapshot for peerID using sorted
+// baseIDs (from baseSnap at baselineTick) and sorted curIDs (from w.entities at
+// tick). IDs in baseIDs\curIDs become despawns; IDs in curIDs\baseIDs arrive
+// with full state diffed from zero; IDs in both are diffed against baseSnap.
+func (w *ServerWorld) encodeDeltaSubset(
+	tick, baselineTick uint32,
+	baseSnap map[EntityID]EntityState,
+	baseIDs, curIDs []EntityID,
+	peerID PeerID,
+) []byte {
+	despawns := w.deltaDespawns[:0]
+	updates := w.deltaUpdates[:0]
+	var zero EntityState
+
+	i, j := 0, 0
+	for i < len(baseIDs) && j < len(curIDs) {
+		bi, cj := baseIDs[i], curIDs[j]
+		if bi < cj {
+			despawns = append(despawns, bi)
+			i++
+		} else if cj < bi {
+			cur := w.entities[cj]
+			updates = append(updates, encodedDeltaUpdate{
+				id:   cj,
+				mask: diffEntityMask(zero, cur),
+				ent:  cur,
+			})
+			j++
+		} else {
+			cur := w.entities[cj]
+			base, existed := baseSnap[bi]
+			if !existed {
+				updates = append(updates, encodedDeltaUpdate{
+					id:   cj,
+					mask: diffEntityMask(zero, cur),
+					ent:  cur,
+				})
+			} else {
+				mask := diffEntityMask(base, cur)
+				if peerID != 0 && cur.Owner == peerID && base.Owner == peerID {
+					ownedMask := clientOwnedMaskFor(w.layouts, cur.Kind)
+					if m := w.meta[cj]; m != nil && m.hasCorrection && tickAfter(m.correctionTick, baselineTick) {
+						mask |= ownedMask
+					} else {
+						mask &^= ownedMask
+					}
+				}
+				if mask != 0 {
+					updates = append(updates, encodedDeltaUpdate{id: cj, mask: mask, ent: cur})
+				}
+			}
+			i++
+			j++
+		}
+	}
+	for ; i < len(baseIDs); i++ {
+		despawns = append(despawns, baseIDs[i])
+	}
+	for ; j < len(curIDs); j++ {
+		cj := curIDs[j]
+		cur := w.entities[cj]
+		updates = append(updates, encodedDeltaUpdate{
+			id:   cj,
+			mask: diffEntityMask(zero, cur),
+			ent:  cur,
+		})
+	}
+
+	buf := encodeDeltaPacket(w.epoch, tick, baselineTick, despawns, updates)
+	// Clear Props slice references in scratch buffer before retaining capacity.
+	clear(updates)
+	w.deltaDespawns = despawns[:0]
+	w.deltaUpdates = updates[:0]
+	return buf
+}
+
 func encodeDeltaSnapshot(epoch, tick, baselineTick uint32, baseline, current map[EntityID]EntityState) []byte {
 	return encodeDeltaSnapshotFiltered(epoch, tick, baselineTick, baseline, current, 0, nil, nil)
 }
@@ -1136,18 +1421,13 @@ func encodeDeltaSnapshotFiltered(epoch, tick, baselineTick uint32, baseline, cur
 	}
 	slices.Sort(despawns)
 
-	type encodedUpdate struct {
-		id   EntityID
-		mask uint16
-		ent  EntityState
-	}
-	var updates []encodedUpdate
+	var updates []encodedDeltaUpdate
 	var zero EntityState
 	for id, cur := range current {
 		base, existed := baseline[id]
 		if !existed {
 			mask := diffEntityMask(zero, cur)
-			updates = append(updates, encodedUpdate{id: id, mask: mask, ent: cur})
+			updates = append(updates, encodedDeltaUpdate{id: id, mask: mask, ent: cur})
 			continue
 		}
 		mask := diffEntityMask(base, cur)
@@ -1160,10 +1440,10 @@ func encodeDeltaSnapshotFiltered(epoch, tick, baselineTick uint32, baseline, cur
 			}
 		}
 		if mask != 0 {
-			updates = append(updates, encodedUpdate{id: id, mask: mask, ent: cur})
+			updates = append(updates, encodedDeltaUpdate{id: id, mask: mask, ent: cur})
 		}
 	}
-	slices.SortFunc(updates, func(a, b encodedUpdate) int {
+	slices.SortFunc(updates, func(a, b encodedDeltaUpdate) int {
 		if a.id < b.id {
 			return -1
 		}
@@ -1173,6 +1453,10 @@ func encodeDeltaSnapshotFiltered(epoch, tick, baselineTick uint32, baseline, cur
 		return 0
 	})
 
+	return encodeDeltaPacket(epoch, tick, baselineTick, despawns, updates)
+}
+
+func encodeDeltaPacket(epoch, tick, baselineTick uint32, despawns []EntityID, updates []encodedDeltaUpdate) []byte {
 	buf := make([]byte, 0, replHeaderSize+16+len(despawns)*2+len(updates)*16)
 	buf = appendReplHeader(buf, replMsgSnapshotDelta, epoch)
 	buf = binary.AppendUvarint(buf, uint64(tick))
