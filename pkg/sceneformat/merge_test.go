@@ -686,10 +686,10 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.EnvironmentDoc]():     13,
 		reflect.TypeFor[sceneformat.SkyDoc]():             12,
 		reflect.TypeFor[sceneformat.FogDoc]():             10,
-		reflect.TypeFor[sceneformat.LayerDoc]():           12,
+		reflect.TypeFor[sceneformat.LayerDoc]():           19,
 		reflect.TypeFor[sceneformat.TilemapDoc]():         13,
 		reflect.TypeFor[sceneformat.TileLayerDoc]():       4,
-		reflect.TypeFor[sceneformat.ObjectDoc]():          50,
+		reflect.TypeFor[sceneformat.ObjectDoc]():          54,
 		reflect.TypeFor[sceneformat.OccluderDoc]():        4,
 		reflect.TypeFor[sceneformat.SpriteRef]():          2,
 		reflect.TypeFor[sceneformat.ParticlesRef]():       4,
@@ -697,8 +697,8 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.Camera3DDoc]():        7,
 		reflect.TypeFor[sceneformat.ReflectionProbeDoc](): 8,
 		reflect.TypeFor[sceneformat.LightProbeGridDoc]():  5,
-		reflect.TypeFor[sceneformat.LayerOverride]():      10,
-		reflect.TypeFor[sceneformat.ObjectOverride]():     46,
+		reflect.TypeFor[sceneformat.LayerOverride]():      17,
+		reflect.TypeFor[sceneformat.ObjectOverride]():     50,
 		reflect.TypeFor[sceneformat.ConnectionDoc]():      7,
 	}
 	for typ, want := range wantCounts {
@@ -1115,6 +1115,7 @@ func TestMergeKeepsSkyLightingCSGAndSoundFields(t *testing.T) {
 	ours := cloneDoc(t, base)
 	theirs := cloneDoc(t, base)
 
+	ours.Lightmaps = "scenes/base3d.lightmaps.yaml"
 	ours.Environment.Sky.Rotation = [3]float32{0, 90, 0}
 	ours.Environment.Glow = &sceneformat.GlowDoc{Intensity: 0.5}
 	ours.Layers[0].Objects[0].Light.Bake = "static"
@@ -1136,6 +1137,9 @@ func TestMergeKeepsSkyLightingCSGAndSoundFields(t *testing.T) {
 	}
 	if res.HasConflicts() {
 		t.Fatalf("unexpected conflicts: %+v", res.Conflicts)
+	}
+	if res.Doc.Lightmaps != "scenes/base3d.lightmaps.yaml" {
+		t.Errorf("merged lightmaps = %q, want scenes/base3d.lightmaps.yaml", res.Doc.Lightmaps)
 	}
 	env := res.Doc.Environment
 	if env.Sky.Rotation != [3]float32{0, 90, 0} || env.Sky.Update != "incremental" || env.Glow == nil || env.Glow.Intensity != 0.5 || env.Antialiasing != "fxaa" {

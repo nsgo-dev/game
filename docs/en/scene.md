@@ -26,10 +26,12 @@ hud.AddDrawable(scene.NewDrawable(func(d *core.Drawing) {
 ```
 
 - **Items**: a layer accepts `AddTilemap`, `AddTileLayer`, `AddBatch`, `AddDrawable`, or an explicit `AddItem(scene.Item{...})`. Items inside a layer draw in stable ascending `Z`.
-- **Parallax & repeat**: `SpaceWorld` layers support `ParallaxX` / `ParallaxY` scroll factors (0 pins a layer against camera translation, 0.5 scrolls at half speed, 1.0 matches the camera, >1.0 scrolls faster for foregrounds; start with `scene.NewParallaxLayer` or `Layer.SetParallax`), `OffsetX` / `OffsetY`, and seamless tiling via `RepeatX` / `RepeatY` with `RepeatWidth` / `RepeatHeight`. YAML scenes (`game/sceneformat` version 3) expose `parallaxX`, `parallaxY`, `repeatX`, `repeatY`, `repeatWidth`, and `repeatHeight` with identical camera semantics ([Editor & Scene Format](editor.md)).
+- **Parallax, autoscroll & repeat**: `SpaceWorld` layers support `ParallaxX` / `ParallaxY` scroll factors (0 pins a layer against camera translation, 0.5 scrolls at half speed, 1.0 matches the camera, >1.0 scrolls faster for foregrounds; start with `scene.NewParallaxLayer` or `Layer.SetParallax`), `OffsetX` / `OffsetY`, continuous drift via `AutoscrollX` / `AutoscrollY` (advanced by `Layer.Step(dt)` and `Scene.Update(dt)` and wrapped cleanly into `[0, RepeatWidth)` / `[0, RepeatHeight)` when repeat is enabled), and seamless tiling via `RepeatX` / `RepeatY` with `RepeatWidth` / `RepeatHeight`. YAML scenes (`game/sceneformat`) expose `parallaxX`, `parallaxY`, `autoscrollX`, `autoscrollY`, `repeatX`, `repeatY`, `repeatWidth`, and `repeatHeight` with identical camera semantics ([Editor & Scene Format](editor.md)).
+- **Layer tint, opacity, transform & whole-scene tint**: `Layer.Tint` and `Layer.Opacity` (via `NewLayer`, `NewParallaxLayer`, or `Layer.SetOpacity`; zero on a struct literal defaults to opaque `1`) multiply the color and alpha of every sprite, tilemap, and custom drawable in the layer, while `Scene.Tint` multiplies every layer in the scene at once (for night tints or world damage flashes). `Layer.Scale` (via `Layer.SetScale`, defaulting to `1` on struct literals) and `Layer.Rotation` (clockwise radians) transform layer content and invert identically in `HitTest`. Captured on macOS (tinted clouds layer plus inherited object `modulate` vs non-inherited `selfModulate`): [before](../screenshots/scene-modulate/before.png), [after](../screenshots/scene-modulate/after.png).
+- **Visibility layers & split-screen cull masks**: set `Layer.VisibilityLayers` (a 32-bit bitmask, `0` = visible in all viewports) and match it against `Scene.CullMask` or per-viewport `SplitViewport.CullMask` so player-specific markers or minimap layers draw and hit-test only in matching split-screen viewports. Declare human-readable names under `visibilityLayers` in `game.yaml` and reference them from YAML scenes via `visibilityLayers`.
 - **Y-sorting (`DepthSort = scene.SortY`)**: sorts sprites, custom `Drawable`s, and tiles from any `tilemap.TileLayer` with `YSort: true` in one stable painter's-order list by ascending Y (with optional `SortKey` / `SpriteSortKey` overrides and per-tile `sort_origin_y` offsets). Non-Y-sorted tilemap layers before Y-sorted layers draw behind sprites, and trailing non-Y-sorted layers (such as roofs) draw above them; use `AddTileLayer(m, layer)` to bind a single tile layer to a specific scene layer.
 - **`Drawable`**: wraps custom `Draw`, `Update`, `Hit`, `OnPress`, and `OnTouch` hooks with its own `Z` and `Visible` flag. Its zero value has `Visible: false`; start with `scene.NewDrawable(fn)`.
-- **`Scene.Update(dt)`** advances `Camera`, tilemaps, and custom drawables in layer order; **`Scene.Draw(d)`** draws every visible layer while preserving `d`'s transform and paint state.
+- **`Scene.Update(dt)`** advances `Camera`, layer autoscroll (`Layer.Step`), tilemaps, and custom drawables in layer order; **`Scene.Draw(d)`** draws every visible layer matching `Scene.CullMask` while preserving `d`'s transform and paint state.
 - **2D camera follow rig and trauma shake**: pair `Scene.Camera` with `tilemap.CameraRig` for drag margins (`DeadZone` / `DragMargins`), velocity look-ahead, target offset, separate position/rotation/zoom smoothing, and smoothed bounds transitions, and call `Camera.AddTrauma` for additive noise-based offset and roll shake ([tilemap](tilemap.md#follow-rig-camerarig)). YAML scenes can author these settings under `camera.follow` and `camera.shake` and instantiate them via `BuiltScene.NewCamera()` and `BuiltScene.NewCameraRig(cam)`.
 
 ## Hit testing and input dispatch
@@ -287,6 +289,41 @@ objects:
 ```
 
 `sceneformat.Build` builds a live `particles.EffectPlayer` on `BuiltObject.Effect`, applies the parameters in name order, and starts it at the object's world position; `BuiltScene.Update` steps it and `BuiltScene.Draw` draws it in Z order, and `BuiltObject.Sync` follows a moved object. `BuiltScene.SetParticleQuality` passes the game's current quality level to every built player, so each emitter's `minQuality` decides whether it plays. A parameter a scene sets that the effect does not declare, a missing file-backed emitter, and an atlas missing a frame are all problems `game check` reports.
+
+## Sound emitters and sound zones in scene files
+
+Objects in 2D and 3D YAML scenes can place ambient or moving sound emitters via the built-in `sound` component (`sceneformat.RegisterSoundComponent`) or the `sound` object field, and define spatial audio bus regions via `soundZone`:
+
+```yaml
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 120
+        y: 40
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 800
+            doppler: true
+      - id: cave
+        x: 500
+        y: 0
+        soundZone:
+          bus: cave
+          fade: 0.5
+          reverbSend: 0.8
+          radius: 120
+```
+
+- **2D runtime**: implement `sceneformat.SoundResolver` (such as `sceneformat.SoundMap`) on the resolver passed to `sceneformat.Build` (or call `BuiltScene.BindSounds`). `BuiltScene.SoundEmitters` holds the live `*sceneformat.SoundEmitter2D` handles and `BuiltScene.SoundZones` holds the `*sound.ZoneRouter`. Call `BuiltScene.UpdateSounds(listener, dt)` (or set `BuiltScene.SoundMixer` / `SoundListener2D` and call `BuiltScene.Update(dt)`) each tick.
+- **3D runtime**: after `sceneformat.BuildNodes3D`, call `sceneformat.BuildSoundEmitters3D(doc, nodes, resolver)` to build a `*sceneformat.SoundScene3D` and attach each `*sceneformat.SoundEmitter3D` to its `*scene3d.Node` under `scene3d.AttachmentSoundEmitter` (and zones under `scene3d.AttachmentSoundZone`). Calling `SoundScene3D.Update(listener3D, dt)` tracks moving 3D nodes, live pan, Doppler velocity, distance cutoff, and 3D zones.
+- **Distance culling**: emitters outside `far` immediately stop their playback and hold zero active voices, restarting automatically when the listener returns within range.
+- **Validation and refactoring**: `go tool game check` (`assetcheck`) verifies every emitter's `sound` path exists and parses `.sound.yaml` resources with exact file and line diagnostics, and `refs.PlanMove` rewrites emitter paths when sound files are moved.
 
 ## On-screen notifiers in scene files
 
