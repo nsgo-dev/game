@@ -1,6 +1,9 @@
 package entities
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+)
 
 // Groups is the component carrying an entity's group memberships in sorted order.
 //
@@ -19,10 +22,16 @@ func (g Groups) Has(group string) bool {
 type groupBucket struct {
 	entities   []Entity // sorted by spawnSeq; tombstones are Zero while iterDepth > 0
 	seqs       []uint64 // parallel strictly increasing spawnSeq; preserved on tombstone so binary search stays valid
-	pendingAdd []Entity // older-than-tail entities added while iterDepth > 0, sorted by spawnSeq (Zero if removed while iterating)
+	pendingAdd []Entity // append-only entities added while iterDepth > 0 that cannot append to entities (Zero if removed while iterating)
 	iterDepth  int
 	dirty      bool
 	live       int
+}
+
+type pendingGroupEntry struct {
+	entity Entity
+	idx    int
+	seq    uint64
 }
 
 func (w *World) assignSpawnSeq(idx uint32) {
@@ -144,36 +153,52 @@ func (w *World) InGroup(group string, fn func(Entity) bool) {
 		return
 	}
 
-	// Merge-walk b.entities[:limit] and b.pendingAdd[:pendLimit] in spawnSeq order
-	// when a nested InGroup starts while pendingAdd holds older entities.
+	// Merge-walk b.entities[:limit] and a sorted view of live entries in
+	// b.pendingAdd[:pendLimit] in spawnSeq order when a nested InGroup starts
+	// while pendingAdd holds entries. Because pendingAdd is append-only while
+	// iterDepth > 0, each entry keeps its index idx so removals/destroys during
+	// the nested callback are observed via b.pendingAdd[idx] == Zero.
+	pend := make([]pendingGroupEntry, 0, pendLimit)
+	for k := 0; k < pendLimit; k++ {
+		if pe := b.pendingAdd[k]; pe != Zero {
+			pend = append(pend, pendingGroupEntry{
+				entity: pe,
+				idx:    k,
+				seq:    w.entitySpawnSeq(pe),
+			})
+		}
+	}
+	slices.SortFunc(pend, func(a, b pendingGroupEntry) int {
+		return cmp.Compare(a.seq, b.seq)
+	})
 	i, j := 0, 0
-	for i < limit || j < pendLimit {
+	for i < limit || j < len(pend) {
 		if w.disposed || w.clearEpoch != startEpoch {
 			return
 		}
 		for i < limit && b.entities[i] == Zero {
 			i++
 		}
-		for j < pendLimit && b.pendingAdd[j] == Zero {
+		for j < len(pend) && b.pendingAdd[pend[j].idx] == Zero {
 			j++
 		}
-		if i >= limit && j >= pendLimit {
+		if i >= limit && j >= len(pend) {
 			return
 		}
 		var e Entity
 		switch {
-		case j >= pendLimit:
+		case j >= len(pend):
 			e = b.entities[i]
 			i++
 		case i >= limit:
-			e = b.pendingAdd[j]
+			e = pend[j].entity
 			j++
 		default:
-			if b.seqs[i] <= w.entitySpawnSeq(b.pendingAdd[j]) {
+			if b.seqs[i] <= pend[j].seq {
 				e = b.entities[i]
 				i++
 			} else {
-				e = b.pendingAdd[j]
+				e = pend[j].entity
 				j++
 			}
 		}
@@ -211,7 +236,6 @@ func (w *World) FirstInGroup(group string) (Entity, bool) {
 			best = e
 			bestSeq = seq
 		}
-		break
 	}
 	if best == Zero {
 		return Zero, false
@@ -337,28 +361,26 @@ func (w *World) groupIndexAdd(e Entity, group string) {
 		if b.entities[pos] == e {
 			return
 		}
-		if b.entities[pos] == Zero {
+		if b.entities[pos] != Zero {
+			return
+		}
+		if b.iterDepth == 0 {
 			b.entities[pos] = e
 			b.live++
 			return
 		}
-		return
+		// While iterDepth > 0, keep the tombstone in b.entities so an entity removed
+		// and re-added during iteration is not visited by the in-progress call.
 	}
 	if b.iterDepth > 0 {
-		// Insert into pendingAdd sorted by spawnSeq so active loops over b.entities never shift.
-		ins := len(b.pendingAdd)
-		for k, pe := range b.pendingAdd {
+		// Append-only while iterDepth > 0 so active nested loops over b.pendingAdd[:pendLimit]
+		// never see indices shift.
+		for _, pe := range b.pendingAdd {
 			if pe == e {
 				return
 			}
-			if pe != Zero && w.entitySpawnSeq(pe) > seq {
-				ins = k
-				break
-			}
 		}
-		b.pendingAdd = append(b.pendingAdd, Zero)
-		copy(b.pendingAdd[ins+1:], b.pendingAdd[ins:])
-		b.pendingAdd[ins] = e
+		b.pendingAdd = append(b.pendingAdd, e)
 		b.live++
 		b.dirty = true
 		return

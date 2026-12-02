@@ -35,9 +35,6 @@ func (e *Editor) SetObjectGroups(objectID string, groups []string) error {
 		if info := e.ObjectOverrideInfo(objectID); info.Origin != ObjectLocal {
 			return e.editObjectOverride(objectID, e.T("inspectorExtra.cmdSetGroups", l10n.Param("id", objectID)), 2, func(ov *sceneformat.ObjectOverride, resolved, _ *sceneformat.ObjectDoc) error {
 				cur, _ := normalizeEditorGroups(resolved.Groups)
-				if slices.Equal(cur, norm) && ov.Groups != nil {
-					return nil
-				}
 				if slices.Equal(cur, norm) {
 					return nil
 				}

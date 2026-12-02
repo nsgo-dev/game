@@ -431,3 +431,131 @@ layers:
 		t.Fatalf("expected conflict on field groups, got %+v", res2.Conflicts)
 	}
 }
+
+func TestGroupsNestedInGroupDuringPendingFreeAndInstancePool(t *testing.T) {
+	baseDoc, err := sceneformat.Parse([]byte(`version: 2
+layers:
+  - name: world
+    objects:
+      - id: e1
+        groups: [enemies]
+      - id: e2
+        groups: [enemies]
+      - id: e3
+        groups: [enemies]
+      - id: d1
+        groups: [doors]
+      - id: d2
+        groups: [doors]
+      - id: root
+        children:
+          - id: a
+            name: Shared
+            children:
+              - id: leaf
+                name: Leaf
+          - id: b
+            name: Shared
+`))
+	if err != nil {
+		t.Fatalf("Parse base: %v", err)
+	}
+	built, err := sceneformat.Build(baseDoc, sceneformat.AtlasMap{})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	// QueueFree one enemy so len(pendingFrees) > 0, then nest InGroup("enemies") and InGroup("doors").
+	// Inner InGroup must never overwrite outer InGroup's slice backing array.
+	built.QueueFree("e1")
+	var pairs []string
+	for _, en := range built.InGroup("enemies") {
+		for _, dr := range built.InGroup("doors") {
+			pairs = append(pairs, en.ID+":"+dr.ID)
+		}
+	}
+	wantPairs := []string{"e2:d1", "e2:d2", "e3:d1", "e3:d2"}
+	if !slices.Equal(pairs, wantPairs) {
+		t.Fatalf("nested InGroup during pendingFree = %v, want %v", pairs, wantPairs)
+	}
+	// Querying an unaffected group ("doors") while an enemy is pendingFree still allocates 0.
+	doorsAllocs := testing.AllocsPerRun(100, func() {
+		if got := built.InGroup("doors"); len(got) != 2 {
+			t.Fatalf("len(InGroup(doors)) = %d, want 2", len(got))
+		}
+	})
+	if doorsAllocs != 0 {
+		t.Fatalf("InGroup(doors) allocs while enemy pendingFree = %v, want 0", doorsAllocs)
+	}
+	built.FlushFree()
+
+	// BuiltObject.Find edge cases: escaping above root, exact ID priority over display name, "./" segments.
+	root := built.Object("root")
+	if got := root.Find("./a/./leaf"); got == nil || got.ID != "leaf" {
+		t.Fatalf("root.Find(./a/./leaf) = %v, want leaf", got)
+	}
+	if got := root.Find("a/leaf/../.."); got != root {
+		t.Fatalf("root.Find(a/leaf/../..) = %v, want root", got)
+	}
+	if got := root.Find("a/leaf/../../.."); got != nil {
+		t.Fatalf("root.Find escaping above root = %v, want nil", got)
+	}
+	if got := root.Find("b"); got == nil || got.ID != "b" {
+		t.Fatalf("root.Find(b) = %v, want b", got)
+	}
+	if got := root.Find("Shared"); got == nil || got.ID != "a" {
+		t.Fatalf("root.Find(Shared) = %v, want first matching child a", got)
+	}
+
+	// InstancePool spawn + free + respawn keeps BuiltScene.InGroup and World.InGroup clean.
+	bulletDoc, err := sceneformat.Parse([]byte(`version: 2
+layers:
+  - name: world
+    objects:
+      - id: shot
+        groups: [bullets]
+`))
+	if err != nil {
+		t.Fatalf("Parse bullet: %v", err)
+	}
+	w := entities.NewWorld()
+	pool, err := built.NewInstancePool(bulletDoc, nil, sceneformat.InstanceOptions{
+		Layer:  "world",
+		Prefix: "shot",
+		World:  w,
+	})
+	if err != nil {
+		t.Fatalf("NewInstancePool: %v", err)
+	}
+	pool.Prewarm(2)
+	for range 3 {
+		i1, err := pool.Spawn(1, 2)
+		if err != nil {
+			t.Fatalf("pool.Spawn 1: %v", err)
+		}
+		i2, err := pool.Spawn(3, 4)
+		if err != nil {
+			t.Fatalf("pool.Spawn 2: %v", err)
+		}
+		if got := built.InGroup("bullets"); len(got) != 2 {
+			t.Fatalf("InGroup(bullets) while active = %d, want 2", len(got))
+		}
+		var worldCount int
+		w.InGroup("bullets", func(entities.Entity) bool {
+			worldCount++
+			return true
+		})
+		if worldCount != 2 {
+			t.Fatalf("World.InGroup(bullets) while active = %d, want 2", worldCount)
+		}
+		if !built.Free(i1.Root.ID) || !built.Free(i2.Root.ID) {
+			t.Fatal("expected Free of pooled instances to return true")
+		}
+		if got := built.InGroup("bullets"); len(got) != 0 {
+			t.Fatalf("InGroup(bullets) after Free = %v, want empty", got)
+		}
+		if _, ok := w.FirstInGroup("bullets"); ok {
+			t.Fatal("World.FirstInGroup(bullets) should be false after Free")
+		}
+	}
+}

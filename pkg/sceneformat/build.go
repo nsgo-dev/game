@@ -127,7 +127,6 @@ type BuiltScene struct {
 
 	// Runtime instancing, deferred free, and incremental subsystem ownership state.
 	groups           map[string][]*BuiltObject
-	inGroupScratch   []*BuiltObject
 	prefixCounters   map[string]int
 	stepping         int
 	flushingFrees    bool

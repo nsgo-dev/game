@@ -168,3 +168,47 @@ inherits: scenes/base.scene.yaml
 		t.Fatalf("groups should no longer be overridden after revert: %v", ed.ObjectOverrideFields("door_a"))
 	}
 }
+
+func TestEditorObjectGroupsMultiLevelInheritedOverride(t *testing.T) {
+	_, ed := setupOverrideProject(t, map[string]string{
+		"scenes/base.scene.yaml": `version: 2
+name: Base
+layers:
+  - name: world
+    objects:
+      - id: door_a
+        groups: [doors]
+`,
+		"scenes/mid.scene.yaml": `version: 2
+name: Mid
+inherits: scenes/base.scene.yaml
+overrides:
+  door_a:
+    groups: [doors, locked]
+`,
+		"scenes/leaf.scene.yaml": `version: 2
+name: Leaf
+inherits: scenes/mid.scene.yaml
+overrides:
+  door_a:
+    groups: [secret_doors]
+`,
+	})
+	if err := ed.OpenScene("scenes/leaf.scene.yaml"); err != nil {
+		t.Fatalf("OpenScene: %v", err)
+	}
+	resolved, _ := ed.FindResolvedObject("door_a")
+	if resolved == nil || !slices.Equal(resolved.Groups, []string{"secret_doors"}) {
+		t.Fatalf("leaf resolved door_a groups = %v, want [secret_doors]", resolved)
+	}
+	if got := ed.ObjectBaseValue("door_a", "groups"); got != "doors, locked" {
+		t.Fatalf("leaf ObjectBaseValue(groups) = %q, want %q", got, "doors, locked")
+	}
+	if err := ed.RevertObjectOverrideField("door_a", "groups"); err != nil {
+		t.Fatalf("RevertObjectOverrideField(groups): %v", err)
+	}
+	resolved, _ = ed.FindResolvedObject("door_a")
+	if resolved == nil || !slices.Equal(resolved.Groups, []string{"doors", "locked"}) {
+		t.Fatalf("leaf resolved door_a groups after revert = %v, want [doors locked]", resolved)
+	}
+}

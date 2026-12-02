@@ -1813,6 +1813,9 @@ func mergeObjectOverride(dst, src sceneformat.ObjectOverride) sceneformat.Object
 	if src.Prefab != nil {
 		out.Prefab = clonePtr(src.Prefab)
 	}
+	if src.Groups != nil {
+		out.Groups = sceneformat.Strings(*src.Groups...)
+	}
 	if src.X != nil {
 		out.X = cloneFloat32Ptr(src.X)
 	}

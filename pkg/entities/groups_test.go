@@ -460,3 +460,100 @@ func TestHierarchy2DNavigation(t *testing.T) {
 		t.Fatalf("EachDescendant after destroying a = %v, want [a b c c1 d]", afterDestroy)
 	}
 }
+
+func TestWorldGroupsNestedPendingAddAndReaddDuringIteration(t *testing.T) {
+	w := entities.NewWorld()
+	e0 := w.Spawn()
+	e1 := w.Spawn()
+	e2 := w.Spawn()
+	e3 := w.Spawn()
+	e4 := w.Spawn()
+	e5 := w.Spawn()
+	w.AddToGroup(e3, "enemies")
+	w.AddToGroup(e4, "enemies")
+	w.AddToGroup(e5, "enemies")
+
+	var outerVisited []entities.Entity
+	var innerVisited []entities.Entity
+	w.InGroup("enemies", func(e entities.Entity) bool {
+		outerVisited = append(outerVisited, e)
+		if e == e3 {
+			// Add two older entities (e2 then e1, intentionally out of order) to pendingAdd.
+			w.AddToGroup(e2, "enemies")
+			w.AddToGroup(e1, "enemies")
+			// FirstInGroup must find e1 even though e2 was appended to pendingAdd first.
+			if first, ok := w.FirstInGroup("enemies"); !ok || first != e1 {
+				t.Errorf("FirstInGroup with unsorted pendingAdd = (%v, %v), want (%v, true)", first, ok, e1)
+			}
+			// Remove and re-add future entity e5 during outer iteration: e5 must NOT be
+			// visited by the in-progress outer call, but MUST remain in the group afterward.
+			w.RemoveFromGroup(e5, "enemies")
+			w.AddToGroup(e5, "enemies")
+
+			// Nested InGroup starts while pendingAdd holds [e2, e1, e5].
+			// Inside the nested callback, add an even older entity e0 (must NOT shift pendingAdd
+			// or cause e1 to be visited twice / e2 to be skipped) and remove e2 before it is visited.
+			w.InGroup("enemies", func(ne entities.Entity) bool {
+				innerVisited = append(innerVisited, ne)
+				if ne == e1 {
+					w.AddToGroup(e0, "enemies")
+					w.RemoveFromGroup(e2, "enemies")
+				}
+				return true
+			})
+		}
+		return true
+	})
+
+	// Outer loop started with [e3, e4, e5]; e5 was removed & re-added during iteration.
+	if !slices.Equal(outerVisited, []entities.Entity{e3, e4}) {
+		t.Fatalf("outerVisited = %v, want [%v %v]", outerVisited, e3, e4)
+	}
+	// Nested loop started with {e1, e2, e3, e4, e5}; e0 was added during nested loop (not visited),
+	// e2 was removed before visit (not visited), and e1 was visited exactly once.
+	if !slices.Equal(innerVisited, []entities.Entity{e1, e3, e4, e5}) {
+		t.Fatalf("innerVisited = %v, want [%v %v %v %v]", innerVisited, e1, e3, e4, e5)
+	}
+	// After outer compaction, group contains [e0, e1, e3, e4, e5] in spawn order.
+	if after := collectGroup(w, "enemies"); !slices.Equal(after, []entities.Entity{e0, e1, e3, e4, e5}) {
+		t.Fatalf("after compaction = %v, want [%v %v %v %v %v]", after, e0, e1, e3, e4, e5)
+	}
+}
+
+func TestWorldGroupsRestoreFailurePreservesGroupIndex(t *testing.T) {
+	w := entities.NewWorld()
+	if err := entities.RegisterCodec[entities.Groups](w, "groups"); err != nil {
+		t.Fatalf("RegisterCodec: %v", err)
+	}
+	e1 := w.Spawn()
+	e2 := w.Spawn()
+	w.AddToGroup(e1, "players")
+	w.AddToGroup(e2, "enemies")
+
+	// Craft a snapshot that fails mid-decode with an unknown codec.
+	badSnap := entities.WorldSnapshot{
+		Entities: []entities.EntitySnapshot{
+			{
+				Index:      0,
+				Generation: 1,
+				Components: []entities.ComponentSnapshot{
+					{Type: "groups", Data: []byte(`{"names":["other"]}`)},
+					{Type: "unregistered_codec", Data: []byte(`{}`)},
+				},
+			},
+		},
+	}
+	if err := w.Restore(badSnap); err == nil {
+		t.Fatal("expected Restore to fail on unknown codec")
+	}
+	// Existing group index must remain completely intact.
+	if got := collectGroup(w, "players"); !slices.Equal(got, []entities.Entity{e1}) {
+		t.Fatalf("players after failed Restore = %v, want [%v]", got, e1)
+	}
+	if got := collectGroup(w, "enemies"); !slices.Equal(got, []entities.Entity{e2}) {
+		t.Fatalf("enemies after failed Restore = %v, want [%v]", got, e2)
+	}
+	if got := collectGroup(w, "other"); len(got) != 0 {
+		t.Fatalf("other after failed Restore = %v, want empty", got)
+	}
+}

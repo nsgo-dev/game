@@ -143,7 +143,7 @@ func (s *BuiltScene) removeObjectGroups(bo *BuiltObject) {
 // InGroup returns all live built objects in s that belong to group, in deterministic build order
 // (layer draw order and depth-first document order, with runtime-instanced objects appended in instantiation order).
 //
-// In steady state (when no deferred frees are pending), InGroup reads the scene's per-group index
+// When no member of group is pending deferred free, InGroup reads the scene's per-group index
 // directly and performs zero heap allocations. Callers must not modify the returned slice.
 func (s *BuiltScene) InGroup(group string) []*BuiltObject {
 	if s == nil || group == "" || len(s.groups) == 0 {
@@ -156,16 +156,26 @@ func (s *BuiltScene) InGroup(group string) []*BuiltObject {
 	if len(s.pendingFrees) == 0 {
 		return list[:len(list):len(list)]
 	}
-	s.inGroupScratch = s.inGroupScratch[:0]
+	hasDead := false
 	for _, bo := range list {
-		if bo != nil && !bo.isDead() {
-			s.inGroupScratch = append(s.inGroupScratch, bo)
+		if bo == nil || bo.isDead() {
+			hasDead = true
+			break
 		}
 	}
-	if len(s.inGroupScratch) == 0 {
+	if !hasDead {
+		return list[:len(list):len(list)]
+	}
+	out := make([]*BuiltObject, 0, len(list)-1)
+	for _, bo := range list {
+		if bo != nil && !bo.isDead() {
+			out = append(out, bo)
+		}
+	}
+	if len(out) == 0 {
 		return nil
 	}
-	return s.inGroupScratch[:len(s.inGroupScratch):len(s.inGroupScratch)]
+	return out[:len(out):len(out)]
 }
 
 // Find resolves a slash-separated path relative to o (such as "body/sprite" or "Body/Sprite")
