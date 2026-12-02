@@ -162,6 +162,72 @@ layers:
 	}
 }
 
+func TestMesh2DDrawablesSurviveRuntimeInsertAndFree(t *testing.T) {
+	reg := sceneformat.Mesh2DComponentRegistry()
+	base := []byte(`version: 1
+name: Base
+virtualWidth: 120
+virtualHeight: 80
+layers:
+  - name: main
+    objects:
+      - id: floor
+        z: 10
+        components:
+          polygon2d:
+            version: 1
+            points: [[0, 40], [120, 40], [120, 80], [0, 80]]
+`)
+	doc, err := sceneformat.ParseWith(base, sceneformat.ParseOptions{Components: reg})
+	if err != nil {
+		t.Fatalf("ParseWith base: %v", err)
+	}
+	res := meshImageResolver{}
+	built, err := sceneformat.Build(doc, res)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	layer := built.Layer("main")
+	if len(layer.Polygons) != 1 || len(layer.Lines) != 0 {
+		t.Fatalf("base layer Lines=%d Polygons=%d, want 0 and 1", len(layer.Lines), len(layer.Polygons))
+	}
+
+	// A runtime line below the polygon's Z forces the layer to rebuild its
+	// drawables, which must keep the polygon and place the new line first.
+	lineDoc, err := sceneformat.ParseWith([]byte(`version: 1
+name: Line
+layers:
+  - name: main
+    objects:
+      - id: wire
+        z: 0
+        components:
+          line2d:
+            version: 1
+            points: [[0, 20], [120, 20]]
+            width: 6
+`), sceneformat.ParseOptions{Components: reg})
+	if err != nil {
+		t.Fatalf("ParseWith line: %v", err)
+	}
+	inst, err := built.Instantiate(lineDoc, res, sceneformat.InstanceOptions{Layer: "main", Prefix: "rt"})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	if len(layer.Lines) != 1 || len(layer.Polygons) != 1 {
+		t.Fatalf("after insert Lines=%d Polygons=%d, want 1 and 1", len(layer.Lines), len(layer.Polygons))
+	}
+	built.Draw(core.NewDrawing(nil))
+
+	if !built.Free(inst.Root.ID) {
+		t.Fatal("Free returned false for a live instance")
+	}
+	if len(layer.Lines) != 0 || len(layer.Polygons) != 1 {
+		t.Fatalf("after free Lines=%d Polygons=%d, want 0 and 1", len(layer.Lines), len(layer.Polygons))
+	}
+	built.Draw(core.NewDrawing(nil))
+}
+
 func TestMesh2DValidationRefusesInvalidFields(t *testing.T) {
 	reg := sceneformat.Mesh2DComponentRegistry()
 

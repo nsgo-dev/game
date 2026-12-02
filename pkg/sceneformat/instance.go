@@ -912,6 +912,16 @@ func (l *BuiltLayer) insertDrawable(dr layerDrawable) {
 			l.drawItems = append(l.drawItems, layerDrawItem{skel: dr.skel})
 			return
 		}
+		if dr.poly != nil {
+			l.Polygons = append(l.Polygons, dr.poly)
+			l.drawItems = append(l.drawItems, layerDrawItem{poly: dr.poly})
+			return
+		}
+		if dr.line != nil {
+			l.Lines = append(l.Lines, dr.line)
+			l.drawItems = append(l.drawItems, layerDrawItem{line: dr.line})
+			return
+		}
 		bo := dr.sprite
 		if m := len(l.drawItems); m > 0 && l.drawItems[m-1].batch != nil && l.drawItems[m-1].batch.Atlas == bo.Atlas {
 			l.drawItems[m-1].batch.Sprites = append(l.drawItems[m-1].batch.Sprites, bo.Sprite)
@@ -946,6 +956,10 @@ func (l *BuiltLayer) rebuildDrawablesFromSlice() {
 	l.Batches = l.Batches[:0]
 	clear(l.Skeletons)
 	l.Skeletons = l.Skeletons[:0]
+	clear(l.Lines)
+	l.Lines = l.Lines[:0]
+	clear(l.Polygons)
+	l.Polygons = l.Polygons[:0]
 	clear(l.drawItems)
 	l.drawItems = l.drawItems[:0]
 
@@ -957,6 +971,16 @@ func (l *BuiltLayer) rebuildDrawablesFromSlice() {
 		if dr.skel != nil {
 			l.Skeletons = append(l.Skeletons, dr.skel)
 			l.drawItems = append(l.drawItems, layerDrawItem{skel: dr.skel})
+			continue
+		}
+		if dr.poly != nil {
+			l.Polygons = append(l.Polygons, dr.poly)
+			l.drawItems = append(l.drawItems, layerDrawItem{poly: dr.poly})
+			continue
+		}
+		if dr.line != nil {
+			l.Lines = append(l.Lines, dr.line)
+			l.drawItems = append(l.drawItems, layerDrawItem{line: dr.line})
 			continue
 		}
 		bo := dr.sprite
@@ -972,13 +996,13 @@ func (l *BuiltLayer) rebuildDrawablesFromSlice() {
 }
 
 func (l *BuiltLayer) removeObjectDrawables(bo *BuiltObject) {
-	if bo.Sprite == nil && bo.Emitter == nil && bo.Skeleton == nil {
+	if bo.Sprite == nil && bo.Emitter == nil && bo.Skeleton == nil && bo.Line == nil && bo.Polygon == nil {
 		return
 	}
 	if len(l.drawables) > 0 {
 		kept := l.drawables[:0]
 		for _, dr := range l.drawables {
-			if dr.sprite == bo || dr.emitter == bo || dr.skel == bo {
+			if dr.sprite == bo || dr.emitter == bo || dr.skel == bo || dr.line == bo || dr.poly == bo {
 				continue
 			}
 			kept = append(kept, dr)
@@ -1025,10 +1049,16 @@ func (l *BuiltLayer) removeObjectDrawables(bo *BuiltObject) {
 	if bo.Skeleton != nil {
 		l.Skeletons = removeBuiltObjectCompact(l.Skeletons, bo)
 	}
-	if bo.Emitter != nil || bo.Skeleton != nil {
+	if bo.Line != nil {
+		l.Lines = removeBuiltObjectCompact(l.Lines, bo)
+	}
+	if bo.Polygon != nil {
+		l.Polygons = removeBuiltObjectCompact(l.Polygons, bo)
+	}
+	if bo.Emitter != nil || bo.Skeleton != nil || bo.Line != nil || bo.Polygon != nil {
 		kept := l.drawItems[:0]
 		for _, it := range l.drawItems {
-			if it.emitter == bo || it.skel == bo {
+			if it.emitter == bo || it.skel == bo || it.line == bo || it.poly == bo {
 				continue
 			}
 			kept = append(kept, it)
@@ -1374,6 +1404,15 @@ func buildSubtreeObject(
 	}
 	if bo.Skeleton != nil {
 		*drawables = append(*drawables, layerDrawable{z: od.Z, skel: bo})
+	}
+	if err := buildObjectMesh2D(bl, bo, resolver); err != nil {
+		return nil, err
+	}
+	if bo.Polygon != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, poly: bo})
+	}
+	if bo.Line != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, line: bo})
 	}
 	localObjs[od.ID] = bo
 	for i := range od.Children {
