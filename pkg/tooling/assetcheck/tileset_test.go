@@ -207,3 +207,72 @@ func TestTMXTilemapSources(t *testing.T) {
 		})
 	}
 }
+
+func TestYAMLTilesetV2SceneTilesAndAlternatives(t *testing.T) {
+	v2Tileset := `version: 2
+name: dungeon
+tileWidth: 16
+tileHeight: 16
+image: tiles/cave.png
+columns: 2
+tileCount: 4
+customData:
+  - {name: damage, type: int, default: 0}
+scenes:
+  - {id: 200, scene: scenes/torch.scene.yaml}
+tiles:
+  - id: 0
+    data: {damage: 2}
+    alternatives:
+      - {alt: 1, tint: "#a0c0ff", z: 1}
+`
+	torchScene := `version: 4
+layers:
+  - name: main
+    objects:
+      - id: flame
+        x: 8
+        y: 8
+`
+	roomScene := `version: 4
+layers:
+  - name: ground
+    tilemap:
+      tileWidth: 16
+      tileHeight: 16
+      width: 3
+      height: 1
+      tilesetFile: tilesets/dungeon.tileset.yaml
+      tileLayers:
+        - name: props
+          rows:
+            - "0 0a1 200"
+`
+	baseFS := func() fstest.MapFS {
+		fsys := project(t)
+		fsys["tiles/cave.png"] = &fstest.MapFile{Data: pngBytes(t, 32, 32)}
+		fsys["tilesets/dungeon.tileset.yaml"] = &fstest.MapFile{Data: []byte(v2Tileset)}
+		fsys["scenes/torch.scene.yaml"] = &fstest.MapFile{Data: []byte(torchScene)}
+		fsys["scenes/dungeon.scene.yaml"] = &fstest.MapFile{Data: []byte(roomScene)}
+		return fsys
+	}
+	if r := mustCheck(t, baseFS()); !r.OK() {
+		t.Fatalf("clean v2 tileset project reported problems:\n%s", problems(r))
+	}
+
+	// Missing scene tile target reports file and line in tileset.
+	missingSceneFS := baseFS()
+	delete(missingSceneFS, "scenes/torch.scene.yaml")
+	r := mustCheck(t, missingSceneFS)
+	if len(r.Problems) != 1 || r.Problems[0].File != "tilesets/dungeon.tileset.yaml" || !strings.Contains(r.Problems[0].Message, `scene tile "scenes/torch.scene.yaml": not found`) {
+		t.Fatalf("missing scene tile problems:\n%s", problems(r))
+	}
+
+	// Unknown alternative suffix reports file and line in scene.
+	badAltFS := baseFS()
+	badAltFS["scenes/dungeon.scene.yaml"] = &fstest.MapFile{Data: []byte(strings.Replace(roomScene, "0a1", "0a9", 1))}
+	r = mustCheck(t, badAltFS)
+	if len(r.Problems) != 1 || r.Problems[0].File != "scenes/dungeon.scene.yaml" || !strings.Contains(r.Problems[0].Message, "alternative 9") {
+		t.Fatalf("unknown alternative problems:\n%s", problems(r))
+	}
+}

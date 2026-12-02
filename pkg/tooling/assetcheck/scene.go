@@ -852,16 +852,25 @@ func (s *sceneCheck) tilemap(tm *sceneformat.TilemapDoc, steps ...string) {
 		if doc == nil {
 			return
 		}
-		count := uint32(doc.Count())
+		count := doc.Count()
 		if len(tm.TileLayers) > 0 {
 			for i := range tm.TileLayers {
 				l := &tm.TileLayers[i]
 				for r, row := range l.Rows {
 					// The scene validates, so every row parses.
-					cells, _ := sceneformat.ParseTileRow(row)
+					cells, _ := sceneformat.ParseTileRowCells(row)
 					for col, cell := range cells {
-						if id := cell & tilemap.TileIDMask; id > count {
-							s.problem(s.path, s.line(append(steps, "tileLayers", strconv.Itoa(i), "rows", strconv.Itoa(r))...), "tile layer %q row %d column %d places tile %d, but tileset %q (%s) has %d tiles", l.Name, r, col, id-1, tm.TilesetFile, p, count)
+						id := cell.GID & tilemap.TileIDMask
+						if id == 0 {
+							continue
+						}
+						localID := int(id - 1)
+						if !doc.HasTile(localID) {
+							s.problem(s.path, s.line(append(steps, "tileLayers", strconv.Itoa(i), "rows", strconv.Itoa(r))...), "tile layer %q row %d column %d places tile %d, but tileset %q (%s) has %d tiles", l.Name, r, col, localID, tm.TilesetFile, p, count)
+							break
+						}
+						if cell.Alt > 0 && !doc.HasAlternative(localID, cell.Alt) {
+							s.problem(s.path, s.line(append(steps, "tileLayers", strconv.Itoa(i), "rows", strconv.Itoa(r))...), "tile layer %q row %d column %d places tile %d alternative %d, which tileset %q (%s) does not define", l.Name, r, col, localID, cell.Alt, tm.TilesetFile, p)
 							break
 						}
 					}
@@ -871,7 +880,7 @@ func (s *sceneCheck) tilemap(tm *sceneformat.TilemapDoc, steps ...string) {
 		}
 		reported := make(map[int]bool)
 		for i, gid := range tm.Data {
-			if gid <= 0 || uint32(gid) <= count || reported[gid] {
+			if gid <= 0 || doc.HasTile(gid-1) || reported[gid] {
 				continue
 			}
 			reported[gid] = true
@@ -918,6 +927,7 @@ func (c *checker) checkYAMLTileset(p string) *tilemap.TilesetDoc {
 	lines := yamlLineCount(data)
 	line := func(steps ...string) int { return min(yamlLine(&root, steps), lines) }
 	proj := c.projectRoot(path.Dir(p))
+	var atlas *atlasInfo
 	if doc.Image != "" {
 		img := c.imageRef(p, line("image"), proj, doc.Image, "tileset image")
 		if img != nil && img.sized {
@@ -928,15 +938,22 @@ func (c *checker) checkYAMLTileset(p string) *tilemap.TilesetDoc {
 				c.problem(p, line("image"), "tileset image %q is %dx%d, smaller than the %dx%d that %d columns of %d tiles of %dx%d need", doc.Image, img.width, img.height, needW, needH, doc.Columns, doc.TileCount, doc.TileWidth, doc.TileHeight)
 			}
 		}
-		return doc
+	} else if doc.Atlas != "" {
+		atlas = c.findAtlas(p, line("atlas"), proj, doc.Atlas, "tileset atlas")
+		if atlas != nil && atlas.frames != nil {
+			for i, name := range doc.Frames {
+				if !atlas.frames[name] {
+					c.problem(p, line("frames", strconv.Itoa(i)), "frame %q is not in tileset atlas %q (%s)", name, doc.Atlas, atlas.path)
+				}
+			}
+		}
 	}
-	atlas := c.findAtlas(p, line("atlas"), proj, doc.Atlas, "tileset atlas")
-	if atlas == nil || atlas.frames == nil {
-		return doc
-	}
-	for i, name := range doc.Frames {
-		if !atlas.frames[name] {
-			c.problem(p, line("frames", strconv.Itoa(i)), "frame %q is not in tileset atlas %q (%s)", name, doc.Atlas, atlas.path)
+	for i, st := range doc.Scenes {
+		if sp, ok := c.fileRef(p, line("scenes", strconv.Itoa(i), "scene"), proj, st.Scene, "scene tile"); ok {
+			c.checkScene(sp)
+		}
+		if st.DisplayFrame != "" && atlas != nil && atlas.frames != nil && !atlas.frames[st.DisplayFrame] {
+			c.problem(p, line("scenes", strconv.Itoa(i), "displayFrame"), "displayFrame %q is not in tileset atlas %q (%s)", st.DisplayFrame, doc.Atlas, atlas.path)
 		}
 	}
 	return doc

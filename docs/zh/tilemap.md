@@ -237,13 +237,21 @@ tiles:
 | `solid`、`oneWay`、`flags` | `TileSolid`、`TileOneWay` 以及游戏自定义的其他 `TileFlags` 位，用 `SetFlags` 设置到该瓦片上；`*Tilemap` 实现了 `physics.TileGrid` 与 `physics.TileGridOrigin`，因此标记为 `solid` 的瓦片可直接通过 `physics.MoveAndSlide` 参与碰撞 |
 | `weight` | 可选的非负变体权重，加载到 `Tileset.TileProbabilities` |
 | `properties` | 自定义属性，每个值为布尔、整数、数字或字符串，即 `TileProperties` 返回的内容；图块集本身也有 `properties` |
+| `data`（`version: 2`） | 按顶层 `customData` 中声明的名称索引的类型化自定义数据（`int`、`float`、`bool`、`string`，可选 `enum` 与 `default`）；加载时严格校验并返回带字段路径的 `*loaderr.Error` |
+| `ySortOriginY`（`version: 2`） | 可选的垂直 Y 轴排序原点偏移（单位：点，相对于单元格底边），用于启用 Y-sort 时的深度排序 |
+| `alternatives`（`version: 2`） | 按 `alt`（>= 1）升序排列的备选瓦片变体，每项可配置 `flipH`、`flipV`、`flipD`、`tint`（`#rrggbb` 或 `#rrggbbaa`）、`z`、`ySortOriginY`、`textureOriginX`/`textureOriginY`、自定义 `data` 覆盖与碰撞 `shapes` 覆盖 |
 | `shapes` | 瓦片坐标中的碰撞形状：`rect` 和 `ellipse` 由 `x`、`y`、`width`、`height` 给出，`polygon`（至少 3 个点）和 `polyline`（至少 2 个点）由 `points` 给出，均可带 `name`、`type` 和 `properties`；它们与 Tiled 碰撞编辑器画出的形状一样载入 `Tileset.Shapes`，供 [tileshape](tileshape.md) 使用 |
 | `physics`（`version: 2`） | 按顶层 `physicsLayers` 中声明的名称索引的逐物理层碰撞映射：每项包含 `shapes`、可选 `oneWay`、用于传送带或旋转瓦片的恒定表面速度（`velocityX`、`velocityY`、`angularVelocity`），以及可覆盖物理层默认值的可选 `material` 路径 |
 | `navigation`（`version: 2`） | 按顶层 `navigationLayers` 中声明的名称索引的逐导航层可行走 `polygon`（瓦片坐标下至少 3 个点）及可选 `area`、`flags` 覆盖，供 [`navbake.FromTilemapLayers`](navbake.md#从-tilemap-烘焙) 消费 |
 | `animation` | 由 `tile` 和正的 `duration`（如 `150ms`）组成的帧，`Update` 循环播放 |
 | `terrain`, `neighbors` | 瓦片所属的 `terrains` 中的地形集，以及同一地形的单元格与它相邻的方向（`north`、`east`、`south`、`west`，`blob` 地形还可以有 `northeast`、`southeast`、`southwest`、`northwest`）；角方向只有在它两侧的边方向都列出时才能列出（`northeast` 需要 `north` 和 `east`），因为只有两侧的边都匹配时角才会匹配 |
 
-版本 2 图块集（`version: 2`，Schema 为 `https://nsgo.games/schemas/tileset.v2.json`）在顶层新增了 `physicsLayers`（`name`、`layer`、`mask`、默认 `material`）与 `navigationLayers`（`name`、`flags`）。既有版本 1 图块集保持完全兼容并拒绝版本 2 字段。调用 `m.AddTilesetDoc(doc, firstGID, assets)` 构建图块集时，可通过 `TilesetAssets.LayerMask` 将命名物理层/掩码解析为 `physics.LayerMask` 位掩码，通过 `TilesetAssets.PhysicsMaterial` 将材质路径解析为 `TileMaterial` 的摩擦与弹性值。运行时，`m.PhysicsLayers()`、`m.PhysicsLayer(name)`、`m.TilePhysics(gid, layer)`、`m.NavigationLayers()`、`m.NavigationLayer(name)` 与 `m.TileNavigation(gid, layer)` 会返回已按 GID 翻转位变换后的形状、多边形与表面速度。
+版本 2 图块集（`version: 2`，Schema 为 `https://nsgo.games/schemas/tileset.v2.json`）在顶层新增了 `physicsLayers`（`name`、`layer`、`mask`、默认 `material`）、`navigationLayers`（`name`、`flags`）、类型化自定义数据层 `customData`（`name`、`type`、可选 `enum` 与 `default`）以及场景瓦片 `scenes`（`id`、`scene`、可选 `displayFrame`），并在逐瓦片定义中新增 `data`、`ySortOriginY` 与 `alternatives`。既有版本 1 图块集保持完全兼容并拒绝版本 2 字段。仅声明 `scenes` 的版本 2 图块集可以省略 `image` 与 `atlas`。
+
+- **类型化自定义数据**：`m.CustomDataLayers()`、`m.CustomDataLayer(name)`、`m.TileData(gid, name)`（以及类型化查询 `TileDataInt`、`TileDataFloat`、`TileDataBool`、`TileDataString`）、`m.TileCellData(cell, name)` 与 `m.TileDataAt(layerIndex, col, row, name)` 依次解析备选瓦片覆盖、基础瓦片 `data` 与层声明的 `default`。无类型的 `properties` 仍保留用于自由扩展字段。
+- **备选瓦片**：通过 `m.SetTileAlt(layerIndex, col, row, gid, alt)` 或 `m.SetTileCell`（或在场景瓦片层行文本中使用 `12a1` / `12hva1`）放置备选瓦片。绘制时按 D4 群合成备选翻转与单元格翻转，将备选 `tint` 与图层着色及场景 `modulate` 相乘，按 `textureOriginX`/`textureOriginY` 偏移绘制位置，按 `z` 排序（在 `sceneformat` 中通过 `m.HasAltZ()` / `m.DistinctZs()` / `m.DrawZ` 与同层对象交错），并在 Y-sort 时生效 `ySortOriginY`（`m.TileCellSortOriginY`、`m.TileCellShapes`）。
+- **场景瓦片**：`m.SceneTile(gid)` 与 `m.HasSceneTiles()` 用于查询已声明的场景瓦片；`m.OnTileChange(fn)` 在 `SetTile`、`SetTileAlt`、`FillRect`、`PutChunk` 或 `RemoveChunk` 改动单元格时通知监听者。经由 `sceneformat.Build` 构建时，场景瓦片会以 `<layer>/<col>_<row>` 作为 ID 实例化为瓦片层的子对象，使其组件、2D 光照与连接生效，且运行时调用 `Tilemap.SetTile` 会动态增删对应实例。
+- **物理层与导航层**：调用 `m.AddTilesetDoc(doc, firstGID, assets)` 构建图块集时，可通过 `TilesetAssets.LayerMask` 将命名物理层/掩码解析为 `physics.LayerMask` 位掩码，通过 `TilesetAssets.PhysicsMaterial` 将材质路径解析为 `TileMaterial` 的摩擦与弹性值。运行时，`m.PhysicsLayers()`、`m.PhysicsLayer(name)`、`m.TilePhysics(gid, layer)`、`m.NavigationLayers()`、`m.NavigationLayer(name)` 与 `m.TileNavigation(gid, layer)` 会返回已按 GID 翻转位变换后的形状、多边形与表面速度。
 
 地形的 `mode` 为 `cardinal` 时匹配四条边上的邻居（16 个瓦片，`Autotile4`），为 `blob` 时在角两侧的边都匹配时也匹配该角（47 个瓦片，`Autotile8`）。可选字段 `default` 指定当邻居掩码未映射任何瓦片时使用的局部瓦片 ID；省略时，不列任何邻居（掩码 `0`）的那个瓦片为默认瓦片。同一地形的两个瓦片不能列出相同的邻居。
 

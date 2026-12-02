@@ -537,6 +537,18 @@ func (l *BuiltLayer) drawWithModulate(d *core.Drawing, view *tilemap.Camera, sce
 		}()
 	}
 
+	if l.Map != nil && l.Map.HasAltZ() {
+		if l.Tilemap != nil {
+			if !modActive {
+				l.Tilemap.Draw(d)
+			} else {
+				drawBatchWithModulate(l.Tilemap, d, tintRGB, alpha, tinted)
+			}
+		}
+		l.drawInterleavedMapAndObjects(d, view, cullMask, tintRGB, alpha, tinted, modActive)
+		return
+	}
+
 	if !modActive {
 		if l.Tilemap != nil {
 			l.Tilemap.Draw(d)
@@ -557,6 +569,107 @@ func (l *BuiltLayer) drawWithModulate(d *core.Drawing, view *tilemap.Camera, sce
 		drawTilemapWithModulate(l.Map, d, view, tintRGB, alpha, tinted)
 	}
 	l.drawObjectsWithCull(d, cullMask, tintRGB, alpha, tinted)
+}
+
+func (l *BuiltLayer) drawInterleavedMapAndObjects(d *core.Drawing, view *tilemap.Camera, cullMask uint32, tintRGB core.Color, alpha float32, tinted, modActive bool) {
+	zs := l.Map.DistinctZs()
+	drawMapAtZ := func(z int) {
+		if !modActive {
+			l.Map.DrawZ(d, view, z)
+			return
+		}
+		drawTilemapZWithModulate(l.Map, d, view, z, tintRGB, alpha, tinted)
+	}
+	drawOne := func(dr layerDrawable) {
+		switch {
+		case dr.sprite != nil:
+			if dr.sprite.Sprite == nil || dr.sprite.Atlas == nil {
+				return
+			}
+			b := sprite.Batch{Atlas: dr.sprite.Atlas, Sprites: []*sprite.Sprite{dr.sprite.Sprite}}
+			if !modActive {
+				b.Draw(d)
+			} else {
+				drawBatchWithModulate(&b, d, tintRGB, alpha, tinted)
+			}
+		case dr.emitter != nil:
+			drawEmitterWithModulate(dr.emitter, d, cullMask, tintRGB, alpha, modActive)
+		case dr.effect != nil:
+			if dr.effect.Effect != nil && dr.effect.WorldVisible && visibilityMatches(dr.effect.VisibilityLayers, cullMask) {
+				dr.effect.Effect.Draw(d)
+			}
+		case dr.skel != nil:
+			drawSkeletonWithModulate(dr.skel, d, cullMask, tintRGB, alpha, tinted, modActive)
+		case dr.poly != nil:
+			if dr.poly.Polygon != nil && dr.poly.WorldVisible && visibilityMatches(dr.poly.VisibilityLayers, cullMask) {
+				drawMesh2DObject(d, dr.poly, dr.poly.Polygon.Draw)
+			}
+		case dr.line != nil:
+			if dr.line.Line != nil && dr.line.WorldVisible && visibilityMatches(dr.line.VisibilityLayers, cullMask) {
+				drawMesh2DObject(d, dr.line, dr.line.Line.Draw)
+			}
+		}
+	}
+	di := 0
+	for _, z := range zs {
+		for di < len(l.drawables) && l.drawables[di].z < z {
+			drawOne(l.drawables[di])
+			di++
+		}
+		drawMapAtZ(z)
+	}
+	for di < len(l.drawables) {
+		drawOne(l.drawables[di])
+		di++
+	}
+}
+
+func drawEmitterWithModulate(bo *BuiltObject, d *core.Drawing, cullMask uint32, tintRGB core.Color, alpha float32, modActive bool) {
+	if bo == nil || bo.Emitter == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+		return
+	}
+	if !modActive {
+		bo.Emitter.Draw(d)
+		return
+	}
+	prev := bo.Emitter.Tint
+	eff := prev
+	if eff == 0 {
+		eff = opaqueWhite
+	}
+	aByte := uint32(math.Round(float64(clamp01f32(alpha) * 255)))
+	modColor := core.Color(uint32(tintRGB&0xffffff00) | aByte)
+	combined := multiplyColor(eff, modColor)
+	if combined&0xff == 0 {
+		return
+	}
+	bo.Emitter.Tint = combined
+	bo.Emitter.Draw(d)
+	bo.Emitter.Tint = prev
+}
+
+func drawSkeletonWithModulate(bo *BuiltObject, d *core.Drawing, cullMask uint32, tintRGB core.Color, alpha float32, tinted, modActive bool) {
+	if bo == nil || bo.Skeleton == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+		return
+	}
+	if !modActive {
+		bo.Skeleton.Draw(d)
+		return
+	}
+	prevAlpha, prevTint := bo.Skeleton.Alpha, bo.Skeleton.Tint
+	bo.Skeleton.Alpha *= alpha
+	if tinted {
+		if bo.Skeleton.Tint == 0 {
+			bo.Skeleton.Tint = tintRGB
+		} else if bo.Skeleton.Tint&0xff == 0 {
+			bo.Skeleton.Alpha = 0
+		} else {
+			bo.Skeleton.Tint = multiplyColor(bo.Skeleton.Tint, tintRGB)
+		}
+	}
+	bo.Skeleton.Draw(d)
+	bo.Skeleton.Alpha = prevAlpha
+	bo.Skeleton.Tint = prevTint
 }
 
 func (l *BuiltLayer) drawObjectsWithCull(d *core.Drawing, cullMask uint32, tintRGB core.Color, alpha float32, tinted bool) {
@@ -706,6 +819,18 @@ func drawBatchWithModulate(b *sprite.Batch, d *core.Drawing, tintRGB core.Color,
 }
 
 func drawTilemapWithModulate(m *tilemap.Tilemap, d *core.Drawing, view *tilemap.Camera, tintRGB core.Color, alpha float32, tinted bool) {
+	drawTilemapModulated(m, tintRGB, alpha, tinted, func() {
+		m.Draw(d, view)
+	})
+}
+
+func drawTilemapZWithModulate(m *tilemap.Tilemap, d *core.Drawing, view *tilemap.Camera, z int, tintRGB core.Color, alpha float32, tinted bool) {
+	drawTilemapModulated(m, tintRGB, alpha, tinted, func() {
+		m.DrawZ(d, view, z)
+	})
+}
+
+func drawTilemapModulated(m *tilemap.Tilemap, tintRGB core.Color, alpha float32, tinted bool, drawFn func()) {
 	type savedTL struct {
 		opacity float32
 		tint    core.Color
@@ -753,7 +878,7 @@ func drawTilemapWithModulate(m *tilemap.Tilemap, d *core.Drawing, view *tilemap.
 			ol.Tinted = true
 		}
 	}
-	m.Draw(d, view)
+	drawFn()
 	for i := range m.Layers {
 		m.Layers[i].Opacity = tlSaved[i].opacity
 		m.Layers[i].TintColor = tlSaved[i].tint

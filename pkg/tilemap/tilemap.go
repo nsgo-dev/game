@@ -267,10 +267,33 @@ type Tileset struct {
 	NavigationLayers []TilesetNavigationLayer
 	// TileNavigation holds per-tile navigation layer definitions keyed by 0-based local tile ID, then navigation layer name.
 	TileNavigation map[uint32]map[string]TileNavigation
+	// CustomDataLayers are the tileset's declared typed custom data layers, in declaration order.
+	CustomDataLayers []CustomDataLayer
+	// TileCustomData holds per-tile typed custom data values keyed by 0-based local tile ID, then custom data layer name.
+	TileCustomData map[uint32]map[string]any
+	// SceneTiles holds scene tile definitions keyed by 0-based local tile ID.
+	SceneTiles map[uint32]SceneTile
+	// TileAlternatives holds alternative tile variants keyed by 0-based local tile ID, then positive alternative ID.
+	TileAlternatives map[uint32]map[int]TileAlternative
+	// TileSortOrigins holds explicit YAML per-tile Y-sort origin offsets keyed by 0-based local tile ID.
+	TileSortOrigins map[uint32]float32
 	// WangSets holds Tiled Wang sets (terrain sets) defined on this tileset.
 	WangSets []WangSet
 	// Terrains are the tileset's terrain sets, such as the ones a YAML tileset defines (TilesetDoc.Terrains), in their order there; Tilemap.Terrain finds one by name.
 	Terrains []*Terrain
+}
+
+func (ts *Tileset) tileSpan() uint32 {
+	if ts == nil {
+		return 1
+	}
+	span := uint32(max(ts.TileCount, len(ts.Frames), 1))
+	for id := range ts.SceneTiles {
+		if id+1 > span {
+			span = id + 1
+		}
+	}
+	return span
 }
 
 // TileProbability returns the selection probability for localID, defaulting to 1 when unset.
@@ -466,6 +489,7 @@ type TileLayer struct {
 	Properties Properties
 
 	chunks *chunkGrid
+	alts   map[cellKey]int
 }
 
 // ImageLayer is an image layer (such as a sky, parallax backdrop, or foreground overlay) drawn in map layer order.
@@ -672,11 +696,13 @@ type Tilemap struct {
 	caches        map[int]*LayerCache
 	edits         *tileEditLog
 	ysortBuf      []YSortTile
+	zDrawBuf      []YSortTile
 	ysortDrawer   YSortDrawer
 	atlasBatching bool
 	drawnTile     []bool
 	drawnImage    []bool
 	drawnObject   []bool
+	onTileChange  []TileChangeFunc
 }
 
 // New constructs an empty Tilemap of width by height tiles sized tileWidth by tileHeight points.
@@ -832,6 +858,11 @@ func (m *Tilemap) nextFirstGID() (uint32, bool) {
 				span = uint64(id) + 1
 			}
 		}
+		for id := range ts.SceneTiles {
+			if uint64(id)+1 > span {
+				span = uint64(id) + 1
+			}
+		}
 		if fg > uint64(TileIDMask) || span > uint64(TileIDMask) || fg+span > uint64(TileIDMask) {
 			return 0, false
 		}
@@ -943,7 +974,7 @@ func drawPlacedTile(d *core.Drawing, img core.ImageSource, tint core.Color, tint
 	d.Restore()
 }
 
-func (m *Tilemap) queueLayerTile(d *core.Drawing, layer *TileLayer, ts *Tileset, localID uint32, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th float32, flags uint32) {
+func (m *Tilemap) queueLayerTile(d *core.Drawing, tint core.Color, tinted bool, ts *Tileset, localID uint32, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th float32, flags uint32) {
 	m.ysortDrawer.Push(d, &YSortTile{
 		ts:           ts,
 		frameLocalID: tileFrameLocalID(ts, localID),
@@ -958,8 +989,8 @@ func (m *Tilemap) queueLayerTile(d *core.Drawing, layer *TileLayer, ts *Tileset,
 		tw:           tw,
 		th:           th,
 		opacity:      1,
-		tint:         layer.TintColor,
-		tinted:       layer.Tinted,
+		tint:         tint,
+		tinted:       tinted,
 		flags:        flags,
 	})
 }
@@ -1294,6 +1325,13 @@ func (m *Tilemap) maxTilePadding() (extraLeft, extraRight, extraTop, extraBottom
 			}
 			consider(fw, fh, ts.TileOffsetX, ts.TileOffsetY)
 		}
+		for _, byAlt := range ts.TileAlternatives {
+			for _, a := range byAlt {
+				if a.TextureOriginX != 0 || a.TextureOriginY != 0 {
+					consider(ts.TileWidth, ts.TileHeight, ts.TileOffsetX+a.TextureOriginX, ts.TileOffsetY+a.TextureOriginY)
+				}
+			}
+		}
 	}
 	return extraLeft, extraRight, extraTop, extraBottom
 }
@@ -1320,6 +1358,15 @@ func (m *Tilemap) DrawLayer(d *core.Drawing, layer *TileLayer, cam *Camera) {
 	if m.TileWidth <= 0 || m.TileHeight <= 0 {
 		return
 	}
+	if cache := m.layerCacheFor(layer); cache != nil && !cache.Dirty && cache.Pixels != nil && !layer.IsChunked() {
+		offX, offY := effectiveLayerOffset(float32(m.Origin.X)+layer.OffsetX, float32(m.Origin.Y)+layer.OffsetY, layer.ParallaxX, layer.ParallaxY, layer.HasParallax, cam)
+		m.drawCachedLayer(d, layer, cache, cam, offX, offY)
+		return
+	}
+	if m.layerHasAltZ(layer) {
+		m.drawLayerFilterZ(d, layer, cam, false, 0)
+		return
+	}
 	if layer.IsChunked() {
 		m.drawChunkedLayer(d, layer, cam)
 		return
@@ -1330,11 +1377,6 @@ func (m *Tilemap) DrawLayer(d *core.Drawing, layer *TileLayer, cam *Camera) {
 	}
 
 	offX, offY := effectiveLayerOffset(float32(m.Origin.X)+layer.OffsetX, float32(m.Origin.Y)+layer.OffsetY, layer.ParallaxX, layer.ParallaxY, layer.HasParallax, cam)
-
-	if cache := m.layerCacheFor(layer); cache != nil && !cache.Dirty && cache.Pixels != nil {
-		m.drawCachedLayer(d, layer, cache, cam, offX, offY)
-		return
-	}
 
 	if m.Orientation != OrientationOrthogonal {
 		m.drawProjectedLayer(d, layer, cam, offX, offY)
@@ -1385,17 +1427,21 @@ func (m *Tilemap) DrawLayer(d *core.Drawing, layer *TileLayer, cam *Camera) {
 			if !ok {
 				continue
 			}
+			flags, tint, tinted, _, texOX, texOY, vis := m.resolveCellRender(layer, ts, localID, gid, layer.AltAt(col, row))
+			if !vis {
+				continue
+			}
 			if layer.Opacity < 1 && !savedLayer {
 				d.Save().SetAlpha(layer.Opacity)
 				savedLayer = true
 			}
-			dstX := offX + float32(col)*m.TileWidth + ts.TileOffsetX
-			dstY := offY + float32(row+1)*m.TileHeight - th + ts.TileOffsetY
+			dstX := offX + float32(col)*m.TileWidth + ts.TileOffsetX + texOX
+			dstY := offY + float32(row+1)*m.TileHeight - th + ts.TileOffsetY + texOY
 			if m.atlasBatching {
-				m.queueLayerTile(d, layer, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
+				m.queueLayerTile(d, tint, tinted, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, flags)
 			} else {
-				m.recordPlacedTile(layer.TintColor, layer.Tinted, gid&FlipMask)
-				drawPlacedTile(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
+				m.recordPlacedTile(tint, tinted, flags)
+				drawPlacedTile(d, img, tint, tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, flags)
 			}
 		}
 	}
@@ -1456,18 +1502,22 @@ func (m *Tilemap) drawChunkedLayer(d *core.Drawing, layer *TileLayer, cam *Camer
 				if !ok {
 					continue
 				}
+				col := baseCol + lc
+				flags, tint, tinted, _, texOX, texOY, vis := m.resolveCellRender(layer, ts, localID, gid, layer.AltAt(col, row))
+				if !vis {
+					continue
+				}
 				if layer.Opacity < 1 && !savedLayer {
 					d.Save().SetAlpha(layer.Opacity)
 					savedLayer = true
 				}
-				col := baseCol + lc
-				dstX := offX + float32(col)*m.TileWidth + ts.TileOffsetX
-				dstY := offY + float32(row+1)*m.TileHeight - th + ts.TileOffsetY
+				dstX := offX + float32(col)*m.TileWidth + ts.TileOffsetX + texOX
+				dstY := offY + float32(row+1)*m.TileHeight - th + ts.TileOffsetY + texOY
 				if m.atlasBatching {
-					m.queueLayerTile(d, layer, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
+					m.queueLayerTile(d, tint, tinted, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, flags)
 				} else {
-					m.recordPlacedTile(layer.TintColor, layer.Tinted, gid&FlipMask)
-					drawPlacedTile(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
+					m.recordPlacedTile(tint, tinted, flags)
+					drawPlacedTile(d, img, tint, tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, flags)
 				}
 			}
 		}

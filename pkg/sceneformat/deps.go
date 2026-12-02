@@ -258,6 +258,11 @@ func collectTilemapDeps(
 		if ts.Atlas != "" {
 			add(DependencyAtlas, ts.Atlas)
 		}
+		for _, st := range ts.Scenes {
+			if st.Scene != "" {
+				add(DependencyScene, st.Scene)
+			}
+		}
 		return nil
 	}
 

@@ -3096,7 +3096,7 @@
           "maximum": 1
         },
         "rows": {
-          "description": "Rows are the layer's Height rows from the top, each Width cells separated by spaces. A cell is \".\" when empty, or the local ID of a tile of the tileset (0, 1, ...) followed by any of h, v and d to flip it horizontally, vertically or across its diagonal, as Tiled's flip bits do: \"3\", \"3h\" and \"3hvd\". Encode writes the cells separated by single spaces with the letters in the order h, v, d.",
+          "description": "Rows are the layer's Height rows from the top, each Width cells separated by spaces. A cell is \".\" when empty, or the local ID of a tile of the tileset (0, 1, ...) followed by any of h, v and d to flip it horizontally, vertically or across its diagonal (as Tiled's flip bits do) and an optional a<alt> suffix naming a positive alternative tile ID declared in the tileset: \"3\", \"3h\", \"3hvd\", \"12a1\", and \"12hva1\". Encode writes the cells separated by single spaces with flip letters in the order h, v, d followed by any a<alt> suffix.",
           "type": "array",
           "items": {
             "type": "string"

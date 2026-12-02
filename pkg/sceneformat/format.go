@@ -491,7 +491,7 @@ type TileLayerDoc struct {
 	Visible *bool `yaml:"visible,omitempty"`
 	// Opacity is the layer's opacity in [0, 1]; nil defaults to 1.
 	Opacity *float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
-	// Rows are the layer's Height rows from the top, each Width cells separated by spaces. A cell is "." when empty, or the local ID of a tile of the tileset (0, 1, ...) followed by any of h, v and d to flip it horizontally, vertically or across its diagonal, as Tiled's flip bits do: "3", "3h" and "3hvd". Encode writes the cells separated by single spaces with the letters in the order h, v, d.
+	// Rows are the layer's Height rows from the top, each Width cells separated by spaces. A cell is "." when empty, or the local ID of a tile of the tileset (0, 1, ...) followed by any of h, v and d to flip it horizontally, vertically or across its diagonal (as Tiled's flip bits do) and an optional a<alt> suffix naming a positive alternative tile ID declared in the tileset: "3", "3h", "3hvd", "12a1", and "12hva1". Encode writes the cells separated by single spaces with flip letters in the order h, v, d followed by any a<alt> suffix.
 	Rows []string `yaml:"rows,omitempty"`
 }
 
@@ -521,23 +521,48 @@ func (l *TileLayerDoc) Cell(col, row int) (uint32, error) {
 	return cells[col], nil
 }
 
-// SetCell sets the cell at (col, row) of the layer to the tile value cell, as Cell returns it, and writes that row in the form Encode does.
+// SetCell sets the cell at (col, row) of the layer to the tile value cell, as Cell returns it (with alternative ID 0), and writes that row in the form Encode does, preserving alternative suffixes on all other cells in the row.
 func (l *TileLayerDoc) SetCell(col, row int, cell uint32) error {
+	return l.SetTileCell(col, row, tilemap.TileCell{GID: cell})
+}
+
+// TileCell returns the cell at (col, row) of the layer as a tilemap.TileCell (GID with flip bits plus optional alternative ID).
+func (l *TileLayerDoc) TileCell(col, row int) (tilemap.TileCell, error) {
+	if row < 0 || row >= len(l.Rows) {
+		return tilemap.TileCell{}, fmt.Errorf("sceneformat: tile layer %q has no row %d", l.Name, row)
+	}
+	cells, err := ParseTileRowCells(l.Rows[row])
+	if err != nil {
+		return tilemap.TileCell{}, fmt.Errorf("sceneformat: tile layer %q row %d: %w", l.Name, row, err)
+	}
+	if col < 0 || col >= len(cells) {
+		return tilemap.TileCell{}, fmt.Errorf("sceneformat: tile layer %q row %d has no column %d", l.Name, row, col)
+	}
+	return cells[col], nil
+}
+
+// SetTileCell sets the cell at (col, row) of the layer to cell (GID with flip bits and optional positive alternative ID) and writes that row in canonical form.
+func (l *TileLayerDoc) SetTileCell(col, row int, cell tilemap.TileCell) error {
 	if row < 0 || row >= len(l.Rows) {
 		return fmt.Errorf("sceneformat: tile layer %q has no row %d", l.Name, row)
 	}
-	cells, err := ParseTileRow(l.Rows[row])
+	cells, err := ParseTileRowCells(l.Rows[row])
 	if err != nil {
 		return fmt.Errorf("sceneformat: tile layer %q row %d: %w", l.Name, row, err)
 	}
 	if col < 0 || col >= len(cells) {
 		return fmt.Errorf("sceneformat: tile layer %q row %d has no column %d", l.Name, row, col)
 	}
-	if cell&tilemap.TileIDMask == 0 {
-		cell = 0
+	if cell.GID&tilemap.TileIDMask == 0 {
+		cell = tilemap.TileCell{}
+	} else {
+		cell.GID &= tilemap.TileIDMask | tilemap.FlipMask
+		if cell.Alt < 0 {
+			cell.Alt = 0
+		}
 	}
-	cells[col] = cell & (tilemap.TileIDMask | tilemap.FlipMask)
-	l.Rows[row] = FormatTileRow(cells)
+	cells[col] = cell
+	l.Rows[row] = FormatTileRowCells(cells)
 	return nil
 }
 
@@ -554,35 +579,97 @@ func (l *TileLayerDoc) Cells() ([]uint32, error) {
 	return out, nil
 }
 
-// ParseTileRow parses one row of a tile layer (TileLayerDoc.Rows) into its cells, as TileLayerDoc.Cell returns each. Cells are separated by spaces or tabs, and a cell's flip letters may come in any order, each at most once.
+// TileCells returns the layer's cells row by row from the top, including any alternative tile IDs.
+func (l *TileLayerDoc) TileCells() ([]tilemap.TileCell, error) {
+	var out []tilemap.TileCell
+	for r, row := range l.Rows {
+		cells, err := ParseTileRowCells(row)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: tile layer %q row %d: %w", l.Name, r, err)
+		}
+		out = append(out, cells...)
+	}
+	return out, nil
+}
+
+// ParseTileRow parses one row of a tile layer (TileLayerDoc.Rows) into its cell GIDs, as TileLayerDoc.Cell returns each. Cells are separated by spaces or tabs, flip letters (h, v, d) may come in any order each at most once, and an optional a<alt> alternative suffix is accepted and validated.
 func ParseTileRow(row string) ([]uint32, error) {
+	parsed, err := ParseTileRowCells(row)
+	if err != nil {
+		return nil, err
+	}
+	cells := make([]uint32, len(parsed))
+	for i, c := range parsed {
+		cells[i] = c.GID
+	}
+	return cells, nil
+}
+
+// ParseTileRowCells parses one row of a tile layer (TileLayerDoc.Rows) into tilemap.TileCell values carrying both raw GID (with flip flags) and optional positive alternative ID.
+// Cells are separated by spaces or tabs. A cell is "." when empty, or a local tile ID followed by any of h, v, d (each at most once) and an optional a<alt> positive integer suffix (in any order).
+func ParseTileRowCells(row string) ([]tilemap.TileCell, error) {
 	fields := strings.Fields(row)
-	cells := make([]uint32, len(fields))
+	cells := make([]tilemap.TileCell, len(fields))
 	for i, f := range fields {
 		if f == "." {
 			continue
 		}
-		digits := strings.TrimRight(f, "hvd")
-		if digits == "" || strings.TrimLeft(digits, "0123456789") != "" {
-			return nil, fmt.Errorf("cell %d %q is not \".\" or a tile ID followed by h, v or d", i, f)
+		digitEnd := 0
+		for digitEnd < len(f) && f[digitEnd] >= '0' && f[digitEnd] <= '9' {
+			digitEnd++
 		}
-		id, err := strconv.ParseUint(digits, 10, 32)
+		if digitEnd == 0 {
+			return nil, fmt.Errorf("cell %d %q is not \".\" or a tile ID followed by h, v, d or a<alt>", i, f)
+		}
+		id, err := strconv.ParseUint(f[:digitEnd], 10, 32)
 		if err != nil || id >= uint64(tilemap.TileIDMask) {
 			return nil, fmt.Errorf("cell %d %q has a tile ID above %d", i, f, tilemap.TileIDMask-1)
 		}
-		cell := uint32(id) + 1
-		for _, c := range f[len(digits):] {
-			bit := tilemap.FlipHorizontal
-			switch c {
+		cell := tilemap.TileCell{GID: uint32(id) + 1}
+		rest := f[digitEnd:]
+		hasAlt := false
+		for len(rest) > 0 {
+			switch rest[0] {
+			case 'h':
+				if cell.GID&tilemap.FlipHorizontal != 0 {
+					return nil, fmt.Errorf("cell %d %q flips h twice", i, f)
+				}
+				cell.GID |= tilemap.FlipHorizontal
+				rest = rest[1:]
 			case 'v':
-				bit = tilemap.FlipVertical
+				if cell.GID&tilemap.FlipVertical != 0 {
+					return nil, fmt.Errorf("cell %d %q flips v twice", i, f)
+				}
+				cell.GID |= tilemap.FlipVertical
+				rest = rest[1:]
 			case 'd':
-				bit = tilemap.FlipDiagonal
+				if cell.GID&tilemap.FlipDiagonal != 0 {
+					return nil, fmt.Errorf("cell %d %q flips d twice", i, f)
+				}
+				cell.GID |= tilemap.FlipDiagonal
+				rest = rest[1:]
+			case 'a':
+				if hasAlt {
+					return nil, fmt.Errorf("cell %d %q specifies alternative twice", i, f)
+				}
+				hasAlt = true
+				rest = rest[1:]
+				altEnd := 0
+				for altEnd < len(rest) && rest[altEnd] >= '0' && rest[altEnd] <= '9' {
+					altEnd++
+				}
+				if altEnd == 0 {
+					return nil, fmt.Errorf("cell %d %q has an empty alternative suffix", i, f)
+				}
+				alt, err := strconv.ParseUint(rest[:altEnd], 10, 31)
+				if err != nil || alt == 0 {
+					return nil, fmt.Errorf("cell %d %q has invalid alternative ID %q (must be positive)", i, f, rest[:altEnd])
+				}
+				cell.Alt = int(alt)
+				rest = rest[altEnd:]
+			default:
+				return nil, fmt.Errorf("cell %d %q is not \".\" or a tile ID followed by h, v, d or a<alt>", i, f)
 			}
-			if cell&bit != 0 {
-				return nil, fmt.Errorf("cell %d %q flips %c twice", i, f, c)
-			}
-			cell |= bit
 		}
 		cells[i] = cell
 	}
@@ -610,6 +697,36 @@ func FormatTileRow(cells []uint32) string {
 		}
 		if cell&tilemap.FlipDiagonal != 0 {
 			b.WriteByte('d')
+		}
+	}
+	return b.String()
+}
+
+// FormatTileRowCells writes cells as one canonical row of a tile layer: single spaces between cells, "." for empty, flip letters in the order h, v, d, and an optional a<alt> suffix when Alt > 0.
+func FormatTileRowCells(cells []tilemap.TileCell) string {
+	var b strings.Builder
+	for i, cell := range cells {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		id := cell.GID & tilemap.TileIDMask
+		if id == 0 {
+			b.WriteByte('.')
+			continue
+		}
+		b.WriteString(strconv.FormatUint(uint64(id-1), 10))
+		if cell.GID&tilemap.FlipHorizontal != 0 {
+			b.WriteByte('h')
+		}
+		if cell.GID&tilemap.FlipVertical != 0 {
+			b.WriteByte('v')
+		}
+		if cell.GID&tilemap.FlipDiagonal != 0 {
+			b.WriteByte('d')
+		}
+		if cell.Alt > 0 {
+			b.WriteByte('a')
+			b.WriteString(strconv.Itoa(cell.Alt))
 		}
 	}
 	return b.String()
@@ -1471,8 +1588,8 @@ func canonicalTilemap(tm *TilemapDoc) *TilemapDoc {
 		rows := make([]string, len(l.Rows))
 		for r, row := range l.Rows {
 			// Validate has parsed every row, so this cannot fail.
-			cells, _ := ParseTileRow(row)
-			rows[r] = FormatTileRow(cells)
+			cells, _ := ParseTileRowCells(row)
+			rows[r] = FormatTileRowCells(cells)
 		}
 		l.Rows = rows
 		out.TileLayers[i] = l
@@ -1966,7 +2083,7 @@ func validateLayeredTilemap(path []string, where string, tm *TilemapDoc) error {
 			return fieldErr(at(lp, "rows"), "sceneformat: %s tile layer %q has %d rows, want %d", where, l.Name, len(l.Rows), tm.Height)
 		}
 		for r, row := range l.Rows {
-			cells, err := ParseTileRow(row)
+			cells, err := ParseTileRowCells(row)
 			if err != nil {
 				return fieldErr(at(lp, "rows", strconv.Itoa(r)), "sceneformat: %s tile layer %q row %d: %w", where, l.Name, r, err)
 			}

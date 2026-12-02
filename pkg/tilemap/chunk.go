@@ -502,10 +502,34 @@ func (m *Tilemap) PutChunk(layerIndex int, chunk *Chunk) error {
 	if len(chunk.Tiles) != wantLen {
 		return fmt.Errorf("tilemap: put chunk: chunk has %d tiles, want %d (%dx%d)", len(chunk.Tiles), wantLen, g.size, g.size)
 	}
+	prev := g.chunks[chunk.Coord]
 	chunk.recountNonEmpty()
 	chunk.Dirty = true
 	chunk.cache = nil
 	g.chunks[chunk.Coord] = chunk
+	baseCol := chunk.Coord.X << g.shift
+	baseRow := chunk.Coord.Y << g.shift
+	if len(m.onTileChange) > 0 {
+		for lr := range g.size {
+			rowOff := lr * g.size
+			r := baseRow + lr
+			for lc := range g.size {
+				c := baseCol + lc
+				var oldGID uint32
+				if prev != nil && rowOff+lc < len(prev.Tiles) {
+					oldGID = prev.Tiles[rowOff+lc]
+				}
+				oldAlt := l.AltAt(c, r)
+				newGID := chunk.Tiles[rowOff+lc]
+				l.setAlt(c, r, 0)
+				if oldGID != newGID || oldAlt != 0 {
+					m.notifyTileChange(layerIndex, c, r, TileCell{GID: oldGID, Alt: oldAlt}, TileCell{GID: newGID})
+				}
+			}
+		}
+	} else {
+		l.clearAltsInRect(baseCol, baseRow, baseCol+g.size, baseRow+g.size)
+	}
 	m.recordBulkTileEdit()
 	return nil
 }
@@ -526,6 +550,28 @@ func (m *Tilemap) RemoveChunk(layerIndex int, coord ChunkCoord) *Chunk {
 	}
 	ch.cache = nil
 	delete(l.chunks.chunks, coord)
+	baseCol := coord.X << l.chunks.shift
+	baseRow := coord.Y << l.chunks.shift
+	if len(m.onTileChange) > 0 {
+		for lr := range l.chunks.size {
+			rowOff := lr * l.chunks.size
+			r := baseRow + lr
+			for lc := range l.chunks.size {
+				c := baseCol + lc
+				var oldGID uint32
+				if rowOff+lc < len(ch.Tiles) {
+					oldGID = ch.Tiles[rowOff+lc]
+				}
+				oldAlt := l.AltAt(c, r)
+				l.setAlt(c, r, 0)
+				if oldGID != 0 || oldAlt != 0 {
+					m.notifyTileChange(layerIndex, c, r, TileCell{GID: oldGID, Alt: oldAlt}, TileCell{})
+				}
+			}
+		}
+	} else {
+		l.clearAltsInRect(baseCol, baseRow, baseCol+l.chunks.size, baseRow+l.chunks.size)
+	}
 	m.recordBulkTileEdit()
 	return ch
 }

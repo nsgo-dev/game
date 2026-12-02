@@ -86,7 +86,7 @@
       }
     },
     "tiles": {
-      "description": "Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, animation or terrain.",
+      "description": "Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, custom data, alternatives, animation or terrain.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/TileDoc"

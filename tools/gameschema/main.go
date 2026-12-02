@@ -128,7 +128,17 @@ func cutsceneV1Field(f reflect.StructField) jsonschema.Field {
 }
 
 // tilesetV2Fields names the Go fields of TilesetDoc and TileDoc that tileset format version 2 added; the version 1 schema leaves them out, since ValidateTileset refuses them in a version 1 document.
-var tilesetV2Fields = map[string]bool{"PhysicsLayers": true, "NavigationLayers": true, "Physics": true, "Navigation": true}
+var tilesetV2Fields = map[string]bool{
+	"PhysicsLayers":    true,
+	"NavigationLayers": true,
+	"CustomData":       true,
+	"Scenes":           true,
+	"Physics":          true,
+	"Navigation":       true,
+	"Data":             true,
+	"YSortOriginY":     true,
+	"Alternatives":     true,
+}
 
 // tilesetV1Field maps a tileset document field as jsonschema.YAMLField does, skipping the physics/navigation layer fields version 2 added.
 func tilesetV1Field(f reflect.StructField) jsonschema.Field {

@@ -94,8 +94,18 @@ func (m *Tilemap) SetTile(layerIndex, col, row int, gid uint32) {
 	}
 	l := &m.Layers[layerIndex]
 	if l.IsChunked() {
-		if l.setTileChunked(col, row, gid, true) {
+		oldGID := l.tileAtChunked(col, row)
+		oldAlt := l.AltAt(col, row)
+		gidChanged := l.setTileChunked(col, row, gid, true)
+		altChanged := l.setAlt(col, row, 0)
+		if gidChanged || altChanged {
+			if altChanged && !gidChanged {
+				if coord, ok := m.ChunkCoordForTile(layerIndex, col, row); ok {
+					m.InvalidateChunkCache(layerIndex, coord)
+				}
+			}
 			m.recordTileEdit(col, row)
+			m.notifyTileChange(layerIndex, col, row, TileCell{GID: oldGID, Alt: oldAlt}, TileCell{GID: gid})
 		}
 		return
 	}
@@ -110,12 +120,16 @@ func (m *Tilemap) SetTile(layerIndex, col, row int, gid uint32) {
 	if idx >= len(l.Data) {
 		return
 	}
-	if l.Data[idx] == gid {
+	oldGID := l.Data[idx]
+	oldAlt := l.AltAt(col, row)
+	if oldGID == gid && oldAlt == 0 {
 		return
 	}
 	l.Data[idx] = gid
+	l.setAlt(col, row, 0)
 	m.InvalidateLayerCache(layerIndex)
 	m.recordTileEdit(col, row)
+	m.notifyTileChange(layerIndex, col, row, TileCell{GID: oldGID, Alt: oldAlt}, TileCell{GID: gid})
 }
 
 // FillRect writes gid across [col, col+w) x [row, row+h) in layerIndex.
@@ -162,8 +176,11 @@ func (m *Tilemap) FillRect(layerIndex, col, row, w, h int, gid uint32) {
 					for lc := c0; lc < c1; lc++ {
 						idx := rowOff + lc
 						prev := ch.Tiles[idx]
-						if prev != gid {
+						c, r := baseCol+lc, baseRow+lr
+						prevAlt := l.AltAt(c, r)
+						if prev != gid || prevAlt != 0 {
 							ch.Tiles[idx] = gid
+							l.setAlt(c, r, 0)
 							if prev == 0 && gid != 0 {
 								ch.nonEmpty++
 							} else if prev != 0 && gid == 0 && ch.nonEmpty > 0 {
@@ -172,7 +189,10 @@ func (m *Tilemap) FillRect(layerIndex, col, row, w, h int, gid uint32) {
 							chunkChanged = true
 							changed = true
 							if trackCells {
-								m.recordTileEdit(baseCol+lc, baseRow+lr)
+								m.recordTileEdit(c, r)
+							}
+							if len(m.onTileChange) > 0 {
+								m.notifyTileChange(layerIndex, c, r, TileCell{GID: prev, Alt: prevAlt}, TileCell{GID: gid})
 							}
 						}
 					}
@@ -214,11 +234,17 @@ func (m *Tilemap) FillRect(layerIndex, col, row, w, h int, gid uint32) {
 			if idx >= len(l.Data) {
 				continue
 			}
-			if l.Data[idx] != gid {
+			prev := l.Data[idx]
+			prevAlt := l.AltAt(c, r)
+			if prev != gid || prevAlt != 0 {
 				l.Data[idx] = gid
+				l.setAlt(c, r, 0)
 				changed = true
 				if trackCells {
 					m.recordTileEdit(c, r)
+				}
+				if len(m.onTileChange) > 0 {
+					m.notifyTileChange(layerIndex, c, r, TileCell{GID: prev, Alt: prevAlt}, TileCell{GID: gid})
 				}
 			}
 		}

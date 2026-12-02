@@ -20,13 +20,17 @@ const PropSortOriginY = "sort_origin_y"
 // interleaved with scene sprites and custom drawables in ascending SortY order.
 type YSortTile struct {
 	// SortY is the world-space Y coordinate used for painter's-order depth sorting:
-	// the tile's bottom edge plus any per-tile PropSortOriginY offset.
+	// the tile's bottom edge plus any per-tile or alternative YSortOriginY offset.
 	SortY float32
+	// Z is the tile's draw order offset relative to its layer (from TileAlternative.Z, 0 for base tiles).
+	Z int
 	// Col and Row are the tile's grid coordinates within its TileLayer.
 	Col int
 	Row int
 	// GID is the raw global tile ID (including flip flags) stored in the layer.
 	GID uint32
+	// Alt is the alternative tile ID stored at (Col, Row), or 0 for the base tile.
+	Alt int
 	// LayerIndex is the index of the source TileLayer in Tilemap.Layers, or -1 if not attached.
 	LayerIndex int
 
@@ -83,9 +87,12 @@ func (t *YSortTile) imageSource() core.ImageSource {
 	return img
 }
 
-// SortYSortTiles sorts tiles in stable ascending SortY order without allocating.
+// SortYSortTiles sorts tiles in stable ascending Z then SortY order without allocating.
 func SortYSortTiles(tiles []YSortTile) {
 	slices.SortStableFunc(tiles, func(a, b YSortTile) int {
+		if c := cmp.Compare(a.Z, b.Z); c != 0 {
+			return c
+		}
 		return cmp.Compare(a.SortY, b.SortY)
 	})
 }
@@ -198,6 +205,9 @@ func (m *Tilemap) SetTileSortOriginY(gid uint32, offsetY float32) {
 	if ts == nil {
 		return
 	}
+	if ts.TileSortOrigins != nil {
+		ts.TileSortOrigins[localID] = offsetY
+	}
 	if ts.TileProperties == nil {
 		ts.TileProperties = make(map[uint32]Properties)
 	}
@@ -214,13 +224,13 @@ func (m *Tilemap) SetTileSortOriginY(gid uint32, offsetY float32) {
 }
 
 // TileSortOriginY returns the per-tile vertical Y-sort origin offset configured on gid
-// (checking PropSortOriginY, "y_sort_origin", and "ysort_origin"), or 0 if unset.
+// (checking YAML ySortOriginY, PropSortOriginY, "y_sort_origin", and "ysort_origin"), or 0 if unset.
 func (m *Tilemap) TileSortOriginY(gid uint32) float32 {
 	if m == nil {
 		return 0
 	}
 	ts, localID := m.TilesetForGID(gid)
-	off, _ := tileSortOriginOffset(ts, localID)
+	off, _ := tileCellSortOriginOffset(ts, localID, 0)
 	return off
 }
 
@@ -418,9 +428,14 @@ func (m *Tilemap) AppendYSortTiles(dst []YSortTile, layer *TileLayer, cam *Camer
 		if !ok {
 			return
 		}
+		alt := layer.AltAt(col, row)
+		flags, tint, tinted, z, texOX, texOY, vis := m.resolveCellRender(layer, ts, localID, gid, alt)
+		if !vis {
+			return
+		}
 		tx, ty := m.tileOrigin(col, row)
-		dstX := offX + tx + ts.TileOffsetX
-		dstY := offY + ty + m.TileHeight - th + ts.TileOffsetY
+		dstX := offX + tx + ts.TileOffsetX + texOX
+		dstY := offY + ty + m.TileHeight - th + ts.TileOffsetY + texOY
 		if hasCam {
 			rx0 := float64(dstX + ox)
 			ry0 := float64(dstY + oy)
@@ -428,15 +443,17 @@ func (m *Tilemap) AppendYSortTiles(dst []YSortTile, layer *TileLayer, cam *Camer
 				return
 			}
 		}
-		sortOff, found := tileSortOriginOffset(ts, localID)
+		sortOff, found := tileCellSortOriginOffset(ts, localID, alt)
 		if !found && frameLocalID != localID {
-			sortOff, _ = tileSortOriginOffset(ts, frameLocalID)
+			sortOff, _ = tileCellSortOriginOffset(ts, frameLocalID, 0)
 		}
 		dst = append(dst, YSortTile{
 			SortY:        offY + ty + m.TileHeight + sortOff,
+			Z:            z,
 			Col:          col,
 			Row:          row,
 			GID:          gid,
+			Alt:          alt,
 			LayerIndex:   layerIdx,
 			ts:           ts,
 			frameLocalID: frameLocalID,
@@ -451,9 +468,9 @@ func (m *Tilemap) AppendYSortTiles(dst []YSortTile, layer *TileLayer, cam *Camer
 			tw:           tw,
 			th:           th,
 			opacity:      layer.Opacity,
-			tint:         layer.TintColor,
-			tinted:       layer.Tinted,
-			flags:        gid & FlipMask,
+			tint:         tint,
+			tinted:       tinted,
+			flags:        flags,
 		})
 	}
 

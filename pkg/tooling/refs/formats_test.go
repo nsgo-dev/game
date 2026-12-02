@@ -346,3 +346,48 @@ foliage:
 		t.Fatalf("refs:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestTilesetV2SceneTileReferencesAndMove(t *testing.T) {
+	fsys := fstest.MapFS{
+		"game.yaml": {Data: []byte(gameHead)},
+		"tilesets/dungeon.tileset.yaml": {Data: []byte(`version: 2
+tileWidth: 16
+tileHeight: 16
+image: art/dungeon.png
+columns: 2
+tileCount: 2
+scenes:
+  - id: 200
+    scene: scenes/torch.scene.yaml
+`)},
+		"art/dungeon.png":         {Data: []byte("img")},
+		"scenes/torch.scene.yaml": {Data: []byte("version: 4\nlayers:\n  - name: main\n")},
+	}
+	p := scan(t, fsys)
+	if got := checkList(p); len(got) != 0 {
+		t.Fatalf("unexpected problems: %v", got)
+	}
+	want := []string{
+		`tilesets/dungeon.tileset.yaml:4 tileset image "art/dungeon.png" -> art/dungeon.png`,
+		`tilesets/dungeon.tileset.yaml:9 scene tile "scenes/torch.scene.yaml" -> scenes/torch.scene.yaml`,
+	}
+	if got := refList(p); !slices.Equal(got, want) {
+		t.Fatalf("refs:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	pl, err := refs.PlanMove(fsys, "scenes/torch.scene.yaml", "scenes/props/torch.scene.yaml")
+	if err != nil {
+		t.Fatalf("PlanMove: %v", err)
+	}
+	if len(pl.Updated) != 1 || pl.Updated[0].Field != refs.FieldSceneTile {
+		t.Fatalf("PlanMove updated = %+v, want 1 FieldSceneTile ref", pl.Updated)
+	}
+	var wroteTileset bool
+	for _, w := range pl.Writes {
+		if w.Path == "tilesets/dungeon.tileset.yaml" && strings.Contains(string(w.Data), "scene: scenes/props/torch.scene.yaml") {
+			wroteTileset = true
+		}
+	}
+	if !wroteTileset {
+		t.Fatalf("PlanMove writes did not update tilesets/dungeon.tileset.yaml: %+v", pl.Writes)
+	}
+}

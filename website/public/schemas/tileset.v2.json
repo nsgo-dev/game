@@ -92,6 +92,20 @@
         "$ref": "#/definitions/TilesetNavigationLayerDoc"
       }
     },
+    "customData": {
+      "description": "CustomData declares named, typed custom data layers for version 2 tilesets, validated on load for every tile's Data map.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CustomDataLayerDoc"
+      }
+    },
+    "scenes": {
+      "description": "Scenes declares scene tiles for version 2 tilesets, each mapping a local tile ID to a scene file instanced when placed on a tile layer.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SceneTileDoc"
+      }
+    },
     "terrains": {
       "description": "Terrains are the terrain sets the tiles' Terrain fields name, each with a unique name.",
       "type": "array",
@@ -100,7 +114,7 @@
       }
     },
     "tiles": {
-      "description": "Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, animation or terrain.",
+      "description": "Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, custom data, alternatives, animation or terrain.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/TileDoc"
@@ -114,6 +128,68 @@
   ],
   "additionalProperties": false,
   "definitions": {
+    "CustomDataLayerDoc": {
+      "description": "CustomDataLayerDoc declares one named, typed custom data layer in a version 2 TilesetDoc.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the custom data layer within the tileset; tiles reference it under TileDoc.Data.",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "description": "Type is the declared value kind: \"int\", \"float\", \"bool\", or \"string\".",
+          "type": "string",
+          "enum": [
+            "int",
+            "float",
+            "bool",
+            "string"
+          ]
+        },
+        "enum": {
+          "description": "Enum optionally restricts \"string\" values (and Default) to this list of allowed non-empty strings.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "default": {
+          "description": "Default optionally sets the fallback value returned when a tile omits this custom data layer."
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "SceneTileDoc": {
+      "description": "SceneTileDoc declares one scene tile in a version 2 TilesetDoc: a local tile ID that places an instance of a scene file when placed on a tile layer.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID is the scene tile's local tile ID (>= 0, unique, in ascending order, and not colliding with the tileset's image or atlas tiles).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "scene": {
+          "description": "Scene is the slash-separated path from the project root of the scene file (*.scene.yaml) to instance at each cell holding this tile.",
+          "type": "string",
+          "minLength": 1
+        },
+        "displayFrame": {
+          "description": "DisplayFrame optionally names an atlas or icon frame shown in tile palettes for this scene tile.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "scene"
+      ],
+      "additionalProperties": false
+    },
     "TerrainDoc": {
       "description": "TerrainDoc is one terrain set of a TilesetDoc: a family of tiles, such as the edges and corners of grass, from which autotiling picks a tile by which neighbouring cells hold the same terrain (Tilemap.ApplyAutotile).",
       "type": "object",
@@ -141,6 +217,74 @@
       "required": [
         "name",
         "mode"
+      ],
+      "additionalProperties": false
+    },
+    "TileAlternativeDoc": {
+      "description": "TileAlternativeDoc describes one alternative variant of a tile in a version 2 TilesetDoc: sharing the base tile's image/atlas cell while applying its own flip/transpose, color tint, draw Z offset, Y-sort origin offset, texture origin offset, optional collision shapes, and optional typed custom data overrides.",
+      "type": "object",
+      "properties": {
+        "alt": {
+          "description": "Alt is the positive alternative ID (>= 1, unique and in ascending order per tile), addressed in cell text as \"<id>a<alt>\" (such as \"12a1\").",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "flipH": {
+          "description": "FlipH mirrors the tile horizontally.",
+          "type": "boolean"
+        },
+        "flipV": {
+          "description": "FlipV mirrors the tile vertically.",
+          "type": "boolean"
+        },
+        "flipD": {
+          "description": "FlipD transposes the tile across its diagonal (swapping X and Y axes before FlipH and FlipV, matching tilemap.FlipDiagonal).",
+          "type": "boolean"
+        },
+        "tint": {
+          "description": "Tint is an optional hex color (\"#rrggbb\" or \"#rrggbbaa\") multiplying the tile's color (and composing multiplicatively with layer and scene modulate).",
+          "type": "string"
+        },
+        "z": {
+          "description": "Z is the tile's draw order offset relative to the layer (0 draws with the layer, negative beneath, positive above).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "ySortOriginY": {
+          "description": "YSortOriginY overrides the tile's vertical Y-sort origin offset in points relative to the cell's bottom edge when Y-sorting is enabled.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "textureOriginX": {
+          "description": "TextureOriginX and TextureOriginY shift where the tile's texture draws in points relative to its cell placement.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "textureOriginY": {
+          "description": "TextureOriginX and TextureOriginY shift where the tile's texture draws in points relative to its cell placement.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "data": {
+          "description": "Data optionally overrides declared customData layer values for this alternative; omitted keys inherit from the base tile and then the layer's Default.",
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "shapes": {
+          "description": "Shapes optionally overrides the base tile's collision shapes for this alternative.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TileShapeDoc"
+          }
+        }
+      },
+      "required": [
+        "alt"
       ],
       "additionalProperties": false
     },
@@ -186,6 +330,24 @@
               "number",
               "string"
             ]
+          }
+        },
+        "data": {
+          "description": "Data holds typed custom data values keyed by names declared in TilesetDoc.CustomData (version 2).",
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "ySortOriginY": {
+          "description": "YSortOriginY optionally sets the tile's vertical Y-sort origin offset in points relative to the cell's bottom edge (version 2).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "alternatives": {
+          "description": "Alternatives lists alternative variants of this tile in ascending Alt order (version 2).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TileAlternativeDoc"
           }
         },
         "shapes": {

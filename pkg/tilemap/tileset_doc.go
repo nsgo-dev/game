@@ -25,7 +25,7 @@ import (
 // ParseTileset and EncodeTileset read and write versions TilesetFormatVersion through TilesetCurrentVersion.
 const TilesetFormatVersion = 1
 
-// TilesetCurrentVersion is the newest schema version (2) of the YAML tileset format (*.tileset.yaml), adding physicsLayers, navigationLayers, per-tile physics layers (with shapes, one-way, surface velocity and material) and per-tile navigation polygons with areas.
+// TilesetCurrentVersion is the newest schema version (2) of the YAML tileset format (*.tileset.yaml), adding physicsLayers, navigationLayers, customData, scenes, per-tile physics layers, per-tile navigation polygons, typed custom data, Y-sort origin, and tile alternatives.
 const TilesetCurrentVersion = 2
 
 // TilesetSchemaURL is where the JSON Schema of version 1 tileset documents is published. EncodeTileset names it in TilesetSchemaComment on the first line of version 1 files.
@@ -84,10 +84,63 @@ type TilesetDoc struct {
 	PhysicsLayers []TilesetPhysicsLayerDoc `yaml:"physicsLayers,omitempty"`
 	// NavigationLayers declares named navigation layers for version 2 tilesets.
 	NavigationLayers []TilesetNavigationLayerDoc `yaml:"navigationLayers,omitempty"`
+	// CustomData declares named, typed custom data layers for version 2 tilesets, validated on load for every tile's Data map.
+	CustomData []CustomDataLayerDoc `yaml:"customData,omitempty"`
+	// Scenes declares scene tiles for version 2 tilesets, each mapping a local tile ID to a scene file instanced when placed on a tile layer.
+	Scenes []SceneTileDoc `yaml:"scenes,omitempty"`
 	// Terrains are the terrain sets the tiles' Terrain fields name, each with a unique name.
 	Terrains []TerrainDoc `yaml:"terrains,omitempty"`
-	// Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, animation or terrain.
+	// Tiles describe the tiles that carry anything beyond their picture, in ascending ID order with each ID at most once. A tile left out has no properties, flags, shapes, physics, navigation, custom data, alternatives, animation or terrain.
 	Tiles []TileDoc `yaml:"tiles,omitempty"`
+}
+
+// CustomDataLayerDoc declares one named, typed custom data layer in a version 2 TilesetDoc.
+type CustomDataLayerDoc struct {
+	// Name uniquely identifies the custom data layer within the tileset; tiles reference it under TileDoc.Data.
+	Name string `yaml:"name" schema:"required,minLength=1"`
+	// Type is the declared value kind: "int", "float", "bool", or "string".
+	Type string `yaml:"type" schema:"required,enum=int|float|bool|string"`
+	// Enum optionally restricts "string" values (and Default) to this list of allowed non-empty strings.
+	Enum []string `yaml:"enum,omitempty,flow"`
+	// Default optionally sets the fallback value returned when a tile omits this custom data layer.
+	Default *any `yaml:"default,omitempty"`
+}
+
+// SceneTileDoc declares one scene tile in a version 2 TilesetDoc: a local tile ID that places an instance of a scene file when placed on a tile layer.
+type SceneTileDoc struct {
+	// ID is the scene tile's local tile ID (>= 0, unique, in ascending order, and not colliding with the tileset's image or atlas tiles).
+	ID int `yaml:"id" schema:"required,minimum=0"`
+	// Scene is the slash-separated path from the project root of the scene file (*.scene.yaml) to instance at each cell holding this tile.
+	Scene string `yaml:"scene" schema:"required,minLength=1"`
+	// DisplayFrame optionally names an atlas or icon frame shown in tile palettes for this scene tile.
+	DisplayFrame string `yaml:"displayFrame,omitempty"`
+}
+
+// TileAlternativeDoc describes one alternative variant of a tile in a version 2 TilesetDoc:
+// sharing the base tile's image/atlas cell while applying its own flip/transpose, color tint,
+// draw Z offset, Y-sort origin offset, texture origin offset, optional collision shapes, and optional typed custom data overrides.
+type TileAlternativeDoc struct {
+	// Alt is the positive alternative ID (>= 1, unique and in ascending order per tile), addressed in cell text as "<id>a<alt>" (such as "12a1").
+	Alt int `yaml:"alt" schema:"required,minimum=1"`
+	// FlipH mirrors the tile horizontally.
+	FlipH bool `yaml:"flipH,omitempty"`
+	// FlipV mirrors the tile vertically.
+	FlipV bool `yaml:"flipV,omitempty"`
+	// FlipD transposes the tile across its diagonal (swapping X and Y axes before FlipH and FlipV, matching tilemap.FlipDiagonal).
+	FlipD bool `yaml:"flipD,omitempty"`
+	// Tint is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying the tile's color (and composing multiplicatively with layer and scene modulate).
+	Tint string `yaml:"tint,omitempty"`
+	// Z is the tile's draw order offset relative to the layer (0 draws with the layer, negative beneath, positive above).
+	Z int `yaml:"z,omitempty"`
+	// YSortOriginY overrides the tile's vertical Y-sort origin offset in points relative to the cell's bottom edge when Y-sorting is enabled.
+	YSortOriginY *float32 `yaml:"ySortOriginY,omitempty"`
+	// TextureOriginX and TextureOriginY shift where the tile's texture draws in points relative to its cell placement.
+	TextureOriginX float32 `yaml:"textureOriginX,omitempty"`
+	TextureOriginY float32 `yaml:"textureOriginY,omitempty"`
+	// Data optionally overrides declared customData layer values for this alternative; omitted keys inherit from the base tile and then the layer's Default.
+	Data map[string]any `yaml:"data,omitempty"`
+	// Shapes optionally overrides the base tile's collision shapes for this alternative.
+	Shapes []TileShapeDoc `yaml:"shapes,omitempty"`
 }
 
 // TilesetPhysicsLayerDoc declares one named physics collision layer in a version 2 TilesetDoc.
@@ -161,6 +214,12 @@ type TileDoc struct {
 	Weight *float64 `yaml:"weight,omitempty" schema:"minimum=0"`
 	// Properties are the tile's custom properties, each a bool, an integer, a number or a string, as Tilemap.TileProperties returns them.
 	Properties map[string]any `yaml:"properties,omitempty"`
+	// Data holds typed custom data values keyed by names declared in TilesetDoc.CustomData (version 2).
+	Data map[string]any `yaml:"data,omitempty"`
+	// YSortOriginY optionally sets the tile's vertical Y-sort origin offset in points relative to the cell's bottom edge (version 2).
+	YSortOriginY *float32 `yaml:"ySortOriginY,omitempty"`
+	// Alternatives lists alternative variants of this tile in ascending Alt order (version 2).
+	Alternatives []TileAlternativeDoc `yaml:"alternatives,omitempty"`
 	// Shapes are the tile's collision shapes in its own coordinates, (0, 0) at its top left, as Tileset.Shapes holds them.
 	Shapes []TileShapeDoc `yaml:"shapes,omitempty"`
 	// Physics maps declared physics layer names (from TilesetDoc.PhysicsLayers) to this tile's collision shapes, one-way mode, surface velocity and material override (version 2).
@@ -306,6 +365,22 @@ func (doc *TilesetDoc) Clone() *TilesetDoc {
 	if doc.NavigationLayers != nil {
 		cp.NavigationLayers = slices.Clone(doc.NavigationLayers)
 	}
+	if doc.CustomData != nil {
+		cp.CustomData = make([]CustomDataLayerDoc, len(doc.CustomData))
+		for i, cd := range doc.CustomData {
+			if cd.Enum != nil {
+				cd.Enum = slices.Clone(cd.Enum)
+			}
+			if cd.Default != nil {
+				v := *cd.Default
+				cd.Default = &v
+			}
+			cp.CustomData[i] = cd
+		}
+	}
+	if doc.Scenes != nil {
+		cp.Scenes = slices.Clone(doc.Scenes)
+	}
 	if doc.Terrains != nil {
 		cp.Terrains = make([]TerrainDoc, len(doc.Terrains))
 		for i, td := range doc.Terrains {
@@ -325,6 +400,30 @@ func (doc *TilesetDoc) Clone() *TilesetDoc {
 			}
 			if tile.Properties != nil {
 				tile.Properties = maps.Clone(tile.Properties)
+			}
+			if tile.Data != nil {
+				tile.Data = maps.Clone(tile.Data)
+			}
+			if tile.YSortOriginY != nil {
+				v := *tile.YSortOriginY
+				tile.YSortOriginY = &v
+			}
+			if tile.Alternatives != nil {
+				alts := make([]TileAlternativeDoc, len(tile.Alternatives))
+				for j, a := range tile.Alternatives {
+					if a.YSortOriginY != nil {
+						v := *a.YSortOriginY
+						a.YSortOriginY = &v
+					}
+					if a.Data != nil {
+						a.Data = maps.Clone(a.Data)
+					}
+					if a.Shapes != nil {
+						a.Shapes = cloneTileShapeDocs(a.Shapes)
+					}
+					alts[j] = a
+				}
+				tile.Alternatives = alts
 			}
 			if tile.Shapes != nil {
 				tile.Shapes = cloneTileShapeDocs(tile.Shapes)
@@ -442,7 +541,7 @@ func terrainNeighborBit(name string) (uint8, bool) {
 	return 0, false
 }
 
-// Count returns how many tiles doc defines: its TileCount for a grid image, or the length of its Frames for an atlas.
+// Count returns how many image or atlas tiles doc defines: its TileCount for a grid image, or the length of its Frames for an atlas.
 func (doc *TilesetDoc) Count() int {
 	if doc == nil {
 		return 0
@@ -451,6 +550,64 @@ func (doc *TilesetDoc) Count() int {
 		return len(doc.Frames)
 	}
 	return doc.TileCount
+}
+
+// SceneTile returns a pointer to the SceneTileDoc with local ID id in doc, or nil when none matches.
+func (doc *TilesetDoc) SceneTile(id int) *SceneTileDoc {
+	if doc == nil || id < 0 {
+		return nil
+	}
+	for i := range doc.Scenes {
+		if doc.Scenes[i].ID == id {
+			return &doc.Scenes[i]
+		}
+	}
+	return nil
+}
+
+// HasTile reports whether id is a valid local tile ID in doc: either an image/atlas tile (0 <= id < doc.Count()) or a declared scene tile (doc.SceneTile(id) != nil).
+func (doc *TilesetDoc) HasTile(id int) bool {
+	if doc == nil || id < 0 {
+		return false
+	}
+	if id < doc.Count() {
+		return true
+	}
+	return doc.SceneTile(id) != nil
+}
+
+// HasAlternative reports whether tileID declares an alternative with ID alt (always true when alt == 0 and doc.HasTile(tileID)).
+func (doc *TilesetDoc) HasAlternative(tileID, alt int) bool {
+	if doc == nil || alt < 0 || !doc.HasTile(tileID) {
+		return false
+	}
+	if alt == 0 {
+		return true
+	}
+	for i := range doc.Tiles {
+		if doc.Tiles[i].ID == tileID {
+			for j := range doc.Tiles[i].Alternatives {
+				if doc.Tiles[i].Alternatives[j].Alt == alt {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func (doc *TilesetDoc) tileSpan() uint32 {
+	span := uint32(doc.Count())
+	for _, st := range doc.Scenes {
+		if st.ID >= 0 && uint32(st.ID)+1 > span {
+			span = uint32(st.ID) + 1
+		}
+	}
+	if span == 0 {
+		return 1
+	}
+	return span
 }
 
 // ParseTileset decodes and validates a YAML tileset document (ValidateTileset), refusing unknown fields, a key given twice and a trailing document.
@@ -561,6 +718,12 @@ func ValidateTileset(doc *TilesetDoc) error {
 		if doc.NavigationLayers != nil {
 			return loaderr.Errorf("navigationLayers", "set version: 2 to declare navigationLayers, or remove navigationLayers", "tilemap: tileset: navigationLayers require version 2")
 		}
+		if doc.CustomData != nil {
+			return loaderr.Errorf("customData", "set version: 2 to declare customData, or remove customData", "tilemap: tileset: customData requires version 2")
+		}
+		if doc.Scenes != nil {
+			return loaderr.Errorf("scenes", "set version: 2 to declare scenes, or remove scenes", "tilemap: tileset: scenes require version 2")
+		}
 	}
 	if doc.TileWidth <= 0 {
 		return loaderr.Errorf("tileWidth", "give the tiles a width above 0", "tilemap: tileset: tileWidth %d must be positive", doc.TileWidth)
@@ -572,7 +735,20 @@ func ValidateTileset(doc *TilesetDoc) error {
 	case doc.Image != "" && doc.Atlas != "":
 		return loaderr.Errorf("atlas", "keep either image or atlas", "tilemap: tileset: image and atlas cannot both be set")
 	case doc.Image == "" && doc.Atlas == "":
-		return loaderr.Errorf("image", "set image (a grid image with columns and tileCount) or atlas (with frames)", "tilemap: tileset: needs an image or an atlas")
+		if doc.Version < TilesetCurrentVersion || len(doc.Scenes) == 0 {
+			return loaderr.Errorf("image", "set image (a grid image with columns and tileCount) or atlas (with frames)", "tilemap: tileset: needs an image or an atlas")
+		}
+		for _, f := range []struct {
+			name string
+			v    int
+		}{{"columns", doc.Columns}, {"tileCount", doc.TileCount}, {"spacing", doc.Spacing}, {"margin", doc.Margin}} {
+			if f.v != 0 {
+				return loaderr.Errorf(f.name, "remove it or set image", "tilemap: tileset: %s needs image", f.name)
+			}
+		}
+		if len(doc.Frames) > 0 {
+			return loaderr.Errorf("frames", "remove frames or set atlas", "tilemap: tileset: frames need atlas")
+		}
 	case doc.Image != "":
 		if !fs.ValidPath(doc.Image) || doc.Image == "." {
 			return loaderr.Errorf("image", "write the image's path from the project root with slashes, such as tiles/cave.png", "tilemap: tileset: image %q must be a slash-separated path relative to the project root", doc.Image)
@@ -649,7 +825,67 @@ func ValidateTileset(doc *TilesetDoc) error {
 		}
 		navLayers[nl.Name] = struct{}{}
 	}
+	customData := make(map[string]CustomDataLayerDoc, len(doc.CustomData))
+	for i, cd := range doc.CustomData {
+		cp := loaderr.Path("customData", i)
+		if cd.Name == "" {
+			return loaderr.Errorf(loaderr.Join(cp, "name"), "name the custom data layer", "tilemap: tileset: customData %d has an empty name", i)
+		}
+		if _, dup := customData[cd.Name]; dup {
+			return loaderr.Errorf(loaderr.Join(cp, "name"), "give each custom data layer its own name", "tilemap: tileset: duplicate customData layer %q", cd.Name)
+		}
+		switch cd.Type {
+		case "int", "float", "bool", "string":
+		default:
+			return &loaderr.Error{
+				Field:    loaderr.Join(cp, "type"),
+				Problem:  fmt.Sprintf("tilemap: tileset: customData %q has unknown type %q", cd.Name, cd.Type),
+				Expected: `"int", "float", "bool", or "string"`,
+				Fix:      "set type to int, float, bool, or string",
+			}
+		}
+		if len(cd.Enum) > 0 {
+			if cd.Type != "string" {
+				return loaderr.Errorf(loaderr.Join(cp, "enum"), "remove enum or set type: string", "tilemap: tileset: customData %q enum is only valid for string layers, not %q", cd.Name, cd.Type)
+			}
+			seenEnum := make(map[string]struct{}, len(cd.Enum))
+			for j, ev := range cd.Enum {
+				if ev == "" {
+					return loaderr.Errorf(loaderr.Join(cp, "enum", j), "use non-empty enum values", "tilemap: tileset: customData %q enum[%d] is empty", cd.Name, j)
+				}
+				if _, dup := seenEnum[ev]; dup {
+					return loaderr.Errorf(loaderr.Join(cp, "enum", j), "list each enum value once", "tilemap: tileset: customData %q lists duplicate enum value %q", cd.Name, ev)
+				}
+				seenEnum[ev] = struct{}{}
+			}
+		}
+		if cd.Default != nil {
+			if err := validateCustomDataValue(loaderr.Join(cp, "default"), cd, *cd.Default); err != nil {
+				return err
+			}
+		}
+		customData[cd.Name] = cd
+	}
 	count := doc.Count()
+	sceneIDs := make(map[int]struct{}, len(doc.Scenes))
+	prevScene := -1
+	for i, st := range doc.Scenes {
+		sp := loaderr.Path("scenes", i)
+		if st.ID < 0 || st.ID >= MaxTilesetTiles {
+			return loaderr.Errorf(loaderr.Join(sp, "id"), "use a non-negative tile ID below MaxTilesetTiles", "tilemap: tileset: scene tile id %d must be from 0 to %d", st.ID, MaxTilesetTiles-1)
+		}
+		if count > 0 && st.ID < count {
+			return loaderr.Errorf(loaderr.Join(sp, "id"), fmt.Sprintf("use a scene tile ID >= %d so it does not collide with image or atlas tiles", count), "tilemap: tileset: scene tile id %d collides with tileset's %d tiles", st.ID, count)
+		}
+		if st.ID <= prevScene {
+			return loaderr.Errorf(loaderr.Join(sp, "id"), "list scene tiles in ascending ID order, each once", "tilemap: tileset: scene tile %d comes after scene tile %d", st.ID, prevScene)
+		}
+		if st.Scene == "" || !fs.ValidPath(st.Scene) || st.Scene == "." {
+			return loaderr.Errorf(loaderr.Join(sp, "scene"), "write the scene's path from the project root with slashes, such as scenes/torch.scene.yaml", "tilemap: tileset: scene tile %d scene %q must be a slash-separated path relative to the project root", st.ID, st.Scene)
+		}
+		prevScene = st.ID
+		sceneIDs[st.ID] = struct{}{}
+	}
 	terrains := make(map[string]string, len(doc.Terrains))
 	for i, t := range doc.Terrains {
 		if t.Name == "" {
@@ -671,7 +907,8 @@ func ValidateTileset(doc *TilesetDoc) error {
 	for i := range doc.Tiles {
 		tile := &doc.Tiles[i]
 		tp := loaderr.Path("tiles", i)
-		if tile.ID < 0 || tile.ID >= count {
+		_, isSceneTile := sceneIDs[tile.ID]
+		if tile.ID < 0 || (tile.ID >= count && !isSceneTile) {
 			return loaderr.Errorf(loaderr.Join(tp, "id"), "use a tile ID from 0 to the tile count less 1", "tilemap: tileset: tile id %d is outside the tileset's %d tiles", tile.ID, count)
 		}
 		if tile.ID <= prev {
@@ -697,6 +934,58 @@ func ValidateTileset(doc *TilesetDoc) error {
 			}
 			if tile.Navigation != nil {
 				return loaderr.Errorf(loaderr.Join(tp, "navigation"), "set version: 2 to use per-tile navigation layers, or remove navigation", "tilemap: tileset: tile %d navigation requires version 2", tile.ID)
+			}
+			if tile.Data != nil {
+				return loaderr.Errorf(loaderr.Join(tp, "data"), "set version: 2 to use typed custom data, or remove data", "tilemap: tileset: tile %d data requires version 2", tile.ID)
+			}
+			if tile.YSortOriginY != nil {
+				return loaderr.Errorf(loaderr.Join(tp, "ySortOriginY"), "set version: 2 to set ySortOriginY, or remove ySortOriginY", "tilemap: tileset: tile %d ySortOriginY requires version 2", tile.ID)
+			}
+			if tile.Alternatives != nil {
+				return loaderr.Errorf(loaderr.Join(tp, "alternatives"), "set version: 2 to declare tile alternatives, or remove alternatives", "tilemap: tileset: tile %d alternatives require version 2", tile.ID)
+			}
+		}
+		if err := validateTileCustomData(loaderr.Join(tp, "data"), tile.ID, tile.Data, customData); err != nil {
+			return err
+		}
+		if tile.YSortOriginY != nil && !finite32(*tile.YSortOriginY) {
+			return loaderr.Errorf(loaderr.Join(tp, "ySortOriginY"), "use a finite number", "tilemap: tileset: tile %d ySortOriginY is not finite", tile.ID)
+		}
+		if len(tile.Alternatives) > 0 && isSceneTile {
+			return loaderr.Errorf(loaderr.Join(tp, "alternatives"), "remove alternatives on scene tiles", "tilemap: tileset: scene tile %d cannot declare alternatives", tile.ID)
+		}
+		prevAlt := 0
+		for j := range tile.Alternatives {
+			a := &tile.Alternatives[j]
+			ap := loaderr.Join(tp, "alternatives", j)
+			if a.Alt <= 0 {
+				return loaderr.Errorf(loaderr.Join(ap, "alt"), "set alt to a positive integer (1, 2, ...)", "tilemap: tileset: tile %d alternative %d has non-positive alt %d", tile.ID, j, a.Alt)
+			}
+			if a.Alt <= prevAlt {
+				return loaderr.Errorf(loaderr.Join(ap, "alt"), "list alternatives in ascending alt order, each once", "tilemap: tileset: tile %d alternative %d comes after alt %d", tile.ID, a.Alt, prevAlt)
+			}
+			prevAlt = a.Alt
+			if a.Tint != "" {
+				if _, err := parseHexColor(a.Tint); err != nil {
+					return loaderr.Errorf(loaderr.Join(ap, "tint"), "write tint as #rrggbb or #rrggbbaa", "tilemap: tileset: tile %d alternative %d tint %w", tile.ID, a.Alt, err)
+				}
+			}
+			if a.YSortOriginY != nil && !finite32(*a.YSortOriginY) {
+				return loaderr.Errorf(loaderr.Join(ap, "ySortOriginY"), "use a finite number", "tilemap: tileset: tile %d alternative %d ySortOriginY is not finite", tile.ID, a.Alt)
+			}
+			if !finite32(a.TextureOriginX) {
+				return loaderr.Errorf(loaderr.Join(ap, "textureOriginX"), "use a finite number", "tilemap: tileset: tile %d alternative %d textureOriginX is not finite", tile.ID, a.Alt)
+			}
+			if !finite32(a.TextureOriginY) {
+				return loaderr.Errorf(loaderr.Join(ap, "textureOriginY"), "use a finite number", "tilemap: tileset: tile %d alternative %d textureOriginY is not finite", tile.ID, a.Alt)
+			}
+			if err := validateTileCustomData(loaderr.Join(ap, "data"), tile.ID, a.Data, customData); err != nil {
+				return err
+			}
+			for k := range a.Shapes {
+				if err := validateShapeDoc(loaderr.Join(ap, "shapes", k), &a.Shapes[k]); err != nil {
+					return err
+				}
 			}
 		}
 		for _, layerName := range slices.Sorted(maps.Keys(tile.Physics)) {
@@ -880,7 +1169,92 @@ func finite32(v float32) bool {
 	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
-// AddTilesetDoc builds doc, which must validate, into a Tileset whose global tile IDs start at firstGID (1 when 0), resolving its image or atlas through assets, appends it to m.Tilesets in FirstGID order and sets the flags of its tiles on m (SetFlags). The new tileset carries doc's properties, per-tile properties, collision shapes, animations and terrain sets.
+func validateTileCustomData(path string, tileID int, data map[string]any, schema map[string]CustomDataLayerDoc) error {
+	for _, key := range slices.Sorted(maps.Keys(data)) {
+		kp := loaderr.Join(path, key)
+		if key == "" {
+			return loaderr.Errorf(path, "name every custom data entry", "tilemap: tileset: tile %d has an empty customData key", tileID)
+		}
+		decl, ok := schema[key]
+		if !ok {
+			var expected string
+			if len(schema) > 0 {
+				expected = "one of " + strings.Join(slices.Sorted(maps.Keys(schema)), ", ")
+			} else {
+				expected = "a name declared in customData"
+			}
+			return &loaderr.Error{
+				Field:    kp,
+				Problem:  fmt.Sprintf("tilemap: tileset: tile %d references unknown customData layer %q", tileID, key),
+				Expected: expected,
+				Fix:      "declare the key in customData or use properties for untyped extras",
+			}
+		}
+		if err := validateCustomDataValue(kp, decl, data[key]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCustomDataValue(path string, decl CustomDataLayerDoc, val any) error {
+	switch decl.Type {
+	case "int":
+		if _, ok := val.(int); !ok {
+			return &loaderr.Error{
+				Field:    path,
+				Problem:  fmt.Sprintf("tilemap: tileset: customData %q expects int, got %T (%v)", decl.Name, val, val),
+				Expected: "an integer",
+				Fix:      fmt.Sprintf("set %s to an integer", decl.Name),
+			}
+		}
+	case "float":
+		switch f := val.(type) {
+		case float64:
+			if !isFinite64(f) {
+				return loaderr.Errorf(path, "use a finite number", "tilemap: tileset: customData %q value is not finite", decl.Name)
+			}
+		case int:
+		default:
+			return &loaderr.Error{
+				Field:    path,
+				Problem:  fmt.Sprintf("tilemap: tileset: customData %q expects float, got %T (%v)", decl.Name, val, val),
+				Expected: "a finite number",
+				Fix:      fmt.Sprintf("set %s to a number", decl.Name),
+			}
+		}
+	case "bool":
+		if _, ok := val.(bool); !ok {
+			return &loaderr.Error{
+				Field:    path,
+				Problem:  fmt.Sprintf("tilemap: tileset: customData %q expects bool, got %T (%v)", decl.Name, val, val),
+				Expected: "true or false",
+				Fix:      fmt.Sprintf("set %s to true or false", decl.Name),
+			}
+		}
+	case "string":
+		s, ok := val.(string)
+		if !ok {
+			return &loaderr.Error{
+				Field:    path,
+				Problem:  fmt.Sprintf("tilemap: tileset: customData %q expects string, got %T (%v)", decl.Name, val, val),
+				Expected: "a string",
+				Fix:      fmt.Sprintf("set %s to a string", decl.Name),
+			}
+		}
+		if len(decl.Enum) > 0 && !slices.Contains(decl.Enum, s) {
+			return &loaderr.Error{
+				Field:    path,
+				Problem:  fmt.Sprintf("tilemap: tileset: customData %q value %q is not in enum", decl.Name, s),
+				Expected: "one of " + strings.Join(decl.Enum, ", "),
+				Fix:      fmt.Sprintf("set %s to one of %s", decl.Name, strings.Join(decl.Enum, ", ")),
+			}
+		}
+	}
+	return nil
+}
+
+// AddTilesetDoc builds doc, which must validate, into a Tileset whose global tile IDs start at firstGID (1 when 0), resolving its image or atlas through assets, appends it to m.Tilesets in FirstGID order and sets the flags of its tiles on m (SetFlags). The new tileset carries doc's properties, per-tile properties, typed custom data, scene tiles, alternatives, collision shapes, physics layers, navigation layers, animations and terrain sets.
 //
 // It refuses a tileset whose IDs would run past TileIDMask or overlap a tileset m already has, an atlas tileset without assets.Atlas, and atlas frames the atlas lacks.
 func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets TilesetAssets) (*Tileset, error) {
@@ -890,23 +1264,24 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 	if firstGID == 0 {
 		firstGID = 1
 	}
-	count := uint32(doc.Count())
-	if firstGID > TileIDMask || TileIDMask-firstGID < count-1 {
-		return nil, fmt.Errorf("tilemap: tileset %q: %d tiles from first GID %d run past %d", doc.Name, count, firstGID, TileIDMask)
+	span := doc.tileSpan()
+	if firstGID > TileIDMask || TileIDMask-firstGID < span-1 {
+		return nil, fmt.Errorf("tilemap: tileset %q: %d tiles from first GID %d run past %d", doc.Name, span, firstGID, TileIDMask)
 	}
-	last := firstGID + count - 1
+	last := firstGID + span - 1
 	for _, other := range m.Tilesets {
 		if other == nil {
 			continue
 		}
-		oc := uint32(max(other.TileCount, len(other.Frames), 1))
+		oc := other.tileSpan()
 		if firstGID <= other.FirstGID+oc-1 && other.FirstGID <= last {
 			return nil, fmt.Errorf("tilemap: tileset %q: GIDs %d to %d overlap tileset %q from GID %d", doc.Name, firstGID, last, other.Name, other.FirstGID)
 		}
 	}
 
 	var ts *Tileset
-	if doc.Atlas != "" {
+	switch {
+	case doc.Atlas != "":
 		if assets.Atlas == nil {
 			return nil, fmt.Errorf("tilemap: tileset %q: atlas %q needs TilesetAssets.Atlas", doc.Name, doc.Atlas)
 		}
@@ -923,7 +1298,7 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 			}
 		}
 		ts = NewAtlasTileset(firstGID, atlas, doc.Frames...)
-	} else {
+	case doc.Image != "":
 		img := core.ImageSource{URI: doc.Image}
 		if assets.Image != nil {
 			var err error
@@ -933,6 +1308,12 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 		}
 		ts = NewGridTileset(firstGID, img, float32(doc.TileWidth), float32(doc.TileHeight), doc.Columns, doc.TileCount)
 		ts.Spacing, ts.Margin = float32(doc.Spacing), float32(doc.Margin)
+	default:
+		ts = &Tileset{
+			FirstGID:   firstGID,
+			TileWidth:  float32(doc.TileWidth),
+			TileHeight: float32(doc.TileHeight),
+		}
 	}
 	ts.Name = doc.Name
 	ts.TileWidth, ts.TileHeight = float32(doc.TileWidth), float32(doc.TileHeight)
@@ -979,6 +1360,34 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 			ts.NavigationLayers[i] = TilesetNavigationLayer(nl)
 		}
 	}
+	customTypes := make(map[string]string, len(doc.CustomData))
+	if len(doc.CustomData) > 0 {
+		ts.CustomDataLayers = make([]CustomDataLayer, len(doc.CustomData))
+		for i, cd := range doc.CustomData {
+			customTypes[cd.Name] = cd.Type
+			rt := CustomDataLayer{
+				Name: cd.Name,
+				Type: cd.Type,
+				Enum: slices.Clone(cd.Enum),
+			}
+			if cd.Default != nil {
+				rt.HasDefault = true
+				rt.Default = normalizeCustomDataValue(cd.Type, *cd.Default)
+			}
+			ts.CustomDataLayers[i] = rt
+		}
+	}
+	if len(doc.Scenes) > 0 {
+		ts.SceneTiles = make(map[uint32]SceneTile, len(doc.Scenes))
+		for _, st := range doc.Scenes {
+			local := uint32(st.ID)
+			ts.SceneTiles[local] = SceneTile{
+				LocalID:      local,
+				Scene:        st.Scene,
+				DisplayFrame: st.DisplayFrame,
+			}
+		}
+	}
 
 	ts.Terrains = buildDocTerrains(doc, firstGID)
 	for _, tile := range doc.Tiles {
@@ -994,6 +1403,71 @@ func (m *Tilemap) AddTilesetDoc(doc *TilesetDoc, firstGID uint32, assets Tileset
 				ts.TileProperties = make(map[uint32]Properties)
 			}
 			ts.TileProperties[local] = docProperties(tile.Properties)
+		}
+		if len(tile.Data) > 0 {
+			if ts.TileCustomData == nil {
+				ts.TileCustomData = make(map[uint32]map[string]any)
+			}
+			td := make(map[string]any, len(tile.Data))
+			for k, v := range tile.Data {
+				td[k] = normalizeCustomDataValue(customTypes[k], v)
+			}
+			ts.TileCustomData[local] = td
+		}
+		if tile.YSortOriginY != nil {
+			if ts.TileSortOrigins == nil {
+				ts.TileSortOrigins = make(map[uint32]float32)
+			}
+			ts.TileSortOrigins[local] = *tile.YSortOriginY
+		}
+		if len(tile.Alternatives) > 0 {
+			if ts.TileAlternatives == nil {
+				ts.TileAlternatives = make(map[uint32]map[int]TileAlternative)
+			}
+			byAlt := make(map[int]TileAlternative, len(tile.Alternatives))
+			for _, a := range tile.Alternatives {
+				rt := TileAlternative{
+					Alt:            a.Alt,
+					Z:              a.Z,
+					TextureOriginX: a.TextureOriginX,
+					TextureOriginY: a.TextureOriginY,
+				}
+				if a.FlipH {
+					rt.FlipFlags |= FlipHorizontal
+				}
+				if a.FlipV {
+					rt.FlipFlags |= FlipVertical
+				}
+				if a.FlipD {
+					rt.FlipFlags |= FlipDiagonal
+				}
+				if a.Tint != "" {
+					if c, err := parseHexColor(a.Tint); err == nil {
+						rt.Tint = c
+						rt.Tinted = true
+					}
+				}
+				if a.YSortOriginY != nil {
+					rt.YSortOriginY = *a.YSortOriginY
+					rt.HasYSortOrigin = true
+				}
+				if len(a.Data) > 0 {
+					ad := make(map[string]any, len(a.Data))
+					for k, v := range a.Data {
+						ad[k] = normalizeCustomDataValue(customTypes[k], v)
+					}
+					rt.Data = ad
+				}
+				if len(a.Shapes) > 0 {
+					shapes := make([]TileShape, len(a.Shapes))
+					for i := range a.Shapes {
+						shapes[i] = docShape(&a.Shapes[i])
+					}
+					rt.Shapes = shapes
+				}
+				byAlt[a.Alt] = rt
+			}
+			ts.TileAlternatives[local] = byAlt
 		}
 		if len(tile.Shapes) > 0 {
 			if ts.Shapes == nil {
@@ -1177,10 +1651,37 @@ func validateLayerNameList(path string, names []string) error {
 func tilesetFloatKinds(doc *TilesetDoc) *TilesetDoc {
 	out := *doc
 	out.Properties = floatProps(doc.Properties)
+	if doc.CustomData != nil {
+		out.CustomData = make([]CustomDataLayerDoc, len(doc.CustomData))
+		for i, cd := range doc.CustomData {
+			if cd.Default != nil {
+				v := floatKindValue(*cd.Default)
+				cd.Default = &v
+			}
+			out.CustomData[i] = cd
+		}
+	}
 	if doc.Tiles != nil {
 		out.Tiles = make([]TileDoc, len(doc.Tiles))
 		for i, t := range doc.Tiles {
 			t.Properties = floatProps(t.Properties)
+			t.Data = floatProps(t.Data)
+			if t.Alternatives != nil {
+				alts := make([]TileAlternativeDoc, len(t.Alternatives))
+				for j, a := range t.Alternatives {
+					a.Data = floatProps(a.Data)
+					if a.Shapes != nil {
+						shapes := make([]TileShapeDoc, len(a.Shapes))
+						for k, s := range a.Shapes {
+							s.Properties = floatProps(s.Properties)
+							shapes[k] = s
+						}
+						a.Shapes = shapes
+					}
+					alts[j] = a
+				}
+				t.Alternatives = alts
+			}
 			if t.Shapes != nil {
 				shapes := make([]TileShapeDoc, len(t.Shapes))
 				for j, s := range t.Shapes {
@@ -1210,22 +1711,35 @@ func tilesetFloatKinds(doc *TilesetDoc) *TilesetDoc {
 	return &out
 }
 
+func normalizeCustomDataValue(typ string, val any) any {
+	if typ == "float" {
+		if i, ok := val.(int); ok {
+			return float64(i)
+		}
+	}
+	return val
+}
+
+func floatKindValue(v any) any {
+	if f, ok := v.(float64); ok {
+		if f == 0 {
+			f = 0
+			v = f
+		}
+		if s := strconv.FormatFloat(f, 'g', -1, 64); strings.TrimLeft(strings.TrimPrefix(s, "-"), "0123456789") == "" {
+			v = wholeFloat(s)
+		}
+	}
+	return v
+}
+
 func floatProps(m map[string]any) map[string]any {
 	if m == nil {
 		return nil
 	}
 	out := make(map[string]any, len(m))
 	for k, v := range m {
-		if f, ok := v.(float64); ok {
-			if f == 0 {
-				f = 0
-				v = f
-			}
-			if s := strconv.FormatFloat(f, 'g', -1, 64); strings.TrimLeft(strings.TrimPrefix(s, "-"), "0123456789") == "" {
-				v = wholeFloat(s)
-			}
-		}
-		out[k] = v
+		out[k] = floatKindValue(v)
 	}
 	return out
 }

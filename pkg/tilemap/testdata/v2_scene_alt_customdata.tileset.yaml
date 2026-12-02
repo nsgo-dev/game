@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v2.json
+version: 2
+name: dungeon_props
+tileWidth: 16
+tileHeight: 16
+image: tiles/dungeon.png
+columns: 4
+tileCount: 16
+customData:
+  - name: damage
+    type: int
+    default: 0
+  - name: speedScale
+    type: float
+    default: 1.0
+  - name: slippery
+    type: bool
+    default: false
+  - name: footstep
+    type: string
+    enum: [grass, stone, wood]
+    default: stone
+scenes:
+  - id: 200
+    scene: scenes/torch.scene.yaml
+    displayFrame: torch_icon
+tiles:
+  - id: 12
+    data:
+      damage: 2
+      footstep: stone
+    ySortOriginY: -4
+    alternatives:
+      - alt: 1
+        flipH: true
+        tint: '#a0c0ff'
+        z: 1
+        ySortOriginY: 12
+        textureOriginY: -2
+        data:
+          damage: 5

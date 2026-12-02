@@ -74,6 +74,7 @@ func (s *BuiltScene) endStep() {
 	s.stepping--
 	if s.stepping == 0 {
 		s.flushPendingFrees()
+		s.flushPendingSceneTiles()
 		s.compactBehaviors()
 		s.compactControllers()
 	}
@@ -1138,10 +1139,10 @@ func (l *BuiltLayer) removeObjectDrawables(bo *BuiltObject) {
 	if bo.Polygon != nil {
 		l.Polygons = removeBuiltObjectCompact(l.Polygons, bo)
 	}
-	if bo.Emitter != nil || bo.Skeleton != nil || bo.Line != nil || bo.Polygon != nil {
+	if bo.Emitter != nil || bo.Effect != nil || bo.Skeleton != nil || bo.Line != nil || bo.Polygon != nil {
 		kept := l.drawItems[:0]
 		for _, it := range l.drawItems {
-			if it.emitter == bo || it.skel == bo || it.line == bo || it.poly == bo {
+			if it.emitter == bo || it.effect == bo || it.skel == bo || it.line == bo || it.poly == bo {
 				continue
 			}
 			kept = append(kept, it)

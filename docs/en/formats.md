@@ -1264,7 +1264,7 @@ objects:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.tileset.yaml`, such as `tilesets/cave.tileset.yaml`, named by a scene's inline or layered tilemap (`tilesetFile`) | `version: 1`, or `version: 2` (physics layers with collision layers, masks, materials and surface velocity; navigation layers and per-tile navigation polygons) | `tilemap.ParseTileset`, `tilemap.EncodeTileset`, `tilemap.LoadTilesetFS`; `Tilemap.AddTilesetDoc` builds it | [tilemap](tilemap.md#yaml-tilesets); schemas `https://nsgo.games/schemas/tileset.v1.json` and `tileset.v2.json` |
+| `*.tileset.yaml`, such as `tilesets/cave.tileset.yaml`, named by a scene's inline or layered tilemap (`tilesetFile`) | `version: 1`, or `version: 2` (physics layers with collision layers, masks, materials and surface velocity; navigation layers and per-tile navigation polygons; typed `customData` layers; `scenes` scene tiles; per-tile `data`, `ySortOriginY`, and `alternatives` with flip, `tint`, `z`, `ySortOriginY`, and texture origin) | `tilemap.ParseTileset`, `tilemap.EncodeTileset`, `tilemap.LoadTilesetFS`; `Tilemap.AddTilesetDoc` builds it | [tilemap](tilemap.md#yaml-tilesets); schemas `https://nsgo.games/schemas/tileset.v1.json` and `tileset.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
@@ -1320,9 +1320,28 @@ physicsLayers:
 navigationLayers:
   - name: ground
     flags: 1
+customData:
+  - name: damage
+    type: int
+    default: 0
+  - name: footstep
+    type: string
+    enum: [grass, stone, wood]
+scenes:
+  - id: 200
+    scene: scenes/torch.scene.yaml
+    displayFrame: torch_icon
 tiles:
   - id: 0
     name: conveyor
+    data:
+      damage: 2
+      footstep: stone
+    alternatives:
+      - alt: 1
+        tint: '#a0c0ff'
+        z: 1
+        ySortOriginY: 12
     physics:
       world:
         shapes:

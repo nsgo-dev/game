@@ -103,9 +103,9 @@ layers:
             - . . . .
 ```
 
-`TileLayerDoc.Cell`、`SetCell` 和 `Cells` 以瓦片值读写图层的单元格，即构建后它们的 GID：空单元格为 `0`，否则为局部 ID 加 1，并带上 `tilemap.FlipHorizontal`、`FlipVertical` 和 `FlipDiagonal` 翻转位；`ParseTileRow` 和 `FormatTileRow` 对单独一行做同样的事。
+`TileLayerDoc.Cell`、`SetCell` 和 `Cells` 以瓦片值读写图层的单元格，即构建后它们的 GID：空单元格为 `0`，否则为局部 ID 加 1，并带上 `tilemap.FlipHorizontal`、`FlipVertical` 和 `FlipDiagonal` 翻转位；`ParseTileRow` 和 `FormatTileRow` 对单独一行做同样的事。单元格还支持在 `h`、`v`、`d` 之外附带可选的正整数备选瓦片后缀 `a<alt>`（例如 `12a1` 或 `12hva1`，`Encode` 会规范化为按 `h`、`v`、`d` 排序后再接 `a<alt>`）；`TileLayerDoc.TileCell`、`SetTileCell`、`TileCells`、`ParseTileRowCells` 与 `FormatTileRowCells` 读写同时包含 GID 与备选 ID 的 `tilemap.TileCell`。
 
-`Build` 把图集帧组成的单一网格变成精灵批次（`BuiltLayer.Tilemap`），把分层网格、引用 `tilesetFile` 的单层内联网格或外部地图变成 `tilemap.Tilemap`（`BuiltLayer.Map`）。这个地图带有图块集的标志、属性、形状、动画和地形，因此在图层坐标中可以回答 `FlagsAt`、`TileProperties`、`TilesInRect` 和 `Raycast`，可以直接交给 `physics.MoveAndSlide` 参与碰撞，也可以交给 `tileshape.New` 生成斜坡与遮挡体。`BuiltScene.Draw` 只绘制虚拟视口内的地图瓦片（世界坐标图层按相机看到的范围），除非场景没有虚拟尺寸或设置了 `DrawAllTiles`，编辑器的编辑视图就会设置它；`BuiltScene.Update(dt)` 推进动画瓦片。
+`Build` 把图集帧组成的单一网格变成精灵批次（`BuiltLayer.Tilemap`），把分层网格、引用 `tilesetFile` 的单层内联网格或外部地图变成 `tilemap.Tilemap`（`BuiltLayer.Map`）。这个地图带有图块集的标志、属性、类型化自定义数据、备选瓦片、形状、动画和地形，因此在图层坐标中可以回答 `FlagsAt`、`TileProperties`、`TileData`、`TilesInRect` 和 `Raycast`，可以直接交给 `physics.MoveAndSlide` 参与碰撞，也可以交给 `tileshape.New` 生成斜坡与遮挡体。当版本 2 图块集声明了 `scenes` 时，`Build` 会把每个放置的场景瓦片实例化为图层的子对象，ID 为 `<layer>/<col>_<row>`（使其组件、光照与连接正常工作），并挂接 `Tilemap.SetTile` 在运行时动态增删场景瓦片实例；带有非零 `z` 的备选瓦片会按 Z 顺序与同层对象交错绘制，并把自身 `tint` 与图层着色及场景 `modulate` 相乘。`BuiltScene.Draw` 只绘制虚拟视口内的地图瓦片（世界坐标图层按相机看到的范围），除非场景没有虚拟尺寸或设置了 `DrawAllTiles`，编辑器的编辑视图就会设置它；`BuiltScene.Update(dt)` 推进动画瓦片。
 
 `Build` 通过解析器的 `FileResolver`（`ReadFile`）读取 YAML 图块集、Tiled 地图及其外部图块集和 LDtk 项目，Tiled 或 LDtk 文件中的路径相对于该文件所在目录；图片在解析器实现了 `ImageResolver`（`Image`）时由它加载，否则按路径命名（`core.ImageSource{URI: path}`）。`FSAssets` 从 `fs.FS` 读取项目文件，因此引用 `.tmj`、`.ldtk` 或 `.tileset.yaml` 的场景无需游戏自己编写解析器即可构建。实现了 `TilemapResolver` 的解析器仍会像以前一样自行把每个 `source` 加载为 `TilemapDoc`，但指定了 LDtk `level` 的 source 除外：`Tilemap(source)` 无法接收关卡名，因此 `Build` 通过 `FileResolver` 读取它。
 

@@ -1264,7 +1264,7 @@ objects:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.tileset.yaml`，如 `tilesets/cave.tileset.yaml`，由场景的内联或分层瓦片地图（`tilesetFile`）引用 | `version: 1`，或 `version: 2`（含碰撞层、掩码、材质与表面速度的物理层，以及导航层与逐瓦片导航多边形） | `tilemap.ParseTileset`、`tilemap.EncodeTileset`、`tilemap.LoadTilesetFS`；由 `Tilemap.AddTilesetDoc` 构建 | [tilemap](tilemap.md#yaml-图块集)；Schema 为 `https://nsgo.games/schemas/tileset.v1.json` 和 `tileset.v2.json` |
+| `*.tileset.yaml`，如 `tilesets/cave.tileset.yaml`，由场景的内联或分层瓦片地图（`tilesetFile`）引用 | `version: 1`，或 `version: 2`（含碰撞层、掩码、材质与表面速度的物理层；导航层与逐瓦片导航多边形；类型化 `customData` 数据层；`scenes` 场景瓦片；逐瓦片 `data`、`ySortOriginY` 以及带翻转、`tint`、`z`、`ySortOriginY` 与纹理原点的 `alternatives`） | `tilemap.ParseTileset`、`tilemap.EncodeTileset`、`tilemap.LoadTilesetFS`；由 `Tilemap.AddTilesetDoc` 构建 | [tilemap](tilemap.md#yaml-图块集)；Schema 为 `https://nsgo.games/schemas/tileset.v1.json` 和 `tileset.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/tileset.v1.json
@@ -1320,9 +1320,28 @@ physicsLayers:
 navigationLayers:
   - name: ground
     flags: 1
+customData:
+  - name: damage
+    type: int
+    default: 0
+  - name: footstep
+    type: string
+    enum: [grass, stone, wood]
+scenes:
+  - id: 200
+    scene: scenes/torch.scene.yaml
+    displayFrame: torch_icon
 tiles:
   - id: 0
     name: conveyor
+    data:
+      damage: 2
+      footstep: stone
+    alternatives:
+      - alt: 1
+        tint: '#a0c0ff'
+        z: 1
+        ySortOriginY: 12
     physics:
       world:
         shapes:

@@ -457,9 +457,13 @@ func (m *Tilemap) drawProjectedLayer(d *core.Drawing, layer *TileLayer, cam *Cam
 		if !ok {
 			return
 		}
+		flags, tint, tinted, _, texOX, texOY, vis := m.resolveCellRender(layer, ts, localID, gid, layer.AltAt(col, row))
+		if !vis {
+			return
+		}
 		tx, ty := m.tileOrigin(col, row)
-		dstX := offX + tx + ts.TileOffsetX
-		dstY := offY + ty + m.TileHeight - th + ts.TileOffsetY
+		dstX := offX + tx + ts.TileOffsetX + texOX
+		dstY := offY + ty + m.TileHeight - th + ts.TileOffsetY + texOY
 		if hasCam {
 			rx0 := float64(dstX + ox)
 			ry0 := float64(dstY + oy)
@@ -472,10 +476,10 @@ func (m *Tilemap) drawProjectedLayer(d *core.Drawing, layer *TileLayer, cam *Cam
 			savedLayer = true
 		}
 		if m.atlasBatching {
-			m.queueLayerTile(d, layer, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
+			m.queueLayerTile(d, tint, tinted, ts, localID, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, flags)
 		} else {
-			m.recordPlacedTile(layer.TintColor, layer.Tinted, gid&FlipMask)
-			drawPlacedTile(d, img, layer.TintColor, layer.Tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, gid&FlipMask)
+			m.recordPlacedTile(tint, tinted, flags)
+			drawPlacedTile(d, img, tint, tinted, sx, sy, sw, sh, ox, oy, dstX, dstY, tw, th, flags)
 		}
 	}
 

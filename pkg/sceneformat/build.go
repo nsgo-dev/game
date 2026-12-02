@@ -174,6 +174,13 @@ type BuiltScene struct {
 	occluderOwner    []string
 	lights2DSpare    *lights2d.Scene
 	entityByObj      map[string]entities.Entity
+
+	// Scene tile runtime instancing and SetTile synchronization state.
+	sceneTileResolver  AssetResolver
+	sceneTileDocs      map[string]*SceneDoc
+	sceneTileInstances map[sceneTileKey]string
+	pendingSceneTiles  []pendingSceneTile
+	lastSceneTileErr   error
 }
 
 // SetAnimator attaches ctrl as the runtime AnimatorController for objectID on this built scene (passing nil removes it).
@@ -336,6 +343,7 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	if err := Validate(doc); err != nil {
 		return nil, err
 	}
+	clonedDoc := false
 	if doc.RefersToScenes() {
 		scenes, _ := resolver.(SceneResolver)
 		resolved, err := Resolve(doc, scenes)
@@ -343,6 +351,10 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 			return nil, err
 		}
 		doc = resolved
+		clonedDoc = true
+	}
+	if !clonedDoc && docHasTilesetFile(doc) {
+		doc = doc.Clone()
 	}
 
 	var visTable *VisibilityLayerTable
@@ -351,10 +363,11 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	}
 
 	built := &BuiltScene{
-		Doc:      doc,
-		Modulate: opaqueWhite,
-		Objects:  make(map[string]*BuiltObject),
-		visTable: visTable,
+		Doc:               doc,
+		Modulate:          opaqueWhite,
+		Objects:           make(map[string]*BuiltObject),
+		visTable:          visTable,
+		sceneTileResolver: resolver,
 	}
 	if doc.Modulate != "" {
 		c, err := parseHexColor(doc.Modulate)
@@ -636,6 +649,10 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	}
 	built.controllers = controllers
 	built.controllerByID = controllerByID
+
+	if err := built.initSceneTiles(); err != nil {
+		return nil, err
+	}
 	return built, nil
 }
 
@@ -1017,23 +1034,37 @@ func (b *tilemapBuilder) layered(layerName string, tm *TilemapDoc) (*tilemap.Til
 	if _, err := m.AddTilesetDoc(doc, 1, assets); err != nil {
 		return nil, fmt.Errorf("sceneformat: %s tileset %q: %w", where, tm.TilesetFile, err)
 	}
-	count := uint32(doc.Count())
+	count := doc.Count()
 	m.Layers = make([]tilemap.TileLayer, 0, len(tm.TileLayers))
 	for i := range tm.TileLayers {
 		l := &tm.TileLayers[i]
-		cells, err := l.Cells()
+		cells, err := l.TileCells()
 		if err != nil {
 			return nil, fmt.Errorf("sceneformat: %s: %w", where, err)
 		}
+		gids := make([]uint32, len(cells))
 		for j, cell := range cells {
-			if id := cell & tilemap.TileIDMask; id > count {
-				return nil, fmt.Errorf("sceneformat: %s tile layer %q row %d column %d places tile %d, but tileset %q has %d tiles", where, l.Name, j/tm.Width, j%tm.Width, id-1, tm.TilesetFile, count)
+			id := cell.GID & tilemap.TileIDMask
+			if id > 0 {
+				localID := int(id - 1)
+				if !doc.HasTile(localID) {
+					return nil, fmt.Errorf("sceneformat: %s tile layer %q row %d column %d places tile %d, but tileset %q has %d tiles", where, l.Name, j/tm.Width, j%tm.Width, localID, tm.TilesetFile, count)
+				}
+				if cell.Alt > 0 && !doc.HasAlternative(localID, cell.Alt) {
+					return nil, fmt.Errorf("sceneformat: %s tile layer %q row %d column %d places tile %d alternative %d, which tileset %q does not define", where, l.Name, j/tm.Width, j%tm.Width, localID, cell.Alt, tm.TilesetFile)
+				}
 			}
+			gids[j] = cell.GID
 		}
-		tl := tilemap.NewTileLayer(l.Name, tm.Width, tm.Height, cells)
+		tl := tilemap.NewTileLayer(l.Name, tm.Width, tm.Height, gids)
 		tl.Visible = l.IsVisible()
 		tl.Opacity = l.EffectiveOpacity()
 		m.Layers = append(m.Layers, tl)
+		for j, cell := range cells {
+			if cell.Alt > 0 && cell.GID&tilemap.TileIDMask != 0 {
+				m.SetTileAlt(i, j%tm.Width, j/tm.Width, cell.GID, cell.Alt)
+			}
+		}
 	}
 	return m, nil
 }
@@ -1046,6 +1077,9 @@ func (b *tilemapBuilder) singleTileset(layerName string, tm *TilemapDoc) (*tilem
 		return nil, err
 	}
 	m := tilemap.New(tm.Width, tm.Height, float32(tm.TileWidth), float32(tm.TileHeight))
+	if tm.OffsetX != 0 || tm.OffsetY != 0 {
+		m.Origin = core.Point{X: core.Points(tm.OffsetX), Y: core.Points(tm.OffsetY)}
+	}
 	assets := tilemap.TilesetAssets{Image: b.image, Atlas: b.getAtlas}
 	if _, err := m.AddTilesetDoc(doc, 1, assets); err != nil {
 		return nil, fmt.Errorf("sceneformat: %s tileset %q: %w", where, tm.TilesetFile, err)
@@ -1056,7 +1090,7 @@ func (b *tilemapBuilder) singleTileset(layerName string, tm *TilemapDoc) (*tilem
 		if gid == 0 {
 			continue
 		}
-		if gid < 0 || gid > count {
+		if gid < 0 || !doc.HasTile(gid-1) {
 			return nil, fmt.Errorf("sceneformat: %s row %d column %d places tile %d, but tileset %q has %d tiles", where, i/tm.Width, i%tm.Width, gid-1, tm.TilesetFile, count)
 		}
 		cells[i] = uint32(gid)

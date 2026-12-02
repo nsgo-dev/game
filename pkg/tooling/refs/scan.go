@@ -89,18 +89,20 @@ const (
 	FieldLightProbeGrid      = "light probe grid"
 	FieldTilemapSource       = "tilemap source"
 	FieldTilesetFile         = "tileset file"
-	FieldTexture             = "texture"
-	FieldExternalTileset     = "external tileset"
-	FieldTilesetImage        = "tileset image"
-	FieldTileImage           = "tile image"
-	FieldImageLayer          = "image layer"
-	FieldLevelBackground     = "level background"
-	FieldExternalLevel       = "external level"
-	FieldAtlasImage          = "atlas image"
-	FieldModelBuffer         = "model buffer"
-	FieldModelImage          = "model image"
-	FieldCutsceneSource      = "cutscene source"
-	FieldCutsceneAudio       = "cutscene audio"
+	// FieldSceneTile is a scene file path referenced by a YAML tileset's scenes[*].scene entry.
+	FieldSceneTile       = "scene tile"
+	FieldTexture         = "texture"
+	FieldExternalTileset = "external tileset"
+	FieldTilesetImage    = "tileset image"
+	FieldTileImage       = "tile image"
+	FieldImageLayer      = "image layer"
+	FieldLevelBackground = "level background"
+	FieldExternalLevel   = "external level"
+	FieldAtlasImage      = "atlas image"
+	FieldModelBuffer     = "model buffer"
+	FieldModelImage      = "model image"
+	FieldCutsceneSource  = "cutscene source"
+	FieldCutsceneAudio   = "cutscene audio"
 	// FieldSkeletalRig is a .skel.yaml rig path referenced by an object's "skeletal" component.
 	FieldSkeletalRig = "skeletal rig"
 	// FieldSound is a sound resource or audio path referenced by an object's sound emitter or "sound" component.
@@ -407,7 +409,7 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 	for changed := true; changed; {
 		changed = false
 		for _, r := range p.Refs {
-			if (r.Field == FieldScene || r.Field == FieldInherits || r.Field == FieldAutoloadScene) && slices.Contains(pending, r.Target) {
+			if (r.Field == FieldScene || r.Field == FieldInherits || r.Field == FieldAutoloadScene || r.Field == FieldSceneTile) && slices.Contains(pending, r.Target) {
 				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
 				p.readYAML(r.Target, true)
 				changed = true
@@ -658,6 +660,9 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 		f.Kind = KindTileset
 		p.add(f)
 		p.ref(f, field(doc, "image"), FieldTilesetImage)
+		for _, st := range items(field(doc, "scenes")) {
+			p.ref(f, field(st, "scene"), FieldSceneTile)
+		}
 		return true
 	case isStringTableDoc(doc):
 		f.Kind = KindStringTable

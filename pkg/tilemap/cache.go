@@ -1,9 +1,11 @@
 package tilemap
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -138,9 +140,13 @@ func (m *Tilemap) CacheStaticChunk(layerIndex int, coord ChunkCoord, images map[
 		dstX, dstY float32
 		tw, th     float32
 		flags      uint32
+		tint       core.Color
+		tinted     bool
+		z          int
 	}
 
 	var tiles []bakedTile
+	hasNonZeroZ := false
 	hasBounds := false
 	var minX, minY, maxX, maxY float64
 
@@ -166,14 +172,33 @@ func (m *Tilemap) CacheStaticChunk(layerIndex int, coord ChunkCoord, images map[
 		if !ok {
 			return nil
 		}
+		col, row := baseCol+lc, baseRow+lr
+		flags := gid & FlipMask
+		var altTint core.Color
+		var altTinted bool
+		var altZ int
+		var texOX, texOY float32
+		if alt := layer.AltAt(col, row); alt > 0 {
+			if a, ok := tileAlternativeFor(ts, localID, alt); ok {
+				flags = composeFlipFlags(a.FlipFlags, flags)
+				altTint, altTinted = a.Tint, a.Tinted
+				altZ = a.Z
+				texOX, texOY = a.TextureOriginX, a.TextureOriginY
+			}
+		}
+		if isInvisibleTint(altTint, altTinted) {
+			return nil
+		}
+		if altZ != 0 {
+			hasNonZeroZ = true
+		}
 		srcImg := resolveTilesetImage(ts, imgSrc, images)
 		if srcImg == nil {
 			return fmt.Errorf("tilemap: cache chunk: missing image for tileset %q (URI %q)", ts.Name, imgSrc.URI)
 		}
-		col, row := baseCol+lc, baseRow+lr
 		tx, ty := m.tileOrigin(col, row)
-		dstX := tx + ts.TileOffsetX
-		dstY := ty + m.TileHeight - th + ts.TileOffsetY
+		dstX := tx + ts.TileOffsetX + texOX
+		dstY := ty + m.TileHeight - th + ts.TileOffsetY + texOY
 
 		if !hasBounds {
 			minX, minY = float64(dstX), float64(dstY)
@@ -186,18 +211,21 @@ func (m *Tilemap) CacheStaticChunk(layerIndex int, coord ChunkCoord, images map[
 			maxY = max(maxY, float64(dstY+th))
 		}
 		tiles = append(tiles, bakedTile{
-			src:   srcImg,
-			sx:    int(math.Round(float64(sx))),
-			sy:    int(math.Round(float64(sy))),
-			sw:    int(math.Round(float64(sw))),
-			sh:    int(math.Round(float64(sh))),
-			ox:    int(math.Round(float64(ox))),
-			oy:    int(math.Round(float64(oy))),
-			dstX:  dstX,
-			dstY:  dstY,
-			tw:    tw,
-			th:    th,
-			flags: gid & FlipMask,
+			src:    srcImg,
+			sx:     int(math.Round(float64(sx))),
+			sy:     int(math.Round(float64(sy))),
+			sw:     int(math.Round(float64(sw))),
+			sh:     int(math.Round(float64(sh))),
+			ox:     int(math.Round(float64(ox))),
+			oy:     int(math.Round(float64(oy))),
+			dstX:   dstX,
+			dstY:   dstY,
+			tw:     tw,
+			th:     th,
+			flags:  flags,
+			tint:   altTint,
+			tinted: altTinted,
+			z:      altZ,
 		})
 		return nil
 	}
@@ -215,6 +243,11 @@ func (m *Tilemap) CacheStaticChunk(layerIndex int, coord ChunkCoord, images map[
 		ch.Dirty = false
 		return nil, nil
 	}
+	if hasNonZeroZ {
+		slices.SortStableFunc(tiles, func(a, b bakedTile) int {
+			return cmp.Compare(a.z, b.z)
+		})
+	}
 
 	originX := math.Floor(minX)
 	originY := math.Floor(minY)
@@ -227,7 +260,7 @@ func (m *Tilemap) CacheStaticChunk(layerIndex int, coord ChunkCoord, images map[
 		dy := int(math.Round(float64(bt.dstY) - originY))
 		tw := int(math.Round(float64(bt.tw)))
 		th := int(math.Round(float64(bt.th)))
-		blitTileRGBA(rgba, bt.src, bt.sx, bt.sy, bt.sw, bt.sh, bt.ox, bt.oy, dx, dy, tw, th, bt.flags)
+		blitTileRGBA(rgba, bt.src, bt.sx, bt.sy, bt.sw, bt.sh, bt.ox, bt.oy, dx, dy, tw, th, bt.flags, bt.tint, bt.tinted)
 	}
 
 	var version uint64 = 1
@@ -328,9 +361,13 @@ func (m *Tilemap) CacheStaticLayer(layerIndex int, images map[string]image.Image
 		dstX, dstY float32
 		tw, th     float32
 		flags      uint32
+		tint       core.Color
+		tinted     bool
+		z          int
 	}
 
 	var tiles []bakedTile
+	hasNonZeroZ := false
 	visitCell := func(col, row int) error {
 		idx := row*lw + col
 		if idx < 0 || idx >= len(layer.Data) {
@@ -353,13 +390,32 @@ func (m *Tilemap) CacheStaticLayer(layerIndex int, images map[string]image.Image
 		if !ok {
 			return nil
 		}
+		flags := gid & FlipMask
+		var altTint core.Color
+		var altTinted bool
+		var altZ int
+		var texOX, texOY float32
+		if alt := layer.AltAt(col, row); alt > 0 {
+			if a, ok := tileAlternativeFor(ts, localID, alt); ok {
+				flags = composeFlipFlags(a.FlipFlags, flags)
+				altTint, altTinted = a.Tint, a.Tinted
+				altZ = a.Z
+				texOX, texOY = a.TextureOriginX, a.TextureOriginY
+			}
+		}
+		if isInvisibleTint(altTint, altTinted) {
+			return nil
+		}
+		if altZ != 0 {
+			hasNonZeroZ = true
+		}
 		srcImg := resolveTilesetImage(ts, imgSrc, images)
 		if srcImg == nil {
 			return fmt.Errorf("tilemap: cache: missing image for tileset %q (URI %q)", ts.Name, imgSrc.URI)
 		}
 		tx, ty := m.tileOrigin(col, row)
-		dstX := tx + ts.TileOffsetX
-		dstY := ty + m.TileHeight - th + ts.TileOffsetY
+		dstX := tx + ts.TileOffsetX + texOX
+		dstY := ty + m.TileHeight - th + ts.TileOffsetY + texOY
 
 		minX = min(minX, float64(dstX))
 		minY = min(minY, float64(dstY))
@@ -367,18 +423,21 @@ func (m *Tilemap) CacheStaticLayer(layerIndex int, images map[string]image.Image
 		maxY = max(maxY, float64(dstY+th))
 
 		tiles = append(tiles, bakedTile{
-			src:   srcImg,
-			sx:    int(math.Round(float64(sx))),
-			sy:    int(math.Round(float64(sy))),
-			sw:    int(math.Round(float64(sw))),
-			sh:    int(math.Round(float64(sh))),
-			ox:    int(math.Round(float64(ox))),
-			oy:    int(math.Round(float64(oy))),
-			dstX:  dstX,
-			dstY:  dstY,
-			tw:    tw,
-			th:    th,
-			flags: gid & FlipMask,
+			src:    srcImg,
+			sx:     int(math.Round(float64(sx))),
+			sy:     int(math.Round(float64(sy))),
+			sw:     int(math.Round(float64(sw))),
+			sh:     int(math.Round(float64(sh))),
+			ox:     int(math.Round(float64(ox))),
+			oy:     int(math.Round(float64(oy))),
+			dstX:   dstX,
+			dstY:   dstY,
+			tw:     tw,
+			th:     th,
+			flags:  flags,
+			tint:   altTint,
+			tinted: altTinted,
+			z:      altZ,
 		})
 		return nil
 	}
@@ -432,6 +491,12 @@ func (m *Tilemap) CacheStaticLayer(layerIndex int, images map[string]image.Image
 		}
 	}
 
+	if hasNonZeroZ {
+		slices.SortStableFunc(tiles, func(a, b bakedTile) int {
+			return cmp.Compare(a.z, b.z)
+		})
+	}
+
 	originX := math.Floor(minX)
 	originY := math.Floor(minY)
 	pixelW := max(1, int(math.Ceil(maxX-originX)))
@@ -443,7 +508,7 @@ func (m *Tilemap) CacheStaticLayer(layerIndex int, images map[string]image.Image
 		dy := int(math.Round(float64(bt.dstY) - originY))
 		tw := int(math.Round(float64(bt.tw)))
 		th := int(math.Round(float64(bt.th)))
-		blitTileRGBA(rgba, bt.src, bt.sx, bt.sy, bt.sw, bt.sh, bt.ox, bt.oy, dx, dy, tw, th, bt.flags)
+		blitTileRGBA(rgba, bt.src, bt.sx, bt.sy, bt.sw, bt.sh, bt.ox, bt.oy, dx, dy, tw, th, bt.flags, bt.tint, bt.tinted)
 	}
 
 	var version uint64 = 1
@@ -498,8 +563,8 @@ func resolveTilesetImage(ts *Tileset, imgSrc core.ImageSource, images map[string
 	return nil
 }
 
-// blitTileRGBA composites one tile (with optional Tiled flip/diagonal bits) onto premultiplied dst using Porter-Duff Over.
-func blitTileRGBA(dst *image.RGBA, src image.Image, sx, sy, sw, sh, ox, oy, dx, dy, tw, th int, flags uint32) {
+// blitTileRGBA composites one tile (with optional Tiled flip/diagonal bits and alternative tint) onto premultiplied dst using Porter-Duff Over.
+func blitTileRGBA(dst *image.RGBA, src image.Image, sx, sy, sw, sh, ox, oy, dx, dy, tw, th int, flags uint32, tint core.Color, tinted bool) {
 	if sw <= 0 || sh <= 0 {
 		return
 	}
@@ -523,6 +588,10 @@ func blitTileRGBA(dst *image.RGBA, src image.Image, sx, sy, sw, sh, ox, oy, dx, 
 				continue
 			}
 			sr, sg, sb, sa := src.At(srcX, srcY).RGBA()
+			if sa == 0 {
+				continue
+			}
+			sr, sg, sb, sa = applyTintRGBA(sr, sg, sb, sa, tint, tinted)
 			if sa == 0 {
 				continue
 			}
