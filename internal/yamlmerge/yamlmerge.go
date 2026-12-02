@@ -516,7 +516,7 @@ func (v *Value) Delete(key string) {
 	v.Entries = slices.DeleteFunc(v.Entries, func(e MapEntry) bool { return e.Key == key })
 }
 
-// ToPlain converts v into plain Go values (nil, bool, int, float64, string, []any, map[string]any)
+// ToPlain converts v into plain Go values (nil, bool, int64, float64, string, []any, map[string]any)
 // suitable for sceneformat.ConflictDoc serialization.
 func (v *Value) ToPlain() any {
 	if v == nil || v.Kind == KindNull {
@@ -531,7 +531,7 @@ func (v *Value) ToPlain() any {
 			}
 		case "!!int":
 			if i, err := strconv.ParseInt(v.Scalar, 0, 64); err == nil {
-				return int(i)
+				return i
 			}
 		case "!!float":
 			if f, err := strconv.ParseFloat(v.Scalar, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {

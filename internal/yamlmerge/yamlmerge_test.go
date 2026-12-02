@@ -717,4 +717,33 @@ g: &g [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]
 			t.Fatal("Equal(0x10, 16) = false, want true")
 		}
 	})
+
+	t.Run("to_plain_preserves_int64_range", func(t *testing.T) {
+		v, err := yamlmerge.ParseValue([]byte("9007199254740993\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := v.ToPlain().(int64)
+		if !ok || got != 9007199254740993 {
+			t.Fatalf("ToPlain(9007199254740993) = %T(%v), want int64(9007199254740993)", v.ToPlain(), v.ToPlain())
+		}
+
+		neg, err := yamlmerge.ParseValue([]byte("-9223372036854775808\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotNeg, ok := neg.ToPlain().(int64)
+		if !ok || gotNeg != -9223372036854775808 {
+			t.Fatalf("ToPlain(MinInt64) = %T(%v), want int64(-9223372036854775808)", neg.ToPlain(), neg.ToPlain())
+		}
+
+		// Integers outside signed 64-bit range fall back to their scalar string representation.
+		huge, err := yamlmerge.ParseValue([]byte("18446744073709551615\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotHuge, ok := huge.ToPlain().(string); !ok || gotHuge != "18446744073709551615" {
+			t.Fatalf("ToPlain(MaxUint64) = %T(%v), want string(18446744073709551615)", huge.ToPlain(), huge.ToPlain())
+		}
+	})
 }
