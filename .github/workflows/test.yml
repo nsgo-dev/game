@@ -211,6 +211,7 @@ jobs:
           go tool nsgo test ./pkg/editor -- -run '^(TestShortcutDocsMatchRegistry)$'
           go tool nsgo test ./pkg/editor/editormcp -- -run '^(TestEditorToolReferenceMatchesServer)$'
           go tool nsgo test ./pkg/loot -- -run '^(TestGuideExamplesParse)$'
+          go tool nsgo test ./pkg/particles -- -run '^(TestEffectPlaybackScreenshots)$'
           go tool nsgo test ./pkg/placeholder -- -run '^(TestExamplesUseCreditedAssets)$'
       # The checkout of a pull request is its merge commit, whose first parent is the base branch, so HEAD^1..HEAD is exactly what the pull request changes.
       - name: Check the changed files for whitespace errors

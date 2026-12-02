@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -10,51 +12,6 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/nsgo/automation"
 )
-
-// Loop-control tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolLoopStatus reports the game loop's current paused state, time scale, step rate, step count and simulated game time.
-	ToolLoopStatus = "game_loop_status"
-	// ToolLoopPause pauses the game loop's fixed updates without accumulating a catch-up backlog.
-	ToolLoopPause = "game_loop_pause"
-	// ToolLoopResume resumes a paused game loop.
-	ToolLoopResume = "game_loop_resume"
-	// ToolLoopStep synchronously advances the game loop by a requested number of fixed updates.
-	ToolLoopStep = "game_loop_step"
-	// ToolLoopTimeScale sets the game loop's simulation time scale.
-	ToolLoopTimeScale = "game_loop_time_scale"
-	// ToolLoopSeed sets the game's deterministic random seed.
-	ToolLoopSeed = "game_loop_seed"
-)
-
-// MaxLoopSteps is the maximum number of fixed updates a single game_loop_step call may advance.
-const MaxLoopSteps = 3600
-
-// LoopStatusResult is the JSON result of game_loop_status, game_loop_pause,
-// game_loop_resume and game_loop_time_scale.
-type LoopStatusResult struct {
-	Paused          bool    `json:"paused"`
-	TimeScale       float64 `json:"time_scale"`
-	StepSeconds     float64 `json:"step_seconds"`
-	StepHz          int     `json:"step_hz"`
-	Steps           uint64  `json:"steps"`
-	GameTimeSeconds float64 `json:"game_time_seconds"`
-	SeedConfigured  bool    `json:"seed_configured"`
-}
-
-// LoopStepResult is the JSON result of game_loop_step.
-type LoopStepResult struct {
-	StepsAdvanced   int     `json:"steps_advanced"`
-	TotalSteps      uint64  `json:"total_steps"`
-	GameTimeSeconds float64 `json:"game_time_seconds"`
-	DeltaSeconds    float64 `json:"delta_seconds"`
-	Paused          bool    `json:"paused"`
-}
-
-// LoopSeedResult is the JSON result of game_loop_seed.
-type LoopSeedResult struct {
-	Seed uint64 `json:"seed"`
-}
 
 var (
 	schemaLoopEmpty = json.RawMessage(`{

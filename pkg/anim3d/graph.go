@@ -41,6 +41,18 @@ type Graph struct {
 	layers       []*graphLayer
 	layersByName map[string]*graphLayer
 	nodesByName  map[string]*graphNodeRef
+
+	rig            *Rig
+	modStack       *ModifierStack
+	modBinds       []modifierBinding
+	footPlacements []*FootPlacement
+}
+
+type modifierBinding struct {
+	index          int
+	baseInfluence  float32
+	influenceParam string
+	manualOverride bool
 }
 
 type graphLayer struct {
@@ -461,8 +473,254 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 		g.nodesByName[l.Name] = nodeRef
 	}
 
+	rig, err := NewRig(doc, 0)
+	if err != nil {
+		return nil, err
+	}
+	g.rig = rig
+
+	if len(ag.Modifiers) > 0 {
+		resolveModBone := func(name, fieldPath string) (int, error) {
+			idx, ok := rig.BoneIndex(name)
+			if !ok {
+				return -1, loaderr.Errorf(fieldPath, "set bone name to a joint present in the model's skin", "anim3d: animgraph modifier references unknown bone %q", name)
+			}
+			return idx, nil
+		}
+		if err := g.buildModifiers(ag.Modifiers, rig, resolveModBone); err != nil {
+			return nil, err
+		}
+	}
+
 	g.syncBindings()
 	return g, nil
+}
+
+func (g *Graph) buildModifiers(
+	defs []resource.AnimGraphModifier,
+	rig *Rig,
+	resolveBone func(name, fieldPath string) (int, error),
+) error {
+	mods := make([]Modifier, 0, len(defs))
+	binds := make([]modifierBinding, 0, len(defs))
+	var fps []*FootPlacement
+
+	vec3FromSlice := func(v []float32) math3d.Vec3 {
+		if len(v) < 3 {
+			return math3d.Vec3{}
+		}
+		return math3d.Vec3{X: v[0], Y: v[1], Z: v[2]}
+	}
+
+	for i, d := range defs {
+		mPath := fmt.Sprintf("modifiers[%d]", i)
+		baseInf := float32(1)
+		if d.Influence != nil {
+			baseInf = math3d.Clamp(*d.Influence, 0, 1)
+		}
+
+		switch {
+		case d.LookAt != nil:
+			if _, err := resolveBone(d.LookAt.Bone, mPath+".lookAt.bone"); err != nil {
+				return err
+			}
+			mods = append(mods, &LookAt{
+				Bone:     d.LookAt.Bone,
+				Forward:  vec3FromSlice(d.LookAt.Forward),
+				Up:       vec3FromSlice(d.LookAt.Up),
+				MaxYaw:   d.LookAt.MaxYaw,
+				MaxPitch: d.LookAt.MaxPitch,
+				Smooth:   d.LookAt.Smooth,
+			})
+
+		case d.TwoBoneIK != nil:
+			ik := d.TwoBoneIK
+			rIdx, err := resolveBone(ik.Root, mPath+".twoBoneIK.root")
+			if err != nil {
+				return err
+			}
+			mIdx, err := resolveBone(ik.Mid, mPath+".twoBoneIK.mid")
+			if err != nil {
+				return err
+			}
+			tIdx, err := resolveBone(ik.Tip, mPath+".twoBoneIK.tip")
+			if err != nil {
+				return err
+			}
+			if !rig.IsDescendant(rIdx, mIdx) {
+				return loaderr.Errorf(mPath+".twoBoneIK.mid", "set mid to a descendant of root in the skeleton", "anim3d: animgraph twoBoneIK mid %q is not a descendant of root %q", ik.Mid, ik.Root)
+			}
+			if !rig.IsDescendant(mIdx, tIdx) {
+				return loaderr.Errorf(mPath+".twoBoneIK.tip", "set tip to a descendant of mid in the skeleton", "anim3d: animgraph twoBoneIK tip %q is not a descendant of mid %q", ik.Tip, ik.Mid)
+			}
+			if ik.PoleBone != "" {
+				if _, err := resolveBone(ik.PoleBone, mPath+".twoBoneIK.poleBone"); err != nil {
+					return err
+				}
+			}
+			mods = append(mods, &TwoBoneIK{
+				Root:     ik.Root,
+				Mid:      ik.Mid,
+				Tip:      ik.Tip,
+				PoleBone: ik.PoleBone,
+			})
+
+		case d.ChainIK != nil:
+			ch := d.ChainIK
+			rIdx, err := resolveBone(ch.Root, mPath+".chainIK.root")
+			if err != nil {
+				return err
+			}
+			tIdx, err := resolveBone(ch.Tip, mPath+".chainIK.tip")
+			if err != nil {
+				return err
+			}
+			chain, ok := rig.chainByIndex(rIdx, tIdx)
+			if !ok || len(chain) < 2 {
+				return loaderr.Errorf(mPath+".chainIK.tip", "set tip to a descendant of root in the skeleton", "anim3d: animgraph chainIK tip %q is not a descendant of root %q", ch.Tip, ch.Root)
+			}
+			solver := FABRIK
+			if ch.Solver == "ccd" {
+				solver = CCD
+			}
+			var limits []JointLimit
+			if len(ch.Limits) > 0 {
+				limits = make([]JointLimit, len(ch.Limits))
+				for j, lim := range ch.Limits {
+					lPath := fmt.Sprintf("%s.chainIK.limits[%d].bone", mPath, j)
+					lIdx, err := resolveBone(lim.Bone, lPath)
+					if err != nil {
+						return err
+					}
+					inChain := false
+					for _, cIdx := range chain {
+						if cIdx == lIdx {
+							inChain = true
+							break
+						}
+					}
+					if !inChain {
+						return loaderr.Errorf(lPath, "set bone to a joint on the chain from root to tip", "anim3d: animgraph chainIK limit bone %q is not on the chain from %q to %q", lim.Bone, ch.Root, ch.Tip)
+					}
+					limits[j] = JointLimit{
+						Bone:     lim.Bone,
+						Axis:     vec3FromSlice(lim.Axis),
+						MinAngle: lim.MinAngle,
+						MaxAngle: lim.MaxAngle,
+					}
+				}
+			}
+			mods = append(mods, &ChainIK{
+				Root:       ch.Root,
+				Tip:        ch.Tip,
+				Solver:     solver,
+				Iterations: ch.Iterations,
+				Tolerance:  ch.Tolerance,
+				Limits:     limits,
+			})
+
+		case d.FootPlacement != nil:
+			fpDef := d.FootPlacement
+			validateFootChain := func(prefix, foot, upper, lower, pole string) error {
+				footIdx, upperIdx, lowerIdx := -1, -1, -1
+				var err error
+				if foot != "" {
+					if footIdx, err = resolveBone(foot, prefix+".foot"); err != nil {
+						return err
+					}
+				}
+				if upper != "" {
+					if upperIdx, err = resolveBone(upper, prefix+".upperLeg"); err != nil {
+						return err
+					}
+				}
+				if lower != "" {
+					if lowerIdx, err = resolveBone(lower, prefix+".lowerLeg"); err != nil {
+						return err
+					}
+				}
+				if pole != "" {
+					if _, err = resolveBone(pole, prefix+".poleBone"); err != nil {
+						return err
+					}
+				}
+				if footIdx >= 0 {
+					effLower := lowerIdx
+					if effLower < 0 {
+						effLower = rig.Parent(footIdx)
+					}
+					if lowerIdx >= 0 && !rig.IsDescendant(lowerIdx, footIdx) {
+						return loaderr.Errorf(prefix+".lowerLeg", "set lowerLeg to an ancestor of foot in the skeleton", "anim3d: animgraph footPlacement foot %q is not a descendant of lowerLeg %q", foot, lower)
+					}
+					if upperIdx >= 0 {
+						if effLower >= 0 {
+							if !rig.IsDescendant(upperIdx, effLower) {
+								return loaderr.Errorf(prefix+".upperLeg", "set upperLeg to an ancestor of lowerLeg in the skeleton", "anim3d: animgraph footPlacement lowerLeg %q is not a descendant of upperLeg %q", rig.BoneName(effLower), upper)
+							}
+						} else if !rig.IsDescendant(upperIdx, footIdx) {
+							return loaderr.Errorf(prefix+".upperLeg", "set upperLeg to an ancestor of foot in the skeleton", "anim3d: animgraph footPlacement foot %q is not a descendant of upperLeg %q", foot, upper)
+						}
+					}
+				}
+				return nil
+			}
+			if fpDef.Pelvis != "" {
+				if _, err := resolveBone(fpDef.Pelvis, mPath+".footPlacement.pelvis"); err != nil {
+					return err
+				}
+			}
+			if err := validateFootChain(mPath+".footPlacement", fpDef.Foot, fpDef.UpperLeg, fpDef.LowerLeg, fpDef.PoleBone); err != nil {
+				return err
+			}
+			var feet []FootConfig
+			if len(fpDef.Feet) > 0 {
+				feet = make([]FootConfig, len(fpDef.Feet))
+				for j, f := range fpDef.Feet {
+					fPath := fmt.Sprintf("%s.footPlacement.feet[%d]", mPath, j)
+					if err := validateFootChain(fPath, f.Foot, f.UpperLeg, f.LowerLeg, f.PoleBone); err != nil {
+						return err
+					}
+					feet[j] = FootConfig{
+						Foot:       f.Foot,
+						UpperLeg:   f.UpperLeg,
+						LowerLeg:   f.LowerLeg,
+						PoleBone:   f.PoleBone,
+						FootHeight: f.FootHeight,
+					}
+				}
+			}
+			fp := &FootPlacement{
+				Foot:            fpDef.Foot,
+				Feet:            feet,
+				Pelvis:          fpDef.Pelvis,
+				UpperLeg:        fpDef.UpperLeg,
+				LowerLeg:        fpDef.LowerLeg,
+				PoleBone:        fpDef.PoleBone,
+				RayUp:           fpDef.RayUp,
+				RayDown:         fpDef.RayDown,
+				FootHeight:      fpDef.FootHeight,
+				MaxPelvisOffset: fpDef.MaxPelvisOffset,
+				MaxFootTilt:     fpDef.MaxFootTilt,
+				Up:              vec3FromSlice(fpDef.Up),
+			}
+			fps = append(fps, fp)
+			mods = append(mods, fp)
+		}
+
+		binds = append(binds, modifierBinding{
+			index:          i,
+			baseInfluence:  baseInf,
+			influenceParam: d.InfluenceParam,
+		})
+	}
+
+	g.modStack = NewModifierStack(rig, mods...)
+	g.modBinds = binds
+	g.footPlacements = fps
+	for _, b := range binds {
+		g.modStack.SetInfluence(b.index, b.baseInfluence)
+	}
+	return nil
 }
 
 func (g *Graph) buildMachine(
@@ -980,6 +1238,77 @@ func (g *Graph) Resource() *resource.AnimGraph {
 	return g.res
 }
 
+// Rig returns the skeleton *Rig bound to g from the glTF document.
+func (g *Graph) Rig() *Rig {
+	if g == nil {
+		return nil
+	}
+	return g.rig
+}
+
+// Modifiers returns the *ModifierStack instantiated from the graph's optional
+// modifiers section, or nil when the graph declares no modifiers.
+func (g *Graph) Modifiers() *ModifierStack {
+	if g == nil {
+		return nil
+	}
+	return g.modStack
+}
+
+// SetModifierTarget assigns a world-space target position to bone on the
+// graph's modifier stack. It is a no-op if the graph has no modifiers.
+func (g *Graph) SetModifierTarget(bone string, targetWorld math3d.Vec3) {
+	if g == nil || g.modStack == nil {
+		return
+	}
+	g.modStack.SetTarget(bone, targetWorld)
+}
+
+// SetModifierPoleTarget assigns an explicit world-space pole position to bone
+// on the graph's modifier stack. It is a no-op if the graph has no modifiers.
+func (g *Graph) SetModifierPoleTarget(bone string, poleWorld math3d.Vec3) {
+	if g == nil || g.modStack == nil {
+		return
+	}
+	g.modStack.SetPoleTarget(bone, poleWorld)
+}
+
+// SetModifierInfluence overrides the influence weight of modifier index on the
+// graph's modifier stack, taking precedence over any YAML influenceParam.
+func (g *Graph) SetModifierInfluence(index int, weight float32) {
+	if g == nil || g.modStack == nil || index < 0 || index >= len(g.modBinds) {
+		return
+	}
+	g.modBinds[index].manualOverride = true
+	g.modStack.SetInfluence(index, weight)
+}
+
+// SetFootPlacementRay attaches a ground ray-cast callback to every FootPlacement
+// modifier declared in the graph.
+func (g *Graph) SetFootPlacementRay(fn RayFunc) {
+	if g == nil {
+		return
+	}
+	for _, fp := range g.footPlacements {
+		fp.Ray = fn
+	}
+}
+
+// ApplyModifiers synchronizes modifier influence parameters and applies the
+// graph's modifier stack to pose under modelWorld for step dt. If the graph
+// declares no modifiers, pose is returned unchanged.
+func (g *Graph) ApplyModifiers(pose Pose, modelWorld math3d.Mat4, dt time.Duration) Pose {
+	if g == nil || g.modStack == nil {
+		return pose
+	}
+	g.syncModifierBindings()
+	sec := float32(0)
+	if dt > 0 {
+		sec = float32(dt.Seconds())
+	}
+	return g.modStack.ApplyStep(pose, modelWorld, sec)
+}
+
 // OnEvent registers a callback invoked synchronously whenever any machine layer
 // fires an animation event during Update.
 func (g *Graph) OnEvent(fn func(FiredEvent)) {
@@ -1103,6 +1432,23 @@ func (g *Graph) syncBindings() {
 				tk.lastGen = gen
 				tk.node.Seek(graphDurationFromSeconds(g.floats[tk.param]))
 			}
+		}
+	}
+	g.syncModifierBindings()
+}
+
+func (g *Graph) syncModifierBindings() {
+	if g.modStack == nil {
+		return
+	}
+	for _, b := range g.modBinds {
+		if b.manualOverride {
+			continue
+		}
+		if b.influenceParam != "" {
+			g.modStack.SetInfluence(b.index, clampUnit(g.floats[b.influenceParam]))
+		} else {
+			g.modStack.SetInfluence(b.index, b.baseInfluence)
 		}
 	}
 }

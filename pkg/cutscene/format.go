@@ -97,21 +97,53 @@ const (
 type Action string
 
 const (
-	// ActionHold holds the camera on a target object or fixed coordinates.
+	// ActionHold holds the 2D camera on a target object or fixed coordinates.
 	ActionHold Action = "hold"
-	// ActionPan pans the camera smoothly to a target object or fixed coordinates.
+	// ActionPan pans the 2D camera smoothly to a target object or fixed coordinates.
 	ActionPan Action = "pan"
-	// ActionFollow continuously tracks a target object with the camera.
+	// ActionFollow continuously tracks a target object with the 2D camera.
 	ActionFollow Action = "follow"
-	// ActionWalk moves an actor between coordinates over the clip's duration.
+	// ActionShot cuts the 3D camera to a fixed pose (pos plus lookAt, target or euler degrees, with optional fov).
+	ActionShot Action = "shot"
+	// ActionMove eases the 3D camera between two poses (fromPos/toPos, fromLookAt/toLookAt, fromEuler/toEuler or target, and optional fromFov/fov).
+	ActionMove Action = "move"
+	// ActionOrbit circles the 3D camera around a target object or lookAt point.
+	ActionOrbit Action = "orbit"
+	// ActionDolly moves the 3D camera along a Path3D object while looking at a target object, lookAt point or the path tangent.
+	ActionDolly Action = "dolly"
+	// ActionUseCamera switches the 3D camera to a 3D camera object in the scene.
+	ActionUseCamera Action = "useCamera"
+	// ActionWalk moves a 2D actor between coordinates over the clip's duration.
 	ActionWalk Action = "walk"
-	// ActionState plays a named animation state on an actor while holding its position.
+	// ActionState plays a named animation state on an actor while holding its position (works in both 2D and 3D scenes, with optional crossfade).
 	ActionState Action = "state"
-	// ActionDrop drops an actor vertically from one coordinate to another.
+	// ActionDrop drops a 2D actor vertically from one coordinate to another.
 	ActionDrop Action = "drop"
-	// ActionPatrol moves an actor back and forth between two coordinates.
+	// ActionPatrol moves a 2D actor back and forth between two coordinates.
 	ActionPatrol Action = "patrol"
+	// ActionMove3D moves a 3D actor (position and yaw) along a straight line or a Path3D object.
+	ActionMove3D Action = "move3d"
 )
+
+// Is2DOnly reports whether a is a 2D-only camera or actor action (refused in 3D scenes).
+func (a Action) Is2DOnly() bool {
+	switch a {
+	case ActionHold, ActionPan, ActionFollow, ActionWalk, ActionDrop, ActionPatrol:
+		return true
+	default:
+		return false
+	}
+}
+
+// Is3DOnly reports whether a is a 3D-only camera or actor action (requiring a version 4+ 3D scene).
+func (a Action) Is3DOnly() bool {
+	switch a {
+	case ActionShot, ActionMove, ActionOrbit, ActionDolly, ActionUseCamera, ActionMove3D:
+		return true
+	default:
+		return false
+	}
+}
 
 // Easing selects the interpolation curve of a timeline clip.
 type Easing string
@@ -179,27 +211,67 @@ type Clip struct {
 	Duration Duration `yaml:"duration" schema:"required"`
 	// Easing is the interpolation curve for motion and camera pans: "linear" (default), "easeIn", "easeOut", "easeInOut" or "hold".
 	Easing Easing `yaml:"easing,omitempty" schema:"enum=linear|easeIn|easeOut|easeInOut|hold"`
-	// Action selects the operation on a camera track ("hold", "pan", "follow") or actor track ("walk", "state", "drop", "patrol").
-	Action Action `yaml:"action,omitempty" schema:"enum=hold|pan|follow|walk|state|drop|patrol"`
-	// Target is the scene object ID a camera clip holds on, pans to or follows.
+	// Action selects the operation on a camera track ("hold", "pan", "follow" in 2D; "shot", "move", "orbit", "dolly", "useCamera" in 3D) or actor track ("walk", "state", "drop", "patrol" in 2D; "move3d", "state" in 3D).
+	Action Action `yaml:"action,omitempty" schema:"enum=hold|pan|follow|shot|move|orbit|dolly|useCamera|walk|state|drop|patrol|move3d"`
+	// Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates ("useCamera").
 	Target string `yaml:"target,omitempty"`
-	// FromX is the optional starting X coordinate for a camera pan or an actor walk, drop or patrol clip.
+	// FromX is the optional starting X coordinate for a 2D camera pan or a 2D actor walk, drop or patrol clip.
 	FromX *float32 `yaml:"fromX,omitempty"`
-	// FromY is the optional starting Y coordinate for a camera pan or an actor walk, drop or patrol clip.
+	// FromY is the optional starting Y coordinate for a 2D camera pan or a 2D actor walk, drop or patrol clip.
 	FromY *float32 `yaml:"fromY,omitempty"`
-	// ToX is the destination X coordinate for a camera hold/pan or an actor walk, drop or patrol clip.
+	// ToX is the destination X coordinate for a 2D camera hold/pan or a 2D actor walk, drop or patrol clip.
 	ToX *float32 `yaml:"toX,omitempty"`
-	// ToY is the destination Y coordinate for a camera hold/pan or an actor walk, drop or patrol clip.
+	// ToY is the destination Y coordinate for a 2D camera hold/pan or a 2D actor walk, drop or patrol clip.
 	ToY *float32 `yaml:"toY,omitempty"`
-	// OffsetX is an optional horizontal camera offset applied when holding on, panning to or following a target object.
+	// OffsetX is an optional horizontal 2D camera offset applied when holding on, panning to or following a target object.
 	OffsetX float32 `yaml:"offsetX,omitempty"`
-	// OffsetY is an optional vertical camera offset applied when holding on, panning to or following a target object.
+	// OffsetY is an optional vertical 2D camera offset applied when holding on, panning to or following a target object.
 	OffsetY float32 `yaml:"offsetY,omitempty"`
-	// Zoom is the optional target camera zoom factor (positive) on a camera clip.
+	// Zoom is the optional target 2D camera zoom factor (positive) on a 2D camera clip.
 	Zoom *float32 `yaml:"zoom,omitempty" schema:"exclusiveMinimum=0"`
-	// State is the animation state name played by an actor clip (required for "state" clips, optional for "walk", "drop" and "patrol").
+	// Pos is the 3D world position [x, y, z] for a 3D camera "shot" clip.
+	Pos *[3]float32 `yaml:"pos,omitempty,flow"`
+	// LookAt is the 3D world look-at point [x, y, z] for a 3D camera "shot", "orbit" or "dolly" clip.
+	LookAt *[3]float32 `yaml:"lookAt,omitempty,flow"`
+	// Euler is the 3D camera orientation [pitch, yaw, roll] in degrees for a 3D camera "shot" clip.
+	Euler *[3]float32 `yaml:"euler,omitempty,flow"`
+	// FromPos is the optional starting 3D position [x, y, z] for a 3D camera "move" or 3D actor "move3d" clip; defaults to the previous pose when omitted.
+	FromPos *[3]float32 `yaml:"fromPos,omitempty,flow"`
+	// ToPos is the destination 3D position [x, y, z] for a 3D camera "move" or 3D actor "move3d" clip.
+	ToPos *[3]float32 `yaml:"toPos,omitempty,flow"`
+	// FromLookAt is the optional starting 3D look-at point [x, y, z] for a 3D camera "move" clip.
+	FromLookAt *[3]float32 `yaml:"fromLookAt,omitempty,flow"`
+	// ToLookAt is the destination 3D look-at point [x, y, z] for a 3D camera "move" clip.
+	ToLookAt *[3]float32 `yaml:"toLookAt,omitempty,flow"`
+	// FromEuler is the optional starting 3D orientation [pitch, yaw, roll] in degrees for a 3D camera "move" clip.
+	FromEuler *[3]float32 `yaml:"fromEuler,omitempty,flow"`
+	// ToEuler is the destination 3D orientation [pitch, yaw, roll] in degrees for a 3D camera "move" clip.
+	ToEuler *[3]float32 `yaml:"toEuler,omitempty,flow"`
+	// Offset is an optional 3D world-space offset [x, y, z] added to a 3D camera clip's target object position.
+	Offset *[3]float32 `yaml:"offset,omitempty,flow"`
+	// FOV is the optional vertical field of view in degrees, in (0, 180), for 3D camera clips ("shot", "move", "orbit", "dolly", "useCamera").
+	FOV *float32 `yaml:"fov,omitempty" schema:"exclusiveMinimum=0,exclusiveMaximum=180"`
+	// FromFOV is the optional starting vertical field of view in degrees, in (0, 180), for a 3D camera "move" clip.
+	FromFOV *float32 `yaml:"fromFov,omitempty" schema:"exclusiveMinimum=0,exclusiveMaximum=180"`
+	// Path names a Path3D scene object ID followed by a 3D camera "dolly" clip or a 3D actor "move3d" clip.
+	Path string `yaml:"path,omitempty"`
+	// Radius is the orbit distance (positive) around the target or lookAt center for a 3D camera "orbit" clip.
+	Radius *float32 `yaml:"radius,omitempty" schema:"exclusiveMinimum=0"`
+	// Height is the vertical offset above the orbit center for a 3D camera "orbit" clip; defaults to 0.
+	Height *float32 `yaml:"height,omitempty"`
+	// StartAngle is the starting azimuth angle in degrees around +Y (0 = +Z, 90 = +X) for a 3D camera "orbit" clip; defaults to 0.
+	StartAngle *float32 `yaml:"startAngle,omitempty"`
+	// EndAngle is the ending azimuth angle in degrees around +Y for a 3D camera "orbit" clip.
+	EndAngle *float32 `yaml:"endAngle,omitempty"`
+	// FromYaw is the optional starting yaw angle in degrees around +Y for a 3D actor "move3d" clip; defaults to the actor's current yaw when omitted.
+	FromYaw *float32 `yaml:"fromYaw,omitempty"`
+	// ToYaw is the optional ending yaw angle in degrees around +Y for a 3D actor "move3d" clip; when omitted, the actor faces its direction of motion.
+	ToYaw *float32 `yaml:"toYaw,omitempty"`
+	// State is the animation state name played by an actor clip (required for "state" clips, optional for "walk", "drop", "patrol" and "move3d").
 	State string `yaml:"state,omitempty"`
-	// Speed is the optional travel speed in world units per second for an actor "patrol" clip; when omitted, patrol completes one full round-trip over Duration.
+	// Crossfade is the optional anim3d crossfade duration for an actor "state" or "move3d" clip, written as a Go duration string such as "200ms".
+	Crossfade Duration `yaml:"crossfade,omitempty"`
+	// Speed is the optional travel speed in world units per second for a 2D actor "patrol" clip; when omitted, patrol completes one full round-trip over Duration.
 	Speed *float32 `yaml:"speed,omitempty" schema:"exclusiveMinimum=0"`
 	// Line is the localization key (for example "intro.knight.01") shown by a dialogue clip; text lives in the l10n tables, not in the cutscene file.
 	Line string `yaml:"line,omitempty"`
@@ -259,6 +331,8 @@ type Cutscene struct {
 	Scene string `yaml:"scene,omitempty"`
 	// Length is the total duration of a timeline cutscene, written as a Go duration string such as "12s". Version 2 timeline cutscenes only.
 	Length Duration `yaml:"length,omitempty"`
+	// BlendOut is the trailing duration over which a 3D timeline cutscene blends its camera back to the gameplay camera with scene3d.Camera.Lerp; 0 cuts directly. Version 2 timeline cutscenes only.
+	BlendOut Duration `yaml:"blendOut,omitempty"`
 	// Group is the mixer group whose volume, times the master volume, the cutscene's audio plays at; empty for the master volume alone (video) or per-track defaults (timeline).
 	Group string `yaml:"group,omitempty"`
 	// Skippable lets the player skip the cutscene by a press, a skip key or back.
@@ -278,7 +352,7 @@ func (c Cutscene) EffectiveKind() Kind {
 	if c.Kind != "" {
 		return c.Kind
 	}
-	if strings.TrimSpace(c.Source) == "" && (c.Length > 0 || len(c.Tracks) > 0 || strings.TrimSpace(c.Scene) != "") {
+	if strings.TrimSpace(c.Source) == "" && (c.Length > 0 || c.BlendOut != 0 || len(c.Tracks) > 0 || strings.TrimSpace(c.Scene) != "") {
 		return KindTimeline
 	}
 	return KindVideo
@@ -392,14 +466,16 @@ func Validate(c Cutscene) error {
 		if c.Kind != "" {
 			return loaderr.Errorf("kind", fmt.Sprintf("set version to %d to use kind, or remove kind", CurrentVersion), "cutscene: version 1 does not support kind %q (use version %d)", c.Kind, CurrentVersion)
 		}
-		if c.Scene != "" || c.Length != 0 || len(c.Tracks) > 0 {
+		if c.Scene != "" || c.Length != 0 || c.BlendOut != 0 || len(c.Tracks) > 0 {
 			field := "tracks"
 			if c.Scene != "" {
 				field = "scene"
 			} else if c.Length != 0 {
 				field = "length"
+			} else if c.BlendOut != 0 {
+				field = "blendOut"
 			}
-			return loaderr.Errorf(field, fmt.Sprintf("set version to %d to use timeline fields, or remove scene, length and tracks", CurrentVersion), "cutscene: version 1 does not support timeline fields (use version %d)", CurrentVersion)
+			return loaderr.Errorf(field, fmt.Sprintf("set version to %d to use timeline fields, or remove scene, length, blendOut and tracks", CurrentVersion), "cutscene: version 1 does not support timeline fields (use version %d)", CurrentVersion)
 		}
 	}
 	return check(c)
@@ -429,14 +505,16 @@ func checkVideo(c Cutscene) error {
 	if strings.TrimSpace(c.Source) == "" {
 		return loaderr.Errorf("source", "set source to a video path or asset URI", "cutscene: no source")
 	}
-	if c.Scene != "" || c.Length != 0 || len(c.Tracks) > 0 {
+	if c.Scene != "" || c.Length != 0 || c.BlendOut != 0 || len(c.Tracks) > 0 {
 		field := "tracks"
 		if c.Scene != "" {
 			field = "scene"
 		} else if c.Length != 0 {
 			field = "length"
+		} else if c.BlendOut != 0 {
+			field = "blendOut"
 		}
-		return loaderr.Errorf(field, "remove scene, length and tracks from a video cutscene, or change kind to timeline", "cutscene: video cutscene cannot set scene, length or tracks")
+		return loaderr.Errorf(field, "remove scene, length, blendOut and tracks from a video cutscene, or change kind to timeline", "cutscene: video cutscene cannot set scene, length, blendOut or tracks")
 	}
 	switch c.Fit {
 	case "", FitContain, FitCover, FitStretch:
@@ -459,22 +537,29 @@ func checkTimeline(c Cutscene) error {
 	if c.Length <= 0 {
 		return loaderr.Errorf("length", "set length to a positive duration such as 12s", "cutscene: timeline length must be positive, got %v", time.Duration(c.Length))
 	}
+	if c.BlendOut < 0 {
+		return loaderr.Errorf("blendOut", "set blendOut to a non-negative duration such as 500ms", "cutscene: negative blendOut %v", time.Duration(c.BlendOut))
+	}
+	if c.BlendOut > c.Length {
+		return loaderr.Errorf("blendOut", "set blendOut to at most length", "cutscene: blendOut (%v) exceeds length (%v)", time.Duration(c.BlendOut), time.Duration(c.Length))
+	}
 	if c.Scene != "" && strings.TrimSpace(c.Scene) == "" {
 		return loaderr.Errorf("scene", "set scene to a project-relative scene path or omit it", "cutscene: scene path cannot be blank")
 	}
 	trackIDs := make(map[string]bool)
 	clipIDs := make(map[string]bool)
 	actorTargets := make(map[string]bool)
+	var seen2D, seen3D bool
 	for ti := range c.Tracks {
 		tr := &c.Tracks[ti]
-		if err := checkTrack(ti, tr, time.Duration(c.Length), trackIDs, clipIDs, actorTargets); err != nil {
+		if err := checkTrack(ti, tr, time.Duration(c.Length), trackIDs, clipIDs, actorTargets, &seen2D, &seen3D); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, actorTargets map[string]bool) error {
+func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, actorTargets map[string]bool, seen2D, seen3D *bool) error {
 	tPath := loaderr.Path("tracks", ti)
 	if tr.ID != "" {
 		if strings.TrimSpace(tr.ID) == "" {
@@ -511,6 +596,19 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		if err := checkClip(ti, ci, tr.Kind, cl, length, clipIDs); err != nil {
 			return err
 		}
+		if cl.Action.Is2DOnly() {
+			if *seen3D {
+				cPath := loaderr.Path("tracks", ti, "clips", ci, "action")
+				return loaderr.Errorf(cPath, "use only 3D actions in a 3D cutscene, or only 2D actions in a 2D cutscene", "cutscene: track %d clip %d (%s): mixes 2D action %q with 3D actions in the same cutscene", ti, ci, clipLabelForErr(cl, ci), cl.Action)
+			}
+			*seen2D = true
+		} else if cl.Action.Is3DOnly() {
+			if *seen2D {
+				cPath := loaderr.Path("tracks", ti, "clips", ci, "action")
+				return loaderr.Errorf(cPath, "use only 3D actions in a 3D cutscene, or only 2D actions in a 2D cutscene", "cutscene: track %d clip %d (%s): mixes 3D action %q with 2D actions in the same cutscene", ti, ci, clipLabelForErr(cl, ci), cl.Action)
+			}
+			*seen3D = true
+		}
 		start := time.Duration(cl.Start)
 		end := start + time.Duration(cl.Duration)
 		if ci > 0 {
@@ -525,6 +623,16 @@ func checkTrack(ti int, tr *Track, length time.Duration, trackIDs, clipIDs, acto
 		prevStart, prevEnd = start, end
 	}
 	return nil
+}
+
+func clipLabelForErr(cl *Clip, ci int) string {
+	if cl.ID != "" {
+		return cl.ID
+	}
+	if cl.Label != "" {
+		return cl.Label
+	}
+	return fmt.Sprintf("#%d", ci)
 }
 
 func checkClip(ti, ci int, kind TrackKind, cl *Clip, length time.Duration, clipIDs map[string]bool) error {
@@ -558,17 +666,19 @@ func checkClip(ti, ci int, kind TrackKind, cl *Clip, length time.Duration, clipI
 	default:
 		return loaderr.Errorf(loaderr.Join(cPath, "easing"), "set easing to linear, easeIn, easeOut, easeInOut or hold", "%s: unknown easing %q (want linear, easeIn, easeOut, easeInOut or hold)", prefix, cl.Easing)
 	}
-	if err := checkFinitePtr(cPath, prefix, "fromX", cl.FromX); err != nil {
-		return err
-	}
-	if err := checkFinitePtr(cPath, prefix, "fromY", cl.FromY); err != nil {
-		return err
-	}
-	if err := checkFinitePtr(cPath, prefix, "toX", cl.ToX); err != nil {
-		return err
-	}
-	if err := checkFinitePtr(cPath, prefix, "toY", cl.ToY); err != nil {
-		return err
+	for _, fp := range []struct {
+		name string
+		p    *float32
+	}{
+		{"fromX", cl.FromX}, {"fromY", cl.FromY}, {"toX", cl.ToX}, {"toY", cl.ToY},
+		{"zoom", cl.Zoom}, {"fov", cl.FOV}, {"fromFov", cl.FromFOV},
+		{"radius", cl.Radius}, {"height", cl.Height}, {"startAngle", cl.StartAngle}, {"endAngle", cl.EndAngle},
+		{"fromYaw", cl.FromYaw}, {"toYaw", cl.ToYaw},
+		{"speed", cl.Speed}, {"volume", cl.Volume},
+	} {
+		if err := checkFinitePtr(cPath, prefix, fp.name, fp.p); err != nil {
+			return err
+		}
 	}
 	if err := checkFinite(cPath, prefix, "offsetX", cl.OffsetX); err != nil {
 		return err
@@ -576,14 +686,28 @@ func checkClip(ti, ci int, kind TrackKind, cl *Clip, length time.Duration, clipI
 	if err := checkFinite(cPath, prefix, "offsetY", cl.OffsetY); err != nil {
 		return err
 	}
-	if err := checkFinitePtr(cPath, prefix, "zoom", cl.Zoom); err != nil {
-		return err
+	for _, vp := range []struct {
+		name string
+		v    *[3]float32
+	}{
+		{"pos", cl.Pos}, {"lookAt", cl.LookAt}, {"euler", cl.Euler},
+		{"fromPos", cl.FromPos}, {"toPos", cl.ToPos},
+		{"fromLookAt", cl.FromLookAt}, {"toLookAt", cl.ToLookAt},
+		{"fromEuler", cl.FromEuler}, {"toEuler", cl.ToEuler},
+		{"offset", cl.Offset},
+	} {
+		if err := checkFiniteVec3Ptr(cPath, prefix, vp.name, vp.v); err != nil {
+			return err
+		}
 	}
-	if err := checkFinitePtr(cPath, prefix, "speed", cl.Speed); err != nil {
-		return err
+	if cl.Crossfade < 0 {
+		return loaderr.Errorf(loaderr.Join(cPath, "crossfade"), "set crossfade to a non-negative duration such as 200ms", "%s: negative crossfade %v", prefix, time.Duration(cl.Crossfade))
 	}
-	if err := checkFinitePtr(cPath, prefix, "volume", cl.Volume); err != nil {
-		return err
+	if cl.Target != "" && strings.TrimSpace(cl.Target) == "" {
+		return loaderr.Errorf(loaderr.Join(cPath, "target"), "set target to a non-blank scene object id or omit it", "%s: target cannot be blank", prefix)
+	}
+	if cl.Path != "" && strings.TrimSpace(cl.Path) == "" {
+		return loaderr.Errorf(loaderr.Join(cPath, "path"), "set path to a non-blank Path3D scene object id or omit it", "%s: path cannot be blank", prefix)
 	}
 
 	switch kind {
@@ -601,15 +725,49 @@ func checkClip(ti, ci int, kind TrackKind, cl *Clip, length time.Duration, clipI
 	return nil
 }
 
+func has2DCameraFields(cl *Clip) bool {
+	return cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Zoom != nil
+}
+
+func has3DCameraFields(cl *Clip) bool {
+	return cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil ||
+		cl.FromPos != nil || cl.ToPos != nil ||
+		cl.FromLookAt != nil || cl.ToLookAt != nil ||
+		cl.FromEuler != nil || cl.ToEuler != nil ||
+		cl.Offset != nil || cl.FOV != nil || cl.FromFOV != nil ||
+		cl.Path != "" || cl.Radius != nil || cl.Height != nil ||
+		cl.StartAngle != nil || cl.EndAngle != nil
+}
+
+func has3DActorFields(cl *Clip) bool {
+	return cl.FromPos != nil || cl.ToPos != nil || cl.Path != "" || cl.FromYaw != nil || cl.ToYaw != nil
+}
+
+func hasAny3DFields(cl *Clip) bool {
+	return has3DCameraFields(cl) || cl.FromYaw != nil || cl.ToYaw != nil || cl.Crossfade != 0
+}
+
 func checkCameraClip(cPath, prefix string, cl *Clip) error {
-	if cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
+	if cl.State != "" || cl.Crossfade != 0 || cl.Speed != nil || cl.FromYaw != nil || cl.ToYaw != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on a camera clip", "%s (camera): uses fields belonging to another track kind", prefix)
 	}
 	if cl.Zoom != nil && *cl.Zoom <= 0 {
 		return loaderr.Errorf(loaderr.Join(cPath, "zoom"), "set zoom to a positive number", "%s (camera): zoom must be positive, got %v", prefix, *cl.Zoom)
 	}
+	if cl.FOV != nil && (*cl.FOV <= 0 || *cl.FOV >= 180) {
+		return loaderr.Errorf(loaderr.Join(cPath, "fov"), "set fov to a vertical angle in degrees between 0 and 180", "%s (camera): fov must be in (0, 180), got %v", prefix, *cl.FOV)
+	}
+	if cl.FromFOV != nil && (*cl.FromFOV <= 0 || *cl.FromFOV >= 180) {
+		return loaderr.Errorf(loaderr.Join(cPath, "fromFov"), "set fromFov to a vertical angle in degrees between 0 and 180", "%s (camera): fromFov must be in (0, 180), got %v", prefix, *cl.FromFOV)
+	}
+	if cl.Radius != nil && *cl.Radius <= 0 {
+		return loaderr.Errorf(loaderr.Join(cPath, "radius"), "set radius to a positive number", "%s (camera): radius must be positive, got %v", prefix, *cl.Radius)
+	}
 	switch cl.Action {
 	case ActionHold:
+		if has3DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 3D camera fields from a 2D hold clip", "%s (camera hold): 3D fields are not valid on 2D hold", prefix)
+		}
 		if cl.FromX != nil || cl.FromY != nil {
 			field := "fromX"
 			if cl.FromX == nil {
@@ -621,24 +779,150 @@ func checkCameraClip(cPath, prefix string, cl *Clip) error {
 			return loaderr.Errorf(cPath, "set target or toX/toY on the camera hold clip", "%s (camera hold): requires target or toX/toY", prefix)
 		}
 	case ActionPan:
+		if has3DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 3D camera fields from a 2D pan clip", "%s (camera pan): 3D fields are not valid on 2D pan", prefix)
+		}
 		if strings.TrimSpace(cl.Target) == "" && cl.ToX == nil && cl.ToY == nil && cl.Zoom == nil {
 			return loaderr.Errorf(cPath, "set target, toX/toY or zoom on the camera pan clip", "%s (camera pan): requires target, toX/toY or zoom", prefix)
 		}
 	case ActionFollow:
+		if has3DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 3D camera fields from a 2D follow clip", "%s (camera follow): 3D fields are not valid on 2D follow", prefix)
+		}
 		if cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil {
 			return loaderr.Errorf(cPath, "remove fromX, fromY, toX and toY from a follow clip", "%s (camera follow): coordinate fields are not valid on follow", prefix)
 		}
 		if strings.TrimSpace(cl.Target) == "" {
 			return loaderr.Errorf(loaderr.Join(cPath, "target"), "set target to the scene object id to follow", "%s (camera follow): requires target", prefix)
 		}
+	case ActionShot:
+		if has2DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D shot clip", "%s (camera shot): 2D fields are not valid on 3D shot", prefix)
+		}
+		if cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.FromFOV != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+			return loaderr.Errorf(cPath, "remove fields that do not belong on a camera shot clip", "%s (camera shot): uses fields belonging to another camera action", prefix)
+		}
+		if cl.Pos == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "pos"), "set pos to [x, y, z] on the camera shot clip", "%s (camera shot): requires pos", prefix)
+		}
+		hasTarget := strings.TrimSpace(cl.Target) != ""
+		hasLookAt := cl.LookAt != nil
+		hasEuler := cl.Euler != nil
+		orientModes := 0
+		if hasTarget {
+			orientModes++
+		}
+		if hasLookAt {
+			orientModes++
+		}
+		if hasEuler {
+			orientModes++
+		}
+		if orientModes != 1 {
+			return loaderr.Errorf(cPath, "set exactly one of target, lookAt or euler on the camera shot clip", "%s (camera shot): requires exactly one of target, lookAt or euler", prefix)
+		}
+		if cl.Offset != nil && !hasTarget {
+			return loaderr.Errorf(loaderr.Join(cPath, "offset"), "remove offset when target is omitted", "%s (camera shot): offset is only valid with target", prefix)
+		}
+	case ActionMove:
+		if has2DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D move clip", "%s (camera move): 2D fields are not valid on 3D move", prefix)
+		}
+		if cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+			return loaderr.Errorf(cPath, "use fromPos/toPos, fromLookAt/toLookAt, fromEuler/toEuler, target and fromFov/fov on a camera move clip", "%s (camera move): uses fields belonging to another camera action", prefix)
+		}
+		hasTarget := strings.TrimSpace(cl.Target) != ""
+		hasLookAt := cl.FromLookAt != nil || cl.ToLookAt != nil
+		hasEuler := cl.FromEuler != nil || cl.ToEuler != nil
+		orientModes := 0
+		if hasTarget {
+			orientModes++
+		}
+		if hasLookAt {
+			orientModes++
+		}
+		if hasEuler {
+			orientModes++
+		}
+		if orientModes > 1 {
+			return loaderr.Errorf(cPath, "choose only one orientation mode (target, fromLookAt/toLookAt, or fromEuler/toEuler)", "%s (camera move): cannot mix target, lookAt and euler", prefix)
+		}
+		if cl.Offset != nil && !hasTarget {
+			return loaderr.Errorf(loaderr.Join(cPath, "offset"), "remove offset when target is omitted", "%s (camera move): offset is only valid with target", prefix)
+		}
+		if cl.FromLookAt != nil && cl.ToLookAt == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "toLookAt"), "set toLookAt when fromLookAt is set", "%s (camera move): fromLookAt requires toLookAt", prefix)
+		}
+		if cl.FromEuler != nil && cl.ToEuler == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "toEuler"), "set toEuler when fromEuler is set", "%s (camera move): fromEuler requires toEuler", prefix)
+		}
+		if cl.FromFOV != nil && cl.FOV == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "fov"), "set fov when fromFov is set", "%s (camera move): fromFov requires fov", prefix)
+		}
+		if cl.ToPos == nil && cl.ToLookAt == nil && cl.ToEuler == nil && !hasTarget && cl.FOV == nil {
+			return loaderr.Errorf(cPath, "set toPos, toLookAt, toEuler, target or fov on the camera move clip", "%s (camera move): requires toPos, toLookAt, toEuler, target or fov", prefix)
+		}
+	case ActionOrbit:
+		if has2DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D orbit clip", "%s (camera orbit): 2D fields are not valid on 3D orbit", prefix)
+		}
+		if cl.Pos != nil || cl.Euler != nil || cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.FromFOV != nil || cl.Path != "" {
+			return loaderr.Errorf(cPath, "remove fields that do not belong on a camera orbit clip", "%s (camera orbit): uses fields belonging to another camera action", prefix)
+		}
+		hasTarget := strings.TrimSpace(cl.Target) != ""
+		hasLookAt := cl.LookAt != nil
+		if hasTarget == hasLookAt {
+			return loaderr.Errorf(cPath, "set either target or lookAt as the orbit center", "%s (camera orbit): requires exactly one of target or lookAt", prefix)
+		}
+		if cl.Offset != nil && !hasTarget {
+			return loaderr.Errorf(loaderr.Join(cPath, "offset"), "remove offset when target is omitted", "%s (camera orbit): offset is only valid with target", prefix)
+		}
+		if cl.Radius == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "radius"), "set radius to a positive orbit distance", "%s (camera orbit): requires radius", prefix)
+		}
+		if cl.EndAngle == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "endAngle"), "set endAngle in degrees on the camera orbit clip", "%s (camera orbit): requires endAngle", prefix)
+		}
+	case ActionDolly:
+		if has2DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D dolly clip", "%s (camera dolly): 2D fields are not valid on 3D dolly", prefix)
+		}
+		if cl.Pos != nil || cl.Euler != nil || cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.FromFOV != nil || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+			return loaderr.Errorf(cPath, "remove fields that do not belong on a camera dolly clip", "%s (camera dolly): uses fields belonging to another camera action", prefix)
+		}
+		if strings.TrimSpace(cl.Path) == "" {
+			return loaderr.Errorf(loaderr.Join(cPath, "path"), "set path to the Path3D scene object id to follow", "%s (camera dolly): requires path", prefix)
+		}
+		hasTarget := strings.TrimSpace(cl.Target) != ""
+		if hasTarget && cl.LookAt != nil {
+			return loaderr.Errorf(cPath, "set at most one of target or lookAt on the camera dolly clip", "%s (camera dolly): cannot set both target and lookAt", prefix)
+		}
+		if cl.Offset != nil && !hasTarget {
+			return loaderr.Errorf(loaderr.Join(cPath, "offset"), "remove offset when target is omitted", "%s (camera dolly): offset is only valid with target", prefix)
+		}
+	case ActionUseCamera:
+		if has2DCameraFields(cl) {
+			return loaderr.Errorf(cPath, "remove 2D camera fields from a 3D useCamera clip", "%s (camera useCamera): 2D fields are not valid on useCamera", prefix)
+		}
+		if cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil || cl.FromPos != nil || cl.ToPos != nil || cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil || cl.Offset != nil || cl.FromFOV != nil || cl.Path != "" || cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil {
+			return loaderr.Errorf(cPath, "remove fields other than target and optional fov from a useCamera clip", "%s (camera useCamera): uses fields belonging to another camera action", prefix)
+		}
+		if strings.TrimSpace(cl.Target) == "" {
+			return loaderr.Errorf(loaderr.Join(cPath, "target"), "set target to the 3D camera object id in the scene", "%s (camera useCamera): requires target", prefix)
+		}
 	default:
-		return loaderr.Errorf(loaderr.Join(cPath, "action"), "set action to hold, pan or follow", "%s (camera): unknown action %q (want hold, pan or follow)", prefix, cl.Action)
+		return loaderr.Errorf(loaderr.Join(cPath, "action"), "set action to hold, pan, follow, shot, move, orbit, dolly or useCamera", "%s (camera): unknown action %q (want hold, pan, follow, shot, move, orbit, dolly or useCamera)", prefix, cl.Action)
 	}
 	return nil
 }
 
 func checkActorClip(cPath, prefix string, cl *Clip) error {
-	if cl.Target != "" || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Zoom != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
+	if cl.Target != "" || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Zoom != nil ||
+		cl.Pos != nil || cl.LookAt != nil || cl.Euler != nil ||
+		cl.FromLookAt != nil || cl.ToLookAt != nil || cl.FromEuler != nil || cl.ToEuler != nil ||
+		cl.Offset != nil || cl.FOV != nil || cl.FromFOV != nil ||
+		cl.Radius != nil || cl.Height != nil || cl.StartAngle != nil || cl.EndAngle != nil ||
+		cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on an actor clip", "%s (actor): uses fields belonging to another track kind", prefix)
 	}
 	if cl.Speed != nil && *cl.Speed <= 0 {
@@ -646,6 +930,9 @@ func checkActorClip(cPath, prefix string, cl *Clip) error {
 	}
 	switch cl.Action {
 	case ActionWalk:
+		if has3DActorFields(cl) || cl.Crossfade != 0 {
+			return loaderr.Errorf(cPath, "remove 3D fields from a 2D walk clip", "%s (actor walk): 3D fields are not valid on 2D walk", prefix)
+		}
 		if cl.Speed != nil {
 			return loaderr.Errorf(loaderr.Join(cPath, "speed"), "remove speed from a walk clip, or change action to patrol", "%s (actor walk): speed is only valid on patrol", prefix)
 		}
@@ -653,13 +940,16 @@ func checkActorClip(cPath, prefix string, cl *Clip) error {
 			return loaderr.Errorf(cPath, "set toX or toY on the actor walk clip", "%s (actor walk): requires toX or toY", prefix)
 		}
 	case ActionState:
-		if cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.Speed != nil {
-			return loaderr.Errorf(cPath, "remove motion fields (fromX, fromY, toX, toY, speed) from a state clip", "%s (actor state): motion fields are not valid on state", prefix)
+		if cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.Speed != nil || has3DActorFields(cl) {
+			return loaderr.Errorf(cPath, "remove motion fields from a state clip", "%s (actor state): motion fields are not valid on state", prefix)
 		}
 		if strings.TrimSpace(cl.State) == "" {
 			return loaderr.Errorf(loaderr.Join(cPath, "state"), "set state to an animation state name", "%s (actor state): requires state", prefix)
 		}
 	case ActionDrop:
+		if has3DActorFields(cl) || cl.Crossfade != 0 {
+			return loaderr.Errorf(cPath, "remove 3D fields from a 2D drop clip", "%s (actor drop): 3D fields are not valid on 2D drop", prefix)
+		}
 		if cl.Speed != nil {
 			return loaderr.Errorf(loaderr.Join(cPath, "speed"), "remove speed from a drop clip, or change action to patrol", "%s (actor drop): speed is only valid on patrol", prefix)
 		}
@@ -667,17 +957,34 @@ func checkActorClip(cPath, prefix string, cl *Clip) error {
 			return loaderr.Errorf(loaderr.Join(cPath, "toY"), "set toY on the actor drop clip", "%s (actor drop): requires toY", prefix)
 		}
 	case ActionPatrol:
+		if has3DActorFields(cl) || cl.Crossfade != 0 {
+			return loaderr.Errorf(cPath, "remove 3D fields from a 2D patrol clip", "%s (actor patrol): 3D fields are not valid on 2D patrol", prefix)
+		}
 		if cl.ToX == nil && cl.ToY == nil {
 			return loaderr.Errorf(cPath, "set toX or toY on the actor patrol clip", "%s (actor patrol): requires toX or toY", prefix)
 		}
+	case ActionMove3D:
+		if cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.Speed != nil {
+			return loaderr.Errorf(cPath, "remove 2D motion fields (fromX, fromY, toX, toY, speed) from a move3d clip", "%s (actor move3d): 2D motion fields are not valid on move3d", prefix)
+		}
+		if strings.TrimSpace(cl.Path) != "" {
+			if cl.FromPos != nil || cl.ToPos != nil {
+				return loaderr.Errorf(cPath, "remove fromPos and toPos when path is set on a move3d clip", "%s (actor move3d): cannot combine path with fromPos or toPos", prefix)
+			}
+		} else if cl.ToPos == nil {
+			return loaderr.Errorf(cPath, "set toPos or path on the actor move3d clip", "%s (actor move3d): requires toPos or path", prefix)
+		}
+		if cl.FromYaw != nil && cl.ToYaw == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "toYaw"), "set toYaw when fromYaw is set on a move3d clip", "%s (actor move3d): fromYaw requires toYaw", prefix)
+		}
 	default:
-		return loaderr.Errorf(loaderr.Join(cPath, "action"), "set action to walk, state, drop or patrol", "%s (actor): unknown action %q (want walk, state, drop or patrol)", prefix, cl.Action)
+		return loaderr.Errorf(loaderr.Join(cPath, "action"), "set action to walk, state, drop, patrol or move3d", "%s (actor): unknown action %q (want walk, state, drop, patrol or move3d)", prefix, cl.Action)
 	}
 	return nil
 }
 
 func checkDialogueClip(cPath, prefix string, cl *Clip) error {
-	if cl.Easing != "" || cl.Action != "" || cl.Target != "" || cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Zoom != nil || cl.State != "" || cl.Speed != nil || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
+	if cl.Easing != "" || cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on a dialogue clip", "%s (dialogue): uses fields belonging to another track kind", prefix)
 	}
 	if strings.TrimSpace(cl.Line) == "" {
@@ -687,7 +994,7 @@ func checkDialogueClip(cPath, prefix string, cl *Clip) error {
 }
 
 func checkSoundClip(cPath, prefix string, cl *Clip) error {
-	if cl.Easing != "" || cl.Action != "" || cl.Target != "" || cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Zoom != nil || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
+	if cl.Easing != "" || cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on a sound clip", "%s (sound): uses fields belonging to another track kind", prefix)
 	}
 	if strings.TrimSpace(cl.Source) == "" {
@@ -700,7 +1007,7 @@ func checkSoundClip(cPath, prefix string, cl *Clip) error {
 }
 
 func checkMusicClip(cPath, prefix string, cl *Clip) error {
-	if cl.Easing != "" || cl.Action != "" || cl.Target != "" || cl.FromX != nil || cl.FromY != nil || cl.ToX != nil || cl.ToY != nil || cl.OffsetX != 0 || cl.OffsetY != 0 || cl.Zoom != nil || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" {
+	if cl.Easing != "" || cl.Action != "" || cl.Target != "" || has2DCameraFields(cl) || hasAny3DFields(cl) || cl.State != "" || cl.Speed != nil || cl.Line != "" || cl.Speaker != "" {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on a music clip", "%s (music): uses fields belonging to another track kind", prefix)
 	}
 	if strings.TrimSpace(cl.Source) == "" {
@@ -736,4 +1043,16 @@ func checkFinitePtr(cPath, prefix, field string, p *float32) error {
 		return nil
 	}
 	return checkFinite(cPath, prefix, field, *p)
+}
+
+func checkFiniteVec3Ptr(cPath, prefix, field string, p *[3]float32) error {
+	if p == nil {
+		return nil
+	}
+	for i := range 3 {
+		if math.IsNaN(float64(p[i])) || math.IsInf(float64(p[i]), 0) {
+			return loaderr.Errorf(loaderr.Join(cPath, field, i), fmt.Sprintf("set %s to three finite numbers", field), "%s: %s[%d] must be finite", prefix, field, i)
+		}
+	}
+	return nil
 }

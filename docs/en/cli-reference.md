@@ -386,6 +386,19 @@ go tool game assets [flags]
 | `-in string` | `game.yaml` | project file whose assets section declares the targets |
 | `-resources` |  | write asset outputs into resources/ and emit "asset:" URIs in the manifest instead of //go:embed |
 
+## game datatable
+
+Import a CSV or XLSX spreadsheet into a canonical version 1 YAML data table.
+
+```sh
+go tool game datatable [flags] import [flags] <input> <output.yaml>
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-header-rows string` | `name` | comma-separated header row kinds in order (name is required; comment, type, and side are optional) |
+| `-sheet string` |  | worksheet name to read from an .xlsx workbook (defaults to the first sheet) |
+
 ## game generate
 
 Write a new component, system, scene or prefab into a game project: its Go code and a test, the scene file of a scene or prefab, and its registration; or the project's editor command, which checks the project's components and builds in its editor plugins.

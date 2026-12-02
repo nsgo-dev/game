@@ -64,6 +64,7 @@ func New(opts Options) (*editor.Editor, error) {
 	}
 	ed.ProjectAssets = true
 	ed.AppName = opts.AppName
+	ed.WireDefaultAgentDrafters()
 	components, err := withPhysicsComponents(opts.Components)
 	if err != nil {
 		return nil, err

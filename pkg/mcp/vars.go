@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -11,46 +13,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/nsgo/automation"
 )
-
-// Tool names for shared game variable and switch tools registered by Bridge.
-const (
-	// ToolVarsList lists declared flow.Vars entries and any active per-object self variables.
-	ToolVarsList = "game_vars_list"
-	// ToolVarGet reads one declared flow.Vars entry's current value and metadata by name.
-	ToolVarGet = "game_var_get"
-	// ToolVarSet updates one declared flow.Vars entry's value with strict kind and range checking.
-	ToolVarSet = "game_var_set"
-)
-
-// VarResult describes one declared flow.Vars entry returned by game_vars_list and game_var_get.
-type VarResult struct {
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Value   any      `json:"value"`
-	Default any      `json:"default"`
-	Min     *float64 `json:"min,omitempty"`
-	Max     *float64 `json:"max,omitempty"`
-	Doc     string   `json:"doc,omitempty"`
-}
-
-// VarsListResult is the JSON result of game_vars_list.
-type VarsListResult struct {
-	Total int                       `json:"total"`
-	Vars  []VarResult               `json:"vars"`
-	Self  map[string]map[string]any `json:"self,omitempty"`
-}
-
-// VarSetResult is the JSON result of game_var_set.
-type VarSetResult struct {
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	OldValue any      `json:"old_value"`
-	Value    any      `json:"value"`
-	Default  any      `json:"default"`
-	Min      *float64 `json:"min,omitempty"`
-	Max      *float64 `json:"max,omitempty"`
-	Clamped  bool     `json:"clamped,omitempty"`
-}
 
 var (
 	schemaVarsList = json.RawMessage(`{

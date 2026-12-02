@@ -300,9 +300,19 @@ func modelField(ed *Editor, rev *core.Signal[uint64], objID string, disabled fun
 			}
 			return opts
 		},
-		Value:    current,
-		OnChange: func(p string) { ed.report(ed.SetObjectModel(objID, p)) },
-		OnClear:  func() { ed.report(ed.SetObjectModel(objID, "")) },
+		Value: current,
+		OnChange: func(p string) {
+			if p != "" {
+				if localObj, _, _ := ed.FindObject(objID); localObj != nil {
+					if param, bound := ed.ParameterBindingFor(objID, "", "", "model"); bound {
+						ed.report(ed.SetSceneParameterDefault(param.Name, p))
+						return
+					}
+				}
+			}
+			ed.report(ed.SetObjectModel(objID, p))
+		},
+		OnClear: func() { ed.report(ed.SetObjectModel(objID, "")) },
 	}
 }
 

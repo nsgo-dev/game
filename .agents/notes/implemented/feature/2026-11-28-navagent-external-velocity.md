@@ -22,4 +22,4 @@ The 2D (`pkg/pathfind`) and 3D (`pkg/pathfind3d`) agents expose `DesiredVelocity
 
 ## Consequences
 
-Avoidance integrations can change the final velocity while keeping navigation invariants. `StepWithVelocity` is for standalone agents; a `NavAgentGroup` still moves its agents in `group.Step`, so a crowd built on groups needs the crowd layer. The `NavCrowd` types, navmesh boundary extraction as ORCA obstacles, separation, the 64-agent and benchmark acceptance tests, and the example from #1718 remain separate work.
+Avoidance integrations can change the final velocity while keeping navigation invariants. The `NavCrowd` types, navmesh boundary extraction, portal corner clearance, surface separation, 64-agent and 1000-agent benchmark acceptance tests, and `examples/crowdroom` from #1718 are now implemented in [2D and 3D NavCrowd](2026-12-01-navmesh-crowd-orca.md).

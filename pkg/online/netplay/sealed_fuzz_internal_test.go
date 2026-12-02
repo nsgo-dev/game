@@ -37,7 +37,7 @@ func FuzzParseSealed(f *testing.F) {
 		if !ok {
 			t.Fatalf("parseSealed rejected %d-byte datagram (>= %d)", len(data), udpSealedHeader)
 		}
-		if sh.typ != data[0] || Channel(data[9]) != sh.ch {
+		if sh.typ != data[0] || Channel(data[9]&^wireFlagCompressed) != sh.ch || ((data[9]&wireFlagCompressed) != 0) != sh.compressed {
 			t.Fatalf("parseSealed header fields do not match raw bytes")
 		}
 		// Exercise authenticated open path as well; arbitrary bytes must never panic or over-allocate.
@@ -90,16 +90,17 @@ func FuzzUDPReliableAndFragmentDatagrams(f *testing.F) {
 		cipher := newUDPCipher([32]byte{1, 2, 3, 4})
 		var sendSeq uint32
 		now := time.Unix(1_700_000_000, 0)
-		ch := Channel(rawCh)
+		ch := Channel(rawCh &^ wireFlagCompressed)
+		compressed := (rawCh & wireFlagCompressed) != 0
 
 		fuzztest.CheckAlloc(t, "udpPeerState.handle", len(payload), 64, 1<<20, func() {
 			switch typ {
 			case udpData, udpServerData:
-				st.handleData(ch, 1, payload, 2, cfg, func(Packet) {})
+				st.handleDataCompressed(ch, 1, payload, compressed, 2, cfg, maxReasm, nil, func(Packet) {})
 			case udpFragment, udpServerFragment:
-				st.handleFragment(ch, payload, 2, cfg, now, func(Packet) {})
+				st.handleFragmentCompressed(ch, payload, compressed, 2, cfg, now, maxReasm, nil, func(Packet) {})
 			case udpReliable, udpServerReliable:
-				_ = st.handleReliable(ch, payload, 2, cfg, udpDirServerToClient, 2, udpServerAck, &sendSeq, &cipher, nil, func(Packet) bool { return true })
+				_ = st.handleReliableCompressed(ch, payload, compressed, 2, cfg, udpDirServerToClient, 2, udpServerAck, &sendSeq, &cipher, maxReasm, nil, nil, func(Packet) bool { return true })
 			case udpAck, udpServerAck:
 				st.handleAck(ch, 1, payload, cfg, now)
 			}

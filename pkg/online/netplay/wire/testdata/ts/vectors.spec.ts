@@ -413,6 +413,12 @@ const codecs: Record<string, VectorCodec<any>> = {
       } else if (m.tag === wire.RelayBodyTagReliable) {
         const r = raw.reliable as RawObj;
         m.reliable = { seq: asNum(r.seq), payload: asBytes(r.payload) };
+      } else if (m.tag === wire.RelayBodyTagUnreliableCompressed) {
+        const u = raw.unreliable_compressed as RawObj;
+        m.unreliableCompressed = { seq: asNum(u.seq), payload: asBytes(u.payload) };
+      } else if (m.tag === wire.RelayBodyTagReliableCompressed) {
+        const r = raw.reliable_compressed as RawObj;
+        m.reliableCompressed = { seq: asNum(r.seq), payload: asBytes(r.payload) };
       } else if (m.tag === wire.RelayBodyTagAck) {
         const a = raw.ack as RawObj;
         m.ack = { next: asNum(a.next), mask: asBigInt(a.mask) };
@@ -430,6 +436,12 @@ const codecs: Record<string, VectorCodec<any>> = {
       } else if (want.tag === wire.RelayBodyTagReliable) {
         expect(got.reliable.seq).toBe(want.reliable.seq);
         assertBytesEq(want.reliable.payload, got.reliable.payload, `${label}.reliable.payload`);
+      } else if (want.tag === wire.RelayBodyTagUnreliableCompressed) {
+        expect(got.unreliableCompressed.seq).toBe(want.unreliableCompressed.seq);
+        assertBytesEq(want.unreliableCompressed.payload, got.unreliableCompressed.payload, `${label}.unreliableCompressed.payload`);
+      } else if (want.tag === wire.RelayBodyTagReliableCompressed) {
+        expect(got.reliableCompressed.seq).toBe(want.reliableCompressed.seq);
+        assertBytesEq(want.reliableCompressed.payload, got.reliableCompressed.payload, `${label}.reliableCompressed.payload`);
       } else {
         expect(got.ack.next).toBe(want.ack.next);
         expect(got.ack.mask).toBe(want.ack.mask);

@@ -122,8 +122,12 @@ const (
 	FieldEffectGrantTag = "effect grant tag"
 	// FieldEffectImmuneTag is a gameplay tag a stats effect grants immunity to.
 	FieldEffectImmuneTag = "effect immune tag"
+	// FieldEffectCue is a gameplay cue tag fired by a stats effect.
+	FieldEffectCue = "effect cue"
 	// FieldAbilityTag is a gameplay tag on an ability definition.
 	FieldAbilityTag = "ability tag"
+	// FieldAbilityCue is a gameplay cue tag fired by an ability definition.
+	FieldAbilityCue = "ability cue"
 	// FieldTagQuery is a gameplay tag referenced inside a tag query YAML document.
 	FieldTagQuery         = "tag query"
 	FieldTerrainHeightmap = "terrain heightmap"
@@ -132,7 +136,31 @@ const (
 	FieldTerrainTexture   = "terrain texture"
 	FieldTerrainMesh      = "terrain foliage mesh"
 	FieldTerrainDensity   = "terrain density map"
+	// FieldParameterAsset is an asset path supplied as a scene parameter default or instance/inheriting parameter value.
+	FieldParameterAsset = "parameter asset"
+	// FieldParameterBind is a reusable scene parameter binding to an inner object ID.
+	FieldParameterBind = "parameter bind"
 )
+
+// ParameterBindRef is one binding of a reusable scene parameter to an object field in a scene file.
+type ParameterBindRef struct {
+	// File is the slash-separated path of the scene file that declares the parameter.
+	File string
+	// Line and Column are where the bound object ID is written in File (both 1-based).
+	Line, Column int
+	// Parameter is the declared parameter's name.
+	Parameter string
+	// Object is the bound object ID inside File.
+	Object string
+	// Component optionally names the bound component.
+	Component string
+	// Property optionally names the bound property.
+	Property string
+	// Field is the bound field name.
+	Field string
+
+	span span
+}
 
 // TextKeyRef is one occurrence of a localization text key in a project file: a screen node's key reference, a registered data table `textkey` cell, or a string table's key definition.
 type TextKeyRef struct {
@@ -219,6 +247,8 @@ type Project struct {
 	TextKeys []TextKeyRef
 	// Tags are the gameplay tag definitions and references found across tag registries and gameplay YAML files, in file order and then document order.
 	Tags []TagRef
+	// ParameterBinds are the reusable scene parameter object bindings found in scene files, in file order and then document order.
+	ParameterBinds []ParameterBindRef
 	// Problems are what makes the references unsafe to follow or rewrite: a game.yaml or an index that does not parse, and a uid two files of one project share. A reference to a file that is gone is not one of them; Check reports those.
 	Problems []Problem
 
@@ -406,10 +436,12 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 	}
 	p.pending = stillPending
 	p.scanTags(yamls)
+	p.scanSceneParameterValues()
 	slices.SortFunc(p.Files, func(a, b *File) int { return cmp.Compare(a.Path, b.Path) })
 	slices.SortStableFunc(p.Refs, func(a, b Ref) int { return cmp.Compare(a.File, b.File) })
 	slices.SortStableFunc(p.TextKeys, func(a, b TextKeyRef) int { return cmp.Compare(a.File, b.File) })
 	slices.SortStableFunc(p.Tags, func(a, b TagRef) int { return cmp.Compare(a.File, b.File) })
+	slices.SortStableFunc(p.ParameterBinds, func(a, b ParameterBindRef) int { return cmp.Compare(a.File, b.File) })
 	for _, f := range p.Files {
 		if f.UID == "" {
 			continue
@@ -556,6 +588,15 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 		p.add(f)
 		if field(doc, "type").Value == string(resource.KindMaterial) {
 			p.ref(f, field(doc, "texture"), FieldTexture)
+			if nm := field(doc, "normalMap"); nm != nil {
+				p.ref(f, field(nm, "texture"), FieldTexture)
+			}
+			p.ref(f, field(doc, "ormMap"), FieldTexture)
+			p.ref(f, field(doc, "metallicMap"), FieldTexture)
+			p.ref(f, field(doc, "roughnessMap"), FieldTexture)
+			if em := field(doc, "emissiveMap"); em != nil {
+				p.ref(f, field(em, "texture"), FieldTexture)
+			}
 		}
 		return true
 	case isCutsceneName(name):
@@ -722,6 +763,7 @@ func (p *Project) prefabRefs(f *File, doc *yaml.Node) {
 	p.ref(f, field(doc, "gridMap"), FieldGridMap)
 	p.animatorRefs(f, field(doc, "components"))
 	p.ref(f, field(field(doc, "particles"), "file"), FieldParticles)
+	p.ref(f, field(field(doc, "particles"), "effect"), FieldParticles)
 	p.skeletalComponentRef(f, doc)
 	for _, l := range items(field(doc, "layers")) {
 		p.tilemapRefs(f, field(l, "tilemap"))
@@ -1032,10 +1074,12 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 		p.ref(f, field(kv[1], "gridMap"), FieldGridMap)
 		p.animatorRefs(f, field(kv[1], "components"))
 		p.ref(f, field(field(kv[1], "particles"), "file"), FieldParticles)
+		p.ref(f, field(field(kv[1], "particles"), "effect"), FieldParticles)
 		p.ref(f, field(field(kv[1], "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 		p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, kv[1])
 	}
+	p.sceneParameterDeclRefs(f, field(doc, "parameters"))
 	for _, l := range items(field(doc, "layers")) {
 		p.tilemapRefs(f, field(l, "tilemap"))
 		p.objectRefs(f, field(l, "objects"), 0)
@@ -1099,6 +1143,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 		p.ref(f, field(o, "gridMap"), FieldGridMap)
 		p.animatorRefs(f, field(o, "components"))
 		p.ref(f, field(field(o, "particles"), "file"), FieldParticles)
+		p.ref(f, field(field(o, "particles"), "effect"), FieldParticles)
 		p.ref(f, field(field(o, "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 		p.ref(f, field(field(o, "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, o)
@@ -1111,6 +1156,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 			p.ref(f, field(kv[1], "gridMap"), FieldGridMap)
 			p.animatorRefs(f, field(kv[1], "components"))
 			p.ref(f, field(field(kv[1], "particles"), "file"), FieldParticles)
+			p.ref(f, field(field(kv[1], "particles"), "effect"), FieldParticles)
 			p.ref(f, field(field(kv[1], "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 			p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 			p.skeletalComponentRef(f, kv[1])

@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -14,118 +16,6 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 	"github.com/nsgo-dev/nsgo/core"
 )
-
-// Input injection tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolInputAction injects a press, release, tap, or analog value for a named input action.
-	ToolInputAction = "game_input_action"
-	// ToolInputAxis injects or clears one or more analog axis values in [-1, 1].
-	ToolInputAxis = "game_input_axis"
-	// ToolInputPointer injects a pointer press, release, move, or click in game (or world) coordinates mapped through the viewport.
-	ToolInputPointer = "game_input_pointer"
-	// ToolInputActionsList lists configured actions and axes along with their current step state.
-	ToolInputActionsList = "game_input_actions_list"
-)
-
-// PointerAction identifies the kind of pointer event delivered to Config.OnPointer.
-type PointerAction string
-
-const (
-	// PointerPress reports a pointer button press.
-	PointerPress PointerAction = "press"
-	// PointerRelease reports a pointer button release.
-	PointerRelease PointerAction = "release"
-	// PointerMove reports pointer movement.
-	PointerMove PointerAction = "move"
-)
-
-// PointerEvent describes a pointer event injected through game_input_pointer after viewport mapping and scene hit testing.
-type PointerEvent struct {
-	// Action is PointerPress, PointerRelease, or PointerMove. A "click" tool call emits PointerPress followed by PointerRelease.
-	Action PointerAction
-	// Button is the mouse button for the event (MouseButtonLeft, MouseButtonRight, MouseButtonMiddle, or MouseButtonNone when hovering).
-	Button core.MouseButton
-	// GamePoint is the event position in virtual game canvas coordinates.
-	GamePoint core.Point
-	// ViewPoint is GamePoint mapped through the configured screen.Viewport into view coordinates (equal to GamePoint when no viewport is configured).
-	ViewPoint core.Point
-	// WorldPoint is GamePoint converted into world coordinates through the active scene's Camera when present, or the supplied world point when space="world".
-	WorldPoint core.Point
-	// HasWorldPoint reports whether WorldPoint is populated.
-	HasWorldPoint bool
-	// InViewport reports whether ViewPoint lies inside the visible viewport area (true when no viewport is configured).
-	InViewport bool
-	// Hit is the topmost hit returned by the active scene's HitTest(GamePoint) when InViewport is true, or nil if nothing was hit.
-	Hit *scene.HitResult
-	// Dispatched reports whether Scene.DispatchPress invoked a sprite or drawable OnPress callback for this event.
-	Dispatched bool
-}
-
-// InputActionResult is the JSON result of game_input_action.
-type InputActionResult struct {
-	Name         string   `json:"name"`
-	Mode         string   `json:"mode"`
-	Value        *float64 `json:"value,omitempty"`
-	Pressed      bool     `json:"pressed"`
-	JustPressed  bool     `json:"just_pressed,omitempty"`
-	JustReleased bool     `json:"just_released,omitempty"`
-	Axis         float64  `json:"axis,omitempty"`
-}
-
-// InputAxisResult is the JSON result of game_input_axis.
-type InputAxisResult struct {
-	Axes    map[string]float64 `json:"axes"`
-	Cleared []string           `json:"cleared,omitempty"`
-}
-
-// InputPointerResult is the JSON result of game_input_pointer.
-type InputPointerResult struct {
-	Action           string   `json:"action"`
-	Space            string   `json:"space"`
-	Button           string   `json:"button"`
-	GameX            float32  `json:"game_x"`
-	GameY            float32  `json:"game_y"`
-	ViewX            float32  `json:"view_x"`
-	ViewY            float32  `json:"view_y"`
-	WorldX           *float32 `json:"world_x,omitempty"`
-	WorldY           *float32 `json:"world_y,omitempty"`
-	InViewport       bool     `json:"in_viewport"`
-	Dispatched       bool     `json:"dispatched,omitempty"`
-	Hit              bool     `json:"hit"`
-	HitLayer         string   `json:"hit_layer,omitempty"`
-	HitSpace         string   `json:"hit_space,omitempty"`
-	HitKind          string   `json:"hit_kind,omitempty"`
-	HitFrame         string   `json:"hit_frame,omitempty"`
-	HitBatchIndex    *int     `json:"hit_batch_index,omitempty"`
-	HitSpriteIndex   *int     `json:"hit_sprite_index,omitempty"`
-	HitDrawableIndex *int     `json:"hit_drawable_index,omitempty"`
-	HitX             *float32 `json:"hit_x,omitempty"`
-	HitY             *float32 `json:"hit_y,omitempty"`
-}
-
-// InputActionInfo describes one action entry returned by game_input_actions_list.
-type InputActionInfo struct {
-	Name         string `json:"name"`
-	Pressed      bool   `json:"pressed"`
-	JustPressed  bool   `json:"just_pressed,omitempty"`
-	JustReleased bool   `json:"just_released,omitempty"`
-	BindingCount int    `json:"binding_count,omitempty"`
-}
-
-// InputAxisInfo describes one axis entry returned by game_input_actions_list.
-type InputAxisInfo struct {
-	Name     string  `json:"name"`
-	Value    float64 `json:"value"`
-	Negative string  `json:"negative,omitempty"`
-	Positive string  `json:"positive,omitempty"`
-}
-
-// InputActionsListResult is the JSON result of game_input_actions_list.
-type InputActionsListResult struct {
-	Configured bool              `json:"configured"`
-	Actions    []InputActionInfo `json:"actions"`
-	Axes       []InputAxisInfo   `json:"axes"`
-}
 
 var (
 	schemaInputAction = json.RawMessage(`{

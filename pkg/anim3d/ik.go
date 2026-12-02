@@ -21,6 +21,13 @@ import (
 func SolveTwoBoneIK(root, mid, end, target, pole math3d.Vec3) (newMid, newEnd math3d.Vec3, rootRot, midRot math3d.Quat) {
 	const eps = 1e-6
 
+	if !root.IsFinite() || !mid.IsFinite() || !end.IsFinite() || !target.IsFinite() {
+		return mid, end, math3d.QuatIdentity(), math3d.QuatIdentity()
+	}
+	if !pole.IsFinite() {
+		pole = mid
+	}
+
 	upperVec := mid.Sub(root)
 	lowerVec := end.Sub(mid)
 	l1 := upperVec.Len()
@@ -118,9 +125,32 @@ func SolveFABRIK(joints []math3d.Vec3, target math3d.Vec3, iterations int, toler
 
 	lengths := make([]float32, n-1)
 	fallbackDirs := make([]math3d.Vec3, n-1)
+	solveFABRIKInto(out, lengths, fallbackDirs, target, iterations, tolerance)
+	return out
+}
+
+// solveFABRIKInto runs FABRIK in-place on out using caller-owned scratch slices
+// lengths and fallbackDirs (both of length len(out)-1), performing zero allocations.
+func solveFABRIKInto(out []math3d.Vec3, lengths []float32, fallbackDirs []math3d.Vec3, target math3d.Vec3, iterations int, tolerance float32) {
+	n := len(out)
+	if n <= 1 || !target.IsFinite() {
+		return
+	}
+	for i := range n {
+		if !out[i].IsFinite() {
+			return
+		}
+	}
+	if iterations <= 0 {
+		iterations = 10
+	}
+	if tolerance <= 0 || !isFiniteFloat32(tolerance) {
+		tolerance = 1e-4
+	}
+
 	var totalLen float32
 	for i := range n - 1 {
-		seg := joints[i+1].Sub(joints[i])
+		seg := out[i+1].Sub(out[i])
 		l := seg.Len()
 		lengths[i] = l
 		totalLen += l
@@ -131,7 +161,7 @@ func SolveFABRIK(joints []math3d.Vec3, target math3d.Vec3, iterations int, toler
 		}
 	}
 
-	origin := joints[0]
+	origin := out[0]
 	toTarget := target.Sub(origin)
 	distToTarget := toTarget.Len()
 
@@ -147,7 +177,7 @@ func SolveFABRIK(joints []math3d.Vec3, target math3d.Vec3, iterations int, toler
 		for i := range n - 1 {
 			out[i+1] = out[i].Add(dir.Scale(lengths[i]))
 		}
-		return out
+		return
 	}
 
 	// Break collinearity singularity if the initial chain is straight along the
@@ -195,6 +225,83 @@ func SolveFABRIK(joints []math3d.Vec3, target math3d.Vec3, iterations int, toler
 			}
 		}
 	}
+}
+
+// SolveCCD solves a multi-joint inverse kinematics chain using Cyclic Coordinate
+// Descent (CCD), sweeping from the joint closest to the end effector back to the
+// root on each iteration.
+//
+// The root joint joints[0] stays fixed and every bone segment length
+// |joints[i+1] - joints[i]| is preserved. The input slice is not mutated.
+// If iterations <= 0 it defaults to 10; if tolerance <= 0 it defaults to 1e-4.
+func SolveCCD(joints []math3d.Vec3, target math3d.Vec3, iterations int, tolerance float32) []math3d.Vec3 {
+	n := len(joints)
+	if n == 0 {
+		return nil
+	}
+	out := make([]math3d.Vec3, n)
+	copy(out, joints)
+	if n == 1 || !target.IsFinite() {
+		return out
+	}
+	for i := range n {
+		if !out[i].IsFinite() {
+			return out
+		}
+	}
+
+	if iterations <= 0 {
+		iterations = 10
+	}
+	if tolerance <= 0 || !isFiniteFloat32(tolerance) {
+		tolerance = 1e-4
+	}
+
+	var totalLen float32
+	for i := range n - 1 {
+		totalLen += out[i+1].Dist(out[i])
+	}
+	if totalLen < 1e-7 {
+		return out
+	}
+
+	// Break collinearity singularity if target lies strictly inside reach along
+	// the straight chain line so CCD can bend out of the line.
+	if n >= 3 && out[0].Dist(target) < totalLen-1e-6 && out[n-1].Dist(target) > tolerance && isChainCollinear(out, target) {
+		axis := out[n-1].Sub(out[0])
+		if axis.LenSq() < 1e-12 {
+			axis = math3d.Vec3Up()
+		} else {
+			axis = axis.Norm()
+		}
+		rot := math3d.QuatFromAxisAngle(arbitraryPerpendicular(axis), 0.1)
+		pivot := out[1]
+		for j := 2; j < n; j++ {
+			out[j] = pivot.Add(rot.RotateVec3(out[j].Sub(pivot)))
+		}
+	}
+
+	for range iterations {
+		if out[n-1].Dist(target) <= tolerance {
+			break
+		}
+		for i := n - 2; i >= 0; i-- {
+			pivot := out[i]
+			toEnd := out[n-1].Sub(pivot)
+			toTarget := target.Sub(pivot)
+			if toEnd.LenSq() < 1e-12 || toTarget.LenSq() < 1e-12 {
+				continue
+			}
+			fallback := arbitraryPerpendicular(toEnd.Norm())
+			rot := quatFromTo(toEnd, toTarget, fallback)
+			for j := i + 1; j < n; j++ {
+				out[j] = pivot.Add(rot.RotateVec3(out[j].Sub(pivot)))
+			}
+			if out[n-1].Dist(target) <= tolerance {
+				return out
+			}
+		}
+	}
 
 	return out
 }
@@ -223,17 +330,17 @@ func quatFromTo(from, to, fallbackAxis math3d.Vec3) math3d.Quat {
 		return math3d.QuatIdentity()
 	}
 	dot := a.Dot(b)
-	if dot >= 1-1e-6 {
-		return math3d.QuatIdentity()
-	}
-	if dot <= -1+1e-6 {
+	c := a.Cross(b)
+	if c.LenSq() < 1e-14 {
+		if dot >= 0 {
+			return math3d.QuatIdentity()
+		}
 		axis := fallbackAxis
 		if axis.LenSq() < 1e-12 || math.Abs(float64(axis.Norm().Dot(a))) > 0.99 {
 			axis = arbitraryPerpendicular(a)
 		}
 		return math3d.QuatFromAxisAngle(axis, math.Pi)
 	}
-	c := a.Cross(b)
 	return math3d.Quat{
 		X: c.X,
 		Y: c.Y,

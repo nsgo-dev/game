@@ -60,6 +60,7 @@ icon:
 build:
   output: dist
   installers: true
+  release_tags: [release]
   targets:
     - macos_arm64
     - macos_x64
@@ -163,7 +164,7 @@ Run headless tests with `go tool nsgo test`, or run tests on a real platform wit
 
 ## Build release packages
 
-`go tool game release` (and the scene editor's Export / Build and Release screens) runs `nsgo build` with `GOFLAGS=-tags=release`, compiling out development-only packages (`pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing), verifying built desktop binaries against leaked debug symbols, and writing `CREDITS.md` beside the packages:
+`go tool game release` (and the scene editor's Export / Build and Release screens) runs `nsgo build` with `GOFLAGS=-tags=release`, compiling out development-only packages (`pkg/mcp`, `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing), verifying built desktop binaries against leaked debug symbols, and writing `CREDITS.md` beside the packages:
 
 ```sh
 # Build every export preset in game.yaml (or all six primary targets by default)
@@ -173,17 +174,17 @@ go tool game release
 go tool game release -channel store -target macos,windows,linux,ios,android
 ```
 
-`nsgo build` compiles stripped release binaries and writes one directory per target under `<output>/<name>-<version>-<target>`, plus distributable release files. Until NSGo supports release-only tags in `nsgo.yaml` ([nsgo-dev/nsgo#2695](https://github.com/nsgo-dev/nsgo/issues/2695)), pass `GOFLAGS=-tags=release` whenever you invoke `nsgo build` directly (do not add `release` to `nsgo.yaml`'s `build.tags`, which also applies to `nsgo dev` and `nsgo test`):
+`nsgo build` compiles stripped release binaries and writes one directory per target under `<output>/<name>-<version>-<target>`, plus distributable release files. Project templates declare `build.release_tags: [release]` in `nsgo.yaml`, so `nsgo build -release` (and `-channel store` / `-channel steam`) applies the `release` tag automatically without affecting `nsgo dev` or `nsgo test` (do not add `release` to `build.tags`, which applies to development and test builds too). For projects without `build.release_tags`, pass `GOFLAGS=-tags=release`:
 
 ```sh
-# Build every target configured in nsgo.yaml
-GOFLAGS=-tags=release go tool nsgo build
+# Build every target configured in nsgo.yaml with build.release_tags applied
+go tool nsgo build -release
 
 # Build all targets Go and Xcode can build on this machine
-GOFLAGS=-tags=release go tool nsgo build -target all
+go tool nsgo build -release -target all
 
-# Build store-formatted packages instead of direct installers
-GOFLAGS=-tags=release go tool nsgo build -channel store -target macos,windows,linux,ios,android
+# Build store-formatted packages (store and steam channels apply build.release_tags automatically)
+go tool nsgo build -channel store -target macos,windows,linux,ios,android
 ```
 
 `-channel` chooses how packages are formatted and updated:
@@ -332,6 +333,84 @@ When embedding the game, give its iframe the permissions it needs:
 ```
 
 A sandboxed iframe needs `allow-scripts` and `allow-same-origin` in its `sandbox`, plus `allow-pointer-lock` when the game uses pointer-lock mouselook. Without `allow-same-origin`, browser storage and an offline worker use a unique origin and cannot share the game's normal save data. Keep each game on its own origin or namespace its storage keys when a portal hosts several games, because web save storage and quota are shared by origin. Audio and fullscreen still require a user gesture, and iPhone Safari does not provide element fullscreen, so use the page's fullscreen fallback there.
+
+#### Web host bridge
+
+An embedding page drives a game through NSGo's host channel; `pkg/hostbridge` turns that channel into one stable contract, so a portal's JavaScript works the same for every game built on this layer instead of each game registering its own event names. Posts reach the host in the order the game makes them.
+
+| From | Event | Payload | Meaning |
+| --- | --- | --- | --- |
+| Host | `pause` | none | Pause the loop. |
+| Host | `resume` | none | End the host pause; the loop resumes unless the game had paused it before. |
+| Host | `mute` | none | Suspend the mixer, including pause-exempt sounds and music. |
+| Host | `unmute` | none | Release the host's suspension. |
+| Game | `loadingProgress` | `{loaded, total}` | Items loaded so far out of the group watched with `WatchGroup`. |
+| Game | `loaded` | none | The watched group finished loading. |
+| Game | `gameplayStart` | none | The player entered gameplay. |
+| Game | `gameplayStop` | none | Gameplay stopped, such as at a pause menu, results screen or game over. |
+
+Wire the bridge once where the game creates its loop and mixer, and tell it the first asset group:
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+bridge.WatchGroup(manager.Group("first"))
+```
+
+`WatchGroup` posts the group's starting counts, every change while it loads, and then `loaded`; it keeps a portal's loading bar moving after the module download ends. Call `GameplayStarted` and `GameplayStopped` around play, as `examples/caverun` does when it enters play, pauses, resumes, wins or loses.
+
+Pause and mute are host-owned holds on top of the game's own state. A `pause` while the game was already paused records that pause, and `resume` leaves it paused. Two `mute` events hold one mixer suspension and one `unmute` releases it, so another part of the game suspending sound (a cutscene, for example) keeps its own hold. Everything is a no-op on a target without a host, so the same code runs in a desktop build and in tests.
+
+**Host module example.** The game's own page reaches the same channel through a JavaScript host module named by `web.host` in `nsgo.yaml`. The loader calls the module's `createHost(player)` before the app starts; `player.hostEvent(name, payload)` sends the host events, and the object `createHost` returns answers the app's calls in `call(name, args)` and handles its posts in `post(name, data)`. The loader requires `call` even though this game makes no calls. This module forwards the contract to the Poki SDK and runs the pause-and-mute side around a commercial break. It is an example, not a shipped file:
+
+```js
+// web/host.js: a host module for a game published to a portal. The page loads
+// the portal's SDK before the app; nsgo.yaml names this module with web.host.
+let player
+
+export async function createHost(p) {
+  player = p
+  await PokiSDK.init()
+  const bar = document.querySelector("#game-loading progress")
+  return {
+    // The app's calls. This game makes none, but the loader requires the
+    // function; a call this module does not answer fails with its message.
+    call(name) {
+      throw new Error(`the host does not answer ${name}`)
+    },
+    // The game's posts.
+    post(name, data) {
+      switch (name) {
+        case "loadingProgress":
+          if (bar && data.total > 0) bar.value = data.loaded / data.total
+          break
+        case "loaded":
+          PokiSDK.gameLoadingFinished()
+          break
+        case "gameplayStart":
+          PokiSDK.gameplayStart()
+          break
+        case "gameplayStop":
+          PokiSDK.gameplayStop()
+          break
+      }
+    },
+  }
+}
+
+// The page starts a break with
+// window.dispatchEvent(new Event("portal-ad-break")). Poki has no pause or
+// mute call of its own, and its break callback may not run, so the game is
+// paused and muted first and restored after the promise settles.
+window.addEventListener("portal-ad-break", async () => {
+  player.hostEvent("pause", null)
+  player.hostEvent("mute", null)
+  await PokiSDK.commercialBreak()
+  player.hostEvent("resume", null)
+  player.hostEvent("unmute", null)
+})
+```
+
+When the page embeds the game itself with `mount(element, url, options)`, it receives the player from `mount` and can call `player.hostEvent` directly around its own pause UI or ad break without a module. CrazyGames' SDK v3 provides matching `SDK.game.loadingStart` and `loadingStop`, `gameplayStart` and `gameplayStop` calls; its ad callbacks are the place to send `pause` and `mute` on `adStarted` and `resume` and `unmute` on `adFinished` or `adError`.
 
 ### iOS
 
@@ -484,6 +563,3 @@ Set an entry to `true` after completing its questionnaire. A matching `-channel 
 - Complete [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469) in Play Console. Apps distributed exclusively on the internal testing track are exempt.
 - Complete the [Content Survey](https://partner.steamgames.com/doc/gettingstarted/contentsurvey) in Steamworks before submitting the game for review.
 
-## Web host bridge
-
-`pkg/hostbridge.Attach` gives embedding pages stable `pause`, `resume`, `mute`, and `unmute` events. Games can post `loadingProgress` with `{loaded,total}`, then `loaded`, `gameplayStart`, and `gameplayStop` through the returned bridge.

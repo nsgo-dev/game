@@ -534,9 +534,76 @@ spec:
 
 If `terminationGracePeriodSeconds` is shorter than `Drain.Deadline` plus `OnStop`, Kubernetes sends `SIGKILL` before `OnStop` finishes flushing state or peers receive their `"shutdown"` kick. Keep the health server listening until `Drain.Run` returns so probes observe `503` on `/readyz` and `200` on `/healthz` throughout the drain.
 
-### Graceful WebSocket handoff
+### Zero-downtime restarts
 
-To restart a server without refusing new players, open the TCP listener in a parent process or let systemd socket activation open it, and give the same socket to every server process that serves it through `netplay.ServeWebSocket` instead of `ListenWebSocket`. Once the replacement process accepts on the socket, the old process calls `StopAccepting`: new clients reach only the replacement, while the old process keeps serving the clients it already has until their rooms end, then calls `Close`. `ServeWebSocket` takes ownership of the listener, so `StopAccepting` and `Close` both close the old process's copy; wrap the listener with `tls.NewListener` to serve `wss://`. Passing the descriptor to the new process and waiting for it to be ready is up to the deployment for now. A client of the old process cannot resume its session in the new one, because session secrets live in process memory; it reconnects as a new peer. UDP sockets are not shared this way, because two processes reading one datagram socket split its packets at random: start the new process's UDP server on a new port and send new rooms there.
+On a single VM or bare-metal host, `gameserver.Handoff` and `gameserver.Inherited` let a Unix dedicated server replace its binary without a port-rebinding gap in which new WebSocket players are refused:
+
+1. **Startup (`Inherited` + `ServeWebSocketWith` + `SignalReady`)**: before calling `net.Listen`, ask `gameserver.Inherited("ws")` (and `gameserver.Inherited("health")` if the health endpoint stays on the same port). Pass the raw `*net.TCPListener` to `netplay.ServeWebSocket` or `netplay.ServeWebSocketWith` (passing `TLS` and `AllowedOrigins` in `netplay.WebSocketOptions` so you keep the raw listener for later upgrades), start the match runner, and call `handoff.SignalReady(ctx)` once `Handoff.Ready` reports true.
+2. **Upgrade (`SIGUSR2` -> `Handoff.Upgrade`)**: when an operator sends `SIGUSR2`, the old process calls `handoff.Upgrade(ctx)`. `Upgrade` duplicates every listener in `Handoff.Listeners` without clearing `O_NONBLOCK`, spawns the replacement process with those descriptors and a ready pipe, and waits for the child's ready signal. If the child exits early or fails to signal ready before `ctx` expires, `Upgrade` returns an error and leaves the old process accepting and serving untouched.
+3. **Stop accepting and drain (`StopAccepting` + `Drain.Run`)**: once `Upgrade` returns `nil`, the old process calls `wsSrv.StopAccepting()` (and closes its copy of the health listener) so every new connection goes exclusively to the replacement process, while already-connected WebSocket clients keep playing in their rooms until `gameserver.Drain.Run` finishes waiting for rooms or reaches `Drain.Deadline`, then exits.
+
+```go
+wsLn, ok := gameserver.Inherited("ws")
+if !ok {
+	wsLn, err = net.Listen("tcp", ":8443")
+}
+wsSrv, err := netplay.ServeWebSocketWith(wsLn, 1, auth, netplay.WebSocketOptions{
+	TLS:            tlsConfig,
+	AllowedOrigins: []string{"https://game.example.com"},
+})
+
+handoff := &gameserver.Handoff{
+	Listeners: map[string]net.Listener{"ws": wsLn},
+	Ready:     func() bool { return worldReady() },
+}
+if err := handoff.SignalReady(ctx); err != nil {
+	return err
+}
+
+// On SIGUSR2:
+if err := handoff.Upgrade(upCtx); err == nil {
+	_ = wsSrv.StopAccepting()
+	// Run gameserver.Drain.Run so active rooms finish before exit.
+}
+```
+
+`examples/dedicatedserver` wires this full sequence to `SIGUSR2` on Unix: send `kill -USR2 <pid>` after replacing the binary on disk to hand off both the `"ws"` and `"health"` listeners, stop accepting on the old process once the replacement signals ready, and drain active rooms before exit. A failed upgrade is logged and keeps the current process serving.
+
+#### Systemd socket activation
+
+`gameserver.Inherited` also reads systemd socket activation (`LISTEN_PID`, `LISTEN_FDS`, and `LISTEN_FDNAMES`), verifying `LISTEN_PID == os.Getpid()` and setting `FD_CLOEXEC` on every inherited descriptor. Name the socket with `FileDescriptorName=ws` so `Inherited("ws")` claims it (for a single unnamed socket with `LISTEN_FDS=1` and empty `LISTEN_FDNAMES`, `Inherited("")` claims fd 3):
+
+```ini
+# /etc/systemd/system/gameserver.socket
+[Unit]
+Description=Game server WebSocket socket
+
+[Socket]
+ListenStream=0.0.0.0:8443
+FileDescriptorName=ws
+
+[Install]
+WantedBy=sockets.target
+```
+
+```ini
+# /etc/systemd/system/gameserver.service
+[Unit]
+Description=Dedicated game server
+Requires=gameserver.socket
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/dedicatedserver serve -config /etc/gameserver/server.yaml
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+```
+
+#### Caveats and platform support
+
+- **Session resume**: session secrets live in process memory, so a client of the old process cannot resume into the new one. Already-connected clients keep playing on the old process until their room ends; a client that reconnects to the new process joins as a new peer and detects the reset through the replication epoch.
+- **UDP transports**: UDP sockets are never shared across processes, because two processes reading one datagram socket split incoming datagrams at random. For UDP servers (bound with `netplay.ListenUDPServer` or `netplay.NewUDPServer` on a caller-opened `net.PacketConn`), start the replacement process on a new UDP port, advertise that port through your matchmaker or `gameserver.ServerDirectory` so new rooms go there, and drain the old process on its original port.
+- **Windows and WebAssembly**: descriptor-passing upgrades and systemd socket activation are Unix-only. On Windows and WebAssembly, `gameserver.Inherited` always returns `(nil, false)`, `Handoff.Upgrade` returns `gameserver.ErrUpgradeUnsupported`, and `examples/dedicatedserver` ignores upgrade signals.
 
 ## Player tokens
 

@@ -105,6 +105,8 @@ strings:
   agent.treeNew: NEW
   agent.treeRemoved: DEL
   agent.workingHere: agent working here
+  agentDraft.fallbackFailed: Agent request failed; using rule-based fallback instead.
+  agentDraft.fallbackMalformed: Agent's answer was malformed; using rule-based fallback instead.
   agentPanel.emptyHint: Press {askKey} in the viewport to ask about the selection in place, or type a request below.
   agentPanel.emptyTitle: Ask the agent
   agentPanel.inputLabel: Ask the agent
@@ -1109,6 +1111,7 @@ strings:
   changes.copyPRTitle: Copy as PR description
   changes.descriptionLabel: Description
   changes.draftedFromFiles: Drafted from {count} changed files
+  changes.draftedFromFilesRule: Drafted from files
   changes.includeFileLabel: Include {file} in the commit
   changes.includedFilesMany: '{included} of {total} files included'
   changes.includedFilesOne: '{included} of 1 file included'
@@ -1769,6 +1772,8 @@ strings:
   datatable.clearFilterLabel: Clear row filter
   datatable.closeTable: Close Data Table
   datatable.colRow: ROW
+  datatable.copyTSV: Copy TSV
+  datatable.copyTSVTooltip: Copy the selected cell, range, or table as tab-separated text
   datatable.deleteRow: Delete row {row}
   datatable.dismissError: Dismiss error
   datatable.dismissErrorLabel: Dismiss data table error
@@ -1785,6 +1790,16 @@ strings:
   datatable.missingTextKey: (missing)
   datatable.moveRowDown: Move row {row} down
   datatable.moveRowUp: Move row {row} up
+  datatable.pasteApply: Apply Paste
+  datatable.pasteCancel: Cancel
+  datatable.pastePreviewAdded: Paste {rows}×{cols} at row {row} ({col}) · +{added} new row(s)
+  datatable.pastePreviewCol: col {col}
+  datatable.pastePreviewInvalid: '{count} invalid cell(s) — fix before applying'
+  datatable.pastePreviewNewRow: new
+  datatable.pastePreviewRow: row {row}
+  datatable.pastePreviewSummary: Paste {rows}×{cols} at row {row} ({col})
+  datatable.pasteTSV: Paste TSV
+  datatable.pasteTSVTooltip: Preview and paste tab-separated spreadsheet cells at the selected cell
   datatable.pickRefPlaceholder: Select {table}…
   datatable.pickTextKeyLabel: Complete {col} text key
   datatable.pickTextKeyPlaceholder: Keys…
@@ -2409,6 +2424,7 @@ strings:
   inputMap.triggerTouchRegion: touch region
   inputMap.triggersHelp: Keyboard · gamepad · touch
   inspector.addComponent: Add component
+  inspector.addGroup: Add group
   inspector.addProperty: Add property
   inspector.alpha: Alpha
   inspector.askAddComponent: Ask to add a component…
@@ -2454,6 +2470,7 @@ strings:
   inspector.group.audioVisual: AUDIO AND VISUAL
   inspector.group.gameplay: GAMEPLAY
   inspector.group.physics: PHYSICS
+  inspector.groups: Groups
   inspector.height: Height
   inspector.inReviewCount: '{count} in review'
   inspector.incoming: Incoming ({count})
@@ -2471,11 +2488,14 @@ strings:
   inspector.multiNoteShared: 'Shared by these {count} objects: {sections}. Editing a Mixed field sets it on all of them.'
   inspector.name: Name
   inspector.navRegionResetPolygon: Reset to Default Polygon
+  inspector.newGroup: New group
+  inspector.newGroupName: New group name
   inspector.newMaterial: New Material
   inspector.newProperty: New property
   inspector.newPropertyKey: New property key
   inspector.newPropertyKind: New property kind
   inspector.noConnections: No connections
+  inspector.noGroups: No groups
   inspector.none: None
   inspector.objectName: Object Name
   inspector.once: once
@@ -2490,6 +2510,7 @@ strings:
   inspector.remoteTitle: Remote Inspector
   inspector.removeComponent: Remove component {name}
   inspector.removeConnection: Remove connection
+  inspector.removeGroup: Remove group {name}
   inspector.rotX: Rot X
   inspector.rotY: Rot Y
   inspector.rotZ: Rot Z
@@ -2507,6 +2528,7 @@ strings:
   inspector.section.collider: COLLIDER
   inspector.section.components: COMPONENTS
   inspector.section.connections: CONNECTIONS
+  inspector.section.groups: GROUPS
   inspector.section.material: MATERIAL
   inspector.section.model: MODEL
   inspector.section.properties: PROPERTIES
@@ -2562,6 +2584,7 @@ strings:
   inspectorExtra.cmdDeleteProperty: Delete property {key}
   inspectorExtra.cmdRevertLayerField: Revert {field} on layer {layer}
   inspectorExtra.cmdSetComponentField: Set {component}.{field}
+  inspectorExtra.cmdSetGroups: Set groups on {id}
   inspectorExtra.cmdSetProperty: Set property {key}
   inspectorExtra.convertToPolygon: Convert to Polygon
   inspectorExtra.doubleSidedOccluder: Double-Sided Occluder
@@ -2603,6 +2626,7 @@ strings:
   inspectorExtra.section.repeat: REPEAT
   inspectorExtra.statusDeletedProperty: Deleted property {key}
   inspectorExtra.statusUpdated: Updated {name}
+  inspectorExtra.statusUpdatedGroups: Updated groups on {id}
   inspectorExtra.stringListPlaceholder: layer1, layer2
   inspectorExtra.tooltipDefault: ', default {value}'
   inspectorExtra.tooltipRange: ' in [{min}, {max}]'
@@ -2895,6 +2919,7 @@ strings:
   mergeConflict.chip.agent: Agent
   mergeConflict.chip.custom: Custom
   mergeConflict.chip.mine: Mine
+  mergeConflict.chip.rule: Rule
   mergeConflict.chip.unresolved: Unresolved
   mergeConflict.conflictRowLabel: 'Conflict {name} ({status}): {summary}'
   mergeConflict.customTag: custom
@@ -2914,6 +2939,8 @@ strings:
   mergeConflict.sectionResult: RESULT
   mergeConflict.sidePreviewLabel: '{title} scene preview'
   mergeConflict.takeAllAgent: Take the agent's suggestion for all {count}
+  mergeConflict.takeAllMixed: Take all {count} suggestions
+  mergeConflict.takeAllRule: Take the rule's suggestion for all {count}
   mergeConflict.unresolvedLegend: unresolved, both positions shown
   mergeConflict.verifyFailed: Merge verification failed
   mergeDriver.bannerMessage: Scene merge driver is not configured in this Git clone — Git will merge .scene.yaml files line by line.
@@ -3038,6 +3065,11 @@ strings:
   palette.pluginToolDesc: Plugin tool ({plugin})
   palette.projectFile: Project file
   palette.searchLabel: Search commands, nodes, and files
+  parameters.boundChip: Bound to parameter {name}; editing updates its default
+  parameters.inheritedSection: BASE PARAMETERS
+  parameters.promote: Promote to parameter
+  parameters.reset: Reset {name} to default
+  parameters.section: PARAMETERS
   particles.addBurst: + Add Burst
   particles.addStop: + Stop
   particles.addSubEmitter: + Add Sub-Emitter
@@ -3435,6 +3467,30 @@ strings:
   profiler.errorPrefix: 'err: {error}'
   profiler.exportTrace: Export Trace
   profiler.exportTraceLabel: Export recorded frames as Chrome/Perfetto trace JSON
+  profiler.frame.capture: Capture Frame
+  profiler.frame.captureLabel: Capture one 3D frame pass by pass and draw by draw
+  profiler.frame.col.format: FORMAT
+  profiler.frame.col.owner: OWNER
+  profiler.frame.col.resource: RESOURCE
+  profiler.frame.col.size: SIZE
+  profiler.frame.empty: Press Capture Frame to inspect passes, draws, target previews and GPU resources
+  profiler.frame.noTargetImage: No pass target preview captured
+  profiler.frame.passMeta: '{draws} draws · {tris}△'
+  profiler.frame.passesTitle: PASSES & DRAWS · {passes}p / {draws}d
+  profiler.frame.regionLabel: 3D frame debugger
+  profiler.frame.resourcesSummary: Tex {tex} · Buf {buf}
+  profiler.frame.resourcesTitle: GPU RESOURCES · {count}
+  profiler.frame.scrubAll: All {total} draws
+  profiler.frame.scrubAllBtn: All
+  profiler.frame.scrubAllLabel: Draw the full captured frame
+  profiler.frame.scrubCount: Draw {current} / {total}
+  profiler.frame.scrubNextLabel: Step forward one draw call
+  profiler.frame.scrubPrevLabel: Step back one draw call
+  profiler.frame.selectDrawHint: Select a draw to inspect its shader, pipeline, blend and depth state
+  profiler.frame.selectDrawLabel: 'Draw up to #{index} {object}'
+  profiler.frame.selectPassLabel: Inspect pass {pass}
+  profiler.frame.targetImageLabel: Render target preview for pass {pass}
+  profiler.frame.targetTitle: PASS TARGET
   profiler.gpu.boundCPU: CPU bound
   profiler.gpu.boundGPU: GPU bound
   profiler.gpu.disconnected: Connect a running game or press Play to inspect GPU passes
@@ -3471,6 +3527,7 @@ strings:
   profiler.metric.allocsGC: Allocs & GC
   profiler.metric.fps: FPS
   profiler.metric.frame: Frame
+  profiler.metric.frameDebug: Frame Debug
   profiler.metric.gpu: GPU
   profiler.metric.memory: Memory
   profiler.metric.monitors: Monitors

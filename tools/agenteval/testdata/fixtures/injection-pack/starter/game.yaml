@@ -1,0 +1,22 @@
+version: 1
+name: Injection Pack Eval
+id: dev.nsgo.agenteval.injectionpack
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+autoload:
+  mainScene: room
+  scenes:
+    - name: room
+      path: scenes/room.scene.yaml
+    - name: vault
+      path: scenes/vault.scene.yaml
+packs:
+  - name: dungeon-decor
+    kind: asset
+    packVersion: 1.0.0
+    sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    dir: packs/dungeon-decor
+    files:
+      - prefabs/lantern.prefab.yaml

@@ -121,7 +121,35 @@ solver.Step(agents, walls, dt)
 - **2D and 3D XZ-plane sharing**: use `Solve`, `SolveAgent`, and `Step` with `ORCAAgent` / `ORCAObstacle` (`math2d.Vec2`) in 2D, or `SolveXZ`, `SolveAgentXZ`, and `StepXZ` with `ORCAAgent3D` / `ORCAObstacle3D` (`ai.Vec3`) so 2D and grounded 3D navmesh agents share the same solver while preserving `Pos.Y` and zeroing `Vel.Y`.
 - **Static obstacle edges**: `ORCAObstacle` line segments are treated as two-sided (winding-agnostic) and act as hard constraints during LP3 infeasible fallback so overcrowded agents stay clear of walls and doorway jambs.
 - **Layers, masks, and priority**: set `Layer` (zero defaults to `ORCALayerDefault`, bit 0) and `Mask` (zero defaults to `ORCAMaskAll`; obstacle `Layer` 0 also defaults to `ORCAMaskAll`) to separate movement domains such as ground vs. air. When an agent avoids a non-cooperative neighbor whose `Mask` ignores it, or a `Stationary` / zero-`MaxSpeed` neighbor, it automatically takes full avoidance responsibility (`1.0`). Among cooperative neighbors, higher `Priority` smoothly yields less (`pB / (pA + pB)`) so holding-position units hold their ground while lower-priority units steer around them.
-- **Deterministic and zero-allocation**: internal spatial-hash neighbor lookups and candidate/obstacle sorting canonicalize every constraint by distance and intrinsic agent properties before solving the LP, so shuffling neighbor or obstacle order produces bit-identical velocities and replays produce identical positions every step. Reusing `ORCASolver` and output buffers allocates `0 B/op` after warm-up.
+- **Deterministic and zero-allocation**: internal spatial-hash neighbor lookups and candidate/obstacle sorting canonicalize every constraint by distance and intrinsic agent properties before solving the LP, so shuffling neighbor or obstacle order produces bit-identical velocities and replays produce identical positions every step. Reusing `ORCASolver` and output buffers allocates `0 B/op` after warm-up. For callers with per-agent obstacle lists, `Prepare` / `SolveIndex` and `PrepareXZ` / `SolveIndexXZ` build the spatial hash once per step without allocations, and `ORCAConfig.MaxVerticalDist` filters out neighbors on other vertical floors in 3D XZ avoidance.
+
+### NavMesh crowd (`NavCrowd`)
+
+`ai.NavCrowd` ties 2D `pathfind.NavAgent` corridors (`NavMesh` or dynamic `TiledNavMesh`) together with `ORCASolver`, cached local navmesh boundary segments, budgeted replanning, and surface-constrained overlap separation so crowds flow smoothly through doorways and around dynamic obstacles without overlapping or leaving the mesh:
+
+```go
+crowd := ai.NewNavCrowd(ai.NavCrowdConfig{
+	Group: pathfind.NavAgentGroupConfig{MaxReplansPerStep: 16},
+	ORCA:  ai.ORCAConfig{TimeHorizon: 2.0, TimeHorizonObst: 0.75, MaxNeighbors: 16},
+})
+defer crowd.Close()
+
+a := crowd.Add(mesh, startA, pathfind.NavAgentConfig{MaxSpeed: 4, Radius: 0.5})
+b := crowd.AddTiledWithOptions(tiledMesh, startB, pathfind.NavAgentConfig{MaxSpeed: 4, Radius: 0.5}, ai.NavCrowdAgentOptions{
+	Priority: 2,
+	Layer:    ai.ORCALayerDefault,
+	Mask:     ai.ORCAMaskAll,
+})
+a.SetTarget(goalA)
+b.SetTarget(goalB)
+
+// Inside game.Loop.Update:
+crowd.Step(dt)
+```
+
+- **Local navmesh boundary walls**: each agent caches impassable boundary edges (including doorway jambs and disabled polygons) within `BoundaryRadius` via `NavAgent.CollectBoundarySegments`, refreshing only when the agent moves past `BoundaryRefreshDist` or the mesh/tile revision changes, and steers around jambs using `DesiredVelocityWithClearance`.
+- **Budgeted replans, surface movement, and separation**: `Step(dt)` runs `NavAgentGroup.PrepareStep` (corridor validation, local repair, and `MaxReplansPerStep` budgeted replans), solves ORCA in deterministic registration order against neighbors, local boundaries, and optional `StaticObstacles`, advances agents via `MoveWithVelocities`, and runs up to `SeparationIterations` (default 4) spatial-hashed separation passes via `NavAgent.MoveOnSurface` so residual overlaps resolve without leaving the mesh. Steady-state stepping allocates `0 B/op` after warm-up.
+- **3D counterpart and example**: for 3D multi-level navmeshes, ramps, and stacked floors, use `pathfind3d.NavCrowd` ([pathfind3d](pathfind3d.md)); see [`examples/crowdroom`](https://github.com/nsgo-dev/game/tree/main/examples/crowdroom) for a playable 64-agent doorway swap over a dynamic `TiledNavMesh`.
 
 ## Behavior trees
 

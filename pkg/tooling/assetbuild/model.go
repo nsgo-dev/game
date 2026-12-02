@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io/fs"
 	"net/url"
 	"os"
@@ -16,13 +19,15 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/project"
 )
 
 // modelSettings is what a model target's key covers: the settings it packs with, after its model's import settings are applied.
 type modelSettings struct {
-	Scale      float64
-	Animations bool
+	Scale         float64
+	Animations    bool
+	TextureFormat string
 }
 
 func (b *Builder) model(t project.ModelTarget) (prepared, error) {
@@ -40,8 +45,11 @@ func (b *Builder) model(t project.ModelTarget) (prepared, error) {
 		if settings.Model.Animations != nil {
 			t.Animations = settings.Model.Animations
 		}
+		if settings.Model.TextureFormat != "" {
+			t.TextureFormat = settings.Model.TextureFormat
+		}
 	}
-	ms := modelSettings{Scale: t.Scale, Animations: true}
+	ms := modelSettings{Scale: t.Scale, Animations: true, TextureFormat: t.TextureFormat}
 	if ms.Scale == 0 {
 		ms.Scale = 1
 	}
@@ -63,6 +71,7 @@ func (b *Builder) model(t project.ModelTarget) (prepared, error) {
 		return prepared{}, fmt.Errorf("%s: %w", t.In, err)
 	}
 	files := map[string][]byte{}
+	imgSettings := map[string]*importsettings.Image{}
 	for _, uri := range externalURIs(doc) {
 		rel, err := resolveModelURI(t.In, uri)
 		if err != nil {
@@ -78,11 +87,42 @@ func (b *Builder) model(t project.ModelTarget) (prepared, error) {
 		files[uri] = fd
 		k.input(rel, fd)
 	}
+	if ms.TextureFormat != "" {
+		for _, uri := range externalImageURIs(doc) {
+			if _, seen := imgSettings[uri]; seen {
+				continue
+			}
+			rel, err := resolveModelURI(t.In, uri)
+			if err != nil {
+				return prepared{}, fmt.Errorf("%s: %w", t.In, err)
+			}
+			im, imSc, err := b.imageSettings(rel)
+			if err != nil {
+				return prepared{}, err
+			}
+			if im != nil {
+				if b.readers[path.Clean(rel)]&readByAtlas == 0 {
+					if err := rejectAtlasImageSettings(rel, im, "a model target encodes the whole image"); err != nil {
+						return prepared{}, err
+					}
+				}
+				if im.Format != "" {
+					if err := project.ValidateModelTextureFormat(im.Format); err != nil {
+						return prepared{}, fmt.Errorf("%s: model texture %s (KHR_texture_basisu): %w", importsettings.Path(rel), rel, err)
+					}
+				}
+				imgSettings[uri] = im
+			}
+			if imSc != nil {
+				k.input(importsettings.Path(rel), imSc)
+			}
+		}
+	}
 	if sc != nil {
 		k.input(importsettings.Path(t.In), sc)
 	}
 	return prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
-		out, err := packGLB(data, files, ms)
+		out, err := packGLB(data, files, ms, imgSettings)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", t.In, err)
 		}
@@ -187,6 +227,17 @@ func externalURIs(doc map[string]any) []string {
 	return uris
 }
 
+// externalImageURIs returns the external file URIs of the model's images, in document order.
+func externalImageURIs(doc map[string]any) []string {
+	var uris []string
+	for _, item := range objects(doc["images"]) {
+		if uri, ok := item["uri"].(string); ok && !strings.HasPrefix(uri, "data:") {
+			uris = append(uris, uri)
+		}
+	}
+	return uris
+}
+
 // resolveModelURI returns the slash-separated path, relative to the project root, of the file uri names relative to the model at model. A URI with a scheme, an absolute path, or one that leaves the project is refused.
 func resolveModelURI(model, uri string) (string, error) {
 	p, err := url.PathUnescape(uri)
@@ -269,8 +320,58 @@ func align(buf []byte, n int) []byte {
 	return buf
 }
 
-// packGLB packs the model in data, a .gltf or .glb file, into one GLB file: the buffers it holds or names are merged into the GLB's binary chunk and the images it names are embedded in it, files holding what data names by relative URI. With s.Scale other than 1 each root node of a scene is put under a new node scaled by it, one per root however many scenes list it, and with s.Animations false the animations are left out. The JSON keeps every other property, extensions and extras included, in sorted key order.
-func packGLB(data []byte, files map[string][]byte, s modelSettings) ([]byte, error) {
+// classifyModelImageSRGB reports whether each image index in parsedDoc should be encoded as sRGB (true for baseColor/emissive slots, false for linear data slots such as normal, metallicRoughness, occlusion, clearcoat and transmission). Images referenced by no linear slot default to sRGB.
+func classifyModelImageSRGB(doc *gltf.Document) []bool {
+	srgb := make([]bool, len(doc.Images))
+	seenLinear := make([]bool, len(doc.Images))
+	seenSRGB := make([]bool, len(doc.Images))
+	mark := func(ref *gltf.TextureRef, isSRGB bool) {
+		if ref == nil || ref.TextureIndex < 0 || ref.TextureIndex >= len(doc.Textures) {
+			return
+		}
+		imgIdx := doc.Textures[ref.TextureIndex].ImageIndex()
+		if imgIdx < 0 || imgIdx >= len(doc.Images) {
+			return
+		}
+		if isSRGB {
+			seenSRGB[imgIdx] = true
+		} else {
+			seenLinear[imgIdx] = true
+		}
+	}
+	for _, m := range doc.Materials {
+		mark(m.BaseColorTexture, true)
+		mark(m.EmissiveTexture, true)
+		mark(m.MetallicRoughnessTexture, false)
+		mark(m.NormalTexture, false)
+		mark(m.OcclusionTexture, false)
+		if m.Clearcoat != nil {
+			mark(m.Clearcoat.Texture, false)
+			mark(m.Clearcoat.RoughnessTexture, false)
+			mark(m.Clearcoat.NormalTexture, false)
+		}
+		if m.Transmission != nil {
+			mark(m.Transmission.Texture, false)
+		}
+	}
+	for i := range srgb {
+		srgb[i] = seenSRGB[i] || !seenLinear[i]
+	}
+	return srgb
+}
+
+func appendStringUnique(doc map[string]any, key, value string) {
+	arr, _ := doc[key].([]any)
+	for _, v := range arr {
+		if s, ok := v.(string); ok && s == value {
+			return
+		}
+	}
+	doc[key] = append(arr, value)
+}
+
+// packGLB packs the model in data, a .gltf or .glb file, into one GLB file: the buffers it holds or names are merged into the GLB's binary chunk and the images it names are embedded in it, files holding what data names by relative URI. When s.TextureFormat is non-empty (such as "uastc"), PNG and JPEG images are transcoded into KTX2 containers using KHR_texture_basisu, following each external image's sidecar settings in imgSettings when present. With s.Scale other than 1 each root node of a scene is put under a new node scaled by it, one per root however many scenes list it, and with s.Animations false the animations are left out. The JSON keeps every other property, extensions and extras included, in sorted key order.
+func packGLB(data []byte, files map[string][]byte, s modelSettings, imgSettings map[string]*importsettings.Image) ([]byte, error) {
 	resolve := func(uri string) ([]byte, error) {
 		if strings.HasPrefix(uri, "data:") {
 			d, _, err := dataURI(uri)
@@ -282,7 +383,8 @@ func packGLB(data []byte, files map[string][]byte, s modelSettings) ([]byte, err
 		return nil, fmt.Errorf("URI %q was not read", uri)
 	}
 	// Loading the model first reports what is wrong with it in the terms of a glTF loader, with the field at fault.
-	if _, err := gltf.Load(data, resolve); err != nil {
+	parsedDoc, err := gltf.Load(data, resolve)
+	if err != nil {
 		return nil, err
 	}
 	doc, glbBin, err := decodeModel(data)
@@ -324,13 +426,37 @@ func packGLB(data []byte, files map[string][]byte, s modelSettings) ([]byte, err
 	}
 
 	views := objects(doc["bufferViews"])
-	for _, img := range objects(doc["images"]) {
-		uri, ok := img["uri"].(string)
-		if !ok {
+	imageSRGB := classifyModelImageSRGB(parsedDoc)
+	ktx2Images := map[int]bool{}
+	for idx, img := range objects(doc["images"]) {
+		uri, hasURI := img["uri"].(string)
+		mime, _ := img["mimeType"].(string)
+		if !hasURI {
+			if s.TextureFormat == "" {
+				continue
+			}
+			// Embedded bufferView image: convert to KTX2 when not already KTX2.
+			id, err := parsedDoc.ImageBytes(idx)
+			if err != nil {
+				return nil, fmt.Errorf("images[%d]: %w", idx, err)
+			}
+			if strings.EqualFold(mime, "image/ktx2") || bytes.HasPrefix(id, ktx2.Identifier[:]) {
+				ktx2Images[idx] = true
+				continue
+			}
+			encoded, err := encodeModelImageKTX2(id, s.TextureFormat, imageSRGB[idx], nil)
+			if err != nil {
+				return nil, fmt.Errorf("images[%d]: %w", idx, err)
+			}
+			bin = align(bin, 4)
+			views = append(views, map[string]any{"buffer": json.Number("-1"), "byteOffset": json.Number(fmt.Sprint(len(bin))), "byteLength": json.Number(fmt.Sprint(len(encoded)))})
+			bin = append(bin, encoded...)
+			img["bufferView"] = json.Number(fmt.Sprint(len(views) - 1))
+			img["mimeType"] = "image/ktx2"
+			ktx2Images[idx] = true
 			continue
 		}
 		var id []byte
-		mime, _ := img["mimeType"].(string)
 		if strings.HasPrefix(uri, "data:") {
 			var mt string
 			if id, mt, err = dataURI(uri); err != nil {
@@ -352,12 +478,59 @@ func packGLB(data []byte, files map[string][]byte, s modelSettings) ([]byte, err
 		if mime == "" {
 			return nil, fmt.Errorf("image %q has no media type; set mimeType in the model", uri)
 		}
+		if s.TextureFormat != "" {
+			if strings.EqualFold(mime, "image/ktx2") || bytes.HasPrefix(id, ktx2.Identifier[:]) {
+				ktx2Images[idx] = true
+			} else {
+				var im *importsettings.Image
+				if !strings.HasPrefix(uri, "data:") {
+					im = imgSettings[uri]
+				}
+				encoded, err := encodeModelImageKTX2(id, s.TextureFormat, imageSRGB[idx], im)
+				if err != nil {
+					return nil, fmt.Errorf("images[%d] (%s): %w", idx, uri, err)
+				}
+				id = encoded
+				mime = "image/ktx2"
+				ktx2Images[idx] = true
+			}
+		}
 		bin = align(bin, 4)
 		views = append(views, map[string]any{"buffer": json.Number("-1"), "byteOffset": json.Number(fmt.Sprint(len(bin))), "byteLength": json.Number(fmt.Sprint(len(id)))})
 		bin = append(bin, id...)
 		img["bufferView"] = json.Number(fmt.Sprint(len(views) - 1))
 		img["mimeType"] = mime
 		delete(img, "uri")
+	}
+
+	if len(ktx2Images) > 0 {
+		usedBasis := false
+		for _, tex := range objects(doc["textures"]) {
+			exts, _ := tex["extensions"].(map[string]any)
+			_, hasBasis := exts["KHR_texture_basisu"]
+			if hasBasis {
+				usedBasis = true
+			}
+			src, err := intField(tex, "source", -1)
+			if err != nil {
+				continue
+			}
+			if src >= 0 && ktx2Images[src] {
+				if !hasBasis {
+					if exts == nil {
+						exts = map[string]any{}
+						tex["extensions"] = exts
+					}
+					exts["KHR_texture_basisu"] = map[string]any{"source": json.Number(fmt.Sprint(src))}
+					usedBasis = true
+				}
+				delete(tex, "source")
+			}
+		}
+		if usedBasis {
+			appendStringUnique(doc, "extensionsUsed", "KHR_texture_basisu")
+			appendStringUnique(doc, "extensionsRequired", "KHR_texture_basisu")
+		}
 	}
 
 	// index maps each old buffer to its new one: the binary chunk's buffer 0 for a merged buffer, its own entry after it for one without data.
@@ -485,6 +658,43 @@ func packGLB(data []byte, files map[string][]byte, s modelSettings) ([]byte, err
 		return nil, fmt.Errorf("packed GLB does not load: %w", err)
 	}
 	return glb, nil
+}
+
+// encodeModelImageKTX2 decodes a PNG or JPEG image from raw and encodes it as a KTX2 container for KHR_texture_basisu, applying optional image sidecar overrides.
+func encodeModelImageKTX2(raw []byte, defaultFormat string, defaultSRGB bool, im *importsettings.Image) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("decode image: %w", err)
+	}
+	fmtName := defaultFormat
+	mipmaps := true
+	srgb := defaultSRGB
+	var kvd map[string]string
+	if im != nil {
+		if im.Format != "" {
+			fmtName = im.Format
+		}
+		if im.Mipmaps != nil {
+			mipmaps = *im.Mipmaps
+		}
+		if im.SRGB != nil {
+			srgb = *im.SRGB
+		}
+		if im.Filter != "" {
+			kvd = map[string]string{importsettings.FilterKey: im.Filter}
+		}
+	}
+	format, err := ktx2.ParseFormat(fmtName)
+	if err != nil {
+		return nil, err
+	}
+	return ktx2.Encode(img, ktx2.Options{
+		Format:           format,
+		Mipmaps:          mipmaps,
+		SRGB:             srgb,
+		Supercompression: ktx2.SupercompressionZLIB,
+		KVD:              kvd,
+	})
 }
 
 // toAny returns objs as a JSON array.

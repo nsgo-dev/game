@@ -1,15 +1,14 @@
-import { type KeyboardEvent, useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { examples, sources } from 'virtual:playground'
 import { CopyCommand } from '../components/CopyCommand'
 import { Icon } from '../components/Icon'
 import { LocaleLink } from '../components/LocaleLink'
 import { PLAYGROUND_BUILDS, type PlaygroundId, playgroundEntry } from '../content/playground'
 import { SHOWCASE_ENTRIES, type ShowcaseEntry } from '../content/showcase'
-import type { PlaygroundExample, PlaygroundSource } from '../content/types'
+import type { PlaygroundExample, PlaygroundFile, PlaygroundSource } from '../content/types'
 import { type Copy, copies } from '../copy'
 import { type Lang, pageHead, useLang } from '../i18n'
 import { GITHUB_URL } from '../links'
-import { initialPlaygroundRunState, playgroundShareURL, restartPlaygroundRun, startPlaygroundRun } from './playgroundState'
 import {
   createMobilePlayState,
   enterMobilePlay,
@@ -26,8 +25,22 @@ import {
   shouldShowRotatePrompt,
   tryUnlockOrientation,
 } from './playgroundMobile'
+import {
+  OVERLAY_POST_TYPE,
+  type OverlayHostWindow,
+  parsePlaygroundStatusMessage,
+  playgroundOverlayUrl,
+  registerPlaygroundOverlay,
+  statusErrorToLoadError,
+} from './playgroundOverlay'
+import { buildPlaygroundShareURL, decodePlaygroundShareHash, diffEditableFiles } from './playgroundShare'
+import { initialPlaygroundRunState, playgroundShareURL } from './playgroundState'
+import { formatLoadError, type PlaygroundLoadError, validatePlaygroundYAML } from './playgroundValidate'
 
-// The playground runs each example's web build, made ahead by scripts/build-playground.ts, in a frame beside its source. Nothing is compiled in the browser: to change an example, its page shows how to run it with the dev server, which rebuilds and reloads it on each save.
+// The playground runs each example's prebuilt web target in a same-origin frame beside its files.
+// Editable YAML files (vars.yaml, game.yaml, controls.touch.yaml) are validated against their
+// published JSON Schemas in the browser, delivered into the frame through an overlay before
+// startup, and shareable via compressed URL fragments. Editing Go code still uses the local dev server.
 
 type PlaygroundCopy = Copy['playground']
 
@@ -56,6 +69,16 @@ const buildUrl = (id: PlaygroundId) => `${import.meta.env.BASE_URL}${PLAYGROUND_
 const sourceUrl = (id: PlaygroundId, file: string) => `${GITHUB_URL}/blob/main/examples/${id}/${file}`
 
 const totalLines = (example: PlaygroundExample) => example.files.reduce((sum, file) => sum + file.lines, 0)
+
+function recordsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const k of keysA) {
+    if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false
+  }
+  return true
+}
 
 export function PlaygroundIndex() {
   const lang = useLang()
@@ -124,11 +147,8 @@ export function PlaygroundExamplePage({ example }: { example: PlaygroundExample 
         <h1>{name}</h1>
         <p>{entry.description[lang]}</p>
       </header>
-      {/* Keyed by the example, so moving to another starts with its own stopped game and first file. */}
-      <div className="playground__body" key={example.id}>
-        <Stage example={example} name={name} copy={copy} />
-        <SourcePane example={example} copy={copy} />
-      </div>
+      {/* Keyed by the example, so moving to another resets the run, edits, and selected tab cleanly. */}
+      <PlaygroundWorkspace key={example.id} example={example} name={name} copy={copy} />
       <section className="playground__local" aria-labelledby="playground-local-title">
         <h2 id="playground-local-title">{copy.local.title}</h2>
         <p>{copy.local.body}</p>
@@ -142,17 +162,269 @@ export function PlaygroundExamplePage({ example }: { example: PlaygroundExample 
   )
 }
 
-// Stage loads the game only when asked, since its WebAssembly is megabytes, and restarts it by loading its frame again. On coarse pointers it offers a mobile play mode that uses native fullscreen when available and falls back to a fixed full-viewport overlay where element fullscreen is unavailable, locking page scroll while playing and prompting to rotate when the example expects another orientation.
-function Stage({ example, name, copy }: { example: PlaygroundExample; name: string; copy: PlaygroundCopy }) {
-  // run counts the starts, 0 before the first; each remounts the frame.
+function PlaygroundWorkspace({ example, name, copy }: { example: PlaygroundExample; name: string; copy: PlaygroundCopy }) {
+  const [source, setSource] = useState<PlaygroundSource | null>(null)
+  const [defaults, setDefaults] = useState<Record<string, string>>({})
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [selected, setSelected] = useState(0)
   const [runState, setRunState] = useState(initialPlaygroundRunState)
-  const run = runState.run
+  const [activeToken, setActiveToken] = useState<string | null>(null)
+  const [appliedEdits, setAppliedEdits] = useState<Record<string, string>>({})
+  const [errors, setErrors] = useState<PlaygroundLoadError[]>([])
+  const [shareNotice, setShareNotice] = useState<'invalid' | 'too-large' | null>(null)
+  const [shareCopied, setShareCopied] = useState(false)
+  const [jumpTarget, setJumpTarget] = useState<{ file: string; line: number; seq: number } | null>(null)
+  const frameRef = useRef<HTMLIFrameElement>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const editableFiles = useMemo(() => example.files.filter((f) => f.editable && f.schema), [example.files])
+  const editableNameSet = useMemo(() => new Set(editableFiles.map((f) => f.name)), [editableFiles])
+
+  // Load example sources and restore any shared YAML edits from the URL fragment.
+  useEffect(() => {
+    let live = true
+    void Promise.all([sources[example.id](), decodePlaygroundShareHash(window.location.hash, editableNameSet)]).then(([loaded, decoded]) => {
+      if (!live) return
+      const defs: Record<string, string> = {}
+      for (const file of loaded.files) {
+        if (file.editable && typeof file.text === 'string') defs[file.name] = file.text
+      }
+      const nextDrafts: Record<string, string> = { ...defs }
+      if (decoded.ok) {
+        for (const [fname, content] of Object.entries(decoded.edits)) {
+          if (Object.hasOwn(defs, fname)) nextDrafts[fname] = content
+        }
+        setShareNotice(null)
+      } else {
+        setShareNotice(decoded.error)
+      }
+      setSource(loaded)
+      setDefaults(defs)
+      setDrafts(nextDrafts)
+      if (decoded.file) {
+        const idx = example.files.findIndex((f) => f.name === decoded.file)
+        if (idx >= 0) setSelected(idx)
+      }
+    })
+    return () => {
+      live = false
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+    }
+  }, [example.id, example.files, editableNameSet])
+
+  // Listen for runtime overlay status/errors posted back from the same-origin iframe.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      if (!frameRef.current || event.source !== frameRef.current.contentWindow) return
+      const status = parsePlaygroundStatusMessage(event.data, example.id, activeToken)
+      if (!status) return
+      if (status.error) {
+        const loadErr = statusErrorToLoadError(status.error)
+        setErrors([loadErr])
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [example.id, activeToken])
+
+  const currentEdits = useMemo(() => diffEditableFiles(defaults, drafts), [defaults, drafts])
+  const editedFileSet = useMemo(() => new Set(Object.keys(currentEdits)), [currentEdits])
+  const hasEdits = editedFileSet.size > 0
+  const hasPendingEdits = runState.run > 0 && !recordsEqual(currentEdits, appliedEdits)
+  const hasActiveCustomYAML = runState.run > 0 && Object.keys(appliedEdits).length > 0
+
+  const syncHash = useCallback(
+    (fileName: string | undefined, edits: Record<string, string>) => {
+      if (Object.keys(edits).length === 0) {
+        window.history.replaceState(window.history.state, '', playgroundShareURL(window.location.href, fileName))
+        return
+      }
+      void buildPlaygroundShareURL(window.location.href, fileName, edits)
+        .then((nextUrl) => {
+          window.history.replaceState(window.history.state, '', nextUrl)
+        })
+        .catch(() => {
+          setShareNotice('too-large')
+        })
+    },
+    [],
+  )
+
+  const selectTab = useCallback(
+    (index: number) => {
+      setSelected(index)
+      const file = example.files[index]
+      if (file) syncHash(file.name, currentEdits)
+    },
+    [example.files, currentEdits, syncHash],
+  )
+
+  const updateDraft = useCallback((fileName: string, nextText: string) => {
+    setDrafts((prev) => ({ ...prev, [fileName]: nextText }))
+    setErrors((prev) => prev.filter((e) => e.file !== fileName))
+  }, [])
+
+  const validateAllEditable = useCallback((): PlaygroundLoadError[] => {
+    const allErrors: PlaygroundLoadError[] = []
+    for (const file of editableFiles) {
+      if (!file.schema) continue
+      const hasDraft = Object.hasOwn(drafts, file.name)
+      const hasDefault = Object.hasOwn(defaults, file.name)
+      if (!hasDraft && !hasDefault) continue
+      const text = hasDraft ? drafts[file.name]! : defaults[file.name]!
+      const fileErrors = validatePlaygroundYAML(file.name, file.schema, text)
+      allErrors.push(...fileErrors)
+    }
+    return allErrors
+  }, [editableFiles, drafts, defaults])
+
+  const runWithEdits = useCallback(
+    (mode: 'start' | 'restart'): boolean => {
+      const found = validateAllEditable()
+      if (found.length > 0) {
+        setErrors(found)
+        const first = found[0]!
+        const errTab = example.files.findIndex((f) => f.name === first.file)
+        if (errTab >= 0) setSelected(errTab)
+        if (first.line > 0) setJumpTarget({ file: first.file, line: first.line, seq: Date.now() })
+        return false
+      }
+
+      setErrors([])
+      setShareNotice(null)
+      const diff = diffEditableFiles(defaults, drafts)
+      const nextRun = runState.run === 0 && mode === 'start' ? 1 : runState.run + 1
+      const { token } = registerPlaygroundOverlay(window as OverlayHostWindow, example.id, nextRun, diff)
+      setActiveToken(token)
+      setAppliedEdits(diff)
+      setRunState({ run: nextRun })
+      syncHash(example.files[selected]?.name, diff)
+      return true
+    },
+    [validateAllEditable, defaults, drafts, runState.run, example.id, example.files, selected, syncHash],
+  )
+
+  const resetEdits = useCallback(() => {
+    setDrafts({ ...defaults })
+    setErrors([])
+    setShareNotice(null)
+    syncHash(example.files[selected]?.name, {})
+  }, [defaults, example.files, selected, syncHash])
+
+  const shareLink = useCallback(() => {
+    const fileName = example.files[selected]?.name
+    void buildPlaygroundShareURL(window.location.href, fileName, currentEdits)
+      .then(async (shareUrl) => {
+        setShareNotice(null)
+        window.history.replaceState(window.history.state, '', shareUrl)
+        try {
+          await navigator.clipboard?.writeText(shareUrl)
+        } catch {
+          // Clipboard permission may be unavailable in headless contexts; URL bar is still updated.
+        }
+        setShareCopied(true)
+        if (copyTimer.current) clearTimeout(copyTimer.current)
+        copyTimer.current = setTimeout(() => setShareCopied(false), 1800)
+      })
+      .catch(() => {
+        setShareNotice('too-large')
+      })
+  }, [example.files, selected, currentEdits])
+
+  const jumpToError = useCallback(
+    (err: PlaygroundLoadError) => {
+      const idx = example.files.findIndex((f) => f.name === err.file)
+      if (idx >= 0) setSelected(idx)
+      if (err.line > 0) setJumpTarget({ file: err.file, line: err.line, seq: Date.now() })
+    },
+    [example.files],
+  )
+
+  const onOverlayFrameLoaded = useCallback(() => {
+    if (!activeToken || !frameRef.current?.contentWindow) return
+    try {
+      frameRef.current.contentWindow.postMessage(
+        { type: OVERLAY_POST_TYPE, version: 1, token: activeToken, example: example.id, files: appliedEdits },
+        window.location.origin,
+      )
+    } catch {
+      // Ignore postMessage failures if iframe navigated away.
+    }
+  }, [activeToken, example.id, appliedEdits])
+
+  return (
+    <div className="playground__body">
+      <Stage
+        example={example}
+        name={name}
+        copy={copy}
+        run={runState.run}
+        frameRef={frameRef}
+        activeToken={activeToken}
+        hasActiveCustomYAML={hasActiveCustomYAML}
+        hasPendingEdits={hasPendingEdits}
+        onRunStart={() => runWithEdits('start')}
+        onRestart={() => runWithEdits('restart')}
+        onFrameLoaded={onOverlayFrameLoaded}
+      />
+      <SourcePane
+        example={example}
+        source={source}
+        drafts={drafts}
+        selected={selected}
+        editedFileSet={editedFileSet}
+        errors={errors}
+        run={runState.run}
+        hasEdits={hasEdits}
+        hasPendingEdits={hasPendingEdits}
+        shareNotice={shareNotice}
+        shareCopied={shareCopied}
+        jumpTarget={jumpTarget}
+        copy={copy}
+        onSelect={selectTab}
+        onEdit={updateDraft}
+        onRun={() => runWithEdits(runState.run === 0 ? 'start' : 'restart')}
+        onReset={resetEdits}
+        onShare={shareLink}
+        onJumpToError={jumpToError}
+      />
+    </div>
+  )
+}
+
+// Stage loads the game only when asked, since its WebAssembly is megabytes, and restarts it by loading its frame again with the active overlay token.
+function Stage({
+  example,
+  name,
+  copy,
+  run,
+  frameRef,
+  activeToken,
+  hasActiveCustomYAML,
+  hasPendingEdits,
+  onRunStart,
+  onRestart,
+  onFrameLoaded,
+}: {
+  example: PlaygroundExample
+  name: string
+  copy: PlaygroundCopy
+  run: number
+  frameRef: React.RefObject<HTMLIFrameElement | null>
+  activeToken: string | null
+  hasActiveCustomYAML: boolean
+  hasPendingEdits: boolean
+  onRunStart: () => boolean
+  onRestart: () => boolean
+  onFrameLoaded: () => void
+}) {
   const orientation = playgroundEntry(example.id).orientation
   const [mobile, dispatch] = useReducer(mobilePlayReducer, orientation, (pref) => createMobilePlayState(pref))
   const stage = useRef<HTMLElement>(null)
-  const frame = useRef<HTMLIFrameElement>(null)
   const frameTouchUnlock = useRef<(() => void) | null>(null)
-  const url = buildUrl(example.id)
+  const baseUrl = buildUrl(example.id)
+  const url = playgroundOverlayUrl(baseUrl, activeToken)
   const megabytes = (example.wasm / 1_000_000).toFixed(1)
   const active = isMobilePlayActive(mobile)
   const showRotate = shouldShowRotatePrompt(mobile)
@@ -160,27 +432,28 @@ function Stage({ example, name, copy }: { example: PlaygroundExample; name: stri
 
   // A game reads the keyboard only while its frame has the focus.
   const focus = useCallback(() => {
-    frame.current?.focus()
-    frame.current?.contentWindow?.focus()
-  }, [])
+    frameRef.current?.focus()
+    frameRef.current?.contentWindow?.focus()
+  }, [frameRef])
 
   const applyFrameTouchLock = useCallback(() => {
     frameTouchUnlock.current?.()
-    frameTouchUnlock.current = active ? lockFrameTouch(frame.current?.contentDocument) : null
-  }, [active])
+    frameTouchUnlock.current = active ? lockFrameTouch(frameRef.current?.contentDocument) : null
+  }, [active, frameRef])
 
   const onFrameLoad = useCallback(() => {
     focus()
     applyFrameTouchLock()
-  }, [focus, applyFrameTouchLock])
+    onFrameLoaded()
+  }, [focus, applyFrameTouchLock, onFrameLoaded])
 
   const startInline = () => {
-    setRunState(startPlaygroundRun)
+    if (!onRunStart()) return
     dispatch({ type: 'started' })
   }
 
   const enterPlay = () => {
-    setRunState(startPlaygroundRun)
+    if (!onRunStart()) return
     void enterMobilePlay(stage.current, document, window.screen, orientation).then(({ mode, orientationLocked }) => {
       dispatch({ type: 'enteredMode', mode, orientationLocked })
     })
@@ -275,13 +548,13 @@ function Stage({ example, name, copy }: { example: PlaygroundExample; name: stri
     .join(' ')
 
   return (
-    <section ref={stage} className={stageClasses} aria-label={name} data-play-mode={mobile.mode} data-orientation={orientation}>
+    <section ref={stage} className={stageClasses} aria-label={name} data-play-mode={mobile.mode} data-orientation={orientation} data-run={run}>
       {active && (
         <div className="playground__mobile-bar">
           <span className="playground__mobile-title">{name}</span>
           <div className="playground__mobile-actions">
             {run > 0 && (
-              <button type="button" className="btn btn--secondary playground__mobile-btn" onClick={() => setRunState(restartPlaygroundRun)}>
+              <button type="button" className="btn btn--secondary playground__mobile-btn" onClick={() => onRestart()}>
                 {copy.restart}
               </button>
             )}
@@ -294,7 +567,7 @@ function Stage({ example, name, copy }: { example: PlaygroundExample; name: stri
       )}
       <div className="playground__screen">
         {run > 0 ? (
-          <iframe key={run} ref={frame} className="playground__frame" src={url} title={copy.running(name)} allow="autoplay; fullscreen; gamepad" onLoad={onFrameLoad} />
+          <iframe key={run} ref={frameRef} className="playground__frame" src={url} title={copy.running(name)} allow="autoplay; fullscreen; gamepad" onLoad={onFrameLoad} />
         ) : example.built ? (
           <div className="playground__poster">
             {mobile.coarse ? (
@@ -333,7 +606,9 @@ function Stage({ example, name, copy }: { example: PlaygroundExample; name: stri
         )}
       </div>
       <div className="playground__bar">
-        <span className="playground__hint">{hint === 'touch' ? copy.touchHint : hint === 'keyboard' ? copy.focus : ''}</span>
+        <span className="playground__hint">
+          {hasPendingEdits ? copy.pendingChanges : hasActiveCustomYAML ? copy.customActive : hint === 'touch' ? copy.touchHint : hint === 'keyboard' ? copy.focus : ''}
+        </span>
         <div className="playground__actions">
           {mobile.coarse && example.built && (
             <button type="button" className="btn btn--primary" onClick={enterPlay}>
@@ -342,8 +617,8 @@ function Stage({ example, name, copy }: { example: PlaygroundExample; name: stri
             </button>
           )}
           {run > 0 && (
-              <button type="button" className="btn btn--secondary" onClick={() => setRunState(restartPlaygroundRun)}>
-              {copy.restart}
+            <button type="button" className={hasPendingEdits ? 'btn btn--primary' : 'btn btn--secondary'} onClick={() => onRestart()}>
+              {hasPendingEdits ? copy.applyAndRun : copy.restart}
             </button>
           )}
           {example.built && (
@@ -358,82 +633,248 @@ function Stage({ example, name, copy }: { example: PlaygroundExample; name: stri
   )
 }
 
-// fileFromHash is the file name an address's fragment names. A shared link can carry a fragment that is not valid percent-encoding, such as #%, and that names the fragment as written rather than failing the page.
-function fileFromHash(hash: string): string {
-  const raw = hash.slice(1)
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
-  }
-}
-
-// SourcePane shows the example's files as the home page's editor does, a tab each, loading their highlighted text once the page is up. The file shown is the address's fragment, such as #game.go, so a link can open the page on it.
-function SourcePane({ example, copy }: { example: PlaygroundExample; copy: PlaygroundCopy }) {
-  const [source, setSource] = useState<PlaygroundSource | null>(null)
-  const [selected, setSelected] = useState(0)
+function SourcePane({
+  example,
+  source,
+  drafts,
+  selected,
+  editedFileSet,
+  errors,
+  run,
+  hasEdits,
+  hasPendingEdits,
+  shareNotice,
+  shareCopied,
+  jumpTarget,
+  copy,
+  onSelect,
+  onEdit,
+  onRun,
+  onReset,
+  onShare,
+  onJumpToError,
+}: {
+  example: PlaygroundExample
+  source: PlaygroundSource | null
+  drafts: Record<string, string>
+  selected: number
+  editedFileSet: ReadonlySet<string>
+  errors: PlaygroundLoadError[]
+  run: number
+  hasEdits: boolean
+  hasPendingEdits: boolean
+  shareNotice: 'invalid' | 'too-large' | null
+  shareCopied: boolean
+  jumpTarget: { file: string; line: number; seq: number } | null
+  copy: PlaygroundCopy
+  onSelect: (index: number) => void
+  onEdit: (fileName: string, text: string) => void
+  onRun: () => boolean
+  onReset: () => void
+  onShare: () => void
+  onJumpToError: (err: PlaygroundLoadError) => void
+}) {
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const gutterRef = useRef<HTMLDivElement>(null)
   const files = example.files
 
-  useEffect(() => {
-    let live = true
-    void sources[example.id]().then((loaded) => {
-      if (live) setSource(loaded)
-    })
-    const fromHash = files.findIndex((file) => file.name === fileFromHash(window.location.hash))
-    if (fromHash >= 0) setSelected(fromHash)
-    return () => {
-      live = false
-    }
-  }, [example.id, files])
-
-  const select = (index: number) => {
-    setSelected(index)
-    const file = files[index]
-    // The router's state stays as it is: only the fragment changes, without a history entry or a scroll.
-    if (file) window.history.replaceState(window.history.state, '', playgroundShareURL(window.location.href, file.name))
-  }
-
-  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     if (!step) return
     event.preventDefault()
     const next = (selected + step + files.length) % files.length
-    select(next)
+    onSelect(next)
     tabs.current[next]?.focus()
   }
 
-  const current = files[selected]
-  const html = source?.files.find((file) => file.name === current?.name)?.html
+  const current: PlaygroundFile | undefined = files[selected]
+  const loadedFile = source?.files.find((file) => file.name === current?.name)
+  const isEditable = Boolean(current?.editable && current?.schema)
+  const draftText = current && isEditable ? (Object.hasOwn(drafts, current.name) ? drafts[current.name]! : (loadedFile?.text ?? '')) : ''
+  const errorLinesForCurrent = useMemo(() => {
+    const set = new Set<number>()
+    if (!current) return set
+    for (const err of errors) {
+      if (err.file === current.name && err.line > 0) set.add(err.line)
+    }
+    return set
+  }, [errors, current])
+
+  // Move cursor and scroll to the requested error line when jumpTarget updates.
+  useEffect(() => {
+    if (!jumpTarget || !current || jumpTarget.file !== current.name || !isEditable) return
+    const el = textareaRef.current
+    if (!el) return
+    const lines = draftText.split('\n')
+    const lineIdx = Math.max(0, Math.min(jumpTarget.line - 1, lines.length - 1))
+    let offset = 0
+    for (let i = 0; i < lineIdx; i++) offset += lines[i]!.length + 1
+    el.focus()
+    el.setSelectionRange(offset, offset + (lines[lineIdx]?.length ?? 0))
+    const lineHeight = parseFloat(window.getComputedStyle(el).lineHeight) || 20.8
+    el.scrollTop = Math.max(0, (lineIdx - 2) * lineHeight)
+    if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop
+  }, [jumpTarget, current, isEditable, draftText])
+
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      onRun()
+      return
+    }
+    if (event.key === 'Tab' && !event.shiftKey && current) {
+      event.preventDefault()
+      const el = event.currentTarget
+      const start = el.selectionStart
+      const end = el.selectionEnd
+      const next = `${draftText.slice(0, start)}  ${draftText.slice(end)}`
+      onEdit(current.name, next)
+      requestAnimationFrame(() => {
+        el.setSelectionRange(start + 2, start + 2)
+      })
+    }
+  }
+
+  const syncGutterScroll = () => {
+    if (gutterRef.current && textareaRef.current) {
+      gutterRef.current.scrollTop = textareaRef.current.scrollTop
+    }
+  }
+
+  const displayLineCount = isEditable && source ? Math.max(1, draftText.split('\n').length) : (current?.lines ?? 0)
+
   return (
     <section className="editor hud playground__source" aria-label={copy.source}>
-      <div className="editor__tabs" role="tablist" aria-label={copy.source} onKeyDown={onKey}>
-        {files.map((file, index) => (
-          <button
-            key={file.name}
-            ref={(element) => {
-              tabs.current[index] = element
-            }}
-            type="button"
-            role="tab"
-            id={`file-tab-${index}`}
-            className="editor__tab"
-            aria-selected={index === selected}
-            aria-controls="file-panel"
-            tabIndex={index === selected ? 0 : -1}
-            onClick={() => select(index)}
-          >
-            {file.name}
+      <div className="playground__toolbar">
+        <div className="playground__toolbar-meta">
+          {current && (
+            <span className={`playground__badge ${isEditable ? 'playground__badge--editable' : 'playground__badge--readonly'}`}>
+              {isEditable ? copy.editableBadge : copy.readOnlyBadge}
+            </span>
+          )}
+          {hasEdits && <span className="playground__edited-count">{copy.editedStatus(editedFileSet.size)}</span>}
+        </div>
+        <div className="playground__toolbar-actions">
+          {example.built && (
+            <button type="button" className="btn btn--primary playground__tool-btn" data-testid="playground-run" onClick={() => onRun()}>
+              <Icon name="play" size={12} />
+              {run > 0 && hasPendingEdits ? copy.applyAndRun : copy.run}
+            </button>
+          )}
+          <button type="button" className="btn btn--secondary playground__tool-btn" data-testid="playground-share" onClick={onShare}>
+            {shareCopied ? copy.shareCopied : copy.share}
           </button>
-        ))}
+          {hasEdits && (
+            <button type="button" className="btn btn--secondary playground__tool-btn" data-testid="playground-reset" onClick={onReset}>
+              {copy.reset}
+            </button>
+          )}
+        </div>
       </div>
-      {/* Focusable, so the keyboard scrolls its code. */}
-      <div className="editor__panel playground__code" role="tabpanel" id="file-panel" aria-labelledby={`file-tab-${selected}`} aria-busy={!html} tabIndex={0}>
-        {html ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <p className="playground__loading">{copy.loading}</p>}
+
+      <div className="editor__tabs" role="tablist" aria-label={copy.source} onKeyDown={onTabKey}>
+        {files.map((file, index) => {
+          const isMod = editedFileSet.has(file.name)
+          const hasErr = errors.some((e) => e.file === file.name)
+          const tabClass = [
+            'editor__tab',
+            file.editable ? 'editor__tab--editable' : '',
+            isMod ? 'editor__tab--modified' : '',
+            hasErr ? 'editor__tab--error' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+          return (
+            <button
+              key={file.name}
+              ref={(element) => {
+                tabs.current[index] = element
+              }}
+              type="button"
+              role="tab"
+              id={`file-tab-${index}`}
+              className={tabClass}
+              aria-selected={index === selected}
+              aria-controls="file-panel"
+              tabIndex={index === selected ? 0 : -1}
+              onClick={() => onSelect(index)}
+            >
+              {file.name}
+              {isMod && <span className="editor__dot" aria-hidden="true" />}
+            </button>
+          )
+        })}
       </div>
+
+      {shareNotice && (
+        <div className="playground__notice" role="status" aria-live="polite">
+          {shareNotice === 'too-large' ? copy.shareTooLarge : copy.shareInvalid}
+        </div>
+      )}
+
+      {errors.length > 0 && (
+        <div className="playground__errors" role="alert" data-testid="playground-errors">
+          <div className="playground__errors-head">
+            <strong>{copy.errorTitle}</strong>
+            {run > 0 && <span className="playground__errors-kept">{copy.errorKeptRunning}</span>}
+          </div>
+          <ul className="playground__errors-list">
+            {errors.map((err, idx) => (
+              <li key={`${err.file}:${err.line}:${err.column}:${idx}`} className="playground__error-item">
+                {err.line > 0 && (
+                  <button type="button" className="playground__error-loc" onClick={() => onJumpToError(err)}>
+                    {`${err.file}:${err.line}`}
+                  </button>
+                )}
+                <span className="playground__error-msg">{formatLoadError(err)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Editable YAML files render as plain text in a textarea (never innerHTML); read-only Go/nsgo.yaml use build-time Shiki HTML. */}
+      <div className="editor__panel playground__code" role="tabpanel" id="file-panel" aria-labelledby={`file-tab-${selected}`} aria-busy={!loadedFile} tabIndex={isEditable ? undefined : 0}>
+        {!loadedFile ? (
+          <p className="playground__loading">{copy.loading}</p>
+        ) : isEditable && current ? (
+          <div className="playground__editor-wrap">
+            <div ref={gutterRef} className="playground__gutter" aria-hidden="true">
+              {Array.from({ length: displayLineCount }, (_, i) => {
+                const lineNum = i + 1
+                return (
+                  <span key={lineNum} className={errorLinesForCurrent.has(lineNum) ? 'playground__line-num playground__line-num--error' : 'playground__line-num'}>
+                    {lineNum}
+                  </span>
+                )
+              })}
+            </div>
+            <textarea
+              ref={textareaRef}
+              className="playground__textarea"
+              data-testid="playground-editor"
+              aria-label={current.name}
+              value={draftText}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              onScroll={syncGutterScroll}
+              onKeyDown={onEditorKeyDown}
+              onChange={(event) => onEdit(current.name, event.target.value)}
+            />
+          </div>
+        ) : (
+          <div dangerouslySetInnerHTML={{ __html: loadedFile.html }} />
+        )}
+      </div>
+
       {current && (
         <div className="playground__file">
-          <span>{copy.lines(current.lines)}</span>
+          <span>
+            {copy.lines(displayLineCount)}
+            {!isEditable && <span className="playground__readonly-note"> · {copy.readOnlyNotice}</span>}
+          </span>
           <a href={sourceUrl(example.id, current.name)} target="_blank" rel="noopener noreferrer">
             {copy.github}
             <Icon name="external" size={12} />

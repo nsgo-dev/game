@@ -13,8 +13,8 @@ Every transport implements the same non-blocking `Transport` interface (`Send`, 
 | Transport | Constructor | Targets & use case |
 | --- | --- | --- |
 | `WebTransportServer` / `WebTransportTransport` | `ListenWebTransport`, `ListenWebTransportFiles`, `DialWebTransport` | Native + browser (`js/wasm`); sends `ChannelUnreliable` and `ChannelUnreliableSequenced` as QUIC datagrams (no TCP head-of-line blocking) and reliable channels over one bidirectional QUIC stream, encrypted with TLS 1.3. |
-| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`, `ListenWebSocketTLS`, `DialWebSocket` | Native + browser (`js/wasm`); works across NATs, TCP-only networks, and older browsers. Every channel shares one ordered TCP stream (`ChannelUnreliableSequenced` arrives in send order like reliable while staying droppable on inbox/outbox pressure). Clients authenticate with a token and the server assigns their IDs (see below). |
-| `UDPServer` / `UDPClient` | `ListenUDPServer`, `DialUDP`, `DialUDPWith` | Native targets (desktop/mobile) for low-latency encrypted datagrams to a server, using an address-checking cookie round trip, a Noise NK key exchange (handshake version 3), ChaCha20-Poly1305 AEAD, end-to-end reliable ordered delivery (with selective ACKs and independent lanes), sequenced delivery, and below-MTU fragmentation. |
+| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`, `ListenWebSocketTLS`, `ServeWebSocket`, `ServeWebSocketWith`, `DialWebSocket` | Native + browser (`js/wasm`); works across NATs, TCP-only networks, and older browsers. Every channel shares one ordered TCP stream (`ChannelUnreliableSequenced` arrives in send order like reliable while staying droppable on inbox/outbox pressure). Clients authenticate with a token and the server assigns their IDs (see below). |
+| `UDPServer` / `UDPClient` | `ListenUDPServer`, `NewUDPServer`, `DialUDP`, `DialUDPWith` | Native targets (desktop/mobile) for low-latency encrypted datagrams to a server, using an address-checking cookie round trip, a Noise NK key exchange (handshake version 3), ChaCha20-Poly1305 AEAD, end-to-end reliable ordered delivery (with selective ACKs and independent lanes), sequenced delivery, and below-MTU fragmentation. |
 | `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | Native peer-to-peer unreliable and sequenced datagrams between endpoints that know each other's addresses: `AddPeerKey` authenticates and encrypts with a pre-shared key; plain `AddPeer` is unauthenticated for LAN use and tests. Refuses reliable channels with `ErrUnsupportedChannel`. |
 | `Relay` / `RelayTransport` | `NewRelay`, `NewRelayTransport` | Peer-to-peer sessions between players who cannot reach each other: each connects to a relay over WebTransport, WebSocket, or UDP, and the relay forwards between members of the same session (see [the server guide](gameserver.md#peer-to-peer-relay)). |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | In-memory deterministic tests with configurable `Latency`, `Jitter`, `LossRate`, `DuplicateRate`, `Channels`, and `Seed`. |
@@ -165,6 +165,38 @@ srv.SetOutboxLimits(netplay.OutboxLimits{Frames: 512, Bytes: 8 << 20})
 st := srv.OutboxStats()
 log.Printf("%d frames (%d bytes) queued, %d sessions ended for overflow", st.Frames, st.Bytes, st.Overflows)
 ```
+
+### Compression
+
+Payload compression is opt-in and built on the standard library's `compress/flate` with pooled writers, readers, and bounded scratch buffers:
+
+- **WebSocket (`permessage-deflate`, RFC 7692)**: set `CompressionConfig{Enabled: true}` on `Auth.Compression` (`WebSocketServer`) and `DialOptions.Compression` (native `WebSocketTransport`), or call `SetCompression`. The server negotiates `permessage-deflate; server_no_context_takeover; client_no_context_takeover` so per-connection memory stays bounded, and falls back to uncompressed frames when a peer does not offer or accept the extension. Browser WebAssembly builds (`ws_js.go`) automatically negotiate `permessage-deflate` through the browser's WebSocket stack whenever the server enables it.
+- **UDP and Relay (opt-in per-packet deflate)**: set `CompressionConfig{Enabled: true}` on `Auth.Compression` (`UDPServer`), `DialOptions.Compression` (`UDPClient`), `RelayTransportConfig.Compression` (`RelayTransport`), or via `SetCompression` (`UDPServer`, `UDPClient`, `UDPTransport`, `RelayTransport`). Payloads smaller than `MinSize` (`DefaultCompressionMinSize` = 256 bytes when zero) or whose deflated form is not strictly smaller are sent uncompressed with zero overhead.
+  - On `UDPServer`, `UDPClient`, and `UDPTransport`, bit 7 (`0x80`) of the channel byte marks a raw deflate-compressed payload (authenticated as AEAD associated data on sealed datagrams; compressed before below-MTU fragmentation and inflated after reassembly).
+  - On `RelayTransport`, bit 7 (`0x80`) of the `RelayBody` discriminator byte marks a raw deflate-compressed payload (`0x81` unreliable, `0x82` reliable).
+  - Because compression is flagged per packet, a receiver with `Enabled: false` still transparently inflates compressed packets from peers that enable it.
+- **Decompression-bomb protection**: every decoder streams inflated bytes through an `io.LimitReader` capped at `MaxInflated + 1` (defaulting to the transport's ceiling: 4 MiB on WebSocket, 65000 bytes on UDP, 64000 bytes on relay) before allocating the full output buffer. Malformed or over-cap payloads are refused (`ErrDecompressionLimit`) and counted in `InboxStats().DecompressionRefused`.
+
+```go
+comp := netplay.CompressionConfig{
+	Enabled:     true,
+	MinSize:     256,
+	MaxInflated: 64 << 10,
+	Level:       1, // flate.BestSpeed
+}
+wsSrv, _ := netplay.ListenWebSocket(":8080", 1, netplay.Auth{Compression: comp})
+udpSrv, _ := netplay.ListenUDPServer(":7777", 1, netplay.Auth{Compression: comp})
+_ = wsSrv
+_ = udpSrv
+```
+
+Measured on a 64-entity `ServerWorld` full snapshot (`go tool nsgo test -bench BenchmarkNetplaySnapshotCompression ./pkg/online/netplay`, Apple Silicon):
+
+| Mode | Wire bytes / snapshot | Ratio | Round-trip CPU / packet (compress + inflate) | UDP datagrams at 1200 B MTU |
+| --- | --- | --- | --- | --- |
+| Uncompressed | 2595 B | 1.00x | ~2.1 µs (copy) | 3 |
+| Deflate level 1 (`BestSpeed`) | 463 B | 5.60x | ~49 µs | 1 |
+| Deflate default (level 6) | 449 B | 5.78x | ~115 µs | 1 |
 
 ## Connection handshake and reconnect
 
@@ -440,7 +472,41 @@ Client ownership trades strict server simulation for responsiveness and simpler 
 
 By default `Step` sends every peer a snapshot every tick, so a peer that has not acknowledged yet gets the whole world each time. `server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` caps what each peer receives on average: every peer has a bucket that fills by `bytesPerSecond/ticksPerSecond` on each `Step` and holds at most one second's worth. A snapshot is sent whole when the bucket covers it; otherwise it is held back and the next `Step` sends a newer one, so the client sees fewer, still complete, snapshots. A snapshot larger than one second's worth is sent once the bucket is full and leaves the bucket in debt, so a large world still reaches a joining peer, and a new peer starts with a full bucket so its first snapshot goes out at once. `Stats().SnapshotsDeferred` and `Stats().BytesDeferred` count the snapshots held back, once per tick. A `ticksPerSecond` of 0 means 60, and a `bytesPerSecond` of 0 removes the limit.
 
-The budget applies to whole snapshots: it does not yet choose which entities to send first, so a peer under a tight budget updates every entity less often rather than distant ones less often than near ones.
+The budget applies to whole snapshots: it does not choose which entities to send first, so a peer under a tight budget updates every entity less often rather than distant ones less often than near ones. To avoid sending distant or hidden entities at all, combine it with interest management below.
+
+### Interest management
+
+By default `ServerWorld.Step` replicates every entity to every peer and shares one encoded full snapshot across peers that need one. For open-world, large-arena, or fog-of-war games, attach an interest filter so each peer receives only the entities it is allowed to see:
+
+```go
+avatarOf := map[netplay.PeerID]netplay.EntityID{}
+grid := &netplay.GridInterest{
+	CellSize: 200, // uniform grid cell width/height in world units
+	Radius:   2,   // peer sees a (2*Radius+1)x(2*Radius+1) cell square around Focus
+	Focus: func(peer netplay.PeerID) (float32, float32, bool) {
+		id, ok := avatarOf[peer]
+		if !ok {
+			return 0, 0, false
+		}
+		e, ok := server.Entity(id)
+		return e.X, e.Y, ok
+	},
+	Always: func(e netplay.EntityState) bool {
+		return e.Kind == 999 // global entities such as scoreboard or match state
+	},
+}
+server.SetInterestProvider(grid)
+
+// Or use a custom predicate (passing nil restores unfiltered replication):
+server.SetInterest(func(peer netplay.PeerID, e netplay.EntityState) bool {
+	return grid.Visible(peer, e)
+})
+```
+
+- **Per-peer delta baselines without a protocol change**: while a filter is active, `ServerWorld` records the sorted set of entity IDs actually sent to each peer per tick inside the snapshot history window (pruned in lockstep with world history and discarded on disconnect or `SetEpoch`). A peer's delta baseline at its acknowledged tick is the authoritative world snapshot restricted to that peer's sent IDs: an entity leaving a peer's interest becomes a despawn for that peer only, and an entity entering or re-entering arrives with complete full state (all non-zero fields diffed from zero). `ReplicationVersion` and the wire bytes are unchanged, so `ClientWorld` needs no protocol changes.
+- **Per-peer full snapshots and pruned-baseline fallback**: full snapshots (including split snapshots under `SetMaxSnapshotSize`) are built per peer when a filter is active rather than shared. If a peer's acknowledged baseline falls out of the history window or was never sent to that peer, `Step` falls back to a filtered full snapshot for that peer.
+- **Once-per-step spatial bucketing (`GridInterest`)**: passing `*GridInterest` to `SetInterestProvider` buckets all entities into a uniform `X`/`Y` grid once per `Step` in `O(entities)` time and queries only the `(2*Radius+1)^2` neighbor cells plus `Always` entities per peer, avoiding an `O(peers * entities)` scan. `GridInterest.Visible` evaluates the same cell rule directly for standalone checks or composition inside `SetInterest`. Negative coordinates use floor division (`int64` cell keys), non-finite coordinates and invalid `CellSize` (`<= 0`, `NaN`, `Inf`) or negative `Radius` safely restrict visibility to `Always` entities, and a peer whose `Focus` returns `ok == false` receives only `Always` entities.
+- **Unfiltered fast path**: calling `SetInterest(nil)` or `SetInterestProvider(nil)` restores the default unfiltered behavior (shared full-snapshot cache, byte-identical output, and no per-peer ID history). When switching from filtered back to unfiltered mid-session, `ServerWorld` resets peer baselines so every peer receives a fresh full snapshot before resuming unfiltered deltas.
 
 ### Replication epoch
 
@@ -651,3 +717,43 @@ A server can keep one peer's seat longer than the default: `WebSocketServer.Exte
 ## Per-peer replication budgets
 
 `ServerWorld.SetPeerBudget` limits average bytes per second with a per-peer token bucket, deferring whole snapshots until budget is available and exposing cumulative deferred bytes in `ReplicationStats`. `PeerBudget` reports the configured rate for diagnostics.
+
+## World replication (worldsync)
+
+`pkg/online/netplay/worldsync` bridges `entities.World` and `netplay`'s `ServerWorld` / `ClientWorld` without adding any NSGo dependency to headless `pkg/online/netplay` or `pkg/online/gameserver` servers:
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/online/netplay/worldsync"
+)
+```
+
+- **Prefab table verification**: both server (`NewWorldReplicator`) and client (`NewWorldMirror`) pass a `worldsync.ReplicatorConfig` mapping non-zero `uint16` kinds to `*entities.Prefab` templates (or load `net/replication.yaml` with `netplay.ParseReplicationYAML` and `worldsync.PrefabsFromDocument`). Every replicated entity carries a 64-bit SHA-256 table fingerprint (`netplay.PrefabTableHash`), so a client whose prefab table disagrees with the server reports `ErrPrefabTableMismatch` instead of spawning the wrong prefab, and an unregistered kind reports `ErrUnknownKind`.
+- **Spawn limits and custom spawn data**: `WorldReplicator.Spawn(kind, spawnData, opts...)` spawns the prefab locally, enforces `ReplicatorConfig.SpawnLimit` (returning `ErrSpawnLimitReached` rather than silently dropping), attaches optional `WithOwnerPeer(peer)` or `WithSetup(...)`, and delivers `spawnData` to `ReplicatorConfig.OnSpawnData` on every client (including late joiners). If `OnSpawnData` returns an error, `WorldMirror.Poll` rolls back and destroys the spawned entity.
+- **Selective component syncing and codecs**: `worldsync.Sync[T](target, mode, opts...)` registers a component on either a `*WorldReplicator` or `*WorldMirror` with mode `Always`, `OnChange`, `OnSpawn`, or `Never`, optional `WithEvery[T](n)`, and optional `Interpolate[T]()` / `WithLerp[T](fn)`. Components encode with an explicit `WithCodec[T]` binary codec or a matching quantized `LayoutDocument` field codec when present, falling back to `entities.RegisterCodec[T]`. Non-synced components remain purely local on both server and client.
+- **Per-component owner authority**: mark a component `WithOwner[T](worldsync.OwnerClient)` (or `owner: client` in `net/replication.yaml` / `LayoutDocument`) so the owning peer can publish local updates through `WorldMirror.Publish()` / `PublishEntity(id)`. `WorldReplicator` validates incoming updates via `ReplicatorConfig.OnOwnerComponent`, refuses any client attempt to overwrite `OwnerServer` components, and sends authoritative corrections when an update is clamped or rejected.
+- **Bidirectional mapping and cleanup**: `Entity(netID)` and `NetID(e)` map between `netplay.EntityID` and `entities.Entity` on both ends. Destroying an entity via `WorldReplicator.Despawn` or `world.Destroy` despawns it on clients, and server restarts (epoch changes) cleanly destroy old client entities before spawning the new epoch's entities.
+- **End-to-end Host example**: see `examples/squadhost` for a complete `gameserver.Host` + `worldsync` + `net/replication.yaml` integration over loopback with late join, owner clamping, and despawn.
+
+```go
+// Server
+rep, err := worldsync.NewWorldReplicator(serverWorld, ecsWorld, worldsync.ReplicatorConfig{
+	Prefabs:    map[uint16]*entities.Prefab{1: soldierPrefab, 2: cratePrefab},
+	SpawnLimit: 128,
+})
+_ = worldsync.Sync[Health](rep, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.Interpolate[Transform3D]())
+e, id, err := rep.Spawn(1, []byte("squad-alpha"))
+_ = rep.Step(tick)
+
+// Client
+mirror, err := worldsync.NewWorldMirror(clientWorld, clientECS, cfg)
+_ = worldsync.Sync[Health](mirror, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](mirror, worldsync.Always, worldsync.Interpolate[Transform3D]())
+if err := mirror.Poll(); err != nil {
+	// reports ErrPrefabTableMismatch, ErrUnknownKind, or decode errors
+}
+mirror.Interpolate(renderTick)
+```

@@ -164,6 +164,7 @@ type GPUTexture struct {
 	height    uint32
 	mipLevels uint32
 	format    gpu.TextureFormat
+	trackID   uint64
 }
 
 // UploadTexture converts img to straight-alpha RGBA8 and uploads it to dev, scoped to cx. An invalid image returns an error wrapping [ErrInvalidTexture] before anything is created; a device error (such as [gpu.ErrDeviceLost] or dimensions over [gpu.Limits].MaxTextureDimension2D) is returned as the [gpu.Error] NSGo reports.
@@ -213,13 +214,21 @@ func UploadTexturePixels(cx *core.Scope, dev *gpu.Device, buf PixelBuffer, opts 
 		return nil, err
 	}
 	uploadTextureLevels(dev, tex, buf, format, mipLevels)
-	return &GPUTexture{
+	gt := &GPUTexture{
 		tex:       tex,
 		width:     w,
 		height:    h,
 		mipLevels: mipLevels,
 		format:    format,
-	}, nil
+	}
+	gt.trackID = trackGPUResource(cx, GPUResource{
+		Label:  label,
+		Kind:   GPUResourceTexture,
+		Bytes:  gt.ByteSize(),
+		Format: format.String(),
+		Owner:  "texture",
+	})
+	return gt, nil
 }
 
 // UpdateImage replaces t's pixels from img (and regenerates its mip chain when t has more than one mip level). img must have the same dimensions as t, and t must have an RGBA8 format.
@@ -320,6 +329,8 @@ func (t *GPUTexture) Close() error {
 	if t == nil || t.tex == nil {
 		return nil
 	}
+	untrackGPUResource(t.trackID)
+	t.trackID = 0
 	return t.tex.Close()
 }
 

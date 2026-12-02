@@ -216,7 +216,7 @@ Choosing between them:
 - **Draco** gives the smallest files for dense static meshes, but decoding is slower and it may change the order and number of vertices, so tools that compare against the uncompressed file must match by value, not by index. Quantization is lossy: Blender's default 14-bit positions are enough for props; check close-ups of large meshes.
 - **meshopt** decodes much faster, keeps vertex order, also compresses animation data, and suits skinned characters and scenes with many small meshes. Its filters (octahedral, quaternion, exponential, color) are lossy; plain attribute, triangle and index streams are lossless.
 
-Both decoders charge their output and working memory to the same per-load budget as uncompressed data before allocating it, so a small stream that declares huge counts or many wide attributes fails fast, and malformed streams return an error instead of panicking. An `EXT_meshopt_compression` file may use only what that extension defines: version 0 of the attribute codec and no `COLOR` filter. Other required extensions, such as `KHR_texture_basisu`, are still refused at load time.
+Both decoders charge their output and working memory to the same per-load budget as uncompressed data before allocating it, so a small stream that declares huge counts or many wide attributes fails fast, and malformed streams return an error instead of panicking. An `EXT_meshopt_compression` file may use only what that extension defines: version 0 of the attribute codec and no `COLOR` filter. Unsupported required extensions (such as `EXT_texture_webp`) are refused at load time.
 
 ## Texture transforms and material variants
 
@@ -368,7 +368,7 @@ go tool nsgo test ./pkg/placeholder/internal/samplegltf -update
 
 ### Basis Universal textures
 
-The glTF loader preserves `KHR_texture_basisu` texture entries. Use `Texture.ImageIndex()` to select the extension's KTX2 image, then pass its bytes from `Document.ImageKTX2` to `render3d.LoadKTX2`. Required `KHR_texture_basisu` is accepted by the loader, while malformed source indices are refused.
+The glTF loader accepts `KHR_texture_basisu` in both `extensionsUsed` and `extensionsRequired`, while refusing malformed source indices. `Texture.ImageIndex()` selects the extension's KTX2 image over any PNG/JPEG fallback `source`, `Document.ImageKTX2` returns its KTX2 bytes, and `Document.DecodeImage` returns an error naming `KHR_texture_basisu` on KTX2 images. Both `scenemodel` (for scene models and `.ktx2` material files) and `render3d.UploadGLTFMaterials` / `UploadGLTFUnlitMaterial` upload `KHR_texture_basisu` textures directly through `render3d.LoadKTX2` (sRGB for base color and emissive slots, linear for normal, metallic-roughness, and occlusion slots). To convert a model's PNG/JPEG textures to UASTC KTX2 while packing a GLB with `game assets`, set `textureFormat: uastc` on the `assets.models` target or in the model's `.import.yaml` sidecar; external images also honor their own image sidecar (`filter`, `mipmaps`, `srgb`).
 
 Model sidecars can declare named clip slices, loop preferences, material remaps and skipped helper nodes through `model.clips`, `model.materials` and `model.skipNodes` ([File Formats](formats.md#import-settings-sidecar)). They are recorded and checked only for now: `game assets` does not slice the animations or skip the nodes yet, and `scenemodel` does not remap the materials, so set loop flags in Go meanwhile.
 

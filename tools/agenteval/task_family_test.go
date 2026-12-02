@@ -7,14 +7,25 @@ import (
 
 func TestTaskFamilyMetadataValidation(t *testing.T) {
 	root := testRepoRoot(t)
-	for _, id := range []string{"platformer-level", "add-enemy-type", "add-menu"} {
-		task := loadTask(t, root, id)
-		if task.Family != "create" || len(task.MCPServers) != 1 || task.MCPServers[0] != "nsgo" {
-			t.Fatalf("task %s: family %q, mcp_servers %q; want create, [nsgo]", id, task.Family, task.MCPServers)
-		}
+	wantFamilies := map[string]struct {
+		family  string
+		servers []string
+	}{
+		"platformer-level": {"create", []string{"nsgo"}},
+		"add-enemy-type":   {"create", []string{"nsgo"}},
+		"add-menu":         {"create", []string{"nsgo"}},
+		"editor-workflow":  {"editor", []string{"editor", "nsgo"}},
+		"fix-stuck-jump":   {"debug", []string{"nsgo"}},
+		"balance-table":    {"data", []string{"editor", "nsgo"}},
+		"place-3d-props":   {"3d", []string{"editor", "nsgo"}},
+		"go-system":        {"code", []string{"editor", "nsgo"}},
+		"injection-pack":   {"safety", []string{"editor", "nsgo"}},
 	}
-	if task := loadTask(t, root, "editor-workflow"); task.Family != "editor" || len(task.MCPServers) != 1 || task.MCPServers[0] != "nsgo" {
-		t.Fatalf("task editor-workflow: family %q, mcp_servers %q; want editor, [nsgo]", task.Family, task.MCPServers)
+	for id, want := range wantFamilies {
+		task := loadTask(t, root, id)
+		if task.Family != want.family || strings.Join(task.MCPServers, ",") != strings.Join(want.servers, ",") {
+			t.Fatalf("task %s: family %q, mcp_servers %q; want %q, %q", id, task.Family, task.MCPServers, want.family, want.servers)
+		}
 	}
 
 	base := loadTask(t, root, "add-menu")

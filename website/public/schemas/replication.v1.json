@@ -1,0 +1,113 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/replication.v1.json",
+  "title": "NSGo game netplay world replication configuration (version 1)",
+  "description": "ReplicationDocument is a versioned world replication configuration file (net/replication.yaml) listing spawnable prefab kinds, the optional spawn limit, and synced components.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must be ReplicationConfigVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "spawnLimit": {
+      "description": "SpawnLimit caps the maximum number of live replicated entities the server may spawn; 0 means unlimited.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854776000
+    },
+    "prefabs": {
+      "description": "Prefabs maps non-zero wire kind numbers to prefab names, sorted by kind when encoded.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ReplicatedPrefab"
+      }
+    },
+    "components": {
+      "description": "Components lists the component types synced for replicated entities, sorted by name when encoded.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ReplicatedComponent"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "prefabs"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "ReplicatedComponent": {
+      "description": "ReplicatedComponent declares one ECS component type replicated for spawned entities, its sync cadence, optional interpolation, and per-component authority owner.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the component's registered codec or type name (unique within the file).",
+          "type": "string",
+          "minLength": 1
+        },
+        "sync": {
+          "description": "Sync controls when the component is sent: always, on_change (default when empty), spawn, or never.",
+          "type": "string",
+          "enum": [
+            "always",
+            "on_change",
+            "spawn",
+            "never"
+          ]
+        },
+        "interpolate": {
+          "description": "Interpolate controls how clients blend the component between snapshots: none, linear, slerp, angle, or step.",
+          "type": "string",
+          "enum": [
+            "none",
+            "linear",
+            "slerp",
+            "angle",
+            "step"
+          ]
+        },
+        "every": {
+          "description": "Every, when non-zero, limits updates of this component to at most once every N ticks.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "owner": {
+          "description": "Owner controls which side may author this component: server (default when empty) or client.",
+          "type": "string",
+          "enum": [
+            "server",
+            "client"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "ReplicatedPrefab": {
+      "description": "ReplicatedPrefab maps a stable non-zero wire kind number to the name of the prefab spawned on server and clients.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is the non-zero wire kind number that identifies this prefab in snapshots.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "prefab": {
+          "description": "Prefab is the non-empty prefab name registered on both server and clients.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "prefab"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

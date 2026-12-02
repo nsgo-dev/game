@@ -39,6 +39,8 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -100,6 +102,8 @@ type Report struct {
 	Vars int
 	// Tags counts the gameplay tag registry files (tags.yaml / *.tags.yaml or game.yaml tags.file) that were checked.
 	Tags int
+	// Cues counts the gameplay cue mapping files (cues.yaml / *.cues.yaml) that were checked.
+	Cues int
 	// Schedules counts the liveops schedule files (schedule.yaml / *.schedule.yaml) that were checked.
 	Schedules int
 	// WireSchemas counts the netplay wire schema files (*.wire.yaml / *.wire.yml) that were checked.
@@ -141,6 +145,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		clips:           make(map[string]*clipCacheEntry),
 		statesDocs:      make(map[string]*animclip.StateMachineDoc),
 		particles:       make(map[string]*particles.Config),
+		effects:         make(map[string]*particles.Effect),
 		hdrs:            make(map[string]bool),
 		reflProbes:      make(map[string]bool),
 		probeGrids:      make(map[string]bool),
@@ -148,13 +153,13 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		models:          make(map[string]*gltf.Document),
 		tilesetDocs:     make(map[string]*tilemap.TilesetDoc),
 		roots:           make(map[string]string),
-		sceneObjs:       make(map[string]map[string]bool),
+		sceneInfo:       make(map[string]*sceneCutsceneInfo),
 		l10nByRoot:      make(map[string]*l10nIndex),
 		varsByRoot:      make(map[string]*projectVars),
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -189,6 +194,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			varsFiles = append(varsFiles, p)
 		case name == "tags.yaml", name == "tags.yml", strings.HasSuffix(name, ".tags.yaml"), strings.HasSuffix(name, ".tags.yml"):
 			tagsFiles = append(tagsFiles, p)
+		case name == "cues.yaml", name == "cues.yml", strings.HasSuffix(name, ".cues.yaml"), strings.HasSuffix(name, ".cues.yml"):
+			cuesFiles = append(cuesFiles, p)
 		case name == "schedule.yaml", name == "schedule.yml", strings.HasSuffix(name, ".schedule.yaml"), strings.HasSuffix(name, ".schedule.yml"):
 			scheduleFiles = append(scheduleFiles, p)
 		case strings.HasSuffix(name, ".wire.yaml"), strings.HasSuffix(name, ".wire.yml"):
@@ -283,7 +290,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	for _, p := range varsFiles {
 		c.checkVars(p)
 	}
-	c.checkTags(tagsFiles, gameYAMLs, otherYAMLs)
+	c.checkCuesFiles(cuesFiles, otherYAMLs)
+	c.checkTags(tagsFiles, gameYAMLs, append(slices.Clone(otherYAMLs), cuesFiles...))
 	for _, p := range scheduleFiles {
 		c.checkSchedule(p)
 	}
@@ -323,6 +331,8 @@ type checker struct {
 	statesDocs map[string]*animclip.StateMachineDoc
 	// particles caches each particle emitter file checked, nil for one that did not parse.
 	particles map[string]*particles.Config
+	// effects caches each particle effect file checked, nil for one that did not parse.
+	effects map[string]*particles.Effect
 	// hdrs marks the Radiance HDR sky files already checked.
 	hdrs map[string]bool
 	// reflProbes marks the baked reflection probe HDR cubemap files already checked.
@@ -343,8 +353,8 @@ type checker struct {
 	components *sceneformat.ComponentRegistry
 	// otherYAMLs are YAML files that may hold l10n string tables, lazily indexed per project root when cutscenes check dialogue line IDs.
 	otherYAMLs []string
-	// sceneObjs caches the resolved object IDs of scenes referenced by cutscenes.
-	sceneObjs map[string]map[string]bool
+	// sceneInfo caches the resolved version, 2D/3D kind and object metadata of scenes referenced by cutscenes.
+	sceneInfo map[string]*sceneCutsceneInfo
 	// l10nByRoot caches discovered l10n string table keys per project root.
 	l10nByRoot map[string]*l10nIndex
 	// actionsByRoot caches declared input actions from game.yaml per project root.
@@ -502,6 +512,35 @@ func (c *checker) image(p string) *imageInfo {
 	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".png", ".jpg", ".jpeg", ".gif":
+	case ".ktx2":
+		data, err := fs.ReadFile(c.fsys, p)
+		if err != nil {
+			img.err = unwrapPathError(err)
+			return img
+		}
+		h, _, err := ktx2.DecodeHeader(data)
+		if err != nil {
+			img.err = fmt.Errorf("does not decode: %w", err)
+			return img
+		}
+		if h.KVDByteLength > 0 {
+			end := uint64(h.KVDByteOffset) + uint64(h.KVDByteLength)
+			if end > uint64(len(data)) {
+				img.err = errors.New("does not decode: KTX2 key/value data out of bounds")
+				return img
+			}
+			kvd, err := ktx2.DecodeKVD(data[h.KVDByteOffset:end])
+			if err != nil {
+				img.err = fmt.Errorf("does not decode: %w", err)
+				return img
+			}
+			if v, ok := kvd[importsettings.FilterKey]; ok && string(v) != "linear" && string(v) != "nearest" {
+				img.err = fmt.Errorf("does not decode: KTX2 %s %q must be linear or nearest", importsettings.FilterKey, v)
+				return img
+			}
+		}
+		img.width, img.height, img.sized = int(h.PixelWidth), int(h.PixelHeight), true
+		return img
 	default:
 		return img
 	}
@@ -631,6 +670,9 @@ func (r *Report) Summary() string {
 	}
 	if r.Tags > 0 {
 		counts += ", " + plural(r.Tags, "tag registry", "tag registries")
+	}
+	if r.Cues > 0 {
+		counts += ", " + plural(r.Cues, "cue file", "cue files")
 	}
 	if r.Schedules > 0 {
 		counts += ", " + plural(r.Schedules, "schedule", "schedules")

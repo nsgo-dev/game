@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
+version: 4
+name: courtyard
+layers:
+  - name: world
+    space: world
+    order: 0
+    objects:
+      - id: courtyard_grid
+        gridMap: levels/courtyard.gridmap.yaml
+      - id: sun
+        rotX: -0.7
+        light:
+          kind: directional
+          color: "#fff8ee"
+          intensity: 2
+      - id: cam
+        x: 5
+        y: 6
+        posZ: 14
+        camera:
+          projection: perspective
+          fov: 60
+          current: true
+      - id: prop_crate_1
+        prefab: prop
+        x: 2
+        y: 1
+        posZ: 2
+        mesh: box
+      - id: prop_crate_2
+        prefab: prop
+        x: 2.2
+        y: 1
+        posZ: 2.2
+        mesh: box
+      - id: prop_barrel_1
+        prefab: prop
+        x: 18
+        y: 1
+        posZ: 2
+        mesh: cylinder

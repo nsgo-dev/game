@@ -619,6 +619,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 					e.SetInt(2)
 				case reflect.Bool:
 					e.SetBool(true)
+				case reflect.Slice:
+					e.Set(reflect.ValueOf([]string{"group_a"}))
 				case reflect.Struct:
 					switch e.Type() {
 					case reflect.TypeFor[sceneformat.SpriteRef]():
@@ -663,6 +665,11 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 				}
 				f.Set(p)
 			case reflect.Map:
+				if key == "parameters" {
+					// ObjectDoc.Parameters requires ObjectDoc.Scene, which a resolved base object cannot hold.
+					set[key] = true
+					continue
+				}
 				f.Set(reflect.ValueOf(map[string]any{"k": 1}))
 			}
 		}

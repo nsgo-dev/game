@@ -534,9 +534,76 @@ spec:
 
 如果 `terminationGracePeriodSeconds` 短于 `Drain.Deadline` 与 `OnStop` 之和，Kubernetes 会在 `OnStop` 写完状态或对端收到 `"shutdown"` 踢出帧之前发送 `SIGKILL`。请保持健康检查 HTTP 服务一直监听到 `Drain.Run` 返回，这样探针在整个排空期间都能在 `/readyz` 上看到 `503`、在 `/healthz` 上看到 `200`。
 
-### WebSocket 平滑交接
+### 零停机重启
 
-要在重启服务器时不拒绝新玩家，由父进程或 systemd socket activation 打开 TCP 监听器，让服务这个端口的每个服务器进程都用 `netplay.ServeWebSocket`（而不是 `ListenWebSocket`）在同一个 socket 上服务。替换进程开始在该 socket 上接受连接后，旧进程调用 `StopAccepting`：新客户端只会连到替换进程，旧进程继续服务已有的客户端，直到它们的房间结束，再调用 `Close`。`ServeWebSocket` 接管监听器，所以 `StopAccepting` 和 `Close` 都会关闭旧进程持有的那一份；要服务 `wss://`，先用 `tls.NewListener` 包装监听器。目前把描述符传给新进程、等待它就绪，由部署方自己完成。旧进程的客户端无法在新进程中恢复会话，因为会话密钥只存在于进程内存中；它会作为新对端重新连接。UDP socket 不能这样共享，因为两个进程读取同一个数据报 socket 会随机分走其中的数据包：新进程的 UDP 服务器改用新端口，并把新房间分配到那里。
+在单台虚拟机或裸金属主机上，`gameserver.Handoff` 与 `gameserver.Inherited` 让 Unix 专用服务器可以在不出现端口重绑空窗的前提下替换二进制文件，期间不会拒绝新的 WebSocket 玩家：
+
+1. **启动（`Inherited` + `ServeWebSocketWith` + `SignalReady`）**：在调用 `net.Listen` 之前先查询 `gameserver.Inherited("ws")`（如果健康检查端点也复用同一端口，再查询 `gameserver.Inherited("health")`）。把原始 `*net.TCPListener` 交给 `netplay.ServeWebSocket` 或 `netplay.ServeWebSocketWith`（在 `netplay.WebSocketOptions` 中传入 `TLS` 和 `AllowedOrigins`，即可保留原始监听器用于后续升级），启动对局 runner，并在 `Handoff.Ready` 返回 true 后调用 `handoff.SignalReady(ctx)`。
+2. **升级（`SIGUSR2` -> `Handoff.Upgrade`）**：运维发送 `SIGUSR2` 时，旧进程调用 `handoff.Upgrade(ctx)`。`Upgrade` 在不清除 `O_NONBLOCK` 的前提下复制 `Handoff.Listeners` 中的每个监听器，带着这些描述符与一根就绪管道启动替换进程，并等待子进程的就绪信号。如果子进程提前退出或在 `ctx` 超时前未发来就绪信号，`Upgrade` 返回错误，旧进程保持原有监听器继续接受连接并服务。
+3. **停止接入并排空（`StopAccepting` + `Drain.Run`）**：`Upgrade` 返回 `nil` 后，旧进程调用 `wsSrv.StopAccepting()`（并关闭旧进程持有的健康检查监听器），使所有新连接只落到替换进程；已连接的 WebSocket 客户端继续在各自房间内游玩，直到 `gameserver.Drain.Run` 等到房间结束或到达 `Drain.Deadline` 后退出。
+
+```go
+wsLn, ok := gameserver.Inherited("ws")
+if !ok {
+	wsLn, err = net.Listen("tcp", ":8443")
+}
+wsSrv, err := netplay.ServeWebSocketWith(wsLn, 1, auth, netplay.WebSocketOptions{
+	TLS:            tlsConfig,
+	AllowedOrigins: []string{"https://game.example.com"},
+})
+
+handoff := &gameserver.Handoff{
+	Listeners: map[string]net.Listener{"ws": wsLn},
+	Ready:     func() bool { return worldReady() },
+}
+if err := handoff.SignalReady(ctx); err != nil {
+	return err
+}
+
+// 收到 SIGUSR2 时：
+if err := handoff.Upgrade(upCtx); err == nil {
+	_ = wsSrv.StopAccepting()
+	// 运行 gameserver.Drain.Run，等待活跃房间结束后退出。
+}
+```
+
+`examples/dedicatedserver` 已在 Unix 上将这一完整流程接到 `SIGUSR2`：在磁盘上替换二进制后发送 `kill -USR2 <pid>`，即可移交 `"ws"` 与 `"health"` 监听器，待替换进程就绪后停止接入并排空活跃房间再退出。如果升级失败，只会记录日志，当前进程继续正常服务。
+
+#### systemd socket activation
+
+`gameserver.Inherited` 同样支持 systemd socket activation（`LISTEN_PID`、`LISTEN_FDS` 与 `LISTEN_FDNAMES`），会校验 `LISTEN_PID == os.Getpid()` 并为每个继承到的描述符设置 `FD_CLOEXEC`。在 `.socket` 单元中配置 `FileDescriptorName=ws` 即可让 `Inherited("ws")` 认领它（对于 `LISTEN_FDS=1` 且 `LISTEN_FDNAMES` 为空的单个未命名 socket，可通过 `Inherited("")` 认领 fd 3）：
+
+```ini
+# /etc/systemd/system/gameserver.socket
+[Unit]
+Description=Game server WebSocket socket
+
+[Socket]
+ListenStream=0.0.0.0:8443
+FileDescriptorName=ws
+
+[Install]
+WantedBy=sockets.target
+```
+
+```ini
+# /etc/systemd/system/gameserver.service
+[Unit]
+Description=Dedicated game server
+Requires=gameserver.socket
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/dedicatedserver serve -config /etc/gameserver/server.yaml
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+```
+
+#### 注意事项与平台支持
+
+- **会话恢复**：会话密钥只保存在进程内存中，因此旧进程的客户端无法在新进程里恢复原会话。已连接的客户端会继续在旧进程里打完当前房间；重连到新进程的客户端会作为新对端加入，并通过复制纪元（replication epoch）感知状态重置。
+- **UDP 传输**：UDP socket 不能跨进程共享，因为两个进程读取同一个数据报 socket 会随机分走收到的报文。对于 UDP 服务器（通过 `netplay.ListenUDPServer`，或在调用方打开的 `net.PacketConn` 上使用 `netplay.NewUDPServer`），请让新进程绑定新的 UDP 端口，通过匹配器或 `gameserver.ServerDirectory` 将新房间路由到新端口，同时让旧进程在原端口排空退出。
+- **Windows 与 WebAssembly**：描述符传递升级与 systemd socket activation 仅支持 Unix。在 Windows 与 WebAssembly 上，`gameserver.Inherited` 始终返回 `(nil, false)`，`Handoff.Upgrade` 返回 `gameserver.ErrUpgradeUnsupported`，`examples/dedicatedserver` 不注册升级信号。
 
 ## 玩家令牌
 

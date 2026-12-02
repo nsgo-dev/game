@@ -1,0 +1,56 @@
+version: 1
+vars:
+  - name: player_max_hp
+    kind: int
+    default: 5
+    min: 1
+    max: 20
+    doc: Starting and maximum starfighter hit points.
+  - name: player_accel
+    kind: float
+    default: 840
+    min: 200
+    max: 2200
+    doc: Starfighter thruster acceleration in virtual points per second squared.
+  - name: player_max_speed
+    kind: float
+    default: 168
+    min: 60
+    max: 360
+    doc: Starfighter maximum movement speed in virtual points per second.
+  - name: player_fire_rate
+    kind: float
+    default: 0.11
+    min: 0.04
+    max: 0.5
+    doc: Seconds between plasma cannon shots (lower fires faster).
+  - name: nova_cooldown_sec
+    kind: float
+    default: 3.5
+    min: 0.5
+    max: 15
+    doc: Cooldown duration between Nova shockwave blasts in seconds.
+  - name: nova_blast_radius
+    kind: float
+    default: 92
+    min: 40
+    max: 220
+    doc: Radius of the Nova blast wave in virtual points.
+  - name: orb_magnet_radius
+    kind: float
+    default: 68
+    min: 20
+    max: 200
+    doc: Distance at which XP orbs pull magnetically toward the player.
+  - name: spawn_rate_scale
+    kind: float
+    default: 1
+    min: 0.25
+    max: 3
+    doc: Multiplier applied to enemy wave spawn frequency.
+  - name: enemy_speed_scale
+    kind: float
+    default: 1
+    min: 0.25
+    max: 3
+    doc: Multiplier applied to hostile unit speeds.

@@ -197,7 +197,54 @@ Apple 的应用跟踪透明度（ATT）弹窗独立于应用内同意管理器�
 
 ### 年龄门与儿童模式
 
-`liveops.NewAgeGate` 通过调用者提供的文本存储适配器，只保存年龄段和回答时间。未回答或损坏的记录按儿童模式安全关闭。游戏可以使用 `AgeGate.ChildMode()`，在家长门通过前禁用分析、个性化优惠和外链。
+`liveops.AgeGate` 与 `gameui.AgeGateScreen`、`gameui.ParentalGate` 为所有线上运营能力提供面向 COPPA、GDPR 第 8 条、Apple 儿童类别（审核指南 1.3）与 Google Play 家庭政策的统一合规控制（[#1648](https://github.com/nsgo-dev/game/issues/1648)）：
+
+- **中性年龄门与仅保存年龄段**：`NewAgeGateWithOptions` 只将推导出的 `AgeBand`（`Under13`、`Age13To15`、`Age16To17`、`Adult`）及回答时的 UTC 时间戳 `asked_at` 以严格版本化 JSON 文本（`AgeRecordVersion = 1`）保存在 `core.Storage`（或任意 `AgeStorage` 适配器）的 `Key` 下（默认 `DefaultAgeGateKey` = `"age_gate"`）。`SetBirthDate` 与 `AgeBandForBirthDate` 计算年龄段后立即丢弃出生日期。未回答、内容损坏、含未知字段或不支持版本号的记录一律安全关闭为 `ChildMode() == true`，且不覆写原存储。
+- **按地区配置数字同意年龄与强制儿童模式**：可通过 `AgeGateOptions.Region`（ISO 3166-1 两位国家/地区代码，内置 `DefaultRegionConsentAges()`：美国 COPPA/英国 13 岁、GDPR 第 8 条各成员国 13–16 岁，可通过 `RegionConsentAges` 覆盖）、`ConsentAge` 或面向儿童类别应用的 `ForceChildMode: true` 控制儿童模式边界。由于只保存年龄段，下界低于地区数字同意年龄的年龄段（例如在同意年龄为 14、15 或 16 岁的地区处于 `13to15`）一律安全关闭为儿童模式。
+- **平台年龄信号钩子**：通过 `AgeGateOptions.PlatformSignal`（或直接调用 `ApplyPlatformSignal` / `SyncPlatformSignal`）对接 NSGo 未来暴露的 Apple Declared Age Range 或 Google Play Age Signals；跨越年龄段边界的区间按区间下界安全关闭，平台未提供信号时回退展示 `gameui.AgeGateScreen`。
+- **线上运营全链路 `ChildMode` 自动门控**：
+  - `Consent`（`ConsentOptions.AgeGate`）：在所有模式（含 `OptOut` 及先前已同意的记录）下拒绝 `AnalyticsPurpose`、`PersonalizationPurpose` 与 `MarketingPurpose`，尝试授权返回 `ErrChildModeRestricted`，并通知监听器让 `Analytics` 立即清除缓冲事件。
+  - `BatchProvider`（`BatchOptions.AgeGate` / `SetAgeGate`）：儿童模式下不发送任何数据（`Send` 返回 `ErrChildModeRestricted`，`Flush` 与后台上传为空操作，不生成持久 `install` ID，切入儿童模式时立即清除队列与状态文件）。
+  - `CrashReporter`（`CrashOptions.AgeGate` 或通过 `ConsentOptions.AgeGate` 自动生效）与 `CrashUploader`（`CrashUploader.AgeGate`）：儿童模式下绝不调用 `CaptureState`，并丢弃 `CrashReport.State` 状态快照。
+  - `Account`（`AccountOptions.AgeGate`）：仅允许创建无邮箱游客账号（`CreateGuest` 与 `AutoGuest` `Token` 正常工作且邮箱为空；`Register`、`SignInEmail` 与 `LinkEmail` 返回 `ErrChildModeRestricted`；`SignInWithApple` 与 `LinkWithApple` 自动清空 `Email` 与 `FullName` 权限）。
+- **面向购买与外部链接的家长门**：
+  - `gameui.NewAgeGateScreen` 提供中性年龄段选择（`AgeGateModeBands`）或空白出生日期输入（`AgeGateModeBirthDate`），无预填值，也无任何倾向性提示。
+  - `gameui.NewParentalGate` 展示面向成人的两步多位数算术文字指令与数字键盘，答错后立即刷新题目且超过 `MaxAttempts`（默认 3 次）即安全失败关闭。将 `parentalGate.Ask` 直接传入 `PurchasesOptions.ParentalGate` 与 `liveops.OpenURL(cx, url, ageGate, parentalGate.Ask, done)`：儿童模式开启时，未配置家长门的 `Purchases.Buy` / `BuyOffer` 会直接返回 `ErrParentalGateRequired`，家长门未通过返回 `ErrParentalGateFailed`，`liveops.OpenURL` 也会在通过家长门前拒绝打开外链。
+
+```go
+ageGate := liveops.NewAgeGateWithOptions(liveops.AgeGateOptions{
+	Storage: cx.Storage(),
+	Region:  "US", // COPPA 13 岁；GDPR 第 8 条地区可设 "DE"（16）、"FR"（15）等
+	Now:     cx.Now,
+})
+parental := gameui.NewParentalGate(gameui.ParentalGateConfig{
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+ageScreen := gameui.NewAgeGateScreen(gameui.AgeGateScreenConfig{
+	Gate:    ageGate,
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+
+consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+	Storage: cx.Storage(),
+	Policy:  "2026-11",
+	Regime:  liveops.OptIn,
+	AgeGate: ageGate,
+	Now:     cx.Now,
+})
+shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
+	Ledger:       &progress.Purchases,
+	AgeGate:      ageGate,
+	ParentalGate: parental.Ask,
+	Credit:       creditCoins,
+	Save:         saveProgress,
+})
+
+// 儿童模式下打开外部链接前自动经过家长门校验：
+liveops.OpenURL(cx, "https://example.com/privacy", ageGate, parental.Ask, nil)
+```
 
 ## 云存档
 

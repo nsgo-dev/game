@@ -1,0 +1,4 @@
+### Added
+
+- `game/pkg/online/liveops`: extended `AgeGate` with versioned JSON persistence (`AgeRecordVersion = 1`), `NewAgeGateWithOptions`, `CoreAgeStorage`, birth-date-to-band conversion (`AgeBandForAge`, `AgeBandForBirthDate`, `SetBirthDate`), configurable regional digital-consent ages (`DefaultRegionConsentAges`, `ConsentAgeForRegion`, `Region`, `ConsentAge`), `ForceChildMode`, platform age-signal hooks (`PlatformAgeSignal`, `ApplyPlatformSignal`, `SyncPlatformSignal`), `OpenURL`, `ParentalGateFunc`, and `ChildMode` gating across `Consent`, `BatchProvider`, `CrashReporter`/`CrashUploader`, `Account`, and `Purchases.Buy`/`BuyOffer` (#1648).
+- `game/pkg/gameui`: added neutral `AgeGateScreen` (`AgeGateModeBands` and `AgeGateModeBirthDate`) and adult-only `ParentalGate` (`Ask`, multi-digit arithmetic challenges with keypad and attempt limits), plus child-mode restriction handling in `ConsentScreen` (#1648).

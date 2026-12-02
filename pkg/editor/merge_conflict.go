@@ -66,13 +66,15 @@ type MergeSideMeta struct {
 type MergeOption struct {
 	Choice MergeChoice `json:"choice"`
 	Title  string      `json:"title"`
-	// Source identifies whether the text came from a connected agent or the deterministic fallback rule.
-	Source  string                 `json:"source,omitempty"`
-	Meta    string                 `json:"meta"`
-	YAML    string                 `json:"yaml"`
-	Reason  string                 `json:"reason,omitempty"`
-	Deleted bool                   `json:"deleted,omitempty"`
-	Object  *sceneformat.ObjectDoc `json:"-"`
+	// Source identifies whether the text came from a connected agent ("agent") or the deterministic fallback rule ("rule").
+	Source string `json:"source,omitempty"`
+	// FallbackNote explains why the editor fell back to the deterministic rule when a connected agent failed or returned a malformed answer.
+	FallbackNote string                 `json:"fallbackNote,omitempty"`
+	Meta         string                 `json:"meta"`
+	YAML         string                 `json:"yaml"`
+	Reason       string                 `json:"reason,omitempty"`
+	Deleted      bool                   `json:"deleted,omitempty"`
+	Object       *sceneformat.ObjectDoc `json:"-"`
 	// fieldSide picks "ours" or "theirs" per conflict field path for non-object or field-level merges.
 	fieldSide map[string]MergeChoice
 }
@@ -331,11 +333,20 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 		}
 		var sug MergeSuggestion
 		source := "rule"
+		fallbackNote := ""
 		if e.MergeSuggester != nil {
+			itemCtx, cancel := context.WithTimeout(ctx, defaultAgentDraftTimeout)
 			var serr error
-			sug, serr = e.MergeSuggester(ctx, req)
+			sug, serr = e.MergeSuggester(itemCtx, req)
+			cancel()
 			if serr != nil {
 				sug = DefaultMergeSuggestion(req)
+				if !errors.Is(serr, ErrNoAgentConnected) {
+					fallbackNote = e.draftFallbackNote(serr)
+				}
+			} else if verr := validateMergeSuggestion(&items[i], &sug, res.Doc); verr != nil {
+				sug = DefaultMergeSuggestion(req)
+				fallbackNote = e.draftFallbackNote(verr)
 			} else {
 				source = "agent"
 			}
@@ -343,15 +354,16 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 			sug = DefaultMergeSuggestion(req)
 		}
 		items[i].Agent = MergeOption{
-			Choice:    MergeChoiceAgent,
-			Title:     mergeSuggestionTitle(source),
-			Source:    source,
-			Meta:      sug.Meta,
-			YAML:      sug.YAML,
-			Reason:    sug.Reason,
-			Deleted:   sug.Deleted,
-			Object:    mergeCloneObjectDocPtr(sug.Object),
-			fieldSide: mapsCloneChoice(sug.FieldSide),
+			Choice:       MergeChoiceAgent,
+			Title:        mergeSuggestionTitle(source),
+			Source:       source,
+			FallbackNote: fallbackNote,
+			Meta:         sug.Meta,
+			YAML:         sug.YAML,
+			Reason:       sug.Reason,
+			Deleted:      sug.Deleted,
+			Object:       mergeCloneObjectDocPtr(sug.Object),
+			fieldSide:    mapsCloneChoice(sug.FieldSide),
 		}
 	}
 
@@ -393,6 +405,21 @@ func mergeSuggestionTitle(source string) string {
 		return "Agent's suggestion"
 	}
 	return "Suggested by rule"
+}
+
+func (s *MergeConflictSession) mergeSuggestionSources() (allAgent, anyAgent bool) {
+	if s == nil || len(s.Conflicts) == 0 {
+		return false, false
+	}
+	allAgent = true
+	for _, item := range s.Conflicts {
+		if item.Agent.Source == "agent" {
+			anyAgent = true
+		} else {
+			allAgent = false
+		}
+	}
+	return allAgent, anyAgent
 }
 
 // ResolvedCount returns how many conflict items in s currently have a valid resolution chosen.
@@ -2105,11 +2132,28 @@ func applyParticlesFieldFrom(dst **sceneformat.ParticlesRef, src *sceneformat.Pa
 		*dst = cloneParticlesRef(src)
 		return
 	}
-	switch sub {
-	case "file":
+	switch {
+	case sub == "file":
 		(*dst).File = src.File
-	case "atlas":
+	case sub == "effect":
+		(*dst).Effect = src.Effect
+	case sub == "atlas":
 		(*dst).Atlas = src.Atlas
+	case sub == "params":
+		(*dst).Params = cloneParticlesRef(src).Params
+	case strings.HasPrefix(sub, "params."):
+		key := strings.TrimPrefix(sub, "params.")
+		if v, ok := src.Params[key]; ok {
+			if (*dst).Params == nil {
+				(*dst).Params = make(map[string]any)
+			}
+			(*dst).Params[key] = cloneParticlesParamValue(v)
+		} else {
+			delete((*dst).Params, key)
+			if len((*dst).Params) == 0 {
+				(*dst).Params = nil
+			}
+		}
 	}
 }
 
@@ -2842,9 +2886,18 @@ func parseCustomObjectYAML(item *MergeConflictItem, raw string, mergedDoc *scene
 	}
 
 	// Accept either a single YAML mapping (`id: door\nx: 580`) or a 1-element sequence (`- id: door\n  x: 580`).
+	// Reject multi-document YAML streams so trailing documents cannot be smuggled past validation.
+	rawDec := yaml.NewDecoder(strings.NewReader(raw))
 	var root yaml.Node
-	if err := yaml.Unmarshal([]byte(raw), &root); err != nil {
+	if err := rawDec.Decode(&root); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, true, nil
+		}
 		return nil, false, fmt.Errorf("invalid YAML: %w", err)
+	}
+	var extraDoc yaml.Node
+	if err := rawDec.Decode(&extraDoc); !errors.Is(err, io.EOF) {
+		return nil, false, errors.New("expected a single YAML document for the object")
 	}
 	if root.Kind == 0 || len(root.Content) == 0 {
 		return nil, true, nil

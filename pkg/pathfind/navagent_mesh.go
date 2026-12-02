@@ -1,6 +1,24 @@
 package pathfind
 
-import "github.com/nsgo-dev/nsgo/core"
+import (
+	"math"
+	"slices"
+
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+// NavBoundarySegment is a 2D line segment along an impassable boundary edge of a NavMesh
+// or TiledNavMesh (either an outer mesh edge or an edge bordering a polygon excluded by the
+// agent's NavFilter).
+type NavBoundarySegment struct {
+	A, B core.Point
+}
+
+type navBoundaryScratch struct {
+	queue     []NavPolyRef
+	visited   []NavPolyRef
+	intervals [][2]float64
+}
 
 type navAgentPortal struct {
 	from     NavPolyRef
@@ -39,6 +57,8 @@ type navAgentMesh interface {
 	finalizeAgentCorridor(start, end vec2, corridor []NavPolyRef, portals []navAgentPortal, filter NavFilter) []core.Point
 	watchCorridor(tiles []NavTileCoord, fn func(NavTileChange)) NavPathWatchID
 	unwatchCorridor(id NavPathWatchID)
+	collectBoundarySegments(startRef NavPolyRef, center vec2, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment
+	stepSurface(curRef NavPolyRef, nextPos vec2, preferRef NavPolyRef, filter NavFilter) (endRef NavPolyRef, endPos vec2)
 }
 
 func plainPolyRef(idx int) NavPolyRef {
@@ -191,6 +211,222 @@ func (m *NavMesh) finalizeAgentCorridor(start, end vec2, _ []NavPolyRef, portals
 func (m *NavMesh) watchCorridor([]NavTileCoord, func(NavTileChange)) NavPathWatchID { return 0 }
 
 func (m *NavMesh) unwatchCorridor(NavPathWatchID) {}
+
+const maxBoundarySearchPolys = 64
+
+func boundaryAABBDistSq2D(minX, minY, maxX, maxY float64, p vec2) float64 {
+	var dx, dy float64
+	if p.x < minX {
+		dx = minX - p.x
+	} else if p.x > maxX {
+		dx = p.x - maxX
+	}
+	if p.y < minY {
+		dy = minY - p.y
+	} else if p.y > maxY {
+		dy = p.y - maxY
+	}
+	return dx*dx + dy*dy
+}
+
+func distSqPointToSegment2D(p, a, b vec2) float64 {
+	return distSq(p, closestPointOnSegment(p, a, b))
+}
+
+func portalIntervalOnEdge2D(v0, edge vec2, edgeLen, edgeLenSq float64, pLeft, pRight vec2) (t0, t1 float64, ok bool) {
+	const lineTol = 2e-3
+	ux := edge.x / edgeLen
+	uy := edge.y / edgeLen
+	dL := math.Abs((pLeft.x-v0.x)*uy - (pLeft.y-v0.y)*ux)
+	if dL > lineTol {
+		return 0, 0, false
+	}
+	dR := math.Abs((pRight.x-v0.x)*uy - (pRight.y-v0.y)*ux)
+	if dR > lineTol {
+		return 0, 0, false
+	}
+	t0 = ((pLeft.x-v0.x)*edge.x + (pLeft.y-v0.y)*edge.y) / edgeLenSq
+	t1 = ((pRight.x-v0.x)*edge.x + (pRight.y-v0.y)*edge.y) / edgeLenSq
+	if t0 > t1 {
+		t0, t1 = t1, t0
+	}
+	if t1 <= -1e-3 || t0 >= 1+1e-3 {
+		return 0, 0, false
+	}
+	if t0 < 0 {
+		t0 = 0
+	}
+	if t1 > 1 {
+		t1 = 1
+	}
+	if t1-t0 <= 1e-4 {
+		return 0, 0, false
+	}
+	return t0, t1, true
+}
+
+func emitUncoveredBoundarySegments2D(dst []NavBoundarySegment, v0, v1, edge, center vec2, radiusSq float64, intervals [][2]float64) []NavBoundarySegment {
+	if len(intervals) == 0 {
+		return append(dst, NavBoundarySegment{A: toPoint(v0), B: toPoint(v1)})
+	}
+	// Insertion sort intervals by start parameter t0.
+	for i := 1; i < len(intervals); i++ {
+		cur := intervals[i]
+		j := i - 1
+		for j >= 0 && intervals[j][0] > cur[0] {
+			intervals[j+1] = intervals[j]
+			j--
+		}
+		intervals[j+1] = cur
+	}
+	curT := 0.0
+	for i := range intervals {
+		iv := intervals[i]
+		if iv[0]-curT > 1e-4 {
+			subA := v0.add(edge.scale(curT))
+			subB := v0.add(edge.scale(iv[0]))
+			if distSq(subA, subB) > 1e-8 && distSqPointToSegment2D(center, subA, subB) <= radiusSq {
+				dst = append(dst, NavBoundarySegment{A: toPoint(subA), B: toPoint(subB)})
+			}
+		}
+		if iv[1] > curT {
+			curT = iv[1]
+		}
+	}
+	if 1.0-curT > 1e-4 {
+		subA := v0.add(edge.scale(curT))
+		if distSq(subA, v1) > 1e-8 && distSqPointToSegment2D(center, subA, v1) <= radiusSq {
+			dst = append(dst, NavBoundarySegment{A: toPoint(subA), B: toPoint(v1)})
+		}
+	}
+	return dst
+}
+
+func (m *NavMesh) collectBoundarySegments(startRef NavPolyRef, center vec2, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment {
+	dst = dst[:0]
+	if !m.validRef(startRef) || !(radius > 0) || math.IsInf(radius, 0) || !isFiniteVec2(center) {
+		return dst
+	}
+	radiusSq := radius * radius
+	scratch.queue = append(scratch.queue[:0], startRef)
+	scratch.visited = append(scratch.visited[:0], startRef)
+
+	for head := 0; head < len(scratch.queue); head++ {
+		cur := scratch.queue[head]
+		poly := &m.polys[cur.Poly]
+		if boundaryAABBDistSq2D(poly.minX, poly.minY, poly.maxX, poly.maxY, center) > radiusSq {
+			continue
+		}
+		verts := poly.verts
+		nv := len(verts)
+		for ei := range nv {
+			v0 := verts[ei]
+			v1 := verts[(ei+1)%nv]
+			edge := v1.sub(v0)
+			edgeLenSq := edge.lenSq()
+			if edgeLenSq <= 1e-12 {
+				continue
+			}
+			if distSqPointToSegment2D(center, v0, v1) > radiusSq {
+				continue
+			}
+			edgeLen := math.Sqrt(edgeLenSq)
+			scratch.intervals = scratch.intervals[:0]
+			for _, pid := range poly.outPortals {
+				p := m.portals[pid]
+				if p.offMesh {
+					continue
+				}
+				nb := &m.polys[p.toPoly]
+				if !filter.Allows(nb.area, nb.flags) {
+					continue
+				}
+				if t0, t1, ok := portalIntervalOnEdge2D(v0, edge, edgeLen, edgeLenSq, p.left, p.right); ok {
+					scratch.intervals = append(scratch.intervals, [2]float64{t0, t1})
+				}
+			}
+			dst = emitUncoveredBoundarySegments2D(dst, v0, v1, edge, center, radiusSq, scratch.intervals)
+		}
+		for _, pid := range poly.outPortals {
+			if len(scratch.visited) >= maxBoundarySearchPolys {
+				break
+			}
+			p := m.portals[pid]
+			if p.offMesh {
+				continue
+			}
+			nb := &m.polys[p.toPoly]
+			if !filter.Allows(nb.area, nb.flags) {
+				continue
+			}
+			if boundaryAABBDistSq2D(nb.minX, nb.minY, nb.maxX, nb.maxY, center) > radiusSq {
+				continue
+			}
+			nbRef := plainPolyRef(p.toPoly)
+			if slices.Contains(scratch.visited, nbRef) {
+				continue
+			}
+			scratch.visited = append(scratch.visited, nbRef)
+			scratch.queue = append(scratch.queue, nbRef)
+		}
+	}
+	return dst
+}
+
+func (m *NavMesh) stepSurface(curRef NavPolyRef, nextPos vec2, preferRef NavPolyRef, filter NavFilter) (NavPolyRef, vec2) {
+	if !m.validRef(curRef) {
+		return curRef, nextPos
+	}
+	poly := &m.polys[curRef.Poly]
+	if polyContains(poly, nextPos) {
+		return curRef, nextPos
+	}
+	// Check preferred neighbor first (typically corridor[1]).
+	if preferRef.Valid() && m.allowsRef(preferRef, filter) && polyContains(&m.polys[preferRef.Poly], nextPos) {
+		return preferRef, nextPos
+	}
+	// Check all shared-edge traversable neighbors.
+	for _, pid := range poly.outPortals {
+		p := m.portals[pid]
+		if p.offMesh {
+			continue
+		}
+		nb := &m.polys[p.toPoly]
+		if !filter.Allows(nb.area, nb.flags) {
+			continue
+		}
+		if polyContains(nb, nextPos) {
+			return plainPolyRef(p.toPoly), nextPos
+		}
+	}
+	// Clamp to closest point on curPoly or its traversable shared-edge neighbors.
+	bestRef := curRef
+	bestPt := closestPointInPoly(poly, nextPos)
+	bestDistSq := distSq(nextPos, bestPt)
+	for _, pid := range poly.outPortals {
+		p := m.portals[pid]
+		if p.offMesh {
+			continue
+		}
+		nb := &m.polys[p.toPoly]
+		if !filter.Allows(nb.area, nb.flags) {
+			continue
+		}
+		cp := closestPointInPoly(nb, nextPos)
+		d2 := distSq(nextPos, cp)
+		nbRef := plainPolyRef(p.toPoly)
+		better := d2 < bestDistSq-1e-10
+		if !better && nbRef == preferRef && math.Abs(d2-bestDistSq) <= 1e-10 {
+			better = true
+		}
+		if better {
+			bestDistSq = d2
+			bestRef = nbRef
+			bestPt = cp
+		}
+	}
+	return bestRef, bestPt
+}
 
 // --- *TiledNavMesh implementation of navAgentMesh ---
 
@@ -395,12 +631,169 @@ func (tm *TiledNavMesh) unwatchCorridor(id NavPathWatchID) {
 	}
 }
 
+func (tm *TiledNavMesh) collectBoundarySegments(startRef NavPolyRef, center vec2, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment {
+	dst = dst[:0]
+	if tm == nil || !(radius > 0) || math.IsInf(radius, 0) || !isFiniteVec2(center) {
+		return dst
+	}
+	if _, poly := tm.resolveRef(startRef); poly == nil {
+		return dst
+	}
+	radiusSq := radius * radius
+	scratch.queue = append(scratch.queue[:0], startRef)
+	scratch.visited = append(scratch.visited[:0], startRef)
+
+	for head := 0; head < len(scratch.queue); head++ {
+		cur := scratch.queue[head]
+		slot, poly := tm.resolveRef(cur)
+		if poly == nil {
+			continue
+		}
+		if boundaryAABBDistSq2D(poly.minX, poly.minY, poly.maxX, poly.maxY, center) > radiusSq {
+			continue
+		}
+		verts := poly.verts
+		nv := len(verts)
+		for ei := range nv {
+			v0 := verts[ei]
+			v1 := verts[(ei+1)%nv]
+			edge := v1.sub(v0)
+			edgeLenSq := edge.lenSq()
+			if edgeLenSq <= 1e-12 {
+				continue
+			}
+			if distSqPointToSegment2D(center, v0, v1) > radiusSq {
+				continue
+			}
+			edgeLen := math.Sqrt(edgeLenSq)
+			scratch.intervals = scratch.intervals[:0]
+			for _, pid := range poly.outPortals {
+				tp := slot.portals[pid]
+				if tp.offMesh || tp.toSlot < 0 || int(tp.toSlot) >= len(tm.slots) {
+					continue
+				}
+				dstSlot := tm.slots[tp.toSlot]
+				if dstSlot == nil || tp.toPoly < 0 || int(tp.toPoly) >= len(dstSlot.polys) {
+					continue
+				}
+				nb := &dstSlot.polys[tp.toPoly]
+				if !filter.Allows(nb.area, nb.flags) {
+					continue
+				}
+				if t0, t1, ok := portalIntervalOnEdge2D(v0, edge, edgeLen, edgeLenSq, tp.left, tp.right); ok {
+					scratch.intervals = append(scratch.intervals, [2]float64{t0, t1})
+				}
+			}
+			dst = emitUncoveredBoundarySegments2D(dst, v0, v1, edge, center, radiusSq, scratch.intervals)
+		}
+		for _, pid := range poly.outPortals {
+			if len(scratch.visited) >= maxBoundarySearchPolys {
+				break
+			}
+			tp := slot.portals[pid]
+			if tp.offMesh || tp.toSlot < 0 || int(tp.toSlot) >= len(tm.slots) {
+				continue
+			}
+			dstSlot := tm.slots[tp.toSlot]
+			if dstSlot == nil || tp.toPoly < 0 || int(tp.toPoly) >= len(dstSlot.polys) {
+				continue
+			}
+			nb := &dstSlot.polys[tp.toPoly]
+			if !filter.Allows(nb.area, nb.flags) {
+				continue
+			}
+			if boundaryAABBDistSq2D(nb.minX, nb.minY, nb.maxX, nb.maxY, center) > radiusSq {
+				continue
+			}
+			nbRef := NavPolyRef{Tile: dstSlot.coord, Poly: tp.toPoly, Salt: dstSlot.salt}
+			if slices.Contains(scratch.visited, nbRef) {
+				continue
+			}
+			scratch.visited = append(scratch.visited, nbRef)
+			scratch.queue = append(scratch.queue, nbRef)
+		}
+	}
+	return dst
+}
+
+func (tm *TiledNavMesh) stepSurface(curRef NavPolyRef, nextPos vec2, preferRef NavPolyRef, filter NavFilter) (NavPolyRef, vec2) {
+	if tm == nil {
+		return curRef, nextPos
+	}
+	slot, poly := tm.resolveRef(curRef)
+	if poly == nil {
+		return curRef, nextPos
+	}
+	if polyContains(poly, nextPos) {
+		return curRef, nextPos
+	}
+	if preferRef.Valid() {
+		if _, pPoly := tm.resolveRef(preferRef); pPoly != nil && filter.Allows(pPoly.area, pPoly.flags) && polyContains(pPoly, nextPos) {
+			return preferRef, nextPos
+		}
+	}
+	for _, pid := range poly.outPortals {
+		tp := slot.portals[pid]
+		if tp.offMesh || tp.toSlot < 0 || int(tp.toSlot) >= len(tm.slots) {
+			continue
+		}
+		dstSlot := tm.slots[tp.toSlot]
+		if dstSlot == nil || tp.toPoly < 0 || int(tp.toPoly) >= len(dstSlot.polys) {
+			continue
+		}
+		nb := &dstSlot.polys[tp.toPoly]
+		if !filter.Allows(nb.area, nb.flags) {
+			continue
+		}
+		if polyContains(nb, nextPos) {
+			return NavPolyRef{Tile: dstSlot.coord, Poly: tp.toPoly, Salt: dstSlot.salt}, nextPos
+		}
+	}
+	bestRef := curRef
+	bestPt := closestPointInPoly(poly, nextPos)
+	bestDistSq := distSq(nextPos, bestPt)
+	for _, pid := range poly.outPortals {
+		tp := slot.portals[pid]
+		if tp.offMesh || tp.toSlot < 0 || int(tp.toSlot) >= len(tm.slots) {
+			continue
+		}
+		dstSlot := tm.slots[tp.toSlot]
+		if dstSlot == nil || tp.toPoly < 0 || int(tp.toPoly) >= len(dstSlot.polys) {
+			continue
+		}
+		nb := &dstSlot.polys[tp.toPoly]
+		if !filter.Allows(nb.area, nb.flags) {
+			continue
+		}
+		cp := closestPointInPoly(nb, nextPos)
+		d2 := distSq(nextPos, cp)
+		nbRef := NavPolyRef{Tile: dstSlot.coord, Poly: tp.toPoly, Salt: dstSlot.salt}
+		better := d2 < bestDistSq-1e-10
+		if !better && nbRef == preferRef && math.Abs(d2-bestDistSq) <= 1e-10 {
+			better = true
+		}
+		if better {
+			bestDistSq = d2
+			bestRef = nbRef
+			bestPt = cp
+		}
+	}
+	return bestRef, bestPt
+}
+
 // --- Shared zero-allocation 2D funnel helpers over []navAgentPortal ---
 
 // nextAgentFunnelCorner returns the first visible funnel corner from pos along portals toward goal
 // without allocating. isGoal is true when the returned corner is goal with straight line of sight.
 // offMeshIdx is the index into portals if the returned corner is an off-mesh link entry, or -1.
 func nextAgentFunnelCorner(pos, goal vec2, portals []navAgentPortal) (corner vec2, isGoal bool, offMeshIdx int) {
+	return nextAgentFunnelCornerInset(pos, goal, portals, 0)
+}
+
+// nextAgentFunnelCornerInset is nextAgentFunnelCorner with each intermediate shared-edge portal
+// shrunk inward from both endpoints by min(clearance, 0.45*portalWidth) so agents with physical
+// radius steer around doorway jambs and reflex wall corners instead of aiming directly at vertices.
+func nextAgentFunnelCornerInset(pos, goal vec2, portals []navAgentPortal, clearance float64) (corner vec2, isGoal bool, offMeshIdx int) {
 	if len(portals) == 0 {
 		return goal, true, -1
 	}
@@ -436,6 +829,15 @@ func nextAgentFunnelCorner(pos, goal vec2, portals []navAgentPortal) (corner vec
 		if i <= segLen {
 			left = portals[i-1].left
 			right = portals[i-1].right
+			if clearance > 0 {
+				d := right.sub(left)
+				if l := d.len(); l > 1e-6 {
+					inset := min(clearance, l*0.45)
+					shift := d.scale(inset / l)
+					left = left.add(shift)
+					right = right.sub(shift)
+				}
+			}
 		} else {
 			left = endPt
 			right = endPt

@@ -392,12 +392,19 @@ func (d *Document) ImageBytes(index int) ([]byte, error) {
 	return nil, errors.New("gltf: image has neither bufferView nor URI")
 }
 
+var ktx2Magic = [12]byte{0xab, 'K', 'T', 'X', ' ', '2', '0', 0xbb, '\r', '\n', 0x1a, '\n'}
+
 // DecodeImage decodes the PNG or JPEG image at index from its bufferView,
 // data URI, or external URI (resolved via the loader's BufferResolver / fs.FS).
+// KTX2 images (KHR_texture_basisu) return an error directing callers to
+// [Document.ImageKTX2].
 func (d *Document) DecodeImage(index int) (image.Image, error) {
 	raw, err := d.ImageBytes(index)
 	if err != nil {
 		return nil, err
+	}
+	if strings.EqualFold(d.Images[index].MimeType, "image/ktx2") || bytes.HasPrefix(raw, ktx2Magic[:]) {
+		return nil, fmt.Errorf("gltf: image %d is a KTX2 texture (%s); use ImageKTX2 instead of DecodeImage", index, extTextureBasisU)
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -414,14 +421,14 @@ func (d *Document) ImageKTX2(index int) ([]byte, error) {
 		return nil, fmt.Errorf("gltf: image index %d out of range", index)
 	}
 	img := d.Images[index]
-	if !strings.EqualFold(img.MimeType, "image/ktx2") && !strings.HasSuffix(strings.ToLower(img.URI), ".ktx2") {
-		return nil, fmt.Errorf("gltf: image %d is not KTX2", index)
+	if img.MimeType != "" && !strings.EqualFold(img.MimeType, "image/ktx2") {
+		return nil, fmt.Errorf("gltf: image %d has mimeType %q, not image/ktx2", index, img.MimeType)
 	}
 	data, err := d.ImageBytes(index)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) < 12 || !bytes.Equal(data[:12], []byte{0xab, 'K', 'T', 'X', ' ', '2', '0', 0xbb, '\r', '\n', 0x1a, '\n'}) {
+	if !bytes.HasPrefix(data, ktx2Magic[:]) {
 		return nil, fmt.Errorf("gltf: image %d is not a valid KTX2 file", index)
 	}
 	return data, nil

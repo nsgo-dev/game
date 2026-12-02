@@ -157,6 +157,16 @@ func spriteFieldsFiltered(
 					if o == nil {
 						return
 					}
+					if localObj, _, _ := ed.FindObject(objID); localObj != nil {
+						fieldName := "flipX"
+						if y {
+							fieldName = "flipY"
+						}
+						if p, bound := ed.ParameterBindingFor(objID, "", "", fieldName); bound {
+							ed.report(ed.SetSceneParameterDefault(p.Name, on))
+							return
+						}
+					}
 					if y {
 						ed.report(ed.SetObjectFlip(objID, o.FlipX, on))
 					} else {
@@ -209,9 +219,19 @@ func spriteFieldsFiltered(
 				}
 				return opts
 			},
-			Value:    currentMaterial,
-			OnChange: func(m string) { ed.report(ed.SetObjectMaterial(objID, m)) },
-			OnClear:  func() { ed.report(ed.SetObjectMaterial(objID, "")) },
+			Value: currentMaterial,
+			OnChange: func(m string) {
+				if m != "" {
+					if localObj, _, _ := ed.FindObject(objID); localObj != nil {
+						if p, bound := ed.ParameterBindingFor(objID, "", "", "material"); bound {
+							ed.report(ed.SetSceneParameterDefault(p.Name, m))
+							return
+						}
+					}
+				}
+				ed.report(ed.SetObjectMaterial(objID, m))
+			},
+			OnClear: func() { ed.report(ed.SetObjectMaterial(objID, "")) },
 		}
 		editMaterialBtn := ui.Button{
 			TestID:  "inspector-material-edit",

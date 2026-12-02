@@ -1176,6 +1176,30 @@ func agentOfflineAndQueueSection(ed *Editor, p theme.Palette) []core.Node {
 			if !q.QueuedAt.IsZero() {
 				meta = ed.T("agentStates.queuedMetaAt", l10n.Param("time", q.QueuedAt.Format("15:04")))
 			}
+			detailKids := []core.Node{
+				core.Text{
+					TestID:  fmt.Sprintf("agent-queue-text-%d", qi),
+					Content: q.Prompt,
+					Style: core.Style{
+						FontSize: 12.5,
+						Color:    p.TextSecondary,
+					},
+				},
+				core.Text{
+					TestID:  fmt.Sprintf("agent-queue-meta-%d", qi),
+					Content: meta,
+					Style: core.Style{
+						FontSize: 11.5,
+						Color:    p.TextFaint,
+					},
+				},
+			}
+			if chip := agentSelectionChip(p, "agent-queue-selection-"+qid, q.SelectionIDs, q.SelectionNames); chip != nil {
+				detailKids = append(detailKids, core.View{
+					Style:    core.Style{Direction: core.Row},
+					Children: []core.Node{chip},
+				})
+			}
 			rowKids := []core.Node{
 				core.View{
 					Style: core.Style{
@@ -1184,24 +1208,7 @@ func agentOfflineAndQueueSection(ed *Editor, p theme.Palette) []core.Node {
 						MinWidth:   core.Pt(0),
 						Gap:        2,
 					},
-					Children: []core.Node{
-						core.Text{
-							TestID:  fmt.Sprintf("agent-queue-text-%d", qi),
-							Content: q.Prompt,
-							Style: core.Style{
-								FontSize: 12.5,
-								Color:    p.TextSecondary,
-							},
-						},
-						core.Text{
-							TestID:  fmt.Sprintf("agent-queue-meta-%d", qi),
-							Content: meta,
-							Style: core.Style{
-								FontSize: 11.5,
-								Color:    p.TextFaint,
-							},
-						},
-					},
+					Children: detailKids,
 				},
 			}
 			if !offline && !ed.AgentCapReached() {

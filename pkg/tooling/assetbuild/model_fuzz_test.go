@@ -20,11 +20,11 @@ func FuzzPackGLB(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		out, err := packGLB(data, nil, modelSettings{Scale: 1, Animations: true})
+		out, err := packGLB(data, nil, modelSettings{Scale: 1, Animations: true}, nil)
 		if err != nil {
 			return
 		}
-		again, err := packGLB(out, nil, modelSettings{Scale: 1, Animations: true})
+		again, err := packGLB(out, nil, modelSettings{Scale: 1, Animations: true}, nil)
 		if err != nil {
 			t.Fatalf("packing a packed GLB: %v", err)
 		}

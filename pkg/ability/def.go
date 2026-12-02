@@ -116,6 +116,8 @@ type Def struct {
 	Cancels *tags.QueryDoc `yaml:"cancels,omitempty"`
 	// Effects (version 2) are named stats effects applied to self or target when the ability completes its cast.
 	Effects []EffectRef `yaml:"effects,omitempty"`
+	// Cues (version 2) are gameplay cue tags (such as "cue.hit.fire") fired when this ability activates or while it casts or channels.
+	Cues []string `yaml:"cues,omitempty,flow"`
 }
 
 // Cost is one resource an ability spends.
@@ -188,6 +190,9 @@ func parseSet(data []byte) (*Set, error) {
 		}
 		if len(d.Effects) == 0 {
 			d.Effects = nil
+		}
+		if len(d.Cues) == 0 {
+			d.Cues = nil
 		}
 	}
 	yamlzero.Normalize(&set)
@@ -315,6 +320,9 @@ func validateDef(idx, version int, d *Def) error {
 		if len(d.Effects) > 0 {
 			return loaderr.Errorf(loaderr.Join(base, "effects"), "set version to 2 to use effects, or remove effects", "ability: ability %q: version 1 does not support effects", d.ID)
 		}
+		if len(d.Cues) > 0 {
+			return loaderr.Errorf(loaderr.Join(base, "cues"), "set version to 2 to use cues, or remove cues", "ability: ability %q: version 1 does not support cues", d.ID)
+		}
 		seen := make(map[string]struct{}, len(d.Conditions))
 		for j, cond := range d.Conditions {
 			name, _ := splitCondition(cond)
@@ -369,6 +377,16 @@ func validateDef(idx, version int, d *Def) error {
 		if !ref.To.Valid() {
 			return loaderr.Errorf(loaderr.Join(ePath, "to"), fmt.Sprintf("set to to %q or %q", TargetSelf, TargetOther), "ability: ability %q: effects[%d]: unknown target %q", d.ID, j, ref.To)
 		}
+	}
+	seenCues := make(map[string]struct{}, len(d.Cues))
+	for j, cueTag := range d.Cues {
+		if !tags.ValidName(cueTag) {
+			return loaderr.Errorf(loaderr.Join(base, "cues", j), "write each cue as a valid dotted gameplay tag name such as cue.hit.fire", "ability: ability %q: invalid cue tag %q", d.ID, cueTag)
+		}
+		if _, dup := seenCues[cueTag]; dup {
+			return loaderr.Errorf(loaderr.Join(base, "cues", j), "list each cue tag at most once", "ability: ability %q: duplicate cue tag %q", d.ID, cueTag)
+		}
+		seenCues[cueTag] = struct{}{}
 	}
 	return nil
 }

@@ -12,7 +12,7 @@ import (
 //
 // The schema describes a table's canonical spelling, which is as strict as LoadYAML about unknown columns and stricter about the rest: it refuses other capitalizations of a column name (LoadYAML also matches a column name in another case), and wants each cell as its own type rather than a string LoadYAML would convert, and a list as a YAML sequence rather than a delimited string. LoadYAML also refuses merge keys (<<), which a YAML language server resolves before validating, so the schema cannot flag them.
 //
-// opts sets the $id, title and descriptions; Schema fills in FieldName and the time.Duration form unless opts sets them, so a game can pass jsonschema.PackageDocs of its own package as opts.Docs to describe each column. The row schema is at #/definitions/<T's name>.
+// opts sets the $id, title and descriptions; Schema fills in FieldName and the time.Duration form unless opts sets them, so a game can pass sourcedocs.PackageDocs (pkg/jsonschema/sourcedocs) of its own package as opts.Docs to describe each column. The row schema is at #/definitions/<T's name>.
 func Schema[T any](opts jsonschema.Options) (*jsonschema.Schema, error) {
 	if _, err := buildYAMLPlan(reflect.TypeFor[T]()); err != nil {
 		return nil, err

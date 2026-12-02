@@ -31,14 +31,11 @@ const (
 	CellSize     float32 = 60
 	BoardPixelSz float32 = CellSize * BoardSize
 
-	defaultSeed  uint64 = 20260303
-	saveSlotName        = "stats"
-	atlasFramePx        = 64
-	gemDrawScale        = float32(CellSize-8) / float32(atlasFramePx)
+	saveSlotName = "stats"
+	atlasFramePx = 64
+	gemDrawScale = float32(CellSize-8) / float32(atlasFramePx)
 
-	swapDuration   = 135 * time.Millisecond
 	bounceHalfDur  = 105 * time.Millisecond
-	popDuration    = 180 * time.Millisecond
 	fallBaseDur    = 130 * time.Millisecond
 	fallPerRowDur  = 32 * time.Millisecond
 	popupDuration  = 650 * time.Millisecond

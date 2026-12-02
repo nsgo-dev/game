@@ -266,7 +266,7 @@ func canonicalComponentMap(comps map[string]any) map[string]any {
 			var wrapped any
 			if pts, ok := fv.([][2]float64); ok {
 				wrapped = flowPointList(pts)
-			} else if (cn == Occluder2DComponentName || cn == NavRegion2DComponentName) && fk == "points" && fv != nil {
+			} else if isFlowPointListField(cn, fk) && fv != nil {
 				if pts, msg := checkPointList(fv); msg == "" {
 					wrapped = flowPointList(pts)
 				}
@@ -295,6 +295,19 @@ func canonicalComponentMap(comps map[string]any) map[string]any {
 		return comps
 	}
 	return out
+}
+
+func isFlowPointListField(compName, fieldName string) bool {
+	switch compName {
+	case Occluder2DComponentName, NavRegion2DComponentName:
+		return fieldName == "points"
+	case Line2DComponentName:
+		return fieldName == "points" || fieldName == "widthCurve"
+	case Polygon2DComponentName:
+		return fieldName == "points" || fieldName == "uv"
+	default:
+		return false
+	}
 }
 
 // flowPointList marshals a slice of 2D [x, y] points as a compact deterministic YAML flow sequence [[x, y], ...].

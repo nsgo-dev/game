@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ func (s FSScenes) Scene(path string) (*SceneDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data)
+	return ParseWith(data, ParseOptions{File: path})
 }
 
 // MaxSceneNesting is how many scene files deep Resolve follows instancing and inheritance: a scene that instances or inherits another is one level, and a scene that one instances in turn is two. Resolve refuses a deeper chain.
@@ -135,6 +136,7 @@ func (r *sceneResolver) resolve(doc *SceneDoc, path string) (*SceneDoc, error) {
 		Camera:          cloneCamera(doc.Camera),
 		Environment:     doc.Environment.Clone(),
 		Tilemaps:        cloneTilemaps(doc.Tilemaps),
+		Parameters:      cloneSceneParameters(doc.Parameters),
 	}
 	if doc.Layers != nil {
 		own.Layers = make([]LayerDoc, len(doc.Layers))
@@ -143,7 +145,7 @@ func (r *sceneResolver) resolve(doc *SceneDoc, path string) (*SceneDoc, error) {
 	for i := range doc.Layers {
 		l := &doc.Layers[i]
 		own.Layers[i] = cloneLayerFields(l)
-		objs, err := r.expandObjects(l.Objects, &conns)
+		objs, err := r.expandObjects(l.Objects, []string{"layers", strconv.Itoa(i), "objects"}, &conns)
 		if err != nil {
 			return nil, err
 		}
@@ -155,6 +157,14 @@ func (r *sceneResolver) resolve(doc *SceneDoc, path string) (*SceneDoc, error) {
 	if doc.Inherits != "" {
 		var err error
 		if out, err = r.inherit(doc, own); err != nil {
+			return nil, err
+		}
+	} else if len(out.Parameters) > 0 {
+		byID := make(map[string]*ObjectDoc)
+		for li := range out.Layers {
+			indexObjects(out.Layers[li].Objects, byID)
+		}
+		if err := applySceneParameters(out.Parameters, nil, nil, path, byID, true); err != nil {
 			return nil, err
 		}
 	}
@@ -183,6 +193,7 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 	out := base.Clone()
 	out.Version = doc.Version
 	out.UID = doc.UID
+	out.ParameterValues = nil
 	if own.Name != "" {
 		out.Name = own.Name
 	}
@@ -209,6 +220,16 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 			out.Tilemaps = make(map[string]*TilemapDoc, len(own.Tilemaps))
 		}
 		maps.Copy(out.Tilemaps, own.Tilemaps)
+	}
+
+	if len(base.Parameters) > 0 || len(doc.ParameterValues) > 0 {
+		byID := make(map[string]*ObjectDoc)
+		for li := range out.Layers {
+			indexObjects(out.Layers[li].Objects, byID)
+		}
+		if err := applySceneParameters(base.Parameters, doc.ParameterValues, []string{"parameterValues"}, doc.Inherits, byID, false); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(doc.LayerOverrides)) {
@@ -247,18 +268,46 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 		}
 		out.Layers[li].Objects = append(out.Layers[li].Objects, l.Objects...)
 	}
+	if len(doc.Parameters) > 0 {
+		byID := make(map[string]*ObjectDoc)
+		for li := range out.Layers {
+			indexObjects(out.Layers[li].Objects, byID)
+		}
+		if err := applySceneParameters(doc.Parameters, nil, nil, "", byID, true); err != nil {
+			return nil, err
+		}
+	}
+	// Carry unshadowed base parameters (with defaults updated by ParameterValues) ahead of own declared parameters.
+	if len(base.Parameters) > 0 || len(doc.Parameters) > 0 {
+		shadowed := make(map[string]struct{}, len(doc.Parameters))
+		for _, p := range doc.Parameters {
+			shadowed[p.Name] = struct{}{}
+		}
+		combined := make([]SceneParameter, 0, len(base.Parameters)+len(doc.Parameters))
+		for _, p := range cloneSceneParameters(base.Parameters) {
+			if _, ok := shadowed[p.Name]; ok {
+				continue
+			}
+			if v, ok := doc.ParameterValues[p.Name]; ok {
+				p.Default = cloneAny(v)
+			}
+			combined = append(combined, p)
+		}
+		combined = append(combined, cloneSceneParameters(doc.Parameters)...)
+		out.Parameters = combined
+	}
 	out.Connections = append(out.Connections, own.Connections...)
 	return out, nil
 }
 
 // expandObjects returns copies of objs with every instance expanded, or nil for no objects, and appends the connections of the scenes they instance to conns.
-func (r *sceneResolver) expandObjects(objs []ObjectDoc, conns *[]ConnectionDoc) ([]ObjectDoc, error) {
+func (r *sceneResolver) expandObjects(objs []ObjectDoc, listPath []string, conns *[]ConnectionDoc) ([]ObjectDoc, error) {
 	if objs == nil {
 		return nil, nil
 	}
 	out := make([]ObjectDoc, len(objs))
 	for i := range objs {
-		o, err := r.expandObject(&objs[i], conns)
+		o, err := r.expandObject(&objs[i], at(listPath, strconv.Itoa(i)), conns)
 		if err != nil {
 			return nil, err
 		}
@@ -267,13 +316,14 @@ func (r *sceneResolver) expandObjects(objs []ObjectDoc, conns *[]ConnectionDoc) 
 	return out, nil
 }
 
-// expandObject returns a copy of o that instances nothing: the objects of o's instanced scene, overridden and with prefixed IDs, followed by o's own children expanded in turn. It appends the instanced scene's connections, with the same prefix on the objects they name, to conns, followed by those of scenes o's children instance.
-func (r *sceneResolver) expandObject(o *ObjectDoc, conns *[]ConnectionDoc) (ObjectDoc, error) {
+// expandObject returns a copy of o that instances nothing: the objects of o's instanced scene, parameterized, overridden and with prefixed IDs, followed by o's own children expanded in turn. It appends the instanced scene's connections, with the same prefix on the objects they name, to conns, followed by those of scenes o's children instance.
+func (r *sceneResolver) expandObject(o *ObjectDoc, objPath []string, conns *[]ConnectionDoc) (ObjectDoc, error) {
 	if err := r.spend(1); err != nil {
 		return ObjectDoc{}, err
 	}
 	out := cloneObjectFields(o)
 	out.Scene = ""
+	out.Parameters = nil
 	out.Overrides = nil
 
 	var kids []ObjectDoc
@@ -298,9 +348,14 @@ func (r *sceneResolver) expandObject(o *ObjectDoc, conns *[]ConnectionDoc) (Obje
 				kids = append(kids, inst.Layers[li].Objects[j].Clone())
 			}
 		}
-		if len(o.Overrides) > 0 {
+		if len(inst.Parameters) > 0 || len(o.Parameters) > 0 || len(o.Overrides) > 0 {
 			byID := make(map[string]*ObjectDoc, n)
 			indexObjects(kids, byID)
+			if len(inst.Parameters) > 0 || len(o.Parameters) > 0 {
+				if err := applySceneParameters(inst.Parameters, o.Parameters, at(objPath, "parameters"), o.Scene, byID, false); err != nil {
+					return ObjectDoc{}, err
+				}
+			}
 			for _, id := range slices.Sorted(maps.Keys(o.Overrides)) {
 				t, ok := byID[id]
 				if !ok {
@@ -321,7 +376,7 @@ func (r *sceneResolver) expandObject(o *ObjectDoc, conns *[]ConnectionDoc) (Obje
 		}
 	}
 	for i := range o.Children {
-		c, err := r.expandObject(&o.Children[i], conns)
+		c, err := r.expandObject(&o.Children[i], at(objPath, "children", strconv.Itoa(i)), conns)
 		if err != nil {
 			return ObjectDoc{}, err
 		}
@@ -351,21 +406,31 @@ func validateSceneRefs(doc *SceneDoc) error {
 			field = "layerOverrides"
 		case len(doc.Overrides) > 0:
 			field = "overrides"
+		case len(doc.ParameterValues) > 0:
+			field = "parameterValues"
 		}
 		if field != "" {
-			return fieldErr([]string{field}, "sceneformat: inherits, overrides and layerOverrides need version 2, not %d", doc.Version)
+			return fieldErr([]string{field}, "sceneformat: inherits, overrides, layerOverrides and parameterValues need version 2, not %d", doc.Version)
 		}
 		return nil
 	}
 	if doc.Inherits != "" && !validFilePath(doc.Inherits) {
 		return fieldErr([]string{"inherits"}, "sceneformat: inherits %q must be a slash-separated path relative to the project root", doc.Inherits)
 	}
-	if doc.Inherits == "" && (len(doc.Overrides) > 0 || len(doc.LayerOverrides) > 0) {
+	if doc.Inherits == "" && (len(doc.Overrides) > 0 || len(doc.LayerOverrides) > 0 || len(doc.ParameterValues) > 0) {
 		field := "overrides"
-		if len(doc.LayerOverrides) > 0 {
+		switch {
+		case len(doc.LayerOverrides) > 0:
 			field = "layerOverrides"
+		case len(doc.ParameterValues) > 0:
+			field = "parameterValues"
 		}
-		return fieldErr([]string{field}, "sceneformat: overrides and layerOverrides require inherits")
+		return fieldErr([]string{field}, "sceneformat: overrides, layerOverrides and parameterValues require inherits")
+	}
+	for _, name := range slices.Sorted(maps.Keys(doc.ParameterValues)) {
+		if strings.TrimSpace(name) == "" {
+			return fieldErr([]string{"parameterValues"}, "sceneformat: parameterValues contains an empty parameter name")
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(doc.LayerOverrides)) {
 		if name == "" {
@@ -392,22 +457,33 @@ func validateSceneRefs(doc *SceneDoc) error {
 
 // validateInstance checks the instancing fields version 2 added to an object found at path in the document.
 func validateInstance(version int, path []string, layer string, o *ObjectDoc) error {
-	if o.Scene == "" && len(o.Overrides) == 0 {
+	if o.Scene == "" && len(o.Overrides) == 0 && len(o.Parameters) == 0 {
 		return nil
 	}
 	where := fmt.Sprintf("layer %q object %q", layer, o.ID)
 	if version < 2 {
 		field := "scene"
-		if o.Scene == "" {
+		switch {
+		case o.Scene == "" && len(o.Parameters) > 0:
+			field = "parameters"
+		case o.Scene == "":
 			field = "overrides"
 		}
-		return fieldErr(at(path, field), "sceneformat: %s: scene and overrides need version 2, not %d", where, version)
+		return fieldErr(at(path, field), "sceneformat: %s: scene, parameters and overrides need version 2, not %d", where, version)
 	}
 	if o.Scene == "" {
+		if len(o.Parameters) > 0 {
+			return fieldErr(at(path, "parameters"), "sceneformat: %s: parameters require scene", where)
+		}
 		return fieldErr(at(path, "overrides"), "sceneformat: %s: overrides require scene", where)
 	}
 	if !validFilePath(o.Scene) {
 		return fieldErr(at(path, "scene"), "sceneformat: %s scene %q must be a slash-separated path relative to the project root", where, o.Scene)
+	}
+	for _, name := range slices.Sorted(maps.Keys(o.Parameters)) {
+		if strings.TrimSpace(name) == "" {
+			return fieldErr(at(path, "parameters"), "sceneformat: %s parameters contains an empty parameter name", where)
+		}
 	}
 	return validateOverrides(version, at(path, "overrides"), where+" overrides", o.Overrides)
 }
@@ -419,6 +495,11 @@ func validateOverrides(version int, path []string, where string, ovs map[string]
 			return fieldErr(path, "sceneformat: %s contains an empty object id", where)
 		}
 		ov := ovs[id]
+		for _, name := range slices.Sorted(maps.Keys(ov.Parameters)) {
+			if strings.TrimSpace(name) == "" {
+				return fieldErr(at(path, id, "parameters"), "sceneformat: %s %q parameters contains an empty parameter name", where, id)
+			}
+		}
 		var probe ObjectDoc
 		ov.applyTo(&probe)
 		if err := validateObject(version, at(path, id), fmt.Sprintf("%s %q", where, id), &probe); err != nil {
@@ -432,6 +513,13 @@ func validateOverrides(version int, path []string, where string, ovs map[string]
 func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setValue(&o.Name, ov.Name)
 	setValue(&o.Prefab, ov.Prefab)
+	if ov.Groups != nil {
+		if len(*ov.Groups) == 0 {
+			o.Groups = nil
+		} else {
+			o.Groups = slices.Clone(*ov.Groups)
+		}
+	}
 	setValue(&o.X, ov.X)
 	setValue(&o.Y, ov.Y)
 	setValue(&o.PosZ, ov.PosZ)
@@ -632,6 +720,8 @@ func (doc *SceneDoc) Clone() *SceneDoc {
 		}
 	}
 	out.Overrides = cloneOverrides(doc.Overrides)
+	out.ParameterValues = cloneAnyMap(doc.ParameterValues)
+	out.Parameters = cloneSceneParameters(doc.Parameters)
 	out.Connections = cloneConnections(doc.Connections)
 	if doc.Layers != nil {
 		out.Layers = make([]LayerDoc, len(doc.Layers))
@@ -664,6 +754,7 @@ func (o *ObjectDoc) Clone() ObjectDoc {
 // cloneObjectFields deep copies o's own fields, overrides included, and leaves its children nil.
 func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out := *o
+	out.Groups = slices.Clone(o.Groups)
 	out.ScaleX = clonePtr(o.ScaleX)
 	out.ScaleY = clonePtr(o.ScaleY)
 	out.ScaleZ = clonePtr(o.ScaleZ)
@@ -701,6 +792,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c := ov
 		c.Name = clonePtr(ov.Name)
 		c.Prefab = clonePtr(ov.Prefab)
+		c.Groups = cloneStringSlicePtr(ov.Groups)
 		c.X = clonePtr(ov.X)
 		c.Y = clonePtr(ov.Y)
 		c.PosZ = clonePtr(ov.PosZ)
@@ -852,6 +944,12 @@ func cloneAny(v any) any {
 		}
 		return out
 	case []string:
+		return slices.Clone(x)
+	case []float64:
+		return slices.Clone(x)
+	case []float32:
+		return slices.Clone(x)
+	case []int:
 		return slices.Clone(x)
 	case [][2]float64:
 		return slices.Clone(x)

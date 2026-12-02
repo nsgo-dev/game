@@ -116,6 +116,7 @@ sm.OnEvent(func(ev anim3d.FiredEvent) {
 
 - **双骨骼 IK**（手臂/腿部）：`newMid, newEnd, rootRot, midRot := anim3d.SolveTwoBoneIK(hip, knee, ankle, footTarget, kneePole)` 精确解析铰链弯曲并朝向极向量 `pole`。若其中一根骨骼长度为零，则仅用另一根骨骼对准目标。
 - **FABRIK**（脊柱、尾巴、触手等任意关节链）：`solved := anim3d.SolveFABRIK(jointPositions, target, 10, 0.001)`。
+- **CCD**（面向世界坐标点链的循环坐标下降）：`solved := anim3d.SolveCCD(jointPositions, target, 10, 0.001)`。
 - **根骨骼运动（Root Motion）**：从动画片段提取每帧位移与偏航旋转增量，从采样姿态中剥离根位移以避免双重移动，再应用到角色世界变换：
 
 ```go
@@ -135,7 +136,42 @@ characterTransform = anim3d.ApplyRootMotion(characterTransform, rm)
 
 ### 修改器栈
 
-`ModifierStack` 按顺序应用确定性的动画后姿态修改器，每个修改器有一个 0 到 1 的 influence（`SetInfluence`）：0 跳过该修改器，1 保留它产生的姿态，介于两者之间时把每个关节从修改前的姿态向修改结果混合，位移和缩放线性插值，旋转用 slerp。`Apply` 返回新的姿态，不修改输入。look-at、IK、关节限制和脚部贴地修改器均可接入此契约。
+从已加载的 `*gltf.Document`（`anim3d.NewRig(doc, skinIndex)`）或显式骨骼层级（`anim3d.NewRigFromBones(bones)`）构建 `Rig`，再通过 `anim3d.NewModifierStack(rig, modifiers...)` 按骨骼名称编排动画后姿态修正：
+
+```go
+rig, err := anim3d.NewRig(doc, 0)
+if err != nil {
+	return err
+}
+stack := anim3d.NewModifierStack(rig,
+	&anim3d.LookAt{Bone: "Head", Forward: math3d.Vec3Forward(), MaxYaw: 1.2, MaxPitch: 0.6, Smooth: 8},
+	&anim3d.TwoBoneIK{Root: "UpperLeg.L", Mid: "LowerLeg.L", Tip: "Foot.L", PoleBone: "Knee.L"},
+	&anim3d.ChainIK{
+		Root:   "Spine",
+		Tip:    "Hand.R",
+		Solver: anim3d.CCD,
+		Limits: []anim3d.JointLimit{{Bone: "Forearm.R", MinAngle: 0, MaxAngle: 2.6}},
+	},
+	&anim3d.FootPlacement{
+		Foot: "Foot.R",
+		Ray: func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+			return groundHit(from, to)
+		},
+	},
+)
+stack.SetTarget("Head", targetWorld)
+stack.SetInfluence(1, 0.5)
+pose = stack.Apply(pose, modelWorld) // 或 stack.ApplyStep(pose, modelWorld, dtSec)
+```
+
+- **有序、确定性且每帧零分配**：`ModifierStack` 在构造阶段预分配输出姿态、混合快照、正运动学矩阵和各修改器求解缓冲，因此 `Apply` / `ApplyStep` 运行期零堆分配。返回的 `Pose` 复用栈内部切片，在下一次 `Apply` 调用前有效（需跨帧保留时调用 `pose.Clone()`），且不修改输入姿态。
+- **逐修改器权重（`SetInfluence`）**：权重为 `0` 时跳过修改器并原样保留输入姿态，`1` 时完全应用修正，介于两者之间时位移与缩放线性插值、旋转按最短路径 slerp 混合。
+- **内置修改器（保持骨骼扭转）**：
+  - `LookAt`：将 `Bone` 的局部 `Forward` 轴对准 `SetTarget` 设置的世界目标，在 `MaxYaw` 与 `MaxPitch` 范围内钳制且不引入额外滚转，支持指数平滑（`Smooth`）与传送重置（`Reset`）。
+  - `TwoBoneIK`：对 `Root -> Mid -> Tip` 链执行 `SolveTwoBoneIK`（由 `PoleBone` 或 `SetPoleTarget` 控制弯曲平面），并将世界旋转增量转换回保留扭转的局部关节旋转。
+  - `ChainIK`：使用 `FABRIK`（默认）或 `CCD` 求解任意祖先到后代链（`Root .. Tip`），并相对静息姿态强制执行 `JointLimit`（`Axis` 为零时限制锥角范围，指定 `Axis` 时作为纯铰链限制）。
+  - `FootPlacement`：通过调用方传入的 `Ray` 回调投射世界射线（独立于 `physics3d`），升降骨盆（`Pelvis` 或自动从腿部根骨骼推断）以适配台阶和斜坡，用双骨骼 IK 落脚并按地面法线对齐脚部朝向（受 `MaxFootTilt` 限制）。
+  - 自定义修改器可实现 `Modifier` 接口或使用 `PoseModifierFunc` 适配函数。
 
 ## 动画图文件（`*.animgraph.yaml`）
 
@@ -205,3 +241,4 @@ _ = pose
 - **按骨骼名称配置遮罩**：`mask.branch` 通过 glTF 蒙皮（文档无蒙皮时回退到节点树）按骨骼名称解析起始关节及其全部后代；`mask.bones` 可按骨骼名称覆写单个关节权重。
 - **层节点与时间修改器**：层支持 `machine`（状态支持 `clip`、`blend1d`、`blend2d`、`speed`、`loop`、`timeScale`、`timeSeek` 以及 `*` 通配过渡）、`oneShot`、`clip`、`blend1d`、`blend2d`、`blend`（按 `weight` 或浮点 `param` 混合两个片段）与 `add`（按名称引用叠加片段，可选以 `ref` 片段第 0 帧为参考姿态，由 `amount` 或浮点 `param` 控制强度）。状态片段、混合空间、`clip`、`add` 与 `blend` 默认循环，设 `loop: false` 可单次播放；`oneShot` 始终只播一遍并自动淡出恢复。
 - **独立节点与 `Travel`**：同类运行时节点也可直接在 Go 中组合使用：`OneShot`（按 `FadeIn` / `FadeOut` 淡入淡出并在播完后自动回到 `Base` 或在 `LayerStack` 中归零）、`TimeScale`（`Scale: 0` 暂停）、`TimeSeek`、`AddNode` 与 `BlendNode`；`StateMachine.Travel`（以及 `Graph.Travel` / `Graph.TravelLayer`）会沿已注册过渡的最短路径逐跳交叉淡化到目标状态，并在到达前暂停冲突的自动条件过渡。
+- **可选 `modifiers` 节**：在顶层 `modifiers:` 下按骨骼名称声明动画后 `lookAt`、`twoBoneIK`、`chainIK`（`solver: fabrik` 或 `ccd`，支持 `limits`）以及 `footPlacement` 修改器，每个修改器支持固定 `influence` 或浮点参数 `influenceParam`。`LoadGraph` / `ParseGraph`（及 `game check`）会校验每个修改器的骨骼名称与链层级并报告文件与行号；运行时通过 `g.SetModifierTarget` 设置目标、`g.SetFootPlacementRay` 挂载射线回调，再调用 `pose = g.ApplyModifiers(pose, modelWorld, dt)`。

@@ -1,0 +1,107 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 10s
+blendOut: 1s
+skippable: true
+skipAfter: 500ms
+tracks:
+  - id: camera
+    name: Camera
+    kind: camera
+    clips:
+      - id: shot1
+        label: Establishing shot
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 55
+      - id: move1
+        label: Push in
+        start: 2s
+        duration: 2s
+        easing: easeInOut
+        action: move
+        toPos: [3, 3, 6]
+        toLookAt: [0, 1.2, 0]
+        fov: 45
+      - id: orbit1
+        label: Orbit hero
+        start: 4s
+        duration: 2s
+        easing: linear
+        action: orbit
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 50
+        radius: 6
+        height: 2.5
+        startAngle: 0
+        endAngle: 90
+      - id: dolly1
+        label: Path flyover
+        start: 6s
+        duration: 2s
+        easing: easeOut
+        action: dolly
+        target: hero
+        offset: [0, 1, 0]
+        fov: 52
+        path: cam_path
+      - id: cam_cut
+        label: Boss camera
+        start: 8s
+        duration: 2s
+        action: useCamera
+        target: boss_cam
+  - id: hero
+    name: Hero
+    kind: actor
+    target: hero
+    clips:
+      - id: hero_walk
+        start: 0s
+        duration: 4s
+        easing: easeInOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: hero_salute
+        start: 4s
+        duration: 2s
+        action: state
+        state: salute
+        crossfade: 250ms
+      - id: hero_path
+        start: 6s
+        duration: 4s
+        easing: linear
+        action: move3d
+        path: hero_path
+        state: walk
+        crossfade: 150ms
+  - id: dialogue
+    name: Dialogue
+    kind: dialogue
+    clips:
+      - id: dl1
+        start: 1s
+        duration: 3s
+        line: keep.intro.01
+        speaker: Hero
+  - id: sfx
+    name: Sound
+    kind: sound
+    group: sfx
+    clips:
+      - id: horn
+        start: 500ms
+        duration: 500ms
+        source: audio/horn.wav
+        volume: 0.8

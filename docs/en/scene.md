@@ -141,7 +141,7 @@ mgr.SwitchWhenLoaded(levelGroup, func() *scene.Controller {
 
 Call `mgr.Reload(transition)` to restart the active top controller: it exits the top controller (disposing its child `*core.Scope`) and re-enters it in a fresh child scope, optionally across a transition, without disturbing any scenes underneath it on the stack.
 
-To inspect every resource a YAML scene file needs (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) in deterministic sorted order, call `sceneformat.Dependencies(doc, scenes)` or run `go tool game deps <scene>`.
+To inspect every resource a YAML scene file needs (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) in deterministic sorted order, call `sceneformat.Dependencies(doc, scenes)` or run `go tool game deps <scene>`. For 3D scenes built with [`game/scenemodel`](scenemodel.md), material files may reference `.ktx2` textures and glTF models may use `KHR_texture_basisu` so textures upload compressed through `render3d.LoadKTX2` instead of CPU-decoding PNG or JPEG.
 
 ## 2D layers over a 3D view (`Overlay3D`)
 
@@ -268,6 +268,25 @@ YAML scenes can also set `ambientColor` and attach built-in `light2d` and `occlu
 
 YAML scenes can declare walkable and obstacle `navregion2d` polygons directly on objects, optionally subtracting solid tilemap collision geometry (`subtractTileCollision: true`). `sceneformat.Build` bakes them via [`game/pathfind/navbake`](navbake.md) into `BuiltScene.NavBake2D` (`*navbake.Mesh`) and `BuiltScene.NavMesh2D` (`*pathfind.NavMesh`), so the editor's 2D NavMesh overlay and **Test Path** tool produce the exact same path as the game ([`game/editor`](editor.md#built-in-2d-navigation-region-components-888)).
 
+## Particle effects in scene files
+
+An object's `particles` block names exactly one of `file`, a versioned particle emitter file, and `effect`, a versioned [particle effect file](particles.md#effect-files) that plays several emitters with their delays, durations and quality levels. An optional `atlas` resolves the frame names of every emitter, and `params` sets an effect's declared parameters for that object:
+
+```yaml
+objects:
+  - id: blast
+    x: 120
+    y: 80
+    particles:
+      effect: fx/explosion.effect.yaml
+      atlas: fx
+      params:
+        tint: "#ff8800ff"
+        rate: 120
+```
+
+`sceneformat.Build` builds a live `particles.EffectPlayer` on `BuiltObject.Effect`, applies the parameters in name order, and starts it at the object's world position; `BuiltScene.Update` steps it and `BuiltScene.Draw` draws it in Z order, and `BuiltObject.Sync` follows a moved object. `BuiltScene.SetParticleQuality` passes the game's current quality level to every built player, so each emitter's `minQuality` decides whether it plays. A parameter a scene sets that the effect does not declare, a missing file-backed emitter, and an atlas missing a frame are all problems `game check` reports.
+
 ## On-screen notifiers in scene files
 
 An object's built-in `on_screen` component watches a rectangle in the object's local space against the camera views and reports when it enters or leaves the screen:
@@ -330,7 +349,7 @@ Each registered `sceneformat.Field` (and handler parameter) may also carry a pre
 
 - **Prefixing & document sync**: `Instantiate` creates a root object with ID `opts.Prefix` (or a unique `<base>#<n>` derived from `opts.Source`, `doc.Name`, or `"instance"` when `opts.Prefix` is empty) and prefixes every instanced object and connection as `<prefix>/<id>`, matching static `ObjectDoc.Scene` resolution. It appends the objects and prefixed connections to `BuiltScene.Doc` as well so `Encode`, MCP scene inspection, and the editor's remote tree stay in sync, rebinding `*ObjectDoc` pointers if backing slices grow or shift.
 - **Validation, cycles & atomicity**: `doc` is validated and resolved (refusing tilemaps, static/recursive scene cycles, nesting deeper than `MaxSceneNesting`, asset errors, colliding IDs, or failing `ComponentType.Spawn` / connection checks) before mutating the scene; on error nothing changes.
-- **All runtime systems**: instanced objects join the same systems as built ones — sprites insert into `BuiltLayer.Batches` in exact Z order (splitting batches when atlases interleave), emitters and skeletal rigs join layer updates, 2D/3D colliders/bodies/triggers register with `BuiltScene.Physics`, `light2d` and `occluder2d` join `BuiltScene.Lights2D`, `navregion2d` and `nav_link` update `BuiltScene.NavBake2D` and `BuiltScene.NavMesh2D`, `on_screen` notifiers and motion behaviors join `Update`/`Step`, optional `opts.World` entities spawn parented under `opts.Parent`'s entity with `ComponentType.Spawn`, and optional `opts.Signals` wires connections in place via `Signals.Add` without dropping queued events or once-connection state for other objects.
+- **All runtime systems**: instanced objects join the same systems as built ones — sprites insert into `BuiltLayer.Batches` in exact Z order (splitting batches when atlases interleave), emitters and skeletal rigs join layer updates, object `groups` join `BuiltScene.InGroup` (and `BuiltObject.Find` resolves relative child paths like `"body/sprite"` across instanced prefixes), 2D/3D colliders/bodies/triggers register with `BuiltScene.Physics`, `light2d` and `occluder2d` join `BuiltScene.Lights2D`, `navregion2d` and `nav_link` update `BuiltScene.NavBake2D` and `BuiltScene.NavMesh2D`, `on_screen` notifiers and motion behaviors join `Update`/`Step`, optional `opts.World` entities spawn parented under `opts.Parent`'s entity with `entities.Groups` and `ComponentType.Spawn`, and optional `opts.Signals` wires connections in place via `Signals.Add` without dropping queued events or once-connection state for other objects.
 - **Clean & deferred teardown**: `BuiltScene.Free(id)` detaches the object and its descendants from every system above in the same step (calling `Signals.Remove` and destroying spawned ECS entities bottom-up) and is idempotent on double-free. Calling `Free` during `BuiltScene.Update`, `BuiltScene.Step`, or `PhysicsScene.Step` marks the subtree dead immediately and defers structural teardown to the end of the step; outside those loops, `QueueFree` and `FlushFree` provide explicit deferred teardown.
 - **Zero-allocation pooling**: for high-rate spawning (such as bullets or enemies at 1000+ instances/sec), `BuiltScene.NewInstancePool(doc, resolver, opts)` pre-compiles the prefab once (`Prewarm`, `Spawn(x, y)`, `Free(inst)`) so steady-state spawning and freeing across sprites, 2D physics, 2D lights, ECS entities, and internal signal connections allocates nothing per step after warm-up.
 

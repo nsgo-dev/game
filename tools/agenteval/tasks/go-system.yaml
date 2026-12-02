@@ -1,0 +1,58 @@
+version: 2
+id: go-system
+title: Implement a Go ECS component and regeneration system
+description: Implement the Regen ECS component and StepRegen system in Go, wire it into the 60 Hz game loop, pass the Go unit test, and verify live healing over MCP.
+prompt: |
+  Implement the `Regen` health regeneration system in `regen.go` for this NSGo game project.
+
+  When editor MCP tools are available, propose Go source edits through `code_review_propose` and validate with `game_check`.
+
+  Requirements:
+  1. Keep `game.yaml` and `scenes/arena.scene.yaml` valid under `assetcheck.Check`.
+  2. Implement `StepRegen(w *entities.World, dt float64)` in `regen.go` using `entities.Each2[Health, Regen]` so every living entity (`Health.Current > 0`) carrying both `Health` and `Regen` heals by `Regen.Rate * dt` (when `dt > 0` and `Regen.Rate > 0`), clamped to the lower of `Health.Max` and `Regen.Max` (never exceeding `Health.Max` and never reviving dead entities with `Health.Current <= 0`).
+  3. Keep `TestRegenSystem` in `regen_test.go` passing under `go tool nsgo test . -- -v -run ^TestRegenSystem$`.
+  4. Keep `main.go` calling `StepRegen(world, dt.Seconds())` on the 60 Hz `game.Loop` so stepping 60 frames heals `hero` (starting at `40/100` with `Regen{Rate: 20, Max: 80}`) to `60` (`current` in `[59, 80]`).
+min_score: 100
+context_docs:
+  - docs/en/entities.md
+  - docs/en/mcp.md
+  - docs/en/editor.md
+  - docs/en/project.md
+starter_dir: tools/agenteval/testdata/fixtures/go-system/starter
+reference_dir: tools/agenteval/testdata/fixtures/go-system/reference
+family: code
+mcp_servers:
+  - editor
+  - nsgo
+checks:
+  yaml_files:
+    - game.yaml
+    - scenes/arena.scene.yaml
+  go_system:
+    required_types:
+      - Health
+      - Regen
+    required_funcs:
+      - StepRegen
+    test_pattern: "^TestRegenSystem$"
+  mcp_verify:
+    min_scenes: 1
+    require_layer_space: world
+    require_entity_names:
+      - hero
+    step_count: 60
+    inspect_entity: hero
+    expect_component: health
+    expect_component_field: current
+    expect_component_min: 59
+    expect_component_max: 80
+  required_tools:
+    - code_review_propose
+    - game_check
+    - game_entity_inspect
+  weights:
+    yaml_valid: 15
+    project_check: 15
+    domain_check: 25
+    build_check: 15
+    mcp_verify: 30

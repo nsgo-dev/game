@@ -95,6 +95,7 @@
 | `game/pkg/cards` | 实验性 | [cards](cards.md) |
 | `game/pkg/cards/deck` | 实验性 | [cards](cards.md) |
 | `game/pkg/cues` | 实验性 | [cues](cues.md) |
+| `game/pkg/cues/cuefx` | 实验性 | [cues](cues.md) |
 | `game/pkg/cutscene` | 实验性 | [cutscene](cutscene.md) |
 | `game/pkg/datatable` | 实验性 | [datatable](datatable.md) |
 | `game/pkg/datatable/datatablewatch` | 实验性 | [datatable](datatable.md) |
@@ -126,6 +127,7 @@
 | `game/pkg/input` | 稳定 | [input](input.md) |
 | `game/pkg/inventory` | 实验性 | [inventory](inventory.md) |
 | `game/pkg/jsonschema` | 实验性 | [YAML 文件的 Schema](schemas.md) |
+| `game/pkg/jsonschema/sourcedocs` | 实验性 | [YAML 文件的 Schema](schemas.md) |
 | `game/pkg/ktx2` | 实验性 | [render3d](render3d.md) |
 | `game/pkg/l10n` | 实验性 | [l10n](l10n.md) |
 | `game/pkg/lights2d` | 实验性 | [lights2d](lights2d.md) |
@@ -182,6 +184,7 @@
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | 实验性 | [netplay/wire](netplay-wire.md) |
+| `game/pkg/online/netplay/worldsync` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/portmap` | 实验性 | [portmap](portmap.md) |
 | `game/pkg/online/presence` | 实验性 | [presence](presence.md) |
 | `game/pkg/online/realtime` | 实验性 | [social](social.md) |

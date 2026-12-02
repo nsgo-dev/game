@@ -203,6 +203,9 @@ func (c *checker) checkYAMLFileTags(p string, pt *projectTags) {
 		}
 		for i, eff := range sf.Effects {
 			ePath := loaderr.Path("effects", i)
+			if eff.Cue != "" {
+				checkTag(loaderr.Join(ePath, "cue"), eff.Cue)
+			}
 			for j, tag := range eff.Tags {
 				checkTag(loaderr.Join(ePath, "tags", j), tag)
 			}
@@ -241,6 +244,9 @@ func (c *checker) checkYAMLFileTags(p string, pt *projectTags) {
 			aPath := loaderr.Path("abilities", i)
 			for j, tag := range ab.Tags {
 				checkTag(loaderr.Join(aPath, "tags", j), tag)
+			}
+			for j, tag := range ab.Cues {
+				checkTag(loaderr.Join(aPath, "cues", j), tag)
 			}
 			if ab.Requires != nil {
 				ab.Requires.WalkTags(func(sub, tag string) {

@@ -1,0 +1,12 @@
+version: 1
+name: Balance Table Eval
+id: dev.nsgo.agenteval.balancetable
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+autoload:
+  mainScene: arena
+  scenes:
+    - name: arena
+      path: scenes/arena.scene.yaml

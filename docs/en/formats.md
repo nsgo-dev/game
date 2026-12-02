@@ -1407,6 +1407,13 @@ root:
         branch: Spine
         weight: 1
       mode: override
+modifiers:
+  - name: headLook
+    lookAt:
+      bone: Head
+      maxYaw: 1.2
+      maxPitch: 0.6
+      smooth: 8
 ```
 
 <!-- format: animclip -->
@@ -1691,6 +1698,56 @@ tracks:
         fadeIn: 2s
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 800ms
+skippable: true
+tracks:
+  - id: camera
+    kind: camera
+    clips:
+      - id: open
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 52
+      - id: sweep
+        start: 2s
+        duration: 4s
+        easing: easeInOut
+        action: dolly
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 55
+        path: cam_path
+  - id: hero
+    kind: actor
+    target: hero
+    clips:
+      - id: approach
+        start: 0s
+        duration: 3s
+        easing: easeOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: idle
+        start: 3s
+        duration: 3s
+        action: state
+        state: idle
+        crossfade: 200ms
+```
+
 <!-- format: rooms -->
 ### Room map
 
@@ -1907,7 +1964,7 @@ abilities:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `combat.cues.yaml` | `version: 1` | `cues.Parse`, `cues.Encode` | [cues](cues.md) |
+| `cues.yaml` / `*.cues.yaml` (checked by `game check`) | `version: 1` | `cues.Parse`, `cues.Encode` | [cues](cues.md); schema `https://nsgo.games/schemas/cues.v1.json` |
 
 ```yaml
 version: 1
@@ -2071,6 +2128,33 @@ curves:
           bat: 3
           golem: 1
         maxLive: 160
+```
+
+<!-- format: loot#pool -->
+### Loot draft pools
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `upgrades.yaml` or `shop.yaml` | `version: 1` | `loot.ParsePool`, `loot.EncodePool` | [loot](loot.md#draft-pools) |
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
 ```
 
 <!-- format: rpgdata -->
@@ -4139,6 +4223,19 @@ It records the current app version, first-launch timestamp, lifetime session cou
 
 It records each declared purpose's choice (`"unknown"`, `"granted"`, or `"denied"`), UTC timestamp, privacy policy version, and source (`"prompt"`, `"settings"`, `"default"`, `"gpc"`, or `"migration"`). Any unknown field, trailing data, unrecognised choice or unsupported version fails closed across every regime without overwriting the key until the player saves new choices.
 
+<!-- format: online/liveops#age-gate -->
+### Age gate record
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A key in `core.Storage`, `Key` (default `age_gate`) | `version: 1` | `liveops.AgeGate`, which keeps it for itself | [liveops](liveops.md#age-gate-and-child-mode) |
+
+```json
+{"version":1,"band":"under13","asked_at":"2026-11-30T10:00:00Z"}
+```
+
+It records only the player's declared age band (`"under13"`, `"13to15"`, `"16to17"`, or `"adult"`) and the UTC RFC 3339 timestamp when the question was answered — never a date of birth. Any unknown field, trailing data, unrecognised band, zero timestamp or unsupported version fails closed into child mode without overwriting the key.
+
 <!-- format: online/liveops#batch-state -->
 ### Analytics batch queue state
 
@@ -4239,6 +4336,37 @@ layouts:
         type: u8
         sync: on_change
         every: 2
+```
+
+<!-- format: online/netplay#replication -->
+### World replication configuration
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `net/replication.yaml` declaring spawnable prefab kinds, optional spawn limit, and synced components | `version: 1` (`netplay.ReplicationConfigVersion`) | `netplay.ParseReplicationYAML`, `netplay.EncodeReplicationYAML` | [netplay](netplay.md#world-replication-worldsync); schema `https://nsgo.games/schemas/replication.v1.json` |
+
+`prefabs` maps unique non-zero wire `kind` numbers to prefab names (`worldsync.PrefabsFromDocument` binds them to `*entities.Prefab` templates and checks the 64-bit `PrefabTableHash` on every snapshot). `spawnLimit` caps live server spawns (`0` means unlimited; negative values are refused). `components` lists synced component names with optional `sync` (`always`, `on_change`, `spawn`, or `never`), `interpolate` (`none`, `linear`, `slerp`, `angle`, or `step`), `every` tick interval, and `owner` (`server` or `client`). Unknown fields, trailing YAML documents, and any version other than 1 are refused, and `EncodeReplicationYAML` writes prefabs sorted by ascending `kind` and components sorted by ascending `name`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 128
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear
 ```
 
 <!-- format: online/audit -->

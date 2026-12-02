@@ -338,6 +338,24 @@ func collectObjectDeps(
 			add(DependencyAtlas, spec.atlas)
 		}
 	}
+	if raw, has := o.Components[Line2DComponentName]; has {
+		res, err := resolveMesh2DComponent(o.ID, Line2DComponentName, raw)
+		if err != nil {
+			return err
+		}
+		if tex := res["texture"].(string); tex != "" {
+			add(DependencyImage, tex)
+		}
+	}
+	if raw, has := o.Components[Polygon2DComponentName]; has {
+		res, err := resolveMesh2DComponent(o.ID, Polygon2DComponentName, raw)
+		if err != nil {
+			return err
+		}
+		if tex := res["texture"].(string); tex != "" {
+			add(DependencyImage, tex)
+		}
+	}
 	return nil
 }
 

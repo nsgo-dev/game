@@ -61,6 +61,20 @@ type ScreenCheckOptions struct {
 	Locales map[string]map[string]string
 	// Plurals optionally maps normalized locale tags to their CLDR plural entries (for example from l10n.StringTable.Plurals).
 	Plurals map[string]map[string]l10n.PluralForms
+	// Samples optionally supplies sample values used to expand {placeholder} tokens
+	// in localized templates before CheckScreen measures text width.
+	//
+	// Lookup precedence for a placeholder named "name" inside localization key "k":
+	//  1. Samples["k.name"] (per-key placeholder override, preserving localized surrounding text);
+	//  2. Samples["name"] (global placeholder sample);
+	//  3. PlaceholderSample (or DefaultPlaceholderSample when PlaceholderSample is empty).
+	//
+	// Inline ICU plural # tokens resolve against their enclosing plural variable name using the same precedence.
+	Samples map[string]string
+	// PlaceholderSample overrides the fallback replacement text for any placeholder
+	// not found in Samples. When empty, DefaultPlaceholderSample ("WWWWWW") is used
+	// so a long placeholder identifier name alone does not cause a false text_overflow.
+	PlaceholderSample string
 	// Devices optionally overrides the reference device profiles; empty uses ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight).
 	Devices []DeviceProfile
 	// Theme optionally overrides the theme used for default text/button colors and text measurement.
@@ -184,7 +198,8 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			continue
 		}
 		isTouchWidget := n.Type == NodeTouchButton || n.Type == NodeTouchStick
-		if !isTouchWidget && !(n.Type == NodeButton && n.TouchHitSize > 0) {
+		isTouchInteractive := (n.Type == NodeButton || n.Type == NodeSlider || n.Type == NodeToggle) && n.TouchHitSize > 0
+		if !isTouchWidget && !isTouchInteractive {
 			continue
 		}
 		effectiveHit := n.TouchHitSize
@@ -221,18 +236,31 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		for _, loc := range locales {
 			textMap := opts.Locales[loc]
 			pluralMap := opts.Plurals[loc]
-			lookup := func(key string) (string, bool) {
-				if v, ok := textMap[key]; ok {
-					return v, true
+			expander := newTemplateExpander(opts.Samples, opts.PlaceholderSample, textMap, pluralMap, DefaultScreenFontSize)
+			type cachedLookup struct {
+				exp expandedTemplate
+				ok  bool
+			}
+			lookupCache := make(map[string]cachedLookup, len(textMap)+len(pluralMap))
+			lookup := func(key string) (expandedTemplate, bool) {
+				if c, hit := lookupCache[key]; hit {
+					return c.exp, c.ok
 				}
-				if pf, ok := pluralMap[key]; ok {
-					return widestPluralForm(pf, DefaultScreenFontSize), true
+				var res expandedTemplate
+				var ok bool
+				if v, found := textMap[key]; found {
+					res = expander.expand(key, v)
+					ok = true
+				} else if pf, found := pluralMap[key]; found {
+					res = widestPluralForm(pf, DefaultScreenFontSize, key, expander)
+					ok = true
 				}
-				return "", false
+				lookupCache[key] = cachedLookup{exp: res, ok: ok}
+				return res, ok
 			}
 
 			// Report missing keys for this locale first.
-			present := make(map[string]string)
+			present := make(map[string]expandedTemplate)
 			for _, fn := range nodes {
 				primaryField, primaryKey := fn.doc.localizationKey()
 				for _, field := range []struct{ name, key string }{
@@ -243,7 +271,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					if field.key == "" {
 						continue
 					}
-					txt, ok := lookup(field.key)
+					exp, ok := lookup(field.key)
 					if !ok {
 						issues = append(issues, ScreenIssue{
 							Code:     IssueMissingTextKey,
@@ -253,18 +281,19 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							Message:  fmt.Sprintf("node %q (locale %q): %s %q is missing from locale %q", fn.doc.ID, loc, field.name, field.key, loc),
 						})
 					} else if field.name == primaryField {
-						present[fn.doc.ID] = txt
+						present[fn.doc.ID] = exp
 					}
 				}
 			}
 
 			// Lay out the screen at every reference device size for this locale to check box and safe-area overflows.
 			type overflowRec struct {
-				scale   float32
-				devices []string
-				maxOver float32
-				boxW    float32
-				neededW float32
+				scale        float32
+				devices      []string
+				maxOver      float32
+				boxW         float32
+				neededW      float32
+				placeholders []expandedPlaceholder
 			}
 			overflows := make(map[string]*overflowRec)
 
@@ -279,8 +308,8 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						ViewportWidth:  dev.Width,
 						ViewportHeight: dev.Height,
 						Text: func(key string) string {
-							if txt, ok := lookup(key); ok {
-								return txt
+							if exp, ok := lookup(key); ok {
+								return exp.text
 							}
 							return key
 						},
@@ -295,7 +324,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					safeW := max(float32(0), dev.Width-float32(dev.SafeArea.Left+dev.SafeArea.Right))
 
 					for _, fn := range nodes {
-						txt, ok := present[fn.doc.ID]
+						exp, ok := present[fn.doc.ID]
 						if !ok || !fn.effectiveDC.matches(dev.Class) {
 							continue
 						}
@@ -311,7 +340,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						if fontSize <= 0 {
 							fontSize = float32(th.Font.Size)
 						}
-						tw, _ := MeasureScreenText(txt, fontSize*scale)
+						tw, _ := MeasureScreenText(exp.text, fontSize*scale)
 						if fn.doc.Type == NodePrompt && opts.PromptFallback != nil {
 							tw += measurePromptFallback(opts.PromptFallback(fn.doc.Action), fontSize*scale)
 						}
@@ -323,6 +352,21 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						} else if fn.doc.Type == NodeTextField {
 							padL, padR, _, _ := resolveTextFieldPadding(core.Edges{}, &th)
 							padX = padL + padR
+						} else if fn.doc.Type == NodeToggle {
+							boxSize := max(fontSize*scale*1.15, 18)
+							indicatorW := boxSize
+							if st, ok := ParseToggleStyle(fn.doc.Style); ok && st == ToggleSwitch {
+								indicatorW = boxSize * 1.8
+							}
+							pad := max(th.Padding*0.5, 4)
+							gap := max(th.Padding*0.75, 8)
+							padX = indicatorW + 2*pad + gap
+						} else if fn.doc.Type == NodeSlider {
+							const minSliderTrack float32 = 48
+							gap := max(th.Padding*0.75, 8)
+							padX = 4 + gap + minSliderTrack
+						} else if fn.doc.Type == NodeProgressBar {
+							padX = 8
 						}
 						neededW := tw + padX
 						boxW := float32(w.Bounds().Size.Width)
@@ -344,7 +388,13 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						if over := neededW - availW; over > 0.5 {
 							rec := overflows[fn.doc.ID]
 							if rec == nil {
-								rec = &overflowRec{scale: scale, boxW: availW, neededW: neededW, maxOver: over}
+								rec = &overflowRec{
+									scale:        scale,
+									boxW:         availW,
+									neededW:      neededW,
+									maxOver:      over,
+									placeholders: exp.placeholders,
+								}
 								overflows[fn.doc.ID] = rec
 							}
 							rec.devices = append(rec.devices, dev.Name)
@@ -371,6 +421,10 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				if rec.scale != 1 {
 					atScale = fmt.Sprintf(" at text scale %d%%", int(math.Round(float64(rec.scale)*100)))
 				}
+				var phDetail string
+				if len(rec.placeholders) > 0 {
+					phDetail = "; " + formatExpandedPlaceholders(rec.placeholders)
+				}
 				issues = append(issues, ScreenIssue{
 					Code:     IssueTextOverflow,
 					NodeID:   fn.doc.ID,
@@ -378,9 +432,9 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					Locale:   loc,
 					Devices:  rec.devices,
 					Message: fmt.Sprintf(
-						"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt; %s)",
+						"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt%s; %s)",
 						fn.doc.ID, loc, key,
-						formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW),
+						formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW), phDetail,
 						strings.Join(rec.devices, ", "),
 					),
 				})
@@ -411,7 +465,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		} else if n.Type == NodeButton {
 			bg = th.Background
 			hasBG = true
-		} else if n.Type == NodeTextField {
+		} else if n.Type == NodeTextField || n.Type == NodeProgressBar {
 			bg = th.Track
 			hasBG = true
 		} else if fn.hasAncBG {
@@ -598,20 +652,11 @@ func measurePromptFallback(prefix string, fontSize float32) float32 {
 	return width
 }
 
-func widestPluralForm(pf l10n.PluralForms, fontSize float32) string {
-	best := ""
-	var bestW float32 = -1
-	for _, s := range []string{pf.Other, pf.Many, pf.Few, pf.Two, pf.One, pf.Zero} {
-		if s == "" {
-			continue
-		}
-		w, _ := MeasureScreenText(s, fontSize)
-		if w > bestW {
-			bestW = w
-			best = s
-		}
+func widestPluralForm(pf l10n.PluralForms, fontSize float32, key string, exp *templateExpander) expandedTemplate {
+	if exp == nil {
+		exp = newTemplateExpander(nil, "", nil, nil, fontSize)
 	}
-	return best
+	return exp.expandPluralForms(key, pf)
 }
 
 func appendPath(base []string, extra string) []string {

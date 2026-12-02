@@ -13,6 +13,20 @@ import (
 // KTX2FilterKey is the key of a KTX2 file's key/value data that holds the sampling filter the image's import settings ask for, "linear" or "nearest", as game assets and game tex write it from the filter of the image's sidecar.
 const KTX2FilterKey = "game.filter"
 
+// KTX2ColorSpace selects whether [LoadKTX2] and [StartLoadKTX2] keep the sRGB
+// or linear transfer function declared by the KTX2 file or force sRGB or linear
+// GPU sampling.
+type KTX2ColorSpace uint8
+
+const (
+	// KTX2ColorSpaceAuto uses the sRGB or linear transfer function stored in the KTX2 container (default).
+	KTX2ColorSpaceAuto KTX2ColorSpace = iota
+	// KTX2ColorSpaceSRGB uploads the texture in an sRGB GPU format so the GPU decodes RGB to linear light on sample (for base color / albedo and emissive maps).
+	KTX2ColorSpaceSRGB
+	// KTX2ColorSpaceLinear uploads the texture in a linear GPU format (for normal, metallic-roughness and occlusion maps).
+	KTX2ColorSpaceLinear
+)
+
 // KTX2Upload configures [LoadKTX2].
 type KTX2Upload struct {
 	// Label names the texture in GPU capture tools.
@@ -23,6 +37,21 @@ type KTX2Upload struct {
 	Sampler SamplerOptions
 	// ForceRGBA8 uploads every level decoded to RGBA8 even when dev supports the file's block format or one a UASTC or ETC1S file could be transcoded to.
 	ForceRGBA8 bool
+	// ColorSpace overrides the KTX2 file's sRGB/linear flag when non-zero; [KTX2ColorSpaceAuto] (zero) uses the file's own transfer function.
+	ColorSpace KTX2ColorSpace
+}
+
+func resolveKTX2SRGB(fileSRGB bool, cs KTX2ColorSpace) (bool, error) {
+	switch cs {
+	case KTX2ColorSpaceAuto:
+		return fileSRGB, nil
+	case KTX2ColorSpaceSRGB:
+		return true, nil
+	case KTX2ColorSpaceLinear:
+		return false, nil
+	default:
+		return false, fmt.Errorf("%w: unknown KTX2 color space %d", ErrInvalidTexture, cs)
+	}
 }
 
 // LoadKTX2 uploads the 2D texture in data, a KTX2 file such as game assets and game tex write or a Basis Universal UASTC or BasisLZ/ETC1S file, to dev, scoped to cx, and returns it with the sampler to draw it with: opts.Sampler with its filters set from the file's [KTX2FilterKey], as [KTX2Sampler] sets them, so an image's import settings decide whether it is drawn sharp or smooth.
@@ -39,10 +68,14 @@ func LoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload) (*G
 	if err != nil {
 		return nil, SamplerOptions{}, fmt.Errorf("%w: %w", ErrInvalidTexture, err)
 	}
+	srgb, err := resolveKTX2SRGB(t.SRGB, opts.ColorSpace)
+	if err != nil {
+		return nil, SamplerOptions{}, err
+	}
 	if dev == nil {
 		return nil, SamplerOptions{}, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
 	}
-	target, format := ktx2Target(dev, t, opts.ForceRGBA8)
+	target, format := ktx2Target(dev, t, srgb, opts.ForceRGBA8)
 	// A level uploaded in its own format is written straight from t, which nothing else holds, rather than from the copy Transcode would make of it.
 	levels := t.Levels
 	if target != t.Format {
@@ -97,10 +130,14 @@ func StartLoadKTX2(cx *core.Scope, dev *gpu.Device, data []byte, opts KTX2Upload
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidTexture, err)
 	}
+	srgb, err := resolveKTX2SRGB(t.SRGB, opts.ColorSpace)
+	if err != nil {
+		return nil, err
+	}
 	if dev == nil {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
 	}
-	target, format := ktx2Target(dev, t, opts.ForceRGBA8)
+	target, format := ktx2Target(dev, t, srgb, opts.ForceRGBA8)
 	var tr *ktx2.Transcoder
 	if target != t.Format {
 		tr, err = t.NewTranscoder(target)
@@ -241,7 +278,15 @@ func uploadKTX2Levels(cx *core.Scope, dev *gpu.Device, width, height int, levels
 		}
 		dev.WriteTextureMip(tex, uint32(lvl), 0, l.Data, bytesPerRow)
 	}
-	return &GPUTexture{tex: tex, width: w, height: ht, mipLevels: uint32(len(levels)), format: format}, nil
+	gt := &GPUTexture{tex: tex, width: w, height: ht, mipLevels: uint32(len(levels)), format: format}
+	gt.trackID = trackGPUResource(cx, GPUResource{
+		Label:  label,
+		Kind:   GPUResourceTexture,
+		Bytes:  gt.ByteSize(),
+		Format: format.String(),
+		Owner:  "texture",
+	})
+	return gt, nil
 }
 
 // KTX2Sampler returns base with its filters set from the [KTX2FilterKey] of the KTX2 file in data: "nearest" sets the min, mag and mipmap filters to [gpu.FilterNearest] and turns anisotropic filtering off, which keeps pixel art sharp, and "linear" sets them to [gpu.FilterLinear]. A file without the key returns base unchanged. A file whose key/value data cannot be read, or whose filter is neither, returns an error wrapping [ErrInvalidTexture].
@@ -278,20 +323,20 @@ func KTX2Sampler(data []byte, base SamplerOptions) (SamplerOptions, error) {
 }
 
 // ktx2Target returns the format t's levels are transcoded to and the GPU format they upload as on dev. A block format dev supports uploads as it is, any other block format decodes to RGBA8, and UASTC or BasisLZ/ETC1S transcodes to the first of ktx2UniversalTargets dev supports.
-func ktx2Target(dev *gpu.Device, t *ktx2.Texture, forceRGBA8 bool) (ktx2.Format, gpu.TextureFormat) {
+func ktx2Target(dev *gpu.Device, t *ktx2.Texture, srgb, forceRGBA8 bool) (ktx2.Format, gpu.TextureFormat) {
 	rgba := gpu.FormatRGBA8Unorm
-	if t.SRGB {
+	if srgb {
 		rgba = gpu.FormatRGBA8UnormSRGB
 	}
 	if forceRGBA8 {
 		return ktx2.FormatRGBA8, rgba
 	}
-	if f, ok := ktx2GPUFormat(t.Format, t.SRGB); ok && (!f.IsCompressed() || dev.SupportsCompressedFormat(f)) {
+	if f, ok := ktx2GPUFormat(t.Format, srgb); ok && (!f.IsCompressed() || dev.SupportsCompressedFormat(f)) {
 		return t.Format, f
 	}
 	if (t.Format == ktx2.FormatUASTC || t.Format == ktx2.FormatETC1S) && t.Width%4 == 0 && t.Height%4 == 0 {
 		for _, c := range ktx2UniversalTargets {
-			if c.srgb == t.SRGB && (c.alpha || !t.HasAlpha) && dev.SupportsCompressedFormat(c.gpu) {
+			if c.srgb == srgb && (c.alpha || !t.HasAlpha) && dev.SupportsCompressedFormat(c.gpu) {
 				return c.format, c.gpu
 			}
 		}

@@ -1502,7 +1502,23 @@ func changesCommitPaneView(cx *core.Scope, ed *Editor, changesRev *core.Memo[uin
 				return s != nil && strings.TrimSpace(s.DraftSummary) != ""
 			}
 
-			provenance := nonEmpty(sess.DraftProvenance, ed.T("changes.draftedFromFiles", l10n.Param("count", inc)))
+			isAgentDraft := sess.DraftSource == "agent"
+			provenance := sess.DraftProvenance
+			if !isAgentDraft && (provenance == "" || provenance == "Drafted from files") {
+				provenance = ed.T("changes.draftedFromFilesRule")
+			} else if provenance == "" {
+				provenance = ed.T("changes.draftedFromFilesRule")
+			}
+			pillBg := p.Inset
+			pillBorder := p.Line
+			pillIcon := lucide.FileText()
+			pillIconColor := p.TextMuted
+			if isAgentDraft {
+				pillBg = p.Agent.Fill
+				pillBorder = p.Agent.Edge
+				pillIcon = lucide.Sparkles()
+				pillIconColor = p.Agent.Fg
+			}
 			bodyChildren = append(bodyChildren,
 				core.View{
 					Style: core.Style{
@@ -1520,14 +1536,14 @@ func changesCommitPaneView(cx *core.Scope, ed *Editor, changesRev *core.Memo[uin
 								Padding:      core.Symmetric(0, 10),
 								Gap:          6,
 								CornerRadius: 12,
-								Background:   p.Agent.Fill,
+								Background:   pillBg,
 								BorderWidth:  1,
-								BorderColor:  p.Agent.Edge,
+								BorderColor:  pillBorder,
 							},
 							Children: []core.Node{
 								core.Icon{
-									SVG:   lucide.Sparkles(),
-									Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.Agent.Fg},
+									SVG:   pillIcon,
+									Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: pillIconColor},
 								},
 								core.Text{
 									TestID:  "changes-draft-provenance",
@@ -1556,6 +1572,45 @@ func changesCommitPaneView(cx *core.Scope, ed *Editor, changesRev *core.Memo[uin
 						},
 					},
 				},
+			)
+			if sess.DraftFallbackNote != "" {
+				bodyChildren = append(bodyChildren, core.View{
+					TestID: "changes-draft-fallback-note",
+					Style: core.Style{
+						Width:        core.Pct(100),
+						Direction:    core.Row,
+						AlignItems:   core.AlignStart,
+						Gap:          6,
+						Padding:      core.Symmetric(6, 8),
+						CornerRadius: 6,
+						Background:   p.Warning.Fill,
+						BorderWidth:  1,
+						BorderColor:  p.Warning.Edge,
+					},
+					Children: []core.Node{
+						core.Icon{
+							SVG: lucide.TriangleAlert(),
+							Style: core.Style{
+								Width:      core.Pt(12),
+								Height:     core.Pt(12),
+								FlexShrink: core.NoShrink,
+								Margin:     core.Edges{Top: 2},
+								Color:      p.Warning.Fg,
+							},
+						},
+						core.Text{
+							Content: sess.DraftFallbackNote,
+							Style: core.Style{
+								FlexGrow:  1,
+								FlexBasis: core.Pt(0),
+								FontSize:  11.5,
+								Color:     p.Warning.Fg,
+							},
+						},
+					},
+				})
+			}
+			bodyChildren = append(bodyChildren,
 				core.View{
 					Style: core.Style{Gap: 6},
 					Children: []core.Node{

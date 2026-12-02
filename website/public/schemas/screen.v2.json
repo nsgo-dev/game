@@ -110,7 +110,10 @@
             "prompt",
             "action_bar",
             "text_field",
-            "image"
+            "image",
+            "progress_bar",
+            "slider",
+            "toggle"
           ]
         },
         "screen": {
@@ -180,7 +183,7 @@
           "maximum": 3.4028234663852886e+38
         },
         "textKey": {
-          "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, and touch_button nodes. Screen files store localization keys rather than literal text.",
+          "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.",
           "type": "string"
         },
         "placeholderKey": {
@@ -244,13 +247,13 @@
           }
         },
         "focusOrder": {
-          "description": "FocusOrder sets the explicit keyboard/gamepad focus traversal order (1-based; 0 means not explicitly ordered) on button and touch_button nodes.",
+          "description": "FocusOrder sets the explicit keyboard/gamepad focus traversal order (1-based; 0 means not explicitly ordered) on button, touch_button, text_field, slider, and toggle nodes.",
           "type": "integer",
           "minimum": 0,
           "maximum": 9223372036854776000
         },
         "touchHitSize": {
-          "description": "TouchHitSize is the touch target diameter in virtual points for touch_stick, touch_button, or touch-interactive buttons.",
+          "description": "TouchHitSize is the touch target diameter in virtual points for touch_stick, touch_button, or touch-interactive button, slider, and toggle nodes.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -330,35 +333,62 @@
           "maximum": 360
         },
         "min": {
-          "description": "Min is the image_progress range's lower bound (defaults to 0).",
+          "description": "Min is the range's lower bound (defaults to 0) on image_progress, progress_bar, and slider nodes.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "max": {
-          "description": "Max is the image_progress range's upper bound (defaults to 1 when both min and max are 0).",
+          "description": "Max is the range's upper bound (defaults to 1 when both min and max are 0) on image_progress, progress_bar, and slider nodes.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "step": {
+          "description": "Step is the keyboard and gamepad step increment on slider nodes (0 defaults to (max - min) / 10).",
+          "type": "number",
+          "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "value": {
-          "description": "Value is the image_progress node's initial value; game code updates the widget's Value at runtime.",
+          "description": "Value is the initial value within [min, max] on image_progress, progress_bar, and slider nodes; game code updates it at runtime.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
+        "fillColor": {
+          "description": "FillColor is an optional CSS color string parsed with core.ParseColor for the filled portion of a progress_bar node.",
+          "type": "string"
+        },
+        "style": {
+          "description": "Style picks the visual presentation of a toggle node: checkbox (default) or switch.",
+          "type": "string",
+          "enum": [
+            "checkbox",
+            "switch"
+          ]
+        },
+        "checked": {
+          "description": "Checked sets the initial checked state of a toggle node.",
+          "type": "boolean"
+        },
+        "group": {
+          "description": "Group optionally assigns a toggle node to a named radio group where turning one toggle on turns others in the same group off.",
+          "type": "string",
+          "minLength": 1
+        },
         "fontSize": {
-          "description": "FontSize overrides the text font size in virtual points for label, button, touch_button, prompt, and action_bar nodes.",
+          "description": "FontSize overrides the text font size in virtual points for text-bearing nodes (label, button, touch_button, progress_bar, slider, toggle, prompt, action_bar, text_field).",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "textColor": {
-          "description": "TextColor is an optional CSS color string parsed with core.ParseColor for text (label, button, touch_button, prompt, action_bar) or the thumbstick knob (touch_stick).",
+          "description": "TextColor is an optional CSS color string parsed with core.ParseColor for text-bearing nodes or the thumbstick knob (touch_stick).",
           "type": "string"
         },
         "outline": {
-          "description": "Outline is the text outline width in virtual points for text-bearing nodes (label, button, touch_button, prompt, action_bar, text_field).",
+          "description": "Outline is the text outline width in virtual points for text-bearing nodes (label, button, touch_button, progress_bar, slider, toggle, prompt, action_bar, text_field).",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -394,7 +424,7 @@
           "type": "boolean"
         },
         "background": {
-          "description": "Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It tints fallback sprite_row icons and the touch_stick ring.",
+          "description": "Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It sets the track color on progress_bar, tints fallback sprite_row icons and the touch_stick ring, and fills other nodes.",
           "type": "string"
         },
         "cornerRadius": {
@@ -494,7 +524,7 @@
           "maximum": 3.4028234663852886e+38
         },
         "textKey": {
-          "description": "TextKey overrides the localization text key for label, button, and touch_button nodes.",
+          "description": "TextKey overrides the localization text key for label, button, touch_button, progress_bar, slider, and toggle nodes.",
           "type": "string"
         },
         "placeholderKey": {
@@ -573,11 +603,49 @@
           "description": "Over overrides the image_progress foreground layer image path.",
           "type": "string"
         },
-        "value": {
-          "description": "Value overrides the image_progress initial value.",
+        "min": {
+          "description": "Min overrides the range lower bound on image_progress, progress_bar, and slider nodes.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
+        },
+        "max": {
+          "description": "Max overrides the range upper bound on image_progress, progress_bar, and slider nodes.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "step": {
+          "description": "Step overrides the keyboard and gamepad step increment on slider nodes.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "value": {
+          "description": "Value overrides the initial value on image_progress, progress_bar, and slider nodes.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "fillColor": {
+          "description": "FillColor overrides the CSS fill color string on progress_bar nodes.",
+          "type": "string"
+        },
+        "style": {
+          "description": "Style overrides the visual presentation of a toggle node: checkbox or switch.",
+          "type": "string",
+          "enum": [
+            "checkbox",
+            "switch"
+          ]
+        },
+        "checked": {
+          "description": "Checked overrides the initial checked state of a toggle node.",
+          "type": "boolean"
+        },
+        "group": {
+          "description": "Group overrides the radio group name of a toggle node.",
+          "type": "string"
         },
         "fontSize": {
           "description": "FontSize overrides the text font size in virtual points.",

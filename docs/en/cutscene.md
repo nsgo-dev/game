@@ -1,6 +1,6 @@
 # cutscene
 
-`game/cutscene` plays both pre-rendered video cutscenes and in-engine timeline cutscenes in a game, in a scene or between scenes. Video cutscenes play in NSGo's own video view (`core.Video`) over the game's view while pausing `Loop` and `Mixer`. Timeline cutscenes run deterministically on `game.Loop` fixed steps against a `sceneformat.BuiltScene` or `sceneformat.SceneDoc`, driving camera, actor, localized dialogue, sound effect and music tracks. Both kinds are skippable and call the game back when they end.
+`game/cutscene` plays both pre-rendered video cutscenes and in-engine timeline cutscenes in a game, in a scene or between scenes. Video cutscenes play in NSGo's own video view (`core.Video`) over the game's view while pausing `Loop` and `Mixer`. Timeline cutscenes run deterministically on `game.Loop` fixed steps against a 2D `sceneformat.BuiltScene` / `sceneformat.SceneDoc` or a 3D `scenemodel.Built` / `scene3d.Node` scene (`TimelineTarget.Scene3D`), driving camera, actor, skeletal animation state (`anim3d`), localized dialogue, sound effect and music tracks. Both kinds are skippable and call the game back when they end.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/cutscene"
@@ -134,17 +134,72 @@ tracks:
 
 | Track kind | Track fields | Clip actions & fields |
 | --- | --- | --- |
-| `camera` | `id`, `name`, `kind`, `clips` | `action: hold` (`target` or `toX`/`toY`, optional `offsetX`/`offsetY`, `zoom`), `action: pan` (`target` or `toX`/`toY`, optional `fromX`/`fromY`, `offsetX`/`offsetY`, `zoom`, `easing`), `action: follow` (`target`, optional `offsetX`/`offsetY`, `zoom`). |
-| `actor` | `id`, `name`, `kind`, `target` (scene object ID), `clips` | `action: walk` (`toX`/`toY`, optional `fromX`/`fromY`, `state`, `easing`), `action: state` (`state`), `action: drop` (`toY`, optional `fromY`/`fromX`/`toX`, `state`, `easing`), `action: patrol` (`toX`/`toY`, optional `fromX`/`fromY`, `speed`, `state`, `easing`). |
+| `camera` (2D) | `id`, `name`, `kind`, `clips` | `action: hold` (`target` or `toX`/`toY`, optional `offsetX`/`offsetY`, `zoom`), `action: pan` (`target` or `toX`/`toY`, optional `fromX`/`fromY`, `offsetX`/`offsetY`, `zoom`, `easing`), `action: follow` (`target`, optional `offsetX`/`offsetY`, `zoom`). |
+| `camera` (3D, scene v4+) | `id`, `name`, `kind`, `clips` | `action: shot` (`pos` plus `target` with optional `offset`, `lookAt` or `euler` degrees, optional `fov`), `action: move` (`fromPos`/`toPos`, `fromLookAt`/`toLookAt`, `fromEuler`/`toEuler` or `target`+`offset`, optional `fromFov`/`fov`, `easing`), `action: orbit` (`target`+`offset` or `lookAt`, `radius`, `endAngle`, optional `startAngle`, `height`, `fov`, `easing`), `action: dolly` (`path` naming a `Path3D` object, optional `target`+`offset` or `lookAt`, `fov`, `easing`), `action: useCamera` (`target` naming a 3D camera object, optional `fov`). Top-level `blendOut` smoothly blends back to the gameplay camera with `scene3d.Camera.Lerp` over `[length - blendOut, length]`. |
+| `actor` (2D & 3D) | `id`, `name`, `kind`, `target` (scene object ID), `clips` | 2D: `action: walk` (`toX`/`toY`, optional `fromX`/`fromY`, `state`, `easing`), `action: drop` (`toY`, optional `fromY`/`fromX`/`toX`, `state`, `easing`), `action: patrol` (`toX`/`toY`, optional `fromX`/`fromY`, `speed`, `state`, `easing`). 3D (scene v4+): `action: move3d` (`toPos` with optional `fromPos`, or `path` naming a `Path3D` object; optional `fromYaw`/`toYaw` in degrees, `state`, `crossfade`, `easing`). Both 2D & 3D: `action: state` (`state`, optional `crossfade` duration for `anim3d`). |
 | `dialogue` | `id`, `name`, `kind`, `clips` | `line` (required l10n key — text lives in the localization tables, never inline), optional `speaker`. |
 | `sound` | `id`, `name`, `kind`, optional `group` (default `sfx`), `clips` | `source` (audio path or URI), optional `group`, `volume` (`[0, 1]`). |
 | `music` | `id`, `name`, `kind`, optional `group` (default `music`), `clips` | `source`, optional `group`, `volume` (`[0, 1]`), `fadeIn`, `fadeOut`, `loop`. |
 
-`cutscene.Parse(data)` reads both versions strictly, refusing unknown keys, a second YAML document, unsupported versions, timeline fields in version 1, mixing video and timeline fields, overlapping clips on non-sound tracks, non-finite numbers and negative or non-string durations. `cutscene.Encode(c)` writes canonical 2-space YAML (prefixing version 2 files with `SchemaCommentV2` and keeping version 1 output unchanged) so files round-trip byte for byte. A cutscene constructed in code may leave `Version` at 0.
+### 3D timeline cutscenes (version 4+ scenes)
+
+A 3D timeline cutscene uses the same `version: 2` format (`cutscene.v2.json`), referencing a version 4+ 3D scene, with 3D camera actions (`shot`, `move`, `orbit`, `dolly`, `useCamera`), 3D actor motion (`move3d`), skeletal animation states (`state` with `crossfade`), and an optional top-level `blendOut`:
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 800ms
+skippable: true
+tracks:
+  - id: camera
+    kind: camera
+    clips:
+      - id: open
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 52
+      - id: sweep
+        start: 2s
+        duration: 4s
+        easing: easeInOut
+        action: dolly
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 55
+        path: cam_path
+  - id: hero
+    kind: actor
+    target: hero
+    clips:
+      - id: approach
+        start: 0s
+        duration: 3s
+        easing: easeOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: idle
+        start: 3s
+        duration: 3s
+        action: state
+        state: idle
+        crossfade: 200ms
+```
+
+`cutscene.Parse(data)` reads both versions strictly, refusing unknown keys, a second YAML document, unsupported versions, timeline fields in version 1, mixing video and timeline fields, mixing 2D-only and 3D-only actions in one cutscene, overlapping clips on non-sound tracks, non-finite numbers and negative or non-string durations. `cutscene.Encode(c)` writes canonical 2-space YAML (prefixing version 2 files with `SchemaCommentV2` and keeping version 1 output unchanged) so files round-trip byte for byte. A cutscene constructed in code may leave `Version` at 0.
 
 ## Playing a timeline cutscene
 
-`NewTimelinePlayer(c, target)` runs a timeline cutscene deterministically on `game.Loop`'s fixed steps against a `*sceneformat.BuiltScene` (or `*sceneformat.SceneDoc`), resolving dialogue line IDs through an `*l10n.Catalog` and triggering sound/music cues:
+`NewTimelinePlayer(c, target)` runs a timeline cutscene deterministically on `game.Loop`'s fixed steps against a 2D `*sceneformat.BuiltScene` / `*sceneformat.SceneDoc` or a 3D `*cutscene.Scene3DTarget` (`scenemodel.Built`, `scenemodel.Renderer`, custom `scene3d.Node` lookup, `anim3d.StateMachine` / `anim3d.Graph`, and `GameplayCamera` for `blendOut`), resolving dialogue line IDs through an `*l10n.Catalog` and triggering sound/music cues:
 
 ```go
 tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
@@ -165,7 +220,28 @@ tl.Play()
 tl.Update(dt)
 ```
 
-`tl.Seek(at)` scrubs directly to any timestamp in `[0, Length]` and evaluates actor, camera and dialogue states purely without firing sound, music or completion callbacks. `tl.Reset()` rewinds to time 0 and restores initial actor and camera positions.
+For 3D scenes, pass `TimelineTarget.Scene3D` and read the evaluated 3D camera with `tl.Camera3D()` (or `player.Camera3D()` when playing through `Player`):
+
+```go
+tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+	Scene3D: &cutscene.Scene3DTarget{
+		Built:          built3D,
+		Renderer:       renderer3D,
+		Aspect:         aspect,
+		StateMachine:   func(id string) *anim3d.StateMachine { return machines[id] },
+		GameplayCamera: func() scene3d.Camera { return gameplayCam },
+	},
+})
+if err != nil {
+	return err
+}
+tl.Play()
+if cam, ok := tl.Camera3D(); ok {
+	_, _ = renderer3D.Prepare(&cam, lights)
+}
+```
+
+`tl.Seek(at)` scrubs directly to any timestamp in `[0, Length]` and evaluates actor, camera (including `blendOut`) and dialogue states purely without firing sound, music or completion callbacks, matching stepped `Update` results identically. `tl.Skip()` snaps actors and camera deterministically to their final `Length` state (completing `blendOut`) while reporting the skip position in `Result.Position`. `tl.Reset()` rewinds to time 0 and restores initial actor transforms, animation states and camera poses.
 
 To wire the same skip keys, press-to-skip, back handling, `CanSkip()`, reactive `Dialogue()` and between-scene transitions (`TimelineScene`) as video cutscenes, play through `Player`:
 
@@ -185,7 +261,8 @@ Unlike video cutscenes, `PlayTimeline` leaves `Options.Loop` and `Options.Mixer`
 
 - Parses and validates the cutscene schema.
 - Verifies that `scene` (when set) and every project-relative video or audio `source` exists.
-- Verifies that every actor track `target` and camera clip `target` names an object in the referenced scene (including inherited and instanced scenes).
+- Verifies that every actor track `target`, camera clip `target` and `path` names an object in the referenced scene (including inherited and instanced scenes), that `useCamera` targets a 3D camera object, and that `dolly` / `move3d` `path` names a `Path3D` object.
+- Refuses 2D-only actions (`hold`, `pan`, `follow`, `walk`, `drop`, `patrol`) in a 3D scene and 3D-only actions (`shot`, `move`, `orbit`, `dolly`, `useCamera`, `move3d`) in a 2D or pre-v4 scene, naming the clip.
 - Verifies that every dialogue clip `line` ID exists in the project's YAML localization string tables (`l10n.ParseYAML`), reporting missing IDs with file and line.
 
 `tooling/refs` (`game mv` and `game index`) tracks `scene`, project-relative video `source` and timeline audio `source` paths in `*.cutscene.yaml` files so moving a scene or audio asset rewrites cutscene references in place.

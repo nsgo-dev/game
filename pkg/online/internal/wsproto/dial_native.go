@@ -44,6 +44,12 @@ func reservedHeader(lower string) bool {
 
 // ClientUpgrade writes the RFC 6455 opening handshake for u to w and validates the server's response read from br, returning the subprotocol the server selected, or "" for none. header carries extra request headers, such as Authorization; entries naming a header the handshake writes itself are skipped. A server that answers a subprotocol the client did not offer is a protocol error.
 func ClientUpgrade(w io.Writer, br *bufio.Reader, u *url.URL, header http.Header, protocols []string) (string, error) {
+	proto, _, err := ClientUpgradeWithExtensions(w, br, u, header, protocols, nil)
+	return proto, err
+}
+
+// ClientUpgradeWithExtensions is ClientUpgrade with optional Sec-WebSocket-Extensions offers, returning both the selected subprotocol and any Sec-WebSocket-Extensions header values from the server's 101 response.
+func ClientUpgradeWithExtensions(w io.Writer, br *bufio.Reader, u *url.URL, header http.Header, protocols []string, extensions []string) (string, []string, error) {
 	var keyBytes [16]byte
 	_, _ = rand.Read(keyBytes[:]) // crypto/rand.Read never fails since Go 1.24
 	secKey := base64.StdEncoding.EncodeToString(keyBytes[:])
@@ -63,21 +69,29 @@ func ClientUpgrade(w io.Writer, br *bufio.Reader, u *url.URL, header http.Header
 	if len(protocols) > 0 {
 		for _, p := range protocols {
 			if p == "" || strings.ContainsAny(p, ",\r\n") {
-				return "", fmt.Errorf("net: websocket subprotocol %q is not a valid token", p)
+				return "", nil, fmt.Errorf("net: websocket subprotocol %q is not a valid token", p)
 			}
 		}
 		fmt.Fprintf(&reqBuf, "Sec-WebSocket-Protocol: %s\r\n", strings.Join(protocols, ", "))
+	}
+	if len(extensions) > 0 {
+		for _, ext := range extensions {
+			if strings.TrimSpace(ext) == "" || strings.ContainsAny(ext, "\r\n") {
+				return "", nil, fmt.Errorf("net: websocket extension %q is invalid", ext)
+			}
+		}
+		fmt.Fprintf(&reqBuf, "Sec-WebSocket-Extensions: %s\r\n", strings.Join(extensions, ", "))
 	}
 	for _, name := range slices.Sorted(maps.Keys(header)) {
 		if reservedHeader(strings.ToLower(name)) {
 			continue
 		}
 		if strings.ContainsAny(name, "\r\n") {
-			return "", fmt.Errorf("net: websocket handshake header %q holds a newline", name)
+			return "", nil, fmt.Errorf("net: websocket handshake header %q holds a newline", name)
 		}
 		for _, value := range header[name] {
 			if strings.ContainsAny(value, "\r\n") {
-				return "", fmt.Errorf("net: websocket handshake header %q holds a newline", name)
+				return "", nil, fmt.Errorf("net: websocket handshake header %q holds a newline", name)
 			}
 			fmt.Fprintf(&reqBuf, "%s: %s\r\n", name, value)
 		}
@@ -85,23 +99,23 @@ func ClientUpgrade(w io.Writer, br *bufio.Reader, u *url.URL, header http.Header
 	reqBuf.WriteString("\r\n")
 
 	if _, err := io.WriteString(w, reqBuf.String()); err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodGet})
 	if err != nil {
-		return "", fmt.Errorf("net: websocket handshake read: %w", err)
+		return "", nil, fmt.Errorf("net: websocket handshake read: %w", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusSwitchingProtocols {
-		return "", fmt.Errorf("net: websocket upgrade rejected with status %d", resp.StatusCode)
+		return "", nil, fmt.Errorf("net: websocket upgrade rejected with status %d", resp.StatusCode)
 	}
 	if strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Accept")) != AcceptKey(secKey) {
-		return "", errors.New("net: websocket invalid Sec-WebSocket-Accept")
+		return "", nil, errors.New("net: websocket invalid Sec-WebSocket-Accept")
 	}
 	proto := strings.TrimSpace(resp.Header.Get("Sec-WebSocket-Protocol"))
 	if proto != "" && !slices.Contains(protocols, proto) {
-		return "", fmt.Errorf("net: websocket server selected unrequested subprotocol %q", proto)
+		return "", nil, fmt.Errorf("net: websocket server selected unrequested subprotocol %q", proto)
 	}
-	return proto, nil
+	return proto, resp.Header.Values("Sec-WebSocket-Extensions"), nil
 }

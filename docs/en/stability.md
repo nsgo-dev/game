@@ -95,6 +95,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/cards` | Experimental | [cards](cards.md) |
 | `game/pkg/cards/deck` | Experimental | [cards](cards.md) |
 | `game/pkg/cues` | Experimental | [cues](cues.md) |
+| `game/pkg/cues/cuefx` | Experimental | [cues](cues.md) |
 | `game/pkg/cutscene` | Experimental | [cutscene](cutscene.md) |
 | `game/pkg/datatable` | Experimental | [datatable](datatable.md) |
 | `game/pkg/datatable/datatablewatch` | Experimental | [datatable](datatable.md) |
@@ -126,6 +127,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/input` | Stable | [input](input.md) |
 | `game/pkg/inventory` | Experimental | [inventory](inventory.md) |
 | `game/pkg/jsonschema` | Experimental | [Schemas for YAML files](schemas.md) |
+| `game/pkg/jsonschema/sourcedocs` | Experimental | [Schemas for YAML files](schemas.md) |
 | `game/pkg/ktx2` | Experimental | [render3d](render3d.md) |
 | `game/pkg/l10n` | Experimental | [l10n](l10n.md) |
 | `game/pkg/lights2d` | Experimental | [lights2d](lights2d.md) |
@@ -182,6 +184,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/netplay` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | Experimental | [netplay/wire](netplay-wire.md) |
+| `game/pkg/online/netplay/worldsync` | Experimental | [netplay](netplay.md) |
 | `game/pkg/online/portmap` | Experimental | [portmap](portmap.md) |
 | `game/pkg/online/presence` | Experimental | [presence](presence.md) |
 | `game/pkg/online/realtime` | Experimental | [social](social.md) |

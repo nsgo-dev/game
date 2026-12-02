@@ -198,6 +198,8 @@ var (
 const (
 	wireHeaderSize    = 5
 	maxUDPPayloadSize = 65000
+	// wireFlagCompressed is bit 7 of the UDP datagram channel byte (0x80), marking a raw deflate-compressed payload. All valid channel IDs are 0..66 (FirstReliableLane + MaxReliableLanes - 1), so bit 7 is unambiguous and backward-compatible with uncompressed peers.
+	wireFlagCompressed byte = 0x80
 )
 
 // encodeWireFrame prepends the compact 5-byte transport header (channel + seq)
@@ -284,6 +286,8 @@ type InboxStats struct {
 	ReliableWarnings uint64
 	// ReliableBacklog is true from the moment the reliable backlog passes InboxLimits.ReliableWarning until it falls to half of it.
 	ReliableBacklog bool
+	// DecompressionRefused counts incoming compressed packets or WebSocket messages dropped because their deflate stream was malformed or their inflated size exceeded the configured decompression cap.
+	DecompressionRefused uint64
 }
 
 // InboxReporter is implemented by every transport in this package: LoopbackTransport, WebSocketTransport, WebSocketServer, WebTransportTransport, WebTransportServer, UDPTransport, UDPServer, UDPClient and RelayTransport. SetInboxLimits changes the inbox's limits at any time; lowering the unreliable cap below what a peer has queued drops that peer's oldest unreliable packets at once and counts them, and lowering the reliable cap refuses only the packets that arrive afterwards. InboxStats reads the inbox's counters.
@@ -362,19 +366,20 @@ type unreliableRef struct {
 
 // packetQueue is a transport's inbox (#546). Reliable packets share one FIFO; unreliable packets have a FIFO per peer, so the oldest packet of a peer past its cap is dropped in constant time without touching another peer's. Every packet is stamped with its arrival order, and order lists the unreliable arrivals across peers, so pop still returns packets in the order they arrived. A drop leaves its entry in order behind as stale; pop skips stale entries, and compactOrder removes them once there are at least 64 and they outnumber the live ones, so order never holds more than 64 entries beyond twice the most unreliable packets the inbox has held. Its owner serializes access with the transport's lock.
 type packetQueue struct {
-	rel     packetFIFO
-	relFrom map[PeerID]int
-	unrel   map[PeerID]*packetFIFO
-	free    []*packetFIFO
-	order   fifo[unreliableRef]
-	unrelN  int
-	stale   int
-	next    uint64
-	limits  InboxLimits
-	dropped uint64
-	refused uint64
-	warns   uint64
-	backlog bool
+	rel           packetFIFO
+	relFrom       map[PeerID]int
+	unrel         map[PeerID]*packetFIFO
+	free          []*packetFIFO
+	order         fifo[unreliableRef]
+	unrelN        int
+	stale         int
+	next          uint64
+	limits        InboxLimits
+	dropped       uint64
+	refused       uint64
+	warns         uint64
+	backlog       bool
+	decompRefused uint64
 }
 
 // push queues p and never refuses it: a peer past its unreliable cap loses its oldest unreliable packet instead, and the reliable channel is not capped. A channel other than ChannelUnreliable or ChannelUnreliableSequenced is kept as reliable, so a packet is never dropped on a channel that may promise delivery.
@@ -502,15 +507,21 @@ func (q *packetQueue) setLimits(l InboxLimits) {
 	q.checkBacklog()
 }
 
+// refuseDecompression records a compressed packet or message dropped because its deflate stream was malformed or exceeded its inflated-size cap.
+func (q *packetQueue) refuseDecompression() {
+	q.decompRefused++
+}
+
 // stats returns the inbox's counters.
 func (q *packetQueue) stats() InboxStats {
 	return InboxStats{
-		Unreliable:        q.unrelN,
-		Reliable:          q.rel.len(),
-		UnreliableDropped: q.dropped,
-		ReliableRefused:   q.refused,
-		ReliableWarnings:  q.warns,
-		ReliableBacklog:   q.backlog,
+		Unreliable:           q.unrelN,
+		Reliable:             q.rel.len(),
+		UnreliableDropped:    q.dropped,
+		ReliableRefused:      q.refused,
+		ReliableWarnings:     q.warns,
+		ReliableBacklog:      q.backlog,
+		DecompressionRefused: q.decompRefused,
 	}
 }
 

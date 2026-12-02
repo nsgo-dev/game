@@ -496,6 +496,9 @@ func (e *Editor) ObjectOverrideFields(objectID string) []string {
 	if ov.Prefab != nil {
 		fields = append(fields, "prefab")
 	}
+	if ov.Groups != nil {
+		fields = append(fields, "groups")
+	}
 	if ov.X != nil {
 		fields = append(fields, "x")
 	}
@@ -682,6 +685,11 @@ func (e *Editor) ObjectBaseValue(objectID, fieldKey string) string {
 		return fmt.Sprintf("%q", base.Name)
 	case "prefab":
 		return fmt.Sprintf("%q", base.Prefab)
+	case "groups":
+		if len(base.Groups) == 0 {
+			return "none"
+		}
+		return strings.Join(base.Groups, ", ")
 	case "x":
 		return fmtF32(base.X)
 	case "y":
@@ -818,6 +826,8 @@ func (e *Editor) RevertObjectOverrideField(objectID, fieldKey string) error {
 			ov.Name = nil
 		case "prefab":
 			ov.Prefab = nil
+		case "groups":
+			ov.Groups = nil
 		case "x":
 			ov.X = nil
 		case "y":
@@ -1686,6 +1696,13 @@ func applyObjectOverrideToDoc(o *sceneformat.ObjectDoc, ov sceneformat.ObjectOve
 	if ov.Prefab != nil {
 		o.Prefab = *ov.Prefab
 	}
+	if ov.Groups != nil {
+		if len(*ov.Groups) == 0 {
+			o.Groups = nil
+		} else {
+			o.Groups = slices.Clone(*ov.Groups)
+		}
+	}
 	if ov.X != nil {
 		o.X = *ov.X
 	}
@@ -1795,6 +1812,9 @@ func mergeObjectOverride(dst, src sceneformat.ObjectOverride) sceneformat.Object
 	}
 	if src.Prefab != nil {
 		out.Prefab = clonePtr(src.Prefab)
+	}
+	if src.Groups != nil {
+		out.Groups = sceneformat.Strings(*src.Groups...)
 	}
 	if src.X != nil {
 		out.X = cloneFloat32Ptr(src.X)
@@ -2141,6 +2161,7 @@ func normalizeObjectOverride(ov *sceneformat.ObjectOverride) {
 func isEmptyObjectOverride(ov sceneformat.ObjectOverride) bool {
 	return ov.Name == nil &&
 		ov.Prefab == nil &&
+		ov.Groups == nil &&
 		ov.X == nil &&
 		ov.Y == nil &&
 		ov.PosZ == nil &&
@@ -2190,6 +2211,9 @@ func cloneResolvedObjectOverride(ov sceneformat.ObjectOverride) sceneformat.Obje
 	c := ov
 	c.Name = clonePtr(ov.Name)
 	c.Prefab = clonePtr(ov.Prefab)
+	if ov.Groups != nil {
+		c.Groups = sceneformat.Strings(*ov.Groups...)
+	}
 	c.X = cloneFloat32Ptr(ov.X)
 	c.Y = cloneFloat32Ptr(ov.Y)
 	c.PosZ = cloneFloat32Ptr(ov.PosZ)

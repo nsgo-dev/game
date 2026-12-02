@@ -3164,6 +3164,105 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 			drawHUDNodeText(d, p, ed, n, txt, fg, x, y, w, h, sc, overflow)
 		}
 
+	case gameui.NodeProgressBar:
+		track := bg
+		if track == 0 {
+			track = ed.previewColor(ui.Alpha(p.TextPrimary, 0.14))
+		}
+		barR := min(4*sc, h/2)
+		d.SetFillColor(track).BeginPath().RoundRect(x, y, w, h, barR).Fill()
+		lo, hi := n.Min, n.Max
+		if lo == 0 && hi == 0 {
+			lo, hi = 0, 1
+		}
+		var frac float32
+		if hi > lo {
+			frac = max(float32(0), min(float32(1), (n.Value-lo)/(hi-lo)))
+		}
+		if fillW := w * frac; fillW > 0 {
+			fc := ed.previewColor(parseHUDColor(n.FillColor))
+			if fc == 0 {
+				fc = ed.previewColor(p.Accent.Fg)
+			}
+			d.SetFillColor(fc).BeginPath().RoundRect(x, y, fillW, h, min(barR, fillW/2)).Fill()
+		}
+		if n.TextKey != "" {
+			txt, ok := ed.hudLookupText(loc, n.TextKey)
+			if !ok {
+				txt = n.TextKey
+			}
+			drawHUDNodeText(d, p, ed, n, txt, fg, x, y, w, h, sc, overflow)
+		}
+
+	case gameui.NodeSlider:
+		if bg != 0 {
+			d.SetFillColor(bg).BeginPath().RoundRect(x, y, w, h, 4*sc).Fill()
+		}
+		tx := x + 6*sc
+		if n.TextKey != "" {
+			txt, ok := ed.hudLookupText(loc, n.TextKey)
+			if !ok {
+				txt = n.TextKey
+			}
+			labelW := w * 0.42
+			drawHUDNodeText(d, p, ed, n, txt, fg, x+2*sc, y, labelW, h, sc, overflow)
+			tx = x + labelW + 4*sc
+		}
+		tw := max(float32(4), x+w-6*sc-tx)
+		barH := max(float32(2), h*0.24)
+		cy := y + h/2
+		d.SetFillColor(ed.previewColor(ui.Alpha(p.TextPrimary, 0.18))).BeginPath().RoundRect(tx, cy-barH/2, tw, barH, barH/2).Fill()
+		lo, hi := n.Min, n.Max
+		if lo == 0 && hi == 0 {
+			lo, hi = 0, 1
+		}
+		var frac float32
+		if hi > lo {
+			frac = max(float32(0), min(float32(1), (n.Value-lo)/(hi-lo)))
+		}
+		fillW := tw * frac
+		if fillW > 0 {
+			d.SetFillColor(ed.previewColor(p.Accent.Fg)).BeginPath().RoundRect(tx, cy-barH/2, fillW, barH, barH/2).Fill()
+		}
+		knobR := max(float32(2.5), min(h*0.32, 6*sc))
+		d.SetFillColor(ed.previewColor(p.TextPrimary)).BeginPath().Arc(tx+fillW, cy, knobR, 0, 2*math.Pi, false).Fill()
+
+	case gameui.NodeToggle:
+		if bg != 0 {
+			d.SetFillColor(bg).BeginPath().RoundRect(x, y, w, h, 4*sc).Fill()
+		}
+		boxS := max(float32(6), min(h*0.65, 14*sc))
+		pad := max(float32(2), 4*sc)
+		cy := y + h/2
+		var indRight float32
+		if st, ok := gameui.ParseToggleStyle(n.Style); ok && st == gameui.ToggleSwitch {
+			sw := boxS * 1.7
+			fill := ed.previewColor(ui.Alpha(p.TextPrimary, 0.18))
+			knobX := x + pad + boxS/2
+			if n.Checked {
+				fill = ed.previewColor(p.Accent.Fg)
+				knobX = x + pad + sw - boxS/2
+			}
+			d.SetFillColor(fill).BeginPath().RoundRect(x+pad, cy-boxS/2, sw, boxS, boxS/2).Fill()
+			d.SetFillColor(ed.previewColor(p.TextPrimary)).BeginPath().Arc(knobX, cy, max(float32(2), boxS*0.35), 0, 2*math.Pi, false).Fill()
+			indRight = x + pad + sw
+		} else {
+			fill := ed.previewColor(ui.Alpha(p.TextPrimary, 0.18))
+			if n.Checked {
+				fill = ed.previewColor(p.Accent.Fg)
+			}
+			d.SetFillColor(fill).BeginPath().RoundRect(x+pad, cy-boxS/2, boxS, boxS, 2*sc).Fill()
+			indRight = x + pad + boxS
+		}
+		if n.TextKey != "" {
+			txt, ok := ed.hudLookupText(loc, n.TextKey)
+			if !ok {
+				txt = n.TextKey
+			}
+			gap := max(float32(3), 6*sc)
+			drawHUDNodeText(d, p, ed, n, txt, fg, indRight+gap, y, max(float32(0), x+w-(indRight+gap)), h, sc, overflow)
+		}
+
 	case gameui.NodeTextField:
 		fill := bg
 		if fill == 0 {

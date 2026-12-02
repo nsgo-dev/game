@@ -370,3 +370,15 @@ func (r *timedPassRecorder) BeginRenderPass(desc gpu.RenderPassDesc) *gpu.Render
 	}
 	return r.rec.BeginRenderPass(desc)
 }
+
+func (r *timedPassRecorder) PushDebugGroup(label string) {
+	pushDebugGroup(r.rec, label)
+}
+
+func (r *timedPassRecorder) PopDebugGroup() {
+	popDebugGroup(r.rec)
+}
+
+func (r *timedPassRecorder) InsertDebugMarker(label string) {
+	insertDebugMarker(r.rec, label)
+}

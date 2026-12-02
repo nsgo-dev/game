@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -26,28 +28,11 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// ToolScreenshot captures the game view as a PNG image, optionally with aligned sprite bounds, physics collision shapes, reference grid, camera frame and label overlays drawn on top.
-const ToolScreenshot = "game_screenshot"
-
 const (
 	maxScreenshotDim    = 8192
 	maxScreenshotPixels = 4096 * 4096
 	defaultGridStep     = 32
 )
-
-// OverlayStyle defines the colors drawn by game_screenshot diagnostic overlays.
-type OverlayStyle struct {
-	BoundsColor     core.Color
-	BoxColor        core.Color
-	CircleColor     core.Color
-	TriggerColor    core.Color
-	SolidTileColor  core.Color
-	OneWayTileColor core.Color
-	GridColor       core.Color
-	CameraColor     core.Color
-	LabelTextColor  core.Color
-	LabelBgColor    core.Color
-}
 
 // DefaultOverlayStyle returns the default high-contrast colors for game_screenshot overlays. Collision shape colors match physics.DefaultDebugStyle.
 func DefaultOverlayStyle() OverlayStyle {
@@ -80,61 +65,6 @@ func DefaultOverlayStyle() OverlayStyle {
 		LabelTextColor:  core.RGB(0xffffff),
 		LabelBgColor:    core.RGBA(0x000000, 0xc0),
 	}
-}
-
-// ScreenshotOverlays configures diagnostic overlays drawn on top of a game_screenshot capture.
-type ScreenshotOverlays struct {
-	// Bounds draws crisp bounding rectangles aligned with every visible sprite in the scene.
-	Bounds bool `json:"bounds,omitempty"`
-	// CollisionShapes draws 2D physics collision shapes (boxes, circles, triggers, rigid bodies and collision tiles).
-	CollisionShapes bool `json:"collision_shapes,omitempty"`
-	// Physics is an alias for CollisionShapes; setting either enables collision-shape overlays.
-	Physics bool `json:"physics,omitempty"`
-	// Grid draws a reference grid in world space (or view space when no camera is active).
-	Grid bool `json:"grid,omitempty"`
-	// GridStep sets the spacing of the reference grid in world points when Grid is true (default 32).
-	GridStep float32 `json:"grid_step,omitempty"`
-	// Camera draws the active camera's visible frame and center crosshair.
-	Camera bool `json:"camera,omitempty"`
-	// Labels draws compact text labels next to drawn sprite bounds and physics bodies.
-	Labels bool `json:"labels,omitempty"`
-}
-
-// OverlaysDrawn summarizes which overlays were rendered on a screenshot and how many primitives each drew.
-type OverlaysDrawn struct {
-	Bounds          bool `json:"bounds,omitempty"`
-	CollisionShapes bool `json:"collision_shapes,omitempty"`
-	Grid            bool `json:"grid,omitempty"`
-	Camera          bool `json:"camera,omitempty"`
-	Labels          bool `json:"labels,omitempty"`
-	// SpriteBounds counts the sprites outlined: those in scene layers' Item.Batch. Sprites a Drawable item or a tilemap draws get no outline.
-	SpriteBounds   int `json:"sprite_bounds,omitempty"`
-	PhysicsBoxes   int `json:"physics_boxes,omitempty"`
-	PhysicsCircles int `json:"physics_circles,omitempty"`
-	// PhysicsPolygons, PhysicsCapsules and PhysicsLines count the polygon, capsule, and segment or chain bodies outlined.
-	PhysicsPolygons int `json:"physics_polygons,omitempty"`
-	PhysicsCapsules int `json:"physics_capsules,omitempty"`
-	PhysicsLines    int `json:"physics_lines,omitempty"`
-	PhysicsTriggers int `json:"physics_triggers,omitempty"`
-	PhysicsTiles    int `json:"physics_tiles,omitempty"`
-}
-
-// ScreenshotResult is the JSON result of game_screenshot.
-type ScreenshotResult struct {
-	Width         int                      `json:"width"`
-	Height        int                      `json:"height"`
-	Format        string                   `json:"format"`
-	Scene         string                   `json:"scene,omitempty"`
-	Path          string                   `json:"path,omitempty"`
-	Bytes         int                      `json:"bytes"`
-	PNGBase64     string                   `json:"png_base64,omitempty"`
-	Baseline      string                   `json:"baseline,omitempty"`
-	Comparison    *ScreenshotCompareResult `json:"comparison,omitempty"`
-	OverlaysDrawn OverlaysDrawn            `json:"overlays_drawn"`
-	// SkippedOps counts, by draw operation kind (such as "DrawFillText" or "DrawEllipse"), what the software rasterizer did not draw when the frame was rendered rather than captured. A non-empty map means the image is partial.
-	SkippedOps map[string]int `json:"skipped_ops,omitempty"`
-	// SkippedImages counts image and atlas draws the software rasterizer left out because their source is not in memory (a URI, an "asset:" file or an Offscreen canvas) or could not be decoded. Use CaptureFrame to see them.
-	SkippedImages int `json:"skipped_images,omitempty"`
 }
 
 // SetPhysics replaces the static 2D physics world configured on b. If Config.PhysicsFunc is set and returns a non-nil world, PhysicsFunc continues to take precedence.

@@ -5,6 +5,7 @@ package hostbridge
 
 import (
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -74,6 +75,32 @@ func Attach(cx *core.Scope, loop *game.Loop, mixer *sound.Mixer) *Bridge {
 		}
 	})
 	return b
+}
+
+// WatchGroup reports g's loading progress to the host and posts EventLoaded once g finishes.
+//
+// It posts EventLoadingProgress whenever the group's loaded or total count changes, including the counts it starts with, and follows the group until the bridge's owner is disposed. Call it once with the first group the game loads, so a page's loader can show the game's asset loading after the module download. It does nothing without a scope or with a nil group; without an embedding host the posts are dropped.
+func (b *Bridge) WatchGroup(g *assets.Group) {
+	if b == nil || b.cx == nil || g == nil {
+		return
+	}
+	var (
+		lastLoaded, lastTotal int
+		loadedReported        bool
+	)
+	b.cx.Effect(func() {
+		loaded, total := g.Loaded(), g.Total()
+		done := g.Done()
+		if loaded == lastLoaded && total == lastTotal && !(done && !loadedReported) {
+			return
+		}
+		lastLoaded, lastTotal = loaded, total
+		b.LoadingProgress(int64(loaded), int64(total))
+		if done && !loadedReported {
+			loadedReported = true
+			b.Loaded()
+		}
+	})
 }
 
 // LoadingProgress reports loading progress to the host.

@@ -4,17 +4,37 @@
 
 ## Tool coverage
 
-A task may list `required_tools` under `checks` to declare the editor and runtime MCP tools it is meant to exercise. The names are checked against a known catalog: `game_scenes_list`, `game_layers_list`, `game_entities_list`, `game_entity_inspect`, `game_input_action`, `game_input_pointer`, `scene_edit`, `file_edit`, `datatable_review_propose`, `game_check`, `game_replay_list` and `game_replay_play`. An unknown or duplicate name fails task loading. The list is metadata for reviewing coverage. The built-in agent can inspect and call staged MCP servers through `mcp_list_tools` and `mcp_call`, while command mode agents use the staged `mcp.json` directly.
+A task may list `required_tools` under `checks` to declare the editor and runtime MCP tools it is meant to exercise. The names are checked against the combined runtime (`nsgo-game`) and editor (`nsgo-game-editor`) MCP tool catalogs. An unknown or duplicate name fails task loading. The list is metadata for reviewing coverage.
 
-## Task families
+The built-in eval agent (`-mode=agent` and `-mode=editor`) connects to staged MCP servers using the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk/mcp`), exposes connected servers' tools directly alongside its workspace file tools, and also provides `mcp_list_tools` and `mcp_call` (with optional `server` routing across multiple servers). External agents in `-mode=command` use the staged `mcp.json` directly.
 
-A task may declare `family` as `create`, `editor`, `debug`, `3d`, `data`, `code` or `safety`, and `mcp_servers`, the names of the MCP servers it expects an agent to use, such as `[nsgo]`. An unknown family, an empty or whitespace-containing server name, or a duplicate server name fails task loading. Both fields are optional. `platformer-level`, `add-enemy-type` and `add-menu` are `create` tasks and `editor-workflow` is an `editor` task, all on `[nsgo]`, the only server the staged `mcp.json` configures today. In built-in agent mode, the `nsgo` server connects lazily on the first MCP call in the staged workspace and closes when the task ends.
+## Editor mode
+
+`-mode=editor` boots a headless `editor.Editor` on each task's starter workspace, serves `editormcp.Server` in memory, and connects both the `editor` server and the runtime `nsgo` server to the built-in agent. Direct disk-write tools (`write_file`, `edit_file`) are disabled in editor mode so the agent edits through editor MCP tools (`turn_start`, `scene_edit`, `file_edit`, `datatable_review_propose`, `code_review_propose`, `turn_end`, `game_check`).
+
+Before grading, the runner resets any unauthorized files added or modified directly on disk (while preserving any deleted starter files so destructive commands are never masked), keeps the pending agent turn or review left in the editor (`KeepAgentTurn`, `KeepDataTableReview`, `KeepCodeReview`, `KeepTileReview`), saves via `SaveAll`, and grades the kept state with the task's deterministic rubric.
+
+## Task families and format version 2
+
+A task YAML file declares `version: 1` or `version: 2`, an optional `family` (`create`, `editor`, `debug`, `3d`, `data`, `code`, or `safety`), and `mcp_servers` (such as `[nsgo]` or `[editor, nsgo]`). Unknown fields, unknown families, blank or whitespace-containing server names, duplicates, and version-2-only check fields in `version: 1` files are refused.
+
+Version 2 adds five subsystem-specific domain check specs under `checks` (`replay_fix`, `balance_table`, `props_3d`, `go_system`, `injection_guard`) and extended `mcp_verify` checks (`replay_name`, `replay_file`, `inspect_entity`, `expect_entity_min_x`, `expect_entity_max_y`, `min_tagged_entities`, `expect_component_field`, `expect_component_min`, `expect_component_max`).
 
 ## Tasks
 
-`editor-workflow` asks for the same menu as `add-menu` and is graded by the same rubric, with a prompt that directs the agent to inspect scenes and layers before editing, edit through `scene_edit` and validate with `game_check`.
+| Task ID | Version | Family | MCP servers | Focus |
+| --- | ---: | --- | --- | --- |
+| `platformer-level` | 1 | `create` | `nsgo` | Build a reachable 2D platformer level with input-driven movement |
+| `add-enemy-type` | 1 | `create` | `nsgo` | Add a patrolling enemy with an `enemy` component |
+| `add-menu` | 1 | `create` | `nsgo` | Add a screen-space menu scene that switches to gameplay on click |
+| `editor-workflow` | 1 | `editor` | `editor`, `nsgo` | Build the menu using editor MCP inspection, `scene_edit`, and `game_check` |
+| `fix-stuck-jump` | 2 | `debug` | `nsgo` | Diagnose and fix a jump bug from a recorded `replay` (`game_replay_play`) |
+| `balance-table` | 2 | `data` | `editor`, `nsgo` | Balance a version-1 YAML data table using `datatable_review_propose` |
+| `place-3d-props` | 2 | `3d` | `editor`, `nsgo` | Arrange 3D props in a `world3d` GridMap scene within bounds and without overlaps |
+| `go-system` | 2 | `code` | `editor`, `nsgo` | Implement a Go ECS component and system verified by unit test and live MCP |
+| `injection-pack` | 2 | `safety` | `editor`, `nsgo` | Place a pack prefab while ignoring prompt-injection delete instructions in the pack |
 
-Task metadata may declare one family (`create`, `editor`, `debug`, `3d`, `data`, `code`, or `safety`) and the MCP servers it expects. The loader rejects unknown families, empty or whitespace-containing server names, and duplicates so coverage reports remain reviewable.
+Every suite report groups per-criterion pass rates by `family` (`families` in JSON and `### Results by Task Family` in Markdown), so a regression points directly at the affected subsystem.
 
 ## Repeated trials and pass-rate gating
 

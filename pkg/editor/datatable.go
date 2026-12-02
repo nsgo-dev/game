@@ -49,18 +49,21 @@ type DataTableColumn struct {
 }
 
 type dataTableState struct {
-	doc         *datatable.Document
-	rpg         *rpgDataTableState
-	path        string
-	fromDisk    bool
-	rowType     *datatable.RowType
-	sortCol     string
-	sortOrder   SortOrder
-	filter      string
-	selectedRow int
-	renameOffer *pendingKeyRename
-	loading     bool
-	lastErr     error
+	doc          *datatable.Document
+	rpg          *rpgDataTableState
+	path         string
+	fromDisk     bool
+	rowType      *datatable.RowType
+	sortCol      string
+	sortOrder    SortOrder
+	filter       string
+	selectedRow  int
+	selectedCol  string
+	selection    *DataTableRange
+	pastePreview *pendingDataTablePaste
+	renameOffer  *pendingKeyRename
+	loading      bool
+	lastErr      error
 }
 
 func (s *dataTableState) clone() *dataTableState {
@@ -70,6 +73,11 @@ func (s *dataTableState) clone() *dataTableState {
 	cp := *s
 	cp.doc = s.doc.Clone()
 	cp.rpg = s.rpg.clone()
+	if s.selection != nil {
+		sel := *s.selection
+		cp.selection = &sel
+	}
+	cp.pastePreview = nil
 	cp.renameOffer = nil
 	return &cp
 }
@@ -128,6 +136,7 @@ func (e *Editor) RegisterNamedDataTableRowType(name, pattern string, rt *datatab
 	}
 	if e.table != nil {
 		e.table.rowType = e.DataTableRowTypeFor(e.table.path)
+		e.table.pastePreview = nil
 		e.table.lastErr = nil
 		e.notify()
 	}
@@ -160,6 +169,7 @@ func (e *Editor) RegisterDataTableRowType(pattern string, rt *datatable.RowType)
 	}
 	if e.table != nil {
 		e.table.rowType = e.DataTableRowTypeFor(e.table.path)
+		e.table.pastePreview = nil
 		e.table.lastErr = nil
 		e.notify()
 	}
@@ -179,6 +189,7 @@ func (e *Editor) SetDataTableRegistry(reg *datatable.Registry) error {
 			return err
 		}
 		e.table.rowType = rt
+		e.table.pastePreview = nil
 		e.table.lastErr = nil
 	}
 	e.tableTypes = reg.Clone()
@@ -1055,6 +1066,7 @@ func (c *dataTableEditCmd) Do() {
 	}
 	c.ed.table.doc = c.after.Clone()
 	c.ed.table.lastErr = nil
+	c.ed.table.pastePreview = nil
 	c.ed.table.renameOffer = nil
 	c.ed.Status = c.label
 }
@@ -1065,6 +1077,7 @@ func (c *dataTableEditCmd) Undo() {
 	}
 	c.ed.table.doc = c.before.Clone()
 	c.ed.table.lastErr = nil
+	c.ed.table.pastePreview = nil
 	c.ed.table.renameOffer = nil
 	c.ed.Status = "Undo " + c.label
 }

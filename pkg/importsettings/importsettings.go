@@ -574,6 +574,8 @@ type Model struct {
 	Scale float64 `yaml:"scale,omitempty" schema:"minimum=0"`
 	// Animations keeps the model's animations when true and leaves them out of the GLB when false.
 	Animations *bool `yaml:"animations,omitempty"`
+	// TextureFormat, when set (one of project.ModelTextureFormats, such as "uastc"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB; empty keeps the target's setting.
+	TextureFormat string `yaml:"textureFormat,omitempty" schema:"enum=uastc"`
 	// LODs declares the model's levels of detail from finest (index 0) to coarsest, with screen-ratio (and optional distance) thresholds. When omitted, scenemodel.Build pairs glTF nodes following the _LOD1, _LOD2 naming convention with default screen-ratio thresholds.
 	LODs []ModelLOD `yaml:"lods,omitempty"`
 	// LODHysteresis is the optional relative deadband in [0, 0.5] used by render3d.Queue to prevent LOD popping near thresholds.
@@ -1016,6 +1018,9 @@ func (fo *Font) validate() error {
 func (m *Model) validate() error {
 	if err := project.ValidateModelScale(m.Scale); err != nil {
 		return loaderr.Errorf("model.scale", "set model.scale to 0 (inherit target) or a finite positive number", "importsettings: model: %w", err)
+	}
+	if err := project.ValidateModelTextureFormat(m.TextureFormat); err != nil {
+		return loaderr.Errorf("model.textureFormat", "set model.textureFormat to "+strings.Join(project.ModelTextureFormats, " or "), "importsettings: model: %w", err)
 	}
 	if math.IsNaN(float64(m.LODHysteresis)) || math.IsInf(float64(m.LODHysteresis), 0) || m.LODHysteresis < 0 || m.LODHysteresis > 0.5 {
 		return loaderr.Errorf("model.lodHysteresis", "set model.lodHysteresis to a finite number in [0, 0.5]", "importsettings: model: lodHysteresis %v must be finite and in [0, 0.5]", m.LODHysteresis)

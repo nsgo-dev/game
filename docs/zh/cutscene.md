@@ -1,6 +1,6 @@
 # cutscene
 
-`game/cutscene` 在游戏里播放预渲染的视频过场动画与引擎内时间轴过场动画，既可以放在场景之中，也可以放在两个场景之间。视频过场动画在 NSGo 自带的视频视图（`core.Video`）中覆盖播放，播放期间暂停 `Loop` 和 `Mixer`。时间轴过场动画在 `game.Loop` 固定步长上针对 `sceneformat.BuiltScene` 或 `sceneformat.SceneDoc` 确定性地运行，驱动相机、角色、本地化对白、音效和音乐轨道。两种过场动画均可跳过，并在结束时回调游戏。
+`game/cutscene` 在游戏里播放预渲染的视频过场动画与引擎内时间轴过场动画，既可以放在场景之中，也可以放在两个场景之间。视频过场动画在 NSGo 自带的视频视图（`core.Video`）中覆盖播放，播放期间暂停 `Loop` 和 `Mixer`。时间轴过场动画在 `game.Loop` 固定步长上针对 2D `sceneformat.BuiltScene` / `sceneformat.SceneDoc` 或 3D `scenemodel.Built` / `scene3d.Node` 场景（`TimelineTarget.Scene3D`）确定性地运行，驱动相机、角色、骨骼动画状态（`anim3d`）、本地化对白、音效和音乐轨道。两种过场动画均可跳过，并在结束时回调游戏。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/cutscene"
@@ -134,17 +134,72 @@ tracks:
 
 | 轨道类型 | 轨道字段 | 片段动作与字段 |
 | --- | --- | --- |
-| `camera` | `id`、`name`、`kind`、`clips` | `action: hold`（`target` 或 `toX`/`toY`，可选 `offsetX`/`offsetY`、`zoom`）、`action: pan`（`target` 或 `toX`/`toY`，可选 `fromX`/`fromY`、`offsetX`/`offsetY`、`zoom`、`easing`）、`action: follow`（`target`，可选 `offsetX`/`offsetY`、`zoom`）。 |
-| `actor` | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | `action: walk`（`toX`/`toY`，可选 `fromX`/`fromY`、`state`、`easing`）、`action: state`（`state`）、`action: drop`（`toY`，可选 `fromY`/`fromX`/`toX`、`state`、`easing`）、`action: patrol`（`toX`/`toY`，可选 `fromX`/`fromY`、`speed`、`state`、`easing`）。 |
+| `camera`（2D） | `id`、`name`、`kind`、`clips` | `action: hold`（`target` 或 `toX`/`toY`，可选 `offsetX`/`offsetY`、`zoom`）、`action: pan`（`target` 或 `toX`/`toY`，可选 `fromX`/`fromY`、`offsetX`/`offsetY`、`zoom`、`easing`）、`action: follow`（`target`，可选 `offsetX`/`offsetY`、`zoom`）。 |
+| `camera`（3D，场景 v4+） | `id`、`name`、`kind`、`clips` | `action: shot`（`pos` 加带可选 `offset` 的 `target`、`lookAt` 或 `euler` 角度，可选 `fov`）、`action: move`（`fromPos`/`toPos`、`fromLookAt`/`toLookAt`、`fromEuler`/`toEuler` 或 `target`+`offset`，可选 `fromFov`/`fov`、`easing`）、`action: orbit`（`target`+`offset` 或 `lookAt`、`radius`、`endAngle`，可选 `startAngle`、`height`、`fov`、`easing`）、`action: dolly`（指向 `Path3D` 对象的 `path`，可选 `target`+`offset` 或 `lookAt`、`fov`、`easing`）、`action: useCamera`（指向 3D 相机对象的 `target`，可选 `fov`）。顶层 `blendOut` 在 `[length - blendOut, length]` 区间内通过 `scene3d.Camera.Lerp` 平滑过渡回游戏相机。 |
+| `actor`（2D 与 3D） | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 2D：`action: walk`（`toX`/`toY`，可选 `fromX`/`fromY`、`state`、`easing`）、`action: drop`（`toY`，可选 `fromY`/`fromX`/`toX`、`state`、`easing`）、`action: patrol`（`toX`/`toY`，可选 `fromX`/`fromY`、`speed`、`state`、`easing`）。3D（场景 v4+）：`action: move3d`（`toPos` 及可选 `fromPos`，或指向 `Path3D` 对象的 `path`；可选角度 `fromYaw`/`toYaw`、`state`、`crossfade`、`easing`）。2D 与 3D 通用：`action: state`（`state`，可选用于 `anim3d` 的 `crossfade` 过渡时长）。 |
 | `dialogue` | `id`、`name`、`kind`、`clips` | `line`（必填的本地化键——文本只存放在 l10n 表中，不内联），可选 `speaker`。 |
 | `sound` | `id`、`name`、`kind`，可选 `group`（默认 `sfx`）、`clips` | `source`（音频路径或 URI），可选 `group`、`volume`（`[0, 1]`）。 |
 | `music` | `id`、`name`、`kind`，可选 `group`（默认 `music`）、`clips` | `source`，可选 `group`、`volume`（`[0, 1]`）、`fadeIn`、`fadeOut`、`loop`。 |
 
-`cutscene.Parse(data)` 严格读取两个版本的文件，拒绝未知键、第二个 YAML 文档、不支持的版本、版本 1 中的时间轴字段、混用视频与时间轴字段、非音效轨道上重叠的片段、非有限数值以及为负数或非字符串的时长。`cutscene.Encode(c)` 输出规范的 2 空格 YAML（版本 2 文件首行写入 `SchemaCommentV2`，版本 1 输出保持不变），读入再写回逐字节一致。在代码中构造的过场动画可以把 `Version` 留为 0。
+### 3D 时间轴过场动画（版本 4+ 场景）
+
+3D 时间轴过场动画沿用相同的 `version: 2` 格式（`cutscene.v2.json`），引用版本 4 及以上的 3D 场景，使用 3D 相机动作（`shot`、`move`、`orbit`、`dolly`、`useCamera`）、3D 角色移动（`move3d`）、骨骼动画状态（带 `crossfade` 的 `state`）以及可选的顶层 `blendOut`：
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 800ms
+skippable: true
+tracks:
+  - id: camera
+    kind: camera
+    clips:
+      - id: open
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 52
+      - id: sweep
+        start: 2s
+        duration: 4s
+        easing: easeInOut
+        action: dolly
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 55
+        path: cam_path
+  - id: hero
+    kind: actor
+    target: hero
+    clips:
+      - id: approach
+        start: 0s
+        duration: 3s
+        easing: easeOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: idle
+        start: 3s
+        duration: 3s
+        action: state
+        state: idle
+        crossfade: 200ms
+```
+
+`cutscene.Parse(data)` 严格读取两个版本的文件，拒绝未知键、第二个 YAML 文档、不支持的版本、版本 1 中的时间轴字段、混用视频与时间轴字段、在同一过场动画中混用 2D 与 3D 专属动作、非音效轨道上重叠的片段、非有限数值以及为负数或非字符串的时长。`cutscene.Encode(c)` 输出规范的 2 空格 YAML（版本 2 文件首行写入 `SchemaCommentV2`，版本 1 输出保持不变），读入再写回逐字节一致。在代码中构造的过场动画可以把 `Version` 留为 0。
 
 ## 播放时间轴过场动画
 
-`NewTimelinePlayer(c, target)` 在 `game.Loop` 的固定步长上针对 `*sceneformat.BuiltScene`（或 `*sceneformat.SceneDoc`）确定性地运行时间轴过场动画，通过 `*l10n.Catalog` 解析对白行 ID，并触发音效与音乐提示：
+`NewTimelinePlayer(c, target)` 在 `game.Loop` 的固定步长上针对 2D `*sceneformat.BuiltScene` / `*sceneformat.SceneDoc` 或 3D `*cutscene.Scene3DTarget`（`scenemodel.Built`、`scenemodel.Renderer`、自定义 `scene3d.Node` 查找、`anim3d.StateMachine` / `anim3d.Graph` 以及用于 `blendOut` 的 `GameplayCamera`）确定性地运行时间轴过场动画，通过 `*l10n.Catalog` 解析对白行 ID，并触发音效与音乐提示：
 
 ```go
 tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
@@ -165,7 +220,28 @@ tl.Play()
 tl.Update(dt)
 ```
 
-`tl.Seek(at)` 可直接拖动到 `[0, Length]` 内任意时间点，纯粹计算角色、相机和对白状态而不触发音效、音乐或结束回调。`tl.Reset()` 回到 0 时刻并恢复角色与相机的初始位置。
+在 3D 场景中传入 `TimelineTarget.Scene3D`，并通过 `tl.Camera3D()`（或经由 `Player` 播放时的 `player.Camera3D()`）读取计算后的 3D 相机：
+
+```go
+tl, err := cutscene.NewTimelinePlayer(c, cutscene.TimelineTarget{
+	Scene3D: &cutscene.Scene3DTarget{
+		Built:          built3D,
+		Renderer:       renderer3D,
+		Aspect:         aspect,
+		StateMachine:   func(id string) *anim3d.StateMachine { return machines[id] },
+		GameplayCamera: func() scene3d.Camera { return gameplayCam },
+	},
+})
+if err != nil {
+	return err
+}
+tl.Play()
+if cam, ok := tl.Camera3D(); ok {
+	_, _ = renderer3D.Prepare(&cam, lights)
+}
+```
+
+`tl.Seek(at)` 可直接拖动到 `[0, Length]` 内任意时间点，纯粹计算角色、相机（含 `blendOut`）和对白状态而不触发音效、音乐或结束回调，结果与按步 `Update` 完全一致。`tl.Skip()` 将角色和相机确定性地推进到 `Length` 处的最终姿态（完成 `blendOut`），同时在 `Result.Position` 中报告玩家跳过时的播放位置。`tl.Reset()` 回到 0 时刻并恢复角色变换、动画状态与相机的初始姿态。
 
 如需复用与视频过场动画一致的跳过键、点按跳过、返回拦截、`CanSkip()`、响应式 `Dialogue()` 与场景间切换（`TimelineScene`），通过 `Player` 播放：
 
@@ -185,7 +261,8 @@ player.Step(dt)
 
 - 解析并校验过场动画格式。
 - 校验 `scene`（如有）及每个项目相对路径的视频或音频 `source` 文件是否存在。
-- 校验每个角色轨道的 `target` 与相机片段的 `target` 是否存在于引用场景（含继承和实例化的场景）中。
+- 校验每个角色轨道的 `target`、相机片段的 `target` 与 `path` 是否存在于引用场景（含继承和实例化的场景）中，且 `useCamera` 指向 3D 相机对象、`dolly` / `move3d` 的 `path` 指向 `Path3D` 对象。
+- 拒绝在 3D 场景中使用 2D 专属动作（`hold`、`pan`、`follow`、`walk`、`drop`、`patrol`），以及在 2D 或版本低于 4 的场景中使用 3D 专属动作（`shot`、`move`、`orbit`、`dolly`、`useCamera`、`move3d`），并在报错中指明片段。
 - 校验每个对白片段的 `line` ID 是否存在于项目的 YAML 本地化字符串表（`l10n.ParseYAML`）中，缺失时报告精确的文件与行号。
 
 `tooling/refs`（`game mv` 与 `game index`）会跟踪 `*.cutscene.yaml` 中的 `scene`、项目相对路径的视频 `source` 与时间轴音频 `source`，在移动场景或音频资源时原地重写过场动画中的路径引用。

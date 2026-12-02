@@ -1998,6 +1998,10 @@ func (e *Editor) QueueAgentRequest(prompt string) AgentQueuedRequest {
 }
 
 func (e *Editor) queueAgentTaskRequest(task AgentTaskKind, prompt string, offline bool) AgentQueuedRequest {
+	return e.queueAgentTaskRequestWithPin(task, prompt, offline, nil)
+}
+
+func (e *Editor) queueAgentTaskRequestWithPin(task AgentTaskKind, prompt string, offline bool, pinned *agentSelectionPin) AgentQueuedRequest {
 	if e == nil {
 		return AgentQueuedRequest{}
 	}
@@ -2018,6 +2022,15 @@ func (e *Editor) queueAgentTaskRequest(task AgentTaskKind, prompt string, offlin
 	if len(e.agent.queued) >= maxQueuedAgentRequests {
 		return AgentQueuedRequest{}
 	}
+	var pin agentSelectionPin
+	if pinned != nil {
+		pin = agentSelectionPin{
+			ctx:       cloneAgentTurnContext(pinned.ctx),
+			primaryID: pinned.primaryID,
+		}
+	} else {
+		pin = e.captureAgentSelectionPin(e.effectiveScenePath())
+	}
 	if fromComposer || text == strings.TrimSpace(e.composerDraft) || text == strings.TrimSpace(e.agent.composerText) {
 		e.composerDraft = ""
 		e.agent.composerText = ""
@@ -2030,15 +2043,20 @@ func (e *Editor) queueAgentTaskRequest(task AgentTaskKind, prompt string, offlin
 	}
 	e.agent.queueSeq++
 	item := AgentQueuedRequest{
-		ID:       fmt.Sprintf("queue-%d", e.agent.queueSeq),
-		Task:     task,
-		Prompt:   text,
-		QueuedAt: e.nowTime(),
-		Offline:  offline,
+		ID:                 fmt.Sprintf("queue-%d", e.agent.queueSeq),
+		Task:               task,
+		Prompt:             text,
+		QueuedAt:           e.nowTime(),
+		Offline:            offline,
+		ScenePath:          pin.ctx.ScenePath,
+		SelectionIDs:       slices.Clone(pin.ctx.SelectionIDs),
+		SelectionNames:     slices.Clone(pin.ctx.SelectionNames),
+		PrimarySelectionID: pin.primaryID,
+		pinCaptured:        true,
 	}
 	e.agent.queued = append(e.agent.queued, item)
 	e.notify()
-	return item
+	return item.clone()
 }
 
 func (e *Editor) findOrLatestAgentTurn(turnID string) *AgentTurn {

@@ -105,6 +105,8 @@ strings:
   agent.treeNew: NEW
   agent.treeRemoved: 删
   agent.workingHere: 智能体正在此处工作
+  agentDraft.fallbackFailed: 智能体请求失败，已改用规则生成的结果。
+  agentDraft.fallbackMalformed: 智能体的回复格式无效，已改用规则生成的结果。
   agentPanel.emptyHint: 在视口中按 {askKey} 就地询问选中内容，或在下方输入请求。
   agentPanel.emptyTitle: 向智能体提问
   agentPanel.inputLabel: 向智能体提问
@@ -1109,6 +1111,7 @@ strings:
   changes.copyPRTitle: 复制为 PR 说明
   changes.descriptionLabel: 详细说明
   changes.draftedFromFiles: 根据 {count} 个更改的文件起草
+  changes.draftedFromFilesRule: 根据文件起草
   changes.includeFileLabel: 将 {file} 包含在提交中
   changes.includedFilesMany: 已包含 {included}/{total} 个文件
   changes.includedFilesOne: 已包含 {included}/1 个文件
@@ -1769,6 +1772,8 @@ strings:
   datatable.clearFilterLabel: 清除行筛选
   datatable.closeTable: 关闭数据表
   datatable.colRow: 行
+  datatable.copyTSV: 复制 TSV
+  datatable.copyTSVTooltip: 将选中的单元格、区域或整张表复制为制表符分隔文本（TSV）
   datatable.deleteRow: 删除第 {row} 行
   datatable.dismissError: 关闭错误提示
   datatable.dismissErrorLabel: 关闭数据表错误提示
@@ -1785,6 +1790,16 @@ strings:
   datatable.missingTextKey: （缺失）
   datatable.moveRowDown: 下移第 {row} 行
   datatable.moveRowUp: 上移第 {row} 行
+  datatable.pasteApply: 应用粘贴
+  datatable.pasteCancel: 取消
+  datatable.pastePreviewAdded: 在第 {row} 行（{col}）粘贴 {rows}×{cols} · 新增 {added} 行
+  datatable.pastePreviewCol: 第 {col} 列
+  datatable.pastePreviewInvalid: '{count} 个无效单元格 — 修正后方可应用'
+  datatable.pastePreviewNewRow: 新增
+  datatable.pastePreviewRow: 第 {row} 行
+  datatable.pastePreviewSummary: 在第 {row} 行（{col}）粘贴 {rows}×{cols}
+  datatable.pasteTSV: 粘贴 TSV
+  datatable.pasteTSVTooltip: 在选中单元格处预览并粘贴电子表格制表符分隔文本（TSV）
   datatable.pickRefPlaceholder: 选择 {table}…
   datatable.pickTextKeyLabel: 补全 {col} 文本键
   datatable.pickTextKeyPlaceholder: 文本键…
@@ -2409,6 +2424,7 @@ strings:
   inputMap.triggerTouchRegion: 触屏区域
   inputMap.triggersHelp: 键盘 · 手柄 · 触屏
   inspector.addComponent: 添加组件
+  inspector.addGroup: 添加分组
   inspector.addProperty: 添加属性
   inspector.alpha: 不透明度
   inspector.askAddComponent: 让智能体添加组件…
@@ -2454,6 +2470,7 @@ strings:
   inspector.group.audioVisual: 音画
   inspector.group.gameplay: 玩法
   inspector.group.physics: 物理
+  inspector.groups: 分组
   inspector.height: 高度
   inspector.inReviewCount: '{count} 项待审'
   inspector.incoming: 传入（{count}）
@@ -2471,11 +2488,14 @@ strings:
   inspector.multiNoteShared: 这 {count} 个对象共享：{sections}。编辑“混合”字段会同时应用到所有选中对象。
   inspector.name: 名称
   inspector.navRegionResetPolygon: 重置为默认多边形
+  inspector.newGroup: 新分组
+  inspector.newGroupName: 新分组名称
   inspector.newMaterial: 新建材质
   inspector.newProperty: 新属性
   inspector.newPropertyKey: 新属性键名
   inspector.newPropertyKind: 新属性类型
   inspector.noConnections: 暂无连接
+  inspector.noGroups: 暂无分组
   inspector.none: 无
   inspector.objectName: 对象名称
   inspector.once: 仅一次
@@ -2490,6 +2510,7 @@ strings:
   inspector.remoteTitle: 远程检查器
   inspector.removeComponent: 移除组件 {name}
   inspector.removeConnection: 移除连接
+  inspector.removeGroup: 移除分组 {name}
   inspector.rotX: 旋转 X
   inspector.rotY: 旋转 Y
   inspector.rotZ: 旋转 Z
@@ -2507,6 +2528,7 @@ strings:
   inspector.section.collider: 碰撞体
   inspector.section.components: 组件
   inspector.section.connections: 连接
+  inspector.section.groups: 分组
   inspector.section.material: 材质
   inspector.section.model: 模型
   inspector.section.properties: 属性
@@ -2562,6 +2584,7 @@ strings:
   inspectorExtra.cmdDeleteProperty: 删除属性 {key}
   inspectorExtra.cmdRevertLayerField: 还原图层 {layer} 的 {field}
   inspectorExtra.cmdSetComponentField: 设置 {component}.{field}
+  inspectorExtra.cmdSetGroups: 设置 {id} 的分组
   inspectorExtra.cmdSetProperty: 设置属性 {key}
   inspectorExtra.convertToPolygon: 转为多边形
   inspectorExtra.doubleSidedOccluder: 双面遮挡体
@@ -2603,6 +2626,7 @@ strings:
   inspectorExtra.section.repeat: 平铺重复
   inspectorExtra.statusDeletedProperty: 已删除属性 {key}
   inspectorExtra.statusUpdated: 已更新 {name}
+  inspectorExtra.statusUpdatedGroups: 已更新 {id} 的分组
   inspectorExtra.stringListPlaceholder: 图层1, 图层2
   inspectorExtra.tooltipDefault: ，默认 {value}
   inspectorExtra.tooltipRange: ，范围 [{min}, {max}]
@@ -2895,6 +2919,7 @@ strings:
   mergeConflict.chip.agent: 智能体
   mergeConflict.chip.custom: 自定义
   mergeConflict.chip.mine: 我的
+  mergeConflict.chip.rule: 规则
   mergeConflict.chip.unresolved: 未解决
   mergeConflict.conflictRowLabel: 冲突 {name}（{status}）：{summary}
   mergeConflict.customTag: 自定义
@@ -2914,6 +2939,8 @@ strings:
   mergeConflict.sectionResult: 结果
   mergeConflict.sidePreviewLabel: '{title} 场景预览'
   mergeConflict.takeAllAgent: 全部采用智能体建议（共 {count} 项）
+  mergeConflict.takeAllMixed: 全部采用建议（共 {count} 项）
+  mergeConflict.takeAllRule: 全部采用规则建议（共 {count} 项）
   mergeConflict.unresolvedLegend: 未解决，同时显示双方位置
   mergeConflict.verifyFailed: 合并校验失败
   mergeDriver.bannerMessage: 此 Git 克隆尚未配置场景合并驱动——Git 将按行合并 .scene.yaml 文件。
@@ -3038,6 +3065,11 @@ strings:
   palette.pluginToolDesc: 插件工具（{plugin}）
   palette.projectFile: 项目文件
   palette.searchLabel: 搜索命令、节点与文件
+  parameters.boundChip: 已绑定到参数 {name}；编辑将更新其默认值
+  parameters.inheritedSection: 基础场景参数
+  parameters.promote: 提升为参数
+  parameters.reset: 将 {name} 还原为默认值
+  parameters.section: 参数
   particles.addBurst: + 添加爆发
   particles.addStop: + 控制点
   particles.addSubEmitter: + 添加子发射器
@@ -3435,6 +3467,30 @@ strings:
   profiler.errorPrefix: 错误：{error}
   profiler.exportTrace: 导出追踪
   profiler.exportTraceLabel: 将已记录帧导出为 Chrome/Perfetto 追踪 JSON
+  profiler.frame.capture: 捕获帧
+  profiler.frame.captureLabel: 逐通道与逐绘制调用捕获一帧 3D 渲染
+  profiler.frame.col.format: 格式
+  profiler.frame.col.owner: 归属
+  profiler.frame.col.resource: 资源
+  profiler.frame.col.size: 大小
+  profiler.frame.empty: 点击捕获帧以查看渲染通道、绘制调用、目标预览与 GPU 资源
+  profiler.frame.noTargetImage: 未捕获通道目标预览
+  profiler.frame.passMeta: '{draws} 次绘制 · {tris}△'
+  profiler.frame.passesTitle: 通道与绘制 · {passes} 通道 / {draws} 绘制
+  profiler.frame.regionLabel: 3D 帧调试器
+  profiler.frame.resourcesSummary: 纹理 {tex} · 缓冲 {buf}
+  profiler.frame.resourcesTitle: GPU 资源 · {count}
+  profiler.frame.scrubAll: 全部 {total} 次绘制
+  profiler.frame.scrubAllBtn: 全部
+  profiler.frame.scrubAllLabel: 完整绘制当前捕获帧
+  profiler.frame.scrubCount: 绘制至第 {current} / {total} 次
+  profiler.frame.scrubNextLabel: 前进一步绘制调用
+  profiler.frame.scrubPrevLabel: 回退一步绘制调用
+  profiler.frame.selectDrawHint: 选择一条绘制调用以查看着色器、管线、混合与深度状态
+  profiler.frame.selectDrawLabel: 绘制至第 {index} 次 {object}
+  profiler.frame.selectPassLabel: 检查通道 {pass}
+  profiler.frame.targetImageLabel: 通道 {pass} 的渲染目标预览
+  profiler.frame.targetTitle: 通道目标
   profiler.gpu.boundCPU: CPU 瓶颈
   profiler.gpu.boundGPU: GPU 瓶颈
   profiler.gpu.disconnected: 连接正在运行的游戏或点击运行以查看 GPU 通道
@@ -3471,6 +3527,7 @@ strings:
   profiler.metric.allocsGC: 分配与 GC
   profiler.metric.fps: FPS
   profiler.metric.frame: 帧耗时
+  profiler.metric.frameDebug: 帧调试
   profiler.metric.gpu: GPU
   profiler.metric.memory: 内存
   profiler.metric.monitors: 监视器

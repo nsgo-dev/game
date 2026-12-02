@@ -53,6 +53,8 @@ type Options struct {
 	Identities map[string]IdentityVerifier
 	// Mailer sends email verification and password reset codes; nil disables RequestEmailVerification and RequestPasswordReset (returning ErrMailDisabled).
 	Mailer Mailer
+	// PublicDirectory, when set, has the account's public profile and username claim removed when DeleteAccount runs. When the service and PublicDirectory share a MemoryStore or sqlstore.Store, DeleteAccount already removes the public profile atomically in the store transaction.
+	PublicDirectory *PublicDirectory
 	// Logger receives account events and store errors, never secrets; nil discards them.
 	Logger *slog.Logger
 	// Now is the service's clock; nil uses time.Now.
@@ -74,6 +76,7 @@ type Service struct {
 	providers   map[string]IdentityVerifier
 	mailer      Mailer
 	mailLimiter *mailRateLimiter
+	public      *PublicDirectory
 	log         *slog.Logger
 	now         func() time.Time
 	rand        io.Reader
@@ -125,10 +128,15 @@ func (s *Service) DataExport(ctx context.Context, accountID string) (Export, err
 	return Export{Account: p.Account, Identities: p.Identities}, nil
 }
 
-// DeleteAccount permanently removes the account, its identities and all sessions, so its sessions no longer refresh; tokens already issued stay valid until they expire. Callers must authenticate the request with a service-audience bearer token before invoking it.
+// DeleteAccount permanently removes the account, its identities, all sessions and any public profile and username claim, so its sessions no longer refresh and another account can claim the freed username; tokens already issued stay valid until they expire. Callers must authenticate the request with a service-audience bearer token before invoking it.
 func (s *Service) DeleteAccount(ctx context.Context, accountID string) error {
 	if err := s.store.DeleteAccount(ctx, accountID); err != nil {
 		return s.storeError("delete account", err)
+	}
+	if s.public != nil {
+		if err := s.public.Delete(ctx, accountID); err != nil {
+			return s.storeError("delete public profile", err)
+		}
 	}
 	s.log.InfoContext(ctx, "accounts: account deleted", "account", accountID)
 	return nil
@@ -152,7 +160,7 @@ func New(cfg Config, opts Options) (*Service, error) {
 	cfg.Audiences = slices.Clone(cfg.Audiences)
 	cfg.AllowedOrigins = slices.Clone(cfg.AllowedOrigins)
 	cfg.Mail = cfg.Mail.clone()
-	s := &Service{cfg: cfg, store: opts.Store, signer: signer, providers: map[string]IdentityVerifier{}, mailer: opts.Mailer, log: opts.Logger, now: opts.Now, rand: opts.Rand}
+	s := &Service{cfg: cfg, store: opts.Store, signer: signer, providers: map[string]IdentityVerifier{}, mailer: opts.Mailer, public: opts.PublicDirectory, log: opts.Logger, now: opts.Now, rand: opts.Rand}
 	limit, window := s.mailRateConfig()
 	s.mailLimiter = newMailRateLimiter(limit, window)
 	for name, v := range opts.Identities {

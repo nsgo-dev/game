@@ -1,0 +1,5 @@
+### Added
+
+- `pkg/online/netplay`: negotiated RFC 7692 `permessage-deflate` compression (with `server_no_context_takeover` and `client_no_context_takeover`, RSV1 framing, fragmented compressed messages, and automatic browser interop) on `WebSocketServer` and native `WebSocketTransport` via `Auth.Compression`, `DialOptions.Compression`, and `SetCompression` (#1447).
+- `pkg/online/netplay`: opt-in per-packet deflate compression on `UDPServer`, `UDPClient`, `UDPTransport`, and `RelayTransport` using bit 7 (`0x80`) of the UDP channel byte and `RelayBody` discriminator byte (`0x81` / `0x82`), backward-compatible with uncompressed peers and paired with pooled `compress/flate` codecs, minimum-size bypass (`DefaultCompressionMinSize`), never-expand passthrough, and strict streaming decompression-bomb caps (`ErrDecompressionLimit`, `InboxStats.DecompressionRefused`) (#1447).
+- `pkg/online/netplay/wire`: documented the `0x80` compressed channel bit on `UDPSealedDatagram` and added `unreliable_compressed` (`0x81`) and `reliable_compressed` (`0x82`) cases to `RelayBody` in `relay.wire.yaml` and regenerated Go and TypeScript codecs (#1447).

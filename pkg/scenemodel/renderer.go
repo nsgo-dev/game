@@ -467,9 +467,10 @@ type Renderer struct {
 	label string
 	opts  RendererOptions
 
-	white    *render3d.GPUTexture
-	textures []*render3d.GPUTexture
-	samplers []*render3d.GPUSampler
+	white        *render3d.GPUTexture
+	textures     []*render3d.GPUTexture
+	samplers     []*render3d.GPUSampler
+	textureBytes uint64
 	// meshes holds each mesh by MeshID, and materials each material's texture bind group by MaterialID.
 	meshes    []*render3d.GPUMesh
 	materials []*gpu.BindGroup
@@ -495,8 +496,36 @@ type Renderer struct {
 	skyScratch        [skyboxUniformSize]byte
 
 	gpuTimer     *render3d.GPUTimer
+	frameCapture *render3d.FrameCapture
 	shadowTarget timedShadowTarget
 	passColors   []gpu.ColorAttachment
+}
+
+type gpuDebugGroupTarget interface {
+	PushDebugGroup(label string)
+	PopDebugGroup()
+}
+
+type gpuDebugMarkerTarget interface {
+	InsertDebugMarker(label string)
+}
+
+func pushDebugGroup(target any, label string) {
+	if target == nil || label == "" {
+		return
+	}
+	if dg, ok := target.(gpuDebugGroupTarget); ok {
+		dg.PushDebugGroup(label)
+	}
+}
+
+func popDebugGroup(target any) {
+	if target == nil {
+		return
+	}
+	if dg, ok := target.(gpuDebugGroupTarget); ok {
+		dg.PopDebugGroup()
+	}
 }
 
 type timedShadowTarget struct {
@@ -513,6 +542,20 @@ func (t *timedShadowTarget) BeginRenderPass(desc gpu.RenderPassDesc) *gpu.Render
 		}
 	}
 	return t.target.BeginRenderPass(desc)
+}
+
+func (t *timedShadowTarget) PushDebugGroup(label string) {
+	pushDebugGroup(t.target, label)
+}
+
+func (t *timedShadowTarget) PopDebugGroup() {
+	popDebugGroup(t.target)
+}
+
+func (t *timedShadowTarget) InsertDebugMarker(label string) {
+	if dm, ok := t.target.(gpuDebugMarkerTarget); ok {
+		dm.InsertDebugMarker(label)
+	}
 }
 
 // NewRenderer uploads every mesh, texture, material, sky cubemap, IBL prefilter and shadow map of b to dev, scoped to cx, and creates the buffers and pipelines that draw them, through the pipeline cache attached to dev, or one render3d.AttachPipelineCache attaches when dev has none. b's drawables are fixed from here on; their nodes may move, hide and show.
@@ -643,7 +686,36 @@ func (r *Renderer) setup(cx *core.Scope, opts RendererOptions) error {
 	if err := r.setupSkybox(cx, label, opts); err != nil {
 		return err
 	}
+	r.textureBytes = r.residentTextureBytes()
 	return r.createPipelines(ShadingLit)
+}
+
+// residentTextureBytes sums the GPU memory of every texture, cubemap, and shadow depth texture held by r for render3d.RenderStats.TextureBytes.
+func (r *Renderer) residentTextureBytes() uint64 {
+	var total uint64
+	for _, t := range r.textures {
+		total += t.ByteSize()
+	}
+	total += r.skyCube.ByteSize()
+	total += r.iblCube.ByteSize()
+	total += r.dummyCube.ByteSize()
+	for _, c := range r.probeCubes {
+		total += c.ByteSize()
+	}
+	if r.dummyDepth != nil {
+		total += gpu.FormatDepth32Float.ByteSize(1, 1)
+	}
+	if r.dirShadow != nil {
+		res := r.dirShadow.Resolution()
+		total += gpu.FormatDepth32Float.ByteSize(res, res)
+	}
+	if r.spotShadow != nil {
+		total += gpu.FormatDepth32Float.ByteSize(512, 512)
+	}
+	if r.pointShadow != nil {
+		total += uint64(render3d.PointShadowFaceCount) * gpu.FormatDepth32Float.ByteSize(256, 256)
+	}
+	return total
 }
 
 func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts RendererOptions) error {
@@ -1050,7 +1122,21 @@ func (r *Renderer) uploadMaterials(cx *core.Scope, label string, retained bool) 
 			if t := p.Material.BaseColorTexture; t != nil {
 				gt, ok := uploaded[t]
 				if !ok {
-					gt, err = render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{Label: label + " " + t.Name, SRGB: true, Mipmaps: t.Mipmaps, Retained: retained})
+					if t.KTX2 != nil && len(t.KTX2.Bytes) > 0 {
+						gt, _, err = render3d.LoadKTX2(cx, dev, t.KTX2.Bytes, render3d.KTX2Upload{
+							Label:      label + " " + t.Name,
+							Retained:   retained,
+							Sampler:    t.Sampler,
+							ColorSpace: render3d.KTX2ColorSpaceSRGB,
+						})
+					} else {
+						gt, err = render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{
+							Label:    label + " " + t.Name,
+							SRGB:     true,
+							Mipmaps:  t.Mipmaps,
+							Retained: retained,
+						})
+					}
 					if err != nil {
 						return fmt.Errorf("scenemodel: object %q texture %s: %w", d.Object, t.Name, err)
 					}
@@ -1279,6 +1365,25 @@ func (r *Renderer) GPUTimer() *render3d.GPUTimer {
 	return r.gpuTimer
 }
 
+// SetFrameCapture attaches an optional render3d.FrameCapture so RecordScene,
+// RecordShadows, DrawSky, DrawOpaque, DrawTransparent, and Draw record every
+// pass and draw call (and respect MaxDraws "draw up to here" scrubbing) when
+// fc is armed. Passing nil detaches frame capture.
+func (r *Renderer) SetFrameCapture(fc *render3d.FrameCapture) {
+	if r == nil {
+		return
+	}
+	r.frameCapture = fc
+}
+
+// FrameCapture returns the render3d.FrameCapture attached via SetFrameCapture, or nil.
+func (r *Renderer) FrameCapture() *render3d.FrameCapture {
+	if r == nil {
+		return nil
+	}
+	return r.frameCapture
+}
+
 func (r *Renderer) effectiveViewport() (float32, float32) {
 	if r.viewportW > 0 && r.viewportH > 0 {
 		return r.viewportW, r.viewportH
@@ -1435,6 +1540,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		}
 	}
 	r.plan = r.queue.BuildWithOcclusion(viewProj, cam.Pos, r.items, occ)
+	r.plan.Stats.TextureBytes = r.textureBytes
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
 		if last := r.gpuTimer.Last(); len(last) > 0 {
@@ -1458,45 +1564,188 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 	if r == nil || target == nil || r.cam == nil || r.shading == ShadingUnlit {
 		return
 	}
+	pushDebugGroup(target, "render3d.shadows")
+	defer popDebugGroup(target)
 	passTarget := target
 	if r.gpuTimer != nil {
 		r.shadowTarget = timedShadowTarget{target: target, timer: r.gpuTimer, label: "shadows"}
 		passTarget = &r.shadowTarget
 	}
+	fc := r.activeCapture()
 	if r.dirShadowActive && r.dirShadow != nil {
+		pushDebugGroup(target, "render3d.shadow.directional")
 		if pass := r.dirShadow.BeginShadowPass(r.dev, passTarget); pass != nil {
+			if fc != nil {
+				res := int(r.dirShadow.Resolution())
+				fc.BeginPass("shadows.directional", "shadow", render3d.CapturedTarget{
+					Label:       "shadows.directional",
+					Width:       res,
+					Height:      res,
+					DepthFormat: gpu.FormatDepth32Float.String(),
+					SampleCount: 1,
+					LoadDepth:   "clear",
+				}, r.dirShadow.DepthTexture(), true)
+			}
 			for i := range r.items {
 				if r.items[i].Blend == render3d.BlendAlphaBlend {
+					continue
+				}
+				if fc != nil && !fc.RecordDraw(r.capturedShadowDraw(r.items[i], "shadow.directional")) {
 					continue
 				}
 				r.dirShadow.DrawCaster(pass, r.meshes[r.items[i].MeshID], r.items[i].Transform)
 			}
 			pass.End()
+			if fc != nil {
+				fc.EndPass()
+			}
 		}
+		popDebugGroup(target)
 	}
 	if r.spotShadowActive && r.spotShadow != nil {
+		pushDebugGroup(target, "render3d.shadow.spot")
 		if pass := r.spotShadow.BeginShadowPass(r.dev, passTarget); pass != nil {
+			if fc != nil {
+				res := int(r.spotShadow.Config().Resolution)
+				fc.BeginPass("shadows.spot", "shadow", render3d.CapturedTarget{
+					Label:       "shadows.spot",
+					Width:       res,
+					Height:      res,
+					DepthFormat: gpu.FormatDepth32Float.String(),
+					SampleCount: 1,
+					LoadDepth:   "clear",
+				}, r.spotShadow.DepthTexture(), true)
+			}
 			for i := range r.items {
 				if r.items[i].Blend == render3d.BlendAlphaBlend {
+					continue
+				}
+				if fc != nil && !fc.RecordDraw(r.capturedShadowDraw(r.items[i], "shadow.spot")) {
 					continue
 				}
 				r.spotShadow.DrawCaster(pass, r.meshes[r.items[i].MeshID], r.items[i].Transform)
 			}
 			pass.End()
+			if fc != nil {
+				fc.EndPass()
+			}
 		}
+		popDebugGroup(target)
 	}
 	if r.ptShadowActive && r.pointShadow != nil {
+		pushDebugGroup(target, "render3d.shadow.point")
 		for face := range gpu.CubeFace(render3d.PointShadowFaceCount) {
 			if pass := r.pointShadow.BeginFacePass(r.dev, passTarget, face); pass != nil {
+				if fc != nil {
+					fc.BeginPass(fmt.Sprintf("shadows.point.face%d", face), "shadow", render3d.CapturedTarget{
+						Label:       fmt.Sprintf("shadows.point.face%d", face),
+						Width:       int(r.pointShadow.AtlasWidth()),
+						Height:      int(r.pointShadow.AtlasHeight()),
+						DepthFormat: gpu.FormatDepth32Float.String(),
+						SampleCount: 1,
+						LoadDepth:   loadOpName(face == 0),
+					}, r.pointShadow.DepthTexture(), true)
+				}
 				for i := range r.items {
 					if r.items[i].Blend == render3d.BlendAlphaBlend {
+						continue
+					}
+					if fc != nil && !fc.RecordDraw(r.capturedShadowDraw(r.items[i], fmt.Sprintf("shadow.point.face%d", face))) {
 						continue
 					}
 					r.pointShadow.DrawCaster(pass, r.meshes[r.items[i].MeshID], r.items[i].Transform)
 				}
 				pass.End()
+				if fc != nil {
+					fc.EndPass()
+				}
 			}
 		}
+		popDebugGroup(target)
+	}
+}
+
+func (r *Renderer) activeCapture() *render3d.FrameCapture {
+	if r != nil && r.frameCapture != nil && r.frameCapture.Active() {
+		return r.frameCapture
+	}
+	return nil
+}
+
+func loadOpName(clear bool) string {
+	if clear {
+		return "clear"
+	}
+	return "load"
+}
+
+func (r *Renderer) capturedShadowDraw(item render3d.DrawItem, pipelineKey string) render3d.CapturedDraw {
+	objName := fmt.Sprintf("object_%d", item.ID)
+	if d, _, ok := r.built.Part(item.ID); ok && d != nil && d.Object != "" {
+		objName = d.Object
+	}
+	return render3d.CapturedDraw{
+		ObjectID:      item.ID,
+		ObjectName:    objName,
+		Mesh:          fmt.Sprintf("mesh#%d", item.MeshID),
+		Material:      "shadow_caster",
+		Shader:        "shadow_depth",
+		PipelineKey:   pipelineKey,
+		BlendState:    "opaque",
+		DepthState:    "less/write",
+		InstanceCount: 1,
+		Triangles:     uint64(item.Triangles),
+		Vertices:      uint64(item.Vertices),
+	}
+}
+
+func (r *Renderer) capturedSceneDraw(rd render3d.ResolvedDraw) render3d.CapturedDraw {
+	objName := fmt.Sprintf("object_%d", rd.ID)
+	matName := fmt.Sprintf("material#%d", rd.MaterialID)
+	var keywords []string
+	if d, p, ok := r.built.Part(rd.ID); ok && d != nil {
+		if d.Object != "" {
+			objName = d.Object
+		}
+		if p != nil {
+			mat := p.Material
+			if mat.BaseColorTexture != nil && mat.BaseColorTexture.Name != "" {
+				matName = mat.BaseColorTexture.Name
+			}
+			if mat.DoubleSided {
+				keywords = append(keywords, "DOUBLE_SIDED")
+			}
+		}
+	}
+	if r.dirShadowActive || r.spotShadowActive || r.ptShadowActive {
+		keywords = append(keywords, "SHADOWS")
+	}
+	if rd.Blend == render3d.BlendAlphaMask {
+		keywords = append(keywords, "ALPHA_MASK")
+	} else if rd.Blend == render3d.BlendAlphaBlend {
+		keywords = append(keywords, "ALPHA_BLEND")
+	}
+	shaderName := "pbr"
+	if r.shading == ShadingUnlit {
+		shaderName = "unlit"
+	}
+	depthState := "less/write"
+	if rd.Blend == render3d.BlendAlphaBlend {
+		depthState = "less/read"
+	}
+	return render3d.CapturedDraw{
+		ObjectID:      rd.ID,
+		ObjectName:    objName,
+		Mesh:          fmt.Sprintf("mesh#%d", rd.MeshID),
+		Material:      matName,
+		Shader:        shaderName,
+		Keywords:      keywords,
+		PipelineKey:   fmt.Sprintf("%s:pipe#%d:%s", shaderName, rd.PipelineID, rd.Blend.String()),
+		BlendState:    rd.Blend.String(),
+		DepthState:    depthState,
+		InstanceCount: 1,
+		Triangles:     uint64(rd.Triangles),
+		Vertices:      uint64(rd.Vertices),
 	}
 }
 
@@ -1505,6 +1754,24 @@ func (r *Renderer) DrawSky(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.skyPipe == nil || r.skyGroup == nil {
 		return
 	}
+	if fc := r.activeCapture(); fc != nil {
+		if !fc.RecordDraw(render3d.CapturedDraw{
+			ObjectName:    "skybox",
+			Mesh:          "fullscreen_triangle",
+			Material:      "skybox",
+			Shader:        "skybox",
+			PipelineKey:   "skybox",
+			BlendState:    "opaque",
+			DepthState:    "less_equal/read",
+			InstanceCount: 1,
+			Triangles:     1,
+			Vertices:      3,
+		}) {
+			return
+		}
+	}
+	pass.PushDebugGroup("render3d.sky")
+	defer pass.PopDebugGroup()
 	pass.SetPipeline(r.skyPipe)
 	pass.SetBindGroup(0, r.skyGroup)
 	pass.Draw(3, 0)
@@ -1514,10 +1781,14 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	if len(draws) == 0 {
 		return
 	}
+	fc := r.activeCapture()
 	pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
 	pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
 	current := -1
 	for _, rd := range draws {
+		if fc != nil && !fc.RecordDraw(r.capturedSceneDraw(rd)) {
+			continue
+		}
 		di, pi := int(rd.ID>>32), int(uint32(rd.ID))
 		if int(rd.PipelineID) != current {
 			current = int(rd.PipelineID)
@@ -1534,6 +1805,8 @@ func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
 	}
+	pass.PushDebugGroup("render3d.opaque")
+	defer pass.PopDebugGroup()
 	r.drawList(pass, r.plan.Opaque)
 }
 
@@ -1542,6 +1815,8 @@ func (r *Renderer) DrawTransparent(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
 	}
+	pass.PushDebugGroup("render3d.transparent")
+	defer pass.PopDebugGroup()
 	r.drawList(pass, r.plan.Transparent)
 }
 
@@ -1550,41 +1825,37 @@ func (r *Renderer) Draw(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
 	}
-	pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
-	pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
-	current := -1
-	draw := func(rd render3d.ResolvedDraw) {
-		di, pi := int(rd.ID>>32), int(uint32(rd.ID))
-		if int(rd.PipelineID) != current {
-			current = int(rd.PipelineID)
-			pass.SetPipeline(r.pipes[r.shading][current])
-		}
-		pass.SetBindGroup(render3d.PBRDrawGroup, r.draws[di][pi].group)
-		pass.SetBindGroup(BaseColorGroup, r.materials[rd.MaterialID])
-		r.meshes[rd.MeshID].Draw(pass)
+	if len(r.plan.Opaque) > 0 {
+		r.DrawOpaque(pass)
 	}
-	for _, rd := range r.plan.Opaque {
-		draw(rd)
-	}
-	for _, rd := range r.plan.Transparent {
-		draw(rd)
+	if len(r.plan.Transparent) > 0 {
+		r.DrawTransparent(pass)
 	}
 }
 
 // RecordScene records the complete prepared scene into target (a *gpu.Frame or *gpu.Encoder):
 // shadow passes followed by sky, opaque, and transparent draws targeting desc.
 //
-// When SetGPUTimer is set, RecordScene splits sky, opaque, and transparent into
-// separate GPU-timed render passes labeled "sky", "opaque", and "transparent"
-// (preserving color and depth across passes with gpu.LoadLoad after the first
-// pass), in addition to "shadows" from RecordShadows. When no GPUTimer is set,
-// sky, opaque, and transparent share a single render pass using desc as given.
+// When SetGPUTimer or an armed SetFrameCapture is set, RecordScene splits sky,
+// opaque, and transparent into separate passes labeled "sky", "opaque", and
+// "transparent" (preserving color and depth across passes with gpu.LoadLoad
+// after the first pass), in addition to shadow passes from RecordShadows.
+// Otherwise sky, opaque, and transparent share a single render pass using desc
+// as given.
 func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.RenderPassDesc) {
 	if r == nil || target == nil || r.cam == nil {
 		return
 	}
+	pushDebugGroup(target, "render3d.scene")
+	defer popDebugGroup(target)
+
+	capturing := r.frameCapture != nil && r.frameCapture.Armed()
+	if capturing {
+		w, h := r.effectiveViewport()
+		r.frameCapture.BeginFrame(int(w), int(h))
+	}
 	r.RecordShadows(target)
-	if !r.gpuTimer.Supported() {
+	if !r.gpuTimer.Supported() && !capturing {
 		pass := target.BeginRenderPass(desc)
 		if pass == nil {
 			return
@@ -1602,11 +1873,22 @@ func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.Render
 		depthCopy = *desc.DepthStencil
 	}
 
+	var readTex *gpu.Texture
+	if len(desc.ColorAttachments) > 0 {
+		readTex = desc.ColorAttachments[0].Texture
+		if desc.ColorAttachments[0].ResolveTarget != nil {
+			readTex = desc.ColorAttachments[0].ResolveTarget
+		}
+	}
+	vpW, vpH := r.effectiveViewport()
+
 	makeDesc := func(label string, preserve, keepDepth bool) gpu.RenderPassDesc {
 		d := desc
 		d.Label = label
 		d.TimingLabel = label
-		d.TimestampQuery = r.gpuTimer.Pass(label)
+		if r.gpuTimer.Supported() {
+			d.TimestampQuery = r.gpuTimer.Pass(label)
+		}
 		if len(r.passColors) > 0 {
 			if preserve {
 				for i := range r.passColors {
@@ -1630,26 +1912,210 @@ func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.Render
 		return d
 	}
 
+	passTargetMeta := func(label string, preserve bool) render3d.CapturedTarget {
+		loadC := "clear"
+		if preserve {
+			loadC = "load"
+		}
+		depthFmt := ""
+		if hasDepth {
+			depthFmt = r.opts.DepthFormat.String()
+			if depthFmt == "" || depthFmt == "undefined" {
+				depthFmt = gpu.FormatDepth24Plus.String()
+			}
+		}
+		colorFmt := r.opts.ColorFormat.String()
+		if colorFmt == "" || colorFmt == "undefined" {
+			colorFmt = gpu.FormatRGBA8Unorm.String()
+		}
+		return render3d.CapturedTarget{
+			Label:       label,
+			Width:       int(vpW),
+			Height:      int(vpH),
+			ColorFormat: colorFmt,
+			DepthFormat: depthFmt,
+			SampleCount: 1,
+			LoadColor:   loadC,
+			LoadDepth:   loadC,
+		}
+	}
+
 	preserve := false
 	hasTransparent := len(r.plan.Transparent) > 0
 	if r.HasSky() {
 		if pass := target.BeginRenderPass(makeDesc("sky", preserve, true)); pass != nil {
+			if capturing {
+				r.frameCapture.BeginPass("sky", "sky", passTargetMeta("sky", preserve), readTex, false)
+			}
 			r.DrawSky(pass)
 			pass.End()
+			if capturing {
+				r.frameCapture.EndPass()
+			}
 			preserve = true
 		}
 	}
 	if pass := target.BeginRenderPass(makeDesc("opaque", preserve, hasTransparent)); pass != nil {
+		if capturing {
+			r.frameCapture.BeginPass("opaque", "opaque", passTargetMeta("opaque", preserve), readTex, false)
+		}
 		r.DrawOpaque(pass)
 		pass.End()
+		if capturing {
+			r.frameCapture.EndPass()
+		}
 		preserve = true
 	}
 	if hasTransparent {
 		if pass := target.BeginRenderPass(makeDesc("transparent", preserve, false)); pass != nil {
+			if capturing {
+				r.frameCapture.BeginPass("transparent", "transparent", passTargetMeta("transparent", preserve), readTex, false)
+			}
 			r.DrawTransparent(pass)
 			pass.End()
+			if capturing {
+				r.frameCapture.EndPass()
+			}
 		}
 	}
+}
+
+// CaptureFrame renders the already-prepared scene pass by pass into desc,
+// submitting after each pass so every pass target thumbnail (shadows, sky,
+// opaque, transparent) reflects the exact output immediately after that pass
+// ran, while honoring opts.MaxDraws ("draw up to here" scrubbing).
+func (r *Renderer) CaptureFrame(desc gpu.RenderPassDesc, width, height int, opts render3d.FrameCaptureOptions) (*render3d.CapturedFrame, error) {
+	if r == nil || r.dev == nil || r.cam == nil {
+		return nil, errors.New("scenemodel: CaptureFrame requires a live prepared renderer")
+	}
+	if !render3d.FrameCaptureEnabled() {
+		return nil, nil
+	}
+	if width <= 0 || height <= 0 {
+		vpW, vpH := r.effectiveViewport()
+		width, height = int(vpW), int(vpH)
+	}
+	fc := render3d.NewFrameCapture()
+	fc.Arm(opts)
+	fc.BeginFrame(width, height)
+
+	prevCapture := r.frameCapture
+	r.frameCapture = fc
+	defer func() { r.frameCapture = prevCapture }()
+
+	// Submit shadow passes first and capture their depth targets.
+	if r.shading != ShadingUnlit && (r.dirShadowActive || r.spotShadowActive || r.ptShadowActive) {
+		enc := r.dev.BeginEncoder()
+		r.RecordShadows(enc)
+		r.dev.Submit(enc.Finish())
+		// Capture depth target thumbnails immediately after shadow submit.
+		passIdx := 0
+		if r.dirShadowActive && r.dirShadow != nil {
+			fc.CapturePassTarget(r.dev, passIdx, r.dirShadow.DepthTexture(), true)
+			passIdx++
+		}
+		if r.spotShadowActive && r.spotShadow != nil {
+			fc.CapturePassTarget(r.dev, passIdx, r.spotShadow.DepthTexture(), true)
+			passIdx++
+		}
+		if r.ptShadowActive && r.pointShadow != nil {
+			for range render3d.PointShadowFaceCount {
+				fc.CapturePassTarget(r.dev, passIdx, r.pointShadow.DepthTexture(), true)
+				passIdx++
+			}
+		}
+	}
+
+	var readTex *gpu.Texture
+	if len(desc.ColorAttachments) > 0 {
+		readTex = desc.ColorAttachments[0].Texture
+		if desc.ColorAttachments[0].ResolveTarget != nil {
+			readTex = desc.ColorAttachments[0].ResolveTarget
+		}
+	}
+
+	r.passColors = append(r.passColors[:0], desc.ColorAttachments...)
+	var depthCopy gpu.DepthStencilAttachment
+	hasDepth := desc.DepthStencil != nil
+	if hasDepth {
+		depthCopy = *desc.DepthStencil
+	}
+
+	runPass := func(label, kind string, preserve, keepDepth bool, drawFn func(*gpu.RenderPass)) {
+		d := desc
+		d.Label = label
+		if len(r.passColors) > 0 {
+			if preserve {
+				for i := range r.passColors {
+					r.passColors[i].LoadOp = gpu.LoadLoad
+				}
+			}
+			d.ColorAttachments = r.passColors
+		}
+		if hasDepth {
+			if preserve {
+				depthCopy.DepthLoadOp = gpu.LoadLoad
+				depthCopy.StencilLoadOp = gpu.LoadLoad
+			}
+			if keepDepth {
+				depthCopy.DepthStoreOp = gpu.StoreStore
+			} else if desc.DepthStencil != nil {
+				depthCopy.DepthStoreOp = desc.DepthStencil.DepthStoreOp
+			}
+			d.DepthStencil = &depthCopy
+		}
+		loadC := "clear"
+		if preserve {
+			loadC = "load"
+		}
+		colorFmt := r.opts.ColorFormat.String()
+		if colorFmt == "" || colorFmt == "undefined" {
+			colorFmt = gpu.FormatRGBA8Unorm.String()
+		}
+		depthFmt := ""
+		if hasDepth {
+			depthFmt = r.opts.DepthFormat.String()
+			if depthFmt == "" || depthFmt == "undefined" {
+				depthFmt = gpu.FormatDepth24Plus.String()
+			}
+		}
+		enc := r.dev.BeginEncoder()
+		passIdx := fc.BeginPass(label, kind, render3d.CapturedTarget{
+			Label:       label,
+			Width:       width,
+			Height:      height,
+			ColorFormat: colorFmt,
+			DepthFormat: depthFmt,
+			SampleCount: 1,
+			LoadColor:   loadC,
+			LoadDepth:   loadC,
+		}, readTex, false)
+		if pass := enc.BeginRenderPass(d); pass != nil {
+			drawFn(pass)
+			pass.End()
+		}
+		fc.EndPass()
+		r.dev.Submit(enc.Finish())
+		fc.CapturePassTarget(r.dev, passIdx, readTex, false)
+	}
+
+	preserve := false
+	hasTransparent := len(r.plan.Transparent) > 0
+	if r.HasSky() {
+		runPass("sky", "sky", preserve, true, r.DrawSky)
+		preserve = true
+	}
+	runPass("opaque", "opaque", preserve, hasTransparent, r.DrawOpaque)
+	preserve = true
+	if hasTransparent {
+		runPass("transparent", "transparent", preserve, false, r.DrawTransparent)
+	}
+
+	if r.gpuTimer != nil {
+		fc.SetPassTimings(r.gpuTimer.Last())
+	}
+	fc.FinishFrame(r.dev)
+	return fc.Last(), nil
 }
 
 // Close releases every GPU resource of r now instead of when its scope is disposed. It is safe to call on nil and more than once; after it, Prepare returns an error and Draw records nothing.

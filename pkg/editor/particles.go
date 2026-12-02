@@ -1738,7 +1738,7 @@ func particlesRefEqual(a, b *sceneformat.ParticlesRef) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return *a == *b
+	return a.File == b.File && a.Effect == b.Effect && a.Atlas == b.Atlas && reflect.DeepEqual(a.Params, b.Params)
 }
 
 func cloneParticlesRef(p *sceneformat.ParticlesRef) *sceneformat.ParticlesRef {
@@ -1746,7 +1746,38 @@ func cloneParticlesRef(p *sceneformat.ParticlesRef) *sceneformat.ParticlesRef {
 		return nil
 	}
 	cp := *p
+	if p.Params != nil {
+		cp.Params = make(map[string]any, len(p.Params))
+		for k, v := range p.Params {
+			cp.Params[k] = cloneParticlesParamValue(v)
+		}
+	}
 	return &cp
+}
+
+func cloneParticlesParamValue(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = cloneParticlesParamValue(x[i])
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = cloneParticlesParamValue(val)
+		}
+		return out
+	case []float32:
+		return append([]float32(nil), x...)
+	case []float64:
+		return append([]float64(nil), x...)
+	case []int:
+		return append([]int(nil), x...)
+	default:
+		return v
+	}
 }
 
 func (e *Editor) followParticlesMove(moveFile func(*string)) {

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: room
+virtualWidth: 320
+virtualHeight: 180
+layers:
+  - name: actors
+    space: world
+    order: 0
+    objects:
+      - id: hero
+        prefab: hero
+        x: 40
+        y: 80
+      - id: lantern_01
+        prefab: packs/dungeon-decor/prefabs/lantern.prefab.yaml
+        x: 120
+        y: 80

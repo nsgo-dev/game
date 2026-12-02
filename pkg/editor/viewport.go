@@ -217,7 +217,30 @@ func hitTestBuiltObject(bo *sceneformat.BuiltObject, lx, ly float32) bool {
 		dy >= -defaultMarkerHalfSize && dy <= defaultMarkerHalfSize {
 		return true
 	}
-	return hitTestOccluder2D(o, dx, dy) || hitTestNavRegion2D(o, dx, dy)
+	return hitTestOccluder2D(o, dx, dy) || hitTestNavRegion2D(o, dx, dy) || hitTestMesh2D(bo, dx, dy)
+}
+
+func hitTestMesh2D(bo *sceneformat.BuiltObject, dx, dy float32) bool {
+	if bo == nil {
+		return false
+	}
+	if bo.Polygon != nil {
+		b := bo.Polygon.Bounds()
+		if b.Size.Width > 0 && b.Size.Height > 0 &&
+			dx >= float32(b.Origin.X) && dx <= float32(b.Origin.X+b.Size.Width) &&
+			dy >= float32(b.Origin.Y) && dy <= float32(b.Origin.Y+b.Size.Height) {
+			return true
+		}
+	}
+	if bo.Line != nil {
+		b := bo.Line.Bounds()
+		if b.Size.Width > 0 && b.Size.Height > 0 &&
+			dx >= float32(b.Origin.X) && dx <= float32(b.Origin.X+b.Size.Width) &&
+			dy >= float32(b.Origin.Y) && dy <= float32(b.Origin.Y+b.Size.Height) {
+			return true
+		}
+	}
+	return false
 }
 
 // HandleCanvasPress dispatches a click/tap at canvas coordinates (x, y) according to the active ViewMode and Tool. On a locked active layer (SetLayerLocked) the Place, Paint, Erase and Fill tools change nothing and the status bar says why. With the Pick tool, a press on a painted cell makes its tile the active tile and Paint the active tool.

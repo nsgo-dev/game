@@ -5,6 +5,7 @@ package sqlitestore_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -187,6 +188,10 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 	if a, err := s.Account(ctx, "a1"); err != nil || a.Suspension == nil || a.Suspension.Reason != "spam" {
 		t.Fatalf("after reopening: %+v, %v", a, err)
 	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_v1", DisplayName: "Ada"}); err != nil {
+		t.Fatalf("Set public profile on v1->v4 upgraded db: %v", err)
+	}
 }
 
 // version2Schema is the schema sqlstore wrote at version 2, before email verification and codes existed.
@@ -240,5 +245,164 @@ func TestOpenUpgradesVersion2Schema(t *testing.T) {
 	}
 	if a, err := s.Account(ctx, "a1"); err != nil || !a.EmailVerified {
 		t.Fatalf("account after verify on upgraded db = %+v, %v", a, err)
+	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_v2", DisplayName: "Ada"}); err != nil {
+		t.Fatalf("Set public profile on v2->v4 upgraded db: %v", err)
+	}
+}
+
+// version3Schema is the schema sqlstore wrote at version 3, before public profiles existed.
+var version3Schema = []string{
+	`CREATE TABLE accounts_schema (version INTEGER NOT NULL)`,
+	`INSERT INTO accounts_schema (version) VALUES (3)`,
+	`CREATE TABLE accounts (id TEXT PRIMARY KEY, email TEXT UNIQUE, email_verified INTEGER NOT NULL DEFAULT 0, password_hash TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL, suspended_at BIGINT, suspended_until BIGINT, suspension_reason TEXT NOT NULL DEFAULT '', suspended_by TEXT NOT NULL DEFAULT '')`,
+	`CREATE TABLE account_identities (provider TEXT NOT NULL, subject TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at BIGINT NOT NULL, PRIMARY KEY (provider, subject), UNIQUE (account_id, provider))`,
+	`CREATE TABLE account_sessions (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, secret_hash TEXT NOT NULL, created_at BIGINT NOT NULL)`,
+	`CREATE INDEX account_sessions_account ON account_sessions (account_id)`,
+	`CREATE TABLE account_codes (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, kind TEXT NOT NULL, email TEXT NOT NULL, secret_hash TEXT NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)`,
+	`CREATE INDEX account_codes_account ON account_codes (account_id)`,
+	`INSERT INTO accounts (id, email, email_verified, password_hash, created_at) VALUES ('a1', 'ada@example.com', 1, 'hash', 1795000000000)`,
+}
+
+func TestOpenUpgradesVersion3Schema(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "accounts-v3.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range version3Schema {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open a version 3 database: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	var version int
+	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version); err != nil || version != sqlstore.SchemaVersion {
+		t.Fatalf("schema version after upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
+	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "Ada", DisplayName: "Ada Lovelace"}); err != nil {
+		t.Fatalf("Set on upgraded db: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen upgraded db: %v", err)
+	}
+	dir = accounts.NewPublicDirectoryWithStore(s)
+	got, err := dir.Users(ctx, nil, []string{"ada"})
+	if err != nil || len(got) != 1 || got[0].AccountID != "a1" || got[0].DisplayName != "Ada Lovelace" {
+		t.Fatalf("after reopen on upgraded db = %+v, %v", got, err)
+	}
+}
+
+func TestReopenKeepsPublicProfiles(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "profiles.db")
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+
+	s, err := sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateAccount(ctx, accounts.Account{ID: "a1", Email: "ada@example.com", Created: now}, "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateAccount(ctx, accounts.Account{ID: "a2", Email: "bob@example.com", Created: now}, "hash"); err != nil {
+		t.Fatal(err)
+	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	dir.Now = func() time.Time { return now }
+	dir.UsernameCooldown = time.Hour
+
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{
+		Username:    "Ａda_01",
+		DisplayName: "Ada Lovelace",
+		AvatarURL:   "https://example.com/ada.png",
+		Lang:        "en",
+		TimeZone:    "UTC",
+		Metadata:    map[string]any{"rank": "gold"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen: profile, uniqueness, and rename cooldown must survive restart.
+	s, err = sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen 1: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	dir = accounts.NewPublicDirectoryWithStore(s)
+	now = now.Add(30 * time.Minute)
+	dir.Now = func() time.Time { return now }
+	dir.UsernameCooldown = time.Hour
+
+	got, err := dir.Users(ctx, nil, []string{"ADA_01"})
+	if err != nil || len(got) != 1 || got[0].AccountID != "a1" || got[0].Username != "ada_01" ||
+		got[0].DisplayName != "Ada Lovelace" || got[0].AvatarURL != "https://example.com/ada.png" ||
+		got[0].Lang != "en" || got[0].TimeZone != "UTC" || got[0].Metadata["rank"] != "gold" {
+		t.Fatalf("after reopen 1 = %+v, %v", got, err)
+	}
+	if _, err := dir.Set(ctx, "a2", accounts.ProfileUpdate{Username: "ada_01"}); !errors.Is(err, accounts.ErrTaken) {
+		t.Fatalf("taken after reopen = %v, want ErrTaken", err)
+	}
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "lovelace"}); !errors.Is(err, accounts.ErrUsernameCooldown) {
+		t.Fatalf("cooldown after reopen = %v, want ErrUsernameCooldown", err)
+	}
+	// Editing display name with the same username succeeds without resetting the rename cooldown.
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_01", DisplayName: "Ada L."}); err != nil {
+		t.Fatalf("display name edit after reopen = %v", err)
+	}
+	// Once the original 1h cooldown passes, rename succeeds.
+	now = now.Add(30 * time.Minute)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "lovelace", DisplayName: "Ada L."}); err != nil {
+		t.Fatalf("rename after cooldown = %v", err)
+	}
+	// DeleteAccount frees "lovelace" atomically and persists across restart.
+	if err := s.DeleteAccount(ctx, "a1"); err != nil {
+		t.Fatalf("DeleteAccount = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen 2: %v", err)
+	}
+	dir = accounts.NewPublicDirectoryWithStore(s)
+	dir.Now = func() time.Time { return now }
+	if stale, err := dir.Users(ctx, []string{"a1"}, []string{"lovelace"}); err != nil || len(stale) != 0 {
+		t.Fatalf("deleted profile after reopen = %+v, %v; want empty", stale, err)
+	}
+	if _, err := dir.Set(ctx, "a2", accounts.ProfileUpdate{Username: "lovelace", DisplayName: "Bob"}); err != nil {
+		t.Fatalf("claim freed username after reopen = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = sqlitestore.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen 3: %v", err)
+	}
+	dir = accounts.NewPublicDirectoryWithStore(s)
+	got, err = dir.Users(ctx, nil, []string{"lovelace"})
+	if err != nil || len(got) != 1 || got[0].AccountID != "a2" || got[0].DisplayName != "Bob" {
+		t.Fatalf("reclaimed username after reopen 3 = %+v, %v", got, err)
 	}
 }

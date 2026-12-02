@@ -1379,13 +1379,21 @@ func UploadCubemapHDR(cx *core.Scope, dev *gpu.Device, cm *HDRCubemap, opts Cube
 		_ = tex.Close()
 		return nil, err
 	}
-	return &GPUCubemap{
+	cmGPU := &GPUCubemap{
 		tex:       tex,
 		sampler:   samp,
 		size:      size,
 		mipLevels: mipLevels,
 		format:    format,
-	}, nil
+	}
+	cmGPU.trackID = trackGPUResource(cx, GPUResource{
+		Label:  texLabel,
+		Kind:   GPUResourceTexture,
+		Bytes:  cmGPU.ByteSize(),
+		Format: format.String(),
+		Owner:  "ibl",
+	})
+	return cmGPU, nil
 }
 
 // --- Internal HDR sampling, pyramid, and float16 packing helpers ---

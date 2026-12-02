@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 32
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear

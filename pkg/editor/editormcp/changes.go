@@ -3,6 +3,7 @@ package editormcp
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -48,6 +49,14 @@ func editFieldSpecs(e editArgs) []fieldSpec {
 		out = append(out, fieldSpec{id: e.ID, field: "parent"})
 	case "move_to_layer":
 		out = append(out, fieldSpec{id: e.ID, field: "layer"})
+	case "set_parameter":
+		out = append(out, fieldSpec{id: e.ID, field: "parameter:" + e.Name})
+	case "promote_parameter":
+		field := e.Field
+		if field == "" && e.Property != "" {
+			field = e.Property
+		}
+		out = append(out, fieldSpec{id: e.ID, component: e.Component, field: "promote:" + e.Property + ":" + field})
 	}
 	return out
 }
@@ -111,6 +120,43 @@ func makeFieldChange(ed *editor.Editor, spec fieldSpec, before any) FieldChange 
 
 // editorFieldValue reads one field of the object objectID in the open scene or, for an instanced or inherited object, the resolved scene as a JSON value, or nil when the object, component or field is absent. Converting the value copies pointer, map and slice values, so a value read before an edit is not changed by the edit.
 func editorFieldValue(ed *editor.Editor, objectID, component string, property bool, field string) any {
+	if paramName, ok := strings.CutPrefix(field, "parameter:"); ok {
+		if objectID != "" {
+			if obj, _, _ := ed.FindObject(objectID); obj != nil && obj.Parameters != nil {
+				if v, exists := obj.Parameters[paramName]; exists {
+					return jsonValue(v)
+				}
+			}
+			return nil
+		}
+		if ed.Doc != nil && ed.Doc.Inherits != "" {
+			if v, exists := ed.Doc.ParameterValues[paramName]; exists {
+				return jsonValue(v)
+			}
+			if baseParams, err := ed.SourceSceneParameters(ed.Doc.Inherits); err == nil {
+				for i := range baseParams {
+					if baseParams[i].Name == paramName {
+						return nil
+					}
+				}
+			}
+		}
+		if ed.Doc != nil {
+			for i := range ed.Doc.Parameters {
+				if ed.Doc.Parameters[i].Name == paramName {
+					return jsonValue(ed.Doc.Parameters[i].Default)
+				}
+			}
+		}
+		return nil
+	}
+	if rest, ok := strings.CutPrefix(field, "promote:"); ok {
+		propName, targetField, _ := strings.Cut(rest, ":")
+		if p, bound := ed.ParameterBindingFor(objectID, component, propName, targetField); bound {
+			return p.Name
+		}
+		return nil
+	}
 	obj, _ := ed.FindResolvedObject(objectID)
 	if obj == nil {
 		return nil

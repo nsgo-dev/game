@@ -160,6 +160,7 @@ func collectMCPTools() map[string][]string {
 		srv := editormcp.New(ed, editormcp.Options{})
 		editorTools := srv.Tools()
 		_ = srv.Close()
+		_ = ed.Close()
 		if len(editorTools) > 0 {
 			names := make([]string, 0, len(editorTools))
 			for _, tool := range editorTools {
@@ -233,7 +234,7 @@ func resolveAgentVersion(ctx context.Context, opts RunOptions, getenv func(strin
 		}
 	}
 	switch opts.Mode {
-	case ModeAgent:
+	case ModeAgent, ModeEditor:
 		return "builtin/" + runtime.Version()
 	case ModeCommand:
 		return detectCommandVersion(ctx, opts.AgentCmd, secrets)

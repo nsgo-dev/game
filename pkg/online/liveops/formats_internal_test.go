@@ -56,6 +56,20 @@ func TestConsentRecordExamplesOnFormatsPage(t *testing.T) {
 	}
 }
 
+// TestAgeRecordExamplesOnFormatsPage decodes each example of the age-gate record entry on the File Formats page through AgeGate's strict loader.
+func TestAgeRecordExamplesOnFormatsPage(t *testing.T) {
+	for _, ex := range formattest.Examples(t, "online/liveops#age-gate", "json") {
+		rec, err := decodeAgeRecord(string(ex.Data))
+		if err != nil {
+			t.Errorf("%s:%d: the example failed strict AgeGate decoding: %v", ex.Page, ex.Line, err)
+			continue
+		}
+		if !rec.Band.Valid() || rec.AskedAt.IsZero() {
+			t.Errorf("%s:%d: decoded %+v, want valid band and asked_at", ex.Page, ex.Line, rec)
+		}
+	}
+}
+
 // TestBatchStateExamplesOnFormatsPage decodes each example of the analytics batch state entry on the File Formats page through BatchProvider's strict state loader.
 func TestBatchStateExamplesOnFormatsPage(t *testing.T) {
 	for _, ex := range formattest.Examples(t, "online/liveops#batch-state", "json") {

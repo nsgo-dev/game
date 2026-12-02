@@ -431,6 +431,7 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 	}
 	if aliveSize > 0 {
 		tmp.states = make([]uint8, aliveSize)
+		tmp.spawnSeqs = make([]uint64, aliveSize)
 		for _, es := range snap.Entities {
 			// If this world already issued generations beyond es.Generation for
 			// es.Index, keep a floor so destroying this restored entity never
@@ -443,6 +444,8 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 			}
 			tmp.gens[es.Index] = es.Generation
 			tmp.states[es.Index] = slotAlive
+			tmp.nextSpawnSeq++
+			tmp.spawnSeqs[es.Index] = tmp.nextSpawnSeq
 			tmp.count++
 		}
 		for i := aliveSize - 1; i >= 0; i-- {
@@ -488,6 +491,9 @@ func (w *World) commitRestore(r *restored) error {
 	w.states = tmp.states
 	w.free = tmp.free
 	w.floorGens = tmp.floorGens
+	w.spawnSeqs = tmp.spawnSeqs
+	w.nextSpawnSeq = tmp.nextSpawnSeq
+	w.groupIndex = tmp.groupIndex
 	w.count = tmp.count
 
 	for _, existing := range w.stores {

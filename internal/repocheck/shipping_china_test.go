@@ -60,6 +60,7 @@ var onlineHelperSubpackages = map[string]string{
 	"pkg/online/liveops/schedule":                 "pkg/online/liveops",
 	"pkg/online/netplay/roomstate":                "pkg/online/netplay",
 	"pkg/online/netplay/wire":                     "pkg/online/netplay",
+	"pkg/online/netplay/worldsync":                "pkg/online/netplay",
 }
 
 func parseShippingChinaOnlineTable(lang string, content string) ([]onlinePackageRow, []string) {
@@ -240,6 +241,7 @@ func TestShippingChinaOnlineTableDetectsDrift(t *testing.T) {
 		"pkg/online/netplay",
 		"pkg/online/netplay/roomstate",
 		"pkg/online/netplay/wire",
+		"pkg/online/netplay/worldsync",
 	}
 
 	makeClean := func(t *testing.T) string {

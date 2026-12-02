@@ -1089,6 +1089,7 @@ type CascadedShadowMap struct {
 
 	uniformScratch [CSMUniformSize]byte
 	matScratch     [64]byte
+	tracked        trackedResourceSet
 }
 
 // NewCascadedShadowMap validates cfg and allocates the 2D depth atlas, comparison sampler, uniform buffers, bind groups, and depth-only caster pipeline on dev, scoped to cx.
@@ -1250,6 +1251,20 @@ func NewCascadedShadowMap(cx *core.Scope, dev *gpu.Device, cfg CSMConfig) (*Casc
 		return nil, err
 	}
 
+	if c.rt != nil {
+		c.tracked.addRenderTarget(cx, label+" depth atlas", "shadow_atlas", atlasW, atlasH, gpu.FormatUndefined, gpu.FormatDepth32Float, 1)
+	}
+	if c.uniformBuf != nil {
+		c.tracked.add(cx, GPUResource{Label: label + " uniforms", Kind: GPUResourceBuffer, Bytes: c.uniformBuf.Size(), Owner: "shadow_atlas"})
+	}
+	for i := range nCfg.CascadeCount {
+		if c.cascadeBufs[i] != nil {
+			c.tracked.add(cx, GPUResource{Label: fmt.Sprintf("%s cascade %d", label, i), Kind: GPUResourceBuffer, Bytes: c.cascadeBufs[i].Size(), Owner: "shadow_atlas"})
+		}
+	}
+	if c.casterBuf != nil {
+		c.tracked.add(cx, GPUResource{Label: label + " caster models", Kind: GPUResourceBuffer, Bytes: c.casterBuf.Size(), Owner: "shadow_atlas"})
+	}
 	c.casterLayout, err = dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
 		Label: label + " caster model layout",
 		Entries: []gpu.BindGroupLayoutEntry{{
@@ -1361,6 +1376,7 @@ func (c *CascadedShadowMap) BeginCascadePass(enc RenderPassStarter, cascadeIdx i
 			ClearDepth:   1.0,
 		},
 	})
+	insertPassDebugMarker(pass, fmt.Sprintf("render3d.shadow.cascade.%d", cascadeIdx))
 	vp := c.frame.Cascades[cascadeIdx].Viewport
 	pass.SetViewport(vp[0], vp[1], vp[2], vp[3], 0, 1)
 	pass.SetScissor(int32(vp[0]), int32(vp[1]), int32(vp[2]), int32(vp[3]))
@@ -1563,6 +1579,7 @@ func (c *CascadedShadowMap) Close() error {
 	if c == nil {
 		return nil
 	}
+	c.tracked.release()
 	var errs []error
 	closeIf := func(cl interface{ Close() error }) {
 		if cl == nil {

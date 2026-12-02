@@ -28,6 +28,7 @@ var docsReaders = map[string][]string{
 	"pkg/editor/editormcp/docs_test.go":        {"TestEditorToolReferenceMatchesServer"},
 	"pkg/editor/shortcuts_reference_test.go":   {"TestShortcutDocsMatchRegistry"},
 	"pkg/loot/format_test.go":                  {"TestGuideExamplesParse"},
+	"pkg/particles/effect_screenshot_test.go":  {"TestEffectPlaybackScreenshots"},
 	"pkg/placeholder/credits_test.go":          {"TestExamplesUseCreditedAssets"},
 }
 

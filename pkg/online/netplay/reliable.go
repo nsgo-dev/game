@@ -24,10 +24,16 @@ const (
 type reliableSegment struct {
 	seq     uint32
 	payload []byte
+	flags   byte
 	sentAt  time.Time
 	due     time.Time
 	retries int
 	sacked  bool
+}
+
+type reliableOOOEntry struct {
+	payload []byte
+	flags   byte
 }
 
 // reliableStream implements end-to-end reliable, ordered delivery over an unreliable datagram link with a 1024-segment window, cumulative plus 64-bit selective acknowledgements, bounded out-of-order buffering, and RFC 6298 SRTT/RTTVAR/RTO estimation with Karn's rule. It is shared by RelayTransport, UDPServer, and UDPClient.
@@ -44,7 +50,7 @@ type reliableStream struct {
 
 	// Receiving side.
 	recvNext uint32
-	ooo      map[uint32][]byte
+	ooo      map[uint32]reliableOOOEntry
 	oooBytes int
 	maxBuf   int
 	ackDue   bool
@@ -56,7 +62,7 @@ func (s *reliableStream) init(maxBuf int) {
 	}
 	s.rto = reliableInitialRTO
 	s.recvNext = 1
-	s.ooo = make(map[uint32][]byte)
+	s.ooo = make(map[uint32]reliableOOOEntry)
 	s.maxBuf = maxBuf
 }
 
@@ -66,6 +72,11 @@ func (s *reliableStream) canSend(segments int) bool {
 
 // enqueue allocates the next reliable sequence number, builds its segment body via build(seq), records it in unacked with its initial retransmission deadline, and returns the segment.
 func (s *reliableStream) enqueue(now time.Time, build func(seq uint32) []byte) *reliableSegment {
+	return s.enqueueFlags(now, 0, build)
+}
+
+// enqueueFlags is enqueue storing caller-defined wire flags (such as wireFlagCompressed) on the segment so retransmissions preserve them.
+func (s *reliableStream) enqueueFlags(now time.Time, flags byte, build func(seq uint32) []byte) *reliableSegment {
 	s.sendSeq++
 	rto := s.rto
 	if rto <= 0 {
@@ -74,6 +85,7 @@ func (s *reliableStream) enqueue(now time.Time, build func(seq uint32) []byte) *
 	seg := &reliableSegment{
 		seq:     s.sendSeq,
 		payload: build(s.sendSeq),
+		flags:   flags,
 		sentAt:  now,
 		due:     now.Add(rto),
 	}
@@ -83,6 +95,13 @@ func (s *reliableStream) enqueue(now time.Time, build func(seq uint32) []byte) *
 
 // receive processes an incoming reliable segment. If seq matches recvNext, deliver is called with fromOOO=false; returning false leaves recvNext unadvanced (backpressure) so the sender retransmits once room opens up. Out-of-order segments within the window are buffered up to maxBuf bytes (or s.maxBuf when maxBuf <= 0).
 func (s *reliableStream) receive(seq uint32, payload []byte, maxBuf int, deliver func(seq uint32, payload []byte, fromOOO bool) bool) {
+	s.receiveFlags(seq, payload, 0, maxBuf, func(seq uint32, payload []byte, _ byte, fromOOO bool) bool {
+		return deliver(seq, payload, fromOOO)
+	})
+}
+
+// receiveFlags is receive carrying per-segment wire flags (such as wireFlagCompressed) through out-of-order buffering into delivery.
+func (s *reliableStream) receiveFlags(seq uint32, payload []byte, flags byte, maxBuf int, deliver func(seq uint32, payload []byte, flags byte, fromOOO bool) bool) {
 	if seq == 0 {
 		return
 	}
@@ -99,32 +118,39 @@ func (s *reliableStream) receive(seq uint32, payload []byte, maxBuf int, deliver
 	case seq > s.recvNext:
 		if _, dup := s.ooo[seq]; !dup && s.oooBytes+len(payload) <= maxBuf {
 			if s.ooo == nil {
-				s.ooo = make(map[uint32][]byte)
+				s.ooo = make(map[uint32]reliableOOOEntry)
 			}
-			s.ooo[seq] = slices.Clone(payload)
+			s.ooo[seq] = reliableOOOEntry{payload: slices.Clone(payload), flags: flags}
 			s.oooBytes += len(payload)
 		}
 		return
 	}
-	if !deliver(seq, payload, false) {
+	if !deliver(seq, payload, flags, false) {
 		return
 	}
 	s.recvNext++
-	s.drainBuffered(deliver)
+	s.drainBufferedFlags(deliver)
 }
 
 // drainBuffered delivers buffered out-of-order segments that follow recvNext while deliver accepts them.
 func (s *reliableStream) drainBuffered(deliver func(seq uint32, payload []byte, fromOOO bool) bool) {
+	s.drainBufferedFlags(func(seq uint32, payload []byte, _ byte, fromOOO bool) bool {
+		return deliver(seq, payload, fromOOO)
+	})
+}
+
+// drainBufferedFlags delivers buffered out-of-order segments with their stored wire flags while deliver accepts them.
+func (s *reliableStream) drainBufferedFlags(deliver func(seq uint32, payload []byte, flags byte, fromOOO bool) bool) {
 	for {
 		next, ok := s.ooo[s.recvNext]
 		if !ok {
 			return
 		}
-		if !deliver(s.recvNext, next, true) {
+		if !deliver(s.recvNext, next.payload, next.flags, true) {
 			return
 		}
 		delete(s.ooo, s.recvNext)
-		s.oooBytes -= len(next)
+		s.oooBytes -= len(next.payload)
 		s.recvNext++
 		s.ackDue = true
 	}
@@ -219,7 +245,7 @@ func (s *reliableStream) evictHighestOOO() (freed int, ok bool) {
 	if !ok {
 		return 0, false
 	}
-	freed = len(s.ooo[bestSeq])
+	freed = len(s.ooo[bestSeq].payload)
 	delete(s.ooo, bestSeq)
 	s.oooBytes -= freed
 	s.ackDue = true

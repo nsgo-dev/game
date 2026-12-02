@@ -201,13 +201,20 @@ func (s *ConsentScreen) Draft(p liveops.Purpose) bool {
 	if s == nil {
 		return false
 	}
+	if s.consent != nil && s.consent.ChildRestricted(p) {
+		return false
+	}
 	return s.draft[p]
 }
 
 // SetDraft sets the pending toggle state for purpose p without saving until Save is called.
+// Child-restricted purposes stay off while Consent is in child mode.
 func (s *ConsentScreen) SetDraft(p liveops.Purpose, allowed bool) {
 	if s == nil {
 		return
+	}
+	if allowed && s.consent != nil && s.consent.ChildRestricted(p) {
+		allowed = false
 	}
 	s.draft[p] = allowed
 	s.lastErr = nil
@@ -215,8 +222,14 @@ func (s *ConsentScreen) SetDraft(p liveops.Purpose, allowed bool) {
 }
 
 // Toggle flips the pending toggle state for purpose p and returns its new value.
+// Child-restricted purposes stay off while Consent is in child mode.
 func (s *ConsentScreen) Toggle(p liveops.Purpose) bool {
 	if s == nil {
+		return false
+	}
+	if s.consent != nil && s.consent.ChildRestricted(p) {
+		s.draft[p] = false
+		s.bumpRev()
 		return false
 	}
 	next := !s.draft[p]
@@ -234,12 +247,28 @@ func (s *ConsentScreen) Err() error {
 	return s.lastErr
 }
 
-// AcceptAll grants every declared purpose with ConsentSourcePrompt and closes the screen on success.
+// AcceptAll grants every declared purpose permitted by the current age/child mode with ConsentSourcePrompt
+// (recording DeniedChoice for child-restricted purposes when child mode is active) and closes the screen on success.
 func (s *ConsentScreen) AcceptAll() error {
 	if s == nil || s.consent == nil {
 		return nil
 	}
-	if err := s.consent.GrantAll(liveops.ConsentSourcePrompt); err != nil {
+	var err error
+	if s.consent.ChildMode() {
+		purposes := s.consent.Purposes()
+		choices := make(map[liveops.Purpose]liveops.ConsentChoice, len(purposes))
+		for _, spec := range purposes {
+			if s.consent.ChildRestricted(spec.Purpose) {
+				choices[spec.Purpose] = liveops.DeniedChoice
+			} else {
+				choices[spec.Purpose] = liveops.GrantedChoice
+			}
+		}
+		err = s.consent.SetAll(choices, liveops.ConsentSourcePrompt)
+	} else {
+		err = s.consent.GrantAll(liveops.ConsentSourcePrompt)
+	}
+	if err != nil {
 		s.lastErr = err
 		s.bumpRev()
 		return err
@@ -272,7 +301,7 @@ func (s *ConsentScreen) Save() error {
 	purposes := s.consent.Purposes()
 	choices := make(map[liveops.Purpose]liveops.ConsentChoice, len(purposes))
 	for _, spec := range purposes {
-		if s.draft[spec.Purpose] {
+		if s.draft[spec.Purpose] && !s.consent.ChildRestricted(spec.Purpose) {
 			choices[spec.Purpose] = liveops.GrantedChoice
 		} else {
 			choices[spec.Purpose] = liveops.DeniedChoice
@@ -396,7 +425,7 @@ func (s *ConsentScreen) overlay() core.Node {
 	for _, spec := range s.consent.Purposes() {
 		p := spec.Purpose
 		pTitle, pDesc := resolveConsentPurposeCopy(s.catalog, s.locale, spec)
-		checked := s.draft[p]
+		checked := s.draft[p] && !s.consent.ChildRestricted(p)
 		stateLabel := deniedText
 		toggleBg := theme.Background
 		toggleBorder := theme.Border

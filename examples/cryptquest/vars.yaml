@@ -1,0 +1,50 @@
+version: 1
+vars:
+  - name: player_max_hp
+    kind: int
+    default: 5
+    min: 1
+    max: 20
+    doc: Starting and maximum hero hit points.
+  - name: player_speed
+    kind: float
+    default: 68
+    min: 25
+    max: 180
+    doc: Hero movement speed in virtual points per second.
+  - name: enemy_patrol_speed
+    kind: float
+    default: 34
+    min: 10
+    max: 120
+    doc: Skeleton guardian patrol speed in virtual points per second.
+  - name: enemy_chase_speed
+    kind: float
+    default: 48
+    min: 15
+    max: 160
+    doc: Skeleton guardian chase speed in virtual points per second.
+  - name: sense_radius_tiles
+    kind: float
+    default: 5
+    min: 1
+    max: 12
+    doc: Hearing radius around corners in tiles.
+  - name: sight_radius_tiles
+    kind: float
+    default: 8
+    min: 2
+    max: 16
+    doc: Line-of-sight detection radius in tiles.
+  - name: lose_aggro_radius_tiles
+    kind: float
+    default: 10.5
+    min: 3
+    max: 20
+    doc: Distance in tiles at which pursuing skeletons break off chase.
+  - name: typewriter_chars_per_sec
+    kind: float
+    default: 48
+    min: 10
+    max: 200
+    doc: Dialogue typewriter reveal speed in characters per second.

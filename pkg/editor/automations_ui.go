@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -44,7 +45,7 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 		if d == nil {
 			return ""
 		}
-		return d.Rule.ID + "|" + d.YAML
+		return d.Rule.ID + "|" + d.Source + "|" + d.FallbackNote + "|" + d.YAML
 	})
 
 	return core.Dynamic(func(cx *core.Scope) core.Node {
@@ -485,54 +486,99 @@ func automationsSettingsPageView(cx *core.Scope, ed *Editor, rev *core.Signal[ui
 							if draft == nil {
 								return nil
 							}
+							isAgentDraft := draft.Source == "agent"
+							cardBorder := p.LineRaised
+							sourceLabel := ed.T("settings.automations.suggestedByRule")
+							sourceColor := p.TextFaint
+							if isAgentDraft {
+								cardBorder = p.Agent.Edge
+								sourceLabel = ed.T("settings.automations.draftedByAgent")
+								sourceColor = p.Agent.Fg
+							}
+							cardChildren := []core.Node{
+								core.Text{
+									TestID:  "automations-draft-source",
+									Content: sourceLabel,
+									Style:   core.Style{FontSize: 11.5, FontWeight: 500, Color: sourceColor},
+								},
+							}
+							if draft.FallbackNote != "" {
+								cardChildren = append(cardChildren, core.View{
+									TestID: "automations-draft-fallback-note",
+									Style: core.Style{
+										Width:        core.Pct(100),
+										Direction:    core.Row,
+										AlignItems:   core.AlignStart,
+										Gap:          6,
+										Padding:      core.Symmetric(6, 8),
+										CornerRadius: 6,
+										Background:   p.Warning.Fill,
+										BorderWidth:  1,
+										BorderColor:  p.Warning.Edge,
+									},
+									Children: []core.Node{
+										core.Icon{
+											SVG: lucide.TriangleAlert(),
+											Style: core.Style{
+												Width:      core.Pt(12),
+												Height:     core.Pt(12),
+												FlexShrink: core.NoShrink,
+												Margin:     core.Edges{Top: 2},
+												Color:      p.Warning.Fg,
+											},
+										},
+										core.Text{
+											Content: draft.FallbackNote,
+											Style: core.Style{
+												FlexGrow:  1,
+												FlexBasis: core.Pt(0),
+												FontSize:  11.5,
+												Color:     p.Warning.Fg,
+											},
+										},
+									},
+								})
+							}
+							cardChildren = append(cardChildren,
+								core.Text{
+									Content: fmt.Sprintf("%s → %s", draft.Rule.DisplayName(), draft.Rule.Instruction),
+									Style:   core.Style{FontSize: 12.5, FontWeight: 500, Color: p.TextPrimary},
+								},
+								core.Text{
+									TestID:  "automations-draft-yaml",
+									Content: strings.TrimSpace(draft.YAML),
+									Style: core.Style{
+										FontSize: 11,
+										Color:    p.TextMuted,
+									},
+								},
+								core.View{
+									Style: core.Style{
+										Direction:  core.Row,
+										AlignItems: core.AlignCenter,
+										Gap:        8,
+									},
+									Children: []core.Node{
+										settingsSpecButton(p, "automations-draft-keep", ed.T("settings.automations.keepDraft"), ed.T("settings.automations.keepDraft"), true, nil, func() {
+											ed.report(ed.KeepAutomationDraft())
+										}),
+										settingsSpecButton(p, "automations-draft-discard", ed.T("dialog.discard"), ed.T("dialog.discard"), false, nil, func() {
+											ed.CancelNewAutomationDraft()
+										}),
+									},
+								},
+							)
 							return core.View{
 								TestID: "automations-draft-card",
 								Style: core.Style{
 									CornerRadius: 10,
 									Background:   p.Inset,
 									BorderWidth:  1,
-									BorderColor:  p.Agent.Edge,
+									BorderColor:  cardBorder,
 									Padding:      core.All(12),
 									Gap:          8,
 								},
-								Children: []core.Node{
-									core.Text{
-										ContentFunc: func() string {
-											if draft.Source == "agent" {
-												return ed.T("settings.automations.draftedByAgent")
-											}
-											return ed.T("settings.automations.suggestedByRule")
-										},
-										Style: core.Style{FontSize: 11.5, Color: p.TextFaint},
-									},
-									core.Text{
-										Content: fmt.Sprintf("%s → %s", draft.Rule.DisplayName(), draft.Rule.Instruction),
-										Style:   core.Style{FontSize: 12.5, FontWeight: 500, Color: p.TextPrimary},
-									},
-									core.Text{
-										TestID:  "automations-draft-yaml",
-										Content: strings.TrimSpace(draft.YAML),
-										Style: core.Style{
-											FontSize: 11,
-											Color:    p.TextMuted,
-										},
-									},
-									core.View{
-										Style: core.Style{
-											Direction:  core.Row,
-											AlignItems: core.AlignCenter,
-											Gap:        8,
-										},
-										Children: []core.Node{
-											settingsSpecButton(p, "automations-draft-keep", ed.T("settings.automations.keepDraft"), ed.T("settings.automations.keepDraft"), true, nil, func() {
-												ed.report(ed.KeepAutomationDraft())
-											}),
-											settingsSpecButton(p, "automations-draft-discard", ed.T("dialog.discard"), ed.T("dialog.discard"), false, nil, func() {
-												ed.CancelNewAutomationDraft()
-											}),
-										},
-									},
-								},
+								Children: cardChildren,
 							}
 						}),
 					},

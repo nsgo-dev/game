@@ -16,4 +16,4 @@ Adding editor-only metadata would leave game tools and MCP without a shared cont
 
 ## Consequences
 
-Scene files can now round-trip a validated declaration without changing existing version 1–4 documents that omit the field. Resolution, inspector promotion, and MCP set/read operations remain follow-up work and must consume these declarations before parameter values affect instantiated objects.
+Scene files can now round-trip a validated declaration without changing existing version 1–4 documents that omit the field. Resolution, inheriting-scene values, inspector promotion, reference tracking, and MCP editing are implemented in [scene parameters resolution and editing](2026-12-02-scene-parameters-resolution-and-editing.md).

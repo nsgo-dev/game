@@ -43,7 +43,7 @@ layers:
 | `modelNode` | 版本 2，需要 `model`。模型中第一个叫这个名字的节点，画在对象的节点上，它的后代作为子节点；对象自己的变换取代该节点的变换。 |
 | `modelMesh` | 版本 2，需要 `model`，不能与 `modelNode` 同时使用。模型中第一个叫这个名字的网格，画在对象原点。 |
 | `gridMap` | 版本 2。模块化 3D [`*.gridmap.yaml` 文件](world3d.md#模块化-3d-gridmap)，用从项目根目录起、以斜杠分隔的路径指定。`Build` 加载网格地图及其 glTF `meshLibrary`，调用 `world3d.GridMap.BuildInstances`，为每个瓦片实例创建共用 `MeshID` 和 `MaterialID` 的子节点，并按 `GridMap.Bounds()` 设置对象节点的 `LocalBounds`。不能与 `mesh` 或 `model` 同时使用。 |
-| `material` | 一个[材质文件](resources.md)。用在基本形体上时它就是表面，没有时为白色、非金属、完全粗糙；用在模型或网格地图上时它替换模型或瓦片库的所有材质。它的基础色和自发光颜色是 sRGB，会转换为线性光；不透明度乘到基础色的 alpha 上，小于 1 时表面按混合绘制；`metallic`、`roughness`、`doubleSided` 和 `texture` 按原样使用。它的 2D 混合模式和 `unlit` 在 3D 中不适用。 |
+| `material` | 一个[材质文件](resources.md)。用在基本形体上时它就是表面，没有时为白色、非金属、完全粗糙；用在模型或网格地图上时它替换模型或瓦片库的所有材质。它的基础色和自发光颜色是 sRGB，会转换为线性光；不透明度乘到基础色的 alpha 上，小于 1 时表面按混合绘制；`metallic`、`roughness`、`doubleSided`、`filter`、`repeat` 与贴图（`texture`、`normalMap`、`ormMap`、`emissiveMap`，支持 PNG、JPEG 或 `.ktx2`）按原样使用。它的 2D 混合模式和 `unlit` 在 3D 中不适用。 |
 | `occluder` | 版本 2。将对象标记为 `render3d.OcclusionBuffer` 的 3D 遮挡体：`{ mode: model }` 使用对象自身的 `mesh` 或 `model` 几何体（存在多级 LOD 时取最粗糙的一级）；`{ mode: box, center: [x, y, z], size: [w, h, d] }` 使用对象局部空间中的显式包围盒（默认居中 `[1, 1, 1]`）。可选的 `doubleSided: true` 表示正反两面均光栅化。 |
 
 覆盖项（`overrides`）可以在被实例化或被继承的场景的对象上替换上面每个字段。合并后的对象仍要遵守上面的规则，所以把基本形体换成模型或网格地图的覆盖项要在 `model` 或 `gridMap` 旁边写上 `mesh: ""`；只改 `model` 而保留 `modelNode` 或 `modelMesh` 的覆盖项，新模型里也要有那个部分。`scene.v2.json` 为编辑器和 AI 工具描述了这些字段（[schemas](schemas.md)）。
@@ -71,7 +71,7 @@ if err != nil {
 }
 ```
 
-`Build` 像 `sceneformat.BuildNodes3D` 一样构建图层和对象，然后为每个对象补上外观、光源、相机与场景环境。它通过 `ModelResolver` 加载模型，就像 `sceneformat.Build` 通过 `MaterialResolver` 加载材质；有对象指定 `gridMap` 文件时，解析器还必须是 `GridMapResolver`；有对象指定材质文件时，还必须是 `sceneformat.MaterialResolver`；材质文件指定纹理时还必须是 `ImageResolver`；读取模型 LOD 边车时还可使用 `ImportSettingsResolver`；当 `environment.sky.kind` 为 `hdr` 时还必须是 `HDRResolver`。`Assets` 基于项目的文件同时实现这六者：模型用 `gltf.LoadFS` 加载，网格地图用 `world3d.ParseGridMapWith` 加载，材质文件通过 `resource.Library` 加载，图片按 PNG 或 JPEG 解码，边车用 `importsettings.Parse` 解析，Radiance HDR 天空通过 `render3d.DecodeHDR` 解码，每个只加载一次。实例化或继承了其他场景的场景必须先经过 `sceneformat.Resolve`。出现任何错误时（例如模型无法加载、HDR 天空解码失败、模型里没有 `modelNode` 指定的节点，或网格地图引用了不存在的瓦片），`Build` 返回带有图层和对象的错误，并且不改动父节点。
+`Build` 像 `sceneformat.BuildNodes3D` 一样构建图层和对象，然后为每个对象补上外观、光源、相机与场景环境。它通过 `ModelResolver` 加载模型，就像 `sceneformat.Build` 通过 `MaterialResolver` 加载材质；有对象指定 `gridMap` 文件时，解析器还必须是 `GridMapResolver`；有对象指定材质文件时，还必须是 `sceneformat.MaterialResolver`；材质文件指定 PNG 或 JPEG 纹理时还必须是 `ImageResolver`，指定 `.ktx2` 纹理时还必须是 `KTX2Resolver`；读取模型 LOD 边车时还可使用 `ImportSettingsResolver`；当 `environment.sky.kind` 为 `hdr` 时还必须是 `HDRResolver`；加载烘焙光照探针网格时还必须是 `LightProbeGridResolver`。`Assets` 基于项目的文件同时实现以上全部接口：模型用 `gltf.LoadFS` 加载（同时支持必需和可选的 `KHR_texture_basisu` KTX2 纹理），网格地图用 `world3d.ParseGridMapWith` 加载，材质文件通过 `resource.Library` 加载，PNG/JPEG 图片按 `image.Decode` 解码，KTX2 纹理（按魔数识别）原样保存在 `Texture.KTX2` 中交由 `render3d.LoadKTX2` 上传并遵循其 `game.filter`，边车用 `importsettings.Parse` 解析，Radiance HDR 天空通过 `render3d.DecodeHDR` 解码，每个只加载一次。实例化或继承了其他场景的场景必须先经过 `sceneformat.Resolve`。出现任何错误时（例如模型无法加载、HDR 天空解码失败、KTX2 容器损坏、模型里没有 `modelNode` 指定的节点，或网格地图引用了不存在的瓦片），`Build` 返回带有图层和对象的错误，并且不改动父节点。
 
 结果 `Built` 包含图层和对象的节点（`Layers`、`Objects`）、按对象 ID 索引的已构建 `*world3d.GridMap`（`GridMaps`）、已构建的遮挡体（`Occluders`）、`Drawables`，以及 3D 光源（`Lights`）、3D 相机（`Cameras`）和构建好的场景环境（`Environment`：天空立方体贴图或清屏色、预滤波 IBL 与球谐辐照度、雾效、曝光与色调映射）：每个会绘制内容的节点，可能是对象的节点、为其模型的某个节点创建的节点，或为其网格地图的瓦片实例创建的子节点。`Built.ActiveCamera(aspect)` 为当前可见的 3D 相机（`current: true`，或第一个可见 3D 相机）生成 `scene3d.Camera`，`Built.SceneLights()` 将可见光源拆分为 `render3d.LightRig`（环境光、方向光以及位于 0 号槽位的阴影点光/聚光）与其余所有可见点光/聚光的 `[]render3d.ClusterLight` 切片，`Built.LightRig()` 与 `Built.LightRigNear(cameraPos)` 将可见光源打包进单个 `render3d.LightRig`（保留 0 号阴影光源，超出上限时优先选取距离相机最近的光源），`Built.HasSceneLighting()` 报告场景是否定义了自己的光源或环境。每个 drawable 列出它的 `Parts`，每个 glTF 三角形图元一个，基本形体则只有一个，包含节点空间中的三角形 `Mesh` 和它的 `Material`。绘制相同几何体的部件共用一个 `MeshID`，材质相同的部件共用一个 `MaterialID`，因此渲染器只需上传一次。每个绘制节点的 `LocalBounds` 由它的几何体设置，它的 `*Drawable` 存放在附件 `scenemodel.AttachmentKey` 下，拾取或编辑器可以借此找到节点画的是什么。
 
@@ -83,7 +83,7 @@ glTF 材质的所有贴图都保留在部件的 `Material` 中：`BaseColorTextu
 
 `Built.AppendDrawItems` 为每个可见且启用的节点的每个部件追加一个 `render3d.DrawItem`，带有节点的世界矩阵、部件的世界包围盒，以及它的网格、材质和管线 ID，供游戏自己的 `render3d.Queue` 使用。`Built.Part` 把条目的 ID 映射回它的 drawable 和部件。
 
-`Renderer` 在 `gpu.Device` 上绘制一个 `Built`：它把每个网格、纹理、天空立方体贴图、IBL 预滤波贴图与阴影贴图上传一次，并通过 `render3d.ClusteredLightSystem` 进行集群前向光照。每帧调用 `PrepareScene(cam)` 上传相机、场景光源（`Built.SceneLights`）、阴影、雾效、IBL 和色调映射（或调用 `Prepare(cam, lights)` 覆盖为自定义 `render3d.LightRig`），在开启阴影时于主渲染通道前调用 `RecordShadows(frame)`，以 `ClearColor(fallback)` 清屏，并在主通道中依次调用 `DrawSky(pass)` 与 `Draw(pass)`。当绘制目标尺寸与 `dev.SurfaceSize()` 不同时，在 `PrepareScene` 前调用 `SetViewport(width, height)`；`ClusteredLights()` 暴露底层 `*render3d.ClusteredLightSystem` 以便查询运行模式与每帧统计，`RendererOptions.ClusterConfig` 可覆盖默认配置：
+`Renderer` 在 `gpu.Device` 上绘制一个 `Built`：它把每个网格、纹理（`Texture.KTX2` 以 sRGB 走 `render3d.LoadKTX2` 直接转码为设备支持的块压缩格式，PNG/JPEG `Texture.Image` 走 `render3d.UploadTexture`）、天空立方体贴图、IBL 预滤波贴图与阴影贴图上传一次，在 `RenderStats.TextureBytes` 中计入常驻 GPU 纹理显存，并通过 `render3d.ClusteredLightSystem` 进行集群前向光照。每帧调用 `PrepareScene(cam)` 上传相机、场景光源（`Built.SceneLights`）、阴影、雾效、IBL 和色调映射（或调用 `Prepare(cam, lights)` 覆盖为自定义 `render3d.LightRig`），在开启阴影时于主渲染通道前调用 `RecordShadows(frame)`，以 `ClearColor(fallback)` 清屏，并在主通道中依次调用 `DrawSky(pass)` 与 `Draw(pass)`。当绘制目标尺寸与 `dev.SurfaceSize()` 不同时，在 `PrepareScene` 前调用 `SetViewport(width, height)`；`ClusteredLights()` 暴露底层 `*render3d.ClusteredLightSystem` 以便查询运行模式与每帧统计，`RendererOptions.ClusterConfig` 可覆盖默认配置：
 
 ```go
 r, err := scenemodel.NewRenderer(cx, dev, built, scenemodel.RendererOptions{})
@@ -129,7 +129,7 @@ pass.End()
 
 ## 示例
 
-[Lantern 3D](https://github.com/nsgo-dev/game/tree/main/examples/lantern3d) 从 `assets/shrine.scene.yaml` 加载关卡，该文件指定了它的 glTF 场景模型；示例用 `Build` 构建关卡，通过 `Build` 为模型的两个节点创建的 `scene3d` 节点来驱动动画，并用它自己带雾效的着色器绘制这些部件。
+[Lantern 3D](https://github.com/nsgo-dev/game/tree/main/examples/lantern3d) 从 `assets/shrine.scene.yaml` 加载关卡，该文件指定了它的 glTF 场景模型（石材与雪松纹理以 `KHR_texture_basisu` 内嵌 UASTC KTX2 交付）；示例用 `Build` 构建关卡，通过 `Build` 为模型的两个节点创建的 `scene3d` 节点来驱动动画，并用它自己带雾效的着色器绘制这些部件。
 
 模型的导入 sidecar 可以在 glTF 文件旁记录动画切片和材质重映射（`model.clips`、`model.materials`，见[文件格式](formats.md#导入设置旁注文件)）；`Build` 尚不会应用它们，对象的 `material` 仍会替换模型的全部材质。
 

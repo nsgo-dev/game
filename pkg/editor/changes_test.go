@@ -471,8 +471,11 @@ func TestChangesPanelChecksRedraftShareBranchAndPull(t *testing.T) {
 		t.Fatalf("RedraftCommitMessage: %v", err)
 	}
 	sess := ed.ChangesSession()
-	if sess.DraftProvenance != "Drafted from 3 reviews and a playtest" {
-		t.Fatalf("DraftProvenance = %q", sess.DraftProvenance)
+	if sess.DraftSource != "rule" {
+		t.Fatalf("DraftSource = %q, want rule", sess.DraftSource)
+	}
+	if sess.DraftProvenance != "Drafted from files" {
+		t.Fatalf("DraftProvenance = %q, want Drafted from files", sess.DraftProvenance)
 	}
 	if sess.DraftAttribution != "Made from 3 agent requests, reviewed and kept" {
 		t.Fatalf("DraftAttribution = %q", sess.DraftAttribution)

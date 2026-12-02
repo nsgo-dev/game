@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/pathfind3d"
@@ -39,4 +40,29 @@ func ExampleNavMesh() {
 	// Output:
 	// true (2.0, 0.0, 5.0) (18.0, 0.0, 5.0)
 	// false
+}
+
+// NavCrowd drives 3D NavAgents along a 3D navmesh surface with ORCA avoidance against neighbors and boundary walls.
+func ExampleNavCrowd() {
+	corridor := pathfind3d.BuildNavMesh([][]math3d.Vec3{
+		{{X: 0, Y: 0, Z: 0}, {X: 0, Y: 0, Z: 4}, {X: 20, Y: 0, Z: 4}, {X: 20, Y: 0, Z: 0}},
+	}, math3d.DegToRad(45))
+	crowd := pathfind3d.NewNavCrowd(pathfind3d.NavCrowdConfig{})
+	defer crowd.Close()
+
+	cfg := pathfind3d.NavAgentConfig{MaxSpeed: 4, MaxAcceleration: 20, Radius: 0.5, StoppingDistance: 0.4}
+	a := crowd.Add(corridor, math3d.Vec3{X: 2, Y: 0, Z: 2}, cfg)
+	b := crowd.Add(corridor, math3d.Vec3{X: 18, Y: 0, Z: 2}, cfg)
+	a.SetTarget(math3d.Vec3{X: 18, Y: 0, Z: 2})
+	b.SetTarget(math3d.Vec3{X: 2, Y: 0, Z: 2})
+
+	for range 600 {
+		crowd.Step(time.Second / 60)
+		if a.State() == pathfind3d.NavAgentArrived && b.State() == pathfind3d.NavAgentArrived {
+			break
+		}
+	}
+	fmt.Println(a.State(), b.State())
+	// Output:
+	// arrived arrived
 }

@@ -2,11 +2,25 @@ package pathfind3d
 
 import (
 	"math"
+	"slices"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/game/pkg/world3d"
 )
+
+// NavBoundarySegment is a 3D line segment along an impassable boundary edge of a 3D NavMesh
+// or TiledNavMesh (either an outer mesh edge or an edge bordering a polygon excluded by the
+// agent's NavFilter).
+type NavBoundarySegment struct {
+	A, B math3d.Vec3
+}
+
+type navBoundaryScratch struct {
+	queue     []NavPolyRef
+	visited   []NavPolyRef
+	intervals [][2]float64
+}
 
 type navAgentPortal struct {
 	from     NavPolyRef
@@ -48,6 +62,8 @@ type navAgentMesh interface {
 	finalizeAgentCorridor(start, end math3d.Vec3, corridor []NavPolyRef, portals []navAgentPortal, filter NavFilter) []math3d.Vec3
 	watchCorridor(tiles []world3d.ChunkCoord, fn func(NavTileChange)) NavPathWatchID
 	unwatchCorridor(id NavPathWatchID)
+	collectBoundarySegments(startRef NavPolyRef, center math3d.Vec3, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment
+	stepSurface(curRef NavPolyRef, nextPos math3d.Vec3, preferRef NavPolyRef, filter NavFilter) (endRef NavPolyRef, endPos math3d.Vec3)
 }
 
 func plainPolyRef(idx int) NavPolyRef {
@@ -248,6 +264,250 @@ func (nm *NavMesh) watchCorridor([]world3d.ChunkCoord, func(NavTileChange)) NavP
 
 func (nm *NavMesh) unwatchCorridor(NavPathWatchID) {}
 
+const maxBoundarySearchPolys3D = 64
+
+func aabbDistXZSq3D(b math3d.AABB, p math3d.Vec3) float64 {
+	var dx, dz float64
+	if p.X < b.Min.X {
+		dx = float64(b.Min.X - p.X)
+	} else if p.X > b.Max.X {
+		dx = float64(p.X - b.Max.X)
+	}
+	if p.Z < b.Min.Z {
+		dz = float64(b.Min.Z - p.Z)
+	} else if p.Z > b.Max.Z {
+		dz = float64(p.Z - b.Max.Z)
+	}
+	return dx*dx + dz*dz
+}
+
+func distXZSqPointToSegment3D(p, a, b math3d.Vec3) float64 {
+	ax, az := float64(a.X), float64(a.Z)
+	bx, bz := float64(b.X), float64(b.Z)
+	px, pz := float64(p.X), float64(p.Z)
+	ex, ez := bx-ax, bz-az
+	l2 := ex*ex + ez*ez
+	var cx, cz float64
+	if l2 <= 1e-18 {
+		cx, cz = ax, az
+	} else {
+		t := ((px-ax)*ex + (pz-az)*ez) / l2
+		t = min(max(t, 0), 1)
+		cx = ax + ex*t
+		cz = az + ez*t
+	}
+	dx, dz := px-cx, pz-cz
+	return dx*dx + dz*dz
+}
+
+func portalIntervalOnEdge3D(v0, v1 math3d.Vec3, pLeft, pRight math3d.Vec3) (t0, t1 float64, ok bool) {
+	ex, ey, ez := float64(v1.X-v0.X), float64(v1.Y-v0.Y), float64(v1.Z-v0.Z)
+	edgeLenSq := ex*ex + ey*ey + ez*ez
+	if edgeLenSq <= 1e-12 {
+		return 0, 0, false
+	}
+	const lineTolSq = (sharedEdgeEps * 4) * (sharedEdgeEps * 4)
+
+	lx, ly, lz := float64(pLeft.X-v0.X), float64(pLeft.Y-v0.Y), float64(pLeft.Z-v0.Z)
+	t0 = (lx*ex + ly*ey + lz*ez) / edgeLenSq
+	dlx, dly, dlz := lx-t0*ex, ly-t0*ey, lz-t0*ez
+	if dlx*dlx+dly*dly+dlz*dlz > lineTolSq {
+		return 0, 0, false
+	}
+
+	rx, ry, rz := float64(pRight.X-v0.X), float64(pRight.Y-v0.Y), float64(pRight.Z-v0.Z)
+	t1 = (rx*ex + ry*ey + rz*ez) / edgeLenSq
+	drx, dry, drz := rx-t1*ex, ry-t1*ey, rz-t1*ez
+	if drx*drx+dry*dry+drz*drz > lineTolSq {
+		return 0, 0, false
+	}
+
+	if t0 > t1 {
+		t0, t1 = t1, t0
+	}
+	if t1 <= -1e-3 || t0 >= 1+1e-3 {
+		return 0, 0, false
+	}
+	if t0 < 0 {
+		t0 = 0
+	}
+	if t1 > 1 {
+		t1 = 1
+	}
+	if t1-t0 <= 1e-4 {
+		return 0, 0, false
+	}
+	return t0, t1, true
+}
+
+func lerpVec3(a, b math3d.Vec3, t float64) math3d.Vec3 {
+	f := float32(t)
+	return math3d.Vec3{
+		X: a.X + (b.X-a.X)*f,
+		Y: a.Y + (b.Y-a.Y)*f,
+		Z: a.Z + (b.Z-a.Z)*f,
+	}
+}
+
+func emitUncoveredBoundarySegments3D(dst []NavBoundarySegment, v0, v1, center math3d.Vec3, radiusSq float64, intervals [][2]float64) []NavBoundarySegment {
+	if len(intervals) == 0 {
+		return append(dst, NavBoundarySegment{A: v0, B: v1})
+	}
+	for i := 1; i < len(intervals); i++ {
+		cur := intervals[i]
+		j := i - 1
+		for j >= 0 && intervals[j][0] > cur[0] {
+			intervals[j+1] = intervals[j]
+			j--
+		}
+		intervals[j+1] = cur
+	}
+	curT := 0.0
+	for i := range intervals {
+		iv := intervals[i]
+		if iv[0]-curT > 1e-4 {
+			subA := lerpVec3(v0, v1, curT)
+			subB := lerpVec3(v0, v1, iv[0])
+			if distXZSq(subA, subB) > 1e-8 && distXZSqPointToSegment3D(center, subA, subB) <= radiusSq {
+				dst = append(dst, NavBoundarySegment{A: subA, B: subB})
+			}
+		}
+		if iv[1] > curT {
+			curT = iv[1]
+		}
+	}
+	if 1.0-curT > 1e-4 {
+		subA := lerpVec3(v0, v1, curT)
+		if distXZSq(subA, v1) > 1e-8 && distXZSqPointToSegment3D(center, subA, v1) <= radiusSq {
+			dst = append(dst, NavBoundarySegment{A: subA, B: v1})
+		}
+	}
+	return dst
+}
+
+func (nm *NavMesh) collectBoundarySegments(startRef NavPolyRef, center math3d.Vec3, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment {
+	dst = dst[:0]
+	if !nm.validRef(startRef) || !(radius > 0) || math.IsInf(radius, 0) || !isFiniteVec3(center) {
+		return dst
+	}
+	radiusSq := radius * radius
+	scratch.queue = append(scratch.queue[:0], startRef)
+	scratch.visited = append(scratch.visited[:0], startRef)
+
+	for head := 0; head < len(scratch.queue); head++ {
+		cur := scratch.queue[head]
+		poly := &nm.Polys[cur.Poly]
+		if aabbDistXZSq3D(poly.Bounds, center) > radiusSq {
+			continue
+		}
+		verts := poly.Vertices
+		nv := len(verts)
+		for ei := range nv {
+			v0 := verts[ei]
+			v1 := verts[(ei+1)%nv]
+			if distXZSq(v0, v1) <= 1e-12 {
+				continue
+			}
+			if distXZSqPointToSegment3D(center, v0, v1) > radiusSq {
+				continue
+			}
+			scratch.intervals = scratch.intervals[:0]
+			for _, link := range poly.Links {
+				if link.OffMesh {
+					continue
+				}
+				nb := &nm.Polys[link.Neighbor]
+				if !filter.Allows(nb.Area, nb.Flags) {
+					continue
+				}
+				if t0, t1, ok := portalIntervalOnEdge3D(v0, v1, link.Left, link.Right); ok {
+					scratch.intervals = append(scratch.intervals, [2]float64{t0, t1})
+				}
+			}
+			dst = emitUncoveredBoundarySegments3D(dst, v0, v1, center, radiusSq, scratch.intervals)
+		}
+		for _, link := range poly.Links {
+			if len(scratch.visited) >= maxBoundarySearchPolys3D {
+				break
+			}
+			if link.OffMesh {
+				continue
+			}
+			nb := &nm.Polys[link.Neighbor]
+			if !filter.Allows(nb.Area, nb.Flags) {
+				continue
+			}
+			if aabbDistXZSq3D(nb.Bounds, center) > radiusSq {
+				continue
+			}
+			nbRef := plainPolyRef(link.Neighbor)
+			if slices.Contains(scratch.visited, nbRef) {
+				continue
+			}
+			scratch.visited = append(scratch.visited, nbRef)
+			scratch.queue = append(scratch.queue, nbRef)
+		}
+	}
+	return dst
+}
+
+func (nm *NavMesh) stepSurface(curRef NavPolyRef, nextPos math3d.Vec3, preferRef NavPolyRef, filter NavFilter) (NavPolyRef, math3d.Vec3) {
+	if !nm.validRef(curRef) {
+		return curRef, nextPos
+	}
+	poly := &nm.Polys[curRef.Poly]
+	if poly.ContainsXZ(nextPos.X, nextPos.Z) {
+		nextPos.Y = poly.HeightAt(nextPos.X, nextPos.Z)
+		return curRef, nextPos
+	}
+	if preferRef.Valid() && nm.allowsRef(preferRef, filter) {
+		pPoly := &nm.Polys[preferRef.Poly]
+		if pPoly.ContainsXZ(nextPos.X, nextPos.Z) {
+			nextPos.Y = pPoly.HeightAt(nextPos.X, nextPos.Z)
+			return preferRef, nextPos
+		}
+	}
+	for _, link := range poly.Links {
+		if link.OffMesh {
+			continue
+		}
+		nb := &nm.Polys[link.Neighbor]
+		if !filter.Allows(nb.Area, nb.Flags) {
+			continue
+		}
+		if nb.ContainsXZ(nextPos.X, nextPos.Z) {
+			nextPos.Y = nb.HeightAt(nextPos.X, nextPos.Z)
+			return plainPolyRef(link.Neighbor), nextPos
+		}
+	}
+	bestRef := curRef
+	bestPt := closestPointOnNavPoly(poly, nextPos)
+	bestDistSq := distXZSq(nextPos, bestPt)
+	for _, link := range poly.Links {
+		if link.OffMesh {
+			continue
+		}
+		nb := &nm.Polys[link.Neighbor]
+		if !filter.Allows(nb.Area, nb.Flags) {
+			continue
+		}
+		cp := closestPointOnNavPoly(nb, nextPos)
+		d2 := distXZSq(nextPos, cp)
+		nbRef := plainPolyRef(link.Neighbor)
+		better := d2 < bestDistSq-1e-10
+		if !better && nbRef == preferRef && math.Abs(float64(d2-bestDistSq)) <= 1e-10 {
+			better = true
+		}
+		if better {
+			bestDistSq = d2
+			bestRef = nbRef
+			bestPt = cp
+		}
+	}
+	bestPt.Y = nm.Polys[bestRef.Poly].HeightAt(bestPt.X, bestPt.Z)
+	return bestRef, bestPt
+}
+
 // --- *TiledNavMesh implementation of navAgentMesh ---
 
 func (tm *TiledNavMesh) isEmpty() bool {
@@ -428,12 +688,177 @@ func (tm *TiledNavMesh) unwatchCorridor(id NavPathWatchID) {
 	}
 }
 
+func (tm *TiledNavMesh) collectBoundarySegments(startRef NavPolyRef, center math3d.Vec3, radius float64, filter NavFilter, scratch *navBoundaryScratch, dst []NavBoundarySegment) []NavBoundarySegment {
+	dst = dst[:0]
+	if tm == nil || !(radius > 0) || math.IsInf(radius, 0) || !isFiniteVec3(center) {
+		return dst
+	}
+	if _, poly := tm.resolveRef(startRef); poly == nil {
+		return dst
+	}
+	radiusSq := radius * radius
+	scratch.queue = append(scratch.queue[:0], startRef)
+	scratch.visited = append(scratch.visited[:0], startRef)
+
+	for head := 0; head < len(scratch.queue); head++ {
+		cur := scratch.queue[head]
+		slot, poly := tm.resolveRef(cur)
+		if poly == nil || int(cur.Poly) >= len(slot.polyLinks) {
+			continue
+		}
+		if aabbDistXZSq3D(poly.Bounds, center) > radiusSq {
+			continue
+		}
+		verts := poly.Vertices
+		nv := len(verts)
+		linkIDs := slot.polyLinks[cur.Poly]
+		for ei := range nv {
+			v0 := verts[ei]
+			v1 := verts[(ei+1)%nv]
+			if distXZSq(v0, v1) <= 1e-12 {
+				continue
+			}
+			if distXZSqPointToSegment3D(center, v0, v1) > radiusSq {
+				continue
+			}
+			scratch.intervals = scratch.intervals[:0]
+			for _, lid := range linkIDs {
+				tl := slot.links[lid]
+				if tl.toSlot < 0 || int(tl.toSlot) >= len(tm.slots) {
+					continue
+				}
+				dstSlot := tm.slots[tl.toSlot]
+				if dstSlot == nil || tl.toPoly < 0 || int(tl.toPoly) >= len(dstSlot.polys) {
+					continue
+				}
+				nb := &dstSlot.polys[tl.toPoly]
+				if !filter.Allows(nb.Area, nb.Flags) {
+					continue
+				}
+				if t0, t1, ok := portalIntervalOnEdge3D(v0, v1, tl.left, tl.right); ok {
+					scratch.intervals = append(scratch.intervals, [2]float64{t0, t1})
+				}
+			}
+			dst = emitUncoveredBoundarySegments3D(dst, v0, v1, center, radiusSq, scratch.intervals)
+		}
+		for _, lid := range linkIDs {
+			if len(scratch.visited) >= maxBoundarySearchPolys3D {
+				break
+			}
+			tl := slot.links[lid]
+			if tl.toSlot < 0 || int(tl.toSlot) >= len(tm.slots) {
+				continue
+			}
+			dstSlot := tm.slots[tl.toSlot]
+			if dstSlot == nil || tl.toPoly < 0 || int(tl.toPoly) >= len(dstSlot.polys) {
+				continue
+			}
+			nb := &dstSlot.polys[tl.toPoly]
+			if !filter.Allows(nb.Area, nb.Flags) {
+				continue
+			}
+			if aabbDistXZSq3D(nb.Bounds, center) > radiusSq {
+				continue
+			}
+			nbRef := NavPolyRef{Tile: dstSlot.coord, Poly: tl.toPoly, Salt: dstSlot.salt}
+			if slices.Contains(scratch.visited, nbRef) {
+				continue
+			}
+			scratch.visited = append(scratch.visited, nbRef)
+			scratch.queue = append(scratch.queue, nbRef)
+		}
+	}
+	return dst
+}
+
+func (tm *TiledNavMesh) stepSurface(curRef NavPolyRef, nextPos math3d.Vec3, preferRef NavPolyRef, filter NavFilter) (NavPolyRef, math3d.Vec3) {
+	if tm == nil {
+		return curRef, nextPos
+	}
+	slot, poly := tm.resolveRef(curRef)
+	if poly == nil {
+		return curRef, nextPos
+	}
+	if poly.ContainsXZ(nextPos.X, nextPos.Z) {
+		nextPos.Y = poly.HeightAt(nextPos.X, nextPos.Z)
+		return curRef, nextPos
+	}
+	if preferRef.Valid() {
+		if _, pPoly := tm.resolveRef(preferRef); pPoly != nil && filter.Allows(pPoly.Area, pPoly.Flags) && pPoly.ContainsXZ(nextPos.X, nextPos.Z) {
+			nextPos.Y = pPoly.HeightAt(nextPos.X, nextPos.Z)
+			return preferRef, nextPos
+		}
+	}
+	if int(curRef.Poly) < len(slot.polyLinks) {
+		for _, lid := range slot.polyLinks[curRef.Poly] {
+			tl := slot.links[lid]
+			if tl.toSlot < 0 || int(tl.toSlot) >= len(tm.slots) {
+				continue
+			}
+			dstSlot := tm.slots[tl.toSlot]
+			if dstSlot == nil || tl.toPoly < 0 || int(tl.toPoly) >= len(dstSlot.polys) {
+				continue
+			}
+			nb := &dstSlot.polys[tl.toPoly]
+			if !filter.Allows(nb.Area, nb.Flags) {
+				continue
+			}
+			if nb.ContainsXZ(nextPos.X, nextPos.Z) {
+				nextPos.Y = nb.HeightAt(nextPos.X, nextPos.Z)
+				return NavPolyRef{Tile: dstSlot.coord, Poly: tl.toPoly, Salt: dstSlot.salt}, nextPos
+			}
+		}
+	}
+	bestRef := curRef
+	bestPoly := poly
+	bestPt := closestPointOnNavPoly(poly, nextPos)
+	bestDistSq := distXZSq(nextPos, bestPt)
+	if int(curRef.Poly) < len(slot.polyLinks) {
+		for _, lid := range slot.polyLinks[curRef.Poly] {
+			tl := slot.links[lid]
+			if tl.toSlot < 0 || int(tl.toSlot) >= len(tm.slots) {
+				continue
+			}
+			dstSlot := tm.slots[tl.toSlot]
+			if dstSlot == nil || tl.toPoly < 0 || int(tl.toPoly) >= len(dstSlot.polys) {
+				continue
+			}
+			nb := &dstSlot.polys[tl.toPoly]
+			if !filter.Allows(nb.Area, nb.Flags) {
+				continue
+			}
+			cp := closestPointOnNavPoly(nb, nextPos)
+			d2 := distXZSq(nextPos, cp)
+			nbRef := NavPolyRef{Tile: dstSlot.coord, Poly: tl.toPoly, Salt: dstSlot.salt}
+			better := d2 < bestDistSq-1e-10
+			if !better && nbRef == preferRef && math.Abs(float64(d2-bestDistSq)) <= 1e-10 {
+				better = true
+			}
+			if better {
+				bestDistSq = d2
+				bestRef = nbRef
+				bestPoly = nb
+				bestPt = cp
+			}
+		}
+	}
+	bestPt.Y = bestPoly.HeightAt(bestPt.X, bestPt.Z)
+	return bestRef, bestPt
+}
+
 // --- Shared zero-allocation 3D XZ-funnel helper over []navAgentPortal ---
 
 // nextAgentFunnelCorner returns the first visible XZ funnel corner from pos along portals toward
 // goal without allocating. isGoal is true when the returned corner is goal with straight line of sight.
 // offMeshIdx is the index into portals if the returned corner is an off-mesh link entry, or -1.
 func nextAgentFunnelCorner(pos, goal math3d.Vec3, portals []navAgentPortal) (corner math3d.Vec3, isGoal bool, offMeshIdx int) {
+	return nextAgentFunnelCornerInset(pos, goal, portals, 0)
+}
+
+// nextAgentFunnelCornerInset is nextAgentFunnelCorner with each intermediate shared-edge portal
+// shrunk inward from both endpoints by min(clearance, 0.45*portalWidthXZ) so agents with physical
+// radius steer around doorway jambs and reflex wall corners instead of aiming directly at vertices.
+func nextAgentFunnelCornerInset(pos, goal math3d.Vec3, portals []navAgentPortal, clearance float64) (corner math3d.Vec3, isGoal bool, offMeshIdx int) {
 	if len(portals) == 0 {
 		return goal, true, -1
 	}
@@ -467,6 +892,16 @@ func nextAgentFunnelCorner(pos, goal math3d.Vec3, portals []navAgentPortal) (cor
 		if i <= segLen {
 			left = portals[i-1].left
 			right = portals[i-1].right
+			if clearance > 0 {
+				dx := float64(right.X - left.X)
+				dz := float64(right.Z - left.Z)
+				if l := math.Hypot(dx, dz); l > 1e-6 {
+					t := min(clearance, l*0.45) / l
+					newL := lerpVec3(left, right, t)
+					newR := lerpVec3(right, left, t)
+					left, right = newL, newR
+				}
+			}
 		} else {
 			left = endPt
 			right = endPt

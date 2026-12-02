@@ -26,3 +26,23 @@ func TestParseLoadErrors(t *testing.T) {
 		loaderrtest.ExpectField(t, err, "", data, "tables[0].entries[0].table")
 	})
 }
+
+func TestParsePoolLoadErrors(t *testing.T) {
+	t.Run("unknown field", func(t *testing.T) {
+		data := []byte("version: 1\noptions:\n  - id: whip\n    weight: 1\n    tier: 2\n")
+		_, err := loot.ParsePool(data)
+		loaderrtest.Expect(t, err, "", 5)
+	})
+
+	t.Run("duplicate option id", func(t *testing.T) {
+		data := []byte("version: 1\noptions:\n  - id: whip\n    weight: 1\n  - id: whip\n    weight: 2\n")
+		_, err := loot.ParsePool(data)
+		loaderrtest.ExpectField(t, err, "", data, "options[1].id")
+	})
+
+	t.Run("unknown requires reference", func(t *testing.T) {
+		data := []byte("version: 1\noptions:\n  - id: evo\n    weight: 1\n    requires:\n      - id: missing\n        rank: 1\n")
+		_, err := loot.ParsePool(data)
+		loaderrtest.ExpectField(t, err, "", data, "options[0].requires[0].id")
+	})
+}

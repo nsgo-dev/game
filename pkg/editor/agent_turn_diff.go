@@ -166,6 +166,9 @@ func formatParticlesRef(p *sceneformat.ParticlesRef) string {
 	if p == nil {
 		return "none"
 	}
+	if p.Effect != "" {
+		return "effect " + p.Effect
+	}
 	return p.File
 }
 

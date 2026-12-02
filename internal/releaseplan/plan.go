@@ -22,8 +22,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/sizecheck"
 )
 
-// ReleaseTag is the Go build tag passed to nsgo build so development-only code (pkg/tooling/gamedebug, pkg/tooling/hotreload, pkg/tooling/devstate, and physics/AI debug drawing) compiles its release stubs.
-// Native release-only build tags in nsgo.yaml are tracked upstream in https://github.com/nsgo-dev/nsgo/issues/2695.
+// ReleaseTag is the Go build tag passed to nsgo build so development-only code (pkg/mcp, pkg/tooling/gamedebug, pkg/tooling/hotreload, pkg/tooling/devstate, and physics/AI debug drawing) compiles its release stubs.
+// Templates also set build.release_tags: [release] in nsgo.yaml so `nsgo build -release` (and store/steam builds) apply it automatically.
 const ReleaseTag = "release"
 
 // DefaultPlatforms are what game release builds when neither -target nor game.yaml's export presets say otherwise, as nsgo build -target names them: macos, windows, linux and android expand to their architectures, and ios and web are one target each.

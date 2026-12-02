@@ -1211,6 +1211,7 @@ type ClusteredLightSystem struct {
 	lightsBytes  []byte
 	cellsBytes   []byte
 	indicesBytes []byte
+	tracked      trackedResourceSet
 }
 
 // NewClusteredLightSystem validates cfg, inspects dev's GPU capabilities, and allocates either the storage-buffer clustered lighting path or the uniform-buffer fallback path scoped to cx. In clustered mode it returns an error wrapping [ErrInvalidClusterConfig] when the light or index storage buffer cfg needs exceeds dev's MaxStorageBufferBindingSize.
@@ -1263,6 +1264,7 @@ func newClusteredSystem(cx *core.Scope, dev *gpu.Device, cfg ClusterConfig, labe
 
 	var toClose []interface{ Close() error }
 	fail := func(err error) (*ClusteredLightSystem, error) {
+		s.tracked.release()
 		for i := len(toClose) - 1; i >= 0; i-- {
 			_ = toClose[i].Close()
 		}
@@ -1277,6 +1279,12 @@ func newClusteredSystem(cx *core.Scope, dev *gpu.Device, cfg ClusterConfig, labe
 		})
 		if err == nil {
 			toClose = append(toClose, buf)
+			s.tracked.add(cx, GPUResource{
+				Label: label + " " + name,
+				Kind:  GPUResourceBuffer,
+				Bytes: buf.Size(),
+				Owner: "lighting",
+			})
 		}
 		return buf, err
 	}
@@ -1589,6 +1597,7 @@ func (s *ClusteredLightSystem) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.tracked.release()
 	var err error
 	for _, c := range []interface{ Close() error }{s.group, s.layout, s.indicesBuf, s.cellsBuf, s.lightsBuf, s.paramsBuf, s.rigBuf} {
 		if c == nil {

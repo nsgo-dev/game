@@ -52,7 +52,7 @@ type RenderOptions struct {
 
 // RenderOps deterministically rasterizes the operations a core.Drawing records into an RGBA image of size width by height pixels. It supports source-over and additive CompositeLighter blending, and bitmap FillText and StrokeText with recorded alignment and baseline offsets. Other composite modes currently follow source-over.
 //
-// Supported operations include Save, Restore, Translate, Scale, Rotate, Transform, SetTransform, SetAlpha, SetFillColor, SetStrokeColor, SetLineWidth, Clear, Rect + Fill/Stroke (including FillRect and StrokeRect), polygon paths (MoveTo, LineTo, ClosePath + Fill/Stroke), DrawImage / DrawImageIn / DrawImageFrom and DrawAtlas. Images and atlas sprites resolve against the drawing's own buffers, as the DrawOp.ImageIndex and DrawOp.SpriteStart indexes require.
+// Supported operations include Save, Restore, Translate, Scale, Rotate, Transform, SetTransform, SetAlpha, SetFillColor, SetStrokeColor, SetLineWidth, Clear, Rect + Fill/Stroke (including FillRect and StrokeRect), polygon paths (MoveTo, LineTo, ClosePath + Fill/Stroke), DrawImage / DrawImageIn / DrawImageFrom, DrawAtlas, and DrawVertices. Images and atlas sprites resolve against the drawing's own buffers, as the DrawOp.ImageIndex and DrawOp.SpriteStart indexes require.
 func RenderOps(width, height int, d *core.Drawing, opts ...RenderOptions) *image.RGBA {
 	if width <= 0 || height <= 0 {
 		return image.NewRGBA(image.Rectangle{})
@@ -442,6 +442,33 @@ func renderOps(width, height int, d *core.Drawing, opt RenderOptions, initScale 
 				sw, sh := float64(s.Rect.Size.Width), float64(s.Rect.Size.Height)
 				drawTransformedImage(dst, m, img, float64(s.Rect.Origin.X)*srcScale, float64(s.Rect.Origin.Y)*srcScale, sw*srcScale, sh*srcScale, 0, 0, sw, sh, alpha, false, 0, cur.composite)
 			}
+		case core.DrawVertices:
+			if cur.alpha <= 0 || op.Mesh == nil || len(op.Mesh.Vertices) < 3 {
+				continue
+			}
+			src := d.Image(&op)
+			if src == nil {
+				continue
+			}
+			img := resolveImage(src)
+			if img == nil || img.Bounds().Empty() {
+				continue
+			}
+			b := img.Bounds()
+			ptsW, ptsH := float64(b.Dx()), float64(b.Dy())
+			if src.Offscreen != nil {
+				if src.Offscreen.Size.Width > 0 && src.Offscreen.Size.Height > 0 {
+					ptsW = float64(src.Offscreen.Size.Width)
+					ptsH = float64(src.Offscreen.Size.Height)
+				}
+			} else if src.Size.Width > 0 && src.Size.Height > 0 {
+				ptsW = float64(src.Size.Width)
+				ptsH = float64(src.Size.Height)
+			}
+			if !(ptsW > 0) || !(ptsH > 0) || math.IsInf(ptsW, 0) || math.IsInf(ptsH, 0) {
+				continue
+			}
+			drawVerticesMesh(dst, cur.m, img, ptsW, ptsH, op.Mesh.Vertices, cur.alpha, op.Sampling == core.ImageSamplingNearest, cur.composite)
 		}
 	}
 
@@ -862,6 +889,149 @@ func drawTransformedImage(dst *image.RGBA, m affine, src image.Image, sx, sy, sw
 			sbVal := (float64(b16) / 65535) * tb * effA
 			sa := (float64(a16) / 65535) * effA
 			blend(dst, px, py, sr, sg, sbVal, sa, composite)
+		}
+	}
+}
+
+type meshVert struct {
+	x, y, u, v float64
+	r, g, b, a float64
+}
+
+func drawVerticesMesh(dst *image.RGBA, m affine, src image.Image, ptsW, ptsH float64, vertices []core.CanvasVertex, alpha float64, nearest bool, composite core.CompositeOp) {
+	db := dst.Bounds()
+	dw, dh := db.Dx(), db.Dy()
+	sb := src.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 || ptsW <= 0 || ptsH <= 0 {
+		return
+	}
+	uScale := float64(sw) / ptsW
+	vScale := float64(sh) / ptsH
+
+	edgeFunc := func(ax, ay, bx, by, px, py float64) float64 {
+		return float64(-(by-ay)*(px-ax)) + float64((bx-ax)*(py-ay))
+	}
+	edgeTie := func(ax, ay, bx, by float64) bool {
+		dy := by - ay
+		return dy < 0 || (dy == 0 && bx-ax > 0)
+	}
+	covers := func(val float64, tie bool) bool {
+		return val > 0 || (val == 0 && tie)
+	}
+
+	sampleTex := func(u, v float64) (r, g, b, a float64) {
+		if math.IsNaN(u) || math.IsInf(u, 0) {
+			u = 0
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			v = 0
+		}
+		u = min(max(u, 0), float64(sw-1))
+		v = min(max(v, 0), float64(sh-1))
+		if nearest {
+			ix := sb.Min.X + int(math.Floor(u+0.5))
+			iy := sb.Min.Y + int(math.Floor(v+0.5))
+			ix = min(max(ix, sb.Min.X), sb.Max.X-1)
+			iy = min(max(iy, sb.Min.Y), sb.Max.Y-1)
+			r16, g16, b16, a16 := src.At(ix, iy).RGBA()
+			return float64(r16) / 65535, float64(g16) / 65535, float64(b16) / 65535, float64(a16) / 65535
+		}
+		x0 := int(math.Floor(u))
+		y0 := int(math.Floor(v))
+		x1 := min(x0+1, sw-1)
+		y1 := min(y0+1, sh-1)
+		fx := u - float64(x0)
+		fy := v - float64(y0)
+		sampleAt := func(x, y int) (float64, float64, float64, float64) {
+			r16, g16, b16, a16 := src.At(sb.Min.X+x, sb.Min.Y+y).RGBA()
+			return float64(r16) / 65535, float64(g16) / 65535, float64(b16) / 65535, float64(a16) / 65535
+		}
+		r00, g00, b00, a00 := sampleAt(x0, y0)
+		r10, g10, b10, a10 := sampleAt(x1, y0)
+		r01, g01, b01, a01 := sampleAt(x0, y1)
+		r11, g11, b11, a11 := sampleAt(x1, y1)
+		lerp := func(p00, p10, p01, p11 float64) float64 {
+			top := p00 + float64((p10-p00)*fx)
+			bot := p01 + float64((p11-p01)*fx)
+			return top + float64((bot-top)*fy)
+		}
+		return lerp(r00, r10, r01, r11), lerp(g00, g10, g01, g11), lerp(b00, b10, b01, b11), lerp(a00, a10, a01, a11)
+	}
+
+	for i := 0; i+2 < len(vertices); i += 3 {
+		var tri [3]meshVert
+		for j, cv := range vertices[i : i+3] {
+			px, py := m.apply(float64(cv.Position.X), float64(cv.Position.Y))
+			var cr, cg, cb, ca float64 = 1, 1, 1, 1
+			if cv.Color != 0 {
+				ca = float64(cv.Color&0xff) / 255
+				cr = (float64(cv.Color>>24&0xff) / 255) * ca
+				cg = (float64(cv.Color>>16&0xff) / 255) * ca
+				cb = (float64(cv.Color>>8&0xff) / 255) * ca
+			}
+			tri[j] = meshVert{
+				x: px, y: py,
+				u: float64(float64(cv.TexCoord.X)*uScale) - 0.5,
+				v: float64(float64(cv.TexCoord.Y)*vScale) - 0.5,
+				r: cr, g: cg, b: cb, a: ca,
+			}
+		}
+		a, b, c := tri[0], tri[1], tri[2]
+		area := edgeFunc(a.x, a.y, b.x, b.y, c.x, c.y)
+		if area == 0 || math.IsNaN(area) || math.IsInf(area, 0) {
+			continue
+		}
+		if area < 0 {
+			b, c = c, b
+			area = -area
+		}
+		invArea := 1 / area
+		loX := math.Max(0, math.Floor(min(a.x, b.x, c.x)))
+		hiX := math.Min(float64(dw), math.Ceil(max(a.x, b.x, c.x)))
+		loY := math.Max(0, math.Floor(min(a.y, b.y, c.y)))
+		hiY := math.Min(float64(dh), math.Ceil(max(a.y, b.y, c.y)))
+		if !(loX < hiX) || !(loY < hiY) {
+			continue
+		}
+		minX, maxX := int(loX), int(hiX)
+		minY, maxY := int(loY), int(hiY)
+		t0 := edgeTie(b.x, b.y, c.x, c.y)
+		t1 := edgeTie(c.x, c.y, a.x, a.y)
+		t2 := edgeTie(a.x, a.y, b.x, b.y)
+		for py := minY; py < maxY; py++ {
+			fy := float64(py) + 0.5
+			for px := minX; px < maxX; px++ {
+				fx := float64(px) + 0.5
+				w0 := edgeFunc(b.x, b.y, c.x, c.y, fx, fy)
+				if !covers(w0, t0) {
+					continue
+				}
+				w1 := edgeFunc(c.x, c.y, a.x, a.y, fx, fy)
+				if !covers(w1, t1) {
+					continue
+				}
+				w2 := edgeFunc(a.x, a.y, b.x, b.y, fx, fy)
+				if !covers(w2, t2) {
+					continue
+				}
+				l0, l1, l2 := w0*invArea, w1*invArea, w2*invArea
+				tu := float64(l0*a.u) + float64(l1*b.u) + float64(l2*c.u)
+				tv := float64(l0*a.v) + float64(l1*b.v) + float64(l2*c.v)
+				tr, tg, tb, ta := sampleTex(tu, tv)
+				vr := float64(l0*a.r) + float64(l1*b.r) + float64(l2*c.r)
+				vg := float64(l0*a.g) + float64(l1*b.g) + float64(l2*c.g)
+				vb := float64(l0*a.b) + float64(l1*b.b) + float64(l2*c.b)
+				va := float64(l0*a.a) + float64(l1*b.a) + float64(l2*c.a)
+				sa := ta * va * alpha
+				if sa <= 0 {
+					continue
+				}
+				sr := tr * vr * alpha
+				sg := tg * vg * alpha
+				sbVal := tb * vb * alpha
+				blend(dst, px, py, sr, sg, sbVal, sa, composite)
+			}
 		}
 	}
 }

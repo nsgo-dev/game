@@ -1640,6 +1640,13 @@
         "animations": {
           "description": "Animations keeps the model's animations when true and leaves them out when false; nil is true.",
           "type": "boolean"
+        },
+        "textureFormat": {
+          "description": "TextureFormat, when set (one of ModelTextureFormats, such as \"uastc\"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB. Empty keeps the model's images as written.",
+          "type": "string",
+          "enum": [
+            "uastc"
+          ]
         }
       },
       "additionalProperties": false

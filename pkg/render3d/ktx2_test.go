@@ -2,6 +2,7 @@ package render3d_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -583,6 +585,143 @@ func TestStartLoadKTX2IncrementalAndAssetsGroup(t *testing.T) {
 		}
 		if _, err := l2.Result(); err == nil {
 			t.Fatal("Result after Close should error")
+		}
+	})
+}
+
+func TestLoadKTX2ColorSpaceOverrideAndGLTFBasisU(t *testing.T) {
+	img := quadrantImage(16, 255)
+	linearData := encodeKTX2(t, img, ktx2.FormatUASTC, true, false, "")
+	srgbData := encodeKTX2(t, img, ktx2.FormatUASTC, true, true, "")
+
+	t.Run("ColorSpace override in LoadKTX2 and StartLoadKTX2", func(t *testing.T) {
+		sr := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, features(true, false, false))
+		t.Cleanup(sr.Close)
+		dev := sr.Device()
+
+		texSRGB, _, err := render3d.LoadKTX2(nil, dev, linearData, render3d.KTX2Upload{
+			Label:      "force-srgb",
+			ColorSpace: render3d.KTX2ColorSpaceSRGB,
+		})
+		if err != nil {
+			t.Fatalf("LoadKTX2(SRGB): %v", err)
+		}
+		defer texSRGB.Close()
+		if !texSRGB.SRGB() || texSRGB.Format() != gpu.FormatBC7RGBAUnormSRGB {
+			t.Fatalf("forced sRGB format = %s (srgb=%v), want BC7RGBAUnormSRGB", texSRGB.Format(), texSRGB.SRGB())
+		}
+
+		texLinear, _, err := render3d.LoadKTX2(nil, dev, srgbData, render3d.KTX2Upload{
+			Label:      "force-linear",
+			ColorSpace: render3d.KTX2ColorSpaceLinear,
+		})
+		if err != nil {
+			t.Fatalf("LoadKTX2(Linear): %v", err)
+		}
+		defer texLinear.Close()
+		if texLinear.SRGB() || texLinear.Format() != gpu.FormatBC7RGBAUnorm {
+			t.Fatalf("forced linear format = %s (srgb=%v), want BC7RGBAUnorm", texLinear.Format(), texLinear.SRGB())
+		}
+
+		loader, err := render3d.StartLoadKTX2(nil, dev, linearData, render3d.KTX2Upload{
+			Label:      "stepped-srgb",
+			ColorSpace: render3d.KTX2ColorSpaceSRGB,
+		})
+		if err != nil {
+			t.Fatalf("StartLoadKTX2: %v", err)
+		}
+		defer loader.Close()
+		for !loader.Step(time.Second) {
+		}
+		stex, _, err := loader.Texture()
+		if err != nil {
+			t.Fatalf("loader.Texture: %v", err)
+		}
+		defer stex.Close()
+		if !stex.SRGB() {
+			t.Fatalf("StartLoadKTX2 forced sRGB format = %s, want sRGB", stex.Format())
+		}
+
+		if _, _, err := render3d.LoadKTX2(nil, dev, linearData, render3d.KTX2Upload{ColorSpace: render3d.KTX2ColorSpace(99)}); !errors.Is(err, render3d.ErrInvalidTexture) {
+			t.Fatalf("invalid ColorSpace error = %v, want ErrInvalidTexture", err)
+		}
+	})
+
+	t.Run("UploadGLTFMaterials and UploadGLTFUnlitMaterial with KHR_texture_basisu", func(t *testing.T) {
+		uri0 := "data:image/ktx2;base64," + base64.StdEncoding.EncodeToString(srgbData)
+		uri1 := "data:image/ktx2;base64," + base64.StdEncoding.EncodeToString(linearData)
+		src := []byte(`{
+			"asset":{"version":"2.0"},
+			"extensionsUsed":["KHR_texture_basisu","KHR_materials_unlit"],
+			"extensionsRequired":["KHR_texture_basisu"],
+			"images":[
+				{"name":"albedo","uri":"` + uri0 + `","mimeType":"image/ktx2"},
+				{"name":"normal","uri":"` + uri1 + `","mimeType":"image/ktx2"}
+			],
+			"textures":[
+				{"extensions":{"KHR_texture_basisu":{"source":0}}},
+				{"extensions":{"KHR_texture_basisu":{"source":1}}}
+			],
+			"materials":[
+				{
+					"name":"PBRBasis",
+					"pbrMetallicRoughness":{
+						"baseColorTexture":{"index":0},
+						"metallicRoughnessTexture":{"index":1}
+					},
+					"normalTexture":{"index":1},
+					"emissiveTexture":{"index":0}
+				},
+				{
+					"name":"UnlitBasis",
+					"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},
+					"extensions":{"KHR_materials_unlit":{}}
+				}
+			]
+		}`)
+		doc, err := gltf.Load(src, nil)
+		if err != nil {
+			t.Fatalf("gltf.Load: %v", err)
+		}
+		sr := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, features(true, false, false))
+		t.Cleanup(sr.Close)
+		dev := sr.Device()
+		defs, err := render3d.NewMaterialDefaults(nil, dev, render3d.MaterialDefaultsOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer defs.Close()
+
+		set, err := render3d.UploadGLTFMaterials(nil, dev, defs, doc, render3d.GLTFMaterialUpload{Label: "basisu"})
+		if err != nil {
+			t.Fatalf("UploadGLTFMaterials: %v", err)
+		}
+		defer set.Close()
+
+		info, ok := set.Info(0)
+		if !ok {
+			t.Fatal("Info(0) missing")
+		}
+		if !info.BaseColor.Present || !info.BaseColor.Texture.SRGB() {
+			t.Fatalf("BaseColor texture = %v (srgb=%v), want present sRGB", info.BaseColor.Texture, info.BaseColor.Texture.SRGB())
+		}
+		if !info.Emissive.Present || !info.Emissive.Texture.SRGB() {
+			t.Fatalf("Emissive texture = %v, want present sRGB", info.Emissive.Texture)
+		}
+		if !info.Normal.Present || info.Normal.Texture.SRGB() {
+			t.Fatalf("Normal texture = %v (srgb=%v), want present linear", info.Normal.Texture, info.Normal.Texture.SRGB())
+		}
+		if !info.MetallicRoughness.Present || info.MetallicRoughness.Texture.SRGB() {
+			t.Fatalf("MetallicRoughness texture = %v (srgb=%v), want present linear", info.MetallicRoughness.Texture, info.MetallicRoughness.Texture.SRGB())
+		}
+
+		unlitMat, err := render3d.UploadGLTFUnlitMaterial(nil, dev, defs, doc, 1, render3d.GLTFMaterialUpload{Label: "unlit-basisu"})
+		if err != nil {
+			t.Fatalf("UploadGLTFUnlitMaterial: %v", err)
+		}
+		defer unlitMat.Close()
+		if unlitMat.ByteSize() == 0 {
+			t.Fatal("UploadGLTFUnlitMaterial ByteSize = 0")
 		}
 	})
 }

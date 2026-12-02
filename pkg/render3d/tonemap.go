@@ -618,6 +618,7 @@ type HDRTarget struct {
 	depthFormat gpu.TextureFormat
 	sampleCount int
 	desc        HDRTargetDesc
+	tracked     trackedResourceSet
 }
 
 // NewHDRTarget allocates an [HDRTarget] on dev scoped to cx (nil for resources the caller closes manually, as in headless tests).
@@ -683,6 +684,8 @@ func (t *HDRTarget) allocate(dev *gpu.Device, width, height uint32) error {
 	t.sampleCount = samples
 	t.desc.Width = width
 	t.desc.Height = height
+	t.tracked.release()
+	t.tracked.addRenderTarget(t.cx, label, "post_target", width, height, colorFormat, t.desc.DepthFormat, samples)
 	return nil
 }
 
@@ -873,6 +876,7 @@ func (t *HDRTarget) Close() error {
 	if t == nil || t.rt == nil {
 		return nil
 	}
+	t.tracked.release()
 	return t.rt.Close()
 }
 
@@ -1149,6 +1153,8 @@ func (p *ToneMapPass) drawRegion(pass *gpu.RenderPass, dev *gpu.Device, src *gpu
 		return err
 	}
 	p.write(opts, region)
+	pushPassDebugGroup(pass, "render3d.post.tonemap")
+	defer popPassDebugGroup(pass)
 	pass.SetPipeline(p.pipeline)
 	pass.SetBindGroup(ToneMapGroup, bg)
 	pass.Draw(3, 0)

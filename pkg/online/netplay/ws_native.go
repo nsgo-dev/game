@@ -49,31 +49,47 @@ const (
 	wsOpClose           = wsproto.OpClose
 	wsOpPing            = wsproto.OpPing
 	wsOpPong            = wsproto.OpPong
+	wsRSV1              = wsproto.RSV1
+	wsRSV2              = wsproto.RSV2
+	wsRSV3              = wsproto.RSV3
 	wsMaxControlPayload = wsproto.MaxControlPayload
 	maxWSMessageSize    = wsproto.MaxMessageSize
 	wsEagerAlloc        = wsproto.EagerAlloc
 )
 
 var (
-	wsAcceptKey      = wsproto.AcceptKey
-	readWSFrame      = wsproto.ReadFrame
-	readWSFrameLimit = wsproto.ReadFrameLimit
-	writeWSFrame     = wsproto.WriteFrame
+	wsAcceptKey         = wsproto.AcceptKey
+	readWSFrame         = wsproto.ReadFrame
+	readWSFrameLimit    = wsproto.ReadFrameLimit
+	readWSFrameRSV      = wsproto.ReadFrameRSV
+	readWSFrameLimitRSV = wsproto.ReadFrameLimitRSV
+	writeWSFrame        = wsproto.WriteFrame
+	writeWSFrameRSV     = wsproto.WriteFrameRSV
 )
 
 // writeWSFrameDeadline writes one frame with wsWriteTimeout as its deadline, unless closing is set. Close sets closing before it breaks pending writes with a deadline of now, and this checks closing after setting its own deadline, so a writer that takes the lock after Close began either sees closing or set its deadline before Close's: it can never push the deadline past Close's and hold Close up for wsWriteTimeout.
 func writeWSFrameDeadline(conn stdnet.Conn, closing *atomic.Bool, opcode byte, masked bool, payload []byte) error {
-	return writeWSFrameBy(conn, closing, time.Now().Add(wsWriteTimeout), opcode, masked, payload)
+	return writeWSFrameByRSV(conn, closing, time.Now().Add(wsWriteTimeout), 0, opcode, masked, payload)
+}
+
+// writeWSFrameDeadlineRSV is writeWSFrameDeadline with explicit RFC 6455 RSV bits.
+func writeWSFrameDeadlineRSV(conn stdnet.Conn, closing *atomic.Bool, rsv byte, opcode byte, masked bool, payload []byte) error {
+	return writeWSFrameByRSV(conn, closing, time.Now().Add(wsWriteTimeout), rsv, opcode, masked, payload)
 }
 
 // writeWSFrameBy is writeWSFrameDeadline with deadline as the write deadline.
 func writeWSFrameBy(conn stdnet.Conn, closing *atomic.Bool, deadline time.Time, opcode byte, masked bool, payload []byte) error {
+	return writeWSFrameByRSV(conn, closing, deadline, 0, opcode, masked, payload)
+}
+
+// writeWSFrameByRSV writes one frame with explicit RSV bits and deadline.
+func writeWSFrameByRSV(conn stdnet.Conn, closing *atomic.Bool, deadline time.Time, rsv byte, opcode byte, masked bool, payload []byte) error {
 	_ = conn.SetWriteDeadline(deadline)
 	if closing.Load() {
 		_ = conn.SetWriteDeadline(time.Now())
 		return ErrClosed
 	}
-	err := writeWSFrame(conn, opcode, masked, payload)
+	err := writeWSFrameRSV(conn, rsv, opcode, masked, payload)
 	_ = conn.SetWriteDeadline(time.Time{})
 	return err
 }
@@ -147,18 +163,20 @@ type WebSocketTransport struct {
 	closing atomic.Bool // set by Close, see writeWSFrameDeadline
 	seq     map[Channel]uint32
 
-	mu       sync.Mutex
-	conn     stdnet.Conn
-	br       *bufio.Reader
-	localID  PeerID
-	serverID PeerID
-	channels ChannelConfig
-	state    ConnState
-	err      error
-	resume   resumeState
-	resumed  bool
-	inbox    packetQueue
-	changed  chan struct{}
+	mu          sync.Mutex
+	conn        stdnet.Conn
+	br          *bufio.Reader
+	localID     PeerID
+	serverID    PeerID
+	channels    ChannelConfig
+	compression CompressionConfig
+	deflate     bool
+	state       ConnState
+	err         error
+	resume      resumeState
+	resumed     bool
+	inbox       packetQueue
+	changed     chan struct{}
 
 	// admissions counts handshakes that admitted the client as a new peer rather than resuming, so a RelayTransport can tell its relay session was lost even when the new ID equals the old one.
 	admissions uint64
@@ -213,12 +231,16 @@ func dialWebSocket(rawURL string, o DialOptions, ka wsKeepAlive, resume resumeSt
 	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
+	if err := o.Compression.Validate(); err != nil {
+		return nil, err
+	}
 	wt := &WebSocketTransport{
 		rawURL:        rawURL,
 		token:         slices.Clone(o.Token),
 		clientVersion: o.ClientVersion,
 		ka:            ka,
 		channels:      o.Channels,
+		compression:   o.Compression,
 		resume:        resume,
 		changed:       make(chan struct{}, 1),
 	}
@@ -233,6 +255,17 @@ func (wt *WebSocketTransport) SetChannelConfig(cfg ChannelConfig) {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	wt.channels = cfg
+}
+
+// SetCompression updates the client's RFC 7692 permessage-deflate compression settings. Negotiation happens during the HTTP upgrade (on dial or Reconnect), while MinSize, Level, and MaxInflated apply immediately when permessage-deflate was negotiated on the current connection.
+func (wt *WebSocketTransport) SetCompression(cfg CompressionConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	wt.mu.Lock()
+	defer wt.mu.Unlock()
+	wt.compression = cfg
+	return nil
 }
 
 // Reconnect drops the current connection, if any, without a goodbye, dials the server again and resumes the session: within the server's grace period the client keeps its ID, and Resumed reports true. Past it, the server admits the client as a new peer when its token is still valid, and LocalID changes.
@@ -262,13 +295,14 @@ func (wt *WebSocketTransport) connect() error {
 		return ErrClosed
 	}
 	res := wt.resume
+	offerDeflate := wt.compression.Enabled
 	wt.mu.Unlock()
 
-	conn, br, ir, err := dialWebSocketConn(wt.rawURL)
+	conn, br, ir, deflate, err := dialWebSocketConn(wt.rawURL, offerDeflate)
 	if err != nil {
 		return wt.fail(err)
 	}
-	w, err := clientHandshake(conn, br, wt.token, wt.clientVersion, res)
+	w, err := clientHandshake(conn, br, wt.token, wt.clientVersion, res, deflate, wt.recordDecompressionRefused)
 	if err != nil {
 		_ = conn.Close()
 		return wt.fail(err)
@@ -284,6 +318,7 @@ func (wt *WebSocketTransport) connect() error {
 		return ErrClosed
 	}
 	wt.conn, wt.br = conn, br
+	wt.deflate = deflate
 	wt.localID, wt.serverID = w.peer, w.server
 	wt.resume = resumeState{peer: w.peer, secret: w.secret}
 	wt.resumed = w.resumed
@@ -297,7 +332,7 @@ func (wt *WebSocketTransport) connect() error {
 	wt.mu.Unlock()
 	stop := make(chan struct{})
 	go wsPingLoop(conn, &wt.writeMu, &wt.closing, true, wt.ka.ping, stop)
-	go wt.readLoop(conn, br, stop)
+	go wt.readLoop(conn, br, deflate, stop)
 	return nil
 }
 
@@ -313,7 +348,7 @@ func (wt *WebSocketTransport) fail(err error) error {
 }
 
 // clientHandshake sends the hello and reads the server's answer within the dial's deadline.
-func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVersion string, res resumeState) (welcome, error) {
+func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVersion string, res resumeState, deflate bool, onDecompRefused func()) (welcome, error) {
 	h, err := newHello(token, res, clientVersion)
 	if err != nil {
 		return welcome{}, err
@@ -321,25 +356,34 @@ func clientHandshake(conn stdnet.Conn, br *bufio.Reader, token []byte, clientVer
 	if err := writeWSFrame(conn, wsOpBinary, true, encodeHello(h, 0)); err != nil {
 		return welcome{}, err
 	}
-	fin, op, payload, _, err := readWSFrameLimit(br, wsMaxReplyFrame)
+	fin, rsv, op, payload, _, err := readWSFrameLimitRSV(br, wsMaxReplyFrame)
 	if err != nil {
 		return welcome{}, fmt.Errorf("net: websocket handshake read: %w", err)
 	}
-	if !fin || op != wsOpBinary {
+	if !fin || op != wsOpBinary || (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && !deflate) {
 		return welcome{}, ErrInvalidPacket
+	}
+	if (rsv & wsRSV1) != 0 {
+		payload, err = decompressWSMessage(payload, wsMaxReplyFrame)
+		if err != nil {
+			if onDecompRefused != nil {
+				onDecompRefused()
+			}
+			return welcome{}, err
+		}
 	}
 	return acceptServerHandshake(payload, h.nonce)
 }
 
 // dialWebSocketConn opens the TCP (or TLS) connection and performs the HTTP upgrade. The returned connection still has the handshake deadline set, and the returned wsIdleReader, under the bufio.Reader, is not armed yet.
-func dialWebSocketConn(rawURL string) (stdnet.Conn, *bufio.Reader, *wsIdleReader, error) {
+func dialWebSocketConn(rawURL string, offerDeflate bool) (stdnet.Conn, *bufio.Reader, *wsIdleReader, bool, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("net: parse websocket url: %w", err)
+		return nil, nil, nil, false, fmt.Errorf("net: parse websocket url: %w", err)
 	}
 	host, err := webSocketHostPort(u)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 
 	dialer := &stdnet.Dialer{Timeout: wsDialTimeout}
@@ -350,26 +394,50 @@ func dialWebSocketConn(rawURL string) (stdnet.Conn, *bufio.Reader, *wsIdleReader
 		conn, err = dialer.Dial("tcp", host)
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(wsHandshakeTimeout))
 
 	ir := &wsIdleReader{conn: conn}
 	br := bufio.NewReader(ir)
-	if _, err := wsproto.ClientUpgrade(conn, br, u, nil, nil); err != nil {
-		_ = conn.Close()
-		return nil, nil, nil, err
+	var exts []string
+	if offerDeflate {
+		exts = []string{wsPerMessageDeflateOffer}
 	}
-	return conn, br, ir, nil
+	_, respExts, err := wsproto.ClientUpgradeWithExtensions(conn, br, u, nil, nil, exts)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, nil, false, err
+	}
+	deflate, err := acceptClientWSDeflate(offerDeflate, respExts)
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, nil, false, err
+	}
+	return conn, br, ir, deflate, nil
 }
 
-func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, stop chan struct{}) {
+func (wt *WebSocketTransport) maxInflated() int {
+	wt.mu.Lock()
+	cfg := wt.compression
+	wt.mu.Unlock()
+	return cfg.effectiveMaxInflated(maxWSMessageSize)
+}
+
+func (wt *WebSocketTransport) recordDecompressionRefused() {
+	wt.mu.Lock()
+	wt.inbox.refuseDecompression()
+	wt.mu.Unlock()
+}
+
+func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, deflate bool, stop chan struct{}) {
 	cause := ErrDisconnected
 	defer func() {
 		close(stop)
 		wt.mu.Lock()
 		if wt.conn == conn {
 			wt.conn, wt.br = nil, nil
+			wt.deflate = false
 			if wt.state == ConnOpen {
 				wt.state = ConnDisconnected
 				wt.err = cause
@@ -382,12 +450,17 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, stop 
 
 	var fragBuf []byte
 	var fragOp byte
+	var fragCompressed bool
 	inFrag := false
 
 	for {
-		fin, op, payload, _, err := readWSFrame(br)
+		fin, rsv, op, payload, _, err := readWSFrameRSV(br)
 		if err != nil {
 			cause = fmt.Errorf("%w: %w", ErrDisconnected, err)
+			return
+		}
+		if (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && (!deflate || (op != wsOpBinary && op != wsOpText))) {
+			cause = fmt.Errorf("%w: %w", ErrDisconnected, ErrInvalidPacket)
 			return
 		}
 		switch op {
@@ -410,13 +483,27 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, stop 
 			wt.writeMu.Unlock()
 			return
 		case wsOpBinary, wsOpText:
+			if inFrag {
+				cause = fmt.Errorf("%w: %w", ErrDisconnected, ErrInvalidPacket)
+				return
+			}
 			if !fin {
 				fragOp = op
+				fragCompressed = (rsv & wsRSV1) != 0
 				fragBuf = append(fragBuf[:0], payload...)
 				inFrag = true
 				continue
 			}
 			if op == wsOpBinary {
+				if (rsv & wsRSV1) != 0 {
+					inflated, decErr := decompressWSMessage(payload, wt.maxInflated())
+					if decErr != nil {
+						wt.recordDecompressionRefused()
+						cause = fmt.Errorf("%w: %w", ErrDisconnected, decErr)
+						return
+					}
+					payload = inflated
+				}
 				wt.deliverBinary(conn, payload)
 			}
 		case wsOpContinuation:
@@ -429,11 +516,23 @@ func (wt *WebSocketTransport) readLoop(conn stdnet.Conn, br *bufio.Reader, stop 
 			fragBuf = append(fragBuf, payload...)
 			if fin {
 				if fragOp == wsOpBinary {
-					cp := make([]byte, len(fragBuf))
-					copy(cp, fragBuf)
-					wt.deliverBinary(conn, cp)
+					var msg []byte
+					if fragCompressed {
+						inflated, decErr := decompressWSMessage(fragBuf, wt.maxInflated())
+						if decErr != nil {
+							wt.recordDecompressionRefused()
+							cause = fmt.Errorf("%w: %w", ErrDisconnected, decErr)
+							return
+						}
+						msg = inflated
+					} else {
+						msg = make([]byte, len(fragBuf))
+						copy(msg, fragBuf)
+					}
+					wt.deliverBinary(conn, msg)
 				}
 				fragBuf = fragBuf[:0]
+				fragCompressed = false
 				inFrag = false
 			}
 		}
@@ -470,8 +569,11 @@ func (wt *WebSocketTransport) notify() {
 
 // Send frames payload with the 5-byte channel+seq header and sends it as a masked RFC 6455 binary WebSocket frame to the server. It returns ErrDisconnected while the connection is down.
 func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error {
+	if wireHeaderSize+len(payload) > maxWSMessageSize {
+		return ErrPayloadTooLarge
+	}
 	wt.mu.Lock()
-	state, conn, serverID, channels := wt.state, wt.conn, wt.serverID, wt.channels
+	state, conn, serverID, channels, deflate, compCfg := wt.state, wt.conn, wt.serverID, wt.channels, wt.deflate, wt.compression
 	wt.mu.Unlock()
 	switch {
 	case state == ConnClosed:
@@ -493,7 +595,14 @@ func (wt *WebSocketTransport) Send(to PeerID, ch Channel, payload []byte) error 
 	}
 	wt.seq[ch]++
 	frame := encodeWireFrame(ch, wt.seq[ch], payload)
-	return writeWSFrameDeadline(conn, &wt.closing, wsOpBinary, true, frame)
+	var rsv byte
+	if deflate && compCfg.Enabled {
+		if comp, ok := compressWSMessage(compCfg, frame); ok {
+			frame = comp
+			rsv = wsRSV1
+		}
+	}
+	return writeWSFrameDeadlineRSV(conn, &wt.closing, rsv, wsOpBinary, true, frame)
 }
 
 // SetInboxLimits bounds the packets the transport keeps until Recv takes them (see InboxLimits).
@@ -611,6 +720,10 @@ type wsClientConn struct {
 	writerExited bool
 	// writeTimeout bounds each write of a queued frame; admit copies it from the server.
 	writeTimeout time.Duration
+	// deflate is true when RFC 7692 permessage-deflate was negotiated on this connection.
+	deflate bool
+	// compression is the server's compression config snapshot captured when this connection upgraded.
+	compression CompressionConfig
 }
 
 // shutdown ends the connection without waiting for it: the writer flushes the frames already queued and then writes a close frame carrying closePayload, and closes the connection. Whatever is not written by flushBy, because the client reads too slowly or not at all, is cut off then: the pending write breaks and the connection closes. shutdown never touches the connection on the caller's goroutine, since even closing a TLS connection writes an alert to a client that may not be reading.
@@ -653,6 +766,7 @@ type WebSocketServer struct {
 	mu           sync.Mutex
 	table        *sessionTable
 	channels     ChannelConfig
+	compression  CompressionConfig
 	inbox        packetQueue
 	outLimits    OutboxLimits
 	writeTimeout time.Duration // wsWriteTimeout; tests shorten it under mu before clients connect
@@ -663,20 +777,40 @@ type WebSocketServer struct {
 	outCounters outboxCounters
 }
 
+// WebSocketOptions configures ServeWebSocketWith when serving WebSocket clients on a caller-owned listener.
+type WebSocketOptions struct {
+	// TLS, when non-nil, wraps the listener with tls.NewListener for wss://.
+	TLS *tls.Config
+	// AllowedOrigins lists the browser Origins allowed to upgrade; empty allows any, "*" allows all, and an Origin outside the list is refused before the handshake.
+	AllowedOrigins []string
+}
+
 // ListenWebSocket starts a pure-Go RFC 6455 WebSocket server on addr. serverID is the server's own PeerID (1 when zero); clients get the IDs after it. auth decides who may connect and how long a dropped client keeps its ID.
 func ListenWebSocket(addr string, serverID PeerID, auth Auth) (*WebSocketServer, error) {
 	return listenWebSocket(addr, serverID, auth, nil, nil, serverKeepAlive(auth))
 }
 
-// ServeWebSocket is ListenWebSocket on a listener the caller already opened, such as one inherited from a parent process or from systemd socket activation, so a replacement process can take over a port without a gap in which new players are refused. The server takes ownership of ln: StopAccepting and Close both close it. Wrap ln with tls.NewListener for wss://.
+// ServeWebSocket is ListenWebSocket on a listener the caller already opened, such as one inherited from a parent process or from systemd socket activation, so a replacement process can take over a port without a gap in which new players are refused. The server takes ownership of ln: StopAccepting and Close both close it. Wrap ln with tls.NewListener for wss://, or use ServeWebSocketWith to configure TLS and browser Origins while keeping the raw listener for descriptor handoff.
 func ServeWebSocket(ln stdnet.Listener, serverID PeerID, auth Auth) (*WebSocketServer, error) {
+	return ServeWebSocketWith(ln, serverID, auth, WebSocketOptions{})
+}
+
+// ServeWebSocketWith is ServeWebSocket taking optional TLS configuration and a browser Origin allow-list. The server takes ownership of ln: StopAccepting and Close both close it. Passing opt.TLS here lets callers keep the underlying *net.TCPListener for descriptor handoff while serving wss://.
+func ServeWebSocketWith(ln stdnet.Listener, serverID PeerID, auth Auth, opt WebSocketOptions) (*WebSocketServer, error) {
 	if ln == nil {
 		return nil, errors.New("net: websocket listener is nil")
 	}
 	if err := validateAuth(auth); err != nil {
 		return nil, err
 	}
-	return newWebSocketServer(ln, serverID, auth, nil, serverKeepAlive(auth)), nil
+	origins, err := normalizeOrigins(opt.AllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	if opt.TLS != nil {
+		ln = tls.NewListener(ln, opt.TLS)
+	}
+	return newWebSocketServer(ln, serverID, auth, origins, serverKeepAlive(auth)), nil
 }
 
 // ListenWebSocketTLS starts the server with TLS, so a browser on an HTTPS page can connect with wss:// without a reverse proxy. auth is as for ListenWebSocket. allowedOrigins lists the browser Origins allowed to upgrade; empty allows any, "*" allows all, and an Origin outside the list is refused before the handshake.
@@ -725,6 +859,7 @@ func newWebSocketServer(ln stdnet.Listener, serverID PeerID, auth Auth, origins 
 		ka:           ka,
 		table:        newSessionTable(auth, serverID, false),
 		channels:     auth.Channels,
+		compression:  auth.Compression,
 		writeTimeout: wsWriteTimeout,
 		changed:      make(chan struct{}, 1),
 	}
@@ -737,6 +872,17 @@ func (s *WebSocketServer) SetChannelConfig(cfg ChannelConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.channels = cfg
+}
+
+// SetCompression updates the server's RFC 7692 permessage-deflate compression settings for connections upgraded afterwards.
+func (s *WebSocketServer) SetCompression(cfg CompressionConfig) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.compression = cfg
+	return nil
 }
 
 // normalizeOrigins checks every allowed Origin and stores it as scheme://host, so an entry that names more than an Origin is refused at start-up instead of silently denying every upgrade.
@@ -864,19 +1010,41 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 		_ = conn.Close()
 		return
 	}
+	s.mu.Lock()
+	compCfg := s.compression
+	s.mu.Unlock()
+	var extResp string
+	var deflate bool
+	if compCfg.Enabled {
+		extResp, deflate = negotiateServerWSDeflate(req.Header.Values("Sec-WebSocket-Extensions"))
+	}
 	resp := "HTTP/1.1 101 Switching Protocols\r\n" +
 		"Upgrade: websocket\r\n" +
 		"Connection: Upgrade\r\n" +
-		"Sec-WebSocket-Accept: " + wsAcceptKey(secKey) + "\r\n\r\n"
+		"Sec-WebSocket-Accept: " + wsAcceptKey(secKey) + "\r\n"
+	if deflate {
+		resp += "Sec-WebSocket-Extensions: " + extResp + "\r\n"
+	}
+	resp += "\r\n"
 	if _, err := io.WriteString(conn, resp); err != nil {
 		_ = conn.Close()
 		return
 	}
 
-	fin, op, payload, _, err := readWSFrameLimit(br, wsMaxHelloFrame)
-	if err != nil || !fin || op != wsOpBinary {
+	fin, rsv, op, payload, _, err := readWSFrameLimitRSV(br, wsMaxHelloFrame)
+	if err != nil || !fin || op != wsOpBinary || (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && !deflate) {
 		_ = conn.Close()
 		return
+	}
+	if (rsv & wsRSV1) != 0 {
+		payload, err = decompressWSMessage(payload, wsMaxHelloFrame)
+		if err != nil {
+			s.mu.Lock()
+			s.inbox.refuseDecompression()
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
 	}
 	h, err := decodeHello(payload)
 	if err != nil {
@@ -888,7 +1056,7 @@ func (s *WebSocketServer) handleConn(conn stdnet.Conn) {
 		return
 	}
 
-	client := &wsClientConn{conn: conn, br: br, out: newOutbox(&s.outCounters), writerDone: make(chan struct{})}
+	client := &wsClientConn{conn: conn, br: br, out: newOutbox(&s.outCounters), writerDone: make(chan struct{}), deflate: deflate, compression: compCfg}
 	defer client.out.close()
 	// Hold the client's write lock until the welcome is out, so no close frame from Kick or Close overtakes it once the session is visible. Send only queues frames, and the writer that writes them starts after the welcome.
 	client.writeMu.Lock()
@@ -951,8 +1119,16 @@ func (s *WebSocketServer) writeClientLoop(c *wsClientConn) {
 		if !item.flushBy.IsZero() && item.flushBy.Before(deadline) {
 			deadline = item.flushBy
 		}
+		data := item.data
+		var rsv byte
+		if c.deflate {
+			if comp, ok := compressWSMessage(c.compression, data); ok {
+				data = comp
+				rsv = wsRSV1
+			}
+		}
 		c.writeMu.Lock()
-		err := writeWSFrameBy(c.conn, &c.closing, deadline, wsOpBinary, false, item.data)
+		err := writeWSFrameByRSV(c.conn, &c.closing, deadline, rsv, wsOpBinary, false, data)
 		c.writeMu.Unlock()
 		if err != nil {
 			c.out.close()
@@ -1054,11 +1230,16 @@ func (s *WebSocketServer) readClientLoop(c *wsClientConn) {
 
 	var fragBuf []byte
 	var fragOp byte
+	var fragCompressed bool
 	inFrag := false
+	maxInflated := c.compression.effectiveMaxInflated(maxWSMessageSize)
 
 	for {
-		fin, op, payload, _, err := readWSFrame(c.br)
+		fin, rsv, op, payload, _, err := readWSFrameRSV(c.br)
 		if err != nil {
+			return
+		}
+		if (rsv&(wsRSV2|wsRSV3)) != 0 || ((rsv&wsRSV1) != 0 && (!c.deflate || (op != wsOpBinary && op != wsOpText))) {
 			return
 		}
 		switch op {
@@ -1079,15 +1260,32 @@ func (s *WebSocketServer) readClientLoop(c *wsClientConn) {
 			goodbye = wsCloseCode(payload) != wsCloseReconnect
 			return
 		case wsOpBinary, wsOpText:
+			if inFrag {
+				return
+			}
 			if !fin {
 				fragOp = op
+				fragCompressed = (rsv & wsRSV1) != 0
 				fragBuf = append(fragBuf[:0], payload...)
 				inFrag = true
 				continue
 			}
-			if op == wsOpBinary && !s.deliverFromClient(c, payload) {
-				goodbye = true // past its reliable inbox cap: end the session so its reliable stream never resumes with a gap
-				return
+			if op == wsOpBinary {
+				if (rsv & wsRSV1) != 0 {
+					inflated, decErr := decompressWSMessage(payload, maxInflated)
+					if decErr != nil {
+						s.mu.Lock()
+						s.inbox.refuseDecompression()
+						s.mu.Unlock()
+						goodbye = true
+						return
+					}
+					payload = inflated
+				}
+				if !s.deliverFromClient(c, payload) {
+					goodbye = true // past its reliable inbox cap: end the session so its reliable stream never resumes with a gap
+					return
+				}
 			}
 		case wsOpContinuation:
 			if !inFrag {
@@ -1099,14 +1297,28 @@ func (s *WebSocketServer) readClientLoop(c *wsClientConn) {
 			fragBuf = append(fragBuf, payload...)
 			if fin {
 				if fragOp == wsOpBinary {
-					cp := make([]byte, len(fragBuf))
-					copy(cp, fragBuf)
-					if !s.deliverFromClient(c, cp) {
+					var msg []byte
+					if fragCompressed {
+						inflated, decErr := decompressWSMessage(fragBuf, maxInflated)
+						if decErr != nil {
+							s.mu.Lock()
+							s.inbox.refuseDecompression()
+							s.mu.Unlock()
+							goodbye = true
+							return
+						}
+						msg = inflated
+					} else {
+						msg = make([]byte, len(fragBuf))
+						copy(msg, fragBuf)
+					}
+					if !s.deliverFromClient(c, msg) {
 						goodbye = true
 						return
 					}
 				}
 				fragBuf = fragBuf[:0]
+				fragCompressed = false
 				inFrag = false
 			}
 		}

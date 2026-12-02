@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net/url"
@@ -309,12 +310,29 @@ func load(data []byte, resolver BufferResolver) (*Document, []byte, error) {
 			extTextureTransform, extMaterialsVariants, "KHR_mesh_quantization",
 			extDraco, extMeshoptEXT, extMeshoptKHR, ExtMOZLightmap, ExtLightmap:
 		default:
-			// Loading without it would silently substitute zeros or defaults for the data the extension supplies (basisu, other compression…).
-			return nil, jsonData, loaderr.Errorf(loaderr.Path("extensionsRequired", i), "export the model without this extension, such as without Basis Universal (KHR_texture_basisu) texture compression", "required extension %q is not supported", ext)
+			// Loading without it would silently substitute zeros or defaults for the data the extension supplies (other texture or mesh compression…).
+			return nil, jsonData, loaderr.Errorf(loaderr.Path("extensionsRequired", i), "export the model without this required extension", "required extension %q is not supported", ext)
 		}
 	}
 
 	return doc, jsonData, nil
+}
+
+// readBoundedFS reads path from fsys, refusing files larger than limit bytes so untrusted external URIs cannot trigger unbounded allocations.
+func readBoundedFS(fsys fs.FS, path string, limit int64) ([]byte, error) {
+	f, err := fsys.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("gltf: external file %q exceeds %d byte limit", path, limit)
+	}
+	return data, nil
 }
 
 // LoadFS loads a .gltf or .glb file at path from fsys, automatically resolving
@@ -335,14 +353,14 @@ func LoadFS(fsys fs.FS, path string) (*Document, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gltf: invalid URI %q: %w", uri, err)
 		}
-		if strings.HasPrefix(unescaped, "/") || strings.Contains(unescaped, "://") {
+		if strings.HasPrefix(unescaped, "/") || strings.Contains(unescaped, ":") || strings.Contains(unescaped, `\`) {
 			return nil, fmt.Errorf("gltf: external URI %q is not a relative path", uri)
 		}
 		joined := pathpkg.Clean(pathpkg.Join(baseDir, unescaped))
-		if joined == ".." || strings.HasPrefix(joined, "../") {
+		if joined == ".." || strings.HasPrefix(joined, "../") || joined == "." || !fs.ValidPath(joined) {
 			return nil, fmt.Errorf("gltf: URI %q escapes filesystem root", uri)
 		}
-		return fs.ReadFile(fsys, joined)
+		return readBoundedFS(fsys, joined, int64(maxLoadDecodedBytes))
 	}
 	doc, err := Load(data, resolver)
 	return doc, loaderr.WithFile(err, path)
@@ -421,8 +439,11 @@ func decodeDataURI(uri string) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("gltf: malformed data URI (missing comma)")
 	}
-	isBase64 := strings.HasSuffix(meta, ";base64") || strings.EqualFold(meta, "base64")
+	isBase64 := strings.HasSuffix(strings.ToLower(meta), ";base64") || strings.EqualFold(meta, "base64")
 	if isBase64 {
+		if uint64(base64.StdEncoding.DecodedLen(len(payload))) > maxLoadDecodedBytes {
+			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
+		}
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
 			// Fallback for unpadded base64 payloads.
@@ -431,7 +452,13 @@ func decodeDataURI(uri string) ([]byte, error) {
 				return nil, fmt.Errorf("gltf: decode base64 data URI: %w", err)
 			}
 		}
+		if uint64(len(decoded)) > maxLoadDecodedBytes {
+			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
+		}
 		return decoded, nil
+	}
+	if uint64(len(payload)) > maxLoadDecodedBytes {
+		return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
 	}
 	unescaped, err := url.PathUnescape(payload)
 	if err != nil {
@@ -703,6 +730,9 @@ func basisSource(exts map[string]json.RawMessage) (int, error) {
 	raw, ok := exts[extTextureBasisU]
 	if !ok {
 		return -1, nil
+	}
+	if !isJSONObject(raw) {
+		return -1, fmt.Errorf("gltf: %s must be a JSON object with an integer source", extTextureBasisU)
 	}
 	var ext struct {
 		Source *int `json:"source"`

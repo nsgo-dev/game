@@ -1,6 +1,7 @@
 package assetcheck
 
 import (
+	"fmt"
 	"io/fs"
 	"path"
 	"strconv"
@@ -16,7 +17,28 @@ type l10nIndex struct {
 	keys   map[string]bool
 }
 
-// checkCutscene checks the cutscene file at p: that cutscene.Parse accepts it, that its referenced video/audio files and scene file exist, that its actor and camera object IDs exist in the referenced scene, and that its dialogue line IDs exist in the project's localization string tables.
+type sceneObjInfo struct {
+	hasCamera bool
+	hasPath3D bool
+}
+
+type sceneCutsceneInfo struct {
+	version int
+	is3D    bool
+	objects map[string]sceneObjInfo
+}
+
+func cutsceneClipName(cl *cutscene.Clip, ci int) string {
+	if cl.ID != "" {
+		return cl.ID
+	}
+	if cl.Label != "" {
+		return cl.Label
+	}
+	return fmt.Sprintf("#%d", ci)
+}
+
+// checkCutscene checks the cutscene file at p: that cutscene.Parse accepts it, that its referenced video/audio files and scene file exist, that its actor, camera, useCamera and Path3D object IDs exist and match the scene's 2D/3D kind, and that its dialogue line IDs exist in the project's localization string tables.
 func (c *checker) checkCutscene(p string) {
 	c.report.Cutscenes++
 	data, ok := c.readFile(p)
@@ -44,10 +66,26 @@ func (c *checker) checkCutscene(p string) {
 		return
 	}
 
-	var objIDs map[string]bool
+	var sInfo *sceneCutsceneInfo
 	if doc.Scene != "" {
 		if scenePath, ok := c.fileRef(p, lineAt("scene"), proj, doc.Scene, "cutscene scene"); ok {
-			objIDs = c.loadSceneObjectIDs(scenePath, proj)
+			sInfo = c.loadSceneCutsceneInfo(scenePath, proj)
+		}
+	}
+
+	checkClipDim := func(tIdx, cIdx string, cl *cutscene.Clip, ci int) {
+		if sInfo == nil {
+			return
+		}
+		clipName := cutsceneClipName(cl, ci)
+		if cl.Action.Is3DOnly() {
+			if sInfo.version < 4 {
+				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "action"), "cutscene clip %q: 3D action %q requires a version 4+ 3D scene, but %q is version %d", clipName, cl.Action, doc.Scene, sInfo.version)
+			} else if !sInfo.is3D {
+				c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "action"), "cutscene clip %q: 3D action %q cannot run in 2D scene %q", clipName, cl.Action, doc.Scene)
+			}
+		} else if cl.Action.Is2DOnly() && sInfo.is3D {
+			c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "action"), "cutscene clip %q: 2D action %q cannot run in 3D scene %q", clipName, cl.Action, doc.Scene)
 		}
 	}
 
@@ -57,14 +95,46 @@ func (c *checker) checkCutscene(p string) {
 		tIdx := strconv.Itoa(ti)
 		switch tr.Kind {
 		case cutscene.TrackActor:
-			if objIDs != nil && !objIDs[tr.Target] {
-				c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene actor target %q: scene %q has no object %q", tr.Target, doc.Scene, tr.Target)
+			if sInfo != nil {
+				if _, ok := sInfo.objects[tr.Target]; !ok {
+					c.problem(p, lineAt("tracks", tIdx, "target"), "cutscene actor target %q: scene %q has no object %q", tr.Target, doc.Scene, tr.Target)
+				}
+			}
+			for ci := range tr.Clips {
+				cl := &tr.Clips[ci]
+				cIdx := strconv.Itoa(ci)
+				checkClipDim(tIdx, cIdx, cl, ci)
+				if cl.Path != "" && sInfo != nil {
+					clipName := cutsceneClipName(cl, ci)
+					obj, exists := sInfo.objects[cl.Path]
+					if !exists {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "path"), "cutscene clip %q: path %q: scene %q has no object %q", clipName, cl.Path, doc.Scene, cl.Path)
+					} else if !obj.hasPath3D {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "path"), "cutscene clip %q: path %q in scene %q is not a Path3D object", clipName, cl.Path, doc.Scene)
+					}
+				}
 			}
 		case cutscene.TrackCamera:
 			for ci := range tr.Clips {
 				cl := &tr.Clips[ci]
-				if cl.Target != "" && objIDs != nil && !objIDs[cl.Target] {
-					c.problem(p, lineAt("tracks", tIdx, "clips", strconv.Itoa(ci), "target"), "cutscene camera target %q: scene %q has no object %q", cl.Target, doc.Scene, cl.Target)
+				cIdx := strconv.Itoa(ci)
+				checkClipDim(tIdx, cIdx, cl, ci)
+				if cl.Target != "" && sInfo != nil {
+					obj, exists := sInfo.objects[cl.Target]
+					if !exists {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene camera target %q: scene %q has no object %q", cl.Target, doc.Scene, cl.Target)
+					} else if cl.Action == cutscene.ActionUseCamera && !obj.hasCamera {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "target"), "cutscene clip %q: useCamera target %q in scene %q is not a 3D camera object", cutsceneClipName(cl, ci), cl.Target, doc.Scene)
+					}
+				}
+				if cl.Path != "" && sInfo != nil {
+					clipName := cutsceneClipName(cl, ci)
+					obj, exists := sInfo.objects[cl.Path]
+					if !exists {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "path"), "cutscene clip %q: path %q: scene %q has no object %q", clipName, cl.Path, doc.Scene, cl.Path)
+					} else if !obj.hasPath3D {
+						c.problem(p, lineAt("tracks", tIdx, "clips", cIdx, "path"), "cutscene clip %q: path %q in scene %q is not a Path3D object", clipName, cl.Path, doc.Scene)
+					}
 				}
 			}
 		case cutscene.TrackDialogue:
@@ -93,19 +163,19 @@ func (c *checker) checkCutscene(p string) {
 	}
 }
 
-// loadSceneObjectIDs returns the set of all object IDs in the scene at scenePath (resolving inherited and instanced scenes), or nil if the scene does not parse or resolve (which checkScene reports on the scene itself).
-func (c *checker) loadSceneObjectIDs(scenePath, proj string) map[string]bool {
-	if ids, ok := c.sceneObjs[scenePath]; ok {
-		return ids
+// loadSceneCutsceneInfo returns version, 2D/3D kind and object metadata for the scene at scenePath (resolving inherited and instanced scenes), or nil if the scene does not parse or resolve (which checkScene reports on the scene itself).
+func (c *checker) loadSceneCutsceneInfo(scenePath, proj string) *sceneCutsceneInfo {
+	if info, ok := c.sceneInfo[scenePath]; ok {
+		return info
 	}
 	data, err := fs.ReadFile(c.fsys, scenePath)
 	if err != nil {
-		c.sceneObjs[scenePath] = nil
+		c.sceneInfo[scenePath] = nil
 		return nil
 	}
 	doc, err := sceneformat.Parse(data)
 	if err != nil {
-		c.sceneObjs[scenePath] = nil
+		c.sceneInfo[scenePath] = nil
 		return nil
 	}
 	if doc.RefersToScenes() {
@@ -113,27 +183,35 @@ func (c *checker) loadSceneObjectIDs(scenePath, proj string) map[string]bool {
 		if proj != "." {
 			sub, err := fs.Sub(c.fsys, proj)
 			if err != nil {
-				c.sceneObjs[scenePath] = nil
+				c.sceneInfo[scenePath] = nil
 				return nil
 			}
 			projectFS = sub
 		}
 		resolved, err := sceneformat.Resolve(doc, &sceneFiles{fsys: projectFS})
 		if err != nil {
-			c.sceneObjs[scenePath] = nil
+			c.sceneInfo[scenePath] = nil
 			return nil
 		}
 		doc = resolved
 	}
-	ids := make(map[string]bool)
+	objs := make(map[string]sceneObjInfo)
 	for li := range doc.Layers {
 		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
-			ids[o.ID] = true
+			objs[o.ID] = sceneObjInfo{
+				hasCamera: o.Camera != nil,
+				hasPath3D: o.Path3D != nil,
+			}
 			return true
 		})
 	}
-	c.sceneObjs[scenePath] = ids
-	return ids
+	info := &sceneCutsceneInfo{
+		version: doc.Version,
+		is3D:    cutscene.SceneIs3D(doc),
+		objects: objs,
+	}
+	c.sceneInfo[scenePath] = info
+	return info
 }
 
 // l10nForProject discovers and caches all YAML localization string tables (l10n.ParseYAML) under project root proj.

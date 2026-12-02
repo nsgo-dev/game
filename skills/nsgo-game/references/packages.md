@@ -26,9 +26,9 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/sprite` | Stable | Atlases (TexturePacker/Aseprite), frames, animations, sprites, effects and `Batch` drawing |
 | `game/pkg/tilemap` | Stable | 2D `Camera`, culled tilemaps, Tiled `.tmj` and LDtk loaders, per-tile collision shapes, animated tiles, raycasts |
 | `game/pkg/scene` | Stable | World/screen layers, parallax, hit testing, `DispatchPress`, scene stacks and transitions |
-| `game/pkg/sceneformat` | Experimental | Plain-text YAML `.scene.yaml` documents, validation, prefab resolution and `SpawnEntities` |
+| `game/pkg/sceneformat` | Experimental | Plain-text YAML `.scene.yaml` documents, validation, object `groups`, `BuiltScene.InGroup`/`BuiltObject.Find`, prefab resolution and `SpawnEntities` |
 | `game/pkg/motion` | Experimental | Deterministic, rate-independent 2D motion helpers (`Bullet`, `Sine`, `Rotate`, `Orbit`, `MoveTo`, `Wrap`, `Bound`, `DestroyOutside`, `Fade`, `Flash`) |
-| `game/pkg/entities` | Experimental | Generational ECS `World`, typed component stores, `Transform2D`/`Hierarchy2D`, `Prefab`, codecs |
+| `game/pkg/entities` | Experimental | Generational ECS `World`, typed component stores, indexed `Groups` (`InGroup`/`FirstInGroup`), `Transform2D`/`Hierarchy2D` navigation, `Prefab`, codecs |
 | `game/pkg/expr` | Stable | Deterministic expression language with typed game functions, parse-time type checking and node and depth cost limits |
 | `game/pkg/assets` | Experimental | Async per-scene asset groups, `Manager`, reactive loading progress, `LoadingScreen`, DLC manifests |
 | `game/pkg/resource` | Experimental | Shared YAML resources (materials, curves, gradients, clips, UI themes, physics materials) and `Library` |
@@ -60,7 +60,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/tilemap/tileshape` | Experimental | Tilemap collision geometry: a physics `TileGrid` view, slopes from Tiled per-tile shapes, merged outlines, static boxes and `lights2d` occluders |
 | `game/pkg/postfx` | Experimental | Chained Kage shader post-processing passes over the game frame |
 | `game/pkg/skeletal` | Experimental | 2D bone rigs, IK, skins and YAML rig definitions |
-| `game/pkg/cutscene` | Experimental | Skippable video and YAML timeline cutscenes (camera, actor, dialogue, sound and music tracks) |
+| `game/pkg/cutscene` | Experimental | Skippable video and 2D/3D YAML timeline cutscenes (2D & 3D camera shots/moves/orbit/dolly/useCamera with `blendOut`, actor moves & `anim3d` skeletal states, dialogue, sound and music tracks) |
 | `game/pkg/placeholder` | Experimental | CC0 prototyping pack (sprites, tiles, pixel font, sounds, glTF models) with import sidecars |
 
 ## Input, 2D physics, audio and UI
@@ -82,13 +82,13 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | --- | --- | --- |
 | `game/pkg/math3d` | Experimental | 3D vectors, matrices, quaternions, transforms, AABBs, rays and frustums |
 | `game/pkg/scene3d` | Experimental | 3D node tree, sockets/attachments, dynamic BVH, Orbit/FPS/ThirdPerson cameras, picking, decals |
-| `game/pkg/render3d` | Experimental | GPU mesh buffers, textures/samplers, culling, sorting, 0-alloc instancing, LODs, gizmos, trails, `RenderStats` |
+| `game/pkg/render3d` | Experimental | GPU mesh buffers, textures/samplers, culling, sorting, 0-alloc instancing, LODs, gizmos, trails, `RenderStats`, GPU debug groups, `FrameCapture` and live `Resources()` |
 | `game/pkg/scenemodel` | Experimental | Scene file objects drawn in 3D: built-in primitives (`mesh`) and glTF models (`model`, `modelNode`, `modelMesh`) with material overrides, built into a `scene3d` tree with bounds, and a lit, textured `Renderer` |
-| `game/pkg/anim3d` | Experimental | 3D pose state machines, 1D/2D blend spaces, bone masks, clip events, IK, root motion |
+| `game/pkg/anim3d` | Experimental | 3D pose state machines, 1D/2D blend spaces, bone masks, clip events, IK, skeleton modifier stack (look-at, two-bone/chain CCD & FABRIK IK with joint limits, foot placement), YAML graphs, root motion |
 | `game/pkg/physics3d` | Experimental | 3D rigid bodies, shapes, raycasts, sweeps and character movement |
 | `game/pkg/world3d` | Experimental | Heightmap terrain, 3D `GridMap`, foliage, floating-origin chunk streaming |
 | `game/pkg/world3d/csg` | Experimental | Pure-Go BSP CSG booleans (`union`, `intersection`, `subtract`), parametric shapes, polygon Depth/Spin/Path extrusion, `TriMeshCollider` and `.glb` baking |
-| `game/pkg/pathfind3d` | Experimental | Multi-level 3D navmeshes with areas, off-mesh links and reusable queries, navigation agents, tiled meshes with dynamic obstacles streamed with `world3d` chunks |
+| `game/pkg/pathfind3d` | Experimental | Multi-level 3D navmeshes with areas, off-mesh links and reusable queries, `NavAgent` / `NavCrowd` (ORCA + boundary walls + surface separation), tiled meshes with dynamic obstacles streamed with `world3d` chunks |
 | `game/pkg/pathfind3d/navbake3d` | Experimental | Navigation mesh baking from glTF, scenes, terrain, GridMaps and static colliders, one mesh per agent type, versioned YAML output, debug draw |
 | `game/pkg/voxel` | Experimental | Chunked 3D voxel worlds, greedy meshing, cross-chunk AO, DDA raycasting, YAML saves |
 | `game/pkg/gltf` | Experimental | glTF 2.0 (`.gltf`/`.glb`) loader for meshes, materials, skins and animations |
@@ -98,7 +98,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 
 | Package | Status | Purpose |
 | --- | --- | --- |
-| `game/pkg/ai` | Stable | Steering behaviors, ORCA avoidance, behavior trees, utility AI, GOAP, tactical queries and perception (sight, hearing, memory) |
+| `game/pkg/ai` | Stable | Steering behaviors, ORCA avoidance, 2D `NavCrowd`, behavior trees, utility AI, GOAP, tactical queries and perception (sight, hearing, memory) |
 | `game/pkg/ai/cover3d` | Experimental | `ai` cover points generated from the colliders of a `physics3d` world on the XZ plane |
 | `game/pkg/ai/perception3d` | Experimental | `ai` perception for 3D agents on `math3d.Vec3`, with `physics3d` line of sight |
 | `game/pkg/pathfind` | Stable | Grid `AStar`, HPA*, JPS, graph and waypoint search, 2D `NavMesh` with `NavAgent`, tiled meshes and budgeted path queues |
@@ -130,8 +130,9 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/inventory` | Experimental | YAML item catalogs, stacking containers, typed equipment slots and snapshots |
 | `game/pkg/ability` | Experimental | YAML ability sets and per-step `Caster` (costs, cooldowns, charges, cast/channel times) |
 | `game/pkg/cues` | Experimental | YAML cue mappings from gameplay tags to particles, sounds, shake, flash and animation, and a rollback-safe client `Player` |
+| `game/pkg/cues/cuefx` | Experimental | Client-side cue runner subscribing to `ability.Caster` and `stats.Sheet`, pooling `particles.Emitter` instances, and managing looping sounds, shake and flash |
 | `game/pkg/quest` | Experimental | YAML quest books with objectives, prerequisites, rewards and event-bus progression |
-| `game/pkg/loot` | Experimental | Nested weighted drop tables in YAML with guaranteed drops and hard/soft pity |
+| `game/pkg/loot` | Experimental | Nested weighted drop tables in YAML with guaranteed drops, hard/soft pity, and draft offer pools |
 | `game/pkg/rpgdata` | Experimental | Versioned RPG database YAML (single file or per-category files for classes, actors, skills, enemies, troops) with formula/table curves, cross-package ref validation, and `stats.Sheet`-backed `Progression` with `Snapshot`/`Restore` |
 | `game/pkg/vn` | Experimental | Visual novel presenter (YAML cast, portraits, typewriter text, choices, backlog, auto/skip) |
 | `game/pkg/idle` | Experimental | Big `Number` beyond float64, capped offline progress and localized formatting |
@@ -145,6 +146,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/netplay` | Experimental | Cross-target WebSocket/UDP/loopback transports, snapshot replication, lockstep/rollback |
 | `game/pkg/online/netplay/roomstate` | Experimental | Named room fields with owner/team/server views and deterministic JSON deltas of changed fields per viewer |
 | `game/pkg/online/netplay/wire` | Experimental | YAML wire message schemas (`*.wire.yaml`), integer-only `qfloat`/`fixed` quantization, bit packing and zero-allocation Go codec generation |
+| `game/pkg/online/netplay/worldsync` | Experimental | Replicates `entities.World` over `netplay` (`WorldReplicator`, `WorldMirror`, `Sync[T]`) with prefab table verification, layout/component codecs, interpolation, and per-component owner rules |
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/gameserver/loadtest` | Experimental | Headless network load-test bot runner (`Client`, `Load`, `Run`, `RunWith`, `Main`) over WebSocket and UDP with deterministic YAML reports and `/metrics` sampling |
@@ -176,7 +178,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/accounts/sqlitestore` | Experimental | SQLite store backend for `game/online/accounts` |
 | `game/pkg/online/accounts/sqlstore` | Experimental | Shared SQL helpers for `game/online/accounts` stores |
 | `game/pkg/online/accounts/storetest` | Experimental | Conformance test suite for `game/online/accounts` stores |
-| `game/pkg/online/backend` | Experimental | Embeddable mux: mounted online services plus authenticated compiled game RPCs at `POST /v1/rpc/{name}` |
+| `game/pkg/online/backend` | Experimental | Embeddable mux: mounted online services plus authenticated compiled game RPCs at `POST /v1/rpc/{name}`, optional RPC CORS (`AllowedOrigins`), and bounded per-client rate limiting with separate guest-creation limits |
 | `game/pkg/online/cloudsave` | Experimental | Self-hosted HTTPS cloud save service behind `liveops.CloudSync` |
 | `game/cmd/cloudsaved` | Experimental | Self-hosted cloud save daemon |
 | `game/pkg/online/cloudsave/pgstore` | Experimental | PostgreSQL store backend for `game/online/cloudsave` |
@@ -238,6 +240,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/datatable/datatablewatch` | Experimental | Hot reload of `datatable.Table` through a `tooling/hotreload` watcher |
 | `game/pkg/importsettings` | Experimental | `<asset>.import.yaml` sidecar parser and encoder |
 | `game/pkg/jsonschema` | Experimental | JSON Schema builder and validator with JSON Pointer error paths |
+| `game/pkg/jsonschema/sourcedocs` | Experimental | Go source doc-comment extractor for `jsonschema.Options.Docs` (kept out of runtime builds) |
 | `game/pkg/ktx2` | Experimental | KTX2 texture encoder (BC1, BC3, ETC2, RGBA8, mipmaps, sRGB) |
 | `game/pkg/tooling/assetbuild` | Experimental | Incremental asset pipeline driven by `game.yaml` |
 | `game/pkg/tooling/assetcheck` | Experimental | Validator for scenes, Tiled/LDtk maps, atlases and file references |

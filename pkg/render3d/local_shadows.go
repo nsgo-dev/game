@@ -660,6 +660,7 @@ type localShadowResources struct {
 	casterLayout *gpu.BindGroupLayout
 	casterGroup  *gpu.BindGroup
 	depthPipe    *gpu.Pipeline
+	tracked      trackedResourceSet
 }
 
 // newLocalShadowResources creates a width x height Depth32Float target, its comparison sampler and sampling bind group, a uniformSize uniform buffer, a casterSlots-slot dynamic-offset caster buffer and the depth-only caster pipeline.
@@ -715,6 +716,9 @@ func newLocalShadowResources(cx *core.Scope, dev *gpu.Device, label string, widt
 	}); err != nil {
 		return fail(err)
 	}
+	r.tracked.addRenderTarget(cx, label+".depth", "shadow_map", width, height, gpu.FormatUndefined, gpu.FormatDepth32Float, 1)
+	r.tracked.add(cx, GPUResource{Label: label + ".uniform", Kind: GPUResourceBuffer, Bytes: r.uniformBuf.Size(), Owner: "shadow_map"})
+	r.tracked.add(cx, GPUResource{Label: label + ".casters", Kind: GPUResourceBuffer, Bytes: r.casterBuf.Size(), Owner: "shadow_map"})
 	if r.layout, err = dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
 		Label: label + ".layout",
 		Entries: []gpu.BindGroupLayoutEntry{
@@ -792,6 +796,7 @@ func (r *localShadowResources) valid() bool {
 }
 
 func (r *localShadowResources) close() error {
+	r.tracked.release()
 	var err error
 	closeOne := func(c interface{ Close() error }) {
 		err = errors.Join(err, c.Close())
@@ -984,6 +989,7 @@ func (s *SpotShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPassTarget
 	if pass == nil {
 		return nil
 	}
+	insertPassDebugMarker(pass, "render3d.shadow.spot")
 	s.passDev = dev
 	s.casterSlot = 0
 	r := s.cfg.Resolution
@@ -1213,6 +1219,7 @@ func (p *PointShadowMap) BeginFacePass(dev *gpu.Device, target ShadowPassTarget,
 	if pass == nil {
 		return nil
 	}
+	insertPassDebugMarker(pass, fmt.Sprintf("render3d.shadow.point.face%d", face))
 	p.passDev = dev
 	p.activeFace = face
 	p.faceSlot[face] = 0

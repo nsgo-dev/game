@@ -383,6 +383,9 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 	isGPUTab := core.NewMemo(cx, func() bool {
 		return snap.Get().Metric == MetricGPU
 	})
+	isFrameDebugTab := core.NewMemo(cx, func() bool {
+		return snap.Get().Metric == MetricFrameDebug
+	})
 
 	return core.Show{
 		When: open.Get,
@@ -410,7 +413,7 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								Direction:      core.Row,
 								AlignItems:     core.AlignCenter,
 								JustifyContent: core.JustifyCenter,
-								Padding:        core.Symmetric(0, 12),
+								Padding:        core.Symmetric(0, 10),
 								CornerRadius:   6,
 								Background:     bg,
 								BorderWidth:    1,
@@ -581,16 +584,16 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 					Role:   core.RoleRegion,
 					Label:  st.host.T("profiler.title"),
 					Style: st.host.DockedStyle(cx, core.Style{
-						Height:      core.Pt(300),
+						Height:      core.Pt(320),
 						FlexShrink:  core.NoShrink,
 						Background:  p.Panel,
 						Borders:     core.Edges{Top: 1},
 						BorderColor: p.Line,
-						Padding:     core.Symmetric(12, 16),
-						Gap:         12,
+						Padding:     core.Symmetric(10, 14),
+						Gap:         8,
 					}),
 					Children: []core.Node{
-						// Top bar: title, connection pill, metric tabs, Reset, Export Trace, Close.
+						// Top bar row 1: title, connection pill, and profiler actions.
 						core.View{
 							Style: core.Style{
 								Direction:  core.Row,
@@ -657,14 +660,6 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 										},
 									},
 								},
-								core.View{Style: core.Style{Width: core.Pt(8)}},
-								metricTab("profiler-tab-frame", MetricFrame),
-								metricTab("profiler-tab-gpu", MetricGPU),
-								metricTab("profiler-tab-fps", MetricFPS),
-								metricTab("profiler-tab-gc", MetricAllocsGC),
-								metricTab("profiler-tab-memory", MetricMemory),
-								metricTab("profiler-tab-monitors", MetricMonitors),
-								metricTab("profiler-tab-profiles", MetricProfiles),
 								core.View{Style: core.Style{FlexGrow: 1}},
 								actionButton(
 									p,
@@ -723,11 +718,33 @@ func PanelView(cx *core.Scope, st *State, rev *core.Signal[uint64]) core.Node {
 								),
 							},
 						},
+						// Top bar row 2: metric tabs.
+						core.View{
+							Style: core.Style{
+								Direction:  core.Row,
+								AlignItems: core.AlignCenter,
+								Height:     core.Pt(28),
+								Gap:        6,
+							},
+							Children: []core.Node{
+								metricTab("profiler-tab-frame", MetricFrame),
+								metricTab("profiler-tab-gpu", MetricGPU),
+								metricTab("profiler-tab-frame-debug", MetricFrameDebug),
+								metricTab("profiler-tab-fps", MetricFPS),
+								metricTab("profiler-tab-gc", MetricAllocsGC),
+								metricTab("profiler-tab-memory", MetricMemory),
+								metricTab("profiler-tab-monitors", MetricMonitors),
+								metricTab("profiler-tab-profiles", MetricProfiles),
+							},
+						},
 						// Main body: either the full-width sampled CPU/heap functions view (Profiles tab)
 						// or the split charts + KPIs + zones/monitors view.
 						core.Dynamic(func(cx *core.Scope) core.Node {
 							if isProfilesTab.Get() {
 								return profilesMainView(cx, st, p, snap)
+							}
+							if isFrameDebugTab.Get() {
+								return frameDebugMainView(cx, st, p, snap)
 							}
 							return core.View{
 								Style: core.Style{
@@ -1082,6 +1099,8 @@ func metricLabel(st *State, m Metric) string {
 		return st.host.T("profiler.metric.profiles")
 	case MetricGPU:
 		return st.host.T("profiler.metric.gpu")
+	case MetricFrameDebug:
+		return st.host.T("profiler.metric.frameDebug")
 	default:
 		return m.String()
 	}
@@ -2650,6 +2669,11 @@ func snapshotsEqual(a, b Snapshot) bool {
 		a.ProfileSortColumn != b.ProfileSortColumn ||
 		a.ProfileSortDesc != b.ProfileSortDesc ||
 		a.GPUTimingSupported != b.GPUTimingSupported ||
+		a.FrameCaptureSeq != b.FrameCaptureSeq ||
+		a.FrameCaptureError != b.FrameCaptureError ||
+		a.FrameSelectedPass != b.FrameSelectedPass ||
+		a.FrameSelectedDraw != b.FrameSelectedDraw ||
+		a.FrameMaxDraws != b.FrameMaxDraws ||
 		len(a.Frames) != len(b.Frames) ||
 		len(a.Monitors) != len(b.Monitors) ||
 		!slices.Equal(a.Zones, b.Zones) ||

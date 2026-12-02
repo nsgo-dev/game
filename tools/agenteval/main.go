@@ -1,4 +1,4 @@
-// Command agenteval runs fixed evaluation tasks for the game layer: in reference mode it grades the hand-written reference solutions as an API regression suite, in command mode it runs an external agent command on each task's starter workspace, and in agent mode it runs a built-in tool-calling coding agent against the staged docs, skill, and MCP config, reporting a score (0..100) per task in Markdown and optional JSON.
+// Command agenteval runs fixed evaluation tasks for the game layer: in reference mode it grades the hand-written reference solutions as an API regression suite, in command mode it runs an external agent command on each task's starter workspace, in agent mode it runs a built-in tool-calling coding agent against the staged docs, skill, and MCP config, and in editor mode it boots a headless editor with in-memory editormcp and grades the pending turn or review, reporting a score (0..100) per task in Markdown and optional JSON.
 //
 //	go run ./tools/agenteval
 //	go run ./tools/agenteval -out report.json -markdown-out summary.md -summary "$GITHUB_STEP_SUMMARY"
@@ -36,14 +36,14 @@ func runCLI(args []string) error {
 
 	fs := flag.NewFlagSet("agenteval", flag.ContinueOnError)
 	var (
-		mode               = fs.String("mode", ModeReference, "evaluation mode: reference, command, or agent")
+		mode               = fs.String("mode", ModeReference, "evaluation mode: reference, command, agent, or editor")
 		agentCmd           = fs.String("agent-cmd", "", "shell command executed per task when -mode=command (defaults to $AGENT_EVAL_COMMAND)")
-		agentProvider      = fs.String("agent-provider", "", "LLM provider for -mode=agent: auto, anthropic, or openai (defaults to $AGENT_EVAL_PROVIDER or auto)")
-		agentModel         = fs.String("agent-model", "", "model name for -mode=agent or -mode=command (defaults to $AGENT_EVAL_MODEL or provider default)")
-		agentBaseURL       = fs.String("agent-base-url", "", "API base URL override for -mode=agent (defaults to $AGENT_EVAL_BASE_URL)")
-		agentMaxTurns      = fs.Int("agent-max-turns", 0, "maximum model turns per task in -mode=agent (0 uses $AGENT_EVAL_MAX_TURNS or 25)")
+		agentProvider      = fs.String("agent-provider", "", "LLM provider for -mode=agent or -mode=editor: auto, anthropic, or openai (defaults to $AGENT_EVAL_PROVIDER or auto)")
+		agentModel         = fs.String("agent-model", "", "model name for -mode=agent, -mode=editor, or -mode=command (defaults to $AGENT_EVAL_MODEL or provider default)")
+		agentBaseURL       = fs.String("agent-base-url", "", "API base URL override for -mode=agent or -mode=editor (defaults to $AGENT_EVAL_BASE_URL)")
+		agentMaxTurns      = fs.Int("agent-max-turns", 0, "maximum model turns per task in -mode=agent or -mode=editor (0 uses $AGENT_EVAL_MAX_TURNS or 25)")
 		agentVersion       = fs.String("agent-version", "", "optional agent CLI version stamp override (defaults to $AGENT_EVAL_AGENT_VERSION or auto-detected)")
-		skipIfUnconfigured = fs.Bool("skip-if-unconfigured", false, "write a skipped report and exit 0 when -mode=agent or -mode=command lacks credentials or a command")
+		skipIfUnconfigured = fs.Bool("skip-if-unconfigured", false, "write a skipped report and exit 0 when -mode=agent, -mode=editor, or -mode=command lacks credentials or a command")
 		tasksDir           = fs.String("tasks-dir", "", "directory containing versioned task YAML files (defaults to tools/agenteval/tasks)")
 		taskFilter         = fs.String("task", "", "comma-separated list of task IDs to run (default: all)")
 		minScore           = fs.Int("min-score", -1, "override minimum passing score per task (0..100; -1 uses each task's threshold)")
@@ -53,7 +53,7 @@ func runCLI(args []string) error {
 		transcriptsDir     = fs.String("transcripts-dir", "", "optional directory to write scrubbed failing-trial transcripts")
 		summaryPath        = fs.String("summary", "", "optional path to append Markdown summary (defaults to $GITHUB_STEP_SUMMARY when set)")
 		timeout            = fs.Duration("timeout", 5*time.Minute, "per-task grading timeout (nsgo check and the MCP verification test)")
-		agentTimeout       = fs.Duration("agent-timeout", 15*time.Minute, "per-task agent budget in -mode=command or -mode=agent, separate from -timeout")
+		agentTimeout       = fs.Duration("agent-timeout", 15*time.Minute, "per-task agent budget in -mode=command, -mode=agent, or -mode=editor, separate from -timeout")
 		trials             = fs.Int("trials", 1, "independent trials per task")
 		comparePath        = fs.String("compare", "", "optional previous JSON report or JSONL history file to compare criterion pass states against the last comparable run")
 	)

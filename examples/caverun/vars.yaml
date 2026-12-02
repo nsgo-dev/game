@@ -1,0 +1,62 @@
+version: 1
+vars:
+  - name: max_hearts
+    kind: int
+    default: 3
+    min: 1
+    max: 9
+    doc: Starting and maximum player hearts.
+  - name: player_move_speed
+    kind: float
+    default: 98
+    min: 30
+    max: 260
+    doc: Explorer horizontal run speed in virtual points per second.
+  - name: player_ground_acc
+    kind: float
+    default: 960
+    min: 200
+    max: 2400
+    doc: Horizontal ground acceleration in virtual points per second squared.
+  - name: player_air_acc
+    kind: float
+    default: 680
+    min: 150
+    max: 2000
+    doc: Horizontal air control acceleration in virtual points per second squared.
+  - name: player_friction
+    kind: float
+    default: 1150
+    min: 200
+    max: 3000
+    doc: Ground stopping deceleration when no horizontal input is held.
+  - name: player_gravity
+    kind: float
+    default: 720
+    min: 200
+    max: 1600
+    doc: Downward gravity acceleration in virtual points per second squared.
+  - name: player_max_fall
+    kind: float
+    default: 320
+    min: 100
+    max: 700
+    doc: Maximum downward fall speed in virtual points per second.
+  - name: player_jump_vel
+    kind: float
+    default: -284
+    min: -520
+    max: -120
+    doc: Initial upward jump velocity in virtual points per second (negative is up).
+  - name: slime_speed_scale
+    kind: float
+    default: 1
+    min: 0.2
+    max: 3
+    doc: Multiplier applied to patrolling slime speeds.
+  - name: heart_clear_bonus
+    kind: int
+    default: 50
+    min: 0
+    max: 500
+    doc: Bonus score awarded per remaining heart on victory.

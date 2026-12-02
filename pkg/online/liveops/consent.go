@@ -253,6 +253,9 @@ type ConsentOptions struct {
 	Purposes []PurposeSpec
 	// GPC marks a browser Global Privacy Control signal as active, opting out every purpose with RespectsGPC.
 	GPC bool
+	// AgeGate, when set and in ChildMode, refuses AnalyticsPurpose, PersonalizationPurpose and
+	// MarketingPurpose across all regimes (including OptOut and previously granted records).
+	AgeGate *AgeGate
 	// Now provides the clock for ConsentRecord.At; time.Now is used when nil.
 	Now func() time.Time
 }
@@ -283,6 +286,8 @@ type Consent struct {
 	records      map[Purpose]ConsentRecord
 	corrupt      bool
 	gpc          bool
+	ageGate      *AgeGate
+	unsubAge     func()
 	now          func() time.Time
 	lastRaw      string
 	hasLastRaw   bool
@@ -359,13 +364,69 @@ func NewConsentWithOptions(opts ConsentOptions) *Consent {
 		purposeIndex: index,
 		records:      map[Purpose]ConsentRecord{},
 		gpc:          opts.GPC,
+		ageGate:      opts.AgeGate,
 		now:          opts.Now,
 	}
 	c.loadInitialLocked()
 	if opts.GPC && !c.corrupt {
 		_, _ = c.applyGPCLocked()
 	}
+	if opts.AgeGate != nil {
+		c.unsubAge = opts.AgeGate.OnChange(func(_ AgeBand, childMode bool) {
+			if !childMode {
+				return
+			}
+			c.mu.Lock()
+			var restricted []Purpose
+			for _, spec := range c.purposes {
+				if isChildRestrictedPurpose(spec.Purpose) {
+					restricted = append(restricted, spec.Purpose)
+				}
+			}
+			listeners := slices.Clone(c.listeners)
+			c.mu.Unlock()
+			for _, p := range restricted {
+				for _, l := range listeners {
+					l.fn(p, DeniedChoice)
+				}
+			}
+		})
+	}
 	return c
+}
+
+// Close unsubscribes any listener registered on ConsentOptions.AgeGate.
+func (c *Consent) Close() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	unsub := c.unsubAge
+	c.unsubAge = nil
+	c.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
+}
+
+func isChildRestrictedPurpose(p Purpose) bool {
+	switch p {
+	case AnalyticsPurpose, PersonalizationPurpose, MarketingPurpose:
+		return true
+	default:
+		return false
+	}
+}
+
+// ChildMode reports whether this Consent manager is linked to an AgeGate currently in child mode.
+func (c *Consent) ChildMode() bool {
+	return c != nil && c.ageGate != nil && c.ageGate.ChildMode()
+}
+
+// ChildRestricted reports whether purpose p is refused because child mode is currently active
+// (AnalyticsPurpose, PersonalizationPurpose and MarketingPurpose).
+func (c *Consent) ChildRestricted(p Purpose) bool {
+	return c.ChildMode() && isChildRestrictedPurpose(p)
 }
 
 func (c *Consent) nowUTC() time.Time {
@@ -554,10 +615,13 @@ func (c *Consent) validPurposeLocked(p Purpose) bool {
 func validChoice(v ConsentChoice) bool { return v >= UnknownChoice && v <= DeniedChoice }
 
 // Allowed reports whether data may be collected for p: the player's answer under the current
-// policy, or the regime's default without one. Any undeclared purpose or corrupt stored payload
-// fails closed and returns false.
+// policy, or the regime's default without one. Any undeclared purpose, corrupt stored payload, or
+// child-restricted purpose while AgeGate is in child mode fails closed and returns false.
 func (c *Consent) Allowed(p Purpose) bool {
 	if c == nil {
+		return false
+	}
+	if c.ChildRestricted(p) {
 		return false
 	}
 	c.mu.Lock()
@@ -582,16 +646,21 @@ func (c *Consent) allowedLocked(p Purpose) bool {
 }
 
 // Choice returns the player's recorded ConsentChoice for p under the current policy version,
-// or UnknownChoice when unanswered, under an older policy version, undeclared, or corrupt.
+// DeniedChoice when p is refused by child mode, or UnknownChoice when unanswered, under an older
+// policy version, undeclared, or corrupt.
 func (c *Consent) Choice(p Purpose) ConsentChoice {
 	if c == nil {
 		return UnknownChoice
 	}
+	childRestricted := c.ChildRestricted(p)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.syncFromStoreLocked()
 	if !c.validPurposeLocked(p) || c.corrupt {
 		return UnknownChoice
+	}
+	if childRestricted {
+		return DeniedChoice
 	}
 	r, ok := c.records[p]
 	if !ok || r.Policy != c.policy {
@@ -636,15 +705,17 @@ func (c *Consent) Snapshot() map[Purpose]ConsentRecord {
 }
 
 // RequiresPrompt reports whether the player must be asked about p: there is no answer, the stored
-// record is corrupt, or the recorded answer was made under another policy version.
+// record is corrupt, or the recorded answer was made under another policy version. Purposes
+// refused unconditionally by child mode do not require a prompt unless the stored record is corrupt.
 func (c *Consent) RequiresPrompt(p Purpose) bool {
 	if c == nil {
 		return true
 	}
+	childMode := c.ChildMode()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.syncFromStoreLocked()
-	return c.requiresPromptLocked(p, c.policy)
+	return c.requiresPromptLocked(p, c.policy, childMode)
 }
 
 // RequiresPromptForPolicy reports whether any declared purpose lacks an explicit answer under
@@ -653,6 +724,7 @@ func (c *Consent) RequiresPromptForPolicy(policyVersion string) bool {
 	if c == nil {
 		return true
 	}
+	childMode := c.ChildMode()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.syncFromStoreLocked()
@@ -660,7 +732,7 @@ func (c *Consent) RequiresPromptForPolicy(policyVersion string) bool {
 		return true
 	}
 	for _, spec := range c.purposes {
-		if c.requiresPromptLocked(spec.Purpose, policyVersion) {
+		if c.requiresPromptLocked(spec.Purpose, policyVersion, childMode) {
 			return true
 		}
 	}
@@ -672,6 +744,7 @@ func (c *Consent) NeedsPrompt() bool {
 	if c == nil {
 		return true
 	}
+	childMode := c.ChildMode()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.syncFromStoreLocked()
@@ -679,16 +752,19 @@ func (c *Consent) NeedsPrompt() bool {
 		return true
 	}
 	for _, spec := range c.purposes {
-		if c.requiresPromptLocked(spec.Purpose, c.policy) {
+		if c.requiresPromptLocked(spec.Purpose, c.policy, childMode) {
 			return true
 		}
 	}
 	return false
 }
 
-func (c *Consent) requiresPromptLocked(p Purpose, policyVersion string) bool {
+func (c *Consent) requiresPromptLocked(p Purpose, policyVersion string, childMode bool) bool {
 	if !c.validPurposeLocked(p) || c.corrupt {
 		return true
+	}
+	if childMode && isChildRestrictedPurpose(p) {
+		return false
 	}
 	r, ok := c.records[p]
 	return !ok || r.Policy != policyVersion || r.Choice == UnknownChoice
@@ -704,17 +780,23 @@ func (c *Consent) Set(p Purpose, v ConsentChoice, source string) error {
 }
 
 // SetAll atomically validates and records choices for one or more purposes under the current policy
-// with a single storage write. If any entry is invalid, nothing is modified.
+// with a single storage write. If any entry is invalid, nothing is modified. Granting a purpose
+// refused by child mode (analytics, personalization, marketing) returns ErrChildModeRestricted.
 func (c *Consent) SetAll(choices map[Purpose]ConsentChoice, source string) error {
 	if c == nil || len(choices) == 0 || source == "" {
 		return ErrInvalidConsentRecord
 	}
+	childMode := c.ChildMode()
 	c.mu.Lock()
 	c.syncFromStoreLocked()
 	for p, v := range choices {
 		if !c.validPurposeLocked(p) || !validChoice(v) {
 			c.mu.Unlock()
 			return ErrInvalidConsentRecord
+		}
+		if childMode && isChildRestrictedPurpose(p) && v == GrantedChoice {
+			c.mu.Unlock()
+			return ErrChildModeRestricted
 		}
 	}
 

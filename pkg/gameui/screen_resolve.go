@@ -172,6 +172,7 @@ func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any) (ScreenNodeDoc
 		for i := range inst.Nodes {
 			instNodes[i] = cloneScreenNode(inst.Nodes[i])
 		}
+		prefixScreenNodeGroups(instNodes, n.ID+"/")
 		if len(n.Overrides) > 0 {
 			byID := make(map[string]*ScreenNodeDoc, count)
 			indexScreenNodes(instNodes, byID)
@@ -191,8 +192,16 @@ func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any) (ScreenNodeDoc
 				if err := validateScreenOverrideForType(n.ID, targetID, target.Type, ov, ovPath); err != nil {
 					return ScreenNodeDoc{}, err
 				}
+				prevMin, prevMax := target.Min, target.Max
 				ov.applyTo(target)
-				if _, err := validateScreenNodeFields(target, target.Type, ovPath, 1, deviceClassFilter{}, nil); err != nil {
+				if nodeSupportsRange(target.Type) && target.Min == 0 && target.Max == 0 && ((ov.Max != nil && prevMax != 0) || (ov.Min != nil && prevMin != 0)) {
+					badField := "max"
+					if ov.Max == nil {
+						badField = "min"
+					}
+					return ScreenNodeDoc{}, loaderr.Errorf(ovPath(badField), "set max greater than min", "gameui: node %q override %q range [%v, %v] requires min < max", n.ID, targetID, target.Min, target.Max)
+				}
+				if _, err := validateScreenNodeFields(target, target.Type, ovPath, 1, deviceClassFilter{}, nil, nil); err != nil {
 					return ScreenNodeDoc{}, err
 				}
 			}
@@ -226,7 +235,7 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		return loaderr.Errorf(ovPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, and action_bar nodes support spacing", "gameui: node %q override %q of type %q does not support spacing", nodeID, targetID, effType)
 	}
 	if ov.TextKey != nil && !nodeSupportsText(effType) {
-		return loaderr.Errorf(ovPath("textKey"), "remove textKey; only label, button, and touch_button nodes support textKey", "gameui: node %q override %q of type %q does not support textKey", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("textKey"), "remove textKey; only label, button, touch_button, progress_bar, slider, and toggle nodes support textKey", "gameui: node %q override %q of type %q does not support textKey", nodeID, targetID, effType)
 	}
 	if ov.PlaceholderKey != nil && effType != NodeTextField {
 		return loaderr.Errorf(ovPath("placeholderKey"), "remove placeholderKey; only text_field nodes support placeholderKey", "gameui: node %q override %q of type %q does not support placeholderKey", nodeID, targetID, effType)
@@ -241,10 +250,10 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		return loaderr.Errorf(ovPath("messageKey"), "remove messageKey; it belongs on controller_reconnect nodes", "gameui: node %q override %q of type %q does not support messageKey", nodeID, targetID, effType)
 	}
 	if ov.FocusOrder != nil && !nodeSupportsFocusOrder(effType) {
-		return loaderr.Errorf(ovPath("focusOrder"), "remove focusOrder; only button, touch_button, and text_field nodes support focusOrder", "gameui: node %q override %q of type %q does not support focusOrder", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, and toggle nodes support focusOrder", "gameui: node %q override %q of type %q does not support focusOrder", nodeID, targetID, effType)
 	}
 	if ov.TouchHitSize != nil && !nodeSupportsTouchHitSize(effType) {
-		return loaderr.Errorf(ovPath("touchHitSize"), "remove touchHitSize; only button, touch_stick, and touch_button nodes support touchHitSize", "gameui: node %q override %q of type %q does not support touchHitSize", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("touchHitSize"), "remove touchHitSize; only button, touch_stick, touch_button, slider, and toggle nodes support touchHitSize", "gameui: node %q override %q of type %q does not support touchHitSize", nodeID, targetID, effType)
 	}
 	if ov.Sprite != nil && !nodeSupportsSprite(effType) {
 		return loaderr.Errorf(ovPath("sprite"), "remove sprite; only sprite_row and image nodes support sprite", "gameui: node %q override %q of type %q does not support sprite", nodeID, targetID, effType)
@@ -265,10 +274,39 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		{"under", ov.Under != nil},
 		{"progress", ov.Progress != nil},
 		{"over", ov.Over != nil},
-		{"value", ov.Value != nil},
 	} {
 		if layer.set && !nodeSupportsImageProgress(effType) {
 			return loaderr.Errorf(ovPath(layer.name), fmt.Sprintf("remove %s; only image_progress nodes support %s", layer.name, layer.name), "gameui: node %q override %q of type %q does not support %s", nodeID, targetID, effType, layer.name)
+		}
+	}
+	for _, rf := range []struct {
+		name string
+		set  bool
+	}{
+		{"min", ov.Min != nil},
+		{"max", ov.Max != nil},
+		{"value", ov.Value != nil},
+	} {
+		if rf.set && !nodeSupportsRange(effType) {
+			return loaderr.Errorf(ovPath(rf.name), fmt.Sprintf("remove %s; only image_progress, progress_bar, and slider nodes support %s", rf.name, rf.name), "gameui: node %q override %q of type %q does not support %s", nodeID, targetID, effType, rf.name)
+		}
+	}
+	if ov.Step != nil && effType != NodeSlider {
+		return loaderr.Errorf(ovPath("step"), "remove step; only slider nodes support step", "gameui: node %q override %q of type %q does not support step", nodeID, targetID, effType)
+	}
+	if ov.FillColor != nil && effType != NodeProgressBar {
+		return loaderr.Errorf(ovPath("fillColor"), "remove fillColor; only progress_bar nodes support fillColor", "gameui: node %q override %q of type %q does not support fillColor", nodeID, targetID, effType)
+	}
+	for _, tf := range []struct {
+		name string
+		set  bool
+	}{
+		{"style", ov.Style != nil},
+		{"checked", ov.Checked != nil},
+		{"group", ov.Group != nil},
+	} {
+		if tf.set && effType != NodeToggle {
+			return loaderr.Errorf(ovPath(tf.name), fmt.Sprintf("remove %s; only toggle nodes support %s", tf.name, tf.name), "gameui: node %q override %q of type %q does not support %s", nodeID, targetID, effType, tf.name)
 		}
 	}
 	for _, ts := range []struct {
@@ -365,8 +403,29 @@ func (ov *ScreenNodeOverride) applyTo(n *ScreenNodeDoc) {
 	if ov.Over != nil {
 		n.Over = *ov.Over
 	}
+	if ov.Min != nil {
+		n.Min = *ov.Min
+	}
+	if ov.Max != nil {
+		n.Max = *ov.Max
+	}
+	if ov.Step != nil {
+		n.Step = *ov.Step
+	}
 	if ov.Value != nil {
 		n.Value = *ov.Value
+	}
+	if ov.FillColor != nil {
+		n.FillColor = *ov.FillColor
+	}
+	if ov.Style != nil {
+		n.Style = *ov.Style
+	}
+	if ov.Checked != nil {
+		n.Checked = *ov.Checked
+	}
+	if ov.Group != nil {
+		n.Group = *ov.Group
 	}
 	if ov.FontSize != nil {
 		n.FontSize = *ov.FontSize
@@ -437,6 +496,17 @@ func prefixScreenNodeIDs(nodes []ScreenNodeDoc, prefix string) {
 		nodes[i].ID = prefix + nodes[i].ID
 		if len(nodes[i].Children) > 0 {
 			prefixScreenNodeIDs(nodes[i].Children, prefix)
+		}
+	}
+}
+
+func prefixScreenNodeGroups(nodes []ScreenNodeDoc, prefix string) {
+	for i := range nodes {
+		if nodes[i].Group != "" {
+			nodes[i].Group = prefix + nodes[i].Group
+		}
+		if len(nodes[i].Children) > 0 {
+			prefixScreenNodeGroups(nodes[i].Children, prefix)
 		}
 	}
 }

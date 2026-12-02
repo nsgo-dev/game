@@ -662,6 +662,7 @@ func sceneInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 		},
 		roomsSceneSection(cx, ed, rev, disabled, sectionHeader, fieldRow),
 	}
+	nodes = append(nodes, sceneDeclaredParametersSection(cx, ed, rev, disabled)...)
 
 	return core.View{
 		TestID:   "inspector-scene",

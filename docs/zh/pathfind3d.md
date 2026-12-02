@@ -167,8 +167,33 @@ group.Step(dt)
 - **局部走廊修复与多层高度隔离**：`NavAgent` 优先检查通过共享边相连的邻居，确保桥面上的智能体不会误吸到下方地面；被推离走廊（`SetPosition`）、目标移至邻近多边形或所经瓦片重建时，在 `MaxRepairDepth`（默认 2）跳范围内局部修复走廊，无需执行完整 A* 重规划。
 - **动态与流式 `TiledNavMesh` 集成**：`NewNavAgentTiled`、`SetTiledMesh` 与 `NavAgentGroup.AddTiled` 保存带盐值的 `NavPolyRef` 走廊（`CorridorRefs`），并仅为走廊经过的瓦片（以及此前因阻挡而绕行的瓦片，以便障碍物移除后重新缩短路径）注册按瓦片索引的 `WatchPath`。仅经过变更瓦片的智能体会校验走廊：在首个失效引用处截断，先尝试在 `MaxRepairDepth` 跳内局部修复，无法修复时再交由 `NavAgentGroup` 的预算排队重规划。脚下多边形被挖空时，智能体会在 `RecoveryRadius`（默认 `max(Radius*4, ArrivalRadius, 2)`）内吸附到最近的可行走表面，超出半径则报告 `NavAgentUnreachable`；前方瓦片卸载时，智能体会停在已加载瓦片边缘，瓦片重新流式载入后自动恢复。离开长期存在的 `TiledNavMesh` 时调用 `Close` 释放监听器。
 - **节流与错峰规划**：`NavAgentGroup.Step(dt)` 按确定性轮询顺序（可选配合 `StaggerStride` 错峰）严格将每步完整 A* 重规划次数限制在 `MaxReplansPerStep` 以内，并自动感知导航网格变更（包含运行时区域/标志修改、离网连接以及被监听瓦片的更新）。
-- **外部避障速度**：`DesiredVelocity()` 返回 `Step` 本步要转向的 XZ 速度（空闲、不可达、已到达或正在穿越连接时为零），供 `ai.ORCASolver` 的 XZ 求解使用；`StepWithVelocity(v, dt)` 则让独立智能体改用选定的速度移动：`v.Y` 被忽略，因为高度跟随所走的表面；速度在 `MaxAcceleration` 限制下趋近、上限为 `MaxSpeed`，走廊修复、表面高度跟踪、连接穿越与到达判定与 `Step` 一致。`NavAgentGroup` 中的智能体由 `group.Step` 移动。
+- **外部避障速度**：`DesiredVelocity()`（以及带门框墙角余量的 `DesiredVelocityWithClearance(radius)`）返回 `Step` 本步要转向的 XZ 速度，`CollectBoundarySegments` 提取同层不可通行边界墙，`StepWithVelocity(v, dt)` / `NavAgentGroup.StepWithVelocities` / `PrepareStep` + `MoveWithVelocities` 在 `MaxAcceleration` 与 `MaxSpeed` 限制下推进并精确跟踪表面高度，`MoveOnSurface(target)` 则在不跨层、不离网的前提下执行表面分离位移。
 - **确定性固定步长重放**：重放相同输入序列时，每一步 3D 坐标均按位完全一致。
+
+### 3D 导航网格群体控制（`NavCrowd`）
+
+`pathfind3d.NavCrowd` 统一管理普通 `NavMesh` 或动态 `TiledNavMesh` 上的 3D `NavAgent`，每步依次执行预算化走廊校验与重规划、同层局部边界线段缓存与刷新、确定性 XZ 平面 `ai.ORCASolver` 避障、贴合 3D 表面的移动以及感知高度差的表面分离，且预热后稳态零堆分配：
+
+```go
+crowd := pathfind3d.NewNavCrowd(pathfind3d.NavCrowdConfig{
+	Group:              pathfind3d.NavAgentGroupConfig{MaxReplansPerStep: 16},
+	VerticalSeparation: 2.0, // Y 高度差超过该值的桥面与底层互不避让
+})
+defer crowd.Close()
+
+a := crowd.Add(nav, startA, pathfind3d.NavAgentConfig{MaxSpeed: 4, Radius: 0.5})
+b := crowd.AddTiledWithOptions(tm, startB, pathfind3d.NavAgentConfig{MaxSpeed: 4, Radius: 0.5}, pathfind3d.NavCrowdAgentOptions{
+	Priority: 2,
+})
+a.SetTarget(goalA)
+b.SetTarget(goalB)
+
+// 在 game.Loop.Update 中：
+crowd.Step(dt)
+```
+
+- **多层结构安全**：`CollectBoundarySegments` 仅沿当前行走表面的共享边扩展，不会混入上下楼层的墙体；`VerticalSeparation`（默认 `2.0`，自动传入 `ai.ORCAConfig.MaxVerticalDist`）防止桥面与底层智能体相互避让或分离；`MoveOnSurface` 保证每次表面分离位移都贴合当前斜坡并更新精确的 `HeightAt` 高度。
+- **避障层级、优先级与动态障碍**：通过 `AddWithOptions`、`AddTiledWithOptions`、`AddAgent` 或 `SetAgentOptions` 配置每个智能体的 `Priority`、`Stationary`、`Layer` 与 `Mask`。当智能体移动超过 `BoundaryRefreshDist` 或 `TiledNavMesh` 障碍物/瓦片修订号变化时，局部边界缓存自动刷新；销毁群体时调用 `Close` 释放所有瓦片监听器。
 
 ## 分块 3D NavMesh、动态障碍物与区块流式加载（`TiledNavMesh`、`NavTileStreamer`）
 

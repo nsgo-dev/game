@@ -1407,6 +1407,13 @@ root:
         branch: Spine
         weight: 1
       mode: override
+modifiers:
+  - name: headLook
+    lookAt:
+      bone: Head
+      maxYaw: 1.2
+      maxPitch: 0.6
+      smooth: 8
 ```
 
 <!-- format: animclip -->
@@ -1691,6 +1698,56 @@ tracks:
         fadeIn: 2s
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 800ms
+skippable: true
+tracks:
+  - id: camera
+    kind: camera
+    clips:
+      - id: open
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 52
+      - id: sweep
+        start: 2s
+        duration: 4s
+        easing: easeInOut
+        action: dolly
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 55
+        path: cam_path
+  - id: hero
+    kind: actor
+    target: hero
+    clips:
+      - id: approach
+        start: 0s
+        duration: 3s
+        easing: easeOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: idle
+        start: 3s
+        duration: 3s
+        action: state
+        state: idle
+        crossfade: 200ms
+```
+
 <!-- format: rooms -->
 ### 房间地图
 
@@ -1907,7 +1964,7 @@ abilities:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `combat.cues.yaml` | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md) |
+| `cues.yaml` / `*.cues.yaml`（由 `game check` 检查） | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md)；schema `https://nsgo.games/schemas/cues.v1.json` |
 
 ```yaml
 version: 1
@@ -2071,6 +2128,33 @@ curves:
           bat: 3
           golem: 1
         maxLive: 160
+```
+
+<!-- format: loot#pool -->
+### 抽取池
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `upgrades.yaml` 或 `shop.yaml` | `version: 1` | `loot.ParsePool`、`loot.EncodePool` | [loot](loot.md#抽取池) |
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
 ```
 
 <!-- format: rpgdata -->
@@ -4139,6 +4223,19 @@ audioChannels: 2
 
 它记录每个已声明用途的选择（`"unknown"`、`"granted"` 或 `"denied"`）、UTC 时间戳、隐私政策版本和来源（`"prompt"`、`"settings"`、`"default"`、`"gpc"` 或 `"migration"`）。遇到任何未知字段、尾随数据、无法识别的选择或不支持的版本号时，所有模式下都会安全关闭且不覆写该键，直到玩家重新保存有效选择。
 
+<!-- format: online/liveops#age-gate -->
+### 年龄门记录
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `core.Storage` 中的一个键 `Key`（默认 `age_gate`） | `version: 1` | `liveops.AgeGate`，仅供其自身使用 | [liveops](liveops.md#年龄门与儿童模式) |
+
+```json
+{"version":1,"band":"under13","asked_at":"2026-11-30T10:00:00Z"}
+```
+
+它只记录玩家申报的年龄段（`"under13"`、`"13to15"`、`"16to17"` 或 `"adult"`）与回答时的 UTC RFC 3339 时间戳，绝不保存出生日期。遇到任何未知字段、尾随数据、无法识别的年龄段、零值时间戳或不支持的版本号时，一律安全关闭为儿童模式且不覆写该键。
+
 <!-- format: online/liveops#batch-state -->
 ### 分析批量队列状态
 
@@ -4239,6 +4336,37 @@ layouts:
         type: u8
         sync: on_change
         every: 2
+```
+
+<!-- format: online/netplay#replication -->
+### 世界复制配置
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 声明可生成预制体种类、可选生成上限和同步组件的 `net/replication.yaml` | `version: 1`（`netplay.ReplicationConfigVersion`） | `netplay.ParseReplicationYAML`、`netplay.EncodeReplicationYAML` | [netplay](netplay.md#实体世界复制worldsync)；schema `https://nsgo.games/schemas/replication.v1.json` |
+
+`prefabs` 将唯一的非零线上传输 `kind` 编号映射到预制体名称（`worldsync.PrefabsFromDocument` 将其绑定到 `*entities.Prefab` 模板，并在每个快照中校验 64 位 `PrefabTableHash`）。`spawnLimit` 限制服务端同时存活的复制实体上限（`0` 表示不限制，负数会被拒绝）。`components` 列出要同步的组件名称及可选的 `sync`（`always`、`on_change`、`spawn` 或 `never`）、`interpolate`（`none`、`linear`、`slerp`、`angle` 或 `step`）、更新间隔 `every` 和所有权 `owner`（`server` 或 `client`）。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝；`EncodeReplicationYAML` 按 `kind` 升序写出 `prefabs` 并按 `name` 升序写出 `components`。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 128
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear
 ```
 
 <!-- format: online/audit -->

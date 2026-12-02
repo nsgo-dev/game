@@ -183,7 +183,7 @@ store, err := sqlitestore.Open(ctx, "accounts.db")                  // 开发、
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 生产环境（多个进程）
 ```
 
-`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 3：版本 2 给 `accounts` 加了封禁相关的列，版本 3 加了 `email_verified` 列和 `account_codes` 表；打开版本 1 或 2 的数据库时，会在记录新版本的同一个事务里完成升级。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
+`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 4：版本 2 给 `accounts` 加了封禁相关的列，版本 3 加了 `email_verified` 列和 `account_codes` 表，版本 4 加了 `account_public_profiles` 表；打开版本 1、2 或 3 的数据库时，会在记录新版本的同一个事务里完成升级。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
 
 自己实现的存储要通过 `storetest.Run`：
 
@@ -220,7 +220,7 @@ func TestContract(t *testing.T) {
 
 凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled`、`email_unverified` 和 `suspended` 为 403（见[封禁](#封禁)），`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`rate_limited` 为 429，`bad_request`、`invalid_email`、`invalid_code`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，未配置邮件投递器时 `mail_disabled` 为 503，`internal` 为 500。`POST /v1/password` 只保留请求中的 `session`，它必须属于 bearer 令牌对应的账号（否则返回 `invalid_credentials`）；不带 `session` 时账号的所有会话都会结束，包括调用方自己的。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。除按邮箱地址的邮件限流外，处理器本身不限制整体请求速率：请放在 TLS 和限流器之后运行。
 
-`GET /v1/me/export` 以 `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}`（`accounts.Export`）返回账号数据，不含密码、密码哈希、会话密钥或令牌。`DELETE /v1/me` 永久删除账号及其邮箱、身份和全部会话，此后任何设备都无法再刷新或登录该账号；已签发的令牌在过期前仍然有效。删除账号不会擦除玩家的云存档和排行榜成绩：部署方必须先在其他服务中删除这些数据，才能对外提供完整的账号删除。
+`GET /v1/me/export` 以 `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}`（`accounts.Export`）返回账号数据，不含密码、密码哈希、会话密钥或令牌。`DELETE /v1/me` 永久删除账号及其邮箱、身份、全部会话以及公开资料和用户名占用，此后任何设备都无法再刷新或登录该账号，其他账号也可以占用被释放的用户名；已签发的令牌在过期前仍然有效。删除账号不会擦除玩家的云存档和排行榜成绩：部署方必须先在其他服务中删除这些数据，才能对外提供完整的账号删除。
 
 ## accountsd
 
@@ -345,7 +345,9 @@ core.Show{
 
 ## 公开资料
 
-`accounts.PublicDirectory` 保存显示在账号 ID 旁的公开字段。`Set` 使用 NFKC 与大小写折叠规范化用户名，执行 3–20 个字符的规则并原子占用名称。`Users` 可按账号 ID 或用户名批量查询，每个资料只返回一次并按账号 ID 排序，不返回邮箱或已绑定身份。可设置 `UsernameCooldown` 与 `NameFilter` 实现游戏策略，并用 `Now` 驱动确定性测试。该目录不依赖具体服务，可接入账号服务或数据库适配器。
+`accounts.PublicDirectory` 保存显示在账号 ID 旁的公开字段。`Set` 使用 NFKC 与大小写折叠规范化用户名，执行 3–20 个字符的规则并原子占用名称。`Users` 可按账号 ID 或用户名批量查询，每个资料只返回一次并按账号 ID 排序，不返回邮箱或已绑定身份。`Delete` 移除账号的公开资料并释放其用户名。可设置 `UsernameCooldown` 与 `NameFilter` 实现游戏策略，并用 `Now` 驱动确定性测试。
+
+`NewPublicDirectory` 将资料保存在内存中；`NewPublicDirectoryWithStore` 可将目录接入任意 `PublicProfileStore`，包括 `MemoryStore`、`sqlitestore` 和 `pgstore`。SQL 存储会在 `account_public_profiles` 表中跨重启持久化公开资料、显示名、元数据、不区分大小写的用户名唯一性以及改名冷却时间戳。当 `Service` 与 `PublicDirectory` 共用同一个 `MemoryStore` 或 `sqlstore.Store` 时，`DeleteAccount` 会在同一个事务里删除该账号的公开资料并释放用户名；若使用独立目录，则可在 `accounts.New` 中传入 `Options.PublicDirectory`。`storetest.Run` 与 `storetest.RunPublicProfiles` 用于校验该契约。
 
 ## 中国防沉迷规则
 

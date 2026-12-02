@@ -223,7 +223,81 @@ params:
 - A parameter's `type` is `float`, `int`, `color` or `vec2`, and its default sits under the key of that type: a number, an integer, a quoted `"#rrggbb"` or `"#rrggbbaa"` color, or a list of two numbers. A value under another type's key, a missing value, and a value that is not finite are refused.
 - `Effect.SetParam(name, value)` sets a declared parameter to a `float64` or `float32`, an `int`, a `core.Color`, or a `[2]float32`, and refuses an undeclared name or a value of the wrong type without changing the parameter. `Effect.Validate` reports what `MarshalEffectYAML` would refuse.
 
-The effect file is a format and its parameter values so far: nothing plays an `Effect` yet, file-backed emitters are not loaded by `UnmarshalEffectYAML`, and fields of an emitter's config cannot yet be bound to a parameter. Playback with delays, durations and `minQuality`, parameter binding, particle events and culling are tracked in [#1730](https://github.com/nsgo-dev/game/issues/1730).
+### Playing an effect
+
+`particles.NewEffectPlayer` builds the live emitters of an effect from its inline configs and its `file` emitters, which it loads through `particles.EffectFiles` (`Particle2D` for emitter files and `Particle3D` for 3D emitter files). `Play(x, y)` starts it at a world position, `SetTransform` moves and rotates it, `Update` steps it from the game's fixed step, and `Draw` draws its 2D emitters into a `core.Drawing`. Each emitter starts at its `delay`; it stops emitting at `delay + duration`, or when `Stop` is called for a zero duration, and its live particles keep ageing after emission ends. `SetQuality(level)` compares every emitter's `minQuality` against a `quality.Level`; a player starts at `High`, so every emitter plays until the game says otherwise.
+
+`Effect.SetParam` (or `SetParamValue` for a YAML-decoded number, quoted color or list) changes a parameter, and the player applies the change on its next `Update`. Any numeric or color field of an inline config may be written as `{param: name}` or `{param: name, scale: k}`, including the emitter's `offsetX`, `offsetY` (and `offsetZ` in 3D) and fields inside curves, bursts, collision and trail settings:
+
+```yaml
+version: 1
+emitters:
+  - config:
+      rate: {param: rate, scale: 0.5}
+      speedMin: {param: speed}
+      colorCurve:
+        - t: 0
+          color: {param: tint}
+    offsetX: {param: offset}
+params:
+  rate:
+    type: float
+    float: 90
+  speed:
+    type: float
+    float: 40
+  tint:
+    type: color
+    color: "#ff8800ff"
+  offset:
+    type: float
+    float: 6
+```
+
+A binding's parameter must have the field's type: a `float` parameter for a numeric field, an `int` parameter for a whole-number field such as `maxParticles`, and a `color` parameter for a color field. A float or int binding may carry a `scale` that multiplies the value, and an int result is rounded. A binding to an undeclared parameter, or to a field of another type, is refused when the file loads, so `game check` reports it. A binding to a shape size must match the shape kind that declares it: a `circle` or `ring` takes `radius`, a `rect` takes `width` and `height`, and a `point` takes no size, so a size of another kind is refused rather than silently changing the shape.
+
+### Particle events
+
+An emitter can report its particle deaths and collisions to the game. Opt in per emitter and cap the rate per second:
+
+```yaml
+emitters:
+  - config:
+      # ...
+      collision:
+        enabled: true
+        mode: kill
+    events:
+      death: true
+      collision: true
+      maxPerSecond: 30
+```
+
+`EffectPlayer.OnEvent(func(particles.Event))` then receives each permitted event with its `Kind` (`EventDeath` or `EventCollision`), the emitting index in `Emitters` (`Emitter`), the world position `X`, `Y` and velocity `VX`, `VY`. `maxPerSecond` counts per emitter in one-second windows; zero reports every event. A collision under `mode: kill` reports both the collision and the death, as the two things that happened.
+
+### Culling
+
+`EffectPlayer.SetCull(particles.EffectCull{View: cam.VisibleBounds(), Viewer: core.Point{X: cam.X, Y: cam.Y}, MaxDistance: 600})` culls the effect by a camera's world rectangle, by distance from a viewer point, or both. A culled player does not step, so its particles and elapsed time freeze and it resumes where it stopped; `Culled` reports the current decision, and `Draw` skips a culled effect as well.
+
+### 3D emitters and scenes
+
+The file holds 3D emitters in a second list, `emitters3d`, with the same keys: `file` names a 3D emitter definition, `config` is an inline 3D emitter definition without its `version`, and `offsetX`, `offsetY`, `offsetZ`, `delay`, `duration` and `minQuality` behave as in 2D. A player steps them and exposes them through `Emitters3D` for the game to depth-sort, pack and draw with `GPUParticles3D`; 3D emitters report no particle events.
+
+A scene object can play a whole effect and set its parameters per object:
+
+```yaml
+- id: blast
+  x: 120
+  y: 80
+  particles:
+    effect: fx/explosion.effect.yaml
+    atlas: fx
+    params:
+      tint: "#ff8800ff"
+      rate: 120
+```
+
+`sceneformat.Build` builds an `EffectPlayer` for the object, applies its parameters in name order, starts it at the object's world position, and `BuiltScene.Update` steps it while `BuiltScene.Draw` draws it in Z order. An `on_screen` component's `particles` pause entry pauses the whole effect. `BuiltScene.SetParticleQuality(level)` passes the game's quality level to every built player, and `BuiltObject.Sync` keeps the effect at a moving object's transform. `game check` reports an effect file that does not parse, a missing file-backed emitter, a parameter a scene sets that the effect does not declare, and an atlas that misses a frame.
 
 ## Performance
 

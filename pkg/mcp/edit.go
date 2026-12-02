@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -17,82 +19,10 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 )
 
-// Tool names for object mutation registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolPrefabsList lists registered prefabs available to game_entity_spawn.
-	ToolPrefabsList = "game_prefabs_list"
-	// ToolEntitySpawn spawns a registered prefab or an empty entity with optional parent, position and component overrides.
-	ToolEntitySpawn = "game_entity_spawn"
-	// ToolEntityDestroy destroys a live entity by stable reference with an optional hierarchy child policy.
-	ToolEntityDestroy = "game_entity_destroy"
-	// ToolComponentSet sets or patches one component's value on a live entity.
-	ToolComponentSet = "game_component_set"
-	// ToolComponentRemove removes one component from a live entity.
-	ToolComponentRemove = "game_component_remove"
-)
-
-var (
-	// ErrEmptyPrefabName reports registering a prefab with an empty name.
-	ErrEmptyPrefabName = errors.New("mcp: empty prefab name")
-	// ErrDuplicatePrefab reports registering a prefab name that is already registered on the Bridge.
-	ErrDuplicatePrefab = errors.New("mcp: duplicate prefab registration")
-)
-
-// PrefabSpawner spawns a live entity into w with optional override parameters from game_entity_spawn.
-type PrefabSpawner func(w *entities.World, overrides map[string]any) (entities.Entity, error)
-
 type prefabEntry struct {
 	name  string
 	kind  string
 	spawn func(w *entities.World, overrides map[string]any) (entities.Entity, []entities.Entity, error)
-}
-
-// PrefabInfo describes one registered prefab returned by game_prefabs_list.
-type PrefabInfo struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-}
-
-// PrefabsListResult is the JSON result of game_prefabs_list.
-type PrefabsListResult struct {
-	Prefabs []PrefabInfo `json:"prefabs"`
-}
-
-// EntitySpawnResult is the JSON result of game_entity_spawn.
-type EntitySpawnResult struct {
-	Ref        string                     `json:"ref"`
-	Index      uint32                     `json:"index"`
-	Generation uint32                     `json:"generation"`
-	Prefab     string                     `json:"prefab,omitempty"`
-	Name       string                     `json:"name,omitempty"`
-	Layer      string                     `json:"layer,omitempty"`
-	Tags       []string                   `json:"tags,omitempty"`
-	Parent     string                     `json:"parent,omitempty"`
-	Children   []string                   `json:"children,omitempty"`
-	Components map[string]json.RawMessage `json:"components"`
-}
-
-// EntityDestroyResult is the JSON result of game_entity_destroy.
-type EntityDestroyResult struct {
-	Ref       string `json:"ref"`
-	Policy    string `json:"policy"`
-	Destroyed int    `json:"destroyed"`
-}
-
-// ComponentSetResult is the JSON result of game_component_set.
-type ComponentSetResult struct {
-	Ref       string          `json:"ref"`
-	Component string          `json:"component"`
-	Value     json.RawMessage `json:"value"`
-	// ReadError is set when the write succeeded but reading the component back failed; Value is then null.
-	ReadError string `json:"read_error,omitempty"`
-}
-
-// ComponentRemoveResult is the JSON result of game_component_remove.
-type ComponentRemoveResult struct {
-	Ref       string `json:"ref"`
-	Component string `json:"component"`
-	Removed   bool   `json:"removed"`
 }
 
 var (

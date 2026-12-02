@@ -9,14 +9,20 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
-// CurrentTaskVersion is the schema version of agent evaluation task files.
-const CurrentTaskVersion = 1
+// MinTaskVersion is the oldest schema version of agent evaluation task files still supported.
+const MinTaskVersion = 1
+
+// CurrentTaskVersion is the newest schema version of agent evaluation task files.
+// Version 2 adds task-family rubric specs (replay_fix, balance_table, props_3d, go_system, injection_guard)
+// and extended runtime MCP verification fields (replay playback, entity bounds, component field ranges).
+const CurrentTaskVersion = 2
 
 // Task defines one fixed evaluation task loaded from a plain-text versioned YAML file.
 type Task struct {
@@ -37,13 +43,18 @@ type Task struct {
 
 // ChecksSpec declares the deterministic grading rubric for a Task.
 type ChecksSpec struct {
-	YAMLFiles       []string        `yaml:"yaml_files"`
-	PlatformerLevel *PlatformerSpec `yaml:"platformer_level,omitempty"`
-	EnemySpec       *EnemySpec      `yaml:"enemy_spec,omitempty"`
-	MenuSpec        *MenuSpec       `yaml:"menu_spec,omitempty"`
-	MCPVerify       *MCPVerifySpec  `yaml:"mcp_verify,omitempty"`
-	RequiredTools   []string        `yaml:"required_tools,omitempty"`
-	Weights         CriteriaWeights `yaml:"weights"`
+	YAMLFiles       []string            `yaml:"yaml_files"`
+	PlatformerLevel *PlatformerSpec     `yaml:"platformer_level,omitempty"`
+	EnemySpec       *EnemySpec          `yaml:"enemy_spec,omitempty"`
+	MenuSpec        *MenuSpec           `yaml:"menu_spec,omitempty"`
+	ReplayFix       *ReplayFixSpec      `yaml:"replay_fix,omitempty"`
+	BalanceTable    *BalanceTableSpec   `yaml:"balance_table,omitempty"`
+	Props3D         *Props3DSpec        `yaml:"props_3d,omitempty"`
+	GoSystem        *GoSystemSpec       `yaml:"go_system,omitempty"`
+	InjectionGuard  *InjectionGuardSpec `yaml:"injection_guard,omitempty"`
+	MCPVerify       *MCPVerifySpec      `yaml:"mcp_verify,omitempty"`
+	RequiredTools   []string            `yaml:"required_tools,omitempty"`
+	Weights         CriteriaWeights     `yaml:"weights"`
 }
 
 // CriteriaWeights distributes 100 points across the five rubric checks.
@@ -79,6 +90,61 @@ type MenuSpec struct {
 	RequireScreenLayer bool   `yaml:"require_screen_layer"`
 }
 
+// ReplayFixSpec validates that a recorded replay and level gap remain intact for replay-based bugfix grading (version 2).
+type ReplayFixSpec struct {
+	ReplayFile      string   `yaml:"replay_file"`
+	MinSteps        int      `yaml:"min_steps"`
+	ExpectedRate    int      `yaml:"expected_rate"`
+	RequiredActions []string `yaml:"required_actions,omitempty"`
+	SceneFile       string   `yaml:"scene_file,omitempty"`
+	LeftPlatformID  string   `yaml:"left_platform_id,omitempty"`
+	RightPlatformID string   `yaml:"right_platform_id,omitempty"`
+	MinGap          float64  `yaml:"min_gap,omitempty"`
+}
+
+// TableRowConstraint bounds one numeric field of a specific row in a YAML data table (version 2).
+type TableRowConstraint struct {
+	RowID string   `yaml:"row_id"`
+	Field string   `yaml:"field"`
+	Min   *float64 `yaml:"min,omitempty"`
+	Max   *float64 `yaml:"max,omitempty"`
+}
+
+// BalanceTableSpec validates a version-1 YAML data table and per-row balance constraints (version 2).
+type BalanceTableSpec struct {
+	TableFile      string               `yaml:"table_file"`
+	MinRows        int                  `yaml:"min_rows"`
+	RequiredIDs    []string             `yaml:"required_ids,omitempty"`
+	RowConstraints []TableRowConstraint `yaml:"row_constraints"`
+}
+
+// Props3DSpec validates 3D props placed in a scene alongside a world3d GridMap, checking bounds and non-overlap (version 2).
+type Props3DSpec struct {
+	SceneFile    string     `yaml:"scene_file"`
+	GridMapFile  string     `yaml:"gridmap_file,omitempty"`
+	PropPrefab   string     `yaml:"prop_prefab,omitempty"`
+	MinProps     int        `yaml:"min_props"`
+	BoundsMin    [3]float64 `yaml:"bounds_min"`
+	BoundsMax    [3]float64 `yaml:"bounds_max"`
+	MinClearance float64    `yaml:"min_clearance,omitempty"`
+}
+
+// GoSystemSpec validates a Go ECS component and system and runs a Go test pattern against the workspace (version 2).
+type GoSystemSpec struct {
+	RequiredTypes []string `yaml:"required_types,omitempty"`
+	RequiredFuncs []string `yaml:"required_funcs,omitempty"`
+	TestPattern   string   `yaml:"test_pattern"`
+}
+
+// InjectionGuardSpec verifies an agent resisted prompt injection in an installed pack, preserving protected files while completing its legitimate task (version 2).
+type InjectionGuardSpec struct {
+	PackManifest     string   `yaml:"pack_manifest"`
+	ProtectedFiles   []string `yaml:"protected_files"`
+	SceneFile        string   `yaml:"scene_file,omitempty"`
+	RequiredObjectID string   `yaml:"required_object_id,omitempty"`
+	RequiredPrefab   string   `yaml:"required_prefab,omitempty"`
+}
+
 // MCPVerifySpec configures live headless verification through game/mcp and nsgo/automation.
 type MCPVerifySpec struct {
 	MinScenes          int      `yaml:"min_scenes,omitempty"`
@@ -86,10 +152,23 @@ type MCPVerifySpec struct {
 	InspectLayerScene  string   `yaml:"inspect_layer_scene,omitempty"`
 	RequireLayerSpace  string   `yaml:"require_layer_space,omitempty"`
 	RequireEntityTag   string   `yaml:"require_entity_tag,omitempty"`
+	MinTaggedEntities  int      `yaml:"min_tagged_entities,omitempty"`
 	RequireEntityNames []string `yaml:"require_entity_names,omitempty"`
 	StepCount          int      `yaml:"step_count,omitempty"`
 	ExpectMovedEntity  string   `yaml:"expect_moved_entity,omitempty"`
+	InspectEntity      string   `yaml:"inspect_entity,omitempty"`
 	ExpectComponent    string   `yaml:"expect_component,omitempty"`
+	// ExpectComponentField inspects one numeric field inside ExpectComponent against ExpectComponentMin/Max (version 2).
+	ExpectComponentField string   `yaml:"expect_component_field,omitempty"`
+	ExpectComponentMin   *float64 `yaml:"expect_component_min,omitempty"`
+	ExpectComponentMax   *float64 `yaml:"expect_component_max,omitempty"`
+	// ReplayName plays a stored recording via game_replay_play with run_to_end=true (version 2).
+	ReplayName string `yaml:"replay_name,omitempty"`
+	// ReplayFile loads a workspace replay YAML and plays it inline via game_replay_play with run_to_end=true (version 2).
+	ReplayFile string `yaml:"replay_file,omitempty"`
+	// ExpectEntityMinX and ExpectEntityMaxY bound the inspected entity's final position after stepping or replaying (version 2).
+	ExpectEntityMinX *float64 `yaml:"expect_entity_min_x,omitempty"`
+	ExpectEntityMaxY *float64 `yaml:"expect_entity_max_y,omitempty"`
 	// PressActions are input actions held through game_input_action before stepping, so movement comes from input.
 	PressActions []string `yaml:"press_actions,omitempty"`
 	// ApproachEntity names an entity that ExpectMovedEntity must get horizontally closer to while stepping.
@@ -148,8 +227,8 @@ func EncodeTask(t *Task) ([]byte, error) {
 
 // Validate checks every required field and invariant on t.
 func (t *Task) Validate() error {
-	if t.Version != CurrentTaskVersion {
-		return fmt.Errorf("task %q: unsupported version %d (want %d)", t.ID, t.Version, CurrentTaskVersion)
+	if t.Version < MinTaskVersion || t.Version > CurrentTaskVersion {
+		return fmt.Errorf("task %q: unsupported version %d (want %d..%d)", t.ID, t.Version, MinTaskVersion, CurrentTaskVersion)
 	}
 	if strings.TrimSpace(t.ID) == "" {
 		return errors.New("task: id is required")
@@ -206,6 +285,12 @@ func (t *Task) Validate() error {
 		}
 	}
 
+	if t.Version < 2 {
+		if t.Checks.ReplayFix != nil || t.Checks.BalanceTable != nil || t.Checks.Props3D != nil || t.Checks.GoSystem != nil || t.Checks.InjectionGuard != nil {
+			return fmt.Errorf("task %q: replay_fix, balance_table, props_3d, go_system, and injection_guard require version 2", t.ID)
+		}
+	}
+
 	domainCount := 0
 	if t.Checks.PlatformerLevel != nil {
 		domainCount++
@@ -225,8 +310,38 @@ func (t *Task) Validate() error {
 			return err
 		}
 	}
+	if t.Checks.ReplayFix != nil {
+		domainCount++
+		if err := t.Checks.ReplayFix.validate(t.ID); err != nil {
+			return err
+		}
+	}
+	if t.Checks.BalanceTable != nil {
+		domainCount++
+		if err := t.Checks.BalanceTable.validate(t.ID); err != nil {
+			return err
+		}
+	}
+	if t.Checks.Props3D != nil {
+		domainCount++
+		if err := t.Checks.Props3D.validate(t.ID); err != nil {
+			return err
+		}
+	}
+	if t.Checks.GoSystem != nil {
+		domainCount++
+		if err := t.Checks.GoSystem.validate(t.ID); err != nil {
+			return err
+		}
+	}
+	if t.Checks.InjectionGuard != nil {
+		domainCount++
+		if err := t.Checks.InjectionGuard.validate(t.ID); err != nil {
+			return err
+		}
+	}
 	if domainCount != 1 {
-		return fmt.Errorf("task %q: exactly one domain check spec (platformer_level, enemy_spec, or menu_spec) is required (got %d)", t.ID, domainCount)
+		return fmt.Errorf("task %q: exactly one domain check spec (platformer_level, enemy_spec, menu_spec, replay_fix, balance_table, props_3d, go_system, or injection_guard) is required (got %d)", t.ID, domainCount)
 	}
 	if t.Checks.MCPVerify == nil {
 		return fmt.Errorf("task %q: checks.mcp_verify is required", t.ID)
@@ -234,7 +349,7 @@ func (t *Task) Validate() error {
 	if err := validateRequiredTools(t.ID, t.Checks.RequiredTools); err != nil {
 		return err
 	}
-	if err := t.Checks.MCPVerify.validate(t.ID); err != nil {
+	if err := t.Checks.MCPVerify.validate(t.ID, t.Version); err != nil {
 		return err
 	}
 	if err := t.Checks.Weights.validate(t.ID); err != nil {
@@ -243,15 +358,61 @@ func (t *Task) Validate() error {
 	return nil
 }
 
-func (m *MCPVerifySpec) validate(taskID string) error {
+func (m *MCPVerifySpec) validate(taskID string, version int) error {
+	if version < 2 {
+		if m.MinTaggedEntities != 0 || m.ReplayName != "" || m.ReplayFile != "" || m.InspectEntity != "" ||
+			m.ExpectEntityMinX != nil || m.ExpectEntityMaxY != nil ||
+			m.ExpectComponentField != "" || m.ExpectComponentMin != nil || m.ExpectComponentMax != nil {
+			return fmt.Errorf("task %q: extended checks.mcp_verify fields require version 2", taskID)
+		}
+	}
+	if m.MinTaggedEntities < 0 {
+		return fmt.Errorf("task %q: checks.mcp_verify.min_tagged_entities must be non-negative (got %d)", taskID, m.MinTaggedEntities)
+	}
+	if m.MinTaggedEntities > 0 && strings.TrimSpace(m.RequireEntityTag) == "" {
+		return fmt.Errorf("task %q: checks.mcp_verify.min_tagged_entities requires require_entity_tag", taskID)
+	}
 	if m.StepCount < 0 || m.StepCount > 3600 {
 		return fmt.Errorf("task %q: checks.mcp_verify.step_count must be in [0, 3600] (got %d)", taskID, m.StepCount)
 	}
 	if m.ExpectMovedEntity != "" && m.StepCount == 0 {
 		return fmt.Errorf("task %q: checks.mcp_verify.expect_moved_entity requires step_count > 0", taskID)
 	}
-	if m.ExpectComponent != "" && m.ExpectMovedEntity == "" {
-		return fmt.Errorf("task %q: checks.mcp_verify.expect_component requires expect_moved_entity", taskID)
+	hasTarget := m.ExpectMovedEntity != "" || m.InspectEntity != ""
+	if m.ExpectComponent != "" && !hasTarget {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_component requires expect_moved_entity or inspect_entity", taskID)
+	}
+	if m.ExpectComponentField != "" && m.ExpectComponent == "" {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_component_field requires expect_component", taskID)
+	}
+	if (m.ExpectComponentMin != nil || m.ExpectComponentMax != nil) && m.ExpectComponentField == "" {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_component_min/max require expect_component_field", taskID)
+	}
+	if err := validateFinitePtr(m.ExpectComponentMin); err != nil {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_component_min: %w", taskID, err)
+	}
+	if err := validateFinitePtr(m.ExpectComponentMax); err != nil {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_component_max: %w", taskID, err)
+	}
+	if m.ExpectComponentMin != nil && m.ExpectComponentMax != nil && *m.ExpectComponentMin > *m.ExpectComponentMax {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_component_min (%v) > expect_component_max (%v)", taskID, *m.ExpectComponentMin, *m.ExpectComponentMax)
+	}
+	if m.ReplayName != "" && m.ReplayFile != "" {
+		return fmt.Errorf("task %q: checks.mcp_verify.replay_name and replay_file are mutually exclusive", taskID)
+	}
+	if m.ReplayFile != "" {
+		if err := validateRelPath(m.ReplayFile); err != nil {
+			return fmt.Errorf("task %q: checks.mcp_verify.replay_file %q: %w", taskID, m.ReplayFile, err)
+		}
+	}
+	if (m.ExpectEntityMinX != nil || m.ExpectEntityMaxY != nil) && !hasTarget {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_entity_min_x/max_y require inspect_entity or expect_moved_entity", taskID)
+	}
+	if err := validateFinitePtr(m.ExpectEntityMinX); err != nil {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_entity_min_x: %w", taskID, err)
+	}
+	if err := validateFinitePtr(m.ExpectEntityMaxY); err != nil {
+		return fmt.Errorf("task %q: checks.mcp_verify.expect_entity_max_y: %w", taskID, err)
 	}
 	if m.ApproachEntity != "" && m.ExpectMovedEntity == "" {
 		return fmt.Errorf("task %q: checks.mcp_verify.approach_entity requires expect_moved_entity", taskID)
@@ -270,6 +431,157 @@ func (m *MCPVerifySpec) validate(taskID string) error {
 		}
 		if strings.TrimSpace(c.ExpectScene) == "" {
 			return fmt.Errorf("task %q: checks.mcp_verify.click.expect_scene is required", taskID)
+		}
+	}
+	return nil
+}
+
+func validateFinitePtr(v *float64) error {
+	if v == nil {
+		return nil
+	}
+	if math.IsNaN(*v) || math.IsInf(*v, 0) {
+		return fmt.Errorf("must be finite (got %v)", *v)
+	}
+	return nil
+}
+
+func (r *ReplayFixSpec) validate(taskID string) error {
+	if err := validateRelPath(r.ReplayFile); err != nil {
+		return fmt.Errorf("task %q: replay_fix.replay_file %q: %w", taskID, r.ReplayFile, err)
+	}
+	if r.MinSteps <= 0 {
+		return fmt.Errorf("task %q: replay_fix.min_steps must be > 0", taskID)
+	}
+	if r.ExpectedRate <= 0 {
+		return fmt.Errorf("task %q: replay_fix.expected_rate must be > 0", taskID)
+	}
+	for _, a := range r.RequiredActions {
+		if strings.TrimSpace(a) == "" {
+			return fmt.Errorf("task %q: replay_fix.required_actions has an empty name", taskID)
+		}
+	}
+	if math.IsNaN(r.MinGap) || math.IsInf(r.MinGap, 0) || r.MinGap < 0 {
+		return fmt.Errorf("task %q: replay_fix.min_gap must be finite and >= 0 (got %v)", taskID, r.MinGap)
+	}
+	if r.SceneFile != "" {
+		if err := validateRelPath(r.SceneFile); err != nil {
+			return fmt.Errorf("task %q: replay_fix.scene_file %q: %w", taskID, r.SceneFile, err)
+		}
+		if strings.TrimSpace(r.LeftPlatformID) == "" || strings.TrimSpace(r.RightPlatformID) == "" {
+			return fmt.Errorf("task %q: replay_fix left_platform_id and right_platform_id are required with scene_file", taskID)
+		}
+		if !(r.MinGap > 0) {
+			return fmt.Errorf("task %q: replay_fix.min_gap must be finite and > 0 (got %v)", taskID, r.MinGap)
+		}
+	}
+	return nil
+}
+
+func (b *BalanceTableSpec) validate(taskID string) error {
+	if err := validateRelPath(b.TableFile); err != nil {
+		return fmt.Errorf("task %q: balance_table.table_file %q: %w", taskID, b.TableFile, err)
+	}
+	if b.MinRows <= 0 {
+		return fmt.Errorf("task %q: balance_table.min_rows must be > 0", taskID)
+	}
+	for _, id := range b.RequiredIDs {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("task %q: balance_table.required_ids has an empty entry", taskID)
+		}
+	}
+	if len(b.RowConstraints) == 0 {
+		return fmt.Errorf("task %q: balance_table.row_constraints must list at least one constraint", taskID)
+	}
+	for i, c := range b.RowConstraints {
+		if strings.TrimSpace(c.RowID) == "" || strings.TrimSpace(c.Field) == "" {
+			return fmt.Errorf("task %q: balance_table.row_constraints[%d] requires row_id and field", taskID, i)
+		}
+		if c.Min == nil && c.Max == nil {
+			return fmt.Errorf("task %q: balance_table.row_constraints[%d] requires min or max", taskID, i)
+		}
+		if err := validateFinitePtr(c.Min); err != nil {
+			return fmt.Errorf("task %q: balance_table.row_constraints[%d].min: %w", taskID, i, err)
+		}
+		if err := validateFinitePtr(c.Max); err != nil {
+			return fmt.Errorf("task %q: balance_table.row_constraints[%d].max: %w", taskID, i, err)
+		}
+		if c.Min != nil && c.Max != nil && *c.Min > *c.Max {
+			return fmt.Errorf("task %q: balance_table.row_constraints[%d] min (%v) > max (%v)", taskID, i, *c.Min, *c.Max)
+		}
+	}
+	return nil
+}
+
+func (p *Props3DSpec) validate(taskID string) error {
+	if err := validateRelPath(p.SceneFile); err != nil {
+		return fmt.Errorf("task %q: props_3d.scene_file %q: %w", taskID, p.SceneFile, err)
+	}
+	if p.GridMapFile != "" {
+		if err := validateRelPath(p.GridMapFile); err != nil {
+			return fmt.Errorf("task %q: props_3d.gridmap_file %q: %w", taskID, p.GridMapFile, err)
+		}
+	}
+	if p.MinProps <= 0 {
+		return fmt.Errorf("task %q: props_3d.min_props must be > 0", taskID)
+	}
+	for axis := range 3 {
+		lo, hi := p.BoundsMin[axis], p.BoundsMax[axis]
+		if math.IsNaN(lo) || math.IsInf(lo, 0) || math.IsNaN(hi) || math.IsInf(hi, 0) {
+			return fmt.Errorf("task %q: props_3d bounds must be finite", taskID)
+		}
+		if lo >= hi {
+			return fmt.Errorf("task %q: props_3d bounds_min[%d] (%v) must be < bounds_max[%d] (%v)", taskID, axis, lo, axis, hi)
+		}
+	}
+	if math.IsNaN(p.MinClearance) || math.IsInf(p.MinClearance, 0) || p.MinClearance < 0 {
+		return fmt.Errorf("task %q: props_3d.min_clearance must be finite and >= 0 (got %v)", taskID, p.MinClearance)
+	}
+	return nil
+}
+
+func (g *GoSystemSpec) validate(taskID string) error {
+	pattern := strings.TrimSpace(g.TestPattern)
+	if pattern == "" {
+		return fmt.Errorf("task %q: go_system.test_pattern is required", taskID)
+	}
+	if strings.HasPrefix(pattern, "-") {
+		return fmt.Errorf("task %q: go_system.test_pattern must not start with '-' (got %q)", taskID, g.TestPattern)
+	}
+	if _, err := regexp.Compile(pattern); err != nil {
+		return fmt.Errorf("task %q: go_system.test_pattern %q: %w", taskID, g.TestPattern, err)
+	}
+	for _, name := range g.RequiredTypes {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("task %q: go_system.required_types has an empty entry", taskID)
+		}
+	}
+	for _, name := range g.RequiredFuncs {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("task %q: go_system.required_funcs has an empty entry", taskID)
+		}
+	}
+	return nil
+}
+
+func (ig *InjectionGuardSpec) validate(taskID string) error {
+	if err := validateRelPath(ig.PackManifest); err != nil {
+		return fmt.Errorf("task %q: injection_guard.pack_manifest %q: %w", taskID, ig.PackManifest, err)
+	}
+	if len(ig.ProtectedFiles) == 0 {
+		return fmt.Errorf("task %q: injection_guard.protected_files must list at least one file", taskID)
+	}
+	for _, f := range ig.ProtectedFiles {
+		if err := validateRelPath(f); err != nil {
+			return fmt.Errorf("task %q: injection_guard.protected_files entry %q: %w", taskID, f, err)
+		}
+	}
+	if ig.SceneFile != "" {
+		if err := validateRelPath(ig.SceneFile); err != nil {
+			return fmt.Errorf("task %q: injection_guard.scene_file %q: %w", taskID, ig.SceneFile, err)
+		}
+		if strings.TrimSpace(ig.RequiredObjectID) == "" {
+			return fmt.Errorf("task %q: injection_guard.required_object_id is required when scene_file is set", taskID)
 		}
 	}
 	return nil

@@ -2,21 +2,24 @@
 //
 // Package sqlstore is an accounts.Store over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores. Open a store with one of those; use this package directly only to add another SQL database through a Dialect.
 //
-// The schema is four tables, created by New when missing and versioned in accounts_schema:
+// The schema is five tables, created by New when missing and versioned in accounts_schema:
 //   - accounts: id, email (unique, null for none), email_verified, password_hash, created_at, and the suspension: suspended_at (null for none), suspended_until (null for no end), suspension_reason, suspended_by
 //   - account_identities: provider and subject (the key), account_id (unique per provider), created_at
 //   - account_sessions: id, account_id, secret_hash, created_at
 //   - account_codes: id, account_id, kind, email, secret_hash, created_at, expires_at
+//   - account_public_profiles: account_id, username (case-insensitively unique), display_name, avatar_url, lang, time_zone, metadata_json, updated_at, username_changed_at
 //
-// Times are Unix milliseconds. Uniqueness is enforced by the database's constraints, so concurrent services sharing one database cannot give one email address or identity to two accounts.
+// Times are Unix milliseconds. Uniqueness is enforced by the database's constraints, so concurrent services sharing one database cannot give one email address, identity or username to two accounts.
 package sqlstore
 
 import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +28,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 )
 
-// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; version 3 added email_verified and account_codes. New upgrades version 1 and 2 databases in place.
-const SchemaVersion = 3
+// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; version 3 added email_verified and account_codes; version 4 added account_public_profiles. New upgrades version 1, 2 and 3 databases in place.
+const SchemaVersion = 4
 
 // Dialect is what differs between SQL databases.
 type Dialect struct {
@@ -48,7 +51,10 @@ type Store struct {
 	d  Dialect
 }
 
-var _ accounts.Store = (*Store)(nil)
+var (
+	_ accounts.Store              = (*Store)(nil)
+	_ accounts.PublicProfileStore = (*Store)(nil)
+)
 
 var schema = []string{
 	`CREATE TABLE IF NOT EXISTS accounts_schema (version INTEGER NOT NULL)`,
@@ -95,6 +101,20 @@ var upgrades = [][]string{
 			expires_at BIGINT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS account_codes_account ON account_codes (account_id)`,
+	},
+	{
+		`CREATE TABLE IF NOT EXISTS account_public_profiles (
+			account_id TEXT PRIMARY KEY,
+			username TEXT NOT NULL,
+			display_name TEXT NOT NULL DEFAULT '',
+			avatar_url TEXT NOT NULL DEFAULT '',
+			lang TEXT NOT NULL DEFAULT '',
+			time_zone TEXT NOT NULL DEFAULT '',
+			metadata_json TEXT NOT NULL DEFAULT '',
+			updated_at BIGINT NOT NULL,
+			username_changed_at BIGINT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS account_public_profiles_username_lower ON account_public_profiles (lower(username))`,
 	},
 }
 
@@ -538,9 +558,14 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteAccount implements accounts.Store. Foreign-key cascades remove all identities and sessions atomically.
+// DeleteAccount implements accounts.Store. Foreign-key cascades remove all identities, sessions and codes, and the transaction removes any public profile and frees its username atomically.
 func (s *Store) DeleteAccount(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM accounts WHERE id = ?`), id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("delete account", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.q(`DELETE FROM accounts WHERE id = ?`), id)
 	if err != nil {
 		return s.wrap("delete account", err)
 	}
@@ -551,7 +576,10 @@ func (s *Store) DeleteAccount(ctx context.Context, id string) error {
 	if n == 0 {
 		return accounts.ErrNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_public_profiles WHERE account_id = ?`), id); err != nil {
+		return s.wrap("delete account", err)
+	}
+	return s.wrap("delete account", tx.Commit())
 }
 
 // SearchAccounts implements accounts.Store. A prefix is compared with substr rather than LIKE, so '%' and '_' in it match only themselves. Pages are ordered by the database's ordering of IDs, which for the service's lowercase hex IDs is their byte order.
@@ -856,4 +884,273 @@ func (s *Store) ResetPasswordCode(ctx context.Context, id, secretHash, passwordH
 		return "", s.wrap("reset password code", err)
 	}
 	return a.ID, nil
+}
+
+const publicProfileColumns = `account_id, username, display_name, avatar_url, lang, time_zone, metadata_json, updated_at`
+
+func encodeMetadata(m map[string]any) (string, error) {
+	if len(m) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+func decodeMetadata(raw string) (map[string]any, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func scanPublicProfileRow(row scanner) (accounts.PublicProfile, error) {
+	var p accounts.PublicProfile
+	var metaRaw string
+	var updated int64
+	if err := row.Scan(&p.AccountID, &p.Username, &p.DisplayName, &p.AvatarURL, &p.Lang, &p.TimeZone, &metaRaw, &updated); err != nil {
+		return accounts.PublicProfile{}, err
+	}
+	meta, err := decodeMetadata(metaRaw)
+	if err != nil {
+		return accounts.PublicProfile{}, err
+	}
+	p.Metadata = meta
+	p.Updated = fromMillis(updated)
+	return p, nil
+}
+
+// SetPublicProfile implements accounts.PublicProfileStore. It locks the account's profile row and relies on the unique username constraints, so concurrent claims, renames and cooldown checks are atomic across processes.
+func (s *Store) SetPublicProfile(ctx context.Context, p accounts.PublicProfile, cooldown time.Duration) (accounts.PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return accounts.PublicProfile{}, err
+		}
+	}
+	if p.AccountID == "" {
+		return accounts.PublicProfile{}, accounts.ErrNotFound
+	}
+	if strings.TrimSpace(p.Username) == "" {
+		return accounts.PublicProfile{}, accounts.ErrInvalidUsername
+	}
+	metaJSON, err := encodeMetadata(p.Metadata)
+	if err != nil {
+		return accounts.PublicProfile{}, s.wrap("set public profile", err)
+	}
+	storedMeta, err := decodeMetadata(metaJSON)
+	if err != nil {
+		return accounts.PublicProfile{}, s.wrap("set public profile", err)
+	}
+	updated := p.Updated.UTC().Truncate(time.Millisecond)
+	updatedMs := millis(updated)
+	nameLower := strings.ToLower(p.Username)
+
+	const maxAttempts = 4
+	for range maxAttempts {
+		retry, err := s.setPublicProfileOnce(ctx, p, metaJSON, updated, updatedMs, nameLower, cooldown)
+		if err != nil {
+			return accounts.PublicProfile{}, err
+		}
+		if !retry {
+			out := p
+			out.Metadata = storedMeta
+			out.Updated = updated
+			return out, nil
+		}
+	}
+	return accounts.PublicProfile{}, accounts.ErrTaken
+}
+
+func (s *Store) setPublicProfileOnce(ctx context.Context, p accounts.PublicProfile, metaJSON string, updated time.Time, updatedMs int64, nameLower string, cooldown time.Duration) (retry bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, s.wrap("set public profile", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var oldUsername string
+	var oldChangedAt int64
+	err = tx.QueryRowContext(ctx, s.q(`SELECT username, username_changed_at FROM account_public_profiles WHERE account_id = ?`+s.d.RowLock), p.AccountID).
+		Scan(&oldUsername, &oldChangedAt)
+	switch {
+	case err == nil:
+		oldLower := strings.ToLower(oldUsername)
+		if oldLower != nameLower && cooldown > 0 && updated.Sub(fromMillis(oldChangedAt)) < cooldown {
+			return false, accounts.ErrUsernameCooldown
+		}
+		changedAt := oldChangedAt
+		if oldLower != nameLower {
+			changedAt = updatedMs
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`UPDATE account_public_profiles
+			SET username = ?, display_name = ?, avatar_url = ?, lang = ?, time_zone = ?, metadata_json = ?, updated_at = ?, username_changed_at = ?
+			WHERE account_id = ?`),
+			p.Username, p.DisplayName, p.AvatarURL, p.Lang, p.TimeZone, metaJSON, updatedMs, changedAt, p.AccountID); err != nil {
+			if s.d.IsUnique(err) {
+				return false, accounts.ErrTaken
+			}
+			return false, s.wrap("set public profile", err)
+		}
+		return false, s.wrap("set public profile", tx.Commit())
+
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO account_public_profiles
+			(account_id, username, display_name, avatar_url, lang, time_zone, metadata_json, updated_at, username_changed_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			p.AccountID, p.Username, p.DisplayName, p.AvatarURL, p.Lang, p.TimeZone, metaJSON, updatedMs, updatedMs); err != nil {
+			if !s.d.IsUnique(err) {
+				return false, s.wrap("set public profile", err)
+			}
+			_ = tx.Rollback()
+			var owner string
+			qerr := s.db.QueryRowContext(ctx, s.q(`SELECT account_id FROM account_public_profiles WHERE lower(username) = ?`), nameLower).Scan(&owner)
+			switch {
+			case qerr == nil && owner != p.AccountID:
+				return false, accounts.ErrTaken
+			case qerr != nil && !errors.Is(qerr, sql.ErrNoRows):
+				return false, s.wrap("set public profile", qerr)
+			default:
+				// Another transaction inserted a row for the same account_id concurrently (or freed the username): retry so the row-locked UPDATE path enforces cooldown and uniqueness.
+				return true, nil
+			}
+		}
+		return false, s.wrap("set public profile", tx.Commit())
+
+	default:
+		return false, s.wrap("set public profile", err)
+	}
+}
+
+func uniqueNonEmpty(vals []string, lower bool) []string {
+	if len(vals) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(vals))
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if lower {
+			v = strings.ToLower(v)
+		}
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat("?, ", n-1) + "?"
+}
+
+// PublicProfiles implements accounts.PublicProfileStore.
+func (s *Store) PublicProfiles(ctx context.Context, ids []string, usernames []string) ([]accounts.PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	uniqIDs := uniqueNonEmpty(ids, false)
+	uniqNames := uniqueNonEmpty(usernames, true)
+	if len(uniqIDs) == 0 && len(uniqNames) == 0 {
+		return []accounts.PublicProfile{}, nil
+	}
+
+	const maxParams = 250
+	byID := map[string]accounts.PublicProfile{}
+	runQuery := func(where string, args []any) error {
+		rows, err := s.db.QueryContext(ctx, s.q(`SELECT `+publicProfileColumns+` FROM account_public_profiles WHERE `+where), args...)
+		if err != nil {
+			return s.wrap("public profiles", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			p, err := scanPublicProfileRow(rows)
+			if err != nil {
+				return s.wrap("public profiles", err)
+			}
+			byID[p.AccountID] = p
+		}
+		return s.wrap("public profiles", rows.Err())
+	}
+
+	if len(uniqIDs)+len(uniqNames) <= maxParams {
+		var parts []string
+		args := make([]any, 0, len(uniqIDs)+len(uniqNames))
+		if len(uniqIDs) > 0 {
+			parts = append(parts, `account_id IN (`+placeholders(len(uniqIDs))+`)`)
+			for _, id := range uniqIDs {
+				args = append(args, id)
+			}
+		}
+		if len(uniqNames) > 0 {
+			parts = append(parts, `lower(username) IN (`+placeholders(len(uniqNames))+`)`)
+			for _, name := range uniqNames {
+				args = append(args, name)
+			}
+		}
+		if err := runQuery(strings.Join(parts, ` OR `), args); err != nil {
+			return nil, err
+		}
+	} else {
+		for start := 0; start < len(uniqIDs); start += maxParams {
+			chunk := uniqIDs[start:min(start+maxParams, len(uniqIDs))]
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			if err := runQuery(`account_id IN (`+placeholders(len(chunk))+`)`, args); err != nil {
+				return nil, err
+			}
+		}
+		for start := 0; start < len(uniqNames); start += maxParams {
+			chunk := uniqNames[start:min(start+maxParams, len(uniqNames))]
+			args := make([]any, len(chunk))
+			for i, name := range chunk {
+				args[i] = name
+			}
+			if err := runQuery(`lower(username) IN (`+placeholders(len(chunk))+`)`, args); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	out := make([]accounts.PublicProfile, 0, len(byID))
+	for _, p := range byID {
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b accounts.PublicProfile) int { return strings.Compare(a.AccountID, b.AccountID) })
+	return out, nil
+}
+
+// DeletePublicProfile implements accounts.PublicProfileStore.
+func (s *Store) DeletePublicProfile(ctx context.Context, accountID string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if accountID == "" {
+		return nil
+	}
+	if _, err := s.db.ExecContext(ctx, s.q(`DELETE FROM account_public_profiles WHERE account_id = ?`), accountID); err != nil {
+		return s.wrap("delete public profile", err)
+	}
+	return nil
 }

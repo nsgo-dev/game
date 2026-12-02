@@ -23,6 +23,9 @@ import (
 // CurrentVersion is the cue mapping file version this package reads and writes.
 const CurrentVersion = 1
 
+// SchemaURL is the published JSON Schema URL for version 1 cue mapping files.
+const SchemaURL = "https://nsgo.games/schemas/cues.v1.json"
+
 // MaxCues bounds the cues in one set.
 const MaxCues = 4096
 
@@ -52,51 +55,73 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 
 // Set is a versioned cue mapping file.
 type Set struct {
-	Version int   `yaml:"version"`
-	Cues    []Cue `yaml:"cues"`
+	// Version is the schema version, always CurrentVersion (1).
+	Version int `yaml:"version"`
+	// Cues maps unique gameplay cue tags to their client presentation handlers.
+	Cues []Cue `yaml:"cues"`
 }
 
 // Cue maps one gameplay tag to presentation handlers. Once makes the cue react to EventExecuted (a one-shot such as a hit spark), WhileActive makes it react to EventAdded and EventRemoved (a loop such as burning); a cue may set both.
 type Cue struct {
-	Tag         string     `yaml:"tag"`
-	Once        bool       `yaml:"once,omitempty"`
-	WhileActive bool       `yaml:"whileActive,omitempty"`
-	Particles   *Particles `yaml:"particles,omitempty"`
-	Sound       *Sound     `yaml:"sound,omitempty"`
-	Shake       *Shake     `yaml:"shake,omitempty"`
-	Flash       *Flash     `yaml:"flash,omitempty"`
-	Animation   string     `yaml:"animation,omitempty"`
+	// Tag is the unique dotted gameplay tag for this cue, such as cue.hit.fire or cue.status.burning.
+	Tag string `yaml:"tag"`
+	// Once enables one-shot playback when EventExecuted is dispatched.
+	Once bool `yaml:"once,omitempty"`
+	// WhileActive enables continuous playback between EventAdded and EventRemoved.
+	WhileActive bool `yaml:"whileActive,omitempty"`
+	// Particles spawns a particle emitter or effect file on the target.
+	Particles *Particles `yaml:"particles,omitempty"`
+	// Sound plays a one-shot or looping sound file.
+	Sound *Sound `yaml:"sound,omitempty"`
+	// Shake triggers a camera shake.
+	Shake *Shake `yaml:"shake,omitempty"`
+	// Flash briefly tints the target sprite.
+	Flash *Flash `yaml:"flash,omitempty"`
+	// Animation names an animation state to enter on the target.
+	Animation string `yaml:"animation,omitempty"`
 }
 
 // Particles names a particle effect file to spawn, optionally on an attach point of the target and at an offset from it.
 type Particles struct {
-	File   string  `yaml:"file"`
-	Attach string  `yaml:"attach,omitempty"`
+	// File is the project-relative path to a particle emitter (.particles.yaml) or effect (.effect.yaml) file.
+	File string `yaml:"file"`
+	// Attach names a target attach point or socket, such as chest or weapon.
+	Attach string `yaml:"attach,omitempty"`
+	// Offset shifts the emitter from the attach point in world units.
 	Offset *Offset `yaml:"offset,omitempty"`
 }
 
 // Sound names a sound file to play; Loop keeps it playing while the cue is active.
 type Sound struct {
+	// File is the project-relative path to a sound definition (.sound.yaml) or audio clip.
 	File string `yaml:"file"`
-	Loop bool   `yaml:"loop,omitempty"`
+	// Loop repeats the sound until the cue stops.
+	Loop bool `yaml:"loop,omitempty"`
 }
 
 // Shake is a camera shake of Amplitude world units over Duration.
 type Shake struct {
-	Amplitude float64  `yaml:"amplitude"`
-	Duration  Duration `yaml:"duration"`
+	// Amplitude is the shake intensity in world units (finite and non-negative).
+	Amplitude float64 `yaml:"amplitude"`
+	// Duration is how long the shake lasts as a Go duration string such as 100ms.
+	Duration Duration `yaml:"duration"`
 }
 
 // Flash tints the target sprite with Color, a name or #rrggbb string the game resolves, for Duration.
 type Flash struct {
-	Color    string   `yaml:"color"`
+	// Color is the tint color name or hex string such as #ff8800.
+	Color string `yaml:"color"`
+	// Duration is how long the tint lasts as a Go duration string such as 50ms.
 	Duration Duration `yaml:"duration"`
 }
 
 // Offset is a position relative to the particle attach point.
 type Offset struct {
+	// X is the horizontal offset.
 	X float64 `yaml:"x,omitempty"`
+	// Y is the vertical offset.
 	Y float64 `yaml:"y,omitempty"`
+	// Z is the depth offset.
 	Z float64 `yaml:"z,omitempty"`
 }
 

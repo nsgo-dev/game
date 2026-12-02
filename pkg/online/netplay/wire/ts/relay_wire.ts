@@ -156,6 +156,10 @@ export const RelayBodyTagUnreliable = 1;
 export const RelayBodyTagReliable = 2;
 // Cumulative + 64-bit SACK acknowledgment (0x03).
 export const RelayBodyTagAck = 3;
+// Raw deflate-compressed unreliable peer datagram (0x81).
+export const RelayBodyTagUnreliableCompressed = 129;
+// Raw deflate-compressed reliable ordered peer segment (0x82).
+export const RelayBodyTagReliableCompressed = 130;
 
 // RelayBody is the tag-discriminated end-to-end body carried inside a peer-addressed RelayFrame.
 export interface RelayBody {
@@ -163,6 +167,8 @@ export interface RelayBody {
   unreliable: RelayUnreliable;
   reliable: RelayReliable;
   ack: RelayAck;
+  unreliableCompressed: RelayUnreliable;
+  reliableCompressed: RelayReliable;
 }
 
 export function createRelayBody(): RelayBody {
@@ -171,6 +177,8 @@ export function createRelayBody(): RelayBody {
     unreliable: createRelayUnreliable(),
     reliable: createRelayReliable(),
     ack: createRelayAck(),
+    unreliableCompressed: createRelayUnreliable(),
+    reliableCompressed: createRelayReliable(),
   };
 }
 
@@ -185,6 +193,12 @@ export function encodeRelayBody(m: RelayBody, w: Writer): void {
       break;
     case RelayBodyTagAck:
       encodeRelayAck(m.ack, w);
+      break;
+    case RelayBodyTagUnreliableCompressed:
+      encodeRelayUnreliable(m.unreliableCompressed, w);
+      break;
+    case RelayBodyTagReliableCompressed:
+      encodeRelayReliable(m.reliableCompressed, w);
       break;
   }
 }
@@ -201,6 +215,12 @@ export function decodeRelayBody(r: Reader, m: RelayBody): void {
       break;
     case RelayBodyTagAck:
       decodeRelayAck(r, m.ack);
+      break;
+    case RelayBodyTagUnreliableCompressed:
+      decodeRelayUnreliable(r, m.unreliableCompressed);
+      break;
+    case RelayBodyTagReliableCompressed:
+      decodeRelayReliable(r, m.reliableCompressed);
       break;
     default:
       throw new WireError("invalid_tag", "wire: unknown message tag");

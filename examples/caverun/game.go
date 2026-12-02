@@ -6,6 +6,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/gameui"
+	"github.com/nsgo-dev/game/pkg/hostbridge"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -63,6 +64,8 @@ type caveRun struct {
 	gameRef  core.Ref
 
 	loop game.Loop
+	// host is the embedding page's pause, mute, loading and gameplay bridge; it does nothing on targets without a host.
+	host *hostbridge.Bridge
 	// debug is the development overlay and console, F3 toggles it and release builds compile it out.
 	debug       *gamedebug.Overlay
 	drawCounter gamedebug.DrawCounter
@@ -191,6 +194,7 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 		DrawCounter: &g.drawCounter,
 	})
 	g.debug.WrapLoop(&g.loop)
+	g.host = hostbridge.Attach(cx, &g.loop, g.mixer)
 
 	g.initSettings(cx)
 	g.captions = a11y.NewCaptionTrack(cx)
@@ -201,6 +205,9 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 	// Show the title screen immediately using the embedded title font, and
 	// stream the level group from resources/ in the background.
 	g.scenes.Switch(g.titleController(), nil)
+	if g.assets.mgr != nil {
+		g.host.WatchGroup(g.assets.mgr.Group("level1"))
+	}
 	g.assets.loadLevelGroup(func(err error) {
 		if err != nil {
 			g.levelErr.Set(err)
@@ -304,6 +311,7 @@ func (g *caveRun) resetLevel() error {
 			g.syncHUD()
 			g.music.Stop(300 * time.Millisecond)
 			g.phase.Set(phaseVictory)
+			g.host.GameplayStopped()
 			g.paused.Set(false)
 			g.loop.Immersive = false
 			g.clearHeldInputs()
@@ -313,6 +321,7 @@ func (g *caveRun) resetLevel() error {
 			g.syncHUD()
 			g.music.Stop(250 * time.Millisecond)
 			g.phase.Set(phaseGameOver)
+			g.host.GameplayStopped()
 			g.paused.Set(false)
 			g.loop.Immersive = false
 			g.clearHeldInputs()
@@ -370,6 +379,7 @@ func (g *caveRun) startGame() {
 	g.paused.Set(false)
 	g.loop.Immersive = true
 	g.phase.Set(phasePlaying)
+	g.host.GameplayStarted()
 	g.scenes.Switch(g.playingController(), scene.Fade(sceneFadeDuration, core.RGB(0x0b0d17)))
 	g.music.Play(g.assets.musicCave, 300*time.Millisecond)
 	g.gameRef.Focus()
@@ -383,6 +393,7 @@ func (g *caveRun) restartGame() {
 	g.paused.Set(false)
 	g.loop.Immersive = true
 	g.phase.Set(phasePlaying)
+	g.host.GameplayStarted()
 	g.scenes.Switch(g.playingController(), scene.Fade(sceneFadeDuration, core.RGB(0x0b0d17)))
 	g.music.Play(g.assets.musicCave, 200*time.Millisecond)
 	g.gameRef.Focus()
@@ -394,6 +405,7 @@ func (g *caveRun) pauseGame() {
 	}
 	g.paused.Set(true)
 	g.loop.Immersive = false
+	g.host.GameplayStopped()
 	g.clearHeldInputs()
 	g.music.Stop(150 * time.Millisecond)
 }
@@ -403,6 +415,7 @@ func (g *caveRun) resumeGame() {
 		return
 	}
 	g.paused.Set(false)
+	g.host.GameplayStarted()
 	g.clearHeldInputs()
 	g.music.Play(g.assets.musicCave, 150*time.Millisecond)
 	g.gameRef.Focus()

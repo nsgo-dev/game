@@ -121,6 +121,8 @@ type Emitter struct {
 	Trail *TrailConfig
 	// SubEmitters configures child bursts triggered on particle birth, death, or collision.
 	SubEmitters []SubEmitterRule
+	// OnParticleEvent, when non-nil, is called for every particle death and collision during Update, with the event's world position and velocity. It is not called for the emitter's child sub-emitters' own particles. Compiling event reporting into the game is opt-in: leave it nil to pay nothing.
+	OnParticleEvent func(ParticleEvent)
 	// Stats, when not nil, counts draw submissions and batch-break reasons for this emitter's particle batch (and any child sub-emitters without their own Stats). Draw adds to it and never resets it. Compiled to nothing under -tags release.
 	Stats *sprite.DrawCounter
 	// ReduceFlashes, when set, is asked during Update and Burst; while it reports true, strobe-like bursts (both scheduled Bursts and manual Burst calls) are rate-limited to at most MaxReducedBurstsPerSecond (3) per simulated second, particle opacity is capped at ReducedFlashAlpha (0.25), and saturated-red particle colors are desaturated. Pass an a11y.Assist's ReduceFlashes.
@@ -152,6 +154,15 @@ type Emitter struct {
 // Update advances live particles by dt, removes expired ones, resolves collisions, updates trails and sub-emitters, and emits new particles at Rate.
 // Non-positive dt does nothing.
 func (e *Emitter) Update(dt time.Duration) {
+	e.update(dt, true)
+}
+
+// Advance advances live particles by dt as Update does but emits none: continuous emission and scheduled bursts stay off, while live particles age, collide, and expire, and death-triggered sub-emitter bursts still fire. A stopped effect ages its trailing particles with it.
+func (e *Emitter) Advance(dt time.Duration) {
+	e.update(dt, false)
+}
+
+func (e *Emitter) update(dt time.Duration, emit bool) {
 	if dt <= 0 {
 		return
 	}
@@ -174,7 +185,11 @@ func (e *Emitter) Update(dt time.Duration) {
 	// Advance existing child sub-emitters before triggering new bursts from this step's events.
 	for _, ch := range e.children {
 		if ch != nil {
-			ch.Update(dt)
+			if emit {
+				ch.Update(dt)
+			} else {
+				ch.Advance(dt)
+			}
 		}
 	}
 
@@ -198,8 +213,15 @@ func (e *Emitter) Update(dt time.Duration) {
 
 	collideActive := e.Collision.Enabled && e.Collision.Mode != CollideNone && e.Collision.Collider != nil
 	hasSubs := len(e.SubEmitters) > 0 && e.subDepth < maxSubEmitterDepth
+	hasEvents := e.OnParticleEvent != nil
 	hasTrails := e.Trail != nil || len(e.particleTrails) > 0
 	isLocal := e.Space == SpaceLocal
+
+	var eventBuf [16]ParticleEvent
+	var events []ParticleEvent
+	if hasEvents {
+		events = eventBuf[:0]
+	}
 
 	write := 0
 	for i := range e.particles {
@@ -219,10 +241,15 @@ func (e *Emitter) Update(dt time.Duration) {
 					e.releaseTrail(tr)
 				}
 			}
-			if hasSubs {
+			if hasEvents || hasSubs {
 				wx, wy := e.particleLocalToWorld(p, p.X, p.Y)
 				wvx, wvy := e.localVelToWorld(p.VX, p.VY)
-				e.triggerSubEmitters(TriggerOnDeath, wx, wy, wvx, wvy)
+				if hasEvents {
+					events = append(events, ParticleEvent{Kind: ParticleEventDeath, X: wx, Y: wy, VX: wvx, VY: wvy})
+				}
+				if hasSubs {
+					e.triggerSubEmitters(TriggerOnDeath, wx, wy, wvx, wvy)
+				}
 			}
 			continue
 		}
@@ -263,9 +290,14 @@ func (e *Emitter) Update(dt time.Duration) {
 			hit, hitX, hitY, nx, ny := e.Collision.Collider.ResolveParticle(wPrevX, wPrevY, wx, wy, e.Collision.Radius)
 			if hit {
 				var wvx, wvy float32
-				if hasSubs {
+				if hasEvents || hasSubs {
 					wvx, wvy = e.localVelToWorld(p.VX, p.VY)
-					e.triggerSubEmitters(TriggerOnCollision, hitX, hitY, wvx, wvy)
+					if hasEvents {
+						events = append(events, ParticleEvent{Kind: ParticleEventCollision, X: hitX, Y: hitY, VX: wvx, VY: wvy})
+					}
+					if hasSubs {
+						e.triggerSubEmitters(TriggerOnCollision, hitX, hitY, wvx, wvy)
+					}
 				}
 				switch e.Collision.Mode {
 				case CollideKill:
@@ -276,6 +308,9 @@ func (e *Emitter) Update(dt time.Duration) {
 						} else {
 							e.releaseTrail(tr)
 						}
+					}
+					if hasEvents {
+						events = append(events, ParticleEvent{Kind: ParticleEventDeath, X: hitX, Y: hitY, VX: wvx, VY: wvy})
 					}
 					if hasSubs {
 						e.triggerSubEmitters(TriggerOnDeath, hitX, hitY, wvx, wvy)
@@ -345,7 +380,7 @@ func (e *Emitter) Update(dt time.Duration) {
 		}
 	}
 
-	if e.Rate > 0 {
+	if emit && e.Rate > 0 {
 		e.emitAcc += float64(e.Rate) * dt.Seconds()
 		if e.emitAcc >= 1 {
 			n := int(e.emitAcc)
@@ -380,12 +415,20 @@ func (e *Emitter) Update(dt time.Duration) {
 	} else {
 		e.elapsed += dt
 	}
-	if len(e.Bursts) > 0 {
+	if emit && len(e.Bursts) > 0 {
 		e.fireScheduledBursts()
 	}
 
 	e.prevX, e.prevY = e.X, e.Y
 	e.hasPrevPos = true
+
+	for _, ev := range events {
+		fn := e.OnParticleEvent
+		if fn == nil {
+			break
+		}
+		fn(ev)
+	}
 }
 
 func (e *Emitter) fireScheduledBursts() {

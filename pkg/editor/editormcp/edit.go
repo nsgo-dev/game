@@ -23,17 +23,21 @@ const sceneEditSchema = `{"type":"object","additionalProperties":false,"required
 	`"baseVersion":{"type":"string","description":"The scene version the preceding scene_read, selection_get or write reported; when given, the call is refused and nothing applies if the scene changed since then"},` +
 	`"requestId":{"type":"string","maxLength":200,"description":"A retry key: a repeated call with the same requestId and identical arguments returns the first call's result without applying again; the same requestId with different arguments is refused"},` +
 	`"edits":{"type":"array","minItems":1,"maxItems":500,"items":{"type":"object","additionalProperties":false,"required":["op"],"properties":{` +
-	`"op":{"type":"string","enum":["add","remove","move","set","add_component","remove_component","set_property","remove_property","reparent","move_to_layer"]},` +
+	`"op":{"type":"string","enum":["add","remove","move","set","add_component","remove_component","set_property","remove_property","reparent","move_to_layer","set_parameter","promote_parameter"]},` +
 	`"id":{"type":"string","description":"The object the edit changes"},` +
 	`"object":{"type":"object","description":"add: the object as the scene file writes it"},` +
 	`"layer":{"type":"string","description":"add: the layer to place on, the active layer when absent; move_to_layer: the layer to move to"},` +
 	`"parent":{"type":"string","description":"add, reparent: the object to put it under; reparent without it moves the object to the top of its layer"},` +
 	`"index":{"type":"integer","description":"reparent, move_to_layer: where among its new siblings, last when absent or out of range"},` +
 	`"x":{"type":"number"},"y":{"type":"number"},` +
-	`"component":{"type":"string","description":"set, add_component, remove_component: the component's type name"},` +
+	`"component":{"type":"string","description":"set, add_component, remove_component, promote_parameter: the component's type name"},` +
 	`"fields":{"type":"object","description":"set: the fields to change; add_component: field values to set after adding"},` +
 	`"key":{"type":"string","description":"set_property, remove_property: the property's key"},` +
-	`"value":{"description":"set_property: a string, number or boolean"},` +
+	`"name":{"type":"string","description":"set_parameter: the declared parameter name; promote_parameter: optional declared parameter name"},` +
+	`"property":{"type":"string","description":"promote_parameter: the custom property name to promote"},` +
+	`"field":{"type":"string","description":"promote_parameter: the object, component or property field name to promote"},` +
+	`"description":{"type":"string","description":"promote_parameter: optional description for the declared parameter"},` +
+	`"value":{"description":"set_property: a string, number or boolean; set_parameter: a typed parameter value, or null to revert to default"},` +
 	`"why":{"type":"string","description":"Optional reason for this edit, shown in turn review"}` +
 	`}}}}}`
 
@@ -49,19 +53,23 @@ type sceneEditArgs struct {
 
 // editArgs are one edit of a scene_edit call.
 type editArgs struct {
-	Op        string                     `json:"op"`
-	ID        string                     `json:"id"`
-	Object    json.RawMessage            `json:"object"`
-	Layer     string                     `json:"layer"`
-	Parent    *string                    `json:"parent"`
-	Index     *int                       `json:"index"`
-	X         *float64                   `json:"x"`
-	Y         *float64                   `json:"y"`
-	Component string                     `json:"component"`
-	Fields    map[string]json.RawMessage `json:"fields"`
-	Key       string                     `json:"key"`
-	Value     json.RawMessage            `json:"value"`
-	Why       string                     `json:"why"`
+	Op          string                     `json:"op"`
+	ID          string                     `json:"id"`
+	Object      json.RawMessage            `json:"object"`
+	Layer       string                     `json:"layer"`
+	Parent      *string                    `json:"parent"`
+	Index       *int                       `json:"index"`
+	X           *float64                   `json:"x"`
+	Y           *float64                   `json:"y"`
+	Component   string                     `json:"component"`
+	Fields      map[string]json.RawMessage `json:"fields"`
+	Key         string                     `json:"key"`
+	Name        string                     `json:"name"`
+	Property    string                     `json:"property"`
+	Field       string                     `json:"field"`
+	Description string                     `json:"description"`
+	Value       json.RawMessage            `json:"value"`
+	Why         string                     `json:"why"`
 }
 
 // EditError is a scene_edit the editor refused. Nothing of the call applied: the open scene, its undo history and its file on disk are as they were.
@@ -502,7 +510,7 @@ func applyEdit(ed *editor.Editor, e editArgs) (string, error) {
 	if !slices.Contains(editOps, e.Op) {
 		return "", refuse("", "unknown op "+quote(e.Op), "use "+opList())
 	}
-	if e.Op != "add" {
+	if e.Op != "add" && !(e.Op == "set_parameter" && e.ID == "") {
 		if err := need("id", e.ID); err != nil {
 			return "", err
 		}
@@ -588,13 +596,65 @@ func applyEdit(ed *editor.Editor, e editArgs) (string, error) {
 			index = *e.Index
 		}
 		return "", ed.MoveObjectToLayer(e.ID, e.Layer, index)
+	case "set_parameter":
+		if err := need("name", e.Name); err != nil {
+			return "", err
+		}
+		rawVal := bytes.TrimSpace(e.Value)
+		if len(rawVal) == 0 {
+			return "", refuse(e.Name, "set_parameter needs value", "add \"value\" to the edit (or null to revert to default)")
+		}
+		var val any
+		if !bytes.Equal(rawVal, []byte("null")) {
+			v, err := fieldValue(rawVal)
+			if err != nil {
+				return "", refuse(e.Name, err.Error(), "pass a valid typed value for parameter "+quote(e.Name))
+			}
+			val = v
+		}
+		if e.ID == "" {
+			if ed.Doc != nil && ed.Doc.Inherits != "" {
+				hasOwn := slices.ContainsFunc(ed.Doc.Parameters, func(p sceneformat.SceneParameter) bool {
+					return p.Name == e.Name
+				})
+				baseHas := false
+				if baseParams, err := ed.SourceSceneParameters(ed.Doc.Inherits); err == nil {
+					baseHas = slices.ContainsFunc(baseParams, func(p sceneformat.SceneParameter) bool {
+						return p.Name == e.Name
+					})
+				}
+				if baseHas || !hasOwn {
+					return "", wrapField(e.Name, ed.SetInstanceParameter("", e.Name, val))
+				}
+			}
+			if val == nil {
+				return "", refuse(e.Name, "cannot clear default of a declared parameter", "pass a typed value for parameter "+quote(e.Name))
+			}
+			return "", wrapField(e.Name, ed.SetSceneParameterDefault(e.Name, val))
+		}
+		return "", wrapField(e.Name, ed.SetInstanceParameter(e.ID, e.Name, val))
+	case "promote_parameter":
+		field := e.Field
+		if field == "" && e.Property != "" {
+			field = e.Property
+		}
+		if err := need("field", field); err != nil {
+			return "", err
+		}
+		_, err := ed.PromoteFieldToParameter(sceneformat.ParameterBinding{
+			Object:    e.ID,
+			Component: e.Component,
+			Property:  e.Property,
+			Field:     field,
+		}, e.Name, e.Description)
+		return "", wrapField(field, err)
 	default:
 		return "", refuse("", "unknown op "+quote(e.Op), "use "+opList())
 	}
 }
 
 // editOps are the ops scene_edit applies, in the order its description lists them.
-var editOps = []string{"add", "remove", "move", "set", "add_component", "remove_component", "set_property", "remove_property", "reparent", "move_to_layer"}
+var editOps = []string{"add", "remove", "move", "set", "add_component", "remove_component", "set_property", "remove_property", "reparent", "move_to_layer", "set_parameter", "promote_parameter"}
 
 // opList is editOps as a sentence, "add, remove, … or move_to_layer".
 func opList() string {
@@ -1025,6 +1085,12 @@ func editError(file string, n int, e editArgs, err error) *EditError {
 	}
 	if e.Op == "set_property" || e.Op == "remove_property" {
 		out.Field = e.Key
+	}
+	if e.Op == "set_parameter" {
+		out.Field = e.Name
+	}
+	if e.Op == "promote_parameter" {
+		out.Field = e.Field
 	}
 	switch {
 	case errors.As(err, new(*refusal)):

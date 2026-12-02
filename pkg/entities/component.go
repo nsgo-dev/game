@@ -40,6 +40,7 @@ type Store[T any] struct {
 	sparse []int32
 
 	iterDepth        int
+	isGroups         bool
 	addHooks         []componentHook[T]
 	addHookDepth     int
 	addHooksDirty    bool
@@ -76,7 +77,7 @@ func ensureStore[T any](w *World) *Store[T] {
 	} else {
 		w.byType = make(map[typeKey]anyStore)
 	}
-	s := &Store[T]{world: w}
+	s := &Store[T]{world: w, isGroups: k == typeKeyOf[Groups]()}
 	w.byType[k] = s
 	w.stores = append(w.stores, s)
 	return s
@@ -123,8 +124,15 @@ func (s *Store[T]) Set(e Entity, v T) {
 	}
 	if entry := s.sparse[idx]; entry != 0 {
 		d := int(entry - 1)
+		var oldGroups []string
+		if s.isGroups {
+			oldGroups = any(s).(*Store[Groups]).values[d].Names
+		}
 		s.dense[d] = e
 		s.values[d] = v
+		if s.isGroups {
+			syncReplaceGroups(any(s).(*Store[Groups]), e, oldGroups, d)
+		}
 		s.world.recordChange(s.key(), e, ChangeChanged)
 		return
 	}
@@ -132,6 +140,9 @@ func (s *Store[T]) Set(e Entity, v T) {
 	s.dense = append(s.dense, e)
 	s.values = append(s.values, v)
 	s.sparse[idx] = int32(d + 1)
+	if s.isGroups {
+		syncNewGroups(any(s).(*Store[Groups]), e, d)
+	}
 	s.world.recordChange(s.key(), e, ChangeAdded)
 	if !s.world.suppressHooks && len(s.addHooks) > 0 {
 		if s.iterDepth > 0 || len(s.world.deferredHooks) > 0 {
@@ -248,6 +259,10 @@ func (s *Store[T]) detachIndex(idx uint32) (Entity, T, bool) {
 	d := int(entry - 1)
 	e := s.dense[d]
 	val := s.values[d]
+	if s.isGroups {
+		gs := any(s).(*Store[Groups])
+		gs.world.groupIndexRemoveAll(e, gs.values[d].Names)
+	}
 	s.world.recordChange(s.key(), e, ChangeRemoved)
 	last := len(s.dense) - 1
 	if d != last {

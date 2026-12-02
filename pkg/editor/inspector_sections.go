@@ -1081,6 +1081,30 @@ func applyInspectorNumericField(e *Editor, spec InspectorScrubField, v float64) 
 	if obj == nil {
 		return fmt.Errorf("editor: object %q not found", spec.ObjectID)
 	}
+	if localObj, _, _ := e.FindObject(spec.ObjectID); localObj != nil {
+		var comp, prop, field string
+		switch {
+		case strings.HasPrefix(spec.Field, "prop:"):
+			prop = strings.TrimPrefix(spec.Field, "prop:")
+			field = prop
+		case strings.HasPrefix(spec.Field, "comp:"):
+			rest := strings.TrimPrefix(spec.Field, "comp:")
+			c, f, ok := strings.Cut(rest, ".")
+			if ok && c != "" && f != "" {
+				comp, field = c, f
+			}
+		default:
+			field = spec.Field
+		}
+		if field != "" {
+			if p, bound := e.ParameterBindingFor(spec.ObjectID, comp, prop, field); bound {
+				if spec.Integer || p.Type == sceneformat.ParameterInt {
+					return e.SetSceneParameterDefault(p.Name, int(clampInt32Float(math.Round(v))))
+				}
+				return e.SetSceneParameterDefault(p.Name, v)
+			}
+		}
+	}
 	switch spec.Field {
 	case "x":
 		return e.MoveObject(spec.ObjectID, float32(v), obj.Y)

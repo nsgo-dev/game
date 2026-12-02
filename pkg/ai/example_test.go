@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/ai"
+	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -136,4 +137,29 @@ func ExamplePerceptionSystem() {
 	// gained 8 hearing {-30 0}
 	// forgotten 7 1s
 	// forgotten 8 1s
+}
+
+// NavCrowd drives multiple 2D NavAgents through ORCA with navmesh boundaries and surface separation.
+func ExampleNavCrowd() {
+	corridor := pathfind.BuildNavMesh([][]core.Point{
+		{{X: 0, Y: 0}, {X: 20, Y: 0}, {X: 20, Y: 4}, {X: 0, Y: 4}},
+	})
+	crowd := ai.NewNavCrowd(ai.NavCrowdConfig{})
+	defer crowd.Close()
+
+	cfg := pathfind.NavAgentConfig{MaxSpeed: 4, MaxAcceleration: 20, Radius: 0.5, StoppingDistance: 0.4}
+	a := crowd.Add(corridor, core.Point{X: 2, Y: 2}, cfg)
+	b := crowd.Add(corridor, core.Point{X: 18, Y: 2}, cfg)
+	a.SetTarget(core.Point{X: 18, Y: 2})
+	b.SetTarget(core.Point{X: 2, Y: 2})
+
+	for range 600 {
+		crowd.Step(time.Second / 60)
+		if a.State() == pathfind.NavAgentArrived && b.State() == pathfind.NavAgentArrived {
+			break
+		}
+	}
+	fmt.Println(a.State(), b.State())
+	// Output:
+	// arrived arrived
 }

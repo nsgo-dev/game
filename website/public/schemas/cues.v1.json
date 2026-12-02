@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/cues.v1.json",
+  "title": "NSGo game gameplay cue mappings (version 1)",
+  "description": "Set is a versioned cue mapping file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version, always CurrentVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "cues": {
+      "description": "Cues maps unique gameplay cue tags to their client presentation handlers.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Cue"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Cue": {
+      "description": "Cue maps one gameplay tag to presentation handlers. Once makes the cue react to EventExecuted (a one-shot such as a hit spark), WhileActive makes it react to EventAdded and EventRemoved (a loop such as burning); a cue may set both.",
+      "type": "object",
+      "properties": {
+        "tag": {
+          "description": "Tag is the unique dotted gameplay tag for this cue, such as cue.hit.fire or cue.status.burning.",
+          "type": "string"
+        },
+        "once": {
+          "description": "Once enables one-shot playback when EventExecuted is dispatched.",
+          "type": "boolean"
+        },
+        "whileActive": {
+          "description": "WhileActive enables continuous playback between EventAdded and EventRemoved.",
+          "type": "boolean"
+        },
+        "particles": {
+          "description": "Particles spawns a particle emitter or effect file on the target.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Particles"
+            }
+          ]
+        },
+        "sound": {
+          "description": "Sound plays a one-shot or looping sound file.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sound"
+            }
+          ]
+        },
+        "shake": {
+          "description": "Shake triggers a camera shake.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Shake"
+            }
+          ]
+        },
+        "flash": {
+          "description": "Flash briefly tints the target sprite.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Flash"
+            }
+          ]
+        },
+        "animation": {
+          "description": "Animation names an animation state to enter on the target.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Flash": {
+      "description": "Flash tints the target sprite with Color, a name or #rrggbb string the game resolves, for Duration.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "Color is the tint color name or hex string such as #ff8800.",
+          "type": "string"
+        },
+        "duration": {
+          "description": "Duration is how long the tint lasts as a Go duration string such as 50ms.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Offset": {
+      "description": "Offset is a position relative to the particle attach point.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "X is the horizontal offset.",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y is the vertical offset.",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z is the depth offset.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Particles": {
+      "description": "Particles names a particle effect file to spawn, optionally on an attach point of the target and at an offset from it.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "File is the project-relative path to a particle emitter (.particles.yaml) or effect (.effect.yaml) file.",
+          "type": "string"
+        },
+        "attach": {
+          "description": "Attach names a target attach point or socket, such as chest or weapon.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Offset shifts the emitter from the attach point in world units.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Offset"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Shake": {
+      "description": "Shake is a camera shake of Amplitude world units over Duration.",
+      "type": "object",
+      "properties": {
+        "amplitude": {
+          "description": "Amplitude is the shake intensity in world units (finite and non-negative).",
+          "type": "number"
+        },
+        "duration": {
+          "description": "Duration is how long the shake lasts as a Go duration string such as 100ms.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Sound": {
+      "description": "Sound names a sound file to play; Loop keeps it playing while the cue is active.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "description": "File is the project-relative path to a sound definition (.sound.yaml) or audio clip.",
+          "type": "string"
+        },
+        "loop": {
+          "description": "Loop repeats the sound until the cue stops.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

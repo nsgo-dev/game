@@ -677,7 +677,7 @@ func TestMergeInvalidInputsReturnError(t *testing.T) {
 // SceneDoc or its sub-structs without updating Merge.
 func TestMergeCoversAllDocumentFields(t *testing.T) {
 	wantCounts := map[reflect.Type]int{
-		reflect.TypeFor[sceneformat.SceneDoc]():           17,
+		reflect.TypeFor[sceneformat.SceneDoc]():           18,
 		reflect.TypeFor[sceneformat.CameraDoc]():          5,
 		reflect.TypeFor[sceneformat.BoundsDoc]():          4,
 		reflect.TypeFor[sceneformat.EnvironmentDoc]():     13,
@@ -686,16 +686,16 @@ func TestMergeCoversAllDocumentFields(t *testing.T) {
 		reflect.TypeFor[sceneformat.LayerDoc]():           12,
 		reflect.TypeFor[sceneformat.TilemapDoc]():         13,
 		reflect.TypeFor[sceneformat.TileLayerDoc]():       4,
-		reflect.TypeFor[sceneformat.ObjectDoc]():          49,
+		reflect.TypeFor[sceneformat.ObjectDoc]():          50,
 		reflect.TypeFor[sceneformat.OccluderDoc]():        4,
 		reflect.TypeFor[sceneformat.SpriteRef]():          2,
-		reflect.TypeFor[sceneformat.ParticlesRef]():       2,
+		reflect.TypeFor[sceneformat.ParticlesRef]():       4,
 		reflect.TypeFor[sceneformat.LightDoc]():           11,
 		reflect.TypeFor[sceneformat.Camera3DDoc]():        7,
 		reflect.TypeFor[sceneformat.ReflectionProbeDoc](): 8,
 		reflect.TypeFor[sceneformat.LightProbeGridDoc]():  5,
 		reflect.TypeFor[sceneformat.LayerOverride]():      10,
-		reflect.TypeFor[sceneformat.ObjectOverride]():     45,
+		reflect.TypeFor[sceneformat.ObjectOverride]():     46,
 		reflect.TypeFor[sceneformat.ConnectionDoc]():      7,
 	}
 	for typ, want := range wantCounts {
