@@ -27,7 +27,7 @@
 针对本仓库的 CI 体积门禁，[`benchmarks/`](../../benchmarks/) 目录维护了更严格的基线预算文件（均按实测结果加 5% 裕量设定）：
 
 - [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json)：四包探针 `./internal/sizeprobe` 原始 `.wasm` 7.82 MiB / gzip 后 2.09 MiB
-- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)：Cave Run 原始 `.wasm` 27.15 MiB / gzip 后 6.51 MiB
+- [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json)：Cave Run 原始 `.wasm` 29.98 MiB / gzip 后 7.17 MiB
 - [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json)：Cave Run `.aab` 总计 8.97 MiB / 每 ABI 7.72 MiB
 - [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json)：`./internal/sizeprobe` `.aab` 总计 3.10 MiB / 单 ABI 2.21 MiB
 - [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json)：`./internal/sizeprobe` `.ipa` 总计 1.78 MiB / 主程序 1.77 MiB
