@@ -184,6 +184,8 @@
 | `game/pkg/online/liveops/analytics/pgstore` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/consent` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/liveops/inbox` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/liveops/inbox/storetest` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |

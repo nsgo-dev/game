@@ -153,12 +153,14 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/gameserver/loadtest` | Experimental | Headless network load-test bot runner (`Client`, `Load`, `Run`, `RunWith`, `Main`) over WebSocket and UDP with deterministic YAML reports and `/metrics` sampling |
-| `game/pkg/online/liveops` | Experimental | Cloud sync (`CloudSync`), crash reports, consent-gated analytics, purchases, reminders, review prompts, invites, mini-game `Ads` and Poki/CrazyGames web `Portal` SDK breaks |
+| `game/pkg/online/liveops` | Experimental | Cloud sync (`CloudSync`), crash reports, consent-gated analytics, purchases, reminders, review prompts, invites, mini-game `Ads`, Poki/CrazyGames web `Portal` SDK breaks, `News` and `InboxClient` |
 | `game/pkg/online/liveops/analytics` | Experimental | NSGo-free analytics wire contract, YAML event catalog, daily JSON Lines sink, HTTP collector and server-side event emission |
 | `game/pkg/online/liveops/analytics/pgstore` | Experimental | PostgreSQL JSONB sink for `game/pkg/online/liveops/analytics` |
 | `game/pkg/online/liveops/consent` | Experimental | Network-free per-purpose player privacy consent manager (`Consent`, `Purpose`, `Regime`, `ConsentRecord`) shared by `liveops` and `gameui` |
 | `game/cmd/analyticsd` | Experimental | Self-hosted analytics collector daemon |
 | `game/pkg/online/liveops/crashreport` | Experimental | NSGo-free crash report JSON schema (`CrashReport`, `StepRecord`) shared by `liveops` and `server` |
+| `game/pkg/online/liveops/inbox` | Experimental | NSGo-free server-side news (`news.yaml`), lazy broadcast and per-account player inbox with atomic economy claims, rate-limited redeemable codes (`codes.yaml`), and admin commands |
+| `game/pkg/online/liveops/inbox/storetest` | Experimental | Conformance test suite for `economy.RecordStore` implementations backing `game/pkg/online/liveops/inbox` |
 | `game/pkg/online/liveops/schedule` | Experimental | NSGo-free wall-clock daily/weekly/monthly resets and event windows from `schedule.yaml` with embedded `time/tzdata` |
 | `game/pkg/online/economy` | Experimental | Self-hosted server-owned wallet and inventory service (`Service`, `Wallet`, `Config`, HTTP `Handler`, `AdminRoutes`) over `records.Tx`, with idempotent grants/spends/exchanges, catalog exchanges, App Store purchase credits/revocations and append-only ledger |
 | `game/cmd/economyd` | Experimental | Self-hosted economy daemon |

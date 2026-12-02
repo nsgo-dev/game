@@ -1,0 +1,27 @@
+version: 1
+rateLimit:
+  perAccount: 5
+  perIP: 20
+  window: 1m0s
+campaigns:
+  - id: launch-promo
+    kind: shared
+    code: WELCOME-2026
+    currencies:
+      - id: coins
+        amount: 250
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T23:59:59Z
+    totalLimit: 10000
+    perAccountLimit: 1
+  - id: press-keys
+    kind: unique
+    currencies:
+      - id: gems
+        amount: 200
+    items:
+      - id: potion
+        amount: 3
+    start: 2026-12-01T00:00:00Z
+    end: 2027-01-31T23:59:59Z
+    perAccountLimit: 1

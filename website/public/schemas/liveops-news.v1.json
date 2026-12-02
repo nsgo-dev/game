@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/liveops-news.v1.json",
+  "title": "NSGo game liveops news feed (version 1)",
+  "description": "NewsConfig holds a game's versioned news and announcement posts loaded from news.yaml.\n\nUnknown fields, duplicate keys and trailing documents are refused. Marshal writes canonical 2-space YAML that round-trips byte for byte.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal NewsVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "posts": {
+      "description": "Posts lists announcements in display order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/NewsPost"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "NewsAudience": {
+      "description": "NewsAudience restricts a NewsPost by platform, minimum app version and locale.",
+      "type": "object",
+      "properties": {
+        "platforms": {
+          "description": "Platforms restricts visibility to the listed lowercase platform names (for example \"ios\", \"android\", \"darwin\", \"linux\", \"windows\", \"web\"). Empty matches all platforms.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "minAppVersion": {
+          "description": "MinAppVersion restricts visibility to clients running at least this semantic version (for example \"1.2.0\"). Empty matches any version.",
+          "type": "string"
+        },
+        "locales": {
+          "description": "Locales restricts visibility to clients whose locale matches one of the listed BCP 47 prefixes (for example \"en\", \"zh-Hans\", \"ja\"). Empty matches all locales.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "NewsPost": {
+      "description": "NewsPost declares one news or announcement entry in news.yaml.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the post (letters, digits, '.', '_' or '-').",
+          "type": "string"
+        },
+        "titleKey": {
+          "description": "TitleKey is an optional localization key resolved by the client's l10n catalog.",
+          "type": "string"
+        },
+        "bodyKey": {
+          "description": "BodyKey is an optional localization key resolved by the client's l10n catalog.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title holds optional inline per-language title text keyed by BCP 47 locale tag (such as \"en\" or \"zh-Hans\").",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "description": "Body holds optional inline per-language body text keyed by BCP 47 locale tag.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "image": {
+          "description": "Image is an optional image asset path or HTTPS URL for a banner or card.",
+          "type": "string"
+        },
+        "audience": {
+          "description": "Audience restricts which clients see this post; nil matches all clients.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NewsAudience"
+            }
+          ]
+        },
+        "eventId": {
+          "description": "EventID optionally names an event in a schedule.Schedule whose [Start, End) window gates visibility.",
+          "type": "string"
+        },
+        "start": {
+          "description": "Start is an optional inclusive RFC 3339 timestamp with explicit timezone offset when the post becomes visible.",
+          "type": "string"
+        },
+        "end": {
+          "description": "End is an optional exclusive RFC 3339 timestamp with explicit timezone offset when the post expires.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

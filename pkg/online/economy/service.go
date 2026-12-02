@@ -616,16 +616,30 @@ func (s *Service) CatalogExchange(ctx context.Context, account, exchangeID, key 
 // PlanGrant prepares a records.Tx for granting amount of currency to account under idempotency key without applying it, so callers such as match result commits can append additional record puts or deletes and commit everything in one atomic RecordStore.Apply.
 // If key was already applied for the same grant, replayed is true and tx is empty. If Store.Apply returns records.ErrChanged, call PlanGrant again to rebuild against the latest version.
 func (s *Service) PlanGrant(ctx context.Context, account, currency string, amount int64, key, reason string) (records.Tx, LedgerEntry, bool, error) {
-	cur, err := s.normalizeCurrencies([]Amount{{ID: currency, Amount: amount}})
+	return s.PlanGrantBundle(ctx, account, []Amount{{ID: currency, Amount: amount}}, nil, key, reason)
+}
+
+// PlanGrantBundle prepares a records.Tx for atomically granting currencies and/or items to account under idempotency key without applying it, so callers such as inbox claims or code redemptions can append additional record puts or deletes and commit everything in one atomic RecordStore.Apply.
+// If key was already applied for the same bundle, replayed is true and tx is empty. If Store.Apply returns records.ErrChanged, call PlanGrantBundle again to rebuild against the latest version.
+func (s *Service) PlanGrantBundle(ctx context.Context, account string, currencies, items []Amount, key, reason string) (records.Tx, LedgerEntry, bool, error) {
+	if len(currencies) == 0 && len(items) == 0 {
+		return records.Tx{}, LedgerEntry{}, false, ErrInvalidAmount
+	}
+	cur, err := s.normalizeCurrencies(currencies)
+	if err != nil {
+		return records.Tx{}, LedgerEntry{}, false, err
+	}
+	it, err := s.normalizeItems(items)
 	if err != nil {
 		return records.Tx{}, LedgerEntry{}, false, err
 	}
 	return s.planMutation(ctx, account, mutationSpec{
-		kind:     EntryGrant,
-		key:      key,
-		reason:   reason,
-		actor:    "server",
-		grantCur: cur,
+		kind:      EntryGrant,
+		key:       key,
+		reason:    reason,
+		actor:     "server",
+		grantCur:  cur,
+		grantItem: it,
 	})
 }
 

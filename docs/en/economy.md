@@ -9,7 +9,7 @@
 | `economy/pgstore` | A `RecordStore` in Postgres, shared by several service processes (production) |
 | `economy/sqlstore` | The SQL schema (`economy_records`, `economy_schema`) and transactional queries both stores share |
 | `economy/storetest` | The `RecordStore` and `Service` contract tests |
-| `cmd/economyd` | Standalone HTTP daemon (`init`, `genkey`, `serve`) |
+| `cmd/economyd` | Standalone HTTP daemon (`init`, `genkey`, `codes generate`, `serve`) |
 | `liveops` | `EconomyClient` and `PurchasesOptions.Economy`, the game client side |
 
 Production: Postgres (`economy/pgstore`). Use `economy/sqlitestore` for local development, tests or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
@@ -102,9 +102,12 @@ Mounted on the admin listener via `Service.AdminRoutes()` and audited through `p
 ```sh
 economyd init   -config economy.yaml
 economyd genkey -key server.pem
-economyd serve  -config economy.yaml -keyset keys.yaml -sqlite economy.db -addr :8083
+economyd codes generate -campaign press-keys -count 100 -codes codes.yaml -sqlite economy.db
+economyd serve  -config economy.yaml -keyset keys.yaml -sqlite economy.db [-news news.yaml] [-codes codes.yaml] [-schedule schedule.yaml] -addr :8083
 ECONOMY_POSTGRES_DSN=postgres://... economyd serve -config economy.yaml -keyset keys.yaml -postgres -addr :8083
 ```
+
+See [liveops](liveops.md#news-and-announcements) for `news.yaml`, the player inbox, `codes.yaml`, and the `inbox-send` / `codes-disable` admin commands served by `economyd`.
 
 ## On the device
 

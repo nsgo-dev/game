@@ -86,6 +86,20 @@ func TestBatchStateExamplesOnFormatsPage(t *testing.T) {
 	}
 }
 
+// TestNewsCacheExamplesOnFormatsPage decodes each example of the news cache entry on the File Formats page through News's strict cache decoder.
+func TestNewsCacheExamplesOnFormatsPage(t *testing.T) {
+	for _, ex := range formattest.Examples(t, "online/liveops#news-cache", "json") {
+		st, err := decodeNewsCache(ex.Data)
+		if err != nil {
+			t.Errorf("%s:%d: the example failed strict news cache decoding: %v", ex.Page, ex.Line, err)
+			continue
+		}
+		if st.Version != NewsCacheVersion || len(st.Posts) == 0 {
+			t.Errorf("%s:%d: decoded %+v, want version %d with posts", ex.Page, ex.Line, st, NewsCacheVersion)
+		}
+	}
+}
+
 type consentFormatStore struct{ v map[string]string }
 
 func (s *consentFormatStore) Get(k string) (string, bool) { v, ok := s.v[k]; return v, ok }

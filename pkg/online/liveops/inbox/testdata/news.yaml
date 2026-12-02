@@ -1,0 +1,26 @@
+version: 1
+posts:
+  - id: patch-1-2
+    titleKey: news.patch12.title
+    bodyKey: news.patch12.body
+    title:
+      en: Patch 1.2 is live
+      zh-Hans: 1.2 版本已上线
+    body:
+      en: Balance changes and a new arena.
+      zh-Hans: 包含平衡性调整与全新竞技场。
+    image: banners/patch-1-2.png
+    audience:
+      platforms:
+        - ios
+        - android
+      minAppVersion: 1.2.0
+      locales:
+        - en
+        - zh-Hans
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T00:00:00Z
+  - id: winter-event
+    titleKey: news.winter.title
+    bodyKey: news.winter.body
+    eventId: winter-2026

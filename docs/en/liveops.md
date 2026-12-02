@@ -843,4 +843,101 @@ events:
 - `game check` (`pkg/tooling/assetcheck`) validates `schedule.yaml` and `*.schedule.yaml` files in a project, catching unknown zones, `end` before `start`, and overlapping event IDs within or across schedule files.
 - `pkg/online/leaderboard/selfhost` computes resetting board periods through this package (see [leaderboard/selfhost](leaderboard-selfhost.md)), so leaderboards and daily/weekly liveops quests can share the same reset boundary.
 
+## News and announcements
+
+```go
+import "github.com/nsgo-dev/game/pkg/online/liveops/inbox"
+```
+
+`pkg/online/liveops/inbox` serves a versioned `news.yaml` feed ([File formats](formats.md#liveops-news-feed), schema `https://nsgo.games/schemas/liveops-news.v1.json`) alongside the economy daemon (`economyd serve -news news.yaml [-schedule schedule.yaml]`). It is NSGo-free and shares `economy.RecordStore`.
+
+```yaml
+version: 1
+posts:
+  - id: patch-1-2
+    titleKey: news.patch12.title
+    bodyKey: news.patch12.body
+    title:
+      en: Patch 1.2 is live
+      zh-Hans: 1.2 版本已上线
+    body:
+      en: Balance changes and a new arena.
+      zh-Hans: 包含平衡性调整与全新竞技场。
+    image: banners/patch-1-2.png
+    audience:
+      platforms:
+        - ios
+        - android
+      minAppVersion: 1.2.0
+      locales:
+        - en
+        - zh-Hans
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T00:00:00Z
+  - id: winter-event
+    titleKey: news.winter.title
+    bodyKey: news.winter.body
+    eventId: winter-2026
+```
+
+- `inbox.ParseNews` decodes `version: 1` with `KnownFields(true)`, refuses duplicate keys, trailing YAML documents, invalid semantic versions, invalid timestamps without explicit offsets, and posts that set both `eventId` and `start`/`end`. `NewsConfig.Marshal` writes canonical 2-space YAML that round-trips byte for byte.
+- Audience filters match lowercase `platforms`, minimum semantic version (`minAppVersion`), and BCP 47 `locales` prefixes (for example, `zh-Hans` matches `zh-Hans-CN`).
+- Visibility windows reuse `pkg/online/liveops/schedule` half-open `[Start, End)` intervals, either directly via `start`/`end` or by referencing a named `eventId` in `schedule.yaml`.
+- `GET /v1/news?platform=...&appVersion=...&locale=...` returns JSON `{"posts": [...]}` with a strong `ETag` and `Cache-Control: no-cache`, answering `304 Not Modified` when `If-None-Match` matches.
+- On the client, `liveops.NewNews` fetches `/v1/news` with `If-None-Match`, caches the feed, ETag and read post IDs to `news-cache.json` in the app's data directory (`CacheDir`, or `core.Storage` on web builds), and exposes `Posts()`, `Unread()`, `UnreadCount()`, `IsRead(id)` and `MarkRead(id)`.
+
+## Player inbox
+
+`pkg/online/liveops/inbox` stores player inbox messages in the same `economy.RecordStore` (memory, SQLite or Postgres) as `pkg/online/economy`:
+
+- **Direct messages** (`SendMessage` / `POST /v1/server/inbox/messages` / `POST /admin/v1/liveops/inbox/send`): stored per account with optional economy attachments (`currencies` and `items`) and an optional `expires` timestamp.
+- **Lazy broadcast messages** (`Broadcast` / `POST /v1/server/inbox/broadcasts` / `POST /admin/v1/liveops/inbox/broadcast`): target all accounts (`segment: ""`) or a named segment with a single stored record under `_liveops`. No per-player rows are written when a broadcast is sent or listed; a per-account receipt record is created lazily only when that player marks the broadcast read or claims its attachment.
+- **Atomic idempotent claims** (`Claim(ctx, account, messageID)` / `POST /v1/inbox/{id}/claim`): combines `economy.Service.PlanGrantBundle` (using `messageID` as the economy idempotency key) with the inbox claimed state in a single `records.Tx`. Retries and concurrent claims from multiple devices grant the attachment exactly once.
+- **Client**: `liveops.NewInboxClient` calls `GET /v1/inbox`, `POST /v1/inbox/{id}/read`, `POST /v1/inbox/{id}/claim` and `POST /v1/codes/redeem` over HTTPS with the player's economy bearer token.
+
+## Redeemable gift and promo codes
+
+Campaigns are declared in a versioned `codes.yaml` file ([File formats](formats.md#redeemable-code-campaigns), schema `https://nsgo.games/schemas/liveops-codes.v1.json`) and loaded with `inbox.ParseCodes` or `economyd serve -codes codes.yaml`:
+
+```yaml
+version: 1
+rateLimit:
+  perAccount: 5
+  perIP: 20
+  window: 1m0s
+campaigns:
+  - id: launch-promo
+    kind: shared
+    code: WELCOME-2026
+    currencies:
+      - id: coins
+        amount: 250
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T23:59:59Z
+    totalLimit: 10000
+    perAccountLimit: 1
+  - id: press-keys
+    kind: unique
+    currencies:
+      - id: gems
+        amount: 200
+    items:
+      - id: potion
+        amount: 3
+    start: 2026-12-01T00:00:00Z
+    end: 2027-01-31T23:59:59Z
+    perAccountLimit: 1
+```
+
+- **Unique code generation**: `economyd codes generate -campaign press-keys -count 100 -codes codes.yaml -sqlite economy.db` generates cryptographically random Crockford Base32 codes (omitting ambiguous `I`, `L`, `O`, `U`) with a trailing GF(32) check digit that detects every single-character typo and adjacent transposition, registers their SHA-256 digests in the database, and writes formatted `XXXX-XXXX-XXXX` codes to stdout or `-out`.
+- **Rate-limited atomic redemption**: `Service.Redeem(ctx, account, code, clientIP)` and `POST /v1/codes/redeem` enforce per-account and per-IP GCRA rate limits before checking code existence, return typed errors (`ErrCodeUnknown`, `ErrCodeUsed`, `ErrCodeExpired`, `ErrCodeLimit`, `ErrCodeDisabled`, `ErrCodeRateLimited`), and grant rewards atomically through `economy` with the canonical code as idempotency key so a unique code redeems at most once across competing accounts.
+- **Operator commands**: `Service.RegisterAdminCommands` wires `inbox-send` (`liveops.inbox.send`) and `codes-disable` (`liveops.codes.disable`) onto `admin.Registry` (`POST /admin/v1/run`) in `economyd`, alongside the JSON operator routes under `/admin/v1/liveops/`. Built-in `support` has `liveops.inbox.send`; `operator` has `liveops.*`.
+
+### App Store and Google Play rules for redeemable codes
+
+Apple App Store Review Guidelines (Section 3.1.1) and Google Play's Payments policy restrict in-app code entry fields that bypass store billing:
+
+- **Allowed**: promotional gifts, press or creator giveaways, downtime compensation, pre-registration rewards, and free event bonuses that are not sold for money outside the store, as well as platform-native offer or promo codes redeemed through the store itself.
+- **Not allowed**: selling gift codes, currency bundles, or paid DLC unlocks on an external website and having iOS or Android players type those codes inside the mobile app to bypass In-App Purchase / Google Play Billing (unless explicitly permitted by a store's regional external-purchase entitlement). On mobile builds where codes could look like an external payment bypass, either hide the in-app code box on iOS/Android and redeem codes through the game's web portal into the player's server inbox, or restrict campaigns strictly to free promotional rewards.
+
 For server-owned balances, see [Economy](economy.md). The wallet core is concurrency-safe and idempotent, while durable records, authorization and purchase notification integration belong to the economy service.

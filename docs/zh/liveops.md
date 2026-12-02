@@ -841,4 +841,101 @@ events:
 - `game check`（`pkg/tooling/assetcheck`）会校验项目中的 `schedule.yaml` 和 `*.schedule.yaml`，检查未知时区、`end` 早于 `start` 以及单文件内或跨文件的重复活动 ID。
 - `pkg/online/leaderboard/selfhost` 通过此包计算可重置榜单的周期（见 [leaderboard/selfhost](leaderboard-selfhost.md)），使排行榜与日常/周常任务共享同一重置时刻。
 
+## 新闻与公告
+
+```go
+import "github.com/nsgo-dev/game/pkg/online/liveops/inbox"
+```
+
+`pkg/online/liveops/inbox` 与经济守护进程（`economyd serve -news news.yaml [-schedule schedule.yaml]`）一起提供带版本号的 `news.yaml` 公告源（[文件格式](formats.md#线上运营公告源)，Schema 为 `https://nsgo.games/schemas/liveops-news.v1.json`）。该包不依赖 NSGo，并与经济服务共用 `economy.RecordStore`。
+
+```yaml
+version: 1
+posts:
+  - id: patch-1-2
+    titleKey: news.patch12.title
+    bodyKey: news.patch12.body
+    title:
+      en: Patch 1.2 is live
+      zh-Hans: 1.2 版本已上线
+    body:
+      en: Balance changes and a new arena.
+      zh-Hans: 包含平衡性调整与全新竞技场。
+    image: banners/patch-1-2.png
+    audience:
+      platforms:
+        - ios
+        - android
+      minAppVersion: 1.2.0
+      locales:
+        - en
+        - zh-Hans
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T00:00:00Z
+  - id: winter-event
+    titleKey: news.winter.title
+    bodyKey: news.winter.body
+    eventId: winter-2026
+```
+
+- `inbox.ParseNews` 使用 `KnownFields(true)` 严格解析 `version: 1`，拒绝重复键、尾随 YAML 文档、非法语义版本号、缺少显式时区偏移的时间戳，以及同时设置 `eventId` 和 `start`/`end` 的公告。`NewsConfig.Marshal` 输出确定性的 2 空格 YAML，经加载与保存往返后逐字节不变。
+- 受众过滤支持小写平台列表（`platforms`）、最低客户端版本号（`minAppVersion`）以及 BCP 47 语言前缀（`locales`，例如 `zh-Hans` 会匹配 `zh-Hans-CN`）。
+- 展示时间窗口复用 `pkg/online/liveops/schedule` 的半开区间 `[Start, End)`，既可以直接写 `start`/`end`，也可以通过 `eventId` 引用 `schedule.yaml` 中声明的活动。
+- `GET /v1/news?platform=...&appVersion=...&locale=...` 返回 JSON `{"posts": [...]}`、强 `ETag` 与 `Cache-Control: no-cache`；当请求的 `If-None-Match` 匹配时返回 `304 Not Modified`。
+- 在客户端侧，`liveops.NewNews` 携带 `If-None-Match` 拉取 `/v1/news`，把公告列表、ETag 和已读 ID 缓存到应用数据目录的 `news-cache.json`（`CacheDir`，或在 Web 构建中使用 `core.Storage`），并提供 `Posts()`、`Unread()`、`UnreadCount()`、`IsRead(id)` 与 `MarkRead(id)`。
+
+## 玩家收件箱
+
+`pkg/online/liveops/inbox` 在与 `pkg/online/economy` 相同的 `economy.RecordStore`（内存、SQLite 或 Postgres）中存储玩家邮件：
+
+- **定向邮件**（`SendMessage` / `POST /v1/server/inbox/messages` / `POST /admin/v1/liveops/inbox/send`）：按账号存储，可附带经济奖励附件（`currencies` 与 `items`）和可选过期时间 `expires`。
+- **延迟物化广播邮件**（`Broadcast` / `POST /v1/server/inbox/broadcasts` / `POST /admin/v1/liveops/inbox/broadcast`）：面向全服账号（`segment: ""`）或指定玩家分群，仅在 `_liveops` 下写入一条记录。发送广播和列表查询都不会为每个玩家预写行；仅当某玩家实际阅读或领取附件时，才延迟创建该账号的回执记录。
+- **原子幂等领取**（`Claim(ctx, account, messageID)` / `POST /v1/inbox/{id}/claim`）：把 `economy.Service.PlanGrantBundle`（直接以 `messageID` 作为经济幂等键）与收件箱已领取状态合并进同一个 `records.Tx` 事务提交。网络重试或多设备并发领取只会发放一次奖励。
+- **客户端**：`liveops.NewInboxClient` 使用玩家的经济服务 Bearer 令牌，通过 HTTPS 调用 `GET /v1/inbox`、`POST /v1/inbox/{id}/read`、`POST /v1/inbox/{id}/claim` 和 `POST /v1/codes/redeem`。
+
+## 可兑换礼包码与促销码
+
+兑换码活动定义在带版本号的 `codes.yaml` 文件中（[文件格式](formats.md#可兑换礼包码与促销码活动)，Schema 为 `https://nsgo.games/schemas/liveops-codes.v1.json`），可通过 `inbox.ParseCodes` 或 `economyd serve -codes codes.yaml` 加载：
+
+```yaml
+version: 1
+rateLimit:
+  perAccount: 5
+  perIP: 20
+  window: 1m0s
+campaigns:
+  - id: launch-promo
+    kind: shared
+    code: WELCOME-2026
+    currencies:
+      - id: coins
+        amount: 250
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T23:59:59Z
+    totalLimit: 10000
+    perAccountLimit: 1
+  - id: press-keys
+    kind: unique
+    currencies:
+      - id: gems
+        amount: 200
+    items:
+      - id: potion
+        amount: 3
+    start: 2026-12-01T00:00:00Z
+    end: 2027-01-31T23:59:59Z
+    perAccountLimit: 1
+```
+
+- **唯一码生成**：`economyd codes generate -campaign press-keys -count 100 -codes codes.yaml -sqlite economy.db` 使用加密随机数和 Crockford Base32 字符表（排除易混淆的 `I`、`L`、`O`、`U`）生成附带 GF(32) 校验位的唯一码（可检测 100% 的单字符错输和相邻字符换位），把其 SHA-256 摘要注册到数据库，并将格式化后的 `XXXX-XXXX-XXXX` 兑换码输出到标准输出或 `-out` 文件。
+- **限流与原子兑换**：`Service.Redeem(ctx, account, code, clientIP)` 与 `POST /v1/codes/redeem` 在查询兑换码之前先执行按账号与按 IP 的 GCRA 限流，返回明确的类型化错误（`ErrCodeUnknown`、`ErrCodeUsed`、`ErrCodeExpired`、`ErrCodeLimit`、`ErrCodeDisabled`、`ErrCodeRateLimited`），并以规范化后的兑换码作为幂等键通过经济服务原子入账，确保唯一码在多账号并发竞争下只会被成功兑换一次。
+- **运维命令**：`Service.RegisterAdminCommands` 在 `economyd` 中把 `inbox-send`（`liveops.inbox.send`）与 `codes-disable`（`liveops.codes.disable`）注册到 `admin.Registry`（`POST /admin/v1/run`），同时提供 `/admin/v1/liveops/` 下的 JSON 运维接口。内置角色 `support` 拥有 `liveops.inbox.send`，`operator` 拥有 `liveops.*`。
+
+### App Store 与 Google Play 对兑换码的商店规则
+
+Apple App Store 审核指南（第 3.1.1 条）与 Google Play 支付政策严格限制绕过商店内购的应用内兑换码入口：
+
+- **允许的用途**：免费赠送的宣传礼包、媒体/KOL 体验码、停服维护补偿、预约奖励以及未在商店外售卖的免费活动福利，以及通过商店原生机制核销的官方促销码。
+- **禁止的用途**：在外部网站出售礼包码、货币包或付费 DLC 解锁码，并让 iOS/Android 玩家在移动端应用内输入以绕过应用内购或 Google Play 结算（除非明确获得商店所在地区的外部购买资质）。若移动端可能被审核判定为绕过内购，请在 iOS/Android 客户端隐藏兑换码输入框、改为在网页端核销后发放到玩家服务端收件箱，或确保活动仅用于免费运营福利。
+
 服务端持有的余额见[经济系统](economy.md)。钱包核心支持并发和幂等，持久化 records、授权与购买通知集成由经济服务负责。

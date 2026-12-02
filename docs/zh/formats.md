@@ -2469,6 +2469,79 @@ events:
     end: 2026-11-01T04:00:00+09:00
 ```
 
+<!-- format: online/liveops/inbox -->
+### 线上运营公告源
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 传给 `economyd serve -news` 或 `inbox.Options.News` 的 `news.yaml` | `version: 1` | `inbox.ParseNews`、`inbox.NewsConfig.Marshal` | [liveops](liveops.md#新闻与公告) |
+
+```yaml
+version: 1
+posts:
+  - id: patch-1-2
+    titleKey: news.patch12.title
+    bodyKey: news.patch12.body
+    title:
+      en: Patch 1.2 is live
+      zh-Hans: 1.2 版本已上线
+    body:
+      en: Balance changes and a new arena.
+      zh-Hans: 包含平衡性调整与全新竞技场。
+    image: banners/patch-1-2.png
+    audience:
+      platforms:
+        - ios
+        - android
+      minAppVersion: 1.2.0
+      locales:
+        - en
+        - zh-Hans
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T00:00:00Z
+  - id: winter-event
+    titleKey: news.winter.title
+    bodyKey: news.winter.body
+    eventId: winter-2026
+```
+
+<!-- format: online/liveops/inbox#codes -->
+### 可兑换礼包码与促销码活动
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 传给 `economyd serve -codes` 或 `economyd codes generate -codes` 的 `codes.yaml` | `version: 1` | `inbox.ParseCodes`、`inbox.CodesConfig.Marshal` | [liveops](liveops.md#可兑换礼包码与促销码) |
+
+```yaml
+version: 1
+rateLimit:
+  perAccount: 5
+  perIP: 20
+  window: 1m0s
+campaigns:
+  - id: launch-promo
+    kind: shared
+    code: WELCOME-2026
+    currencies:
+      - id: coins
+        amount: 250
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T23:59:59Z
+    totalLimit: 10000
+    perAccountLimit: 1
+  - id: press-keys
+    kind: unique
+    currencies:
+      - id: gems
+        amount: 200
+    items:
+      - id: potion
+        amount: 3
+    start: 2026-12-01T00:00:00Z
+    end: 2027-01-31T23:59:59Z
+    perAccountLimit: 1
+```
+
 <!-- format: online/liveops/analytics -->
 ### 分析事件目录
 
@@ -4378,6 +4451,19 @@ audioChannels: 2
 ```
 
 它保存随机安装 ID、单调序号、当前会话 ID 以及最后活跃的 UTC 时间戳，确保应用重启后的离线重试依然幂等。调用 `Purge` 会同时删除队列文件与状态文件并轮换 `install`。
+
+<!-- format: online/liveops#news-cache -->
+### 公告源本地缓存
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `NewsOptions.CacheDir` 下的 `news-cache.json`（或 `core.Storage` 中的 `NewsOptions.StorageKey`） | `version: 1` | `liveops.News` | [liveops](liveops.md#新闻与公告) |
+
+```json
+{"version":1,"etag":"\"0123456789abcdef0123456789abcdef\"","posts":[{"id":"patch-1-2","title":{"en":"Patch 1.2 is live"},"body":{"en":"Balance changes and a new arena."}}],"readIds":["patch-1-2"]}
+```
+
+它保存 `GET /v1/news` 上次返回的 `ETag`、用于离线启动展示的缓存公告列表，以及玩家已标记为已读的公告 ID 排序列表。
 
 <!-- format: online/liveops/analytics#events -->
 ### 分析收集器按日日志

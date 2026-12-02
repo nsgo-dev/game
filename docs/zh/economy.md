@@ -9,7 +9,7 @@
 | `economy/pgstore` | 基于 Postgres 的 `RecordStore`，可供多进程共享（生产环境） |
 | `economy/sqlstore` | SQLite 与 Postgres 共用的表结构（`economy_records`、`economy_schema`）和事务查询 |
 | `economy/storetest` | `RecordStore` 与 `Service` 契约测试套件 |
-| `cmd/economyd` | 独立 HTTP 守护进程（`init`、`genkey`、`serve`） |
+| `cmd/economyd` | 独立 HTTP 守护进程（`init`、`genkey`、`codes generate`、`serve`） |
 | `liveops` | 游戏客户端侧的 `EconomyClient` 与 `PurchasesOptions.Economy` |
 
 生产环境请使用 Postgres（`economy/pgstore`）；`economy/sqlitestore` 适合本地开发、测试或自行备份的单节点；`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
@@ -102,9 +102,12 @@ metrics: 127.0.0.1:9104
 ```sh
 economyd init   -config economy.yaml
 economyd genkey -key server.pem
-economyd serve  -config economy.yaml -keyset keys.yaml -sqlite economy.db -addr :8083
+economyd codes generate -campaign press-keys -count 100 -codes codes.yaml -sqlite economy.db
+economyd serve  -config economy.yaml -keyset keys.yaml -sqlite economy.db [-news news.yaml] [-codes codes.yaml] [-schedule schedule.yaml] -addr :8083
 ECONOMY_POSTGRES_DSN=postgres://... economyd serve -config economy.yaml -keyset keys.yaml -postgres -addr :8083
 ```
+
+`economyd` 提供的 `news.yaml`、玩家收件箱、`codes.yaml` 与 `inbox-send` / `codes-disable` 运维命令详见 [liveops](liveops.md#新闻与公告)。
 
 ## 客户端接入
 

@@ -33,6 +33,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/liveops/inbox"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 	"github.com/nsgo-dev/game/pkg/particles"
@@ -477,6 +478,22 @@ var formats = []format{
 		pkg:     "online/liveops",
 		version: liveops.RemindersVersion,
 		// ParseReminders decodes delay straight into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
+		types: durationStringTypes,
+	},
+	{
+		url:     inbox.NewsSchemaURL,
+		title:   "NSGo game liveops news feed (version 1)",
+		typ:     reflect.TypeFor[inbox.NewsConfig](),
+		pkg:     "online/liveops/inbox",
+		version: inbox.NewsVersion,
+	},
+	{
+		url:     inbox.CodesSchemaURL,
+		title:   "NSGo game redeemable gift and promo code campaigns (version 1)",
+		typ:     reflect.TypeFor[inbox.CodesConfig](),
+		pkg:     "online/liveops/inbox",
+		version: inbox.CodesVersion,
+		// ParseCodes decodes rateLimit.window straight into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
 		types: durationStringTypes,
 	},
 	{

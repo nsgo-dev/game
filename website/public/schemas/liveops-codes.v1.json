@@ -1,0 +1,126 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/liveops-codes.v1.json",
+  "title": "NSGo game redeemable gift and promo code campaigns (version 1)",
+  "description": "CodesConfig holds versioned redeemable gift and promo code campaigns loaded from codes.yaml.\n\nUnknown fields, duplicate keys and trailing documents are refused. Marshal writes canonical 2-space YAML that round-trips byte for byte.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal CodesVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "rateLimit": {
+      "description": "RateLimit optionally overrides the default per-account and per-IP code redemption rate limits.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/CodeRateLimit"
+        }
+      ]
+    },
+    "campaigns": {
+      "description": "Campaigns lists code campaigns in declaration order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CodeCampaign"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Amount": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "CodeCampaign": {
+      "description": "CodeCampaign declares one redeemable gift or promo code campaign.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the campaign (letters, digits, '.', '_' or '-').",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is \"shared\" (one shared code string) or \"unique\" (generated single-use Crockford Base32 codes with a check digit).",
+          "type": "string"
+        },
+        "code": {
+          "description": "Code is the shared promo code string (required for kind: shared, forbidden for kind: unique).",
+          "type": "string"
+        },
+        "currencies": {
+          "description": "Currencies lists the economy currencies granted on redemption.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Amount"
+          }
+        },
+        "items": {
+          "description": "Items lists the economy items granted on redemption.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Amount"
+          }
+        },
+        "start": {
+          "description": "Start is the inclusive RFC 3339 timestamp with explicit timezone offset when redemption opens.",
+          "type": "string"
+        },
+        "end": {
+          "description": "End is the exclusive RFC 3339 timestamp with explicit timezone offset when redemption closes; must be after Start.",
+          "type": "string"
+        },
+        "totalLimit": {
+          "description": "TotalLimit caps total redemptions across all accounts (0 means unlimited).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "perAccountLimit": {
+          "description": "PerAccountLimit caps redemptions per account for this campaign (0 defaults to 1).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "disabled": {
+          "description": "Disabled prevents any further redemptions for this campaign when true.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CodeRateLimit": {
+      "description": "CodeRateLimit configures per-account and per-IP rate limiting on Redeem.",
+      "type": "object",
+      "properties": {
+        "perAccount": {
+          "description": "PerAccount is the maximum redemption attempts per account per Window (DefaultRateLimitPerAccount when 0).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "perIP": {
+          "description": "PerIP is the maximum redemption attempts per client IP per Window (DefaultRateLimitPerIP when 0).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "window": {
+          "description": "Window is the rate-limit window as a Go duration string such as \"1m\" (DefaultRateLimitWindow when 0).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

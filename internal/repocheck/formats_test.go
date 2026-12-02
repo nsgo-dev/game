@@ -85,6 +85,7 @@ var notJSONFormats = map[string]string{
 	"tooling/assets":                    "merges subPackages entries into mini-program app.json or game.json manifests defined by the host platforms",
 	"assets":                            "reads meta.image from packed sprite atlas JSON files",
 	"online/liveops/consent":            "decodes the JSON consent envelope whose format is documented under online/liveops#consent",
+	"online/liveops/inbox":              "decodes JSON bodies of its HTTP API and internal server-owned records, not a standalone file format",
 }
 
 // codeFormat is an entry of the File Formats page for a format that is not a YAML format with conformance checks: a JSON format, a Yarn script or another tool's format.
@@ -118,6 +119,7 @@ var codeFormats = map[string]codeFormat{
 	"online/liveops#consent":              {decl: "consentEnvelope", lang: "json", checkedBy: "TestConsentRecordExamplesOnFormatsPage"},
 	"online/liveops#age-gate":             {decl: "ageGateEnvelope", lang: "json", checkedBy: "TestAgeRecordExamplesOnFormatsPage"},
 	"online/liveops#batch-state":          {decl: "batchState", lang: "json", checkedBy: "TestBatchStateExamplesOnFormatsPage"},
+	"online/liveops#news-cache":           {decl: "newsCache", lang: "json", checkedBy: "TestNewsCacheExamplesOnFormatsPage"},
 	"online/liveops/analytics#events":     {decl: "DecodeRecord", lang: "json", read: readAnalyticsRecord},
 	"quest#snapshot":                      {decl: "Snapshot", lang: "json", read: readQuestSnapshot},
 	"progression#progress":                {decl: "Progress.UnmarshalJSON", lang: "json", read: readStrict[progression.Progress]},
@@ -229,6 +231,9 @@ var formatVersions = map[string]string{
 	"online/liveops/consent.ConsentRecordVersion":   "online/liveops#consent",
 	"online/liveops/consent.AgeRecordVersion":       "online/liveops#age-gate",
 	"online/liveops.BatchStateVersion":              "online/liveops#batch-state",
+	"online/liveops.NewsCacheVersion":               "online/liveops#news-cache",
+	"online/liveops/inbox.NewsVersion":              "online/liveops/inbox",
+	"online/liveops/inbox.CodesVersion":             "online/liveops/inbox#codes",
 	"online/liveops/analytics.CatalogVersion":       "online/liveops/analytics",
 	"online/liveops/analytics.ConfigVersion":        "online/liveops/analytics#config",
 	"online/liveops/analytics.RecordVersion":        "online/liveops/analytics#events",

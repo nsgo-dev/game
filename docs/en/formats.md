@@ -2469,6 +2469,79 @@ events:
     end: 2026-11-01T04:00:00+09:00
 ```
 
+<!-- format: online/liveops/inbox -->
+### Liveops news feed
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `news.yaml` passed to `economyd serve -news` or `inbox.Options.News` | `version: 1` | `inbox.ParseNews`, `inbox.NewsConfig.Marshal` | [liveops](liveops.md#news-and-announcements) |
+
+```yaml
+version: 1
+posts:
+  - id: patch-1-2
+    titleKey: news.patch12.title
+    bodyKey: news.patch12.body
+    title:
+      en: Patch 1.2 is live
+      zh-Hans: 1.2 版本已上线
+    body:
+      en: Balance changes and a new arena.
+      zh-Hans: 包含平衡性调整与全新竞技场。
+    image: banners/patch-1-2.png
+    audience:
+      platforms:
+        - ios
+        - android
+      minAppVersion: 1.2.0
+      locales:
+        - en
+        - zh-Hans
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T00:00:00Z
+  - id: winter-event
+    titleKey: news.winter.title
+    bodyKey: news.winter.body
+    eventId: winter-2026
+```
+
+<!-- format: online/liveops/inbox#codes -->
+### Redeemable code campaigns
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `codes.yaml` passed to `economyd serve -codes` or `economyd codes generate -codes` | `version: 1` | `inbox.ParseCodes`, `inbox.CodesConfig.Marshal` | [liveops](liveops.md#redeemable-gift-and-promo-codes) |
+
+```yaml
+version: 1
+rateLimit:
+  perAccount: 5
+  perIP: 20
+  window: 1m0s
+campaigns:
+  - id: launch-promo
+    kind: shared
+    code: WELCOME-2026
+    currencies:
+      - id: coins
+        amount: 250
+    start: 2026-12-01T00:00:00Z
+    end: 2026-12-31T23:59:59Z
+    totalLimit: 10000
+    perAccountLimit: 1
+  - id: press-keys
+    kind: unique
+    currencies:
+      - id: gems
+        amount: 200
+    items:
+      - id: potion
+        amount: 3
+    start: 2026-12-01T00:00:00Z
+    end: 2027-01-31T23:59:59Z
+    perAccountLimit: 1
+```
+
 <!-- format: online/liveops/analytics -->
 ### Analytics event catalog
 
@@ -4378,6 +4451,19 @@ It records only the player's declared age band (`"under13"`, `"13to15"`, `"16to1
 ```
 
 It keeps the random per-install identifier, monotonic sequence number, active session ID and last-active UTC timestamp so offline retries remain idempotent across restarts. `Purge` deletes both the queue and state files and rotates `install`.
+
+<!-- format: online/liveops#news-cache -->
+### News feed cache
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `news-cache.json` inside `NewsOptions.CacheDir` (or `NewsOptions.StorageKey` in `core.Storage`) | `version: 1` | `liveops.News` | [liveops](liveops.md#news-and-announcements) |
+
+```json
+{"version":1,"etag":"\"0123456789abcdef0123456789abcdef\"","posts":[{"id":"patch-1-2","title":{"en":"Patch 1.2 is live"},"body":{"en":"Balance changes and a new arena."}}],"readIds":["patch-1-2"]}
+```
+
+It stores the last `ETag` returned by `GET /v1/news`, the cached filtered posts for offline startup display, and the sorted list of post IDs the player has marked read.
 
 <!-- format: online/liveops/analytics#events -->
 ### Analytics collector daily log
