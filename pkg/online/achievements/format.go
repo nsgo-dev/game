@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/online/internal/ngio"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -41,10 +42,12 @@ const (
 	PlayGames Service = "playGames"
 	// Steam is Valve Steamworks.
 	Steam Service = "steam"
+	// Newgrounds is Newgrounds.io medals on the web.
+	Newgrounds Service = "newgrounds"
 )
 
 // services lists every known Service in a fixed order.
-var services = [...]Service{GameCenter, PlayGames, Steam}
+var services = [...]Service{GameCenter, PlayGames, Steam, Newgrounds}
 
 // Valid reports whether s is a known Service.
 func (s Service) Valid() bool { return slices.Contains(services[:], s) }
@@ -182,11 +185,13 @@ type Platforms struct {
 	PlayGames string `yaml:"playGames,omitempty"`
 	// Steam is the Steamworks achievement configuration (bare API name or version 2 mapping with stat and thresholds).
 	Steam SteamTarget `yaml:"steam,omitempty"`
+	// Newgrounds is the positive integer medal ID configured in Newgrounds Project Settings (encoded as a decimal string such as "12345").
+	Newgrounds string `yaml:"newgrounds,omitempty"`
 }
 
 // IsZero reports whether p declares no platform service IDs.
 func (p Platforms) IsZero() bool {
-	return p.GameCenter == "" && p.PlayGames == "" && p.Steam.IsZero()
+	return p.GameCenter == "" && p.PlayGames == "" && p.Steam.IsZero() && p.Newgrounds == ""
 }
 
 // ID returns the achievement's ID on service s, or "" when it has none there or s is unknown.
@@ -198,6 +203,8 @@ func (p Platforms) ID(s Service) string {
 		return p.PlayGames
 	case Steam:
 		return p.Steam.Achievement
+	case Newgrounds:
+		return p.Newgrounds
 	default:
 		return ""
 	}
@@ -317,6 +324,11 @@ func Validate(set *Set) error {
 				}
 			}
 		}
+		if d.Platforms.Newgrounds != "" {
+			if _, err := ngio.ParseID(d.Platforms.Newgrounds); err != nil {
+				return loaderr.Errorf(aPath+".platforms.newgrounds", "set platforms.newgrounds to a positive integer Newgrounds medal ID (such as \"12345\")", "achievements: %s: newgrounds ID: %w", where, err)
+			}
+		}
 		for _, s := range services {
 			pid := d.Platforms.ID(s)
 			if pid == "" {
@@ -410,7 +422,7 @@ func ValidateProgress(p *Progress) error {
 			for _, s := range svcs {
 				n := r.Reported[s]
 				if !s.Valid() {
-					return loaderr.Errorf(rPath+".reported."+string(s), "use gameCenter, playGames or steam as keys under reported", "achievements: progress for %q: unknown service %q", r.ID, s)
+					return loaderr.Errorf(rPath+".reported."+string(s), "use gameCenter, playGames, steam or newgrounds as keys under reported", "achievements: progress for %q: unknown service %q", r.ID, s)
 				}
 				if n < 0 || n > r.Steps {
 					return loaderr.Errorf(rPath+".reported."+string(s), fmt.Sprintf("set reported.%s to an integer in [0, %d]", s, r.Steps), "achievements: progress for %q: %s acknowledged %d steps, want 0 to %d", r.ID, s, n, r.Steps)

@@ -40,8 +40,9 @@ leaderboards:
 | `playGames` | Google Play 管理中心生成的排行榜 ID；不能与其他排行榜重复 |
 | `steam` | 纯 Steamworks 排行榜名称（默认 `sort: desc`、`display: numeric`、`upload: keepBest`），或在 `version: 2` 中使用映射配置 `name` 以及可选的 `sort`（`desc` 或 `asc`）、`display`（`numeric`、`seconds` 或 `milliseconds`）和 `upload`（`keepBest` 或 `forceUpdate`）；不能与其他排行榜共用名称 |
 | `miniGame` | 微信和抖音小游戏好友排行配置：`key`（宿主用户云存储键，目录内不可重复，最多 128 字节）以及可选的 `order`（`desc` 或 `asc`，省略时默认为 `desc`） |
+| `newgrounds` | 正整数 Newgrounds.io 记分板 ID（以十进制字符串表示，如 `"12345"`），目录内不可重复 |
 
-每个排行榜至少要有一项平台配置（`gameCenter`、`playGames`、`steam` 或 `miniGame`）。Game Center、Play Games 和 Steam 的 ID 最多 100 个字符，只能是 ASCII 字母、数字、`.`、`_` 或 `-`。目录中最多声明 128 个 `miniGame` 键（`MaxMiniGameKeys`），每个键最多 128 字节（`MaxMiniGameKeyLength`），与微信用户云存储上限一致。
+每个排行榜至少要有一项平台配置（`gameCenter`、`playGames`、`steam`、`miniGame` 或 `newgrounds`）。Game Center、Play Games 和 Steam 的 ID 最多 100 个字符，只能是 ASCII 字母、数字、`.`、`_` 或 `-`。目录中最多声明 128 个 `miniGame` 键（`MaxMiniGameKeys`），每个键最多 128 字节（`MaxMiniGameKeyLength`），与微信用户云存储上限一致。
 
 `Parse` 拒绝未知字段、重复键、超出 `1..2` 的版本、在 `version: 1` 文件中使用 version 2 的 Steam 字段，以及第二个 YAML 文档。`Catalog.Encode` 按格式定义的顺序写出字段并省略缺少的配置，所以 `Encode` 写出的文件解析后再编码，逐字节不变。
 
@@ -132,3 +133,13 @@ app.GameServicesShownLeaderboards() // 传给 Show 的 ID
 - `Submit` 和 `SubmitWithDetails` 按目录中的 `sort`（`desc`/`asc`）和 `display`（`numeric`/`seconds`/`milliseconds`）通过 `ISteamUserStats::FindOrCreateLeaderboard` 解析并缓存排行榜句柄，再用 `keepBest`（默认）或 `forceUpdate` 调用 `UploadLeaderboardScore`。
 - `Scores` 通过 `DownloadLeaderboardEntries` 拉取全球（`Global`）、当前玩家周围（`Query{AroundPlayer: true}`）或好友（`Friends`）范围，并用玩家的 Steam 昵称（`ISteamFriends::GetFriendPersonaName`）填充每条 `Entry.DisplayName`。
 - 测试中用 `steamworks.NewFakeDriver()` 打开 `steamworks.Open`，通过 `SeedLeaderboardScore` 写入初始分数并推进帧来泵送调用结果。
+
+## Newgrounds.io 记分板
+
+向 `leaderboard.New` 传入 `leaderboard.WithNewgrounds(leaderboard.NewgroundsConfig{...})` 即可为 Newgrounds Web 游戏启用 `ProviderNewgrounds`：
+
+- 在 `leaderboards.yaml` 中通过 `newgrounds:` 声明每个排行榜的正整数记分板 ID。
+- `SignIn` 调用 `App.checkSession`（`js/wasm` 上留空的 `SessionID` 自动从页面查询参数 `ngio_session_id` 读取），并用 Newgrounds 用户 ID 和昵称填充 `Player`。
+- `Submit` 调用 `ScoreBoard.postScore`（配置 `EncryptionKey` 时自动使用 AES-128-CBC 加密请求）。
+- `Scores` 调用 `ScoreBoard.getScores`，将 `AllTime`/`Week`/`Today` 映射为 `"A"`/`"W"`/`"D"`，将 `Friends` 映射为 `social: true`。由于 Newgrounds 没有原生浮层界面，`Show` 返回 `ErrUnsupported`，游戏直接绘制 `Scores` 返回的条目即可。
+- 单元测试中可通过 `NewgroundsConfig.HTTPClient` 注入模拟传输层，在不访问网络的情况下验证 `SignIn`、`Submit`、`Scores` 与会话过期处理（`ErrUnauthenticated`）。

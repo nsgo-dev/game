@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/online/internal/ngio"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -234,6 +235,8 @@ type Board struct {
 	Steam SteamBoard `yaml:"steam,omitempty"`
 	// MiniGame configures friend rankings on WeChat and Douyin mini games through the host's cloud storage and open data context.
 	MiniGame *MiniGameBoard `yaml:"miniGame,omitempty"`
+	// Newgrounds is the positive integer scoreboard ID configured in Newgrounds Project Settings (encoded as a decimal string such as "12345").
+	Newgrounds string `yaml:"newgrounds,omitempty"`
 }
 
 // ID returns the board's platform ID (or mini-game cloud storage key) for provider, or "" when the board declares none for it.
@@ -249,6 +252,8 @@ func (b Board) ID(provider Provider) string {
 		if b.MiniGame != nil {
 			return b.MiniGame.Key
 		}
+	case ProviderNewgrounds:
+		return b.Newgrounds
 	}
 	return ""
 }
@@ -343,6 +348,7 @@ func (c *Catalog) Validate() error {
 	seenPG := make(map[string]string, len(c.Leaderboards))
 	seenSteam := make(map[string]string, len(c.Leaderboards))
 	seenMG := make(map[string]string, len(c.Leaderboards))
+	seenNG := make(map[string]string, len(c.Leaderboards))
 	for i, b := range c.Leaderboards {
 		bPath := fmt.Sprintf("leaderboards[%d]", i)
 		if err := validateName(b.Name); err != nil {
@@ -352,8 +358,8 @@ func (c *Catalog) Validate() error {
 			return loaderr.Errorf(bPath+".name", "give each leaderboard a unique name", "leaderboard: duplicate board name %q", b.Name)
 		}
 		seen[b.Name] = struct{}{}
-		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.MiniGame == nil {
-			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, miniGame, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam or miniGame)", b.Name)
+		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.MiniGame == nil && b.Newgrounds == "" {
+			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, miniGame, newgrounds, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam, miniGame or newgrounds)", b.Name)
 		}
 		if err := validateID(b.GameCenter); err != nil {
 			return loaderr.Errorf(bPath+".gameCenter", fmt.Sprintf("set gameCenter to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q gameCenter: %w", b.Name, err)
@@ -421,6 +427,14 @@ func (c *Catalog) Validate() error {
 			seenMG[b.MiniGame.Key] = b.Name
 			if len(seenMG) > MaxMiniGameKeys {
 				return loaderr.Errorf(bPath+".miniGame", fmt.Sprintf("declare at most %d miniGame keys across the catalog", MaxMiniGameKeys), "leaderboard: catalog declares more than %d miniGame keys", MaxMiniGameKeys)
+			}
+		}
+		if b.Newgrounds != "" {
+			if _, err := ngio.ParseID(b.Newgrounds); err != nil {
+				return loaderr.Errorf(bPath+".newgrounds", `set newgrounds to a positive integer Newgrounds scoreboard ID (such as "12345")`, "leaderboard: board %q newgrounds: %w", b.Name, err)
+			}
+			if err := checkID("newgrounds", bPath+".newgrounds", seenNG, b.Newgrounds); err != nil {
+				return err
 			}
 		}
 	}

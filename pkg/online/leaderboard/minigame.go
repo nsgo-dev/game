@@ -43,6 +43,7 @@ type MiniGameHost interface {
 type serviceConfig struct {
 	miniHost    MiniGameHost
 	steamClient *steamworks.Client
+	ngConfig    *NewgroundsConfig
 }
 
 // Option configures a Service created by New.

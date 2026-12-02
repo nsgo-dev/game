@@ -281,3 +281,92 @@ func TestBridgeWithoutHostIsInert(t *testing.T) {
 		t.Fatal("the loop paused without a host event")
 	}
 }
+
+func TestBridgeComposableHoldsAndEventObserver(t *testing.T) {
+	host := core.NewHost()
+	var (
+		loop   *game.Loop
+		mixer  *sound.Mixer
+		bridge *hostbridge.Bridge
+		heard  []string
+		mu     sync.Mutex
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop = &game.Loop{}
+		mixer = sound.NewMixer(cx, "hostbridge.holds")
+		bridge = hostbridge.Attach(cx, loop, mixer)
+		return core.View{}
+	}, nsgotest.Host(host))
+
+	var (
+		unsub  func()
+		p1, p2 func()
+		m1, m2 func()
+	)
+	app.Post(func() {
+		unsub = bridge.OnEvent(func(ev string) {
+			mu.Lock()
+			heard = append(heard, ev)
+			mu.Unlock()
+		})
+		// Overlapping pause holds keep the loop paused until all holds release.
+		p1 = bridge.HoldPause()
+		p2 = bridge.HoldPause()
+		m1 = bridge.SuspendAudio()
+		m2 = bridge.SuspendAudio()
+	})
+	app.Settle()
+
+	var paused, suspended bool
+	app.Post(func() {
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if !paused || !suspended {
+		t.Fatalf("after holds: paused=%v suspended=%v, want true/true", paused, suspended)
+	}
+
+	// Releasing only one hold (and calling it twice) leaves the other active.
+	app.Post(func() {
+		p1()
+		p1()
+		m1()
+		m1()
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if !paused || !suspended {
+		t.Fatalf("after releasing first hold: paused=%v suspended=%v, want true/true", paused, suspended)
+	}
+
+	// Releasing the second hold restores both.
+	app.Post(func() {
+		p2()
+		m2()
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if paused || suspended {
+		t.Fatalf("after releasing all holds: paused=%v suspended=%v, want false/false", paused, suspended)
+	}
+
+	// Event observer receives Loaded/GameplayStarted/GameplayStopped in order until unsubscribed.
+	app.Post(func() {
+		bridge.Loaded()
+		bridge.GameplayStarted()
+		bridge.GameplayStopped()
+		unsub()
+		bridge.GameplayStarted()
+	})
+	app.Settle()
+	mu.Lock()
+	got := slices.Clone(heard)
+	mu.Unlock()
+	want := []string{hostbridge.EventLoaded, hostbridge.EventGameplayStart, hostbridge.EventGameplayStop}
+	if !slices.Equal(got, want) {
+		t.Fatalf("observed events = %v, want %v", got, want)
+	}
+}

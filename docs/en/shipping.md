@@ -4,7 +4,7 @@ For a first-load plan that connects resources, loading progress, web caching and
 
 ## Web portal uploads
 
-Build one self-contained web folder and connect its page adapter to `liveops.Portal`. Test loading, gameplay start and stop, commercial breaks, rewarded success and rewarded errors with each portal's local SDK mode. Keep the game paused and muted until the SDK callback, and grant opt-in rewards only after a successful result.
+Build one self-contained web folder (`go tool nsgo build -target web`) and wire `liveops.Portal` on top of `pkg/hostbridge`. Test loading, gameplay start and stop, commercial breaks, rewarded success, rewarded errors and timeout recovery with each portal's local SDK mode. See [Web portals](#web-portals) below for the single-folder checklist and portal QA requirements for Poki, CrazyGames and Newgrounds.
 
 Verify your game across every target with `nsgo check`, configure its identity and export presets in `game.yaml`, keep icons and signing in `nsgo.yaml`, and build release packages for macOS, Windows, Linux, the web, iOS and Android with `nsgo build`.
 
@@ -410,6 +410,35 @@ window.addEventListener("portal-ad-break", async () => {
 ```
 
 When the page embeds the game itself with `mount(element, url, options)`, it receives the player from `mount` and can call `player.hostEvent` directly around its own pause UI or ad break without a module. CrazyGames' SDK v3 provides matching `SDK.game.loadingStart` and `loadingStop`, `gameplayStart` and `gameplayStop` calls; its ad callbacks are the place to send `pause` and `mute` on `adStarted` and `resume` and `unmute` on `adFinished` or `adError`.
+
+#### Web portals
+
+Poki, CrazyGames and Newgrounds expect a self-contained web folder (or a single `.zip` with `index.html` at the archive root) that loads every asset over relative paths, respects the portal's lifecycle and audio rules, and never leaves keyboard or audio stuck during an ad break.
+
+**Single-folder upload.** Build with `go tool nsgo build -target web` and upload `dist/<name>-<version>-web/` (or the release `.zip` archive NSGo produces beside it). Keep all runtime media inside `resources/` so every path resolves relative to `index.html`, do not hardcode absolute origins, and namespace `core.Storage` keys per game because portals often host multiple games on a shared origin.
+
+**Wiring `liveops.Portal` in `game.yaml` and Go.** Declare `portal:` in `game.yaml` (`provider: auto`, `poki`, `crazygames`, or `none`, plus optional `scriptURL` for local testing) and pass `gameProject.Portal.EffectiveProvider()` together with your `hostbridge.Bridge` and `input.Actions` to `liveops.NewPortal`:
+
+```yaml
+portal:
+  provider: auto
+```
+
+`auto` inspects `window.location.hostname`, `document.referrer` and already-loaded SDK globals on `js/wasm`, and degrades to `liveops.PortalNone` on desktop, mobile and tests so one codebase ships everywhere. See `examples/caverun` for a complete example wired to `hostbridge` and `liveops.Portal`.
+
+**What each portal checks during QA:**
+
+| Portal | Lifecycle & ads | Audio, input & platform checks |
+| --- | --- | --- |
+| **Poki** | `PokiSDK.init()`, `gameLoadingFinished()` once the first playable scene is ready, `gameplayStart()` when active play starts, `gameplayStop()` at menus, pause and game over, `commercialBreak()` between rounds, `rewardedBreak()` for opt-in rewards. | Game loop paused, mixer suspended and held keys reset (`input.Actions.Reset`) before every break; audio and loop restored only after the break promise settles; reward granted **only** when `rewardedBreak()` resolves `true` (never on rejection, `false` or timeout). |
+| **CrazyGames (SDK v3)** | `SDK.init()`, `game.loadingStart()` / `loadingStop()`, `gameplayStart()` / `gameplayStop()`, `happytime()` on wins or milestones, `ad.requestAd("midgame" \| "rewarded", {adStarted, adFinished, adError})`. | Respect `game.settings.muteAudio` on startup and across `addSettingsChangeListener` changes; keep the game muted after an ad break if `muteAudio` is still `true`; pause, mute and reset input across ads; never grant rewarded bonuses on `adError` or timeout. |
+| **Newgrounds** | Declare medal IDs under `platforms.newgrounds` in `achievements.yaml` (`achievements.NewgroundsReporter`) and scoreboard IDs under `newgrounds` in `leaderboards.yaml` (`leaderboard.WithNewgrounds`). | Newgrounds passes `ngio_session_id` in the iframe query string (read automatically on `js/wasm` when `SessionID` is omitted). Configure AES-128 `EncryptionKey` when encryption is enabled in Project Settings, and keep the game playable when a guest plays without a signed-in session (`ErrUnauthenticated`). |
+
+**Testing with local SDK modes:**
+
+- **Poki**: test with the Poki SDK local harness or Poki Inspector (`poki-sdk.js` enters local debug mode on `localhost`, or point `portal.scriptURL` at a local stub) and verify the console sequence: `init` -> `gameLoadingFinished` -> `gameplayStart` -> `gameplayStop` -> `commercialBreak` -> `rewardedBreak` (both `true` and `false`/error outcomes).
+- **CrazyGames**: run `go tool nsgo build -target web -run` inside CrazyGames' local QA Tool (SDK v3 automatically serves local simulated ads on `localhost`), toggle `muteAudio` before and during an ad break, and verify both `adFinished` and simulated `adError` paths restore gameplay without granting rewards on error.
+- **Newgrounds**: upload a preview ZIP to Newgrounds Project Preview (or pass `Debug: true` and a test `SessionID` / mock `HTTPClient` locally) and verify `App.checkSession`, `Medal.unlock`, `ScoreBoard.postScore` and `ScoreBoard.getScores` in the Newgrounds.io debug log.
 
 ### iOS
 

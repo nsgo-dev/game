@@ -149,7 +149,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/gameserver/loadtest` | Experimental | Headless network load-test bot runner (`Client`, `Load`, `Run`, `RunWith`, `Main`) over WebSocket and UDP with deterministic YAML reports and `/metrics` sampling |
-| `game/pkg/online/liveops` | Experimental | Cloud sync interfaces (`CloudSync`), conflict handling and liveops helpers |
+| `game/pkg/online/liveops` | Experimental | Cloud sync (`CloudSync`), crash reports, consent-gated analytics, purchases, reminders, review prompts, invites, mini-game `Ads` and Poki/CrazyGames web `Portal` SDK breaks |
 | `game/pkg/online/liveops/analytics` | Experimental | NSGo-free analytics wire contract, YAML event catalog, daily JSON Lines sink, HTTP collector and server-side event emission |
 | `game/pkg/online/liveops/analytics/pgstore` | Experimental | PostgreSQL JSONB sink for `game/pkg/online/liveops/analytics` |
 | `game/cmd/analyticsd` | Experimental | Self-hosted analytics collector daemon |
@@ -184,12 +184,12 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/cloudsave/sqlitestore` | Experimental | SQLite store backend for `game/online/cloudsave` |
 | `game/pkg/online/cloudsave/sqlstore` | Experimental | Shared SQL helpers for `game/online/cloudsave` stores |
 | `game/pkg/online/cloudsave/storetest` | Experimental | Conformance test suite for `game/online/cloudsave` stores |
-| `game/pkg/online/achievements` | Experimental | YAML achievement definitions, monotonic `core.Storage` progress, Game Center / Play Games |
+| `game/pkg/online/achievements` | Experimental | YAML achievement definitions, monotonic `core.Storage` progress, Game Center / Play Games / Steam / Newgrounds medals |
 | `game/pkg/online/admin` | Experimental | Operator identities, roles and permissions (`operators.yaml`), sign-in with argon2id passwords and TOTP, admin bearer tokens, CSRF checks and audited admin routes on a separate listener |
 | `game/pkg/online/admin/console` | Experimental | The operator console, an NSGo web app embedded in the daemons and served by their admin listeners at `/admin/`, with `console.yaml` for services on several origins |
 | `game/pkg/online/audit` | Experimental | Append-only JSON Lines audit log for servers, one file per UTC day, non-blocking queue with drop counter, retention |
 | `game/pkg/online/servicehealth` | Experimental | Deployment endpoints for online services: `/healthz`, `/readyz` (database ping), Prometheus `/metrics` (`Health`, `Requests`), shared by `gameserver` and the daemons |
-| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards for Game Center and Play Games |
+| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards for Game Center, Play Games, Steam, mini games and Newgrounds scoreboards |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | Self-hosted cross-platform leaderboards (all-time/daily/weekly, signed scores) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | PostgreSQL store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | SQLite store backend for `game/online/leaderboard/selfhost` |

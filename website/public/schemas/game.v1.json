@@ -126,6 +126,14 @@
         }
       ]
     },
+    "portal": {
+      "description": "Portal configures web-portal SDK integration (Poki, CrazyGames, or automatic page-host detection); nil disables portal SDK loading.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Portal"
+        }
+      ]
+    },
     "packs": {
       "description": "Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.",
       "type": "array",
@@ -2051,6 +2059,27 @@
       "required": [
         "semitones"
       ],
+      "additionalProperties": false
+    },
+    "Portal": {
+      "description": "Portal configures web-portal SDK integration for browser builds.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "Provider selects the web portal SDK: \"auto\" (detect from the page host), \"none\" (disabled), \"poki\", or \"crazygames\". Empty defaults to \"auto\" when portal is present.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "none",
+            "poki",
+            "crazygames"
+          ]
+        },
+        "scriptURL": {
+          "description": "ScriptURL optionally overrides the portal SDK script URL loaded on web builds (such as a local SDK stub); empty uses the provider's official CDN script.",
+          "type": "string"
+        }
+      },
       "additionalProperties": false
     },
     "Preset": {

@@ -1,8 +1,38 @@
 # Live operations
 
-## Web portal breaks
+## Web portal breaks ([#1766](https://github.com/nsgo-dev/game/issues/1766))
 
-`liveops.Portal` provides a provider-neutral seam for Poki and CrazyGames web SDKs. Call `LoadingFinished` after the first playable scene and bracket active play with `GameplayStart` and `GameplayStop`. `Break` and `Rewarded` pause the game, mute audio and reset input before invoking the SDK, then restore audio and play state on success, error or timeout. A rewarded result is granted only when the provider returns `true`; `PortalNone` is a no-op for native builds and tests.
+`liveops.Portal` coordinates Poki (`PortalPoki`) and CrazyGames SDK v3 (`PortalCrazyGames`) on web builds (`js/wasm`), while degrading to `PortalNone` (a safe no-op) on native targets and in tests. It builds directly on [`pkg/hostbridge`](shipping.md#web-host-bridge) (#1486) rather than duplicating pause, mute, loading, or gameplay handling.
+
+- **Provider selection**: configure `portal:` in `game.yaml` (`provider: auto | none | poki | crazygames`, optional `scriptURL` for local SDK testing) and pass `gameProject.Portal.EffectiveProvider()` to `liveops.NewPortal`, or pass `AutoDetect: true` to match the browser's page host or iframe referrer via `DetectPortalProvider`.
+- **Web SDK bindings (`js/wasm`)**:
+  - **Poki (`PokiSDK`)**: loads `poki-sdk.js` if not already on the page, awaits `PokiSDK.init()`, reports `gameLoadingFinished()`, `gameplayStart()` and `gameplayStop()`, and runs `commercialBreak()` and `rewardedBreak()` (granting only when the promise resolves `true`).
+  - **CrazyGames SDK v3 (`CrazyGames.SDK`)**: loads `crazygames-sdk-v3.js` if absent, awaits `SDK.init()`, supports `LoadingStart` (`game.loadingStart()`), `LoadingFinished` (`game.loadingStop()`), `GameplayStart` / `GameplayStop`, `Happytime` (`game.happytime()`), `ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`, and follows `game.settings.muteAudio` via `addSettingsChangeListener` (holding a separate `Bridge.SuspendAudio()` so ad breaks never unmute a portal-muted game).
+- **Break lifecycle & safety**: `Break` / `BreakAsync` and `Rewarded` / `RewardedAsync` enforce one active break at a time (`ErrPortalBusy` on overlap), run hooks in strict order (`Pause` -> `Mute` -> `ResetInput` -> SDK break -> `Unmute` -> `Resume`), bound every SDK call with `Timeout` (default 10 s, recovering even when an SDK never calls back and returning `ErrPortalTimeout`), and grant a reward **only** when the SDK reports verified success before timeout.
+- **HostBridge wiring**: passing `Bridge: bridge` and `Actions: actions` to `NewPortal` composes pause and audio holds with `Bridge.HoldPause()` and `Bridge.SuspendAudio()`, forwards `Bridge.Loaded()`, `GameplayStarted()`, and `GameplayStopped()` to the portal SDK in FIFO order, and releases JS callbacks and listeners on `cx.Cleanup` or `Portal.Close()`. See [`examples/caverun`](https://github.com/nsgo-dev/game/tree/main/examples/caverun) for a complete wired example.
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+portal, err := liveops.NewPortal(cx, liveops.PortalOptions{
+	Config:  gameProject.Portal.EffectiveProvider(), // "auto", "poki", "crazygames", or "none"
+	Bridge:  bridge,
+	Actions: actions,
+})
+
+// Before restarting a run:
+portal.BreakAsync(cx, func(error) {
+	restartRun()
+})
+
+// Opt-in rewarded continue:
+portal.RewardedAsync(cx, func(granted bool, err error) {
+	if err == nil && granted {
+		revivePlayer()
+	}
+})
+```
+
+For Newgrounds web games, declare medal IDs in `achievements.yaml` (`platforms.newgrounds`) with `achievements.NewgroundsReporter` and scoreboard IDs in `leaderboards.yaml` (`newgrounds`) with `leaderboard.WithNewgrounds`. See [Achievements](achievements.md#newgroundsio-medals) and [leaderboard](leaderboard.md#newgroundsio-scoreboards).
 
 ```go
 import "github.com/nsgo-dev/game/pkg/online/liveops"
@@ -23,6 +53,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **Share cards and invites** ([#1738](https://github.com/nsgo-dev/game/issues/1738)) | In scope | `Invites` over `ShareHost`: bounded canonical `key=value&…` payloads with optional HMAC-SHA256 signing, at-most-once cold-launch and warm-resume delivery, native/web `PlatformShareHost`, mini-game `MiniGameShareHost` (ready for [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)), and 5:4 frame snapshot helpers. |
 | **Remote push** ([#1310](https://github.com/nsgo-dev/game/issues/1310)) | Pending upstream | Waiting on NSGo remote push ([nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)) and its design decisions ([nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)). Remote push is currently unavailable everywhere. |
 | **Mini-game ads** ([#1739](https://github.com/nsgo-dev/game/issues/1739)) | In scope | `Ads` over a host `AdHost`: rewards only for a video watched to the end and at most once per show, no-fill and failure results, one ad at a time, interstitial cap, interval and `Disabled` predicate, and pause and input-reset hooks. The mini-game host waits on [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672). |
+| **Web portal SDKs** ([#1766](https://github.com/nsgo-dev/game/issues/1766)) | In scope | `Portal` and `NewPortal` over `hostbridge.Bridge` (#1486) and `input.Actions`: Poki (`PokiSDK`) and CrazyGames SDK v3 (`CrazyGames.SDK`) bindings on `js/wasm` with script loading, `game.yaml` or host detection, `muteAudio`, non-overlapping commercial/rewarded breaks with timeout fallback, and no-op `PortalNone` off the web. |
 | **Wall-clock schedules** ([#1333](https://github.com/nsgo-dev/game/issues/1333)) | In scope | NSGo-free `pkg/online/liveops/schedule` for daily, weekly and monthly resets and half-open `[start, end)` event windows in IANA time zones (embedded `time/tzdata`), driven by caller-supplied server time. |
 | **Native ad SDKs** ([#199](https://github.com/nsgo-dev/game/issues/199)) | Out of scope | Ad networks (AdMob, AppLovin and similar) require proprietary native SDKs with heavy store-policy and privacy obligations. Keep them out of the core `game` module; games that need them embed native SDK views directly via NSGo. |
 

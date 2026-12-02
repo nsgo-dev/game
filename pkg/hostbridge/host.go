@@ -4,6 +4,8 @@
 package hostbridge
 
 import (
+	"sync"
+
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sound"
@@ -30,14 +32,24 @@ const (
 	EventGameplayStop = "gameplayStop"
 )
 
+type eventSubscriber struct {
+	id uint64
+	fn func(string)
+}
+
 // Bridge exposes the host embedding contract.
 type Bridge struct {
-	cx         *core.Scope
-	loop       *game.Loop
-	mixer      *sound.Mixer
-	wasPaused  bool
-	hostPaused bool
-	resumeMute func()
+	cx    *core.Scope
+	loop  *game.Loop
+	mixer *sound.Mixer
+
+	mu          sync.Mutex
+	wasPaused   bool
+	pauseHolds  int
+	hostPause   func()
+	hostMute    func()
+	nextSubID   uint64
+	subscribers []eventSubscriber
 }
 
 // Attach listens for the stable pause and mute events sent by an embedding host.
@@ -47,34 +59,140 @@ func Attach(cx *core.Scope, loop *game.Loop, mixer *sound.Mixer) *Bridge {
 		return b
 	}
 	cx.OnHostEvent(EventPause, func(any) {
-		if loop != nil {
-			if !b.hostPaused {
-				b.wasPaused = loop.Paused
-				b.hostPaused = true
-			}
-			loop.SetPaused(true)
+		b.mu.Lock()
+		already := b.hostPause != nil
+		b.mu.Unlock()
+		if already {
+			return
 		}
+		rel := b.HoldPause()
+		b.mu.Lock()
+		if b.hostPause == nil {
+			b.hostPause = rel
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+		rel()
 	})
 	cx.OnHostEvent(EventResume, func(any) {
-		if loop != nil && b.hostPaused {
-			if !b.wasPaused {
-				loop.SetPaused(false)
-			}
-			b.hostPaused = false
+		b.mu.Lock()
+		rel := b.hostPause
+		b.hostPause = nil
+		b.mu.Unlock()
+		if rel != nil {
+			rel()
 		}
 	})
 	cx.OnHostEvent(EventMute, func(any) {
-		if mixer != nil && b.resumeMute == nil {
-			b.resumeMute = mixer.Suspend()
+		b.mu.Lock()
+		already := b.hostMute != nil
+		b.mu.Unlock()
+		if already {
+			return
 		}
+		rel := b.SuspendAudio()
+		b.mu.Lock()
+		if b.hostMute == nil {
+			b.hostMute = rel
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+		rel()
 	})
 	cx.OnHostEvent(EventUnmute, func(any) {
-		if b.resumeMute != nil {
-			b.resumeMute()
-			b.resumeMute = nil
+		b.mu.Lock()
+		rel := b.hostMute
+		b.hostMute = nil
+		b.mu.Unlock()
+		if rel != nil {
+			rel()
 		}
 	})
 	return b
+}
+
+// HoldPause acquires a pause hold on the bridge's loop and returns an idempotent release function.
+//
+// When the first hold is acquired, Bridge remembers whether the loop was already paused by the game. Releasing the last hold resumes the loop only if it was not already paused before the hold began, so overlapping host pauses, portal ad breaks and game-side pause menus do not overwrite each other.
+func (b *Bridge) HoldPause() func() {
+	if b == nil || b.loop == nil {
+		return func() {}
+	}
+	b.mu.Lock()
+	first := b.pauseHolds == 0
+	if first {
+		b.wasPaused = b.loop.Paused
+	}
+	b.pauseHolds++
+	b.mu.Unlock()
+	if first {
+		b.loop.SetPaused(true)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.mu.Lock()
+			if b.pauseHolds > 0 {
+				b.pauseHolds--
+			}
+			resume := b.pauseHolds == 0 && !b.wasPaused
+			b.mu.Unlock()
+			if resume {
+				b.loop.SetPaused(false)
+			}
+		})
+	}
+}
+
+// SuspendAudio acquires a suspension hold on the bridge's mixer and returns an idempotent release function. Multiple concurrent holds (such as an embedding host mute, a portal muteAudio setting, and an ad break) compose through sound.Mixer.Suspend.
+func (b *Bridge) SuspendAudio() func() {
+	if b == nil || b.mixer == nil {
+		return func() {}
+	}
+	return b.mixer.Suspend()
+}
+
+// OnEvent registers fn to be notified whenever Loaded, GameplayStarted, or GameplayStopped runs (receiving EventLoaded, EventGameplayStart, or EventGameplayStop), and returns an idempotent unsubscribe function.
+func (b *Bridge) OnEvent(fn func(event string)) func() {
+	if b == nil || fn == nil {
+		return func() {}
+	}
+	b.mu.Lock()
+	b.nextSubID++
+	id := b.nextSubID
+	b.subscribers = append(b.subscribers, eventSubscriber{id: id, fn: fn})
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		for i, sub := range b.subscribers {
+			if sub.id == id {
+				b.subscribers = append(b.subscribers[:i], b.subscribers[i+1:]...)
+				break
+			}
+		}
+		b.mu.Unlock()
+	}
+}
+
+func (b *Bridge) notify(event string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if len(b.subscribers) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	cbs := make([]func(string), len(b.subscribers))
+	for i, sub := range b.subscribers {
+		cbs[i] = sub.fn
+	}
+	b.mu.Unlock()
+	for _, fn := range cbs {
+		fn(event)
+	}
 }
 
 // WatchGroup reports g's loading progress to the host and posts EventLoaded once g finishes.
@@ -115,6 +233,7 @@ func (b *Bridge) Loaded() {
 	if b != nil && b.cx != nil {
 		b.cx.PostHost(EventLoaded, nil)
 	}
+	b.notify(EventLoaded)
 }
 
 // GameplayStarted reports gameplay start to the host.
@@ -122,6 +241,7 @@ func (b *Bridge) GameplayStarted() {
 	if b != nil && b.cx != nil {
 		b.cx.PostHost(EventGameplayStart, nil)
 	}
+	b.notify(EventGameplayStart)
 }
 
 // GameplayStopped reports gameplay stop to the host.
@@ -129,4 +249,5 @@ func (b *Bridge) GameplayStopped() {
 	if b != nil && b.cx != nil {
 		b.cx.PostHost(EventGameplayStop, nil)
 	}
+	b.notify(EventGameplayStop)
 }

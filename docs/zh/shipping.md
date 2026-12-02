@@ -4,7 +4,7 @@
 
 ## Web 门户上传
 
-构建一个自包含的 Web 目录，并让页面适配器连接 `liveops.Portal`。使用每个门户的本地 SDK 模式测试加载、开始和停止游玩、普通广告间隔、奖励成功与奖励错误。必须一直暂停游戏并静音到 SDK 回调完成，只有成功结果才能发放自选奖励。
+构建一个自包含的 Web 目录（`go tool nsgo build -target web`），并在 `pkg/hostbridge` 之上接入 `liveops.Portal`。使用每个门户的本地 SDK 模式测试加载、开始与停止游玩、商业广告间隔、激励广告成功、激励广告错误与超时恢复。单目录上传清单以及 Poki、CrazyGames 和 Newgrounds 的审核检查项详见下文[Web 门户](#web-门户)。
 
 用 `nsgo check` 验证全部目标平台，在 `game.yaml` 中配置应用身份和导出预设，在 `nsgo.yaml` 中保留图标和签名设置，并用 `nsgo build` 为 macOS、Windows、Linux、Web、iOS 和 Android 构建发布包。
 
@@ -409,6 +409,35 @@ window.addEventListener("portal-ad-break", async () => {
 ```
 
 页面用 `mount(element, url, options)` 嵌入游戏时，会从 `mount` 得到 player，可以直接在自己的暂停界面或广告时段前后调用 `player.hostEvent`，无需模块。CrazyGames SDK v3 提供对应的 `SDK.game.loadingStart`/`loadingStop`、`SDK.game.gameplayStart`/`gameplayStop` 调用；在其广告回调中，`adStarted` 时发送 `pause` 和 `mute`，`adFinished` 或 `adError` 时发送 `resume` 和 `unmute`。
+
+#### Web 门户
+
+Poki、CrazyGames 和 Newgrounds 都要求提交一个自包含的 Web 目录（或根目录包含 `index.html` 的单个 `.zip`），所有资源通过相对路径加载，遵守门户的生命周期与音频规则，并且在广告间隔期间不会出现按键卡住或音频泄露。
+
+**单目录上传。** 使用 `go tool nsgo build -target web` 构建，并上传 `dist/<name>-<version>-web/`（或 NSGo 在旁生成的发布 `.zip` 压缩包）。把所有运行时资源放在 `resources/` 下以确保路径相对于 `index.html` 解析，不要硬编码绝对来源，并为每个游戏的 `core.Storage` 键加上命名空间，因为门户经常在同一来源下托管多款游戏。
+
+**在 `game.yaml` 与 Go 中接入 `liveops.Portal`。** 在 `game.yaml` 中声明 `portal:`（`provider: auto`、`poki`、`crazygames` 或 `none`，并可配置用于本地测试的 `scriptURL`），然后将 `gameProject.Portal.EffectiveProvider()` 连同 `hostbridge.Bridge` 和 `input.Actions` 一起传给 `liveops.NewPortal`：
+
+```yaml
+portal:
+  provider: auto
+```
+
+`auto` 在 `js/wasm` 上自动检查 `window.location.hostname`、`document.referrer` 以及页面已注入的 SDK 全局对象，在桌面端、移动端和测试中退化为 `liveops.PortalNone`，从而让同一套代码适配所有目标。完整示例见 `examples/caverun`。
+
+**各门户审核检查项：**
+
+| 门户 | 生命周期与广告 | 音频、输入与平台检查 |
+| --- | --- | --- |
+| **Poki** | 调用 `PokiSDK.init()`，首个可玩场景就绪后调用 `gameLoadingFinished()`，进入游玩调用 `gameplayStart()`，暂停/菜单/结算调用 `gameplayStop()`，局间调用 `commercialBreak()`，自选奖励调用 `rewardedBreak()`。 | 每次广告前必须暂停循环、挂起混音器并重置按住的输入（`input.Actions.Reset`）；仅在广告 Promise 结束后恢复音频与循环；**仅当** `rewardedBreak()` 解析为 `true` 时才发放奖励（拒绝、`false` 或超时一律不发放）。 |
+| **CrazyGames（SDK v3）** | 调用 `SDK.init()`、`game.loadingStart()` / `loadingStop()`、`gameplayStart()` / `gameplayStop()`、胜利或高光时刻调用 `happytime()`，以及 `ad.requestAd("midgame" \| "rewarded", {adStarted, adFinished, adError})`。 | 启动时及通过 `addSettingsChangeListener` 监听 `game.settings.muteAudio`；当 `muteAudio` 仍为 `true` 时广告结束后继续保持静音；广告期间暂停、静音并重置输入；`adError` 或超时一律不发放激励奖励。 |
+| **Newgrounds** | 在 `achievements.yaml` 的 `platforms.newgrounds` 声明勋章 ID（配合 `achievements.NewgroundsReporter`），在 `leaderboards.yaml` 的 `newgrounds` 声明记分板 ID（配合 `leaderboard.WithNewgrounds`）。 | Newgrounds 通过 iframe 查询参数传递 `ngio_session_id`（`js/wasm` 上省略 `SessionID` 时会自动读取）。若在 Project Settings 开启加密则配置 AES-128 `EncryptionKey`，并在游客未登录（`ErrUnauthenticated`）时保证游戏仍可正常游玩。 |
+
+**使用本地 SDK 模式测试：**
+
+- **Poki**：使用 Poki SDK 本地模式或 Poki Inspector（`poki-sdk.js` 在 `localhost` 下自动进入本地调试模式，或用 `portal.scriptURL` 指向本地桩脚本），核对控制台事件顺序：`init` -> `gameLoadingFinished` -> `gameplayStart` -> `gameplayStop` -> `commercialBreak` -> `rewardedBreak`（同时测试 `true` 与 `false`/错误分支）。
+- **CrazyGames**：在 CrazyGames 本地 QA Tool 中运行 `go tool nsgo build -target web -run`（SDK v3 在 `localhost` 上自动模拟广告），在广告前和广告中切换 `muteAudio`，验证 `adFinished` 和模拟 `adError` 路径都能正确恢复游戏且错误时不发奖。
+- **Newgrounds**：将预览 ZIP 上传至 Newgrounds Project Preview（或在本地使用 `Debug: true` 与测试 `SessionID` / 模拟 `HTTPClient`），在 Newgrounds.io 调试日志中核对 `App.checkSession`、`Medal.unlock`、`ScoreBoard.postScore` 和 `ScoreBoard.getScores`。
 
 ### iOS
 

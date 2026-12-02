@@ -1,8 +1,38 @@
 # 线上运营（Live operations）
 
-## Web 门户广告间隔
+## Web 门户广告间隔（[#1766](https://github.com/nsgo-dev/game/issues/1766)）
 
-`liveops.Portal` 为 Poki 和 CrazyGames Web SDK 提供与供应商无关的接口。首个可玩的场景准备好后调用 `LoadingFinished`，并使用 `GameplayStart` 与 `GameplayStop` 包围实际游玩。`Break` 和 `Rewarded` 会在调用 SDK 前暂停游戏、静音并重置输入，在成功、错误或超时后恢复音频与游玩状态。只有供应商返回 `true` 时才发放奖励；原生构建和测试中的 `PortalNone` 是空操作。
+`liveops.Portal` 在 Web 构建（`js/wasm`）上协调 Poki（`PortalPoki`）和 CrazyGames SDK v3（`PortalCrazyGames`），并在原生目标和测试中自动退化为无副作用的 `PortalNone`。它直接构建在 [`pkg/hostbridge`](shipping.md#web-宿主桥接)（#1486）之上，不重复实现暂停、静音、加载与游玩状态管理。
+
+- **供应商选择**：在 `game.yaml` 中配置 `portal:`（`provider: auto | none | poki | crazygames`，可选 `scriptURL` 用于本地 SDK 测试）并将 `gameProject.Portal.EffectiveProvider()` 传给 `liveops.NewPortal`，或设置 `AutoDetect: true` 通过 `DetectPortalProvider` 从浏览器页面主机名或 iframe `referrer` 自动识别门户。
+- **Web SDK 绑定（`js/wasm`）**：
+  - **Poki（`PokiSDK`）**：若页面尚未加载则注入 `poki-sdk.js`，等待 `PokiSDK.init()`，上报 `gameLoadingFinished()`、`gameplayStart()` 和 `gameplayStop()`，并执行 `commercialBreak()` 与 `rewardedBreak()`（仅当 Promise 解析为 `true` 时发放奖励）。
+  - **CrazyGames SDK v3（`CrazyGames.SDK`）**：若页面尚未加载则注入 `crazygames-sdk-v3.js`，等待 `SDK.init()`，支持 `LoadingStart`（`game.loadingStart()`）、`LoadingFinished`（`game.loadingStop()`）、`GameplayStart` / `GameplayStop`、`Happytime`（`game.happytime()`）、`ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`，并通过 `addSettingsChangeListener` 遵循 `game.settings.muteAudio`（单独持有一个 `Bridge.SuspendAudio()`，避免广告结束后错误解除门户静音）。
+- **广告间隔生命周期与安全性**：`Break` / `BreakAsync` 和 `Rewarded` / `RewardedAsync` 保证同一时间只运行一个广告间隔（重叠调用返回 `ErrPortalBusy`），严格按 `Pause` -> `Mute` -> `ResetInput` -> SDK 广告 -> `Unmute` -> `Resume` 顺序执行，用 `Timeout`（默认 10 秒）限制每次 SDK 调用（即使 SDK 永不回调也会超时恢复并返回 `ErrPortalTimeout`），并且**仅在**超时前收到供应商确认成功时才发放奖励。
+- **与 HostBridge 协作**：向 `NewPortal` 传入 `Bridge: bridge` 与 `Actions: actions` 后，广告暂停与静音通过 `Bridge.HoldPause()` 和 `Bridge.SuspendAudio()` 组合，不覆盖游戏自身暂停或门户静音；`Bridge.Loaded()`、`GameplayStarted()` 与 `GameplayStopped()` 按 FIFO 顺序转发给门户 SDK；在 `cx.Cleanup` 或 `Portal.Close()` 时释放全部 JS 回调与监听器。完整接入示例见 [`examples/caverun`](https://github.com/nsgo-dev/game/tree/main/examples/caverun)。
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+portal, err := liveops.NewPortal(cx, liveops.PortalOptions{
+	Config:  gameProject.Portal.EffectiveProvider(), // "auto"、"poki"、"crazygames" 或 "none"
+	Bridge:  bridge,
+	Actions: actions,
+})
+
+// 重新开始一局前触发插屏广告间隔：
+portal.BreakAsync(cx, func(error) {
+	restartRun()
+})
+
+// 自选激励视频复活：
+portal.RewardedAsync(cx, func(granted bool, err error) {
+	if err == nil && granted {
+		revivePlayer()
+	}
+})
+```
+
+面向 Newgrounds 的 Web 游戏可在 `achievements.yaml` 中通过 `platforms.newgrounds` 与 `achievements.NewgroundsReporter` 接入勋章，在 `leaderboards.yaml` 中通过 `newgrounds` 与 `leaderboard.WithNewgrounds` 接入记分板，详见[成就](achievements.md#newgroundsio-勋章)与[排行榜](leaderboard.md#newgroundsio-记分板)。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/online/liveops"
@@ -23,6 +53,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **分享卡片与邀请**（[#1738](https://github.com/nsgo-dev/game/issues/1738)） | 纳入范围 | 基于 `ShareHost` 接口的 `Invites`：有界规范 `key=value&…` 负载、可选 HMAC-SHA256 签名校验、冷启动与运行期重入各至多一次投递、原生/Web 适配器 `PlatformShareHost`、小游戏适配器 `MiniGameShareHost`（等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）以及 5:4 画面截图助手。 |
 | **远程推送**（[#1310](https://github.com/nsgo-dev/game/issues/1310)） | 等待上游 | 等待 NSGo 落地远程推送（[nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)）并确定开放设计决策（[nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)）。在此之前，远程推送在所有平台上均不可用。 |
 | **小游戏广告**（[#1739](https://github.com/nsgo-dev/game/issues/1739)） | 纳入 | 基于宿主 `AdHost` 的 `Ads`：仅在视频完整播放时发放奖励且每次展示至多一次，区分无填充与失败结果，同一时间只展示一个广告，插屏广告遵守会话上限、最小间隔与 `Disabled` 条件，并提供暂停与输入重置钩子。小游戏宿主实现等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)。 |
+| **Web 门户 SDK**（[#1766](https://github.com/nsgo-dev/game/issues/1766)） | 纳入范围 | 基于 `hostbridge.Bridge`（#1486）和 `input.Actions` 的 `Portal` 与 `NewPortal`：在 `js/wasm` 上绑定 Poki（`PokiSDK`）和 CrazyGames SDK v3（`CrazyGames.SDK`），支持脚本加载、`game.yaml` 或宿主检测、`muteAudio`、防重叠且带超时恢复的插屏/激励广告间隔，以及非 Web 目标的空操作 `PortalNone`。 |
 | **墙上时钟计划**（[#1333](https://github.com/nsgo-dev/game/issues/1333)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/schedule`：基于 IANA 时区（内置 `time/tzdata`）与调用方提供的服务端时间计算日/周/月重置周期和半开区间 `[start, end)` 活动窗口。 |
 | **原生广告 SDK**（[#199](https://github.com/nsgo-dev/game/issues/199)） | 不纳入核心层 | 广告网络（AdMob、AppLovin 等）依赖专有原生 SDK，并伴随繁重的商店政策与隐私合规义务，不放入核心 `game` 模块；需要的游戏可直接通过 NSGo 嵌入原生 SDK 视图。 |
 

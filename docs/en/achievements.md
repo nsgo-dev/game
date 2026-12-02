@@ -49,6 +49,7 @@ achievements:
 | `steps` | Steps that complete the achievement, 1 to `MaxSteps`; omitted means 1, a one-shot achievement |
 | `platforms.gameCenter`, `platforms.playGames` | The achievement's ID on each service: no whitespace or control characters, at most 255 bytes, and not shared by two achievements on the same service |
 | `platforms.steam` | Bare Steamworks achievement API name (e.g. `ACH_FIRST_MATCH`), or in `version: 2` a mapping `{achievement, stat, thresholds}` linking a stepped achievement to an `INT` stat and strictly increasing step counts in `1..steps-1` where `IndicateAchievementProgress` shows a progress toast |
+| `platforms.newgrounds` | Positive integer Newgrounds.io medal ID (encoded as a decimal string such as `"12345"`), unique across achievements |
 
 `Parse` refuses unknown fields, versions outside `1..2`, version 2 Steam fields inside a `version: 1` file, trailing YAML documents, duplicate IDs and malformed platform IDs. `Encode` writes deterministic 2-space YAML in the order above, and a file `Encode` wrote parses and encodes back to the same bytes, so a test can keep the file canonical:
 
@@ -167,3 +168,19 @@ Open the shared client once with `steamworks.Open`, then call `achievements.Sign
 - **Plain Steam stats**: for stats that are not tied to an achievement (int, float, and average rate), use `client.Stats()` (`GetInt`, `SetInt`, `GetFloat`, `SetFloat`, `UpdateAvgRate`, `Store`) from [`steamworks`](steamworks.md#stats-achievements-and-leaderboards).
 
 In tests, open `steamworks.Open` with `steamworks.NewFakeDriver()` to verify unlocks, progress toasts, `StoreStats` batching and offline reconnect without loading `libsteam_api`.
+
+## Newgrounds.io medals
+
+For Newgrounds web games, declare each medal's positive integer ID under `platforms.newgrounds`, build a `Reporter` with `achievements.NewgroundsReporter`, and connect it to your `Tracker`:
+
+```go
+rep, err := achievements.NewgroundsReporter(cx, achievements.NewgroundsConfig{
+	AppID:         "12345:AbCdEfGh",
+	EncryptionKey: ngEncryptionKey, // optional base64 AES-128 key from Project Settings
+})
+if err == nil {
+	_ = tracker.Connect(achievements.Newgrounds, rep)
+}
+```
+
+On `js/wasm`, an empty `SessionID` is read automatically from the page's `ngio_session_id` query parameter. Because Newgrounds medals are unlock-only, partial progress below 100% is acknowledged locally without sending an HTTP request, and reaching 100% calls `Medal.unlock` on the Newgrounds.io v3 gateway. Authentication failures wrap `gameservices.ErrUnauthenticated` and keep the medal pending for retry. In unit tests, inject a custom `HTTPClient` transport to test unlocks and errors without network access.

@@ -40,8 +40,9 @@ leaderboards:
 | `playGames` | The leaderboard ID the Google Play Console generated; no two boards share one |
 | `steam` | Bare Steamworks leaderboard name (default `sort: desc`, `display: numeric`, `upload: keepBest`), or in `version: 2` a mapping with `name` and optional `sort` (`desc` or `asc`), `display` (`numeric`, `seconds` or `milliseconds`) and `upload` (`keepBest` or `forceUpdate`); no two boards share a Steam name |
 | `miniGame` | Friend ranking config for WeChat and Douyin mini games: `key` (host user cloud storage key, unique across boards, at most 128 bytes) and optional `order` (`desc` or `asc`; omitted defaults to `desc`) |
+| `newgrounds` | Positive integer Newgrounds.io scoreboard ID (encoded as a decimal string such as `"12345"`), unique across boards |
 
-A board needs at least one platform entry (`gameCenter`, `playGames`, `steam` or `miniGame`). Game Center, Play Games and Steam IDs are at most 100 ASCII letters, digits, `.`, `_` or `-`. A catalog may declare at most 128 `miniGame` keys (`MaxMiniGameKeys`) of at most 128 bytes each (`MaxMiniGameKeyLength`), matching WeChat's user cloud storage limits.
+A board needs at least one platform entry (`gameCenter`, `playGames`, `steam`, `miniGame` or `newgrounds`). Game Center, Play Games and Steam IDs are at most 100 ASCII letters, digits, `.`, `_` or `-`. A catalog may declare at most 128 `miniGame` keys (`MaxMiniGameKeys`) of at most 128 bytes each (`MaxMiniGameKeyLength`), matching WeChat's user cloud storage limits.
 
 `Parse` refuses unknown fields, duplicate keys, versions outside `1..2`, version 2 Steam fields in a `version: 1` file, and a second YAML document. `Catalog.Encode` writes the fields in schema order and leaves out absent entries, so a file `Encode` wrote parses and encodes back byte for byte.
 
@@ -132,3 +133,13 @@ When a shared [`steamworks.Client`](steamworks.md) is open on desktop (Windows, 
 - `Submit` and `SubmitWithDetails` resolve and cache the board via `ISteamUserStats::FindOrCreateLeaderboard` using the catalog's `sort` (`desc`/`asc`) and `display` (`numeric`/`seconds`/`milliseconds`) and upload via `UploadLeaderboardScore` using `keepBest` (default) or `forceUpdate`.
 - `Scores` downloads global (`Global`), centered around the signed-in player (`Query{AroundPlayer: true}`), or friends (`Friends`) ranges via `DownloadLeaderboardEntries` and fills each `Entry.DisplayName` with the player's Steam persona name (`ISteamFriends::GetFriendPersonaName`).
 - In tests, open `steamworks.Open` with `steamworks.NewFakeDriver()`, seed scores with `SeedLeaderboardScore`, and advance frames to pump call results.
+
+## Newgrounds.io scoreboards
+
+Pass `leaderboard.WithNewgrounds(leaderboard.NewgroundsConfig{...})` to `leaderboard.New` to select `ProviderNewgrounds` for Newgrounds web games:
+
+- Declare each board's positive integer scoreboard ID under `newgrounds:` in `leaderboards.yaml`.
+- `SignIn` calls `App.checkSession` (on `js/wasm`, an empty `SessionID` is read automatically from `ngio_session_id` in the page query string) and populates `Player` with the Newgrounds user ID and display name.
+- `Submit` calls `ScoreBoard.postScore` (with optional AES-128-CBC encryption when `EncryptionKey` is set).
+- `Scores` calls `ScoreBoard.getScores`, mapping `AllTime`/`Week`/`Today` to `"A"`/`"W"`/`"D"` and `Friends` to `social: true`. `Show` returns `ErrUnsupported` because Newgrounds has no native overlay UI; render the rows returned by `Scores` directly.
+- In unit tests, pass a custom `HTTPClient` in `NewgroundsConfig` to test `SignIn`, `Submit`, `Scores` and expired-session handling (`ErrUnauthenticated`) without network I/O.

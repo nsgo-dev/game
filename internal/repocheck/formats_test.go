@@ -76,6 +76,7 @@ var notJSONFormats = map[string]string{
 	"internal/gamecli":                  "decodes project settings JSON and command payloads, not a standalone file format",
 	"editor/internal/acp":               "decodes the JSON-RPC messages of the Agent Client Protocol exchanged with a coding agent over stdio, which are RPC messages on the wire",
 	"online/accounts/identity":          "decodes the claims of signed identity tokens and the provider key sets it fetches, which are data on the wire",
+	"online/internal/ngio":              "decodes JSON responses of the Newgrounds.io v3 HTTP gateway, which is data on the wire",
 	"tooling/godebug":                   "merges its attach configuration into .vscode/launch.json, a file format VS Code defines",
 	"tooling/assets":                    "merges subPackages entries into mini-program app.json or game.json manifests defined by the host platforms",
 }

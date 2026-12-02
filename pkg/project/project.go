@@ -70,8 +70,41 @@ type File struct {
 	Navigation *Navigation `yaml:"navigation,omitempty"`
 	// Tags points to the project's gameplay tag registry file (see the tags package); nil looks for tags.yaml at the project root when present.
 	Tags *Tags `yaml:"tags,omitempty"`
+	// Portal configures web-portal SDK integration (Poki, CrazyGames, or automatic page-host detection); nil disables portal SDK loading.
+	Portal *Portal `yaml:"portal,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
+}
+
+// PortalProvider constants name the values Portal.Provider accepts in game.yaml.
+const (
+	// PortalProviderAuto detects the hosting portal from the browser page host on web builds and is a no-op elsewhere.
+	PortalProviderAuto = "auto"
+	// PortalProviderNone disables web portal SDK integration.
+	PortalProviderNone = "none"
+	// PortalProviderPoki selects the Poki HTML5 SDK on web builds.
+	PortalProviderPoki = "poki"
+	// PortalProviderCrazyGames selects the CrazyGames SDK v3 on web builds.
+	PortalProviderCrazyGames = "crazygames"
+)
+
+// Portal configures web-portal SDK integration for browser builds.
+type Portal struct {
+	// Provider selects the web portal SDK: "auto" (detect from the page host), "none" (disabled), "poki", or "crazygames". Empty defaults to "auto" when portal is present.
+	Provider string `yaml:"provider,omitempty" schema:"enum=auto|none|poki|crazygames"`
+	// ScriptURL optionally overrides the portal SDK script URL loaded on web builds (such as a local SDK stub); empty uses the provider's official CDN script.
+	ScriptURL string `yaml:"scriptURL,omitempty"`
+}
+
+// EffectiveProvider returns the portal provider string: "none" when p is nil, "auto" when p.Provider is empty, or p.Provider otherwise.
+func (p *Portal) EffectiveProvider() string {
+	if p == nil {
+		return PortalProviderNone
+	}
+	if p.Provider == "" {
+		return PortalProviderAuto
+	}
+	return p.Provider
 }
 
 // Tags configures the project's gameplay tag registry file.
@@ -1343,6 +1376,10 @@ func (f *File) Clone() *File {
 		t := *f.Tags
 		c.Tags = &t
 	}
+	if f.Portal != nil {
+		p := *f.Portal
+		c.Portal = &p
+	}
 	if f.Packs != nil {
 		c.Packs = make([]Pack, len(f.Packs))
 		for i, p := range f.Packs {
@@ -1453,7 +1490,58 @@ func Validate(f *File) error {
 			return err
 		}
 	}
+	if f.Portal != nil {
+		if err := validatePortal(f.Portal); err != nil {
+			return err
+		}
+	}
 	return validatePacks(f)
+}
+
+func validatePortal(p *Portal) error {
+	switch p.Provider {
+	case "", PortalProviderAuto, PortalProviderNone, PortalProviderPoki, PortalProviderCrazyGames:
+	default:
+		return loaderr.Errorf("portal.provider", `set portal.provider to "auto", "none", "poki" or "crazygames"`, "project: unknown portal.provider %q", p.Provider)
+	}
+	if p.ScriptURL != "" {
+		if p.Provider == PortalProviderNone {
+			return loaderr.Errorf("portal.scriptURL", `remove portal.scriptURL or set portal.provider to "poki", "crazygames" or "auto"`, "project: portal.scriptURL cannot be set when portal.provider is %q", PortalProviderNone)
+		}
+		if err := validatePortalScriptURL(p.ScriptURL); err != nil {
+			return loaderr.Errorf("portal.scriptURL", "set portal.scriptURL to an https://, http://, or relative script path without spaces", "project: portal.scriptURL %q: %w", p.ScriptURL, err)
+		}
+	}
+	return nil
+}
+
+func validatePortalScriptURL(raw string) error {
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("must not contain whitespace or control characters")
+	}
+	if strings.HasPrefix(raw, "//") {
+		return errors.New("protocol-relative URLs are not allowed")
+	}
+	if strings.Contains(raw, ":") {
+		rest := ""
+		switch {
+		case strings.HasPrefix(raw, "https://"):
+			rest = strings.TrimPrefix(raw, "https://")
+		case strings.HasPrefix(raw, "http://"):
+			rest = strings.TrimPrefix(raw, "http://")
+		default:
+			return errors.New("scheme must be https or http")
+		}
+		host, _, _ := strings.Cut(rest, "/")
+		if host == "" {
+			return errors.New("missing host")
+		}
+		return nil
+	}
+	if strings.Contains(raw, `\`) {
+		return errors.New("must use forward slashes")
+	}
+	return nil
 }
 
 func validateTags(t *Tags) error {

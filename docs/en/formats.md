@@ -2165,6 +2165,7 @@ achievements:
         thresholds:
           - 100
           - 250
+      newgrounds: "12345"
 ```
 
 <!-- format: online/leaderboard -->
@@ -2187,6 +2188,7 @@ leaderboards:
     miniGame:
       key: best
       order: desc
+    newgrounds: "67890"
 ```
 
 <!-- format: online/liveops#reminders -->

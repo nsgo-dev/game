@@ -1,10 +1,12 @@
 package leaderboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 
+	"github.com/nsgo-dev/game/pkg/online/internal/ngio"
 	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gameservices"
@@ -65,9 +67,11 @@ const (
 	ProviderMiniGame
 	// ProviderSteam is Valve Steamworks on desktop. It comes last so the providers before it keep their values.
 	ProviderSteam
+	// ProviderNewgrounds is Newgrounds.io scoreboards on the web. It is appended after ProviderSteam so existing providers keep their values.
+	ProviderNewgrounds
 )
 
-// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam" or "none".
+// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam", "newgrounds" or "none".
 func (p Provider) String() string {
 	switch p {
 	case ProviderGameCenter:
@@ -78,6 +82,8 @@ func (p Provider) String() string {
 		return "steam"
 	case ProviderMiniGame:
 		return "miniGame"
+	case ProviderNewgrounds:
+		return "newgrounds"
 	}
 	return "none"
 }
@@ -142,9 +148,15 @@ type Service struct {
 	steamFinding   map[string][]func(steamworks.LeaderboardHandle, error)
 	steamStops     map[uint64]func()
 	steamNextStop  uint64
+
+	ngClient   *ngio.Client
+	ngMu       sync.Mutex
+	ngDisposed bool
+	ngCtx      context.Context
+	ngCancel   context.CancelFunc
 }
 
-// New validates c and returns a Service bound to cx, which keeps its own copy of the catalog. The service starts signed out; on Game Center, Play Games and Steam call SignIn before submitting scores or reading Player. Pass Option values such as WithMiniGameHost or WithSteamClient to override the host or Steamworks client in tests.
+// New validates c and returns a Service bound to cx, which keeps its own copy of the catalog. The service starts signed out; on Game Center, Play Games, Steam and Newgrounds call SignIn before submitting scores or reading Player. Pass Option values such as WithMiniGameHost, WithSteamClient or WithNewgrounds to configure platform providers or override them in tests.
 func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 	if cx == nil {
 		return nil, errors.New("leaderboard: nil scope")
@@ -158,6 +170,26 @@ func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 			opt(&cfg)
 		}
 	}
+	var (
+		ngClient *ngio.Client
+		ngCtx    context.Context
+		ngCancel context.CancelFunc
+	)
+	if cfg.ngConfig != nil {
+		var err error
+		ngClient, err = ngio.NewClient(ngio.Config{
+			AppID:         cfg.ngConfig.AppID,
+			SessionID:     cfg.ngConfig.SessionID,
+			EncryptionKey: cfg.ngConfig.EncryptionKey,
+			Endpoint:      cfg.ngConfig.Endpoint,
+			Debug:         cfg.ngConfig.Debug,
+			HTTPClient:    cfg.ngConfig.HTTPClient,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("leaderboard: newgrounds: %w", err)
+		}
+		ngCtx, ngCancel = context.WithCancel(context.Background())
+	}
 	s := &Service{
 		cx:             cx,
 		catalog:        Catalog{Version: c.Version, Leaderboards: cloneBoards(c.Leaderboards)},
@@ -168,8 +200,14 @@ func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 		steamHandles:   make(map[string]steamworks.LeaderboardHandle),
 		steamFinding:   make(map[string][]func(steamworks.LeaderboardHandle, error)),
 		steamStops:     make(map[uint64]func()),
+		ngClient:       ngClient,
+		ngCtx:          ngCtx,
+		ngCancel:       ngCancel,
 	}
-	cx.Cleanup(s.disposeSteam)
+	cx.Cleanup(func() {
+		s.disposeSteam()
+		s.disposeNewgrounds()
+	})
 	return s, nil
 }
 
@@ -184,6 +222,9 @@ func (s *Service) Provider() Provider {
 }
 
 func (s *Service) providerFor(env *core.Env) Provider {
+	if s.ngClient != nil {
+		return ProviderNewgrounds
+	}
 	return providerForWithClient(env, s.steamClient())
 }
 
@@ -198,6 +239,8 @@ func (s *Service) Available() bool {
 	case ProviderSteam:
 		c := s.steamClient()
 		return c != nil && !c.Closed()
+	case ProviderNewgrounds:
+		return s.ngClient != nil
 	default:
 		return false
 	}
@@ -242,6 +285,9 @@ func (s *Service) SignIn(done func(Player, error)) {
 	case ProviderSteam:
 		s.signInSteam(done)
 		return
+	case ProviderNewgrounds:
+		s.signInNewgrounds(done)
+		return
 	}
 	gameservices.Authenticate(s.cx, func(p Player, err error) {
 		if err == nil && !p.Authenticated {
@@ -279,6 +325,9 @@ func (s *Service) SubmitWithDetails(name string, score int64, details []int32, d
 	case ProviderSteam:
 		s.submitSteam(b, score, details, done)
 		return
+	case ProviderNewgrounds:
+		s.submitNewgrounds(b, score, done)
+		return
 	}
 	gameservices.SubmitScore(s.cx, id, score, func(err error) {
 		s.noteSignedOut(err)
@@ -308,6 +357,8 @@ func (s *Service) show(name string, bounds core.Bounds, hasBounds bool) error {
 		return s.showMiniGame(b, bounds, hasBounds)
 	case ProviderSteam:
 		return s.showSteam()
+	case ProviderNewgrounds:
+		return ErrUnsupported
 	}
 	gameservices.ShowLeaderboard(s.cx, id)
 	return nil
@@ -350,6 +401,10 @@ func (s *Service) Scores(name string, q Query, done func([]Entry, error)) {
 	}
 	if provider == ProviderSteam {
 		s.scoresSteam(b, q, done)
+		return
+	}
+	if provider == ProviderNewgrounds {
+		s.scoresNewgrounds(b, q, done)
 		return
 	}
 	gameservices.LoadScores(s.cx, id, q.Players, q.Time, q.Limit, func(entries []Entry, err error) {

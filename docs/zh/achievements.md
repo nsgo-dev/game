@@ -49,6 +49,7 @@ achievements:
 | `steps` | 完成成就所需的步数，1 到 `MaxSteps`；省略表示 1，即一次性成就 |
 | `platforms.gameCenter`、`platforms.playGames` | 成就在各服务上的 ID：不含空白或控制字符，最多 255 字节，同一服务上不能被两个成就共用 |
 | `platforms.steam` | 纯 Steamworks 成就 API 名称（如 `ACH_FIRST_MATCH`），或在 `version: 2` 中使用映射 `{achievement, stat, thresholds}`，将分步成就关联到 `INT` 统计项，并在 `1..steps-1` 的严格递增步数阈值处调用 `IndicateAchievementProgress` 显示进度提示 |
+| `platforms.newgrounds` | 正整数 Newgrounds.io 勋章 ID（以十进制字符串表示，如 `"12345"`），文件内不可重复 |
 
 `Parse` 拒绝未知字段、超出 `1..2` 的版本、在 `version: 1` 文件中使用 version 2 的 Steam 字段、多余的 YAML 文档、重复 ID 和格式错误的平台 ID。`Encode` 按上表顺序输出确定性的 2 空格缩进 YAML，`Encode` 写出的文件解析后再编码会得到完全相同的字节，因此可以用测试保证文件始终是规范形式：
 
@@ -167,3 +168,19 @@ got := app.GameServicesAchievements() // [{ID: "com.example.mygame.first_match",
 - **普通 Steam 统计**：不关联成就的普通统计项（整数、浮点、平均速率）使用 [`steamworks`](steamworks.md#统计成就与排行榜) 的 `client.Stats()`（`GetInt`、`SetInt`、`GetFloat`、`SetFloat`、`UpdateAvgRate`、`Store`）。
 
 测试中把 `steamworks.NewFakeDriver()` 传给 `steamworks.Open`，无需加载 `libsteam_api` 即可验证解锁、进度提示、`StoreStats` 批处理和离线重连补报。
+
+## Newgrounds.io 勋章
+
+面向 Newgrounds 的 Web 游戏可在 `platforms.newgrounds` 中声明每个勋章的正整数 ID，通过 `achievements.NewgroundsReporter` 创建 `Reporter` 并接入 `Tracker`：
+
+```go
+rep, err := achievements.NewgroundsReporter(cx, achievements.NewgroundsConfig{
+	AppID:         "12345:AbCdEfGh",
+	EncryptionKey: ngEncryptionKey, // 可选，Project Settings 中的 base64 AES-128 密钥
+})
+if err == nil {
+	_ = tracker.Connect(achievements.Newgrounds, rep)
+}
+```
+
+在 `js/wasm` 上，留空的 `SessionID` 会自动从页面查询参数 `ngio_session_id` 读取。由于 Newgrounds 勋章仅支持一次性解锁，低于 100% 的分步进度会在本地确认而不发送 HTTP 请求，达到 100% 时向 Newgrounds.io v3 网关发送 `Medal.unlock`。会话鉴权失败会包装 `gameservices.ErrUnauthenticated` 并将勋章保留在待上报队列中以便重试。单元测试中可通过 `HTTPClient` 注入模拟传输层，无需访问网络即可验证解锁与错误处理。
