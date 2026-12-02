@@ -1,0 +1,7 @@
+### Added
+
+- `game/assets`: `LocaleCatalog`, `WithLocaleCatalog`, and `WithLocaleResolver` resolve logical asset URIs to the active locale's variant (with base-locale fallback) across group and one-off loads, and selectively reload only loaded or loading groups affected by a locale switch (#1496).
+- `game/l10n`: `AssetCatalog.ResolvePath` resolves a logical asset for the active locale so `*l10n.AssetCatalog` satisfies `assets.LocaleCatalog` directly, and `AssetCatalog.WatchLocale` notifies registered `OnReload` listeners on locale changes (#1496).
+- `game/project`: `l10n.assetManifests` in `game.yaml` declares versioned YAML localized asset manifests with strict validation, deep `Clone`, `PathRefs`/`EachPath` tracking, and updated `game.v1.json` schema (#1496).
+- `game/tooling/assetcheck`, `game/tooling/refs`, and `cmd/game`: `game check` validates declared localized asset manifests, reports missing variant files as errors with file and line, and reports missing per-locale variants from `CheckMissing` against project string tables as warnings (`Report.Warnings`); `refs` recognizes localized asset manifests (`KindAssetManifest`, `FieldAssetVariant`) so `game mv` rewrites variant paths in place and `game index` tracks them (#1496).
+- `template/visualnovel`: localized title emblem asset (`assets/assets.yaml`, `assets/locales/{en,zh-Hans}/title_emblem.png`) that reloads when switching languages on the title screen (#1496).

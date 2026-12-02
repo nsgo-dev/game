@@ -332,6 +332,26 @@ func (c *AssetCatalog) Resolve(name, locale string) (ResolvedAsset, bool) {
 	return c.resolveLocked(name, locale)
 }
 
+// ResolvePath resolves logical asset name for the catalog's current active
+// locale (falling back along the BCP-47 chain to BaseLocale) and returns its
+// concrete path. It satisfies assets.LocaleCatalog directly.
+func (c *AssetCatalog) ResolvePath(name string) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.mu.RLock()
+	loc := c.currentLocale
+	if loc == "" {
+		loc = c.baseLocale
+	}
+	res, ok := c.resolveLocked(name, loc)
+	c.mu.RUnlock()
+	if !ok {
+		return "", false
+	}
+	return res.Path, true
+}
+
 func (c *AssetCatalog) resolveLocked(name, locale string) (ResolvedAsset, bool) {
 	cleanName := cleanAssetName(name)
 	if cleanName == "" {
@@ -434,9 +454,9 @@ func (c *AssetCatalog) assetChangedLocked(name, oldLocale, newLocale string) boo
 	return oldRes.Path != newRes.Path || oldRes.ResolvedLocale != newRes.ResolvedLocale
 }
 
-// OnReload registers a callback invoked by SetLocale whenever one or more
-// asset groups are affected by a locale switch. The returned function removes
-// the callback.
+// OnReload registers a callback invoked by SetLocale and WatchLocale whenever
+// one or more asset groups are affected by a locale switch. The returned
+// function removes the callback.
 func (c *AssetCatalog) OnReload(fn func(groups []string, locale string)) (stop func()) {
 	if fn == nil {
 		return func() {}
@@ -489,8 +509,8 @@ func (c *AssetCatalog) SetLocale(locale string) []string {
 }
 
 // WatchLocale subscribes to locale changes on localeSignal inside cx and
-// invokes reloadFn with ONLY the affected asset groups whenever the active
-// locale changes.
+// invokes reloadFn (and any registered OnReload listeners) with ONLY the
+// affected asset groups whenever the active locale changes.
 //
 // If localeSignal is nil, WatchLocale follows cx.Env().Locale(). The initial
 // locale is recorded without triggering a reload; reloadFn is called only when
@@ -540,11 +560,21 @@ func (c *AssetCatalog) WatchLocale(
 		c.mu.Lock()
 		affected := c.affectedGroupsLocked(oldLoc, next)
 		c.currentLocale = next
+		var listeners []reloadListener
+		if len(affected) > 0 && len(c.listeners) > 0 {
+			listeners = make([]reloadListener, len(c.listeners))
+			copy(listeners, c.listeners)
+		}
 		c.mu.Unlock()
 
-		if len(affected) > 0 && reloadFn != nil {
+		if len(affected) > 0 && (reloadFn != nil || len(listeners) > 0) {
 			cx.Untrack(func() {
-				reloadFn(affected, next)
+				if reloadFn != nil {
+					reloadFn(slices.Clone(affected), next)
+				}
+				for _, l := range listeners {
+					l.fn(slices.Clone(affected), next)
+				}
 			})
 		}
 	})

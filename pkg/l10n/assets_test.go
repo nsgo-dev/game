@@ -572,3 +572,55 @@ func TestAssetCatalogCheckMissing(t *testing.T) {
 		t.Errorf("voiceReports[1] = %+v, want zh-Hans missing [voice/outro.wav] 50%%", voiceReports[1])
 	}
 }
+
+func TestAssetCatalogResolvePathAndWatchNotifiesOnReload(t *testing.T) {
+	var nilCat *l10n.AssetCatalog
+	if got, ok := nilCat.ResolvePath("voice/intro.wav"); ok || got != "" {
+		t.Fatalf("nil.ResolvePath = (%q, %v), want (\"\", false)", got, ok)
+	}
+
+	cat := l10n.NewAssetCatalog("en")
+	cat.RegisterMap("voice/intro.wav", map[string]string{
+		"en":      "locales/en/voice/intro.wav",
+		"zh-Hans": "locales/zh-Hans/voice/intro.wav",
+	})
+	cat.RegisterGroup("voice", "voice/intro.wav")
+
+	if got, ok := cat.ResolvePath("voice/intro.wav"); !ok || got != "locales/en/voice/intro.wav" {
+		t.Fatalf("ResolvePath(en) = (%q, %v), want locales/en/voice/intro.wav", got, ok)
+	}
+	if got, ok := cat.ResolvePath("missing.wav"); ok || got != "" {
+		t.Fatalf("ResolvePath(missing) = (%q, %v), want (\"\", false)", got, ok)
+	}
+
+	var listenerEvents []struct {
+		groups []string
+		locale string
+	}
+	stopListener := cat.OnReload(func(groups []string, locale string) {
+		listenerEvents = append(listenerEvents, struct {
+			groups []string
+			locale string
+		}{groups: groups, locale: locale})
+	})
+	defer stopListener()
+
+	var localeSig *core.Signal[string]
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		localeSig = core.NewSignal(cx, "en")
+		cat.WatchLocale(cx, localeSig, nil)
+		return core.View{}
+	})
+
+	app.Post(func() {
+		localeSig.Set("zh-Hans-CN")
+	})
+	app.Settle()
+
+	if got, ok := cat.ResolvePath("voice/intro.wav"); !ok || got != "locales/zh-Hans/voice/intro.wav" {
+		t.Fatalf("ResolvePath(zh-Hans-CN) = (%q, %v), want locales/zh-Hans/voice/intro.wav", got, ok)
+	}
+	if len(listenerEvents) != 1 || !slices.Equal(listenerEvents[0].groups, []string{"voice"}) || listenerEvents[0].locale != "zh-Hans-CN" {
+		t.Fatalf("OnReload via WatchLocale = %+v, want 1 event for [voice] zh-Hans-CN", listenerEvents)
+	}
+}

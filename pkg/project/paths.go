@@ -9,29 +9,30 @@ import (
 
 // The fields of a project file that hold a path to a file or folder of the project, in PathRef.Field and in messages.
 const (
-	FieldAutoloadScene    = "autoload scene"
-	FieldAutoloadResource = "autoload resource"
-	FieldAssetsCache      = "assets cache"
-	FieldAtlasIn          = "assets atlas in"
-	FieldAtlasOut         = "assets atlas out"
-	FieldTextureIn        = "assets texture in"
-	FieldTextureOut       = "assets texture out"
-	FieldAudioIn          = "assets audio in"
-	FieldAudioOut         = "assets audio out"
-	FieldFontIn           = "assets font in"
-	FieldFontOut          = "assets font out"
-	FieldFontCharsFrom    = "assets font charsFrom"
-	FieldFontCharsFile    = "assets font charsFile"
-	FieldModelIn          = "assets model in"
-	FieldModelOut         = "assets model out"
-	FieldDataTableIn      = "assets dataTables in"
-	FieldDataTableOut     = "assets dataTables out"
-	FieldManifestIn       = "assets manifest in"
-	FieldManifestOut      = "assets manifest out"
-	FieldRemoteIn         = "assets remote in"
-	FieldRemoteOut        = "assets remote out"
-	FieldTagsFile         = "tags file"
-	FieldPackDir          = "pack dir"
+	FieldAutoloadScene     = "autoload scene"
+	FieldAutoloadResource  = "autoload resource"
+	FieldAssetsCache       = "assets cache"
+	FieldAtlasIn           = "assets atlas in"
+	FieldAtlasOut          = "assets atlas out"
+	FieldTextureIn         = "assets texture in"
+	FieldTextureOut        = "assets texture out"
+	FieldAudioIn           = "assets audio in"
+	FieldAudioOut          = "assets audio out"
+	FieldFontIn            = "assets font in"
+	FieldFontOut           = "assets font out"
+	FieldFontCharsFrom     = "assets font charsFrom"
+	FieldFontCharsFile     = "assets font charsFile"
+	FieldModelIn           = "assets model in"
+	FieldModelOut          = "assets model out"
+	FieldDataTableIn       = "assets dataTables in"
+	FieldDataTableOut      = "assets dataTables out"
+	FieldManifestIn        = "assets manifest in"
+	FieldManifestOut       = "assets manifest out"
+	FieldRemoteIn          = "assets remote in"
+	FieldRemoteOut         = "assets remote out"
+	FieldTagsFile          = "tags file"
+	FieldL10nAssetManifest = "l10n assetManifest"
+	FieldPackDir           = "pack dir"
 )
 
 // PathRef is one path a project file holds to a file or folder of the project, slash-separated and relative to the project root.
@@ -111,6 +112,11 @@ func pathFields(f *File) []pathField {
 	}
 	if f.Tags != nil {
 		add(FieldTagsFile, false, false, &f.Tags.File, "tags", "file")
+	}
+	if f.L10n != nil {
+		for i := range f.L10n.AssetManifests {
+			add(FieldL10nAssetManifest, false, false, &f.L10n.AssetManifests[i], "l10n", "assetManifests", strconv.Itoa(i))
+		}
 	}
 	for i := range f.Packs {
 		add(FieldPackDir, true, false, &f.Packs[i].Dir, "packs", strconv.Itoa(i), "dir")

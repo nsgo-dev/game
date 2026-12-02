@@ -37,6 +37,8 @@ const (
 	KindScreen FileKind = "screen"
 	// KindStringTable is a versioned YAML localization string table (l10n.StringTable).
 	KindStringTable FileKind = "string_table"
+	// KindAssetManifest is a versioned YAML localized asset manifest (l10n.AssetManifest).
+	KindAssetManifest FileKind = "asset_manifest"
 	// KindResource is a resource file.
 	KindResource FileKind = "resource"
 	// KindTiled is a Tiled map (.tmj) or tileset (.tsj).
@@ -116,6 +118,8 @@ const (
 	FieldStringKey = "string key"
 	// FieldPluralKey is a localization plural entry key in a YAML string table.
 	FieldPluralKey = "plural key"
+	// FieldAssetVariant is a per-locale variant file path in a localized asset manifest (l10n.AssetManifest).
+	FieldAssetVariant = "asset variant"
 	// FieldTagDef is a gameplay tag name declared in a tag registry file.
 	FieldTagDef = "tag definition"
 	// FieldItemTag is a gameplay tag on an inventory item definition.
@@ -426,6 +430,12 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 				changed = true
 				break
 			}
+			if r.Field == project.FieldL10nAssetManifest && slices.Contains(pending, r.Target) {
+				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
+				p.readAssetManifestYAML(r.Target)
+				changed = true
+				break
+			}
 		}
 	}
 	// Classify .tsx files before scanning data tables so Project.IsAsset distinguishes Tiled XML tilesets from TSX mod scripts.
@@ -653,6 +663,11 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 		p.add(f)
 		p.stringTableKeys(f, doc)
 		return true
+	case isAssetManifestDoc(doc):
+		f.Kind = KindAssetManifest
+		p.add(f)
+		p.assetManifestRefs(f, doc)
+		return true
 	case isGridMapName(name):
 		f.Kind = KindGridMap
 		p.add(f)
@@ -737,6 +752,23 @@ func (p *Project) readGridMapYAML(name string) {
 	f := &File{Path: name, Kind: KindGridMap, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
 	p.add(f)
 	p.ref(f, field(doc, "meshLibrary"), FieldMeshLibrary)
+}
+
+// readAssetManifestYAML reads the YAML file at name as a localized asset manifest referenced by game.yaml's l10n.assetManifests.
+func (p *Project) readAssetManifestYAML(name string) {
+	data, err := fs.ReadFile(p.fsys, name)
+	if err != nil {
+		return
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		p.unread = append(p.unread, name)
+		return
+	}
+	doc := root.Content[0]
+	f := &File{Path: name, Kind: KindAssetManifest, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
+	p.add(f)
+	p.assetManifestRefs(f, doc)
 }
 
 // readProject reads the paths of the game.yaml at name through package project, which owns its schema. A game.yaml that project.Parse refuses is a problem, and its paths are neither checked nor rewritten until it is fixed.
@@ -1060,6 +1092,57 @@ func isStringTableDoc(doc *yaml.Node) bool {
 		}
 	}
 	return hasVersion && hasLocale && hasEntries
+}
+
+// isAssetManifestDoc reports whether doc is a versioned YAML localized asset manifest (l10n.AssetManifest):
+// a mapping with scalar version, only keys from {version, base_locale, assets, groups}, and either a scalar base_locale
+// or an assets mapping whose entries map logical names to locale->path mappings.
+func isAssetManifestDoc(doc *yaml.Node) bool {
+	if doc == nil || doc.Kind != yaml.MappingNode {
+		return false
+	}
+	hasVersion, hasBaseLocale, hasAssets := false, false, false
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		k, v := doc.Content[i].Value, deref(doc.Content[i+1])
+		switch k {
+		case "version":
+			if v == nil || v.Kind != yaml.ScalarNode {
+				return false
+			}
+			hasVersion = true
+		case "base_locale":
+			if v == nil || v.Kind != yaml.ScalarNode || v.Value == "" {
+				return false
+			}
+			hasBaseLocale = true
+		case "assets":
+			if v == nil || v.Kind != yaml.MappingNode {
+				return false
+			}
+			for _, entry := range pairs(v) {
+				if entry[1] == nil || entry[1].Kind != yaml.MappingNode {
+					return false
+				}
+			}
+			hasAssets = len(v.Content) > 0
+		case "groups":
+			if v == nil || v.Kind != yaml.MappingNode {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return hasVersion && (hasBaseLocale || hasAssets)
+}
+
+// assetManifestRefs records the per-locale variant file path references in an l10n.AssetManifest document.
+func (p *Project) assetManifestRefs(f *File, doc *yaml.Node) {
+	for _, entry := range pairs(field(doc, "assets")) {
+		for _, variant := range pairs(entry[1]) {
+			p.ref(f, variant[1], FieldAssetVariant)
+		}
+	}
 }
 
 // isGridMapName reports whether name is a 3D grid map file by its name, *.gridmap.yaml or *.gridmap.yml.

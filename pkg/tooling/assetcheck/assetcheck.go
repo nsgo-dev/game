@@ -113,10 +113,14 @@ type Report struct {
 	Spawns int
 	// Dialogues counts the Yarn Spinner dialogue scripts (*.yarn) that were checked.
 	Dialogues int
+	// AssetManifests counts the localized asset manifest YAML files declared in game.yaml (l10n.assetManifests) that were checked.
+	AssetManifests int
 	// Connections counts the scene connections encountered in checked scenes.
 	Connections int
-	// Problems are the problems found, sorted by file, then line, then message.
+	// Problems are the errors found, sorted by file, then line, then message.
 	Problems []Problem
+	// Warnings are non-fatal advisory issues (such as missing per-locale variants in localized asset manifests), sorted by file, then line, then message.
+	Warnings []Problem
 }
 
 // OK reports whether Check found no problems.
@@ -284,6 +288,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	if len(gameYAMLs) > 0 {
 		c.checkFonts(gameYAMLs)
+		c.checkL10nAssetManifests(gameYAMLs)
 	}
 	for _, p := range screens {
 		c.checkScreen(p)
@@ -426,13 +431,21 @@ func (c *checker) problemOnObject(file string, line, col int, objectID, format s
 	c.report.Problems = append(c.report.Problems, Problem{File: file, Line: line, Column: col, Object: objectID, Message: fmt.Sprintf(format, args...)})
 }
 
-// finish sorts the problems, drops repeats and returns the report.
+// warning records a non-fatal advisory warning in file at line (0 for none).
+func (c *checker) warning(file string, line int, format string, args ...any) {
+	c.report.Warnings = append(c.report.Warnings, Problem{File: file, Line: line, Message: fmt.Sprintf(format, args...)})
+}
+
+// finish sorts the problems and warnings, drops repeats and returns the report.
 func (c *checker) finish() *Report {
 	r := &c.report
-	slices.SortFunc(r.Problems, func(a, b Problem) int {
+	cmpProblem := func(a, b Problem) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Object, b.Object), cmp.Compare(a.Message, b.Message))
-	})
+	}
+	slices.SortFunc(r.Problems, cmpProblem)
 	r.Problems = slices.Compact(r.Problems)
+	slices.SortFunc(r.Warnings, cmpProblem)
+	r.Warnings = slices.Compact(r.Warnings)
 	return r
 }
 
@@ -705,8 +718,17 @@ func (r *Report) Summary() string {
 	if r.Dialogues > 0 {
 		counts += ", " + plural(r.Dialogues, "dialogue", "dialogues")
 	}
-	if r.OK() {
-		return counts + ": no problems"
+	if r.AssetManifests > 0 {
+		counts += ", " + plural(r.AssetManifests, "asset manifest", "asset manifests")
 	}
-	return counts + ": " + plural(len(r.Problems), "problem", "problems")
+	var status string
+	if r.OK() {
+		status = counts + ": no problems"
+	} else {
+		status = counts + ": " + plural(len(r.Problems), "problem", "problems")
+	}
+	if len(r.Warnings) > 0 {
+		status += ", " + plural(len(r.Warnings), "warning", "warnings")
+	}
+	return status
 }

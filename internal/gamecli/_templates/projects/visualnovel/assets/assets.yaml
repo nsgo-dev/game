@@ -1,0 +1,9 @@
+version: 1
+base_locale: en
+assets:
+  title/emblem.png:
+    en: assets/locales/en/title_emblem.png
+    zh-Hans: assets/locales/zh-Hans/title_emblem.png
+groups:
+  title:
+    - title/emblem.png

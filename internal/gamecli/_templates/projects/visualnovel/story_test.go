@@ -36,6 +36,13 @@ func TestStoryFilesAreCanonical(t *testing.T) {
 	if len(stringTables) != len(languages) {
 		t.Errorf("%d string tables for %d languages", len(stringTables), len(languages))
 	}
+	manifest, err := l10n.ParseAssetManifest(assetManifestYAML)
+	if err != nil {
+		t.Fatalf("assets/assets.yaml: %v", err)
+	}
+	if out, err := l10n.EncodeAssetManifest(manifest); err != nil || !bytes.Equal(out, assetManifestYAML) {
+		t.Errorf("assets/assets.yaml is not canonical (%v):\n%s", err, out)
+	}
 }
 
 // TestEveryLineIsTranslated checks that every line and option has a unique #line: id, that every other language translates each of them and nothing else, and that every language has the interface strings the base one has.
@@ -171,6 +178,19 @@ func TestStoryNamesWhatTheGameDraws(t *testing.T) {
 	}
 	if err := s.cast.CheckFrames(portraitAtlas(s.cast)); err != nil {
 		t.Error(err)
+	}
+	for _, rep := range s.assets.CheckMissing(languages...) {
+		if !rep.Complete() {
+			t.Errorf("assets/assets.yaml: locale %s is missing variants %v", rep.Locale, rep.Missing)
+		}
+	}
+	for _, locale := range languages {
+		img, err := s.loadTitleEmblem(locale)
+		if err != nil {
+			t.Errorf("loadTitleEmblem(%s): %v", locale, err)
+		} else if len(img.Data) == 0 {
+			t.Errorf("loadTitleEmblem(%s) returned empty bytes", locale)
+		}
 	}
 }
 

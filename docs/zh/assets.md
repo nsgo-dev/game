@@ -68,6 +68,26 @@ rawLevel, ok := mgr.Get("map")
 
 如需配合加载界面切换关卡，可将 `Group.AddScene` 与 `scene.Manager.SwitchWhenLoaded` 结合使用（见[场景](scene.md#后台加载场景switchwhenloaded与重启reload)）。调用 `mgr.ReleaseGroup("level1")` 会释放已构建的场景及所有自动发现的依赖、关闭已加载的声音，并安全取消进行中的场景加载。
 
+## 本地化资源
+
+传入 `assets.WithLocaleCatalog(cat)`（`cat` 实现 `assets.LocaleCatalog`——`*l10n.AssetCatalog` 直接实现该接口，使 `pkg/assets` 无需依赖 `pkg/l10n`）或 `assets.WithLocaleResolver(fn)`，即可在加载时将逻辑资源 URI 解析为当前语言的变体：
+
+```go
+cat := l10n.NewAssetCatalog("en")
+_ = cat.LoadAssetManifestYAML(manifestYAML)
+
+mgr := assets.NewManager(cx,
+	assets.WithFS(fsys),
+	assets.WithLocaleCatalog(cat),
+)
+mgr.Group("voice").AddBytes("intro", "asset:voice/intro.wav")
+mgr.Group("shared").AddBytes("click", "asset:sfx/click.wav")
+```
+
+- 当解析结果不带 URI scheme 时，会自动保留原有的 `"asset:"` 前缀；未登记在目录中的名称保持原 URI 不变。
+- 资源组加载（`AddBytes`、`AddImage`、`AddSound`、`AddAtlas`、`AddCustom`、`AddStepped`、`AddScene`）和单次加载（`LoadBytes`、`LoadAtlas`、`LoadSound`、`LoadCustom`）都会按当前语言解析。
+- 通过 `cat.SetLocale` 或 `cat.WatchLocale` 切换语言时，`Manager` **仅**重载 `OnReload` 报告的、当前处于已加载或加载中状态的受影响资源组，未受影响的已加载组和空闲组保持不变，并在重载完成时递增 `Manager.Revision()`。销毁 `Manager` 所属作用域时会自动退订。
+
 ## 释放资源组
 
 离开场景时调用 `mgr.ReleaseGroup("level1")`（或 `level1.Release()`、`mgr.ReleaseAll()`）：

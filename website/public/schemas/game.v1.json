@@ -141,6 +141,14 @@
         }
       ]
     },
+    "l10n": {
+      "description": "L10n configures project localization files such as per-language asset manifests (see the l10n package); nil declares none.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/L10n"
+        }
+      ]
+    },
     "packs": {
       "description": "Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.",
       "type": "array",
@@ -1553,6 +1561,20 @@
       "required": [
         "name"
       ],
+      "additionalProperties": false
+    },
+    "L10n": {
+      "description": "L10n configures project localization files checked by game check and rewritten by game mv.",
+      "type": "object",
+      "properties": {
+        "assetManifests": {
+          "description": "AssetManifests lists slash-separated paths relative to the project root to versioned YAML localized asset manifests (see the l10n package), such as \"assets.yaml\" or \"l10n/assets.yaml\".",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
       "additionalProperties": false
     },
     "LDtkIntGridRule": {

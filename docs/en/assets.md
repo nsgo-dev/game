@@ -68,6 +68,26 @@ rawLevel, ok := mgr.Get("map")
 
 For scene transitions with a loading screen, combine `Group.AddScene` with `scene.Manager.SwitchWhenLoaded` (see [Scene](scene.md#background-scene-loading-switchwhenloaded-and-reload)). Releasing the group with `mgr.ReleaseGroup("level1")` drops the built scene and all discovered dependencies, closes any loaded sounds, and cancels an in-flight scene load cleanly.
 
+## Localized assets
+
+Pass `assets.WithLocaleCatalog(cat)` (where `cat` satisfies `assets.LocaleCatalog`—`*l10n.AssetCatalog` implements it directly without coupling `pkg/assets` to `pkg/l10n`) or `assets.WithLocaleResolver(fn)` to resolve logical asset URIs to the active locale's variant at load time:
+
+```go
+cat := l10n.NewAssetCatalog("en")
+_ = cat.LoadAssetManifestYAML(manifestYAML)
+
+mgr := assets.NewManager(cx,
+	assets.WithFS(fsys),
+	assets.WithLocaleCatalog(cat),
+)
+mgr.Group("voice").AddBytes("intro", "asset:voice/intro.wav")
+mgr.Group("shared").AddBytes("click", "asset:sfx/click.wav")
+```
+
+- Logical names preserve an `"asset:"` prefix when the resolved path carries no URI scheme, and fall back to the original URI when the catalog has no entry for a name.
+- Both group loads (`AddBytes`, `AddImage`, `AddSound`, `AddAtlas`, `AddCustom`, `AddStepped`, `AddScene`) and one-off loads (`LoadBytes`, `LoadAtlas`, `LoadSound`, `LoadCustom`) resolve through the active locale.
+- When `cat.SetLocale` or `cat.WatchLocale` switches locales, `Manager` reloads **only** the affected groups reported by `OnReload` that are currently loaded or loading, leaving unaffected loaded groups and idle groups untouched, and increments `Manager.Revision()` once a reloaded group finishes. Disposing the manager's scope unsubscribes automatically.
+
 ## Releasing groups
 
 Release a scene's assets when leaving the scene with `mgr.ReleaseGroup("level1")` (or `level1.Release()`, or `mgr.ReleaseAll()`):

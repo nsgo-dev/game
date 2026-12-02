@@ -157,6 +157,9 @@ type Manager struct {
 	overlay          fs.FS
 	remote           RemoteLoader
 	subpackages      *subpackageLoader
+	localeCatalog    LocaleCatalog
+	localeResolve    func(string) (string, bool)
+	stopLocale       func()
 	sizes            map[string]int64
 	itemRetries      int
 	itemRetryBackoff time.Duration
@@ -206,6 +209,11 @@ func NewManager(cx *core.Scope, opts ...Option) *Manager {
 	}
 	cx.Run(func() {
 		m.revision = core.NewSignal(cx, 0)
+		if m.localeCatalog != nil {
+			m.stopLocale = m.localeCatalog.OnReload(func(groups []string, _ string) {
+				m.reloadLocaleGroups(groups)
+			})
+		}
 		cx.Cleanup(m.dispose)
 	})
 	return m
@@ -437,6 +445,7 @@ func (m *Manager) LoadBytes(uri string, done func([]byte, error)) {
 	if m.isDisposed() {
 		return
 	}
+	uri = m.resolveURI(uri)
 	readFn := m.readAssetFunc()
 	ctx := m.ctx
 	go func() {
@@ -460,6 +469,8 @@ func (m *Manager) LoadAtlas(jsonURI string, img core.ImageSource, done func(*spr
 	if m.isDisposed() {
 		return
 	}
+	jsonURI = m.resolveURI(jsonURI)
+	img = m.resolveImageSource(img)
 	readFn := m.readAssetFunc()
 	ctx := m.ctx
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
@@ -545,6 +556,7 @@ func (m *Manager) LoadSound(src audio.Source, done func(*audio.Sound, error)) {
 	if m.isDisposed() {
 		return
 	}
+	src = m.resolveSoundSource(src)
 	if len(src.Data) == 0 && src.URI != "" && m.remote != nil {
 		if err := m.remote.InitErr(); err != nil {
 			m.postWithCleanup(nil, func() {
@@ -603,6 +615,7 @@ func (m *Manager) LoadCustom(uri string, load CustomLoader, closeFn func(any), d
 	if m.isDisposed() {
 		return
 	}
+	uri = m.resolveURI(uri)
 	readFn := m.readAssetFunc()
 	ctx := m.ctx
 	go func() {
@@ -656,6 +669,10 @@ func (m *Manager) dispose() {
 	m.mu.Unlock()
 
 	m.cancel()
+	if m.stopLocale != nil {
+		m.stopLocale()
+		m.stopLocale = nil
+	}
 	for _, name := range m.groupOrder {
 		if g, ok := m.groups[name]; ok {
 			g.releaseResources(false)

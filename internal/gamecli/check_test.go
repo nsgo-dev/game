@@ -607,3 +607,59 @@ retired: [3002]
 		})
 	}
 }
+
+func TestCheckLocalizedAssetManifestWarningsAndErrors(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"game.yaml": `version: 1
+name: Voice Game
+id: dev.example.voicegame
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+l10n:
+  assetManifests:
+    - l10n/assets.yaml
+`,
+		"strings/en.yaml":            "version: 1\nlocale: en\nstrings:\n  hi: Hello\n",
+		"strings/ja.yaml":            "version: 1\nlocale: ja\nstrings:\n  hi: こんにちは\n",
+		"locales/en/voice/intro.wav": "en-audio",
+		"l10n/assets.yaml": `version: 1
+base_locale: en
+assets:
+  voice/intro.wav:
+    en: locales/en/voice/intro.wav
+`,
+	})
+
+	// Missing per-locale coverage emits a warning on stderr and succeeds (exit 0).
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 0 {
+		t.Fatalf("game check with coverage warning: exit %d, want 0\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr.String(), `warning: locale "ja"`) || !strings.Contains(stderr.String(), "voice/intro.wav") {
+		t.Fatalf("stderr = %q, want ja coverage warning for voice/intro.wav", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "1 asset manifest") || !strings.Contains(stdout.String(), "1 warning") {
+		t.Fatalf("stdout = %q, want 1 asset manifest and 1 warning", stdout.String())
+	}
+
+	// Missing variant file fails game check (exit 1).
+	writeFiles(t, dir, map[string]string{
+		"l10n/assets.yaml": `version: 1
+base_locale: en
+assets:
+  voice/intro.wav:
+    en: locales/en/voice/intro.wav
+    ja: locales/ja/voice/missing.wav
+`,
+	})
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 1 {
+		t.Fatalf("game check with missing variant file: exit %d, want 1\nstdout: %s\nstderr: %s", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr.String(), "locales/ja/voice/missing.wav") || !strings.Contains(stderr.String(), "not found") {
+		t.Fatalf("stderr = %q, want missing variant error", stderr.String())
+	}
+}

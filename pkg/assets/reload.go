@@ -37,7 +37,8 @@ func (m *Manager) Reload(uri string, data []byte) ([]string, error) {
 		if !ok {
 			continue
 		}
-		for _, spec := range g.specs {
+		for _, rawSpec := range g.specs {
+			spec := m.resolveSpec(rawSpec)
 			switch spec.kind {
 			case kindAtlas:
 				cur, ok := g.atlases[spec.name]
@@ -174,8 +175,15 @@ func (m *Manager) ReloadAsset(ctx context.Context, groupName, key string) ([]Rel
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
 	var jobs []*reloadJob
 	for _, g := range groups {
-		for _, spec := range g.specs {
+		for _, rawSpec := range g.specs {
+			spec := m.resolveSpec(rawSpec)
 			matchMode, matchedURI := matchSpec(spec, key, ratio)
+			if matchMode == specMatchNone {
+				if rawMode, _ := matchSpec(rawSpec, key, ratio); rawMode != specMatchNone {
+					matchMode = specMatchName
+					matchedURI = ""
+				}
+			}
 			if matchMode == specMatchNone || !g.isSpecLoaded(spec) {
 				continue
 			}
@@ -208,7 +216,8 @@ func (m *Manager) ReloadGroup(ctx context.Context, groupName string) ([]Reloaded
 
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
 	jobs := make([]*reloadJob, 0, len(g.specs))
-	for _, spec := range g.specs {
+	for _, rawSpec := range g.specs {
+		spec := m.resolveSpec(rawSpec)
 		if !g.isSpecLoaded(spec) {
 			continue
 		}

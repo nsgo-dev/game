@@ -74,6 +74,8 @@ type File struct {
 	Tags *Tags `yaml:"tags,omitempty"`
 	// Portal configures web-portal SDK integration (Poki, CrazyGames, or automatic page-host detection); nil disables portal SDK loading.
 	Portal *Portal `yaml:"portal,omitempty"`
+	// L10n configures project localization files such as per-language asset manifests (see the l10n package); nil declares none.
+	L10n *L10n `yaml:"l10n,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
 }
@@ -113,6 +115,12 @@ func (p *Portal) EffectiveProvider() string {
 type Tags struct {
 	// File is the slash-separated path relative to the project root to a YAML tag registry (such as "tags.yaml" or "data/tags.yaml").
 	File string `yaml:"file" schema:"required"`
+}
+
+// L10n configures project localization files checked by game check and rewritten by game mv.
+type L10n struct {
+	// AssetManifests lists slash-separated paths relative to the project root to versioned YAML localized asset manifests (see the l10n package), such as "assets.yaml" or "l10n/assets.yaml".
+	AssetManifests []string `yaml:"assetManifests,omitempty"`
 }
 
 // Runtime holds process-wide runtime settings applied at startup.
@@ -1385,6 +1393,9 @@ func (f *File) Clone() *File {
 		p := *f.Portal
 		c.Portal = &p
 	}
+	if f.L10n != nil {
+		c.L10n = &L10n{AssetManifests: slices.Clone(f.L10n.AssetManifests)}
+	}
 	if f.Packs != nil {
 		c.Packs = make([]Pack, len(f.Packs))
 		for i, p := range f.Packs {
@@ -1503,6 +1514,11 @@ func Validate(f *File) error {
 			return err
 		}
 	}
+	if f.L10n != nil {
+		if err := validateL10n(f.L10n); err != nil {
+			return err
+		}
+	}
 	return validatePacks(f)
 }
 
@@ -1611,6 +1627,24 @@ func validateTags(t *Tags) error {
 	}
 	if !strings.HasSuffix(t.File, ".yaml") && !strings.HasSuffix(t.File, ".yml") {
 		return loaderr.Errorf("tags.file", "point tags.file to a .yaml or .yml file", "project: tags file %q must be a .yaml or .yml file", t.File)
+	}
+	return nil
+}
+
+func validateL10n(l *L10n) error {
+	seen := make(map[string]struct{}, len(l.AssetManifests))
+	for i, p := range l.AssetManifests {
+		field := fmt.Sprintf("l10n.assetManifests[%d]", i)
+		if p == "." || !fs.ValidPath(p) || strings.Contains(p, `\`) {
+			return loaderr.Errorf(field, "use a slash-separated relative path inside the project", "project: l10n assetManifest %q must be a slash-separated path inside the project", p)
+		}
+		if !strings.HasSuffix(p, ".yaml") && !strings.HasSuffix(p, ".yml") {
+			return loaderr.Errorf(field, "point each l10n.assetManifests entry to a .yaml or .yml file", "project: l10n assetManifest %q must be a .yaml or .yml file", p)
+		}
+		if _, dup := seen[p]; dup {
+			return loaderr.Errorf(field, "remove the duplicate l10n.assetManifests entry", "project: l10n assetManifest %q is listed twice", p)
+		}
+		seen[p] = struct{}{}
 	}
 	return nil
 }

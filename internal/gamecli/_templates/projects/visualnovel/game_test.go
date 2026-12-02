@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -396,6 +397,39 @@ func TestChineseShowsTranslatedLinesAndNames(t *testing.T) {
 	app, n = restart(t, app)
 	if n.locale.Get() != "zh-Hans" || app.Find("menu-new").Props.Label != "新游戏" {
 		t.Fatalf("after a restart the language is %s", n.locale.Get())
+	}
+}
+
+// TestTitleEmblemChangesWithLocale switches the language on the title screen and checks that the localized title emblem asset reloads to the new language's variant and back without restarting.
+func TestTitleEmblemChangesWithLocale(t *testing.T) {
+	app, n := startNovel(t)
+	if !app.Exists("title-emblem") {
+		t.Fatal("title screen does not render title-emblem")
+	}
+	enEmblem := n.titleEmblem.Get()
+	if enEmblem.URI != "assets/locales/en/title_emblem.png" || len(enEmblem.Data) == 0 {
+		t.Fatalf("en title emblem = %q (%d bytes), want assets/locales/en/title_emblem.png", enEmblem.URI, len(enEmblem.Data))
+	}
+	reloads0 := n.titleReloads
+
+	app.Press("menu-language")
+	app.Advance(frame)
+	zhEmblem := n.titleEmblem.Get()
+	if zhEmblem.URI != "assets/locales/zh-Hans/title_emblem.png" || len(zhEmblem.Data) == 0 {
+		t.Fatalf("zh-Hans title emblem = %q (%d bytes), want assets/locales/zh-Hans/title_emblem.png", zhEmblem.URI, len(zhEmblem.Data))
+	}
+	if bytes.Equal(enEmblem.Data, zhEmblem.Data) {
+		t.Fatal("en and zh-Hans title emblem bytes are identical")
+	}
+	if n.titleReloads != reloads0+1 {
+		t.Fatalf("titleReloads = %d, want %d", n.titleReloads, reloads0+1)
+	}
+
+	app.Press("menu-language")
+	app.Advance(frame)
+	backEmblem := n.titleEmblem.Get()
+	if backEmblem.URI != "assets/locales/en/title_emblem.png" || !bytes.Equal(backEmblem.Data, enEmblem.Data) {
+		t.Fatalf("emblem after switching back to en = %q, want original en emblem", backEmblem.URI)
 	}
 }
 

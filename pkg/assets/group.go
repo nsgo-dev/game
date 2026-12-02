@@ -83,15 +83,16 @@ type Group struct {
 	specs []assetSpec
 	index map[string]int
 
-	state        groupState
-	gen          uint64
-	loaded       int
-	subpkgWeight float64
-	loadStart    time.Time
-	loadDuration time.Duration
-	loadCancel   context.CancelFunc
-	waiters      []func(error)
-	remotePins   []string
+	state               groupState
+	gen                 uint64
+	loaded              int
+	subpkgWeight        float64
+	loadStart           time.Time
+	loadDuration        time.Duration
+	loadCancel          context.CancelFunc
+	waiters             []func(error)
+	remotePins          []string
+	localeReloadPending bool
 
 	atlases     map[string]*sprite.Atlas
 	sounds      map[string]*audio.Sound
@@ -499,6 +500,8 @@ func (g *Group) Load(onDone func(error)) {
 		g.loadDuration = 0
 		g.subpkgWeight = 0
 		startuptime.MarkFirstGroup(g.name, 0)
+		bumpRev := g.localeReloadPending
+		g.localeReloadPending = false
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)
 			g.totalSig.Set(0)
@@ -508,6 +511,9 @@ func (g *Group) Load(onDone func(error)) {
 			g.loadingSig.Set(false)
 			g.doneSig.Set(true)
 			g.errSig.Set(nil)
+			if bumpRev {
+				g.m.revision.Set(g.m.revision.GetUntracked() + 1)
+			}
 		})
 		if onDone != nil {
 			onDone(nil)
@@ -684,11 +690,12 @@ func (g *Group) startSpecs(gen uint64, loadCtx context.Context, ratio float32) {
 		if g.loadedSpecs[spec.name] {
 			continue
 		}
-		g.startSpec(gen, loadCtx, readFn, ratio, spec)
+		g.startSpec(gen, loadCtx, readFn, ratio, g.m.resolveSpec(spec))
 	}
 }
 
 func (g *Group) specExpectedBytes(spec assetSpec, ratio float32) (int64, bool) {
+	spec = g.m.resolveSpec(spec)
 	imageBytes := func(img core.ImageSource) (int64, bool) {
 		if img.Scales != 0 && ratio > 0 {
 			picked := core.PickImageScale(img, ratio)
@@ -897,7 +904,8 @@ func (g *Group) pinRemote(ratio float32) {
 		g.m.remote.Pin(key)
 		g.remotePins = append(g.remotePins, key)
 	}
-	for _, spec := range g.specs {
+	for _, rawSpec := range g.specs {
+		spec := g.m.resolveSpec(rawSpec)
 		switch spec.kind {
 		case kindBytes, kindCustom:
 			if !g.readsFromPack(spec.uri) {
@@ -1382,6 +1390,8 @@ func (g *Group) completeItem(gen uint64, name string) {
 		waiters := g.waiters
 		g.waiters = nil
 		g.bytesLoaded = g.bytesTotal
+		bumpRev := g.localeReloadPending
+		g.localeReloadPending = false
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(total)
 			g.bytesLoadedSig.Set(g.bytesTotal)
@@ -1389,6 +1399,9 @@ func (g *Group) completeItem(gen uint64, name string) {
 			g.loadingSig.Set(false)
 			g.doneSig.Set(true)
 			g.errSig.Set(nil)
+			if bumpRev {
+				g.m.revision.Set(g.m.revision.GetUntracked() + 1)
+			}
 		})
 		for _, fn := range waiters {
 			if g.m.isDisposed() {
@@ -1426,6 +1439,7 @@ func (g *Group) failLoad(gen uint64, err error) {
 	g.specFrac = nil
 	g.loadDuration = 0
 	g.subpkgWeight = 0
+	g.localeReloadPending = false
 
 	var budgetErr *MemoryBudgetError
 	if errors.As(err, &budgetErr) {
@@ -1513,6 +1527,7 @@ func (g *Group) releaseResources(updateSignals bool) {
 	g.loaded = 0
 	g.loadDuration = 0
 	g.subpkgWeight = 0
+	g.localeReloadPending = false
 	if updateSignals {
 		g.m.cx.Batch(func() {
 			g.loadedSig.Set(0)

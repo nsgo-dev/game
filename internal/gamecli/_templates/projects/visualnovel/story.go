@@ -1,7 +1,7 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"fmt"
 	"regexp"
 	"slices"
@@ -11,9 +11,10 @@ import (
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/vn"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
-// The story's files: the Yarn script, the cast and a string table per language. Edit them to write another story; story_test.go checks that they agree with each other.
+// The story's files: the Yarn script, the cast, a string table per language and the localized asset manifest. Edit them to write another story; story_test.go checks that they agree with each other.
 var (
 	//go:embed story/story.yarn
 	storyYarn string
@@ -23,6 +24,10 @@ var (
 	enYAML []byte
 	//go:embed strings/zh-Hans.yaml
 	zhYAML []byte
+	//go:embed assets/assets.yaml
+	assetManifestYAML []byte
+	//go:embed assets/assets.yaml assets/locales/*/*.png
+	localizedAssetsFS embed.FS
 )
 
 const (
@@ -32,6 +37,10 @@ const (
 	chapterHeader = "chapter"
 	// baseLocale is the language the script is written in; its string table holds the interface's strings, and the script's own text is its lines.
 	baseLocale = "en"
+	// titleAssetGroup is the localized asset group reloaded when the player switches languages on the title screen.
+	titleAssetGroup = "title"
+	// titleEmblemAsset is the logical name of the title screen's localized emblem in assets/assets.yaml.
+	titleEmblemAsset = "title/emblem.png"
 )
 
 // Commands the script runs that the game handles, beside vn's <<show>>, <<hide>> and <<expr>>.
@@ -60,11 +69,12 @@ var languages = []string{baseLocale, "zh-Hans"}
 // lineIDPattern finds the #line: ids of a Yarn script.
 var lineIDPattern = regexp.MustCompile(`#line:([A-Za-z0-9_]+)`)
 
-// story is the parsed script, cast and strings every playthrough shares.
+// story is the parsed script, cast, strings and localized assets every playthrough shares.
 type story struct {
 	script  *dialogue.Script
 	cast    *vn.Cast
 	catalog *l10n.Catalog
+	assets  *l10n.AssetCatalog
 }
 
 // loadStory parses the embedded story files.
@@ -86,7 +96,20 @@ func loadStory() (*story, error) {
 			return nil, loaderr.WithFile(err, table.name)
 		}
 	}
-	return &story{script: script, cast: cast, catalog: catalog}, nil
+	assetCatalog := l10n.NewAssetCatalog(baseLocale)
+	if err := assetCatalog.LoadAssetManifestYAML(assetManifestYAML); err != nil {
+		return nil, loaderr.WithFile(err, "assets/assets.yaml")
+	}
+	return &story{script: script, cast: cast, catalog: catalog, assets: assetCatalog}, nil
+}
+
+// loadTitleEmblem resolves and reads the localized title emblem for locale.
+func (s *story) loadTitleEmblem(locale string) (core.ImageSource, error) {
+	data, resolved, err := s.assets.Read(localizedAssetsFS, titleEmblemAsset, locale)
+	if err != nil {
+		return core.ImageSource{}, err
+	}
+	return core.ImageSource{URI: resolved.Path, Data: data}, nil
 }
 
 // lineIDs returns the #line: ids of the script's lines and options, in the order they appear.

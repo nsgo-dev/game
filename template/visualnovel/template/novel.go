@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -165,6 +166,8 @@ type novel struct {
 	// slots changes after each save, so the slot list reads the slots again.
 	slots          *core.Signal[int]
 	frame          *core.Signal[uint64]
+	titleEmblem    *core.Signal[core.ImageSource]
+	titleReloads   int
 	quality        *quality.Selector
 	canvasScale    *core.Signal[float32]
 	canvasSampling *core.Signal[core.ImageSampling]
@@ -215,9 +218,21 @@ func newNovel(cx *core.Scope) *novel {
 		overwrite: core.NewSignal(cx, 0),
 		slots:     core.NewSignal(cx, 0),
 		frame:     core.NewSignal(cx, uint64(0)),
-		insets:    core.InsetsFunc(cx),
+		titleEmblem: core.NewSignalFunc(cx, core.ImageSource{}, func(a, b core.ImageSource) bool {
+			return a.URI == b.URI && bytes.Equal(a.Data, b.Data)
+		}),
+		insets: core.InsetsFunc(cx),
 	}
+	stopAssets := st.assets.OnReload(func(groups []string, loc string) {
+		if slices.Contains(groups, titleAssetGroup) {
+			n.reloadTitleEmblem(loc)
+		}
+	})
+	cx.Cleanup(stopAssets)
 	n.loadSettings(cx.Env().Locale())
+	if n.titleEmblem.GetUntracked().URI == "" {
+		n.reloadTitleEmblem(n.locale.GetUntracked())
+	}
 
 	qcfg := quality.DefaultConfig()
 	qcfg.Adapt.ResolutionSteps = &quality.ResolutionSteps{0.85, 0.65}
@@ -310,10 +325,22 @@ func (n *novel) saveSettings() {
 	}
 }
 
-// setLocale shows the interface, the lines and the name plates in locale.
+// setLocale shows the interface, the lines, the name plates and the localized title emblem in locale.
 func (n *novel) setLocale(locale string) {
 	n.locale.Set(locale)
 	n.story.localizeNames(locale)
+	n.story.assets.SetLocale(locale)
+}
+
+// reloadTitleEmblem loads the localized title emblem for locale from the embedded asset catalog.
+func (n *novel) reloadTitleEmblem(locale string) {
+	img, err := n.story.loadTitleEmblem(locale)
+	if err != nil {
+		log.Printf("assets: title emblem (%s): %v", locale, err)
+		return
+	}
+	n.titleReloads++
+	n.titleEmblem.Set(img)
 }
 
 // t returns the string key in the player's language; read in a binding, it follows the language.

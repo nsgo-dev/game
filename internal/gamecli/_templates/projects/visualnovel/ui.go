@@ -279,6 +279,14 @@ func (n *novel) menu() core.Node {
 	case n.panel.Get() == panelPause:
 	case n.phase.Get() == phaseTitle:
 		backdrop = core.RGBA(0x0b1026, 0.35)
+		if emblem := n.titleEmblem.Get(); emblem.URI != "" {
+			heading = append(heading, core.Image{
+				TestID:     "title-emblem",
+				Source:     emblem,
+				ResizeMode: core.Contain,
+				Style:      core.Style{Width: core.Pt(160), Height: core.Pt(36)},
+			})
+		}
 		heading = append(heading, text("heading", Project.Title(), 40, colorText), text("tagline", n.t("title.tagline"), 16, colorMuted))
 		if len(n.found) > 0 {
 			heading = append(heading, text("endings-found", n.endingsFound(), 14, colorMuted))

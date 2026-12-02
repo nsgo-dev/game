@@ -315,6 +315,10 @@ func checkDir(dir string, opts Options, stdout, stderr io.Writer) error {
 		p.File = filepath.Join(dir, filepath.FromSlash(p.File))
 		fmt.Fprintln(stderr, p)
 	}
+	for _, w := range report.Warnings {
+		w.File = filepath.Join(dir, filepath.FromSlash(w.File))
+		fmt.Fprintln(stderr, w.Location()+": warning: "+w.Message)
+	}
 	tableFS := files
 	if data, err := os.ReadFile(filepath.Join(dir, project.FileName)); err == nil {
 		if proj, err := project.Parse(data); err == nil && proj.Assets != nil && len(proj.Assets.DataTables) > 0 {
