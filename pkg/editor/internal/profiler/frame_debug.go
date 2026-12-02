@@ -81,6 +81,12 @@ func (s *State) setFrameCaptureLocked(frame *render3d.CapturedFrame, maxDraws in
 	s.frameCapture = frame.Clone()
 	s.frameCaptureErr = ""
 	s.frameCaptureSeq++
+	if maxDraws < 0 {
+		maxDraws = 0
+	}
+	if s.frameCapture != nil && maxDraws > s.frameCapture.TotalDraws {
+		maxDraws = 0
+	}
 	s.frameMaxDraws = maxDraws
 	s.framePassRGBA = nil
 	if s.frameCapture == nil || len(s.frameCapture.Passes) == 0 {
@@ -91,6 +97,9 @@ func (s *State) setFrameCaptureLocked(frame *render3d.CapturedFrame, maxDraws in
 	}
 	if s.frameSelectedPass < 0 || s.frameSelectedPass >= len(s.frameCapture.Passes) {
 		s.frameSelectedPass = len(s.frameCapture.Passes) - 1
+	}
+	if s.frameSelectedDraw < 0 {
+		s.frameSelectedDraw = 0
 	}
 	if s.frameSelectedDraw > s.frameCapture.TotalDraws {
 		s.frameSelectedDraw = s.frameCapture.TotalDraws

@@ -284,6 +284,11 @@ func (e *Editor) captureEditorFrame3D(ctx context.Context, maxDraws int) (*rende
 	if e == nil {
 		return nil, nil
 	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if e.OnCaptureProfilerFrame != nil {
 		return e.OnCaptureProfilerFrame(ctx, maxDraws)
 	}

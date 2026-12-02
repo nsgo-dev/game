@@ -1943,6 +1943,9 @@ func (r *Renderer) CaptureFrame(desc gpu.RenderPassDesc, width, height int, opts
 	if r == nil || r.dev == nil || r.cam == nil {
 		return nil, errors.New("scenemodel: CaptureFrame requires a live prepared renderer")
 	}
+	if !render3d.FrameCaptureEnabled() {
+		return nil, nil
+	}
 	if width <= 0 || height <= 0 {
 		vpW, vpH := r.effectiveViewport()
 		width, height = int(vpW), int(vpH)

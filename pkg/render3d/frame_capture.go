@@ -331,11 +331,27 @@ func (fc *FrameCapture) readbackPassTarget(
 	width, height, maxW, maxH int,
 	isDepth bool,
 ) {
+	var texFormat gpu.TextureFormat
+	readW, readH := width, height
+	if tex != nil && tex.Valid() {
+		td := tex.Desc()
+		texFormat = td.Format
+		if td.Width > 0 && uint32(readW) > td.Width {
+			readW = int(td.Width)
+		}
+		if td.Height > 0 && uint32(readH) > td.Height {
+			readH = int(td.Height)
+		}
+	}
+	if readW <= 0 || readH <= 0 {
+		return
+	}
+
 	handle := func(raw []byte, err error) {
 		if err != nil || len(raw) == 0 {
 			return
 		}
-		pngBytes, tw, th := encodeTargetThumbnailPNG(raw, width, height, maxW, maxH, isDepth)
+		pngBytes, tw, th := encodeTargetThumbnailPNGWithFormat(raw, readW, readH, maxW, maxH, isDepth, texFormat)
 		if len(pngBytes) == 0 {
 			return
 		}
@@ -350,8 +366,8 @@ func (fc *FrameCapture) readbackPassTarget(
 
 	if tex != nil && tex.Valid() {
 		dev.ReadTexture(tex, gpu.TextureRegion{
-			Width:  uint32(width),
-			Height: uint32(height),
+			Width:  uint32(readW),
+			Height: uint32(readH),
 		}, handle)
 		return
 	}
@@ -379,7 +395,11 @@ func (fc *FrameCapture) JSON() ([]byte, error) {
 }
 
 func encodeTargetThumbnailPNG(raw []byte, srcW, srcH, maxW, maxH int, isDepth bool) ([]byte, int, int) {
-	if srcW <= 0 || srcH <= 0 {
+	return encodeTargetThumbnailPNGWithFormat(raw, srcW, srcH, maxW, maxH, isDepth, gpu.FormatUndefined)
+}
+
+func encodeTargetThumbnailPNGWithFormat(raw []byte, srcW, srcH, maxW, maxH int, isDepth bool, format gpu.TextureFormat) ([]byte, int, int) {
+	if srcW <= 0 || srcH <= 0 || len(raw) == 0 {
 		return nil, 0, 0
 	}
 	if maxW <= 0 {
@@ -389,14 +409,40 @@ func encodeTargetThumbnailPNG(raw []byte, srcW, srcH, maxW, maxH int, isDepth bo
 		maxH = defaultCaptureThumbHeight
 	}
 	dstW, dstH := fitThumbnailDimensions(srcW, srcH, maxW, maxH)
-	rgba := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	rgba := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))
 
-	pixelCount := srcW * srcH
-	isRGBA16F := !isDepth && len(raw) == pixelCount*8
-	isRGBA8 := !isDepth && len(raw) >= pixelCount*4
-	isDepthF32 := isDepth && len(raw) >= pixelCount*4
-	if !isRGBA16F && !isRGBA8 && !isDepthF32 {
+	pixelCount := int64(srcW) * int64(srcH)
+	rawLen := int64(len(raw))
+
+	var (
+		isRGBA16F  bool
+		isDepthF32 bool
+		bpp        int
+	)
+	switch {
+	case isDepth:
+		isDepthF32 = true
+		bpp = 4
+	case format == gpu.FormatRGBA16Float:
+		isRGBA16F = true
+		bpp = 8
+	case format == gpu.FormatUndefined && rawLen == pixelCount*8:
+		isRGBA16F = true
+		bpp = 8
+	default:
+		bpp = 4
+	}
+
+	minRowBytes := int64(srcW) * int64(bpp)
+	if minRowBytes <= 0 || rawLen < minRowBytes*int64(srcH) {
 		return nil, 0, 0
+	}
+	rowStride := int(minRowBytes)
+	if rawLen > minRowBytes*int64(srcH) && rawLen%int64(srcH) == 0 {
+		candidate := rawLen / int64(srcH)
+		if candidate >= minRowBytes {
+			rowStride = int(candidate)
+		}
 	}
 
 	for dy := range dstH {
@@ -404,15 +450,19 @@ func encodeTargetThumbnailPNG(raw []byte, srcW, srcH, maxW, maxH int, isDepth bo
 		if sy >= srcH {
 			sy = srcH - 1
 		}
+		rowOff := sy * rowStride
 		for dx := range dstW {
 			sx := (dx * srcW) / dstW
 			if sx >= srcW {
 				sx = srcW - 1
 			}
+			off := rowOff + sx*bpp
+			if off < 0 || off+bpp > len(raw) {
+				continue
+			}
 			dstOff := dy*rgba.Stride + dx*4
 			switch {
 			case isDepthF32:
-				off := (sy*srcW + sx) * 4
 				d := math.Float32frombits(binary.LittleEndian.Uint32(raw[off : off+4]))
 				if math.IsNaN(float64(d)) || d < 0 {
 					d = 0
@@ -425,7 +475,6 @@ func encodeTargetThumbnailPNG(raw []byte, srcW, srcH, maxW, maxH int, isDepth bo
 				rgba.Pix[dstOff+2] = v
 				rgba.Pix[dstOff+3] = 255
 			case isRGBA16F:
-				off := (sy*srcW + sx) * 8
 				r := float16ToFloat32(binary.LittleEndian.Uint16(raw[off : off+2]))
 				g := float16ToFloat32(binary.LittleEndian.Uint16(raw[off+2 : off+4]))
 				b := float16ToFloat32(binary.LittleEndian.Uint16(raw[off+4 : off+6]))
@@ -435,7 +484,6 @@ func encodeTargetThumbnailPNG(raw []byte, srcW, srcH, maxW, maxH int, isDepth bo
 				rgba.Pix[dstOff+2] = tonemapChannelByte(b)
 				rgba.Pix[dstOff+3] = clampUnitByte(a)
 			default:
-				off := (sy*srcW + sx) * 4
 				rgba.Pix[dstOff] = raw[off]
 				rgba.Pix[dstOff+1] = raw[off+1]
 				rgba.Pix[dstOff+2] = raw[off+2]
@@ -495,6 +543,9 @@ func float16ToFloat32(h uint16) float32 {
 func tonemapChannelByte(v float32) uint8 {
 	if math.IsNaN(float64(v)) || v <= 0 {
 		return 0
+	}
+	if math.IsInf(float64(v), 1) {
+		return 255
 	}
 	mapped := float64(v) / (1.0 + float64(v))
 	srgb := math.Pow(mapped, 1.0/2.2)

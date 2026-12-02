@@ -260,11 +260,14 @@ func frameDebugMainView(cx *core.Scope, st *State, p theme.Palette, snap *core.M
 		scrubText := st.host.T("profiler.frame.scrubAll", l10n.Param("total", fc.TotalDraws))
 		scrubPct := float32(100)
 		if scrubLimit > 0 && fc.TotalDraws > 0 {
+			if scrubLimit > fc.TotalDraws {
+				scrubLimit = fc.TotalDraws
+			}
 			scrubText = st.host.T("profiler.frame.scrubCount",
 				l10n.Param("current", scrubLimit),
 				l10n.Param("total", fc.TotalDraws),
 			)
-			scrubPct = float32(scrubLimit) / float32(fc.TotalDraws) * 100
+			scrubPct = min(max(float32(scrubLimit)/float32(fc.TotalDraws)*100, 0), 100)
 		}
 
 		var targetPreviewNode core.Node

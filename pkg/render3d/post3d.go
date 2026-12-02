@@ -814,6 +814,7 @@ func NewBloomPass(cx *core.Scope, dev *gpu.Device, opts BloomPassOptions) (*Bloo
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: p.vb.Size(), Owner: "post_process"})
 	if p.linearSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".linear",
 		MinFilter:    gpu.FilterLinear,
@@ -828,12 +829,16 @@ func NewBloomPass(cx *core.Scope, dev *gpu.Device, opts BloomPassOptions) (*Bloo
 		return nil, err
 	}
 	mkUniform := func(name string, size uint64) (*gpu.Buffer, error) {
-		return dev.CreateBuffer(cx, gpu.BufferDesc{
+		buf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
 			Label:    label + "." + name,
 			Size:     size,
 			Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
 			Retained: opts.Retained,
 		})
+		if err == nil {
+			p.trackedBuffers.add(cx, GPUResource{Label: label + "." + name, Kind: GPUResourceBuffer, Bytes: buf.Size(), Owner: "post_process"})
+		}
+		return buf, err
 	}
 	if p.extractBuf, err = mkUniform("extract.u", postBloomExtractUniformSize); err != nil {
 		_ = p.Close()
@@ -1511,6 +1516,7 @@ func NewSSAOPass(cx *core.Scope, dev *gpu.Device, opts SSAOPassOptions) (*SSAOPa
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: p.vb.Size(), Owner: "post_process"})
 	if p.nearestSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".nearest",
 		MinFilter:    gpu.FilterNearest,
@@ -1546,6 +1552,7 @@ func NewSSAOPass(cx *core.Scope, dev *gpu.Device, opts SSAOPassOptions) (*SSAOPa
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".u", Kind: GPUResourceBuffer, Bytes: p.ssaoBuf.Size(), Owner: "post_process"})
 	if p.blurBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".blur.u",
 		Size:     postSSAOBlurUniformSize,
@@ -1555,6 +1562,7 @@ func NewSSAOPass(cx *core.Scope, dev *gpu.Device, opts SSAOPassOptions) (*SSAOPa
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".blur.u", Kind: GPUResourceBuffer, Bytes: p.blurBuf.Size(), Owner: "post_process"})
 
 	if err := p.buildPipelines(dev, shaders); err != nil {
 		_ = p.Close()
@@ -2129,6 +2137,7 @@ func NewDepthOfFieldPass(cx *core.Scope, dev *gpu.Device, opts DepthOfFieldPassO
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: p.vb.Size(), Owner: "post_process"})
 	if p.linearSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".linear",
 		MinFilter:    gpu.FilterLinear,
@@ -2164,6 +2173,7 @@ func NewDepthOfFieldPass(cx *core.Scope, dev *gpu.Device, opts DepthOfFieldPassO
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".coc.u", Kind: GPUResourceBuffer, Bytes: p.cocBuf.Size(), Owner: "post_process"})
 	if p.bokehBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".bokeh.u",
 		Size:     postDoFBokehUniformSize,
@@ -2173,6 +2183,7 @@ func NewDepthOfFieldPass(cx *core.Scope, dev *gpu.Device, opts DepthOfFieldPassO
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".bokeh.u", Kind: GPUResourceBuffer, Bytes: p.bokehBuf.Size(), Owner: "post_process"})
 
 	if err := p.buildPipelines(dev, shaders); err != nil {
 		_ = p.Close()
@@ -2694,6 +2705,7 @@ func NewPostStack3D(cx *core.Scope, dev *gpu.Device, opts PostStack3DOptions) (*
 		_ = s.Close()
 		return nil, err
 	}
+	s.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: s.vb.Size(), Owner: "post_process"})
 	if s.linearSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".blit.samp",
 		MinFilter:    gpu.FilterLinear,

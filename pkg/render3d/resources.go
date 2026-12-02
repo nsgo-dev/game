@@ -226,29 +226,37 @@ func ResourceTotalsFromList(resources []GPUResource) (textureBytes, bufferBytes 
 }
 
 type trackedResourceSet struct {
-	ids [12]uint64
-	n   uint8
+	ids      [12]uint64
+	n        uint8
+	overflow *[]uint64 // pointer keeps containing structs comparable
+}
+
+func (s *trackedResourceSet) record(id uint64) {
+	if id == 0 {
+		return
+	}
+	if int(s.n) < len(s.ids) {
+		s.ids[s.n] = id
+		s.n++
+		return
+	}
+	if s.overflow == nil {
+		extra := make([]uint64, 0, 8)
+		s.overflow = &extra
+	}
+	*s.overflow = append(*s.overflow, id)
 }
 
 func (s *trackedResourceSet) add(cx *core.Scope, res GPUResource) uint64 {
 	id := trackGPUResource(cx, res)
-	if id != 0 && int(s.n) < len(s.ids) {
-		s.ids[s.n] = id
-		s.n++
-	}
+	s.record(id)
 	return id
 }
 
 func (s *trackedResourceSet) addRenderTarget(cx *core.Scope, label, owner string, width, height uint32, colorFmt, depthFmt gpu.TextureFormat, sampleCount int) {
 	cID, dID := trackRenderTargetAttachments(cx, label, owner, width, height, colorFmt, depthFmt, sampleCount)
-	if cID != 0 && int(s.n) < len(s.ids) {
-		s.ids[s.n] = cID
-		s.n++
-	}
-	if dID != 0 && int(s.n) < len(s.ids) {
-		s.ids[s.n] = dID
-		s.n++
-	}
+	s.record(cID)
+	s.record(dID)
 }
 
 func (s *trackedResourceSet) release() {
@@ -257,4 +265,10 @@ func (s *trackedResourceSet) release() {
 		s.ids[i] = 0
 	}
 	s.n = 0
+	if s.overflow != nil {
+		for _, id := range *s.overflow {
+			untrackGPUResource(id)
+		}
+		*s.overflow = (*s.overflow)[:0]
+	}
 }
