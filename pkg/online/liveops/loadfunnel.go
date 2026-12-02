@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/internal/startuptime"
 	"github.com/nsgo-dev/game/pkg/online/liveops/analytics"
@@ -66,6 +67,26 @@ var preGoLoaderStages = [...]string{
 // maxSafeElapsedMs guards float64-to-int64 conversion against overflow.
 const maxSafeElapsedMs = float64(math.MaxInt64 / 2)
 
+// maxCustomLoadStages caps non-canonical stage entries retained per funnel so
+// oversized caller or host payloads cannot grow memory without bound.
+const maxCustomLoadStages = 64
+
+// maxHostEventItems caps the number of slice entries processed per
+// HandleHostEvent call to bound work on oversized host payloads.
+const maxHostEventItems = 128
+
+var canonicalStageAliases = [...]string{
+	LoadStagePageOpen, "pageOpen",
+	LoadStageDownloadStart, "downloadStart",
+	LoadStageDownloadEnd, "downloadEnd",
+	LoadStageCompileEnd, "compileEnd",
+	LoadStageGoStart, "goStart",
+	LoadStageFirstUpdate, "firstUpdate",
+	LoadStageFirstFrame, "firstFrame", "firstDraw", "first_draw",
+	LoadStageFirstAssetGroup, "firstAssetGroup", "firstGroup", "first_group",
+	LoadStagePlayable,
+}
+
 // LoadStartupMark is one startup milestone's elapsed duration and whether it
 // was recorded.
 type LoadStartupMark struct {
@@ -108,6 +129,7 @@ type LoadFunnel struct {
 	goMarks          map[string]time.Time
 	loaderMarks      map[string]int64
 	relativeMarks    map[string]int64
+	customStages     int
 	firstGroupDurMs  int64
 	hasFirstGroupDur bool
 	bytes            int64
@@ -117,6 +139,7 @@ type LoadFunnel struct {
 	emitted          bool
 	dropped          bool
 	sending          bool
+	consentSeq       uint64
 	pending          map[string]any
 	unsubConsent     func()
 }
@@ -163,7 +186,7 @@ func (f *LoadFunnel) Mark(stage string) {
 	if f.started.IsZero() {
 		f.started = now
 	}
-	if f.hasStageLocked(stage) {
+	if f.hasStageLocked(stage) || !f.reserveStageLocked(stage) {
 		return
 	}
 	f.goMarks[stage] = now
@@ -190,7 +213,7 @@ func (f *LoadFunnel) MarkLoader(stage string, elapsedMs float64) {
 	if f.finished || f.emitted || f.dropped {
 		return
 	}
-	if f.hasStageLocked(stage) {
+	if f.hasStageLocked(stage) || !f.reserveStageLocked(stage) {
 		return
 	}
 	f.loaderMarks[stage] = ms
@@ -221,11 +244,11 @@ func (f *LoadFunnel) SetGPUBackend(backend string) {
 		return
 	}
 	backend = strings.TrimSpace(backend)
+	if len(backend) > analytics.DefaultMaxPropertyStringLength {
+		backend = truncateUTF8(backend, analytics.DefaultMaxPropertyStringLength)
+	}
 	if backend == "" {
 		return
-	}
-	if len(backend) > analytics.DefaultMaxPropertyStringLength {
-		backend = backend[:analytics.DefaultMaxPropertyStringLength]
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -352,13 +375,15 @@ func (f *LoadFunnel) HandleHostEvent(data any) {
 	case map[string]any:
 		f.applyHostMap(v)
 	case []any:
-		for _, elem := range v {
+		limit := min(len(v), maxHostEventItems)
+		for _, elem := range v[:limit] {
 			if m, ok := elem.(map[string]any); ok {
 				f.applyHostMap(m)
 			}
 		}
 	case []map[string]any:
-		for _, m := range v {
+		limit := min(len(v), maxHostEventItems)
+		for _, m := range v[:limit] {
 			f.applyHostMap(m)
 		}
 	}
@@ -374,19 +399,48 @@ func (f *LoadFunnel) applyHostMap(m map[string]any) {
 		}
 	}
 	if stages, ok := m["stages"].(map[string]any); ok {
-		// Process in sorted key order so repeated aliases behave deterministically.
-		keys := make([]string, 0, len(stages))
-		for k := range stages {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			if ms, ok := toFloat64(stages[k]); ok {
-				f.MarkLoader(k, ms)
+		if len(stages) <= maxHostEventItems {
+			// Process in sorted key order so repeated aliases behave deterministically.
+			keys := make([]string, 0, len(stages))
+			for k := range stages {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				if ms, ok := toFloat64(stages[k]); ok {
+					f.MarkLoader(k, ms)
+				}
+			}
+		} else {
+			// Oversized stage maps still apply every canonical stage in fixed order
+			// without allocating or sorting an unbounded slice.
+			for _, alias := range canonicalStageAliases {
+				if raw, exists := stages[alias]; exists {
+					if ms, ok := toFloat64(raw); ok {
+						f.MarkLoader(alias, ms)
+					}
+				}
+			}
+			customKeys := make([]string, 0, maxCustomLoadStages)
+			for k := range stages {
+				norm := normalizeLoadStage(k)
+				if isCanonicalLoadStage(norm) || !validLoadStage(norm) {
+					continue
+				}
+				customKeys = append(customKeys, k)
+				if len(customKeys) >= maxCustomLoadStages {
+					break
+				}
+			}
+			slices.Sort(customKeys)
+			for _, k := range customKeys {
+				if ms, ok := toFloat64(stages[k]); ok {
+					f.MarkLoader(k, ms)
+				}
 			}
 		}
 	}
-	if b, ok := extractInt64(m, "bytes", "loaded", "total"); ok && b >= 0 {
+	if b, ok := extractNonNegInt64(m, "bytes", "loaded", "total"); ok {
 		f.SetBytes(b)
 	}
 	if gpu, ok := extractString(m, "gpu_backend", "gpuBackend", "gpu"); ok {
@@ -443,33 +497,15 @@ func (f *LoadFunnel) Flush() bool {
 	if f == nil {
 		return false
 	}
-	f.mu.Lock()
-	if !f.finished || f.emitted || f.dropped || f.sending {
-		f.mu.Unlock()
-		return false
-	}
-	an := f.analytics
-	if an == nil || f.pending == nil {
-		f.dropped = true
-		f.pending = nil
-		unsub := f.unsubConsent
-		f.unsubConsent = nil
-		f.mu.Unlock()
-		if unsub != nil {
-			unsub()
-		}
-		return false
-	}
-	props := cloneMap(f.pending)
-	f.sending = true
-	f.mu.Unlock()
-
-	if an.allowed() {
-		ok := an.Track(EventLoad, props)
+	for {
 		f.mu.Lock()
-		f.sending = false
-		if ok {
-			f.emitted = true
+		if !f.finished || f.emitted || f.dropped || f.sending {
+			f.mu.Unlock()
+			return false
+		}
+		an := f.analytics
+		if an == nil || f.pending == nil {
+			f.dropped = true
 			f.pending = nil
 			unsub := f.unsubConsent
 			f.unsubConsent = nil
@@ -477,56 +513,90 @@ func (f *LoadFunnel) Flush() bool {
 			if unsub != nil {
 				unsub()
 			}
-			return true
+			return false
 		}
+		props := cloneMap(f.pending)
+		seq := f.consentSeq
+		f.sending = true
 		f.mu.Unlock()
-		return false
-	}
 
-	if an.Consent() == ConsentDenied {
+		allowed := an.allowed()
+		if allowed {
+			if an.Track(EventLoad, props) {
+				f.mu.Lock()
+				f.sending = false
+				f.emitted = true
+				f.pending = nil
+				unsub := f.unsubConsent
+				f.unsubConsent = nil
+				f.mu.Unlock()
+				if unsub != nil {
+					unsub()
+				}
+				return true
+			}
+		}
+
+		if !allowed && an.Consent() == ConsentDenied {
+			f.mu.Lock()
+			f.sending = false
+			f.dropped = true
+			f.pending = nil
+			unsub := f.unsubConsent
+			f.unsubConsent = nil
+			f.mu.Unlock()
+			if unsub != nil {
+				unsub()
+			}
+			return false
+		}
+
+		// Consent is still unknown (or Track did not emit yet, e.g. nil provider):
+		// retain pending payload in memory only and watch Analytics for consent
+		// decisions or revocations.
 		f.mu.Lock()
 		f.sending = false
-		f.dropped = true
-		f.pending = nil
-		unsub := f.unsubConsent
-		f.unsubConsent = nil
+		needSub := !f.emitted && !f.dropped && f.pending != nil && f.unsubConsent == nil
+		retry := !needSub && !allowed && !f.emitted && !f.dropped && f.pending != nil && f.consentSeq != seq
 		f.mu.Unlock()
-		if unsub != nil {
-			unsub()
+
+		if retry {
+			continue
 		}
-		return false
-	}
+		if !needSub {
+			return false
+		}
 
-	// Consent is still unknown: retain pending payload in memory only and watch
-	// Analytics for the player's consent decision.
-	f.mu.Lock()
-	f.sending = false
-	needSub := !f.emitted && !f.dropped && f.pending != nil && f.unsubConsent == nil
-	f.mu.Unlock()
-
-	if needSub {
 		unsub := an.onConsentChange(func(state ConsentState) {
 			if state == ConsentDenied {
 				f.dropPending()
 				return
 			}
+			f.mu.Lock()
+			f.consentSeq++
+			f.mu.Unlock()
 			f.Flush()
 		})
 		f.mu.Lock()
 		if f.emitted || f.dropped || f.pending == nil || f.unsubConsent != nil {
 			f.mu.Unlock()
 			unsub()
-		} else {
-			f.unsubConsent = unsub
-			f.mu.Unlock()
-			// Re-check once after subscribing so a concurrent SetConsent between
-			// the allowed() check and onConsentChange registration is never missed.
-			if an.allowed() || an.Consent() == ConsentDenied {
-				return f.Flush()
-			}
+			return false
 		}
+		f.unsubConsent = unsub
+		f.mu.Unlock()
+
+		// Re-check once after subscribing so a concurrent SetConsent between
+		// the consent check and onConsentChange registration is never missed.
+		if an.Consent() == ConsentDenied {
+			f.dropPending()
+			return false
+		}
+		if !allowed && an.allowed() {
+			continue
+		}
+		return false
 	}
-	return false
 }
 
 // Close discards any pending unsent load payload and releases any consent
@@ -566,6 +636,21 @@ func (f *LoadFunnel) hasStageLocked(stage string) bool {
 	}
 	_, ok := f.goMarks[stage]
 	return ok
+}
+
+func (f *LoadFunnel) reserveStageLocked(stage string) bool {
+	if isCanonicalLoadStage(stage) {
+		return true
+	}
+	if f.customStages >= maxCustomLoadStages {
+		return false
+	}
+	f.customStages++
+	return true
+}
+
+func isCanonicalLoadStage(stage string) bool {
+	return slices.Contains(canonicalLoadStages[:], stage)
 }
 
 func (f *LoadFunnel) recordStartupStageLocked(dst map[string]int64, stage string, m LoadStartupMark) {
@@ -692,12 +777,18 @@ func (f *LoadFunnel) buildPropsLocked() map[string]any {
 		props["total_ms"] = playableMs
 	}
 
-	// Reserve one slot for stage_order before adding optional custom stages.
+	// Reserve one slot for stage_order before adding optional custom stages,
+	// and never let a custom stage overwrite a derived duration property
+	// (download_ms, compile_ms, go_boot_ms, first_asset_group_load_ms, total_ms).
 	for _, stage := range custom {
 		if len(props)+1 >= analytics.DefaultMaxProperties {
 			break
 		}
-		props[stage+"_ms"] = resolved[stage]
+		key := stage + "_ms"
+		if _, exists := props[key]; exists {
+			continue
+		}
+		props[key] = resolved[stage]
 		ordered = append(ordered, stage)
 	}
 
@@ -806,7 +897,18 @@ func extractFloat64(m map[string]any, keys ...string) (float64, bool) {
 	return 0, false
 }
 
-func extractInt64(m map[string]any, keys ...string) (int64, bool) {
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+func extractNonNegInt64(m map[string]any, keys ...string) (int64, bool) {
 	for _, k := range keys {
 		raw, ok := m[k]
 		if !ok {
@@ -814,21 +916,38 @@ func extractInt64(m map[string]any, keys ...string) (int64, bool) {
 		}
 		switch x := raw.(type) {
 		case int64:
-			return x, true
+			if x >= 0 {
+				return x, true
+			}
 		case int:
-			return int64(x), true
+			if x >= 0 {
+				return int64(x), true
+			}
 		case int32:
+			if x >= 0 {
+				return int64(x), true
+			}
+		case uint:
+			if uint64(x) <= math.MaxInt64 {
+				return int64(x), true
+			}
+		case uint32:
 			return int64(x), true
 		case uint64:
 			if x <= math.MaxInt64 {
 				return int64(x), true
+			}
+		case float32:
+			f := float64(x)
+			if !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= maxSafeElapsedMs {
+				return int64(math.Round(f)), true
 			}
 		case float64:
 			if !math.IsNaN(x) && !math.IsInf(x, 0) && x >= 0 && x <= maxSafeElapsedMs {
 				return int64(math.Round(x)), true
 			}
 		case json.Number:
-			if i, err := x.Int64(); err == nil {
+			if i, err := x.Int64(); err == nil && i >= 0 {
 				return i, true
 			}
 			if f, err := x.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= maxSafeElapsedMs {

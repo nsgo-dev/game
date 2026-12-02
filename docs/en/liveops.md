@@ -268,7 +268,7 @@ export function onProgress(state) {
 
 export async function createHost(p) {
   player = p
-  const gpuBackend = typeof navigator.gpu === "object" ? "webgpu" : "webgl2"
+  const gpuBackend = navigator.gpu ? "webgpu" : "webgl2"
   sendStage({ gpuBackend, pageHidden })
   while (queued.length > 0) player.hostEvent("loadStage", queued.shift())
   return {

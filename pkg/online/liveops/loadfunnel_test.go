@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/online/liveops/analytics"
@@ -808,4 +809,229 @@ func TestLoadFunnelConcurrentRace(t *testing.T) {
 	if got := len(p.snapshot()); got != 1 {
 		t.Fatalf("concurrent emissions = %d, want exactly 1", got)
 	}
+}
+
+type callbackProvider struct {
+	mu     sync.Mutex
+	onSend func(liveops.Event) error
+	events []liveops.Event
+}
+
+func (p *callbackProvider) Send(e liveops.Event) error {
+	p.mu.Lock()
+	p.events = append(p.events, e)
+	fn := p.onSend
+	p.mu.Unlock()
+	if fn != nil {
+		return fn(e)
+	}
+	return nil
+}
+
+func (*callbackProvider) Flush() error { return nil }
+
+func (p *callbackProvider) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.events)
+}
+
+func TestLoadFunnelCustomStagesDoNotClobberDerivedDurations(t *testing.T) {
+	p := &funnelProvider{}
+	a := liveops.NewMemoryAnalytics(p)
+	if err := a.SetConsent(liveops.ConsentGranted); err != nil {
+		t.Fatal(err)
+	}
+	f := liveops.NewLoadFunnel(a)
+	f.MarkLoader(liveops.LoadStageDownloadStart, 100)
+	f.MarkLoader(liveops.LoadStageDownloadEnd, 600)
+	f.MarkLoader(liveops.LoadStageCompileEnd, 750)
+	f.MarkLoader(liveops.LoadStageGoStart, 800)
+	f.SetFirstAssetGroupDuration(120 * time.Millisecond)
+
+	// Host or caller sends custom stage names whose "<stage>_ms" collides with
+	// derived duration keys.
+	f.HandleHostEvent(map[string]any{
+		"stages": map[string]any{
+			"download":               99999.0,
+			"compile":                99999.0,
+			"go_boot":                99999.0,
+			"first_asset_group_load": 99999.0,
+			"total":                  99999.0,
+			"custom_ok":              820.0,
+		},
+	})
+	f.MarkLoader(liveops.LoadStagePlayable, 950)
+	if !f.Finish() {
+		t.Fatal("Finish() = false, want true")
+	}
+
+	ev := p.snapshot()[0]
+	if err := analytics.ValidateEvent(ev, analytics.DefaultLimits()); err != nil {
+		t.Fatalf("ValidateEvent failed: %v", err)
+	}
+	assertPropInt64(t, ev.Properties, "download_ms", 500)
+	assertPropInt64(t, ev.Properties, "compile_ms", 150)
+	assertPropInt64(t, ev.Properties, "go_boot_ms", 50)
+	assertPropInt64(t, ev.Properties, "first_asset_group_load_ms", 120)
+	assertPropInt64(t, ev.Properties, "total_ms", 950)
+	assertPropInt64(t, ev.Properties, "custom_ok_ms", 820)
+}
+
+func TestLoadFunnelOversizedHostPayloadAndUTF8GPUBackend(t *testing.T) {
+	p := &funnelProvider{}
+	a := liveops.NewMemoryAnalytics(p)
+	if err := a.SetConsent(liveops.ConsentGranted); err != nil {
+		t.Fatal(err)
+	}
+	f := liveops.NewLoadFunnel(a)
+
+	// Oversized stages map must still retain canonical stages and stay valid.
+	bigStages := make(map[string]any, 2000)
+	for i := range 2000 {
+		bigStages[fmt.Sprintf("noise_%04d", i)] = float64(i)
+	}
+	bigStages["downloadStart"] = 50.0
+	bigStages["downloadEnd"] = 450.0
+	bigStages["compileEnd"] = 550.0
+
+	f.HandleHostEvent(map[string]any{
+		"stages": bigStages,
+		"bytes":  -10,
+		"loaded": uint32(8192),
+	})
+
+	// Multi-byte UTF-8 gpu_backend exceeding 256 bytes must truncate cleanly.
+	longUTF8 := strings.Repeat("日", 100) // 300 bytes
+	f.SetGPUBackend(longUTF8)
+
+	if !f.Finish() {
+		t.Fatal("Finish() = false, want true")
+	}
+	ev := p.snapshot()[0]
+	if err := analytics.ValidateEvent(ev, analytics.DefaultLimits()); err != nil {
+		t.Fatalf("ValidateEvent failed: %v", err)
+	}
+	assertPropInt64(t, ev.Properties, "download_start_ms", 50)
+	assertPropInt64(t, ev.Properties, "download_end_ms", 450)
+	assertPropInt64(t, ev.Properties, "compile_end_ms", 550)
+	assertPropInt64(t, ev.Properties, "download_ms", 400)
+	assertPropInt64(t, ev.Properties, "compile_ms", 100)
+	assertPropInt64(t, ev.Properties, "bytes", 8192)
+	gpu, ok := ev.Properties["gpu_backend"].(string)
+	if !ok || !utf8.ValidString(gpu) || len(gpu) == 0 || len(gpu) > analytics.DefaultMaxPropertyStringLength {
+		t.Fatalf("gpu_backend invalid UTF-8 or length: len=%d valid=%v", len(gpu), utf8.ValidString(gpu))
+	}
+}
+
+func TestLoadFunnelCloseReentrantProviderAndRevocationEdgeCases(t *testing.T) {
+	t.Run("Close while pending drops cleanly and does not emit on later grant", func(t *testing.T) {
+		p := &funnelProvider{}
+		a := liveops.NewMemoryAnalytics(p)
+		f := liveops.NewLoadFunnel(a)
+		if f.Finish() {
+			t.Fatal("emitted before consent")
+		}
+		f.Close()
+		if err := a.SetConsent(liveops.ConsentGranted); err != nil {
+			t.Fatal(err)
+		}
+		if f.Flush() || len(p.snapshot()) != 0 {
+			t.Fatalf("emitted after Close: events = %d", len(p.snapshot()))
+		}
+	})
+
+	t.Run("ApplyGPC while pending drops cleanly", func(t *testing.T) {
+		p := &funnelProvider{}
+		consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{Regime: liveops.OptIn, Policy: "2026-12"})
+		an := liveops.NewAnalyticsWithConsent(consent, liveops.AnalyticsPurpose, p)
+		defer an.Close()
+
+		f := liveops.NewLoadFunnel(an)
+		if f.Finish() {
+			t.Fatal("emitted before consent")
+		}
+		if err := consent.ApplyGPC(); err != nil {
+			t.Fatal(err)
+		}
+		if err := consent.GrantAll(liveops.ConsentSourceSettings); err != nil {
+			t.Fatal(err)
+		}
+		if f.Flush() || len(p.snapshot()) != 0 {
+			t.Fatalf("emitted after ApplyGPC: events = %d", len(p.snapshot()))
+		}
+	})
+
+	t.Run("nil provider at Finish still drops on revocation", func(t *testing.T) {
+		a := liveops.NewMemoryAnalytics(nil)
+		if err := a.SetConsent(liveops.ConsentGranted); err != nil {
+			t.Fatal(err)
+		}
+		f := liveops.NewLoadFunnel(a)
+		if f.Finish() {
+			t.Fatal("Finish() = true with nil provider")
+		}
+		if err := a.SetConsent(liveops.ConsentDenied); err != nil {
+			t.Fatal(err)
+		}
+		p := &funnelProvider{}
+		a.SetProvider(p)
+		if err := a.SetConsent(liveops.ConsentGranted); err != nil {
+			t.Fatal(err)
+		}
+		if f.Flush() || len(p.snapshot()) != 0 {
+			t.Fatalf("replayed load after revocation: events = %d", len(p.snapshot()))
+		}
+	})
+
+	t.Run("re-entrant provider callback does not deadlock or double-emit", func(t *testing.T) {
+		var f *liveops.LoadFunnel
+		var a *liveops.Analytics
+		p := &callbackProvider{}
+		p.onSend = func(liveops.Event) error {
+			f.Flush()
+			f.Finish()
+			f.Close()
+			_ = a.SetConsent(liveops.ConsentDenied)
+			return nil
+		}
+		a = liveops.NewMemoryAnalytics(p)
+		f = liveops.NewLoadFunnel(a)
+		if f.Finish() {
+			t.Fatal("emitted before consent")
+		}
+		if err := a.SetConsent(liveops.ConsentGranted); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.count(); got != 1 {
+			t.Fatalf("events = %d, want 1", got)
+		}
+	})
+
+	t.Run("concurrent Flush racing SetConsent never loses wakeup", func(t *testing.T) {
+		for range 50 {
+			p := &funnelProvider{}
+			a := liveops.NewMemoryAnalytics(p)
+			f := liveops.NewLoadFunnel(a)
+			if f.Finish() {
+				t.Fatal("emitted before consent")
+			}
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				for range 20 {
+					f.Flush()
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				_ = a.SetConsent(liveops.ConsentGranted)
+			}()
+			wg.Wait()
+			if got := len(p.snapshot()); got != 1 {
+				t.Fatalf("lost consent-grant wakeup: events = %d, want 1", got)
+			}
+		}
+	})
 }
