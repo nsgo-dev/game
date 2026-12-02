@@ -373,3 +373,10 @@ glTF 读取器同时接受出现在 `extensionsUsed` 和 `extensionsRequired` �
 模型 sidecar 可以通过 `model.clips`、`model.materials` 与 `model.skipNodes` 声明命名动画切片、循环偏好、材质重映射和要跳过的辅助节点（[文件格式](formats.md#导入设置旁注文件)）。目前它们只做记录和校验：`game assets` 尚不会切分动画或跳过节点，`scenemodel` 也尚不会重映射材质，在此之前请在 Go 中设置循环标志。
 
 在名称不同的骨骼之间共享动画时，请将审核后的 `boneMap` YAML 与骨架放在一起。
+
+### 弹簧骨骼（`VRMC_springBone`）
+
+`game/gltf` 通过 `doc.SpringBone()` 解析 VRM 1.0 的 `VRMC_springBone` 扩展（`specVersion: "1.0"`，同时支持 `VRMC_springBone_extended_collider` 平面与内部球体/胶囊碰撞体），并在 `extensionsUsed` 和 `extensionsRequired` 中接受这两个扩展。`anim3d.SpringBonesFromGLTF(doc)` 直接从已加载文档构建确定性固定步长的 `anim3d.SpringBones` 模拟器，无需任何中间转换步骤。
+
+- **从 Blender 导出**：使用 Blender 的 VRM 插件以 **VRM 1.0**（`VRMC_springBone` `specVersion: "1.0"`）为目标配置头发、尾巴、耳朵或饰品骨骼链与球体/胶囊/平面碰撞体。每条弹簧链末尾都应保留末端节点，以便最后一节可动骨骼拥有明确的静息长度。
+- **不支持的版本**：遇到未知的 `VRMC_springBone` `specVersion` 或旧版 VRM 0.x（`VRM` `secondaryAnimation`）文件时，会返回指明扩展版本的清晰错误；请重新导出为 VRM 1.0，或改在 `*.animgraph.yaml` 的 `springBones` 修改器中列出骨骼链。

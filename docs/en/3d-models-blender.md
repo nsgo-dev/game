@@ -373,3 +373,10 @@ The glTF loader accepts `KHR_texture_basisu` in both `extensionsUsed` and `exten
 Model sidecars can declare named clip slices, loop preferences, material remaps and skipped helper nodes through `model.clips`, `model.materials` and `model.skipNodes` ([File Formats](formats.md#import-settings-sidecar)). They are recorded and checked only for now: `game assets` does not slice the animations or skip the nodes yet, and `scenemodel` does not remap the materials, so set loop flags in Go meanwhile.
 
 Keep reviewed `boneMap` YAML beside rigs when sharing animation clips between differently named skeletons.
+
+### Spring bones (`VRMC_springBone`)
+
+`game/gltf` parses the VRM 1.0 `VRMC_springBone` extension (`specVersion: "1.0"`, including `VRMC_springBone_extended_collider` plane and inside sphere/capsule colliders) via `doc.SpringBone()`, and accepts both extensions in `extensionsUsed` and `extensionsRequired`. `anim3d.SpringBonesFromGLTF(doc)` builds a deterministic fixed-step `anim3d.SpringBones` simulator directly from the loaded document with no intermediate conversion step.
+
+- **Exporting from Blender**: author hair, tail, ear, or accessory bone chains and sphere/capsule/plane colliders with the VRM Add-on for Blender targeting **VRM 1.0** (`VRMC_springBone` `specVersion: "1.0"`). Every spring chain should end with a tip node so the last moving bone has a defined rest length.
+- **Unsupported versions**: unknown `VRMC_springBone` `specVersion` values and legacy VRM 0.x (`VRM` `secondaryAnimation`) files are refused with a clear error naming the extension version; re-export as VRM 1.0 or list chains in an `*.animgraph.yaml` `springBones` modifier instead.

@@ -388,3 +388,124 @@ modifiers:
 		})
 	}
 }
+
+func TestAnimGraphSpringBonesRoundTripAndValidation(t *testing.T) {
+	const canonical = `type: animgraph
+version: 1
+model: models/avatar.glb
+root:
+  layers:
+    - name: base
+      clip: Idle
+modifiers:
+  - name: hair
+    springBones:
+      fromGLTF: true
+      wind:
+        - 0.5
+        - 0
+        - 0
+      chains:
+        - name: ponytail
+          root: Hair1
+          tip: Hair5
+          center: Head
+          stiffness: 0.8
+          drag: 0.4
+          gravity:
+            - 0
+            - -1
+            - 0
+          radius: 0.02
+          rotationAxis:
+            - 1
+            - 0
+            - 0
+          joints:
+            - bone: Hair4
+              stiffness: 0.5
+              drag: 0.6
+          colliderGroups:
+            - head
+      colliders:
+        - bone: Head
+          group: head
+          sphere:
+            offset:
+              - 0
+              - 0.08
+              - 0
+            radius: 0.11
+        - bone: Spine
+          capsule:
+            offset:
+              - 0
+              - 0
+              - 0
+            tail:
+              - 0
+              - 0.3
+              - 0
+            radius: 0.14
+        - bone: Root
+          plane:
+            offset:
+              - 0
+              - 0
+              - 0
+            normal:
+              - 0
+              - 1
+              - 0
+`
+	ag, err := resource.ParseAs[*resource.AnimGraph]([]byte(canonical))
+	if err != nil {
+		t.Fatalf("ParseAs: %v", err)
+	}
+	encoded1, err := resource.Encode(ag)
+	if err != nil {
+		t.Fatalf("Encode 1: %v", err)
+	}
+	if string(encoded1) != canonical {
+		t.Fatalf("canonical mismatch:\n--- got ---\n%s\n--- want ---\n%s", encoded1, canonical)
+	}
+	ag2, err := resource.ParseAs[*resource.AnimGraph](encoded1)
+	if err != nil {
+		t.Fatalf("ParseAs 2: %v", err)
+	}
+	encoded2, err := resource.Encode(ag2)
+	if err != nil {
+		t.Fatalf("Encode 2: %v", err)
+	}
+	if !bytes.Equal(encoded1, encoded2) {
+		t.Fatalf("round-trip drifted:\n%s\nvs\n%s", encoded1, encoded2)
+	}
+
+	// Unknown field refused (KnownFields(true)).
+	const unknownField = "type: animgraph\nversion: 1\nmodel: models/a.glb\nroot:\n  layers:\n    - name: base\n      clip: Idle\nmodifiers:\n  - springBones:\n      fromGLTF: true\n      bogus: 1\n"
+	if _, err := resource.Parse([]byte(unknownField)); err == nil {
+		t.Fatal("expected error for unknown field under springBones")
+	}
+
+	const head = "type: animgraph\nversion: 1\nmodel: models/a.glb\nroot:\n  layers:\n    - name: base\n      clip: Idle\nmodifiers:\n"
+	for _, tc := range []struct{ name, body, field string }{
+		{"EmptySpringBones", head + "  - springBones: {}\n", "modifiers[0].springBones.chains"},
+		{"RootWithoutTip", head + "  - springBones: {chains: [{root: Hair1}]}\n", "modifiers[0].springBones.chains[0].tip"},
+		{"OneJointOnly", head + "  - springBones: {chains: [{joints: [{bone: Hair1}]}]}\n", "modifiers[0].springBones.chains[0].joints"},
+		{"DragOutOfRange", head + "  - springBones: {chains: [{root: Hair1, tip: Hair2, drag: 1.5}]}\n", "modifiers[0].springBones.chains[0].drag"},
+		{"NegStiffness", head + "  - springBones: {chains: [{root: Hair1, tip: Hair2, stiffness: -1}]}\n", "modifiers[0].springBones.chains[0].stiffness"},
+		{"ZeroRotAxis", head + "  - springBones: {chains: [{root: Hair1, tip: Hair2, rotationAxis: [0, 0, 0]}]}\n", "modifiers[0].springBones.chains[0].rotationAxis"},
+		{"ColliderNoShape", head + "  - springBones: {fromGLTF: true, colliders: [{bone: Head}]}\n", "modifiers[0].springBones.colliders[0]"},
+		{"ColliderTwoShapes", head + "  - springBones: {fromGLTF: true, colliders: [{bone: Head, sphere: {radius: 0.1}, plane: {}}]}\n", "modifiers[0].springBones.colliders[0]"},
+		{"PlaneZeroNormal", head + "  - springBones: {fromGLTF: true, colliders: [{bone: Head, plane: {normal: [0, 0, 0]}}]}\n", "modifiers[0].springBones.colliders[0].plane.normal"},
+		{"SphereNegRadius", head + "  - springBones: {fromGLTF: true, colliders: [{bone: Head, sphere: {radius: -0.1}}]}\n", "modifiers[0].springBones.colliders[0].sphere.radius"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := resource.Parse([]byte(tc.body))
+			e, ok := loaderr.As(err)
+			if !ok || e.Field != tc.field {
+				t.Fatalf("Parse err = %v, want *loaderr.Error at %s", err, tc.field)
+			}
+		})
+	}
+}

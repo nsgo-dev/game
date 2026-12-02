@@ -176,6 +176,8 @@ type Document struct {
 	Skins              []Skin
 	Animations         []Animation
 	Extras             json.RawMessage
+	// Extensions keeps root-level glTF extension payloads by name.
+	Extensions map[string]json.RawMessage
 
 	resolver BufferResolver
 }
@@ -247,6 +249,7 @@ func load(data []byte, resolver BufferResolver) (*Document, []byte, error) {
 		ExtensionsRequired: raw.ExtensionsRequired,
 		Scene:              -1,
 		Extras:             cloneRawMessage(raw.Extras),
+		Extensions:         cloneExtensions(raw.Extensions),
 		resolver:           resolver,
 	}
 
@@ -308,7 +311,13 @@ func load(data []byte, resolver BufferResolver) (*Document, []byte, error) {
 		switch ext {
 		case "KHR_materials_unlit", "KHR_materials_emissive_strength", extMaterialsClearcoat, extMaterialsTransmission, extTextureBasisU,
 			extTextureTransform, extMaterialsVariants, "KHR_mesh_quantization",
-			extDraco, extMeshoptEXT, extMeshoptKHR, ExtMOZLightmap, ExtLightmap:
+			extDraco, extMeshoptEXT, extMeshoptKHR, ExtMOZLightmap, ExtLightmap,
+			ExtVRMCSpringBone, ExtVRMCSpringBoneExtendedCollider:
+			if ext == ExtVRMCSpringBone {
+				if _, err := doc.SpringBone(); err != nil {
+					return nil, jsonData, err
+				}
+			}
 		default:
 			// Loading without it would silently substitute zeros or defaults for the data the extension supplies (other texture or mesh compression…).
 			return nil, jsonData, loaderr.Errorf(loaderr.Path("extensionsRequired", i), "export the model without this required extension", "required extension %q is not supported", ext)

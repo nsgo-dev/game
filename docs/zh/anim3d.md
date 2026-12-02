@@ -130,9 +130,31 @@ characterTransform = anim3d.ApplyRootMotion(characterTransform, rm)
 
 `anim3d.BoneMap` 在模型旁保存版本化的人形骨骼映射。`GuessBoneMap` 根据常见名称提出映射，例如 Mixamo 的 `mixamorig:LeftHand` 或带侧别后缀的 `hand_l`、`Hand.R`；它不会把角色映射到另一侧的骨骼，优先选择与角色同名的骨骼，并报告无法映射、需要复核的角色。映射通过严格 YAML 往返。
 
-### 弹簧骨骼契约
+### 弹簧骨骼
 
-`SpringBones` 保存命名链与球体碰撞器，供动画和 IK 之后的确定性次级运动使用。传送时调用 `Reset` 清除累积状态，当前集成钩子会保留姿态快照供后续求解器使用。
+使用确定性、每帧零分配的固定步长 Verlet 积分（`anim3d.NewSpringBones`），或直接从 glTF/VRM 模型的 `VRMC_springBone` 1.0 扩展加载（`anim3d.SpringBonesFromGLTF`），在动画与 IK 之后模拟头发、尾巴、耳朵、披风与软性饰品的次级运动：
+
+```go
+rig, err := anim3d.NewRig(doc, 0)
+if err != nil {
+	return err
+}
+springs := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+	Root: "Hair1", Tip: "Hair5",
+	Stiffness: 0.8, Drag: 0.4, Gravity: math3d.Vec3{Y: -1}, Radius: 0.02,
+})
+springs.AddCollider(anim3d.SphereCollider{Bone: "Head", Offset: math3d.Vec3{Y: 0.08}, Radius: 0.11})
+springs.SetWind(math3d.Vec3{X: 0.5})
+
+// 在动画与 IK 之后执行：
+pose = springs.Apply(pose, modelWorld, dtSec)
+springs.Reset() // 传送时清除累积速度
+```
+
+- **逐关节调参和铰链轴约束**：可设置链级默认参数（`Stiffness`、`Drag`、`Gravity`、`Radius`、`RotationAxis`），也可通过 `SpringChain.Joints` 覆写单个关节（或直接提供有序 `Joints` 列表）。设置 `RotationAxis` 会把关节约束为仅绕该局部轴铰链摆动；设置 `Center` 会改在该中心骨骼空间而非世界空间内积分。
+- **碰撞体与碰撞组**：通过 `AddCollider` 或 `AddColliderGroup` 将 `SphereCollider`、`CapsuleCollider` 或 `PlaneCollider` 挂到命名骨骼上。`Group` 为空的碰撞体对所有链生效，命名组仅对在 `ColliderGroups` 中声明该组的链生效。`SphereCollider.Inside` 与 `CapsuleCollider.Inside` 可将关节限制在碰撞体内部（对应 `VRMC_springBone_extended_collider`）。
+- **直接读取 `VRMC_springBone`**：`anim3d.SpringBonesFromGLTF(doc)` 无需中间转换即可读取 glTF `VRMC_springBone`（`specVersion: "1.0"`）中的弹簧链、关节、中心节点、碰撞体（含 `VRMC_springBone_extended_collider` 平面与内部体积）与碰撞组；遇到不支持的扩展版本（包括旧版 VRM 0.x）时会返回清晰错误。
+- **修改器栈与零每步分配**：`springs.Modifier()` 可将 `*SpringBones` 接入 `ModifierStack`（支持 `SetInfluence` 与 `ModifierStack.Reset`）。所有姿态缓冲、正运动学矩阵、碰撞体与链段状态均在构造期预分配，确保 `Apply` 与 `ModifierStack.ApplyStep` 每步零堆分配。
 
 ### 修改器栈
 
@@ -241,4 +263,4 @@ _ = pose
 - **按骨骼名称配置遮罩**：`mask.branch` 通过 glTF 蒙皮（文档无蒙皮时回退到节点树）按骨骼名称解析起始关节及其全部后代；`mask.bones` 可按骨骼名称覆写单个关节权重。
 - **层节点与时间修改器**：层支持 `machine`（状态支持 `clip`、`blend1d`、`blend2d`、`speed`、`loop`、`timeScale`、`timeSeek` 以及 `*` 通配过渡）、`oneShot`、`clip`、`blend1d`、`blend2d`、`blend`（按 `weight` 或浮点 `param` 混合两个片段）与 `add`（按名称引用叠加片段，可选以 `ref` 片段第 0 帧为参考姿态，由 `amount` 或浮点 `param` 控制强度）。状态片段、混合空间、`clip`、`add` 与 `blend` 默认循环，设 `loop: false` 可单次播放；`oneShot` 始终只播一遍并自动淡出恢复。
 - **独立节点与 `Travel`**：同类运行时节点也可直接在 Go 中组合使用：`OneShot`（按 `FadeIn` / `FadeOut` 淡入淡出并在播完后自动回到 `Base` 或在 `LayerStack` 中归零）、`TimeScale`（`Scale: 0` 暂停）、`TimeSeek`、`AddNode` 与 `BlendNode`；`StateMachine.Travel`（以及 `Graph.Travel` / `Graph.TravelLayer`）会沿已注册过渡的最短路径逐跳交叉淡化到目标状态，并在到达前暂停冲突的自动条件过渡。
-- **可选 `modifiers` 节**：在顶层 `modifiers:` 下按骨骼名称声明动画后 `lookAt`、`twoBoneIK`、`chainIK`（`solver: fabrik` 或 `ccd`，支持 `limits`）以及 `footPlacement` 修改器，每个修改器支持固定 `influence` 或浮点参数 `influenceParam`。`LoadGraph` / `ParseGraph`（及 `game check`）会校验每个修改器的骨骼名称与链层级并报告文件与行号；运行时通过 `g.SetModifierTarget` 设置目标、`g.SetFootPlacementRay` 挂载射线回调，再调用 `pose = g.ApplyModifiers(pose, modelWorld, dt)`。
+- **可选 `modifiers` 节**：在顶层 `modifiers:` 下按骨骼名称声明动画后 `lookAt`、`twoBoneIK`、`chainIK`（`solver: fabrik` 或 `ccd`，支持 `limits`）、`footPlacement` 以及 `springBones`（可手工列出 `chains` / `colliders` / `wind`，也可设 `fromGLTF: true` 导入 `VRMC_springBone`）修改器，每个修改器支持固定 `influence` 或浮点参数 `influenceParam`。`LoadGraph` / `ParseGraph`（及 `game check`）会校验每个修改器的骨骼名称与链层级并报告文件与行号；运行时通过 `g.SetModifierTarget` 设置目标、`g.SetFootPlacementRay` 挂载射线回调、`g.SetSpringWind` 设置风力，再调用 `pose = g.ApplyModifiers(pose, modelWorld, dt)`。

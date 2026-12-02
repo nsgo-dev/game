@@ -46,6 +46,7 @@ type Graph struct {
 	modStack       *ModifierStack
 	modBinds       []modifierBinding
 	footPlacements []*FootPlacement
+	springBones    []*SpringBones
 }
 
 type modifierBinding struct {
@@ -487,7 +488,7 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 			}
 			return idx, nil
 		}
-		if err := g.buildModifiers(ag.Modifiers, rig, resolveModBone); err != nil {
+		if err := g.buildModifiers(ag.Modifiers, doc, rig, resolveModBone); err != nil {
 			return nil, err
 		}
 	}
@@ -498,12 +499,14 @@ func buildGraph(ag *resource.AnimGraph, doc *gltf.Document) (*Graph, error) {
 
 func (g *Graph) buildModifiers(
 	defs []resource.AnimGraphModifier,
+	doc *gltf.Document,
 	rig *Rig,
 	resolveBone func(name, fieldPath string) (int, error),
 ) error {
 	mods := make([]Modifier, 0, len(defs))
 	binds := make([]modifierBinding, 0, len(defs))
 	var fps []*FootPlacement
+	var sbs []*SpringBones
 
 	vec3FromSlice := func(v []float32) math3d.Vec3 {
 		if len(v) < 3 {
@@ -705,6 +708,146 @@ func (g *Graph) buildModifiers(
 			}
 			fps = append(fps, fp)
 			mods = append(mods, fp)
+
+		case d.SpringBones != nil:
+			sbDef := d.SpringBones
+			var sb *SpringBones
+			if sbDef.FromGLTF {
+				loaded, err := SpringBonesFromGLTF(doc)
+				if err != nil {
+					return loaderr.Errorf(mPath+".springBones.fromGLTF", "provide a valid VRMC_springBone 1.0 extension in the model", "anim3d: animgraph springBones fromGLTF: %v", err)
+				}
+				sb = loaded
+			} else {
+				sb = NewSpringBones(rig)
+			}
+			if len(sbDef.Wind) == 3 {
+				sb.SetWind(vec3FromSlice(sbDef.Wind))
+			}
+			for j, chDef := range sbDef.Chains {
+				cPath := fmt.Sprintf("%s.springBones.chains[%d]", mPath, j)
+				if chDef.Center != "" {
+					if _, err := resolveBone(chDef.Center, cPath+".center"); err != nil {
+						return err
+					}
+				}
+				var chainIndices []int
+				if chDef.Root != "" && chDef.Tip != "" {
+					rIdx, err := resolveBone(chDef.Root, cPath+".root")
+					if err != nil {
+						return err
+					}
+					tIdx, err := resolveBone(chDef.Tip, cPath+".tip")
+					if err != nil {
+						return err
+					}
+					var ok bool
+					chainIndices, ok = rig.chainByIndex(rIdx, tIdx)
+					if !ok || len(chainIndices) < 2 {
+						return loaderr.Errorf(cPath+".tip", "set tip to a descendant of root in the skeleton", "anim3d: animgraph springBones tip %q is not a descendant of root %q", chDef.Tip, chDef.Root)
+					}
+				}
+				var joints []SpringJoint
+				if len(chDef.Joints) > 0 {
+					joints = make([]SpringJoint, len(chDef.Joints))
+					for k, jtDef := range chDef.Joints {
+						jPath := fmt.Sprintf("%s.joints[%d].bone", cPath, k)
+						jIdx, err := resolveBone(jtDef.Bone, jPath)
+						if err != nil {
+							return err
+						}
+						if len(chainIndices) > 0 {
+							inChain := false
+							for _, idx := range chainIndices {
+								if idx == jIdx {
+									inChain = true
+									break
+								}
+							}
+							if !inChain {
+								return loaderr.Errorf(jPath, "set bone to a joint on the chain from root to tip", "anim3d: animgraph springBones joint %q is not on the chain from %q to %q", jtDef.Bone, chDef.Root, chDef.Tip)
+							}
+						}
+						stiffness := chDef.Stiffness
+						if jtDef.Stiffness != nil {
+							stiffness = *jtDef.Stiffness
+						}
+						drag := chDef.Drag
+						if jtDef.Drag != nil {
+							drag = *jtDef.Drag
+						}
+						radius := chDef.Radius
+						if jtDef.Radius != nil {
+							radius = *jtDef.Radius
+						}
+						gravity := vec3FromSlice(chDef.Gravity)
+						if len(jtDef.Gravity) == 3 {
+							gravity = vec3FromSlice(jtDef.Gravity)
+						}
+						rotAxis := vec3FromSlice(chDef.RotationAxis)
+						if len(jtDef.RotationAxis) == 3 {
+							rotAxis = vec3FromSlice(jtDef.RotationAxis)
+						}
+						joints[k] = SpringJoint{
+							Bone:         jtDef.Bone,
+							Stiffness:    stiffness,
+							Drag:         drag,
+							Gravity:      gravity,
+							Radius:       radius,
+							RotationAxis: rotAxis,
+						}
+					}
+				}
+				sb.AddChain(SpringChain{
+					Name:           chDef.Name,
+					Root:           chDef.Root,
+					Tip:            chDef.Tip,
+					Center:         chDef.Center,
+					Stiffness:      chDef.Stiffness,
+					Drag:           chDef.Drag,
+					Gravity:        vec3FromSlice(chDef.Gravity),
+					Radius:         chDef.Radius,
+					RotationAxis:   vec3FromSlice(chDef.RotationAxis),
+					Joints:         joints,
+					ColliderGroups: chDef.ColliderGroups,
+				})
+			}
+			for j, colDef := range sbDef.Colliders {
+				colPath := fmt.Sprintf("%s.springBones.colliders[%d]", mPath, j)
+				if colDef.Bone != "" {
+					if _, err := resolveBone(colDef.Bone, colPath+".bone"); err != nil {
+						return err
+					}
+				}
+				switch {
+				case colDef.Sphere != nil:
+					sb.AddCollider(SphereCollider{
+						Bone:   colDef.Bone,
+						Offset: vec3FromSlice(colDef.Sphere.Offset),
+						Radius: colDef.Sphere.Radius,
+						Inside: colDef.Sphere.Inside,
+						Group:  colDef.Group,
+					})
+				case colDef.Capsule != nil:
+					sb.AddCollider(CapsuleCollider{
+						Bone:   colDef.Bone,
+						Offset: vec3FromSlice(colDef.Capsule.Offset),
+						Tail:   vec3FromSlice(colDef.Capsule.Tail),
+						Radius: colDef.Capsule.Radius,
+						Inside: colDef.Capsule.Inside,
+						Group:  colDef.Group,
+					})
+				case colDef.Plane != nil:
+					sb.AddCollider(PlaneCollider{
+						Bone:   colDef.Bone,
+						Offset: vec3FromSlice(colDef.Plane.Offset),
+						Normal: vec3FromSlice(colDef.Plane.Normal),
+						Group:  colDef.Group,
+					})
+				}
+			}
+			sbs = append(sbs, sb)
+			mods = append(mods, sb.Modifier())
 		}
 
 		binds = append(binds, modifierBinding{
@@ -717,6 +860,7 @@ func (g *Graph) buildModifiers(
 	g.modStack = NewModifierStack(rig, mods...)
 	g.modBinds = binds
 	g.footPlacements = fps
+	g.springBones = sbs
 	for _, b := range binds {
 		g.modStack.SetInfluence(b.index, b.baseInfluence)
 	}
@@ -1291,6 +1435,17 @@ func (g *Graph) SetFootPlacementRay(fn RayFunc) {
 	}
 	for _, fp := range g.footPlacements {
 		fp.Ray = fn
+	}
+}
+
+// SetSpringWind sets the external world-space wind force vector on every
+// SpringBones modifier declared in the graph.
+func (g *Graph) SetSpringWind(wind math3d.Vec3) {
+	if g == nil {
+		return
+	}
+	for _, sb := range g.springBones {
+		sb.SetWind(wind)
 	}
 }
 

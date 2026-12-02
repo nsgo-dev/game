@@ -130,9 +130,31 @@ A step that crosses the end of a looping clip, whether passed as wrapped times (
 
 `anim3d.BoneMap` stores a versioned humanoid mapping beside a model. `GuessBoneMap` proposes mappings from common names, such as Mixamo's `mixamorig:LeftHand` or side-suffixed `hand_l` and `Hand.R`, never maps a role to a bone on the other side, prefers a bone named exactly as the role, and reports the roles it could not map for review. Maps round-trip through strict YAML.
 
-### Spring bone contract
+### Spring bones
 
-`SpringBones` stores named chains and sphere colliders for deterministic secondary-motion integration after animation and IK. `Reset` clears accumulated state for teleports; the integration hook currently preserves the pose snapshot for future solvers.
+Simulate secondary motion for hair, tails, ears, capes, and soft accessories after animation and IK using deterministic, zero-allocation fixed-step Verlet integration (`anim3d.NewSpringBones`) or directly from a glTF/VRM model's `VRMC_springBone` 1.0 extension (`anim3d.SpringBonesFromGLTF`):
+
+```go
+rig, err := anim3d.NewRig(doc, 0)
+if err != nil {
+	return err
+}
+springs := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+	Root: "Hair1", Tip: "Hair5",
+	Stiffness: 0.8, Drag: 0.4, Gravity: math3d.Vec3{Y: -1}, Radius: 0.02,
+})
+springs.AddCollider(anim3d.SphereCollider{Bone: "Head", Offset: math3d.Vec3{Y: 0.08}, Radius: 0.11})
+springs.SetWind(math3d.Vec3{X: 0.5})
+
+// After animation and IK:
+pose = springs.Apply(pose, modelWorld, dtSec)
+springs.Reset() // clear accumulated velocity on teleport
+```
+
+- **Per-joint tuning and hinge constraints**: configure chain-wide defaults (`Stiffness`, `Drag`, `Gravity`, `Radius`, `RotationAxis`) or override individual joints via `SpringChain.Joints` (or supply an explicit ordered `Joints` slice). Setting `RotationAxis` constrains a joint to hinge strictly around that local axis; setting `Center` simulates the chain in that bone's space instead of world space.
+- **Colliders and groups**: attach `SphereCollider`, `CapsuleCollider`, or `PlaneCollider` to named bones via `AddCollider` or `AddColliderGroup`. Colliders with an empty `Group` collide with all chains; named groups collide only with chains listing that group in `ColliderGroups`. `SphereCollider.Inside` and `CapsuleCollider.Inside` keep joints inside the volume (matching `VRMC_springBone_extended_collider`).
+- **`VRMC_springBone` loading**: `anim3d.SpringBonesFromGLTF(doc)` reads glTF `VRMC_springBone` (`specVersion: "1.0"`) springs, joints, center nodes, colliders (including `VRMC_springBone_extended_collider` plane and inside volumes), and collider groups directly with no conversion step. Unsupported extension versions (including legacy VRM 0.x) are refused with a clear error.
+- **Modifier stack and zero per-step allocations**: `springs.Modifier()` adapts `*SpringBones` into a `ModifierStack` entry (supporting `SetInfluence` and `ModifierStack.Reset`). All scratch pose, forward kinematics, collider, and segment buffers are preallocated so `Apply` and `ModifierStack.ApplyStep` perform zero heap allocations per step.
 
 ### Modifier stacks
 
@@ -241,4 +263,4 @@ _ = pose
 - **Named bone masks**: `mask.branch` resolves a bone name through the glTF skin (or node hierarchy when the document has no skins) and weights that joint and all descendants; `mask.bones` applies per-bone weight overrides by bone name.
 - **Layer sources and modifiers**: layers accept `machine` (with `clip`, `blend1d`, and `blend2d` states, `speed`, `loop`, `timeScale`, `timeSeek`, and `*` wildcard transitions), `oneShot`, `clip`, `blend1d`, `blend2d`, `blend` (two-clip blend by `weight` or float `param`), and `add` (additive clip by name, optionally relative to a reference clip `ref` sampled at time 0, scaled by `amount` or float `param`). State clips, blend spaces, `clip`, `add`, and `blend` default to looping unless `loop: false` is set; `oneShot` always plays once and fades back out automatically.
 - **Standalone nodes and `Travel`**: the same runtime nodes are available directly in Go as `OneShot` (fades in over `FadeIn`, fades out over `FadeOut`, and auto-returns to `Base` or zero weight inside a `LayerStack`), `TimeScale` (`Scale: 0` pauses), `TimeSeek`, `AddNode`, and `BlendNode`, and `StateMachine.Travel` (and `Graph.Travel` / `Graph.TravelLayer`) follows the shortest path of registered transitions hop by hop across each transition's crossfade while pausing conflicting automatic transitions until arrival.
-- **Optional `modifiers` section**: declare post-animation `lookAt`, `twoBoneIK`, `chainIK` (`solver: fabrik` or `ccd`, with `limits`), and `footPlacement` modifiers by bone name under top-level `modifiers:`. Each modifier supports fixed `influence` or a float `influenceParam`. `LoadGraph` / `ParseGraph` (and `game check`) validate every modifier bone name and chain hierarchy with file-and-line errors; at runtime set targets with `g.SetModifierTarget`, attach foot rays with `g.SetFootPlacementRay`, and run `pose = g.ApplyModifiers(pose, modelWorld, dt)`.
+- **Optional `modifiers` section**: declare post-animation `lookAt`, `twoBoneIK`, `chainIK` (`solver: fabrik` or `ccd`, with `limits`), `footPlacement`, and `springBones` (authored `chains` / `colliders` / `wind` and/or `fromGLTF: true` to import `VRMC_springBone`) modifiers by bone name under top-level `modifiers:`. Each modifier supports fixed `influence` or a float `influenceParam`. `LoadGraph` / `ParseGraph` (and `game check`) validate every modifier bone name and chain hierarchy with file-and-line errors; at runtime set targets with `g.SetModifierTarget`, attach foot rays with `g.SetFootPlacementRay`, update spring wind with `g.SetSpringWind`, and run `pose = g.ApplyModifiers(pose, modelWorld, dt)`.
