@@ -26,6 +26,7 @@ type listenerFiler interface {
 type inheritedState struct {
 	inited    bool
 	listeners map[string]int
+	extraFDs  []int
 	readyFD   int
 }
 
@@ -34,41 +35,52 @@ var (
 	inherited   = inheritedState{readyFD: -1}
 )
 
-// parseInheritedEnv resolves inherited listener descriptors and an optional
-// ready-signal descriptor from either the parent Handoff protocol
+// parseInheritedEnv resolves inherited listener descriptors, any unclaimed
+// inherited descriptors that still need FD_CLOEXEC/close hygiene, and an
+// optional ready-signal descriptor from either the parent Handoff protocol
 // (NSGO_HANDOFF_PPID / NSGO_HANDOFF_FDS / NSGO_HANDOFF_READY_FD) or systemd
 // socket activation (LISTEN_PID / LISTEN_FDS / LISTEN_FDNAMES).
-func parseInheritedEnv(pid, ppid int, getenv func(string) string) (listeners map[string]int, readyFD int) {
+func parseInheritedEnv(pid, ppid int, getenv func(string) string) (listeners map[string]int, extraFDs []int, readyFD int) {
 	readyFD = -1
 
 	if rawPPID := getenv(handoffEnvPPID); rawPPID != "" {
 		if wantPPID, err := strconv.Atoi(rawPPID); err == nil && wantPPID > 0 && wantPPID == ppid {
 			listeners = make(map[string]int)
+			numListenerFDs := 0
 			if rawFDs := getenv(handoffEnvFDs); rawFDs != "" {
 				names := strings.Split(rawFDs, ",")
-				for i, name := range names {
-					if !validHandoffName(name) {
-						continue
-					}
-					if _, exists := listeners[name]; !exists {
-						listeners[name] = firstInheritedFD + i
+				if len(names) <= maxInheritedFDs {
+					numListenerFDs = len(names)
+					for i, name := range names {
+						fd := firstInheritedFD + i
+						if !validHandoffName(name) {
+							extraFDs = append(extraFDs, fd)
+							continue
+						}
+						if _, exists := listeners[name]; !exists {
+							listeners[name] = fd
+						} else {
+							extraFDs = append(extraFDs, fd)
+						}
 					}
 				}
 			}
 			if rawReady := getenv(handoffEnvReadyFD); rawReady != "" {
-				if fd, err := strconv.Atoi(rawReady); err == nil && fd >= firstInheritedFD {
+				if fd, err := strconv.Atoi(rawReady); err == nil &&
+					fd >= firstInheritedFD+numListenerFDs &&
+					fd <= firstInheritedFD+maxInheritedFDs {
 					readyFD = fd
 				}
 			}
-			return listeners, readyFD
+			return listeners, extraFDs, readyFD
 		}
 	}
 
 	if rawPID := getenv(systemdEnvPID); rawPID != "" {
 		if wantPID, err := strconv.Atoi(rawPID); err == nil && wantPID > 0 && wantPID == pid {
 			n, err := strconv.Atoi(getenv(systemdEnvFDs))
-			if err != nil || n <= 0 || n > 1024 {
-				return nil, -1
+			if err != nil || n <= 0 || n > maxInheritedFDs {
+				return nil, nil, -1
 			}
 			listeners = make(map[string]int, n)
 			rawNames := getenv(systemdEnvFDNames)
@@ -76,22 +88,34 @@ func parseInheritedEnv(pid, ppid int, getenv func(string) string) (listeners map
 				parts := strings.Split(rawNames, ":")
 				if len(parts) == n {
 					for i, name := range parts {
+						fd := firstInheritedFD + i
 						if name == "" {
+							extraFDs = append(extraFDs, fd)
 							continue
 						}
 						if _, exists := listeners[name]; !exists {
-							listeners[name] = firstInheritedFD + i
+							listeners[name] = fd
+						} else {
+							extraFDs = append(extraFDs, fd)
 						}
+					}
+				} else {
+					for i := range n {
+						extraFDs = append(extraFDs, firstInheritedFD+i)
 					}
 				}
 			} else if n == 1 {
 				listeners[""] = firstInheritedFD
+			} else {
+				for i := range n {
+					extraFDs = append(extraFDs, firstInheritedFD+i)
+				}
 			}
-			return listeners, -1
+			return listeners, extraFDs, -1
 		}
 	}
 
-	return nil, -1
+	return nil, nil, -1
 }
 
 func initInheritedLocked() {
@@ -99,14 +123,18 @@ func initInheritedLocked() {
 		return
 	}
 	inherited.inited = true
-	fds, readyFD := parseInheritedEnv(os.Getpid(), os.Getppid(), os.Getenv)
+	fds, extraFDs, readyFD := parseInheritedEnv(os.Getpid(), os.Getppid(), os.Getenv)
 	for _, fd := range fds {
+		syscall.CloseOnExec(fd)
+	}
+	for _, fd := range extraFDs {
 		syscall.CloseOnExec(fd)
 	}
 	if readyFD >= 0 {
 		syscall.CloseOnExec(readyFD)
 	}
 	inherited.listeners = fds
+	inherited.extraFDs = extraFDs
 	inherited.readyFD = readyFD
 
 	_ = os.Unsetenv(handoffEnvPPID)
@@ -169,6 +197,8 @@ func (h *Handoff) SignalReady(ctx context.Context) error {
 		unclaimed = append(unclaimed, fd)
 		delete(inherited.listeners, name)
 	}
+	unclaimed = append(unclaimed, inherited.extraFDs...)
+	inherited.extraFDs = nil
 	readyFD := inherited.readyFD
 	inherited.readyFD = -1
 	inheritedMu.Unlock()
@@ -256,6 +286,7 @@ func (h *Handoff) Upgrade(ctx context.Context) error {
 	}
 
 	dupFiles := make([]*os.File, 0, len(names))
+	var unixListeners []*net.UnixListener
 	closeDupFiles := func() {
 		for _, f := range dupFiles {
 			_ = f.Close()
@@ -278,6 +309,9 @@ func (h *Handoff) Upgrade(ctx context.Context) error {
 			return fmt.Errorf("gameserver: duplicate handoff listener %q: %w", name, err)
 		}
 		dupFiles = append(dupFiles, f)
+		if ul, ok := ln.(*net.UnixListener); ok {
+			unixListeners = append(unixListeners, ul)
+		}
 	}
 
 	readyR, readyW, err := os.Pipe()
@@ -348,6 +382,9 @@ func (h *Handoff) Upgrade(ctx context.Context) error {
 	proc, err := os.FindProcess(pid)
 	if err != nil {
 		_ = readyR.Close()
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		var ws syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &ws, 0, nil)
 		return fmt.Errorf("gameserver: track handoff child %d: %w", pid, err)
 	}
 
@@ -380,9 +417,16 @@ func (h *Handoff) Upgrade(ctx context.Context) error {
 	case res := <-readyCh:
 		_ = readyR.Close()
 		if res.err == nil && res.msg == handoffReadyMsg {
+			// The replacement now owns the shared Unix socket path; prevent the
+			// parent's Close from unlinking it out from under the child.
+			for _, ul := range unixListeners {
+				ul.SetUnlinkOnClose(false)
+			}
 			return nil
 		}
 		// Child closed the ready pipe without sending the ready token.
+		killTimer := time.NewTimer(2 * time.Second)
+		defer killTimer.Stop()
 		select {
 		case werr := <-waitCh:
 			if werr != nil {
@@ -393,7 +437,7 @@ func (h *Handoff) Upgrade(ctx context.Context) error {
 			_ = proc.Kill()
 			<-waitCh
 			return fmt.Errorf("gameserver: handoff child did not signal ready: %w", ctx.Err())
-		case <-time.After(2 * time.Second):
+		case <-killTimer.C:
 			_ = proc.Kill()
 			werr := <-waitCh
 			if werr != nil {
@@ -413,9 +457,12 @@ func (h *Handoff) Upgrade(ctx context.Context) error {
 // rawFDWithoutBlocking returns f's raw file descriptor without clearing
 // O_NONBLOCK on the underlying open file description.
 func rawFDWithoutBlocking(f *os.File) (uintptr, error) {
+	if f == nil {
+		return 0, os.ErrInvalid
+	}
 	sc, err := f.SyscallConn()
 	if err != nil {
-		return f.Fd(), nil
+		return 0, err
 	}
 	var raw uintptr
 	if err := sc.Control(func(fd uintptr) {

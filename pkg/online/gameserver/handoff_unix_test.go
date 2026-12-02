@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,6 +152,31 @@ func TestHandoffHelperProcess(t *testing.T) {
 			}
 			time.Sleep(2 * time.Millisecond)
 		}
+	case "unix-echo":
+		ln, ok := gameserver.Inherited("sock")
+		if !ok {
+			fmt.Fprintln(os.Stderr, "Inherited(sock) returned false")
+			os.Exit(2)
+		}
+		h := &gameserver.Handoff{Listeners: map[string]net.Listener{"sock": ln}}
+		if err := h.SignalReady(context.Background()); err != nil {
+			_ = ln.Close()
+			fmt.Fprintf(os.Stderr, "SignalReady: %v\n", err)
+			os.Exit(3)
+		}
+		if ul, ok := ln.(*net.UnixListener); ok {
+			_ = ul.SetDeadline(time.Now().Add(5 * time.Second))
+		}
+		conn, err := ln.Accept()
+		if err != nil {
+			_ = ln.Close()
+			fmt.Fprintf(os.Stderr, "Accept: %v\n", err)
+			os.Exit(4)
+		}
+		_, _ = conn.Write([]byte("unix-child-ok"))
+		_ = conn.Close()
+		_ = ln.Close()
+		os.Exit(0)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown helper mode %q\n", mode)
 		os.Exit(9)
@@ -633,4 +659,66 @@ func TestHandoffValidationAndConcurrencyErrors(t *testing.T) {
 		t.Fatalf("concurrent Upgrade err = %v, want ErrUpgradeInProgress", err)
 	}
 	<-done1
+
+	// Retrying Upgrade on the same Handoff after a failed attempt must succeed cleanly.
+	h.Env = append(os.Environ(), envHelperMode+"=serve")
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel2()
+	if err := h.Upgrade(ctx2); err != nil {
+		t.Fatalf("retry Upgrade after failure failed: %v", err)
+	}
+	wsURL := "ws://" + rawLn.Addr().String()
+	defer func() {
+		_, _ = dialAndRoundTrip(wsURL, []byte("shutdown"), 2*time.Second)
+	}()
+	// Close parent's copy so only the child accepts.
+	_ = rawLn.Close()
+	reply, err := dialAndRoundTrip(wsURL, []byte("after-retry"), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial after retry upgrade: %v", err)
+	}
+	if string(reply) != "child:after-retry" {
+		t.Fatalf("reply after retry upgrade = %q, want child:after-retry", reply)
+	}
+}
+
+func TestHandoffUnixListenerDoesNotUnlinkOnParentClose(t *testing.T) {
+	// Keep the Unix socket path short so sun_path stays well under Darwin's 104-byte limit.
+	sockDir, err := os.MkdirTemp("", "nsgo-u-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "s")
+	rawLn, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := helperHandoff(t, map[string]net.Listener{"sock": rawLn}, "unix-echo")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.Upgrade(ctx); err != nil {
+		_ = rawLn.Close()
+		t.Fatalf("Upgrade unix listener: %v", err)
+	}
+
+	// Closing parent's UnixListener must NOT unlink sockPath out from under the child.
+	if err := rawLn.Close(); err != nil {
+		t.Fatalf("parent rawLn.Close: %v", err)
+	}
+
+	conn, err := net.DialTimeout("unix", sockPath, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial unix socket after parent close failed (socket unlinked?): %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 32)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatalf("read from unix child: %v", err)
+	}
+	if string(buf[:n]) != "unix-child-ok" {
+		t.Fatalf("unix child reply = %q, want unix-child-ok", buf[:n])
+	}
 }

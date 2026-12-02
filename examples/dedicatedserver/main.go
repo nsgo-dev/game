@@ -371,12 +371,20 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 	var runErr, drainErr error
 	var startDrain bool
 	for !startDrain {
+		if serveCtx.Err() != nil {
+			startDrain = true
+			break
+		}
 		select {
 		case runErr = <-runDone:
 			goto done
 		case <-serveCtx.Done():
 			startDrain = true
 		case <-opts.upgradeCh:
+			if serveCtx.Err() != nil {
+				startDrain = true
+				break
+			}
 			logger.Printf("received upgrade signal, starting replacement process")
 			timeout := opts.upgradeTimeout
 			if timeout <= 0 {

@@ -27,6 +27,7 @@ const (
 	systemdEnvFDNames = "LISTEN_FDNAMES"
 
 	firstInheritedFD = 3
+	maxInheritedFDs  = 1024
 	handoffReadyMsg  = "ready\n"
 	readyPollStep    = 5 * time.Millisecond
 )
@@ -79,17 +80,14 @@ type Handoff struct {
 }
 
 func waitReady(ctx context.Context, ready func() bool) error {
-	if ready == nil {
-		return nil
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if ready() {
-		return nil
-	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if ready == nil || ready() {
+		return nil
 	}
 	ticker := time.NewTicker(readyPollStep)
 	defer ticker.Stop()
