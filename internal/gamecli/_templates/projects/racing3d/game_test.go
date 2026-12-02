@@ -333,11 +333,13 @@ func TestRaceAgainButton(t *testing.T) {
 
 // TestPauseFromEveryInputStopsTheRaceClock pauses a race in progress and resumes it with the keyboard, a controller and touch, and checks that neither the race nor its clock advances until resumed.
 func TestPauseFromEveryInputStopsTheRaceClock(t *testing.T) {
-	pressEscape := func(app *nsgotest.App) {
-		app.KeyDown("escape")
-		app.Advance(stepDur)
-		app.KeyUp("escape")
-		app.Advance(stepDur)
+	pressKey := func(key string) func(*nsgotest.App) {
+		return func(app *nsgotest.App) {
+			app.KeyDown(key)
+			app.Advance(stepDur)
+			app.KeyUp(key)
+			app.Advance(stepDur)
+		}
 	}
 	pressStart := func(app *nsgotest.App) {
 		app.SetGamepadButton(0, gamepad.ButtonStart, 1)
@@ -349,7 +351,8 @@ func TestPauseFromEveryInputStopsTheRaceClock(t *testing.T) {
 		name                 string
 		connect, pause, play func(*nsgotest.App)
 	}{
-		{"keyboard", func(*nsgotest.App) {}, pressEscape, pressEscape},
+		{"keyboard", func(*nsgotest.App) {}, pressKey("escape"), pressKey("escape")},
+		{"keyboard-p", func(*nsgotest.App) {}, pressKey("p"), pressKey("p")},
 		{"controller", func(app *nsgotest.App) {
 			app.ConnectGamepad(0, "Xbox Wireless Controller")
 			app.Advance(2 * stepDur)
@@ -360,7 +363,7 @@ func TestPauseFromEveryInputStopsTheRaceClock(t *testing.T) {
 			app, g := startGame(t, nsgotest.NoGPU())
 			app.Advance(countdownSteps*stepDur + time.Second)
 			tc.connect(app)
-			steps, lap := g.race.steps, g.race.LapSteps()
+			steps, lap, ghostSteps := g.race.steps, g.race.LapSteps(), g.race.ghostRec.Steps()
 			pos := g.race.player.v.Body.Pos
 
 			tc.pause(app)
@@ -370,6 +373,9 @@ func TestPauseFromEveryInputStopsTheRaceClock(t *testing.T) {
 			app.Advance(500 * time.Millisecond)
 			if g.race.steps != steps || g.race.LapSteps() != lap {
 				t.Fatalf("the race clock advanced while paused: %d steps and lap %d, want %d and %d", g.race.steps, g.race.LapSteps(), steps, lap)
+			}
+			if got := g.race.ghostRec.Steps(); got != ghostSteps {
+				t.Fatalf("ghost recording advanced while paused: %d steps, want %d", got, ghostSteps)
 			}
 			if got := g.race.player.v.Body.Pos; got != pos {
 				t.Fatalf("the car moved while paused from %+v to %+v", pos, got)
@@ -382,6 +388,9 @@ func TestPauseFromEveryInputStopsTheRaceClock(t *testing.T) {
 			app.Advance(2 * stepDur)
 			if g.race.steps <= steps {
 				t.Fatal("the race did not continue after resuming")
+			}
+			if g.race.ghostRec.Steps() <= ghostSteps {
+				t.Fatal("ghost recording did not continue after resuming")
 			}
 		})
 	}
@@ -429,7 +438,7 @@ func TestResumingGivesTheCarAnInputGrace(t *testing.T) {
 	}
 	app.Press("id:pause-button")
 	if !g.paused.GetUntracked() {
-		t.Fatal("the pause button did pause the race")
+		t.Fatal("the pause button did not pause the race")
 	}
 	app.KeyDown("escape")
 	app.Advance(stepDur)

@@ -203,12 +203,19 @@ func (p *play) restart() {
 }
 
 func (p *play) onMouseDown(ev core.MouseButtonEvent) {
+	if p.paused.GetUntracked() {
+		return
+	}
 	if ev.Button == core.MouseButtonLeft {
 		p.dragging, p.lastMouse = true, ev.Position
 	}
 }
 
 func (p *play) onMouseMove(ev core.MouseEvent) {
+	if p.paused.GetUntracked() {
+		p.dragging = false
+		return
+	}
 	// A button released outside the window sends this view no mouse up, so a move without the left button held ends the drag.
 	if p.dragging && ev.PressedButton != core.MouseButtonLeft {
 		p.dragging = false

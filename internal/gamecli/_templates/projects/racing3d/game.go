@@ -220,6 +220,7 @@ func (g *racingGame) restart() error {
 	g.touch.Reset()
 	g.touch.Wake()
 	g.grace = 0
+	g.paused.Set(false)
 	g.over.Set(false)
 	g.syncHUD()
 	return nil
@@ -296,9 +297,10 @@ func (g *racingGame) pauseFromLeave() {
 	}
 }
 
-// again starts the next race from the results screen.
+// again starts the next race from the results screen or pause menu.
 func (g *racingGame) again() {
 	if err := g.restart(); err != nil {
+		g.paused.Set(false)
 		g.errText.Set(fmt.Sprintf("Could not restart the race: %v", err))
 	}
 }
@@ -363,7 +365,8 @@ func (g *racingGame) hudView() core.Node {
 		},
 		Children: []core.Node{
 			core.View{
-				Style: core.Style{Background: core.RGBA(0x0f172a, 0.75), CornerRadius: 10, Padding: core.Symmetric(8, 14), Gap: 2},
+				PointerEvents: core.PointerEventsNone,
+				Style:         core.Style{Background: core.RGBA(0x0f172a, 0.75), CornerRadius: 10, Padding: core.Symmetric(8, 14), Gap: 2},
 				Children: []core.Node{
 					text("lap", g.lap, 20, 0xf8fafc),
 					text("place", g.place, 16, 0xfacc15),
@@ -409,7 +412,7 @@ func (g *racingGame) pauseView() core.Node {
 					Children: []core.Node{
 						core.Text{TestID: "pause-title", Content: "Paused", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 28, FontWeight: core.FontWeightBold}},
 						button("resume", "Resume", func() { g.setPaused(false) }),
-						button("restart", "Restart", func() { g.setPaused(false); g.again() }),
+						button("restart", "Restart", g.again),
 					},
 				},
 			},

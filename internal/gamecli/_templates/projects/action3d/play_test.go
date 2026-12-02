@@ -325,11 +325,13 @@ func TestNoGPUSaysSoAndStillPlays(t *testing.T) {
 
 // TestPauseFromEveryInputStopsTheRun pauses a run in progress and resumes it with the keyboard, a controller and touch, and checks that the run and the hero stay where they were until resumed.
 func TestPauseFromEveryInputStopsTheRun(t *testing.T) {
-	pressEscape := func(app *nsgotest.App) {
-		app.KeyDown("escape")
-		app.Advance(step)
-		app.KeyUp("escape")
-		app.Advance(step)
+	pressKey := func(key string) func(*nsgotest.App) {
+		return func(app *nsgotest.App) {
+			app.KeyDown(key)
+			app.Advance(step)
+			app.KeyUp(key)
+			app.Advance(step)
+		}
 	}
 	pressStart := func(app *nsgotest.App) {
 		app.SetGamepadButton(1, gamepad.ButtonStart, 1)
@@ -341,7 +343,8 @@ func TestPauseFromEveryInputStopsTheRun(t *testing.T) {
 		name                 string
 		connect, pause, play func(*nsgotest.App)
 	}{
-		{"keyboard", func(*nsgotest.App) {}, pressEscape, pressEscape},
+		{"keyboard", func(*nsgotest.App) {}, pressKey("escape"), pressKey("escape")},
+		{"keyboard-p", func(*nsgotest.App) {}, pressKey("p"), pressKey("p")},
 		{"controller", func(app *nsgotest.App) {
 			app.ConnectGamepad(1, "Xbox Wireless Controller")
 			app.Advance(2 * step)
@@ -352,18 +355,24 @@ func TestPauseFromEveryInputStopsTheRun(t *testing.T) {
 			app, p := startPlay(t)
 			app.Advance(500 * time.Millisecond)
 			tc.connect(app)
-			elapsed, pos := p.g.elapsed, p.g.hero.pos
+			elapsed, pos, yaw := p.g.elapsed, p.g.hero.pos, p.g.camYaw
 
 			tc.pause(app)
 			if !p.paused.GetUntracked() || !app.Exists("id:pause-menu") {
 				t.Fatal("the pause input did not open the pause menu")
 			}
+			app.MouseDownAt("id:game-view", core.Point{X: 300, Y: 200}, core.MouseButtonLeft)
+			app.HoverAt("id:game-view", core.Point{X: 200, Y: 200})
+			app.MouseUpAt("id:game-view", core.Point{X: 200, Y: 200}, core.MouseButtonLeft)
 			app.Advance(500 * time.Millisecond)
 			if p.g.elapsed != elapsed {
 				t.Fatalf("the run advanced while paused: %v, want %v", p.g.elapsed, elapsed)
 			}
 			if p.g.hero.pos != pos {
 				t.Fatalf("the hero moved while paused from %v to %v", pos, p.g.hero.pos)
+			}
+			if p.g.camYaw != yaw {
+				t.Fatalf("the camera orbited while paused from %v to %v", yaw, p.g.camYaw)
 			}
 
 			tc.play(app)
@@ -420,7 +429,7 @@ func TestResumingGivesTheHeroAnInputGrace(t *testing.T) {
 	}
 	app.Press("id:pause-button")
 	if !p.paused.GetUntracked() {
-		t.Fatal("the pause button did pause the run")
+		t.Fatal("the pause button did not pause the run")
 	}
 	app.KeyDown("escape")
 	app.Advance(step)
