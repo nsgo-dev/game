@@ -1042,6 +1042,8 @@ modifiers:
 		{"InvertedTwoBoneIK", "root: UpperLeg.L\n      mid: LowerLeg.L\n      tip: Foot.L", "root: Foot.L\n      mid: LowerLeg.L\n      tip: UpperLeg.L", "modifiers[1].twoBoneIK.mid"},
 		{"LimitNotInChain", "bone: Forearm.R", "bone: Head", "modifiers[2].chainIK.limits[0].bone"},
 		{"UnknownFootBone", "foot: Foot.R", "foot: GhostFoot", "modifiers[3].footPlacement.foot"},
+		{"InvertedFootLowerLeg", "foot: Foot.R", "foot: Foot.R\n      lowerLeg: Head", "modifiers[3].footPlacement.lowerLeg"},
+		{"InvertedFootUpperLeg", "foot: Foot.R", "foot: Foot.R\n      upperLeg: Foot.R", "modifiers[3].footPlacement.upperLeg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bad := strings.Replace(yamlGraph, tc.replaceFrom, tc.replaceTo, 1)

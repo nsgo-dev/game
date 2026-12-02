@@ -675,6 +675,9 @@ func applyTwoBoneIKIndices(pose *Pose, ctx *ModifierContext, rootIdx, midIdx, ti
 	rootPos := ctx.WorldPosition(pose, rootIdx)
 	midPos := ctx.WorldPosition(pose, midIdx)
 	tipPos := ctx.WorldPosition(pose, tipIdx)
+	if !rootPos.IsFinite() || !midPos.IsFinite() || !tipPos.IsFinite() {
+		return
+	}
 	if !pole.IsFinite() {
 		pole = midPos
 	}
@@ -784,10 +787,18 @@ func (c *ChainIK) bind(rig *Rig) {
 				continue
 			}
 			minA, maxA := lim.MinAngle, lim.MaxAngle
-			if !isFiniteFloat32(minA) {
+			if math.IsNaN(float64(minA)) {
 				minA = 0
+			} else if math.IsInf(float64(minA), -1) {
+				minA = -math.Pi
+			} else if math.IsInf(float64(minA), 1) {
+				minA = math.Pi
 			}
-			if !isFiniteFloat32(maxA) {
+			if math.IsNaN(float64(maxA)) {
+				maxA = math.Pi
+			} else if math.IsInf(float64(maxA), -1) {
+				maxA = -math.Pi
+			} else if math.IsInf(float64(maxA), 1) {
 				maxA = math.Pi
 			}
 			if minA > maxA {
@@ -860,13 +871,22 @@ func (c *ChainIK) updateChainFK(pose *Pose, ctx *ModifierContext, from int) {
 
 func (c *ChainIK) applyFABRIK(pose *Pose, ctx *ModifierContext, target math3d.Vec3, iters int, tol float32) {
 	m := len(c.chain)
+	rig := ctx.rig
+	for k := range m - 1 {
+		if !c.limits[k].hasLimit {
+			continue
+		}
+		jIdx := c.chain[k]
+		pose.Joints[jIdx].Rot = clampJointLimit(sanitizeQuat(pose.Joints[jIdx].Rot), rig.restLocal[jIdx].Rot, c.limits[k])
+	}
+	c.updateChainFK(pose, ctx, 0)
+
 	for k, jIdx := range c.chain {
 		mat := ctx.worldMat[jIdx]
 		c.pts[k] = math3d.Vec3{X: mat[12], Y: mat[13], Z: mat[14]}
 	}
 	solveFABRIKInto(c.pts, c.lengths, c.fallbackDirs, target, iters, tol)
 
-	rig := ctx.rig
 	for k := range m - 1 {
 		jIdx := c.chain[k]
 		nextIdx := c.chain[k+1]
@@ -879,8 +899,12 @@ func (c *ChainIK) applyFABRIK(pose *Pose, ctx *ModifierContext, target math3d.Ve
 			continue
 		}
 
-		deltaWorld := quatFromTo(curDir, wantDir, arbitraryPerpendicular(curDir.Norm()))
 		parentRot := ctx.parentWorldRot(jIdx)
+		fallback := arbitraryPerpendicular(curDir.Norm())
+		if c.limits[k].hasAxis {
+			fallback = parentRot.Mul(rig.restLocal[jIdx].Rot).RotateVec3(c.limits[k].axis)
+		}
+		deltaWorld := quatFromTo(curDir, wantDir, fallback)
 		localRot := sanitizeQuat(pose.Joints[jIdx].Rot)
 		newLocal := parentRot.Inverse().Mul(deltaWorld).Mul(parentRot).Mul(localRot).Norm()
 		if c.limits[k].hasLimit {
@@ -960,8 +984,12 @@ func (c *ChainIK) applyCCD(pose *Pose, ctx *ModifierContext, target math3d.Vec3,
 				continue
 			}
 
-			deltaWorld := quatFromTo(toEnd, toTarget, arbitraryPerpendicular(toEnd.Norm()))
 			parentRot := ctx.parentWorldRot(jIdx)
+			fallback := arbitraryPerpendicular(toEnd.Norm())
+			if c.limits[k].hasAxis {
+				fallback = parentRot.Mul(rig.restLocal[jIdx].Rot).RotateVec3(c.limits[k].axis)
+			}
+			deltaWorld := quatFromTo(toEnd, toTarget, fallback)
 			localRot := sanitizeQuat(pose.Joints[jIdx].Rot)
 			newLocal := parentRot.Inverse().Mul(deltaWorld).Mul(parentRot).Mul(localRot).Norm()
 			if c.limits[k].hasLimit {
@@ -998,7 +1026,7 @@ func clampJointLimit(localRot, restRot math3d.Quat, lim resolvedLimit) math3d.Qu
 			sinHalf := twist.X*axis.X + twist.Y*axis.Y + twist.Z*axis.Z
 			angle = 2 * float32(math.Atan2(float64(sinHalf), float64(twist.W)))
 		}
-		clamped := math3d.Clamp(angle, lim.minAngle, lim.maxAngle)
+		clamped := clampAngleOnCircle(angle, lim.minAngle, lim.maxAngle)
 		return restRot.Mul(math3d.QuatFromAxisAngle(axis, clamped)).Norm()
 	}
 
@@ -1191,9 +1219,7 @@ func (fp *FootPlacement) bind(rig *Rig) {
 		if idx, ok := rig.BoneIndex(fp.Pelvis); ok {
 			fp.pelvisIdx = idx
 		}
-	} else if len(fp.feet) > 0 {
-		// Infer pelvis as the parent of the first bound leg's upper bone (or
-		// highest shared ancestor if upper bone is already a root).
+	} else if len(fp.feet) == 1 {
 		f0 := fp.feet[0]
 		if f0.upperIdx >= 0 {
 			if p := rig.Parent(f0.upperIdx); p >= 0 {
@@ -1203,6 +1229,33 @@ func (fp *FootPlacement) bind(rig *Rig) {
 			}
 		} else if f0.lowerIdx >= 0 {
 			fp.pelvisIdx = f0.lowerIdx
+		}
+	} else if len(fp.feet) > 1 {
+		// Find the lowest common ancestor of all configured feet so multi-foot
+		// rigs share one pelvis bone and disconnected multi-root legs do not
+		// shift only a single leg root.
+		f0 := fp.feet[0]
+		cand := -1
+		switch {
+		case f0.upperIdx >= 0:
+			cand = rig.Parent(f0.upperIdx)
+		case f0.lowerIdx >= 0:
+			cand = rig.Parent(f0.lowerIdx)
+		default:
+			cand = rig.Parent(f0.footIdx)
+		}
+		for cur := cand; cur >= 0; cur = rig.Parent(cur) {
+			common := true
+			for i := 1; i < len(fp.feet); i++ {
+				if !rig.IsDescendant(cur, fp.feet[i].footIdx) {
+					common = false
+					break
+				}
+			}
+			if common {
+				fp.pelvisIdx = cur
+				break
+			}
 		}
 	}
 }
@@ -1279,7 +1332,7 @@ func (fp *FootPlacement) Apply(pose *Pose, ctx *ModifierContext) {
 
 	// Pass 2: shift pelvis along world Up so the lowest hitting foot stays
 	// reachable without over-extending, and raised steps lift the character.
-	if fp.pelvisIdx >= 0 && fp.pelvisIdx < len(pose.Joints) {
+	if fp.pelvisIdx >= 0 && fp.pelvisIdx < len(pose.Joints) && pose.Joints[fp.pelvisIdx].Pos.IsFinite() {
 		pelvisDelta := math3d.Clamp(minDeltaY, -maxPelvis, maxPelvis)
 		if math.Abs(float64(pelvisDelta)) > 1e-6 {
 			shiftWorld := up.Scale(pelvisDelta)
@@ -1341,4 +1394,26 @@ func clampQuatAngle(q math3d.Quat, maxAngle float32) math3d.Quat {
 		return q
 	}
 	return math3d.QuatFromAxisAngle(v.Scale(1/sinHalf), maxAngle)
+}
+
+func clampAngleOnCircle(angle, minA, maxA float32) float32 {
+	if angle >= minA && angle <= maxA {
+		return angle
+	}
+	dMin := math.Abs(wrapPi(float64(angle) - float64(minA)))
+	dMax := math.Abs(wrapPi(float64(angle) - float64(maxA)))
+	if dMin <= dMax {
+		return minA
+	}
+	return maxA
+}
+
+func wrapPi(a float64) float64 {
+	for a > math.Pi {
+		a -= 2 * math.Pi
+	}
+	for a < -math.Pi {
+		a += 2 * math.Pi
+	}
+	return a
 }

@@ -21,6 +21,13 @@ import (
 func SolveTwoBoneIK(root, mid, end, target, pole math3d.Vec3) (newMid, newEnd math3d.Vec3, rootRot, midRot math3d.Quat) {
 	const eps = 1e-6
 
+	if !root.IsFinite() || !mid.IsFinite() || !end.IsFinite() || !target.IsFinite() {
+		return mid, end, math3d.QuatIdentity(), math3d.QuatIdentity()
+	}
+	if !pole.IsFinite() {
+		pole = mid
+	}
+
 	upperVec := mid.Sub(root)
 	lowerVec := end.Sub(mid)
 	l1 := upperVec.Len()
@@ -129,6 +136,11 @@ func solveFABRIKInto(out []math3d.Vec3, lengths []float32, fallbackDirs []math3d
 	if n <= 1 || !target.IsFinite() {
 		return
 	}
+	for i := range n {
+		if !out[i].IsFinite() {
+			return
+		}
+	}
 	if iterations <= 0 {
 		iterations = 10
 	}
@@ -231,6 +243,11 @@ func SolveCCD(joints []math3d.Vec3, target math3d.Vec3, iterations int, toleranc
 	copy(out, joints)
 	if n == 1 || !target.IsFinite() {
 		return out
+	}
+	for i := range n {
+		if !out[i].IsFinite() {
+			return out
+		}
 	}
 
 	if iterations <= 0 {

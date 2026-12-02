@@ -162,6 +162,35 @@ func TestRigValidation(t *testing.T) {
 	if _, err := anim3d.NewRigFromBones([]anim3d.BoneDesc{{Name: "A", Parent: 5}}); err == nil {
 		t.Fatal("out-of-range parent succeeded, want error")
 	}
+
+	// Disconnected multi-root skeleton with child listed before parent, non-unit
+	// rest rotation, zero scale, and duplicate bone names.
+	multiRig, err := anim3d.NewRigFromBones([]anim3d.BoneDesc{
+		{Name: "ChildA", Parent: 1, Rest: math3d.Transform{Pos: math3d.Vec3{Y: 1}, Rot: math3d.Quat{W: 3}, Scale: math3d.Vec3{}}},
+		{Name: "RootA", Parent: -1, Rest: math3d.Transform{Pos: math3d.Vec3{X: 2}}},
+		{Name: "RootB", Parent: -1, Rest: math3d.Transform{Pos: math3d.Vec3{X: -2}}},
+		{Name: "RootA", Parent: 2, Rest: math3d.Transform{Pos: math3d.Vec3{Y: 0.5}}}, // duplicate name
+	})
+	if err != nil {
+		t.Fatalf("multi-root NewRigFromBones: %v", err)
+	}
+	if idx, ok := multiRig.BoneIndex("RootA"); !ok || idx != 1 {
+		t.Fatalf("duplicate BoneIndex(RootA) = (%d, %v), want (1, true)", idx, ok)
+	}
+	childRest := multiRig.RestTransform(0)
+	if !math3d.ApproxEqual(childRest.Rot.Len(), 1, 1e-5) || childRest.Scale != math3d.Vec3One() {
+		t.Fatalf("RestTransform not sanitized: %+v", childRest)
+	}
+	// Verify topological evaluation order via FK in ModifierContext: ChildA must
+	// land at RootA + (0, 1, 0) = (2, 1, 0) even though ChildA has index 0 < 1.
+	var childWorld math3d.Vec3
+	checkStack := anim3d.NewModifierStack(multiRig, anim3d.PoseModifierFunc(func(p *anim3d.Pose, ctx *anim3d.ModifierContext) {
+		childWorld = ctx.WorldPosition(p, 0)
+	}))
+	_ = checkStack.Apply(multiRig.RestPose(), math3d.Mat4Identity())
+	if !childWorld.ApproxEqual(math3d.Vec3{X: 2, Y: 1, Z: 0}, 1e-5) {
+		t.Fatalf("child-before-parent FK WorldPosition = %v, want (2, 1, 0)", childWorld)
+	}
 }
 
 func TestModifierStackInfluence(t *testing.T) {
@@ -318,6 +347,63 @@ func TestLookAtLimitsClampYawAndPitch(t *testing.T) {
 	if !gotFwd.ApproxEqual(wantFwd, 1e-3) {
 		t.Fatalf("smoothed LookAt failed to converge: got %v, want %v", gotFwd, wantFwd)
 	}
+
+	// Frame-rate independence: one 1/30s step matches two 1/60s steps, and Reset
+	// restarts smoothing cleanly.
+	sBig := anim3d.NewModifierStack(rig, &anim3d.LookAt{Bone: "Head", Forward: math3d.Vec3Forward(), MaxYaw: 1.2, MaxPitch: 0.6, Smooth: 6})
+	sSmall := anim3d.NewModifierStack(rig, &anim3d.LookAt{Bone: "Head", Forward: math3d.Vec3Forward(), MaxYaw: 1.2, MaxPitch: 0.6, Smooth: 6})
+	sBig.SetTarget("Head", target)
+	sSmall.SetTarget("Head", target)
+	pBig := sBig.ApplyStep(base, model, 1.0/30.0).Clone()
+	_ = sSmall.ApplyStep(base, model, 1.0/60.0)
+	pSmall := sSmall.ApplyStep(base, model, 1.0/60.0).Clone()
+	if !pBig.Joints[headIdx].Rot.ApproxEqual(pSmall.Joints[headIdx].Rot, 1e-4) {
+		t.Fatalf("smoothed LookAt not frame-rate independent: 1x(1/30)=%+v vs 2x(1/60)=%+v", pBig.Joints[headIdx].Rot, pSmall.Joints[headIdx].Rot)
+	}
+	sBig.Reset()
+	pAfterReset := sBig.ApplyStep(base, model, 1.0/30.0).Clone()
+	if !pAfterReset.Joints[headIdx].Rot.ApproxEqual(pBig.Joints[headIdx].Rot, 1e-5) {
+		t.Fatalf("Reset did not restore initial smoothing state: %+v vs %+v", pAfterReset.Joints[headIdx].Rot, pBig.Joints[headIdx].Rot)
+	}
+
+	// Non-identity modelWorld + rotated parent + degenerate/NaN inputs never yield NaN.
+	rotModel := math3d.Translate(math3d.Vec3{X: 2, Y: 1, Z: -3}).Mul(math3d.RotateY(0.8)).Mul(math3d.Scale(math3d.Vec3{X: 2, Y: 2, Z: 2}))
+	chestIdx, _ := rig.BoneIndex("Chest")
+	twistedBase := rig.RestPose()
+	twistedBase.Joints[chestIdx].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), -0.5)
+	rmMats, _ := evalWorldTransforms(rig, twistedBase, rotModel)
+	rotHeadPos := worldPosOf(rmMats, headIdx)
+	rotTarget := rotHeadPos.Add(math3d.Vec3{X: 0.5, Y: 0.3, Z: -1.5})
+	rotStack := anim3d.NewModifierStack(rig, &anim3d.LookAt{Bone: "Head", Forward: math3d.Vec3Forward(), MaxYaw: 1.5, MaxPitch: 1.0})
+	rotStack.SetTarget("Head", rotTarget)
+	rotSolved := rotStack.Apply(twistedBase, rotModel)
+	_, rotRots := evalWorldTransforms(rig, rotSolved, rotModel)
+	gotRotFwd := rotRots[headIdx].RotateVec3(math3d.Vec3Forward()).Norm()
+	wantRotFwd := rotTarget.Sub(rotHeadPos).Norm()
+	if !gotRotFwd.ApproxEqual(wantRotFwd, 1e-3) {
+		t.Fatalf("LookAt under rotated modelWorld+parent: got fwd=%v, want %v", gotRotFwd, wantRotFwd)
+	}
+
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	degenStack := anim3d.NewModifierStack(rig, &anim3d.LookAt{
+		Bone:     "Head",
+		Forward:  math3d.Vec3{},
+		Up:       math3d.Vec3Forward(), // colinear with defaulted Forward
+		MaxYaw:   nan,
+		MaxPitch: inf,
+		Smooth:   nan,
+	})
+	degenStack.SetTarget("Head", headPos) // target == bonePos
+	for _, m := range []math3d.Mat4{math3d.Mat4Identity(), math3d.Scale(math3d.Vec3{X: 1, Y: 0, Z: 1})} {
+		for _, dt := range []float32{-1, nan, inf, 0} {
+			out := degenStack.ApplyStep(base, m, dt)
+			r := out.Joints[headIdx].Rot
+			if math.IsNaN(float64(r.X)) || math.IsNaN(float64(r.Y)) || math.IsNaN(float64(r.Z)) || math.IsNaN(float64(r.W)) {
+				t.Fatalf("degenerate LookAt produced NaN rotation: %+v", r)
+			}
+		}
+	}
 }
 
 func TestTwoBoneIKOnGLTFTestRig(t *testing.T) {
@@ -354,7 +440,7 @@ func TestTwoBoneIKOnGLTFTestRig(t *testing.T) {
 	}
 
 	stack.SetTarget("Foot.L", targetWorld)
-	solved := stack.Apply(base, model)
+	solved := stack.Apply(base, model).Clone()
 
 	mats, _ := evalWorldTransforms(rig, solved, model)
 	gotHip := worldPosOf(mats, upperIdx)
@@ -371,11 +457,45 @@ func TestTwoBoneIKOnGLTFTestRig(t *testing.T) {
 		t.Fatalf("lower leg length changed: %v", gotKnee.Dist(gotFoot))
 	}
 
+	// Verify axial twist on UpperLeg.L is preserved compared to an untwisted solve.
+	untwistedBase := rig.RestPose()
+	untwistedSolved := stack.Apply(untwistedBase, model).Clone()
+	_, rotsTwisted := evalWorldTransforms(rig, solved, model)
+	_, rotsUntwisted := evalWorldTransforms(rig, untwistedSolved, model)
+	relTwist := rotsUntwisted[upperIdx].Inverse().Mul(rotsTwisted[upperIdx]).Norm()
+	wantTwist := math3d.QuatFromAxisAngle(math3d.Vec3Up(), 0.35)
+	if !relTwist.ApproxEqual(wantTwist, 1e-4) {
+		t.Fatalf("TwoBoneIK did not preserve axial twist: got rel=%+v, want %+v", relTwist, wantTwist)
+	}
+
 	// Knee should bend toward Knee.L (character -Z forward direction).
 	charFwd := model.TransformDir(math3d.Vec3Forward()).Norm()
 	midChord := gotHip.Add(gotFoot).Scale(0.5)
 	if gotKnee.Sub(midChord).Dot(charFwd) <= 0 {
 		t.Fatalf("knee bent away from PoleBone Knee.L: knee=%v midChord=%v fwd=%v", gotKnee, midChord, charFwd)
+	}
+
+	// Collinear pole target and target == hip produce finite bone-length-preserving pose.
+	stack.SetPoleTarget("Foot.L", targetWorld)
+	colPole := stack.Apply(base, model).Clone()
+	cpMats, _ := evalWorldTransforms(rig, colPole, model)
+	if d := worldPosOf(cpMats, footIdx).Dist(targetWorld); d > 1e-3 {
+		t.Fatalf("collinear pole TwoBoneIK missed target: dist=%v", d)
+	}
+	stack.ClearPoleTarget("Foot.L")
+	stack.SetTarget("Foot.L", hipPos)
+	folded := stack.Apply(base, model).Clone()
+	fMats, _ := evalWorldTransforms(rig, folded, model)
+	if !math3d.ApproxEqual(worldPosOf(fMats, upperIdx).Dist(worldPosOf(fMats, lowerIdx)), 0.5, 1e-4) ||
+		!math3d.ApproxEqual(worldPosOf(fMats, lowerIdx).Dist(worldPosOf(fMats, footIdx)), 0.5, 1e-4) {
+		t.Fatalf("target==hip changed bone lengths")
+	}
+
+	// Direct SolveTwoBoneIK with NaN target/pole stays finite.
+	nanV := math3d.Vec3{X: float32(math.NaN())}
+	nm, ne, rr, mr := anim3d.SolveTwoBoneIK(math3d.Vec3{}, math3d.Vec3{Y: -1}, math3d.Vec3{Y: -2}, nanV, nanV)
+	if !nm.IsFinite() || !ne.IsFinite() || math.IsNaN(float64(rr.W)) || math.IsNaN(float64(mr.W)) {
+		t.Fatalf("SolveTwoBoneIK produced NaN on non-finite input")
 	}
 
 	// Unreachable target clamps cleanly without NaN and stretches along hip->target.
@@ -516,7 +636,63 @@ func TestChainIKCCDWithJointLimits(t *testing.T) {
 		}
 	}
 
-	// 3. FABRIK solver mode reaches a reachable target accurately.
+	// 2b. Hinge wrap-around across ±pi: Forearm.R with hinge [0, 2.6] bent to 2.4 rad
+	// and pulled past pi must clamp at 2.6 rad instead of snapping to 0.
+	wrapStack := anim3d.NewModifierStack(rig, &anim3d.ChainIK{
+		Root:       "UpperArm.R",
+		Tip:        "Hand.R",
+		Solver:     anim3d.CCD,
+		Iterations: 1,
+		Tolerance:  1e-4,
+		Limits: []anim3d.JointLimit{
+			{Bone: "Forearm.R", Axis: math3d.Vec3{Z: 1}, MinAngle: 0, MaxAngle: 2.6},
+			{Bone: "UpperArm.R", Axis: math3d.Vec3{Z: 1}, MinAngle: 0, MaxAngle: 0}, // lock upper arm
+		},
+	})
+	bentBase := rig.RestPose()
+	bentBase.Joints[forearmIdx].Rot = math3d.QuatFromAxisAngle(math3d.Vec3{Z: 1}, 2.4)
+	bentMats, _ := evalWorldTransforms(rig, bentBase, model)
+	forearmPos := worldPosOf(bentMats, forearmIdx)
+	// Place target at angle +3.3 rad (-2.98 rad wrapped) from +X around +Z.
+	wrapTarget := forearmPos.Add(math3d.Vec3{X: float32(math.Cos(3.3)) * 0.35, Y: float32(math.Sin(3.3)) * 0.35})
+	wrapStack.SetTarget("Hand.R", wrapTarget)
+	wrapSolved := wrapStack.Apply(bentBase, model)
+	relWrap := rig.RestTransform(forearmIdx).Rot.Inverse().Mul(wrapSolved.Joints[forearmIdx].Rot).Norm()
+	if relWrap.W < 0 {
+		relWrap = math3d.Quat{X: -relWrap.X, Y: -relWrap.Y, Z: -relWrap.Z, W: -relWrap.W}
+	}
+	wrapAngle := 2 * float32(math.Atan2(float64(relWrap.Z), float64(relWrap.W)))
+	if !math3d.ApproxEqual(wrapAngle, 2.6, 1e-3) {
+		t.Fatalf("hinge wrap-around across pi snapped to %v, want clamped at 2.6", wrapAngle)
+	}
+
+	// 2c. Blended influence (0.5) never exceeds cone or hinge JointLimits from rest.
+	stack.SetInfluence(0, 0.5)
+	hingeStack.SetInfluence(0, 0.5)
+	for _, target := range targets {
+		stack.SetTarget("Hand.R", target)
+		blended := stack.Apply(base, model)
+		if a := quatAngleBetween(rig.RestTransform(forearmIdx).Rot, blended.Joints[forearmIdx].Rot); a > maxA+1e-4 {
+			t.Errorf("blended cone limit exceeded: %v > %v", a, maxA)
+		}
+		hingeStack.SetTarget("Hand.R", target)
+		blendedH := hingeStack.Apply(base, model)
+		relH := rig.RestTransform(forearmIdx).Rot.Inverse().Mul(blendedH.Joints[forearmIdx].Rot).Norm()
+		if relH.W < 0 {
+			relH = math3d.Quat{X: -relH.X, Y: -relH.Y, Z: -relH.Z, W: -relH.W}
+		}
+		if math.Abs(float64(relH.X)) > 1e-4 || math.Abs(float64(relH.Y)) > 1e-4 {
+			t.Errorf("blended hinge limit leaked off-axis rotation: %+v", relH)
+		}
+		sa := 2 * float32(math.Atan2(float64(relH.Z), float64(relH.W)))
+		if sa < -1e-4 || sa > 1.2+1e-4 {
+			t.Errorf("blended hinge angle %v outside [0, 1.2]", sa)
+		}
+	}
+	stack.SetInfluence(0, 1)
+	hingeStack.SetInfluence(0, 1)
+
+	// 3. FABRIK solver mode reaches a reachable target accurately and respects limits.
 	fabrikStack := anim3d.NewModifierStack(rig, &anim3d.ChainIK{
 		Root:       "Spine",
 		Tip:        "Hand.R",
@@ -530,6 +706,23 @@ func TestChainIKCCDWithJointLimits(t *testing.T) {
 	fabMats, _ := evalWorldTransforms(rig, fabPose, model)
 	if d := worldPosOf(fabMats, handIdx).Dist(reachTarget); d > 1e-2 {
 		t.Fatalf("ChainIK FABRIK missed reachable target: dist=%v", d)
+	}
+
+	fabLimStack := anim3d.NewModifierStack(rig, &anim3d.ChainIK{
+		Root:       "Spine",
+		Tip:        "Hand.R",
+		Solver:     anim3d.FABRIK,
+		Iterations: 15,
+		Limits: []anim3d.JointLimit{
+			{Bone: "Forearm.R", MinAngle: 0.9, MaxAngle: 0.4}, // intentionally reversed
+		},
+	})
+	overBent := rig.RestPose()
+	overBent.Joints[forearmIdx].Rot = math3d.QuatFromAxisAngle(math3d.Vec3{Z: 1}, 2.0)
+	fabLimStack.SetTarget("Hand.R", reachTarget)
+	fabLimPose := fabLimStack.Apply(overBent, model)
+	if a := quatAngleBetween(rig.RestTransform(forearmIdx).Rot, fabLimPose.Joints[forearmIdx].Rot); a < 0.4-1e-3 || a > 0.9+1e-3 {
+		t.Fatalf("FABRIK limit angle = %v, want in [0.4, 0.9]", a)
 	}
 }
 
@@ -612,6 +805,94 @@ func TestFootPlacement(t *testing.T) {
 		if missed.Joints[i] != base.Joints[i] {
 			t.Fatalf("ray miss changed joint %d", i)
 		}
+	}
+
+	// Case 4: Partial hit (left hits with non-unit/downward normal, right misses),
+	// plus nil RayFunc, zero normal, and over-extended leg clamp.
+	partialStack := anim3d.NewModifierStack(rig, &anim3d.FootPlacement{
+		Pelvis: "Hips",
+		Feet: []anim3d.FootConfig{
+			{Foot: "Foot.L", PoleBone: "Knee.L"},
+			{Foot: "Foot.R", PoleBone: "Knee.R"},
+		},
+		Ray: func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+			if from.X < 0 {
+				// Non-unit inverted normal (0, -5, 0) should flip to (0, 1, 0).
+				return math3d.Vec3{X: from.X, Y: 0.15, Z: from.Z}, math3d.Vec3{Y: -5}, true
+			}
+			return math3d.Vec3{}, math3d.Vec3{}, false
+		},
+	})
+	partial := partialStack.Apply(base, math3d.Mat4Identity()).Clone()
+	pMats, _ := evalWorldTransforms(rig, partial, math3d.Mat4Identity())
+	if !math3d.ApproxEqual(worldPosOf(pMats, hipsIdx).Y, 1.15, 1e-3) {
+		t.Fatalf("partial hit pelvis Y = %v, want 1.15", worldPosOf(pMats, hipsIdx).Y)
+	}
+	upperRIdx, _ := rig.BoneIndex("UpperLeg.R")
+	lowerRIdx, _ := rig.BoneIndex("LowerLeg.R")
+	if partial.Joints[upperRIdx].Rot != base.Joints[upperRIdx].Rot || partial.Joints[lowerRIdx].Rot != base.Joints[lowerRIdx].Rot {
+		t.Fatal("missing foot's leg rotations were modified on partial hit")
+	}
+
+	// Nil Ray and zero normal leave pose untouched.
+	nilRayStack := anim3d.NewModifierStack(rig, &anim3d.FootPlacement{Foot: "Foot.L"})
+	if got := nilRayStack.Apply(base, math3d.Mat4Identity()); got.Joints[hipsIdx] != base.Joints[hipsIdx] {
+		t.Fatal("nil Ray modified pose")
+	}
+	zeroNormStack := anim3d.NewModifierStack(rig, &anim3d.FootPlacement{
+		Foot: "Foot.L",
+		Ray: func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+			return math3d.Vec3{X: from.X, Y: 0.2, Z: from.Z}, math3d.Vec3{}, true
+		},
+	})
+	if got := zeroNormStack.Apply(base, math3d.Mat4Identity()); got.Joints[hipsIdx] != base.Joints[hipsIdx] {
+		t.Fatal("zero normal modified pose")
+	}
+
+	// Over-extended drop: pelvis clamps to -MaxPelvisOffset and leg preserves exact bone lengths.
+	dropStack := anim3d.NewModifierStack(rig, &anim3d.FootPlacement{
+		Pelvis:          "Hips",
+		Foot:            "Foot.L",
+		PoleBone:        "Knee.L",
+		RayDown:         2.0,
+		MaxPelvisOffset: 0.3,
+		Ray: func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+			return math3d.Vec3{X: from.X, Y: -1.5, Z: from.Z}, math3d.Vec3Up(), true
+		},
+	})
+	dropped := dropStack.Apply(base, math3d.Mat4Identity()).Clone()
+	dMats, _ := evalWorldTransforms(rig, dropped, math3d.Mat4Identity())
+	if !math3d.ApproxEqual(worldPosOf(dMats, hipsIdx).Y, 0.7, 1e-3) {
+		t.Fatalf("over-extended pelvis Y = %v, want 0.7 (clamped by MaxPelvisOffset=0.3)", worldPosOf(dMats, hipsIdx).Y)
+	}
+	upperLIdx, _ := rig.BoneIndex("UpperLeg.L")
+	lowerLIdx, _ := rig.BoneIndex("LowerLeg.L")
+	if !math3d.ApproxEqual(worldPosOf(dMats, upperLIdx).Dist(worldPosOf(dMats, lowerLIdx)), 0.5, 1e-4) ||
+		!math3d.ApproxEqual(worldPosOf(dMats, lowerLIdx).Dist(worldPosOf(dMats, footLIdx)), 0.5, 1e-4) {
+		t.Fatal("over-extended foot placement stretched leg bones")
+	}
+
+	// Disconnected multi-root legs without explicit Pelvis do not shift only leg 0.
+	disconnRig, err := anim3d.NewRigFromBones([]anim3d.BoneDesc{
+		{Name: "Upper.L", Parent: -1, Rest: math3d.Transform{Pos: math3d.Vec3{X: -0.2, Y: 1.0}}},
+		{Name: "Lower.L", Parent: 0, Rest: math3d.Transform{Pos: math3d.Vec3{Y: -0.5}}},
+		{Name: "Foot.L", Parent: 1, Rest: math3d.Transform{Pos: math3d.Vec3{Y: -0.5}}},
+		{Name: "Upper.R", Parent: -1, Rest: math3d.Transform{Pos: math3d.Vec3{X: 0.2, Y: 1.0}}},
+		{Name: "Lower.R", Parent: 3, Rest: math3d.Transform{Pos: math3d.Vec3{Y: -0.5}}},
+		{Name: "Foot.R", Parent: 4, Rest: math3d.Transform{Pos: math3d.Vec3{Y: -0.5}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disconnStack := anim3d.NewModifierStack(disconnRig, &anim3d.FootPlacement{
+		Feet: []anim3d.FootConfig{{Foot: "Foot.L"}, {Foot: "Foot.R"}},
+		Ray: func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+			return math3d.Vec3{X: from.X, Y: 0.2, Z: from.Z}, math3d.Vec3Up(), true
+		},
+	})
+	disconnPose := disconnStack.Apply(disconnRig.RestPose(), math3d.Mat4Identity())
+	if disconnPose.Joints[0].Pos.Y != 1.0 || disconnPose.Joints[3].Pos.Y != 1.0 {
+		t.Fatalf("disconnected multi-root legs shifted asymmetric hip: L=%v R=%v", disconnPose.Joints[0].Pos.Y, disconnPose.Joints[3].Pos.Y)
 	}
 }
 

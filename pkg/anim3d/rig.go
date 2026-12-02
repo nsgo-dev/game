@@ -27,14 +27,11 @@ type BoneDesc struct {
 // NewRig, aligning directly with Pose.Joints from ClipFromGLTF, StateMachine,
 // LayerStack, Player, and Graph.
 type Rig struct {
-	parents       []int
-	evalOrder     []int
-	names         []string
-	restLocal     []math3d.Transform
-	restMatrix    []math3d.Mat4
-	restHasMatrix []bool
-	nameToIndex   map[string]int
-	skinJoints    []int
+	parents     []int
+	evalOrder   []int
+	names       []string
+	restLocal   []math3d.Transform
+	nameToIndex map[string]int
 }
 
 // NewRig builds a Rig from doc's node hierarchy and skinIndex.
@@ -55,7 +52,6 @@ func NewRig(doc *gltf.Document, skinIndex int) (*Rig, error) {
 		return nil, err
 	}
 
-	var skinJoints []int
 	nameToIndex := make(map[string]int)
 
 	if len(doc.Skins) > 0 {
@@ -80,12 +76,10 @@ func NewRig(doc *gltf.Document, skinIndex int) (*Rig, error) {
 				return nil, err
 			}
 		}
-		skinJoints = make([]int, len(skin.Joints))
-		for i, j := range skin.Joints {
+		for _, j := range skin.Joints {
 			if err := addSkinNode(j); err != nil {
 				return nil, err
 			}
-			skinJoints[i] = j
 		}
 	} else {
 		if skinIndex != 0 {
@@ -103,8 +97,6 @@ func NewRig(doc *gltf.Document, skinIndex int) (*Rig, error) {
 
 	names := make([]string, n)
 	restLocal := make([]math3d.Transform, n)
-	restMatrix := make([]math3d.Mat4, n)
-	restHasMatrix := make([]bool, n)
 
 	for i := range doc.Nodes {
 		node := &doc.Nodes[i]
@@ -115,26 +107,19 @@ func NewRig(doc *gltf.Document, skinIndex int) (*Rig, error) {
 			Scale: node.Scale,
 		})
 		if node.HasMatrix {
-			restHasMatrix[i] = true
-			restMatrix[i] = node.LocalMatrix
 			if pos, rot, scale, ok := node.LocalMatrix.Decompose(); ok {
 				tr = sanitizeTransform(math3d.Transform{Pos: pos, Rot: rot, Scale: scale})
 			}
-		} else {
-			restMatrix[i] = tr.ToMat4()
 		}
 		restLocal[i] = tr
 	}
 
 	return &Rig{
-		parents:       parents,
-		evalOrder:     evalOrder,
-		names:         names,
-		restLocal:     restLocal,
-		restMatrix:    restMatrix,
-		restHasMatrix: restHasMatrix,
-		nameToIndex:   nameToIndex,
-		skinJoints:    skinJoints,
+		parents:     parents,
+		evalOrder:   evalOrder,
+		names:       names,
+		restLocal:   restLocal,
+		nameToIndex: nameToIndex,
 	}, nil
 }
 
@@ -193,8 +178,6 @@ func NewRigFromBones(bones []BoneDesc) (*Rig, error) {
 
 	names := make([]string, n)
 	restLocal := make([]math3d.Transform, n)
-	restMatrix := make([]math3d.Mat4, n)
-	restHasMatrix := make([]bool, n)
 	nameToIndex := make(map[string]int, n)
 	for i, b := range bones {
 		names[i] = b.Name
@@ -203,19 +186,15 @@ func NewRigFromBones(bones []BoneDesc) (*Rig, error) {
 				nameToIndex[b.Name] = i
 			}
 		}
-		tr := sanitizeTransform(b.Rest)
-		restLocal[i] = tr
-		restMatrix[i] = tr.ToMat4()
+		restLocal[i] = sanitizeTransform(b.Rest)
 	}
 
 	return &Rig{
-		parents:       parents,
-		evalOrder:     evalOrder,
-		names:         names,
-		restLocal:     restLocal,
-		restMatrix:    restMatrix,
-		restHasMatrix: restHasMatrix,
-		nameToIndex:   nameToIndex,
+		parents:     parents,
+		evalOrder:   evalOrder,
+		names:       names,
+		restLocal:   restLocal,
+		nameToIndex: nameToIndex,
 	}, nil
 }
 

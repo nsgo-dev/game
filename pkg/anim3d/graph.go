@@ -621,53 +621,64 @@ func (g *Graph) buildModifiers(
 
 		case d.FootPlacement != nil:
 			fpDef := d.FootPlacement
+			validateFootChain := func(prefix, foot, upper, lower, pole string) error {
+				footIdx, upperIdx, lowerIdx := -1, -1, -1
+				var err error
+				if foot != "" {
+					if footIdx, err = resolveBone(foot, prefix+".foot"); err != nil {
+						return err
+					}
+				}
+				if upper != "" {
+					if upperIdx, err = resolveBone(upper, prefix+".upperLeg"); err != nil {
+						return err
+					}
+				}
+				if lower != "" {
+					if lowerIdx, err = resolveBone(lower, prefix+".lowerLeg"); err != nil {
+						return err
+					}
+				}
+				if pole != "" {
+					if _, err = resolveBone(pole, prefix+".poleBone"); err != nil {
+						return err
+					}
+				}
+				if footIdx >= 0 {
+					effLower := lowerIdx
+					if effLower < 0 {
+						effLower = rig.Parent(footIdx)
+					}
+					if lowerIdx >= 0 && !rig.IsDescendant(lowerIdx, footIdx) {
+						return loaderr.Errorf(prefix+".lowerLeg", "set lowerLeg to an ancestor of foot in the skeleton", "anim3d: animgraph footPlacement foot %q is not a descendant of lowerLeg %q", foot, lower)
+					}
+					if upperIdx >= 0 {
+						if effLower >= 0 {
+							if !rig.IsDescendant(upperIdx, effLower) {
+								return loaderr.Errorf(prefix+".upperLeg", "set upperLeg to an ancestor of lowerLeg in the skeleton", "anim3d: animgraph footPlacement lowerLeg %q is not a descendant of upperLeg %q", rig.BoneName(effLower), upper)
+							}
+						} else if !rig.IsDescendant(upperIdx, footIdx) {
+							return loaderr.Errorf(prefix+".upperLeg", "set upperLeg to an ancestor of foot in the skeleton", "anim3d: animgraph footPlacement foot %q is not a descendant of upperLeg %q", foot, upper)
+						}
+					}
+				}
+				return nil
+			}
 			if fpDef.Pelvis != "" {
 				if _, err := resolveBone(fpDef.Pelvis, mPath+".footPlacement.pelvis"); err != nil {
 					return err
 				}
 			}
-			if fpDef.Foot != "" {
-				if _, err := resolveBone(fpDef.Foot, mPath+".footPlacement.foot"); err != nil {
-					return err
-				}
-			}
-			if fpDef.UpperLeg != "" {
-				if _, err := resolveBone(fpDef.UpperLeg, mPath+".footPlacement.upperLeg"); err != nil {
-					return err
-				}
-			}
-			if fpDef.LowerLeg != "" {
-				if _, err := resolveBone(fpDef.LowerLeg, mPath+".footPlacement.lowerLeg"); err != nil {
-					return err
-				}
-			}
-			if fpDef.PoleBone != "" {
-				if _, err := resolveBone(fpDef.PoleBone, mPath+".footPlacement.poleBone"); err != nil {
-					return err
-				}
+			if err := validateFootChain(mPath+".footPlacement", fpDef.Foot, fpDef.UpperLeg, fpDef.LowerLeg, fpDef.PoleBone); err != nil {
+				return err
 			}
 			var feet []FootConfig
 			if len(fpDef.Feet) > 0 {
 				feet = make([]FootConfig, len(fpDef.Feet))
 				for j, f := range fpDef.Feet {
 					fPath := fmt.Sprintf("%s.footPlacement.feet[%d]", mPath, j)
-					if _, err := resolveBone(f.Foot, fPath+".foot"); err != nil {
+					if err := validateFootChain(fPath, f.Foot, f.UpperLeg, f.LowerLeg, f.PoleBone); err != nil {
 						return err
-					}
-					if f.UpperLeg != "" {
-						if _, err := resolveBone(f.UpperLeg, fPath+".upperLeg"); err != nil {
-							return err
-						}
-					}
-					if f.LowerLeg != "" {
-						if _, err := resolveBone(f.LowerLeg, fPath+".lowerLeg"); err != nil {
-							return err
-						}
-					}
-					if f.PoleBone != "" {
-						if _, err := resolveBone(f.PoleBone, fPath+".poleBone"); err != nil {
-							return err
-						}
 					}
 					feet[j] = FootConfig{
 						Foot:       f.Foot,
