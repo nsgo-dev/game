@@ -448,6 +448,9 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 			tmp.spawnSeqs[es.Index] = tmp.nextSpawnSeq
 			tmp.count++
 		}
+		if freeCap := aliveSize - tmp.count; freeCap > 0 {
+			tmp.free = make([]uint32, 0, freeCap)
+		}
 		for i := aliveSize - 1; i >= 0; i-- {
 			if tmp.states[i] != slotAlive {
 				tmp.free = append(tmp.free, uint32(i))

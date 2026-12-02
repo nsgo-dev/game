@@ -38,6 +38,7 @@ func FuzzLoadWorld(f *testing.F) {
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":0,"generation":1},{"index":1,"generation":2,"parent":0,"components":[{"type":"hp","data":{"value":5}}]}]}}`))
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":0,"generation":1,"parent":1},{"index":1,"generation":1,"parent":0}]}}`))
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":999999999,"generation":1}]}}`))
+	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":1048575,"generation":1}]}}`))
 	f.Add([]byte(`{"version":1,"data":{"entities":[]}}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(``))
