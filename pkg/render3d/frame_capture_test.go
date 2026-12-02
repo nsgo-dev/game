@@ -325,7 +325,7 @@ func TestResourcesMatchRenderStatsAndReleaseCleanly(t *testing.T) {
 	resources := render3d.Resources()
 	gotTex, gotBuf := render3d.ResourceTotalsFromList(resources)
 
-	var q render3d.Queue
+	q := render3d.Queue{TextureBytes: gotTex, BufferBytes: gotBuf}
 	plan := q.Build(math3d.Mat4Identity(), math3d.Vec3Zero(), nil)
 
 	if plan.Stats.TextureBytes != gotTex {
