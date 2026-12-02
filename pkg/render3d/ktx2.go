@@ -241,7 +241,15 @@ func uploadKTX2Levels(cx *core.Scope, dev *gpu.Device, width, height int, levels
 		}
 		dev.WriteTextureMip(tex, uint32(lvl), 0, l.Data, bytesPerRow)
 	}
-	return &GPUTexture{tex: tex, width: w, height: ht, mipLevels: uint32(len(levels)), format: format}, nil
+	gt := &GPUTexture{tex: tex, width: w, height: ht, mipLevels: uint32(len(levels)), format: format}
+	gt.trackID = trackGPUResource(cx, GPUResource{
+		Label:  label,
+		Kind:   GPUResourceTexture,
+		Bytes:  gt.ByteSize(),
+		Format: format.String(),
+		Owner:  "texture",
+	})
+	return gt, nil
 }
 
 // KTX2Sampler returns base with its filters set from the [KTX2FilterKey] of the KTX2 file in data: "nearest" sets the min, mag and mipmap filters to [gpu.FilterNearest] and turns anisotropic filtering off, which keeps pixel art sharp, and "linear" sets them to [gpu.FilterLinear]. A file without the key returns base unchanged. A file whose key/value data cannot be read, or whose filter is neither, returns an error wrapping [ErrInvalidTexture].

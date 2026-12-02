@@ -475,6 +475,10 @@ func NewMaterialDefaults(cx *core.Scope, dev *gpu.Device, opts MaterialDefaultsO
 	if err != nil {
 		return cleanup(err)
 	}
+	setGPUResourceOwner(d.whiteSRGB.trackID, "material")
+	setGPUResourceOwner(d.whiteLinear.trackID, "material")
+	setGPUResourceOwner(d.flatNormal.trackID, "material")
+	setGPUResourceOwner(d.black.trackID, "material")
 	return d, nil
 }
 
@@ -601,6 +605,7 @@ type GPUMaterial struct {
 	group    *gpu.BindGroup
 	material Material
 	scratch  [MaterialUniformSize]byte
+	trackID  uint64
 }
 
 // NewGPUMaterial validates m and creates its uniform buffer and [MaterialGroup] bind group on dev, owned by cx. Omitted textures and samplers fall back to defaults. Invalid parameters or handles return an error wrapping [ErrInvalidMaterial] before any GPU object is created.
@@ -669,10 +674,17 @@ func NewGPUMaterial(cx *core.Scope, dev *gpu.Device, defaults *MaterialDefaults,
 		return nil, err
 	}
 
+	trackID := trackGPUResource(cx, GPUResource{
+		Label: label + ".uniforms",
+		Kind:  GPUResourceBuffer,
+		Bytes: buf.Size(),
+		Owner: "material",
+	})
 	return &GPUMaterial{
 		uniforms: buf,
 		group:    bg,
 		material: m,
+		trackID:  trackID,
 	}, nil
 }
 
@@ -774,6 +786,8 @@ func (g *GPUMaterial) Close() error {
 	if g == nil {
 		return nil
 	}
+	untrackGPUResource(g.trackID)
+	g.trackID = 0
 	var err error
 	if g.group != nil {
 		err = errors.Join(err, g.group.Close())

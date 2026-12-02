@@ -3432,6 +3432,30 @@ strings:
   profiler.errorPrefix: 错误：{error}
   profiler.exportTrace: 导出追踪
   profiler.exportTraceLabel: 将已记录帧导出为 Chrome/Perfetto 追踪 JSON
+  profiler.frame.capture: 捕获帧
+  profiler.frame.captureLabel: 逐通道与逐绘制调用捕获一帧 3D 渲染
+  profiler.frame.col.format: 格式
+  profiler.frame.col.owner: 归属
+  profiler.frame.col.resource: 资源
+  profiler.frame.col.size: 大小
+  profiler.frame.empty: 点击捕获帧以查看渲染通道、绘制调用、目标预览与 GPU 资源
+  profiler.frame.noTargetImage: 未捕获通道目标预览
+  profiler.frame.passMeta: '{draws} 次绘制 · {tris}△'
+  profiler.frame.passesTitle: 通道与绘制 · {passes} 通道 / {draws} 绘制
+  profiler.frame.regionLabel: 3D 帧调试器
+  profiler.frame.resourcesSummary: 纹理 {tex} · 缓冲 {buf}
+  profiler.frame.resourcesTitle: GPU 资源 · {count}
+  profiler.frame.scrubAll: 全部 {total} 次绘制
+  profiler.frame.scrubAllBtn: 全部
+  profiler.frame.scrubAllLabel: 完整绘制当前捕获帧
+  profiler.frame.scrubCount: 绘制至第 {current} / {total} 次
+  profiler.frame.scrubNextLabel: 前进一步绘制调用
+  profiler.frame.scrubPrevLabel: 回退一步绘制调用
+  profiler.frame.selectDrawHint: 选择一条绘制调用以查看着色器、管线、混合与深度状态
+  profiler.frame.selectDrawLabel: 绘制至第 {index} 次 {object}
+  profiler.frame.selectPassLabel: 检查通道 {pass}
+  profiler.frame.targetImageLabel: 通道 {pass} 的渲染目标预览
+  profiler.frame.targetTitle: 通道目标
   profiler.gpu.boundCPU: CPU 瓶颈
   profiler.gpu.boundGPU: GPU 瓶颈
   profiler.gpu.disconnected: 连接正在运行的游戏或点击运行以查看 GPU 通道
@@ -3468,6 +3492,7 @@ strings:
   profiler.metric.allocsGC: 分配与 GC
   profiler.metric.fps: FPS
   profiler.metric.frame: 帧耗时
+  profiler.metric.frameDebug: 帧调试
   profiler.metric.gpu: GPU
   profiler.metric.memory: 内存
   profiler.metric.monitors: 监视器

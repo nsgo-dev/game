@@ -575,6 +575,7 @@ type DirectionalShadowMap struct {
 	casterSlot    uint32
 	uniformBytes  [ShadowUniformSize]byte
 	casterScratch [ShadowCasterUniformSize]byte
+	tracked       trackedResourceSet
 }
 
 // NewDirectionalShadowMap validates opts and allocates all GPU resources for directional shadow mapping on dev, scoped to cx. Invalid options return an error wrapping [ErrInvalidShadow] before creating any GPU object; a nil or lost device returns [gpu.ErrDeviceLost].
@@ -780,6 +781,14 @@ func NewDirectionalShadowMap(cx *core.Scope, dev *gpu.Device, opts ShadowMapOpti
 		sm.WriteUniforms(dev, defCfg.Uniforms(lvp))
 	}
 
+	sm.tracked.addRenderTarget(cx, label+".depth", "shadow_map", res, res, gpu.FormatUndefined, gpu.FormatDepth32Float, 1)
+	if sm.casterBuf != nil {
+		sm.tracked.add(cx, GPUResource{Label: label + " casters", Kind: GPUResourceBuffer, Bytes: sm.casterBuf.Size(), Owner: "shadow_map"})
+	}
+	if sm.uniformBuf != nil {
+		sm.tracked.add(cx, GPUResource{Label: label + " uniforms", Kind: GPUResourceBuffer, Bytes: sm.uniformBuf.Size(), Owner: "shadow_map"})
+	}
+
 	ok = true
 	return sm, nil
 }
@@ -982,6 +991,7 @@ func (s *DirectionalShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPas
 	if pass == nil {
 		return nil
 	}
+	insertPassDebugMarker(pass, "render3d.shadow.directional")
 	pass.SetPipeline(s.depthPipe)
 	return pass
 }
@@ -1010,6 +1020,7 @@ func (s *DirectionalShadowMap) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.tracked.release()
 	s.passDev = nil
 	var err error
 	closeOne := func(c interface{ Close() error }) {

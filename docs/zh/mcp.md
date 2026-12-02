@@ -361,6 +361,7 @@ claude mcp add game-editor -- go tool game mcp
 | `asset_candidates` | read | 可选 `requestId` | 列出生成请求和候选项 ID。 |
 | `asset_vary` | run | `requestId`、`candidateId` | 请求候选项变体。选入项目仍由用户完成。 |
 | `game_check` | run | 无 | 运行问题面板的检查（使用编辑器组件注册表的 `assetcheck`，以及 `project.Check`，并包含编辑器中打开且未保存的文档），返回其中的可见问题，每条带文件、从 1 开始的行号、列号（可定位时）和消息。 |
+| `game_frame_capture` | read | `max_draws`、`pass`、`include_images`（均可选） | 逐通道与逐绘制调用捕获一帧 3D 渲染，返回每条绘制调用的着色器、材质、管线、混合/深度状态、三角形数、降采样通道目标 PNG 缩略图，以及与 `RenderStats` 字节总计一致的实时 `render3d.Resources()` 列表。传入 `max_draws` 可在第 N 次绘制后停止（"绘制至此处"拖动），传入 `pass` 可只附加指定（从 0 开始）通道的目标图，传入 `include_images` 为 `false` 时省略 PNG 图像内容。 |
 | `problem_propose_fix` | read | `problem`（必填）、`explanation`（必填）、`edit`（必填） | 在克隆场景上校验针对实时问题的修复建议，计算精确的 `-`/`+` YAML 差异，并在编辑器的 Agent 面板展示审查卡片（含应用修复、定位查看、忽略与提问）。绝不自动应用修复或修改任何文件——没有任何 MCP 工具会直接应用修复。 |
 | `history_list` | read | `author`（`all`、`you`、`agent`）、`limit`（1–500，默认 50）（均可选） | 读取编辑器统一的 History 时间线（按最新优先排列），包含手动编辑、智能体回合、外部 Git 重载与保存点的作者、摘要、详情、涉及文件、时间戳、变更/保留计数、未保存状态以及当前预览条目 ID。 |
 | `checkpoint_list` | read | `filter`（`all`、`you`、`agent`；默认 `all`）、`limit`（1–200，默认 50）（均可选） | 按最新优先列出最近的项目历史与保存在 `.nsgo/checkpoints` 中的持久回合检查点，包括每项的操作者、类型、标题、详情、涉及文件，以及是否持久保存和可以还原。 |

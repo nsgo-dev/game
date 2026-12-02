@@ -103,6 +103,7 @@ func ExampleServer_AddTool() {
 	// file_edit edit
 	// game_check run
 	// game_delete_file delete
+	// game_frame_capture read
 	// game_playtest run
 	// history_list read
 	// merge_abort run

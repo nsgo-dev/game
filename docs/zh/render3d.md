@@ -1535,3 +1535,14 @@ textBatch.Draw(pass)
 ## 程序化与物理天空
 
 天空文档除 `color`、`gradient` 与 `hdr` 外还支持 `procedural` 与 `physical` 类型，可设置 `top`（CSS 颜色，其他类型会拒绝）、`horizonCurve`、`rotation`、`update`（`automatic`、`incremental`、`everyFrame`）、`radianceSize`（取值 `[16, 2048]`）与 `sunDiskScale`。解析时会拒绝未知的更新模式、超出范围的尺寸以及负数或非有限值。场景格式为天空烘焙器记录这些天空；`scenemodel` 目前尚不为它们绘制天空或生成基于图像的光照。
+
+## GPU 调试分组、帧捕获与实时资源列表
+
+`render3d` 的每个渲染通道与绘制分组都会通过 NSGo GPU 调试分组（`PushDebugGroup`/`PopDebugGroup`）打标，让 Xcode、RenderDoc 与 WebGPU 抓帧清晰区分阴影、天空盒、不透明/透明几何体、多视口与后处理阶段，且在发布构建中零运行时开销。
+
+将 `*render3d.FrameCapture` 附加到 `ViewportRenderer.SetFrameCapture`、`PostStack3D.SetFrameCapture` 或 `scenemodel.Renderer.SetFrameCapture`（或直接调用 `scenemodel.Renderer.CaptureFrame`）即可逐通道、逐绘制捕获单帧：
+
+- `FrameCapture.Arm(FrameCaptureOptions{MaxDraws: k})` 会记录每个通道（`CapturedPass`）及每条绘制调用（`CapturedDraw`：对象 ID/名称、网格、材质、着色器、关键字、管线键、混合与深度状态、实例数与三角形数）；当 `k > 0` 时在第 `k` 次绘制后停止执行（"绘制至此处"）。
+- `FrameCapture.FinishFrame(dev)` 会通过 `Device.ReadTexture` 回读缩小的通道目标 PNG 缩略图（支持普通颜色、HDR float16 与 depth32 深度图）并快照 `render3d.Resources()`。
+- `render3d.Resources()` 按 `Bytes` 降序确定性返回所有存活的 GPU 纹理与缓冲（含 `Label`、`Kind`、`Bytes`、`Format` 与 `Owner`）。未手动覆盖时，`Queue.Build` 与 `Queue.BuildWithOcclusion` 会直接用同一套实时总计（`ResourceTotals()`）填充 `RenderStats.TextureBytes` 与 `RenderStats.BufferBytes`。
+- 在 `-tags release` 构建下，`FrameCapture` 编译为零开销空操作（`FrameCaptureEnabled() == false`）。编辑器性能分析器的帧调试标签与 `game_frame_capture` MCP 工具见 [gamedebug](gamedebug.md)。

@@ -3432,6 +3432,30 @@ strings:
   profiler.errorPrefix: 'err: {error}'
   profiler.exportTrace: Export Trace
   profiler.exportTraceLabel: Export recorded frames as Chrome/Perfetto trace JSON
+  profiler.frame.capture: Capture Frame
+  profiler.frame.captureLabel: Capture one 3D frame pass by pass and draw by draw
+  profiler.frame.col.format: FORMAT
+  profiler.frame.col.owner: OWNER
+  profiler.frame.col.resource: RESOURCE
+  profiler.frame.col.size: SIZE
+  profiler.frame.empty: Press Capture Frame to inspect passes, draws, target previews and GPU resources
+  profiler.frame.noTargetImage: No pass target preview captured
+  profiler.frame.passMeta: '{draws} draws · {tris}△'
+  profiler.frame.passesTitle: PASSES & DRAWS · {passes}p / {draws}d
+  profiler.frame.regionLabel: 3D frame debugger
+  profiler.frame.resourcesSummary: Tex {tex} · Buf {buf}
+  profiler.frame.resourcesTitle: GPU RESOURCES · {count}
+  profiler.frame.scrubAll: All {total} draws
+  profiler.frame.scrubAllBtn: All
+  profiler.frame.scrubAllLabel: Draw the full captured frame
+  profiler.frame.scrubCount: Draw {current} / {total}
+  profiler.frame.scrubNextLabel: Step forward one draw call
+  profiler.frame.scrubPrevLabel: Step back one draw call
+  profiler.frame.selectDrawHint: Select a draw to inspect its shader, pipeline, blend and depth state
+  profiler.frame.selectDrawLabel: 'Draw up to #{index} {object}'
+  profiler.frame.selectPassLabel: Inspect pass {pass}
+  profiler.frame.targetImageLabel: Render target preview for pass {pass}
+  profiler.frame.targetTitle: PASS TARGET
   profiler.gpu.boundCPU: CPU bound
   profiler.gpu.boundGPU: GPU bound
   profiler.gpu.disconnected: Connect a running game or press Play to inspect GPU passes
@@ -3468,6 +3492,7 @@ strings:
   profiler.metric.allocsGC: Allocs & GC
   profiler.metric.fps: FPS
   profiler.metric.frame: Frame
+  profiler.metric.frameDebug: Frame Debug
   profiler.metric.gpu: GPU
   profiler.metric.memory: Memory
   profiler.metric.monitors: Monitors

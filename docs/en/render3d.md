@@ -1535,3 +1535,14 @@ Environment documents can set `adjustments` (brightness, contrast, saturation an
 ## Procedural and physical skies
 
 Sky documents accept `procedural` and `physical` kinds besides `color`, `gradient` and `hdr`, with `top` (a CSS color, refused on other kinds), `horizonCurve`, `rotation`, `update` (`automatic`, `incremental`, `everyFrame`), `radianceSize` (in `[16, 2048]`) and `sunDiskScale`. Parsing refuses unknown update modes, out-of-range sizes and negative or non-finite values. The scene format records these skies for sky bakers; `scenemodel` draws no sky and no image-based lighting for them yet.
+
+## GPU debug groups, frame capture and live resources
+
+Every `render3d` pass and draw group pushes labeled NSGo GPU debug groups (`PushDebugGroup`/`PopDebugGroup`) so Xcode, RenderDoc and WebGPU captures identify shadow passes, skybox, opaque/transparent geometry, viewports and post-processing stages without runtime overhead in release builds.
+
+Attach a `*render3d.FrameCapture` to `ViewportRenderer.SetFrameCapture`, `PostStack3D.SetFrameCapture`, or `scenemodel.Renderer.SetFrameCapture` (or call `scenemodel.Renderer.CaptureFrame`) to capture a single frame pass by pass and draw by draw:
+
+- `FrameCapture.Arm(FrameCaptureOptions{MaxDraws: k})` records every pass (`CapturedPass`) and draw (`CapturedDraw`: object ID/name, mesh, material, shader, keywords, pipeline key, blend and depth state, instance count, triangles) and stops issuing draws after `k` ("draw up to here") when `k > 0`.
+- `FrameCapture.FinishFrame(dev)` reads back reduced-size target PNG thumbnails via `Device.ReadTexture` (converting color, HDR float16 and depth32 targets cleanly) and snapshots `render3d.Resources()`.
+- `render3d.Resources()` returns all live GPU textures and buffers sorted deterministically by `Bytes` descending with `Label`, `Kind`, `Bytes`, `Format` and `Owner`. `Queue.Build` and `Queue.BuildWithOcclusion` populate `RenderStats.TextureBytes` and `RenderStats.BufferBytes` from the exact same live totals (`ResourceTotals()`) when no manual override is set.
+- Under `-tags release`, `FrameCapture` compiles to zero-cost no-ops (`FrameCaptureEnabled() == false`). See [gamedebug](gamedebug.md) for the Editor Profiler Frame Debug tab and `game_frame_capture` MCP tool.

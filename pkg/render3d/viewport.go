@@ -80,9 +80,11 @@ type RenderTexture struct {
 	height      uint32
 	colorFormat gpu.TextureFormat
 	depthFormat gpu.TextureFormat
-	sampleCount int
-	retained    bool
-	generation  uint64
+	sampleCount    int
+	retained       bool
+	generation     uint64
+	colorTrackID   uint64
+	depthTrackID   uint64
 }
 
 // NewRenderTexture validates desc and allocates an offscreen [RenderTexture] on dev, scoped to cx (nil for headless tests closed explicitly). Invalid descriptors return an error wrapping [ErrInvalidRenderTexture] before creating any GPU resource; a nil or lost device returns [gpu.ErrDeviceLost].
@@ -113,19 +115,22 @@ func NewRenderTexture(cx *core.Scope, dev *gpu.Device, desc RenderTextureDesc) (
 		disposeScope(owner)
 		return nil, err
 	}
+	colorID, depthID := trackRenderTargetAttachments(owner, label, "render_target", desc.Width, desc.Height, colorFmt, desc.DepthFormat, samples)
 	return &RenderTexture{
-		cx:          cx,
-		owner:       owner,
-		target:      target,
-		gpuTex:      wrapRenderTargetSampleTexture(target, desc.Width, desc.Height, colorFmt),
-		label:       label,
-		width:       desc.Width,
-		height:      desc.Height,
-		colorFormat: colorFmt,
-		depthFormat: desc.DepthFormat,
-		sampleCount: samples,
-		retained:    desc.Retained,
-		generation:  1,
+		cx:           cx,
+		owner:        owner,
+		target:       target,
+		gpuTex:       wrapRenderTargetSampleTexture(target, desc.Width, desc.Height, colorFmt),
+		label:        label,
+		width:        desc.Width,
+		height:       desc.Height,
+		colorFormat:  colorFmt,
+		depthFormat:  desc.DepthFormat,
+		sampleCount:  samples,
+		retained:     desc.Retained,
+		generation:   1,
+		colorTrackID: colorID,
+		depthTrackID: depthID,
 	}, nil
 }
 
@@ -319,11 +324,15 @@ func (rt *RenderTexture) Resize(dev *gpu.Device, width, height uint32) (bool, er
 		return false, err
 	}
 	old, oldOwner := rt.target, rt.owner
+	oldColorID, oldDepthID := rt.colorTrackID, rt.depthTrackID
 	rt.target, rt.owner = next, nextOwner
 	rt.width = width
 	rt.height = height
 	rt.gpuTex = wrapRenderTargetSampleTexture(next, width, height, rt.colorFormat)
 	rt.generation++
+	rt.colorTrackID, rt.depthTrackID = trackRenderTargetAttachments(nextOwner, rt.label, "render_target", width, height, rt.colorFormat, rt.depthFormat, rt.sampleCount)
+	untrackGPUResource(oldColorID)
+	untrackGPUResource(oldDepthID)
 	if old != nil {
 		_ = old.Close()
 	}
@@ -386,6 +395,10 @@ func (rt *RenderTexture) Close() error {
 	if rt == nil || rt.target == nil {
 		return nil
 	}
+	untrackGPUResource(rt.colorTrackID)
+	untrackGPUResource(rt.depthTrackID)
+	rt.colorTrackID = 0
+	rt.depthTrackID = 0
 	err := rt.target.Close()
 	disposeScope(rt.owner)
 	rt.owner = nil
@@ -752,11 +765,14 @@ type ViewportContext struct {
 	CameraBindGroup *gpu.BindGroup
 	// Pass is the active [gpu.RenderPass]. Do not call Pass.End(); the renderer ends passes automatically when switching targets or finishing the frame.
 	Pass *gpu.RenderPass
+	// FrameCapture is the active [FrameCapture] attached to the [ViewportRenderer] when armed for this frame, or nil when no capture is active.
+	FrameCapture *FrameCapture
 }
 
 type viewportCameraSlot struct {
-	buf   *gpu.Buffer
-	group *gpu.BindGroup
+	buf     *gpu.Buffer
+	group   *gpu.BindGroup
+	trackID uint64
 }
 
 type resolvedCameraView struct {
@@ -783,7 +799,24 @@ type ViewportRenderer struct {
 	resolved   []resolvedCameraView
 	started    []*RenderTexture
 	scratch    [CameraUniformSize]byte
+	capture    *FrameCapture
 	closed     bool
+}
+
+// SetFrameCapture attaches fc to r so that whenever fc is armed, [ViewportRenderer.RenderFrame] and [ViewportRenderer.RenderEncoder] record each render pass and pass target metadata into fc and expose fc via [ViewportContext.FrameCapture]. Passing nil detaches capture.
+func (r *ViewportRenderer) SetFrameCapture(fc *FrameCapture) {
+	if r == nil {
+		return
+	}
+	r.capture = fc
+}
+
+// FrameCapture returns the [FrameCapture] attached to r, or nil.
+func (r *ViewportRenderer) FrameCapture() *FrameCapture {
+	if r == nil {
+		return nil
+	}
+	return r.capture
 }
 
 // NewViewportRenderer creates a [ViewportRenderer] on dev scoped to cx, with a shared camera bind group layout matching [CameraGroup] and [CameraWGSL]. Pipelines rendering through the renderer list [ViewportRenderer.CameraLayout] at [CameraGroup].
@@ -852,6 +885,8 @@ func (r *ViewportRenderer) Close() error {
 		}
 	}
 	for i := range r.slots {
+		untrackGPUResource(r.slots[i].trackID)
+		r.slots[i].trackID = 0
 		if r.slots[i].group != nil {
 			record(r.slots[i].group.Close())
 		}
@@ -874,6 +909,8 @@ func (r *ViewportRenderer) RenderFrame(frame *gpu.Frame, surface SurfaceDesc, vi
 	if surface.Width <= 0 || surface.Height <= 0 {
 		surface.Width, surface.Height = frame.Size()
 	}
+	frame.PushDebugGroup("render3d.viewport")
+	defer frame.PopDebugGroup()
 	return r.renderWith(frame.Device(), surface, views, frame.BeginRenderPass, draw)
 }
 
@@ -882,6 +919,8 @@ func (r *ViewportRenderer) RenderEncoder(dev *gpu.Device, enc *gpu.Encoder, surf
 	if enc == nil {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil encoder"}
 	}
+	enc.PushDebugGroup("render3d.viewport")
+	defer enc.PopDebugGroup()
 	return r.renderWith(dev, surface, views, enc.BeginRenderPass, draw)
 }
 
@@ -891,6 +930,7 @@ func (r *ViewportRenderer) ensureSlot(dev *gpu.Device, index int) (viewportCamer
 		if s.buf.Valid() && s.group.Valid() {
 			return s, nil
 		}
+		untrackGPUResource(s.trackID)
 		if s.group != nil {
 			_ = s.group.Close()
 		}
@@ -921,7 +961,13 @@ func (r *ViewportRenderer) ensureSlot(dev *gpu.Device, index int) (viewportCamer
 		_ = buf.Close()
 		return viewportCameraSlot{}, err
 	}
-	slot := viewportCameraSlot{buf: buf, group: group}
+	trackID := trackGPUResource(r.cx, GPUResource{
+		Label: "render3d.viewport.camera",
+		Kind:  GPUResourceBuffer,
+		Bytes: CameraUniformSize,
+		Owner: "viewport",
+	})
+	slot := viewportCameraSlot{buf: buf, group: group, trackID: trackID}
 	r.slots[index] = slot
 	return slot, nil
 }
@@ -1001,6 +1047,12 @@ func (r *ViewportRenderer) renderWith(
 	}
 
 	// Phase 3: Record render passes, sharing a pass across consecutive views on the same target unless ResetDepth is set.
+	var capture *FrameCapture
+	if r.capture != nil && r.capture.Armed() {
+		capture = r.capture
+		capture.BeginFrame(surface.Width, surface.Height)
+	}
+
 	var (
 		activePass   *gpu.RenderPass
 		hasTarget    bool
@@ -1013,9 +1065,48 @@ func (r *ViewportRenderer) renderWith(
 		if activePass != nil {
 			activePass.End()
 			activePass = nil
+			if capture != nil {
+				capture.EndPass()
+			}
 		}
 	}
 	defer closePass()
+
+	recordPassBegin := func(desc gpu.RenderPassDesc, target *RenderTexture) {
+		if capture == nil {
+			return
+		}
+		var (
+			readTex *gpu.Texture
+			meta    CapturedTarget
+		)
+		meta.Label = desc.Label
+		if len(desc.ColorAttachments) > 0 {
+			meta.LoadColor = loadOpString(desc.ColorAttachments[0].LoadOp)
+		}
+		if desc.DepthStencil != nil {
+			meta.LoadDepth = loadOpString(desc.DepthStencil.DepthLoadOp)
+		}
+		if target != nil {
+			readTex = target.Texture()
+			meta.Width = int(target.Width())
+			meta.Height = int(target.Height())
+			meta.ColorFormat = target.ColorFormat().String()
+			if target.DepthFormat() != gpu.FormatUndefined {
+				meta.DepthFormat = target.DepthFormat().String()
+			}
+			meta.SampleCount = target.SampleCount()
+		} else {
+			meta.Width = surface.Width
+			meta.Height = surface.Height
+			meta.ColorFormat = "surface"
+			if surface.HasDepth {
+				meta.DepthFormat = "surface.depth"
+			}
+			meta.SampleCount = 1
+		}
+		capture.BeginPass(desc.Label, "viewport", meta, readTex, false)
+	}
 
 	for i := range r.resolved {
 		rv := &r.resolved[i]
@@ -1036,10 +1127,12 @@ func (r *ViewportRenderer) renderWith(
 			activePass = beginPass(desc)
 			activeTarget = v.Target
 			hasTarget = true
+			recordPassBegin(desc, v.Target)
 		} else if v.ResetDepth {
 			closePass()
 			desc := buildContinuationDepthClearPassDesc(v, surface)
 			activePass = beginPass(desc)
+			recordPassBegin(desc, v.Target)
 		}
 
 		rv.pixelVP.Apply(activePass)
@@ -1047,6 +1140,11 @@ func (r *ViewportRenderer) renderWith(
 		activePass.SetBindGroup(CameraGroup, camBG)
 
 		if draw != nil {
+			viewLabel := v.Name
+			if viewLabel == "" {
+				viewLabel = "viewport.view"
+			}
+			pushPassDebugGroup(activePass, viewLabel)
 			draw(ViewportContext{
 				ViewIndex:       rv.origIndex,
 				View:            v,
@@ -1056,12 +1154,23 @@ func (r *ViewportRenderer) renderWith(
 				Viewport:        rv.pixelVP,
 				CameraBindGroup: camBG,
 				Pass:            activePass,
+				FrameCapture:    capture,
 			})
+			popPassDebugGroup(activePass)
 		}
 	}
 
 	closePass()
 	return nil
+}
+
+func loadOpString(op gpu.LoadOp) string {
+	switch op {
+	case gpu.LoadLoad:
+		return "load"
+	default:
+		return "clear"
+	}
 }
 
 func buildInitialPassDesc(v CameraView, surface SurfaceDesc) gpu.RenderPassDesc {

@@ -40,6 +40,7 @@ type InstanceBuffer struct {
 	label    string
 	retained bool
 	scratch  []byte
+	trackID  uint64
 }
 
 // InstancedMeshLayout returns the per-instance vertex layout for slot 1. Slot 0
@@ -150,7 +151,13 @@ func NewInstanceBuffer(cx *core.Scope, dev *gpu.Device, opts InstanceBufferOptio
 	if err != nil {
 		return nil, err
 	}
-	return &InstanceBuffer{cx: cx, dev: dev, buf: buf, capacity: capWant, label: label, retained: opts.Retained, scratch: make([]byte, 0, capWant*InstanceStride)}, nil
+	trackID := trackGPUResource(cx, GPUResource{
+		Label: label,
+		Kind:  GPUResourceBuffer,
+		Bytes: buf.Size(),
+		Owner: "instancing",
+	})
+	return &InstanceBuffer{cx: cx, dev: dev, buf: buf, capacity: capWant, label: label, retained: opts.Retained, scratch: make([]byte, 0, capWant*InstanceStride), trackID: trackID}, nil
 }
 
 // Write packs and uploads instance data. It is an alias for [InstanceBuffer.Upload].
@@ -211,6 +218,12 @@ func (b *InstanceBuffer) UploadBytes(data []byte) error {
 		_ = b.buf.Close()
 		b.buf = next
 		b.capacity = newCap
+		updateGPUResource(b.trackID, GPUResource{
+			Label: b.label,
+			Kind:  GPUResourceBuffer,
+			Bytes: next.Size(),
+			Owner: "instancing",
+		})
 	}
 	if n > 0 {
 		b.dev.WriteBuffer(b.buf, 0, data)
@@ -259,6 +272,8 @@ func (b *InstanceBuffer) Close() error {
 	if b == nil || b.buf == nil {
 		return nil
 	}
+	untrackGPUResource(b.trackID)
+	b.trackID = 0
 	b.count = 0
 	return b.buf.Close()
 }
