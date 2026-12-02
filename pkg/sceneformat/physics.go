@@ -736,6 +736,10 @@ type PhysicsScene struct {
 	bodyID3D      map[int]string
 	triggerComp3D map[int]string
 	triggerEvents []PhysicsTriggerEvent
+	layers        *PhysicsLayerTable
+	resolver      AssetResolver
+	assetCache    *physics3DAssetCache
+	pmCache       map[string]*resource.PhysicsMaterial
 }
 
 // HasPhysics reports whether ps contains at least one 2D or 3D body, collider, or trigger.
@@ -800,28 +804,15 @@ func BuildPhysics(scene *BuiltScene, settings *PhysicsSettings, resolver AssetRe
 		Heightfields3D: make(map[string]*physics3d.HeightfieldCollider),
 		bodyID3D:       make(map[int]string),
 		triggerComp3D:  make(map[int]string),
+		layers:         layers,
+		resolver:       resolver,
 	}
 
 	assetCache := newPhysics3DAssetCache(resolver)
 	pmCache := make(map[string]*resource.PhysicsMaterial)
-	getPhysicsMat := func(matPath string) (*resource.PhysicsMaterial, error) {
-		if m, ok := pmCache[matPath]; ok {
-			return m, nil
-		}
-		pmr, ok := resolver.(PhysicsMaterialResolver)
-		if !ok {
-			return nil, fmt.Errorf("sceneformat: physics material %q requires a PhysicsMaterialResolver", matPath)
-		}
-		m, err := pmr.PhysicsMaterial(matPath)
-		if err != nil {
-			return nil, fmt.Errorf("sceneformat: resolve physics material %q: %w", matPath, err)
-		}
-		if m == nil {
-			return nil, fmt.Errorf("sceneformat: resolver returned nil physics material for %q", matPath)
-		}
-		pmCache[matPath] = m
-		return m, nil
-	}
+	ps.assetCache = assetCache
+	ps.pmCache = pmCache
+	getPhysicsMat := ps.physicsMaterialGetter(resolver)
 
 	var walk func(objs []*BuiltObject, parentWorld3D math3d.Transform) error
 	walk = func(objs []*BuiltObject, parentWorld3D math3d.Transform) error {
@@ -1141,9 +1132,17 @@ func applyBody2DMaterialFields(rb *physics.RigidBody, resolved, raw map[string]a
 
 func (ps *PhysicsScene) makeTrigger2D(objID, compName string, shape physics.Shape, layer, mask physics.LayerMask) *physics.Trigger {
 	emit := func(kind PhysicsTriggerEventKind, b *physics.Body) {
+		if ps.Scene != nil && ps.Scene.Objects[objID].isDead() {
+			return
+		}
 		bodyID := ""
 		if b != nil {
 			bodyID = b.Tag
+		}
+		if ps.Scene != nil && kind != TriggerExit && bodyID != "" {
+			if other := ps.Scene.Objects[bodyID]; other != nil && other.isDead() {
+				return
+			}
 		}
 		ev := PhysicsTriggerEvent{
 			Kind:      kind,
@@ -1644,8 +1643,15 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	if ps == nil || dt <= 0 {
 		return
 	}
+	if ps.Scene != nil {
+		ps.Scene.beginStep()
+		defer ps.Scene.endStep()
+	}
 	ps.triggerEvents = ps.triggerEvents[:0]
 	for _, b2 := range ps.bindings2D {
+		if b2.bo.isDead() {
+			continue
+		}
 		if b2.triggerGroup != nil {
 			b2.triggerGroup.beginStep()
 		}
@@ -1655,7 +1661,7 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	// 1. Step 2D kinematic bodies against solid 2D bodies.
 	dtSec := float32(dt.Seconds())
 	for _, b2 := range ps.bindings2D {
-		if b2.isTrigger || b2.kind != "kinematic" || b2.body == nil {
+		if b2.bo.isDead() || b2.isTrigger || b2.kind != "kinematic" || b2.body == nil {
 			continue
 		}
 		ps.stepKinematic2D(b2, dtSec)
@@ -1665,7 +1671,7 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	if len(ps.Rigid2D.Bodies) > 0 {
 		ps.Rigid2D.Step(dt)
 		for _, b2 := range ps.bindings2D {
-			if b2.isTrigger || b2.kind != "dynamic" || b2.rigid == nil {
+			if b2.bo.isDead() || b2.isTrigger || b2.kind != "dynamic" || b2.rigid == nil {
 				continue
 			}
 			b2.body.VX = b2.rigid.VX
@@ -1697,14 +1703,14 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	// 4. Step 3D kinematic bodies and 3D rigid world.
 	if len(ps.bindings3D) > 0 {
 		for _, b3 := range ps.bindings3D {
-			if b3.isTrigger || b3.kind != "kinematic" || b3.body == nil {
+			if b3.bo.isDead() || b3.isTrigger || b3.kind != "kinematic" || b3.body == nil {
 				continue
 			}
 			ps.stepKinematic3D(b3, dtSec)
 		}
 		ps.World3D.Step(dt)
 		for _, b3 := range ps.bindings3D {
-			if b3.isTrigger || b3.body == nil {
+			if b3.bo.isDead() || b3.isTrigger || b3.body == nil {
 				continue
 			}
 			if b3.kind == "dynamic" || b3.kind == "kinematic" {
@@ -1731,6 +1737,16 @@ func (ps *PhysicsScene) emit3DTriggerPair(kind PhysicsTriggerEventKind, a, b *ph
 	dispatch := func(trig, other *physics3d.Body) {
 		trigID := ps.bodyID3D[trig.ID]
 		otherID := ps.bodyID3D[other.ID]
+		if ps.Scene != nil {
+			if trigID != "" && ps.Scene.Objects[trigID].isDead() {
+				return
+			}
+			if kind != TriggerExit && otherID != "" {
+				if bo := ps.Scene.Objects[otherID]; bo != nil && bo.isDead() {
+					return
+				}
+			}
+		}
 		ev := PhysicsTriggerEvent{
 			Kind:      kind,
 			TriggerID: trigID,
@@ -1960,10 +1976,154 @@ func (ps *PhysicsScene) removeObject2D(objectID string) {
 			}
 		}
 	}
+	clear(ps.bindings2D[len(kept):])
 	ps.bindings2D = kept
 	delete(ps.Bodies2D, objectID)
 	delete(ps.RigidBodies2D, objectID)
 	delete(ps.Triggers2D, objectID)
+}
+
+// removeObject3D removes all 3D physics bodies, triggers, triangle meshes, and heightfields belonging to objectID.
+func (ps *PhysicsScene) removeObject3D(objectID string) {
+	if ps == nil || objectID == "" {
+		return
+	}
+	kept := ps.bindings3D[:0]
+	for _, b3 := range ps.bindings3D {
+		if b3.bo == nil || b3.bo.ID != objectID {
+			kept = append(kept, b3)
+			continue
+		}
+		if b3.body != nil {
+			if ps.World3D != nil {
+				ps.World3D.RemoveBody(b3.body.ID)
+			}
+			delete(ps.bodyID3D, b3.body.ID)
+			delete(ps.triggerComp3D, b3.body.ID)
+		}
+	}
+	clear(ps.bindings3D[len(kept):])
+	ps.bindings3D = kept
+	delete(ps.Bodies3D, objectID)
+	if tm, ok := ps.TriMeshes3D[objectID]; ok {
+		if tm != nil && ps.World3D != nil {
+			ps.World3D.RemoveTriMesh(tm.ID)
+		}
+		delete(ps.TriMeshes3D, objectID)
+	}
+	if hf, ok := ps.Heightfields3D[objectID]; ok {
+		if hf != nil && ps.World3D != nil {
+			ps.World3D.RemoveHeightfield(hf.ID)
+		}
+		delete(ps.Heightfields3D, objectID)
+	}
+}
+
+func (ps *PhysicsScene) physicsMaterialGetter(resolver AssetResolver) func(string) (*resource.PhysicsMaterial, error) {
+	if resolver == nil {
+		resolver = ps.resolver
+	}
+	return func(matPath string) (*resource.PhysicsMaterial, error) {
+		if ps.pmCache != nil {
+			if m, ok := ps.pmCache[matPath]; ok {
+				return m, nil
+			}
+		}
+		pmr, ok := resolver.(PhysicsMaterialResolver)
+		if !ok {
+			return nil, fmt.Errorf("sceneformat: physics material %q requires a PhysicsMaterialResolver", matPath)
+		}
+		m, err := pmr.PhysicsMaterial(matPath)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: resolve physics material %q: %w", matPath, err)
+		}
+		if m == nil {
+			return nil, fmt.Errorf("sceneformat: resolver returned nil physics material for %q", matPath)
+		}
+		if ps.pmCache == nil {
+			ps.pmCache = make(map[string]*resource.PhysicsMaterial)
+		}
+		ps.pmCache[matPath] = m
+		return m, nil
+	}
+}
+
+// addSubtree registers root and its descendants in ps (2D and 3D), rolling back any registered bodies/colliders/triggers if an object fails.
+func (ps *PhysicsScene) addSubtree(root *BuiltObject, parentWorld3D math3d.Transform, resolver AssetResolver) error {
+	if ps == nil || root == nil {
+		return nil
+	}
+	effResolver := resolver
+	assetCache := ps.assetCache
+	if effResolver == nil {
+		effResolver = ps.resolver
+	} else {
+		assetCache = newPhysics3DAssetCache(effResolver)
+	}
+	if assetCache == nil {
+		assetCache = newPhysics3DAssetCache(effResolver)
+	}
+	getPhysicsMat := ps.physicsMaterialGetter(effResolver)
+
+	var added []string
+	var walk func(bo *BuiltObject, pw3D math3d.Transform) error
+	walk = func(bo *BuiltObject, pw3D math3d.Transform) error {
+		if bo == nil || bo.Doc == nil {
+			return nil
+		}
+		world3D := composeTransform3D(pw3D, ObjectLocalTransform3D(bo.Doc))
+		added = append(added, bo.ID)
+		if err := ps.buildObject2D(bo, ps.layers, getPhysicsMat); err != nil {
+			return err
+		}
+		if err := ps.buildObject3D(bo, world3D, ps.layers, getPhysicsMat, assetCache); err != nil {
+			return err
+		}
+		for _, child := range bo.Children {
+			if err := walk(child, world3D); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(root, parentWorld3D); err != nil {
+		for i := len(added) - 1; i >= 0; i-- {
+			ps.removeObject2D(added[i])
+			ps.removeObject3D(added[i])
+		}
+		return err
+	}
+	return nil
+}
+
+// addPooled2D re-registers a pre-built 2D physicsBinding2D in ps with zero heap allocations.
+func (ps *PhysicsScene) addPooled2D(b2 *physicsBinding2D) {
+	if ps == nil || b2 == nil || b2.bo == nil {
+		return
+	}
+	id := b2.bo.ID
+	if b2.trigger != nil {
+		if ps.World2D != nil {
+			ps.World2D.AddTrigger(b2.trigger)
+		}
+		if ps.Rigid2D != nil {
+			ps.Rigid2D.AddTrigger(b2.trigger)
+		}
+		ps.Triggers2D[id] = b2.trigger
+	}
+	if b2.body != nil {
+		if ps.World2D != nil {
+			ps.World2D.Add(b2.body)
+		}
+		ps.Bodies2D[id] = b2.body
+	}
+	if b2.rigid != nil {
+		if ps.Rigid2D != nil {
+			ps.Rigid2D.AddBody(b2.rigid)
+		}
+		ps.RigidBodies2D[id] = b2.rigid
+	}
+	ps.bindings2D = append(ps.bindings2D, b2)
 }
 
 func (ps *PhysicsScene) stepKinematic3D(b3 *physicsBinding3D, dtSec float32) {

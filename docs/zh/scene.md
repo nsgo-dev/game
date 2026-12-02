@@ -322,6 +322,16 @@ components:
 
 `sceneformat.ComponentType` 可以声明可选的 `Spawn func(w *entities.World, e entities.Entity, fields map[string]any) error` 工厂函数，将 YAML 组件转换为 `game/entities` 中的强类型 ECS 组件状态（[实体](entities.md#从-yaml-场景生成实体)）。将组件注册表传入 `sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{Components: reg})`（或传入 `sceneformat.SpawnConnected`，它会自动转发注册表）即可启用。在生成第一个实体之前，所有组件都会先按注册表校验并填充默认值；随后实体按深度优先的文档顺序生成，同一对象上的组件按组件名升序执行 `Spawn`。若任一 `Spawn` 返回错误，已生成的实体会全部销毁回滚，并返回包含图层名、对象 ID 与组件名的错误。`SpawnEntities(doc, world)` 仍等价于 `SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{})`。
 
+## 运行时场景实例化
+
+`BuiltScene.Instantiate(doc, resolver, opts)` 可在运行时把保存好的 YAML 场景文件实例化到正在运行的 `BuiltScene` 的 `opts.Layer` 图层下（可选挂到父对象 `opts.Parent` 下，局部位置为 `(opts.X, opts.Y)`），`BuiltScene.Free(id)` 则可随时移除该对象及其全部子节点：
+
+- **ID 前缀与文档同步**：`Instantiate` 创建 ID 为 `opts.Prefix` 的根对象（若 `opts.Prefix` 为空，则按 `opts.Source` 文件名、`doc.Name` 或 `"instance"` 派生场景内唯一的 `<base>#<n>`），并把所有被实例化对象与连接加上 `<prefix>/<id>` 前缀，与静态 `ObjectDoc.Scene` 解析保持一致。同时把对象和带前缀的连接追加到 `BuiltScene.Doc`，让 `Encode`、MCP 场景检查与编辑器远程场景树保持同步，并在底层切片扩容或移动时重新绑定 `*ObjectDoc` 指针。
+- **校验、防循环与原子性**：在修改场景前先完成文档校验与解析（拒绝瓦片地图、静态或运行时递归循环引用、超过 `MaxSceneNesting` 层的嵌套、资源缺失、ID 冲突，以及 `ComponentType.Spawn` 或连接校验失败）；出错时场景、实体世界与信号表均保持原状。
+- **接入全部运行时系统**：运行时生成的对象接入与静态构建相同的系统——精灵按精确 Z 序插入 `BuiltLayer.Batches`（跨图集时自动拆分批次），粒子发射器与骨骼加入图层更新，2D/3D 刚体、碰撞体与触发器注册到 `BuiltScene.Physics`，`light2d` 与 `occluder2d` 注册到 `BuiltScene.Lights2D`，`navregion2d` 与 `nav_link` 更新 `BuiltScene.NavBake2D` 与 `BuiltScene.NavMesh2D`，`on_screen` 通知器与运动行为加入 `Update`/`Step`，可选 `opts.World` 会在 `opts.Parent` 实体下建立父子层级并执行 `ComponentType.Spawn`，可选 `opts.Signals` 通过 `Signals.Add` 原地挂载连接并保留其余对象的待派发事件与一次性连接状态。
+- **完整与延迟释放**：`BuiltScene.Free(id)` 在同一步内把对象及其子节点从上述所有系统卸载（调用 `Signals.Remove` 并自底向上销毁 ECS 实体），重复调用幂等返回 `false`。在 `BuiltScene.Update`、`BuiltScene.Step` 或 `PhysicsScene.Step` 期间调用 `Free` 会立即标记待释放并延后到步末执行结构清理；在这些循环之外也可使用 `QueueFree` 与 `FlushFree` 显式延迟释放。
+- **零分配实例池**：对于高频生成场景（例如每秒生成并销毁 1000 个以上的子弹或敌人），`BuiltScene.NewInstancePool(doc, resolver, opts)` 会预先编译预制体模板（`Prewarm`、`Spawn(x, y)`、`Free(inst)`），预热后稳态生成与销毁（含精灵、2D 物理、2D 光照、ECS 实体与内部信号连接）每步零堆分配。
+
 ## 将大型场景划分为网格单元
 
 `sceneformat.Partition` 是按网格单元流式加载大型场景所用的单元计算：`CellSize` 为每个正方形单元的世界单位边长，`LoadRadius` 与 `UnloadRadius` 以单元数计；`Validate` 要求单元边长为有限正数且 `0 <= LoadRadius <= UnloadRadius`，使位于单元边界上的来源不会每帧反复加载、卸载同一单元。`Cells(sceneformat.CellObject{...})` 把对象分配到其边界触及的每个单元，而不只是原点所在单元，因此一座长桥属于它跨越的每个单元；恰好落在边界上的边不会延伸到下一个单元，`AlwaysLoaded` 对象不属于任何单元。`Needed(sources)` 返回距任一 `StreamingSource` 不超过 `LoadRadius` 的单元（每个来源的 `RadiusScale` 会乘到半径上），`Retained(sources)` 返回不超过 `UnloadRadius` 的单元；已加载但不在 `Retained` 中的单元即可卸载。三者返回的单元都按 Y、再按 X 排序，与输入顺序无关。

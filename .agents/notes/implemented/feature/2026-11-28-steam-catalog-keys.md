@@ -16,4 +16,4 @@ Keeping Steam IDs in a parallel file would split catalog validation and make mig
 
 ## Consequences
 
-Catalogs can declare Steam IDs now, and future Steamworks adapters can resolve them through the same APIs. Reporting, stats ingestion, and native driver wiring remain separate follow-up work: `achievements.ServiceFor` never returns `Steam` and no leaderboard code submits to Steam, so a game passes the IDs to `online/steam` itself. `ProviderSteam` is appended after `ProviderMiniGame`, so the existing providers keep their values.
+Catalogs can declare Steam IDs in version 1 files, and [Steamworks ISteamUserStats reporting and v2 achievement/leaderboard catalogs](2026-12-01-steam-user-stats-v2.md) builds on this by adding version 2 structured Steam settings (`stat`/`thresholds`, `sort`/`display`/`upload`), automatic Steam selection when `steamworks.Current()` is open, and native purego reporting. `ProviderSteam` stays appended after `ProviderMiniGame`, so the existing providers keep their values.

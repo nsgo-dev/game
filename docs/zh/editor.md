@@ -250,6 +250,8 @@ overrides:
 
 `Resolve(doc, scenes)` 通过 `SceneResolver`（例如 `FSScenes{FS: os.DirFS(root)}`）加载被引用的文件，返回一份自包含的副本，其中没有任何对象再实例化其他场景，也没有继承。每次调用中每个文件只加载一次，并且不会修改 `doc` 或解析器返回的文档。它会拒绝互相实例化或继承而形成的循环、深度超过 `MaxSceneNesting` 个文件的引用链、超过 `MaxResolvedObjects` 个对象的结果、指向所修改场景中不存在的对象或图层的覆盖，以及无法通过校验的结果，例如带前缀的 ID 与其他 ID 冲突。当 `AssetResolver` 同时实现了 `SceneResolver` 时，`Build` 会自行解析场景，此时 `BuiltScene.Doc` 是解析后的副本；`SpawnEntities` 和 `BuildNodes3D` 会拒绝仍引用其他场景的场景，需要先解析。
 
+要在场景运行期间动态添加或移除场景文件（例如生成子弹或敌人），可调用 `BuiltScene.Instantiate(doc, resolver, opts)` 与 `BuiltScene.Free(id)`（高频稳态生成可使用零分配的 `BuiltScene.NewInstancePool`）。运行时实例采用相同的 `<prefix>/<id>` 命名规则，同步更新 `BuiltScene.Doc` 以便 `Encode`、MCP 检查与远程场景树可见，自动接入物理、2D 光照、2D 导航、可见性通知器、运动行为与 ECS 系统，并通过 `Signals.Add` 与 `Signals.Remove` 原地挂载或卸载内部连接，不丢失其他对象的待派发事件与一次性连接状态。见[运行时场景实例化](scene.md#运行时场景实例化)。
+
 ```go
 type assets struct {
 	sceneformat.AtlasMap
