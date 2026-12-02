@@ -591,6 +591,12 @@ func (n *SpatialNavigator) DrawFocusRing(d *core.Drawing) {
 				return
 			}
 		}
+	} else if n.Root.Child != nil {
+		if sl := findScrollListFor(n.Root.Child, focused); sl != nil {
+			if cb, cr, clipped := sl.childClipBounds(); clipped {
+				d.ClipPath(rectPath(float32(cb.Origin.X), float32(cb.Origin.Y), float32(cb.Size.Width), float32(cb.Size.Height), cr), core.NonZero)
+			}
+		}
 	}
 	DrawFocusRing(d, focused.Bounds(), radius, style, &th)
 	d.Restore()

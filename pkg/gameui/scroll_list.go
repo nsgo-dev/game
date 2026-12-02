@@ -62,7 +62,7 @@ const (
 	scrollMinVelocity      float32 = 8
 	scrollMaxVelocity      float32 = 6000
 	scrollBounceStiffness  float32 = 180
-	scrollBounceDamping    float32 = 26.8
+	scrollBounceDamping    float32 = 28.0
 	scrollMaxOvershoot     float32 = 160
 	scrollBounceEpsilon    float32 = 0.25
 	scrollHoldResetSec     float32 = 0.12
@@ -156,6 +156,9 @@ type ScrollList struct {
 
 	focusedIndex  int
 	hasFocusedIdx bool
+	focusedChild  Widget
+	attachedRoot  *Root
+	steppingFocus bool
 
 	hasPendingScroll bool
 	pendingIndex     int
@@ -228,8 +231,34 @@ func (s *ScrollList) effectiveSpacing() float32 {
 	return s.Spacing
 }
 
+func nonNegFinite32(v float32) float32 {
+	if !isNonNegFinite32(v) {
+		return 0
+	}
+	return v
+}
+
+func gcdInt(a, b int) int {
+	if a < 0 {
+		a = -a
+	}
+	if b < 0 {
+		b = -b
+	}
+	for b != 0 {
+		a, b = b, a%b
+	}
+	if a == 0 {
+		return 1
+	}
+	return a
+}
+
 func (s *ScrollList) effectiveOverscan() int {
 	if s.Overscan > 0 {
+		if s.Overscan > 64 {
+			return 64
+		}
 		return s.Overscan
 	}
 	return defaultScrollOverscan
@@ -240,7 +269,20 @@ func (s *ScrollList) totalLines() int {
 		return 0
 	}
 	cols := s.effectiveColumns()
-	return (s.ItemCount + cols - 1) / cols
+	return (s.ItemCount-1)/cols + 1
+}
+
+// loopLines returns the number of lines in one seamless loop cycle so that
+// loopLines * effectiveColumns() is an exact multiple of ItemCount (lcm(ItemCount, cols) / cols).
+func (s *ScrollList) loopLines() int {
+	if s.ItemCount <= 0 {
+		return 0
+	}
+	cols := s.effectiveColumns()
+	if cols <= 1 {
+		return s.ItemCount
+	}
+	return s.ItemCount / gcdInt(s.ItemCount, cols)
 }
 
 func (s *ScrollList) viewportMain() float32 {
@@ -298,23 +340,27 @@ func (s *ScrollList) mainMetrics() (itemMain, stride float32) {
 	} else {
 		itemMain = ih
 	}
-	if itemMain <= 0 {
+	if !isPositiveFinite32(itemMain) || itemMain < 0.5 {
 		itemMain = 1
 	}
 	stride = itemMain + spacing
-	if stride <= 0 {
-		stride = 1
+	if !isPositiveFinite32(stride) {
+		stride = itemMain
 	}
 	return itemMain, stride
 }
 
 func (s *ScrollList) loopSpan() float32 {
-	lines := s.totalLines()
+	lines := s.loopLines()
 	if lines <= 0 {
 		return 0
 	}
 	_, stride := s.mainMetrics()
-	return float32(lines) * stride
+	span := float32(lines) * stride
+	if !isPositiveFinite32(span) {
+		return 0
+	}
+	return span
 }
 
 // MaxScroll returns the maximum scroll offset in virtual points for a non-looping list (0 when content fits inside the viewport or when ItemCount <= 0).
@@ -325,8 +371,15 @@ func (s *ScrollList) MaxScroll() float32 {
 	}
 	itemMain, _ := s.mainMetrics()
 	spacing := s.effectiveSpacing()
-	contentMain := float32(lines)*itemMain + float32(max(0, lines-1))*spacing
-	return max(0, contentMain-s.viewportMain())
+	contentMain := float64(lines)*float64(itemMain) + float64(max(0, lines-1))*float64(spacing)
+	maxS := contentMain - float64(s.viewportMain())
+	if maxS <= 0 || math.IsNaN(maxS) {
+		return 0
+	}
+	if maxS > math.MaxFloat32 {
+		return math.MaxFloat32
+	}
+	return float32(maxS)
 }
 
 // ScrollOffset returns the current main-axis scroll offset in virtual points.
@@ -411,7 +464,7 @@ func (s *ScrollList) applyScrollTo(index int, align ScrollAlign) {
 			s.scrollOffset = 0
 			return
 		}
-		totalLines := s.totalLines()
+		loopLines := s.loopLines()
 		var target float32
 		switch align {
 		case ScrollStart:
@@ -422,19 +475,23 @@ func (s *ScrollList) applyScrollTo(index int, align ScrollAlign) {
 			target = itemEnd - viewMain
 		default: // ScrollNearest
 			// Pick the virtual copy of line closest to the current viewport center.
-			viewCenter := s.scrollOffset + viewMain/2
-			itemCenter := itemStart + itemMain/2
-			k := int(math.Round(float64((viewCenter - itemCenter) / span)))
-			vLine := line + k*totalLines
-			vStart := float32(vLine) * stride
-			vEnd := vStart + itemMain
-			switch {
-			case vStart < s.scrollOffset:
-				target = vStart
-			case vEnd > s.scrollOffset+viewMain:
-				target = vEnd - viewMain
-			default:
-				return
+			viewCenter := float64(s.scrollOffset) + float64(viewMain)/2
+			itemCenter := float64(itemStart) + float64(itemMain)/2
+			k64 := math.Round((viewCenter - itemCenter) / float64(span))
+			if math.IsNaN(k64) || math.IsInf(k64, 0) || math.Abs(k64) > 1e6 {
+				target = itemStart
+			} else {
+				vLine := float64(line) + k64*float64(loopLines)
+				vStart := float32(vLine * float64(stride))
+				vEnd := vStart + itemMain
+				switch {
+				case vStart < s.scrollOffset:
+					target = vStart
+				case vEnd > s.scrollOffset+viewMain:
+					target = vEnd - viewMain
+				default:
+					return
+				}
 			}
 		}
 		s.scrollOffset = target
@@ -464,12 +521,32 @@ func (s *ScrollList) applyScrollTo(index int, align ScrollAlign) {
 }
 
 // Refresh marks all materialized item widgets dirty so BindItem is invoked again for every visible item.
-// If the list has already been laid out, visible items are rebound immediately.
+// If the list has already been laid out, scroll bounds are reconciled and visible items are rebound immediately.
 func (s *ScrollList) Refresh() {
 	s.dirty = true
+	if s.ItemCount <= 0 {
+		s.resetEmptyState()
+	} else if !s.dragging && s.viewportMain() > 0 {
+		if s.Loop {
+			s.normalizeLoopOffset()
+		} else if s.velocity == 0 {
+			s.scrollOffset = clampf(s.scrollOffset, 0, s.MaxScroll())
+		}
+	}
 	if s.viewport.Size.Width > 0 && s.viewport.Size.Height > 0 {
 		s.syncSlots()
+	} else if s.ItemCount <= 0 {
+		s.syncSlots()
 	}
+}
+
+func (s *ScrollList) resetEmptyState() {
+	s.scrollOffset = 0
+	s.velocity = 0
+	s.hasPendingScroll = false
+	s.focusedIndex = -1
+	s.hasFocusedIdx = false
+	s.cancelDrag()
 }
 
 // Invalidate marks the list's items dirty so visible rows are rebound and laid out again.
@@ -709,8 +786,15 @@ func (s *ScrollList) Update(dt time.Duration) bool {
 		if over != 0 {
 			accel := -scrollBounceStiffness*over - scrollBounceDamping*s.velocity
 			s.velocity += accel * step
-			s.scrollOffset += s.velocity * step
-			s.scrollOffset = clampf(s.scrollOffset, -scrollMaxOvershoot, maxScroll+scrollMaxOvershoot)
+			nextOffset := s.scrollOffset + s.velocity*step
+			nextOffset = clampf(nextOffset, -scrollMaxOvershoot, maxScroll+scrollMaxOvershoot)
+			// Snap cleanly when returning across the boundary to prevent rebounding into the list interior.
+			if (over < 0 && nextOffset >= target) || (over > 0 && nextOffset <= target) {
+				s.scrollOffset = target
+				s.velocity = 0
+				break
+			}
+			s.scrollOffset = nextOffset
 			if math.Abs(float64(s.scrollOffset-target)) < float64(scrollBounceEpsilon) &&
 				math.Abs(float64(s.velocity)) < float64(scrollMinVelocity) {
 				s.scrollOffset = target
@@ -749,6 +833,10 @@ func (s *ScrollList) mainAxisCoord(p core.Point) float32 {
 }
 
 func (s *ScrollList) beginDrag(localPt core.Point) {
+	if !isFinite32(float32(localPt.X)) || !isFinite32(float32(localPt.Y)) {
+		s.cancelDrag()
+		return
+	}
 	s.dragging = true
 	s.dragMoved = false
 	s.dragStartPos = localPt
@@ -853,27 +941,52 @@ func (s *ScrollList) cancelDrag() {
 
 func (s *ScrollList) normalizeLoopOffset() {
 	span := s.loopSpan()
-	if span <= 0 {
+	if !isPositiveFinite32(span) || !isFinite32(s.scrollOffset) {
 		s.scrollOffset = 0
 		return
 	}
-	wraps := int(math.Floor(float64(s.scrollOffset / span)))
-	if wraps == 0 {
+	span64 := float64(span)
+	off64 := float64(s.scrollOffset)
+	wraps64 := math.Floor(off64 / span64)
+	if wraps64 == 0 {
 		return
 	}
-	s.scrollOffset -= float32(wraps) * span
-	if s.scrollOffset < 0 || s.scrollOffset >= span {
+	rem := math.Mod(off64, span64)
+	if rem < 0 {
+		rem += span64
+	}
+	if rem >= span64 || math.IsNaN(rem) || math.IsInf(rem, 0) {
+		rem = 0
+	}
+	s.scrollOffset = float32(rem)
+	if !isFinite32(s.scrollOffset) || s.scrollOffset < 0 || s.scrollOffset >= span {
 		s.scrollOffset = 0
 	}
-	shift := wraps * s.totalLines() * s.effectiveColumns()
+	if len(s.active) == 0 {
+		return
+	}
+	// Shift active slot virtual indices in lockstep when wraps fits safely without overflow;
+	// for huge multi-million-revolution jumps, recycle all slots cleanly.
+	cols := int64(s.effectiveColumns())
+	cycleSlots := int64(s.loopLines()) * cols
+	if math.Abs(wraps64) > 1e6 || cycleSlots <= 0 || cycleSlots > 1e9 {
+		s.recycleAll()
+		return
+	}
+	shift64 := int64(wraps64) * cycleSlots
+	shift := int(shift64)
+	if int64(shift) != shift64 {
+		s.recycleAll()
+		return
+	}
 	for i := range s.active {
 		s.active[i].virtIdx -= shift
 	}
 }
 
 func (s *ScrollList) measure(_ *Theme) core.Size {
-	padX := float32(s.Padding.Left + s.Padding.Right)
-	padY := float32(s.Padding.Top + s.Padding.Bottom)
+	padX := nonNegFinite32(float32(s.Padding.Left)) + nonNegFinite32(float32(s.Padding.Right))
+	padY := nonNegFinite32(float32(s.Padding.Top)) + nonNegFinite32(float32(s.Padding.Bottom))
 	cols := s.effectiveColumns()
 	spacing := s.effectiveSpacing()
 
@@ -914,27 +1027,49 @@ func (s *ScrollList) layout(bounds core.Bounds, theme *Theme) {
 		s.theme = *theme
 		s.hasTheme = true
 	}
-	padL := max(float32(0), float32(s.Padding.Left))
-	padR := max(float32(0), float32(s.Padding.Right))
-	padT := max(float32(0), float32(s.Padding.Top))
-	padB := max(float32(0), float32(s.Padding.Bottom))
+	padL := nonNegFinite32(float32(s.Padding.Left))
+	padR := nonNegFinite32(float32(s.Padding.Right))
+	padT := nonNegFinite32(float32(s.Padding.Top))
+	padB := nonNegFinite32(float32(s.Padding.Bottom))
+	bw := nonNegFinite32(float32(bounds.Size.Width))
+	bh := nonNegFinite32(float32(bounds.Size.Height))
+	bx := float32(bounds.Origin.X)
+	by := float32(bounds.Origin.Y)
+	if !isFinite32(bx) {
+		bx = 0
+	}
+	if !isFinite32(by) {
+		by = 0
+	}
 	s.viewport = core.Bounds{
 		Origin: core.Point{
-			X: core.Points(float32(bounds.Origin.X) + padL),
-			Y: core.Points(float32(bounds.Origin.Y) + padT),
+			X: core.Points(bx + padL),
+			Y: core.Points(by + padT),
 		},
 		Size: core.Size{
-			Width:  core.Points(max(0, float32(bounds.Size.Width)-padL-padR)),
-			Height: core.Points(max(0, float32(bounds.Size.Height)-padT-padB)),
+			Width:  core.Points(max(0, bw-padL-padR)),
+			Height: core.Points(max(0, bh-padT-padB)),
 		},
 	}
 
-	if s.hasPendingScroll && s.viewportMain() > 0 {
+	if s.ItemCount <= 0 {
+		s.resetEmptyState()
+	} else if s.hasPendingScroll && s.viewportMain() > 0 {
 		idx := s.pendingIndex
 		align := s.pendingAlign
 		s.hasPendingScroll = false
+		if s.Loop {
+			idx = modInt(idx, s.ItemCount)
+		} else {
+			if idx < 0 {
+				idx = 0
+			}
+			if idx >= s.ItemCount {
+				idx = s.ItemCount - 1
+			}
+		}
 		s.applyScrollTo(idx, align)
-	} else if !s.dragging && s.ItemCount > 0 {
+	} else if !s.dragging {
 		if s.Loop {
 			s.normalizeLoopOffset()
 		} else if s.velocity == 0 {
@@ -944,14 +1079,52 @@ func (s *ScrollList) layout(bounds core.Bounds, theme *Theme) {
 	s.syncSlots()
 }
 
+func (s *ScrollList) noteRecycledWidget(w Widget, staleFocus *bool) {
+	if w == nil || s.steppingFocus {
+		return
+	}
+	if s.focusedChild != nil && widgetContainsTarget(w, s.focusedChild) {
+		*staleFocus = true
+	}
+	if r := s.attachedRoot; r != nil {
+		if r.hovered != nil && widgetContainsTarget(w, r.hovered) {
+			clearListHover(r.hovered)
+			r.hovered = nil
+		}
+		if r.pressed != nil && widgetContainsTarget(w, r.pressed) {
+			clearListPress(r.pressed)
+			r.pressed = nil
+		}
+	}
+}
+
+func (s *ScrollList) flushRecycledFocus(staleFocus bool) {
+	if staleFocus && !s.steppingFocus {
+		old := s.focusedChild
+		s.focusedChild = nil
+		s.focusedIndex = -1
+		s.hasFocusedIdx = false
+		if r := s.attachedRoot; r != nil && old != nil && r.focused == old {
+			r.ClearFocus()
+		}
+	}
+	if s.hasFocusedIdx && (s.ItemCount <= 0 || s.focusedIndex < 0 || s.focusedIndex >= s.ItemCount) {
+		s.focusedIndex = -1
+		s.hasFocusedIdx = false
+	}
+}
+
 func (s *ScrollList) recycleAll() {
+	staleFocus := false
 	for i := range s.active {
 		if s.active[i].widget != nil {
+			s.noteRecycledWidget(s.active[i].widget, &staleFocus)
 			s.pool = append(s.pool, s.active[i].widget)
 		}
 	}
 	s.active = s.active[:0]
 	s.children = s.children[:0]
+	s.flushRecycledFocus(staleFocus)
 }
 
 func (s *ScrollList) syncSlots() {
@@ -969,8 +1142,8 @@ func (s *ScrollList) syncSlots() {
 	overscan := s.effectiveOverscan()
 	totalLines := s.totalLines()
 
-	firstLine := int(math.Floor(float64(s.scrollOffset/stride))) - overscan
-	lastLine := int(math.Floor(float64((s.scrollOffset+viewMain)/stride))) + overscan
+	firstLine := int(math.Floor(float64(s.scrollOffset)/float64(stride))) - overscan
+	lastLine := int(math.Floor((float64(s.scrollOffset)+float64(viewMain))/float64(stride))) + overscan
 
 	var firstVirt, lastVirt int
 	if s.Loop {
@@ -992,12 +1165,15 @@ func (s *ScrollList) syncSlots() {
 		lastVirt = min(s.ItemCount-1, (lastLine+1)*cols-1)
 	}
 
+	staleFocus := false
+
 	// Pass 1: recycle out-of-range slots into s.pool while compacting surviving slots in place.
 	kept := 0
 	for i := range s.active {
 		sl := s.active[i]
 		if sl.virtIdx < firstVirt || sl.virtIdx > lastVirt || sl.widget == nil {
 			if sl.widget != nil {
+				s.noteRecycledWidget(sl.widget, &staleFocus)
 				s.pool = append(s.pool, sl.widget)
 			}
 			continue
@@ -1013,6 +1189,7 @@ func (s *ScrollList) syncSlots() {
 	for v := firstVirt; v <= lastVirt; v++ {
 		for ai < len(s.active) && s.active[ai].virtIdx < v {
 			if s.active[ai].widget != nil {
+				s.noteRecycledWidget(s.active[ai].widget, &staleFocus)
 				s.pool = append(s.pool, s.active[ai].widget)
 			}
 			ai++
@@ -1024,6 +1201,9 @@ func (s *ScrollList) syncSlots() {
 		if ai < len(s.active) && s.active[ai].virtIdx == v {
 			slot := s.active[ai]
 			ai++
+			if slot.logicalIdx != logical {
+				s.noteRecycledWidget(slot.widget, &staleFocus)
+			}
 			if s.dirty || slot.logicalIdx != logical {
 				slot.logicalIdx = logical
 				if s.BindItem != nil {
@@ -1056,6 +1236,7 @@ func (s *ScrollList) syncSlots() {
 	}
 	for ; ai < len(s.active); ai++ {
 		if s.active[ai].widget != nil {
+			s.noteRecycledWidget(s.active[ai].widget, &staleFocus)
 			s.pool = append(s.pool, s.active[ai].widget)
 		}
 	}
@@ -1091,6 +1272,7 @@ func (s *ScrollList) syncSlots() {
 		s.active[i].widget.layout(cb, &th)
 		s.children = append(s.children, s.active[i].widget)
 	}
+	s.flushRecycledFocus(staleFocus)
 }
 
 func (s *ScrollList) draw(d *core.Drawing, theme *Theme, state WidgetState) {
@@ -1356,10 +1538,14 @@ func (s *ScrollList) stepFocus(cur Widget, dx, dy int) (Widget, bool) {
 		}
 		if len(rowFocusables) > 1 {
 			if inRow := spatialFindNext(rowFocusables, curOrd, dx, dy, false); inRow >= 0 {
+				nextTarget := rowFocusables[inRow]
+				s.steppingFocus = true
 				s.focusedIndex = slot.logicalIdx
 				s.hasFocusedIdx = true
 				s.ScrollTo(slot.logicalIdx, ScrollNearest)
-				return rowFocusables[inRow], true
+				s.steppingFocus = false
+				s.focusedChild = nextTarget
+				return nextTarget, true
 			}
 		}
 
@@ -1367,13 +1553,17 @@ func (s *ScrollList) stepFocus(cur Widget, dx, dy int) (Widget, bool) {
 		if !inside {
 			return nil, false
 		}
+		s.steppingFocus = true
 		s.focusedIndex = nextIdx
 		s.hasFocusedIdx = true
 		s.ScrollTo(nextIdx, ScrollNearest)
+		s.steppingFocus = false
 		target := s.slotFocusableAt(nextIdx, curOrd)
 		if target == nil {
+			s.focusedChild = nil
 			return s, true
 		}
+		s.focusedChild = target
 		return target, true
 	}
 
@@ -1481,4 +1671,18 @@ func updateScrollLists(w Widget, dt time.Duration) bool {
 		}
 	}
 	return changed
+}
+
+func clearFocusedChildInScrollLists(w, prev Widget) {
+	if w == nil || prev == nil {
+		return
+	}
+	if sl, ok := w.(*ScrollList); ok {
+		if sl.focusedChild == prev {
+			sl.focusedChild = nil
+		}
+	}
+	for _, c := range w.childWidgets() {
+		clearFocusedChildInScrollLists(c, prev)
+	}
 }

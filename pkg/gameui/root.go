@@ -742,15 +742,23 @@ func (r *Root) notifyFocusChange(prev, next Widget) {
 		nextTF.attachRoot(r)
 		nextTF.fireFocus()
 	}
+	if prev != nil && r.Child != nil {
+		clearFocusedChildInScrollLists(r.Child, prev)
+	}
 	if next != nil && r.Child != nil {
 		if sl := findScrollListFor(r.Child, next); sl != nil {
+			sl.attachedRoot = r
 			if next == sl {
+				sl.focusedChild = nil
 				sl.onReceiveFocus(false)
 			} else if slotIdx, ok := sl.slotForWidget(next); ok {
 				idx := sl.active[slotIdx].logicalIdx
+				sl.steppingFocus = true
 				sl.focusedIndex = idx
 				sl.hasFocusedIdx = true
+				sl.focusedChild = next
 				sl.ScrollTo(idx, ScrollNearest)
+				sl.steppingFocus = false
 			}
 		}
 	}
@@ -1029,17 +1037,22 @@ func (r *Root) Activate() bool {
 		r.focusNativeInput()
 		return true
 	}
-	activated := activateWidget(r.focused)
+	var ownerSL *ScrollList
+	ownerIdx := -1
 	if r.Child != nil {
 		if sl := findScrollListFor(r.Child, r.focused); sl != nil && Widget(sl) != r.focused {
 			if slotIdx, ok := sl.slotForWidget(r.focused); ok {
-				idx := sl.active[slotIdx].logicalIdx
-				sl.focusedIndex = idx
+				ownerSL = sl
+				ownerIdx = sl.active[slotIdx].logicalIdx
+				sl.focusedIndex = ownerIdx
 				sl.hasFocusedIdx = true
-				if sl.OnSelect != nil && sl.Select(idx) {
-					activated = true
-				}
 			}
+		}
+	}
+	activated := activateWidget(r.focused)
+	if ownerSL != nil && !ownerSL.Disabled && ownerIdx >= 0 && ownerIdx < ownerSL.ItemCount {
+		if ownerSL.OnSelect != nil && ownerSL.Select(ownerIdx) {
+			activated = true
 		}
 	}
 	return activated
@@ -1161,7 +1174,20 @@ func (r *Root) Adjust(delta float32) bool {
 		if cur < 0 {
 			cur = v.Selected
 		}
+		if cur < 0 {
+			cur = 0
+		}
 		next := cur + step
+		if v.Loop {
+			next = modInt(next, v.ItemCount)
+		} else {
+			if next < 0 {
+				next = 0
+			}
+			if next >= v.ItemCount {
+				next = v.ItemCount - 1
+			}
+		}
 		v.SetFocusedIndex(next)
 		return v.Select(v.FocusedIndex())
 	default:
@@ -1479,9 +1505,16 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 	if r.Child != nil {
 		sl, slLocal = scrollListAt(r.Child, vp)
 	}
+	// Do not intercept hits on unrelated widgets layered above the ScrollList.
+	if sl != nil && hit != nil && hit != Widget(sl) && !widgetContainsTarget(sl, hit) {
+		sl = nil
+	}
 	if sl != nil {
-		sl.beginDrag(slLocal)
-		r.scrollDrag = sl
+		sl.attachedRoot = r
+		if _, isSlider := hit.(*Slider); !isSlider {
+			sl.beginDrag(slLocal)
+			r.scrollDrag = sl
+		}
 		if hit == nil {
 			hit = sl
 			localPt = slLocal
@@ -1567,17 +1600,17 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 			}
 			r.hovered = hit
 			if wasPressed != nil && wasPressed != Widget(wasScrollDrag) && wasPressed == hit {
-				activateWidget(wasPressed)
-				if tappedIdx >= 0 {
+				if tappedIdx >= 0 && tappedIdx < wasScrollDrag.ItemCount {
 					wasScrollDrag.focusedIndex = tappedIdx
 					wasScrollDrag.hasFocusedIdx = true
-					if wasScrollDrag.OnSelect != nil {
-						wasScrollDrag.Select(tappedIdx)
-					}
+				}
+				activateWidget(wasPressed)
+				if !wasScrollDrag.Disabled && tappedIdx >= 0 && tappedIdx < wasScrollDrag.ItemCount && wasScrollDrag.OnSelect != nil {
+					wasScrollDrag.Select(tappedIdx)
 				}
 				return true
 			}
-			if tappedIdx >= 0 {
+			if tappedIdx >= 0 && tappedIdx < wasScrollDrag.ItemCount {
 				wasScrollDrag.focusedIndex = tappedIdx
 				wasScrollDrag.hasFocusedIdx = true
 				wasScrollDrag.Select(tappedIdx)
@@ -1664,6 +1697,12 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 	if r.Child != nil {
 		sl, slLocal = scrollListAt(r.Child, vp)
 	}
+	if sl != nil && hit != nil && hit != Widget(sl) && !widgetContainsTarget(sl, hit) {
+		sl = nil
+	}
+	if sl != nil {
+		sl.attachedRoot = r
+	}
 	if hit == nil && sl != nil {
 		hit = sl
 		localPt = slLocal
@@ -1698,14 +1737,18 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 		r.focusNativeInput()
 		return true
 	default:
-		activated := activateWidget(hit)
+		tappedIdx := -1
 		if sl != nil && Widget(sl) != hit {
-			if idx := sl.ItemAt(slLocal); idx >= 0 {
-				sl.focusedIndex = idx
+			tappedIdx = sl.ItemAt(slLocal)
+			if tappedIdx >= 0 && tappedIdx < sl.ItemCount {
+				sl.focusedIndex = tappedIdx
 				sl.hasFocusedIdx = true
-				if sl.OnSelect != nil && sl.Select(idx) {
-					activated = true
-				}
+			}
+		}
+		activated := activateWidget(hit)
+		if sl != nil && !sl.Disabled && tappedIdx >= 0 && tappedIdx < sl.ItemCount {
+			if sl.OnSelect != nil && sl.Select(tappedIdx) {
+				activated = true
 			}
 		}
 		return activated

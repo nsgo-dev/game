@@ -3302,10 +3302,11 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 		if n.Direction == "horizontal" {
 			itemW := n.ItemWidth * sc
 			if itemW <= 0 {
-				itemW = max(float32(18), n.ItemHeight*sc)
-			}
-			if itemW <= 0 {
-				itemW = max(float32(24), innerW*0.3)
+				if n.ItemHeight > 0 {
+					itemW = max(float32(18), n.ItemHeight*sc)
+				} else {
+					itemW = max(float32(24), innerW*0.3)
+				}
 			}
 			itemH := n.ItemHeight * sc
 			if itemH <= 0 {

@@ -996,6 +996,25 @@ nodes:
 		t.Fatalf("expected cycle error resolving mutually recursive list items, got %v", err)
 	}
 
+	// Direct self-cycle: a.screen.yaml -> list item: a.screen.yaml.
+	selfCycleFS := fstest.MapFS{
+		"screens/self.screen.yaml": &fstest.MapFile{Data: []byte(`version: 2
+designWidth: 640
+designHeight: 480
+nodes:
+  - id: self_list
+    type: list
+    item: screens/self.screen.yaml
+`)},
+	}
+	docSelf, err := gameui.LoadScreenFS(selfCycleFS, "screens/self.screen.yaml")
+	if err != nil {
+		t.Fatalf("LoadScreenFS(self): %v", err)
+	}
+	if _, err := gameui.ResolveScreen(docSelf, selfCycleFS); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("expected cycle error resolving self-referential list item, got %v", err)
+	}
+
 	// Missing item fragment reported by ResolveScreen with loaderr field path that locates to the exact YAML line.
 	missingYAML := []byte(`version: 2
 designWidth: 640
@@ -1011,6 +1030,314 @@ nodes:
 	}
 	_, err = gameui.ResolveScreen(missingDoc, fstest.MapFS{})
 	loaderrtest.ExpectField(t, loaderr.Locate(err, "", missingYAML, ""), "", missingYAML, "nodes[0].item")
+}
+
+func TestScrollListRecycledRowClearsStaleFocus(t *testing.T) {
+	clicked := []int{}
+	selected := []int{}
+	list := &gameui.ScrollList{
+		Direction:  gameui.Vertical,
+		ItemCount:  100,
+		ItemHeight: 40,
+		Width:      240,
+		Height:     120, // 3 visible rows + 1 overscan
+		NewItem:    func() gameui.Widget { return &gameui.Button{} },
+		BindItem: func(w gameui.Widget, i int) {
+			btn := w.(*gameui.Button)
+			btn.Text = fmt.Sprintf("Row %d", i)
+			idx := i
+			btn.OnClick = func() { clicked = append(clicked, idx) }
+		},
+		OnSelect: func(i int) { selected = append(selected, i) },
+	}
+	root := gameui.NewRoot(list)
+	root.Layout(core.Bounds{Size: core.Size{Width: 240, Height: 120}})
+
+	// Focus row 0's Button widget.
+	row0Btn := list.ChildWidgets()[0].(*gameui.Button)
+	if !root.SetFocus(row0Btn) || root.Focused() != row0Btn || list.FocusedIndex() != 0 {
+		t.Fatalf("expected row0Btn focused at index 0, got focused=%T idx=%d", root.Focused(), list.FocusedIndex())
+	}
+
+	// Scroll far away externally so row0Btn is recycled and reused for a new visible row around index 50.
+	list.ScrollTo(50, gameui.ScrollStart)
+	if root.StateOf(row0Btn).Focused {
+		t.Fatal("recycled row widget must not retain focused state after scrolling away")
+	}
+	if root.Focused() != nil {
+		t.Fatalf("expected stale focus on recycled row to be cleared, got %T", root.Focused())
+	}
+	if list.FocusedIndex() != -1 {
+		t.Fatalf("expected FocusedIndex == -1 after focused row recycled, got %d", list.FocusedIndex())
+	}
+	// Activating must NOT trigger the recycled button's new item callback.
+	if root.Activate() || len(clicked) != 0 || len(selected) != 0 {
+		t.Fatalf("Activate after stale row recycle must be a no-op: clicks=%v selects=%v", clicked, selected)
+	}
+}
+
+func TestScrollListExtremeLoopOffsetsSingleItemAndMultiColumnLoop(t *testing.T) {
+	// 1. Extreme offsets in Loop mode must normalize cleanly without NaN or int overflow.
+	carousel := &gameui.ScrollList{
+		Direction: gameui.Horizontal,
+		ItemCount: 5,
+		ItemWidth: 80,
+		Spacing:   10,
+		Loop:      true,
+		Width:     260,
+		Height:    80,
+		NewItem:   func() gameui.Widget { return &gameui.Label{} },
+		BindItem:  func(w gameui.Widget, i int) { w.(*gameui.Label).Text = fmt.Sprintf("%d", i) },
+	}
+	root := gameui.NewRoot(carousel)
+	root.Layout(core.Bounds{Size: core.Size{Width: 260, Height: 80}})
+	span := float32(5 * 90) // 450
+
+	for _, extreme := range []float32{1e30, -1e30, math.MaxFloat32, -math.MaxFloat32, 1e12, -1e12} {
+		carousel.SetScrollOffset(extreme)
+		off := carousel.ScrollOffset()
+		if math.IsNaN(float64(off)) || math.IsInf(float64(off), 0) || off < 0 || off >= span {
+			t.Fatalf("SetScrollOffset(%v) produced invalid loop offset %v (want [0, %v))", extreme, off, span)
+		}
+		if carousel.ActiveCount() == 0 || carousel.ActiveCount() > 10 {
+			t.Fatalf("SetScrollOffset(%v) produced unexpected ActiveCount=%d", extreme, carousel.ActiveCount())
+		}
+	}
+
+	// 2. ItemCount == 0 and ItemCount == 1 with Loop: true.
+	for _, count := range []int{0, 1} {
+		single := &gameui.ScrollList{
+			ItemCount:  count,
+			ItemHeight: 40,
+			Loop:       true,
+			Width:      200,
+			Height:     120,
+			NewItem:    func() gameui.Widget { return &gameui.Label{} },
+			BindItem:   func(w gameui.Widget, i int) { w.(*gameui.Label).Text = fmt.Sprintf("S%d", i) },
+		}
+		r := gameui.NewRoot(single)
+		r.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 120}})
+		single.ScrollTo(3, gameui.ScrollCenter)
+		single.ScrollBy(-75)
+		single.OnWheel(core.WheelEvent{Delta: core.Point{Y: -30}})
+		r.Update(16 * time.Millisecond)
+		if count == 0 && single.ActiveCount() != 0 {
+			t.Fatalf("empty loop list ActiveCount=%d, want 0", single.ActiveCount())
+		}
+		if count == 1 && single.ActiveCount() < 3 {
+			t.Fatalf("1-item loop list should fill viewport, got ActiveCount=%d", single.ActiveCount())
+		}
+	}
+
+	// 3. Multi-column Loop with ItemCount not divisible by Columns (Columns=3, ItemCount=5):
+	// full loop period is lcm(5, 3)/3 = 5 lines = 250 pt so wrap seam never shifts item alignment.
+	gridLoop := &gameui.ScrollList{
+		Direction:  gameui.Vertical,
+		Columns:    3,
+		ItemCount:  5,
+		ItemHeight: 50,
+		Loop:       true,
+		Width:      300,
+		Height:     100,
+		NewItem:    func() gameui.Widget { return &gameui.Label{} },
+		BindItem:   func(w gameui.Widget, i int) { w.(*gameui.Label).Text = fmt.Sprintf("G%d", i) },
+	}
+	gr := gameui.NewRoot(gridLoop)
+	gr.Layout(core.Bounds{Size: core.Size{Width: 300, Height: 100}})
+	before0 := gridLoop.ChildWidgets()[0].(*gameui.Label).Text
+	// Advance across 5 lines (250 pt) -> wraps back to 0 with exact same alignment!
+	gridLoop.ScrollBy(250)
+	if math.Abs(float64(gridLoop.ScrollOffset())) > 0.01 {
+		t.Fatalf("multi-column loop offset after full period = %.2f, want 0", gridLoop.ScrollOffset())
+	}
+	after0 := gridLoop.ChildWidgets()[0].(*gameui.Label).Text
+	if after0 != before0 {
+		t.Fatalf("multi-column loop wrap shifted slot 0 from %q to %q", before0, after0)
+	}
+}
+
+func TestScrollListEdgeCasesShrinkNegativeNonFiniteAndClipBalance(t *testing.T) {
+	// 1. Shrinking ItemCount from 1000 -> 5 -> 0 -> -5 with Refresh/Layout.
+	list := &gameui.ScrollList{
+		ItemCount:  1000,
+		ItemHeight: 40,
+		Width:      200,
+		Height:     120,
+		NewItem:    func() gameui.Widget { return &gameui.Label{} },
+		BindItem:   func(w gameui.Widget, i int) { w.(*gameui.Label).Text = fmt.Sprintf("I%d", i) },
+	}
+	root := gameui.NewRoot(list)
+	root.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 120}})
+	list.SetScrollOffset(20000)
+
+	list.ItemCount = 5
+	list.Refresh()
+	if list.ScrollOffset() > list.MaxScroll()+0.01 {
+		t.Fatalf("Refresh after shrinking ItemCount did not clamp offset: %.2f > %.2f", list.ScrollOffset(), list.MaxScroll())
+	}
+	if list.ActiveCount() == 0 {
+		t.Fatal("Refresh after shrinking ItemCount rendered blank list")
+	}
+
+	list.ItemCount = 0
+	list.Refresh()
+	if list.ScrollOffset() != 0 || list.ActiveCount() != 0 || list.FocusedIndex() != -1 {
+		t.Fatalf("expected clean reset on ItemCount=0, got off=%.2f active=%d focus=%d",
+			list.ScrollOffset(), list.ActiveCount(), list.FocusedIndex())
+	}
+
+	list.ItemCount = -10
+	root.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 120}})
+	if list.ActiveCount() != 0 || list.ScrollOffset() != 0 {
+		t.Fatalf("negative ItemCount should stay empty: active=%d off=%.2f", list.ActiveCount(), list.ScrollOffset())
+	}
+
+	// 2. Non-finite/non-positive metrics, nil NewItem, nil BindItem, and zero-size viewport Save/Restore balance.
+	weird := &gameui.ScrollList{
+		ItemCount:  10,
+		Columns:    -2,
+		ItemHeight: float32(math.NaN()),
+		ItemWidth:  float32(math.Inf(-1)),
+		Spacing:    float32(math.NaN()),
+		Padding:    core.Edges{Left: core.Points(math.NaN()), Top: core.Points(math.Inf(1))},
+		NewItem:    nil,
+		BindItem:   nil,
+	}
+	wr := gameui.NewRoot(weird)
+	d := core.NewDrawing(nil)
+	wr.Draw(d, core.Bounds{Size: core.Size{Width: 0, Height: 0}})
+	saves, restores := 0, 0
+	for _, op := range d.Ops {
+		switch op.Kind {
+		case core.DrawSave:
+			saves++
+		case core.DrawRestore:
+			restores++
+		}
+	}
+	if saves != restores {
+		t.Fatalf("imbalanced Save/Restore on zero-size viewport: saves=%d restores=%d", saves, restores)
+	}
+}
+
+func TestScrollListReentrantOnSelectOverlayHitAndAdjust(t *testing.T) {
+	// 1. Re-entrant OnClick shrinking ItemCount / scrolling must not fire OnSelect with a recycled wrong index.
+	var list *gameui.ScrollList
+	selected := []int{}
+	list = &gameui.ScrollList{
+		ItemCount:  50,
+		ItemHeight: 40,
+		Width:      240,
+		Height:     120,
+		NewItem:    func() gameui.Widget { return &gameui.Button{} },
+		BindItem: func(w gameui.Widget, i int) {
+			btn := w.(*gameui.Button)
+			btn.Text = fmt.Sprintf("B%d", i)
+			idx := i
+			btn.OnClick = func() {
+				if idx == 0 {
+					// Re-entrantly scroll far away so btn gets recycled!
+					list.ScrollTo(40, gameui.ScrollStart)
+				} else if idx == 40 {
+					// Re-entrantly shrink list to empty!
+					list.ItemCount = 0
+					list.Refresh()
+				}
+			}
+		},
+		OnSelect: func(i int) { selected = append(selected, i) },
+	}
+	root := gameui.NewRoot(list)
+	root.Layout(core.Bounds{Size: core.Size{Width: 240, Height: 120}})
+	btn0 := list.ChildWidgets()[0].(*gameui.Button)
+	root.SetFocus(btn0)
+	root.Activate()
+	if len(selected) != 1 || selected[0] != 0 {
+		t.Fatalf("re-entrant OnClick+ScrollTo fired wrong OnSelect indices: %v (want [0])", selected)
+	}
+
+	// 2. Overlay button drawn above ScrollList in ScreenCanvas must NOT scroll the list or trigger list.OnSelect.
+	listSelects := 0
+	overlayClicks := 0
+	underList := &gameui.ScrollList{
+		ItemCount:  20,
+		ItemHeight: 40,
+		Width:      240,
+		Height:     200,
+		NewItem:    func() gameui.Widget { return &gameui.Label{} },
+		BindItem:   func(w gameui.Widget, i int) { w.(*gameui.Label).Text = fmt.Sprintf("U%d", i) },
+		OnSelect:   func(int) { listSelects++ },
+	}
+	overlayBtn := &gameui.Button{
+		Text:    "Floating",
+		Width:   100,
+		Height:  40,
+		OnClick: func() { overlayClicks++ },
+	}
+	canvas := &gameui.ScreenCanvas{
+		Width:  240,
+		Height: 200,
+		Items: []gameui.AnchoredItem{
+			{ID: "list", Anchor: gameui.AnchorFill, Widget: underList},
+			{ID: "fab", Anchor: gameui.AnchorTopLeft, Offset: gameui.ScreenOffsetDoc{X: 10, Y: 10}, Widget: overlayBtn},
+		},
+	}
+	cr := gameui.NewRoot(canvas)
+	cr.Layout(core.Bounds{Size: core.Size{Width: 240, Height: 200}})
+	cr.OnPointerDown(core.Point{X: 50, Y: 25})
+	cr.OnPointerUp(core.Point{X: 50, Y: 25})
+	if overlayClicks != 1 || listSelects != 0 {
+		t.Fatalf("overlay button click leaked to underlying ScrollList: overlayClicks=%d listSelects=%d", overlayClicks, listSelects)
+	}
+
+	// 3. Overscan row Button extending outside clipped viewport must be rejected by HitTest & OnContextMenu.
+	ctxFired := 0
+	clipList := &gameui.ScrollList{
+		ItemCount:  20,
+		ItemHeight: 50,
+		Padding:    core.Edges{Top: 10, Bottom: 10},
+		Width:      200,
+		Height:     120, // viewport height = 100, y in [30..130] when origin=(0,20)
+		NewItem: func() gameui.Widget {
+			return &gameui.Button{OnContextMenu: func(core.Point) { ctxFired++ }}
+		},
+		BindItem: func(w gameui.Widget, i int) { w.(*gameui.Button).Text = fmt.Sprintf("C%d", i) },
+	}
+	clipRoot := gameui.NewRoot(&gameui.Panel{
+		Padding: core.Edges{Top: 20},
+		Child:   clipList,
+	})
+	clipRoot.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 200}})
+	clipList.SetScrollOffset(25) // Row 0 extends above viewport into y=[5..30]
+	if hit := clipRoot.HitTest(core.Point{X: 100, Y: 22}); hit != nil {
+		t.Fatalf("HitTest outside ScrollList viewport hit overscan child: %T", hit)
+	}
+	if clipRoot.OnContextMenu(core.Point{X: 100, Y: 22}) || ctxFired != 0 {
+		t.Fatalf("OnContextMenu outside ScrollList viewport fired overscan child handler: ctxFired=%d", ctxFired)
+	}
+
+	// 4. Root.Adjust(-1) at index 0 clamps to 0 (non-loop) and wraps to ItemCount-1 (loop) without clearing focus.
+	adjList := &gameui.ScrollList{
+		ItemCount:  4,
+		ItemHeight: 40,
+		Width:      200,
+		Height:     160,
+		NewItem:    func() gameui.Widget { return &gameui.Label{} },
+		BindItem:   func(w gameui.Widget, i int) { w.(*gameui.Label).Text = fmt.Sprintf("A%d", i) },
+	}
+	ar := gameui.NewRoot(adjList)
+	ar.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 160}})
+	ar.SetFocus(adjList)
+	adjList.SetFocusedIndex(0)
+	ar.Adjust(-1)
+	if adjList.FocusedIndex() != 0 || adjList.Selected != 0 {
+		t.Fatalf("non-loop Adjust(-1) at 0 gave focus=%d sel=%d, want 0, 0", adjList.FocusedIndex(), adjList.Selected)
+	}
+	adjList.Loop = true
+	ar.Adjust(-1)
+	if adjList.FocusedIndex() != 3 || adjList.Selected != 3 {
+		t.Fatalf("loop Adjust(-1) at 0 gave focus=%d sel=%d, want 3, 3", adjList.FocusedIndex(), adjList.Selected)
+	}
 }
 
 func BenchmarkScrollList10000(b *testing.B) {
