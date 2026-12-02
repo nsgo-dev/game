@@ -104,6 +104,13 @@ func newRoot(cx *core.Scope, hook func(*platformerGame)) core.Node {
 	loop := &game.Loop{
 		Rate:   60,
 		Update: g.update,
+		// Losing the window or sending the app to the background opens the same pause menu, and the run stays stopped until Resume.
+		OnLeave: func(bool) {
+			if g.world.state == running {
+				g.paused.Set(true)
+				g.actions.Reset()
+			}
+		},
 		FrameTime: func(dt time.Duration) {
 			if g.world.state == running && !g.paused.GetUntracked() && !g.controllerWaiting.GetUntracked() {
 				g.quality.Observe(dt)

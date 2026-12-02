@@ -331,6 +331,174 @@ func TestRaceAgainButton(t *testing.T) {
 	}
 }
 
+// TestPauseFromEveryInputStopsTheRaceClock pauses a race in progress and resumes it with the keyboard, a controller and touch, and checks that neither the race nor its clock advances until resumed.
+func TestPauseFromEveryInputStopsTheRaceClock(t *testing.T) {
+	pressEscape := func(app *nsgotest.App) {
+		app.KeyDown("escape")
+		app.Advance(stepDur)
+		app.KeyUp("escape")
+		app.Advance(stepDur)
+	}
+	pressStart := func(app *nsgotest.App) {
+		app.SetGamepadButton(0, gamepad.ButtonStart, 1)
+		app.Advance(stepDur)
+		app.SetGamepadButton(0, gamepad.ButtonStart, 0)
+		app.Advance(stepDur)
+	}
+	for _, tc := range []struct {
+		name                 string
+		connect, pause, play func(*nsgotest.App)
+	}{
+		{"keyboard", func(*nsgotest.App) {}, pressEscape, pressEscape},
+		{"controller", func(app *nsgotest.App) {
+			app.ConnectGamepad(0, "Xbox Wireless Controller")
+			app.Advance(2 * stepDur)
+		}, pressStart, pressStart},
+		{"touch", func(*nsgotest.App) {}, func(app *nsgotest.App) { app.Press("id:pause-button") }, func(app *nsgotest.App) { app.Press("id:resume") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, g := startGame(t, nsgotest.NoGPU())
+			app.Advance(countdownSteps*stepDur + time.Second)
+			tc.connect(app)
+			steps, lap := g.race.steps, g.race.LapSteps()
+			pos := g.race.player.v.Body.Pos
+
+			tc.pause(app)
+			if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+				t.Fatal("the pause input did not open the pause menu")
+			}
+			app.Advance(500 * time.Millisecond)
+			if g.race.steps != steps || g.race.LapSteps() != lap {
+				t.Fatalf("the race clock advanced while paused: %d steps and lap %d, want %d and %d", g.race.steps, g.race.LapSteps(), steps, lap)
+			}
+			if got := g.race.player.v.Body.Pos; got != pos {
+				t.Fatalf("the car moved while paused from %+v to %+v", pos, got)
+			}
+
+			tc.play(app)
+			if g.paused.GetUntracked() || app.Exists("id:pause-menu") {
+				t.Fatal("the resume input did not resume the race")
+			}
+			app.Advance(2 * stepDur)
+			if g.race.steps <= steps {
+				t.Fatal("the race did not continue after resuming")
+			}
+		})
+	}
+}
+
+// TestControllerLossOpensThePauseMenu checks that losing the active controller stops the race and shows the same pause menu, which stays after the controller returns until Resume.
+func TestControllerLossOpensThePauseMenu(t *testing.T) {
+	app, g := startGame(t, nsgotest.NoGPU())
+	app.Advance(countdownSteps*stepDur + time.Second)
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.SetGamepadButton(1, gamepad.ButtonSouth, 1)
+	app.Advance(stepDur)
+	app.SetGamepadButton(1, gamepad.ButtonSouth, 0)
+	app.Advance(stepDur)
+	app.DisconnectGamepad(1)
+	app.Advance(2 * stepDur)
+	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("controller loss did not open the pause menu")
+	}
+	steps := g.race.steps
+	app.Advance(500 * time.Millisecond)
+	if g.race.steps != steps {
+		t.Fatal("the race advanced while the controller was lost")
+	}
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(stepDur)
+	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("reconnecting resumed the race without Resume")
+	}
+	app.Press("id:resume")
+	app.Advance(stepDur)
+	if g.race.steps <= steps {
+		t.Fatal("Resume did not resume the race after the controller returned")
+	}
+}
+
+// TestResumingGivesTheCarAnInputGrace checks that resuming ignores a throttle still held from before the pause, then takes the controls back.
+func TestResumingGivesTheCarAnInputGrace(t *testing.T) {
+	app, g := startGame(t, nsgotest.NoGPU())
+	app.Advance(countdownSteps*stepDur + time.Second)
+	app.KeyDown("up")
+	app.Advance(time.Second)
+	if s := g.race.player.v.Speed(); s < 3 {
+		t.Fatalf("speed %v m/s after a second on the throttle", s)
+	}
+	app.Press("id:pause-button")
+	if !g.paused.GetUntracked() {
+		t.Fatal("the pause button did pause the race")
+	}
+	app.KeyDown("escape")
+	app.Advance(stepDur)
+	app.KeyUp("escape")
+	if grace := g.grace; grace <= 0 || grace > resumeGraceSteps {
+		t.Fatalf("grace after resuming = %d, want between 1 and %d", grace, resumeGraceSteps)
+	}
+	// The step that resumed did not tell the car anything; the next one runs under the grace.
+	app.Advance(stepDur)
+	if in := g.race.player.v.Input(); in.Throttle != 0 {
+		t.Fatalf("throttle %v right after resuming, want the controls held still", in.Throttle)
+	}
+	app.Advance(10 * stepDur)
+	if in := g.race.player.v.Input(); in.Throttle != 0 {
+		t.Fatalf("throttle %v during the resume grace, want the controls held still", in.Throttle)
+	}
+	app.KeyUp("up")
+	app.Advance(stepDur)
+	app.KeyDown("up")
+	app.Advance(2 * time.Second)
+	if in := g.race.player.v.Input(); in.Throttle <= 0 {
+		t.Fatalf("throttle %v after pressing the throttle again, want the controls back", in.Throttle)
+	}
+	app.KeyUp("up")
+}
+
+// TestRestartFromThePauseMenuStartsANewRace presses Restart in the pause menu and checks the race starts over unpaused.
+func TestRestartFromThePauseMenuStartsANewRace(t *testing.T) {
+	app, g := startGame(t, nsgotest.NoGPU())
+	app.Advance(countdownSteps*stepDur + time.Second)
+	app.Press("id:pause-button")
+	app.Find("id:pause-menu")
+	app.Press("id:restart")
+	app.Advance(stepDur)
+	if g.paused.GetUntracked() || app.Exists("id:pause-menu") {
+		t.Fatal("Restart left the race paused")
+	}
+	if g.race.phase != phaseCountdown || g.race.steps >= stepRate {
+		t.Fatalf("Restart did not start a new race: phase %v at %d steps", g.race.phase, g.race.steps)
+	}
+	wantText(t, app, "countdown", "3")
+}
+
+// TestFocusLossOpensThePauseMenu checks that leaving the foreground stops the race and shows the same pause menu.
+func TestFocusLossOpensThePauseMenu(t *testing.T) {
+	app, g := startGame(t, nsgotest.NoGPU())
+	app.Advance(countdownSteps*stepDur + time.Second)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(stepDur)
+	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("leaving the foreground did not open the pause menu")
+	}
+	steps := g.race.steps
+	app.Advance(500 * time.Millisecond)
+	if g.race.steps != steps {
+		t.Fatal("the race advanced while the window was inactive")
+	}
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	app.Advance(stepDur)
+	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("returning to the foreground resumed gameplay without Resume")
+	}
+	app.Press("id:resume")
+	app.Advance(stepDur)
+	if g.race.steps <= steps {
+		t.Fatal("Resume did not resume the race after returning")
+	}
+}
+
 // wantText fails t unless the view with test ID id shows text.
 func wantText(t *testing.T, app *nsgotest.App, id, text string) {
 	t.Helper()

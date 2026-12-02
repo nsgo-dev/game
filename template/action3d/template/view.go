@@ -18,6 +18,7 @@ const (
 	actJump    = "jump"
 	actAttack  = "attack"
 	actRestart = "restart"
+	actPause   = "pause"
 	axisMoveX  = "moveX"
 	axisMoveY  = "moveY"
 	axisTurn   = "turn"
@@ -25,6 +26,9 @@ const (
 	axisStickY = "stickY"
 	axisLookX  = "lookX"
 )
+
+// resumeGraceSteps is how many steps after resuming ignore the hero's controls, so a key or stick still held through the pause does not move the hero before the player has let go.
+const resumeGraceSteps = 30
 
 // dragTurn is how far dragging the view with the mouse turns the camera, in radians per point.
 const dragTurn = 0.008
@@ -49,8 +53,13 @@ type play struct {
 	alpha   float32
 
 	hud       *core.Signal[hudState]
+	paused    *core.Signal[bool]
 	padTick   *core.Signal[int]
 	gpuStatus *core.Signal[string]
+
+	// grace is how many steps left in which resuming ignores the hero's controls, and lossPaused whether the pause menu was opened by a controller loss, so a still-lost controller does not reopen it.
+	grace      int
+	lossPaused bool
 
 	wasTouchVisible bool
 	lastTouchAlpha  float32
@@ -81,6 +90,7 @@ func newPlay(cx *core.Scope) (*play, core.Node) {
 		actions:   input.NewActions(),
 		touch:     touch,
 		hud:       core.NewSignal(cx, g.hud()),
+		paused:    core.NewSignal(cx, false),
 		padTick:   core.NewSignal(cx, 0),
 		gpuStatus: core.NewSignal(cx, ""),
 	}
@@ -88,6 +98,7 @@ func newPlay(cx *core.Scope) (*play, core.Node) {
 	Project.BindInput(p.actions)
 	p.actions.WatchKeys(cx)
 	p.actions.WatchGamepads(cx)
+	p.actions.SetControllerLossPolicy(input.ControllerLossPolicy{Pause: true, AcceptOtherController: true, AcceptKeyboard: true})
 	p.touch.BindActions(p.actions)
 	p.touch.Haptics = input.NewHaptics(cx)
 	p.wasTouchVisible = p.touch.Visible()
@@ -96,6 +107,8 @@ func newPlay(cx *core.Scope) (*play, core.Node) {
 	p.loop = &gamelib.Loop{
 		Rate:   stepRate,
 		Update: p.update,
+		// Losing the window or sending the app to the background opens the same pause menu, and the run stays stopped until Resume.
+		OnLeave: func(bool) { p.pauseFromLeave() },
 		Draw: func(alpha float64) {
 			p.alpha = float32(alpha)
 			visible, touchAlpha := p.touch.Visible(), p.touch.Alpha()
@@ -114,8 +127,32 @@ func (p *play) update(dt time.Duration) {
 	a := p.actions
 	a.Step()
 	p.touch.Update(dt)
+	waiting := a.PausedByControllerLoss()
+	if waiting && !p.lossPaused && p.g.phase == phasePlaying {
+		p.lossPaused = true
+		p.setPaused(true)
+	}
+	if !waiting {
+		p.lossPaused = false
+	}
+	if p.paused.GetUntracked() {
+		if a.JustPressed(actPause) {
+			p.setPaused(false)
+		}
+		return
+	}
+	if a.JustPressed(actPause) && p.g.phase == phasePlaying {
+		p.setPaused(true)
+		return
+	}
 	if a.JustPressed(actRestart) {
 		p.restart()
+		return
+	}
+	if p.grace > 0 {
+		// Resuming holds the hero's controls still for a moment, so a movement key or stick still held from before the pause does not make the hero lurch.
+		p.grace--
+		p.g.step(controls{}, dt)
 		return
 	}
 	p.g.step(controls{
@@ -127,11 +164,40 @@ func (p *play) update(dt time.Duration) {
 	}, dt)
 }
 
+// setPaused pauses or resumes the run, resetting the devices so nothing held on the menu reaches the hero.
+func (p *play) setPaused(paused bool) {
+	if paused && p.g.phase != phasePlaying {
+		return
+	}
+	if p.paused.GetUntracked() == paused {
+		return
+	}
+	p.paused.Set(paused)
+	p.actions.Reset()
+	p.touch.Reset()
+	p.dragging = false
+	if paused {
+		return
+	}
+	p.grace = resumeGraceSteps
+	p.touch.Wake()
+}
+
+// pauseFromLeave pauses a run in progress when the app leaves the foreground, so returning shows the pause menu instead of gameplay already running.
+func (p *play) pauseFromLeave() {
+	if p.g != nil && p.g.phase == phasePlaying {
+		p.setPaused(true)
+	}
+}
+
 // restart starts the run over.
 func (p *play) restart() {
 	// The level has already been built once, so reset cannot fail.
 	_ = p.g.reset()
+	p.paused.Set(false)
+	p.grace = 0
 	p.actions.Reset()
+	p.touch.Reset()
 	p.touch.Wake()
 	p.hud.Set(p.g.hud())
 }
@@ -207,6 +273,7 @@ func (p *play) view(cx *core.Scope) core.Node {
 				},
 			}}},
 			p.hudView(),
+			p.pauseView(),
 		},
 	}
 	p.actions.Attach(&root)
@@ -226,27 +293,41 @@ func (p *play) hudView() core.Node {
 		Style:         core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Padding: core.All(12), PaddingEnv: core.EnvAll(core.EnvSafeArea), Gap: 10},
 		Children: []core.Node{
 			core.View{
-				PointerEvents: core.PointerEventsNone,
-				Style:         core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignStart},
+				PointerEvents: core.PointerEventsBoxNone,
+				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 10},
 				Children: []core.Node{
-					core.View{Style: panel, Children: []core.Node{
-						label("health", func() string {
-							return fmt.Sprintf("Health %d/%d", p.hud.Get().health, p.g.actors.Hero.Health)
-						}, 16),
-						label("key", func() string {
-							if p.hud.Get().key {
-								return "Key found"
-							}
-							return "No key"
-						}, 13),
-						label("enemies", func() string { return fmt.Sprintf("Enemies %d", p.hud.Get().enemies) }, 13),
-					}},
-					core.View{Style: panel, Children: []core.Node{
-						label("objective", func() string {
-							_ = p.hud.Get()
-							return p.g.objective()
-						}, 14),
-					}},
+					core.View{
+						PointerEvents: core.PointerEventsNone,
+						Style:         core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignStart},
+						Children: []core.Node{
+							core.View{Style: panel, Children: []core.Node{
+								label("health", func() string {
+									return fmt.Sprintf("Health %d/%d", p.hud.Get().health, p.g.actors.Hero.Health)
+								}, 16),
+								label("key", func() string {
+									if p.hud.Get().key {
+										return "Key found"
+									}
+									return "No key"
+								}, 13),
+								label("enemies", func() string { return fmt.Sprintf("Enemies %d", p.hud.Get().enemies) }, 13),
+							}},
+							core.View{Style: panel, Children: []core.Node{
+								label("objective", func() string {
+									_ = p.hud.Get()
+									return p.g.objective()
+								}, 14),
+							}},
+						},
+					},
+					base.Button{
+						TestID:   "pause-button",
+						Label:    "Pause",
+						OnPress:  func(core.PressEvent) { p.setPaused(true) },
+						Disabled: func() bool { return p.hud.Get().phase != phasePlaying },
+						Style:    core.Style{Background: core.RGB(0x0284c7), CornerRadius: 10, Padding: core.Symmetric(8, 16), Active: &core.Style{Opacity: core.Alpha(0.8)}},
+						Children: []core.Node{label("pause-label", func() string { return "Pause" }, 15)},
+					},
 				},
 			},
 			core.Dynamic(func(*core.Scope) core.Node {
@@ -284,6 +365,37 @@ func (p *play) hudView() core.Node {
 			}),
 		},
 	}
+}
+
+// pauseView is the pause menu over the frozen level: Resume or start the run again.
+func (p *play) pauseView() core.Node {
+	return core.Show{When: p.paused.Get, Then: func(*core.Scope) core.Node {
+		button := func(id, label string, press func()) core.Node {
+			return base.Button{
+				TestID:  id,
+				Label:   label,
+				OnPress: func(core.PressEvent) { press() },
+				Style:   core.Style{Background: core.RGB(0x0284c7), CornerRadius: 10, Padding: core.Symmetric(10, 22), Active: &core.Style{Opacity: core.Alpha(0.8)}},
+				Children: []core.Node{
+					core.Text{Content: label, Style: core.Style{Color: core.RGB(0xffffff), FontSize: 16, FontWeight: core.FontWeightBold}},
+				},
+			}
+		}
+		return core.View{
+			TestID: "pause-menu",
+			Style:  core.Style{Position: core.Absolute, Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Background: core.RGBA(0x020617, 0.55), Padding: core.All(24)},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{AlignItems: core.AlignCenter, Gap: 12, Padding: core.Symmetric(20, 28), CornerRadius: 14, Background: core.RGBA(0x0f172a, 0.92)},
+					Children: []core.Node{
+						core.Text{TestID: "pause-title", Content: "Paused", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 28, FontWeight: core.FontWeightBold}},
+						button("resume", "Resume", func() { p.setPaused(false) }),
+						button("restart", "Restart", p.restart),
+					},
+				},
+			},
+		}
+	}}
 }
 
 // errorView reports content that failed to load, which the tests keep from happening in a shipped game.

@@ -7,6 +7,7 @@ It shows:
 - Raycast cars from `vehicle3d` on a `physics3d` world: suspension, tire grip, steering and brakes, with every car's tuning in one YAML file.
 - Lap and checkpoint counting with `vehicle3d.Race`: a lap counts only when a car passes every checkpoint in order, so cutting the track does not pay.
 - A three-second countdown, a position and lap clock in a native HUD, and a results screen that ends in a win (first place) or a loss (any other place, or not finishing before both rivals do).
+- Pause at any time while racing with Escape or P, a controller's Start or the HUD's Pause button: a menu over the frozen race offers Resume and Restart. The race clock and the ghost recorder stop while paused, and resuming ignores the controls for half a second so a throttle still held from before the pause does not send the car off. The race also pauses when the window loses focus, the app goes to the background or the active controller disconnects.
 - Rivals that follow a racing line: pure-pursuit steering toward a point ahead on the line and a speed plan that brakes for each corner, scaled by each rival's pace.
 - A ghost of your best flying lap, recorded with `vehicle3d.GhostRecorder`, raced against on every lap after the first and saved between launches as the YAML `vehicle3d.EncodeGhost` writes. Lap 1 starts on the grid behind the line, so it is neither saved as the ghost nor raced against one; a one-lap race has no ghost. The ghost is kept only for the exact track it was driven on: editing anything in `data/track.yaml` retires it.
 - A scene drawn on a `gpu.View` with `render3d`'s lit PBR pipeline: the road, curbs, checkpoint posts and cars are meshes built in code, and the trackside crates are the placeholder pack's `crate.glb` read with `gltf`.
@@ -22,6 +23,7 @@ It shows:
 | Steer | Left and Right, or A and D | Left stick or the D-pad | the stick, anywhere on the lower left |
 | Handbrake | Space | B | |
 | Back on the road | R | Y | R |
+| Pause and resume | Escape or P | Start | The Pause button in the HUD |
 | Race again | Enter | Start | Race again |
 
 ## Running and Testing
@@ -52,7 +54,7 @@ go run github.com/nsgo-dev/game/cmd/game project check
 
 ## Layout
 
-- `game.yaml`: the project file, with the window and the input map: the actions `throttle`, `brake`, `steerLeft`, `steerRight`, `handbrake`, `respawn` and `confirm`, and the `steer` axis over the keys and the left stick.
+- `game.yaml`: the project file, with the window and the input map: the actions `throttle`, `brake`, `steerLeft`, `steerRight`, `handbrake`, `respawn`, `pause` and `confirm`, and the `steer` axis over the keys and the left stick.
 - `controls.touch.yaml`: the on-screen touch layout (`input.TouchControls`): steering stick, GAS, BRAKE and respawn buttons anchored inside the safe area.
 - `data/track.yaml`: the circuit: its centerline points, width, laps, checkpoints, starting grid and the rivals' names, colors, pace and lanes. `ParseTrack` in `track.go` reads it and refuses unknown fields.
 - `data/car.yaml`: the car's tuning, a `vehicle3d.Config`.
@@ -60,7 +62,7 @@ go run github.com/nsgo-dev/game/cmd/game project check
 - `race.go`: the race itself, with no drawing: the physics world, the cars, the countdown, the laps, the standings, the results and the ghost.
 - `driver.go`: the racing-line driver the rivals use.
 - `scene.go`, `meshes.go` and `renderer.go`: the meshes, the lights, and the GPU drawing.
-- `game.go`: the root component: the GPU view, the HUD, the results screen, the touch controls, the chase camera and the `game.Loop`.
+- `game.go`: the root component: the GPU view, the HUD with the Pause button, the pause and results screens, the touch controls, the chase camera and the `game.Loop`.
 - `CREDITS.md`: where every asset comes from and its license.
 - `*_test.go`: the tests: `game_test.go` plays races through the app, `race_test.go` through the simulation alone, and `track_test.go` checks the track format.
 

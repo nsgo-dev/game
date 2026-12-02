@@ -322,3 +322,165 @@ func TestNoGPUSaysSoAndStillPlays(t *testing.T) {
 		t.Fatalf("the hero did not move without a GPU: %v", p.g.hero.pos)
 	}
 }
+
+// TestPauseFromEveryInputStopsTheRun pauses a run in progress and resumes it with the keyboard, a controller and touch, and checks that the run and the hero stay where they were until resumed.
+func TestPauseFromEveryInputStopsTheRun(t *testing.T) {
+	pressEscape := func(app *nsgotest.App) {
+		app.KeyDown("escape")
+		app.Advance(step)
+		app.KeyUp("escape")
+		app.Advance(step)
+	}
+	pressStart := func(app *nsgotest.App) {
+		app.SetGamepadButton(1, gamepad.ButtonStart, 1)
+		app.Advance(step)
+		app.SetGamepadButton(1, gamepad.ButtonStart, 0)
+		app.Advance(step)
+	}
+	for _, tc := range []struct {
+		name                 string
+		connect, pause, play func(*nsgotest.App)
+	}{
+		{"keyboard", func(*nsgotest.App) {}, pressEscape, pressEscape},
+		{"controller", func(app *nsgotest.App) {
+			app.ConnectGamepad(1, "Xbox Wireless Controller")
+			app.Advance(2 * step)
+		}, pressStart, pressStart},
+		{"touch", func(*nsgotest.App) {}, func(app *nsgotest.App) { app.Press("id:pause-button") }, func(app *nsgotest.App) { app.Press("id:resume") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, p := startPlay(t)
+			app.Advance(500 * time.Millisecond)
+			tc.connect(app)
+			elapsed, pos := p.g.elapsed, p.g.hero.pos
+
+			tc.pause(app)
+			if !p.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+				t.Fatal("the pause input did not open the pause menu")
+			}
+			app.Advance(500 * time.Millisecond)
+			if p.g.elapsed != elapsed {
+				t.Fatalf("the run advanced while paused: %v, want %v", p.g.elapsed, elapsed)
+			}
+			if p.g.hero.pos != pos {
+				t.Fatalf("the hero moved while paused from %v to %v", pos, p.g.hero.pos)
+			}
+
+			tc.play(app)
+			if p.paused.GetUntracked() || app.Exists("id:pause-menu") {
+				t.Fatal("the resume input did not resume the run")
+			}
+			app.Advance(2 * step)
+			if p.g.elapsed <= elapsed {
+				t.Fatal("the run did not continue after resuming")
+			}
+		})
+	}
+}
+
+// TestControllerLossOpensThePauseMenu checks that losing the active controller stops the run and shows the same pause menu, which stays after the controller returns until Resume.
+func TestControllerLossOpensThePauseMenu(t *testing.T) {
+	app, p := startPlay(t)
+	app.Advance(500 * time.Millisecond)
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.SetGamepadButton(1, gamepad.ButtonSouth, 1)
+	app.Advance(step)
+	app.SetGamepadButton(1, gamepad.ButtonSouth, 0)
+	app.Advance(step)
+	app.DisconnectGamepad(1)
+	app.Advance(2 * step)
+	if !p.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("controller loss did not open the pause menu")
+	}
+	elapsed := p.g.elapsed
+	app.Advance(500 * time.Millisecond)
+	if p.g.elapsed != elapsed {
+		t.Fatal("the run advanced while the controller was lost")
+	}
+	app.ConnectGamepad(1, "Xbox Wireless Controller")
+	app.Advance(step)
+	if !p.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("reconnecting resumed the run without Resume")
+	}
+	app.Press("id:resume")
+	app.Advance(step)
+	if p.g.elapsed <= elapsed {
+		t.Fatal("Resume did not resume the run after the controller returned")
+	}
+}
+
+// TestResumingGivesTheHeroAnInputGrace checks that resuming ignores movement still held from before the pause, then takes the controls back.
+func TestResumingGivesTheHeroAnInputGrace(t *testing.T) {
+	app, p := startPlay(t)
+	app.Advance(step)
+	app.KeyCodeDown("KeyW")
+	app.Advance(time.Second)
+	if p.g.hero.pos.Z >= p.g.level.spawn.Z-1 {
+		t.Fatalf("the hero did not walk forward: %v", p.g.hero.pos)
+	}
+	app.Press("id:pause-button")
+	if !p.paused.GetUntracked() {
+		t.Fatal("the pause button did pause the run")
+	}
+	app.KeyDown("escape")
+	app.Advance(step)
+	app.KeyUp("escape")
+	if grace := p.grace; grace <= 0 || grace > resumeGraceSteps {
+		t.Fatalf("grace after resuming = %d, want between 1 and %d", grace, resumeGraceSteps)
+	}
+	from := p.g.hero.pos
+	app.Advance(15 * step)
+	if moved := flat(p.g.hero.pos.Sub(from)).Len(); moved > 0.01 {
+		t.Fatalf("the hero moved %v m during the resume grace while W was still held", moved)
+	}
+	app.KeyCodeUp("KeyW")
+	app.Advance(step)
+	app.KeyCodeDown("KeyW")
+	app.Advance(time.Second)
+	if moved := flat(p.g.hero.pos.Sub(from)).Len(); moved < 0.5 {
+		t.Fatalf("the hero moved %v m after pressing W again, want the controls back", moved)
+	}
+	app.KeyCodeUp("KeyW")
+}
+
+// TestRestartFromThePauseMenuStartsANewRun presses Restart in the pause menu and checks the run starts over unpaused.
+func TestRestartFromThePauseMenuStartsANewRun(t *testing.T) {
+	app, p := startPlay(t)
+	app.Advance(500 * time.Millisecond)
+	app.Press("id:pause-button")
+	app.Find("id:pause-menu")
+	app.Press("id:restart")
+	if p.paused.GetUntracked() || app.Exists("id:pause-menu") {
+		t.Fatal("Restart left the run paused")
+	}
+	if p.g.phase != phasePlaying || p.g.hasKey || p.g.enemiesLeft() != len(p.g.enemies) {
+		t.Fatalf("Restart did not start a new run: %v, key %v, %d enemies", p.g.phase, p.g.hasKey, p.g.enemiesLeft())
+	}
+	app.Find("text:Health 5/5")
+}
+
+// TestFocusLossOpensThePauseMenu checks that leaving the foreground stops the run and shows the same pause menu.
+func TestFocusLossOpensThePauseMenu(t *testing.T) {
+	app, p := startPlay(t)
+	app.Advance(500 * time.Millisecond)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(step)
+	if !p.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("leaving the foreground did not open the pause menu")
+	}
+	elapsed := p.g.elapsed
+	app.Advance(500 * time.Millisecond)
+	if p.g.elapsed != elapsed {
+		t.Fatal("the run advanced while the window was inactive")
+	}
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	app.Advance(step)
+	if !p.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("returning to the foreground resumed gameplay without Resume")
+	}
+	app.Press("id:resume")
+	app.Advance(step)
+	if p.g.elapsed <= elapsed {
+		t.Fatal("Resume did not resume the run after returning")
+	}
+}

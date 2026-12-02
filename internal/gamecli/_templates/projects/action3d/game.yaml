@@ -69,6 +69,14 @@ input:
           button: west
         - kind: gamepadButton
           button: rightTrigger
+    - name: pause
+      bindings:
+        - kind: key
+          key: escape
+        - kind: key
+          key: p
+        - kind: gamepadButton
+          button: start
     - name: restart
       bindings:
         - kind: keyCode
