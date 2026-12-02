@@ -532,10 +532,16 @@ func (s *Server) checkPrivacyPost(ctx context.Context, t Tool, res *Result, onEd
 	if err != nil {
 		return err
 	}
+	switch t.Name {
+	case ToolAssetGenerate, ToolAssetCandidates, ToolAssetVary, ToolAssetRecommend:
+		if !policy.ArtAndAudio {
+			return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, t.Name)
+		}
+	}
 	if len(res.PNG) > 0 || len(res.Audio) > 0 {
 		// asset_read and asset generation tools return project/candidate art rather than a picture of the viewport.
 		switch t.Name {
-		case ToolAssetRead, ToolAssetGenerate, ToolAssetCandidates, ToolAssetVary:
+		case ToolAssetRead, ToolAssetGenerate, ToolAssetCandidates, ToolAssetVary, ToolAssetRecommend:
 			if !policy.ArtAndAudio {
 				return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, t.Name)
 			}

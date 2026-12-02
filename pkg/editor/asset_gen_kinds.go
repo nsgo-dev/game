@@ -24,6 +24,9 @@ import (
 
 const (
 	maxGeneratedModelBytes        = 32 << 20 // 32 MiB
+	maxGeneratedModelTriangles    = 2_000_000
+	maxGeneratedModelImages       = 64
+	maxGeneratedAnimationFrames   = 1024
 	defaultBriefMaxModelTriangles = 10000
 	defaultBriefMaxModelTextures  = 4
 	defaultBriefMaxModelTexDim    = 1024
@@ -106,6 +109,9 @@ func decodeUntrustedTextureCandidate(target string, rawCand mcpGeneratorWireCand
 	}
 	total := int64(albedo.width)*int64(albedo.height)*4 + int64(len(albedo.cleanPNG))
 	stem := assetTargetStem(target)
+	if stem == "" || strings.HasSuffix(stem, "/") {
+		return nil, fmt.Errorf("invalid texture target path %q", target)
+	}
 	var extra []GeneratedAssetFile
 	var normalPath, roughPath string
 
@@ -220,6 +226,18 @@ func decodeUntrustedModelCandidate(raw []byte, requireAnimations bool) (*decoded
 	if totalTris <= 0 {
 		return nil, errors.New("glTF model contains no triangles")
 	}
+	if totalTris > maxGeneratedModelTriangles {
+		return nil, fmt.Errorf("glTF model triangle count %d exceeds hard safety limit %d", totalTris, maxGeneratedModelTriangles)
+	}
+	for mi := range doc.Meshes {
+		for pi := range doc.Meshes[mi].Primitives {
+			for vi, pos := range doc.Meshes[mi].Primitives[pi].Positions {
+				if !isFiniteVec3(pos) {
+					return nil, fmt.Errorf("glTF mesh %d primitive %d vertex %d has non-finite position", mi, pi, vi)
+				}
+			}
+		}
+	}
 	bounds := info.Bounds
 	if bounds.Empty() {
 		for i := range doc.Meshes {
@@ -235,7 +253,11 @@ func decodeUntrustedModelCandidate(raw []byte, requireAnimations bool) (*decoded
 		return nil, errors.New("glTF model has empty or non-finite bounds")
 	}
 
+	if len(doc.Images) > maxGeneratedModelImages {
+		return nil, fmt.Errorf("glTF model embeds %d images, exceeding limit %d", len(doc.Images), maxGeneratedModelImages)
+	}
 	maxTexDim := 0
+	var totalTexPixels int64
 	for i := range doc.Images {
 		if doc.Images[i].URI != "" && !strings.HasPrefix(doc.Images[i].URI, "data:") {
 			return nil, fmt.Errorf("glTF image %d references external URI %q; generated GLB models must embed all images", i, doc.Images[i].URI)
@@ -256,6 +278,10 @@ func decodeUntrustedModelCandidate(raw []byte, requireAnimations bool) (*decoded
 		}
 		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxGeneratedImageDim || cfg.Height > maxGeneratedImageDim {
 			return nil, fmt.Errorf("glTF embedded image %d dimensions %dx%d out of safe bounds", i, cfg.Width, cfg.Height)
+		}
+		totalTexPixels += int64(cfg.Width) * int64(cfg.Height) * 4
+		if totalTexPixels > maxGeneratedTotalDecodedBytes {
+			return nil, fmt.Errorf("glTF embedded textures decoded memory (%d bytes) exceeds limit %d", totalTexPixels, maxGeneratedTotalDecodedBytes)
 		}
 		if cfg.Width > maxTexDim {
 			maxTexDim = cfg.Width
@@ -355,6 +381,9 @@ func renderModelCandidateThumbnail(doc *gltf.Document, bounds math3d.AABB, w, h 
 				} else {
 					p0, p1, p2 = prim.Positions[t*3], prim.Positions[t*3+1], prim.Positions[t*3+2]
 				}
+				if !isFiniteVec3(p0) || !isFiniteVec3(p1) || !isFiniteVec3(p2) {
+					continue
+				}
 				tris = append(tris, tri3D{
 					a:   p0.Sub(center).Scale(inv),
 					b:   p1.Sub(center).Scale(inv),
@@ -394,18 +423,21 @@ func renderModelCandidateThumbnail(doc *gltf.Document, bounds math3d.AABB, w, h 
 
 	for _, t := range tris {
 		n := t.b.Sub(t.a).Cross(t.c.Sub(t.a)).Norm()
-		shade := 0.42 + 0.58*float64(math.Abs(float64(n.Dot(light))))
+		shade := 0.42 + 0.58*math.Abs(float64(n.Dot(light)))
+		if math.IsNaN(shade) || math.IsInf(shade, 0) {
+			shade = 0.6
+		}
 		shaded := color.RGBA{
-			R: uint8(min(255, int(math.Round(float64(t.col.R)*shade)))),
-			G: uint8(min(255, int(math.Round(float64(t.col.G)*shade)))),
-			B: uint8(min(255, int(math.Round(float64(t.col.B)*shade)))),
+			R: uint8(min(255, max(0, int(math.Round(float64(t.col.R)*shade))))),
+			G: uint8(min(255, max(0, int(math.Round(float64(t.col.G)*shade))))),
+			B: uint8(min(255, max(0, int(math.Round(float64(t.col.B)*shade))))),
 			A: 0xFF,
 		}
 		x0, y0, z0 := project(t.a)
 		x1, y1, z1 := project(t.b)
 		x2, y2, z2 := project(t.c)
 		area := edge(x0, y0, x1, y1, x2, y2)
-		if math.Abs(float64(area)) < 1e-4 {
+		if math.IsNaN(float64(area)) || math.IsInf(float64(area), 0) || math.Abs(float64(area)) < 1e-4 {
 			continue
 		}
 		if area < 0 {
@@ -452,6 +484,13 @@ type decodedSpriteAnimResult struct {
 }
 
 func decodeUntrustedSpriteStripAnimation(target string, rawCand mcpGeneratorWireCandidate, brief AssetStyleBrief) (*decodedSpriteAnimResult, error) {
+	if strings.EqualFold(path.Ext(target), ".json") {
+		return nil, fmt.Errorf("animation sprite strip target %q must name an image file, not the atlas .json", target)
+	}
+	stem := assetTargetStem(target)
+	if stem == "" || strings.HasSuffix(stem, "/") {
+		return nil, fmt.Errorf("invalid animation target path %q", target)
+	}
 	imgRes, err := decodeUntrustedImage(rawCand.Data)
 	if err != nil {
 		return nil, fmt.Errorf("sprite strip image: %w", err)
@@ -500,11 +539,13 @@ func decodeUntrustedSpriteStripAnimation(target string, rawCand mcpGeneratorWire
 	if fc > maxFrames {
 		return nil, fmt.Errorf("frameCount %d exceeds %dx%d grid capacity (%d)", fc, cols, rows, maxFrames)
 	}
+	if fc > maxGeneratedAnimationFrames {
+		return nil, fmt.Errorf("animation sprite strip frameCount %d exceeds safety limit %d", fc, maxGeneratedAnimationFrames)
+	}
 	fps := rawCand.FPS
 	if fps <= 0 {
 		fps = defaultAnimationFPS
 	}
-	stem := assetTargetStem(target)
 	clipName := sanitizeIdentifierSlug(rawCand.ClipName, sanitizeIdentifierSlug(path.Base(stem), "clip"))
 	durMs := max(1, int(math.Round(1000.0/float64(fps))))
 
@@ -591,15 +632,15 @@ func decodeUntrustedSpriteStripAnimation(target string, rawCand mcpGeneratorWire
 // --- Tilesets (tileset PNG + deterministic .tileset.yaml draft with terrain rules) ---
 
 type decodedTilesResult struct {
-	img          *decodedImageInfo
-	tileW        int
-	tileH        int
-	cols         int
-	tileCount    int
-	terrainName  string
-	terrainMode  string
-	tilesetFile  GeneratedAssetFile
-	totalBytes   int64
+	img         *decodedImageInfo
+	tileW       int
+	tileH       int
+	cols        int
+	tileCount   int
+	terrainName string
+	terrainMode string
+	tilesetFile GeneratedAssetFile
+	totalBytes  int64
 }
 
 func decodeUntrustedTilesCandidate(target string, rawCand mcpGeneratorWireCandidate, brief AssetStyleBrief) (*decodedTilesResult, error) {
@@ -631,6 +672,9 @@ func decodeUntrustedTilesCandidate(target string, rawCand mcpGeneratorWireCandid
 	}
 
 	stem := assetTargetStem(target)
+	if stem == "" || strings.HasSuffix(stem, "/") {
+		return nil, fmt.Errorf("invalid tileset target path %q", target)
+	}
 	terrainName := sanitizeIdentifierSlug(rawCand.TerrainName, sanitizeIdentifierSlug(path.Base(stem), "terrain"))
 	mode := strings.ToLower(strings.TrimSpace(rawCand.TerrainMode))
 	if mode == "" {
@@ -680,11 +724,8 @@ func decodeUntrustedTilesCandidate(target string, rawCand mcpGeneratorWireCandid
 }
 
 // buildDefaultTerrainTiles generates deterministic, schema-valid autotile neighbor rules for up to 16 cardinal combinations (or valid blob combinations).
-func buildDefaultTerrainTiles(terrainName, mode string, tileCount int) []tilemap.TileDoc {
+func buildDefaultTerrainTiles(terrainName, _ string, tileCount int) []tilemap.TileDoc {
 	limit := min(tileCount, 16)
-	if mode == "blob" && tileCount > 16 {
-		limit = min(tileCount, 16)
-	}
 	tiles := make([]tilemap.TileDoc, 0, limit)
 	for mask := 0; mask < limit; mask++ {
 		var neighbors []string
@@ -851,8 +892,8 @@ func (e *Editor) RecommendGeneratedCandidate(requestID, candidateID, reason stri
 	if reason == "" {
 		return errors.New("editor: recommendation reason is required")
 	}
-	if len(reason) > 500 {
-		reason = reason[:500]
+	if runes := []rune(reason); len(runes) > 500 {
+		reason = string(runes[:500])
 	}
 	e.assetGen.mu.Lock()
 	var matchedReq *AssetGenerationRequest

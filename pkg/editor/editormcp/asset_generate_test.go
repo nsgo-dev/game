@@ -185,6 +185,12 @@ func TestAssetGenerateToolsPrivacyRecommendAndNoPick(t *testing.T) {
 	if refusedList := call(t, cs, editormcp.ToolAssetCandidates, map[string]any{}); !refusedList.IsError || !strings.Contains(text(refusedList), "Art and audio files") {
 		t.Fatalf("asset_candidates with art/audio privacy off = (isErr=%v, %q), want privacy refusal", refusedList.IsError, text(refusedList))
 	}
+	if refusedVary := call(t, cs, editormcp.ToolAssetVary, map[string]any{"requestId": "req-1", "candidateId": "A"}); !refusedVary.IsError || !strings.Contains(text(refusedVary), "Art and audio files") {
+		t.Fatalf("asset_vary with art/audio privacy off = (isErr=%v, %q), want privacy refusal", refusedVary.IsError, text(refusedVary))
+	}
+	if refusedRec := call(t, cs, editormcp.ToolAssetRecommend, map[string]any{"requestId": "req-1", "candidateId": "A", "reason": "best"}); !refusedRec.IsError || !strings.Contains(text(refusedRec), "Art and audio files") {
+		t.Fatalf("asset_recommend with art/audio privacy off = (isErr=%v, %q), want privacy refusal", refusedRec.IsError, text(refusedRec))
+	}
 
 	// 3. Turn ON Art and audio privacy (and turn OFF Viewport images to prove art thumbnails follow ArtAndAudio, not ViewportImages).
 	if err := f.ed.SetAgentPrivacy(editor.PrivacyArtAndAudio, true); err != nil {

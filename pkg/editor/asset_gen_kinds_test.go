@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -771,6 +772,215 @@ func TestAssetSourceKindAndFilesRoundTrip(t *testing.T) {
 	} {
 		if err := importsettings.ValidateAssetSource(bad); err == nil {
 			t.Errorf("ValidateAssetSource(%+v) accepted invalid kind or files", bad)
+		}
+	}
+}
+
+func TestAssetGenSecurityAndEdgeCases(t *testing.T) {
+	ed, dir := newAssetGenTestProject(t)
+	defer ed.DisconnectAllAssetGenerators()
+	before := listAllFiles(t, dir)
+
+	img := makeSolidPNG(t, 32, 32, color.RGBA{0x70, 0x80, 0x90, 0xFF})
+	imgTr := startCustomGeneratorServer(t, "img-gen", "generate_image", func(_ context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": "img-v1", "license": "CC0-1.0", "commercialUse": true,
+			"candidates": []map[string]any{
+				{"seed": 1, "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(img)},
+			},
+		})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+	if err := ed.ConnectAssetGenerator(context.Background(), editor.GeneratorServerConfig{Name: "img-gen", Kind: editor.AssetGenImages}, imgTr); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Reject traversal, backslash, absolute, and Windows drive-letter targets before touching disk.
+	for _, badTarget := range []string{
+		`..\escape.png`,
+		`art\..\escape.png`,
+		`art\sub.png`,
+		`../escape.png`,
+		`/tmp/escape.png`,
+		`C:escape.png`,
+		`C:/escape.png`,
+	} {
+		if _, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+			TargetPath: badTarget,
+			Generator:  "img-gen",
+			Prompt:     "test",
+		}); err == nil {
+			t.Errorf("GenerateAsset(%q) succeeded, want path confinement error", badTarget)
+		}
+	}
+	if after := listAllFiles(t, dir); !slices.Equal(before, after) {
+		t.Fatalf("rejected target paths wrote files: %v", after)
+	}
+
+	// 2. Oversized sprite strip frame count (128x128 with 1x1 frames = 16384 > 1024) refused without OOM or disk writes.
+	bigStrip := makeSolidPNG(t, 128, 128, color.RGBA{0x44, 0xAA, 0x66, 0xFF})
+	animTr := startCustomGeneratorServer(t, "anim-gen", "generate_animation", func(_ context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": "anim-v1", "license": "CC0-1.0", "commercialUse": true,
+			"candidates": []map[string]any{
+				{"seed": 2, "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(bigStrip), "frameWidth": 1, "frameHeight": 1},
+			},
+		})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+	if err := ed.ConnectAssetGenerator(context.Background(), editor.GeneratorServerConfig{Name: "anim-gen", Kind: editor.AssetGenAnimation}, animTr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+		TargetPath: "art/anim/huge.png",
+		Generator:  "anim-gen",
+		Prompt:     "too many frames",
+	}); err == nil || !strings.Contains(err.Error(), "safety limit") {
+		t.Fatalf("oversized sprite strip err = %v, want safety limit refusal", err)
+	}
+	if _, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+		TargetPath: "art/anim/walk.json",
+		Generator:  "anim-gen",
+		Prompt:     "json target collision",
+	}); err == nil || !strings.Contains(err.Error(), "atlas .json") {
+		t.Fatalf("sprite strip .json target err = %v, want atlas .json refusal", err)
+	}
+
+	// 3. Textures target ending in .material.yaml normalizes to .png + valid .material.yaml without clobbering YAML with PNG bytes.
+	texTr := startCustomGeneratorServer(t, "tex-gen", "generate_texture", func(_ context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": "pbr-v1", "license": "CC0-1.0", "commercialUse": true,
+			"candidates": []map[string]any{
+				{"seed": 3, "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(img)},
+			},
+		})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+	if err := ed.ConnectAssetGenerator(context.Background(), editor.GeneratorServerConfig{Name: "tex-gen", Kind: editor.AssetGenTextures}, texTr); err != nil {
+		t.Fatal(err)
+	}
+	texReq, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+		TargetPath: "art/materials/brick.material.yaml",
+		Prompt:     "dungeon brick",
+		Count:      1,
+	})
+	if err != nil {
+		t.Fatalf("GenerateAsset(brick.material.yaml): %v", err)
+	}
+	if texReq.TargetPath != "art/materials/brick.png" {
+		t.Fatalf("normalized texture TargetPath = %q, want art/materials/brick.png", texReq.TargetPath)
+	}
+	if err := ed.PickGeneratedCandidate(texReq.ID, "A"); err != nil {
+		t.Fatalf("PickGeneratedCandidate(brick): %v", err)
+	}
+	matBytes, err := os.ReadFile(filepath.Join(dir, "art", "materials", "brick.material.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mat, err := resource.ParseAs[*resource.Material](matBytes)
+	if err != nil || mat.Texture != "art/materials/brick.png" {
+		t.Fatalf("parsed material = (%+v, %v), want texture art/materials/brick.png", mat, err)
+	}
+	ed.Undo()
+	if after := listAllFiles(t, dir); !slices.Equal(before, after) {
+		t.Fatalf("Undo did not clean up normalized material files: %v", after)
+	}
+
+	// 4. Tiles target ending in .tileset.yaml normalizes to .png + valid .tileset.yaml.
+	tileImg := makeSolidPNG(t, 64, 64, color.RGBA{0x55, 0x66, 0x77, 0xFF})
+	tileTr := startCustomGeneratorServer(t, "tile-gen", "generate_tiles", func(_ context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": "tile-v1", "license": "CC0-1.0", "commercialUse": true,
+			"candidates": []map[string]any{
+				{"seed": 4, "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(tileImg), "tileWidth": 16, "tileHeight": 16},
+			},
+		})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+	if err := ed.ConnectAssetGenerator(context.Background(), editor.GeneratorServerConfig{Name: "tile-gen", Kind: editor.AssetGenTiles}, tileTr); err != nil {
+		t.Fatal(err)
+	}
+	tileReq, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+		TargetPath: "tiles/floor.tileset.yaml",
+		Prompt:     "stone floor tiles",
+		Count:      1,
+	})
+	if err != nil {
+		t.Fatalf("GenerateAsset(floor.tileset.yaml): %v", err)
+	}
+	if tileReq.TargetPath != "tiles/floor.png" {
+		t.Fatalf("normalized tileset TargetPath = %q, want tiles/floor.png", tileReq.TargetPath)
+	}
+	if err := ed.PickGeneratedCandidate(tileReq.ID, "A"); err != nil {
+		t.Fatalf("PickGeneratedCandidate(floor): %v", err)
+	}
+	tsBytes, err := os.ReadFile(filepath.Join(dir, "tiles", "floor.tileset.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tsDoc, err := tilemap.ParseTileset(tsBytes); err != nil || tsDoc.Image != "tiles/floor.png" {
+		t.Fatalf("parsed tileset = (%+v, %v), want image tiles/floor.png", tsDoc, err)
+	}
+	ed.Undo()
+	if after := listAllFiles(t, dir); !slices.Equal(before, after) {
+		t.Fatalf("Undo did not clean up normalized tileset files: %v", after)
+	}
+
+	// 5. Multi-byte UTF-8 recommendation reason > 500 runes truncates cleanly without invalid UTF-8.
+	longZH := strings.Repeat("推荐", 300) // 600 runes, 1800 bytes
+	if err := ed.RecommendGeneratedCandidate(texReq.ID, "A", longZH); err != nil {
+		t.Fatalf("RecommendGeneratedCandidate(UTF-8): %v", err)
+	}
+	var gotReason string
+	for _, r := range ed.GeneratedAssetRequests() {
+		if r.ID == texReq.ID && len(r.Candidates) > 0 {
+			gotReason = r.Candidates[0].RecommendationReason
+		}
+	}
+	if !utf8.ValidString(gotReason) || len([]rune(gotReason)) != 500 {
+		t.Fatalf("UTF-8 truncated reason valid=%v runes=%d, want valid and 500 runes", utf8.ValidString(gotReason), len([]rune(gotReason)))
+	}
+
+	// 6. Pick overwriting a pre-existing user file restores the exact original bytes on Undo (never deletes user files).
+	existingPath := filepath.Join(dir, "art", "existing.png")
+	if err := os.MkdirAll(filepath.Dir(existingPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origBytes := []byte("ORIGINAL_USER_ART_BYTES")
+	if err := os.WriteFile(existingPath, origBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ovReq, err := ed.GenerateAsset(context.Background(), editor.GenerateAssetParams{
+		TargetPath: "art/existing.png",
+		Generator:  "img-gen",
+		Prompt:     "replacement art",
+		Count:      1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.PickGeneratedCandidate(ovReq.ID, "A"); err != nil {
+		t.Fatal(err)
+	}
+	ed.Undo()
+	restored, err := os.ReadFile(existingPath)
+	if err != nil || !bytes.Equal(restored, origBytes) {
+		t.Fatalf("Undo after overwrite = (%q, %v), want original bytes %q", restored, err, origBytes)
+	}
+	if _, err := os.Stat(existingPath + ".source.yaml"); !os.IsNotExist(err) {
+		t.Fatalf("Undo left new .source.yaml sidecar behind: %v", err)
+	}
+
+	// 7. ApplySettings with nil Agent clears configured generators.
+	if err := ed.SetGeneratorServerConfigs([]editor.GeneratorServerConfig{{Name: "saved-gen", Kind: editor.AssetGenModels}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.ApplySettings(editor.DefaultEditorSettings()); err != nil {
+		t.Fatal(err)
+	}
+	for _, srv := range ed.AssetGenerators() {
+		if srv.Config.Name == "saved-gen" {
+			t.Fatalf("ApplySettings(DefaultEditorSettings) left stale configured generator %q", srv.Config.Name)
 		}
 	}
 }

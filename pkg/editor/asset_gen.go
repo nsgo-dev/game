@@ -1335,18 +1335,44 @@ func inferAssetGenKind(targetPath string, fallback AssetGeneratorKind) AssetGene
 }
 
 func cleanAssetTargetPath(rel string) (string, error) {
-	rel = strings.TrimSpace(filepath.ToSlash(rel))
+	rel = strings.TrimSpace(rel)
 	if rel == "" {
 		return "", errors.New("editor: target asset path is required")
 	}
+	if strings.Contains(rel, `\`) || filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || (len(rel) >= 2 && rel[1] == ':') {
+		return "", fmt.Errorf("editor: invalid target asset path %q", rel)
+	}
 	clean := path.Clean(rel)
-	if !fs.ValidPath(clean) || clean == "." || strings.HasPrefix(clean, "/") {
+	if !fs.ValidPath(clean) || clean == "." || strings.HasPrefix(clean, "/") || (len(clean) >= 2 && clean[1] == ':') {
 		return "", fmt.Errorf("editor: invalid target asset path %q", rel)
 	}
 	if importsettings.IsSidecar(clean) || importsettings.IsAssetSource(clean) {
 		return "", fmt.Errorf("editor: target asset path %q must name the media file, not a sidecar", rel)
 	}
 	return clean, nil
+}
+
+func normalizeAssetTargetForKind(target string, kind AssetGeneratorKind) (string, error) {
+	lower := strings.ToLower(target)
+	switch kind {
+	case AssetGenTextures:
+		if strings.HasSuffix(lower, ".material.yaml") || strings.HasSuffix(lower, ".material.yml") {
+			stem := assetTargetStem(target)
+			if stem == "" || strings.HasSuffix(stem, "/") {
+				return "", fmt.Errorf("editor: invalid texture target path %q", target)
+			}
+			return cleanAssetTargetPath(stem + ".png")
+		}
+	case AssetGenTiles:
+		if strings.HasSuffix(lower, ".tileset.yaml") || strings.HasSuffix(lower, ".tileset.yml") {
+			stem := assetTargetStem(target)
+			if stem == "" || strings.HasSuffix(stem, "/") {
+				return "", fmt.Errorf("editor: invalid tileset target path %q", target)
+			}
+			return cleanAssetTargetPath(stem + ".png")
+		}
+	}
+	return target, nil
 }
 
 // verifyAssetGenWritePath verifies that absPath (and every existing ancestor directory down to rootDir)
@@ -1531,6 +1557,11 @@ func (e *Editor) prepareAssetGenCall(params GenerateAssetParams) (*preparedAsset
 	bg := currentPreviewBGLocked(&e.assetGen)
 	epoch := e.assetGen.epoch
 	e.assetGen.mu.Unlock()
+
+	target, err = normalizeAssetTargetForKind(target, kind)
+	if err != nil {
+		return nil, err
+	}
 
 	count := params.Count
 	if count <= 0 {

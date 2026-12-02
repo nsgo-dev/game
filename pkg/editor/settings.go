@@ -974,12 +974,14 @@ func (e *Editor) ApplySettings(s EditorSettings) error {
 	e.settings = s
 	e.agent.builtInKeyChecked = false
 	e.settingsMu.Unlock()
+	e.assetGen.mu.Lock()
 	if s.Agent != nil {
-		e.assetGen.mu.Lock()
 		e.assetGen.configured = cloneGeneratorConfigs(s.Agent.Generators)
-		e.assetGen.rev++
-		e.assetGen.mu.Unlock()
+	} else {
+		e.assetGen.configured = nil
 	}
+	e.assetGen.rev++
+	e.assetGen.mu.Unlock()
 	if e.BuiltInEndpointIsLoopback() && len(e.agent.clients) == 0 && e.agent.mode != AgentModeNone {
 		if e.agent.mode == "" {
 			e.agent.mode = AgentModeAPIKey

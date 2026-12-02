@@ -143,7 +143,7 @@ func Collect(root string, a *project.Assets) ([]Entry, error) {
 		genByAsset[g.Asset] = g
 		for _, covered := range g.CoveredFiles() {
 			clean := path.Clean(strings.ReplaceAll(covered, `\`, "/"))
-			if clean != "" && clean != "." {
+			if fs.ValidPath(clean) && clean != "." {
 				if _, exists := genByAsset[clean]; !exists {
 					genByAsset[clean] = g
 				}
