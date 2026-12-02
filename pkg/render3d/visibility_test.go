@@ -329,6 +329,19 @@ func TestCPUShadingLightMaskParity(t *testing.T) {
 	if clMatch.X <= clMiss.X+0.3 {
 		t.Errorf("clustered light mask mismatch: match=%v miss=%v", clMatch, clMiss)
 	}
+
+	// ShadeClusteredGridPoint must also respect LightMask for default layer 0 (matching shade_pbr_clustered).
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{Y: 1, Z: 5}, math3d.DegToRad(60), 1, 0.1, 50)
+	cam.LookAt(pos, math3d.Vec3Up())
+	grid, err := render3d.NewClusterGrid(render3d.DefaultClusterConfig())
+	if err != nil {
+		t.Fatalf("NewClusterGrid: %v", err)
+	}
+	grid.AssignLights(cam.ViewMatrix(), cam.ProjMatrix(), 0.1, 50, []render3d.ClusterLight{cl})
+	gridOut := render3d.ShadeClusteredGridPoint(pos, n, view, mat, ambientOnly, grid, cam.ViewMatrix(), cam.ProjMatrix(), 64, 64)
+	if math.Abs(float64(gridOut.X-clMiss.X)) > 1e-4 {
+		t.Errorf("ShadeClusteredGridPoint ignored LightMask on non-default layer: got %v, want ambient %v", gridOut, clMiss)
+	}
 }
 
 func TestGPUVisibilityLightMaskAndDitherFade(t *testing.T) {
@@ -458,15 +471,22 @@ func TestGPUVisibilityLightMaskAndDitherFade(t *testing.T) {
 	if c2.R > 90 || c2.G > 90 || c2.B > 90 {
 		t.Errorf("Layer 2 pixel = %v, want dark ambient only", c2)
 	}
-	// Bottom-right region ([40..55], [40..55]): Fade=0.5 -> exactly 50% red pixels and 50% blue clear pixels.
+	// Bottom-right region ([40..55], [40..55]): Fade=0.5 -> exactly 50% red pixels and 50% blue clear pixels matching VisibilityDitherKeep per pixel.
 	redCount, clearCount := 0, 0
 	for y := 40; y < 56; y++ {
 		for x := 40; x < 56; x++ {
 			c := img.RGBAAt(x, y)
+			wantKeep := render3d.VisibilityDitherKeep(0.5, x, y)
 			if c.R > 150 && c.B < 80 {
 				redCount++
+				if !wantKeep {
+					t.Errorf("Fade=0.5 pixel (%d,%d) kept on GPU, want discarded", x, y)
+				}
 			} else if c.B > 100 && c.R < 30 {
 				clearCount++
+				if wantKeep {
+					t.Errorf("Fade=0.5 pixel (%d,%d) discarded on GPU, want kept", x, y)
+				}
 			}
 		}
 	}

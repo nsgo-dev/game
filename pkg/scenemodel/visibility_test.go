@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
@@ -225,8 +226,14 @@ layers:
 		t.Fatalf("dist=8 visibility=%v entered=%v exited=%v", r.Visible("hero"), r.EnteredObjects(), r.ExitedObjects())
 	}
 
-	// Center 16x16 region: full has 256 bright pixels; fade=0.5 has 128 bright pixels and 128 blue clear pixels.
+	// Distance 7: 75% fade ((10-7)/4 = 0.75) -> asymmetric Bayer 4x4 pattern, verifying exact per-pixel polarity match with render3d.VisibilityDitherKeep!
+	cam.Pos = math3d.Vec3{Z: 7}
+	cam.LookAt(math3d.Vec3Zero(), math3d.Vec3Up())
+	imgFade75 := renderSceneWithShadows(t, r, sr, cam)
+
+	// Center 16x16 region: full has 256 bright pixels; fade=0.5 has 128/128 matching VisibilityDitherKeep; fade=0.75 has 192/64 matching VisibilityDitherKeep.
 	fullSolid, fadeSolid, fadeClear := 0, 0, 0
+	fade75Solid, fade75Clear := 0, 0
 	for y := 24; y < 40; y++ {
 		for x := 24; x < 40; x++ {
 			cf := imgFull.RGBAAt(x, y)
@@ -234,10 +241,30 @@ layers:
 				fullSolid++
 			}
 			cd := imgFade.RGBAAt(x, y)
+			wantKeep50 := render3d.VisibilityDitherKeep(0.5, x, y)
 			if cd.R > 100 {
 				fadeSolid++
+				if !wantKeep50 {
+					t.Errorf("fade=0.5 pixel (%d,%d) was kept, want discarded", x, y)
+				}
 			} else if cd.B > 100 && cd.R < 30 {
 				fadeClear++
+				if wantKeep50 {
+					t.Errorf("fade=0.5 pixel (%d,%d) was discarded, want kept", x, y)
+				}
+			}
+			cd75 := imgFade75.RGBAAt(x, y)
+			wantKeep75 := render3d.VisibilityDitherKeep(0.75, x, y)
+			if cd75.R > 100 {
+				fade75Solid++
+				if !wantKeep75 {
+					t.Errorf("fade=0.75 pixel (%d,%d) was kept, want discarded", x, y)
+				}
+			} else if cd75.B > 100 && cd75.R < 30 {
+				fade75Clear++
+				if wantKeep75 {
+					t.Errorf("fade=0.75 pixel (%d,%d) was discarded, want kept", x, y)
+				}
 			}
 		}
 	}
@@ -246,6 +273,9 @@ layers:
 	}
 	if fadeSolid != 128 || fadeClear != 128 {
 		t.Errorf("dist=8 (fade=0.5) solid=%d clear=%d, want 128/128", fadeSolid, fadeClear)
+	}
+	if fade75Solid != 192 || fade75Clear != 64 {
+		t.Errorf("dist=7 (fade=0.75) solid=%d clear=%d, want 192/64", fade75Solid, fade75Clear)
 	}
 
 	// Distance 12: beyond end=10 -> culled, hero exits!

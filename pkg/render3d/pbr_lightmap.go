@@ -80,7 +80,7 @@ fn pbr_decode_lightmap(sample: vec4<f32>, encoding: f32, max_range: f32) -> vec3
 	return sample.rgb / d;
 }
 
-fn shade_pbr_direct(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+fn shade_pbr_direct_layered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, draw_layer: u32) -> vec3<f32> {
 	let n = normalize(normal);
 	let v = normalize(view_dir);
 	var lo = vec3<f32>(0.0, 0.0, 0.0);
@@ -88,6 +88,9 @@ fn shade_pbr_direct(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>
 	for (var di: u32 = 0u; di < 4u; di = di + 1u) {
 		if (di >= dir_count) {
 			break;
+		}
+		if (!light_mask_matches(light_mask_u32(lights.dir_masks, di), draw_layer)) {
+			continue;
 		}
 		let dl = lights.directional[di];
 		let l = dl.to_light.xyz;
@@ -100,6 +103,10 @@ fn shade_pbr_direct(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>
 	for (var pi_idx: u32 = 0u; pi_idx < 16u; pi_idx = pi_idx + 1u) {
 		if (pi_idx >= pt_count) {
 			break;
+		}
+		let pt_mask = light_mask_u32(lights.point_masks[pi_idx / 4u], pi_idx % 4u);
+		if (!light_mask_matches(pt_mask, draw_layer)) {
+			continue;
 		}
 		let pl = lights.point[pi_idx];
 		let to_light = pl.position_range.xyz - world_pos;
@@ -118,6 +125,10 @@ fn shade_pbr_direct(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>
 		if (si >= spot_count) {
 			break;
 		}
+		let spot_mask = light_mask_u32(lights.spot_masks[si / 4u], si % 4u);
+		if (!light_mask_matches(spot_mask, draw_layer)) {
+			continue;
+		}
 		let sl = lights.spot[si];
 		let to_light = sl.position_range.xyz - world_pos;
 		let dist_sq = dot(to_light, to_light);
@@ -131,6 +142,10 @@ fn shade_pbr_direct(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>
 		}
 	}
 	return lo;
+}
+
+fn shade_pbr_direct(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+	return shade_pbr_direct_layered(world_pos, normal, view_dir, base_color, metallic, roughness, 1u);
 }
 `
 
@@ -198,6 +213,12 @@ fn fs_main(in: PBRLightmapVertexOut, @builtin(front_facing) front_facing: bool) 
 	if (material.flags.x > 0.5 && material.flags.x < 1.5 && base_color.a < material.params.w) {
 		discard;
 	}
+	if (material.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(material.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= mat_visibility_dither(in.clip.xy)) {
+			discard;
+		}
+	}
 
 	var geom_n = vec3<f32>(0.0, 1.0, 0.0);
 	if (dot(in.world_normal, in.world_normal) > 1e-12) {
@@ -230,7 +251,7 @@ fn fs_main(in: PBRLightmapVertexOut, @builtin(front_facing) front_facing: bool) 
 	let indirect = (1.0 - metallic) * base_color.rgb * indirect_irradiance * occlusion;
 
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-	let direct = shade_pbr_direct(in.world_pos, n, view_dir, base_color.rgb, metallic, roughness);
+	let direct = shade_pbr_direct_layered(in.world_pos, n, view_dir, base_color.rgb, metallic, roughness, material.visibility.x);
 
 	let lit = indirect + direct + emissive;
 	var out_alpha = 1.0;

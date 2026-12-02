@@ -45,8 +45,8 @@ type DrawItem struct {
 	MaterialID      uint32
 	PipelineID      uint32
 	Blend           BlendMode
-	Shadow          ShadowMode      // shadow casting mode; zero value is ShadowOn (#1370)
-	Layer           uint32          // render layer bitmask; zero defaults to scene3d.LayerDefault (#1370)
+	Shadow          ShadowMode // shadow casting mode; zero value is ShadowOn (#1370)
+	Layer           uint32     // render layer bitmask; zero defaults to scene3d.LayerDefault (#1370)
 	Transform       math3d.Mat4
 	WorldBounds     math3d.AABB
 	ExtraCullMargin float32         // expands WorldBounds on all axes for frustum & occlusion culling (#1370)

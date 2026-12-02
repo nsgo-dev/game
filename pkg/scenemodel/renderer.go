@@ -226,8 +226,8 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
 		discard;
 	}
 	if (pbr_draw.visibility.y > 0u) {
-		let dissolve = f32(pbr_draw.visibility.y) / 65535.0;
-		if (visibility_dither_threshold(in.clip.xy) < dissolve) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
 			discard;
 		}
 	}
@@ -281,8 +281,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		discard;
 	}
 	if (pbr_draw.visibility.y > 0u) {
-		let dissolve = f32(pbr_draw.visibility.y) / 65535.0;
-		if (visibility_dither_threshold(in.clip.xy) < dissolve) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
 			discard;
 		}
 	}
@@ -1648,7 +1648,7 @@ func (r *Renderer) ExitedObjects() []string {
 // transition lists and guards against re-entrant calls so callbacks may safely
 // mutate scene nodes or trigger visibility resets (#1370).
 func (r *Renderer) DispatchVisibility(onEnter, onExit func(objectID string)) {
-	if r == nil || r.dispatchingVis {
+	if r == nil || r.dispatchingVis || (onEnter == nil && onExit == nil) {
 		return
 	}
 	r.dispatchingVis = true

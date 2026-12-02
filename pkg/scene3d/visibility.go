@@ -30,12 +30,12 @@ type VisibleOnScreenNotifier3D struct {
 	Margin float32
 	// BeginDistance is the optional minimum distance from the camera at which
 	// the notifier counts as on-screen (0 disables the near cutoff). Non-positive
-	// or non-finite values are treated as 0.
+	// values are treated as 0; non-finite values safely report off-screen.
 	BeginDistance float32
 	// EndDistance is the optional maximum distance from the camera beyond which
 	// the notifier counts as off-screen (0 disables the far cutoff). Non-positive
-	// or non-finite values are treated as 0. If EndDistance > 0 and
-	// EndDistance < BeginDistance, the notifier is never on-screen.
+	// values are treated as 0; non-finite values safely report off-screen. If
+	// EndDistance > 0 and EndDistance < BeginDistance, the notifier is never on-screen.
 	EndDistance float32
 	// OnEnter fires when the notifier transitions from off-screen to on-screen.
 	OnEnter func()
@@ -139,7 +139,7 @@ func (v *VisibleOnScreenNotifier3D) worldBounds() (math3d.AABB, bool) {
 }
 
 func (v *VisibleOnScreenNotifier3D) visibleInView(bounds math3d.AABB, viewProj math3d.Mat4, camPos math3d.Vec3) bool {
-	if !isFinite3(camPos) {
+	if !isFinite3(camPos) || !isFiniteMat4(viewProj) {
 		return false
 	}
 	margin := sanitizeNonNeg32(v.Margin)
@@ -197,6 +197,15 @@ func isNonFinite32(f float32) bool {
 
 func isFinite3(v math3d.Vec3) bool {
 	return !isNonFinite32(v.X) && !isNonFinite32(v.Y) && !isNonFinite32(v.Z)
+}
+
+func isFiniteMat4(m math3d.Mat4) bool {
+	for _, f := range m {
+		if isNonFinite32(f) {
+			return false
+		}
+	}
+	return true
 }
 
 func sanitizeNonNeg32(f float32) float32 {

@@ -529,9 +529,25 @@ func validateOverrides(version int, path []string, where string, ovs map[string]
 				return fieldErr(at(path, id, "parameters"), "sceneformat: %s %q parameters contains an empty parameter name", where, id)
 			}
 		}
+		op := at(path, id)
+		owhere := fmt.Sprintf("%s %q", where, id)
+		if version < 4 {
+			switch {
+			case ov.CastShadow != nil:
+				return fieldErr(at(op, "castShadow"), "sceneformat: %s: castShadow needs version 4, not %d", owhere, version)
+			case ov.Layers != nil:
+				return fieldErr(at(op, "layers"), "sceneformat: %s: layers needs version 4, not %d", owhere, version)
+			case ov.VisibilityRange != nil:
+				return fieldErr(at(op, "visibilityRange"), "sceneformat: %s: visibilityRange needs version 4, not %d", owhere, version)
+			case ov.SkipOcclusion != nil:
+				return fieldErr(at(op, "skipOcclusion"), "sceneformat: %s: skipOcclusion needs version 4, not %d", owhere, version)
+			case ov.ExtraCullMargin != nil:
+				return fieldErr(at(op, "extraCullMargin"), "sceneformat: %s: extraCullMargin needs version 4, not %d", owhere, version)
+			}
+		}
 		var probe ObjectDoc
 		ov.applyTo(&probe)
-		if err := validateObject(version, at(path, id), fmt.Sprintf("%s %q", where, id), &probe); err != nil {
+		if err := validateObject(version, op, owhere, &probe); err != nil {
 			return err
 		}
 	}

@@ -41,7 +41,7 @@ const (
 	TransmissionBackgroundUniformSize = 32
 )
 
-// ExtendedMaterialUniforms holds the 96-byte uniform payload encoded for struct ExtendedMaterialUniforms in [ExtendedMaterialBindingsWGSL].
+// ExtendedMaterialUniforms holds the 112-byte uniform payload encoded for struct ExtendedMaterialUniforms in [ExtendedMaterialBindingsWGSL].
 type ExtendedMaterialUniforms struct {
 	MaterialUniforms
 	ClearcoatFactor          float32
@@ -69,7 +69,7 @@ func (m Material) ExtendedUniforms() ExtendedMaterialUniforms {
 	}
 }
 
-// AppendUniformData appends u's 96-byte little-endian uniform block to dst and returns the extended slice. It allocates only when dst lacks capacity for [ExtendedMaterialUniformSize] additional bytes.
+// AppendUniformData appends u's 112-byte little-endian uniform block to dst and returns the extended slice. It allocates only when dst lacks capacity for [ExtendedMaterialUniformSize] additional bytes.
 func (u ExtendedMaterialUniforms) AppendUniformData(dst []byte) []byte {
 	start := len(dst)
 	dst = grow(dst, ExtendedMaterialUniformSize)

@@ -975,7 +975,11 @@ func ShadeClusteredGridPoint(worldPos, normal, viewDir math3d.Vec3, mat PBRMater
 	ty := clusterClampInt(int(max(fragY, 0)/max(viewportH, 1)*float32(grid.cfg.TilesY)), 0, grid.cfg.TilesY-1)
 	sz := grid.SliceForDepth(-viewPos.Z)
 	for _, lightIdx := range grid.ClusterLightIndices(tx, ty, sz) {
-		lo = lo.Add(clusterLightRadiance(grid.activeLights[lightIdx], worldPos, n, v, mat))
+		l := grid.activeLights[lightIdx]
+		if l.EffectiveLightMask()&scene3d.LayerDefault == 0 {
+			continue
+		}
+		lo = lo.Add(clusterLightRadiance(l, worldPos, n, v, mat))
 	}
 	return lo
 }

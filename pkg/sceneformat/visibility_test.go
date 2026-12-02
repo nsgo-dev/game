@@ -220,6 +220,56 @@ func TestVisibilityV3VersionGatingAndStrictYAML(t *testing.T) {
 		})
 	}
 
+	// Explicit zero-valued v4 fields on ObjectOverride must also be refused in v2/v3.
+	emptyCast := sceneformat.CastShadowMode("")
+	zeroLayer := uint32(0)
+	falseSkip := false
+	zeroMargin := float32(0)
+	v3Overrides := []struct {
+		name string
+		ov   sceneformat.ObjectOverride
+	}{
+		{"castShadow", sceneformat.ObjectOverride{CastShadow: &emptyCast}},
+		{"layers", sceneformat.ObjectOverride{Layers: &zeroLayer}},
+		{"visibilityRange", sceneformat.ObjectOverride{VisibilityRange: &sceneformat.VisibilityRangeDoc{}}},
+		{"skipOcclusion", sceneformat.ObjectOverride{SkipOcclusion: &falseSkip}},
+		{"extraCullMargin", sceneformat.ObjectOverride{ExtraCullMargin: &zeroMargin}},
+	}
+	for _, tc := range v3Overrides {
+		t.Run("v3/override/"+tc.name, func(t *testing.T) {
+			doc := &sceneformat.SceneDoc{
+				Version: 3,
+				Layers: []sceneformat.LayerDoc{{
+					Name: "world",
+					Objects: []sceneformat.ObjectDoc{{
+						ID:        "inst",
+						Scene:     "prefab.scene.yaml",
+						Overrides: map[string]sceneformat.ObjectOverride{"prop": tc.ov},
+					}},
+				}},
+			}
+			err := sceneformat.Validate(doc)
+			if err == nil || !strings.Contains(err.Error(), "version 4") {
+				t.Fatalf("expected version 4 gating error for v3 override %s, got %v", tc.name, err)
+			}
+		})
+	}
+
+	// v3 light with lightMask/shadowMask must also be refused (Light is v4-gated).
+	v3Light := &sceneformat.SceneDoc{
+		Version: 3,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{{
+				ID:    "sun",
+				Light: &sceneformat.LightDoc{Kind: sceneformat.LightDirectional, LightMask: 1, ShadowMask: 2},
+			}},
+		}},
+	}
+	if err := sceneformat.Validate(v3Light); err == nil || !strings.Contains(err.Error(), "version 4") {
+		t.Fatalf("expected version 4 gating error for v3 light with masks, got %v", err)
+	}
+
 	// Unknown field inside visibilityRange must be rejected by strict KnownFields(true).
 	badYAML := `version: 4
 layers:
@@ -294,7 +344,7 @@ func TestVisibilityOverridesCloneMergeAndBuildNodes3D(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildNodes3D: %v", err)
 	}
-	if got := nodes.Objects["inst/prop"].Layer; got != (1<<2) {
+	if got := nodes.Objects["inst/prop"].Layer; got != (1 << 2) {
 		t.Fatalf("BuildNodes3D Layer = %#x, want %#x", got, uint32(1<<2))
 	}
 }

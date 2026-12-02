@@ -101,6 +101,27 @@ func TestVisibleOnScreenNotifier3DMultiCameraAndGuards(t *testing.T) {
 			t.Errorf("%s: expected off-screen for invalid range", tc.name)
 		}
 	}
+
+	// Guard NaN viewProj, NaN camPos, NaN bounds, and nil cameras.
+	unitBox := math3d.AABB{Min: math3d.Vec3{X: -1, Y: -1, Z: -1}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}}
+	nanMat := camA.ViewProj()
+	nanMat[0] = nan
+	gMat := &scene3d.VisibleOnScreenNotifier3D{LocalBounds: unitBox}
+	if gMat.UpdateView(nanMat, camA.Pos) {
+		t.Errorf("NaN viewProj must report off-screen")
+	}
+	if gMat.UpdateView(camA.ViewProj(), math3d.Vec3{X: nan}) {
+		t.Errorf("NaN camPos must report off-screen")
+	}
+	nanBox := &scene3d.VisibleOnScreenNotifier3D{
+		LocalBounds: math3d.AABB{Min: math3d.Vec3{X: nan}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}},
+	}
+	if nanBox.Update(camA) {
+		t.Errorf("NaN LocalBounds must report off-screen")
+	}
+	if gMat.Update(nil, nil) {
+		t.Errorf("nil cameras must report off-screen")
+	}
 }
 
 func TestVisibleOnScreenNotifier3DReentrantAndZeroAllocs(t *testing.T) {
