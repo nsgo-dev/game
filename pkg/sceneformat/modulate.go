@@ -604,6 +604,8 @@ func (l *BuiltLayer) drawObjectsWithCull(d *core.Drawing, cullMask uint32, tintR
 		if tinted {
 			if bo.Skeleton.Tint == 0 {
 				bo.Skeleton.Tint = tintRGB
+			} else if bo.Skeleton.Tint&0xff == 0 {
+				bo.Skeleton.Alpha = 0
 			} else {
 				bo.Skeleton.Tint = multiplyColor(bo.Skeleton.Tint, tintRGB)
 			}
@@ -689,6 +691,8 @@ func drawBatchWithModulate(b *sprite.Batch, d *core.Drawing, tintRGB core.Color,
 		if tinted {
 			if sp.Tint == 0 {
 				sp.Tint = tintRGB
+			} else if sp.Tint&0xff == 0 {
+				sp.Alpha = 0
 			} else {
 				sp.Tint = multiplyColor(sp.Tint, tintRGB)
 			}

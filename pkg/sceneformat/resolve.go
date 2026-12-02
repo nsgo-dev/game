@@ -926,15 +926,6 @@ func cloneLayerFields(l *LayerDoc) LayerDoc {
 	}
 }
 
-func cloneStringSlicePtr(p *[]string) *[]string {
-	if p == nil {
-		return nil
-	}
-	c := make([]string, len(*p))
-	copy(c, *p)
-	return &c
-}
-
 func cloneCamera(c *CameraDoc) *CameraDoc {
 	if c == nil {
 		return nil

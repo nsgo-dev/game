@@ -111,7 +111,11 @@ func (l *Layer) contentCamera(pcam tilemap.Camera, scale float32) tilemap.Camera
 	}
 	cc.X = float32(rx / float64(scale))
 	cc.Y = float32(ry / float64(scale))
-	cc.Zoom = pcam.Zoom * float32(math.Abs(float64(scale)))
+	zoom := pcam.Zoom
+	if zoom <= 0 {
+		zoom = 1
+	}
+	cc.Zoom = zoom * float32(math.Abs(float64(scale)))
 	cc.Rotation = pcam.Rotation - l.Rotation
 	return cc
 }

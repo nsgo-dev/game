@@ -1960,12 +1960,16 @@ func mergeCloneTilemapDoc(t *sceneformat.TilemapDoc) *sceneformat.TilemapDoc {
 	return &cp
 }
 
-func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOverride {
-	var visLayers *[]string
-	if lo.VisibilityLayers != nil {
-		vl := slices.Clone(*lo.VisibilityLayers)
-		visLayers = &vl
+func mergeCloneStringSlicePtr(p *[]string) *[]string {
+	if p == nil {
+		return nil
 	}
+	vl := make([]string, len(*p))
+	copy(vl, *p)
+	return &vl
+}
+
+func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOverride {
 	return sceneformat.LayerOverride{
 		Space:            lo.Space,
 		Order:            clonePtr(lo.Order),
@@ -1978,7 +1982,7 @@ func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOver
 		AutoscrollY:      cloneFloat32Ptr(lo.AutoscrollY),
 		Scale:            cloneFloat32Ptr(lo.Scale),
 		Rotation:         cloneFloat32Ptr(lo.Rotation),
-		VisibilityLayers: visLayers,
+		VisibilityLayers: mergeCloneStringSlicePtr(lo.VisibilityLayers),
 		RepeatX:          cloneBoolPtr(lo.RepeatX),
 		RepeatY:          cloneBoolPtr(lo.RepeatY),
 		RepeatWidth:      cloneFloat32Ptr(lo.RepeatWidth),
@@ -1989,38 +1993,42 @@ func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOver
 
 func mergeCloneObjectOverride(oo sceneformat.ObjectOverride) sceneformat.ObjectOverride {
 	return sceneformat.ObjectOverride{
-		Name:       clonePtr(oo.Name),
-		Prefab:     clonePtr(oo.Prefab),
-		X:          cloneFloat32Ptr(oo.X),
-		Y:          cloneFloat32Ptr(oo.Y),
-		PosZ:       cloneFloat32Ptr(oo.PosZ),
-		OriginX:    cloneFloat32Ptr(oo.OriginX),
-		OriginY:    cloneFloat32Ptr(oo.OriginY),
-		Rotation:   cloneFloat32Ptr(oo.Rotation),
-		RotX:       cloneFloat32Ptr(oo.RotX),
-		RotY:       cloneFloat32Ptr(oo.RotY),
-		RotZ:       cloneFloat32Ptr(oo.RotZ),
-		ScaleX:     cloneFloat32Ptr(oo.ScaleX),
-		ScaleY:     cloneFloat32Ptr(oo.ScaleY),
-		ScaleZ:     cloneFloat32Ptr(oo.ScaleZ),
-		Depth:      cloneFloat32Ptr(oo.Depth),
-		Mesh:       clonePtr(oo.Mesh),
-		Model:      clonePtr(oo.Model),
-		ModelNode:  clonePtr(oo.ModelNode),
-		ModelMesh:  clonePtr(oo.ModelMesh),
-		GridMap:    clonePtr(oo.GridMap),
-		Occluder:   cloneOccluderDoc(oo.Occluder),
-		FlipX:      cloneBoolPtr(oo.FlipX),
-		FlipY:      cloneBoolPtr(oo.FlipY),
-		Alpha:      cloneFloat32Ptr(oo.Alpha),
-		Z:          clonePtr(oo.Z),
-		Sprite:     cloneSprite(oo.Sprite),
-		Material:   clonePtr(oo.Material),
-		Particles:  cloneParticlesRef(oo.Particles),
-		Light:      oo.Light.Clone(),
-		Camera:     oo.Camera.Clone(),
-		Components: cloneMap(oo.Components),
-		Properties: cloneMap(oo.Properties),
+		Name:             clonePtr(oo.Name),
+		Prefab:           clonePtr(oo.Prefab),
+		X:                cloneFloat32Ptr(oo.X),
+		Y:                cloneFloat32Ptr(oo.Y),
+		PosZ:             cloneFloat32Ptr(oo.PosZ),
+		OriginX:          cloneFloat32Ptr(oo.OriginX),
+		OriginY:          cloneFloat32Ptr(oo.OriginY),
+		Rotation:         cloneFloat32Ptr(oo.Rotation),
+		RotX:             cloneFloat32Ptr(oo.RotX),
+		RotY:             cloneFloat32Ptr(oo.RotY),
+		RotZ:             cloneFloat32Ptr(oo.RotZ),
+		ScaleX:           cloneFloat32Ptr(oo.ScaleX),
+		ScaleY:           cloneFloat32Ptr(oo.ScaleY),
+		ScaleZ:           cloneFloat32Ptr(oo.ScaleZ),
+		Depth:            cloneFloat32Ptr(oo.Depth),
+		Mesh:             clonePtr(oo.Mesh),
+		Model:            clonePtr(oo.Model),
+		ModelNode:        clonePtr(oo.ModelNode),
+		ModelMesh:        clonePtr(oo.ModelMesh),
+		GridMap:          clonePtr(oo.GridMap),
+		Occluder:         cloneOccluderDoc(oo.Occluder),
+		FlipX:            cloneBoolPtr(oo.FlipX),
+		FlipY:            cloneBoolPtr(oo.FlipY),
+		Alpha:            cloneFloat32Ptr(oo.Alpha),
+		Modulate:         clonePtr(oo.Modulate),
+		SelfModulate:     clonePtr(oo.SelfModulate),
+		Visible:          cloneBoolPtr(oo.Visible),
+		VisibilityLayers: mergeCloneStringSlicePtr(oo.VisibilityLayers),
+		Z:                clonePtr(oo.Z),
+		Sprite:           cloneSprite(oo.Sprite),
+		Material:         clonePtr(oo.Material),
+		Particles:        cloneParticlesRef(oo.Particles),
+		Light:            oo.Light.Clone(),
+		Camera:           oo.Camera.Clone(),
+		Components:       cloneMap(oo.Components),
+		Properties:       cloneMap(oo.Properties),
 	}
 }
 
@@ -2360,6 +2368,14 @@ func applyObjectOverrideFieldFrom(dst, src *sceneformat.ObjectOverride, field st
 		dst.FlipY = cloneBoolPtr(src.FlipY)
 	case "alpha":
 		dst.Alpha = cloneFloat32Ptr(src.Alpha)
+	case "modulate":
+		dst.Modulate = clonePtr(src.Modulate)
+	case "selfModulate":
+		dst.SelfModulate = clonePtr(src.SelfModulate)
+	case "visible":
+		dst.Visible = cloneBoolPtr(src.Visible)
+	case "visibilityLayers":
+		dst.VisibilityLayers = mergeCloneStringSlicePtr(src.VisibilityLayers)
 	case "z":
 		dst.Z = clonePtr(src.Z)
 	case "sprite":
@@ -2467,6 +2483,8 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				doc.BackgroundColor = src.BackgroundColor
 			case "ambientColor":
 				doc.AmbientColor = src.AmbientColor
+			case "modulate":
+				doc.Modulate = src.Modulate
 			case "navMesh":
 				doc.NavMesh = src.NavMesh
 			case "inherits":
@@ -2589,10 +2607,24 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				doc.Layers[foundIdx].Order = srcLayer.Order
 			case c.Field == "visible":
 				doc.Layers[foundIdx].Visible = cloneBoolPtr(srcLayer.Visible)
+			case c.Field == "tint":
+				doc.Layers[foundIdx].Tint = srcLayer.Tint
+			case c.Field == "opacity":
+				doc.Layers[foundIdx].Opacity = cloneFloat32Ptr(srcLayer.Opacity)
 			case c.Field == "parallaxX":
 				doc.Layers[foundIdx].ParallaxX = cloneFloat32Ptr(srcLayer.ParallaxX)
 			case c.Field == "parallaxY":
 				doc.Layers[foundIdx].ParallaxY = cloneFloat32Ptr(srcLayer.ParallaxY)
+			case c.Field == "autoscrollX":
+				doc.Layers[foundIdx].AutoscrollX = srcLayer.AutoscrollX
+			case c.Field == "autoscrollY":
+				doc.Layers[foundIdx].AutoscrollY = srcLayer.AutoscrollY
+			case c.Field == "scale":
+				doc.Layers[foundIdx].Scale = cloneFloat32Ptr(srcLayer.Scale)
+			case c.Field == "rotation":
+				doc.Layers[foundIdx].Rotation = srcLayer.Rotation
+			case c.Field == "visibilityLayers":
+				doc.Layers[foundIdx].VisibilityLayers = slices.Clone(srcLayer.VisibilityLayers)
 			case c.Field == "repeatX":
 				doc.Layers[foundIdx].RepeatX = srcLayer.RepeatX
 			case c.Field == "repeatY":
@@ -2663,10 +2695,24 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				cur.Order = clonePtr(srcLO.Order)
 			case c.Field == "visible":
 				cur.Visible = cloneBoolPtr(srcLO.Visible)
+			case c.Field == "tint":
+				cur.Tint = clonePtr(srcLO.Tint)
+			case c.Field == "opacity":
+				cur.Opacity = cloneFloat32Ptr(srcLO.Opacity)
 			case c.Field == "parallaxX":
 				cur.ParallaxX = cloneFloat32Ptr(srcLO.ParallaxX)
 			case c.Field == "parallaxY":
 				cur.ParallaxY = cloneFloat32Ptr(srcLO.ParallaxY)
+			case c.Field == "autoscrollX":
+				cur.AutoscrollX = cloneFloat32Ptr(srcLO.AutoscrollX)
+			case c.Field == "autoscrollY":
+				cur.AutoscrollY = cloneFloat32Ptr(srcLO.AutoscrollY)
+			case c.Field == "scale":
+				cur.Scale = cloneFloat32Ptr(srcLO.Scale)
+			case c.Field == "rotation":
+				cur.Rotation = cloneFloat32Ptr(srcLO.Rotation)
+			case c.Field == "visibilityLayers":
+				cur.VisibilityLayers = mergeCloneStringSlicePtr(srcLO.VisibilityLayers)
 			case c.Field == "repeatX":
 				cur.RepeatX = cloneBoolPtr(srcLO.RepeatX)
 			case c.Field == "repeatY":
@@ -3192,6 +3238,14 @@ func applyConflictingFieldFrom(dst, src *sceneformat.ObjectDoc, field string) {
 		dst.Occluder = cloneOccluderDoc(src.Occluder)
 	case "alpha":
 		dst.Alpha = cloneFloat32Ptr(src.Alpha)
+	case "modulate":
+		dst.Modulate = src.Modulate
+	case "selfModulate":
+		dst.SelfModulate = src.SelfModulate
+	case "visible":
+		dst.Visible = cloneBoolPtr(src.Visible)
+	case "visibilityLayers":
+		dst.VisibilityLayers = slices.Clone(src.VisibilityLayers)
 	case "flipX":
 		dst.FlipX = src.FlipX
 	case "flipY":

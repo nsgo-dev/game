@@ -201,6 +201,8 @@ func (m layerModulate) applySprite(sp *sprite.Sprite) (float32, core.Color) {
 	if m.tinted {
 		if sp.Tint == 0 {
 			sp.Tint = m.tintRGB
+		} else if sp.Tint&0xff == 0 {
+			sp.Alpha = 0
 		} else {
 			sp.Tint = multiplyColorRGBA(sp.Tint, m.tintRGB)
 		}

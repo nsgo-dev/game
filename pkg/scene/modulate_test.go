@@ -234,6 +234,52 @@ func TestLayerAutoscrollWrapsWithRepeat(t *testing.T) {
 	if math.Abs(float64(l2.OffsetX-20)) > 1e-4 {
 		t.Fatalf("zero RepeatWidth OffsetX = %v, want 20", l2.OffsetX)
 	}
+
+	// Huge dt wraps cleanly into [0, RepeatWidth) without float blowup or NaN.
+	l3 := scene.NewParallaxLayer("huge", 0, 1, 1)
+	l3.RepeatX = true
+	l3.RepeatWidth = 100
+	l3.AutoscrollX = -12
+	l3.Step(100000 * time.Hour)
+	if math.IsNaN(float64(l3.OffsetX)) || math.IsInf(float64(l3.OffsetX), 0) || l3.OffsetX < 0 || l3.OffsetX >= 100 {
+		t.Fatalf("huge dt OffsetX = %v, want finite in [0, 100)", l3.OffsetX)
+	}
+}
+
+func TestLayerScaledRepeatWithZeroZoomCameraAndTransparentTintSentinel(t *testing.T) {
+	atlas, frame := makeTestSpriteAtlas()
+	sp := sprite.NewSprite(frame)
+	sp.X, sp.Y = 10, 10
+
+	// Camera with Zoom == 0 (defaults to 1) viewing 200pt wide; layer Scale == 0.5 shows 400 content points -> 4 repeat tiles of width 100.
+	cam := &tilemap.Camera{X: 100, Y: 50, Width: 200, Height: 100}
+	layer := scene.NewParallaxLayer("scaled_repeat", 0, 1, 1)
+	layer.SetScale(0.5)
+	layer.RepeatX = true
+	layer.RepeatWidth = 100
+	layer.AddBatch(&sprite.Batch{Atlas: atlas, Sprites: []*sprite.Sprite{&sp}})
+
+	sc := scene.NewScene(cam)
+	sc.AddLayer(layer)
+	d := &core.Drawing{}
+	sc.Draw(d)
+	if imgs := gametest.ImageDraws(d); len(imgs) < 4 {
+		t.Fatalf("scaled repeat draws with Zoom=0 camera = %d, want >= 4", len(imgs))
+	}
+
+	// Non-zero transparent sprite tint multiplied by orthogonal layer tint must NOT collide with Tint==0 (untinted).
+	spHidden := sprite.NewSprite(frame)
+	spHidden.Tint = core.Color(0xff000000) // transparent red
+	tintedLayer := scene.NewLayer("tinted", scene.SpaceScreen, 0)
+	tintedLayer.Tint = core.RGB(0x00ff00) // opaque green -> product RGB=0, A=0
+	tintedLayer.AddBatch(&sprite.Batch{Atlas: atlas, Sprites: []*sprite.Sprite{&spHidden}})
+	sc2 := scene.NewScene(nil)
+	sc2.AddLayer(tintedLayer)
+	d2 := &core.Drawing{}
+	sc2.Draw(d2)
+	if imgs := gametest.ImageDraws(d2); len(imgs) != 0 {
+		t.Fatalf("transparent sprite tint on tinted layer drew %d images, want 0", len(imgs))
+	}
 }
 
 func TestSplitScreenCullMaskDrawAndHitTest(t *testing.T) {

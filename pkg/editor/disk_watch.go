@@ -2110,6 +2110,9 @@ func mergeSceneDocs(base, mine, disk *sceneformat.SceneDoc, entries []SceneConfl
 		if mine.AmbientColor == base.AmbientColor && disk.AmbientColor != base.AmbientColor {
 			merged.AmbientColor = disk.AmbientColor
 		}
+		if mine.Modulate == base.Modulate && disk.Modulate != base.Modulate {
+			merged.Modulate = disk.Modulate
+		}
 		if mine.VirtualWidth == base.VirtualWidth && mine.VirtualHeight == base.VirtualHeight &&
 			(disk.VirtualWidth != base.VirtualWidth || disk.VirtualHeight != base.VirtualHeight) {
 			merged.VirtualWidth = disk.VirtualWidth

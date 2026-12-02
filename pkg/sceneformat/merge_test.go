@@ -677,7 +677,7 @@ func TestMergeInvalidInputsReturnError(t *testing.T) {
 // SceneDoc or its sub-structs without updating Merge.
 func TestMergeCoversAllDocumentFields(t *testing.T) {
 	wantCounts := map[reflect.Type]int{
-		reflect.TypeFor[sceneformat.SceneDoc]():           18,
+		reflect.TypeFor[sceneformat.SceneDoc]():           19,
 		reflect.TypeFor[sceneformat.CameraDoc]():          5,
 		reflect.TypeFor[sceneformat.BoundsDoc]():          4,
 		reflect.TypeFor[sceneformat.EnvironmentDoc]():     13,

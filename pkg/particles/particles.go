@@ -673,13 +673,15 @@ func (e *Emitter) Draw(d *core.Drawing) {
 		if ch != nil {
 			if tinted {
 				prev := ch.Tint
-				if prev == 0 {
-					ch.Tint = e.Tint
-				} else {
-					ch.Tint = multiplyColorRGBA(prev, e.Tint)
+				combined := e.Tint
+				if prev != 0 {
+					combined = multiplyColorRGBA(prev, e.Tint)
 				}
-				e.drawChild(d, ch)
-				ch.Tint = prev
+				if combined&0xff != 0 {
+					ch.Tint = combined
+					e.drawChild(d, ch)
+					ch.Tint = prev
+				}
 			} else {
 				e.drawChild(d, ch)
 			}

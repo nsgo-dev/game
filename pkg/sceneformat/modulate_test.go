@@ -357,17 +357,17 @@ func TestLayerTintOpacityAutoscrollTransformAndCullMask(t *testing.T) {
 		Camera:        &sceneformat.CameraDoc{X: 100, Y: 50},
 		Layers: []sceneformat.LayerDoc{
 			{
-				Name:         "clouds",
-				Space:        sceneformat.SpaceWorld,
-				Order:        0,
-				Tint:         "#c0d0ff",
-				Opacity:      sceneformat.Float32(0.8),
-				AutoscrollX:  -12,
-				RepeatX:      true,
-				RepeatWidth:  100,
-				Scale:        sceneformat.Float32(1),
-				Rotation:     0,
-				Objects:      []sceneformat.ObjectDoc{{ID: "c1", X: 10, Y: 10, Sprite: &sceneformat.SpriteRef{Atlas: "actors", Frame: "box"}}},
+				Name:        "clouds",
+				Space:       sceneformat.SpaceWorld,
+				Order:       0,
+				Tint:        "#c0d0ff",
+				Opacity:     sceneformat.Float32(0.8),
+				AutoscrollX: -12,
+				RepeatX:     true,
+				RepeatWidth: 100,
+				Scale:       sceneformat.Float32(1),
+				Rotation:    0,
+				Objects:     []sceneformat.ObjectDoc{{ID: "c1", X: 10, Y: 10, Sprite: &sceneformat.SpriteRef{Atlas: "actors", Frame: "box"}}},
 			},
 			{
 				Name:             "p1_hud",
@@ -605,5 +605,96 @@ overrides:
 	}
 	if res.Doc.Modulate != "#aabbcc" || res.Doc.Layers[0].Tint != "#112233" || res.Doc.Layers[0].Objects[0].IsVisible() || res.Doc.Layers[0].Objects[0].Modulate != "#445566" {
 		t.Fatalf("merged doc = %+v", res.Doc)
+	}
+}
+
+func TestAlphaTimesModulateNoDoubleMultiplyAndVisibilityTableOverflow(t *testing.T) {
+	res := makeModulateResolver()
+	doc := &sceneformat.SceneDoc{
+		Version:       sceneformat.CurrentVersion,
+		VirtualWidth:  200,
+		VirtualHeight: 100,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{{
+				ID:       "hero",
+				Alpha:    sceneformat.Float32(0.5),
+				Modulate: "#ff804080", // alpha 128/255
+				Sprite:   &sceneformat.SpriteRef{Atlas: "actors", Frame: "box"},
+			}},
+		}},
+	}
+	built, err := sceneformat.Build(doc, res)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	hero := built.Object("hero")
+	wantAlpha := float32(0.5) * (128.0 / 255.0)
+	if math.Abs(float64(hero.Sprite.Alpha-wantAlpha)) > 1e-4 {
+		t.Fatalf("Sprite.Alpha = %v, want %v (no double multiply)", hero.Sprite.Alpha, wantAlpha)
+	}
+	if hero.Sprite.Tint != core.RGB(0xff8040) {
+		t.Fatalf("Sprite.Tint = %#08x, want %#08x (opaque RGB)", uint32(hero.Sprite.Tint), uint32(core.RGB(0xff8040)))
+	}
+
+	// Verify >32 visibility layers are refused in both VisibilityLayerTable and Validate.
+	defs := make([]sceneformat.VisibilityLayerDef, 33)
+	names := make([]string, 33)
+	for i := range defs {
+		name := "l" + string(rune('a'+i%26)) + string(rune('0'+i/26))
+		defs[i] = sceneformat.VisibilityLayerDef{Name: name, Bit: i}
+		names[i] = name
+	}
+	if _, err := sceneformat.NewVisibilityLayerTable(defs); err == nil {
+		t.Fatal("expected NewVisibilityLayerTable to reject 33 layers")
+	}
+	overflowDoc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers:  []sceneformat.LayerDoc{{Name: "w", VisibilityLayers: names}},
+	}
+	if err := sceneformat.Validate(overflowDoc); err == nil || !strings.Contains(err.Error(), "at most 32") {
+		t.Fatalf("Validate 33 visibilityLayers = %v, want at most 32 error", err)
+	}
+
+	// Verify ObjectOverride and LayerOverride reject bad colors and duplicate visibility layers.
+	badOverrides := []struct {
+		name string
+		doc  *sceneformat.SceneDoc
+		want string
+	}{
+		{
+			"bad object override modulate",
+			&sceneformat.SceneDoc{
+				Version:   sceneformat.CurrentVersion,
+				Inherits:  "base.scene.yaml",
+				Overrides: map[string]sceneformat.ObjectOverride{"hero": {Modulate: sceneformat.String("not-hex")}},
+			},
+			"modulate",
+		},
+		{
+			"dup object override vis",
+			&sceneformat.SceneDoc{
+				Version:   sceneformat.CurrentVersion,
+				Inherits:  "base.scene.yaml",
+				Overrides: map[string]sceneformat.ObjectOverride{"hero": {VisibilityLayers: sceneformat.StringSlice("p1", "p1")}},
+			},
+			"duplicate visibility layer",
+		},
+		{
+			"bad layer override tint",
+			&sceneformat.SceneDoc{
+				Version:        sceneformat.CurrentVersion,
+				Inherits:       "base.scene.yaml",
+				LayerOverrides: map[string]sceneformat.LayerOverride{"world": {Tint: sceneformat.String("#xyz")}},
+			},
+			"tint",
+		},
+	}
+	for _, tc := range badOverrides {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := sceneformat.Validate(tc.doc); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate = %v, want error containing %q", err, tc.want)
+			}
+		})
 	}
 }

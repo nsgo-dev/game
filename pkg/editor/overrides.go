@@ -565,6 +565,18 @@ func (e *Editor) ObjectOverrideFields(objectID string) []string {
 	if ov.Alpha != nil {
 		fields = append(fields, "alpha")
 	}
+	if ov.Modulate != nil {
+		fields = append(fields, "modulate")
+	}
+	if ov.SelfModulate != nil {
+		fields = append(fields, "selfModulate")
+	}
+	if ov.Visible != nil {
+		fields = append(fields, "visible")
+	}
+	if ov.VisibilityLayers != nil {
+		fields = append(fields, "visibilityLayers")
+	}
 	if ov.Z != nil {
 		fields = append(fields, "z")
 	}
@@ -742,6 +754,14 @@ func (e *Editor) ObjectBaseValue(objectID, fieldKey string) string {
 		return strconv.FormatBool(base.FlipY)
 	case "alpha":
 		return fmtF32(base.EffectiveAlpha())
+	case "modulate":
+		return base.Modulate
+	case "selfModulate":
+		return base.SelfModulate
+	case "visible":
+		return strconv.FormatBool(base.IsVisible())
+	case "visibilityLayers":
+		return strings.Join(base.VisibilityLayers, ", ")
 	case "z":
 		return strconv.Itoa(base.Z)
 	case "sprite":
@@ -874,6 +894,14 @@ func (e *Editor) RevertObjectOverrideField(objectID, fieldKey string) error {
 			ov.FlipY = nil
 		case "alpha":
 			ov.Alpha = nil
+		case "modulate":
+			ov.Modulate = nil
+		case "selfModulate":
+			ov.SelfModulate = nil
+		case "visible":
+			ov.Visible = nil
+		case "visibilityLayers":
+			ov.VisibilityLayers = nil
 		case "z":
 			ov.Z = nil
 		case "sprite":
@@ -1818,6 +1846,22 @@ func applyObjectOverrideToDoc(o *sceneformat.ObjectDoc, ov sceneformat.ObjectOve
 	if ov.Alpha != nil {
 		o.Alpha = cloneFloat32Ptr(ov.Alpha)
 	}
+	if ov.Modulate != nil {
+		o.Modulate = *ov.Modulate
+	}
+	if ov.SelfModulate != nil {
+		o.SelfModulate = *ov.SelfModulate
+	}
+	if ov.Visible != nil {
+		o.Visible = clonePtr(ov.Visible)
+	}
+	if ov.VisibilityLayers != nil {
+		if len(*ov.VisibilityLayers) == 0 {
+			o.VisibilityLayers = nil
+		} else {
+			o.VisibilityLayers = slices.Clone(*ov.VisibilityLayers)
+		}
+	}
 	if ov.Z != nil {
 		o.Z = *ov.Z
 	}
@@ -1930,6 +1974,22 @@ func mergeObjectOverride(dst, src sceneformat.ObjectOverride) sceneformat.Object
 	}
 	if src.Alpha != nil {
 		out.Alpha = cloneFloat32Ptr(src.Alpha)
+	}
+	if src.Modulate != nil {
+		out.Modulate = clonePtr(src.Modulate)
+	}
+	if src.SelfModulate != nil {
+		out.SelfModulate = clonePtr(src.SelfModulate)
+	}
+	if src.Visible != nil {
+		out.Visible = clonePtr(src.Visible)
+	}
+	if src.VisibilityLayers != nil {
+		vl := slices.Clone(*src.VisibilityLayers)
+		if vl == nil {
+			vl = []string{}
+		}
+		out.VisibilityLayers = &vl
 	}
 	if src.Z != nil {
 		out.Z = clonePtr(src.Z)

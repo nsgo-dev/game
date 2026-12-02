@@ -167,7 +167,22 @@ func (e *Editor) HitTest(canvasX, canvasY float32) string {
 		if !layer.Visible || e.layerLocked[layer.Name] {
 			continue
 		}
+		scale := editorLayerScale(layer)
+		if !isFiniteFloat32(scale) || scale == 0 || !isFiniteFloat32(layer.Rotation) {
+			continue
+		}
 		lx, ly := e.canvasToLayerFor(layer.Space, layer.ParallaxX, layer.ParallaxY, canvasX, canvasY)
+		lx -= layer.OffsetX
+		ly -= layer.OffsetY
+		if layer.Rotation != 0 || scale != 1 {
+			rx, ry := float64(lx), float64(ly)
+			if layer.Rotation != 0 {
+				sn, cs := math.Sincos(float64(-layer.Rotation))
+				rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+			}
+			lx = float32(rx / float64(scale))
+			ly = float32(ry / float64(scale))
+		}
 		// Find the topmost object in this layer: the highest Z, ties broken by the later in draw order, which is depth first with each parent before its children.
 		var best *sceneformat.BuiltObject
 		bestZ := math.MinInt
@@ -864,6 +879,13 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 		if !layer.Visible {
 			continue
 		}
+		scale := editorLayerScale(layer)
+		if !isFiniteFloat32(scale) || scale == 0 || !isFiniteFloat32(layer.Rotation) {
+			if i == lastWorld {
+				drawLights()
+			}
+			continue
+		}
 		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 {
 			m := e.layerAffineFor(layer.Space, layer.ParallaxX, layer.ParallaxY)
 			d.Save()
@@ -874,12 +896,27 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 			if layer.Rotation != 0 {
 				d.Rotate(layer.Rotation)
 			}
-			if layer.Scale != 0 && layer.Scale != 1 {
-				d.Scale(layer.Scale, layer.Scale)
+			if scale != 1 {
+				d.Scale(scale, scale)
 			}
 			if layer.Space == sceneformat.SpaceWorld && (layer.RepeatX || layer.RepeatY) {
+				pcamX, pcamY := v.X*layer.ParallaxX-layer.OffsetX, v.Y*layer.ParallaxY-layer.OffsetY
+				contentX, contentY := pcamX, pcamY
+				contentZoom := v.Zoom
+				contentRot := v.Rotation
+				if layer.Rotation != 0 || scale != 1 {
+					rx, ry := float64(pcamX), float64(pcamY)
+					if layer.Rotation != 0 {
+						sn, cs := math.Sincos(float64(-layer.Rotation))
+						rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+					}
+					contentX = float32(rx / float64(scale))
+					contentY = float32(ry / float64(scale))
+					contentZoom = v.Zoom * float32(math.Abs(float64(scale)))
+					contentRot = v.Rotation - layer.Rotation
+				}
 				minCol, maxCol, minRow, maxRow, rx, ry := layer.RepeatTileRanges(
-					v.X*layer.ParallaxX-layer.OffsetX, v.Y*layer.ParallaxY-layer.OffsetY, cw, ch, v.Zoom, v.Rotation,
+					contentX, contentY, cw, ch, contentZoom, contentRot,
 				)
 				if !rx && !ry {
 					scene.DrawLayer(d, layer, nil)
@@ -925,6 +962,16 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 	for _, he := range restoreEmitters {
 		he.bo.Emitter = he.em
 	}
+}
+
+func editorLayerScale(layer *sceneformat.BuiltLayer) float32 {
+	if layer == nil {
+		return 1
+	}
+	if layer.Scale == 0 && (layer.Doc == nil || layer.Doc.Scale == nil) {
+		return 1
+	}
+	return layer.Scale
 }
 
 func drawBuiltLayer(d *core.Drawing, layer *sceneformat.BuiltLayer) {

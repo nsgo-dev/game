@@ -287,14 +287,14 @@ type BuiltObject struct {
 	inheritedModulate core.Color
 	hasInheritedMod   bool
 	emitterBaseRot    float32
-	emitterZ       int
-	freed          bool
-	pendingFree    bool
-	freeing        bool
-	world          *entities.World
-	entity         entities.Entity
-	signals        *Signals
-	poolSlot       *instancePoolSlot
+	emitterZ          int
+	freed             bool
+	pendingFree       bool
+	freeing           bool
+	world             *entities.World
+	entity            entities.Entity
+	signals           *Signals
+	poolSlot          *instancePoolSlot
 }
 
 func (bo *BuiltObject) isDead() bool {
