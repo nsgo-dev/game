@@ -741,6 +741,23 @@ go tool game wire -in ./netmsg -out ./netmsg -check
 
 Generates deterministic, zero-allocation Go codecs, or with `-lang ts` dependency-free TypeScript codecs, from `*.wire.yaml` schemas ([netplay/wire](netplay-wire.md)): every schema in the `-in` directory, or the schema files named as arguments, together with the schemas they import. `-out` is a directory, or one `.go` or `.ts` file for a single schema, and defaults to the input directory; `-pkg` overrides the Go package name. `-check` writes nothing and fails when a generated file is missing or differs from what its schema produces, which is how CI keeps the committed codecs of `pkg/online/netplay/wire` current.
 
+### l10n
+
+```sh
+go tool game l10n export -format csv -out build/strings.csv
+go tool game l10n export -format po  -locale ja -out build/ja.po
+go tool game l10n export -format pot -out build/messages.pot
+go tool game l10n import build/ja.po
+go tool game l10n keys
+go tool game l10n keys -check -format json
+```
+
+Exchanges a project's YAML string tables with translators and checks key coverage ([l10n](l10n.md#csv-and-gettext-popot-exchange)):
+
+- `export` writes deterministic CSV (`-format csv`), per-locale GNU gettext PO (`-format po -locale <tag>`), or a `.pot` template (`-format pot`, combining string tables with keys extracted from Go code, scenes, screens, cutscenes, and data tables) to `-out` (or standard output when `-out` is omitted or `-`).
+- `import` reads a `.csv` or `.po` file (auto-detected from extension or `-format`), refuses unknown locales and any placeholder or `select` branch mismatch against `-source` (default `en`), and merges translations into the project's canonical YAML string tables without touching files whose bytes did not change (`-dry-run` validates and reports changed files without writing).
+- `keys` scans Go source (`Localizer.T`/`Plural`/`Format` and `Catalog.T`/`Plural`/`Format`), scenes, screens, cutscenes, and data tables (`table:"...,textkey"`) and prints used, missing, and unused keys as text or JSON (`-format json`); `-check` exits 1 when any used key is missing from string tables. `go tool game check` runs the same Go and scene key check automatically whenever a project contains YAML string tables.
+
 ### admin
 
 ```sh

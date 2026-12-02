@@ -62,6 +62,7 @@
 | `Expression`（`parse`、`execute`） | `expr.Parse` / `expr.ParseVars` 与 `Expr.Eval`，由 `dialogue`、`gamedebug.Console` 与 `datatable` 共用 | [表达式](expr.md) |
 | `TranslationServer.format_number`、`get_percent_sign` | `l10n.FormatNumber`、`FormatInteger`、`FormatPercent`、`FormatCompact`、`FormatList`、`FormatDuration` 以及字符串表中的 `{name, style[, option]}` 占位符 | [l10n](l10n.md#区域格式化) |
 | `TranslationServer.get_language_name`、`get_locale_name` | `l10n.LanguageName` 与 `l10n.LanguageNameIn`（`gameui.SettingsMenu` 亦用其补全空白的 `SettingsLocale.Label`） | [l10n](l10n.md#区域格式化) |
+| CSV / gettext `.po` 翻译导入、`.pot` 模板生成 | `l10n.ExportTablesCSV` / `ImportTablesCSV`、`ExportPO` / `ImportPO` / `ExportPOT`、`go tool game l10n export\|import\|keys` 以及本地化面板的导入/导出预览 | [l10n](l10n.md#csv-与-gettext-popot-交换)、[命令行](cli.md#l10n) |
 | 导出预设、导出模板 | `nsgo.yaml` 与 `go tool nsgo build` | [构建与发布](shipping.md) |
 | 影片录制模式（`--write-movie`） | `go tool game dev -movie out/ -fps 60` 与 `gamedebug.RecordMovie`（PNG 序列 + `movie.yaml` + 可选 `audio.wav`，交由 `ffmpeg` 编码） | [gamedebug](gamedebug.md#确定性影片帧) |
 | `EditorPlugin`、编辑器插件（addon） | 编译进游戏自己的编辑器命令的 `editor.Plugin` | [编辑器插件](editor.md#编辑器插件492898) |

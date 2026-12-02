@@ -562,6 +562,10 @@ type Editor struct {
 	OnPlayReplayStep func(player *replay.Player, scene *sceneformat.BuiltScene, dt time.Duration)
 	// OnAssetImport, when set, handles the Asset Drawer's Import action for folder instead of opening the native file picker.
 	OnAssetImport func(folder string)
+	// OnLocalizationImport, when set, handles the Localization panel's Import action instead of opening the native file picker.
+	OnLocalizationImport func()
+	// OnLocalizationExport, when set, handles the Localization panel's Export action instead of opening the native save dialog.
+	OnLocalizationExport func()
 	// OnAssetGenerate, when set, handles the Asset Drawer's Generate action for folder.
 	OnAssetGenerate func(folder string)
 	// OnAssetReplaceMissing, when set, handles the selected missing asset's "Replace with a file" action.

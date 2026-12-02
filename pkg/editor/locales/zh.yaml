@@ -2717,6 +2717,16 @@ strings:
   l10nPanel.emptyKeysDesc: 请在上方输入键名并点击“添加键”以开始翻译。
   l10nPanel.emptyKeysTitle: 暂无翻译键
   l10nPanel.emptyTitle: 暂无语言区域或键
+  l10nPanel.export: 导出
+  l10nPanel.exportTooltip: 将翻译导出为 CSV
+  l10nPanel.import: 导入
+  l10nPanel.importApply: 应用导入
+  l10nPanel.importCancel: 取消
+  l10nPanel.importEmptyCell: （空）
+  l10nPanel.importNoChanges: 导入预览：{source} 中没有单元格变更
+  l10nPanel.importPickTitle: 导入翻译（CSV 或 PO）
+  l10nPanel.importPreviewTitle: 导入预览：来自 {source} 的 {count} 处单元格变更
+  l10nPanel.importTooltip: 从 CSV 或 gettext PO 导入翻译
   l10nPanel.loading: 正在加载本地化表…
   l10nPanel.missingTranslation: 缺少翻译
   l10nPanel.newKeyLabel: 新键
@@ -2736,6 +2746,8 @@ strings:
   l10nPanel.removeLocaleLabel: 移除语言区域 {locale}
   l10nPanel.saveStrings: 保存文案
   l10nPanel.statusClosedTable: 已关闭本地化表
+  l10nPanel.statusExported: 已将本地化导出至 {path}
+  l10nPanel.statusImported: 已导入 {count} 处翻译变更
   l10nPanel.statusOpened: 已打开本地化文件
   l10nPanel.statusOpenedDir: 已打开本地化目录 {dir}
   l10nPanel.statusOpenedTable: 已打开本地化表

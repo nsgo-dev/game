@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/internal/l10nkeys"
 	"github.com/nsgo-dev/game/internal/screenbind"
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/gameui"
@@ -97,6 +98,66 @@ func (c *checker) loadLocaleTables(yamlFiles []string) {
 		}
 	}
 	c.checkLocaleMessages()
+}
+
+// checkL10nCodeAndSceneKeys reports localization keys used in Go source
+// (Localizer.T, Localizer.Plural, Localizer.Format, Catalog.T/Plural/Format)
+// and scene component text-key properties that are absent from the project's
+// YAML string tables. Projects with no YAML string tables are skipped.
+func (c *checker) checkL10nCodeAndSceneKeys(goFiles, sceneFiles []string) {
+	if len(c.localeTables) == 0 {
+		return
+	}
+	goByRoot := make(map[string][]string)
+	for _, p := range goFiles {
+		proj := c.projectRoot(path.Dir(p))
+		if pl := c.localeTables[proj]; pl != nil && len(pl.files) > 0 {
+			goByRoot[proj] = append(goByRoot[proj], p)
+		}
+	}
+	scenesByRoot := make(map[string][]string)
+	for _, p := range sceneFiles {
+		proj := c.projectRoot(path.Dir(p))
+		if pl := c.localeTables[proj]; pl != nil && len(pl.files) > 0 {
+			scenesByRoot[proj] = append(scenesByRoot[proj], p)
+		}
+	}
+	for proj, pl := range c.localeTables {
+		if len(pl.files) == 0 {
+			continue
+		}
+		defined := make(map[string]bool)
+		for _, m := range pl.strings {
+			for k := range m {
+				defined[k] = true
+			}
+		}
+		for _, m := range pl.plurals {
+			for k := range m {
+				defined[k] = true
+			}
+		}
+		if files := goByRoot[proj]; len(files) > 0 {
+			if usages, err := l10nkeys.ScanGoFiles(c.fsys, files); err == nil {
+				for _, u := range usages {
+					if !defined[u.Key] {
+						c.problemAt(u.File, u.Line, u.Column, "localization key %q (%s): not found in localization tables", u.Key, u.Detail)
+					}
+				}
+			}
+		}
+		for _, sp := range scenesByRoot[proj] {
+			data, err := fs.ReadFile(c.fsys, sp)
+			if err != nil {
+				continue
+			}
+			for _, u := range l10nkeys.ScanSceneFile(sp, data) {
+				if !defined[u.Key] {
+					c.problemAt(u.File, u.Line, u.Column, "localization key %q (%s): not found in localization tables", u.Key, u.Detail)
+				}
+			}
+		}
+	}
 }
 
 // checkLocaleMessages reports cross-locale placeholder style mismatches,

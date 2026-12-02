@@ -118,7 +118,7 @@ type completionCase struct {
 
 // gameCompletionCases run in a directory holding a.png, scene.yaml and the directory sub.
 var gameCompletionCases = []completionCase{
-	{"game ", []string{"admin", "assets", "audio", "bake", "bench", "capture", "check", "completion", "credits", "datatable", "deps", "dev", "dlc", "doctor", "editor", "generate", "help", "index", "library", "loadtest", "manifest", "mcp", "merge", "mv", "navmesh", "net", "new", "pack", "pixelfx", "playtest", "project", "release", "replay", "schema", "size", "sprite", "tex", "version", "wire"}},
+	{"game ", []string{"admin", "assets", "audio", "bake", "bench", "capture", "check", "completion", "credits", "deps", "dev", "dlc", "doctor", "editor", "generate", "help", "index", "l10n", "library", "loadtest", "manifest", "mcp", "merge", "mv", "navmesh", "net", "new", "pack", "pixelfx", "playtest", "project", "release", "replay", "schema", "size", "sprite", "tex", "version", "wire"}},
 	{"game loadtest ", []string{"check", "run"}},
 	{"game pa", []string{"pack"}},
 	{"game pack -", []string{"-extrude", "-in", "-max-height", "-max-width", "-name", "-out", "-padding", "-scale", "-trim"}},

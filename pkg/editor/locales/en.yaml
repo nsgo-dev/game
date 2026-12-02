@@ -2717,6 +2717,16 @@ strings:
   l10nPanel.emptyKeysDesc: Enter a key above and press Add Key to start translating.
   l10nPanel.emptyKeysTitle: No translation keys yet
   l10nPanel.emptyTitle: No locales or keys yet
+  l10nPanel.export: Export
+  l10nPanel.exportTooltip: Export translations as CSV
+  l10nPanel.import: Import
+  l10nPanel.importApply: Apply Import
+  l10nPanel.importCancel: Cancel
+  l10nPanel.importEmptyCell: (empty)
+  l10nPanel.importNoChanges: 'Import preview: no changed cells in {source}'
+  l10nPanel.importPickTitle: Import Translations (CSV or PO)
+  l10nPanel.importPreviewTitle: 'Import preview: {count} changed cell(s) from {source}'
+  l10nPanel.importTooltip: Import translations from CSV or gettext PO
   l10nPanel.loading: Loading localization tables…
   l10nPanel.missingTranslation: Missing translation
   l10nPanel.newKeyLabel: New Key
@@ -2736,6 +2746,8 @@ strings:
   l10nPanel.removeLocaleLabel: Remove locale {locale}
   l10nPanel.saveStrings: Save Strings
   l10nPanel.statusClosedTable: Closed localization table
+  l10nPanel.statusExported: Exported localizations to {path}
+  l10nPanel.statusImported: Imported {count} translation change(s)
   l10nPanel.statusOpened: Opened localizations
   l10nPanel.statusOpenedDir: Opened localizations {dir}
   l10nPanel.statusOpenedTable: Opened localization table

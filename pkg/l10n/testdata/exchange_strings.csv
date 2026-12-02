@@ -1,0 +1,9 @@
+key,context,en,ja
+hud.score,Top-right HUD score readout,Score: {score},スコア：{score}
+intro.lines,,"Welcome, {player}!
+Press ""Start"" to play.
+Good luck!","ようこそ、{player}！
+""Start""を押して開始。
+頑張って！"
+menu.play,,Play,プレイ
+stat.bonus,,'+{bonus} ATK,'+{bonus} 攻撃力

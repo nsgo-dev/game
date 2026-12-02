@@ -26,6 +26,7 @@ var notFormats = map[string]string{
 	"editor/editormcp":     "converts the scene values its edit tools report to JSON with the scene file's keys, reading no document",
 	"internal/gamecli":     "reads single settings out of game.yaml and nsgo.yaml, whose formats package project and NSGo define",
 	"internal/formattest":  "the conformance checks themselves, which decode a document to edit it",
+	"internal/l10nkeys":    "scans localization keys out of scenes, screens, cutscenes, data tables, and l10n string tables owned by other packages without defining a YAML format of its own",
 	"internal/releaseplan": "reads single settings out of nsgo.yaml, whose format NSGo defines",
 	"internal/repocheck":   "reads the repository's own privacy exemptions list, which no game reads or writes; privacy_test.go checks its round trip and refusals",
 	"jsonschema":           "validates documents of other formats against their schemas",

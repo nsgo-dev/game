@@ -1,0 +1,52 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: caverun\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10 == 1 && n%100 != 11 ? 0 : n%10 >= 2 && n%10 <= 4 && (n%100 < 12 || n%100 > 14) ? 1 : 2);\n"
+
+#. HUD coin counter
+#. Shown at top-left
+#. nsgo-plural-form: zero
+#: hud.go:42
+msgctxt "coins"
+msgid "No coins"
+msgstr "Нет монет"
+
+#. HUD coin counter
+#. Shown at top-left
+#: hud.go:42
+msgctxt "coins"
+msgid "{count} coin"
+msgid_plural "{count} coins"
+msgstr[0] "{count} монета"
+msgstr[1] "{count} монеты"
+msgstr[2] "{count} монет"
+
+#. Top-right HUD score readout
+#: hud.go:18
+#: screens/hud.screen.yaml:12
+msgctxt "hud.score"
+msgid "Score: {score}"
+msgstr "Счёт: {score}"
+
+msgctxt "intro.lines"
+msgid ""
+"Welcome, {player}!\n"
+"Press \"Start\" to play.\n"
+"Good luck!"
+msgstr ""
+"Добро пожаловать, {player}!\n"
+"Нажмите \"Start\".\n"
+"Удачи!"
+
+#: screens/title.screen.yaml:8
+msgctxt "menu.play"
+msgid "Play"
+msgstr "Играть"
+
+msgctxt "stat.bonus"
+msgid "+{bonus} ATK"
+msgstr "+{bonus} АТК"

@@ -741,6 +741,23 @@ go tool game wire -in ./netmsg -out ./netmsg -check
 
 从 `*.wire.yaml` Schema 生成确定性、零分配的 Go 编解码器，或在 `-lang ts` 下生成无依赖的 TypeScript 编解码器（见 [netplay/wire](netplay-wire.md)）：处理 `-in` 目录中的每个 Schema，或作为参数给出的 Schema 文件，以及它们导入的 Schema。`-out` 是一个目录，或在只有一个 Schema 时是一个 `.go` 或 `.ts` 文件，默认是输入目录；`-pkg` 覆盖 Go 包名。`-check` 不写任何文件，在生成的文件缺失或与其 Schema 的生成结果不同时失败，CI 就是这样保证 `pkg/online/netplay/wire` 中提交的编解码器保持最新。
 
+### l10n
+
+```sh
+go tool game l10n export -format csv -out build/strings.csv
+go tool game l10n export -format po  -locale ja -out build/ja.po
+go tool game l10n export -format pot -out build/messages.pot
+go tool game l10n import build/ja.po
+go tool game l10n keys
+go tool game l10n keys -check -format json
+```
+
+在项目 YAML 字符串表与翻译交换格式之间导入导出，并审计本地化键覆盖情况（见 [l10n](l10n.md#csv-与-gettext-popot-交换)）：
+
+- `export` 将项目字符串表导出为确定性的 CSV（`-format csv`）、按语言的 GNU gettext PO（`-format po -locale <tag>`）或 `.pot` 模板（`-format pot`，汇总字符串表及 Go 代码、场景、界面、过场动画和数据表提取的键），输出到 `-out`（省略或为 `-` 时写到标准输出）。
+- `import` 读取 `.csv` 或 `.po` 文件（按扩展名自动识别或通过 `-format` 指定），拒绝未知语言区域以及相对 `-source`（默认 `en`）缺失、多出或样式不匹配的占位符与 `select` 分支，并通过规范 YAML 合并回项目的字符串表，内容未变化的文件保持不动（`-dry-run` 只校验并列出待改文件而不写盘）。
+- `keys` 扫描 Go 源码（`Localizer.T`/`Plural`/`Format` 与 `Catalog.T`/`Plural`/`Format`）、场景、界面、过场动画与数据表（`table:"...,textkey"`），以文本或 JSON（`-format json`）列出已用、缺失与未使用的键；`-check` 在存在缺失键时以 1 退出。项目包含 YAML 字符串表时，`go tool game check` 也会自动检查 Go 源码和场景中的缺失键。
+
 ### admin
 
 ```sh

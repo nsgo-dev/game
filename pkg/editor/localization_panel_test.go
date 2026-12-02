@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
@@ -359,5 +360,201 @@ func TestLocalizationPanelMessagePreviewWithSampleArgs(t *testing.T) {
 	app.Settle()
 	if got, want := app.Find("id:l10n-preview-en-quest.reward").Text, "Ada, Jr. earned no coins and Iron Sword for her bag"; got != want {
 		t.Errorf("quoted args preview = %q, want %q", got, want)
+	}
+}
+
+func TestLocalizationPanelImportExportPreviewAndSingleUndo(t *testing.T) {
+	dir := t.TempDir()
+	locDir := filepath.Join(dir, "locales")
+	ed := newTestEditor(t)
+
+	if err := ed.NewLocalizations(locDir, "en", "ja"); err != nil {
+		t.Fatalf("NewLocalizations: %v", err)
+	}
+	if err := ed.AddLocalizationKey("hud.score", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.AddLocalizationKey("menu.play", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.AddLocalizationKey("coins", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("en", "hud.score", "Score: {score}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("ja", "hud.score", "スコア：{score}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationString("en", "menu.play", "Play"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationPlural("en", "coins", l10n.PluralForms{Zero: "No coins", One: "{count} coin", Other: "{count} coins"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLocalizationPlural("ja", "coins", l10n.PluralForms{Other: "{count} コイン"}); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1400, 900))
+	app.Settle()
+
+	if !app.Exists("id:l10n-import") || !app.Exists("id:l10n-export") {
+		t.Fatal("expected l10n-import and l10n-export buttons in Localization panel header")
+	}
+
+	// Capture before-import screenshot (ja menu.play is missing, coins uses old wording).
+	app.Screenshot("l10n-panel-before-import")
+
+	// Export CSV via the Export button hook.
+	csvPath := filepath.Join(dir, "strings.csv")
+	exportCalled := false
+	ed.OnLocalizationExport = func() {
+		exportCalled = true
+		if err := ed.ExportLocalizationCSVFile(csvPath); err != nil {
+			t.Errorf("ExportLocalizationCSVFile: %v", err)
+		}
+	}
+	app.Press("id:l10n-export")
+	if !exportCalled {
+		t.Fatal("OnLocalizationExport was not invoked")
+	}
+	exportedCSV, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatalf("read exported csv: %v", err)
+	}
+
+	// Export PO for ja as well and verify it round-trips cleanly.
+	poPath := filepath.Join(dir, "ja.po")
+	app.Post(func() {
+		if err := ed.ExportLocalizationPOFile(poPath, "ja"); err != nil {
+			t.Errorf("ExportLocalizationPOFile: %v", err)
+		}
+	})
+	app.Settle()
+	poBytes, err := os.ReadFile(poPath)
+	if err != nil {
+		t.Fatalf("read exported po: %v", err)
+	}
+
+	// Translator returns edited CSV updating 3 cells in ja.
+	editedCSV := strings.Replace(string(exportedCSV), "menu.play,,,Play,", "menu.play,,,Play,プレイ", 1)
+	editedCSV = strings.Replace(editedCSV, "スコア：{score}", "得点：{score}", 1)
+	editedCSV = strings.Replace(editedCSV, "{count} コイン", "{count} 枚のコイン", 1)
+	returnedCSV := filepath.Join(dir, "returned.csv")
+	if err := os.WriteFile(returnedCSV, []byte(editedCSV), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Press Import button -> stages preview of the 3 changed cells without modifying table yet.
+	ed.OnLocalizationImport = func() {
+		if _, err := ed.PreviewLocalizationImportFile(returnedCSV); err != nil {
+			t.Errorf("PreviewLocalizationImportFile: %v", err)
+		}
+	}
+	app.Press("id:l10n-import")
+	app.Settle()
+
+	prev := ed.LocalizationImportPreview()
+	if prev == nil || len(prev.Changes) != 3 {
+		t.Fatalf("pending preview = %+v, want 3 changes", prev)
+	}
+	if !app.Exists("id:l10n-import-preview") {
+		t.Fatal("l10n-import-preview did not render")
+	}
+	for _, id := range []string{
+		"id:l10n-import-change-ja-hud.score",
+		"id:l10n-import-change-ja-menu.play",
+		"id:l10n-import-change-ja-coins-other",
+	} {
+		if !app.Exists(id) {
+			t.Errorf("expected preview row %s", id)
+		}
+	}
+	// Before pressing Apply, table cells are still unchanged.
+	if v, ok := ed.LocalizationValue("ja", "menu.play"); ok || v != "" {
+		t.Fatalf("ja menu.play changed before Apply: %q", v)
+	}
+
+	// Capture import-preview screenshot.
+	app.Screenshot("l10n-panel-import-preview")
+
+	// Apply staged import -> all 3 cells update in ONE undo step.
+	app.Press("id:l10n-import-apply")
+	app.Settle()
+
+	if app.Exists("id:l10n-import-preview") {
+		t.Fatal("l10n-import-preview still visible after Apply")
+	}
+	if v, _ := ed.LocalizationValue("ja", "menu.play"); v != "プレイ" {
+		t.Fatalf("ja menu.play after Apply = %q, want プレイ", v)
+	}
+	if v, _ := ed.LocalizationValue("ja", "hud.score"); v != "得点：{score}" {
+		t.Fatalf("ja hud.score after Apply = %q, want 得点：{score}", v)
+	}
+	if pf, _ := ed.LocalizationPlural("ja", "coins"); pf.Other != "{count} 枚のコイン" {
+		t.Fatalf("ja coins.other after Apply = %q, want {count} 枚のコイン", pf.Other)
+	}
+
+	// Capture after-import screenshot.
+	app.Screenshot("l10n-panel-after-import")
+
+	// Single Undo reverts all 3 imported changes at once.
+	app.Post(func() { ed.Undo() })
+	app.Settle()
+	if v, ok := ed.LocalizationValue("ja", "menu.play"); ok || v != "" {
+		t.Fatalf("ja menu.play after single Undo = %q, want empty", v)
+	}
+	if v, _ := ed.LocalizationValue("ja", "hud.score"); v != "スコア：{score}" {
+		t.Fatalf("ja hud.score after single Undo = %q, want スコア：{score}", v)
+	}
+	if pf, _ := ed.LocalizationPlural("ja", "coins"); pf.Other != "{count} コイン" {
+		t.Fatalf("ja coins.other after single Undo = %q, want {count} コイン", pf.Other)
+	}
+
+	// Single Redo restores all 3 imported changes at once.
+	app.Post(func() { ed.Redo() })
+	app.Settle()
+	if v, _ := ed.LocalizationValue("ja", "menu.play"); v != "プレイ" {
+		t.Fatalf("ja menu.play after single Redo = %q, want プレイ", v)
+	}
+
+	// Preview PO import + Cancel leaves table unchanged.
+	editedPO := strings.Replace(string(poBytes), `msgstr "スコア：{score}"`, `msgstr "点数：{score}"`, 1)
+	app.Post(func() {
+		if _, err := ed.PreviewLocalizationImport("po", []byte(editedPO), "ja.po"); err != nil {
+			t.Errorf("PreviewLocalizationImport(po): %v", err)
+		}
+	})
+	app.Settle()
+	if !app.Exists("id:l10n-import-preview") {
+		t.Fatal("PO import preview did not render")
+	}
+	app.Press("id:l10n-import-cancel")
+	app.Settle()
+	if app.Exists("id:l10n-import-preview") {
+		t.Fatal("PO import preview remained after Cancel")
+	}
+	if v, _ := ed.LocalizationValue("ja", "hud.score"); v != "得点：{score}" {
+		t.Fatalf("Cancel modified ja hud.score: %q", v)
+	}
+
+	// Dropped placeholder is refused with key and locale.
+	badPO := strings.Replace(string(poBytes), `msgstr "スコア：{score}"`, `msgstr "スコア："`, 1)
+	if _, err := ed.PreviewLocalizationImport("po", []byte(badPO), "bad.po"); err == nil {
+		t.Fatal("expected error for dropped placeholder in PO import")
+	} else if !strings.Contains(err.Error(), "hud.score") || !strings.Contains(err.Error(), "ja") {
+		t.Fatalf("error %q must name key hud.score and locale ja", err)
+	}
+
+	// Nil receiver must return ErrNoLocalization without panicking.
+	var nilEd *editor.Editor
+	if _, err := nilEd.PreviewLocalizationImport("po", []byte(editedPO), "ja.po"); err != editor.ErrNoLocalization {
+		t.Fatalf("nil PreviewLocalizationImport = %v, want ErrNoLocalization", err)
+	}
+	if err := nilEd.ApplyLocalizationImport(); err != editor.ErrNoLocalization {
+		t.Fatalf("nil ApplyLocalizationImport = %v, want ErrNoLocalization", err)
 	}
 }

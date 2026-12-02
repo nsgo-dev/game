@@ -1,0 +1,16 @@
+key,plural,context,en,ja,ru
+coins,zero,HUD coin counter,No coins,コインなし,Нет монет
+coins,one,HUD coin counter,{count} coin,,{count} монета
+coins,few,HUD coin counter,,,{count} монеты
+coins,many,HUD coin counter,,,{count} монет
+coins,other,HUD coin counter,{count} coins,{count} 枚のコイン,
+hud.score,,Top-right HUD score readout,Score: {score},スコア：{score},Счёт: {score}
+intro.lines,,,"Welcome, {player}!
+Press ""Start"" to play.
+Good luck!","ようこそ、{player}！
+""Start""を押して開始。
+頑張って！","Добро пожаловать, {player}!
+Нажмите ""Start"".
+Удачи!"
+menu.play,,,Play,プレイ,Играть
+stat.bonus,,,'+{bonus} ATK,'+{bonus} 攻撃力,'+{bonus} АТК

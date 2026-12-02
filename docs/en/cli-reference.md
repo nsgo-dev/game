@@ -582,6 +582,25 @@ go tool game wire [flags] [schema.wire.yaml ...]
 | `-pkg name` |  | override the Go package name (defaults to each schema's package field) |
 | `-self` |  | omit the pkg/online/netplay/wire runtime import (used when generating Go inside pkg/online/netplay/wire) |
 
+## game l10n
+
+Export or import CSV and gettext PO/POT localization files, or report used, missing and unused message keys.
+
+```sh
+go tool game l10n [flags] export|import|keys [flags] [file|dir]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-check` |  | with keys, exit with an error if any used localization key is missing from tables |
+| `-dir directory` |  | localization string tables directory relative to -in (auto-discovered when omitted) |
+| `-dry-run` |  | with import, validate and report changed locale files without writing |
+| `-format format` |  | exchange or report format (export: csv, po, or pot; import: csv or po, auto-detected from extension; keys: text or json) |
+| `-in directory` | `.` | project directory containing localization string tables and source files |
+| `-locale locale` |  | target BCP-47 locale tag (required for export -format po; optional override for PO import) |
+| `-out file` |  | output file for export (stdout when empty or -) |
+| `-source locale` | `en` | source BCP-47 locale for PO msgid text, CSV column order, and import placeholder validation |
+
 ## game admin
 
 Add an operator to an operators file, set its password, enroll it for TOTP sign-in, or revoke its bearer tokens.

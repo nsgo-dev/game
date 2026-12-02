@@ -2,8 +2,10 @@ package editor
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"os"
@@ -31,6 +33,37 @@ type MissingTranslation struct {
 	Plural bool
 }
 
+// LocalizationImportChangeKind classifies whether an imported cell fills a previously empty/new cell or updates an existing translation.
+type LocalizationImportChangeKind string
+
+const (
+	// LocalizationImportAdd marks a cell that was previously empty or new.
+	LocalizationImportAdd LocalizationImportChangeKind = "add"
+	// LocalizationImportUpdate marks a cell whose existing non-empty translation will be replaced.
+	LocalizationImportUpdate LocalizationImportChangeKind = "update"
+)
+
+// LocalizationImportChange describes one cell change staged in a LocalizationImportPreview.
+type LocalizationImportChange struct {
+	Locale         string
+	Key            string
+	PluralCategory string
+	Before         string
+	After          string
+	Kind           LocalizationImportChangeKind
+}
+
+// LocalizationImportPreview holds the validated cell-level diff staged by PreviewLocalizationImport
+// before ApplyLocalizationImport commits it as a single undoable step.
+type LocalizationImportPreview struct {
+	SourcePath string
+	Format     string
+	Locales    []string
+	Changes    []LocalizationImportChange
+	Fuzzy      []string
+	next       *localizationState
+}
+
 // pluralCategories lists the six CLDR plural categories in canonical order.
 var pluralCategories = []string{"zero", "one", "two", "few", "many", "other"}
 
@@ -43,11 +76,12 @@ type localizationState struct {
 	strings map[string]map[string]string
 	plurals map[string]map[string]l10n.PluralForms
 	// saved records the last opened or saved canonical YAML bytes per locale, used for dirty checks and removing deleted locale files on save.
-	saved       map[string][]byte
-	loading     bool
-	lastErr     error
-	previewOpen bool
-	previewArgs string
+	saved         map[string][]byte
+	loading       bool
+	lastErr       error
+	previewOpen   bool
+	previewArgs   string
+	pendingImport *LocalizationImportPreview
 }
 
 func newLocalizationState(dir string) *localizationState {
@@ -953,6 +987,395 @@ func (e *Editor) SaveLocalizationsTo(dir string) error {
 	return nil
 }
 
+// maxLocalizationImportBytes caps CSV/PO files loaded in the editor Localization panel.
+const maxLocalizationImportBytes = 64 << 20
+
+func (e *Editor) localizationSourceLocale() string {
+	if e == nil || e.l10n == nil || len(e.l10n.locales) == 0 {
+		return ""
+	}
+	if e.l10n.hasLocale("en") {
+		return "en"
+	}
+	return e.l10n.locales[0]
+}
+
+func (e *Editor) orderedLocalizationTables() []*l10n.StringTable {
+	if e == nil || e.l10n == nil || len(e.l10n.locales) == 0 {
+		return nil
+	}
+	src := e.localizationSourceLocale()
+	tables := make([]*l10n.StringTable, 0, len(e.l10n.locales))
+	if src != "" {
+		tables = append(tables, e.l10n.tableFor(src))
+	}
+	for _, loc := range e.l10n.locales {
+		if loc == src {
+			continue
+		}
+		tables = append(tables, e.l10n.tableFor(loc))
+	}
+	return tables
+}
+
+// ExportLocalizationCSV writes all open locale string tables to w as deterministic CSV (including CLDR plurals when present).
+func (e *Editor) ExportLocalizationCSV(w io.Writer) error {
+	if e == nil || e.l10n == nil {
+		return ErrNoLocalization
+	}
+	tables := e.orderedLocalizationTables()
+	if len(tables) == 0 {
+		return errors.New("editor: no locales to export")
+	}
+	return l10n.ExportTablesCSV(w, tables, l10n.CSVOptions{})
+}
+
+// ExportLocalizationCSVFile writes all open locale string tables to path as deterministic CSV.
+func (e *Editor) ExportLocalizationCSVFile(path string) error {
+	var buf bytes.Buffer
+	if err := e.ExportLocalizationCSV(&buf); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(path, buf.Bytes()); err != nil {
+		return err
+	}
+	e.Status = e.T("l10nPanel.statusExported", l10n.Param("path", path))
+	e.notify()
+	return nil
+}
+
+// ExportLocalizationPO writes locale's string table to w as a deterministic GNU gettext .po file, using the workspace's source locale ("en" or first locale) for msgid source text.
+func (e *Editor) ExportLocalizationPO(w io.Writer, locale string) error {
+	if e == nil || e.l10n == nil {
+		return ErrNoLocalization
+	}
+	loc := l10n.NormalizeLocale(locale)
+	if !e.l10n.hasLocale(loc) {
+		return fmt.Errorf("editor: locale %q not found", locale)
+	}
+	var src *l10n.StringTable
+	if srcLoc := e.localizationSourceLocale(); srcLoc != "" {
+		src = e.l10n.tableFor(srcLoc)
+	}
+	return l10n.ExportPO(w, src, e.l10n.tableFor(loc), l10n.POOptions{})
+}
+
+// ExportLocalizationPOFile writes locale's string table to path as a deterministic GNU gettext .po file.
+func (e *Editor) ExportLocalizationPOFile(path, locale string) error {
+	var buf bytes.Buffer
+	if err := e.ExportLocalizationPO(&buf, locale); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(path, buf.Bytes()); err != nil {
+		return err
+	}
+	e.Status = e.T("l10nPanel.statusExported", l10n.Param("path", path))
+	e.notify()
+	return nil
+}
+
+// LocalizationImportPreview returns the staged import preview (if any) waiting to be applied or cancelled in the Localization panel.
+func (e *Editor) LocalizationImportPreview() *LocalizationImportPreview {
+	if e == nil || e.l10n == nil {
+		return nil
+	}
+	return e.l10n.pendingImport
+}
+
+// PreviewLocalizationImport parses CSV or gettext PO bytes, refuses unknown locales and placeholder mismatches against the source locale, and stages a cell-by-cell preview without modifying the open tables or undo history until ApplyLocalizationImport is called.
+func (e *Editor) PreviewLocalizationImport(format string, data []byte, sourcePath string) (*LocalizationImportPreview, error) {
+	if e == nil || e.l10n == nil {
+		return nil, ErrNoLocalization
+	}
+	if e.playing {
+		return nil, ErrPlaying
+	}
+	fmtName := strings.ToLower(strings.TrimSpace(format))
+	if fmtName == "" {
+		switch strings.ToLower(filepath.Ext(sourcePath)) {
+		case ".csv":
+			fmtName = "csv"
+		case ".po":
+			fmtName = "po"
+		default:
+			return nil, fmt.Errorf("editor: cannot detect localization import format from %q (want .csv or .po)", sourcePath)
+		}
+	}
+
+	incoming := make(map[string]*l10n.StringTable)
+	var locales []string
+	var fuzzy []string
+
+	switch fmtName {
+	case "csv":
+		res, err := l10n.ImportTablesCSV(bytes.NewReader(data), l10n.CSVOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for _, loc := range res.Locales {
+			if !e.l10n.hasLocale(loc) {
+				return nil, fmt.Errorf("editor: unknown locale %q in import (open locales: %s)", loc, strings.Join(e.l10n.locales, ", "))
+			}
+			incoming[loc] = res.Tables[loc]
+			locales = append(locales, loc)
+		}
+	case "po":
+		res, err := l10n.ImportPO(bytes.NewReader(data), "")
+		if err != nil {
+			return nil, err
+		}
+		if !e.l10n.hasLocale(res.Locale) {
+			return nil, fmt.Errorf("editor: unknown locale %q in import (open locales: %s)", res.Locale, strings.Join(e.l10n.locales, ", "))
+		}
+		incoming[res.Locale] = res.Table
+		locales = []string{res.Locale}
+		fuzzy = res.Fuzzy
+	default:
+		return nil, fmt.Errorf("editor: unsupported localization import format %q (want csv or po)", fmtName)
+	}
+
+	mergedTables := make(map[string]*l10n.StringTable, len(incoming))
+	for _, loc := range locales {
+		m, err := l10n.MergeStringTable(e.l10n.tableFor(loc), incoming[loc])
+		if err != nil {
+			return nil, err
+		}
+		mergedTables[loc] = m
+	}
+
+	srcLoc := e.localizationSourceLocale()
+	var srcTable *l10n.StringTable
+	if m, ok := mergedTables[srcLoc]; ok {
+		srcTable = m
+	} else if srcLoc != "" {
+		srcTable = e.l10n.tableFor(srcLoc)
+	}
+	for _, loc := range locales {
+		if srcTable != nil && loc != srcTable.Locale {
+			if err := l10n.ValidateTablePlaceholders(srcTable, mergedTables[loc]); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	next := e.l10n.clone()
+	next.pendingImport = nil
+	var changes []LocalizationImportChange
+
+	for _, loc := range locales {
+		m := mergedTables[loc]
+		if next.strings[loc] == nil {
+			next.strings[loc] = make(map[string]string)
+		}
+		if next.plurals[loc] == nil {
+			next.plurals[loc] = make(map[string]l10n.PluralForms)
+		}
+		for k, after := range m.Strings {
+			if isPlural, exists := next.keys[k]; exists && isPlural {
+				return nil, fmt.Errorf("editor: locale %q key %q is a string in import, but plural in workspace", loc, k)
+			}
+			before := e.l10n.strings[loc][k]
+			next.keys[k] = false
+			next.strings[loc][k] = after
+			if before != after {
+				kind := LocalizationImportUpdate
+				if before == "" {
+					kind = LocalizationImportAdd
+				}
+				changes = append(changes, LocalizationImportChange{
+					Locale: loc,
+					Key:    k,
+					Before: before,
+					After:  after,
+					Kind:   kind,
+				})
+			}
+		}
+		for k, afterForms := range m.Plurals {
+			if isPlural, exists := next.keys[k]; exists && !isPlural {
+				return nil, fmt.Errorf("editor: locale %q key %q is plural in import, but a string in workspace", loc, k)
+			}
+			beforeForms := e.l10n.plurals[loc][k]
+			next.keys[k] = true
+			next.plurals[loc][k] = afterForms
+			for _, cat := range pluralCategories {
+				before := pluralFormField(beforeForms, cat)
+				after := pluralFormField(afterForms, cat)
+				if before != after {
+					kind := LocalizationImportUpdate
+					if before == "" {
+						kind = LocalizationImportAdd
+					}
+					changes = append(changes, LocalizationImportChange{
+						Locale:         loc,
+						Key:            k,
+						PluralCategory: cat,
+						Before:         before,
+						After:          after,
+						Kind:           kind,
+					})
+				}
+			}
+		}
+	}
+
+	slices.SortFunc(changes, func(a, b LocalizationImportChange) int {
+		return cmp.Or(
+			cmp.Compare(a.Key, b.Key),
+			cmp.Compare(pluralCategoryRank(a.PluralCategory), pluralCategoryRank(b.PluralCategory)),
+			cmp.Compare(a.Locale, b.Locale),
+		)
+	})
+
+	preview := &LocalizationImportPreview{
+		SourcePath: sourcePath,
+		Format:     fmtName,
+		Locales:    locales,
+		Changes:    changes,
+		Fuzzy:      fuzzy,
+		next:       next,
+	}
+	e.l10n.pendingImport = preview
+	e.l10n.lastErr = nil
+	e.notify()
+	return preview, nil
+}
+
+func pluralCategoryRank(cat string) int {
+	if cat == "" {
+		return -1
+	}
+	if idx := slices.Index(pluralCategories, cat); idx >= 0 {
+		return idx
+	}
+	return len(pluralCategories)
+}
+
+// PreviewLocalizationImportFile reads a .csv or .po file from disk (bounded to 64 MiB) and stages an import preview in the Localization panel.
+func (e *Editor) PreviewLocalizationImportFile(path string) (*LocalizationImportPreview, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxLocalizationImportBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxLocalizationImportBytes {
+		return nil, fmt.Errorf("editor: localization import file %s exceeds %d byte limit", path, maxLocalizationImportBytes)
+	}
+	return e.PreviewLocalizationImport("", data, path)
+}
+
+// ApplyLocalizationImport commits the staged LocalizationImportPreview to the open workspace as a single undoable step.
+func (e *Editor) ApplyLocalizationImport() error {
+	if e == nil || e.l10n == nil {
+		return ErrNoLocalization
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	prev := e.l10n.pendingImport
+	if prev == nil {
+		return errors.New("editor: no pending localization import preview")
+	}
+	if len(prev.Changes) == 0 {
+		e.l10n.pendingImport = nil
+		e.notify()
+		return nil
+	}
+	next := prev.next.clone()
+	next.dir = e.l10n.dir
+	next.saved = make(map[string][]byte, len(e.l10n.saved))
+	for loc, raw := range e.l10n.saved {
+		next.saved[loc] = bytes.Clone(raw)
+	}
+	next.previewOpen = e.l10n.previewOpen
+	next.previewArgs = e.l10n.previewArgs
+	e.l10n.pendingImport = nil
+	e.swapLocalization("Import translations", next)
+	e.Status = e.T("l10nPanel.statusImported", l10n.Param("count", len(prev.Changes)))
+	e.notify()
+	return nil
+}
+
+// CancelLocalizationImport discards any staged import preview without modifying translations or undo history.
+func (e *Editor) CancelLocalizationImport() {
+	if e == nil || e.l10n == nil || e.l10n.pendingImport == nil {
+		return
+	}
+	e.l10n.pendingImport = nil
+	e.notify()
+}
+
+// TriggerLocalizationImport calls OnLocalizationImport when set, or opens the native file picker for .csv / .po files and stages a changed-cells preview.
+func (e *Editor) TriggerLocalizationImport() {
+	if e == nil || e.playing || e.l10n == nil {
+		return
+	}
+	if e.OnLocalizationImport != nil {
+		e.OnLocalizationImport()
+		return
+	}
+	if e.scope != nil && !e.scope.Disposed() {
+		e.scope.PickFiles(core.PickFilesOptions{
+			Title:    e.T("l10nPanel.importPickTitle"),
+			Multiple: false,
+		}, func(files []core.File, err error) {
+			if err != nil {
+				e.reportLocalizationError(err)
+				return
+			}
+			if len(files) == 0 || files[0].Path == "" {
+				return
+			}
+			if _, perr := e.PreviewLocalizationImportFile(files[0].Path); perr != nil {
+				e.reportLocalizationError(perr)
+			}
+		})
+	}
+}
+
+// TriggerLocalizationExport calls OnLocalizationExport when set, or encodes the open tables as CSV and opens the native save dialog.
+func (e *Editor) TriggerLocalizationExport() {
+	if e == nil || e.playing || e.l10n == nil {
+		return
+	}
+	if e.OnLocalizationExport != nil {
+		e.OnLocalizationExport()
+		return
+	}
+	var buf bytes.Buffer
+	if err := e.ExportLocalizationCSV(&buf); err != nil {
+		e.reportLocalizationError(err)
+		return
+	}
+	if e.scope != nil && !e.scope.Disposed() {
+		e.scope.SaveFile(core.SaveOptions{
+			Name: "strings.csv",
+			MIME: "text/csv",
+			Data: buf.Bytes(),
+		}, func(saved bool, path string, err error) {
+			if err != nil {
+				e.reportLocalizationError(err)
+				return
+			}
+			if !saved {
+				return
+			}
+			e.Status = e.T("l10nPanel.statusExported", l10n.Param("path", path))
+			e.notify()
+		})
+	}
+}
+
 func normalizeEditorLocale(raw string) (string, error) {
 	loc := l10n.NormalizeLocale(raw)
 	if loc == "" {
@@ -1188,6 +1611,28 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 			OnChange: ed.SetLocalizationPreviewOpen,
 		}),
 		core.View{Style: core.Style{FlexGrow: 1}},
+		specPanelButton(p, specPanelButtonSpec{
+			TestID:   "l10n-import",
+			Text:     ed.T("l10nPanel.import"),
+			Icon:     lucide.Upload,
+			Label:    ed.T("l10nPanel.import"),
+			Tooltip:  ed.T("l10nPanel.importTooltip"),
+			Variant:  specBtnSecondary,
+			Compact:  true,
+			Disabled: disabled,
+			OnPress:  ed.TriggerLocalizationImport,
+		}),
+		specPanelButton(p, specPanelButtonSpec{
+			TestID:   "l10n-export",
+			Text:     ed.T("l10nPanel.export"),
+			Icon:     lucide.Download,
+			Label:    ed.T("l10nPanel.export"),
+			Tooltip:  ed.T("l10nPanel.exportTooltip"),
+			Variant:  specBtnSecondary,
+			Compact:  true,
+			Disabled: disabled,
+			OnPress:  ed.TriggerLocalizationExport,
+		}),
 		specPanelButton(p, specPanelButtonSpec{
 			TestID:   "l10n-save",
 			Text:     ed.T("l10nPanel.saveStrings"),
@@ -1462,7 +1907,170 @@ func localizationPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) cor
 		})},
 	}
 
-	return specPanelContainer(cx, p, "l10n-panel", ed.T("l10nPanel.title"), 272, header, errorBanner, previewBar, table)
+	importPreview := core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			return ed.LocalizationImportPreview() != nil
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				_ = rev.Get()
+				prev := ed.LocalizationImportPreview()
+				if prev == nil {
+					return nil
+				}
+				p := ed.Palette(cx)
+				sourceName := prev.SourcePath
+				if sourceName == "" {
+					sourceName = strings.ToUpper(prev.Format)
+				} else {
+					sourceName = filepath.Base(sourceName)
+				}
+				titleText := ed.T("l10nPanel.importNoChanges", l10n.Param("source", sourceName))
+				if len(prev.Changes) > 0 {
+					titleText = ed.T("l10nPanel.importPreviewTitle",
+						l10n.Param("count", len(prev.Changes)),
+						l10n.Param("source", sourceName),
+					)
+				}
+
+				rows := make([]core.Node, 0, len(prev.Changes))
+				for _, ch := range prev.Changes {
+					id := fmt.Sprintf("l10n-import-change-%s-%s", ch.Locale, ch.Key)
+					keyText := ch.Key
+					if ch.PluralCategory != "" {
+						id += "-" + ch.PluralCategory
+						keyText += " [" + ch.PluralCategory + "]"
+					}
+					beforeText := ch.Before
+					if beforeText == "" {
+						beforeText = ed.T("l10nPanel.importEmptyCell")
+					}
+					rows = append(rows, core.View{
+						TestID: id,
+						Style: core.Style{
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          specSpace8,
+							Padding:      core.Symmetric(specSpace4, specSpace8),
+							Background:   p.Inset,
+							CornerRadius: specRadiusControl,
+						},
+						Children: []core.Node{
+							core.Text{
+								Content: ch.Locale,
+								Style: core.Style{
+									FontFamily: core.FontMonospace,
+									FontSize:   11,
+									FontWeight: core.FontWeightSemibold,
+									Color:      p.Accent.Fg,
+									Width:      core.Pt(56),
+									FlexShrink: core.NoShrink,
+								},
+							},
+							core.Text{
+								Content: keyText,
+								Style: core.Style{
+									FontFamily: core.FontMonospace,
+									FontSize:   11,
+									FontWeight: core.FontWeightSemibold,
+									Color:      p.TextPrimary,
+									Width:      core.Pt(160),
+									FlexShrink: core.NoShrink,
+								},
+							},
+							core.Text{
+								Content: beforeText,
+								Style: core.Style{
+									FontSize: 11.5,
+									Color:    p.TextFaint,
+									FlexGrow: 1,
+								},
+							},
+							specIcon(lucide.ArrowRight, 12, p.TextFaint),
+							core.Text{
+								Content: ch.After,
+								Style: core.Style{
+									FontSize:   11.5,
+									FontWeight: core.FontWeightSemibold,
+									Color:      p.Added.Fg,
+									FlexGrow:   1,
+								},
+							},
+						},
+					})
+				}
+
+				children := []core.Node{
+					core.View{
+						Style: core.Style{
+							Direction:  core.Row,
+							AlignItems: core.AlignCenter,
+							Gap:        specSpace8,
+						},
+						Children: []core.Node{
+							specIcon(lucide.FileText, 14, p.Accent.Fg),
+							core.Text{
+								TestID:  "l10n-import-preview-title",
+								Content: titleText,
+								Style: core.Style{
+									FontSize:   12,
+									FontWeight: core.FontWeightSemibold,
+									Color:      p.TextPrimary,
+									FlexGrow:   1,
+								},
+							},
+							specPanelButton(p, specPanelButtonSpec{
+								TestID:   "l10n-import-cancel",
+								Text:     ed.T("l10nPanel.importCancel"),
+								Label:    ed.T("l10nPanel.importCancel"),
+								Variant:  specBtnGhost,
+								Compact:  true,
+								Disabled: disabled,
+								OnPress:  ed.CancelLocalizationImport,
+							}),
+							specPanelButton(p, specPanelButtonSpec{
+								TestID:  "l10n-import-apply",
+								Text:    ed.T("l10nPanel.importApply"),
+								Icon:    lucide.Check,
+								Label:   ed.T("l10nPanel.importApply"),
+								Variant: specBtnPrimary,
+								Compact: true,
+								Disabled: func() bool {
+									return disabled() || len(prev.Changes) == 0
+								},
+								OnPress: func() { ed.reportLocalizationError(ed.ApplyLocalizationImport()) },
+							}),
+						},
+					},
+				}
+				if len(rows) > 0 {
+					children = append(children, core.View{
+						Style: core.Style{
+							Gap:       specSpace4,
+							MaxHeight: core.Pt(112),
+						},
+						Children: rows,
+					})
+				}
+
+				return core.View{
+					TestID: "l10n-import-preview",
+					Style: core.Style{
+						Padding:     core.Symmetric(specSpace8, specSpace16),
+						Gap:         specSpace8,
+						Background:  p.Raised,
+						Borders:     core.Edges{Bottom: 1},
+						BorderColor: p.LineRaised,
+						FlexShrink:  core.NoShrink,
+					},
+					Children: children,
+				}
+			})
+		},
+	}
+
+	return specPanelContainer(cx, p, "l10n-panel", ed.T("l10nPanel.title"), 272, header, errorBanner, previewBar, importPreview, table)
 }
 
 func localizationCell(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Signal[uint64], loc, key string, isPlural bool, disabled func() bool) core.Node {

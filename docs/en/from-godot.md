@@ -62,6 +62,7 @@ The biggest change is where a game lives. In Godot you assemble scenes in the ed
 | `Expression` (`parse`, `execute`) | `expr.Parse` / `expr.ParseVars` and `Expr.Eval`, shared by `dialogue`, `gamedebug.Console` and `datatable` | [Expressions](expr.md) |
 | `TranslationServer.format_number`, `get_percent_sign` | `l10n.FormatNumber`, `FormatInteger`, `FormatPercent`, `FormatCompact`, `FormatList`, `FormatDuration`, and `{name, style[, option]}` placeholders in string tables | [l10n](l10n.md#locale-aware-formatting) |
 | `TranslationServer.get_language_name`, `get_locale_name` | `l10n.LanguageName` and `l10n.LanguageNameIn` (also used by `gameui.SettingsMenu` to fill empty `SettingsLocale.Label` values) | [l10n](l10n.md#locale-aware-formatting) |
+| CSV / gettext `.po` translation import, `.pot` generation | `l10n.ExportTablesCSV` / `ImportTablesCSV`, `ExportPO` / `ImportPO` / `ExportPOT`, `go tool game l10n export\|import\|keys`, and the Localization panel's Import/Export preview | [l10n](l10n.md#csv-and-gettext-popot-exchange), [Command Line](cli.md#l10n) |
 | Export presets, export templates | `nsgo.yaml` and `go tool nsgo build` | [Building and Shipping](shipping.md) |
 | Movie Maker mode (`--write-movie`) | `go tool game dev -movie out/ -fps 60` and `gamedebug.RecordMovie` (PNG sequence + `movie.yaml` + optional `audio.wav` for `ffmpeg`) | [gamedebug](gamedebug.md#deterministic-movie-frames) |
 | `EditorPlugin`, editor addons | An `editor.Plugin` compiled into the game's own editor command | [Editor plugins](editor.md#editor-plugins-492-898) |
