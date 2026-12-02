@@ -2,7 +2,7 @@
 
 `game/mcp` 通过 NSGo 的 `github.com/nsgo-dev/nsgo/automation` 包，把运行中游戏的场景、图层、实体、组件、固定步长主循环控制、游戏坐标输入注入、可调参数、调试控制台、已加载资源组以及热重载能力暴露给 MCP 智能体。
 
-NSGo 内置的 `nsgo mcp` 服务器只能看到原生视图，而游戏通常绘制在单个 `Canvas` 或 GPU 视图中。把 `mcp.Bridge` 挂载到 `core.Scope` 上后，它会通过 `automation.Register` 在引擎响应式图上注册游戏专用工具；当应用在 `go tool nsgo dev -automation` 或 `go tool nsgo test` 下运行时，`nsgo mcp` 会自动将这些工具与内置工具一并提供。在普通构建与发布构建中，`automation.Register` 为空操作，不会引入运行时协议开销。
+NSGo 内置的 `nsgo mcp` 服务器只能看到原生视图，而游戏通常绘制在单个 `Canvas` 或 GPU 视图中。把 `mcp.Bridge` 挂载到 `core.Scope` 上后，它会通过 `automation.Register` 在引擎响应式图上注册游戏专用工具；当应用在 `go tool nsgo dev -automation` 或 `go tool nsgo test` 下运行时，`nsgo mcp` 会自动将这些工具与内置工具一并提供。在 `-tags release` 下（`go tool game release` 会自动附加该标签；当 `nsgo.yaml` 配置了 `build.release_tags: [release]` 时——所有项目模板均已默认配置——`go tool nsgo build -release`、`-channel store` 与 `-channel steam` 也会自动应用），`mcp.Attach` 与 `mcp.New` 会编译为轻量级空操作桥接器，不链接任何工具实现或 Web 桥接代码；游戏代码无需任何条件编译即可照常调用 `mcp.Attach`，同时 `Bridge.Camera`、`Bridge.Camera3D`、`Bridge.WithDrawCamera`、`ReplayController` 与 `LogBuffer` 会继续透传调用方配置的对象。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/mcp"

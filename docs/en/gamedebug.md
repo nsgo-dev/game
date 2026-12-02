@@ -254,12 +254,13 @@ A `VLog` is safe for concurrent use. Under `-tags release` every `VLog` method i
 
 ## Stripping debug code in release builds
 
-Release builds strip `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing when built with the `release` Go build tag:
+Release builds strip `pkg/mcp`, `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing when built with the `release` Go build tag:
 
 - **`game release` and the scene editor's Export / Build and Release screens** pass `GOFLAGS=-tags=release` to `nsgo build` automatically, and `game release` checks built desktop binaries afterwards to fail if the `release` tag is missing or a debug-only symbol was linked.
-- **Plain `nsgo build` or `go build`** does not set `release` automatically yet (tracked upstream in [nsgo-dev/nsgo#2695](https://github.com/nsgo-dev/nsgo/issues/2695)), so pass it through `GOFLAGS` for the invocation:
+- **Direct `nsgo build -release` (and `-channel store` / `-channel steam`)** applies `build.release_tags: [release]` from `nsgo.yaml` (preconfigured in all project templates) without affecting `nsgo dev` or `nsgo test`. For projects without `build.release_tags` or plain `go build`, pass `-tags release` directly:
 
 ```sh
+go tool nsgo build -release -target macos,windows,linux,web
 GOFLAGS=-tags=release go tool nsgo build -target macos,windows,linux,web
 go build -tags release ./...
 ```

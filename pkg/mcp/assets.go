@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -17,89 +19,9 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 )
 
-// Asset and hot-reload tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolAssetsList lists asset groups, asset keys/types, load states, and estimated memory usage in bytes.
-	ToolAssetsList = "game_assets_list"
-	// ToolAssetReload reloads a single named asset, URI, or path (or all loaded assets) in place.
-	ToolAssetReload = "game_asset_reload"
-	// ToolAssetsReloadGroup reloads every loaded asset in a named asset group in place.
-	ToolAssetsReloadGroup = "game_assets_reload_group"
-)
-
-var (
-	// ErrEmptyAssetKey reports registering a custom asset with an empty key.
-	ErrEmptyAssetKey = errors.New("mcp: empty asset key")
-	// ErrDuplicateAsset reports registering a custom asset key that is already registered on the Bridge.
-	ErrDuplicateAsset = errors.New("mcp: duplicate asset registration")
-)
-
-// CustomAsset registers a game-managed asset outside assets.Manager (such as a standalone sprite.Atlas, scene file, or data table) so game_assets_list reports its memory and game_asset_reload / game_assets_reload_group can reload it on demand.
-type CustomAsset struct {
-	// Key is the unique asset identifier (required).
-	Key string
-	// Group is the asset group name reported by game_assets_list (defaults to "custom" when empty).
-	Group string
-	// Kind describes the asset type (e.g. "atlas", "image", "scene", "shader", "material", "sound", "bytes", "custom").
-	Kind string
-	// URI is an optional source path or URI shown in game_assets_list and matched by game_asset_reload.
-	URI string
-	// Bytes returns the asset's current estimated memory footprint in bytes (optional).
-	Bytes func() int64
-	// Frames returns the current frame count for atlas-like assets (optional).
-	Frames func() int
-	// Reload reloads the asset in place (optional).
-	Reload func(ctx context.Context) error
-}
-
 type assetRegistry struct {
 	entries map[string]CustomAsset
 	order   []string
-}
-
-// AssetEntry describes one asset within an asset group returned by game_assets_list.
-type AssetEntry struct {
-	Key      string `json:"key"`
-	Kind     string `json:"kind"`
-	URI      string `json:"uri,omitempty"`
-	ImageURI string `json:"image_uri,omitempty"`
-	Loaded   bool   `json:"loaded"`
-	Bytes    int64  `json:"bytes"`
-	Frames   int    `json:"frames,omitempty"`
-}
-
-// AssetGroupSummary describes one asset group and its estimated memory usage returned by game_assets_list.
-type AssetGroupSummary struct {
-	Name   string       `json:"name"`
-	Source string       `json:"source"`
-	State  string       `json:"state"`
-	Loaded int          `json:"loaded"`
-	Total  int          `json:"total"`
-	Bytes  int64        `json:"bytes"`
-	Error  string       `json:"error,omitempty"`
-	Assets []AssetEntry `json:"assets"`
-}
-
-// AssetsListResult is the JSON result of game_assets_list.
-type AssetsListResult struct {
-	Revision   int                 `json:"revision,omitempty"`
-	GroupCount int                 `json:"group_count"`
-	AssetCount int                 `json:"asset_count"`
-	TotalBytes int64               `json:"total_bytes"`
-	Groups     []AssetGroupSummary `json:"groups"`
-}
-
-// ReloadedItem describes one asset touched during a reload operation.
-type ReloadedItem struct {
-	Key    string `json:"key"`
-	Group  string `json:"group,omitempty"`
-	Kind   string `json:"kind,omitempty"`
-	URI    string `json:"uri,omitempty"`
-	Bytes  int64  `json:"bytes"`
-	Frames int    `json:"frames,omitempty"`
-	// Skipped says why the asset was left unchanged without an error, such as a sound or an image with no file behind it.
-	Skipped string `json:"skipped,omitempty"`
-	Error   string `json:"error,omitempty"`
 }
 
 func reloadedItem(r assets.ReloadedAsset) ReloadedItem {
@@ -126,33 +48,6 @@ func anyReloaded(items []ReloadedItem) bool {
 		}
 	}
 	return false
-}
-
-// AssetReloadResult is the JSON result of game_asset_reload.
-type AssetReloadResult struct {
-	Reloaded   bool           `json:"reloaded"`
-	Key        string         `json:"key,omitempty"`
-	Group      string         `json:"group,omitempty"`
-	Kind       string         `json:"kind,omitempty"`
-	Bytes      int64          `json:"bytes"`
-	DurationMS float64        `json:"duration_ms"`
-	Revision   int            `json:"revision,omitempty"`
-	Items      []ReloadedItem `json:"items,omitempty"`
-	Error      string         `json:"error,omitempty"`
-}
-
-// AssetsReloadGroupResult is the JSON result of game_assets_reload_group.
-type AssetsReloadGroupResult struct {
-	Group      string         `json:"group"`
-	Reloaded   bool           `json:"reloaded"`
-	Count      int            `json:"count"`
-	Failed     int            `json:"failed,omitempty"`
-	Skipped    int            `json:"skipped,omitempty"`
-	Bytes      int64          `json:"bytes"`
-	DurationMS float64        `json:"duration_ms"`
-	Revision   int            `json:"revision,omitempty"`
-	Items      []ReloadedItem `json:"items"`
-	Error      string         `json:"error,omitempty"`
 }
 
 var (

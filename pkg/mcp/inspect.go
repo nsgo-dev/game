@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -51,107 +53,6 @@ func ParseEntityRef(ref string) (entities.Entity, error) {
 		return entities.Zero, fmt.Errorf("mcp: invalid entity ref %q: generation must be non-zero", ref)
 	}
 	return entities.MakeEntity(uint32(idx), uint32(gen)), nil
-}
-
-// CameraInfo describes a 2D scene's camera state.
-type CameraInfo struct {
-	X        float32 `json:"x"`
-	Y        float32 `json:"y"`
-	Zoom     float32 `json:"zoom"`
-	Rotation float32 `json:"rotation,omitempty"`
-	Width    float32 `json:"width"`
-	Height   float32 `json:"height"`
-}
-
-// SceneInfo describes one active or named scene returned by game_scenes_list.
-type SceneInfo struct {
-	Name        string      `json:"name"`
-	Active      bool        `json:"active"`
-	Current     bool        `json:"current,omitempty"`
-	StackIndex  *int        `json:"stack_index,omitempty"`
-	Transparent bool        `json:"transparent,omitempty"`
-	LayerCount  int         `json:"layer_count"`
-	Camera      *CameraInfo `json:"camera,omitempty"`
-}
-
-// ScenesListResult is the JSON result of game_scenes_list.
-type ScenesListResult struct {
-	Current       string      `json:"current,omitempty"`
-	StackDepth    int         `json:"stack_depth"`
-	Transitioning bool        `json:"transitioning,omitempty"`
-	Progress      float64     `json:"progress,omitempty"`
-	Scenes        []SceneInfo `json:"scenes"`
-}
-
-// LayerInfo describes one scene layer returned by game_layers_list.
-type LayerInfo struct {
-	Index         int     `json:"index"`
-	DrawIndex     int     `json:"draw_index"`
-	Name          string  `json:"name"`
-	Space         string  `json:"space"`
-	Visible       bool    `json:"visible"`
-	Order         int     `json:"order"`
-	ParallaxX     float32 `json:"parallax_x"`
-	ParallaxY     float32 `json:"parallax_y"`
-	OffsetX       float32 `json:"offset_x,omitempty"`
-	OffsetY       float32 `json:"offset_y,omitempty"`
-	RepeatX       bool    `json:"repeat_x,omitempty"`
-	RepeatY       bool    `json:"repeat_y,omitempty"`
-	RepeatWidth   float32 `json:"repeat_width,omitempty"`
-	RepeatHeight  float32 `json:"repeat_height,omitempty"`
-	DepthSort     string  `json:"depth_sort"`
-	ItemCount     int     `json:"item_count"`
-	BatchCount    int     `json:"batch_count,omitempty"`
-	SpriteCount   int     `json:"sprite_count,omitempty"`
-	TilemapCount  int     `json:"tilemap_count,omitempty"`
-	DrawableCount int     `json:"drawable_count,omitempty"`
-}
-
-// LayersListResult is the JSON result of game_layers_list.
-type LayersListResult struct {
-	Scene  string      `json:"scene"`
-	Layers []LayerInfo `json:"layers"`
-}
-
-// EntitySummary describes one live entity returned by game_entities_list.
-type EntitySummary struct {
-	Ref        string                     `json:"ref"`
-	Index      uint32                     `json:"index"`
-	Generation uint32                     `json:"generation"`
-	Name       string                     `json:"name,omitempty"`
-	Layer      string                     `json:"layer,omitempty"`
-	Tags       []string                   `json:"tags,omitempty"`
-	Parent     string                     `json:"parent,omitempty"`
-	ChildCount int                        `json:"child_count,omitempty"`
-	Components []string                   `json:"components,omitempty"`
-	Values     map[string]json.RawMessage `json:"values,omitempty"`
-}
-
-// EntitiesListResult is the JSON result of game_entities_list.
-type EntitiesListResult struct {
-	Total    int             `json:"total"`
-	Returned int             `json:"returned"`
-	Entities []EntitySummary `json:"entities"`
-}
-
-// EntityInspectResult is the JSON result of game_entity_inspect.
-type EntityInspectResult struct {
-	Ref        string                     `json:"ref"`
-	Index      uint32                     `json:"index"`
-	Generation uint32                     `json:"generation"`
-	Name       string                     `json:"name,omitempty"`
-	Layer      string                     `json:"layer,omitempty"`
-	Tags       []string                   `json:"tags,omitempty"`
-	Parent     string                     `json:"parent,omitempty"`
-	Children   []string                   `json:"children,omitempty"`
-	Components map[string]json.RawMessage `json:"components"`
-}
-
-// ComponentGetResult is the JSON result of game_component_get.
-type ComponentGetResult struct {
-	Ref       string          `json:"ref"`
-	Component string          `json:"component"`
-	Value     json.RawMessage `json:"value"`
 }
 
 var (

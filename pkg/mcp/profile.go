@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -18,63 +20,7 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 )
 
-// Sampling profiler tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolProfileCPU records a sampled Go CPU pprof profile for a capped duration, writes the raw profile under Config.ProfileDir via os.Root, and returns a JSON function summary.
-	ToolProfileCPU = "game_profile_cpu"
-	// ToolProfileHeap runs runtime.GC, captures a Go heap pprof profile (in-use and allocation samples), writes the raw profile under Config.ProfileDir via os.Root, and returns a JSON function summary.
-	ToolProfileHeap = "game_profile_heap"
-)
-
-const (
-	// DefaultProfileCPUSeconds is the default duration of game_profile_cpu when seconds is omitted.
-	DefaultProfileCPUSeconds = 5.0
-	// MaxProfileCPUSeconds caps game_profile_cpu so one request cannot hold the process CPU profiler indefinitely.
-	MaxProfileCPUSeconds = 60.0
-	// DefaultProfileTop is the default maximum number of functions returned in a profile summary.
-	DefaultProfileTop = 25
-	// MaxProfileTop caps the top argument for profile summaries.
-	MaxProfileTop = 200
-)
-
 var profileFileSeq atomic.Uint64
-
-// ProfileFunctionResult is one function entry in the JSON summary returned by game_profile_cpu and game_profile_heap.
-type ProfileFunctionResult struct {
-	Function      string  `json:"function"`
-	File          string  `json:"file,omitempty"`
-	Line          int     `json:"line,omitempty"`
-	Location      string  `json:"location,omitempty"`
-	Flat          int64   `json:"flat"`
-	FlatPct       float64 `json:"flat_pct"`
-	Cum           int64   `json:"cum"`
-	CumPct        float64 `json:"cum_pct"`
-	InuseBytes    int64   `json:"inuse_bytes,omitempty"`
-	InusePct      float64 `json:"inuse_pct,omitempty"`
-	InuseCumBytes int64   `json:"inuse_cum_bytes,omitempty"`
-	InuseCumPct   float64 `json:"inuse_cum_pct,omitempty"`
-	AllocBytes    int64   `json:"alloc_bytes,omitempty"`
-	AllocPct      float64 `json:"alloc_pct,omitempty"`
-	AllocCumBytes int64   `json:"alloc_cum_bytes,omitempty"`
-	AllocCumPct   float64 `json:"alloc_cum_pct,omitempty"`
-}
-
-// ProfileResult is the JSON result of game_profile_cpu and game_profile_heap.
-type ProfileResult struct {
-	Kind            string                  `json:"kind"`
-	SampleType      string                  `json:"sample_type,omitempty"`
-	Unit            string                  `json:"unit,omitempty"`
-	DurationSeconds float64                 `json:"duration_seconds,omitempty"`
-	DurationNanos   int64                   `json:"duration_nanos,omitempty"`
-	Path            string                  `json:"path,omitempty"`
-	AbsPath         string                  `json:"abs_path,omitempty"`
-	Bytes           int                     `json:"bytes"`
-	Total           int64                   `json:"total"`
-	TotalInuseBytes int64                   `json:"total_inuse_bytes,omitempty"`
-	TotalAllocBytes int64                   `json:"total_alloc_bytes,omitempty"`
-	TotalFunctions  int                     `json:"total_functions"`
-	Functions       []ProfileFunctionResult `json:"functions"`
-}
 
 var (
 	schemaProfileCPU = json.RawMessage(`{

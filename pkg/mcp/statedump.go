@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -18,99 +20,11 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 )
 
-// State dump, capture and diff tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
 const (
-	// ToolStateDump captures a deterministic snapshot of the running game's entities,
-	// registered components, scene state, loop counters, and custom state values as both
-	// structured JSON and canonical statedump YAML.
-	ToolStateDump = "game_state_dump"
-	// ToolStateCapture runs statedump.Capture over the running game and stores the snapshot in memory under a name.
-	ToolStateCapture = "game_state_capture"
-	// ToolStateDiff compares two named state captures (or a named capture against live state) and returns statedump.Diff output plus changed entity references and structured field diffs.
-	ToolStateDiff = "game_state_diff"
-)
-
-const (
-	// MaxStateCaptures is the maximum number of named state captures retained in memory on a Bridge.
-	MaxStateCaptures = 32
-	// MaxStateCaptureBytes is the maximum canonical YAML size in bytes allowed for a single named state capture.
-	MaxStateCaptureBytes = 4 << 20
-	// MaxStateCaptureTotalBytes is the maximum combined canonical YAML size retained across all named state captures.
-	MaxStateCaptureTotalBytes = 16 << 20
-
 	maxStateCaptureNameLen = 128
 	maxStateDiffBytes      = 256 << 10
 	maxStructuredChanges   = 256
 )
-
-// StateDumpResult is the JSON result of game_state_dump.
-type StateDumpResult struct {
-	Version         int                        `json:"version"`
-	Rate            int                        `json:"rate,omitempty"`
-	Steps           uint64                     `json:"steps,omitempty"`
-	GameTimeSeconds float64                    `json:"game_time_seconds,omitempty"`
-	Scene           *statedump.SceneState      `json:"scene,omitempty"`
-	Entities        []entities.EntitySnapshot  `json:"entities,omitempty"`
-	Values          map[string]json.RawMessage `json:"values,omitempty"`
-	YAML            string                     `json:"yaml"`
-}
-
-// StateCaptureResult is the JSON result of game_state_capture.
-type StateCaptureResult struct {
-	Name            string   `json:"name"`
-	Overwritten     bool     `json:"overwritten,omitempty"`
-	Evicted         []string `json:"evicted,omitempty"`
-	StoredCount     int      `json:"stored_count"`
-	Version         int      `json:"version"`
-	Rate            int      `json:"rate,omitempty"`
-	Steps           uint64   `json:"steps,omitempty"`
-	GameTimeSeconds float64  `json:"game_time_seconds,omitempty"`
-	Scene           string   `json:"scene,omitempty"`
-	EntityCount     int      `json:"entity_count"`
-	ValueKeys       []string `json:"value_keys,omitempty"`
-	MissingValues   []string `json:"missing_values,omitempty"`
-	Bytes           int      `json:"bytes"`
-	YAML            string   `json:"yaml,omitempty"`
-}
-
-// StateFieldChange records one added, removed, or modified value/component field between two state captures.
-type StateFieldChange struct {
-	Path   string          `json:"path"`
-	Kind   string          `json:"kind"` // "added", "removed", "changed"
-	Before json.RawMessage `json:"before,omitempty"`
-	After  json.RawMessage `json:"after,omitempty"`
-}
-
-// StateEntityChange summarizes how one entity changed between two state captures.
-type StateEntityChange struct {
-	Ref               string             `json:"ref"`
-	Kind              string             `json:"kind"` // "added", "removed", "modified"
-	ParentChanged     bool               `json:"parent_changed,omitempty"`
-	ParentBefore      string             `json:"parent_before,omitempty"`
-	ParentAfter       string             `json:"parent_after,omitempty"`
-	AddedComponents   []string           `json:"added_components,omitempty"`
-	RemovedComponents []string           `json:"removed_components,omitempty"`
-	ChangedComponents []string           `json:"changed_components,omitempty"`
-	FieldChanges      []StateFieldChange `json:"field_changes,omitempty"`
-}
-
-// StateDiffResult is the JSON result of game_state_diff.
-type StateDiffResult struct {
-	From             string              `json:"from"`
-	To               string              `json:"to"`
-	Equal            bool                `json:"equal"`
-	Diff             string              `json:"diff,omitempty"`
-	DiffTruncated    bool                `json:"diff_truncated,omitempty"`
-	StepsDelta       int64               `json:"steps_delta,omitempty"`
-	SceneChanged     bool                `json:"scene_changed,omitempty"`
-	ChangedEntities  []string            `json:"changed_entities,omitempty"`
-	AddedEntities    []string            `json:"added_entities,omitempty"`
-	RemovedEntities  []string            `json:"removed_entities,omitempty"`
-	ModifiedEntities []string            `json:"modified_entities,omitempty"`
-	EntityChanges    []StateEntityChange `json:"entity_changes,omitempty"`
-	ValueChanges     []StateFieldChange  `json:"value_changes,omitempty"`
-	ChangesTruncated bool                `json:"changes_truncated,omitempty"`
-}
 
 type storedStateCapture struct {
 	name            string

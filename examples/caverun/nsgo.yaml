@@ -8,3 +8,4 @@ dev:
 build:
   output: dist
   targets: [macos, windows, linux, android, web, ios]
+  release_tags: [release]

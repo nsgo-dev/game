@@ -256,7 +256,8 @@ func TestTemplateExportPresets(t *testing.T) {
 			}
 			var nsgo struct {
 				Build struct {
-					Targets []string `yaml:"targets"`
+					Targets     []string `yaml:"targets"`
+					ReleaseTags []string `yaml:"release_tags"`
 				} `yaml:"build"`
 			}
 			if err := yaml.Unmarshal(nsgoData, &nsgo); err != nil {
@@ -264,6 +265,9 @@ func TestTemplateExportPresets(t *testing.T) {
 			}
 			if len(nsgo.Build.Targets) == 0 {
 				t.Fatalf("%s: build.targets is empty", project.NSGoFileName)
+			}
+			if !slices.Contains(nsgo.Build.ReleaseTags, releaseplan.ReleaseTag) {
+				t.Errorf("%s: build.release_tags = %v, missing %q so nsgo build -release compiles out pkg/mcp and dev packages", project.NSGoFileName, nsgo.Build.ReleaseTags, releaseplan.ReleaseTag)
 			}
 			for _, target := range nsgo.Build.Targets {
 				if !project.IsPortableTarget(target) {

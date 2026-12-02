@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -16,102 +18,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/automation"
 )
-
-// ToolLogRead reads recent log lines from the Bridge's bounded slog ring buffer
-// together with the last panic recorded by pkg/tooling/gamedebug.
-const ToolLogRead = "game_log_read"
-
-const (
-	// DefaultLogCapacity is the default ring buffer capacity for LogBuffer.
-	DefaultLogCapacity = 512
-	// MaxLogCapacity is the upper bound for LogBuffer ring capacity.
-	MaxLogCapacity = 16384
-	// DefaultLogLineBytes is the default byte limit for each captured log message.
-	DefaultLogLineBytes = 4096
-	// DefaultLogReadLimit is the default number of entries returned by game_log_read when limit is omitted.
-	DefaultLogReadLimit = 100
-	// MaxLogReadLimit is the maximum number of entries returned by a single game_log_read call.
-	MaxLogReadLimit = 1000
-)
-
-// LogConfig configures bounded slog capture and panic reporting for game_log_read.
-// Set Config.Log = &mcp.LogConfig{} to install a tee slog.Handler around slog.Default() while the Bridge is attached (restoring the previous default logger on Detach). Output of the standard log package (log.Print and friends) keeps its previous destination and is not captured.
-type LogConfig struct {
-	// Buffer is an optional pre-created LogBuffer. When nil, the Bridge creates one using Capacity, MinLevel and MaxLineBytes.
-	Buffer *LogBuffer
-	// Capacity is the maximum number of log entries retained in the ring buffer when Buffer is nil (default DefaultLogCapacity, capped at MaxLogCapacity).
-	Capacity int
-	// MinLevel is the minimum slog.Level recorded into the ring buffer when Buffer is nil (default slog.LevelDebug).
-	MinLevel slog.Leveler
-	// MaxLineBytes bounds the byte length of each captured log message when Buffer is nil (default DefaultLogLineBytes).
-	MaxLineBytes int
-	// NoDefault prevents Attach from wrapping slog.Default() when Buffer is nil. Use Bridge.LogBuffer() to wire the handler into a custom *slog.Logger instead.
-	NoDefault bool
-	// InstallDefault wraps slog.Default() into Buffer on Attach even when Buffer is pre-created.
-	InstallDefault bool
-	// LastPanic optionally overrides gamedebug.LastPanic for reporting the last recovered panic in game_log_read.
-	LastPanic func() (gamedebug.PanicRecord, bool)
-}
-
-// LogBufferOptions configures a standalone LogBuffer created with NewLogBuffer.
-type LogBufferOptions struct {
-	// Capacity is the maximum number of entries retained in the ring buffer (default DefaultLogCapacity, capped at MaxLogCapacity).
-	Capacity int
-	// MinLevel is the minimum slog.Level recorded into the ring buffer (default slog.LevelDebug).
-	MinLevel slog.Leveler
-	// MaxLineBytes bounds each captured message's length in bytes (default DefaultLogLineBytes).
-	MaxLineBytes int
-	// Next is an optional downstream slog.Handler that also receives every log record (tee).
-	Next slog.Handler
-}
-
-// LogEntry is one structured log record stored in LogBuffer and returned by game_log_read.
-type LogEntry struct {
-	// Seq is the monotonically increasing 1-based cursor sequence assigned to this entry.
-	Seq uint64 `json:"seq"`
-	// Time is the UTC timestamp of the log record.
-	Time time.Time `json:"time"`
-	// Level is the slog level name (such as "DEBUG", "INFO", "WARN", "ERROR").
-	Level string `json:"level"`
-	// LevelNum is the numeric slog.Level value.
-	LevelNum int `json:"level_num"`
-	// Message is the log message (bounded to MaxLineBytes).
-	Message string `json:"message"`
-	// Attrs holds flattened structured attributes when present.
-	Attrs map[string]any `json:"attrs,omitempty"`
-	// Source holds "file:line" when the slog record carried a program counter.
-	Source string `json:"source,omitempty"`
-}
-
-// LogReadOptions filters entries returned by LogBuffer.Read.
-type LogReadOptions struct {
-	// Since returns only entries with Seq > Since. When 0, returns the latest Limit matching entries; when > 0, returns the earliest Limit matching entries after Since so callers can resume without gaps.
-	Since uint64
-	// MinLevel filters entries to LevelNum >= int(MinLevel) when HasMinLevel is true.
-	MinLevel    slog.Level
-	HasMinLevel bool
-	// Contains filters entries case-insensitively across Message, Source and Attrs.
-	Contains string
-	// Limit bounds the number of returned entries (default DefaultLogReadLimit, capped at MaxLogReadLimit).
-	Limit int
-}
-
-// LogReadResult is the JSON result of game_log_read and LogBuffer.Read.
-type LogReadResult struct {
-	Configured bool                   `json:"configured"`
-	Entries    []LogEntry             `json:"entries"`
-	Returned   int                    `json:"returned"`
-	NextCursor uint64                 `json:"next_cursor"`
-	OldestSeq  uint64                 `json:"oldest_seq,omitempty"`
-	LatestSeq  uint64                 `json:"latest_seq,omitempty"`
-	Capacity   int                    `json:"capacity,omitempty"`
-	Buffered   int                    `json:"buffered,omitempty"`
-	Dropped    uint64                 `json:"dropped,omitempty"`
-	Missed     uint64                 `json:"missed,omitempty"`
-	HasMore    bool                   `json:"has_more,omitempty"`
-	Truncated  bool                   `json:"truncated,omitempty"`
-	LastPanic  *gamedebug.PanicRecord `json:"last_panic,omitempty"`
-}
 
 type logRing struct {
 	mu           sync.RWMutex

@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -13,70 +15,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/automation"
 )
-
-// Tool names for debug console and tunable tools registered by Bridge.
-const (
-	// ToolTunablesList lists registered tunables on the debug console with values, defaults and bounds.
-	ToolTunablesList = "game_tunables_list"
-	// ToolTunableGet reads one registered tunable's current value and metadata by name.
-	ToolTunableGet = "game_tunable_get"
-	// ToolTunableSet updates one registered tunable's value with type and range checking.
-	ToolTunableSet = "game_tunable_set"
-	// ToolConsoleCommandsList lists built-in and custom commands registered on the debug console.
-	ToolConsoleCommandsList = "game_console_commands_list"
-	// ToolConsoleExec runs a command string through the debug console and returns its output.
-	ToolConsoleExec = "game_console_exec"
-)
-
-// TunableResult describes one registered tunable variable, as game_tunables_list and game_tunable_get return it. It is gamedebug.TunableInfo in JSON form, with a non-finite float bound written as "NaN", "+Inf" or "-Inf".
-type TunableResult struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Value   any    `json:"value"`
-	Default any    `json:"default"`
-	Min     any    `json:"min,omitempty"`
-	Max     any    `json:"max,omitempty"`
-}
-
-// TunablesListResult is the JSON result of game_tunables_list.
-type TunablesListResult struct {
-	Total    int             `json:"total"`
-	Tunables []TunableResult `json:"tunables"`
-}
-
-// TunableSetResult is the JSON result of game_tunable_set.
-type TunableSetResult struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	OldValue any    `json:"old_value"`
-	Value    any    `json:"value"`
-	Default  any    `json:"default"`
-	Min      any    `json:"min,omitempty"`
-	Max      any    `json:"max,omitempty"`
-	Clamped  bool   `json:"clamped,omitempty"`
-}
-
-// ConsoleCommandInfo describes one debug console command returned by game_console_commands_list.
-type ConsoleCommandInfo struct {
-	Name    string `json:"name"`
-	Help    string `json:"help,omitempty"`
-	Builtin bool   `json:"builtin"`
-}
-
-// ConsoleCommandsListResult is the JSON result of game_console_commands_list.
-type ConsoleCommandsListResult struct {
-	Total    int                  `json:"total"`
-	Commands []ConsoleCommandInfo `json:"commands"`
-}
-
-// ConsoleExecResult is the JSON result of game_console_exec.
-type ConsoleExecResult struct {
-	Command string   `json:"command"`
-	OK      bool     `json:"ok"`
-	Output  string   `json:"output"`
-	Lines   []string `json:"lines"`
-	Error   string   `json:"error,omitempty"`
-}
 
 var (
 	schemaTunablesList = json.RawMessage(`{

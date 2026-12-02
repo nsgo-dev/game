@@ -254,12 +254,13 @@ vlog.Snapshot(step, "enemy-3", statsCategory) // 任意 gamedebug.Category
 
 ## 在发布构建中彻底裁剪
 
-使用 `release` 构建标签时，发布包会裁剪掉 `pkg/tooling/gamedebug`、`pkg/tooling/hotreload`、`pkg/tooling/devstate` 以及物理与 AI 的调试绘制代码：
+使用 `release` 构建标签时，发布包会裁剪掉 `pkg/mcp`、`pkg/tooling/gamedebug`、`pkg/tooling/hotreload`、`pkg/tooling/devstate` 以及物理与 AI 的调试绘制代码：
 
 - **`game release` 以及场景编辑器的导出面板 / 构建与发布界面**会自动为 `nsgo build` 传入 `GOFLAGS=-tags=release`，并且 `game release` 会在构建完成后校验桌面端二进制，若缺少 `release` 标签或链接了仅限开发期的调试符号则直接失败。
-- **直接运行 `nsgo build` 或 `go build`** 目前不会自动附加 `release` 标签（上游跟踪见 [nsgo-dev/nsgo#2695](https://github.com/nsgo-dev/nsgo/issues/2695)），请在单次调用的环境变量中通过 `GOFLAGS` 传入：
+- **直接运行 `nsgo build -release`（以及 `-channel store` / `-channel steam`）** 会自动应用 `nsgo.yaml` 中的 `build.release_tags: [release]`（所有项目模板均已默认配置），且不影响 `nsgo dev` 与 `nsgo test`。若项目未配置 `build.release_tags` 或直接运行 `go build`，可显式传入 `release` 标签：
 
 ```sh
+go tool nsgo build -release -target macos,windows,linux,web
 GOFLAGS=-tags=release go tool nsgo build -target macos,windows,linux,web
 go build -tags release ./...
 ```

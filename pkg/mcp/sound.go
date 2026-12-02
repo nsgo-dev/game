@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -9,10 +11,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/automation"
 )
-
-// ToolSoundReadout reads live active voice counts, global voice budget, per-concurrency-group counts and counters,
-// and per-bus ducking gains from the configured sound.Mixer.
-const ToolSoundReadout = "game_sound_readout"
 
 var schemaSoundReadout = json.RawMessage(`{
 	"type": "object",

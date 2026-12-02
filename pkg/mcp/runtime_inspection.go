@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -8,22 +10,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/game/pkg/mcp/mcpui"
 	"github.com/nsgo-dev/nsgo/automation"
-)
-
-// Names of the runtime inspection tools that Config.ThreeD and Config.UI back.
-const (
-	// Tool3DNodesList lists the nodes of the configured mcp3d.Provider's scene graph.
-	Tool3DNodesList = "game3d_nodes_list"
-	// Tool3DNodeInspect reads one node of the configured mcp3d.Provider by path.
-	Tool3DNodeInspect = "game3d_node_inspect"
-	// Tool3DCamera reads the configured mcp3d.Provider's active camera.
-	Tool3DCamera = "game3d_camera"
-	// Tool3DRaycast casts a ray through the configured mcp3d.Provider's scene and reports the nearest hit.
-	Tool3DRaycast = "game3d_raycast"
-	// ToolUITree reads the configured mcpui.Provider's widget tree.
-	ToolUITree = "game_ui_tree"
-	// ToolUIActivate activates a widget of the configured mcpui.Provider by path or unique label.
-	ToolUIActivate = "game_ui_activate"
 )
 
 var (

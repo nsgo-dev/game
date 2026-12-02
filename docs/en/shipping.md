@@ -60,6 +60,7 @@ icon:
 build:
   output: dist
   installers: true
+  release_tags: [release]
   targets:
     - macos_arm64
     - macos_x64
@@ -163,7 +164,7 @@ Run headless tests with `go tool nsgo test`, or run tests on a real platform wit
 
 ## Build release packages
 
-`go tool game release` (and the scene editor's Export / Build and Release screens) runs `nsgo build` with `GOFLAGS=-tags=release`, compiling out development-only packages (`pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing), verifying built desktop binaries against leaked debug symbols, and writing `CREDITS.md` beside the packages:
+`go tool game release` (and the scene editor's Export / Build and Release screens) runs `nsgo build` with `GOFLAGS=-tags=release`, compiling out development-only packages (`pkg/mcp`, `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing), verifying built desktop binaries against leaked debug symbols, and writing `CREDITS.md` beside the packages:
 
 ```sh
 # Build every export preset in game.yaml (or all six primary targets by default)
@@ -173,17 +174,17 @@ go tool game release
 go tool game release -channel store -target macos,windows,linux,ios,android
 ```
 
-`nsgo build` compiles stripped release binaries and writes one directory per target under `<output>/<name>-<version>-<target>`, plus distributable release files. Until NSGo supports release-only tags in `nsgo.yaml` ([nsgo-dev/nsgo#2695](https://github.com/nsgo-dev/nsgo/issues/2695)), pass `GOFLAGS=-tags=release` whenever you invoke `nsgo build` directly (do not add `release` to `nsgo.yaml`'s `build.tags`, which also applies to `nsgo dev` and `nsgo test`):
+`nsgo build` compiles stripped release binaries and writes one directory per target under `<output>/<name>-<version>-<target>`, plus distributable release files. Project templates declare `build.release_tags: [release]` in `nsgo.yaml`, so `nsgo build -release` (and `-channel store` / `-channel steam`) applies the `release` tag automatically without affecting `nsgo dev` or `nsgo test` (do not add `release` to `build.tags`, which applies to development and test builds too). For projects without `build.release_tags`, pass `GOFLAGS=-tags=release`:
 
 ```sh
-# Build every target configured in nsgo.yaml
-GOFLAGS=-tags=release go tool nsgo build
+# Build every target configured in nsgo.yaml with build.release_tags applied
+go tool nsgo build -release
 
 # Build all targets Go and Xcode can build on this machine
-GOFLAGS=-tags=release go tool nsgo build -target all
+go tool nsgo build -release -target all
 
-# Build store-formatted packages instead of direct installers
-GOFLAGS=-tags=release go tool nsgo build -channel store -target macos,windows,linux,ios,android
+# Build store-formatted packages (store and steam channels apply build.release_tags automatically)
+go tool nsgo build -channel store -target macos,windows,linux,ios,android
 ```
 
 `-channel` chooses how packages are formatted and updated:

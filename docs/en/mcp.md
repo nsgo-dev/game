@@ -2,7 +2,7 @@
 
 `game/mcp` exposes a running game's scenes, layers, entities, components, fixed-step loop controls, game-coordinate input injection, tunables, debug console, loaded asset groups and hot reload controls to coding agents over MCP through NSGo's `github.com/nsgo-dev/nsgo/automation` package.
 
-NSGo's built-in `nsgo mcp` server sees native views only; a game draws into one `Canvas` or GPU view. Attaching an `mcp.Bridge` to a `core.Scope` registers game-specific tools on the engine's reactive graph so `nsgo mcp` serves them alongside the built-in tools whenever the app runs under `go tool nsgo dev -automation` or `go tool nsgo test`. In ordinary and release builds, `automation.Register` is a no-op and adds no runtime protocol.
+NSGo's built-in `nsgo mcp` server sees native views only; a game draws into one `Canvas` or GPU view. Attaching an `mcp.Bridge` to a `core.Scope` registers game-specific tools on the engine's reactive graph so `nsgo mcp` serves them alongside the built-in tools whenever the app runs under `go tool nsgo dev -automation` or `go tool nsgo test`. Under `-tags release` (applied automatically by `go tool game release`, and by `go tool nsgo build -release`, `-channel store`, or `-channel steam` when `nsgo.yaml` sets `build.release_tags: [release]`, as all project templates do), `mcp.Attach` and `mcp.New` compile to a lightweight no-op bridge without linking the tool implementations or web bridge, so game code keeps calling `mcp.Attach` unchanged while `Bridge.Camera`, `Bridge.Camera3D`, `Bridge.WithDrawCamera`, `ReplayController`, and `LogBuffer` pass through the caller's configured objects.
 
 ```go
 import "github.com/nsgo-dev/game/pkg/mcp"

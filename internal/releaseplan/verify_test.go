@@ -58,6 +58,7 @@ func TestVerifyBinaryDetectsMissingReleaseTagAndDebugSymbols(t *testing.T) {
 
 import (
 	"fmt"
+	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -66,6 +67,7 @@ func main() {
 	ov := gamedebug.New(gamedebug.Options{ToggleKey: "F3"})
 	_ = ov.View((*core.Scope)(nil))
 	_, _ = ov.Console().Exec("help")
+	_, _ = mcp.Attach((*core.Scope)(nil), mcp.Config{})
 	fmt.Println(gamedebug.Enabled())
 }
 `

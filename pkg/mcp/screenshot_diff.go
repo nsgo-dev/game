@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -18,49 +20,7 @@ import (
 	"sync"
 )
 
-const (
-	// MaxScreenshotBaselines is the maximum number of named screenshot baselines retained in memory on a Bridge.
-	MaxScreenshotBaselines = 16
-	// MaxScreenshotBaselineBytes is the maximum combined decoded RGBA byte size retained across all in-memory screenshot baselines.
-	MaxScreenshotBaselineBytes = 64 << 20
-
-	maxDiffRegions = 32
-)
-
-// DiffRegion is an axis-aligned pixel bounding box of one 8-connected changed region in a screenshot comparison.
-type DiffRegion struct {
-	X      int `json:"x"`
-	Y      int `json:"y"`
-	Width  int `json:"width"`
-	Height int `json:"height"`
-	Pixels int `json:"pixels"`
-}
-
-// ScreenshotCompareResult summarizes the pixel and region differences between a captured screenshot and a baseline or reference PNG.
-type ScreenshotCompareResult struct {
-	CompareTo            string       `json:"compare_to"`
-	Source               string       `json:"source"` // "baseline" or "file"
-	BaselineWidth        int          `json:"baseline_width"`
-	BaselineHeight       int          `json:"baseline_height"`
-	DimensionMismatch    bool         `json:"dimension_mismatch,omitempty"`
-	TotalPixels          int          `json:"total_pixels"`
-	ChangedPixels        int          `json:"changed_pixels"`
-	ExactChangedPixels   int          `json:"exact_changed_pixels"`
-	ChangedPercent       float64      `json:"changed_percent"`
-	MaxChannelDiff       uint8        `json:"max_channel_diff"`
-	MeanChannelDiff      float64      `json:"mean_channel_diff"`
-	Tolerance            uint8        `json:"tolerance,omitempty"`
-	MaxMismatchedPixels  int          `json:"max_mismatched_pixels,omitempty"`
-	MaxMismatchedPercent float64      `json:"max_mismatched_percent,omitempty"`
-	GametestMatch        bool         `json:"gametest_match"`
-	WithinTolerance      bool         `json:"within_tolerance"`
-	ChangedBounds        *DiffRegion  `json:"changed_bounds,omitempty"`
-	ChangedRegions       []DiffRegion `json:"changed_regions,omitempty"`
-	TotalRegions         int          `json:"total_regions,omitempty"`
-	DiffPath             string       `json:"diff_path,omitempty"`
-	DiffPNGBase64        string       `json:"diff_png_base64,omitempty"`
-	DiffBytes            int          `json:"diff_bytes,omitempty"`
-}
+const maxDiffRegions = 32
 
 type storedScreenshotBaseline struct {
 	name      string

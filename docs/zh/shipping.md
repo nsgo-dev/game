@@ -60,6 +60,7 @@ icon:
 build:
   output: dist
   installers: true
+  release_tags: [release]
   targets:
     - macos_arm64
     - macos_x64
@@ -163,7 +164,7 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 
 ## 构建发布包
 
-`go tool game release`（以及场景编辑器的导出面板 / 构建与发布界面）会自动以 `GOFLAGS=-tags=release` 调用 `nsgo build`，从而把仅限开发期的包（`pkg/tooling/gamedebug`、`pkg/tooling/hotreload`、`pkg/tooling/devstate` 以及物理与 AI 调试绘制）替换为零开销空实现，并在构建完成后校验桌面端二进制未链接调试符号，同时在产物旁写出 `CREDITS.md`：
+`go tool game release`（以及场景编辑器的导出面板 / 构建与发布界面）会自动以 `GOFLAGS=-tags=release` 调用 `nsgo build`，从而把仅限开发期的包（`pkg/mcp`、`pkg/tooling/gamedebug`、`pkg/tooling/hotreload`、`pkg/tooling/devstate` 以及物理与 AI 调试绘制）替换为零开销空实现，并在构建完成后校验桌面端二进制未链接调试符号，同时在产物旁写出 `CREDITS.md`：
 
 ```sh
 # 按 game.yaml 的导出预设构建（未配置时默认构建全部六个主要平台）
@@ -173,17 +174,17 @@ go tool game release
 go tool game release -channel store -target macos,windows,linux,ios,android
 ```
 
-`nsgo build` 会构建剥离调试符号的正式版二进制，在 `<output>/<name>-<version>-<target>` 下为每个目标生成目录，并输出可分发的发布文件。在 NSGo 支持 `nsgo.yaml` 的发布专用标签之前（见 [nsgo-dev/nsgo#2695](https://github.com/nsgo-dev/nsgo/issues/2695)），直接调用 `nsgo build` 时请传入 `GOFLAGS=-tags=release`（不要把 `release` 加入 `nsgo.yaml` 的 `build.tags`，因为该字段也会作用于 `nsgo dev` 和 `nsgo test`）：
+`nsgo build` 会构建剥离调试符号的正式版二进制，在 `<output>/<name>-<version>-<target>` 下为每个目标生成目录，并输出可分发的发布文件。项目模板已在 `nsgo.yaml` 中声明 `build.release_tags: [release]`，因此 `nsgo build -release`（以及 `-channel store` / `-channel steam`）会自动应用 `release` 构建标签，且不影响 `nsgo dev` 和 `nsgo test`（不要把 `release` 加入 `build.tags`，该字段会同时作用于开发与测试构建）。对于未配置 `build.release_tags` 的项目，可传入 `GOFLAGS=-tags=release`：
 
 ```sh
-# 按 nsgo.yaml 中配置的目标构建
-GOFLAGS=-tags=release go tool nsgo build
+# 按 nsgo.yaml 中配置的目标构建并应用 build.release_tags
+go tool nsgo build -release
 
 # 构建当前机器上 Go 与 Xcode 支持的全部目标
-GOFLAGS=-tags=release go tool nsgo build -target all
+go tool nsgo build -release -target all
 
-# 构建商店提交格式的包，而非直接下载的安装器
-GOFLAGS=-tags=release go tool nsgo build -channel store -target macos,windows,linux,ios,android
+# 构建商店提交格式的包（store 与 steam 通道会自动应用 build.release_tags）
+go tool nsgo build -channel store -target macos,windows,linux,ios,android
 ```
 
 `-channel` 控制打包格式与更新通道：
