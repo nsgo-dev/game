@@ -6,5 +6,5 @@
     "dex": 1048576,
     "manifest_meta": 524288
   },
-  "note": "Cave Run Android AAB size budget (go tool nsgo build -target android -channel store). Baseline measured 9,016,527 B archive (7,767,724 B arm64-v8a native_libs compressed), and the budget keeps headroom for the current sceneformat/editor build."
+  "note": "Cave Run Android AAB size budget (go tool nsgo build -target android -channel store). Baseline measured 9,017,679 B archive and 7,768,870 B arm64-v8a native_libs compressed on 2026-12-02; the budget adds 5% headroom to total and per-ABI native_libs."
 }
