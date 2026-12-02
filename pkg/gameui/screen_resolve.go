@@ -17,17 +17,18 @@ const MaxScreenNesting = 64
 // MaxResolvedScreenNodes is the most nodes ResolveScreen creates for one screen, counting each copy of an instanced node.
 const MaxResolvedScreenNodes = 1 << 14
 
-// RefersToScreens reports whether doc contains any node that instances another *.screen.yaml fragment.
+// RefersToScreens reports whether doc contains any unresolved node that references another *.screen.yaml
+// fragment (either a fragment instance via screen: or a list node's item: template not yet loaded by ResolveScreen).
 func (doc *ScreenDoc) RefersToScreens() bool {
 	if doc == nil {
 		return false
 	}
-	return nodesReferToScreens(doc.Nodes)
+	return nodesReferToScreens(doc.Nodes, doc.itemDocs)
 }
 
-func nodesReferToScreens(nodes []ScreenNodeDoc) bool {
+func nodesReferToScreens(nodes []ScreenNodeDoc, itemDocs map[string]*ScreenDoc) bool {
 	for i := range nodes {
-		if nodes[i].Screen != "" || nodesReferToScreens(nodes[i].Children) {
+		if nodes[i].Screen != "" || (nodes[i].Item != "" && itemDocs[nodes[i].Item] == nil) || nodesReferToScreens(nodes[i].Children, itemDocs) {
 			return true
 		}
 	}
@@ -121,12 +122,23 @@ func (r *screenResolver) file(fragPath, refFieldPath string) (*ScreenDoc, error)
 func (r *screenResolver) resolve(doc *ScreenDoc, sourcePath string) (*ScreenDoc, error) {
 	out := doc.Clone()
 	out.Nodes = make([]ScreenNodeDoc, len(doc.Nodes))
+	itemDocs := make(map[string]*ScreenDoc)
+	if len(doc.itemDocs) > 0 {
+		for k, v := range doc.itemDocs {
+			itemDocs[k] = v.Clone()
+		}
+	}
 	for i := range doc.Nodes {
-		expanded, err := r.expandNode(&doc.Nodes[i], []any{"nodes", i})
+		expanded, err := r.expandNode(&doc.Nodes[i], []any{"nodes", i}, itemDocs)
 		if err != nil {
 			return nil, err
 		}
 		out.Nodes[i] = expanded
+	}
+	if len(itemDocs) > 0 {
+		out.itemDocs = itemDocs
+	} else {
+		out.itemDocs = nil
 	}
 	out.resolved = true
 	if err := validateScreen(out, true); err != nil {
@@ -138,7 +150,7 @@ func (r *screenResolver) resolve(doc *ScreenDoc, sourcePath string) (*ScreenDoc,
 	return out, nil
 }
 
-func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any) (ScreenNodeDoc, error) {
+func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any, itemDocs map[string]*ScreenDoc) (ScreenNodeDoc, error) {
 	fieldPath := func(sub ...any) string {
 		all := make([]any, 0, len(path)+len(sub))
 		all = append(all, path...)
@@ -167,6 +179,9 @@ func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any) (ScreenNodeDoc
 		count := countResolvedScreenNodes(inst.Nodes)
 		if err := r.spend(count, fieldPath("screen")); err != nil {
 			return ScreenNodeDoc{}, err
+		}
+		for k, v := range inst.itemDocs {
+			itemDocs[k] = v.Clone()
 		}
 		instNodes := make([]ScreenNodeDoc, len(inst.Nodes))
 		for i := range inst.Nodes {
@@ -210,11 +225,22 @@ func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any) (ScreenNodeDoc
 		kids = append(kids, instNodes...)
 	}
 
+	if n.Type == NodeList && n.Item != "" {
+		inst, err := r.file(n.Item, fieldPath("item"))
+		if err != nil {
+			return ScreenNodeDoc{}, err
+		}
+		if hasReconnectNode(inst.Nodes) {
+			return ScreenNodeDoc{}, loaderr.Errorf(fieldPath("item"), "move controller_reconnect out of the list item fragment into the top-level screen", "gameui: list node %q cannot use item fragment %q containing a controller_reconnect overlay", n.ID, n.Item)
+		}
+		itemDocs[n.Item] = inst.Clone()
+	}
+
 	for i := range n.Children {
 		childPath := make([]any, 0, len(path)+2)
 		childPath = append(childPath, path...)
 		childPath = append(childPath, "children", i)
-		child, err := r.expandNode(&n.Children[i], childPath)
+		child, err := r.expandNode(&n.Children[i], childPath, itemDocs)
 		if err != nil {
 			return ScreenNodeDoc{}, err
 		}
@@ -229,10 +255,10 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		return loaderr.Errorf(ovPath("sizeMode"), "remove sizeMode; only label and button nodes support sizeMode", "gameui: node %q override %q of type %q does not support sizeMode", nodeID, targetID, effType)
 	}
 	if ov.Padding != nil && !nodeSupportsPadding(effType) {
-		return loaderr.Errorf(ovPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, action_bar, and text_field nodes support padding", "gameui: node %q override %q of type %q does not support padding", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, action_bar, text_field, and list nodes support padding", "gameui: node %q override %q of type %q does not support padding", nodeID, targetID, effType)
 	}
 	if ov.Spacing != nil && !nodeSupportsSpacing(effType) {
-		return loaderr.Errorf(ovPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, and action_bar nodes support spacing", "gameui: node %q override %q of type %q does not support spacing", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, action_bar, and list nodes support spacing", "gameui: node %q override %q of type %q does not support spacing", nodeID, targetID, effType)
 	}
 	if ov.TextKey != nil && !nodeSupportsText(effType) {
 		return loaderr.Errorf(ovPath("textKey"), "remove textKey; only label, button, touch_button, progress_bar, slider, and toggle nodes support textKey", "gameui: node %q override %q of type %q does not support textKey", nodeID, targetID, effType)
@@ -250,7 +276,7 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		return loaderr.Errorf(ovPath("messageKey"), "remove messageKey; it belongs on controller_reconnect nodes", "gameui: node %q override %q of type %q does not support messageKey", nodeID, targetID, effType)
 	}
 	if ov.FocusOrder != nil && !nodeSupportsFocusOrder(effType) {
-		return loaderr.Errorf(ovPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, and toggle nodes support focusOrder", "gameui: node %q override %q of type %q does not support focusOrder", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, and list nodes support focusOrder", "gameui: node %q override %q of type %q does not support focusOrder", nodeID, targetID, effType)
 	}
 	if ov.TouchHitSize != nil && !nodeSupportsTouchHitSize(effType) {
 		return loaderr.Errorf(ovPath("touchHitSize"), "remove touchHitSize; only button, touch_stick, touch_button, slider, and toggle nodes support touchHitSize", "gameui: node %q override %q of type %q does not support touchHitSize", nodeID, targetID, effType)

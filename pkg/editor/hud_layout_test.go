@@ -1292,3 +1292,64 @@ func TestHUDLayoutScreenFragmentsReadOnlyAndOverrides(t *testing.T) {
 		t.Fatal("expected hud-override-reset to clear play/frame overrides")
 	}
 }
+
+func TestHUDLayoutListNodeLoadsAndRenders(t *testing.T) {
+	dir := makeHUDFragmentProject(t)
+	rowYAML := `version: 1
+name: mail_item
+designWidth: 320
+designHeight: 48
+nodes:
+  - id: subject
+    type: label
+    anchor: center_left
+    width: 280
+    height: 20
+    textKey: menu.play
+    textColor: '#ffffff'
+`
+	if err := os.WriteFile(filepath.Join(dir, "screens", "parts", "mail_item.screen.yaml"), []byte(rowYAML), 0o644); err != nil {
+		t.Fatalf("write mail_item: %v", err)
+	}
+	listScreenYAML := `version: 2
+name: mailbox
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: mail
+    type: list
+    anchor: center
+    direction: vertical
+    item: screens/parts/mail_item.screen.yaml
+    itemHeight: 48
+    spacing: 4
+    width: 320
+    height: 240
+`
+	if err := os.WriteFile(filepath.Join(dir, "screens", "mailbox.screen.yaml"), []byte(listScreenYAML), 0o644); err != nil {
+		t.Fatalf("write mailbox: %v", err)
+	}
+
+	ed := newTestEditor(t)
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenHUDScreen("screens/mailbox.screen.yaml"); err != nil {
+		t.Fatalf("OpenHUDScreen: %v", err)
+	}
+	rows := ed.HUDTree()
+	if len(rows) != 2 || rows[1].ID != "mail" || rows[1].Type != gameui.NodeList {
+		t.Fatalf("unexpected HUDTree for list screen: %+v", rows)
+	}
+	frames := ed.HUDLayoutFrames(848, 812)
+	if len(frames) != 4 || frames[0].Built == nil {
+		t.Fatalf("expected 4 built HUD layout frames for list screen")
+	}
+	if _, ok := frames[0].Built.Widget("mail").(*gameui.ScrollList); !ok {
+		t.Fatalf("Widget(mail) = %T, want *gameui.ScrollList", frames[0].Built.Widget("mail"))
+	}
+	ed.SelectHUDNode("mail")
+	if err := ed.SetHUDNodeSpacing("mail", 8); err != nil {
+		t.Fatalf("SetHUDNodeSpacing(mail): %v", err)
+	}
+}

@@ -705,7 +705,8 @@ func (s *Spacer) focusable() bool         { return false }
 func (s *Spacer) childWidgets() []Widget  { return nil }
 func (s *Spacer) setBounds(r core.Bounds) { s.bounds = r }
 
-// List is a focusable vertical list of selectable items supporting pointer and keyboard/gamepad selection.
+// List is a focusable vertical list of selectable string items supporting pointer and keyboard/gamepad selection.
+// List fits all rows inside its bounds without scrolling; for long lists, grids, carousels, or custom row widgets, use ScrollList.
 type List struct {
 	Items          []string
 	Selected       int

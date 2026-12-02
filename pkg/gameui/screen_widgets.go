@@ -535,11 +535,31 @@ type ScreenCanvas struct {
 
 	bounds       core.Bounds
 	beforeLayout func()
+	nodes        map[string]Widget
 }
 
 // Bounds returns the canvas's laid-out rectangle.
 func (c *ScreenCanvas) Bounds() core.Bounds         { return c.bounds }
 func (c *ScreenCanvas) widgetTransform() *Transform { return &c.Transform }
+
+// Widget returns the descendant widget with id built into this canvas (for example,
+// a child inside a list item fragment instance), or nil if none has that ID.
+func (c *ScreenCanvas) Widget(id string) Widget {
+	if c == nil || id == "" {
+		return nil
+	}
+	if c.nodes != nil {
+		if w, ok := c.nodes[id]; ok {
+			return w
+		}
+	}
+	for _, it := range c.Items {
+		if it.ID == id {
+			return it.Widget
+		}
+	}
+	return nil
+}
 
 // ChildWidgets returns the direct child widgets in render order.
 func (c *ScreenCanvas) ChildWidgets() []Widget {

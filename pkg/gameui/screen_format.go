@@ -87,6 +87,8 @@ const (
 	NodeSlider ScreenNodeType = "slider"
 	// NodeToggle displays a focusable checkbox or switch boolean control, optionally in a radio group.
 	NodeToggle ScreenNodeType = "toggle"
+	// NodeList displays a virtualized scrolling list or grid whose rows are instantiated from an item screen fragment.
+	NodeList ScreenNodeType = "list"
 )
 
 // ImageScale selects how an image screen node fills its laid-out bounds.
@@ -172,6 +174,8 @@ type ScreenDoc struct {
 
 	// resolved marks a self-contained copy returned by ResolveScreen, whose instanced node IDs contain "/" prefixes.
 	resolved bool
+	// itemDocs maps each list node's item fragment path to its resolved ScreenDoc copy populated by ResolveScreen.
+	itemDocs map[string]*ScreenDoc
 }
 
 // ScreenOffsetDoc is an offset from a node's anchor point in virtual points.
@@ -355,7 +359,7 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen. Authored IDs must not contain "/"; ResolveScreen prefixes instanced node IDs with "<instanceID>/".
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind. Required unless Screen names a reusable screen fragment (version 2).
-	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle"`
+	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list"`
 	// Screen optionally names another *.screen.yaml file to instance at this node (slash-separated project-relative path, version 2). Instanced nodes receive IDs prefixed with "<id>/". Mutually exclusive with Type.
 	Screen string `yaml:"screen,omitempty"`
 	// Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.
@@ -412,6 +416,18 @@ type ScreenNodeDoc struct {
 	Scale ImageScale `yaml:"scale,omitempty" schema:"enum=simple|nine_slice|tile"`
 	// SpriteCount is the number of repeated icons in a sprite_row (defaults to 1 when Sprite is set).
 	SpriteCount int `yaml:"spriteCount,omitempty" schema:"minimum=0"`
+	// Direction selects the scroll axis of a list node: vertical (default) or horizontal.
+	Direction string `yaml:"direction,omitempty" schema:"enum=vertical|horizontal"`
+	// Columns is the number of items per cross-axis lane in a list node (defaults to 1 when omitted).
+	Columns int `yaml:"columns,omitempty" schema:"minimum=1"`
+	// Item is the project-relative path to the *.screen.yaml fragment instantiated for each row of a list node (required on list nodes).
+	Item string `yaml:"item,omitempty"`
+	// ItemHeight is the height of each item in virtual points on a list node.
+	ItemHeight float32 `yaml:"itemHeight,omitempty" schema:"exclusiveMinimum=0"`
+	// ItemWidth is the width of each item in virtual points on a list node.
+	ItemWidth float32 `yaml:"itemWidth,omitempty" schema:"exclusiveMinimum=0"`
+	// Loop repeats items seamlessly around both ends on a list node (for carousels).
+	Loop bool `yaml:"loop,omitempty"`
 	// Under is a project-relative path to the image_progress background layer image, drawn in full first.
 	Under string `yaml:"under,omitempty"`
 	// Progress is a project-relative path to the image_progress fill layer image, revealed by the value along Fill.
@@ -613,6 +629,9 @@ func checkPlainScreenNode(n *yaml.Node, version int) error {
 			if err := checkScreenYAMLNodes(val, []any{"nodes"}); err != nil {
 				return err
 			}
+			if err := checkScreenYAMLPositiveListFields(val, []any{"nodes"}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -761,6 +780,58 @@ func checkScreenYAMLNodes(seq *yaml.Node, path []any) error {
 				Field:   fp,
 				Problem: fmt.Sprintf("gameui: node %q range [%v, %v] requires min < max", id, minVal, maxVal),
 				Fix:     "set max greater than min (or omit both for the default [0, 1] range)",
+			}
+		}
+	}
+	return nil
+}
+
+func checkScreenYAMLPositiveListFields(seq *yaml.Node, path []any) error {
+	if seq == nil || seq.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for i, item := range seq.Content {
+		if item.Kind != yaml.MappingNode {
+			continue
+		}
+		nodePath := make([]any, 0, len(path)+1)
+		nodePath = append(nodePath, path...)
+		nodePath = append(nodePath, i)
+		var children *yaml.Node
+		for j := 0; j+1 < len(item.Content); j += 2 {
+			k := item.Content[j]
+			v := item.Content[j+1]
+			switch k.Value {
+			case "columns":
+				if iv, err := strconv.Atoi(v.Value); err == nil && iv <= 0 {
+					fp := append(slices.Clone(nodePath), "columns")
+					return &loaderr.Error{
+						Line:    v.Line,
+						Column:  v.Column,
+						Field:   loaderr.Path(fp...),
+						Problem: fmt.Sprintf("gameui: list columns must be at least 1, got %d", iv),
+						Fix:     "set columns to a positive integer (1 or greater), or omit it",
+					}
+				}
+			case "itemHeight", "itemWidth":
+				if fv, err := strconv.ParseFloat(v.Value, 32); err == nil && fv <= 0 {
+					fp := append(slices.Clone(nodePath), k.Value)
+					return &loaderr.Error{
+						Line:    v.Line,
+						Column:  v.Column,
+						Field:   loaderr.Path(fp...),
+						Problem: fmt.Sprintf("gameui: list %s must be positive, got %s", k.Value, v.Value),
+						Fix:     fmt.Sprintf("set %s to a positive number in virtual points, or omit it", k.Value),
+					}
+				}
+			case "children":
+				children = v
+			}
+		}
+		if children != nil {
+			childPath := append(slices.Clone(nodePath), "children")
+			if err := checkScreenYAMLPositiveListFields(children, childPath); err != nil {
+				return err
 			}
 		}
 	}
@@ -916,7 +987,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 			return loaderr.Errorf(fieldPath("overrides"), "set screen to the fragment file to override, or remove overrides", "gameui: node %q sets overrides without screen", n.ID)
 		}
 		if !isValidNodeType(n.Type) {
-			return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, image, progress_bar, slider, or toggle", "gameui: node %q has unknown type %q", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, image, progress_bar, slider, toggle, or list", "gameui: node %q has unknown type %q", n.ID, n.Type)
 		}
 		effType = n.Type
 	}
@@ -1188,7 +1259,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	}
 	if n.Padding != nil {
 		if !nodeSupportsPadding(effType) {
-			return fail(loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, action_bar, and text_field nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, effType))
+			return fail(loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, action_bar, text_field, and list nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, effType))
 		}
 		for _, side := range []struct {
 			name string
@@ -1205,7 +1276,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		}
 	}
 	if n.Spacing != 0 && !nodeSupportsSpacing(effType) {
-		return fail(loaderr.Errorf(fieldPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, and action_bar nodes support spacing", "gameui: node %q of type %q does not support spacing", n.ID, effType))
+		return fail(loaderr.Errorf(fieldPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, action_bar, and list nodes support spacing", "gameui: node %q of type %q does not support spacing", n.ID, effType))
 	}
 	if !isNonNegFinite32(n.Spacing) {
 		return fail(loaderr.Errorf(fieldPath("spacing"), "set spacing to a non-negative number", "gameui: node %q spacing must be non-negative, got %v", n.ID, n.Spacing))
@@ -1282,7 +1353,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		return fail(loaderr.Errorf(fieldPath("actions"), "use actions on action_bar nodes", "gameui: node %q of type %q does not support actions", n.ID, effType))
 	}
 	if n.FocusOrder != 0 && !nodeSupportsFocusOrder(effType) {
-		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, and toggle nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))
+		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, and list nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))
 	}
 	if n.FocusOrder < 0 {
 		return fail(loaderr.Errorf(fieldPath("focusOrder"), "set focusOrder to a positive integer (1, 2, ...) or omit it", "gameui: node %q focusOrder must be non-negative, got %d", n.ID, n.FocusOrder))
@@ -1350,6 +1421,47 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	}
 	if n.SpriteCount < 0 {
 		return fail(loaderr.Errorf(fieldPath("spriteCount"), "set spriteCount to a non-negative integer", "gameui: node %q spriteCount must be non-negative, got %d", n.ID, n.SpriteCount))
+	}
+	if effType == NodeList {
+		if n.Item == "" {
+			return fail(loaderr.Errorf(fieldPath("item"), "set item to a project-relative *.screen.yaml fragment path such as screens/parts/mail_item.screen.yaml", "gameui: list node %q requires an item fragment path", n.ID))
+		}
+		if !validScreenAssetPath(n.Item) {
+			return fail(loaderr.Errorf(fieldPath("item"), "set item to a slash-separated project-relative path such as screens/parts/mail_item.screen.yaml", "gameui: node %q has invalid item path %q", n.ID, n.Item))
+		}
+		if n.Direction != "" {
+			if _, ok := ParseScrollDirection(n.Direction); !ok {
+				return fail(loaderr.Errorf(fieldPath("direction"), "use vertical or horizontal", "gameui: node %q has unknown direction %q", n.ID, n.Direction))
+			}
+		}
+		if n.Columns < 0 {
+			return fail(loaderr.Errorf(fieldPath("columns"), "set columns to a positive integer (1 or greater), or omit it", "gameui: node %q columns must be at least 1, got %d", n.ID, n.Columns))
+		}
+		if !isNonNegFinite32(n.ItemHeight) {
+			return fail(loaderr.Errorf(fieldPath("itemHeight"), "set itemHeight to a positive number in virtual points, or omit it", "gameui: node %q itemHeight must be positive, got %v", n.ID, n.ItemHeight))
+		}
+		if !isNonNegFinite32(n.ItemWidth) {
+			return fail(loaderr.Errorf(fieldPath("itemWidth"), "set itemWidth to a positive number in virtual points, or omit it", "gameui: node %q itemWidth must be positive, got %v", n.ID, n.ItemWidth))
+		}
+	} else {
+		if n.Item != "" {
+			return fail(loaderr.Errorf(fieldPath("item"), "remove item; only list nodes support item", "gameui: node %q of type %q does not support item", n.ID, effType))
+		}
+		if n.Direction != "" {
+			return fail(loaderr.Errorf(fieldPath("direction"), "remove direction; only list nodes support direction", "gameui: node %q of type %q does not support direction", n.ID, effType))
+		}
+		if n.Columns != 0 {
+			return fail(loaderr.Errorf(fieldPath("columns"), "remove columns; only list nodes support columns", "gameui: node %q of type %q does not support columns", n.ID, effType))
+		}
+		if n.ItemHeight != 0 {
+			return fail(loaderr.Errorf(fieldPath("itemHeight"), "remove itemHeight; only list nodes support itemHeight", "gameui: node %q of type %q does not support itemHeight", n.ID, effType))
+		}
+		if n.ItemWidth != 0 {
+			return fail(loaderr.Errorf(fieldPath("itemWidth"), "remove itemWidth; only list nodes support itemWidth", "gameui: node %q of type %q does not support itemWidth", n.ID, effType))
+		}
+		if n.Loop {
+			return fail(loaderr.Errorf(fieldPath("loop"), "remove loop; only list nodes support loop", "gameui: node %q of type %q does not support loop", n.ID, effType))
+		}
 	}
 	for _, layer := range []struct {
 		name string
@@ -1579,11 +1691,11 @@ func nodeSupportsSizeMode(t ScreenNodeType) bool {
 }
 
 func nodeSupportsPadding(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar || t == NodeTextField
+	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar || t == NodeTextField || t == NodeList
 }
 
 func nodeSupportsSpacing(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeSpriteRow || t == NodePrompt || t == NodeActionBar
+	return t == NodeVBox || t == NodeHBox || t == NodeSpriteRow || t == NodePrompt || t == NodeActionBar || t == NodeList
 }
 
 func nodeSupportsText(t ScreenNodeType) bool {
@@ -1623,7 +1735,7 @@ func nodeSupportsBackground(t ScreenNodeType) bool {
 }
 
 func nodeSupportsCornerRadius(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar || t == NodeTextField
+	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar || t == NodeTextField || t == NodeList
 }
 
 func formatDeviceClasses(classes []DeviceClass) string {
@@ -1641,7 +1753,7 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle:
+	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList:
 		return true
 	default:
 		return false
@@ -1748,6 +1860,14 @@ func (doc *ScreenDoc) Clone() *ScreenDoc {
 		for i := range doc.Nodes {
 			out.Nodes[i] = cloneScreenNode(doc.Nodes[i])
 		}
+	}
+	if len(doc.itemDocs) > 0 {
+		out.itemDocs = make(map[string]*ScreenDoc, len(doc.itemDocs))
+		for k, v := range doc.itemDocs {
+			out.itemDocs[k] = v.Clone()
+		}
+	} else {
+		out.itemDocs = nil
 	}
 	return &out
 }

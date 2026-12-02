@@ -407,6 +407,19 @@ func (n *SpatialNavigator) Move(dir NavAction) bool {
 		}
 	}
 
+	// 1b. Virtualized ScrollList focus traversal (scrolls newly focused rows into view).
+	if sl := findScrollListFor(r.Child, cur); sl != nil {
+		if target, handled := sl.stepFocus(cur, dx, dy); handled {
+			if target != nil {
+				r.SetFocus(target)
+			}
+			if prev != r.focused && n.OnFocusChange != nil {
+				n.OnFocusChange(prev, r.focused)
+			}
+			return true
+		}
+	}
+
 	// 2. True 2D spatial navigation over laid-out widget centers and rects.
 	cb := cur.Bounds()
 	if cb.Size.Width <= 0 && cb.Size.Height <= 0 {
@@ -567,6 +580,18 @@ func (n *SpatialNavigator) DrawFocusRing(d *core.Drawing) {
 	}
 	radius := resolveRadius(0, th.CornerRadius)
 	d.Save()
+	if sl, ok := focused.(*ScrollList); ok {
+		if idx := sl.FocusedIndex(); idx >= 0 {
+			if rb := sl.ItemBounds(idx); rb.Size.Width > 0 && rb.Size.Height > 0 {
+				if cb, cr, clipped := sl.childClipBounds(); clipped {
+					d.ClipPath(rectPath(float32(cb.Origin.X), float32(cb.Origin.Y), float32(cb.Size.Width), float32(cb.Size.Height), cr), core.NonZero)
+				}
+				DrawFocusRing(d, rb, radius, style, &th)
+				d.Restore()
+				return
+			}
+		}
+	}
 	DrawFocusRing(d, focused.Bounds(), radius, style, &th)
 	d.Restore()
 }
@@ -728,6 +753,8 @@ func widgetNavOverrides(w Widget) NavOverrides {
 	case *Slider:
 		return v.Nav
 	case *List:
+		return v.Nav
+	case *ScrollList:
 		return v.Nav
 	case *Dropdown:
 		return v.Nav

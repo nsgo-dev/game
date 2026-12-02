@@ -1416,6 +1416,8 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 		return "Slider"
 	case gameui.NodeToggle:
 		return "Toggle"
+	case gameui.NodeList:
+		return "List"
 	case gameui.NodeContainer:
 		if len(n.DeviceClasses) > 0 {
 			parts := make([]string, len(n.DeviceClasses))

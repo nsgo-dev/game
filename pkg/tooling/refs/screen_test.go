@@ -397,3 +397,74 @@ strings:
 		t.Fatalf("locales/en.yaml not updated:\n%s", gotEn)
 	}
 }
+
+func TestScreenListItemFragmentRefsAndMove(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"game.yaml": "version: 1\nname: ListDemo\nid: dev.nsgo.listdemo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n",
+		"screens/parts/mail_item.screen.yaml": `version: 1
+name: mail_item
+designWidth: 380
+designHeight: 64
+nodes:
+  - id: subject
+    type: label
+    textKey: mail.subject
+`,
+		"screens/mailbox.screen.yaml": `# Mailbox screen
+version: 2
+name: mailbox
+designWidth: 640
+designHeight: 480
+nodes:
+  - id: mail
+    type: list
+    direction: vertical
+    item: screens/parts/mail_item.screen.yaml
+    itemHeight: 64
+    width: 380
+    height: 400
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proj, err := refs.Scan(os.DirFS(dir))
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(proj.Problems) != 0 {
+		t.Fatalf("Problems: %v", proj.Problems)
+	}
+	var foundItemRef bool
+	for _, r := range proj.Refs {
+		if r.File == "screens/mailbox.screen.yaml" && r.Field == refs.FieldScreen && r.Target == "screens/parts/mail_item.screen.yaml" {
+			foundItemRef = true
+		}
+	}
+	if !foundItemRef {
+		t.Fatalf("missing list item FieldScreen ref in %+v", proj.Refs)
+	}
+
+	movePlan, err := refs.PlanMove(os.DirFS(dir), "screens/parts/mail_item.screen.yaml", "screens/rows/inbox_row.screen.yaml")
+	if err != nil {
+		t.Fatalf("PlanMove list item: %v", err)
+	}
+	if err := movePlan.Apply(dir); err != nil {
+		t.Fatalf("Apply list item move: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "screens", "mailbox.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), "# Mailbox screen\n") || !strings.Contains(string(got), "item: screens/rows/inbox_row.screen.yaml\n") {
+		t.Fatalf("unexpected rewritten mailbox.screen.yaml:\n%s", got)
+	}
+}

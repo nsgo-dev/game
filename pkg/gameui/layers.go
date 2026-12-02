@@ -853,10 +853,10 @@ func (l *Layers) OnPointerMove(p core.Point) bool {
 	snapshot := slices.Clone(l.stack)
 	stopIdx := max(0, l.topModalIndex())
 
-	// Keep an active slider drag smooth even if the pointer passes over a non-modal overlay.
+	// Keep an active slider or ScrollList drag smooth even if the pointer passes over a non-modal overlay.
 	for i := len(snapshot) - 1; i >= stopIdx; i-- {
 		layer := snapshot[i]
-		if !layer.closed && !layer.closing && layer.root != nil && layer.root.dragging != nil {
+		if !layer.closed && !layer.closing && layer.root != nil && (layer.root.dragging != nil || layer.root.scrollDrag != nil) {
 			clearHoverIn(snapshot[:i])
 			return layer.onPointerMove(p)
 		}
@@ -880,6 +880,34 @@ func (l *Layers) OnPointerMove(p core.Point) bool {
 		}
 		if layer.opts.Modal {
 			clearHoverIn(snapshot[:i])
+			return true
+		}
+	}
+	return false
+}
+
+// OnWheel routes a mouse wheel or touchpad scroll event from top to bottom, stopping at the topmost modal layer.
+// Returns true if a ScrollList consumed the event or a modal layer blocked it.
+func (l *Layers) OnWheel(ev core.WheelEvent) bool {
+	if l == nil || len(l.stack) == 0 {
+		return false
+	}
+	snapshot := slices.Clone(l.stack)
+	for i := len(snapshot) - 1; i >= 0; i-- {
+		layer := snapshot[i]
+		if layer.closed {
+			continue
+		}
+		if layer.closing {
+			if layer.opts.Modal {
+				return true
+			}
+			continue
+		}
+		if layer.root != nil && layer.root.OnWheel(ev) {
+			return true
+		}
+		if layer.opts.Modal {
 			return true
 		}
 	}

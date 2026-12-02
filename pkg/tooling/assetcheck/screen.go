@@ -345,6 +345,10 @@ func (c *checker) checkScreen(p string) {
 					}
 				}
 			}
+			if n.Item != "" {
+				itemLine := min(yamlLine(&root, append(slices.Clip(np), "item")), lines)
+				c.fileRef(p, itemLine, proj, n.Item, "item")
+			}
 			switch n.Type {
 			case gameui.NodePrompt:
 				checkAction(n, n.Action, append(np, "action"))

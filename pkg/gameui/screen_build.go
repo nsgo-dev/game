@@ -3,7 +3,9 @@ package gameui
 import (
 	"fmt"
 	"maps"
+	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/input"
@@ -295,6 +297,8 @@ type BuiltScreen struct {
 	titleBar     core.Edges
 	anims        map[string]ScreenClip
 	animOrder    []string
+	listItems    map[string]string
+	buildOpts    ScreenBuildOptions
 }
 
 func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
@@ -402,6 +406,59 @@ func (s *BuiltScreen) Checked(id string) (bool, bool) {
 		return false, false
 	}
 	return w.Checked, true
+}
+
+// Instance constructs a fresh widget tree from a resolved list item screen fragment.
+// name may be a fragment path (such as "screens/parts/mail_item.screen.yaml"), the ID of a
+// list node in this screen (such as "mail"), the fragment's Name field, or the fragment's base
+// filename stem (such as "mail_item"). The returned Widget is a *ScreenCanvas whose Widget(id)
+// method looks up any node inside the instantiated fragment. Returns nil if no matching fragment exists.
+func (s *BuiltScreen) Instance(name string) Widget {
+	if s == nil || s.Doc == nil || name == "" || len(s.Doc.itemDocs) == 0 {
+		return nil
+	}
+	var itemDoc *ScreenDoc
+	if d, ok := s.Doc.itemDocs[name]; ok {
+		itemDoc = d
+	} else if itemPath, ok := s.listItems[name]; ok {
+		itemDoc = s.Doc.itemDocs[itemPath]
+	} else {
+		for _, p := range slices.Sorted(maps.Keys(s.Doc.itemDocs)) {
+			d := s.Doc.itemDocs[p]
+			if d != nil && d.Name == name {
+				itemDoc = d
+				break
+			}
+			base := path.Base(p)
+			stem := strings.TrimSuffix(strings.TrimSuffix(base, ".screen.yaml"), ".screen.yml")
+			if stem == name || base == name {
+				itemDoc = d
+				break
+			}
+		}
+	}
+	if itemDoc == nil {
+		return nil
+	}
+	return buildListItemInstance(itemDoc, s.buildOpts)
+}
+
+func buildListItemInstance(itemDoc *ScreenDoc, opts ScreenBuildOptions) Widget {
+	if itemDoc == nil {
+		return nil
+	}
+	itemOpts := opts
+	itemOpts.SafeArea = core.Edges{}
+	itemOpts.TitleBar = core.Edges{}
+	itemOpts.ViewportWidth = 0
+	itemOpts.ViewportHeight = 0
+	itemOpts.Animations = nil
+	itemOpts.OnEvent = nil
+	inst, err := buildScreen(itemDoc, itemOpts)
+	if err != nil || inst == nil || inst.Canvas == nil {
+		return nil
+	}
+	return inst.Canvas
 }
 
 // SetSafeArea updates the safe-area insets used by subsequent Layout and Draw calls without clearing any active title-bar inset.
@@ -639,10 +696,17 @@ func (s *BuiltScreen) StopAll() {
 	}
 }
 
-// Update advances every animation clip already playing on s when Update starts, by dt in deterministic name order.
+// Update advances every animation clip already playing on s when Update starts, by dt in deterministic name order,
+// and advances Root physics (ScrollList inertia/bounce and touch long-press detection).
 // Clips started from an OnEvent callback begin advancing on the next Update; clips stopped or replaced from OnEvent stop immediately.
 func (s *BuiltScreen) Update(dt time.Duration) {
-	if s == nil || dt <= 0 || len(s.animOrder) == 0 {
+	if s == nil || dt <= 0 {
+		return
+	}
+	if s.Root != nil {
+		s.Root.Update(dt)
+	}
+	if len(s.animOrder) == 0 {
 		return
 	}
 	type activeClip struct {
@@ -733,7 +797,10 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		toggleGroups: make(map[string][]*screenToggleEntry),
 		safeArea:     opts.SafeArea,
 		titleBar:     opts.TitleBar,
+		listItems:    make(map[string]string),
+		buildOpts:    opts,
 	}
+	canvas.nodes = built.Nodes
 
 	type focusEntry struct {
 		order  int
@@ -1181,6 +1248,34 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Height:       n.Height,
 				Hidden:       hidden,
 			}
+
+		case NodeList:
+			dir, _ := ParseScrollDirection(n.Direction)
+			sl := &ScrollList{
+				Direction:    dir,
+				Columns:      n.Columns,
+				ItemHeight:   n.ItemHeight,
+				ItemWidth:    n.ItemWidth,
+				Spacing:      n.Spacing,
+				Padding:      pad,
+				Loop:         n.Loop,
+				Selected:     -1,
+				Background:   bgColor,
+				CornerRadius: n.CornerRadius,
+				FocusOrder:   n.FocusOrder,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+			}
+			if n.Item != "" {
+				built.listItems[n.ID] = n.Item
+				if itemDoc := built.Doc.itemDocs[n.Item]; itemDoc != nil {
+					sl.NewItem = func() Widget {
+						return buildListItemInstance(itemDoc, built.buildOpts)
+					}
+				}
+			}
+			w = sl
 		}
 
 		if tr := WidgetTransform(w); tr != nil {
@@ -1299,7 +1394,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 }
 
 func isFocusableKind(t ScreenNodeType) bool {
-	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle
+	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList
 }
 
 // deviceClassFilter distinguishes an unrestricted node (restricted == false, shown on all devices)
@@ -1368,6 +1463,8 @@ func setWidgetHidden(w Widget, hidden bool) {
 		v.Hidden = hidden
 	case *List:
 		v.Hidden = hidden
+	case *ScrollList:
+		v.Hidden = hidden
 	case *ColorRect:
 		v.Hidden = hidden
 	case *SpriteRow:
@@ -1412,6 +1509,8 @@ func widgetHidden(w Widget) bool {
 	case *Spacer:
 		return v.Hidden
 	case *List:
+		return v.Hidden
+	case *ScrollList:
 		return v.Hidden
 	case *ColorRect:
 		return v.Hidden

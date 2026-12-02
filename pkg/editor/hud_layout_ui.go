@@ -2254,8 +2254,8 @@ func hudSizeAndLayoutSectionView(p theme.Palette, ed *Editor, doc *gameui.Screen
 		},
 	}
 
-	// Manual container spacing control for vbox / hbox / sprite_row.
-	if sel.Type == gameui.NodeVBox || sel.Type == gameui.NodeHBox || sel.Type == gameui.NodeSpriteRow {
+	// Manual container spacing control for vbox / hbox / sprite_row / list.
+	if sel.Type == gameui.NodeVBox || sel.Type == gameui.NodeHBox || sel.Type == gameui.NodeSpriteRow || sel.Type == gameui.NodeList {
 		rows = append(rows, core.View{
 			TestID: "hud-spacing-row",
 			Style: core.Style{
@@ -3280,6 +3280,60 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 			}
 			drawHUDNodeText(d, p, ed, n, txt, ed.previewColor(p.TextMuted), x, y, w, h, sc, overflow)
 		}
+
+	case gameui.NodeList:
+		fill := bg
+		if fill == 0 {
+			fill = ed.previewColor(ui.Alpha(p.TextPrimary, 0.05))
+		}
+		if radius == 0 {
+			radius = 4 * sc
+		}
+		d.SetFillColor(fill).BeginPath().RoundRect(x, y, w, h, radius).Fill()
+		d.SetStrokeColor(ed.previewColor(p.LineRaised)).SetLineWidth(max(float32(1), sc)).BeginPath().RoundRect(x, y, w, h, radius).Stroke()
+		d.Save()
+		d.ClipPath(new(core.Path).RoundRect(x, y, w, h, radius), core.NonZero)
+		cols := max(1, n.Columns)
+		gap := max(float32(2), n.Spacing*sc)
+		pad := 3 * sc
+		innerX, innerY := x+pad, y+pad
+		innerW, innerH := max(float32(0), w-2*pad), max(float32(0), h-2*pad)
+		cellFill := ed.previewColor(ui.Alpha(p.TextPrimary, 0.10))
+		if n.Direction == "horizontal" {
+			itemW := n.ItemWidth * sc
+			if itemW <= 0 {
+				itemW = max(float32(18), n.ItemHeight*sc)
+			}
+			if itemW <= 0 {
+				itemW = max(float32(24), innerW*0.3)
+			}
+			itemH := n.ItemHeight * sc
+			if itemH <= 0 {
+				itemH = max(float32(4), (innerH-gap*float32(cols-1))/float32(cols))
+			}
+			for cx := innerX; cx < innerX+innerW; cx += itemW + gap {
+				for lane := range cols {
+					cy := innerY + float32(lane)*(itemH+gap)
+					d.SetFillColor(cellFill).BeginPath().RoundRect(cx, cy, itemW, itemH, max(float32(1), 2*sc)).Fill()
+				}
+			}
+		} else {
+			itemH := n.ItemHeight * sc
+			if itemH <= 0 {
+				itemH = max(float32(14), 40*sc)
+			}
+			itemW := n.ItemWidth * sc
+			if itemW <= 0 {
+				itemW = max(float32(4), (innerW-gap*float32(cols-1))/float32(cols))
+			}
+			for cy := innerY; cy < innerY+innerH; cy += itemH + gap {
+				for lane := range cols {
+					cx := innerX + float32(lane)*(itemW+gap)
+					d.SetFillColor(cellFill).BeginPath().RoundRect(cx, cy, itemW, itemH, max(float32(1), 2*sc)).Fill()
+				}
+			}
+		}
+		d.Restore()
 	}
 }
 

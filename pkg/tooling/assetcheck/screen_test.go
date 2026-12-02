@@ -883,3 +883,77 @@ strings:
 		t.Fatalf("unexpected problem message: %q", msg)
 	}
 }
+
+func TestCheckScreenListItemFragment(t *testing.T) {
+	const gameHead = "version: 1\nname: ListCheck\nid: dev.nsgo.listcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n"
+	const rowFrag = `version: 1
+name: mail_item
+designWidth: 380
+designHeight: 64
+nodes:
+  - id: subject
+    type: label
+    anchor: center_left
+    width: 300
+    height: 24
+    textKey: mail.subject
+    textColor: '#ffffff'
+    background: '#1e293b'
+`
+	const validMail = `version: 2
+name: mailbox
+designWidth: 640
+designHeight: 480
+nodes:
+  - id: mail
+    type: list
+    anchor: center
+    direction: vertical
+    item: screens/parts/mail_item.screen.yaml
+    itemHeight: 64
+    width: 380
+    height: 320
+`
+	const enTable = "version: 1\nlocale: en\nstrings:\n  mail.subject: Hello\n"
+
+	// Valid list + existing item fragment passes.
+	cleanRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":                           {Data: []byte(gameHead)},
+		"screens/parts/mail_item.screen.yaml": {Data: []byte(rowFrag)},
+		"screens/mailbox.screen.yaml":         {Data: []byte(validMail)},
+		"locales/en.yaml":                     {Data: []byte(enTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(clean): %v", err)
+	}
+	if !cleanRep.OK() {
+		t.Fatalf("expected clean report for list screen, got:\n%v", cleanRep.Problems)
+	}
+
+	// Missing item fragment is reported at the item: line.
+	missingRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":                   {Data: []byte(gameHead)},
+		"screens/mailbox.screen.yaml": {Data: []byte(validMail)},
+		"locales/en.yaml":             {Data: []byte(enTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(missing item): %v", err)
+	}
+	if len(missingRep.Problems) != 1 || missingRep.Problems[0].File != "screens/mailbox.screen.yaml" || missingRep.Problems[0].Line != 10 || !strings.Contains(missingRep.Problems[0].Message, "not found") {
+		t.Fatalf("expected single missing item problem at line 10, got:\n%v", missingRep.Problems)
+	}
+
+	// Broken item fragment fails check.
+	brokenRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":                           {Data: []byte(gameHead)},
+		"screens/parts/mail_item.screen.yaml": {Data: []byte("version: 1\ndesignWidth: 0\ndesignHeight: 64\n")},
+		"screens/mailbox.screen.yaml":         {Data: []byte(validMail)},
+		"locales/en.yaml":                     {Data: []byte(enTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(broken item): %v", err)
+	}
+	if brokenRep.OK() {
+		t.Fatal("expected broken item fragment to report problems")
+	}
+}

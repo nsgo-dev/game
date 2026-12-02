@@ -47,6 +47,7 @@ type Root struct {
 	hovered      Widget
 	pressed      Widget
 	dragging     *Slider
+	scrollDrag   *ScrollList
 	hasFocus     bool
 	inputBridge  *nativeInputBridge
 	layers       *Layers
@@ -123,6 +124,10 @@ func (r *Root) Layout(bounds core.Bounds) {
 		r.hovered = nil
 		r.pressed = nil
 		r.dragging = nil
+		if r.scrollDrag != nil {
+			r.scrollDrag.cancelDrag()
+			r.scrollDrag = nil
+		}
 		r.hasFocus = false
 		r.notifyFocusChange(prev, nil)
 		return
@@ -215,6 +220,18 @@ func (r *Root) DrawWithViewport(d *core.Drawing, vp Viewport) {
 	r.Viewport = prev
 }
 
+type childClipper interface {
+	childClipBounds() (bounds core.Bounds, cornerRadius float32, ok bool)
+}
+
+type clippedOverlayDrawer interface {
+	drawClippedOverlay(d *core.Drawing, theme *Theme, state WidgetState)
+}
+
+type overlayDrawer interface {
+	drawOverlay(d *core.Drawing, theme *Theme, state WidgetState)
+}
+
 func (r *Root) drawWidget(d *core.Drawing, w Widget, theme *Theme, parentAlpha float32) {
 	if w == nil || w.spec().Hidden || parentAlpha <= 0 {
 		return
@@ -240,9 +257,28 @@ func (r *Root) drawWidget(d *core.Drawing, w Widget, theme *Theme, parentAlpha f
 			d.SetAlpha(alpha)
 		}
 	}
-	w.draw(d, theme, r.StateOf(w))
-	for _, c := range w.childWidgets() {
+	state := r.StateOf(w)
+	w.draw(d, theme, state)
+	children := w.childWidgets()
+	clipped := false
+	if cl, ok := w.(childClipper); ok {
+		if cb, cr, want := cl.childClipBounds(); want {
+			d.Save()
+			d.ClipPath(rectPath(float32(cb.Origin.X), float32(cb.Origin.Y), float32(cb.Size.Width), float32(cb.Size.Height), cr), core.NonZero)
+			clipped = true
+		}
+	}
+	for _, c := range children {
 		r.drawWidget(d, c, theme, alpha)
+	}
+	if clipped {
+		if cov, ok := w.(clippedOverlayDrawer); ok {
+			cov.drawClippedOverlay(d, theme, state)
+		}
+		d.Restore()
+	}
+	if ov, ok := w.(overlayDrawer); ok {
+		ov.drawOverlay(d, theme, state)
 	}
 	if saved {
 		d.Restore()
@@ -274,6 +310,8 @@ func isDisabled(w Widget) bool {
 	case *Slider:
 		return v.Disabled
 	case *List:
+		return v.Disabled
+	case *ScrollList:
 		return v.Disabled
 	case *Dropdown:
 		return v.Disabled
@@ -547,22 +585,63 @@ func (r *Root) OnTouch(ev core.TouchEvent) bool {
 	}
 }
 
-// Update advances touch long-press detection for context menus. Returns true if a long-press triggered.
+// Update advances touch long-press detection for context menus and inertial/edge-bounce
+// physics on any active ScrollList widgets. Returns true if a long-press triggered or a scroll list moved.
 func (r *Root) Update(dt time.Duration) bool {
 	if r == nil || dt <= 0 {
 		return false
 	}
+	changed := false
 	if r.hasActiveTouch && !r.touchMoved && !r.touchLongPressChecked {
 		r.touchElapsed += dt
 		if r.touchElapsed >= r.effectiveLongPressDuration() {
 			r.touchLongPressChecked = true
 			if r.OnContextMenu(r.touchCurPos) {
 				r.touchLongPressed = true
-				return true
+				changed = true
 			}
 		}
 	}
-	return false
+	if r.Child != nil && updateScrollLists(r.Child, dt) {
+		changed = true
+	}
+	return changed
+}
+
+// OnWheel routes a mouse wheel or touchpad scroll event to the deepest visible enabled ScrollList under ev.Position.
+// Returns true if the event was consumed.
+func (r *Root) OnWheel(ev core.WheelEvent) bool {
+	if r == nil || r.Child == nil {
+		return false
+	}
+	if r.popupOpen() {
+		return r.popup.opts.Modal
+	}
+	if r.oskOpen() {
+		return true
+	}
+	vp, ok := r.mapPoint(ev.Position)
+	if !ok {
+		return false
+	}
+	sl, _ := scrollListAt(r.Child, vp)
+	if sl == nil {
+		return false
+	}
+	mapped := ev
+	mapped.Position = vp
+	if r.Viewport != nil {
+		sx, sy := r.Viewport.ScaleXY()
+		if sx > 0 {
+			mapped.Delta.X = core.Points(float32(ev.Delta.X) / sx)
+			mapped.Velocity.X = core.Points(float32(ev.Velocity.X) / sx)
+		}
+		if sy > 0 {
+			mapped.Delta.Y = core.Points(float32(ev.Delta.Y) / sy)
+			mapped.Velocity.Y = core.Points(float32(ev.Velocity.Y) / sy)
+		}
+	}
+	return sl.OnWheel(mapped)
 }
 
 func (r *Root) effectiveLocale() string {
@@ -663,6 +742,18 @@ func (r *Root) notifyFocusChange(prev, next Widget) {
 		nextTF.attachRoot(r)
 		nextTF.fireFocus()
 	}
+	if next != nil && r.Child != nil {
+		if sl := findScrollListFor(r.Child, next); sl != nil {
+			if next == sl {
+				sl.onReceiveFocus(false)
+			} else if slotIdx, ok := sl.slotForWidget(next); ok {
+				idx := sl.active[slotIdx].logicalIdx
+				sl.focusedIndex = idx
+				sl.hasFocusedIdx = true
+				sl.ScrollTo(idx, ScrollNearest)
+			}
+		}
+	}
 	r.syncInputBridge()
 }
 
@@ -757,6 +848,10 @@ func (r *Root) isInFocusables(target Widget) bool {
 
 func collectFocusables(w Widget, out *[]Widget) {
 	if w == nil || w.spec().Hidden {
+		return
+	}
+	if sl, ok := w.(*ScrollList); ok {
+		sl.collectVisibleFocusables(out)
 		return
 	}
 	if w.focusable() {
@@ -887,6 +982,14 @@ func (r *Root) MoveFocus(dx, dy int) bool {
 			return r.SetFocus(target)
 		}
 	}
+	if sl := findScrollListFor(r.Child, cur); sl != nil {
+		if target, handled := sl.stepFocus(cur, dx, dy); handled {
+			if target != nil {
+				r.SetFocus(target)
+			}
+			return true
+		}
+	}
 
 	cb := cur.Bounds()
 	if cb.Size.Width <= 0 && cb.Size.Height <= 0 {
@@ -926,7 +1029,20 @@ func (r *Root) Activate() bool {
 		r.focusNativeInput()
 		return true
 	}
-	return activateWidget(r.focused)
+	activated := activateWidget(r.focused)
+	if r.Child != nil {
+		if sl := findScrollListFor(r.Child, r.focused); sl != nil && Widget(sl) != r.focused {
+			if slotIdx, ok := sl.slotForWidget(r.focused); ok {
+				idx := sl.active[slotIdx].logicalIdx
+				sl.focusedIndex = idx
+				sl.hasFocusedIdx = true
+				if sl.OnSelect != nil && sl.Select(idx) {
+					activated = true
+				}
+			}
+		}
+	}
+	return activated
 }
 
 func activateWidget(w Widget) bool {
@@ -964,6 +1080,20 @@ func activateWidget(w Widget) bool {
 		if idx < 0 || idx >= len(v.Items) {
 			idx = 0
 		}
+		return v.Select(idx)
+	case *ScrollList:
+		if v.Disabled || v.ItemCount <= 0 {
+			return false
+		}
+		idx := v.FocusedIndex()
+		if idx < 0 {
+			idx = v.Selected
+		}
+		if idx < 0 || idx >= v.ItemCount {
+			idx = 0
+		}
+		v.focusedIndex = idx
+		v.hasFocusedIdx = true
 		return v.Select(idx)
 	case *Dropdown:
 		return v.toggleOpen()
@@ -1015,6 +1145,25 @@ func (r *Root) Adjust(delta float32) bool {
 			}
 		}
 		return v.Select(v.Selected + step)
+	case *ScrollList:
+		if v.Disabled || v.ItemCount <= 0 {
+			return false
+		}
+		step := int(delta)
+		if step == 0 {
+			if delta > 0 {
+				step = 1
+			} else {
+				step = -1
+			}
+		}
+		cur := v.FocusedIndex()
+		if cur < 0 {
+			cur = v.Selected
+		}
+		next := cur + step
+		v.SetFocusedIndex(next)
+		return v.Select(v.FocusedIndex())
 	default:
 		return false
 	}
@@ -1150,6 +1299,10 @@ func (r *Root) clearPointerState() {
 	r.hovered = nil
 	r.pressed = nil
 	r.dragging = nil
+	if r.scrollDrag != nil {
+		r.scrollDrag.cancelDrag()
+		r.scrollDrag = nil
+	}
 }
 
 // HitTest returns the topmost enabled, focusable widget containing p, or nil.
@@ -1188,9 +1341,17 @@ func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
 		local = inv
 	}
 	children := w.childWidgets()
-	for i := len(children) - 1; i >= 0; i-- {
-		if hit, pt := hitTestWidget(children[i], local); hit != nil {
-			return hit, pt
+	skipChildren := false
+	if cl, ok := w.(childClipper); ok {
+		if cb, _, want := cl.childClipBounds(); want && !cb.Contains(local) {
+			skipChildren = true
+		}
+	}
+	if !skipChildren {
+		for i := len(children) - 1; i >= 0; i-- {
+			if hit, pt := hitTestWidget(children[i], local); hit != nil {
+				return hit, pt
+			}
 		}
 	}
 	if w.focusable() {
@@ -1249,6 +1410,16 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 		}
 		return true
 	}
+	if r.scrollDrag != nil {
+		if pt, mapped := mapPointToWidget(r.Child, r.scrollDrag, vp); mapped {
+			if r.scrollDrag.updateDrag(pt) {
+				clearListPress(r.pressed)
+				r.pressed = nil
+				r.hovered = r.scrollDrag
+				return true
+			}
+		}
+	}
 	if !ok {
 		clearListHover(r.hovered)
 		r.hovered = nil
@@ -1288,6 +1459,10 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 	r.syncFocusables()
 	vp, ok := r.mapPoint(p)
 	clearListPress(r.pressed)
+	if r.scrollDrag != nil {
+		r.scrollDrag.cancelDrag()
+		r.scrollDrag = nil
+	}
 	if !ok {
 		clearListHover(r.hovered)
 		r.hovered = nil
@@ -1299,6 +1474,19 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 		return false
 	}
 	hit, localPt := r.hitTestAt(vp)
+	var sl *ScrollList
+	var slLocal core.Point
+	if r.Child != nil {
+		sl, slLocal = scrollListAt(r.Child, vp)
+	}
+	if sl != nil {
+		sl.beginDrag(slLocal)
+		r.scrollDrag = sl
+		if hit == nil {
+			hit = sl
+			localPt = slLocal
+		}
+	}
 	if r.hovered != hit {
 		clearListHover(r.hovered)
 	}
@@ -1310,6 +1498,12 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 			r.ClearFocus()
 		}
 		return false
+	}
+	if hit == sl {
+		if idx := sl.ItemAt(slLocal); idx >= 0 {
+			sl.focusedIndex = idx
+			sl.hasFocusedIdx = true
+		}
 	}
 	r.SetFocus(hit)
 	switch w := hit.(type) {
@@ -1343,6 +1537,7 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 	vp, ok := r.mapPoint(p)
 	wasPressed := r.pressed
 	wasDragging := r.dragging
+	wasScrollDrag := r.scrollDrag
 	var pressedListIdx int
 	if l, isList := wasPressed.(*List); isList {
 		pressedListIdx = l.pressedOne - 1
@@ -1350,6 +1545,47 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 	}
 	r.pressed = nil
 	r.dragging = nil
+	r.scrollDrag = nil
+
+	if wasScrollDrag != nil {
+		slLocal := vp
+		if pt, mapped := mapPointToWidget(r.Child, wasScrollDrag, vp); mapped {
+			slLocal = pt
+		}
+		wasDragged, tappedIdx := wasScrollDrag.endDrag(slLocal)
+		if wasDragged {
+			if !ok {
+				clearListHover(r.hovered)
+				r.hovered = nil
+			}
+			return true
+		}
+		if ok {
+			hit, _ := r.hitTestAt(vp)
+			if r.hovered != hit {
+				clearListHover(r.hovered)
+			}
+			r.hovered = hit
+			if wasPressed != nil && wasPressed != Widget(wasScrollDrag) && wasPressed == hit {
+				activateWidget(wasPressed)
+				if tappedIdx >= 0 {
+					wasScrollDrag.focusedIndex = tappedIdx
+					wasScrollDrag.hasFocusedIdx = true
+					if wasScrollDrag.OnSelect != nil {
+						wasScrollDrag.Select(tappedIdx)
+					}
+				}
+				return true
+			}
+			if tappedIdx >= 0 {
+				wasScrollDrag.focusedIndex = tappedIdx
+				wasScrollDrag.hasFocusedIdx = true
+				wasScrollDrag.Select(tappedIdx)
+				return true
+			}
+		}
+		return true
+	}
 
 	if !ok {
 		clearListHover(r.hovered)
@@ -1423,6 +1659,15 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 		return false
 	}
 	hit, localPt := r.hitTestAt(vp)
+	var sl *ScrollList
+	var slLocal core.Point
+	if r.Child != nil {
+		sl, slLocal = scrollListAt(r.Child, vp)
+	}
+	if hit == nil && sl != nil {
+		hit = sl
+		localPt = slLocal
+	}
 	if hit == nil {
 		if _, isText := r.focused.(textInputWidget); isText {
 			r.ClearFocus()
@@ -1440,12 +1685,29 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 			return w.Select(idx)
 		}
 		return activateWidget(w)
+	case *ScrollList:
+		if idx := w.ItemAt(localPt); idx >= 0 {
+			w.focusedIndex = idx
+			w.hasFocusedIdx = true
+			return w.Select(idx)
+		}
+		return activateWidget(w)
 	case textInputWidget:
 		th := r.theme()
 		w.placeCaretAt(localPt, &th)
 		r.focusNativeInput()
 		return true
 	default:
-		return activateWidget(hit)
+		activated := activateWidget(hit)
+		if sl != nil && Widget(sl) != hit {
+			if idx := sl.ItemAt(slLocal); idx >= 0 {
+				sl.focusedIndex = idx
+				sl.hasFocusedIdx = true
+				if sl.OnSelect != nil && sl.Select(idx) {
+					activated = true
+				}
+			}
+		}
+		return activated
 	}
 }
