@@ -153,6 +153,8 @@ type RemoteConfig struct {
 	onError         func(error)
 
 	mu                  sync.RWMutex
+	cacheMu             sync.Mutex
+	cacheSeq            uint64
 	exposureMu          sync.Mutex
 	identity            remoteconfig.Identity
 	schedule            *schedule.Schedule
@@ -256,6 +258,9 @@ func NewRemoteConfig(opts RemoteConfigOptions) (*RemoteConfig, error) {
 			Now:      now().UTC(),
 			Schedule: opts.Schedule,
 		})
+		if defaultsDoc.Serial > 0 {
+			rc.highestSerial = defaultsDoc.Serial
+		}
 	} else {
 		rc.defaultResult = &remoteconfig.Result{Values: make(map[string]remoteconfig.ResolvedValue)}
 	}
@@ -391,9 +396,11 @@ func (rc *RemoteConfig) Fetch(ctx context.Context) (bool, error) {
 		rc.etag = respETag
 		rc.pending = &stagedConfig{response: sr, serial: sr.Serial}
 		rc.pendingReeval = false
+		rc.cacheSeq++
+		cacheSeq := rc.cacheSeq
 		rc.mu.Unlock()
 
-		rc.saveCache(remoteConfigCache{
+		rc.saveCache(cacheSeq, remoteConfigCache{
 			Version:  RemoteConfigCacheVersion,
 			ETag:     respETag,
 			Serial:   sr.Serial,
@@ -439,9 +446,11 @@ func (rc *RemoteConfig) Fetch(ctx context.Context) (bool, error) {
 	rc.etag = respETag
 	rc.pending = &stagedConfig{doc: doc, serial: doc.Serial}
 	rc.pendingReeval = false
+	rc.cacheSeq++
+	cacheSeq := rc.cacheSeq
 	rc.mu.Unlock()
 
-	rc.saveCache(remoteConfigCache{
+	rc.saveCache(cacheSeq, remoteConfigCache{
 		Version:  RemoteConfigCacheVersion,
 		ETag:     respETag,
 		Serial:   doc.Serial,
@@ -759,6 +768,10 @@ func (rc *RemoteConfig) loadCache() {
 			rc.reportError(err)
 			return
 		}
+		if rc.highestSerial > 0 && doc.Serial < rc.highestSerial {
+			rc.reportError(fmt.Errorf("%w: cached serial %d < defaults %d", remoteconfig.ErrRollback, doc.Serial, rc.highestSerial))
+			return
+		}
 		canonical, err := remoteconfig.CanonicalBytes(doc)
 		if err != nil {
 			rc.reportError(err)
@@ -771,7 +784,7 @@ func (rc *RemoteConfig) loadCache() {
 		rc.activeDoc = doc
 		rc.active = rc.mergeWithDefaults(evaluated)
 		rc.etag = c.ETag
-		if doc.Serial > rc.highestSerial {
+		if doc.Serial >= rc.highestSerial && doc.Serial > 0 {
 			rc.highestSerial = doc.Serial
 			rc.highestSerialDigest = sha256.Sum256(canonical)
 			rc.hasSerialDigest = true
@@ -787,6 +800,10 @@ func (rc *RemoteConfig) loadCache() {
 		}
 		if err := remoteconfig.VerifyResponse(sr, rc.publicKeys...); err != nil {
 			rc.reportError(err)
+			return
+		}
+		if rc.highestSerial > 0 && sr.Serial < rc.highestSerial {
+			rc.reportError(fmt.Errorf("%w: cached serial %d < defaults %d", remoteconfig.ErrRollback, sr.Serial, rc.highestSerial))
 			return
 		}
 		rc.activeResp = sr
@@ -821,13 +838,21 @@ func (rc *RemoteConfig) readCacheBytes() ([]byte, bool) {
 	return nil, false
 }
 
-func (rc *RemoteConfig) saveCache(c remoteConfigCache) {
+func (rc *RemoteConfig) saveCache(seq uint64, c remoteConfigCache) {
 	if rc.cachePath == "" && !rc.hasStorage {
 		return
 	}
 	data, err := json.Marshal(c)
 	if err != nil {
 		rc.reportError(err)
+		return
+	}
+	rc.cacheMu.Lock()
+	defer rc.cacheMu.Unlock()
+	rc.mu.RLock()
+	latest := rc.cacheSeq
+	rc.mu.RUnlock()
+	if seq != latest {
 		return
 	}
 	if rc.cachePath != "" {

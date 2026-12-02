@@ -496,3 +496,120 @@ func TestRemoteConfigCacheExamplesOnFormatsPage(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteConfigDefaultsSerialPreventsStaleCacheAndRollback(t *testing.T) {
+	pub, priv := mustGenRCKey(t)
+
+	// Older serial 2 cached on disk from a previous app version.
+	oldSigned, err := remoteconfig.SignBytes([]byte("version: 1\nserial: 2\nkeys:\n  - name: price\n    type: int\n    default: 99\n"), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stale serial 4 returned by a lagging CDN.
+	staleSigned, err := remoteconfig.SignBytes([]byte("version: 1\nserial: 4\nkeys:\n  - name: price\n    type: int\n    default: 150\n"), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cachePath := filepath.Join(t.TempDir(), "rc.cache.json")
+	srv1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(oldSigned)
+	}))
+	oldRC, err := NewRemoteConfig(RemoteConfigOptions{
+		Endpoint:   srv1.URL,
+		PublicKeys: []ed25519.PublicKey{pub},
+		CachePath:  cachePath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldRC.FetchAndActivate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv1.Close()
+
+	// App ships an update with embedded defaults at serial 5.
+	defaultsYAML := []byte("version: 1\nserial: 5\nkeys:\n  - name: price\n    type: int\n    default: 500\n")
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(staleSigned)
+	}))
+	defer srv2.Close()
+
+	var cacheErr error
+	rc, err := NewRemoteConfig(RemoteConfigOptions{
+		Endpoint:     srv2.URL,
+		PublicKeys:   []ed25519.PublicKey{pub},
+		DefaultsYAML: defaultsYAML,
+		CachePath:    cachePath,
+		OnError:      func(err error) { cacheErr = err },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(cacheErr, remoteconfig.ErrRollback) {
+		t.Fatalf("stale cache error = %v, want ErrRollback", cacheErr)
+	}
+	if rc.Int("price") != 500 || rc.Serial() != 5 {
+		t.Fatalf("stale cache overrode newer defaults: price=%d serial=%d", rc.Int("price"), rc.Serial())
+	}
+	if _, err := rc.Fetch(context.Background()); !errors.Is(err, remoteconfig.ErrRollback) {
+		t.Fatalf("stale fetch err = %v, want ErrRollback", err)
+	}
+	if rc.Int("price") != 500 || rc.HasPending() {
+		t.Fatalf("stale fetch mutated state: price=%d pending=%v", rc.Int("price"), rc.HasPending())
+	}
+}
+
+func TestRemoteConfigConcurrentFetchAndActivate(t *testing.T) {
+	pub, priv := mustGenRCKey(t)
+	var serial atomic.Int64
+	serial.Store(1)
+
+	v1, err := remoteconfig.SignBytes([]byte("version: 1\nserial: 1\nkeys:\n  - name: price\n    type: int\n    default: 100\n"), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := remoteconfig.SignBytes([]byte("version: 1\nserial: 2\nkeys:\n  - name: price\n    type: int\n    default: 200\n"), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if serial.Add(1)%2 == 0 {
+			_, _ = w.Write(v1)
+			return
+		}
+		_, _ = w.Write(v2)
+	}))
+	defer srv.Close()
+
+	cachePath := filepath.Join(t.TempDir(), "concurrent.cache.json")
+	rc, err := NewRemoteConfig(RemoteConfigOptions{
+		Endpoint:   srv.URL,
+		PublicKeys: []ed25519.PublicKey{pub},
+		CachePath:  cachePath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for range 15 {
+				switch id % 3 {
+				case 0:
+					_, _ = rc.Fetch(context.Background())
+				case 1:
+					_ = rc.Activate()
+				default:
+					_ = rc.Int("price")
+					_ = rc.Serial()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}

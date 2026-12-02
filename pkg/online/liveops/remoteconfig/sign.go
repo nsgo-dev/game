@@ -157,20 +157,20 @@ func verifyPayload(domain string, payload []byte, signature string, keys []ed255
 	if err != nil {
 		return err
 	}
-	var pub ed25519.PublicKey
+	msg := domainMessage(domain, payload)
+	matchedKeyID := false
 	for _, k := range keys {
 		if len(k) == ed25519.PublicKeySize && authtoken.KeyID(k) == keyID {
-			pub = k
-			break
+			matchedKeyID = true
+			if ed25519.Verify(k, msg, sigBytes) {
+				return nil
+			}
 		}
 	}
-	if pub == nil {
+	if !matchedKeyID {
 		return fmt.Errorf("%w: unknown key id %q", ErrInvalidSignature, keyID)
 	}
-	if !ed25519.Verify(pub, domainMessage(domain, payload), sigBytes) {
-		return ErrInvalidSignature
-	}
-	return nil
+	return ErrInvalidSignature
 }
 
 const (
