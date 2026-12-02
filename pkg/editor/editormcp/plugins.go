@@ -230,8 +230,11 @@ func runPluginObjectOrComponentContextAction(
 	ca editor.ContextAction,
 	argID, argComponent string,
 ) (*Result, error) {
-	if ca.Target == editor.TargetComponent && strings.TrimSpace(argComponent) == "" {
-		return nil, fmt.Errorf("%s: component must not be empty", fullName)
+	if ca.Target == editor.TargetComponent {
+		argComponent = strings.TrimSpace(argComponent)
+		if argComponent == "" {
+			return nil, fmt.Errorf("%s: component must not be empty", fullName)
+		}
 	}
 	isRead := ca.Action == editor.AgentRead
 	var resolved objectTarget
@@ -257,6 +260,7 @@ func runPluginObjectOrComponentContextAction(
 	var (
 		ref       editor.ContextRef
 		sceneFile string
+		deleted   bool
 	)
 	err := c.Editor(ctx, func(ed *editor.Editor) error {
 		if ed == nil || !ed.PluginEnabled(pluginName) {
@@ -326,14 +330,25 @@ func runPluginObjectOrComponentContextAction(
 				defer ed.EndAgentStep()
 			}
 		}
-		return ca.Run(ed, ref)
+		if err := ca.Run(ed, ref); err != nil {
+			return err
+		}
+		if ca.Action == editor.AgentDelete {
+			afterObj, _ := ed.FindResolvedObject(id)
+			deleted = afterObj == nil
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", fullName, err)
 	}
 	committed = true
 	if !isRead && c.taskID != "" {
-		c.s.recordTaskObjectChange(c.taskID, sceneFile, ref.ObjectID, "changed", title+" "+ref.ObjectID)
+		kind := "changed"
+		if deleted {
+			kind = "removed"
+		}
+		c.s.recordTaskObjectChange(c.taskID, sceneFile, ref.ObjectID, kind, title+" "+ref.ObjectID)
 	}
 	if ca.Target == editor.TargetComponent {
 		return &Result{
@@ -392,6 +407,9 @@ func runPluginFileContextAction(
 			}
 			filePath = resolved
 		}
+		if filePath == "" {
+			return errors.New("path must not be empty")
+		}
 		ref = editor.ContextRef{File: filePath}
 		if ca.Applies != nil && !ca.Applies(ed, ref) {
 			return fmt.Errorf("context action %s does not apply to %q", fullName, filePath)
@@ -421,18 +439,23 @@ func runPluginLayerContextAction(
 ) (*Result, error) {
 	isRead := ca.Action == editor.AgentRead
 	committed := false
+	layerName := strings.TrimSpace(argLayer)
 	if !isRead && !c.onEditor {
-		var layerName string
 		if err := c.Editor(ctx, func(ed *editor.Editor) error {
 			if ed == nil || !ed.PluginEnabled(pluginName) {
 				return fmt.Errorf("editormcp: plugin %q is not enabled", pluginName)
 			}
-			layerName = strings.TrimSpace(argLayer)
+			if ed.Doc == nil {
+				return errors.New("no scene open")
+			}
 			if layerName == "" {
 				layerName = ed.ActiveLayer
 			}
 			if layerName == "" {
 				return errors.New("no layer was given and no layer is active")
+			}
+			if !slices.ContainsFunc(ed.Layers(), func(l editor.LayerInfo) bool { return l.Name == layerName }) {
+				return fmt.Errorf("layer %q not found", layerName)
 			}
 			return nil
 		}); err != nil {
@@ -459,7 +482,6 @@ func runPluginLayerContextAction(
 		if !isRead && ed.Playing() {
 			return editor.ErrPlaying
 		}
-		layerName := strings.TrimSpace(argLayer)
 		if layerName == "" {
 			layerName = ed.ActiveLayer
 		}

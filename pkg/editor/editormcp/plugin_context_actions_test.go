@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -391,5 +393,177 @@ func TestPluginContextActionsAutomationSync(t *testing.T) {
 	app.Settle()
 	if _, err := callAuto("plugin.autokit.ping_layer", json.RawMessage(`{"layer":"actors"}`)); err == nil {
 		t.Fatal("disabled plugin context action remained in automation")
+	}
+}
+
+func TestPluginContextActionsPathTraversalLayerHoldAndDeleteReview(t *testing.T) {
+	f := openFixture(t)
+	var fileRuns int
+	var layerRenamed string
+	if err := f.ed.RegisterPlugin(editor.Plugin{
+		Name: "edgekit",
+		API:  gameplugin.APIVersion,
+		ContextActions: []editor.ContextAction{
+			{
+				ID:     "read_file",
+				Label:  "Read File",
+				Target: editor.TargetFile,
+				Action: editor.AgentRead,
+				Run: func(_ *editor.Editor, _ editor.ContextRef) error {
+					fileRuns++
+					return nil
+				},
+			},
+			{
+				ID:     "edit_file",
+				Label:  "Edit File",
+				Target: editor.TargetFile,
+				Action: editor.AgentEdit,
+				Run: func(_ *editor.Editor, _ editor.ContextRef) error {
+					fileRuns++
+					return nil
+				},
+			},
+			{
+				ID:     "edit_comp",
+				Label:  "Edit Comp",
+				Target: editor.TargetComponent,
+				Action: editor.AgentEdit,
+				Run: func(ed *editor.Editor, ref editor.ContextRef) error {
+					return ed.SetComponentField(ref.ObjectID, ref.Component, "speed", 77.0)
+				},
+			},
+			{
+				ID:     "rename_layer",
+				Label:  "Rename Layer",
+				Target: editor.TargetLayer,
+				Action: editor.AgentEdit,
+				Run: func(ed *editor.Editor, ref editor.ContextRef) error {
+					layerRenamed = ref.Layer
+					return ed.RenameLayer(ref.Layer, ref.Layer+"_held")
+				},
+			},
+			{
+				ID:     "delete_obj",
+				Label:  "Delete Object",
+				Target: editor.TargetObject,
+				Action: editor.AgentDelete,
+				Run: func(ed *editor.Editor, ref editor.ContextRef) error {
+					return ed.DeleteObject(ref.ObjectID)
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ed.SelectPermissionProfile(editor.PermissionProfileAutonomous); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ed.SetPluginEnabled("edgekit", true); err != nil {
+		t.Fatal(err)
+	}
+
+	var s *editormcp.Server
+	f.ed.RunHeadless(func() {
+		s = editormcp.New(f.ed, editormcp.Options{})
+		if err := f.ed.SetMCPToolEnabled("plugin.edgekit.delete_obj", true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Cleanup(func() {
+		f.ed.RunHeadless(func() { _ = s.Close() })
+	})
+	cs := connect(t, s, nil)
+
+	// 1. TargetFile rejects traversal, absolute paths, and "." on both AgentRead and AgentEdit.
+	for _, bad := range []string{"../game.yaml", "/etc/passwd", "."} {
+		for _, tool := range []string{"plugin.edgekit.read_file", "plugin.edgekit.edit_file"} {
+			res := call(t, cs, tool, map[string]any{"path": bad})
+			if !res.IsError {
+				t.Fatalf("%s(%q) unexpectedly succeeded", tool, bad)
+			}
+		}
+	}
+	if fileRuns != 0 {
+		t.Fatalf("fileRuns = %d, want 0 after rejected paths", fileRuns)
+	}
+
+	// 2. TargetComponent rejects whitespace-only component and trims surrounding whitespace.
+	res := call(t, cs, "plugin.edgekit.edit_comp", map[string]any{"id": "hero", "component": "   "})
+	if !res.IsError || !strings.Contains(text(res), "component must not be empty") {
+		t.Fatalf("whitespace component = %q (err=%v), want empty refusal", text(res), res.IsError)
+	}
+	mustOK(t, call(t, cs, "plugin.edgekit.edit_comp", map[string]any{"id": "hero", "component": " body "}))
+	if v, ok := f.ed.ComponentField("hero", "body", "speed"); !ok || v != 77.0 {
+		t.Fatalf("hero body.speed = %v (%v), want 77", v, ok)
+	}
+	f.ed.RunHeadless(func() { f.ed.Undo() })
+
+	// 3. TargetLayer resolves ActiveLayer once before acquiring hold even if ActiveLayer changes while blocked.
+	if _, err := f.ed.SubmitTask(editor.TaskRequest{ID: "t1", Number: 1, Title: "Task 1", StartMode: editor.TaskStartParallel}); err != nil {
+		t.Fatalf("SubmitTask t1: %v", err)
+	}
+	c1 := connectTaskClient(t, s, "t1")
+	f.ed.RunHeadless(func() { f.ed.SetActiveLayer("actors") })
+	mustOK(t, call(t, c1, "plugin.edgekit.rename_layer", map[string]any{}))
+	if held := s.HeldObjects(); held["layer:actors"] != "t1" {
+		t.Fatalf("t1 does not hold layer:actors: %+v", held)
+	}
+	f.ed.RunHeadless(func() {
+		f.ed.Undo()
+		f.ed.SetActiveLayer("actors")
+	})
+
+	s.SetHoldWaitTimeout(3 * time.Second)
+	var (
+		mu      sync.Mutex
+		blocked []string
+	)
+	s.SetHoldBlockedHook(func(_, objectID, _ string) {
+		mu.Lock()
+		blocked = append(blocked, objectID)
+		mu.Unlock()
+		_ = s.Editor(context.Background(), func(ed *editor.Editor) error {
+			ed.SetActiveLayer("props")
+			return nil
+		})
+		s.ReleaseTaskHolds("t1")
+	})
+
+	mustOK(t, call(t, cs, "plugin.edgekit.rename_layer", map[string]any{}))
+	mu.Lock()
+	gotBlocked := append([]string(nil), blocked...)
+	mu.Unlock()
+	if len(gotBlocked) == 0 || gotBlocked[0] != "layer:actors" {
+		t.Fatalf("rename_layer waited on %v, want layer:actors", gotBlocked)
+	}
+	if layerRenamed != "actors" {
+		t.Fatalf("layerRenamed = %q, want held layer actors (not switched props)", layerRenamed)
+	}
+	s.SetHoldBlockedHook(nil)
+
+	// 4. AgentDelete context action that deletes target records "removed" in TaskReviewSnapshot and has DestructiveHint.
+	perms := f.ed.Permissions()
+	perms.Rules = append([]editor.PermissionRule{{
+		Action:   editor.PermissionActionDelete,
+		Patterns: []string{"scenes/**"},
+		Decision: editor.PermissionAllow,
+	}}, perms.Rules...)
+	if err := f.ed.SetPermissions(perms); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ed.SubmitTask(editor.TaskRequest{ID: "t2", Number: 2, Title: "Task 2", StartMode: editor.TaskStartParallel}); err != nil {
+		t.Fatalf("SubmitTask t2: %v", err)
+	}
+	c2 := connectTaskClient(t, s, "t2")
+	tools := listToolNames(t, c2)
+	delTool := tools["plugin.edgekit.delete_obj"]
+	if delTool == nil || delTool.Annotations == nil || delTool.Annotations.DestructiveHint == nil || !*delTool.Annotations.DestructiveHint {
+		t.Fatalf("delete_obj annotations = %+v, want DestructiveHint=true", delTool)
+	}
+	mustOK(t, call(t, c2, "plugin.edgekit.delete_obj", map[string]any{"id": "hero"}))
+	_, changes, ok := s.TaskReviewSnapshot("t2")
+	if !ok || len(changes) == 0 || changes[len(changes)-1].Kind != "removed" {
+		t.Fatalf("TaskReviewSnapshot(t2) = (ok=%v, changes=%+v), want removed", ok, changes)
 	}
 }
