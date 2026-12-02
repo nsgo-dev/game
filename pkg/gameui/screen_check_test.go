@@ -1,6 +1,7 @@
 package gameui_test
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -449,5 +450,204 @@ func TestCheckScreenTemplateEdgeCases(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+	})
+}
+
+func TestCheckScreenTemplateSecurityAndGrammarParity(t *testing.T) {
+	t.Run("self-cycle and two-node cycle stop on first back-edge without duplicating root", func(t *testing.T) {
+		// "prefix {@self}" is 14 chars (81 pt at 12 pt). If the root key were missing
+		// from refStack, it would expand to "prefix prefix {@self}" (21 chars = 120 pt)
+		// and falsely overflow a 90 pt box.
+		selfDoc := singleLabelScreen(t, "self", "self", 90)
+		locales := map[string]map[string]string{
+			"en": {
+				"self": "prefix {@self}",
+				"a":    "AAAA {@b}",
+				"b":    "BBBB {@a}",
+			},
+		}
+		if got := overflowIssues(gameui.CheckScreen(selfDoc, gameui.ScreenCheckOptions{Locales: locales})); len(got) != 0 {
+			t.Fatalf("self-cycle expanded root twice and overflowed: %+v", got)
+		}
+
+		// "AAAA BBBB {@a}" is 14 chars (78 pt <= 90 pt). Expanding 'a' a second time
+		// would yield "AAAA BBBB AAAA {@b}" (19 chars = 106.5 pt > 90 pt).
+		pairDoc := singleLabelScreen(t, "pair", "a", 90)
+		if got := overflowIssues(gameui.CheckScreen(pairDoc, gameui.ScreenCheckOptions{Locales: locales})); len(got) != 0 {
+			t.Fatalf("two-node cycle expanded root twice and overflowed: %+v", got)
+		}
+	})
+
+	t.Run("exponential billion-laughs DAG and huge sample expansions stay bounded", func(t *testing.T) {
+		en := make(map[string]string, 16)
+		for i := range 15 {
+			en[fmt.Sprintf("k%d", i)] = fmt.Sprintf("{@k%d}{@k%d}", i+1, i+1)
+		}
+		en["k15"] = strings.Repeat("W", 4096)
+
+		doc := singleLabelScreen(t, "bomb", "k0", 120)
+		issues := overflowIssues(gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+			Locales: map[string]map[string]string{"en": en},
+		}))
+		if len(issues) != 1 {
+			t.Fatalf("expected bounded billion-laughs expansion to report 1 overflow, got %+v", issues)
+		}
+
+		// Repeated placeholders with a large UTF-8 sample stay bounded and valid UTF-8.
+		repDoc := singleLabelScreen(t, "rep", "hud.rep", 120)
+		repIssues := overflowIssues(gameui.CheckScreen(repDoc, gameui.ScreenCheckOptions{
+			Locales: map[string]map[string]string{
+				"en": {"hud.rep": strings.Repeat("{x}", 500)},
+			},
+			Samples: map[string]string{
+				"x": strings.Repeat("漢", 2000), // 6 KB per expansion; 500x would be 3 MB uncapped
+			},
+		}))
+		if len(repIssues) != 1 {
+			t.Fatalf("expected bounded repeated-placeholder expansion to report 1 overflow, got %+v", repIssues)
+		}
+	})
+
+	t.Run("deeply nested malformed select blocks terminate linearly without bogus placeholders", func(t *testing.T) {
+		const depth = 40 // exceeds maxTemplateDepth (32)
+		var open strings.Builder
+		for range depth {
+			open.WriteString("{a, select, other {")
+		}
+		closed := open.String() + "leaf" + strings.Repeat("}}", depth)
+		unclosed := open.String() + "leaf"
+
+		for _, tc := range []struct {
+			name string
+			tmpl string
+		}{
+			{"over_depth_closed", closed},
+			{"over_depth_unclosed", unclosed},
+			{"select_missing_other", "{x, select, a {Hello} b {World}}"},
+			{"plural_missing_other", "{n, plural, one {# item}}"},
+			{"plural_duplicate_exact_zero", "{n, plural, =0 {a} =00 {b} other {#}}"},
+			{"plural_overflow_offset", "{n, plural, offset:99999999999999999999999999 other {#}}"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				doc := singleLabelScreen(t, "mal", "hud.mal", 20)
+				issues := overflowIssues(gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+					Locales: map[string]map[string]string{"en": {"hud.mal": tc.tmpl}},
+				}))
+				if len(issues) != 1 {
+					t.Fatalf("expected 1 overflow for %q, got %+v", tc.name, issues)
+				}
+				if strings.Contains(issues[0].Message, "placeholder") {
+					t.Errorf("malformed block %q extracted bogus placeholder: %q", tc.name, issues[0].Message)
+				}
+			})
+		}
+	})
+
+	t.Run("styled placeholder option validation matches pkg/l10n", func(t *testing.T) {
+		validCases := []string{
+			"{v, number, 0}",
+			"{v, number, 15 latin}",
+			"{v, integer, latin}",
+			"{v, percent, 2}",
+			"{v, compact, 1 latin}",
+			"{v, list, and}",
+			"{v, list, or}",
+			"{v, duration, latin}",
+		}
+		for _, tmpl := range validCases {
+			doc := singleLabelScreen(t, "ok", "hud.ok", 20)
+			issues := overflowIssues(gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+				Locales: map[string]map[string]string{"en": {"hud.ok": tmpl}},
+				Samples: map[string]string{"v": "999999"},
+			}))
+			if len(issues) != 1 || !strings.Contains(issues[0].Message, `placeholder {v}="999999"`) {
+				t.Errorf("valid styled placeholder %q did not expand as expected: %+v", tmpl, issues)
+			}
+		}
+
+		invalidCases := []string{
+			"{v, number, bogus}",
+			"{v, number, 16}",
+			"{v, number, 2 3}",
+			"{v, number, latin latin}",
+			"{v, integer, 2}",
+			"{v, list, xor}",
+			"{v, duration, 2}",
+		}
+		for _, tmpl := range invalidCases {
+			doc := singleLabelScreen(t, "bad", "hud.bad", 20)
+			issues := overflowIssues(gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+				Locales: map[string]map[string]string{"en": {"hud.bad": tmpl}},
+				Samples: map[string]string{"v": "1"},
+			}))
+			if len(issues) != 1 {
+				t.Fatalf("expected 1 overflow for invalid styled token %q, got %+v", tmpl, issues)
+			}
+			if strings.Contains(issues[0].Message, "placeholder") {
+				t.Errorf("invalid styled token %q should not be expanded as placeholder: %q", tmpl, issues[0].Message)
+			}
+		}
+	})
+
+	t.Run("UTF-8 CJK emoji samples and per-key empty override", func(t *testing.T) {
+		// 6 CJK runes * 12 pt = 72 pt + 1 emoji * 6 pt = 78 pt > 60 pt box.
+		doc := singleLabelScreen(t, "player", "hud.score", 60)
+		issues := overflowIssues(gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+			Locales: map[string]map[string]string{
+				"ja": {"hud.score": "{name}"},
+			},
+			Samples: map[string]string{
+				"name": "日本語プレイ🎮",
+			},
+		}))
+		if len(issues) != 1 || !strings.Contains(issues[0].Message, `{name}="日本語プレイ🎮"`) {
+			t.Fatalf("expected CJK/emoji sample overflow, got %+v", issues)
+		}
+
+		// Per-key empty override ("hud.score.name": "") overrides wide global "name".
+		if got := overflowIssues(gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+			Locales: map[string]map[string]string{
+				"ja": {"hud.score": "OK{name}"},
+			},
+			Samples: map[string]string{
+				"hud.score.name": "",
+				"name":           "日本語プレイヤー名🎮",
+			},
+		})); len(got) != 0 {
+			t.Fatalf("expected per-key empty override to beat global wide sample, got %+v", got)
+		}
+	})
+
+	t.Run("non-template overflow message stays exact and multi-placeholder order is deterministic", func(t *testing.T) {
+		plainDoc := singleLabelScreen(t, "plain", "hud.plain", 40)
+		plainIssues := overflowIssues(gameui.CheckScreen(plainDoc, gameui.ScreenCheckOptions{
+			Locales: map[string]map[string]string{"en": {"hud.plain": "A long plain label"}},
+		}))
+		if len(plainIssues) != 1 {
+			t.Fatalf("expected 1 plain overflow, got %+v", plainIssues)
+		}
+		if strings.Contains(plainIssues[0].Message, "placeholder") {
+			t.Errorf("plain overflow message unexpectedly mentioned placeholder: %q", plainIssues[0].Message)
+		}
+
+		// Multi-placeholder order must be strictly deterministic across repeated runs.
+		multiDoc := singleLabelScreen(t, "row", "hud.row", 60)
+		opts := gameui.ScreenCheckOptions{
+			Locales: map[string]map[string]string{
+				"en": {"hud.row": "{zeta} / {alpha} / {middle}"},
+			},
+			Samples: map[string]string{
+				"zeta":   "ZZZZ",
+				"alpha":  "AAAA",
+				"middle": "MMMM",
+			},
+		}
+		wantOrder := `placeholders {zeta}="ZZZZ", {alpha}="AAAA", {middle}="MMMM"`
+		for range 10 {
+			got := overflowIssues(gameui.CheckScreen(multiDoc, opts))
+			if len(got) != 1 || !strings.Contains(got[0].Message, wantOrder) {
+				t.Fatalf("expected deterministic order %q, got %+v", wantOrder, got)
+			}
+		}
 	})
 }

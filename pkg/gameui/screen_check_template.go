@@ -3,6 +3,7 @@ package gameui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -16,9 +17,11 @@ const (
 	// localized text templates and ScreenCheckOptions.PlaceholderSample is empty.
 	DefaultPlaceholderSample = "WWWWWW"
 
+	// Template parsing and expansion bounds matching pkg/l10n/message.go.
 	maxTemplateDepth         = 32
 	maxTemplateRefDepth      = 16
 	maxTemplateRefExpansions = 1024
+	maxTemplateOutputBytes   = 1 << 20
 )
 
 type expandedPlaceholder struct {
@@ -43,6 +46,14 @@ type templateExpander struct {
 type templateExpandState struct {
 	refStack      []string
 	refExpansions int
+	totalBytes    int
+}
+
+func newTemplateExpandState(rootKey string) *templateExpandState {
+	if rootKey == "" {
+		return &templateExpandState{}
+	}
+	return &templateExpandState{refStack: []string{rootKey}}
 }
 
 func newTemplateExpander(
@@ -86,13 +97,23 @@ func (e *templateExpander) expand(key, tmpl string) expandedTemplate {
 	if !strings.ContainsAny(tmpl, "{}") {
 		return expandedTemplate{text: tmpl}
 	}
-	state := &templateExpandState{}
-	res, _, _ := e.expandParts(key, tmpl, 0, false, "", 0, state)
-	return res
+	return e.expandWithState(key, tmpl, newTemplateExpandState(key))
+}
+
+func (e *templateExpander) expandWithState(key, tmpl string, state *templateExpandState) expandedTemplate {
+	if !strings.ContainsAny(tmpl, "{}") {
+		var out strings.Builder
+		writeLeaf(&out, state, tmpl)
+		return expandedTemplate{text: out.String()}
+	}
+	if parts, ok := parseScreenTemplate(tmpl); ok {
+		return e.evalParts(key, parts, "", state)
+	}
+	return e.expandLenient(key, tmpl, state)
 }
 
 func (e *templateExpander) expandPluralForms(key string, pf l10n.PluralForms) expandedTemplate {
-	return e.expandPluralFormsWithState(key, pf, &templateExpandState{})
+	return e.expandPluralFormsWithState(key, pf, newTemplateExpandState(key))
 }
 
 func (e *templateExpander) expandPluralFormsWithState(key string, pf l10n.PluralForms, state *templateExpandState) expandedTemplate {
@@ -102,12 +123,7 @@ func (e *templateExpander) expandPluralFormsWithState(key string, pf l10n.Plural
 		if form == "" {
 			continue
 		}
-		var exp expandedTemplate
-		if !strings.ContainsAny(form, "{}") {
-			exp = expandedTemplate{text: form}
-		} else {
-			exp, _, _ = e.expandParts(key, form, 0, false, "", 0, state)
-		}
+		exp := e.expandWithState(key, form, state)
 		w, _ := MeasureScreenText(exp.text, e.fontSize)
 		if w > bestW {
 			bestW = w
@@ -117,254 +133,438 @@ func (e *templateExpander) expandPluralFormsWithState(key string, pf l10n.Plural
 	return best
 }
 
-func (e *templateExpander) expandParts(
-	key, src string,
-	pos int,
-	inBranch bool,
-	pluralVar string,
-	depth int,
-	state *templateExpandState,
-) (expandedTemplate, int, bool) {
-	var out strings.Builder
-	var phs []expandedPlaceholder
+// --- Pass 1: strict single-pass AST parser mirroring pkg/l10n/message.go ---
 
-	for pos < len(src) {
-		switch src[pos] {
+type screenPartKind uint8
+
+const (
+	screenPartText screenPartKind = iota
+	screenPartPound
+	screenPartPlaceholder
+	screenPartRef
+	screenPartPlural
+	screenPartSelect
+)
+
+type screenPart struct {
+	kind     screenPartKind
+	text     string // literal text, placeholder name, target key, or plural/select arg name
+	branches [][]screenPart
+}
+
+type screenTemplateParser struct {
+	src string
+	pos int
+}
+
+func parseScreenTemplate(tmpl string) ([]screenPart, bool) {
+	p := &screenTemplateParser{src: tmpl}
+	parts, ok := p.parseParts(false, false, 0)
+	if !ok || p.pos != len(tmpl) {
+		return nil, false
+	}
+	return parts, true
+}
+
+func (p *screenTemplateParser) parseParts(inBranch, inPlural bool, depth int) ([]screenPart, bool) {
+	var parts []screenPart
+	var textBuf strings.Builder
+
+	flushText := func() {
+		if textBuf.Len() > 0 {
+			parts = append(parts, screenPart{kind: screenPartText, text: textBuf.String()})
+			textBuf.Reset()
+		}
+	}
+
+	for p.pos < len(p.src) {
+		switch p.src[p.pos] {
 		case '{':
-			if !inBranch && pos+1 < len(src) && src[pos+1] == '{' {
-				out.WriteByte('{')
-				pos += 2
+			if !inBranch && p.pos+1 < len(p.src) && p.src[p.pos+1] == '{' {
+				textBuf.WriteByte('{')
+				p.pos += 2
 				continue
 			}
-			part, nextPos, ok := e.parseBraceExpr(key, src, pos, pluralVar, depth, state)
-			if ok {
-				out.WriteString(part.text)
-				phs = appendPlaceholders(phs, part.placeholders...)
-				pos = nextPos
-				continue
+			flushText()
+			part, ok := p.parseBraceExpr(inPlural, depth)
+			if !ok {
+				return nil, false
 			}
-			// Preserve malformed/non-template braces verbatim rather than failing layout checks.
-			out.WriteByte('{')
-			pos++
+			parts = append(parts, part)
 
 		case '}':
 			if inBranch {
-				return expandedTemplate{text: out.String(), placeholders: phs}, pos + 1, true
+				flushText()
+				p.pos++
+				return parts, true
 			}
-			if pos+1 < len(src) && src[pos+1] == '}' {
-				out.WriteByte('}')
-				pos += 2
+			if p.pos+1 < len(p.src) && p.src[p.pos+1] == '}' {
+				textBuf.WriteByte('}')
+				p.pos += 2
 				continue
 			}
-			out.WriteByte('}')
-			pos++
+			return nil, false
 
 		case '#':
-			if pluralVar != "" {
-				val, isDef := e.resolveSample(key, pluralVar)
-				out.WriteString(val)
-				phs = appendPlaceholders(phs, expandedPlaceholder{
-					name:      pluralVar,
-					value:     val,
-					isDefault: isDef,
-				})
-				pos++
+			if inPlural {
+				flushText()
+				p.pos++
+				parts = append(parts, screenPart{kind: screenPartPound})
 				continue
 			}
-			out.WriteByte('#')
-			pos++
+			textBuf.WriteByte('#')
+			p.pos++
 
 		default:
-			if src[pos] < utf8.RuneSelf {
-				out.WriteByte(src[pos])
-				pos++
+			if p.src[p.pos] < utf8.RuneSelf {
+				textBuf.WriteByte(p.src[p.pos])
+				p.pos++
 			} else {
-				_, size := utf8.DecodeRuneInString(src[pos:])
-				out.WriteString(src[pos : pos+size])
-				pos += size
+				_, size := utf8.DecodeRuneInString(p.src[p.pos:])
+				textBuf.WriteString(p.src[p.pos : p.pos+size])
+				p.pos += size
 			}
 		}
 	}
 
 	if inBranch {
-		return expandedTemplate{}, pos, false
+		return nil, false
 	}
-	return expandedTemplate{text: out.String(), placeholders: phs}, pos, true
+	flushText()
+	return parts, true
 }
 
-func (e *templateExpander) parseBraceExpr(
-	key, src string,
-	openPos int,
-	pluralVar string,
-	depth int,
-	state *templateExpandState,
-) (expandedTemplate, int, bool) {
-	pos := openPos + 1 // skip '{'
-	if pos >= len(src) {
-		return expandedTemplate{}, openPos, false
+func (p *screenTemplateParser) parseBraceExpr(inPlural bool, depth int) (screenPart, bool) {
+	p.pos++ // skip '{'
+	if p.pos >= len(p.src) {
+		return screenPart{}, false
 	}
-	if src[pos] == '}' {
-		return expandedTemplate{text: "{}"}, pos + 1, true
+	if p.src[p.pos] == '}' || p.src[p.pos] == '{' {
+		return screenPart{}, false
 	}
-	if src[pos] == '{' {
-		return expandedTemplate{}, openPos, false
+	if p.src[p.pos] == '@' {
+		return p.parseKeyRef()
 	}
 
-	// Same-locale key reference: {@other.key}
-	if src[pos] == '@' {
-		return e.parseKeyRef(src, openPos, state)
+	p.pos = skipTemplateSpace(p.src, p.pos)
+	if p.pos >= len(p.src) || p.src[p.pos] == '}' {
+		return screenPart{}, false
 	}
 
-	pos = skipTemplateSpace(src, pos)
-	if pos >= len(src) {
-		return expandedTemplate{}, openPos, false
-	}
-	if src[pos] == '}' {
-		return expandedTemplate{text: src[openPos : pos+1]}, pos + 1, true
-	}
-
-	name, pos := readTemplateToken(src, pos)
+	name, nextPos := readTemplateToken(p.src, p.pos)
+	p.pos = nextPos
 	if name == "" || strings.HasPrefix(name, "@") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return expandedTemplate{}, openPos, false
+		return screenPart{}, false
 	}
 
-	pos = skipTemplateSpace(src, pos)
-	if pos >= len(src) {
-		return expandedTemplate{}, openPos, false
+	p.pos = skipTemplateSpace(p.src, p.pos)
+	if p.pos >= len(p.src) {
+		return screenPart{}, false
 	}
 
-	switch src[pos] {
+	switch p.src[p.pos] {
 	case '}':
-		val, isDef := e.resolveSample(key, name)
-		return expandedTemplate{
-			text: val,
-			placeholders: []expandedPlaceholder{{
-				name:      name,
-				value:     val,
-				isDefault: isDef,
-			}},
-		}, pos + 1, true
-
+		p.pos++
+		return screenPart{kind: screenPartPlaceholder, text: name}, true
 	case ',':
-		pos++
+		p.pos++
 	default:
-		return expandedTemplate{}, openPos, false
+		return screenPart{}, false
 	}
 
-	pos = skipTemplateSpace(src, pos)
-	if pos >= len(src) {
-		return expandedTemplate{}, openPos, false
+	p.pos = skipTemplateSpace(p.src, p.pos)
+	if p.pos >= len(p.src) {
+		return screenPart{}, false
 	}
-	style, pos := readTemplateToken(src, pos)
+	style, nextPos := readTemplateToken(p.src, p.pos)
+	p.pos = nextPos
 	if style == "" {
-		return expandedTemplate{}, openPos, false
+		return screenPart{}, false
 	}
 
 	switch style {
 	case "plural":
-		pos = skipTemplateSpace(src, pos)
-		if pos >= len(src) || src[pos] != ',' {
-			return expandedTemplate{}, openPos, false
+		p.pos = skipTemplateSpace(p.src, p.pos)
+		if p.pos >= len(p.src) || p.src[p.pos] != ',' {
+			return screenPart{}, false
 		}
-		return e.parsePluralBody(key, src, pos+1, name, depth, state)
+		p.pos++
+		return p.parsePluralBody(name, depth)
 
 	case "select":
-		pos = skipTemplateSpace(src, pos)
-		if pos >= len(src) || src[pos] != ',' {
-			return expandedTemplate{}, openPos, false
+		p.pos = skipTemplateSpace(p.src, p.pos)
+		if p.pos >= len(p.src) || p.src[p.pos] != ',' {
+			return screenPart{}, false
 		}
-		return e.parseSelectBody(key, src, pos+1, pluralVar, depth, state)
+		p.pos++
+		return p.parseSelectBody(name, inPlural, depth)
 
 	case "number", "integer", "percent", "compact", "list", "duration":
-		pos = skipTemplateSpace(src, pos)
-		if pos >= len(src) {
-			return expandedTemplate{}, openPos, false
+		p.pos = skipTemplateSpace(p.src, p.pos)
+		if p.pos >= len(p.src) {
+			return screenPart{}, false
 		}
-		if src[pos] == '}' {
-			val, isDef := e.resolveSample(key, name)
-			return expandedTemplate{
-				text: val,
-				placeholders: []expandedPlaceholder{{
-					name:      name,
-					value:     val,
-					isDefault: isDef,
-				}},
-			}, pos + 1, true
+		if p.src[p.pos] == '}' {
+			p.pos++
+			return screenPart{kind: screenPartPlaceholder, text: name}, true
 		}
-		if src[pos] != ',' {
-			return expandedTemplate{}, openPos, false
+		if p.src[p.pos] != ',' {
+			return screenPart{}, false
 		}
-		pos++
-		optStart := pos
-		for pos < len(src) {
-			ch := src[pos]
+		p.pos++
+		optStart := p.pos
+		for p.pos < len(p.src) {
+			ch := p.src[p.pos]
 			if ch == '}' {
-				if strings.TrimSpace(src[optStart:pos]) == "" {
-					return expandedTemplate{}, openPos, false
+				opt := strings.TrimSpace(p.src[optStart:p.pos])
+				p.pos++
+				if !isValidPlaceholderStyleOption(style, opt) {
+					return screenPart{}, false
 				}
-				val, isDef := e.resolveSample(key, name)
-				return expandedTemplate{
-					text: val,
-					placeholders: []expandedPlaceholder{{
-						name:      name,
-						value:     val,
-						isDefault: isDef,
-					}},
-				}, pos + 1, true
+				return screenPart{kind: screenPartPlaceholder, text: name}, true
 			}
 			if ch == ',' || ch == '{' || ch == '\n' || ch == '\r' {
-				return expandedTemplate{}, openPos, false
+				return screenPart{}, false
 			}
-			_, size := utf8.DecodeRuneInString(src[pos:])
-			pos += size
+			_, size := utf8.DecodeRuneInString(p.src[p.pos:])
+			p.pos += size
 		}
-		return expandedTemplate{}, openPos, false
+		return screenPart{}, false
 
 	default:
-		return expandedTemplate{}, openPos, false
+		return screenPart{}, false
 	}
 }
 
-func (e *templateExpander) parseKeyRef(src string, openPos int, state *templateExpandState) (expandedTemplate, int, bool) {
-	pos := openPos + 2 // skip "{@"
-	keyStart := pos
-	for pos < len(src) {
-		ch := src[pos]
+func (p *screenTemplateParser) parseKeyRef() (screenPart, bool) {
+	p.pos++ // skip '@'
+	keyStart := p.pos
+	for p.pos < len(p.src) {
+		ch := p.src[p.pos]
 		if ch == '}' {
-			target := src[keyStart:pos]
-			endPos := pos + 1
+			target := p.src[keyStart:p.pos]
+			p.pos++
 			if target == "" || strings.TrimSpace(target) != target || strings.IndexFunc(target, unicode.IsControl) >= 0 {
-				return expandedTemplate{}, openPos, false
+				return screenPart{}, false
 			}
-			if exp, ok := e.expandKeyRef(target, state); ok {
-				return exp, endPos, true
-			}
-			return expandedTemplate{text: src[openPos:endPos]}, endPos, true
+			return screenPart{kind: screenPartRef, text: target}, true
 		}
 		if ch == '{' || ch == ',' || ch == '\n' || ch == '\r' {
-			return expandedTemplate{}, openPos, false
+			return screenPart{}, false
 		}
-		_, size := utf8.DecodeRuneInString(src[pos:])
-		pos += size
+		_, size := utf8.DecodeRuneInString(p.src[p.pos:])
+		p.pos += size
 	}
-	return expandedTemplate{}, openPos, false
+	return screenPart{}, false
+}
+
+func (p *screenTemplateParser) parsePluralBody(name string, depth int) (screenPart, bool) {
+	if depth >= maxTemplateDepth {
+		return screenPart{}, false
+	}
+	p.pos = skipTemplateSpace(p.src, p.pos)
+	if strings.HasPrefix(p.src[p.pos:], "offset:") {
+		tok, nextPos := readTemplateToken(p.src, p.pos)
+		numStr := strings.TrimPrefix(tok, "offset:")
+		if _, ok := parseNonNegativeInt64(numStr); !ok {
+			return screenPart{}, false
+		}
+		p.pos = skipTemplateSpace(p.src, nextPos)
+	}
+
+	seenCat := make(map[string]bool)
+	seenExact := make(map[int64]bool)
+	hasOther := false
+	var branches [][]screenPart
+
+	for {
+		p.pos = skipTemplateSpace(p.src, p.pos)
+		if p.pos >= len(p.src) {
+			return screenPart{}, false
+		}
+		if p.src[p.pos] == '}' {
+			p.pos++
+			break
+		}
+		sel, nextPos := readTemplateToken(p.src, p.pos)
+		if sel == "" {
+			return screenPart{}, false
+		}
+		if strings.HasPrefix(sel, "=") {
+			n, ok := parseNonNegativeInt64(sel[1:])
+			if !ok || seenExact[n] {
+				return screenPart{}, false
+			}
+			seenExact[n] = true
+		} else {
+			switch sel {
+			case "zero", "one", "two", "few", "many", "other":
+			default:
+				return screenPart{}, false
+			}
+			if seenCat[sel] {
+				return screenPart{}, false
+			}
+			seenCat[sel] = true
+			if sel == "other" {
+				hasOther = true
+			}
+		}
+
+		p.pos = skipTemplateSpace(p.src, nextPos)
+		if p.pos >= len(p.src) || p.src[p.pos] != '{' {
+			return screenPart{}, false
+		}
+		p.pos++ // skip branch '{'
+		brParts, ok := p.parseParts(true, true, depth+1)
+		if !ok {
+			return screenPart{}, false
+		}
+		branches = append(branches, brParts)
+	}
+
+	if !hasOther {
+		return screenPart{}, false
+	}
+	return screenPart{kind: screenPartPlural, text: name, branches: branches}, true
+}
+
+func (p *screenTemplateParser) parseSelectBody(name string, inPlural bool, depth int) (screenPart, bool) {
+	if depth >= maxTemplateDepth {
+		return screenPart{}, false
+	}
+
+	seen := make(map[string]bool)
+	hasOther := false
+	var branches [][]screenPart
+
+	for {
+		p.pos = skipTemplateSpace(p.src, p.pos)
+		if p.pos >= len(p.src) {
+			return screenPart{}, false
+		}
+		if p.src[p.pos] == '}' {
+			p.pos++
+			break
+		}
+		sel, nextPos := readTemplateToken(p.src, p.pos)
+		if sel == "" || strings.IndexFunc(sel, unicode.IsControl) >= 0 || seen[sel] {
+			return screenPart{}, false
+		}
+		seen[sel] = true
+		if sel == "other" {
+			hasOther = true
+		}
+
+		p.pos = skipTemplateSpace(p.src, nextPos)
+		if p.pos >= len(p.src) || p.src[p.pos] != '{' {
+			return screenPart{}, false
+		}
+		p.pos++ // skip branch '{'
+		brParts, ok := p.parseParts(true, inPlural, depth+1)
+		if !ok {
+			return screenPart{}, false
+		}
+		branches = append(branches, brParts)
+	}
+
+	if !hasOther {
+		return screenPart{}, false
+	}
+	return screenPart{kind: screenPartSelect, text: name, branches: branches}, true
+}
+
+// --- AST evaluator ---
+
+func (e *templateExpander) evalParts(
+	key string,
+	parts []screenPart,
+	pluralVar string,
+	state *templateExpandState,
+) expandedTemplate {
+	var out strings.Builder
+	var phs []expandedPlaceholder
+
+	for i := range parts {
+		pt := &parts[i]
+		switch pt.kind {
+		case screenPartText:
+			writeLeaf(&out, state, pt.text)
+
+		case screenPartPound:
+			if pluralVar != "" {
+				val, isDef := e.resolveSample(key, pluralVar)
+				writeLeaf(&out, state, val)
+				phs = appendPlaceholders(phs, expandedPlaceholder{
+					name:      pluralVar,
+					value:     val,
+					isDefault: isDef,
+				})
+			} else {
+				writeLeaf(&out, state, "#")
+			}
+
+		case screenPartPlaceholder:
+			val, isDef := e.resolveSample(key, pt.text)
+			writeLeaf(&out, state, val)
+			phs = appendPlaceholders(phs, expandedPlaceholder{
+				name:      pt.text,
+				value:     val,
+				isDefault: isDef,
+			})
+
+		case screenPartRef:
+			if exp, ok := e.expandKeyRef(pt.text, state); ok {
+				writeCombined(&out, exp.text)
+				phs = appendPlaceholders(phs, exp.placeholders...)
+			} else {
+				writeLeaf(&out, state, "{@"+pt.text+"}")
+			}
+
+		case screenPartPlural:
+			var best expandedTemplate
+			var bestW float32 = -1
+			for _, brParts := range pt.branches {
+				br := e.evalParts(key, brParts, pt.text, state)
+				w, _ := MeasureScreenText(br.text, e.fontSize)
+				if w > bestW {
+					bestW = w
+					best = br
+				}
+			}
+			writeCombined(&out, best.text)
+			phs = appendPlaceholders(phs, best.placeholders...)
+
+		case screenPartSelect:
+			var best expandedTemplate
+			var bestW float32 = -1
+			for _, brParts := range pt.branches {
+				br := e.evalParts(key, brParts, pluralVar, state)
+				w, _ := MeasureScreenText(br.text, e.fontSize)
+				if w > bestW {
+					bestW = w
+					best = br
+				}
+			}
+			writeCombined(&out, best.text)
+			phs = appendPlaceholders(phs, best.placeholders...)
+		}
+	}
+
+	return expandedTemplate{text: out.String(), placeholders: phs}
 }
 
 func (e *templateExpander) expandKeyRef(target string, state *templateExpandState) (expandedTemplate, bool) {
 	if len(state.refStack) >= maxTemplateRefDepth ||
 		state.refExpansions >= maxTemplateRefExpansions ||
+		state.totalBytes >= maxTemplateOutputBytes ||
 		slices.Contains(state.refStack, target) {
 		return expandedTemplate{}, false
 	}
 	if v, ok := e.textMap[target]; ok {
 		state.refExpansions++
 		state.refStack = append(state.refStack, target)
-		var exp expandedTemplate
-		if !strings.ContainsAny(v, "{}") {
-			exp = expandedTemplate{text: v}
-		} else {
-			exp, _, _ = e.expandParts(target, v, 0, false, "", 0, state)
-		}
+		exp := e.expandWithState(target, v, state)
 		state.refStack = state.refStack[:len(state.refStack)-1]
 		return exp, true
 	}
@@ -378,141 +578,288 @@ func (e *templateExpander) expandKeyRef(target string, state *templateExpandStat
 	return expandedTemplate{}, false
 }
 
-func (e *templateExpander) parsePluralBody(
-	key, src string,
-	pos int,
-	name string,
-	depth int,
-	state *templateExpandState,
-) (expandedTemplate, int, bool) {
-	if depth >= maxTemplateDepth {
-		return expandedTemplate{}, pos, false
-	}
-	pos = skipTemplateSpace(src, pos)
-	if strings.HasPrefix(src[pos:], "offset:") {
-		tok, nextPos := readTemplateToken(src, pos)
-		numStr := strings.TrimPrefix(tok, "offset:")
-		if !isASCIIUnsignedDigits(numStr) {
-			return expandedTemplate{}, pos, false
-		}
-		pos = skipTemplateSpace(src, nextPos)
-	}
+// --- Pass 2: linear O(n) lenient fallback when strict parsing fails ---
 
-	seen := make(map[string]bool)
-	hasOther := false
-	var best expandedTemplate
-	var bestW float32 = -1
+// expandLenient mirrors pkg/l10n's interpolateLocale fallback for strings that
+// are not valid full message templates (for example unmatched braces, empty {},
+// non-template prose like "{A or B}", or malformed plural/select blocks). It runs
+// in a single linear pass with zero recursion or backtracking, and preserves
+// malformed plural/select blocks verbatim without extracting branch bodies as
+// bogus placeholders.
+func (e *templateExpander) expandLenient(key, src string, state *templateExpandState) expandedTemplate {
+	var out strings.Builder
+	var phs []expandedPlaceholder
 
-	for {
-		pos = skipTemplateSpace(src, pos)
-		if pos >= len(src) {
-			return expandedTemplate{}, pos, false
-		}
-		if src[pos] == '}' {
+	for pos := 0; pos < len(src); {
+		switch src[pos] {
+		case '{':
+			if pos+1 < len(src) && src[pos+1] == '{' {
+				writeLeaf(&out, state, "{")
+				pos += 2
+				continue
+			}
+			if name, nextPos, ok := parseSimplePlaceholder(src, pos); ok {
+				val, isDef := e.resolveSample(key, name)
+				writeLeaf(&out, state, val)
+				phs = appendPlaceholders(phs, expandedPlaceholder{
+					name:      name,
+					value:     val,
+					isDefault: isDef,
+				})
+				pos = nextPos
+				continue
+			}
+			if endPos, ok := skipMalformedBlock(src, pos); ok {
+				writeLeaf(&out, state, src[pos:endPos])
+				pos = endPos
+				continue
+			}
+			writeLeaf(&out, state, "{")
 			pos++
-			break
-		}
-		sel, nextPos := readTemplateToken(src, pos)
-		if sel == "" {
-			return expandedTemplate{}, pos, false
-		}
-		if strings.HasPrefix(sel, "=") {
-			if !isASCIIUnsignedDigits(sel[1:]) {
-				return expandedTemplate{}, pos, false
-			}
-		} else {
-			switch sel {
-			case "zero", "one", "two", "few", "many", "other":
-				if sel == "other" {
-					hasOther = true
-				}
-			default:
-				return expandedTemplate{}, pos, false
-			}
-		}
-		if seen[sel] {
-			return expandedTemplate{}, pos, false
-		}
-		seen[sel] = true
 
-		pos = skipTemplateSpace(src, nextPos)
-		if pos >= len(src) || src[pos] != '{' {
-			return expandedTemplate{}, pos, false
-		}
-		br, afterBranch, ok := e.expandParts(key, src, pos+1, true, name, depth+1, state)
-		if !ok {
-			return expandedTemplate{}, pos, false
-		}
-		pos = afterBranch
+		case '}':
+			if pos+1 < len(src) && src[pos+1] == '}' {
+				writeLeaf(&out, state, "}")
+				pos += 2
+				continue
+			}
+			writeLeaf(&out, state, "}")
+			pos++
 
-		w, _ := MeasureScreenText(br.text, e.fontSize)
-		if w > bestW {
-			bestW = w
-			best = br
+		default:
+			if src[pos] < utf8.RuneSelf {
+				writeLeaf(&out, state, src[pos:pos+1])
+				pos++
+			} else {
+				_, size := utf8.DecodeRuneInString(src[pos:])
+				writeLeaf(&out, state, src[pos:pos+size])
+				pos += size
+			}
 		}
 	}
 
-	if !hasOther {
-		return expandedTemplate{}, pos, false
-	}
-	return best, pos, true
+	return expandedTemplate{text: out.String(), placeholders: phs}
 }
 
-func (e *templateExpander) parseSelectBody(
-	key, src string,
-	pos int,
-	pluralVar string,
-	depth int,
-	state *templateExpandState,
-) (expandedTemplate, int, bool) {
-	if depth >= maxTemplateDepth {
-		return expandedTemplate{}, pos, false
+// parseSimplePlaceholder matches a plain {name} or styled {name, style[, option]}
+// placeholder starting at openPos.
+func parseSimplePlaceholder(src string, openPos int) (string, int, bool) {
+	pos := openPos + 1
+	if pos >= len(src) || src[pos] == '}' || src[pos] == '{' || src[pos] == '@' {
+		return "", openPos, false
+	}
+	pos = skipTemplateSpace(src, pos)
+	if pos >= len(src) || src[pos] == '}' {
+		return "", openPos, false
+	}
+	name, pos := readTemplateToken(src, pos)
+	if name == "" || strings.HasPrefix(name, "@") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", openPos, false
+	}
+	pos = skipTemplateSpace(src, pos)
+	if pos >= len(src) {
+		return "", openPos, false
+	}
+	if src[pos] == '}' {
+		return name, pos + 1, true
+	}
+	if src[pos] != ',' {
+		return "", openPos, false
+	}
+	pos = skipTemplateSpace(src, pos+1)
+	if pos >= len(src) {
+		return "", openPos, false
+	}
+	style, pos := readTemplateToken(src, pos)
+	switch style {
+	case "number", "integer", "percent", "compact", "list", "duration":
+	default:
+		return "", openPos, false
+	}
+	pos = skipTemplateSpace(src, pos)
+	if pos >= len(src) {
+		return "", openPos, false
+	}
+	if src[pos] == '}' {
+		return name, pos + 1, true
+	}
+	if src[pos] != ',' {
+		return "", openPos, false
+	}
+	pos++
+	optStart := pos
+	for pos < len(src) {
+		ch := src[pos]
+		if ch == '}' {
+			opt := strings.TrimSpace(src[optStart:pos])
+			if !isValidPlaceholderStyleOption(style, opt) {
+				return "", openPos, false
+			}
+			return name, pos + 1, true
+		}
+		if ch == ',' || ch == '{' || ch == '\n' || ch == '\r' {
+			return "", openPos, false
+		}
+		_, size := utf8.DecodeRuneInString(src[pos:])
+		pos += size
+	}
+	return "", openPos, false
+}
+
+// skipMalformedBlock detects a malformed "{name, plural, ..." or "{name, select, ..."
+// header at openPos and advances linearly past its balanced brace block (or to EOF
+// if unclosed) so branch bodies like "{Hello}" are not misread as placeholders.
+func skipMalformedBlock(src string, openPos int) (int, bool) {
+	pos := skipTemplateSpace(src, openPos+1)
+	if pos >= len(src) {
+		return openPos, false
+	}
+	name, pos := readTemplateToken(src, pos)
+	if name == "" || strings.HasPrefix(name, "@") {
+		return openPos, false
+	}
+	pos = skipTemplateSpace(src, pos)
+	if pos >= len(src) || src[pos] != ',' {
+		return openPos, false
+	}
+	pos = skipTemplateSpace(src, pos+1)
+	if pos >= len(src) {
+		return openPos, false
+	}
+	style, pos := readTemplateToken(src, pos)
+	if style != "plural" && style != "select" {
+		return openPos, false
+	}
+	pos = skipTemplateSpace(src, pos)
+	if pos >= len(src) || src[pos] != ',' {
+		return openPos, false
 	}
 
-	seen := make(map[string]bool)
-	hasOther := false
-	var best expandedTemplate
-	var bestW float32 = -1
-
-	for {
-		pos = skipTemplateSpace(src, pos)
-		if pos >= len(src) {
-			return expandedTemplate{}, pos, false
-		}
-		if src[pos] == '}' {
+	depth := 1
+	for pos < len(src) && depth > 0 {
+		switch src[pos] {
+		case '{':
+			depth++
 			pos++
-			break
-		}
-		sel, nextPos := readTemplateToken(src, pos)
-		if sel == "" || strings.IndexFunc(sel, unicode.IsControl) >= 0 || seen[sel] {
-			return expandedTemplate{}, pos, false
-		}
-		seen[sel] = true
-		if sel == "other" {
-			hasOther = true
-		}
-
-		pos = skipTemplateSpace(src, nextPos)
-		if pos >= len(src) || src[pos] != '{' {
-			return expandedTemplate{}, pos, false
-		}
-		br, afterBranch, ok := e.expandParts(key, src, pos+1, true, pluralVar, depth+1, state)
-		if !ok {
-			return expandedTemplate{}, pos, false
-		}
-		pos = afterBranch
-
-		w, _ := MeasureScreenText(br.text, e.fontSize)
-		if w > bestW {
-			bestW = w
-			best = br
+		case '}':
+			depth--
+			pos++
+		default:
+			if src[pos] < utf8.RuneSelf {
+				pos++
+			} else {
+				_, size := utf8.DecodeRuneInString(src[pos:])
+				pos += size
+			}
 		}
 	}
+	return pos, true
+}
 
-	if !hasOther {
-		return expandedTemplate{}, pos, false
+// --- Helpers matching pkg/l10n validation rules ---
+
+func isValidPlaceholderStyleOption(style, opt string) bool {
+	if opt == "" {
+		return false
 	}
-	return best, pos, true
+	switch style {
+	case "number", "percent", "compact":
+		tokens := strings.Fields(opt)
+		if len(tokens) == 0 {
+			return false
+		}
+		hasDecimals := false
+		latin := false
+		for _, tok := range tokens {
+			if tok == "latin" {
+				if latin {
+					return false
+				}
+				latin = true
+				continue
+			}
+			if !isValidDecimalCount(tok) || hasDecimals {
+				return false
+			}
+			hasDecimals = true
+		}
+		return hasDecimals || latin
+
+	case "integer", "duration":
+		return opt == "latin"
+
+	case "list":
+		return opt == "and" || opt == "or"
+
+	default:
+		return false
+	}
+}
+
+func isValidDecimalCount(tok string) bool {
+	if !isASCIIUnsignedDigits(tok) {
+		return false
+	}
+	n, err := strconv.Atoi(tok)
+	return err == nil && n >= 0 && n <= 15
+}
+
+func parseNonNegativeInt64(s string) (int64, bool) {
+	if !isASCIIUnsignedDigits(s) {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func writeLeaf(out *strings.Builder, state *templateExpandState, s string) {
+	if s == "" || state.totalBytes >= maxTemplateOutputBytes {
+		return
+	}
+	rem := maxTemplateOutputBytes - state.totalBytes
+	if outRem := maxTemplateOutputBytes - out.Len(); outRem < rem {
+		rem = outRem
+	}
+	if rem <= 0 {
+		return
+	}
+	if len(s) > rem {
+		s = truncateUTF8Bytes(s, rem)
+	}
+	out.WriteString(s)
+	state.totalBytes += len(s)
+}
+
+func writeCombined(out *strings.Builder, s string) {
+	if s == "" || out.Len() >= maxTemplateOutputBytes {
+		return
+	}
+	rem := maxTemplateOutputBytes - out.Len()
+	if len(s) > rem {
+		s = truncateUTF8Bytes(s, rem)
+	}
+	out.WriteString(s)
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	// Walk back at most utf8.UTFMax bytes to avoid splitting a multi-byte UTF-8 rune.
+	i := maxBytes
+	for i > 0 && maxBytes-i < utf8.UTFMax && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	if i > 0 && !utf8.RuneStart(s[i]) {
+		return s[:maxBytes]
+	}
+	return s[:i]
 }
 
 func skipTemplateSpace(src string, pos int) int {
