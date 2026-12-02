@@ -1317,8 +1317,16 @@ func (e *Editor) HUDTree() []HUDTreeRow {
 				FragmentPath: fragPath,
 				HasOverrides: hasOv,
 			})
+			if n.Child != nil {
+				walk([]gameui.ScreenNodeDoc{*n.Child}, depth+1, n.ID, true)
+			}
+			for _, tab := range n.Tabs {
+				if tab.Child != nil {
+					walk([]gameui.ScreenNodeDoc{*tab.Child}, depth+1, n.ID, true)
+				}
+			}
 			if len(n.Children) > 0 {
-				isBox := n.Type == gameui.NodeVBox || n.Type == gameui.NodeHBox
+				isBox := n.Type == gameui.NodeVBox || n.Type == gameui.NodeHBox || n.Type == gameui.NodeGrid || n.Type == gameui.NodeFlow
 				walk(n.Children, depth+1, n.ID, isBox)
 			}
 		}
@@ -1418,6 +1426,16 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 		return "Toggle"
 	case gameui.NodeList:
 		return "List"
+	case gameui.NodeGrid:
+		return "Grid"
+	case gameui.NodeFlow:
+		return "Flow"
+	case gameui.NodeAspectBox:
+		return "AspectBox"
+	case gameui.NodeScroll:
+		return "Scroll"
+	case gameui.NodeTabs:
+		return "Tabs"
 	case gameui.NodeCustom:
 		if n.Kind != "" {
 			return "Custom · " + n.Kind

@@ -697,7 +697,7 @@ type SettingsMenu struct {
 
 	titleLabel  *Label
 	statusLabel *Label
-	tabButtons  [settingsTabCount]*Button
+	tabs        *Tabs
 	tabPanels   [settingsTabCount]*VBox
 	tabControls [settingsTabCount][]Widget
 
@@ -904,7 +904,7 @@ func NewSettingsMenu(cfg SettingsMenuConfig) *SettingsMenu {
 	if len(m.tabControls[SettingsTabAudio]) > 0 {
 		m.nav.SetFocus(m.tabControls[SettingsTabAudio][0])
 	} else {
-		m.nav.SetFocus(m.tabButtons[SettingsTabAudio])
+		m.nav.SetFocus(m.TabButton(SettingsTabAudio))
 	}
 	return m
 }
@@ -1226,27 +1226,6 @@ func (m *SettingsMenu) buildTree(vp *Viewport) {
 		Children: []Widget{m.titleLabel, m.statusLabel},
 	}
 
-	// Tab bar
-	tabWidgets := make([]Widget, settingsTabCount)
-	for i := range settingsTabCount {
-		tab := SettingsTab(i)
-		btn := &Button{
-			Flex:   1,
-			Height: 32,
-			OnClick: func() {
-				m.SetTab(tab)
-			},
-		}
-		btn.FrameDrawer = m.tabFrameDrawer(tab)
-		m.tabButtons[i] = btn
-		tabWidgets[i] = btn
-	}
-	tabBar := &HBox{
-		Height:   32,
-		Spacing:  6,
-		Children: tabWidgets,
-	}
-
 	// Build each tab's panel
 	m.buildAudioTab()
 	m.buildVideoTab()
@@ -1254,19 +1233,24 @@ func (m *SettingsMenu) buildTree(vp *Viewport) {
 	m.buildLanguageTab()
 	m.buildAccessibilityTab()
 
-	contentChildren := make([]Widget, 0, settingsTabCount)
-	for i := range settingsTabCount {
-		contentChildren = append(contentChildren, m.tabPanels[i])
-	}
-	contentPanel := &Panel{
-		Flex:    1,
-		Padding: core.All(10),
-		Child: &VBox{
-			Spacing:  0,
-			Align:    AlignStretch,
-			Children: contentChildren,
+	m.tabs = &Tabs{
+		TabHeight:      32,
+		TabSpacing:     6,
+		Spacing:        8,
+		ContentPadding: core.All(10),
+		Flex:           1,
+		Tabs: []Tab{
+			{Text: m.text.TabAudio, Child: m.tabPanels[SettingsTabAudio]},
+			{Text: m.text.TabVideo, Child: m.tabPanels[SettingsTabVideo]},
+			{Text: m.text.TabControls, Child: m.tabPanels[SettingsTabControls]},
+			{Text: m.text.TabLanguage, Child: m.tabPanels[SettingsTabLanguage]},
+			{Text: m.text.TabAccessibility, Child: m.tabPanels[SettingsTabAccessibility]},
+		},
+		OnChange: func(index int) {
+			m.SetTab(SettingsTab(index))
 		},
 	}
+	m.tabs.Refresh()
 
 	// Footer bar
 	m.applyBtn = &Button{
@@ -1304,7 +1288,7 @@ func (m *SettingsMenu) buildTree(vp *Viewport) {
 		Child: &VBox{
 			Spacing:  8,
 			Align:    AlignStretch,
-			Children: []Widget{headerRow, tabBar, contentPanel, footerBar},
+			Children: []Widget{headerRow, m.tabs, footerBar},
 		},
 	}
 
@@ -1314,41 +1298,6 @@ func (m *SettingsMenu) buildTree(vp *Viewport) {
 	m.nav.WrapAround = true
 	m.nav.SliderSteps = true
 	m.nav.OnBack = func() { m.Back() }
-}
-
-func (m *SettingsMenu) tabFrameDrawer(tab SettingsTab) FrameDrawer {
-	return func(d *core.Drawing, b core.Bounds, state WidgetState) {
-		th := m.root.theme()
-		x, y := float32(b.Origin.X), float32(b.Origin.Y)
-		w, h := float32(b.Size.Width), float32(b.Size.Height)
-		if w <= 0 || h <= 0 {
-			return
-		}
-		radius := resolveRadius(0, th.CornerRadius)
-		shape := rectPath(x, y, w, h, radius)
-		fill := th.Background
-		border := th.Border
-		if m.activeTab == tab {
-			fill = th.Accent
-			border = th.AccentHover
-			if state.Pressed {
-				fill = th.AccentActive
-			} else if state.Hovered {
-				fill = th.AccentHover
-			}
-		} else {
-			if state.Pressed {
-				fill = th.Active
-				border = th.Accent
-			} else if state.Hovered {
-				fill = th.Hover
-			}
-		}
-		d.SetFillColor(fill).FillPath(shape, core.NonZero)
-		if border != 0 && border != core.Transparent && th.BorderWidth > 0 {
-			d.SetStrokeColor(border).SetLineWidth(th.BorderWidth).StrokePath(shape)
-		}
-	}
 }
 
 func (m *SettingsMenu) buildAudioTab() {
@@ -1684,7 +1633,6 @@ func (m *SettingsMenu) buildVideoTab() {
 		Spacing:  6,
 		Align:    AlignStretch,
 		Flex:     1,
-		Hidden:   true,
 		Children: controls,
 	}
 	m.tabControls[SettingsTabVideo] = controls
@@ -1903,7 +1851,6 @@ func (m *SettingsMenu) buildControlsTab() {
 		Spacing:  spacing,
 		Align:    AlignStretch,
 		Flex:     1,
-		Hidden:   true,
 		Children: children,
 	}
 	m.tabControls[SettingsTabControls] = controls
@@ -1938,7 +1885,6 @@ func (m *SettingsMenu) buildLanguageTab() {
 		Spacing:  6,
 		Align:    AlignStretch,
 		Flex:     1,
-		Hidden:   true,
 		Children: children,
 	}
 	m.tabControls[SettingsTabLanguage] = controls
@@ -2303,7 +2249,6 @@ func (m *SettingsMenu) buildAccessibilityTab() {
 		Spacing:  0,
 		Align:    AlignStretch,
 		Flex:     1,
-		Hidden:   true,
 		Children: []Widget{columns},
 	}
 	m.tabControls[SettingsTabAccessibility] = controls
@@ -2612,7 +2557,7 @@ func (m *SettingsMenu) drawCaptionPreview(d *core.Drawing, b core.Bounds) {
 func (m *SettingsMenu) wireNav() {
 	controls := m.tabControls[m.activeTab]
 	footer := []*Button{m.applyBtn, m.saveBtn, m.resetBtn, m.backBtn}
-	activeTabBtn := m.tabButtons[m.activeTab]
+	activeTabBtn := m.TabButton(m.activeTab)
 
 	var firstCtrl, lastCtrl Widget
 	if len(controls) > 0 {
@@ -2621,13 +2566,14 @@ func (m *SettingsMenu) wireNav() {
 	}
 
 	for i := range settingsTabCount {
-		prev := m.tabButtons[(i-1+settingsTabCount)%settingsTabCount]
-		next := m.tabButtons[(i+1)%settingsTabCount]
+		btn := m.TabButton(SettingsTab(i))
+		prev := m.TabButton(SettingsTab((i - 1 + settingsTabCount) % settingsTabCount))
+		next := m.TabButton(SettingsTab((i + 1) % settingsTabCount))
 		down := Widget(footer[0])
 		if firstCtrl != nil {
 			down = firstCtrl
 		}
-		m.nav.SetOverrides(m.tabButtons[i], NavOverrides{
+		m.nav.SetOverrides(btn, NavOverrides{
 			Left:  prev,
 			Right: next,
 			Down:  down,
@@ -2690,11 +2636,12 @@ func (m *SettingsMenu) syncWidgets() {
 	defer func() { m.suppressCallbacks = false }()
 
 	m.titleLabel.Text = m.text.Title
-	m.tabButtons[SettingsTabAudio].Text = m.text.TabAudio
-	m.tabButtons[SettingsTabVideo].Text = m.text.TabVideo
-	m.tabButtons[SettingsTabControls].Text = m.text.TabControls
-	m.tabButtons[SettingsTabLanguage].Text = m.text.TabLanguage
-	m.tabButtons[SettingsTabAccessibility].Text = m.text.TabAccessibility
+	m.tabs.Tabs[SettingsTabAudio].Text = m.text.TabAudio
+	m.tabs.Tabs[SettingsTabVideo].Text = m.text.TabVideo
+	m.tabs.Tabs[SettingsTabControls].Text = m.text.TabControls
+	m.tabs.Tabs[SettingsTabLanguage].Text = m.text.TabLanguage
+	m.tabs.Tabs[SettingsTabAccessibility].Text = m.text.TabAccessibility
+	m.tabs.Refresh()
 
 	// Audio
 	m.muteToggle.Label = m.text.MuteAll
@@ -3016,17 +2963,16 @@ func (m *SettingsMenu) SetTab(tab SettingsTab) {
 	}
 	wasOnTabBar := false
 	curFocus := m.root.Focused()
-	for _, tb := range m.tabButtons {
-		if curFocus == tb {
+	for i := range settingsTabCount {
+		if curFocus == m.TabButton(SettingsTab(i)) {
 			wasOnTabBar = true
 			break
 		}
 	}
 	m.capturingAction = ""
 	m.activeTab = tab
-	for i := range settingsTabCount {
-		m.tabPanels[i].Hidden = SettingsTab(i) != tab
-	}
+	m.tabs.Selected = int(tab)
+	m.tabs.Refresh()
 	m.syncEnvFullScreen()
 	m.syncWidgets()
 	m.wireNav()
@@ -3034,11 +2980,11 @@ func (m *SettingsMenu) SetTab(tab SettingsTab) {
 		m.root.Layout(b)
 	}
 	if wasOnTabBar {
-		m.nav.SetFocus(m.tabButtons[tab])
+		m.nav.SetFocus(m.TabButton(tab))
 	} else if len(m.tabControls[tab]) > 0 {
 		m.nav.SetFocus(m.tabControls[tab][0])
 	} else {
-		m.nav.SetFocus(m.tabButtons[tab])
+		m.nav.SetFocus(m.TabButton(tab))
 	}
 }
 
@@ -3057,7 +3003,7 @@ func (m *SettingsMenu) TabButton(tab SettingsTab) *Button {
 	if int(tab) >= settingsTabCount {
 		return nil
 	}
-	return m.tabButtons[tab]
+	return m.tabs.TabButton(int(tab))
 }
 
 // TabControls returns the ordered focusable widgets inside tab.
@@ -3569,6 +3515,12 @@ func (m *SettingsMenu) HandleAction(action NavAction) bool {
 	case NavBack:
 		m.Back()
 		return true
+	case NavPrevTab:
+		m.PrevTab()
+		return true
+	case NavNextTab:
+		m.NextTab()
+		return true
 	default:
 		return m.nav.HandleAction(action)
 	}
@@ -3580,7 +3532,7 @@ func (m *SettingsMenu) StepActions(pressed func(NavAction) bool) bool {
 	if pressed == nil {
 		return false
 	}
-	order := [6]NavAction{NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavBack}
+	order := [8]NavAction{NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavBack, NavPrevTab, NavNextTab}
 	handled := false
 	for _, act := range order {
 		if pressed(act) && m.HandleAction(act) {

@@ -468,6 +468,33 @@ func inspectWidget(w gameui.Widget, idByWidget map[gameui.Widget]string, customI
 	case *gameui.Grid:
 		info.kind = "grid"
 		info.hidden = v.Hidden
+	case *gameui.Flow:
+		info.kind = "flow"
+		info.hidden = v.Hidden
+	case *gameui.AspectBox:
+		info.kind = "aspect_box"
+		info.hidden = v.Hidden
+	case *gameui.Scroll:
+		info.kind = "scroll"
+		info.hidden = v.Hidden
+		info.disabled = v.Disabled
+		info.focusable = !v.Disabled && !v.Hidden
+	case *gameui.Tabs:
+		info.kind = "tabs"
+		info.hidden = v.Hidden
+		info.disabled = v.Disabled
+		info.focusable = !v.Disabled && !v.Hidden
+		sel := v.Selected
+		info.selected = &sel
+		if count := v.TabCount(); count > 0 {
+			info.items = make([]string, 0, count)
+			for i := range count {
+				info.items = append(info.items, v.Tabs[i].Text)
+			}
+			if v.Selected >= 0 && v.Selected < count {
+				info.value = v.Tabs[v.Selected].Text
+			}
+		}
 	case *gameui.ScreenCanvas:
 		info.kind = "screen_canvas"
 		info.hidden = v.Hidden
@@ -818,6 +845,12 @@ func activateGameUIWidget(root *gameui.Root, nav *gameui.SpatialNavigator, w gam
 			}
 			root.SetFocus(v)
 			return selectDropdownItem(v, action.Value)
+		case *gameui.Tabs:
+			if v.Disabled {
+				return ErrDisabled
+			}
+			root.SetFocus(v)
+			return selectTabItem(v, action.Value)
 		default:
 			return fmt.Errorf("%w: %q does not support %q", ErrUnsupportedAction, inspectWidget(w, nil, nil).kind, action.Kind)
 		}
@@ -849,6 +882,30 @@ func selectListItem(l *gameui.List, value string) error {
 		}
 	}
 	return fmt.Errorf("%w: list item %q", ErrNotFound, value)
+}
+
+func selectTabItem(tabs *gameui.Tabs, value string) error {
+	if tabs.TabCount() == 0 {
+		return fmt.Errorf("%w: tabs has no pages", ErrUnsupportedAction)
+	}
+	if idx, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+		if idx < 0 || idx >= tabs.TabCount() {
+			return fmt.Errorf("mcpui: tab index %d out of range [0, %d)", idx, tabs.TabCount())
+		}
+		if !tabs.Select(idx) {
+			return ErrDisabled
+		}
+		return nil
+	}
+	for i, tab := range tabs.Tabs {
+		if strings.EqualFold(tab.Text, value) {
+			if !tabs.Select(i) {
+				return ErrDisabled
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: tab %q", ErrNotFound, value)
 }
 
 func selectDropdownItem(dd *gameui.Dropdown, value string) error {

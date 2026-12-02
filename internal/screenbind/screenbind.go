@@ -301,6 +301,18 @@ func Generate(doc *gameui.ScreenDoc, opts Options) ([]byte, error) {
 				}
 			}
 
+			if n.Child != nil {
+				if err := walk([]gameui.ScreenNodeDoc{*n.Child}); err != nil {
+					return err
+				}
+			}
+			for _, tab := range n.Tabs {
+				if tab.Child != nil {
+					if err := walk([]gameui.ScreenNodeDoc{*tab.Child}); err != nil {
+						return err
+					}
+				}
+			}
 			if len(n.Children) > 0 {
 				if err := walk(n.Children); err != nil {
 					return err
@@ -442,6 +454,16 @@ func widgetGoType(t gameui.ScreenNodeType) (string, bool) {
 		return "*gameui.Toggle", true
 	case gameui.NodeList:
 		return "*gameui.ScrollList", true
+	case gameui.NodeGrid:
+		return "*gameui.Grid", true
+	case gameui.NodeFlow:
+		return "*gameui.Flow", true
+	case gameui.NodeAspectBox:
+		return "*gameui.AspectBox", true
+	case gameui.NodeScroll:
+		return "*gameui.Scroll", true
+	case gameui.NodeTabs:
+		return "*gameui.Tabs", true
 	case gameui.NodeCustom:
 		return "*gameui.Custom", true
 	default:

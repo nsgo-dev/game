@@ -675,6 +675,11 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 	allTypes := []gameui.ScreenNodeType{
 		gameui.NodeVBox,
 		gameui.NodeHBox,
+		gameui.NodeGrid,
+		gameui.NodeFlow,
+		gameui.NodeAspectBox,
+		gameui.NodeScroll,
+		gameui.NodeTabs,
 		gameui.NodeContainer,
 		gameui.NodeLabel,
 		gameui.NodeButton,
@@ -689,6 +694,10 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 		gameui.NodeProgressBar,
 		gameui.NodeSlider,
 		gameui.NodeToggle,
+	}
+
+	requiredSnippet := map[gameui.ScreenNodeType]string{
+		gameui.NodeTabs: "    tabs:\n      - textKey: ui.ok\n      - textKey: ui.cancel\n",
 	}
 
 	type fieldCase struct {
@@ -719,6 +728,11 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeVBox:        true,
 				gameui.NodeHBox:        true,
+				gameui.NodeGrid:        true,
+				gameui.NodeFlow:        true,
+				gameui.NodeAspectBox:   true,
+				gameui.NodeScroll:      true,
+				gameui.NodeTabs:        true,
 				gameui.NodeContainer:   true,
 				gameui.NodeLabel:       true,
 				gameui.NodeButton:      true,
@@ -747,6 +761,11 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeVBox:      true,
 				gameui.NodeHBox:      true,
+				gameui.NodeGrid:      true,
+				gameui.NodeFlow:      true,
+				gameui.NodeAspectBox: true,
+				gameui.NodeScroll:    true,
+				gameui.NodeTabs:      true,
 				gameui.NodeLabel:     true,
 				gameui.NodeButton:    true,
 				gameui.NodeTextField: true,
@@ -758,7 +777,115 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeVBox:      true,
 				gameui.NodeHBox:      true,
+				gameui.NodeGrid:      true,
+				gameui.NodeFlow:      true,
+				gameui.NodeTabs:      true,
 				gameui.NodeSpriteRow: true,
+			},
+		},
+		{
+			field:   "hSpacing",
+			snippet: "    hSpacing: 8\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeGrid: true,
+			},
+		},
+		{
+			field:   "vSpacing",
+			snippet: "    vSpacing: 12\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeGrid: true,
+			},
+		},
+		{
+			field:   "columns",
+			snippet: "    columns: 3\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeGrid: true,
+			},
+		},
+		{
+			field:   "direction",
+			snippet: "    direction: vertical\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeFlow: true,
+			},
+		},
+		{
+			field:   "lineSpacing",
+			snippet: "    lineSpacing: 6\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeFlow: true,
+			},
+		},
+		{
+			field:   "justify",
+			snippet: "    justify: space_between\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeFlow: true,
+			},
+		},
+		{
+			field:   "ratio",
+			snippet: "    ratio: 1.777\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeAspectBox: true,
+			},
+		},
+		{
+			field:   "stretch",
+			snippet: "    stretch: cover\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeAspectBox: true,
+			},
+		},
+		{
+			field:   "vertical",
+			snippet: "    vertical: true\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeScroll: true,
+			},
+		},
+		{
+			field:   "horizontal",
+			snippet: "    horizontal: true\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeScroll: true,
+			},
+		},
+		{
+			field:   "inertia",
+			snippet: "    inertia: false\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeScroll: true,
+			},
+		},
+		{
+			field:   "scrollbarVisible",
+			snippet: "    scrollbarVisible: always\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeScroll: true,
+			},
+		},
+		{
+			field:   "tabHeight",
+			snippet: "    tabHeight: 40\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTabs: true,
+			},
+		},
+		{
+			field:   "tabSpacing",
+			snippet: "    tabSpacing: 8\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTabs: true,
+			},
+		},
+		{
+			field:   "selected",
+			snippet: "    selected: 1\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTabs: true,
 			},
 		},
 		{
@@ -841,6 +968,11 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeVBox:      true,
 				gameui.NodeHBox:      true,
+				gameui.NodeGrid:      true,
+				gameui.NodeFlow:      true,
+				gameui.NodeAspectBox: true,
+				gameui.NodeScroll:    true,
+				gameui.NodeTabs:      true,
 				gameui.NodeContainer: true,
 				gameui.NodeLabel:     true,
 				gameui.NodeButton:    true,
@@ -852,6 +984,8 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			field:   "focusOrder",
 			snippet: "    focusOrder: 1\n",
 			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeScroll:      true,
+				gameui.NodeTabs:        true,
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
 				gameui.NodeTextField:   true,
@@ -1005,20 +1139,45 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			},
 		},
 		{
+			field:   "child",
+			snippet: "    child:\n      id: child\n      type: color_rect\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeAspectBox: true,
+				gameui.NodeScroll:    true,
+			},
+		},
+		{
 			field:   "children",
 			snippet: "    children:\n      - id: child\n        type: color_rect\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeVBox:      true,
 				gameui.NodeHBox:      true,
+				gameui.NodeGrid:      true,
+				gameui.NodeFlow:      true,
 				gameui.NodeContainer: true,
+			},
+		},
+		{
+			field:   "tabs",
+			snippet: "    tabs:\n      - textKey: ui.ok\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeTabs: true,
 			},
 		},
 	}
 
 	for _, nt := range allTypes {
 		for _, fc := range fields {
+			if nt == gameui.NodeTabs && fc.field == "selected" {
+				// selected: 0 is non-negative and zero-value check only catches non-zero selected on other types;
+				// use selected: 0 on tabs with 1 tab to test acceptance.
+			}
 			t.Run(string(nt)+"/"+fc.field, func(t *testing.T) {
-				src := "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: n\n    type: " + string(nt) + "\n" + fc.snippet
+				extra := ""
+				if fc.field != "tabs" {
+					extra = requiredSnippet[nt]
+				}
+				src := "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: n\n    type: " + string(nt) + "\n" + extra + fc.snippet
 				doc, err := gameui.ParseScreen([]byte(src))
 				if fc.allowed[nt] {
 					if err != nil {

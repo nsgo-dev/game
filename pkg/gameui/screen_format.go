@@ -56,6 +56,16 @@ const (
 	NodeVBox ScreenNodeType = "vbox"
 	// NodeHBox arranges children horizontally.
 	NodeHBox ScreenNodeType = "hbox"
+	// NodeGrid arranges children into a fixed-column row-major grid.
+	NodeGrid ScreenNodeType = "grid"
+	// NodeFlow wraps children horizontally or vertically into lines.
+	NodeFlow ScreenNodeType = "flow"
+	// NodeAspectBox keeps a single child at a fixed width/height ratio.
+	NodeAspectBox ScreenNodeType = "aspect_box"
+	// NodeScroll clips and scrolls a single child vertically, horizontally, or both.
+	NodeScroll ScreenNodeType = "scroll"
+	// NodeTabs displays a focusable horizontal tab bar above the selected tab's child page.
+	NodeTabs ScreenNodeType = "tabs"
 	// NodeLabel displays localized non-interactive text.
 	NodeLabel ScreenNodeType = "label"
 	// NodeButton displays a focusable, clickable button.
@@ -380,12 +390,20 @@ func (ov ScreenNodeOverride) IsEmpty() bool {
 		ov.Pivot == nil
 }
 
+// ScreenTabDoc defines one tab entry inside a tabs node in a *.screen.yaml document.
+type ScreenTabDoc struct {
+	// TextKey names a localized string in the project's l10n tables for the tab button label.
+	TextKey string `yaml:"textKey" schema:"required,minLength=1"`
+	// Child is the optional root widget node shown when this tab is selected.
+	Child *ScreenNodeDoc `yaml:"child,omitempty"`
+}
+
 // ScreenNodeDoc is one node in a *.screen.yaml tree.
 type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen. Authored IDs must not contain "/"; ResolveScreen prefixes instanced node IDs with "<instanceID>/".
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind. Required unless Screen names a reusable screen fragment (version 2).
-	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list|custom"`
+	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|grid|flow|aspect_box|scroll|tabs|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list|custom"`
 	// Kind names the game-registered custom widget builder in ScreenBuildOptions.Custom for custom nodes.
 	Kind string `yaml:"kind,omitempty" schema:"minLength=1"`
 	// Screen optionally names another *.screen.yaml file to instance at this node (slash-separated project-relative path, version 2). Instanced nodes receive IDs prefixed with "<id>/". Mutually exclusive with Type.
@@ -402,10 +420,36 @@ type ScreenNodeDoc struct {
 	Width float32 `yaml:"width,omitempty" schema:"minimum=0"`
 	// Height is the node's fixed height in virtual points (0 uses intrinsic or container-determined height).
 	Height float32 `yaml:"height,omitempty" schema:"minimum=0"`
-	// Padding is the node's inner padding in virtual points (vbox, hbox, label, button, prompt, action_bar).
+	// Padding is the node's inner padding in virtual points (vbox, hbox, grid, flow, aspect_box, scroll, tabs, label, button, prompt, action_bar, text_field, list).
 	Padding *ScreenPaddingDoc `yaml:"padding,omitempty"`
-	// Spacing is the gap between children of a vbox, hbox, sprite_row, prompt, or action_bar in virtual points.
+	// Spacing is the gap between children of a vbox, hbox, grid, flow, tabs, sprite_row, prompt, action_bar, or list node in virtual points.
 	Spacing float32 `yaml:"spacing,omitempty" schema:"minimum=0"`
+	// HSpacing overrides horizontal column spacing in virtual points on a grid node (0 uses Spacing).
+	HSpacing float32 `yaml:"hSpacing,omitempty" schema:"minimum=0"`
+	// VSpacing overrides vertical row spacing in virtual points on a grid node (0 uses Spacing).
+	VSpacing float32 `yaml:"vSpacing,omitempty" schema:"minimum=0"`
+	// LineSpacing is the cross-axis gap between wrapped lines in virtual points on a flow node.
+	LineSpacing float32 `yaml:"lineSpacing,omitempty" schema:"minimum=0"`
+	// Justify controls main-axis distribution of extra space on each wrapped line of a flow node: start (default), center, end, or space_between.
+	Justify string `yaml:"justify,omitempty" schema:"enum=start|center|end|space_between"`
+	// Ratio is the width/height aspect ratio preserved by an aspect_box node (defaults to 1 when omitted).
+	Ratio float32 `yaml:"ratio,omitempty" schema:"exclusiveMinimum=0"`
+	// Stretch selects how an aspect_box node fits its child: fit (default), cover, width_controls_height, or height_controls_width.
+	Stretch string `yaml:"stretch,omitempty" schema:"enum=fit|cover|width_controls_height|height_controls_width"`
+	// Vertical enables vertical scrolling on a scroll node (nil defaults to true unless horizontal is true).
+	Vertical *bool `yaml:"vertical,omitempty"`
+	// Horizontal enables horizontal scrolling on a scroll node.
+	Horizontal bool `yaml:"horizontal,omitempty"`
+	// Inertia enables drag and wheel coasting inertia on a scroll node (nil defaults to true).
+	Inertia *bool `yaml:"inertia,omitempty"`
+	// ScrollbarVisible controls scrollbar visibility on a scroll node: auto (default), always, or never.
+	ScrollbarVisible string `yaml:"scrollbarVisible,omitempty" schema:"enum=auto|always|never"`
+	// TabHeight sets the tab bar height in virtual points on a tabs node (0 defaults to 32).
+	TabHeight float32 `yaml:"tabHeight,omitempty" schema:"minimum=0"`
+	// TabSpacing sets the gap between tab buttons in virtual points on a tabs node (0 defaults to 6).
+	TabSpacing float32 `yaml:"tabSpacing,omitempty" schema:"minimum=0"`
+	// Selected sets the initial zero-based active tab index on a tabs node.
+	Selected int `yaml:"selected,omitempty" schema:"minimum=0"`
 	// TextKey names a localized string in the project's l10n tables (such as "hud.hint.lever") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.
 	TextKey string `yaml:"textKey,omitempty"`
 	// PlaceholderKey names a localized placeholder string in the project's l10n tables for text_field nodes.
@@ -444,9 +488,9 @@ type ScreenNodeDoc struct {
 	Scale ImageScale `yaml:"scale,omitempty" schema:"enum=simple|nine_slice|tile"`
 	// SpriteCount is the number of repeated icons in a sprite_row (defaults to 1 when Sprite is set).
 	SpriteCount int `yaml:"spriteCount,omitempty" schema:"minimum=0"`
-	// Direction selects the scroll axis of a list node: vertical (default) or horizontal.
+	// Direction selects the primary axis of a list node (vertical default, or horizontal) or flow node (horizontal default, or vertical).
 	Direction string `yaml:"direction,omitempty" schema:"enum=vertical|horizontal"`
-	// Columns is the number of items per cross-axis lane in a list node (defaults to 1 when omitted).
+	// Columns is the number of items per cross-axis lane in a list or grid node (defaults to 1 when omitted).
 	Columns int `yaml:"columns,omitempty" schema:"minimum=1"`
 	// Item is the project-relative path to the *.screen.yaml fragment instantiated for each row of a list node (required on list nodes).
 	Item string `yaml:"item,omitempty"`
@@ -524,7 +568,11 @@ type ScreenNodeDoc struct {
 	Pivot *Pivot `yaml:"pivot,omitempty"`
 	// Overrides customizes nodes inside an instanced Screen fragment by their IDs in that fragment (such as "label" or nested "badge/count"). Requires Screen (version 2).
 	Overrides map[string]ScreenNodeOverride `yaml:"overrides,omitempty"`
-	// Children are nested child nodes for container types (vbox, hbox, container) or extra children appended to an instanced screen fragment.
+	// Child is the single child node for aspect_box and scroll nodes.
+	Child *ScreenNodeDoc `yaml:"child,omitempty"`
+	// Tabs defines the tab pages for a tabs node.
+	Tabs []ScreenTabDoc `yaml:"tabs,omitempty" schema:"minItems=1"`
+	// Children are nested child nodes for container types (vbox, hbox, grid, flow, container) or extra children appended to an instanced screen fragment.
 	Children []ScreenNodeDoc `yaml:"children,omitempty"`
 }
 
@@ -671,7 +719,7 @@ func checkPlainScreenNode(n *yaml.Node, version int) error {
 			if err := checkScreenYAMLNodes(val, []any{"nodes"}); err != nil {
 				return err
 			}
-			if err := checkScreenYAMLPositiveListFields(val, []any{"nodes"}); err != nil {
+			if err := checkScreenYAMLPositiveNodeFields(val, []any{"nodes"}); err != nil {
 				return err
 			}
 		}
@@ -684,38 +732,66 @@ func checkNoV2ScreenKeys(seq *yaml.Node, path []any) error {
 		return nil
 	}
 	for i, item := range seq.Content {
-		if item.Kind != yaml.MappingNode {
-			continue
-		}
 		nodePath := make([]any, 0, len(path)+1)
 		nodePath = append(nodePath, path...)
 		nodePath = append(nodePath, i)
-		var children *yaml.Node
-		for j := 0; j+1 < len(item.Content); j += 2 {
-			k := item.Content[j]
-			v := item.Content[j+1]
-			switch k.Value {
-			case "screen", "overrides":
-				fp := make([]any, 0, len(nodePath)+1)
-				fp = append(fp, nodePath...)
-				fp = append(fp, k.Value)
-				return &loaderr.Error{
-					Line:    k.Line,
-					Column:  k.Column,
-					Field:   loaderr.Path(fp...),
-					Problem: fmt.Sprintf("gameui: %s requires screen version 2", k.Value),
-					Fix:     fixScreenV2,
-				}
-			case "children":
-				children = v
-			}
+		if err := checkNoV2ScreenNode(item, nodePath); err != nil {
+			return err
 		}
-		if children != nil {
-			childPath := make([]any, 0, len(nodePath)+1)
-			childPath = append(childPath, nodePath...)
-			childPath = append(childPath, "children")
-			if err := checkNoV2ScreenKeys(children, childPath); err != nil {
-				return err
+	}
+	return nil
+}
+
+func checkNoV2ScreenNode(item *yaml.Node, nodePath []any) error {
+	if item == nil || item.Kind != yaml.MappingNode {
+		return nil
+	}
+	var children, child, tabs *yaml.Node
+	for j := 0; j+1 < len(item.Content); j += 2 {
+		k := item.Content[j]
+		v := item.Content[j+1]
+		switch k.Value {
+		case "screen", "overrides":
+			fp := make([]any, 0, len(nodePath)+1)
+			fp = append(fp, nodePath...)
+			fp = append(fp, k.Value)
+			return &loaderr.Error{
+				Line:    k.Line,
+				Column:  k.Column,
+				Field:   loaderr.Path(fp...),
+				Problem: fmt.Sprintf("gameui: %s requires screen version 2", k.Value),
+				Fix:     fixScreenV2,
+			}
+		case "children":
+			children = v
+		case "child":
+			child = v
+		case "tabs":
+			tabs = v
+		}
+	}
+	if children != nil {
+		if err := checkNoV2ScreenKeys(children, append(slices.Clone(nodePath), "children")); err != nil {
+			return err
+		}
+	}
+	if child != nil {
+		if err := checkNoV2ScreenNode(child, append(slices.Clone(nodePath), "child")); err != nil {
+			return err
+		}
+	}
+	if tabs != nil && tabs.Kind == yaml.SequenceNode {
+		for ti, tabItem := range tabs.Content {
+			if tabItem.Kind != yaml.MappingNode {
+				continue
+			}
+			for tj := 0; tj+1 < len(tabItem.Content); tj += 2 {
+				if tabItem.Content[tj].Value == "child" {
+					tabChildPath := append(slices.Clone(nodePath), "tabs", ti, "child")
+					if err := checkNoV2ScreenNode(tabItem.Content[tj+1], tabChildPath); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -724,156 +800,222 @@ func checkNoV2ScreenKeys(seq *yaml.Node, path []any) error {
 
 func checkScreenYAMLNodes(seq *yaml.Node, path []any) error {
 	for i, item := range seq.Content {
-		if item.Kind != yaml.MappingNode {
-			continue
-		}
 		nodePath := make([]any, 0, len(path)+1)
 		nodePath = append(nodePath, path...)
 		nodePath = append(nodePath, i)
-		var id string
-		var nt ScreenNodeType
-		var hasScreen bool
-		for j := 0; j+1 < len(item.Content); j += 2 {
-			switch item.Content[j].Value {
-			case "id":
-				id = item.Content[j+1].Value
-			case "type":
-				nt = ScreenNodeType(item.Content[j+1].Value)
-			case "screen":
-				if item.Content[j+1].Value != "" {
-					hasScreen = true
-				}
-			}
-		}
-		effType := nt
-		if effType == "" && hasScreen {
-			effType = NodeContainer
-		}
-		var minKey, maxKey *yaml.Node
-		var minVal, maxVal float64
-		var hasMin, hasMax bool
-		for j := 0; j+1 < len(item.Content); j += 2 {
-			k := item.Content[j]
-			v := item.Content[j+1]
-			fp := loaderr.Path(append(slices.Clone(nodePath), k.Value)...)
-			switch k.Value {
-			case "min":
-				if !nodeSupportsRange(effType) {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support min", id, effType), Fix: "remove min; only image_progress, progress_bar, and slider nodes support min"}
-				}
-				var parsed float64
-				if v.Decode(&parsed) == nil && !math.IsNaN(parsed) {
-					minKey, minVal, hasMin = k, parsed, true
-				}
-			case "max":
-				if !nodeSupportsRange(effType) {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support max", id, effType), Fix: "remove max; only image_progress, progress_bar, and slider nodes support max"}
-				}
-				var parsed float64
-				if v.Decode(&parsed) == nil && !math.IsNaN(parsed) {
-					maxKey, maxVal, hasMax = k, parsed, true
-				}
-			case "value":
-				if !nodeSupportsRange(effType) {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support value", id, effType), Fix: "remove value; only image_progress, progress_bar, and slider nodes support value"}
-				}
-			case "step":
-				if effType != NodeSlider {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support step", id, effType), Fix: "remove step; only slider nodes support step"}
-				}
-			case "fillColor":
-				if effType != NodeProgressBar {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support fillColor", id, effType), Fix: "remove fillColor; only progress_bar nodes support fillColor"}
-				}
-			case "style":
-				if effType != NodeToggle {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support style", id, effType), Fix: "remove style; only toggle nodes support style"}
-				}
-			case "checked":
-				if effType != NodeToggle {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support checked", id, effType), Fix: "remove checked; only toggle nodes support checked"}
-				}
-			case "group":
-				if effType != NodeToggle {
-					return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support group", id, effType), Fix: "remove group; only toggle nodes support group"}
-				}
-			case "children":
-				if v.Kind == yaml.SequenceNode {
-					childPath := make([]any, 0, len(nodePath)+1)
-					childPath = append(childPath, nodePath...)
-					childPath = append(childPath, "children")
-					if err := checkScreenYAMLNodes(v, childPath); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if hasMin && hasMax && minVal >= maxVal {
-			targetKey := maxKey
-			targetField := "max"
-			if targetKey == nil {
-				targetKey = minKey
-				targetField = "min"
-			}
-			fp := loaderr.Path(append(slices.Clone(nodePath), targetField)...)
-			return &loaderr.Error{
-				Line:    targetKey.Line,
-				Column:  targetKey.Column,
-				Field:   fp,
-				Problem: fmt.Sprintf("gameui: node %q range [%v, %v] requires min < max", id, minVal, maxVal),
-				Fix:     "set max greater than min (or omit both for the default [0, 1] range)",
-			}
+		if err := checkScreenYAMLNode(item, nodePath); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func checkScreenYAMLPositiveListFields(seq *yaml.Node, path []any) error {
+func checkScreenYAMLNode(item *yaml.Node, nodePath []any) error {
+	if item == nil || item.Kind != yaml.MappingNode {
+		return nil
+	}
+	var id string
+	var nt ScreenNodeType
+	var hasScreen bool
+	for j := 0; j+1 < len(item.Content); j += 2 {
+		switch item.Content[j].Value {
+		case "id":
+			id = item.Content[j+1].Value
+		case "type":
+			nt = ScreenNodeType(item.Content[j+1].Value)
+		case "screen":
+			if item.Content[j+1].Value != "" {
+				hasScreen = true
+			}
+		}
+	}
+	effType := nt
+	if effType == "" && hasScreen {
+		effType = NodeContainer
+	}
+	var minKey, maxKey *yaml.Node
+	var minVal, maxVal float64
+	var hasMin, hasMax bool
+	for j := 0; j+1 < len(item.Content); j += 2 {
+		k := item.Content[j]
+		v := item.Content[j+1]
+		fp := loaderr.Path(append(slices.Clone(nodePath), k.Value)...)
+		switch k.Value {
+		case "min":
+			if !nodeSupportsRange(effType) {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support min", id, effType), Fix: "remove min; only image_progress, progress_bar, and slider nodes support min"}
+			}
+			var parsed float64
+			if v.Decode(&parsed) == nil && !math.IsNaN(parsed) {
+				minKey, minVal, hasMin = k, parsed, true
+			}
+		case "max":
+			if !nodeSupportsRange(effType) {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support max", id, effType), Fix: "remove max; only image_progress, progress_bar, and slider nodes support max"}
+			}
+			var parsed float64
+			if v.Decode(&parsed) == nil && !math.IsNaN(parsed) {
+				maxKey, maxVal, hasMax = k, parsed, true
+			}
+		case "value":
+			if !nodeSupportsRange(effType) {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support value", id, effType), Fix: "remove value; only image_progress, progress_bar, and slider nodes support value"}
+			}
+		case "step":
+			if effType != NodeSlider {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support step", id, effType), Fix: "remove step; only slider nodes support step"}
+			}
+		case "fillColor":
+			if effType != NodeProgressBar {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support fillColor", id, effType), Fix: "remove fillColor; only progress_bar nodes support fillColor"}
+			}
+		case "style":
+			if effType != NodeToggle {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support style", id, effType), Fix: "remove style; only toggle nodes support style"}
+			}
+		case "checked":
+			if effType != NodeToggle {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support checked", id, effType), Fix: "remove checked; only toggle nodes support checked"}
+			}
+		case "group":
+			if effType != NodeToggle {
+				return &loaderr.Error{Line: k.Line, Column: k.Column, Field: fp, Problem: fmt.Sprintf("gameui: node %q of type %q does not support group", id, effType), Fix: "remove group; only toggle nodes support group"}
+			}
+		case "children":
+			if v.Kind == yaml.SequenceNode {
+				childPath := append(slices.Clone(nodePath), "children")
+				if err := checkScreenYAMLNodes(v, childPath); err != nil {
+					return err
+				}
+			}
+		case "child":
+			if v.Kind == yaml.MappingNode {
+				if err := checkScreenYAMLNode(v, append(slices.Clone(nodePath), "child")); err != nil {
+					return err
+				}
+			}
+		case "tabs":
+			if v.Kind == yaml.SequenceNode {
+				for ti, tabItem := range v.Content {
+					if tabItem.Kind != yaml.MappingNode {
+						continue
+					}
+					for tj := 0; tj+1 < len(tabItem.Content); tj += 2 {
+						if tabItem.Content[tj].Value == "child" {
+							if err := checkScreenYAMLNode(tabItem.Content[tj+1], append(slices.Clone(nodePath), "tabs", ti, "child")); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if hasMin && hasMax && minVal >= maxVal {
+		targetKey := maxKey
+		targetField := "max"
+		if targetKey == nil {
+			targetKey = minKey
+			targetField = "min"
+		}
+		fp := loaderr.Path(append(slices.Clone(nodePath), targetField)...)
+		return &loaderr.Error{
+			Line:    targetKey.Line,
+			Column:  targetKey.Column,
+			Field:   fp,
+			Problem: fmt.Sprintf("gameui: node %q range [%v, %v] requires min < max", id, minVal, maxVal),
+			Fix:     "set max greater than min (or omit both for the default [0, 1] range)",
+		}
+	}
+	return nil
+}
+
+func checkScreenYAMLPositiveNodeFields(seq *yaml.Node, path []any) error {
 	if seq == nil || seq.Kind != yaml.SequenceNode {
 		return nil
 	}
 	for i, item := range seq.Content {
-		if item.Kind != yaml.MappingNode {
-			continue
-		}
 		nodePath := make([]any, 0, len(path)+1)
 		nodePath = append(nodePath, path...)
 		nodePath = append(nodePath, i)
-		var children *yaml.Node
-		for j := 0; j+1 < len(item.Content); j += 2 {
-			k := item.Content[j]
-			v := item.Content[j+1]
-			switch k.Value {
-			case "columns":
-				if iv, err := strconv.Atoi(v.Value); err == nil && iv <= 0 {
-					fp := append(slices.Clone(nodePath), "columns")
-					return &loaderr.Error{
-						Line:    v.Line,
-						Column:  v.Column,
-						Field:   loaderr.Path(fp...),
-						Problem: fmt.Sprintf("gameui: list columns must be at least 1, got %d", iv),
-						Fix:     "set columns to a positive integer (1 or greater), or omit it",
-					}
-				}
-			case "itemHeight", "itemWidth":
-				if fv, err := strconv.ParseFloat(v.Value, 32); err == nil && fv <= 0 {
-					fp := append(slices.Clone(nodePath), k.Value)
-					return &loaderr.Error{
-						Line:    v.Line,
-						Column:  v.Column,
-						Field:   loaderr.Path(fp...),
-						Problem: fmt.Sprintf("gameui: list %s must be positive, got %s", k.Value, v.Value),
-						Fix:     fmt.Sprintf("set %s to a positive number in virtual points, or omit it", k.Value),
-					}
-				}
-			case "children":
-				children = v
-			}
+		if err := checkScreenYAMLPositiveSingleNode(item, nodePath); err != nil {
+			return err
 		}
-		if children != nil {
-			childPath := append(slices.Clone(nodePath), "children")
-			if err := checkScreenYAMLPositiveListFields(children, childPath); err != nil {
-				return err
+	}
+	return nil
+}
+
+func checkScreenYAMLPositiveSingleNode(item *yaml.Node, nodePath []any) error {
+	if item == nil || item.Kind != yaml.MappingNode {
+		return nil
+	}
+	var children, child, tabs *yaml.Node
+	for j := 0; j+1 < len(item.Content); j += 2 {
+		k := item.Content[j]
+		v := item.Content[j+1]
+		switch k.Value {
+		case "columns":
+			if iv, err := strconv.Atoi(v.Value); err == nil && iv <= 0 {
+				fp := append(slices.Clone(nodePath), "columns")
+				return &loaderr.Error{
+					Line:    v.Line,
+					Column:  v.Column,
+					Field:   loaderr.Path(fp...),
+					Problem: fmt.Sprintf("gameui: columns must be at least 1, got %d", iv),
+					Fix:     "set columns to a positive integer (1 or greater), or omit it",
+				}
+			}
+		case "itemHeight", "itemWidth":
+			if fv, err := strconv.ParseFloat(v.Value, 32); err == nil && fv <= 0 {
+				fp := append(slices.Clone(nodePath), k.Value)
+				return &loaderr.Error{
+					Line:    v.Line,
+					Column:  v.Column,
+					Field:   loaderr.Path(fp...),
+					Problem: fmt.Sprintf("gameui: list %s must be positive, got %s", k.Value, v.Value),
+					Fix:     fmt.Sprintf("set %s to a positive number in virtual points, or omit it", k.Value),
+				}
+			}
+		case "ratio":
+			if fv, err := strconv.ParseFloat(v.Value, 32); err == nil && fv <= 0 {
+				fp := append(slices.Clone(nodePath), "ratio")
+				return &loaderr.Error{
+					Line:    v.Line,
+					Column:  v.Column,
+					Field:   loaderr.Path(fp...),
+					Problem: fmt.Sprintf("gameui: aspect_box ratio must be positive, got %s", v.Value),
+					Fix:     "set ratio to a positive width/height ratio (such as 1.777 or 0.716), or omit it",
+				}
+			}
+		case "children":
+			children = v
+		case "child":
+			child = v
+		case "tabs":
+			tabs = v
+		}
+	}
+	if children != nil {
+		if err := checkScreenYAMLPositiveNodeFields(children, append(slices.Clone(nodePath), "children")); err != nil {
+			return err
+		}
+	}
+	if child != nil {
+		if err := checkScreenYAMLPositiveSingleNode(child, append(slices.Clone(nodePath), "child")); err != nil {
+			return err
+		}
+	}
+	if tabs != nil && tabs.Kind == yaml.SequenceNode {
+		for ti, tabItem := range tabs.Content {
+			if tabItem.Kind != yaml.MappingNode {
+				continue
+			}
+			for tj := 0; tj+1 < len(tabItem.Content); tj += 2 {
+				if tabItem.Content[tj].Value == "child" {
+					if err := checkScreenYAMLPositiveSingleNode(tabItem.Content[tj+1], append(slices.Clone(nodePath), "tabs", ti, "child")); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -1032,7 +1174,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 			return loaderr.Errorf(fieldPath("overrides"), "set screen to the fragment file to override, or remove overrides", "gameui: node %q sets overrides without screen", n.ID)
 		}
 		if !isValidNodeType(n.Type) {
-			return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, image, progress_bar, slider, toggle, list, or custom", "gameui: node %q has unknown type %q", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, grid, flow, aspect_box, scroll, tabs, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, image, progress_bar, slider, toggle, list, or custom", "gameui: node %q has unknown type %q", n.ID, n.Type)
 		}
 		effType = n.Type
 	}
@@ -1042,7 +1184,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 		return err
 	}
 	if len(n.Children) > 0 && !effType.IsContainer() {
-		return loaderr.Errorf(fieldPath("children"), "only vbox, hbox, and container nodes may have children", "gameui: node %q of type %q cannot have children", n.ID, effType)
+		return loaderr.Errorf(fieldPath("children"), "only vbox, hbox, grid, flow, and container nodes may have children", "gameui: node %q of type %q cannot have children", n.ID, effType)
 	}
 	for i := range n.Children {
 		childPath := make([]any, 0, len(path)+2)
@@ -1050,6 +1192,29 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 		childPath = append(childPath, "children", i)
 		if err := validateScreenNode(version, allowResolvedIDs, &n.Children[i], childPath, depth+1, effClasses, seenIDs, seenFocus, seenGroupChecked); err != nil {
 			return err
+		}
+	}
+	if n.Child != nil {
+		if !nodeSupportsSingleChild(effType) {
+			return loaderr.Errorf(fieldPath("child"), "only aspect_box and scroll nodes support child", "gameui: node %q of type %q cannot have child", n.ID, effType)
+		}
+		childPath := make([]any, 0, len(path)+1)
+		childPath = append(childPath, path...)
+		childPath = append(childPath, "child")
+		if err := validateScreenNode(version, allowResolvedIDs, n.Child, childPath, depth+1, effClasses, seenIDs, seenFocus, seenGroupChecked); err != nil {
+			return err
+		}
+	}
+	if effType == NodeTabs {
+		for i := range n.Tabs {
+			if n.Tabs[i].Child != nil {
+				tabChildPath := make([]any, 0, len(path)+3)
+				tabChildPath = append(tabChildPath, path...)
+				tabChildPath = append(tabChildPath, "tabs", i, "child")
+				if err := validateScreenNode(version, allowResolvedIDs, n.Tabs[i].Child, tabChildPath, depth+1, effClasses, seenIDs, seenFocus, seenGroupChecked); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
@@ -1317,7 +1482,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	}
 	if n.Padding != nil {
 		if !nodeSupportsPadding(effType) {
-			return fail(loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, label, button, prompt, action_bar, text_field, and list nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, effType))
+			return fail(loaderr.Errorf(fieldPath("padding"), "remove padding; only vbox, hbox, grid, flow, aspect_box, scroll, tabs, label, button, prompt, action_bar, text_field, and list nodes support padding", "gameui: node %q of type %q does not support padding", n.ID, effType))
 		}
 		for _, side := range []struct {
 			name string
@@ -1334,10 +1499,105 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		}
 	}
 	if n.Spacing != 0 && !nodeSupportsSpacing(effType) {
-		return fail(loaderr.Errorf(fieldPath("spacing"), "remove spacing; only vbox, hbox, sprite_row, prompt, action_bar, and list nodes support spacing", "gameui: node %q of type %q does not support spacing", n.ID, effType))
+		return fail(loaderr.Errorf(fieldPath("spacing"), "remove spacing; only vbox, hbox, grid, flow, tabs, sprite_row, prompt, action_bar, and list nodes support spacing", "gameui: node %q of type %q does not support spacing", n.ID, effType))
 	}
 	if !isNonNegFinite32(n.Spacing) {
 		return fail(loaderr.Errorf(fieldPath("spacing"), "set spacing to a non-negative number", "gameui: node %q spacing must be non-negative, got %v", n.ID, n.Spacing))
+	}
+	if n.HSpacing != 0 && effType != NodeGrid {
+		return fail(loaderr.Errorf(fieldPath("hSpacing"), "remove hSpacing; only grid nodes support hSpacing", "gameui: node %q of type %q does not support hSpacing", n.ID, effType))
+	}
+	if !isNonNegFinite32(n.HSpacing) {
+		return fail(loaderr.Errorf(fieldPath("hSpacing"), "set hSpacing to a non-negative number", "gameui: node %q hSpacing must be non-negative, got %v", n.ID, n.HSpacing))
+	}
+	if n.VSpacing != 0 && effType != NodeGrid {
+		return fail(loaderr.Errorf(fieldPath("vSpacing"), "remove vSpacing; only grid nodes support vSpacing", "gameui: node %q of type %q does not support vSpacing", n.ID, effType))
+	}
+	if !isNonNegFinite32(n.VSpacing) {
+		return fail(loaderr.Errorf(fieldPath("vSpacing"), "set vSpacing to a non-negative number", "gameui: node %q vSpacing must be non-negative, got %v", n.ID, n.VSpacing))
+	}
+	if n.LineSpacing != 0 && effType != NodeFlow {
+		return fail(loaderr.Errorf(fieldPath("lineSpacing"), "remove lineSpacing; only flow nodes support lineSpacing", "gameui: node %q of type %q does not support lineSpacing", n.ID, effType))
+	}
+	if !isNonNegFinite32(n.LineSpacing) {
+		return fail(loaderr.Errorf(fieldPath("lineSpacing"), "set lineSpacing to a non-negative number", "gameui: node %q lineSpacing must be non-negative, got %v", n.ID, n.LineSpacing))
+	}
+	if n.Justify != "" {
+		if effType != NodeFlow {
+			return fail(loaderr.Errorf(fieldPath("justify"), "remove justify; only flow nodes support justify", "gameui: node %q of type %q does not support justify", n.ID, effType))
+		}
+		if _, ok := ParseJustify(n.Justify); !ok {
+			return fail(loaderr.Errorf(fieldPath("justify"), "use one of start, center, end, or space_between", "gameui: node %q has unknown justify %q", n.ID, n.Justify))
+		}
+	}
+	if n.Ratio != 0 && effType != NodeAspectBox {
+		return fail(loaderr.Errorf(fieldPath("ratio"), "remove ratio; only aspect_box nodes support ratio", "gameui: node %q of type %q does not support ratio", n.ID, effType))
+	}
+	if !isNonNegFinite32(n.Ratio) {
+		return fail(loaderr.Errorf(fieldPath("ratio"), "set ratio to a positive width/height number", "gameui: node %q ratio must be positive, got %v", n.ID, n.Ratio))
+	}
+	if n.Stretch != "" {
+		if effType != NodeAspectBox {
+			return fail(loaderr.Errorf(fieldPath("stretch"), "remove stretch; only aspect_box nodes support stretch", "gameui: node %q of type %q does not support stretch", n.ID, effType))
+		}
+		if _, ok := ParseAspectStretch(n.Stretch); !ok {
+			return fail(loaderr.Errorf(fieldPath("stretch"), "use one of fit, cover, width_controls_height, or height_controls_width", "gameui: node %q has unknown stretch %q", n.ID, n.Stretch))
+		}
+	}
+	if effType != NodeScroll {
+		if n.Vertical != nil {
+			return fail(loaderr.Errorf(fieldPath("vertical"), "remove vertical; only scroll nodes support vertical", "gameui: node %q of type %q does not support vertical", n.ID, effType))
+		}
+		if n.Horizontal {
+			return fail(loaderr.Errorf(fieldPath("horizontal"), "remove horizontal; only scroll nodes support horizontal", "gameui: node %q of type %q does not support horizontal", n.ID, effType))
+		}
+		if n.Inertia != nil {
+			return fail(loaderr.Errorf(fieldPath("inertia"), "remove inertia; only scroll nodes support inertia", "gameui: node %q of type %q does not support inertia", n.ID, effType))
+		}
+		if n.ScrollbarVisible != "" {
+			return fail(loaderr.Errorf(fieldPath("scrollbarVisible"), "remove scrollbarVisible; only scroll nodes support scrollbarVisible", "gameui: node %q of type %q does not support scrollbarVisible", n.ID, effType))
+		}
+	} else {
+		if n.Vertical != nil && !*n.Vertical && !n.Horizontal {
+			return fail(loaderr.Errorf(fieldPath("vertical"), "enable vertical or horizontal scrolling on scroll nodes", "gameui: scroll node %q must enable at least one axis (vertical or horizontal)", n.ID))
+		}
+		if n.ScrollbarVisible != "" {
+			if _, ok := ParseScrollbarVisibility(n.ScrollbarVisible); !ok {
+				return fail(loaderr.Errorf(fieldPath("scrollbarVisible"), "use one of auto, always, or never", "gameui: node %q has unknown scrollbarVisible %q", n.ID, n.ScrollbarVisible))
+			}
+		}
+	}
+	if effType != NodeTabs {
+		if len(n.Tabs) > 0 {
+			return fail(loaderr.Errorf(fieldPath("tabs"), "remove tabs; only tabs nodes support tabs", "gameui: node %q of type %q does not support tabs", n.ID, effType))
+		}
+		if n.TabHeight != 0 {
+			return fail(loaderr.Errorf(fieldPath("tabHeight"), "remove tabHeight; only tabs nodes support tabHeight", "gameui: node %q of type %q does not support tabHeight", n.ID, effType))
+		}
+		if n.TabSpacing != 0 {
+			return fail(loaderr.Errorf(fieldPath("tabSpacing"), "remove tabSpacing; only tabs nodes support tabSpacing", "gameui: node %q of type %q does not support tabSpacing", n.ID, effType))
+		}
+		if n.Selected != 0 {
+			return fail(loaderr.Errorf(fieldPath("selected"), "remove selected; only tabs nodes support selected", "gameui: node %q of type %q does not support selected", n.ID, effType))
+		}
+	} else {
+		if len(n.Tabs) == 0 {
+			return fail(loaderr.Errorf(fieldPath("tabs"), "add at least one tab entry with textKey", "gameui: tabs node %q requires at least one tab", n.ID))
+		}
+		if !isNonNegFinite32(n.TabHeight) {
+			return fail(loaderr.Errorf(fieldPath("tabHeight"), "set tabHeight to a non-negative number", "gameui: node %q tabHeight must be non-negative, got %v", n.ID, n.TabHeight))
+		}
+		if !isNonNegFinite32(n.TabSpacing) {
+			return fail(loaderr.Errorf(fieldPath("tabSpacing"), "set tabSpacing to a non-negative number", "gameui: node %q tabSpacing must be non-negative, got %v", n.ID, n.TabSpacing))
+		}
+		if n.Selected < 0 || n.Selected >= len(n.Tabs) {
+			return fail(loaderr.Errorf(fieldPath("selected"), fmt.Sprintf("set selected to a tab index between 0 and %d", len(n.Tabs)-1), "gameui: node %q selected tab %d is out of range [0, %d)", n.ID, n.Selected, len(n.Tabs)))
+		}
+		for ti, tab := range n.Tabs {
+			if tab.TextKey == "" || strings.TrimSpace(tab.TextKey) != tab.TextKey || strings.IndexFunc(tab.TextKey, unicode.IsControl) >= 0 {
+				return fail(loaderr.Errorf(fieldPath("tabs", ti, "textKey"), "set textKey to a non-empty localization key without surrounding spaces or control characters", "gameui: node %q tab %d has invalid or missing textKey %q", n.ID, ti, tab.TextKey))
+			}
+		}
 	}
 	if n.TextKey != "" {
 		if !nodeSupportsText(effType) {
@@ -1418,7 +1678,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		return fail(loaderr.Errorf(fieldPath("kind"), "remove kind; only custom nodes support kind", "gameui: node %q of type %q does not support kind", n.ID, effType))
 	}
 	if n.FocusOrder != 0 && !nodeSupportsFocusOrder(effType) {
-		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, list, and custom nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))
+		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, list, scroll, tabs, and custom nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))
 	}
 	if n.FocusOrder < 0 {
 		return fail(loaderr.Errorf(fieldPath("focusOrder"), "set focusOrder to a positive integer (1, 2, ...) or omit it", "gameui: node %q focusOrder must be non-negative, got %d", n.ID, n.FocusOrder))
@@ -1513,10 +1773,20 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 			return fail(loaderr.Errorf(fieldPath("item"), "remove item; only list nodes support item", "gameui: node %q of type %q does not support item", n.ID, effType))
 		}
 		if n.Direction != "" {
-			return fail(loaderr.Errorf(fieldPath("direction"), "remove direction; only list nodes support direction", "gameui: node %q of type %q does not support direction", n.ID, effType))
+			if effType != NodeFlow {
+				return fail(loaderr.Errorf(fieldPath("direction"), "remove direction; only list and flow nodes support direction", "gameui: node %q of type %q does not support direction", n.ID, effType))
+			}
+			if _, ok := ParseScrollDirection(n.Direction); !ok {
+				return fail(loaderr.Errorf(fieldPath("direction"), "use vertical or horizontal", "gameui: node %q has unknown direction %q", n.ID, n.Direction))
+			}
 		}
 		if n.Columns != 0 {
-			return fail(loaderr.Errorf(fieldPath("columns"), "remove columns; only list nodes support columns", "gameui: node %q of type %q does not support columns", n.ID, effType))
+			if effType != NodeGrid {
+				return fail(loaderr.Errorf(fieldPath("columns"), "remove columns; only list and grid nodes support columns", "gameui: node %q of type %q does not support columns", n.ID, effType))
+			}
+			if n.Columns < 0 {
+				return fail(loaderr.Errorf(fieldPath("columns"), "set columns to a positive integer (1 or greater), or omit it", "gameui: node %q columns must be at least 1, got %d", n.ID, n.Columns))
+			}
 		}
 		if n.ItemHeight != 0 {
 			return fail(loaderr.Errorf(fieldPath("itemHeight"), "remove itemHeight; only list nodes support itemHeight", "gameui: node %q of type %q does not support itemHeight", n.ID, effType))
@@ -1780,11 +2050,15 @@ func nodeSupportsSizeMode(t ScreenNodeType) bool {
 }
 
 func nodeSupportsPadding(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar || t == NodeTextField || t == NodeList
+	return t == NodeVBox || t == NodeHBox || t == NodeGrid || t == NodeFlow || t == NodeAspectBox || t == NodeScroll || t == NodeTabs || t == NodeLabel || t == NodeButton || t == NodePrompt || t == NodeActionBar || t == NodeTextField || t == NodeList
 }
 
 func nodeSupportsSpacing(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeSpriteRow || t == NodePrompt || t == NodeActionBar || t == NodeList
+	return t == NodeVBox || t == NodeHBox || t == NodeGrid || t == NodeFlow || t == NodeTabs || t == NodeSpriteRow || t == NodePrompt || t == NodeActionBar || t == NodeList
+}
+
+func nodeSupportsSingleChild(t ScreenNodeType) bool {
+	return t == NodeAspectBox || t == NodeScroll
 }
 
 func nodeSupportsText(t ScreenNodeType) bool {
@@ -1847,7 +2121,7 @@ func nodeSupportsBackground(t ScreenNodeType) bool {
 }
 
 func nodeSupportsCornerRadius(t ScreenNodeType) bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar || t == NodeTextField || t == NodeList
+	return t == NodeVBox || t == NodeHBox || t == NodeGrid || t == NodeFlow || t == NodeAspectBox || t == NodeScroll || t == NodeTabs || t == NodeContainer || t == NodeLabel || t == NodeButton || t == NodeColorRect || t == NodePrompt || t == NodeActionBar || t == NodeTextField || t == NodeList
 }
 
 func formatDeviceClasses(classes []DeviceClass) string {
@@ -1860,12 +2134,12 @@ func formatDeviceClasses(classes []DeviceClass) string {
 
 // IsContainer reports whether t can hold child nodes.
 func (t ScreenNodeType) IsContainer() bool {
-	return t == NodeVBox || t == NodeHBox || t == NodeContainer
+	return t == NodeVBox || t == NodeHBox || t == NodeGrid || t == NodeFlow || t == NodeContainer
 }
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList, NodeCustom:
+	case NodeVBox, NodeHBox, NodeGrid, NodeFlow, NodeAspectBox, NodeScroll, NodeTabs, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList, NodeCustom:
 		return true
 	default:
 		return false
@@ -2004,6 +2278,14 @@ func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 		v := *n.SafeArea
 		out.SafeArea = &v
 	}
+	if n.Vertical != nil {
+		v := *n.Vertical
+		out.Vertical = &v
+	}
+	if n.Inertia != nil {
+		v := *n.Inertia
+		out.Inertia = &v
+	}
 	if n.Padding != nil {
 		pad := *n.Padding
 		out.Padding = &pad
@@ -2035,6 +2317,20 @@ func cloneScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 		out.Overrides = cloneScreenOverrides(n.Overrides)
 	} else {
 		out.Overrides = nil
+	}
+	if n.Child != nil {
+		ch := cloneScreenNode(*n.Child)
+		out.Child = &ch
+	}
+	if len(n.Tabs) > 0 {
+		out.Tabs = make([]ScreenTabDoc, len(n.Tabs))
+		for i, tab := range n.Tabs {
+			out.Tabs[i] = tab
+			if tab.Child != nil {
+				ch := cloneScreenNode(*tab.Child)
+				out.Tabs[i].Child = &ch
+			}
+		}
 	}
 	if len(n.Children) > 0 {
 		out.Children = make([]ScreenNodeDoc, len(n.Children))
@@ -2144,6 +2440,16 @@ func canonicalizeScreenNode(n ScreenNodeDoc) ScreenNodeDoc {
 				})
 			}
 			out.Overrides[k] = ov
+		}
+	}
+	if out.Child != nil {
+		ch := canonicalizeScreenNode(*out.Child)
+		out.Child = &ch
+	}
+	for i := range out.Tabs {
+		if out.Tabs[i].Child != nil {
+			ch := canonicalizeScreenNode(*out.Tabs[i].Child)
+			out.Tabs[i].Child = &ch
 		}
 	}
 	for i := range out.Children {

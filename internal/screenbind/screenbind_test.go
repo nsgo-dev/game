@@ -145,6 +145,13 @@ func TestGenerateAllNodeTypesMatchBuildScreenRuntimeTypes(t *testing.T) {
 			{ID: "n_slider", Type: gameui.NodeSlider},
 			{ID: "n_toggle", Type: gameui.NodeToggle},
 			{ID: "n_list", Type: gameui.NodeList, Item: "screens/parts/row.screen.yaml", ItemHeight: 32},
+			{ID: "n_grid", Type: gameui.NodeGrid, Columns: 2},
+			{ID: "n_flow", Type: gameui.NodeFlow},
+			{ID: "n_aspect_box", Type: gameui.NodeAspectBox, Child: &gameui.ScreenNodeDoc{ID: "n_aspect_child", Type: gameui.NodeColorRect}},
+			{ID: "n_scroll", Type: gameui.NodeScroll, Child: &gameui.ScreenNodeDoc{ID: "n_scroll_child", Type: gameui.NodeLabel}},
+			{ID: "n_tabs", Type: gameui.NodeTabs, Tabs: []gameui.ScreenTabDoc{
+				{TextKey: "t1", Child: &gameui.ScreenNodeDoc{ID: "n_tab_child", Type: gameui.NodeButton, TextKey: "b1"}},
+			}},
 			{ID: "n_custom", Type: gameui.NodeCustom, Kind: "minimap", Width: 64, Height: 64},
 			{ID: "n_reconnect", Type: gameui.NodeControllerReconnect},
 		},

@@ -107,6 +107,11 @@
           "enum": [
             "vbox",
             "hbox",
+            "grid",
+            "flow",
+            "aspect_box",
+            "scroll",
+            "tabs",
             "label",
             "button",
             "sprite_row",
@@ -181,7 +186,7 @@
           "maximum": 3.4028234663852886e+38
         },
         "padding": {
-          "description": "Padding is the node's inner padding in virtual points (vbox, hbox, label, button, prompt, action_bar).",
+          "description": "Padding is the node's inner padding in virtual points (vbox, hbox, grid, flow, aspect_box, scroll, tabs, label, button, prompt, action_bar, text_field, list).",
           "allOf": [
             {
               "$ref": "#/definitions/ScreenPaddingDoc"
@@ -189,10 +194,94 @@
           ]
         },
         "spacing": {
-          "description": "Spacing is the gap between children of a vbox, hbox, sprite_row, prompt, or action_bar in virtual points.",
+          "description": "Spacing is the gap between children of a vbox, hbox, grid, flow, tabs, sprite_row, prompt, action_bar, or list node in virtual points.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
+        },
+        "hSpacing": {
+          "description": "HSpacing overrides horizontal column spacing in virtual points on a grid node (0 uses Spacing).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "vSpacing": {
+          "description": "VSpacing overrides vertical row spacing in virtual points on a grid node (0 uses Spacing).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "lineSpacing": {
+          "description": "LineSpacing is the cross-axis gap between wrapped lines in virtual points on a flow node.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "justify": {
+          "description": "Justify controls main-axis distribution of extra space on each wrapped line of a flow node: start (default), center, end, or space_between.",
+          "type": "string",
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "space_between"
+          ]
+        },
+        "ratio": {
+          "description": "Ratio is the width/height aspect ratio preserved by an aspect_box node (defaults to 1 when omitted).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "stretch": {
+          "description": "Stretch selects how an aspect_box node fits its child: fit (default), cover, width_controls_height, or height_controls_width.",
+          "type": "string",
+          "enum": [
+            "fit",
+            "cover",
+            "width_controls_height",
+            "height_controls_width"
+          ]
+        },
+        "vertical": {
+          "description": "Vertical enables vertical scrolling on a scroll node (nil defaults to true unless horizontal is true).",
+          "type": "boolean"
+        },
+        "horizontal": {
+          "description": "Horizontal enables horizontal scrolling on a scroll node.",
+          "type": "boolean"
+        },
+        "inertia": {
+          "description": "Inertia enables drag and wheel coasting inertia on a scroll node (nil defaults to true).",
+          "type": "boolean"
+        },
+        "scrollbarVisible": {
+          "description": "ScrollbarVisible controls scrollbar visibility on a scroll node: auto (default), always, or never.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "always",
+            "never"
+          ]
+        },
+        "tabHeight": {
+          "description": "TabHeight sets the tab bar height in virtual points on a tabs node (0 defaults to 32).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "tabSpacing": {
+          "description": "TabSpacing sets the gap between tab buttons in virtual points on a tabs node (0 defaults to 6).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "selected": {
+          "description": "Selected sets the initial zero-based active tab index on a tabs node.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
         },
         "textKey": {
           "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.",
@@ -307,7 +396,7 @@
           "maximum": 9223372036854776000
         },
         "direction": {
-          "description": "Direction selects the scroll axis of a list node: vertical (default) or horizontal.",
+          "description": "Direction selects the primary axis of a list node (vertical default, or horizontal) or flow node (horizontal default, or vertical).",
           "type": "string",
           "enum": [
             "vertical",
@@ -315,7 +404,7 @@
           ]
         },
         "columns": {
-          "description": "Columns is the number of items per cross-axis lane in a list node (defaults to 1 when omitted).",
+          "description": "Columns is the number of items per cross-axis lane in a list or grid node (defaults to 1 when omitted).",
           "type": "integer",
           "minimum": 1,
           "maximum": 9223372036854776000
@@ -538,8 +627,24 @@
             }
           ]
         },
+        "child": {
+          "description": "Child is the single child node for aspect_box and scroll nodes.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenNodeDoc"
+            }
+          ]
+        },
+        "tabs": {
+          "description": "Tabs defines the tab pages for a tabs node.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/ScreenTabDoc"
+          }
+        },
         "children": {
-          "description": "Children are nested child nodes for container types (vbox, hbox, container) or extra children appended to an instanced screen fragment.",
+          "description": "Children are nested child nodes for container types (vbox, hbox, grid, flow, container) or extra children appended to an instanced screen fragment.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/ScreenNodeDoc"
@@ -600,6 +705,29 @@
           "maximum": 3.4028234663852886e+38
         }
       },
+      "additionalProperties": false
+    },
+    "ScreenTabDoc": {
+      "description": "ScreenTabDoc defines one tab entry inside a tabs node in a *.screen.yaml document.",
+      "type": "object",
+      "properties": {
+        "textKey": {
+          "description": "TextKey names a localized string in the project's l10n tables for the tab button label.",
+          "type": "string",
+          "minLength": 1
+        },
+        "child": {
+          "description": "Child is the optional root widget node shown when this tab is selected.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ScreenNodeDoc"
+            }
+          ]
+        }
+      },
+      "required": [
+        "textKey"
+      ],
       "additionalProperties": false
     }
   }

@@ -33,6 +33,10 @@ const (
 	NavConfirm
 	// NavBack invokes OnBack (e.g. closing a submenu or canceling an action).
 	NavBack
+	// NavPrevTab switches to the previous tab in a Tabs container (e.g. gamepad LB).
+	NavPrevTab
+	// NavNextTab switches to the next tab in a Tabs container (e.g. gamepad RB).
+	NavNextTab
 )
 
 // String returns a human-readable name for a.
@@ -50,6 +54,10 @@ func (a NavAction) String() string {
 		return "NavConfirm"
 	case NavBack:
 		return "NavBack"
+	case NavPrevTab:
+		return "NavPrevTab"
+	case NavNextTab:
+		return "NavNextTab"
 	default:
 		return "NavNone"
 	}
@@ -407,7 +415,7 @@ func (n *SpatialNavigator) Move(dir NavAction) bool {
 		}
 	}
 
-	// 1b. Virtualized ScrollList focus traversal (scrolls newly focused rows into view).
+	// 1b. Virtualized ScrollList and Scroll focus traversal (scrolls newly focused items into view).
 	if sl := findScrollListFor(r.Child, cur); sl != nil {
 		if target, handled := sl.stepFocus(cur, dx, dy); handled {
 			if target != nil {
@@ -416,6 +424,11 @@ func (n *SpatialNavigator) Move(dir NavAction) bool {
 			if prev != r.focused && n.OnFocusChange != nil {
 				n.OnFocusChange(prev, r.focused)
 			}
+			return true
+		}
+	}
+	if sc, ok := cur.(*Scroll); ok {
+		if sc.stepFocus(dx, dy) {
 			return true
 		}
 	}
@@ -545,6 +558,11 @@ func (n *SpatialNavigator) HandleAction(action NavAction) bool {
 			return true
 		}
 		return n.Back()
+	case NavPrevTab, NavNextTab:
+		if n.Root.tryCustomNav(action) {
+			return true
+		}
+		return n.Root.handleTabAction(action)
 	default:
 		return false
 	}
@@ -556,7 +574,7 @@ func (n *SpatialNavigator) StepActions(pressed func(NavAction) bool) bool {
 	if n == nil || pressed == nil {
 		return false
 	}
-	order := [6]NavAction{NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavBack}
+	order := [8]NavAction{NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavBack, NavPrevTab, NavNextTab}
 	handled := false
 	for _, act := range order {
 		if pressed(act) {
@@ -604,14 +622,27 @@ func (n *SpatialNavigator) DrawFocusRing(d *core.Drawing) {
 			}
 		}
 	} else if n.Root.Child != nil {
-		if sl := findScrollListFor(n.Root.Child, focused); sl != nil {
-			if cb, cr, clipped := sl.childClipBounds(); clipped {
-				d.ClipPath(rectPath(float32(cb.Origin.X), float32(cb.Origin.Y), float32(cb.Size.Width), float32(cb.Size.Height), cr), core.NonZero)
-			}
-		}
+		clipToEnclosingClippers(d, n.Root.Child, focused)
 	}
 	DrawFocusRing(d, focused.Bounds(), radius, style, &th)
 	d.Restore()
+}
+
+func clipToEnclosingClippers(d *core.Drawing, root, target Widget) bool {
+	if root == nil || target == nil || root == target {
+		return root == target
+	}
+	for _, c := range root.childWidgets() {
+		if clipToEnclosingClippers(d, c, target) {
+			if cl, ok := root.(childClipper); ok {
+				if cb, cr, clipped := cl.childClipBounds(); clipped {
+					d.ClipPath(rectPath(float32(cb.Origin.X), float32(cb.Origin.Y), float32(cb.Size.Width), float32(cb.Size.Height), cr), core.NonZero)
+				}
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func navActionVector(dir NavAction) (dx, dy int, ok bool) {
@@ -773,6 +804,8 @@ func widgetNavOverrides(w Widget) NavOverrides {
 	case *List:
 		return v.Nav
 	case *ScrollList:
+		return v.Nav
+	case *Scroll:
 		return v.Nav
 	case *Dropdown:
 		return v.Nav

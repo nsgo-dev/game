@@ -1364,6 +1364,10 @@ func (l *Layers) OnKeyDown(ev core.KeyEvent) bool {
 		handled = active.nav.HandleAction(NavRight)
 	case "enter", "return", "space", " ":
 		handled = active.nav.HandleAction(NavConfirm)
+	case "[", "pageup":
+		handled = active.nav.HandleAction(NavPrevTab)
+	case "]", "pagedown":
+		handled = active.nav.HandleAction(NavNextTab)
 	default:
 		if active.root != nil {
 			prev := active.root.Focused()
@@ -1412,7 +1416,7 @@ func (l *Layers) StepActions(pressed func(NavAction) bool) bool {
 	if l == nil || pressed == nil || len(l.stack) == 0 {
 		return false
 	}
-	order := [6]NavAction{NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavBack}
+	order := [8]NavAction{NavUp, NavDown, NavLeft, NavRight, NavConfirm, NavBack, NavPrevTab, NavNextTab}
 	handled := false
 	startActive := l.Active()
 	for _, act := range order {
@@ -1472,6 +1476,10 @@ func (l *Layers) OnGamepadButton(btn gamepad.Button) bool {
 		return l.HandleAction(NavConfirm)
 	case gamepad.ButtonEast:
 		return l.HandleAction(NavBack)
+	case gamepad.ButtonLB:
+		return l.HandleAction(NavPrevTab)
+	case gamepad.ButtonRB:
+		return l.HandleAction(NavNextTab)
 	default:
 		return active.opts.Modal
 	}

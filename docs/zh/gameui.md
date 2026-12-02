@@ -12,7 +12,7 @@ import (
 
 ## 布局容器、控件与 `Root`
 
-用布局容器（`Panel`、`VBox`、`HBox`）和控件（`Label`、`Button`、`Toggle`、`Slider`、`List`、`ProgressBar`、`ImageProgress`、`Spacer`）组装控件树，再用 `Root` 包装：
+用布局容器（`Panel`、`VBox`、`HBox`、`Grid`、`Flow`、`AspectBox`、`Scroll`、`Tabs`）和控件（`Label`、`Button`、`Toggle`、`Slider`、`List`、`ProgressBar`、`ImageProgress`、`Spacer`）组装控件树，再用 `Root` 包装：
 
 ```go
 theme := gameui.DefaultTheme()
@@ -110,11 +110,17 @@ nav.StepActions(func(a gameui.NavAction) bool {
 		return actions.JustPressed("ui_confirm")
 	case gameui.NavBack:
 		return actions.JustPressed("ui_back")
+	case gameui.NavPrevTab:
+		return actions.JustPressed("ui_prev_tab")
+	case gameui.NavNextTab:
+		return actions.JustPressed("ui_next_tab")
 	default:
 		return false
 	}
 })
 ```
+
+在 `Root` 与 `Layers` 中，`NavPrevTab` 和 `NavNextTab` 还会自动映射到手柄 `ButtonLB`/`ButtonRB` 与键盘 `[` / `]`（以及未被其他控件消费时的 `PageUp`/`PageDown`），用于切换当前 `Tabs` 选项卡。将焦点移入 `Scroll` 容器内部的子控件时，`SpatialNavigator` 与 `Root.MoveFocus` 会自动将该子控件滚动到可见区域。
 
 通过 `Root.FocusRing`、`Theme.FocusRing` 或 `SpatialNavigator.FocusRing` 上的 `FocusRingStyle` 可自定义焦点框（包括虚线样式或自定义 `Draw` 回调）。
 
@@ -274,11 +280,12 @@ overlay.Sync(proj)
 
 可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
-屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）、可选的 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`、`progress_bar`、`slider`、`toggle`、`list`、`custom`）：
+屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）、可选的 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）以及节点树（`vbox`、`hbox`、`grid`、`flow`、`aspect_box`、`scroll`、`tabs`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`、`progress_bar`、`slider`、`toggle`、`list`、`custom`）：
 
 - **锚点与安全区**：通过 `anchor` 指定九宫格锚点（`top_left`、`top_center`、`top_right`、`center_left`、`center`、`center_right`、`bottom_left`、`bottom_center`、`bottom_right`）或 `fill`，通过 `offset`（右侧/底部锚点的正值向内缩进）设置偏移，并用 `safeArea` 控制是否保持在安全区内（非 `fill` 默认为 `true`，`fill` 默认为 `false`）。
 - **尺寸与本地化文本**：在 `textKey` 中存放本地化键而非字面文本，在 `label` 与 `button` 节点上使用 `sizeMode: fixed` 搭配 `width` 或 `sizeMode: fit_text` 随翻译文本自适应宽度，并按节点类型支持的属性（见下表）设置样式。
-- **焦点顺序、触控热区与设备类别**：在 `button`、`touch_button` 与 `text_field` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick` 与 `touch_button` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
+- **焦点顺序、触控热区与设备类别**：在 `button`、`touch_button`、`text_field`、`slider`、`toggle`、`scroll` 与 `tabs` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick`、`touch_button`、`slider` 与 `toggle` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
+- **容器、滚动裁剪与选项卡**：`grid` 按 `columns` 与 `hSpacing`/`vSpacing`（或 `spacing`）排布 `children`；`flow` 沿 `direction`（`horizontal` 或 `vertical`）按 `spacing`、`lineSpacing` 和 `justify`（`start`、`center`、`end`、`space_between`）自动换行/换列排布 `children`；`aspect_box` 按 `stretch`（`fit`、`cover`、`width_controls_height`、`height_controls_width`）为单个 `child` 保持宽高比 `ratio`；`scroll` 沿 `vertical`/`horizontal` 方向裁剪并滚动单个 `child`，支持 `inertia` 与 `scrollbarVisible`（`auto`、`always`、`never`）；`tabs` 使用 `tabHeight`、`tabSpacing`、`spacing` 与初始 `selected` 排布带标签的 `tabs`（`textKey` + `child`）。macOS 实机截图：[包含 `aspect_box`、`scroll` 与 `grid` 的装备选项卡](../screenshots/gameui-containers/before.png)、[切换至自动换行 `flow` 标签的构建选项卡](../screenshots/gameui-containers/after.png)。
 - **图像、九宫格面板与平铺帧**：`image` 节点绘制 `sprite`（及可选的图集帧 `spriteFrame`），支持 `scale: simple`（默认拉伸）、`scale: nine_slice`（按 `ScreenBuildOptions.SpriteInsets` 提供的边距保持四角不缩放，通常来自 `sprite.Atlas.Slices`）以及 `scale: tile`（按原始尺寸平铺并裁切末尾行列）。源 PNG 可在旁的 `*.import.yaml` 伴随文件中声明 `image.nineSlice`（见[资源文档](assets.md#九宫格图像)），或直接由 Aseprite 导出 `meta.slices`，两者以相同方式加载到 `sprite.Atlas.Slices`。以下 macOS 截图展示了将 48×48 装饰面板在平铺背景上缩放至 460×210 的对比：[修改前（`scale: simple`）](../screenshots/nine-slice/before.png)、[修改后（`scale: nine_slice`）](../screenshots/nine-slice/after.png)。
 - **图像填充进度条**：`image_progress` 节点将 `under`、`progress`、`over` 三个图像路径叠加为 `ImageProgress`，支持 `fill`（`left_to_right`、`right_to_left`、`top_to_bottom`、`bottom_to_top`、`center_h`、`center_v`、`clockwise`、`counter_clockwise`）、径向填充的 `startAngle` 与 `span`，以及初始量程 `min`/`max`/`value`。游戏代码在运行时更新控件的 `Value`。
 
@@ -289,6 +296,11 @@ overlay.Sync(proj)
 | 节点类型 | 额外支持的字段 |
 | --- | --- |
 | `vbox`、`hbox` | `children`、`padding`、`spacing`、`cornerRadius` |
+| `grid` | `children`、`columns`、`padding`、`spacing`、`hSpacing`、`vSpacing`、`cornerRadius` |
+| `flow` | `children`、`direction`、`padding`、`spacing`、`lineSpacing`、`justify`、`cornerRadius` |
+| `aspect_box` | `child`、`ratio`、`stretch`、`padding`、`cornerRadius` |
+| `scroll` | `child`、`vertical`、`horizontal`、`inertia`、`scrollbarVisible`、`padding`、`cornerRadius`、`focusOrder` |
+| `tabs` | `tabs`（`{ textKey, child }`）、`tabHeight`、`tabSpacing`、`selected`、`padding`、`spacing`、`cornerRadius`、`focusOrder` |
 | `container` | `children`、`cornerRadius` |
 | `label` | `sizeMode`、`padding`、`textKey`、`fontSize`、`textColor`、`cornerRadius` |
 | `button` | `sizeMode`、`padding`、`textKey`、`fontSize`、`textColor`、`cornerRadius`、`focusOrder`、`touchHitSize` |
@@ -599,9 +611,13 @@ layers.OpenMenu(menu, gameui.MenuAt(slot.Bounds()), func(id string) { handle(id)
 
 macOS 上显示设置界面下拉框关闭与打开的对比截图（[打开前](../screenshots/dropdown-menus/options-before.png)、[打开后](../screenshots/dropdown-menus/options-after.png)），以及 RPG 背包网格在右键打开带图标、复选框、分隔线、禁用项和单选子菜单的物品上下文菜单前后的对比截图（[打开前](../screenshots/dropdown-menus/context-menu-before.png)、[打开后](../screenshots/dropdown-menus/context-menu-after.png)）。
 
-## 网格布局
+## 网格、流式、宽高比、滚动与选项卡容器
 
-`GridRects` 按固定列数和确定性间距计算行优先的单元格边界，适用于背包和徽章布局。小于 1 的列数按 1 处理，负间距按 0 处理，间距大于边界时单元格尺寸也不会为负。`Grid` 将 `GridRects` 封装为可参与二维空间导航的布局容器控件（`OnScreenKeyboard` 也基于它构建）。
+- **`Grid` 与 `GridRects`**：`GridRects` 按固定列数和确定性间距计算行优先的单元格边界，适用于背包和徽章布局。小于 1 的列数按 1 处理，负间距按 0 处理，间距大于边界时单元格尺寸也不会为负。`Grid` 在 `GridRects` 之上支持独立的 `HSpacing`/`VSpacing`（未设时回退到 `Spacing`）、子控件设置 `Flex > 0` 时的按列/行比例分配、单元格内 `Align` 对齐、可选的 `Background`/`Border`/`CornerRadius`，以及二维空间焦点导航（`OnScreenKeyboard` 也基于它构建）。
+- **`Flow`**：沿 `Direction`（`Horizontal` 横向行流或 `Vertical` 纵向列流）依次排布 `Children`，超出主轴空间时按 `Spacing`、`LineSpacing` 与 `Justify`（`JustifyStart`、`JustifyCenter`、`JustifyEnd`、`JustifySpaceBetween`）自动换行/换列，并支持在 `VBox`/`Scroll` 中按宽度计算高度。
+- **`AspectBox`**：按 `Stretch` 模式（`AspectFit`、`AspectCover` 裁剪溢出、`AspectWidthControlsHeight`、`AspectHeightControlsWidth`）为单个 `Child` 维持 `Ratio`（`width / height`，默认 `1`）。
+- **`Scroll`**：裁剪并沿纵向、横向或双向滚动任意单个 `Child`，支持与 `ScrollList` 共用惯性与边缘回弹物理的指针/触控拖拽、可嵌套冒泡的滚轮事件、`ScrollTo(widget)`，以及在 `SpatialNavigator` 遍历时自动保持焦点子控件可见（`ScrollbarAuto`、`ScrollbarAlways`、`ScrollbarNever`）。当可滚动的 `Child` 不包含可聚焦子控件（例如鸣谢字幕滚屏）时，`Scroll` 本身可直接聚焦并用方向键滚动。
+- **`Tabs`**：将可聚焦的水平选项卡栏（`TabHeight`、`TabSpacing`、`TabButton(i)`）与各页 `Child` 组合（`SettingsMenu` 即基于它构建）。玩家可通过点击/触控、聚焦选项卡栏后按 `Confirm`、触发 `NavPrevTab`/`NavNextTab`（手柄 `LB`/`RB`、键盘 `[` / `]`），或调用 `Select`、`NextTab`、`PrevTab` 切换页面。所有非隐藏的选项卡页面都会参与布局计算，从而让 `CheckScreen` 检查每一页上的文本溢出与触控热区。
 
 ## 文本框、输入法、剪贴板与屏幕键盘
 

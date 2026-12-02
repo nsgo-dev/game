@@ -628,6 +628,17 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 	}
 	for i := range s.records {
 		rec := &s.records[i]
+		if rec.doc.Type == NodeTabs {
+			if tb, ok := rec.widget.(*Tabs); ok {
+				for ti := range tb.Tabs {
+					if tb.Tabs[ti].TextKey != "" {
+						tb.Tabs[ti].Text = resolve(tb.Tabs[ti].TextKey)
+					}
+				}
+				tb.Refresh()
+			}
+			continue
+		}
 		if rec.doc.Type == NodeTextField {
 			if rec.doc.PlaceholderKey != "" {
 				if tf, ok := rec.widget.(*TextField); ok {
@@ -985,6 +996,148 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				box.Children = append(box.Children, cw)
 			}
 			w = box
+
+		case NodeGrid:
+			grid := &Grid{
+				Columns:      n.Columns,
+				Spacing:      n.Spacing,
+				HSpacing:     n.HSpacing,
+				VSpacing:     n.VSpacing,
+				Padding:      pad,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+				Background:   bgColor,
+				CornerRadius: n.CornerRadius,
+				Children:     make([]Widget, 0, len(n.Children)),
+			}
+			for _, ch := range n.Children {
+				cw, err := buildNode(ch, effClasses, false)
+				if err != nil {
+					return nil, err
+				}
+				grid.Children = append(grid.Children, cw)
+			}
+			w = grid
+
+		case NodeFlow:
+			dir := Horizontal
+			if n.Direction != "" {
+				dir, _ = ParseScrollDirection(n.Direction)
+			}
+			just, _ := ParseJustify(n.Justify)
+			fl := &Flow{
+				Direction:    dir,
+				Spacing:      n.Spacing,
+				LineSpacing:  n.LineSpacing,
+				Justify:      just,
+				Padding:      pad,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+				Background:   bgColor,
+				CornerRadius: n.CornerRadius,
+				Children:     make([]Widget, 0, len(n.Children)),
+			}
+			for _, ch := range n.Children {
+				cw, err := buildNode(ch, effClasses, false)
+				if err != nil {
+					return nil, err
+				}
+				fl.Children = append(fl.Children, cw)
+			}
+			w = fl
+
+		case NodeAspectBox:
+			stretch, _ := ParseAspectStretch(n.Stretch)
+			var child Widget
+			if n.Child != nil {
+				cw, err := buildNode(*n.Child, effClasses, false)
+				if err != nil {
+					return nil, err
+				}
+				child = cw
+			}
+			w = &AspectBox{
+				Child:        child,
+				Ratio:        n.Ratio,
+				Stretch:      stretch,
+				Padding:      pad,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+				Background:   bgColor,
+				CornerRadius: n.CornerRadius,
+			}
+
+		case NodeScroll:
+			vert := true
+			if n.Vertical != nil {
+				vert = *n.Vertical
+			} else if n.Horizontal {
+				vert = false
+			}
+			inertia := true
+			if n.Inertia != nil {
+				inertia = *n.Inertia
+			}
+			sb, _ := ParseScrollbarVisibility(n.ScrollbarVisible)
+			var child Widget
+			if n.Child != nil {
+				cw, err := buildNode(*n.Child, effClasses, false)
+				if err != nil {
+					return nil, err
+				}
+				child = cw
+			}
+			w = &Scroll{
+				Child:            child,
+				Vertical:         vert,
+				Horizontal:       n.Horizontal,
+				Inertia:          inertia,
+				ScrollbarVisible: sb,
+				Padding:          pad,
+				FocusOrder:       n.FocusOrder,
+				Width:            width,
+				Height:           n.Height,
+				Hidden:           hidden,
+				Background:       bgColor,
+				CornerRadius:     n.CornerRadius,
+			}
+
+		case NodeTabs:
+			tabs := make([]Tab, len(n.Tabs))
+			for ti, td := range n.Tabs {
+				var tc Widget
+				if td.Child != nil {
+					cw, err := buildNode(*td.Child, effClasses, false)
+					if err != nil {
+						return nil, err
+					}
+					tc = cw
+				}
+				tabs[ti] = Tab{
+					Text:    textFor(td.TextKey),
+					TextKey: td.TextKey,
+					Child:   tc,
+				}
+			}
+			tb := &Tabs{
+				Tabs:         tabs,
+				Selected:     n.Selected,
+				TabHeight:    n.TabHeight,
+				TabSpacing:   n.TabSpacing,
+				Spacing:      n.Spacing,
+				Padding:      pad,
+				FocusOrder:   n.FocusOrder,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+				Background:   bgColor,
+				CornerRadius: n.CornerRadius,
+			}
+			tb.Refresh()
+			w = tb
 
 		case NodeContainer:
 			sub := &ScreenCanvas{
@@ -1391,7 +1544,13 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			deviceHidden:   hidden,
 		})
 		if n.FocusOrder > 0 && isFocusableKind(n.Type) {
-			focusEntries = append(focusEntries, focusEntry{order: n.FocusOrder, widget: w})
+			fw := w
+			if tb, ok := w.(*Tabs); ok {
+				if btn := tb.TabButton(tb.effectiveSelected()); btn != nil {
+					fw = btn
+				}
+			}
+			focusEntries = append(focusEntries, focusEntry{order: n.FocusOrder, widget: fw})
 		}
 		_ = inAnchoredParent
 		return w, nil
@@ -1506,6 +1665,14 @@ func validateScreenCallbacks(doc *ScreenDoc, opts ScreenBuildOptions) error {
 			if len(n.Children) > 0 {
 				collect(n.Children)
 			}
+			if n.Child != nil {
+				collect([]ScreenNodeDoc{*n.Child})
+			}
+			for _, td := range n.Tabs {
+				if td.Child != nil {
+					collect([]ScreenNodeDoc{*td.Child})
+				}
+			}
 		}
 	}
 	collect(doc.Nodes)
@@ -1618,6 +1785,18 @@ func validateScreenCustomKinds(doc *ScreenDoc, opts ScreenBuildOptions) error {
 					return err
 				}
 			}
+			if n.Child != nil {
+				if err := checkNodes([]ScreenNodeDoc{*n.Child}); err != nil {
+					return err
+				}
+			}
+			for _, td := range n.Tabs {
+				if td.Child != nil {
+					if err := checkNodes([]ScreenNodeDoc{*td.Child}); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		return nil
 	}
@@ -1678,7 +1857,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 }
 
 func isFocusableKind(t ScreenNodeType) bool {
-	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList || t == NodeCustom
+	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList || t == NodeScroll || t == NodeTabs || t == NodeCustom
 }
 
 // deviceClassFilter distinguishes an unrestricted node (restricted == false, shown on all devices)
@@ -1767,6 +1946,14 @@ func setWidgetHidden(w Widget, hidden bool) {
 		v.Hidden = hidden
 	case *Grid:
 		v.Hidden = hidden
+	case *Flow:
+		v.Hidden = hidden
+	case *AspectBox:
+		v.Hidden = hidden
+	case *Scroll:
+		v.Hidden = hidden
+	case *Tabs:
+		v.Hidden = hidden
 	case *ScreenCanvas:
 		v.Hidden = hidden
 	case *Custom:
@@ -1817,6 +2004,14 @@ func widgetHidden(w Widget) bool {
 	case *TextArea:
 		return v.Hidden
 	case *Grid:
+		return v.Hidden
+	case *Flow:
+		return v.Hidden
+	case *AspectBox:
+		return v.Hidden
+	case *Scroll:
+		return v.Hidden
+	case *Tabs:
 		return v.Hidden
 	case *ScreenCanvas:
 		return v.Hidden

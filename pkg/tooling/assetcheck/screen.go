@@ -465,6 +465,20 @@ func (c *checker) checkScreen(p string) {
 					c.imageRef(p, layerLine, proj, layer.ref, layer.field)
 				}
 			}
+			if n.Child != nil {
+				cp := make([]string, 0, len(np)+1)
+				cp = append(cp, np...)
+				cp = append(cp, "child")
+				checkNodes([]gameui.ScreenNodeDoc{*n.Child}, cp)
+			}
+			for ti, tab := range n.Tabs {
+				if tab.Child != nil {
+					tp := make([]string, 0, len(np)+3)
+					tp = append(tp, np...)
+					tp = append(tp, "tabs", strconv.Itoa(ti), "child")
+					checkNodes([]gameui.ScreenNodeDoc{*tab.Child}, tp)
+				}
+			}
 			if len(n.Children) > 0 {
 				cp := make([]string, 0, len(np)+1)
 				cp = append(cp, np...)
@@ -506,6 +520,14 @@ func (c *checker) checkScreen(p string) {
 			for i := range nodes {
 				if nodes[i].Type != gameui.NodeControllerReconnect {
 					canvasNodes[nodes[i].ID] = true
+				}
+				if nodes[i].Child != nil {
+					collectCanvas([]gameui.ScreenNodeDoc{*nodes[i].Child})
+				}
+				for _, tab := range nodes[i].Tabs {
+					if tab.Child != nil {
+						collectCanvas([]gameui.ScreenNodeDoc{*tab.Child})
+					}
 				}
 				if len(nodes[i].Children) > 0 {
 					collectCanvas(nodes[i].Children)

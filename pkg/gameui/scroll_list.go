@@ -55,19 +55,6 @@ const (
 	defaultScrollItemHeight float32 = 40
 	defaultScrollItemWidth  float32 = 120
 	defaultScrollOverscan           = 1
-
-	scrollDragSlop         float32 = 6
-	scrollBounceResistance float32 = 0.35
-	scrollFriction         float32 = 5.5
-	scrollMinVelocity      float32 = 8
-	scrollMaxVelocity      float32 = 6000
-	scrollBounceStiffness  float32 = 180
-	scrollBounceDamping    float32 = 28.0
-	scrollMaxOvershoot     float32 = 160
-	scrollBounceEpsilon    float32 = 0.25
-	scrollHoldResetSec     float32 = 0.12
-	scrollMaxStepSec       float32 = 1.0 / 60.0
-	scrollMaxFrameSec      float32 = 0.1
 )
 
 type scrollSlot struct {
@@ -748,77 +735,19 @@ func (s *ScrollList) Update(dt time.Duration) bool {
 		return false
 	}
 
-	maxScroll := s.MaxScroll()
-	outOfBounds := !s.Loop && (s.scrollOffset < 0 || s.scrollOffset > maxScroll)
-	if s.velocity == 0 && !outOfBounds {
-		return false
-	}
-
-	prevOffset := s.scrollOffset
-	rem := dtSec
-	for rem > 0 {
-		step := rem
-		if step > scrollMaxStepSec {
-			step = scrollMaxStepSec
-		}
-		rem -= step
-
-		if s.Loop {
-			s.scrollOffset += s.velocity * step
-			s.velocity *= float32(math.Exp(float64(-scrollFriction * step)))
+	axis := scrollAxisPhysics{offset: s.scrollOffset, velocity: s.velocity}
+	var wrapFn func()
+	if s.Loop {
+		wrapFn = func() {
+			s.scrollOffset = axis.offset
 			s.normalizeLoopOffset()
-			if math.Abs(float64(s.velocity)) < float64(scrollMinVelocity) {
-				s.velocity = 0
-				break
-			}
-			continue
-		}
-
-		var target, over float32
-		if s.scrollOffset < 0 {
-			target = 0
-			over = s.scrollOffset
-		} else if s.scrollOffset > maxScroll {
-			target = maxScroll
-			over = s.scrollOffset - maxScroll
-		}
-
-		if over != 0 {
-			accel := -scrollBounceStiffness*over - scrollBounceDamping*s.velocity
-			s.velocity += accel * step
-			nextOffset := s.scrollOffset + s.velocity*step
-			nextOffset = clampf(nextOffset, -scrollMaxOvershoot, maxScroll+scrollMaxOvershoot)
-			// Snap cleanly when returning across the boundary to prevent rebounding into the list interior.
-			if (over < 0 && nextOffset >= target) || (over > 0 && nextOffset <= target) {
-				s.scrollOffset = target
-				s.velocity = 0
-				break
-			}
-			s.scrollOffset = nextOffset
-			if math.Abs(float64(s.scrollOffset-target)) < float64(scrollBounceEpsilon) &&
-				math.Abs(float64(s.velocity)) < float64(scrollMinVelocity) {
-				s.scrollOffset = target
-				s.velocity = 0
-				break
-			}
-		} else {
-			s.scrollOffset += s.velocity * step
-			s.velocity *= float32(math.Exp(float64(-scrollFriction * step)))
-			if math.Abs(float64(s.velocity)) < float64(scrollMinVelocity) {
-				s.velocity = 0
-				break
-			}
+			axis.offset = s.scrollOffset
 		}
 	}
-
-	if !isFinite32(s.scrollOffset) {
-		s.scrollOffset = 0
-		s.velocity = 0
-	}
-	if !isFinite32(s.velocity) {
-		s.velocity = 0
-	}
-	if s.scrollOffset != prevOffset {
+	changed := axis.step(dtSec, s.MaxScroll(), s.Loop, wrapFn)
+	s.scrollOffset = axis.offset
+	s.velocity = axis.velocity
+	if changed {
 		s.syncSlots()
 		return true
 	}
@@ -870,39 +799,14 @@ func (s *ScrollList) updateDrag(localPt core.Point) bool {
 	}
 
 	dt := s.dragDtAccum
-	if dt <= 0 {
-		dt = scrollMaxStepSec
-	}
 	s.dragDtAccum = 0
-	instVel := clampf(deltaMain/dt, -scrollMaxVelocity, scrollMaxVelocity)
-	if s.velocity == 0 {
-		s.velocity = instVel
-	} else {
-		s.velocity = clampf(s.velocity*0.35+instVel*0.65, -scrollMaxVelocity, scrollMaxVelocity)
-	}
-
 	s.hasPendingScroll = false
+	axis := scrollAxisPhysics{offset: s.scrollOffset, velocity: s.velocity}
+	axis.applyDragDelta(deltaMain, dt, s.MaxScroll(), s.Loop, true)
+	s.scrollOffset = axis.offset
+	s.velocity = axis.velocity
 	if s.Loop {
-		s.scrollOffset += deltaMain
 		s.normalizeLoopOffset()
-	} else {
-		maxScroll := s.MaxScroll()
-		next := s.scrollOffset + deltaMain
-		switch {
-		case deltaMain < 0 && next < 0:
-			if s.scrollOffset > 0 {
-				next = next * scrollBounceResistance
-			} else {
-				next = s.scrollOffset + deltaMain*scrollBounceResistance
-			}
-		case deltaMain > 0 && next > maxScroll:
-			if s.scrollOffset < maxScroll {
-				next = maxScroll + (next-maxScroll)*scrollBounceResistance
-			} else {
-				next = s.scrollOffset + deltaMain*scrollBounceResistance
-			}
-		}
-		s.scrollOffset = clampf(next, -scrollMaxOvershoot, maxScroll+scrollMaxOvershoot)
 	}
 	s.syncSlots()
 	return true

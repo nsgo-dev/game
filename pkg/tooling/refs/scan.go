@@ -1483,46 +1483,70 @@ func (p *Project) screenRefs(f *File, nodes *yaml.Node, depth int) {
 		return
 	}
 	for _, n := range items(nodes) {
-		p.ref(f, field(n, "screen"), FieldScreen)
-		if kind := field(n, "type"); kind != nil && kind.Value == "list" {
-			p.ref(f, field(n, "item"), FieldScreen)
-		}
-		p.ref(f, field(n, "sprite"), FieldScreenSprite)
-		p.ref(f, field(n, "under"), FieldScreenSprite)
-		p.ref(f, field(n, "progress"), FieldScreenSprite)
-		p.ref(f, field(n, "over"), FieldScreenSprite)
-		var nodeID string
-		if idNode := field(n, "id"); idNode != nil && idNode.Kind == yaml.ScalarNode {
-			nodeID = idNode.Value
-		}
-		p.textKeyRef(f, field(n, "textKey"), FieldTextKey, nodeID)
-		p.textKeyRef(f, field(n, "placeholderKey"), FieldTextKey, nodeID)
-		p.textKeyRef(f, field(n, "titleKey"), FieldTextKey, nodeID)
-		p.textKeyRef(f, field(n, "messageKey"), FieldTextKey, nodeID)
-		if kind := field(n, "type"); kind != nil && kind.Value == "prompt" {
-			p.textKeyRef(f, field(n, "label"), FieldTextKey, nodeID)
-		}
-		for _, kv := range pairs(field(n, "overrides")) {
-			targetID := kv[0].Value
-			ov := kv[1]
-			fullID := nodeID
-			if nodeID != "" && targetID != "" {
-				fullID = nodeID + "/" + targetID
-			} else if targetID != "" {
-				fullID = targetID
-			}
-			p.ref(f, field(ov, "sprite"), FieldScreenSprite)
-			p.ref(f, field(ov, "under"), FieldScreenSprite)
-			p.ref(f, field(ov, "progress"), FieldScreenSprite)
-			p.ref(f, field(ov, "over"), FieldScreenSprite)
-			p.textKeyRef(f, field(ov, "textKey"), FieldTextKey, fullID)
-			p.textKeyRef(f, field(ov, "placeholderKey"), FieldTextKey, fullID)
-			p.textKeyRef(f, field(ov, "titleKey"), FieldTextKey, fullID)
-			p.textKeyRef(f, field(ov, "messageKey"), FieldTextKey, fullID)
-			p.textKeyRef(f, field(ov, "label"), FieldTextKey, fullID)
-		}
-		p.screenRefs(f, field(n, "children"), depth+1)
+		p.screenNodeRef(f, n, depth)
 	}
+}
+
+func (p *Project) screenNodeRef(f *File, n *yaml.Node, depth int) {
+	if n == nil || depth > maxDepth {
+		return
+	}
+	p.ref(f, field(n, "screen"), FieldScreen)
+	if kind := field(n, "type"); kind != nil && kind.Value == "list" {
+		p.ref(f, field(n, "item"), FieldScreen)
+	}
+	p.ref(f, field(n, "sprite"), FieldScreenSprite)
+	p.ref(f, field(n, "under"), FieldScreenSprite)
+	p.ref(f, field(n, "progress"), FieldScreenSprite)
+	p.ref(f, field(n, "over"), FieldScreenSprite)
+	var nodeID string
+	if idNode := field(n, "id"); idNode != nil && idNode.Kind == yaml.ScalarNode {
+		nodeID = idNode.Value
+	}
+	p.textKeyRef(f, field(n, "textKey"), FieldTextKey, nodeID)
+	p.textKeyRef(f, field(n, "placeholderKey"), FieldTextKey, nodeID)
+	p.textKeyRef(f, field(n, "titleKey"), FieldTextKey, nodeID)
+	p.textKeyRef(f, field(n, "messageKey"), FieldTextKey, nodeID)
+	if kind := field(n, "type"); kind != nil && kind.Value == "prompt" {
+		p.textKeyRef(f, field(n, "label"), FieldTextKey, nodeID)
+	}
+	for _, kv := range pairs(field(n, "overrides")) {
+		targetID := kv[0].Value
+		ov := kv[1]
+		fullID := nodeID
+		if nodeID != "" && targetID != "" {
+			fullID = nodeID + "/" + targetID
+		} else if targetID != "" {
+			fullID = targetID
+		}
+		p.ref(f, field(ov, "sprite"), FieldScreenSprite)
+		p.ref(f, field(ov, "under"), FieldScreenSprite)
+		p.ref(f, field(ov, "progress"), FieldScreenSprite)
+		p.ref(f, field(ov, "over"), FieldScreenSprite)
+		p.textKeyRef(f, field(ov, "textKey"), FieldTextKey, fullID)
+		p.textKeyRef(f, field(ov, "placeholderKey"), FieldTextKey, fullID)
+		p.textKeyRef(f, field(ov, "titleKey"), FieldTextKey, fullID)
+		p.textKeyRef(f, field(ov, "messageKey"), FieldTextKey, fullID)
+		p.textKeyRef(f, field(ov, "label"), FieldTextKey, fullID)
+	}
+	if child := field(n, "child"); child != nil {
+		p.screenNodeRef(f, child, depth+1)
+	}
+	for _, tab := range items(field(n, "tabs")) {
+		tabID := nodeID
+		if tabIDNode := field(tab, "id"); tabIDNode != nil && tabIDNode.Kind == yaml.ScalarNode && tabIDNode.Value != "" {
+			if nodeID != "" {
+				tabID = nodeID + "/" + tabIDNode.Value
+			} else {
+				tabID = tabIDNode.Value
+			}
+		}
+		p.textKeyRef(f, field(tab, "textKey"), FieldTextKey, tabID)
+		if tabChild := field(tab, "child"); tabChild != nil {
+			p.screenNodeRef(f, tabChild, depth+1)
+		}
+	}
+	p.screenRefs(f, field(n, "children"), depth+1)
 }
 
 // stringTableKeys records localization key definitions in an l10n YAML string table's strings and plurals maps.

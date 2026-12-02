@@ -31,6 +31,14 @@ func nodesReferToScreens(nodes []ScreenNodeDoc, itemDocs map[string]*ScreenDoc) 
 		if nodes[i].Screen != "" || (nodes[i].Item != "" && itemDocs[nodes[i].Item] == nil) || nodesReferToScreens(nodes[i].Children, itemDocs) {
 			return true
 		}
+		if nodes[i].Child != nil && nodesReferToScreens([]ScreenNodeDoc{*nodes[i].Child}, itemDocs) {
+			return true
+		}
+		for j := range nodes[i].Tabs {
+			if nodes[i].Tabs[j].Child != nil && nodesReferToScreens([]ScreenNodeDoc{*nodes[i].Tabs[j].Child}, itemDocs) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -234,6 +242,29 @@ func (r *screenResolver) expandNode(n *ScreenNodeDoc, path []any, itemDocs map[s
 			return ScreenNodeDoc{}, loaderr.Errorf(fieldPath("item"), "move controller_reconnect out of the list item fragment into the top-level screen", "gameui: list node %q cannot use item fragment %q containing a controller_reconnect overlay", n.ID, n.Item)
 		}
 		itemDocs[n.Item] = inst.Clone()
+	}
+
+	if n.Child != nil {
+		childPath := make([]any, 0, len(path)+1)
+		childPath = append(childPath, path...)
+		childPath = append(childPath, "child")
+		ch, err := r.expandNode(n.Child, childPath, itemDocs)
+		if err != nil {
+			return ScreenNodeDoc{}, err
+		}
+		out.Child = &ch
+	}
+	for ti := range n.Tabs {
+		if n.Tabs[ti].Child != nil {
+			tabChildPath := make([]any, 0, len(path)+3)
+			tabChildPath = append(tabChildPath, path...)
+			tabChildPath = append(tabChildPath, "tabs", ti, "child")
+			ch, err := r.expandNode(n.Tabs[ti].Child, tabChildPath, itemDocs)
+			if err != nil {
+				return ScreenNodeDoc{}, err
+			}
+			out.Tabs[ti].Child = &ch
+		}
 	}
 
 	for i := range n.Children {
@@ -535,25 +566,81 @@ func indexScreenNodes(nodes []ScreenNodeDoc, byID map[string]*ScreenNodeDoc) {
 		if len(nodes[i].Children) > 0 {
 			indexScreenNodes(nodes[i].Children, byID)
 		}
+		if nodes[i].Child != nil {
+			indexScreenNodePtr(nodes[i].Child, byID)
+		}
+		for j := range nodes[i].Tabs {
+			if nodes[i].Tabs[j].Child != nil {
+				indexScreenNodePtr(nodes[i].Tabs[j].Child, byID)
+			}
+		}
+	}
+}
+
+func indexScreenNodePtr(n *ScreenNodeDoc, byID map[string]*ScreenNodeDoc) {
+	if n == nil {
+		return
+	}
+	byID[n.ID] = n
+	if len(n.Children) > 0 {
+		indexScreenNodes(n.Children, byID)
+	}
+	if n.Child != nil {
+		indexScreenNodePtr(n.Child, byID)
+	}
+	for j := range n.Tabs {
+		if n.Tabs[j].Child != nil {
+			indexScreenNodePtr(n.Tabs[j].Child, byID)
+		}
 	}
 }
 
 func prefixScreenNodeIDs(nodes []ScreenNodeDoc, prefix string) {
 	for i := range nodes {
-		nodes[i].ID = prefix + nodes[i].ID
-		if len(nodes[i].Children) > 0 {
-			prefixScreenNodeIDs(nodes[i].Children, prefix)
+		prefixScreenNodeIDPtr(&nodes[i], prefix)
+	}
+}
+
+func prefixScreenNodeIDPtr(n *ScreenNodeDoc, prefix string) {
+	if n == nil {
+		return
+	}
+	n.ID = prefix + n.ID
+	if len(n.Children) > 0 {
+		prefixScreenNodeIDs(n.Children, prefix)
+	}
+	if n.Child != nil {
+		prefixScreenNodeIDPtr(n.Child, prefix)
+	}
+	for j := range n.Tabs {
+		if n.Tabs[j].Child != nil {
+			prefixScreenNodeIDPtr(n.Tabs[j].Child, prefix)
 		}
 	}
 }
 
 func prefixScreenNodeGroups(nodes []ScreenNodeDoc, prefix string) {
 	for i := range nodes {
-		if nodes[i].Group != "" {
-			nodes[i].Group = prefix + nodes[i].Group
-		}
-		if len(nodes[i].Children) > 0 {
-			prefixScreenNodeGroups(nodes[i].Children, prefix)
+		prefixScreenNodeGroupPtr(&nodes[i], prefix)
+	}
+}
+
+func prefixScreenNodeGroupPtr(n *ScreenNodeDoc, prefix string) {
+	if n == nil {
+		return
+	}
+	if n.Group != "" {
+		n.Group = prefix + n.Group
+	}
+	if len(n.Children) > 0 {
+		prefixScreenNodeGroups(n.Children, prefix)
+	}
+	if n.Child != nil {
+		prefixScreenNodeGroupPtr(n.Child, prefix)
+	}
+	for j := range n.Tabs {
+		if n.Tabs[j].Child != nil {
+			prefixScreenNodeGroupPtr(n.Tabs[j].Child, prefix)
 		}
 	}
 }
@@ -563,6 +650,14 @@ func countResolvedScreenNodes(nodes []ScreenNodeDoc) int {
 	for i := range nodes {
 		n++
 		n += countResolvedScreenNodes(nodes[i].Children)
+		if nodes[i].Child != nil {
+			n += countResolvedScreenNodes([]ScreenNodeDoc{*nodes[i].Child})
+		}
+		for j := range nodes[i].Tabs {
+			if nodes[i].Tabs[j].Child != nil {
+				n += countResolvedScreenNodes([]ScreenNodeDoc{*nodes[i].Tabs[j].Child})
+			}
+		}
 	}
 	return n
 }
@@ -571,6 +666,14 @@ func hasReconnectNode(nodes []ScreenNodeDoc) bool {
 	for i := range nodes {
 		if nodes[i].Type == NodeControllerReconnect || hasReconnectNode(nodes[i].Children) {
 			return true
+		}
+		if nodes[i].Child != nil && hasReconnectNode([]ScreenNodeDoc{*nodes[i].Child}) {
+			return true
+		}
+		for j := range nodes[i].Tabs {
+			if nodes[i].Tabs[j].Child != nil && hasReconnectNode([]ScreenNodeDoc{*nodes[i].Tabs[j].Child}) {
+				return true
+			}
 		}
 	}
 	return false

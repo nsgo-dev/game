@@ -2955,8 +2955,20 @@ func drawHUDMultiSizeCanvas(d *core.Drawing, size core.Size, ed *Editor, p theme
 							})
 						}
 					}
+					if n.Child != nil {
+						drawNodes([]gameui.ScreenNodeDoc{*n.Child}, isSel, true)
+					}
+					if n.Type == gameui.NodeTabs && len(n.Tabs) > 0 {
+						sel := n.Selected
+						if sel < 0 || sel >= len(n.Tabs) {
+							sel = 0
+						}
+						if n.Tabs[sel].Child != nil {
+							drawNodes([]gameui.ScreenNodeDoc{*n.Tabs[sel].Child}, isSel, true)
+						}
+					}
 					if len(n.Children) > 0 {
-						childInBox := inBox || n.Type == gameui.NodeVBox || n.Type == gameui.NodeHBox
+						childInBox := inBox || n.Type == gameui.NodeVBox || n.Type == gameui.NodeHBox || n.Type == gameui.NodeGrid || n.Type == gameui.NodeFlow
 						drawNodes(n.Children, isSel, childInBox)
 					}
 				}
@@ -3047,7 +3059,7 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 		}
 		d.SetFillColor(bg).BeginPath().RoundRect(x, y, w, h, radius).Fill()
 
-	case gameui.NodeVBox, gameui.NodeHBox:
+	case gameui.NodeVBox, gameui.NodeHBox, gameui.NodeGrid, gameui.NodeFlow, gameui.NodeAspectBox, gameui.NodeScroll, gameui.NodeTabs:
 		if bg != 0 {
 			if radius == 0 {
 				radius = 8 * sc

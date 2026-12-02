@@ -12,7 +12,7 @@ import (
 
 ## Layout containers, widgets, and `Root`
 
-Compose a widget tree from layout containers (`Panel`, `VBox`, `HBox`) and widgets (`Label`, `Button`, `Toggle`, `Slider`, `List`, `ProgressBar`, `ImageProgress`, `Spacer`), then wrap it in a `Root`:
+Compose a widget tree from layout containers (`Panel`, `VBox`, `HBox`, `Grid`, `Flow`, `AspectBox`, `Scroll`, `Tabs`) and widgets (`Label`, `Button`, `Toggle`, `Slider`, `List`, `ProgressBar`, `ImageProgress`, `Spacer`), then wrap it in a `Root`:
 
 ```go
 theme := gameui.DefaultTheme()
@@ -110,11 +110,17 @@ nav.StepActions(func(a gameui.NavAction) bool {
 		return actions.JustPressed("ui_confirm")
 	case gameui.NavBack:
 		return actions.JustPressed("ui_back")
+	case gameui.NavPrevTab:
+		return actions.JustPressed("ui_prev_tab")
+	case gameui.NavNextTab:
+		return actions.JustPressed("ui_next_tab")
 	default:
 		return false
 	}
 })
 ```
+
+`NavPrevTab` and `NavNextTab` also map automatically to gamepad `ButtonLB`/`ButtonRB` and keyboard `[` / `]` (plus `PageUp`/`PageDown` when not handled by another widget) in `Root` and `Layers`, switching the active `Tabs` bar. When moving focus into a child inside a `Scroll` container, `SpatialNavigator` and `Root.MoveFocus` scroll that child into view automatically.
 
 Customize focus outlines with `FocusRingStyle` on `Root.FocusRing`, `Theme.FocusRing`, or `SpatialNavigator.FocusRing` (including dashed outlines or a custom `Draw` callback).
 
@@ -274,11 +280,12 @@ Mount `overlay.View(cx)` above your `Canvas` inside a `core.Stack`. Anchors that
 
 Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schemas `https://nsgo.games/schemas/screen.v1.json` and `https://nsgo.games/schemas/screen.v2.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
 
-A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), an optional `orientation` (`any` by default, `landscape`, or `portrait`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`, `progress_bar`, `slider`, `toggle`, `list`, `custom`):
+A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), an optional `orientation` (`any` by default, `landscape`, or `portrait`), and a tree of nodes (`vbox`, `hbox`, `grid`, `flow`, `aspect_box`, `scroll`, `tabs`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`, `progress_bar`, `slider`, `toggle`, `list`, `custom`):
 
 - **Anchors and safe areas:** set `anchor` to one of nine points (`top_left`, `top_center`, `top_right`, `center_left`, `center`, `center_right`, `bottom_left`, `bottom_center`, `bottom_right`) or `fill`, `offset` (`x`, `y` inset inward from right/bottom edges), and `safeArea` (defaults to `true` for non-fill anchors and `false` for `fill`).
 - **Sizing and localized text:** store localization keys in `textKey` (never literal strings), use `sizeMode: fixed` with `width` or `sizeMode: fit_text` to grow with localized text on `label` and `button` nodes, and style nodes with the fields their type supports (listed below).
-- **Focus order, touch areas, and device classes:** declare explicit 1-based `focusOrder` for keyboard/gamepad traversal (`button`, `touch_button`, `text_field`), `touchHitSize` for expanded touch targets (`button`, `touch_stick`, `touch_button`), and `deviceClasses` (`phone`, `tablet`, `desktop`, `ultrawide`) to show controls only on matching devices. Nested `deviceClasses` intersect with their parent's allowed classes and must share at least one class with the parent; `ParseScreen` and `ValidateScreen` refuse disjoint combinations and unsupported fields per node type.
+- **Focus order, touch areas, and device classes:** declare explicit 1-based `focusOrder` for keyboard/gamepad traversal (`button`, `touch_button`, `text_field`, `slider`, `toggle`, `scroll`, `tabs`), `touchHitSize` for expanded touch targets (`button`, `touch_stick`, `touch_button`, `slider`, `toggle`), and `deviceClasses` (`phone`, `tablet`, `desktop`, `ultrawide`) to show controls only on matching devices. Nested `deviceClasses` intersect with their parent's allowed classes and must share at least one class with the parent; `ParseScreen` and `ValidateScreen` refuse disjoint combinations and unsupported fields per node type.
+- **Containers, scroll clipping, and tabs:** `grid` lays out `children` in `columns` with `hSpacing`/`vSpacing` (or `spacing`); `flow` wraps `children` along `direction` (`horizontal` or `vertical`) with `spacing`, `lineSpacing`, and `justify` (`start`, `center`, `end`, `space_between`); `aspect_box` maintains `ratio` on a single `child` under `stretch` (`fit`, `cover`, `width_controls_height`, `height_controls_width`); `scroll` clips and scrolls a single `child` along `vertical`/`horizontal` axes with optional `inertia` and `scrollbarVisible` (`auto`, `always`, `never`); `tabs` arranges labeled `tabs` (`textKey` + `child`) with `tabHeight`, `tabSpacing`, `spacing`, and initial `selected`. Captured on macOS: [equipment tab with `aspect_box`, `scroll`, and `grid`](../screenshots/gameui-containers/before.png), [build tags tab with wrapping `flow` chips](../screenshots/gameui-containers/after.png).
 - **Images, nine-slice panels, and tiled frames:** an `image` node renders a `sprite` (and optional atlas `spriteFrame`) with `scale: simple` (the default stretch), `scale: nine_slice` (keeping corners unscaled from `ScreenBuildOptions.SpriteInsets`, typically fed from `sprite.Atlas.Slices`), or `scale: tile` (repeating the frame at its natural size and clipping the trailing row and column). Author nine-slice insets beside a source PNG in its `*.import.yaml` sidecar (`image.nineSlice`, see [Assets](assets.md#nine-slice-images)) or as Aseprite `meta.slices`; both load into `sprite.Atlas.Slices` the same way. Captured on macOS (48×48 ornate panel resized to 460×210 over a tiled background): [before (`scale: simple`)](../screenshots/nine-slice/before.png), [after (`scale: nine_slice`)](../screenshots/nine-slice/after.png).
 - **Image-filled progress:** an `image_progress` node layers `under`, `progress`, and `over` image paths into an `ImageProgress`, with `fill` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `center_h`, `center_v`, `clockwise`, `counter_clockwise`), `startAngle` and `span` for the radial fills, and `min`/`max`/`value` as the starting range. Game code updates the widget's `Value` at runtime.
 
@@ -289,6 +296,11 @@ Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `hei
 | Node type | Additional supported fields |
 | --- | --- |
 | `vbox`, `hbox` | `children`, `padding`, `spacing`, `cornerRadius` |
+| `grid` | `children`, `columns`, `padding`, `spacing`, `hSpacing`, `vSpacing`, `cornerRadius` |
+| `flow` | `children`, `direction`, `padding`, `spacing`, `lineSpacing`, `justify`, `cornerRadius` |
+| `aspect_box` | `child`, `ratio`, `stretch`, `padding`, `cornerRadius` |
+| `scroll` | `child`, `vertical`, `horizontal`, `inertia`, `scrollbarVisible`, `padding`, `cornerRadius`, `focusOrder` |
+| `tabs` | `tabs` (`{ textKey, child }`), `tabHeight`, `tabSpacing`, `selected`, `padding`, `spacing`, `cornerRadius`, `focusOrder` |
 | `container` | `children`, `cornerRadius` |
 | `label` | `sizeMode`, `padding`, `textKey`, `fontSize`, `textColor`, `cornerRadius` |
 | `button` | `sizeMode`, `padding`, `textKey`, `fontSize`, `textColor`, `cornerRadius`, `focusOrder`, `touchHitSize` |
@@ -599,9 +611,13 @@ layers.OpenMenu(menu, gameui.MenuAt(slot.Bounds()), func(id string) { handle(id)
 
 MacOS captures of a display options screen with a closed and open `Dropdown` ([before](../screenshots/dropdown-menus/options-before.png), [after](../screenshots/dropdown-menus/options-after.png)), and an RPG inventory grid before and after opening an item context menu with icons, checkbox, separator, disabled item, and open radio submenu ([before](../screenshots/dropdown-menus/context-menu-before.png), [after](../screenshots/dropdown-menus/context-menu-after.png)).
 
-## Grid layout
+## Grid, flow, aspect-ratio, scroll, and tab containers
 
-`GridRects` computes fixed-column, row-major cell bounds with deterministic spacing for inventory and badge layouts. Columns below one become one, negative spacing becomes zero, and cells never get a negative size when the spacing is larger than the bounds. `Grid` wraps `GridRects` as a layout `Container` widget so child controls participate in 2D spatial navigation (used by `OnScreenKeyboard`).
+- **`Grid` and `GridRects`**: `GridRects` computes fixed-column, row-major cell bounds with deterministic spacing for inventory and badge layouts. Columns below one become one, negative spacing becomes zero, and cells never get a negative size when the spacing is larger than the bounds. `Grid` wraps `GridRects` with `HSpacing`, `VSpacing` (falling back to `Spacing`), proportional track distribution when children set `Flex > 0`, per-cell `Align`, optional `Background`/`Border`/`CornerRadius`, and 2D spatial navigation (used by `OnScreenKeyboard`).
+- **`Flow`**: arranges `Children` along `Direction` (`Horizontal` rows or `Vertical` columns), wrapping onto new lines when items exceed the available main axis with `Spacing`, `LineSpacing`, and `Justify` (`JustifyStart`, `JustifyCenter`, `JustifyEnd`, `JustifySpaceBetween`), and implements height-for-width measurement inside `VBox`/`Scroll`.
+- **`AspectBox`**: keeps a single `Child` at `Ratio` (`width / height`, defaulting to `1`) using `AspectFit`, `AspectCover` (clipping overflow), `AspectWidthControlsHeight`, or `AspectHeightControlsWidth`.
+- **`Scroll`**: clips and scrolls an arbitrary single `Child` vertically, horizontally, or both via pointer/touch drag (sharing inertial physics and edge bounce with `ScrollList`), mouse wheel with nested bubbling, `ScrollTo(widget)`, and `SpatialNavigator` focus tracking (`ScrollbarAuto`, `ScrollbarAlways`, `ScrollbarNever`). When a scrollable `Child` contains no focusable descendants (such as a credits roll), `Scroll` is itself focusable and scrolls via directional input.
+- **`Tabs`**: pairs a focusable horizontal tab bar (`TabHeight`, `TabSpacing`, `TabButton(i)`) with per-tab `Child` pages (used by `SettingsMenu`). Players switch pages via pointer/touch, `Confirm` on a focused tab button, `NavPrevTab`/`NavNextTab` (`LB`/`RB` on gamepads, `[` / `]` on keyboards), `Select`, `NextTab`, or `PrevTab`. All non-hidden tab pages are laid out so `CheckScreen` checks text overflow and touch areas across every tab page.
 
 ## Text fields, IME, clipboard, and on-screen keyboard
 

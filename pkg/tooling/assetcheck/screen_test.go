@@ -1196,3 +1196,81 @@ nodes:
 		t.Fatalf("expected maxLines overflow error, got: %v", errRep.Problems[0].Message)
 	}
 }
+
+func TestCheckScreenWalksContainersTabsAndAnimationTargets(t *testing.T) {
+	screenYAML := `version: 2
+name: hub
+designWidth: 640
+designHeight: 360
+animations:
+  pulse: anims/pulse.animation.yaml
+nodes:
+  - id: root_tabs
+    type: tabs
+    anchor: fill
+    tabs:
+      - textKey: tab.gear
+        child:
+          id: gear_scroll
+          type: scroll
+          child:
+            id: gear_grid
+            type: grid
+            columns: 2
+            children:
+              - id: badge_box
+                type: aspect_box
+                child:
+                  id: badge_icon
+                  type: image
+                  sprite: art/badge.png
+      - textKey: tab.missing
+        child:
+          id: tag_flow
+          type: flow
+          children:
+            - id: tiny_btn
+              type: touch_button
+              textKey: btn.ok
+              width: 30
+              height: 30
+              touchHitSize: 30
+`
+	animYAML := `version: 1
+duration: 0.5
+tracks:
+  - target: badge_icon
+    property: alpha
+    keys:
+      - time: 0
+        value: 0.5
+      - time: 0.5
+        value: 1
+`
+	fsys := fstest.MapFS{
+		"game.yaml":                  {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/hub.screen.yaml":    {Data: []byte(screenYAML)},
+		"anims/pulse.animation.yaml": {Data: []byte(animYAML)},
+		"art/badge.png":              {Data: pngBytes(t, 32, 32)},
+		"locales/en.yaml":            {Data: []byte("version: 1\nlocale: en\nstrings:\n  tab.gear: Gear\n  btn.ok: OK\n")},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	var gotMissingTabKey, gotTinyBtn, gotAnimErr bool
+	for _, p := range report.Problems {
+		if strings.Contains(p.Message, "tab.missing") {
+			gotMissingTabKey = true
+		}
+		if strings.Contains(p.Message, `node "tiny_btn": touch area`) {
+			gotTinyBtn = true
+		}
+		if strings.Contains(p.Message, "unknown screen node") {
+			gotAnimErr = true
+		}
+	}
+	if !gotMissingTabKey || !gotTinyBtn || gotAnimErr {
+		t.Fatalf("problems mismatch (missingTab=%v tinyBtn=%v animErr=%v): %v", gotMissingTabKey, gotTinyBtn, gotAnimErr, report.Problems)
+	}
+}

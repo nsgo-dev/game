@@ -60,6 +60,34 @@ func zeroTreeBounds(w Widget) {
 	}
 }
 
+type heightForWidthWidget interface {
+	heightForWidth(width float32, theme *Theme) float32
+}
+
+type widthForHeightWidget interface {
+	widthForHeight(height float32, theme *Theme) float32
+}
+
+func measureHeightForWidth(w Widget, width float32, theme *Theme) float32 {
+	if w == nil || w.spec().Hidden {
+		return 0
+	}
+	if hw, ok := w.(heightForWidthWidget); ok {
+		return hw.heightForWidth(width, theme)
+	}
+	return float32(measureWidgetForWidth(w, width, theme).Height)
+}
+
+func measureWidthForHeight(w Widget, height float32, theme *Theme) float32 {
+	if w == nil || w.spec().Hidden {
+		return 0
+	}
+	if wh, ok := w.(widthForHeightWidget); ok {
+		return wh.widthForHeight(height, theme)
+	}
+	return float32(w.measure(theme).Width)
+}
+
 // --- Measure implementations ---
 
 func (p *Panel) measure(theme *Theme) core.Size {
@@ -76,10 +104,44 @@ func (p *Panel) measureForWidth(maxW float32, theme *Theme) core.Size {
 	innerMaxW := max(0, availOuterW-padX)
 	var cw, ch float32
 	if p.Child != nil && !p.Child.spec().Hidden {
+		if availOuterW > 0 && p.Height <= 0 {
+			if hw, ok := p.Child.(heightForWidthWidget); ok {
+				cw = innerMaxW
+				ch = hw.heightForWidth(cw, theme)
+				return applySizeConstraints(cw+padX, ch+padY, p.spec())
+			}
+		}
+		if p.Height > 0 && p.Width <= 0 {
+			if wh, ok := p.Child.(widthForHeightWidget); ok {
+				ch = max(0, p.Height-padY)
+				cw = wh.widthForHeight(ch, theme)
+				return applySizeConstraints(cw+padX, ch+padY, p.spec())
+			}
+		}
 		cs := measureWidgetForWidth(p.Child, innerMaxW, theme)
 		cw, ch = float32(cs.Width), float32(cs.Height)
 	}
 	return applySizeConstraints(cw+padX, ch+padY, p.spec())
+}
+
+func (p *Panel) heightForWidth(width float32, theme *Theme) float32 {
+	padX := float32(p.Padding.Left + p.Padding.Right)
+	padY := float32(p.Padding.Top + p.Padding.Bottom)
+	var ch float32
+	if p.Child != nil && !p.Child.spec().Hidden {
+		ch = measureHeightForWidth(p.Child, max(0, width-padX), theme)
+	}
+	return float32(applySizeConstraints(width, ch+padY, p.spec()).Height)
+}
+
+func (p *Panel) widthForHeight(height float32, theme *Theme) float32 {
+	padX := float32(p.Padding.Left + p.Padding.Right)
+	padY := float32(p.Padding.Top + p.Padding.Bottom)
+	var cw float32
+	if p.Child != nil && !p.Child.spec().Hidden {
+		cw = measureWidthForHeight(p.Child, max(0, height-padY), theme)
+	}
+	return float32(applySizeConstraints(cw+padX, height, p.spec()).Width)
 }
 
 func (b *VBox) measure(theme *Theme) core.Size {
@@ -101,16 +163,57 @@ func (b *VBox) measureForWidth(maxW float32, theme *Theme) core.Size {
 			continue
 		}
 		cs := measureWidgetForWidth(c, innerMaxW, theme)
-		if float32(cs.Width) > maxChildW {
-			maxChildW = float32(cs.Width)
+		cw, ch := float32(cs.Width), float32(cs.Height)
+		if availOuterW > 0 && c.spec().Height <= 0 {
+			if hw, ok := c.(heightForWidthWidget); ok {
+				targetW := innerMaxW
+				if a := effectiveAlign(c.spec().Align, b.Align); a != AlignStretch {
+					targetW = min(cw, targetW)
+				} else if c.spec().Width > 0 {
+					targetW = min(c.spec().Width, targetW)
+				}
+				ch = hw.heightForWidth(targetW, theme)
+			}
 		}
-		sumH += float32(cs.Height)
+		if cw > maxChildW {
+			maxChildW = cw
+		}
+		sumH += ch
 		visible++
 	}
 	if visible > 1 && b.Spacing > 0 {
 		sumH += b.Spacing * float32(visible-1)
 	}
 	return applySizeConstraints(maxChildW+padX, sumH+padY, b.spec())
+}
+
+func (b *VBox) heightForWidth(width float32, theme *Theme) float32 {
+	if b.Height > 0 {
+		return float32(applySizeConstraints(width, b.Height, b.spec()).Height)
+	}
+	padX := float32(b.Padding.Left + b.Padding.Right)
+	padY := float32(b.Padding.Top + b.Padding.Bottom)
+	innerW := max(0, width-padX)
+	var sumH float32
+	visible := 0
+	for _, c := range b.Children {
+		if c == nil || c.spec().Hidden {
+			continue
+		}
+		sp := c.spec()
+		targetW := innerW
+		if a := effectiveAlign(sp.Align, b.Align); a != AlignStretch {
+			targetW = min(float32(c.measure(theme).Width), innerW)
+		} else if sp.Width > 0 {
+			targetW = min(sp.Width, innerW)
+		}
+		sumH += measureHeightForWidth(c, targetW, theme)
+		visible++
+	}
+	if visible > 1 && b.Spacing > 0 {
+		sumH += b.Spacing * float32(visible-1)
+	}
+	return float32(applySizeConstraints(width, sumH+padY, b.spec()).Height)
 }
 
 func (b *HBox) measure(theme *Theme) core.Size {
@@ -123,9 +226,21 @@ func (b *HBox) measure(theme *Theme) core.Size {
 			continue
 		}
 		cs := c.measure(theme)
-		sumW += float32(cs.Width)
-		if float32(cs.Height) > maxH {
-			maxH = float32(cs.Height)
+		cw, ch := float32(cs.Width), float32(cs.Height)
+		if b.Height > 0 && c.spec().Width <= 0 {
+			if wh, ok := c.(widthForHeightWidget); ok {
+				targetH := max(0, b.Height-padY)
+				if a := effectiveAlign(c.spec().Align, b.Align); a != AlignStretch {
+					targetH = min(ch, targetH)
+				} else if c.spec().Height > 0 {
+					targetH = min(c.spec().Height, targetH)
+				}
+				cw = wh.widthForHeight(targetH, theme)
+			}
+		}
+		sumW += cw
+		if ch > maxH {
+			maxH = ch
 		}
 		visible++
 	}
@@ -133,6 +248,35 @@ func (b *HBox) measure(theme *Theme) core.Size {
 		sumW += b.Spacing * float32(visible-1)
 	}
 	return applySizeConstraints(sumW+padX, maxH+padY, b.spec())
+}
+
+func (b *HBox) widthForHeight(height float32, theme *Theme) float32 {
+	if b.Width > 0 {
+		return float32(applySizeConstraints(b.Width, height, b.spec()).Width)
+	}
+	padX := float32(b.Padding.Left + b.Padding.Right)
+	padY := float32(b.Padding.Top + b.Padding.Bottom)
+	innerH := max(0, height-padY)
+	var sumW float32
+	visible := 0
+	for _, c := range b.Children {
+		if c == nil || c.spec().Hidden {
+			continue
+		}
+		sp := c.spec()
+		targetH := innerH
+		if a := effectiveAlign(sp.Align, b.Align); a != AlignStretch {
+			targetH = min(float32(c.measure(theme).Height), innerH)
+		} else if sp.Height > 0 {
+			targetH = min(sp.Height, innerH)
+		}
+		sumW += measureWidthForHeight(c, targetH, theme)
+		visible++
+	}
+	if visible > 1 && b.Spacing > 0 {
+		sumW += b.Spacing * float32(visible-1)
+	}
+	return float32(applySizeConstraints(sumW+padX, height, b.spec()).Width)
 }
 
 func (l *Label) measure(theme *Theme) core.Size {
@@ -399,9 +543,41 @@ func layoutLinear(vertical bool, bounds core.Bounds, padding core.Edges, spacing
 			}
 		} else {
 			if vertical {
-				mainSizes[i] = float32(pr.Height)
+				if sp.Height <= 0 {
+					if hw, ok := c.(heightForWidthWidget); ok {
+						targetW := innerCross
+						if a := effectiveAlign(sp.Align, align); a != AlignStretch {
+							targetW = min(float32(pr.Width), innerCross)
+						} else if sp.Width > 0 {
+							targetW = min(sp.Width, innerCross)
+						}
+						mainSizes[i] = hw.heightForWidth(targetW, theme)
+						pr.Height = core.Points(mainSizes[i])
+						prefs[i] = pr
+					} else {
+						mainSizes[i] = float32(pr.Height)
+					}
+				} else {
+					mainSizes[i] = float32(pr.Height)
+				}
 			} else {
-				mainSizes[i] = float32(pr.Width)
+				if sp.Width <= 0 {
+					if wh, ok := c.(widthForHeightWidget); ok {
+						targetH := innerCross
+						if a := effectiveAlign(sp.Align, align); a != AlignStretch {
+							targetH = min(float32(pr.Height), innerCross)
+						} else if sp.Height > 0 {
+							targetH = min(sp.Height, innerCross)
+						}
+						mainSizes[i] = wh.widthForHeight(targetH, theme)
+						pr.Width = core.Points(mainSizes[i])
+						prefs[i] = pr
+					} else {
+						mainSizes[i] = float32(pr.Width)
+					}
+				} else {
+					mainSizes[i] = float32(pr.Width)
+				}
 			}
 			fixedSum += mainSizes[i]
 		}

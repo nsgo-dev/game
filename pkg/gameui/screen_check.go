@@ -118,6 +118,7 @@ type flatScreenNode struct {
 	inheritedBG  core.Color
 	hasAncBG     bool
 	isRootCanvas bool
+	insideScroll bool
 }
 
 // CheckScreen checks doc against the HUD/menu screen quality rules:
@@ -183,48 +184,66 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 
 	// Flatten node tree with YAML paths, parent index, inherited device classes, and inherited opaque fill.
 	var nodes []flatScreenNode
-	var walk func(list []ScreenNodeDoc, prefix []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot bool)
-	walk = func(list []ScreenNodeDoc, prefix []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot bool) {
+	var walkOne func(n ScreenNodeDoc, p []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot, insideScroll bool)
+	walkList := func(list []ScreenNodeDoc, prefix []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot, insideScroll bool) {
 		for i, n := range list {
 			p := make([]string, 0, len(prefix)+1)
 			p = append(p, prefix...)
 			p = append(p, strconv.Itoa(i))
+			walkOne(n, p, parentIdx, parentDC, ancBG, hasAncBG, isRoot, insideScroll)
+		}
+	}
+	walkOne = func(n ScreenNodeDoc, p []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot, insideScroll bool) {
+		effDC := intersectDeviceClasses(parentDC, n.DeviceClasses)
+		myIdx := len(nodes)
+		nodes = append(nodes, flatScreenNode{
+			doc:          n,
+			path:         p,
+			parentIdx:    parentIdx,
+			effectiveDC:  effDC,
+			inheritedBG:  ancBG,
+			hasAncBG:     hasAncBG,
+			isRootCanvas: isRoot,
+			insideScroll: insideScroll,
+		})
 
-			effDC := intersectDeviceClasses(parentDC, n.DeviceClasses)
-			myIdx := len(nodes)
-			nodes = append(nodes, flatScreenNode{
-				doc:          n,
-				path:         p,
-				parentIdx:    parentIdx,
-				effectiveDC:  effDC,
-				inheritedBG:  ancBG,
-				hasAncBG:     hasAncBG,
-				isRootCanvas: isRoot,
-			})
-
-			nextBG, nextHasBG := ancBG, hasAncBG
-			if n.Background != "" {
-				if parsed, err := core.ParseColor(n.Background); err == nil && parsed != core.Transparent {
-					base := backdrop
-					if hasAncBG {
-						base = ancBG
-					}
-					if parsed&0xff < 0xff {
-						parsed = parsed.Over(base)
-					}
-					nextBG = parsed
-					nextHasBG = true
+		nextBG, nextHasBG := ancBG, hasAncBG
+		if n.Background != "" {
+			if parsed, err := core.ParseColor(n.Background); err == nil && parsed != core.Transparent {
+				base := backdrop
+				if hasAncBG {
+					base = ancBG
 				}
+				if parsed&0xff < 0xff {
+					parsed = parsed.Over(base)
+				}
+				nextBG = parsed
+				nextHasBG = true
 			}
-			if len(n.Children) > 0 {
-				childPrefix := make([]string, 0, len(p)+1)
-				childPrefix = append(childPrefix, p...)
-				childPrefix = append(childPrefix, "children")
-				walk(n.Children, childPrefix, myIdx, effDC, nextBG, nextHasBG, n.Type == NodeContainer)
+		}
+		childInsideScroll := insideScroll || n.Type == NodeScroll
+		if len(n.Children) > 0 {
+			childPrefix := make([]string, 0, len(p)+1)
+			childPrefix = append(childPrefix, p...)
+			childPrefix = append(childPrefix, "children")
+			walkList(n.Children, childPrefix, myIdx, effDC, nextBG, nextHasBG, n.Type == NodeContainer, childInsideScroll)
+		}
+		if n.Child != nil {
+			cp := make([]string, 0, len(p)+1)
+			cp = append(cp, p...)
+			cp = append(cp, "child")
+			walkOne(*n.Child, cp, myIdx, effDC, nextBG, nextHasBG, false, childInsideScroll)
+		}
+		for ti, td := range n.Tabs {
+			if td.Child != nil {
+				tp := make([]string, 0, len(p)+3)
+				tp = append(tp, p...)
+				tp = append(tp, "tabs", strconv.Itoa(ti), "child")
+				walkOne(*td.Child, tp, myIdx, effDC, nextBG, nextHasBG, false, childInsideScroll)
 			}
 		}
 	}
-	walk(doc.Nodes, []string{"nodes"}, -1, deviceClassFilter{}, backdrop, false, true)
+	walkList(doc.Nodes, []string{"nodes"}, -1, deviceClassFilter{}, backdrop, false, true, false)
 
 	var issues []ScreenIssue
 	safeHits := make(map[safeAreaKey][]safeAreaLocaleHit)
@@ -319,6 +338,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 
 			// Report missing keys for this locale first.
 			present := make(map[string]expandedTemplate)
+			tabPresent := make(map[string]expandedTemplate)
 			for _, fn := range nodes {
 				primaryField, primaryKey := fn.doc.localizationKey()
 				for _, field := range []struct{ name, key string }{
@@ -340,6 +360,25 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						})
 					} else if field.name == primaryField {
 						present[fn.doc.ID] = exp
+					}
+				}
+				if fn.doc.Type == NodeTabs {
+					for ti, td := range fn.doc.Tabs {
+						if td.TextKey == "" {
+							continue
+						}
+						exp, ok := lookup(td.TextKey)
+						if !ok {
+							issues = append(issues, ScreenIssue{
+								Code:     IssueMissingTextKey,
+								NodeID:   fn.doc.ID,
+								NodePath: slices.Concat(fn.path, []string{"tabs", strconv.Itoa(ti), "textKey"}),
+								Locale:   loc,
+								Message:  fmt.Sprintf("node %q (locale %q): tabs[%d].textKey %q is missing from locale %q", fn.doc.ID, loc, ti, td.TextKey, loc),
+							})
+						} else {
+							tabPresent[fn.doc.ID+"#tab#"+strconv.Itoa(ti)] = exp
+						}
 					}
 				}
 			}
@@ -401,6 +440,51 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					safeW := max(float32(0), safeMaxX-safeMinX)
 
 					for _, fn := range nodes {
+						if fn.doc.Type == NodeTabs && fn.effectiveDC.matches(dev.Class) {
+							if tb, ok := built.Widget(fn.doc.ID).(*Tabs); ok && !tb.Hidden {
+								padX := 2 * max(th.Padding, 4)
+								fontSize := float32(th.Font.Size)
+								for ti := range fn.doc.Tabs {
+									tabID := fn.doc.ID + "#tab#" + strconv.Itoa(ti)
+									exp, ok := tabPresent[tabID]
+									if !ok {
+										continue
+									}
+									if rec := overflows[tabID]; rec != nil && rec.scale < scale {
+										continue
+									}
+									btn := tb.TabButton(ti)
+									if btn == nil {
+										continue
+									}
+									availW := float32(btn.Bounds().Size.Width)
+									if availW <= 0 {
+										continue
+									}
+									tw, _ := MeasureScreenText(exp.text, fontSize*scale)
+									neededW := tw + padX
+									if over := neededW - availW; over > 0.5 {
+										rec := overflows[tabID]
+										if rec == nil {
+											rec = &overflowRec{
+												scale:        scale,
+												boxW:         availW,
+												neededW:      neededW,
+												maxOver:      over,
+												placeholders: exp.placeholders,
+											}
+											overflows[tabID] = rec
+										}
+										rec.devices = append(rec.devices, dev.Name)
+										if over > rec.maxOver {
+											rec.maxOver = over
+											rec.boxW = availW
+											rec.neededW = neededW
+										}
+									}
+								}
+							}
+						}
 						exp, ok := present[fn.doc.ID]
 						if !ok || !fn.effectiveDC.matches(dev.Class) {
 							continue
@@ -580,6 +664,37 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			}
 
 			for _, fn := range nodes {
+				if fn.doc.Type == NodeTabs {
+					for ti, td := range fn.doc.Tabs {
+						tabID := fn.doc.ID + "#tab#" + strconv.Itoa(ti)
+						rec := overflows[tabID]
+						if rec == nil {
+							continue
+						}
+						var atScale string
+						if rec.scale != 1 {
+							atScale = fmt.Sprintf(" at text scale %d%%", int(math.Round(float64(rec.scale)*100)))
+						}
+						var phDetail string
+						if len(rec.placeholders) > 0 {
+							phDetail = "; " + formatExpandedPlaceholders(rec.placeholders)
+						}
+						issues = append(issues, ScreenIssue{
+							Code:     IssueTextOverflow,
+							Severity: SeverityError,
+							NodeID:   fn.doc.ID,
+							NodePath: slices.Concat(fn.path, []string{"tabs", strconv.Itoa(ti), "textKey"}),
+							Locale:   loc,
+							Devices:  rec.devices,
+							Message: fmt.Sprintf(
+								"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt%s; %s)",
+								fn.doc.ID, loc, td.TextKey,
+								formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW), phDetail,
+								strings.Join(rec.devices, ", "),
+							),
+						})
+					}
+				}
 				if rec := overflows[fn.doc.ID]; rec != nil {
 					field, key := fn.doc.localizationKey()
 					if rec.isHeight && fn.doc.Height > 0 {
@@ -947,7 +1062,7 @@ func collectSafeAreaViolations(nodes []flatScreenNode, built *BuiltScreen, dev D
 		if !fn.effectiveDC.matches(dev.Class) {
 			continue
 		}
-		if fn.doc.Type == NodeControllerReconnect || isPassThroughContainer(fn.doc) {
+		if fn.doc.Type == NodeControllerReconnect || isPassThroughContainer(fn.doc) || fn.insideScroll {
 			continue
 		}
 		if fn.doc.Anchor == AnchorFill && !fn.doc.KeepInSafeArea() {

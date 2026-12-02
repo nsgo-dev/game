@@ -468,3 +468,79 @@ nodes:
 		t.Fatalf("unexpected rewritten mailbox.screen.yaml:\n%s", got)
 	}
 }
+
+func TestScanAndMoveRefsInsideScrollAspectBoxAndTabs(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"game.yaml":       "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"art/old.png":     "png",
+		"locales/en.yaml": "version: 1\nlocale: en\nstrings:\n  tab.items: Items\n  item.title: Title\n",
+		"screens/bag.screen.yaml": `version: 2
+name: bag
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: bag_tabs
+    type: tabs
+    tabs:
+      - textKey: tab.items
+        child:
+          id: bag_scroll
+          type: scroll
+          child:
+            id: preview_box
+            type: aspect_box
+            child:
+              id: preview_img
+              type: image
+              sprite: art/old.png
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proj, err := refs.Scan(os.DirFS(dir))
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(proj.Problems) != 0 {
+		t.Fatalf("Problems: %v", proj.Problems)
+	}
+	var sawSprite bool
+	for _, r := range proj.Refs {
+		if r.Field == refs.FieldScreenSprite && r.Target == "art/old.png" {
+			sawSprite = true
+		}
+	}
+	var sawTabKey bool
+	for _, u := range proj.TextKeyUsages("tab.items") {
+		if u.File == "screens/bag.screen.yaml" {
+			sawTabKey = true
+		}
+	}
+	if !sawSprite || !sawTabKey {
+		t.Fatalf("missing refs inside tabs/scroll/aspect_box (sprite=%v tabKey=%v): %+v", sawSprite, sawTabKey, proj.Refs)
+	}
+
+	movePlan, err := refs.PlanMove(os.DirFS(dir), "art/old.png", "art/ui/new.png")
+	if err != nil {
+		t.Fatalf("PlanMove: %v", err)
+	}
+	if err := movePlan.Apply(dir); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "screens", "bag.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "sprite: art/ui/new.png\n") {
+		t.Fatalf("sprite inside tabs/scroll/aspect_box was not rewritten:\n%s", got)
+	}
+}
