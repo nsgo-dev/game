@@ -123,8 +123,14 @@
             "progress_bar",
             "slider",
             "toggle",
-            "list"
+            "list",
+            "custom"
           ]
+        },
+        "kind": {
+          "description": "Kind names the game-registered custom widget builder in ScreenBuildOptions.Custom for custom nodes.",
+          "type": "string",
+          "minLength": 1
         },
         "screen": {
           "description": "Screen optionally names another *.screen.yaml file to instance at this node (slash-separated project-relative path, version 2). Instanced nodes receive IDs prefixed with \"<id>/\". Mutually exclusive with Type.",

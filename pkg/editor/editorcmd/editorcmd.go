@@ -21,6 +21,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -41,6 +42,8 @@ type Options struct {
 	Components *sceneformat.ComponentRegistry
 	// DataTables binds YAML file patterns to the Go row types used by the table grid, -check, -rename-text-key, and -assets.
 	DataTables *datatable.Registry
+	// Custom registers custom screen widget builders by kind (ScreenBuildOptions.Custom) so -check reports unregistered custom screen node kinds.
+	Custom map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget
 	// Plugins are the editor plugins built into the command, which a project turns on under editor.plugins in its game.yaml.
 	Plugins []editor.Plugin
 	// AppName is the editor's name in its window title (editor.Editor.AppName); empty means the editor's default.
@@ -307,7 +310,7 @@ func checkDir(dir string, opts Options, stdout, stderr io.Writer) error {
 		return err
 	}
 	files := os.DirFS(dir)
-	report, err := assetcheck.CheckWith(files, assetcheck.Options{Components: components})
+	report, err := assetcheck.CheckWith(files, assetcheck.Options{Components: components, Custom: opts.Custom})
 	if err != nil {
 		return err
 	}

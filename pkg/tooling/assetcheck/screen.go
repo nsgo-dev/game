@@ -456,7 +456,9 @@ func (c *checker) checkScreen(p string) {
 
 	c.checkScreenAnimations(p, proj, resolvedDoc, &root, lines, canvasNodes)
 
-	var checkOpts gameui.ScreenCheckOptions
+	checkOpts := gameui.ScreenCheckOptions{
+		Custom: c.customWidgets,
+	}
 	if pl := c.localeTables[proj]; pl != nil {
 		checkOpts.Locales = pl.strings
 		checkOpts.Plurals = pl.plurals

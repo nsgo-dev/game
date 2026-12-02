@@ -123,8 +123,14 @@
             "progress_bar",
             "slider",
             "toggle",
-            "list"
+            "list",
+            "custom"
           ]
+        },
+        "kind": {
+          "description": "Kind names the game-registered custom widget builder in ScreenBuildOptions.Custom for custom nodes.",
+          "type": "string",
+          "minLength": 1
         },
         "anchor": {
           "description": "Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.",

@@ -274,7 +274,7 @@ Mount `overlay.View(cx)` above your `Canvas` inside a `core.Stack`. Anchors that
 
 Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schemas `https://nsgo.games/schemas/screen.v1.json` and `https://nsgo.games/schemas/screen.v2.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
 
-A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), an optional `orientation` (`any` by default, `landscape`, or `portrait`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`):
+A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), an optional `orientation` (`any` by default, `landscape`, or `portrait`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`, `progress_bar`, `slider`, `toggle`, `list`, `custom`):
 
 - **Anchors and safe areas:** set `anchor` to one of nine points (`top_left`, `top_center`, `top_right`, `center_left`, `center`, `center_right`, `bottom_left`, `bottom_center`, `bottom_right`) or `fill`, `offset` (`x`, `y` inset inward from right/bottom edges), and `safeArea` (defaults to `true` for non-fill anchors and `false` for `fill`).
 - **Sizing and localized text:** store localization keys in `textKey` (never literal strings), use `sizeMode: fixed` with `width` or `sizeMode: fit_text` to grow with localized text on `label` and `button` nodes, and style nodes with the fields their type supports (listed below).
@@ -301,6 +301,7 @@ Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `hei
 | `prompt` | `action`, `label`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
 | `action_bar` | `actions`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
 | `text_field` | `placeholderKey`, `maxLength`, `keyboard`, `secret`, `onSubmit`, `padding`, `fontSize`, `textColor`, `cornerRadius`, `focusOrder` |
+| `custom` | `kind` (required), `focusOrder` |
 
 Build a parsed screen into a `gameui.Root` and `SpatialNavigator` at runtime with `BuildScreen`:
 
@@ -327,7 +328,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 Call `screen.Draw(d, bounds)` inside `Canvas.Draw`, switch languages dynamically with `screen.ApplyCatalog(catalog, locale)`, update safe-area insets with `screen.SetSafeArea(insets)`, or switch device filters with `screen.SetDeviceClass(class)`. Use `screen.SetHidden(id, hidden)` to record application-controlled visibility for a node, including while a `deviceClasses` filter hides it. Device filtering is kept separate from each widget's `Hidden` field, so application-controlled visibility survives a device-class update. Direct writes to a restricted widget's `Hidden` field are observed while that node matches the current device class. Use `SetHidden` for writes made while the node is filtered out.
 
-`BuildScreen` validates callback map keys in `ScreenBuildOptions.OnClick` (`button` and `touch_button` node IDs), `OnChange` (`slider` node IDs), `OnToggle` (`toggle` node IDs), and `OnSubmit` (`text_field` `onSubmit` callback IDs or node IDs). If a key names no matching node or names a node whose type does not accept that callback, `BuildScreen` returns a `*loaderr.Error` listing the valid IDs instead of silently dropping the handler. Set `ScreenBuildOptions.IgnoreUnknownCallbacks: true` when intentionally sharing one callback map across multiple screens.
+`BuildScreen` validates callback map keys in `ScreenBuildOptions.OnClick` (`button` and `touch_button` node IDs), `OnChange` (`slider` node IDs), `OnToggle` (`toggle` node IDs), and `OnSubmit` (`text_field` `onSubmit` callback IDs or node IDs). If a key names no matching node or names a node whose type does not accept that callback, `BuildScreen` returns a `*loaderr.Error` listing the valid IDs instead of silently dropping the handler. Set `ScreenBuildOptions.IgnoreUnknownCallbacks: true` when intentionally sharing one callback map across multiple screens. For `type: custom` nodes, pass constructors in `ScreenBuildOptions.Custom` keyed by `kind`; `BuildScreen` refuses any unregistered `kind` with a `*loaderr.Error` (and `CheckScreen` / `game check` report `IssueUnknownCustomKind` when `ScreenCheckOptions.Custom`, `assetcheck.Options.Custom`, or `editorcmd.Options.Custom` is supplied).
 
 ### Typed screen bindings (`game generate screen`)
 
@@ -517,7 +518,33 @@ The settings menu applies the player's `TextScale` setting to its own theme font
 
 ## Custom widgets
 
-Games can implement `CustomWidget` and place it in `gameui.Custom` to take part in measurement, layout, drawing, focus order and hit testing. Optional `Focusable() bool` and `HitTest(core.Point) bool` methods on the implementation adapt interaction without forking `gameui`; a `Custom` without `Focusable` is focusable, and one without an `Impl` is not.
+Games can implement `CustomWidget` (`Measure` and `Draw`) and place it in `gameui.Custom` to take part in layout, drawing, focus order, pointer input, navigation, and hit testing without forking `gameui`. `Custom` carries the shared layout and navigation fields (`Width`, `Height`, `MinWidth`, `MinHeight`, `Flex`, `Align`, `Hidden`, `Disabled`, `FocusOrder`, `Nav`, `Transform`, `OnContextMenu`) and detects optional extension interfaces on `Impl` by type assertion:
+
+- **`Focusable` (`Focusable() bool`)**: overrides whether the widget takes focus and hit testing (a `Custom` without `Focusable` is focusable when non-hidden, enabled, and `Impl != nil`).
+- **`PointerHandler` (`OnPointer(ev PointerEvent) bool`)**: receives `PointerDown`, `PointerMove`, `PointerUp`, and `PointerCancel` in local points relative to `Custom.Bounds().Origin` (after `Viewport` and `Transform` inversion). Returning `true` on `PointerDown` captures subsequent move, up, and cancel events even outside the widget's bounds.
+- **`NavHandler` (`OnNav(a NavAction) bool`)**: intercepts `NavLeft`, `NavRight`, `NavUp`, `NavDown`, `NavConfirm`, and `NavBack` while focused; returning `true` consumes the action inside the widget instead of moving focus.
+- **`HitTester` (`HitTest(p core.Point) bool`)**: refines hit testing inside `Custom.Bounds()` in local widget coordinates for circles, hexes, or other non-rectangular shapes.
+
+For custom multi-child layouts such as radial menus or hex grids, `gameui.CustomContainer` exposes `Children`, `Measure`, `Layout(b core.Bounds, children []Widget)`, `Draw`, `Padding`, `Transform`, and `OnContextMenu`. Inside `Layout`, position each child with `gameui.SetWidgetBounds` (and measure children with `CustomContainer.MeasureChild` or `gameui.MeasureWidget`); `Root` and `SpatialNavigator` automatically collect and navigate between laid-out children.
+
+In `*.screen.yaml` files, declare `type: custom` with a `kind` string (and optional `focusOrder`), and supply constructors through `ScreenBuildOptions.Custom[kind]` (`func(node ScreenNodeDoc) CustomWidget`). `BuildScreen` refuses an unregistered `kind` with a `*loaderr.Error`, `game generate screen` emits a `*gameui.Custom` field, and `CheckScreen` / `assetcheck.Options.Custom` / `editorcmd.Options.Custom` flag unregistered kinds in `game check`.
+
+<!-- go: excerpt -->
+```go
+slot := &gameui.Custom{Impl: &InventorySlot{Item: sword}, Width: 64, Height: 64, FocusOrder: 3}
+
+radial := &gameui.CustomContainer{
+	Width:    240,
+	Height:   240,
+	Children: []gameui.Widget{slotA, slotB, slotC},
+	Layout: func(b core.Bounds, children []gameui.Widget) {
+		for i, ch := range children {
+			sz := radial.MeasureChild(ch)
+			gameui.SetWidgetBounds(ch, placeOnCircle(b, i, len(children), sz))
+		}
+	},
+}
+```
 
 ## Credits and About
 

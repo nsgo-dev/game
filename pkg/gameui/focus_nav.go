@@ -512,9 +512,15 @@ func (n *SpatialNavigator) HandleAction(action NavAction) bool {
 	}
 	switch action {
 	case NavUp, NavDown:
+		if n.Root.tryCustomNav(action) {
+			return true
+		}
 		return n.Move(action)
 	case NavLeft:
 		n.Root.syncFocusables()
+		if n.Root.tryCustomNav(NavLeft) {
+			return true
+		}
 		if n.SliderSteps && n.Root.hasFocus {
 			if _, ok := n.Root.focused.(*Slider); ok && n.resolveOverride(n.Root.focused, NavLeft) == nil {
 				return n.Root.Adjust(-1)
@@ -523,6 +529,9 @@ func (n *SpatialNavigator) HandleAction(action NavAction) bool {
 		return n.Move(NavLeft)
 	case NavRight:
 		n.Root.syncFocusables()
+		if n.Root.tryCustomNav(NavRight) {
+			return true
+		}
 		if n.SliderSteps && n.Root.hasFocus {
 			if _, ok := n.Root.focused.(*Slider); ok && n.resolveOverride(n.Root.focused, NavRight) == nil {
 				return n.Root.Adjust(1)
@@ -532,6 +541,9 @@ func (n *SpatialNavigator) HandleAction(action NavAction) bool {
 	case NavConfirm:
 		return n.Confirm()
 	case NavBack:
+		if n.Root.tryCustomNav(NavBack) {
+			return true
+		}
 		return n.Back()
 	default:
 		return false
@@ -769,6 +781,8 @@ func widgetNavOverrides(w Widget) NavOverrides {
 	case *TextField:
 		return v.Nav
 	case *TextArea:
+		return v.Nav
+	case *Custom:
 		return v.Nav
 	default:
 		return NavOverrides{}

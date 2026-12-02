@@ -1418,6 +1418,11 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 		return "Toggle"
 	case gameui.NodeList:
 		return "List"
+	case gameui.NodeCustom:
+		if n.Kind != "" {
+			return "Custom · " + n.Kind
+		}
+		return "Custom"
 	case gameui.NodeContainer:
 		if len(n.DeviceClasses) > 0 {
 			parts := make([]string, len(n.DeviceClasses))
@@ -1748,11 +1753,12 @@ func (e *Editor) HUDLayoutFrames(canvasW, canvasH float32) []HUDFrameLayout {
 		}
 		sl := slots[i]
 		built, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
-			SafeArea:       dev.SafeArea,
-			DeviceClass:    dev.Class,
-			ViewportWidth:  dev.Width,
-			ViewportHeight: dev.Height,
-			Text:           textFn,
+			SafeArea:            dev.SafeArea,
+			DeviceClass:         dev.Class,
+			ViewportWidth:       dev.Width,
+			ViewportHeight:      dev.Height,
+			Text:                textFn,
+			IgnoreUnknownCustom: true,
 		})
 		if err == nil && built != nil {
 			built.Layout(core.Bounds{

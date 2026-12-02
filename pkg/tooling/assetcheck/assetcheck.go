@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
@@ -126,6 +127,8 @@ func (r *Report) OK() bool { return len(r.Problems) == 0 }
 type Options struct {
 	// Components, when non-nil, are the game's component types, whose events and handlers a scene's connections name: every object's components are checked against them, as sceneformat.ParseWith checks them, and so is every connection, so a connection naming an event or handler its object does not declare, or a handler argument it does not take, is a Problem at the line that names it. In a scene that instances or inherits other scenes, the components its overrides write and every connection of the resolved scene are checked too, and an override that breaks a connection the other scenes bring is a Problem at the override; a fault a scene brings unchanged from another file is reported on that file only. Nil checks a connection's objects only, since the command line cannot know the types a game registers in Go.
 	Components *sceneformat.ComponentRegistry
+	// Custom, when non-nil, registers the game's custom screen widget builders by kind (ScreenBuildOptions.Custom), so CheckScreen flags any custom node whose kind is unregistered and measures custom widgets accurately.
+	Custom map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget
 }
 
 // Check is CheckWith without Options: it checks that every connection names objects that exist, but not their events and handlers.
@@ -138,6 +141,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	c := &checker{
 		fsys:            fsys,
 		components:      opts.Components,
+		customWidgets:   opts.Custom,
 		atlases:         make(map[string]*atlasInfo),
 		checked:         make(map[string]bool),
 		broken:          make(map[string]bool),
@@ -368,6 +372,8 @@ type checker struct {
 	refs *refs.Project
 	// components are Options.Components.
 	components *sceneformat.ComponentRegistry
+	// customWidgets are Options.Custom.
+	customWidgets map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget
 	// otherYAMLs are YAML files that may hold l10n string tables, lazily indexed per project root when cutscenes check dialogue line IDs.
 	otherYAMLs []string
 	// sceneInfo caches the resolved version, 2D/3D kind and object metadata of scenes referenced by cutscenes.

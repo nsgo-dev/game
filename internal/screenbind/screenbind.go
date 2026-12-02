@@ -442,6 +442,8 @@ func widgetGoType(t gameui.ScreenNodeType) (string, bool) {
 		return "*gameui.Toggle", true
 	case gameui.NodeList:
 		return "*gameui.ScrollList", true
+	case gameui.NodeCustom:
+		return "*gameui.Custom", true
 	default:
 		return "", false
 	}

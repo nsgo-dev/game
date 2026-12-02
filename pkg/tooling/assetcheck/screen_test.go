@@ -1047,3 +1047,76 @@ nodes:
 		}
 	})
 }
+
+func TestCheckScreenCustomNodes(t *testing.T) {
+	screenYAML := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: radar
+    type: custom
+    kind: minimap
+    anchor: top_right
+    offset:
+      x: 16
+      "y": 40
+    width: 64
+    height: 64
+    focusOrder: 1
+`
+	missingKindYAML := `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: radar
+    type: custom
+    width: 64
+    height: 64
+`
+
+	fsys := fstest.MapFS{
+		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/hud.screen.yaml": {Data: []byte(screenYAML)},
+	}
+
+	// Registered custom kind passes CheckWith.
+	repOK, err := assetcheck.CheckWith(fsys, assetcheck.Options{
+		Custom: map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget{
+			"minimap": func(gameui.ScreenNodeDoc) gameui.CustomWidget { return nil },
+		},
+	})
+	if err != nil {
+		t.Fatalf("CheckWith(ok): %v", err)
+	}
+	if !repOK.OK() {
+		t.Fatalf("expected clean report for registered custom kind, got: %v", repOK.Problems)
+	}
+
+	// Unregistered custom kind is reported with file, line, node, and kind when Custom registry is supplied.
+	repUnknown, err := assetcheck.CheckWith(fsys, assetcheck.Options{
+		Custom: map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget{},
+	})
+	if err != nil {
+		t.Fatalf("CheckWith(unknown): %v", err)
+	}
+	if len(repUnknown.Problems) != 1 {
+		t.Fatalf("got %d problems, want 1: %v", len(repUnknown.Problems), repUnknown.Problems)
+	}
+	prob := repUnknown.Problems[0]
+	if prob.File != "screens/hud.screen.yaml" || prob.Line != 9 || !strings.Contains(prob.Message, `unknown custom widget kind "minimap"`) {
+		t.Fatalf("unexpected problem: %+v", prob)
+	}
+
+	// Missing kind on a custom node is always reported by Check.
+	repMissing, err := assetcheck.Check(fstest.MapFS{
+		"screens/bad.screen.yaml": {Data: []byte(missingKindYAML)},
+	})
+	if err != nil {
+		t.Fatalf("Check(missing kind): %v", err)
+	}
+	if len(repMissing.Problems) != 1 || !strings.Contains(repMissing.Problems[0].Message, "kind") {
+		t.Fatalf("missing-kind problems = %v, want 1 problem mentioning kind", repMissing.Problems)
+	}
+}

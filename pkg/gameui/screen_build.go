@@ -290,6 +290,11 @@ type ScreenBuildOptions struct {
 	OnSubmit map[string]func(string)
 	// IgnoreUnknownCallbacks disables callback key validation in BuildScreen so one callback map can be shared across several screens.
 	IgnoreUnknownCallbacks bool
+	// Custom maps custom node kind strings (ScreenNodeDoc.Kind) to constructors returning a CustomWidget.
+	// BuildScreen returns a *loaderr.Error if a custom node names an unregistered kind, unless IgnoreUnknownCustom is true.
+	Custom map[string]func(node ScreenNodeDoc) CustomWidget
+	// IgnoreUnknownCustom disables unregistered custom-kind refusal in BuildScreen (used by layout previews and schema-only checks).
+	IgnoreUnknownCustom bool
 	// Sprites optionally resolves a node's Sprite path (and optional SpriteFrame) into a core.ImageSource and source rectangle.
 	Sprites func(path, frame string) (core.ImageSource, core.Bounds, bool)
 	// SpriteInsets optionally resolves a node's Sprite path (and optional SpriteFrame) into nine-slice insets
@@ -803,6 +808,9 @@ func BuildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 
 func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) {
 	if err := validateScreenCallbacks(doc, opts); err != nil {
+		return nil, err
+	}
+	if err := validateScreenCustomKinds(doc, opts); err != nil {
 		return nil, err
 	}
 
@@ -1341,6 +1349,19 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				}
 			}
 			w = sl
+
+		case NodeCustom:
+			var impl CustomWidget
+			if fn := opts.Custom[n.Kind]; fn != nil {
+				impl = fn(n)
+			}
+			w = &Custom{
+				Impl:       impl,
+				Width:      width,
+				Height:     n.Height,
+				Hidden:     hidden,
+				FocusOrder: n.FocusOrder,
+			}
 		}
 
 		if tr := WidgetTransform(w); tr != nil {
@@ -1549,6 +1570,67 @@ func validateScreenCallbacks(doc *ScreenDoc, opts ScreenBuildOptions) error {
 	return nil
 }
 
+func validateScreenCustomKinds(doc *ScreenDoc, opts ScreenBuildOptions) error {
+	if doc == nil || opts.IgnoreUnknownCustom {
+		return nil
+	}
+	var validKinds []string
+	validCached := false
+	getValidKinds := func() []string {
+		if validCached {
+			return validKinds
+		}
+		validCached = true
+		for k, fn := range opts.Custom {
+			if fn != nil {
+				validKinds = append(validKinds, k)
+			}
+		}
+		slices.Sort(validKinds)
+		return validKinds
+	}
+	var checkNodes func(nodes []ScreenNodeDoc) error
+	checkNodes = func(nodes []ScreenNodeDoc) error {
+		for _, n := range nodes {
+			if n.Type == NodeCustom && opts.Custom[n.Kind] == nil {
+				valid := getValidKinds()
+				var expected, fix string
+				if len(valid) > 0 {
+					listed := formatCallbackIDs(valid)
+					expected = "one of " + listed
+					fix = fmt.Sprintf("register %q in ScreenBuildOptions.Custom (registered: %s)", n.Kind, listed)
+				} else {
+					expected = "a builder in ScreenBuildOptions.Custom"
+					fix = fmt.Sprintf("register %q in ScreenBuildOptions.Custom", n.Kind)
+				}
+				return &loaderr.Error{
+					Field:    loaderr.Path("Custom", n.Kind),
+					Problem:  fmt.Sprintf("gameui: custom node %q uses unregistered kind %q", n.ID, n.Kind),
+					Expected: expected,
+					Fix:      fix,
+				}
+			}
+			if len(n.Children) > 0 {
+				if err := checkNodes(n.Children); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := checkNodes(doc.Nodes); err != nil {
+		return err
+	}
+	for _, itemPath := range slices.Sorted(maps.Keys(doc.itemDocs)) {
+		if itemDoc := doc.itemDocs[itemPath]; itemDoc != nil {
+			if err := checkNodes(itemDoc.Nodes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func callbackLoadError(mapName, key, problem, kindDesc, emptyDesc string, valid []string) *loaderr.Error {
 	var expected, fix string
 	if len(valid) > 0 {
@@ -1593,7 +1675,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 }
 
 func isFocusableKind(t ScreenNodeType) bool {
-	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList
+	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList || t == NodeCustom
 }
 
 // deviceClassFilter distinguishes an unrestricted node (restricted == false, shown on all devices)
@@ -1684,6 +1766,10 @@ func setWidgetHidden(w Widget, hidden bool) {
 		v.Hidden = hidden
 	case *ScreenCanvas:
 		v.Hidden = hidden
+	case *Custom:
+		v.Hidden = hidden
+	case *CustomContainer:
+		v.Hidden = hidden
 	}
 }
 
@@ -1730,6 +1816,10 @@ func widgetHidden(w Widget) bool {
 	case *Grid:
 		return v.Hidden
 	case *ScreenCanvas:
+		return v.Hidden
+	case *Custom:
+		return v.Hidden
+	case *CustomContainer:
 		return v.Hidden
 	default:
 		return false

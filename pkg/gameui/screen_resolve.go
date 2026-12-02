@@ -276,7 +276,7 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		return loaderr.Errorf(ovPath("messageKey"), "remove messageKey; it belongs on controller_reconnect nodes", "gameui: node %q override %q of type %q does not support messageKey", nodeID, targetID, effType)
 	}
 	if ov.FocusOrder != nil && !nodeSupportsFocusOrder(effType) {
-		return loaderr.Errorf(ovPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, and list nodes support focusOrder", "gameui: node %q override %q of type %q does not support focusOrder", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, list, and custom nodes support focusOrder", "gameui: node %q override %q of type %q does not support focusOrder", nodeID, targetID, effType)
 	}
 	if ov.TouchHitSize != nil && !nodeSupportsTouchHitSize(effType) {
 		return loaderr.Errorf(ovPath("touchHitSize"), "remove touchHitSize; only button, touch_stick, touch_button, slider, and toggle nodes support touchHitSize", "gameui: node %q override %q of type %q does not support touchHitSize", nodeID, targetID, effType)

@@ -274,7 +274,7 @@ overlay.Sync(proj)
 
 可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
-屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）、可选的 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`）：
+屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）、可选的 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`、`progress_bar`、`slider`、`toggle`、`list`、`custom`）：
 
 - **锚点与安全区**：通过 `anchor` 指定九宫格锚点（`top_left`、`top_center`、`top_right`、`center_left`、`center`、`center_right`、`bottom_left`、`bottom_center`、`bottom_right`）或 `fill`，通过 `offset`（右侧/底部锚点的正值向内缩进）设置偏移，并用 `safeArea` 控制是否保持在安全区内（非 `fill` 默认为 `true`，`fill` 默认为 `false`）。
 - **尺寸与本地化文本**：在 `textKey` 中存放本地化键而非字面文本，在 `label` 与 `button` 节点上使用 `sizeMode: fixed` 搭配 `width` 或 `sizeMode: fit_text` 随翻译文本自适应宽度，并按节点类型支持的属性（见下表）设置样式。
@@ -301,6 +301,7 @@ overlay.Sync(proj)
 | `prompt` | `action`、`label`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
 | `action_bar` | `actions`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
 | `text_field` | `placeholderKey`、`maxLength`、`keyboard`、`secret`、`onSubmit`、`padding`、`fontSize`、`textColor`、`cornerRadius`、`focusOrder` |
+| `custom` | `kind`（必填）、`focusOrder` |
 
 运行时调用 `BuildScreen` 将屏幕文件构建为 `gameui.Root` 与 `SpatialNavigator`：
 
@@ -327,7 +328,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。使用 `screen.SetHidden(id, hidden)` 记录应用控制的可见性，即使节点当前被 `deviceClasses` 过滤也会保留。设备类别过滤与控件的 `Hidden` 字段分开保存，因此应用控制的可见性不会在切换设备类别时丢失。直接写入受限控件的 `Hidden` 字段会在节点匹配当前设备类别时被记录。节点被过滤时请使用 `SetHidden` 写入可见性。
 
-`BuildScreen` 会校验 `ScreenBuildOptions.OnClick`（`button` 与 `touch_button` 节点 ID）、`OnChange`（`slider` 节点 ID）、`OnToggle`（`toggle` 节点 ID）和 `OnSubmit`（`text_field` 的 `onSubmit` 回调 ID 或节点 ID）中的每个键。若键未匹配任何节点，或指向不支持该回调的节点类型，`BuildScreen` 会返回列出合法 ID 的 `*loaderr.Error`，而不再静默忽略。需要在多个屏幕间刻意共用同一张回调映射时，可将 `ScreenBuildOptions.IgnoreUnknownCallbacks` 设为 `true`。
+`BuildScreen` 会校验 `ScreenBuildOptions.OnClick`（`button` 与 `touch_button` 节点 ID）、`OnChange`（`slider` 节点 ID）、`OnToggle`（`toggle` 节点 ID）和 `OnSubmit`（`text_field` 的 `onSubmit` 回调 ID 或节点 ID）中的每个键。若键未匹配任何节点，或指向不支持该回调的节点类型，`BuildScreen` 会返回列出合法 ID 的 `*loaderr.Error`，而不再静默忽略。需要在多个屏幕间刻意共用同一张回调映射时，可将 `ScreenBuildOptions.IgnoreUnknownCallbacks` 设为 `true`。对于 `type: custom` 节点，请通过 `ScreenBuildOptions.Custom` 按 `kind` 传入构造函数；`BuildScreen` 会以 `*loaderr.Error` 拒绝未注册的 `kind`（同时 `CheckScreen` / `game check` 在传入 `ScreenCheckOptions.Custom`、`assetcheck.Options.Custom` 或 `editorcmd.Options.Custom` 时也会报告 `IssueUnknownCustomKind`）。
 
 ### 带类型的屏幕绑定（`game generate screen`）
 
@@ -517,7 +518,33 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 
 ## 自定义控件
 
-游戏可以实现 `CustomWidget`，并将其放入 `gameui.Custom`，参与测量、布局、绘制、焦点顺序和命中测试。实现上可选的 `Focusable() bool` 与 `HitTest(core.Point) bool` 方法可以调整交互，无需复制 `gameui`；没有 `Focusable` 的 `Custom` 可获得焦点，没有 `Impl` 的则不可。
+游戏可以实现 `CustomWidget`（`Measure` 和 `Draw`）并将其放入 `gameui.Custom`，从而在不复制 `gameui` 的前提下参与测量、布局、绘制、焦点顺序、指针输入、导航与命中测试。`Custom` 携带公共的布局与导航字段（`Width`、`Height`、`MinWidth`、`MinHeight`、`Flex`、`Align`、`Hidden`、`Disabled`、`FocusOrder`、`Nav`、`Transform`、`OnContextMenu`），并通过类型断言检测 `Impl` 上可选的扩展接口：
+
+- **`Focusable`（`Focusable() bool`）**：覆盖控件是否参与焦点与命中测试（未实现 `Focusable` 的 `Custom` 在可见、未禁用且 `Impl != nil` 时默认可聚焦）。
+- **`PointerHandler`（`OnPointer(ev PointerEvent) bool`）**：接收以 `Custom.Bounds().Origin` 为原点的本地坐标（经过 `Viewport` 与 `Transform` 逆变换）下的 `PointerDown`、`PointerMove`、`PointerUp` 与 `PointerCancel`。在 `PointerDown` 返回 `true` 可在光标移出控件边界后继续捕获后续移动、抬起和取消事件。
+- **`NavHandler`（`OnNav(a NavAction) bool`）**：在控件获得焦点时拦截 `NavLeft`、`NavRight`、`NavUp`、`NavDown`、`NavConfirm` 与 `NavBack`；返回 `true` 表示事件在控件内部消费，不再移动焦点。
+- **`HitTester`（`HitTest(p core.Point) bool`）**：在 `Custom.Bounds()` 内的本地坐标上进一步细化圆形、六边形等非矩形命中测试。
+
+对于径向菜单或六边形网格等多子控件自定义布局，`gameui.CustomContainer` 提供 `Children`、`Measure`、`Layout(b core.Bounds, children []Widget)`、`Draw`、`Padding`、`Transform` 与 `OnContextMenu`。在 `Layout` 中使用 `gameui.SetWidgetBounds` 定位每个子控件（并通过 `CustomContainer.MeasureChild` 或 `gameui.MeasureWidget` 测量子控件）；`Root` 与 `SpatialNavigator` 会自动收集并导航这些布局后的子控件。
+
+在 `*.screen.yaml` 文件中，声明 `type: custom` 与 `kind` 字符串（以及可选的 `focusOrder`），并通过 `ScreenBuildOptions.Custom[kind]`（`func(node ScreenNodeDoc) CustomWidget`）提供构造函数。`BuildScreen` 会以 `*loaderr.Error` 拒绝未注册的 `kind`，`game generate screen` 会生成 `*gameui.Custom` 字段，`CheckScreen` / `assetcheck.Options.Custom` / `editorcmd.Options.Custom` 会在 `game check` 中标记未注册的 `kind`。
+
+<!-- go: excerpt -->
+```go
+slot := &gameui.Custom{Impl: &InventorySlot{Item: sword}, Width: 64, Height: 64, FocusOrder: 3}
+
+radial := &gameui.CustomContainer{
+	Width:    240,
+	Height:   240,
+	Children: []gameui.Widget{slotA, slotB, slotC},
+	Layout: func(b core.Bounds, children []gameui.Widget) {
+		for i, ch := range children {
+			sz := radial.MeasureChild(ch)
+			gameui.SetWidgetBounds(ch, placeOnCircle(b, i, len(children), sz))
+		}
+	},
+}
+```
 
 ## 鸣谢与关于
 

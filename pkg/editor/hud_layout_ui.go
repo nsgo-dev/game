@@ -3335,6 +3335,21 @@ func drawHUDNodeVisual(d *core.Drawing, p theme.Palette, ed *Editor, n *gameui.S
 			}
 		}
 		d.Restore()
+
+	case gameui.NodeCustom:
+		fill := bg
+		if fill == 0 {
+			fill = ed.previewColor(ui.Alpha(p.Accent.Fg, 0.10))
+		}
+		d.SetFillColor(fill).BeginPath().RoundRect(x, y, w, h, 3*sc).Fill()
+		d.SetStrokeColor(ed.previewColor(ui.Alpha(p.Accent.Fg, 0.55))).SetLineWidth(max(float32(1), sc)).BeginPath().RoundRect(x, y, w, h, 3*sc).Stroke()
+		label := n.Kind
+		if label == "" {
+			label = n.ID
+		}
+		if label != "" {
+			drawHUDNodeText(d, p, ed, n, label, ed.previewColor(p.TextMuted), x, y, w, h, sc, overflow)
+		}
 	}
 }
 

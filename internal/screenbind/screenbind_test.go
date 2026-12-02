@@ -145,6 +145,7 @@ func TestGenerateAllNodeTypesMatchBuildScreenRuntimeTypes(t *testing.T) {
 			{ID: "n_slider", Type: gameui.NodeSlider},
 			{ID: "n_toggle", Type: gameui.NodeToggle},
 			{ID: "n_list", Type: gameui.NodeList, Item: "screens/parts/row.screen.yaml", ItemHeight: 32},
+			{ID: "n_custom", Type: gameui.NodeCustom, Kind: "minimap", Width: 64, Height: 64},
 			{ID: "n_reconnect", Type: gameui.NodeControllerReconnect},
 		},
 	}
@@ -155,7 +156,11 @@ func TestGenerateAllNodeTypesMatchBuildScreenRuntimeTypes(t *testing.T) {
 		t.Fatalf("ResolveScreen: %v", err)
 	}
 
-	built, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{})
+	built, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
+		Custom: map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget{
+			"minimap": func(gameui.ScreenNodeDoc) gameui.CustomWidget { return nil },
+		},
+	})
 	if err != nil {
 		t.Fatalf("BuildScreen: %v", err)
 	}

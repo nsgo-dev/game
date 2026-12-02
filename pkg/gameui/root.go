@@ -44,11 +44,13 @@ type Root struct {
 	focusables   []Widget
 	focusIdx     int
 	focused      Widget
-	hovered      Widget
-	pressed      Widget
-	dragging     *Slider
-	scrollDrag   *ScrollList
-	hasFocus     bool
+	hovered        Widget
+	pressed        Widget
+	dragging       *Slider
+	scrollDrag     *ScrollList
+	capturedCustom *Custom
+	lastCustomLocal core.Point
+	hasFocus       bool
 	inputBridge  *nativeInputBridge
 	layers       *Layers
 	popup        *popupMenu
@@ -118,6 +120,7 @@ func (r *Root) Layout(bounds core.Bounds) {
 	}
 	if r.Child == nil {
 		prev := r.focused
+		r.cancelCustomPointer()
 		r.focusables = r.focusables[:0]
 		r.focusIdx = -1
 		r.focused = nil
@@ -320,6 +323,8 @@ func isDisabled(w Widget) bool {
 	case *TextField:
 		return v.Disabled
 	case *TextArea:
+		return v.Disabled
+	case *Custom:
 		return v.Disabled
 	default:
 		return false
@@ -834,15 +839,30 @@ func (r *Root) syncFocusables() {
 			r.notifyFocusChange(prevFocused, nil)
 		}
 	}
-	if r.hovered != nil && !r.isInFocusables(r.hovered) {
+	if r.hovered != nil && !r.isInteractiveWidget(r.hovered) {
 		r.hovered = nil
 	}
-	if r.pressed != nil && !r.isInFocusables(r.pressed) {
+	if r.pressed != nil && !r.isInteractiveWidget(r.pressed) {
+		if r.capturedCustom == r.pressed {
+			r.cancelCustomPointer()
+		} else if c, ok := r.pressed.(*Custom); ok && c == r.pressed {
+			r.cancelCustomPointer()
+		}
 		r.pressed = nil
+	}
+	if r.capturedCustom != nil && !r.isInteractiveWidget(r.capturedCustom) {
+		r.cancelCustomPointer()
 	}
 	if r.dragging != nil && !r.isInFocusables(r.dragging) {
 		r.dragging = nil
 	}
+}
+
+func (r *Root) isInteractiveWidget(target Widget) bool {
+	if r.isInFocusables(target) {
+		return true
+	}
+	return isPointerCustom(target) && r.Child != nil && widgetContainsTarget(r.Child, target)
 }
 
 func (r *Root) isInFocusables(target Widget) bool {
@@ -1112,9 +1132,35 @@ func activateWidget(w Widget) bool {
 		return v.toggleOpen()
 	case *MenuButton:
 		return v.toggleOpen()
+	case *Custom:
+		if v.Disabled || v.Impl == nil {
+			return false
+		}
+		if nh, ok := v.Impl.(NavHandler); ok {
+			return nh.OnNav(NavConfirm)
+		}
+		return false
 	default:
 		return false
 	}
+}
+
+func (r *Root) tryCustomNav(action NavAction) bool {
+	if r == nil {
+		return false
+	}
+	r.syncFocusables()
+	if !r.hasFocus || r.focused == nil {
+		return false
+	}
+	c, ok := r.focused.(*Custom)
+	if !ok || c.Disabled || c.Impl == nil {
+		return false
+	}
+	if nh, ok := c.Impl.(NavHandler); ok {
+		return nh.OnNav(action)
+	}
+	return false
 }
 
 // Adjust steps the currently focused adjustable widget by delta steps (e.g. -1 or +1).
@@ -1241,19 +1287,33 @@ func (r *Root) OnKeyDown(ev core.KeyEvent) bool {
 		}
 		return r.FocusNext()
 	case "up", "arrowup":
+		if r.tryCustomNav(NavUp) {
+			return true
+		}
 		return r.MoveFocus(0, -1)
 	case "down", "arrowdown":
+		if r.tryCustomNav(NavDown) {
+			return true
+		}
 		return r.MoveFocus(0, 1)
 	case "left", "arrowleft":
+		if r.tryCustomNav(NavLeft) {
+			return true
+		}
 		if _, ok := r.focused.(*Slider); ok && r.hasFocus {
 			return r.Adjust(-1)
 		}
 		return r.MoveFocus(-1, 0)
 	case "right", "arrowright":
+		if r.tryCustomNav(NavRight) {
+			return true
+		}
 		if _, ok := r.focused.(*Slider); ok && r.hasFocus {
 			return r.Adjust(1)
 		}
 		return r.MoveFocus(1, 0)
+	case "escape", "esc":
+		return r.tryCustomNav(NavBack)
 	case "home":
 		if s, ok := r.focused.(*Slider); ok && r.hasFocus && !s.Disabled {
 			minV, _ := s.boundsRange()
@@ -1316,10 +1376,29 @@ func (r *Root) clearHover() {
 	r.hovered = nil
 }
 
+func (r *Root) cancelCustomPointer() {
+	if r == nil {
+		return
+	}
+	target := r.capturedCustom
+	if target == nil {
+		if c, ok := r.pressed.(*Custom); ok {
+			target = c
+		}
+	}
+	r.capturedCustom = nil
+	if target != nil && target.Impl != nil {
+		if ph, ok := target.Impl.(PointerHandler); ok {
+			ph.OnPointer(PointerEvent{Kind: PointerCancel, Position: r.lastCustomLocal})
+		}
+	}
+}
+
 func (r *Root) clearPointerState() {
 	if r == nil {
 		return
 	}
+	r.cancelCustomPointer()
 	clearListHover(r.hovered)
 	clearListPress(r.pressed)
 	r.hovered = nil
@@ -1329,6 +1408,22 @@ func (r *Root) clearPointerState() {
 		r.scrollDrag.cancelDrag()
 		r.scrollDrag = nil
 	}
+}
+
+// OnPointerCancel cancels any active pointer press, slider or scroll drag, or captured custom widget interaction.
+// Returns true if an active interaction was cancelled.
+func (r *Root) OnPointerCancel() bool {
+	if r == nil {
+		return false
+	}
+	had := r.pressed != nil || r.dragging != nil || r.scrollDrag != nil || r.capturedCustom != nil || r.hasActiveTouch
+	r.hasActiveTouch = false
+	r.touchLongPressed = false
+	r.touchLongPressChecked = false
+	r.touchMoved = false
+	r.touchElapsed = 0
+	r.clearPointerState()
+	return had
 }
 
 // HitTest returns the topmost enabled, focusable widget containing p, or nil.
@@ -1380,7 +1475,7 @@ func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
 			}
 		}
 	}
-	if w.focusable() {
+	if w.focusable() || isPointerCustom(w) {
 		if ht, ok := w.(customHitTestWidget); ok {
 			if ht.hitTestPoint(local) {
 				return w, local
@@ -1436,6 +1531,17 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 		}
 		return true
 	}
+	if r.capturedCustom != nil {
+		r.hovered = r.capturedCustom
+		if pt, mapped := mapPointToWidget(r.Child, r.capturedCustom, vp); mapped {
+			local := r.capturedCustom.localPoint(pt)
+			r.lastCustomLocal = local
+			if ph, ok := r.capturedCustom.Impl.(PointerHandler); ok && !r.capturedCustom.Disabled {
+				ph.OnPointer(PointerEvent{Kind: PointerMove, Position: local})
+			}
+		}
+		return true
+	}
 	if r.scrollDrag != nil {
 		if pt, mapped := mapPointToWidget(r.Child, r.scrollDrag, vp); mapped {
 			if r.scrollDrag.updateDrag(pt) {
@@ -1463,6 +1569,13 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 			l.hoveredOne = 0
 		}
 	}
+	if c, isCustom := hit.(*Custom); isCustom && !c.Disabled && c.Impl != nil {
+		if ph, ok := c.Impl.(PointerHandler); ok {
+			local := c.localPoint(localPt)
+			r.lastCustomLocal = local
+			ph.OnPointer(PointerEvent{Kind: PointerMove, Position: local})
+		}
+	}
 	return hit != nil
 }
 
@@ -1484,6 +1597,7 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 	}
 	r.syncFocusables()
 	vp, ok := r.mapPoint(p)
+	r.cancelCustomPointer()
 	clearListPress(r.pressed)
 	if r.scrollDrag != nil {
 		r.scrollDrag.cancelDrag()
@@ -1532,6 +1646,23 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 		}
 		return false
 	}
+	if c, isCustom := hit.(*Custom); isCustom && !c.Disabled && c.Impl != nil {
+		if ph, isPH := c.Impl.(PointerHandler); isPH {
+			local := c.localPoint(localPt)
+			r.lastCustomLocal = local
+			if ph.OnPointer(PointerEvent{Kind: PointerDown, Position: local}) {
+				r.capturedCustom = c
+				if r.scrollDrag != nil {
+					r.scrollDrag.cancelDrag()
+					r.scrollDrag = nil
+				}
+			} else if !c.focusable() && sl == nil {
+				r.hovered = nil
+				r.pressed = nil
+				return false
+			}
+		}
+	}
 	if hit == sl {
 		if idx := sl.ItemAt(slLocal); idx >= 0 {
 			sl.focusedIndex = idx
@@ -1571,6 +1702,7 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 	wasPressed := r.pressed
 	wasDragging := r.dragging
 	wasScrollDrag := r.scrollDrag
+	wasCapturedCustom := r.capturedCustom
 	var pressedListIdx int
 	if l, isList := wasPressed.(*List); isList {
 		pressedListIdx = l.pressedOne - 1
@@ -1579,6 +1711,28 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 	r.pressed = nil
 	r.dragging = nil
 	r.scrollDrag = nil
+	r.capturedCustom = nil
+
+	if wasCapturedCustom != nil {
+		if !ok {
+			clearListHover(r.hovered)
+			r.hovered = nil
+		} else {
+			hit, _ := r.hitTestAt(vp)
+			if r.hovered != hit {
+				clearListHover(r.hovered)
+			}
+			r.hovered = hit
+		}
+		local := r.lastCustomLocal
+		if pt, mapped := mapPointToWidget(r.Child, wasCapturedCustom, vp); mapped {
+			local = wasCapturedCustom.localPoint(pt)
+		}
+		if ph, isPH := wasCapturedCustom.Impl.(PointerHandler); isPH && !wasCapturedCustom.Disabled {
+			ph.OnPointer(PointerEvent{Kind: PointerUp, Position: local})
+		}
+		return true
+	}
 
 	if wasScrollDrag != nil {
 		slLocal := vp
@@ -1587,6 +1741,11 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 		}
 		wasDragged, tappedIdx := wasScrollDrag.endDrag(slLocal)
 		if wasDragged {
+			if c, isCustom := wasPressed.(*Custom); isCustom {
+				if ph, isPH := c.Impl.(PointerHandler); isPH && !c.Disabled {
+					ph.OnPointer(PointerEvent{Kind: PointerCancel, Position: r.lastCustomLocal})
+				}
+			}
 			if !ok {
 				clearListHover(r.hovered)
 				r.hovered = nil
@@ -1594,7 +1753,7 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 			return true
 		}
 		if ok {
-			hit, _ := r.hitTestAt(vp)
+			hit, hitLocal := r.hitTestAt(vp)
 			if r.hovered != hit {
 				clearListHover(r.hovered)
 			}
@@ -1604,7 +1763,15 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 					wasScrollDrag.focusedIndex = tappedIdx
 					wasScrollDrag.hasFocusedIdx = true
 				}
-				activateWidget(wasPressed)
+				if c, isCustom := wasPressed.(*Custom); isCustom {
+					if ph, isPH := c.Impl.(PointerHandler); isPH && !c.Disabled {
+						local := c.localPoint(hitLocal)
+						r.lastCustomLocal = local
+						ph.OnPointer(PointerEvent{Kind: PointerUp, Position: local})
+					}
+				} else {
+					activateWidget(wasPressed)
+				}
 				if !wasScrollDrag.Disabled && tappedIdx >= 0 && tappedIdx < wasScrollDrag.ItemCount && wasScrollDrag.OnSelect != nil {
 					wasScrollDrag.Select(tappedIdx)
 				}
@@ -1656,6 +1823,14 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 			if idx := l.ItemAt(localPt); idx >= 0 && (pressedListIdx < 0 || pressedListIdx == idx) {
 				l.Select(idx)
 				return true
+			}
+			return true
+		}
+		if c, isCustom := wasPressed.(*Custom); isCustom {
+			if ph, isPH := c.Impl.(PointerHandler); isPH && !c.Disabled {
+				local := c.localPoint(localPt)
+				r.lastCustomLocal = local
+				ph.OnPointer(PointerEvent{Kind: PointerUp, Position: local})
 			}
 			return true
 		}
@@ -1736,6 +1911,17 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 		w.placeCaretAt(localPt, &th)
 		r.focusNativeInput()
 		return true
+	case *Custom:
+		if !w.Disabled && w.Impl != nil {
+			if ph, isPH := w.Impl.(PointerHandler); isPH {
+				local := w.localPoint(localPt)
+				r.lastCustomLocal = local
+				down := ph.OnPointer(PointerEvent{Kind: PointerDown, Position: local})
+				up := ph.OnPointer(PointerEvent{Kind: PointerUp, Position: local})
+				return down || up || w.focusable()
+			}
+		}
+		return w.focusable()
 	default:
 		tappedIdx := -1
 		if sl != nil && Widget(sl) != hit {

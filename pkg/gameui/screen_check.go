@@ -39,6 +39,8 @@ const (
 	IssueTitleBarOverlap ScreenIssueCode = "title_bar_overlap"
 	// IssueOutsideSafeArea flags a visible node whose laid-out bounds extend outside a device viewport's safe area.
 	IssueOutsideSafeArea ScreenIssueCode = "outside_safe_area"
+	// IssueUnknownCustomKind flags a custom node whose kind is absent from ScreenCheckOptions.Custom.
+	IssueUnknownCustomKind ScreenIssueCode = "unknown_custom_kind"
 )
 
 // ScreenIssue is one problem CheckScreen finds in a ScreenDoc.
@@ -89,6 +91,9 @@ type ScreenCheckOptions struct {
 	FallbackBackdrop core.Color
 	// PromptFallback returns the readable binding prefix rendered before a prompt's localized label when no prompt icon is available. It is called with the prompt action name. A nil function checks only the localized label.
 	PromptFallback func(action string) string
+	// Custom optionally supplies custom widget builders so CheckScreen can verify custom node kinds and measure custom widgets during layout checks.
+	// When non-nil, any custom node whose kind is missing or nil is reported as IssueUnknownCustomKind.
+	Custom map[string]func(ScreenNodeDoc) CustomWidget
 }
 
 type flatScreenNode struct {
@@ -210,6 +215,20 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	var issues []ScreenIssue
 	safeHits := make(map[safeAreaKey][]safeAreaLocaleHit)
 
+	// 0. Custom node kind check (when Custom registry is supplied).
+	if opts.Custom != nil {
+		for _, fn := range nodes {
+			if fn.doc.Type == NodeCustom && opts.Custom[fn.doc.Kind] == nil {
+				issues = append(issues, ScreenIssue{
+					Code:     IssueUnknownCustomKind,
+					NodeID:   fn.doc.ID,
+					NodePath: appendPath(fn.path, "kind"),
+					Message:  fmt.Sprintf("node %q: unknown custom widget kind %q", fn.doc.ID, fn.doc.Kind),
+				})
+			}
+		}
+	}
+
 	// 1. Touch area check (< 44 pt on phones and tablets).
 	for _, fn := range nodes {
 		n := fn.doc
@@ -330,11 +349,13 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						continue
 					}
 					built, err := BuildScreen(doc, ScreenBuildOptions{
-						SafeArea:       dev.SafeArea,
-						TitleBar:       dev.TitleBar,
-						DeviceClass:    dev.Class,
-						ViewportWidth:  dev.Width,
-						ViewportHeight: dev.Height,
+						SafeArea:            dev.SafeArea,
+						TitleBar:            dev.TitleBar,
+						DeviceClass:         dev.Class,
+						ViewportWidth:       dev.Width,
+						ViewportHeight:      dev.Height,
+						Custom:              opts.Custom,
+						IgnoreUnknownCustom: true,
 						Text: func(key string) string {
 							if exp, ok := lookup(key); ok {
 								return exp.text
@@ -573,12 +594,14 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				continue
 			}
 			built, err := BuildScreen(doc, ScreenBuildOptions{
-				SafeArea:       dev.SafeArea,
-				TitleBar:       dev.TitleBar,
-				DeviceClass:    dev.Class,
-				ViewportWidth:  dev.Width,
-				ViewportHeight: dev.Height,
-				Theme:          &th,
+				SafeArea:            dev.SafeArea,
+				TitleBar:            dev.TitleBar,
+				DeviceClass:         dev.Class,
+				ViewportWidth:       dev.Width,
+				ViewportHeight:      dev.Height,
+				Custom:              opts.Custom,
+				IgnoreUnknownCustom: true,
+				Theme:               &th,
 			})
 			if err != nil {
 				continue
@@ -636,12 +659,14 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				continue
 			}
 			built, err := BuildScreen(doc, ScreenBuildOptions{
-				SafeArea:       dev.SafeArea,
-				TitleBar:       dev.TitleBar,
-				DeviceClass:    dev.Class,
-				ViewportWidth:  dev.Width,
-				ViewportHeight: dev.Height,
-				Theme:          &th,
+				SafeArea:            dev.SafeArea,
+				TitleBar:            dev.TitleBar,
+				DeviceClass:         dev.Class,
+				ViewportWidth:       dev.Width,
+				ViewportHeight:      dev.Height,
+				Custom:              opts.Custom,
+				IgnoreUnknownCustom: true,
+				Theme:               &th,
 			})
 			if err != nil {
 				continue

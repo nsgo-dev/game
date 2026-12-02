@@ -145,3 +145,73 @@ func ExampleLayers() {
 	// dialog closed
 	// depth: 1 restored: true
 }
+
+type exampleDial struct{ value int }
+
+func (d *exampleDial) Measure(gameui.MeasureContext) core.Size {
+	return core.Size{Width: 64, Height: 64}
+}
+
+func (d *exampleDial) Draw(_ *core.Drawing, _ core.Bounds, _ gameui.WidgetState, _ *gameui.Theme) {}
+
+func (d *exampleDial) OnPointer(ev gameui.PointerEvent) bool {
+	if ev.Kind == gameui.PointerDown {
+		fmt.Println("pointer", ev.Kind, ev.Position)
+		return true
+	}
+	return false
+}
+
+func (d *exampleDial) OnNav(a gameui.NavAction) bool {
+	switch a {
+	case gameui.NavRight:
+		d.value++
+		return true
+	case gameui.NavLeft:
+		d.value--
+		return true
+	default:
+		return false
+	}
+}
+
+// Custom adapts a game-owned CustomWidget with optional Focusable, PointerHandler, NavHandler, and HitTester hooks into layout and focus.
+func ExampleCustom() {
+	dial := &exampleDial{}
+	slot := &gameui.Custom{Impl: dial, Width: 64, Height: 64}
+	root := gameui.NewRoot(&gameui.VBox{Padding: core.All(10), Align: gameui.AlignStart, Children: []gameui.Widget{slot}})
+	root.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 120}})
+
+	nav := gameui.NewSpatialNavigator(root)
+	nav.SetFocus(slot)
+	nav.HandleAction(gameui.NavRight)
+	root.OnPointerDown(core.Point{X: 25, Y: 30})
+	fmt.Println("value:", dial.value, "focused:", nav.Focused() == slot)
+	// Output:
+	// pointer down {15 20}
+	// value: 1 focused: true
+}
+
+// CustomContainer arranges children with a custom Layout hook while keeping Root focus navigation intact.
+func ExampleCustomContainer() {
+	b0 := &gameui.Button{Text: "East", Width: 40, Height: 24}
+	b1 := &gameui.Button{Text: "West", Width: 40, Height: 24}
+	radial := &gameui.CustomContainer{
+		Width:    200,
+		Height:   100,
+		Children: []gameui.Widget{b0, b1},
+		Layout: func(b core.Bounds, children []gameui.Widget) {
+			gameui.SetWidgetBounds(children[0], core.Bounds{Origin: core.Point{X: b.Origin.X + 140, Y: b.Origin.Y + 38}, Size: core.Size{Width: 40, Height: 24}})
+			gameui.SetWidgetBounds(children[1], core.Bounds{Origin: core.Point{X: b.Origin.X + 20, Y: b.Origin.Y + 38}, Size: core.Size{Width: 40, Height: 24}})
+		},
+	}
+	root := gameui.NewRoot(radial)
+	root.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 100}})
+
+	nav := gameui.NewSpatialNavigator(root)
+	nav.SetFocus(b1)
+	nav.HandleAction(gameui.NavRight)
+	fmt.Println(nav.Focused().(*gameui.Button).Text)
+	// Output:
+	// East
+}

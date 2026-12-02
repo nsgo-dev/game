@@ -89,6 +89,8 @@ const (
 	NodeToggle ScreenNodeType = "toggle"
 	// NodeList displays a virtualized scrolling list or grid whose rows are instantiated from an item screen fragment.
 	NodeList ScreenNodeType = "list"
+	// NodeCustom mounts a game-registered CustomWidget built by ScreenBuildOptions.Custom[Kind].
+	NodeCustom ScreenNodeType = "custom"
 )
 
 // ImageScale selects how an image screen node fills its laid-out bounds.
@@ -373,7 +375,9 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen. Authored IDs must not contain "/"; ResolveScreen prefixes instanced node IDs with "<instanceID>/".
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind. Required unless Screen names a reusable screen fragment (version 2).
-	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list"`
+	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list|custom"`
+	// Kind names the game-registered custom widget builder in ScreenBuildOptions.Custom for custom nodes.
+	Kind string `yaml:"kind,omitempty" schema:"minLength=1"`
 	// Screen optionally names another *.screen.yaml file to instance at this node (slash-separated project-relative path, version 2). Instanced nodes receive IDs prefixed with "<id>/". Mutually exclusive with Type.
 	Screen string `yaml:"screen,omitempty"`
 	// Anchor positions the node relative to the screen or safe area: one of the nine anchor points or fill.
@@ -1012,7 +1016,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 			return loaderr.Errorf(fieldPath("overrides"), "set screen to the fragment file to override, or remove overrides", "gameui: node %q sets overrides without screen", n.ID)
 		}
 		if !isValidNodeType(n.Type) {
-			return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, image, progress_bar, slider, toggle, or list", "gameui: node %q has unknown type %q", n.ID, n.Type)
+			return loaderr.Errorf(fieldPath("type"), "use one of vbox, hbox, label, button, sprite_row, color_rect, touch_stick, touch_button, container, image_progress, controller_reconnect, prompt, action_bar, text_field, image, progress_bar, slider, toggle, list, or custom", "gameui: node %q has unknown type %q", n.ID, n.Type)
 		}
 		effType = n.Type
 	}
@@ -1377,8 +1381,15 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	} else if len(n.Actions) > 0 {
 		return fail(loaderr.Errorf(fieldPath("actions"), "use actions on action_bar nodes", "gameui: node %q of type %q does not support actions", n.ID, effType))
 	}
+	if effType == NodeCustom {
+		if !validPromptAction(n.Kind) {
+			return fail(loaderr.Errorf(fieldPath("kind"), "set kind to a non-empty custom widget identifier without spaces or control characters", "gameui: custom node %q has invalid or missing kind %q", n.ID, n.Kind))
+		}
+	} else if n.Kind != "" {
+		return fail(loaderr.Errorf(fieldPath("kind"), "remove kind; only custom nodes support kind", "gameui: node %q of type %q does not support kind", n.ID, effType))
+	}
 	if n.FocusOrder != 0 && !nodeSupportsFocusOrder(effType) {
-		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, and list nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))
+		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, list, and custom nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))
 	}
 	if n.FocusOrder < 0 {
 		return fail(loaderr.Errorf(fieldPath("focusOrder"), "set focusOrder to a positive integer (1, 2, ...) or omit it", "gameui: node %q focusOrder must be non-negative, got %d", n.ID, n.FocusOrder))
@@ -1778,7 +1789,7 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList:
+	case NodeVBox, NodeHBox, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList, NodeCustom:
 		return true
 	default:
 		return false

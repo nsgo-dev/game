@@ -982,6 +982,9 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hp\n    type: progress_bar\n    min: 0\n    max: 100\n    value: 80\n    background: '#2a1416'\n    fillColor: '#e04040'\n  - id: music\n    type: slider\n    textKey: options.music\n    min: 0\n    max: 1\n    step: 0.1\n    value: 0.5\n    focusOrder: 1\n  - id: subtitles\n    type: toggle\n    style: switch\n    checked: true\n    group: captions\n    textKey: options.subtitles\n    focusOrder: 2\n")); err != nil {
 		t.Fatalf("screen schema refused valid value nodes: %v", err)
 	}
+	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: radar\n    type: custom\n    kind: minimap\n    width: 64\n    height: 64\n    focusOrder: 1\n")); err != nil {
+		t.Fatalf("screen schema refused valid custom node: %v", err)
+	}
 	badDocs := []string{
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nunknownKey: true\n",
 		"version: 1\ndesignWidth: 0\ndesignHeight: 360\n",
