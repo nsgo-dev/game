@@ -3,7 +3,6 @@ package tilemap
 import (
 	"cmp"
 	"fmt"
-	"math"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -786,9 +785,4 @@ func applyTintRGBA(sr, sg, sb, sa uint32, tint core.Color, tinted bool) (uint32,
 		sa = (sa*ta + 127) / 255
 	}
 	return sr, sg, sb, sa
-}
-
-// isFinite64 reports whether v is neither NaN nor Inf.
-func isFinite64(v float64) bool {
-	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }

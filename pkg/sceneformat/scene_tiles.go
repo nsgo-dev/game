@@ -290,9 +290,9 @@ func applySceneTileFlip(root *ObjectDoc, tx, ty, tw, th float32, flags uint32) {
 	var rot float32
 	sx, sy := float32(1), float32(1)
 	if flags&tilemap.FlipDiagonal != 0 {
-		// Transpose (x, y) -> (y, x) is rotate +90deg then flip horizontal (or rotate -90deg then flip vertical).
+		// Transpose (x, y) -> (y, x) is rotate +90deg then flip local Y: R(pi/2)*S(1,-1)*(x,y) = (y, x).
 		rot = float32(math.Pi / 2)
-		sx = -1
+		sy = -1
 	}
 	if flags&tilemap.FlipHorizontal != 0 {
 		if flags&tilemap.FlipDiagonal != 0 {
@@ -363,10 +363,23 @@ func (s *BuiltScene) flushPendingSceneTiles() {
 	}
 	pending := s.pendingSceneTiles
 	s.pendingSceneTiles = nil
-	for _, pt := range pending {
+	// Keep only the latest queued entry per cell so multiple SetTile calls during one Step never instantiate the same cell twice.
+	handled := make(map[sceneTileKey]bool, len(pending))
+	for i := len(pending) - 1; i >= 0; i-- {
+		pt := pending[i]
 		if pt.layer == nil || pt.layer.Map == nil {
 			continue
 		}
+		key := sceneTileKey{
+			layerName:      pt.layer.Name,
+			tileLayerIndex: pt.tileLayerIndex,
+			col:            pt.col,
+			row:            pt.row,
+		}
+		if handled[key] {
+			continue
+		}
+		handled[key] = true
 		// Only instantiate if the cell still holds the queued scene tile GID.
 		if cur := pt.layer.Map.TileAt(pt.tileLayerIndex, pt.col, pt.row); cur != pt.gid {
 			continue

@@ -2,10 +2,12 @@ package sceneformat_test
 
 import (
 	"bytes"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -453,5 +455,169 @@ layers:
 	}
 	if _, err := sceneformat.Build(doc, sceneformat.FSAssets{FS: fsys}); err == nil || !strings.Contains(err.Error(), "alternative 9") {
 		t.Fatalf("Build error = %v, want missing alternative 9", err)
+	}
+}
+
+func TestSceneTileFlipTransformsMatchD4(t *testing.T) {
+	tilesetYAML := `version: 2
+tileWidth: 16
+tileHeight: 8
+scenes:
+  - {id: 0, scene: scenes/prop.scene.yaml}
+`
+	propSceneYAML := `version: 4
+layers:
+  - name: main
+    objects:
+      - id: marker
+        x: 2
+        y: 3
+`
+	// Non-square 16x8 tile cell at col=0..7, row=0 with all 8 D4 orientations.
+	// Local point (2, 3) relative to cell top-left (tx, ty) maps under tilemap.flipMatrix(flags, tx, ty, 16, 8):
+	//   none: (tx+2, ty+3)
+	//   h:    (tx+14, ty+3)
+	//   v:    (tx+2, ty+5)
+	//   hv:   (tx+14, ty+5)
+	//   d:    (tx+7, ty-2)   [e=4, f=-4, x'=y+4=7, y'=x-4=-2]
+	//   hd:   (tx+9, ty-2)   [e=12, f=-4, x'=-y+12=9, y'=x-4=-2]
+	//   vd:   (tx+7, ty+10)  [e=4, f=12, x'=y+4=7, y'=-x+12=10]
+	//   hvd:  (tx+9, ty+10)  [e=12, f=12, x'=-y+12=9, y'=-x+12=10]
+	levelYAML := `version: 4
+layers:
+  - name: world
+    tilemap:
+      tileWidth: 16
+      tileHeight: 8
+      width: 8
+      height: 1
+      tilesetFile: tilesets/props.tileset.yaml
+      tileLayers:
+        - name: props
+          rows:
+            - "0 0h 0v 0hv 0d 0hd 0vd 0hvd"
+`
+	fsys := fstest.MapFS{
+		"tilesets/props.tileset.yaml": {Data: []byte(tilesetYAML)},
+		"scenes/prop.scene.yaml":      {Data: []byte(propSceneYAML)},
+	}
+	doc, err := sceneformat.Parse([]byte(levelYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	built, err := sceneformat.Build(doc, sceneformat.FSAssets{FS: fsys})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	want := []struct {
+		col int
+		x   float32
+		y   float32
+	}{
+		{0, 0*16 + 2, 3},
+		{1, 1*16 + 14, 3},
+		{2, 2*16 + 2, 5},
+		{3, 3*16 + 14, 5},
+		{4, 4*16 + 7, -2},
+		{5, 5*16 + 9, -2},
+		{6, 6*16 + 7, 10},
+		{7, 7*16 + 9, 10},
+	}
+	for _, w := range want {
+		id := "props/" + string(rune('0'+w.col)) + "_0/marker"
+		bo := built.Object(id)
+		if bo == nil {
+			t.Fatalf("missing %s", id)
+		}
+		if math.Abs(float64(bo.World.Tx-w.x)) > 1e-3 || math.Abs(float64(bo.World.Ty-w.y)) > 1e-3 {
+			t.Errorf("%s world = (%v, %v), want (%v, %v)", id, bo.World.Tx, bo.World.Ty, w.x, w.y)
+		}
+	}
+}
+
+func TestSceneTileSetTileDeferredDuringStepDeduplicated(t *testing.T) {
+	tilesetYAML := `version: 2
+tileWidth: 16
+tileHeight: 16
+scenes:
+  - {id: 0, scene: scenes/torch.scene.yaml}
+  - {id: 1, scene: scenes/chest.scene.yaml}
+`
+	torchYAML := `version: 4
+layers:
+  - name: main
+    objects:
+      - id: flame
+        x: 4
+        y: 4
+`
+	chestYAML := `version: 4
+layers:
+  - name: main
+    objects:
+      - id: box
+        x: 8
+        y: 8
+`
+	levelYAML := `version: 4
+virtualWidth: 64
+virtualHeight: 64
+layers:
+  - name: world
+    tilemap:
+      tileWidth: 16
+      tileHeight: 16
+      width: 2
+      height: 1
+      tilesetFile: tilesets/props.tileset.yaml
+      tileLayers:
+        - name: props
+          rows:
+            - "0 ."
+    objects:
+      - id: watcher
+        x: 16
+        y: 16
+        components:
+          on_screen: {width: 8, height: 8}
+`
+	fsys := fstest.MapFS{
+		"tilesets/props.tileset.yaml": {Data: []byte(tilesetYAML)},
+		"scenes/torch.scene.yaml":     {Data: []byte(torchYAML)},
+		"scenes/chest.scene.yaml":     {Data: []byte(chestYAML)},
+	}
+	doc, err := sceneformat.Parse([]byte(levelYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	built, err := sceneformat.Build(doc, sceneformat.FSAssets{FS: fsys})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	m := built.Layer("world").Map
+	if len(built.Notifiers) != 1 {
+		t.Fatalf("notifiers = %d, want 1", len(built.Notifiers))
+	}
+	built.Notifiers[0].OnEnter = func() {
+		// Replace cell (0,0) with chest, clear it, place torch, then replace with chest again during one Update.
+		m.SetTile(0, 0, 0, 2)
+		m.SetTile(0, 0, 0, 0)
+		m.SetTile(0, 0, 0, 1)
+		m.SetTile(0, 0, 0, 2)
+		// Place and re-place torch at cell (1,0) multiple times during the same Update.
+		m.SetTile(0, 1, 0, 1)
+		m.SetTile(0, 1, 0, 0)
+		m.SetTile(0, 1, 0, 1)
+	}
+	built.Update(16 * time.Millisecond)
+
+	if err := built.LastSceneTileError(); err != nil {
+		t.Fatalf("LastSceneTileError after deferred SetTile sequence: %v", err)
+	}
+	if built.Object("props/0_0/flame") != nil || built.Object("props/0_0/box") == nil {
+		t.Fatalf("props/0_0 should hold chest (box), got flame=%v box=%v", built.Object("props/0_0/flame"), built.Object("props/0_0/box"))
+	}
+	if built.Object("props/1_0/flame") == nil {
+		t.Fatal("props/1_0/flame missing after deferred SetTile sequence")
 	}
 }
