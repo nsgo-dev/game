@@ -1,0 +1,1 @@
+- Add a self-hosted leaderboard client with native HTTP and browser fetch transports.
