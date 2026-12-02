@@ -480,6 +480,11 @@ func (e Effect) Validate() error {
 		if em.Events.MaxPerSecond < 0 {
 			return loaderr.Errorf(loaderr.Join(at, "events", "maxPerSecond"), "set maxPerSecond to zero or more; zero reports every event", "particles: effect emitter %d: negative events.maxPerSecond", i)
 		}
+		if em.Config != nil {
+			if err := validateShapeBindings2D(at, em.Bindings, em.Config); err != nil {
+				return err
+			}
+		}
 		if err := validateEffectBindings(at, configBindSpec, em.Bindings, e.Params, false); err != nil {
 			return err
 		}
@@ -488,6 +493,11 @@ func (e Effect) Validate() error {
 		at := loaderr.Path("emitters3d", i)
 		if err := validateEffectEmitter(at, "", em.File, em.Config != nil, []float32{em.OffsetX, em.OffsetY, em.OffsetZ}, em.Delay, em.Duration, em.MinQuality, config3DBindSpec, em.Bindings, true, i); err != nil {
 			return err
+		}
+		if em.Config != nil {
+			if err := validateShapeBindings3D(at, em.Bindings, em.Config); err != nil {
+				return err
+			}
 		}
 		if err := validateEffectBindings(at, config3DBindSpec, em.Bindings, e.Params, true); err != nil {
 			return err

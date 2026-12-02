@@ -254,7 +254,7 @@ params:
     float: 6
 ```
 
-A binding's parameter must have the field's type: a `float` parameter for a numeric field, an `int` parameter for a whole-number field such as `maxParticles`, and a `color` parameter for a color field. A float or int binding may carry a `scale` that multiplies the value, and an int result is rounded. A binding to an undeclared parameter, or to a field of another type, is refused when the file loads, so `game check` reports it.
+A binding's parameter must have the field's type: a `float` parameter for a numeric field, an `int` parameter for a whole-number field such as `maxParticles`, and a `color` parameter for a color field. A float or int binding may carry a `scale` that multiplies the value, and an int result is rounded. A binding to an undeclared parameter, or to a field of another type, is refused when the file loads, so `game check` reports it. A binding to a shape size must match the shape kind that declares it: a `circle` or `ring` takes `radius`, a `rect` takes `width` and `height`, and a `point` takes no size, so a size of another kind is refused rather than silently changing the shape.
 
 ### Particle events
 

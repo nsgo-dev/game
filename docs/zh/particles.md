@@ -254,7 +254,7 @@ params:
     float: 6
 ```
 
-绑定参数的参数类型必须与字段类型一致：数值字段用 `float` 参数，`maxParticles` 这类整数字段用 `int` 参数，颜色字段用 `color` 参数。float 或 int 绑定可以带 `scale` 乘到值上，int 结果四舍五入。绑定到未声明的参数或类型不符的字段会在加载文件时被拒绝，因此 `game check` 会报告它。
+绑定参数的参数类型必须与字段类型一致：数值字段用 `float` 参数，`maxParticles` 这类整数字段用 `int` 参数，颜色字段用 `color` 参数。float 或 int 绑定可以带 `scale` 乘到值上，int 结果四舍五入。绑定到未声明的参数或类型不符的字段会在加载文件时被拒绝，因此 `game check` 会报告它。绑定形状尺寸时，尺寸必须属于形状自己声明的 kind：`circle`、`ring` 用 `radius`，`rect` 用 `width` 和 `height`，`point` 不接受尺寸；其他 kind 的尺寸会被拒绝，不会悄悄改变形状。
 
 ### 粒子事件
 

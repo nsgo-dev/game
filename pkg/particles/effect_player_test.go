@@ -472,6 +472,183 @@ emitters:
 	}
 }
 
+func TestEffectBindingKeepsShapeKind(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		data     string
+		kind     string
+		param    string
+		initial  float32
+		changed  float64
+		readSize func(particles.Shape) float32
+	}{
+		{
+			name: "ring radius",
+			data: `version: 1
+emitters:
+  - config:
+      space: world
+      shape:
+        kind: ring
+        radius: {param: radius}
+params:
+  radius:
+    type: float
+    float: 4
+`,
+			kind:     "ring",
+			param:    "radius",
+			initial:  4,
+			changed:  7,
+			readSize: func(s particles.Shape) float32 { return s.Radius() },
+		},
+		{
+			name: "rect width",
+			data: `version: 1
+emitters:
+  - config:
+      space: world
+      shape:
+        kind: rect
+        width: {param: width}
+        height: 3
+params:
+  width:
+    type: float
+    float: 2
+`,
+			kind:     "rect",
+			param:    "width",
+			initial:  2,
+			changed:  5,
+			readSize: func(s particles.Shape) float32 { return s.Width() },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, err := particles.UnmarshalEffectYAML([]byte(tc.data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := e.Emitters[0].Config.Shape; got.Kind() != tc.kind || tc.readSize(got) != tc.initial {
+				t.Fatalf("parsed shape = %s %v, want %s %v", got.Kind(), tc.readSize(got), tc.kind, tc.initial)
+			}
+			out, err := particles.MarshalEffectYAML(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(out) != tc.data {
+				t.Fatalf("round trip changed the shape kind or binding:\n%s", out)
+			}
+			p, err := particles.NewEffectPlayer(&e, particles.EffectFiles{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Play(0, 0)
+			em := p.Emitters()[0]
+			if em.Shape.Kind() != tc.kind || tc.readSize(em.Shape) != tc.initial {
+				t.Fatalf("player shape = %s %v, want %s %v", em.Shape.Kind(), tc.readSize(em.Shape), tc.kind, tc.initial)
+			}
+			if err := e.SetParam(tc.param, tc.changed); err != nil {
+				t.Fatal(err)
+			}
+			p.Update(time.Second / 60)
+			if em.Shape.Kind() != tc.kind || tc.readSize(em.Shape) != float32(tc.changed) {
+				t.Fatalf("shape after SetParam = %s %v, want %s %v", em.Shape.Kind(), tc.readSize(em.Shape), tc.kind, tc.changed)
+			}
+			if err := p.Err(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestEffectBindingRefusesShapeSizeTheKindDoesNotTake(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data  string
+		field string
+	}{
+		"point radius": {
+			data:  "version: 1\nemitters:\n  - config:\n      shape:\n        kind: point\n        radius: {param: r}\nparams:\n  r: {type: float, float: 0}\n",
+			field: "emitters[0].shape.radius",
+		},
+		"circle width": {
+			data:  "version: 1\nemitters:\n  - config:\n      shape:\n        kind: circle\n        width: {param: r}\nparams:\n  r: {type: float, float: 0}\n",
+			field: "emitters[0].shape.width",
+		},
+		"rect radius": {
+			data:  "version: 1\nemitters:\n  - config:\n      shape:\n        kind: rect\n        radius: {param: r}\nparams:\n  r: {type: float, float: 0}\n",
+			field: "emitters[0].shape.radius",
+		},
+		"sub-emitter ring width": {
+			data:  "version: 1\nemitters:\n  - config:\n      subEmitters:\n        - trigger: death\n          config:\n            shape:\n              kind: ring\n              width: {param: r}\nparams:\n  r: {type: float, float: 0}\n",
+			field: "emitters[0].subEmitters[0].config.shape.width",
+		},
+		"3D sphere width": {
+			data:  "version: 1\nemitters3d:\n  - config:\n      shape:\n        kind: sphere\n        width: {param: r}\nparams:\n  r: {type: float, float: 0}\n",
+			field: "emitters3d[0].shape.width",
+		},
+		"3D box radius": {
+			data:  "version: 1\nemitters3d:\n  - config:\n      shape:\n        kind: box\n        radius: {param: r}\nparams:\n  r: {type: float, float: 0}\n",
+			field: "emitters3d[0].shape.radius",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := particles.UnmarshalEffectYAML([]byte(tc.data))
+			if err == nil {
+				t.Fatal("loaded a shape size its kind does not take")
+			}
+			le, ok := loaderr.As(err)
+			if !ok || le.Field != tc.field {
+				t.Fatalf("error %v at field %q, want field %q", err, fieldOf(le), tc.field)
+			}
+		})
+	}
+}
+
+func TestEffectPlayerCulls3DOnlyEffect(t *testing.T) {
+	const data = `version: 1
+emitters3d:
+  - config:
+      space: world
+      rate: 100
+      lifetimeMin: 1s
+      lifetimeMax: 1s
+      speedMin: 0
+      speedMax: 0
+`
+	e, err := particles.UnmarshalEffectYAML([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := particles.NewEffectPlayer(&e, particles.EffectFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := core.Bounds{Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 100, Height: 100}}
+	p.SetCull(particles.EffectCull{View: view})
+	p.Play(50, 50)
+	if p.Culled() {
+		t.Fatal("a 3D emitter inside the view was culled")
+	}
+	p.Update(100 * time.Millisecond)
+	if p.Emitters3D()[0].Count() == 0 {
+		t.Fatal("a visible 3D emitter did not emit")
+	}
+	p.Play(500, 500)
+	if !p.Culled() {
+		t.Fatal("a 3D emitter outside the view was not culled")
+	}
+	p.SetCull(particles.EffectCull{Viewer: core.Point{X: 50, Y: 50}, MaxDistance: 10})
+	p.Play(50, 50)
+	if p.Culled() {
+		t.Fatal("a 3D emitter near the viewer was culled by distance")
+	}
+	p.Play(500, 500)
+	if !p.Culled() {
+		t.Fatal("a distant 3D emitter was not culled")
+	}
+}
+
 func TestEffectFile3DShape(t *testing.T) {
 	const data = `version: 1
 emitters3d:

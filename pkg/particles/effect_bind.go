@@ -592,30 +592,124 @@ func splitShapePath(parts []fieldPathPart) (name string, ok bool) {
 	return "", false
 }
 
+// setShapeSize replaces one size of cfg's shape, keeping the shape's kind: a bound radius on a ring stays a ring, so saving the effect keeps its file and playback samples the same geometry. Validation refuses a size the kind does not take.
 func setShapeSize(cfg *Config, name string, set func(reflect.Value) error) error {
 	sh := cfg.Shape
 	v := reflect.New(reflect.TypeOf(float32(0))).Elem()
 	switch name {
 	case "radius":
 		v.SetFloat(float64(sh.Radius()))
-		if err := set(v); err != nil {
-			return err
-		}
-		sh = Circle(float32(v.Float()))
 	case "width":
 		v.SetFloat(float64(sh.Width()))
-		if err := set(v); err != nil {
-			return err
-		}
-		sh = Rect(float32(v.Float()), sh.Height())
 	case "height":
 		v.SetFloat(float64(sh.Height()))
-		if err := set(v); err != nil {
-			return err
-		}
-		sh = Rect(sh.Width(), float32(v.Float()))
+	}
+	if err := set(v); err != nil {
+		return err
+	}
+	switch name {
+	case "radius":
+		sh.radius = float32(v.Float())
+	case "width":
+		sh.width = float32(v.Float())
+	case "height":
+		sh.height = float32(v.Float())
 	}
 	cfg.Shape = sh
+	return nil
+}
+
+// shapeAtBinding2D returns the shape a shape-size binding writes and the size's name. It understands "shape.radius" and its nested form "subEmitters[i].config.shape.radius", and reports false for any other binding.
+func shapeAtBinding2D(cfg *Config, field string) (Shape, string, bool) {
+	parts, err := parseFieldPath(field)
+	if err != nil || len(parts) < 2 {
+		return Shape{}, "", false
+	}
+	size, parent := parts[len(parts)-1], parts[len(parts)-2]
+	if size.hasIndex || parent.name != "shape" || parent.hasIndex {
+		return Shape{}, "", false
+	}
+	switch size.name {
+	case "radius", "width", "height":
+	default:
+		return Shape{}, "", false
+	}
+	prefix := len(parts) - 2
+	if prefix%2 != 0 {
+		return Shape{}, "", false
+	}
+	cur := cfg
+	for i := 0; i < prefix; i += 2 {
+		if parts[i].name != "subEmitters" || !parts[i].hasIndex || parts[i+1].name != "config" || parts[i+1].hasIndex {
+			return Shape{}, "", false
+		}
+		if parts[i].index < 0 || parts[i].index >= len(cur.SubEmitters) {
+			return Shape{}, "", false
+		}
+		cur = &cur.SubEmitters[parts[i].index].Config
+	}
+	return cur.Shape, size.name, true
+}
+
+// shapeAtBinding3D returns the shape a shape-size binding writes and the size's name, for a 3D emitter's "shape.radius", "shape.angle", "shape.width", "shape.height" or "shape.depth".
+func shapeAtBinding3D(cfg *Emitter3DConfig, field string) (Shape3D, string, bool) {
+	parts, err := parseFieldPath(field)
+	if err != nil || len(parts) != 2 || parts[0].name != "shape" || parts[0].hasIndex || parts[1].hasIndex {
+		return Shape3D{}, "", false
+	}
+	switch parts[1].name {
+	case "radius", "angle", "width", "height", "depth":
+	default:
+		return Shape3D{}, "", false
+	}
+	return cfg.Shape, parts[1].name, true
+}
+
+// shapeTakesSize2D reports whether a 2D shape kind takes size.
+func shapeTakesSize2D(kind, size string) bool {
+	switch size {
+	case "radius":
+		return kind == "circle" || kind == "ring"
+	default:
+		return kind == "rect"
+	}
+}
+
+// shapeTakesSize3D reports whether a 3D shape kind takes size.
+func shapeTakesSize3D(kind, size string) bool {
+	switch size {
+	case "radius":
+		return kind == "sphere" || kind == "hemisphere" || kind == "cone" || kind == "ring"
+	case "angle":
+		return kind == "cone"
+	default:
+		return kind == "box"
+	}
+}
+
+// validateShapeBindings2D refuses a binding that writes a shape size the emitter's declared shape kind does not take, which would otherwise change the kind on save or write a size playback ignores.
+func validateShapeBindings2D(at string, bindings []EffectBinding, cfg *Config) error {
+	for _, b := range bindings {
+		sh, size, ok := shapeAtBinding2D(cfg, b.Field)
+		if !ok || shapeTakesSize2D(sh.Kind(), size) {
+			continue
+		}
+		bAt := loaderr.Join(at, bindingPathSteps(b.Field)...)
+		return loaderr.Errorf(bAt, "bind a size the emitter's shape kind takes, or change the shape kind", "particles: a %s shape takes no %s", sh.Kind(), size)
+	}
+	return nil
+}
+
+// validateShapeBindings3D does for a 3D emitter config what validateShapeBindings2D does for a 2D one.
+func validateShapeBindings3D(at string, bindings []EffectBinding, cfg *Emitter3DConfig) error {
+	for _, b := range bindings {
+		sh, size, ok := shapeAtBinding3D(cfg, b.Field)
+		if !ok || shapeTakesSize3D(sh.String(), size) {
+			continue
+		}
+		bAt := loaderr.Join(at, bindingPathSteps(b.Field)...)
+		return loaderr.Errorf(bAt, "bind a size the emitter's shape kind takes, or change the shape kind", "particles: a %s shape takes no %s", sh.String(), size)
+	}
 	return nil
 }
 

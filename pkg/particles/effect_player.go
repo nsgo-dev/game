@@ -302,7 +302,7 @@ func (p *EffectPlayer) Culled() bool {
 	return false
 }
 
-// effectBounds returns the world-space bounds of the effect's live 2D particles, or of its emitters' origins when none are alive.
+// effectBounds returns the world-space bounds of the effect's live 2D and 3D particles projected onto the XY plane, or of its emitters' origins when none are alive.
 func (p *EffectPlayer) effectBounds() core.Bounds {
 	var minX, minY, maxX, maxY float32
 	set := false
@@ -331,6 +331,21 @@ func (p *EffectPlayer) effectBounds() core.Bounds {
 				hh = pt.Frame.H * pt.Size * 0.5
 			}
 			add(px-hw, py-hh, px+hw, py+hh)
+		}
+	}
+	for _, s := range p.slots3D {
+		if !p.allows(s.min, s.hasMin) {
+			continue
+		}
+		em := s.emitter
+		add(em.Position.X-1, em.Position.Y-1, em.Position.X+1, em.Position.Y+1)
+		for i := range em.Count() {
+			pos := em.ParticleWorldPos(i)
+			hw := float32(1)
+			if size := em.Particle(i).Size; size > 0 {
+				hw = size * 0.5
+			}
+			add(pos.X-hw, pos.Y-hw, pos.X+hw, pos.Y+hw)
 		}
 	}
 	if !set {
