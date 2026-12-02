@@ -750,6 +750,74 @@ func TestEffectShaderProgramCompilesAndBindsUniforms(t *testing.T) {
 	}
 }
 
+func TestSpriteFlashReduceFlashes(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := range 4 {
+		for x := range 4 {
+			img.SetRGBA(x, y, color.RGBA{R: 40, G: 80, B: 120, A: 255})
+		}
+	}
+	frame := sprite.Frame{Name: "s", W: 4, H: 4, Width: 4, Height: 4}
+	atlas := &sprite.Atlas{
+		Image:  core.ImageSource{Pixels: img, Version: 1},
+		Frames: map[string]sprite.Frame{"s": frame},
+	}
+
+	reduce := true
+	fx := &sprite.Effect{
+		Flash:         sprite.Silhouette(core.RGB(0xffffff)),
+		ReduceFlashes: func() bool { return reduce },
+	}
+	out, _ := fx.Apply(img, frame)
+	px := out.RGBAAt(1, 1)
+	// Base (40,80,120) blended toward white (255,255,255) by ReducedFlashStrength (0.2):
+	// R = 40 + (255-40)*0.2 = 83, G = 80 + (255-80)*0.2 = 115, B = 120 + (255-120)*0.2 = 147.
+	if px.R != 83 || px.G != 115 || px.B != 147 || px.A != 255 {
+		t.Fatalf("reduced white silhouette pixel = %v, want (83,115,147,255)", px)
+	}
+
+	// Uniforms also honors Effect.ReduceFlashes and desaturates saturated red.
+	redFx := sprite.Effect{
+		Flash:         sprite.Silhouette(core.RGB(0xff0000)),
+		ReduceFlashes: func() bool { return true },
+	}
+	u := redFx.Uniforms(frame, 1, 0, 1)
+	if got := u["FlashStrength"].(float64); math.Abs(got-float64(sprite.ReducedFlashStrength)) > 1e-6 {
+		t.Fatalf("Uniforms FlashStrength = %g, want %g", got, sprite.ReducedFlashStrength)
+	}
+	fc := u["FlashColor"].([]float64)
+	if math.Abs(fc[0]-fc[1]) > 1e-3 || math.Abs(fc[1]-fc[2]) > 1e-3 || math.Abs(fc[0]-0.5) > 0.02 {
+		t.Fatalf("reduced saturated-red FlashColor = %v, want mid gray (~0.5)", fc)
+	}
+
+	// Batch.ReduceFlashes applies to effects without their own callback and invalidates the cache on toggle.
+	batchReduce := true
+	sp := sprite.NewSprite(frame)
+	sp.Effect = &sprite.Effect{Flash: sprite.Silhouette(core.RGB(0xff0000))}
+	batch := sprite.Batch{
+		Atlas:         atlas,
+		Sprites:       []*sprite.Sprite{&sp},
+		ReduceFlashes: func() bool { return batchReduce },
+	}
+	drawAndRead := func() color.RGBA {
+		var d core.Drawing
+		batch.Draw(&d)
+		rendered := gametest.RenderOps(4, 4, &d)
+		return rendered.RGBAAt(1, 1)
+	}
+	reducedPx := drawAndRead()
+	// Saturated red desaturated to ~128 gray at strength 0.2 over (40,80,120):
+	// R ≈ 40 + (128-40)*0.2 = 58, G ≈ 80 + (128-80)*0.2 = 90, B ≈ 120 + (128-120)*0.2 = 122.
+	if reducedPx.R > 80 || reducedPx.G < 75 || reducedPx.B < 105 {
+		t.Fatalf("batch-reduced saturated red flash drew %v, want soft gray-tinted base", reducedPx)
+	}
+	batchReduce = false
+	fullPx := drawAndRead()
+	if fullPx != (color.RGBA{R: 255, G: 0, B: 0, A: 255}) {
+		t.Fatalf("batch unreduced red silhouette drew %v, want solid red", fullPx)
+	}
+}
+
 func BenchmarkSpriteEffects(b *testing.B) {
 	makeAtlas := func(size int) *sprite.Atlas {
 		img := image.NewRGBA(image.Rect(0, 0, size, size))

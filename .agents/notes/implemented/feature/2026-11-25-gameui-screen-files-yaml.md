@@ -18,7 +18,7 @@ Add a versioned `*.screen.yaml` format (`ScreenFormatVersion = 1`, published sch
 - `EncodeScreen` writes canonical 2-space YAML prefixed with `# yaml-language-server: $schema=https://game.nsgo.dev/schemas/screen.v1.json`, dropping zero `offset`/`padding` structs and sorting `deviceClasses` in canonical order (`phone`, `tablet`, `desktop`, `ultrawide`) for deterministic lossless round-trips checked by `formattest.Run`.
 - `validScreenUID` validates 13-character lowercase Crockford base-32 UIDs inline in `gameui` rather than importing `packages/game/resource`, because `resource/theme.go` imports `gameui`.
 
-The [input prompts note](2026-11-30-screen-input-prompts.md) describes the `prompt` and `action_bar` nodes and their runtime input sources.
+The [input prompts note](2026-11-30-screen-input-prompts.md) describes the `prompt` and `action_bar` nodes and their runtime input sources, and the [reusable screen fragments note](2026-12-01-gameui-screen-fragments.md) describes version 2 `screen:` instancing, per-use `overrides:`, and `ResolveScreen`.
 
 ### Runtime building, layout, and focus
 

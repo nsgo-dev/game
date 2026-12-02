@@ -221,3 +221,59 @@ func TestEditorHUDLayoutScreenshots(t *testing.T) {
 	}
 	app.Screenshot("hud_layout/pause_en")
 }
+
+// TestEditorHUDLayoutFragmentScreenshots captures before/after screenshots of the HUD Layout
+// editor inspecting a screen that instances reusable fragments with per-use overrides.
+func TestEditorHUDLayoutFragmentScreenshots(t *testing.T) {
+	dir := makeHUDFragmentProject(t)
+
+	ed, err := editor.NewDemo()
+	if err != nil {
+		t.Fatalf("NewDemo: %v", err)
+	}
+	t.Cleanup(func() { _ = ed.Close() })
+	_ = ed.SetLanguage(editor.LanguageEnglish)
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenHUDScreen("screens/title.screen.yaml"); err != nil {
+		t.Fatalf("OpenHUDScreen: %v", err)
+	}
+	ed.SetHUDLocale("en")
+	ed.SelectHUDNode("play/label")
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+	app.Settle()
+
+	if !app.Exists("id:hud-instanced-banner") || !app.Exists("id:hud-section-overrides") {
+		t.Fatal("expected instanced node banner and overrides section to be visible")
+	}
+	app.Screenshot("screen-fragments/before")
+
+	// Apply per-use overrides on the instanced button label and frame, showing the live update
+	// in the multi-size preview while keeping the fragment structure read-only.
+	app.Post(func() {
+		if err := ed.UpdateHUDNodeOverride("play/label", func(ov *gameui.ScreenNodeOverride) {
+			k := "menu.continue"
+			bg := "#7c3aed"
+			w := float32(200)
+			ov.TextKey = &k
+			ov.Background = &bg
+			ov.Width = &w
+		}); err != nil {
+			t.Errorf("UpdateHUDNodeOverride(play/label): %v", err)
+		}
+		if err := ed.UpdateHUDNodeOverride("play/frame", func(ov *gameui.ScreenNodeOverride) {
+			w := float32(220)
+			bg := "#312e81"
+			ov.Width = &w
+			ov.Background = &bg
+		}); err != nil {
+			t.Errorf("UpdateHUDNodeOverride(play/frame): %v", err)
+		}
+	})
+	app.Settle()
+	app.Screenshot("screen-fragments/after")
+}

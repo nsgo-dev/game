@@ -137,15 +137,26 @@ const MaxEmitDepth = 64
 // Signals dispatches the events a scene's objects emit to the handlers its connections name and to the listeners Listen adds. Connect makes one, and SpawnConnected makes one whose events also address the entities the objects were spawned as. Emit runs the handlers and listeners at once; Enqueue holds the event until Flush, which a game calls once per update step so that events raised during the step run after it, in the order they were raised. Update advances the scene's built-in timer components on the same clock. It is not safe for concurrent use: emit from the goroutine that runs the game's update.
 type Signals struct {
 	ctx any
+	reg *ComponentRegistry
 	// names maps every object ID to the events its registered components declare, keyed both "component.event" and by the bare event name; a bare name two components declare maps to an empty key.
 	names map[string]map[string]memberRef
 	// objects maps every object ID to its document, for the source of a listener's Call.
 	objects map[string]*ObjectDoc
 	// bindings maps an object ID and its event's "component.event" key to its connections in document order.
 	bindings map[bindKey][]*binding
+	// inBindings indexes bindings by their target object ID for O(deg) Remove and doc pointer rebinding.
+	inBindings map[string][]*binding
 	// listeners maps an event's "component.event" key to the listener entries on it, in the order Listen added them; a wildcard listener holds one entry per object that declares the event.
 	listeners map[string][]*listenerEntry
-	depth     int
+	// listenersByObj indexes listener entries by their source object ID for O(deg) Remove and doc pointer rebinding.
+	listenersByObj map[string][]*listenerEntry
+	// wildcards tracks active wildcard Listen("", event, ...) subscriptions so objects added via Add also receive them.
+	wildcards []*wildcardListener
+	// bindingSlicePool recycles emptied []*binding slices from Remove for zero-allocation steady-state Add/Remove.
+	bindingSlicePool [][]*binding
+	depth            int
+	dirtyBindings    bool
+	dirtyListeners   bool
 	// queue holds the events Enqueue added and the runs of deferred listeners since the last Flush began, and spare the backing array of the batch the last Flush ran, reused for the next queue.
 	queue, spare []queued
 	flushing     bool
@@ -180,9 +191,19 @@ type queued struct {
 // memberRef names an event or handler of one component.
 type memberRef struct {
 	component, name string
+	joined          string
 }
 
-func (m memberRef) key() string { return m.component + "." + m.name }
+func makeMemberRef(component, name string) memberRef {
+	return memberRef{component: component, name: name, joined: component + "." + name}
+}
+
+func (m memberRef) key() string {
+	if m.joined != "" {
+		return m.joined
+	}
+	return m.component + "." + m.name
+}
 
 type bindKey struct {
 	from, event string
@@ -196,11 +217,12 @@ type binding struct {
 	fn             HandlerFunc
 	args           map[string]any
 	once, done     bool
+	removed        bool
 	// when is the connection's parsed When expression, or nil when the connection always runs.
 	when *whenExpr
 }
 
-// Connect checks doc's components and connections against reg and returns the Signals that run them; ctx is passed to every handler as Call.Context. doc must be valid, must not instance or inherit other scene files (pass it through Resolve first, or use BuiltScene.Doc), and every connected handler must have a Func. Calls point into doc, so handlers see and may change its objects. The Signals is a snapshot of doc's objects as Connect finds them: after adding or removing objects in doc, which may also move the others in memory, call Connect again, since the old Signals would hand handlers stale objects and refuse events of the new ones.
+// Connect checks doc's components and connections against reg and returns the Signals that run them; ctx is passed to every handler as Call.Context. doc must be valid, must not instance or inherit other scene files (pass it through Resolve first, or use BuiltScene.Doc), and every connected handler must have a Func. Calls point into doc, so handlers see and may change its objects. Use Add (or BuiltScene.Instantiate) and Remove (or BuiltScene.Free) to add or remove objects and connections in place without dropping pending enqueued events or once-connection state for the rest of the scene.
 func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
 	if reg == nil {
 		return nil, errors.New("sceneformat: connect with nil component registry")
@@ -218,7 +240,14 @@ func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Signals{ctx: ctx, names: make(map[string]map[string]memberRef), objects: make(map[string]*ObjectDoc), bindings: make(map[bindKey][]*binding, len(bs))}
+	s := &Signals{
+		ctx:        ctx,
+		reg:        reg,
+		names:      make(map[string]map[string]memberRef),
+		objects:    make(map[string]*ObjectDoc),
+		bindings:   make(map[bindKey][]*binding, len(bs)),
+		inBindings: make(map[string][]*binding, len(bs)),
+	}
 	for _, b := range bs {
 		if b.fn == nil {
 			c := &doc.Connections[b.index]
@@ -226,6 +255,7 @@ func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
 		}
 		k := bindKey{b.source.ID, b.event.key()}
 		s.bindings[k] = append(s.bindings[k], b)
+		s.inBindings[b.target.ID] = append(s.inBindings[b.target.ID], b)
 	}
 	for li := range doc.Layers {
 		WalkObjects(doc.Layers[li].Objects, func(o, _ *ObjectDoc) bool {
@@ -277,7 +307,7 @@ func eventNames(o *ObjectDoc, reg *ComponentRegistry) map[string]memberRef {
 			if out == nil {
 				out = make(map[string]memberRef)
 			}
-			m := memberRef{comp, ev.Name}
+			m := makeMemberRef(comp, ev.Name)
 			out[m.key()] = m
 			if prev, dup := out[ev.Name]; dup && prev != m {
 				out[ev.Name] = memberRef{}
@@ -359,11 +389,14 @@ func (s *Signals) Flush() error {
 	}()
 	for i, q := range batch {
 		next = i + 1
+		if _, exists := s.objects[q.key.from]; !exists {
+			continue
+		}
 		if s.world != nil && !s.world.Alive(s.entityOf[q.key.from]) {
 			continue
 		}
 		if q.listen != nil {
-			if q.listen.l.done {
+			if q.listen.removed || q.listen.l.done {
 				continue
 			}
 			var src entities.Entity
@@ -490,13 +523,18 @@ func (s *Signals) resolveEvent(verb, from, event string) (*ObjectDoc, memberRef,
 func (s *Signals) dispatch(k bindKey, payload any) error {
 	var errs []error
 	s.depth++
-	defer func() { s.depth-- }()
+	defer func() {
+		s.depth--
+		if s.depth == 0 {
+			s.compactRemoved()
+		}
+	}()
 	var src entities.Entity
 	if s.world != nil {
 		src = s.entityOf[k.from]
 	}
 	for _, b := range s.bindings[k] {
-		if b.done {
+		if b == nil || b.done || b.removed {
 			continue
 		}
 		var dst entities.Entity
@@ -535,7 +573,7 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 		})
 	}
 	for _, e := range s.listeners[k.event] {
-		if e.l.done || e.from != k.from || (e.l.once && e.l.spent) {
+		if e == nil || e.removed || e.l.done || e.from != k.from || (e.l.once && e.l.spent) {
 			continue
 		}
 		if e.l.once {
@@ -558,6 +596,452 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 	return errors.Join(errs...)
 }
 
+type signalsAddPlan struct {
+	objects  []*ObjectDoc
+	names    []map[string]memberRef
+	bindings []*binding
+}
+
+// Add registers objects (and all of their descendants) and connects conns in place, keeping every pending enqueued event, once-connection state, timer, and listener of existing objects intact.
+//
+// Add validates every added object's components and every connection in conns (which may connect added objects to each other or to objects already in s) against the registry passed to Connect before mutating s; on error s is left unchanged.
+func (s *Signals) Add(objects []*ObjectDoc, conns []ConnectionDoc) error {
+	return s.AddEntities(objects, conns, nil)
+}
+
+// AddEntities is Add with entity mappings for a Signals made by SpawnConnected. Each added object's entity is recorded so EmitEntity, EnqueueEntity, and Call.SourceEntity/TargetEntity resolve it. When s was created with SpawnConnected (s.world != nil), every added object with an entry in spawned is mapped; passing nil behaves like Add.
+func (s *Signals) AddEntities(objects []*ObjectDoc, conns []ConnectionDoc, spawned map[string]entities.Entity) error {
+	plan, err := s.planAdd(objects, conns)
+	if err != nil {
+		return err
+	}
+	s.commitAdd(plan, spawned)
+	return nil
+}
+
+// planAdd validates objects (and their descendants) and conns against s and s.reg without mutating s.
+func (s *Signals) planAdd(objects []*ObjectDoc, conns []ConnectionDoc) (*signalsAddPlan, error) {
+	if s == nil {
+		return nil, errors.New("sceneformat: add on nil Signals")
+	}
+	if s.reg == nil {
+		return nil, errors.New("sceneformat: Signals has no component registry (create it with Connect or SpawnConnected)")
+	}
+	var flat []*ObjectDoc
+	added := make(map[string]*ObjectDoc)
+	var collect func(o *ObjectDoc) error
+	collect = func(o *ObjectDoc) error {
+		if o == nil {
+			return errors.New("sceneformat: add nil object to Signals")
+		}
+		if o.ID == "" {
+			return errors.New("sceneformat: add object with empty id to Signals")
+		}
+		if _, dup := s.objects[o.ID]; dup {
+			return fmt.Errorf("sceneformat: signals already holds object %q", o.ID)
+		}
+		if _, dup := added[o.ID]; dup {
+			return fmt.Errorf("sceneformat: duplicate object id %q", o.ID)
+		}
+		for _, comp := range slices.Sorted(maps.Keys(o.Components)) {
+			if err := s.reg.CheckComponent(comp, o.Components[comp]); err != nil {
+				var ce *ComponentError
+				if errors.As(err, &ce) {
+					ce.Object = o.ID
+				}
+				return err
+			}
+		}
+		added[o.ID] = o
+		flat = append(flat, o)
+		for i := range o.Children {
+			if err := collect(&o.Children[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, root := range objects {
+		if err := collect(root); err != nil {
+			return nil, err
+		}
+	}
+
+	lookupObj := func(id string) (*ObjectDoc, bool) {
+		if o, ok := added[id]; ok {
+			return o, true
+		}
+		o, ok := s.objects[id]
+		return o, ok
+	}
+
+	// Build a set of existing connection keys only when adding connections.
+	var existingKeys map[[4]string]struct{}
+	if len(conns) > 0 {
+		existingKeys = make(map[[4]string]struct{})
+		for _, bs := range s.bindings {
+			for _, b := range bs {
+				if b.removed {
+					continue
+				}
+				existingKeys[[4]string{b.source.ID, b.event.key(), b.target.ID, b.handler.key()}] = struct{}{}
+			}
+		}
+	}
+
+	bs, err := bindConnectionSlice(conns, lookupObj, s.reg, existingKeys, true)
+	if err != nil {
+		return nil, err
+	}
+
+	names := make([]map[string]memberRef, len(flat))
+	for i, o := range flat {
+		names[i] = eventNames(o, s.reg)
+	}
+	return &signalsAddPlan{
+		objects:  flat,
+		names:    names,
+		bindings: bs,
+	}, nil
+}
+
+// commitAdd applies a validated plan and optional entity map to s in place.
+func (s *Signals) commitAdd(plan *signalsAddPlan, spawned map[string]entities.Entity) {
+	if plan == nil {
+		return
+	}
+	if s.objects == nil {
+		s.objects = make(map[string]*ObjectDoc, len(plan.objects))
+	}
+	if s.names == nil {
+		s.names = make(map[string]map[string]memberRef, len(plan.objects))
+	}
+	for i, o := range plan.objects {
+		s.objects[o.ID] = o
+		s.names[o.ID] = plan.names[i]
+		s.addTimerObject(o)
+		s.attachWildcardListeners(o, plan.names[i])
+		if spawned != nil {
+			if e, ok := spawned[o.ID]; ok && e != entities.Zero {
+				if s.entityOf == nil {
+					s.entityOf = make(map[string]entities.Entity)
+				}
+				if s.objectOf == nil {
+					s.objectOf = make(map[entities.Entity]string)
+				}
+				s.entityOf[o.ID] = e
+				s.objectOf[e] = o.ID
+			}
+		}
+	}
+	if len(plan.bindings) > 0 {
+		if s.bindings == nil {
+			s.bindings = make(map[bindKey][]*binding, len(plan.bindings))
+		}
+		if s.inBindings == nil {
+			s.inBindings = make(map[string][]*binding, len(plan.bindings))
+		}
+		for _, b := range plan.bindings {
+			k := bindKey{b.source.ID, b.event.key()}
+			cur := s.bindings[k]
+			if cur == nil {
+				cur = s.popBindingSlice()
+			}
+			s.bindings[k] = append(cur, b)
+			in := s.inBindings[b.target.ID]
+			if in == nil {
+				in = s.popBindingSlice()
+			}
+			s.inBindings[b.target.ID] = append(in, b)
+		}
+	}
+}
+
+// addPooled registers pre-validated pooled objects, bindings, timers, and entities with zero allocations in steady state.
+func (s *Signals) addPooled(objects []*ObjectDoc, evNames []map[string]memberRef, bindings []*binding, timers []*sceneTimer, entityIDs []string, entityVals []entities.Entity) {
+	for i, o := range objects {
+		s.objects[o.ID] = o
+		s.names[o.ID] = evNames[i]
+		s.attachWildcardListeners(o, evNames[i])
+	}
+	for _, t := range timers {
+		if t != nil {
+			s.registerSceneTimer(t)
+		}
+	}
+	if len(entityVals) == len(entityIDs) {
+		for i, id := range entityIDs {
+			e := entityVals[i]
+			if e != entities.Zero {
+				if s.entityOf == nil {
+					s.entityOf = make(map[string]entities.Entity)
+				}
+				if s.objectOf == nil {
+					s.objectOf = make(map[entities.Entity]string)
+				}
+				s.entityOf[id] = e
+				s.objectOf[e] = id
+			}
+		}
+	}
+	for _, b := range bindings {
+		b.done = false
+		b.removed = false
+		k := bindKey{b.source.ID, b.event.key()}
+		cur := s.bindings[k]
+		if cur == nil {
+			cur = s.popBindingSlice()
+		}
+		s.bindings[k] = append(cur, b)
+		in := s.inBindings[b.target.ID]
+		if in == nil {
+			in = s.popBindingSlice()
+		}
+		s.inBindings[b.target.ID] = append(in, b)
+	}
+}
+
+// Remove removes every object named by ids from s in place, unwiring all connections from or to them, dropping their listeners, timers, animators, entity mappings, and any pending queued events they raised, while keeping pending events and once-connection state for all remaining objects intact. Removing an unknown or already-removed ID is a safe no-op.
+func (s *Signals) Remove(ids ...string) {
+	if s == nil || len(ids) == 0 {
+		return
+	}
+	anyRemoved := false
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := s.objects[id]; !ok {
+			continue
+		}
+		anyRemoved = true
+
+		// Remove outgoing bindings for id.
+		if evs := s.names[id]; len(evs) > 0 {
+			for _, m := range evs {
+				if m.component == "" {
+					continue
+				}
+				k := bindKey{id, m.key()}
+				bs, ok := s.bindings[k]
+				if !ok {
+					continue
+				}
+				for _, b := range bs {
+					b.removed = true
+					if b.target != nil && b.target.ID != id {
+						s.removeInBinding(b.target.ID, b)
+					}
+				}
+				delete(s.bindings, k)
+				if s.depth == 0 {
+					s.putBindingSlice(bs)
+				}
+			}
+		}
+
+		// Remove incoming bindings targeting id.
+		if ins, ok := s.inBindings[id]; ok {
+			for _, b := range ins {
+				if b.removed {
+					continue
+				}
+				b.removed = true
+				if b.source != nil {
+					s.removeOutBinding(bindKey{b.source.ID, b.event.key()}, b)
+				}
+			}
+			delete(s.inBindings, id)
+			s.putBindingSlice(ins)
+		}
+
+		// Remove listener entries for id.
+		if lents, ok := s.listenersByObj[id]; ok {
+			for _, e := range lents {
+				e.removed = true
+				if s.depth > 0 {
+					s.dirtyListeners = true
+					continue
+				}
+				ek := e.event.key()
+				list := s.listeners[ek]
+				for i, cur := range list {
+					if cur == e {
+						copy(list[i:], list[i+1:])
+						list[len(list)-1] = nil
+						list = list[:len(list)-1]
+						break
+					}
+				}
+				if len(list) == 0 {
+					delete(s.listeners, ek)
+				} else {
+					s.listeners[ek] = list
+				}
+			}
+			delete(s.listenersByObj, id)
+		}
+
+		s.removeTimerObject(id)
+		delete(s.animators, id)
+		if e, ok := s.entityOf[id]; ok {
+			delete(s.entityOf, id)
+			delete(s.objectOf, e)
+		}
+		delete(s.objects, id)
+		delete(s.names, id)
+	}
+
+	// Drop any pending queued events raised by removed objects while preserving all others in order.
+	if anyRemoved && len(s.queue) > 0 {
+		kept := s.queue[:0]
+		for _, q := range s.queue {
+			if _, ok := s.objects[q.key.from]; !ok {
+				continue
+			}
+			if q.listen != nil && q.listen.removed {
+				continue
+			}
+			kept = append(kept, q)
+		}
+		clear(s.queue[len(kept):])
+		s.queue = kept
+	}
+}
+
+func (s *Signals) removeOutBinding(k bindKey, target *binding) {
+	if s.depth > 0 {
+		s.dirtyBindings = true
+		return
+	}
+	bs, ok := s.bindings[k]
+	if !ok {
+		return
+	}
+	for i, b := range bs {
+		if b == target {
+			copy(bs[i:], bs[i+1:])
+			bs[len(bs)-1] = nil
+			bs = bs[:len(bs)-1]
+			break
+		}
+	}
+	if len(bs) == 0 {
+		delete(s.bindings, k)
+		s.putBindingSlice(bs)
+	} else {
+		s.bindings[k] = bs
+	}
+}
+
+func (s *Signals) compactRemoved() {
+	if s.dirtyBindings {
+		s.dirtyBindings = false
+		for k, bs := range s.bindings {
+			kept := bs[:0]
+			for _, b := range bs {
+				if b == nil || b.removed {
+					continue
+				}
+				kept = append(kept, b)
+			}
+			if len(kept) == 0 {
+				delete(s.bindings, k)
+				s.putBindingSlice(bs)
+			} else if len(kept) < len(bs) {
+				clear(bs[len(kept):])
+				s.bindings[k] = kept
+			}
+		}
+	}
+	if s.dirtyListeners {
+		s.dirtyListeners = false
+		for ek, list := range s.listeners {
+			kept := list[:0]
+			for _, e := range list {
+				if e == nil || e.removed {
+					continue
+				}
+				kept = append(kept, e)
+			}
+			if len(kept) == 0 {
+				delete(s.listeners, ek)
+			} else if len(kept) < len(list) {
+				clear(list[len(kept):])
+				s.listeners[ek] = kept
+			}
+		}
+	}
+}
+
+func (s *Signals) removeInBinding(targetID string, target *binding) {
+	ins, ok := s.inBindings[targetID]
+	if !ok {
+		return
+	}
+	for i, b := range ins {
+		if b == target {
+			copy(ins[i:], ins[i+1:])
+			ins[len(ins)-1] = nil
+			ins = ins[:len(ins)-1]
+			break
+		}
+	}
+	if len(ins) == 0 {
+		delete(s.inBindings, targetID)
+		s.putBindingSlice(ins)
+	} else {
+		s.inBindings[targetID] = ins
+	}
+}
+
+func (s *Signals) popBindingSlice() []*binding {
+	n := len(s.bindingSlicePool)
+	if n == 0 {
+		return nil
+	}
+	bs := s.bindingSlicePool[n-1]
+	s.bindingSlicePool[n-1] = nil
+	s.bindingSlicePool = s.bindingSlicePool[:n-1]
+	return bs[:0]
+}
+
+func (s *Signals) putBindingSlice(bs []*binding) {
+	if cap(bs) == 0 {
+		return
+	}
+	clear(bs[:cap(bs)])
+	s.bindingSlicePool = append(s.bindingSlicePool, bs[:0])
+}
+
+// rebindDoc updates the stored *ObjectDoc pointer for id across objects, outgoing/incoming bindings, and listeners after BuiltScene.Doc's slice shifted or reallocated.
+func (s *Signals) rebindDoc(id string, doc *ObjectDoc) {
+	if s == nil || doc == nil {
+		return
+	}
+	cur, ok := s.objects[id]
+	if !ok || cur == doc {
+		return
+	}
+	s.objects[id] = doc
+	if evs := s.names[id]; len(evs) > 0 {
+		for _, m := range evs {
+			if m.component == "" {
+				continue
+			}
+			for _, b := range s.bindings[bindKey{id, m.key()}] {
+				b.source = doc
+			}
+		}
+	}
+	for _, b := range s.inBindings[id] {
+		b.target = doc
+	}
+	for _, e := range s.listenersByObj[id] {
+		e.source = doc
+	}
+}
+
 // bindConnections checks the connections of doc, a valid scene that refers to no other scene file, against reg and returns them ready to call, in document order.
 func bindConnections(doc *SceneDoc, reg *ComponentRegistry) ([]*binding, error) {
 	if len(doc.Connections) == 0 {
@@ -567,18 +1051,52 @@ func bindConnections(doc *SceneDoc, reg *ComponentRegistry) ([]*binding, error) 
 	for li := range doc.Layers {
 		indexObjects(doc.Layers[li].Objects, objects)
 	}
-	out := make([]*binding, 0, len(doc.Connections))
-	seen := make(map[[4]string]int, len(doc.Connections))
-	for i := range doc.Connections {
-		c := &doc.Connections[i]
+	return bindConnectionSlice(doc.Connections, func(id string) (*ObjectDoc, bool) {
+		o, ok := objects[id]
+		return o, ok
+	}, reg, nil, false)
+}
+
+func bindConnectionSlice(
+	conns []ConnectionDoc,
+	lookup func(id string) (*ObjectDoc, bool),
+	reg *ComponentRegistry,
+	existing map[[4]string]struct{},
+	requireFunc bool,
+) ([]*binding, error) {
+	if len(conns) == 0 {
+		return nil, nil
+	}
+	out := make([]*binding, 0, len(conns))
+	seen := make(map[[4]string]int, len(conns))
+	for i := range conns {
+		c := &conns[i]
 		fail := func(field, arg, msg string) error {
 			return &ConnectionError{Index: i, From: c.From, Event: c.Event, To: c.To, Handler: c.Handler, Field: field, Arg: arg, Msg: msg}
 		}
-		src, ok := objects[c.From]
+		if c.From == "" {
+			return nil, fail("from", "", "has an empty from")
+		}
+		if c.Event == "" {
+			return nil, fail("event", "", "has an empty event")
+		}
+		if c.To == "" {
+			return nil, fail("to", "", "has an empty to")
+		}
+		if c.Handler == "" {
+			return nil, fail("handler", "", "has an empty handler")
+		}
+		if !validMemberRef(c.Event) {
+			return nil, fail("event", "", fmt.Sprintf("event %q must be a name or component.name", c.Event))
+		}
+		if !validMemberRef(c.Handler) {
+			return nil, fail("handler", "", fmt.Sprintf("handler %q must be a name or component.name", c.Handler))
+		}
+		src, ok := lookup(c.From)
 		if !ok {
 			return nil, fail("from", "", fmt.Sprintf("the scene has no object %q", c.From))
 		}
-		dst, ok := objects[c.To]
+		dst, ok := lookup(c.To)
 		if !ok {
 			return nil, fail("to", "", fmt.Sprintf("the scene has no object %q", c.To))
 		}
@@ -594,9 +1112,20 @@ func bindConnections(doc *SceneDoc, reg *ComponentRegistry) ([]*binding, error) 
 		if j, dup := seen[key]; dup {
 			return nil, fail("handler", "", fmt.Sprintf("connects the same event and handler as connection %d", j))
 		}
+		if existing != nil {
+			if _, dup := existing[key]; dup {
+				return nil, fail("handler", "", "connects an event and handler already connected in Signals")
+			}
+		}
 		seen[key] = i
 		h, _ := reg.lookup(hm.component).Handler(hm.name)
-		args := make(map[string]any, len(h.Params))
+		if requireFunc && h.Func == nil {
+			return nil, fail("handler", "", fmt.Sprintf("handler %q of component type %q has no Func", hm.name, hm.component))
+		}
+		var args map[string]any
+		if len(h.Params) > 0 || len(c.Args) > 0 {
+			args = make(map[string]any, len(h.Params))
+		}
 		for _, name := range slices.Sorted(maps.Keys(c.Args)) {
 			p, ok := h.Param(name)
 			if !ok {
@@ -647,7 +1176,7 @@ func findMember(o *ObjectDoc, reg *ComponentRegistry, name string, handler bool)
 		if !declares(t, n) {
 			return memberRef{}, fmt.Sprintf("component type %q declares no %s %q", comp, noun, n)
 		}
-		return memberRef{comp, n}, ""
+		return makeMemberRef(comp, n), ""
 	}
 	var found []memberRef
 	var all []string
@@ -657,7 +1186,7 @@ func findMember(o *ObjectDoc, reg *ComponentRegistry, name string, handler bool)
 			continue
 		}
 		if declares(t, name) {
-			found = append(found, memberRef{comp, name})
+			found = append(found, makeMemberRef(comp, name))
 		}
 		if handler {
 			for _, h := range t.Handlers {

@@ -97,6 +97,8 @@ sparks.Burst(24) // 立即发射，最多到 MaxParticles 上限
 
 对于定时或周期性爆发，可配置 `Bursts`（`[]Burst`，YAML 键为 `bursts`），设置 `Time`（从启动或重置起的延迟）、`Count`（每次触发发射的粒子数）、`Cycles`（`0` 或 `1` 表示触发一次，`> 1` 表示固定重复次数，`< 0` 表示无限循环）和 `Interval`（各次循环间隔）。`Update(dt)` 按确定性时序触发到期爆发，`ReloadConfig` 会更新爆发计划而不清除存活粒子，`Clear()` / `Reset()` 会重置爆发计时。
 
+对于频闪式粒子发射器，可将 `assist.ReduceFlashes` 接入 `Emitter.ReduceFlashes`（或 `Emitter3D.ReduceFlashes`）：当其返回 true 时，定时爆发和手动 `Burst` 在任意滚动的一秒模拟时间内最多触发 `MaxReducedBurstsPerSecond`（3）次，粒子透明度限制在 `ReducedFlashAlpha`（0.25）以内，高饱和红色（`R/(R+G+B) >= 0.8`）会去饱和为同等相对亮度的灰色。子发射器未单独设置时会继承父发射器的 `ReduceFlashes`。
+
 `*Emitter` 的其他方法：
 
 - `Count()`：返回当前存活的粒子数。

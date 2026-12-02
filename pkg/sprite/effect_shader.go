@@ -222,7 +222,8 @@ func (e Effect) Uniforms(frame Frame, atlasPixelScale float32, tint core.Color, 
 	}
 	pad := float64(e.Outline.padding())
 
-	fr, fg, fb, _ := e.Flash.Color.Components()
+	_, flashColor, flashStrength := effectiveFlash(&e, e.ReduceFlashes != nil && e.ReduceFlashes())
+	fr, fg, fb, _ := flashColor.Components()
 	or, og, ob, oa := e.Outline.Color.Components()
 	er, eg, eb, ea := e.Dissolve.EdgeColor.Components()
 
@@ -258,7 +259,7 @@ func (e Effect) Uniforms(frame Frame, atlasPixelScale float32, tint core.Color, 
 		"FrameRect":         []float64{float64(frame.X) * scale, float64(frame.Y) * scale, float64(frame.W) * scale, float64(frame.H) * scale},
 		"Pad":               pad,
 		"FlashColor":        []float64{fr, fg, fb},
-		"FlashStrength":     e.Flash.strength(),
+		"FlashStrength":     flashStrength,
 		"OutlineColor":      []float64{or, og, ob, oa},
 		"OutlineThickness":  e.Outline.thickness(),
 		"OutlineThreshold":  float64(e.Outline.thresholdByte()) / 255.0,

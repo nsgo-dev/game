@@ -367,18 +367,20 @@ func TestATriggerRestartsAFadingFlashAndShake(t *testing.T) {
 	if f, a := value(app, flash.Amount()), value(app, shake.Amplitude()); !(f > 0 && f < 0.6) || !(a > 0 && a < 6) {
 		t.Fatalf("after 100 ms the flash is %g and the shake %g", f, a)
 	}
-	// A peak above 1 is clamped to 1, and the shake starts over at its new amplitude and time 0.
+	// A trigger while the previous flash is still fading clamps peak to 1 and reduces it proportionally to the remaining fade (300ms/400ms = 0.75 -> 1*(1-0.5*0.75) = 0.625), while the shake starts over at its new amplitude and time 0.
 	app.Press("id:again")
-	if f, a, c := value(app, flash.Amount()), value(app, shake.Amplitude()), value(app, clock); f != 1 || a != 3 || c != 0 {
-		t.Fatalf("a second trigger left the flash at %g, the shake at %g and its time at %g, want 1, 3 and 0", f, a, c)
+	if f, a, c := value(app, flash.Amount()), value(app, shake.Amplitude()), value(app, clock); math.Abs(f-0.625) > 1e-6 || a != 3 || c != 0 {
+		t.Fatalf("a second trigger while fading left the flash at %g, the shake at %g and its time at %g, want 0.625, 3 and 0", f, a, c)
 	}
 	app.Advance(100 * time.Millisecond)
 	if c := value(app, clock); math.Abs(c-0.1) > 0.02 {
 		t.Fatalf("the restarted shake's time is %g after 100 ms", c)
 	}
+	// Once the previous fade finishes, an infinite peak clamps to 1 with no overlap reduction.
+	app.Advance(400 * time.Millisecond)
 	app.Press("id:inf")
 	if f := value(app, flash.Amount()); f != 1 {
-		t.Fatalf("an infinite peak flashes %g, want 1", f)
+		t.Fatalf("an infinite peak after fade completion flashes %g, want 1", f)
 	}
 	// A trigger refused under reduced motion leaves the running flash and shake alone.
 	app.Advance(100 * time.Millisecond)

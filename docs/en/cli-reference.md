@@ -336,10 +336,10 @@ go tool game dev [flags] [dir] [nsgo dev flags]
 
 ## game check
 
-Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to.
+Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to, or check recorded frames and replays for photosensitive flashes and stripe patterns.
 
 ```sh
-go tool game check [flags] [dir]
+go tool game check [flags] [dir] | flashes [flags] <recording>
 ```
 
 | Flag | Default | Description |

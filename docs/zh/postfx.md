@@ -166,6 +166,7 @@ return postfx.View{
 一秒内超过三次的闪烁，或高饱和红色的闪烁，可能诱发光敏性癫痫（WCAG 2.3.1、XAG 118），因此 `Flash` 遵守以下限制：
 
 - `Trigger` 在作用域时钟的任意一秒内最多运行 `MaxFlashesPerSecond`（3）次，超出时返回 false。除非 `FlashConfig.Limiter` 指定，每个 `Flash` 都有自己的 `FlashLimiter`：同一画面的所有全屏闪屏共享一个，才能合计不超过限制。`FlashLimiter.MaxPerSecond` 可调低限制；为 0 或大于 3 时按 3 处理。
+- 若上一次闪屏（同一 `Flash` 或其共享 `FlashLimiter` 上的其他闪屏）仍在淡出时再次 `Trigger`，峰值会按剩余淡出比例压低（最多降低 50%），避免连续命中叠加出刺眼的亮度尖峰；调用 `Stop` 会立即清除活动淡出状态。
 - `NewFlash` 会把高饱和红色的 `Color`（红色占红、绿、蓝之和的 80% 或以上）去饱和为相对亮度相同的灰色。
 - `FlashConfig.ReduceFlashes` 返回 true 时，闪屏以低对比度染色运行：峰值不超过 `ReducedFlashPeak`（0.2），淡出时长不短于 `ReducedFlashFade`（100 毫秒）。可传入 `a11y.Assist` 的 `ReduceFlashes`，即玩家的“减弱闪烁”设置，它与减弱动态效果相互独立。
 

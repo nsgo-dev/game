@@ -554,9 +554,13 @@ func (s *BuiltScreen) Update(dt time.Duration) {
 
 // BuildScreen constructs a runtime BuiltScreen (including a configured gameui.Root, Viewport, safe-area anchoring,
 // localized text, device-class visibility, and focus-order navigation) from doc.
+// Screens that instance other *.screen.yaml fragments must be resolved with ResolveScreen first.
 func BuildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) {
 	if err := ValidateScreen(doc); err != nil {
 		return nil, err
+	}
+	if doc.RefersToScreens() {
+		return nil, ErrUnresolvedScreen
 	}
 	return buildScreen(doc, opts)
 }

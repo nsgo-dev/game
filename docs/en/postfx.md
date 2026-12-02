@@ -166,6 +166,7 @@ Flashes and shakes follow reduced motion: `Trigger` does nothing and returns fal
 More than three flashes in a second, or a flash of saturated red, can trigger a photosensitive seizure (WCAG 2.3.1, XAG 118), so `Flash` keeps to these limits:
 
 - `Trigger` runs at most `MaxFlashesPerSecond` (3) times in any one second on the scope's clock, and returns false past that. Each `Flash` has a `FlashLimiter` of its own unless `FlashConfig.Limiter` sets one: share one between every full-screen flash of a screen so that together they stay within the limit. `FlashLimiter.MaxPerSecond` lowers the limit; 0, or more than 3, means 3.
+- When `Trigger` runs while the previous flash (on the same `Flash` or its shared `FlashLimiter`) is still fading, the peak is reduced proportionally to the remaining fade (up to 50% reduction) so overlapping hits do not stack sharp luminance spikes; calling `Stop` clears the active fade.
 - `NewFlash` desaturates a saturated-red `Color`, one whose red is 80% or more of its red, green and blue together, to the gray of the same relative luminance.
 - While `FlashConfig.ReduceFlashes` reports true, a flash runs as a low-contrast tint: its peak is at most `ReducedFlashPeak` (0.2) and it fades over at least `ReducedFlashFade` (100 ms). Pass `a11y.Assist`'s `ReduceFlashes`, the player's Reduce Flashes setting, which is separate from reduced motion.
 

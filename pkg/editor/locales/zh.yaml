@@ -2027,6 +2027,9 @@ strings:
   exportPanel.toastExporting: 正在导出 {project}
   exportPanel.toastExportingFor: 正在为 {targets} 导出 {project}
   exportPanel.toastFailed: 无法导出 {project}：{error}
+  fieldDrawer.colorPicker: '{field} 取色器'
+  fieldDrawer.colorPlaceholder: '#rrggbb'
+  fieldDrawer.invalidColor: 无效的颜色 {value}
   files.editMaterial: 编辑材质
   files.editMaterialLabel: 在材质编辑器中打开所选材质文件
   files.findRefs: 查找引用
@@ -2215,11 +2218,18 @@ strings:
   hudLayout.emptyTitle: 暂无 HUD 或菜单界面
   hudLayout.errorTitle: 无法打开 {file}
   hudLayout.fill: 铺满
+  hudLayout.fragmentHeading: 片段
+  hudLayout.fragmentNoOverrides: 暂无覆写。选中下方的实例子节点即可为当前实例定制属性。
+  hudLayout.fragmentOpen: 打开片段
+  hudLayout.fragmentType: 片段 · {file}
   hudLayout.gameCheckHeading: 游戏检查 · {screen}
   hudLayout.headerLabel: HUD 布局标题栏
+  hudLayout.height: 高度
   hudLayout.increaseSpacing: 增大间距
   hudLayout.inspectorEmptyHint: 选择或打开界面文件，以检查锚点、多语言文本宽度与游戏检查诊断。
   hudLayout.inspectorRegionLabel: HUD 节点检查器
+  hudLayout.instancedBanner: 实例化自 {file}。此处结构为只读，可在下方编辑当前实例的属性覆写。
+  hudLayout.instancedTag: 实例节点（只读）
   hudLayout.keepInSafeArea: 保持在安全区域内
   hudLayout.language: 语言
   hudLayout.languageItemLabel: 语言 {language}
@@ -2240,6 +2250,18 @@ strings:
   hudLayout.overlay.focusOrder: 焦点顺序
   hudLayout.overlay.safeAreas: 安全区域
   hudLayout.overlay.touchAreas: 触控区域
+  hudLayout.override.background: 背景色
+  hudLayout.override.decreaseHeight: 减小高度覆写
+  hudLayout.override.decreaseWidth: 减小宽度覆写
+  hudLayout.override.increaseHeight: 增大高度覆写
+  hudLayout.override.increaseWidth: 增大宽度覆写
+  hudLayout.override.reset: 重置
+  hudLayout.override.resetLabel: 重置 {id} 的属性覆写
+  hudLayout.override.sprite: 精灵
+  hudLayout.override.spriteFrame: 帧名
+  hudLayout.override.textColor: 文本颜色
+  hudLayout.override.textKey: 文本键
+  hudLayout.overridesHeading: 属性覆写
   hudLayout.play: 运行
   hudLayout.railFooterHint: 手动操作：调整容器内顺序、间距和拖拽触控控件。其余部分交由智能体构建。
   hudLayout.screenError: 错误

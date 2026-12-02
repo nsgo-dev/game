@@ -1,9 +1,10 @@
-// Package healthplugin is Field Medic's scene editor plugin for its health component (package health): a Ward panel listing every patient's hit points with a button that heals them all in one undoable step, an inspector that edits a patient's hit points with a bar of what is left, and an Admit tool that places a new patient where the viewport is pressed. The game's own editor command (cmd/editor) registers it, and game.yaml turns it on under editor.plugins.
+// Package healthplugin is Field Medic's scene editor plugin for its health component (package health): a Ward panel listing every patient's hit points with a button that heals them all in one undoable step, a per-field drawer ("health.bar") for the hp field with a bar of what is left while max keeps the generic inspector row, and an Admit tool that places a new patient where the viewport is pressed. The game's own editor command (cmd/editor) registers it, and game.yaml turns it on under editor.plugins.
 package healthplugin
 
 import (
 	"fmt"
 	"maps"
+	"math"
 	"strings"
 
 	"github.com/nsgo-dev/game/examples/fieldmedic/health"
@@ -32,9 +33,10 @@ func Plugin() editor.Plugin {
 			Dock:  editor.DockRight,
 			View:  wardPanel,
 		}},
-		Inspectors: []editor.Inspector{{
-			Component: health.Name,
-			View:      inspector,
+		FieldDrawers: []editor.FieldDrawer{{
+			Name:  "health.bar",
+			Kinds: []sceneformat.FieldKind{sceneformat.FieldInt},
+			View:  hpBarDrawer,
 		}},
 		Tools: []editor.PluginTool{{
 			ID:    "admit",
@@ -100,37 +102,47 @@ func wardPanel(cx *core.Scope, ed *editor.Editor, rev *core.Signal[uint64]) core
 	}
 }
 
-func inspector(cx *core.Scope, ed *editor.Editor, rev *core.Signal[uint64], id string) core.Node {
-	playing := func() bool { _ = rev.Get(); return ed.Playing() }
-	// The steppers and scrub stay within the bounds the component type registers, as the generic fields do.
-	field := func(testID, label, name string, lo float64) core.Node {
-		return ui.NumberInput{
-			TestID:   testID,
-			Label:    label,
-			Step:     1,
-			Min:      lo,
-			Max:      health.Limit,
-			Disabled: playing,
-			Value: func() float64 {
-				_ = rev.Get()
-				v, _ := ed.ComponentField(id, health.Name, name)
-				n, _ := v.(int)
-				return float64(n)
-			},
-			OnChange: func(v float64) { ed.Report(ed.SetComponentField(id, health.Name, name, int(v))) },
-		}
+func hpBarDrawer(cx *core.Scope, ed *editor.Editor, rev *core.Signal[uint64], f editor.FieldRef) core.Node {
+	var lo, hi float64
+	if f.Field.Min != nil {
+		lo = *f.Field.Min
+	}
+	if f.Field.Max != nil {
+		hi = *f.Field.Max
+	} else {
+		hi = health.Limit
 	}
 	return core.View{
-		Style: core.Style{Gap: 6},
+		Style: core.Style{Gap: 4},
 		Children: []core.Node{
-			field("health-hp", "Hit points", health.FieldHP, 0),
-			field("health-max", "Max", health.FieldMax, 1),
+			ui.NumberInput{
+				TestID:   "health-hp",
+				Label:    "Hit points",
+				Step:     1,
+				Min:      lo,
+				Max:      hi,
+				Disabled: f.Disabled,
+				Value: func() float64 {
+					_ = rev.Get()
+					n, _ := f.Get().(int)
+					return float64(n)
+				},
+				OnChange: func(v float64) {
+					if f.Field.Min != nil && v < *f.Field.Min {
+						v = *f.Field.Min
+					}
+					if f.Field.Max != nil && v > *f.Field.Max {
+						v = *f.Field.Max
+					}
+					f.Set(int(math.Round(v)))
+				},
+			},
 			core.Text{
 				TestID: "health-bar",
 				Style:  core.Style{FontFamily: core.FontMonospace, FontSize: 12},
 				ContentFunc: func() string {
 					_ = rev.Get()
-					s := stats(ed, id)
+					s := stats(ed, f.ObjectID)
 					return fmt.Sprintf("%s %d of %d", Bar(s), s.HP, s.Max)
 				},
 			},
