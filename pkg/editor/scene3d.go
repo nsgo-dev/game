@@ -319,7 +319,7 @@ func (e *Editor) build3D(s *scene3DState) {
 		if t == nil || t.Node == nil || t.Heightmap == nil {
 			continue
 		}
-		if e.terrain != nil && e.terrain.hm != nil && (e.terrain.objectID == t.Object || (e.terrain.relPath != "" && e.terrain.relPath == t.Path)) {
+		if e.terrainStateMatchesSceneTerrain(e.terrain, t) {
 			// Keep unsaved in-memory sculpt/paint edits bound to the newly built terrain.
 			t.Heightmap = e.terrain.hm
 			t.LOD = t.Doc.BuildLOD(t.Heightmap)
@@ -391,7 +391,11 @@ func (c *terrainCollider) IntersectRay(worldRay math3d.Ray, worldMat math3d.Mat4
 			worldN = worldN.Norm()
 		}
 	}
-	t := worldPt.Sub(worldRay.Origin).Dot(worldRay.Dir)
+	dirLenSq := worldRay.Dir.LenSq()
+	if dirLenSq <= 1e-12 {
+		return 0, math3d.Vec3{}, -1, false
+	}
+	t := worldPt.Sub(worldRay.Origin).Dot(worldRay.Dir) / dirLenSq
 	if t < 0 {
 		return 0, math3d.Vec3{}, -1, false
 	}

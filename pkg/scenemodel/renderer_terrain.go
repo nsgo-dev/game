@@ -145,7 +145,8 @@ fn vs_main(in: FoliageVertexIn) -> VertexOut {
 	let nx = cross(in.inst_m1.xyz, in.inst_m2.xyz);
 	let ny = cross(in.inst_m2.xyz, in.inst_m0.xyz);
 	let nz = cross(in.inst_m0.xyz, in.inst_m1.xyz);
-	out.world_normal = nx * in.normal.x + ny * in.normal.y + nz * in.normal.z;
+	let det_sign = select(1.0, -1.0, dot(in.inst_m0.xyz, nx) < 0.0);
+	out.world_normal = (nx * in.normal.x + ny * in.normal.y + nz * in.normal.z) * det_sign;
 	out.uv = in.uv;
 	return out;
 }
@@ -181,6 +182,7 @@ type gpuTerrainFoliage struct {
 
 type gpuTerrain struct {
 	src           *Terrain
+	lod           *world3d.TerrainLOD
 	gpuMat        *render3d.GPUTerrainMaterial
 	worldMat      math3d.Mat4
 	splatRev      uint64
@@ -230,6 +232,9 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 
 	r.terrains = make([]gpuTerrain, len(r.built.TerrainList))
 	for ti, t := range r.built.TerrainList {
+		if t == nil {
+			continue
+		}
 		mat := t.Material
 		worldMat := math3d.Mat4Identity()
 		if t.Node != nil {
@@ -244,8 +249,11 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 		if err != nil {
 			return fmt.Errorf("scenemodel: terrain %q material: %w", t.Object, err)
 		}
-		gt := gpuTerrain{
+		// Assign incrementally into r.terrains so r.Close() cleans up every created resource on partial failure.
+		gt := &r.terrains[ti]
+		*gt = gpuTerrain{
 			src:        t,
+			lod:        t.LOD,
 			gpuMat:     gpuMat,
 			worldMat:   worldMat,
 			splatRev:   t.splatRev,
@@ -255,11 +263,19 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 		if len(t.Foliage) > 0 {
 			gt.foliage = make([]gpuTerrainFoliage, len(t.Foliage))
 			for fi, fl := range t.Foliage {
-				gf := gpuTerrainFoliage{
+				if fl == nil {
+					continue
+				}
+				gf := &gt.foliage[fi]
+				*gf = gpuTerrainFoliage{
 					src:   fl,
 					parts: make([]gpuFoliagePart, len(fl.Parts)),
 				}
 				for pi, fp := range fl.Parts {
+					gp := &gf.parts[pi]
+					gp.src = fp
+					gp.pipelineID = DrawPipeline(fp.Material)
+
 					u := foliageDrawUniform(&fp.Part)
 					drawBuf, err := r.dev.CreateBuffer(cx, gpu.BufferDesc{
 						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.draw", label, ti, fi, pi),
@@ -269,9 +285,10 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 						Retained: opts.Retained,
 					})
 					if err != nil {
-						_ = gpuMat.Close()
 						return fmt.Errorf("scenemodel: terrain %q foliage %q draw buffer: %w", t.Object, fl.Name, err)
 					}
+					gp.draw.drawBuf = drawBuf
+
 					probeBuf, err := r.dev.CreateBuffer(cx, gpu.BufferDesc{
 						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.probe", label, ti, fi, pi),
 						Size:     render3d.ProbeIBLUniformSize,
@@ -280,15 +297,11 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 						Retained: opts.Retained,
 					})
 					if err != nil {
-						_ = drawBuf.Close()
-						_ = gpuMat.Close()
 						return fmt.Errorf("scenemodel: terrain %q foliage %q probe buffer: %w", t.Object, fl.Name, err)
 					}
-					pd := partDraw{drawBuf: drawBuf, probeBuf: probeBuf}
-					if err := r.rebindPartDraw(&pd, r.dummyCube.Texture(), r.dummyCube.Texture(), skyTex); err != nil {
-						_ = drawBuf.Close()
-						_ = probeBuf.Close()
-						_ = gpuMat.Close()
+					gp.draw.probeBuf = probeBuf
+
+					if err := r.rebindPartDraw(&gp.draw, r.dummyCube.Texture(), r.dummyCube.Texture(), skyTex); err != nil {
 						return fmt.Errorf("scenemodel: terrain %q foliage %q bind group: %w", t.Object, fl.Name, err)
 					}
 					capHint := 64
@@ -301,23 +314,12 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 						Retained: opts.Retained,
 					})
 					if err != nil {
-						_ = pd.group.Close()
-						_ = drawBuf.Close()
-						_ = probeBuf.Close()
-						_ = gpuMat.Close()
 						return fmt.Errorf("scenemodel: terrain %q foliage %q instance buffer: %w", t.Object, fl.Name, err)
 					}
-					gf.parts[pi] = gpuFoliagePart{
-						src:        fp,
-						pipelineID: DrawPipeline(fp.Material),
-						draw:       pd,
-						instBuf:    instBuf,
-					}
+					gp.instBuf = instBuf
 				}
-				gt.foliage[fi] = gf
 			}
 		}
-		r.terrains[ti] = gt
 	}
 	return nil
 }
@@ -465,16 +467,46 @@ func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.Reflec
 		gt := &r.terrains[ti]
 		t := gt.src
 		gt.visibleChunks = gt.visibleChunks[:0]
-		if t == nil || t.Node == nil || t.LOD == nil || !t.Node.EffectiveVisible() || !t.Node.EffectiveEnabled() {
+		clearFoliage := func() {
 			for fi := range gt.foliage {
 				for pi := range gt.foliage[fi].parts {
 					gt.foliage[fi].parts[pi].count = 0
 				}
 			}
+		}
+		if t == nil || t.Node == nil || t.LOD == nil || t.Heightmap == nil || !t.Node.EffectiveVisible() || !t.Node.EffectiveEnabled() {
+			clearFoliage()
 			continue
 		}
 
 		worldMat := t.Node.WorldMatrix()
+		if !mat4Finite(worldMat) {
+			clearFoliage()
+			continue
+		}
+		localCamPos := cam.Pos
+		if worldMat != math3d.Mat4Identity() {
+			inv, ok := worldMat.Inverse()
+			if !ok || !mat4Finite(inv) {
+				clearFoliage()
+				continue
+			}
+			localCamPos = inv.TransformPoint(cam.Pos)
+		}
+
+		// If the caller replaced t.LOD in place (for example when swapping in a
+		// newly loaded heightmap), drop cached chunk meshes so restarting chunk
+		// revisions never alias stale GPU buffers.
+		if gt.lod != t.LOD {
+			for k, ch := range gt.chunks {
+				if ch.mesh != nil {
+					_ = ch.mesh.Close()
+				}
+				delete(gt.chunks, k)
+			}
+			gt.lod = t.LOD
+		}
+
 		if t.splatRev != gt.splatRev {
 			if err := gt.gpuMat.UpdateSplatMaps(r.dev, t.Material.SplatMap0, t.Material.SplatMap1); err != nil {
 				// Splat map dimensions changed (e.g. from 1x1 default to painted map): recreate material in place.
@@ -505,12 +537,6 @@ func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.Reflec
 			gt.uniformRev = t.uniformRev
 		}
 
-		localCamPos := cam.Pos
-		if worldMat != math3d.Mat4Identity() {
-			if inv, ok := worldMat.Inverse(); ok {
-				localCamPos = inv.TransformPoint(cam.Pos)
-			}
-		}
 		localFrustum := math3d.FrustumFromMat4(cam.ViewProj().Mul(worldMat))
 		chunks := t.LOD.Update(localCamPos, &localFrustum)
 		for _, ch := range chunks {
@@ -727,4 +753,13 @@ func (r *Renderer) closeTerrains() error {
 		err = errors.Join(err, r.terrainLayout.Close())
 	}
 	return err
+}
+
+func mat4Finite(m math3d.Mat4) bool {
+	for _, v := range m {
+		if !isFinite32(v) {
+			return false
+		}
+	}
+	return true
 }

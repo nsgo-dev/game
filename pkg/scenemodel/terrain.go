@@ -96,6 +96,10 @@ func (t *Terrain) InvalidateWorldRect(minX, minZ, maxX, maxZ float32) {
 		t.InvalidateAll()
 		return
 	}
+	if !isFinite32(minX) || !isFinite32(minZ) || !isFinite32(maxX) || !isFinite32(maxZ) {
+		t.InvalidateAll()
+		return
+	}
 	if minX > maxX {
 		minX, maxX = maxX, minX
 	}
@@ -119,8 +123,14 @@ func (t *Terrain) InvalidateWorldRect(minX, minZ, maxX, maxZ float32) {
 		baseX := int32(math.Floor(float64(hm.Origin.X) / chunkWorld))
 		baseZ := int32(math.Floor(float64(hm.Origin.Z) / chunkWorld))
 		cx0 := max(0, min(c0/chunkCells, gridCols-1))
+		if c0 > 0 && c0%chunkCells == 0 && cx0 > 0 {
+			cx0--
+		}
 		cx1 := max(0, min(c1/chunkCells, gridCols-1))
 		cz0 := max(0, min(r0/chunkCells, gridRows-1))
+		if r0 > 0 && r0%chunkCells == 0 && cz0 > 0 {
+			cz0--
+		}
 		cz1 := max(0, min(r1/chunkCells, gridRows-1))
 		for cz := cz0; cz <= cz1; cz++ {
 			for cx := cx0; cx <= cx1; cx++ {
@@ -134,6 +144,11 @@ func (t *Terrain) InvalidateWorldRect(minX, minZ, maxX, maxZ float32) {
 	if t.Node != nil {
 		t.Node.SetLocalBounds(hm.Bounds())
 	}
+}
+
+func isFinite32(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 // SetSplatMaps replaces t.Material's RGBA splat map images in place and marks

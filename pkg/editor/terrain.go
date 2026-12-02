@@ -17,6 +17,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
 	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -330,7 +331,7 @@ func (c *terrainStrokeCmd) apply(undo bool) {
 		}
 	}
 	if c.ed != nil {
-		c.ed.syncEditedTerrainToScene3D(0, 0, 0, 0, true, len(c.heights) > 0, len(c.weights) > 0, len(c.densities) > 0)
+		c.ed.syncTerrainStateToScene3D(t, 0, 0, 0, 0, true, len(c.heights) > 0, len(c.weights) > 0, len(c.densities) > 0)
 	}
 }
 
@@ -621,9 +622,11 @@ func (e *Editor) OpenTerrainFile(yamlPath string) error {
 		return err
 	}
 	rootDir := filepath.Dir(yamlPath)
+	var relPath string
 	if e.Project != nil && e.ProjectPath != "" {
-		if _, ok := e.projectRel(yamlPath); ok {
+		if rel, ok := e.projectRel(yamlPath); ok {
 			rootDir = filepath.Dir(e.ProjectPath)
+			relPath = rel
 		}
 	}
 	fsys := os.DirFS(rootDir)
@@ -636,6 +639,7 @@ func (e *Editor) OpenTerrainFile(yamlPath string) error {
 	if err != nil {
 		return err
 	}
+	state.relPath = relPath
 	e.endTerrainStrokeForChange()
 	e.terrain = state
 	e.clampTerrainBrushIndices()
@@ -681,8 +685,10 @@ func (e *Editor) autoOpenSceneTerrain() bool {
 		return false
 	}
 	var target *sceneformat.ObjectDoc
-	if obj, _ := e.SelectedObject(); obj != nil && obj.Terrain != "" {
-		target = obj
+	if e.SelectedID != "" {
+		if obj, _ := e.FindResolvedObject(e.SelectedID); obj != nil && obj.Terrain != "" {
+			target = obj
+		}
 	}
 	if target == nil {
 		for li := range e.Doc.Layers {
@@ -701,7 +707,9 @@ func (e *Editor) autoOpenSceneTerrain() bool {
 	if target == nil {
 		return false
 	}
-	if e.terrain != nil && e.terrain.relPath == target.Terrain {
+	rootDir := e.scene3DFilesRoot()
+	sameRoot := e.terrain != nil && (e.terrain.rootDir == "" || rootDir == "" || e.terrain.rootDir == rootDir)
+	if e.terrain != nil && e.terrain.relPath == target.Terrain && sameRoot {
 		e.terrain.objectID = target.ID
 		return true
 	}
@@ -709,7 +717,6 @@ func (e *Editor) autoOpenSceneTerrain() bool {
 		return false
 	}
 
-	rootDir := e.scene3DFilesRoot()
 	var absPath string
 	if rootDir != "" {
 		absPath = filepath.Join(rootDir, filepath.FromSlash(target.Terrain))
@@ -745,6 +752,28 @@ func (e *Editor) autoOpenSceneTerrain() bool {
 	return false
 }
 
+// terrainStateMatchesSceneTerrain reports whether ts edits the same terrain
+// asset as bt without aliasing a different terrain file or another project that
+// happens to reuse the same object ID or relative path.
+func (e *Editor) terrainStateMatchesSceneTerrain(ts *terrainState, bt *scenemodel.Terrain) bool {
+	if ts == nil || ts.hm == nil || bt == nil {
+		return false
+	}
+	if bt.Heightmap == ts.hm {
+		return true
+	}
+	if ts.relPath != "" {
+		if bt.Path != ts.relPath {
+			return false
+		}
+		if curRoot := e.scene3DFilesRoot(); ts.rootDir != "" && curRoot != "" && ts.rootDir != curRoot {
+			return false
+		}
+		return true
+	}
+	return ts.objectID != "" && bt.Object == ts.objectID && bt.Path == ""
+}
+
 // isOpenTerrainInScene3D reports whether the currently open terrain is also
 // present in the active 3D scene build (and thus rendered by the GPU viewport).
 func (e *Editor) isOpenTerrainInScene3D() bool {
@@ -752,12 +781,7 @@ func (e *Editor) isOpenTerrainInScene3D() bool {
 		return false
 	}
 	for _, t := range e.s3d.built.TerrainList {
-		if t == nil {
-			continue
-		}
-		if (e.terrain.objectID != "" && t.Object == e.terrain.objectID) ||
-			(e.terrain.relPath != "" && t.Path == e.terrain.relPath) ||
-			(t.Heightmap == e.terrain.hm) {
+		if e.terrainStateMatchesSceneTerrain(e.terrain, t) {
 			return true
 		}
 	}
@@ -771,7 +795,7 @@ func (e *Editor) activeTerrainWorldMatrix() math3d.Mat4 {
 		return math3d.Mat4Identity()
 	}
 	if e.terrain.objectID != "" {
-		if bt := e.s3d.built.Terrains[e.terrain.objectID]; bt != nil && bt.Node != nil {
+		if bt := e.s3d.built.Terrains[e.terrain.objectID]; bt != nil && bt.Node != nil && e.terrainStateMatchesSceneTerrain(e.terrain, bt) {
 			return bt.Node.WorldMatrix()
 		}
 	}
@@ -779,7 +803,7 @@ func (e *Editor) activeTerrainWorldMatrix() math3d.Mat4 {
 		if bt == nil || bt.Node == nil {
 			continue
 		}
-		if (e.terrain.relPath != "" && bt.Path == e.terrain.relPath) || bt.Heightmap == e.terrain.hm {
+		if e.terrainStateMatchesSceneTerrain(e.terrain, bt) {
 			return bt.Node.WorldMatrix()
 		}
 	}
@@ -787,29 +811,34 @@ func (e *Editor) activeTerrainWorldMatrix() math3d.Mat4 {
 }
 
 // syncEditedTerrainToScene3D propagates heightmap, splat map, and foliage
-// density edits made by terrain brushes (or Undo/Redo/Cancel) directly into
-// matching scenemodel.Terrain instances so the GPU viewport updates modified
-// chunks and splats on the next frame without rebuilding or reopening the scene.
+// density edits made by terrain brushes (or Cancel) on the currently open
+// terrain into matching scenemodel.Terrain instances.
 func (e *Editor) syncEditedTerrainToScene3D(minX, minZ, maxX, maxZ float32, fullBounds, heightChanged, splatChanged, foliageChanged bool) {
-	if !e.TerrainOpen() || e.s3d.built == nil || len(e.s3d.built.TerrainList) == 0 {
+	if !e.TerrainOpen() {
+		return
+	}
+	e.syncTerrainStateToScene3D(e.terrain, minX, minZ, maxX, maxZ, fullBounds, heightChanged, splatChanged, foliageChanged)
+}
+
+// syncTerrainStateToScene3D propagates heightmap, splat map, and foliage
+// density edits from ts directly into matching scenemodel.Terrain instances so
+// the GPU viewport updates modified chunks and splats on the next frame without
+// rebuilding or reopening the scene (including Undo/Redo after switching or
+// closing the terrain editor).
+func (e *Editor) syncTerrainStateToScene3D(ts *terrainState, minX, minZ, maxX, maxZ float32, fullBounds, heightChanged, splatChanged, foliageChanged bool) {
+	if e == nil || ts == nil || ts.hm == nil || e.s3d.built == nil || len(e.s3d.built.TerrainList) == 0 {
 		return
 	}
 	var s0, s1 *image.NRGBA
-	if splatChanged {
-		s0, s1 = e.TerrainSplatMaps()
+	if splatChanged && ts.hm.Splat != nil {
+		s0, s1 = ts.hm.Splat.SplatImages()
 	}
 	for _, bt := range e.s3d.built.TerrainList {
-		if bt == nil {
+		if !e.terrainStateMatchesSceneTerrain(ts, bt) {
 			continue
 		}
-		matches := (e.terrain.objectID != "" && bt.Object == e.terrain.objectID) ||
-			(e.terrain.relPath != "" && bt.Path == e.terrain.relPath) ||
-			bt.Heightmap == e.terrain.hm
-		if !matches {
-			continue
-		}
-		if bt.Heightmap != e.terrain.hm {
-			bt.Heightmap = e.terrain.hm
+		if bt.Heightmap != ts.hm {
+			bt.Heightmap = ts.hm
 			bt.LOD = bt.Doc.BuildLOD(bt.Heightmap)
 			if bt.Node != nil {
 				bt.Node.SetCollider(&terrainCollider{hm: bt.Heightmap})

@@ -852,6 +852,54 @@ layers:
 	if redShifted < 40 {
 		t.Fatalf("expected live sculpt+splat update to turn center redrock, only %d pixels changed", redShifted)
 	}
+
+	// Regression: replacing tr.LOD in place restarts chunk revisions at 1; Renderer must
+	// drop cached chunk GPU buffers instead of aliasing stale revisions.
+	raisedHM := world3d.NewHeightmap(17, 17, 1, 8)
+	raisedHM.Origin = math3d.Vec3{X: -8, Y: 0, Z: -8}
+	for i := range raisedHM.Heights {
+		raisedHM.Heights[i] = 0.75
+	}
+	tr.Heightmap = raisedHM
+	tr.LOD = tr.Doc.BuildLOD(raisedHM)
+	tr.InvalidateAll()
+	afterLODSwap := renderFrame()
+	swapChanged := 0
+	for y := range h {
+		for x := range w {
+			a := after.RGBAAt(x, y)
+			b := afterLODSwap.RGBAAt(x, y)
+			if absInt(int(a.R)-int(b.R))+absInt(int(a.G)-int(b.G))+absInt(int(a.B)-int(b.B)) > 20 {
+				swapChanged++
+			}
+		}
+	}
+	if swapChanged < 100 {
+		t.Fatalf("expected replacing Terrain.LOD to refresh cached GPU chunk meshes, only %d pixels changed", swapChanged)
+	}
+
+	// Regression: InvalidateWorldRect on a vertex immediately past a chunk border (c = chunkCells+1 -> c0 = chunkCells)
+	// must also invalidate the neighboring chunk that shares vertex c0 for central-difference normals,
+	// and non-finite bounds must not panic.
+	chunksBefore := tr.LOD.Update(cam.Pos, nil)
+	revBefore := make(map[world3d.ChunkCoord]uint64, len(chunksBefore))
+	for _, ch := range chunksBefore {
+		revBefore[ch.Coord] = ch.Revision
+	}
+	// chunkCells=8, origin=-8, cellSize=1 -> col 8 is at x=0, col 9 is at x=1.
+	tr.InvalidateWorldRect(1.0, 1.0, 1.0, 1.0)
+	chunksAfter := tr.LOD.Update(cam.Pos, nil)
+	for _, ch := range chunksAfter {
+		if ch.Revision <= revBefore[ch.Coord] {
+			t.Fatalf("chunk %+v revision did not advance after border-adjacent InvalidateWorldRect (%d -> %d)", ch.Coord, revBefore[ch.Coord], ch.Revision)
+		}
+	}
+	tr.InvalidateWorldRect(float32(math.NaN()), 0, float32(math.Inf(1)), 0)
+
+	// Regression: degenerate zero-scale terrain node must skip cleanly without error or panic.
+	tr.Node.Local.Scale = math3d.Vec3{X: 0, Y: 1, Z: 1}
+	tr.Node.MarkDirty()
+	_ = renderFrame()
 }
 
 func absInt(v int) int {

@@ -496,6 +496,9 @@ func (e *Editor) SetObjectModel(id, model string) error {
 					if resolved.Mesh != "" {
 						return fmt.Errorf("editor: object %q draws mesh %q; it cannot also draw model %q", id, resolved.Mesh, model)
 					}
+					if resolved.Terrain != "" {
+						return fmt.Errorf("editor: object %q draws terrain %q; it cannot also draw model %q", id, resolved.Terrain, model)
+					}
 					if _, _, err := e.buildModel3D(m); err != nil {
 						return fmt.Errorf("editor: load model %q: %w", model, err)
 					}
@@ -520,6 +523,9 @@ func (e *Editor) SetObjectModel(id, model string) error {
 		}
 		if obj.Mesh != "" {
 			return fmt.Errorf("editor: object %q draws mesh %q; it cannot also draw model %q", id, obj.Mesh, model)
+		}
+		if obj.Terrain != "" {
+			return fmt.Errorf("editor: object %q draws terrain %q; it cannot also draw model %q", id, obj.Terrain, model)
 		}
 		if _, _, err := e.buildModel3D(m); err != nil {
 			return fmt.Errorf("editor: load model %q: %w", model, err)

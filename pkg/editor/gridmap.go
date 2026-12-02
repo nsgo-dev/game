@@ -1777,6 +1777,9 @@ func (e *Editor) SetObjectGridMap(id, gridMapPath string) error {
 					if resolved.Model != "" {
 						return fmt.Errorf("editor: object %q draws model %q; it cannot also draw gridMap %q", id, resolved.Model, gridMapPath)
 					}
+					if resolved.Terrain != "" {
+						return fmt.Errorf("editor: object %q draws terrain %q; it cannot also draw gridMap %q", id, resolved.Terrain, gridMapPath)
+					}
 				}
 				ov.GridMap = sceneformat.String(gridMapPath)
 				return nil
@@ -1793,6 +1796,9 @@ func (e *Editor) SetObjectGridMap(id, gridMapPath string) error {
 		}
 		if obj.Model != "" {
 			return fmt.Errorf("editor: object %q draws model %q; it cannot also draw gridMap %q", id, obj.Model, gridMapPath)
+		}
+		if obj.Terrain != "" {
+			return fmt.Errorf("editor: object %q draws terrain %q; it cannot also draw gridMap %q", id, obj.Terrain, gridMapPath)
 		}
 	}
 	e.History.Execute(&gridMapObjectCmd{

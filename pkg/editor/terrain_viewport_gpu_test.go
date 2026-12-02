@@ -324,8 +324,11 @@ func TestEditorViewport3DTerrainSculptLiveUpdate(t *testing.T) {
 	}
 
 	// Undo both strokes and confirm the GPU viewport returns to the before state without rebuilding.
-	if !ed.Undo() || !ed.Undo() {
-		t.Fatal("expected Undo of paint and sculpt strokes to succeed")
+	if !ed.Undo() {
+		t.Fatal("expected Undo of paint stroke to succeed")
+	}
+	if !ed.Undo() {
+		t.Fatal("expected Undo of sculpt stroke to succeed")
 	}
 	drewAfterUndo, undoImg := vp.frame()
 	if !drewAfterUndo {
@@ -351,6 +354,86 @@ func TestEditorViewport3DTerrainSculptLiveUpdate(t *testing.T) {
 	// Optional high-resolution before/after screenshot capture for docs/screenshots/scene3d-terrain/.
 	if outDir := os.Getenv("CAPTURE_TERRAIN_VIEWPORT_SCREENSHOTS"); outDir != "" {
 		captureHiResTerrainScreenshots(t, outDir)
+	}
+}
+
+// TestEditorViewport3DTerrainUndoAfterCloseAndExclusivity verifies that:
+// 1. Undoing/redoing a sculpt stroke still refreshes the GPU viewport even after CloseTerrain().
+// 2. SetObjectGridMap and SetObjectModel refuse setting competing 3D geometry on a terrain object.
+// 3. terrainStateMatchesSceneTerrain does not alias a different terrain path sharing the same object ID.
+func TestEditorViewport3DTerrainUndoAfterCloseAndExclusivity(t *testing.T) {
+	_, ed := setupTerrainSceneProject(t)
+
+	if err := ed.SetObjectGridMap("ground", "worlds/other.gridmap.yaml"); err == nil {
+		t.Fatal("expected SetObjectGridMap to refuse terrain object")
+	}
+	if err := ed.SetObjectModel("ground", "models/tree.glb"); err == nil {
+		t.Fatal("expected SetObjectModel to refuse terrain object")
+	}
+
+	vp := newSoftwareViewport(t, ed)
+	drew, beforeImg := vp.frame()
+	if !drew {
+		t.Fatal("expected initial GPU viewport frame to draw")
+	}
+
+	if !ed.SelectObject("ground") {
+		t.Fatal("SelectObject(ground) failed")
+	}
+	ed.SetTerrainBrush(TerrainBrush{
+		Mode:     TerrainBrushRaise,
+		Radius:   3.2,
+		Strength: 1.0,
+		Falloff:  TerrainFalloffSmooth,
+	})
+	if !ed.BeginTerrainStroke(0, 0) {
+		t.Fatal("BeginTerrainStroke failed")
+	}
+	for range 10 {
+		ed.ContinueTerrainStroke(0.1, 0.1)
+	}
+	if !ed.EndTerrainStroke() {
+		t.Fatal("EndTerrainStroke failed")
+	}
+	_, sculptedImg := vp.frame()
+
+	// Close the terrain editor panel before pressing Undo: Undo must still sync the scene terrain.
+	ed.CloseTerrain()
+	if !ed.Undo() {
+		t.Fatal("expected Undo after CloseTerrain to succeed")
+	}
+	_, afterUndoImg := vp.frame()
+
+	sculptDiff, undoDiff := 0, 0
+	for y := range gpuViewHeight {
+		for x := range gpuViewWidth {
+			a := beforeImg.RGBAAt(x, y)
+			s := sculptedImg.RGBAAt(x, y)
+			u := afterUndoImg.RGBAAt(x, y)
+			if absDiffU8(a.R, s.R)+absDiffU8(a.G, s.G)+absDiffU8(a.B, s.B) > 20 {
+				sculptDiff++
+			}
+			if absDiffU8(a.R, u.R)+absDiffU8(a.G, u.G)+absDiffU8(a.B, u.B) > 6 {
+				undoDiff++
+			}
+		}
+	}
+	if sculptDiff < 100 {
+		t.Fatalf("expected sculpt stroke to change pixels, got %d", sculptDiff)
+	}
+	if undoDiff > 0 {
+		t.Fatalf("expected Undo after CloseTerrain to restore GPU viewport, %d pixels still differed", undoDiff)
+	}
+
+	// Verify terrainStateMatchesSceneTerrain does not match a different terrain path sharing the same object ID.
+	other := &scenemodel.Terrain{Object: "ground", Path: "worlds/desert.terrain.yaml"}
+	ts := &terrainState{
+		hm:       world3d.NewHeightmap(2, 2, 1, 1),
+		objectID: "ground",
+		relPath:  "worlds/island.terrain.yaml",
+	}
+	if ed.terrainStateMatchesSceneTerrain(ts, other) {
+		t.Fatal("terrainStateMatchesSceneTerrain matched different terrain path sharing the same object ID")
 	}
 }
 
