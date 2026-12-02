@@ -1,6 +1,6 @@
 name: Pull request triage
 
-# Labels, title check and size for every pull request, forks included.
+# Labels and title check for every pull request, forks included.
 #
 # pull_request_target runs with a write token so that fork pull requests can be labelled, and in exchange it must never check out or execute the pull request's code. None of these jobs checks anything out: the labeler reads .github/labeler.yml from the base branch through the API, and the title only ever reaches a script through the environment, never through ${{ }} interpolation.
 
@@ -9,7 +9,7 @@ on:
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
 concurrency:
-  # Editing the body or title does not cancel the path and size checks of a new commit; a newer event of the same kind still replaces the older run.
+  # Editing the body or title does not cancel the path label check of a new commit; a newer event of the same kind still replaces the older run.
   group: pr-triage-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && 'edited' || 'head' }}
   cancel-in-progress: true
 
@@ -78,7 +78,7 @@ jobs:
             }
 
             // Keep exactly one type label in step with the title, so retitling feat -> fix does not leave "enhancement" behind. "breaking" is added when the title carries "!" and left alone when absent so check.yml's api job (or a maintainer) can apply it without triage stripping it.
-            // Live labels, not the payload's: see the size job below.
+            // Read the labels now rather than from the event payload: a re-run replays the original payload, whose labels may already be gone, and removing a missing label fails with 404.
             const live = await github.paginate(github.rest.issues.listLabelsOnIssue, { owner, repo, issue_number, per_page: 100 });
             const current = new Set(live.map((l) => l.name));
             const wanted = new Set();
@@ -95,34 +95,3 @@ jobs:
               await github.rest.issues.addLabels({ owner, repo, issue_number, labels: add });
             }
 
-  size:
-    name: Size label
-    if: github.event.action != 'edited'
-    runs-on: depot-ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            // Lock files and checksums are left out of the count: a one-line dependency bump that rewrites go.sum or bun.lock is still a small review.
-            const ignored = [/(^|\/)go\.sum$/, /(^|\/)go\.work\.sum$/, /(^|\/)bun\.lock$/];
-            const sizes = [['size/XS', 10], ['size/S', 100], ['size/M', 500], ['size/L', 1000], ['size/XL', Infinity]];
-            const { owner, repo } = context.repo;
-            const pull_number = context.payload.pull_request.number;
-
-            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number, per_page: 100 });
-            const changed = files
-              .filter((f) => !ignored.some((re) => re.test(f.filename)))
-              .reduce((sum, f) => sum + f.additions + f.deletions, 0);
-            const label = sizes.find(([, limit]) => changed < limit)[0];
-            core.info(`${changed} changed lines -> ${label}`);
-
-            // Read the labels now rather than from the event payload: a re-run replays the original payload, whose labels may already be gone, and removing a missing label fails with 404.
-            const live = await github.paginate(github.rest.issues.listLabelsOnIssue, { owner, repo, issue_number: pull_number, per_page: 100 });
-            const current = live.map((l) => l.name);
-            for (const name of current.filter((n) => n.startsWith('size/') && n !== label)) {
-              await github.rest.issues.removeLabel({ owner, repo, issue_number: pull_number, name });
-            }
-            if (!current.includes(label)) {
-              await github.rest.issues.addLabels({ owner, repo, issue_number: pull_number, labels: [label] });
-            }

@@ -1,30 +1,4 @@
-# Path labels for pull requests, applied by pr-triage.yml. A pull request gets at most one label per coarse area of the repository it touches, so its label row says where a change lands at a glance. There are no per-package labels: the Conventional Commit scope in the title already names the packages, and with 100 pkg/<name> labels a wide pull request carried a dozen of them. documentation, area/agents and area/skill are not applied either, because nearly every pull request updates docs, notes and the skill, so they told pull requests apart from nothing. internal/repocheck/catalog_test.go (TestLabelerKeepsCoarseAreas) fails if a label outside this set is added. The labels themselves still exist for issues.
-
-area/examples:
-  - changed-files:
-      - any-glob-to-any-file:
-          - examples/**
-
-area/template:
-  - changed-files:
-      - any-glob-to-any-file:
-          - template/**
-
-area/website:
-  - changed-files:
-      - any-glob-to-any-file:
-          - website/**
-
-area/tools:
-  - changed-files:
-      - any-glob-to-any-file:
-          - tools/**
-          - benchmarks/**
-
-area/ci:
-  - changed-files:
-      - any-glob-to-any-file:
-          - .github/**
+# Path labels for pull requests, applied by pr-triage.yml. The only path label is dependencies, which marks the few pull requests that change a go.mod, go.sum, go.work or package.json. Otherwise a pull request carries only labels a person acts on: its type from the title (enhancement, bug), breaking, conflict and skip-changelog. Per-package (pkg/<name>), area (area/*), documentation and size labels were dropped because nearly every pull request matched them, so they told nothing apart, and the title's Conventional Commit scope already names the packages. internal/repocheck/catalog_test.go (TestLabelerKeepsCoarseAreas) fails if another path label is added. The labels themselves still exist for issues.
 
 dependencies:
   - changed-files:

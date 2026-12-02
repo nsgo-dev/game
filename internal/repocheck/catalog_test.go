@@ -149,7 +149,7 @@ func indexImportPaths(t *testing.T, lang string) []string {
 	return paths
 }
 
-// TestLabelerKeepsCoarseAreas checks that .github/labeler.yml applies only the coarse area labels, so a pull request's label row stays short. Per-package labels were dropped because the title's Conventional Commit scope already names the packages, and documentation, area/agents and area/skill because nearly every pull request touches what they match.
+// TestLabelerKeepsCoarseAreas checks that .github/labeler.yml applies only the dependencies label, so a pull request's label row stays short. Per-package and area labels were dropped because nearly every pull request matched them and the title's Conventional Commit scope already names the packages.
 func TestLabelerKeepsCoarseAreas(t *testing.T) {
 	data, err := os.ReadFile(".github/labeler.yml")
 	if err != nil {
@@ -159,10 +159,10 @@ func TestLabelerKeepsCoarseAreas(t *testing.T) {
 	if err := yaml.Unmarshal(data, &rules); err != nil {
 		t.Fatalf(".github/labeler.yml: %v", err)
 	}
-	want := []string{"area/ci", "area/examples", "area/template", "area/tools", "area/website", "dependencies"}
+	want := []string{"dependencies"}
 	got := slices.Sorted(maps.Keys(rules))
 	if !slices.Equal(got, want) {
-		t.Errorf(".github/labeler.yml applies %q, want only the coarse areas %q", got, want)
+		t.Errorf(".github/labeler.yml applies %q, want only %q", got, want)
 	}
 	for label, rs := range rules {
 		globs := 0
