@@ -41,7 +41,10 @@ func TestHandoffHelperProcess(t *testing.T) {
 	case "fail-exit":
 		os.Exit(1)
 	case "hang":
-		select {}
+		// Keep a timer live so the helper remains blocked until Upgrade
+		// reaches its context deadline. An empty select triggers Go's
+		// all-goroutines-asleep deadlock detector and exits early.
+		time.Sleep(10 * time.Second)
 	case "close-ready-no-msg":
 		if raw := os.Getenv("NSGO_HANDOFF_READY_FD"); raw != "" {
 			if fd, err := strconv.Atoi(raw); err == nil {
