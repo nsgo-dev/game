@@ -202,7 +202,7 @@ go tool nsgo build -channel store -target macos,windows,linux,ios,android
 
 - 在小程序目标（`miniprogram_*`）上，分包资源组会移至 `subpackages/<name>/resources/`，并按确定顺序将分包声明合并写入 `app.json` 或 `game.json`（保留 NSGo 自带的 `nsgo-app` 模块分包）。
 - 在不支持分包的 Web、桌面端和移动端目标上，`subpackages` 会折叠回主包，一份 `game.yaml` 即可服务全部平台。
-- 列入 `remote` 的资源组会从构建包中移除，并连同内容哈希文件名和规范 `remote.yaml` 清单导出到 `<output>/remote/<target>/`，供 CDN 分发与运行时 `assets.WithRemote` 加载。
+- 列入 `remote` 的资源组会从构建包中移除，并连同内容哈希文件名和规范 `remote.yaml` 清单导出到 `<output>/remote/<target>/`，供 CDN 分发与运行时 `pkg/assets/remote` 的 `remote.With` 加载。
 - 若主包或总包体积超过 `caps.main` 或 `caps.total`，`game release` 会失败并输出超限字节数以及每个包中最大的文件列表。YAML 格式与运行时 `SubpackageHost` 加载见[资源交付](project.md#资源交付)与[资源](assets.md#按导出预设交付)。
 
 ## 示例游戏下载

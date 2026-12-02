@@ -174,6 +174,9 @@ func (g *Group) SetFS(fsys fs.FS) *Group {
 // DLCManager.FetchGroup uses MountFS so a mounted pack stays open across
 // Release/Load cycles and is released once replaced or disposed.
 func (g *Group) MountFS(fsys fs.FS) *Group {
+	if g == nil {
+		return nil
+	}
 	if sameFS(g.fs, fsys) {
 		if c, ok := fsys.(io.Closer); ok {
 			g.ownedFS = c
@@ -359,9 +362,9 @@ func (g *Group) releaseSpecValue(name string) {
 }
 
 // Progress returns loading progress in [0, 1], weighted by expected byte sizes
-// when available (from WithSizes or RemoteManifest) and falling back to item
-// counts for items without a known size. Read in a reactive computation, it
-// subscribes to progress updates.
+// when available (from WithSizes or a RemoteLoader such as remote.Manifest)
+// and falling back to item counts for items without a known size. Read in a
+// reactive computation, it subscribes to progress updates.
 func (g *Group) Progress() float64 { return g.progressSig.Get() }
 
 // BytesLoaded returns how many known asset bytes in the group have loaded so
@@ -369,8 +372,9 @@ func (g *Group) Progress() float64 { return g.progressSig.Get() }
 func (g *Group) BytesLoaded() int64 { return g.bytesLoadedSig.Get() }
 
 // BytesTotal returns the total expected byte size of sized assets in the group
-// (from WithSizes or RemoteManifest), or 0 when no expected sizes are known.
-// Read in a reactive computation, it subscribes to updates.
+// (from WithSizes or a RemoteLoader such as remote.Manifest), or 0 when no
+// expected sizes are known. Read in a reactive computation, it subscribes to
+// updates.
 func (g *Group) BytesTotal() int64 { return g.bytesTotalSig.Get() }
 
 // Loaded returns how many assets in the group have finished loading. Read in a

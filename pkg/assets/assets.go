@@ -233,6 +233,9 @@ func (m *Manager) Post(fn func(), onDisposed func()) {
 		}
 		return
 	}
+	if fn == nil {
+		fn = func() {}
+	}
 	m.postWithCleanup(onDisposed, fn)
 }
 

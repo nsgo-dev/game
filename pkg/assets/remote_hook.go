@@ -2,6 +2,7 @@ package assets
 
 import (
 	"context"
+	"reflect"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -40,6 +41,17 @@ type RemoteLoader interface {
 // remote.With(remote.Options{...}) instead.
 func WithRemoteLoader(loader RemoteLoader) Option {
 	return func(m *Manager) {
+		if m == nil {
+			return
+		}
+		if loader == nil {
+			m.remote = nil
+			return
+		}
+		if v := reflect.ValueOf(loader); v.Kind() == reflect.Pointer && v.IsNil() {
+			m.remote = nil
+			return
+		}
 		m.remote = loader
 	}
 }

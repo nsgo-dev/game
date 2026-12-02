@@ -155,4 +155,161 @@ func TestRemote503RetriesWithDefaultGroupRetryPolicy(t *testing.T) {
 			t.Fatalf("HTTP hits for 404 = %d, want 1", got)
 		}
 	})
+
+	t.Run("429 retries and recovers", func(t *testing.T) {
+		payload := []byte("rate-limit-recovered")
+		entry := makeRemoteEntry("asset:rate.bin", "rate.bin", payload)
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hits.Add(1) == 1 {
+				http.Error(w, "slow down", http.StatusTooManyRequests)
+				return
+			}
+			_, _ = w.Write(payload)
+		}))
+		defer srv.Close()
+
+		manifest := &remote.Manifest{
+			Version: remote.ManifestVersion,
+			Base:    srv.URL + "/",
+			Files:   []remote.Entry{entry},
+		}
+
+		var group *assets.Group
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			mgr := assets.NewManager(cx,
+				assets.WithRetry(2, 5*time.Millisecond),
+				remote.With(remote.Options{Manifest: manifest}),
+			)
+			group = mgr.Group("cdn").AddBytes("rate", entry.URI)
+			mgr.LoadGroup("cdn", nil)
+			return core.View{}
+		})
+
+		app.WaitUntil(2*time.Second, func() bool { return group.Done() })
+		if got := hits.Load(); got != 2 {
+			t.Fatalf("HTTP hits for 429 = %d, want 2", got)
+		}
+	})
+
+	t.Run("403 does not retry", func(t *testing.T) {
+		payload := []byte("forbidden")
+		entry := makeRemoteEntry("asset:forbidden.bin", "forbidden.bin", payload)
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			http.Error(w, "forbidden", http.StatusForbidden)
+		}))
+		defer srv.Close()
+
+		manifest := &remote.Manifest{
+			Version: remote.ManifestVersion,
+			Base:    srv.URL + "/",
+			Files:   []remote.Entry{entry},
+		}
+
+		var done atomic.Bool
+		var loadErr error
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			mgr := assets.NewManager(cx,
+				assets.WithRetry(2, 5*time.Millisecond),
+				remote.With(remote.Options{Manifest: manifest}),
+			)
+			mgr.Group("cdn").AddBytes("forbidden", entry.URI)
+			mgr.LoadGroup("cdn", func(err error) {
+				loadErr = err
+				done.Store(true)
+			})
+			return core.View{}
+		})
+
+		app.WaitUntil(2*time.Second, func() bool { return done.Load() })
+		if loadErr == nil {
+			t.Fatal("expected error for HTTP 403, got nil")
+		}
+		if got := hits.Load(); got != 1 {
+			t.Fatalf("HTTP hits for 403 = %d, want 1", got)
+		}
+	})
+
+	t.Run("hash mismatch does not retry through group retry loop", func(t *testing.T) {
+		payload := []byte("expected-payload")
+		tampered := []byte("tampered-payload") // same length as payload
+		entry := makeRemoteEntry("asset:tampered.bin", "tampered.bin", payload)
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write(tampered)
+		}))
+		defer srv.Close()
+
+		manifest := &remote.Manifest{
+			Version: remote.ManifestVersion,
+			Base:    srv.URL + "/",
+			Files:   []remote.Entry{entry},
+		}
+
+		var done atomic.Bool
+		var loadErr error
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			mgr := assets.NewManager(cx,
+				assets.WithRetry(2, 5*time.Millisecond),
+				remote.With(remote.Options{Manifest: manifest}),
+			)
+			mgr.Group("cdn").AddBytes("tampered", entry.URI)
+			mgr.LoadGroup("cdn", func(err error) {
+				loadErr = err
+				done.Store(true)
+			})
+			return core.View{}
+		})
+
+		app.WaitUntil(2*time.Second, func() bool { return done.Load() })
+		if loadErr == nil {
+			t.Fatal("expected hash mismatch error, got nil")
+		}
+		if got := hits.Load(); got != 1 {
+			t.Fatalf("HTTP hits for hash mismatch = %d, want 1", got)
+		}
+	})
+
+	t.Run("size mismatch does not retry through group retry loop", func(t *testing.T) {
+		payload := []byte("expected-payload")
+		entry := makeRemoteEntry("asset:wrongsize.bin", "wrongsize.bin", payload)
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			_, _ = w.Write([]byte("short"))
+		}))
+		defer srv.Close()
+
+		manifest := &remote.Manifest{
+			Version: remote.ManifestVersion,
+			Base:    srv.URL + "/",
+			Files:   []remote.Entry{entry},
+		}
+
+		var done atomic.Bool
+		var loadErr error
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			mgr := assets.NewManager(cx,
+				assets.WithRetry(2, 5*time.Millisecond),
+				remote.With(remote.Options{Manifest: manifest}),
+			)
+			mgr.Group("cdn").AddBytes("wrongsize", entry.URI)
+			mgr.LoadGroup("cdn", func(err error) {
+				loadErr = err
+				done.Store(true)
+			})
+			return core.View{}
+		})
+
+		app.WaitUntil(2*time.Second, func() bool { return done.Load() })
+		if loadErr == nil {
+			t.Fatal("expected size mismatch error, got nil")
+		}
+		if got := hits.Load(); got != 1 {
+			t.Fatalf("HTTP hits for size mismatch = %d, want 1", got)
+		}
+	})
 }
