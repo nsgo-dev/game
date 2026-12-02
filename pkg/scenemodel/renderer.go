@@ -1601,10 +1601,9 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 		if r.lmLightBuf != nil {
 			lmRig := lights
 			if useSceneShadows {
-				lmRig = r.built.DynamicLightRig()
-			} else {
-				lmRig.Ambient = render3d.AmbientLight{}
+				lmRig = r.built.lightRigNear(cam.Pos, true)
 			}
+			lmRig.Ambient = render3d.AmbientLight{}
 			if err := r.lmLightBuf.Update(r.dev, lmRig); err != nil {
 				return render3d.RenderStats{}, fmt.Errorf("scenemodel: lightmap lights: %w", err)
 			}

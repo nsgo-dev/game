@@ -112,3 +112,112 @@ func TestUV2UnwrapSharedVertexCubeSplitsSeams(t *testing.T) {
 	}
 	assertNoChartOverlapAndPadding(t, "shared-cube", res, 2)
 }
+
+func TestBakeValidationBoundsPathConfinementAndNonSquareSamples(t *testing.T) {
+	quad := render3d.Mesh{
+		Positions: []math3d.Vec3{{X: -1, Y: 0, Z: 1}, {X: 1, Y: 0, Z: 1}, {X: 1, Y: 0, Z: -1}, {X: -1, Y: 0, Z: -1}},
+		Normals:   []math3d.Vec3{{Y: 1}, {Y: 1}, {Y: 1}, {Y: 1}},
+		UV2s:      []math3d.Vec2{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}},
+		Indices:   []uint32{0, 1, 2, 0, 2, 3},
+	}
+	scene := &lightbake.Scene{
+		Meshes: []lightbake.StaticMesh{{
+			Object:   "floor",
+			Mesh:     quad,
+			World:    math3d.Mat4Identity(),
+			Material: lightbake.Material{BaseColor: math3d.Vec3One(), Roughness: 1},
+			HasUV2:   true,
+		}},
+		Sky: lightbake.Sky{Enabled: true, SolidColor: math3d.Vec3One(), Intensity: 1},
+	}
+
+	nan32 := float32(math.NaN())
+	inf32 := float32(math.Inf(1))
+	badOpts := []struct {
+		name string
+		mod  func(*lightbake.Options)
+	}{
+		{"nan_tpu", func(o *lightbake.Options) { o.TexelsPerUnit = nan32 }},
+		{"inf_tpu", func(o *lightbake.Options) { o.TexelsPerUnit = inf32 }},
+		{"nan_ao_radius", func(o *lightbake.Options) { o.AORadius = nan32 }},
+		{"nan_ao_strength", func(o *lightbake.Options) { o.AOStrength = nan32 }},
+		{"neg_ao_samples", func(o *lightbake.Options) { o.AOSamples = -1 }},
+		{"nan_rgbm", func(o *lightbake.Options) { o.RGBMMaxRange = nan32 }},
+		{"neg_denoise_iters", func(o *lightbake.Options) { o.DenoiseIterations = -1 }},
+		{"huge_denoise_iters", func(o *lightbake.Options) { o.DenoiseIterations = 32 }},
+		{"huge_dilation", func(o *lightbake.Options) { o.Dilation = 500 }},
+		{"huge_samples", func(o *lightbake.Options) { o.Samples = 1 << 20 }},
+		{"huge_bounces", func(o *lightbake.Options) { o.Bounces = 64 }},
+		{"overflow_probe_counts", func(o *lightbake.Options) { o.ProbeCounts = [3]int{1000, 1000, 1000} }},
+	}
+	for _, tc := range badOpts {
+		opts := lightbake.DefaultOptions()
+		opts.Resolution = 16
+		opts.Samples = 4
+		tc.mod(&opts)
+		if _, err := lightbake.Bake(scene, opts); err == nil {
+			t.Errorf("Bake(%s): expected error, got nil", tc.name)
+		}
+	}
+
+	// Invalid mesh with HasUV2=true must fail validation cleanly instead of panicking.
+	badMeshScene := &lightbake.Scene{
+		Meshes: []lightbake.StaticMesh{{
+			Object: "bad",
+			Mesh: render3d.Mesh{
+				Positions: []math3d.Vec3{{}, {X: 1}, {Y: 1}},
+				UV2s:      []math3d.Vec2{{}, {X: 1}, {Y: 1}},
+				Indices:   []uint32{0, 1, 99},
+			},
+			HasUV2: true,
+		}},
+	}
+	opts := lightbake.DefaultOptions()
+	opts.Resolution = 16
+	opts.Samples = 4
+	if _, err := lightbake.Bake(badMeshScene, opts); err == nil {
+		t.Error("expected error for out-of-range mesh index with HasUV2=true")
+	}
+
+	// Non-finite world transform in UnwrapMesh must fail cleanly.
+	nanWorld := math3d.Mat4Identity()
+	nanWorld[12] = nan32
+	if _, err := lightbake.UnwrapMesh(quad, nanWorld, 8, 2, 64); err == nil {
+		t.Error("expected error for NaN world transform in UnwrapMesh")
+	}
+
+	// Non-square sample count (Samples=10) must be unbiased on a uniform sky and deterministic across worker counts.
+	nsOpts := lightbake.Options{
+		Resolution:    32,
+		TexelsPerUnit: 8,
+		Padding:       2,
+		Samples:       10,
+		Bounces:       1,
+		Denoise:       lightbake.DenoiseNone,
+		Dilation:      1,
+		Seed:          17,
+		Workers:       4,
+	}
+	res4, err := lightbake.Bake(scene, nsOpts)
+	if err != nil {
+		t.Fatalf("Bake non-square samples (4 workers): %v", err)
+	}
+	nsOpts1 := nsOpts
+	nsOpts1.Workers = 1
+	res1, err := lightbake.Bake(scene, nsOpts1)
+	if err != nil {
+		t.Fatalf("Bake non-square samples (1 worker): %v", err)
+	}
+	if !slices.Equal(res4.Atlases[0].Irradiance, res1.Atlases[0].Irradiance) {
+		t.Fatal("non-square sample bake is not deterministic across worker counts")
+	}
+	// Uniform white sky (L=1) over open horizontal quad must yield irradiance/pi == (1, 1, 1).
+	bo := res4.Objects[0]
+	a := &res4.Atlases[bo.AtlasIndex]
+	cx := int((0.5*bo.Scale[0] + bo.Offset[0]) * float32(a.Width))
+	cy := int((0.5*bo.Scale[1] + bo.Offset[1]) * float32(a.Height))
+	got := a.Irradiance[cy*a.Width+cx]
+	if math.Abs(float64(got.X-1)) > 1e-3 || math.Abs(float64(got.Y-1)) > 1e-3 || math.Abs(float64(got.Z-1)) > 1e-3 {
+		t.Errorf("open sky irradiance with Samples=10 = %v, want (1, 1, 1)", got)
+	}
+}

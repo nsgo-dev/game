@@ -6,11 +6,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -349,5 +351,99 @@ layers:
 	// Magenta baked lightmap (0.9, 0.2, 0.8) with zero scene lights: R and B should both be bright, G much lower.
 	if c.R < 180 || c.B < 170 || c.G >= c.R-40 {
 		t.Errorf("glTF MOZ_lightmap center pixel = %v, want bright magenta", c)
+	}
+}
+
+// TestLightmappedStaticPartWithKTX2MaterialUploadsAndDraws verifies that a lightmapped static part
+// whose material references a KTX2 base-color texture uploads via LoadKTX2 without error and renders cleanly.
+func TestLightmappedStaticPartWithKTX2MaterialUploadsAndDraws(t *testing.T) {
+	texImg := ktx2CheckerImage(16, color.NRGBA{R: 240, G: 200, B: 180, A: 255}, color.NRGBA{R: 220, G: 180, B: 160, A: 255})
+	ktx2Bytes := encodeTestKTX2(t, texImg, ktx2.FormatUASTC, false, false, "linear")
+
+	rgbmImg, err := render3d.EncodeRGBMImage([]math3d.Vec3{
+		{X: 0.8, Y: 0.8, Z: 0.8}, {X: 0.8, Y: 0.8, Z: 0.8},
+		{X: 0.8, Y: 0.8, Z: 0.8}, {X: 0.8, Y: 0.8, Z: 0.8},
+	}, 2, 2, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lmPNG bytes.Buffer
+	if err := png.Encode(&lmPNG, rgbmImg); err != nil {
+		t.Fatal(err)
+	}
+	planeMesh, err := scenemodel.PrimitiveMesh("plane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uv2Bin, err := render3d.EncodeUV2Buffer(planeMesh.UVs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sceneYAML := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: floor
+        mesh: plane
+        scaleX: 4
+        scaleZ: 4
+        material: materials/floor.material.yaml
+        lightmap:
+          static: true
+`
+	doc, err := sceneformat.Parse([]byte(sceneYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar := &render3d.LightmapSidecarDoc{
+		Version:   render3d.LightmapSidecarVersion,
+		SceneHash: sceneformat.LightmapSceneHash(doc),
+		Atlases: []render3d.LightmapAtlasDoc{{
+			ID:           "atlas0",
+			Path:         "scenes/ktx.lightmap_0.png",
+			Width:        2,
+			Height:       2,
+			Encoding:     "rgbm",
+			RGBMMaxRange: 8,
+		}},
+		Objects: []render3d.LightmapObjectDoc{{
+			Object:    "floor",
+			Atlas:     "atlas0",
+			Scale:     render3d.LightmapVec2{1, 1},
+			Offset:    render3d.LightmapVec2{0, 0},
+			Intensity: 1,
+			UV2: render3d.LightmapUV2Doc{
+				Source:      render3d.LightmapUV2Bin,
+				Buffer:      "scenes/ktx.uv2.bin",
+				ByteOffset:  0,
+				VertexCount: len(planeMesh.UVs),
+			},
+		}},
+	}
+	sidecarYAML, err := render3d.EncodeLightmapSidecar(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{
+		"scenes/ktx.scene.yaml":         {Data: []byte(sceneYAML)},
+		"scenes/ktx.lightmaps.yaml":     {Data: sidecarYAML},
+		"scenes/ktx.lightmap_0.png":     {Data: lmPNG.Bytes()},
+		"scenes/ktx.uv2.bin":            {Data: uv2Bin},
+		"materials/floor.material.yaml": {Data: []byte("type: material\nversion: 1\ntexture: textures/floor.ktx2\n")},
+		"textures/floor.ktx2":           {Data: ktx2Bytes},
+	}
+	built, err := scenemodel.BuildWith(doc, scene3d.NewNode("root"), scenemodel.NewAssets(fsys), scenemodel.BuildOptions{
+		ScenePath: "scenes/ktx.scene.yaml",
+	})
+	if err != nil {
+		t.Fatalf("BuildWith: %v", err)
+	}
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 2.2, Z: 0.01}, math3d.DegToRad(50), 1, 0.1, 10)
+	cam.LookAt(math3d.Vec3Zero(), math3d.Vec3{Z: -1})
+	img := renderSceneCamera(t, built, cam, 32, 32)
+	c := img.RGBAAt(16, 16)
+	if c.R < 150 || c.G < 120 {
+		t.Errorf("lightmapped KTX2 floor center pixel = %v, want bright warm lit pixel", c)
 	}
 }

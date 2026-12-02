@@ -36,6 +36,9 @@ const (
 func LightmapSidecarPath(scenePath string) string {
 	dir := path.Dir(scenePath)
 	base := path.Base(scenePath)
+	if base == "" || base == "." || base == "/" {
+		return "scene" + LightmapSidecarSuffix
+	}
 	lower := strings.ToLower(base)
 	stem := base
 	for _, suf := range []string{".scene.yaml", ".scene.yml", ".yaml", ".yml"} {
@@ -167,8 +170,10 @@ func validSidecarEncoding(s string) bool {
 	}
 }
 
+const maxSidecarAtlasDim = 16384
+
 func validSidecarProjectPath(p string) bool {
-	return p != "" && p != "." && fs.ValidPath(p)
+	return p != "" && p != "." && fs.ValidPath(p) && !strings.ContainsRune(p, '\\')
 }
 
 // ValidateLightmapSidecarDoc validates d against the version 1 baked lightmap sidecar schema.
@@ -202,11 +207,11 @@ func ValidateLightmapSidecarDoc(d *LightmapSidecarDoc) error {
 		if a.DirectionalPath != "" && !validSidecarProjectPath(a.DirectionalPath) {
 			return loaderr.Errorf(prefix+".directionalPath", "set directionalPath to a slash-separated path relative to the project root", "%w: atlas %q has invalid directionalPath %q", ErrInvalidLightmap, a.ID, a.DirectionalPath)
 		}
-		if a.Width <= 0 {
-			return loaderr.Errorf(prefix+".width", "set width to a positive integer", "%w: atlas %q width %d must be positive", ErrInvalidLightmap, a.ID, a.Width)
+		if a.Width <= 0 || a.Width > maxSidecarAtlasDim {
+			return loaderr.Errorf(prefix+".width", "set width to a positive integer up to 16384", "%w: atlas %q width %d must be in [1, %d]", ErrInvalidLightmap, a.ID, a.Width, maxSidecarAtlasDim)
 		}
-		if a.Height <= 0 {
-			return loaderr.Errorf(prefix+".height", "set height to a positive integer", "%w: atlas %q height %d must be positive", ErrInvalidLightmap, a.ID, a.Height)
+		if a.Height <= 0 || a.Height > maxSidecarAtlasDim {
+			return loaderr.Errorf(prefix+".height", "set height to a positive integer up to 16384", "%w: atlas %q height %d must be in [1, %d]", ErrInvalidLightmap, a.ID, a.Height, maxSidecarAtlasDim)
 		}
 		if !validSidecarEncoding(a.Encoding) {
 			return loaderr.Errorf(prefix+".encoding", "set encoding to one of rgbm, hdr, linear, srgb, or rgbd", "%w: atlas %q has unknown encoding %q", ErrInvalidLightmap, a.ID, a.Encoding)
@@ -373,7 +378,7 @@ func DecodeUV2Buffer(data []byte, byteOffset, vertexCount int) ([]math3d.Vec2, e
 		return nil, fmt.Errorf("%w: UV2 vertexCount %d must be positive", ErrInvalidLightmap, vertexCount)
 	}
 	if uint64(vertexCount) > uint64(len(data)-min(byteOffset, len(data)))/8 {
-		return nil, fmt.Errorf("%w: UV2 buffer has %d bytes, need %d for offset %d and %d vertices", ErrInvalidLightmap, len(data), byteOffset+vertexCount*8, byteOffset, vertexCount)
+		return nil, fmt.Errorf("%w: UV2 buffer has %d bytes, need %d for offset %d and %d vertices", ErrInvalidLightmap, len(data), uint64(byteOffset)+uint64(vertexCount)*8, byteOffset, vertexCount)
 	}
 	out := make([]math3d.Vec2, vertexCount)
 	for i := range vertexCount {

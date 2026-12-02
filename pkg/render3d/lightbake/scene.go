@@ -98,6 +98,53 @@ func BakeScene(doc *sceneformat.SceneDoc, resolver scenemodel.ModelResolver, sce
 		return nil, fmt.Errorf("lightbake: scene has no visible static objects marked lightmap.static: true")
 	}
 
+	sidecarPath := strings.TrimSpace(opts.SidecarPath)
+	if sidecarPath == "" {
+		if strings.TrimSpace(doc.Lightmaps) != "" {
+			sidecarPath = strings.TrimSpace(doc.Lightmaps)
+		} else if scenePath != "" {
+			sidecarPath = render3d.LightmapSidecarPath(scenePath)
+		} else {
+			sidecarPath = "scene.lightmaps.yaml"
+		}
+	}
+	if !validProjectPath(sidecarPath) {
+		return nil, fmt.Errorf("lightbake: invalid sidecar path %q", sidecarPath)
+	}
+	stem := strings.TrimSuffix(sidecarPath, render3d.LightmapSidecarSuffix)
+	if stem == sidecarPath {
+		stem = strings.TrimSuffix(sidecarPath, path.Ext(sidecarPath))
+	}
+	if stem == "" || stem == "." || !validProjectPath(stem+".uv2.bin") {
+		return nil, fmt.Errorf("lightbake: invalid sidecar path %q", sidecarPath)
+	}
+
+	var explicitProbeBounds bool
+	probeBounds := staticBounds
+	probeCounts := opts.ProbeCounts
+	probeGridPath := stem + ".probes.yaml"
+	if opts.GenerateProbeGrid {
+		// If the scene explicitly declares a visible LightProbeGrid object, match its bounds, counts, and data path.
+		for _, lpg := range built.LightProbeGrids {
+			if lpg == nil || (lpg.Node != nil && (!lpg.Node.EffectiveVisible() || !lpg.Node.EffectiveEnabled())) {
+				continue
+			}
+			probeBounds = lpg.WorldBounds()
+			probeCounts = lpg.Doc.EffectiveCounts()
+			explicitProbeBounds = true
+			if lpg.Doc.Data != "" {
+				probeGridPath = lpg.Doc.Data
+			}
+			break
+		}
+		if !validProjectPath(probeGridPath) {
+			return nil, fmt.Errorf("lightbake: invalid probe grid path %q", probeGridPath)
+		}
+		if err := validateProbeCounts(probeCounts); err != nil {
+			return nil, err
+		}
+	}
+
 	// Collect static lights (bake: static).
 	var staticLights []StaticLight
 	for _, l := range built.Lights {
@@ -147,21 +194,6 @@ func BakeScene(doc *sceneformat.SceneDoc, resolver scenemodel.ModelResolver, sce
 	low, err := Bake(bakeScene, opts)
 	if err != nil {
 		return nil, err
-	}
-
-	sidecarPath := strings.TrimSpace(opts.SidecarPath)
-	if sidecarPath == "" {
-		if strings.TrimSpace(doc.Lightmaps) != "" {
-			sidecarPath = strings.TrimSpace(doc.Lightmaps)
-		} else if scenePath != "" {
-			sidecarPath = render3d.LightmapSidecarPath(scenePath)
-		} else {
-			sidecarPath = "scene.lightmaps.yaml"
-		}
-	}
-	stem := strings.TrimSuffix(sidecarPath, render3d.LightmapSidecarSuffix)
-	if stem == sidecarPath {
-		stem = strings.TrimSuffix(sidecarPath, path.Ext(sidecarPath))
 	}
 
 	files := make(map[string][]byte)
@@ -263,29 +295,17 @@ func BakeScene(doc *sceneformat.SceneDoc, resolver scenemodel.ModelResolver, sce
 
 	// Bake LightProbeGrid for dynamic objects.
 	var probeGrid *render3d.LightProbeGrid
-	var probeGridPath string
+	var sidecarProbeGrid string
 	stats := low.Stats
 	if opts.GenerateProbeGrid {
-		probeBounds := staticBounds
-		probeCounts := opts.ProbeCounts
-		probeGridPath = stem + ".probes.yaml"
-		// If the scene explicitly declares a visible LightProbeGrid object, match its bounds, counts, and data path.
-		for _, lpg := range built.LightProbeGrids {
-			if lpg == nil || (lpg.Node != nil && (!lpg.Node.EffectiveVisible() || !lpg.Node.EffectiveEnabled())) {
-				continue
-			}
-			probeBounds = lpg.WorldBounds()
-			probeCounts = lpg.Doc.EffectiveCounts()
-			if lpg.Doc.Data != "" {
-				probeGridPath = lpg.Doc.Data
-			}
-			break
-		}
+		sidecarProbeGrid = probeGridPath
 		if probeBounds.Empty() {
 			probeBounds = math3d.AABB{Min: math3d.Vec3{X: -1, Y: 0, Z: -1}, Max: math3d.Vec3{X: 1, Y: 2, Z: 1}}
 		}
-		// Inset slightly inside room geometry so corner probes sit inside open space rather than buried inside walls.
-		probeBounds = insetProbeBounds(probeBounds)
+		if !explicitProbeBounds {
+			// Inset auto-derived bounds slightly inside room geometry so corner probes sit inside open space rather than buried inside walls.
+			probeBounds = insetProbeBounds(probeBounds)
+		}
 		probeGrid, err = BakeLightProbeGrid(low.BVH, bakeScene, probeBounds, probeCounts, opts)
 		if err != nil {
 			return nil, err
@@ -306,7 +326,7 @@ func BakeScene(doc *sceneformat.SceneDoc, resolver scenemodel.ModelResolver, sce
 		Version:     render3d.LightmapSidecarVersion,
 		SceneHash:   sceneformat.LightmapSceneHash(doc),
 		Directional: opts.Directional,
-		ProbeGrid:   probeGridPath,
+		ProbeGrid:   sidecarProbeGrid,
 		Atlases:     atlasDocs,
 		Objects:     objDocs,
 	}

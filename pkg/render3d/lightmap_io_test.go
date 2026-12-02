@@ -21,6 +21,9 @@ func TestLightmapSidecarPath(t *testing.T) {
 		{"level.yaml", "level.lightmaps.yaml"},
 		{"level.yml", "level.lightmaps.yaml"},
 		{"levels/room.SCENE.YAML", "levels/room.lightmaps.yaml"},
+		{"", "scene.lightmaps.yaml"},
+		{".", "scene.lightmaps.yaml"},
+		{"/", "scene.lightmaps.yaml"},
 	}
 	for _, tc := range cases {
 		if got := render3d.LightmapSidecarPath(tc.in); got != tc.want {
@@ -96,12 +99,14 @@ func TestLightmapSidecarCodecAndValidation(t *testing.T) {
 		t.Fatalf("loaded = %+v", loaded)
 	}
 
-	// Refused cases: unknown field, wrong version, unknown atlas, bad uv2 offset.
+	// Refused cases: unknown field, wrong version, unknown atlas, bad uv2 offset, backslash path, oversized atlas.
 	badCases := []string{
 		"version: 2\nsceneHash: abc\natlases: []\nobjects: []\n",
 		"version: 1\nsceneHash: abc\nunknownField: 1\natlases: []\nobjects: []\n",
 		"version: 1\nsceneHash: abc\natlases: []\nobjects:\n  - object: a\n    atlas: missing\n    scale: [1, 1]\n    offset: [0, 0]\n    intensity: 1\n    uv2:\n      source: texcoord1\n",
 		"version: 1\nsceneHash: abc\natlases:\n  - id: a0\n    path: a.png\n    width: 16\n    height: 16\n    encoding: rgbm\nobjects:\n  - object: a\n    atlas: a0\n    scale: [1, 1]\n    offset: [0, 0]\n    intensity: 1\n    uv2:\n      source: bin\n      buffer: a.bin\n      byteOffset: 4\n      vertexCount: 3\n",
+		"version: 1\nsceneHash: abc\natlases:\n  - id: a0\n    path: 'scenes\\a.png'\n    width: 16\n    height: 16\n    encoding: rgbm\nobjects: []\n",
+		"version: 1\nsceneHash: abc\natlases:\n  - id: a0\n    path: a.png\n    width: 99999\n    height: 16\n    encoding: rgbm\nobjects: []\n",
 	}
 	for i, src := range badCases {
 		if _, err := render3d.ParseLightmapSidecar([]byte(src)); !errors.Is(err, render3d.ErrInvalidLightmap) {
@@ -133,6 +138,9 @@ func TestUV2BufferRoundTrip(t *testing.T) {
 	}
 	if _, err := render3d.DecodeUV2Buffer(buf, 8, 3); !errors.Is(err, render3d.ErrInvalidLightmap) {
 		t.Errorf("DecodeUV2Buffer overflow = %v, want ErrInvalidLightmap", err)
+	}
+	if _, err := render3d.DecodeUV2Buffer(buf, 0, math.MaxInt); !errors.Is(err, render3d.ErrInvalidLightmap) {
+		t.Errorf("DecodeUV2Buffer MaxInt vertexCount = %v, want ErrInvalidLightmap", err)
 	}
 }
 

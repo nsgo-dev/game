@@ -263,19 +263,28 @@ func Bake(scene *Scene, opts Options) (*LowLevelBakeResult, error) {
 	maxObjSize := max(minChartTexels, opts.Resolution-2*opts.Padding)
 	for i := range scene.Meshes {
 		sm := &scene.Meshes[i]
+		if err := sm.Mesh.Validate(); err != nil {
+			return nil, fmt.Errorf("lightbake: object %q part %d invalid mesh: %w", sm.Object, sm.Part, err)
+		}
 		world := sm.World
 		if world == (math3d.Mat4{}) {
 			world = math3d.Mat4Identity()
 		}
 		tScale := sm.TexelScale
-		if tScale <= 0 {
+		if !isFinite32(tScale) || tScale < 0 {
+			return nil, fmt.Errorf("lightbake: object %q part %d texelScale %v must be finite and non-negative", sm.Object, sm.Part, tScale)
+		}
+		if tScale == 0 {
 			tScale = 1
 		}
 		effTPU := opts.TexelsPerUnit * tScale
 		if sm.HasUV2 && !opts.ForceUnwrap && len(sm.Mesh.UV2s) == len(sm.Mesh.Positions) {
 			area := meshWorldArea(sm.Mesh, world)
-			side := max(minChartTexels*2, int(math.Ceil(math.Sqrt(float64(area))*float64(effTPU))))
-			side = min(side, maxObjSize)
+			sideF := math.Ceil(math.Sqrt(float64(area)) * float64(effTPU))
+			side := maxObjSize
+			if !math.IsNaN(sideF) && !math.IsInf(sideF, 0) && sideF < float64(maxObjSize) {
+				side = max(minChartTexels*2, int(sideF))
+			}
 			objSizes[i] = [2]int{side, side}
 			objUV2s[i] = sm.Mesh.UV2s
 			bakedObjs[i] = BakedObject{
@@ -389,7 +398,7 @@ func Bake(scene *Scene, opts Options) (*LowLevelBakeResult, error) {
 			e2 := p2.Sub(p0)
 			cross := e1.Cross(e2)
 			area2 := cross.Len()
-			if area2 <= 1e-10 {
+			if !(area2 > 1e-10) || math.IsInf(float64(area2), 0) {
 				continue
 			}
 			fn := cross.Scale(1 / area2)
@@ -594,7 +603,7 @@ func buildEmissiveTable(tris []bvhTriangle, mats []Material) ([]emissiveTri, flo
 	for i := range tris {
 		em := mats[tris[i].matIdx].Emissive
 		lum := luminance(em)
-		if lum <= 1e-6 || tris[i].area <= 1e-8 {
+		if !(lum > 1e-6) || math.IsInf(float64(lum), 0) || !(tris[i].area > 1e-8) || math.IsInf(float64(tris[i].area), 0) {
 			continue
 		}
 		flux := float64(lum) * float64(tris[i].area)
@@ -623,9 +632,12 @@ func rasterizeTriangleTexels(gbuf []texelSample, w, h int, t *bvhTriangle, uv0, 
 	p0 := math3d.Vec2{X: uv0.X * float32(w), Y: uv0.Y * float32(h)}
 	p1 := math3d.Vec2{X: uv1.X * float32(w), Y: uv1.Y * float32(h)}
 	p2 := math3d.Vec2{X: uv2.X * float32(w), Y: uv2.Y * float32(h)}
+	if !isFinite32(p0.X) || !isFinite32(p0.Y) || !isFinite32(p1.X) || !isFinite32(p1.Y) || !isFinite32(p2.X) || !isFinite32(p2.Y) {
+		return
+	}
 
 	denom := signedArea2D(p0, p1, p2)
-	if math.Abs(float64(denom)) < 1e-8 {
+	if !isFinite32(denom) || !(math.Abs(float64(denom)) >= 1e-8) {
 		return
 	}
 	invDenom := 1 / denom
@@ -792,9 +804,23 @@ func (rt *rayTracer) integrateTexel(ts *texelSample, rng *texelRNG) (irr math3d.
 	// Deterministic direct analytical lights (exact, zero variance).
 	directLight, dirSum, lumSum := rt.evalDirectLights(p, n, fn)
 
-	// Stratified 2D grid dimensions for bounce-1 hemisphere sampling.
-	gridN := int(math.Ceil(math.Sqrt(float64(samples))))
-	invGrid := 1.0 / float32(gridN)
+	// Stratified 2D sampling for bounce-1 hemisphere rays: exact jittered grid when samples is a
+	// perfect square, and unbiased Cranley-Patterson rotated R2 low-discrepancy sequence otherwise
+	// so every sample count uniformly covers the full hemisphere with zero azimuthal bias.
+	gridN := int(math.Round(math.Sqrt(float64(samples))))
+	useSquareGrid := gridN > 0 && gridN*gridN == samples
+	var invGrid float32
+	var cpU1, cpU2 float64
+	if useSquareGrid {
+		invGrid = 1.0 / float32(gridN)
+	} else {
+		cpU1 = float64(rng.float32())
+		cpU2 = float64(rng.float32())
+	}
+	const (
+		r2Alpha1 = 0.7548776662466927 // 1 / g (plastic constant)
+		r2Alpha2 = 0.5698402909980532 // 1 / g^2
+	)
 
 	var emissiveAccum math3d.Vec3
 	var indirectAccum math3d.Vec3
@@ -818,12 +844,17 @@ func (rt *rayTracer) integrateTexel(ts *texelSample, rng *texelRNG) (irr math3d.
 		}
 
 		// 2. Multi-bounce indirect path starting with cosine-weighted hemisphere ray.
-		gx := s % gridN
-		gy := s / gridN
-		u1 := (float32(gx) + rng.float32()) * invGrid
-		u2 := (float32(gy) + rng.float32()) * invGrid
-		if u2 >= 1 {
-			u2 = rng.float32()
+		var u1, u2 float32
+		if useSquareGrid {
+			gx := s % gridN
+			gy := s / gridN
+			u1 = (float32(gx) + rng.float32()) * invGrid
+			u2 = (float32(gy) + rng.float32()) * invGrid
+		} else {
+			f1 := cpU1 + float64(s+1)*r2Alpha1
+			f2 := cpU2 + float64(s+1)*r2Alpha2
+			u1 = float32(f1 - math.Floor(f1))
+			u2 = float32(f2 - math.Floor(f2))
 		}
 		firstDir := sampleCosineHemisphere(n, u1, u2)
 		if firstDir.Dot(fn) <= 0 {

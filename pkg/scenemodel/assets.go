@@ -420,7 +420,7 @@ func (a *Assets) Bytes(path string) ([]byte, error) {
 	if b, ok := a.rawBytes[path]; ok {
 		return b, nil
 	}
-	b, err := fs.ReadFile(a.fsys, path)
+	b, err := readBoundedFS(a.fsys, path, maxTextureFileBytes)
 	if err != nil {
 		return nil, fmt.Errorf("scenemodel: read %s: %w", path, err)
 	}

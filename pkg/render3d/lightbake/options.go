@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
@@ -105,18 +107,52 @@ func DefaultOptions() Options {
 	}
 }
 
+const (
+	maxBakeResolution        = 4096
+	maxBakeTexelsPerUnit     = 4096
+	maxBakeSamples           = 65536
+	maxBakeBounces           = 16
+	maxBakeAOSamples         = 4096
+	maxBakeRGBMMaxRange      = 65536
+	maxBakeDenoiseIterations = 8
+	maxBakeDilation          = 64
+	maxProbeAxisCount        = 128
+	maxTotalProbes           = 65536
+	maxProbeSamples          = 16384
+)
+
+func isFinite32(v float32) bool {
+	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+}
+
+func validProjectPath(p string) bool {
+	return p != "" && p != "." && fs.ValidPath(p) && !strings.ContainsRune(p, '\\')
+}
+
+func validateProbeCounts(counts [3]int) error {
+	if counts[0] < 1 || counts[1] < 1 || counts[2] < 1 ||
+		counts[0] > maxProbeAxisCount || counts[1] > maxProbeAxisCount || counts[2] > maxProbeAxisCount {
+		return fmt.Errorf("lightbake: probeCounts %v must each be in [1, %d]", counts, maxProbeAxisCount)
+	}
+	total := int64(counts[0]) * int64(counts[1]) * int64(counts[2])
+	if total <= 0 || total > maxTotalProbes {
+		return fmt.Errorf("lightbake: probeCounts %v exceeds maximum %d probes", counts, maxTotalProbes)
+	}
+	return nil
+}
+
 func (o Options) normalized() (Options, error) {
 	if o.Resolution == 0 {
 		o.Resolution = 512
 	}
-	if o.Resolution < 8 || o.Resolution > 4096 {
-		return o, fmt.Errorf("lightbake: resolution %d must be in [8, 4096]", o.Resolution)
+	if o.Resolution < 8 || o.Resolution > maxBakeResolution {
+		return o, fmt.Errorf("lightbake: resolution %d must be in [8, %d]", o.Resolution, maxBakeResolution)
+	}
+	if !isFinite32(o.TexelsPerUnit) || o.TexelsPerUnit < 0 || o.TexelsPerUnit > maxBakeTexelsPerUnit {
+		return o, fmt.Errorf("lightbake: texelsPerUnit %v must be finite and in (0, %d]", o.TexelsPerUnit, maxBakeTexelsPerUnit)
 	}
 	if o.TexelsPerUnit == 0 {
 		o.TexelsPerUnit = 8
-	}
-	if o.TexelsPerUnit <= 0 {
-		return o, fmt.Errorf("lightbake: texelsPerUnit %v must be positive", o.TexelsPerUnit)
 	}
 	if o.Padding < 0 {
 		return o, fmt.Errorf("lightbake: padding %d must be non-negative", o.Padding)
@@ -130,23 +166,26 @@ func (o Options) normalized() (Options, error) {
 	if o.Samples == 0 {
 		o.Samples = 64
 	}
-	if o.Samples < 1 {
-		return o, fmt.Errorf("lightbake: samples %d must be positive", o.Samples)
+	if o.Samples < 1 || o.Samples > maxBakeSamples {
+		return o, fmt.Errorf("lightbake: samples %d must be in [1, %d]", o.Samples, maxBakeSamples)
 	}
 	if !o.DirectOnly && o.Bounces == 0 {
 		o.Bounces = 2
 	}
-	if o.Bounces < 0 {
-		return o, fmt.Errorf("lightbake: bounces %d must be non-negative", o.Bounces)
+	if o.Bounces < 0 || o.Bounces > maxBakeBounces {
+		return o, fmt.Errorf("lightbake: bounces %d must be in [0, %d]", o.Bounces, maxBakeBounces)
 	}
 	if o.DirectOnly {
 		o.Bounces = 0
 	}
-	if o.AORadius < 0 || o.AOStrength < 0 || o.AOStrength > 1 {
+	if !isFinite32(o.AORadius) || o.AORadius < 0 || !isFinite32(o.AOStrength) || o.AOStrength < 0 || o.AOStrength > 1 {
 		return o, fmt.Errorf("lightbake: invalid AO settings radius=%v strength=%v", o.AORadius, o.AOStrength)
 	}
 	if o.AOSamples == 0 {
 		o.AOSamples = 16
+	}
+	if o.AOSamples < 1 || o.AOSamples > maxBakeAOSamples {
+		return o, fmt.Errorf("lightbake: aoSamples %d must be in [1, %d]", o.AOSamples, maxBakeAOSamples)
 	}
 	if o.Format == "" {
 		o.Format = AtlasRGBM
@@ -154,11 +193,11 @@ func (o Options) normalized() (Options, error) {
 	if o.Format != AtlasRGBM && o.Format != AtlasHDR {
 		return o, fmt.Errorf("lightbake: unknown atlas format %q (want rgbm or hdr)", o.Format)
 	}
+	if !isFinite32(o.RGBMMaxRange) || o.RGBMMaxRange < 0 || o.RGBMMaxRange > maxBakeRGBMMaxRange {
+		return o, fmt.Errorf("lightbake: rgbmMaxRange %v must be finite and in (0, %d]", o.RGBMMaxRange, maxBakeRGBMMaxRange)
+	}
 	if o.RGBMMaxRange == 0 {
 		o.RGBMMaxRange = render3d.DefaultRGBMMaxRange
-	}
-	if o.RGBMMaxRange <= 0 {
-		return o, fmt.Errorf("lightbake: rgbmMaxRange %v must be positive", o.RGBMMaxRange)
 	}
 	if o.Denoise == "" {
 		o.Denoise = DenoiseATrous
@@ -169,8 +208,11 @@ func (o Options) normalized() (Options, error) {
 	if o.DenoiseIterations == 0 {
 		o.DenoiseIterations = 3
 	}
-	if o.Dilation < 0 {
-		return o, fmt.Errorf("lightbake: dilation %d must be non-negative", o.Dilation)
+	if o.DenoiseIterations < 1 || o.DenoiseIterations > maxBakeDenoiseIterations {
+		return o, fmt.Errorf("lightbake: denoiseIterations %d must be in [1, %d]", o.DenoiseIterations, maxBakeDenoiseIterations)
+	}
+	if o.Dilation < 0 || o.Dilation > maxBakeDilation {
+		return o, fmt.Errorf("lightbake: dilation %d must be in [0, %d]", o.Dilation, maxBakeDilation)
 	}
 	if o.Seed == 0 {
 		o.Seed = 1
@@ -181,14 +223,14 @@ func (o Options) normalized() (Options, error) {
 	if o.ProbeCounts == ([3]int{}) {
 		o.ProbeCounts = [3]int{4, 2, 4}
 	}
-	if o.ProbeCounts[0] < 1 || o.ProbeCounts[1] < 1 || o.ProbeCounts[2] < 1 {
-		return o, fmt.Errorf("lightbake: probeCounts %v must all be positive", o.ProbeCounts)
+	if err := validateProbeCounts(o.ProbeCounts); err != nil {
+		return o, err
 	}
 	if o.ProbeSamples == 0 {
 		o.ProbeSamples = 128
 	}
-	if o.ProbeSamples < 1 {
-		return o, fmt.Errorf("lightbake: probeSamples %d must be positive", o.ProbeSamples)
+	if o.ProbeSamples < 1 || o.ProbeSamples > maxProbeSamples {
+		return o, fmt.Errorf("lightbake: probeSamples %d must be in [1, %d]", o.ProbeSamples, maxProbeSamples)
 	}
 	return o, nil
 }
@@ -235,7 +277,7 @@ func (r *BakeResult) WriteToRoot(root *os.Root) error {
 }
 
 func writeRootFileAtomic(root *os.Root, rel string, data []byte, perm os.FileMode) (err error) {
-	if !fs.ValidPath(rel) {
+	if !validProjectPath(rel) {
 		return fmt.Errorf("invalid project path %q", rel)
 	}
 	dir := path.Dir(rel)

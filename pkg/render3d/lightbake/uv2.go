@@ -177,6 +177,9 @@ func UnwrapMesh(m render3d.Mesh, world math3d.Mat4, texelsPerUnit float32, paddi
 	if err := m.Validate(); err != nil {
 		return UnwrapResult{}, fmt.Errorf("lightbake: unwrap invalid mesh: %w", err)
 	}
+	if !isFinite32(texelsPerUnit) {
+		return UnwrapResult{}, fmt.Errorf("lightbake: unwrap texelsPerUnit %v must be finite", texelsPerUnit)
+	}
 	if texelsPerUnit <= 0 {
 		texelsPerUnit = 8
 	}
@@ -185,6 +188,9 @@ func UnwrapMesh(m render3d.Mesh, world math3d.Mat4, texelsPerUnit float32, paddi
 	}
 	if maxSize < 8 {
 		maxSize = 512
+	}
+	if maxSize > 16384 {
+		maxSize = 16384
 	}
 	if world == (math3d.Mat4{}) {
 		world = math3d.Mat4Identity()
@@ -206,6 +212,9 @@ func UnwrapMesh(m render3d.Mesh, world math3d.Mat4, texelsPerUnit float32, paddi
 	quantPos := make([]posQuantKey, len(m.Positions))
 	for i, p := range m.Positions {
 		wp := world.TransformPoint(p)
+		if !isFinite32(wp.X) || !isFinite32(wp.Y) || !isFinite32(wp.Z) {
+			return UnwrapResult{}, fmt.Errorf("lightbake: unwrap vertex %d transformed to non-finite world position %v", i, wp)
+		}
 		worldPos[i] = wp
 		quantPos[i] = quantizePos(wp)
 	}
@@ -395,12 +404,16 @@ func UnwrapMesh(m render3d.Mesh, world math3d.Mat4, texelsPerUnit float32, paddi
 				items[i] = packItem{id: i, w: minChartTexels, h: minChartTexels}
 			}
 			needLim := maxSize
+			const maxFallbackGrid = 16384
 			for {
 				if r, gw, gh, fits := packRectsSkyline(items, padding, needLim); fits {
 					bestRects, bestW, bestH = r, gw, gh
 					break
 				}
-				needLim *= 2
+				if needLim >= maxFallbackGrid {
+					return UnwrapResult{}, fmt.Errorf("lightbake: unwrap could not pack %d charts with padding %d within %dx%d", len(rawCharts), padding, maxFallbackGrid, maxFallbackGrid)
+				}
+				needLim = min(needLim*2, maxFallbackGrid)
 			}
 		}
 		rects, gridW, gridH = bestRects, bestW, bestH
@@ -579,9 +592,6 @@ func trySkyline(sorted []packItem, n, padding, binW, binH int) ([]ChartRect, int
 			}
 			// Find max y across skyline segments spanning [sky[i].x, sky[i].x + rw).
 			spanEnd := min(binW, sky[i].x+rw)
-			if sky[i].x+it.w > binW-padding {
-				continue
-			}
 			y := sky[i].y
 			curX := sky[i].x
 			valid := true

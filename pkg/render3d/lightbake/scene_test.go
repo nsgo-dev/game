@@ -148,6 +148,15 @@ layers:
 	}); err != nil {
 		t.Fatalf("scenemodel.BuildWith HDR: %v", err)
 	}
+
+	// Path confinement: traversal or backslash SidecarPath must fail cleanly before baking.
+	for _, badPath := range []string{"../escape.lightmaps.yaml", "/abs/room.lightmaps.yaml", `scenes\room.lightmaps.yaml`} {
+		badOpts := opts
+		badOpts.SidecarPath = badPath
+		if _, err := lightbake.BakeScene(doc, nil, "scenes/room.scene.yaml", badOpts); err == nil {
+			t.Errorf("BakeScene with SidecarPath=%q: expected error, got nil", badPath)
+		}
+	}
 }
 
 func bakedRoomProjectFS() (fstest.MapFS, *sceneformat.SceneDoc, error) {
