@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/game/internal/jsonedit"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -507,7 +508,7 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 		seenResources := make(map[string]struct{}, len(snap.Resources))
 		for i, rs := range snap.Resources {
 			at := loaderr.Path("resources", i)
-			if rs.Name == "" {
+			if strings.TrimSpace(rs.Name) == "" {
 				return nil, loaderr.Errorf(loaderr.Join(at, "name"), fixSnapshot, "empty resource name: %w", ErrInvalidSnapshot)
 			}
 			if _, dup := seenResources[rs.Name]; dup {

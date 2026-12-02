@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +32,7 @@ type resourceCodec struct {
 // and are cleared by World.Reset and World.Dispose. Calling SetResource on a nil
 // or disposed World is a no-op.
 func SetResource[T any](w *World, v T) {
-	if w == nil || w.disposed {
+	if w == nil || w.forbidParallelMutation("SetResource") || w.disposed {
 		return
 	}
 	k := typeKeyOf[T]()
@@ -66,7 +67,7 @@ func Resource[T any](w *World) (*T, bool) {
 // RemoveResource deletes the world-level resource of type T from w if present.
 // It is a no-op if w is nil, disposed, or does not hold a resource of type T.
 func RemoveResource[T any](w *World) {
-	if w == nil || w.disposed || w.resources == nil {
+	if w == nil || w.forbidParallelMutation("RemoveResource") || w.disposed || w.resources == nil {
 		return
 	}
 	delete(w.resources, typeKeyOf[T]())
@@ -80,6 +81,9 @@ func RemoveResource[T any](w *World) {
 func RegisterResourceCodec[T any](w *World, name string) error {
 	if w == nil {
 		return errors.New("entities: nil world")
+	}
+	if w.forbidParallelMutation("RegisterResourceCodec") {
+		return ErrParallelMutation
 	}
 	if w.disposed {
 		return ErrWorldDisposed
@@ -113,9 +117,22 @@ func RegisterResourceCodec[T any](w *World, name string) error {
 			return json.RawMessage(data), true, nil
 		},
 		decode: func(w *World, raw json.RawMessage) error {
+			trimmed := bytes.TrimSpace(raw)
+			if len(trimmed) == 0 {
+				return errors.New("empty JSON value")
+			}
 			var v T
-			if err := json.Unmarshal(raw, &v); err != nil {
+			if bytes.Equal(trimmed, []byte("null")) {
+				zeroJSON, err := json.Marshal(v)
+				if err != nil || !bytes.Equal(bytes.TrimSpace(zeroJSON), []byte("null")) {
+					return errors.New("cannot decode null into non-nullable resource")
+				}
+			}
+			if err := json.Unmarshal(trimmed, &v); err != nil {
 				return err
+			}
+			if _, err := json.Marshal(v); err != nil {
+				return fmt.Errorf("decoded value cannot be encoded: %w", err)
 			}
 			SetResource[T](w, v)
 			return nil

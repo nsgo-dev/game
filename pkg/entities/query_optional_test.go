@@ -207,6 +207,138 @@ func TestOptionalQueriesDestroyAndHookDeferral(t *testing.T) {
 	}
 }
 
+func TestOptionalQueriesDuplicateTypeArgsAndStructuralMutations(t *testing.T) {
+	type shield struct{ HP int }
+	w := entities.NewWorld()
+	all := make([]entities.Entity, 6)
+	for i := range all {
+		e := w.Spawn()
+		all[i] = e
+		entities.Set(w, e, qA{i})
+		if i%2 == 0 {
+			entities.Set(w, e, qB{i})
+		}
+		if i%3 == 0 {
+			entities.Set(w, e, shield{HP: i + 1})
+		}
+	}
+
+	// Duplicate required/optional/excluded type parameters must keep iterDepth balanced and alias cleanly.
+	count1 := 0
+	entities.Each1Opt[qA, qA](w, func(_ entities.Entity, a *qA, opt *qA) bool {
+		if opt != a {
+			t.Fatalf("Each1Opt[A,A]: expected aliasing pointers, got %p vs %p", a, opt)
+		}
+		count1++
+		return true
+	})
+	if count1 != len(all) {
+		t.Fatalf("Each1Opt[A,A] visited %d, want %d", count1, len(all))
+	}
+
+	count2 := 0
+	entities.Each2Opt[qA, qA, shield](w, func(_ entities.Entity, a1, a2 *qA, sh *shield) bool {
+		if a1 != a2 {
+			t.Fatalf("Each2Opt[A,A,shield]: expected aliasing pointers, got %p vs %p", a1, a2)
+		}
+		if (sh != nil) != (a1.V%3 == 0) {
+			t.Fatalf("Each2Opt[A,A,shield] entity %d: unexpected shield %v", a1.V, sh)
+		}
+		count2++
+		return true
+	})
+	if count2 != len(all) {
+		t.Fatalf("Each2Opt[A,A,shield] visited %d, want %d", count2, len(all))
+	}
+
+	count2OptReq := 0
+	entities.Each2Opt[qA, qB, qA](w, func(_ entities.Entity, a *qA, _ *qB, opt *qA) bool {
+		if opt != a {
+			t.Fatalf("Each2Opt[A,B,A]: expected opt == a, got %p vs %p", opt, a)
+		}
+		count2OptReq++
+		return true
+	})
+	if count2OptReq != 3 {
+		t.Fatalf("Each2Opt[A,B,A] visited %d, want 3", count2OptReq)
+	}
+
+	// Excluding the optional type yields only entities lacking it, always with nil *shield.
+	var noShield []entities.Entity
+	entities.Each1OptWithout[qA, shield, shield](w, func(e entities.Entity, _ *qA, sh *shield) bool {
+		if sh != nil {
+			t.Fatalf("Each1OptWithout[A,shield,shield]: got non-nil shield %v", sh)
+		}
+		noShield = append(noShield, e)
+		return true
+	})
+	if want := []entities.Entity{all[1], all[2], all[4], all[5]}; !slices.Equal(noShield, want) {
+		t.Fatalf("Each1OptWithout[A,shield,shield] = %v, want %v", noShield, want)
+	}
+
+	// Excluding a required type visits nothing.
+	entities.Each1OptWithout[qA, shield, qA](w, func(entities.Entity, *qA, *shield) bool {
+		t.Fatal("Each1OptWithout[A,shield,A] visited an entity")
+		return false
+	})
+
+	// Removing optional component during Each1Opt defers OnRemove[shield] until query exit.
+	inQuery := false
+	hookInQuery := false
+	removed := 0
+	entities.OnRemove[shield](w, func(entities.Entity, *shield) {
+		if inQuery {
+			hookInQuery = true
+		}
+		removed++
+	})
+	entities.Each1Opt[qA, shield](w, func(e entities.Entity, _ *qA, sh *shield) bool {
+		inQuery = true
+		if sh != nil {
+			entities.Remove[shield](w, e)
+		}
+		inQuery = false
+		return true
+	})
+	if removed != 2 || hookInQuery {
+		t.Fatalf("Remove[shield] in Each1Opt: removed=%d hookInQuery=%v, want 2/false", removed, hookInQuery)
+	}
+
+	// Calling Clear and Reset inside Each2Opt exits cleanly and restores iterDepth/queryDepth.
+	t.Run("ClearAndResetDuringIteration", func(t *testing.T) {
+		for _, mode := range []string{"clear", "reset"} {
+			w2 := entities.NewWorld()
+			for i := range 4 {
+				e := w2.Spawn()
+				entities.Set(w2, e, qA{i})
+				entities.Set(w2, e, qB{i})
+				entities.Set(w2, e, shield{HP: i})
+			}
+			visited := 0
+			entities.Each2Opt[qA, qB, shield](w2, func(entities.Entity, *qA, *qB, *shield) bool {
+				visited++
+				if mode == "clear" {
+					w2.Clear()
+				} else {
+					w2.Reset()
+				}
+				return true
+			})
+			if visited != 1 {
+				t.Fatalf("%s inside Each2Opt visited %d, want 1", mode, visited)
+			}
+			// Verify iterDepth/queryDepth returned to 0 by checking OnAdd runs synchronously.
+			fired := false
+			entities.OnAdd[qA](w2, func(entities.Entity, *qA) { fired = true })
+			e := w2.Spawn()
+			entities.Set(w2, e, qA{99})
+			if !fired {
+				t.Fatalf("OnAdd did not fire synchronously after %s in Each2Opt (leaked iterDepth)", mode)
+			}
+		}
+	})
+}
+
 func TestEach2OptDoesNotAllocate(t *testing.T) {
 	w := entities.NewWorld()
 	for i := range 8 {

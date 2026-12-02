@@ -274,13 +274,14 @@ func TestResourceSnapshotAtomicOnFailureAndRollback(t *testing.T) {
 		t.Fatalf("Snapshot frame1: %v", err)
 	}
 
-	// Advance simulation: mutate entity & resources, spawn a second entity, add waveResource.
+	// Advance simulation: mutate entity & resources, spawn a second entity, add waveResource and an unregistered resource.
 	e2 := w.Spawn()
 	entities.Set(w, e2, hp{Value: 20})
 	entities.Set(w, e1, hp{Value: 10})
 	entities.SetResource(w, scoreResource{Points: 999, Combo: 9})
 	entities.SetResource(w, rngResource{State: 222})
 	entities.SetResource(w, waveResource{Number: 3})
+	entities.SetResource(w, transientBounds{Width: 1920, Height: 1080})
 
 	assertFrame2Intact := func(t *testing.T, reason string) {
 		t.Helper()
@@ -298,6 +299,9 @@ func TestResourceSnapshotAtomicOnFailureAndRollback(t *testing.T) {
 		}
 		if wv, ok := entities.Resource[waveResource](w); !ok || wv.Number != 3 {
 			t.Fatalf("%s: wave mutated: (%v, %v)", reason, wv, ok)
+		}
+		if tb, ok := entities.Resource[transientBounds](w); !ok || *tb != (transientBounds{Width: 1920, Height: 1080}) {
+			t.Fatalf("%s: unregistered transientBounds mutated: (%v, %v)", reason, tb, ok)
 		}
 	}
 
@@ -339,15 +343,39 @@ func TestResourceSnapshotAtomicOnFailureAndRollback(t *testing.T) {
 	}
 	assertFrame2Intact(t, "duplicate resource")
 
-	// 4. Empty resource name in snapshot is refused atomically.
-	err = w.Restore(entities.WorldSnapshot{
-		Entities:  frame1.Entities,
-		Resources: []entities.ResourceSnapshot{{Name: "", Data: json.RawMessage(`{}`)}},
-	})
-	if !errors.Is(err, entities.ErrInvalidSnapshot) {
-		t.Fatalf("empty resource name err = %v, want ErrInvalidSnapshot", err)
+	// 4. Empty or whitespace-only resource name in snapshot is refused atomically.
+	for _, badName := range []string{"", "   ", "\t\n"} {
+		err = w.Restore(entities.WorldSnapshot{
+			Entities:  frame1.Entities,
+			Resources: []entities.ResourceSnapshot{{Name: badName, Data: json.RawMessage(`{}`)}},
+		})
+		if !errors.Is(err, entities.ErrInvalidSnapshot) {
+			t.Fatalf("empty/whitespace resource name %q err = %v, want ErrInvalidSnapshot", badName, err)
+		}
+		assertFrame2Intact(t, "empty/whitespace resource name")
 	}
-	assertFrame2Intact(t, "empty resource name")
+
+	// 4b. JSON null for non-nullable struct, empty data, trailing tokens, literal NaN, and custom NaN are refused atomically.
+	_ = entities.RegisterResourceCodec[codecNaN](w, "nan")
+	for _, tc := range []struct {
+		label string
+		rs    entities.ResourceSnapshot
+	}{
+		{"null struct", entities.ResourceSnapshot{Name: "score", Data: json.RawMessage(`null`)}},
+		{"empty data", entities.ResourceSnapshot{Name: "score", Data: nil}},
+		{"trailing tokens", entities.ResourceSnapshot{Name: "score", Data: json.RawMessage(`{"points":1} {"points":2}`)}},
+		{"literal NaN", entities.ResourceSnapshot{Name: "score", Data: json.RawMessage(`NaN`)}},
+		{"custom unencodable NaN", entities.ResourceSnapshot{Name: "nan", Data: json.RawMessage(`"nan"`)}},
+	} {
+		err = w.Restore(entities.WorldSnapshot{
+			Entities:  frame1.Entities,
+			Resources: []entities.ResourceSnapshot{tc.rs},
+		})
+		if err == nil {
+			t.Fatalf("%s succeeded, want error", tc.label)
+		}
+		assertFrame2Intact(t, tc.label)
+	}
 
 	// 5. Entity/component decode failure leaves existing resources untouched too.
 	err = w.Restore(entities.WorldSnapshot{
@@ -383,6 +411,9 @@ func TestResourceSnapshotAtomicOnFailureAndRollback(t *testing.T) {
 	}
 	if _, ok := entities.Resource[waveResource](w); ok {
 		t.Fatal("after rollback waveResource was not removed")
+	}
+	if _, ok := entities.Resource[transientBounds](w); ok {
+		t.Fatal("after rollback unregistered transientBounds was not removed")
 	}
 
 	// Unencodable resource (NaN) fails Snapshot cleanly.
@@ -428,5 +459,108 @@ func TestResourceSavePartStagedRestoreAndReset(t *testing.T) {
 	}
 	if _, ok := entities.Resource[scoreResource](w2); ok {
 		t.Fatal("SavePart reset did not clear resource")
+	}
+}
+
+func TestResourcePointerStabilityZeroSizeAndNullableSnapshot(t *testing.T) {
+	type (
+		r01      struct{ V int }
+		r02      struct{ V int }
+		r03      struct{ V int }
+		r04      struct{ V int }
+		r05      struct{ V int }
+		r06      struct{ V int }
+		r07      struct{ V int }
+		r08      struct{ V int }
+		r09      struct{ V int }
+		r10      struct{ V int }
+		r11      struct{ V int }
+		r12      struct{ V int }
+		r13      struct{ V int }
+		r14      struct{ V int }
+		r15      struct{ V int }
+		r16      struct{ V int }
+		r17      struct{ V int }
+		r18      struct{ V int }
+		r19      struct{ V int }
+		r20      struct{ V int }
+		emptyTag struct{}
+	)
+
+	w := entities.NewWorld()
+	entities.SetResource(w, scoreResource{Points: 10, Combo: 1})
+	ptr, ok := entities.Resource[scoreResource](w)
+	if !ok || ptr == nil {
+		t.Fatal("expected initial scoreResource pointer")
+	}
+
+	// Insert and remove 20 distinct resource types to force map growth/rehashing;
+	// the previously returned *scoreResource pointer must stay valid and identical.
+	entities.SetResource(w, r01{1})
+	entities.SetResource(w, r02{2})
+	entities.SetResource(w, r03{3})
+	entities.SetResource(w, r04{4})
+	entities.SetResource(w, r05{5})
+	entities.SetResource(w, r06{6})
+	entities.SetResource(w, r07{7})
+	entities.SetResource(w, r08{8})
+	entities.SetResource(w, r09{9})
+	entities.SetResource(w, r10{10})
+	entities.SetResource(w, r11{11})
+	entities.SetResource(w, r12{12})
+	entities.SetResource(w, r13{13})
+	entities.SetResource(w, r14{14})
+	entities.SetResource(w, r15{15})
+	entities.SetResource(w, r16{16})
+	entities.SetResource(w, r17{17})
+	entities.SetResource(w, r18{18})
+	entities.SetResource(w, r19{19})
+	entities.SetResource(w, r20{20})
+	entities.RemoveResource[r01](w)
+	entities.RemoveResource[r10](w)
+	entities.RemoveResource[r20](w)
+
+	ptr.Points = 77
+	ptr2, ok := entities.Resource[scoreResource](w)
+	if !ok || ptr2 != ptr || ptr2.Points != 77 {
+		t.Fatalf("pointer shifted or lost write across map growth: %p vs %p, val=%+v", ptr, ptr2, ptr2)
+	}
+	entities.SetResource(w, scoreResource{Points: 88, Combo: 4})
+	if ptr.Points != 88 || ptr.Combo != 4 {
+		t.Fatalf("SetResource overwrite did not update existing slot in place: %+v", *ptr)
+	}
+
+	// Zero-sized struct resource and nullable slice resource round-trip cleanly.
+	if err := entities.RegisterResourceCodec[emptyTag](w, "empty"); err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.RegisterResourceCodec[[]string](w, "tags"); err != nil {
+		t.Fatal(err)
+	}
+	entities.SetResource(w, emptyTag{})
+	entities.SetResource[[]string](w, nil)
+	if et, ok := entities.Resource[emptyTag](w); !ok || et == nil {
+		t.Fatalf("zero-sized resource = (%v, %v), want (non-nil, true)", et, ok)
+	}
+	w.Clear()
+	if _, ok := entities.Resource[emptyTag](w); !ok {
+		t.Fatal("zero-sized resource lost on Clear")
+	}
+
+	snap, err := w.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot zero-sized/nullable: %v", err)
+	}
+	dst := entities.NewWorld()
+	_ = entities.RegisterResourceCodec[emptyTag](dst, "empty")
+	_ = entities.RegisterResourceCodec[[]string](dst, "tags")
+	if err := dst.Restore(snap); err != nil {
+		t.Fatalf("Restore zero-sized/nullable: %v", err)
+	}
+	if _, ok := entities.Resource[emptyTag](dst); !ok {
+		t.Fatal("zero-sized resource missing after Restore")
+	}
+	if tags, ok := entities.Resource[[]string](dst); !ok || *tags != nil {
+		t.Fatalf("nullable nil slice after Restore = (%v, %v), want (nil slice, true)", tags, ok)
 	}
 }

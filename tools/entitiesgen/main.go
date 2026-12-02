@@ -135,35 +135,35 @@ func {{.Name}}[{{.TypeParams}} any](w *World, fn func({{.CallbackParams}}) bool)
 	sX := existingStore[X](w)
 {{- end}}
 {{- range .Required}}
-	s{{.}}.iterDepth++
+	s{{.}}.iterDepth.Add(1)
 {{- end}}
 {{- if .Optional}}
 	if sOpt != nil {
-		sOpt.iterDepth++
+		sOpt.iterDepth.Add(1)
 	}
 {{- end}}
 {{- if .Without}}
 	if sX != nil {
-		sX.iterDepth++
+		sX.iterDepth.Add(1)
 	}
 {{- end}}
-	w.queryDepth++
+	w.queryDepth.Add(1)
 	defer func() {
 {{- range .Required}}
-		s{{.}}.iterDepth--
+		s{{.}}.iterDepth.Add(-1)
 {{- end}}
 {{- if .Optional}}
 		if sOpt != nil {
-			sOpt.iterDepth--
+			sOpt.iterDepth.Add(-1)
 		}
 {{- end}}
 {{- if .Without}}
 		if sX != nil {
-			sX.iterDepth--
+			sX.iterDepth.Add(-1)
 		}
 {{- end}}
-		w.queryDepth--
-		if len(w.deferredHooks) > 0 {
+		w.queryDepth.Add(-1)
+		if w.parDepth.Load() == 0 && len(w.deferredHooks) > 0 {
 			w.flushDeferredHooks()
 		}
 	}()

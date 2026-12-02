@@ -392,6 +392,45 @@ func TestEach4DestroyVisitedEntity(t *testing.T) {
 	})
 }
 
+func TestEach4StructuralMutationsDuringIteration(t *testing.T) {
+	// Removing the driver component (qD) on the visited entity must not skip subsequent matches.
+	w, _ := wideWorld(120)
+	visited := 0
+	entities.Each4[qA, qB, qC, qD](w, func(e entities.Entity, _ *qA, _ *qB, _ *qC, _ *qD) bool {
+		visited++
+		entities.Remove[qD](w, e)
+		return true
+	})
+	if visited != 4 {
+		t.Fatalf("visited %d entities while removing driver component, want 4", visited)
+	}
+
+	// Clear and Reset inside Each4 must exit cleanly and leave iterDepth/queryDepth at 0.
+	for _, mode := range []string{"clear", "reset"} {
+		w2, _ := wideWorld(120)
+		hits := 0
+		entities.Each4[qA, qB, qC, qD](w2, func(entities.Entity, *qA, *qB, *qC, *qD) bool {
+			hits++
+			if mode == "clear" {
+				w2.Clear()
+			} else {
+				w2.Reset()
+			}
+			return true
+		})
+		if hits != 1 {
+			t.Fatalf("%s inside Each4 visited %d, want 1", mode, hits)
+		}
+		fired := false
+		entities.OnAdd[qA](w2, func(entities.Entity, *qA) { fired = true })
+		e := w2.Spawn()
+		entities.Set(w2, e, qA{1})
+		if !fired {
+			t.Fatalf("OnAdd did not fire synchronously after %s in Each4 (leaked iterDepth)", mode)
+		}
+	}
+}
+
 func TestEach5AndEach6DestroyVisitedEntityAndDeferHooks(t *testing.T) {
 	t.Run("Each5", func(t *testing.T) {
 		w, _ := wideWorld6(630) // matches 0, 210, 420

@@ -35,6 +35,8 @@ func (b *fuzzWorldBackend) Slots() ([]string, error) {
 
 func FuzzLoadWorld(f *testing.F) {
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":0,"generation":1,"components":[{"type":"hp","data":{"value":10}}]}]}}`))
+	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":0,"generation":1}],"resources":[{"name":"score","data":{"points":42,"combo":2}}]}}`))
+	f.Add([]byte(`{"version":1,"data":{"entities":[],"resources":[{"name":"score","data":null}]}}`))
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":0,"generation":1},{"index":1,"generation":2,"parent":0,"components":[{"type":"hp","data":{"value":5}}]}]}}`))
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":0,"generation":1,"parent":1},{"index":1,"generation":1,"parent":0}]}}`))
 	f.Add([]byte(`{"version":1,"data":{"entities":[{"index":999999999,"generation":1}]}}`))
@@ -46,6 +48,9 @@ func FuzzLoadWorld(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		w := entities.NewWorld()
 		if err := entities.RegisterCodec[hp](w, "hp"); err != nil {
+			t.Fatal(err)
+		}
+		if err := entities.RegisterResourceCodec[scoreResource](w, "score"); err != nil {
 			t.Fatal(err)
 		}
 		store := save.NewStore(&fuzzWorldBackend{primary: data})
