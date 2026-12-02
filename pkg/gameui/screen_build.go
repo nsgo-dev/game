@@ -1034,7 +1034,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Children:     make([]Widget, 0, len(n.Children)),
 			}
 			for _, ch := range n.Children {
-				cw, err := buildNode(ch, effClasses, false)
+				cw, err := buildNode(ch, effClasses, nil, -1)
 				if err != nil {
 					return nil, err
 				}
@@ -1062,7 +1062,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Children:     make([]Widget, 0, len(n.Children)),
 			}
 			for _, ch := range n.Children {
-				cw, err := buildNode(ch, effClasses, false)
+				cw, err := buildNode(ch, effClasses, nil, -1)
 				if err != nil {
 					return nil, err
 				}
@@ -1074,7 +1074,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			stretch, _ := ParseAspectStretch(n.Stretch)
 			var child Widget
 			if n.Child != nil {
-				cw, err := buildNode(*n.Child, effClasses, false)
+				cw, err := buildNode(*n.Child, effClasses, nil, -1)
 				if err != nil {
 					return nil, err
 				}
@@ -1106,7 +1106,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			sb, _ := ParseScrollbarVisibility(n.ScrollbarVisible)
 			var child Widget
 			if n.Child != nil {
-				cw, err := buildNode(*n.Child, effClasses, false)
+				cw, err := buildNode(*n.Child, effClasses, nil, -1)
 				if err != nil {
 					return nil, err
 				}
@@ -1132,7 +1132,7 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			for ti, td := range n.Tabs {
 				var tc Widget
 				if td.Child != nil {
-					cw, err := buildNode(*td.Child, effClasses, false)
+					cw, err := buildNode(*td.Child, effClasses, nil, -1)
 					if err != nil {
 						return nil, err
 					}

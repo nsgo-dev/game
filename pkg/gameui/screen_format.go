@@ -1208,7 +1208,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 		childPath := make([]any, 0, len(path)+1)
 		childPath = append(childPath, path...)
 		childPath = append(childPath, "child")
-		if err := validateScreenNode(version, allowResolvedIDs, n.Child, childPath, depth+1, effClasses, seenIDs, seenFocus, seenGroupChecked); err != nil {
+		if err := validateScreenNode(version, allowResolvedIDs, n.Child, childPath, depth+1, effClasses, seenIDs, allNodes, seenFocus, seenGroupChecked); err != nil {
 			return err
 		}
 	}
@@ -1218,7 +1218,7 @@ func validateScreenNode(version int, allowResolvedIDs bool, n *ScreenNodeDoc, pa
 				tabChildPath := make([]any, 0, len(path)+3)
 				tabChildPath = append(tabChildPath, path...)
 				tabChildPath = append(tabChildPath, "tabs", i, "child")
-				if err := validateScreenNode(version, allowResolvedIDs, n.Tabs[i].Child, tabChildPath, depth+1, effClasses, seenIDs, seenFocus, seenGroupChecked); err != nil {
+				if err := validateScreenNode(version, allowResolvedIDs, n.Tabs[i].Child, tabChildPath, depth+1, effClasses, seenIDs, allNodes, seenFocus, seenGroupChecked); err != nil {
 					return err
 				}
 			}

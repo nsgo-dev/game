@@ -871,6 +871,16 @@ func applyWidgetBackground(rec *builtNodeRecord, col core.Color) {
 		w.Background = col
 	case *ScrollList:
 		w.Background = col
+	case *Grid:
+		w.Background = col
+	case *Flow:
+		w.Background = col
+	case *AspectBox:
+		w.Background = col
+	case *Scroll:
+		w.Background = col
+	case *Tabs:
+		w.Background = col
 	}
 }
 
@@ -959,6 +969,21 @@ func setWidgetSize(w Widget, width, height float32) {
 		v.Width = width
 		v.Height = height
 	case *ScrollList:
+		v.Width = width
+		v.Height = height
+	case *Grid:
+		v.Width = width
+		v.Height = height
+	case *Flow:
+		v.Width = width
+		v.Height = height
+	case *AspectBox:
+		v.Width = width
+		v.Height = height
+	case *Scroll:
+		v.Width = width
+		v.Height = height
+	case *Tabs:
 		v.Width = width
 		v.Height = height
 	case *Custom:
