@@ -1,7 +1,9 @@
 package accounts
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"sync"
@@ -85,4 +87,93 @@ func TestPublicDirectoryConcurrentClaimsAndOrder(t *testing.T) {
 	if err != nil || len(got) != 3 || got[0].AccountID != "a" || got[1].AccountID != "b" || got[2].AccountID != "c" {
 		t.Fatalf("users=%+v err=%v", got, err)
 	}
+}
+
+func TestPublicDirectoryDeleteAndZeroValue(t *testing.T) {
+	ctx := context.Background()
+	var nilDir *PublicDirectory
+	if err := nilDir.Delete(ctx, "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("nil Delete = %v, want ErrNotFound", err)
+	}
+	var d PublicDirectory
+	if err := d.Delete(ctx, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("empty id Delete = %v, want ErrNotFound", err)
+	}
+	if _, err := d.Set(ctx, "a", ProfileUpdate{Username: "hero"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Delete(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Delete(ctx, "a"); err != nil {
+		t.Fatalf("idempotent Delete = %v, want nil", err)
+	}
+	if _, err := d.Set(ctx, "b", ProfileUpdate{Username: "hero"}); err != nil {
+		t.Fatalf("claim after Delete = %v", err)
+	}
+}
+
+func TestServiceDeleteAccountReleasesPublicUsername(t *testing.T) {
+	ctx := context.Background()
+	cfg := DefaultConfig("https://accounts.example.com", "my-game")
+	cfg.Password.Argon2id = Argon2Params{Time: 1, MemoryKiB: 64, Threads: 1}
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
+
+	t.Run("SharedStore", func(t *testing.T) {
+		store := NewMemoryStore()
+		svc, err := New(cfg, Options{Store: store, Key: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := NewPublicDirectoryWithStore(store)
+		a1, err := svc.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a2, err := svc.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dir.Set(ctx, a1.AccountID, ProfileUpdate{Username: "pilot", DisplayName: "Pilot"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.DeleteAccount(ctx, a1.AccountID); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := dir.Users(ctx, []string{a1.AccountID}, []string{"pilot"}); err != nil || len(got) != 0 {
+			t.Fatalf("after DeleteAccount = %+v, %v; want empty", got, err)
+		}
+		if _, err := dir.Set(ctx, a2.AccountID, ProfileUpdate{Username: "pilot"}); err != nil {
+			t.Fatalf("reclaim username = %v", err)
+		}
+	})
+
+	t.Run("SeparateDirectory", func(t *testing.T) {
+		store := NewMemoryStore()
+		dir := NewPublicDirectory()
+		svc, err := New(cfg, Options{Store: store, Key: key, PublicDirectory: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a1, err := svc.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a2, err := svc.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dir.Set(ctx, a1.AccountID, ProfileUpdate{Username: "ranger", DisplayName: "Ranger"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.DeleteAccount(ctx, a1.AccountID); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := dir.Users(ctx, []string{a1.AccountID}, []string{"ranger"}); err != nil || len(got) != 0 {
+			t.Fatalf("after DeleteAccount = %+v, %v; want empty", got, err)
+		}
+		if _, err := dir.Set(ctx, a2.AccountID, ProfileUpdate{Username: "ranger"}); err != nil {
+			t.Fatalf("reclaim username = %v", err)
+		}
+	})
 }

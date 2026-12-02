@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// MemoryStore is a Store held in memory, for tests and single-process prototypes. Its records are lost when the process ends.
+// MemoryStore is a Store and PublicProfileStore held in memory, for tests and single-process prototypes. Its records are lost when the process ends.
 type MemoryStore struct {
 	mu         sync.Mutex
 	accounts   map[string]memoryAccount
@@ -18,11 +18,23 @@ type MemoryStore struct {
 	identities map[Identity]string // identity -> account ID
 	sessions   map[string]Session
 	codes      map[string]Code
+	profiles   map[string]memoryPublicProfile // account ID -> profile and last username change
+	usernames  map[string]string              // lowercased username -> account ID
 }
+
+var (
+	_ Store              = (*MemoryStore)(nil)
+	_ PublicProfileStore = (*MemoryStore)(nil)
+)
 
 type memoryAccount struct {
 	a            Account
 	passwordHash string
+}
+
+type memoryPublicProfile struct {
+	profile         PublicProfile
+	usernameChanged time.Time
 }
 
 // account returns a copy of the account that shares nothing with the store.
@@ -48,6 +60,8 @@ func NewMemoryStore() *MemoryStore {
 		identities: map[Identity]string{},
 		sessions:   map[string]Session{},
 		codes:      map[string]Code{},
+		profiles:   map[string]memoryPublicProfile{},
+		usernames:  map[string]string{},
 	}
 }
 
@@ -309,6 +323,10 @@ func (m *MemoryStore) DeleteAccount(_ context.Context, id string) error {
 			delete(m.codes, cid)
 		}
 	}
+	if prof, ok := m.profiles[id]; ok {
+		delete(m.usernames, strings.ToLower(prof.profile.Username))
+		delete(m.profiles, id)
+	}
 	return nil
 }
 
@@ -525,4 +543,96 @@ func (m *MemoryStore) ResetPasswordCode(_ context.Context, id, secretHash, passw
 		}
 	}
 	return rec.a.ID, nil
+}
+
+// SetPublicProfile implements PublicProfileStore.
+func (m *MemoryStore) SetPublicProfile(ctx context.Context, p PublicProfile, cooldown time.Duration) (PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return PublicProfile{}, err
+		}
+	}
+	if p.AccountID == "" {
+		return PublicProfile{}, ErrNotFound
+	}
+	updated := p.Updated.UTC().Truncate(time.Millisecond)
+	nameKey := strings.ToLower(p.Username)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.profiles == nil {
+		m.profiles = map[string]memoryPublicProfile{}
+	}
+	if m.usernames == nil {
+		m.usernames = map[string]string{}
+	}
+	old, existed := m.profiles[p.AccountID]
+	oldKey := strings.ToLower(old.profile.Username)
+	if existed && oldKey != nameKey && cooldown > 0 && updated.Sub(old.usernameChanged) < cooldown {
+		return PublicProfile{}, ErrUsernameCooldown
+	}
+	if owner := m.usernames[nameKey]; owner != "" && owner != p.AccountID {
+		return PublicProfile{}, ErrTaken
+	}
+	if existed && oldKey != nameKey {
+		delete(m.usernames, oldKey)
+	}
+	m.usernames[nameKey] = p.AccountID
+	changedAt := updated
+	if existed && oldKey == nameKey {
+		changedAt = old.usernameChanged
+	}
+	cp := copyPublic(p)
+	cp.Updated = updated
+	m.profiles[p.AccountID] = memoryPublicProfile{profile: cp, usernameChanged: changedAt}
+	return copyPublic(cp), nil
+}
+
+// PublicProfiles implements PublicProfileStore.
+func (m *MemoryStore) PublicProfiles(ctx context.Context, ids []string, usernames []string) ([]PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := map[string]bool{}
+	for _, id := range ids {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	for _, name := range usernames {
+		if id := m.usernames[strings.ToLower(name)]; id != "" {
+			want[id] = true
+		}
+	}
+	out := make([]PublicProfile, 0, len(want))
+	for id := range want {
+		if rec, ok := m.profiles[id]; ok {
+			out = append(out, copyPublic(rec.profile))
+		}
+	}
+	slices.SortFunc(out, func(a, b PublicProfile) int { return strings.Compare(a.AccountID, b.AccountID) })
+	return out, nil
+}
+
+// DeletePublicProfile implements PublicProfileStore.
+func (m *MemoryStore) DeletePublicProfile(ctx context.Context, accountID string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if accountID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.profiles[accountID]; ok {
+		delete(m.usernames, strings.ToLower(rec.profile.Username))
+		delete(m.profiles, accountID)
+	}
+	return nil
 }

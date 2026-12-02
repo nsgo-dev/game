@@ -51,6 +51,7 @@ var notJSONFormats = map[string]string{
 	"internal/modelclient":              "decodes JSON request and response bodies for Anthropic Messages and OpenAI-compatible Chat Completions HTTP APIs on the wire",
 	"online/accounts":                   "decodes the JSON bodies of its HTTP API, which is data on the wire",
 	"online/accounts/authtoken":         "decodes the JSON payload of a signed token, which is data on the wire",
+	"online/accounts/sqlstore":          "marshals and unmarshals the JSON metadata column of account_public_profiles inside SQLite and PostgreSQL rather than a standalone file format",
 	"online/admin":                      "decodes the JSON bodies of the admin listener's HTTP API, which is data on the wire",
 	"online/admin/console/internal/web": "decodes the JSON answers of the admin listeners' HTTP APIs and of console.json, which are data on the wire",
 	"online/economy":                    "decodes JSON bodies of its HTTP API and internal server-owned records, not a standalone file format",
