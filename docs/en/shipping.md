@@ -359,7 +359,7 @@ bridge.WatchGroup(manager.Group("first"))
 
 Pause and mute are host-owned holds on top of the game's own state. A `pause` while the game was already paused records that pause, and `resume` leaves it paused. Two `mute` events hold one mixer suspension and one `unmute` releases it, so another part of the game suspending sound (a cutscene, for example) keeps its own hold. Everything is a no-op on a target without a host, so the same code runs in a desktop build and in tests.
 
-**Host module example.** The game's own page reaches the same channel through a JavaScript host module named by `web.host` in `nsgo.yaml`. The loader calls the module's `createHost(player)` before the app starts; `player.hostEvent(name, payload)` sends the host events, and the object `createHost` returns handles the game's posts in `post(name, data)`. This module forwards the contract to the Poki SDK and runs the pause-and-mute side around a commercial break. It is an example, not a shipped file:
+**Host module example.** The game's own page reaches the same channel through a JavaScript host module named by `web.host` in `nsgo.yaml`. The loader calls the module's `createHost(player)` before the app starts; `player.hostEvent(name, payload)` sends the host events, and the object `createHost` returns answers the app's calls in `call(name, args)` and handles its posts in `post(name, data)`. The loader requires `call` even though this game makes no calls. This module forwards the contract to the Poki SDK and runs the pause-and-mute side around a commercial break. It is an example, not a shipped file:
 
 ```js
 // web/host.js: a host module for a game published to a portal. The page loads
@@ -371,6 +371,11 @@ export async function createHost(p) {
   await PokiSDK.init()
   const bar = document.querySelector("#game-loading progress")
   return {
+    // The app's calls. This game makes none, but the loader requires the
+    // function; a call this module does not answer fails with its message.
+    call(name) {
+      throw new Error(`the host does not answer ${name}`)
+    },
     // The game's posts.
     post(name, data) {
       switch (name) {

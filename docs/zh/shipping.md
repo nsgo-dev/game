@@ -359,7 +359,7 @@ bridge.WatchGroup(manager.Group("first"))
 
 暂停和静音是宿主在游戏自身状态之上持有的控制。若游戏已经暂停，宿主 `pause` 会记录这一暂停状态，`resume` 后游戏仍保持暂停。两次 `mute` 只持有一个混音器挂起，一次 `unmute` 即释放它，因此游戏中其他来源的挂起（例如过场动画）仍保留自己的控制。在没有宿主的目标上一切都是空操作，因此同一份代码可以运行在桌面构建和测试中。
 
-**宿主模块示例。** 游戏自己的页面可以通过 `nsgo.yaml` 中 `web.host` 指定的 JavaScript 宿主模块访问同一通道。加载器在应用启动前调用模块的 `createHost(player)`；`player.hostEvent(name, payload)` 发送宿主事件，`createHost` 返回的对象在 `post(name, data)` 中处理游戏发出的事件。下面这个模块把契约转发给 Poki SDK，并在商业广告时段前后处理暂停与静音。它是示例，不是随仓库发布的文件：
+**宿主模块示例。** 游戏自己的页面可以通过 `nsgo.yaml` 中 `web.host` 指定的 JavaScript 宿主模块访问同一通道。加载器在应用启动前调用模块的 `createHost(player)`；`player.hostEvent(name, payload)` 发送宿主事件，`createHost` 返回的对象在 `call(name, args)` 中应答应用的调用，并在 `post(name, data)` 中处理游戏发出的事件。即使游戏不发起调用，加载器也要求存在 `call`。下面这个模块把契约转发给 Poki SDK，并在商业广告时段前后处理暂停与静音。它是示例，不是随仓库发布的文件：
 
 ```js
 // web/host.js：发布到门户的游戏所使用的宿主模块。页面会在应用之前加载
@@ -371,6 +371,11 @@ export async function createHost(p) {
   await PokiSDK.init()
   const bar = document.querySelector("#game-loading progress")
   return {
+    // 应用的调用。这个游戏不发起调用，但加载器要求该函数存在；模块未
+    // 实现的调用会带着消息失败。
+    call(name) {
+      throw new Error(`the host does not answer ${name}`)
+    },
     // 游戏发出的事件。
     post(name, data) {
       switch (name) {

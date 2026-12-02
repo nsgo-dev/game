@@ -22,7 +22,7 @@ Game to host, delivered in the order made:
 
 `examples/caverun` wires the bridge to its loop, mixer, first asset group, and the play, pause, resume, win and lose transitions.
 
-The JavaScript host module that forwards these to a portal SDK is an example in `docs/en/shipping.md` and `docs/zh/shipping.md`, not a shipped file. The loader's `web.host` module exports `createHost(player)`, sends host events through `player.hostEvent(name, payload)`, and receives the game's posts in the returned host's `post(name, data)`.
+The JavaScript host module that forwards these to a portal SDK is an example in `docs/en/shipping.md` and `docs/zh/shipping.md`, not a shipped file. The loader's `web.host` module exports `createHost(player)`, sends host events through `player.hostEvent(name, payload)`, answers the app's calls through the returned host's `call(name, args)`, and receives the game's posts in its `post(name, data)`. The loader requires `call` on the returned host even when the game makes no calls.
 
 Every listener registration and post is a no-op without an embedding host, so native targets and tests run the same code unchanged.
 
