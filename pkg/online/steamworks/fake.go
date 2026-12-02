@@ -36,6 +36,18 @@ type FakeDriver struct {
 	// Optional symbol resolver for tests that exercise ResolveSymbol.
 	Symbols map[string]uintptr
 
+	// Configurable UserStats / leaderboard test behavior.
+	Offline               bool
+	StoreStatsReject      bool
+	StoreStatsResult      int32
+	DeferStoreCallback    bool
+	DeferLeaderboardCalls bool
+	LeaderboardFindFail   bool
+	LeaderboardUploadFail bool
+	LeaderboardDownFail   bool
+	Friends               map[uint64]string
+	FriendIDs             []uint64
+
 	// Observed counters and records.
 	restartCalls    int
 	initCalls       int
@@ -52,6 +64,8 @@ type FakeDriver struct {
 	enteredText     string
 	enteredTextOK   bool
 	showKeyboard    int
+
+	userStats fakeUserStatsState
 
 	queue       []RawCallback
 	apiResults  map[uint64]fakeCallResult

@@ -13,8 +13,12 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// CurrentVersion is the leaderboard catalog schema version this package reads and writes.
-const CurrentVersion = 1
+const (
+	// MinVersion is the oldest leaderboard catalog schema version this package reads and writes.
+	MinVersion = 1
+	// CurrentVersion is the newest leaderboard catalog schema version this package reads and writes. Version 2 adds Steam leaderboard sort, display and upload settings under steam.
+	CurrentVersion = 2
+)
 
 // MaxIDLength is the longest platform leaderboard ID a catalog accepts, matching Game Center's limit of 100 characters.
 const MaxIDLength = 100
@@ -54,6 +58,153 @@ func (m MiniGameBoard) EffectiveOrder() Order {
 	return m.Order
 }
 
+// SteamDisplayType selects how Steam displays scores on a Steamworks leaderboard (ELeaderboardDisplayType).
+type SteamDisplayType string
+
+const (
+	// SteamDisplayNumeric displays scores as plain integers (the default when omitted).
+	SteamDisplayNumeric SteamDisplayType = "numeric"
+	// SteamDisplaySeconds displays scores as seconds.
+	SteamDisplaySeconds SteamDisplayType = "seconds"
+	// SteamDisplayMilliseconds displays scores as milliseconds.
+	SteamDisplayMilliseconds SteamDisplayType = "milliseconds"
+)
+
+// SteamUploadMethod selects how Steam handles a submitted score when the player already has one on the board (ELeaderboardUploadScoreMethod).
+type SteamUploadMethod string
+
+const (
+	// SteamUploadKeepBest keeps the player's better score according to the board's sort order (the default when omitted).
+	SteamUploadKeepBest SteamUploadMethod = "keepBest"
+	// SteamUploadForceUpdate always replaces the player's previous score with the newly submitted value.
+	SteamUploadForceUpdate SteamUploadMethod = "forceUpdate"
+)
+
+// SteamBoard configures a leaderboard on Valve Steamworks.
+//
+// In YAML, a board with default settings (sort: desc, display: numeric,
+// upload: keepBest) may be written as a bare string ("steam: global_high"), or
+// in version 2 catalogs as a mapping with name and optional sort, display and
+// upload fields.
+type SteamBoard struct {
+	// Name is the Steamworks leaderboard name (up to MaxIDLength ASCII letters, digits, '.', '_' or '-', unique across boards).
+	Name string `yaml:"name"`
+	// Sort is the sort order ("desc" or "asc"); omitted defaults to OrderDesc (version 2+).
+	Sort Order `yaml:"sort,omitempty"`
+	// Display is how Steam formats scores ("numeric", "seconds" or "milliseconds"); omitted defaults to SteamDisplayNumeric (version 2+).
+	Display SteamDisplayType `yaml:"display,omitempty"`
+	// Upload chooses "keepBest" (default) or "forceUpdate" (version 2+).
+	Upload SteamUploadMethod `yaml:"upload,omitempty"`
+}
+
+// IsZero reports whether s has no Steamworks leaderboard configuration.
+func (s SteamBoard) IsZero() bool {
+	return s.Name == "" && s.Sort == "" && s.Display == "" && s.Upload == ""
+}
+
+// EffectiveSort returns s.Sort, defaulting to OrderDesc when omitted.
+func (s SteamBoard) EffectiveSort() Order {
+	if s.Sort == "" {
+		return OrderDesc
+	}
+	return s.Sort
+}
+
+// EffectiveDisplay returns s.Display, defaulting to SteamDisplayNumeric when omitted.
+func (s SteamBoard) EffectiveDisplay() SteamDisplayType {
+	if s.Display == "" {
+		return SteamDisplayNumeric
+	}
+	return s.Display
+}
+
+// EffectiveUpload returns s.Upload, defaulting to SteamUploadKeepBest when omitted.
+func (s SteamBoard) EffectiveUpload() SteamUploadMethod {
+	if s.Upload == "" {
+		return SteamUploadKeepBest
+	}
+	return s.Upload
+}
+
+// UnmarshalYAML decodes either a bare leaderboard name string or a strict
+// mapping with name and optional sort, display and upload fields.
+func (s *SteamBoard) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag == "!!null" {
+			*s = SteamBoard{}
+			return nil
+		}
+		var name string
+		if err := value.Decode(&name); err != nil {
+			return err
+		}
+		*s = SteamBoard{Name: name}
+		return nil
+	case yaml.MappingNode:
+		var out SteamBoard
+		seen := make(map[string]struct{}, len(value.Content)/2)
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			kNode := value.Content[i]
+			vNode := value.Content[i+1]
+			key := kNode.Value
+			if _, dup := seen[key]; dup {
+				return fmt.Errorf("line %d: mapping key %q already defined in steam board", kNode.Line, key)
+			}
+			seen[key] = struct{}{}
+			switch key {
+			case "name":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
+				if err := vNode.Decode(&out.Name); err != nil {
+					return err
+				}
+			case "sort":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
+				if err := vNode.Decode(&out.Sort); err != nil {
+					return err
+				}
+			case "display":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
+				if err := vNode.Decode(&out.Display); err != nil {
+					return err
+				}
+			case "upload":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
+				if err := vNode.Decode(&out.Upload); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("line %d: field %s not found in type leaderboard.SteamBoard", kNode.Line, key)
+			}
+		}
+		*s = out
+		return nil
+	default:
+		return fmt.Errorf("line %d: steam must be a string or mapping", value.Line)
+	}
+}
+
+// MarshalYAML encodes s as a bare string when only Name is set, or as a mapping
+// when Sort, Display or Upload is set.
+func (s SteamBoard) MarshalYAML() (any, error) {
+	if s.Sort == "" && s.Display == "" && s.Upload == "" {
+		return s.Name, nil
+	}
+	type rawSteamBoard SteamBoard
+	return rawSteamBoard(s), nil
+}
+
 // Catalog is the YAML file that declares a game's leaderboards once: each board's name in the game and its ID or storage entry in every platform game service it is registered with.
 //
 //	version: 1
@@ -79,8 +230,8 @@ type Board struct {
 	GameCenter string `yaml:"gameCenter,omitempty"`
 	// PlayGames is the leaderboard ID the Google Play Console generated, used on Android.
 	PlayGames string `yaml:"playGames,omitempty"`
-	// Steam is the Steamworks leaderboard name.
-	Steam string `yaml:"steam,omitempty"`
+	// Steam configures the Steamworks leaderboard (bare leaderboard name or version 2 mapping with sort, display and upload).
+	Steam SteamBoard `yaml:"steam,omitempty"`
 	// MiniGame configures friend rankings on WeChat and Douyin mini games through the host's cloud storage and open data context.
 	MiniGame *MiniGameBoard `yaml:"miniGame,omitempty"`
 }
@@ -93,7 +244,7 @@ func (b Board) ID(provider Provider) string {
 	case ProviderPlayGames:
 		return b.PlayGames
 	case ProviderSteam:
-		return b.Steam
+		return b.Steam.Name
 	case ProviderMiniGame:
 		if b.MiniGame != nil {
 			return b.MiniGame.Key
@@ -176,13 +327,13 @@ func (c *Catalog) Encode() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks c against the version 1 schema: a supported version, at least one board, unique non-empty names without control characters or surrounding whitespace, at least one well-formed platform entry per board, no two boards sharing a Game Center, Play Games or mini-game key, and at most MaxMiniGameKeys (128) mini-game keys of at most MaxMiniGameKeyLength (128) bytes each.
+// Validate checks c against the version 1..2 schema: a supported version, at least one board, unique non-empty names without control characters or surrounding whitespace, at least one well-formed platform entry per board, no two boards sharing a Game Center, Play Games, Steam or mini-game key, valid version 2 Steam sort/display/upload settings, and at most MaxMiniGameKeys (128) mini-game keys of at most MaxMiniGameKeyLength (128) bytes each.
 func (c *Catalog) Validate() error {
 	if c == nil {
 		return loaderr.Errorf("", "pass a non-nil *leaderboard.Catalog to Validate", "leaderboard: nil catalog")
 	}
-	if c.Version != CurrentVersion {
-		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the leaderboard catalog", CurrentVersion), "leaderboard: unsupported version %d (want %d)", c.Version, CurrentVersion)
+	if c.Version < MinVersion || c.Version > CurrentVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version to %d or %d at the top of the leaderboard catalog", MinVersion, CurrentVersion), "leaderboard: unsupported version %d (want %d..%d)", c.Version, MinVersion, CurrentVersion)
 	}
 	if len(c.Leaderboards) == 0 {
 		return loaderr.Errorf("leaderboards", "declare at least one board entry under leaderboards", "leaderboard: catalog declares no leaderboards")
@@ -201,8 +352,8 @@ func (c *Catalog) Validate() error {
 			return loaderr.Errorf(bPath+".name", "give each leaderboard a unique name", "leaderboard: duplicate board name %q", b.Name)
 		}
 		seen[b.Name] = struct{}{}
-		if b.GameCenter == "" && b.PlayGames == "" && b.Steam == "" && b.MiniGame == nil {
-			return loaderr.Errorf(bPath, "set gameCenter, playGames, miniGame, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames or miniGame)", b.Name)
+		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.MiniGame == nil {
+			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, miniGame, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam or miniGame)", b.Name)
 		}
 		if err := validateID(b.GameCenter); err != nil {
 			return loaderr.Errorf(bPath+".gameCenter", fmt.Sprintf("set gameCenter to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q gameCenter: %w", b.Name, err)
@@ -226,11 +377,34 @@ func (c *Catalog) Validate() error {
 		if err := checkID("playGames", bPath+".playGames", seenPG, b.PlayGames); err != nil {
 			return err
 		}
-		if err := validateID(b.Steam); err != nil {
-			return loaderr.Errorf(bPath+".steam", fmt.Sprintf("set steam to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q steam: %w", b.Name, err)
-		}
-		if err := checkID("steam", bPath+".steam", seenSteam, b.Steam); err != nil {
-			return err
+		if !b.Steam.IsZero() {
+			if b.Steam.Name == "" {
+				return loaderr.Errorf(bPath+".steam.name", fmt.Sprintf("set steam.name to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q steam.name is required", b.Name)
+			}
+			if err := validateID(b.Steam.Name); err != nil {
+				return loaderr.Errorf(bPath+".steam", fmt.Sprintf("set steam to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q steam: %w", b.Name, err)
+			}
+			if c.Version < 2 && (b.Steam.Sort != "" || b.Steam.Display != "" || b.Steam.Upload != "") {
+				return loaderr.Errorf(bPath+".steam", fmt.Sprintf("set version: %d to configure steam sort, display or upload", CurrentVersion), "leaderboard: board %q: version %d does not support steam sort, display or upload (use version %d)", b.Name, c.Version, CurrentVersion)
+			}
+			switch b.Steam.Sort {
+			case "", OrderDesc, OrderAsc:
+			default:
+				return loaderr.Errorf(bPath+".steam.sort", `set steam.sort to "desc" or "asc" (or omit it for "desc")`, "leaderboard: board %q steam.sort %q is invalid (want %q or %q)", b.Name, b.Steam.Sort, OrderDesc, OrderAsc)
+			}
+			switch b.Steam.Display {
+			case "", SteamDisplayNumeric, SteamDisplaySeconds, SteamDisplayMilliseconds:
+			default:
+				return loaderr.Errorf(bPath+".steam.display", `set steam.display to "numeric", "seconds" or "milliseconds" (or omit it for "numeric")`, "leaderboard: board %q steam.display %q is invalid (want %q, %q or %q)", b.Name, b.Steam.Display, SteamDisplayNumeric, SteamDisplaySeconds, SteamDisplayMilliseconds)
+			}
+			switch b.Steam.Upload {
+			case "", SteamUploadKeepBest, SteamUploadForceUpdate:
+			default:
+				return loaderr.Errorf(bPath+".steam.upload", `set steam.upload to "keepBest" or "forceUpdate" (or omit it for "keepBest")`, "leaderboard: board %q steam.upload %q is invalid (want %q or %q)", b.Name, b.Steam.Upload, SteamUploadKeepBest, SteamUploadForceUpdate)
+			}
+			if err := checkID("steam", bPath+".steam", seenSteam, b.Steam.Name); err != nil {
+				return err
+			}
 		}
 		if b.MiniGame != nil {
 			if err := validateMiniGameKey(b.MiniGame.Key); err != nil {

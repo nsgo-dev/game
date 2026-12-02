@@ -4,7 +4,7 @@
 import "github.com/nsgo-dev/game/pkg/online/steamworks"
 ```
 
-`steamworks` owns the one Steamworks client a process may have. It loads the Steamworks shared library through `purego` (no cgo or hand-written C), initializes Steamworks once, pumps Steam's callbacks once per display frame on the engine goroutine, and shuts Steamworks down when the last scope that opened it is disposed. [`presence.Steam`](presence.md#steam-rich-presence) and [`modding.SteamWorkshop`](modding.md#steam-workshop-workshop) attach to the same client instead of initializing Steamworks themselves. Achievements, stats and leaderboards go through [`steam`](steam-stats.md), whose `Driver` can be implemented on this client.
+`steamworks` owns the one Steamworks client a process may have. It loads the Steamworks shared library through `purego` (no cgo or hand-written C), initializes Steamworks once, pumps Steam's callbacks once per display frame on the engine goroutine, and shuts Steamworks down when the last scope that opened it is disposed. [`presence.Steam`](presence.md#steam-rich-presence), [`modding.SteamWorkshop`](modding.md#steam-workshop-workshop), [`achievements`](achievements.md#steamworks-achievements-and-stats), [`leaderboard`](leaderboard.md#steam-leaderboards) and [`steam.NewClientDriver`](steam-stats.md) all attach to the same client instead of initializing Steamworks themselves.
 
 ## Opening the client
 
@@ -58,8 +58,14 @@ defer stop()
 - `OpenOverlay(dialog)` and `OpenOverlayURL(url)` open the overlay to a dialog (`"friends"`, `"achievements"`, ...) or a web page.
 - `SetRichPresence` and `ClearRichPresence` write `ISteamFriends` rich presence; `presence.Steam` with `SteamConfig.Client` calls them for you.
 - `AuthTicketForWebAPI(ctx, identity)` requests a session ticket with `GetAuthTicketForWebApi` and waits for `GetTicketForWebApiResponse_t`; send `AuthTicket.Hex()` to your server, which checks it with the `ISteamUserAuth/AuthenticateUserTicket` Web API using the same identity. Canceling `ctx` cancels the ticket.
-- `AwaitCall(ctx, call, callbackID)` waits for a `SteamAPICall_t` result delivered by the pump; `ResolveSymbol` and `CallbackPack` let packages bind further flat API functions from the same library.
+- `AwaitCall(ctx, call, callbackID)` and `OnAPICall(call, callbackID, fn)` wait for or observe `SteamAPICall_t` results delivered by the pump; `ResolveSymbol` and `CallbackPack` let packages bind further flat API functions from the same library.
+
+## Stats, achievements and leaderboards
+
+- **Plain stats** (`client.Stats()`): `GetInt`, `SetInt`, `GetFloat`, `SetFloat`, `UpdateAvgRate(name, countThisSession, sessionLength)` stage INT, FLOAT and AVGRATE stat updates through `ISteamUserStats`; `Store(ctx)` or `StoreAsync(done)` commits them and waits for `UserStatsStored_t`.
+- **Achievements**: `GetAchievement`, `SetAchievement`, `ClearAchievement`, `IndicateAchievementProgress` and `StoreStats` / `StoreStatsAsync`. Prefer [`achievements`](achievements.md#steamworks-achievements-and-stats) for YAML-declared achievements with stat mapping, threshold toasts and batched `StoreStats`.
+- **Leaderboards**: `FindOrCreateLeaderboard`, `FindLeaderboard`, `UploadLeaderboardScore` (keep-best or force-update, with optional up to 64 `int32` details), `DownloadLeaderboardEntries` (global, around-user, friends) and `FriendPersonaName` (`ISteamFriends::GetFriendPersonaName`), each with both context-blocking and callback (`*Async`) variants. Prefer [`leaderboard`](leaderboard.md#steam-leaderboards) for YAML-declared boards.
 
 ## Testing
 
-`NewFakeDriver` returns an in-process `*FakeDriver`. Pass it in `Options.Driver`, queue callbacks with `EmitOverlay`, `EmitJoin`, `EmitLobbyJoin`, `EmitShutdown`, `EmitGamepadTextInput`, `EmitAuthTicket`, `CompleteAPICall` or `EmitCallback`, run a display frame, and inspect `InitCount`, `ShutdownCount`, `RichPresence` and the other counters.
+`NewFakeDriver` returns an in-process `*FakeDriver` implementing both `Driver` and `UserStatsDriver`. Pass it in `Options.Driver`, queue callbacks with `EmitOverlay`, `EmitJoin`, `EmitLobbyJoin`, `EmitShutdown`, `EmitGamepadTextInput`, `EmitAuthTicket`, `EmitUserStatsStored`, `CompleteAPICall` or `EmitCallback`, seed leaderboards with `SeedLeaderboard` and `SeedLeaderboardScore`, run a display frame, and inspect `InitCount`, `ShutdownCount`, `RichPresence`, `Achievements`, `IntStats`, `FloatStats`, `AvgRateUpdates`, `ProgressToasts`, `StoreStatsCount`, `UploadedScores` and `DownloadRequests`.
