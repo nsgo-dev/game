@@ -960,6 +960,9 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    spriteFrame: panel.png\n    scale: nine_slice\n    width: 320\n    height: 200\n")); err != nil {
 		t.Fatalf("screen schema refused valid image node: %v", err)
 	}
+	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hp\n    type: progress_bar\n    min: 0\n    max: 100\n    value: 80\n    background: '#2a1416'\n    fillColor: '#e04040'\n  - id: music\n    type: slider\n    textKey: options.music\n    min: 0\n    max: 1\n    step: 0.1\n    value: 0.5\n    focusOrder: 1\n  - id: subtitles\n    type: toggle\n    style: switch\n    checked: true\n    group: captions\n    textKey: options.subtitles\n    focusOrder: 2\n")); err != nil {
+		t.Fatalf("screen schema refused valid value nodes: %v", err)
+	}
 	badDocs := []string{
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nunknownKey: true\n",
 		"version: 1\ndesignWidth: 0\ndesignHeight: 360\n",
@@ -967,6 +970,8 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: container\n    deviceClasses: [watch]\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    scale: stretch\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/big_button.screen.yaml\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: sub\n    type: toggle\n    style: radio\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    type: slider\n    step: -0.1\n",
 	}
 	for _, bad := range badDocs {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
@@ -1002,10 +1007,15 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if err := s2.ValidateYAML(fragData); err != nil {
 		t.Fatalf("screen v2 schema refused menu_fragment.screen.yaml: %v", err)
 	}
+	if err := s2.ValidateYAML([]byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    screen: screens/parts/slider.screen.yaml\n    overrides:\n      ctrl:\n        min: 0\n        max: 10\n        step: 1\n        value: 5\n  - id: mode\n    screen: screens/parts/toggle.screen.yaml\n    overrides:\n      tog:\n        style: switch\n        checked: true\n        group: mode\n")); err != nil {
+		t.Fatalf("screen v2 schema refused valid value-node overrides: %v", err)
+	}
 	badV2Docs := []string{
 		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        type: button\n",
 		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        children: []\n",
 		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        deviceClasses: [watch]\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: mode\n    screen: screens/parts/toggle.screen.yaml\n    overrides:\n      tog:\n        style: radio\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    screen: screens/parts/slider.screen.yaml\n    overrides:\n      ctrl:\n        step: -1\n",
 	}
 	for _, bad := range badV2Docs {
 		if err := s2.ValidateYAML([]byte(bad)); err == nil {

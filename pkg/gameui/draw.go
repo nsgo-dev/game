@@ -269,11 +269,13 @@ func (t *Toggle) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	x, y := float32(rect.Origin.X), float32(rect.Origin.Y)
 	radius := resolveRadius(0, theme.CornerRadius)
 
-	if !drawCustomFrame(d, rect, state, t.DrawBackground, t.FrameDrawer, t.NineSlice, nil, nil) && !state.Disabled {
-		if state.Pressed {
+	if !drawCustomFrame(d, rect, state, t.DrawBackground, t.FrameDrawer, t.NineSlice, nil, nil) {
+		if !state.Disabled && state.Pressed {
 			d.SetFillColor(theme.Active).FillPath(rectPath(x, y, w, h, radius), core.NonZero)
-		} else if state.Hovered {
+		} else if !state.Disabled && state.Hovered {
 			d.SetFillColor(theme.Hover).FillPath(rectPath(x, y, w, h, radius), core.NonZero)
+		} else if t.Background != 0 && t.Background != core.Transparent {
+			d.SetFillColor(t.Background).FillPath(rectPath(x, y, w, h, radius), core.NonZero)
 		}
 	}
 
@@ -288,6 +290,9 @@ func (t *Toggle) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 
 	accent := theme.Accent
 	textColor := theme.Text
+	if t.TextColor != 0 {
+		textColor = t.TextColor
+	}
 	trackColor := theme.Track
 	if state.Disabled {
 		accent = theme.Disabled
@@ -378,11 +383,13 @@ func (s *Slider) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	x, y := float32(rect.Origin.X), float32(rect.Origin.Y)
 	radius := resolveRadius(0, theme.CornerRadius)
 
-	if !drawCustomFrame(d, rect, state, s.DrawBackground, s.FrameDrawer, s.NineSlice, nil, nil) && !state.Disabled {
-		if state.Pressed {
+	if !drawCustomFrame(d, rect, state, s.DrawBackground, s.FrameDrawer, s.NineSlice, nil, nil) {
+		if !state.Disabled && state.Pressed {
 			d.SetFillColor(theme.Active).FillPath(rectPath(x, y, w, h, radius), core.NonZero)
-		} else if state.Hovered {
+		} else if !state.Disabled && state.Hovered {
 			d.SetFillColor(theme.Hover).FillPath(rectPath(x, y, w, h, radius), core.NonZero)
+		} else if s.Background != 0 && s.Background != core.Transparent {
+			d.SetFillColor(s.Background).FillPath(rectPath(x, y, w, h, radius), core.NonZero)
 		}
 	}
 
@@ -391,6 +398,9 @@ func (s *Slider) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 	}
 
 	textColor := theme.Text
+	if s.TextColor != 0 {
+		textColor = s.TextColor
+	}
 	trackColor := theme.Track
 	fillColor := theme.Accent
 	if state.Disabled {
@@ -497,12 +507,16 @@ func (p *ProgressBar) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 
 	if p.Label != "" {
 		font := resolveFont(p.Font, theme.Font, theme.TextScale)
+		textColor := p.TextColor
+		if textColor == 0 {
+			textColor = theme.Text
+		}
 		drawText(d, p.TextDrawer, theme, TextDrawParams{
 			Text:     p.Label,
 			X:        x + w/2,
 			Y:        y + h/2,
 			Font:     font,
-			Color:    theme.Text,
+			Color:    textColor,
 			Effects:  resolveTextEffects(p.Effects, theme.TextEffects),
 			Align:    core.TextAlignCenter,
 			Baseline: core.BaselineMiddle,

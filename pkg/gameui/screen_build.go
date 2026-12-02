@@ -226,6 +226,10 @@ type ScreenBuildOptions struct {
 	Theme *Theme
 	// OnClick optionally binds click callbacks by node ID for button and touch_button nodes.
 	OnClick map[string]func()
+	// OnChange optionally binds value-change callbacks by node ID for slider nodes.
+	OnChange map[string]func(float32)
+	// OnToggle optionally binds checked-change callbacks by node ID for toggle nodes.
+	OnToggle map[string]func(bool)
 	// OnSubmit optionally binds submit callbacks by callback ID (ScreenNodeDoc.OnSubmit, or node ID when OnSubmit is omitted) for text_field nodes.
 	OnSubmit map[string]func(string)
 	// Sprites optionally resolves a node's Sprite path (and optional SpriteFrame) into a core.ImageSource and source rectangle.
@@ -248,6 +252,13 @@ type ScreenBuildOptions struct {
 	Animations func(screen *BuiltScreen, name, path string) (ScreenClip, error)
 	// OnEvent optionally handles named cue events emitted by playing screen animations.
 	OnEvent func(name string)
+}
+
+type screenToggleEntry struct {
+	id       string
+	group    string
+	widget   *Toggle
+	onToggle func(bool)
 }
 
 type builtNodeRecord struct {
@@ -276,12 +287,14 @@ type BuiltScreen struct {
 	// OnEvent, when set, is called with the name of each animation clip event playback crosses.
 	OnEvent func(name string)
 
-	records   []builtNodeRecord
-	prompts   []*screenPrompt
-	safeArea  core.Edges
-	titleBar  core.Edges
-	anims     map[string]ScreenClip
-	animOrder []string
+	records      []builtNodeRecord
+	prompts      []*screenPrompt
+	toggles      map[string]*screenToggleEntry
+	toggleGroups map[string][]*screenToggleEntry
+	safeArea     core.Edges
+	titleBar     core.Edges
+	anims        map[string]ScreenClip
+	animOrder    []string
 }
 
 func effectiveSafeArea(safeArea, titleBar core.Edges) core.Edges {
@@ -298,6 +311,97 @@ func (s *BuiltScreen) Widget(id string) Widget {
 		return nil
 	}
 	return s.Nodes[id]
+}
+
+// SetValue updates the value of a progress_bar, image_progress, or slider node with id,
+// clamped to the widget's [min, max] range. Non-finite values are ignored. For slider nodes,
+// OnChange fires when the clamped value differs from the current value.
+// Returns true if id matched a value widget and v was finite.
+func (s *BuiltScreen) SetValue(id string, v float32) bool {
+	if s == nil || !isFinite32(v) {
+		return false
+	}
+	switch w := s.Nodes[id].(type) {
+	case *ProgressBar:
+		lo, hi := progressBounds(w.Min, w.Max)
+		w.Value = clampf(v, lo, hi)
+		return true
+	case *ImageProgress:
+		lo, hi := progressBounds(w.Min, w.Max)
+		w.Value = clampf(v, lo, hi)
+		return true
+	case *Slider:
+		w.SetValue(v)
+		return true
+	default:
+		return false
+	}
+}
+
+// Value returns the current value of a progress_bar, image_progress, or slider node with id.
+func (s *BuiltScreen) Value(id string) (float32, bool) {
+	if s == nil {
+		return 0, false
+	}
+	switch w := s.Nodes[id].(type) {
+	case *ProgressBar:
+		return w.Value, true
+	case *ImageProgress:
+		return w.Value, true
+	case *Slider:
+		return w.Value, true
+	default:
+		return 0, false
+	}
+}
+
+// SetChecked updates the checked state of a toggle node with id. When checked is true on a
+// toggle belonging to a radio group, other checked toggles in the same group are turned off
+// first (invoking their OnToggle callbacks with false). Invokes this toggle's OnToggle callback
+// if its state changed. Returns true if id matched a toggle node.
+func (s *BuiltScreen) SetChecked(id string, checked bool) bool {
+	if s == nil {
+		return false
+	}
+	entry, ok := s.toggles[id]
+	if !ok || entry == nil || entry.widget == nil {
+		return false
+	}
+	if entry.widget.Checked == checked {
+		return true
+	}
+	entry.widget.Checked = checked
+	var cleared []*screenToggleEntry
+	if checked && entry.group != "" {
+		for _, peer := range s.toggleGroups[entry.group] {
+			if peer == entry || !peer.widget.Checked {
+				continue
+			}
+			peer.widget.Checked = false
+			cleared = append(cleared, peer)
+		}
+	}
+	for _, peer := range cleared {
+		if peer.onToggle != nil {
+			peer.onToggle(false)
+		}
+	}
+	if entry.onToggle != nil && entry.widget.Checked == checked {
+		entry.onToggle(checked)
+	}
+	return true
+}
+
+// Checked returns the current checked state of a toggle node with id.
+func (s *BuiltScreen) Checked(id string) (bool, bool) {
+	if s == nil {
+		return false, false
+	}
+	w, ok := s.Nodes[id].(*Toggle)
+	if !ok {
+		return false, false
+	}
+	return w.Checked, true
 }
 
 // SetSafeArea updates the safe-area insets used by subsequent Layout and Draw calls without clearing any active title-bar inset.
@@ -419,6 +523,12 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 			w.Text = txt
 		case *TouchButton:
 			w.Text = txt
+		case *ProgressBar:
+			w.Label = txt
+		case *Slider:
+			w.Label = txt
+		case *Toggle:
+			w.Label = txt
 		}
 	}
 }
@@ -615,12 +725,14 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		Items:    make([]AnchoredItem, 0, len(doc.Nodes)),
 	}
 	built := &BuiltScreen{
-		Doc:      doc.Clone(),
-		Canvas:   canvas,
-		Nodes:    make(map[string]Widget),
-		OnEvent:  opts.OnEvent,
-		safeArea: opts.SafeArea,
-		titleBar: opts.TitleBar,
+		Doc:          doc.Clone(),
+		Canvas:       canvas,
+		Nodes:        make(map[string]Widget),
+		OnEvent:      opts.OnEvent,
+		toggles:      make(map[string]*screenToggleEntry),
+		toggleGroups: make(map[string][]*screenToggleEntry),
+		safeArea:     opts.SafeArea,
+		titleBar:     opts.TitleBar,
 	}
 
 	type focusEntry struct {
@@ -944,6 +1056,101 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Hidden:     hidden,
 			}
 
+		case NodeProgressBar:
+			var fillColor core.Color
+			if n.FillColor != "" {
+				c, err := core.ParseColor(n.FillColor)
+				if err != nil {
+					return nil, fmt.Errorf("gameui: node %q fillColor: %w", n.ID, err)
+				}
+				fillColor = c
+			}
+			w = &ProgressBar{
+				Value:      n.Value,
+				Min:        n.Min,
+				Max:        n.Max,
+				Label:      textFor(n.TextKey),
+				FillColor:  fillColor,
+				TrackColor: bgColor,
+				TextColor:  textColor,
+				Font:       font,
+				Effects:    textFX,
+				Width:      width,
+				Height:     n.Height,
+				Hidden:     hidden,
+			}
+
+		case NodeSlider:
+			w = &Slider{
+				Label:        textFor(n.TextKey),
+				Min:          n.Min,
+				Max:          n.Max,
+				Value:        n.Value,
+				Step:         n.Step,
+				OnChange:     opts.OnChange[n.ID],
+				Font:         font,
+				Effects:      textFX,
+				TextColor:    textColor,
+				Background:   bgColor,
+				FocusOrder:   n.FocusOrder,
+				TouchHitSize: n.TouchHitSize,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+			}
+
+		case NodeToggle:
+			style, _ := ParseToggleStyle(n.Style)
+			tog := &Toggle{
+				Label:        textFor(n.TextKey),
+				Checked:      n.Checked,
+				Style:        style,
+				Font:         font,
+				Effects:      textFX,
+				TextColor:    textColor,
+				Background:   bgColor,
+				FocusOrder:   n.FocusOrder,
+				TouchHitSize: n.TouchHitSize,
+				Width:        width,
+				Height:       n.Height,
+				Hidden:       hidden,
+			}
+			entry := &screenToggleEntry{
+				id:       n.ID,
+				group:    n.Group,
+				widget:   tog,
+				onToggle: opts.OnToggle[n.ID],
+			}
+			built.toggles[n.ID] = entry
+			if n.Group != "" {
+				built.toggleGroups[n.Group] = append(built.toggleGroups[n.Group], entry)
+				tog.OnChange = func(checked bool) {
+					if !checked {
+						tog.Checked = true
+						return
+					}
+					var cleared []*screenToggleEntry
+					for _, peer := range built.toggleGroups[entry.group] {
+						if peer == entry || !peer.widget.Checked {
+							continue
+						}
+						peer.widget.Checked = false
+						cleared = append(cleared, peer)
+					}
+					for _, peer := range cleared {
+						if peer.onToggle != nil {
+							peer.onToggle(false)
+						}
+					}
+					if entry.onToggle != nil && entry.widget.Checked {
+						entry.onToggle(true)
+					}
+				}
+			} else {
+				tog.OnChange = entry.onToggle
+			}
+			w = tog
+
 		case NodeTextField:
 			kb, _ := ParseKeyboardKind(n.Keyboard)
 			var onSubmit func(string)
@@ -1092,7 +1299,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 }
 
 func isFocusableKind(t ScreenNodeType) bool {
-	return t == NodeButton || t == NodeTouchButton || t == NodeTextField
+	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle
 }
 
 // deviceClassFilter distinguishes an unrestricted node (restricted == false, shown on all devices)

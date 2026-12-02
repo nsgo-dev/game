@@ -184,7 +184,8 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			continue
 		}
 		isTouchWidget := n.Type == NodeTouchButton || n.Type == NodeTouchStick
-		if !isTouchWidget && !(n.Type == NodeButton && n.TouchHitSize > 0) {
+		isTouchInteractive := (n.Type == NodeButton || n.Type == NodeSlider || n.Type == NodeToggle) && n.TouchHitSize > 0
+		if !isTouchWidget && !isTouchInteractive {
 			continue
 		}
 		effectiveHit := n.TouchHitSize
@@ -323,6 +324,21 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						} else if fn.doc.Type == NodeTextField {
 							padL, padR, _, _ := resolveTextFieldPadding(core.Edges{}, &th)
 							padX = padL + padR
+						} else if fn.doc.Type == NodeToggle {
+							boxSize := max(fontSize*scale*1.15, 18)
+							indicatorW := boxSize
+							if st, ok := ParseToggleStyle(fn.doc.Style); ok && st == ToggleSwitch {
+								indicatorW = boxSize * 1.8
+							}
+							pad := max(th.Padding*0.5, 4)
+							gap := max(th.Padding*0.75, 8)
+							padX = indicatorW + 2*pad + gap
+						} else if fn.doc.Type == NodeSlider {
+							const minSliderTrack float32 = 48
+							gap := max(th.Padding*0.75, 8)
+							padX = 4 + gap + minSliderTrack
+						} else if fn.doc.Type == NodeProgressBar {
+							padX = 8
 						}
 						neededW := tw + padX
 						boxW := float32(w.Bounds().Size.Width)
@@ -411,7 +427,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		} else if n.Type == NodeButton {
 			bg = th.Background
 			hasBG = true
-		} else if n.Type == NodeTextField {
+		} else if n.Type == NodeTextField || n.Type == NodeProgressBar {
 			bg = th.Track
 			hasBG = true
 		} else if fn.hasAncBG {

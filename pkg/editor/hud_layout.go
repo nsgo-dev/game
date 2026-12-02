@@ -1410,6 +1410,12 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 		return "Touch button"
 	case gameui.NodeTextField:
 		return "Text field"
+	case gameui.NodeProgressBar:
+		return "Progress bar"
+	case gameui.NodeSlider:
+		return "Slider"
+	case gameui.NodeToggle:
+		return "Toggle"
 	case gameui.NodeContainer:
 		if len(n.DeviceClasses) > 0 {
 			parts := make([]string, len(n.DeviceClasses))
@@ -1638,6 +1644,8 @@ func hudNodeContrastColors(doc *gameui.ScreenDoc, n *gameui.ScreenNodeDoc) (fg, 
 		}
 	} else if n.Type == gameui.NodeButton {
 		bg = th.Background
+	} else if n.Type == gameui.NodeTextField || n.Type == gameui.NodeProgressBar {
+		bg = th.Track
 	}
 	_ = doc
 	return fg, bg
@@ -2067,7 +2075,7 @@ func isHUDTouchDraggable(n *gameui.ScreenNodeDoc) bool {
 	if n == nil {
 		return false
 	}
-	return n.Type == gameui.NodeTouchButton || n.Type == gameui.NodeTouchStick || (n.Type == gameui.NodeButton && n.TouchHitSize > 0)
+	return n.Type == gameui.NodeTouchButton || n.Type == gameui.NodeTouchStick || ((n.Type == gameui.NodeButton || n.Type == gameui.NodeSlider || n.Type == gameui.NodeToggle) && n.TouchHitSize > 0)
 }
 
 // HitTestHUDCanvas returns the topmost visible node ID and device profile ID under (canvasX, canvasY) on the multi-size canvas.

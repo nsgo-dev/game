@@ -15,6 +15,26 @@ const (
 	ToggleSwitch
 )
 
+// String returns the screen-file name of s ("checkbox" or "switch").
+func (s ToggleStyle) String() string {
+	if s == ToggleSwitch {
+		return "switch"
+	}
+	return "checkbox"
+}
+
+// ParseToggleStyle maps a screen-file toggle style ("checkbox" or "switch") to its ToggleStyle, reporting whether s was recognized.
+func ParseToggleStyle(s string) (ToggleStyle, bool) {
+	switch s {
+	case "checkbox":
+		return ToggleCheckbox, true
+	case "switch":
+		return ToggleSwitch, true
+	default:
+		return 0, false
+	}
+}
+
 // Panel frames a single optional Child with padding, background fill, and border.
 type Panel struct {
 	Child          Widget
@@ -269,6 +289,10 @@ type Toggle struct {
 	Disabled       bool
 	Font           core.Font
 	Effects        text.TextEffects
+	TextColor      core.Color
+	Background     core.Color
+	FocusOrder     int
+	TouchHitSize   float32
 	Width          float32
 	Height         float32
 	MinWidth       float32
@@ -292,6 +316,11 @@ func (t *Toggle) Bounds() core.Bounds               { return t.bounds }
 func (t *Toggle) widgetTransform() *Transform       { return &t.Transform }
 func (t *Toggle) contextMenuFunc() func(core.Point) { return t.OnContextMenu }
 
+// HitBounds returns the toggle's interactive hit area, expanded to TouchHitSize when larger than Bounds.
+func (t *Toggle) HitBounds() core.Bounds {
+	return expandedHitBounds(t.bounds, t.TouchHitSize)
+}
+
 func (t *Toggle) spec() layoutSpec {
 	return layoutSpec{
 		Width:     t.Width,
@@ -303,9 +332,11 @@ func (t *Toggle) spec() layoutSpec {
 		Hidden:    t.Hidden,
 	}
 }
-func (t *Toggle) focusable() bool         { return !t.Disabled && !t.Hidden }
-func (t *Toggle) childWidgets() []Widget  { return nil }
-func (t *Toggle) setBounds(r core.Bounds) { t.bounds = r }
+func (t *Toggle) focusable() bool                { return !t.Disabled && !t.Hidden }
+func (t *Toggle) focusOrder() int                { return t.FocusOrder }
+func (t *Toggle) hitTestPoint(p core.Point) bool { return t.HitBounds().Contains(p) }
+func (t *Toggle) childWidgets() []Widget         { return nil }
+func (t *Toggle) setBounds(r core.Bounds)        { t.bounds = r }
 
 // Slider is a horizontal draggable and left/right steppable value control in [Min, Max].
 // When Min and Max are both 0, the range defaults to [0, 1].
@@ -324,6 +355,10 @@ type Slider struct {
 	Disabled       bool
 	Font           core.Font
 	Effects        text.TextEffects
+	TextColor      core.Color
+	Background     core.Color
+	FocusOrder     int
+	TouchHitSize   float32
 	Width          float32
 	Height         float32
 	MinWidth       float32
@@ -347,6 +382,11 @@ type Slider struct {
 func (s *Slider) Bounds() core.Bounds               { return s.bounds }
 func (s *Slider) widgetTransform() *Transform       { return &s.Transform }
 func (s *Slider) contextMenuFunc() func(core.Point) { return s.OnContextMenu }
+
+// HitBounds returns the slider's interactive hit area, expanded to TouchHitSize when larger than Bounds.
+func (s *Slider) HitBounds() core.Bounds {
+	return expandedHitBounds(s.bounds, s.TouchHitSize)
+}
 
 // TrackBounds returns the slider's interactive track rectangle from the last Layout pass.
 func (s *Slider) TrackBounds() core.Bounds { return s.trackRect }
@@ -423,9 +463,11 @@ func (s *Slider) spec() layoutSpec {
 		Hidden:    s.Hidden,
 	}
 }
-func (s *Slider) focusable() bool         { return !s.Disabled && !s.Hidden }
-func (s *Slider) childWidgets() []Widget  { return nil }
-func (s *Slider) setBounds(r core.Bounds) { s.bounds = r }
+func (s *Slider) focusable() bool                { return !s.Disabled && !s.Hidden }
+func (s *Slider) focusOrder() int                { return s.FocusOrder }
+func (s *Slider) hitTestPoint(p core.Point) bool { return s.HitBounds().Contains(p) }
+func (s *Slider) childWidgets() []Widget         { return nil }
+func (s *Slider) setBounds(r core.Bounds)        { s.bounds = r }
 
 // ProgressBar displays a read-only progress meter in [Min, Max] (or [0, 1] when both Min and Max are 0).
 type ProgressBar struct {
@@ -435,6 +477,7 @@ type ProgressBar struct {
 	Label          string
 	FillColor      core.Color
 	TrackColor     core.Color
+	TextColor      core.Color
 	Font           core.Font
 	Effects        text.TextEffects
 	Width          float32
