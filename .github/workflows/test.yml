@@ -159,6 +159,13 @@ jobs:
       - name: Install fish
         if: runner.os == 'Linux' && needs.scope.outputs.full == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fish
+      - name: Install pinned actionlint
+        if: runner.os == 'Linux' && needs.scope.outputs.full == 'true'
+        env:
+          ACTIONLINT_VERSION: v1.7.12
+        run: |
+          go install "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Test
         if: needs.scope.outputs.full == 'true'
         shell: bash
@@ -184,6 +191,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           GAME_CHECK_ISSUE_LINKS: "1"
           GITHUB_TOKEN: ${{ github.token }}
+          REQUIRE_ACTIONLINT: ${{ runner.os == 'Linux' && '1' || '0' }}
       # The tools module (changelog, agenteval, gameschema, gameapi) is its own module, which ./... from the root does not reach; go tool nsgo test takes one directory, so it tests the module root. The last Windows package shard runs it after its package share.
       - name: Test the tools module
         if: needs.scope.outputs.full == 'true' && (matrix.shard == '' || matrix.shard == 'packages 4/4')
@@ -461,11 +469,50 @@ jobs:
           cd "$clone"
           go tool nsgo test ./...
 
+  # Generates a real project with game new, validates its .github/workflows/ci.yml with actionlint on Linux, and runs the workflow's check and test steps on Linux, macOS and Windows.
+  template-ci:
+    name: Test generated project CI workflow (${{ matrix.os }})
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [depot-ubuntu-24.04-4, depot-macos-15, depot-windows-2025-4]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Check out
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        if: needs.scope.outputs.full == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            template/platformer2d/template/go.sum
+      - name: Install pinned actionlint
+        if: runner.os == 'Linux' && needs.scope.outputs.full == 'true'
+        env:
+          ACTIONLINT_VERSION: v1.7.12
+        run: |
+          go install "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Lint and execute generated project CI workflow
+        if: needs.scope.outputs.full == 'true'
+        shell: bash
+        env:
+          REQUIRE_ACTIONLINT: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: go tool nsgo test ./internal/gamecli -- -v -run '^(TestTemplateCIWorkflow|TestGeneratedProjectCIWorkflowRuns)$'
+
   # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check.
   required:
     name: Test Required CI
     if: always()
-    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows]
+    needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows, template-ci]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:

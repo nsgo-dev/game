@@ -78,6 +78,17 @@ func FlushAfter() SystemOption { return func(s *systemEntry) { s.flushAfter = tr
 // Mode sets the ProcessMode that decides whether the system runs in Scheduler.Step, Scheduler.StepPaused, or both.
 func Mode(m ProcessMode) SystemOption { return func(s *systemEntry) { s.mode = m } }
 
+// Slices runs a system every step but scopes its entity iteration to a deterministic 1/k of the entities that match it: on each Step or StepPaused call the scheduler advances one slice, and World.Slice reports that slice and the dt summed over its k steps. Each1Slice, Each2Slice and Each3Slice visit only the entities whose stable SliceOf handle belongs to the current slice, passing that summed dt to the callback, so an entity is visited once per k steps and its accumulated dt is neither lost nor doubled. The slice of an entity is a stable hash of its generational handle, never iteration order or a random draw, so despawns do not reshuffle the other entities, replays match, and a wave spawned on one step spreads across k steps instead of spiking every k-th step. k <= 1 runs every step without slicing. Slices does not gate the system as a whole; use RunIf for that.
+func Slices(k int) SystemOption {
+	return func(s *systemEntry) {
+		if k > 1 {
+			s.slices = k
+			return
+		}
+		s.slices = 0
+	}
+}
+
 // Not negates a world condition. A nil condition always holds, as it does for RunIf, so Not(nil) never holds.
 func Not(cond WorldCondition) WorldCondition {
 	return func(w *World) bool { return cond != nil && !cond(w) }
@@ -116,6 +127,10 @@ type systemEntry struct {
 	flushAfter bool
 	mode       ProcessMode
 	disabled   bool
+	slices     int
+	// sliceTotal is the dt summed over every step since the system was registered, and sliceRuns records sliceTotal when each slice last ran, so a slice's Delta is the dt accumulated since its previous turn even across disabled steps.
+	sliceTotal time.Duration
+	sliceRuns  []time.Duration
 }
 
 func (e *systemEntry) runsIn(paused bool) bool {
@@ -133,6 +148,8 @@ type Scheduler struct {
 	byName  map[string]int
 	order   []int
 	dirty   bool
+	// steps counts Step and StepPaused calls and sets the phase of Slices systems.
+	steps uint64
 }
 
 // NewScheduler returns an empty Scheduler.
@@ -215,6 +232,9 @@ func (s *Scheduler) AddSystem(name string, fn func(w *World, dt time.Duration), 
 		if target == name {
 			return fmt.Errorf("entities: system %q cannot run after itself: %w", name, ErrSystemCycle)
 		}
+	}
+	if entry.slices > 1 {
+		entry.sliceRuns = make([]time.Duration, entry.slices)
 	}
 	if s.byName == nil {
 		s.byName = make(map[string]int)
@@ -341,23 +361,40 @@ func (s *Scheduler) step(w *World, dt time.Duration, paused bool) error {
 			return err
 		}
 	}
+	// The phase advances once per Step or StepPaused call. Sliced systems accumulate dt for the calls in which they can run, even while disabled, so re-enabling a system loses no time for the entities it visits and a paused-only system does not count active frames.
+	s.steps++
 	for _, idx := range s.order {
 		sys := &s.systems[idx]
+		if sys.slices > 1 && sys.runsIn(paused) {
+			sys.sliceTotal += dt
+		}
 		if sys.disabled || !sys.runsIn(paused) {
 			continue
 		}
 		if w != nil {
 			// Each system run starts a new change tick, so a tick saved by one system orders every change made by later systems after it.
 			w.changeTick++
+			if sys.slices > 1 {
+				index := int((s.steps - 1) % uint64(sys.slices))
+				w.slice = Slice{Index: index, Count: sys.slices, Delta: sys.sliceTotal - sys.sliceRuns[index]}
+			} else {
+				w.slice = Slice{Count: 1, Delta: dt}
+			}
 		}
 		if sys.cond == nil || sys.cond(w) {
 			sys.fn(w, dt)
+			if sys.slices > 1 && w != nil {
+				// Consume the window only for a run that happened, so a skipped RunIf or a disabled step keeps accumulating for the slice's next real visit.
+				index := int((s.steps - 1) % uint64(sys.slices))
+				sys.sliceRuns[index] = sys.sliceTotal
+			}
 			if sys.flushAfter && w != nil {
 				w.ApplyCommands()
 			}
 		}
 	}
 	if w != nil {
+		w.slice = Slice{}
 		w.ApplyCommands()
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/entities"
 	"go.yaml.in/yaml/v3"
@@ -88,6 +89,11 @@ type Field struct {
 	Enum []string
 	// Doc is a one-line description shown by tools such as the editor's inspector.
 	Doc string
+	// Editor names how tools present the value, as "name" or "name:arg", e.g. "multiline",
+	// "color", "angle", "asset:.png,.atlas.yaml", "object", or a plugin drawer such as "health.bar".
+	// Empty keeps the kind's default control. It is presentation-only and does not change the stored
+	// YAML value or validation; Register refuses spaces, control characters, and an empty name before ':'.
+	Editor string
 }
 
 // ComponentType is a registered component: the name it is keyed by under an object's components and its fields in declaration order.
@@ -170,7 +176,7 @@ func NewComponentRegistry() *ComponentRegistry {
 // Float64 returns a pointer to v for a Field's optional Min and Max.
 func Float64(v float64) *float64 { return &v }
 
-// Register adds t to the registry. It refuses an empty or duplicate type name, an empty or duplicate field name, an unknown kind, a range or step on a non-numeric field, a range whose Min is above its Max, a fractional range or step on an int field, a negative or non-finite step, and a default of the wrong kind or outside the range. It refuses an event or handler whose name is empty, holds a dot or repeats another event's or handler's of the type, and a handler's params on the same terms as fields; an event and a handler may share a name. The registry keeps its own copy of t.
+// Register adds t to the registry. It refuses an empty or duplicate type name, an empty or duplicate field name, an unknown kind, a range or step on a non-numeric field, a range whose Min is above its Max, a fractional range or step on an int field, a negative or non-finite step, an Editor hint containing spaces, control characters, or a leading ':', and a default of the wrong kind or outside the range. It refuses an event or handler whose name is empty, holds a dot or repeats another event's or handler's of the type, and a handler's params on the same terms as fields; an event and a handler may share a name. The registry keeps its own copy of t.
 func (r *ComponentRegistry) Register(t ComponentType) error {
 	if r == nil {
 		return errors.New("sceneformat: register on nil component registry")
@@ -242,6 +248,14 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 			}
 			if f.Kind == FieldInt && f.Step != math.Trunc(f.Step) {
 				return nil, fmt.Errorf("sceneformat: %s is int and its step must be a whole number", where)
+			}
+		}
+		if f.Editor != "" {
+			if strings.IndexFunc(f.Editor, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+				return nil, fmt.Errorf("sceneformat: %s editor hint %q must have no spaces or control characters", where, f.Editor)
+			}
+			if strings.HasPrefix(f.Editor, ":") {
+				return nil, fmt.Errorf("sceneformat: %s editor hint %q must name a drawer before ':'", where, f.Editor)
 			}
 		}
 		nf := f

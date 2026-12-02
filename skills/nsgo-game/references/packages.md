@@ -192,7 +192,8 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/leaderboard/selfhost` | Experimental | Self-hosted cross-platform leaderboards (all-time/daily/weekly, signed scores) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | PostgreSQL store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | SQLite store backend for `game/online/leaderboard/selfhost` |
-| `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | Shared SQL store (`Store`, `Dialect`) for `game/online/leaderboard/selfhost` |
+| `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | Shared SQL store and `Ranker` (`Store`, `Dialect`) for `game/online/leaderboard/selfhost` |
+| `game/pkg/online/leaderboard/selfhost/storetest` | Experimental | Conformance test suite for `game/online/leaderboard/selfhost` `Ranker` implementations |
 | `game/cmd/leaderboardd` | Experimental | Self-hosted leaderboard daemon |
 | `game/pkg/online/eos` | Experimental | Epic Online Services boundary (`Platform`, `Driver`): exchange-code login, achievements, leaderboards, presence |
 | `game/pkg/online/presence` | Experimental | Provider-neutral rich presence (`Activity`, `Manager`) on Steam and Discord |

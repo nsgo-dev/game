@@ -24,10 +24,17 @@ type listener struct {
 
 // listenerEntry binds a listener to one object's event: the object's ID and document and the event's component and name.
 type listenerEntry struct {
-	l      *listener
-	from   string
-	source *ObjectDoc
-	event  memberRef
+	l       *listener
+	from    string
+	source  *ObjectDoc
+	event   memberRef
+	removed bool
+}
+
+// wildcardListener records an active wildcard Listen("", event, ...) subscription so objects added later via Signals.Add also receive it.
+type wildcardListener struct {
+	l     *listener
+	event string
 }
 
 // Listen calls fn when the object with ID from emits event, written as Emit takes it: a bare name such as "pressed", or "button.pressed" to say which component when several of the object's components declare it. An empty from listens to every object of the scene that declares the event, so game systems that no scene file should name, such as audio, analytics and achievements, hear every object without a connection per scene. The listener runs after the scene's connections for the same event, in the order Listen added it among the event's listeners. Its Call carries the Signals, the context given to Connect, the source object, the event's component and name, the payload and, when SpawnConnected made the Signals, the source's entity; Target, Component, Handler, Args and TargetEntity stay unset, a listener not being a connection.
@@ -75,6 +82,7 @@ func (s *Signals) Listen(from, event string, fn func(Call), opts ListenOptions) 
 	for _, e := range entries {
 		s.addListener(e)
 	}
+	s.wildcards = append(s.wildcards, &wildcardListener{l: l, event: event})
 	return func() { l.done = true }, nil
 }
 
@@ -85,4 +93,29 @@ func (s *Signals) addListener(e *listenerEntry) {
 	}
 	k := e.event.key()
 	s.listeners[k] = append(s.listeners[k], e)
+	if s.listenersByObj == nil {
+		s.listenersByObj = make(map[string][]*listenerEntry)
+	}
+	s.listenersByObj[e.from] = append(s.listenersByObj[e.from], e)
+}
+
+// attachWildcardListeners attaches any still-active wildcard listeners to the newly added object o.
+func (s *Signals) attachWildcardListeners(o *ObjectDoc, names map[string]memberRef) {
+	if len(s.wildcards) == 0 || o == nil || len(names) == 0 {
+		return
+	}
+	kept := s.wildcards[:0]
+	for _, w := range s.wildcards {
+		if w.l.done || (w.l.once && w.l.spent) {
+			continue
+		}
+		kept = append(kept, w)
+		m, ok := names[w.event]
+		if !ok || m.component == "" {
+			continue
+		}
+		s.addListener(&listenerEntry{l: w.l, from: o.ID, source: o, event: m})
+	}
+	clear(s.wildcards[len(kept):])
+	s.wildcards = kept
 }

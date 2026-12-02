@@ -1,8 +1,11 @@
 package entities
 
-import "math"
+import (
+	"math"
+	"time"
+)
 
-// LOD is the per-entity simulation level-of-detail state a game stores as a component and updates with ResolveLOD.
+// LOD is the per-entity simulation level-of-detail state a game stores as a component and updates with ResolveLOD or LODSystem.
 type LOD struct {
 	// Level is the current simulation level; 0 is full rate and higher levels are cheaper.
 	Level int
@@ -12,6 +15,8 @@ type LOD struct {
 	Steps int
 	// LastDistance is the nearest-viewer distance used for the last level resolution.
 	LastDistance float32
+	// Pending is the dt accumulated since the entity's last LODSystem.Simulate update. It carries over unchanged when the level changes, so the first update at a new level receives the whole elapsed time exactly once.
+	Pending time.Duration
 }
 
 // LODBand maps every distance up to and including MaxDistance to Level.
@@ -90,7 +95,8 @@ func bandOf(level int, bands []LODBand) (LODBand, bool) {
 func NearestViewerDistance(x, y float32, viewers []Viewer) float32 {
 	best := float32(math.MaxFloat32)
 	for _, v := range viewers {
-		d := float32(math.Hypot(float64(x-v.X), float64(y-v.Y)))
+		dx, dy := float64(x-v.X), float64(y-v.Y)
+		d := float32(math.Sqrt(dx*dx + dy*dy))
 		if d < best {
 			best = d
 		}

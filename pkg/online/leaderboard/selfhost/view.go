@@ -1,9 +1,6 @@
 package selfhost
 
-import (
-	"sort"
-	"time"
-)
+import "sort"
 
 // view is one period of a board as one viewer sees it: every entry but those of the accounts hidden from the viewer, ranked among themselves, so the ranks below a hidden account close up. An account is never hidden from itself.
 type view struct {
@@ -13,14 +10,14 @@ type view struct {
 	ranks []int
 }
 
-// view returns the period idx, which may be nil, as viewer sees it at now; an empty viewer sees what any player does, and all sees every entry, as an operator does. b.mu must be held.
-func (b *board) view(idx *index, viewer string, now time.Time, all bool) view {
+// newView returns the period idx, which may be nil, as filter sees it; an empty Viewer sees what any player does, and IncludeHidden sees every entry, as an operator does.
+func newView(idx *index, hidden map[string]Hidden, filter RankFilter) view {
 	v := view{idx: idx}
-	if idx == nil || all || len(b.hidden) == 0 {
+	if idx == nil || filter.IncludeHidden || len(hidden) == 0 {
 		return v
 	}
-	for account, h := range b.hidden {
-		if account == viewer || !h.Active(now) {
+	for account, h := range hidden {
+		if account == filter.Viewer || (!filter.Now.IsZero() && !h.Active(filter.Now)) {
 			continue
 		}
 		if r := idx.rank(account); r != 0 {

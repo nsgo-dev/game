@@ -20,6 +20,7 @@ type ColumnSpec struct {
 	Key      bool
 	Ref      string
 	TextKey  bool
+	Side     Side
 }
 
 // RowType describes a Go struct row type so an untyped Document or editor grid can
@@ -58,6 +59,7 @@ func RowTypeOf(t reflect.Type) (*RowType, error) {
 			Key:      plan.key != nil && plan.key.pos == fb.pos,
 			Ref:      fb.ref,
 			TextKey:  fb.textKey,
+			Side:     fb.side,
 		}
 	}
 	return &RowType{
@@ -168,6 +170,20 @@ func (rt *RowType) TextKeyColumns() []ColumnSpec {
 	var out []ColumnSpec
 	for _, s := range rt.specs {
 		if s.TextKey {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ColumnsForSide returns the columns read by side in struct declaration order.
+func (rt *RowType) ColumnsForSide(side Side) []ColumnSpec {
+	if rt == nil || !side.valid() {
+		return nil
+	}
+	var out []ColumnSpec
+	for _, s := range rt.specs {
+		if side.Includes(s.Side) {
 			out = append(out, s)
 		}
 	}

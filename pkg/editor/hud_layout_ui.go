@@ -2,7 +2,10 @@ package editor
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/editor/theme"
@@ -556,6 +559,9 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 							on := r.ID != "" && r.ID == selID
 							bg := core.Transparent
 							fg := p.TextMuted
+							if r.Instanced {
+								fg = p.TextFaint
+							}
 							if on {
 								bg = ui.Alpha(p.Accent.Fg, 0.14)
 								fg = p.TextPrimary
@@ -567,14 +573,37 @@ func hudLeftRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core.Sign
 										FlexShrink: core.NoShrink,
 									},
 								},
-								core.Text{
-									Content: r.Name,
-									Style: core.Style{
-										FlexGrow: 1,
-										FontSize: 12.5,
-										Color:    fg,
-									},
+							}
+							if !r.Instanced && r.FragmentPath != "" {
+								rowChildren = append(rowChildren, core.SVGView{
+									SVG:   lucide.Layers(),
+									Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: p.Accent.Fg, FlexShrink: core.NoShrink},
+								})
+							} else if r.Instanced {
+								rowChildren = append(rowChildren, core.SVGView{
+									SVG:   lucide.Lock(),
+									Style: core.Style{Width: core.Pt(10), Height: core.Pt(10), Color: p.TextFaint, FlexShrink: core.NoShrink},
+								})
+							}
+							rowChildren = append(rowChildren, core.Text{
+								Content: r.Name,
+								Style: core.Style{
+									FlexGrow: 1,
+									FontSize: 12.5,
+									Color:    fg,
 								},
+							})
+							if r.Instanced && r.HasOverrides {
+								rowChildren = append(rowChildren, core.View{
+									TestID: "hud-tree-override-" + r.ID,
+									Style: core.Style{
+										Width:        core.Pt(6),
+										Height:       core.Pt(6),
+										CornerRadius: 3,
+										Background:   p.Accent.Fg,
+										FlexShrink:   core.NoShrink,
+									},
+								})
 							}
 							if r.HasProblem {
 								rowChildren = append(rowChildren, core.View{
@@ -1199,7 +1228,11 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 							if doc == nil {
 								return ed.T("hudLayout.noScreenSelected")
 							}
-							n := findHUDNode(doc.Nodes, ed.HUDSelectedNodeID())
+							display, err := ed.HUDResolvedActiveScreen()
+							if err != nil || display == nil {
+								display = doc
+							}
+							n := findHUDNode(display.Nodes, ed.HUDSelectedNodeID())
 							if n == nil {
 								return screenDisplayName(ed.HUDActiveScreenPath(), doc)
 							}
@@ -1219,7 +1252,21 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 							if doc == nil {
 								return ""
 							}
-							n := findHUDNode(doc.Nodes, ed.HUDSelectedNodeID())
+							selID := ed.HUDSelectedNodeID()
+							if authored := findHUDNode(doc.Nodes, selID); authored != nil && authored.Screen != "" {
+								return ed.T("hudLayout.fragmentType", l10n.Param("file", path.Base(authored.Screen)))
+							}
+							display, err := ed.HUDResolvedActiveScreen()
+							if err != nil || display == nil {
+								display = doc
+							}
+							n := findHUDNode(display.Nodes, selID)
+							if _, isInst := ed.HUDNodeIsInstanced(selID); isInst {
+								if lbl := hudNodeTypeLabel(n); lbl != "" {
+									return lbl + " · " + ed.T("hudLayout.instancedTag")
+								}
+								return ed.T("hudLayout.instancedTag")
+							}
 							return hudNodeTypeLabel(n)
 						},
 						Style: core.Style{
@@ -1251,21 +1298,43 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 								},
 							}
 						}
-						sel := findHUDNode(doc.Nodes, ed.HUDSelectedNodeID())
-						if sel == nil && len(doc.Nodes) > 0 {
-							sel = &doc.Nodes[0]
+						display, resErr := ed.HUDResolvedActiveScreen()
+						if resErr != nil || display == nil {
+							display = doc
 						}
-						sections := make([]core.Node, 0, 5)
+						selID := ed.HUDSelectedNodeID()
+						sel := findHUDNode(display.Nodes, selID)
+						if sel == nil && len(display.Nodes) > 0 {
+							sel = &display.Nodes[0]
+						}
+						sections := make([]core.Node, 0, 6)
 						if sel != nil {
-							sections = append(sections,
-								hudAnchorSectionView(p, ed, sel),
-								hudSizeAndLayoutSectionView(p, ed, doc, sel),
-							)
-							if sel.TextKey != "" {
-								sections = append(sections, hudTextSectionView(p, ed, sel))
+							if fragPath, isInst := ed.HUDNodeIsInstanced(sel.ID); isInst {
+								sections = append(sections,
+									hudInstancedBannerView(p, ed, fragPath),
+									hudReadOnlyLayoutSummaryView(p, ed, sel),
+									hudOverridesSectionView(cx, p, ed, sel),
+								)
+								if sel.TextKey != "" {
+									sections = append(sections, hudTextSectionView(p, ed, sel))
+								}
+							} else if authored := findHUDNode(doc.Nodes, sel.ID); authored != nil && authored.Screen != "" {
+								sections = append(sections,
+									hudFragmentInstanceSectionView(p, ed, authored),
+									hudAnchorSectionView(p, ed, authored),
+									hudSizeAndLayoutSectionView(p, ed, doc, authored),
+								)
+							} else {
+								sections = append(sections,
+									hudAnchorSectionView(p, ed, sel),
+									hudSizeAndLayoutSectionView(p, ed, doc, sel),
+								)
+								if sel.TextKey != "" {
+									sections = append(sections, hudTextSectionView(p, ed, sel))
+								}
 							}
 						}
-						sections = append(sections, hudGameCheckSectionView(p, ed, doc))
+						sections = append(sections, hudGameCheckSectionView(p, ed, display))
 						return core.View{
 							Style: core.Style{
 								Padding: core.All(16),
@@ -1279,6 +1348,530 @@ func hudInspectorRailView(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 			// Bottom agent composer.
 			hudComposerView(cx, p, ed, promptDraft),
 		},
+	}
+}
+
+func hudInstancedBannerView(p theme.Palette, ed *Editor, fragPath string) core.Node {
+	children := []core.Node{
+		core.View{
+			Style: core.Style{
+				Direction:  core.Row,
+				AlignItems: core.AlignStart,
+				Gap:        8,
+			},
+			Children: []core.Node{
+				core.SVGView{
+					SVG:   lucide.Lock(),
+					Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.Accent.Fg, Margin: core.Edges{Top: 3}, FlexShrink: core.NoShrink},
+				},
+				core.Text{
+					Content: ed.T("hudLayout.instancedBanner", l10n.Param("file", path.Base(fragPath))),
+					Style: core.Style{
+						FlexGrow:   1,
+						FontSize:   12,
+						LineHeight: 17,
+						Color:      p.TextSecondary,
+					},
+				},
+			},
+		},
+	}
+	if slices.ContainsFunc(ed.HUDScreens(), func(s HUDScreenEntry) bool { return s.Path == fragPath }) {
+		fp := fragPath
+		children = append(children, core.View{
+			TestID: "hud-open-fragment",
+			Role:   core.RoleButton,
+			Label:  ed.T("hudLayout.fragmentOpen"),
+			Style: core.Style{
+				Height:       core.Pt(26),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          6,
+				Padding:      core.Symmetric(0, 10),
+				CornerRadius: 6,
+				Background:   p.LineRaised,
+				Hover:        &core.Style{Background: p.Raised},
+				FocusVisible: p.FocusRing(2),
+				AlignSelf:    core.AlignStart,
+			},
+			OnPress: func(core.PressEvent) {
+				ed.report(ed.OpenHUDScreen(fp))
+			},
+			Children: []core.Node{
+				core.SVGView{
+					SVG:   lucide.ExternalLink(),
+					Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: p.TextSecondary},
+				},
+				core.Text{
+					Content: ed.T("hudLayout.fragmentOpen"),
+					Style:   core.Style{FontSize: 11.5, FontWeight: core.FontWeightMedium, Color: p.TextPrimary},
+				},
+			},
+		})
+	}
+	return core.View{
+		TestID: "hud-instanced-banner",
+		Style: core.Style{
+			Padding:      core.All(10),
+			Gap:          8,
+			CornerRadius: 8,
+			Background:   p.Raised,
+			BorderWidth:  1,
+			BorderColor:  p.LineRaised,
+		},
+		Children: children,
+	}
+}
+
+func hudReadOnlyLayoutSummaryView(p theme.Palette, ed *Editor, sel *gameui.ScreenNodeDoc) core.Node {
+	selAnchor := sel.EffectiveAnchor()
+	anchorWords := hudAnchorWordsLocalized(ed, selAnchor)
+	sizeSummary := formatHUDPoints(sel.Width) + " × " + formatHUDPoints(sel.Height)
+	if sel.Anchor == gameui.AnchorFill {
+		sizeSummary = ed.T("hudLayout.size.fillsScreen")
+	} else if sel.SizeMode == gameui.SizeFitText && sel.TextKey != "" {
+		needed, _ := ed.hudMeasureNodeText(sel, ed.HUDLocale())
+		sizeSummary = ed.T("hudLayout.size.fitsText", l10n.Param("width", formatHUDPoints(needed))) + " × " + formatHUDPoints(sel.Height)
+	}
+	return core.View{
+		TestID: "hud-instanced-readonly-layout",
+		Style: core.Style{
+			Direction:      core.Row,
+			JustifyContent: core.JustifySpaceBetween,
+			AlignItems:     core.AlignCenter,
+			Padding:        core.Symmetric(6, 10),
+			CornerRadius:   6,
+			Background:     p.Raised,
+		},
+		Children: []core.Node{
+			core.Text{
+				Content: anchorWords,
+				Style:   core.Style{FontSize: 12, Color: p.TextMuted},
+			},
+			core.Text{
+				TestID:  "hud-size-summary",
+				Content: sizeSummary,
+				Style: core.Style{
+					FontFamily: core.FontMonospace,
+					FontSize:   11.5,
+					Color:      p.TextFaint,
+				},
+			},
+		},
+	}
+}
+
+func hudFragmentInstanceSectionView(p theme.Palette, ed *Editor, inst *gameui.ScreenNodeDoc) core.Node {
+	children := []core.Node{
+		core.View{
+			Style: core.Style{
+				Direction:      core.Row,
+				JustifyContent: core.JustifySpaceBetween,
+				AlignItems:     core.AlignCenter,
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: ed.T("hudLayout.fragmentHeading"),
+					Style: core.Style{
+						FontSize:      11,
+						FontWeight:    core.FontWeightSemibold,
+						LetterSpacing: 0.66,
+						Color:         p.TextFaint,
+					},
+				},
+				core.Text{
+					TestID:  "hud-fragment-path",
+					Content: inst.Screen,
+					Style: core.Style{
+						FontFamily: core.FontMonospace,
+						FontSize:   11,
+						Color:      p.TextMuted,
+					},
+				},
+			},
+		},
+	}
+	if slices.ContainsFunc(ed.HUDScreens(), func(s HUDScreenEntry) bool { return s.Path == inst.Screen }) {
+		fp := inst.Screen
+		children = append(children, core.View{
+			TestID: "hud-open-fragment",
+			Role:   core.RoleButton,
+			Label:  ed.T("hudLayout.fragmentOpen"),
+			Style: core.Style{
+				Height:       core.Pt(26),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          6,
+				Padding:      core.Symmetric(0, 10),
+				CornerRadius: 6,
+				Background:   p.Raised,
+				BorderWidth:  1,
+				BorderColor:  p.LineRaised,
+				Hover:        &core.Style{Background: p.LineRaised},
+				FocusVisible: p.FocusRing(2),
+				AlignSelf:    core.AlignStart,
+			},
+			OnPress: func(core.PressEvent) {
+				ed.report(ed.OpenHUDScreen(fp))
+			},
+			Children: []core.Node{
+				core.SVGView{
+					SVG:   lucide.ExternalLink(),
+					Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: p.TextSecondary},
+				},
+				core.Text{
+					Content: ed.T("hudLayout.fragmentOpen"),
+					Style:   core.Style{FontSize: 11.5, FontWeight: core.FontWeightMedium, Color: p.TextPrimary},
+				},
+			},
+		})
+	}
+	if len(inst.Overrides) == 0 {
+		children = append(children, core.Text{
+			Content: ed.T("hudLayout.fragmentNoOverrides"),
+			Style:   core.Style{FontSize: 12, LineHeight: 17, Color: p.TextFaint},
+		})
+	} else {
+		for _, targetID := range slices.Sorted(maps.Keys(inst.Overrides)) {
+			fullID := inst.ID + "/" + targetID
+			tid := targetID
+			children = append(children, core.View{
+				TestID: "hud-fragment-override-" + fullID,
+				Role:   core.RoleButton,
+				Label:  fullID,
+				Style: core.Style{
+					Height:         core.Pt(26),
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Padding:        core.Symmetric(0, 10),
+					CornerRadius:   6,
+					Background:     p.Raised,
+					BorderWidth:    1,
+					BorderColor:    p.LineRaised,
+					Hover:          &core.Style{Background: p.LineRaised},
+					FocusVisible:   p.FocusRing(2),
+				},
+				OnPress: func(core.PressEvent) {
+					ed.SelectHUDNode(fullID)
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: tid,
+						Style:   core.Style{FontFamily: core.FontMonospace, FontSize: 11.5, Color: p.TextPrimary},
+					},
+					core.Text{
+						Content: ed.T("hudLayout.show"),
+						Style:   core.Style{FontSize: 11.5, Color: p.Accent.Fg},
+					},
+				},
+			})
+		}
+	}
+	return core.View{
+		TestID:   "hud-section-fragment",
+		Style:    core.Style{Gap: 8},
+		Children: children,
+	}
+}
+
+func hudOverridesSectionView(cx *core.Scope, p theme.Palette, ed *Editor, sel *gameui.ScreenNodeDoc) core.Node {
+	ov, hasOv := ed.HUDNodeOverride(sel.ID)
+	nodeID := sel.ID
+
+	headerChildren := []core.Node{
+		core.Text{
+			Content: ed.T("hudLayout.overridesHeading"),
+			Style: core.Style{
+				FontSize:      11,
+				FontWeight:    core.FontWeightSemibold,
+				LetterSpacing: 0.66,
+				Color:         p.TextFaint,
+			},
+		},
+	}
+	if hasOv {
+		headerChildren = append(headerChildren, core.View{
+			TestID: "hud-override-reset",
+			Role:   core.RoleButton,
+			Label:  ed.T("hudLayout.override.resetLabel", l10n.Param("id", nodeID)),
+			Style: core.Style{
+				Height:       core.Pt(22),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          4,
+				Padding:      core.Symmetric(0, 8),
+				CornerRadius: 6,
+				Background:   p.Raised,
+				BorderWidth:  1,
+				BorderColor:  p.LineRaised,
+				Hover:        &core.Style{Background: p.LineRaised},
+				FocusVisible: p.FocusRing(2),
+			},
+			OnPress: func(core.PressEvent) {
+				ed.report(ed.ClearHUDNodeOverride(nodeID))
+			},
+			Children: []core.Node{
+				core.SVGView{
+					SVG:   lucide.RotateCcw(),
+					Style: core.Style{Width: core.Pt(10), Height: core.Pt(10), Color: p.TextMuted},
+				},
+				core.Text{
+					Content: ed.T("hudLayout.override.reset"),
+					Style:   core.Style{FontSize: 11, Color: p.TextSecondary},
+				},
+			},
+		})
+	}
+
+	rows := []core.Node{
+		core.View{
+			Style: core.Style{
+				Direction:      core.Row,
+				JustifyContent: core.JustifySpaceBetween,
+				AlignItems:     core.AlignCenter,
+			},
+			Children: headerChildren,
+		},
+	}
+
+	addTextOverrideInput := func(testID, label, currentVal string, overridden bool, apply func(string)) {
+		draft := core.NewSignal(cx, currentVal)
+		borderCol := p.LineRaised
+		if overridden {
+			borderCol = p.Accent.Fg
+		}
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:  core.Row,
+				AlignItems: core.AlignCenter,
+				Gap:        8,
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					Style:   core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, FontSize: 12, Color: p.TextMuted},
+				},
+				core.View{
+					Style: core.Style{
+						FlexGrow:     1,
+						FlexBasis:    core.Pt(0),
+						Height:       core.Pt(28),
+						Padding:      core.Symmetric(0, 8),
+						CornerRadius: 6,
+						Background:   p.Raised,
+						BorderWidth:  1,
+						BorderColor:  borderCol,
+						FocusWithin:  p.FocusRing(2),
+					},
+					Children: []core.Node{
+						core.Input{
+							TestID:  testID,
+							Label:   label,
+							Value:   draft.Get,
+							OnFocus: func() { ed.noteTextInputFocus(true) },
+							OnBlur: func() {
+								ed.noteTextInputFocus(false)
+								if v := strings.TrimSpace(draft.Get()); v != currentVal {
+									apply(v)
+								}
+							},
+							OnChange: func(v string) { draft.Set(v) },
+							OnSubmit: func(v string) { apply(strings.TrimSpace(v)) },
+							Style: core.Style{
+								FlexGrow:   1,
+								Height:     core.Pt(26),
+								FontFamily: core.FontMonospace,
+								FontSize:   11.5,
+								Color:      p.TextPrimary,
+								Background: core.Transparent,
+							},
+						},
+					},
+				},
+			},
+		})
+	}
+
+	// Text key override for label / button / touch_button / text_field / prompt.
+	switch sel.Type {
+	case gameui.NodeLabel, gameui.NodeButton, gameui.NodeTouchButton:
+		addTextOverrideInput("hud-override-textkey", ed.T("hudLayout.override.textKey"), sel.TextKey, ov.TextKey != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.TextKey = &s
+			}))
+		})
+	case gameui.NodeTextField:
+		addTextOverrideInput("hud-override-placeholderkey", ed.T("hudLayout.override.textKey"), sel.PlaceholderKey, ov.PlaceholderKey != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.PlaceholderKey = &s
+			}))
+		})
+	case gameui.NodePrompt:
+		addTextOverrideInput("hud-override-label", ed.T("hudLayout.override.textKey"), sel.Label, ov.Label != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.Label = &s
+			}))
+		})
+	}
+
+	// Fixed / Fit text toggle for label and button nodes.
+	if sel.Type == gameui.NodeLabel || sel.Type == gameui.NodeButton {
+		isFit := sel.SizeMode == gameui.SizeFitText || (sel.TextKey != "" && sel.Width <= 0)
+		segBtn := func(testID, text string, active bool, fn func()) core.Node {
+			bg := core.Transparent
+			fg := p.TextFaint
+			if active {
+				bg = p.LineRaised
+				fg = p.TextPrimary
+			}
+			return core.View{
+				TestID: testID,
+				Role:   core.RoleButton,
+				Label:  text,
+				Style: core.Style{
+					Height:         core.Pt(24),
+					Padding:        core.Symmetric(0, 10),
+					CornerRadius:   6,
+					Background:     bg,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+					FocusVisible:   p.FocusRing(2),
+				},
+				OnPress: func(core.PressEvent) { fn() },
+				Children: []core.Node{
+					core.Text{
+						Content: text,
+						Style:   core.Style{FontSize: 12, FontWeight: core.FontWeightMedium, Color: fg},
+					},
+				},
+			}
+		}
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:  core.Row,
+				AlignItems: core.AlignCenter,
+				Gap:        8,
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: ed.T("hudLayout.sizeHeading"),
+					Style:   core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, FontSize: 12, Color: p.TextMuted},
+				},
+				core.View{
+					Style: core.Style{
+						Direction:    core.Row,
+						Gap:          2,
+						Padding:      core.All(3),
+						CornerRadius: 8,
+						Background:   p.Raised,
+						BorderWidth:  1,
+						BorderColor:  p.LineRaised,
+					},
+					Children: []core.Node{
+						segBtn("hud-size-fixed", ed.T("hudLayout.size.fixed"), !isFit, func() {
+							ed.report(ed.SetHUDNodeSizeMode(nodeID, gameui.SizeFixed))
+						}),
+						segBtn("hud-size-fit", ed.T("hudLayout.size.fitText"), isFit, func() {
+							ed.report(ed.SetHUDNodeSizeMode(nodeID, gameui.SizeFitText))
+						}),
+					},
+				},
+			},
+		})
+	}
+
+	// Width and Height override steppers.
+	addDimRow := func(label, decID, valID, incID, decLabel, incLabel string, cur float32, overridden bool, step func(delta float32)) {
+		valCol := p.TextSecondary
+		if overridden {
+			valCol = p.Accent.Fg
+		}
+		rows = append(rows, core.View{
+			Style: core.Style{
+				Direction:  core.Row,
+				AlignItems: core.AlignCenter,
+				Gap:        8,
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					Style:   core.Style{Width: core.Pt(68), FlexShrink: core.NoShrink, FontSize: 12, Color: p.TextMuted},
+				},
+				hudSmallIconBtn(p, decID, decLabel, lucide.Minus(), cur <= 0, func() { step(-10) }),
+				core.Text{
+					TestID:  valID,
+					Content: formatHUDPoints(cur) + " px",
+					Style: core.Style{
+						Width:      core.Pt(56),
+						TextAlign:  core.TextAlignCenter,
+						FontFamily: core.FontMonospace,
+						FontSize:   11.5,
+						Color:      valCol,
+					},
+				},
+				hudSmallIconBtn(p, incID, incLabel, lucide.Plus(), false, func() { step(10) }),
+			},
+		})
+	}
+	addDimRow(ed.T("hudLayout.width"), "hud-override-width-dec", "hud-override-width-val", "hud-override-width-inc",
+		ed.T("hudLayout.override.decreaseWidth"), ed.T("hudLayout.override.increaseWidth"),
+		sel.Width, ov.Width != nil, func(delta float32) {
+			next := max(float32(0), sel.Width+delta)
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				o.Width = &next
+			}))
+		})
+	addDimRow(ed.T("hudLayout.height"), "hud-override-height-dec", "hud-override-height-val", "hud-override-height-inc",
+		ed.T("hudLayout.override.decreaseHeight"), ed.T("hudLayout.override.increaseHeight"),
+		sel.Height, ov.Height != nil, func(delta float32) {
+			next := max(float32(0), sel.Height+delta)
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				o.Height = &next
+			}))
+		})
+
+	// Sprite / SpriteFrame overrides for image and sprite_row nodes.
+	if sel.Type == gameui.NodeImage || sel.Type == gameui.NodeSpriteRow {
+		addTextOverrideInput("hud-override-sprite", ed.T("hudLayout.override.sprite"), sel.Sprite, ov.Sprite != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.Sprite = &s
+			}))
+		})
+		addTextOverrideInput("hud-override-spriteframe", ed.T("hudLayout.override.spriteFrame"), sel.SpriteFrame, ov.SpriteFrame != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.SpriteFrame = &s
+			}))
+		})
+	}
+
+	// Text color and background color overrides.
+	if sel.Type == gameui.NodeLabel || sel.Type == gameui.NodeButton || sel.Type == gameui.NodeTouchButton || sel.Type == gameui.NodePrompt || sel.Type == gameui.NodeActionBar || sel.Type == gameui.NodeTextField || sel.Type == gameui.NodeTouchStick {
+		addTextOverrideInput("hud-override-textcolor", ed.T("hudLayout.override.textColor"), sel.TextColor, ov.TextColor != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.TextColor = &s
+			}))
+		})
+	}
+	if sel.Type != gameui.NodeImageProgress {
+		addTextOverrideInput("hud-override-background", ed.T("hudLayout.override.background"), sel.Background, ov.Background != nil, func(v string) {
+			ed.report(ed.UpdateHUDNodeOverride(nodeID, func(o *gameui.ScreenNodeOverride) {
+				s := v
+				o.Background = &s
+			}))
+		})
+	}
+
+	return core.View{
+		TestID:   "hud-section-overrides",
+		Style:    core.Style{Gap: 8},
+		Children: rows,
 	}
 }
 
@@ -2220,6 +2813,10 @@ func drawHUDMultiSizeCanvas(d *core.Drawing, size core.Size, ed *Editor, p theme
 		d.Restore()
 		return
 	}
+	display, err := ed.HUDResolvedActiveScreen()
+	if err != nil || display == nil {
+		display = doc
+	}
 	frames := ed.HUDLayoutFrames(w, h)
 	ov := ed.HUDOverlays()
 	selID := ed.HUDSelectedNodeID()
@@ -2364,7 +2961,7 @@ func drawHUDMultiSizeCanvas(d *core.Drawing, size core.Size, ed *Editor, p theme
 					}
 				}
 			}
-			drawNodes(doc.Nodes, false, false)
+			drawNodes(display.Nodes, false, false)
 		}
 
 		// Phone notch pill on the left edge (inside screen).

@@ -87,6 +87,24 @@ type Item struct {
 - `go tool game mv -text-key [-dry-run] <old> <new>` delegates to the project's editor command (`-rename-text-key`) and uses `refs.PlanRenameTextKeyWith` with `opts.DataTables`, so a single rename plan updates screens, YAML string tables, and matching `textkey` cells in data tables in place while leaving comments and non-`textkey` columns untouched.
 - In the editor's Data Table panel, `textkey` columns show the resolved string for the editor's current locale next to the key and offer existing project keys as completions. See [l10n](l10n.md#data-table-text-key-columns) for the full localization workflow.
 
+## Server-only and client-only columns
+
+Tag a field with `,server` or `,client` to restrict which side of the game receives that column in built tables. A column without either option defaults to `datatable.Both` and ships to both sides.
+
+```go
+type Drop struct {
+	ID     string  `table:"id,key" schema:"required"`
+	Item   string  `table:"item,ref=items" schema:"required"`
+	Weight float64 `table:"weight,server" schema:"required,minimum=0"`
+	Note   string  `table:"note,client"`
+}
+```
+
+- Tag rules: `,server` and `,client` cannot both appear on the same field, neither may be repeated, ignored (`-`) fields cannot declare a side, and primary `,key` columns cannot be restricted to `server` or `client` (so stripped tables keep their keys and load back with the full row type). `ColumnSpec.Side` reports each column's `datatable.Side` (`datatable.Both`, `datatable.Client`, or `datatable.Server`), `RowType.ColumnsForSide(side)` returns the columns visible to a side in struct declaration order, and `datatable.ParseSide` parses `"both"`, `"client"`, and `"server"`.
+- Filtering YAML and `Document`: `datatable.MarshalYAMLSide[T](rows, datatable.Client)` and `datatable.SaveYAMLSide` write canonical, deterministic `version: 1` YAML with only the columns read by that side, in struct declaration order. Untyped documents support the same filter through a `RowType`: `doc.FilterSide(rt, datatable.Client)` validates the canonical document against `rt` and returns a clean `Document` (comments and stripped columns omitted, optional absent cells left absent), and `doc.MarshalSide(rt, datatable.Client)` encodes it directly.
+- Loading stripped tables: the client loads the stripped YAML with the same row type `Drop`, and missing `server` columns stay at their zero values. `schema:"required"` on a `server` (or `client`) column is enforced against the canonical file by `RowType.ValidateRow`, `RowType.ValidateDocument`, `Registry.CheckFS`, and `datatable.Schema`, not when `LoadYAML`, `LoadCSV`, or `LoadJSON` loads a stripped table; `schema:"required"` on a `Both` column and value constraints on present cells are always enforced.
+- Build integration: canonical table files keep every column so the server reads them directly. Add a `dataTables` target to `game.yaml`'s `assets` section (`{in: data, out: build/client/data, side: client}`) so `go tool game assets` delegates to the project's editor command (`-assets`) and strips every `.yaml`/`.yml` table under `in` using the registered row types in `editorcmd.Options.DataTables`. The target fails if any table under `in` matches no registered row type so nothing ships unfiltered by accident.
+
 ## What a YAML table refuses
 
 A YAML table is strict, so a typo is an error at load time rather than a silently missing value:

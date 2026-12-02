@@ -97,6 +97,8 @@ sparks.Burst(24) // emits immediately, stopping at MaxParticles
 
 For timed or repeating bursts, configure `Bursts` (`[]Burst`, YAML key `bursts`) with `Time` (delay from start/reset), `Count` (particles per trigger), `Cycles` (`0` or `1` for one-shot, `> 1` for a fixed repeat count, `< 0` to repeat indefinitely), and `Interval` (time between cycles). `Update(dt)` fires due bursts deterministically, `ReloadConfig` updates burst schedules without clearing live particles, and `Clear()` / `Reset()` reset the schedule clock.
 
+For strobe-like emitters, wire `Emitter.ReduceFlashes` (or `Emitter3D.ReduceFlashes`) to `assist.ReduceFlashes`: while it reports true, scheduled and manual bursts are rate-limited to at most `MaxReducedBurstsPerSecond` (3) per rolling simulated second, particle opacity is capped at `ReducedFlashAlpha` (0.25), and saturated-red colors (`R/(R+G+B) >= 0.8`) are desaturated to gray of equal relative luminance. Child sub-emitters inherit `ReduceFlashes` unless they set their own.
+
 Other methods on `*Emitter`:
 
 - `Count()`: number of currently live particles.

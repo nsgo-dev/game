@@ -266,7 +266,7 @@ go run github.com/nsgo-dev/game/cmd/game@latest new -list
 
 游戏名称默认取目录名，`-name` 可以另行指定（字母、数字、空格、`-` 和 `_`，以字母开头）。名称写入 `game.yaml` 和 `nsgo.yaml` 的 `name`，`id` 由它派生为 `dev.nsgo.<去掉空格和标点的小写名称>`。模块路径默认是小写名称、单词之间用 `-` 连接，`-module` 可以另行指定。与标准库包同名的模块路径（例如名为 Time 的游戏得到的 `time`）会被拒绝，因为这样的项目无法构建，此时需要用 `-module` 指定，例如 `-module example.com/time`。`-version` 是要依赖的游戏层版本，例如 `v0.4.0`、某个提交或 `latest`；默认是正在运行的命令自身的版本，所以 `go run …@v0.4.0 new` 或以 `v0.4.0` 安装的 `nsgo-game` 创建的项目使用 `v0.4.0`，而从本仓库的检出构建的命令则使用 `latest`。`-template` 选择模板，默认是 `starter`；未知的模板名会被拒绝，并列出现有的模板名。`-list` 打印每个模板的名称（标出默认模板）和一行说明，不创建任何文件。这些说明来自各模板的 [`template.yaml`](templates.md#模板清单)，`-list -json` 则把这些清单本身以 JSON 数组打印出来，供脚本和智能体使用；清单无法加载的模板不会列出，并在标准错误中报告。[项目模板](templates.md)列出了所有模板以及 `nsgo init -template` 对应的模块，并说明模板的目录结构和如何新增模板。
 
-只要目录中已经存在任何一个将要写入的文件，`new` 就什么也不写，并以 1 退出。每个模板都包含设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary` 并把 `*.scene.yaml` 和 `*.scene.yml` 注册给 `nsgo-scene` 合并驱动的 `.gitattributes`，以及忽略 `.nsgo/`、`.game/` 和 `dist/` 的 `.gitignore`；`new` 会在新建目录中通过 `git rev-parse --show-toplevel` 查找仓库，只要位于已有 Git 仓库内（包括上级目录或 monorepo）就自动写入本地 Git 驱动配置，否则会打印在 `git init` 后需运行的 `go tool game merge -setup`。由于 Git 不会共享 `.git/config`，每个克隆都需运行一次 `go tool game merge -setup`（或在编辑器横幅中一键启用）。`go get` 或 `go mod tidy` 失败时（例如没有网络），已写入的文件会保留，错误信息会列出还需在该目录运行的命令以完成项目：`go get` 失败时是 `go get -tool …` 和 `go mod tidy` 两条，`go mod tidy` 失败时只有它一条。
+只要目录中已经存在任何一个将要写入的文件，`new` 就什么也不写，并以 1 退出。每个模板都包含设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary` 并把 `*.scene.yaml` 和 `*.scene.yml` 注册给 `nsgo-scene` 合并驱动的 `.gitattributes`，忽略 `.nsgo/`、`.game/` 和 `dist/` 的 `.gitignore`，以及 `.github/workflows/ci.yml` 中的 GitHub Actions 工作流：在 Linux、macOS 和 Windows 上运行 `go tool nsgo test ./...`，运行 `go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`（当 `game.yaml` 定义了 `assets` 节时）和 `go tool game replay ./...`（当存在 `*.replay.yaml` 录制文件时），并在 `v*` 标签上用 `go tool game release` 构建并向 GitHub Release 附加 `dist/`（运行器标签可通过 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 变量替换）。传入 `-ci=none` 可以省略 `.github/workflows/ci.yml`（默认为 `-ci=github`）。`new` 会在新建目录中通过 `git rev-parse --show-toplevel` 查找仓库，只要位于已有 Git 仓库内（包括上级目录或 monorepo）就自动写入本地 Git 驱动配置，否则会打印在 `git init` 后需运行的 `go tool game merge -setup`。由于 Git 不会共享 `.git/config`，每个克隆都需运行一次 `go tool game merge -setup`（或在编辑器横幅中一键启用）。`go get` 或 `go mod tidy` 失败时（例如没有网络），已写入的文件会保留，错误信息会列出还需在该目录运行的命令以完成项目：`go get` 失败时是 `go get -tool …` 和 `go mod tidy` 两条，`go mod tidy` 失败时只有它一条。
 
 ### project
 
@@ -331,7 +331,7 @@ game check: 1 problem
 scenes/room.scene.yaml:10: material "materials/stone.material.yaml": not found; it moved to "materials/rock.material.yaml"; run game index to update the reference
 ```
 
-当 `game.yaml` 记录的 [`origin`](project.md#文件内容) 类型为 `template`，并且指向当前版本的 `game` 内置的模板时，`game check` 还会逐字节比较项目与该模板，把仍未改动的内容作为警告打印在问题之后，格式为 `file:line: warning: message`：与模板相同的规则 Go 文件（`main.go` 和测试除外）和数据文件（YAML、JSON、CSV 和 Yarn 文件，`game.yaml`、`nsgo.yaml`、`game.index.yaml`、`brief.yaml`、`template.yaml`、`playtest.yaml`、触控布局和 `.vscode` 下的文件除外）合并为一条警告列出；`name` 或窗口标题仍是模板的；`README.md` 或 `CREDITS.md` 仍是模板的。警告不会让命令失败：没有问题时命令以 0 退出，摘要中会统计警告数。若有意原样复制，在 `origin.keep` 中列出不再报告的警告：`rules`、`data`、`name`、`readme` 或 `credits`。
+当 `game.yaml` 记录的 [`origin`](project.md#文件内容) 类型为 `template`，并且指向当前版本的 `game` 内置的模板时，`game check` 还会逐字节比较项目与该模板，把仍未改动的内容作为警告打印在问题之后，格式为 `file:line: warning: message`：与模板相同的规则 Go 文件（`main.go` 和测试除外）和数据文件（YAML、JSON、CSV 和 Yarn 文件，`game.yaml`、`nsgo.yaml`、`game.index.yaml`、`brief.yaml`、`template.yaml`、`playtest.yaml`、触控布局和 `.vscode` 或 `.github` 下的文件除外）合并为一条警告列出；`name` 或窗口标题仍是模板的；`README.md` 或 `CREDITS.md` 仍是模板的。警告不会让命令失败：没有问题时命令以 0 退出，摘要中会统计警告数。若有意原样复制，在 `origin.keep` 中列出不再报告的警告：`rules`、`data`、`name`、`readme` 或 `credits`。
 
 ```text
 game.yaml:20: warning: 12 rule and data files still equal template "cards2d": board.yaml, game.go, hud.go, notice.go, project.go, render.go, rules.go, rules.yaml, save.go, strings/en.yaml, strings/zh.yaml, table.go; change them, or add rules or data to origin.keep for a deliberate copy
@@ -346,6 +346,16 @@ README.md: warning: README.md is still template "cards2d"'s; rewrite it for this
 
 Examples 工作流会对示例游戏运行 `game check`。要在自己游戏的 CI 中运行它，按上文把命令作为工具加入模块，然后在游戏目录下运行 `go tool game check`。这些检查也是一个包，`github.com/nsgo-dev/game/pkg/tooling/assetcheck`，它的 `Check` 接受一个 `fs.FS`，以值的形式返回问题；它的 `CheckWith` 还接受游戏的组件注册表，便于在测试中直接检查事件和处理函数（例如 `action3d` 模板中的 `TestScenesCheck`），无需编辑器命令。
 
+要检查录制帧或回放中的光敏常规闪烁、高饱和红光闪烁和高对比条纹图案（WCAG 2.3.1 / XAG 118），可运行 `game check flashes`：
+
+```sh
+go tool game check flashes path/to/frames/
+go tool game check flashes -scene scenes/level.scene.yaml testdata/boss.replay.yaml
+go tool game check flashes -run TestFlashes testdata/boss.replay.yaml
+```
+
+传入 `.png` 帧目录（按字典序读取）或单张 `.png` 图片时，会直接通过 `gametest.Photosensitivity` 按 `-fps`（默认 `60`）分析；传入 `.replay.yaml` 文件时会先用 `replay.LoadFile` 校验，然后配合 `-scene` 按 `-width`/`-height`（默认 `320×180`）逐帧无头渲染分析，或在未指定 `-scene` 时通过 `go tool nsgo test -run <regexp> <pkg> -count=1` 运行项目测试并设置 `NSGO_FLASH_RECORDING` 与 `NSGO_FLASH_FPS`。每条失败都会打印类型（`flash`、`red_flash` 或 `pattern`）和帧范围，并以 1 退出。
+
 ### deps
 
 ```sh
@@ -354,7 +364,6 @@ go tool game deps -json scenes/level1.scene.yaml
 ```
 
 使用 `sceneformat.Dependencies` 解析一个 YAML 场景文件（包括实例化与继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），并按类型和路径去重排序打印全部依赖。可通过 `-in <dir>` 指定项目根目录，或传入 `-json` 输出由 `{"kind", "path"}` 组成的 JSON 数组，供资源包或 DLC 构建脚本使用。
-
 ### assets
 
 ```sh
@@ -424,6 +433,10 @@ assets:
       out: assets/ship.glb
       scale: 0.01         # 省略时为 1
       animations: true    # 省略时为 true
+  dataTables:
+    - in: data            # 规范 YAML 数据表目录，递归查找
+      out: build/client/data
+      side: client        # client 或 server
   manifest:
     in: assets
     out: assets/manifest_gen.go
@@ -444,6 +457,8 @@ assets:
 `in` 也可以是一个 PNG 字形图片目录（如记分数字、伤害数字），从图片本身烘焙出同样的 `.fnt` 和页面：文件名主干是单个字符的图片（如 `7.png`）绘制该字符，其余名字由 `glyphs` 映射到字符，如 `plus.png` 映射到 `+`。未映射的名字、两张图片对应同一字符、`glyphs` 条目指向目录里不存在的文件、以及目录中出现非 PNG 文件都会被拒绝；`size`、`chars`、`charsFrom` 和 `charsFile` 同样被拒绝，它们是为字体文件挑选字形的设置。每个字形按图片自身的像素绘制，因此 `lineHeight` 和 `base` 取最高图片的高度，前进量是图片宽度加 `spacing`，`align` 把字形放在行的顶部、居中或底部；手绘图片没有字距信息，`.fnt` 里也就没有。目录自己的附属文件只能设置 `padding`。
 
 模型目标把 glTF 模型打包成一个[无需再解析任何外部文件](3d-models-blender.md)的二进制 glTF 文件：模型包含或引用的缓冲区（包括 `.glb` 文件的二进制块）合并进 GLB 的二进制块，它通过文件或 data URI 引用的每张图片连同媒体类型嵌入其中。其他属性全部保留，包括扩展和 extras，结果会通过加载来检查。`scale` 在模型各场景的每个根节点之上加一个按它缩放的新节点，同一根节点被多个场景列出时也只加一个，例如以厘米导出的模型用 `0.01`；`animations: false` 不保留动画。模型引用的缓冲区和图片必须是项目内的相对路径；它们是目标的输入，所以编辑 `.gltf` 文件旁的纹理会重新打包它。
+
+`dataTables` 目标通过项目编辑器命令中注册的 Go 行类型（`editorcmd.Options.DataTables`）过滤 `in` 目录下的每份 `.yaml`/`.yml` 数据表，剥离标记为另一端的列并在 `out` 下写出规范的 `version: 1` YAML（见 [datatable](datatable.md#服务端与客户端专用列)）。由于需要项目的行类型，只要配置了 `dataTables`，`go tool game assets` 就会委托给项目编辑器命令（`-assets`）执行，且 `in` 下出现任何未匹配已注册行类型的数据表都会直接失败，避免数据未经裁剪被打包。缓存键同时覆盖表文件与匹配行类型的列和端侧定义，`-check` 会检出并由构建清理 `out` 中多余的 YAML 文件。
 
 配置 `remote` 后，`go tool game assets` 会把散装资源复制到 `remote.out` 下的内容哈希文件名（`<name>.<hash8>.<ext>`），并写出按 URI 排序且带版本号的 `remote.yaml` 清单，将每个 URI（默认前缀 `"asset:"`，或 `remote.prefix` 加相对路径）映射到其哈希路径、字节大小与 SHA-256，并将 `remote.base` 记为默认源站地址供 [`assets.WithRemote`](assets.md#远程资源) 使用。它扫描 `remote.in`，省略时使用 `manifest.in`（两者都未设置时取其余构建目标的输出），跳过以点开头的文件、`.go` 文件与 `*.import.yaml` 附属文件，并可用 `remote.include` 按前缀或通配符筛选。内容变动后旧的哈希文件会自动清理；`-resources` 会重定向 `remote.in` 而保持 `remote.out` 不变。
 

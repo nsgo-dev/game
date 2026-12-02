@@ -532,179 +532,11 @@ func extractBehaviors(built *BuiltScene) ([]*objectBehaviors, map[string]*object
 			if bo == nil {
 				return true
 			}
-			var ob *objectBehaviors
-			ensure := func() *objectBehaviors {
-				if ob == nil {
-					ob = &objectBehaviors{bo: bo}
-				}
-				return ob
+			ob, err := extractObjectBehaviors(bo)
+			if err != nil {
+				walkErr = err
+				return false
 			}
-
-			if raw, has := o.Components[BulletComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, BulletComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasBullet = true
-				b.bullet = motion.NewBullet(
-					res["speed"].(float64),
-					res["acceleration"].(float64),
-					res["gravity"].(float64),
-					res["angle"].(float64),
-					res["setAngle"].(bool),
-					res["bounceOffSolids"].(bool),
-				)
-				b.bullet.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[SineComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, SineComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasSine = true
-				b.sineProp = res["property"].(string)
-				b.sine = motion.NewSine(
-					res["period"].(float64),
-					res["magnitude"].(float64),
-					motion.WaveKind(res["wave"].(string)),
-					res["phase"].(float64),
-				)
-				b.sine.Enabled = res["enabled"].(bool)
-				b.sineUnclampAlpha = float64(o.EffectiveAlpha())
-			}
-
-			if raw, has := o.Components[RotateComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, RotateComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasRotate = true
-				b.rotate = motion.NewRotate(
-					res["speed"].(float64),
-					res["acceleration"].(float64),
-				)
-				b.rotate.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[OrbitComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, OrbitComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasOrbit = true
-				b.orbitTarget = res["target"].(string)
-				b.orbitCenterX = float64(o.X)
-				b.orbitCenterY = float64(o.Y)
-				b.orbit = motion.NewOrbit(
-					res["radius"].(float64),
-					res["speed"].(float64),
-					res["angle"].(float64),
-					res["setAngle"].(bool),
-				)
-				b.orbit.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[MoveToComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, MoveToComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasMoveTo = true
-				b.moveTo = motion.NewMoveTo(
-					res["maxSpeed"].(float64),
-					res["acceleration"].(float64),
-					res["stopOnSolids"].(bool),
-				)
-				b.moveTo.TargetX = res["targetX"].(float64)
-				b.moveTo.TargetY = res["targetY"].(float64)
-				b.moveTo.Active = res["active"].(bool)
-				b.moveTo.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[WrapComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, WrapComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasWrap = true
-				b.wrapMode = res["mode"].(string)
-				b.wrap = motion.NewWrap(res["margin"].(float64))
-				b.wrap.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[BoundComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, BoundComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasBound = true
-				b.bound = motion.NewBound(res["mode"].(string) == "edge")
-				b.bound.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[DestroyOutsideComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, DestroyOutsideComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasDestroyOutside = true
-				b.destroyOutsideMode = res["mode"].(string)
-				b.destroyOutside = motion.NewDestroyOutside(res["margin"].(float64))
-				b.destroyOutside.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[FadeComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, FadeComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasFade = true
-				b.fade = motion.NewFade(
-					res["fadeIn"].(float64),
-					res["wait"].(float64),
-					res["fadeOut"].(float64),
-					res["destroy"].(bool),
-					res["autostart"].(bool),
-				)
-				b.fade.BaseAlpha = float64(o.EffectiveAlpha())
-				b.fade.Enabled = res["enabled"].(bool)
-			}
-
-			if raw, has := o.Components[FlashComponentName]; has {
-				res, err := decodeBehaviorComponent(o.ID, FlashComponentName, raw)
-				if err != nil {
-					walkErr = err
-					return false
-				}
-				b := ensure()
-				b.hasFlash = true
-				b.flash = motion.NewFlash(res["on"].(float64), res["off"].(float64))
-				b.flash.Enabled = res["enabled"].(bool)
-				b.flashBaseAlpha = o.EffectiveAlpha()
-				if dur := res["duration"].(float64); dur > 0 {
-					b.flash.Trigger(dur)
-				}
-			}
-
 			if ob != nil {
 				list = append(list, ob)
 				if byID == nil {
@@ -721,6 +553,177 @@ func extractBehaviors(built *BuiltScene) ([]*objectBehaviors, map[string]*object
 	return list, byID, nil
 }
 
+func extractObjectBehaviors(bo *BuiltObject) (*objectBehaviors, error) {
+	if bo == nil || bo.Doc == nil || len(bo.Doc.Components) == 0 {
+		return nil, nil
+	}
+	o := bo.Doc
+	var ob *objectBehaviors
+	ensure := func() *objectBehaviors {
+		if ob == nil {
+			ob = &objectBehaviors{bo: bo}
+		}
+		return ob
+	}
+
+	if raw, has := o.Components[BulletComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, BulletComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasBullet = true
+		b.bullet = motion.NewBullet(
+			res["speed"].(float64),
+			res["acceleration"].(float64),
+			res["gravity"].(float64),
+			res["angle"].(float64),
+			res["setAngle"].(bool),
+			res["bounceOffSolids"].(bool),
+		)
+		b.bullet.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[SineComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, SineComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasSine = true
+		b.sineProp = res["property"].(string)
+		b.sine = motion.NewSine(
+			res["period"].(float64),
+			res["magnitude"].(float64),
+			motion.WaveKind(res["wave"].(string)),
+			res["phase"].(float64),
+		)
+		b.sine.Enabled = res["enabled"].(bool)
+		b.sineUnclampAlpha = float64(o.EffectiveAlpha())
+	}
+
+	if raw, has := o.Components[RotateComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, RotateComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasRotate = true
+		b.rotate = motion.NewRotate(
+			res["speed"].(float64),
+			res["acceleration"].(float64),
+		)
+		b.rotate.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[OrbitComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, OrbitComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasOrbit = true
+		b.orbitTarget = res["target"].(string)
+		b.orbitCenterX = float64(o.X)
+		b.orbitCenterY = float64(o.Y)
+		b.orbit = motion.NewOrbit(
+			res["radius"].(float64),
+			res["speed"].(float64),
+			res["angle"].(float64),
+			res["setAngle"].(bool),
+		)
+		b.orbit.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[MoveToComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, MoveToComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasMoveTo = true
+		b.moveTo = motion.NewMoveTo(
+			res["maxSpeed"].(float64),
+			res["acceleration"].(float64),
+			res["stopOnSolids"].(bool),
+		)
+		b.moveTo.TargetX = res["targetX"].(float64)
+		b.moveTo.TargetY = res["targetY"].(float64)
+		b.moveTo.Active = res["active"].(bool)
+		b.moveTo.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[WrapComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, WrapComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasWrap = true
+		b.wrapMode = res["mode"].(string)
+		b.wrap = motion.NewWrap(res["margin"].(float64))
+		b.wrap.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[BoundComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, BoundComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasBound = true
+		b.bound = motion.NewBound(res["mode"].(string) == "edge")
+		b.bound.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[DestroyOutsideComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, DestroyOutsideComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasDestroyOutside = true
+		b.destroyOutsideMode = res["mode"].(string)
+		b.destroyOutside = motion.NewDestroyOutside(res["margin"].(float64))
+		b.destroyOutside.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[FadeComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, FadeComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasFade = true
+		b.fade = motion.NewFade(
+			res["fadeIn"].(float64),
+			res["wait"].(float64),
+			res["fadeOut"].(float64),
+			res["destroy"].(bool),
+			res["autostart"].(bool),
+		)
+		b.fade.BaseAlpha = float64(o.EffectiveAlpha())
+		b.fade.Enabled = res["enabled"].(bool)
+	}
+
+	if raw, has := o.Components[FlashComponentName]; has {
+		res, err := decodeBehaviorComponent(o.ID, FlashComponentName, raw)
+		if err != nil {
+			return nil, err
+		}
+		b := ensure()
+		b.hasFlash = true
+		b.flash = motion.NewFlash(res["on"].(float64), res["off"].(float64))
+		b.flash.Enabled = res["enabled"].(bool)
+		b.flashBaseAlpha = o.EffectiveAlpha()
+		if dur := res["duration"].(float64); dur > 0 {
+			b.flash.Trigger(dur)
+		}
+	}
+
+	return ob, nil
+}
+
 // Step advances all built-in 2D motion behavior components on s by dt on the fixed loop
 // (deterministic, no wall clock). It updates each object's transform and opacity, syncs
 // sprites/emitters/skeletons/children, emits behavior events through Signals (or ScreenSignals),
@@ -735,6 +738,8 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 	if s == nil || dt <= 0 || len(s.behaviors) == 0 {
 		return
 	}
+	s.beginStep()
+	defer s.endStep()
 
 	sceneBounds := s.sceneBounds()
 	var viewBounds motion.Bounds
@@ -754,7 +759,7 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 
 	for _, ob := range s.behaviors {
 		bo := ob.bo
-		if bo == nil || bo.freed || bo.Doc == nil {
+		if bo.isDead() || bo.Doc == nil {
 			continue
 		}
 		od := bo.Doc
@@ -789,7 +794,7 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 					NormalY:  float32(res.HitNormal[1]),
 					Angle:    ob.bullet.Angle,
 				})
-				if bo.freed {
+				if bo.isDead() {
 					continue
 				}
 			}
@@ -811,7 +816,7 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 					X:        od.X,
 					Y:        od.Y,
 				})
-				if bo.freed {
+				if bo.isDead() {
 					continue
 				}
 			}
@@ -821,7 +826,7 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 		if ob.hasOrbit && ob.orbit.Enabled {
 			cx, cy := ob.orbitCenterX, ob.orbitCenterY
 			if ob.orbitTarget != "" {
-				if tgt := s.Objects[ob.orbitTarget]; tgt != nil && !tgt.freed && tgt.Doc != nil {
+				if tgt := s.Objects[ob.orbitTarget]; !tgt.isDead() && tgt.Doc != nil {
 					cx, cy = float64(tgt.Doc.X), float64(tgt.Doc.Y)
 				}
 			}
@@ -885,7 +890,7 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 					X:        od.X,
 					Y:        od.Y,
 				})
-				if bo.freed {
+				if bo.isDead() {
 					continue
 				}
 			}
@@ -959,13 +964,13 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 				s.emitBehaviorEvent(bo.ID, FlashComponentName+".finished", FlashFinishedEvent{
 					ObjectID: bo.ID,
 				})
-				if bo.freed {
+				if bo.isDead() {
 					continue
 				}
 			}
 		}
 
-		if changed && !bo.freed {
+		if changed && !bo.isDead() {
 			bo.Sync()
 			if s.Physics != nil {
 				s.Physics.syncMovedObject2D(bo)
@@ -1164,119 +1169,6 @@ func (s *BuiltScene) solidCastFor(bo *BuiltObject) motion.SolidCastFunc {
 	}
 }
 
-// Freed reports whether bo has been removed from its BuiltScene via BuiltScene.Free.
-func (bo *BuiltObject) Freed() bool {
-	return bo == nil || bo.freed
-}
-
-// Free removes the built object with ID id and all of its descendants from s so they are no longer
-// drawn, updated, stepped, or queried in physics. When s.Signals (or s.ScreenSignals) was created
-// with SpawnConnected, any live ECS entities for those objects are destroyed as well. Free returns
-// false when s is nil or has no live object with ID id.
-func (s *BuiltScene) Free(id string) bool {
-	if s == nil || id == "" {
-		return false
-	}
-	bo := s.Objects[id]
-	if bo == nil || bo.freed {
-		return false
-	}
-
-	// Free descendants first so bottom-up cleanup is deterministic.
-	for len(bo.Children) > 0 {
-		child := bo.Children[len(bo.Children)-1]
-		s.Free(child.ID)
-	}
-
-	bo.freed = true
-	delete(s.Objects, id)
-
-	if bo.Parent != nil {
-		bo.Parent.Children = removeBuiltObject(bo.Parent.Children, bo)
-		bo.Parent = nil
-	} else if layer := s.Layer(bo.Layer); layer != nil {
-		layer.Objects = removeBuiltObject(layer.Objects, bo)
-	}
-
-	if layer := s.Layer(bo.Layer); layer != nil {
-		if bo.Sprite != nil {
-			for _, batch := range layer.Batches {
-				batch.Sprites = removeSprite(batch.Sprites, bo.Sprite)
-			}
-		}
-		if bo.Emitter != nil {
-			layer.Emitters = removeBuiltObject(layer.Emitters, bo)
-		}
-		if bo.Skeleton != nil {
-			layer.Skeletons = removeBuiltObject(layer.Skeletons, bo)
-		}
-		layer.drawItems = removeDrawItem(layer.drawItems, bo)
-	}
-
-	s.materialed = removeBuiltObject(s.materialed, bo)
-
-	if n := s.notifierByObject[bo]; n != nil {
-		delete(s.notifierByObject, bo)
-		s.Notifiers = removeNotifier(s.Notifiers, n)
-	}
-
-	delete(s.behaviorByID, id)
-
-	if s.Physics != nil {
-		s.Physics.removeObject2D(id)
-	}
-
-	sig := s.Signals
-	if sig == nil {
-		sig = s.ScreenSignals
-	}
-	if sig != nil && sig.world != nil {
-		if e, ok := sig.Entity(id); ok && sig.world.Alive(e) {
-			sig.world.Destroy(e)
-		}
-	}
-
-	return true
-}
-
-func removeBuiltObject(slice []*BuiltObject, target *BuiltObject) []*BuiltObject {
-	for i, item := range slice {
-		if item == target {
-			return append(slice[:i], slice[i+1:]...)
-		}
-	}
-	return slice
-}
-
-func removeSprite[T comparable](slice []T, target T) []T {
-	for i, item := range slice {
-		if item == target {
-			return append(slice[:i], slice[i+1:]...)
-		}
-	}
-	return slice
-}
-
-func removeDrawItem(items []layerDrawItem, target *BuiltObject) []layerDrawItem {
-	out := items[:0]
-	for _, it := range items {
-		if it.emitter == target || it.skel == target {
-			continue
-		}
-		out = append(out, it)
-	}
-	return out
-}
-
-func removeNotifier(slice []*ScreenNotifier, target *ScreenNotifier) []*ScreenNotifier {
-	for i, n := range slice {
-		if n == target {
-			return append(slice[:i], slice[i+1:]...)
-		}
-	}
-	return slice
-}
-
 // Connection handler helpers.
 
 func resolveBehaviorScene(c Call) (*BuiltScene, *objectBehaviors) {
@@ -1291,7 +1183,7 @@ func resolveBehaviorScene(c Call) (*BuiltScene, *objectBehaviors) {
 		return nil, nil
 	}
 	ob := bs.behaviorByID[c.Target.ID]
-	if ob == nil || ob.bo == nil || ob.bo.freed {
+	if ob == nil || ob.bo.isDead() {
 		return bs, nil
 	}
 	return bs, ob
@@ -1483,7 +1375,7 @@ func (s *BuiltScene) SetBehaviorEnabled(objectID, component string, enabled bool
 		return false
 	}
 	ob := s.behaviorByID[objectID]
-	if ob == nil || ob.bo == nil || ob.bo.freed || !IsBehaviorComponent(component) {
+	if ob == nil || ob.bo.isDead() || !IsBehaviorComponent(component) {
 		return false
 	}
 	ob.setEnabled(component, enabled)
@@ -1496,7 +1388,7 @@ func (s *BuiltScene) MoveTo(objectID string, x, y float64) bool {
 		return false
 	}
 	ob := s.behaviorByID[objectID]
-	if ob == nil || ob.bo == nil || ob.bo.freed || !ob.hasMoveTo {
+	if ob == nil || ob.bo.isDead() || !ob.hasMoveTo {
 		return false
 	}
 	ob.moveTo.SetTarget(x, y)
@@ -1509,7 +1401,7 @@ func (s *BuiltScene) TriggerFlash(objectID string, duration float64) bool {
 		return false
 	}
 	ob := s.behaviorByID[objectID]
-	if ob == nil || ob.bo == nil || ob.bo.freed || !ob.hasFlash {
+	if ob == nil || ob.bo.isDead() || !ob.hasFlash {
 		return false
 	}
 	if !ob.flashHidden && ob.bo.Doc != nil {
@@ -1526,7 +1418,7 @@ func (s *BuiltScene) SetBulletSpeed(objectID string, speed float64) bool {
 		return false
 	}
 	ob := s.behaviorByID[objectID]
-	if ob == nil || ob.bo == nil || ob.bo.freed || !ob.hasBullet {
+	if ob == nil || ob.bo.isDead() || !ob.hasBullet {
 		return false
 	}
 	ob.bullet.SetSpeed(speed)

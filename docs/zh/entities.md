@@ -74,6 +74,7 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 - `Build()` 校验约束并通过 Kahn 算法解析顺序，无约束冲突时按注册顺序决胜；引用不存在的目标返回 `ErrUnknownSystem`，存在环路返回 `ErrSystemCycle`。
 - `Order()` 返回解析后的系统名称列表，`String()` 将其格式化为 `"a -> b -> c"`，便于调试叠层显示。已禁用的系统在 `Order()` 中保持原有位置。
 - `Mode(ProcessMode)` 选择系统的运行模式：`ProcessPausable`（默认）仅在 `Step` 中运行，`ProcessWhenPaused` 仅在 `StepPaused` 中运行，`ProcessAlways` 在两者中都运行。
+- `Slices(k)` 让系统每步运行，但只遍历匹配实体中确定的 1/k。`World.Slice()` 报告本步到期的分片以及该分片自上次运行以来累计的 dt；`Each1Slice`、`Each2Slice` 与 `Each3Slice` 只访问稳定 `SliceOf` 句柄属于当前分片的实体，并把累计 dt 传给回调。每个实体每 k 步被访问一次，销毁实体不会让其他实体换片，同一步生成的一批实体分散到 k 步而不是每 k 步一次尖峰。`k <= 1` 时每步遍历所有实体。分片累计是调度器状态而非世界状态：在世界快照写到窗口中途后，用新调度器加载会重新开始分片，因此精确续跑应在 k 步边界保存并重建相同调度，或者把节奏状态放进实体的 `LOD` 组件并用 `LODSystem.Simulate`（该状态会随快照恢复）。
 - `Step(w, dt)` 在必要时完成解析并按顺序执行所有已启用的 `ProcessPausable` 与 `ProcessAlways` 系统，会在配置了 `FlushAfter()` 的系统执行后立即调用 `w.ApplyCommands()`，并在整步结束时再次调用，稳态运行零分配。`StepPaused(w, dt)` 按同样的解析顺序执行所有已启用的 `ProcessWhenPaused` 与 `ProcessAlways` 系统，同样零分配。
 - 对于可复用插件，`game/pkg/gameplugin` 会为每个调度器一次性添加四组标准阶段锚点（`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`），让插件系统无需知晓游戏内部系统名即可挂载到对应阶段；见[插件](plugins.md#标准调度阶段)。
 
@@ -204,7 +205,7 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 
 ## 排除过滤器
 
-`Each1Without[A, X]` 会遍历带有 `A` 的实体，同时跳过带有排除组件 `X` 的实体，保留确定性的稠密迭代且不分配内存。系统可用它排除死亡或休眠实体，无需在每个查询回调中重复判断。
+`Each1Without[A, X]` 会遍历带有 `A` 的实体，同时跳过带有排除组件 `X` 的实体，保留确定性的稠密迭代且不分配内存。`Each2Without[A, B, X]` 与 `Each3Without[A, B, C, X]` 对更宽的查询做同样的事，仍从最小的包含存储驱动遍历。系统可用它排除死亡或休眠实体，无需在每个查询回调中重复判断。
 
 ## 可选查询组件
 
@@ -246,5 +247,49 @@ _ = sched.AddSystem("combat", func(w *entities.World, _ time.Duration) {
 每次注册都会返回一个幂等的 `remove` 取消函数。钩子按注册顺序执行：
 
 - **销毁顺序**：销毁实体时先为其每个组件运行 `OnRemove`，再运行 `OnDestroy`。在 `Hierarchy2D` 的 `RemoveCascade` 策略下，后代节点先于父节点执行 `OnRemove` 和 `OnDestroy`（同级保持子节点顺序）；在 `RemoveDetach` 和 `RemoveDetachKeepWorld` 策略下，子节点保持存活，仅被销毁的父节点触发移除与销毁钩子。
-- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`、`Each1Without`、`Each2`、`Each2Opt`、`Each3`、`Each4`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
+- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`、`Each1Without`、`Each2`、`Each2Without`、`Each2Opt`、`Each3`、`Each3Without`、`Each4`、`Each1Slice`、`Each2Slice`、`Each3Slice`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
 - **批量状态切换**：`Restore`、`Clear`、`Reset` 和 `Dispose` **不会**触发钩子；已注册在 `w` 上的钩子在 `Clear`、`Reset` 和 `Restore` 之后继续保持有效。
+
+## 模拟细节层级（LOD）
+
+成千上万的群体单位在远离所有摄像机时不需要全速模拟。`entities` 提供为每个实体选择层级的确定性工具；游戏把结果存入 `LOD` 组件，并自行决定哪些系统跳过或降频处理远处层级，因此必须看到所有实体的系统（宽相位、生命值、网络复制）不受影响。
+
+- `NearestViewerDistance(x, y, viewers)` 返回到最近 `Viewer` 的距离，没有观察者时返回 `math.MaxFloat32`。
+- `ResolveLOD(current, distance, bands, hysteresis)` 把距离映射到 `MaxDistance` 能覆盖它的最近 `LODBand` 的 `Level`，超出所有分段时取最远分段。分段可以按任意顺序给出。`hysteresis` 是实体在切换层级前必须越过边界的距离比例，站在边界上的实体不会每步来回切换。该函数不分配内存。
+- `LOD` 是承载 `Level`、`Previous`、`Steps`（自实体上次更新以来经过的固定步数）、`LastDistance` 与 `Pending`（自上次更新以来累计的 dt）的组件。
+
+`LODSystem` 为所有携带 `LOD` 的实体解析层级，并可按层级节奏运行逐实体模拟：
+
+```go
+lod := entities.NewLODSystem(entities.LODSystemOptions{
+	Bands:      []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}},
+	Hysteresis: 0.1,
+	Caps:       []int{200, 400}, // 0 层最多 200 个，1 层最多 400 个；2 层不设上限
+	Cadence:    []int{1, 2, 4},  // 0 层每步，1 层每 2 步，2 层每 4 步
+})
+_ = sched.AddSystem("lod", func(w *entities.World, _ time.Duration) {
+	lod.Update(w, viewers) // 每步只读取一次观察者列表
+})
+_ = sched.AddSystem("crowd", func(w *entities.World, dt time.Duration) {
+	lod.Simulate(w, dt, func(w *entities.World, e entities.Entity, lod *entities.LOD, dt time.Duration) {
+		// 只为本步到期的实体执行转向和移动
+	})
+}, entities.After("lod"))
+```
+
+- `Update(w, viewers)` 用最近观察者测量每个实体，按配置的滞后阈值运行 `ResolveLOD`，然后在距离之后应用上限：某一层数量超过上限时，最远的实体降一层，距离相同时较大的 `Entity` 句柄先降，因此结果与存储顺序无关。`Caps` 中为零或负的项以及超出切片长度的层级表示不设上限。可用 `Position` 覆盖测量位置；默认使用实体的 `Transform2D`，没有该组件的实体被跳过。`Update` 只访问携带 `LOD` 的实体，因此游戏在生成实体时显式接入。
+- `Simulate(w, dt, fn)` 对每个按层级到期的实体调用一次 `fn`，传入该实体自上次更新以来累计的 dt。`Steps` 与 `Pending` 保存在 `LOD` 组件里，因此层级变化时累计 dt 会恰好传递一次——实体既不会冻结也不会跳跃——进入更快节奏的实体会立即到期。低于配置节奏的 `dt` 会被累加，所以按 `dt` 积分的系统覆盖的模拟时间与全速系统相同。
+- 游戏用 `RegisterCodec[entities.LOD](w, "lod")` 注册后，`LOD` 状态会随 `WorldSnapshot` 保存，重新加载的世界按原节奏继续，而不是让每个实体重新计时。步数计数与累计 dt 都是组件数据，不依赖存储顺序或随机数。
+- `LOD` 实体的累计 dt 以纳秒计，序列化为一个 JSON 数字。生成顺序与观察者位置一致时回放结果一致。`pkg/entities` 中的 `BenchmarkCrowd5000FullRate` 与 `BenchmarkCrowd5000LOD` 对比全速更新与该路径；降频路径执行的逐实体更新更少，是在手机级帧预算下几百与几千智能体之间的差别。
+
+```go
+bands := []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}}
+entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Position, lod *entities.LOD) bool {
+	d := entities.NearestViewerDistance(float32(p.X), float32(p.Y), viewers)
+	if next := entities.ResolveLOD(lod.Level, d, bands, 0.1); next != lod.Level {
+		lod.Previous, lod.Level = lod.Level, next
+	}
+	lod.LastDistance = d
+	return true
+})
+```

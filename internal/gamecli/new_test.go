@@ -91,7 +91,7 @@ func TestNewCreatesStarter(t *testing.T) {
 	}
 
 	names := starterNames(t)
-	for _, want := range []string{".gitattributes", ".gitignore", "go.mod", "go.sum", "game.yaml", "nsgo.yaml", "main.go", "game.go", "game_test.go", "README.md"} {
+	for _, want := range []string{".gitattributes", ".gitignore", ciWorkflowPath, "go.mod", "go.sum", "game.yaml", "nsgo.yaml", "main.go", "game.go", "game_test.go", "README.md"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("starter has no %s: %q", want, names)
 		}
@@ -126,8 +126,8 @@ func TestNewCreatesStarter(t *testing.T) {
 	checkProjectFile(t, dir, "mygame", "dev.nsgo.mygame")
 
 	// Every other file is the starter's, byte for byte.
-	for _, name := range []string{"game.go", "go.sum", ".gitignore"} {
-		got, err := os.ReadFile(filepath.Join(dir, name))
+	for _, name := range []string{"game.go", "go.sum", ".gitignore", ciWorkflowPath} {
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -429,6 +429,74 @@ func TestNewTemplateRecordsOrigin(t *testing.T) {
 	}
 }
 
+func TestNewCIFlag(t *testing.T) {
+	t.Run("ci=none omits workflow and empty .github directory", func(t *testing.T) {
+		stubGo(t, nil)
+		dir := filepath.Join(t.TempDir(), "noci")
+		a, stdout, stderr := newTestApp(t)
+		if code := run([]string{"new", "-ci=none", "-version", "v1.2.3", dir}, a); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".github")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf(".github exists with -ci=none: %v", err)
+		}
+		if strings.Contains(stdout.String(), "ci.yml") {
+			t.Errorf("stdout mentions ci.yml with -ci=none:\n%s", stdout)
+		}
+	})
+
+	t.Run("from source without workflow adds workflow unless ci=none", func(t *testing.T) {
+		stubGo(t, nil)
+		src := writeSourceProject(t, "example.com/oldgame", nil)
+		if err := os.RemoveAll(filepath.Join(src, ".github")); err != nil {
+			t.Fatal(err)
+		}
+
+		dstWithCI := filepath.Join(t.TempDir(), "withci")
+		a, _, stderr := newTestApp(t)
+		if code := run([]string{"new", "-from", src, "-version", "v1.2.3", dstWithCI}, a); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		got, err := os.ReadFile(filepath.Join(dstWithCI, filepath.FromSlash(ciWorkflowPath)))
+		if err != nil {
+			t.Fatalf("read ci.yml: %v", err)
+		}
+		if string(got) != defaultCIWorkflowContent() {
+			t.Errorf("ci.yml differs from defaultCIWorkflowContent()")
+		}
+
+		dstNoCI := filepath.Join(t.TempDir(), "noci")
+		a, _, stderr = newTestApp(t)
+		if code := run([]string{"new", "-from", src, "-ci=none", "-version", "v1.2.3", dstNoCI}, a); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dstNoCI, ".github")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf(".github exists with -ci=none: %v", err)
+		}
+	})
+
+	t.Run("from source with extra .github file keeps it under ci=none", func(t *testing.T) {
+		stubGo(t, nil)
+		src := writeSourceProject(t, "example.com/oldgame", map[string]string{
+			".github/CODEOWNERS": "* @studio\n",
+		})
+		dst := filepath.Join(t.TempDir(), "keepowners")
+		a, _, stderr := newTestApp(t)
+		if code := run([]string{"new", "-from", src, "-ci=none", "-version", "v1.2.3", dst}, a); code != 0 {
+			t.Fatalf("exit %d: %s", code, stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(ciWorkflowPath))); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("ci.yml exists with -ci=none: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dst, ".github", "workflows")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("empty .github/workflows exists with -ci=none: %v", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dst, ".github", "CODEOWNERS")); err != nil || string(got) != "* @studio\n" {
+			t.Errorf(".github/CODEOWNERS = %q, %v", got, err)
+		}
+	})
+}
+
 func TestNewIntoEmptyDirectory(t *testing.T) {
 	stubGo(t, nil)
 	dir := t.TempDir()
@@ -529,6 +597,7 @@ func TestNewUsageErrors(t *testing.T) {
 		{[]string{"new", "-module", "example.com/.x", "a"}, "starts or ends with a dot"},
 		{[]string{"new", "-version", "v1 v2", "a"}, `game new: -version "v1 v2" is not a module version`},
 		{[]string{"new", "-version", "-u", "a"}, `game new: -version "-u" is not a module version`},
+		{[]string{"new", "-ci", "gitlab", "a"}, `game new: -ci "gitlab" is not supported; use github or none`},
 		{[]string{"new", "-from", "src", "-template", "starter", "a"}, "game new: -from and -template are mutually exclusive"},
 		{[]string{"new", "-from", filepath.Join(dir, "missing"), "a"}, "must name a project directory"},
 		// A main module named after a standard-library package cannot build.

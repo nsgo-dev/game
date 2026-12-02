@@ -272,7 +272,7 @@ Mount `overlay.View(cx)` above your `Canvas` inside a `core.Stack`. Anchors that
 
 ## Screen files (`*.screen.yaml`)
 
-Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schema `https://nsgo.games/schemas/screen.v1.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
+Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schemas `https://nsgo.games/schemas/screen.v1.json` and `https://nsgo.games/schemas/screen.v2.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
 
 A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`):
 
@@ -405,6 +405,61 @@ screen.Update(dt)
 
 Track properties on screen nodes are `x`, `y`, `scaleX`, `scaleY`, `rotation`, `alpha`, and `visible`, and keys can use any named ease on `resource.Interp` (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, `elastic` with `_in`, `_out`, or `_in_out`). Animated reward screen captured mid-entrance and after settling: [before](../screenshots/screen-animations/before.png), [after](../screenshots/screen-animations/after.png).
 
+### Reusable screen fragments (version 2)
+
+A `version: 2` screen file (`https://nsgo.games/schemas/screen.v2.json`) can instance any other `*.screen.yaml` file on a node via `screen:` instead of `type:`, and customize visual, sizing, text, sprite, color, transform, or `deviceClasses` fields on nodes inside that fragment via `overrides:`. Structural fields (`id`, `type`, `screen`, `overrides`, `children`) are not allowed inside `overrides:`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
+```
+
+Authored node IDs may not contain `/`. When `ResolveScreen(doc, fsys)` expands a fragment instance with ID `play`, every node inside the fragment receives a prefixed ID (`play/frame`, `play/label`, and recursively `<outer>/<inner>/<leaf>` for nested fragments). `BuildScreen` and `CheckScreen` run on the resolved copy, and `BuiltScreen.Nodes`, `BuiltScreen.Widget`, `ScreenBuildOptions.OnClick`, and `animations:` tracks address instanced nodes by their full prefixed IDs. Calling `BuildScreen` on a screen that still references fragments returns `ErrUnresolvedScreen`. `EncodeScreen` writes references and overrides back verbatim without flattening.
+
+```go
+raw, err := gameui.LoadScreenFS(assetsFS, "screens/title.screen.yaml")
+if err != nil {
+	return err
+}
+resolved, err := gameui.ResolveScreen(raw, assetsFS)
+if err != nil {
+	return err
+}
+menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
+	Catalog: catalog,
+	Locale:  "en",
+	OnClick: map[string]func(){
+		"play/label": startGame,
+		"quit/label": quitGame,
+	},
+})
+```
+
+In the editor's HUD Layout view, instanced nodes appear read-only with a lock indicator while their per-use overrides stay editable and update all four device frames live without modifying the shared fragment file: [before editing overrides](../screenshots/screen-fragments/before.png), [after editing overrides](../screenshots/screen-fragments/after.png).
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
 `game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project and reports the file, line, and node for:
@@ -417,9 +472,10 @@ Track properties on screen nodes are `x`, `y`, `scaleX`, `scaleY`, `rotation`, `
 - `image` nodes with `scale: nine_slice` whose atlas frame has no entry in `meta.slices` (or whose plain PNG lacks a valid `image.nineSlice` sidecar);
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes;
-- missing `animations` clip files, tracks targeting unknown or empty screen node IDs, unknown screen properties, or out-of-range key values.
+- missing `animations` clip files, tracks targeting unknown or empty screen node IDs, unknown screen properties, or out-of-range key values;
+- fragment `screen:` cycles, missing fragment files, `overrides:` targeting unknown node IDs, or override fields unsupported by the target node's type.
 
-`tooling/refs` and `game mv` follow `animations` clip paths, `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+`tooling/refs` and `game mv` follow `screen:` fragment paths, `animations` clip paths, `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files—including inside `overrides:`. `game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` rewrites `screen:` references in place, `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files (including fragment overrides) and YAML string tables.
 
 ## Text effects
 

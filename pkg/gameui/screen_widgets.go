@@ -567,8 +567,37 @@ func (c *ScreenCanvas) spec() layoutSpec {
 	}
 }
 
-func (c *ScreenCanvas) measure(_ *Theme) core.Size {
-	return applySizeConstraints(0, 0, c.spec())
+func (c *ScreenCanvas) measure(theme *Theme) core.Size {
+	var w, h float32
+	for _, it := range c.Items {
+		if it.Widget == nil || it.Widget.spec().Hidden {
+			continue
+		}
+		pref := it.Widget.measure(theme)
+		iw := float32(pref.Width)
+		ih := float32(pref.Height)
+		if it.SizeMode != SizeFitText && it.FixedWidth > 0 {
+			iw = it.FixedWidth
+		}
+		if it.FixedHeight > 0 {
+			ih = it.FixedHeight
+		}
+		if it.Anchor != AnchorFill {
+			if it.Offset.X > 0 {
+				iw += it.Offset.X
+			}
+			if it.Offset.Y > 0 {
+				ih += it.Offset.Y
+			}
+		}
+		if iw > w {
+			w = iw
+		}
+		if ih > h {
+			h = ih
+		}
+	}
+	return applySizeConstraints(w, h, c.spec())
 }
 
 func (c *ScreenCanvas) focusable() bool        { return false }

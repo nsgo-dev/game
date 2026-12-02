@@ -292,6 +292,7 @@ go tool game new [flags] <dir>
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-ci string` | `github` | continuous integration workflow to write: github (writes .github/workflows/ci.yml) or none |
 | `-from string` |  | copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out |
 | `-json` |  | with -list, print the template manifests as a JSON array instead |
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |
@@ -335,10 +336,10 @@ go tool game dev [flags] [dir] [nsgo dev flags]
 
 ## game check
 
-Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to.
+Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to, or check recorded frames and replays for photosensitive flashes and stripe patterns.
 
 ```sh
-go tool game check [flags] [dir]
+go tool game check [flags] [dir] | flashes [flags] <recording>
 ```
 
 | 参数 | 默认值 | 说明 |
@@ -372,7 +373,7 @@ go tool game doctor [flags] [dir]
 
 ## game assets
 
-Pack atlases, encode textures, convert audio, bake fonts, pack models and generate the manifest from game.yaml, rebuilding only what changed.
+Pack atlases, encode textures, convert audio, bake fonts, pack models, filter data tables and generate the manifest from game.yaml, rebuilding only what changed.
 
 ```sh
 go tool game assets [flags]

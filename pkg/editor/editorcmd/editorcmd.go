@@ -11,15 +11,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
@@ -34,7 +39,7 @@ const Usage = "[project-dir | game.yaml | scene.yaml] [clip.animation.yaml [obje
 type Options struct {
 	// Components are the component types the scenes' objects may set, which the editor checks every component and field against and lists in the inspector, together with the built-in 2D and 3D physics components (sceneformat.RegisterPhysicsComponents) the registry does not register itself; nil leaves components free-form.
 	Components *sceneformat.ComponentRegistry
-	// DataTables binds YAML file patterns to the Go row types used by the table grid, -check, and -rename-text-key.
+	// DataTables binds YAML file patterns to the Go row types used by the table grid, -check, -rename-text-key, and -assets.
 	DataTables *datatable.Registry
 	// Plugins are the editor plugins built into the command, which a project turns on under editor.plugins in its game.yaml.
 	Plugins []editor.Plugin
@@ -46,7 +51,7 @@ type Options struct {
 	WindowWidth, WindowHeight core.Points
 	// RequirePlugins makes Run refuse a project with any editor plugin problem reported by editor.Editor.PluginProblems (missing plugins, API mismatches, or unsatisfied engine constraints), for a command that should not edit the project's scenes without them.
 	RequirePlugins bool
-	// Stdout is where -schema, -check, and -rename-text-key write their standard output; nil uses os.Stdout.
+	// Stdout is where -schema, -check, -rename-text-key, and -assets write their standard output; nil uses os.Stdout.
 	Stdout io.Writer
 }
 
@@ -309,7 +314,21 @@ func checkDir(dir string, opts Options, stdout, stderr io.Writer) error {
 		p.File = filepath.Join(dir, filepath.FromSlash(p.File))
 		fmt.Fprintln(stderr, p)
 	}
-	tableProblems := opts.DataTables.CheckFS(files)
+	tableFS := files
+	if data, err := os.ReadFile(filepath.Join(dir, project.FileName)); err == nil {
+		if proj, err := project.Parse(data); err == nil && proj.Assets != nil && len(proj.Assets.DataTables) > 0 {
+			skip := make([]string, 0, len(proj.Assets.DataTables))
+			for _, dt := range proj.Assets.DataTables {
+				if out := path.Clean(dt.Out); out != "" && out != "." {
+					skip = append(skip, out)
+				}
+			}
+			if len(skip) > 0 {
+				tableFS = &skipDirsFS{base: files, dirs: skip}
+			}
+		}
+	}
+	tableProblems := opts.DataTables.CheckFS(tableFS)
 	for _, p := range tableProblems {
 		problem := assetcheck.Problem{
 			File: filepath.Join(dir, filepath.FromSlash(p.File)),
@@ -363,15 +382,138 @@ func renameTextKeyDir(dir, from, to string, dryRun bool, opts Options, stdout io
 	return plan.Apply(dir)
 }
 
+// skipDirsFS wraps an fs.FS and hides the listed slash-separated relative directory prefixes
+// so CheckFS skips generated dataTables outputs and validates only canonical source tables.
+type skipDirsFS struct {
+	base fs.FS
+	dirs []string
+}
+
+func (s *skipDirsFS) hidden(name string) bool {
+	clean := path.Clean(name)
+	for _, d := range s.dirs {
+		if clean == d || strings.HasPrefix(clean, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *skipDirsFS) Open(name string) (fs.File, error) {
+	if s.hidden(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return s.base.Open(name)
+}
+
+func (s *skipDirsFS) Stat(name string) (fs.FileInfo, error) {
+	if s.hidden(name) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+	}
+	return fs.Stat(s.base, name)
+}
+
+func (s *skipDirsFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if s.hidden(name) {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrNotExist}
+	}
+	entries, err := fs.ReadDir(s.base, name)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fs.DirEntry, 0, len(entries))
+	for _, e := range entries {
+		child := e.Name()
+		if name != "." && name != "" {
+			child = path.Join(name, child)
+		}
+		if s.hidden(child) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+const gameModulePath = "github.com/nsgo-dev/game"
+
+func assetsToolVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	if bi.Main.Path == gameModulePath {
+		return bi.Main.Version
+	}
+	for _, d := range bi.Deps {
+		if d.Path == gameModulePath {
+			if d.Replace != nil {
+				return d.Replace.Path + "@" + d.Replace.Version
+			}
+			return d.Version
+		}
+	}
+	return ""
+}
+
+// buildAssets builds the asset targets declared in game.yaml at inPath using opts.DataTables
+// for dataTables targets, matching `go tool game assets`'s output and exit behavior.
+func buildAssets(inPath string, force, check, resources bool, opts Options, stdout, stderr io.Writer) error {
+	data, err := os.ReadFile(inPath)
+	if err != nil {
+		return err
+	}
+	f, err := project.Parse(data)
+	if err != nil {
+		return loaderr.WithFile(err, inPath)
+	}
+	if f.Assets == nil {
+		return fmt.Errorf("%s has no assets section", inPath)
+	}
+	b := &assetbuild.Builder{
+		Root:       filepath.Dir(inPath),
+		Version:    assetsToolVersion(),
+		Force:      force,
+		Check:      check,
+		DataTables: opts.DataTables,
+	}
+	if resources {
+		b.ResourcesDir = "resources"
+	}
+	r, err := b.Build(context.Background(), f.Assets)
+	if r != nil {
+		for _, t := range r.Targets {
+			if t.Status != assetbuild.UpToDate {
+				fmt.Fprintf(stdout, "%s %s\n", t.Status, t.ID)
+			}
+			for _, w := range t.Warnings {
+				fmt.Fprintf(stderr, "warning: %s: %s\n", t.ID, w)
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if check {
+		if n := r.Count(assetbuild.Stale); n > 0 {
+			return fmt.Errorf("%d of %d targets are out of date; rerun game assets", n, len(r.Targets))
+		}
+		fmt.Fprintf(stdout, "%d up to date\n", len(r.Targets))
+		return nil
+	}
+	fmt.Fprintf(stdout, "%d built, %d up to date\n", r.Count(assetbuild.Built), r.Count(assetbuild.UpToDate))
+	return nil
+}
+
 // errUsage marks an error in an editor command's command line.
 var errUsage = errors.New("usage")
 
-// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema, -check, -rename-text-key, and -dry-run flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. With -rename-text-key dir [-dry-run] from to it plans renaming a localization text key across screens, YAML string tables, and `textkey` columns of tables matching opts.DataTables, printing the plan to opts.Stdout (or os.Stdout) and applying it unless -dry-run is set, without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
+// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema, -check, -rename-text-key, -dry-run, -assets, -force, -assets-check, and -resources flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. With -rename-text-key dir [-dry-run] from to it plans renaming a localization text key across screens, YAML string tables, and `textkey` columns of tables matching opts.DataTables, printing the plan to opts.Stdout (or os.Stdout) and applying it unless -dry-run is set, without opening a window. With -assets game.yaml [-force | -assets-check] [-resources] it builds (or checks) the asset targets declared in game.yaml using opts.DataTables for dataTables targets, without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
 func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Editor)) error {
 	fs := flag.NewFlagSet("editor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: editor [-library index] [-schema] [-check dir] [-rename-text-key dir [-dry-run] from to] %s\n", Usage)
+		fmt.Fprintf(stderr, "usage: editor [-library index] [-schema] [-check dir] [-rename-text-key dir [-dry-run] from to] [-assets game.yaml [-force | -assets-check] [-resources]] %s\n", Usage)
 		fs.PrintDefaults()
 	}
 	lib := fs.String("library", opts.Library, "show the library panel, which installs packs into the open project, for this library index: an https URL such as "+library.DefaultIndex+", an index file, or a directory holding index.yaml")
@@ -379,6 +521,10 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 	checkPath := fs.String("check", "", "check assets under `dir` with the project's component and data table registries and exit without opening a window")
 	renameTextKeyPath := fs.String("rename-text-key", "", "rename a localization text key under `dir` across screens, string tables, and registered data tables and exit without opening a window")
 	dryRunFlag := fs.Bool("dry-run", false, "print what -rename-text-key would change without changing anything")
+	assetsPath := fs.String("assets", "", "build asset targets declared in `game.yaml` using the project's data table registry and exit without opening a window")
+	forceFlag := fs.Bool("force", false, "rebuild every asset target when -assets is set, even those the cache says are up to date")
+	assetsCheckFlag := fs.Bool("assets-check", false, "check whether asset targets are up to date when -assets is set without writing anything")
+	resourcesFlag := fs.Bool("resources", false, "write asset outputs into resources/ when -assets is set")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
@@ -392,14 +538,29 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 	if *renameTextKeyPath != "" {
 		modeCount++
 	}
+	if *assetsPath != "" {
+		modeCount++
+	}
 	if modeCount > 1 {
-		err := errors.New("-schema, -check, and -rename-text-key cannot be used together")
+		err := errors.New("-schema, -check, -rename-text-key, and -assets cannot be used together")
 		fmt.Fprintf(stderr, "editor: %v\n", err)
 		fs.Usage()
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
 	if *dryRunFlag && *renameTextKeyPath == "" {
 		err := errors.New("-dry-run requires -rename-text-key")
+		fmt.Fprintf(stderr, "editor: %v\n", err)
+		fs.Usage()
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if (*forceFlag || *assetsCheckFlag || *resourcesFlag) && *assetsPath == "" {
+		err := errors.New("-force, -assets-check, and -resources require -assets")
+		fmt.Fprintf(stderr, "editor: %v\n", err)
+		fs.Usage()
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if *forceFlag && *assetsCheckFlag {
+		err := errors.New("-force and -assets-check cannot be used together")
 		fmt.Fprintf(stderr, "editor: %v\n", err)
 		fs.Usage()
 		return fmt.Errorf("%w: %w", errUsage, err)
@@ -442,6 +603,19 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 			out = os.Stdout
 		}
 		return renameTextKeyDir(*renameTextKeyPath, fs.Arg(0), fs.Arg(1), *dryRunFlag, opts, out)
+	}
+	if *assetsPath != "" {
+		if fs.NArg() > 0 {
+			err := fmt.Errorf("-assets takes no extra arguments, got %d", fs.NArg())
+			fmt.Fprintf(stderr, "editor: %v\n", err)
+			fs.Usage()
+			return fmt.Errorf("%w: %w", errUsage, err)
+		}
+		out := opts.Stdout
+		if out == nil {
+			out = os.Stdout
+		}
+		return buildAssets(*assetsPath, *forceFlag, *assetsCheckFlag, *resourcesFlag, opts, out, stderr)
 	}
 	if fs.NArg() > 3 {
 		err := fmt.Errorf("expected at most a project or scene file, a clip file and an object ID, got %d arguments", fs.NArg())

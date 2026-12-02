@@ -496,6 +496,8 @@ func (w *World) AllowCollision(a, b *Body) {
 	}
 	key, _ := canonicalPairKey(a.ID, b.ID)
 	delete(w.ignoredPairs, key)
+	w.bp.markBodyChanged(w, a)
+	w.bp.markBodyChanged(w, b)
 }
 
 func (w *World) isPairIgnored(idA, idB int) bool {

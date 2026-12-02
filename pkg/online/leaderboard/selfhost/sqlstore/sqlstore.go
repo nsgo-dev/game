@@ -1,6 +1,6 @@
 // Package sqlstore is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// Package sqlstore persists self-hosted leaderboard records in SQLite or Postgres.
+// Package sqlstore persists and ranks self-hosted leaderboard records in SQLite or Postgres.
 package sqlstore
 
 import (
@@ -10,13 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 )
 
-// SchemaVersion is the version of the leaderboard schema New migrates a database to. Version 2 adds each record's subscore and metadata; version 3 adds the tables of hidden accounts and manual resets.
-const SchemaVersion = 3
+// SchemaVersion is the version of the leaderboard schema New migrates a database to.
+// Version 2 adds each record's subscore and metadata; version 3 adds the tables of
+// hidden accounts and manual resets; version 4 replaces the legacy leaderboard_order
+// index with directional ranking indexes (leaderboard_rank_desc and leaderboard_rank_asc)
+// matching the exact tie-break order.
+const SchemaVersion = 4
 
 // Dialect is what differs between the SQL databases a Store supports: the name, the column type of blobs, whether placeholders are numbered ($1) rather than ?, and the statements, if any, that lock the migration and one record in a transaction.
 type Dialect struct {
@@ -31,14 +36,21 @@ var SQLite = Dialect{Name: "sqlite", Blob: "BLOB"}
 // Postgres is the dialect of Postgres databases.
 var Postgres = Dialect{Name: "postgres", Blob: "BIGINT", Numbered: true, MigrateLock: `SELECT pg_advisory_xact_lock(16801680)`, LockRecord: `SELECT pg_advisory_xact_lock(16801680, hashtext(?))`}
 
-// Store is a selfhost.Store in an SQL database: one row per board, period and account in leaderboard_records, with the account's score, subscore and metadata, one row per hidden account in leaderboard_hidden and one per manual reset in leaderboard_resets.
+// Store is a selfhost.Store and selfhost.Ranker in an SQL database: one row per
+// board, period and account in leaderboard_records, with directional ranking indexes
+// for SQL-side Top, Around, Rank and Friends queries, one row per hidden account in
+// leaderboard_hidden, and one per manual reset in leaderboard_resets.
 type Store struct {
 	db     *sql.DB
 	d      Dialect
+	mu     sync.RWMutex
 	boards map[string]selfhost.Board
 }
 
-var _ selfhost.Store = (*Store)(nil)
+var (
+	_ selfhost.Store  = (*Store)(nil)
+	_ selfhost.Ranker = (*Store)(nil)
+)
 
 // New migrates db's leaderboard schema to SchemaVersion under dialect d and returns a store over it. A schema newer than SchemaVersion is refused.
 func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
@@ -58,12 +70,29 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the store's database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Configure tells the store each board's order and operator. On a best board Save keeps the better score, the lowest of an ascending board and the highest of any other, with a higher subscore breaking a tie; on a set, increment or decrement board Save stores the record the service computed.
+// Configure tells the store each board's order and operator for Store.Save. On a best board Save keeps the better score, the lowest of an ascending board and the highest of any other, with a higher subscore breaking a tie; on a set, increment or decrement board Save stores the record the service computed.
 func (s *Store) Configure(boards []selfhost.Board) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, b := range boards {
 		s.boards[b.Name] = b
 	}
 }
+
+func (s *Store) boardConfig(name string) selfhost.Board {
+	s.mu.RLock()
+	b := s.boards[name]
+	s.mu.RUnlock()
+	return b
+}
+
+func (s *Store) accountCollate() string {
+	if s.d.Name == "postgres" {
+		return ` COLLATE "C"`
+	}
+	return ""
+}
+
 func (s *Store) q(q string) string {
 	if !s.d.Numbered {
 		return q
@@ -81,6 +110,7 @@ func (s *Store) q(q string) string {
 	}
 	return string(out)
 }
+
 func (s *Store) migrate(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -104,17 +134,59 @@ func (s *Store) migrate(ctx context.Context) error {
 	if v > SchemaVersion {
 		return fmt.Errorf("leaderboard sqlstore: schema version %d is newer than %d", v, SchemaVersion)
 	}
+	col := s.accountCollate()
+	descIdx := `CREATE INDEX IF NOT EXISTS leaderboard_rank_desc ON leaderboard_records(board,period,score DESC,subscore DESC,achieved ASC,account` + col + ` ASC)`
+	ascIdx := `CREATE INDEX IF NOT EXISTS leaderboard_rank_asc ON leaderboard_records(board,period,score ASC,subscore DESC,achieved ASC,account` + col + ` ASC)`
+	countsTbl := `CREATE TABLE IF NOT EXISTS leaderboard_period_counts (board TEXT NOT NULL, period TEXT NOT NULL, total BIGINT NOT NULL, PRIMARY KEY(board,period))`
+	var triggerStmts []string
+	if s.d.Name == "postgres" {
+		triggerStmts = []string{
+			`CREATE OR REPLACE FUNCTION leaderboard_records_count_ins() RETURNS TRIGGER AS $$ BEGIN INSERT INTO leaderboard_period_counts(board,period,total) SELECT board,period,COUNT(*) FROM new_rows GROUP BY board,period ON CONFLICT(board,period) DO UPDATE SET total=leaderboard_period_counts.total+excluded.total; RETURN NULL; END; $$ LANGUAGE plpgsql`,
+			`DROP TRIGGER IF EXISTS leaderboard_records_ai ON leaderboard_records`,
+			`CREATE TRIGGER leaderboard_records_ai AFTER INSERT ON leaderboard_records REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION leaderboard_records_count_ins()`,
+			`CREATE OR REPLACE FUNCTION leaderboard_records_count_del() RETURNS TRIGGER AS $$ BEGIN UPDATE leaderboard_period_counts c SET total=c.total-d.cnt FROM (SELECT board,period,COUNT(*) AS cnt FROM old_rows GROUP BY board,period) d WHERE c.board=d.board AND c.period=d.period; DELETE FROM leaderboard_period_counts c USING (SELECT DISTINCT board,period FROM old_rows) d WHERE c.board=d.board AND c.period=d.period AND c.total<=0; RETURN NULL; END; $$ LANGUAGE plpgsql`,
+			`DROP TRIGGER IF EXISTS leaderboard_records_ad ON leaderboard_records`,
+			`CREATE TRIGGER leaderboard_records_ad AFTER DELETE ON leaderboard_records REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION leaderboard_records_count_del()`,
+		}
+	} else {
+		triggerStmts = []string{
+			`CREATE TRIGGER IF NOT EXISTS leaderboard_records_ai AFTER INSERT ON leaderboard_records BEGIN INSERT INTO leaderboard_period_counts(board,period,total) VALUES (NEW.board,NEW.period,1) ON CONFLICT(board,period) DO UPDATE SET total=leaderboard_period_counts.total+1; END`,
+			`CREATE TRIGGER IF NOT EXISTS leaderboard_records_ad AFTER DELETE ON leaderboard_records BEGIN UPDATE leaderboard_period_counts SET total=total-1 WHERE board=OLD.board AND period=OLD.period; DELETE FROM leaderboard_period_counts WHERE board=OLD.board AND period=OLD.period AND total<=0; END`,
+		}
+	}
 	var stmts []string
 	switch {
 	case fresh:
-		stmts = []string{`CREATE TABLE IF NOT EXISTS leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, subscore BIGINT NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '', PRIMARY KEY(board,period,account))`, `CREATE INDEX IF NOT EXISTS leaderboard_order ON leaderboard_records(board,period,score,achieved,account)`}
+		stmts = []string{
+			`CREATE TABLE IF NOT EXISTS leaderboard_records (board TEXT NOT NULL, period TEXT NOT NULL, account TEXT NOT NULL, score BIGINT NOT NULL, achieved BIGINT NOT NULL, subscore BIGINT NOT NULL DEFAULT 0, metadata TEXT NOT NULL DEFAULT '', PRIMARY KEY(board,period,account))`,
+			descIdx,
+			ascIdx,
+			countsTbl,
+		}
+		stmts = append(stmts, triggerStmts...)
 	case v < 2:
 		// Version 1 rows have no subscore or metadata; they read as zero and none.
-		stmts = []string{`ALTER TABLE leaderboard_records ADD COLUMN subscore BIGINT NOT NULL DEFAULT 0`, `ALTER TABLE leaderboard_records ADD COLUMN metadata TEXT NOT NULL DEFAULT ''`}
+		stmts = []string{
+			`ALTER TABLE leaderboard_records ADD COLUMN subscore BIGINT NOT NULL DEFAULT 0`,
+			`ALTER TABLE leaderboard_records ADD COLUMN metadata TEXT NOT NULL DEFAULT ''`,
+		}
 	}
 	if fresh || v < 3 {
 		// hidden_until is 0 for a hiding without an end; times are Unix nanoseconds.
-		stmts = append(stmts, `CREATE TABLE IF NOT EXISTS leaderboard_hidden (board TEXT NOT NULL, account TEXT NOT NULL, hidden_until BIGINT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL, hidden_at BIGINT NOT NULL, PRIMARY KEY(board,account))`, `CREATE TABLE IF NOT EXISTS leaderboard_resets (board TEXT NOT NULL, reset_at BIGINT NOT NULL, PRIMARY KEY(board,reset_at))`)
+		stmts = append(stmts,
+			`CREATE TABLE IF NOT EXISTS leaderboard_hidden (board TEXT NOT NULL, account TEXT NOT NULL, hidden_until BIGINT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL, hidden_at BIGINT NOT NULL, PRIMARY KEY(board,account))`,
+			`CREATE TABLE IF NOT EXISTS leaderboard_resets (board TEXT NOT NULL, reset_at BIGINT NOT NULL, PRIMARY KEY(board,reset_at))`,
+		)
+	}
+	if !fresh && v < 4 {
+		stmts = append(stmts,
+			`DROP INDEX IF EXISTS leaderboard_order`,
+			descIdx,
+			ascIdx,
+			countsTbl,
+			`INSERT INTO leaderboard_period_counts(board,period,total) SELECT board,period,COUNT(*) FROM leaderboard_records GROUP BY board,period ON CONFLICT(board,period) DO UPDATE SET total=excluded.total`,
+		)
+		stmts = append(stmts, triggerStmts...)
 	}
 	switch {
 	case fresh:
@@ -159,60 +231,32 @@ func (s *Store) Load(ctx context.Context, fn func(selfhost.Record) error) error 
 	return rows.Err()
 }
 
-// Save stores rec. On a best board it leaves the stored record when the account already has a better score in that period, or an equal score with an equal or higher subscore, so concurrent writers keep the best; on any other board it replaces the record.
+// Save stores rec as one atomic upsert statement. On a best board it leaves the stored record when the account already has a better score in that period, or an equal score with an equal or higher subscore, so concurrent writers keep the best; on any other board it replaces the record.
 func (s *Store) Save(ctx context.Context, rec selfhost.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("leaderboard sqlstore: save: %w", err)
-	}
-	defer tx.Rollback()
-	if s.d.LockRecord != "" {
-		key := rec.Board + "/" + rec.Period + "/" + rec.Account
-		if _, err = tx.ExecContext(ctx, s.q(s.d.LockRecord), key); err != nil {
-			return fmt.Errorf("leaderboard sqlstore: save: %w", err)
-		}
-	}
-	var oldScore, oldSub int64
-	err = tx.QueryRowContext(ctx, s.q(`SELECT score,subscore FROM leaderboard_records WHERE board=? AND period=? AND account=?`), rec.Board, rec.Period, rec.Account).Scan(&oldScore, &oldSub)
-	if err == nil {
-		if !s.replaces(rec, oldScore, oldSub) {
-			return tx.Commit()
-		}
-		_, err = tx.ExecContext(ctx, s.q(`UPDATE leaderboard_records SET score=?,achieved=?,subscore=?,metadata=? WHERE board=? AND period=? AND account=?`), rec.Score, rec.Achieved.UnixNano(), rec.Subscore, string(rec.Metadata), rec.Board, rec.Period, rec.Account)
-	} else if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, s.q(`INSERT INTO leaderboard_records(board,period,account,score,achieved,subscore,metadata) VALUES (?,?,?,?,?,?,?)`), rec.Board, rec.Period, rec.Account, rec.Score, rec.Achieved.UnixNano(), rec.Subscore, string(rec.Metadata))
-	}
-	if err != nil {
-		return fmt.Errorf("leaderboard sqlstore: save: %w", err)
-	}
-	return tx.Commit()
-}
-
-// replaces reports whether rec should replace a stored record with oldScore and oldSub.
-func (s *Store) replaces(rec selfhost.Record, oldScore, oldSub int64) bool {
-	b := s.boards[rec.Board]
+	b := s.boardConfig(rec.Board)
+	var stmt string
 	if b.Operator != "" && b.Operator != selfhost.OperatorBest {
-		return true
-	}
-	if rec.Score != oldScore {
+		stmt = `INSERT INTO leaderboard_records(board,period,account,score,achieved,subscore,metadata) VALUES (?,?,?,?,?,?,?) ON CONFLICT(board,period,account) DO UPDATE SET score=excluded.score,achieved=excluded.achieved,subscore=excluded.subscore,metadata=excluded.metadata`
+	} else {
+		op := ">"
 		if b.Order == selfhost.Ascending {
-			return rec.Score < oldScore
+			op = "<"
 		}
-		return rec.Score > oldScore
+		stmt = `INSERT INTO leaderboard_records(board,period,account,score,achieved,subscore,metadata) VALUES (?,?,?,?,?,?,?) ON CONFLICT(board,period,account) DO UPDATE SET score=excluded.score,achieved=excluded.achieved,subscore=excluded.subscore,metadata=excluded.metadata WHERE excluded.score ` + op + ` leaderboard_records.score OR (excluded.score = leaderboard_records.score AND excluded.subscore > leaderboard_records.subscore)`
 	}
-	return rec.Subscore > oldSub
+	if _, err := s.db.ExecContext(ctx, s.q(stmt), rec.Board, rec.Period, rec.Account, rec.Score, rec.Achieved.UTC().UnixNano(), rec.Subscore, string(rec.Metadata)); err != nil {
+		return fmt.Errorf("leaderboard sqlstore: save: %w", err)
+	}
+	return nil
 }
 
 // Drop deletes every record of board in period.
 func (s *Store) Drop(ctx context.Context, board, period string) error {
-	_, err := s.db.ExecContext(ctx, s.q(`DELETE FROM leaderboard_records WHERE board=? AND period=?`), board, period)
-	if err != nil {
-		return fmt.Errorf("leaderboard sqlstore: drop: %w", err)
-	}
-	return nil
+	_, err := s.DropPeriod(ctx, board, period)
+	return err
 }
 
 // DeleteAccount deletes the account's record in board's period, or in every period of board when period is empty.
@@ -303,13 +347,27 @@ func (s *Store) SaveReset(ctx context.Context, r selfhost.BoardReset) error {
 
 // Records returns records in deterministic order and is intended for diagnostics and tests.
 func (s *Store) Records(ctx context.Context, board, period string) ([]selfhost.Record, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT board,period,account,score,achieved,subscore,metadata FROM leaderboard_records WHERE board=? AND period=? ORDER BY account`), board, period)
+	if err != nil {
+		return nil, fmt.Errorf("leaderboard sqlstore: records: %w", err)
+	}
+	defer rows.Close()
 	var out []selfhost.Record
-	err := s.Load(ctx, func(r selfhost.Record) error {
-		if r.Board == board && r.Period == period {
-			out = append(out, r)
+	for rows.Next() {
+		var b, p, a, meta string
+		var score, ns, sub int64
+		if err := rows.Scan(&b, &p, &a, &score, &ns, &sub, &meta); err != nil {
+			return nil, fmt.Errorf("leaderboard sqlstore: records: %w", err)
 		}
-		return nil
-	})
+		rec := selfhost.Record{Board: b, Period: p, Account: a, Score: score, Subscore: sub, Achieved: time.Unix(0, ns).UTC()}
+		if meta != "" {
+			rec.Metadata = json.RawMessage(meta)
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("leaderboard sqlstore: records: %w", err)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
-	return out, err
+	return out, nil
 }

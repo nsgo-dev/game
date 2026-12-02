@@ -16,4 +16,4 @@ Direct C bindings in the shared package were rejected because they break pure-Go
 
 ## Consequences
 
-Games can share one Steam-facing API and defer platform loading to a native adapter. YAML catalog wiring and the adapter itself remain separate work that depends on the shared Steam client issue #1763.
+Games can share one Steam-facing API and inject either a custom/fake `Driver` or `steam.NewClientDriver(*steamworks.Client)` wired by [Steamworks ISteamUserStats reporting and v2 achievement/leaderboard catalogs](2026-12-01-steam-user-stats-v2.md). YAML catalog reporting for achievements and leaderboards also attaches directly to the shared `steamworks.Client`.

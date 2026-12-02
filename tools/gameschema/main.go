@@ -145,6 +145,17 @@ func modV1Field(f reflect.StructField) jsonschema.Field {
 	return jsonschema.YAMLField(f)
 }
 
+// screenV2Fields names the Go fields of ScreenNodeDoc that screen format version 2 added; the version 1 schema leaves them out, since ValidateScreen refuses them in a version 1 file.
+var screenV2Fields = map[string]bool{"Screen": true, "Overrides": true}
+
+// screenV1Field maps a screen document field as jsonschema.YAMLField does, skipping the fragment fields version 2 added.
+func screenV1Field(f reflect.StructField) jsonschema.Field {
+	if screenV2Fields[f.Name] {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
 // formats lists every format gameschema writes a schema for. A format that gets a typed YAML loader adds its entry here, and a newer version of a format adds a new entry beside earlier ones, since files that name an old schema keep naming it.
 var formats = []format{
 	{url: templatemeta.SchemaURL, title: "NSGo project template manifest (version 1)", typ: reflect.TypeFor[templatemeta.Manifest](), pkg: "tooling/templatemeta", version: templatemeta.Version},
@@ -327,8 +338,16 @@ var formats = []format{
 		types: durationStringTypes,
 	},
 	{
-		url:     gameui.ScreenSchemaURL,
-		title:   "NSGo game UI screen (version 1)",
+		url:       gameui.ScreenSchemaURL,
+		title:     "NSGo game UI screen (version 1)",
+		typ:       reflect.TypeFor[gameui.ScreenDoc](),
+		pkg:       "gameui",
+		version:   gameui.ScreenMinVersion,
+		fieldName: screenV1Field,
+	},
+	{
+		url:     gameui.ScreenSchemaURLV2,
+		title:   "NSGo game UI screen (version 2)",
 		typ:     reflect.TypeFor[gameui.ScreenDoc](),
 		pkg:     "gameui",
 		version: gameui.ScreenFormatVersion,
@@ -675,15 +694,24 @@ func generate(root string) ([]schemaFile, error) {
 				}
 			}
 		}
-		if f.url == gameui.ScreenSchemaURL {
+		if f.url == gameui.ScreenSchemaURL || f.url == gameui.ScreenSchemaURLV2 {
+			deviceEnum := []any{
+				string(gameui.DevicePhone),
+				string(gameui.DeviceTablet),
+				string(gameui.DeviceDesktop),
+				string(gameui.DeviceUltrawide),
+			}
 			if nodeDef := s.Definitions["ScreenNodeDoc"]; nodeDef != nil {
+				if f.url == gameui.ScreenSchemaURL && !slices.Contains(nodeDef.Required, "type") {
+					nodeDef.Required = append(nodeDef.Required, "type")
+				}
 				if dc := nodeDef.Property("deviceClasses"); dc != nil && dc.Items != nil {
-					dc.Items.Enum = []any{
-						string(gameui.DevicePhone),
-						string(gameui.DeviceTablet),
-						string(gameui.DeviceDesktop),
-						string(gameui.DeviceUltrawide),
-					}
+					dc.Items.Enum = deviceEnum
+				}
+			}
+			if ovDef := s.Definitions["ScreenNodeOverride"]; ovDef != nil {
+				if dc := ovDef.Property("deviceClasses"); dc != nil && dc.Items != nil {
+					dc.Items.Enum = deviceEnum
 				}
 			}
 		}

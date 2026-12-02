@@ -428,24 +428,38 @@ func (a *Actions) gamepadButtonDown(b gamepad.Button) bool {
 func (a *Actions) stepGamepadAxes() {
 	if len(a.gpAxes) == 0 {
 		clear(a.gpSnap)
+	} else {
+		if a.gpSnap == nil {
+			a.gpSnap = make(map[string]float64, len(a.gpAxes))
+		}
+		for name, b := range a.gpAxes {
+			opts := a.look.gamepad(b)
+			var v float64
+			for i := range a.gpPads {
+				p := &a.gpPads[i]
+				if a.gpOne && p.ID != a.gpID {
+					continue
+				}
+				if pv := gamepadAxisValue(p, b.axis, opts); math.Abs(pv) > math.Abs(v) {
+					v = pv
+				}
+			}
+			a.gpSnap[name] = v
+		}
+	}
+	if len(a.vectorSpecs) == 0 {
+		clear(a.vectorStickSnap)
 		return
 	}
-	if a.gpSnap == nil {
-		a.gpSnap = make(map[string]float64, len(a.gpAxes))
-	}
-	for name, b := range a.gpAxes {
-		opts := a.look.gamepad(b)
-		var v float64
-		for i := range a.gpPads {
-			p := &a.gpPads[i]
-			if a.gpOne && p.ID != a.gpID {
-				continue
-			}
-			if pv := gamepadAxisValue(p, b.axis, opts); math.Abs(pv) > math.Abs(v) {
-				v = pv
-			}
+	for name, spec := range a.vectorSpecs {
+		if spec.Stick == GamepadStickNone {
+			continue
 		}
-		a.gpSnap[name] = v
+		if a.vectorStickSnap == nil {
+			a.vectorStickSnap = make(map[string][2]float64, len(a.vectorSpecs))
+		}
+		vx, vy := a.stickVector(spec.Stick, spec.StickOptions, spec.InvertX, spec.InvertY)
+		a.vectorStickSnap[name] = [2]float64{vx, vy}
 	}
 }
 

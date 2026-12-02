@@ -108,6 +108,17 @@ func TestAssetsRefused(t *testing.T) {
 		{"model scale", assetsHead + "assets:\n  models:\n    - in: a.gltf\n      out: a.glb\n      scale: -1\n", "scale -1"},
 		{"model out is its in", assetsHead + "assets:\n  models:\n    - in: a.glb\n      out: a.glb\n", "models[0] writes a.glb, which models[0] reads"},
 		{"model out is a font's out", assetsHead + "assets:\n  fonts:\n    - in: a.ttf\n      out: a.fnt\n  models:\n    - in: a.gltf\n      out: a.fnt\n", "out \"a.fnt\" must be a .glb file"},
+		{"dataTables missing in", assetsHead + "assets:\n  dataTables:\n    - out: build/client/data\n      side: client\n", "in: path is required"},
+		{"dataTables missing out", assetsHead + "assets:\n  dataTables:\n    - in: data\n      side: client\n", "out: path is required"},
+		{"dataTables out is dot", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: .\n      side: client\n", "names the project directory"},
+		{"dataTables missing side", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: build/client/data\n", "side is required"},
+		{"dataTables invalid side", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: build/client/data\n      side: both\n", "side \"both\" must be client or server"},
+		{"dataTables out inside in", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: data/client\n      side: client\n", "inside its own input folder"},
+		{"dataTables in inside out", assetsHead + "assets:\n  dataTables:\n    - in: build/data\n      out: build\n      side: client\n", "contains its own input folder"},
+		{"dataTables overlapping out", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: build/data\n      side: client\n    - in: data\n      out: build/data/server\n      side: server\n", "overlaps dataTables[0]'s output folder"},
+		{"dataTables cache inside in", assetsHead + "assets:\n  cache: data/cache.yaml\n  dataTables:\n    - in: data\n      out: build/client/data\n      side: client\n", "inside dataTables[0]'s folder"},
+		{"dataTables single output inside out", assetsHead + "assets:\n  textures:\n    - in: art/a.png\n      out: build/client/data/a.ktx2\n  dataTables:\n    - in: data\n      out: build/client/data\n      side: client\n", "inside dataTables[0]'s output folder"},
+		{"dataTables remote overlaps out", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: build/client/data\n      side: client\n  remote:\n    out: build/client/data/cdn\n", "overlaps dataTables[0]'s output folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := project.Parse([]byte(tc.src))
@@ -134,6 +145,7 @@ func TestAssetsAccepted(t *testing.T) {
 		{"remote minimal", assetsHead + "assets:\n  remote:\n    out: dist/cdn\n    base: https://cdn.example.com/game/\n"},
 		{"remote with in and include", assetsHead + "assets:\n  remote:\n    in: resources\n    out: dist/cdn\n    base: https://cdn.example.com/game/\n    prefix: \"asset:\"\n    include: [music/, \"*.m4a\"]\n"},
 		{"font with charsFrom charsFile and locale", assetsHead + "assets:\n  fonts:\n    - in: fonts/NotoSansSC-Regular.otf\n      out: assets/fonts/ui-zh.fnt\n      size: 28\n      chars: \"0123456789\"\n      charsFrom:\n        - l10n/zh-Hans.yaml\n        - data/items.table.yaml\n      charsFile: fonts/extra-zh.txt\n      locale: zh-Hans\n"},
+		{"dataTables client and server with manifest", assetsHead + "assets:\n  dataTables:\n    - in: data\n      out: assets/data\n      side: client\n    - in: data\n      out: build/server/data\n      side: server\n  manifest:\n    in: assets\n    out: assets/manifest_gen.go\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := project.Parse([]byte(tc.src)); err != nil {
@@ -161,6 +173,10 @@ func TestAssetsIsOutput(t *testing.T) {
   models:
     - in: models/ship.gltf
       out: assets/ship.glb
+  dataTables:
+    - in: data
+      out: build/client/data
+      side: client
   manifest:
     in: assets
     out: internal/assets/assets.go
@@ -169,28 +185,32 @@ func TestAssetsIsOutput(t *testing.T) {
     base: https://cdn.example.com/game/
 `))
 	for p, want := range map[string]bool{
-		".game/assets-cache.yaml":   true,
-		"assets/ui.png":             true,
-		"assets/ui.json":            true,
-		"assets/ui-2.png":           true,
-		"assets/ui-x.png":           false,
-		"assets/sub/ui.png":         false,
-		"assets/sky.ktx2":           true,
-		"assets/jump.wav":           true,
-		"internal/assets/assets.go": true,
-		"dist/cdn/remote.yaml":      true,
-		"dist/cdn/ui.9f86d081.png":  true,
-		"art/sky.png":               false,
-		"sfx/jump.wav":              false,
-		"assets/font.ttf":           false,
-		"assets/fonts/hud.fnt":      true,
-		"assets/fonts/hud.png":      true,
-		"assets/fonts/hud-3.png":    true,
-		"assets/fonts/hud.json":     false,
-		"assets/fonts/hud-x.png":    false,
-		"fonts/hud.ttf":             false,
-		"assets/ship.glb":           true,
-		"models/ship.gltf":          false,
+		".game/assets-cache.yaml":       true,
+		"assets/ui.png":                 true,
+		"assets/ui.json":                true,
+		"assets/ui-2.png":               true,
+		"assets/ui-x.png":               false,
+		"assets/sub/ui.png":             false,
+		"assets/sky.ktx2":               true,
+		"assets/jump.wav":               true,
+		"internal/assets/assets.go":     true,
+		"dist/cdn/remote.yaml":          true,
+		"dist/cdn/ui.9f86d081.png":      true,
+		"art/sky.png":                   false,
+		"sfx/jump.wav":                  false,
+		"assets/font.ttf":               false,
+		"assets/fonts/hud.fnt":          true,
+		"assets/fonts/hud.png":          true,
+		"assets/fonts/hud-3.png":        true,
+		"assets/fonts/hud.json":         false,
+		"assets/fonts/hud-x.png":        false,
+		"fonts/hud.ttf":                 false,
+		"assets/ship.glb":               true,
+		"models/ship.gltf":              false,
+		"build/client/data/drops.yaml":  true,
+		"build/client/data/sub/a.yaml":  true,
+		"data/drops.yaml":               false,
+		"build/client/data2/drops.yaml": false,
 	} {
 		if got := f.Assets.IsOutput(p); got != want {
 			t.Errorf("IsOutput(%q) = %v, want %v", p, got, want)

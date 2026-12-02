@@ -74,6 +74,7 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 - `Build()` validates constraints and resolves execution order with Kahn's algorithm, breaking ties by registration order. Unknown targets return `ErrUnknownSystem` and cycles return `ErrSystemCycle`.
 - `Order()` returns the resolved names and `String()` formats them as `"a -> b -> c"` for debug overlays. Disabled systems keep their place in `Order()`.
 - `Mode(ProcessMode)` chooses when a system runs: `ProcessPausable` (the default) runs in `Step`, `ProcessWhenPaused` runs in `StepPaused`, and `ProcessAlways` runs in both.
+- `Slices(k)` runs a system every step on a deterministic 1/k of the entities that match it. `World.Slice()` reports the slice due this step and the dt summed over the steps since that slice last ran, and `Each1Slice`, `Each2Slice` and `Each3Slice` visit only entities whose stable `SliceOf` handle belongs to the current slice, passing that summed dt to the callback. Every entity is visited once per k steps, destroying an entity never moves another entity between slices, and a wave spawned on one step spreads across k steps instead of spiking every k-th step. `k <= 1` runs every entity every step. Slice accumulation is scheduler state, not world state: a world snapshot written mid-window restarts the slices when it is loaded with a fresh scheduler, so save on a k-step boundary and rebuild the same schedule, or keep cadence state in the entity's `LOD` component with `LODSystem.Simulate`, whose state does survive a snapshot.
 - `Step(w, dt)` resolves if needed, runs each enabled `ProcessPausable` and `ProcessAlways` system in order, and calls `w.ApplyCommands()` after any system configured with `FlushAfter()` and again at the end of the step, with zero steady-state allocations. `StepPaused(w, dt)` runs each enabled `ProcessWhenPaused` and `ProcessAlways` system in the same resolved order, also with zero allocations.
 - For reusable plugins, `game/pkg/gameplugin` adds four standard stage anchor pairs (`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`) once per scheduler so plugin systems can attach to a stage without knowing the game's system names; see [Plugins](plugins.md#standard-scheduler-stages).
 
@@ -204,7 +205,7 @@ Compose predicates with `Not`, `And` and `Or`. Each condition runs immediately b
 
 ## Exclusion filters
 
-`Each1Without[A, X]` visits entities carrying `A` while skipping entities carrying exclusion component `X`, preserving deterministic dense iteration without allocations. This is useful for systems that omit dead or sleeping entities without adding a branch to every caller's query loop.
+`Each1Without[A, X]` visits entities carrying `A` while skipping entities carrying exclusion component `X`, preserving deterministic dense iteration without allocations. `Each2Without[A, B, X]` and `Each3Without[A, B, C, X]` do the same for the wider queries, still driving iteration from the smallest included store. This is useful for systems that omit dead or sleeping entities without adding a branch to every caller's query loop.
 
 ## Optional query components
 
@@ -246,5 +247,49 @@ Register hooks to release engine resources (sprites, audio voices, physics bodie
 Every registration returns an idempotent `remove` function. Hooks execute in registration order:
 
 - **Destroy order**: `OnRemove` runs for each of the entity's components before `OnDestroy`. Under `Hierarchy2D`'s `RemoveCascade` policy, descendants run their `OnRemove` and `OnDestroy` hooks before their parents (children in sibling order); under `RemoveDetach` and `RemoveDetachKeepWorld`, children stay alive and only the destroyed parent runs its removal and destroy hooks.
-- **Query safety**: hooks never run while the same component's store is being queried (`Store.Each`, `Each1`, `Each1Without`, `Each2`, `Each2Opt`, `Each3`, `Each4`). If a callback mutates a queried store directly, its hooks wait and run in causal order as soon as the query exits.
+- **Query safety**: hooks never run while the same component's store is being queried (`Store.Each`, `Each1`, `Each1Without`, `Each2`, `Each2Without`, `Each2Opt`, `Each3`, `Each3Without`, `Each4`, `Each1Slice`, `Each2Slice`, `Each3Slice`). If a callback mutates a queried store directly, its hooks wait and run in causal order as soon as the query exits.
 - **Bulk state transitions**: `Restore`, `Clear`, `Reset` and `Dispose` do **not** run hooks. Hooks registered on `w` remain registered across `Clear`, `Reset` and `Restore`.
+
+## Simulation level of detail
+
+Crowds of thousands of agents do not need full-rate simulation far from every camera. `entities` provides the deterministic pieces to pick a level per entity; the game stores the result in an `LOD` component and decides which systems skip or slow down far levels, so systems that must see every entity (broadphase, health, replication) are unaffected.
+
+- `NearestViewerDistance(x, y, viewers)` returns the distance to the nearest `Viewer`, or `math.MaxFloat32` with no viewers.
+- `ResolveLOD(current, distance, bands, hysteresis)` maps a distance to the `Level` of the nearest `LODBand` whose `MaxDistance` covers it, or to the farthest band beyond all of them. Bands may be listed in any order. `hysteresis` is a fraction of the boundary distance an entity must cross before changing level, so one standing on a boundary does not flip each step. It does not allocate.
+- `LOD` is the component carrying `Level`, `Previous`, `Steps` (fixed steps since the entity's last update), `LastDistance` and `Pending` (the dt accumulated since the entity's last update).
+
+`LODSystem` resolves levels for every entity carrying `LOD` and can run the per-entity simulation on a level-derived cadence:
+
+```go
+lod := entities.NewLODSystem(entities.LODSystemOptions{
+	Bands:      []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}},
+	Hysteresis: 0.1,
+	Caps:       []int{200, 400}, // at most 200 at level 0, 400 at level 1; level 2 is uncapped
+	Cadence:    []int{1, 2, 4},  // level 0 every step, level 1 every 2, level 2 every 4
+})
+_ = sched.AddSystem("lod", func(w *entities.World, _ time.Duration) {
+	lod.Update(w, viewers) // read the viewer list once per step
+})
+_ = sched.AddSystem("crowd", func(w *entities.World, dt time.Duration) {
+	lod.Simulate(w, dt, func(w *entities.World, e entities.Entity, lod *entities.LOD, dt time.Duration) {
+		// steering and movement for exactly the entities due this step
+	})
+}, entities.After("lod"))
+```
+
+- `Update(w, viewers)` measures each entity from its nearest viewer, applies `ResolveLOD` with the configured hysteresis, then applies caps after distance: when a level holds more entities than its cap, the farthest ones drop one level, and equal distances demote the larger `Entity` handle first, so the result never depends on store order. `Caps` entries that are zero or negative, and levels past the slice, are uncapped. `Position` can override the measured position; by default the entity's `Transform2D` is used and entities without one are skipped. `Update` visits only entities carrying `LOD`, so games opt entities in at spawn.
+- `Simulate(w, dt, fn)` calls `fn` once for each entity whose level makes it due, passing the dt accumulated since that entity's last update. `Steps` and `Pending` live in the `LOD` component, so a level change carries the accumulated dt over exactly once — the entity neither freezes nor jumps — and an entity entering a faster cadence is due immediately. `dt` below the configured cadence is summed, so a system that integrates over `dt` covers the same simulated time as a full-rate one.
+- `LOD` state survives `WorldSnapshot` when the game registers it with `RegisterCodec[entities.LOD](w, "lod")`, so a reloaded world continues on the same cadence instead of restarting every entity. Step counting and the accumulated dt are component data, never store order or randomness.
+- A `LOD` entity's accumulated dt is in nanoseconds and serializes as one JSON number. Replays match when spawn order and viewer positions match. `BenchmarkCrowd5000FullRate` and `BenchmarkCrowd5000LOD` in `pkg/entities` compare full-rate updates with this path; the cadenced path performs fewer per-agent updates and is the difference between a few hundred and a few thousand agents on a phone-class budget.
+
+```go
+bands := []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}}
+entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Position, lod *entities.LOD) bool {
+	d := entities.NearestViewerDistance(float32(p.X), float32(p.Y), viewers)
+	if next := entities.ResolveLOD(lod.Level, d, bands, 0.1); next != lod.Level {
+		lod.Previous, lod.Level = lod.Level, next
+	}
+	lod.LastDistance = d
+	return true
+})
+```

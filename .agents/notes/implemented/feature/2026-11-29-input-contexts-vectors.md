@@ -32,7 +32,7 @@ Strongest argument: names what the default does. Rejected: the issue makes norma
 
 ## Consequences
 
-`Bindings`, `Save` and `Load` still cover only the bindings made with `Bind`; storing rebinding per context, `game.yaml` `input.contexts` and `input.vectors`, the editor's input map page and the trigger kinds with `Actions.Phase` remain open in #1723. Inputs are compared whole, so overlapping but unequal touch regions do not consume each other.
+Per-context rebinding and `Save`/`Load` persistence, `game.yaml` `input.contexts` and `input.vectors`, fixed-step trigger evaluation with `Actions.Phase`, and the editor Input Map Contexts tab were subsequently completed in [contexts, triggers and vectors in game.yaml](2026-12-01-input-contexts-triggers-vectors-game-yaml-1723.md). Inputs are compared whole, so overlapping but unequal touch regions do not consume each other.
 
 ## Verification
 

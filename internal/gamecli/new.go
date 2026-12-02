@@ -33,6 +33,7 @@ var newCommand = &command{
 	complete: map[string]completion{
 		"template": oneOf(templateNames()...),
 		"from":     filePaths,
+		"ci":       oneOf(ciModes...),
 		"":         filePaths,
 	},
 }
@@ -94,6 +95,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 	tmpl := fs.String("template", projectTemplates[0].name, "the template to start from: "+strings.Join(names, ", ")+"; -list describes each")
 	from := fs.String("from", "", "copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out")
 	version := fs.String("version", "", "the version of "+gameModule+" to require, such as v0.4.0, a commit or latest (default: this command's own version, or main for a development build)")
+	ci := fs.String("ci", "github", "continuous integration workflow to write: github (writes .github/workflows/ci.yml) or none")
 
 	return func() error {
 		if *list {
@@ -125,6 +127,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 			template: *tmpl,
 			from:     *from,
 			version:  *version,
+			ci:       *ci,
 		}, a.stdout, a.stderr)
 	}
 }
@@ -136,6 +139,7 @@ type createProjectOptions struct {
 	template string
 	from     string
 	version  string
+	ci       string
 }
 
 // createProject scaffolds a game project into opts.dir from `game new`'s template registry, or, with opts.from, by copying a source directory, records where it came from in game.yaml's origin,
@@ -151,6 +155,13 @@ func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
 		v = toolVersion()
 	} else if strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' || r == '@' }) || strings.HasPrefix(v, "-") {
 		return usagef("-version %q is not a module version", v)
+	}
+	ciMode := opts.ci
+	if ciMode == "" {
+		ciMode = "github"
+	}
+	if !slices.Contains(ciModes, ciMode) {
+		return usagef("-ci %q is not supported; use %s", ciMode, strings.Join(ciModes, " or "))
 	}
 
 	var files []projectFile
@@ -173,6 +184,11 @@ func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
 			return fmt.Errorf("template %s: %w", tmplName, err)
 		}
 		origin = project.Origin{Kind: "template", Source: projectTemplates[i].module, Path: tmplName}
+	}
+	if ciMode == "none" {
+		files = stripCIWorkflow(files)
+	} else {
+		files = ensureCIWorkflow(files)
 	}
 	if err := setOrigin(files, origin); err != nil {
 		return err

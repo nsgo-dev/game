@@ -936,7 +936,7 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if s.Schema != jsonschema.Draft07 || s.ID != gameui.ScreenSchemaURL {
 		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
 	}
-	if version := s.Property("version"); version == nil || version.Const != int64(gameui.ScreenFormatVersion) {
+	if version := s.Property("version"); version == nil || version.Const != int64(gameui.ScreenMinVersion) {
 		t.Fatalf("version property = %+v", version)
 	}
 	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
@@ -979,10 +979,50 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: unknown\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: container\n    deviceClasses: [watch]\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    scale: stretch\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/big_button.screen.yaml\n",
 	}
 	for _, bad := range badDocs {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
-			t.Fatalf("screen schema accepted invalid YAML:\n%s", bad)
+			t.Fatalf("screen v1 schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+
+	s2 := schemaAt(t, gameui.ScreenSchemaURLV2)
+	if s2.Schema != jsonschema.Draft07 || s2.ID != gameui.ScreenSchemaURLV2 {
+		t.Fatalf("v2 $schema %q, $id %q", s2.Schema, s2.ID)
+	}
+	if version := s2.Property("version"); version == nil || version.Const != int64(gameui.ScreenFormatVersion) {
+		t.Fatalf("v2 version property = %+v", version)
+	}
+	for _, defName := range []string{"ScreenNodeDoc", "ScreenNodeOverride", "ScreenOffsetDoc", "ScreenPaddingDoc"} {
+		def := s2.Definitions[defName]
+		if def == nil || def.Description == "" {
+			t.Fatalf("v2 definition %s = %+v, want one with a description", defName, def)
+		}
+		if b, ok := def.AdditionalProperties.Boolean(); !ok || b {
+			t.Fatalf("v2 definition %s accepts unknown keys", defName)
+		}
+		for _, p := range def.Properties {
+			if p.Schema.Description == "" {
+				t.Errorf("v2 %s.%s has no description", defName, p.Name)
+			}
+		}
+	}
+	fragData, err := os.ReadFile(filepath.Join(root, "pkg", "gameui", "testdata", "menu_fragment.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.ValidateYAML(fragData); err != nil {
+		t.Fatalf("screen v2 schema refused menu_fragment.screen.yaml: %v", err)
+	}
+	badV2Docs := []string{
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        type: button\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        children: []\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        deviceClasses: [watch]\n",
+	}
+	for _, bad := range badV2Docs {
+		if err := s2.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("screen v2 schema accepted invalid YAML:\n%s", bad)
 		}
 	}
 }

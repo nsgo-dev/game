@@ -273,11 +273,13 @@ func (t *rigidTouch) bodyB(w *RigidWorld) *RigidBody {
 // updateSensorEvents finds every sensor and body that is not a sensor overlapping at the bodies' current poses and records the overlaps that began and ended since the last Step.
 func (w *RigidWorld) updateSensorEvents() {
 	events := w.sensorEvents[:0]
-	anySensor := false
-	for _, b := range w.Bodies {
-		if b != nil && b.Sensor {
-			anySensor = true
-			break
+	anySensor := len(w.bp.sensorList) > 0
+	if !anySensor {
+		for _, b := range w.Bodies {
+			if b != nil && b.Sensor {
+				anySensor = true
+				break
+			}
 		}
 	}
 	if !anySensor && len(w.sensing) == 0 {
@@ -300,7 +302,7 @@ func (w *RigidWorld) updateSensorEvents() {
 	next := w.scratch.sensing[:0]
 	if anySensor {
 		buf := w.scratch.pairManifolds[:0]
-		for _, key := range w.broadphase() {
+		for _, key := range w.bp.collectSensorPairs(w) {
 			a, b := w.Bodies[int(key>>32)], w.Bodies[int(uint32(key))]
 			if a.Sensor == b.Sensor {
 				continue

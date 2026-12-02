@@ -44,7 +44,7 @@ func TestScreenParseValidationAndRoundTrip(t *testing.T) {
 		{"empty", "", "empty"},
 		{"missing version", "designWidth: 640\ndesignHeight: 360\n", "version"},
 		{"zero version", "version: 0\ndesignWidth: 640\ndesignHeight: 360\n", "version"},
-		{"future version", "version: 2\ndesignWidth: 640\ndesignHeight: 360\n", "version"},
+		{"future version", "version: 3\ndesignWidth: 640\ndesignHeight: 360\n", "version"},
 		{"unknown field", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nextra: 1\n", "extra"},
 		{"non-positive designWidth", "version: 1\ndesignWidth: 0\ndesignHeight: 360\n", "designWidth"},
 		{"bad scaleMode", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nscaleMode: zoom\n", "scaleMode"},

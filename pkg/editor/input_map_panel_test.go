@@ -62,7 +62,7 @@ func TestInputMapPanelAddActionCaptureKeySaveAndUndo(t *testing.T) {
 		t.Fatal("key capture stayed active after pressing space")
 	}
 	acts := ed.InputActions()
-	if len(acts) != 1 || len(acts[0].Bindings) != 1 || acts[0].Bindings[0] != (project.Binding{Kind: project.KindKey, Key: "space"}) {
+	if len(acts) != 1 || len(acts[0].Bindings) != 1 || !reflect.DeepEqual(acts[0].Bindings[0], project.Binding{Kind: project.KindKey, Key: "space"}) {
 		t.Fatalf("bindings after key capture = %+v, want key space", acts)
 	}
 
@@ -325,5 +325,65 @@ func TestInputMapPanelRegionsMotionAndGamepadAxes(t *testing.T) {
 	app.Settle()
 	if !app.Exists("id:input-motion-0") || !app.Exists("id:input-gamepad-axis-0") {
 		t.Fatal("motion or gamepad axis rows not rendered in Axes tab")
+	}
+}
+
+func TestInputMapPanelContextsTabAndUndoRedo(t *testing.T) {
+	dir := writeEditorProject(t)
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ed.AddInputContext(project.InputContext{
+		Name:     "menu",
+		Priority: 10,
+		Actions: []project.Action{
+			{Name: "confirm", Bindings: []project.Binding{{Kind: project.KindKey, Key: "enter"}}},
+		},
+	}); err != nil {
+		t.Fatalf("AddInputContext: %v", err)
+	}
+	if ctxs := ed.InputContexts(); len(ctxs) != 1 || ctxs[0].Name != "menu" || ctxs[0].Priority != 10 {
+		t.Fatalf("InputContexts = %+v", ctxs)
+	}
+
+	// BuildInputActions binds declared contexts.
+	live := ed.BuildInputActions()
+	if got := live.Contexts(); !reflect.DeepEqual(got, []string{"menu"}) {
+		t.Fatalf("live.Contexts() = %v, want [menu]", got)
+	}
+
+	// Render Contexts tab in live UI, add a second context, and verify Undo/Redo.
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1280, 900))
+	runEditorCommand(t, app, ed, editor.CmdInputMap)
+	app.Settle()
+	app.Press("id:input-tab-contexts")
+	app.Settle()
+	if !app.Exists("id:input-contexts-tab") || !app.Exists("id:input-context-0") {
+		t.Fatal("Contexts tab or menu context row not rendered")
+	}
+	app.Type("id:input-new-context-name", "driving")
+	app.Press("id:input-add-context")
+	app.Settle()
+	if ctxs := ed.InputContexts(); len(ctxs) != 2 || ctxs[1].Name != "driving" {
+		t.Fatalf("InputContexts after UI add = %+v, want [menu driving]", ctxs)
+	}
+	if !ed.Undo() {
+		t.Fatal("Undo AddInputContext returned false")
+	}
+	if ctxs := ed.InputContexts(); len(ctxs) != 1 {
+		t.Fatalf("InputContexts after Undo = %+v, want 1", ctxs)
+	}
+	if !ed.Redo() {
+		t.Fatal("Redo AddInputContext returned false")
+	}
+	if ctxs := ed.InputContexts(); len(ctxs) != 2 {
+		t.Fatalf("InputContexts after Redo = %+v, want 2", ctxs)
 	}
 }

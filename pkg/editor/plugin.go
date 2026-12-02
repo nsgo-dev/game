@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -120,6 +121,8 @@ type Plugin struct {
 	Panels []Panel
 	// Inspectors replace the inspector's generic fields of the components they name.
 	Inspectors []Inspector
+	// FieldDrawers replace the control of individual component fields and connection handler parameters whose sceneformat.Field.Editor hint matches their Name while the plugin is on. A whole-component Inspector still wins over per-field drawers for its component.
+	FieldDrawers []FieldDrawer
 	// Tools are added to the 2D and/or 3D viewport's tool bar according to which hooks they set.
 	Tools []PluginTool
 	// Gizmos3D register 3D viewport handles and drag editors per component type while the plugin is on.
@@ -188,6 +191,36 @@ type Inspector struct {
 	Component string
 	// View builds the section's controls for the object objectID once when the inspector shows it, below the component's title. It reads rev inside reactive functions to follow the editor's state, and edits the component through Editor.SetComponentField; Editor.ComponentField reads a field with its registered default. As the generic fields do, its controls should be disabled while Editor.Playing reports true, and an edit the editor refuses should be shown with Editor.Report rather than dropped.
 	View func(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], objectID string) core.Node
+}
+
+// FieldDrawer draws the control for one registered component field or connection handler parameter whose sceneformat.Field.Editor hint names it ("name" or "name:arg"). The generic inspector row keeps the field's label, tooltip from Doc, override marker, revert button, and filter matching; the drawer replaces only the control.
+type FieldDrawer struct {
+	// Name is the hint name this drawer serves. Built-in drawers have bare names ("multiline", "color", "angle", "asset", "object"); plugin drawers must be prefixed with "<plugin>.<name>" and have no spaces, control characters, or ':'.
+	Name string
+	// Kinds lists the sceneformat.FieldKind values this drawer accepts. RegisterPlugin refuses an empty or invalid list; at lookup time a field whose kind is not in Kinds falls back to the default control and reports a problem.
+	Kinds []sceneformat.FieldKind
+	// View builds the field's control once when the inspector mounts the row. It reads rev or f.Get inside reactive functions to follow edits, respects f.Disabled, and commits changes through f.Set.
+	View func(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f FieldRef) core.Node
+}
+
+// FieldRef passes the field schema, optional hint argument, and reactive read/write callbacks to a FieldDrawer.View.
+type FieldRef struct {
+	// ObjectID and Component identify the target object and component being edited. For a connection handler parameter, ObjectID is the connection target and Component is the handler's component name.
+	ObjectID, Component string
+	// Field is the registered schema of the field or handler parameter.
+	Field sceneformat.Field
+	// Arg is the optional text after ':' in Field.Editor (empty when the hint has no ':').
+	Arg string
+	// Disabled reports whether the control should be disabled (for example while playing or editing a locked/read-only object).
+	Disabled func() bool
+	// Get reads the current value of the field, falling back to Field.Default when unset.
+	Get func() any
+	// Set writes a new value for the field: in the component inspector through SetComponentField as one undo step, and in the connections inspector into the connection form's parameter draft.
+	Set func(any)
+
+	testID     string
+	label      string
+	commitLive bool
 }
 
 // PluginTool is a 2D and/or 3D viewport tool a plugin adds. While it is the active tool (Editor.SetPluginTool),
@@ -369,6 +402,17 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 	}
 	p.Panels = slices.Clone(p.Panels)
 	p.Inspectors = slices.Clone(p.Inspectors)
+	for _, fd := range p.FieldDrawers {
+		if e.hasRegisteredFieldDrawerName(fd.Name) {
+			return fmt.Errorf("editor: plugin %s: field drawer %q is already registered", p.Name, fd.Name)
+		}
+	}
+	clonedDrawers := make([]FieldDrawer, len(p.FieldDrawers))
+	for i, fd := range p.FieldDrawers {
+		fd.Kinds = slices.Clone(fd.Kinds)
+		clonedDrawers[i] = fd
+	}
+	p.FieldDrawers = clonedDrawers
 	p.Tools = slices.Clone(p.Tools)
 	p.Gizmos3D = slices.Clone(p.Gizmos3D)
 	e.initBuiltinOverlays()
@@ -479,6 +523,31 @@ func validatePlugin(p *Plugin) error {
 			return fmt.Errorf("%s: two inspectors draw component %q", where, in.Component)
 		}
 		inspectors[in.Component] = struct{}{}
+	}
+	drawers := make(map[string]struct{}, len(p.FieldDrawers))
+	drawerPrefix := p.Name + "."
+	for i, fd := range p.FieldDrawers {
+		switch {
+		case fd.Name == "":
+			return fmt.Errorf("%s: field drawer %d has no Name", where, i)
+		case strings.IndexFunc(fd.Name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || r == ':' }) >= 0:
+			return fmt.Errorf("%s: field drawer name %q must have no spaces, control characters, or ':'", where, fd.Name)
+		case !strings.HasPrefix(fd.Name, drawerPrefix) || len(fd.Name) <= len(drawerPrefix):
+			return fmt.Errorf("%s: field drawer name %q must start with %q followed by a drawer name", where, fd.Name, drawerPrefix)
+		case len(fd.Kinds) == 0:
+			return fmt.Errorf("%s: field drawer %q must accept at least one FieldKind", where, fd.Name)
+		case fd.View == nil:
+			return fmt.Errorf("%s: field drawer %q has no View", where, fd.Name)
+		}
+		for _, k := range fd.Kinds {
+			if k < sceneformat.FieldBool || k > sceneformat.FieldPolygon {
+				return fmt.Errorf("%s: field drawer %q has unknown FieldKind %v", where, fd.Name, k)
+			}
+		}
+		if _, dup := drawers[fd.Name]; dup {
+			return fmt.Errorf("%s: two field drawers have name %q", where, fd.Name)
+		}
+		drawers[fd.Name] = struct{}{}
 	}
 	tools := make(map[string]struct{}, len(p.Tools))
 	for i, t := range p.Tools {
@@ -1182,6 +1251,7 @@ func (e *Editor) syncPluginLifecycle() []string {
 		}
 	}
 	e.enabledPlugins = nextOrder
+	e.pruneResolvedDrawerProblems()
 	return errs
 }
 
