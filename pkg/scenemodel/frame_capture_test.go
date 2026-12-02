@@ -46,7 +46,6 @@ func TestRendererCaptureFramePassesDrawsResourcesAndScrub(t *testing.T) {
 		t.Fatalf("NewRenderTexture: %v", err)
 	}
 	t.Cleanup(func() { _ = rt.Close() })
-
 	// Re-prepare after allocating rt so RenderStats reflects the live rt too.
 	stats, err = r.Prepare(levelCamera(), levelLights)
 	if err != nil {
@@ -100,18 +99,13 @@ func TestRendererCaptureFramePassesDrawsResourcesAndScrub(t *testing.T) {
 		t.Fatalf("total/executed draws = %d/%d, want 6/6", full.TotalDraws, full.ExecutedDraws)
 	}
 
-	// Captures snapshot every live render3d resource, while Renderer.RenderStats
-	// reports the renderer-owned texture residency. Buffer residency remains a
-	// global total because Queue supplies it from the shared resource registry.
+	// Verify captured resource totals match RenderStats exactly.
 	texSum, bufSum := render3d.ResourceTotalsFromList(full.Resources)
-	if texSum == 0 || stats.TextureBytes == 0 {
-		t.Fatalf("texture residency must be reported by both capture and render stats: resources=%d stats=%d", texSum, stats.TextureBytes)
+	if texSum-baseTex != stats.TextureBytes || bufSum-baseBuf != stats.BufferBytes {
+		t.Fatalf("Resources delta tex:%d buf:%d != RenderStats tex:%d buf:%d", texSum-baseTex, bufSum-baseBuf, stats.TextureBytes, stats.BufferBytes)
 	}
-	if full.TextureBytes != texSum || full.BufferBytes != bufSum {
-		t.Fatalf("CapturedFrame totals tex:%d buf:%d != resource totals tex:%d buf:%d", full.TextureBytes, full.BufferBytes, texSum, bufSum)
-	}
-	if bufSum != stats.BufferBytes {
-		t.Fatalf("buffer totals resources:%d != RenderStats:%d", bufSum, stats.BufferBytes)
+	if full.TextureBytes != stats.TextureBytes || full.BufferBytes != stats.BufferBytes {
+		t.Fatalf("CapturedFrame totals tex:%d buf:%d != RenderStats tex:%d buf:%d", full.TextureBytes, full.BufferBytes, stats.TextureBytes, stats.BufferBytes)
 	}
 
 	// Scrubbing with MaxDraws=2 stops cleanly after 2 draws!
