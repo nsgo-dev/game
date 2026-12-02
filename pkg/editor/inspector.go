@@ -397,10 +397,13 @@ var builtinEditorComponents = func() *sceneformat.ComponentRegistry {
 	if err := sceneformat.RegisterPath2DComponents(reg); err != nil {
 		panic(err)
 	}
+	if err := sceneformat.RegisterInputBehaviorComponents(reg); err != nil {
+		panic(err)
+	}
 	return reg
 }()
 
-// lookupComponentType returns the schema of cn from e.components when set, or from the built-in component registry (physics + animator + 2D lighting + skeletal + 2D navigation + timer + on_screen + motion behaviors + 2D paths).
+// lookupComponentType returns the schema of cn from e.components when set, or from the built-in component registry (physics + animator + 2D lighting + skeletal + 2D navigation + timer + on_screen + motion behaviors + 2D paths + input-driven controller behaviors).
 func (e *Editor) lookupComponentType(cn string) (sceneformat.ComponentType, bool) {
 	if e != nil && e.components != nil {
 		if ct, ok := e.components.Lookup(cn); ok {

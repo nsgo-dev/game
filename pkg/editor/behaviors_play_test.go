@@ -65,3 +65,66 @@ func TestPlayInEditorStepsMotionBehaviorsAndInspectorListsSchemas(t *testing.T) 
 		t.Errorf("Stop did not restore saw rotation: got %v", ed.Built.Object("saw").Doc.Rotation)
 	}
 }
+
+func TestPlayInEditorStepsControllerBehaviorsAndInspectorListsSchemas(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "sceneformat", "testdata", "controllers.scene.yaml"))
+	if err != nil {
+		t.Fatalf("ReadFile controllers.scene.yaml: %v", err)
+	}
+	doc, err := sceneformat.Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	ed, err := New(doc, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, name := range sceneformat.InputBehaviorComponentNames() {
+		ct, ok := ed.lookupComponentType(name)
+		if !ok || ct.Name != name {
+			t.Fatalf("lookupComponentType(%q) = %v, want registered schema", name, ok)
+		}
+	}
+
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := ed.PlayIn(cx); err != nil {
+			t.Fatalf("PlayIn: %v", err)
+		}
+		return core.View{}
+	})
+
+	dt := time.Second / 60
+	// Drive hero & explorer via SimulateControl and let sentry's line_of_sight.seen trigger scout's path_agent.moveTo.
+	for i := range 60 {
+		ed.playScene.SimulateControl("hero", sceneformat.PlatformComponentName, "right")
+		if i == 5 {
+			ed.playScene.SimulateControl("hero", sceneformat.PlatformComponentName, "jump")
+		}
+		ed.playScene.SimulateControl("explorer", sceneformat.EightDirectionComponentName, "right")
+		ed.runPlayStep(dt, nil)
+	}
+
+	if ed.playScene.Object("hero").Doc.X <= 48 {
+		t.Errorf("hero did not move right in Play-in-Editor: X=%v", ed.playScene.Object("hero").Doc.X)
+	}
+	if ed.playScene.Object("explorer").Doc.X <= 80 {
+		t.Errorf("explorer did not move right in Play-in-Editor: X=%v", ed.playScene.Object("explorer").Doc.X)
+	}
+	if !ed.playScene.HasTarget("sentry") {
+		t.Error("sentry turret/line_of_sight did not acquire enemy_1 in Play-in-Editor")
+	}
+	if ed.playScene.Object("scout").Doc.X <= 40 {
+		t.Errorf("scout path_agent did not walk toward line_of_sight.seen target in Play-in-Editor: X=%v", ed.playScene.Object("scout").Doc.X)
+	}
+
+	// Stop restores the exact pre-play scene snapshot.
+	if err := ed.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if ed.Built.Object("hero").Doc.X != 48 {
+		t.Errorf("Stop did not restore hero X: got %v, want 48", ed.Built.Object("hero").Doc.X)
+	}
+	if ed.Built.Object("scout").Doc.X != 40 {
+		t.Errorf("Stop did not restore scout X: got %v, want 40", ed.Built.Object("scout").Doc.X)
+	}
+}

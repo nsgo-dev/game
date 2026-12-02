@@ -578,6 +578,55 @@
       },
       "additionalProperties": false
     },
+    "CarComponent": {
+      "description": "Top-down arcade vehicle controller with acceleration, steering and lateral drift.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "maxSpeed": {
+          "description": "Maximum forward speed in points per second (>= 0).",
+          "type": "number",
+          "default": 200,
+          "minimum": 0
+        },
+        "acceleration": {
+          "description": "Throttle and braking acceleration in points/s^2 (>= 0).",
+          "type": "number",
+          "default": 300,
+          "minimum": 0
+        },
+        "steerSpeed": {
+          "description": "Maximum turn rate in degrees per second (>= 0).",
+          "type": "number",
+          "default": 180,
+          "minimum": 0
+        },
+        "drift": {
+          "description": "Lateral slip retention in [0, 1] (0 = instant grip, 1 = full drift).",
+          "type": "number",
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "axis": {
+          "description": "Named 2D vector or prefix (X steers left/right, -Y accelerates, +Y brakes/reverses).",
+          "type": "string",
+          "default": "move"
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
     "ConnectionDoc": {
       "description": "ConnectionDoc connects an event that one object emits to a handler of another object, or of the same one (SceneDoc.Connections). Signals.Emit calls the handler each time the object emits the event.",
       "type": "object",
@@ -704,6 +753,89 @@
         },
         "enabled": {
           "description": "When false, BuiltScene.Step pauses this behavior.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "DragDropComponent": {
+      "description": "Pointer-driven drag and drop constrained to x, y, or both axes.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "axes": {
+          "description": "Allowed drag axes: \"both\", \"x\", or \"y\".",
+          "type": "string",
+          "default": "both",
+          "enum": [
+            "x",
+            "y",
+            "both"
+          ]
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "EightDirectionComponent": {
+      "description": "Top-down 4- or 8-direction movement with acceleration, deceleration and optional facing rotation.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "maxSpeed": {
+          "description": "Maximum movement speed in points per second (>= 0).",
+          "type": "number",
+          "default": 120,
+          "minimum": 0
+        },
+        "acceleration": {
+          "description": "Acceleration along travel direction in points/s^2 (>= 0).",
+          "type": "number",
+          "default": 800,
+          "minimum": 0
+        },
+        "deceleration": {
+          "description": "Deceleration toward rest when input is released in points/s^2 (>= 0).",
+          "type": "number",
+          "default": 1000,
+          "minimum": 0
+        },
+        "directions": {
+          "description": "Quantized movement directions: 4 or 8.",
+          "type": "integer",
+          "default": 8,
+          "minimum": 4,
+          "maximum": 8
+        },
+        "setAngle": {
+          "description": "When true, rotates the object to face its movement velocity.",
+          "type": "boolean",
+          "default": false
+        },
+        "axis": {
+          "description": "Named 2D vector, axis prefix (<axis>_x/<axis>_y), or action prefix (<axis>_left/right/up/down).",
+          "type": "string",
+          "default": "move"
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
           "type": "boolean",
           "default": true
         }
@@ -1182,6 +1314,50 @@
           "default": 8,
           "minimum": 1,
           "maximum": 64
+        }
+      },
+      "additionalProperties": false
+    },
+    "LineOfSightComponent": {
+      "description": "Checks range, sight cone and ai.PhysicsLineOfSight occlusion to scene objects.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "range": {
+          "description": "Maximum sight distance in points (>= 0).",
+          "type": "number",
+          "default": 200,
+          "minimum": 0
+        },
+        "coneOfView": {
+          "description": "Full field-of-view cone in degrees (0..360) centered on object rotation.",
+          "type": "number",
+          "default": 90,
+          "minimum": 0,
+          "maximum": 360
+        },
+        "obstacles": {
+          "description": "What blocks sight: \"solids\" (bodies + tiles), \"bodies\", \"tiles\", \"none\", or a named physics layer.",
+          "type": "string",
+          "default": "solids"
+        },
+        "targets": {
+          "description": "Optional scene group names to watch (empty watches all other live scene objects).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
         }
       },
       "additionalProperties": false
@@ -1707,6 +1883,70 @@
               "allOf": [
                 {
                   "$ref": "#/definitions/PathFollow2DComponent"
+                }
+              ]
+            },
+            "platform": {
+              "description": "Side-view 2D platformer character controller wrapping platformer.Controller and physics.CharacterBody.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PlatformComponent"
+                }
+              ]
+            },
+            "eight_direction": {
+              "description": "Top-down 4- or 8-direction movement with acceleration, deceleration and optional facing rotation.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/EightDirectionComponent"
+                }
+              ]
+            },
+            "tile_movement": {
+              "description": "Grid-stepped cardinal movement across whole cells, blocked by solid tilemap tiles.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/TileMovementComponent"
+                }
+              ]
+            },
+            "car": {
+              "description": "Top-down arcade vehicle controller with acceleration, steering and lateral drift.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/CarComponent"
+                }
+              ]
+            },
+            "drag_drop": {
+              "description": "Pointer-driven drag and drop constrained to x, y, or both axes.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DragDropComponent"
+                }
+              ]
+            },
+            "turret": {
+              "description": "Acquires objects in scene groups within range, rotates to aim, and emits turret.shoot at fireRate.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/TurretComponent"
+                }
+              ]
+            },
+            "line_of_sight": {
+              "description": "Checks range, sight cone and ai.PhysicsLineOfSight occlusion to scene objects.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/LineOfSightComponent"
+                }
+              ]
+            },
+            "path_agent": {
+              "description": "Navigates BuiltScene.NavMesh2D via pathfind.NavAgent with moveTo(x, y) and arrival events.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PathAgentComponent"
                 }
               ]
             }
@@ -2307,6 +2547,36 @@
       },
       "additionalProperties": false
     },
+    "PathAgentComponent": {
+      "description": "Navigates BuiltScene.NavMesh2D via pathfind.NavAgent with moveTo(x, y) and arrival events.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "maxSpeed": {
+          "description": "Maximum navigation speed in points per second (>= 0).",
+          "type": "number",
+          "default": 80,
+          "minimum": 0
+        },
+        "rotateObject": {
+          "description": "When true, rotates the object to face its movement velocity.",
+          "type": "boolean",
+          "default": true
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
     "PathFollow2DComponent": {
       "description": "Moves a child object along its parent object's path2d curve during BuiltScene.Update.",
       "type": "object",
@@ -2360,6 +2630,45 @@
           "description": "Additional heading rotation offset in radians applied when rotates is true.",
           "type": "number",
           "default": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "PlatformComponent": {
+      "description": "Side-view 2D platformer character controller wrapping platformer.Controller and physics.CharacterBody.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "config": {
+          "description": "Optional project-relative path to a .platformer.yaml config (empty uses platformer.DefaultConfig).",
+          "type": "string",
+          "default": ""
+        },
+        "left": {
+          "description": "Input action name for moving left (empty disables player polling for left).",
+          "type": "string",
+          "default": "move_left"
+        },
+        "right": {
+          "description": "Input action name for moving right (empty disables player polling for right).",
+          "type": "string",
+          "default": "move_right"
+        },
+        "jump": {
+          "description": "Input action name for jumping (empty disables player polling for jump).",
+          "type": "string",
+          "default": "jump"
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
         }
       },
       "additionalProperties": false
@@ -2783,6 +3092,47 @@
       ],
       "additionalProperties": false
     },
+    "TileMovementComponent": {
+      "description": "Grid-stepped cardinal movement across whole cells, blocked by solid tilemap tiles.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "tileSize": {
+          "description": "Cell size in points (> 0).",
+          "type": "number",
+          "default": 16,
+          "minimum": 0
+        },
+        "speed": {
+          "description": "Step speed in tiles per second (>= 0).",
+          "type": "number",
+          "default": 8,
+          "minimum": 0
+        },
+        "axis": {
+          "description": "Named 2D vector, axis prefix (<axis>_x/<axis>_y), or action prefix (<axis>_left/right/up/down).",
+          "type": "string",
+          "default": "move"
+        },
+        "tilemapLayer": {
+          "description": "Optional scene layer or tile layer name checked for solid tiles (empty checks all tilemap layers).",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
     "TilemapDoc": {
       "description": "TilemapDoc describes a tilemap in one of three modes: a reference to a named top-level tilemap (Ref), an external Tiled or LDtk map (Source), or an inline grid. An inline grid is either a single grid of atlas frame numbers (Tileset and Data) or, in version 2, a layered grid that places the tiles of a YAML tileset (TilesetFile and TileLayers).",
       "type": "object",
@@ -2881,6 +3231,50 @@
           "description": "When true, the timer starts running as soon as the scene is connected.",
           "type": "boolean",
           "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "TurretComponent": {
+      "description": "Acquires objects in scene groups within range, rotates to aim, and emits turret.shoot at fireRate.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "range": {
+          "description": "Target acquisition and firing range in points (>= 0).",
+          "type": "number",
+          "default": 160,
+          "minimum": 0
+        },
+        "rotateSpeed": {
+          "description": "Rotation speed toward target in degrees per second (>= 0).",
+          "type": "number",
+          "default": 180,
+          "minimum": 0
+        },
+        "fireRate": {
+          "description": "Maximum shots per second while aimed at a target (>= 0).",
+          "type": "number",
+          "default": 2,
+          "minimum": 0
+        },
+        "targets": {
+          "description": "Scene group names whose live member objects this turret targets.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
         }
       },
       "additionalProperties": false

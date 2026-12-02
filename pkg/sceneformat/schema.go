@@ -86,7 +86,7 @@ func SceneSchema(reg *ComponentRegistry) (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// builtinComponentsSchema returns the components schema used by SceneSchema(nil): built-in physics, skeletal, 2D nav-region, 2D mesh sprite, smart-object, 2D motion behavior, sound and 2D path components are typed, and additionalProperties allows any project-defined component.
+// builtinComponentsSchema returns the components schema used by SceneSchema(nil): built-in physics, skeletal, 2D nav-region, 2D mesh sprite, smart-object, 2D motion behavior, sound, 2D path, and input-driven controller components are typed, and additionalProperties allows any project-defined component.
 func builtinComponentsSchema() *jsonschema.Schema {
 	reg := PhysicsComponentRegistry()
 	_ = RegisterSkeletalComponent(reg)
@@ -96,6 +96,7 @@ func builtinComponentsSchema() *jsonschema.Schema {
 	_ = RegisterBehaviorComponents(reg)
 	_ = RegisterSoundComponent(reg)
 	_ = RegisterPath2DComponents(reg)
+	_ = RegisterInputBehaviorComponents(reg)
 	s := reg.JSONSchema()
 	s.AdditionalProperties = &jsonschema.Schema{}
 	return s

@@ -18,4 +18,4 @@ The motion behaviors (#1751) later took the name `RegisterBehaviorComponents`, s
 
 ## Consequences
 
-Scene files can declare the stable behavior vocabulary and receive typed validation immediately. Controller execution, events, snapshots, and template migration remain follow-up work.
+Scene files can declare the stable behavior vocabulary and receive typed validation immediately. Full runtime stepping, events, handlers, typed state accessors, `Snapshot`/`Restore`, editor registration, and published schemas are implemented in [scene controller behaviors](2026-12-02-scene-controller-behaviors-1752.md).

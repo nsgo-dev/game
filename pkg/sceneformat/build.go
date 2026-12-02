@@ -18,6 +18,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/game/pkg/pathfind/navbake"
+	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/skeletal"
@@ -116,9 +117,9 @@ type BuiltScene struct {
 	PathFollowers []*BuiltPathFollower
 	// ScreenSignals, when non-nil, receives the "on_screen.entered" and "on_screen.exited" events the Notifiers fire during Update. Set it to the Signals Connect made for the scene's connections to run their handlers.
 	ScreenSignals *Signals
-	// Signals, when non-nil, receives events emitted by built-in motion behavior components during Step (falling back to ScreenSignals when nil).
+	// Signals, when non-nil, receives events emitted by built-in motion and controller behavior components during Step (falling back to ScreenSignals when nil).
 	Signals *Signals
-	// Physics is the PhysicsScene built from this scene by BuildPhysics (set automatically by BuildPhysics), used by built-in motion behaviors such as bullet.bounceOffSolids and move_to.stopOnSolids.
+	// Physics is the PhysicsScene built from this scene by BuildPhysics (set automatically by BuildPhysics), used by built-in motion behaviors such as bullet.bounceOffSolids and move_to.stopOnSolids and controller behaviors such as platform and line_of_sight.
 	Physics *PhysicsScene
 	// SoundEmitters are the 2D sound emitters built from ObjectDoc.Sound and the built-in "sound" component, in document order.
 	SoundEmitters []*SoundEmitter2D
@@ -130,6 +131,10 @@ type BuiltScene struct {
 	SoundSoftware *sound.SoftwareMixer
 	// SoundListener2D, when non-nil, supplies the 2D listener used automatically by Update / UpdateWithViews.
 	SoundListener2D *sound.Listener2D
+	// Input, when non-nil, supplies named actions, axes, and vectors read by built-in input-driven controller components during Step (*input.Actions, *replay.Player, *replay.Recorder, or any replay.ActionSource).
+	Input ActionInput
+	// Pointer holds the world-space pointer state read by built-in drag_drop components during Step (update directly or call SetPointer).
+	Pointer PointerInput
 
 	// DrawAllTiles makes Draw draw every tile of the layers' maps (BuiltLayer.Map). By default Draw culls them to the scene's view, its virtual viewport through the camera, which a view that shows more of the world, such as an editor's panned past the camera, sets it to avoid.
 	DrawAllTiles bool
@@ -145,6 +150,11 @@ type BuiltScene struct {
 	// behaviors holds runtime motion behavior states in document order, stepped by Step.
 	behaviors    []*objectBehaviors
 	behaviorByID map[string]*objectBehaviors
+	// controllers holds runtime input-driven controller states in document order, stepped by Step.
+	controllers        []*objectControllers
+	controllerByID     map[string]*objectControllers
+	prevPointerPressed bool
+	losBodyScratch     []*physics.Body
 	// tileSolids caches tileshape views of layers with a BuiltLayer.Map for solid queries.
 	tileSolids      []*tileshape.View
 	tileSolidsReady bool
@@ -620,6 +630,12 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 		built.SoundZones = sound.NewZoneRouter("", zones...)
 	}
 
+	controllers, controllerByID, err := extractControllers(built, resolver)
+	if err != nil {
+		return nil, err
+	}
+	built.controllers = controllers
+	built.controllerByID = controllerByID
 	return built, nil
 }
 

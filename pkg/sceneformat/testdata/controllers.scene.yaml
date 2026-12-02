@@ -1,0 +1,138 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: Controller Behaviors Showcase
+virtualWidth: 320
+virtualHeight: 180
+layers:
+  - name: world
+    objects:
+      - id: floor
+        x: 160
+        "y": 168
+        components:
+          body2d:
+            kind: static
+            version: 1
+          collider2d:
+            height: 16
+            shape: box
+            version: 1
+            width: 320
+      - id: nav_floor
+        x: 0
+        "y": 0
+        components:
+          navregion2d:
+            agentRadius: 4
+            points:
+              - [16, 16]
+              - [304, 16]
+              - [304, 152]
+              - [16, 152]
+            version: 1
+      - id: hero
+        x: 48
+        "y": 152
+        components:
+          body2d:
+            kind: kinematic
+            version: 1
+          collider2d:
+            height: 16
+            shape: box
+            version: 1
+            width: 12
+          platform:
+            jump: jump
+            left: move_left
+            right: move_right
+            version: 1
+      - id: explorer
+        x: 80
+        "y": 64
+        components:
+          eight_direction:
+            acceleration: 800
+            axis: move
+            deceleration: 1000
+            directions: 8
+            maxSpeed: 120
+            setAngle: true
+            version: 1
+      - id: grid_walker
+        x: 128
+        "y": 64
+        components:
+          tile_movement:
+            axis: grid
+            speed: 8
+            tileSize: 16
+            version: 1
+      - id: racer
+        x: 176
+        "y": 64
+        components:
+          car:
+            acceleration: 300
+            axis: drive
+            drift: 0.2
+            maxSpeed: 200
+            steerSpeed: 180
+            version: 1
+      - id: card
+        x: 224
+        "y": 64
+        components:
+          drag_drop:
+            axes: both
+            version: 1
+      - id: enemy_1
+        groups:
+          - enemies
+        x: 240
+        "y": 120
+        components:
+          flash:
+            "off": 0.05
+            "on": 0.05
+            version: 1
+      - id: sentry
+        x: 160
+        "y": 120
+        components:
+          line_of_sight:
+            coneOfView: 90
+            obstacles: solids
+            range: 200
+            targets:
+              - enemies
+            version: 1
+          turret:
+            fireRate: 2
+            range: 160
+            rotateSpeed: 180
+            targets:
+              - enemies
+            version: 1
+      - id: scout
+        x: 40
+        "y": 40
+        components:
+          path_agent:
+            maxSpeed: 80
+            rotateObject: true
+            version: 1
+connections:
+  - from: sentry
+    event: turret.shoot
+    to: enemy_1
+    handler: flash.flash
+    args:
+      duration: 0.2
+  - from: sentry
+    event: line_of_sight.seen
+    to: scout
+    handler: path_agent.moveTo
+    args:
+      x: 200
+      "y": 100

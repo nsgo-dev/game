@@ -75,6 +75,24 @@ func (s *BuiltScene) endStep() {
 	if s.stepping == 0 {
 		s.flushPendingFrees()
 		s.compactBehaviors()
+		s.compactControllers()
+	}
+}
+
+func (s *BuiltScene) compactControllers() {
+	if s == nil || len(s.controllers) == 0 {
+		return
+	}
+	kept := s.controllers[:0]
+	for _, oc := range s.controllers {
+		if oc == nil || oc.bo.isDead() {
+			continue
+		}
+		kept = append(kept, oc)
+	}
+	if len(kept) < len(s.controllers) {
+		clear(s.controllers[len(kept):])
+		s.controllers = kept
 	}
 }
 
@@ -349,6 +367,27 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		return nil, err
 	}
 
+	// Validate and pre-build input-driven controllers.
+	var controllers []*objectControllers
+	var buildControllers func(bo *BuiltObject) error
+	buildControllers = func(bo *BuiltObject) error {
+		oc, err := extractObjectControllers(s, bo, resolver)
+		if err != nil {
+			return err
+		}
+		if oc != nil {
+			controllers = append(controllers, oc)
+		}
+		for _, c := range bo.Children {
+			if err := buildControllers(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := buildControllers(rootBO); err != nil {
+		return nil, err
+	}
 	// Pre-plan ECS component spawns.
 	compReg := opts.Components
 	if compReg == nil && opts.Signals != nil {
@@ -494,6 +533,15 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		s.SoundEmitters = append(s.SoundEmitters, soundEmitters...)
 	}
 
+	if len(controllers) > 0 {
+		if s.controllerByID == nil {
+			s.controllerByID = make(map[string]*objectControllers, len(controllers))
+		}
+		for _, oc := range controllers {
+			s.controllers = append(s.controllers, oc)
+			s.controllerByID[oc.bo.ID] = oc
+		}
+	}
 	for _, sl := range stagedLights {
 		s.registerLight2D(sl.id, sl.light)
 	}
@@ -727,6 +775,16 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 		delete(s.behaviorByID, id)
 		if s.stepping == 0 {
 			s.behaviors = removeBehaviorCompact(s.behaviors, ob)
+		}
+	}
+
+	if oc := s.controllerByID[id]; oc != nil {
+		if oc.hasPathAgent && oc.pathAgent.agent != nil {
+			oc.pathAgent.agent.Close()
+		}
+		delete(s.controllerByID, id)
+		if s.stepping == 0 {
+			s.controllers = removeControllerCompact(s.controllers, oc)
 		}
 	}
 
@@ -1604,6 +1662,17 @@ func removeNotifierCompact(slice []*ScreenNotifier, target *ScreenNotifier) []*S
 }
 
 func removeBehaviorCompact(slice []*objectBehaviors, target *objectBehaviors) []*objectBehaviors {
+	for i, item := range slice {
+		if item == target {
+			copy(slice[i:], slice[i+1:])
+			slice[len(slice)-1] = nil
+			return slice[:len(slice)-1]
+		}
+	}
+	return slice
+}
+
+func removeControllerCompact(slice []*objectControllers, target *objectControllers) []*objectControllers {
 	for i, item := range slice {
 		if item == target {
 			copy(slice[i:], slice[i+1:])

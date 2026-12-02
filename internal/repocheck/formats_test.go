@@ -285,6 +285,8 @@ var formatVersions = map[string]string{
 	"rts.FormationsVersion":                         "rts",
 	"sceneformat.BehaviorComponentVersion":          "sceneformat",
 	"sceneformat.ConflictVersion":                   "sceneformat#conflict",
+	"sceneformat.ControllerComponentVersion":        "sceneformat",
+	"sceneformat.ControllerSnapshotVersion":         "",
 	"sceneformat.CurrentVersion":                    "sceneformat",
 	"sceneformat.Lights2DComponentVersion":          "sceneformat",
 	"sceneformat.Line2DComponentVersion":            "sceneformat",
@@ -351,6 +353,7 @@ var notFormatVersions = map[string]string{
 	"gameplugin.APIVersion":                         "the Go API contract version of runtime and editor plugins rather than a standalone file format; docs/en/plugins.md documents it",
 	"vehicle3d.SnapshotVersion":                     "the version of in-memory/JSON vehicle simulation snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/determinism.md documents it",
 	"match3.SnapshotVersion":                        "the version of in-memory/JSON match-3 board snapshots saved inside game save slots rather than a standalone file format; docs/en/match3.md documents it",
+	"sceneformat.ControllerSnapshotVersion":         "the version of in-memory/YAML/JSON controller snapshots saved inside game save slots rather than a standalone file format; docs/en/scene.md documents it",
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",

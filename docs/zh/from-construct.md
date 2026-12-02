@@ -38,8 +38,8 @@
 | Tween | `tween.Tween` 与 `tween.Timeline` | [tween](tween.md) |
 | Physics | `physics.RigidWorld` 与 `RigidBody` | [2D 刚体](physics2d-rigid.md) |
 | Bullet、Sine、Rotate、Orbit、Wrap、Bound to layout、Destroy outside layout、Fade、Flash、Move To | 内置的 `bullet`、`sine`、`rotate`、`orbit`、`wrap`、`bound`、`destroy_outside`、`fade`、`flash` 与 `move_to` 组件，由 `BuiltScene.Step` 步进 | [编辑器与场景格式](editor.md#内置-2d-运动行为组件1751) |
-| 8 Direction | `eight_direction` 组件的设置，在 Go 中用 `sceneformat.StepEightDirection` 步进；场景运行时还不会步进它（[#1752](https://github.com/nsgo-dev/game/issues/1752)） | [scene](scene.md#输入行为组件) |
-| Tile Movement、Car、Drag & Drop、Turret | 尚未提供；`tile_movement`、`car`、`drag_drop` 与 `turret` 组件会验证各自的设置，但还没有任何代码步进它们（[#1752](https://github.com/nsgo-dev/game/issues/1752)） | [scene](scene.md#输入行为组件) |
+| 8 Direction | 内置 `eight_direction` 场景组件，由 `BuiltScene.Step` 步进（也可在 Go 中直接调用 `sceneformat.StepEightDirection`） | [scene](scene.md#输入行为组件) |
+| Tile Movement、Car、Drag & Drop、Turret | 内置 `tile_movement`、`car`、`drag_drop` 与 `turret` 场景组件，由 `BuiltScene.Step` 步进并提供事件、处理函数、强类型状态访问与 `Snapshot`/`Restore` | [scene](scene.md#输入行为组件) |
 
 ## 第一个项目
 

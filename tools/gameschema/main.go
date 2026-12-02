@@ -665,6 +665,14 @@ func generate(root string) ([]schemaFile, error) {
 						{"FlashComponent", sceneformat.FlashComponent()},
 						{"Path2DComponent", sceneformat.Path2DComponent()},
 						{"PathFollow2DComponent", sceneformat.PathFollow2DComponent()},
+						{"PlatformComponent", sceneformat.PlatformComponent()},
+						{"EightDirectionComponent", sceneformat.EightDirectionComponent()},
+						{"TileMovementComponent", sceneformat.TileMovementComponent()},
+						{"CarComponent", sceneformat.CarComponent()},
+						{"DragDropComponent", sceneformat.DragDropComponent()},
+						{"TurretComponent", sceneformat.TurretComponent()},
+						{"LineOfSightComponent", sceneformat.LineOfSightComponent()},
+						{"PathAgentComponent", sceneformat.PathAgentComponent()},
 					} {
 						s.Definitions[bt.defName] = sceneformat.ComponentTypeSchema(bt.ct)
 						comps.Properties = append(comps.Properties, jsonschema.Property{

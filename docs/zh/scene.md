@@ -399,8 +399,26 @@ components:
 
 ## 输入行为组件
 
-`sceneformat.RegisterInputBehaviorComponents(reg)` 在 `*sceneformat.ComponentRegistry` 上注册 `platform`、`eight_direction`、`tile_movement`、`car`、`drag_drop`、`turret`、`line_of_sight` 与 `path_agent` 的类型化模式（`sceneformat.InputBehaviorComponent(name)` 返回其中之一，`sceneformat.InputBehaviorComponentNames()` 列出全部名称）。用该注册表解析场景时，组件注册表会验证它们的字段、默认值与枚举。它们与 `RegisterBehaviorComponents` 注册的运动行为相互独立，目前尚未注册到编辑器检查器，场景运行时也还不会步进它们；游戏可以自己调用 `StepEightDirection`（见下文）步进 `eight_direction`。
+YAML 场景中的对象可以附加八种内置的输入驱动控制器组件——每种均带有 `version: 1` 字段及可选的 `enabled: true` 开关——并与十种运动行为一起通过 `BuiltScene.Step(dt)` 在固定步长循环上确定性步进：
+
+```yaml
+components:
+  platform: {version: 1, config: data/player.platformer.yaml, left: move_left, right: move_right, jump: jump}
+  eight_direction: {version: 1, maxSpeed: 120, acceleration: 800, deceleration: 1000, directions: 8, setAngle: false, axis: move}
+  tile_movement: {version: 1, tileSize: 16, speed: 8, axis: move, tilemapLayer: ground}
+  car: {version: 1, maxSpeed: 200, acceleration: 300, steerSpeed: 180, drift: 0.2, axis: move}
+  drag_drop: {version: 1, axes: both}
+  turret: {version: 1, range: 160, rotateSpeed: 180, fireRate: 2, targets: [enemies]}
+  line_of_sight: {version: 1, range: 200, coneOfView: 90, obstacles: solids, targets: [players]}
+  path_agent: {version: 1, maxSpeed: 80, rotateObject: true}
+```
+
+- **注册与 Schema**：使用 `sceneformat.RegisterInputBehaviorComponents(reg)`（或 `sceneformat.InputBehaviorComponentRegistry()`）将全部八种组件注册到 `*sceneformat.ComponentRegistry`（`sceneformat.InputBehaviorComponent(name)` 与 `sceneformat.InputBehaviorComponentNames()` 可逐个查询）。它们默认内置于编辑器检查器、编辑器内试玩（Play-in-Editor）以及已发布的场景 JSON Schema 中。
+- **输入与指针接入**：把 `*input.Actions`、`*replay.Player`、`*replay.Recorder` 或任意 `sceneformat.ActionInput` 赋给 `BuiltScene.Input`（Play-in-Editor 会自动接入当前活动输入）。`axis` 依次读取命名 2D 向量（`VectorInput`）、`<axis>_x`/`<axis>_y` 轴或 `<axis>_left`/`_right`/`_up`/`_down` 动作。对于 `drag_drop`，直接更新 `BuiltScene.Pointer` 或调用 `BuiltScene.SetPointer(x, y, pressed)`。
+- **物理、瓦片地图、分组与导航网格**：`platform` 包装 `platformer.Controller` 与 `BuildPhysics` 在 `PhysicsScene.CharacterBodies2D` 中创建的 `physics.CharacterBody`（可通过 `PlatformerConfigResolver` 或 `FileResolver` 加载 `.platformer.yaml`），与直接调用 `platformer.Controller` 逐帧一致；`tile_movement` 逐格步进并在 `tilemapLayer`（或场景中所有瓦片层）的实心瓦片前停下；`turret` 从场景 `groups`（`BuiltScene.InGroup`）选取存活目标；`line_of_sight` 使用 `ai.PhysicsLineOfSight` 按射程、视锥角和障碍物（实心体、实心瓦片或命名物理层）判断视线；`path_agent` 在 `BuiltScene.NavMesh2D` 上包装 `pathfind.NavAgent`。
+- **事件与处理函数**：设置 `BuiltScene.Signals` 后即可在场景连接中把 `platform.jumped`、`platform.landed`、`tile_movement.arrived`、`drag_drop.picked`、`drag_drop.dropped`、`turret.shoot`、`line_of_sight.seen`、`line_of_sight.lost` 与 `path_agent.arrived` 接到处理函数（`simulateControl`、`setEnabled`、`moveTo`、`stop`、`drop`、`clearTarget`）。
+- **Go 强类型状态访问与快照/恢复**：可通过 `PlatformState`、`EightDirectionState`、`TileMovementState`、`CarState`、`DragDropState`、`TurretState`、`LineOfSightState`、`PathAgentState` 以及 `IsOnFloor`、`IsMoving`、`HasTarget` 读取实时状态，并通过 `SimulateControl`、`SetControllerEnabled`、`PathAgentMoveTo`、`PathAgentStop`、`DropDrag`、`ClearTurretTarget` 从 Go 代码控制。`BuiltScene.Snapshot()` 与 `BuiltScene.Restore(snap)` 将所有控制器状态（含 `platformer.Controller` 内部计时器）以纯文本 YAML/JSON 可序列化结构（`ControllerSnapshot`，版本 1）原子化保存与恢复。
 
 ### 输入驱动的移动
 
-`eight_direction` 组件模式由 `InputBehaviorComponent("eight_direction")` 校验。运行时代码可以使用 `EightDirectionState`、`EightDirectionConfig` 和 `StepEightDirection`，在固定步长中应用相同的方向量化，而无需重复处理输入轴。输入会先归一化，再量化为四向或八向，向 `maxSpeed` 加速，松开后减速。状态只包含速度，可由游戏自己的快照保存和恢复。
+不使用 `BuiltScene.Step` 的 Go 运行时代码也可以继续直接调用 `StepEightDirection`（配合 `EightDirectionState` 与 `EightDirectionConfig`），以相同的四向或八向定量化、加速与减速规则在固定步长中推进移动。

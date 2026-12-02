@@ -441,6 +441,9 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 	e.playScene = playBuilt
 	e.playPhysics = playPhys
 	e.playSignals = playSigs
+	if activeIn := e.PlayActiveInput(); activeIn != nil {
+		playBuilt.Input = activeIn
+	}
 	e.playTriggerEvents = nil
 	e.playSteps = 0
 	e.playFrames = 0

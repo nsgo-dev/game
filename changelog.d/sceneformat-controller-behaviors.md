@@ -1,0 +1,3 @@
+### Added
+
+- `game/sceneformat`, `game/platformer`, `game/editor`: built-in runtime support for the eight input-driven controller scene components (`platform`, `eight_direction`, `tile_movement`, `car`, `drag_drop`, `turret`, `line_of_sight`, `path_agent`) stepped deterministically by `BuiltScene.Step` from `BuiltScene.Input` / `BuiltScene.Pointer` or `simulateControl`, with `PhysicsScene.CharacterBodies2D` integration, scene-group targeting, `ai.PhysicsLineOfSight`, `pathfind.NavAgent`, connection events/handlers, typed Go state accessors, YAML/JSON `Snapshot`/`Restore`, editor inspector & Play-in-Editor integration, and regenerated scene JSON Schemas (#1752).

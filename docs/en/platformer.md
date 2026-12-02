@@ -34,7 +34,7 @@ loop := &game.Loop{
 
 For a tilemap, pass a [`tileshape.View`](tileshape.md) as `grid` and its `Slopes()` (or `AppendSlopesIn` around the body) as `slopes`: the character then walks the slope, 2:1 and half-height tiles drawn in Tiled's collision editor with no hand-placed segments.
 
-`Reset` forgets every timer, such as after a respawn, and `SetConfig` swaps the tunables while the game runs.
+`Reset` forgets every timer, such as after a respawn, `SetConfig` swaps the tunables while the game runs, and `Snapshot()` / `Restore(snap)` save and restore all internal timer windows and jump state as plain-text YAML/JSON-serializable values (`ControllerSnapshot`).
 
 ## Timing
 
@@ -80,4 +80,13 @@ wall_jump_lock: 150ms
 
 `ground_accel` and `air_accel` move the horizontal speed toward `move * run_speed`, and `ground_decel` slows it on the ground without input; 0 reaches the target at once. `max_fall_speed: 0` leaves the fall uncapped.
 
-Scene objects may declare the shared `platform` behavior schema with named left, right, and jump actions. Register it with `sceneformat.RegisterInputBehaviorComponents` to have `sceneformat` validate it; nothing steps it at runtime yet, so a game still drives the player with `platformer.Controller`.
+## Scene component
+
+Scene objects can attach the built-in `platform` component (`version: 1`) with an optional `config` path (`.platformer.yaml`, defaulting to `platformer.DefaultConfig()`) and action names (`left`, `right`, `jump`):
+
+```yaml
+components:
+  platform: {version: 1, config: data/player.platformer.yaml, left: move_left, right: move_right, jump: jump}
+```
+
+Register it with `sceneformat.RegisterInputBehaviorComponents` (already built into the editor inspector, Play-in-Editor, and scene JSON Schemas). `sceneformat.BuildPhysics` creates the object's `physics.CharacterBody` in `PhysicsScene.CharacterBodies2D`, and `BuiltScene.Step(dt)` steps a `platformer.Controller` step for step from `BuiltScene.Input` (or `platform.simulateControl`), emitting `platform.jumped` and `platform.landed`, exposing typed state via `BuiltScene.PlatformState` / `BuiltScene.IsOnFloor`, and saving all timers through `BuiltScene.Snapshot` / `BuiltScene.Restore`.

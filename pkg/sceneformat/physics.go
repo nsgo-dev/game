@@ -665,15 +665,16 @@ type PhysicsTriggerEvent struct {
 }
 
 type physicsBinding2D struct {
-	bo          *BuiltObject
-	kind        string // "static", "kinematic", "dynamic"
-	body        *physics.Body
-	rigid       *physics.RigidBody
-	offsetX     float32
-	offsetY     float32
-	isTrigger   bool
-	trigger     *physics.Trigger
-	triggerComp string
+	bo              *BuiltObject
+	kind            string // "static", "kinematic", "dynamic"
+	body            *physics.Body
+	rigid           *physics.RigidBody
+	offsetX         float32
+	offsetY         float32
+	isTrigger       bool
+	characterDriven bool
+	trigger         *physics.Trigger
+	triggerComp     string
 
 	spriteShape    bool
 	baseOffsetX    float32
@@ -715,6 +716,8 @@ type PhysicsScene struct {
 
 	// Bodies2D maps object IDs to their 2D query/kinematic Body.
 	Bodies2D map[string]*physics.Body
+	// CharacterBodies2D maps object IDs carrying the built-in "platform" component to their 2D CharacterBody.
+	CharacterBodies2D map[string]*physics.CharacterBody
 	// RigidBodies2D maps object IDs to their 2D RigidBody.
 	RigidBodies2D map[string]*physics.RigidBody
 	// Triggers2D maps object IDs to their 2D Trigger.
@@ -792,20 +795,21 @@ func BuildPhysics(scene *BuiltScene, settings *PhysicsSettings, resolver AssetRe
 	}
 
 	ps := &PhysicsScene{
-		Scene:          scene,
-		World2D:        w2,
-		Rigid2D:        rw2,
-		World3D:        w3,
-		Bodies2D:       make(map[string]*physics.Body),
-		RigidBodies2D:  make(map[string]*physics.RigidBody),
-		Triggers2D:     make(map[string]*physics.Trigger),
-		Bodies3D:       make(map[string]*physics3d.Body),
-		TriMeshes3D:    make(map[string]*physics3d.TriMeshCollider),
-		Heightfields3D: make(map[string]*physics3d.HeightfieldCollider),
-		bodyID3D:       make(map[int]string),
-		triggerComp3D:  make(map[int]string),
-		layers:         layers,
-		resolver:       resolver,
+		Scene:             scene,
+		World2D:           w2,
+		Rigid2D:           rw2,
+		World3D:           w3,
+		Bodies2D:          make(map[string]*physics.Body),
+		CharacterBodies2D: make(map[string]*physics.CharacterBody),
+		RigidBodies2D:     make(map[string]*physics.RigidBody),
+		Triggers2D:        make(map[string]*physics.Trigger),
+		Bodies3D:          make(map[string]*physics3d.Body),
+		TriMeshes3D:       make(map[string]*physics3d.TriMeshCollider),
+		Heightfields3D:    make(map[string]*physics3d.HeightfieldCollider),
+		bodyID3D:          make(map[int]string),
+		triggerComp3D:     make(map[int]string),
+		layers:            layers,
+		resolver:          resolver,
 	}
 
 	assetCache := newPhysics3DAssetCache(resolver)
@@ -855,7 +859,8 @@ func (ps *PhysicsScene) buildObject2D(
 	rawBody, hasBody := o.Components[Body2DComponentName]
 	rawCol, hasCol := o.Components[Collider2DComponentName]
 	rawTrig, hasTrig := o.Components[Trigger2DComponentName]
-	if !hasBody && !hasCol && !hasTrig {
+	_, hasPlatform := o.Components[PlatformComponentName]
+	if !hasBody && !hasCol && !hasTrig && !hasPlatform {
 		return nil
 	}
 
@@ -928,6 +933,38 @@ func (ps *PhysicsScene) buildObject2D(
 	}
 
 	if !hasBody && !hasCol {
+		if !hasPlatform {
+			return nil
+		}
+		// Synthesize a default character box for platform objects with no explicit collider2d/body2d.
+		w, h := float32(16), float32(16)
+		offX, offY := float32(0), float32(0)
+		if bo.Sprite != nil && bo.Sprite.Frame.Width > 0 && bo.Sprite.Frame.Height > 0 {
+			w = float32(bo.Sprite.Frame.Width) * asx
+			h = float32(bo.Sprite.Frame.Height) * asy
+			offX = w*0.5 - bo.Doc.OriginX*asx
+			offY = h*0.5 - bo.Doc.OriginY*asy
+		}
+		shape := physics.BoxShape(physics.Box{X: wx + offX - w*0.5, Y: wy + offY - h*0.5, W: w, H: h})
+		b := &physics.Body{
+			Tag:      o.ID,
+			Shape:    shape,
+			UserData: bo,
+		}
+		ps.World2D.Add(b)
+		ps.Bodies2D[o.ID] = b
+		if ps.CharacterBodies2D == nil {
+			ps.CharacterBodies2D = make(map[string]*physics.CharacterBody)
+		}
+		ps.CharacterBodies2D[o.ID] = physics.NewCharacterBody(b)
+		ps.bindings2D = append(ps.bindings2D, &physicsBinding2D{
+			bo:              bo,
+			kind:            "kinematic",
+			body:            b,
+			offsetX:         offX,
+			offsetY:         offY,
+			characterDriven: true,
+		})
 		return nil
 	}
 
@@ -1005,7 +1042,7 @@ func (ps *PhysicsScene) buildObject2D(
 		return nil
 	}
 
-	// Resolve body2d (default static if only collider2d is present).
+	// Resolve body2d (default static if only collider2d is present; platform controllers drive their body as kinematic).
 	kind := "static"
 	var bodyResolved map[string]any
 	var rawBodyMap map[string]any
@@ -1017,8 +1054,14 @@ func (ps *PhysicsScene) buildObject2D(
 		}
 		rawBodyMap, _ = rawBody.(map[string]any)
 		kind = bodyResolved["kind"].(string)
+	} else if hasPlatform {
+		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "kinematic"})
+		kind = "kinematic"
 	} else {
 		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "static"})
+	}
+	if hasPlatform {
+		kind = "kinematic"
 	}
 
 	cx, cy := wx+offX, wy+offY
@@ -1089,17 +1132,24 @@ func (ps *PhysicsScene) buildObject2D(
 	ps.Bodies2D[o.ID] = b
 	ps.RigidBodies2D[o.ID] = rb
 	b2 := &physicsBinding2D{
-		bo:             bo,
-		kind:           kind,
-		body:           b,
-		rigid:          rb,
-		offsetX:        offX,
-		offsetY:        offY,
-		spriteShape:    isSpriteShape,
-		baseOffsetX:    baseOffX,
-		baseOffsetY:    baseOffY,
-		centroidLocalX: centroidLocalX,
-		centroidLocalY: centroidLocalY,
+		bo:              bo,
+		kind:            kind,
+		body:            b,
+		rigid:           rb,
+		offsetX:         offX,
+		offsetY:         offY,
+		characterDriven: hasPlatform,
+		spriteShape:     isSpriteShape,
+		baseOffsetX:     baseOffX,
+		baseOffsetY:     baseOffY,
+		centroidLocalX:  centroidLocalX,
+		centroidLocalY:  centroidLocalY,
+	}
+	if hasPlatform {
+		if ps.CharacterBodies2D == nil {
+			ps.CharacterBodies2D = make(map[string]*physics.CharacterBody)
+		}
+		ps.CharacterBodies2D[o.ID] = physics.NewCharacterBody(b)
 	}
 	if isSpriteShape {
 		if len(spriteShapes) > 1 {
@@ -1658,10 +1708,10 @@ func (ps *PhysicsScene) Step(dt time.Duration) {
 	}
 	ps.SyncSpriteColliders()
 
-	// 1. Step 2D kinematic bodies against solid 2D bodies.
+	// 1. Step 2D kinematic bodies against solid 2D bodies (skipping bodies driven by platform controllers).
 	dtSec := float32(dt.Seconds())
 	for _, b2 := range ps.bindings2D {
-		if b2.bo.isDead() || b2.isTrigger || b2.kind != "kinematic" || b2.body == nil {
+		if b2.bo.isDead() || b2.isTrigger || b2.characterDriven || b2.kind != "kinematic" || b2.body == nil {
 			continue
 		}
 		ps.stepKinematic2D(b2, dtSec)
@@ -1979,8 +2029,46 @@ func (ps *PhysicsScene) removeObject2D(objectID string) {
 	clear(ps.bindings2D[len(kept):])
 	ps.bindings2D = kept
 	delete(ps.Bodies2D, objectID)
+	delete(ps.CharacterBodies2D, objectID)
 	delete(ps.RigidBodies2D, objectID)
 	delete(ps.Triggers2D, objectID)
+}
+
+// bindingOffset2D returns the local collider center offset for objectID's primary 2D body binding.
+func (ps *PhysicsScene) bindingOffset2D(objectID string) (float32, float32) {
+	if ps == nil {
+		return 0, 0
+	}
+	for _, b2 := range ps.bindings2D {
+		if b2.bo != nil && b2.bo.ID == objectID && !b2.isTrigger {
+			return b2.offsetX, b2.offsetY
+		}
+	}
+	return 0, 0
+}
+
+// syncCharacterMoved2D updates bo's rigid mirror (and triggers) to match b's post-move shape
+// without re-translating b.Shape, preserving bit-for-bit parity with physics.CharacterBody.
+func (ps *PhysicsScene) syncCharacterMoved2D(bo *BuiltObject, b *physics.Body) {
+	if ps == nil || bo == nil || b == nil || b.Shape.Empty() {
+		return
+	}
+	cx, cy := shapeCenter2D(b.Shape)
+	for _, b2 := range ps.bindings2D {
+		if b2.bo != bo {
+			continue
+		}
+		if b2.rigid != nil {
+			b2.rigid.X = cx
+			b2.rigid.Y = cy
+			b2.rigid.VX = b.VX
+			b2.rigid.VY = b.VY
+			syncRigidShape2D(b2.rigid)
+		}
+		if b2.trigger != nil {
+			syncTriggerShape2DToCenter(b2.trigger, cx, cy)
+		}
+	}
 }
 
 // removeObject3D removes all 3D physics bodies, triggers, triangle meshes, and heightfields belonging to objectID.

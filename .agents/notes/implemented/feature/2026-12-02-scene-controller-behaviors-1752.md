@@ -1,0 +1,43 @@
+# Agent Note: Input-driven controller components for scene objects
+
+Status: implemented
+
+## Problem
+
+Scene YAML files could validate the eight input-driven controller component names (`platform`, `eight_direction`, `tile_movement`, `car`, `drag_drop`, `turret`, `line_of_sight`, `path_agent`) through `RegisterInputBehaviorComponents`, and Go code could call `platformer.Controller`, `ai.PhysicsLineOfSight`, `pathfind.NavAgent`, and `StepEightDirection` directly, but `BuiltScene.Step` only stepped the ten non-interactive motion behaviors from [sceneformat motion behaviors](2026-11-28-sceneformat-motion-behaviors.md). Authors could not attach a platformer, top-down mover, grid walker, car, draggable card, group-targeting turret, line-of-sight guard, or navmesh agent in YAML and preview or drive it in Play-in-Editor with events, handlers, typed state access, and `Snapshot`/`Restore` (issue #1752).
+
+## Decision
+
+Implement deterministic fixed-step runtime execution for all eight built-in controller components (`version: 1`, optional `enabled: true`) in `pkg/sceneformat` (`controller_behaviors.go`, `controller_snapshot.go`) stepped by `BuiltScene.Step` / `StepWithViews` ahead of motion behaviors so bounds/clamping behaviors (`bound`, `wrap`, `destroy_outside`) apply on the same tick.
+
+### Component schemas and runtime contracts
+
+- **`platform`**: fields `version`, `config` (optional `.platformer.yaml` loaded via `PlatformerConfigResolver` or `FileResolver`, defaulting to `platformer.DefaultConfig()`), `left`, `right`, `jump`, `enabled`. `BuildPhysics` populates `PhysicsScene.CharacterBodies2D[id]` (synthesizing a default box when no `collider2d`/`body2d` is authored) and marks the binding `characterDriven` so `PhysicsScene.Step` never double-steps or applies conflicting rigid-body gravity. `stepPlatform` calls `platformer.Controller.StepWorld` (or `Step` against tile solid views when no physics world exists), matching standalone `platformer.Controller` step for step, and emits `platform.jumped` and `platform.landed`.
+- **`eight_direction`**: fields `version`, `maxSpeed`, `acceleration`, `deceleration`, `directions` (4 or 8), `setAngle`, `axis`, `enabled`. Reuses `StepEightDirection`, slides against 2D physics solids when the object owns a collider, and optionally updates `Rotation`.
+- **`tile_movement`**: fields `version`, `tileSize` (> 0), `speed` (tiles/sec), `axis`, `tilemapLayer`, `enabled`. Steps whole cardinal cells, checking solid tiles on `tilemapLayer` (matching either a scene layer name or an inner tile layer via `tileshape.New`) plus `World2D.Tiles` and static solid bodies, and emits `tile_movement.arrived`.
+- **`car`**: fields `version`, `maxSpeed`, `acceleration`, `steerSpeed`, `drift` (0..1), `axis`, `enabled`. Uses exponential lateral slip damping (`math.Exp(-gripRate*dt)`) for step-rate-consistent drift, forward/reverse steering inversion, and optional solid sliding.
+- **`drag_drop`**: fields `version`, `axes` (`x`, `y`, `both`), `enabled`. Reads world-space `BuiltScene.Pointer` (or `BuiltScene.SetPointer`), picks the topmost hit object in reverse build order on press, constrains movement to `axes`, and emits `drag_drop.picked` and `drag_drop.dropped`.
+- **`turret`**: fields `version`, `range`, `rotateSpeed`, `fireRate`, `targets` (validated scene group names), `enabled`. Queries live group members via `BuiltScene.InGroup` ([scene groups and tree lookups](2026-12-02-scene-groups-and-tree-lookups.md)) using world coordinates (`World.Tx`, `World.Ty` for instanced children), rotates toward the target, and emits `turret.shoot` at `fireRate`.
+- **`line_of_sight`**: fields `version`, `range`, `coneOfView` (0..360), `obstacles` (`solids`, `bodies`, `tiles`, `none`, or a named physics layer), `targets` (optional scene group filter), `enabled`. Evaluates range, sight cone, and `ai.PhysicsLineOfSight` (excluding self and target bodies on default `"solids"`/`"bodies"` queries so colliders on observer/target do not self-occlude), emitting `line_of_sight.seen` and `line_of_sight.lost`.
+- **`path_agent`**: fields `version`, `maxSpeed`, `rotateObject`, `enabled`. Wraps `pathfind.NavAgent` on `BuiltScene.NavMesh2D` (rebinding automatically if `SyncNavMesh2D` rebuilds the mesh), exposes `moveTo(x, y)` and `stop`, and emits `path_agent.arrived`.
+
+### Input, handlers, state accessors, Snapshot/Restore, and tooling
+
+- **Input**: `BuiltScene.Input` accepts `ActionInput` (`Pressed`, `JustPressed`, `JustReleased`, `Axis`, satisfied by `*input.Actions`, `*replay.Player`, `*replay.Recorder`, and `replay.ActionSource`), optionally upgrading to `VectorInput` (`Vector`) for 2D vector actions while falling back to `<axis>_x`/`<axis>_y` and `<axis>_left`/`_right`/`_up`/`_down` for recorded replays.
+- **Handlers**: `simulateControl(action)` (zero-alloc bitmask pulsed for the next step, with consecutive-step jump edge tracking for `platform`), `setEnabled(enabled)`, `moveTo(x, y)`, `stop`, `drop`, and `clearTarget`.
+- **Typed Go accessors & Snapshot/Restore**: `PlatformState`, `EightDirectionState`, `TileMovementState`, `CarState`, `DragDropState`, `TurretState`, `LineOfSightState`, `PathAgentState`, plus `IsOnFloor`, `IsMoving`, and `HasTarget`. `platformer.Controller.Snapshot`/`Restore` (`pkg/platformer/snapshot.go`) and `BuiltScene.Snapshot`/`Restore` (`ControllerSnapshot`, version 1) serialize all controller state to plain-text YAML or JSON with atomic validate-then-commit restore.
+- **Editor & schemas**: all eight components register in `builtinEditorComponents`, `editorcmd`, `SceneSchema(nil)`, and `tools/gameschema` (`website/public/schemas/scene.v{1..4}.json`), and Play-in-Editor assigns `e.PlayActiveInput()` to `playScene.Input`. Runtime `Instantiate` and `Free` register and clean up controller states (including `NavAgent.Close()`).
+
+## Alternatives considered
+
+- **Coupling `BuiltScene.Input` directly to `*input.Actions`**: would prevent feeding `*replay.Player` or custom deterministic test/editor input sources without wrapping them in an `input.Actions` instance. Using the minimal `ActionInput` interface plus optional `VectorInput` supports live input, replay playback, and Play-in-Editor directly.
+- **Creating a separate `StepControllers` method instead of integrating into `BuiltScene.Step`**: would force Play-in-Editor and every game loop to call two step functions and manage ordering relative to `bound`/`wrap`/`destroy_outside`. Running controllers first inside `BuiltScene.Step` keeps one fixed-step entry point.
+- **Re-syncing `platform` body shape through `syncMovedObject2D` after `Controller.StepWorld`**: float32 re-centering could introduce 1-ULP drift against standalone `platformer.Controller`. Keeping `CharacterBody`'s exact post-move shape and only mirroring to `RigidBody`/triggers preserves bit-for-bit parity.
+- **Modifying `template/platformer2d` or `template/rpg2d` in the same PR**: templates compile under `GOWORK=off` against the published module version in CI, so referencing new `sceneformat` symbols breaks template builds until release and #1760; keeping template migration in #1760 avoids breaking CI.
+
+## Consequences
+
+- **Benefits**: All eight classic 2D controllers work declaratively in scene YAML and Play-in-Editor with zero Go boilerplate, full inspector discovery, JSON Schema validation, group-based turret/LOS targeting, step-for-step `platformer.Controller` parity, and lossless YAML/JSON `Snapshot`/`Restore`.
+- **Costs**: `pkg/sceneformat` adds runtime imports of `pkg/platformer` and `pkg/ai`; objects with `platform` are treated as `characterDriven` kinematic bodies in `BuildPhysics` rather than dynamic rigid bodies; and template migration remains tracked in #1760.
+- **Related notes**: supersedes the "not stepped at runtime yet" boundary in [input-driven behavior component schemas](2026-11-28-input-behavior-component-schemas.md) and extends [input behavior configs](2026-11-28-input-behavior-configs.md) and [eight-direction runtime](2026-11-30-eight-direction-runtime.md).
+- **Verification**: `pkg/platformer/snapshot_test.go`, `pkg/sceneformat/controller_behaviors_test.go` (step-for-step `platformer.Controller` parity, all eight components with recorded input at 60 Hz and 120 Hz, `turret` group targeting, `ai.PhysicsLineOfSight` occlusion, `NavMesh2D` pathing, handlers, YAML/JSON `Snapshot`/`Restore`, `KnownFields`/NaN validation, `Instantiate`/`Free`), and `pkg/editor/behaviors_play_test.go` pass under `-race`, alongside `gameschema -check`, `staticcheck`, `repocheck`, `changelog check`, `apidiffcheck`, and `verify-notes`.

@@ -399,8 +399,26 @@ This is the cell math only: scene files have no `partition:` section yet, and lo
 
 ## Input behavior components
 
-`sceneformat.RegisterInputBehaviorComponents(reg)` registers typed schemas for `platform`, `eight_direction`, `tile_movement`, `car`, `drag_drop`, `turret`, `line_of_sight`, and `path_agent` on a `*sceneformat.ComponentRegistry` (`sceneformat.InputBehaviorComponent(name)` returns one of them, `sceneformat.InputBehaviorComponentNames()` lists them). The component registry validates their fields, defaults, and enums when a scene is parsed with that registry. They are separate from the motion behaviors `RegisterBehaviorComponents` registers, are not yet registered in the editor's inspector, and the scene runtime does not step them yet; a game can step `eight_direction` itself with `StepEightDirection` (below).
+Objects in YAML scenes can attach any of eight built-in input-driven controller components — each with a `version: 1` field and optional `enabled: true` toggle — and step them deterministically on the fixed loop with `BuiltScene.Step(dt)` alongside the ten motion behaviors:
+
+```yaml
+components:
+  platform: {version: 1, config: data/player.platformer.yaml, left: move_left, right: move_right, jump: jump}
+  eight_direction: {version: 1, maxSpeed: 120, acceleration: 800, deceleration: 1000, directions: 8, setAngle: false, axis: move}
+  tile_movement: {version: 1, tileSize: 16, speed: 8, axis: move, tilemapLayer: ground}
+  car: {version: 1, maxSpeed: 200, acceleration: 300, steerSpeed: 180, drift: 0.2, axis: move}
+  drag_drop: {version: 1, axes: both}
+  turret: {version: 1, range: 160, rotateSpeed: 180, fireRate: 2, targets: [enemies]}
+  line_of_sight: {version: 1, range: 200, coneOfView: 90, obstacles: solids, targets: [players]}
+  path_agent: {version: 1, maxSpeed: 80, rotateObject: true}
+```
+
+- **Registration & schema**: register all eight on a `*sceneformat.ComponentRegistry` via `sceneformat.RegisterInputBehaviorComponents(reg)` (or `sceneformat.InputBehaviorComponentRegistry()`; `sceneformat.InputBehaviorComponent(name)` and `sceneformat.InputBehaviorComponentNames()` inspect them individually). They are built into the editor's inspector, Play-in-Editor, and published scene JSON Schemas.
+- **Input & pointer wiring**: assign `*input.Actions`, `*replay.Player`, `*replay.Recorder`, or any `sceneformat.ActionInput` to `BuiltScene.Input` (Play-in-Editor wires its active input automatically). `axis` reads a named 2D vector (`VectorInput`), `<axis>_x`/`<axis>_y` axes, or `<axis>_left`/`_right`/`_up`/`_down` actions. For `drag_drop`, update `BuiltScene.Pointer` directly or call `BuiltScene.SetPointer(x, y, pressed)`.
+- **Physics, tilemaps, groups & navmesh**: `platform` wraps `platformer.Controller` over the `physics.CharacterBody` `BuildPhysics` creates in `PhysicsScene.CharacterBodies2D` (loading optional `.platformer.yaml` via `PlatformerConfigResolver` or `FileResolver`) and matches `platformer.Controller` step for step. `tile_movement` steps whole cells and stops on solid tiles in `tilemapLayer` (or all scene tilemap layers). `turret` acquires live objects from scene `groups` (`BuiltScene.InGroup`). `line_of_sight` checks range, `coneOfView`, and `ai.PhysicsLineOfSight` against solid bodies, solid tiles, or a named physics layer. `path_agent` wraps `pathfind.NavAgent` on `BuiltScene.NavMesh2D`.
+- **Events & handlers**: set `BuiltScene.Signals` to wire `platform.jumped`, `platform.landed`, `tile_movement.arrived`, `drag_drop.picked`, `drag_drop.dropped`, `turret.shoot`, `line_of_sight.seen`, `line_of_sight.lost`, and `path_agent.arrived` directly to handlers (`simulateControl`, `setEnabled`, `moveTo`, `stop`, `drop`, `clearTarget`).
+- **Typed Go accessors & Snapshot/Restore**: read live state via `PlatformState`, `EightDirectionState`, `TileMovementState`, `CarState`, `DragDropState`, `TurretState`, `LineOfSightState`, `PathAgentState`, plus `IsOnFloor`, `IsMoving`, and `HasTarget`, and drive controllers programmatically via `SimulateControl`, `SetControllerEnabled`, `PathAgentMoveTo`, `PathAgentStop`, `DropDrag`, and `ClearTurretTarget`. `BuiltScene.Snapshot()` and `BuiltScene.Restore(snap)` save and restore all controller states (including `platformer.Controller` timers) atomically as plain-text YAML/JSON-serializable structs (`ControllerSnapshot`, version 1).
 
 ### Input-driven movement
 
-The `eight_direction` component schema is validated by `InputBehaviorComponent("eight_direction")`. Runtime code can use `EightDirectionState`, `EightDirectionConfig` and `StepEightDirection` to apply the same fixed-step movement without duplicating axis quantization. Inputs are normalized, quantized to four or eight directions, accelerated toward `maxSpeed`, and decelerated when released. The state contains only velocity, so it can be saved and restored with the game's own snapshot.
+Runtime Go code that does not use `BuiltScene.Step` can also call `StepEightDirection` directly with `EightDirectionState` and `EightDirectionConfig` to apply the same fixed-step 4- or 8-direction quantization, acceleration, and deceleration.

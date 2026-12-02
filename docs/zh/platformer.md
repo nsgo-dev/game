@@ -34,7 +34,7 @@ loop := &game.Loop{
 
 对于瓦片地图，把 [`tileshape.View`](tileshape.md) 作为 `grid`，把它的 `Slopes()`（或身体附近的 `AppendSlopesIn`）作为 `slopes` 传入：角色就能走过在 Tiled 碰撞编辑器中绘制的斜坡、2:1 与半高瓦片，无需手工放置线段。
 
-`Reset` 清空所有计时，例如重生之后；`SetConfig` 在游戏运行中替换可调参数。
+`Reset` 清空所有计时（例如重生之后），`SetConfig` 在游戏运行中替换可调参数，`Snapshot()` / `Restore(snap)` 则以纯文本 YAML/JSON 可序列化结构（`ControllerSnapshot`）保存与恢复全部内部计时窗口与跳跃状态。
 
 ## 计时
 
@@ -80,4 +80,13 @@ wall_jump_lock: 150ms
 
 `ground_accel` 和 `air_accel` 让水平速度趋向 `move * run_speed`，`ground_decel` 在地面上没有输入时减速；设为 0 会立即达到目标速度。`max_fall_speed: 0` 表示下落速度不设上限。
 
-场景对象可以使用共享的 `platform` 行为模式声明左、右与跳跃动作名称。用 `sceneformat.RegisterInputBehaviorComponents` 注册后由 `sceneformat` 验证；目前还没有运行时步进它，游戏仍需用 `platformer.Controller` 驱动玩家。
+## 场景组件
+
+场景对象可以直接附加内置的 `platform` 组件（`version: 1`），指定可选的 `config` 路径（`.platformer.yaml`，省略时使用 `platformer.DefaultConfig()`）与输入动作名称（`left`、`right`、`jump`）：
+
+```yaml
+components:
+  platform: {version: 1, config: data/player.platformer.yaml, left: move_left, right: move_right, jump: jump}
+```
+
+可通过 `sceneformat.RegisterInputBehaviorComponents` 注册该组件（已默认内置于编辑器检查器、Play-in-Editor 与场景 JSON Schema）。`sceneformat.BuildPhysics` 会在 `PhysicsScene.CharacterBodies2D` 中创建该对象的 `physics.CharacterBody`，`BuiltScene.Step(dt)` 读取 `BuiltScene.Input`（或 `platform.simulateControl`）逐帧步进 `platformer.Controller`，发出 `platform.jumped` 与 `platform.landed` 事件，通过 `BuiltScene.PlatformState` / `BuiltScene.IsOnFloor` 暴露强类型状态，并随 `BuiltScene.Snapshot` / `BuiltScene.Restore` 保存与恢复所有计时器。
