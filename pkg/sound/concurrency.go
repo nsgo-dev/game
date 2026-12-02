@@ -194,6 +194,7 @@ type fadingPlayback struct {
 	volume     float32
 	pan        float32
 	spatial    *Playback3D
+	spatial2D  *Playback2D
 	duckLevel  float32
 	stealLevel float32
 	stopAnim   func()
@@ -204,6 +205,8 @@ func (f *fadingPlayback) effectiveVolume(groupGain float32) float32 {
 	v := f.volume * groupGain * f.duckLevel * f.stealLevel
 	if f.spatial != nil {
 		v *= f.spatial.spatial.Gain
+	} else if f.spatial2D != nil {
+		v *= f.spatial2D.gain
 	}
 	return v
 }
@@ -211,6 +214,9 @@ func (f *fadingPlayback) effectiveVolume(groupGain float32) float32 {
 func (f *fadingPlayback) basePan() float32 {
 	if f.spatial != nil {
 		return f.spatial.spatial.Pan
+	}
+	if f.spatial2D != nil {
+		return f.spatial2D.pan
 	}
 	return f.pan
 }
@@ -800,12 +806,17 @@ func (m *Mixer) stealVoice(v voiceRef, fade time.Duration) {
 		volume:     pb.volume,
 		pan:        pb.pan,
 		spatial:    pb.spatial,
+		spatial2D:  pb.spatial2D,
 		duckLevel:  pb.duckLevel,
 		stealLevel: 1,
 	}
 	if pb.spatial != nil {
 		pb.spatial.fading = f
 		pb.spatial.entry = nil
+	}
+	if pb.spatial2D != nil {
+		pb.spatial2D.fading = f
+		pb.spatial2D.entry = nil
 	}
 	m.fading = append(m.fading, f)
 	m.cx.Run(func() {

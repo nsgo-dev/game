@@ -94,6 +94,8 @@ const (
 	FieldCutsceneAudio    = "cutscene audio"
 	// FieldSkeletalRig is a .skel.yaml rig path referenced by an object's "skeletal" component.
 	FieldSkeletalRig = "skeletal rig"
+	// FieldSound is a sound resource or audio path referenced by an object's sound emitter or "sound" component.
+	FieldSound = "sound"
 	// FieldScreen is a *.screen.yaml fragment path referenced by a *.screen.yaml node.
 	FieldScreen = "screen"
 	// FieldScreenSprite is a sprite image or atlas path referenced by a *.screen.yaml node.
@@ -765,6 +767,7 @@ func (p *Project) prefabRefs(f *File, doc *yaml.Node) {
 	p.ref(f, field(field(doc, "particles"), "file"), FieldParticles)
 	p.ref(f, field(field(doc, "particles"), "effect"), FieldParticles)
 	p.skeletalComponentRef(f, doc)
+	p.soundEmitterRefs(f, doc)
 	for _, l := range items(field(doc, "layers")) {
 		p.tilemapRefs(f, field(l, "tilemap"))
 		p.objectRefs(f, field(l, "objects"), 0)
@@ -1078,6 +1081,7 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 		p.ref(f, field(field(kv[1], "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 		p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, kv[1])
+		p.soundEmitterRefs(f, kv[1])
 	}
 	p.sceneParameterDeclRefs(f, field(doc, "parameters"))
 	for _, l := range items(field(doc, "layers")) {
@@ -1147,6 +1151,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 		p.ref(f, field(field(o, "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 		p.ref(f, field(field(o, "lightProbeGrid"), "data"), FieldLightProbeGrid)
 		p.skeletalComponentRef(f, o)
+		p.soundEmitterRefs(f, o)
 		for _, kv := range pairs(field(o, "overrides")) {
 			if pf := field(kv[1], "prefab"); p.isPrefabFileRef(f.Root, pf) {
 				p.ref(f, pf, FieldPrefab)
@@ -1160,6 +1165,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 			p.ref(f, field(field(kv[1], "reflectionProbe"), "cubemap"), FieldReflectionProbe)
 			p.ref(f, field(field(kv[1], "lightProbeGrid"), "data"), FieldLightProbeGrid)
 			p.skeletalComponentRef(f, kv[1])
+			p.soundEmitterRefs(f, kv[1])
 		}
 		p.objectRefs(f, field(o, "children"), depth+1)
 	}
@@ -1169,6 +1175,13 @@ func (p *Project) skeletalComponentRef(f *File, obj *yaml.Node) {
 	comps := field(obj, "components")
 	skel := field(comps, "skeletal")
 	p.ref(f, field(skel, "rig"), FieldSkeletalRig)
+}
+
+func (p *Project) soundEmitterRefs(f *File, obj *yaml.Node) {
+	p.ref(f, field(field(obj, "sound"), "sound"), FieldSound)
+	comps := field(obj, "components")
+	snd := field(comps, "sound")
+	p.ref(f, field(snd, "sound"), FieldSound)
 }
 
 // screenRefs records fragment screen paths, sprite path references, and localization key usages

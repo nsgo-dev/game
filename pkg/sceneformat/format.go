@@ -495,12 +495,18 @@ type SoundEmitterDoc struct {
 	Autoplay bool `yaml:"autoplay,omitempty"`
 	// Loop repeats the sound until the emitter stops.
 	Loop bool `yaml:"loop,omitempty"`
+	// Near is the distance in world units up to which the emitter plays at full volume; 0 uses the sound resource or listener default.
+	Near float32 `yaml:"near,omitempty" schema:"minimum=0"`
 	// Far is the listener distance in world units beyond which the emitter is culled; 0 sets no limit.
 	Far float32 `yaml:"far,omitempty" schema:"minimum=0"`
 	// FarCutoffHz is the low-pass cutoff in hertz the emitter reaches at Far; 0 applies no distance filter.
 	FarCutoffHz float32 `yaml:"farCutoffHz,omitempty" schema:"minimum=0"`
 	// Doppler shifts the pitch with the emitter's velocity relative to the listener.
 	Doppler bool `yaml:"doppler,omitempty"`
+	// Bus optionally overrides the mixer bus the emitter plays on.
+	Bus string `yaml:"bus,omitempty"`
+	// Volume scales the emitter's playback volume in [0, 1]; 0 uses 1.
+	Volume float32 `yaml:"volume,omitempty" schema:"minimum=0,maximum=1"`
 }
 
 // SoundZoneDoc changes the active bus while the listener is inside an object region.
@@ -511,6 +517,14 @@ type SoundZoneDoc struct {
 	Fade float32 `yaml:"fade,omitempty" schema:"minimum=0"`
 	// ReverbSend is the reverb send amount from 0 to 1 while the listener is inside the zone.
 	ReverbSend float32 `yaml:"reverbSend,omitempty" schema:"minimum=0,maximum=1"`
+	// SendBus optionally names the auxiliary send bus driven by ReverbSend; empty defaults to "reverb".
+	SendBus string `yaml:"sendBus,omitempty"`
+	// Priority resolves overlapping sound zones; higher values win.
+	Priority int `yaml:"priority,omitempty"`
+	// Size is the optional local box extent [width, height, depth] centered on the object; zero uses the object's scale.
+	Size [3]float32 `yaml:"size,omitempty"`
+	// Radius, when positive, shapes the zone as a circle (2D) or sphere (3D) centered on the object instead of a box.
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
 }
 
 // LightmapDoc marks static geometry for baked lightmap sampling.
@@ -1729,11 +1743,20 @@ func validateSound(p []string, where string, o *ObjectDoc) error {
 		if s.Sound == "" || !validFilePath(s.Sound) {
 			return fieldErr(at(p, "sound", "sound"), "sceneformat: %s sound %q must be a slash-separated path relative to the project root", where, s.Sound)
 		}
+		if !isFinite(s.Near) || s.Near < 0 {
+			return fieldErr(at(p, "sound", "near"), "sceneformat: %s sound near %v must be finite and non-negative", where, s.Near)
+		}
 		if !isFinite(s.Far) || s.Far < 0 {
 			return fieldErr(at(p, "sound", "far"), "sceneformat: %s sound far %v must be finite and non-negative", where, s.Far)
 		}
+		if s.Far > 0 && s.Near > s.Far {
+			return fieldErr(at(p, "sound", "near"), "sceneformat: %s sound near %v must not exceed far %v", where, s.Near, s.Far)
+		}
 		if !isFinite(s.FarCutoffHz) || s.FarCutoffHz < 0 {
 			return fieldErr(at(p, "sound", "farCutoffHz"), "sceneformat: %s sound farCutoffHz %v must be finite and non-negative", where, s.FarCutoffHz)
+		}
+		if !isFinite(s.Volume) || s.Volume < 0 || s.Volume > 1 {
+			return fieldErr(at(p, "sound", "volume"), "sceneformat: %s sound volume %v must be in [0, 1]", where, s.Volume)
 		}
 	}
 	if z := o.SoundZone; z != nil {
@@ -1745,6 +1768,14 @@ func validateSound(p []string, where string, o *ObjectDoc) error {
 		}
 		if !isFinite(z.ReverbSend) || z.ReverbSend < 0 || z.ReverbSend > 1 {
 			return fieldErr(at(p, "soundZone", "reverbSend"), "sceneformat: %s soundZone reverbSend %v must be in [0, 1]", where, z.ReverbSend)
+		}
+		if !isFinite(z.Radius) || z.Radius < 0 {
+			return fieldErr(at(p, "soundZone", "radius"), "sceneformat: %s soundZone radius %v must be finite and non-negative", where, z.Radius)
+		}
+		for i, dim := range z.Size {
+			if !isFinite(dim) || dim < 0 {
+				return fieldErr(at(p, "soundZone", "size", strconv.Itoa(i)), "sceneformat: %s soundZone size[%d] %v must be finite and non-negative", where, i, dim)
+			}
 		}
 	}
 	return nil

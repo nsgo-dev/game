@@ -21,6 +21,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/skeletal"
+	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tilemap/tileshape"
@@ -110,6 +111,16 @@ type BuiltScene struct {
 	Signals *Signals
 	// Physics is the PhysicsScene built from this scene by BuildPhysics (set automatically by BuildPhysics), used by built-in motion behaviors such as bullet.bounceOffSolids and move_to.stopOnSolids.
 	Physics *PhysicsScene
+	// SoundEmitters are the 2D sound emitters built from ObjectDoc.Sound and the built-in "sound" component, in document order.
+	SoundEmitters []*SoundEmitter2D
+	// SoundZones is the 2D sound zone router built from ObjectDoc.SoundZone regions, or nil when the scene defines none.
+	SoundZones *sound.ZoneRouter
+	// SoundMixer, when set, receives live 2D listener updates and zone bus crossfade weights during UpdateSounds / Update.
+	SoundMixer *sound.Mixer
+	// SoundSoftware, when set, receives zone reverb send levels during UpdateSounds / Update.
+	SoundSoftware *sound.SoftwareMixer
+	// SoundListener2D, when non-nil, supplies the 2D listener used automatically by Update / UpdateWithViews.
+	SoundListener2D *sound.Listener2D
 
 	// DrawAllTiles makes Draw draw every tile of the layers' maps (BuiltLayer.Map). By default Draw culls them to the scene's view, its virtual viewport through the camera, which a view that shows more of the world, such as an editor's panned past the camera, sets it to avoid.
 	DrawAllTiles bool
@@ -248,6 +259,8 @@ type BuiltObject struct {
 	Emitter *particles.Emitter
 	// Effect is the live effect player built from Doc.Particles.Effect, or nil when the object has none. BuiltScene.Update steps it and BuiltScene.Draw draws it at the object's world transform; BuiltObject.Sync and BuiltScene.SetParticleQuality keep its placement and quality current.
 	Effect *particles.EffectPlayer
+	// SoundEmitter is the live 2D sound emitter built from Doc.Sound or the built-in "sound" component, or nil when the object has none.
+	SoundEmitter *SoundEmitter2D
 	// Parent is the object this one is a child of, or nil for a top-level object.
 	Parent *BuiltObject
 	// Children are the object's built children in document order.
@@ -525,6 +538,15 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	}
 	built.behaviors = behaviors
 	built.behaviorByID = behaviorByID
+
+	soundEmitters, err := extractBuiltSoundEmitters2D(built, resolver)
+	if err != nil {
+		return nil, err
+	}
+	built.SoundEmitters = soundEmitters
+	if zones := ExtractSoundZones2D(doc); len(zones) > 0 {
+		built.SoundZones = sound.NewZoneRouter("", zones...)
+	}
 
 	return built, nil
 }
@@ -1272,6 +1294,18 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 				bo.Skeleton.Update(dt)
 			}
 		}
+	}
+	if len(s.SoundEmitters) > 0 || s.SoundZones != nil {
+		var l sound.Listener2D
+		switch {
+		case s.SoundListener2D != nil:
+			l = *s.SoundListener2D
+		case s.Camera != nil:
+			l = sound.Listener2D{Position: math2d.V2(s.Camera.X, s.Camera.Y), Rotation: s.Camera.Rotation}
+		case s.SoundMixer != nil:
+			l = s.SoundMixer.Listener2D()
+		}
+		s.UpdateSounds(l, dt)
 	}
 }
 

@@ -2185,6 +2185,12 @@
           "description": "Loop repeats the sound until the emitter stops.",
           "type": "boolean"
         },
+        "near": {
+          "description": "Near is the distance in world units up to which the emitter plays at full volume; 0 uses the sound resource or listener default.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
         "far": {
           "description": "Far is the listener distance in world units beyond which the emitter is culled; 0 sets no limit.",
           "type": "number",
@@ -2200,6 +2206,16 @@
         "doppler": {
           "description": "Doppler shifts the pitch with the emitter's velocity relative to the listener.",
           "type": "boolean"
+        },
+        "bus": {
+          "description": "Bus optionally overrides the mixer bus the emitter plays on.",
+          "type": "string"
+        },
+        "volume": {
+          "description": "Volume scales the emitter's playback volume in [0, 1]; 0 uses 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": false
@@ -2223,6 +2239,31 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "sendBus": {
+          "description": "SendBus optionally names the auxiliary send bus driven by ReverbSend; empty defaults to \"reverb\".",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Priority resolves overlapping sound zones; higher values win.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "size": {
+          "description": "Size is the optional local box extent [width, height, depth] centered on the object; zero uses the object's scale.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "radius": {
+          "description": "Radius, when positive, shapes the zone as a circle (2D) or sphere (3D) centered on the object instead of a box.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         }
       },
       "additionalProperties": false

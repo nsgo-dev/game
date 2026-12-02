@@ -645,6 +645,14 @@ func (n *Node) Attached(socket string) []*Node {
 	return sock.Children()
 }
 
+// Canonical Node attachment keys for scene-built audio components.
+const (
+	// AttachmentSoundEmitter is the Node attachment key under which scene builders store a 3D sound emitter.
+	AttachmentSoundEmitter = "sound_emitter"
+	// AttachmentSoundZone is the Node attachment key under which scene builders store a 3D sound zone.
+	AttachmentSoundZone = "sound_zone"
+)
+
 // SetAttachment stores an arbitrary named attachment value (such as a mesh,
 // light, audio emitter, or gameplay component) on n.
 func (n *Node) SetAttachment(key string, value any) {

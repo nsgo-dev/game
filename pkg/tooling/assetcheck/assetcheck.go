@@ -43,6 +43,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
@@ -144,6 +145,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		materials:       make(map[string]bool),
 		clips:           make(map[string]*clipCacheEntry),
 		statesDocs:      make(map[string]*animclip.StateMachineDoc),
+		soundDocs:       make(map[string]*resource.Sound),
 		particles:       make(map[string]*particles.Config),
 		effects:         make(map[string]*particles.Effect),
 		hdrs:            make(map[string]bool),
@@ -329,6 +331,8 @@ type checker struct {
 	clips map[string]*clipCacheEntry
 	// statesDocs caches parsed *.states.yaml files (nil when invalid).
 	statesDocs map[string]*animclip.StateMachineDoc
+	// soundDocs caches parsed *.sound.yaml resource files (nil when invalid).
+	soundDocs map[string]*resource.Sound
 	// particles caches each particle emitter file checked, nil for one that did not parse.
 	particles map[string]*particles.Config
 	// effects caches each particle effect file checked, nil for one that did not parse.

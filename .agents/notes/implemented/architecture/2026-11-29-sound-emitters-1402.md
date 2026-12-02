@@ -17,4 +17,4 @@ Scenes had no text representation for placed ambient emitters, listener distance
 
 ## Consequences
 
-Scene tools can validate and move sound emitter references. Runtime playback handles, live pan/Doppler and zone routing remain follow-up work.
+Scene tools can validate and move sound emitter references. Runtime playback handles, live pan/Doppler, distance low-pass, registered `components.sound`, voice culling, and zone routing are documented in [sound-emitters-pan-doppler-zones-1402](../feature/2026-12-02-sound-emitters-pan-doppler-zones-1402.md).

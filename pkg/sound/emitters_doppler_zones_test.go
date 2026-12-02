@@ -1,0 +1,506 @@
+package sound_test
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/nsgo/audio"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestPlayback3DLivePanFollowsMovingSourceAndListener(t *testing.T) {
+	m := startMixed(t)
+	l := sound.Listener3D{
+		Position: sound.V3(0, 0, 0),
+		Forward:  sound.V3(0, 0, -1),
+		Up:       sound.V3(0, 1, 0),
+		Near:     2,
+		Far:      50,
+	}
+	m.mixer.SetListener3D(l)
+
+	pb := m.click.Play3D(sound.V3(-10, 0, 0), audio.Voice{Loop: true}, sound.Spatial3DOptions{})
+	if !pb.Playing() {
+		t.Fatal("Play3D did not start")
+	}
+	ap := m.playbacks()[0]
+	if !near(ap.Pan, -1) {
+		t.Fatalf("initial backend pan = %v, want -1", ap.Pan)
+	}
+
+	// Move source across the listener from left to right.
+	pb.SetPosition(sound.V3(0, 0, -10))
+	m.app.Settle()
+	if !near(ap.Pan, 0) {
+		t.Fatalf("centered backend pan = %v, want 0", ap.Pan)
+	}
+
+	pb.SetPosition(sound.V3(10, 0, 0))
+	m.app.Settle()
+	if !near(ap.Pan, 1) {
+		t.Fatalf("right backend pan = %v, want 1", ap.Pan)
+	}
+
+	// Turn listener 180 degrees (facing +Z): source at +X is now on the listener's LEFT!
+	l.Forward = sound.V3(0, 0, 1)
+	m.mixer.SetListener3D(l)
+	m.app.Settle()
+	if !near(ap.Pan, -1) {
+		t.Fatalf("after turning listener around, backend pan = %v, want -1", ap.Pan)
+	}
+
+	// Mono mode centers live pan; disabling mono restores spatial pan.
+	m.mixer.SetMono(true)
+	m.app.Settle()
+	if !near(ap.Pan, 0) {
+		t.Fatalf("with mono enabled, backend pan = %v, want 0", ap.Pan)
+	}
+	m.mixer.SetMono(false)
+	m.app.Settle()
+	if !near(ap.Pan, -1) {
+		t.Fatalf("with mono disabled, backend pan = %v, want -1", ap.Pan)
+	}
+
+	pb.Stop()
+	m.app.Settle()
+	if !pb.Ended() {
+		t.Fatal("expected Playback3D to be ended after Stop")
+	}
+}
+
+func TestPlayback2DLivePanVolumeAndSetListener2D(t *testing.T) {
+	m := startMixed(t)
+	l := sound.Listener2D{
+		Position: math2d.V2(0, 0),
+		Near:     10,
+		Far:      100,
+		PanWidth: 50,
+	}
+	m.mixer.SetListener2D(l)
+
+	pb := m.click.Play2D(l, math2d.V2(-50, 0), audio.Voice{Loop: true})
+	if !pb.Playing() {
+		t.Fatal("Play2D did not start")
+	}
+	ap := m.playbacks()[0]
+	if !near(ap.Pan, -1) {
+		t.Fatalf("initial 2D backend pan = %v, want -1", ap.Pan)
+	}
+	initialVol := ap.Volume
+
+	// Move source to the right and closer.
+	pb.SetPosition(math2d.V2(25, 0))
+	m.app.Settle()
+	if !near(ap.Pan, 0.5) {
+		t.Fatalf("moved 2D backend pan = %v, want 0.5", ap.Pan)
+	}
+	if !(ap.Volume > initialVol) {
+		t.Fatalf("closer 2D volume %v should exceed initial volume %v", ap.Volume, initialVol)
+	}
+
+	// Move listener past source to x=75 so source is now 50 units to the left.
+	l.Position = math2d.V2(75, 0)
+	m.mixer.SetListener2D(l)
+	m.app.Settle()
+	if !near(ap.Pan, -1) {
+		t.Fatalf("after SetListener2D, backend pan = %v, want -1", ap.Pan)
+	}
+
+	// Beyond Far returns an ended Playback2D holding no voice.
+	silent := m.click.Play2D(l, math2d.V2(500, 0), audio.Voice{})
+	if !silent.Ended() || silent.Playing() {
+		t.Fatal("Play2D beyond Far should return an ended Playback2D")
+	}
+	if len(m.playbacks()) != 1 {
+		t.Fatalf("beyond-Far Play2D started a backend voice: count=%d", len(m.playbacks()))
+	}
+
+	// Cue.Play2D works and refreshes on SetListener2D.
+	cue := sound.NewCue(3, sound.CueOptions{
+		Clips:     []sound.Clip{sound.EffectClip(m.click)},
+		PitchMin:  1.1,
+		PitchMax:  1.1,
+		VolumeMin: 0.8,
+		VolumeMax: 0.8,
+	})
+	pick, cpb := cue.Play2D(l, math2d.V2(75, 0))
+	if !pick.Valid() || !cpb.Playing() {
+		t.Fatalf("Cue.Play2D failed: pick=%+v playing=%v", pick, cpb.Playing())
+	}
+
+	pb.Stop()
+	cpb.Stop()
+	m.app.Settle()
+	if !pb.Ended() || !cpb.Ended() {
+		t.Fatal("expected stopped Playback2Ds to be ended")
+	}
+
+	// Nil safety.
+	var nilPB *sound.Playback2D
+	if !nilPB.Ended() || nilPB.Playing() || nilPB.Gain() != 0 || nilPB.Pan() != 0 || nilPB.Rate() != 0 || nilPB.CutoffHz() != 0 {
+		t.Fatal("nil Playback2D returned unexpected state")
+	}
+	nilPB.SetPosition(math2d.V2(1, 2))
+	nilPB.SetVelocity(math2d.V2(3, 4))
+	nilPB.SetDoppler(true)
+	nilPB.SetFarCutoffHz(500)
+	nilPB.SetRate(1.2)
+	nilPB.Stop()
+}
+
+func TestDoppler3DApproachingRecedingClampingAndOptIn(t *testing.T) {
+	m := startMixed(t)
+	l := sound.Listener3D{
+		Position: sound.V3(0, 0, 0),
+		Forward:  sound.V3(0, 0, -1),
+		Up:       sound.V3(0, 1, 0),
+		Near:     1,
+		Far:      200,
+	}
+	m.mixer.SetListener3D(l)
+
+	// Opt-in Doppler enabled: source at +50 on X moving toward listener at -100 m/s.
+	pb := m.click.Play3D(sound.V3(50, 0, 0), audio.Voice{Loop: true}, sound.Spatial3DOptions{
+		Doppler:  true,
+		Velocity: sound.V3(-100, 0, 0),
+	})
+	if !pb.Playing() {
+		t.Fatal("Play3D with Doppler did not start")
+	}
+	ap := m.playbacks()[0]
+	wantApproach := float32(343.0 / (343.0 - 100.0))
+	if !(ap.Rate > 1.3) || !near(ap.Rate, wantApproach) {
+		t.Fatalf("approaching Doppler rate = %v, want %v (> 1)", ap.Rate, wantApproach)
+	}
+
+	// Source passes listener and recedes at +100 m/s.
+	pb.SetVelocity(sound.V3(100, 0, 0))
+	m.app.Settle()
+	wantRecede := float32(343.0 / (343.0 + 100.0))
+	if !(ap.Rate < 0.9) || !near(ap.Rate, wantRecede) {
+		t.Fatalf("receding Doppler rate = %v, want %v (< 1)", ap.Rate, wantRecede)
+	}
+
+	// Listener matches source velocity (+100 m/s): relative Doppler is 1.0.
+	l.Velocity = sound.V3(100, 0, 0)
+	m.mixer.SetListener3D(l)
+	m.app.Settle()
+	if !near(ap.Rate, 1.0) {
+		t.Fatalf("co-moving Doppler rate = %v, want 1.0", ap.Rate)
+	}
+
+	// Supersonic approaching velocity clamps safely to MaxDopplerRatio (2.0), never NaN/Inf/negative.
+	l.Velocity = sound.Vec3{}
+	m.mixer.SetListener3D(l)
+	pb.SetVelocity(sound.V3(-1000, 0, 0))
+	m.app.Settle()
+	if !near(ap.Rate, sound.MaxDopplerRatio) {
+		t.Fatalf("supersonic approaching rate = %v, want %v", ap.Rate, sound.MaxDopplerRatio)
+	}
+
+	// Supersonic receding velocity clamps safely to MinDopplerRatio (0.5).
+	pb.SetVelocity(sound.V3(5000, 0, 0))
+	m.app.Settle()
+	if !near(ap.Rate, sound.MinDopplerRatio) {
+		t.Fatalf("supersonic receding rate = %v, want %v", ap.Rate, sound.MinDopplerRatio)
+	}
+
+	// NaN velocity falls back safely to 1.0.
+	pb.SetVelocity(sound.V3(float32(math.NaN()), 0, 0))
+	m.app.Settle()
+	if !near(ap.Rate, 1.0) {
+		t.Fatalf("NaN velocity rate = %v, want 1.0", ap.Rate)
+	}
+
+	// Opt-in disabled (Doppler: false): velocity changes never alter playback rate.
+	pbNoDoppler := m.click.Play3D(sound.V3(50, 0, 0), audio.Voice{Loop: true, Rate: 1.0}, sound.Spatial3DOptions{
+		Doppler:  false,
+		Velocity: sound.V3(-150, 0, 0),
+	})
+	apNo := m.playbacks()[1]
+	if !near(apNo.Rate, 1.0) {
+		t.Fatalf("disabled Doppler initial rate = %v, want 1.0", apNo.Rate)
+	}
+	pbNoDoppler.SetVelocity(sound.V3(-250, 0, 0))
+	m.app.Settle()
+	if !near(apNo.Rate, 1.0) {
+		t.Fatalf("disabled Doppler updated rate = %v, want 1.0", apNo.Rate)
+	}
+
+	pb.Stop()
+	pbNoDoppler.Stop()
+}
+
+func TestDoppler2DApproachingRecedingAndOptIn(t *testing.T) {
+	m := startMixed(t)
+	l := sound.Listener2D{
+		Position: math2d.V2(0, 0),
+		Near:     5,
+		Far:      200,
+	}
+	m.mixer.SetListener2D(l)
+
+	pb := m.click.Play2DOptions(l, math2d.V2(40, 0), audio.Voice{Loop: true}, sound.Spatial2DOptions{
+		Doppler:  true,
+		Velocity: math2d.V2(-80, 0),
+	}, sound.PlayOptions{})
+	if !pb.Playing() {
+		t.Fatal("Play2DOptions with Doppler did not start")
+	}
+	ap := m.playbacks()[0]
+	if !(ap.Rate > 1.2) {
+		t.Fatalf("2D approaching Doppler rate = %v, want > 1.2", ap.Rate)
+	}
+	pb.SetVelocity(math2d.V2(80, 0))
+	m.app.Settle()
+	if !(ap.Rate < 0.85) {
+		t.Fatalf("2D receding Doppler rate = %v, want < 0.85", ap.Rate)
+	}
+
+	// Turning Doppler off restores base rate 1.0.
+	pb.SetDoppler(false)
+	m.app.Settle()
+	if !near(ap.Rate, 1.0) {
+		t.Fatalf("after SetDoppler(false), rate = %v, want 1.0", ap.Rate)
+	}
+	pb.Stop()
+}
+
+func TestDistanceCutoffHzAndSoftwareVoiceLowPass(t *testing.T) {
+	// DistanceCutoffHz interpolation and clamping checks.
+	if got := sound.DistanceCutoffHz(5, 10, 100, 600); got != 0 {
+		t.Fatalf("within near: DistanceCutoffHz = %v, want 0 (bypass)", got)
+	}
+	mid := sound.DistanceCutoffHz(55, 10, 100, 500)
+	if !(mid > 500 && mid < 20000) {
+		t.Fatalf("mid-distance cutoff = %v, want strictly between 500 and 20000", mid)
+	}
+	if got := sound.DistanceCutoffHz(100, 10, 100, 500); !near(got, 500) {
+		t.Fatalf("at far: DistanceCutoffHz = %v, want 500", got)
+	}
+	if got := sound.DistanceCutoffHz(150, 10, 100, 500); !near(got, 500) {
+		t.Fatalf("beyond far: DistanceCutoffHz = %v, want 500", got)
+	}
+	if got := sound.DistanceCutoffHz(50, 10, 100, 0); got != 0 {
+		t.Fatalf("disabled farCutoffHz: DistanceCutoffHz = %v, want 0", got)
+	}
+
+	// SoftwareMixer + SoftwareVoice distance low-pass attenuates high frequencies cleanly.
+	const sampleRate = 48000
+	const frames = 2048
+	makeStereoSine := func(freqHz float64) []float32 {
+		buf := make([]float32, frames*2)
+		for i := range frames {
+			s := float32(math.Sin(2 * math.Pi * freqHz * float64(i) / sampleRate))
+			buf[i*2] = s
+			buf[i*2+1] = s
+		}
+		return buf
+	}
+	rms := func(buf []float32) float64 {
+		// Skip initial filter transient (first quarter).
+		start := len(buf) / 4
+		var sum float64
+		for _, v := range buf[start:] {
+			sum += float64(v) * float64(v)
+		}
+		return math.Sqrt(sum / float64(len(buf)-start))
+	}
+
+	sw := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: sampleRate, Channels: 2})
+	hiSrc := makeStereoSine(6000)
+	loSrc := makeStereoSine(150)
+
+	// Near: cutoff = 0 (bypassed).
+	nearVoice := sw.NewVoice()
+	nearVoice.SetCutoffHz(sound.DistanceCutoffHz(5, 10, 100, 500))
+	nearHi := make([]float32, len(hiSrc))
+	sw.MixVoice(nearHi, hiSrc, "sfx", nearVoice)
+
+	// Far: cutoff = 500 Hz.
+	farVoice := sw.NewVoice()
+	farVoice.SetCutoffHz(sound.DistanceCutoffHz(100, 10, 100, 500))
+	farHi := make([]float32, len(hiSrc))
+	sw.MixVoice(farHi, hiSrc, "sfx", farVoice)
+
+	farVoice.Reset()
+	farLo := make([]float32, len(loSrc))
+	sw.MixVoice(farLo, loSrc, "sfx", farVoice)
+
+	nearHiRMS := rms(nearHi)
+	farHiRMS := rms(farHi)
+	farLoRMS := rms(farLo)
+	if !(farHiRMS < nearHiRMS*0.15) {
+		t.Fatalf("6 kHz far RMS %v was not attenuated strongly vs near RMS %v", farHiRMS, nearHiRMS)
+	}
+	if !(farLoRMS > 0.6) {
+		t.Fatalf("150 Hz low-frequency signal should pass 500 Hz low-pass cleanly, got RMS %v", farLoRMS)
+	}
+
+	// Zero heap allocations per block in steady state.
+	block := make([]float32, 256*2)
+	dst := make([]float32, 256*2)
+	sw.MixVoice(dst, block, "sfx", farVoice) // warm up scratch buffers
+	allocs := testing.AllocsPerRun(50, func() {
+		clear(dst)
+		sw.MixVoice(dst, block, "sfx", farVoice)
+	})
+	if allocs != 0 {
+		t.Fatalf("MixVoice allocated %v times per block, want 0", allocs)
+	}
+}
+
+func TestZoneRouterEnterExitFadeMixerAndSoftwareReverbSend(t *testing.T) {
+	var mixer *sound.Mixer
+	var outdoorFX, caveFX *sound.Effect
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mixer = sound.NewMixer(cx, "zone_sound")
+		audio.LoadSound(cx, audio.Source{URI: clickURI}, func(s *audio.Sound, err error) {
+			if err != nil {
+				t.Errorf("load sound: %v", err)
+				return
+			}
+			outdoorFX = mixer.Effect(s, "outdoor", 4)
+			caveFX = mixer.Effect(s, "cave", 4)
+		})
+		return core.View{}
+	}, nsgotest.Environment(playsAudio), func(a *nsgotest.App) {
+		a.AudioDurations = map[string]time.Duration{clickURI: time.Second}
+	})
+	if outdoorFX == nil || caveFX == nil {
+		t.Fatal("zone effects did not load")
+	}
+
+	caveShape := sound.BoxZone{Min: sound.V3(10, -5, -5), Max: sound.V3(30, 5, 5)}
+	zones := mixer.SetZones("outdoor",
+		sound.Zone{
+			Name:       "cave",
+			Shape:      caveShape,
+			Bus:        "cave",
+			ReverbSend: 0.8,
+			Fade:       400 * time.Millisecond,
+			Priority:   1,
+		},
+		sound.Zone{
+			Name:       "inner_sanctum",
+			Shape:      sound.SphereZone{Center: sound.V3(20, 0, 0), Radius: 3},
+			Bus:        "sanctum",
+			ReverbSend: 1.0,
+			Fade:       200 * time.Millisecond,
+			Priority:   5,
+		},
+	)
+
+	// Verify starting outside cave: outdoor weight 1, cave weight 0, reverb send 0.
+	if zones.ActiveBus() != "outdoor" || !near(zones.BusWeight("outdoor"), 1) || !near(zones.BusWeight("cave"), 0) || !near(zones.SendAmount(""), 0) {
+		t.Fatalf("initial zone state unexpected: bus=%q outdoor=%v cave=%v send=%v",
+			zones.ActiveBus(), zones.BusWeight("outdoor"), zones.BusWeight("cave"), zones.SendAmount(""))
+	}
+
+	// Start looping effects on both buses.
+	outdoorFX.Play(audio.Voice{Loop: true, Volume: 1})
+	caveFX.Play(audio.Voice{Loop: true, Volume: 1})
+	app.Settle()
+	pbs := app.Sounds[0].Playbacks
+	if len(pbs) != 2 {
+		t.Fatalf("expected 2 playbacks, got %d", len(pbs))
+	}
+	pbOut, pbCave := pbs[0], pbs[1]
+	if !near(pbOut.Volume, 1) || !near(pbCave.Volume, 0) {
+		t.Fatalf("initial volumes outdoor=%v cave=%v, want 1, 0", pbOut.Volume, pbCave.Volume)
+	}
+
+	// Step halfway into cave (200ms of 400ms fade).
+	if active := mixer.StepZones3D(sound.V3(12, 0, 0), 200*time.Millisecond); active != "cave" {
+		t.Fatalf("active bus = %q, want cave", active)
+	}
+	app.Settle()
+	if !near(zones.BusWeight("outdoor"), 0.5) || !near(zones.BusWeight("cave"), 0.5) || !near(zones.SendAmount("reverb"), 0.4) {
+		t.Fatalf("mid-fade weights outdoor=%v cave=%v send=%v, want 0.5, 0.5, 0.4",
+			zones.BusWeight("outdoor"), zones.BusWeight("cave"), zones.SendAmount("reverb"))
+	}
+	if !near(pbOut.Volume, 0.5) || !near(pbCave.Volume, 0.5) {
+		t.Fatalf("mid-fade playback volumes outdoor=%v cave=%v, want 0.5, 0.5", pbOut.Volume, pbCave.Volume)
+	}
+
+	// Complete enter fade (another 200ms).
+	mixer.StepZones3D(sound.V3(12, 0, 0), 200*time.Millisecond)
+	app.Settle()
+	if !near(pbOut.Volume, 0) || !near(pbCave.Volume, 1) || !near(zones.SendAmount("reverb"), 0.8) {
+		t.Fatalf("full-in state outdoor=%v cave=%v send=%v, want 0, 1, 0.8",
+			pbOut.Volume, pbCave.Volume, zones.SendAmount("reverb"))
+	}
+
+	// Verify persisted storage volumes were NOT clobbered by zone fades.
+	if !near(mixer.Volume("outdoor"), 1) || !near(mixer.Volume("cave"), 1) {
+		t.Fatalf("zone fades modified persisted volumes: outdoor=%v cave=%v", mixer.Volume("outdoor"), mixer.Volume("cave"))
+	}
+
+	// Overlapping higher-priority zone inside cave wins.
+	if active := mixer.StepZones3D(sound.V3(20, 0, 0), 200*time.Millisecond); active != "sanctum" {
+		t.Fatalf("overlapping higher-priority zone active = %q, want sanctum", active)
+	}
+
+	// SoftwareMixer reverb send receives wet tail when inside cave and dry-only when outside.
+	sw := sound.NewSoftwareMixer(sound.SoftwareOptions{SampleRate: 48000, Channels: 2})
+	sw.SetBusEffects("reverb", sound.EffectChain{sound.Reverb(0.7, 0.3, 1.0)})
+
+	// Return to cave then exit to outdoor over 400ms.
+	mixer.StepZones3D(sound.V3(12, 0, 0), 400*time.Millisecond)
+	zones.ApplySoftware(sw, "cave")
+	if !near(sw.BusSend("cave", "reverb"), 0.8) {
+		t.Fatalf("SoftwareMixer cave->reverb send = %v, want 0.8", sw.BusSend("cave", "reverb"))
+	}
+
+	// Feed impulse followed by silence: reverb tail should be audible!
+	impulse := make([]float32, 512*2)
+	impulse[0], impulse[1] = 1, 1
+	silence := make([]float32, 2048*2)
+	wetOut := make([]float32, len(impulse))
+	sw.Mix(wetOut, impulse, "cave")
+	tail := make([]float32, len(silence))
+	sw.Mix(tail, silence, "cave")
+	var tailEnergy float64
+	for _, s := range tail {
+		tailEnergy += float64(s) * float64(s)
+	}
+	if !(tailEnergy > 1e-4) {
+		t.Fatalf("expected audible reverb tail from cave send, got energy=%v", tailEnergy)
+	}
+
+	// Exit cave halfway (200ms) then completely (another 200ms).
+	if active := mixer.StepZones3D(sound.V3(-10, 0, 0), 200*time.Millisecond); active != "outdoor" {
+		t.Fatalf("exiting cave active bus = %q, want outdoor", active)
+	}
+	app.Settle()
+	if !near(pbOut.Volume, 0.5) || !near(pbCave.Volume, 0.5) {
+		t.Fatalf("mid-exit playback volumes outdoor=%v cave=%v, want 0.5, 0.5", pbOut.Volume, pbCave.Volume)
+	}
+	mixer.StepZones3D(sound.V3(-10, 0, 0), 200*time.Millisecond)
+	app.Settle()
+	if !near(pbOut.Volume, 1) || !near(pbCave.Volume, 0) || !near(zones.SendAmount("reverb"), 0) {
+		t.Fatalf("post-exit state outdoor=%v cave=%v send=%v, want 1, 0, 0",
+			pbOut.Volume, pbCave.Volume, zones.SendAmount("reverb"))
+	}
+	zones.ApplySoftware(sw, "cave")
+	if sw.BusSend("cave", "reverb") != 0 {
+		t.Fatalf("expected cave->reverb send 0 after exit, got %v", sw.BusSend("cave", "reverb"))
+	}
+
+	// 2D zone shapes and NaN safety.
+	rect := sound.RectZone{X: 0, Y: 0, Width: 100, Height: 50}
+	circle := sound.CircleZone{Center: math2d.V2(50, 25), Radius: 10}
+	if !rect.Contains2D(math2d.V2(50, 25)) || rect.Contains2D(math2d.V2(float32(math.NaN()), 25)) {
+		t.Fatal("RectZone.Contains2D failed")
+	}
+	if !circle.Contains2D(math2d.V2(55, 25)) || circle.Contains2D(math2d.V2(70, 25)) || circle.Contains2D(math2d.V2(float32(math.NaN()), 25)) {
+		t.Fatal("CircleZone.Contains2D failed")
+	}
+	if caveShape.Contains3D(sound.V3(float32(math.NaN()), 0, 0)) {
+		t.Fatal("BoxZone accepted NaN")
+	}
+}

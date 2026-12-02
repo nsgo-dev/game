@@ -287,6 +287,41 @@ objects:
 
 `sceneformat.Build` builds a live `particles.EffectPlayer` on `BuiltObject.Effect`, applies the parameters in name order, and starts it at the object's world position; `BuiltScene.Update` steps it and `BuiltScene.Draw` draws it in Z order, and `BuiltObject.Sync` follows a moved object. `BuiltScene.SetParticleQuality` passes the game's current quality level to every built player, so each emitter's `minQuality` decides whether it plays. A parameter a scene sets that the effect does not declare, a missing file-backed emitter, and an atlas missing a frame are all problems `game check` reports.
 
+## Sound emitters and sound zones in scene files
+
+Objects in 2D and 3D YAML scenes can place ambient or moving sound emitters via the built-in `sound` component (`sceneformat.RegisterSoundComponent`) or the `sound` object field, and define spatial audio bus regions via `soundZone`:
+
+```yaml
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 120
+        y: 40
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 800
+            doppler: true
+      - id: cave
+        x: 500
+        y: 0
+        soundZone:
+          bus: cave
+          fade: 0.5
+          reverbSend: 0.8
+          radius: 120
+```
+
+- **2D runtime**: implement `sceneformat.SoundResolver` (such as `sceneformat.SoundMap`) on the resolver passed to `sceneformat.Build` (or call `BuiltScene.BindSounds`). `BuiltScene.SoundEmitters` holds the live `*sceneformat.SoundEmitter2D` handles and `BuiltScene.SoundZones` holds the `*sound.ZoneRouter`. Call `BuiltScene.UpdateSounds(listener, dt)` (or set `BuiltScene.SoundMixer` / `SoundListener2D` and call `BuiltScene.Update(dt)`) each tick.
+- **3D runtime**: after `sceneformat.BuildNodes3D`, call `sceneformat.BuildSoundEmitters3D(doc, nodes, resolver)` to build a `*sceneformat.SoundScene3D` and attach each `*sceneformat.SoundEmitter3D` to its `*scene3d.Node` under `scene3d.AttachmentSoundEmitter` (and zones under `scene3d.AttachmentSoundZone`). Calling `SoundScene3D.Update(listener3D, dt)` tracks moving 3D nodes, live pan, Doppler velocity, distance cutoff, and 3D zones.
+- **Distance culling**: emitters outside `far` immediately stop their playback and hold zero active voices, restarting automatically when the listener returns within range.
+- **Validation and refactoring**: `go tool game check` (`assetcheck`) verifies every emitter's `sound` path exists and parses `.sound.yaml` resources with exact file and line diagnostics, and `refs.PlanMove` rewrites emitter paths when sound files are moved.
+
 ## On-screen notifiers in scene files
 
 An object's built-in `on_screen` component watches a rectangle in the object's local space against the camera views and reports when it enters or leaves the screen:

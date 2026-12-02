@@ -287,6 +287,41 @@ objects:
 
 `sceneformat.Build` 在 `BuiltObject.Effect` 上构建活动的 `particles.EffectPlayer`，按名称顺序应用参数，并在对象的世界位置启动；`BuiltScene.Update` 步进它，`BuiltScene.Draw` 按 Z 顺序绘制它，`BuiltObject.Sync` 跟随移动的对象。`BuiltScene.SetParticleQuality` 把游戏当前的画质等级传给每个已构建的播放器，由每个发射器的 `minQuality` 决定是否播放。场景设置了效果未声明的参数、缺失的以文件引用的发射器，以及图集缺少帧，都会被 `game check` 报告。
 
+## 场景文件中的声音发射器与声音区域
+
+2D 与 3D YAML 场景中的对象可以通过内置的 `sound` 组件（`sceneformat.RegisterSoundComponent`）或 `sound` 字段放置环境或移动声源，也可以通过 `soundZone` 定义空间音频总线区域：
+
+```yaml
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 120
+        y: 40
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 800
+            doppler: true
+      - id: cave
+        x: 500
+        y: 0
+        soundZone:
+          bus: cave
+          fade: 0.5
+          reverbSend: 0.8
+          radius: 120
+```
+
+- **2D 运行时**：在传给 `sceneformat.Build` 的解析器上实现 `sceneformat.SoundResolver`（例如 `sceneformat.SoundMap`），或在构建后调用 `BuiltScene.BindSounds`。`BuiltScene.SoundEmitters` 保存实时 `*sceneformat.SoundEmitter2D` 句柄，`BuiltScene.SoundZones` 保存 `*sound.ZoneRouter`。每帧调用 `BuiltScene.UpdateSounds(listener, dt)`（或设置 `BuiltScene.SoundMixer` / `SoundListener2D` 后调用 `BuiltScene.Update(dt)`）。
+- **3D 运行时**：在 `sceneformat.BuildNodes3D` 之后调用 `sceneformat.BuildSoundEmitters3D(doc, nodes, resolver)` 构建 `*sceneformat.SoundScene3D`，并将每个 `*sceneformat.SoundEmitter3D` 以 `scene3d.AttachmentSoundEmitter` 键挂载到对应 `*scene3d.Node` 上（区域以 `scene3d.AttachmentSoundZone` 挂载）。调用 `SoundScene3D.Update(listener3D, dt)` 即可同步移动的 3D 节点、实时声像、多普勒速度、距离低通与 3D 声音区域。
+- **距离剔除**：超出 `far` 距离的发射器会立即停止播放并释放全部发声槽（零活跃发声），待听者重新回到范围内时自动重启循环播放。
+- **校验与重命名**：`go tool game check`（`assetcheck`）会校验每个发射器的 `sound` 路径存在并解析 `.sound.yaml` 资源，按精确文件与行号报错；移动音频文件时 `refs.PlanMove` 会自动重写场景中的发射器路径。
+
 ## 场景文件中的在屏通知器
 
 对象的内置 `on_screen` 组件会以相机视野为参照，监视对象局部空间中的一个矩形，并在它进入或离开画面时发出通知：

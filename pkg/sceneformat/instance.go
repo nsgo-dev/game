@@ -725,6 +725,7 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 	}
 
 	s.removeObjectLights2D(id)
+	s.removeSoundEmitter(bo)
 
 	// Remove any connections referencing id from s.Doc.Connections in place.
 	if s.Doc != nil && len(s.Doc.Connections) > 0 {

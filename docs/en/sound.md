@@ -148,12 +148,11 @@ hit.PlayAt(listener, math2d.V2(enemy.X, enemy.Y), audio.Voice{Volume: 0.9})
 - `Position` and `Rotation` follow the camera, such as `tilemap.Camera`'s `X`, `Y` and `Rotation`, so left and right are the view's even when the camera turns. Distances are in world units; the camera's zoom does not change them.
 - `Gain(pos)` is `1` within `Near`, `0` at `Far` and beyond, and falls between them by `Rolloff`: `RolloffLinear` (the default) in a straight line, `RolloffInverse` as `Near / distance` rescaled to reach `0` at `Far`, and `RolloffExponential` as `(Near / distance)^2` rescaled to reach `0` at `Far`. A `Far` that is not greater than `Near`, infinite or `NaN` turns attenuation off.
 - `Pan(pos)` is the effect's offset across the view divided by `PanWidth`, clamped to `[-1, 1]`; a `PanWidth` of `0` takes `Far`. An effect straight above or below the camera plays centered.
-- `PlayAt(l, pos, v)` plays with `v.Volume * l.Gain(pos)`, then the group and master volumes as `Play` does, and `v.Pan` replaced by `l.Pan(pos)`. It returns `false` and plays nothing beyond `Far`, so silent effects never take a voice or count against `Limit`.
-- `Cue.PlayAt(l, pos)` picks the cue's next variant as `Play` does and plays it through its effect's `PlayAt`, at the variant's volume and pitch, so randomized footsteps and hits can be placed too.
+- `PlayAt(l, pos, v)` plays a fire-and-forget voice with `v.Volume * l.Gain(pos)` and `v.Pan` replaced by `l.Pan(pos)`. It returns `false` and plays nothing beyond `Far`, so silent effects never take a voice or count against `Limit`.
+- `Play2D(l, pos, v)` (and `Play2DWith` / `Play2DOptions`) returns a live `*Playback2D` handle whose position (`SetPosition`), velocity (`SetVelocity`), Doppler flag (`SetDoppler`), and distance low-pass cutoff (`SetFarCutoffHz`) can be updated while playing. Calling `Mixer.SetListener2D(l)` refreshes every active `Playback2D`'s volume, live stereo pan (`audio.Playback.SetPan`), Doppler rate, and distance cutoff immediately.
+- `Cue.PlayAt(l, pos)` and `Cue.Play2D(l, pos)` pick the cue's next variant and play it at `pos` with its variant volume and pitch.
 - `Voice(pos, v)` returns the voice `PlayAt` would play with, for playing an `audio.Sound` directly. Where the effect is silent it sets `Muted`, since `audio` plays a volume of `0` at full volume.
 - The camera's rotation only turns the pan; distance ignores it, and an infinite or `NaN` `Rotation` counts as `0`.
-
-The pan and volume are fixed when the playback starts, because NSGo's `audio.Playback` cannot change its pan once playing. Suit it to short effects; a long sound that follows a moving source would need to be replayed.
 
 ## Positional effects in 3D
 
@@ -162,6 +161,7 @@ The pan and volume are fixed when the playback starts, because NSGo's `audio.Pla
 ```go
 listener := sound.Listener3D{
 	Position: sound.Vec3(cam.Pos),
+	Velocity: sound.Vec3(camVel),
 	Forward:  sound.Vec3(cam.Forward()),
 	Up:       sound.Vec3(cam.Up()),
 	Near:     2,
@@ -173,17 +173,48 @@ mixer.SetListener3D(listener)
 // Fire-and-forget 3D effect (mirrors Effect.PlayAt):
 hit.PlayAt3D(listener, sound.Vec3(enemyPos), audio.Voice{Volume: 0.9})
 
-// Live 3D playback that tracks camera and source motion:
-engine := loopSFX.Play3D(sound.Vec3(shipPos), audio.Voice{Loop: true}, sound.Spatial3DOptions{})
+// Live 3D playback with live pan, Doppler pitch shift, and distance low-pass:
+engine := loopSFX.Play3D(sound.Vec3(shipPos), audio.Voice{Loop: true}, sound.Spatial3DOptions{
+	Doppler:     true,
+	Velocity:    sound.Vec3(shipVel),
+	FarCutoffHz: 800,
+})
 engine.SetPosition(sound.Vec3(nextShipPos))
+engine.SetVelocity(sound.Vec3(nextShipVel))
 ```
 
 - **Distance attenuation**: `Gain(pos)` is `1` within `Near`, `0` at `Far` and beyond, and falls between them by `Rolloff` (`RolloffLinear`, `RolloffInverse`, or `RolloffExponential`, shaped by optional `RolloffFactor`). A `Far` not greater than `Near`, infinite, or `NaN` turns distance attenuation off.
 - **Rear head-shadow attenuation**: sounds behind the listener (`dot(dir, forward) < 0`) interpolate linearly from `1` at the lateral plane down to `RearGain` directly behind (`DefaultRearGain`, `0.7`, when `RearGain` is zero, negative, or `NaN`; set `RearGain: 1` to disable). An effect behind the camera is therefore quieter than an equidistant effect in front while remaining panned to its left or right side.
-- **Stereo pan**: `Pan(pos)` projects the unit direction from the listener to the source onto the listener's right axis (`dot(dir, right)`), clamped to `[-1, 1]`. Sounds at the listener, directly ahead, directly behind, directly overhead/underfoot, or with `NaN` coordinates play centered (`0`). Set a positive finite `PanWidth` to use linear lateral-offset panning like `Listener2D`.
+- **Live stereo pan**: `Pan(pos)` projects the unit direction from the listener to the source onto the listener's right axis (`dot(dir, right)`), clamped to `[-1, 1]`. Sounds at the listener, directly ahead, directly behind, directly overhead/underfoot, or with `NaN` coordinates play centered (`0`). Set a positive finite `PanWidth` to use linear lateral-offset panning like `Listener2D`. Moving either the listener (`Mixer.SetListener3D`) or the source (`Playback3D.SetPosition` / `SetOptions`) updates both volume and stereo pan live through `audio.Playback.SetVolume` and `audio.Playback.SetPan`.
+- **Opt-in Doppler pitch shift**: set `Doppler: true` on `Spatial3DOptions` / `Spatial2DOptions` (or `doppler: true` in a `.sound.yaml` resource) and supply `Listener3D.Velocity` / `Playback3D.SetVelocity` (or 2D equivalents). Playback rate scales by `(c + k*vL) / (c + k*vS)` using `SpeedOfSound` (default `DefaultSpeedOfSound`, `343`) and `DopplerScale` (default `1`), clamped safely to `[MinDopplerRatio, MaxDopplerRatio]` (`[0.5, 2.0]`) and guarded against `NaN`, infinities, zero distance, and supersonic approaching speeds. When `Doppler` is `false`, velocity changes never alter playback rate.
+- **Distance low-pass (`farCutoffHz`)**: set `FarCutoffHz` on `Spatial3DOptions` / `Spatial2DOptions` (or `spatial.farCutoffHz` in `.sound.yaml`) to compute a logarithmically interpolated low-pass cutoff between `Near` (bypassed, `0`) and `Far` (`farCutoffHz`) via `DistanceCutoffHz` and `Playback3D.CutoffHz()` / `Playback2D.CutoffHz()`. Route per-playback PCM through `SoftwareMixer.NewVoice()` / `SoftwareVoice.SetCutoffHz` and `SoftwareMixer.MixVoice` for click-free, zero-allocation distance filtering.
 - **Directional source cones & overrides**: pass `Spatial3DOptions` to `Listener3D.Spatialize`, `Spatialize3D`, `Listener3D.VoiceWithOptions`, `Effect.Play3D`, or `Cue.Play3D` to add a directional emission cone (`SourceForward`, `InnerConeAngle`, `OuterConeAngle`, `OuterGain`) or per-source `Near`/`Far`/`Rolloff`/`RolloffFactor` overrides.
-- **Live `Playback3D` tracking**: `Mixer.SetListener3D(l)` refreshes every active `Playback3D` started by `Effect.Play3D` or `Cue.Play3D`, and `Playback3D.SetPosition` / `SetOptions` refresh a single source. Live distance, rear, and source-cone attenuation update immediately through `audio.Playback.SetVolume` while honoring master/group volumes, `SetPaused`, `SetPauseExempt`, `Suspend`, and background muting. Because NSGo's `audio.Playback` cannot change stereo pan after starting, `Playback3D.Pan()` tracks the latest computed pan while the backend playback keeps its initial pan.
 - **Pose helpers & cues**: `Listener3D.SetPose(pos, forward, up)` and `Listener3D.LookAt(target, up)` update orientation without altering attenuation settings. `Cue.PlayAt3D` and `Cue.Play3D` position randomized sound cues in 3D.
+
+## Sound zones
+
+`sound.Zone` defines a 2D or 3D spatial region (`RectZone`, `CircleZone`, `BoxZone`, `SphereZone`, or a custom `ZoneShape`) that activates a mixer bus and/or drives an auxiliary reverb send on a `SoftwareMixer` while the listener is inside it, fading smoothly over `Fade` on enter and exit:
+
+```go
+zones := mixer.SetZones("outdoor",
+	sound.Zone{
+		Name:       "cave",
+		Shape:      sound.BoxZone{Min: sound.V3(10, -5, -5), Max: sound.V3(30, 5, 5)},
+		Bus:        "cave",
+		ReverbSend: 0.8,                  // auxiliary send level in [0, 1]
+		Fade:       500 * time.Millisecond,
+		Priority:   1,
+	},
+)
+
+// Each frame:
+activeBus := mixer.StepZones3D(sound.Vec3(cam.Pos), dt)
+zones.ApplySoftware(swMixer, "cave") // smoothly ramps cave -> reverb send amount
+```
+
+- **Non-destructive bus crossfading**: `Mixer.SetZones`, `StepZones2D`, `StepZones3D`, and `ZoneRouter.ApplyMixer` crossfade active zone buses via transient gain multipliers without overwriting persisted player volumes in `core.Storage`.
+- **Auxiliary reverb sends**: `SoftwareMixer.SetBusSend(bus, sendBus, amount)` routes post-effect audio from `bus` into `sendBus` (default `DefaultReverbSendBus`, `"reverb"`), skipping self-sends to prevent feedback loops. `ZoneRouter.ApplySoftware` updates send amounts smoothly over each zone's `Fade` duration.
+- **Overlapping zones and safety**: when multiple zones contain the listener, higher `Priority` wins (ties break by registration order). Stepping is deterministic on fixed `dt` and treats `NaN` listener coordinates as outside every zone.
 
 ## Mono audio and left/right balance
 

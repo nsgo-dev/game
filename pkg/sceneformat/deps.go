@@ -312,6 +312,15 @@ func collectObjectDeps(
 	if o.Sound != nil && o.Sound.Sound != "" {
 		add(DependencySound, o.Sound.Sound)
 	}
+	if raw, has := o.Components[SoundComponentName]; has {
+		spec, err := resolveSoundComponent(o.ID, raw)
+		if err != nil {
+			return err
+		}
+		if spec.Sound != "" {
+			add(DependencySound, spec.Sound)
+		}
+	}
 	if o.Decal != nil {
 		if o.Decal.Texture != "" {
 			add(DependencyImage, o.Decal.Texture)
