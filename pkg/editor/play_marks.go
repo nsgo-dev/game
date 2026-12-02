@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nsgo-dev/game/pkg/math2d"
 	gamemcp "github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/replay"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -298,6 +299,16 @@ func (r *playRollingRecorder) Axis(name string) float64 {
 		return 0
 	}
 	return r.src.Axis(name)
+}
+
+func (r *playRollingRecorder) Vector(name string) math2d.Vec2 {
+	if r == nil || r.src == nil {
+		return math2d.Vec2{}
+	}
+	if vi, ok := r.src.(sceneformat.VectorInput); ok {
+		return vi.Vector(name)
+	}
+	return math2d.Vec2{}
 }
 
 func (r *playRollingRecorder) FrameCount() int {

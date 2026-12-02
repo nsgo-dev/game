@@ -939,7 +939,7 @@ func (ps *PhysicsScene) buildObject2D(
 		// Synthesize a default character box for platform objects with no explicit collider2d/body2d.
 		w, h := float32(16), float32(16)
 		offX, offY := float32(0), float32(0)
-		if bo.Sprite != nil && bo.Sprite.Frame.Width > 0 && bo.Sprite.Frame.Height > 0 {
+		if bo.Sprite != nil && bo.Sprite.Frame.Width > 0 && bo.Sprite.Frame.Height > 0 && asx > 0 && asy > 0 {
 			w = float32(bo.Sprite.Frame.Width) * asx
 			h = float32(bo.Sprite.Frame.Height) * asy
 			offX = w*0.5 - bo.Doc.OriginX*asx
@@ -2054,6 +2054,10 @@ func (ps *PhysicsScene) syncCharacterMoved2D(bo *BuiltObject, b *physics.Body) {
 		return
 	}
 	cx, cy := shapeCenter2D(b.Shape)
+	wx, wy, _, _, _, ok := decomposeTRS(bo.World)
+	if !ok && bo.Doc != nil {
+		wx, wy = bo.Doc.X, bo.Doc.Y
+	}
 	for _, b2 := range ps.bindings2D {
 		if b2.bo != bo {
 			continue
@@ -2066,7 +2070,7 @@ func (ps *PhysicsScene) syncCharacterMoved2D(bo *BuiltObject, b *physics.Body) {
 			syncRigidShape2D(b2.rigid)
 		}
 		if b2.trigger != nil {
-			syncTriggerShape2DToCenter(b2.trigger, cx, cy)
+			syncTriggerShape2DToCenter(b2.trigger, wx+b2.offsetX, wy+b2.offsetY)
 		}
 	}
 }

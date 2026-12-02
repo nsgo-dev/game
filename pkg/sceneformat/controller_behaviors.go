@@ -806,6 +806,7 @@ func extractObjectControllers(built *BuiltScene, bo *BuiltObject, resolver Asset
 				Msg:       "must be positive (> 0)",
 			}
 		}
+		wx, wy := objectWorldPos(bo)
 		c := ensure()
 		c.hasTileMove = true
 		c.tileMove = tileMoveRuntime{
@@ -814,8 +815,8 @@ func extractObjectControllers(built *BuiltScene, bo *BuiltObject, resolver Asset
 			speed:        res["speed"].(float64),
 			axis:         res["axis"].(string),
 			tilemapLayer: res["tilemapLayer"].(string),
-			col:          int(math.Floor((float64(o.X) + 1e-4) / tileSize)),
-			row:          int(math.Floor((float64(o.Y) + 1e-4) / tileSize)),
+			col:          int(math.Floor((float64(wx) + 1e-4) / tileSize)),
+			row:          int(math.Floor((float64(wy) + 1e-4) / tileSize)),
 		}
 	}
 
@@ -824,6 +825,7 @@ func extractObjectControllers(built *BuiltScene, bo *BuiltObject, resolver Asset
 		if err != nil {
 			return nil, err
 		}
+		_, _, wrot := objectWorldPose(bo)
 		c := ensure()
 		c.hasCar = true
 		c.car = carRuntime{
@@ -833,7 +835,7 @@ func extractObjectControllers(built *BuiltScene, bo *BuiltObject, resolver Asset
 			steerSpeed:   res["steerSpeed"].(float64),
 			drift:        res["drift"].(float64),
 			axis:         res["axis"].(string),
-			heading:      float64(o.Rotation),
+			heading:      float64(wrot),
 		}
 	}
 
@@ -971,9 +973,10 @@ func (pr *platformRuntime) ensureController(s *BuiltScene, bo *BuiltObject) *pla
 			h = float32(top + bottom)
 		}
 	}
+	wx, wy := objectWorldPos(bo)
 	b := &physics.Body{
 		Tag:      bo.ID,
-		Shape:    physics.BoxShape(physics.Box{X: bo.Doc.X - w*0.5, Y: bo.Doc.Y - h*0.5, W: w, H: h}),
+		Shape:    physics.BoxShape(physics.Box{X: wx - w*0.5, Y: wy - h*0.5, W: w, H: h}),
 		UserData: bo,
 	}
 	cb := physics.NewCharacterBody(b)
@@ -995,7 +998,8 @@ func (pa *pathAgentRuntime) ensureAgent(s *BuiltScene, bo *BuiltObject) *pathfin
 		cfg := pathfind.NavAgentConfig{
 			MaxSpeed: pa.maxSpeed,
 		}
-		pa.agent = pathfind.NewNavAgent(s.NavMesh2D, core.Point{X: core.Points(bo.Doc.X), Y: core.Points(bo.Doc.Y)}, cfg)
+		wx, wy := objectWorldPos(bo)
+		pa.agent = pathfind.NewNavAgent(s.NavMesh2D, core.Point{X: core.Points(wx), Y: core.Points(wy)}, cfg)
 		pa.mesh = s.NavMesh2D
 		if pa.hasPending {
 			pa.agent.SetTarget(core.Point{X: core.Points(pa.pendingX), Y: core.Points(pa.pendingY)})
@@ -1186,7 +1190,6 @@ func clampUnit32(v float32) float32 {
 
 func (s *BuiltScene) stepPlatform(oc *objectControllers, dt time.Duration) bool {
 	bo := oc.bo
-	od := bo.Doc
 	pr := &oc.platform
 	ctl := pr.ensureController(s, bo)
 	if ctl == nil || pr.cb == nil || pr.cb.Body == nil {
@@ -1264,15 +1267,15 @@ func (s *BuiltScene) stepPlatform(oc *objectControllers, dt time.Duration) bool 
 		offX, offY = s.Physics.bindingOffset2D(bo.ID)
 	}
 	cx, cy := shapeCenter2D(pr.cb.Body.Shape)
-	od.X = cx - offX
-	od.Y = cy - offY
+	wx, wy := cx-offX, cy-offY
+	setObjectWorldPos2D(bo, wx, wy)
 
 	if res.Jump != platformer.JumpNone {
 		s.emitBehaviorEvent(bo.ID, PlatformComponentName+".jumped", PlatformJumpedEvent{
 			ObjectID: bo.ID,
 			Kind:     res.Jump,
-			X:        od.X,
-			Y:        od.Y,
+			X:        wx,
+			Y:        wy,
 			VX:       pr.cb.Body.VX,
 			VY:       pr.cb.Body.VY,
 		})
@@ -1283,8 +1286,8 @@ func (s *BuiltScene) stepPlatform(oc *objectControllers, dt time.Duration) bool 
 	if !wasGrounded && pr.cb.Grounded {
 		s.emitBehaviorEvent(bo.ID, PlatformComponentName+".landed", PlatformLandedEvent{
 			ObjectID: bo.ID,
-			X:        od.X,
-			Y:        od.Y,
+			X:        wx,
+			Y:        wy,
 		})
 		if bo.isDead() {
 			return false
@@ -1295,7 +1298,6 @@ func (s *BuiltScene) stepPlatform(oc *objectControllers, dt time.Duration) bool 
 
 func (s *BuiltScene) stepEightDirection(oc *objectControllers, dt time.Duration) bool {
 	bo := oc.bo
-	od := bo.Doc
 	ed := &oc.eightDir
 	simMask := ed.simMask
 	ed.simMask = 0
@@ -1311,46 +1313,84 @@ func (s *BuiltScene) stepEightDirection(oc *objectControllers, dt time.Duration)
 	dx := float64(res.VelocityX) * secs
 	dy := float64(res.VelocityY) * secs
 	moved := false
+	wx, wy, wrot := objectWorldPose(bo)
 	if dx != 0 || dy != 0 {
-		nx, ny := s.slideMove2D(bo, float64(od.X), float64(od.Y), dx, dy)
-		if float32(nx) != od.X || float32(ny) != od.Y {
-			od.X = float32(nx)
-			od.Y = float32(ny)
+		nx, ny := s.slideMove2D(bo, float64(wx), float64(wy), dx, dy)
+		if float32(nx) != wx || float32(ny) != wy {
+			setObjectWorldPos2D(bo, float32(nx), float32(ny))
 			moved = true
 		}
 	}
 	if ed.setAngle && res.Moving {
 		newRot := float32(float64(res.Angle) * math.Pi / 180.0)
-		if newRot != od.Rotation {
-			od.Rotation = newRot
+		if newRot != wrot {
+			setObjectWorldRot2D(bo, newRot)
 			moved = true
 		}
 	}
 	return moved
 }
 
-func (s *BuiltScene) slideMove2D(bo *BuiltObject, x, y, dx, dy float64) (float64, float64) {
-	if s == nil || s.Physics == nil || s.Physics.World2D == nil || s.Physics.Bodies2D[bo.ID] == nil {
-		return x + dx, y + dy
+func (s *BuiltScene) slideMove2D(bo *BuiltObject, wx, wy, dx, dy float64) (float64, float64) {
+	if s == nil || s.Physics == nil || s.Physics.World2D == nil {
+		return wx + dx, wy + dy
 	}
-	cast := s.solidCastFor(bo)
-	if cast == nil {
-		return x + dx, y + dy
+	w2 := s.Physics.World2D
+	selfBody := s.Physics.Bodies2D[bo.ID]
+	if selfBody == nil || selfBody.Shape.Empty() {
+		return wx + dx, wy + dy
 	}
-	nx, ny := x, y
+	var tileViews []*tileshape.View
+	if w2.Tiles == nil {
+		tileViews = s.ensureTileSolidViews()
+	}
+	b := selfBody.Shape.Bounds()
+	shapeOffX := float64(b.X+b.W*0.5) - wx
+	shapeOffY := float64(b.Y+b.H*0.5) - wy
+	opts := physics.ShapeCastOptions{
+		QueryMask:  physics.QueryBodies | physics.QueryTiles,
+		IgnoreBody: selfBody,
+	}
+	castAt := func(px, py, cdx, cdy float64) (float64, bool) {
+		cur := selfBody.Shape
+		cb := cur.Bounds()
+		cx := float64(cb.X + cb.W*0.5)
+		cy := float64(cb.Y + cb.H*0.5)
+		cur = cur.Translated(float32((px+shapeOffX)-cx), float32((py+shapeOffY)-cy))
+		best := 1.0
+		hit := false
+		if h, ok := w2.ShapeCastWith(cur, float32(cdx), float32(cdy), opts); ok {
+			if f := float64(h.Fraction); !hit || f < best {
+				best = f
+				hit = true
+			}
+		}
+		for _, tv := range tileViews {
+			tw := physics.World{Tiles: tv}
+			if h, ok := tw.ShapeCast(cur, float32(cdx), float32(cdy), physics.QueryTiles); ok {
+				if f := float64(h.Fraction); !hit || f < best {
+					best = f
+					hit = true
+				}
+			}
+		}
+		return best, hit
+	}
+
+	nx, ny := wx, wy
 	if dx != 0 {
-		if hit, ok := cast(nx, ny, dx, 0); ok {
-			if hit.Fraction > 0 {
-				nx += dx * hit.Fraction
+		if frac, ok := castAt(nx, ny, dx, 0); ok {
+			if frac > 0 {
+				nx += dx * frac
 			}
 		} else {
 			nx += dx
 		}
 	}
 	if dy != 0 {
-		if hit, ok := cast(nx, ny, 0, dy); ok {
-			if hit.Fraction > 0 {
-				ny += dy * hit.Fraction
+		if frac, ok := castAt(nx, ny, 0, dy); ok {
+			if frac > 0 {
+				ny += dy * frac
 			}
 		} else {
 			ny += dy
@@ -1361,7 +1401,6 @@ func (s *BuiltScene) slideMove2D(bo *BuiltObject, x, y, dx, dy float64) (float64
 
 func (s *BuiltScene) stepTileMovement(oc *objectControllers, dt time.Duration) bool {
 	bo := oc.bo
-	od := bo.Doc
 	tm := &oc.tileMove
 	simMask := tm.simMask
 	tm.simMask = 0
@@ -1376,15 +1415,16 @@ func (s *BuiltScene) stepTileMovement(oc *objectControllers, dt time.Duration) b
 			if reqX == 0 && reqY == 0 {
 				break
 			}
+			wx, wy := objectWorldPos(bo)
 			tm.facingX, tm.facingY = reqX, reqY
-			nextX := float64(od.X) + float64(reqX)*tm.tileSize
-			nextY := float64(od.Y) + float64(reqY)*tm.tileSize
+			nextX := float64(wx) + float64(reqX)*tm.tileSize
+			nextY := float64(wy) + float64(reqY)*tm.tileSize
 			if s.isTileBlocked(bo, tm.tilemapLayer, tm.tileSize, nextX, nextY) {
 				break
 			}
 			tm.moving = true
-			tm.startX = float64(od.X)
-			tm.startY = float64(od.Y)
+			tm.startX = float64(wx)
+			tm.startY = float64(wy)
 			tm.targetX = nextX
 			tm.targetY = nextY
 			tm.progress = 0
@@ -1398,18 +1438,20 @@ func (s *BuiltScene) stepTileMovement(oc *objectControllers, dt time.Duration) b
 		deltaProg := tm.speed * remaining
 		if tm.progress+deltaProg < 1.0-1e-12 {
 			tm.progress += deltaProg
-			od.X = float32(tm.startX + (tm.targetX-tm.startX)*tm.progress)
-			od.Y = float32(tm.startY + (tm.targetY-tm.startY)*tm.progress)
+			nx := float32(tm.startX + (tm.targetX-tm.startX)*tm.progress)
+			ny := float32(tm.startY + (tm.targetY-tm.startY)*tm.progress)
+			setObjectWorldPos2D(bo, nx, ny)
 			changed = true
 			remaining = 0
 		} else {
+			prevProg := tm.progress
 			used := (1.0 - tm.progress) / tm.speed
-			remaining -= used
-			if remaining < 0 {
-				remaining = 0
+			nextRem := remaining - used
+			if nextRem < 0 {
+				nextRem = 0
 			}
-			od.X = float32(tm.targetX)
-			od.Y = float32(tm.targetY)
+			nx, ny := float32(tm.targetX), float32(tm.targetY)
+			setObjectWorldPos2D(bo, nx, ny)
 			tm.moving = false
 			tm.progress = 0
 			tm.col += tm.stepDirX
@@ -1424,12 +1466,16 @@ func (s *BuiltScene) stepTileMovement(oc *objectControllers, dt time.Duration) b
 				ObjectID: bo.ID,
 				Col:      tm.col,
 				Row:      tm.row,
-				X:        od.X,
-				Y:        od.Y,
+				X:        nx,
+				Y:        ny,
 			})
 			if bo.isDead() || !tm.enabled {
 				break
 			}
+			if prevProg == 0 && (used <= 0 || nextRem >= remaining) {
+				break
+			}
+			remaining = nextRem
 		}
 	}
 	return changed
@@ -1458,6 +1504,7 @@ func (s *BuiltScene) isTileBlocked(bo *BuiltObject, layerFilter string, tileSize
 	sampleX := worldX + 1e-4
 	sampleY := worldY + 1e-4
 
+	matchedLayer := false
 	for _, bl := range s.Layers {
 		if bl == nil || bl.Map == nil {
 			continue
@@ -1474,6 +1521,7 @@ func (s *BuiltScene) isTileBlocked(bo *BuiltObject, layerFilter string, tileSize
 		row := int(math.Floor((sampleY - float64(m.Origin.Y)) / th))
 
 		if layerFilter == "" || bl.Name == layerFilter {
+			matchedLayer = true
 			if m.FlagsAt(col, row)&tilemap.TileSolid != 0 {
 				return true
 			}
@@ -1484,6 +1532,7 @@ func (s *BuiltScene) isTileBlocked(bo *BuiltObject, layerFilter string, tileSize
 			if m.Layers[i].Name != layerFilter {
 				continue
 			}
+			matchedLayer = true
 			v := tileshape.New(m, tileshape.Options{LayerNames: []string{layerFilter}, ShapedSolid: true})
 			if v.TileFlagsAt(col, row)&physics.TileSolid != 0 {
 				return true
@@ -1494,7 +1543,7 @@ func (s *BuiltScene) isTileBlocked(bo *BuiltObject, layerFilter string, tileSize
 
 	if s.Physics != nil && s.Physics.World2D != nil {
 		w2 := s.Physics.World2D
-		if w2.Tiles != nil {
+		if w2.Tiles != nil && (layerFilter == "" || !matchedLayer) {
 			tw32, th32 := w2.Tiles.TileSize()
 			tw, th := float64(tw32), float64(th32)
 			if tw <= 0 {
@@ -1531,7 +1580,6 @@ func (s *BuiltScene) isTileBlocked(bo *BuiltObject, layerFilter string, tileSize
 
 func (s *BuiltScene) stepCar(oc *objectControllers, dt time.Duration) bool {
 	bo := oc.bo
-	od := bo.Doc
 	car := &oc.car
 	simMask := car.simMask
 	car.simMask = 0
@@ -1541,7 +1589,8 @@ func (s *BuiltScene) stepCar(oc *objectControllers, dt time.Duration) bool {
 	throttle := float64(-ay) // up (-Y) accelerates forward, down (+Y) brakes/reverses
 
 	secs := dt.Seconds()
-	car.heading = float64(od.Rotation)
+	wx, wy, wrot := objectWorldPose(bo)
+	car.heading = float64(wrot)
 	oldFx, oldFy := math.Cos(car.heading), math.Sin(car.heading)
 	oldRx, oldRy := -oldFy, oldFx
 
@@ -1602,16 +1651,15 @@ func (s *BuiltScene) stepCar(oc *objectControllers, dt time.Duration) bool {
 	changed := false
 	dx, dy := car.vx*secs, car.vy*secs
 	if dx != 0 || dy != 0 {
-		nx, ny := s.slideMove2D(bo, float64(od.X), float64(od.Y), dx, dy)
-		if float32(nx) != od.X || float32(ny) != od.Y {
-			od.X = float32(nx)
-			od.Y = float32(ny)
+		nx, ny := s.slideMove2D(bo, float64(wx), float64(wy), dx, dy)
+		if float32(nx) != wx || float32(ny) != wy {
+			setObjectWorldPos2D(bo, float32(nx), float32(ny))
 			changed = true
 		}
 	}
 	newRot := float32(car.heading)
-	if newRot != od.Rotation {
-		od.Rotation = newRot
+	if newRot != wrot {
+		setObjectWorldRot2D(bo, newRot)
 		changed = true
 	}
 	return changed
@@ -1621,6 +1669,7 @@ func (s *BuiltScene) stepDragDrops() {
 	ptr := s.Pointer
 	justDown := ptr.JustPressed || (ptr.Pressed && !s.prevPointerPressed)
 	justUp := ptr.JustReleased || (!ptr.Pressed && s.prevPointerPressed)
+	ptrFinite := finiteFloat32(ptr.X) && finiteFloat32(ptr.Y)
 
 	// Check if any object is currently being dragged.
 	var active *objectControllers
@@ -1639,21 +1688,22 @@ func (s *BuiltScene) stepDragDrops() {
 	}
 
 	// Pick topmost object under pointer on pointer down.
-	if active == nil && justDown {
+	if active == nil && justDown && ptrFinite {
 		for i := len(s.controllers) - 1; i >= 0; i-- {
 			oc := s.controllers[i]
 			if oc == nil || !oc.hasDragDrop || !oc.dragDrop.enabled || oc.bo.isDead() || oc.bo.Doc == nil {
 				continue
 			}
 			if s.pointerHitsObject(oc.bo, ptr.X, ptr.Y) {
+				ox, oy := objectWorldPos(oc.bo)
 				oc.dragDrop.dragging = true
-				oc.dragDrop.grabOffsetX = oc.bo.Doc.X - ptr.X
-				oc.dragDrop.grabOffsetY = oc.bo.Doc.Y - ptr.Y
+				oc.dragDrop.grabOffsetX = ox - ptr.X
+				oc.dragDrop.grabOffsetY = oy - ptr.Y
 				active = oc
 				s.emitBehaviorEvent(oc.bo.ID, DragDropComponentName+".picked", DragDropEvent{
 					ObjectID: oc.bo.ID,
-					X:        oc.bo.Doc.X,
-					Y:        oc.bo.Doc.Y,
+					X:        ox,
+					Y:        oy,
 				})
 				if oc.bo.isDead() {
 					active = nil
@@ -1665,34 +1715,24 @@ func (s *BuiltScene) stepDragDrops() {
 
 	// Move active dragged object while pointer is held.
 	if active != nil && !active.bo.isDead() && active.bo.Doc != nil && active.dragDrop.dragging {
-		od := active.bo.Doc
-		changed := false
-		switch active.dragDrop.axes {
-		case "x":
-			nx := ptr.X + active.dragDrop.grabOffsetX
-			if nx != od.X {
-				od.X = nx
-				changed = true
+		if ptrFinite {
+			wx, wy := objectWorldPos(active.bo)
+			nx, ny := wx, wy
+			switch active.dragDrop.axes {
+			case "x":
+				nx = ptr.X + active.dragDrop.grabOffsetX
+			case "y":
+				ny = ptr.Y + active.dragDrop.grabOffsetY
+			default:
+				nx = ptr.X + active.dragDrop.grabOffsetX
+				ny = ptr.Y + active.dragDrop.grabOffsetY
 			}
-		case "y":
-			ny := ptr.Y + active.dragDrop.grabOffsetY
-			if ny != od.Y {
-				od.Y = ny
-				changed = true
-			}
-		default:
-			nx := ptr.X + active.dragDrop.grabOffsetX
-			ny := ptr.Y + active.dragDrop.grabOffsetY
-			if nx != od.X || ny != od.Y {
-				od.X = nx
-				od.Y = ny
-				changed = true
-			}
-		}
-		if changed {
-			active.bo.Sync()
-			if s.Physics != nil {
-				s.Physics.syncMovedObject2D(active.bo)
+			if nx != wx || ny != wy {
+				setObjectWorldPos2D(active.bo, nx, ny)
+				active.bo.Sync()
+				if s.Physics != nil {
+					s.Physics.syncMovedObject2D(active.bo)
+				}
 			}
 		}
 		if justUp || !ptr.Pressed {
@@ -1701,6 +1741,8 @@ func (s *BuiltScene) stepDragDrops() {
 	}
 
 	s.prevPointerPressed = ptr.Pressed
+	s.Pointer.JustPressed = false
+	s.Pointer.JustReleased = false
 }
 
 func (s *BuiltScene) finishDragDrop(oc *objectControllers) {
@@ -1711,15 +1753,16 @@ func (s *BuiltScene) finishDragDrop(oc *objectControllers) {
 	if oc.bo.isDead() || oc.bo.Doc == nil {
 		return
 	}
+	ox, oy := objectWorldPos(oc.bo)
 	s.emitBehaviorEvent(oc.bo.ID, DragDropComponentName+".dropped", DragDropEvent{
 		ObjectID: oc.bo.ID,
-		X:        oc.bo.Doc.X,
-		Y:        oc.bo.Doc.Y,
+		X:        ox,
+		Y:        oy,
 	})
 }
 
 func (s *BuiltScene) pointerHitsObject(bo *BuiltObject, px, py float32) bool {
-	if bo == nil || bo.Doc == nil {
+	if bo == nil || bo.Doc == nil || !finiteFloat32(px) || !finiteFloat32(py) {
 		return false
 	}
 	left, top, right, bottom := s.objectExtents(bo)
@@ -1727,7 +1770,8 @@ func (s *BuiltScene) pointerHitsObject(bo *BuiltObject, px, py float32) bool {
 		// Default 16x16 hit box centered on origin when the object has neither sprite nor collider.
 		left, top, right, bottom = 8, 8, 8, 8
 	}
-	ox, oy := float64(bo.Doc.X), float64(bo.Doc.Y)
+	ox32, oy32 := objectWorldPos(bo)
+	ox, oy := float64(ox32), float64(oy32)
 	x, y := float64(px), float64(py)
 	return x >= ox-left && x <= ox+right && y >= oy-top && y <= oy+bottom
 }
@@ -1742,9 +1786,61 @@ func objectWorldPos(bo *BuiltObject) (float32, float32) {
 	return bo.Doc.X, bo.Doc.Y
 }
 
+func objectWorldPose(bo *BuiltObject) (float32, float32, float32) {
+	if bo == nil || bo.Doc == nil {
+		return 0, 0, 0
+	}
+	if bo.Parent == nil {
+		return bo.Doc.X, bo.Doc.Y, bo.Doc.Rotation
+	}
+	if wx, wy, wrot, _, _, ok := decomposeTRS(bo.World); ok {
+		return wx, wy, wrot
+	}
+	return bo.World.Tx, bo.World.Ty, bo.Doc.Rotation
+}
+
+func setObjectWorldPos2D(bo *BuiltObject, wx, wy float32) {
+	if bo == nil || bo.Doc == nil {
+		return
+	}
+	if bo.Parent == nil {
+		bo.Doc.X = wx
+		bo.Doc.Y = wy
+		return
+	}
+	if inv, ok := bo.Parent.World.Invert(); ok {
+		lp := inv.TransformPoint(math2d.Vec2{X: wx, Y: wy})
+		bo.Doc.X = lp.X
+		bo.Doc.Y = lp.Y
+	} else {
+		bo.Doc.X = wx
+		bo.Doc.Y = wy
+	}
+	bo.Sync()
+}
+
+func setObjectWorldRot2D(bo *BuiltObject, wrot float32) {
+	if bo == nil || bo.Doc == nil {
+		return
+	}
+	if bo.Parent == nil {
+		bo.Doc.Rotation = wrot
+		return
+	}
+	if _, _, prot, psx, psy, ok := decomposeTRS(bo.Parent.World); ok {
+		if psx*psy < 0 {
+			bo.Doc.Rotation = prot - wrot
+		} else {
+			bo.Doc.Rotation = wrot - prot
+		}
+	} else {
+		bo.Doc.Rotation = wrot
+	}
+	bo.Sync()
+}
+
 func (s *BuiltScene) stepTurret(oc *objectControllers, dt time.Duration) bool {
 	bo := oc.bo
-	od := bo.Doc
 	tu := &oc.turret
 	secs := dt.Seconds()
 
@@ -1755,7 +1851,7 @@ func (s *BuiltScene) stepTurret(oc *objectControllers, dt time.Duration) bool {
 		}
 	}
 
-	ox, oy := objectWorldPos(bo)
+	ox, oy, wrot := objectWorldPose(bo)
 
 	// Keep existing target if still live, in one of targets groups, and in range.
 	var target *BuiltObject
@@ -1782,18 +1878,21 @@ func (s *BuiltScene) stepTurret(oc *objectControllers, dt time.Duration) bool {
 	tu.targetY = ty
 
 	desired := math.Atan2(float64(ty-oy), float64(tx-ox))
-	diff := wrapAngleRad(desired - float64(od.Rotation))
+	diff := wrapAngleRad(desired - float64(wrot))
 	changed := false
+	curRot := wrot
 	maxStep := (tu.rotateSpeed * math.Pi / 180.0) * secs
 	if tu.rotateSpeed > 0 {
 		if math.Abs(diff) <= maxStep+1e-9 {
-			if float32(desired) != od.Rotation {
-				od.Rotation = float32(desired)
+			if float32(desired) != wrot {
+				curRot = float32(desired)
+				setObjectWorldRot2D(bo, curRot)
 				changed = true
 			}
 			tu.aimed = true
 		} else {
-			od.Rotation += float32(math.Copysign(maxStep, diff))
+			curRot = wrot + float32(math.Copysign(maxStep, diff))
+			setObjectWorldRot2D(bo, curRot)
 			changed = true
 			tu.aimed = false
 		}
@@ -1810,7 +1909,7 @@ func (s *BuiltScene) stepTurret(oc *objectControllers, dt time.Duration) bool {
 			Y:        oy,
 			TargetX:  tx,
 			TargetY:  ty,
-			Angle:    float64(od.Rotation) * 180.0 / math.Pi,
+			Angle:    float64(curRot) * 180.0 / math.Pi,
 		})
 	}
 	return changed
@@ -1858,18 +1957,17 @@ func (s *BuiltScene) findNearestGroupTarget(self *BuiltObject, groups []string, 
 
 func (s *BuiltScene) stepLineOfSight(oc *objectControllers) {
 	bo := oc.bo
-	od := bo.Doc
 	los := &oc.lineOfSight
 
 	prevSeen := los.seenIDs
 	var nowSeen []string
 	var nearestID string
 	nearestDist := math.Inf(1)
-	ox32, oy32 := objectWorldPos(bo)
+	ox32, oy32, wrot := objectWorldPose(bo)
 
 	if los.rangeDist > 0 && los.coneOfView > 0 {
 		ox, oy := float64(ox32), float64(oy32)
-		fx, fy := math.Cos(float64(od.Rotation)), math.Sin(float64(od.Rotation))
+		fx, fy := math.Cos(float64(wrot)), math.Sin(float64(wrot))
 		halfRad := (los.coneOfView * 0.5) * math.Pi / 180.0
 		cosHalf := math.Cos(halfRad)
 		fullCircle := los.coneOfView >= 360.0
@@ -2005,42 +2103,38 @@ func (s *BuiltScene) hasClearLineOfSight(observer, target *BuiltObject, obstacle
 	default:
 		// Treat as a named physics collision layer when PhysicsScene defines it.
 		query = physics.QueryBodies | physics.QueryTiles
-		if s.Physics != nil && s.Physics.layers != nil {
-			if bit, ok := s.Physics.layers.Bit(obstacles); ok {
-				layerMask = physics.LayerBit(bit)
-			}
+		if s.Physics == nil || s.Physics.layers == nil {
+			return true
 		}
+		bit, ok := s.Physics.layers.Bit(obstacles)
+		if !ok {
+			return true
+		}
+		layerMask = physics.LayerBit(bit)
 	}
 
 	if s.Physics != nil && s.Physics.World2D != nil {
 		w2 := s.Physics.World2D
-		if layerMask != 0 {
-			losFn := ai.PhysicsLineOfSight(w2, query, layerMask)
+		selfBody := s.Physics.Bodies2D[observer.ID]
+		targetBody := s.Physics.Bodies2D[target.ID]
+		if (query&physics.QueryBodies) != 0 && (selfBody != nil || targetBody != nil) {
+			s.losBodyScratch = s.losBodyScratch[:0]
+			for _, b := range w2.Bodies {
+				if b == nil || b == selfBody || b == targetBody {
+					continue
+				}
+				s.losBodyScratch = append(s.losBodyScratch, b)
+			}
+			filtered := *w2
+			filtered.Bodies = s.losBodyScratch
+			losFn := ai.PhysicsLineOfSight(&filtered, query, layerMask)
 			if !losFn(from, to) {
 				return false
 			}
 		} else {
-			selfBody := s.Physics.Bodies2D[observer.ID]
-			targetBody := s.Physics.Bodies2D[target.ID]
-			if (query&physics.QueryBodies) != 0 && (selfBody != nil || targetBody != nil) {
-				s.losBodyScratch = s.losBodyScratch[:0]
-				for _, b := range w2.Bodies {
-					if b == nil || b == selfBody || b == targetBody {
-						continue
-					}
-					s.losBodyScratch = append(s.losBodyScratch, b)
-				}
-				filtered := *w2
-				filtered.Bodies = s.losBodyScratch
-				losFn := ai.PhysicsLineOfSight(&filtered, query, 0)
-				if !losFn(from, to) {
-					return false
-				}
-			} else {
-				losFn := ai.PhysicsLineOfSight(w2, query, 0)
-				if !losFn(from, to) {
-					return false
-				}
+			losFn := ai.PhysicsLineOfSight(w2, query, layerMask)
+			if !losFn(from, to) {
+				return false
 			}
 		}
 		if w2.Tiles != nil {
@@ -2061,7 +2155,6 @@ func (s *BuiltScene) hasClearLineOfSight(observer, target *BuiltObject, obstacle
 
 func (s *BuiltScene) stepPathAgent(oc *objectControllers, dt time.Duration) bool {
 	bo := oc.bo
-	od := bo.Doc
 	pa := &oc.pathAgent
 	agent := pa.ensureAgent(s, bo)
 	if agent == nil {
@@ -2076,16 +2169,16 @@ func (s *BuiltScene) stepPathAgent(oc *objectControllers, dt time.Duration) bool
 	state := agent.State()
 
 	changed := false
+	wx, wy, wrot := objectWorldPose(bo)
 	nx, ny := float32(pos.X), float32(pos.Y)
-	if nx != od.X || ny != od.Y {
-		od.X = nx
-		od.Y = ny
+	if nx != wx || ny != wy {
+		setObjectWorldPos2D(bo, nx, ny)
 		changed = true
 	}
 	if pa.rotateObject && (vel.X != 0 || vel.Y != 0) {
 		newRot := float32(math.Atan2(float64(vel.Y), float64(vel.X)))
-		if newRot != od.Rotation {
-			od.Rotation = newRot
+		if newRot != wrot {
+			setObjectWorldRot2D(bo, newRot)
 			changed = true
 		}
 	}
@@ -2094,8 +2187,8 @@ func (s *BuiltScene) stepPathAgent(oc *objectControllers, dt time.Duration) bool
 		tgt := agent.Target()
 		s.emitBehaviorEvent(bo.ID, PathAgentComponentName+".arrived", PathAgentArrivedEvent{
 			ObjectID: bo.ID,
-			X:        od.X,
-			Y:        od.Y,
+			X:        nx,
+			Y:        ny,
 			TargetX:  float32(tgt.X),
 			TargetY:  float32(tgt.Y),
 		})
@@ -2354,7 +2447,8 @@ func (s *BuiltScene) pathAgentMoveToOn(oc *objectControllers, x, y float64) bool
 		return true
 	}
 	// Sync position in case the object was repositioned externally before issuing moveTo.
-	agent.SetPosition(core.Point{X: core.Points(oc.bo.Doc.X), Y: core.Points(oc.bo.Doc.Y)})
+	wx, wy := objectWorldPos(oc.bo)
+	agent.SetPosition(core.Point{X: core.Points(wx), Y: core.Points(wy)})
 	agent.SetTarget(core.Point{X: core.Points(x), Y: core.Points(y)})
 	return true
 }
@@ -2572,7 +2666,8 @@ func (s *BuiltScene) TurretState(objectID string) (TurretRuntimeState, bool) {
 	tu := &oc.turret
 	angle := 0.0
 	if oc.bo.Doc != nil {
-		angle = float64(oc.bo.Doc.Rotation) * 180.0 / math.Pi
+		_, _, wrot := objectWorldPose(oc.bo)
+		angle = float64(wrot) * 180.0 / math.Pi
 	}
 	return TurretRuntimeState{
 		Enabled:   tu.enabled,

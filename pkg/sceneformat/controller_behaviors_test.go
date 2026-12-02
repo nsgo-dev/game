@@ -1222,3 +1222,207 @@ layers:
 		t.Fatal("turret still targeted freed enemy")
 	}
 }
+
+func TestControllerInstancedChildrenWorldCoordsAndEdgeCases(t *testing.T) {
+	// 1. Instanced platform, drag_drop, and path_agent children operate in world coordinates without doubling parent translation.
+	baseDoc, err := sceneformat.Parse([]byte(`
+version: 1
+name: InstancedWorld
+layers:
+  - name: world
+    objects:
+      - id: floor
+        x: 160
+        "y": 140
+        components:
+          body2d: {version: 1, kind: static}
+          collider2d: {version: 1, shape: box, width: 320, height: 16}
+      - id: nav
+        x: 0
+        "y": 0
+        components:
+          navregion2d:
+            version: 1
+            agentRadius: 2
+            points: [[0, 0], [300, 0], [300, 120], [0, 120]]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := sceneformat.Build(baseDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := sceneformat.BuildPhysics(built, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prefabDoc, err := sceneformat.Parse([]byte(`
+version: 1
+name: UnitPrefab
+layers:
+  - name: world
+    objects:
+      - id: jumper
+        x: 0
+        "y": 0
+        components:
+          collider2d: {version: 1, shape: box, width: 12, height: 16, offsetY: 2}
+          trigger2d: {version: 1, shape: box, width: 8, height: 8, offsetY: -10}
+          platform: {version: 1, left: "", right: "", jump: ""}
+      - id: card
+        x: 0
+        "y": 0
+        components:
+          drag_drop: {version: 1, axes: both}
+      - id: scout
+        x: 0
+        "y": 0
+        components:
+          path_agent: {version: 1, maxSpeed: 100, rotateObject: true}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := built.Instantiate(prefabDoc, nil, sceneformat.InstanceOptions{
+		Layer: "world",
+		X:     80,
+		Y:     100,
+	})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	jumper := inst.Root.Find("jumper")
+	card := inst.Root.Find("card")
+	scout := inst.Root.Find("scout")
+	if jumper == nil || card == nil || scout == nil {
+		t.Fatal("missing instanced children")
+	}
+
+	dt := time.Second / 60
+	// Step jumper onto floor; verify X stays at world 80 (no doubled parent offset) and trigger2d keeps its -10 offset.
+	for range 30 {
+		ps.Step(dt)
+		built.Step(dt)
+	}
+	if !built.IsOnFloor(jumper.ID) {
+		t.Fatalf("instanced platform jumper did not land on floor: world=(%v,%v)", jumper.World.Tx, jumper.World.Ty)
+	}
+	if math.Abs(float64(jumper.World.Tx-80)) > 0.1 {
+		t.Fatalf("instanced jumper X drifted to %v (want 80)", jumper.World.Tx)
+	}
+	tr := ps.Triggers2D[jumper.ID]
+	if tr == nil {
+		t.Fatal("missing jumper trigger2d")
+	}
+	trCX, trCY := tr.Shape.Bounds().Center()
+	if math.Abs(float64(trCX-jumper.World.Tx)) > 0.1 || math.Abs(float64(trCY-(jumper.World.Ty-10))) > 0.1 {
+		t.Fatalf("trigger2d center=(%v,%v), want (%v,%v)", trCX, trCY, jumper.World.Tx, jumper.World.Ty-10)
+	}
+
+	// Snapshot/Restore preserves instanced platformer world coordinates.
+	snap := built.Snapshot()
+	if err := built.Restore(snap); err != nil {
+		t.Fatalf("Restore instanced snapshot: %v", err)
+	}
+	if err := built.Restore(sceneformat.ControllerSnapshot{
+		Version: sceneformat.ControllerSnapshotVersion,
+		Objects: []sceneformat.ObjectControllerSnapshot{{
+			ID:        scout.ID,
+			PathAgent: &sceneformat.PathAgentControllerSnapshot{Enabled: true, State: "bogus"},
+		}},
+	}); err == nil {
+		t.Fatal("Restore accepted unknown path_agent state")
+	}
+
+	// Drag instanced card at world (80, 100), feed NaN pointer (must not corrupt), then DropDrag while held (must not re-pick!).
+	built.SetPointer(80, 100, true)
+	built.Step(dt)
+	if st, _ := built.DragDropState(card.ID); !st.Dragging {
+		t.Fatal("instanced card was not picked at world (80, 100)")
+	}
+	built.SetPointer(float32(math.NaN()), 120, true)
+	built.Step(dt)
+	if math.IsNaN(float64(card.World.Tx)) || math.IsNaN(float64(card.World.Ty)) {
+		t.Fatal("NaN pointer corrupted card world position")
+	}
+	built.SetPointer(110, 105, true)
+	built.Step(dt)
+	if math.Abs(float64(card.World.Tx-110)) > 0.1 || math.Abs(float64(card.World.Ty-105)) > 0.1 {
+		t.Fatalf("instanced card dragged to (%v,%v), want (110,105)", card.World.Tx, card.World.Ty)
+	}
+	// Programmatic DropDrag while pointer stays pressed must NOT re-pick on the next step.
+	if !built.DropDrag(card.ID) {
+		t.Fatal("DropDrag returned false")
+	}
+	built.Step(dt)
+	if st, _ := built.DragDropState(card.ID); st.Dragging {
+		t.Fatal("card was erroneously re-picked on next step after DropDrag")
+	}
+
+	// PathAgent child starts at world (80, 100) and walks to world (200, 100) without doubling parent offset.
+	if !built.PathAgentMoveTo(scout.ID, 200, 100) {
+		t.Fatal("PathAgentMoveTo failed on instanced child")
+	}
+	for range 120 {
+		built.Step(dt)
+	}
+	if math.Abs(float64(scout.World.Tx-200)) > 2 || math.Abs(float64(scout.World.Ty-100)) > 2 {
+		t.Fatalf("instanced path_agent world pos=(%v,%v), want ~(200,100)", scout.World.Tx, scout.World.Ty)
+	}
+
+	// 2. Named physics layer in line_of_sight excludes self & target bodies (no self-occlusion) and ignores unknown layer names.
+	losDoc, err := sceneformat.Parse([]byte(`
+version: 1
+name: NamedLayerLOS
+layers:
+  - name: world
+    objects:
+      - id: guard
+        x: 20
+        "y": 50
+        components:
+          collider2d: {version: 1, shape: box, width: 12, height: 12, layer: walls}
+          line_of_sight: {version: 1, range: 200, coneOfView: 90, obstacles: walls, targets: [players]}
+      - id: spy
+        groups: [players]
+        x: 120
+        "y": 50
+        components:
+          collider2d: {version: 1, shape: box, width: 12, height: 12, layer: walls}
+      - id: ghost_guard
+        x: 20
+        "y": 80
+        components:
+          line_of_sight: {version: 1, range: 200, coneOfView: 90, obstacles: nonexistent_layer, targets: [players]}
+      - id: wall
+        x: 70
+        "y": 80
+        components:
+          body2d: {version: 1, kind: static}
+          collider2d: {version: 1, shape: box, width: 16, height: 40, layer: walls}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	losBuilt, err := sceneformat.Build(losDoc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sceneformat.BuildPhysics(losBuilt, &sceneformat.PhysicsSettings{
+		Layers: sceneformat.MustPhysicsLayerTable([]sceneformat.PhysicsLayerDef{
+			{Name: "default", Bit: 0},
+			{Name: "walls", Bit: 1},
+		}),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	losBuilt.Step(dt)
+	if !losBuilt.HasTarget("guard") {
+		t.Fatal("guard on named physics layer self-occluded its own/target collider")
+	}
+	if !losBuilt.HasTarget("ghost_guard") {
+		t.Fatal("unknown named physics layer unexpectedly occluded sight")
+	}
+}

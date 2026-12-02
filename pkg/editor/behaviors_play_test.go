@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -126,5 +127,33 @@ func TestPlayInEditorStepsControllerBehaviorsAndInspectorListsSchemas(t *testing
 	}
 	if ed.Built.Object("scout").Doc.X != 40 {
 		t.Errorf("Stop did not restore scout X: got %v, want 40", ed.Built.Object("scout").Doc.X)
+	}
+
+	// Verify PlayInputSource with named 2D vectors (input.Actions.BindVector) drives eight_direction via playRollingRecorder.
+	// Use non-prefix underlying action/axis names ("vec_*") so movement proves Vector("move") forwarding works.
+	acts := input.NewActions()
+	acts.Bind("vec_left", input.Key("a"))
+	acts.Bind("vec_right", input.Key("d"))
+	acts.Bind("vec_up", input.Key("w"))
+	acts.Bind("vec_down", input.Key("s"))
+	acts.BindAxis("vec_x", "vec_left", "vec_right")
+	acts.BindAxis("vec_y", "vec_up", "vec_down")
+	acts.BindVector("move", input.VectorBinding{X: "vec_x", Y: "vec_y"})
+	ed.PlayInputSource = acts
+	nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if err := ed.PlayIn(cx); err != nil {
+			t.Fatalf("PlayIn with PlayInputSource: %v", err)
+		}
+		return core.View{}
+	})
+	acts.OnKeyDown(core.KeyEvent{Key: "d"})
+	for range 15 {
+		ed.runPlayStep(dt, nil)
+	}
+	if ed.playScene.Object("explorer").Doc.X <= 80 {
+		t.Errorf("explorer did not move via PlayInputSource BindVector in Play-in-Editor: X=%v", ed.playScene.Object("explorer").Doc.X)
+	}
+	if err := ed.Stop(); err != nil {
+		t.Fatalf("Stop 2: %v", err)
 	}
 }

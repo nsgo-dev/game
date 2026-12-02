@@ -381,6 +381,12 @@ func (s *BuiltScene) Restore(snap ControllerSnapshot) error {
 					return fmt.Errorf("sceneformat: snapshot object %q path_agent has non-finite value", osnap.ID)
 				}
 			}
+			switch pa.State {
+			case "", pathfind.NavAgentIdle.String(), pathfind.NavAgentMoving.String(),
+				pathfind.NavAgentArrived.String(), pathfind.NavAgentUnreachable.String():
+			default:
+				return fmt.Errorf("sceneformat: snapshot object %q path_agent has unknown state %q", osnap.ID, pa.State)
+			}
 		}
 	}
 
@@ -415,7 +421,8 @@ func (s *BuiltScene) Restore(snap ControllerSnapshot) error {
 					if s.Physics != nil {
 						offX, offY = s.Physics.bindingOffset2D(bo.ID)
 					}
-					syncShape2DToCenter(pr.cb.Body, od.X+offX, od.Y+offY)
+					wx, wy := objectWorldPos(bo)
+					syncShape2DToCenter(pr.cb.Body, wx+offX, wy+offY)
 					pr.cb.Body.VX = ps.VX
 					pr.cb.Body.VY = ps.VY
 					pr.cb.Body.Grounded = ps.BodyGrounded
@@ -485,14 +492,17 @@ func (s *BuiltScene) Restore(snap ControllerSnapshot) error {
 		if los := osnap.LineOfSight; los != nil {
 			oc.lineOfSight.enabled = los.Enabled
 			oc.lineOfSight.targetID = los.TargetID
-			oc.lineOfSight.seenIDs = slices.Clone(los.SeenTargets)
+			seen := slices.Clone(los.SeenTargets)
+			slices.Sort(seen)
+			oc.lineOfSight.seenIDs = slices.Compact(seen)
 		}
 		if pa := osnap.PathAgent; pa != nil {
 			oc.pathAgent.enabled = pa.Enabled
 			agent := oc.pathAgent.ensureAgent(s, bo)
 			if agent != nil {
 				oc.pathAgent.hasPending = false
-				agent.SetPosition(core.Point{X: core.Points(od.X), Y: core.Points(od.Y)})
+				wx, wy := objectWorldPos(bo)
+				agent.SetPosition(core.Point{X: core.Points(wx), Y: core.Points(wy)})
 				if pa.HasTarget {
 					agent.SetTarget(core.Point{X: core.Points(pa.TargetX), Y: core.Points(pa.TargetY)})
 					agent.SetVelocity(core.Point{X: core.Points(pa.VelocityX), Y: core.Points(pa.VelocityY)})
