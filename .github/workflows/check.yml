@@ -326,10 +326,10 @@ jobs:
           go run "golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@$NILNESS_VERSION" ./...
           (cd tools && go run "golang.org/x/tools/go/analysis/passes/nilness/cmd/nilness@$NILNESS_VERSION" ./...)
 
-  # The one check to require in branch protection: it fails unless the privacy scan and the classifier succeeded and every lane passed.
+  # The one check to require in branch protection: it fails unless the privacy scan and the classifier succeeded and every lane passed. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Required CI
-    if: always()
+    if: ${{ always() && !cancelled() }}
     needs: [secrets, scope, check, apple, api, govulncheck, staticcheck, nilness]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5

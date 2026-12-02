@@ -436,10 +436,10 @@ jobs:
           run_case ws examples/netarena/loadtest.yaml "$RUNNER_TEMP/ws.report.yaml"
           run_case udp examples/netarena/loadtest-udp.yaml "$RUNNER_TEMP/udp.report.yaml"
 
-  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check.
+  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Examples Required CI
-    if: always()
+    if: ${{ always() && !cancelled() }}
     needs: [scope, example-list, examples, apple, windows, examples-ios, caverun-release, caverun-steam-depots, tutorial-web, release-build-tag, netarena-loadtest]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5

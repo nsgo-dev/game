@@ -701,10 +701,10 @@ jobs:
         if: needs.scope.outputs.full == 'true'
         run: go tool nsgo test ./pkg/online/netplay -- -run=^$ -fuzz=^FuzzParseSealed$ -fuzztime=10s
 
-  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check.
+  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Quality Required CI
-    if: always()
+    if: ${{ always() && !cancelled() }}
     needs: [scope, golden, benchmarks, replays, web-size-budget, caverun-web-size-budget, caverun-android-size-budget, android-size-budget, ios-size-budget, starburst-web-startup-budget, fuzz]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5

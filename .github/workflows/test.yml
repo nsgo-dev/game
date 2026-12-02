@@ -509,10 +509,10 @@ jobs:
           REQUIRE_ACTIONLINT: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: go tool nsgo test ./internal/gamecli -- -v -run '^(TestTemplateCIWorkflow|TestGeneratedProjectCIWorkflowRuns)$'
 
-  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check.
+  # The one check to require for this workflow: it fails unless the classifier and every lane above passed, so branch protection needs only this check. A superseded run must stay cancelled instead of turning its required check into a misleading failure.
   required:
     name: Test Required CI
-    if: always()
+    if: ${{ always() && !cancelled() }}
     needs: [scope, race-linux, test, wire-ts, postgres, template-list, templates, coop2d-builds, templates-windows, template-ci]
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
