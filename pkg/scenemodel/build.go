@@ -121,6 +121,10 @@ type Built struct {
 	Drawables []*Drawable
 	// GridMaps maps each object ID that named ObjectDoc.GridMap to its constructed runtime *world3d.GridMap, for collision queries, raycasting, or custom instancing.
 	GridMaps map[string]*world3d.GridMap
+	// Terrains maps each object ID that named ObjectDoc.Terrain to its built *Terrain (heightmap, TerrainLOD, TerrainMaterial and foliage).
+	Terrains map[string]*Terrain
+	// TerrainList holds the built *Terrain objects in depth-first document order.
+	TerrainList []*Terrain
 	// CSGColliders maps each CSG object ID that set collision: true to its world-space static *physics3d.TriMeshCollider.
 	CSGColliders map[string]*physics3d.TriMeshCollider
 	// Occluders are the occluders built from scene objects that set ObjectDoc.Occluder, in document order.
@@ -174,7 +178,7 @@ func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelReso
 	if err != nil {
 		return nil, err
 	}
-	b := newBuilder(&Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap), CSGColliders: make(map[string]*physics3d.TriMeshCollider), Environment: env}, models)
+	b := newBuilder(&Built{Nodes3D: *nodes, GridMaps: make(map[string]*world3d.GridMap), Terrains: make(map[string]*Terrain), CSGColliders: make(map[string]*physics3d.TriMeshCollider), Environment: env}, models)
 	b.initCSGIndex(doc)
 	for li := range doc.Layers {
 		l := &doc.Layers[li]
@@ -272,7 +276,7 @@ func BuildObject(o *sceneformat.ObjectDoc, parent *scene3d.Node, models ModelRes
 	if linkErr != nil {
 		return nil, linkErr
 	}
-	b := newBuilder(&Built{Nodes3D: nodes, GridMaps: make(map[string]*world3d.GridMap), CSGColliders: make(map[string]*physics3d.TriMeshCollider)}, models)
+	b := newBuilder(&Built{Nodes3D: nodes, GridMaps: make(map[string]*world3d.GridMap), Terrains: make(map[string]*Terrain), CSGColliders: make(map[string]*physics3d.TriMeshCollider)}, models)
 	b.initCSGIndex(wrapper)
 	var objErr error
 	sceneformat.WalkObjects(wrapper.Layers[0].Objects, func(obj, po *sceneformat.ObjectDoc) bool {
@@ -342,6 +346,7 @@ func newBuilder(built *Built, models ModelResolver) *builder {
 		assets:        assets,
 		docs:          make(map[string]*gltf.Document),
 		gridMaps:      make(map[string]*world3d.GridMapDoc),
+		terrains:      make(map[string]*TerrainAsset),
 		sidecars:      make(map[string]*importsettings.File),
 		sidecarLoaded: make(map[string]bool),
 		meshIDs:       make(map[meshKey]uint32),
@@ -425,6 +430,7 @@ type builder struct {
 	assets        *Assets
 	docs          map[string]*gltf.Document
 	gridMaps      map[string]*world3d.GridMapDoc
+	terrains      map[string]*TerrainAsset
 	sidecars      map[string]*importsettings.File
 	sidecarLoaded map[string]bool
 	meshIDs       map[meshKey]uint32
@@ -486,6 +492,10 @@ func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) e
 		}
 	case o.GridMap != "":
 		if err := b.gridMap(o, n); err != nil {
+			return err
+		}
+	case o.Terrain != "":
+		if err := b.terrain(o, n); err != nil {
 			return err
 		}
 	}

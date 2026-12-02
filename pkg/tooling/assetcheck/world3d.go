@@ -103,6 +103,10 @@ func (c *checker) checkGridMap(p string) {
 // parses and validates it, and that its referenced heightmap (at least 2x2),
 // splat maps, and layer PBR textures exist and decode.
 func (c *checker) checkTerrain(p string) {
+	if c.checked[p] {
+		return
+	}
+	c.checked[p] = true
 	c.report.Terrains++
 	data, ok := c.readFile(p)
 	if !ok {

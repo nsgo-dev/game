@@ -1,0 +1,730 @@
+package scenemodel
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+func buildTerrainShaderPreludeWGSL(fallback bool) string {
+	dirShadowWGSL := rebindGroup1(render3d.ShadowWGSLForGroup(render3d.LightGroup), 3, 4, 5)
+	spotShadowWGSL := rebindGroup1(render3d.SpotShadowWGSLForGroup(render3d.LightGroup), 6, 7, 8)
+	pointShadowWGSL := rebindGroup1(render3d.PointShadowWGSLForGroup(render3d.LightGroup), 9, 10, 11)
+	localLightsWGSL := render3d.ClusteredLocalBindingsWGSL(render3d.LightGroup, sceneClusterBaseBinding)
+	if fallback {
+		localLightsWGSL = render3d.ClusteredFallbackLocalBindingsWGSL(render3d.LightGroup, sceneClusterBaseBinding)
+	}
+	return render3d.CameraWGSL +
+		render3d.LightWGSL + "\n" +
+		localLightsWGSL + "\n" +
+		render3d.FogWGSL + "\n" +
+		render3d.FogCameraWGSL + "\n" +
+		sceneEnvDeclWGSL + "\n" +
+		dirShadowWGSL + "\n" +
+		spotShadowWGSL + "\n" +
+		pointShadowWGSL + "\n" +
+		sceneTonemapWGSL + "\n" +
+		render3d.TerrainMaterialBindingsWGSL + "\n" +
+		render3d.TerrainVertexStageWGSL
+}
+
+const (
+	terrainLitFragmentTailWGSL = `	var dir_vis: f32 = 1.0;
+	if (scene_env.params.z > 0.5) {
+		dir_vis = sample_directional_shadow(in.world_pos, geom_n);
+	}
+	var pt_vis: f32 = 1.0;
+	if (scene_env.params.w > 0.5) {
+		pt_vis = sample_point_shadow(in.world_pos, geom_n);
+	}
+	var spot_vis: f32 = 1.0;
+	if (scene_env.extra.x > 0.5) {
+		spot_vis = sample_spot_shadow(in.world_pos, geom_n);
+	}
+	let lit = shade_pbr_clustered_visibility(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness, dir_vis, pt_vis, spot_vis, in.clip_pos);
+	let fogged = apply_fog(lit, fog_camera_pos(in.world_pos), in.world_pos, fog);
+	let display = scene_tonemap_srgb(fogged, scene_env.params.x, scene_env.params.y);
+	return vec4<f32>(display, 1.0);
+}
+`
+	terrainLinearFragmentTailWGSL = `	var dir_vis: f32 = 1.0;
+	if (scene_env.params.z > 0.5) {
+		dir_vis = sample_directional_shadow(in.world_pos, geom_n);
+	}
+	var pt_vis: f32 = 1.0;
+	if (scene_env.params.w > 0.5) {
+		pt_vis = sample_point_shadow(in.world_pos, geom_n);
+	}
+	var spot_vis: f32 = 1.0;
+	if (scene_env.extra.x > 0.5) {
+		spot_vis = sample_spot_shadow(in.world_pos, geom_n);
+	}
+	let lit = shade_pbr_clustered_visibility(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness, dir_vis, pt_vis, spot_vis, in.clip_pos);
+	let fogged = apply_fog(lit, fog_camera_pos(in.world_pos), in.world_pos, fog);
+	return vec4<f32>(fogged, 1.0);
+}
+`
+	terrainUnlitFragmentTailWGSL = `	return vec4<f32>(linear_to_srgb(blend_albedo), 1.0);
+}
+`
+)
+
+var (
+	terrainShaderWGSL               = buildTerrainShaderPreludeWGSL(false) + render3d.TerrainFragmentBlendWGSL + terrainLitFragmentTailWGSL
+	terrainLinearShaderWGSL         = buildTerrainShaderPreludeWGSL(false) + render3d.TerrainFragmentBlendWGSL + terrainLinearFragmentTailWGSL
+	terrainUnlitShaderWGSL          = buildTerrainShaderPreludeWGSL(false) + render3d.TerrainFragmentBlendWGSL + terrainUnlitFragmentTailWGSL
+	fallbackTerrainShaderWGSL       = buildTerrainShaderPreludeWGSL(true) + render3d.TerrainFragmentBlendWGSL + terrainLitFragmentTailWGSL
+	fallbackTerrainLinearShaderWGSL = buildTerrainShaderPreludeWGSL(true) + render3d.TerrainFragmentBlendWGSL + terrainLinearFragmentTailWGSL
+	fallbackTerrainUnlitShaderWGSL  = buildTerrainShaderPreludeWGSL(true) + render3d.TerrainFragmentBlendWGSL + terrainUnlitFragmentTailWGSL
+)
+
+func buildFoliageShaderPreludeWGSL(fallback bool) string {
+	probeIBLWGSL := rebindProbeIBLDrawGroup(render3d.ProbeIBLWGSLForGroup(render3d.PBRDrawGroup))
+	dirShadowWGSL := rebindGroup1(render3d.ShadowWGSLForGroup(render3d.LightGroup), 3, 4, 5)
+	spotShadowWGSL := rebindGroup1(render3d.SpotShadowWGSLForGroup(render3d.LightGroup), 6, 7, 8)
+	pointShadowWGSL := rebindGroup1(render3d.PointShadowWGSLForGroup(render3d.LightGroup), 9, 10, 11)
+	localLightsWGSL := render3d.ClusteredLocalBindingsWGSL(render3d.LightGroup, sceneClusterBaseBinding)
+	if fallback {
+		localLightsWGSL = render3d.ClusteredFallbackLocalBindingsWGSL(render3d.LightGroup, sceneClusterBaseBinding)
+	}
+
+	return render3d.CameraWGSL +
+		render3d.LightWGSL + "\n" +
+		localLightsWGSL + "\n" +
+		render3d.FogWGSL + "\n" +
+		render3d.FogCameraWGSL + "\n" +
+		sceneEnvDeclWGSL + "\n" +
+		probeIBLWGSL + "\n" +
+		dirShadowWGSL + "\n" +
+		spotShadowWGSL + "\n" +
+		pointShadowWGSL + "\n" +
+		sceneTonemapWGSL + `
+struct PBRDrawUniform {
+	model: mat4x4<f32>,
+	normal_matrix: mat4x4<f32>,
+	base_color: vec4<f32>,
+	pbr_params: vec4<f32>,
+	emissive: vec4<f32>,
+}
+
+@group(2) @binding(0) var<uniform> pbr_draw: PBRDrawUniform;
+@group(3) @binding(0) var base_tex: texture_2d<f32>;
+@group(3) @binding(1) var base_samp: sampler;
+
+struct FoliageVertexIn {
+	@location(0) pos: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+	@location(3) inst_m0: vec4<f32>,
+	@location(4) inst_m1: vec4<f32>,
+	@location(5) inst_m2: vec4<f32>,
+	@location(6) inst_m3: vec4<f32>,
+	@location(7) inst_color: vec4<f32>,
+	@location(8) inst_custom: vec4<f32>,
+}
+
+struct VertexOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) world_pos: vec3<f32>,
+	@location(1) world_normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: FoliageVertexIn) -> VertexOut {
+	var out: VertexOut;
+	let world = in.inst_m0 * in.pos.x + in.inst_m1 * in.pos.y + in.inst_m2 * in.pos.z + in.inst_m3;
+	out.clip = camera.view_proj * world;
+	out.world_pos = world.xyz;
+	let nx = cross(in.inst_m1.xyz, in.inst_m2.xyz);
+	let ny = cross(in.inst_m2.xyz, in.inst_m0.xyz);
+	let nz = cross(in.inst_m0.xyz, in.inst_m1.xyz);
+	out.world_normal = nx * in.normal.x + ny * in.normal.y + nz * in.normal.z;
+	out.uv = in.uv;
+	return out;
+}
+`
+}
+
+var (
+	foliageShaderWGSL               = buildFoliageShaderPreludeWGSL(false) + litFragmentBodyWGSL + litFragmentTailWGSL
+	foliageLinearShaderWGSL         = buildFoliageShaderPreludeWGSL(false) + litFragmentBodyWGSL + linearFragmentTailWGSL
+	foliageUnlitShaderWGSL          = buildFoliageShaderPreludeWGSL(false) + unlitFragmentBodyWGSL
+	fallbackFoliageShaderWGSL       = buildFoliageShaderPreludeWGSL(true) + litFragmentBodyWGSL + litFragmentTailWGSL
+	fallbackFoliageLinearShaderWGSL = buildFoliageShaderPreludeWGSL(true) + litFragmentBodyWGSL + linearFragmentTailWGSL
+	fallbackFoliageUnlitShaderWGSL  = buildFoliageShaderPreludeWGSL(true) + unlitFragmentBodyWGSL
+)
+
+type gpuTerrainChunk struct {
+	rev  uint64
+	mesh *render3d.GPUMesh
+}
+
+type gpuFoliagePart struct {
+	src        FoliagePart
+	pipelineID uint32
+	draw       partDraw
+	instBuf    *render3d.InstanceBuffer
+	count      uint32
+}
+
+type gpuTerrainFoliage struct {
+	src   *TerrainFoliage
+	parts []gpuFoliagePart
+}
+
+type gpuTerrain struct {
+	src           *Terrain
+	gpuMat        *render3d.GPUTerrainMaterial
+	worldMat      math3d.Mat4
+	splatRev      uint64
+	uniformRev    uint64
+	chunks        map[world3d.ChunkCoord]gpuTerrainChunk
+	visibleChunks []*render3d.GPUMesh
+	foliage       []gpuTerrainFoliage
+}
+
+func (r *Renderer) hasFoliage() bool {
+	for _, t := range r.built.TerrainList {
+		if t != nil && len(t.Foliage) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Renderer) hasTransparentFoliage() bool {
+	for i := range r.terrains {
+		for j := range r.terrains[i].foliage {
+			for k := range r.terrains[i].foliage[j].parts {
+				p := &r.terrains[i].foliage[j].parts[k]
+				if p.count > 0 && p.src.Material.AlphaMode == render3d.AlphaBlend {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOptions) error {
+	if len(r.built.TerrainList) == 0 {
+		return nil
+	}
+	var err error
+	if r.terrainLayout, err = render3d.TerrainMaterialBindGroupLayout(cx, r.dev); err != nil {
+		return fmt.Errorf("scenemodel: terrain layout: %w", err)
+	}
+	var zeroProbe render3d.ProbeIBLUniform
+	zeroProbe.Encode(r.probeScratch[:])
+	skyTex := r.dummyCube.Texture()
+	if r.iblCube != nil {
+		skyTex = r.iblCube.Texture()
+	}
+
+	r.terrains = make([]gpuTerrain, len(r.built.TerrainList))
+	for ti, t := range r.built.TerrainList {
+		mat := t.Material
+		worldMat := math3d.Mat4Identity()
+		if t.Node != nil {
+			worldMat = t.Node.WorldMatrix()
+		}
+		mat.Model = worldMat
+		gpuMat, err := render3d.NewGPUTerrainMaterial(cx, r.dev, mat, render3d.TerrainMaterialUpload{
+			Label:    fmt.Sprintf("%s.terrain.%s", label, t.Object),
+			Mipmaps:  true,
+			Retained: opts.Retained,
+		})
+		if err != nil {
+			return fmt.Errorf("scenemodel: terrain %q material: %w", t.Object, err)
+		}
+		gt := gpuTerrain{
+			src:        t,
+			gpuMat:     gpuMat,
+			worldMat:   worldMat,
+			splatRev:   t.splatRev,
+			uniformRev: t.uniformRev,
+			chunks:     make(map[world3d.ChunkCoord]gpuTerrainChunk),
+		}
+		if len(t.Foliage) > 0 {
+			gt.foliage = make([]gpuTerrainFoliage, len(t.Foliage))
+			for fi, fl := range t.Foliage {
+				gf := gpuTerrainFoliage{
+					src:   fl,
+					parts: make([]gpuFoliagePart, len(fl.Parts)),
+				}
+				for pi, fp := range fl.Parts {
+					u := foliageDrawUniform(&fp.Part)
+					drawBuf, err := r.dev.CreateBuffer(cx, gpu.BufferDesc{
+						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.draw", label, ti, fi, pi),
+						Size:     render3d.PBRDrawUniformSize,
+						Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
+						Data:     u.Encode(r.drawScratch[:]),
+						Retained: opts.Retained,
+					})
+					if err != nil {
+						_ = gpuMat.Close()
+						return fmt.Errorf("scenemodel: terrain %q foliage %q draw buffer: %w", t.Object, fl.Name, err)
+					}
+					probeBuf, err := r.dev.CreateBuffer(cx, gpu.BufferDesc{
+						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.probe", label, ti, fi, pi),
+						Size:     render3d.ProbeIBLUniformSize,
+						Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
+						Data:     r.probeScratch[:],
+						Retained: opts.Retained,
+					})
+					if err != nil {
+						_ = drawBuf.Close()
+						_ = gpuMat.Close()
+						return fmt.Errorf("scenemodel: terrain %q foliage %q probe buffer: %w", t.Object, fl.Name, err)
+					}
+					pd := partDraw{drawBuf: drawBuf, probeBuf: probeBuf}
+					if err := r.rebindPartDraw(&pd, r.dummyCube.Texture(), r.dummyCube.Texture(), skyTex); err != nil {
+						_ = drawBuf.Close()
+						_ = probeBuf.Close()
+						_ = gpuMat.Close()
+						return fmt.Errorf("scenemodel: terrain %q foliage %q bind group: %w", t.Object, fl.Name, err)
+					}
+					capHint := 64
+					if fl.Field != nil && fl.Field.TotalCount() > capHint {
+						capHint = min(fl.Field.TotalCount(), 4096)
+					}
+					instBuf, err := render3d.NewInstanceBuffer(cx, r.dev, render3d.InstanceBufferOptions{
+						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.inst", label, ti, fi, pi),
+						Capacity: capHint,
+						Retained: opts.Retained,
+					})
+					if err != nil {
+						_ = pd.group.Close()
+						_ = drawBuf.Close()
+						_ = probeBuf.Close()
+						_ = gpuMat.Close()
+						return fmt.Errorf("scenemodel: terrain %q foliage %q instance buffer: %w", t.Object, fl.Name, err)
+					}
+					gf.parts[pi] = gpuFoliagePart{
+						src:        fp,
+						pipelineID: DrawPipeline(fp.Material),
+						draw:       pd,
+						instBuf:    instBuf,
+					}
+				}
+				gt.foliage[fi] = gf
+			}
+		}
+		r.terrains[ti] = gt
+	}
+	return nil
+}
+
+func foliageDrawUniform(p *Part) render3d.PBRDrawUniform {
+	m := &p.Material
+	u := render3d.NewPBRDrawUniform(math3d.Mat4Identity(), render3d.PBRMaterial{
+		BaseColor: m.BaseColor.XYZ(),
+		Metallic:  m.Metallic,
+		Roughness: m.Roughness,
+		Emissive:  m.Emissive,
+	})
+	u.BaseColor.W = min(max(m.BaseColor.W, 0), 1)
+	if m.AlphaMode == render3d.AlphaMask {
+		u.PBRParams.Z = max(m.AlphaCutoff, 0)
+	}
+	if m.DoubleSided {
+		u.PBRParams.W = 1
+	}
+	if m.AlphaMode == render3d.AlphaBlend {
+		u.Emissive.W = 1
+	}
+	return u
+}
+
+func (r *Renderer) createTerrainPipelines(s Shading) error {
+	if len(r.built.TerrainList) == 0 {
+		return nil
+	}
+	cx, label, opts := r.cx, r.label, r.opts
+	fallback := r.clustered != nil && r.clustered.IsFallback()
+	src, suffix := terrainShaderWGSL, ""
+	if fallback {
+		src, suffix = fallbackTerrainShaderWGSL, ".fallback"
+	}
+	if opts.LinearOutput && s == ShadingLit {
+		if fallback {
+			src, suffix = fallbackTerrainLinearShaderWGSL, ".fallback.linear"
+		} else {
+			src, suffix = terrainLinearShaderWGSL, ".linear"
+		}
+	} else if s == ShadingUnlit {
+		if fallback {
+			src, suffix = fallbackTerrainUnlitShaderWGSL, ".fallback.unlit"
+		} else {
+			src, suffix = terrainUnlitShaderWGSL, ".unlit"
+		}
+	}
+	mod, err := gpu.CompileWGSL(src)
+	if err != nil {
+		return fmt.Errorf("scenemodel: compile %s terrain shader: %w", s, err)
+	}
+	colorFormat := opts.ColorFormat
+	if colorFormat == gpu.FormatUndefined {
+		colorFormat = r.dev.SurfaceFormat()
+	}
+	depthFormat := opts.DepthFormat
+	if depthFormat == gpu.FormatUndefined {
+		depthFormat = gpu.FormatDepth24Plus
+	}
+	layouts := []*gpu.BindGroupLayout{
+		render3d.CameraGroup:          r.cam.Layout(),
+		render3d.LightGroup:           r.sceneLayout,
+		render3d.TerrainMaterialGroup: r.terrainLayout,
+	}
+	pipe, err := r.dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         fmt.Sprintf("%s.terrain.pipeline%s", label, suffix),
+		Layouts:       layouts,
+		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
+		DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: true, DepthCompare: gpu.CompareLess},
+		Targets:       []gpu.ColorTargetState{{Format: colorFormat, WriteMask: gpu.ColorWriteAll}},
+		Retained:      opts.Retained,
+	})
+	if err != nil {
+		return fmt.Errorf("scenemodel: %s terrain pipeline: %w", s, err)
+	}
+	r.terrainPipes[s] = pipe
+
+	if !r.hasFoliage() {
+		return nil
+	}
+	fSrc, fSuffix := foliageShaderWGSL, ""
+	if fallback {
+		fSrc, fSuffix = fallbackFoliageShaderWGSL, ".fallback"
+	}
+	if opts.LinearOutput && s == ShadingLit {
+		if fallback {
+			fSrc, fSuffix = fallbackFoliageLinearShaderWGSL, ".fallback.linear"
+		} else {
+			fSrc, fSuffix = foliageLinearShaderWGSL, ".linear"
+		}
+	} else if s == ShadingUnlit {
+		if fallback {
+			fSrc, fSuffix = fallbackFoliageUnlitShaderWGSL, ".fallback.unlit"
+		} else {
+			fSrc, fSuffix = foliageUnlitShaderWGSL, ".unlit"
+		}
+	}
+	fMod, err := gpu.CompileWGSL(fSrc)
+	if err != nil {
+		return fmt.Errorf("scenemodel: compile %s foliage shader: %w", s, err)
+	}
+	fLayouts := make([]*gpu.BindGroupLayout, BaseColorGroup+1)
+	fLayouts[render3d.CameraGroup] = r.cam.Layout()
+	fLayouts[render3d.LightGroup] = r.sceneLayout
+	fLayouts[render3d.PBRDrawGroup] = r.drawLayout
+	fLayouts[BaseColorGroup] = r.texLayout
+	for id := range r.foliagePipes[s] {
+		doubleSided, blend := id&1 != 0, id&2 != 0
+		cull := gpu.CullBack
+		if doubleSided {
+			cull = gpu.CullNone
+		}
+		target := gpu.ColorTargetState{Format: colorFormat, WriteMask: gpu.ColorWriteAll}
+		if blend {
+			target.Blend = gpu.BlendAlpha()
+		}
+		fp, err := r.dev.CreatePipeline(cx, gpu.PipelineDesc{
+			Label:         fmt.Sprintf("%s.foliage.pipeline.%d%s", label, id, fSuffix),
+			Layouts:       fLayouts,
+			Vertex:        gpu.ShaderStage{Module: fMod, EntryPoint: "vs_main"},
+			Fragment:      gpu.ShaderStage{Module: fMod, EntryPoint: "fs_main"},
+			VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout(), render3d.InstancedMeshLayout()},
+			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: cull},
+			DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: !blend, DepthCompare: gpu.CompareLess},
+			Targets:       []gpu.ColorTargetState{target},
+			Retained:      opts.Retained,
+		})
+		if err != nil {
+			return fmt.Errorf("scenemodel: %s foliage pipeline %d: %w", s, id, err)
+		}
+		r.foliagePipes[s][id] = fp
+	}
+	return nil
+}
+
+func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.ReflectionProbeSet, skyCube *render3d.GPUCubemap, skyTex *gpu.Texture, envIBL float32) error {
+	if len(r.terrains) == 0 {
+		return nil
+	}
+	for ti := range r.terrains {
+		gt := &r.terrains[ti]
+		t := gt.src
+		gt.visibleChunks = gt.visibleChunks[:0]
+		if t == nil || t.Node == nil || t.LOD == nil || !t.Node.EffectiveVisible() || !t.Node.EffectiveEnabled() {
+			for fi := range gt.foliage {
+				for pi := range gt.foliage[fi].parts {
+					gt.foliage[fi].parts[pi].count = 0
+				}
+			}
+			continue
+		}
+
+		worldMat := t.Node.WorldMatrix()
+		if t.splatRev != gt.splatRev {
+			if err := gt.gpuMat.UpdateSplatMaps(r.dev, t.Material.SplatMap0, t.Material.SplatMap1); err != nil {
+				// Splat map dimensions changed (e.g. from 1x1 default to painted map): recreate material in place.
+				mat := t.Material
+				mat.Model = worldMat
+				nextMat, nerr := render3d.NewGPUTerrainMaterial(r.cx, r.dev, mat, render3d.TerrainMaterialUpload{
+					Label:    fmt.Sprintf("%s.terrain.%s", r.label, t.Object),
+					Mipmaps:  true,
+					Retained: r.opts.Retained,
+				})
+				if nerr != nil {
+					return fmt.Errorf("scenemodel: terrain %q recreate material: %w", t.Object, nerr)
+				}
+				_ = gt.gpuMat.Close()
+				gt.gpuMat = nextMat
+				gt.worldMat = worldMat
+				gt.uniformRev = t.uniformRev
+			}
+			gt.splatRev = t.splatRev
+		}
+		if worldMat != gt.worldMat || t.uniformRev != gt.uniformRev {
+			mat := t.Material
+			mat.Model = worldMat
+			if err := gt.gpuMat.UpdateUniforms(r.dev, mat); err != nil {
+				return fmt.Errorf("scenemodel: terrain %q update uniforms: %w", t.Object, err)
+			}
+			gt.worldMat = worldMat
+			gt.uniformRev = t.uniformRev
+		}
+
+		localCamPos := cam.Pos
+		if worldMat != math3d.Mat4Identity() {
+			if inv, ok := worldMat.Inverse(); ok {
+				localCamPos = inv.TransformPoint(cam.Pos)
+			}
+		}
+		localFrustum := math3d.FrustumFromMat4(cam.ViewProj().Mul(worldMat))
+		chunks := t.LOD.Update(localCamPos, &localFrustum)
+		for _, ch := range chunks {
+			if ch.Mesh == nil || len(ch.Mesh.Indices) == 0 {
+				continue
+			}
+			cached, ok := gt.chunks[ch.Coord]
+			if !ok || cached.rev != ch.Revision || cached.mesh == nil || !cached.mesh.Valid() {
+				gm, err := render3d.UploadMesh(r.cx, r.dev, render3d.MeshFromTerrainMesh(*ch.Mesh), render3d.MeshUpload{
+					Label:    fmt.Sprintf("%s.terrain.%s.chunk.%d.%d", r.label, t.Object, ch.Coord.X, ch.Coord.Z),
+					Retained: r.opts.Retained,
+				})
+				if err != nil {
+					return fmt.Errorf("scenemodel: terrain %q chunk (%d,%d): %w", t.Object, ch.Coord.X, ch.Coord.Z, err)
+				}
+				if cached.mesh != nil {
+					_ = cached.mesh.Close()
+				}
+				cached = gpuTerrainChunk{rev: ch.Revision, mesh: gm}
+				gt.chunks[ch.Coord] = cached
+			}
+			gt.visibleChunks = append(gt.visibleChunks, cached.mesh)
+		}
+
+		if len(gt.foliage) == 0 {
+			continue
+		}
+		worldCenter := worldMat.TransformPoint(t.Heightmap.Bounds().Center())
+		blend := render3d.ProbeBlendResult{SkyWeight: 1}
+		var sh render3d.IrradianceSH
+		hasLPG := false
+		if !r.opts.DisableProbes {
+			if len(probeSet.Probes) > 0 {
+				blend = probeSet.SelectReflectionProbes(worldCenter)
+			}
+			sh, hasLPG = r.built.SampleLightProbes(worldCenter)
+		}
+		if !hasLPG {
+			sh = r.built.Environment.IBLIrradiance.Scale(envIBL)
+		}
+		pu := render3d.NewProbeIBLUniform(sh, blend, skyCube, 1)
+		pu.SkyWeight *= envIBL
+		if !hasLPG && envIBL <= 0 && pu.Probe0Weight <= 0 && pu.Probe1Weight <= 0 {
+			pu.Intensity = 0
+		}
+		tex0 := r.dummyCube.Texture()
+		if blend.Primary != nil && blend.Primary.GPUCubemap != nil && blend.Primary.GPUCubemap.Valid() && pu.Probe0Weight > 0 {
+			tex0 = blend.Primary.GPUCubemap.Texture()
+		}
+		tex1 := r.dummyCube.Texture()
+		if blend.Secondary != nil && blend.Secondary.GPUCubemap != nil && blend.Secondary.GPUCubemap.Valid() && pu.Probe1Weight > 0 {
+			tex1 = blend.Secondary.GPUCubemap.Texture()
+		}
+		pu.Encode(r.probeScratch[:])
+
+		for fi := range gt.foliage {
+			gf := &gt.foliage[fi]
+			if gf.src == nil || gf.src.Field == nil {
+				for pi := range gf.parts {
+					gf.parts[pi].count = 0
+				}
+				continue
+			}
+			q := gf.src.Quality
+			if q == (world3d.QualityProfile{}) {
+				q = world3d.DefaultQualityProfile(world3d.QualityHigh)
+			}
+			r.foliageScratch = gf.src.Field.CollectVisible(localCamPos, localFrustum, q, r.foliageScratch[:0])
+			if len(gf.src.Field.Layer.Instances) > 0 {
+				r.foliageScratch = append(r.foliageScratch, gf.src.Field.Layer.ExplicitInstances(t.Heightmap)...)
+			}
+			if len(r.foliageScratch) == 0 {
+				for pi := range gf.parts {
+					gf.parts[pi].count = 0
+				}
+				continue
+			}
+			for pi := range gf.parts {
+				fp := &gf.parts[pi]
+				r.foliageMatScratch = r.foliageMatScratch[:0]
+				local := fp.src.LocalMatrix
+				hasLocal := local != math3d.Mat4Identity()
+				hasWorld := worldMat != math3d.Mat4Identity()
+				for _, inst := range r.foliageScratch {
+					m := inst.Transform
+					if hasWorld {
+						m = worldMat.Mul(m)
+					}
+					if hasLocal {
+						m = m.Mul(local)
+					}
+					r.foliageMatScratch = append(r.foliageMatScratch, m)
+				}
+				if err := fp.instBuf.Upload(r.foliageMatScratch, nil, nil); err != nil {
+					return fmt.Errorf("scenemodel: terrain %q foliage %q upload: %w", t.Object, gf.src.Name, err)
+				}
+				fp.count = fp.instBuf.Count()
+				if err := r.rebindPartDraw(&fp.draw, tex0, tex1, skyTex); err != nil {
+					return fmt.Errorf("scenemodel: terrain %q foliage %q bind probes: %w", t.Object, gf.src.Name, err)
+				}
+				r.dev.WriteBuffer(fp.draw.probeBuf, 0, r.probeScratch[:])
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Renderer) drawTerrainsOpaque(pass *gpu.RenderPass) {
+	if len(r.terrains) == 0 {
+		return
+	}
+	pipe := r.terrainPipes[r.shading]
+	if pipe != nil {
+		boundHeader := false
+		for ti := range r.terrains {
+			gt := &r.terrains[ti]
+			if len(gt.visibleChunks) == 0 || !gt.gpuMat.Valid() {
+				continue
+			}
+			if !boundHeader {
+				pass.SetPipeline(pipe)
+				pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
+				pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
+				boundHeader = true
+			}
+			gt.gpuMat.Bind(pass)
+			for _, chMesh := range gt.visibleChunks {
+				chMesh.Draw(pass)
+			}
+		}
+	}
+	r.drawFoliage(pass, false)
+}
+
+func (r *Renderer) drawFoliage(pass *gpu.RenderPass, transparent bool) {
+	if len(r.terrains) == 0 || r.foliagePipes[r.shading][0] == nil {
+		return
+	}
+	boundHeader := false
+	currentPipe := -1
+	for ti := range r.terrains {
+		gt := &r.terrains[ti]
+		for fi := range gt.foliage {
+			gf := &gt.foliage[fi]
+			for pi := range gf.parts {
+				fp := &gf.parts[pi]
+				if fp.count == 0 {
+					continue
+				}
+				isBlend := fp.src.Material.AlphaMode == render3d.AlphaBlend
+				if isBlend != transparent {
+					continue
+				}
+				if !boundHeader {
+					pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
+					pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
+					boundHeader = true
+				}
+				if int(fp.pipelineID) != currentPipe {
+					currentPipe = int(fp.pipelineID)
+					pass.SetPipeline(r.foliagePipes[r.shading][currentPipe])
+				}
+				pass.SetBindGroup(render3d.PBRDrawGroup, fp.draw.group)
+				pass.SetBindGroup(BaseColorGroup, r.materials[fp.src.MaterialID])
+				r.meshes[fp.src.MeshID].DrawInstanced(pass, fp.instBuf, 0, fp.count)
+			}
+		}
+	}
+}
+
+func (r *Renderer) closeTerrains() error {
+	var err error
+	for ti := range r.terrains {
+		gt := &r.terrains[ti]
+		for _, ch := range gt.chunks {
+			if ch.mesh != nil {
+				err = errors.Join(err, ch.mesh.Close())
+			}
+		}
+		if gt.gpuMat != nil {
+			err = errors.Join(err, gt.gpuMat.Close())
+		}
+		for fi := range gt.foliage {
+			for pi := range gt.foliage[fi].parts {
+				fp := &gt.foliage[fi].parts[pi]
+				if fp.instBuf != nil {
+					err = errors.Join(err, fp.instBuf.Close())
+				}
+				if fp.draw.group != nil {
+					err = errors.Join(err, fp.draw.group.Close())
+				}
+				if fp.draw.drawBuf != nil {
+					err = errors.Join(err, fp.draw.drawBuf.Close())
+				}
+				if fp.draw.probeBuf != nil {
+					err = errors.Join(err, fp.draw.probeBuf.Close())
+				}
+			}
+		}
+	}
+	for _, p := range r.terrainPipes {
+		if p != nil {
+			err = errors.Join(err, p.Close())
+		}
+	}
+	for _, set := range r.foliagePipes {
+		for _, p := range set {
+			if p != nil {
+				err = errors.Join(err, p.Close())
+			}
+		}
+	}
+	if r.terrainLayout != nil {
+		err = errors.Join(err, r.terrainLayout.Close())
+	}
+	return err
+}

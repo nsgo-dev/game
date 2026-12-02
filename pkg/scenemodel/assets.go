@@ -25,7 +25,7 @@ const maxTextureFileBytes = 128 << 20
 
 // ModelResolver loads the glTF models objects name in sceneformat.ObjectDoc.Model, as sceneformat.MaterialResolver loads their material files. path is the slash-separated path from the project root that the scene file writes, such as "models/crate.glb". A resolver that returns the same document for the same path lets every object that names it share its decoded textures.
 //
-// The ModelResolver given to Build, BuildObject or BuildPrefab may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, LightProbeGridResolver, to load baked light probe grids, and sceneformat.SceneResolver, to load prefab or instanced scene files. Assets implements all of them.
+// The ModelResolver given to Build, BuildObject or BuildPrefab may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, TerrainResolver, to load the 3D terrains objects name in ObjectDoc.Terrain, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, LightProbeGridResolver, to load baked light probe grids, and sceneformat.SceneResolver, to load prefab or instanced scene files. Assets implements all of them, as well as sceneformat.TerrainResolver so heightfield colliders share the same decoded heightmap.
 type ModelResolver interface {
 	Model(path string) (*gltf.Document, error)
 }
@@ -34,6 +34,21 @@ type ModelResolver interface {
 // path is the slash-separated path from the project root that the scene file writes, such as "levels/dungeon.gridmap.yaml".
 type GridMapResolver interface {
 	GridMap(path string) (*world3d.GridMapDoc, error)
+}
+
+// TerrainAsset holds a loaded *.terrain.yaml definition, its decoded heightmap
+// (including any splat and foliage density maps), and its validated
+// render3d.TerrainMaterial.
+type TerrainAsset struct {
+	Doc       *world3d.TerrainDoc
+	Heightmap *world3d.Heightmap
+	Material  render3d.TerrainMaterial
+}
+
+// TerrainResolver loads the 3D terrain files objects name in sceneformat.ObjectDoc.Terrain.
+// path is the slash-separated path from the project root that the scene file writes, such as "worlds/island.terrain.yaml".
+type TerrainResolver interface {
+	TerrainAsset(path string) (*TerrainAsset, error)
 }
 
 // ImageResolver loads the image at path, a slash-separated path from the project root, for the texture of a material file (resource.Material.Texture).
@@ -71,7 +86,7 @@ type BytesResolver interface {
 	Bytes(path string) ([]byte, error)
 }
 
-// Assets loads models, scenes and prefabs, grid maps, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded (along with decoded glTF and material textures), so it serves Build, BuildObject and BuildPrefab as a ModelResolver, a sceneformat.SceneResolver, a GridMapResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; scenes and prefabs parse with sceneformat.ParseWith; grid maps parse with world3d.ParseGridMapWith; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
+// Assets loads models, scenes and prefabs, grid maps, terrains, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded (along with decoded glTF and material textures), so it serves Build, BuildObject and BuildPrefab as a ModelResolver, a sceneformat.SceneResolver, a GridMapResolver, a TerrainResolver, a sceneformat.TerrainResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; scenes and prefabs parse with sceneformat.ParseWith; grid maps parse with world3d.ParseGridMapWith; terrains load with world3d.LoadTerrainFS and render3d.TerrainMaterialFromDoc; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
 //
 // Its methods are safe to call from any goroutine.
 type Assets struct {
@@ -82,6 +97,7 @@ type Assets struct {
 	models           map[string]*gltf.Document
 	scenes           map[string]*sceneformat.SceneDoc
 	gridMaps         map[string]*world3d.GridMapDoc
+	terrains         map[string]*TerrainAsset
 	images           map[string]image.Image
 	ktx2s            map[string][]byte
 	sidecars         map[string]*importsettings.File
@@ -102,6 +118,7 @@ func NewAssets(fsys fs.FS) *Assets {
 		models:           make(map[string]*gltf.Document),
 		scenes:           make(map[string]*sceneformat.SceneDoc),
 		gridMaps:         make(map[string]*world3d.GridMapDoc),
+		terrains:         make(map[string]*TerrainAsset),
 		images:           make(map[string]image.Image),
 		ktx2s:            make(map[string][]byte),
 		sidecars:         make(map[string]*importsettings.File),
@@ -175,6 +192,46 @@ func (a *Assets) GridMap(path string) (*world3d.GridMapDoc, error) {
 	}
 	a.gridMaps[path] = doc
 	return doc, nil
+}
+
+// TerrainAsset loads and validates the YAML terrain at path (*.terrain.yaml or *.terrain.yml)
+// via world3d.LoadTerrainFS and render3d.TerrainMaterialFromDoc on first use and returns
+// the same TerrainAsset after that.
+func (a *Assets) TerrainAsset(path string) (*TerrainAsset, error) {
+	if err := a.check(path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ta, ok := a.terrains[path]; ok {
+		return ta, nil
+	}
+	hm, doc, err := world3d.LoadTerrainFS(a.fsys, path)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: terrain %s: %w", path, err)
+	}
+	mat, err := render3d.TerrainMaterialFromDoc(a.fsys, doc)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: terrain %s material: %w", path, err)
+	}
+	ta := &TerrainAsset{
+		Doc:       doc,
+		Heightmap: hm,
+		Material:  mat,
+	}
+	a.terrains[path] = ta
+	return ta, nil
+}
+
+// Terrain returns the decoded *world3d.Heightmap for the terrain at path, sharing the same
+// instance loaded by TerrainAsset so sceneformat.BuildPhysics heightfield colliders use
+// the exact same heightmap as rendered terrain objects. It implements sceneformat.TerrainResolver.
+func (a *Assets) Terrain(path string) (*world3d.Heightmap, error) {
+	ta, err := a.TerrainAsset(path)
+	if err != nil {
+		return nil, err
+	}
+	return ta.Heightmap, nil
 }
 
 // Material loads the material file at path through the Assets' resource.Library. It lets Assets serve as a sceneformat.MaterialResolver.

@@ -50,6 +50,7 @@ for _, ch := range visibleChunks {
 - **Quality presets**: call `terrain.SetQualityLevel(level)` (or `terrain.SetLODBias(bias)`) when the player's quality tier changes. `TerrainLODBiasFor` returns `+1.0` for `quality.Low`, `+0.5` for `quality.Medium`, and `0.0` for `quality.High`, scaling distance thresholds by `2^(-bias)`.
 - **Floating origin & streaming**: set `WorldOrigin` and call `UpdateWithOrigin(camLocal, &frustumLocal, origin)` so LOD distances stay invariant in `float64` world space across rebases while returned `Bounds` and `Transform` track local space without rebuilding cached meshes. Set `StreamManaged: true` and hook `SetChunkActive` to `ChunkStreamerConfig.OnLoad` / `OnUnload` (with `ChunkSize: terrain.ChunkWorldSize()`) to stream chunks on demand.
 - **Direct meshing**: `hm.BuildMeshLOD(col, row, cols, rows, lod, neighbors)` and `hm.ChunkBounds(col, row, cols, rows)` are read-only and safe to call directly from background streaming workers.
+- **Scene-file rendering**: to render a `*.terrain.yaml` directly in a scene without hand-writing a chunk loop, place a 3D scene object with `terrain: worlds/island.terrain.yaml` (version 4) and render it through [`scenemodel.Build` and `scenemodel.Renderer`](scene3d.md#terrain-objects), which drive `TerrainLOD`, `render3d.GPUTerrainMaterial`, and `FoliageField` instancing automatically and support live chunk/splat invalidation (`Terrain.InvalidateWorldRect`, `Terrain.SetSplatMaps`).
 
 ## Terrain material layers and splat maps (`TerrainSplatMap`, `TerrainDoc`)
 

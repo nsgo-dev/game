@@ -341,6 +341,7 @@ func moveScenePaths(doc *sceneformat.SceneDoc, move func(*string)) {
 			move(&o.Material)
 			move(&o.Model)
 			move(&o.GridMap)
+			move(&o.Terrain)
 			if o.Particles != nil {
 				move(&o.Particles.File)
 			}
@@ -372,7 +373,7 @@ func moveSkeletalComponentPath(comps map[string]any, move func(*string)) {
 // moveOverrides applies move to the prefab, material, model, gridMap, particles, reflectionProbe, lightProbeGrid, and skeletal rig paths of every override in ovs.
 func moveOverrides(ovs map[string]sceneformat.ObjectOverride, move func(*string)) {
 	for id, ov := range ovs {
-		for _, p := range []**string{&ov.Prefab, &ov.Material, &ov.Model, &ov.GridMap} {
+		for _, p := range []**string{&ov.Prefab, &ov.Material, &ov.Model, &ov.GridMap, &ov.Terrain} {
 			if *p != nil {
 				v := **p
 				move(&v)

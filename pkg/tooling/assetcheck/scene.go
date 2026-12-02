@@ -218,6 +218,9 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 			if o := byID[ov.id]; o != nil && o.GridMap != "" && ov.gridMap != nil {
 				s.gridMap(o.GridMap, s.line(append(slices.Clip(ov.steps), "gridMap")...))
 			}
+			if o := byID[ov.id]; o != nil && o.Terrain != "" && ov.terrain != nil {
+				s.terrain(o.Terrain, s.line(append(slices.Clip(ov.steps), "terrain")...))
+			}
 			if ov.reflectionProbe != nil && ov.reflectionProbe.Cubemap != "" {
 				s.reflectionProbeCubemap(ov.reflectionProbe.Cubemap, append(slices.Clip(ov.steps), "reflectionProbe", "cubemap")...)
 			}
@@ -334,14 +337,14 @@ func (s *sceneCheck) resolvedConnections(resolved *sceneformat.SceneDoc, merged 
 // duplicatePrefix starts the message of a sceneformat.ConnectionError for a connection that repeats an earlier one, which ends with the earlier one's index.
 const duplicatePrefix = "connects the same event and handler as connection "
 
-// objectOverride is an override a scene applies to an object of a scene it instances or inherits: the object's ID in the resolved scene, the components it changes, the model, node, mesh and gridMap it sets, nil when it leaves them, and the steps to it in the scene file.
+// objectOverride is an override a scene applies to an object of a scene it instances or inherits: the object's ID in the resolved scene, the components it changes, the model, node, mesh, gridMap and terrain it sets, nil when it leaves them, and the steps to it in the scene file.
 type objectOverride struct {
-	id                                   string
-	components                           map[string]any
-	model, modelNode, modelMesh, gridMap *string
-	reflectionProbe                      *sceneformat.ReflectionProbeDoc
-	lightProbeGrid                       *sceneformat.LightProbeGridDoc
-	steps                                []string
+	id                                            string
+	components                                    map[string]any
+	model, modelNode, modelMesh, gridMap, terrain *string
+	reflectionProbe                               *sceneformat.ReflectionProbeDoc
+	lightProbeGrid                                *sceneformat.LightProbeGridDoc
+	steps                                         []string
 }
 
 // newObjectOverride returns the objectOverride for ov, which changes the object id of the resolved scene and is found at steps in the scene file.
@@ -353,6 +356,7 @@ func newObjectOverride(id string, ov *sceneformat.ObjectOverride, steps []string
 		modelNode:       ov.ModelNode,
 		modelMesh:       ov.ModelMesh,
 		gridMap:         ov.GridMap,
+		terrain:         ov.Terrain,
 		reflectionProbe: ov.ReflectionProbe,
 		lightProbeGrid:  ov.LightProbeGrid,
 		steps:           steps,
@@ -658,6 +662,9 @@ func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bo
 			if o.GridMap != "" {
 				s.gridMap(o.GridMap, s.line(append(slices.Clip(op), "gridMap")...))
 			}
+			if o.Terrain != "" {
+				s.terrain(o.Terrain, s.line(append(slices.Clip(op), "terrain")...))
+			}
 			if o.ReflectionProbe != nil && o.ReflectionProbe.Cubemap != "" {
 				s.reflectionProbeCubemap(o.ReflectionProbe.Cubemap, append(slices.Clip(op), "reflectionProbe", "cubemap")...)
 			}
@@ -701,6 +708,13 @@ func (s *sceneCheck) csgObject(o *sceneformat.ObjectDoc, inCSGCombiner bool, op 
 func (s *sceneCheck) gridMap(ref string, line int) {
 	if p, ok := s.fileRef(s.path, line, s.project, ref, "grid map"); ok && !s.checked[p] {
 		s.checkGridMap(p)
+	}
+}
+
+// terrain checks that ref, a 3D terrain file named from the project root, exists and checks it if not already checked.
+func (s *sceneCheck) terrain(ref string, line int) {
+	if p, ok := s.fileRef(s.path, line, s.project, ref, "terrain"); ok && !s.checked[p] {
+		s.checkTerrain(p)
 	}
 }
 

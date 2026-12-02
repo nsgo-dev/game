@@ -2137,6 +2137,14 @@ func (e *Editor) SelectObject(id string) bool {
 		e.notify()
 		e.emitSelectionChangedIfNeeded()
 		return true
+	} else if obj.Terrain != "" && (e.terrain == nil || e.terrain.objectID != id || e.terrain.relPath != obj.Terrain) && !e.TerrainDirty() {
+		// Selecting an object that names a terrain binds the terrain editor to that object so brushes edit it live.
+		e.setSelectionQuiet([]string{id}, id)
+		e.Status = "Selected " + id
+		e.autoOpenSceneTerrain()
+		e.notify()
+		e.emitSelectionChangedIfNeeded()
+		return true
 	}
 	hadRoom := e.rooms != nil && e.rooms.selectedRoomID != ""
 	if e.SelectedID != id || len(e.selectedIDs) != 1 || e.selectedIDs[0] != id || e.inspectAssetFile || e.inspectLayer || e.connPick != nil || hadRoom {
@@ -2946,6 +2954,9 @@ func (e *Editor) SetObjectMesh(id, mesh string) error {
 				if mesh != "" && resolved.GridMap != "" {
 					return fmt.Errorf("editor: object %q draws gridMap %q; it cannot also draw mesh %q", id, resolved.GridMap, mesh)
 				}
+				if mesh != "" && resolved.Terrain != "" {
+					return fmt.Errorf("editor: object %q draws terrain %q; it cannot also draw mesh %q", id, resolved.Terrain, mesh)
+				}
 				if mesh == "" && resolved.Model == "" && resolved.Occluder != nil && resolved.Occluder.Mode == sceneformat.OccluderModel {
 					return fmt.Errorf("editor: object %q has a model occluder; clear or switch occluder to box before removing mesh", id)
 				}
@@ -2963,6 +2974,9 @@ func (e *Editor) SetObjectMesh(id, mesh string) error {
 	}
 	if mesh != "" && obj.GridMap != "" {
 		return fmt.Errorf("editor: object %q draws gridMap %q; it cannot also draw mesh %q", id, obj.GridMap, mesh)
+	}
+	if mesh != "" && obj.Terrain != "" {
+		return fmt.Errorf("editor: object %q draws terrain %q; it cannot also draw mesh %q", id, obj.Terrain, mesh)
 	}
 	if mesh == "" && obj.Model == "" && obj.Occluder != nil && obj.Occluder.Mode == sceneformat.OccluderModel {
 		return fmt.Errorf("editor: object %q has a model occluder; clear or switch occluder to box before removing mesh", id)
@@ -3025,11 +3039,11 @@ func (c *placeObjectCmd) Undo() {
 	c.ed.setSelectionQuiet(c.prevSelectedIDs, c.prevSelected)
 }
 
-// usesScene3DFeatures reports whether o or any of its descendants carries a 3D light, 3D camera, reflection probe, or light probe grid, which needs a version 4 scene.
+// usesScene3DFeatures reports whether o or any of its descendants carries a 3D light, 3D camera, reflection probe, light probe grid, or terrain, which needs a version 4 scene.
 func usesScene3DFeatures(o *sceneformat.ObjectDoc) bool {
 	found := false
 	sceneformat.WalkObjects([]sceneformat.ObjectDoc{*o}, func(c, _ *sceneformat.ObjectDoc) bool {
-		found = c.Light != nil || c.Camera != nil || c.ReflectionProbe != nil || c.LightProbeGrid != nil
+		found = c.Light != nil || c.Camera != nil || c.ReflectionProbe != nil || c.LightProbeGrid != nil || c.Terrain != ""
 		return !found
 	})
 	return found
@@ -3539,7 +3553,7 @@ func applyPrefabDefaults(dst *sceneformat.ObjectDoc, pf Prefab) {
 	if dst.Depth == 0 && pf.Depth != 0 {
 		dst.Depth = pf.Depth
 	}
-	if dst.Mesh == "" && dst.Model == "" && dst.GridMap == "" && pf.Mesh != "" {
+	if dst.Mesh == "" && dst.Model == "" && dst.GridMap == "" && dst.Terrain == "" && pf.Mesh != "" {
 		dst.Mesh = pf.Mesh
 	}
 	if !dst.FlipX && pf.FlipX {

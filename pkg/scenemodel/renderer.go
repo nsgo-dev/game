@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -460,11 +461,14 @@ type Renderer struct {
 	skyCube    *render3d.GPUCubemap
 	skyGroup   *gpu.BindGroup
 
-	drawLayout *gpu.BindGroupLayout
-	texLayout  *gpu.BindGroupLayout
+	drawLayout    *gpu.BindGroupLayout
+	texLayout     *gpu.BindGroupLayout
+	terrainLayout *gpu.BindGroupLayout
 	// pipes holds the pipeline of each DrawPipeline ID for each Shading, the unlit ones made on the first SetShading(ShadingUnlit).
-	pipes   [2][4]*gpu.Pipeline
-	shading Shading
+	pipes        [2][4]*gpu.Pipeline
+	terrainPipes [2]*gpu.Pipeline
+	foliagePipes [2][4]*gpu.Pipeline
+	shading      Shading
 	// cx, label and opts are what the pipelines SetShading makes need.
 	cx       *core.Scope
 	label    string
@@ -482,6 +486,10 @@ type Renderer struct {
 	freeMatSlots   []uint32
 	textures       map[textureResKey]*sharedTexture
 	samplers       map[render3d.SamplerOptions]*sharedSampler
+	terrains       []gpuTerrain
+
+	foliageScratch    []world3d.FoliageInstance
+	foliageMatScratch []math3d.Mat4
 
 	// PBR lightmap resources shared by every Built carrying baked lightmaps, allocated by ensureLightmapPipelines on the first one; each handle owns its lightmap meshes, materials and textures.
 	lmLightBuf    *render3d.GPULightBuffer
@@ -667,6 +675,9 @@ func (r *Renderer) setup(opts RendererOptions) error {
 		return err
 	}
 	if _, _, err := r.registerBuilt(r.built, true, false); err != nil {
+		return err
+	}
+	if err := r.setupTerrains(nil, label, opts); err != nil {
 		return err
 	}
 	if opts.LODHysteresis > 0 {
@@ -1114,6 +1125,11 @@ func (r *Renderer) setupSceneResources(cx *core.Scope, label string, opts Render
 		}
 	}
 	maxCasters := uint32(max(256, len(r.built.Drawables)*2))
+	for _, t := range r.built.TerrainList {
+		if t != nil && t.LOD != nil {
+			maxCasters += uint32(t.LOD.ChunkCount())
+		}
+	}
 	if wantDirShadow {
 		smOpts := render3d.DefaultShadowMapOptions()
 		smOpts.Label = label + ".dir_shadow"
@@ -1424,7 +1440,7 @@ func (r *Renderer) createPipelines(s Shading) error {
 		}
 		r.pipes[s][id] = pipe
 	}
-	return nil
+	return r.createTerrainPipelines(s)
 }
 
 // SetShading makes Draw shade the parts with s from the next frame on. The first change to ShadingUnlit creates its pipelines, under the scope given to NewRenderer, and returns an error when they cannot be created, leaving the shading as it was; so does an unknown Shading or a closed renderer.
@@ -1441,6 +1457,16 @@ func (r *Renderer) SetShading(s Shading) error {
 				if p != nil {
 					_ = p.Close()
 					r.pipes[s][id] = nil
+				}
+			}
+			if r.terrainPipes[s] != nil {
+				_ = r.terrainPipes[s].Close()
+				r.terrainPipes[s] = nil
+			}
+			for id, p := range r.foliagePipes[s] {
+				if p != nil {
+					_ = p.Close()
+					r.foliagePipes[s][id] = nil
 				}
 			}
 			return err
@@ -1762,6 +1788,9 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			}
 		}
 	}
+	if err := r.prepareTerrains(cam, probeSet, skyCube, skyTex, envIBL); err != nil {
+		return render3d.RenderStats{}, err
+	}
 	viewProj := cam.ViewProj()
 	var occ *render3d.OcclusionBuffer
 	if r.occ != nil {
@@ -1865,6 +1894,12 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 				}
 				r.dirShadow.DrawCaster(pass, gm, r.items[i].Transform)
 			}
+			for ti := range r.terrains {
+				gt := &r.terrains[ti]
+				for _, chMesh := range gt.visibleChunks {
+					r.dirShadow.DrawCaster(pass, chMesh, gt.worldMat)
+				}
+			}
 			pass.End()
 			if fc != nil {
 				fc.EndPass()
@@ -1896,6 +1931,12 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 				}
 				r.spotShadow.DrawCaster(pass, gm, r.items[i].Transform)
 			}
+			for ti := range r.terrains {
+				gt := &r.terrains[ti]
+				for _, chMesh := range gt.visibleChunks {
+					r.spotShadow.DrawCaster(pass, chMesh, gt.worldMat)
+				}
+			}
 			pass.End()
 			if fc != nil {
 				fc.EndPass()
@@ -1926,6 +1967,12 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 						continue
 					}
 					r.pointShadow.DrawCaster(pass, gm, r.items[i].Transform)
+				}
+				for ti := range r.terrains {
+					gt := &r.terrains[ti]
+					for _, chMesh := range gt.visibleChunks {
+						r.pointShadow.DrawCaster(pass, chMesh, gt.worldMat)
+					}
 				}
 				pass.End()
 				if fc != nil {
@@ -2130,7 +2177,7 @@ func (r *Renderer) drawList(pass *gpu.RenderPass, draws []render3d.ResolvedDraw)
 	}
 }
 
-// DrawOpaque records the opaque and cutout parts Prepare planned into pass.
+// DrawOpaque records the opaque and cutout parts Prepare planned into pass, along with any visible terrain chunks and opaque/cutout foliage.
 func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
@@ -2138,9 +2185,10 @@ func (r *Renderer) DrawOpaque(pass *gpu.RenderPass) {
 	pass.PushDebugGroup("render3d.opaque")
 	defer pass.PopDebugGroup()
 	r.drawList(pass, r.plan.Opaque)
+	r.drawTerrainsOpaque(pass)
 }
 
-// DrawTransparent records the alpha-blended parts Prepare planned into pass, back to front.
+// DrawTransparent records the alpha-blended parts Prepare planned into pass, back to front, along with any alpha-blended foliage.
 func (r *Renderer) DrawTransparent(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
@@ -2148,17 +2196,18 @@ func (r *Renderer) DrawTransparent(pass *gpu.RenderPass) {
 	pass.PushDebugGroup("render3d.transparent")
 	defer pass.PopDebugGroup()
 	r.drawList(pass, r.plan.Transparent)
+	r.drawFoliage(pass, true)
 }
 
-// Draw records the parts Prepare planned into pass: the opaque and cutout ones first, then the blended ones back to front. pass must have a color attachment of RendererOptions.ColorFormat and a depth attachment of its DepthFormat. It records nothing once the renderer is closed.
+// Draw records the parts Prepare planned into pass: the opaque and cutout ones (including terrain chunks and opaque foliage) first, then the blended ones back to front. pass must have a color attachment of RendererOptions.ColorFormat and a depth attachment of its DepthFormat. It records nothing once the renderer is closed.
 func (r *Renderer) Draw(pass *gpu.RenderPass) {
 	if r == nil || pass == nil || r.cam == nil {
 		return
 	}
-	if len(r.plan.Opaque) > 0 {
+	if len(r.plan.Opaque) > 0 || len(r.terrains) > 0 {
 		r.DrawOpaque(pass)
 	}
-	if len(r.plan.Transparent) > 0 {
+	if len(r.plan.Transparent) > 0 || r.hasTransparentFoliage() {
 		r.DrawTransparent(pass)
 	}
 }
@@ -2276,7 +2325,7 @@ func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.Render
 	}
 
 	preserve := false
-	hasTransparent := len(r.plan.Transparent) > 0
+	hasTransparent := len(r.plan.Transparent) > 0 || r.hasTransparentFoliage()
 	if r.HasSky() {
 		if pass := target.BeginRenderPass(makeDesc("sky", preserve, true)); pass != nil {
 			if capturing {
@@ -2460,6 +2509,7 @@ func (r *Renderer) Close() error {
 	}
 	r.closed = true
 	var err error
+	err = errors.Join(err, r.closeTerrains())
 	for slot := range r.handles {
 		if r.handles[slot].alive {
 			r.releaseHandle(uint32(slot))

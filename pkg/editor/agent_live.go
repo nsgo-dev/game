@@ -1229,6 +1229,9 @@ func diffObjectFields(base, cur agentFlatSceneObj) []AgentFieldDiff {
 	if b.GridMap != c.GridMap {
 		add("", "gridMap", fmtStringVal(b.GridMap), fmtStringVal(c.GridMap))
 	}
+	if b.Terrain != c.Terrain {
+		add("", "terrain", fmtStringVal(b.Terrain), fmtStringVal(c.Terrain))
+	}
 	if b.Prefab != c.Prefab {
 		add("", "prefab", fmtStringVal(b.Prefab), fmtStringVal(c.Prefab))
 	}

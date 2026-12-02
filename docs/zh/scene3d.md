@@ -151,9 +151,27 @@ decalRenderer.DrawWithCamera(pass, camBuf.BindGroup())
 
 运行 `game check` 会在场景无阴影局部光源数量超过 16 光源回退上限时报告文件、行号与被舍弃的光源数。
 
-## 地形对象引用
+## 地形对象
 
-3D 场景对象可以用 `terrain` 指向相对路径的 `.terrain.yaml` 或 `.terrain.yml` 文件。它不能与基础网格、glTF 模型或网格地图同时设置，场景校验器会在渲染前发现几何来源冲突。
+`version: 4` 场景中的 3D 对象可以通过 `terrain` 指向项目相对路径的 `.terrain.yaml` 或 `.terrain.yml` 文件（与 `mesh`、`model` 和 `gridMap` 互斥）：
+
+```yaml
+version: 4
+layers:
+  - name: world
+    objects:
+      - id: ground
+        terrain: worlds/island.terrain.yaml
+        components:
+          collider3d:
+            version: 1
+            shape: heightfield
+```
+
+- **运行时构建与渲染（`scenemodel`）**：`scenemodel.Build` 通过 `scenemodel.TerrainResolver`（`scenemodel.Assets` 已实现）调用 `world3d.LoadTerrainFS` 与 `render3d.TerrainMaterialFromDoc` 加载地形，构建分块 `world3d.TerrainLOD`，将内嵌的 `foliage` 图层散布为 `world3d.FoliageField`，并将结果保存在 `Built.Terrains` 中。`scenemodel.Renderer` 每帧使用 `render3d.GPUTerrainMaterial` 绘制可见的无缝地形区块（在完整 GPU 与 `NoGPUCompute` 配置下均支持权重混合、高度混合、三平面投影、场景光照、阴影、雾效与色调映射），并通过 `render3d.InstanceBuffer` 实例化绘制可见植被。
+- **共享高度场物理碰撞**：`scenemodel.Assets` 同时实现了 `sceneformat.TerrainResolver`，且挂载在同一地形对象上的 `heightfield` 类型 `collider3d` 在省略 `terrain` 路径时会自动继承 `ObjectDoc.Terrain`，使渲染区块与物理碰撞共享同一个 `*world3d.Heightmap`。
+- **编辑器 3D GPU 视口**：编辑器通过 `scenemodel.Renderer` 绘制场景中的地形对象；选中地形对象后，地形笔刷会直接绑定到该对象，每次笔刷落笔、撤销或重做都会实时更新 GPU 视口中受影响的区块、权重图与植被，无需重新打开场景。
+- **校验与重构**：`game check` 会校验场景对象及覆盖中的 `terrain` 引用与其引用的地形资源，`game mv` 在移动地形文件时会自动改写场景中的 `terrain` 路径。
 
 ## 场景中的 3D 对象
 

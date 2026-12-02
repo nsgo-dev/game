@@ -16,6 +16,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -214,6 +215,8 @@ type NewTerrainOptions struct {
 type terrainState struct {
 	doc           *world3d.TerrainDoc
 	hm            *world3d.Heightmap
+	objectID      string
+	relPath       string
 	path          string
 	rootDir       string
 	useWeightMaps bool
@@ -326,6 +329,9 @@ func (c *terrainStrokeCmd) apply(undo bool) {
 			}
 		}
 	}
+	if c.ed != nil {
+		c.ed.syncEditedTerrainToScene3D(0, 0, 0, 0, true, len(c.heights) > 0, len(c.weights) > 0, len(c.densities) > 0)
+	}
 }
 
 // TerrainOpen reports whether a terrain is currently open for sculpting and painting.
@@ -355,6 +361,15 @@ func (e *Editor) TerrainPath() string {
 		return ""
 	}
 	return e.terrain.path
+}
+
+// TerrainObjectID returns the ID of the scene object whose terrain is open in
+// the terrain editor, or "" for a standalone terrain not bound to a scene object.
+func (e *Editor) TerrainObjectID() string {
+	if !e.TerrainOpen() {
+		return ""
+	}
+	return e.terrain.objectID
 }
 
 // TerrainDirty reports whether the open terrain has unsaved sculpt, paint, or metadata edits.
@@ -399,6 +414,11 @@ func (e *Editor) SetTerrainBrush(b TerrainBrush) {
 	}
 	e.terrainBrush = b
 	if b.Mode != TerrainBrushNone {
+		if !e.TerrainOpen() {
+			e.autoOpenSceneTerrain()
+		} else if obj, _ := e.SelectedObject(); obj != nil && obj.Terrain != "" && !e.TerrainDirty() && (e.terrain.objectID != obj.ID || e.terrain.relPath != obj.Terrain) {
+			e.autoOpenSceneTerrain()
+		}
 		e.CancelGizmoDrag3D()
 		e.CancelComponentGizmoDrag3D()
 		e.CancelPluginDrag3D()
@@ -651,6 +671,178 @@ func (e *Editor) CloseTerrain() {
 	e.terrainBrush.Mode = TerrainBrushNone
 	e.Status = "Closed terrain"
 	e.notify()
+}
+
+// autoOpenSceneTerrain binds the terrain editor to the terrain named by the
+// selected object (or the first terrain object in the open scene) so terrain
+// brushes sculpt and paint the scene's terrain live without reopening the scene.
+func (e *Editor) autoOpenSceneTerrain() bool {
+	if e == nil || e.Doc == nil || e.playing {
+		return false
+	}
+	var target *sceneformat.ObjectDoc
+	if obj, _ := e.SelectedObject(); obj != nil && obj.Terrain != "" {
+		target = obj
+	}
+	if target == nil {
+		for li := range e.Doc.Layers {
+			sceneformat.WalkObjects(e.Doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+				if o.Terrain != "" {
+					target = o
+					return false
+				}
+				return true
+			})
+			if target != nil {
+				break
+			}
+		}
+	}
+	if target == nil {
+		return false
+	}
+	if e.terrain != nil && e.terrain.relPath == target.Terrain {
+		e.terrain.objectID = target.ID
+		return true
+	}
+	if e.terrain != nil && e.TerrainDirty() {
+		return false
+	}
+
+	rootDir := e.scene3DFilesRoot()
+	var absPath string
+	if rootDir != "" {
+		absPath = filepath.Join(rootDir, filepath.FromSlash(target.Terrain))
+	}
+
+	s := e.scene3D()
+	if s.built != nil {
+		if bt := s.built.Terrains[target.ID]; bt != nil && bt.Heightmap != nil && bt.Doc != nil {
+			docCopy := cloneTerrainDoc(bt.Doc)
+			size := [2]int{bt.Heightmap.Cols, bt.Heightmap.Rows}
+			docCopy.Size = &size
+			useWeightMaps := docCopy.HasLayerWeightMaps() || len(docCopy.SplatMaps) == 0
+			state, err := newTerrainState(docCopy, bt.Heightmap, bt.Heightmap.FoliageDensity, absPath, rootDir, useWeightMaps)
+			if err != nil {
+				return false
+			}
+			state.objectID = target.ID
+			state.relPath = target.Terrain
+			e.endTerrainStrokeForChange()
+			e.terrain = state
+			e.clampTerrainBrushIndices()
+			return true
+		}
+	}
+
+	if absPath != "" {
+		if err := e.OpenTerrainFile(absPath); err == nil && e.terrain != nil {
+			e.terrain.objectID = target.ID
+			e.terrain.relPath = target.Terrain
+			return true
+		}
+	}
+	return false
+}
+
+// isOpenTerrainInScene3D reports whether the currently open terrain is also
+// present in the active 3D scene build (and thus rendered by the GPU viewport).
+func (e *Editor) isOpenTerrainInScene3D() bool {
+	if !e.TerrainOpen() || e.s3d.built == nil {
+		return false
+	}
+	for _, t := range e.s3d.built.TerrainList {
+		if t == nil {
+			continue
+		}
+		if (e.terrain.objectID != "" && t.Object == e.terrain.objectID) ||
+			(e.terrain.relPath != "" && t.Path == e.terrain.relPath) ||
+			(t.Heightmap == e.terrain.hm) {
+			return true
+		}
+	}
+	return false
+}
+
+// activeTerrainWorldMatrix returns the world transform of the scene object
+// currently bound to the terrain editor, or identity for a standalone terrain.
+func (e *Editor) activeTerrainWorldMatrix() math3d.Mat4 {
+	if !e.TerrainOpen() || e.s3d.built == nil {
+		return math3d.Mat4Identity()
+	}
+	if e.terrain.objectID != "" {
+		if bt := e.s3d.built.Terrains[e.terrain.objectID]; bt != nil && bt.Node != nil {
+			return bt.Node.WorldMatrix()
+		}
+	}
+	for _, bt := range e.s3d.built.TerrainList {
+		if bt == nil || bt.Node == nil {
+			continue
+		}
+		if (e.terrain.relPath != "" && bt.Path == e.terrain.relPath) || bt.Heightmap == e.terrain.hm {
+			return bt.Node.WorldMatrix()
+		}
+	}
+	return math3d.Mat4Identity()
+}
+
+// syncEditedTerrainToScene3D propagates heightmap, splat map, and foliage
+// density edits made by terrain brushes (or Undo/Redo/Cancel) directly into
+// matching scenemodel.Terrain instances so the GPU viewport updates modified
+// chunks and splats on the next frame without rebuilding or reopening the scene.
+func (e *Editor) syncEditedTerrainToScene3D(minX, minZ, maxX, maxZ float32, fullBounds, heightChanged, splatChanged, foliageChanged bool) {
+	if !e.TerrainOpen() || e.s3d.built == nil || len(e.s3d.built.TerrainList) == 0 {
+		return
+	}
+	var s0, s1 *image.NRGBA
+	if splatChanged {
+		s0, s1 = e.TerrainSplatMaps()
+	}
+	for _, bt := range e.s3d.built.TerrainList {
+		if bt == nil {
+			continue
+		}
+		matches := (e.terrain.objectID != "" && bt.Object == e.terrain.objectID) ||
+			(e.terrain.relPath != "" && bt.Path == e.terrain.relPath) ||
+			bt.Heightmap == e.terrain.hm
+		if !matches {
+			continue
+		}
+		if bt.Heightmap != e.terrain.hm {
+			bt.Heightmap = e.terrain.hm
+			bt.LOD = bt.Doc.BuildLOD(bt.Heightmap)
+			if bt.Node != nil {
+				bt.Node.SetCollider(&terrainCollider{hm: bt.Heightmap})
+			}
+			fullBounds = true
+		}
+		if heightChanged {
+			if fullBounds {
+				bt.InvalidateAll()
+			} else {
+				bt.InvalidateWorldRect(minX, minZ, maxX, maxZ)
+			}
+			if e.s3d.bounds != nil && bt.Heightmap != nil {
+				e.s3d.bounds[bt.Object] = bt.Heightmap.Bounds()
+			}
+			if bt.Node != nil {
+				bt.Node.MarkDirty()
+			}
+		}
+		if splatChanged && (s0 != nil || s1 != nil) {
+			var s0Img, s1Img image.Image
+			if s0 != nil {
+				s0Img = s0
+			}
+			if s1 != nil {
+				s1Img = s1
+			}
+			bt.SetSplatMaps(s0Img, s1Img)
+		}
+		if foliageChanged || (heightChanged && len(bt.Foliage) > 0) {
+			_ = bt.RebuildFoliage()
+		}
+	}
 }
 
 func newTerrainState(doc *world3d.TerrainDoc, hm *world3d.Heightmap, foliageDensities map[string]*world3d.DensityMap, yamlPath, rootDir string, useWeightMaps bool) (*terrainState, error) {
@@ -1241,6 +1433,7 @@ func (e *Editor) CancelTerrainStroke() {
 			}
 		}
 	}
+	e.syncEditedTerrainToScene3D(0, 0, 0, 0, true, len(s.heightBefore) > 0, len(s.weightBefore) > 0, len(s.densityBefore) > 0)
 	e.notify()
 }
 
@@ -1493,6 +1686,15 @@ func (e *Editor) applyTerrainDab(wx, wz float32) {
 			}
 		}
 	}
+
+	switch s.mode {
+	case TerrainBrushPaintLayer:
+		e.syncEditedTerrainToScene3D(wx-radius, wz-radius, wx+radius, wz+radius, false, false, true, false)
+	case TerrainBrushPaintFoliage:
+		e.syncEditedTerrainToScene3D(wx-radius, wz-radius, wx+radius, wz+radius, false, false, false, true)
+	default:
+		e.syncEditedTerrainToScene3D(wx-radius, wz-radius, wx+radius, wz+radius, false, true, false, false)
+	}
 }
 
 func heightGridRange(hm *world3d.Heightmap, wx, wz, radius float32) (cMin, cMax, rMin, rMax int) {
@@ -1519,7 +1721,8 @@ func clampInt(v, lo, hi int) int {
 // --- 3D Viewport Raycasting & Rendering ---
 
 // RaycastTerrain3D casts a ray from the 3D viewport camera through pixel (sx, sy)
-// and intersects it against the open terrain's Heightmap.
+// and intersects it against the open terrain's Heightmap (in the terrain object's
+// local space when attached to a transformed scene object).
 func (e *Editor) RaycastTerrain3D(sx, sy, w, h float32) (world3d.TerrainHit, bool) {
 	if !e.TerrainOpen() || w <= 0 || h <= 0 {
 		return world3d.TerrainHit{}, false
@@ -1528,6 +1731,20 @@ func (e *Editor) RaycastTerrain3D(sx, sy, w, h float32) (world3d.TerrainHit, boo
 	ray := math3d.Ray{
 		Origin: math3d.Vec3{X: orig[0], Y: orig[1], Z: orig[2]},
 		Dir:    math3d.Vec3{X: dir[0], Y: dir[1], Z: dir[2]},
+	}
+	worldMat := e.activeTerrainWorldMatrix()
+	if worldMat != math3d.Mat4Identity() {
+		inv, ok := worldMat.Inverse()
+		if !ok {
+			return world3d.TerrainHit{}, false
+		}
+		lo := inv.TransformPoint(ray.Origin)
+		ld := inv.TransformDir(ray.Dir)
+		l := ld.Len()
+		if l <= 1e-12 {
+			return world3d.TerrainHit{}, false
+		}
+		ray = math3d.Ray{Origin: lo, Dir: ld.Scale(1 / l)}
 	}
 	return e.terrain.hm.Raycast(ray, 50000)
 }
@@ -1627,6 +1844,15 @@ func (e *Editor) drawTerrain3D(d *core.Drawing, w, h float32) {
 		}
 	}
 
+	worldMat := e.activeTerrainWorldMatrix()
+	hasWorld := worldMat != math3d.Mat4Identity()
+	toWorld := func(p [3]float32) [3]float32 {
+		if !hasWorld {
+			return p
+		}
+		wp := worldMat.TransformPoint(math3d.Vec3{X: p[0], Y: p[1], Z: p[2]})
+		return [3]float32{wp.X, wp.Y, wp.Z}
+	}
 	samplePos := func(c, r int) [3]float32 {
 		return [3]float32{
 			hm.Origin.X + float32(c)*hm.CellSize,
@@ -1635,51 +1861,57 @@ func (e *Editor) drawTerrain3D(d *core.Drawing, w, h float32) {
 		}
 	}
 
-	for r := 0; r < hm.Rows; r += stepR {
-		nextR := min(r+stepR, hm.Rows-1)
-		for c := 0; c < hm.Cols; c += stepC {
-			nextC := min(c+stepC, hm.Cols-1)
-			p0 := samplePos(c, r)
-			col := previewColors[0]
-			if len(layerColors) > 0 {
-				if sample, ok := hm.LayerAt(p0[0], p0[2]); ok && sample.Dominant < len(layerColors) {
-					col = layerColors[sample.Dominant]
-				} else {
-					col = layerColors[0]
+	// Skip the 2D canvas wireframe line grid when the GPU viewport is already drawing
+	// this scene terrain with render3d (unless Wireframe shading is selected).
+	drawGrid := !(e.gpu3D && e.isOpenTerrainInScene3D() && e.Shading3D != Shading3DWireframe)
+	if drawGrid {
+		for r := 0; r < hm.Rows; r += stepR {
+			nextR := min(r+stepR, hm.Rows-1)
+			for c := 0; c < hm.Cols; c += stepC {
+				nextC := min(c+stepC, hm.Cols-1)
+				p0 := samplePos(c, r)
+				w0 := toWorld(p0)
+				col := previewColors[0]
+				if len(layerColors) > 0 {
+					if sample, ok := hm.LayerAt(p0[0], p0[2]); ok && sample.Dominant < len(layerColors) {
+						col = layerColors[sample.Dominant]
+					} else {
+						col = layerColors[0]
+					}
 				}
-			}
-			d.Save().SetStrokeColor(col).SetLineWidth(1.1).BeginPath()
-			hasSeg := false
-			if nextC > c {
-				p1 := samplePos(nextC, r)
-				if x0, y0, x1, y1, vis := e.Camera3D.projectSegment(p0, p1, w, h); vis {
-					d.MoveTo(x0, y0).LineTo(x1, y1)
-					hasSeg = true
+				d.Save().SetStrokeColor(col).SetLineWidth(1.1).BeginPath()
+				hasSeg := false
+				if nextC > c {
+					w1 := toWorld(samplePos(nextC, r))
+					if x0, y0, x1, y1, vis := e.Camera3D.projectSegment(w0, w1, w, h); vis {
+						d.MoveTo(x0, y0).LineTo(x1, y1)
+						hasSeg = true
+					}
 				}
-			}
-			if nextR > r {
-				p2 := samplePos(c, nextR)
-				if x0, y0, x1, y1, vis := e.Camera3D.projectSegment(p0, p2, w, h); vis {
-					d.MoveTo(x0, y0).LineTo(x1, y1)
-					hasSeg = true
+				if nextR > r {
+					w2 := toWorld(samplePos(c, nextR))
+					if x0, y0, x1, y1, vis := e.Camera3D.projectSegment(w0, w2, w, h); vis {
+						d.MoveTo(x0, y0).LineTo(x1, y1)
+						hasSeg = true
+					}
 				}
+				if hasSeg {
+					d.Stroke()
+				}
+				d.Restore()
 			}
-			if hasSeg {
-				d.Stroke()
-			}
-			d.Restore()
 		}
 	}
 
-	// Highlight foliage density dots when painting foliage or when density maps have non-zero values.
-	if len(t.doc.Foliage) > 0 && e.terrainBrush.FoliageIndex >= 0 && e.terrainBrush.FoliageIndex < len(t.doc.Foliage) {
+	// Highlight foliage density dots when painting foliage or when the GPU viewport is not drawing the terrain.
+	if (drawGrid || e.terrainBrush.Mode == TerrainBrushPaintFoliage) && len(t.doc.Foliage) > 0 && e.terrainBrush.FoliageIndex >= 0 && e.terrainBrush.FoliageIndex < len(t.doc.Foliage) {
 		flName := t.doc.Foliage[e.terrainBrush.FoliageIndex].Name
 		if dm := t.foliage[flName]; dm != nil {
 			for r := 0; r < hm.Rows; r += stepR {
 				for c := 0; c < hm.Cols; c += stepC {
 					p := samplePos(c, r)
 					if dens, ok := hm.FoliageDensityAt(flName, p[0], p[2]); ok && dens > 0.05 {
-						if sx, sy, _, vis := e.Camera3D.Project(p, w, h); vis {
+						if sx, sy, _, vis := e.Camera3D.Project(toWorld(p), w, h); vis {
 							rad := float32(1.5 + 2.5*dens)
 							d.Save().SetFillColor(ui.Alpha(spec.Added.Fg, float32(0.35+0.6*dens))).
 								BeginPath().Arc(sx, sy, rad, 0, float32(2*math.Pi), false).Fill().Restore()
@@ -1712,7 +1944,7 @@ func (e *Editor) drawTerrain3D(d *core.Drawing, w, h float32) {
 			if y, ok := hm.HeightAt(px, pz); ok {
 				py = y
 			}
-			return [3]float32{px, py + 0.05, pz}
+			return toWorld([3]float32{px, py + 0.05, pz})
 		}
 		d.Save().SetStrokeColor(ringColor).SetLineWidth(2.0).BeginPath()
 		hasSeg := false

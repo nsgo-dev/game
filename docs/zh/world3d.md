@@ -50,6 +50,7 @@ for _, ch := range visibleChunks {
 - **画质预设偏移**：玩家切换画质档位时可调用 `terrain.SetQualityLevel(level)`（或 `terrain.SetLODBias(bias)`）。`TerrainLODBiasFor` 为 `quality.Low` 返回 `+1.0`、`quality.Medium` 返回 `+0.5`、`quality.High` 返回 `0.0`，并按 `2^(-bias)` 缩放各层距离阈值。
 - **浮点原点与流式加载**：设置 `WorldOrigin` 并调用 `UpdateWithOrigin(camLocal, &frustumLocal, origin)` 后，LOD 距离始终在 `float64` 世界空间计算，浮点原点重置不会触发 LOD 抖动或网格重建，而返回的 `Bounds` 与 `Transform` 会自动跟踪局部渲染空间。开启 `StreamManaged: true` 并将 `SetChunkActive` 接入 `ChunkStreamerConfig.OnLoad` / `OnUnload`（配合 `ChunkSize: terrain.ChunkWorldSize()`）即可按需流式启用区块。
 - **直接构建网格**：`hm.BuildMeshLOD(col, row, cols, rows, lod, neighbors)` 与 `hm.ChunkBounds(col, row, cols, rows)` 均为只读操作，可在后台流式工作协程中并发调用。
+- **通过场景文件渲染**：若不想手写区块绘制循环，可在 `version: 4` 场景对象上设置 `terrain: worlds/island.terrain.yaml` 并交由 [`scenemodel.Build` 与 `scenemodel.Renderer`](scene3d.md#地形对象) 构建与绘制；渲染器会自动驱动 `TerrainLOD`、`render3d.GPUTerrainMaterial` 与 `FoliageField` 实例化，并支持编辑期局部区块与权重图实时失效刷新（`Terrain.InvalidateWorldRect`、`Terrain.SetSplatMaps`）。
 
 ## 地形材质层与混合权重图（`TerrainSplatMap`、`TerrainDoc`）
 

@@ -128,6 +128,34 @@ func (a scene3DAssets) GridMap(path string) (*world3d.GridMapDoc, error) {
 	return a.files.GridMap(path)
 }
 
+// TerrainAsset loads the 3D terrain at path through ModelResolver or Resolver when it is a scenemodel.TerrainResolver, and from the project's files otherwise.
+func (a scene3DAssets) TerrainAsset(path string) (*scenemodel.TerrainAsset, error) {
+	if r, ok := a.models.(scenemodel.TerrainResolver); ok {
+		return r.TerrainAsset(path)
+	}
+	if r, ok := a.resolver.(scenemodel.TerrainResolver); ok {
+		return r.TerrainAsset(path)
+	}
+	if a.files == nil {
+		return nil, errNoProjectFiles
+	}
+	return a.files.TerrainAsset(path)
+}
+
+// Terrain loads the heightmap of the 3D terrain at path, satisfying sceneformat.TerrainResolver.
+func (a scene3DAssets) Terrain(path string) (*world3d.Heightmap, error) {
+	if r, ok := a.models.(sceneformat.TerrainResolver); ok {
+		return r.Terrain(path)
+	}
+	if r, ok := a.resolver.(sceneformat.TerrainResolver); ok {
+		return r.Terrain(path)
+	}
+	if a.files == nil {
+		return nil, errNoProjectFiles
+	}
+	return a.files.Terrain(path)
+}
+
 // ImportSettings loads the *.import.yaml sidecar beside modelPath through ModelResolver or Resolver when it is a scenemodel.ImportSettingsResolver, and from the project's files otherwise.
 func (a scene3DAssets) ImportSettings(modelPath string) (*importsettings.File, error) {
 	if r, ok := a.models.(scenemodel.ImportSettingsResolver); ok {
@@ -287,6 +315,87 @@ func (e *Editor) build3D(s *scene3DState) {
 		s.bounds[d.Object] = b.Union(d.Node.LocalBounds.Transform(rel))
 		d.Node.SetCollider(&scene3d.MeshCollider{Triangles: drawableTriangles(d, soups)})
 	}
+	for _, t := range built.TerrainList {
+		if t == nil || t.Node == nil || t.Heightmap == nil {
+			continue
+		}
+		if e.terrain != nil && e.terrain.hm != nil && (e.terrain.objectID == t.Object || (e.terrain.relPath != "" && e.terrain.relPath == t.Path)) {
+			// Keep unsaved in-memory sculpt/paint edits bound to the newly built terrain.
+			t.Heightmap = e.terrain.hm
+			t.LOD = t.Doc.BuildLOD(t.Heightmap)
+			if s0, s1 := e.TerrainSplatMaps(); s0 != nil || s1 != nil {
+				var s0Img, s1Img image.Image
+				if s0 != nil {
+					s0Img = s0
+				}
+				if s1 != nil {
+					s1Img = s1
+				}
+				t.SetSplatMaps(s0Img, s1Img)
+			}
+			_ = t.RebuildFoliage()
+		}
+		if tb := t.Heightmap.Bounds(); !tb.Empty() {
+			s.bounds[t.Object] = tb
+			t.Node.SetLocalBounds(tb)
+		}
+		t.Node.SetCollider(&terrainCollider{hm: t.Heightmap})
+	}
+}
+
+// terrainCollider adapts a *world3d.Heightmap to scene3d.Collider so 3D viewport
+// picking hits the live sculpted terrain surface without duplicating a triangle soup.
+type terrainCollider struct {
+	hm *world3d.Heightmap
+}
+
+func (c *terrainCollider) LocalBounds() math3d.AABB {
+	if c == nil || c.hm == nil {
+		return math3d.AABBEmpty()
+	}
+	return c.hm.Bounds()
+}
+
+func (c *terrainCollider) IntersectRay(worldRay math3d.Ray, worldMat math3d.Mat4) (float32, math3d.Vec3, int, bool) {
+	if c == nil || c.hm == nil {
+		return 0, math3d.Vec3{}, -1, false
+	}
+	localRay := worldRay
+	var inv math3d.Mat4
+	hasTransform := worldMat != math3d.Mat4Identity()
+	if hasTransform {
+		var ok bool
+		inv, ok = worldMat.Inverse()
+		if !ok {
+			return 0, math3d.Vec3{}, -1, false
+		}
+		orig := inv.TransformPoint(worldRay.Origin)
+		dir := inv.TransformDir(worldRay.Dir)
+		dirLen := dir.Len()
+		if dirLen <= 1e-12 {
+			return 0, math3d.Vec3{}, -1, false
+		}
+		localRay = math3d.Ray{Origin: orig, Dir: dir.Scale(1 / dirLen)}
+	}
+	hit, ok := c.hm.Raycast(localRay, 50000)
+	if !ok {
+		return 0, math3d.Vec3{}, -1, false
+	}
+	worldPt := hit.Point
+	worldN := hit.Normal
+	if hasTransform {
+		worldPt = worldMat.TransformPoint(hit.Point)
+		nm := inv.Transpose()
+		worldN = nm.TransformDir(hit.Normal)
+		if worldN.LenSq() > 1e-12 {
+			worldN = worldN.Norm()
+		}
+	}
+	t := worldPt.Sub(worldRay.Origin).Dot(worldRay.Dir)
+	if t < 0 {
+		return 0, math3d.Vec3{}, -1, false
+	}
+	return t, worldN, -1, true
 }
 
 // drawableTriangles returns the triangles of every part of d as a triangle soup in its node's space, sharing the soup of a one-part drawable's mesh through soups.
@@ -526,6 +635,7 @@ func lookKey3D(doc *sceneformat.SceneDoc) (key uint64, comparable bool) {
 				str(o.ModelNode)
 				str(o.ModelMesh)
 				str(o.GridMap)
+				str(o.Terrain)
 				str(o.Material)
 				writeJSON(o.Occluder)
 				str(o.Scene)

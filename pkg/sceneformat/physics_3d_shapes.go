@@ -576,6 +576,9 @@ func buildTriMesh3D(o *ObjectDoc, compName string, resolved map[string]any, worl
 func buildHeightfield3D(o *ObjectDoc, compName string, resolved map[string]any, world math3d.Transform, cache *physics3DAssetCache) (*physics3d.HeightfieldCollider, error) {
 	terrainPath, _ := resolved["terrain"].(string)
 	if terrainPath == "" {
+		terrainPath = o.Terrain
+	}
+	if terrainPath == "" {
 		return nil, &ComponentError{
 			Object:    o.ID,
 			Component: compName,

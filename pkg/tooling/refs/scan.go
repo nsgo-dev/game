@@ -80,6 +80,7 @@ const (
 	FieldMaterial            = "material"
 	FieldModel               = "model"
 	FieldGridMap             = "grid map"
+	FieldTerrain             = "terrain"
 	FieldMeshLibrary         = "mesh library"
 	FieldStates              = "states"
 	FieldClip                = "clip"
@@ -416,6 +417,12 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 			if r.Field == FieldGridMap && slices.Contains(pending, r.Target) {
 				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
 				p.readGridMapYAML(r.Target)
+				changed = true
+				break
+			}
+			if r.Field == FieldTerrain && slices.Contains(pending, r.Target) {
+				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
+				p.readTerrainYAML(r.Target)
 				changed = true
 				break
 			}
@@ -772,6 +779,23 @@ func (p *Project) readAssetManifestYAML(name string) {
 	p.assetManifestRefs(f, doc)
 }
 
+// readTerrainYAML reads the YAML file at name as a world3d Terrain document referenced by a scene.
+func (p *Project) readTerrainYAML(name string) {
+	data, err := fs.ReadFile(p.fsys, name)
+	if err != nil {
+		return
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		p.unread = append(p.unread, name)
+		return
+	}
+	doc := root.Content[0]
+	f := &File{Path: name, Kind: KindTerrain, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
+	p.add(f)
+	p.terrainRefs(f, doc)
+}
+
 // readProject reads the paths of the game.yaml at name through package project, which owns its schema. A game.yaml that project.Parse refuses is a problem, and its paths are neither checked nor rewritten until it is fixed.
 func (p *Project) readProject(name string, data []byte) {
 	f := &File{Path: name, Kind: KindProject, data: data, starts: lineStarts(data), Root: p.Root(name)}
@@ -843,6 +867,7 @@ func (p *Project) prefabRefs(f *File, doc *yaml.Node) {
 	p.ref(f, field(doc, "material"), FieldMaterial)
 	p.ref(f, field(doc, "model"), FieldModel)
 	p.ref(f, field(doc, "gridMap"), FieldGridMap)
+	p.ref(f, field(doc, "terrain"), FieldTerrain)
 	p.animatorRefs(f, field(doc, "components"))
 	p.ref(f, field(field(doc, "particles"), "file"), FieldParticles)
 	p.ref(f, field(field(doc, "particles"), "effect"), FieldParticles)
@@ -1356,6 +1381,7 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 		p.ref(f, field(kv[1], "material"), FieldMaterial)
 		p.ref(f, field(kv[1], "model"), FieldModel)
 		p.ref(f, field(kv[1], "gridMap"), FieldGridMap)
+		p.ref(f, field(kv[1], "terrain"), FieldTerrain)
 		p.animatorRefs(f, field(kv[1], "components"))
 		p.ref(f, field(field(kv[1], "particles"), "file"), FieldParticles)
 		p.ref(f, field(field(kv[1], "particles"), "effect"), FieldParticles)
@@ -1432,6 +1458,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 		p.ref(f, field(o, "material"), FieldMaterial)
 		p.ref(f, field(o, "model"), FieldModel)
 		p.ref(f, field(o, "gridMap"), FieldGridMap)
+		p.ref(f, field(o, "terrain"), FieldTerrain)
 		p.animatorRefs(f, field(o, "components"))
 		p.ref(f, field(field(o, "particles"), "file"), FieldParticles)
 		p.ref(f, field(field(o, "particles"), "effect"), FieldParticles)
@@ -1446,6 +1473,7 @@ func (p *Project) objectRefs(f *File, objs *yaml.Node, depth int) {
 			p.ref(f, field(kv[1], "material"), FieldMaterial)
 			p.ref(f, field(kv[1], "model"), FieldModel)
 			p.ref(f, field(kv[1], "gridMap"), FieldGridMap)
+			p.ref(f, field(kv[1], "terrain"), FieldTerrain)
 			p.animatorRefs(f, field(kv[1], "components"))
 			p.ref(f, field(field(kv[1], "particles"), "file"), FieldParticles)
 			p.ref(f, field(field(kv[1], "particles"), "effect"), FieldParticles)

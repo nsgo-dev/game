@@ -16,4 +16,4 @@ Treating terrain as a generic model would lose the terrain loader's heightmap an
 
 ## Consequences
 
-Scene files can now carry a stable terrain reference for future `scenemodel` and editor renderers. Loading and drawing terrain chunks remain follow-up work.
+Scene files carry a stable terrain reference consumed by `scenemodel.Build`, `scenemodel.Renderer`, `sceneformat` heightfield colliders, `game check`, `game mv`, and the editor's 3D GPU viewport (see `.agents/notes/implemented/feature/2026-12-02-scene3d-terrain-rendering.md`).

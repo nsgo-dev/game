@@ -257,11 +257,15 @@ func (e *Editor) rayGeometry3D(s *scene3DState, orig, dir [3]float64) (scene3d.R
 		if found && hit.T > bestHit.T+tieEps {
 			break
 		}
-		d, ok := scene3d.AttachmentAs[*scenemodel.Drawable](hit.Node, scenemodel.AttachmentKey)
-		if !ok {
+		var objID string
+		if d, ok := scene3d.AttachmentAs[*scenemodel.Drawable](hit.Node, scenemodel.AttachmentKey); ok {
+			objID = d.Object
+		} else if tr, ok := scene3d.AttachmentAs[*scenemodel.Terrain](hit.Node, scenemodel.TerrainAttachmentKey); ok {
+			objID = tr.Object
+		} else {
 			continue
 		}
-		owner := e.docObjectFor(d.Object)
+		owner := e.docObjectFor(objID)
 		if owner == "" || e.pickBlocked3D(owner) {
 			continue
 		}

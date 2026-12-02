@@ -1159,7 +1159,10 @@ fn terrain_triplanar_normal(
 }
 `
 
-const terrainVertexStageWGSL = `
+// TerrainVertexStageWGSL declares TerrainVertexIn, TerrainVertexOut, and the
+// terrain vertex shader vs_main reading camera.view_proj (group 0) and
+// terrain.model / terrain.normal_matrix from [TerrainMaterialBindingsWGSL] (group 2).
+const TerrainVertexStageWGSL = `
 struct TerrainVertexIn {
 	@location(0) pos: vec3<f32>,
 	@location(1) normal: vec3<f32>,
@@ -1185,10 +1188,10 @@ fn vs_main(in: TerrainVertexIn) -> TerrainVertexOut {
 }
 `
 
-// terrainFragmentBlendWGSL opens fs_main and computes the blended PBR surface
-// properties (blend_albedo, blend_metallic, blend_roughness, n, view_dir) in
-// uniform control flow.
-const terrainFragmentBlendWGSL = `
+// TerrainFragmentBlendWGSL opens fs_main and computes the blended PBR surface
+// properties (blend_albedo, blend_metallic, blend_roughness, geom_n, n, view_dir)
+// in uniform control flow for custom terrain lighting/fog/shadow pipelines.
+const TerrainFragmentBlendWGSL = `
 @fragment
 fn fs_main(in: TerrainVertexOut) -> @location(0) vec4<f32> {
 	let splat0_raw = textureSample(terrain_splat0_tex, terrain_splat_samp, in.uv);
@@ -1371,30 +1374,30 @@ fn fs_main(in: TerrainVertexOut) -> @location(0) vec4<f32> {
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 `
 
-const terrainPreludeWGSL = CameraWGSL + LightWGSL + TerrainMaterialBindingsWGSL + terrainVertexStageWGSL
+const terrainPreludeWGSL = CameraWGSL + LightWGSL + TerrainMaterialBindingsWGSL + TerrainVertexStageWGSL
 
 // TerrainMaterialWGSL is the complete portable WGSL shader module for lit
 // splat-map multi-layer PBR terrain combining [CameraWGSL] (group 0),
 // [LightWGSL] (group 1), and [TerrainMaterialBindingsWGSL] (group 2).
-const TerrainMaterialWGSL = terrainPreludeWGSL + terrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
+const TerrainMaterialWGSL = terrainPreludeWGSL + TerrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
 }
 `
 
-const terrainMaterialLinearWGSL = terrainPreludeWGSL + terrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
+const terrainMaterialLinearWGSL = terrainPreludeWGSL + TerrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
 	return vec4<f32>(lit, 1.0);
 }
 `
 
 // TerrainMaterialShadowWGSL is [TerrainMaterialWGSL] with directional shadow
 // mapping via [ShadowWGSL] at [ShadowGroup] (group 3).
-const TerrainMaterialShadowWGSL = terrainPreludeWGSL + ShadowWGSL + terrainFragmentBlendWGSL + `	let shadow_vis = sample_directional_shadow(in.world_pos, geom_n);
+const TerrainMaterialShadowWGSL = terrainPreludeWGSL + ShadowWGSL + TerrainFragmentBlendWGSL + `	let shadow_vis = sample_directional_shadow(in.world_pos, geom_n);
 	let lit = shade_pbr_shadowed(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness, shadow_vis);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
 }
 `
 
-const terrainMaterialShadowLinearWGSL = terrainPreludeWGSL + ShadowWGSL + terrainFragmentBlendWGSL + `	let shadow_vis = sample_directional_shadow(in.world_pos, geom_n);
+const terrainMaterialShadowLinearWGSL = terrainPreludeWGSL + ShadowWGSL + TerrainFragmentBlendWGSL + `	let shadow_vis = sample_directional_shadow(in.world_pos, geom_n);
 	let lit = shade_pbr_shadowed(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness, shadow_vis);
 	return vec4<f32>(lit, 1.0);
 }
@@ -1402,14 +1405,14 @@ const terrainMaterialShadowLinearWGSL = terrainPreludeWGSL + ShadowWGSL + terrai
 
 // TerrainMaterialCSMWGSL is [TerrainMaterialWGSL] with cascaded directional
 // shadows via [CSMWGSL] at [CSMGroup] (group 3).
-const TerrainMaterialCSMWGSL = terrainPreludeWGSL + CSMWGSL + terrainFragmentBlendWGSL + `	let view_depth = csm_view_depth(in.world_pos);
+const TerrainMaterialCSMWGSL = terrainPreludeWGSL + CSMWGSL + TerrainFragmentBlendWGSL + `	let view_depth = csm_view_depth(in.world_pos);
 	let shadow_vis = csm_shadow_factor(in.world_pos, geom_n, view_depth);
 	let lit = shade_pbr_shadowed(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness, shadow_vis) * csm_debug_tint(in.world_pos);
 	return vec4<f32>(linear_to_srgb(lit), 1.0);
 }
 `
 
-const terrainMaterialCSMLinearWGSL = terrainPreludeWGSL + CSMWGSL + terrainFragmentBlendWGSL + `	let view_depth = csm_view_depth(in.world_pos);
+const terrainMaterialCSMLinearWGSL = terrainPreludeWGSL + CSMWGSL + TerrainFragmentBlendWGSL + `	let view_depth = csm_view_depth(in.world_pos);
 	let shadow_vis = csm_shadow_factor(in.world_pos, geom_n, view_depth);
 	let lit = shade_pbr_shadowed(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness, shadow_vis) * csm_debug_tint(in.world_pos);
 	return vec4<f32>(lit, 1.0);
@@ -1418,13 +1421,13 @@ const terrainMaterialCSMLinearWGSL = terrainPreludeWGSL + CSMWGSL + terrainFragm
 
 // TerrainMaterialFogWGSL is [TerrainMaterialWGSL] with distance and height fog
 // via [FogWGSL] at [FogGroup] (group 3).
-const TerrainMaterialFogWGSL = terrainPreludeWGSL + FogWGSL + FogBindingWGSL + FogCameraWGSL + terrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
+const TerrainMaterialFogWGSL = terrainPreludeWGSL + FogWGSL + FogBindingWGSL + FogCameraWGSL + TerrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
 	let fogged = apply_fog(lit, fog_camera_pos(in.world_pos), in.world_pos, fog);
 	return vec4<f32>(linear_to_srgb(fogged), 1.0);
 }
 `
 
-const terrainMaterialFogLinearWGSL = terrainPreludeWGSL + FogWGSL + FogBindingWGSL + FogCameraWGSL + terrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
+const terrainMaterialFogLinearWGSL = terrainPreludeWGSL + FogWGSL + FogBindingWGSL + FogCameraWGSL + TerrainFragmentBlendWGSL + `	let lit = shade_pbr(in.world_pos, n, view_dir, blend_albedo, blend_metallic, blend_roughness);
 	let fogged = apply_fog(lit, fog_camera_pos(in.world_pos), in.world_pos, fog);
 	return vec4<f32>(fogged, 1.0);
 }

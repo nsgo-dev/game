@@ -151,9 +151,27 @@ When a 3D scene file is built and rendered through [`scenemodel.Renderer`](scene
 
 Run `game check` to flag scenes whose unshadowed local light count exceeds the 16-light fallback cap (with file, line, and dropped count).
 
-## Terrain object references
+## Terrain objects
 
-A 3D scene object may name a relative `.terrain.yaml` or `.terrain.yml` file with `terrain`. It is exclusive with primitive meshes, glTF models, and grid maps, so the scene validator catches ambiguous geometry before rendering.
+A 3D scene object in a `version: 4` scene may name a relative `.terrain.yaml` or `.terrain.yml` file with `terrain` (exclusive with `mesh`, `model`, and `gridMap`):
+
+```yaml
+version: 4
+layers:
+  - name: world
+    objects:
+      - id: ground
+        terrain: worlds/island.terrain.yaml
+        components:
+          collider3d:
+            version: 1
+            shape: heightfield
+```
+
+- **Runtime building and rendering (`scenemodel`)**: `scenemodel.Build` loads the terrain with `world3d.LoadTerrainFS` and `render3d.TerrainMaterialFromDoc` (through `scenemodel.TerrainResolver`, implemented by `scenemodel.Assets`), builds a chunked `world3d.TerrainLOD`, scatters any embedded `foliage` layers into `world3d.FoliageField`s, and exposes the result in `Built.Terrains`. `scenemodel.Renderer` draws visible stitched terrain chunks each frame with `render3d.GPUTerrainMaterial` (splat blending, height blending, triplanar projection, scene lights, shadows, fog, and tone mapping on both full and `NoGPUCompute` profiles) and draws visible foliage layers through instanced `render3d.InstanceBuffer` draws.
+- **Shared heightfield physics**: `scenemodel.Assets` also implements `sceneformat.TerrainResolver`, and a `heightfield` `collider3d` on a terrain object defaults its `terrain` path to `ObjectDoc.Terrain`, so visual chunks and physics collision share the same `*world3d.Heightmap`.
+- **Editor 3D GPU viewport**: the editor draws scene terrain objects through `scenemodel.Renderer`; selecting a terrain object binds the terrain brushes to it and updates modified chunks, splat maps, and foliage live in the GPU viewport after each dab, undo, or redo without reopening the scene.
+- **Validation and refactoring**: `game check` validates scene `terrain` references (including overrides) and the referenced terrain's assets, and `game mv` rewrites scene `terrain` paths when moving terrain files.
 
 ## Scene-authored 3D objects
 

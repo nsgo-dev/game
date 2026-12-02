@@ -359,6 +359,9 @@ func diffTurnSceneDocs(file string, beforeDoc, afterDoc *sceneformat.SceneDoc, b
 		if b.GridMap != a.GridMap {
 			addField("gridMap", fmt.Sprintf("gridMap %s → %s", formatAnyScalar(b.GridMap), formatAnyScalar(a.GridMap)))
 		}
+		if b.Terrain != a.Terrain {
+			addField("terrain", fmt.Sprintf("terrain %s → %s", formatAnyScalar(b.Terrain), formatAnyScalar(a.Terrain)))
+		}
 		if !reflect.DeepEqual(b.Particles, a.Particles) {
 			addField("particles", fmt.Sprintf("particles %s → %s", formatParticlesRef(b.Particles), formatParticlesRef(a.Particles)))
 		}
@@ -722,6 +725,9 @@ func synthesizeSceneDoc(file string, beforeDoc, agentDoc *sceneformat.SceneDoc, 
 		if isRev("gridMap") {
 			target.GridMap = b.GridMap
 		}
+		if isRev("terrain") {
+			target.Terrain = b.Terrain
+		}
 		if isRev("particles") {
 			if b.Particles != nil {
 				cp := *b.Particles
@@ -993,6 +999,8 @@ func applySingleObjectField(doc *sceneformat.SceneDoc, target *sceneformat.Objec
 		target.ModelMesh = s.ModelMesh
 	case field == "gridMap":
 		target.GridMap = s.GridMap
+	case field == "terrain":
+		target.Terrain = s.Terrain
 	case field == "particles":
 		if s.Particles != nil {
 			cp := *s.Particles

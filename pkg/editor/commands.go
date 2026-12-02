@@ -1969,6 +1969,9 @@ func (e *Editor) initBuiltinCommands() {
 				if e.ViewMode != ViewMode3D {
 					e.SetViewMode(ViewMode3D)
 				}
+				if e.autoOpenSceneTerrain() {
+					return nil
+				}
 				return e.NewTerrain(NewTerrainOptions{})
 			},
 		},

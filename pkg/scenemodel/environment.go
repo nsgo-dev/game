@@ -501,6 +501,15 @@ func (b *Built) WorldBounds() (math3d.AABB, bool) {
 			any = true
 		}
 	}
+	for _, t := range b.TerrainList {
+		if t == nil || t.Node == nil || t.Heightmap == nil || !t.Node.EffectiveVisible() || !t.Node.EffectiveEnabled() {
+			continue
+		}
+		if tb := t.Heightmap.Bounds(); !tb.Empty() {
+			bounds = bounds.Union(tb.Transform(t.Node.WorldMatrix()))
+			any = true
+		}
+	}
 	return bounds, any
 }
 
