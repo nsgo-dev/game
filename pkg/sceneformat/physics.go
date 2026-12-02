@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -280,7 +281,17 @@ func PhysicsComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinPhysicsReg = PhysicsComponentRegistry()
+var (
+	builtinPhysicsOnce sync.Once
+	builtinPhysicsReg  *ComponentRegistry
+)
+
+func getBuiltinPhysicsReg() *ComponentRegistry {
+	builtinPhysicsOnce.Do(func() {
+		builtinPhysicsReg = PhysicsComponentRegistry()
+	})
+	return builtinPhysicsReg
+}
 
 // PhysicsLayerDef maps one human-readable collision layer name to a bit index in [0, 31].
 type PhysicsLayerDef struct {
@@ -977,7 +988,7 @@ func (ps *PhysicsScene) buildObject2D(
 			return err
 		}
 	} else {
-		colResolved, _ = builtinPhysicsReg.Resolve(Collider2DComponentName, nil)
+		colResolved, _ = getBuiltinPhysicsReg().Resolve(Collider2DComponentName, nil)
 	}
 
 	layerMask, maskBits, err := resolveLayerMask2D(o.ID, Collider2DComponentName, colResolved, layers)
@@ -1055,10 +1066,10 @@ func (ps *PhysicsScene) buildObject2D(
 		rawBodyMap, _ = rawBody.(map[string]any)
 		kind = bodyResolved["kind"].(string)
 	} else if hasPlatform {
-		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "kinematic"})
+		bodyResolved, _ = getBuiltinPhysicsReg().Resolve(Body2DComponentName, map[string]any{"kind": "kinematic"})
 		kind = "kinematic"
 	} else {
-		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "static"})
+		bodyResolved, _ = getBuiltinPhysicsReg().Resolve(Body2DComponentName, map[string]any{"kind": "static"})
 	}
 	if hasPlatform {
 		kind = "kinematic"
@@ -1293,7 +1304,7 @@ func (ps *PhysicsScene) buildObject3D(
 			return err
 		}
 	} else {
-		colResolved, _ = builtinPhysicsReg.Resolve(Collider3DComponentName, nil)
+		colResolved, _ = getBuiltinPhysicsReg().Resolve(Collider3DComponentName, nil)
 	}
 
 	kind := "static"
@@ -1308,7 +1319,7 @@ func (ps *PhysicsScene) buildObject3D(
 		rawBodyMap, _ = rawBody.(map[string]any)
 		kind = bodyResolved["kind"].(string)
 	} else {
-		bodyResolved, _ = builtinPhysicsReg.Resolve(Body3DComponentName, map[string]any{"kind": "static"})
+		bodyResolved, _ = getBuiltinPhysicsReg().Resolve(Body3DComponentName, map[string]any{"kind": "static"})
 	}
 
 	matPath, err := body3DMaterialPath(o.ID, bodyResolved)
@@ -1520,7 +1531,7 @@ func resolvePhysicsComponent(objID, compName string, raw any) (map[string]any, e
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinPhysicsReg.Resolve(compName, m)
+	resolved, err := getBuiltinPhysicsReg().Resolve(compName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {

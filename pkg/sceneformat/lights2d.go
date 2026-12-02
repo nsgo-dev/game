@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/lights2d"
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -106,7 +107,17 @@ func Lights2DComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinLights2DReg = Lights2DComponentRegistry()
+var (
+	builtinLights2DOnce sync.Once
+	builtinLights2DReg  *ComponentRegistry
+)
+
+func getBuiltinLights2DReg() *ComponentRegistry {
+	builtinLights2DOnce.Do(func() {
+		builtinLights2DReg = Lights2DComponentRegistry()
+	})
+	return builtinLights2DReg
+}
 
 func checkPointList(v any) ([][2]float64, string) {
 	if v == nil {
@@ -360,7 +371,7 @@ func resolveLights2DComponent(objID, compName string, raw any) (map[string]any, 
 	if !ok {
 		return nil, fmt.Errorf("sceneformat: object %q component %q must be a mapping", objID, compName)
 	}
-	res, err := builtinLights2DReg.Resolve(compName, m)
+	res, err := getBuiltinLights2DReg().Resolve(compName, m)
 	if err != nil {
 		return nil, fmt.Errorf("sceneformat: object %q %w", objID, err)
 	}

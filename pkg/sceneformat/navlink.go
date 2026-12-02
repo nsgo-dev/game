@@ -3,6 +3,7 @@ package sceneformat
 import (
 	"fmt"
 	"math"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -134,11 +135,19 @@ func RegisterNavLink(reg *ComponentRegistry) error {
 	return reg.Register(NavLinkComponent())
 }
 
-var builtinNavLinkReg = func() *ComponentRegistry {
-	reg := NewComponentRegistry()
-	reg.MustRegister(NavLinkComponent())
-	return reg
-}()
+var (
+	builtinNavLinkOnce sync.Once
+	builtinNavLinkReg  *ComponentRegistry
+)
+
+func getBuiltinNavLinkReg() *ComponentRegistry {
+	builtinNavLinkOnce.Do(func() {
+		reg := NewComponentRegistry()
+		reg.MustRegister(NavLinkComponent())
+		builtinNavLinkReg = reg
+	})
+	return builtinNavLinkReg
+}
 
 type decodedNavLink struct {
 	startX, startY, startZ float32
@@ -161,7 +170,7 @@ func decodeNavLink(objectID string, raw any) (decodedNavLink, error) {
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinNavLinkReg.Resolve(NavLinkComponentName, m)
+	resolved, err := getBuiltinNavLinkReg().Resolve(NavLinkComponentName, m)
 	if err != nil {
 		if ce, ok := err.(*ComponentError); ok {
 			ce.Object = objectID

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/motion"
@@ -451,7 +452,17 @@ func BehaviorComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinBehaviorReg = BehaviorComponentRegistry()
+var (
+	builtinBehaviorOnce sync.Once
+	builtinBehaviorReg  *ComponentRegistry
+)
+
+func getBuiltinBehaviorReg() *ComponentRegistry {
+	builtinBehaviorOnce.Do(func() {
+		builtinBehaviorReg = BehaviorComponentRegistry()
+	})
+	return builtinBehaviorReg
+}
 
 // objectBehaviors holds all built-in motion behavior runtime states attached to one BuiltObject.
 type objectBehaviors struct {
@@ -506,7 +517,7 @@ func decodeBehaviorComponent(objectID, compName string, raw any) (map[string]any
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinBehaviorReg.Resolve(compName, m)
+	resolved, err := getBuiltinBehaviorReg().Resolve(compName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {

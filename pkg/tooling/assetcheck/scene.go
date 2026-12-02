@@ -762,6 +762,7 @@ func (s *sceneCheck) mapEvent(o *sceneformat.ObjectDoc, op []string) {
 	}
 	s.checkMapEventVars(s.path, o.ID, s.project, flow.MapEventDoc{Version: flow.MapEventVersion, Pages: pages}, line)
 }
+
 // overrideModel checks the model that o, an object of the resolved scene, draws after ov, an override of this scene that sets its model, node or mesh, changed it. An override that sets the model is checked like an object that names it, a node or mesh it keeps from the object it overrides reported at the model line; one that sets only the node or mesh is checked against the model the overridden object names, whose own faults its scene reports.
 func (s *sceneCheck) overrideModel(o *sceneformat.ObjectDoc, ov objectOverride) {
 	at := func(key string) int { return s.line(append(slices.Clip(ov.steps), key)...) }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/expr"
@@ -83,7 +84,17 @@ func MapEventComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinMapEventReg = MapEventComponentRegistry()
+var (
+	builtinMapEventOnce sync.Once
+	builtinMapEventReg  *ComponentRegistry
+)
+
+func getBuiltinMapEventReg() *ComponentRegistry {
+	builtinMapEventOnce.Do(func() {
+		builtinMapEventReg = MapEventComponentRegistry()
+	})
+	return builtinMapEventReg
+}
 
 // MapEventCallbacks configures game-level hooks invoked when built-in "map_event" components run commands.
 type MapEventCallbacks struct {
@@ -311,7 +322,7 @@ func buildMapEventForObject(s *BuiltScene, bo *BuiltObject, resolver AssetResolv
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinMapEventReg.Resolve(MapEventComponentName, m)
+	resolved, err := getBuiltinMapEventReg().Resolve(MapEventComponentName, m)
 	if err != nil {
 		if ce, ok := err.(*ComponentError); ok {
 			ce.Object = bo.ID

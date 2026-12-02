@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/pathfind"
@@ -61,14 +62,24 @@ func NavRegion2DComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinNavRegion2DReg = NavRegion2DComponentRegistry()
+var (
+	builtinNavRegion2DOnce sync.Once
+	builtinNavRegion2DReg  *ComponentRegistry
+)
+
+func getBuiltinNavRegion2DReg() *ComponentRegistry {
+	builtinNavRegion2DOnce.Do(func() {
+		builtinNavRegion2DReg = NavRegion2DComponentRegistry()
+	})
+	return builtinNavRegion2DReg
+}
 
 func resolveNavRegion2DComponent(objID string, raw any) (map[string]any, error) {
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("sceneformat: object %q component %q must be a mapping", objID, NavRegion2DComponentName)
 	}
-	res, err := builtinNavRegion2DReg.Resolve(NavRegion2DComponentName, m)
+	res, err := getBuiltinNavRegion2DReg().Resolve(NavRegion2DComponentName, m)
 	if err != nil {
 		return nil, fmt.Errorf("sceneformat: object %q %w", objID, err)
 	}

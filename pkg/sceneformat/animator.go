@@ -3,6 +3,7 @@ package sceneformat
 import (
 	"errors"
 	"fmt"
+	"sync"
 )
 
 const (
@@ -145,7 +146,17 @@ func AnimatorComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinAnimatorReg = AnimatorComponentRegistry()
+var (
+	builtinAnimatorOnce sync.Once
+	builtinAnimatorReg  *ComponentRegistry
+)
+
+func getBuiltinAnimatorReg() *ComponentRegistry {
+	builtinAnimatorOnce.Do(func() {
+		builtinAnimatorReg = AnimatorComponentRegistry()
+	})
+	return builtinAnimatorReg
+}
 
 // AnimatorConfig holds the resolved fields of an object's built-in "animator" component.
 type AnimatorConfig struct {
@@ -176,7 +187,7 @@ func ResolveAnimatorComponent(obj *ObjectDoc) (AnimatorConfig, bool, error) {
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinAnimatorReg.Resolve(AnimatorComponentName, m)
+	resolved, err := getBuiltinAnimatorReg().Resolve(AnimatorComponentName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {

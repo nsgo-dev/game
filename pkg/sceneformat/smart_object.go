@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -69,7 +70,17 @@ func SmartObjectComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinSmartObjectReg = SmartObjectComponentRegistry()
+var (
+	builtinSmartObjectOnce sync.Once
+	builtinSmartObjectReg  *ComponentRegistry
+)
+
+func getBuiltinSmartObjectReg() *ComponentRegistry {
+	builtinSmartObjectOnce.Do(func() {
+		builtinSmartObjectReg = SmartObjectComponentRegistry()
+	})
+	return builtinSmartObjectReg
+}
 
 // SmartSlotDebug describes one resolved smart-object slot in local and world space for editor overlays and handles.
 type SmartSlotDebug struct {
@@ -119,7 +130,7 @@ func ExtractSmartObject(o *ObjectDoc, world *math2d.Affine) (SmartObjectDebug, b
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	res, err := builtinSmartObjectReg.Resolve(SmartObjectComponentName, m)
+	res, err := getBuiltinSmartObjectReg().Resolve(SmartObjectComponentName, m)
 	if err != nil {
 		if ce, ok := err.(*ComponentError); ok {
 			ce.Object = o.ID

@@ -2092,7 +2092,7 @@ func compilePoolPhysics2D(node *poolNodeTemplate, od *ObjectDoc, ps *PhysicsScen
 			return err
 		}
 	} else {
-		colResolved, _ = builtinPhysicsReg.Resolve(Collider2DComponentName, nil)
+		colResolved, _ = getBuiltinPhysicsReg().Resolve(Collider2DComponentName, nil)
 	}
 	layerMask, maskBits, err := resolveLayerMask2D(od.ID, Collider2DComponentName, colResolved, ps.layers)
 	if err != nil {
@@ -2124,7 +2124,7 @@ func compilePoolPhysics2D(node *poolNodeTemplate, od *ObjectDoc, ps *PhysicsScen
 		rawBodyMap, _ = rawBody.(map[string]any)
 		kind = bodyResolved["kind"].(string)
 	} else {
-		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "static"})
+		bodyResolved, _ = getBuiltinPhysicsReg().Resolve(Body2DComponentName, map[string]any{"kind": "static"})
 	}
 
 	mass := float32(bodyResolved["mass"].(float64))

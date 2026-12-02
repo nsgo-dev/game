@@ -3,6 +3,7 @@ package sceneformat
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/skeletal"
@@ -58,7 +59,17 @@ func SkeletalComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinSkeletalReg = SkeletalComponentRegistry()
+var (
+	builtinSkeletalOnce sync.Once
+	builtinSkeletalReg  *ComponentRegistry
+)
+
+func getBuiltinSkeletalReg() *ComponentRegistry {
+	builtinSkeletalOnce.Do(func() {
+		builtinSkeletalReg = SkeletalComponentRegistry()
+	})
+	return builtinSkeletalReg
+}
 
 type skeletalSpec struct {
 	rig       string
@@ -78,7 +89,7 @@ func resolveSkeletalComponent(objID string, raw any) (skeletalSpec, error) {
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinSkeletalReg.Resolve(SkeletalComponentName, m)
+	resolved, err := getBuiltinSkeletalReg().Resolve(SkeletalComponentName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {

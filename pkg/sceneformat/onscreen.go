@@ -3,6 +3,7 @@ package sceneformat
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/scene"
@@ -60,7 +61,17 @@ func OnScreenComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinOnScreenReg = OnScreenComponentRegistry()
+var (
+	builtinOnScreenOnce sync.Once
+	builtinOnScreenReg  *ComponentRegistry
+)
+
+func getBuiltinOnScreenReg() *ComponentRegistry {
+	builtinOnScreenOnce.Do(func() {
+		builtinOnScreenReg = OnScreenComponentRegistry()
+	})
+	return builtinOnScreenReg
+}
 
 type decodedOnScreen struct {
 	local          math2d.Rect
@@ -78,7 +89,7 @@ func decodeOnScreen(objectID string, raw any) (decodedOnScreen, error) {
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinOnScreenReg.Resolve(OnScreenComponentName, m)
+	resolved, err := getBuiltinOnScreenReg().Resolve(OnScreenComponentName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {

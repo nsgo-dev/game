@@ -60,21 +60,29 @@ type ParameterBinding struct {
 	Field string `yaml:"field" schema:"required,minLength=1"`
 }
 
-var builtinParamComponents = sync.OnceValue(func() *ComponentRegistry {
-	reg := PhysicsComponentRegistry()
-	_ = RegisterLights2DComponents(reg)
-	_ = RegisterSkeletalComponent(reg)
-	_ = RegisterNavRegion2DComponent(reg)
-	_ = RegisterBehaviorComponents(reg)
-	_ = RegisterInputBehaviorComponents(reg)
-	_ = RegisterAnimatorComponent(reg)
-	_ = RegisterTimerComponent(reg)
-	_ = RegisterNavLink(reg)
-	_ = RegisterCoverPoint(reg)
-	_ = RegisterOnScreen(reg)
-	_ = RegisterMapEventComponent(reg)
-	return reg
-})
+var (
+	builtinParamComponentsOnce sync.Once
+	builtinParamComponentsReg  *ComponentRegistry
+)
+
+func builtinParamComponents() *ComponentRegistry {
+	builtinParamComponentsOnce.Do(func() {
+		reg := PhysicsComponentRegistry()
+		_ = RegisterLights2DComponents(reg)
+		_ = RegisterSkeletalComponent(reg)
+		_ = RegisterNavRegion2DComponent(reg)
+		_ = RegisterBehaviorComponents(reg)
+		_ = RegisterInputBehaviorComponents(reg)
+		_ = RegisterAnimatorComponent(reg)
+		_ = RegisterTimerComponent(reg)
+		_ = RegisterNavLink(reg)
+		_ = RegisterCoverPoint(reg)
+		_ = RegisterOnScreen(reg)
+		_ = RegisterMapEventComponent(reg)
+		builtinParamComponentsReg = reg
+	})
+	return builtinParamComponentsReg
+}
 
 // ValidateParameterValue checks that value has the type t declares.
 func ValidateParameterValue(t ParameterType, value any) error {

@@ -2,6 +2,7 @@ package sceneformat
 
 import (
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -42,7 +43,17 @@ func TimerComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinTimerReg = TimerComponentRegistry()
+var (
+	builtinTimerOnce sync.Once
+	builtinTimerReg  *ComponentRegistry
+)
+
+func getBuiltinTimerReg() *ComponentRegistry {
+	builtinTimerOnce.Do(func() {
+		builtinTimerReg = TimerComponentRegistry()
+	})
+	return builtinTimerReg
+}
 
 // sceneTimer is the run-time state of one object's built-in timer component, advanced by Signals.Update.
 type sceneTimer struct {
@@ -75,7 +86,7 @@ func makeSceneTimer(o *ObjectDoc) *sceneTimer {
 	if !ok {
 		return nil
 	}
-	resolved, err := builtinTimerReg.Resolve(TimerComponentName, m)
+	resolved, err := getBuiltinTimerReg().Resolve(TimerComponentName, m)
 	if err != nil {
 		return nil
 	}

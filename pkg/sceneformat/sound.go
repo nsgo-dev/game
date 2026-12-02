@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -59,7 +60,17 @@ func SoundComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinSoundReg = SoundComponentRegistry()
+var (
+	builtinSoundOnce sync.Once
+	builtinSoundReg  *ComponentRegistry
+)
+
+func getBuiltinSoundReg() *ComponentRegistry {
+	builtinSoundOnce.Do(func() {
+		builtinSoundReg = SoundComponentRegistry()
+	})
+	return builtinSoundReg
+}
 
 // SoundEmitterSpec is the validated, resolved configuration of an object's sound emitter, whether
 // authored via ObjectDoc.Sound or via the registered "sound" component.
@@ -116,7 +127,7 @@ func resolveSoundComponent(objID string, raw any) (SoundEmitterSpec, error) {
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinSoundReg.Resolve(SoundComponentName, m)
+	resolved, err := getBuiltinSoundReg().Resolve(SoundComponentName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {

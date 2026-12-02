@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/ai"
@@ -483,7 +484,17 @@ func InputBehaviorComponentRegistry() *ComponentRegistry {
 	return reg
 }
 
-var builtinControllerReg = InputBehaviorComponentRegistry()
+var (
+	builtinControllerOnce sync.Once
+	builtinControllerReg  *ComponentRegistry
+)
+
+func getBuiltinControllerReg() *ComponentRegistry {
+	builtinControllerOnce.Do(func() {
+		builtinControllerReg = InputBehaviorComponentRegistry()
+	})
+	return builtinControllerReg
+}
 
 // Simulated control bitmasks (zero allocation per step).
 const (
@@ -638,7 +649,7 @@ func decodeControllerComponent(objectID, compName string, raw any) (map[string]a
 			Msg:       fmt.Sprintf("must be a mapping of fields, got %s", describeValue(raw)),
 		}
 	}
-	resolved, err := builtinControllerReg.Resolve(compName, m)
+	resolved, err := getBuiltinControllerReg().Resolve(compName, m)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {
