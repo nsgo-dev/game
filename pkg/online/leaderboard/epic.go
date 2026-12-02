@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nsgo-dev/game/pkg/online/eos"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 func (s *Service) eosPlatform() *eos.Platform {
@@ -12,6 +13,12 @@ func (s *Service) eosPlatform() *eos.Platform {
 		return s.eosPlatformOpt
 	}
 	return eos.Current()
+}
+
+func (s *Service) isDisposed() bool {
+	s.steamMu.Lock()
+	defer s.steamMu.Unlock()
+	return s.steamDisposed
 }
 
 func mapEOSError(err error) error {
@@ -38,9 +45,14 @@ func (s *Service) signInEpic(done func(Player, error)) {
 		})
 		return
 	}
-	if p.SignedIn() {
-		ep := p.Player()
+	if ep := core.Untracked(s.cx, p.Player); ep.ProductUserID != "" {
 		s.post(func() {
+			if p.Closed() {
+				if done != nil {
+					done(Player{}, ErrUnsupported)
+				}
+				return
+			}
 			player := Player{
 				ID:            ep.ProductUserID,
 				DisplayName:   ep.DisplayName,
@@ -54,6 +66,9 @@ func (s *Service) signInEpic(done func(Player, error)) {
 		return
 	}
 	p.Login(func(ep eos.Player, err error) {
+		if s.isDisposed() {
+			return
+		}
 		if err != nil {
 			mapped := mapEOSError(err)
 			s.noteSignedOut(mapped)
@@ -82,6 +97,9 @@ func (s *Service) submitEpic(b Board, score int64, done func(error)) {
 	}
 	statName := b.Epic.EffectiveStat()
 	p.SubmitScore(statName, score, func(err error) {
+		if s.isDisposed() {
+			return
+		}
 		mapped := mapEOSError(err)
 		s.noteSignedOut(mapped)
 		if done != nil {
@@ -91,6 +109,9 @@ func (s *Service) submitEpic(b Board, score int64, done func(error)) {
 }
 
 func (s *Service) scoresEpic(b Board, q Query, done func([]Entry, error)) {
+	if done == nil {
+		return
+	}
 	p := s.eosPlatform()
 	if p == nil || p.Closed() {
 		s.post(func() { done(nil, ErrUnsupported) })
@@ -106,6 +127,9 @@ func (s *Service) scoresEpic(b Board, q Query, done func([]Entry, error)) {
 	boardID := b.Epic.ID
 	friends := q.Players == Friends
 	p.QueryLeaderboard(boardID, friends, limit, func(raw []eos.LeaderboardEntry, err error) {
+		if s.isDisposed() {
+			return
+		}
 		if err != nil {
 			mapped := mapEOSError(err)
 			s.noteSignedOut(mapped)

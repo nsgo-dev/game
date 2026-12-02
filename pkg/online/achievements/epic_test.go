@@ -238,3 +238,56 @@ func TestEOSReporterErrorStaysPendingForRetry(t *testing.T) {
 		t.Fatalf("pending after retry = %v", pending)
 	}
 }
+
+func TestEOSSignInDropsCallbackAfterChildScopeDisposed(t *testing.T) {
+	set, err := achievements.Parse([]byte("version: 3\nachievements:\n  - id: win\n    platforms:\n      epic: EPIC_WIN\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker, err := achievements.NewTracker(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fd := eos.NewFakeDriver()
+	cfg := eos.Config{ProductID: "p", SandboxID: "s", DeploymentID: "d", ExchangeCode: "x"}
+
+	var (
+		showChild *core.Signal[bool]
+		signInRan bool
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		if _, err := eos.Open(cx, cfg, eos.WithDriver(fd)); err != nil {
+			t.Fatal(err)
+		}
+		showChild = core.NewSignal(cx, true)
+		return core.Show{
+			When: showChild.Get,
+			Then: func(child *core.Scope) core.Node {
+				achievements.SignIn(child, tracker, func(gameservices.Player, error) {
+					signInRan = true
+				})
+				return core.View{}
+			},
+		}
+	}, nsgotest.Environment(core.Environment{OS: core.OSWindows}))
+
+	// Dispose child scope before EOS Login completes.
+	showChild.Set(false)
+	app.Advance(0)
+
+	// Now let EOS tick and finish Login on the still-alive root platform.
+	app.Advance(16)
+	app.Advance(0)
+	if signInRan {
+		t.Fatal("SignIn callback ran after its child scope was disposed")
+	}
+	if err := tracker.Unlock("win"); err != nil {
+		t.Fatal(err)
+	}
+	app.Advance(16)
+	app.Advance(0)
+	if len(fd.Unlocks()) != 0 {
+		t.Fatalf("tracker remained connected after disposed SignIn scope: unlocks=%v", fd.Unlocks())
+	}
+}

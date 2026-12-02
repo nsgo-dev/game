@@ -1679,18 +1679,19 @@ func validateEOS(e *EOS) error {
 		{"sandboxId", e.SandboxID},
 		{"deploymentId", e.DeploymentID},
 	} {
-		if err := validateEOSIdentifier("eos."+req.field, req.val, true); err != nil {
+		if err := validateEOSIdentifier("eos."+req.field, req.val, true, false); err != nil {
 			return err
 		}
 	}
 	for _, opt := range []struct {
-		field string
-		val   string
+		field  string
+		val    string
+		secret bool
 	}{
-		{"clientId", e.ClientID},
-		{"clientSecret", e.ClientSecret},
+		{"clientId", e.ClientID, false},
+		{"clientSecret", e.ClientSecret, true},
 	} {
-		if err := validateEOSIdentifier("eos."+opt.field, opt.val, false); err != nil {
+		if err := validateEOSIdentifier("eos."+opt.field, opt.val, false, opt.secret); err != nil {
 			return err
 		}
 	}
@@ -1712,7 +1713,7 @@ func validateEOS(e *EOS) error {
 	return nil
 }
 
-func validateEOSIdentifier(field, val string, required bool) error {
+func validateEOSIdentifier(field, val string, required, secret bool) error {
 	if val == "" {
 		if required {
 			return loaderr.Errorf(field, fmt.Sprintf("set %s to the identifier from the Epic Developer Portal", field), "project: %s is required", field)
@@ -1721,6 +1722,9 @@ func validateEOSIdentifier(field, val string, required bool) error {
 	}
 	for _, r := range val {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			if secret {
+				return loaderr.Errorf(field, fmt.Sprintf("remove spaces and control characters from %s", field), "project: %s must not contain spaces or control characters", field)
+			}
 			return loaderr.Errorf(field, fmt.Sprintf("remove spaces and control characters from %s", field), "project: %s %q must not contain spaces or control characters", field, val)
 		}
 	}

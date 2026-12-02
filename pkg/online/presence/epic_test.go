@@ -143,3 +143,39 @@ func TestEpicPresenceValidationAndUnavailable(t *testing.T) {
 		t.Fatalf("too many keys err = %v, want ErrEOSTooManyKeys", err)
 	}
 }
+
+func TestEpicPresenceCloseSuppressesPendingOnError(t *testing.T) {
+	fd := eos.NewFakeDriver()
+	cfg := eos.Config{ProductID: "p", SandboxID: "s", DeploymentID: "d", ExchangeCode: "x"}
+
+	var platform *eos.Platform
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var err error
+		platform, err = eos.Open(cx, cfg, eos.WithDriver(fd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return core.View{}
+	})
+	platform.Login(nil)
+	app.Advance(16)
+	app.Advance(0)
+
+	onErrorCalled := 0
+	epic := presence.NewEpic(presence.EpicConfig{
+		Platform: platform,
+		OnError:  func(error) { onErrorCalled++ },
+	})
+	fd.PresenceErr = errors.New("late failure")
+	if err := epic.Set(context.Background(), presence.Activity{Status: "InFlight"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := epic.Close(); err != nil {
+		t.Fatal(err)
+	}
+	app.Advance(16)
+	app.Advance(0)
+	if onErrorCalled != 0 {
+		t.Fatalf("OnError called %d times after Close, want 0", onErrorCalled)
+	}
+}

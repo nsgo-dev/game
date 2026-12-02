@@ -2,6 +2,7 @@ package achievements
 
 import (
 	"errors"
+	"math"
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/online/eos"
@@ -120,6 +121,9 @@ func (r *eosReporter) reportSteps(d Definition, prevSteps, steps int, done func(
 		percent = float64(steps) * 100 / float64(total)
 	}
 	delta := steps - prevSteps
+	if delta > math.MaxInt32 {
+		delta = math.MaxInt32
+	}
 
 	if target.Stat != "" && delta > 0 {
 		r.platform.IngestStat(target.Stat, int32(delta), func(err error) {

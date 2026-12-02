@@ -192,3 +192,46 @@ leaderboards:
 		t.Fatal("Service still Available after platform.Close")
 	}
 }
+
+func TestEOSLeaderboardDropsCallbacksAfterChildScopeDisposed(t *testing.T) {
+	cat, err := leaderboard.Parse([]byte("version: 3\nleaderboards:\n  - name: high-score\n    epic: high_score_board\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd := eos.NewFakeDriver()
+	cfg := eos.Config{ProductID: "p", SandboxID: "s", DeploymentID: "d", ExchangeCode: "x"}
+
+	var (
+		showChild *core.Signal[bool]
+		called    int
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		platform, err := eos.Open(cx, cfg, eos.WithDriver(fd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		showChild = core.NewSignal(cx, true)
+		return core.Show{
+			When: showChild.Get,
+			Then: func(child *core.Scope) core.Node {
+				svc, err := leaderboard.New(child, cat, leaderboard.WithEOSPlatform(platform))
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc.SignIn(func(leaderboard.Player, error) { called++ })
+				return core.View{}
+			},
+		}
+	}, nsgotest.Environment(core.Environment{OS: core.OSLinux}))
+
+	// Dispose the child scope while EOS Login is still queued.
+	showChild.Set(false)
+	app.Advance(0)
+
+	// Pump the still-open root EOS platform; the disposed Service must not deliver the callback.
+	app.Advance(16)
+	app.Advance(0)
+	if called != 0 {
+		t.Fatalf("disposed Service delivered %d callbacks, want 0", called)
+	}
+}

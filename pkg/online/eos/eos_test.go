@@ -281,6 +281,53 @@ func TestAuthFromArgsAndConfigWithArgs(t *testing.T) {
 	if empty := eos.AuthFromArgs([]string{"-AUTH_TYPE=exchangecode"}); empty.Type != "" {
 		t.Fatalf("exchangecode without password = %+v, want empty", empty)
 	}
+	if empty := eos.AuthFromArgs([]string{"-AUTH_TYPE=exchangecode", "-AUTH_PASSWORD=   "}); empty.Type != "" {
+		t.Fatalf("whitespace exchangecode = %+v, want empty", empty)
+	}
+	if empty := eos.AuthFromArgs([]string{"-AUTH_TYPE=developer", "-AUTH_LOGIN=localhost:6547", "-AUTH_PASSWORD=   "}); empty.Type != "" {
+		t.Fatalf("whitespace dev password = %+v, want empty", empty)
+	}
+
+	// Separate-argument flag forms (-FLAG value) and malformed adjacent flags.
+	sepLauncher := []string{"-AUTH_TYPE", "exchangecode", "-AUTH_PASSWORD", "sep-code-42"}
+	if gotSep := eos.AuthFromArgs(sepLauncher); gotSep != (eos.AuthCredentials{Type: eos.AuthExchangeCode, Token: "sep-code-42"}) {
+		t.Fatalf("separate-arg launcher AuthFromArgs = %+v", gotSep)
+	}
+	sepDev := []string{"--auth_type", "developer", "-AUTH_LOGIN", "localhost:6547", "-AUTH_PASSWORD", "DevSep"}
+	if gotSepDev := eos.AuthFromArgs(sepDev); gotSepDev != (eos.AuthCredentials{Type: eos.AuthDeveloper, ID: "localhost:6547", Token: "DevSep"}) {
+		t.Fatalf("separate-arg dev AuthFromArgs = %+v", gotSepDev)
+	}
+	if empty := eos.AuthFromArgs([]string{"-AUTH_TYPE", "-AUTH_PASSWORD=abc"}); empty.Type != "" {
+		t.Fatalf("malformed missing flag value = %+v, want empty", empty)
+	}
+}
+
+func TestNilPlatformAndClosedPrecedence(t *testing.T) {
+	// Nil Platform methods must not panic.
+	var nilP *eos.Platform
+	nilP.Login(func(eos.Player, error) {})
+	nilP.UnlockAchievement("a", func(error) {})
+	nilP.ProgressAchievement("a", -1, func(error) {})
+	nilP.QueryLeaderboard("b", false, 0, func([]eos.LeaderboardEntry, error) {})
+	nilP.SetRichPresence(eos.PresenceUpdate{}, func(error) {})
+	nilP.ClearPresence(func(error) {})
+
+	// Closed Platform reports ErrClosed even when arguments are out of range.
+	f := &fake{}
+	app, p := start(t, f, cfg)
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var progErr, queryErr error
+	p.ProgressAchievement("a", -1, func(err error) { progErr = err })
+	p.QueryLeaderboard("b", false, 0, func(_ []eos.LeaderboardEntry, err error) { queryErr = err })
+	app.Advance(0)
+	if !errors.Is(progErr, eos.ErrClosed) {
+		t.Fatalf("ProgressAchievement after Close = %v, want ErrClosed", progErr)
+	}
+	if !errors.Is(queryErr, eos.ErrClosed) {
+		t.Fatalf("QueryLeaderboard after Close = %v, want ErrClosed", queryErr)
+	}
 }
 
 func TestOpenWithFakeDriverDevAuthStatsLeaderboardsPresenceAndClose(t *testing.T) {

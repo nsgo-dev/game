@@ -90,7 +90,12 @@ func SignIn(cx *core.Scope, t *Tracker, done func(gameservices.Player, error)) {
 			cx.Post(func() { reply(gameservices.Player{}, gameservices.ErrUnsupported) })
 			return
 		}
+		disposed := false
+		cx.Cleanup(func() { disposed = true })
 		connectEpic := func(ep eos.Player) {
+			if disposed {
+				return
+			}
 			if platform.Closed() {
 				reply(gameservices.Player{}, gameservices.ErrUnsupported)
 				return
@@ -110,12 +115,14 @@ func SignIn(cx *core.Scope, t *Tracker, done func(gameservices.Player, error)) {
 			})
 			reply(player, nil)
 		}
-		if platform.SignedIn() {
-			ep := platform.Player()
+		if ep := core.Untracked(cx, platform.Player); ep.ProductUserID != "" {
 			cx.Post(func() { connectEpic(ep) })
 			return
 		}
 		platform.Login(func(ep eos.Player, err error) {
+			if disposed {
+				return
+			}
 			switch {
 			case err == nil:
 				connectEpic(ep)

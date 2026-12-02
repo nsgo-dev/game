@@ -393,13 +393,17 @@ func newCallbackRegistry() *callbackRegistry {
 func (r *callbackRegistry) register(owner uintptr, fn func(resultCode int32, data unsafe.Pointer)) uintptr {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.nextID++
-	if r.nextID == 0 {
-		r.nextID = 1
+	for {
+		r.nextID++
+		if r.nextID == 0 {
+			r.nextID = 1
+		}
+		if _, exists := r.entries[r.nextID]; !exists {
+			id := r.nextID
+			r.entries[id] = callbackEntry{owner: owner, fn: fn}
+			return id
+		}
 	}
-	id := r.nextID
-	r.entries[id] = callbackEntry{owner: owner, fn: fn}
-	return id
 }
 
 func (r *callbackRegistry) dispatch(data unsafe.Pointer) {
@@ -825,7 +829,7 @@ func (d *desktopDriver) LoginWithCredentials(creds AuthCredentials, done func(Pl
 }
 
 func (d *desktopDriver) connectAfterAuth(epicAccountID uintptr, done func(Player, error)) {
-	if d.hConnect == 0 || d.connectLogin == nil || d.authCopyIDToken == nil {
+	if d.closed || d.hConnect == 0 || d.connectLogin == nil || d.authCopyIDToken == nil {
 		done(Player{}, ErrUnavailable)
 		return
 	}
@@ -835,12 +839,20 @@ func (d *desktopDriver) connectAfterAuth(epicAccountID uintptr, done func(Player
 	}
 	var idTok *eosAuthIDToken
 	if res := d.authCopyIDToken(d.hAuth, &copyOpts, &idTok); res != eosResultSuccess || idTok == nil {
-		done(Player{}, d.resultErr("EOS_Auth_CopyIdToken", res))
+		err := d.resultErr("EOS_Auth_CopyIdToken", res)
+		if err == nil {
+			err = fmt.Errorf("eos: EOS_Auth_CopyIdToken returned null token")
+		}
+		done(Player{}, err)
 		return
 	}
 	jwt := goStringFromPtr(idTok.jsonWebToken)
 	if d.authIDTokenRelease != nil {
 		d.authIDTokenRelease(idTok)
+	}
+	if jwt == "" {
+		done(Player{}, ErrUnauthenticated)
+		return
 	}
 	jwtBytes := cStringBytes(jwt)
 	creds := eosConnectCredentials{
@@ -884,6 +896,10 @@ func (d *desktopDriver) connectAfterAuth(epicAccountID uintptr, done func(Player
 }
 
 func (d *desktopDriver) finishLogin(epicAccountID, productUserID uintptr, done func(Player, error)) {
+	if d.closed {
+		done(Player{}, ErrClosed)
+		return
+	}
 	d.epicAccountID = epicAccountID
 	d.productUserID = productUserID
 	puidStr := d.puidString(productUserID)
@@ -1187,6 +1203,10 @@ func (d *desktopDriver) collectFriendPUIDs(fn func(puids []uintptr)) {
 }
 
 func (d *desktopDriver) queryUserScoresForBoard(statName string, agg int32, puids []uintptr, limit int, done func([]LeaderboardEntry, error)) {
+	if d.closed {
+		done(nil, ErrClosed)
+		return
+	}
 	if len(puids) == 0 {
 		done(nil, nil)
 		return
@@ -1260,6 +1280,7 @@ func (d *desktopDriver) queryUserScoresForBoard(statName string, agg int32, puid
 		done(entries, nil)
 	})
 	d.lbQueryUserScores(d.hLeaderboards, &qOpts, qToken, completionTrampoline())
+	runtime.KeepAlive(statBytes)
 	runtime.KeepAlive(puids)
 	runtime.KeepAlive(&statInfo)
 	runtime.KeepAlive(&qOpts)
@@ -1294,7 +1315,11 @@ func (d *desktopDriver) applyPresence(status int32, update PresenceUpdate, done 
 	}
 	var mod uintptr
 	if res := d.presenceCreateMod(d.hPresence, &createOpts, &mod); res != eosResultSuccess || mod == 0 {
-		done(d.resultErr("EOS_Presence_CreatePresenceModification", res))
+		err := d.resultErr("EOS_Presence_CreatePresenceModification", res)
+		if err == nil {
+			err = fmt.Errorf("eos: EOS_Presence_CreatePresenceModification returned null handle")
+		}
+		done(err)
 		return
 	}
 	defer func() {
@@ -1448,7 +1473,7 @@ func goStringFromPtr(p *byte) string {
 	if p == nil {
 		return ""
 	}
-	const maxLen = 4096
+	const maxLen = 16384
 	var out []byte
 	base := unsafe.Pointer(p)
 	for i := 0; i < maxLen; i++ {

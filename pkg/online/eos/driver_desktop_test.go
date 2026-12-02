@@ -5,6 +5,7 @@ package eos
 import (
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"unsafe"
 )
@@ -128,4 +129,70 @@ func TestCStringHelpers(t *testing.T) {
 	if cStringPtr(nil) != nil {
 		t.Fatal("cStringPtr(nil) should be nil")
 	}
+}
+
+func TestDesktopDriverNullOutPointersReturnErrors(t *testing.T) {
+	d := &desktopDriver{
+		ownerID:       nextOwnerID(),
+		hAuth:         1,
+		hConnect:      1,
+		hPresence:     1,
+		epicAccountID: 1,
+		authCopyIDToken: func(uintptr, *eosAuthCopyIDTokenOptions, **eosAuthIDToken) int32 {
+			return eosResultSuccess // leaves outToken nil
+		},
+		connectLogin: func(uintptr, *eosConnectLoginOptions, uintptr, uintptr) {
+			t.Error("connectLogin must not be called when CopyIdToken yields nil token")
+		},
+		presenceCreateMod: func(uintptr, *eosPresenceCreateModOptions, *uintptr) int32 {
+			return eosResultSuccess // leaves outMod 0
+		},
+		presenceSetPresence: func(uintptr, *eosPresenceSetPresenceOptions, uintptr, uintptr) {
+			t.Error("presenceSetPresence must not be called when CreatePresenceModification yields 0")
+		},
+	}
+
+	var authErr error
+	d.connectAfterAuth(1, func(_ Player, err error) { authErr = err })
+	if authErr == nil {
+		t.Fatal("connectAfterAuth with nil outToken returned nil error")
+	}
+
+	var presErr error
+	d.applyPresence(eosPresenceStatusOnline, PresenceUpdate{RichText: "hi"}, func(err error) { presErr = err })
+	if presErr == nil {
+		t.Fatal("applyPresence with zero mod handle returned nil error")
+	}
+}
+
+func TestCallbackRegistryWraparoundAndConcurrency(t *testing.T) {
+	reg := newCallbackRegistry()
+	reg.nextID = ^uintptr(0) - 1
+	id1 := reg.register(1, func(int32, unsafe.Pointer) {})
+	id2 := reg.register(1, func(int32, unsafe.Pointer) {})
+	if id1 == 0 || id2 == 0 || id1 == id2 {
+		t.Fatalf("wraparound IDs invalid: id1=%d id2=%d", id1, id2)
+	}
+	// Reset nextID right before id1 so next register must skip active id1.
+	reg.nextID = id1 - 1
+	id3 := reg.register(1, func(int32, unsafe.Pointer) {})
+	if id3 == id1 || id3 == id2 || id3 == 0 {
+		t.Fatalf("wraparound collided with active ID: id3=%d (id1=%d id2=%d)", id3, id1, id2)
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		owner := uintptr(100 + g)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 64; i++ {
+				tok := reg.register(owner, func(int32, unsafe.Pointer) {})
+				hdr := eosCallbackHeader{resultCode: eosResultSuccess, clientData: tok}
+				reg.dispatch(unsafe.Pointer(&hdr))
+			}
+			reg.removeOwner(owner)
+		}()
+	}
+	wg.Wait()
 }

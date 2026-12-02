@@ -117,7 +117,7 @@ func (c Config) credentials() (AuthCredentials, error) {
 			Token: c.DevAuthCredential,
 		}, nil
 	case "", AuthExchangeCode:
-		if c.ExchangeCode != "" {
+		if strings.TrimSpace(c.ExchangeCode) != "" {
 			return AuthCredentials{
 				Type:  AuthExchangeCode,
 				Token: c.ExchangeCode,
@@ -136,18 +136,29 @@ func (c Config) credentials() (AuthCredentials, error) {
 	}
 }
 
-// AuthFromArgs parses Epic Games Launcher (-AUTH_TYPE=exchangecode -AUTH_PASSWORD=<code>) or Developer Authentication Tool (-AUTH_TYPE=developer -AUTH_LOGIN=<host:port> -AUTH_PASSWORD=<name>) flags from args. Pass os.Args[1:].
+// AuthFromArgs parses Epic Games Launcher (-AUTH_TYPE=exchangecode -AUTH_PASSWORD=<code>) or Developer Authentication Tool (-AUTH_TYPE=developer -AUTH_LOGIN=<host:port> -AUTH_PASSWORD=<name>) flags from args, supporting both -FLAG=value and -FLAG value forms. Pass os.Args[1:].
 func AuthFromArgs(args []string) AuthCredentials {
 	var login, password, typ string
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if !strings.HasPrefix(a, "-") {
 			continue
 		}
-		name, value, ok := strings.Cut(strings.TrimLeft(a, "-"), "=")
-		if !ok {
+		name, value, hasEq := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		upper := strings.ToUpper(name)
+		switch upper {
+		case "AUTH_LOGIN", "AUTH_PASSWORD", "AUTH_TYPE":
+		default:
 			continue
 		}
-		switch strings.ToUpper(name) {
+		if !hasEq {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				continue
+			}
+			i++
+			value = args[i]
+		}
+		switch upper {
 		case "AUTH_LOGIN":
 			login = value
 		case "AUTH_PASSWORD":
@@ -158,12 +169,12 @@ func AuthFromArgs(args []string) AuthCredentials {
 	}
 	switch strings.ToLower(strings.TrimSpace(typ)) {
 	case string(AuthExchangeCode):
-		if password == "" {
+		if strings.TrimSpace(password) == "" {
 			return AuthCredentials{}
 		}
 		return AuthCredentials{Type: AuthExchangeCode, Token: password}
 	case string(AuthDeveloper):
-		if strings.TrimSpace(login) == "" || password == "" {
+		if strings.TrimSpace(login) == "" || strings.TrimSpace(password) == "" {
 			return AuthCredentials{}
 		}
 		return AuthCredentials{Type: AuthDeveloper, ID: strings.TrimSpace(login), Token: password}
@@ -288,6 +299,7 @@ type Platform struct {
 
 	mu         sync.Mutex
 	closed     bool
+	signedIn   bool
 	shared     bool
 	cancelPump func()
 	nextSubID  uint64
@@ -437,15 +449,34 @@ func (p *Platform) post(fn func()) {
 	})
 }
 
+func (p *Platform) isSignedIn() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.signedIn
+}
+
+func (p *Platform) setSignedIn(v bool) {
+	p.mu.Lock()
+	p.signedIn = v
+	p.mu.Unlock()
+}
+
 // fail reports err to done on the engine goroutine, for requests that never reach the driver.
 func (p *Platform) fail(done func(error), err error) {
-	if done != nil {
-		p.cx.Post(func() { done(err) })
+	if done == nil || p == nil || p.cx == nil {
+		return
 	}
+	p.cx.Post(func() { done(err) })
 }
 
 // Login authenticates with the configured exchange code or developer auth tool credentials. On success Player and SignedIn report the account; on failure they report signed out. done may be nil.
 func (p *Platform) Login(done func(Player, error)) {
+	if p == nil {
+		return
+	}
 	if p.Closed() {
 		if done != nil {
 			p.cx.Post(func() { done(Player{}, ErrClosed) })
@@ -467,6 +498,7 @@ func (p *Platform) Login(done func(Player, error)) {
 			if err != nil {
 				player = Player{}
 			}
+			p.setSignedIn(player.ProductUserID != "")
 			p.player.Set(player)
 			if done != nil {
 				done(player, err)
@@ -503,7 +535,7 @@ func (p *Platform) start(id string, done func(error)) bool {
 	switch {
 	case p.Closed():
 		p.fail(done, ErrClosed)
-	case p.player.GetUntracked().ProductUserID == "":
+	case !p.isSignedIn():
 		p.fail(done, ErrUnauthenticated)
 	case strings.TrimSpace(id) == "":
 		p.fail(done, ErrInvalidArgument)
@@ -522,6 +554,10 @@ func (p *Platform) UnlockAchievement(id string, done func(error)) {
 
 // ProgressAchievement reports achievement progress in [0,100]; other values yield ErrInvalidArgument. done may be nil.
 func (p *Platform) ProgressAchievement(id string, percent float64, done func(error)) {
+	if p.Closed() {
+		p.fail(done, ErrClosed)
+		return
+	}
 	if !(percent >= 0 && percent <= 100) {
 		p.fail(done, ErrInvalidArgument)
 		return
@@ -553,7 +589,14 @@ func (p *Platform) SubmitScore(board string, score int64, done func(error)) {
 
 // QueryLeaderboard loads up to limit global or friends rows from an EOS leaderboard; limit must be positive. done must not be nil.
 func (p *Platform) QueryLeaderboard(board string, friends bool, limit int, done func([]LeaderboardEntry, error)) {
+	if p == nil || done == nil {
+		return
+	}
 	failed := func(err error) { p.cx.Post(func() { done(nil, err) }) }
+	if p.Closed() {
+		failed(ErrClosed)
+		return
+	}
 	if limit <= 0 {
 		failed(ErrInvalidArgument)
 		return
@@ -571,7 +614,7 @@ func (p *Platform) SetPresence(details, status string, done func(error)) {
 	switch {
 	case p.Closed():
 		p.fail(done, ErrClosed)
-	case p.player.GetUntracked().ProductUserID == "":
+	case !p.isSignedIn():
 		p.fail(done, ErrUnauthenticated)
 	default:
 		p.driver.SetPresence(details, status, p.complete(done))
@@ -583,7 +626,7 @@ func (p *Platform) SetRichPresence(update PresenceUpdate, done func(error)) {
 	switch {
 	case p.Closed():
 		p.fail(done, ErrClosed)
-	case p.player.GetUntracked().ProductUserID == "":
+	case !p.isSignedIn():
 		p.fail(done, ErrUnauthenticated)
 	default:
 		if rpd, ok := p.driver.(RichPresenceDriver); ok {
@@ -599,7 +642,7 @@ func (p *Platform) ClearPresence(done func(error)) {
 	switch {
 	case p.Closed():
 		p.fail(done, ErrClosed)
-	case p.player.GetUntracked().ProductUserID == "":
+	case !p.isSignedIn():
 		p.fail(done, ErrUnauthenticated)
 	default:
 		if rpd, ok := p.driver.(RichPresenceDriver); ok {
@@ -621,6 +664,7 @@ func (p *Platform) Close() error {
 		return nil
 	}
 	p.closed = true
+	p.signedIn = false
 	shared := p.shared
 	cancelPump := p.cancelPump
 	p.cancelPump = nil

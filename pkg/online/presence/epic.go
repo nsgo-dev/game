@@ -85,6 +85,12 @@ func (e *Epic) platformLocked() *eos.Platform {
 	return eos.Current()
 }
 
+func (e *Epic) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
+}
+
 // Set publishes activity to Epic Online Services rich presence.
 func (e *Epic) Set(ctx context.Context, activity Activity) error {
 	if ctx == nil {
@@ -114,7 +120,7 @@ func (e *Epic) Set(ctx context.Context, activity Activity) error {
 		return fmt.Errorf("%w: %w", ErrUnavailable, eos.ErrUnauthenticated)
 	}
 	p.SetRichPresence(update, func(cbErr error) {
-		if cbErr != nil && onError != nil {
+		if cbErr != nil && onError != nil && !e.isClosed() {
 			onError(cbErr)
 		}
 	})
@@ -146,7 +152,7 @@ func (e *Epic) Clear(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", ErrUnavailable, eos.ErrUnauthenticated)
 	}
 	p.ClearPresence(func(cbErr error) {
-		if cbErr != nil && onError != nil {
+		if cbErr != nil && onError != nil && !e.isClosed() {
 			onError(cbErr)
 		}
 	})

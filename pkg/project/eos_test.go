@@ -81,4 +81,14 @@ func TestEOSValidationErrors(t *testing.T) {
 	if _, ok := f.EOSConfig(); ok {
 		t.Fatal("EOSConfig returned true without eos section")
 	}
+
+	// Secret hygiene: invalid clientSecret error must never echo the secret value.
+	secretVal := "super secret token 98765"
+	_, err = project.Parse([]byte(base + "eos:\n  productId: p\n  sandboxId: s\n  deploymentId: d\n  clientSecret: " + secretVal + "\n"))
+	if err == nil {
+		t.Fatal("Parse accepted clientSecret with spaces")
+	}
+	if strings.Contains(err.Error(), "super") || strings.Contains(err.Error(), "98765") {
+		t.Fatalf("clientSecret validation error leaked secret: %v", err)
+	}
 }
