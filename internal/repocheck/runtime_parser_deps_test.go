@@ -1,8 +1,10 @@
 package repocheck_test
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,12 +38,16 @@ func runGoListDeps(t *testing.T, dir string, env []string, args ...string) map[s
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	// Clear GOFLAGS so invoking tests with e.g. GOFLAGS=-race does not fail GOOS=js GOARCH=wasm list calls.
+	cmd.Env = append(os.Environ(), "GOFLAGS=")
 	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = append(cmd.Env, env...)
 	}
-	out, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go %s (dir=%q env=%v): %v\n%s", strings.Join(cmdArgs, " "), dir, env, err, out)
+		t.Fatalf("go %s (dir=%q env=%v): %v\n%s%s", strings.Join(cmdArgs, " "), dir, env, err, out, stderr.String())
 	}
 	deps := make(map[string][]string)
 	for line := range strings.Lines(string(out)) {
@@ -90,7 +96,7 @@ func TestRuntimePackagesDoNotLinkModuleGoParser(t *testing.T) {
 		})
 
 		t.Run("caverun-release/"+target.name, func(t *testing.T) {
-			deps := runGoListDeps(t, "examples/caverun", target.env, "-tags", "release", ".")
+			deps := runGoListDeps(t, filepath.Join("examples", "caverun"), target.env, "-tags", "release", ".")
 			for _, want := range []string{
 				"github.com/nsgo-dev/game/pkg/postfx",
 				"github.com/nsgo-dev/game/pkg/jsonschema",

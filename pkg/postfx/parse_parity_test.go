@@ -285,6 +285,104 @@ func Effect(pos vec2) vec4 {
 	return vec4(c.bgr*Strength, c.a)
 }
 `,
+		"switch_case_isolated_scopes": `package main
+
+var Gain float
+
+func Effect(pos vec2) vec4 {
+	c := Input(pos)
+	switch Gain := int(pos.x); Gain {
+	case 0:
+		c *= float(Gain)
+	case 1:
+		Amount := 2.0
+		c *= Amount
+	default:
+		c *= float(Gain)
+	}
+	switch int(pos.y) {
+	case 0:
+		Gain := 2.0
+		c *= Gain
+	case 1:
+		c *= Gain
+	default:
+		c *= Gain
+	}
+	return c * Gain
+}
+`,
+		"single_line_block_local_var": `package main
+
+var Gain float
+
+func Effect(pos vec2) vec4 {
+	c := Input(pos)
+	if c.a > 0 { var Gain = 2.0; c *= Gain }
+	if c.a > 0 { var Gain = 3.0 }
+	return c * Gain
+}
+`,
+		"param_and_result_types_outer_scope": `package main
+
+type scalar float
+
+const N = 2
+
+func helper(scalar scalar, N [N]scalar) (out scalar) {
+	out = scalar + N[0]
+	return
+}
+
+func passthrough(scalar float) scalar {
+	return scalar
+}
+
+func Effect(pos vec2) vec4 {
+	var arr [N]scalar
+	s := helper(passthrough(1.0), arr)
+	return Input(pos) * float(s)
+}
+`,
+		"struct_fields_and_selectors": `package main
+
+var Gain float
+
+type scalar float
+
+type params struct {
+	Gain  float
+	Scale scalar
+}
+
+func makeParams() struct{ Gain float } {
+	return struct{ Gain float }{Gain}
+}
+
+func Effect(pos vec2) vec4 {
+	p := params{Gain, scalar(1.0)}
+	q := makeParams()
+	c := Input(pos)
+	return c * (p.Gain + q.Gain + float(p.Scale))
+}
+`,
+		"labels_break_continue": `package main
+
+var Gain float
+
+func Effect(pos vec2) vec4 {
+	c := Input(pos)
+Gain:
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			break Gain
+		}
+		continue Gain
+	}
+	return c * Gain
+}
+`,
+		"literals_comments_and_unicode_idents": "package main\n\nvar 强度 float\n\nconst (\n\ts1 = \"Gain \\\"Input\\\" \\\\\"\n\ts2 = `raw\nInput(pos) Texture(pos)\n强度`\n\tr1 = '\\''\n)\n\n// 强度 Input(pos) Texture(pos)\n/* 强度\n   Input(pos) */\nfunc 辅助(α vec2) vec4 {\n\treturn Input(α) * 强度\n}\n\nfunc Effect(pos vec2) vec4 {\n\treturn 辅助(pos)\n}\n",
 	}
 
 	for name, src := range sources {
@@ -326,11 +424,18 @@ func TestCustomParserRejectsMalformedSources(t *testing.T) {
 	}{
 		{"empty", "", "expected 'package'"},
 		{"unterminated_block_comment", "package main\n/* oops\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "comment not terminated"},
+		{"unterminated_slash_star_slash", "package main\n/*/", "comment not terminated"},
 		{"unterminated_string", "package main\nvar s = \"oops\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "string literal not terminated"},
+		{"escaped_newline_in_string", "package main\nvar s = \"oops\\\nstill\"\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "string literal not terminated"},
+		{"escaped_newline_in_rune", "package main\nvar r = '\\\n'\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "rune literal not terminated"},
 		{"unterminated_raw_string", "package main\nvar s = `oops\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "raw string literal not terminated"},
 		{"unclosed_brace", "package main\nfunc Effect(pos vec2) vec4 {\n\treturn Input(pos)\n", "expected '}', found 'EOF'"},
+		{"truncated_func", "package main\nfunc Effect(", "expected ')', found 'EOF'"},
+		{"truncated_var_group", "package main\nvar (", "expected ')', found 'EOF'"},
+		{"illegal_char", "package main\n@\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "illegal character"},
 		{"grouped_import", "package main\n\nimport (\n\t\"math\"\n)\n\nfunc Effect(pos vec2) vec4 { return Input(pos) }\n", "4:2: an effect imports nothing"},
 		{"declares_Texture", "package main\nfunc Texture(pos vec2) vec4 { return vec4(0) }\nfunc Effect(pos vec2) vec4 { return vec4(0) }\n", "2:6: Texture is the chain's"},
+		{"selector_image_even_when_local_shadowed", "package main\nfunc Effect(pos vec2) vec4 {\n\timage0At := pos\n\treturn vec4(image0At, 0, 1) + vec4(pos.image0At, 0, 0, 0)\n}\n", "not image0At"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -339,5 +444,39 @@ func TestCustomParserRejectsMalformedSources(t *testing.T) {
 				t.Fatalf("parseEffect err = %v, want substring %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCustomParserPreservesStructLiteralFieldKeys(t *testing.T) {
+	src := `package main
+
+var Gain float
+
+type params struct {
+	Gain float
+}
+
+func Effect(pos vec2) vec4 {
+	p := params{Gain: Gain}
+	return Input(pos) * p.Gain
+}
+`
+	tmpl, err := parseEffect(src)
+	if err != nil {
+		t.Fatalf("parseEffect: %v", err)
+	}
+	got := tmpl.render(0, 0, nil)
+	want := `var P0_Gain float
+
+type p0_params struct {
+	Gain float
+}
+
+func p0_Effect(pos vec2) vec4 {
+	p := p0_params{Gain: P0_Gain}
+	return image0At(pos) * p.Gain
+}`
+	if got != want {
+		t.Fatalf("render(0,0) =\n%s\nwant:\n%s", got, want)
 	}
 }

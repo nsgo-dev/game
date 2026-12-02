@@ -284,7 +284,10 @@ func scanKage(src string) ([]kageToken, error) {
 			i++
 			closed := false
 			for i < n {
-				if src[i] == '\\' && i+1 < n {
+				if src[i] == '\\' {
+					if i+1 >= n || src[i+1] == '\n' {
+						return nil, fmt.Errorf("%s: string literal not terminated", p)
+					}
 					i += 2
 					continue
 				}
@@ -333,7 +336,10 @@ func scanKage(src string) ([]kageToken, error) {
 			i++
 			closed := false
 			for i < n {
-				if src[i] == '\\' && i+1 < n {
+				if src[i] == '\\' {
+					if i+1 >= n || src[i+1] == '\n' {
+						return nil, fmt.Errorf("%s: rune literal not terminated", p)
+					}
 					i += 2
 					continue
 				}
@@ -615,13 +621,13 @@ func skipGroup(toks []kageToken, i int) int {
 	return i
 }
 
-func skipToSpecEnd(toks []kageToken, i int, grouped bool) int {
+func skipToSpecEnd(toks []kageToken, i, limit int) int {
 	depth := 0
-	for i < len(toks) && toks[i].kind != kTokEOF {
+	for i < limit && i < len(toks) && toks[i].kind != kTokEOF {
 		if toks[i].isOp("(") || toks[i].isOp("[") || toks[i].isOp("{") {
 			depth++
 		} else if toks[i].isOp(")") || toks[i].isOp("]") || toks[i].isOp("}") {
-			if depth == 0 && grouped && toks[i].isOp(")") {
+			if depth == 0 {
 				return i
 			}
 			depth--
@@ -676,13 +682,9 @@ func collectPkgDecls(toks []kageToken, i int, decls map[string]pkgDecl) error {
 				record(toks[i], declFunc)
 				i++
 			}
-			// Skip signature and body.
+			// Skip signature (including struct/interface return types) and body up to ';'.
 			for i < len(toks) && toks[i].kind != kTokEOF && toks[i].kind != kTokSemi {
-				if toks[i].isOp("{") {
-					i = skipGroup(toks, i)
-					break
-				}
-				if toks[i].isOp("(") || toks[i].isOp("[") {
+				if toks[i].isOp("{") || toks[i].isOp("(") || toks[i].isOp("[") {
 					i = skipGroup(toks, i)
 					continue
 				}
@@ -710,7 +712,7 @@ func collectPkgDecls(toks []kageToken, i int, decls map[string]pkgDecl) error {
 						}
 						break
 					}
-					i = skipToSpecEnd(toks, i, true)
+					i = skipToSpecEnd(toks, i, len(toks))
 				}
 				if i < len(toks) && toks[i].isOp(")") {
 					i++
@@ -725,7 +727,7 @@ func collectPkgDecls(toks []kageToken, i int, decls map[string]pkgDecl) error {
 					}
 					break
 				}
-				i = skipToSpecEnd(toks, i, false)
+				i = skipToSpecEnd(toks, i, len(toks))
 			}
 		case toks[i].isKw("type"):
 			i++
@@ -740,7 +742,7 @@ func collectPkgDecls(toks []kageToken, i int, decls map[string]pkgDecl) error {
 						record(toks[i], declType)
 						i++
 					}
-					i = skipToSpecEnd(toks, i, true)
+					i = skipToSpecEnd(toks, i, len(toks))
 				}
 				if i < len(toks) && toks[i].isOp(")") {
 					i++
@@ -750,10 +752,14 @@ func collectPkgDecls(toks []kageToken, i int, decls map[string]pkgDecl) error {
 					record(toks[i], declType)
 					i++
 				}
-				i = skipToSpecEnd(toks, i, false)
+				i = skipToSpecEnd(toks, i, len(toks))
 			}
 		default:
-			i++
+			if toks[i].isOp("{") || toks[i].isOp("(") || toks[i].isOp("[") {
+				i = skipGroup(toks, i)
+			} else {
+				i++
+			}
 		}
 	}
 	return nil
@@ -801,7 +807,7 @@ func (a *effectAnalyzer) checkIdent(tok kageToken, isSelector, isLocalDecl bool)
 	if isLocalDecl {
 		return nil
 	}
-	if a.isLocal(tok.lit) {
+	if !isSelector && a.isLocal(tok.lit) {
 		return nil
 	}
 	if !isSelector {
@@ -839,7 +845,8 @@ func (a *effectAnalyzer) checkIdent(tok kageToken, isSelector, isLocalDecl bool)
 }
 
 func (a *effectAnalyzer) walkTopLevel(i int) error {
-	for i < len(a.toks) && a.toks[i].kind != kTokEOF {
+	limit := len(a.toks)
+	for i < limit && a.toks[i].kind != kTokEOF {
 		if a.toks[i].kind == kTokSemi {
 			i++
 			continue
@@ -847,11 +854,11 @@ func (a *effectAnalyzer) walkTopLevel(i int) error {
 		var err error
 		switch {
 		case a.toks[i].isKw("func"):
-			i, err = a.walkFuncDecl(i, false)
+			i, err = a.walkFuncDecl(i, limit, false)
 		case a.toks[i].isKw("var"), a.toks[i].isKw("const"):
-			i, err = a.walkValueDecl(i, false)
+			i, err = a.walkValueDecl(i, limit, false)
 		case a.toks[i].isKw("type"):
-			i, err = a.walkTypeDecl(i, false)
+			i, err = a.walkTypeDecl(i, limit, false)
 		default:
 			i, err = a.walkExprRange(i, i+1)
 		}
@@ -862,25 +869,28 @@ func (a *effectAnalyzer) walkTopLevel(i int) error {
 	return nil
 }
 
-func (a *effectAnalyzer) walkFuncDecl(i int, isLit bool) (int, error) {
+func (a *effectAnalyzer) walkFuncDecl(i, limit int, isLit bool) (int, error) {
 	// Skip 'func'.
 	i++
-	a.pushScope()
-	defer a.popScope()
+	// Parameter, receiver, and named-result types resolve in the enclosing scope;
+	// their declared names are bound only inside the function body.
+	var bound []string
 
 	if !isLit {
 		// Optional receiver (method).
 		isMethod := false
-		if a.toks[i].isOp("(") {
+		if i < limit && a.toks[i].isOp("(") {
 			isMethod = true
+			var names []string
 			var err error
-			i, err = a.walkParamList(i)
+			i, names, err = a.walkParamList(i)
 			if err != nil {
 				return i, err
 			}
+			bound = append(bound, names...)
 		}
 		// Function name.
-		if a.toks[i].isIdent() {
+		if i < limit && a.toks[i].isIdent() {
 			if err := a.checkIdent(a.toks[i], false, isMethod); err != nil {
 				return i, err
 			}
@@ -888,45 +898,63 @@ func (a *effectAnalyzer) walkFuncDecl(i int, isLit bool) (int, error) {
 		}
 	}
 	// Parameters.
-	if a.toks[i].isOp("(") {
+	if i < limit && a.toks[i].isOp("(") {
+		var names []string
 		var err error
-		i, err = a.walkParamList(i)
+		i, names, err = a.walkParamList(i)
 		if err != nil {
 			return i, err
 		}
+		bound = append(bound, names...)
 	}
-	// Result list or single result type up to '{' or ';'.
-	if a.toks[i].isOp("(") {
+	// Result list or single result type up to body '{' or ';'.
+	if i < limit && a.toks[i].isOp("(") {
+		var names []string
 		var err error
-		i, err = a.walkParamList(i)
+		i, names, err = a.walkParamList(i)
 		if err != nil {
 			return i, err
 		}
-	} else {
-		end := i
-		depth := 0
-		for end < len(a.toks) && a.toks[end].kind != kTokEOF {
-			if a.toks[end].isOp("(") || a.toks[end].isOp("[") {
-				depth++
-			} else if a.toks[end].isOp(")") || a.toks[end].isOp("]") {
-				depth--
-			} else if depth == 0 && (a.toks[end].isOp("{") || a.toks[end].kind == kTokSemi) {
-				break
-			}
-			end++
-		}
+		bound = append(bound, names...)
+	} else if i < limit {
+		end := findFuncBodyBrace(a.toks, i, limit)
 		if _, err := a.walkExprRange(i, end); err != nil {
 			return end, err
 		}
 		i = end
 	}
-	if a.toks[i].isOp("{") {
+	if i < limit && a.toks[i].isOp("{") {
+		a.pushScope()
+		defer a.popScope()
+		for _, name := range bound {
+			a.bindLocal(name)
+		}
 		return a.walkBlock(i)
 	}
 	return i, nil
 }
 
-func (a *effectAnalyzer) walkParamList(openIdx int) (int, error) {
+func findFuncBodyBrace(toks []kageToken, lo, limit int) int {
+	j := lo
+	depth := 0
+	for j < limit && toks[j].kind != kTokEOF {
+		if depth == 0 && (toks[j].isKw("struct") || toks[j].isKw("interface")) && j+1 < limit && toks[j+1].isOp("{") {
+			j = skipGroup(toks, j+1)
+			continue
+		}
+		if toks[j].isOp("(") || toks[j].isOp("[") {
+			depth++
+		} else if toks[j].isOp(")") || toks[j].isOp("]") {
+			depth--
+		} else if depth == 0 && (toks[j].isOp("{") || toks[j].kind == kTokSemi) {
+			return j
+		}
+		j++
+	}
+	return j
+}
+
+func (a *effectAnalyzer) walkParamList(openIdx int) (int, []string, error) {
 	closeIdx := skipGroup(a.toks, openIdx) - 1
 	// Split openIdx+1..closeIdx by top-level ','.
 	type span struct{ lo, hi int }
@@ -959,27 +987,28 @@ func (a *effectAnalyzer) walkParamList(openIdx int) (int, error) {
 		}
 	}
 
+	var bound []string
 	for _, it := range items {
 		if named && a.toks[it.lo].isIdent() {
 			if err := a.checkIdent(a.toks[it.lo], false, true); err != nil {
-				return closeIdx + 1, err
+				return closeIdx + 1, nil, err
 			}
-			a.bindLocal(a.toks[it.lo].lit)
+			bound = append(bound, a.toks[it.lo].lit)
 			if it.lo+1 < it.hi {
 				if _, err := a.walkExprRange(it.lo+1, it.hi); err != nil {
-					return closeIdx + 1, err
+					return closeIdx + 1, nil, err
 				}
 			}
 		} else {
 			if _, err := a.walkExprRange(it.lo, it.hi); err != nil {
-				return closeIdx + 1, err
+				return closeIdx + 1, nil, err
 			}
 		}
 	}
-	return closeIdx + 1, nil
+	return closeIdx + 1, bound, nil
 }
 
-func (a *effectAnalyzer) walkValueDecl(i int, local bool) (int, error) {
+func (a *effectAnalyzer) walkValueDecl(i, limit int, local bool) (int, error) {
 	// Skip 'var' or 'const'.
 	i++
 	walkSpec := func(lo, hi int) error {
@@ -1011,14 +1040,14 @@ func (a *effectAnalyzer) walkValueDecl(i int, local bool) (int, error) {
 		}
 		return nil
 	}
-	if a.toks[i].isOp("(") {
+	if i < limit && a.toks[i].isOp("(") {
 		i++
-		for i < len(a.toks) && !a.toks[i].isOp(")") && a.toks[i].kind != kTokEOF {
+		for i < limit && i < len(a.toks) && !a.toks[i].isOp(")") && a.toks[i].kind != kTokEOF {
 			if a.toks[i].kind == kTokSemi {
 				i++
 				continue
 			}
-			end := skipToSpecEnd(a.toks, i, true)
+			end := skipToSpecEnd(a.toks, i, limit)
 			specHi := end
 			if specHi > i && a.toks[specHi-1].kind == kTokSemi {
 				specHi--
@@ -1028,12 +1057,12 @@ func (a *effectAnalyzer) walkValueDecl(i int, local bool) (int, error) {
 			}
 			i = end
 		}
-		if i < len(a.toks) && a.toks[i].isOp(")") {
+		if i < limit && i < len(a.toks) && a.toks[i].isOp(")") {
 			i++
 		}
 		return i, nil
 	}
-	end := skipToSpecEnd(a.toks, i, false)
+	end := skipToSpecEnd(a.toks, i, limit)
 	specHi := end
 	if specHi > i && a.toks[specHi-1].kind == kTokSemi {
 		specHi--
@@ -1044,7 +1073,7 @@ func (a *effectAnalyzer) walkValueDecl(i int, local bool) (int, error) {
 	return end, nil
 }
 
-func (a *effectAnalyzer) walkTypeDecl(i int, local bool) (int, error) {
+func (a *effectAnalyzer) walkTypeDecl(i, limit int, local bool) (int, error) {
 	// Skip 'type'.
 	i++
 	walkSpec := func(lo, hi int) error {
@@ -1069,14 +1098,14 @@ func (a *effectAnalyzer) walkTypeDecl(i int, local bool) (int, error) {
 		}
 		return nil
 	}
-	if a.toks[i].isOp("(") {
+	if i < limit && a.toks[i].isOp("(") {
 		i++
-		for i < len(a.toks) && !a.toks[i].isOp(")") && a.toks[i].kind != kTokEOF {
+		for i < limit && i < len(a.toks) && !a.toks[i].isOp(")") && a.toks[i].kind != kTokEOF {
 			if a.toks[i].kind == kTokSemi {
 				i++
 				continue
 			}
-			end := skipToSpecEnd(a.toks, i, true)
+			end := skipToSpecEnd(a.toks, i, limit)
 			specHi := end
 			if specHi > i && a.toks[specHi-1].kind == kTokSemi {
 				specHi--
@@ -1086,12 +1115,12 @@ func (a *effectAnalyzer) walkTypeDecl(i int, local bool) (int, error) {
 			}
 			i = end
 		}
-		if i < len(a.toks) && a.toks[i].isOp(")") {
+		if i < limit && i < len(a.toks) && a.toks[i].isOp(")") {
 			i++
 		}
 		return i, nil
 	}
-	end := skipToSpecEnd(a.toks, i, false)
+	end := skipToSpecEnd(a.toks, i, limit)
 	specHi := end
 	if specHi > i && a.toks[specHi-1].kind == kTokSemi {
 		specHi--
@@ -1131,15 +1160,29 @@ func (a *effectAnalyzer) walkStmt(i, limit int) (int, error) {
 	}
 	switch {
 	case a.toks[i].isKw("var"), a.toks[i].isKw("const"):
-		return a.walkValueDecl(i, true)
+		return a.walkValueDecl(i, limit, true)
 	case a.toks[i].isKw("type"):
-		return a.walkTypeDecl(i, true)
+		return a.walkTypeDecl(i, limit, true)
 	case a.toks[i].isKw("if"):
 		return a.walkIfStmt(i, limit)
-	case a.toks[i].isKw("for"), a.toks[i].isKw("switch"):
+	case a.toks[i].isKw("for"):
 		return a.walkHeaderBlockStmt(i, limit)
+	case a.toks[i].isKw("switch"):
+		return a.walkSwitchStmt(i, limit)
 	case a.toks[i].isOp("{"):
 		return a.walkBlock(i)
+	case a.toks[i].isKw("break"), a.toks[i].isKw("continue"), a.toks[i].isKw("goto"):
+		i++
+		if i < limit && a.toks[i].isIdent() {
+			if err := a.checkIdent(a.toks[i], false, true); err != nil {
+				return i + 1, err
+			}
+			i++
+		}
+		if i < limit && a.toks[i].kind == kTokSemi {
+			i++
+		}
+		return i, nil
 	case a.toks[i].isKw("case"):
 		// Visit case expressions up to ':'.
 		colon := findColonAtDepth0(a.toks, i+1, limit)
@@ -1201,7 +1244,7 @@ func (a *effectAnalyzer) walkHeaderBlockStmt(i, limit int) (int, error) {
 	a.pushScope()
 	defer a.popScope()
 
-	// Skip 'for' or 'switch'.
+	// Skip 'for'.
 	i++
 	brace := findHeaderBrace(a.toks, i, limit)
 	if err := a.walkHeaderClauses(i, brace); err != nil {
@@ -1211,6 +1254,78 @@ func (a *effectAnalyzer) walkHeaderBlockStmt(i, limit int) (int, error) {
 		return brace, nil
 	}
 	return a.walkBlock(brace)
+}
+
+func (a *effectAnalyzer) walkSwitchStmt(i, limit int) (int, error) {
+	a.pushScope()
+	defer a.popScope()
+
+	// Skip 'switch'.
+	i++
+	brace := findHeaderBrace(a.toks, i, limit)
+	if err := a.walkHeaderClauses(i, brace); err != nil {
+		return brace, err
+	}
+	if brace >= limit || !a.toks[brace].isOp("{") {
+		return brace, nil
+	}
+	return a.walkSwitchBlock(brace)
+}
+
+func (a *effectAnalyzer) walkSwitchBlock(openIdx int) (int, error) {
+	closeIdx := skipGroup(a.toks, openIdx) - 1
+	inClause := false
+	defer func() {
+		if inClause {
+			a.popScope()
+		}
+	}()
+
+	i := openIdx + 1
+	for i < closeIdx {
+		if a.toks[i].kind == kTokSemi {
+			i++
+			continue
+		}
+		if a.toks[i].isKw("case") {
+			if inClause {
+				a.popScope()
+				inClause = false
+			}
+			colon := findColonAtDepth0(a.toks, i+1, closeIdx)
+			if _, err := a.walkExprRange(i+1, colon); err != nil {
+				return closeIdx + 1, err
+			}
+			a.pushScope()
+			inClause = true
+			if colon < closeIdx {
+				i = colon + 1
+			} else {
+				i = colon
+			}
+			continue
+		}
+		if a.toks[i].isKw("default") {
+			if inClause {
+				a.popScope()
+				inClause = false
+			}
+			a.pushScope()
+			inClause = true
+			if i+1 < closeIdx && a.toks[i+1].isOp(":") {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		var err error
+		i, err = a.walkStmt(i, closeIdx)
+		if err != nil {
+			return closeIdx + 1, err
+		}
+	}
+	return closeIdx + 1, nil
 }
 
 func (a *effectAnalyzer) walkHeaderClauses(lo, hi int) error {
@@ -1278,13 +1393,69 @@ func matchShortVarDecl(toks []kageToken, lo, hi int) ([]kageToken, int, bool) {
 	return nil, 0, false
 }
 
+func (a *effectAnalyzer) walkStructType(openIdx int) (int, error) {
+	closeIdx := skipGroup(a.toks, openIdx) - 1
+	i := openIdx + 1
+	for i < closeIdx {
+		if a.toks[i].kind == kTokSemi {
+			i++
+			continue
+		}
+		end := findStmtEnd(a.toks, i, closeIdx)
+		hi := end
+		// Strip optional struct tag literal.
+		if hi > i && a.toks[hi-1].kind == kTokString {
+			hi--
+		}
+		j := i
+		var names []kageToken
+		for j < hi && a.toks[j].isIdent() {
+			names = append(names, a.toks[j])
+			j++
+			if j < hi && a.toks[j].isOp(",") {
+				j++
+				continue
+			}
+			break
+		}
+		if len(names) > 0 && j < hi && !(len(names) == 1 && a.toks[j].isOp(".")) {
+			for _, nameTok := range names {
+				if err := a.checkIdent(nameTok, false, true); err != nil {
+					return closeIdx + 1, err
+				}
+			}
+			if _, err := a.walkExprRange(j, hi); err != nil {
+				return closeIdx + 1, err
+			}
+		} else {
+			if _, err := a.walkExprRange(i, hi); err != nil {
+				return closeIdx + 1, err
+			}
+		}
+		if end < closeIdx && a.toks[end].kind == kTokSemi {
+			i = end + 1
+		} else {
+			i = end
+		}
+	}
+	return closeIdx + 1, nil
+}
+
 func (a *effectAnalyzer) walkExprRange(lo, hi int) (int, error) {
 	i := lo
 	for i < hi {
 		tok := a.toks[i]
 		if tok.isKw("func") {
 			var err error
-			i, err = a.walkFuncDecl(i, true)
+			i, err = a.walkFuncDecl(i, hi, true)
+			if err != nil {
+				return i, err
+			}
+			continue
+		}
+		if tok.isKw("struct") && i+1 < hi && a.toks[i+1].isOp("{") {
+			var err error
+			i, err = a.walkStructType(i + 1)
 			if err != nil {
 				return i, err
 			}
@@ -1292,7 +1463,8 @@ func (a *effectAnalyzer) walkExprRange(lo, hi int) (int, error) {
 		}
 		if tok.isIdent() {
 			isSel := i > 0 && a.toks[i-1].isOp(".")
-			if err := a.checkIdent(tok, isSel, false); err != nil {
+			isCompKey := i+1 < hi && a.toks[i+1].isOp(":") && i > 0 && (a.toks[i-1].isOp("{") || a.toks[i-1].isOp(","))
+			if err := a.checkIdent(tok, isSel || isCompKey, false); err != nil {
 				return i, err
 			}
 		}
