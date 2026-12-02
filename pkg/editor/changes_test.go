@@ -424,6 +424,135 @@ func TestChangesPanelPartialCommitAndSceneDiffAgainstHEAD(t *testing.T) {
 	}
 }
 
+// #1536: the Changes panel can read its scene comparison from another branch instead of HEAD.
+func TestChangesPanelCompareSceneWithBranch(t *testing.T) {
+	repoDir, _ := initChangesFixtureRepo(t)
+	scenePath := filepath.Join(repoDir, "scenes", "level_01.scene.yaml")
+
+	// review-base holds the scene as it was reviewed, with the door at x 500; the
+	// working tree later moves it to 560, so only the door differs from that branch.
+	runTestGit(t, repoDir, "checkout", "-f", "-b", "review-base")
+	reviewScene := strings.Replace(changesFixtureSceneNow, "x: 560", "x: 500", 1)
+	mustWriteFile(t, scenePath, reviewScene)
+	runTestGit(t, repoDir, "add", "scenes/level_01.scene.yaml")
+	runTestGit(t, repoDir, "commit", "-m", "review base scene")
+	runTestGit(t, repoDir, "checkout", "-f", "feat/slime-patrol")
+	mustWriteFile(t, scenePath, changesFixtureSceneNow)
+
+	ed, err := editor.New(editor.DefaultSceneDoc(), nil)
+	if err != nil {
+		t.Fatalf("editor.New: %v", err)
+	}
+	if err := ed.OpenProject(filepath.Join(repoDir, "game.yaml")); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenChangesPanel(); err != nil {
+		t.Fatalf("OpenChangesPanel: %v", err)
+	}
+
+	sceneFile := func() *editor.ChangedFile {
+		t.Helper()
+		for i := range ed.ChangesSession().Files {
+			if ed.ChangesSession().Files[i].Path == "scenes/level_01.scene.yaml" {
+				return &ed.ChangesSession().Files[i]
+			}
+		}
+		t.Fatal("scene file missing from Changes")
+		return nil
+	}
+	sc := sceneFile().Scene
+	if sc == nil || sc.Base != "HEAD" || len(sc.Changed) != 3 || len(sc.Added) != 4 {
+		t.Fatalf("HEAD comparison = %+v, want base HEAD with 3 changed and 4 added", sc)
+	}
+
+	if err := ed.SetChangesCompareBranch("review-base"); err != nil {
+		t.Fatalf("SetChangesCompareBranch: %v", err)
+	}
+	if ed.ChangesSession().CompareBranch != "review-base" {
+		t.Fatalf("CompareBranch = %q, want review-base", ed.ChangesSession().CompareBranch)
+	}
+	sc = sceneFile().Scene
+	if sc == nil || sc.Base != "review-base" || len(sc.Added) != 0 || len(sc.Changed) != 1 {
+		t.Fatalf("review-base comparison = %+v, want base review-base with one changed object", sc)
+	}
+	if door := sc.Changed[0]; door.ID != "door" || !strings.Contains(door.Summary, "x 500 → 560") {
+		t.Fatalf("review-base door change = %+v, want summary 'x 500 → 560'", sc.Changed[0])
+	}
+
+	if err := ed.SetChangesCompareBranch(""); err != nil {
+		t.Fatalf("SetChangesCompareBranch back to HEAD: %v", err)
+	}
+	sc = sceneFile().Scene
+	if sc == nil || sc.Base != "HEAD" || len(sc.Changed) != 3 || len(sc.Added) != 4 {
+		t.Fatalf("comparison after reset = %+v, want the HEAD comparison", sc)
+	}
+
+	if err := ed.SetChangesCompareBranch("does-not-exist"); err == nil {
+		t.Fatal("SetChangesCompareBranch accepted a missing branch")
+	}
+}
+
+// #1536: the Changes panel reads data table rows and YAML fields through the exported comparisons.
+func TestChangesPanelStructuredDataChanges(t *testing.T) {
+	repoDir := t.TempDir()
+	runTestGit(t, repoDir, "init", "-b", "main")
+	runTestGit(t, repoDir, "config", "user.name", "you")
+	runTestGit(t, repoDir, "config", "user.email", "you@example.com")
+
+	tablePath := filepath.Join(repoDir, "data", "pickups.table.yaml")
+	prefabPath := filepath.Join(repoDir, "prefabs", "door.prefab.yaml")
+	tableHead := "version: 1\nrows:\n  - id: coin\n    score: 10\n"
+	tableNow := "version: 1\nrows:\n  - id: coin\n    score: 25\n"
+	prefabHead := "version: 1\nname: door\nsize: {width: 16, height: 32}\n"
+	prefabNow := "version: 1\nname: door\nsize: {width: 24, height: 32}\n"
+	mustWriteFile(t, tablePath, tableHead)
+	mustWriteFile(t, prefabPath, prefabHead)
+	runTestGit(t, repoDir, "add", ".")
+	runTestGit(t, repoDir, "commit", "-m", "initial data")
+	mustWriteFile(t, tablePath, tableNow)
+	mustWriteFile(t, prefabPath, prefabNow)
+
+	ed, err := editor.New(editor.DefaultSceneDoc(), nil)
+	if err != nil {
+		t.Fatalf("editor.New: %v", err)
+	}
+	if err := ed.OpenChangesPanelIn(repoDir); err != nil {
+		t.Fatalf("OpenChangesPanelIn: %v", err)
+	}
+
+	var tableFile, prefabFile *editor.ChangedFile
+	for i := range ed.ChangesSession().Files {
+		switch ed.ChangesSession().Files[i].Path {
+		case "data/pickups.table.yaml":
+			tableFile = &ed.ChangesSession().Files[i]
+		case "prefabs/door.prefab.yaml":
+			prefabFile = &ed.ChangesSession().Files[i]
+		}
+	}
+	if tableFile == nil || prefabFile == nil {
+		t.Fatalf("changed files = %+v, want the table and prefab", ed.ChangesSession().Files)
+	}
+
+	if tableFile.Table == nil || len(tableFile.Table.Rows) != 1 {
+		t.Fatalf("table comparison = %+v, want one changed row", tableFile.Table)
+	}
+	row := tableFile.Table.Rows[0]
+	if row.Key != "coin" || row.Kind != "changed" || len(row.Cells) != 1 {
+		t.Fatalf("table row = %+v, want changed coin with one cell", row)
+	}
+	if cell := row.Cells[0]; cell.Column != "score" || cell.Before == nil || cell.After == nil || *cell.Before != "10" || *cell.After != "25" {
+		t.Fatalf("table cell = %+v, want score 10 → 25", cell)
+	}
+
+	if len(prefabFile.Fields) != 1 {
+		t.Fatalf("prefab fields = %+v, want one changed field", prefabFile.Fields)
+	}
+	field := prefabFile.Fields[0]
+	if field.Path != "size.width" || field.Before == nil || field.After == nil || *field.Before != "16" || *field.After != "24" {
+		t.Fatalf("prefab field = %+v, want size.width 16 → 24", field)
+	}
+}
+
 func TestChangesPanelChecksRedraftShareBranchAndPull(t *testing.T) {
 	repoDir, bareRemote := initChangesFixtureRepo(t)
 
@@ -645,6 +774,9 @@ func TestChangesPanelUIAndScreenshot(t *testing.T) {
 	}
 	if got := app.Find("id:changes-legend-changed").Text; !strings.Contains(got, "Door") {
 		t.Fatalf("changed legend = %q, want Door", got)
+	}
+	if !app.Exists("id:changes-compare-branch-menu") {
+		t.Fatal("scene comparison is missing the Compare with branch menu")
 	}
 	app.Screenshot("changes-panel-scene")
 

@@ -333,7 +333,7 @@ func (e *Editor) initTurnBaseline(turn *AgentTurn) {
 	turn.baselineFile = file
 	turn.historyStart = histIdx
 	if doc != nil {
-		objs, _ := collectFlatSceneObjects(doc)
+		objs, _ := sceneObjectIDs(doc)
 		turn.lastSeenIDs = make(map[string]struct{}, len(objs))
 		for id := range objs {
 			turn.lastSeenIDs[id] = struct{}{}
@@ -352,7 +352,7 @@ func (e *Editor) observeTurnSceneMutations(turn *AgentTurn, stepIndex int) {
 	if turn.baselineFile != "" && e.agentOpenSceneName() != turn.baselineFile {
 		return
 	}
-	nowObjs, nowOrder := collectFlatSceneObjects(e.Doc)
+	nowObjs, nowOrder := sceneObjectIDs(e.Doc)
 	if turn.lastSeenIDs == nil {
 		turn.lastSeenIDs = map[string]struct{}{}
 	}
@@ -636,12 +636,7 @@ func (e *Editor) PrepareExternalAgentBaseline() {
 	e.agent.externalBaselineFile = file
 	e.agent.externalHistoryStart = histIdx
 	if doc != nil {
-		objs, _ := collectFlatSceneObjects(doc)
-		ids := make(map[string]struct{}, len(objs))
-		for id := range objs {
-			ids[id] = struct{}{}
-		}
-		e.agent.externalBaselineIDs = ids
+		e.agent.externalBaselineIDs, _ = sceneObjectIDs(doc)
 	}
 }
 

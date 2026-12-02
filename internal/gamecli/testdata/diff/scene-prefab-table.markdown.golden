@@ -1,0 +1,61 @@
+## Scene, prefab and data table changes between `HEAD~1` and `HEAD`
+
+### `data/enemies.yaml` (data table)
+
+- **changed** row `goblin`
+  - `hp`: `45` → `60`
+  - `speed`: (unset) → `3`
+- **removed** row `dragon`
+- **added** row `slime`
+
+### `game.index.yaml` (yaml)
+
+- `files[0].path`: `scenes/old_room.scene.yaml` → `scenes/new_room.scene.yaml`
+
+### `notes.md` (text)
+
+- Contents changed.
+
+### `prefabs/slime.prefab.yaml` (prefab)
+
+- `name`: `slime` → `slime_blue`
+- `components.health.max`: `2` → `3`
+- `inherits`: (unset) → `prefabs/base.prefab.yaml`
+- `components.patrol.speed`: (unset) → `24`
+
+### `scenes/level_01.scene.yaml` (scene)
+
+- `name`: `Level One` → `Level One Revised`
+- `virtualWidth`: `640` → `800`
+- **changed** `door` (Door, layer `props`)
+  - `layer`: `actors` → `props`
+  - `x`: `120` → `140`
+  - `components.health.max`: `2` → `5`
+- **changed** `enemy_1` (Enemy 1, layer `actors`)
+  - `scene`: `scenes/enemy.scene.yaml` → `scenes/enemy_v2.scene.yaml`
+  - `overrides.body.x`: `4` → `9`
+- **changed** `gem` (layer `actors`, parent `holder_b`)
+  - `parent`: `holder_a` → `holder_b`
+- **removed** `crate` (layer `props`)
+- **added** `guard` (Guard, layer `actors`, parent `holder_a`)
+
+### `scenes/new_room.scene.yaml` (scene)
+
+Renamed from `scenes/old_room.scene.yaml`.
+
+- `name`: `Old Room` → `New Room`
+- `virtualWidth`: (unset) → `320`
+- `virtualHeight`: (unset) → `180`
+- **removed** `old_a` (layer `world`)
+- **removed** `old_b` (layer `world`)
+- **removed** `old_c` (layer `world`)
+- **removed** `old_d` (layer `world`)
+- **removed** `old_e` (layer `world`)
+- **removed** `old_f` (layer `world`)
+- **added** `new_a` (layer `world`)
+- **added** `new_b` (layer `world`)
+- **added** `new_c` (layer `world`)
+- **added** `new_d` (layer `world`)
+- **added** `new_e` (layer `world`)
+- **added** `new_f` (layer `world`)
+

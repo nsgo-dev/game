@@ -1091,6 +1091,7 @@ strings:
   changes.badgeAdded: 新增 · {name}
   changes.badgeChanged: 已修改 · {name}
   changes.badgeChangedSummary: 已修改 · {name}（{summary}）
+  changes.badgeField: 字段 · {field}
   changes.badgeRemoved: 已移除 · {name}
   changes.behind: 落后 {count}
   changes.category.assets: 资源
@@ -1106,7 +1107,11 @@ strings:
   changes.commitSummaryLabel: 提交摘要
   changes.commitSummaryPlaceholder: 描述做了哪些更改
   changes.committedAs: 已提交为 {sha}
+  changes.compareBranchLabel: 与分支比较
+  changes.compareWithHead: HEAD
+  changes.comparedWithBranch: 与 {branch} 对比
   changes.comparedWithHead: 与 HEAD 对比
+  changes.comparingWithBranch: 正在与 {branch} 比较
   changes.copyPRSubtitle: 包含提示词、计划、前后对比图与试玩数据
   changes.copyPRTitle: 复制为 PR 说明
   changes.descriptionLabel: 详细说明
@@ -1124,7 +1129,7 @@ strings:
   changes.milestoneDesc: 历史记录中的一个里程碑。可随时恢复至此，或与之后的任意步骤对比。
   changes.noFileSelected: 未选择文件
   changes.noLineDiffs: 没有可显示的逐行差异。
-  changes.noObjectDiffs: 与 HEAD 相比没有对象级差异
+  changes.noObjectDiffs: 没有对象级差异
   changes.noProblems: 没有问题
   changes.nsgoCheck: nsgo check
   changes.openInEditor: 在编辑器中打开
@@ -1138,7 +1143,7 @@ strings:
   changes.redraft: 重新起草
   changes.refreshLabel: 刷新更改
   changes.runChecks: 运行检查
-  changes.sceneAtHead: '{scene} 位于 {sha}'
+  changes.sceneAtBranch: '{scene} 位于 {branch}'
   changes.sceneCardHead: HEAD
   changes.sceneCardNow: 当前
   changes.scenePreviewLabel: '{title} 场景预览'

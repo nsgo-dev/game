@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -27,7 +27,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
-	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -87,17 +86,39 @@ type SceneObjectChange struct {
 	NowObj  *sceneformat.ObjectDoc `json:"-"`
 }
 
-// SceneComparison holds the parsed HEAD and working-tree versions of a changed scene along with per-object deltas.
+// SceneComparison holds the parsed versions of a changed scene, from HEAD or a branch and from the working tree, along with per-object and scene-level deltas.
 type SceneComparison struct {
-	HeadDoc   *sceneformat.SceneDoc   `json:"-"`
-	NowDoc    *sceneformat.SceneDoc   `json:"-"`
-	HeadBuilt *sceneformat.BuiltScene `json:"-"`
-	NowBuilt  *sceneformat.BuiltScene `json:"-"`
-	Added     []SceneObjectChange     `json:"added,omitempty"`
-	Changed   []SceneObjectChange     `json:"changed,omitempty"`
-	Removed   []SceneObjectChange     `json:"removed,omitempty"`
-	HeadErr   string                  `json:"headErr,omitempty"`
-	NowErr    string                  `json:"nowErr,omitempty"`
+	// Base is the revision the first side was read from: "HEAD" or a branch name.
+	Base      string                    `json:"base,omitempty"`
+	HeadDoc   *sceneformat.SceneDoc     `json:"-"`
+	NowDoc    *sceneformat.SceneDoc     `json:"-"`
+	HeadBuilt *sceneformat.BuiltScene   `json:"-"`
+	NowBuilt  *sceneformat.BuiltScene   `json:"-"`
+	Fields    []sceneformat.FieldChange `json:"fields,omitempty"`
+	Added     []SceneObjectChange       `json:"added,omitempty"`
+	Changed   []SceneObjectChange       `json:"changed,omitempty"`
+	Removed   []SceneObjectChange       `json:"removed,omitempty"`
+	HeadErr   string                    `json:"headErr,omitempty"`
+	NowErr    string                    `json:"nowErr,omitempty"`
+}
+
+// TableRowChange describes one added, removed or changed data table row compared with the base revision.
+type TableRowChange struct {
+	Key   string            `json:"key"`
+	Kind  string            `json:"kind"`
+	Cells []TableCellChange `json:"cells,omitempty"`
+}
+
+// TableCellChange describes one changed cell of a data table row.
+type TableCellChange struct {
+	Column string  `json:"column"`
+	Before *string `json:"before,omitempty"`
+	After  *string `json:"after,omitempty"`
+}
+
+// TableComparison holds the row-level changes between two versions of a canonical YAML data table.
+type TableComparison struct {
+	Rows []TableRowChange `json:"rows,omitempty"`
 }
 
 // DiffLineKind identifies the role of one unified diff line.
@@ -133,21 +154,23 @@ type AudioChangeInfo struct {
 
 // ChangedFile represents one modified, added, deleted, renamed, or untracked file compared with HEAD.
 type ChangedFile struct {
-	Path        string            `json:"path"`
-	OldPath     string            `json:"oldPath,omitempty"`
-	ProjectPath string            `json:"projectPath,omitempty"`
-	DisplayName string            `json:"displayName"`
-	Category    ChangesCategory   `json:"category"`
-	Status      ChangesFileStatus `json:"status"`
-	StatusCode  string            `json:"statusCode"`
-	Included    bool              `json:"included"`
-	Binary      bool              `json:"binary,omitempty"`
-	Detail      string            `json:"detail,omitempty"`
-	PlusLines   int               `json:"plusLines,omitempty"`
-	MinusLines  int               `json:"minusLines,omitempty"`
-	Diff        []DiffLine        `json:"diff,omitempty"`
-	Scene       *SceneComparison  `json:"scene,omitempty"`
-	Audio       *AudioChangeInfo  `json:"audio,omitempty"`
+	Path        string                    `json:"path"`
+	OldPath     string                    `json:"oldPath,omitempty"`
+	ProjectPath string                    `json:"projectPath,omitempty"`
+	DisplayName string                    `json:"displayName"`
+	Category    ChangesCategory           `json:"category"`
+	Status      ChangesFileStatus         `json:"status"`
+	StatusCode  string                    `json:"statusCode"`
+	Included    bool                      `json:"included"`
+	Binary      bool                      `json:"binary,omitempty"`
+	Detail      string                    `json:"detail,omitempty"`
+	PlusLines   int                       `json:"plusLines,omitempty"`
+	MinusLines  int                       `json:"minusLines,omitempty"`
+	Diff        []DiffLine                `json:"diff,omitempty"`
+	Scene       *SceneComparison          `json:"scene,omitempty"`
+	Fields      []sceneformat.FieldChange `json:"fields,omitempty"`
+	Table       *TableComparison          `json:"table,omitempty"`
+	Audio       *AudioChangeInfo          `json:"audio,omitempty"`
 }
 
 // ChangesCheckStatus records the latest nsgo check and nsgo test outcomes shown in the Changes panel.
@@ -213,14 +236,16 @@ type ChangesSession struct {
 	ProjectName   string
 	SceneName     string
 
-	Branch     string
-	Branches   []string
-	HeadSHA    string
-	HasHead    bool
-	Upstream   string
-	BaseBranch string
-	Ahead      int
-	Behind     int
+	Branch   string
+	Branches []string
+	// CompareBranch is the local branch scene, prefab and data table comparisons are read from, or "" to compare with HEAD.
+	CompareBranch string
+	HeadSHA       string
+	HasHead       bool
+	Upstream      string
+	BaseBranch    string
+	Ahead         int
+	Behind        int
 
 	Files        []ChangedFile
 	SelectedPath string
@@ -789,7 +814,7 @@ func (e *Editor) refreshChangesSession(keepCommitted bool) error {
 			StatusCode:  entry.Code,
 			Included:    !prevExcluded[entry.Path],
 		}
-		e.populateChangedFileDetails(repoRoot, projectPrefix, sess.HasHead, audioRefs, &cf)
+		e.populateChangedFileDetails(repoRoot, projectPrefix, sess.HasHead, sess.CompareBranch, audioRefs, &cf)
 		files = append(files, cf)
 	}
 
@@ -1011,8 +1036,12 @@ func isAudioPath(p string) bool {
 	}
 }
 
-func (e *Editor) populateChangedFileDetails(repoRoot, projectPrefix string, hasHead bool, audioRefs map[string][]string, cf *ChangedFile) {
+func (e *Editor) populateChangedFileDetails(repoRoot, projectPrefix string, hasHead bool, compareBranch string, audioRefs map[string][]string, cf *ChangedFile) {
 	absPath, pathErr := resolveRepoFilePath(repoRoot, projectPrefix, cf.Path)
+	baseRev := compareBranch
+	if baseRev == "" {
+		baseRev = "HEAD"
+	}
 
 	// Populate unified diff & line counts for non-binary files (Scenes, Data, Code).
 	if cf.Category != ChangesCategoryAssets {
@@ -1025,7 +1054,7 @@ func (e *Editor) populateChangedFileDetails(repoRoot, projectPrefix string, hasH
 
 	switch cf.Category {
 	case ChangesCategoryScenes:
-		sc := e.compareSceneWithHEAD(repoRoot, projectPrefix, cf.Path, cf.OldPath, cf.Status, hasHead)
+		sc := e.compareSceneWithRevision(repoRoot, projectPrefix, cf.Path, cf.OldPath, cf.Status, hasHead, baseRev)
 		cf.Scene = sc
 		cf.Detail = formatSceneChangeDetail(sc, cf.Status, cf.PlusLines, cf.MinusLines)
 	case ChangesCategoryAssets:
@@ -1042,6 +1071,26 @@ func (e *Editor) populateChangedFileDetails(repoRoot, projectPrefix string, hasH
 			}
 			cf.Detail = formatAssetChangeDetail(sz, cf.Status)
 		}
+	case ChangesCategoryData:
+		if !cf.Binary && isYAMLChangePath(cf.Path) {
+			oldData, newData := e.readChangeSides(repoRoot, projectPrefix, cf.Path, cf.OldPath, cf.Status, hasHead, baseRev)
+			if rows, isTable := compareDataTableRows(cf.Path, oldData, newData); isTable {
+				cf.Table = &TableComparison{Rows: rows}
+			} else {
+				cf.Fields = compareYAMLFields(oldData, newData)
+			}
+		}
+		if cf.Binary {
+			var sz int64
+			if pathErr == nil {
+				if st, err := os.Stat(absPath); err == nil {
+					sz = st.Size()
+				}
+			}
+			cf.Detail = formatBinaryChangeDetail(sz, cf.Status)
+		} else {
+			cf.Detail = formatTextChangeDetail(cf.Status, cf.PlusLines, cf.MinusLines, cf.Diff)
+		}
 	default:
 		if cf.Binary {
 			var sz int64
@@ -1054,6 +1103,88 @@ func (e *Editor) populateChangedFileDetails(repoRoot, projectPrefix string, hasH
 		} else {
 			cf.Detail = formatTextChangeDetail(cf.Status, cf.PlusLines, cf.MinusLines, cf.Diff)
 		}
+	}
+}
+
+// isYAMLChangePath reports whether path names a YAML document, the files whose fields and rows the Changes panel compares structurally.
+func isYAMLChangePath(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml")
+}
+
+// readChangeSides reads the base revision and working-tree contents of a changed file, returning nil for a side that does not exist or cannot be read whole.
+func (e *Editor) readChangeSides(repoRoot, projectPrefix, relPath, oldPath string, status ChangesFileStatus, hasHead bool, baseRev string) (oldData, newData []byte) {
+	basePath := relPath
+	if status == ChangesStatusRenamed && oldPath != "" {
+		basePath = oldPath
+	}
+	if baseRev != "HEAD" || (hasHead && status != ChangesStatusUntracked && status != ChangesStatusAdded) {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
+		data, truncated, err := e.runGitRawBoundedCtx(ctx, repoRoot, maxChangesSceneBytes, "show", baseRev+":"+basePath)
+		cancel()
+		if err == nil && !truncated && len(bytes.TrimSpace(data)) > 0 {
+			oldData = data
+		}
+	}
+	if status != ChangesStatusDeleted {
+		absPath, pathErr := resolveRepoFilePath(repoRoot, projectPrefix, relPath)
+		if pathErr == nil {
+			if data, truncated, _, err := readFileBounded(absPath, maxChangesSceneBytes); err == nil && !truncated && len(bytes.TrimSpace(data)) > 0 {
+				newData = data
+			}
+		}
+	}
+	return oldData, newData
+}
+
+// compareDataTableRows parses both sides as canonical YAML data tables and compares their rows. isTable is false when a present side is not a canonical table.
+func compareDataTableRows(path string, oldData, newData []byte) (rows []TableRowChange, isTable bool) {
+	var before, after *datatable.Document
+	if oldData != nil {
+		doc, err := datatable.ParseDocument(path, oldData)
+		if err != nil {
+			return nil, false
+		}
+		before = doc
+	}
+	if newData != nil {
+		doc, err := datatable.ParseDocument(path, newData)
+		if err != nil {
+			return nil, false
+		}
+		after = doc
+	}
+	if before == nil && after == nil {
+		return nil, false
+	}
+	for _, change := range datatable.DiffDocuments(before, after) {
+		row := TableRowChange{Key: change.Key, Kind: diffRowChangeKind(change.Kind)}
+		for _, cell := range change.Cells {
+			row.Cells = append(row.Cells, TableCellChange{Column: cell.Column, Before: cell.Before, After: cell.After})
+		}
+		rows = append(rows, row)
+	}
+	return rows, true
+}
+
+// compareYAMLFields compares the fields of two YAML documents, or returns nil when either side is not valid YAML.
+func compareYAMLFields(oldData, newData []byte) []sceneformat.FieldChange {
+	fields, err := sceneformat.DiffYAMLFields(oldData, newData)
+	if err != nil {
+		return nil
+	}
+	return fields
+}
+
+// diffRowChangeKind names a data table row change the way the panel shows it.
+func diffRowChangeKind(kind datatable.RowChangeKind) string {
+	switch kind {
+	case datatable.RowAdded:
+		return "added"
+	case datatable.RowRemoved:
+		return "removed"
+	default:
+		return "changed"
 	}
 }
 
@@ -1242,22 +1373,27 @@ func parseHunkStart(hunk string) (oldLine, newLine int) {
 	return oldLine, newLine
 }
 
-func (e *Editor) compareSceneWithHEAD(repoRoot, projectPrefix, relPath, oldPath string, status ChangesFileStatus, hasHead bool) *SceneComparison {
-	comp := &SceneComparison{}
+// compareSceneWithRevision parses the scene at baseRev and in the working tree, then compares them object by object.
+func (e *Editor) compareSceneWithRevision(repoRoot, projectPrefix, relPath, oldPath string, status ChangesFileStatus, hasHead bool, baseRev string) *SceneComparison {
+	if baseRev == "" {
+		baseRev = "HEAD"
+	}
+	comp := &SceneComparison{Base: baseRev}
 
-	if hasHead && status != ChangesStatusUntracked && status != ChangesStatusAdded {
-		headPath := relPath
+	hasBase := baseRev != "HEAD" || hasHead
+	if hasBase && status != ChangesStatusUntracked && status != ChangesStatusAdded {
+		basePath := relPath
 		if status == ChangesStatusRenamed && oldPath != "" {
-			headPath = oldPath
+			basePath = oldPath
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), defaultGitTimeout)
-		headBytes, truncated, err := e.runGitRawBoundedCtx(ctx, repoRoot, maxChangesSceneBytes, "show", "HEAD:"+headPath)
+		headBytes, truncated, err := e.runGitRawBoundedCtx(ctx, repoRoot, maxChangesSceneBytes, "show", baseRev+":"+basePath)
 		cancel()
 		if err == nil && len(bytes.TrimSpace(headBytes)) > 0 {
 			if truncated {
-				comp.HeadErr = fmt.Sprintf("HEAD scene exceeds %s limit", formatHumanBytes(maxChangesSceneBytes))
+				comp.HeadErr = fmt.Sprintf("%s scene exceeds %s limit", baseRev, formatHumanBytes(maxChangesSceneBytes))
 			} else {
-				doc, perr := sceneformat.ParseWith(headBytes, sceneformat.ParseOptions{File: headPath + " (HEAD)", Components: e.components})
+				doc, perr := sceneformat.ParseWith(headBytes, sceneformat.ParseOptions{File: basePath + " (" + baseRev + ")", Components: e.components})
 				if perr != nil {
 					comp.HeadErr = perr.Error()
 				} else {
@@ -1295,148 +1431,97 @@ func (e *Editor) compareSceneWithHEAD(repoRoot, projectPrefix, relPath, oldPath 
 	return comp
 }
 
-type flatSceneObj struct {
-	layer  string
-	parent string
-	obj    *sceneformat.ObjectDoc
+// diffSceneDocs compares the base and working-tree scene documents object by object with sceneformat.
+func diffSceneDocs(comp *SceneComparison) {
+	if comp == nil {
+		return
+	}
+	for _, detail := range sceneformat.DiffObjectDetails(comp.HeadDoc, comp.NowDoc) {
+		change := SceneObjectChange{
+			ID:      detail.ID,
+			Name:    detail.Name,
+			Layer:   detail.Layer,
+			Kind:    sceneObjectChangeKind(detail.Kind),
+			Summary: objectDetailSummary(detail),
+			HeadObj: detail.Before,
+			NowObj:  detail.After,
+		}
+		switch detail.Kind {
+		case sceneformat.ObjectAdded:
+			comp.Added = append(comp.Added, change)
+		case sceneformat.ObjectRemoved:
+			comp.Removed = append(comp.Removed, change)
+		default:
+			comp.Changed = append(comp.Changed, change)
+		}
+	}
+	comp.Fields = sceneformat.DiffSceneFields(comp.HeadDoc, comp.NowDoc)
 }
 
-func collectFlatSceneObjects(doc *sceneformat.SceneDoc) (map[string]flatSceneObj, []string) {
-	byID := make(map[string]flatSceneObj)
+func sceneObjectChangeKind(kind sceneformat.ObjectChangeKind) SceneObjectChangeKind {
+	switch kind {
+	case sceneformat.ObjectAdded:
+		return SceneObjectAdded
+	case sceneformat.ObjectRemoved:
+		return SceneObjectRemoved
+	default:
+		return SceneObjectChanged
+	}
+}
+
+// sceneObjectIDs returns the stable IDs of every object in doc's layer tree and their document order, nested children included.
+func sceneObjectIDs(doc *sceneformat.SceneDoc) (map[string]struct{}, []string) {
+	ids := make(map[string]struct{})
 	var order []string
 	if doc == nil {
-		return byID, order
+		return ids, order
+	}
+	var walk func(objs []sceneformat.ObjectDoc)
+	walk = func(objs []sceneformat.ObjectDoc) {
+		for i := range objs {
+			o := &objs[i]
+			if o.ID != "" {
+				if _, seen := ids[o.ID]; !seen {
+					ids[o.ID] = struct{}{}
+					order = append(order, o.ID)
+				}
+			}
+			walk(o.Children)
+		}
 	}
 	for i := range doc.Layers {
-		layer := &doc.Layers[i]
-		var walk func(objs []sceneformat.ObjectDoc, parent string)
-		walk = func(objs []sceneformat.ObjectDoc, parent string) {
-			for j := range objs {
-				o := &objs[j]
-				if o.ID != "" {
-					if _, exists := byID[o.ID]; !exists {
-						order = append(order, o.ID)
-					}
-					byID[o.ID] = flatSceneObj{layer: layer.Name, parent: parent, obj: o}
-				}
-				walk(o.Children, o.ID)
-			}
-		}
-		walk(layer.Objects, "")
+		walk(doc.Layers[i].Objects)
 	}
-	return byID, order
+	return ids, order
 }
 
-func diffSceneDocs(comp *SceneComparison) {
-	headObjs, headOrder := collectFlatSceneObjects(comp.HeadDoc)
-	nowObjs, nowOrder := collectFlatSceneObjects(comp.NowDoc)
-
-	for _, id := range nowOrder {
-		n := nowObjs[id]
-		h, existed := headObjs[id]
-		display := nonEmpty(n.obj.Name, n.obj.ID)
-		if !existed {
-			comp.Added = append(comp.Added, SceneObjectChange{
-				ID:      id,
-				Name:    display,
-				Layer:   n.layer,
-				Kind:    SceneObjectAdded,
-				Summary: "added",
-				NowObj:  n.obj,
-			})
-			continue
-		}
-		if summary, changed := summarizeObjectDiff(h, n); changed {
-			comp.Changed = append(comp.Changed, SceneObjectChange{
-				ID:      id,
-				Name:    display,
-				Layer:   n.layer,
-				Kind:    SceneObjectChanged,
-				Summary: summary,
-				HeadObj: h.obj,
-				NowObj:  n.obj,
-			})
-		}
-	}
-
-	for _, id := range headOrder {
-		if _, stillThere := nowObjs[id]; !stillThere {
-			h := headObjs[id]
-			comp.Removed = append(comp.Removed, SceneObjectChange{
-				ID:      id,
-				Name:    nonEmpty(h.obj.Name, h.obj.ID),
-				Layer:   h.layer,
-				Kind:    SceneObjectRemoved,
-				Summary: "removed",
-				HeadObj: h.obj,
-			})
-		}
-	}
-}
-
-func summarizeObjectDiff(before, after flatSceneObj) (string, bool) {
-	a, b := before.obj, after.obj
-	if a == nil || b == nil {
-		return "changed", a != b
+// objectDetailSummary names the changed fields of one object, with a layer move and a reparenting called out the way the panel shows them.
+func objectDetailSummary(detail sceneformat.ObjectDetail) string {
+	switch detail.Kind {
+	case sceneformat.ObjectAdded:
+		return "added"
+	case sceneformat.ObjectRemoved:
+		return "removed"
 	}
 	var parts []string
-	if before.layer != after.layer {
-		parts = append(parts, fmt.Sprintf("layer %s → %s", before.layer, after.layer))
+	for _, field := range detail.Fields {
+		switch {
+		case field.Path == "layer" && field.Before != nil && field.After != nil:
+			parts = append(parts, fmt.Sprintf("layer %s → %s", *field.Before, *field.After))
+		case field.Path == "parent":
+			parts = append(parts, "reparented")
+		case field.Before != nil && field.After != nil:
+			parts = append(parts, fmt.Sprintf("%s %s → %s", field.Path, *field.Before, *field.After))
+		case field.After != nil:
+			parts = append(parts, fmt.Sprintf("%s %s", field.Path, *field.After))
+		case field.Before != nil:
+			parts = append(parts, fmt.Sprintf("%s %s", field.Path, *field.Before))
+		}
 	}
-	if before.parent != after.parent {
-		parts = append(parts, "reparented")
+	if len(parts) == 0 {
+		return "changed"
 	}
-	if a.Name != b.Name {
-		parts = append(parts, fmt.Sprintf("name %q → %q", a.Name, b.Name))
-	}
-	if a.X != b.X && a.Y != b.Y {
-		parts = append(parts, fmt.Sprintf("moved (%g,%g) → (%g,%g)", a.X, a.Y, b.X, b.Y))
-	} else if a.X != b.X {
-		parts = append(parts, fmt.Sprintf("x %g → %g", a.X, b.X))
-	} else if a.Y != b.Y {
-		parts = append(parts, fmt.Sprintf("y %g → %g", a.Y, b.Y))
-	}
-	if a.Z != b.Z {
-		parts = append(parts, fmt.Sprintf("z %d → %d", a.Z, b.Z))
-	}
-	if a.PosZ != b.PosZ {
-		parts = append(parts, fmt.Sprintf("posZ %g → %g", a.PosZ, b.PosZ))
-	}
-	if a.Rotation != b.Rotation {
-		parts = append(parts, fmt.Sprintf("rot %g → %g", a.Rotation, b.Rotation))
-	}
-	if a.Prefab != b.Prefab {
-		parts = append(parts, "prefab changed")
-	}
-	if a.Material != b.Material {
-		parts = append(parts, "material changed")
-	}
-	if a.Model != b.Model {
-		parts = append(parts, "model changed")
-	}
-	if !reflect.DeepEqual(a.Sprite, b.Sprite) {
-		parts = append(parts, "sprite changed")
-	}
-	if !reflect.DeepEqual(a.Components, b.Components) {
-		parts = append(parts, "components changed")
-	}
-	if !reflect.DeepEqual(a.Properties, b.Properties) {
-		parts = append(parts, "properties changed")
-	}
-	if len(parts) > 0 {
-		return strings.Join(parts, ", "), true
-	}
-	// Fallback canonical YAML comparison (excluding Children, which are compared individually by ID).
-	ac := *a
-	bc := *b
-	ac.Children = nil
-	bc.Children = nil
-	ab, errA := yaml.Marshal(ac)
-	bb, errB := yaml.Marshal(bc)
-	if errA == nil && errB == nil && !bytes.Equal(ab, bb) {
-		return "changed", true
-	}
-	return "", false
+	return strings.Join(parts, ", ")
 }
 
 func formatSceneChangeDetail(sc *SceneComparison, status ChangesFileStatus, plus, minus int) string {
@@ -1911,6 +1996,29 @@ func (e *Editor) SetChangesSceneView(mode ChangesSceneViewMode) {
 	e.changes.session.SceneView = mode
 	e.changes.rev++
 	e.notify()
+}
+
+// SetChangesCompareBranch reads the object-level comparisons from branch, or from HEAD
+// when branch is empty, and refreshes the Changes panel.
+func (e *Editor) SetChangesCompareBranch(branch string) error {
+	if !e.ChangesOpen() {
+		return ErrNoChangesSession
+	}
+	sess := e.changes.session
+	branch = strings.TrimSpace(branch)
+	if branch != "" {
+		if err := validateGitBranchName(branch); err != nil {
+			return err
+		}
+		if _, err := e.runGit(sess.RepoDir, "show-ref", "--verify", "--quiet", "--", "refs/heads/"+branch); err != nil {
+			return fmt.Errorf("editor: local branch %q does not exist", branch)
+		}
+	}
+	if sess.CompareBranch == branch {
+		return nil
+	}
+	sess.CompareBranch = branch
+	return e.refreshChangesSession(false)
 }
 
 // SetCommitSummary updates the editable commit summary field in the Changes panel without rebuilding the input widgets.
@@ -2419,6 +2527,9 @@ func (e *Editor) GitSwitchBranch(branch string) error {
 	e.reloadOpenStateAfterGitWorktreeChange()
 	sess.LastNotice = "Switched to " + branch
 	e.Status = "Switched branch to " + branch
+	if sess.CompareBranch == branch {
+		sess.CompareBranch = ""
+	}
 	e.refreshDetectedMergeConflicts()
 	return e.refreshChangesSession(false)
 }

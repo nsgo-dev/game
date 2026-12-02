@@ -23,7 +23,7 @@ The starter template includes `.gitattributes`. If an older project does not, ru
 go tool game merge -setup
 ```
 
-This writes the local `merge.nsgo-scene.driver` configuration and adds the canonical text, binary and scene rules to `.gitattributes`. Check the setup without changing files with `go tool game merge -check`.
+This writes the local `merge.nsgo-scene.driver` and `diff.nsgo-scene.command` configurations and adds the canonical text, binary, scene merge and scene diff rules to `.gitattributes`. Check the setup without changing files with `go tool game merge -check`.
 
 ## Make every clone agree
 
@@ -70,6 +70,15 @@ go tool nsgo check -target macos,windows,linux,android,web
 ```
 
 `game check` catches missing references and malformed maps. `game index -check` reports stale or missing UIDs without writing the index and fails when the index is out of date. Add a focused test or a deterministic playtest when a scene change changes gameplay. CI should run these commands on the same pinned Go and NSGo versions as the project.
+
+A pull request comment should say what changed object by object, not only which lines moved. `game diff` reads both revisions with the project's own loaders and prints the scene, prefab and data table changes per object, row and field, following renames through each file's stable UID. Write it in Markdown and post it as a comment from a workflow step:
+
+```sh
+go tool game diff -format markdown origin/main..HEAD > scene-diff.md
+gh pr comment "$PR_NUMBER" --body-file scene-diff.md
+```
+
+`game diff` exits with 0 when it found changes, so the step succeeds; add `-check` to fail a job when a change exists, or pass a different two-dot range such as `origin/main..my-branch` to compare another branch. See [`game diff`](cli.md#diff) for the formats and the exit codes.
 
 ## Continuous integration
 

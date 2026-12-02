@@ -1,0 +1,170 @@
+version: 1
+base: HEAD~1
+head: HEAD
+files:
+  - path: data/enemies.yaml
+    kind: data table
+    status: changed
+    rows:
+      - key: goblin
+        kind: changed
+        cells:
+          - column: hp
+            before: "45"
+            after: "60"
+          - column: speed
+            after: "3"
+      - key: dragon
+        kind: removed
+      - key: slime
+        kind: added
+  - path: game.index.yaml
+    kind: yaml
+    status: changed
+    fields:
+      - path: files[0].path
+        before: scenes/old_room.scene.yaml
+        after: scenes/new_room.scene.yaml
+  - path: notes.md
+    kind: text
+    status: changed
+  - path: prefabs/slime.prefab.yaml
+    kind: prefab
+    status: changed
+    fields:
+      - path: name
+        before: slime
+        after: slime_blue
+      - path: components.health.max
+        before: "2"
+        after: "3"
+      - path: inherits
+        after: prefabs/base.prefab.yaml
+      - path: components.patrol.speed
+        after: "24"
+  - path: scenes/level_01.scene.yaml
+    kind: scene
+    status: changed
+    fields:
+      - path: name
+        before: Level One
+        after: Level One Revised
+      - path: virtualWidth
+        before: "640"
+        after: "800"
+    objects:
+      - id: door
+        name: Door
+        kind: changed
+        layer: props
+        oldLayer: actors
+        fields:
+          - path: layer
+            before: actors
+            after: props
+          - path: x
+            before: "120"
+            after: "140"
+          - path: components.health.max
+            before: "2"
+            after: "5"
+      - id: enemy_1
+        name: Enemy 1
+        kind: changed
+        layer: actors
+        oldLayer: actors
+        fields:
+          - path: scene
+            before: scenes/enemy.scene.yaml
+            after: scenes/enemy_v2.scene.yaml
+          - path: overrides.body.x
+            before: "4"
+            after: "9"
+      - id: gem
+        name: gem
+        kind: changed
+        layer: actors
+        oldLayer: actors
+        parent: holder_b
+        oldParent: holder_a
+        fields:
+          - path: parent
+            before: holder_a
+            after: holder_b
+      - id: crate
+        name: crate
+        kind: removed
+        layer: props
+        oldLayer: props
+      - id: guard
+        name: Guard
+        kind: added
+        layer: actors
+        parent: holder_a
+  - path: scenes/new_room.scene.yaml
+    oldPath: scenes/old_room.scene.yaml
+    kind: scene
+    status: renamed
+    fields:
+      - path: name
+        before: Old Room
+        after: New Room
+      - path: virtualWidth
+        after: "320"
+      - path: virtualHeight
+        after: "180"
+    objects:
+      - id: old_a
+        name: old_a
+        kind: removed
+        layer: world
+        oldLayer: world
+      - id: old_b
+        name: old_b
+        kind: removed
+        layer: world
+        oldLayer: world
+      - id: old_c
+        name: old_c
+        kind: removed
+        layer: world
+        oldLayer: world
+      - id: old_d
+        name: old_d
+        kind: removed
+        layer: world
+        oldLayer: world
+      - id: old_e
+        name: old_e
+        kind: removed
+        layer: world
+        oldLayer: world
+      - id: old_f
+        name: old_f
+        kind: removed
+        layer: world
+        oldLayer: world
+      - id: new_a
+        name: new_a
+        kind: added
+        layer: world
+      - id: new_b
+        name: new_b
+        kind: added
+        layer: world
+      - id: new_c
+        name: new_c
+        kind: added
+        layer: world
+      - id: new_d
+        name: new_d
+        kind: added
+        layer: world
+      - id: new_e
+        name: new_e
+        kind: added
+        layer: world
+      - id: new_f
+        name: new_f
+        kind: added
+        layer: world

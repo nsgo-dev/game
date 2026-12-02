@@ -1091,6 +1091,7 @@ strings:
   changes.badgeAdded: added · {name}
   changes.badgeChanged: changed · {name}
   changes.badgeChangedSummary: changed · {name} ({summary})
+  changes.badgeField: field · {field}
   changes.badgeRemoved: removed · {name}
   changes.behind: behind {count}
   changes.category.assets: ASSETS
@@ -1106,7 +1107,11 @@ strings:
   changes.commitSummaryLabel: Commit summary
   changes.commitSummaryPlaceholder: Describe what changed
   changes.committedAs: Committed as {sha}
+  changes.compareBranchLabel: Compare with branch
+  changes.compareWithHead: HEAD
+  changes.comparedWithBranch: compared with {branch}
   changes.comparedWithHead: compared with HEAD
+  changes.comparingWithBranch: comparing with {branch}
   changes.copyPRSubtitle: Prompts, the plan, before and after images, playtest numbers
   changes.copyPRTitle: Copy as PR description
   changes.descriptionLabel: Description
@@ -1124,7 +1129,7 @@ strings:
   changes.milestoneDesc: A milestone in History. Restore to it any time, or compare any later step with it.
   changes.noFileSelected: No file selected
   changes.noLineDiffs: No line-by-line differences to display.
-  changes.noObjectDiffs: No object-level differences against HEAD
+  changes.noObjectDiffs: No object-level differences
   changes.noProblems: No problems
   changes.nsgoCheck: nsgo check
   changes.openInEditor: Open in editor
@@ -1138,7 +1143,7 @@ strings:
   changes.redraft: Redraft
   changes.refreshLabel: Refresh changes
   changes.runChecks: Run checks
-  changes.sceneAtHead: '{scene} at {sha}'
+  changes.sceneAtBranch: '{scene} at {branch}'
   changes.sceneCardHead: HEAD
   changes.sceneCardNow: NOW
   changes.scenePreviewLabel: '{title} scene preview'

@@ -20,4 +20,4 @@ Three pull requests added this comparison at once (#2317 and #2318 for hot reloa
 
 ## Consequences
 
-Editors and future `game diff` commands have a small reusable structural core. Objects compare with `reflect.DeepEqual` children included, so a parent whose child changed is reported as changed as well. Layer moves, UID rename tracking, data-table diffs, and CLI formatting remain follow-up work.
+Editors and future `game diff` commands have a small reusable structural core. Objects compare with `reflect.DeepEqual` children included, so a parent whose child changed is reported as changed as well. Layer moves and the per-field descriptions landed later in [game diff review summaries](2026-12-02-game-diff-review.md), which also adds UID rename tracking, data-table diffs and CLI formatting.

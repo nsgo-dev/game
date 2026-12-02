@@ -359,6 +359,24 @@ go tool game deps [flags] <scene>
 | `-in string` |  | project directory (defaults to the nearest directory at or above the scene holding game.yaml, nsgo.yaml or go.mod) |
 | `-json` |  | print dependencies as JSON |
 
+## game diff
+
+Summarize scene, prefab and data table changes object by object between two revisions, or between two files for git difftool.
+
+```sh
+go tool game diff [flags] [<rev>[..<rev>]] [paths]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-check` |  | exit with 1 when there are changes |
+| `-format string` | `text` | output format: text, markdown or yaml |
+| `-in string` |  | project directory holding game.yaml, nsgo.yaml or go.mod (defaults to the nearest one at or above the working directory) |
+| `-new string` |  | compare against this file, for git difftool or a Git diff driver, instead of revisions (requires -old) |
+| `-old string` |  | compare this file, for git difftool or a Git diff driver, instead of revisions (requires -new) |
+| `-patch` |  | with -old and -new, print the plain text diff after the summary |
+| `-path string` |  | project path to name the file compared with -old and -new (default: the -new path) |
+
 ## game doctor
 
 Check a project module, game.yaml and nsgo.yaml before building or releasing.
@@ -534,10 +552,10 @@ go tool game merge [flags] <base> <ours> <theirs> [path] | -setup [dir] | -check
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-check` |  | verify that merge.nsgo-scene.driver is configured when .gitattributes names nsgo-scene |
+| `-check` |  | verify that merge.nsgo-scene.driver and diff.nsgo-scene.command are configured when .gitattributes names nsgo-scene |
 | `-conflict-out string` |  | file to write the YAML conflict report to instead of overwriting the output file on conflict |
 | `-out string` |  | file to write the merged scene or conflict report to (default: overwrite \<ours> in place, as Git expects) |
-| `-setup` |  | register the nsgo-scene merge driver in local Git config and ensure .gitattributes has LF line-ending, binary media, and scene merge rules |
+| `-setup` |  | register the nsgo-scene merge and diff drivers in local Git config and ensure .gitattributes has LF line-ending, binary media, scene merge, and scene diff rules |
 
 ## game schema
 

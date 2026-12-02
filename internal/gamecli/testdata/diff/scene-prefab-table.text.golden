@@ -1,0 +1,68 @@
+data/enemies.yaml
+  data table
+    row goblin
+      ~ hp: 45 → 60
+      + speed: 3
+    row dragon
+      removed
+    row slime
+      added
+game.index.yaml
+  yaml
+    ~ files[0].path: scenes/old_room.scene.yaml → scenes/new_room.scene.yaml
+notes.md
+  text
+    changed
+prefabs/slime.prefab.yaml
+  prefab
+    ~ name: slime → slime_blue
+    ~ components.health.max: 2 → 3
+    + inherits: prefabs/base.prefab.yaml
+    + components.patrol.speed: 24
+scenes/level_01.scene.yaml
+  scene
+    ~ name: Level One → Level One Revised
+    ~ virtualWidth: 640 → 800
+    object door (Door) layer props
+      ~ layer: actors → props
+      ~ x: 120 → 140
+      ~ components.health.max: 2 → 5
+    object enemy_1 (Enemy 1) layer actors
+      ~ scene: scenes/enemy.scene.yaml → scenes/enemy_v2.scene.yaml
+      ~ overrides.body.x: 4 → 9
+    object gem layer actors parent holder_b
+      ~ parent: holder_a → holder_b
+    object crate layer props
+      removed
+    object guard (Guard) layer actors parent holder_a
+      added
+scenes/new_room.scene.yaml
+  renamed from scenes/old_room.scene.yaml
+  scene
+    ~ name: Old Room → New Room
+    + virtualWidth: 320
+    + virtualHeight: 180
+    object old_a layer world
+      removed
+    object old_b layer world
+      removed
+    object old_c layer world
+      removed
+    object old_d layer world
+      removed
+    object old_e layer world
+      removed
+    object old_f layer world
+      removed
+    object new_a layer world
+      added
+    object new_b layer world
+      added
+    object new_c layer world
+      added
+    object new_d layer world
+      added
+    object new_e layer world
+      added
+    object new_f layer world
+      added

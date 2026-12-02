@@ -1,4 +1,4 @@
-// Package scenemerge inspects and configures the nsgo-scene Git merge driver
+// Package scenemerge inspects and configures the nsgo-scene Git merge and diff drivers
 // shared by the game CLI and the scene editor.
 package scenemerge
 
@@ -13,18 +13,24 @@ import (
 )
 
 const (
-	// DriverName is the gitattributes merge driver identifier for NSGo scene files.
+	// DriverName is the gitattributes merge and diff driver identifier for NSGo scene files.
 	DriverName = "nsgo-scene"
 	// DriverTitle is the human-readable description written to Git config.
 	DriverTitle = "NSGo scene merge driver"
 	// DriverCommand is the command Git invokes with ancestor (%O), current (%A), other (%B), and path (%P).
 	DriverCommand = "go tool game merge %O %A %B %P"
+	// DiffDriverTitle is the human-readable description of the diff driver written to Git config.
+	DiffDriverTitle = "NSGo scene diff driver"
+	// DiffDriverCommand is the command Git invokes with path, old file, old hex, old mode, new file, new hex and new mode, printing the object-level summary and then the plain text diff. Git appends its seven arguments to the configured command; the inner shell receives them as $0 through $6, so the path is $0, the old file $1 and the new file $4, and none reach the CLI as extra arguments.
+	DiffDriverCommand = `sh -c 'go tool game diff -old "$1" -new "$4" -path "$0" -patch'`
 	// defaultLineEndingHeader sets LF line endings for text files in .gitattributes so canonical YAML checks and project indexes agree across operating systems.
 	defaultLineEndingHeader = "# Keep text files on LF line endings across operating systems so canonical YAML\n# checks and project indexes agree regardless of Git's core.autocrlf setting.\n* text=auto eol=lf\n"
 	// defaultBinaryHeader introduces the binary media rules in .gitattributes.
 	defaultBinaryHeader = "# Keep binary media untouched by line-ending conversion.\n"
 	// defaultSceneMergeHeader introduces the scene merge driver rules in .gitattributes.
 	defaultSceneMergeHeader = "# Merge NSGo scene files object by object instead of line by line.\n# Enable the driver once per clone with: go tool game merge -setup\n"
+	// defaultSceneDiffHeader introduces the object-level diff driver rules in .gitattributes.
+	defaultSceneDiffHeader = "# Show scene, prefab and data table changes object by object in git diff and git log -p.\n# Enable the driver once per clone with: go tool game merge -setup\n"
 )
 
 // BinaryMediaPatterns are the binary media file extensions the engine loads,
@@ -57,6 +63,16 @@ var BinaryMediaPatterns = []string{
 	"*.bin",
 }
 
+// DiffPatterns are the file patterns whose object-level summary the nsgo-scene Git diff driver prints.
+var DiffPatterns = []string{
+	"*.scene.yaml",
+	"*.scene.yml",
+	"*.prefab.yaml",
+	"*.prefab.yml",
+	"*.table.yaml",
+	"*.table.yml",
+}
+
 // GitAttributesContent is the default .gitattributes written by templates and game merge -setup.
 var GitAttributesContent = buildDefaultGitAttributes()
 
@@ -73,13 +89,19 @@ func buildDefaultGitAttributes() string {
 	b.WriteString(defaultSceneMergeHeader)
 	b.WriteString("*.scene.yaml merge=" + DriverName + "\n")
 	b.WriteString("*.scene.yml merge=" + DriverName + "\n")
+	b.WriteByte('\n')
+	b.WriteString(defaultSceneDiffHeader)
+	for _, pat := range DiffPatterns {
+		b.WriteString(pat)
+		b.WriteString(" diff=" + DriverName + "\n")
+	}
 	return b.String()
 }
 
 // GitRunner executes git with args in dir and returns its trimmed combined output.
 type GitRunner func(dir string, args ...string) (string, error)
 
-// DriverStatus reports how the nsgo-scene Git merge driver is configured for a directory.
+// DriverStatus reports how the nsgo-scene Git merge and diff drivers are configured for a directory.
 type DriverStatus struct {
 	// InRepo is true when dir lies inside a Git work tree.
 	InRepo bool
@@ -93,12 +115,26 @@ type DriverStatus struct {
 	DriverConfigured bool
 	// DriverCommand is the configured value of merge.nsgo-scene.driver.
 	DriverCommand string
+	// DiffAttributesConfigured is true when .gitattributes (or Git's effective attributes) routes files to diff=nsgo-scene.
+	DiffAttributesConfigured bool
+	// DiffAttributesPath is the .gitattributes file that names diff=nsgo-scene, if found on disk.
+	DiffAttributesPath string
+	// DiffConfigured is true when Git config defines a non-empty diff.nsgo-scene.command.
+	DiffConfigured bool
+	// DiffCommand is the configured value of diff.nsgo-scene.command.
+	DiffCommand string
 }
 
 // NeedsSetup reports whether the directory is in a Git repository whose attributes
 // name merge=nsgo-scene without a configured merge.nsgo-scene.driver.
 func (s DriverStatus) NeedsSetup() bool {
 	return s.InRepo && s.AttributesConfigured && !s.DriverConfigured
+}
+
+// NeedsDiffSetup reports whether the directory is in a Git repository whose attributes
+// name diff=nsgo-scene without a configured diff.nsgo-scene.command.
+func (s DriverStatus) NeedsDiffSetup() bool {
+	return s.InRepo && s.DiffAttributesConfigured && !s.DiffConfigured
 }
 
 func defaultGitRunner(dir string, args ...string) (string, error) {
@@ -138,6 +174,7 @@ func Check(dir string, runGit GitRunner) (DriverStatus, error) {
 		RepoRoot: root,
 	}
 	status.AttributesConfigured, status.AttributesPath = detectGitAttributes(dir, root, run)
+	status.DiffAttributesConfigured, status.DiffAttributesPath = detectDiffAttributes(dir, root, run)
 
 	if out, err := run(dir, "config", "--get", "merge."+DriverName+".driver"); err == nil {
 		if cmd := strings.TrimSpace(out); cmd != "" {
@@ -145,11 +182,17 @@ func Check(dir string, runGit GitRunner) (DriverStatus, error) {
 			status.DriverCommand = cmd
 		}
 	}
+	if out, err := run(dir, "config", "--get", "diff."+DriverName+".command"); err == nil {
+		if cmd := strings.TrimSpace(out); cmd != "" {
+			status.DiffConfigured = true
+			status.DiffCommand = cmd
+		}
+	}
 	return status, nil
 }
 
-// ConfigureDriver writes merge.nsgo-scene.name and merge.nsgo-scene.driver
-// into the local Git repository containing dir.
+// ConfigureDriver writes merge.nsgo-scene.name, merge.nsgo-scene.driver and
+// diff.nsgo-scene.command into the local Git repository containing dir.
 func ConfigureDriver(dir string, runGit GitRunner) error {
 	run := runnerOrDefault(runGit)
 	if out, err := run(dir, "rev-parse", "--show-toplevel"); err != nil {
@@ -161,6 +204,7 @@ func ConfigureDriver(dir string, runGit GitRunner) error {
 	for _, kv := range [][2]string{
 		{"merge." + DriverName + ".name", DriverTitle},
 		{"merge." + DriverName + ".driver", DriverCommand},
+		{"diff." + DriverName + ".command", DiffDriverCommand},
 	} {
 		if out, err := run(dir, "config", kv[0], kv[1]); err != nil {
 			if out != "" {
@@ -173,8 +217,9 @@ func ConfigureDriver(dir string, runGit GitRunner) error {
 }
 
 // EnsureGitAttributes ensures path contains * text=auto eol=lf (before any
-// pattern-specific rules), binary rules for media extensions, and merge=nsgo-scene
-// rules for *.scene.yaml and *.scene.yml without duplicating existing entries.
+// pattern-specific rules), binary rules for media extensions, merge=nsgo-scene
+// rules for *.scene.yaml and *.scene.yml, and diff=nsgo-scene rules for scenes,
+// prefab documents and data tables without duplicating existing entries.
 func EnsureGitAttributes(path string) (bool, error) {
 	existing, err := os.ReadFile(path)
 	if err != nil {
@@ -190,6 +235,7 @@ func EnsureGitAttributes(path string) (bool, error) {
 	haveLF := false
 	haveBinary := make(map[string]bool, len(BinaryMediaPatterns))
 	haveYAML, haveYML := false, false
+	haveDiff := make(map[string]bool, len(DiffPatterns))
 	for _, line := range strings.Split(string(existing), "\n") {
 		fields := strings.Fields(strings.TrimSpace(line))
 		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
@@ -211,6 +257,9 @@ func EnsureGitAttributes(path string) (bool, error) {
 				haveYML = true
 			}
 		}
+		if slices.Contains(attrs, "diff="+DriverName) {
+			haveDiff[pat] = true
+		}
 	}
 	var missingBinary []string
 	for _, pat := range BinaryMediaPatterns {
@@ -218,7 +267,13 @@ func EnsureGitAttributes(path string) (bool, error) {
 			missingBinary = append(missingBinary, pat)
 		}
 	}
-	if haveLF && len(missingBinary) == 0 && haveYAML && haveYML {
+	var missingDiff []string
+	for _, pat := range DiffPatterns {
+		if !haveDiff[pat] {
+			missingDiff = append(missingDiff, pat)
+		}
+	}
+	if haveLF && len(missingBinary) == 0 && haveYAML && haveYML && len(missingDiff) == 0 {
 		return false, nil
 	}
 
@@ -257,6 +312,18 @@ func EnsureGitAttributes(path string) (bool, error) {
 		}
 		if !haveYML {
 			buf.WriteString("*.scene.yml merge=" + DriverName + "\n")
+		}
+	}
+	if len(missingDiff) > 0 {
+		if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n\n")) {
+			buf.WriteByte('\n')
+		}
+		if len(missingDiff) == len(DiffPatterns) {
+			buf.WriteString(defaultSceneDiffHeader)
+		}
+		for _, pat := range missingDiff {
+			buf.WriteString(pat)
+			buf.WriteString(" diff=" + DriverName + "\n")
 		}
 	}
 	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
@@ -339,6 +406,53 @@ func detectGitAttributes(dir, repoRoot string, runGit GitRunner) (bool, string) 
 		}
 	}
 	return true, deepestAttrPath(matchedPatterns, patternFile)
+}
+
+// detectDiffAttributes reports whether .gitattributes in dir or its ancestors up to repoRoot
+// (or Git's effective attributes, such as .git/info/attributes) routes scene, prefab or data
+// table files to diff=nsgo-scene.
+func detectDiffAttributes(dir, repoRoot string, runGit GitRunner) (bool, string) {
+	matched := ""
+	for _, d := range ancestorChain(dir, repoRoot) {
+		attrPath := filepath.Join(d, ".gitattributes")
+		data, err := os.ReadFile(attrPath)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			fields := strings.Fields(trimmed)
+			if len(fields) < 2 {
+				continue
+			}
+			for _, attr := range fields[1:] {
+				switch {
+				case attr == "diff="+DriverName:
+					matched = attrPath
+				case attr == "-diff" || attr == "!diff" || attr == "diff" || strings.HasPrefix(attr, "diff="):
+					matched = ""
+				}
+			}
+		}
+	}
+	// Ask Git directly so .git/info/attributes, global attributes and cross-pattern
+	// overrides (such as "*.yaml -diff") are respected when git supports it.
+	out, err := runGit(dir, "check-attr", "diff", "--", ".nsgo-scene-probe.scene.yaml", ".nsgo-scene-probe.prefab.yaml", ".nsgo-scene-probe.table.yaml")
+	if err == nil && out != "" {
+		for _, line := range strings.Split(out, "\n") {
+			idx := strings.LastIndex(line, ": diff: ")
+			if idx < 0 {
+				continue
+			}
+			if strings.TrimSpace(line[idx+len(": diff: "):]) == DriverName {
+				return true, matched
+			}
+		}
+	}
+	return matched != "", matched
 }
 
 func deepestAttrPath(patterns []string, patternFile map[string]string) string {

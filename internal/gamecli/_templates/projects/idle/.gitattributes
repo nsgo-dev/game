@@ -33,3 +33,12 @@
 # Enable the driver once per clone with: go tool game merge -setup
 *.scene.yaml merge=nsgo-scene
 *.scene.yml merge=nsgo-scene
+
+# Show scene, prefab and data table changes object by object in git diff and git log -p.
+# Enable the driver once per clone with: go tool game merge -setup
+*.scene.yaml diff=nsgo-scene
+*.scene.yml diff=nsgo-scene
+*.prefab.yaml diff=nsgo-scene
+*.prefab.yml diff=nsgo-scene
+*.table.yaml diff=nsgo-scene
+*.table.yml diff=nsgo-scene

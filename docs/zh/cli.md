@@ -41,6 +41,7 @@ go tool game help
 | `dev` | 用 `nsgo dev` 运行游戏，资源保存后在运行中的游戏里重新加载 |
 | `check` | 检查一个目录下的场景、Tiled 和 LDtk 地图、精灵图集以及它们引用的文件，每个问题都报告所在的文件和行 |
 | `deps` | 列出一个场景文件依赖的全部资源与场景文件，按类型和路径去重排序输出 |
+| `diff` | 按对象比较两个版本之间的场景、预制体和数据表改动，供拉取请求评论或 Git difftool 使用 |
 | `doctor` | 在构建或发布前检查项目模块、固定的工具、`game.yaml`/`nsgo.yaml`、发布目标和平台就绪状态 |
 | `assets` | 从 `game.yaml` 打包图集、编码纹理、转换音频、烘焙字体、打包模型并生成资源清单，只重建有改动的部分 |
 | `generate` | 向游戏项目写入新的组件、系统、场景或预制体：它的 Go 代码和测试、场景或预制体的场景文件，以及它的注册 |
@@ -267,7 +268,7 @@ go run github.com/nsgo-dev/game/cmd/game@latest new -list
 
 游戏名称默认取目录名，`-name` 可以另行指定（字母、数字、空格、`-` 和 `_`，以字母开头）。名称写入 `game.yaml` 和 `nsgo.yaml` 的 `name`，`id` 由它派生为 `dev.nsgo.<去掉空格和标点的小写名称>`。模块路径默认是小写名称、单词之间用 `-` 连接，`-module` 可以另行指定。与标准库包同名的模块路径（例如名为 Time 的游戏得到的 `time`）会被拒绝，因为这样的项目无法构建，此时需要用 `-module` 指定，例如 `-module example.com/time`。`-version` 是要依赖的游戏层版本，例如 `v0.4.0`、某个提交或 `latest`；默认是正在运行的命令自身的版本，所以 `go run …@v0.4.0 new` 或以 `v0.4.0` 安装的 `nsgo-game` 创建的项目使用 `v0.4.0`，而从本仓库的检出构建的命令则使用 `latest`。`-template` 选择模板，默认是 `starter`；未知的模板名会被拒绝，并列出现有的模板名。`-list` 打印每个模板的名称（标出默认模板）和一行说明，不创建任何文件。这些说明来自各模板的 [`template.yaml`](templates.md#模板清单)，`-list -json` 则把这些清单本身以 JSON 数组打印出来，供脚本和智能体使用；清单无法加载的模板不会列出，并在标准错误中报告。[项目模板](templates.md)列出了所有模板以及 `nsgo init -template` 对应的模块，并说明模板的目录结构和如何新增模板。
 
-只要目录中已经存在任何一个将要写入的文件，`new` 就什么也不写，并以 1 退出。每个模板都包含设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary` 并把 `*.scene.yaml` 和 `*.scene.yml` 注册给 `nsgo-scene` 合并驱动的 `.gitattributes`，忽略 `.nsgo/`、`.game/` 和 `dist/` 的 `.gitignore`，以及 `.github/workflows/ci.yml` 中的 GitHub Actions 工作流：在 Linux、macOS 和 Windows 上运行 `go tool nsgo test ./...`，运行 `go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`（当 `game.yaml` 定义了 `assets` 节时）和 `go tool game replay ./...`（当存在 `*.replay.yaml` 录制文件时），并在 `v*` 标签上用 `go tool game release` 构建并向 GitHub Release 附加 `dist/`（运行器标签可通过 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 变量替换）。传入 `-ci=none` 可以省略 `.github/workflows/ci.yml`（默认为 `-ci=github`）。`new` 会在新建目录中通过 `git rev-parse --show-toplevel` 查找仓库，只要位于已有 Git 仓库内（包括上级目录或 monorepo）就自动写入本地 Git 驱动配置，否则会打印在 `git init` 后需运行的 `go tool game merge -setup`。由于 Git 不会共享 `.git/config`，每个克隆都需运行一次 `go tool game merge -setup`（或在编辑器横幅中一键启用）。`go get` 或 `go mod tidy` 失败时（例如没有网络），已写入的文件会保留，错误信息会列出还需在该目录运行的命令以完成项目：`go get` 失败时是 `go get -tool …` 和 `go mod tidy` 两条，`go mod tidy` 失败时只有它一条。
+只要目录中已经存在任何一个将要写入的文件，`new` 就什么也不写，并以 1 退出。每个模板都包含设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`、把 `*.scene.yaml` 和 `*.scene.yml` 注册给 `nsgo-scene` 合并驱动，并把场景、预制体和数据表 YAML 文件路由到 `nsgo-scene` diff 驱动的 `.gitattributes`，忽略 `.nsgo/`、`.game/` 和 `dist/` 的 `.gitignore`，以及 `.github/workflows/ci.yml` 中的 GitHub Actions 工作流：在 Linux、macOS 和 Windows 上运行 `go tool nsgo test ./...`，运行 `go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`（当 `game.yaml` 定义了 `assets` 节时）和 `go tool game replay ./...`（当存在 `*.replay.yaml` 录制文件时），并在 `v*` 标签上用 `go tool game release` 构建并向 GitHub Release 附加 `dist/`（运行器标签可通过 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 变量替换）。传入 `-ci=none` 可以省略 `.github/workflows/ci.yml`（默认为 `-ci=github`）。`new` 会在新建目录中通过 `git rev-parse --show-toplevel` 查找仓库，只要位于已有 Git 仓库内（包括上级目录或 monorepo）就自动写入本地 Git 驱动配置，否则会打印在 `git init` 后需运行的 `go tool game merge -setup`。由于 Git 不会共享 `.git/config`，每个克隆都需运行一次 `go tool game merge -setup`（或在编辑器横幅中一键启用）。`go get` 或 `go mod tidy` 失败时（例如没有网络），已写入的文件会保留，错误信息会列出还需在该目录运行的命令以完成项目：`go get` 失败时是 `go get -tool …` 和 `go mod tidy` 两条，`go mod tidy` 失败时只有它一条。
 
 ### project
 
@@ -365,6 +366,36 @@ go tool game deps -json scenes/level1.scene.yaml
 ```
 
 使用 `sceneformat.Dependencies` 解析一个 YAML 场景文件（包括实例化与继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），并按类型和路径去重排序打印全部依赖。可通过 `-in <dir>` 指定项目根目录，或传入 `-json` 输出由 `{"kind", "path"}` 组成的 JSON 数组，供资源包或 DLC 构建脚本使用。
+
+### diff
+
+```sh
+go tool game diff
+go tool game diff origin/main..HEAD
+go tool game diff -format markdown origin/main..HEAD > scene-diff.md
+go tool game diff origin/main..HEAD -- scenes data
+go tool game diff -old "$LOCAL" -new "$REMOTE" -path "$MERGED"
+```
+
+按对象比较两个版本之间的场景、预制体和数据表改动，让审查者看到“门从 actors 图层移到了 props，生命值从 2 变成 5”，而不是规范 YAML 里四段互不相干的文本差异。旧的一侧从 Git 对象库读取，新的一侧读另一个版本或工作区，并用编辑器与 `game check` 相同的加载器解析每个文件：场景和预制体场景用 `sceneformat`，`*.prefab.yaml` 预制体文档逐字段比较，规范 YAML 数据表（`version: 1` 加 `rows`）用 `datatable` 逐行、逐单元格比较。其他 YAML 文件逐字段比较；其他文本和二进制文件报告为已改动。整个过程不发明新格式：文件按[场景](editor.md)、[数据表](datatable.md)与预制体格式的定义读取。
+
+第一个参数是比较范围：`A..B` 比较两个提交，`A` 比较一个提交与工作区，不给参数时比较 `HEAD` 与工作区（包括已暂存和未暂存的改动，以及未跟踪文件；未跟踪文件显示为新增）。其余参数是 Git 路径规约。Git 报告为重命名的文件会跨重命名比较。被删除的文件与新增的文件如果在头部或各自版本根的 `game.index.yaml` 中持有同一个稳定 `uid`，也会配对为重命名，因此即使改得面目全非、Git 的相似度检测没有认出移动，仍会报告为重命名，而不是互不相关的删除加新增。只在一侧存在的对象会明确报告为新增或删除；变更对象的字段以其 YAML 路径命名，例如 `x`、`components.health.max` 或 `overrides.body.x`，跨图层移动报告为 `layer`，改变父对象报告为 `parent`。场景 v2 的实例（`scene`）和覆盖（`overrides`、`overrides.<id>.<field>`）作为持有它们的对象的字段比较，场景自身的 `inherits`、`overrides` 和 `layerOverrides` 作为场景级字段比较。
+
+`-format text`（默认）为每个文件写一节；`-format markdown` 写出带比较版本标题、可直接作为拉取请求评论的 Markdown；`-format yaml` 写出确定性的 `version: 1` 文档供工具读取。输出稳定：同样的两个版本总是得到同样的字节，不含时间戳。没有任何改动时 text 格式输出为空。
+
+比较成功时命令以 0 退出（即使发现了改动）；版本无法解析、文件无法读取或比较、或 `-check` 发现改动时以 1 退出；用法错误以 2 退出。`-check` 让命令成为 CI 门槛；不加它时，工作流可以运行 `game diff -format markdown origin/main..HEAD` 并把文件作为评论发布。`-in` 指定项目目录，默认取工作目录或其上方最近的含 `game.yaml`、`nsgo.yaml` 或 `go.mod` 的目录。
+
+供 `git difftool` 使用时，`-old` 和 `-new` 直接比较两个文件而不是两个版本，`-path` 指定输出中的文件名。每个克隆配置一次：
+
+```sh
+git config difftool.nsgo-scene.cmd 'go tool game diff -old "$LOCAL" -new "$REMOTE" -path "$MERGED"'
+git difftool -t nsgo-scene origin/main..HEAD
+```
+
+Git 把修改前和修改后的内容作为临时文件传入（`$LOCAL` 和 `$REMOTE`），被比较的路径传入 `$MERGED`，`-path` 用它作为标题。CI 示例见[以团队方式工作](teams.md#审查门槛)，报告背后的结构化比较见 [`sceneformat.DiffObjectDetails`](editor.md#在-git-中合并场景文件1058)。
+
+`-patch` 在汇总之后追加纯文本统一差异，也是 `nsgo-scene` Git diff 驱动使用的模式。`game merge -setup` 会配置 `diff.nsgo-scene.command`，模板和 `-setup` 写入的 `.gitattributes` 将 `*.scene.yaml`、`*.scene.yml`、`*.prefab.yaml`、`*.prefab.yml`、`*.table.yaml` 和 `*.table.yml` 指向 `diff=nsgo-scene`，因此在运行过 setup 的克隆中，`git diff` 会在文本差异之上打印对象级汇总。Git 只在被要求时才让 `log` 和 `show` 运行外部 diff 驱动，所以 `git log -p --ext-diff` 会打印同样的汇总；上述 `git difftool` 配置对两者都不是必需。
+
 ### assets
 
 ```sh
@@ -703,9 +734,9 @@ go tool game merge -out merged.scene.yaml base.scene.yaml ours.scene.yaml theirs
 
 Git 用 `<base> <ours> <theirs> [path]` 调用驱动时，无冲突合并会用规范的场景 YAML 覆盖 `<ours>`（或写入 `-out`）并以 0 退出。空的 `<base>` 文件（Git 的双侧新增冲突）会以空祖先为基准合并 `<ours>` 与 `<theirs>`。当双方把同一字段改为不同值、一方删除而另一方修改、双方以相同 ID 新增不同对象、重设父节点冲突或形成环，或合并结果无法通过 `sceneformat.Validate` 时，驱动会写出带版本号、确定性的[场景合并冲突报告](formats.md#场景合并冲突报告)（`version: 1` YAML，列出每个冲突的对象、字段以及 `base`、`ours` 和 `theirs` 三个值）到 `<ours>`（或 `-conflict-out` / `-out`），并以 1 退出，让 Git 将该路径标记为未合并。
 
-`-setup [dir]` 在仓库的本地 Git 配置中注册 `merge.nsgo-scene.name` 和 `merge.nsgo-scene.driver`（`go tool game merge %O %A %B %P`），并确保 `.gitattributes` 设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`，以及将 `*.scene.yaml` 和 `*.scene.yml` 指向 `merge=nsgo-scene`。由于 Git 从不共享 `.git/config`，且当 `.gitattributes` 指定的驱动未配置时会静默回退到按行文本合并，每个克隆都需运行一次 `go tool game merge -setup`。用 `game new` 创建的新项目已包含 `.gitattributes`，只要位于已有 Git 仓库内（包括上级目录）就会自动完成本地驱动配置；否则会打印在 `git init` 后运行的配置命令。
+`-setup [dir]` 在仓库的本地 Git 配置中注册 `merge.nsgo-scene.name`、`merge.nsgo-scene.driver`（`go tool game merge %O %A %B %P`）和 `diff.nsgo-scene.command`（对象级 diff 驱动），并确保 `.gitattributes` 设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary`、将 `*.scene.yaml` 和 `*.scene.yml` 指向 `merge=nsgo-scene`，以及将场景、预制体和数据表文件指向 `diff=nsgo-scene`。由于 Git 从不共享 `.git/config`，且当 `.gitattributes` 指定的驱动未配置时会静默回退到按行文本合并，每个克隆都需运行一次 `go tool game merge -setup`。用 `game new` 创建的新项目已包含 `.gitattributes`，只要位于已有 Git 仓库内（包括上级目录）就会自动完成本地驱动配置；否则会打印在 `git init` 后运行的配置命令。
 
-`-check [dir]` 检查当 `.gitattributes`（或 Git 生效的属性）将文件路由到 `merge=nsgo-scene` 时，Git 是否已配置 `merge.nsgo-scene.driver`：缺少驱动（或目录不在 Git 仓库内）时以 1 退出并打印修复命令，否则以 0 退出。场景编辑器在打开位于 Git 仓库中的项目时也会运行同样的检查，并在工具栏下方通过横幅提供一键配置。
+`-check [dir]` 检查当 `.gitattributes`（或 Git 生效的属性）将文件路由到 `merge=nsgo-scene` 时 Git 是否已配置 `merge.nsgo-scene.driver`，以及将文件路由到 `diff=nsgo-scene` 时是否已配置 `diff.nsgo-scene.command`：缺少任一驱动（或目录不在 Git 仓库内）时以 1 退出并打印修复命令，否则以 0 退出。场景编辑器在打开位于 Git 仓库中的项目时也会运行同样的检查，并在工具栏下方通过横幅提供一键配置。
 
 ### schema
 

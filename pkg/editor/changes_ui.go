@@ -614,6 +614,11 @@ func changesCenterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], cha
 		subLeft := []core.Node{}
 		subRight := []core.Node{}
 		if cur != nil {
+			comparedLabel := ed.T("changes.comparedWithHead")
+			structured := cur.Scene != nil || cur.Table != nil || len(cur.Fields) > 0
+			if sess.CompareBranch != "" && structured {
+				comparedLabel = ed.T("changes.comparedWithBranch", l10n.Param("branch", sess.CompareBranch))
+			}
 			subLeft = append(subLeft,
 				core.Text{
 					TestID:  "changes-selected-name",
@@ -625,7 +630,8 @@ func changesCenterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], cha
 					},
 				},
 				core.Text{
-					Content: ed.T("changes.comparedWithHead"),
+					TestID:  "changes-compared-with",
+					Content: comparedLabel,
 					Style: core.Style{
 						FontSize: 12,
 						Color:    p.TextFaint,
@@ -677,6 +683,72 @@ func changesCenterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], cha
 						segBtn("changes-scene-mode-head", ed.T("changes.viewHead"), ChangesSceneViewHead),
 						segBtn("changes-scene-mode-now", ed.T("changes.viewNow"), ChangesSceneViewNow),
 					},
+				})
+			}
+			if cur.Category == ChangesCategoryScenes || cur.Category == ChangesCategoryData {
+				compareLabel := ed.T("changes.compareBranchLabel")
+				if sess.CompareBranch != "" {
+					compareLabel = ed.T("changes.comparingWithBranch", l10n.Param("branch", sess.CompareBranch))
+				}
+				compareItems := []core.Node{ui.MenuItem{
+					TestID: "changes-compare-branch-item-0",
+					Text:   ed.T("changes.compareWithHead"),
+					OnSelect: func() {
+						ed.report(ed.SetChangesCompareBranch(""))
+					},
+				}}
+				for i, br := range sess.Branches {
+					if br == sess.Branch {
+						continue
+					}
+					branchName := br
+					label := branchName
+					if branchName == sess.CompareBranch {
+						label = "✓ " + branchName
+					}
+					compareItems = append(compareItems, ui.MenuItem{
+						TestID: fmt.Sprintf("changes-compare-branch-item-%d", i+1),
+						Text:   label,
+						OnSelect: func() {
+							ed.report(ed.SetChangesCompareBranch(branchName))
+						},
+					})
+				}
+				compareFace := core.View{
+					Style: core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Height:       core.Pt(26),
+						Padding:      core.Symmetric(0, 10),
+						Gap:          6,
+						CornerRadius: 6,
+						Background:   p.Raised,
+						BorderWidth:  1,
+						BorderColor:  p.LineRaised,
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: compareLabel,
+							Style: core.Style{
+								FontSize: 11.5,
+								Color:    p.TextSecondary,
+							},
+						},
+						core.Icon{
+							SVG: lucide.ChevronDown(),
+							Style: core.Style{
+								Width:  core.Pt(12),
+								Height: core.Pt(12),
+								Color:  p.TextFaint,
+							},
+						},
+					},
+				}
+				subRight = append(subRight, ui.Menu{
+					TestID:   "changes-compare-branch-menu",
+					Label:    compareLabel,
+					Face:     compareFace,
+					Children: compareItems,
 				})
 			}
 			if cur.Category == ChangesCategoryCode || cur.Category == ChangesCategoryData || cur.Category == ChangesCategoryScenes {
@@ -940,10 +1012,17 @@ func changesSceneCompareView(ed *Editor, p theme.Palette, sess *ChangesSession, 
 		}
 	}
 
+	headTitle := ed.T("changes.sceneCardHead")
+	headBadge := sess.HeadSHA
+	if sc.Base != "" && sc.Base != "HEAD" {
+		headTitle = sc.Base
+		headBadge = sc.Base
+	}
+
 	var previewNode core.Node
 	switch sess.SceneView {
 	case ChangesSceneViewHead:
-		previewNode = sceneCard("changes-canvas-head", ed.T("changes.sceneCardHead"), ed.T("changes.sceneAtHead", l10n.Param("scene", trimSceneFilename(f.DisplayName)), l10n.Param("sha", sess.HeadSHA)), sc.HeadDoc, sc.HeadBuilt, true)
+		previewNode = sceneCard("changes-canvas-head", headTitle, ed.T("changes.sceneAtBranch", l10n.Param("scene", trimSceneFilename(f.DisplayName)), l10n.Param("branch", headBadge)), sc.HeadDoc, sc.HeadBuilt, true)
 	case ChangesSceneViewNow:
 		previewNode = sceneCard("changes-canvas-now", ed.T("changes.sceneCardNow"), f.DisplayName, sc.NowDoc, sc.NowBuilt, false)
 	default:
@@ -955,7 +1034,7 @@ func changesSceneCompareView(ed *Editor, p theme.Palette, sess *ChangesSession, 
 				Gap:       12,
 			},
 			Children: []core.Node{
-				sceneCard("changes-canvas-head", ed.T("changes.sceneCardHead"), sess.HeadSHA, sc.HeadDoc, sc.HeadBuilt, true),
+				sceneCard("changes-canvas-head", headTitle, headBadge, sc.HeadDoc, sc.HeadBuilt, true),
 				sceneCard("changes-canvas-now", ed.T("changes.sceneCardNow"), ed.T("changes.workingTree"), sc.NowDoc, sc.NowBuilt, false),
 			},
 		}
@@ -992,6 +1071,9 @@ func changesSceneCompareView(ed *Editor, p theme.Palette, sess *ChangesSession, 
 	}
 	for _, o := range sc.Removed {
 		badgeNodes = append(badgeNodes, changesObjectBadge(ed.T("changes.badgeRemoved", l10n.Param("name", o.Name)), p.Removed.Fill, p.Removed.Edge, p.Removed.Fg))
+	}
+	for _, field := range sc.Fields {
+		badgeNodes = append(badgeNodes, changesObjectBadge(ed.T("changes.badgeField", l10n.Param("field", fieldChangeBadgeLabel(field))), p.Raised, p.LineRaised, p.TextSecondary))
 	}
 
 	children := []core.Node{
@@ -1062,6 +1144,38 @@ func changesLegendChip(p theme.Palette, testID string, color core.Color, text st
 			},
 		},
 	}
+}
+
+// tableRowSummary names up to two changed cells of a data table row for its badge.
+func tableRowSummary(row TableRowChange) string {
+	var parts []string
+	for _, cell := range row.Cells {
+		switch {
+		case cell.Before != nil && cell.After != nil:
+			parts = append(parts, fmt.Sprintf("%s %s → %s", cell.Column, *cell.Before, *cell.After))
+		case cell.After != nil:
+			parts = append(parts, fmt.Sprintf("%s %s", cell.Column, *cell.After))
+		case cell.Before != nil:
+			parts = append(parts, fmt.Sprintf("%s %s", cell.Column, *cell.Before))
+		}
+		if len(parts) == 2 {
+			break
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// fieldChangeBadgeLabel names one changed YAML field for its badge.
+func fieldChangeBadgeLabel(field sceneformat.FieldChange) string {
+	switch {
+	case field.Before != nil && field.After != nil:
+		return fmt.Sprintf("%s %s → %s", field.Path, *field.Before, *field.After)
+	case field.After != nil:
+		return fmt.Sprintf("%s %s", field.Path, *field.After)
+	case field.Before != nil:
+		return fmt.Sprintf("%s %s", field.Path, *field.Before)
+	}
+	return field.Path
 }
 
 func changesObjectBadge(label string, bg, border, fg core.Color) core.Node {
@@ -1200,6 +1314,31 @@ func changesTextDiffView(cx *core.Scope, p theme.Palette, ed *Editor, sess *Chan
 		},
 	}
 
+	structureNodes := make([]core.Node, 0, len(f.Fields))
+	if f.Table != nil {
+		for _, row := range f.Table.Rows {
+			var label string
+			bg, border, fg := p.Changed.Fill, p.Changed.Edge, p.Changed.Fg
+			switch row.Kind {
+			case "added":
+				label = ed.T("changes.badgeAdded", l10n.Param("name", row.Key))
+				bg, border, fg = p.Added.Fill, p.Added.Edge, p.Added.Fg
+			case "removed":
+				label = ed.T("changes.badgeRemoved", l10n.Param("name", row.Key))
+				bg, border, fg = p.Removed.Fill, p.Removed.Edge, p.Removed.Fg
+			default:
+				label = ed.T("changes.badgeChanged", l10n.Param("name", row.Key))
+				if summary := tableRowSummary(row); summary != "" {
+					label = ed.T("changes.badgeChangedSummary", l10n.Param("name", row.Key), l10n.Param("summary", summary))
+				}
+			}
+			structureNodes = append(structureNodes, changesObjectBadge(label, bg, border, fg))
+		}
+	}
+	for _, field := range f.Fields {
+		structureNodes = append(structureNodes, changesObjectBadge(ed.T("changes.badgeField", l10n.Param("field", fieldChangeBadgeLabel(field))), p.Raised, p.LineRaised, p.TextSecondary))
+	}
+
 	diffRows := make([]core.Node, 0, len(f.Diff))
 	for i, l := range f.Diff {
 		var rowBg core.Color
@@ -1285,6 +1424,30 @@ func changesTextDiffView(cx *core.Scope, p theme.Palette, ed *Editor, sess *Chan
 		})
 	}
 
+	children := []core.Node{checksBar}
+	if len(structureNodes) > 0 {
+		children = append(children, core.View{
+			TestID: "changes-structure-badges",
+			Style: core.Style{
+				Direction:   core.Row,
+				Wrap:        core.Wrap,
+				AlignItems:  core.AlignCenter,
+				Gap:         6,
+				Padding:     core.Symmetric(8, 16),
+				FlexShrink:  core.NoShrink,
+				Borders:     core.Edges{Bottom: 1},
+				BorderColor: p.Line,
+			},
+			Children: structureNodes,
+		})
+	}
+	children = append(children, ui.ScrollView{
+		TestID:       "changes-diff-scroll",
+		Style:        core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
+		ContentStyle: core.Style{Padding: core.Symmetric(12, 0)},
+		EdgeColor:    func() core.Color { return p.Panel },
+		Children:     diffRows,
+	})
 	return core.View{
 		TestID: "changes-text-diff",
 		Style: core.Style{
@@ -1293,16 +1456,7 @@ func changesTextDiffView(cx *core.Scope, p theme.Palette, ed *Editor, sess *Chan
 			Background: p.Panel,
 			Overflow:   core.Hidden,
 		},
-		Children: []core.Node{
-			checksBar,
-			ui.ScrollView{
-				TestID:       "changes-diff-scroll",
-				Style:        core.Style{FlexGrow: 1, FlexBasis: core.Pt(0)},
-				ContentStyle: core.Style{Padding: core.Symmetric(12, 0)},
-				EdgeColor:    func() core.Color { return p.Panel },
-				Children:     diffRows,
-			},
-		},
+		Children: children,
 	}
 }
 

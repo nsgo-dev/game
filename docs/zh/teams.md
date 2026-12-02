@@ -23,7 +23,7 @@ Starter 模板带有 `.gitattributes`。旧项目克隆后运行一次合并设�
 go tool game merge -setup
 ```
 
-它会写入本地 `merge.nsgo-scene.driver` 配置，并把规范的文本、二进制和场景规则加入 `.gitattributes`。用 `go tool game merge -check` 可以检查设置而不修改文件。
+它会写入本地 `merge.nsgo-scene.driver` 和 `diff.nsgo-scene.command` 配置，并把规范的文本、二进制、场景合并和场景 diff 规则加入 `.gitattributes`。用 `go tool game merge -check` 可以检查设置而不修改文件。
 
 ## 让每个克隆保持一致
 
@@ -70,6 +70,15 @@ go tool nsgo check -target macos,windows,linux,android,web
 ```
 
 `game check` 检查缺失引用和格式错误的地图。`game index -check` 在不写入索引的情况下报告 UID 过期或缺失，并在索引过期时失败。场景变化影响玩法时，加入针对性的测试或确定性 playtest。CI 应使用项目锁定的 Go 与 NSGo 版本运行这些命令。
+
+拉取请求评论应说明按对象发生了哪些改动，而不只是哪些行移动了。`game diff` 用项目自己的加载器读取两个版本，按对象、行和字段输出场景、预制体和数据表的改动，并通过每个文件的稳定 UID 跟踪重命名。用 Markdown 生成它，并在工作流步骤中作为评论发布：
+
+```sh
+go tool game diff -format markdown origin/main..HEAD > scene-diff.md
+gh pr comment "$PR_NUMBER" --body-file scene-diff.md
+```
+
+`game diff` 发现改动时以 0 退出，因此该步骤会成功；加上 `-check` 可以在存在改动时让任务失败，或传入另一个两点范围（例如 `origin/main..my-branch`）比较另一个分支。格式和退出码见 [`game diff`](cli.md#diff)。
 
 ## 持续集成
 
