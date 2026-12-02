@@ -15,7 +15,8 @@
 | `get_tree().change_scene_to_file()` | 带过渡效果的 `scene.Manager.Switch` | [scene](scene.md) |
 | `Node2D` 树、`CanvasLayer` | 世界空间或屏幕空间的 `scene.Scene` 图层 | [scene](scene.md) |
 | `VisibleOnScreenNotifier2D`、`VisibleOnScreenEnabler2D` | 场景对象的内置 `on_screen` 组件（`entered`/`exited` 事件与 `pause` 列表），或 Go 中的 `scene.ScreenNotifier` | [scene](scene.md#场景文件中的在屏通知器) |
-| `Node3D` 树、分组 | `scene3d.Node` 树、`FindByTag` | [scene3d](scene3d.md) |
+| `Node3D` 树、分组 | `scene3d.Node` 树（`FindByTag`、`FindByName`）；场景对象 `groups`（`BuiltScene.InGroup`、`World.InGroup`/`FirstInGroup`/`AddToGroup`/`RemoveFromGroup`，以及 `BuildNodes3D` 自动设置的节点标签） | [scene3d](scene3d.md)、[实体](entities.md#分组)、[编辑器与场景格式](editor.md) |
+| `get_node("Body/Sprite")`、`move_child`、`get_index`、`is_ancestor_of` | `BuiltObject.Find("body/sprite")`（或 `"Body/Sprite"`）、`Hierarchy2D.MoveChild`、`Index`、`EachDescendant` 与 `IsAncestor` | [实体](entities.md#2d-变换层级)、[编辑器与场景格式](editor.md) |
 | `CSGCombiner3D`、`CSGBox3D`、`CSGSphere3D`、`CSGCylinder3D`、`CSGTorus3D`、`CSGPolygon3D`、`CSGMesh3D` | `pkg/world3d/csg` 布尔运算与多边形 Depth/Spin/Path 挤出，由 `scenemodel.Build` 按子树哈希缓存并生成 `TriMeshCollider`，支持 `go tool game bake csg` 烘焙为 `.glb` | [3D 世界](world3d.md#csg-灰盒建模world3dcsg) |
 | `LightmapGI`、`LightmapGIData` | 场景 `lightmap` 参与和光源 `bake` 模式字段 | [3D 渲染](render3d.md) |
 | `Control`、`TextureProgressBar` | [gameui](gameui.md) 控件；`gameui.ImageProgress` 用 under/progress/over 三层图像按方向或径向填充进度 | [gameui](gameui.md) |

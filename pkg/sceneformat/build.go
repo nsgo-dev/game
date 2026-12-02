@@ -126,6 +126,8 @@ type BuiltScene struct {
 	tileSolidsReady bool
 
 	// Runtime instancing, deferred free, and incremental subsystem ownership state.
+	groups           map[string][]*BuiltObject
+	inGroupScratch   []*BuiltObject
 	prefixCounters   map[string]int
 	stepping         int
 	flushingFrees    bool
@@ -569,6 +571,7 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 		*drawables = append(*drawables, layerDrawable{z: od.Z, skel: bo})
 	}
 	built.Objects[od.ID] = bo
+	built.addObjectGroups(bo)
 	for i := range od.Children {
 		child, err := buildObject(built, bl, bo, &od.Children[i], resolver, getAtlas, getMaterial, getParticles, getSkeleton, drawables)
 		if err != nil {

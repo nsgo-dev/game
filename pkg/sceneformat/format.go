@@ -599,6 +599,8 @@ type ObjectDoc struct {
 	Name string `yaml:"name,omitempty"`
 	// Prefab optionally names a prefab or archetype template.
 	Prefab string `yaml:"prefab,omitempty"`
+	// Groups optionally tags the object with one or more group names for runtime queries (BuiltScene.InGroup, World.InGroup, scene3d.Node.FindByTag). Group names start with an ASCII letter or underscore and contain only ASCII letters, digits, underscores, or hyphens. Encode sorts and deduplicates them.
+	Groups []string `yaml:"groups,omitempty"`
 	// X and Y are where the object's origin sits in its parent's space, which for a top-level object is its layer's coordinate space.
 	X float32 `yaml:"x,omitempty"`
 	Y float32 `yaml:"y,omitempty"`
@@ -692,6 +694,8 @@ type ObjectOverride struct {
 	Name *string `yaml:"name,omitempty"`
 	// Prefab replaces the prefab the object names.
 	Prefab *string `yaml:"prefab,omitempty"`
+	// Groups replaces the object's group list; set to an empty slice to clear inherited groups.
+	Groups *[]string `yaml:"groups,omitempty"`
 	// X replaces where the object's origin sits along x in its parent's space.
 	X *float32 `yaml:"x,omitempty"`
 	// Y replaces where the object's origin sits along y in its parent's space.
@@ -1138,7 +1142,7 @@ func Encode(doc *SceneDoc) ([]byte, error) {
 	buf.WriteString(SchemaCommentFor(doc.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(canonicalComponents(canonicalTilemaps(floatKinds(yamlzero.Clean(doc))))); err != nil {
+	if err := enc.Encode(canonicalGroups(canonicalComponents(canonicalTilemaps(floatKinds(yamlzero.Clean(doc)))))); err != nil {
 		_ = enc.Close()
 		return nil, fmt.Errorf("sceneformat: encode: %w", err)
 	}
@@ -1613,6 +1617,11 @@ func validateLayeredTilemap(path []string, where string, tm *TilemapDoc) error {
 
 // validateObject checks o's own field values, found at path in the document; where names it in errors, such as `layer "a" object "b"`.
 func validateObject(version int, path []string, where string, o *ObjectDoc) error {
+	for i, g := range o.Groups {
+		if !ValidGroupName(g) {
+			return fieldErr(at(path, "groups", strconv.Itoa(i)), "sceneformat: %s group %q must start with an ASCII letter or underscore and contain only ASCII letters, digits, underscores, or hyphens", where, g)
+		}
+	}
 	transform := []struct {
 		field string
 		v     float32

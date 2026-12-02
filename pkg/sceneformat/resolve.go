@@ -432,6 +432,13 @@ func validateOverrides(version int, path []string, where string, ovs map[string]
 func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setValue(&o.Name, ov.Name)
 	setValue(&o.Prefab, ov.Prefab)
+	if ov.Groups != nil {
+		if len(*ov.Groups) == 0 {
+			o.Groups = nil
+		} else {
+			o.Groups = slices.Clone(*ov.Groups)
+		}
+	}
 	setValue(&o.X, ov.X)
 	setValue(&o.Y, ov.Y)
 	setValue(&o.PosZ, ov.PosZ)
@@ -664,6 +671,7 @@ func (o *ObjectDoc) Clone() ObjectDoc {
 // cloneObjectFields deep copies o's own fields, overrides included, and leaves its children nil.
 func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out := *o
+	out.Groups = slices.Clone(o.Groups)
 	out.ScaleX = clonePtr(o.ScaleX)
 	out.ScaleY = clonePtr(o.ScaleY)
 	out.ScaleZ = clonePtr(o.ScaleZ)
@@ -701,6 +709,7 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c := ov
 		c.Name = clonePtr(ov.Name)
 		c.Prefab = clonePtr(ov.Prefab)
+		c.Groups = cloneStringSlicePtr(ov.Groups)
 		c.X = clonePtr(ov.X)
 		c.Y = clonePtr(ov.Y)
 		c.PosZ = clonePtr(ov.PosZ)

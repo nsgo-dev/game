@@ -2,6 +2,7 @@ package entities
 
 import (
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -13,6 +14,10 @@ var (
 	// ErrNotDecomposable reports a keep-world reparent whose exact relative
 	// transform contains shear and cannot be stored as a Transform2D.
 	ErrNotDecomposable = errors.New("entities: relative transform is not decomposable to TRS")
+	// ErrNoParent reports a sibling-order operation such as MoveChild on an entity that has no parent.
+	ErrNoParent = errors.New("entities: entity has no parent")
+	// ErrIndexOutOfRange reports a MoveChild target index outside [0, childCount).
+	ErrIndexOutOfRange = errors.New("entities: child index out of range")
 )
 
 // Transform2D is an entity's local 2D transform relative to its parent (or to world space when the entity is a root).
@@ -140,6 +145,7 @@ type Hierarchy2D struct {
 	nodes         []hierarchyNode
 	dirtyRoots    []Entity
 	stack         []Entity
+	descStack     []Entity
 	ancestors     []Entity
 	destroyBuf    []Entity
 	defaultPolicy RemovePolicy
@@ -372,6 +378,173 @@ func (h *Hierarchy2D) EachChild(e Entity, fn func(Entity) bool) {
 		}
 		ch = next
 	}
+}
+
+// Index returns e's 0-based position among its parent's direct children,
+// or -1 if e is dead, not in the hierarchy, or is a root.
+func (h *Hierarchy2D) Index(e Entity) int {
+	if h == nil || h.world == nil || h.world.disposed || !h.world.Alive(e) {
+		return -1
+	}
+	idx := int(e.Index())
+	if idx >= len(h.nodes) || h.nodes[idx].entity != e || h.nodes[idx].parent == Zero {
+		return -1
+	}
+	pos := 0
+	for cur := h.nodes[idx].prevSibling; cur != Zero; cur = h.nodes[cur.Index()].prevSibling {
+		pos++
+	}
+	return pos
+}
+
+// MoveChild moves child to 0-based position index among its parent's direct children.
+//
+// It returns ErrWorldDisposed if the World is disposed, ErrDeadEntity if child is not alive,
+// ErrNoParent if child has no parent, and ErrIndexOutOfRange if index is outside [0, childCount).
+func (h *Hierarchy2D) MoveChild(child Entity, index int) error {
+	if h == nil || h.world == nil {
+		return ErrDeadEntity
+	}
+	if h.world.disposed {
+		return ErrWorldDisposed
+	}
+	if !h.world.Alive(child) {
+		return ErrDeadEntity
+	}
+	cidx := int(child.Index())
+	if cidx >= len(h.nodes) || h.nodes[cidx].entity != child || h.nodes[cidx].parent == Zero {
+		return ErrNoParent
+	}
+	parent := h.nodes[cidx].parent
+	pn := &h.nodes[parent.Index()]
+	count := int(pn.childCount)
+	if index < 0 || index >= count {
+		return fmt.Errorf("entities: child index %d out of range [0, %d): %w", index, count, ErrIndexOutOfRange)
+	}
+	cur := h.Index(child)
+	if cur == index {
+		return nil
+	}
+	h.unlinkFromParent(child)
+	// Insert child at position index among the remaining count-1 children.
+	cn := &h.nodes[cidx]
+	cn.parent = parent
+	if index == 0 {
+		first := pn.firstChild
+		cn.prevSibling = Zero
+		cn.nextSibling = first
+		if first != Zero {
+			h.nodes[first.Index()].prevSibling = child
+		} else {
+			pn.lastChild = child
+		}
+		pn.firstChild = child
+		pn.childCount++
+		return nil
+	}
+	if index == count-1 {
+		last := pn.lastChild
+		cn.prevSibling = last
+		cn.nextSibling = Zero
+		if last != Zero {
+			h.nodes[last.Index()].nextSibling = child
+		} else {
+			pn.firstChild = child
+		}
+		pn.lastChild = child
+		pn.childCount++
+		return nil
+	}
+	target := pn.firstChild
+	for i := 0; i < index; i++ {
+		target = h.nodes[target.Index()].nextSibling
+	}
+	prev := h.nodes[target.Index()].prevSibling
+	cn.prevSibling = prev
+	cn.nextSibling = target
+	h.nodes[prev.Index()].nextSibling = child
+	h.nodes[target.Index()].prevSibling = child
+	pn.childCount++
+	return nil
+}
+
+// EachDescendant calls fn for every strict descendant of e in deterministic pre-order
+// (parent before its children, siblings in child order) until fn returns false.
+//
+// It allocates nothing in steady state and is safe under re-entrant calls and mutations
+// to the hierarchy or world inside fn.
+func (h *Hierarchy2D) EachDescendant(e Entity, fn func(Entity) bool) {
+	if h == nil || h.world == nil || h.world.disposed || fn == nil || !h.world.Alive(e) {
+		return
+	}
+	idx := int(e.Index())
+	if idx >= len(h.nodes) || h.nodes[idx].entity != e || h.nodes[idx].firstChild == Zero {
+		return
+	}
+	startEpoch := h.world.clearEpoch
+	base := len(h.descStack)
+	defer func() {
+		if base <= len(h.descStack) {
+			h.descStack = h.descStack[:base]
+		}
+	}()
+	for ch := h.nodes[idx].lastChild; ch != Zero; ch = h.nodes[ch.Index()].prevSibling {
+		h.descStack = append(h.descStack, ch)
+	}
+	for len(h.descStack) > base {
+		if h.world.disposed || h.world.clearEpoch != startEpoch {
+			return
+		}
+		last := len(h.descStack) - 1
+		cur := h.descStack[last]
+		h.descStack = h.descStack[:last]
+		if !h.world.Alive(cur) {
+			continue
+		}
+		if !fn(cur) {
+			return
+		}
+		if h.world.disposed || h.world.clearEpoch != startEpoch {
+			return
+		}
+		if !h.world.Alive(cur) {
+			continue
+		}
+		cidx := int(cur.Index())
+		if cidx < len(h.nodes) && h.nodes[cidx].entity == cur {
+			for ch := h.nodes[cidx].lastChild; ch != Zero; ch = h.nodes[ch.Index()].prevSibling {
+				h.descStack = append(h.descStack, ch)
+			}
+		}
+	}
+}
+
+// IsAncestor reports whether a is a strict ancestor of e in h (parent, grandparent, etc.).
+// It returns false when a == e, either entity is dead or Zero, or h is nil or disposed.
+func (h *Hierarchy2D) IsAncestor(a, e Entity) bool {
+	if h == nil || h.world == nil || h.world.disposed || a == Zero || e == Zero || a == e {
+		return false
+	}
+	if !h.world.Alive(a) || !h.world.Alive(e) {
+		return false
+	}
+	maxSteps := len(h.nodes)
+	cur := e
+	for steps := 0; steps < maxSteps; steps++ {
+		idx := int(cur.Index())
+		if idx >= len(h.nodes) || h.nodes[idx].entity != cur {
+			return false
+		}
+		p := h.nodes[idx].parent
+		if p == Zero {
+			return false
+		}
+		if p == a {
+			return true
+		}
+		cur = p
+	}
+	return false
 }
 
 // Local returns e's local Transform2D and true, or (zero, false) if e is dead or has no Transform2D.
@@ -716,6 +889,7 @@ func (h *Hierarchy2D) clear() {
 	h.nodes = h.nodes[:0]
 	h.dirtyRoots = h.dirtyRoots[:0]
 	h.stack = h.stack[:0]
+	h.descStack = h.descStack[:0]
 	h.ancestors = h.ancestors[:0]
 	h.destroyBuf = h.destroyBuf[:0]
 }
@@ -724,6 +898,7 @@ func (h *Hierarchy2D) reset() {
 	h.nodes = nil
 	h.dirtyRoots = nil
 	h.stack = nil
+	h.descStack = nil
 	h.ancestors = nil
 	h.destroyBuf = nil
 }

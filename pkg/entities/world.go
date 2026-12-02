@@ -80,6 +80,10 @@ type World struct {
 	hierarchy *Hierarchy2D
 	commands  Commands
 
+	spawnSeqs    []uint64
+	nextSpawnSeq uint64
+	groupIndex   map[string]*groupBucket
+
 	nextHookID        uint64
 	spawnHooks        []entityHook
 	spawnHookDepth    int
@@ -331,6 +335,9 @@ func (w *World) releaseReserved(e Entity) {
 		return
 	}
 	w.states[idx] = slotDead
+	if int(idx) < len(w.spawnSeqs) {
+		w.spawnSeqs[idx] = 0
+	}
 	w.gens[idx] = w.advanceGen(idx)
 	w.free = append(w.free, idx)
 }
@@ -344,6 +351,7 @@ func (w *World) applySpawn(e Entity, p *Prefab) {
 		return
 	}
 	w.states[idx] = slotAlive
+	w.assignSpawnSeq(idx)
 	w.count++
 	if !w.suppressHooks && len(w.spawnHooks) > 0 {
 		if len(w.deferredHooks) > 0 {
@@ -369,6 +377,7 @@ func (w *World) Spawn() Entity {
 	if e == Zero {
 		return Zero
 	}
+	w.assignSpawnSeq(e.Index())
 	w.count++
 	if !w.suppressHooks && len(w.spawnHooks) > 0 {
 		if len(w.deferredHooks) > 0 {
@@ -443,6 +452,9 @@ func (w *World) destroy(e Entity, policy RemovePolicy) {
 	}
 
 	w.states[idx] = slotDead
+	if int(idx) < len(w.spawnSeqs) {
+		w.spawnSeqs[idx] = 0
+	}
 	w.gens[idx] = w.advanceGen(idx)
 	w.free = append(w.free, idx)
 
@@ -548,6 +560,7 @@ func (w *World) Clear() {
 	if w.hierarchy != nil {
 		w.hierarchy.clear()
 	}
+	w.clearGroups()
 	for _, s := range w.stores {
 		s.clear()
 	}
@@ -577,6 +590,7 @@ func (w *World) Reset() {
 	if w.hierarchy != nil {
 		w.hierarchy.reset()
 	}
+	w.resetGroups()
 	for _, s := range w.stores {
 		s.reset()
 	}

@@ -136,7 +136,28 @@ _ = wt
 - 可见性会继承：实体本身或任一祖先隐藏时，`WorldTransform2D.WorldVisible` 为 false。
 - `SetParent(child, parent, keepWorld)` 与 `Detach(child, keepWorld)` 默认保留子节点的局部变换；传入 `keepWorld` 时会重新计算局部变换，让子节点在屏幕上保持原位。若保持世界变换所需的相对变换含有切变（非均匀缩放父节点下的旋转子节点），会返回 `ErrNotDecomposable` 且不做任何修改；形成环时返回 `ErrCycle`，实体已销毁时返回 `ErrDeadEntity`。
 - 销毁父节点时按层级的 `RemovePolicy`（`SetRemovePolicy`）处理子节点：`RemoveDetach`（默认）分离子节点并保留其局部变换，`RemoveDetachKeepWorld` 分离子节点并保留其世界变换，`RemoveCascade` 销毁整棵子树。`DestroyWithPolicy(e, policy)` 可为单次调用指定策略。
+- 层级导航与兄弟排序：`h.Index(e)` 返回 `e` 在父节点直接子列表中的 0-based 位置（根节点或无效实体返回 `-1`）；`h.MoveChild(child, index)` 将子节点移动到指定兄弟索引（无父节点返回 `ErrNoParent`，越界返回 `ErrIndexOutOfRange`）；`h.EachDescendant(e, fn)` 按确定性前序遍历所有严格后代且稳态零分配（支持重入及遍历期间修改）；`h.IsAncestor(a, e)` 判断 `a` 是否为 `e` 的严格祖先。
 - 快照只包含已注册的组件：调用 `RegisterCodec[entities.Transform2D](w, "transform2d")` 才会保存局部变换。`WorldTransform2D` 是派生数据，无需编解码器，层级会根据恢复后的局部变换重新建立。
+
+## 分组
+
+实体可以归属于多个命名分组，成员信息保存在 `Groups` 组件中，并由 `World` 按确定性的生成顺序建立分组索引：
+
+```go
+world.AddToGroup(enemy, "enemies")
+world.AddToGroup(enemy, "solid")
+
+world.InGroup("enemies", func(e entities.Entity) bool {
+	// 遍历期间销毁实体或移出分组均安全。
+	return true
+})
+first, ok := world.FirstInGroup("enemies")
+world.RemoveFromGroup(enemy, "solid")
+```
+
+- **按分组索引且零分配**：`World.InGroup(group, fn)` 与 `World.FirstInGroup(group)` 直接读取按分组维护的索引；索引会在 `AddToGroup`、`RemoveFromGroup`、`Set[Groups]`、`Remove[Groups]`、`Destroy`、`Clear`、`Reset` 与 `Restore` 时自动同步，无需全量扫描实体，稳态遍历零堆分配。
+- **确定性生成顺序与修改安全**：即便槽位被回收或乱序加入分组，遍历仍严格按实体生成顺序进行。在 `InGroup` 回调内销毁或移除实体完全安全（遍历期间先打墓碑标记，退出循环后原地压缩）；遍历期间新加入的实体不会被当前进行中的调用访问。
+- **世界快照**：注册 `RegisterCodec[entities.Groups](w, "groups")` 即可在快照中保存分组，`Restore` 会自动重建分组索引。
 
 ## 从 YAML 场景生成实体
 
@@ -162,7 +183,7 @@ spawned, err := sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptio
 ```
 
 - **生成前校验与默认值**：当 `SpawnOptions.Components` 非 nil 时，会在生成第一个实体之前校验每个对象上的所有组件并填充注册默认值（`ComponentRegistry.Resolve`）。仅用于校验文件的注册表可将 `ComponentType.Spawn` 留空。
-- **确定性顺序**：实体按深度优先的文档顺序生成（父对象先于子对象，写入 `Transform2D`、`ObjectRef` 并挂入 `Hierarchy2D`），同一对象内的组件按组件名升序执行 `Spawn`。隐藏图层的顶层对象会以隐藏状态生成（整棵子树在世界中不可见），但仍会正常运行 `Spawn`。
+- **确定性顺序**：实体按深度优先的文档顺序生成（父对象先于子对象，写入 `Transform2D`、`ObjectRef`，对象声明了 `groups` 时同时附加 `Groups` 并挂入 `Hierarchy2D`），同一对象内的组件按组件名升序执行 `Spawn`。隐藏图层的顶层对象会以隐藏状态生成（整棵子树在世界中不可见），但仍会正常运行 `Spawn`。
 - **出错回滚**：若任一 `ComponentType.Spawn` 返回错误，本次调用期间已创建的实体会按逆序全部销毁（不影响 `w` 中原有实体），并返回包含图层名、对象 ID 与组件名的错误。
 - **连接场景**：`sceneformat.SpawnConnected(doc, world, reg, ctx)` 会将 `reg` 传给 `SpawnEntitiesWith`，因此信号处理函数可以直接通过 `entities.Get` 读取强类型组件。
 

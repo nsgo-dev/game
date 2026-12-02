@@ -1462,6 +1462,13 @@
           "description": "Prefab optionally names a prefab or archetype template.",
           "type": "string"
         },
+        "groups": {
+          "description": "Groups optionally tags the object with one or more group names for runtime queries (BuiltScene.InGroup, World.InGroup, scene3d.Node.FindByTag). Group names start with an ASCII letter or underscore and contain only ASCII letters, digits, underscores, or hyphens. Encode sorts and deduplicates them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "x": {
           "description": "X and Y are where the object's origin sits in its parent's space, which for a top-level object is its layer's coordinate space.",
           "type": "number",
@@ -1871,6 +1878,13 @@
         "prefab": {
           "description": "Prefab replaces the prefab the object names.",
           "type": "string"
+        },
+        "groups": {
+          "description": "Groups replaces the object's group list; set to an empty slice to clear inherited groups.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "x": {
           "description": "X replaces where the object's origin sits along x in its parent's space.",

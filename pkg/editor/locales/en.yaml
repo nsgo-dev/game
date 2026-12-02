@@ -2406,6 +2406,7 @@ strings:
   inputMap.triggerTouchRegion: touch region
   inputMap.triggersHelp: Keyboard · gamepad · touch
   inspector.addComponent: Add component
+  inspector.addGroup: Add group
   inspector.addProperty: Add property
   inspector.alpha: Alpha
   inspector.askAddComponent: Ask to add a component…
@@ -2451,6 +2452,7 @@ strings:
   inspector.group.audioVisual: AUDIO AND VISUAL
   inspector.group.gameplay: GAMEPLAY
   inspector.group.physics: PHYSICS
+  inspector.groups: Groups
   inspector.height: Height
   inspector.inReviewCount: '{count} in review'
   inspector.incoming: Incoming ({count})
@@ -2468,11 +2470,14 @@ strings:
   inspector.multiNoteShared: 'Shared by these {count} objects: {sections}. Editing a Mixed field sets it on all of them.'
   inspector.name: Name
   inspector.navRegionResetPolygon: Reset to Default Polygon
+  inspector.newGroup: New group
+  inspector.newGroupName: New group name
   inspector.newMaterial: New Material
   inspector.newProperty: New property
   inspector.newPropertyKey: New property key
   inspector.newPropertyKind: New property kind
   inspector.noConnections: No connections
+  inspector.noGroups: No groups
   inspector.none: None
   inspector.objectName: Object Name
   inspector.once: once
@@ -2487,6 +2492,7 @@ strings:
   inspector.remoteTitle: Remote Inspector
   inspector.removeComponent: Remove component {name}
   inspector.removeConnection: Remove connection
+  inspector.removeGroup: Remove group {name}
   inspector.rotX: Rot X
   inspector.rotY: Rot Y
   inspector.rotZ: Rot Z
@@ -2504,6 +2510,7 @@ strings:
   inspector.section.collider: COLLIDER
   inspector.section.components: COMPONENTS
   inspector.section.connections: CONNECTIONS
+  inspector.section.groups: GROUPS
   inspector.section.material: MATERIAL
   inspector.section.model: MODEL
   inspector.section.properties: PROPERTIES
@@ -2559,6 +2566,7 @@ strings:
   inspectorExtra.cmdDeleteProperty: Delete property {key}
   inspectorExtra.cmdRevertLayerField: Revert {field} on layer {layer}
   inspectorExtra.cmdSetComponentField: Set {component}.{field}
+  inspectorExtra.cmdSetGroups: Set groups on {id}
   inspectorExtra.cmdSetProperty: Set property {key}
   inspectorExtra.convertToPolygon: Convert to Polygon
   inspectorExtra.doubleSidedOccluder: Double-Sided Occluder
@@ -2600,6 +2608,7 @@ strings:
   inspectorExtra.section.repeat: REPEAT
   inspectorExtra.statusDeletedProperty: Deleted property {key}
   inspectorExtra.statusUpdated: Updated {name}
+  inspectorExtra.statusUpdatedGroups: Updated groups on {id}
   inspectorExtra.stringListPlaceholder: layer1, layer2
   inspectorExtra.tooltipDefault: ', default {value}'
   inspectorExtra.tooltipRange: ' in [{min}, {max}]'

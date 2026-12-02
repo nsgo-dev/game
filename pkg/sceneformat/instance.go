@@ -442,6 +442,14 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 			bo.signals = opts.Signals
 		}
 	}
+	var addGroupsWalk func(bo *BuiltObject)
+	addGroupsWalk = func(bo *BuiltObject) {
+		s.addObjectGroups(bo)
+		for _, ch := range bo.Children {
+			addGroupsWalk(ch)
+		}
+	}
+	addGroupsWalk(rootBO)
 
 	if len(emitters) > 0 {
 		bl.Emitters = append(bl.Emitters, emitters...)
@@ -689,6 +697,7 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 	bo.pendingFree = false
 	bo.freeing = false
 	delete(s.Objects, id)
+	s.removeObjectGroups(bo)
 
 	if layer != nil {
 		layer.removeObjectDrawables(bo)
@@ -1477,6 +1486,9 @@ func spawnSubtreeEntities(
 			Hidden:   hidden && bo == root && pEnt == entities.Zero,
 		})
 		refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name})
+		if len(o.Groups) > 0 {
+			entities.Set(w, e, entities.Groups{Names: o.Groups})
+		}
 		if pEnt != entities.Zero {
 			if err := h.SetParent(e, pEnt, false); err != nil {
 				spawnErr = fmt.Errorf("sceneformat: layer %q object %q: parent entity: %w", bl.Name, o.ID, err)
@@ -2424,6 +2436,7 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 			}
 		}
 		s.Objects[bo.ID] = bo
+		s.addObjectGroups(bo)
 	}
 
 	// Spawn ECS entities if configured (0 allocs once World is warmed up).
@@ -2464,6 +2477,9 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 				Hidden:   hidden && i == 0 && pEnt == entities.Zero,
 			})
 			refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name})
+			if len(o.Groups) > 0 {
+				entities.Set(p.world, e, entities.Groups{Names: o.Groups})
+			}
 			if pEnt != entities.Zero {
 				if err := h.SetParent(e, pEnt, false); err != nil {
 					p.active++

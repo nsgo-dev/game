@@ -514,6 +514,16 @@ func inspectorSchemaKey(ed *Editor) string {
 		b.WriteString(obj.Scene)
 	}
 
+	if len(obj.Groups) > 0 {
+		gs := slices.Clone(obj.Groups)
+		slices.Sort(gs)
+		b.WriteString("|G:")
+		for _, g := range gs {
+			b.WriteString(g)
+			b.WriteByte(',')
+		}
+	}
+
 	if len(obj.Properties) > 0 {
 		keys := sortedMapKeys(obj.Properties)
 		b.WriteString("|P:")
@@ -2519,6 +2529,11 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 		}
 
 		obj, _ := ed.FindResolvedObject(objID)
+
+		// GROUPS titled section.
+		if gNode := inspectorGroupsSection(cx, ed, rev, objID, obj, filtering, q, disabled, controlWithRevert); gNode != nil {
+			nodes = append(nodes, gNode)
+		}
 
 		// PROPERTIES titled section.
 		{

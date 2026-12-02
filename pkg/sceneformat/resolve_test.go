@@ -619,6 +619,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 					e.SetInt(2)
 				case reflect.Bool:
 					e.SetBool(true)
+				case reflect.Slice:
+					e.Set(reflect.ValueOf([]string{"group_a"}))
 				case reflect.Struct:
 					switch e.Type() {
 					case reflect.TypeFor[sceneformat.SpriteRef]():

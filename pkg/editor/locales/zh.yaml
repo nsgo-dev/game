@@ -2406,6 +2406,7 @@ strings:
   inputMap.triggerTouchRegion: 触屏区域
   inputMap.triggersHelp: 键盘 · 手柄 · 触屏
   inspector.addComponent: 添加组件
+  inspector.addGroup: 添加分组
   inspector.addProperty: 添加属性
   inspector.alpha: 不透明度
   inspector.askAddComponent: 让智能体添加组件…
@@ -2451,6 +2452,7 @@ strings:
   inspector.group.audioVisual: 音画
   inspector.group.gameplay: 玩法
   inspector.group.physics: 物理
+  inspector.groups: 分组
   inspector.height: 高度
   inspector.inReviewCount: '{count} 项待审'
   inspector.incoming: 传入（{count}）
@@ -2468,11 +2470,14 @@ strings:
   inspector.multiNoteShared: 这 {count} 个对象共享：{sections}。编辑“混合”字段会同时应用到所有选中对象。
   inspector.name: 名称
   inspector.navRegionResetPolygon: 重置为默认多边形
+  inspector.newGroup: 新分组
+  inspector.newGroupName: 新分组名称
   inspector.newMaterial: 新建材质
   inspector.newProperty: 新属性
   inspector.newPropertyKey: 新属性键名
   inspector.newPropertyKind: 新属性类型
   inspector.noConnections: 暂无连接
+  inspector.noGroups: 暂无分组
   inspector.none: 无
   inspector.objectName: 对象名称
   inspector.once: 仅一次
@@ -2487,6 +2492,7 @@ strings:
   inspector.remoteTitle: 远程检查器
   inspector.removeComponent: 移除组件 {name}
   inspector.removeConnection: 移除连接
+  inspector.removeGroup: 移除分组 {name}
   inspector.rotX: 旋转 X
   inspector.rotY: 旋转 Y
   inspector.rotZ: 旋转 Z
@@ -2504,6 +2510,7 @@ strings:
   inspector.section.collider: 碰撞体
   inspector.section.components: 组件
   inspector.section.connections: 连接
+  inspector.section.groups: 分组
   inspector.section.material: 材质
   inspector.section.model: 模型
   inspector.section.properties: 属性
@@ -2559,6 +2566,7 @@ strings:
   inspectorExtra.cmdDeleteProperty: 删除属性 {key}
   inspectorExtra.cmdRevertLayerField: 还原图层 {layer} 的 {field}
   inspectorExtra.cmdSetComponentField: 设置 {component}.{field}
+  inspectorExtra.cmdSetGroups: 设置 {id} 的分组
   inspectorExtra.cmdSetProperty: 设置属性 {key}
   inspectorExtra.convertToPolygon: 转为多边形
   inspectorExtra.doubleSidedOccluder: 双面遮挡体
@@ -2600,6 +2608,7 @@ strings:
   inspectorExtra.section.repeat: 平铺重复
   inspectorExtra.statusDeletedProperty: 已删除属性 {key}
   inspectorExtra.statusUpdated: 已更新 {name}
+  inspectorExtra.statusUpdatedGroups: 已更新 {id} 的分组
   inspectorExtra.stringListPlaceholder: 图层1, 图层2
   inspectorExtra.tooltipDefault: ，默认 {value}
   inspectorExtra.tooltipRange: ，范围 [{min}, {max}]

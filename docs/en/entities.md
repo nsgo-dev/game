@@ -136,7 +136,28 @@ _ = wt
 - Visibility is inherited: `WorldTransform2D.WorldVisible` is false when the entity or any ancestor is hidden.
 - `SetParent(child, parent, keepWorld)` and `Detach(child, keepWorld)` keep the child's local transform, or with `keepWorld` recompute it so the child stays where it is on screen. A keep-world reparent whose exact relative transform needs shear (a rotated child under a non-uniformly scaled parent) returns `ErrNotDecomposable` and changes nothing; cycles return `ErrCycle` and dead entities `ErrDeadEntity`.
 - Destroying a parent applies the hierarchy's `RemovePolicy` (`SetRemovePolicy`): `RemoveDetach` (default) detaches the children keeping their local transforms, `RemoveDetachKeepWorld` detaches them keeping their world transforms, and `RemoveCascade` destroys the whole subtree. `DestroyWithPolicy(e, policy)` overrides it for one call.
+- Tree navigation and sibling ordering: `h.Index(e)` returns `e`'s 0-based position among its parent's direct children (`-1` for roots or dead entities), `h.MoveChild(child, index)` moves a child to another sibling index (`ErrNoParent` / `ErrIndexOutOfRange`), `h.EachDescendant(e, fn)` walks every strict descendant in deterministic pre-order with zero steady-state allocations (safe under re-entrancy and mutations), and `h.IsAncestor(a, e)` reports whether `a` is a strict ancestor of `e`.
 - Snapshots only include registered components: call `RegisterCodec[entities.Transform2D](w, "transform2d")` to save local transforms. `WorldTransform2D` is derived, so it does not need a codec; the hierarchy reseeds from the restored local transforms.
+
+## Groups
+
+Entities can belong to named groups stored in the `Groups` component and indexed per group on `World` in deterministic spawn order:
+
+```go
+world.AddToGroup(enemy, "enemies")
+world.AddToGroup(enemy, "solid")
+
+world.InGroup("enemies", func(e entities.Entity) bool {
+	// Safe to destroy or remove entities from the group during iteration.
+	return true
+})
+first, ok := world.FirstInGroup("enemies")
+world.RemoveFromGroup(enemy, "solid")
+```
+
+- **Indexed, zero-allocation queries**: `World.InGroup(group, fn)` and `World.FirstInGroup(group)` read a per-group index updated automatically on `AddToGroup`, `RemoveFromGroup`, `Set[Groups]`, `Remove[Groups]`, `Destroy`, `Clear`, `Reset`, and `Restore`, so queries never scan all entities and allocate nothing in steady state.
+- **Deterministic spawn order & mutation safety**: members are visited in spawn order even when slots are recycled or groups are attached out of order. Destroying or removing entities inside `InGroup` is safe (tombstoned while iterating and compacted once the loop exits); newly added entities are not visited by the in-progress call.
+- **Snapshots**: call `RegisterCodec[entities.Groups](w, "groups")` to persist group memberships; `Restore` rebuilds the group index automatically.
 
 ## Spawning from YAML scenes
 
@@ -162,7 +183,7 @@ spawned, err := sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptio
 ```
 
 - **Pre-spawn validation & defaults**: when `SpawnOptions.Components` is non-nil, every component on every object is validated and resolved with its defaults (`ComponentRegistry.Resolve`) before the first entity is spawned. Registries that only check files may leave `ComponentType.Spawn` nil.
-- **Deterministic order**: entities spawn in depth-first document order (parents before children, linked into `Hierarchy2D` with `Transform2D` and `ObjectRef`), and within each object components run in ascending component-name order. Hidden layers spawn top-level objects hidden so their subtrees are not world-visible while still running `Spawn`.
+- **Deterministic order**: entities spawn in depth-first document order (parents before children, linked into `Hierarchy2D` with `Transform2D`, `ObjectRef`, and `Groups` when the object declares `groups`), and within each object components run in ascending component-name order. Hidden layers spawn top-level objects hidden so their subtrees are not world-visible while still running `Spawn`.
 - **Rollback on error**: if any `ComponentType.Spawn` returns an error, every entity created during the call is destroyed in reverse order (leaving pre-existing entities in `w` untouched) and the error names the layer, object ID and component.
 - **Connected scenes**: `sceneformat.SpawnConnected(doc, world, reg, ctx)` passes `reg` through `SpawnEntitiesWith`, so connection handlers can immediately read typed components with `entities.Get`.
 
