@@ -943,3 +943,82 @@ func TestConnectionsEditFormClosesWhenEditedConnectionBecomesStale(t *testing.T)
 		t.Fatal("edit form stayed open after another connection shifted into its index")
 	}
 }
+
+func TestConnectionsInspectorEditsWhenAndBuiltinHandlers(t *testing.T) {
+	ed, _, _ := buttonDoorEditor(t)
+	ed.SelectObject("button")
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1200, 1600))
+
+	// 1. Add a connection to built-in "game" target (vars.add) with a `when` condition.
+	app.Press("id:inspector-conn-event-button-pressed-connect")
+	app.Press("id:inspector-conn-target")
+	app.Press("role:option game")
+	if !app.Exists("id:inspector-conn-handler-opt-vars.add") {
+		t.Fatal("expected built-in game handler chip vars.add")
+	}
+	app.Press("id:inspector-conn-handler-opt-vars.add")
+	app.Type("id:inspector-conn-param-name", "score")
+	app.Type("id:inspector-conn-when", "score < 100")
+	app.Press("id:inspector-conn-save")
+
+	if app.Exists("id:inspector-conn-form") {
+		t.Fatalf("form stayed open after saving game vars.add connection (Status=%q)", ed.Status)
+	}
+	if len(ed.Doc.Connections) != 1 {
+		t.Fatalf("Doc.Connections len = %d, want 1", len(ed.Doc.Connections))
+	}
+	got := ed.Doc.Connections[0]
+	if got.To != "game" || got.Handler != "vars.add" || got.When != "score < 100" || got.Args["name"] != "score" {
+		t.Fatalf("saved connection = %+v", got)
+	}
+	if !app.Exists("id:inspector-conn-out-0-when") {
+		t.Fatal("expected when badge/text on connection row")
+	}
+
+	// 2. Edit `when` in place, verify Undo restores the previous condition and Redo reapplies it.
+	app.Press("id:inspector-conn-out-0-edit")
+	app.Clear("id:inspector-conn-when")
+	app.Type("id:inspector-conn-when", `has_item("key")`)
+	app.Press("id:inspector-conn-save")
+
+	if got := ed.Doc.Connections[0].When; got != `has_item("key")` {
+		t.Fatalf("edited When = %q, want %q", got, `has_item("key")`)
+	}
+	app.Post(func() { ed.Undo() })
+	app.Settle()
+	if got := ed.Doc.Connections[0].When; got != "score < 100" {
+		t.Fatalf("When after Undo = %q, want %q", got, "score < 100")
+	}
+	app.Post(func() { ed.Redo() })
+	app.Settle()
+	if got := ed.Doc.Connections[0].When; got != `has_item("key")` {
+		t.Fatalf("When after Redo = %q, want %q", got, `has_item("key")`)
+	}
+
+	// 3. Invalid `when` syntax is refused before History and keeps form open.
+	histLen := ed.History.Len()
+	app.Press("id:inspector-conn-out-0-edit")
+	app.Clear("id:inspector-conn-when")
+	app.Type("id:inspector-conn-when", "score ==")
+	app.Press("id:inspector-conn-save")
+	if !app.Exists("id:inspector-conn-form") || ed.History.Len() != histLen {
+		t.Fatalf("invalid when should be refused before History (formOpen=%v hist=%d want %d)", app.Exists("id:inspector-conn-form"), ed.History.Len(), histLen)
+	}
+	app.Press("id:inspector-conn-cancel")
+
+	// 4. Add a built-in scene.destroy handler on a scene object via its quick-pick chip.
+	app.Press("id:inspector-conn-event-button-pressed-connect")
+	app.Press("id:inspector-conn-target")
+	app.Press("role:option door")
+	if !app.Exists("id:inspector-conn-handler-opt-scene.destroy") {
+		t.Fatal("expected built-in scene.destroy handler chip on door")
+	}
+	app.Press("id:inspector-conn-handler-opt-scene.destroy")
+	app.Press("id:inspector-conn-save")
+	if len(ed.Doc.Connections) != 2 || ed.Doc.Connections[1].To != "door" || ed.Doc.Connections[1].Handler != "scene.destroy" {
+		t.Fatalf("second connection = %+v, want door scene.destroy", ed.Doc.Connections)
+	}
+}

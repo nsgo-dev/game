@@ -14,6 +14,7 @@ import (
 type projectVars struct {
 	files []string
 	names map[string]string // var name -> file that declared it
+	doc   *flow.VarsDoc
 }
 
 func (pv *projectVars) has(name string) bool {
@@ -49,7 +50,10 @@ func (c *checker) checkVars(p string) {
 	root := c.projectRoot(path.Dir(p))
 	pv := c.varsByRoot[root]
 	if pv == nil {
-		pv = &projectVars{names: make(map[string]string, len(doc.Vars))}
+		pv = &projectVars{
+			names: make(map[string]string, len(doc.Vars)),
+			doc:   &flow.VarsDoc{Version: flow.VarsFormatVersion},
+		}
 		c.varsByRoot[root] = pv
 	}
 	pv.files = append(pv.files, p)
@@ -60,6 +64,7 @@ func (c *checker) checkVars(p string) {
 			continue
 		}
 		pv.names[decl.Name] = p
+		pv.doc.Vars = append(pv.doc.Vars, decl)
 	}
 }
 

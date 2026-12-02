@@ -38,6 +38,6 @@ Rejected because it splits one rule across two files and two merge paths; keepin
 
 ## Consequences
 
-- Not delivered from #1753: the built-in `scene` and `game` handlers, expression arguments, load-time checking of names, the editor input for `when`, and the example collect-the-coins scene.
-- A game that writes `when` must call `SetRuleContext`; otherwise every condition other than `true` and `false` fails and Emit reports it.
+- Partially superseded by [Scene rules with expr conditions, expression args, and built-in scene/game actions](2026-12-02-scene-rules-conditions-actions-1753.md), which upgrades `when` evaluation to `pkg/expr` (#1364) + `flow.Vars` (#1754) (keeping legacy bare-word string comparisons backward-compatible) and delivers the built-in `scene.*`/`game` handlers, expression arguments, load-time/`game check` validation, editor `when` input, and collect-the-coins example scene.
+- A game that writes `when` must supply `SetRuleContext` / `SetVars` / `ConnectWith`; otherwise every condition other than `true` and `false` fails and Emit reports it.
 - The scene JSON schemas under `website/public/schemas` gain the `when` property through `tools/gameschema`.

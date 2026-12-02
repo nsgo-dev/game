@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/expr"
+	"github.com/nsgo-dev/game/pkg/flow"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -119,15 +121,29 @@ func (e *ConnectionError) Error() string {
 	return b.String()
 }
 
-// ValidateConnections checks every connection of doc against reg: each event must be declared by exactly one registered component type of its From object (or by the component it names, as in "button.pressed"), each handler likewise on its To object, and each argument must match a param of the handler in kind and range. doc must not instance or inherit other scene files; pass it through Resolve first. The error is a *ConnectionError without a position; ParseWith with ParseOptions.Components reports the same errors with the file and line.
+// ValidateConnections checks every connection of doc against reg: each event must be declared by exactly one registered component type of its From object (or by the component it names, as in "button.pressed", or as a custom "scene.<name>" event), each handler likewise on its To object (or a built-in "scene.*" handler on any object, or a built-in "game" target handler when To is "game"), and each argument must match a param of the handler in kind and range. doc must not instance or inherit other scene files; pass it through Resolve first. The error is a *ConnectionError without a position; ParseWith with ParseOptions.Components reports the same errors with the file and line.
 func ValidateConnections(doc *SceneDoc, reg *ComponentRegistry) error {
-	if doc == nil || reg == nil {
+	return ValidateConnectionsWith(doc, reg, ConnectOptions{})
+}
+
+// ValidateConnectionsWith is ValidateConnections with optional variable declarations and custom functions
+// (opts.Vars / opts.VarsDoc and opts.Funcs) to type-check When expressions, expression-valued Args, and
+// built-in game vars.set/vars.add handlers.
+func ValidateConnectionsWith(doc *SceneDoc, reg *ComponentRegistry, opts ConnectOptions) error {
+	if doc == nil {
 		return nil
 	}
 	if doc.RefersToScenes() {
 		return errUnresolved
 	}
-	_, err := bindConnections(doc, reg)
+	if reg == nil {
+		if opts.Vars != nil || opts.VarsDoc != nil {
+			vs := makeVarSchema(opts.Vars, opts.VarsDoc)
+			return validateConnectionRulesSchema(doc, vs, opts.Funcs)
+		}
+		return nil
+	}
+	_, err := bindConnectionsWith(doc, reg, opts)
 	return err
 }
 
@@ -169,15 +185,60 @@ type Signals struct {
 	objectOf map[entities.Entity]string
 	// animators binds object IDs to their runtime AnimatorController for the built-in "animator" component's setState and trigger handlers.
 	animators map[string]AnimatorController
-	// rules holds the values the connections' When expressions read (SetRuleContext).
+	// rules holds the values, flow.Vars store, and custom functions that connections' When expressions and expression args read (SetRuleContext / SetVars / ConnectWith).
 	rules RuleContext
+	// varsDoc optionally retains static variable declarations passed to ConnectWith when no live flow.Vars was supplied yet.
+	varsDoc *flow.VarsDoc
+	// game holds the host callbacks for built-in "game" target handlers and optional BuiltScene/Resolver overrides for scene.* handlers.
+	game GameActions
+	// hidden tracks objects currently hidden by scene.hide (or scene.set visible=false).
+	hidden map[string]bool
+	// layerNames holds the scene's layer names for validating scene.spawn layer arguments added via Add.
+	layerNames map[string]struct{}
 }
 
-// SetRuleContext sets the values the connections' When expressions read (ConnectionDoc.When). Signals keeps ctx's maps, not copies, so a game changes a value by changing its map, and each event's conditions read the values as they are when it fires. Until it is called, every When expression other than "true" and "false" fails.
+// SetRuleContext sets the values, flow.Vars store, and custom functions that connections' When expressions and expression-valued Args read (ConnectionDoc.When). Signals keeps ctx's maps and Vars pointer, not copies, so a game changes a value by mutating them, and each event's conditions read the values as they are when it fires.
 func (s *Signals) SetRuleContext(ctx RuleContext) {
 	if s != nil {
 		s.rules = ctx
 	}
+}
+
+// SetVars attaches a flow.Vars store to s so When conditions and expression-valued Args can read its
+// declared global and per-object self variables, and the built-in game target's vars.set and vars.add
+// handlers can mutate it.
+func (s *Signals) SetVars(v *flow.Vars) {
+	if s != nil {
+		s.rules.Vars = v
+	}
+}
+
+// SetGameActions configures the host callbacks for the built-in "game" target (sound.play, scene.change,
+// save.slot) and optional BuiltScene/Resolver overrides for built-in scene.* handlers.
+func (s *Signals) SetGameActions(actions GameActions) {
+	if s != nil {
+		s.game = actions
+	}
+}
+
+// SetBuiltScene attaches built (and an optional resolver override) for built-in scene.* handlers
+// (scene.destroy, scene.spawn, scene.set, scene.show, scene.hide). Passing a *BuiltScene as Call.Context
+// to Connect/ConnectWith also enables them automatically.
+func (s *Signals) SetBuiltScene(built *BuiltScene, resolver AssetResolver) {
+	if s != nil {
+		s.game.BuiltScene = built
+		if resolver != nil {
+			s.game.Resolver = resolver
+		}
+	}
+}
+
+// IsHidden reports whether objectID is currently hidden via scene.hide (or scene.set visible=false).
+func (s *Signals) IsHidden(objectID string) bool {
+	if s == nil || s.hidden == nil {
+		return false
+	}
+	return s.hidden[objectID]
 }
 
 // queued is an event Enqueue added, or a deferred listener's run Listen scheduled: the object's ID and event as written, for errors, the binding key they name, the payload and, for a listener's run, the entry to call.
@@ -213,17 +274,29 @@ type bindKey struct {
 type binding struct {
 	index          int
 	source, target *ObjectDoc
+	targetID       string
 	event, handler memberRef
 	fn             HandlerFunc
+	builtinFn      builtinHandlerFunc
 	args           map[string]any
+	argExprs       map[string]*argExpr
 	once, done     bool
 	removed        bool
 	// when is the connection's parsed When expression, or nil when the connection always runs.
 	when *whenExpr
+	// dedupKey uniquely identifies this connection's canonical endpoints, args, and when condition.
+	dedupKey string
 }
 
 // Connect checks doc's components and connections against reg and returns the Signals that run them; ctx is passed to every handler as Call.Context. doc must be valid, must not instance or inherit other scene files (pass it through Resolve first, or use BuiltScene.Doc), and every connected handler must have a Func. Calls point into doc, so handlers see and may change its objects. Use Add (or BuiltScene.Instantiate) and Remove (or BuiltScene.Free) to add or remove objects and connections in place without dropping pending enqueued events or once-connection state for the rest of the scene.
 func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
+	return ConnectWith(doc, reg, ctx, ConnectOptions{})
+}
+
+// ConnectWith is Connect with optional variable declarations, custom functions, and built-in game
+// action hooks (ConnectOptions). When opts.Vars or opts.VarsDoc is provided, every When condition,
+// expression-valued argument, and game vars.set/vars.add connection is type-checked before ConnectWith returns.
+func ConnectWith(doc *SceneDoc, reg *ComponentRegistry, ctx any, opts ConnectOptions) (*Signals, error) {
 	if reg == nil {
 		return nil, errors.New("sceneformat: connect with nil component registry")
 	}
@@ -236,9 +309,13 @@ func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
 	if err := ValidateComponents(doc, reg); err != nil {
 		return nil, err
 	}
-	bs, err := bindConnections(doc, reg)
+	bs, err := bindConnectionsWith(doc, reg, opts)
 	if err != nil {
 		return nil, err
+	}
+	layerNames := make(map[string]struct{}, len(doc.Layers))
+	for li := range doc.Layers {
+		layerNames[doc.Layers[li].Name] = struct{}{}
 	}
 	s := &Signals{
 		ctx:        ctx,
@@ -247,15 +324,13 @@ func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
 		objects:    make(map[string]*ObjectDoc),
 		bindings:   make(map[bindKey][]*binding, len(bs)),
 		inBindings: make(map[string][]*binding, len(bs)),
-	}
-	for _, b := range bs {
-		if b.fn == nil {
-			c := &doc.Connections[b.index]
-			return nil, &ConnectionError{Index: b.index, From: c.From, Event: c.Event, To: c.To, Handler: c.Handler, Field: "handler", Msg: fmt.Sprintf("handler %q of component type %q has no Func", b.handler.name, b.handler.component)}
-		}
-		k := bindKey{b.source.ID, b.event.key()}
-		s.bindings[k] = append(s.bindings[k], b)
-		s.inBindings[b.target.ID] = append(s.inBindings[b.target.ID], b)
+		rules: RuleContext{
+			Vars:  opts.Vars,
+			Funcs: opts.Funcs,
+		},
+		varsDoc:    opts.VarsDoc,
+		game:       opts.Game,
+		layerNames: layerNames,
 	}
 	for li := range doc.Layers {
 		WalkObjects(doc.Layers[li].Objects, func(o, _ *ObjectDoc) bool {
@@ -263,6 +338,23 @@ func Connect(doc *SceneDoc, reg *ComponentRegistry, ctx any) (*Signals, error) {
 			s.objects[o.ID] = o
 			return true
 		})
+	}
+	for _, b := range bs {
+		if b.fn == nil && b.builtinFn == nil {
+			c := &doc.Connections[b.index]
+			return nil, &ConnectionError{Index: b.index, From: c.From, Event: c.Event, To: c.To, Handler: c.Handler, Field: "handler", Msg: fmt.Sprintf("handler %q of component type %q has no Func", b.handler.name, b.handler.component)}
+		}
+		if b.event.component == SceneHandlerSet {
+			if s.names[b.source.ID] == nil {
+				s.names[b.source.ID] = make(map[string]memberRef)
+			}
+			s.names[b.source.ID][b.event.key()] = b.event
+		}
+		k := bindKey{b.source.ID, b.event.key()}
+		s.bindings[k] = append(s.bindings[k], b)
+		if b.target != nil {
+			s.inBindings[b.target.ID] = append(s.inBindings[b.target.ID], b)
+		}
 	}
 	s.addTimers(doc)
 	return s, nil
@@ -507,6 +599,12 @@ func (s *Signals) resolveEvent(verb, from, event string) (*ObjectDoc, memberRef,
 	}
 	m, ok := names[event]
 	if !ok {
+		if comp, evName, qualified := strings.Cut(event, "."); qualified && comp == SceneHandlerSet && validMemberRef(event) {
+			if s.world != nil && !s.world.Alive(s.entityOf[from]) {
+				return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: the entity of object %q has been destroyed", verb, event, from)
+			}
+			return s.objects[from], makeMemberRef(SceneHandlerSet, evName), nil
+		}
 		return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: no registered component of object %q declares the event", verb, event, from)
 	}
 	if m.component == "" {
@@ -519,7 +617,7 @@ func (s *Signals) resolveEvent(verb, from, event string) (*ObjectDoc, memberRef,
 }
 
 // dispatch calls the handlers of the connections from the event k names and then the listeners on it, one level deeper. A connection whose target's entity has been destroyed is skipped, and a once connection it skips stays connected.
-// dispatch runs the connections and listeners of k and returns the errors of the When expressions it could not evaluate; the connection of each is skipped and the others still run.
+// dispatch runs the connections and listeners of k and returns the errors of the When expressions, expression args, or built-in handlers that failed; each failed connection is skipped and the others still run.
 func (s *Signals) dispatch(k bindKey, payload any) error {
 	var errs []error
 	s.depth++
@@ -538,26 +636,50 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 			continue
 		}
 		var dst entities.Entity
-		if s.world != nil {
+		if b.target != nil && s.world != nil {
 			dst = s.entityOf[b.target.ID]
 			if !s.world.Alive(dst) {
 				continue
 			}
 		}
+		targetID := b.targetID
+		if targetID == "" && b.target != nil {
+			targetID = b.target.ID
+		}
+		evCtx := ruleEventContext{sourceID: b.source.ID, targetID: targetID, payload: payload}
 		if b.when != nil {
-			ok, err := b.when.eval(s.rules)
+			ok, err := b.when.eval(s.rules, evCtx)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("connection %d (%q %s -> %q %s): %w", b.index, b.source.ID, b.event.key(), b.target.ID, b.handler.key(), err))
+				errs = append(errs, fmt.Errorf("connection %d (%q %s -> %q %s): %w", b.index, b.source.ID, b.event.key(), targetID, b.handler.key(), err))
 				continue
 			}
 			if !ok {
 				continue // a once connection whose condition is false stays connected
 			}
 		}
+		callArgs := maps.Clone(b.args)
+		if len(b.argExprs) > 0 {
+			if callArgs == nil {
+				callArgs = make(map[string]any, len(b.argExprs))
+			}
+			argFailed := false
+			for _, name := range slices.Sorted(maps.Keys(b.argExprs)) {
+				val, err := b.argExprs[name].eval(s.rules, evCtx)
+				if err != nil {
+					errs = append(errs, fmt.Errorf("connection %d (%q %s -> %q %s) argument %q: %w", b.index, b.source.ID, b.event.key(), targetID, b.handler.key(), name, err))
+					argFailed = true
+					break
+				}
+				callArgs[name] = val
+			}
+			if argFailed {
+				continue
+			}
+		}
 		if b.once {
 			b.done = true
 		}
-		b.fn(Call{
+		call := Call{
 			Signals:         s,
 			Context:         s.ctx,
 			Source:          b.source,
@@ -566,11 +688,18 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 			Target:          b.target,
 			Component:       b.handler.component,
 			Handler:         b.handler.name,
-			Args:            maps.Clone(b.args),
+			Args:            callArgs,
 			Payload:         payload,
 			SourceEntity:    src,
 			TargetEntity:    dst,
-		})
+		}
+		if b.builtinFn != nil {
+			if err := b.builtinFn(call); err != nil {
+				errs = append(errs, fmt.Errorf("connection %d (%q %s -> %q %s): %w", b.index, b.source.ID, b.event.key(), targetID, b.handler.key(), err))
+			}
+		} else {
+			b.fn(call)
+		}
 	}
 	for _, e := range s.listeners[k.event] {
 		if e == nil || e.removed || e.l.done || e.from != k.from || (e.l.once && e.l.spent) {
@@ -676,20 +805,21 @@ func (s *Signals) planAdd(objects []*ObjectDoc, conns []ConnectionDoc) (*signals
 	}
 
 	// Build a set of existing connection keys only when adding connections.
-	var existingKeys map[[4]string]struct{}
+	var existingKeys map[string]struct{}
 	if len(conns) > 0 {
-		existingKeys = make(map[[4]string]struct{})
+		existingKeys = make(map[string]struct{})
 		for _, bs := range s.bindings {
 			for _, b := range bs {
 				if b.removed {
 					continue
 				}
-				existingKeys[[4]string{b.source.ID, b.event.key(), b.target.ID, b.handler.key()}] = struct{}{}
+				existingKeys[b.dedupKey] = struct{}{}
 			}
 		}
 	}
 
-	bs, err := bindConnectionSlice(conns, lookupObj, s.reg, existingKeys, true)
+	vs := makeVarSchema(s.rules.Vars, s.varsDoc)
+	bs, err := bindConnectionSlice(conns, lookupObj, s.reg, existingKeys, true, s.layerNames, vs, s.rules.Funcs)
 	if err != nil {
 		return nil, err
 	}
@@ -742,17 +872,25 @@ func (s *Signals) commitAdd(plan *signalsAddPlan, spawned map[string]entities.En
 			s.inBindings = make(map[string][]*binding, len(plan.bindings))
 		}
 		for _, b := range plan.bindings {
+			if b.event.component == SceneHandlerSet {
+				if s.names[b.source.ID] == nil {
+					s.names[b.source.ID] = make(map[string]memberRef)
+				}
+				s.names[b.source.ID][b.event.key()] = b.event
+			}
 			k := bindKey{b.source.ID, b.event.key()}
 			cur := s.bindings[k]
 			if cur == nil {
 				cur = s.popBindingSlice()
 			}
 			s.bindings[k] = append(cur, b)
-			in := s.inBindings[b.target.ID]
-			if in == nil {
-				in = s.popBindingSlice()
+			if b.target != nil {
+				in := s.inBindings[b.target.ID]
+				if in == nil {
+					in = s.popBindingSlice()
+				}
+				s.inBindings[b.target.ID] = append(in, b)
 			}
-			s.inBindings[b.target.ID] = append(in, b)
 		}
 	}
 }
@@ -787,17 +925,25 @@ func (s *Signals) addPooled(objects []*ObjectDoc, evNames []map[string]memberRef
 	for _, b := range bindings {
 		b.done = false
 		b.removed = false
+		if b.event.component == SceneHandlerSet {
+			if s.names[b.source.ID] == nil {
+				s.names[b.source.ID] = make(map[string]memberRef)
+			}
+			s.names[b.source.ID][b.event.key()] = b.event
+		}
 		k := bindKey{b.source.ID, b.event.key()}
 		cur := s.bindings[k]
 		if cur == nil {
 			cur = s.popBindingSlice()
 		}
 		s.bindings[k] = append(cur, b)
-		in := s.inBindings[b.target.ID]
-		if in == nil {
-			in = s.popBindingSlice()
+		if b.target != nil {
+			in := s.inBindings[b.target.ID]
+			if in == nil {
+				in = s.popBindingSlice()
+			}
+			s.inBindings[b.target.ID] = append(in, b)
 		}
-		s.inBindings[b.target.ID] = append(in, b)
 	}
 }
 
@@ -884,6 +1030,7 @@ func (s *Signals) Remove(ids ...string) {
 
 		s.removeTimerObject(id)
 		delete(s.animators, id)
+		delete(s.hidden, id)
 		if e, ok := s.entityOf[id]; ok {
 			delete(s.entityOf, id)
 			delete(s.objectOf, e)
@@ -1044,31 +1191,41 @@ func (s *Signals) rebindDoc(id string, doc *ObjectDoc) {
 
 // bindConnections checks the connections of doc, a valid scene that refers to no other scene file, against reg and returns them ready to call, in document order.
 func bindConnections(doc *SceneDoc, reg *ComponentRegistry) ([]*binding, error) {
+	return bindConnectionsWith(doc, reg, ConnectOptions{})
+}
+
+func bindConnectionsWith(doc *SceneDoc, reg *ComponentRegistry, opts ConnectOptions) ([]*binding, error) {
 	if len(doc.Connections) == 0 {
 		return nil, nil
 	}
 	objects := make(map[string]*ObjectDoc)
+	layers := make(map[string]struct{}, len(doc.Layers))
 	for li := range doc.Layers {
+		layers[doc.Layers[li].Name] = struct{}{}
 		indexObjects(doc.Layers[li].Objects, objects)
 	}
+	vs := makeVarSchema(opts.Vars, opts.VarsDoc)
 	return bindConnectionSlice(doc.Connections, func(id string) (*ObjectDoc, bool) {
 		o, ok := objects[id]
 		return o, ok
-	}, reg, nil, false)
+	}, reg, nil, false, layers, vs, opts.Funcs)
 }
 
 func bindConnectionSlice(
 	conns []ConnectionDoc,
 	lookup func(id string) (*ObjectDoc, bool),
 	reg *ComponentRegistry,
-	existing map[[4]string]struct{},
+	existing map[string]struct{},
 	requireFunc bool,
+	layers map[string]struct{},
+	vs *varSchema,
+	funcs map[string]expr.Func,
 ) ([]*binding, error) {
 	if len(conns) == 0 {
 		return nil, nil
 	}
 	out := make([]*binding, 0, len(conns))
-	seen := make(map[[4]string]int, len(conns))
+	seen := make(map[string]int, len(conns))
 	for i := range conns {
 		c := &conns[i]
 		fail := func(field, arg, msg string) error {
@@ -1096,19 +1253,103 @@ func bindConnectionSlice(
 		if !ok {
 			return nil, fail("from", "", fmt.Sprintf("the scene has no object %q", c.From))
 		}
-		dst, ok := lookup(c.To)
-		if !ok {
-			return nil, fail("to", "", fmt.Sprintf("the scene has no object %q", c.To))
-		}
 		ev, msg := findMember(src, reg, c.Event, false)
 		if msg != "" {
 			return nil, fail("event", "", msg)
 		}
-		hm, msg := findMember(dst, reg, c.Handler, true)
-		if msg != "" {
-			return nil, fail("handler", "", msg)
+
+		dst, hasDst := lookup(c.To)
+		isGameTarget := !hasDst && c.To == GameTargetID
+		if !hasDst && !isGameTarget {
+			return nil, fail("to", "", fmt.Sprintf("the scene has no object %q", c.To))
 		}
-		key := [4]string{c.From, ev.key(), c.To, hm.key()}
+
+		var (
+			hm         memberRef
+			fn         HandlerFunc
+			builtinDef *builtinHandlerDef
+		)
+
+		if isGameTarget {
+			def, ok := lookupBuiltinGameHandler(c.Handler)
+			if !ok {
+				return nil, fail("handler", "", fmt.Sprintf("built-in target %q declares no handler %q (it has: %s)", GameTargetID, c.Handler, builtinGameHandlerNames()))
+			}
+			builtinDef = def
+			hm = makeMemberRef(def.component, def.handler.Name)
+		} else if comp, hName, qualified := strings.Cut(c.Handler, "."); qualified && comp == SceneHandlerSet && !hasComponent(dst, SceneHandlerSet) {
+			def, ok := lookupBuiltinSceneHandler(hName)
+			if !ok {
+				return nil, fail("handler", "", fmt.Sprintf("built-in %q handler set declares no handler %q (it has: %s)", SceneHandlerSet, hName, builtinSceneHandlerNames()))
+			}
+			builtinDef = def
+			hm = makeMemberRef(SceneHandlerSet, hName)
+		} else {
+			hm, msg = findMember(dst, reg, c.Handler, true)
+			if msg != "" {
+				return nil, fail("handler", "", msg)
+			}
+			h, _ := reg.lookup(hm.component).Handler(hm.name)
+			if requireFunc && h.Func == nil {
+				return nil, fail("handler", "", fmt.Sprintf("handler %q of component type %q has no Func", hm.name, hm.component))
+			}
+			fn = h.Func
+		}
+
+		var (
+			args     map[string]any
+			argExprs map[string]*argExpr
+		)
+		if builtinDef != nil {
+			var badArg, badMsg string
+			args, argExprs, badArg, badMsg = checkBuiltinArgs(builtinDef, dst, c.Args, layers, reg, vs, funcs)
+			if badMsg != "" {
+				return nil, fail("args", badArg, badMsg)
+			}
+		} else {
+			h, _ := reg.lookup(hm.component).Handler(hm.name)
+			if len(h.Params) > 0 || len(c.Args) > 0 {
+				args = make(map[string]any, len(h.Params))
+			}
+			for _, name := range slices.Sorted(maps.Keys(c.Args)) {
+				p, ok := h.Param(name)
+				if !ok {
+					return nil, fail("args", name, unknownParamMsg(&h))
+				}
+				if s, isStr := c.Args[name].(string); isStr && p.Kind != FieldString {
+					pCopy := p
+					ae, errMsg := parseArgExpr(s, p.Kind, &pCopy, vs, funcs)
+					if errMsg != "" {
+						return nil, fail("args", name, errMsg)
+					}
+					if ae != nil {
+						if argExprs == nil {
+							argExprs = make(map[string]*argExpr)
+						}
+						argExprs[name] = ae
+						args[name] = p.Default
+						continue
+					}
+				}
+				norm, msg := p.check(c.Args[name])
+				if msg != "" {
+					return nil, fail("args", name, msg)
+				}
+				args[name] = norm
+			}
+			for _, p := range h.Params {
+				if _, set := args[p.Name]; !set {
+					args[p.Name] = p.Default
+				}
+			}
+		}
+
+		when, err := compileWhen(c.When, vs, funcs)
+		if err != nil {
+			return nil, fail("when", "", err.Error())
+		}
+
+		key := connDedupKey(c.From, ev.key(), c.To, hm.key(), c.Args, c.When)
 		if j, dup := seen[key]; dup {
 			return nil, fail("handler", "", fmt.Sprintf("connects the same event and handler as connection %d", j))
 		}
@@ -1118,37 +1359,114 @@ func bindConnectionSlice(
 			}
 		}
 		seen[key] = i
-		h, _ := reg.lookup(hm.component).Handler(hm.name)
-		if requireFunc && h.Func == nil {
-			return nil, fail("handler", "", fmt.Sprintf("handler %q of component type %q has no Func", hm.name, hm.component))
+
+		var bfn builtinHandlerFunc
+		if builtinDef != nil {
+			bfn = builtinDef.execFunc()
 		}
-		var args map[string]any
-		if len(h.Params) > 0 || len(c.Args) > 0 {
-			args = make(map[string]any, len(h.Params))
+		targetID := c.To
+		if dst != nil {
+			targetID = dst.ID
 		}
-		for _, name := range slices.Sorted(maps.Keys(c.Args)) {
-			p, ok := h.Param(name)
-			if !ok {
-				return nil, fail("args", name, unknownParamMsg(&h))
-			}
-			norm, msg := p.check(c.Args[name])
-			if msg != "" {
-				return nil, fail("args", name, msg)
-			}
-			args[name] = norm
-		}
-		for _, p := range h.Params {
-			if _, set := args[p.Name]; !set {
-				args[p.Name] = p.Default
-			}
-		}
-		when, err := parseWhen(c.When)
-		if err != nil {
-			return nil, fail("when", "", err.Error())
-		}
-		out = append(out, &binding{index: i, source: src, target: dst, event: ev, handler: hm, fn: h.Func, args: args, once: c.Once, when: when})
+		out = append(out, &binding{
+			index:     i,
+			source:    src,
+			target:    dst,
+			targetID:  targetID,
+			event:     ev,
+			handler:   hm,
+			fn:        fn,
+			builtinFn: bfn,
+			args:      args,
+			argExprs:  argExprs,
+			once:      c.Once,
+			when:      when,
+			dedupKey:  key,
+		})
 	}
 	return out, nil
+}
+
+func hasComponent(o *ObjectDoc, name string) bool {
+	if o == nil || o.Components == nil {
+		return false
+	}
+	_, ok := o.Components[name]
+	return ok
+}
+
+// connDedupKey builds a deterministic canonical key for duplicate connection detection, combining
+// endpoints, event, handler, raw arguments, and trimmed When condition so distinct rules on the
+// same event and handler (such as two vars.add or scene.set calls, or opposite When branches) are allowed.
+func connDedupKey(from, ev, to, hm string, args map[string]any, when string) string {
+	var b strings.Builder
+	b.WriteString(from)
+	b.WriteByte(0)
+	b.WriteString(ev)
+	b.WriteByte(0)
+	b.WriteString(to)
+	b.WriteByte(0)
+	b.WriteString(hm)
+	b.WriteByte(0)
+	b.WriteString(strings.TrimSpace(when))
+	if len(args) > 0 {
+		for _, k := range slices.Sorted(maps.Keys(args)) {
+			b.WriteByte(1)
+			b.WriteString(k)
+			b.WriteByte('=')
+			fmt.Fprintf(&b, "%T:%v", args[k], args[k])
+		}
+	}
+	return b.String()
+}
+
+// validateConnectionRules checks connection When expressions, expression-valued Args, and built-in
+// game/scene handlers against vars and funcs when no ComponentRegistry is provided.
+func validateConnectionRules(doc *SceneDoc, vars *flow.VarsDoc, funcs map[string]expr.Func) error {
+	if doc == nil || len(doc.Connections) == 0 || vars == nil {
+		return nil
+	}
+	return validateConnectionRulesSchema(doc, makeVarSchema(nil, vars), funcs)
+}
+
+func validateConnectionRulesSchema(doc *SceneDoc, vs *varSchema, funcs map[string]expr.Func) error {
+	if doc == nil || len(doc.Connections) == 0 || vs == nil {
+		return nil
+	}
+	objects := make(map[string]*ObjectDoc)
+	layers := make(map[string]struct{}, len(doc.Layers))
+	for li := range doc.Layers {
+		layers[doc.Layers[li].Name] = struct{}{}
+		indexObjects(doc.Layers[li].Objects, objects)
+	}
+	for i := range doc.Connections {
+		c := &doc.Connections[i]
+		fail := func(field, arg, msg string) error {
+			return &ConnectionError{Index: i, From: c.From, Event: c.Event, To: c.To, Handler: c.Handler, Field: field, Arg: arg, Msg: msg}
+		}
+		if _, err := compileWhen(c.When, vs, funcs); err != nil {
+			return fail("when", "", err.Error())
+		}
+		dst, hasDst := objects[c.To]
+		if !hasDst && c.To == GameTargetID {
+			def, ok := lookupBuiltinGameHandler(c.Handler)
+			if !ok {
+				return fail("handler", "", fmt.Sprintf("built-in target %q declares no handler %q (it has: %s)", GameTargetID, c.Handler, builtinGameHandlerNames()))
+			}
+			if _, _, badArg, badMsg := checkBuiltinArgs(def, nil, c.Args, layers, nil, vs, funcs); badMsg != "" {
+				return fail("args", badArg, badMsg)
+			}
+		} else if comp, hName, qualified := strings.Cut(c.Handler, "."); qualified && comp == SceneHandlerSet && !hasComponent(dst, SceneHandlerSet) {
+			def, ok := lookupBuiltinSceneHandler(hName)
+			if !ok {
+				return fail("handler", "", fmt.Sprintf("built-in %q handler set declares no handler %q (it has: %s)", SceneHandlerSet, hName, builtinSceneHandlerNames()))
+			}
+			if _, _, badArg, badMsg := checkBuiltinArgs(def, dst, c.Args, layers, nil, vs, funcs); badMsg != "" {
+				return fail("args", badArg, badMsg)
+			}
+		}
+	}
+	return nil
 }
 
 // findMember finds the event (or, when handler is true, the handler) that name, a bare name or "component.name", names on o, and returns a message saying what is wrong when no registered component of o, or more than one, declares it.
@@ -1166,6 +1484,9 @@ func findMember(o *ObjectDoc, reg *ComponentRegistry, name string, handler bool)
 		return ok
 	}
 	if comp, n, qualified := strings.Cut(name, "."); qualified {
+		if !handler && comp == SceneHandlerSet && !hasComponent(o, SceneHandlerSet) {
+			return makeMemberRef(SceneHandlerSet, n), ""
+		}
 		if _, has := o.Components[comp]; !has {
 			return memberRef{}, fmt.Sprintf("object %q has no component %q", o.ID, comp)
 		}
@@ -1285,13 +1606,23 @@ func validMemberRef(name string) bool {
 	return comp != "" && n != "" && !strings.Contains(n, ".")
 }
 
-// validateConnections checks the connections of doc without a registry: every field set, event and handler written as a name or component.name, arguments that are bools, finite numbers or strings, no connection repeated and, in a scene that refers to no other scene file, From and To naming objects among ids.
+// validateConnections checks the connections of doc without a registry: every field set, event and handler written as a name or component.name, arguments that are bools, finite numbers or strings, no connection repeated, built-in game and scene.* handlers valid, and, in a scene that refers to no other scene file, From and To naming objects among ids (or To naming the built-in "game" target).
 func validateConnections(doc *SceneDoc, ids map[string]struct{}) error {
 	if len(doc.Connections) == 0 {
 		return nil
 	}
 	selfContained := !doc.RefersToScenes()
-	seen := make(map[[4]string]int, len(doc.Connections))
+	var objects map[string]*ObjectDoc
+	var layers map[string]struct{}
+	if selfContained {
+		objects = make(map[string]*ObjectDoc, len(ids))
+		layers = make(map[string]struct{}, len(doc.Layers))
+		for li := range doc.Layers {
+			layers[doc.Layers[li].Name] = struct{}{}
+			indexObjects(doc.Layers[li].Objects, objects)
+		}
+	}
+	seen := make(map[string]int, len(doc.Connections))
 	for i := range doc.Connections {
 		c := &doc.Connections[i]
 		cp := []string{"connections", strconv.Itoa(i)}
@@ -1306,11 +1637,13 @@ func validateConnections(doc *SceneDoc, ids map[string]struct{}) error {
 		if !validMemberRef(c.Handler) {
 			return fieldErr(at(cp, "handler"), "sceneformat: connection %d handler %q must be a name or component.name", i, c.Handler)
 		}
+		_, hasToObj := ids[c.To]
+		isGameTarget := !hasToObj && c.To == GameTargetID
 		if selfContained {
 			if _, ok := ids[c.From]; !ok {
 				return fieldErr(at(cp, "from"), "sceneformat: connection %d from %q names no object of the scene", i, c.From)
 			}
-			if _, ok := ids[c.To]; !ok {
+			if !hasToObj && !isGameTarget {
 				return fieldErr(at(cp, "to"), "sceneformat: connection %d to %q names no object of the scene", i, c.To)
 			}
 		}
@@ -1325,7 +1658,36 @@ func validateConnections(doc *SceneDoc, ids map[string]struct{}) error {
 				return fieldErr(at(cp, "args", name), "sceneformat: connection %d argument %q must be a bool, a finite number or a string, got %s", i, name, describeValue(c.Args[name]))
 			}
 		}
-		key := [4]string{c.From, c.Event, c.To, c.Handler}
+		if isGameTarget {
+			def, ok := lookupBuiltinGameHandler(c.Handler)
+			if !ok {
+				return fieldErr(at(cp, "handler"), "sceneformat: connection %d built-in target %q declares no handler %q (it has: %s)", i, GameTargetID, c.Handler, builtinGameHandlerNames())
+			}
+			if _, _, badArg, badMsg := checkBuiltinArgs(def, nil, c.Args, layers, nil, nil, nil); badMsg != "" {
+				if badArg != "" {
+					return fieldErr(at(cp, "args", badArg), "sceneformat: connection %d argument %q: %s", i, badArg, badMsg)
+				}
+				return fieldErr(at(cp, "args"), "sceneformat: connection %d: %s", i, badMsg)
+			}
+		} else if comp, hName, qualified := strings.Cut(c.Handler, "."); qualified && comp == SceneHandlerSet {
+			var dst *ObjectDoc
+			if objects != nil {
+				dst = objects[c.To]
+			}
+			if !hasComponent(dst, SceneHandlerSet) {
+				def, ok := lookupBuiltinSceneHandler(hName)
+				if !ok {
+					return fieldErr(at(cp, "handler"), "sceneformat: connection %d built-in %q handler set declares no handler %q (it has: %s)", i, SceneHandlerSet, hName, builtinSceneHandlerNames())
+				}
+				if _, _, badArg, badMsg := checkBuiltinArgs(def, dst, c.Args, layers, nil, nil, nil); badMsg != "" {
+					if badArg != "" {
+						return fieldErr(at(cp, "args", badArg), "sceneformat: connection %d argument %q: %s", i, badArg, badMsg)
+					}
+					return fieldErr(at(cp, "args"), "sceneformat: connection %d: %s", i, badMsg)
+				}
+			}
+		}
+		key := connDedupKey(c.From, c.Event, c.To, c.Handler, c.Args, c.When)
 		if j, dup := seen[key]; dup {
 			return fieldErr(cp, "sceneformat: connection %d repeats connection %d", i, j)
 		}

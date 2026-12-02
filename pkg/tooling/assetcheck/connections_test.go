@@ -406,3 +406,93 @@ connections:
 		t.Fatalf("standalone missing-from connection = %+v, want Object=%q", r.Problems, "door")
 	}
 }
+
+func TestCheckSceneRulesAndVarsValidation(t *testing.T) {
+	varsYAML := `version: 1
+vars:
+  - name: score
+    kind: int
+    default: 0
+  - name: has_key
+    kind: bool
+    default: false
+`
+	validScene := `version: 1
+layers:
+  - name: world
+    objects:
+      - id: coin
+        components:
+          trigger2d:
+            height: 16
+            shape: box
+            version: 1
+            width: 16
+connections:
+  - from: coin
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: score
+      value: "score + 10"
+    when: has_key
+  - from: coin
+    event: trigger2d.enter
+    to: coin
+    handler: scene.destroy
+`
+	fsys := fstest.MapFS{
+		"vars.yaml":               &fstest.MapFile{Data: []byte(varsYAML)},
+		"scenes/level.scene.yaml": &fstest.MapFile{Data: []byte(validScene)},
+	}
+	reg := sceneformat.PhysicsComponentRegistry()
+	if r, err := assetcheck.CheckWith(fsys, assetcheck.Options{Components: reg}); err != nil || len(r.Problems) != 0 {
+		t.Fatalf("valid scene rules with registry: err=%v problems:\n%s", err, problems(r))
+	}
+	// Also passes without a component registry (e.g. plain `game check` on a no-Go project).
+	if r, err := assetcheck.Check(fsys); err != nil || len(r.Problems) != 0 {
+		t.Fatalf("valid scene rules without registry: err=%v problems:\n%s", err, problems(r))
+	}
+
+	// Misspelled variable in `when` fails both with and without a component registry, naming file & line.
+	badWhen := strings.Replace(validScene, "when: has_key", "when: has_kye", 1)
+	fsys["scenes/level.scene.yaml"].Data = []byte(badWhen)
+	for _, withReg := range []bool{false, true} {
+		var r *assetcheck.Report
+		var err error
+		if withReg {
+			r, err = assetcheck.CheckWith(fsys, assetcheck.Options{Components: reg})
+		} else {
+			r, err = assetcheck.Check(fsys)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Problems) != 1 || r.Problems[0].Line != lineOf(t, badWhen, "when: has_kye") || !strings.Contains(r.Problems[0].Message, "has_kye") {
+			t.Fatalf("withReg=%v bad when problems:\n%s", withReg, problems(r))
+		}
+	}
+
+	// Misspelled variable in expression arg fails at the arg line.
+	badExpr := strings.Replace(validScene, `value: "score + 10"`, `value: "scroe + 10"`, 1)
+	fsys["scenes/level.scene.yaml"].Data = []byte(badExpr)
+	r, err := assetcheck.CheckWith(fsys, assetcheck.Options{Components: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Problems) != 1 || r.Problems[0].Line != lineOf(t, badExpr, `value: "scroe + 10"`) || !strings.Contains(r.Problems[0].Message, "scroe") {
+		t.Fatalf("bad expr arg problems:\n%s", problems(r))
+	}
+
+	// Unknown built-in game handler fails immediately.
+	badGameHandler := strings.Replace(validScene, "handler: vars.add", "handler: vars.typo", 1)
+	fsys["scenes/level.scene.yaml"].Data = []byte(badGameHandler)
+	r, err = assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Message, `built-in target "game" declares no handler "vars.typo"`) {
+		t.Fatalf("bad game handler problems:\n%s", problems(r))
+	}
+}

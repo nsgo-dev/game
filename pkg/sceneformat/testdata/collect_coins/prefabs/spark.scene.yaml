@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: Coin Spark
+layers:
+  - name: fx
+    objects:
+      - id: spark
+        components:
+          fade:
+            autostart: true
+            destroy: true
+            fadeIn: 0
+            fadeOut: 0.25
+            version: 1
+            wait: 0.1

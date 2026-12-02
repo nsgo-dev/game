@@ -595,8 +595,10 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 			if bo := localObjs[b.source.ID]; bo != nil {
 				b.source = bo.Doc
 			}
-			if bo := localObjs[b.target.ID]; bo != nil {
-				b.target = bo.Doc
+			if b.target != nil {
+				if bo := localObjs[b.target.ID]; bo != nil {
+					b.target = bo.Doc
+				}
 			}
 		}
 		opts.Signals.commitAdd(sigPlan, spawned)
@@ -1322,10 +1324,13 @@ func buildPrefixedInstanceDoc(doc *SceneDoc, prefix string, x, y float32, origID
 	})
 	var conns []ConnectionDoc
 	if len(doc.Connections) > 0 {
+		_, hasOrigGame := origSet[GameTargetID]
 		conns = cloneConnections(doc.Connections)
 		for i := range conns {
 			conns[i].From = prefix + "/" + conns[i].From
-			conns[i].To = prefix + "/" + conns[i].To
+			if conns[i].To != GameTargetID || hasOrigGame {
+				conns[i].To = prefix + "/" + conns[i].To
+			}
 		}
 	}
 	root := ObjectDoc{
@@ -1783,15 +1788,19 @@ type poolNodeTemplate struct {
 }
 
 type poolConnTemplate struct {
-	srcIdx int // index into nodes
-	dstIdx int // index into nodes
-	doc    ConnectionDoc
-	ev     memberRef
-	hm     memberRef
-	fn     HandlerFunc
-	args   map[string]any
-	once   bool
-	when   *whenExpr
+	srcIdx    int // index into nodes
+	dstIdx    int // index into nodes, or -1 for built-in "game" target
+	targetID  string
+	doc       ConnectionDoc
+	ev        memberRef
+	hm        memberRef
+	fn        HandlerFunc
+	builtinFn builtinHandlerFunc
+	args      map[string]any
+	argExprs  map[string]*argExpr
+	once      bool
+	when      *whenExpr
+	dedupKey  string
 }
 
 type instancePoolSlot struct {
@@ -2016,24 +2025,33 @@ func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts
 		for i := 1; i < len(p.nodes); i++ {
 			byOrig[p.nodes[i].origID] = &p.nodes[i].template
 		}
+		vs := makeVarSchema(opts.Signals.rules.Vars, opts.Signals.varsDoc)
 		bs, err := bindConnectionSlice(resolved.Connections, func(id string) (*ObjectDoc, bool) {
 			o, ok := byOrig[id]
 			return o, ok
-		}, opts.Signals.reg, nil, true)
+		}, opts.Signals.reg, nil, true, opts.Signals.layerNames, vs, opts.Signals.rules.Funcs)
 		if err != nil {
 			return nil, err
 		}
 		for i, b := range bs {
+			dstIdx := -1
+			if b.target != nil {
+				dstIdx = origToIdx[b.target.ID]
+			}
 			p.conns = append(p.conns, poolConnTemplate{
-				srcIdx: origToIdx[b.source.ID],
-				dstIdx: origToIdx[b.target.ID],
-				doc:    resolved.Connections[i],
-				ev:     b.event,
-				hm:     b.handler,
-				fn:     b.fn,
-				args:   b.args,
-				once:   b.once,
-				when:   b.when,
+				srcIdx:    origToIdx[b.source.ID],
+				dstIdx:    dstIdx,
+				targetID:  b.targetID,
+				doc:       resolved.Connections[i],
+				ev:        b.event,
+				hm:        b.handler,
+				fn:        b.fn,
+				builtinFn: b.builtinFn,
+				args:      b.args,
+				argExprs:  b.argExprs,
+				once:      b.once,
+				when:      b.when,
+				dedupKey:  b.dedupKey,
 			})
 		}
 	}
@@ -2371,16 +2389,24 @@ func (p *InstancePool) newSlot() *instancePoolSlot {
 		for i, ct := range p.conns {
 			cd := ct.doc
 			cd.From = slot.ids[ct.srcIdx]
-			cd.To = slot.ids[ct.dstIdx]
+			targetID := ct.targetID
+			if ct.dstIdx >= 0 {
+				cd.To = slot.ids[ct.dstIdx]
+				targetID = cd.To
+			}
 			slot.conns[i] = cd
 			slot.bindings[i] = &binding{
-				index:   i,
-				event:   ct.ev,
-				handler: ct.hm,
-				fn:      ct.fn,
-				args:    ct.args,
-				once:    ct.once,
-				when:    ct.when,
+				index:     i,
+				targetID:  targetID,
+				event:     ct.ev,
+				handler:   ct.hm,
+				fn:        ct.fn,
+				builtinFn: ct.builtinFn,
+				args:      ct.args,
+				argExprs:  ct.argExprs,
+				once:      ct.once,
+				when:      ct.when,
+				dedupKey:  connDedupKey(cd.From, ct.ev.key(), cd.To, ct.hm.key(), cd.Args, cd.When),
 			}
 		}
 	}
@@ -2661,7 +2687,11 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 	if p.signals != nil {
 		for i, ct := range p.conns {
 			slot.bindings[i].source = slot.allDocs[ct.srcIdx]
-			slot.bindings[i].target = slot.allDocs[ct.dstIdx]
+			if ct.dstIdx >= 0 {
+				slot.bindings[i].target = slot.allDocs[ct.dstIdx]
+			} else {
+				slot.bindings[i].target = nil
+			}
 		}
 		ti := 0
 		for i := 1; i < nNodes; i++ {

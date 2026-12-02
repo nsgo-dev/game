@@ -2592,6 +2592,7 @@ strings:
   inspector.zOrder: Z order
   inspector.zoom: Zoom
   inspectorConn.args: Args
+  inspectorConn.builtinTarget: Built-in
   inspectorConn.connect: Connect
   inspectorConn.connectEvent: Connect {event}
   inspectorConn.editTitle: Edit connection
@@ -2614,6 +2615,9 @@ strings:
   inspectorConn.pickTargetLabel: Pick target from viewport or scene tree
   inspectorConn.pickTargetTip: Pick target object from viewport or scene tree
   inspectorConn.target: Target
+  inspectorConn.when: When
+  inspectorConn.whenPlaceholder: score >= 10
+  inspectorConn.whenTip: Optional condition expression; the handler runs only while it evaluates to true
   inspectorEditExtra.atlas: Atlas
   inspectorEditExtra.editEmitter: Edit Emitter
   inspectorEditExtra.emitter: Emitter

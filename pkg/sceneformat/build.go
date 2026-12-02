@@ -190,6 +190,8 @@ type BuiltScene struct {
 	occluderOwner    []string
 	lights2DSpare    *lights2d.Scene
 	entityByObj      map[string]entities.Entity
+	// resolver is the AssetResolver Build received; scene rules' built-in handlers resolve assets through it.
+	resolver AssetResolver
 
 	// Scene tile runtime instancing and SetTile synchronization state.
 	sceneTileResolver  AssetResolver
@@ -198,6 +200,14 @@ type BuiltScene struct {
 	pendingSceneTiles  []pendingSceneTile
 	lastSceneTileErr   error
 }
+
+// BuiltSceneProvider may be implemented by Call.Context (as *BuiltScene does) to supply the live *BuiltScene acted on by built-in "scene" connection handlers (scene.destroy, scene.spawn, scene.set, scene.show, scene.hide).
+type BuiltSceneProvider interface {
+	BuiltScene() *BuiltScene
+}
+
+// BuiltScene returns s, implementing BuiltSceneProvider.
+func (s *BuiltScene) BuiltScene() *BuiltScene { return s }
 
 // SetAnimator attaches ctrl as the runtime AnimatorController for objectID on this built scene (passing nil removes it).
 // BuiltScene implements AnimatorProvider, so passing a BuiltScene as Call.Context to Connect lets the built-in "animator" component's setState and trigger handlers drive any animator registered here.
@@ -328,7 +338,7 @@ type BuiltObject struct {
 	Children []*BuiltObject
 	// World is the object's transform composed with its ancestors', mapping its local space to its layer's space (World = Parent.World * local).
 	World math2d.Affine
-	// WorldAlpha is the object's alpha multiplied by every ancestor's.
+	// WorldAlpha is the object's alpha multiplied by every ancestor's, or 0 while Hidden (or an ancestor is Hidden).
 	WorldAlpha float32
 	// WorldModulate is the object's composed RGBA modulate color for its own drawables (parent inherited modulate * Doc.Modulate * Doc.SelfModulate); opaque white when untinted.
 	WorldModulate core.Color
@@ -336,10 +346,13 @@ type BuiltObject struct {
 	WorldVisible bool
 	// VisibilityLayers is the 32-bit visibility bitmask resolved from Doc.VisibilityLayers; 0 matches every cull mask.
 	VisibilityLayers uint32
+	// Hidden suppresses rendering of this object (and its descendants) without modifying Doc.Alpha; toggled by the built-in scene.hide and scene.show handlers or set directly before calling Sync.
+	Hidden bool
 
 	syncLocalMat      func()
 	inheritedModulate core.Color
 	hasInheritedMod   bool
+	worldHidden       bool
 	emitterBaseRot    float32
 	emitterZ          int
 	freed             bool
@@ -384,6 +397,7 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 		Modulate:          opaqueWhite,
 		Objects:           make(map[string]*BuiltObject),
 		visTable:          visTable,
+		resolver:          resolver,
 		sceneTileResolver: resolver,
 	}
 	if doc.Modulate != "" {
@@ -1221,13 +1235,18 @@ func (bo *BuiltObject) computeAppearance(parent *BuiltObject, od *ObjectDoc, vis
 		}
 		parentVisible = parent.WorldVisible
 	}
-	bo.WorldAlpha = parentAlpha * od.EffectiveAlpha()
+	bo.worldHidden = bo.Hidden || (parent != nil && parent.worldHidden)
+	if bo.worldHidden {
+		bo.WorldAlpha = 0
+	} else {
+		bo.WorldAlpha = parentAlpha * od.EffectiveAlpha()
+	}
 	ownMod := parseColorOrWhite(od.Modulate)
 	ownSelf := parseColorOrWhite(od.SelfModulate)
 	bo.inheritedModulate = multiplyColor(parentMod, ownMod)
 	bo.hasInheritedMod = true
 	bo.WorldModulate = multiplyColor(bo.inheritedModulate, ownSelf)
-	bo.WorldVisible = parentVisible && od.IsVisible()
+	bo.WorldVisible = parentVisible && od.IsVisible() && !bo.worldHidden
 	if visTable != nil {
 		if len(od.VisibilityLayers) > 0 {
 			mask, err := visTable.Mask(od.VisibilityLayers...)

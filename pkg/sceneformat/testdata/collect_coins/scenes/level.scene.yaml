@@ -1,0 +1,238 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: Collect the Coins
+virtualWidth: 320
+virtualHeight: 180
+backgroundColor: '#182032'
+layers:
+  - name: world
+    objects:
+      - id: player
+        x: 32
+        "y": 90
+        components:
+          body2d:
+            kind: kinematic
+            version: 1
+            vx: 120
+          collider2d:
+            height: 16
+            shape: box
+            version: 1
+            width: 16
+      - id: coin_1
+        x: 80
+        "y": 90
+        components:
+          sine:
+            magnitude: 4
+            period: 1.5
+            property: "y"
+            version: 1
+            wave: sine
+          trigger2d:
+            height: 20
+            shape: box
+            version: 1
+            width: 20
+      - id: coin_2
+        x: 140
+        "y": 90
+        components:
+          sine:
+            magnitude: 4
+            period: 1.5
+            property: "y"
+            version: 1
+            wave: sine
+          trigger2d:
+            height: 20
+            shape: box
+            version: 1
+            width: 20
+      - id: coin_3
+        x: 200
+        "y": 90
+        components:
+          sine:
+            magnitude: 4
+            period: 1.5
+            property: "y"
+            version: 1
+            wave: sine
+          trigger2d:
+            height: 20
+            shape: box
+            version: 1
+            width: 20
+      - id: gate
+        x: 260
+        "y": 90
+connections:
+  - from: coin_1
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: score
+      value: 'bonus_active ? 20 : 10'
+    when: event.other == "player"
+  - from: coin_1
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: coins_left
+      value: -1
+    when: event.other == "player"
+  - from: coin_1
+    event: trigger2d.enter
+    to: game
+    handler: vars.set
+    args:
+      name: bonus_active
+      value: true
+    when: event.other == "player"
+  - from: coin_1
+    event: trigger2d.enter
+    to: game
+    handler: sound.play
+    args:
+      path: sfx/coin.wav
+    when: event.other == "player"
+  - from: coin_1
+    event: trigger2d.enter
+    to: coin_1
+    handler: scene.spawn
+    args:
+      layer: world
+      offsetY: -4
+      path: prefabs/spark.scene.yaml
+    when: event.other == "player"
+  - from: coin_1
+    event: trigger2d.enter
+    to: coin_1
+    handler: scene.destroy
+    when: event.other == "player"
+  - from: coin_1
+    event: trigger2d.enter
+    to: player
+    handler: scene.emit
+    args:
+      event: coin_collected
+    when: event.other == "player"
+  - from: coin_2
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: score
+      value: 'bonus_active ? 20 : 10'
+    when: event.other == "player"
+  - from: coin_2
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: coins_left
+      value: -1
+    when: event.other == "player"
+  - from: coin_2
+    event: trigger2d.enter
+    to: game
+    handler: sound.play
+    args:
+      path: sfx/coin.wav
+    when: event.other == "player"
+  - from: coin_2
+    event: trigger2d.enter
+    to: coin_2
+    handler: scene.spawn
+    args:
+      layer: world
+      offsetY: -4
+      path: prefabs/spark.scene.yaml
+    when: event.other == "player"
+  - from: coin_2
+    event: trigger2d.enter
+    to: coin_2
+    handler: scene.destroy
+    when: event.other == "player"
+  - from: coin_2
+    event: trigger2d.enter
+    to: player
+    handler: scene.emit
+    args:
+      event: coin_collected
+    when: event.other == "player"
+  - from: coin_3
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: score
+      value: 'bonus_active ? 20 : 10'
+    when: event.other == "player"
+  - from: coin_3
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: coins_left
+      value: -1
+    when: event.other == "player"
+  - from: coin_3
+    event: trigger2d.enter
+    to: game
+    handler: sound.play
+    args:
+      path: sfx/coin.wav
+    when: event.other == "player"
+  - from: coin_3
+    event: trigger2d.enter
+    to: coin_3
+    handler: scene.spawn
+    args:
+      layer: world
+      offsetY: -4
+      path: prefabs/spark.scene.yaml
+    when: event.other == "player"
+  - from: coin_3
+    event: trigger2d.enter
+    to: coin_3
+    handler: scene.destroy
+    when: event.other == "player"
+  - from: coin_3
+    event: trigger2d.enter
+    to: player
+    handler: scene.emit
+    args:
+      event: coin_collected
+    when: event.other == "player"
+  - from: player
+    event: scene.coin_collected
+    to: game
+    handler: save.slot
+    args:
+      name: autosave
+    when: coins_left == 1
+  - from: player
+    event: scene.coin_collected
+    to: gate
+    handler: scene.hide
+    when: coins_left == 0
+  - from: player
+    event: scene.coin_collected
+    to: game
+    handler: sound.play
+    args:
+      path: sfx/win.wav
+    when: coins_left == 0
+  - from: player
+    event: scene.coin_collected
+    to: game
+    handler: scene.change
+    args:
+      path: scenes/win.scene.yaml
+      transition: fade
+    when: coins_left == 0

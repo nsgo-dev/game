@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/vars.v1.json
+version: 1
+vars:
+  - name: score
+    kind: int
+    default: 0
+    min: 0
+    doc: Player score earned by collecting coins.
+  - name: coins_left
+    kind: int
+    default: 3
+    min: 0
+    doc: Remaining coins in the level.
+  - name: bonus_active
+    kind: bool
+    default: false
+    doc: Doubles coin points after the first pickup.

@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/internal/yamlzero"
+	"github.com/nsgo-dev/game/pkg/expr"
+	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -119,21 +121,21 @@ type SceneDoc struct {
 	Connections []ConnectionDoc `yaml:"connections,omitempty"`
 }
 
-// ConnectionDoc connects an event that one object emits to a handler of another object, or of the same one (SceneDoc.Connections). Signals.Emit calls the handler each time the object emits the event.
+// ConnectionDoc connects an event that one object emits to a handler of another object, of the same object, or of the built-in "game" target (SceneDoc.Connections). Signals.Emit calls the handler each time the object emits the event.
 type ConnectionDoc struct {
 	// From is the ID of the object that emits the event. In a scene that instances or inherits other scene files it may name their objects, such as "door_1/button".
 	From string `yaml:"from" schema:"required,minLength=1"`
-	// Event names an event a registered component type of From's object declares (ComponentType.Events), such as "pressed", or "button.pressed" to say which component when several of the object's components declare it.
+	// Event names an event a registered component type of From's object declares (ComponentType.Events), such as "pressed" or "button.pressed", or a custom scene event "scene.<name>" emitted by scene.emit.
 	Event string `yaml:"event" schema:"required,minLength=1"`
-	// To is the ID of the object whose handler runs.
+	// To is the ID of the object whose handler runs, or "game" for the built-in game target (vars.set, vars.add, sound.play, scene.change, save.slot).
 	To string `yaml:"to" schema:"required,minLength=1"`
-	// Handler names a handler a registered component type of To's object declares (ComponentType.Handlers), such as "open", or "door.open" to say which component.
+	// Handler names a handler a registered component type of To's object declares (ComponentType.Handlers), such as "open" or "door.open", a built-in scene handler on any object (scene.destroy, scene.spawn, scene.set, scene.show, scene.hide, scene.emit), or a built-in game handler when To is "game".
 	Handler string `yaml:"handler" schema:"required,minLength=1"`
-	// Args are values for the handler's params by name; a param left out takes its default. Each is a bool, a number or a string.
+	// Args are values for the handler's params by name; a param left out takes its default. Each is a bool, a number, a string, or a pkg/expr expression string (such as "score * 2") evaluated against flow variables and event context.
 	Args map[string]any `yaml:"args,omitempty"`
 	// Once disconnects the connection after the first time the event fires.
 	Once bool `yaml:"once,omitempty"`
-	// When is a condition the handler runs only while it holds, such as "score >= 10" or "has_key", read from the values Signals.SetRuleContext gives (EvaluateWhen describes the syntax). Empty means always. A once connection whose condition is false stays connected. Validate refuses an expression it cannot parse.
+	// When is an optional pkg/expr boolean condition the handler runs only while it holds, such as "score >= 10" or "has_item(\"key\")", evaluated against Signals.SetRuleContext / flow.Vars and event context. Empty means always. A once connection whose condition is false stays connected. Validate refuses an expression it cannot parse.
 	When string `yaml:"when,omitempty"`
 }
 
@@ -1360,11 +1362,15 @@ type ParseOptions struct {
 	PhysicsLayers *PhysicsLayerTable
 	// VisibilityLayers, when non-nil, validates every named visibility layer in layers, layerOverrides, objects, and overrides against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
 	VisibilityLayers *VisibilityLayerTable
+	// Vars, when non-nil, type-checks connection When conditions, expression-valued Args, and built-in game vars.set/vars.add handlers against the declared variables in Vars, reporting unknown names or type mismatches as a *ConnectionError carrying File, Line and Column.
+	Vars *flow.VarsDoc
+	// Funcs supplies optional custom function signatures (such as has_item) accepted when type-checking connection When conditions and expression-valued Args against Vars.
+	Funcs map[string]expr.Func
 }
 
 // ParseWith is Parse with a source name for errors and an optional component registry. Defaults of unset component fields are not written into the document, so saving it again changes nothing; read them with ComponentRegistry.Resolve.
 func ParseWith(data []byte, opts ParseOptions) (*SceneDoc, error) {
-	doc, err := parse(data, opts.Components, opts.PhysicsLayers, opts.VisibilityLayers)
+	doc, err := parse(data, opts.Components, opts.PhysicsLayers, opts.VisibilityLayers, opts.Vars, opts.Funcs)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {
@@ -1441,7 +1447,7 @@ func fieldPath(data []byte, steps []string) string {
 	return loaderr.Path(parts...)
 }
 
-func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable, visLayers *VisibilityLayerTable) (*SceneDoc, error) {
+func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable, visLayers *VisibilityLayerTable, vars *flow.VarsDoc, funcs map[string]expr.Func) (*SceneDoc, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, fmt.Errorf("sceneformat: empty scene document")
 	}
@@ -1487,10 +1493,17 @@ func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable, visLa
 		}
 		// The objects of instanced and inherited scenes are not in this file, so their connections are checked once Resolve has merged them (Connect, ValidateConnections).
 		if !doc.RefersToScenes() {
-			if _, err := bindConnections(&doc, reg); err != nil {
+			if _, err := bindConnectionsWith(&doc, reg, ConnectOptions{VarsDoc: vars, Funcs: funcs}); err != nil {
 				locateConnectionError(&root, err)
 				return nil, err
 			}
+		}
+	} else if vars != nil && !doc.RefersToScenes() {
+		if err := validateConnectionRules(&doc, vars, funcs); err != nil {
+			if errRoot := loadRoot(); errRoot == nil {
+				locateConnectionError(&root, err)
+			}
+			return nil, err
 		}
 	}
 	if layers != nil {

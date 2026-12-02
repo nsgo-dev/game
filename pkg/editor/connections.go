@@ -73,31 +73,59 @@ func (e *Editor) ObjectEvents(objectID string) []ObjectEvent {
 	return out
 }
 
-// ObjectHandlers returns the handlers declared by objectID's registered components, ordered by component name ascending and then each component type's Handlers order. It returns nil when no component registry is set or objectID is not found.
+// ObjectHandlers returns the handlers declared by objectID's registered components (ordered by component name ascending and then each component type's Handlers order) followed by the built-in scene.* handlers available on every scene object. When objectID is sceneformat.GameTargetID ("game") and no scene object has that ID, it returns the built-in game target handlers (vars.set, vars.add, sound.play, scene.change, save.slot).
 func (e *Editor) ObjectHandlers(objectID string) []ObjectHandler {
-	if e == nil || e.components == nil || objectID == "" {
+	if e == nil || objectID == "" {
 		return nil
 	}
 	obj := e.findObjectForConnection(objectID)
-	if obj == nil || len(obj.Components) == 0 {
+	if obj == nil {
+		if objectID == sceneformat.GameTargetID {
+			var out []ObjectHandler
+			for _, grp := range sceneformat.BuiltinGameHandlerGroups() {
+				for _, h := range grp.Handlers {
+					out = append(out, ObjectHandler{
+						Component: grp.Name,
+						Handler:   h,
+						Ref:       grp.Name + "." + h.Name,
+					})
+				}
+			}
+			return out
+		}
 		return nil
 	}
-	compNames := slices.Sorted(maps.Keys(obj.Components))
-	counts := make(map[string]int)
 	var out []ObjectHandler
-	for _, comp := range compNames {
-		t, ok := e.components.Lookup(comp)
-		if !ok {
-			continue
+	hasSceneComp := false
+	if obj.Components != nil {
+		_, hasSceneComp = obj.Components[sceneformat.SceneHandlerSet]
+	}
+	if e.components != nil && len(obj.Components) > 0 {
+		compNames := slices.Sorted(maps.Keys(obj.Components))
+		counts := make(map[string]int)
+		for _, comp := range compNames {
+			t, ok := e.components.Lookup(comp)
+			if !ok {
+				continue
+			}
+			for _, h := range t.Handlers {
+				counts[h.Name]++
+				out = append(out, ObjectHandler{Component: comp, Handler: h, Ref: h.Name})
+			}
 		}
-		for _, h := range t.Handlers {
-			counts[h.Name]++
-			out = append(out, ObjectHandler{Component: comp, Handler: h, Ref: h.Name})
+		for i := range out {
+			if counts[out[i].Handler.Name] > 1 {
+				out[i].Ref = out[i].Component + "." + out[i].Handler.Name
+			}
 		}
 	}
-	for i := range out {
-		if counts[out[i].Handler.Name] > 1 {
-			out[i].Ref = out[i].Component + "." + out[i].Handler.Name
+	if !hasSceneComp {
+		for _, h := range sceneformat.BuiltinSceneHandlers() {
+			out = append(out, ObjectHandler{
+				Component: sceneformat.SceneHandlerSet,
+				Handler:   h,
+				Ref:       sceneformat.SceneHandlerSet + "." + h.Name,
+			})
 		}
 	}
 	return out
@@ -232,6 +260,9 @@ func (e *Editor) jumpToConnectionObject(id string) bool {
 	if e.SelectObject(id) {
 		return true
 	}
+	if id == sceneformat.GameTargetID {
+		return false
+	}
 	// An instanced scene object such as "door_1/door" is not directly in e.Doc; walk up slash prefixes to select its owning instance.
 	cur := id
 	for {
@@ -308,9 +339,9 @@ func (e *Editor) findObjectForConnection(id string) *sceneformat.ObjectDoc {
 	return nil
 }
 
-// resolveObjectHandler resolves handlerRef (bare or "component.name") against objectID's registered components, returning the matching Handler and true when it binds unambiguously.
+// resolveObjectHandler resolves handlerRef (bare or "component.name") against objectID's registered components and built-in scene/game handlers, returning the matching Handler and true when it binds unambiguously.
 func (e *Editor) resolveObjectHandler(objectID, handlerRef string) (sceneformat.Handler, bool) {
-	if e == nil || e.components == nil || objectID == "" || handlerRef == "" {
+	if e == nil || objectID == "" || handlerRef == "" {
 		return sceneformat.Handler{}, false
 	}
 	handlers := e.ObjectHandlers(objectID)
@@ -322,8 +353,15 @@ func (e *Editor) resolveObjectHandler(objectID, handlerRef string) (sceneformat.
 		}
 		return sceneformat.Handler{}, false
 	}
+	// Bare names bind only to registered component handlers (built-in scene.* and game handlers require qualification).
 	var found *sceneformat.Handler
 	for i := range handlers {
+		if handlers[i].Ref != handlers[i].Handler.Name && handlers[i].Component == sceneformat.SceneHandlerSet {
+			continue
+		}
+		if objectID == sceneformat.GameTargetID && e.findObjectForConnection(objectID) == nil {
+			continue
+		}
 		if handlers[i].Handler.Name == handlerRef {
 			if found != nil {
 				return sceneformat.Handler{}, false

@@ -2592,6 +2592,7 @@ strings:
   inspector.zOrder: Z 顺序
   inspector.zoom: 缩放
   inspectorConn.args: 参数
+  inspectorConn.builtinTarget: 内置
   inspectorConn.connect: 连接
   inspectorConn.connectEvent: 连接 {event}
   inspectorConn.editTitle: 编辑连接
@@ -2614,6 +2615,9 @@ strings:
   inspectorConn.pickTargetLabel: 从视口或场景树拾取目标
   inspectorConn.pickTargetTip: 从视口或场景树拾取目标对象
   inspectorConn.target: 目标
+  inspectorConn.when: 条件
+  inspectorConn.whenPlaceholder: score >= 10
+  inspectorConn.whenTip: 可选条件表达式；仅当条件求值为真时才执行处理器
   inspectorEditExtra.atlas: 图集
   inspectorEditExtra.editEmitter: 编辑发射器
   inspectorEditExtra.emitter: 发射器

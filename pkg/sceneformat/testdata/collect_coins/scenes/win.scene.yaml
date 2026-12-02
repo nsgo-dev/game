@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v1.json
+version: 1
+name: You Win
+virtualWidth: 320
+virtualHeight: 180
+backgroundColor: '#14241a'
+layers:
+  - name: world
+    objects:
+      - id: banner
+        x: 160
+        "y": 90

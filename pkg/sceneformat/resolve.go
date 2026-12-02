@@ -373,13 +373,18 @@ func (r *sceneResolver) expandObject(o *ObjectDoc, objPath []string, conns *[]Co
 				ov.applyTo(t)
 			}
 		}
+		instIDs := make(map[string]struct{}, n)
 		WalkObjects(kids, func(c, _ *ObjectDoc) bool {
+			instIDs[c.ID] = struct{}{}
 			c.ID = o.ID + "/" + c.ID
 			return true
 		})
+		_, hasGameObj := instIDs[GameTargetID]
 		for _, c := range cloneConnections(inst.Connections) {
 			c.From = o.ID + "/" + c.From
-			c.To = o.ID + "/" + c.To
+			if c.To != GameTargetID || hasGameObj {
+				c.To = o.ID + "/" + c.To
+			}
 			*conns = append(*conns, c)
 		}
 	}

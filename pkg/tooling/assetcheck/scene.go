@@ -84,10 +84,14 @@ func (c *checker) checkScene(p string) {
 		s.objects(l.Objects, "layers", li, "objects")
 	}
 	ownLocalWarn, ownDirWarn := s.checkSceneLights(doc)
+	var varsDoc *flow.VarsDoc
+	if pv := c.varsByRoot[s.project]; pv != nil {
+		varsDoc = pv.doc
+	}
 	registry := c.components
-	if registry != nil {
-		// Parse has accepted the file, so what the registry adds can only be a component or connection error, which names its line. Its connections are not checked against components that break their types.
-		if _, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{Components: registry}); err != nil {
+	if registry != nil || varsDoc != nil {
+		// Parse has accepted the file, so what the registry or vars add can only be a component or connection error, which names its line. Its connections are not checked against components that break their types.
+		if _, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{Components: registry, Vars: varsDoc}); err != nil {
 			s.located(err)
 			registry = nil
 		}
@@ -98,7 +102,7 @@ func (c *checker) checkScene(p string) {
 		}
 	}
 	if doc.RefersToScenes() {
-		s.sceneRefs(doc, registry, ownLocalWarn, ownDirWarn)
+		s.sceneRefs(doc, registry, varsDoc, ownLocalWarn, ownDirWarn)
 	} else {
 		s.checkSceneLightmapSidecar(doc)
 	}
@@ -149,7 +153,7 @@ func connectionErrorObject(ce *sceneformat.ConnectionError) string {
 	}
 	switch ce.Field {
 	case "handler", "args":
-		if ce.To != "" {
+		if ce.To != "" && ce.To != sceneformat.GameTargetID {
 			return ce.To
 		}
 		return ce.From
@@ -182,7 +186,7 @@ func connectionErrorObject(ce *sceneformat.ConnectionError) string {
 }
 
 // sceneRefs checks doc, a scene that instances or inherits other scenes: that it resolves, that its own connections name objects of the resolved scene and, given component types reg, that the components its overrides change keep their types and that every connection of the resolved scene, its own and those the scenes it instances and inherits bring, names events, handlers and arguments its objects declare. A fault a scene brings unchanged from a file it instances or inherits is reported on that file, which is checked on its own; one this scene's overrides cause is reported at the override, so each fault is reported once.
-func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.ComponentRegistry, ownLocalWarn, ownDirWarn bool) {
+func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.ComponentRegistry, varsDoc *flow.VarsDoc, ownLocalWarn, ownDirWarn bool) {
 	projectFS := s.fsys
 	if s.project != "." {
 		sub, err := fs.Sub(s.fsys, s.project)
@@ -242,6 +246,9 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 	missing := false
 	for i, c := range conns {
 		for _, end := range []struct{ field, id, other string }{{"from", c.From, c.To}, {"to", c.To, c.From}} {
+			if end.field == "to" && end.id == sceneformat.GameTargetID {
+				continue
+			}
 			if byID[end.id] == nil {
 				missing = true
 				line, col := s.pos("connections", strconv.Itoa(i), end.field)
@@ -253,36 +260,38 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 			}
 		}
 	}
-	if missing || reg == nil {
+	if missing || (reg == nil && varsDoc == nil) {
 		return
 	}
-	for _, ov := range overrides {
-		o := byID[ov.id]
-		if o == nil {
-			continue // Resolve refuses an override that names no object.
-		}
-		for _, name := range slices.Sorted(maps.Keys(ov.components)) {
-			err := reg.CheckComponent(name, o.Components[name])
-			if err == nil {
-				continue
+	if reg != nil {
+		for _, ov := range overrides {
+			o := byID[ov.id]
+			if o == nil {
+				continue // Resolve refuses an override that names no object.
 			}
-			ce, ok := errors.AsType[*sceneformat.ComponentError](err)
-			if !ok {
-				line, col := s.pos(append(slices.Clip(ov.steps), "components", name)...)
-				s.problemOnObject(s.path, line, col, ov.id, "sceneformat: object %q component %q: %v", ov.id, name, err)
-				continue
+			for _, name := range slices.Sorted(maps.Keys(ov.components)) {
+				err := reg.CheckComponent(name, o.Components[name])
+				if err == nil {
+					continue
+				}
+				ce, ok := errors.AsType[*sceneformat.ComponentError](err)
+				if !ok {
+					line, col := s.pos(append(slices.Clip(ov.steps), "components", name)...)
+					s.problemOnObject(s.path, line, col, ov.id, "sceneformat: object %q component %q: %v", ov.id, name, err)
+					continue
+				}
+				e := *ce
+				e.File, e.Line, e.Column, e.Object = "", 0, 0, ov.id
+				line, col := s.pos(append(slices.Clip(ov.steps), "components", name, ce.Field)...)
+				s.problemOnObject(s.path, line, col, ov.id, "%v", &e)
 			}
-			e := *ce
-			e.File, e.Line, e.Column, e.Object = "", 0, 0, ov.id
-			line, col := s.pos(append(slices.Clip(ov.steps), "components", name, ce.Field)...)
-			s.problemOnObject(s.path, line, col, ov.id, "%v", &e)
 		}
 	}
-	s.resolvedConnections(resolved, len(resolved.Connections), conns, overrides, reg)
+	s.resolvedConnections(resolved, len(resolved.Connections), conns, overrides, reg, varsDoc)
 }
 
 // resolvedConnections checks every connection of resolved, a scene that holds merged connections brought by the scenes it instances and inherits followed by own, its own connections, against reg. A fault in an own connection is reported at the line that names it; one in a brought connection only when an override of this scene changes the object at fault, at that override, since the file the connection comes from reports the others.
-func (s *sceneCheck) resolvedConnections(resolved *sceneformat.SceneDoc, merged int, own []sceneformat.ConnectionDoc, overrides []objectOverride, reg *sceneformat.ComponentRegistry) {
+func (s *sceneCheck) resolvedConnections(resolved *sceneformat.SceneDoc, merged int, own []sceneformat.ConnectionDoc, overrides []objectOverride, reg *sceneformat.ComponentRegistry, varsDoc *flow.VarsDoc) {
 	resolved.Connections = append(resolved.Connections, own...)
 	// index maps a connection of resolved.Connections to its index before faulty ones were taken out.
 	index := make([]int, len(resolved.Connections))
@@ -291,7 +300,7 @@ func (s *sceneCheck) resolvedConnections(resolved *sceneformat.SceneDoc, merged 
 	}
 	// Each pass reports the first fault and takes its connection out, so every faulty connection is reported and the others are still checked against each other.
 	for len(resolved.Connections) > 0 {
-		err := sceneformat.ValidateConnections(resolved, reg)
+		err := sceneformat.ValidateConnectionsWith(resolved, reg, sceneformat.ConnectOptions{VarsDoc: varsDoc})
 		if err == nil {
 			return
 		}
