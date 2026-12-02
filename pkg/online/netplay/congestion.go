@@ -318,8 +318,7 @@ type rateController struct {
 
 	rate         float64
 	lossStreak   int
-	recoverySeq  uint32
-	inRecovery   bool
+	recovery     map[Channel]uint32
 	lastLossTime time.Time
 
 	minRTT    time.Duration
@@ -449,7 +448,7 @@ func (c *rateController) inFlightLimit() int64 {
 	return max(12*mtu, bdp)
 }
 
-func (c *rateController) onAcked(now time.Time, ackedWireBytes int64, highestAckedSeq uint32) {
+func (c *rateController) onAcked(now time.Time, ch Channel, ackedWireBytes int64, highestAckedSeq uint32) {
 	if ackedWireBytes <= 0 {
 		return
 	}
@@ -471,8 +470,8 @@ func (c *rateController) onAcked(now time.Time, ackedWireBytes int64, highestAck
 		c.winStart = now
 		c.winBytes = 0
 	}
-	if c.inRecovery && highestAckedSeq >= c.recoverySeq {
-		c.inRecovery = false
+	if recSeq, ok := c.recovery[ch]; ok && highestAckedSeq >= recSeq {
+		delete(c.recovery, ch)
 	}
 	qDelay := c.queueDelay()
 	tDelay := c.targetDelay()
@@ -490,7 +489,7 @@ func (c *rateController) onAcked(now time.Time, ackedWireBytes int64, highestAck
 		}
 		return
 	}
-	if !c.inRecovery {
+	if len(c.recovery) == 0 {
 		c.lossStreak = 0
 		// Ramp at 0.5x acked bytes while the bottleneck queue is empty, and probe gently once queuing delay appears.
 		inc := float64(ackedWireBytes) * 0.5
@@ -501,15 +500,17 @@ func (c *rateController) onAcked(now time.Time, ackedWireBytes int64, highestAck
 	}
 }
 
-func (c *rateController) onLoss(now time.Time, lostSeq, sendSeq uint32, isRTO bool) {
-	if c.inRecovery && lostSeq <= c.recoverySeq {
+func (c *rateController) onLoss(now time.Time, ch Channel, lostSeq, sendSeq uint32, isRTO bool) {
+	if recSeq, ok := c.recovery[ch]; ok && lostSeq <= recSeq {
 		return
 	}
 	if !isRTO && now.Sub(c.lastLossTime) < max(c.srtt, 50*time.Millisecond) {
 		return
 	}
-	c.inRecovery = true
-	c.recoverySeq = sendSeq
+	if c.recovery == nil {
+		c.recovery = make(map[Channel]uint32)
+	}
+	c.recovery[ch] = sendSeq
 	c.lastLossTime = now
 	c.lossStreak++
 	qDelay := c.queueDelay()

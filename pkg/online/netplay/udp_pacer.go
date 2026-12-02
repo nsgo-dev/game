@@ -72,7 +72,7 @@ func decodeUDPPackedPayload(src []byte) (acks []udpPackedAck, items []udpPackedI
 	}
 	itemCount := int(src[off])
 	off++
-	if itemCount*udpPackedItemHeader > len(src)-off {
+	if itemCount == 0 || itemCount*udpPackedItemHeader > len(src)-off {
 		return nil, nil, false
 	}
 	if itemCount > 0 {
@@ -456,11 +456,9 @@ func (st *udpPeerState) pollSend(
 			}
 			if len(items) == 0 {
 				// Trim extra acks if needed so the first reliable item always fits; drop all acks only if MTU cannot fit even one ack alongside it.
+				// When all acks are trimmed, still allow the first queued item to leave as a standalone datagram so a runtime MTU reduction never stalls the stream.
 				for len(acks) > 0 && udpSealedHeader+udpPackedHeaderOverhead+len(acks)*udpPackedAckSize+udpPackedItemHeader+bodyLen > mtu {
 					acks = acks[:len(acks)-1]
-				}
-				if len(acks) == 0 {
-					return udpSealedHeader+bodyLen <= mtu
 				}
 				return true
 			}
@@ -487,7 +485,7 @@ func (st *udpPeerState) pollSend(
 						break
 					}
 					isRTO := !seg.fastDue
-					st.rate.onLoss(now, seg.seq, ln.stream.sendSeq, isRTO)
+					st.rate.onLoss(now, ch, seg.seq, ln.stream.sendSeq, isRTO)
 					seg.fastDue = false
 					seg.fastRetxFence = ln.stream.sendSeq
 					seg.retries++
@@ -617,8 +615,13 @@ func (st *udpPeerState) handlePacked(
 	deliver func(Packet) bool,
 ) (ackRTT time.Duration, hasAckRTT bool) {
 	acks, items, ok := decodeUDPPackedPayload(pt)
-	if !ok {
+	if !ok || len(items) == 0 {
 		return 0, false
+	}
+	for _, it := range items {
+		if it.typ != expectedDataTyp && it.typ != expectedFragTyp && it.typ != expectedRelTyp {
+			return 0, false
+		}
 	}
 	for _, a := range acks {
 		if !cfg.allowsChannel(a.ch) || !a.ch.isReliable() {
@@ -643,7 +646,7 @@ func (st *udpPeerState) handlePacked(
 				}
 			}
 			if res.ackedBytes > 0 && st.paced {
-				st.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+				st.rate.onAcked(now, a.ch, res.ackedBytes, res.highestAcked)
 			}
 		}
 	}

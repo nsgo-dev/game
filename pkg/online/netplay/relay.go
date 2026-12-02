@@ -182,7 +182,7 @@ func decodeRelayPacked(body []byte) (acks []AckHeader, items []relayPackedItem, 
 	}
 	itemCount := int(body[off])
 	off++
-	if itemCount*relayPackedItemOverhead > len(body)-off {
+	if itemCount == 0 || itemCount*relayPackedItemOverhead > len(body)-off {
 		return nil, nil, false
 	}
 	if itemCount > 0 {
@@ -301,6 +301,43 @@ func (rt *RelayTransport) SetCongestionConfig(cfg CongestionConfig) {
 			p.minRTO = udpMinRTO
 			p.ackSlack = udpAckSlack
 		}
+		return
+	}
+	// Drain any queued paced messages immediately so disabling pacing never strands them or reorders future sends.
+	now := rt.now()
+	ids := make([]PeerID, 0, len(rt.peers))
+	for id := range rt.peers {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		p := rt.peers[id]
+		p.minRTO = relayMinRTO
+		p.ackSlack = 0
+		for _, u := range p.unrelPending {
+			p.unrelSeq++
+			frame := encodeRelayFrame(id, encodeRelayData(u.kind, p.unrelSeq, u.payload))
+			if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame); err == nil {
+				p.packetsSent++
+				p.bytesSent += uint64(len(frame))
+			}
+		}
+		clear(p.unrelPending)
+		p.unrelPending = nil
+		p.unrelQueuedBytes = 0
+		for _, m := range p.relPending {
+			seg := p.enqueue(now, func(seq uint32) []byte {
+				return encodeRelayData(m.kind, seq, m.payload)
+			})
+			frame := encodeRelayFrame(id, seg.payload)
+			if err := rt.inner.Send(PeerBroadcast, ChannelUnreliable, frame); err == nil {
+				p.packetsSent++
+				p.bytesSent += uint64(len(frame))
+			}
+		}
+		clear(p.relPending)
+		p.relPending = nil
+		p.relQueuedBytes = 0
 	}
 }
 
@@ -687,7 +724,7 @@ func (rt *RelayTransport) flushPeerLocked(id PeerID, p *relayPeer, now time.Time
 					break
 				}
 				isRTO := !seg.fastDue
-				p.rate.onLoss(now, seg.seq, p.sendSeq, isRTO)
+				p.rate.onLoss(now, ChannelReliableOrdered, seg.seq, p.sendSeq, isRTO)
 				p.relLoss.record(true)
 				seg.fastDue = false
 				seg.fastRetxFence = p.sendSeq
@@ -869,13 +906,21 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 				p.rate.onRTT(now, res.lastRTT)
 			}
 			if res.ackedBytes > 0 {
-				p.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+				p.rate.onAcked(now, ChannelReliableOrdered, res.ackedBytes, res.highestAcked)
 			}
 		}
 	case relayBodyPacked:
 		acks, items, ok := decodeRelayPacked(body)
-		if !ok {
+		if !ok || len(items) == 0 {
 			return
+		}
+		for _, it := range items {
+			switch it.kind {
+			case relayBodyUnreliable, relayBodyUnreliable | relayBodyFlagCompressed,
+				relayBodyReliable, relayBodyReliable | relayBodyFlagCompressed:
+			default:
+				return
+			}
 		}
 		p.packetsRecv++
 		p.bytesRecv += uint64(len(frame))
@@ -889,7 +934,7 @@ func (rt *RelayTransport) ingestLocked(frame []byte, now time.Time) {
 					p.rate.onRTT(now, res.lastRTT)
 				}
 				if res.ackedBytes > 0 {
-					p.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+					p.rate.onAcked(now, ChannelReliableOrdered, res.ackedBytes, res.highestAcked)
 				}
 			}
 		}

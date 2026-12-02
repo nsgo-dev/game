@@ -763,7 +763,7 @@ func (st *udpPeerState) handleAck(ch Channel, aeadSeq uint32, pt []byte, cfg Cha
 				st.rate.onRTT(now, res.lastRTT)
 			}
 			if res.ackedBytes > 0 {
-				st.rate.onAcked(now, res.ackedBytes, res.highestAcked)
+				st.rate.onAcked(now, ch, res.ackedBytes, res.highestAcked)
 			}
 		}
 		return res

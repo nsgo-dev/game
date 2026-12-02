@@ -703,3 +703,181 @@ func TestLoopbackHubBandwidthQueueAndImpairReliable(t *testing.T) {
 		}
 	}
 }
+
+func TestPackedFrameRejectsZeroItemsAndNestedPacked(t *testing.T) {
+	// Zero-item packed frames must be rejected by both UDP and Relay decoders.
+	zeroUDP := encodeUDPPackedPayload(nil, []udpPackedAck{{ch: ChannelReliableOrdered, next: 2, mask: 1}}, nil)
+	if _, _, ok := decodeUDPPackedPayload(zeroUDP); ok {
+		t.Fatal("decodeUDPPackedPayload accepted zero-item frame")
+	}
+	if _, _, ok := decodeUDPPackedPayload([]byte{0, 0}); ok {
+		t.Fatal("decodeUDPPackedPayload accepted empty zero-item frame")
+	}
+	zeroRelay := encodeRelayPacked([]AckHeader{{Next: 2, Mask: 1}}, nil)
+	if _, _, ok := decodeRelayPacked(zeroRelay); ok {
+		t.Fatal("decodeRelayPacked accepted zero-item frame")
+	}
+	if _, _, ok := decodeRelayPacked([]byte{relayBodyPacked, 0, 0}); ok {
+		t.Fatal("decodeRelayPacked accepted empty zero-item frame")
+	}
+
+	// Nested packed item inside UDPPackedPayload must reject the whole frame before applying ACKs.
+	chCfg := ChannelConfig{MTU: DefaultMTU}
+	now := time.Unix(1_700_000_000, 0)
+	var st udpPeerState
+	st.initPacer(DefaultCongestionConfig, chCfg)
+	ln := st.pacedLane(ChannelReliableOrdered)
+	ln.stream.enqueue(now, func(seq uint32) []byte { return []byte{byte(seq)} })
+	nestedUDP := encodeUDPPackedPayload(
+		nil,
+		[]udpPackedAck{{ch: ChannelReliableOrdered, next: 2, mask: 0}},
+		[]udpPackedItem{
+			{typ: udpData, rawCh: byte(ChannelUnreliable), body: []byte("ok")},
+			{typ: udpPacked, rawCh: byte(ChannelReliableOrdered), body: []byte{0, 0}},
+		},
+	)
+	var delivered int
+	st.handlePacked(1, nestedUDP, 2, chCfg, now, maxUDPPayloadSize, udpData, udpReliable, udpFragment, nil, nil, func(Packet) bool {
+		delivered++
+		return true
+	})
+	if delivered != 0 || len(ln.stream.unacked) != 1 || st.lastAckSeq[ChannelReliableOrdered] != 0 {
+		t.Fatalf("nested udpPacked mutated state: delivered=%d unacked=%d lastAckSeq=%d", delivered, len(ln.stream.unacked), st.lastAckSeq[ChannelReliableOrdered])
+	}
+
+	// Nested packed item inside RelayPacked must reject the whole frame before applying ACKs or stats.
+	hub := NewLoopbackHub(LoopbackConfig{})
+	rawA := hub.AddPeer(2)
+	rt := NewRelayTransport(&loopbackRelayAdapter{tx: rawA, other: 3}, RelayTransportConfig{Congestion: DefaultCongestionConfig})
+	rt.mu.Lock()
+	rt.ingestLocked(encodeRelayMembers(1, []PeerID{2, 3}), now)
+	p := rt.peerLocked(3)
+	p.enqueue(now, func(seq uint32) []byte { return encodeRelayData(relayBodyReliable, seq, []byte("hello")) })
+	nestedRelay := encodeRelayPacked(
+		[]AckHeader{{Next: 2, Mask: 0}},
+		[]relayPackedItem{
+			{kind: relayBodyUnreliable, seq: 1, payload: []byte("ok")},
+			{kind: relayBodyPacked, seq: 2, payload: []byte{relayBodyPacked, 0, 0}},
+		},
+	)
+	rt.ingestLocked(encodeRelayFrame(3, nestedRelay), now)
+	gotUnacked := len(p.unacked)
+	gotPktsRecv := p.packetsRecv
+	rt.mu.Unlock()
+	if gotUnacked != 1 || gotPktsRecv != 0 {
+		t.Fatalf("nested RelayPacked mutated state: unacked=%d packetsRecv=%d", gotUnacked, gotPktsRecv)
+	}
+}
+
+func TestPacedUDPRuntimeMTUDowngradeDrains(t *testing.T) {
+	chCfg := ChannelConfig{MTU: 1200}
+	var sender, receiver udpPeerState
+	sender.initPacer(CongestionConfig{RateMin: 256 << 10, RateMax: 256 << 10, InitialRate: 256 << 10, MTU: 1200}, chCfg)
+	receiver.initPacer(CongestionConfig{RateMin: 256 << 10, RateMax: 256 << 10, InitialRate: 256 << 10, MTU: 1200}, chCfg)
+
+	var sSeq uint32
+	c := newUDPCipher([32]byte{11, 22, 33})
+	now := time.Unix(1_700_000_000, 0)
+	payload := bytes.Repeat([]byte("M"), 900)
+	if err := sender.enqueueSend(ChannelReliableOrdered, payload, false, chCfg, &sSeq); err != nil {
+		t.Fatal(err)
+	}
+	// Shrink MTU at runtime below the already-queued 908-byte reliable segment.
+	smallChCfg := ChannelConfig{MTU: MinMTU}
+	sender.reconfigurePacer(CongestionConfig{RateMin: 256 << 10, RateMax: 256 << 10, InitialRate: 256 << 10, MTU: MinMTU}, smallChCfg)
+
+	dgrams := sender.pollSend(now, udpDirClientToServer, 2, udpData, udpReliable, udpFragment, udpPacked, &sSeq, &c)
+	if len(dgrams) != 1 {
+		t.Fatalf("pollSend after MTU downgrade = %d datagrams, want 1", len(dgrams))
+	}
+	if sender.queuedBytes() != 0 {
+		t.Fatalf("sender still has %d queuedBytes after downgrade drain", sender.queuedBytes())
+	}
+	hdr, ok := parseSealed(dgrams[0])
+	if !ok || hdr.typ != udpReliable {
+		t.Fatalf("expected standalone udpReliable fallback after MTU downgrade, got typ=%#x ok=%v", hdr.typ, ok)
+	}
+	pt, valid := c.open(nil, udpDirClientToServer, dgrams[0])
+	if !valid {
+		t.Fatal("open failed")
+	}
+	var got []byte
+	receiver.handleReliableAt(hdr.ch, pt, false, 2, smallChCfg, now, maxUDPPayloadSize, nil, nil, func(p Packet) bool {
+		got = p.Payload
+		return true
+	})
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("delivered payload len = %d, want %d", len(got), len(payload))
+	}
+}
+
+func TestRateControllerPerLaneRecoveryIsolation(t *testing.T) {
+	var rc rateController
+	rc.init(CongestionConfig{RateMin: 32 << 10, RateMax: 1 << 20, InitialRate: 256 << 10, MTU: 1200})
+	now := time.Unix(1_700_000_000, 0)
+
+	// Lane 0 enters recovery with sendSeq=5; an ACK on ReliableLane(0) must not clear Lane 0's recovery.
+	rc.onLoss(now, ChannelReliableOrdered, 2, 5, false)
+	rateAfterLoss := rc.rate
+	rc.onAcked(now.Add(10*time.Millisecond), ReliableLane(0), 1200, 100)
+	if _, ok := rc.recovery[ChannelReliableOrdered]; !ok {
+		t.Fatal("ACK on ReliableLane(0) prematurely cleared ChannelReliableOrdered recovery")
+	}
+	if rc.rate != rateAfterLoss {
+		t.Fatalf("rate ramped during active ChannelReliableOrdered recovery: got %.0f, want %.0f", rc.rate, rateAfterLoss)
+	}
+
+	// ReliableLane(0) enters recovery at sendSeq=1000; an RTO on ChannelReliableOrdered at lostSeq=2 must still trigger backoff.
+	rc.onAcked(now.Add(20*time.Millisecond), ChannelReliableOrdered, 1200, 5)
+	rc.onLoss(now.Add(100*time.Millisecond), ReliableLane(0), 995, 1000, false)
+	rateBeforeRTO := rc.rate
+	rc.onLoss(now.Add(110*time.Millisecond), ChannelReliableOrdered, 2, 6, true)
+	if rc.rate >= rateBeforeRTO {
+		t.Fatalf("RTO on ChannelReliableOrdered was suppressed by ReliableLane(0) recoverySeq: before=%.0f after=%.0f", rateBeforeRTO, rc.rate)
+	}
+}
+
+func TestRelaySetCongestionConfigZeroDrainsQueuedMessages(t *testing.T) {
+	hub := NewLoopbackHub(LoopbackConfig{})
+	rawA := hub.AddPeer(2)
+	rawB := hub.AddPeer(3)
+	baseNow := time.Unix(1_700_000_000, 0)
+	nowFn := func() time.Time { return baseNow.Add(hub.Now()) }
+
+	rtA := NewRelayTransport(&loopbackRelayAdapter{tx: rawA, other: 3}, RelayTransportConfig{
+		Now:        nowFn,
+		Congestion: CongestionConfig{RateMin: 32 << 10, RateMax: 32 << 10, InitialRate: 32 << 10, MTU: 1200},
+	})
+	rtB := NewRelayTransport(&loopbackRelayAdapter{tx: rawB, other: 2}, RelayTransportConfig{Now: nowFn})
+	membersFrame := encodeRelayMembers(1, []PeerID{2, 3})
+	rtA.mu.Lock()
+	rtA.ingestLocked(membersFrame, nowFn())
+	rtA.mu.Unlock()
+	rtB.mu.Lock()
+	rtB.ingestLocked(membersFrame, nowFn())
+	rtB.mu.Unlock()
+
+	for i := range 5 {
+		msg := bytes.Repeat([]byte{byte(i)}, 800)
+		if err := rtA.Send(3, ChannelReliableOrdered, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Disable congestion control while messages remain queued in relPending.
+	rtA.SetCongestionConfig(CongestionConfig{})
+	if err := rtA.Send(3, ChannelReliableOrdered, bytes.Repeat([]byte{5}, 800)); err != nil {
+		t.Fatal(err)
+	}
+	hub.Advance(20 * time.Millisecond)
+	var got []byte
+	for {
+		pkt, ok := rtB.Recv()
+		if !ok {
+			break
+		}
+		got = append(got, pkt.Payload[0])
+	}
+	if !slices.Equal(got, []byte{0, 1, 2, 3, 4, 5}) {
+		t.Fatalf("delivered after SetCongestionConfig(zero) = %v, want [0 1 2 3 4 5]", got)
+	}
+}
