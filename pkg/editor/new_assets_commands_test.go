@@ -303,6 +303,14 @@ func TestTilemapSetupUIPointsLayerAtNewTilesetFileAndCollides(t *testing.T) {
 	// 2. Mark tile 0 solid in the Tileset Editor UI and save.
 	app.Press("id:tileset-tab-collision")
 	app.Press("id:tileset-tile-0")
+	// An unrelated notification, such as a background problem check finishing, must not remount the panel's controls, or a press landing as it arrives is dropped.
+	solidID := app.Find("id:tileset-coll-solid").ID
+	ed.CheckProblems()
+	ed.WaitForProblems()
+	app.Settle()
+	if got := app.Find("id:tileset-coll-solid").ID; got != solidID {
+		t.Fatalf("tileset-coll-solid remounted on a background CheckProblems: id %v -> %v", solidID, got)
+	}
 	app.Press("id:tileset-coll-solid")
 	app.Press("id:tileset-editor-save")
 	app.Press("id:tileset-editor-close")

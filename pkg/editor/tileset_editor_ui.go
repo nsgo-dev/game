@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"math"
 	"path/filepath"
@@ -61,16 +62,46 @@ func tilesetShapeKindLabel(ed *Editor, kind string) string {
 // terrain set management, a visual tile grid with collision/shape/animation/terrain indicators,
 // and tabbed per-tile editors for Terrain masks, Collision flags and shapes (drawn over the tile), Animation (with live preview), and Custom Data.
 func TilesetEditorPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
+	// The panel rebuilds when what it shows changes, not on every editor notification: an unrelated one (a problem check finishing, a disk-watch tick seeing a new file) would remount its controls and drop a press whose down and up straddle the rebuild.
+	panelRev := core.NewMemo(cx, func() uint64 {
+		_ = rev.Get()
+		return ed.tilesetPanelFingerprint()
+	})
 	return core.Show{
 		When: func() bool {
-			_ = rev.Get()
+			_ = panelRev.Get()
 			return ed.TilesetOpen()
 		},
-		Then: func(cx *core.Scope) core.Node { return tilesetEditorPanel(cx, ed, rev) },
+		Then: func(cx *core.Scope) core.Node { return tilesetEditorPanel(cx, ed, panelRev) },
 	}
 }
 
-func tilesetEditorPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
+// tilesetPanelFingerprint hashes the editor state the Tileset Editor panel reads: the open tileset's document, saved copy, selection, tab, tools and error, whether the game is playing, the editor's language, and the tile image the panel draws. The panel's animation preview follows TileAnimRevision and its palette follows the scope's appearance on their own.
+func (e *Editor) tilesetPanelFingerprint() uint64 {
+	h := fnv.New64a()
+	_, _ = fmt.Fprintf(h, "%s\x00%p\x00%t\x00", e.ResolvedLanguage(), e.Catalog(), e.playing)
+	st := e.tileset
+	if st == nil || st.doc == nil {
+		return h.Sum64()
+	}
+	data, err := tilemap.EncodeTileset(st.doc)
+	_, _ = h.Write(data)
+	_, _ = fmt.Fprintf(h, "\x00%v\x00", err)
+	_, _ = h.Write(st.saved)
+	_, _ = fmt.Fprintf(h, "\x00%p|%s|%s|%t|%v|%s|%d|%d|%d|%d|%v|%v|%t|%v\x00",
+		st, st.path, st.relPath, st.fromDisk, st.tab, st.selectedTerrain, st.selectedTile, st.editMask,
+		st.conflictTile, st.selectedShape, st.shapeTool, st.draftPoly, st.animPlaying, st.lastErr)
+	// Every tile draws from the same image or atlas, so their identity stands for all of the tiles' pictures.
+	img, _, _ := e.tilesetTileVisual(0)
+	_, _ = fmt.Fprintf(h, "%s|%d|%p|%d|%p|%p|%v", img.URI, img.Version, img.Data, len(img.Data), img.Pixels, img.Offscreen, img.Size)
+	if st.doc.Atlas != "" && e.Resolver != nil {
+		atlas, err := e.Resolver.Atlas(st.doc.Atlas)
+		_, _ = fmt.Fprintf(h, "|%p|%v", atlas, err)
+	}
+	return h.Sum64()
+}
+
+func tilesetEditorPanel(cx *core.Scope, ed *Editor, rev *core.Memo[uint64]) core.Node {
 	tileAnimRev := core.NewSignal(cx, ed.TileAnimRevision())
 	unsubTileAnim := ed.SubscribeTileAnim(func() {
 		tileAnimRev.Set(ed.TileAnimRevision())
