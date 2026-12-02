@@ -270,6 +270,9 @@ func playStart(ctx context.Context, c *Call) (*Result, error) {
 
 		var err error
 		out, err = buildPlayState(ctx, ed, playStateArgs{})
+		if err != nil {
+			_ = ed.Stop()
+		}
 		return err
 	}); err != nil {
 		return nil, fmt.Errorf("play_start: %w", err)
@@ -334,11 +337,11 @@ func playStep(ctx context.Context, c *Call) (*Result, error) {
 	var out PlayStepResult
 	if err := c.Editor(ctx, func(ed *editor.Editor) error {
 		if !ed.Playing() {
-			return errors.New("Play mode is not active; call play_start first")
+			return errors.New("play mode is not active; call play_start first")
 		}
 		bridge := ed.PlayBridge()
 		if bridge == nil {
-			return errors.New("Play mode bridge is unavailable")
+			return errors.New("play mode bridge is unavailable")
 		}
 		prevPanic := ed.OutputPanic()
 		payload, err := json.Marshal(struct {
@@ -401,14 +404,14 @@ func playInput(ctx context.Context, c *Call) (*Result, error) {
 	var out PlayInputResult
 	if err := c.Editor(ctx, func(ed *editor.Editor) error {
 		if !ed.Playing() {
-			return errors.New("Play mode is not active; call play_start first")
+			return errors.New("play mode is not active; call play_start first")
 		}
 		if ed.PlayReplay() != nil {
 			return errors.New("cannot inject input while playing a saved replay_file")
 		}
 		bridge := ed.PlayBridge()
 		if bridge == nil {
-			return errors.New("Play mode bridge is unavailable")
+			return errors.New("play mode bridge is unavailable")
 		}
 		out = PlayInputResult{
 			Event:  args.Event,
@@ -564,7 +567,7 @@ func buildPlayState(ctx context.Context, ed *editor.Editor, args playStateArgs) 
 	}
 	bridge := ed.PlayBridge()
 	if bridge == nil {
-		return PlayState{}, errors.New("Play mode bridge is unavailable")
+		return PlayState{}, errors.New("play mode bridge is unavailable")
 	}
 
 	rawLoop, err := bridge.CallTool(ctx, gamemcp.ToolLoopStatus, nil)
@@ -685,9 +688,6 @@ func playFrame(ctx context.Context, c *Call) (*Result, error) {
 		}
 		if h <= 0 {
 			h = 360
-		}
-		if origW <= 0 || origH <= 0 {
-			defer ed.SetCanvasSize(origW, origH)
 		}
 
 		var d core.Drawing

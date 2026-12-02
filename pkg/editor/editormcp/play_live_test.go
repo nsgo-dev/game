@@ -108,6 +108,22 @@ func TestPlayLiveMCPWorkflow(t *testing.T) {
 		t.Fatalf("hero.X after 60 steps = %v, want ~184 (64 + 120)", heroX)
 	}
 
+	// Also verify play_input release stops movement and play_state parent/offset/limit filters work.
+	mustOK(t, call(t, cs, editormcp.ToolPlayInput, map[string]any{
+		"action": "right",
+		"event":  "release",
+	}))
+	mustOK(t, call(t, cs, editormcp.ToolPlayStep, map[string]any{"count": 10}))
+	var afterRelease editormcp.PlayState
+	structured(t, mustOKResult(t, call(t, cs, editormcp.ToolPlayState, map[string]any{
+		"parent": "root",
+		"offset": 0,
+		"limit":  1,
+	})), &afterRelease)
+	if len(afterRelease.Entities) != 1 || math.Abs(afterRelease.Entities[0].X-heroX) > 0.01 {
+		t.Fatalf("after release play_state = %+v, want hero X unchanged at %v", afterRelease.Entities, heroX)
+	}
+
 	// Capture Play frame with default view, specific overlays, and empty overlays [].
 	frameRes := call(t, cs, editormcp.ToolPlayFrame, map[string]any{
 		"viewport_overlays": []string{"collision_shapes", "labels"},
@@ -120,8 +136,8 @@ func TestPlayLiveMCPWorkflow(t *testing.T) {
 	}
 	var frameInfo editormcp.PlayFrameResult
 	structured(t, frameRes, &frameInfo)
-	if frameInfo.Frame != 60 {
-		t.Fatalf("play_frame frame = %d, want 60", frameInfo.Frame)
+	if frameInfo.Frame != 70 {
+		t.Fatalf("play_frame frame = %d, want 70", frameInfo.Frame)
 	}
 	if len(frameInfo.ViewportOverlays) != 2 {
 		t.Fatalf("play_frame overlays = %v", frameInfo.ViewportOverlays)
@@ -540,35 +556,37 @@ func TestPlayLiveMCPOutputReadAndPanic(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	cs := connect(t, s, nil)
 
-	// Start Play, capture a cursor baseline, record a panic on step 1, and verify both play_step and output_read report it.
+	// Start Play, capture a cursor baseline, record a panic on step 2 of a 10-step batch, and verify both play_step and output_read report it accurately.
 	mustOK(t, call(t, cs, editormcp.ToolPlayStart, map[string]any{"paused": true}))
 	var baseline editormcp.OutputReadResult
 	structured(t, mustOKResult(t, call(t, cs, editormcp.ToolOutputRead, map[string]any{})), &baseline)
 	if baseline.NextCursor == 0 {
 		// Ensure at least one entry exists so since > 0 pages forward deterministically.
-		f.ed.Status = "Baseline ready"
-		_ = f.ed.OutputEntries()
+		f.ed.SetTool(editor.ToolSelect)
 		structured(t, mustOKResult(t, call(t, cs, editormcp.ToolOutputRead, map[string]any{})), &baseline)
 	}
 
+	stepsRun := 0
 	f.ed.OnPlayUpdate = func(_ *sceneformat.BuiltScene, _ time.Duration) {
-		panic("boom in test update")
+		stepsRun++
+		if stepsRun == 2 {
+			panic("boom in test update")
+		}
 	}
 
-	panicStep := call(t, cs, editormcp.ToolPlayStep, map[string]any{"count": 1})
+	panicStep := call(t, cs, editormcp.ToolPlayStep, map[string]any{"count": 10})
 	mustOK(t, panicStep)
 	var stepOut editormcp.PlayStepResult
 	structured(t, panicStep, &stepOut)
-	if stepOut.Playing || stepOut.Panic == nil || !strings.Contains(stepOut.Panic.Message, "boom in test update") {
-		t.Fatalf("panic stepOut = %+v", stepOut)
+	if stepOut.Playing || stepOut.StepsAdvanced != 2 || stepOut.TotalSteps != 2 || stepOut.Panic == nil || stepOut.Panic.Frame != 2 || !strings.Contains(stepOut.Panic.Message, "boom in test update") {
+		t.Fatalf("panic stepOut = %+v, want stopped at step 2 with panic", stepOut)
 	}
 
-	// Append an extra info status entry to test level filter and cursor pagination.
-	f.ed.Status = "Custom info line"
-	f.ed.BuildErr = errors.New("broken asset")
-	_ = f.ed.OutputEntries() // triggers status capture synchronously
+	// Append distinct info and error entries to verify level filtering and cursor pagination.
+	f.ed.SetTool(editor.ToolMove)
+	f.ed.Report(errors.New("broken asset"))
 
-	allRes := call(t, cs, editormcp.ToolOutputRead, map[string]any{"level": "error"})
+	allRes := call(t, cs, editormcp.ToolOutputRead, map[string]any{"since": baseline.NextCursor, "level": "error"})
 	mustOK(t, allRes)
 	var errOut editormcp.OutputReadResult
 	structured(t, allRes, &errOut)
@@ -578,9 +596,29 @@ func TestPlayLiveMCPOutputReadAndPanic(t *testing.T) {
 	if errOut.Returned == 0 {
 		t.Fatal("expected error entries in output_read")
 	}
+	var sawBrokenAsset bool
 	for _, e := range errOut.Entries {
 		if e.Level != "error" {
 			t.Fatalf("output_read(level=error) returned non-error entry: %+v", e)
+		}
+		if strings.Contains(e.Message, "broken asset") {
+			sawBrokenAsset = true
+		}
+	}
+	if !sawBrokenAsset {
+		t.Fatalf("expected reported error in output_read(level=error): %+v", errOut.Entries)
+	}
+
+	infoRes := call(t, cs, editormcp.ToolOutputRead, map[string]any{"since": baseline.NextCursor, "level": "info"})
+	mustOK(t, infoRes)
+	var infoOut editormcp.OutputReadResult
+	structured(t, infoRes, &infoOut)
+	if infoOut.Returned == 0 {
+		t.Fatalf("expected info entries after SetTool, got %+v", infoOut)
+	}
+	for _, e := range infoOut.Entries {
+		if e.Level != "info" {
+			t.Fatalf("output_read(level=info) returned non-info entry: %+v", e)
 		}
 	}
 

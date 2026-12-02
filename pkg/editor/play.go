@@ -633,7 +633,10 @@ func (e *Editor) stopInternal(sendMarks bool) error {
 		e.playStop()
 		e.playStop = nil
 	}
-	e.playLoop = nil
+	if e.playLoop != nil {
+		e.playLoop.Stop()
+		e.playLoop = nil
+	}
 	e.playing = false
 	e.playPaused = false
 	e.playAgentPlaying = false

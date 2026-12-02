@@ -40,6 +40,7 @@ func (l *Loop) SetTimeScale(scale float64)
 func (l *Loop) Step(n int)
 func (l *Loop) StepOnce()
 func (l *Loop) StepNow(n int) int
+func (l *Loop) Stop()
 func (l *Loop) MarkDirty()
 func (l *Loop) HandleLeave(background bool)
 ```

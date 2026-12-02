@@ -75,6 +75,15 @@ type Loop struct {
 	segSteps     uint64
 	prevElapsed  float64
 	activeRun    *loopRun
+	stopped      bool
+}
+
+// Stop aborts an in-progress StepNow call so Update can halt synchronous stepping without calling Draw.
+func (l *Loop) Stop() {
+	if l == nil {
+		return
+	}
+	l.stopped = true
 }
 
 // SetPaused pauses or resumes the loop's updates without accumulating a catch-up backlog, calling OnPause if the paused state changed.
@@ -216,6 +225,7 @@ func (l *Loop) StepNow(n int) int {
 	if l == nil || n <= 0 {
 		return 0
 	}
+	l.stopped = false
 	r := l.activeRun
 	if r != nil && l.Paused {
 		l.pendingSteps = 0
@@ -232,13 +242,13 @@ func (l *Loop) StepNow(n int) int {
 		if l.Update != nil {
 			l.Update(step)
 		}
-		if r != nil && r.ended {
+		if l.stopped || (r != nil && r.ended) {
 			return ran
 		}
 	}
 	l.syncPause()
 	if r != nil {
-		if r.ended {
+		if l.stopped || r.ended {
 			return ran
 		}
 		r.awakeIdle = 0
@@ -281,6 +291,7 @@ func (l *Loop) recordStep(rate int) {
 //
 // With Immersive set, the run hides the system bars while the game plays and shows them again when it is paused, stopped or disposed. Runs in the same window share the bars: they stay hidden while any of them plays with Immersive set, and come back once the last of those pauses or ends, so a scene that starts its own loop before the last scene's loop is disposed keeps them hidden.
 func (l *Loop) Run(cx *core.Scope) (stop func()) {
+	l.stopped = false
 	l.syncPause()
 	r := &loopRun{loop: l, cx: cx, env: cx.Env()}
 	l.activeRun = r

@@ -1235,6 +1235,26 @@ func TestLoopStepsElapsedAndStepNow(t *testing.T) {
 	if nilLoop.Steps() != 0 || nilLoop.Elapsed() != 0 || nilLoop.ElapsedSeconds() != 0 || nilLoop.StepRate() != 60 || nilLoop.StepDuration() != time.Second/60 || nilLoop.EffectiveTimeScale() != 1 || nilLoop.StepNow(5) != 0 {
 		t.Fatal("nil Loop helpers returned unexpected values")
 	}
+	nilLoop.Stop()
+
+	// Stop inside Update halts StepNow immediately without running remaining steps or Draw.
+	var stopUpdates, stopDraws int
+	var stopLoop *game.Loop
+	stopLoop = &game.Loop{
+		Rate:   60,
+		Paused: true,
+		Update: func(time.Duration) {
+			stopUpdates++
+			if stopUpdates == 2 {
+				stopLoop.Stop()
+			}
+		},
+		Draw: func(float64) { stopDraws++ },
+	}
+	if ran := stopLoop.StepNow(10); ran != 2 || stopUpdates != 2 || stopDraws != 0 || stopLoop.Steps() != 2 {
+		t.Fatalf("StepNow after Stop: ran=%d updates=%d draws=%d steps=%d, want 2/2/0/2",
+			ran, stopUpdates, stopDraws, stopLoop.Steps())
+	}
 }
 
 func TestPausedReleasesDisplayKeepAwakeAndUnpauseReacquires(t *testing.T) {
