@@ -162,6 +162,27 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 
 Run headless tests with `go tool nsgo test`, or run tests on a real platform with `go tool nsgo test -target macos|windows|linux|web|ios_simulator|android`.
 
+### Mobile smoke tests
+
+Headless tests cannot verify phone layouts, native touch delivery, or GPU/Canvas presentation. Both Cave Run (`examples/caverun`) and the finished Star Catcher tutorial (`examples/tutorial/ch09-ship`) ship a target-gated smoke test (`TestMobileSmoke`, skipped headless when `nsgotest.Target()` is empty) that launches the app, presses Start, sends native touch input to the game view or on-screen touch controls, advances roughly a second, asserts that the player moved and that captured PNG frames are non-blank and change between captures, and saves a screenshot with `App.Screenshot` under `.nsgo/test/screenshots/<target>`.
+
+Run the smoke tests locally on a booted iOS simulator or a running Android emulator/device:
+
+```sh
+# iOS simulator (macOS + Xcode)
+(cd examples/caverun && go tool nsgo test -target ios_simulator -run Smoke ./)
+(cd examples/tutorial/ch09-ship && go tool nsgo test -target ios_simulator -run Smoke ./)
+
+# Android emulator or USB device (x86_64 emulators require an Android NDK)
+(cd examples/caverun && go tool nsgo test -target android -device <avd-or-serial> -run Smoke ./)
+(cd examples/tutorial/ch09-ship && go tool nsgo test -target android -device <avd-or-serial> -run Smoke ./)
+```
+
+In CI, `.github/workflows/examples.yml` runs two dedicated jobs on pushes to `main`, on `workflow_dispatch`, and on pull requests touching `examples/`, `pkg/input/`, `pkg/render*`, or `.github/workflows/examples.yml`:
+
+- **`mobile-smoke-ios`** (`depot-macos-15`): creates and boots a fresh iPhone simulator (`xcrun simctl bootstatus -b`), runs `go tool nsgo test -target ios_simulator -run Smoke ./` in `examples/caverun` and `examples/tutorial/ch09-ship`, uploads `.nsgo/test/screenshots` as the `mobile-smoke-ios-screenshots` artifact, and shuts down and deletes the simulator in an `if: always()` step.
+- **`mobile-smoke-android`** (`depot-ubuntu-24.04-4`): restores a cached x86_64 Android API 35 AVD and NDK, enables KVM when `/dev/kvm` is present (falling back to `-accel off` otherwise), boots the headless emulator with `-gpu swiftshader_indirect`, runs `go tool nsgo test -target android -device <avd> -run Smoke ./` in both examples, uploads `mobile-smoke-android-screenshots`, and kills the emulator in an `if: always()` step. Because the CI emulator renders with SwiftShader in software, still validate final GPU shader and frame-pacing behavior on a physical Android device before shipping.
+
 ## Build release packages
 
 `go tool game release` (and the scene editor's Export / Build and Release screens) runs `nsgo build` with `GOFLAGS=-tags=release`, compiling out development-only packages (`pkg/mcp`, `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing), verifying built desktop binaries against leaked debug symbols, and writing `CREDITS.md` beside the packages:

@@ -1,0 +1,33 @@
+# Agent Note: CI mobile smoke tests on iOS simulator and Android emulator
+
+Status: implemented
+
+## Problem
+
+Prior to #1306, `.github/workflows/examples.yml` only cross-vetted iOS and Android targets (`go tool nsgo check`) and ran all example tests headlessly on Linux, macOS, and Windows. Headless tests cannot catch mobile-only regressions such as broken phone touch layouts, native touch input failing to reach `TouchControls` or `input.Actions`, blank GPU/Canvas frames, or launch crashes on iOS and Android.
+
+## Decision
+
+- **Target-gated smoke tests (`*_test.go` only)**: Both `examples/caverun/smoke_test.go` and `examples/tutorial/ch09-ship/smoke_test.go` define `TestMobileSmoke`, gated at runtime with `if nsgotest.Target() == "" { t.Skip(...) }` rather than a build tag so `go tool nsgo check` vets them on every target and headless `go tool nsgo test ./...` stays fast while keeping zero impact on production binaries or Wasm builds.
+- **Native input and goroutine safety**: On real targets, `nsgotest.ManualFrames()` and `App.Touch()` skip (headless-only), and `CheckCommits` rejects cross-goroutine reads of engine signals. `TestMobileSmoke` starts without `ManualFrames` or fake media options, reads app state through `App.Post` + `App.Settle()`, drives real platform touch input with `App.LongPressAt("id:game-view", ...)` followed by `App.Advance(...)` (~1 second total), and asserts:
+  1. The player/basket actually moved (`movedX > startX+10`; `movedLane > startLane`).
+  2. Both `before` and `after` `App.CapturePNG()` frames are valid non-blank PNGs (at least 2% of sampled pixels differ from the dominant color bucket, so a solid clear screen with a small status bar still fails).
+  3. The `after` frame differs visually from `before` (at least 0.1% changed pixels), distinguishing live rendering from a frozen first frame.
+  4. `App.Screenshot` saves a PNG under `.nsgo/test/screenshots/<target>`.
+- **Runner choices (Depot-only policy)**:
+  - **iOS simulator (`mobile-smoke-ios`)**: runs on `depot-macos-15`. Creates a fresh `nsgo-smoke` iPhone simulator on the newest available iOS runtime, boots it before `actions/setup-go` so simulator migration overlaps with Go setup, waits on `xcrun simctl bootstatus "$SMOKE_SIM_UDID" -b`, runs `go tool nsgo test -target ios_simulator -device "$SMOKE_SIM_UDID" -timeout 3m -run Smoke ./` in both examples, verifies and uploads screenshots, and shuts down and deletes the simulator in an `if: always()` step.
+  - **Android emulator (`mobile-smoke-android`)**: runs on `depot-ubuntu-24.04-4` to satisfy the repository's Depot-only runner rule (`AGENTS.md`, `.github/actionlint.yaml`, and `check.yml`'s runner check). Uses an `x86_64` Android API 35 `google_apis` AVD (`nsgo-smoke-api35`) with Android NDK `27.2.12479018` (required by `nsgo` for `android/amd64` cgo linking), caching `~/.android/avd`, the system image, and the NDK. Probes `/dev/kvm`: when present, installs the `99-kvm4all.rules` udev rule and runs with `-accel on`; when `/dev/kvm` is absent on the virtualized Depot VM, logs a notice and falls back to `-accel off`. Always passes `-no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -camera-back none -camera-front none -no-snapshot-save`, waits for `sys.boot_completed=1`, runs `go tool nsgo test -target android -device "$AVD_NAME" -timeout 5m -run Smoke ./` in both examples, uploads screenshots, and kills the emulator (`adb emu kill` + PID termination + `adb kill-server`) in an `if: always()` step.
+- **Trigger scope and required check**: `internal/ciscope` adds a `mobile_smoke` output that is `true` for pushes to `main`, `workflow_dispatch`, empty/fallback diffs, and PRs touching `examples/`, `pkg/input/`, `pkg/render*`, or `.github/workflows/examples.yml` (see [CI scope and aggregate required check](../process/2026-11-28-ci-scope-required-check.md)). Both mobile smoke jobs use job-level `if: needs.scope.outputs.mobile_smoke == 'true'` so unrelated PRs do not wait on scarce `depot-macos-15` runners, and `Examples Required CI` (`required`) requires `success` when `mobile_smoke=true` while permitting `skipped` only when `mobile_smoke=false`.
+
+## Alternatives considered
+
+- **Run Android emulator on GitHub-hosted `ubuntu-24.04`**: GitHub-hosted Linux runners expose `/dev/kvm` directly, which `nsgo-dev/nsgo` uses for its Android emulator shards. Rejected because `nsgo-dev/game` enforces Depot-only runners via `AGENTS.md`, `.github/actionlint.yaml`, and `check.yml`'s grep gate, which fails any workflow referencing `ubuntu-`, `macos-`, or `windows-`.
+- **Run Android `arm64-v8a` emulator on `depot-macos-15`**: ARM64 Android builds need no NDK and macOS Apple Silicon provides Hypervisor.framework. Rejected because `depot-macos-15` capacity is scarce and already shared by iOS vetting, Steam depot builds, and `mobile-smoke-ios`; keeping Android on `depot-ubuntu-24.04-4` avoids queuing Android behind macOS runners.
+- **Gate smoke tests with `//go:build nsgotest`**: Prevents compiling `smoke_test.go` during headless runs. Rejected because `go tool nsgo check` would not vet the smoke tests across targets, whereas `nsgotest.Target() == ""` matches NSGo's own convention and lets headless runs unit-test the pixel-blank helpers.
+- **Step-level `if:` on `mobile-smoke-ios` / `mobile-smoke-android`**: Matches the other lanes in `examples.yml` without modifying `required`. Rejected because acquiring a `depot-macos-15` runner on every unrelated PR just to skip all steps wastes limited macOS runner capacity.
+- **Check only "any pixel differs" for non-blank frames**: Simpler to implement. Rejected because a mobile status bar or single cursor artifact over a completely blank screen would pass; requiring >=2% pixels differing from the dominant color bucket plus >=0.1% pixel change between frames catches both blank renders and hung loops.
+
+## Consequences
+
+- **Benefits**: Regressions in mobile layout, touch routing, resource bundling, or rendering in Cave Run and Star Catcher fail CI with attached screenshots on both iOS simulator and Android emulator; unrelated PRs incur zero macOS/Android runner overhead; simulators and emulators are torn down on every exit path.
+- **Costs**: Because the Android emulator renders through SwiftShader (`-gpu swiftshader_indirect`), GPU driver or hardware-shader bugs specific to physical Adreno/Mali GPUs can still pass CI and require device verification. When `/dev/kvm` is absent on `depot-ubuntu-24.04-4`, `-accel off` software emulation boots significantly slower than KVM-accelerated runs (mitigated by caching the AVD and system image and using a 35-minute job timeout).

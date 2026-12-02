@@ -162,6 +162,27 @@ go tool nsgo check -target macos,windows,linux,web,ios,android
 
 无头测试运行 `go tool nsgo test`；在真实平台上运行测试则使用 `go tool nsgo test -target macos|windows|linux|web|ios_simulator|android`。
 
+### 移动端冒烟测试
+
+无头测试无法验证手机布局、原生触摸事件送达或 GPU/Canvas 画面输出。Cave Run（`examples/caverun`）与 Star Catcher 教程终章（`examples/tutorial/ch09-ship`）都提供了仅在 `-target` 下运行的冒烟测试（`TestMobileSmoke`，无头运行时因 `nsgotest.Target()` 为空而跳过）：启动应用、点击开始按钮、向游戏视图或屏幕虚拟触控发送原生触摸输入、推进约一秒，并断言角色发生位移、截取的 PNG 帧非空白且前后帧画面有变化，最后通过 `App.Screenshot` 将截图保存到 `.nsgo/test/screenshots/<target>`。
+
+在本地已启动的 iOS 模拟器或 Android 模拟器/真机上运行冒烟测试：
+
+```sh
+# iOS 模拟器（macOS + Xcode）
+(cd examples/caverun && go tool nsgo test -target ios_simulator -run Smoke ./)
+(cd examples/tutorial/ch09-ship && go tool nsgo test -target ios_simulator -run Smoke ./)
+
+# Android 模拟器或 USB 设备（x86_64 模拟器需要 Android NDK）
+(cd examples/caverun && go tool nsgo test -target android -device <avd-or-serial> -run Smoke ./)
+(cd examples/tutorial/ch09-ship && go tool nsgo test -target android -device <avd-or-serial> -run Smoke ./)
+```
+
+在 CI 中，`.github/workflows/examples.yml` 会在推送到 `main`、`workflow_dispatch` 以及修改了 `examples/`、`pkg/input/`、`pkg/render*` 或 `.github/workflows/examples.yml` 的拉取请求上运行两个专用任务：
+
+- **`mobile-smoke-ios`**（`depot-macos-15`）：创建并启动全新的 iPhone 模拟器（`xcrun simctl bootstatus -b`），在 `examples/caverun` 和 `examples/tutorial/ch09-ship` 中执行 `go tool nsgo test -target ios_simulator -run Smoke ./`，将 `.nsgo/test/screenshots` 作为 `mobile-smoke-ios-screenshots` 产物上传，并在 `if: always()` 步骤中关闭并删除该模拟器。
+- **`mobile-smoke-android`**（`depot-ubuntu-24.04-4`）：恢复缓存的 x86_64 Android API 35 AVD 与 NDK，检测到 `/dev/kvm` 时启用 KVM（否则回退为 `-accel off`），以 `-gpu swiftshader_indirect` 启动无头模拟器，在两个示例目录中执行 `go tool nsgo test -target android -device <avd> -run Smoke ./`，上传 `mobile-smoke-android-screenshots` 产物，并在 `if: always()` 步骤中关闭模拟器。由于 CI 模拟器使用 SwiftShader 软件渲染，发布前仍应在 Android 真机上复核最终的 GPU 着色器与帧率表现。
+
 ## 构建发布包
 
 `go tool game release`（以及场景编辑器的导出面板 / 构建与发布界面）会自动以 `GOFLAGS=-tags=release` 调用 `nsgo build`，从而把仅限开发期的包（`pkg/mcp`、`pkg/tooling/gamedebug`、`pkg/tooling/hotreload`、`pkg/tooling/devstate` 以及物理与 AI 调试绘制）替换为零开销空实现，并在构建完成后校验桌面端二进制未链接调试符号，同时在产物旁写出 `CREDITS.md`：

@@ -1,4 +1,4 @@
-// Command ciscope classifies what a pull request changed so CI can skip the heavy steps a documentation-only change cannot affect. It writes full, mobile and docs to GITHUB_OUTPUT; anything it cannot classify, including a diff it cannot compute, is full.
+// Command ciscope classifies what a pull request changed so CI can skip the heavy steps a documentation-only change cannot affect. It writes full, mobile, mobile_smoke and docs to GITHUB_OUTPUT; anything it cannot classify, including a diff it cannot compute, is full (with mobile_smoke enabled).
 package main
 
 import (
@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Result is the scope of a change. Full runs every heavy step; Mobile marks Android or iOS code, platform build files or size budgets; Docs marks that at least one documentation file changed.
-type Result struct{ Full, Mobile, Docs bool }
+// Result is the scope of a change. Full runs every heavy step; Mobile marks Android or iOS code, platform build files or size budgets; MobileSmoke marks paths that can affect the iOS simulator and Android emulator smoke runs in examples.yml; Docs marks that at least one documentation file changed.
+type Result struct{ Full, Mobile, MobileSmoke, Docs bool }
 
 // DocDelta is a documentation file's content at the merge base and at the head of the pull request; a side where the file does not exist is empty.
 type DocDelta struct{ Before, After string }
@@ -55,6 +55,9 @@ func classify(paths []string, docs map[string]DocDelta) Result {
 			if isMobile(p) {
 				r.Mobile = true
 			}
+			if isMobileSmoke(p) {
+				r.MobileSmoke = true
+			}
 			continue
 		}
 		r.Docs = true
@@ -64,6 +67,7 @@ func classify(paths []string, docs map[string]DocDelta) Result {
 	}
 	if !seen {
 		r.Full = true
+		r.MobileSmoke = true
 	}
 	return r
 }
@@ -102,6 +106,15 @@ func isMobile(p string) bool {
 		}
 	}
 	return false
+}
+
+// isMobileSmoke reports whether p should trigger the iOS simulator and Android
+// emulator smoke jobs in .github/workflows/examples.yml.
+func isMobileSmoke(p string) bool {
+	return strings.HasPrefix(p, "examples/") ||
+		strings.HasPrefix(p, "pkg/input/") ||
+		strings.HasPrefix(p, "pkg/render") ||
+		p == ".github/workflows/examples.yml"
 }
 
 func documentationContractChanged(before, after string) bool {
@@ -185,7 +198,7 @@ func scope(base string) (Result, error) {
 }
 
 func main() {
-	r := Result{Full: true}
+	r := Result{Full: true, MobileSmoke: true}
 	base := strings.TrimSpace(os.Getenv("CI_BASE_SHA"))
 	switch {
 	case os.Getenv("GITHUB_EVENT_NAME") != "pull_request":
@@ -200,7 +213,7 @@ func main() {
 			r = s
 		}
 	}
-	lines := fmt.Sprintf("full=%t\nmobile=%t\ndocs=%t\n", r.Full, r.Mobile, r.Docs)
+	lines := fmt.Sprintf("full=%t\nmobile=%t\nmobile_smoke=%t\ndocs=%t\n", r.Full, r.Mobile, r.MobileSmoke, r.Docs)
 	fmt.Print(lines)
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
 		f, err := os.OpenFile(out, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
