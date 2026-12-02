@@ -4,19 +4,20 @@
 import "github.com/nsgo-dev/game/pkg/online/leaderboard"
 ```
 
-`leaderboard` submits scores to and shows the platform's own leaderboards: Game Center on iOS, iPadOS, tvOS and macOS, Play Games Services on Android, Steamworks `ISteamUserStats` on desktop (Windows, Linux and macOS) when a shared [`steamworks.Client`](steamworks.md) is open, and friend rankings on WeChat and Douyin mini games through host user cloud storage and the open data context. It lets a game name its boards once in a YAML file instead of passing platform IDs around its code.
+`leaderboard` submits scores to and shows the platform's own leaderboards: Game Center on iOS, iPadOS, tvOS and macOS, Play Games Services on Android, Steamworks `ISteamUserStats` on desktop when a shared [`steamworks.Client`](steamworks.md) is open, Epic Online Services on desktop when a shared [`eos.Platform`](epic.md) is open, and friend rankings on WeChat and Douyin mini games through host user cloud storage and the open data context. It lets a game name its boards once in a YAML file instead of passing platform IDs around its code.
 
 ## Declaring boards
 
 A catalog maps each board's name in the game to its entry in every platform service it is registered with:
 
 ```yaml
-version: 2
+version: 3
 leaderboards:
   - name: high-score
     gameCenter: com.example.game.high_score
     playGames: CgkIxxxxxxxxxxEAIQAQ
     steam: global_high
+    epic: high_score
     miniGame:
       key: best
       order: desc
@@ -26,6 +27,9 @@ leaderboards:
       name: fastest_run
       sort: asc
       display: milliseconds
+    epic:
+      id: fastest_run_board
+      stat: fastest_run_ms
     miniGame:
       key: fastest
       order: asc
@@ -33,18 +37,19 @@ leaderboards:
 
 | Field | Meaning |
 | --- | --- |
-| `version` | Schema version, `1` or `2` (`version: 1` catalogs keep loading unchanged; `version: 2` adds `steam.sort`, `steam.display` and `steam.upload`) |
+| `version` | Schema version, `1`, `2`, or `3` (`version: 1` and `2` catalogs keep loading unchanged; `version: 2` adds `steam.sort`, `steam.display` and `steam.upload`; `version: 3` adds `epic`) |
 | `leaderboards` | The boards, in the order the game lists them |
 | `name` | The game's own key for the board; unique, no control characters or surrounding whitespace |
 | `gameCenter` | The leaderboard ID registered in App Store Connect; no two boards share one |
 | `playGames` | The leaderboard ID the Google Play Console generated; no two boards share one |
-| `steam` | Bare Steamworks leaderboard name (default `sort: desc`, `display: numeric`, `upload: keepBest`), or in `version: 2` a mapping with `name` and optional `sort` (`desc` or `asc`), `display` (`numeric`, `seconds` or `milliseconds`) and `upload` (`keepBest` or `forceUpdate`); no two boards share a Steam name |
+| `steam` | Bare Steamworks leaderboard name (default `sort: desc`, `display: numeric`, `upload: keepBest`), or in `version: 2+` a mapping with `name` and optional `sort` (`desc` or `asc`), `display` (`numeric`, `seconds` or `milliseconds`) and `upload` (`keepBest` or `forceUpdate`); no two boards share a Steam name |
+| `epic` | In `version: 3`, bare EOS leaderboard ID (when the backing EOS stat has the same name), or a mapping `{id, stat}` naming both the EOS leaderboard ID and the EOS stat ingested by `Submit`; no two boards share an Epic ID |
 | `miniGame` | Friend ranking config for WeChat and Douyin mini games: `key` (host user cloud storage key, unique across boards, at most 128 bytes) and optional `order` (`desc` or `asc`; omitted defaults to `desc`) |
 | `newgrounds` | Positive integer Newgrounds.io scoreboard ID (encoded as a decimal string such as `"12345"`), unique across boards |
 
-A board needs at least one platform entry (`gameCenter`, `playGames`, `steam`, `miniGame` or `newgrounds`). Game Center, Play Games and Steam IDs are at most 100 ASCII letters, digits, `.`, `_` or `-`. A catalog may declare at most 128 `miniGame` keys (`MaxMiniGameKeys`) of at most 128 bytes each (`MaxMiniGameKeyLength`), matching WeChat's user cloud storage limits.
+A board needs at least one platform entry (`gameCenter`, `playGames`, `steam`, `epic`, `miniGame` or `newgrounds`). Game Center, Play Games, Steam and Epic IDs are at most 100 ASCII letters, digits, `.`, `_` or `-`. A catalog may declare at most 128 `miniGame` keys (`MaxMiniGameKeys`) of at most 128 bytes each (`MaxMiniGameKeyLength`), matching WeChat's user cloud storage limits.
 
-`Parse` refuses unknown fields, duplicate keys, versions outside `1..2`, version 2 Steam fields in a `version: 1` file, and a second YAML document. `Catalog.Encode` writes the fields in schema order and leaves out absent entries, so a file `Encode` wrote parses and encodes back byte for byte.
+`Parse` refuses unknown fields, duplicate keys, versions outside `1..3`, version 2 Steam fields in a `version: 1` file, `epic` fields in a `version: 1` or `2` file, and a second YAML document. `Catalog.Encode` writes the fields in schema order and leaves out absent entries, so a file `Encode` wrote parses and encodes back byte for byte.
 
 ## Submitting and showing
 
@@ -143,3 +148,13 @@ Pass `leaderboard.WithNewgrounds(leaderboard.NewgroundsConfig{...})` to `leaderb
 - `Submit` calls `ScoreBoard.postScore` (with optional AES-128-CBC encryption when `EncryptionKey` is set).
 - `Scores` calls `ScoreBoard.getScores`, mapping `AllTime`/`Week`/`Today` to `"A"`/`"W"`/`"D"` and `Friends` to `social: true`. `Show` returns `ErrUnsupported` because Newgrounds has no native overlay UI; render the rows returned by `Scores` directly.
 - In unit tests, pass a custom `HTTPClient` in `NewgroundsConfig` to test `SignIn`, `Submit`, `Scores` and expired-session handling (`ErrUnauthenticated`) without network I/O.
+
+## Epic leaderboards
+
+When a shared [`eos.Platform`](epic.md) is open on desktop (Windows, Linux or macOS) without an open Steamworks client, `ProviderFor` selects `ProviderEpic` automatically (or pass `WithEOSPlatform(platform)` to `New`):
+
+- `SignIn` logs the local player into EOS (when not already signed in) and populates `Player` with the EOS `ProductUserID` and display name.
+- `Submit` ingests the score through EOS Stats using `epic.stat` (or `epic.id` when `stat` is omitted), backing the leaderboard configured in the Epic Developer Portal.
+- `Scores` queries global ranks (`Global`) or friends ranks (`Friends`) up to `Limit` (default 25, max 100) and maps each row to `Entry`.
+- EOS has no standalone native leaderboard overlay dialog, so `Show` and `ShowIn` return `ErrUnsupported` while `Hide` returns `nil`.
+- In tests, open `eos.Open` with `eos.WithDriver(eos.NewFakeDriver())`, seed rankings with `SeedLeaderboard` and `SeedLeaderboardDefinition`, and advance frames to pump callbacks.

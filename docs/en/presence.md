@@ -4,7 +4,7 @@
 import "github.com/nsgo-dev/game/pkg/online/presence"
 ```
 
-`presence` publishes what the player is doing (level, game mode, party size, timestamps, artwork, and custom localization tokens) to Steam and Discord friend lists through a single provider-neutral API. Both built-in providers are pure Go with no cgo or hand-written C: `Discord` speaks Discord's local IPC v1 protocol directly over Unix domain sockets or Windows named pipes, and `Steam` dynamically loads the Steamworks shared library through `purego` to call `ISteamFriends::SetRichPresence` and `ClearRichPresence`.
+`presence` publishes what the player is doing (level, game mode, party size, timestamps, artwork, and custom localization tokens) to Steam, Epic Online Services and Discord friend lists through a single provider-neutral API. All built-in providers are pure Go with no cgo or hand-written C: `Discord` speaks Discord's local IPC v1 protocol directly over Unix domain sockets or Windows named pipes, `Steam` dynamically loads the Steamworks shared library through `purego` to call `ISteamFriends::SetRichPresence` and `ClearRichPresence`, and `Epic` publishes rich text, join info and presence data through [`pkg/online/eos`](epic.md).
 
 ## Activity
 
@@ -89,6 +89,16 @@ Frames use Discord's v1 little-endian header (`[opcode uint32][length uint32][js
 - Keys are validated against Steamworks limits (`SteamMaxKeys = 30`, `SteamMaxKeyLength = 63` bytes; invalid keys return `ErrSteamKeyInvalid` or `ErrSteamTooManyKeys`). Values longer than `SteamMaxValueLength` (255 bytes) are truncated on UTF-8 rune boundaries.
 - On web, iOS, Android, or when the Steamworks library or client is absent, `Set` and `Clear` return `ErrUnavailable`.
 - For bundling the Steamworks redistributable library with `nsgo-natives.yaml` and uploading the Steamworks localization VDF that `steam_display` tokens require, see [Shipping on Steam](steam.md#rich-presence-localization).
+
+## Epic Rich Presence
+
+`NewEpic(EpicConfig{})` publishes rich text, join info and custom presence data through [`eos.Platform`](epic.md) (passed in `EpicConfig.Platform`, or resolved lazily via `eos.Current()`):
+
+- `RichText` uses `Details + " - " + Status` when both are set, or `Activity.Summary()` otherwise (truncated on UTF-8 rune boundaries to `EOSMaxRichTextLength = 255` bytes).
+- `JoinInfo` uses `Activity.Custom["join_info"]` when present, or `Activity.JoinSecret` otherwise (up to `EOSMaxJoinInfoLength = 255` bytes).
+- `Data` populates `level`, `mode`, `party_id`, `party_size`, `party_max`, plus any other `Activity.Custom` keys (up to `EOSMaxDataEntries = 32` keys, `EOSMaxDataKeyLength = 64` bytes; invalid keys return `ErrEOSKeyInvalid` or `ErrEOSTooManyKeys`).
+- `Set` and `Clear` dispatch asynchronously without blocking the engine goroutine; pass `EpicConfig.OnError` to observe async EOS errors on the engine goroutine. When no EOS platform is open or the player is not yet signed in, `Set` and `Clear` return `ErrUnavailable` so `Manager` degrades gracefully. `Close` detaches the provider without closing the shared `eos.Platform`.
+- In tests, open `eos.Open` with `eos.WithDriver(eos.NewFakeDriver())` and inspect `Presences()` and `ClearPresenceCount()`.
 
 ## Graceful degradation
 

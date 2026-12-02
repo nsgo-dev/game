@@ -198,20 +198,20 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/cloudsave/sqlitestore` | Experimental | SQLite store backend for `game/online/cloudsave` |
 | `game/pkg/online/cloudsave/sqlstore` | Experimental | Shared SQL helpers for `game/online/cloudsave` stores |
 | `game/pkg/online/cloudsave/storetest` | Experimental | Conformance test suite for `game/online/cloudsave` stores |
-| `game/pkg/online/achievements` | Experimental | YAML achievement definitions, monotonic `core.Storage` progress, Game Center / Play Games / Steam / Newgrounds medals |
+| `game/pkg/online/achievements` | Experimental | YAML achievement definitions (v1–v3), monotonic `core.Storage` progress, Game Center, Play Games, Steamworks, Epic Online Services and Newgrounds medals |
 | `game/pkg/online/admin` | Experimental | Operator identities, roles and permissions (`operators.yaml`), sign-in with argon2id passwords and TOTP, admin bearer tokens, CSRF checks and audited admin routes on a separate listener |
 | `game/pkg/online/admin/console` | Experimental | The operator console, an NSGo web app embedded in the daemons and served by their admin listeners at `/admin/`, with `console.yaml` for services on several origins |
 | `game/pkg/online/audit` | Experimental | Append-only JSON Lines audit log for servers, one file per UTC day, non-blocking queue with drop counter, retention |
 | `game/pkg/online/servicehealth` | Experimental | Deployment endpoints for online services: `/healthz`, `/readyz` (database ping), Prometheus `/metrics` (`Health`, `Requests`), shared by `gameserver` and the daemons |
-| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards for Game Center, Play Games, Steam, mini games and Newgrounds scoreboards |
+| `game/pkg/online/leaderboard` | Experimental | YAML leaderboards (v1–v3) for Game Center, Play Games, Steamworks, Epic Online Services, mini games and Newgrounds scoreboards |
 | `game/pkg/online/leaderboard/selfhost` | Experimental | Self-hosted cross-platform leaderboards (all-time/daily/weekly, signed scores) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | PostgreSQL store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | SQLite store backend for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | Shared SQL store and `Ranker` (`Store`, `Dialect`) for `game/online/leaderboard/selfhost` |
 | `game/pkg/online/leaderboard/selfhost/storetest` | Experimental | Conformance test suite for `game/online/leaderboard/selfhost` `Ranker` implementations |
 | `game/cmd/leaderboardd` | Experimental | Self-hosted leaderboard daemon |
-| `game/pkg/online/eos` | Experimental | Epic Online Services boundary (`Platform`, `Driver`): exchange-code login, achievements, leaderboards, presence |
-| `game/pkg/online/presence` | Experimental | Provider-neutral rich presence (`Activity`, `Manager`) on Steam and Discord |
+| `game/pkg/online/eos` | Experimental | Epic Online Services purego desktop client (`Open`, `Platform`, `Driver`, `FakeDriver`): exchange-code and dev-auth login, achievements, stats, leaderboards and rich presence |
+| `game/pkg/online/presence` | Experimental | Provider-neutral rich presence (`Activity`, `Manager`) on Steam, Epic Online Services and Discord |
 | `game/pkg/online/steam` | Experimental | Injectable Steamworks `Driver` boundary for achievements, stats, leaderboards and rich presence |
 | `game/pkg/online/steamworks` | Experimental | One process-wide Steamworks client: init, callback pump, overlay and join events, auth tickets, shared by presence and Workshop |
 | `game/pkg/modding` | Experimental | Capability-sandboxed TSX `"game"` modding API and `mod.yaml` lifecycle manager |

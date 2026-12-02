@@ -5,6 +5,7 @@ import (
 	"io/fs"
 
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/online/eos"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sound"
@@ -681,4 +682,31 @@ func (f *File) LoadAutoloads(fsys fs.FS) (*Loaded, error) {
 		l.Resources[r.Name] = data
 	}
 	return l, nil
+}
+
+// EOSConfig returns the Epic Online Services configuration declared under eos in game.yaml, or zero and false when the project declares no eos section. ProductName and ProductVersion default to File.Name and File.AppVersion when omitted.
+func (f *File) EOSConfig() (eos.Config, bool) {
+	if f == nil || f.EOS == nil {
+		return eos.Config{}, false
+	}
+	e := f.EOS
+	productName := e.ProductName
+	if productName == "" {
+		productName = f.Name
+	}
+	productVersion := e.ProductVersion
+	if productVersion == "" {
+		productVersion = f.AppVersion
+	}
+	return eos.Config{
+		ProductID:      e.ProductID,
+		SandboxID:      e.SandboxID,
+		DeploymentID:   e.DeploymentID,
+		ClientID:       e.ClientID,
+		ClientSecret:   e.ClientSecret,
+		ProductName:    productName,
+		ProductVersion: productVersion,
+		EncryptionKey:  e.EncryptionKey,
+		DisableOverlay: e.DisableOverlay,
+	}, true
 }

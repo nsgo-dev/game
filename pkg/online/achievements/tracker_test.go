@@ -102,7 +102,7 @@ func (m *mapStore) SetItem(key, value string) error {
 }
 
 func TestNewTrackerRejectsInvalidSet(t *testing.T) {
-	if _, err := achievements.NewTracker(&achievements.Set{Version: 3}); err == nil {
+	if _, err := achievements.NewTracker(&achievements.Set{Version: achievements.CurrentVersion + 1}); err == nil {
 		t.Fatal("NewTracker accepted an invalid set")
 	}
 }

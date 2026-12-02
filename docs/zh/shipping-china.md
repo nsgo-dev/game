@@ -108,7 +108,7 @@ NSGo Game 现已内置完整的服务端与客户端合规构件，无需引入�
 | `pkg/online/backend` | 可用 | 纯服务端 HTTP 路由，组合自部署服务与游戏 RPC（`pkg/online/backend`），无客户端或 Google 依赖。 |
 | `pkg/online/cloudsave` | 可用 | 自部署 HTTPS 云存档服务（`cmd/cloudsaved`，含 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），由 `accounts/authtoken` 鉴权。推荐作为无 Google 服务 Android 与鸿蒙的云存档替代方案。 |
 | `pkg/online/economy` | 可用 | 自托管服务端权威钱包与物品栏服务（`cmd/economyd` 及 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），基于 `records.Tx` 与 `accounts/authtoken`，无 Google 依赖。 |
-| `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services 边界；暂未附带原生适配器，游戏需自行提供 `Driver`，没有时 `New` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
+| `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services purego 客户端；在 Android 及其他非桌面目标上 `Open` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
 | `pkg/online/gameserver` | 可用 | 纯服务端无头固定步长对局运行器、房间、匹配、健康检查与指标，无 Google 依赖。 |
 | `pkg/online/lan` | 可用 | 基于 NSGo 原生 DNS-SD（Bonjour/NsdManager/Avahi）的局域网游戏发布与发现（`pkg/online/lan`），附带确定性 RFC 6763 TXT 元数据，无 Google 依赖。 |
 | `pkg/online/leaderboard` | 不可用 | `ProviderFor(core.OSAndroid)` 选择 `ProviderPlayGames`；缺少 Google Play 服务时 `Available()` 返回 `false`，`SignIn`/`Submit`/`Show`/`Scores` 返回 `ErrUnsupported`（iOS/macOS 上的 Game Center 仍正常）。请改用 [`pkg/online/leaderboard/selfhost`](leaderboard-selfhost.md)。 |

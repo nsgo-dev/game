@@ -500,6 +500,45 @@ To also build `android_x64` (for x86_64 emulators or Chromebooks), install an An
 
 Review uploads on the Build and Release screen has WeChat and Douyin mini program destinations (`PublishDestWeChat`, `PublishDestDouyin`). A `miniprogram` export preset's row uploads to the destination of the first `miniprogram_wechat` or `miniprogram_douyin` target the preset lists; a preset that lists no targets builds every mini program, WeChat first, so it uploads to WeChat. `SetReleaseUploadDestination` points a row at another destination. The mini program's AppID is read from `miniprogram.appid.wechat` or `miniprogram.appid.douyin` in `nsgo.yaml`, the same key NSGo builds the developer tool's project with (see [Releasing in Mainland China](shipping-china.md)), and the row shows it or names the missing key. The AppID is not a secret: the AppID typed into the key form's account field, or passed to `SetMiniProgramAppID`, is checked (`wx` or `tt` followed by letters and digits) and written to `nsgo.yaml` with its other keys and comments kept, while the upload key goes only to the system keychain. Before a person-confirmed upload starts, `ValidateMiniProgramPreflight` checks the AppID, a `major.minor.patch` version (such as `1.2.3`) and an upload key of at least 16 bytes, and, when it is given a source IP and an allowlist, that the address falls inside one of the allowlisted prefixes. The upload runs `nsgo publish miniprogram -target <target> -version <version>` with the key in `NSGO_MINIPROGRAM_UPLOAD_KEY` and the AppID in `NSGO_MINIPROGRAM_APP_ID`. `nsgo publish` has no mini program command yet ([nsgo-dev/nsgo#2723](https://github.com/nsgo-dev/nsgo/issues/2723)), so the upload fails until it does. For the same reason there is no phone preview: the preview QR is an image the vendor's developer tool writes, nothing in the editor can produce it until `nsgo publish` drives that tool's preview, and the row says the preview is not available yet.
 
+### Epic Games Store
+
+Desktop games shipping on the Epic Games Store bind the Epic Online Services (EOS) C SDK dynamically through `purego` in [`pkg/online/eos`](epic.md) with no cgo. Download the EOS C SDK from the Epic Developer Portal, copy the per-OS shared library (`libEOSSDK-Mac-Shipping.dylib`, `EOSSDK-Win64-Shipping.dll`, `libEOSSDK-Linux-Shipping.so`) and Epic's SDK license file into a game-local Go package (for example `internal/eoslib/`), and declare them in `internal/eoslib/nsgo-natives.yaml`:
+
+```yaml
+version: 2
+libraries:
+  macos_arm64:
+    - name: libEOSSDK-Mac-Shipping.dylib
+      path: lib/macos/libEOSSDK-Mac-Shipping.dylib
+      sha256: "<64-hex-sha256-of-libEOSSDK-Mac-Shipping.dylib>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  macos_x64:
+    - name: libEOSSDK-Mac-Shipping.dylib
+      path: lib/macos/libEOSSDK-Mac-Shipping.dylib
+      sha256: "<64-hex-sha256-of-libEOSSDK-Mac-Shipping.dylib>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  windows_x64:
+    - name: EOSSDK-Win64-Shipping.dll
+      path: lib/windows-x64/EOSSDK-Win64-Shipping.dll
+      sha256: "<64-hex-sha256-of-EOSSDK-Win64-Shipping.dll>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  windows_arm64: []
+  linux_x64:
+    - name: libEOSSDK-Linux-Shipping.so
+      path: lib/linux-x64/libEOSSDK-Linux-Shipping.so
+      sha256: "<64-hex-sha256-of-libEOSSDK-Linux-Shipping.so>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  linux_arm64: []
+  ios: []
+  ios_simulator: []
+  tvos: []
+  tvos_simulator: []
+```
+
+- Import the package (for example `_ "example.com/mygame/internal/eoslib"`) in your desktop build so NSGo copies each library into the packaged app before signing (`<Name>.app/Contents/Frameworks/libEOSSDK-Mac-Shipping.dylib` on macOS, beside `<Name>.exe` on Windows, and beside `<Name>` on Linux). `eos.Open` probes those exact paths automatically.
+- Keep the proprietary EOS SDK binaries out of public repositories and fetch them in CI from a private artifact store.
+- Configure `eos.productId`, `eos.sandboxId`, `eos.deploymentId` and `eos.clientId` in `game.yaml`, call `cfg.WithArgs(os.Args[1:])` so launcher flags (`-AUTH_TYPE=exchangecode -AUTH_PASSWORD=<code>`) and Dev Auth Tool flags (`-AUTH_TYPE=developer -AUTH_LOGIN=localhost:6547 -AUTH_PASSWORD=<name>`) are picked up automatically, and build unpacked desktop directories with `go tool game release -installers=false` for Epic's BuildPatchTool upload. See [eos](epic.md) for achievements, leaderboards and rich presence wiring.
+
 ## Store listings
 
 Keep store metadata in version control as YAML and Markdown under `store/`, or change the directory with `store.dir` in `nsgo.yaml`:

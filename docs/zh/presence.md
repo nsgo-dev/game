@@ -4,7 +4,7 @@
 import "github.com/nsgo-dev/game/pkg/online/presence"
 ```
 
-`presence` 通过一套与平台无关的 API，把玩家当前正在做什么（关卡、游戏模式、队伍人数、计时器、图标资源和自定义本地化键）同步到 Steam 和 Discord 的好友列表。两个内置提供者均使用纯 Go 实现，不含 cgo 或手写 C：`Discord` 直接通过 Unix 域套接字或 Windows 命名管道实现 Discord 本地 IPC v1 协议；`Steam` 在桌面端通过 `purego` 动态加载 Steamworks 共享库，调用 `ISteamFriends::SetRichPresence` 和 `ClearRichPresence`。
+`presence` 通过一套与平台无关的 API，把玩家当前正在做什么（关卡、游戏模式、队伍人数、计时器、图标资源和自定义本地化键）同步到 Steam、Epic Online Services 和 Discord 的好友列表。所有内置提供者均使用纯 Go 实现，不含 cgo 或手写 C：`Discord` 直接通过 Unix 域套接字或 Windows 命名管道实现 Discord 本地 IPC v1 协议；`Steam` 在桌面端通过 `purego` 动态加载 Steamworks 共享库，调用 `ISteamFriends::SetRichPresence` 和 `ClearRichPresence`；`Epic` 通过 [`pkg/online/eos`](epic.md) 发布富文本、加入信息和自定义状态键值。
 
 ## Activity
 
@@ -89,6 +89,16 @@ _ = mgr.Clear(ctx)
 - 键名与键数遵循 Steamworks 限制（`SteamMaxKeys = 30`、`SteamMaxKeyLength = 63` 字节，超限或非法键返回 `ErrSteamKeyInvalid` 或 `ErrSteamTooManyKeys`）；超过 `SteamMaxValueLength`（255 字节）的值按 UTF-8 字符边界截断。
 - 在 Web、iOS、Android 上，或缺少 Steamworks 共享库 / Steam 客户端未运行时，`Set` 和 `Clear` 返回 `ErrUnavailable`。
 - 通过 `nsgo-natives.yaml` 打包 Steamworks 动态库以及上传 `steam_display` 令牌所需的 Steamworks 本地化 VDF 文件，见[发布到 Steam](steam.md#丰富状态本地化)。
+
+## Epic 丰富状态
+
+`NewEpic(EpicConfig{})` 通过 [`eos.Platform`](epic.md) 发布富文本、加入信息与自定义状态数据（可通过 `EpicConfig.Platform` 传入，或在省略时按需读取 `eos.Current()`）：
+
+- `RichText` 在同时设置了 `Details` 和 `Status` 时为 `Details + " - " + Status`，否则取 `Activity.Summary()`（按 UTF-8 字符边界截断到 `EOSMaxRichTextLength = 255` 字节）。
+- `JoinInfo` 优先使用 `Activity.Custom["join_info"]`，否则取 `Activity.JoinSecret`（上限 `EOSMaxJoinInfoLength = 255` 字节）。
+- `Data` 写入 `level`、`mode`、`party_id`、`party_size`、`party_max` 及其他 `Activity.Custom` 键值（最多 `EOSMaxDataEntries = 32` 项，键名上限 `EOSMaxDataKeyLength = 64` 字节；非法或超限返回 `ErrEOSKeyInvalid` 或 `ErrEOSTooManyKeys`）。
+- `Set` 和 `Clear` 以异步方式派发，不阻塞引擎 goroutine；可设置 `EpicConfig.OnError` 在引擎 goroutine 上接收异步 EOS 错误。尚未打开 EOS 平台或尚未登录时，`Set` 和 `Clear` 返回 `ErrUnavailable`，使 `Manager` 能优雅降级。`Close` 只停用提供者，不关闭共享 `eos.Platform`。
+- 测试中通过 `eos.Open(cx, cfg, eos.WithDriver(eos.NewFakeDriver()))` 注入替身，断言 `Presences()` 与 `ClearPresenceCount()`。
 
 ## 优雅降级
 

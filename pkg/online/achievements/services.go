@@ -4,20 +4,24 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/nsgo-dev/game/pkg/online/eos"
 	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gameservices"
 )
 
 // ServiceFor returns the platform game service for os: Steam on desktop
-// (macOS, Windows, Linux) when a shared steamworks.Client is open, otherwise
-// GameCenter on macOS and iOS (which includes tvOS), PlayGames on Android, and
-// "" elsewhere.
+// (macOS, Windows, Linux) when a shared steamworks.Client is open, Epic on
+// desktop when a shared eos.Platform is open, otherwise GameCenter on macOS and
+// iOS (which includes tvOS), PlayGames on Android, and "" elsewhere.
 func ServiceFor(os core.OS) Service {
 	switch os {
 	case core.OSMacOS, core.OSWindows, core.OSLinux:
 		if c := steamworks.Current(); c != nil && !c.Closed() {
 			return Steam
+		}
+		if p := eos.Current(); p != nil && !p.Closed() {
+			return Epic
 		}
 	}
 	switch os {
@@ -39,7 +43,7 @@ func GameServices(cx *core.Scope) Reporter {
 
 // SignIn signs the local player into the running platform's game service and, once the player is signed in, connects t to that service, which reports all pending progress.
 //
-// On desktop builds where a shared steamworks.Client is open, SignIn selects Steam, uses the signed-in Steam player, and connects t through Steamworks(cx, client). Elsewhere it uses gameservices.Authenticate and GameServices(cx). Disposing cx, or letting its current owner run again as a view body does, disconnects t, unless t has been connected again since, so call SignIn from an event handler, an effect or a scope that lives as long as the game; progress made after that is reported by the next SignIn. done, which may be nil, receives the player or the error on cx's engine goroutine: gameservices.ErrUnsupported where the platform has no game service, and gameservices.ErrUnauthenticated when the service answers without a signed-in player. On failure t keeps recording progress, and a later SignIn reports it.
+// On desktop builds where a shared steamworks.Client is open, SignIn selects Steam, uses the signed-in Steam player, and connects t through Steamworks(cx, client). When a shared eos.Platform is open instead, SignIn selects Epic, authenticates through EOS if needed, and connects t through EOS(cx, platform). Elsewhere it uses gameservices.Authenticate and GameServices(cx). Disposing cx, or letting its current owner run again as a view body does, disconnects t, unless t has been connected again since, so call SignIn from an event handler, an effect or a scope that lives as long as the game; progress made after that is reported by the next SignIn. done, which may be nil, receives the player or the error on cx's engine goroutine: gameservices.ErrUnsupported where the platform has no game service, and gameservices.ErrUnauthenticated when the service answers without a signed-in player. On failure t keeps recording progress, and a later SignIn reports it.
 func SignIn(cx *core.Scope, t *Tracker, done func(gameservices.Player, error)) {
 	reply := func(p gameservices.Player, err error) {
 		if done != nil {
@@ -80,6 +84,51 @@ func SignIn(cx *core.Scope, t *Tracker, done func(gameservices.Player, error)) {
 		})
 		return
 	}
+	if service == Epic {
+		platform := eos.Current()
+		if platform == nil || platform.Closed() {
+			cx.Post(func() { reply(gameservices.Player{}, gameservices.ErrUnsupported) })
+			return
+		}
+		connectEpic := func(ep eos.Player) {
+			if platform.Closed() {
+				reply(gameservices.Player{}, gameservices.ErrUnsupported)
+				return
+			}
+			player := gameservices.Player{
+				ID:            ep.ProductUserID,
+				DisplayName:   ep.DisplayName,
+				Authenticated: true,
+			}
+			conn, _ := t.connect(Epic, EOS(cx, platform))
+			stopClose := platform.OnClose(func() {
+				t.disconnectIf(conn)
+			})
+			cx.Cleanup(func() {
+				stopClose()
+				t.disconnectIf(conn)
+			})
+			reply(player, nil)
+		}
+		if platform.SignedIn() {
+			ep := platform.Player()
+			cx.Post(func() { connectEpic(ep) })
+			return
+		}
+		platform.Login(func(ep eos.Player, err error) {
+			switch {
+			case err == nil:
+				connectEpic(ep)
+			case errors.Is(err, eos.ErrUnauthenticated):
+				reply(gameservices.Player{}, gameservices.ErrUnauthenticated)
+			case errors.Is(err, eos.ErrClosed), errors.Is(err, eos.ErrUnavailable):
+				reply(gameservices.Player{}, gameservices.ErrUnsupported)
+			default:
+				reply(gameservices.Player{}, err)
+			}
+		})
+		return
+	}
 	if service == "" || !core.Untracked(cx, cx.Env().CanUseGameServices) {
 		cx.Post(func() { reply(gameservices.Player{}, gameservices.ErrUnsupported) })
 		return
@@ -100,5 +149,9 @@ func SignIn(cx *core.Scope, t *Tracker, done func(gameservices.Player, error)) {
 
 // isUnsupported reports whether err says the platform has no game service, so retrying on this connection cannot succeed.
 func isUnsupported(err error) bool {
-	return errors.Is(err, gameservices.ErrUnsupported) || errors.Is(err, steamworks.ErrUnavailable) || errors.Is(err, steamworks.ErrClosed)
+	return errors.Is(err, gameservices.ErrUnsupported) ||
+		errors.Is(err, steamworks.ErrUnavailable) ||
+		errors.Is(err, steamworks.ErrClosed) ||
+		errors.Is(err, eos.ErrUnavailable) ||
+		errors.Is(err, eos.ErrClosed)
 }

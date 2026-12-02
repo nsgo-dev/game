@@ -4,14 +4,14 @@
 import "github.com/nsgo-dev/game/pkg/online/achievements"
 ```
 
-`achievements` 用一个带版本号的 YAML 文件一次性声明游戏的成就，跟踪玩家在每个成就上的进度，并通过 NSGo 的 [`gameservices`](https://nsgo.dev/zh/docs/services/) 包（macOS、iOS 和 tvOS 上是 Game Center，Android 上是 Google Play 游戏服务）或在桌面端（Windows、Linux、macOS）打开了共享 [`steamworks.Client`](steamworks.md) 时通过 Steamworks `ISteamUserStats` 上报。
+`achievements` 用一个带版本号的 YAML 文件一次性声明游戏的成就，跟踪玩家在每个成就上的进度，并通过 NSGo 的 [`gameservices`](https://nsgo.dev/zh/docs/services/) 包（macOS、iOS 和 tvOS 上是 Game Center，Android 上是 Google Play 游戏服务）、在桌面端打开共享 [`steamworks.Client`](steamworks.md) 时通过 Steamworks `ISteamUserStats`，或在桌面端打开共享 [`eos.Platform`](epic.md) 时通过 Epic Online Services 上报。
 
 ## 成就文件
 
-每个成就都有一个游戏内通用的 `id` 供游戏代码使用，以及它在各平台服务上的 ID。Game Center 的 ID 由开发者在 App Store Connect 中指定，Play Games 的 ID 由 Play 管理中心生成，Steam 的 API 名称在 Steamworks 中配置；某个服务没有 ID 的成就不会上报到该服务。
+每个成就都有一个游戏内通用的 `id` 供游戏代码使用，以及它在各平台服务上的 ID。Game Center 的 ID 由开发者在 App Store Connect 中指定，Play Games 的 ID 由 Play 管理中心生成，Steam 的 API 名称在 Steamworks 中配置，Epic 的 ID 在 Epic Developer Portal 中配置；某个服务没有 ID 的成就不会上报到该服务。
 
 ```yaml
-version: 2
+version: 3
 achievements:
   - id: first-match
     title: First Match
@@ -20,6 +20,7 @@ achievements:
       gameCenter: com.example.mygame.first_match
       playGames: CgkIxxxxxxxxxxEAIQAQ
       steam: ACH_FIRST_MATCH
+      epic: EPIC_FIRST_MATCH
   - id: gem-collector
     title: Gem Collector
     description: Clear 300 gems.
@@ -33,6 +34,9 @@ achievements:
         thresholds:
           - 100
           - 200
+      epic:
+        achievement: EPIC_GEMS
+        stat: gems_cleared
   - id: high-roller
     title: High Roller
     hidden: true
@@ -42,16 +46,17 @@ achievements:
 
 | 字段 | 含义 |
 | --- | --- |
-| `version` | 结构版本，`1` 或 `2`（`version: 1` 文件保持原样兼容加载；`version: 2` 新增 `steam.stat` 和 `steam.thresholds`） |
+| `version` | 结构版本，`1`、`2` 或 `3`（`version: 1` 和 `2` 文件保持原样兼容加载；`version: 2` 新增 `steam.stat` 和 `steam.thresholds`；`version: 3` 新增 `platforms.epic`） |
 | `id` | 1 到 128 个 ASCII 字母、数字、`.`、`_` 或 `-`，在文件内唯一 |
 | `title`、`description` | 可选，供游戏自己的界面使用；平台自带的成就界面显示的是各自后台中填写的内容 |
 | `hidden` | 成就解锁前，游戏自己的界面不应展示它 |
 | `steps` | 完成成就所需的步数，1 到 `MaxSteps`；省略表示 1，即一次性成就 |
 | `platforms.gameCenter`、`platforms.playGames` | 成就在各服务上的 ID：不含空白或控制字符，最多 255 字节，同一服务上不能被两个成就共用 |
-| `platforms.steam` | 纯 Steamworks 成就 API 名称（如 `ACH_FIRST_MATCH`），或在 `version: 2` 中使用映射 `{achievement, stat, thresholds}`，将分步成就关联到 `INT` 统计项，并在 `1..steps-1` 的严格递增步数阈值处调用 `IndicateAchievementProgress` 显示进度提示 |
+| `platforms.steam` | 纯 Steamworks 成就 API 名称（如 `ACH_FIRST_MATCH`），或在 `version: 2+` 中使用映射 `{achievement, stat, thresholds}`，将分步成就关联到 `INT` 统计项，并在 `1..steps-1` 的严格递增步数阈值处调用 `IndicateAchievementProgress` 显示进度提示 |
 | `platforms.newgrounds` | 正整数 Newgrounds.io 勋章 ID（以十进制字符串表示，如 `"12345"`），文件内不可重复 |
+| `platforms.epic` | 在 `version: 3` 中为纯 EOS 成就 ID（如 `EPIC_FIRST_MATCH`），或映射 `{achievement, stat}`，在进度推进时通过 EOS 统计写入步数增量 |
 
-`Parse` 拒绝未知字段、超出 `1..2` 的版本、在 `version: 1` 文件中使用 version 2 的 Steam 字段、多余的 YAML 文档、重复 ID 和格式错误的平台 ID。`Encode` 按上表顺序输出确定性的 2 空格缩进 YAML，`Encode` 写出的文件解析后再编码会得到完全相同的字节，因此可以用测试保证文件始终是规范形式：
+`Parse` 拒绝未知字段、超出 `1..3` 的版本、在 `version: 1` 中使用 version 2 Steam 字段、在 `version: 1` 或 `2` 中使用 `platforms.epic`、多余的 YAML 文档、重复 ID 和格式错误的平台 ID。`Encode` 按上表顺序输出确定性的 2 空格缩进 YAML，`Encode` 写出的文件解析后再编码会得到完全相同的字节，因此可以用测试保证文件始终是规范形式：
 
 ```go
 //go:embed achievements.yaml
@@ -184,3 +189,13 @@ if err == nil {
 ```
 
 在 `js/wasm` 上，留空的 `SessionID` 会自动从页面查询参数 `ngio_session_id` 读取。由于 Newgrounds 勋章仅支持一次性解锁，低于 100% 的分步进度会在本地确认而不发送 HTTP 请求，达到 100% 时向 Newgrounds.io v3 网关发送 `Medal.unlock`。会话鉴权失败会包装 `gameservices.ErrUnauthenticated` 并将勋章保留在待上报队列中以便重试。单元测试中可通过 `HTTPClient` 注入模拟传输层，无需访问网络即可验证解锁与错误处理。
+
+## Epic Online Services 成就
+
+用 `eos.Open` 打开共享 EOS 平台（见 [eos](epic.md)），再调用 `achievements.SignIn(cx, tracker, done)`（或直接用 `tracker.Connect(achievements.Epic, achievements.EOS(cx, platform))` 接入）：
+
+- **自动选择**：桌面端（Windows、Linux 和 macOS）打开了 `eos.Current()`（且未打开 `steamworks.Client`）时，`ServiceFor` 会自动选择 `Epic`。`SignIn` 在尚未登录时自动发起 EOS 登录，通过 `achievements.EOS(cx, platform)` 挂接 `Tracker`，并在平台关闭或作用域销毁时断开。
+- **一次性成就**（`epic: EPIC_FIRST_MATCH`）在完成时调用 `UnlockAchievement`。
+- **分步成就**（`epic: {achievement: EPIC_GEMS, stat: gems_cleared}`）在进度推进时通过 EOS 统计（`IngestStat`）写入新增步数增量（`steps - prevSteps`），并在达到 `steps` 时调用 `UnlockAchievement`。EOS 返回错误时进度保持待上报状态，并在下次更新、`Flush` 或 `SignIn` 时重试。
+
+测试中通过 `eos.Open(cx, cfg, eos.WithDriver(eos.NewFakeDriver()))` 注入替身，无需闭源 EOS SDK 二进制即可验证启动器/开发者登录、统计步数增量、解锁、离线补报与重试。

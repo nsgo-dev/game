@@ -16,4 +16,4 @@ Synchronous driver methods taking a `context.Context`, as the first version of t
 
 ## Consequences
 
-Games can integrate EOS without changing gameplay code when a native adapter is added, and CI can cover login and reporting with a fake. The package does not ship the purego bindings, the developer auth tool login, the achievements `Reporter`, leaderboard provider or `presence.Provider` adapters, or the `epic` catalog IDs, which remain in #1770 and depend on the multi-store catalog work in #1764.
+Games can integrate EOS without changing gameplay code when a native adapter is added, and CI can cover login and reporting with a fake. [Epic Online Services purego binding, v3 catalogs and adapters](2026-12-02-epic-online-services-eos.md) builds on this boundary with the desktop purego EOS SDK driver, Developer Authentication Tool login, `FakeDriver`, `game.yaml` config, v3 `epic` catalog keys, and the `achievements`, `leaderboard` and `presence` adapters.

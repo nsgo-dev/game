@@ -499,6 +499,45 @@ go tool nsgo build -target android_arm64
 
 “构建与发布”界面的上传审核提供微信与抖音小程序目标（`PublishDestWeChat`、`PublishDestDouyin`）。`miniprogram` 导出预设的条目上传到该预设所列第一个 `miniprogram_wechat` 或 `miniprogram_douyin` 目标对应的目的地；未列出目标的预设会构建全部小程序（微信在前），因此上传到微信。`SetReleaseUploadDestination` 可以把条目改指其他目的地。小程序的 AppID 从 `nsgo.yaml` 的 `miniprogram.appid.wechat` 或 `miniprogram.appid.douyin` 读取，NSGo 生成开发者工具工程时用的也是这个键（见[在中国大陆发布](shipping-china.md)）；该行会显示 AppID，缺失时指出要设置的键。AppID 不是机密：在密钥表单的账号栏中输入的 AppID，或传给 `SetMiniProgramAppID` 的 AppID，会先经过校验（`wx` 或 `tt` 开头，后接字母和数字），再写入 `nsgo.yaml`，其他键和注释保持不变；上传密钥只保存在系统钥匙串中。在用户确认的上传开始前，`ValidateMiniProgramPreflight` 会检查 AppID、`major.minor.patch` 形式的版本（如 `1.2.3`）以及至少 16 字节的上传密钥；如果传入了来源 IP 和白名单，还会检查该地址是否落在某个白名单前缀内。上传会运行 `nsgo publish miniprogram -target <target> -version <version>`，并通过 `NSGO_MINIPROGRAM_UPLOAD_KEY` 传入密钥、通过 `NSGO_MINIPROGRAM_APP_ID` 传入 AppID。`nsgo publish` 目前还没有小程序命令（[nsgo-dev/nsgo#2723](https://github.com/nsgo-dev/nsgo/issues/2723)），因此在它实现前上传会失败。同样的原因也导致目前没有手机预览：预览二维码是厂商开发者工具生成的图片，在 `nsgo publish` 能调用该工具的预览之前，编辑器无法得到它，该行会注明预览暂不可用。
 
+### Epic Games Store
+
+发布到 Epic Games Store 的桌面游戏通过 [`pkg/online/eos`](epic.md) 中的 `purego` 动态绑定 Epic Online Services（EOS）C SDK，无需 cgo。从 Epic Developer Portal 下载 EOS C SDK，将各桌面系统的共享库（`libEOSSDK-Mac-Shipping.dylib`、`EOSSDK-Win64-Shipping.dll`、`libEOSSDK-Linux-Shipping.so`）及 Epic SDK 许可证文件放入项目本地的 Go 包（例如 `internal/eoslib/`），并在 `internal/eoslib/nsgo-natives.yaml` 中声明：
+
+```yaml
+version: 2
+libraries:
+  macos_arm64:
+    - name: libEOSSDK-Mac-Shipping.dylib
+      path: lib/macos/libEOSSDK-Mac-Shipping.dylib
+      sha256: "<64-hex-sha256-of-libEOSSDK-Mac-Shipping.dylib>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  macos_x64:
+    - name: libEOSSDK-Mac-Shipping.dylib
+      path: lib/macos/libEOSSDK-Mac-Shipping.dylib
+      sha256: "<64-hex-sha256-of-libEOSSDK-Mac-Shipping.dylib>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  windows_x64:
+    - name: EOSSDK-Win64-Shipping.dll
+      path: lib/windows-x64/EOSSDK-Win64-Shipping.dll
+      sha256: "<64-hex-sha256-of-EOSSDK-Win64-Shipping.dll>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  windows_arm64: []
+  linux_x64:
+    - name: libEOSSDK-Linux-Shipping.so
+      path: lib/linux-x64/libEOSSDK-Linux-Shipping.so
+      sha256: "<64-hex-sha256-of-libEOSSDK-Linux-Shipping.so>"
+      licenses: [licenses/EOS_SDK_LICENSE.txt]
+  linux_arm64: []
+  ios: []
+  ios_simulator: []
+  tvos: []
+  tvos_simulator: []
+```
+
+- 在桌面端代码中导入该包（例如 `_ "example.com/mygame/internal/eoslib"`），NSGo 会在签名前自动将各共享库复制到正确位置（macOS 为 `<Name>.app/Contents/Frameworks/libEOSSDK-Mac-Shipping.dylib`，Windows 在 `<Name>.exe` 同目录，Linux 在 `<Name>` 同目录）。`eos.Open` 会自动探测这些路径。
+- 请勿将闭源 EOS SDK 二进制提交到公开仓库，建议在 CI 中从私有制品库拉取。
+- 在 `game.yaml` 中配置 `eos.productId`、`eos.sandboxId`、`eos.deploymentId` 和 `eos.clientId`，调用 `cfg.WithArgs(os.Args[1:])` 自动接收 Epic 启动器参数（`-AUTH_TYPE=exchangecode -AUTH_PASSWORD=<code>`）和开发者认证工具参数（`-AUTH_TYPE=developer -AUTH_LOGIN=localhost:6547 -AUTH_PASSWORD=<name>`），并使用 `go tool game release -installers=false` 构建未打包桌面目录供 Epic BuildPatchTool 上传。成就、排行榜与富状态接入见 [eos](epic.md)。
+
 ## 商店列表
 
 把商店元数据以 YAML 和 Markdown 纯文本纳入版本库，默认放在 `store/`，也可在 `nsgo.yaml` 中用 `store.dir` 修改目录：

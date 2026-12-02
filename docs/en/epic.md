@@ -4,32 +4,60 @@
 import "github.com/nsgo-dev/game/pkg/online/eos"
 ```
 
-`eos` is the Go boundary for Epic Online Services: exchange-code login, achievement unlocks and progress, leaderboard scores and queries, and rich presence, with every result delivered on the engine goroutine. The package defines the contract a native adapter implements, `eos.Driver`, and the `eos.Platform` that games call. It does not ship the native adapter yet: binding the EOS SDK shared libraries through purego, `epic` IDs in the achievement and leaderboard files, and shipping the library are tracked in [#1770](https://github.com/nsgo-dev/game/issues/1770). Until then a game passes its own driver, and tests pass a fake.
+`eos` binds Epic Online Services (EOS) for desktop Epic Games Store builds (macOS, Linux, and Windows) through `purego` with no cgo or hand-written C, and provides an injectable callback `Driver` contract for tests and non-desktop targets (where opening the native library returns `ErrUnavailable`). Every operation is asynchronous and delivers its result on the engine goroutine.
 
-## Platform
+## Opening and configuration
 
-`eos.New(cx, cfg, driver)` creates a platform from the product, sandbox and deployment IDs in `eos.Config` and closes it when `cx` is disposed. It returns `eos.ErrInvalidConfig` when an ID is empty and `eos.ErrUnavailable` when `driver` is nil, which is what a native adapter reports when the EOS shared library is missing.
+Configure your product IDs in `game.yaml` under `eos` (or construct an `eos.Config` directly), parse launcher or developer authentication tool arguments with `WithArgs(os.Args[1:])`, and open the shared platform with `eos.Open`:
 
-```go
-platform, err := eos.New(cx, eos.Config{
-	ProductID:    "…",
-	SandboxID:    "…",
-	DeploymentID: "…",
-	ExchangeCode: eos.ExchangeCodeFromArgs(os.Args[1:]),
-}, driver)
+```yaml
+# game.yaml
+eos:
+  productId: <product-id>
+  sandboxId: <sandbox-id>
+  deploymentId: <deployment-id>
+  clientId: <client-id>
 ```
 
-The Epic launcher starts a game with `-AUTH_PASSWORD=<code> -AUTH_TYPE=exchangecode`; `eos.ExchangeCodeFromArgs` returns that code, or `""` for any other login type.
+```go
+cfg, _ := proj.EOSConfig()
+cfg.ClientSecret = os.Getenv("EOS_CLIENT_SECRET") // or set eos.clientSecret in game.yaml
+cfg = cfg.WithArgs(os.Args[1:])
 
-Call `platform.Tick()` every step of the game loop: EOS completes its requests from its tick. Call every other method on the engine goroutine as well:
+platform, err := eos.Open(cx, cfg)
+if errors.Is(err, eos.ErrUnavailable) {
+	// Missing EOS SDK library or non-desktop target: play without Epic features.
+} else if err != nil {
+	return err
+}
+```
 
-- `Login(done)` signs in with the exchange code; afterwards `Player()` and `SignedIn()` report the account, and they are reactive reads. Without an exchange code it fails with `eos.ErrUnauthenticated`.
-- `UnlockAchievement(id, done)` and `ProgressAchievement(id, percent, done)`, with `percent` in [0,100].
-- `SubmitScore(board, score, done)` and `QueryLeaderboard(board, friends, limit, done)`, global or friends rows, `limit` positive.
-- `SetPresence(details, status, done)`.
+- `Open` probes `libEOSSDK-Mac-Shipping.dylib` (beside the executable or in `Contents/Frameworks`), `libEOSSDK-Linux-Shipping.so` (beside the executable or in `lib64`), or `EOSSDK-Win64-Shipping.dll` (beside the executable), or the explicit path in `Config.LibraryPath`. Bundle the SDK library with a game-local `nsgo-natives.yaml` as [Epic Games Store](shipping.md#epic-games-store) describes.
+- `Open` registers the platform for `eos.Current()`, ticks EOS automatically once per display frame via `RequestAnimationFrame` on the engine goroutine, and closes the platform when `cx` is disposed. You can also call `platform.Tick()` from a fixed-step loop.
+- `New(cx, cfg, driver)` creates a standalone platform around an injected `Driver` without registering `Current()` or scheduling display-frame ticks.
 
-Reporting before `Login` succeeds fails with `eos.ErrUnauthenticated`, an empty ID or an out-of-range argument with `eos.ErrInvalidArgument`, and any call after `Close` with `eos.ErrClosed`. `done` never runs inside the call that started the request: the platform posts it to its scope, and drops results that arrive after `Close` or after the scope is disposed.
+## Authentication
 
-## Drivers
+- **Epic Games Launcher**: launches the game with `-AUTH_TYPE=exchangecode -AUTH_PASSWORD=<code>`. `ExchangeCodeFromArgs(os.Args[1:])` and `AuthFromArgs(os.Args[1:])` read the code; `Config.WithArgs` populates `ExchangeCode` automatically.
+- **EOS Developer Authentication Tool**: during local development, run Epic's Dev Auth Tool and pass `-AUTH_TYPE=developer -AUTH_LOGIN=localhost:6547 -AUTH_PASSWORD=<credential>` (or set `Config.AuthType = eos.AuthDeveloper`, `DevAuthHost`, and `DevAuthCredential`).
+- Call `platform.Login(done)` on the engine goroutine. On success, `Player()` and `SignedIn()` update reactively with both the EOS Connect `ProductUserID` (for Achievements, Stats, and Leaderboards) and the Epic Account Services `EpicAccountID` (for Presence and Friends). Without valid credentials `Login` fails with `eos.ErrUnauthenticated`.
 
-A `Driver` starts each request and returns at once, then calls the request's `done` exactly once, normally from inside its `Tick`, where the EOS SDK dispatches callbacks, or at once when the request cannot start. The platform calls the driver only on the engine goroutine; a driver may call `done` from any goroutine.
+## Achievements, stats, leaderboards and presence
+
+Once logged in, games typically use the higher-level online packages that share `eos.Current()`:
+
+- **Achievements**: declare `epic` IDs (and optional stat names) in a `version: 3` achievements file and call [`achievements.SignIn`](achievements.md#epic-online-services-achievements) or `achievements.EOS(cx, platform)`.
+- **Leaderboards**: declare `epic` board IDs (and optional backing stat names) in a `version: 3` leaderboard catalog and use [`leaderboard.Service`](leaderboard.md#epic-leaderboards) (`ProviderEpic`, `WithEOSPlatform`).
+- **Presence**: attach [`presence.NewEpic`](presence.md#epic-rich-presence) to a `presence.Manager` to publish rich text, join info, and custom presence data.
+
+`Platform` also exposes the direct primitives on the engine goroutine:
+
+- `UnlockAchievement(id, done)`, `ProgressAchievement(id, percent, done)` (`percent` in `[0, 100]`), and `IngestStat(stat, amount, done)`.
+- `SubmitScore(boardOrStat, score, done)` and `QueryLeaderboard(board, friends, limit, done)` (`limit > 0`, global or friends).
+- `SetPresence(details, status, done)`, `SetRichPresence(update, done)` (`RichText`, `JoinInfo`, `Data`), and `ClearPresence(done)`.
+
+Reporting before `Login` succeeds fails with `eos.ErrUnauthenticated`, an empty ID or out-of-range argument with `eos.ErrInvalidArgument`, and any call after `Close` with `eos.ErrClosed`. `done` never runs inside the call that started the request: the platform posts every result to its scope on the engine goroutine and drops results that arrive after `Close` or after the scope is disposed.
+
+## Drivers and testing
+
+`eos.NewFakeDriver()` returns an in-process pure-Go `*FakeDriver` implementing `Driver`, `AuthDriver`, `StatsDriver`, and `RichPresenceDriver`. Pass it through `eos.Open(cx, cfg, eos.WithDriver(fake))` or `eos.New(cx, cfg, fake)` to test exchange-code and developer-auth login, achievement unlocks and stat ingestion, global and friends leaderboards (`SeedLeaderboard`, `SeedLeaderboardDefinition`), rich presence and join info, error injection, and stale callback suppression without the proprietary EOS SDK binary.

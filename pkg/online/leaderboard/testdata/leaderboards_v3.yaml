@@ -1,0 +1,26 @@
+version: 3
+leaderboards:
+  - name: high-score
+    gameCenter: dev.nsgo.game.example.high_score
+    playGames: CgkI6v7z8vQREAIQAQ
+    steam: global_high
+    epic: high_score
+    miniGame:
+      key: best
+      order: desc
+  - name: fastest-run
+    gameCenter: dev.nsgo.game.example.fastest_run
+    steam:
+      name: fastest_run
+      sort: asc
+      display: milliseconds
+      upload: keepBest
+    epic:
+      id: fastest_run_board
+      stat: fastest_run_ms
+    miniGame:
+      key: fastest
+      order: asc
+  - name: daily
+    playGames: CgkI6v7z8vQREAIQAw
+    epic: daily_best

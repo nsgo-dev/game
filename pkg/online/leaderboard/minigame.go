@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/nsgo-dev/game/pkg/online/eos"
 	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -45,6 +46,7 @@ type serviceConfig struct {
 	steamClient *steamworks.Client
 	ngConfig    *NewgroundsConfig
 	ngNew       func(NewgroundsConfig) (newgroundsClient, error)
+	eosPlatform *eos.Platform
 }
 
 // Option configures a Service created by New.
@@ -61,6 +63,13 @@ func WithMiniGameHost(host MiniGameHost) Option {
 func WithSteamClient(client *steamworks.Client) Option {
 	return func(cfg *serviceConfig) {
 		cfg.steamClient = client
+	}
+}
+
+// WithEOSPlatform pins Service to platform when running under ProviderEpic instead of looking up eos.Current(). When nil (the default), Service uses eos.Current() when a shared EOS platform is open.
+func WithEOSPlatform(platform *eos.Platform) Option {
+	return func(cfg *serviceConfig) {
+		cfg.eosPlatform = platform
 	}
 }
 

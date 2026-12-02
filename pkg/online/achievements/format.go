@@ -18,8 +18,8 @@ import (
 const (
 	// MinVersion is the oldest achievements file schema version this package reads and writes.
 	MinVersion = 1
-	// CurrentVersion is the newest achievements file schema version this package reads and writes. Version 2 adds Steam stat and progress threshold configuration under platforms.steam.
-	CurrentVersion = 2
+	// CurrentVersion is the newest achievements file schema version this package reads and writes. Version 2 adds Steam stat and progress threshold configuration under platforms.steam; version 3 adds Epic Online Services configuration under platforms.epic.
+	CurrentVersion = 3
 	// ProgressVersion is the schema version of the progress document (Progress) this package reads and writes.
 	ProgressVersion = 1
 )
@@ -44,17 +44,19 @@ const (
 	Steam Service = "steam"
 	// Newgrounds is Newgrounds.io medals on the web.
 	Newgrounds Service = "newgrounds"
+	// Epic is Epic Online Services on the Epic Games Store.
+	Epic Service = "epic"
 )
 
 // services lists every known Service in a fixed order.
-var services = [...]Service{GameCenter, PlayGames, Steam, Newgrounds}
+var services = [...]Service{GameCenter, PlayGames, Steam, Newgrounds, Epic}
 
 // Valid reports whether s is a known Service.
 func (s Service) Valid() bool { return slices.Contains(services[:], s) }
 
 // Set is the root of a versioned YAML achievements file.
 type Set struct {
-	// Version is the schema version; it must be between MinVersion (1) and CurrentVersion (2).
+	// Version is the schema version; it must be between MinVersion (1) and CurrentVersion (3).
 	Version int `yaml:"version"`
 	// Achievements lists the game's achievements in the order the game presents them.
 	Achievements []Definition `yaml:"achievements,omitempty"`
@@ -177,6 +179,88 @@ func (t SteamTarget) MarshalYAML() (any, error) {
 	return rawSteamTarget(t), nil
 }
 
+// EpicTarget configures an achievement on Epic Online Services (version 3+).
+//
+// In YAML, a one-shot achievement may be written as a bare string
+// (epic: ACH_FIRST_MATCH), or as a mapping with achievement and optional stat
+// (the EOS stat name ingested for stepped achievement progress).
+type EpicTarget struct {
+	// Achievement is the EOS achievement ID configured in the Epic Developer Portal.
+	Achievement string `yaml:"achievement"`
+	// Stat is the optional EOS stat name ingested on progress updates for a stepped achievement.
+	Stat string `yaml:"stat,omitempty"`
+}
+
+// IsZero reports whether t has no Epic Online Services configuration.
+func (t EpicTarget) IsZero() bool {
+	return t.Achievement == "" && t.Stat == ""
+}
+
+// UnmarshalYAML decodes either a bare achievement ID string or a strict mapping
+// with achievement and optional stat.
+func (t *EpicTarget) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag == "!!null" {
+			*t = EpicTarget{}
+			return nil
+		}
+		var id string
+		if err := value.Decode(&id); err != nil {
+			return err
+		}
+		*t = EpicTarget{Achievement: id}
+		return nil
+	case yaml.MappingNode:
+		var out EpicTarget
+		seen := make(map[string]struct{}, len(value.Content)/2)
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			kNode := value.Content[i]
+			vNode := value.Content[i+1]
+			key := kNode.Value
+			if _, dup := seen[key]; dup {
+				return fmt.Errorf("line %d: mapping key %q already defined in epic target", kNode.Line, key)
+			}
+			seen[key] = struct{}{}
+			switch key {
+			case "achievement":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field achievement must be a string", vNode.Line)
+				}
+				if err := vNode.Decode(&out.Achievement); err != nil {
+					return err
+				}
+			case "stat":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field stat must be a string", vNode.Line)
+				}
+				if err := vNode.Decode(&out.Stat); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("line %d: field %s not found in type achievements.EpicTarget", kNode.Line, key)
+			}
+		}
+		*t = out
+		return nil
+	default:
+		return fmt.Errorf("line %d: epic must be a string or mapping", value.Line)
+	}
+}
+
+// MarshalYAML encodes t as a bare string when only Achievement is set, or as a
+// mapping when Stat is present.
+func (t EpicTarget) MarshalYAML() (any, error) {
+	if t.Stat == "" {
+		return t.Achievement, nil
+	}
+	type rawEpicTarget EpicTarget
+	return rawEpicTarget(t), nil
+}
+
 // Platforms holds an achievement's ID on each platform service. An empty ID means the achievement is not reported to that service.
 type Platforms struct {
 	// GameCenter is the achievement ID configured in App Store Connect.
@@ -187,11 +271,13 @@ type Platforms struct {
 	Steam SteamTarget `yaml:"steam,omitempty"`
 	// Newgrounds is the positive integer medal ID configured in Newgrounds Project Settings (encoded as a decimal string such as "12345").
 	Newgrounds string `yaml:"newgrounds,omitempty"`
+	// Epic is the Epic Online Services achievement configuration (version 3+, bare ID or mapping with stat).
+	Epic EpicTarget `yaml:"epic,omitempty"`
 }
 
 // IsZero reports whether p declares no platform service IDs.
 func (p Platforms) IsZero() bool {
-	return p.GameCenter == "" && p.PlayGames == "" && p.Steam.IsZero() && p.Newgrounds == ""
+	return p.GameCenter == "" && p.PlayGames == "" && p.Steam.IsZero() && p.Newgrounds == "" && p.Epic.IsZero()
 }
 
 // ID returns the achievement's ID on service s, or "" when it has none there or s is unknown.
@@ -205,6 +291,8 @@ func (p Platforms) ID(s Service) string {
 		return p.Steam.Achievement
 	case Newgrounds:
 		return p.Newgrounds
+	case Epic:
+		return p.Epic.Achievement
 	default:
 		return ""
 	}
@@ -265,13 +353,13 @@ func Encode(set *Set) ([]byte, error) {
 	return encode(set)
 }
 
-// Validate checks that set follows the version 1..2 schema: known version, valid unique IDs, step counts in range, well-formed platform IDs that no two achievements share on the same service, and valid version 2 Steam stat/threshold settings.
+// Validate checks that set follows the version 1..3 schema: known version, valid unique IDs, step counts in range, well-formed platform IDs that no two achievements share on the same service, valid version 2 Steam stat/threshold settings, and valid version 3 Epic Online Services settings.
 func Validate(set *Set) error {
 	if set == nil {
 		return loaderr.Errorf("", "pass a non-nil *achievements.Set to Validate", "achievements: nil achievements file")
 	}
 	if set.Version < MinVersion || set.Version > CurrentVersion {
-		return loaderr.Errorf("version", fmt.Sprintf("set version to %d or %d at the top of the achievements file", MinVersion, CurrentVersion), "achievements: unsupported version %d (want %d..%d)", set.Version, MinVersion, CurrentVersion)
+		return loaderr.Errorf("version", fmt.Sprintf("set version between %d and %d at the top of the achievements file", MinVersion, CurrentVersion), "achievements: unsupported version %d (want %d..%d)", set.Version, MinVersion, CurrentVersion)
 	}
 	ids := make(map[string]struct{}, len(set.Achievements))
 	platformIDs := make(map[Service]map[string]string, len(services))
@@ -300,7 +388,7 @@ func Validate(set *Set) error {
 				return loaderr.Errorf(aPath+".platforms.steam.achievement", "set platforms.steam.achievement to the Steamworks achievement API name", "achievements: %s: steam.achievement is required when steam.stat or steam.thresholds is set", where)
 			}
 			if set.Version < 2 && (st.Stat != "" || len(st.Thresholds) > 0) {
-				return loaderr.Errorf(aPath+".platforms.steam", fmt.Sprintf("set version: %d to use steam.stat or steam.thresholds", CurrentVersion), "achievements: %s: version %d does not support steam.stat or steam.thresholds (use version %d)", where, set.Version, CurrentVersion)
+				return loaderr.Errorf(aPath+".platforms.steam", "set version: 2 (or 3) to use steam.stat or steam.thresholds", "achievements: %s: version %d does not support steam.stat or steam.thresholds (use version 2 or later)", where, set.Version)
 			}
 			if st.Stat != "" {
 				if err := validatePlatformID(st.Stat); err != nil {
@@ -327,6 +415,20 @@ func Validate(set *Set) error {
 		if d.Platforms.Newgrounds != "" {
 			if _, err := ngio.ParseID(d.Platforms.Newgrounds); err != nil {
 				return loaderr.Errorf(aPath+".platforms.newgrounds", "set platforms.newgrounds to a positive integer Newgrounds medal ID (such as \"12345\")", "achievements: %s: newgrounds ID: %w", where, err)
+			}
+		}
+		ep := d.Platforms.Epic
+		if !ep.IsZero() {
+			if set.Version < 3 {
+				return loaderr.Errorf(aPath+".platforms.epic", fmt.Sprintf("set version: %d to use platforms.epic", CurrentVersion), "achievements: %s: version %d does not support platforms.epic (use version %d)", where, set.Version, CurrentVersion)
+			}
+			if ep.Achievement == "" {
+				return loaderr.Errorf(aPath+".platforms.epic.achievement", "set platforms.epic.achievement to the EOS achievement ID", "achievements: %s: epic.achievement is required when epic.stat is set", where)
+			}
+			if ep.Stat != "" {
+				if err := validatePlatformID(ep.Stat); err != nil {
+					return loaderr.Errorf(aPath+".platforms.epic.stat", fmt.Sprintf("set platforms.epic.stat to a valid UTF-8 identifier of at most %d bytes without spaces or control characters", maxPlatformIDLength), "achievements: %s: epic stat: %w", where, err)
+				}
 			}
 		}
 		for _, s := range services {
@@ -422,7 +524,7 @@ func ValidateProgress(p *Progress) error {
 			for _, s := range svcs {
 				n := r.Reported[s]
 				if !s.Valid() {
-					return loaderr.Errorf(rPath+".reported."+string(s), "use gameCenter, playGames, steam or newgrounds as keys under reported", "achievements: progress for %q: unknown service %q", r.ID, s)
+					return loaderr.Errorf(rPath+".reported."+string(s), "use gameCenter, playGames, steam, newgrounds or epic as keys under reported", "achievements: progress for %q: unknown service %q", r.ID, s)
 				}
 				if n < 0 || n > r.Steps {
 					return loaderr.Errorf(rPath+".reported."+string(s), fmt.Sprintf("set reported.%s to an integer in [0, %d]", s, r.Steps), "achievements: progress for %q: %s acknowledged %d steps, want 0 to %d", r.ID, s, n, r.Steps)

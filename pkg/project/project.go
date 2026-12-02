@@ -76,6 +76,8 @@ type File struct {
 	Portal *Portal `yaml:"portal,omitempty"`
 	// L10n configures project localization files such as per-language asset manifests (see the l10n package); nil declares none.
 	L10n *L10n `yaml:"l10n,omitempty"`
+	// EOS holds Epic Online Services product identifiers and desktop client policy settings (see the online/eos package); nil leaves EOS unconfigured.
+	EOS *EOS `yaml:"eos,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
 	// Overrides maps feature tags (built-in platform/build features such as mobile, desktop, web, debug, release, or custom preset features) to partial game.yaml sections merged over the base settings by File.For in feature order.
@@ -123,6 +125,28 @@ type Tags struct {
 type L10n struct {
 	// AssetManifests lists slash-separated paths relative to the project root to versioned YAML localized asset manifests (see the l10n package), such as "assets.yaml" or "l10n/assets.yaml".
 	AssetManifests []string `yaml:"assetManifests,omitempty"`
+}
+
+// EOS configures Epic Online Services product and client identifiers for desktop Epic Games Store builds (see pkg/online/eos).
+type EOS struct {
+	// ProductID is the Epic Developer Portal Product ID.
+	ProductID string `yaml:"productId" schema:"required"`
+	// SandboxID is the Epic Developer Portal Sandbox ID.
+	SandboxID string `yaml:"sandboxId" schema:"required"`
+	// DeploymentID is the Epic Developer Portal Deployment ID.
+	DeploymentID string `yaml:"deploymentId" schema:"required"`
+	// ClientID is the EOS Desktop Client Policy ClientId.
+	ClientID string `yaml:"clientId,omitempty"`
+	// ClientSecret is the optional EOS Desktop Client Policy ClientSecret; omit it here and set eos.Config.ClientSecret from CI or environment variables if you prefer to keep it out of version control.
+	ClientSecret string `yaml:"clientSecret,omitempty"`
+	// ProductName overrides File.Name when calling EOS_Initialize.
+	ProductName string `yaml:"productName,omitempty"`
+	// ProductVersion overrides File.AppVersion when calling EOS_Initialize.
+	ProductVersion string `yaml:"productVersion,omitempty"`
+	// EncryptionKey is an optional 64-hex-character key used by EOS storage and stats.
+	EncryptionKey string `yaml:"encryptionKey,omitempty"`
+	// DisableOverlay disables the Epic Social Overlay when true.
+	DisableOverlay bool `yaml:"disableOverlay,omitempty"`
 }
 
 // Runtime holds process-wide runtime settings applied at startup.
@@ -1408,6 +1432,10 @@ func (f *File) Clone() *File {
 	if f.L10n != nil {
 		c.L10n = &L10n{AssetManifests: slices.Clone(f.L10n.AssetManifests)}
 	}
+	if f.EOS != nil {
+		e := *f.EOS
+		c.EOS = &e
+	}
 	if f.Packs != nil {
 		c.Packs = make([]Pack, len(f.Packs))
 		for i, p := range f.Packs {
@@ -1532,6 +1560,11 @@ func Validate(f *File) error {
 			return err
 		}
 	}
+	if f.EOS != nil {
+		if err := validateEOS(f.EOS); err != nil {
+			return err
+		}
+	}
 	if err := validatePacks(f); err != nil {
 		return err
 	}
@@ -1637,6 +1670,72 @@ func splitHostPortStrict(authority string) (host, port string, err error) {
 	return authority, "", nil
 }
 
+func validateEOS(e *EOS) error {
+	for _, req := range []struct {
+		field string
+		val   string
+	}{
+		{"productId", e.ProductID},
+		{"sandboxId", e.SandboxID},
+		{"deploymentId", e.DeploymentID},
+	} {
+		if err := validateEOSIdentifier("eos."+req.field, req.val, true); err != nil {
+			return err
+		}
+	}
+	for _, opt := range []struct {
+		field string
+		val   string
+	}{
+		{"clientId", e.ClientID},
+		{"clientSecret", e.ClientSecret},
+	} {
+		if err := validateEOSIdentifier("eos."+opt.field, opt.val, false); err != nil {
+			return err
+		}
+	}
+	if e.ProductName != "" {
+		if err := validateNameAt("eos.productName", "eos.productName", e.ProductName); err != nil {
+			return err
+		}
+	}
+	if e.ProductVersion != "" {
+		if err := validateNameAt("eos.productVersion", "eos.productVersion", e.ProductVersion); err != nil {
+			return err
+		}
+	}
+	if e.EncryptionKey != "" {
+		if len(e.EncryptionKey) != 64 || !isHexString(e.EncryptionKey) {
+			return loaderr.Errorf("eos.encryptionKey", "set eos.encryptionKey to 64 hexadecimal characters (or omit it)", "project: eos.encryptionKey must be 64 hexadecimal characters")
+		}
+	}
+	return nil
+}
+
+func validateEOSIdentifier(field, val string, required bool) error {
+	if val == "" {
+		if required {
+			return loaderr.Errorf(field, fmt.Sprintf("set %s to the identifier from the Epic Developer Portal", field), "project: %s is required", field)
+		}
+		return nil
+	}
+	for _, r := range val {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return loaderr.Errorf(field, fmt.Sprintf("remove spaces and control characters from %s", field), "project: %s %q must not contain spaces or control characters", field, val)
+		}
+	}
+	return nil
+}
+
+func isHexString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
 func validateTags(t *Tags) error {
 	if t.File == "." || !fs.ValidPath(t.File) || strings.Contains(t.File, `\`) {
 		return loaderr.Errorf("tags.file", "use a slash-separated relative path inside the project", "project: tags file %q must be a slash-separated path inside the project", t.File)

@@ -253,3 +253,239 @@ func TestExchangeCodeFromArgs(t *testing.T) {
 		t.Fatalf("no args = %q", got)
 	}
 }
+
+func TestAuthFromArgsAndConfigWithArgs(t *testing.T) {
+	launcher := []string{"-AUTH_LOGIN=unused", "-AUTH_PASSWORD=exch-999", "-AUTH_TYPE=exchangecode", "-epicapp=Game", "-EpicPortal"}
+	got := eos.AuthFromArgs(launcher)
+	if got != (eos.AuthCredentials{Type: eos.AuthExchangeCode, Token: "exch-999"}) {
+		t.Fatalf("launcher AuthFromArgs = %+v", got)
+	}
+	c := eos.Config{ProductID: "p", SandboxID: "s", DeploymentID: "d"}.WithArgs(launcher)
+	if c.AuthType != eos.AuthExchangeCode || c.ExchangeCode != "exch-999" {
+		t.Fatalf("WithArgs(launcher) = %+v", c)
+	}
+
+	dev := []string{"--auth_type=developer", "-AUTH_LOGIN=localhost:6547", "-AUTH_PASSWORD=DevCred1"}
+	gotDev := eos.AuthFromArgs(dev)
+	if gotDev != (eos.AuthCredentials{Type: eos.AuthDeveloper, ID: "localhost:6547", Token: "DevCred1"}) {
+		t.Fatalf("dev AuthFromArgs = %+v", gotDev)
+	}
+	cDev := eos.Config{ProductID: "p", SandboxID: "s", DeploymentID: "d"}.WithArgs(dev)
+	if cDev.AuthType != eos.AuthDeveloper || cDev.DevAuthHost != "localhost:6547" || cDev.DevAuthCredential != "DevCred1" {
+		t.Fatalf("WithArgs(dev) = %+v", cDev)
+	}
+
+	if empty := eos.AuthFromArgs([]string{"-AUTH_TYPE=developer", "-AUTH_PASSWORD=onlypass"}); empty.Type != "" {
+		t.Fatalf("dev without host = %+v, want empty", empty)
+	}
+	if empty := eos.AuthFromArgs([]string{"-AUTH_TYPE=exchangecode"}); empty.Type != "" {
+		t.Fatalf("exchangecode without password = %+v, want empty", empty)
+	}
+}
+
+func TestOpenWithFakeDriverDevAuthStatsLeaderboardsPresenceAndClose(t *testing.T) {
+	fd := eos.NewFakeDriver()
+	fd.Player = eos.Player{
+		ProductUserID: "puid-dev-1",
+		DisplayName:   "DevPlayer",
+		EpicAccountID: "eaid-dev-1",
+	}
+	fd.SeedLeaderboardDefinition("high_score_board", "high_score_stat")
+	fd.SeedLeaderboard("high_score_board", false, []eos.LeaderboardEntry{
+		{Rank: 1, UserID: "puid-other", Display: "Rival", Score: 500},
+	})
+	fd.SeedLeaderboard("high_score_board", true, []eos.LeaderboardEntry{
+		{Rank: 1, UserID: "puid-friend", Display: "Friend", Score: 300},
+	})
+
+	devCfg := eos.Config{
+		ProductID:    "prod",
+		SandboxID:    "sand",
+		DeploymentID: "dep",
+	}.WithArgs([]string{"-AUTH_TYPE=developer", "-AUTH_LOGIN=localhost:6547", "-AUTH_PASSWORD=local-cred"})
+
+	var platform *eos.Platform
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var err error
+		platform, err = eos.Open(cx, devCfg, eos.WithDriver(fd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return core.View{}
+	})
+
+	if eos.Current() != platform {
+		t.Fatalf("Current() = %v, want %v", eos.Current(), platform)
+	}
+
+	var closeNotified int
+	stopClose := platform.OnClose(func() { closeNotified++ })
+	defer stopClose()
+
+	var (
+		gotPlayer eos.Player
+		loginErr  error
+	)
+	platform.Login(func(p eos.Player, err error) {
+		gotPlayer, loginErr = p, err
+	})
+	// Open hooks OnDisplayFrame so advancing a frame ticks EOS automatically.
+	app.Advance(16)
+	app.Advance(0)
+	if loginErr != nil || !platform.SignedIn() || gotPlayer.ProductUserID != "puid-dev-1" || gotPlayer.EpicAccountID != "eaid-dev-1" {
+		t.Fatalf("login player=%+v err=%v", gotPlayer, loginErr)
+	}
+	if auth := fd.LastAuth(); auth.Type != eos.AuthDeveloper || auth.ID != "localhost:6547" || auth.Token != "local-cred" {
+		t.Fatalf("LastAuth = %+v", auth)
+	}
+
+	// Achievements, stats ingestion, leaderboard submit/query (global & friends), rich presence & clear.
+	var (
+		errs        []error
+		globalRows  []eos.LeaderboardEntry
+		friendsRows []eos.LeaderboardEntry
+	)
+	collect := func(err error) { errs = append(errs, err) }
+
+	platform.UnlockAchievement("ACH_WIN", collect)
+	platform.IngestStat("gems_collected", 25, collect)
+	platform.SubmitScore("high_score_stat", 750, collect)
+	platform.QueryLeaderboard("high_score_board", false, 10, func(rows []eos.LeaderboardEntry, err error) {
+		globalRows = rows
+		collect(err)
+	})
+	platform.QueryLeaderboard("high_score_board", true, 10, func(rows []eos.LeaderboardEntry, err error) {
+		friendsRows = rows
+		collect(err)
+	})
+	platform.SetRichPresence(eos.PresenceUpdate{
+		RichText: "Forest 1-2",
+		JoinInfo: "join:lobby-42",
+		Data:     map[string]string{"mode": "coop"},
+	}, collect)
+	platform.ClearPresence(collect)
+
+	app.Advance(16)
+	app.Advance(0)
+
+	if len(errs) != 7 {
+		t.Fatalf("got %d results (%v), want 7", len(errs), errs)
+	}
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("op %d err = %v", i, err)
+		}
+	}
+	if unlocks := fd.Unlocks(); len(unlocks) != 1 || unlocks[0] != "ACH_WIN" {
+		t.Fatalf("unlocks = %v", unlocks)
+	}
+	if fd.StatTotal("gems_collected") != 25 {
+		t.Fatalf("StatTotal = %d, want 25", fd.StatTotal("gems_collected"))
+	}
+	if len(globalRows) != 2 || globalRows[0].UserID != "puid-dev-1" || globalRows[0].Score != 750 || globalRows[0].Rank != 1 {
+		t.Fatalf("globalRows = %+v", globalRows)
+	}
+	if len(friendsRows) != 2 || friendsRows[0].UserID != "puid-dev-1" || friendsRows[1].UserID != "puid-friend" {
+		t.Fatalf("friendsRows = %+v", friendsRows)
+	}
+	if ps := fd.Presences(); len(ps) != 1 || ps[0].RichText != "Forest 1-2" || ps[0].JoinInfo != "join:lobby-42" || ps[0].Data["mode"] != "coop" {
+		t.Fatalf("presences = %+v", ps)
+	}
+	if fd.ClearPresenceCount() != 1 {
+		t.Fatalf("ClearPresenceCount = %d, want 1", fd.ClearPresenceCount())
+	}
+
+	if err := platform.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !platform.Closed() || eos.Current() != nil || closeNotified != 1 {
+		t.Fatalf("closed=%v current=%v closeNotified=%d", platform.Closed(), eos.Current(), closeNotified)
+	}
+}
+
+func TestOpenWithoutNativeLibraryReturnsErrUnavailable(t *testing.T) {
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		c := eos.Config{
+			ProductID:    "prod",
+			SandboxID:    "sand",
+			DeploymentID: "dep",
+			LibraryPath:  "/nonexistent/path/to/libEOSSDK-missing",
+		}
+		if _, err := eos.Open(cx, c); !errors.Is(err, eos.ErrUnavailable) {
+			t.Errorf("Open missing lib = %v, want ErrUnavailable", err)
+		}
+		return core.View{}
+	})
+	app.Advance(0)
+	if eos.Current() != nil {
+		t.Fatalf("Current() = %v after failed Open, want nil", eos.Current())
+	}
+}
+
+// asyncGoroutineDriver completes callbacks on a background goroutine to test race-free engine-goroutine marshaling.
+type asyncGoroutineDriver struct {
+	fake
+}
+
+func (d *asyncGoroutineDriver) Login(code string, done func(eos.Player, error)) {
+	go func() {
+		done(eos.Player{ProductUserID: "p-async", DisplayName: "Async"}, nil)
+	}()
+}
+
+func (d *asyncGoroutineDriver) UnlockAchievement(id string, done func(error)) {
+	go func() {
+		done(nil)
+	}()
+}
+
+func TestOffGoroutineCallbackMarshalingRaceSafe(t *testing.T) {
+	d := &asyncGoroutineDriver{}
+	var platform *eos.Platform
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var err error
+		platform, err = eos.New(cx, cfg, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return core.View{}
+	})
+
+	loggedCh := make(chan eos.Player, 1)
+	platform.Login(func(p eos.Player, err error) {
+		if err != nil {
+			t.Errorf("login err = %v", err)
+		}
+		loggedCh <- p
+	})
+	for i := 0; i < 100; i++ {
+		app.Advance(1)
+		select {
+		case p := <-loggedCh:
+			if p.ProductUserID != "p-async" {
+				t.Fatalf("player = %+v", p)
+			}
+			goto loggedIn
+		default:
+		}
+	}
+	t.Fatal("timed out waiting for async login callback")
+
+loggedIn:
+	doneCh := make(chan error, 1)
+	platform.UnlockAchievement("ACH_ASYNC", func(err error) {
+		doneCh <- err
+	})
+	for i := 0; i < 100; i++ {
+		app.Advance(1)
+		select {
+		case err := <-doneCh:
+			if err != nil {
+				t.Fatalf("unlock err = %v", err)
+			}
+			return
+		default:
+		}
+	}
+	t.Fatal("timed out waiting for async unlock callback")
+}

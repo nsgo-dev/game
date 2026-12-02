@@ -17,8 +17,8 @@ import (
 const (
 	// MinVersion is the oldest leaderboard catalog schema version this package reads and writes.
 	MinVersion = 1
-	// CurrentVersion is the newest leaderboard catalog schema version this package reads and writes. Version 2 adds Steam leaderboard sort, display and upload settings under steam.
-	CurrentVersion = 2
+	// CurrentVersion is the newest leaderboard catalog schema version this package reads and writes. Version 2 adds Steam leaderboard sort, display and upload settings under steam; version 3 adds Epic Online Services configuration under epic.
+	CurrentVersion = 3
 )
 
 // MaxIDLength is the longest platform leaderboard ID a catalog accepts, matching Game Center's limit of 100 characters.
@@ -206,6 +206,96 @@ func (s SteamBoard) MarshalYAML() (any, error) {
 	return rawSteamBoard(s), nil
 }
 
+// EpicBoard configures a leaderboard on Epic Online Services (version 3+).
+//
+// In YAML, a board whose EOS leaderboard ID and backing stat name are identical
+// may be written as a bare string ("epic: high_score"), or as a mapping with id
+// and optional stat (the EOS stat name ingested by Submit).
+type EpicBoard struct {
+	// ID is the EOS leaderboard ID configured in the Epic Developer Portal (up to MaxIDLength ASCII letters, digits, '.', '_' or '-', unique across boards).
+	ID string `yaml:"id"`
+	// Stat is the optional EOS stat name ingested when submitting a score; omitted defaults to ID.
+	Stat string `yaml:"stat,omitempty"`
+}
+
+// IsZero reports whether e has no Epic Online Services leaderboard configuration.
+func (e EpicBoard) IsZero() bool {
+	return e.ID == "" && e.Stat == ""
+}
+
+// EffectiveStat returns e.Stat, defaulting to e.ID when omitted.
+func (e EpicBoard) EffectiveStat() string {
+	if e.Stat == "" {
+		return e.ID
+	}
+	return e.Stat
+}
+
+// UnmarshalYAML decodes either a bare leaderboard ID string or a strict mapping
+// with id and optional stat fields.
+func (e *EpicBoard) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	switch value.Kind {
+	case yaml.ScalarNode:
+		if value.Tag == "!!null" {
+			*e = EpicBoard{}
+			return nil
+		}
+		var id string
+		if err := value.Decode(&id); err != nil {
+			return err
+		}
+		*e = EpicBoard{ID: id}
+		return nil
+	case yaml.MappingNode:
+		var out EpicBoard
+		seen := make(map[string]struct{}, len(value.Content)/2)
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			kNode := value.Content[i]
+			vNode := value.Content[i+1]
+			key := kNode.Value
+			if _, dup := seen[key]; dup {
+				return fmt.Errorf("line %d: mapping key %q already defined in epic board", kNode.Line, key)
+			}
+			seen[key] = struct{}{}
+			switch key {
+			case "id":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
+				if err := vNode.Decode(&out.ID); err != nil {
+					return err
+				}
+			case "stat":
+				if vNode.Kind != yaml.ScalarNode {
+					return fmt.Errorf("line %d: field %s must be a string", vNode.Line, key)
+				}
+				if err := vNode.Decode(&out.Stat); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("line %d: field %s not found in type leaderboard.EpicBoard", kNode.Line, key)
+			}
+		}
+		*e = out
+		return nil
+	default:
+		return fmt.Errorf("line %d: epic must be a string or mapping", value.Line)
+	}
+}
+
+// MarshalYAML encodes e as a bare string when only ID is set, or as a mapping
+// when Stat is set.
+func (e EpicBoard) MarshalYAML() (any, error) {
+	if e.Stat == "" {
+		return e.ID, nil
+	}
+	type rawEpicBoard EpicBoard
+	return rawEpicBoard(e), nil
+}
+
 // Catalog is the YAML file that declares a game's leaderboards once: each board's name in the game and its ID or storage entry in every platform game service it is registered with.
 //
 //	version: 1
@@ -233,6 +323,8 @@ type Board struct {
 	PlayGames string `yaml:"playGames,omitempty"`
 	// Steam configures the Steamworks leaderboard (bare leaderboard name or version 2 mapping with sort, display and upload).
 	Steam SteamBoard `yaml:"steam,omitempty"`
+	// Epic configures the Epic Online Services leaderboard (version 3+, bare leaderboard ID or mapping with id and stat).
+	Epic EpicBoard `yaml:"epic,omitempty"`
 	// MiniGame configures friend rankings on WeChat and Douyin mini games through the host's cloud storage and open data context.
 	MiniGame *MiniGameBoard `yaml:"miniGame,omitempty"`
 	// Newgrounds is the positive integer scoreboard ID configured in Newgrounds Project Settings (encoded as a decimal string such as "12345").
@@ -248,6 +340,8 @@ func (b Board) ID(provider Provider) string {
 		return b.PlayGames
 	case ProviderSteam:
 		return b.Steam.Name
+	case ProviderEpic:
+		return b.Epic.ID
 	case ProviderMiniGame:
 		if b.MiniGame != nil {
 			return b.MiniGame.Key
@@ -332,13 +426,13 @@ func (c *Catalog) Encode() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks c against the version 1..2 schema: a supported version, at least one board, unique non-empty names without control characters or surrounding whitespace, at least one well-formed platform entry per board, no two boards sharing a Game Center, Play Games, Steam or mini-game key, valid version 2 Steam sort/display/upload settings, and at most MaxMiniGameKeys (128) mini-game keys of at most MaxMiniGameKeyLength (128) bytes each.
+// Validate checks c against the version 1..3 schema: a supported version, at least one board, unique non-empty names without control characters or surrounding whitespace, at least one well-formed platform entry per board, no two boards sharing a Game Center, Play Games, Steam, Epic or mini-game key, valid version 2 Steam sort/display/upload settings, valid version 3 Epic settings, and at most MaxMiniGameKeys (128) mini-game keys of at most MaxMiniGameKeyLength (128) bytes each.
 func (c *Catalog) Validate() error {
 	if c == nil {
 		return loaderr.Errorf("", "pass a non-nil *leaderboard.Catalog to Validate", "leaderboard: nil catalog")
 	}
 	if c.Version < MinVersion || c.Version > CurrentVersion {
-		return loaderr.Errorf("version", fmt.Sprintf("set version to %d or %d at the top of the leaderboard catalog", MinVersion, CurrentVersion), "leaderboard: unsupported version %d (want %d..%d)", c.Version, MinVersion, CurrentVersion)
+		return loaderr.Errorf("version", fmt.Sprintf("set version between %d and %d at the top of the leaderboard catalog", MinVersion, CurrentVersion), "leaderboard: unsupported version %d (want %d..%d)", c.Version, MinVersion, CurrentVersion)
 	}
 	if len(c.Leaderboards) == 0 {
 		return loaderr.Errorf("leaderboards", "declare at least one board entry under leaderboards", "leaderboard: catalog declares no leaderboards")
@@ -347,6 +441,7 @@ func (c *Catalog) Validate() error {
 	seenGC := make(map[string]string, len(c.Leaderboards))
 	seenPG := make(map[string]string, len(c.Leaderboards))
 	seenSteam := make(map[string]string, len(c.Leaderboards))
+	seenEpic := make(map[string]string, len(c.Leaderboards))
 	seenMG := make(map[string]string, len(c.Leaderboards))
 	seenNG := make(map[string]string, len(c.Leaderboards))
 	for i, b := range c.Leaderboards {
@@ -358,8 +453,8 @@ func (c *Catalog) Validate() error {
 			return loaderr.Errorf(bPath+".name", "give each leaderboard a unique name", "leaderboard: duplicate board name %q", b.Name)
 		}
 		seen[b.Name] = struct{}{}
-		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.MiniGame == nil && b.Newgrounds == "" {
-			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, miniGame, newgrounds, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam, miniGame or newgrounds)", b.Name)
+		if b.GameCenter == "" && b.PlayGames == "" && b.Steam.IsZero() && b.Epic.IsZero() && b.MiniGame == nil && b.Newgrounds == "" {
+			return loaderr.Errorf(bPath, "set gameCenter, playGames, steam, epic, miniGame, newgrounds, or a combination on the leaderboard entry", "leaderboard: board %q declares no platform ID (set gameCenter, playGames, steam, epic, miniGame or newgrounds)", b.Name)
 		}
 		if err := validateID(b.GameCenter); err != nil {
 			return loaderr.Errorf(bPath+".gameCenter", fmt.Sprintf("set gameCenter to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q gameCenter: %w", b.Name, err)
@@ -391,7 +486,7 @@ func (c *Catalog) Validate() error {
 				return loaderr.Errorf(bPath+".steam", fmt.Sprintf("set steam to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q steam: %w", b.Name, err)
 			}
 			if c.Version < 2 && (b.Steam.Sort != "" || b.Steam.Display != "" || b.Steam.Upload != "") {
-				return loaderr.Errorf(bPath+".steam", fmt.Sprintf("set version: %d to configure steam sort, display or upload", CurrentVersion), "leaderboard: board %q: version %d does not support steam sort, display or upload (use version %d)", b.Name, c.Version, CurrentVersion)
+				return loaderr.Errorf(bPath+".steam", "set version: 2 (or 3) to configure steam sort, display or upload", "leaderboard: board %q: version %d does not support steam sort, display or upload (use version 2 or later)", b.Name, c.Version)
 			}
 			switch b.Steam.Sort {
 			case "", OrderDesc, OrderAsc:
@@ -409,6 +504,25 @@ func (c *Catalog) Validate() error {
 				return loaderr.Errorf(bPath+".steam.upload", `set steam.upload to "keepBest" or "forceUpdate" (or omit it for "keepBest")`, "leaderboard: board %q steam.upload %q is invalid (want %q or %q)", b.Name, b.Steam.Upload, SteamUploadKeepBest, SteamUploadForceUpdate)
 			}
 			if err := checkID("steam", bPath+".steam", seenSteam, b.Steam.Name); err != nil {
+				return err
+			}
+		}
+		if !b.Epic.IsZero() {
+			if c.Version < 3 {
+				return loaderr.Errorf(bPath+".epic", fmt.Sprintf("set version: %d to configure epic leaderboards", CurrentVersion), "leaderboard: board %q: version %d does not support epic leaderboards (use version %d)", b.Name, c.Version, CurrentVersion)
+			}
+			if b.Epic.ID == "" {
+				return loaderr.Errorf(bPath+".epic.id", fmt.Sprintf("set epic.id to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q epic.id is required", b.Name)
+			}
+			if err := validateID(b.Epic.ID); err != nil {
+				return loaderr.Errorf(bPath+".epic", fmt.Sprintf("set epic to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q epic: %w", b.Name, err)
+			}
+			if b.Epic.Stat != "" {
+				if err := validateID(b.Epic.Stat); err != nil {
+					return loaderr.Errorf(bPath+".epic.stat", fmt.Sprintf("set epic.stat to up to %d ASCII letters, digits, '.', '_' or '-'", MaxIDLength), "leaderboard: board %q epic.stat: %w", b.Name, err)
+				}
+			}
+			if err := checkID("epic", bPath+".epic", seenEpic, b.Epic.ID); err != nil {
 				return err
 			}
 		}

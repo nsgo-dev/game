@@ -2358,10 +2358,10 @@ troops:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `achievements.yaml` | `version: 1` 或 `2` | `achievements.Parse`、`achievements.Encode` | [achievements](achievements.md) |
+| 游戏嵌入的任意 `.yaml` 文件，如 `achievements.yaml` | `version: 1`、`2` 或 `3` | `achievements.Parse`、`achievements.Encode` | [achievements](achievements.md) |
 
 ```yaml
-version: 2
+version: 3
 achievements:
   - id: gem-collector
     title: Gem Collector
@@ -2377,6 +2377,9 @@ achievements:
           - 100
           - 250
       newgrounds: "12345"
+      epic:
+        achievement: EPIC_GEMS
+        stat: gems_cleared
 ```
 
 <!-- format: online/leaderboard -->
@@ -2384,10 +2387,10 @@ achievements:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `leaderboards.yaml` | `version: 1` 或 `2` | `leaderboard.Parse`、`leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
+| 游戏嵌入的任意 `.yaml` 文件，如 `leaderboards.yaml` | `version: 1`、`2` 或 `3` | `leaderboard.Parse`、`leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
 
 ```yaml
-version: 2
+version: 3
 leaderboards:
   - name: high-score
     gameCenter: dev.nsgo.game.example.high_score
@@ -2396,6 +2399,9 @@ leaderboards:
       name: global_high
       sort: desc
       display: numeric
+    epic:
+      id: high_score_board
+      stat: high_score_stat
     miniGame:
       key: best
       order: desc
