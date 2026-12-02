@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/online/internal/ngio"
 	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gameservices"
@@ -149,7 +148,7 @@ type Service struct {
 	steamStops     map[uint64]func()
 	steamNextStop  uint64
 
-	ngClient   *ngio.Client
+	ngClient   newgroundsClient
 	ngMu       sync.Mutex
 	ngDisposed bool
 	ngCtx      context.Context
@@ -171,20 +170,13 @@ func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 		}
 	}
 	var (
-		ngClient *ngio.Client
+		ngClient newgroundsClient
 		ngCtx    context.Context
 		ngCancel context.CancelFunc
 	)
 	if cfg.ngConfig != nil {
 		var err error
-		ngClient, err = ngio.NewClient(ngio.Config{
-			AppID:         cfg.ngConfig.AppID,
-			SessionID:     cfg.ngConfig.SessionID,
-			EncryptionKey: cfg.ngConfig.EncryptionKey,
-			Endpoint:      cfg.ngConfig.Endpoint,
-			Debug:         cfg.ngConfig.Debug,
-			HTTPClient:    cfg.ngConfig.HTTPClient,
-		})
+		ngClient, err = cfg.ngNew(*cfg.ngConfig)
 		if err != nil {
 			return nil, fmt.Errorf("leaderboard: newgrounds: %w", err)
 		}

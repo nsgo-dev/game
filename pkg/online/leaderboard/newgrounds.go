@@ -1,6 +1,7 @@
 package leaderboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,7 +35,30 @@ func WithNewgrounds(cfg NewgroundsConfig) Option {
 	return func(sc *serviceConfig) {
 		c := cfg
 		sc.ngConfig = &c
+		sc.ngNew = newNewgroundsClient
 	}
+}
+
+// newgroundsClient is the part of ngio.Client the service calls. Service holds it as an interface, and only WithNewgrounds refers to ngio.NewClient, so a game that never calls WithNewgrounds does not link net/http and crypto/tls into its binary.
+type newgroundsClient interface {
+	CheckSession(ctx context.Context) (ngio.User, error)
+	PostScore(ctx context.Context, boardID int, value int64) error
+	GetScores(ctx context.Context, boardID int, period string, limit int, social bool) ([]ngio.Score, error)
+}
+
+func newNewgroundsClient(cfg NewgroundsConfig) (newgroundsClient, error) {
+	c, err := ngio.NewClient(ngio.Config{
+		AppID:         cfg.AppID,
+		SessionID:     cfg.SessionID,
+		EncryptionKey: cfg.EncryptionKey,
+		Endpoint:      cfg.Endpoint,
+		Debug:         cfg.Debug,
+		HTTPClient:    cfg.HTTPClient,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 func (s *Service) disposeNewgrounds() {

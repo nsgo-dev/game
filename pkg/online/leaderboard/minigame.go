@@ -44,6 +44,7 @@ type serviceConfig struct {
 	miniHost    MiniGameHost
 	steamClient *steamworks.Client
 	ngConfig    *NewgroundsConfig
+	ngNew       func(NewgroundsConfig) (newgroundsClient, error)
 }
 
 // Option configures a Service created by New.
