@@ -425,8 +425,8 @@ nodes:
 
 	// Invalid custom node documents are refused.
 	for name, bad := range map[string]string{
-		"missing kind": "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: r\n    type: custom\n",
-		"kind on label": "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: r\n    type: label\n    kind: minimap\n",
+		"missing kind":    "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: r\n    type: custom\n",
+		"kind on label":   "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: r\n    type: label\n    kind: minimap\n",
 		"custom children": "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: r\n    type: custom\n    kind: minimap\n    children:\n      - id: c\n        type: color_rect\n",
 	} {
 		if _, err := gameui.ParseScreen([]byte(bad)); err == nil {
@@ -492,5 +492,76 @@ nodes:
 	}
 	if !foundUnknown {
 		t.Fatalf("CheckScreen did not report IssueUnknownCustomKind for slot: %+v", issues)
+	}
+}
+
+func TestCustomWidgetPointerEdgeCases(t *testing.T) {
+	// 1. Hiding an ancestor container cancels a captured non-focusable PointerHandler and clears hover.
+	po := &pointerOnlyProbe{interactiveProbe: interactiveProbe{customProbe: customProbe{captureDown: true}}}
+	poWidget := &gameui.Custom{Impl: po, Width: 60, Height: 40}
+	box := &gameui.VBox{Children: []gameui.Widget{poWidget}}
+	root := gameui.NewRoot(box)
+	root.Layout(core.Bounds{Size: core.Size{Width: 100, Height: 100}})
+
+	if !root.OnPointerDown(core.Point{X: 15, Y: 15}) {
+		t.Fatal("OnPointerDown over pointer-only widget returned false")
+	}
+	if root.Hovered() != gameui.Widget(poWidget) || root.Pressed() != gameui.Widget(poWidget) {
+		t.Fatalf("hovered=%v pressed=%v, want poWidget", root.Hovered(), root.Pressed())
+	}
+	box.Hidden = true
+	root.Layout(core.Bounds{Size: core.Size{Width: 100, Height: 100}})
+	if root.Hovered() != nil || root.Pressed() != nil {
+		t.Fatalf("after hiding ancestor: hovered=%v pressed=%v, want nil", root.Hovered(), root.Pressed())
+	}
+	if len(po.events) != 2 || po.events[1].Kind != gameui.PointerCancel {
+		t.Fatalf("after hiding ancestor: events=%+v, want PointerDown then PointerCancel", po.events)
+	}
+
+	// 2. Non-captured focusable PointerHandler released outside its bounds receives PointerCancel.
+	nonCap := &interactiveProbe{customProbe: customProbe{captureDown: false}}
+	w := &gameui.Custom{Impl: nonCap, Width: 40, Height: 30}
+	root2 := gameui.NewRoot(&gameui.VBox{Align: gameui.AlignStart, Children: []gameui.Widget{w}})
+	root2.Layout(core.Bounds{Size: core.Size{Width: 100, Height: 100}})
+	if !root2.OnPointerDown(core.Point{X: 10, Y: 10}) {
+		t.Fatal("OnPointerDown returned false")
+	}
+	if !root2.OnPointerUp(core.Point{X: 90, Y: 90}) {
+		t.Fatal("OnPointerUp outside returned false")
+	}
+	if len(nonCap.events) != 2 || nonCap.events[0].Kind != gameui.PointerDown || nonCap.events[1].Kind != gameui.PointerCancel {
+		t.Fatalf("release outside without capture: events=%+v, want Down then Cancel", nonCap.events)
+	}
+
+	// 3. Transparent CustomContainer on a non-modal Layer passes through clicks in its empty interior.
+	var baseClicks int
+	baseBtn := &gameui.Button{Text: "Base", Width: 100, Height: 100, OnClick: func() { baseClicks++ }}
+	baseRoot := gameui.NewRoot(baseBtn)
+	baseRoot.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 200}})
+
+	overlayBtn := &gameui.Button{Text: "Edge", Width: 30, Height: 30}
+	cc := &gameui.CustomContainer{
+		Width:    160,
+		Height:   160,
+		Children: []gameui.Widget{overlayBtn},
+		Layout: func(b core.Bounds, kids []gameui.Widget) {
+			gameui.SetWidgetBounds(kids[0], core.Bounds{
+				Origin: core.Point{X: b.Origin.X + 120, Y: b.Origin.Y + 120},
+				Size:   core.Size{Width: 30, Height: 30},
+			})
+		},
+	}
+	overlayRoot := gameui.NewRoot(cc)
+	overlayRoot.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 200}})
+
+	layers := gameui.NewLayers(baseRoot)
+	layers.Push(overlayRoot, gameui.LayerOptions{Modal: false})
+	layers.Layout(core.Bounds{Size: core.Size{Width: 200, Height: 200}})
+
+	// Click at (20, 20): inside CustomContainer's bounds (160x160) and baseBtn (100x100), outside overlayBtn.
+	layers.OnPointerDown(core.Point{X: 20, Y: 20})
+	layers.OnPointerUp(core.Point{X: 20, Y: 20})
+	if baseClicks != 1 {
+		t.Fatalf("baseClicks = %d, want 1 pass-through click through transparent CustomContainer", baseClicks)
 	}
 }

@@ -529,7 +529,6 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 
 在 `*.screen.yaml` 文件中，声明 `type: custom` 与 `kind` 字符串（以及可选的 `focusOrder`），并通过 `ScreenBuildOptions.Custom[kind]`（`func(node ScreenNodeDoc) CustomWidget`）提供构造函数。`BuildScreen` 会以 `*loaderr.Error` 拒绝未注册的 `kind`，`game generate screen` 会生成 `*gameui.Custom` 字段，`CheckScreen` / `assetcheck.Options.Custom` / `editorcmd.Options.Custom` 会在 `game check` 中标记未注册的 `kind`。
 
-<!-- go: excerpt -->
 ```go
 slot := &gameui.Custom{Impl: &InventorySlot{Item: sword}, Width: 64, Height: 64, FocusOrder: 3}
 

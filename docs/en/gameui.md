@@ -529,7 +529,6 @@ For custom multi-child layouts such as radial menus or hex grids, `gameui.Custom
 
 In `*.screen.yaml` files, declare `type: custom` with a `kind` string (and optional `focusOrder`), and supply constructors through `ScreenBuildOptions.Custom[kind]` (`func(node ScreenNodeDoc) CustomWidget`). `BuildScreen` refuses an unregistered `kind` with a `*loaderr.Error`, `game generate screen` emits a `*gameui.Custom` field, and `CheckScreen` / `assetcheck.Options.Custom` / `editorcmd.Options.Custom` flag unregistered kinds in `game check`.
 
-<!-- go: excerpt -->
 ```go
 slot := &gameui.Custom{Impl: &InventorySlot{Item: sword}, Width: 64, Height: 64, FocusOrder: 3}
 

@@ -246,10 +246,10 @@ func (c *CustomContainer) spec() layoutSpec {
 	}
 }
 
-func (c *CustomContainer) focusable() bool               { return false }
-func (c *CustomContainer) childWidgets() []Widget        { return c.Children }
-func (c *CustomContainer) setBounds(b core.Bounds)       { c.bounds = b }
-func (c *CustomContainer) widgetTransform() *Transform   { return &c.Transform }
+func (c *CustomContainer) focusable() bool                   { return false }
+func (c *CustomContainer) childWidgets() []Widget            { return c.Children }
+func (c *CustomContainer) setBounds(b core.Bounds)           { c.bounds = b }
+func (c *CustomContainer) widgetTransform() *Transform       { return &c.Transform }
 func (c *CustomContainer) contextMenuFunc() func(core.Point) { return c.OnContextMenu }
 
 func (c *CustomContainer) measure(theme *Theme) core.Size {

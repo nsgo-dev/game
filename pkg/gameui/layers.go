@@ -319,6 +319,19 @@ func widgetContainsContent(w Widget, p core.Point) bool {
 			return false
 		}
 		return boundsContainsNonEmpty(v.Bounds(), p)
+	case *CustomContainer:
+		if v.Draw == nil && v.DrawBackground == nil && v.FrameDrawer == nil && v.NineSlice == nil {
+			return false
+		}
+		return boundsContainsNonEmpty(v.Bounds(), p)
+	case *Custom:
+		if v.Impl == nil {
+			return false
+		}
+		if v.hitTestPoint(p) {
+			return true
+		}
+		return false
 	case *ScreenCanvas:
 		if v.Background == 0 || v.Background == core.Transparent {
 			return false
