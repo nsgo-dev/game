@@ -618,6 +618,7 @@ jobs:
           else
             echo "::notice::/dev/kvm is not available on this depot-ubuntu-24.04-4 runner; running the Android emulator in software mode (-accel off)."
             echo "ANDROID_KVM=false" >> "$GITHUB_ENV"
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
           fi
       - name: Cache Android AVD and emulator image
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
