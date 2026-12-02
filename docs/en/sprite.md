@@ -330,7 +330,7 @@ NSGo's own [many-sprite comparison](https://github.com/nsgo-dev/nsgo/blob/main/d
 
 `sprite.Line` and `sprite.Polygon` build cached 2D triangle meshes and draw them in one NSGo `Drawing.DrawVertices` call. Both cache their triangulated `[]core.CanvasVertex` buffer and rebuild it lazily only when points or styling fields change (including in-place slice mutations); when nothing changes, `Vertices()` and `Bounds()` allocate nothing and `Draw(d)` submits the cached mesh directly.
 
-Captures rendered with `gametest.RenderOps`: [textured rope](../screenshots/sprite-meshes/textured-rope.png), [textured terrain fill](../screenshots/sprite-meshes/textured-terrain.png).
+Captures rendered with `gametest.RenderOps`: [textured rope](../screenshots/sprite-meshes/textured-rope.png), [textured terrain fill](../screenshots/sprite-meshes/textured-terrain.png). macOS captures of the same features before and after the change: [rope before](../screenshots/sprite-meshes/rope-before.png), [rope after](../screenshots/sprite-meshes/rope-after.png), [terrain before](../screenshots/sprite-meshes/terrain-before.png), [terrain after](../screenshots/sprite-meshes/terrain-after.png).
 
 ### Textured polylines (`Line`)
 

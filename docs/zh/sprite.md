@@ -330,7 +330,7 @@ NSGo 自己的[大量精灵对比](https://github.com/nsgo-dev/nsgo/blob/main/do
 
 `sprite.Line` 与 `sprite.Polygon` 会构建并缓存 2D 三角形网格，通过单次 NSGo `Drawing.DrawVertices` 调用完成绘制。两者都会缓存三角化后的 `[]core.CanvasVertex` 切片，仅在顶点或样式字段发生变化时（包括原地修改切片元素）惰性重建；未发生变化时，`Vertices()` 与 `Bounds()` 零分配，`Draw(d)` 直接提交缓存网格。
 
-使用 `gametest.RenderOps` 渲染的效果图：[纹理绳索](../screenshots/sprite-meshes/textured-rope.png)、[纹理地形填充](../screenshots/sprite-meshes/textured-terrain.png)。
+使用 `gametest.RenderOps` 渲染的效果图：[纹理绳索](../screenshots/sprite-meshes/textured-rope.png)、[纹理地形填充](../screenshots/sprite-meshes/textured-terrain.png)。macOS 实机截图展示了改动前后的同一场景：[绳索改动前](../screenshots/sprite-meshes/rope-before.png)、[绳索改动后](../screenshots/sprite-meshes/rope-after.png)、[地形改动前](../screenshots/sprite-meshes/terrain-before.png)、[地形改动后](../screenshots/sprite-meshes/terrain-after.png)。
 
 ### 纹理折线（`Line`）
 
