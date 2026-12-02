@@ -1407,6 +1407,13 @@ root:
         branch: Spine
         weight: 1
       mode: override
+modifiers:
+  - name: headLook
+    lookAt:
+      bone: Head
+      maxYaw: 1.2
+      maxPitch: 0.6
+      smooth: 8
 ```
 
 <!-- format: animclip -->

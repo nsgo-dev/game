@@ -116,6 +116,7 @@ You can also pull fired events once per step with `sm.DrainEvents()` or drive st
 
 - **Two-bone IK** (legs/arms): `newMid, newEnd, rootRot, midRot := anim3d.SolveTwoBoneIK(hip, knee, ankle, footTarget, kneePole)` solves an exact analytic hinge bend oriented toward `pole`. If one bone has zero length, the other bone alone is aimed at the target.
 - **FABRIK** (arbitrary chains such as spines, tails, or tentacles): `solved := anim3d.SolveFABRIK(jointPositions, target, 10, 0.001)`.
+- **CCD** (cyclic coordinate descent over world-space points): `solved := anim3d.SolveCCD(jointPositions, target, 10, 0.001)`.
 - **Root motion**: extract per-step translation and yaw/rotation deltas from an authored clip, strip root movement from the sampled pose so the mesh does not double-move, and apply it to the character's world transform:
 
 ```go
@@ -135,7 +136,42 @@ A step that crosses the end of a looping clip, whether passed as wrapped times (
 
 ### Modifier stacks
 
-`ModifierStack` applies deterministic post-animation pose modifiers in order, each at an influence from 0 to 1 (`SetInfluence`): 0 skips the modifier, 1 keeps the pose it produces, and a value in between blends each joint from the pose before it toward that result, translation and scale linearly and rotation by slerp. `Apply` returns a new pose and leaves its input unchanged. Look-at, IK, limits and foot-placement modifiers can plug into this contract.
+Build a `Rig` from a loaded `*gltf.Document` (`anim3d.NewRig(doc, skinIndex)`) or an explicit bone hierarchy (`anim3d.NewRigFromBones(bones)`), then stack post-animation pose corrections addressed by bone name with `anim3d.NewModifierStack(rig, modifiers...)`:
+
+```go
+rig, err := anim3d.NewRig(doc, 0)
+if err != nil {
+	return err
+}
+stack := anim3d.NewModifierStack(rig,
+	&anim3d.LookAt{Bone: "Head", Forward: math3d.Vec3Forward(), MaxYaw: 1.2, MaxPitch: 0.6, Smooth: 8},
+	&anim3d.TwoBoneIK{Root: "UpperLeg.L", Mid: "LowerLeg.L", Tip: "Foot.L", PoleBone: "Knee.L"},
+	&anim3d.ChainIK{
+		Root:   "Spine",
+		Tip:    "Hand.R",
+		Solver: anim3d.CCD,
+		Limits: []anim3d.JointLimit{{Bone: "Forearm.R", MinAngle: 0, MaxAngle: 2.6}},
+	},
+	&anim3d.FootPlacement{
+		Foot: "Foot.R",
+		Ray: func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+			return groundHit(from, to)
+		},
+	},
+)
+stack.SetTarget("Head", targetWorld)
+stack.SetInfluence(1, 0.5)
+pose = stack.Apply(pose, modelWorld) // or stack.ApplyStep(pose, modelWorld, dtSec)
+```
+
+- **Ordered, deterministic, zero allocations per step**: `ModifierStack` preallocates its output pose, blend snapshot, forward kinematics matrices, and per-modifier solver buffers at construction so `Apply` / `ApplyStep` allocate nothing per frame. The returned `Pose` aliases a stack-owned slice valid until the next `Apply` call (call `pose.Clone()` to keep a snapshot) and leaves the input pose unchanged.
+- **Per-modifier influence (`SetInfluence`)**: influence `0` skips the modifier and returns the pose before it unchanged, `1` applies its full correction, and values in between blend each joint linearly for translation and scale and by shortest-path slerp for rotation.
+- **Built-in modifiers (preserving bone twist)**:
+  - `LookAt`: aims `Bone`'s local `Forward` axis at the world-space target set via `SetTarget`, clamping yaw and pitch to `MaxYaw` and `MaxPitch` without introducing roll, with optional exponential smoothing (`Smooth`) and `Reset` for teleports.
+  - `TwoBoneIK`: runs `SolveTwoBoneIK` on `Root -> Mid -> Tip` (steered by `PoleBone` or `SetPoleTarget`) and converts the world-space delta rotations back to local rotations preserving bone twist.
+  - `ChainIK`: solves arbitrary ancestor-to-descendant chains (`Root .. Tip`) using `FABRIK` (default) or `CCD`, enforcing `JointLimit`s (cone angle from rest when `Axis` is zero, or pure hinge around `Axis` when set) relative to rest pose.
+  - `FootPlacement`: casts world-space rays via a caller-supplied `Ray` callback (independent of `physics3d`), shifts the pelvis (`Pelvis`, or inferred from the leg root) to handle stairs and slopes, runs two-bone leg IK onto the hit points, and aligns each foot to the ground normal clamped by `MaxFootTilt`.
+  - Custom modifiers implement `Modifier` or wrap a callback with `PoseModifierFunc`.
 
 ## Animation graph files (`*.animgraph.yaml`)
 
@@ -205,3 +241,4 @@ _ = pose
 - **Named bone masks**: `mask.branch` resolves a bone name through the glTF skin (or node hierarchy when the document has no skins) and weights that joint and all descendants; `mask.bones` applies per-bone weight overrides by bone name.
 - **Layer sources and modifiers**: layers accept `machine` (with `clip`, `blend1d`, and `blend2d` states, `speed`, `loop`, `timeScale`, `timeSeek`, and `*` wildcard transitions), `oneShot`, `clip`, `blend1d`, `blend2d`, `blend` (two-clip blend by `weight` or float `param`), and `add` (additive clip by name, optionally relative to a reference clip `ref` sampled at time 0, scaled by `amount` or float `param`). State clips, blend spaces, `clip`, `add`, and `blend` default to looping unless `loop: false` is set; `oneShot` always plays once and fades back out automatically.
 - **Standalone nodes and `Travel`**: the same runtime nodes are available directly in Go as `OneShot` (fades in over `FadeIn`, fades out over `FadeOut`, and auto-returns to `Base` or zero weight inside a `LayerStack`), `TimeScale` (`Scale: 0` pauses), `TimeSeek`, `AddNode`, and `BlendNode`, and `StateMachine.Travel` (and `Graph.Travel` / `Graph.TravelLayer`) follows the shortest path of registered transitions hop by hop across each transition's crossfade while pausing conflicting automatic transitions until arrival.
+- **Optional `modifiers` section**: declare post-animation `lookAt`, `twoBoneIK`, `chainIK` (`solver: fabrik` or `ccd`, with `limits`), and `footPlacement` modifiers by bone name under top-level `modifiers:`. Each modifier supports fixed `influence` or a float `influenceParam`. `LoadGraph` / `ParseGraph` (and `game check`) validate every modifier bone name and chain hierarchy with file-and-line errors; at runtime set targets with `g.SetModifierTarget`, attach foot rays with `g.SetFootPlacementRay`, and run `pose = g.ApplyModifiers(pose, modelWorld, dt)`.

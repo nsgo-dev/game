@@ -943,3 +943,113 @@ root:
 		t.Fatalf("wildcard transition state = %q, want jump", gm.LayerState("lower"))
 	}
 }
+
+func TestGraphYAMLModifiersAndValidation(t *testing.T) {
+	doc := buildHumanoidTestDoc()
+	// Add an Idle animation targeting Hips so the graph can play a real clip.
+	doc.Animations = []gltf.Animation{
+		{
+			Name:     "Idle",
+			Duration: 1.0,
+			Channels: []gltf.AnimationChannel{
+				{
+					TargetNode:    1,
+					Path:          gltf.PathTranslation,
+					Interpolation: gltf.InterpolationLinear,
+					Times:         []float32{0, 1},
+					Values:        []float32{0, 1, 0, 0, 1, 0},
+					Stride:        3,
+				},
+			},
+		},
+	}
+
+	const yamlGraph = `type: animgraph
+version: 1
+model: models/hero.glb
+params:
+  - name: lookWeight
+    type: float
+root:
+  layers:
+    - name: base
+      clip: Idle
+modifiers:
+  - name: headLook
+    influenceParam: lookWeight
+    lookAt:
+      bone: Head
+      forward: [0, 0, -1]
+      maxYaw: 1.2
+      maxPitch: 0.6
+  - name: leftLeg
+    twoBoneIK:
+      root: UpperLeg.L
+      mid: LowerLeg.L
+      tip: Foot.L
+      poleBone: Knee.L
+  - name: rightArm
+    chainIK:
+      root: Spine
+      tip: Hand.R
+      solver: ccd
+      iterations: 15
+      limits:
+        - bone: Forearm.R
+          minAngle: 0
+          maxAngle: 1.0
+  - name: feet
+    footPlacement:
+      pelvis: Hips
+      foot: Foot.R
+      poleBone: Knee.R
+`
+
+	g, err := anim3d.ParseGraph([]byte(yamlGraph), doc)
+	if err != nil {
+		t.Fatalf("ParseGraph with modifiers: %v", err)
+	}
+	if g.Modifiers() == nil || g.Rig() == nil {
+		t.Fatal("expected non-nil Modifiers and Rig on Graph")
+	}
+
+	// Drive lookWeight = 0 -> LookAt disabled; lookWeight = 1 -> Head aims at target.
+	g.SetFloat("lookWeight", 0)
+	basePose := g.Rig().RestPose()
+	g.SetModifierTarget("Head", math3d.Vec3{X: 1, Y: 1.75, Z: -1})
+	g.SetFootPlacementRay(func(from, to math3d.Vec3) (math3d.Vec3, math3d.Vec3, bool) {
+		return math3d.Vec3{X: from.X, Y: 0.1, Z: from.Z}, math3d.Vec3Up(), true
+	})
+
+	headIdx, _ := g.Rig().BoneIndex("Head")
+	pOff := g.ApplyModifiers(basePose, math3d.Mat4Identity(), time.Second/60).Clone()
+	if !pOff.Joints[headIdx].Rot.ApproxEqual(basePose.Joints[headIdx].Rot, 1e-4) {
+		t.Fatalf("Head rotated when lookWeight=0: %+v", pOff.Joints[headIdx].Rot)
+	}
+
+	g.SetFloat("lookWeight", 1)
+	pOn := g.ApplyModifiers(basePose, math3d.Mat4Identity(), time.Second/60).Clone()
+	if pOn.Joints[headIdx].Rot.ApproxEqual(basePose.Joints[headIdx].Rot, 1e-2) {
+		t.Fatal("Head did not rotate when lookWeight=1")
+	}
+
+	// Bone-name and hierarchy validation returns located *loaderr.Error.
+	for _, tc := range []struct {
+		name, replaceFrom, replaceTo, wantField string
+	}{
+		{"UnknownLookAtBone", "bone: Head", "bone: GhostHead", "modifiers[0].lookAt.bone"},
+		{"NonSkinMeshNode", "bone: Head", "bone: MeshNode", "modifiers[0].lookAt.bone"},
+		{"InvertedTwoBoneIK", "root: UpperLeg.L\n      mid: LowerLeg.L\n      tip: Foot.L", "root: Foot.L\n      mid: LowerLeg.L\n      tip: UpperLeg.L", "modifiers[1].twoBoneIK.mid"},
+		{"LimitNotInChain", "bone: Forearm.R", "bone: Head", "modifiers[2].chainIK.limits[0].bone"},
+		{"UnknownFootBone", "foot: Foot.R", "foot: GhostFoot", "modifiers[3].footPlacement.foot"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := strings.Replace(yamlGraph, tc.replaceFrom, tc.replaceTo, 1)
+			_, err := anim3d.ParseGraph([]byte(bad), doc)
+			e, ok := loaderr.As(err)
+			if !ok || e.Field != tc.wantField || e.Line <= 0 {
+				t.Fatalf("ParseGraph(%s) err = %v, want *loaderr.Error at %s with line > 0", tc.name, err, tc.wantField)
+			}
+		})
+	}
+}

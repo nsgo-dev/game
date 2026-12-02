@@ -168,4 +168,17 @@ root:
 	if len(repClip.Problems) != 1 || repClip.Problems[0].Line != 17 || !strings.Contains(repClip.Problems[0].Message, "MissingSlash") {
 		t.Fatalf("bad clip Problems = %v, want 1 problem on line 17 mentioning MissingSlash", repClip.Problems)
 	}
+
+	// Unknown bone inside YAML modifiers section is reported with exact file and line.
+	badMod := validGraph + "modifiers:\n  - lookAt:\n      bone: MissingHead\n"
+	repMod, err := assetcheck.Check(fstest.MapFS{
+		"models/hero.gltf":          {Data: modelBytes},
+		"anims/hero.animgraph.yaml": {Data: []byte(badMod)},
+	})
+	if err != nil {
+		t.Fatalf("Check bad modifier: %v", err)
+	}
+	if len(repMod.Problems) != 1 || repMod.Problems[0].Line != 26 || !strings.Contains(repMod.Problems[0].Message, "MissingHead") {
+		t.Fatalf("bad modifier Problems = %v, want 1 problem on line 26 mentioning MissingHead", repMod.Problems)
+	}
 }
