@@ -27,7 +27,7 @@ type ScreenStateSetDoc struct {
 type ScreenNodeOverrideDoc struct {
 	// Visible overrides whether the node is shown (true) or hidden (false).
 	Visible *bool `yaml:"visible,omitempty"`
-	// TextKey overrides the node's localization key (label, button, touch_button).
+	// TextKey overrides the node's localization key (label, button, touch_button, progress_bar, slider, toggle).
 	TextKey *string `yaml:"textKey,omitempty" schema:"minLength=1"`
 	// TextColor overrides the node's CSS text (or thumbstick knob) color.
 	TextColor *string `yaml:"textColor,omitempty" schema:"minLength=1"`
@@ -411,7 +411,7 @@ func validateScreenNodeOverride(
 	}
 	if ov.TextKey != nil {
 		if !nodeSupportsText(target.Type) {
-			return loaderr.Errorf(ovPath("textKey"), "remove textKey; only label, button, and touch_button nodes support textKey", "gameui: state %s.%s=%s: node %q of type %q does not support textKey", ownerID, setName, valName, target.ID, target.Type)
+			return loaderr.Errorf(ovPath("textKey"), "remove textKey; only label, button, touch_button, progress_bar, slider, and toggle nodes support textKey", "gameui: state %s.%s=%s: node %q of type %q does not support textKey", ownerID, setName, valName, target.ID, target.Type)
 		}
 		if !validStateIdent(*ov.TextKey) {
 			return loaderr.Errorf(ovPath("textKey"), "set textKey to a non-empty localization key without surrounding spaces or control characters", "gameui: state %s.%s=%s: node %q has invalid textKey %q", ownerID, setName, valName, target.ID, *ov.TextKey)
@@ -707,6 +707,12 @@ func (s *BuiltScreen) applyNodeStateFields(targetID string, mask overrideFieldMa
 			w.Text = txt
 		case *TouchButton:
 			w.Text = txt
+		case *ProgressBar:
+			w.Label = txt
+		case *Slider:
+			w.Label = txt
+		case *Toggle:
+			w.Label = txt
 		}
 	}
 
@@ -805,6 +811,12 @@ func applyWidgetTextColor(rec *builtNodeRecord, col core.Color) {
 		w.KnobColor = col
 	case *TextField:
 		w.TextColor = col
+	case *ProgressBar:
+		w.TextColor = col
+	case *Slider:
+		w.TextColor = col
+	case *Toggle:
+		w.TextColor = col
 	case *HBox:
 		for _, pr := range rec.nodePrompts {
 			if pr.text != nil {
@@ -850,6 +862,12 @@ func applyWidgetBackground(rec *builtNodeRecord, col core.Color) {
 	case *TouchButton:
 		w.Background = col
 	case *TextField:
+		w.Background = col
+	case *ProgressBar:
+		w.TrackColor = col
+	case *Slider:
+		w.Background = col
+	case *Toggle:
 		w.Background = col
 	case *ScrollList:
 		w.Background = col
@@ -929,6 +947,15 @@ func setWidgetSize(w Widget, width, height float32) {
 		v.Width = width
 		v.Height = height
 	case *TextField:
+		v.Width = width
+		v.Height = height
+	case *ProgressBar:
+		v.Width = width
+		v.Height = height
+	case *Slider:
+		v.Width = width
+		v.Height = height
+	case *Toggle:
 		v.Width = width
 		v.Height = height
 	case *ScrollList:

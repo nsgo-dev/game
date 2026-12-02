@@ -1504,3 +1504,119 @@ nodes:
 		t.Fatalf("reverted = (%v, %v, %v), want (240, 180, %v)", sl.Width, sl.Height, sl.Background, wantBaseBG)
 	}
 }
+
+func TestBuiltScreenStateOverridesOnProgressBarSliderAndToggle(t *testing.T) {
+	doc, err := gameui.ParseScreen([]byte(`version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: controls
+    type: vbox
+    width: 320
+    height: 200
+    states:
+      mode:
+        default: normal
+        values:
+          normal: {}
+          boosted:
+            hp:
+              textKey: hud.hp_boost
+              textColor: "#00ff00"
+              background: "#223344"
+              width: 260
+              height: 28
+            vol:
+              textKey: hud.vol_boost
+              textColor: "#ffcc00"
+              background: "#334455"
+              width: 240
+              height: 36
+            mute:
+              textKey: hud.mute_boost
+              textColor: "#ff6666"
+              background: "#442222"
+              width: 220
+              height: 34
+    children:
+      - id: hp
+        type: progress_bar
+        width: 200
+        height: 20
+        textKey: hud.hp
+        textColor: "#ffffff"
+        background: "#111111"
+      - id: vol
+        type: slider
+        width: 180
+        height: 28
+        textKey: hud.vol
+        textColor: "#eeeeee"
+        background: "#181818"
+      - id: mute
+        type: toggle
+        width: 160
+        height: 24
+        textKey: hud.mute
+        textColor: "#dddddd"
+        background: "#202020"
+`))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+
+	built, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Text: func(k string) string { return "en:" + k },
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+	hp := built.Widget("hp").(*gameui.ProgressBar)
+	vol := built.Widget("vol").(*gameui.Slider)
+	mute := built.Widget("mute").(*gameui.Toggle)
+
+	if err := built.SetState("controls", "mode", "boosted"); err != nil {
+		t.Fatalf("SetState boosted: %v", err)
+	}
+	wantGreen, _ := core.ParseColor("#00ff00")
+	wantTrack, _ := core.ParseColor("#223344")
+	if hp.Label != "en:hud.hp_boost" || hp.TextColor != wantGreen || hp.TrackColor != wantTrack || hp.Width != 260 || hp.Height != 28 {
+		t.Fatalf("boosted hp = %+v", hp)
+	}
+	wantYellow, _ := core.ParseColor("#ffcc00")
+	wantVolBG, _ := core.ParseColor("#334455")
+	if vol.Label != "en:hud.vol_boost" || vol.TextColor != wantYellow || vol.Background != wantVolBG || vol.Width != 240 || vol.Height != 36 {
+		t.Fatalf("boosted vol = %+v", vol)
+	}
+	wantRed, _ := core.ParseColor("#ff6666")
+	wantMuteBG, _ := core.ParseColor("#442222")
+	if mute.Label != "en:hud.mute_boost" || mute.TextColor != wantRed || mute.Background != wantMuteBG || mute.Width != 220 || mute.Height != 34 {
+		t.Fatalf("boosted mute = %+v", mute)
+	}
+
+	// Locale switch preserves active state textKey overrides.
+	built.SetTextLookup(func(k string) string { return "zh:" + k })
+	if hp.Label != "zh:hud.hp_boost" || vol.Label != "zh:hud.vol_boost" || mute.Label != "zh:hud.mute_boost" {
+		t.Fatalf("after locale switch: hp=%q vol=%q mute=%q", hp.Label, vol.Label, mute.Label)
+	}
+
+	// Reverting back to default restores base labels, colors, and sizes.
+	if err := built.SetState("controls", "mode", "normal"); err != nil {
+		t.Fatalf("SetState normal: %v", err)
+	}
+	wantBaseHPText, _ := core.ParseColor("#ffffff")
+	wantBaseHPBG, _ := core.ParseColor("#111111")
+	if hp.Label != "zh:hud.hp" || hp.TextColor != wantBaseHPText || hp.TrackColor != wantBaseHPBG || hp.Width != 200 || hp.Height != 20 {
+		t.Fatalf("reverted hp = %+v", hp)
+	}
+	wantBaseVolText, _ := core.ParseColor("#eeeeee")
+	wantBaseVolBG, _ := core.ParseColor("#181818")
+	if vol.Label != "zh:hud.vol" || vol.TextColor != wantBaseVolText || vol.Background != wantBaseVolBG || vol.Width != 180 || vol.Height != 28 {
+		t.Fatalf("reverted vol = %+v", vol)
+	}
+	wantBaseMuteText, _ := core.ParseColor("#dddddd")
+	wantBaseMuteBG, _ := core.ParseColor("#202020")
+	if mute.Label != "zh:hud.mute" || mute.TextColor != wantBaseMuteText || mute.Background != wantBaseMuteBG || mute.Width != 160 || mute.Height != 24 {
+		t.Fatalf("reverted mute = %+v", mute)
+	}
+}
