@@ -79,7 +79,6 @@ type ScreenCheckOptions struct {
 	// not found in Samples. When empty, DefaultPlaceholderSample ("WWWWWW") is used
 	// so a long placeholder identifier name alone does not cause a false text_overflow.
 	PlaceholderSample string
-	// Devices optionally overrides the reference device profiles; empty uses ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight).
 	// Devices optionally overrides the reference device profiles; empty uses the default reference profiles for the screen's orientation (landscape ReferenceDevicesFor and/or portrait PortraitReferenceDevicesFor).
 	Devices []DeviceProfile
 	// Orientation optionally overrides ScreenDoc.Orientation when Devices is empty: "any" checks both landscape and portrait reference profiles, "landscape" checks landscape profiles only, and "portrait" checks portrait profiles only. Empty uses doc.EffectiveOrientation() (default "any").
