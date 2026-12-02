@@ -63,10 +63,12 @@ func TestWithOverlayOverridesBaseFSAndFallsThrough(t *testing.T) {
 	var (
 		gotLevel []byte
 		gotOther []byte
-		doneCh   = make(chan error, 1)
+		loadErr  error
+		done     bool
 	)
 
-	_ = nsgotest.Start(t, func(cx *core.Scope) core.Node {
+	// The completion callback is delivered on the UI loop, which only runs while the test drives it, so wait with app.WaitUntil rather than blocking on a channel.
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		mgr := assets.NewManager(cx, assets.WithFS(base), assets.WithOverlay(ov))
 		mgr.Group("g").
 			AddBytes("level", "asset:level1.tmj").
@@ -76,18 +78,15 @@ func TestWithOverlayOverridesBaseFSAndFallsThrough(t *testing.T) {
 				gotLevel, _ = mgr.Bytes("level")
 				gotOther, _ = mgr.Bytes("other")
 			}
-			doneCh <- err
+			loadErr = err
+			done = true
 		})
 		return core.View{}
 	})
 
-	select {
-	case err := <-doneCh:
-		if err != nil {
-			t.Fatalf("LoadGroup: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for LoadGroup")
+	app.WaitUntil(5*time.Second, func() bool { return done })
+	if loadErr != nil {
+		t.Fatalf("LoadGroup: %v", loadErr)
 	}
 
 	if string(gotLevel) != "overlay-level" {
