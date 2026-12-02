@@ -221,9 +221,9 @@ runtime:
 
 在启动时、加载大型资源之前调用 `File.ApplyRuntime()` 应用这些设置：它设置游戏所运行平台的限制（`darwin` 上为 `macos`，`js` 上为 `web`，其余为 `GOOS` 名称），该平台没有条目时不改变限制。`Parse` 会拒绝未知平台、小于等于 0 的限制以及超出范围的 `gcPercent`。
 
-### 导出预设特性
+### 命名导出预设、特性标签与覆盖
 
-预设还可以有在所有预设中唯一的 `name`、自定义 `features`、Go 构建 `tags`，以及相对项目根目录、以斜杠分隔的 `path.Match` 模式列表 `include` 和 `exclude`：
+多个导出预设可以指向同一平台，只要为共用该平台的每个预设设置唯一的 `name`（例如 `steam-demo` 与 `steam-full`）。每个预设都可以声明自定义 `features`、Go 构建 `tags`（与 `release` 一起合并写入 `GOFLAGS`），以及相对项目根目录、以斜杠分隔的 `include` / `exclude` 资源通配模式（支持 `**` 与 `path.Match` 通配符）。顶层 `overrides` 以内置平台/构建特性（`desktop`、`mobile`、`web`、任意平台或目标名、`debug`、`release`）或预设自定义特性为键，保存按特性顺序合并到基础配置上的局部 `game.yaml` 节：
 
 ```yaml
 export:
@@ -232,10 +232,22 @@ export:
       platform: macos
       features: [demo, desktop]
       tags: [demo]
-      exclude: [levels/act2/*]
+      exclude: [levels/act2/**]
+    - name: android-lite
+      platform: android
+      features: [mobile, lite]
+overrides:
+  mobile:
+    display:
+      mode: expand
+  lite:
+    audio:
+      master: 0.7
 ```
 
-`Parse` 会拒绝含空白的名称、两个预设共用的名称、重复或为空的特性与标签、含字母、数字、下划线和点以外字符的标签，以及格式错误或指向项目之外的模式。这些字段目前只做记录和校验：`game release` 会拒绝设置了它们的预设，尚无任何流程把标签传给构建或按模式过滤资源，每个平台也仍只能有一个预设。
+`Parse` 会拒绝共用同一平台却未设 `name` 的预设、含空白或路径分隔符的名称、重复名称、`overrides` 中的未知特性或未知字段、重复或非法的特性名与 Go 构建标签（仅允许 `[A-Za-z0-9_.]`），以及格式错误或越出项目的模式。
+
+运行时，调用 `project.Features()` 与 `project.HasFeature("demo")` 可查询当前构建生效的平台、目标、构建模式（`debug` 或 `release`）以及预设特性标签。调用 `gameProject.For(project.Features())` 可按特性顺序获得合并后的 `*project.File`，且不会修改基础配置。`go tool game release -preset <name>` 会生成不含 `//go:build` 约束的 `internal/buildfeatures/features.go`、通过 `-ldflags` 注入预设特性、将预设 `tags` 合并到 `GOFLAGS`、对清单与打包 `resources/` 应用 `include` / `exclude` 过滤，并把每个命名预设输出到各自子目录（`<output>/<name>`）。`go tool game assets -preset <name>` 也会在构建资源与生成清单时应用相同的 `include` / `exclude` 过滤。
 
 ## 在游戏中读取
 

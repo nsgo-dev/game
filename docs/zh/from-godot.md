@@ -149,9 +149,10 @@ Godot 内置的脚本调试器在这里对应 Go 工具链的调试器 [Delve](h
 | Godot | 这里 |
 | --- | --- |
 | 在编辑器中运行项目 | `go tool nsgo dev`，可加 `-target web`、`ios_simulator` 或 `android` |
-| `export_presets.cfg` | `nsgo.yaml`（`build.targets`、`icon`、`id`、`version`） |
-| `godot --export-release` | `go tool nsgo build` |
-| 为应用商店导出 | `go tool nsgo build -channel store` |
+| `export_presets.cfg` | `game.yaml`（`export.presets` 中的 `name`、`platform`、`targets`、`features`、`tags`、`include`/`exclude` 与顶层 `overrides`）+ `nsgo.yaml`（`icon`、`sign`、`id`、`version`） |
+| `OS.has_feature("demo")`、按特性标签覆盖设置 | `project.HasFeature("demo")`、`project.Features()` 与 `gameProject.For(project.Features())` |
+| `godot --export-release "Demo"` | `go tool game release -preset steam-demo`（或 `go tool nsgo build`） |
+| 为应用商店导出 | `go tool game release -channel store` |
 
 发布前用 `go tool nsgo check -target all` 针对每个目标平台检查游戏。见[构建与发布](shipping.md)；第一个项目从[快速开始](getting-started.md)入手。
 

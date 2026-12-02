@@ -96,6 +96,11 @@ func DefaultOptions() Options {
 // Scan walks dir deterministically, skipping dot-prefixed entries, Go source files and import settings sidecars (files named *.import.yaml, as package importsettings names them), and returns the discovered asset entries sorted by Path with unique Go identifiers.
 // When opts.Embed is true, Scan also rejects any asset path (or opts.EmbedDir) that Go's //go:embed cannot embed.
 func Scan(dir string, opts Options) ([]Entry, error) {
+	return ScanFilter(dir, opts, nil)
+}
+
+// ScanFilter works like Scan, keeping only entries for which keep(relPath) returns true (or every entry when keep is nil).
+func ScanFilter(dir string, opts Options, keep func(relPath string) bool) ([]Entry, error) {
 	cfg, err := normalizeOptions(opts)
 	if err != nil {
 		return nil, err
@@ -133,6 +138,9 @@ func Scan(dir string, opts Options) ([]Entry, error) {
 			return err
 		}
 		slash := filepath.ToSlash(rel)
+		if keep != nil && !keep(slash) {
+			return nil
+		}
 		relPaths = append(relPaths, slash)
 		sizes[slash] = st.Size()
 		return nil
@@ -163,11 +171,16 @@ func Scan(dir string, opts Options) ([]Entry, error) {
 
 // Generate scans dir and returns a gofmt-formatted Go source file declaring typed references for every asset in dir.
 func Generate(dir string, opts Options) ([]byte, error) {
+	return GenerateFilter(dir, opts, nil)
+}
+
+// GenerateFilter works like Generate, keeping only entries for which keep(relPath) returns true (or every entry when keep is nil).
+func GenerateFilter(dir string, opts Options, keep func(relPath string) bool) ([]byte, error) {
 	cfg, err := normalizeOptions(opts)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := Scan(dir, cfg)
+	entries, err := ScanFilter(dir, cfg, keep)
 	if err != nil {
 		return nil, err
 	}

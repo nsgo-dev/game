@@ -1986,6 +1986,8 @@ strings:
   envPanel.tonemapOperatorLabel: 色调映射算子
   envPanel.zenith: 天顶
   envPanel.zenithLabel: 天空天顶颜色
+  exportPanel.addNameLabel: 预设名称
+  exportPanel.addNamePlaceholder: 名称（可选）
   exportPanel.addPreset: 添加预设
   exportPanel.addPresetLabel: 添加平台导出预设
   exportPanel.allPlatformsAdded: 已添加全部平台
@@ -2033,6 +2035,21 @@ strings:
   exportPanel.outputHeading: 输出
   exportPanel.outputPlaceholder: 构建输出将在此实时显示。
   exportPanel.platformToAddLabel: 要添加的平台
+  exportPanel.presetExcludeHeading: 排除资源
+  exportPanel.presetExcludeLabel: '{preset} 排除的资源模式'
+  exportPanel.presetExcludePlaceholder: levels/act2/**
+  exportPanel.presetFeaturesHeading: 特性标签
+  exportPanel.presetFeaturesLabel: '{preset} 的特性标签'
+  exportPanel.presetFeaturesPlaceholder: demo, desktop
+  exportPanel.presetIncludeHeading: 包含资源
+  exportPanel.presetIncludeLabel: '{preset} 包含的资源模式'
+  exportPanel.presetIncludePlaceholder: levels/act1/**
+  exportPanel.presetNameHeading: 名称
+  exportPanel.presetNameLabel: '{preset} 的预设名称'
+  exportPanel.presetNamePlaceholder: steam-demo
+  exportPanel.presetTagsHeading: 构建标签
+  exportPanel.presetTagsLabel: '{preset} 的 Go 构建标签'
+  exportPanel.presetTagsPlaceholder: demo
   exportPanel.refreshCredits: 刷新署名检查
   exportPanel.refreshCreditsLabel: 刷新资源署名检查
   exportPanel.remove: 移除
@@ -3712,6 +3729,13 @@ strings:
   projectSettings.general.window: 窗口
   projectSettings.general.windowHelp: 逻辑尺寸，按整像素缩放
   projectSettings.noneOption: （无）
+  projectSettings.override.baseOption: 基础配置（game.yaml）
+  projectSettings.override.featureOption: 特性：{feature}
+  projectSettings.override.fromFeature: 来自覆盖：{feature}
+  projectSettings.override.overriddenBy: 覆盖：{features}
+  projectSettings.override.presetOption: 预设：{preset}
+  projectSettings.override.previewHeading: 覆盖预览
+  projectSettings.override.previewLabel: 预览特性覆盖
   projectSettings.overview.mainSceneLabel: 项目主场景
   projectSettings.overview.windowHeightLabel: 项目窗口高度
   projectSettings.overview.windowWidthLabel: 项目窗口宽度

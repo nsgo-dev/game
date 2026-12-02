@@ -107,6 +107,10 @@ type Builder struct {
 	ResourcesDir string
 	// DataTables binds YAML file patterns to Go row types for Assets.DataTables targets. Required when Assets.DataTables is non-empty.
 	DataTables *datatable.Registry
+	// Include lists optional slash-separated project-relative glob patterns (supporting ** and path.Match wildcards) restricting which asset targets and manifest entries are built.
+	Include []string
+	// Exclude lists optional slash-separated project-relative glob patterns (supporting ** and path.Match wildcards) omitted from asset targets and the generated manifest.
+	Exclude []string
 
 	// tools memoizes Audio's Tool for each format during a build.
 	tools map[audioconv.Format]string
@@ -148,6 +152,19 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 			return nil, err
 		}
 		a = rewritten
+	}
+	if len(b.Include) > 0 || len(b.Exclude) > 0 {
+		for _, pat := range b.Include {
+			if !project.ValidateAssetPattern(pat) {
+				return nil, fmt.Errorf("assetbuild: invalid include pattern %q", pat)
+			}
+		}
+		for _, pat := range b.Exclude {
+			if !project.ValidateAssetPattern(pat) {
+				return nil, fmt.Errorf("assetbuild: invalid exclude pattern %q", pat)
+			}
+		}
+		a = filterAssets(a, b.Include, b.Exclude)
 	}
 	b.tools = nil
 	b.readers = b.inputs(a)
@@ -1076,7 +1093,18 @@ func (b *Builder) manifest(m project.ManifestTarget) (Target, error) {
 	}
 	opts.Embed = m.Embed
 	opts.EmbedDir = m.EmbedDir
-	src, err := manifest.Generate(b.abs(m.In), opts)
+	var keep func(string) bool
+	if len(b.Include) > 0 || len(b.Exclude) > 0 {
+		inDir := path.Clean(m.In)
+		keep = func(rel string) bool {
+			projRel := rel
+			if inDir != "" && inDir != "." {
+				projRel = path.Join(inDir, rel)
+			}
+			return project.MatchAssetFilter(b.Include, b.Exclude, projRel)
+		}
+	}
+	src, err := manifest.GenerateFilter(b.abs(m.In), opts, keep)
 	if err != nil {
 		return t, err
 	}
@@ -1289,4 +1317,58 @@ func redirectOutputPath(p, dir string) string {
 		return path.Join(dir, rest)
 	}
 	return path.Join(dir, p)
+}
+
+func filterAssets(a *project.Assets, include, exclude []string) *project.Assets {
+	if a == nil || (len(include) == 0 && len(exclude) == 0) {
+		return a
+	}
+	out := &project.Assets{
+		Cache:    a.Cache,
+		Manifest: a.Manifest,
+		Remote:   a.Remote,
+	}
+	for _, at := range a.Atlases {
+		if assetTargetIncluded(include, exclude, at.In, path.Join(at.Out, at.Name)) {
+			out.Atlases = append(out.Atlases, at)
+		}
+	}
+	for _, t := range a.Textures {
+		if assetTargetIncluded(include, exclude, t.In, t.Out) {
+			out.Textures = append(out.Textures, t)
+		}
+	}
+	for _, au := range a.Audio {
+		if assetTargetIncluded(include, exclude, au.In, au.Out) {
+			out.Audio = append(out.Audio, au)
+		}
+	}
+	for _, f := range a.Fonts {
+		if assetTargetIncluded(include, exclude, f.In, f.Out) {
+			out.Fonts = append(out.Fonts, f)
+		}
+	}
+	for _, m := range a.Models {
+		if assetTargetIncluded(include, exclude, m.In, m.Out) {
+			out.Models = append(out.Models, m)
+		}
+	}
+	for _, dt := range a.DataTables {
+		if assetTargetIncluded(include, exclude, dt.In, dt.Out) {
+			out.DataTables = append(out.DataTables, dt)
+		}
+	}
+	return out
+}
+
+func assetTargetIncluded(include, exclude []string, inPath, outPath string) bool {
+	if len(exclude) > 0 {
+		if !project.MatchAssetFilter(nil, exclude, outPath) || !project.MatchAssetFilter(nil, exclude, inPath) {
+			return false
+		}
+	}
+	if len(include) > 0 {
+		return project.MatchAssetFilter(include, nil, outPath) || project.MatchAssetFilter(include, nil, inPath)
+	}
+	return true
 }

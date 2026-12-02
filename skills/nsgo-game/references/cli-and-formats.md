@@ -32,7 +32,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
-| `game assets` | `game assets [-in game.yaml -check -force -resources]` | Incrementally build all atlases, textures, audio, fonts, models, side-filtered data tables and manifests declared in `game.yaml` |
+| `game assets` | `game assets [-in game.yaml -preset -check -force -resources]` | Incrementally build all atlases, textures, audio, fonts, models, side-filtered data tables and manifests declared in `game.yaml`, optionally filtered by a named export preset |
 | `game datatable` | `game datatable import [-sheet name -header-rows name,comment,type,side] <input> <output.yaml>` | Import a `.csv` or `.xlsx` spreadsheet into a canonical deterministic `version: 1` YAML data table and validate it against the project's registered row types |
 | `game pack` | `game pack -in <dir> [-out -name -padding -extrude -trim -max-width -max-height -scale]` | Pack a folder of PNGs into sprite atlas pages + TexturePacker JSON |
 | `game sprite` | `game sprite frames -in <dir\|file.gif> [-out -name -fps -loop -key -tolerance -softness -despill -seam -min-frames -max-frames -anchor -width -height -padding]` | Turn raw PNG or GIF frames into a keyed, looped, anchored atlas + `.animation.yaml` clip |
@@ -57,7 +57,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game wire` | `game wire [-in dir\|file -out dir\|file -pkg -lang go\|ts -self -check] [schema.wire.yaml ...]` | Generate deterministic Go or TypeScript codecs from `*.wire.yaml` schemas, or with `-check` fail when the committed ones are stale |
 | `game l10n` | `game l10n export\|import\|keys [-in dir -dir loc -format csv\|po\|pot\|text\|json -locale tag -source en -out file -dry-run -check] [file\|dir]` | Export or import deterministic CSV and gettext PO/POT localization files with placeholder validation, or report used, missing, and unused message keys across Go code, scenes, screens, cutscenes, and data tables |
 | `game size` | `game size [-kind aab\|apk\|ipa\|wasm -budget -budget-mb -abi-budget-mb -wasm -file -json -markdown] [package]` | Check a WebAssembly, AAB, APK or IPA package against its size budget, with a category and largest-file breakdown |
-| `game release` | `game release [-target -channel -output -jobs -release-notes -dry-run] [dir]` | Build release packages for `game.yaml` export presets via `nsgo build` with credits |
+| `game release` | `game release [-preset -target -channel -output -jobs -release-notes -strict -dry-run] [dir]` | Build release packages for `game.yaml` named export presets (with feature tags, Go build tags, overrides and asset filters) via `nsgo build` with credits |
 | `game dlc` | `game dlc build\|verify [-root -out -url -key] <definition.yaml \| manifest.json>` | Build a deterministic downloadable-content ZIP and update `manifest.json` (signed with `GAME_PACK_KEY`), or verify every local archive of a manifest against an Ed25519 public key |
 | `game completion` | `game completion zsh\|bash\|fish` | Output shell completion scripts |
 | `game version` | `game version [-json]` / `game -version` | Print the game and NSGo module versions, Go toolchain, operating system and architecture; `-json` writes machine-readable JSON |

@@ -26,6 +26,7 @@ var assetsCommand = &command{
 
 func defineAssets(a *app, fs *flag.FlagSet) func() error {
 	inPath := inFlag(fs, project.FileName, "project file whose assets section declares the targets")
+	presetName := fs.String("preset", "", "apply the named export `preset`'s include and exclude asset filters from game.yaml")
 	force := fs.Bool("force", false, "rebuild every target, even those the cache says are up to date")
 	check := fs.Bool("check", false, "list the targets that are out of date without building them, and fail if there are any")
 	resources := fs.Bool("resources", false, "write asset outputs into resources/ and emit \"asset:\" URIs in the manifest instead of //go:embed")
@@ -71,6 +72,14 @@ func defineAssets(a *app, fs *flag.FlagSet) func() error {
 			Version: assetsToolVersion(),
 			Force:   *force,
 			Check:   *check,
+		}
+		if *presetName != "" {
+			p, ok := f.PresetByName(*presetName)
+			if !ok {
+				return fmt.Errorf("unknown export preset %q in %s", *presetName, *inPath)
+			}
+			b.Include = p.Include
+			b.Exclude = p.Exclude
 		}
 		if *resources {
 			b.ResourcesDir = "resources"

@@ -34,6 +34,8 @@ var ErrExportRunning = errors.New("editor: an export build is already running")
 
 // ExportBuildOptions configures one release build or dry run launched from the Export panel.
 type ExportBuildOptions struct {
+	// Preset restricts the build to the named export preset in game.yaml; empty builds all presets (or Targets when set).
+	Preset string
 	// Targets restricts the build to the chosen targets; empty builds all presets in game.yaml (or game release's defaults when no presets are defined).
 	Targets []string
 	// Channel selects the distribution channel ("", "direct", "store", "steam", "none"). Empty uses nsgo.yaml's updates.channel.
@@ -367,8 +369,14 @@ func (e *Editor) ExportPresets() []project.Preset {
 	out := make([]project.Preset, len(e.Project.Export.Presets))
 	for i, p := range e.Project.Export.Presets {
 		out[i] = project.Preset{
+			Name:     p.Name,
 			Platform: p.Platform,
 			Targets:  slices.Clone(p.Targets),
+			Features: slices.Clone(p.Features),
+			Tags:     slices.Clone(p.Tags),
+			Include:  slices.Clone(p.Include),
+			Exclude:  slices.Clone(p.Exclude),
+			Delivery: p.Delivery.Clone(),
 		}
 	}
 	return out
@@ -420,6 +428,12 @@ func (e *Editor) SelectExportPlatform(platform string) {
 
 // AddExportPreset appends a new export preset for platform (with optional targets chosen from project.TargetsOf(platform)) through EditProject as one undoable step.
 func (e *Editor) AddExportPreset(platform string, targets ...string) error {
+	return e.AddNamedExportPreset("", platform, targets...)
+}
+
+// AddNamedExportPreset appends a new export preset with an optional name for platform (with optional targets chosen from project.TargetsOf(platform)) through EditProject as one undoable step.
+// When adding a named preset on a platform that already has an unnamed preset, the existing unnamed preset is named after its platform in the same undoable step so both presets stay valid.
+func (e *Editor) AddNamedExportPreset(name, platform string, targets ...string) error {
 	if e == nil {
 		return ErrNoProject
 	}
@@ -429,22 +443,176 @@ func (e *Editor) AddExportPreset(platform string, targets ...string) error {
 	if e.Project == nil {
 		return ErrNoProject
 	}
+	name = strings.TrimSpace(name)
 	var targetCopy []string
 	if len(targets) > 0 {
 		targetCopy = slices.Clone(targets)
 	}
-	if err := e.EditProject("Add export preset "+platform, func(f *project.File) {
+	label := platform
+	if name != "" {
+		label = name
+	}
+	if err := e.EditProject("Add export preset "+label, func(f *project.File) {
 		ex := ensureExport(f)
+		if name != "" {
+			for i := range ex.Presets {
+				if ex.Presets[i].Platform == platform && ex.Presets[i].Name == "" {
+					ex.Presets[i].Name = platform
+				}
+			}
+		}
 		ex.Presets = append(ex.Presets, project.Preset{
+			Name:     name,
 			Platform: platform,
 			Targets:  targetCopy,
 		})
 	}); err != nil {
 		return err
 	}
-	e.exportPanel.selectedPlatform = platform
+	if name != "" {
+		e.exportPanel.selectedPlatform = name
+	} else {
+		e.exportPanel.selectedPlatform = platform
+	}
 	e.notify()
 	return nil
+}
+
+// SetExportPresetName updates the preset identified by presetKey (Name or Platform) to name through EditProject.
+func (e *Editor) SetExportPresetName(presetKey, name string) error {
+	if e == nil {
+		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	idx := e.findExportPresetIndex(presetKey)
+	if idx < 0 {
+		return fmt.Errorf("editor: export preset %q does not exist", presetKey)
+	}
+	name = strings.TrimSpace(name)
+	if e.Project.Export.Presets[idx].Name == name {
+		return nil
+	}
+	return e.EditProject("Rename export preset "+presetKey, func(f *project.File) {
+		f.Export.Presets[idx].Name = name
+	})
+}
+
+// SetExportPresetFeatures replaces the custom feature tags of the preset identified by presetKey through EditProject.
+func (e *Editor) SetExportPresetFeatures(presetKey string, features []string) error {
+	if e == nil {
+		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	idx := e.findExportPresetIndex(presetKey)
+	if idx < 0 {
+		return fmt.Errorf("editor: export preset %q does not exist", presetKey)
+	}
+	cleaned := cleanCSVList(features)
+	if slices.Equal(e.Project.Export.Presets[idx].Features, cleaned) {
+		return nil
+	}
+	return e.EditProject("Set export features for "+presetKey, func(f *project.File) {
+		f.Export.Presets[idx].Features = cleaned
+	})
+}
+
+// SetExportPresetTags replaces the Go build tags of the preset identified by presetKey through EditProject.
+func (e *Editor) SetExportPresetTags(presetKey string, tags []string) error {
+	if e == nil {
+		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	idx := e.findExportPresetIndex(presetKey)
+	if idx < 0 {
+		return fmt.Errorf("editor: export preset %q does not exist", presetKey)
+	}
+	cleaned := cleanCSVList(tags)
+	if slices.Equal(e.Project.Export.Presets[idx].Tags, cleaned) {
+		return nil
+	}
+	return e.EditProject("Set export tags for "+presetKey, func(f *project.File) {
+		f.Export.Presets[idx].Tags = cleaned
+	})
+}
+
+// SetExportPresetInclude replaces the asset include glob filters of the preset identified by presetKey through EditProject.
+func (e *Editor) SetExportPresetInclude(presetKey string, patterns []string) error {
+	if e == nil {
+		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	idx := e.findExportPresetIndex(presetKey)
+	if idx < 0 {
+		return fmt.Errorf("editor: export preset %q does not exist", presetKey)
+	}
+	cleaned := cleanCSVList(patterns)
+	if slices.Equal(e.Project.Export.Presets[idx].Include, cleaned) {
+		return nil
+	}
+	return e.EditProject("Set export include filters for "+presetKey, func(f *project.File) {
+		f.Export.Presets[idx].Include = cleaned
+	})
+}
+
+// SetExportPresetExclude replaces the asset exclude glob filters of the preset identified by presetKey through EditProject.
+func (e *Editor) SetExportPresetExclude(presetKey string, patterns []string) error {
+	if e == nil {
+		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	if e.Project == nil {
+		return ErrNoProject
+	}
+	idx := e.findExportPresetIndex(presetKey)
+	if idx < 0 {
+		return fmt.Errorf("editor: export preset %q does not exist", presetKey)
+	}
+	cleaned := cleanCSVList(patterns)
+	if slices.Equal(e.Project.Export.Presets[idx].Exclude, cleaned) {
+		return nil
+	}
+	return e.EditProject("Set export exclude filters for "+presetKey, func(f *project.File) {
+		f.Export.Presets[idx].Exclude = cleaned
+	})
+}
+
+func cleanCSVList(items []string) []string {
+	var out []string
+	for _, s := range items {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func parseCSVInput(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return cleanCSVList(strings.Split(raw, ","))
 }
 
 // RemoveExportPreset deletes the export preset for platform through EditProject as one undoable step. Removing the last preset when export.output is empty removes the empty export section.
@@ -522,7 +690,7 @@ func (e *Editor) SetExportPresetTargets(platform string, targets []string) error
 	})
 }
 
-// ToggleExportPresetTarget adds or removes target on platform's export preset in canonical project.TargetsOf(platform) order through EditProject.
+// ToggleExportPresetTarget adds or removes target on platform's (or preset name's) export preset in canonical project.TargetsOf(platform) order through EditProject.
 func (e *Editor) ToggleExportPresetTarget(platform, target string) error {
 	if e == nil {
 		return ErrNoProject
@@ -537,9 +705,10 @@ func (e *Editor) ToggleExportPresetTarget(platform, target string) error {
 	if idx < 0 {
 		return fmt.Errorf("editor: export preset for platform %q does not exist", platform)
 	}
-	valid := project.TargetsOf(platform)
+	presetPlat := e.Project.Export.Presets[idx].Platform
+	valid := project.TargetsOf(presetPlat)
 	if !slices.Contains(valid, target) {
-		return fmt.Errorf("project: export platform %q target %q must be one of %s", platform, target, strings.Join(valid, ", "))
+		return fmt.Errorf("project: export platform %q target %q must be one of %s", presetPlat, target, strings.Join(valid, ", "))
 	}
 	cur := e.Project.Export.Presets[idx].Targets
 	has := slices.Contains(cur, target)
@@ -837,11 +1006,13 @@ func (e *Editor) StartExportBuild(opts ExportBuildOptions) error {
 		notes = filepath.Join(dir, filepath.FromSlash(notes))
 	}
 	planOpts := releaseplan.Options{
+		Preset:  opts.Preset,
 		Targets: strings.Join(opts.Targets, ","),
 		Channel: opts.Channel,
 		Notes:   notes,
 	}
-	plan, err := releaseplan.Build(dir, planOpts, releaseplan.SettingsFromProject(e.Project))
+	settings := releaseplan.SettingsFromProject(e.Project)
+	plan, err := releaseplan.Build(dir, planOpts, settings)
 	projectName := exportProjectDisplayName(e.Project, dir)
 	if err != nil {
 		e.exportPanel.mu.Lock()
@@ -978,13 +1149,44 @@ func (e *Editor) StartExportBuild(opts ExportBuildOptions) error {
 			releaseplan.WriteDryRun(stream, plan)
 			stream.Flush()
 		} else {
-			if err := runner(ctx, slices.Clone(plan.Args), stream, stream); err != nil {
-				runErr = fmt.Errorf("nsgo build: %w", err)
-			} else if plan.CreditsPath != "" {
-				name, err := credits.Write(plan.OutputDir, plan.Credits)
-				if err != nil {
-					runErr = err
+			builds := plan.Builds
+			if len(builds) == 0 {
+				builds = []releaseplan.PresetBuild{{
+					Targets:     plan.Targets,
+					Env:         plan.Env,
+					Args:        plan.Args,
+					OutputDir:   plan.OutputDir,
+					CreditsPath: plan.CreditsPath,
+					Deliveries:  plan.Deliveries,
+				}}
+			}
+			for _, pb := range builds {
+				cleanup, prepErr := releaseplan.PreparePresetBuild(dir, settings.Assets, pb)
+				if prepErr != nil {
+					runErr = prepErr
+					break
+				}
+				var buildErr error
+				if e.ExportCommandRunner != nil {
+					buildErr = runner(ctx, slices.Clone(pb.Args), stream, stream)
 				} else {
+					buildErr = defaultExportCommandRunnerWithEnv(ctx, slices.Clone(pb.Args), pb.Env, e.childTee(ChildLogExport, stream), e.childTee(ChildLogExport, stream))
+				}
+				cleanErr := cleanup()
+				if buildErr != nil {
+					runErr = fmt.Errorf("nsgo build: %w", buildErr)
+					break
+				}
+				if cleanErr != nil {
+					runErr = cleanErr
+					break
+				}
+				if pb.CreditsPath != "" {
+					name, err := credits.Write(pb.OutputDir, plan.Credits)
+					if err != nil {
+						runErr = err
+						break
+					}
 					fmt.Fprintf(stream, "wrote the credits of %d assets to %s\n", len(plan.Credits), name)
 				}
 			}
@@ -1235,12 +1437,17 @@ func (e *Editor) syncExportPanel() {
 	}
 }
 
-func (e *Editor) findExportPresetIndex(platform string) int {
-	if e == nil || e.Project == nil || e.Project.Export == nil || platform == "" {
+func (e *Editor) findExportPresetIndex(key string) int {
+	if e == nil || e.Project == nil || e.Project.Export == nil || key == "" {
 		return -1
 	}
 	for i, p := range e.Project.Export.Presets {
-		if p.Platform == platform {
+		if p.Name == key {
+			return i
+		}
+	}
+	for i, p := range e.Project.Export.Presets {
+		if p.Platform == key {
 			return i
 		}
 	}
@@ -1275,7 +1482,14 @@ func newExportCommand(ctx context.Context, args, baseEnv []string) *exec.Cmd {
 }
 
 func defaultExportCommandRunner(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	return defaultExportCommandRunnerWithEnv(ctx, args, nil, stdout, stderr)
+}
+
+func defaultExportCommandRunnerWithEnv(ctx context.Context, args, extraEnv []string, stdout, stderr io.Writer) error {
 	cmd := newExportCommand(ctx, args, os.Environ())
+	if len(extraEnv) > 0 {
+		cmd.Env = releaseplan.ApplyEnv(cmd.Env, extraEnv)
+	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd.Run()
@@ -1362,6 +1576,7 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 	pal := ed.Palette(cx)
 	outputDraft := core.NewSignal(cx, ed.ExportOutput())
 	outputErr := core.NewSignal(cx, "")
+	addName := core.NewSignal(cx, "")
 	addPlatform := core.NewSignal(cx, firstAvailableExportPlatform(ed))
 
 	// Keep the output directory draft synced with project edits and Undo/Redo.
@@ -1374,16 +1589,24 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 		outputErr.Set("")
 	})
 
-	// Keep the Add Preset dropdown synced to an available platform.
+	// Keep the Add Preset dropdown synced to the next unused platform when no name is entered.
 	availableKey := core.NewMemo(cx, func() string {
 		_ = rev.Get()
 		return strings.Join(ed.AvailableExportPlatforms(), ",")
 	})
 	cx.Effect(func() {
 		_ = availableKey.Get()
+		if strings.TrimSpace(addName.Get()) != "" {
+			if addPlatform.Get() == "" && len(project.Platforms) > 0 {
+				addPlatform.Set(project.Platforms[0])
+			}
+			return
+		}
 		avail := ed.AvailableExportPlatforms()
 		if len(avail) == 0 {
-			addPlatform.Set("")
+			if len(project.Platforms) > 0 && addPlatform.Get() == "" {
+				addPlatform.Set(project.Platforms[0])
+			}
 			return
 		}
 		if !slices.Contains(avail, addPlatform.Get()) {
@@ -1413,7 +1636,16 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 		}
 		var b strings.Builder
 		for i, p := range ed.Project.Export.Presets {
-			fmt.Fprintf(&b, "%d:%s=%s|", i, p.Platform, strings.Join(p.Targets, ","))
+			fmt.Fprintf(&b, "%d:%s@%s=%s|%s|%s|%s|%s;",
+				i,
+				p.Name,
+				p.Platform,
+				strings.Join(p.Targets, ","),
+				strings.Join(p.Features, ","),
+				strings.Join(p.Tags, ","),
+				strings.Join(p.Include, ","),
+				strings.Join(p.Exclude, ","),
+			)
 		}
 		return b.String()
 	})
@@ -1600,6 +1832,19 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 				Gap: 8,
 				Children: []core.Node{
 					core.View{
+						Style: core.Style{Width: core.Pt(140), FlexShrink: core.NoShrink},
+						Children: []core.Node{
+							ui.Input{
+								TestID:      "export-add-name",
+								Label:       ed.T("exportPanel.addNameLabel"),
+								Placeholder: ed.T("exportPanel.addNamePlaceholder"),
+								Disabled:    editDisabled,
+								Value:       addName.Get,
+								OnChange:    addName.Set,
+							},
+						},
+					},
+					core.View{
 						Style: core.Style{FlexGrow: 1},
 						Children: []core.Node{
 							ui.Select[string]{
@@ -1607,13 +1852,12 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 								Label:       ed.T("exportPanel.platformToAddLabel"),
 								Placeholder: ed.T("exportPanel.allPlatformsAdded"),
 								Disabled: func() bool {
-									return editDisabled() || len(ed.AvailableExportPlatforms()) == 0
+									return editDisabled()
 								},
 								OptionsFunc: func() []ui.Option[string] {
 									_ = availableKey.Get()
-									avail := ed.AvailableExportPlatforms()
-									opts := make([]ui.Option[string], len(avail))
-									for i, p := range avail {
+									opts := make([]ui.Option[string], len(project.Platforms))
+									for i, p := range project.Platforms {
 										lbl := p
 										if releaseplan.IsExperimental(p) {
 											lbl = p + " (" + ed.T("settings.metaExperimental") + ")"
@@ -1634,7 +1878,12 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 						if plat == "" {
 							return
 						}
-						ed.report(ed.AddExportPreset(plat))
+						name := strings.TrimSpace(addName.Get())
+						if err := ed.AddNamedExportPreset(name, plat); err != nil {
+							ed.report(err)
+							return
+						}
+						addName.Set("")
 					}),
 				},
 			},
@@ -1880,23 +2129,24 @@ func exportPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node
 
 func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal theme.Palette, idx int, p project.Preset, total int, disabled func() bool) core.Node {
 	plat := p.Platform
+	key := p.EffectiveName()
 	validTargets := project.TargetsOf(plat)
 	targetBtns := make([]core.Node, 0, len(validTargets))
 	for _, t := range validTargets {
 		target := t
 		targetBtns = append(targetBtns, ui.ToggleButton{
-			TestID:   "export-target-" + plat + "-" + target,
+			TestID:   "export-target-" + key + "-" + target,
 			Text:     target,
 			Disabled: disabled,
 			On: func() bool {
 				_ = rev.Get()
-				if cur, ok := ed.Project.Preset(plat); ok {
-					return slices.Contains(cur.Targets, target)
+				if curIdx := ed.findExportPresetIndex(key); curIdx >= 0 {
+					return slices.Contains(ed.Project.Export.Presets[curIdx].Targets, target)
 				}
 				return false
 			},
 			OnChange: func(bool) {
-				ed.report(ed.ToggleExportPresetTarget(plat, target))
+				ed.report(ed.ToggleExportPresetTarget(key, target))
 			},
 		})
 	}
@@ -1906,16 +2156,45 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 	}
 	expInfo, isExp := ed.ExportPresetExperimental(plat)
 
+	titleNode := core.Node(core.Text{
+		Content: exportPlatformDisplayName(plat),
+		Style:   core.Style{FontSize: 12.5, FontWeight: 600, Color: pal.TextPrimary},
+	})
+	if p.Name != "" {
+		titleNode = core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Wrap: core.Wrap},
+			Children: []core.Node{
+				core.Text{
+					TestID:  "export-preset-title-" + key,
+					Content: p.Name,
+					Style:   core.Style{FontSize: 12.5, FontWeight: 600, Color: pal.TextPrimary},
+				},
+				core.View{
+					Style: core.Style{
+						Padding:      core.Symmetric(1, 6),
+						CornerRadius: 4,
+						Background:   pal.Accent.Fill,
+						BorderWidth:  1,
+						BorderColor:  pal.Accent.Edge,
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: exportPlatformDisplayName(plat),
+							Style:   core.Style{FontSize: 10.5, FontWeight: 600, Color: pal.Accent.Fg},
+						},
+					},
+				},
+			},
+		}
+	}
+
 	headerChildren := []core.Node{
 		core.View{
 			Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 			Children: []core.Node{
+				titleNode,
 				core.Text{
-					Content: exportPlatformDisplayName(plat),
-					Style:   core.Style{FontSize: 12.5, FontWeight: 600, Color: pal.TextPrimary},
-				},
-				core.Text{
-					TestID: "export-preset-summary-" + plat,
+					TestID: "export-preset-summary-" + key,
 					ContentFunc: func() string {
 						_ = rev.Get()
 						_, detail := ed.ExportPresetReadiness(plat)
@@ -1936,7 +2215,7 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 	}
 	if isExp {
 		headerChildren = append(headerChildren, core.View{
-			TestID: "export-preset-experimental-" + plat,
+			TestID: "export-preset-experimental-" + key,
 			Role:   core.RoleButton,
 			Label:  ed.T("settings.metaExperimental") + " — " + expInfo.DocsURL,
 			Style: core.Style{
@@ -1963,7 +2242,7 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 	}
 	headerChildren = append(headerChildren,
 		core.View{
-			TestID: "export-preset-readiness-" + plat,
+			TestID: "export-preset-readiness-" + key,
 			StyleFunc: func() core.Style {
 				_ = rev.Get()
 				ready, _ := ed.ExportPresetReadiness(plat)
@@ -2005,6 +2284,99 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 		settingsPolicyBadge(pal, ed, policy),
 	)
 
+	fieldInput := func(testID, heading, label, placeholder, initial string, apply func(string) error) core.Node {
+		draft := core.NewSignal(cx, initial)
+		errSig := core.NewSignal(cx, "")
+		commit := func() {
+			if err := apply(draft.Get()); err != nil {
+				errSig.Set(err.Error())
+				ed.report(err)
+				return
+			}
+			errSig.Set("")
+		}
+		return core.View{
+			Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(140), Gap: 2},
+			Children: []core.Node{
+				core.Text{
+					Content: heading,
+					Style:   core.Style{FontSize: 10, FontWeight: 600, LetterSpacing: 0.5, Color: pal.TextFaint},
+				},
+				ui.Input{
+					TestID:      testID,
+					Label:       label,
+					Placeholder: placeholder,
+					Disabled:    disabled,
+					Invalid:     func() bool { return errSig.Get() != "" },
+					Value:       draft.Get,
+					OnChange: func(v string) {
+						draft.Set(v)
+						errSig.Set("")
+					},
+					OnSubmit: func(string) { commit() },
+					OnBlur:   commit,
+				},
+				psErrorText(pal, testID+"-error", errSig),
+			},
+		}
+	}
+
+	presetFields := core.View{
+		Style: core.Style{Gap: 6},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
+				Children: []core.Node{
+					fieldInput(
+						"export-preset-name-"+key,
+						ed.T("exportPanel.presetNameHeading"),
+						ed.T("exportPanel.presetNameLabel", l10n.Param("preset", key)),
+						ed.T("exportPanel.presetNamePlaceholder"),
+						p.Name,
+						func(v string) error { return ed.SetExportPresetName(key, v) },
+					),
+					fieldInput(
+						"export-preset-features-"+key,
+						ed.T("exportPanel.presetFeaturesHeading"),
+						ed.T("exportPanel.presetFeaturesLabel", l10n.Param("preset", key)),
+						ed.T("exportPanel.presetFeaturesPlaceholder"),
+						strings.Join(p.Features, ", "),
+						func(v string) error { return ed.SetExportPresetFeatures(key, parseCSVInput(v)) },
+					),
+					fieldInput(
+						"export-preset-tags-"+key,
+						ed.T("exportPanel.presetTagsHeading"),
+						ed.T("exportPanel.presetTagsLabel", l10n.Param("preset", key)),
+						ed.T("exportPanel.presetTagsPlaceholder"),
+						strings.Join(p.Tags, ", "),
+						func(v string) error { return ed.SetExportPresetTags(key, parseCSVInput(v)) },
+					),
+				},
+			},
+			core.View{
+				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
+				Children: []core.Node{
+					fieldInput(
+						"export-preset-include-"+key,
+						ed.T("exportPanel.presetIncludeHeading"),
+						ed.T("exportPanel.presetIncludeLabel", l10n.Param("preset", key)),
+						ed.T("exportPanel.presetIncludePlaceholder"),
+						strings.Join(p.Include, ", "),
+						func(v string) error { return ed.SetExportPresetInclude(key, parseCSVInput(v)) },
+					),
+					fieldInput(
+						"export-preset-exclude-"+key,
+						ed.T("exportPanel.presetExcludeHeading"),
+						ed.T("exportPanel.presetExcludeLabel", l10n.Param("preset", key)),
+						ed.T("exportPanel.presetExcludePlaceholder"),
+						strings.Join(p.Exclude, ", "),
+						func(v string) error { return ed.SetExportPresetExclude(key, parseCSVInput(v)) },
+					),
+				},
+			},
+		},
+	}
+
 	rowChildren := []core.Node{
 		core.View{
 			Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
@@ -2013,7 +2385,7 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 	}
 	if isExp {
 		rowChildren = append(rowChildren, core.View{
-			TestID: "export-preset-experimental-note-" + plat,
+			TestID: "export-preset-experimental-note-" + key,
 			Role:   core.RoleButton,
 			Label:  expInfo.DocsURL,
 			Style: core.Style{
@@ -2039,7 +2411,7 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 			},
 		})
 	}
-	rowChildren = append(rowChildren, core.View{
+	rowChildren = append(rowChildren, presetFields, core.View{
 		Style: core.Style{
 			Direction:  core.Row,
 			Wrap:       core.Wrap,
@@ -2048,20 +2420,20 @@ func exportPresetRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], pal t
 		},
 		Children: append(targetBtns,
 			core.View{Style: core.Style{FlexGrow: 1}},
-			settingsSpecButton(pal, "export-preset-up-"+plat, ed.T("exportPanel.moveUp"), ed.T("exportPanel.moveUpLabel", l10n.Param("platform", plat)), false, func() bool {
+			settingsSpecButton(pal, "export-preset-up-"+key, ed.T("exportPanel.moveUp"), ed.T("exportPanel.moveUpLabel", l10n.Param("platform", key)), false, func() bool {
 				return disabled() || idx == 0
-			}, func() { ed.report(ed.MoveExportPreset(plat, -1)) }),
-			settingsSpecButton(pal, "export-preset-down-"+plat, ed.T("exportPanel.moveDown"), ed.T("exportPanel.moveDownLabel", l10n.Param("platform", plat)), false, func() bool {
+			}, func() { ed.report(ed.MoveExportPreset(key, -1)) }),
+			settingsSpecButton(pal, "export-preset-down-"+key, ed.T("exportPanel.moveDown"), ed.T("exportPanel.moveDownLabel", l10n.Param("platform", key)), false, func() bool {
 				return disabled() || idx >= total-1
-			}, func() { ed.report(ed.MoveExportPreset(plat, 1)) }),
-			settingsSpecButton(pal, "export-preset-remove-"+plat, ed.T("exportPanel.remove"), ed.T("exportPanel.removeLabel", l10n.Param("platform", plat)), false, disabled, func() {
-				ed.report(ed.RemoveExportPreset(plat))
+			}, func() { ed.report(ed.MoveExportPreset(key, 1)) }),
+			settingsSpecButton(pal, "export-preset-remove-"+key, ed.T("exportPanel.remove"), ed.T("exportPanel.removeLabel", l10n.Param("platform", key)), false, disabled, func() {
+				ed.report(ed.RemoveExportPreset(key))
 			}),
 		),
 	})
 
 	return core.View{
-		TestID: "export-preset-" + plat,
+		TestID: "export-preset-" + key,
 		Style: core.Style{
 			Gap:          8,
 			Padding:      core.Symmetric(12, 12),

@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,9 +26,49 @@ const (
 	ProjectSectionPlugins  ProjectSettingsSection = "plugins"
 )
 
-// projectSettingsState holds the active sub-section in the Settings → Project page.
+// projectSettingsState holds the active sub-section and optional override preview in the Settings → Project page.
 type projectSettingsState struct {
-	section ProjectSettingsSection
+	section         ProjectSettingsSection
+	overridePreview string
+}
+
+// ProjectSettingsOverridePreview returns the active override preview key on the Project Settings page ("" for base game.yaml, "preset:<name>" for a preset, or "feature:<feat>" for one override feature).
+func (e *Editor) ProjectSettingsOverridePreview() string {
+	if e == nil {
+		return ""
+	}
+	return e.projectSettings.overridePreview
+}
+
+// SetProjectSettingsOverridePreview selects which preset or feature override the Project Settings page previews ("" resets to base game.yaml).
+func (e *Editor) SetProjectSettingsOverridePreview(key string) {
+	if e == nil || e.projectSettings.overridePreview == key {
+		return
+	}
+	e.projectSettings.overridePreview = key
+	e.notify()
+}
+
+// ProjectFieldOverrideSource returns the override feature name(s) that supply fieldPath for the current Project Settings override preview (or every overriding feature when previewing base game.yaml), or "" when fieldPath is not overridden.
+func (e *Editor) ProjectFieldOverrideSource(fieldPath string) string {
+	if e == nil || e.Project == nil || len(e.Project.Overrides) == 0 || fieldPath == "" {
+		return ""
+	}
+	preview := e.projectSettings.overridePreview
+	if name, ok := strings.CutPrefix(preview, "preset:"); ok {
+		if p, found := e.Project.PresetByName(name); found {
+			return e.Project.ResolveFieldSource(fieldPath, p.EffectiveFeatures("", true))
+		}
+		return ""
+	}
+	if feat, ok := strings.CutPrefix(preview, "feature:"); ok {
+		return e.Project.ResolveFieldSource(fieldPath, []string{feat})
+	}
+	feats := e.Project.OverrideFeaturesForField(fieldPath)
+	if len(feats) == 0 {
+		return ""
+	}
+	return strings.Join(feats, ", ")
 }
 
 // ProjectSettingsOpen reports whether the Settings view is open on the Project page.
@@ -705,6 +746,71 @@ func projectSettingsPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 		},
 	}
 
+	overridePreviewBar := core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			return ed.Project != nil && len(ed.Project.Overrides) > 0
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.View{
+				TestID: "project-settings-override-bar",
+				Style: core.Style{
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          8,
+					Padding:      core.Symmetric(6, 10),
+					CornerRadius: 8,
+					Background:   pal.Panel,
+					BorderWidth:  1,
+					BorderColor:  pal.Line,
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: ed.T("projectSettings.override.previewHeading"),
+						Style:   core.Style{FontSize: 10.5, FontWeight: 600, LetterSpacing: 0.6, Color: pal.TextFaint},
+					},
+					core.View{
+						Style: core.Style{Width: core.Pt(240)},
+						Children: []core.Node{
+							ui.Select[string]{
+								TestID: "project-settings-override-preview",
+								Label:  ed.T("projectSettings.override.previewLabel"),
+								OptionsFunc: func() []ui.Option[string] {
+									_ = rev.Get()
+									opts := []ui.Option[string]{{Value: "", Label: ed.T("projectSettings.override.baseOption")}}
+									if ed.Project == nil {
+										return opts
+									}
+									if ed.Project.Export != nil {
+										for _, p := range ed.Project.Export.Presets {
+											name := p.EffectiveName()
+											opts = append(opts, ui.Option[string]{
+												Value: "preset:" + name,
+												Label: ed.T("projectSettings.override.presetOption", l10n.Param("preset", name)),
+											})
+										}
+									}
+									for _, feat := range slices.Sorted(maps.Keys(ed.Project.Overrides)) {
+										opts = append(opts, ui.Option[string]{
+											Value: "feature:" + feat,
+											Label: ed.T("projectSettings.override.featureOption", l10n.Param("feature", feat)),
+										})
+									}
+									return opts
+								},
+								Value: func() string {
+									_ = rev.Get()
+									return ed.ProjectSettingsOverridePreview()
+								},
+								OnChange: ed.SetProjectSettingsOverridePreview,
+							},
+						},
+					},
+				},
+			}
+		},
+	}
+
 	return core.View{
 		TestID: "project-settings-panel",
 		Style: core.Style{
@@ -715,6 +821,7 @@ func projectSettingsPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 		},
 		Children: []core.Node{
 			header,
+			overridePreviewBar,
 			canonicalNotice,
 			content,
 		},
@@ -747,7 +854,118 @@ func psErrorText(pal theme.Palette, testID string, errMsg *core.Signal[string]) 
 	}
 }
 
-func psFieldLayout(pal theme.Palette, ed *Editor, caption, help string, control core.Node, policy settingsAgentPolicy, errNode core.Node) core.Node {
+func psOverrideFieldPath(testID string) string {
+	switch testID {
+	case "project-settings-name":
+		return "name"
+	case "project-settings-app-version":
+		return "appVersion"
+	case "project-settings-overview-window":
+		return "window.size"
+	case "project-settings-overview-main-scene-row", "project-settings-main-scene":
+		return "autoload.mainScene"
+	case "project-settings-window-title":
+		return "window.title"
+	case "project-settings-window-width":
+		return "window.width"
+	case "project-settings-window-height":
+		return "window.height"
+	case "project-settings-window-min-width":
+		return "window.minWidth"
+	case "project-settings-window-min-height":
+		return "window.minHeight"
+	case "project-settings-window-max-width":
+		return "window.maxWidth"
+	case "project-settings-window-max-height":
+		return "window.maxHeight"
+	case "project-settings-window-resizable":
+		return "window.resizable"
+	case "project-settings-window-appearance":
+		return "window.appearance"
+	case "project-settings-window-title-bar":
+		return "window.titleBar"
+	case "project-settings-display-width":
+		return "display.width"
+	case "project-settings-display-height":
+		return "display.height"
+	case "project-settings-display-mode":
+		return "display.mode"
+	case "project-settings-display-integer-scale":
+		return "display.integerScale"
+	case "project-settings-display-pixel-snap":
+		return "display.pixelSnap"
+	case "project-settings-display-bar-color":
+		return "display.barColor"
+	case "project-settings-physics-gravity-2d-x", "project-settings-physics-gravity-2d-y":
+		return "physics.gravity2D"
+	case "project-settings-physics-gravity-3d-x", "project-settings-physics-gravity-3d-y", "project-settings-physics-gravity-3d-z":
+		return "physics.gravity3D"
+	case "project-settings-physics-iter-2d":
+		return "physics.solverIterations2D"
+	case "project-settings-physics-iter-3d":
+		return "physics.solverIterations3D"
+	default:
+		return ""
+	}
+}
+
+func psOverrideBadge(pal theme.Palette, ed *Editor, rev *core.Signal[uint64], fieldPath string) core.Node {
+	if fieldPath == "" {
+		return nil
+	}
+	return core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			return ed.ProjectFieldOverrideSource(fieldPath) != ""
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
+				Children: []core.Node{
+					core.View{
+						TestID: "project-settings-override-" + fieldPath,
+						Style: core.Style{
+							Padding:      core.Symmetric(2, 8),
+							CornerRadius: 6,
+							Background:   pal.Accent.Fill,
+							BorderWidth:  1,
+							BorderColor:  pal.Accent.Edge,
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									_ = rev.Get()
+									src := ed.ProjectFieldOverrideSource(fieldPath)
+									if ed.ProjectSettingsOverridePreview() != "" {
+										return ed.T("projectSettings.override.fromFeature", l10n.Param("feature", src))
+									}
+									return ed.T("projectSettings.override.overriddenBy", l10n.Param("features", src))
+								},
+								Style: core.Style{FontSize: 11, FontWeight: 600, Color: pal.Accent.Fg},
+							},
+						},
+					},
+				},
+			}
+		},
+	}
+}
+
+func psCombineFooter(badge, errNode core.Node) core.Node {
+	if badge == nil {
+		return errNode
+	}
+	if errNode == nil {
+		return badge
+	}
+	return core.View{
+		Style:    core.Style{Gap: 4},
+		Children: []core.Node{badge, errNode},
+	}
+}
+
+func psFieldLayout(pal theme.Palette, ed *Editor, rev *core.Signal[uint64], testID, caption, help string, control core.Node, policy settingsAgentPolicy, errNode core.Node) core.Node {
+	footer := psCombineFooter(psOverrideBadge(pal, ed, rev, psOverrideFieldPath(testID)), errNode)
 	return settingsRow(
 		pal,
 		ed,
@@ -759,7 +977,7 @@ func psFieldLayout(pal theme.Palette, ed *Editor, caption, help string, control 
 			Children: []core.Node{control},
 		},
 		policy,
-		errNode,
+		footer,
 	)
 }
 
@@ -825,7 +1043,7 @@ func psTextField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID, c
 	}
 
 	pal := ed.Palette(cx)
-	return psFieldLayout(pal, ed, caption, help, input, policy, psErrorText(pal, testID+"-error", errMsg))
+	return psFieldLayout(pal, ed, rev, testID, caption, help, input, policy, psErrorText(pal, testID+"-error", errMsg))
 }
 
 func psNumberField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID, caption, help, label string, step float64, policy settingsAgentPolicy, disabled func() bool, read func() float64, apply func(float64) error) core.Node {
@@ -861,7 +1079,7 @@ func psNumberField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID,
 	}
 
 	pal := ed.Palette(cx)
-	return psFieldLayout(pal, ed, caption, help, num, policy, psErrorText(pal, testID+"-error", errMsg))
+	return psFieldLayout(pal, ed, rev, testID, caption, help, num, policy, psErrorText(pal, testID+"-error", errMsg))
 }
 
 func psSwitchField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID, caption, help, label string, policy settingsAgentPolicy, disabled func() bool, read func() bool, apply func(bool) error) core.Node {
@@ -896,7 +1114,8 @@ func psSwitchField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID,
 	}
 
 	pal := ed.Palette(cx)
-	return settingsRow(pal, ed, "", caption, help, sw, policy, psErrorText(pal, testID+"-error", errMsg))
+	footer := psCombineFooter(psOverrideBadge(pal, ed, rev, psOverrideFieldPath(testID)), psErrorText(pal, testID+"-error", errMsg))
+	return settingsRow(pal, ed, "", caption, help, sw, policy, footer)
 }
 
 func psSelectField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID, caption, help, label string, options []ui.Option[string], optionsFunc func() []ui.Option[string], policy settingsAgentPolicy, disabled func() bool, read func() string, apply func(string) error) core.Node {
@@ -933,7 +1152,7 @@ func psSelectField(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], testID,
 	}
 
 	pal := ed.Palette(cx)
-	return psFieldLayout(pal, ed, caption, help, sel, policy, psErrorText(pal, testID+"-error", errMsg))
+	return psFieldLayout(pal, ed, rev, testID, caption, help, sel, policy, psErrorText(pal, testID+"-error", errMsg))
 }
 
 func psGeneralSection(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], disabled func() bool) core.Node {
@@ -1111,7 +1330,7 @@ func psGeneralSection(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], disa
 				ed.T("projectSettings.general.windowHelp"),
 				windowControl,
 				policyAgentMayChange,
-				psErrorText(pal, "project-settings-overview-window-error", winErr),
+				psCombineFooter(psOverrideBadge(pal, ed, rev, "window.size"), psErrorText(pal, "project-settings-overview-window-error", winErr)),
 			),
 			settingsRow(
 				pal,
@@ -1121,7 +1340,7 @@ func psGeneralSection(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], disa
 				ed.T("projectSettings.general.mainSceneHelp"),
 				mainSceneControl,
 				policyAgentMayChange,
-				psErrorText(pal, "project-settings-overview-main-scene-error", mainErr),
+				psCombineFooter(psOverrideBadge(pal, ed, rev, "autoload.mainScene"), psErrorText(pal, "project-settings-overview-main-scene-error", mainErr)),
 			),
 			psTextField(cx, ed, rev,
 				"project-settings-app-version", ed.T("projectSettings.general.appVersion"), ed.T("projectSettings.general.appVersionHelp"), ed.T("projectSettings.general.appVersionLabel"), "0.1.0", policyAgentMayChange, disabled,

@@ -401,7 +401,6 @@ func TestAssetsFontPrintsMissingGlyphWarning(t *testing.T) {
 		t.Fatalf("stderr = %q, want missing glyph warning for 得", stderr)
 	}
 }
-
 func TestAssetsDataTablesDelegatesToProjectEditor(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
@@ -448,5 +447,48 @@ func TestAssetsDataTablesDelegatesToProjectEditor(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "built datatable build/client/data") {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestAssetsPresetFiltersManifest(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"assets/levels/act1/intro.tmj",
+		"assets/levels/act2/boss.tmj",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projectPath := filepath.Join(root, "game.yaml")
+	cfg := assetsProjectHead + `export:
+  presets:
+    - name: steam-demo
+      platform: macos
+      exclude: [assets/levels/act2/**]
+assets:
+  manifest:
+    in: assets
+    out: gen/assets_gen.go
+    package: genassets
+    embed: true
+`
+	if err := os.WriteFile(projectPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"assets", "-in", projectPath, "-preset", "steam-demo"}, a); code != 0 {
+		t.Fatalf("exit %d (stderr: %s)", code, stderr)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "gen", "assets_gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "levels/act1/intro.tmj") || strings.Contains(string(src), "act2") {
+		t.Fatalf("unexpected filtered manifest:\n%s", src)
 	}
 }

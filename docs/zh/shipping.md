@@ -196,6 +196,20 @@ go tool nsgo build -channel store -target macos,windows,linux,ios,android
 
 如果桌面端只需要未打包的应用目录，传入 `-installers=false`。传入 `-run` 可在构建完成后立刻在本机、连接的设备或本地 Web 服务器上运行产物。
 
+### 命名导出预设与特性覆盖
+
+在 `game.yaml` 中为每个预设设置唯一 `name`，即可为同一平台定义多个导出预设，并分别配置 `features`、Go 构建 `tags`、`include` / `exclude` 资源通配过滤，以及按特性键控的顶层 `overrides`：
+
+```sh
+# 仅构建单个命名预设到 <output>/steam-demo，并应用其标签、特性与资源过滤
+go tool game release -preset steam-demo
+
+# 按该预设的资源过滤条件构建资源并生成清单
+go tool game assets -preset steam-demo
+```
+
+不传 `-preset` 运行 `go tool game release` 时，会按顺序把每个命名预设分别构建到各自的 `<output>/<name>` 子目录，分别应用各自的 `GOFLAGS` 标签、生成的 `internal/buildfeatures/features.go` 以及过滤后的资源。运行时使用 `project.HasFeature("demo")` 检查预设或平台特性，并用 `gameProject.For(project.Features())` 获取合并后的 `game.yaml` 配置。详见[命名导出预设、特性标签与覆盖](project.md#命名导出预设特性标签与覆盖)。
+
 ### 资源交付与包容量上限
 
 当 `game.yaml` 中的导出预设声明了 `delivery`（`main`、`subpackages`、`remote` 与 `caps`）时，`go tool game release` 会在构建前按 `resources/` 校验资源组映射，在 `nsgo build` 完成后按目标平台摆放构建产物，并校验预设的 `caps`（主包 `main` 与打包总量 `total`，不含 `remote`）：

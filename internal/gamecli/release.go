@@ -246,15 +246,58 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 		}
 	}
 	settings := releaseSettings{Output: export.Output, AllowResources: slices.Clone(export.AllowResources)}
-	seenPlatforms := make(map[string]bool, len(export.Presets))
+	platformCount := make(map[string]int, len(export.Presets))
 	for _, p := range export.Presets {
+		platformCount[p.Platform]++
+	}
+	seenNames := make(map[string]int, len(export.Presets))
+	seenEffective := make(map[string]int, len(export.Presets))
+	for i, p := range export.Presets {
 		if !slices.Contains(exportPlatforms, p.Platform) {
 			return releaseSettings{}, false, fmt.Errorf("export platform %q must be one of %s", p.Platform, strings.Join(exportPlatforms, ", "))
 		}
-		if seenPlatforms[p.Platform] {
-			return releaseSettings{}, false, fmt.Errorf("duplicate export preset for platform %q", p.Platform)
+		if platformCount[p.Platform] > 1 && p.Name == "" {
+			return releaseSettings{}, false, fmt.Errorf("duplicate export preset for platform %q without a name", p.Platform)
 		}
-		seenPlatforms[p.Platform] = true
+		if p.Name != "" {
+			if p.Name == "." || p.Name == ".." || strings.IndexFunc(p.Name, func(r rune) bool {
+				return unicode.IsSpace(r) || unicode.IsControl(r) || r == '/' || r == '\\' || r == ':'
+			}) >= 0 {
+				return releaseSettings{}, false, fmt.Errorf("export preset name %q must not contain spaces, path separators, or control characters", p.Name)
+			}
+			if prior, dup := seenNames[p.Name]; dup {
+				return releaseSettings{}, false, fmt.Errorf("export preset name %q is also used by export.presets[%d]", p.Name, prior)
+			}
+			seenNames[p.Name] = i
+		}
+		eff := p.Name
+		if eff == "" {
+			eff = p.Platform
+		}
+		if prior, dup := seenEffective[eff]; dup {
+			return releaseSettings{}, false, fmt.Errorf("export preset %q collides with export.presets[%d]", eff, prior)
+		}
+		seenEffective[eff] = i
+		if err := validateReleaseWords("feature", p.Features, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r) || r == ',' || r == '\'' || r == '"' || r == '/' || r == '\\' || r == ':'
+		}); err != nil {
+			return releaseSettings{}, false, err
+		}
+		if err := validateReleaseWords("build tag", p.Tags, func(r rune) bool {
+			return r > 0x7f || !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.')
+		}); err != nil {
+			return releaseSettings{}, false, err
+		}
+		for _, list := range []struct {
+			kind     string
+			patterns []string
+		}{{"include", p.Include}, {"exclude", p.Exclude}} {
+			for _, pat := range list.patterns {
+				if !project.ValidateAssetPattern(pat) {
+					return releaseSettings{}, false, fmt.Errorf("export preset %s pattern %q must be a valid slash-separated pattern inside the project", list.kind, pat)
+				}
+			}
+		}
 		if err := p.Delivery.Validate(); err != nil {
 			return releaseSettings{}, false, err
 		}
@@ -269,7 +312,9 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 			Delivery: p.Delivery.Clone(),
 		})
 		if len(p.Targets) == 0 {
-			settings.Targets = append(settings.Targets, p.Platform)
+			if !slices.Contains(settings.Targets, p.Platform) {
+				settings.Targets = append(settings.Targets, p.Platform)
+			}
 			continue
 		}
 		seenTargets := make(map[string]bool, len(p.Targets))
@@ -281,10 +326,26 @@ func parseExportSettings(data []byte) (releaseSettings, bool, error) {
 				return releaseSettings{}, false, fmt.Errorf("export platform %q lists target %q twice", p.Platform, t)
 			}
 			seenTargets[t] = true
-			settings.Targets = append(settings.Targets, t)
+			if !slices.Contains(settings.Targets, t) {
+				settings.Targets = append(settings.Targets, t)
+			}
 		}
 	}
 	return settings, hasAssets, nil
+}
+
+func validateReleaseWords(what string, words []string, bad func(rune) bool) error {
+	seen := make(map[string]bool, len(words))
+	for _, w := range words {
+		if w == "" || strings.IndexFunc(w, bad) >= 0 {
+			return fmt.Errorf("export preset %s %q is empty or has invalid characters", what, w)
+		}
+		if seen[w] {
+			return fmt.Errorf("export preset lists %s %q twice", what, w)
+		}
+		seen[w] = true
+	}
+	return nil
 }
 
 // resolveAlias returns the node an alias node points to, or n itself.
@@ -378,6 +439,7 @@ func shellQuote(args []string) string {
 
 func defineRelease(a *app, fs *flag.FlagSet) func() error {
 	var opts releaseOptions
+	fs.StringVar(&opts.Preset, "preset", "", "build only the named export `preset` from game.yaml")
 	fs.StringVar(&opts.Targets, "target", "", "comma-separated nsgo build `targets` (default: game.yaml's export presets, else "+strings.Join(releasePlatforms, ",")+", or "+strings.Join(steamPlatforms, ",")+" for the steam channel)")
 	fs.StringVar(&opts.Output, "output", "", "the output `directory` (default: game.yaml's export.output, else nsgo.yaml's build.output)")
 	fs.StringVar(&opts.Channel, "channel", "", "the `channel` the packages are handed out through: direct, store, steam or none (default: nsgo.yaml's updates.channel)")
@@ -451,8 +513,30 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 			releaseplan.WriteDryRun(a.stdout, plan)
 			return nil
 		}
-		if err := runNSGo(plan.Args, plan.Env, a.stdout, a.stderr); err != nil {
-			return fmt.Errorf("nsgo build: %w", err)
+		builds := plan.Builds
+		if len(builds) == 0 {
+			builds = []releaseplan.PresetBuild{{
+				Targets:     plan.Targets,
+				Env:         plan.Env,
+				Args:        plan.Args,
+				OutputDir:   plan.OutputDir,
+				CreditsPath: plan.CreditsPath,
+				Deliveries:  plan.Deliveries,
+			}}
+		}
+		for _, pb := range builds {
+			cleanup, err := releaseplan.PreparePresetBuild(dir, settings.Assets, pb)
+			if err != nil {
+				return err
+			}
+			runErr := runNSGo(pb.Args, pb.Env, a.stdout, a.stderr)
+			cleanupErr := cleanup()
+			if runErr != nil {
+				return fmt.Errorf("nsgo build: %w", runErr)
+			}
+			if cleanupErr != nil {
+				return fmt.Errorf("cleanup preset build: %w", cleanupErr)
+			}
 		}
 		if err := verifyRelease(plan); err != nil {
 			return fmt.Errorf("verify release: %w", err)
@@ -460,8 +544,13 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 		if _, err := releaseplan.ApplyDeliveries(plan); err != nil {
 			return err
 		}
-		if plan.CreditsPath != "" {
-			name, err := credits.Write(plan.OutputDir, plan.Credits)
+		writtenCredits := make(map[string]bool)
+		for _, pb := range builds {
+			if pb.CreditsPath == "" || writtenCredits[pb.OutputDir] {
+				continue
+			}
+			writtenCredits[pb.OutputDir] = true
+			name, err := credits.Write(pb.OutputDir, plan.Credits)
 			if err != nil {
 				return err
 			}

@@ -221,9 +221,9 @@ runtime:
 
 Call `File.ApplyRuntime()` at startup, before loading heavy resources, to apply them: it sets the limit of the platform the game runs on (`macos` on `darwin`, `web` on `js`, otherwise the `GOOS` name) and leaves the limit unchanged when that platform has no entry. `Parse` refuses an unknown platform, a limit of 0 or less, and a `gcPercent` out of range.
 
-### Export preset features
+### Named export presets, feature tags and overrides
 
-A preset may also have a `name`, unique among the presets, custom `features`, Go build `tags`, and `include` and `exclude` lists of slash-separated `path.Match` patterns relative to the project root:
+Multiple presets may target the same platform once each gives itself a unique `name` (such as `steam-demo` and `steam-full`). Each preset may declare custom `features`, Go build `tags` (merged into `GOFLAGS` alongside `release`), and `include` / `exclude` slash-separated glob filters (supporting `**` and `path.Match` wildcards relative to the project root). Top-level `overrides`, keyed by built-in platform/build feature (`desktop`, `mobile`, `web`, any platform or target name, `debug`, `release`) or a custom preset feature, hold partial `game.yaml` sections merged over the base in feature order:
 
 ```yaml
 export:
@@ -232,10 +232,22 @@ export:
       platform: macos
       features: [demo, desktop]
       tags: [demo]
-      exclude: [levels/act2/*]
+      exclude: [levels/act2/**]
+    - name: android-lite
+      platform: android
+      features: [mobile, lite]
+overrides:
+  mobile:
+    display:
+      mode: expand
+  lite:
+    audio:
+      master: 0.7
 ```
 
-`Parse` refuses a name with spaces or a name two presets share, a repeated or empty feature or tag, a tag with characters other than letters, digits, underscores and dots, and a pattern that is malformed or leaves the project. These fields are only recorded and checked so far: `game release` refuses a preset that sets them, nothing passes the tags to the build or filters assets by the patterns, and there is still one preset per platform.
+`Parse` refuses an unnamed preset when two presets share a platform, a name with spaces or path separators, duplicate names, unknown features or unknown fields inside `overrides`, repeated or invalid feature names or Go build tags (`[A-Za-z0-9_.]`), and glob patterns that are malformed or leave the project.
+
+At run time, `project.Features()` and `project.HasFeature("demo")` report the active platform, target, build-mode (`debug` or `release`), and preset feature tags. Call `gameProject.For(project.Features())` to obtain the merged `*project.File` for the running build without mutating the base file. `go tool game release -preset <name>` writes `internal/buildfeatures/features.go` (`//go:build`-free), injects preset features via `-ldflags`, merges preset `tags` into `GOFLAGS`, applies `include` / `exclude` filters to the manifest and packaged `resources/`, and writes each named preset to its own output subdirectory (`<output>/<name>`). `go tool game assets -preset <name>` applies the same `include` / `exclude` filters when building assets and generating the manifest.
 
 ## Reading it in a game
 

@@ -1986,6 +1986,8 @@ strings:
   envPanel.tonemapOperatorLabel: Tonemapping Operator
   envPanel.zenith: Zenith
   envPanel.zenithLabel: Sky Zenith Color
+  exportPanel.addNameLabel: Preset Name
+  exportPanel.addNamePlaceholder: Name (optional)
   exportPanel.addPreset: Add Preset
   exportPanel.addPresetLabel: Add platform export preset
   exportPanel.allPlatformsAdded: All platforms added
@@ -2033,6 +2035,21 @@ strings:
   exportPanel.outputHeading: OUTPUT
   exportPanel.outputPlaceholder: Build output will stream here.
   exportPanel.platformToAddLabel: Platform to Add
+  exportPanel.presetExcludeHeading: EXCLUDE
+  exportPanel.presetExcludeLabel: Excluded asset patterns for {preset}
+  exportPanel.presetExcludePlaceholder: levels/act2/**
+  exportPanel.presetFeaturesHeading: FEATURES
+  exportPanel.presetFeaturesLabel: Feature tags for {preset}
+  exportPanel.presetFeaturesPlaceholder: demo, desktop
+  exportPanel.presetIncludeHeading: INCLUDE
+  exportPanel.presetIncludeLabel: Included asset patterns for {preset}
+  exportPanel.presetIncludePlaceholder: levels/act1/**
+  exportPanel.presetNameHeading: NAME
+  exportPanel.presetNameLabel: Preset name for {preset}
+  exportPanel.presetNamePlaceholder: steam-demo
+  exportPanel.presetTagsHeading: BUILD TAGS
+  exportPanel.presetTagsLabel: Go build tags for {preset}
+  exportPanel.presetTagsPlaceholder: demo
   exportPanel.refreshCredits: Refresh Credits
   exportPanel.refreshCreditsLabel: Refresh asset credits check
   exportPanel.remove: Remove
@@ -3712,6 +3729,13 @@ strings:
   projectSettings.general.window: Window
   projectSettings.general.windowHelp: Logical size, scaled by whole pixels
   projectSettings.noneOption: (None)
+  projectSettings.override.baseOption: Base (game.yaml)
+  projectSettings.override.featureOption: 'Feature: {feature}'
+  projectSettings.override.fromFeature: 'From override: {feature}'
+  projectSettings.override.overriddenBy: 'Override: {features}'
+  projectSettings.override.presetOption: 'Preset: {preset}'
+  projectSettings.override.previewHeading: OVERRIDE PREVIEW
+  projectSettings.override.previewLabel: Preview Feature Override
   projectSettings.overview.mainSceneLabel: Project Main Scene
   projectSettings.overview.windowHeightLabel: Project Window Height
   projectSettings.overview.windowWidthLabel: Project Window Width

@@ -670,3 +670,119 @@ func TestExportPanelExperimentalPresetsBadgeLinkAndNonBlockingBuild(t *testing.T
 		t.Fatalf("build detail banner openedURLs = %v, want platform support URL", openedURLs)
 	}
 }
+
+func TestExportPanelNamedPresetsAndProjectOverrideSources(t *testing.T) {
+	dir := writeEditorProject(t)
+	gameYAML := `version: 1
+name: Cave Run
+id: dev.nsgo.caverun
+appVersion: 1.0.0
+window:
+  width: 640
+  height: 360
+display:
+  width: 320
+  height: 180
+  mode: fit
+export:
+  output: dist
+  presets:
+    - name: steam-demo
+      platform: macos
+      targets: [macos_arm64]
+      features: [demo, desktop]
+      tags: [demo]
+      exclude: [levels/act2/**]
+    - name: steam-full
+      platform: macos
+      targets: [macos_arm64]
+      features: [full, desktop]
+      tags: [full]
+overrides:
+  demo:
+    name: Cave Run Demo
+  mobile:
+    display:
+      mode: expand
+`
+	if err := os.WriteFile(filepath.Join(dir, project.FileName), []byte(gameYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+
+	// Export page lists both presets by name and exposes features, tags, include, exclude fields.
+	runEditorCommand(t, app, ed, editor.CmdExport)
+	app.Settle()
+
+	for _, id := range []string{
+		"export-preset-steam-demo",
+		"export-preset-steam-full",
+		"export-preset-title-steam-demo",
+		"export-preset-title-steam-full",
+		"export-preset-features-steam-demo",
+		"export-preset-tags-steam-demo",
+		"export-preset-include-steam-demo",
+		"export-preset-exclude-steam-demo",
+	} {
+		if !app.Exists("id:" + id) {
+			t.Fatalf("missing Export panel control id:%s", id)
+		}
+	}
+
+	// Edit features, tags, and include filter on steam-demo via editor methods and verify Save + Undo.
+	if err := ed.SetExportPresetTags("steam-demo", []string{"demo", "trial"}); err != nil {
+		t.Fatalf("SetExportPresetTags: %v", err)
+	}
+	if err := ed.SetExportPresetInclude("steam-demo", []string{"levels/act1/**"}); err != nil {
+		t.Fatalf("SetExportPresetInclude: %v", err)
+	}
+	if err := ed.SaveProject(); err != nil {
+		t.Fatalf("SaveProject: %v", err)
+	}
+	saved, err := project.ReadFS(os.DirFS(dir))
+	if err != nil {
+		t.Fatalf("ReadFS: %v", err)
+	}
+	demo, ok := saved.PresetByName("steam-demo")
+	if !ok || !reflect.DeepEqual(demo.Tags, []string{"demo", "trial"}) || !reflect.DeepEqual(demo.Include, []string{"levels/act1/**"}) {
+		t.Fatalf("saved steam-demo = %+v", demo)
+	}
+
+	// Project page shows which override a field comes from.
+	app.Post(func() {
+		ed.OpenSettingsPage(editor.SettingsPageProject)
+	})
+	app.Settle()
+	if !app.Exists("id:project-settings-override-bar") {
+		t.Fatal("Project page missing override preview bar when game.yaml has overrides")
+	}
+	if !app.Exists("id:project-settings-override-name") {
+		t.Fatal("Project page General section missing override badge for name")
+	}
+	if got := strings.TrimSpace(allText(app.Find("id:project-settings-override-name"))); !strings.Contains(got, "demo") {
+		t.Fatalf("name override badge = %q, want it to mention demo", got)
+	}
+
+	app.Post(func() {
+		ed.SetProjectSettingsSection(editor.ProjectSectionDisplay)
+		ed.SetProjectSettingsOverridePreview("feature:mobile")
+	})
+	app.Settle()
+	if !app.Exists("id:project-settings-override-display.mode") {
+		t.Fatal("Project page Display section missing override badge for display.mode")
+	}
+	if got := strings.TrimSpace(allText(app.Find("id:project-settings-override-display.mode"))); !strings.Contains(got, "mobile") {
+		t.Fatalf("display.mode override badge = %q, want it to mention mobile", got)
+	}
+}

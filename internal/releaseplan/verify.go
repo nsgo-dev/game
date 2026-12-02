@@ -89,6 +89,25 @@ func VerifyDesktopRelease(plan *Plan) error {
 	if plan == nil {
 		return nil
 	}
+	if len(plan.Builds) > 1 {
+		for _, b := range plan.Builds {
+			sub := &Plan{
+				Dir:        plan.Dir,
+				AppName:    plan.AppName,
+				AppVersion: plan.AppVersion,
+				Targets:    b.Targets,
+				OutputDir:  b.OutputDir,
+			}
+			if err := verifyDesktopSingle(sub); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return verifyDesktopSingle(plan)
+}
+
+func verifyDesktopSingle(plan *Plan) error {
 	desktop := DesktopTargets(plan.Targets)
 	if len(desktop) == 0 {
 		return nil

@@ -55,18 +55,25 @@ func IsPortableTarget(target string) bool {
 	return target != "android_x64"
 }
 
-// BuildTargets returns the NSGo build targets of every export preset in order: each preset's Targets, or its platform name when it lists none. It returns nil without export presets.
+// BuildTargets returns the unique NSGo build targets of every export preset in first-seen order: each preset's Targets, or its platform name when it lists none. It returns nil without export presets.
 func (f *File) BuildTargets() []string {
 	if f.Export == nil {
 		return nil
 	}
 	var out []string
+	add := func(t string) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
 	for _, p := range f.Export.Presets {
 		if len(p.Targets) == 0 {
-			out = append(out, p.Platform)
+			add(p.Platform)
 			continue
 		}
-		out = append(out, p.Targets...)
+		for _, t := range p.Targets {
+			add(t)
+		}
 	}
 	return out
 }

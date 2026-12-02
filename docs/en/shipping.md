@@ -196,6 +196,20 @@ go tool nsgo build -channel store -target macos,windows,linux,ios,android
 
 Pass `-installers=false` if you only want the raw unpacked app directories on desktop targets. Pass `-run` to launch a built package immediately on this machine, a connected device, or a local web server.
 
+### Named export presets and feature overrides
+
+Define multiple presets for the same platform in `game.yaml` by giving each a unique `name`, along with optional `features`, Go build `tags`, and `include` / `exclude` asset globs, plus top-level `overrides` keyed by feature:
+
+```sh
+# Build one named preset into <output>/steam-demo with its tags, features and asset filters
+go tool game release -preset steam-demo
+
+# Build assets and manifest filtered for that preset
+go tool game assets -preset steam-demo
+```
+
+Running `go tool game release` without `-preset` builds each named preset into its own `<output>/<name>` subdirectory with its own `GOFLAGS` tags, generated `internal/buildfeatures/features.go`, and filtered assets. At run time, call `project.HasFeature("demo")` to branch on preset or platform features and `gameProject.For(project.Features())` to read the merged `game.yaml` settings. See [Named export presets, feature tags and overrides](project.md#named-export-presets-feature-tags-and-overrides).
+
 ### Asset delivery and package caps
 
 When an export preset in `game.yaml` declares `delivery` (`main`, `subpackages`, `remote`, and `caps`), `go tool game release` validates the group mapping against `resources/` before building, lays out each built target directory after `nsgo build`, and enforces the preset's `caps` (`main` and `total` packaged bytes, excluding `remote`):

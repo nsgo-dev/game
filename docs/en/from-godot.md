@@ -149,9 +149,10 @@ Export presets become `nsgo.yaml` at the project root: the app's name, identifie
 | Godot | Here |
 | --- | --- |
 | Running the project from the editor | `go tool nsgo dev`, with `-target web`, `ios_simulator` or `android` |
-| `export_presets.cfg` | `nsgo.yaml` (`build.targets`, `icon`, `id`, `version`) |
-| `godot --export-release` | `go tool nsgo build` |
-| Export for a store | `go tool nsgo build -channel store` |
+| `export_presets.cfg` | `game.yaml` (`export.presets` with `name`, `platform`, `targets`, `features`, `tags`, `include`/`exclude`, and top-level `overrides`) + `nsgo.yaml` (`icon`, `sign`, `id`, `version`) |
+| `OS.has_feature("demo")`, feature-tag overrides | `project.HasFeature("demo")`, `project.Features()`, and `gameProject.For(project.Features())` |
+| `godot --export-release "Demo"` | `go tool game release -preset steam-demo` (or `go tool nsgo build`) |
+| Export for a store | `go tool game release -channel store` |
 
 `go tool nsgo check -target all` vets the game for every target before a release. See [Building and Shipping](shipping.md), and [Getting Started](getting-started.md) for a first project.
 

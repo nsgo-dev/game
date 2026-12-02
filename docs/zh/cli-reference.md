@@ -172,6 +172,7 @@ go tool game release [flags] [dir]
 | `-key-alias alias` |  | the alias of the Android keystore key (default: nsgo.yaml's sign.key\_alias, else its only key) |
 | `-keystore keystore` |  | the Android keystore, PKCS#12 or JKS; NSGO\_KEYSTORE\_PASSWORD and NSGO\_KEY\_PASSWORD give its passwords (default: nsgo.yaml's sign.keystore) |
 | `-output directory` |  | the output directory (default: game.yaml's export.output, else nsgo.yaml's build.output) |
+| `-preset preset` |  | build only the named export preset from game.yaml |
 | `-release-notes file` |  | a Markdown file of the release's notes for the update prompts |
 | `-sign identity` |  | the macOS and iOS codesign identity (default: nsgo.yaml's sign.identity) |
 | `-strict` |  | fail with an error instead of warning when building an experimental target platform |
@@ -384,6 +385,7 @@ go tool game assets [flags]
 | `-check` |  | list the targets that are out of date without building them, and fail if there are any |
 | `-force` |  | rebuild every target, even those the cache says are up to date |
 | `-in string` | `game.yaml` | project file whose assets section declares the targets |
+| `-preset preset` |  | apply the named export preset's include and exclude asset filters from game.yaml |
 | `-resources` |  | write asset outputs into resources/ and emit "asset:" URIs in the manifest instead of //go:embed |
 
 ## game datatable

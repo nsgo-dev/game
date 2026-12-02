@@ -78,6 +78,8 @@ type File struct {
 	L10n *L10n `yaml:"l10n,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
+	// Overrides maps feature tags (built-in platform/build features such as mobile, desktop, web, debug, release, or custom preset features) to partial game.yaml sections merged over the base settings by File.For in feature order.
+	Overrides map[string]Override `yaml:"overrides,omitempty"`
 }
 
 // PortalProvider constants name the values Portal.Provider accepts in game.yaml.
@@ -904,21 +906,21 @@ type Budgets struct {
 	FrameTimeP95Ms float64 `yaml:"frameTimeP95Ms,omitempty" schema:"minimum=0"`
 }
 
-// Preset is the export preset of one platform.
+// Preset is one named or single-platform export preset.
 type Preset struct {
-	// Name is an optional name for the preset, such as steam-demo, unique among the presets and without spaces or control characters.
+	// Name identifies the preset (such as steam-demo); required once two presets share a platform, unique among presets, and free of spaces, path separators, or control characters.
 	Name string `yaml:"name,omitempty"`
 	// Platform is one of Platforms, such as "web" or "macos".
 	Platform string `yaml:"platform" schema:"required,enum=macos|windows|linux|ios|tvos|watchos|android|harmonyos|web|miniprogram"`
 	// Targets are the NSGo build targets of the platform to build, such as macos_arm64; empty builds the platform name itself, which NSGo expands to its default targets.
 	Targets []string `yaml:"targets,omitempty,flow"`
-	// Features are the preset's custom feature tags, such as demo or mobile, each listed once and without spaces or control characters. Only recorded and checked so far: nothing reads them at build or run time yet.
+	// Features are the preset's custom feature tags, such as demo or mobile, each listed once and exposed at run time via project.Features and project.HasFeature and used to merge top-level overrides via File.For.
 	Features []string `yaml:"features,omitempty,flow"`
-	// Tags are the Go build tags the preset builds with, each listed once and made of letters, digits, underscores and dots. Only recorded and checked so far: game release does not pass them to the build yet.
+	// Tags are the Go build tags the preset builds with, passed by game release through GOFLAGS, each listed once and made of ASCII letters, digits, underscores and dots.
 	Tags []string `yaml:"tags,omitempty,flow"`
-	// Include lists slash-separated path.Match patterns, relative to the project root, of the assets the preset ships. Only recorded and checked so far: game release and game assets do not filter by them yet.
+	// Include lists slash-separated glob patterns (supporting ** and path.Match wildcards), relative to the project root, of the assets the preset ships.
 	Include []string `yaml:"include,omitempty,flow"`
-	// Exclude lists slash-separated path.Match patterns, relative to the project root, of the assets the preset leaves out. Only recorded and checked so far: game release and game assets do not filter by them yet.
+	// Exclude lists slash-separated glob patterns (supporting ** and path.Match wildcards), relative to the project root, of the assets the preset leaves out of embedded assets, the manifest, and packaged resources.
 	Exclude []string `yaml:"exclude,omitempty,flow"`
 	// Delivery places named asset groups into the main package, named subpackages or the remote origin, and sets the package caps; nil keeps every asset in the single package the platform builds.
 	Delivery *AssetDelivery `yaml:"delivery,omitempty"`
@@ -1411,6 +1413,7 @@ func (f *File) Clone() *File {
 		o.Keep = slices.Clone(f.Origin.Keep)
 		c.Origin = &o
 	}
+	c.Overrides = cloneOverrides(f.Overrides)
 	return &c
 }
 
@@ -1519,7 +1522,10 @@ func Validate(f *File) error {
 			return err
 		}
 	}
-	return validatePacks(f)
+	if err := validatePacks(f); err != nil {
+		return err
+	}
+	return validateOverrides(f)
 }
 
 func validatePortal(p *Portal) error {
@@ -2627,8 +2633,16 @@ func validateEntries(listPath, kind string, entries []Entry) (map[string]struct{
 	return names, nil
 }
 
+// Validate checks e's output path, release budgets, allowResources paths, and export presets.
+func (e *Export) Validate() error {
+	if e == nil {
+		return nil
+	}
+	return validateExport(e)
+}
+
 func validateExport(e *Export) error {
-	if e.Output != "" && (e.Output == "." || !fs.ValidPath(e.Output) || strings.Contains(e.Output, `\`)) {
+	if e.Output != "" && (e.Output == "." || !fs.ValidPath(e.Output) || strings.ContainsAny(e.Output, `\:`)) {
 		return loaderr.Errorf("export.output", "set export.output to a slash-separated directory inside the project", "project: export output %q must be a slash-separated directory inside the project", e.Output)
 	}
 	if e.Budgets != nil {
@@ -2650,17 +2664,20 @@ func validateExport(e *Export) error {
 			return loaderr.Errorf(field, "set an allowResources path under resources/ using slash separators", "project: export allowResources path %q must be a clean resources-relative path", p)
 		}
 	}
-	platforms := make(map[string]struct{}, len(e.Presets))
+	platformCount := make(map[string]int, len(e.Presets))
+	for _, p := range e.Presets {
+		platformCount[p.Platform]++
+	}
 	names := make(map[string]int, len(e.Presets))
+	effectiveNames := make(map[string]int, len(e.Presets))
 	for i, p := range e.Presets {
 		prefix := fmt.Sprintf("export.presets[%d]", i)
 		if !slices.Contains(Platforms, p.Platform) {
 			return loaderr.Errorf(prefix+".platform", "set platform to one of "+strings.Join(Platforms, ", "), "project: export platform %q must be one of %s", p.Platform, strings.Join(Platforms, ", "))
 		}
-		if _, dup := platforms[p.Platform]; dup {
-			return loaderr.Errorf(prefix+".platform", "keep only one export preset per platform", "project: duplicate export preset for platform %q", p.Platform)
+		if platformCount[p.Platform] > 1 && p.Name == "" {
+			return loaderr.Errorf(prefix+".name", "give each preset sharing platform "+p.Platform+" a unique name", "project: duplicate export preset for platform %q without a name", p.Platform)
 		}
-		platforms[p.Platform] = struct{}{}
 		seen := make(map[string]struct{}, len(p.Targets))
 		for j, t := range p.Targets {
 			tPath := fmt.Sprintf("%s.targets[%d]", prefix, j)
@@ -2678,20 +2695,23 @@ func validateExport(e *Export) error {
 			}
 		}
 		if p.Name != "" {
-			if strings.IndexFunc(p.Name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-				return loaderr.Errorf(prefix+".name", "use a preset name without spaces or control characters, such as steam-demo", "project: export preset name %q has spaces or control characters", p.Name)
+			if p.Name == "." || p.Name == ".." || strings.IndexFunc(p.Name, isBadPresetNameRune) >= 0 {
+				return loaderr.Errorf(prefix+".name", "use a preset name without spaces, path separators, or control characters, such as steam-demo", "project: export preset name %q has spaces, path separators, or control characters", p.Name)
 			}
 			if prior, dup := names[p.Name]; dup {
 				return loaderr.Errorf(prefix+".name", "give each export preset a different name", "project: export preset name %q is also used by export.presets[%d]", p.Name, prior)
 			}
 			names[p.Name] = i
 		}
-		if err := validatePresetWords(prefix+".features", "feature", p.Features, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }); err != nil {
+		eff := p.EffectiveName()
+		if prior, dup := effectiveNames[eff]; dup {
+			return loaderr.Errorf(prefix+".name", "give each export preset a unique name that does not collide with another preset's platform", "project: export preset %q collides with export.presets[%d]", eff, prior)
+		}
+		effectiveNames[eff] = i
+		if err := validatePresetWords(prefix+".features", "feature", p.Features, isBadFeatureRune); err != nil {
 			return err
 		}
-		if err := validatePresetWords(prefix+".tags", "build tag", p.Tags, func(r rune) bool {
-			return r > 0x7f || !isASCIILetter(byte(r)) && (r < '0' || r > '9') && r != '_' && r != '.'
-		}); err != nil {
+		if err := validatePresetWords(prefix+".tags", "build tag", p.Tags, isBadBuildTagRune); err != nil {
 			return err
 		}
 		for _, list := range []struct {
@@ -2700,8 +2720,8 @@ func validateExport(e *Export) error {
 		}{{"include", p.Include}, {"exclude", p.Exclude}} {
 			for j, pat := range list.patterns {
 				field := fmt.Sprintf("%s.%s[%d]", prefix, list.name, j)
-				if _, err := path.Match(pat, ""); err != nil || !fs.ValidPath(pat) || pat == "." {
-					return loaderr.Errorf(field, "write a slash-separated path.Match pattern relative to the project root, such as levels/act2/*", "project: export preset %s pattern %q must be a valid slash-separated pattern inside the project", list.name, pat)
+				if !ValidateAssetPattern(pat) {
+					return loaderr.Errorf(field, "write a slash-separated glob pattern relative to the project root, such as levels/act2/**", "project: export preset %s pattern %q must be a valid slash-separated pattern inside the project", list.name, pat)
 				}
 			}
 		}

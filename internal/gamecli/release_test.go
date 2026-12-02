@@ -493,7 +493,7 @@ func TestParseReleaseSettingsFollowsAliases(t *testing.T) {
 }
 
 func TestParseReleaseSettingsAcceptsEveryProjectSection(t *testing.T) {
-	settings, err := parseReleaseSettings([]byte(assetsProjectHead + "physics:\n  gravity2D: {\"y\": 980}\nvisibilityLayers:\n  - name: p1\n    bit: 0\neditor:\n  plugins: [health]\nexport:\n  presets: [{platform: web}]\nassets:\n  manifest: {in: assets, out: gen/assets.go}\n"))
+	settings, err := parseReleaseSettings([]byte(assetsProjectHead + "physics:\n  gravity2D: {\"y\": 980}\nvisibilityLayers:\n  - name: p1\n    bit: 0\neditor:\n  plugins: [health]\nexport:\n  presets: [{platform: web}]\nassets:\n  manifest: {in: assets, out: gen/assets.go}\noverrides:\n  web:\n    window:\n      title: Web Demo\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestParseReleaseSettingsAcceptsEveryProjectSection(t *testing.T) {
 	if settings, err := parseReleaseSettings([]byte("version: 1\nname: Demo\nassets: null\n")); err != nil || settings.Assets != nil {
 		t.Fatalf("a null assets section: %+v, %v", settings, err)
 	}
-	want := []string{"version", "name", "id", "appVersion", "origin", "window", "runtime", "display", "input", "audio", "physics", "visibilityLayers", "autoload", "export", "editor", "assets", "navigation", "tags", "portal", "l10n", "packs"}
+	want := []string{"version", "name", "id", "appVersion", "origin", "window", "runtime", "display", "input", "audio", "physics", "visibilityLayers", "autoload", "export", "editor", "assets", "navigation", "tags", "portal", "l10n", "packs", "overrides"}
 	if !reflect.DeepEqual(gameFileKeys, want) {
 		t.Fatalf("gameFileKeys = %q, want %q", gameFileKeys, want)
 	}
@@ -816,6 +816,97 @@ func TestReleaseWarnsOnMissingListingMediaAndDefaultTitle(t *testing.T) {
 	got = stderr.String()
 	if strings.Contains(got, "warning: Game title:") || strings.Contains(got, "warning: Store media:") {
 		t.Errorf("unexpected store warnings after setting title and capturing media:\n%s", got)
+	}
+}
+
+func TestReleaseNamedPresetPassesTagsFeaturesAndSeparateOutputs(t *testing.T) {
+	dir := newGameDir(t, `version: 1
+name: Cave Run
+id: dev.nsgo.caverun
+appVersion: 1.0.0
+window: {width: 960, height: 540}
+export:
+  output: dist
+  presets:
+    - name: steam-demo
+      platform: macos
+      targets: [macos_arm64]
+      features: [demo, desktop]
+      tags: [demo]
+      exclude: [resources/levels/act2/**]
+    - name: steam-full
+      platform: macos
+      targets: [macos_arm64]
+      features: [full, desktop]
+      tags: [full]
+`)
+	act2 := filepath.Join(dir, "resources", "levels", "act2", "boss.tmj")
+	if err := os.MkdirAll(filepath.Dir(act2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(act2, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	type call struct {
+		args        []string
+		env         []string
+		act2Present bool
+	}
+	var calls []call
+	savedRun := runNSGo
+	savedVerify := verifyRelease
+	savedHost := releaseHost
+	runNSGo = func(args, env []string, stdout, stderr io.Writer) error {
+		_, statErr := os.Stat(act2)
+		calls = append(calls, call{args: slices.Clone(args), env: slices.Clone(env), act2Present: statErr == nil})
+		return nil
+	}
+	verifyRelease = func(*releaseplan.Plan) error { return nil }
+	releaseHost = releaseplan.AllTargetsHost
+	t.Cleanup(func() {
+		runNSGo = savedRun
+		verifyRelease = savedVerify
+		releaseHost = savedHost
+	})
+
+	// Build single named preset steam-demo.
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"release", "-preset", "steam-demo", dir}, a); code != 0 {
+		t.Fatalf("release -preset steam-demo exit %d (stderr: %s)", code, stderr)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(calls))
+	}
+	if !slices.Contains(calls[0].env, "GOFLAGS=-tags=release,demo") {
+		t.Fatalf("steam-demo env = %v, want GOFLAGS=-tags=release,demo", calls[0].env)
+	}
+	if !slices.Contains(calls[0].args, filepath.Join("dist", "steam-demo")) {
+		t.Fatalf("steam-demo args = %q, want -output dist/steam-demo", calls[0].args)
+	}
+	if calls[0].act2Present {
+		t.Fatal("excluded resources/levels/act2/boss.tmj was still present during steam-demo nsgo build")
+	}
+	// Restored after build!
+	if _, err := os.Stat(act2); err != nil {
+		t.Fatalf("act2 was not restored after steam-demo build: %v", err)
+	}
+	// Generated features.go exists with demo, desktop.
+	featBytes, err := os.ReadFile(filepath.Join(dir, "internal", "buildfeatures", "features.go"))
+	if err != nil {
+		t.Fatalf("missing generated features.go: %v", err)
+	}
+	if !strings.Contains(string(featBytes), `const Preset = "steam-demo"`) || !strings.Contains(string(featBytes), `"demo"`) {
+		t.Fatalf("unexpected features.go:\n%s", featBytes)
+	}
+
+	// Unknown preset fails with exit code 1.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"release", "-preset", "missing", dir}, a); code != 1 {
+		t.Fatalf("unknown preset exit %d, want 1 (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stderr.String(), "unknown export preset") {
+		t.Fatalf("unknown preset stderr = %q", stderr)
 	}
 }
 

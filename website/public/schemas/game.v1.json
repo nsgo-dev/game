@@ -155,6 +155,13 @@
       "items": {
         "$ref": "#/definitions/Pack"
       }
+    },
+    "overrides": {
+      "description": "Overrides maps feature tags (built-in platform/build features such as mobile, desktop, web, debug, release, or custom preset features) to partial game.yaml sections merged over the base settings by File.For in feature order.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/Override"
+      }
     }
   },
   "required": [
@@ -471,6 +478,46 @@
       ],
       "additionalProperties": false
     },
+    "AudioOverride": {
+      "description": "AudioOverride overrides individual fields of Audio; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "master": {
+          "description": "Master overrides Audio.Master in [0, 1].",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxVoices": {
+          "description": "MaxVoices overrides Audio.MaxVoices.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "buses": {
+          "description": "Buses replaces Audio.Buses when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Bus"
+          }
+        },
+        "concurrency": {
+          "description": "Concurrency replaces Audio.Concurrency when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConcurrencyGroup"
+          }
+        },
+        "duck": {
+          "description": "Duck replaces Audio.Duck when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BusDuck"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "AudioTarget": {
       "description": "AudioTarget is one WAV file normalized, resampled and converted, as game audio converts it.",
       "type": "object",
@@ -533,6 +580,31 @@
         },
         "resources": {
           "description": "Resources are other files loaded as bytes at startup, such as data tables.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AutoloadOverride": {
+      "description": "AutoloadOverride overrides individual fields of Autoload; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "mainScene": {
+          "description": "MainScene overrides Autoload.MainScene.",
+          "type": "string"
+        },
+        "scenes": {
+          "description": "Scenes replaces Autoload.Scenes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        },
+        "resources": {
+          "description": "Resources replaces Autoload.Resources when non-nil.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/Entry"
@@ -993,6 +1065,49 @@
         "width",
         "height"
       ],
+      "additionalProperties": false
+    },
+    "DisplayOverride": {
+      "description": "DisplayOverride overrides individual fields of Display; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width overrides Display.Width; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height overrides Display.Height; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "mode": {
+          "description": "Mode overrides Display.Mode (\"fit\", \"fill\", \"stretch\", or \"expand\").",
+          "type": "string",
+          "enum": [
+            "fit",
+            "fill",
+            "stretch",
+            "expand"
+          ]
+        },
+        "integerScale": {
+          "description": "IntegerScale overrides Display.IntegerScale.",
+          "type": "boolean"
+        },
+        "pixelSnap": {
+          "description": "PixelSnap overrides Display.PixelSnap.",
+          "type": "boolean"
+        },
+        "barColor": {
+          "description": "BarColor overrides Display.BarColor.",
+          "type": "string"
+        }
+      },
       "additionalProperties": false
     },
     "Distortion": {
@@ -1563,6 +1678,41 @@
       ],
       "additionalProperties": false
     },
+    "InputOverride": {
+      "description": "InputOverride overrides individual lists of Input; omitted lists keep the base value.",
+      "type": "object",
+      "properties": {
+        "actions": {
+          "description": "Actions replaces Input.Actions when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Action"
+          }
+        },
+        "axes": {
+          "description": "Axes replaces Input.Axes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Axis"
+          }
+        },
+        "motionAxes": {
+          "description": "MotionAxes replaces Input.MotionAxes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MotionAxis"
+          }
+        },
+        "gamepadAxes": {
+          "description": "GamepadAxes replaces Input.GamepadAxes when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GamepadAxis"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "L10n": {
       "description": "L10n configures project localization files checked by game check and rewritten by game mv.",
       "type": "object",
@@ -1872,6 +2022,68 @@
       },
       "additionalProperties": false
     },
+    "NavigationOverride": {
+      "description": "NavigationOverride overrides individual fields of Navigation; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "cellSize": {
+          "description": "CellSize overrides Navigation.CellSize.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cellHeight": {
+          "description": "CellHeight overrides Navigation.CellHeight.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minRegionArea": {
+          "description": "MinRegionArea overrides Navigation.MinRegionArea.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxEdgeLength": {
+          "description": "MaxEdgeLength overrides Navigation.MaxEdgeLength.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxSimplificationError": {
+          "description": "MaxSimplificationError overrides Navigation.MaxSimplificationError.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxVertsPerPoly": {
+          "description": "MaxVertsPerPoly overrides Navigation.MaxVertsPerPoly.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "detailSampleDistance": {
+          "description": "DetailSampleDistance overrides Navigation.DetailSampleDistance.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "detailSampleMaxError": {
+          "description": "DetailSampleMaxError overrides Navigation.DetailSampleMaxError.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "agents": {
+          "description": "Agents replaces Navigation.Agents when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NavAgent"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "Origin": {
       "description": "Origin describes where a project created by game new came from.",
       "type": "object",
@@ -1898,6 +2110,93 @@
           "items": {
             "type": "string"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Override": {
+      "description": "Override holds partial game.yaml sections merged over the base File when its feature tag is active (see File.For). Only non-nil fields override the base; omitted fields inherit from the base File or earlier overrides in feature order.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name overrides the game's display name.",
+          "type": "string"
+        },
+        "appVersion": {
+          "description": "AppVersion overrides the game's release version.",
+          "type": "string"
+        },
+        "window": {
+          "description": "Window overrides individual fields of the main window configuration.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/WindowOverride"
+            }
+          ]
+        },
+        "runtime": {
+          "description": "Runtime overrides process-wide runtime memory settings.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuntimeOverride"
+            }
+          ]
+        },
+        "display": {
+          "description": "Display overrides individual fields of the virtual display configuration.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DisplayOverride"
+            }
+          ]
+        },
+        "input": {
+          "description": "Input overrides individual lists of the input map.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/InputOverride"
+            }
+          ]
+        },
+        "audio": {
+          "description": "Audio overrides master volume, voice budget, buses, concurrency groups, or ducking rules.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AudioOverride"
+            }
+          ]
+        },
+        "physics": {
+          "description": "Physics overrides 2D/3D gravity, solver iterations, collision layers, or LDtk IntGrid rules.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PhysicsOverride"
+            }
+          ]
+        },
+        "autoload": {
+          "description": "Autoload overrides the startup main scene, autoload scenes, or autoload resources.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AutoloadOverride"
+            }
+          ]
+        },
+        "navigation": {
+          "description": "Navigation overrides 3D navigation mesh bake settings or agent types.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NavigationOverride"
+            }
+          ]
+        },
+        "tags": {
+          "description": "Tags overrides the gameplay tag registry file.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Tags"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -2081,6 +2380,55 @@
       ],
       "additionalProperties": false
     },
+    "PhysicsOverride": {
+      "description": "PhysicsOverride overrides individual fields of Physics; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "gravity2D": {
+          "description": "Gravity2D overrides Physics.Gravity2D.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec2"
+            }
+          ]
+        },
+        "gravity3D": {
+          "description": "Gravity3D overrides Physics.Gravity3D.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Vec3"
+            }
+          ]
+        },
+        "solverIterations2D": {
+          "description": "SolverIterations2D overrides Physics.SolverIterations2D.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "solverIterations3D": {
+          "description": "SolverIterations3D overrides Physics.SolverIterations3D.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "layers": {
+          "description": "Layers replaces Physics.Layers when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PhysicsLayer"
+          }
+        },
+        "ldtkIntGrid": {
+          "description": "LDtkIntGrid replaces Physics.LDtkIntGrid when non-nil.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LDtkIntGridRule"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "PitchShift": {
       "description": "PitchShift retunes a signal by Semitones without changing its duration (sound.PitchShift).",
       "type": "object",
@@ -2119,11 +2467,11 @@
       "additionalProperties": false
     },
     "Preset": {
-      "description": "Preset is the export preset of one platform.",
+      "description": "Preset is one named or single-platform export preset.",
       "type": "object",
       "properties": {
         "name": {
-          "description": "Name is an optional name for the preset, such as steam-demo, unique among the presets and without spaces or control characters.",
+          "description": "Name identifies the preset (such as steam-demo); required once two presets share a platform, unique among presets, and free of spaces, path separators, or control characters.",
           "type": "string"
         },
         "platform": {
@@ -2150,28 +2498,28 @@
           }
         },
         "features": {
-          "description": "Features are the preset's custom feature tags, such as demo or mobile, each listed once and without spaces or control characters. Only recorded and checked so far: nothing reads them at build or run time yet.",
+          "description": "Features are the preset's custom feature tags, such as demo or mobile, each listed once and exposed at run time via project.Features and project.HasFeature and used to merge top-level overrides via File.For.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "tags": {
-          "description": "Tags are the Go build tags the preset builds with, each listed once and made of letters, digits, underscores and dots. Only recorded and checked so far: game release does not pass them to the build yet.",
+          "description": "Tags are the Go build tags the preset builds with, passed by game release through GOFLAGS, each listed once and made of ASCII letters, digits, underscores and dots.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "include": {
-          "description": "Include lists slash-separated path.Match patterns, relative to the project root, of the assets the preset ships. Only recorded and checked so far: game release and game assets do not filter by them yet.",
+          "description": "Include lists slash-separated glob patterns (supporting ** and path.Match wildcards), relative to the project root, of the assets the preset ships.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "exclude": {
-          "description": "Exclude lists slash-separated path.Match patterns, relative to the project root, of the assets the preset leaves out. Only recorded and checked so far: game release and game assets do not filter by them yet.",
+          "description": "Exclude lists slash-separated glob patterns (supporting ** and path.Match wildcards), relative to the project root, of the assets the preset leaves out of embedded assets, the manifest, and packaged resources.",
           "type": "array",
           "items": {
             "type": "string"
@@ -2316,6 +2664,21 @@
           "type": "integer",
           "minimum": -9223372036854776000,
           "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuntimeOverride": {
+      "description": "RuntimeOverride overrides process-wide runtime settings; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "memory": {
+          "description": "Memory overrides or merges Runtime.Memory settings (LimitMB merges per platform key; GCPercent replaces when non-nil).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/RuntimeMemory"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -2632,6 +2995,79 @@
         "width",
         "height"
       ],
+      "additionalProperties": false
+    },
+    "WindowOverride": {
+      "description": "WindowOverride overrides individual fields of Window; omitted fields keep the base value.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "description": "Title overrides Window.Title.",
+          "type": "string"
+        },
+        "width": {
+          "description": "Width overrides Window.Width; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height overrides Window.Height; must be positive when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minWidth": {
+          "description": "MinWidth overrides Window.MinWidth.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "minHeight": {
+          "description": "MinHeight overrides Window.MinHeight.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxWidth": {
+          "description": "MaxWidth overrides Window.MaxWidth.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxHeight": {
+          "description": "MaxHeight overrides Window.MaxHeight.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "resizable": {
+          "description": "Resizable overrides Window.Resizable.",
+          "type": "boolean"
+        },
+        "fullscreen": {
+          "description": "Fullscreen overrides Window.Fullscreen.",
+          "type": "boolean"
+        },
+        "appearance": {
+          "description": "Appearance overrides Window.Appearance (\"light\", \"dark\", or \"\" to follow the system).",
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "titleBar": {
+          "description": "TitleBar overrides Window.TitleBar (\"hidden\" or \"system\").",
+          "type": "string",
+          "enum": [
+            "hidden",
+            "system"
+          ]
+        }
+      },
       "additionalProperties": false
     }
   }
