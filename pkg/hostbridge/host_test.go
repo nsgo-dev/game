@@ -1,12 +1,25 @@
 package hostbridge_test
 
 import (
-	"github.com/nsgo-dev/game/pkg/hostbridge"
 	"testing"
+
+	"github.com/nsgo-dev/game/pkg/hostbridge"
 )
 
 func TestEventNamesStable(t *testing.T) {
-	if hostbridge.EventPause != "pause" || hostbridge.EventLoadingProgress != "loadingProgress" || hostbridge.EventGameplayStart != "gameplayStart" {
-		t.Fatal("host event contract changed")
+	names := map[string]string{
+		"pause":           hostbridge.EventPause,
+		"resume":          hostbridge.EventResume,
+		"mute":            hostbridge.EventMute,
+		"unmute":          hostbridge.EventUnmute,
+		"loadingProgress": hostbridge.EventLoadingProgress,
+		"loaded":          hostbridge.EventLoaded,
+		"gameplayStart":   hostbridge.EventGameplayStart,
+		"gameplayStop":    hostbridge.EventGameplayStop,
+	}
+	for want, got := range names {
+		if got != want {
+			t.Fatalf("host event name %q = %q", want, got)
+		}
 	}
 }

@@ -333,6 +333,78 @@ go tool nsgo build -target web -run
 
 带沙箱的 iframe 需要在 `sandbox` 中包含 `allow-scripts` 和 `allow-same-origin`，游戏使用指针锁定视角时再加入 `allow-pointer-lock`。没有 `allow-same-origin` 时，浏览器存储和离线 worker 会使用唯一来源，无法与游戏正常的存档数据共享。一个门户在同一来源托管多个游戏时，应让每个游戏使用独立来源或给存储键加命名空间，因为 Web 存档存储和配额按来源共享。音频和全屏仍需要用户手势，iPhone Safari 不提供元素全屏，因此在那里使用页面的全屏回退方案。
 
+#### Web 宿主桥接
+
+嵌入页面通过 NSGo 的宿主通道驱动游戏；`pkg/hostbridge` 把这条通道固定成一套稳定契约，让同一个门户 JavaScript 对每个基于这一层构建的游戏都有效，而不必每个游戏各自注册事件名。游戏发出的事件按发出顺序到达宿主。
+
+| 方向 | 事件 | 载荷 | 含义 |
+| --- | --- | --- | --- |
+| 宿主 | `pause` | 无 | 暂停循环。 |
+| 宿主 | `resume` | 无 | 结束宿主暂停；若游戏此前自行暂停则保持暂停。 |
+| 宿主 | `mute` | 无 | 挂起混音器，包括豁免暂停的声音和音乐。 |
+| 宿主 | `unmute` | 无 | 释放宿主的挂起。 |
+| 游戏 | `loadingProgress` | `{loaded, total}` | 通过 `WatchGroup` 监视的资源组中已加载的条目数。 |
+| 游戏 | `loaded` | 无 | 被监视的资源组加载完成。 |
+| 游戏 | `gameplayStart` | 无 | 玩家进入游戏过程。 |
+| 游戏 | `gameplayStop` | 无 | 游戏过程停止，例如暂停菜单、结算画面或游戏结束。 |
+
+在创建循环和混音器的地方接入一次桥接，并告知首个资源组：
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+bridge.WatchGroup(manager.Group("first"))
+```
+
+`WatchGroup` 会发送资源组的初始计数、加载过程中的每次变化，最后发送 `loaded`；模块下载结束后，门户的加载条因此仍能继续前进。围绕游戏过程调用 `GameplayStarted` 和 `GameplayStopped`，`examples/caverun` 在进入游戏、暂停、恢复、胜利或失败时就是这样做的。
+
+暂停和静音是宿主在游戏自身状态之上持有的控制。若游戏已经暂停，宿主 `pause` 会记录这一暂停状态，`resume` 后游戏仍保持暂停。两次 `mute` 只持有一个混音器挂起，一次 `unmute` 即释放它，因此游戏中其他来源的挂起（例如过场动画）仍保留自己的控制。在没有宿主的目标上一切都是空操作，因此同一份代码可以运行在桌面构建和测试中。
+
+**宿主模块示例。** 游戏自己的页面可以通过 `nsgo.yaml` 中 `web.host` 指定的 JavaScript 宿主模块访问同一通道。加载器在应用启动前调用模块的 `createHost(player)`；`player.hostEvent(name, payload)` 发送宿主事件，`createHost` 返回的对象在 `post(name, data)` 中处理游戏发出的事件。下面这个模块把契约转发给 Poki SDK，并在商业广告时段前后处理暂停与静音。它是示例，不是随仓库发布的文件：
+
+```js
+// web/host.js：发布到门户的游戏所使用的宿主模块。页面会在应用之前加载
+// 门户 SDK；nsgo.yaml 用 web.host 指定这个模块。
+let player
+
+export async function createHost(p) {
+  player = p
+  await PokiSDK.init()
+  const bar = document.querySelector("#game-loading progress")
+  return {
+    // 游戏发出的事件。
+    post(name, data) {
+      switch (name) {
+        case "loadingProgress":
+          if (bar && data.total > 0) bar.value = data.loaded / data.total
+          break
+        case "loaded":
+          PokiSDK.gameLoadingFinished()
+          break
+        case "gameplayStart":
+          PokiSDK.gameplayStart()
+          break
+        case "gameplayStop":
+          PokiSDK.gameplayStop()
+          break
+      }
+    },
+  }
+}
+
+// 页面用 window.dispatchEvent(new Event("portal-ad-break")) 开始广告时段。
+// Poki 本身没有暂停或静音调用，且其广告时段的回调可能不会执行，所以先
+// 暂停并静音游戏，等 promise 结束后再恢复。
+window.addEventListener("portal-ad-break", async () => {
+  player.hostEvent("pause", null)
+  player.hostEvent("mute", null)
+  await PokiSDK.commercialBreak()
+  player.hostEvent("resume", null)
+  player.hostEvent("unmute", null)
+})
+```
+
+页面用 `mount(element, url, options)` 嵌入游戏时，会从 `mount` 得到 player，可以直接在自己的暂停界面或广告时段前后调用 `player.hostEvent`，无需模块。CrazyGames SDK v3 提供对应的 `SDK.game.loadingStart`/`loadingStop`、`SDK.game.gameplayStart`/`gameplayStop` 调用；在其广告回调中，`adStarted` 时发送 `pause` 和 `mute`，`adFinished` 或 `adError` 时发送 `resume` 和 `unmute`。
+
 ### iOS
 
 需要在安装了 Xcode 的 macOS 上构建。可构建真机 `.ipa` 或模拟器包：
@@ -484,6 +556,3 @@ compliance:
 - 在 Play Console 填写[数据安全表单](https://support.google.com/googleplay/android-developer/answer/10787469)。仅通过内部测试轨道分发的应用可免填。
 - 在提交游戏审核前，在 Steamworks 填写[内容调查](https://partner.steamgames.com/doc/gettingstarted/contentsurvey)。
 
-## Web 宿主桥接
-
-`pkg/hostbridge.Attach` 为嵌入页面提供稳定的 `pause`、`resume`、`mute` 和 `unmute` 事件。游戏可以通过返回的桥接发送带 `{loaded,total}` 的 `loadingProgress`，以及 `loaded`、`gameplayStart` 和 `gameplayStop`。

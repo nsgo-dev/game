@@ -333,6 +333,79 @@ When embedding the game, give its iframe the permissions it needs:
 
 A sandboxed iframe needs `allow-scripts` and `allow-same-origin` in its `sandbox`, plus `allow-pointer-lock` when the game uses pointer-lock mouselook. Without `allow-same-origin`, browser storage and an offline worker use a unique origin and cannot share the game's normal save data. Keep each game on its own origin or namespace its storage keys when a portal hosts several games, because web save storage and quota are shared by origin. Audio and fullscreen still require a user gesture, and iPhone Safari does not provide element fullscreen, so use the page's fullscreen fallback there.
 
+#### Web host bridge
+
+An embedding page drives a game through NSGo's host channel; `pkg/hostbridge` turns that channel into one stable contract, so a portal's JavaScript works the same for every game built on this layer instead of each game registering its own event names. Posts reach the host in the order the game makes them.
+
+| From | Event | Payload | Meaning |
+| --- | --- | --- | --- |
+| Host | `pause` | none | Pause the loop. |
+| Host | `resume` | none | End the host pause; the loop resumes unless the game had paused it before. |
+| Host | `mute` | none | Suspend the mixer, including pause-exempt sounds and music. |
+| Host | `unmute` | none | Release the host's suspension. |
+| Game | `loadingProgress` | `{loaded, total}` | Items loaded so far out of the group watched with `WatchGroup`. |
+| Game | `loaded` | none | The watched group finished loading. |
+| Game | `gameplayStart` | none | The player entered gameplay. |
+| Game | `gameplayStop` | none | Gameplay stopped, such as at a pause menu, results screen or game over. |
+
+Wire the bridge once where the game creates its loop and mixer, and tell it the first asset group:
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+bridge.WatchGroup(manager.Group("first"))
+```
+
+`WatchGroup` posts the group's starting counts, every change while it loads, and then `loaded`; it keeps a portal's loading bar moving after the module download ends. Call `GameplayStarted` and `GameplayStopped` around play, as `examples/caverun` does when it enters play, pauses, resumes, wins or loses.
+
+Pause and mute are host-owned holds on top of the game's own state. A `pause` while the game was already paused records that pause, and `resume` leaves it paused. Two `mute` events hold one mixer suspension and one `unmute` releases it, so another part of the game suspending sound (a cutscene, for example) keeps its own hold. Everything is a no-op on a target without a host, so the same code runs in a desktop build and in tests.
+
+**Host module example.** The game's own page reaches the same channel through a JavaScript host module named by `web.host` in `nsgo.yaml`. The loader calls the module's `createHost(player)` before the app starts; `player.hostEvent(name, payload)` sends the host events, and the object `createHost` returns handles the game's posts in `post(name, data)`. This module forwards the contract to the Poki SDK and runs the pause-and-mute side around a commercial break. It is an example, not a shipped file:
+
+```js
+// web/host.js: a host module for a game published to a portal. The page loads
+// the portal's SDK before the app; nsgo.yaml names this module with web.host.
+let player
+
+export async function createHost(p) {
+  player = p
+  await PokiSDK.init()
+  const bar = document.querySelector("#game-loading progress")
+  return {
+    // The game's posts.
+    post(name, data) {
+      switch (name) {
+        case "loadingProgress":
+          if (bar && data.total > 0) bar.value = data.loaded / data.total
+          break
+        case "loaded":
+          PokiSDK.gameLoadingFinished()
+          break
+        case "gameplayStart":
+          PokiSDK.gameplayStart()
+          break
+        case "gameplayStop":
+          PokiSDK.gameplayStop()
+          break
+      }
+    },
+  }
+}
+
+// The page starts a break with
+// window.dispatchEvent(new Event("portal-ad-break")). Poki has no pause or
+// mute call of its own, and its break callback may not run, so the game is
+// paused and muted first and restored after the promise settles.
+window.addEventListener("portal-ad-break", async () => {
+  player.hostEvent("pause", null)
+  player.hostEvent("mute", null)
+  await PokiSDK.commercialBreak()
+  player.hostEvent("resume", null)
+  player.hostEvent("unmute", null)
+})
+```
+
+When the page embeds the game itself with `mount(element, url, options)`, it receives the player from `mount` and can call `player.hostEvent` directly around its own pause UI or ad break without a module. CrazyGames' SDK v3 provides matching `SDK.game.loadingStart` and `loadingStop`, `gameplayStart` and `gameplayStop` calls; its ad callbacks are the place to send `pause` and `mute` on `adStarted` and `resume` and `unmute` on `adFinished` or `adError`.
+
 ### iOS
 
 Requires macOS with Xcode installed. Build for physical devices (`.ipa`) or the simulator:
@@ -484,6 +557,3 @@ Set an entry to `true` after completing its questionnaire. A matching `-channel 
 - Complete [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469) in Play Console. Apps distributed exclusively on the internal testing track are exempt.
 - Complete the [Content Survey](https://partner.steamgames.com/doc/gettingstarted/contentsurvey) in Steamworks before submitting the game for review.
 
-## Web host bridge
-
-`pkg/hostbridge.Attach` gives embedding pages stable `pause`, `resume`, `mute`, and `unmute` events. Games can post `loadingProgress` with `{loaded,total}`, then `loaded`, `gameplayStart`, and `gameplayStop` through the returned bridge.
