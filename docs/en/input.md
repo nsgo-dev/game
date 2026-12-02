@@ -504,8 +504,8 @@ view := core.View{
 actions.Attach(&view)
 
 // In Loop.Update, after actions.Step():
-camera.Yaw += actions.Delta("yaw")
-camera.Pitch += actions.Delta("pitch")
+fps.Yaw += actions.Delta("yaw")
+fps.Pitch += actions.Delta("pitch")
 ```
 
 - `PointerX` reads motion to the right and `PointerY` motion down, in the units the view's `OnPointerDelta` reports. `Sensitivity` scales them (1 when zero) and `Invert` negates them.

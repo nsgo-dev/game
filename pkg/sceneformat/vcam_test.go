@@ -255,6 +255,35 @@ layers:
 	if got := sys.Director.Active(); got != sys.VCams["main_cam"] {
 		t.Fatalf("player exit should restore main_cam, got %v", got.Name)
 	}
+
+	// Verify VCamComponent handlers (enable, disable, solo) work cleanly with sceneformat.Connect.
+	doc.Connections = []sceneformat.ConnectionDoc{
+		{From: "zone", Event: "vcam_trigger.entered", To: "zone_cam", Handler: "vcam.solo"},
+		{From: "zone", Event: "vcam_trigger.exited", To: "zone_cam", Handler: "vcam.disable"},
+	}
+	sig, err := sceneformat.Connect(doc, reg, sys)
+	if err != nil {
+		t.Fatalf("Connect with vcam handlers: %v", err)
+	}
+	if err := sig.Emit("zone", "vcam_trigger.entered", "player"); err != nil {
+		t.Fatalf("Emit entered: %v", err)
+	}
+	if err := sig.Update(0); err != nil {
+		t.Fatalf("Signals.Update solo: %v", err)
+	}
+	if sys.Director.Soloed() != sys.VCams["zone_cam"] {
+		t.Fatalf("expected vcam.solo handler to solo zone_cam, got %v", sys.Director.Soloed())
+	}
+	sys.Director.Solo(nil)
+	if err := sig.Emit("zone", "vcam_trigger.exited", "player"); err != nil {
+		t.Fatalf("Emit exited: %v", err)
+	}
+	if err := sig.Update(0); err != nil {
+		t.Fatalf("Signals.Update disable: %v", err)
+	}
+	if sys.VCams["zone_cam"].Enabled() {
+		t.Fatal("expected vcam.disable handler to disable zone_cam")
+	}
 }
 
 func TestBuildVCamDirector2DRigAndGroupAndDolly(t *testing.T) {

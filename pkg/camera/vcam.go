@@ -314,22 +314,29 @@ func (v *VirtualCamera) Pose2D() Pose2D {
 
 // SetTarget3D updates the manual target position and forward direction for a KindThirdPerson or KindOrbit virtual camera.
 func (v *VirtualCamera) SetTarget3D(pos, forward math3d.Vec3) {
-	if v == nil {
+	if v == nil || !isFiniteVec3(pos) {
 		return
+	}
+	if !isFiniteVec3(forward) || forward.LenSq() < 1e-12 {
+		forward = math3d.Vec3Forward()
 	}
 	v.manualThirdPos = pos
 	v.manualThirdForward = forward
 	v.hasManualThird = true
 	if v.Orbit != nil {
-		v.Orbit.SetTarget(pos.Add(v.OrbitTargetOffset))
+		v.Orbit.SetTarget(pos.Add(finiteVec3OrZero(v.OrbitTargetOffset)))
 	}
 }
 
 // SetTarget2D forwards a manual target step to a KindFollow2D rig (or sets Fixed2D position when Rig2D is nil).
 func (v *VirtualCamera) SetTarget2D(pos, vel core.Point, rot float32, dt time.Duration) {
-	if v == nil {
+	if v == nil || !isFinite32(float32(pos.X)) || !isFinite32(float32(pos.Y)) {
 		return
 	}
+	if !isFinite32(float32(vel.X)) || !isFinite32(float32(vel.Y)) {
+		vel = core.Point{}
+	}
+	rot = finiteOrZero32(rot)
 	if v.Kind == KindFollow2D && v.Rig2D != nil {
 		v.ensureRigCam(0, 0)
 		v.Rig2D.Step(pos, vel, rot, dt)
@@ -426,17 +433,14 @@ func (v *VirtualCamera) Snap() {
 
 // NewFixed3D returns a 3D KindFixed virtual camera at pos with rotation rot.
 func NewFixed3D(name string, pos math3d.Vec3, rot math3d.Quat) *VirtualCamera {
-	if rot == (math3d.Quat{}) {
-		rot = math3d.QuatIdentity()
-	}
 	return &VirtualCamera{
 		Name:       name,
 		Dimension:  Dim3D,
 		Kind:       KindFixed,
 		Projection: defaultProjection3D(),
 		Fixed3D: Fixed3DConfig{
-			Pos: pos,
-			Rot: rot.Norm(),
+			Pos: finiteVec3OrZero(pos),
+			Rot: finiteQuatOrIdentity(rot),
 		},
 	}
 }
@@ -551,7 +555,7 @@ func NewFunc3D(name string, fn func(dt time.Duration) scene3d.Camera) *VirtualCa
 
 // NewFixed2D returns a 2D KindFixed virtual camera centered at (x, y) with zoom.
 func NewFixed2D(name string, x, y, zoom float32) *VirtualCamera {
-	if zoom <= 0 {
+	if !isFinite32(zoom) || zoom <= 0 {
 		zoom = 1
 	}
 	return &VirtualCamera{
@@ -559,8 +563,8 @@ func NewFixed2D(name string, x, y, zoom float32) *VirtualCamera {
 		Dimension: Dim2D,
 		Kind:      KindFixed,
 		Fixed2D: Pose2D{
-			X:    x,
-			Y:    y,
+			X:    finiteOrZero32(x),
+			Y:    finiteOrZero32(y),
 			Zoom: zoom,
 		},
 	}
@@ -660,13 +664,10 @@ func (v *VirtualCamera) step3D(dt time.Duration, isActive bool, defaultAspect fl
 		proj.Aspect = defaultAspect
 	}
 	cam := scene3d.Camera{
-		Pos:        v.Fixed3D.Pos,
-		Rot:        v.Fixed3D.Rot,
+		Pos:        finiteVec3OrZero(v.Fixed3D.Pos),
+		Rot:        finiteQuatOrIdentity(v.Fixed3D.Rot),
 		Projection: proj,
 		MotionBlur: v.MotionBlur,
-	}
-	if cam.Rot == (math3d.Quat{}) {
-		cam.Rot = math3d.QuatIdentity()
 	}
 
 	switch v.Kind {
@@ -716,6 +717,8 @@ func (v *VirtualCamera) step3D(dt time.Duration, isActive bool, defaultAspect fl
 	case KindCustom:
 		if v.Custom3D != nil {
 			cam = v.Custom3D(dt)
+			cam.Pos = finiteVec3OrZero(cam.Pos)
+			cam.Rot = finiteQuatOrIdentity(cam.Rot)
 			if cam.Projection.Aspect <= 0 && defaultAspect > 0 {
 				cam.Projection.Aspect = defaultAspect
 			}
@@ -764,6 +767,13 @@ func (v *VirtualCamera) stepLookAt3D(dt time.Duration, cam *scene3d.Camera) {
 	} else if la.FollowNode != nil {
 		desiredPos = la.FollowNode.WorldTransform().Pos.Add(la.FollowOffset)
 	}
+	if !isFiniteVec3(desiredPos) {
+		if la.initialized {
+			desiredPos = la.curPos
+		} else {
+			desiredPos = finiteVec3OrZero(la.Pos)
+		}
+	}
 
 	desiredAim := la.AimTarget.Add(la.AimOffset)
 	if la.AimFunc != nil {
@@ -771,13 +781,20 @@ func (v *VirtualCamera) stepLookAt3D(dt time.Duration, cam *scene3d.Camera) {
 	} else if la.AimNode != nil {
 		desiredAim = la.AimNode.WorldTransform().Pos.Add(la.AimOffset)
 	}
+	if !isFiniteVec3(desiredAim) {
+		if la.initialized {
+			desiredAim = la.curAim
+		} else {
+			desiredAim = desiredPos.Add(math3d.Vec3Forward())
+		}
+	}
 
-	if !la.initialized || la.FollowSmoothing <= 0 || dt <= 0 {
+	if !la.initialized || !isFinite32(la.FollowSmoothing) || la.FollowSmoothing <= 0 || dt <= 0 {
 		la.curPos = desiredPos
 	} else {
 		la.curPos = la.curPos.Lerp(desiredPos, expAlpha(la.FollowSmoothing, dt))
 	}
-	if !la.initialized || la.AimSmoothing <= 0 || dt <= 0 {
+	if !la.initialized || !isFinite32(la.AimSmoothing) || la.AimSmoothing <= 0 || dt <= 0 {
 		la.curAim = desiredAim
 	} else {
 		la.curAim = la.curAim.Lerp(desiredAim, expAlpha(la.AimSmoothing, dt))
@@ -785,7 +802,7 @@ func (v *VirtualCamera) stepLookAt3D(dt time.Duration, cam *scene3d.Camera) {
 	la.initialized = true
 
 	up := la.Up
-	if up.LenSq() < 1e-12 {
+	if !isFiniteVec3(up) || up.LenSq() < 1e-12 {
 		up = math3d.Vec3Up()
 	}
 	cam.Pos = la.curPos
@@ -801,6 +818,9 @@ func (v *VirtualCamera) stepDolly3D(dt time.Duration, isActive bool, cam *scene3
 	if d.dir == 0 {
 		d.dir = 1
 	}
+	if !isFinite32(d.Distance) {
+		d.Distance = 0
+	}
 
 	if d.FollowFunc != nil || d.FollowNode != nil {
 		var targetPos math3d.Vec3
@@ -809,19 +829,19 @@ func (v *VirtualCamera) stepDolly3D(dt time.Duration, isActive bool, cam *scene3
 		} else {
 			targetPos = d.FollowNode.WorldTransform().Pos
 		}
-		t := ClosestT3D(d.Path, targetPos)
-		desired := t*total + d.PathOffset
-		if !d.initialized || d.Smoothing <= 0 || dt <= 0 {
-			d.Distance = desired
-		} else {
-			if d.Path.Closed() && total > 0 {
+		if isFiniteVec3(targetPos) {
+			t := ClosestT3D(d.Path, targetPos)
+			desired := t*total + finiteOrZero32(d.PathOffset)
+			if !d.initialized || !isFinite32(d.Smoothing) || d.Smoothing <= 0 || dt <= 0 {
+				d.Distance = desired
+			} else if d.Path.Closed() && total > 0 {
 				diff := float32(math.Remainder(float64(desired-d.Distance), float64(total)))
 				d.Distance += diff * expAlpha(d.Smoothing, dt)
 			} else {
 				d.Distance += (desired - d.Distance) * expAlpha(d.Smoothing, dt)
 			}
 		}
-	} else if (isActive || d.StepWhenInactive) && dt > 0 && d.Speed != 0 {
+	} else if (isActive || d.StepWhenInactive) && dt > 0 && isFinite32(d.Speed) && d.Speed != 0 {
 		d.Distance = advanceDollyDistance(d.Distance, d.Speed*d.dir*float32(dt.Seconds()), total, d.Loop, d.PingPong, &d.dir)
 	}
 	d.initialized = true
@@ -838,7 +858,7 @@ func (v *VirtualCamera) stepDolly3D(dt time.Duration, isActive bool, cam *scene3
 	pos := d.Path.PointAtDistance(d.Distance)
 	cam.Pos = pos
 	up := d.Up
-	if up.LenSq() < 1e-12 {
+	if !isFiniteVec3(up) || up.LenSq() < 1e-12 {
 		up = math3d.Vec3Up()
 	}
 	switch d.Orient {
@@ -849,11 +869,11 @@ func (v *VirtualCamera) stepDolly3D(dt time.Duration, isActive bool, cam *scene3
 		} else if d.AimNode != nil {
 			aim = d.AimNode.WorldTransform().Pos
 		}
-		cam.Rot = math3d.LookRotation(aim.Sub(pos), up)
-	case DollyOrientFixed:
-		if d.FixedRot != (math3d.Quat{}) {
-			cam.Rot = d.FixedRot.Norm()
+		if isFiniteVec3(aim) {
+			cam.Rot = math3d.LookRotation(aim.Sub(pos), up)
 		}
+	case DollyOrientFixed:
+		cam.Rot = finiteQuatOrIdentity(d.FixedRot)
 	default:
 		t := d.Path.DistanceToT(d.Distance)
 		cam.Rot = d.Path.FrameAt(t, up).Rotation()
@@ -874,7 +894,7 @@ func (v *VirtualCamera) stepGroup3D(dt time.Duration, cam *scene3d.Camera) {
 
 	for i := range g.Targets {
 		t := &g.Targets[i]
-		if t.Disabled || t.Weight < 0 {
+		if t.Disabled || !isFinite32(t.Weight) || t.Weight < 0 {
 			continue
 		}
 		w := t.Weight
@@ -907,13 +927,9 @@ func (v *VirtualCamera) stepGroup3D(dt time.Duration, cam *scene3d.Camera) {
 
 	var rot math3d.Quat
 	if g.UseRot {
-		if g.Rot == (math3d.Quat{}) {
-			rot = math3d.QuatIdentity()
-		} else {
-			rot = g.Rot.Norm()
-		}
+		rot = finiteQuatOrIdentity(g.Rot)
 	} else {
-		dirToCam := orbitOffset3D(g.Yaw, g.Pitch, 1)
+		dirToCam := orbitOffset3D(finiteOrZero32(g.Yaw), finiteOrZero32(g.Pitch), 1)
 		rot = math3d.LookRotation(dirToCam.Neg(), math3d.Vec3Up())
 	}
 	right := rot.RotateVec3(math3d.Vec3Right())
@@ -941,18 +957,18 @@ func (v *VirtualCamera) stepGroup3D(dt time.Duration, cam *scene3d.Camera) {
 		near = 0.1
 	}
 
-	minDist := max(float32(0.1), g.MinDistance)
-	maxDist := g.MaxDistance
-	baseDist := max(minDist, g.Distance)
+	minDist := max(float32(0.1), finiteOrZero32(g.MinDistance))
+	maxDist := finiteOrZero32(g.MaxDistance)
+	baseDist := max(minDist, finiteOrZero32(g.Distance))
 	if maxDist > 0 {
 		baseDist = min(baseDist, maxDist)
 	}
 
-	minFOV := g.MinFOV
+	minFOV := finiteOrZero32(g.MinFOV)
 	if minFOV <= 0 {
 		minFOV = math3d.DegToRad(25)
 	}
-	maxFOV := g.MaxFOV
+	maxFOV := finiteOrZero32(g.MaxFOV)
 	if maxFOV <= 0 {
 		maxFOV = math3d.DegToRad(100)
 	}
@@ -1007,12 +1023,12 @@ func (v *VirtualCamera) stepGroup3D(dt time.Duration, cam *scene3d.Camera) {
 		}
 	}
 
-	if !g.initialized || g.PositionSmoothing <= 0 || dt <= 0 {
+	if !g.initialized || !isFinite32(g.PositionSmoothing) || g.PositionSmoothing <= 0 || dt <= 0 {
 		g.curCentroid = centroid
 	} else {
 		g.curCentroid = g.curCentroid.Lerp(centroid, expAlpha(g.PositionSmoothing, dt))
 	}
-	if !g.initialized || g.ZoomSmoothing <= 0 || dt <= 0 {
+	if !g.initialized || !isFinite32(g.ZoomSmoothing) || g.ZoomSmoothing <= 0 || dt <= 0 {
 		g.curDistance = desiredDist
 		g.curFOV = desiredFOV
 		g.curOrthoHeight = desiredOrthoH
@@ -1077,6 +1093,10 @@ func (v *VirtualCamera) step2D(dt time.Duration, isActive bool, viewW, viewH flo
 	case KindCustom:
 		if v.Custom2D != nil {
 			pose = v.Custom2D(dt)
+			pose.X = finiteOrZero32(pose.X)
+			pose.Y = finiteOrZero32(pose.Y)
+			pose.Zoom = pose.effectiveZoom()
+			pose.Rotation = finiteOrZero32(pose.Rotation)
 		}
 	}
 	if v.Bounds2D != nil && pose.Bounds == nil {
@@ -1138,19 +1158,23 @@ func (v *VirtualCamera) stepDolly2D(dt time.Duration, isActive bool, pose *Pose2
 	if d.dir == 0 {
 		d.dir = 1
 	}
+	if !isFinite32(d.Distance) {
+		d.Distance = 0
+	}
 	if d.FollowFunc != nil {
-		desired := d.Path.ClosestDistance(d.FollowFunc()) + d.PathOffset
-		if !d.initialized || d.Smoothing <= 0 || dt <= 0 {
-			d.Distance = desired
-		} else {
-			if d.Path.Closed() && total > 0 {
+		pt := d.FollowFunc()
+		if isFinite32(float32(pt.X)) && isFinite32(float32(pt.Y)) {
+			desired := d.Path.ClosestDistance(pt) + finiteOrZero32(d.PathOffset)
+			if !d.initialized || !isFinite32(d.Smoothing) || d.Smoothing <= 0 || dt <= 0 {
+				d.Distance = desired
+			} else if d.Path.Closed() && total > 0 {
 				diff := float32(math.Remainder(float64(desired-d.Distance), float64(total)))
 				d.Distance += diff * expAlpha(d.Smoothing, dt)
 			} else {
 				d.Distance += (desired - d.Distance) * expAlpha(d.Smoothing, dt)
 			}
 		}
-	} else if (isActive || d.StepWhenInactive) && dt > 0 && d.Speed != 0 {
+	} else if (isActive || d.StepWhenInactive) && dt > 0 && isFinite32(d.Speed) && d.Speed != 0 {
 		d.Distance = advanceDollyDistance(d.Distance, d.Speed*d.dir*float32(dt.Seconds()), total, d.Loop, d.PingPong, &d.dir)
 	}
 	d.initialized = true
@@ -1167,12 +1191,12 @@ func (v *VirtualCamera) stepDolly2D(dt time.Duration, isActive bool, pose *Pose2
 	pt := d.Path.PointAtDistance(d.Distance)
 	pose.X = float32(pt.X)
 	pose.Y = float32(pt.Y)
-	if d.Zoom > 0 {
+	if isFinite32(d.Zoom) && d.Zoom > 0 {
 		pose.Zoom = d.Zoom
 	}
 	if d.Rotates {
 		tan := d.Path.TangentAtDistance(d.Distance)
-		pose.Rotation = float32(math.Atan2(float64(tan.Y), float64(tan.X))) + d.RotationOffset
+		pose.Rotation = float32(math.Atan2(float64(tan.Y), float64(tan.X))) + finiteOrZero32(d.RotationOffset)
 	}
 	if d.Bounds != nil {
 		pose.Bounds = d.Bounds
@@ -1190,7 +1214,7 @@ func (v *VirtualCamera) stepGroup2D(dt time.Duration, viewW, viewH float32, pose
 
 	for i := range g.Targets {
 		t := &g.Targets[i]
-		if t.Disabled || t.Weight < 0 {
+		if t.Disabled || !isFinite32(t.Weight) || t.Weight < 0 {
 			continue
 		}
 		w := t.Weight
@@ -1228,11 +1252,11 @@ func (v *VirtualCamera) stepGroup2D(dt time.Duration, viewW, viewH float32, pose
 	halfW += pad
 	halfH += pad
 
-	minZ := g.MinZoom
+	minZ := finiteOrZero32(g.MinZoom)
 	if minZ <= 0 {
 		minZ = 0.25
 	}
-	maxZ := g.MaxZoom
+	maxZ := finiteOrZero32(g.MaxZoom)
 	if maxZ <= 0 {
 		maxZ = 2
 	}
@@ -1253,14 +1277,14 @@ func (v *VirtualCamera) stepGroup2D(dt time.Duration, viewW, viewH float32, pose
 		desiredZoom = math3d.Clamp(min(zx, zy), minZ, maxZ)
 	}
 
-	if !g.initialized || g.PositionSpeed <= 0 || dt <= 0 {
+	if !g.initialized || !isFinite32(g.PositionSpeed) || g.PositionSpeed <= 0 || dt <= 0 {
 		g.curX, g.curY = cx, cy
 	} else {
 		pa := expAlpha(g.PositionSpeed, dt)
 		g.curX += (cx - g.curX) * pa
 		g.curY += (cy - g.curY) * pa
 	}
-	if !g.initialized || g.ZoomSpeed <= 0 || dt <= 0 {
+	if !g.initialized || !isFinite32(g.ZoomSpeed) || g.ZoomSpeed <= 0 || dt <= 0 {
 		g.curZoom = desiredZoom
 	} else {
 		za := expAlpha(g.ZoomSpeed, dt)
@@ -1277,8 +1301,14 @@ func (v *VirtualCamera) stepGroup2D(dt time.Duration, viewW, viewH float32, pose
 }
 
 func advanceDollyDistance(dist, delta, total float32, loop, pingPong bool, dir *float32) float32 {
-	if total <= 0 {
+	if !isFinite32(total) || total <= 0 {
 		return 0
+	}
+	if !isFinite32(dist) {
+		dist = 0
+	}
+	if !isFinite32(delta) {
+		return math3d.Clamp(dist, 0, total)
 	}
 	next := dist + delta
 	if !loop {
@@ -1291,16 +1321,16 @@ func advanceDollyDistance(dist, delta, total float32, loop, pingPong bool, dir *
 		}
 		return m
 	}
-	// Ping-pong reflection inside [0, total].
-	for next < 0 || next > total {
-		if next > total {
-			next = 2*total - next
-			*dir = -1
-		}
-		if next < 0 {
-			next = -next
-			*dir = 1
-		}
+	// Ping-pong reflection inside [0, total] in O(1) time.
+	period := float64(total) * 2
+	m := math.Mod(float64(next), period)
+	if m < 0 {
+		m += period
 	}
-	return next
+	if m > float64(total) {
+		*dir = -1
+		return float32(period - m)
+	}
+	*dir = 1
+	return float32(m)
 }

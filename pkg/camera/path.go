@@ -83,7 +83,13 @@ func (p *Path3D) Length() float32 {
 }
 
 func (p *Path3D) wrapDist(dist float32) float32 {
-	if p == nil || p.total <= 0 {
+	if p == nil || !isFinite32(p.total) || p.total <= 0 {
+		return 0
+	}
+	if !isFinite32(dist) {
+		if !p.closed && math.IsInf(float64(dist), 1) {
+			return p.total
+		}
 		return 0
 	}
 	if p.closed {
@@ -189,7 +195,7 @@ func (p *Path3D) frameAtDist(dist float32, worldUp math3d.Vec3) math3d.CurveFram
 		tiltA := p.tilts[idx%len(p.tilts)]
 		tiltB := p.tilts[(idx+1)%len(p.tilts)]
 		tilt := tiltA + (tiltB-tiltA)*segT
-		if tilt != 0 {
+		if isFinite32(tilt) && tilt != 0 {
 			q := math3d.QuatFromAxisAngle(frame.Tangent, tilt)
 			frame.Up = q.RotateVec3(frame.Up).Norm()
 			frame.Right = frame.Tangent.Cross(frame.Up).Norm()
@@ -200,7 +206,7 @@ func (p *Path3D) frameAtDist(dist float32, worldUp math3d.Vec3) math3d.CurveFram
 
 // ClosestT3D returns the normalized parameter t in [0, 1] on curve closest to pos.
 func ClosestT3D(curve math3d.Curve3D, pos math3d.Vec3) float32 {
-	if curve == nil || curve.Length() <= 0 {
+	if curve == nil || curve.Length() <= 0 || !isFiniteVec3(pos) {
 		return 0
 	}
 	const samples = 64
@@ -238,6 +244,9 @@ func ClosestT3D(curve math3d.Curve3D, pos math3d.Vec3) float32 {
 }
 
 func wrapUnitT(t float32, closed bool) float32 {
+	if !isFinite32(t) {
+		return 0
+	}
 	if closed {
 		u := float32(math.Mod(float64(t), 1))
 		if u < 0 {

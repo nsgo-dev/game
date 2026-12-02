@@ -114,7 +114,7 @@ func (c *Confiner3D) Contains(p math3d.Vec3) bool {
 	pad := c.effectivePadding()
 	switch c.Kind {
 	case ConfinerBox:
-		if c.Box.Empty() {
+		if !isFiniteVec3(c.Box.Min) || !isFiniteVec3(c.Box.Max) || c.Box.Empty() {
 			return true
 		}
 		loX, hiX := clampedAxisRange(c.Box.Min.X, c.Box.Max.X, pad)
@@ -125,14 +125,14 @@ func (c *Confiner3D) Contains(p math3d.Vec3) bool {
 			p.Y >= loY-eps && p.Y <= hiY+eps &&
 			p.Z >= loZ-eps && p.Z <= hiZ+eps
 	case ConfinerOrientedBox:
-		q := c.Rot
-		if q == (math3d.Quat{}) {
-			q = math3d.QuatIdentity()
-		} else {
-			q = q.Norm()
+		if !isFiniteVec3(c.Center) {
+			return true
 		}
+		q := finiteQuatOrIdentity(c.Rot)
 		local := q.Conj().RotateVec3(p.Sub(c.Center))
-		hx, hy, hz := max(float32(0), c.HalfExtents.X-pad), max(float32(0), c.HalfExtents.Y-pad), max(float32(0), c.HalfExtents.Z-pad)
+		hx := max(float32(0), finiteOrZero32(c.HalfExtents.X)-pad)
+		hy := max(float32(0), finiteOrZero32(c.HalfExtents.Y)-pad)
+		hz := max(float32(0), finiteOrZero32(c.HalfExtents.Z)-pad)
 		const eps = 1e-4
 		return math.Abs(float64(local.X)) <= float64(hx)+eps &&
 			math.Abs(float64(local.Y)) <= float64(hy)+eps &&
@@ -165,7 +165,7 @@ func (c *Confiner3D) Clamp(p math3d.Vec3) math3d.Vec3 {
 	pad := c.effectivePadding()
 	switch c.Kind {
 	case ConfinerBox:
-		if c.Box.Empty() {
+		if !isFiniteVec3(c.Box.Min) || !isFiniteVec3(c.Box.Max) || c.Box.Empty() {
 			return p
 		}
 		loX, hiX := clampedAxisRange(c.Box.Min.X, c.Box.Max.X, pad)
@@ -177,22 +177,18 @@ func (c *Confiner3D) Clamp(p math3d.Vec3) math3d.Vec3 {
 			Z: math3d.Clamp(p.Z, loZ, hiZ),
 		}
 	case ConfinerOrientedBox:
-		q := c.Rot
-		if q == (math3d.Quat{}) {
-			q = math3d.QuatIdentity()
-		} else {
-			q = q.Norm()
-		}
-		local := q.Conj().RotateVec3(p.Sub(c.Center))
-		hx := max(float32(0), c.HalfExtents.X-pad)
-		hy := max(float32(0), c.HalfExtents.Y-pad)
-		hz := max(float32(0), c.HalfExtents.Z-pad)
+		center := finiteVec3OrZero(c.Center)
+		q := finiteQuatOrIdentity(c.Rot)
+		local := q.Conj().RotateVec3(p.Sub(center))
+		hx := max(float32(0), finiteOrZero32(c.HalfExtents.X)-pad)
+		hy := max(float32(0), finiteOrZero32(c.HalfExtents.Y)-pad)
+		hz := max(float32(0), finiteOrZero32(c.HalfExtents.Z)-pad)
 		clamped := math3d.Vec3{
 			X: math3d.Clamp(local.X, -hx, hx),
 			Y: math3d.Clamp(local.Y, -hy, hy),
 			Z: math3d.Clamp(local.Z, -hz, hz),
 		}
-		return c.Center.Add(q.RotateVec3(clamped))
+		return center.Add(q.RotateVec3(clamped))
 	case ConfinerConvex:
 		return c.clampConvex(p, pad)
 	default:
@@ -307,11 +303,20 @@ func (c *Confiner3D) Snap(p math3d.Vec3) math3d.Vec3 {
 //
 // Inside the volume, Step introduces zero lag when the previous position was also inside; when p leaves the volume or the previous position was outside (such as after switching confiners), Step eases smoothly toward Clamp(p) at rate Smoothing (or clamps immediately when Smoothing <= 0).
 func (c *Confiner3D) Step(p math3d.Vec3, dt time.Duration) math3d.Vec3 {
-	if c == nil || !isFiniteVec3(p) {
+	if c == nil {
 		return finiteVec3OrZero(p)
 	}
+	if !isFiniteVec3(p) {
+		if c.hasPrev {
+			return c.prevPos
+		}
+		clamped := c.Clamp(finiteVec3OrZero(p))
+		c.prevPos = clamped
+		c.hasPrev = true
+		return clamped
+	}
 	clamped := c.Clamp(p)
-	if c.Smoothing <= 0 || !c.hasPrev {
+	if !isFinite32(c.Smoothing) || c.Smoothing <= 0 || !c.hasPrev {
 		c.prevPos = clamped
 		c.hasPrev = true
 		return clamped

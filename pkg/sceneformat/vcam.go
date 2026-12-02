@@ -103,9 +103,9 @@ func VCamComponent() ComponentType {
 			{Name: "deactivated", Doc: "Emitted when this virtual camera stops being the Director's active camera."},
 		},
 		Handlers: []Handler{
-			{Name: "enable", Doc: "Enables this virtual camera."},
-			{Name: "disable", Doc: "Disables this virtual camera."},
-			{Name: "solo", Doc: "Solos this virtual camera on the Director."},
+			{Name: "enable", Doc: "Enables this virtual camera.", Func: handleVCamEnable(true)},
+			{Name: "disable", Doc: "Disables this virtual camera.", Func: handleVCamEnable(false)},
+			{Name: "solo", Doc: "Solos this virtual camera on the Director.", Func: handleVCamSolo},
 		},
 	}
 }
@@ -492,8 +492,45 @@ type VCamSystem struct {
 	basePriority  map[string]int
 	triggerByID   map[string]*VCamTriggerBinding
 	triggersOrder []*VCamTriggerBinding
-	lastActive    *camera.VirtualCamera
 	vcamIDByPtr   map[*camera.VirtualCamera]string
+}
+
+// VCamSystemProvider exposes a *VCamSystem from a signal Call.Context (implemented by *VCamSystem itself).
+type VCamSystemProvider interface {
+	VCamSystem() *VCamSystem
+}
+
+// VCamSystem returns s so *VCamSystem satisfies VCamSystemProvider when passed as Connect context.
+func (s *VCamSystem) VCamSystem() *VCamSystem { return s }
+
+func resolveVCamHandler(c Call) (*VCamSystem, *camera.VirtualCamera) {
+	if c.Target == nil {
+		return nil, nil
+	}
+	var sys *VCamSystem
+	if p, ok := c.Context.(VCamSystemProvider); ok && p != nil {
+		sys = p.VCamSystem()
+	}
+	if sys == nil {
+		return nil, nil
+	}
+	return sys, sys.VCams[c.Target.ID]
+}
+
+func handleVCamEnable(enabled bool) HandlerFunc {
+	return func(c Call) {
+		_, vc := resolveVCamHandler(c)
+		if vc != nil {
+			vc.SetEnabled(enabled)
+		}
+	}
+}
+
+func handleVCamSolo(c Call) {
+	sys, vc := resolveVCamHandler(c)
+	if sys != nil && sys.Director != nil && vc != nil {
+		sys.Director.Solo(vc)
+	}
 }
 
 // BuildVCamDirector constructs a live VCamSystem from all "vcam" and "vcam_trigger" components in opts.Doc (or opts.Built2D.Doc).
@@ -669,7 +706,6 @@ func BuildVCamDirector(opts VCamBuildOptions) (*VCamSystem, error) {
 			}
 		}
 	}
-	sys.lastActive = dir.Active()
 
 	return sys, nil
 }

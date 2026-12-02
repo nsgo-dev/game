@@ -325,10 +325,10 @@ func (d *Director) resolveBlend(from, to *VirtualCamera) BlendDef {
 				continue
 			}
 			if ov.From != nil {
-				score += 4
+				score += 3
 			}
 			if ov.To != nil {
-				score += 4
+				score += 3
 			}
 		} else {
 			if ov.FromName != "" && ov.FromName != fromName {
@@ -677,7 +677,12 @@ func (d *Director) stepBlend3D(target scene3d.Camera, dt time.Duration) scene3d.
 	}
 	u := float64(d.blendElapsed) / float64(d.blendDef.Duration)
 	w := float32(d.blendDef.Eval(u))
-	return d.blendFrom3D.Lerp(&target, w)
+	from := d.blendFrom3D
+	from.Pos = finiteVec3OrZero(from.Pos)
+	from.Rot = finiteQuatOrIdentity(from.Rot)
+	target.Pos = finiteVec3OrZero(target.Pos)
+	target.Rot = finiteQuatOrIdentity(target.Rot)
+	return from.Lerp(&target, w)
 }
 
 func (d *Director) stepBlend2D(target Pose2D, dt time.Duration) Pose2D {
@@ -779,16 +784,11 @@ func applyImpulse3D(base scene3d.Camera, posOff, rotOff math3d.Vec3) scene3d.Cam
 	if posOff == (math3d.Vec3{}) && rotOff == (math3d.Vec3{}) {
 		return base
 	}
-	q := base.Rot
-	if q == (math3d.Quat{}) {
-		q = math3d.QuatIdentity()
-	} else {
-		q = q.Norm()
-	}
+	q := finiteQuatOrIdentity(base.Rot)
 	// Apply position shake in camera local axes (right, up, back) so horizontal/vertical shakes feel view-aligned.
-	worldOff := q.RotateVec3(posOff)
-	base.Pos = base.Pos.Add(worldOff)
-	if rotOff != (math3d.Vec3{}) {
+	worldOff := q.RotateVec3(finiteVec3OrZero(posOff))
+	base.Pos = finiteVec3OrZero(base.Pos).Add(worldOff)
+	if rotOff != (math3d.Vec3{}) && isFiniteVec3(rotOff) {
 		shakeQ := math3d.QuatFromEuler(rotOff.X, rotOff.Y, rotOff.Z)
 		base.Rot = q.Mul(shakeQ).Norm()
 	}

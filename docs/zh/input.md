@@ -504,8 +504,8 @@ view := core.View{
 actions.Attach(&view)
 
 // 在 Loop.Update 中，actions.Step() 之后：
-camera.Yaw += actions.Delta("yaw")
-camera.Pitch += actions.Delta("pitch")
+fps.Yaw += actions.Delta("yaw")
+fps.Pitch += actions.Delta("pitch")
 ```
 
 - `PointerX` 读取向右的移动，`PointerY` 读取向下的移动，单位与视图的 `OnPointerDelta` 报告的一致。`Sensitivity` 对其缩放（为零时取 1），`Invert` 取反。

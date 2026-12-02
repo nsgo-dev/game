@@ -39,7 +39,7 @@ var docsNonReaders = map[string]string{
 	"internal/gamecli/credits_test.go":             "writes a docs folder in a temporary directory",
 	"internal/pkgscan/unpack_test.go":              "a docs/ path inside a package archive it builds",
 	"pkg/a11y/sound_indicator_test.go":             "writes sound indicator screenshots under docs/screenshots/sound-indicator when UPDATE_SOUND_INDICATOR_SCREENSHOTS=1, never reads repository documentation",
-	"pkg/camera/screenshot_test.go":               "writes before/after virtual camera screenshots under docs/screenshots/virtual-cameras when UPDATE_SCREENSHOTS=1, never reads repository documentation",
+	"pkg/camera/screenshot_test.go":                "writes before/after virtual camera screenshots under docs/screenshots/virtual-cameras when UPDATE_VCAM_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/editor/build_release_publish_test.go":     "writes changelog.d fragments in a temporary project",
 	"pkg/editor/editormcp/secrets_privacy_test.go": "a docs/ path in a fixture project",
 	"pkg/editor/editormcp/skill_test.go":           "reads embedded skill Markdown through skills.ReadFile, not repository documentation",

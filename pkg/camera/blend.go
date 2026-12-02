@@ -11,7 +11,7 @@ import (
 type BlendStyle uint8
 
 const (
-	// BlendEaseInOut eases smoothly at both the start and end of the blend (default for positive durations when Style is unset? Note: zero value BlendCut cuts immediately; use BlendDef{Duration: ..., Style: BlendLinear} or NewDirector3D/2D defaults).
+	// BlendCut cuts immediately in zero time; it is the zero value of BlendStyle (use DefaultBlend or set Style explicitly for timed blends).
 	BlendCut BlendStyle = iota
 	// BlendLinear interpolates at a constant rate.
 	BlendLinear
@@ -92,10 +92,18 @@ func (b BlendDef) Eval(t float64) float64 {
 		if t1 > t0 {
 			sampleT = t0 + (t1-t0)*t
 		}
-		return float64(b.Curve.Eval(float32(sampleT)))
+		v := float64(b.Curve.Eval(float32(sampleT)))
+		if !isFinite64(v) {
+			return t
+		}
+		return v
 	}
 	if b.Interp != "" {
-		return b.Interp.Eval(t)
+		v := b.Interp.Eval(t)
+		if !isFinite64(v) {
+			return t
+		}
+		return v
 	}
 	switch b.Style {
 	case BlendLinear:
