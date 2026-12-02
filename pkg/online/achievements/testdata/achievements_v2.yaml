@@ -1,0 +1,24 @@
+version: 2
+achievements:
+  - id: first-match
+    title: First Match
+    description: Clear your first line of gems.
+    platforms:
+      gameCenter: dev.nsgo.test.first_match
+      playGames: CgkIabc123EAIQAQ
+      steam: ACH_FIRST_MATCH
+  - id: gem-collector
+    title: Gem Collector
+    description: Clear 500 gems.
+    steps: 500
+    platforms:
+      gameCenter: dev.nsgo.test.gem_collector
+      playGames: CgkIabc123EAIQAg
+      steam:
+        achievement: ACH_GEMS
+        stat: gems
+        thresholds:
+          - 100
+          - 250
+          - 400
+  - id: local-only

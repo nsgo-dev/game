@@ -92,7 +92,7 @@ func (t *Tracker) Lookup(id string) (Definition, bool) {
 	if !ok {
 		return Definition{}, false
 	}
-	return t.set.Achievements[i], true
+	return cloneDefinition(t.set.Achievements[i]), true
 }
 
 // OnUnlock sets fn to be called once each time an achievement reaches its step count through SetSteps, Add or Unlock; nil clears it. Restore never calls it.
@@ -215,7 +215,7 @@ func (t *Tracker) Progress() *Progress {
 }
 
 func (t *Tracker) progressLocked() *Progress {
-	p := &Progress{Version: CurrentVersion}
+	p := &Progress{Version: ProgressVersion}
 	for i, d := range t.set.Achievements {
 		e := t.entries[i]
 		if e.steps == 0 && len(e.reported) == 0 {
@@ -426,19 +426,32 @@ func (t *Tracker) Pending(service Service) []string {
 	return ids
 }
 
+// stepReporter is an optional extension of Reporter (implemented by Steamworks)
+// that receives the full Definition and exact step counts rather than only a
+// percentage.
+type stepReporter interface {
+	reportSteps(d Definition, prevSteps, steps int, done func(error))
+}
+
 // report is one ReportAchievement call prepared under the lock and sent after it is released.
 type report struct {
-	index    int
-	gen      uint64
-	service  Service
-	reporter Reporter
-	id       string
-	steps    int
-	percent  float64
+	index     int
+	gen       uint64
+	service   Service
+	reporter  Reporter
+	def       Definition
+	id        string
+	prevSteps int
+	steps     int
+	percent   float64
 }
 
 func (r report) send(t *Tracker) {
 	if r.reporter == nil {
+		return
+	}
+	if sr, ok := r.reporter.(stepReporter); ok {
+		sr.reportSteps(r.def, r.prevSteps, r.steps, func(err error) { t.answered(r, err) })
 		return
 	}
 	r.reporter.ReportAchievement(r.id, r.percent, func(err error) { t.answered(r, err) })
@@ -457,13 +470,15 @@ func (t *Tracker) prepareLocked(i int) report {
 	}
 	e.inflight = e.steps
 	return report{
-		index:    i,
-		gen:      t.gen,
-		service:  t.service,
-		reporter: t.reporter,
-		id:       pid,
-		steps:    e.steps,
-		percent:  t.percentLocked(i, e.steps),
+		index:     i,
+		gen:       t.gen,
+		service:   t.service,
+		reporter:  t.reporter,
+		def:       cloneDefinition(d),
+		id:        pid,
+		prevSteps: e.reported[t.service],
+		steps:     e.steps,
+		percent:   t.percentLocked(i, e.steps),
 	}
 }
 
