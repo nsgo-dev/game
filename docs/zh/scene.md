@@ -322,6 +322,8 @@ components:
 
 `sceneformat.ComponentType` 可以声明可选的 `Spawn func(w *entities.World, e entities.Entity, fields map[string]any) error` 工厂函数，将 YAML 组件转换为 `game/entities` 中的强类型 ECS 组件状态（[实体](entities.md#从-yaml-场景生成实体)）。将组件注册表传入 `sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{Components: reg})`（或传入 `sceneformat.SpawnConnected`，它会自动转发注册表）即可启用。在生成第一个实体之前，所有组件都会先按注册表校验并填充默认值；随后实体按深度优先的文档顺序生成，同一对象上的组件按组件名升序执行 `Spawn`。若任一 `Spawn` 返回错误，已生成的实体会全部销毁回滚，并返回包含图层名、对象 ID 与组件名的错误。`SpawnEntities(doc, world)` 仍等价于 `SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{})`。
 
+每个已注册的 `sceneformat.Field`（及处理器参数）还可以声明仅用于界面展示的 `Editor` 提示（`"name"` 或 `"name:arg"`，例如 `"multiline"`、`"color"`、`"angle"`、`"asset:.png,.atlas.yaml"`、`"object"` 或插件绘制器 `"health.bar"`）。`ComponentRegistry.Register` 会拒绝其中的空白字符、控制字符以及 `:` 前为空的绘制器名称，同时保持磁盘上的 YAML 值、运行时校验、`Spawn` 与生成的 JSON Schema 完全不变（[编辑器](editor.md#组件类型)）。
+
 ## 运行时场景实例化
 
 `BuiltScene.Instantiate(doc, resolver, opts)` 可在运行时把保存好的 YAML 场景文件实例化到正在运行的 `BuiltScene` 的 `opts.Layer` 图层下（可选挂到父对象 `opts.Parent` 下，局部位置为 `(opts.X, opts.Y)`），`BuiltScene.Free(id)` 则可随时移除该对象及其全部子节点：

@@ -225,6 +225,16 @@ func connectionsSection(
 				b.WriteString(p.Name)
 				b.WriteByte('=')
 				b.WriteString(p.Kind.String())
+				if p.Editor != "" {
+					b.WriteByte('@')
+					if _, owner, _, st := ed.lookupFieldDrawer(p.Editor, p.Kind); st == fieldDrawerOK {
+						b.WriteString(owner)
+						b.WriteByte('\x00')
+						b.WriteString(p.Editor)
+					} else {
+						b.WriteString("fallback")
+					}
+				}
 				b.WriteByte(',')
 			}
 		} else if ed.ComponentRegistry() == nil {
@@ -499,6 +509,7 @@ func connectionsSection(
 						Content: ed.T("inspectorConn.params"),
 						Style:   core.Style{FontSize: 11, FontWeight: 600, Color: colors.Muted()},
 					})
+					handlerComp, _, _ := strings.Cut(hRef, ".")
 					for _, p := range h.Params {
 						param := p
 						get := func() any {
@@ -510,16 +521,32 @@ func connectionsSection(
 							}
 							return param.Default
 						}
-						ctrl := registeredFieldControlFor(
-							ed,
-							"inspector-conn-param-"+param.Name,
-							param.Name,
-							param,
-							disabled,
-							get,
-							func(val any) { setArg(param.Name, val) },
-						)
-						rows = append(rows, describedRow(param.Name, "inspector-conn-param-"+param.Name+"-label", localizedFieldTooltip(ed, param), ctrl))
+						set := func(val any) { setArg(param.Name, val) }
+						paramTestID := "inspector-conn-param-" + param.Name
+						ctrl, ok := ed.fieldDrawerControl(cx, rev, fieldDrawerCallOpts{
+							testID:      paramTestID,
+							label:       param.Name,
+							objectID:    tID,
+							component:   handlerComp,
+							handlerName: hRef,
+							field:       param,
+							disabled:    disabled,
+							get:         get,
+							set:         set,
+							commitLive:  true,
+						})
+						if !ok {
+							ctrl = registeredFieldControlFor(
+								ed,
+								paramTestID,
+								param.Name,
+								param,
+								disabled,
+								get,
+								set,
+							)
+						}
+						rows = append(rows, describedRow(param.Name, paramTestID+"-label", localizedFieldTooltip(ed, param), ctrl))
 					}
 					return core.View{Style: core.Style{Gap: 6}, Children: rows}
 				}
