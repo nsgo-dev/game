@@ -239,3 +239,34 @@ campaigns:
 		t.Fatalf("coins = %d, want 150", bal)
 	}
 }
+
+func TestNewsClearsETagWhen200OmitsHeader(t *testing.T) {
+	var sendETag atomic.Bool
+	sendETag.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sendETag.Load() {
+			w.Header().Set("ETag", `"v1"`)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"posts":[{"id":"p1","title":{"en":"Hello"},"body":{"en":"World"}}]}`))
+	}))
+	defer srv.Close()
+
+	n, err := liveops.NewNews(liveops.NewsOptions{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n.ETag() != `"v1"` {
+		t.Fatalf("ETag = %q, want %q", n.ETag(), `"v1"`)
+	}
+	sendETag.Store(false)
+	if _, err := n.Fetch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n.ETag() != "" {
+		t.Fatalf("ETag after 200 without ETag = %q, want empty", n.ETag())
+	}
+}

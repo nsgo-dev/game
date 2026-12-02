@@ -384,9 +384,7 @@ func (n *News) Fetch(ctx context.Context) ([]NewsPost, error) {
 	for i, p := range feed.Posts {
 		n.posts[i] = p.clone()
 	}
-	if newETag != "" {
-		n.etag = newETag
-	}
+	n.etag = newETag
 	saveErr := n.saveCacheLocked()
 	out := n.clonePostsLocked()
 	n.mu.Unlock()
