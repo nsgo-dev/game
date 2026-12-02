@@ -33,7 +33,10 @@ type gridNode struct {
 //
 // Pass a *GridInterest to ServerWorld.SetInterestProvider to bucket entities
 // once per Step in O(entities) time and query only nearby cells per peer.
-// Visible can also be used directly or composed inside ServerWorld.SetInterest.
+// Visible is read-only and safe for concurrent calls; Prepare and Query reuse
+// internal buffers, so a *GridInterest attached via SetInterestProvider must
+// not be stepped concurrently across multiple ServerWorlds. Visible can also
+// be used directly or composed inside ServerWorld.SetInterest.
 type GridInterest struct {
 	CellSize float32
 	Radius   int

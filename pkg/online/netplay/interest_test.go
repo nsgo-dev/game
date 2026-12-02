@@ -527,6 +527,255 @@ func TestInterestFilterTransitionsAndInFlightAck(t *testing.T) {
 	checkClientMatches(t, srv, cli)
 }
 
+func TestInterestToggleOnOffOnWithLateAcks(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srv := netplay.NewServerWorld(hub.AddPeer(1))
+	cliT := hub.AddPeer(2)
+	cli := netplay.NewClientWorld(cliT, 1)
+
+	e1 := srv.Spawn(netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 10}})
+	e2 := srv.Spawn(netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 2, X: 500}})
+	e3 := srv.Spawn(netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 3, X: 900}})
+
+	// Start ON (tick 1): only e1 is visible.
+	onlyNear := func(_ netplay.PeerID, e netplay.EntityState) bool { return e.X < 100 }
+	srv.SetInterest(onlyNear)
+	if err := srv.Step(1); err != nil {
+		t.Fatal(err)
+	}
+	cli.Poll()
+	if _, ok := cli.Entity(e1); !ok {
+		t.Fatal("missing e1 on filtered tick 1")
+	}
+	if _, ok := cli.Entity(e2); ok {
+		t.Fatal("e2 leaked on filtered tick 1")
+	}
+
+	// Toggle OFF (tick 2) while ack(1) from filtered tick 1 is still in flight.
+	srv.SetInterest(nil)
+	fullBefore := srv.Stats().FullSnapshotsSent
+	if err := srv.Step(2); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Stats().FullSnapshotsSent - fullBefore; got != 1 {
+		t.Fatalf("expected unfiltered full snapshot on ON->OFF transition, got %d full snapshots", got)
+	}
+	cli.Poll()
+	checkClientMatches(t, srv, cli)
+
+	// Toggle ON again (tick 3) while ack(2) from unfiltered tick 2 is in flight.
+	onlyMid := func(_ netplay.PeerID, e netplay.EntityState) bool { return e.X >= 400 && e.X < 600 }
+	srv.SetInterest(onlyMid)
+	fullBefore = srv.Stats().FullSnapshotsSent
+	if err := srv.Step(3); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Stats().FullSnapshotsSent - fullBefore; got != 1 {
+		t.Fatalf("expected filtered full snapshot on OFF->ON transition, got %d full snapshots", got)
+	}
+	cli.Poll()
+	if _, ok := cli.Entity(e1); ok {
+		t.Fatal("e1 should be absent after OFF->ON transition")
+	}
+	if _, ok := cli.Entity(e2); !ok {
+		t.Fatal("e2 missing after OFF->ON transition")
+	}
+	if _, ok := cli.Entity(e3); ok {
+		t.Fatal("e3 should be absent after OFF->ON transition")
+	}
+
+	// Tick 4 stays ON and resumes deltas from filtered tick 3.
+	st, _ := srv.Entity(e2)
+	st.X = 520
+	srv.Update(e2, st)
+	deltaBefore := srv.Stats().DeltaSnapshotsSent
+	if err := srv.Step(4); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Stats().DeltaSnapshotsSent - deltaBefore; got != 1 {
+		t.Fatalf("expected delta snapshot on tick 4, got %d", got)
+	}
+	cli.Poll()
+	if got, ok := cli.Entity(e2); !ok || got.X != 520 {
+		t.Fatalf("e2 after tick 4 = %+v, %v; want X=520", got, ok)
+	}
+}
+
+func TestInterestDespawnSimultaneousWithLeave(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srv := netplay.NewServerWorld(hub.AddPeer(1))
+	cli := netplay.NewClientWorld(hub.AddPeer(2), 1)
+
+	grid := &netplay.GridInterest{
+		CellSize: 100,
+		Radius:   0,
+		Focus:    func(netplay.PeerID) (float32, float32, bool) { return 50, 50, true },
+	}
+	srv.SetInterestProvider(grid)
+
+	var despawns []netplay.EntityID
+	cli.OnDespawn = func(id netplay.EntityID) { despawns = append(despawns, id) }
+
+	id := srv.Spawn(netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 1, X: 20, Y: 20}})
+	if err := srv.Step(1); err != nil {
+		t.Fatal(err)
+	}
+	cli.Poll()
+	if _, ok := cli.Entity(id); !ok {
+		t.Fatal("missing entity on tick 1")
+	}
+
+	// Move outside interest AND despawn on the server before tick 2.
+	st, _ := srv.Entity(id)
+	st.X = 500
+	srv.Update(id, st)
+	srv.Despawn(id)
+
+	if err := srv.Step(2); err != nil {
+		t.Fatal(err)
+	}
+	cli.Poll()
+	if !slices.Equal(despawns, []netplay.EntityID{id}) {
+		t.Fatalf("tick 2 despawns = %v, want [%d]", despawns, id)
+	}
+
+	// Subsequent ticks must not re-emit a duplicate despawn.
+	if err := srv.Step(3); err != nil {
+		t.Fatal(err)
+	}
+	cli.Poll()
+	if len(despawns) != 1 {
+		t.Fatalf("tick 3 despawns = %v, want single despawn", despawns)
+	}
+}
+
+func TestInterestClientOwnedLeaveAndReenter(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srv := netplay.NewServerWorld(hub.AddPeer(1))
+	cliOwner := netplay.NewClientWorld(hub.AddPeer(2), 1)
+	cliNear := netplay.NewClientWorld(hub.AddPeer(3), 1)
+	cliFar := netplay.NewClientWorld(hub.AddPeer(4), 1)
+
+	grid := &netplay.GridInterest{
+		CellSize: 100,
+		Radius:   0,
+		Focus: func(peer netplay.PeerID) (float32, float32, bool) {
+			switch peer {
+			case 2, 3:
+				return 50, 50, true
+			case 4:
+				return 550, 50, true
+			default:
+				return 0, 0, false
+			}
+		},
+	}
+	srv.SetInterestProvider(grid)
+	srv.OnOwnerUpdate = func(_ netplay.PeerID, _ netplay.EntityID, next *netplay.EntityState) bool {
+		if next.X > 90 {
+			next.X = 90
+		}
+		return true
+	}
+
+	var ownerSpawns, ownerDespawns int
+	cliOwner.OnSpawn = func(netplay.EntityState) { ownerSpawns++ }
+	cliOwner.OnDespawn = func(netplay.EntityID) { ownerDespawns++ }
+
+	id := srv.Spawn(netplay.EntityState{
+		ComponentState: netplay.ComponentState{Kind: 5, X: 20, Y: 20, Flags: 1},
+	}, netplay.Owner(2))
+
+	// Tick 1: owner and near peer see entity; far peer does not.
+	if err := srv.Step(1); err != nil {
+		t.Fatal(err)
+	}
+	cliOwner.Poll()
+	cliNear.Poll()
+	cliFar.Poll()
+	if !cliOwner.Owns(id) {
+		t.Fatal("owner client does not own entity after tick 1")
+	}
+	if _, ok := cliNear.Entity(id); !ok {
+		t.Fatal("near client missing entity on tick 1")
+	}
+	if _, ok := cliFar.Entity(id); ok {
+		t.Fatal("far client leaked client-owned entity on tick 1")
+	}
+
+	// Owner publishes clamped X=120 -> server clamps to 90 and corrects owner; near sees 90; far still sees nothing.
+	if !cliOwner.Publish(id, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 5, X: 120, Y: 20, Flags: 1}}) {
+		t.Fatal("owner Publish failed")
+	}
+	if err := srv.Step(2); err != nil {
+		t.Fatal(err)
+	}
+	cliOwner.Poll()
+	cliNear.Poll()
+	cliFar.Poll()
+	if got, ok := cliOwner.Entity(id); !ok || got.X != 90 {
+		t.Fatalf("owner entity after clamp = %+v, %v; want X=90", got, ok)
+	}
+	if got, ok := cliNear.Entity(id); !ok || got.X != 90 {
+		t.Fatalf("near entity after owner update = %+v, %v; want X=90", got, ok)
+	}
+	if _, ok := cliFar.Entity(id); ok {
+		t.Fatal("far client leaked entity on tick 2")
+	}
+
+	// Server teleports owned entity out of peer 2's interest into peer 4's cell.
+	st, _ := srv.Entity(id)
+	st.X = 520
+	st.Flags = 99
+	srv.Update(id, st)
+	if err := srv.Step(3); err != nil {
+		t.Fatal(err)
+	}
+	cliOwner.Poll()
+	cliNear.Poll()
+	cliFar.Poll()
+	if cliOwner.Owns(id) {
+		t.Fatal("owner client should not report Owns while entity left its interest")
+	}
+	if ownerDespawns != 1 {
+		t.Fatalf("ownerDespawns = %d, want 1", ownerDespawns)
+	}
+	if got, ok := cliFar.Entity(id); !ok || got.X != 520 || got.Owner != 2 || got.Flags != 99 {
+		t.Fatalf("far client entity on enter = %+v, %v; want X=520 Owner=2 Flags=99", got, ok)
+	}
+
+	// Entity re-enters peer 2's interest: owner client regains full state, Owner==2, and can Publish again.
+	st.X = 30
+	st.Flags = 100
+	srv.Update(id, st)
+	if err := srv.Step(4); err != nil {
+		t.Fatal(err)
+	}
+	cliOwner.Poll()
+	cliNear.Poll()
+	cliFar.Poll()
+	if !cliOwner.Owns(id) {
+		t.Fatal("owner client did not regain ownership on re-entry")
+	}
+	if ownerSpawns != 2 {
+		t.Fatalf("ownerSpawns = %d, want 2", ownerSpawns)
+	}
+	if got, ok := cliOwner.Entity(id); !ok || got.X != 30 || got.Flags != 100 || got.Owner != 2 {
+		t.Fatalf("owner entity on re-entry = %+v, %v; want X=30 Flags=100 Owner=2", got, ok)
+	}
+	if !cliOwner.Publish(id, netplay.EntityState{ComponentState: netplay.ComponentState{Kind: 5, X: 45, Y: 20, Flags: 100}}) {
+		t.Fatal("owner Publish after re-entry failed")
+	}
+	if err := srv.Step(5); err != nil {
+		t.Fatal(err)
+	}
+	cliOwner.Poll()
+	cliNear.Poll()
+	if got, ok := cliNear.Entity(id); !ok || got.X != 45 {
+		t.Fatalf("near entity after re-entry Publish = %+v, %v; want X=45", got, ok)
+	}
+}
+
 func TestInterestMaxSnapshotSizeSplitAndPeerBudget(t *testing.T) {
 	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
 	srvT := &packetLimit{Transport: hub.AddPeer(1), max: 512}
@@ -691,11 +940,11 @@ func TestGridInterestEdgeCasesAndParity(t *testing.T) {
 		x, y float32
 		want bool
 	}{
-		{-100, -100, true},   // exact lower corner of cell (-1,-1)
+		{-100, -100, true}, // exact lower corner of cell (-1,-1)
 		{-0.001, -0.001, true},
-		{0, -50, false},      // cell (0,-1)
+		{0, -50, false},       // cell (0,-1)
 		{-100.01, -50, false}, // cell (-2,-1)
-		{-50, 0, false},      // cell (-1,0)
+		{-50, 0, false},       // cell (-1,0)
 		{nan32, -50, false},
 		{-50, posInf, false},
 		{negInf, -50, false},
@@ -760,6 +1009,59 @@ func TestGridInterestEdgeCasesAndParity(t *testing.T) {
 	slices.Sort(gotHuge)
 	if !slices.Equal(gotHuge, []netplay.EntityID{1, 2, 3}) {
 		t.Fatalf("huge Radius Query = %v, want [1 2 3]", gotHuge)
+	}
+
+	// Tiny CellSize (1e-38, SmallestNonzeroFloat32) must not overflow float->int64,
+	// and Always entities inside the peer's focus cell must never duplicate in Query.
+	for _, cs := range []float32{1e-38, math.SmallestNonzeroFloat32} {
+		tiny := &netplay.GridInterest{
+			CellSize: cs,
+			Radius:   1,
+			Focus:    func(netplay.PeerID) (float32, float32, bool) { return 0, 0, true },
+			Always:   alwaysFn,
+		}
+		tinyEnts := []netplay.EntityState{
+			{ID: 1, ComponentState: netplay.ComponentState{Kind: 77, X: 0, Y: 0}},  // Always AND inside cell (0,0)
+			{ID: 2, ComponentState: netplay.ComponentState{Kind: 1, X: 0, Y: 0}},   // cell (0,0)
+			{ID: 3, ComponentState: netplay.ComponentState{Kind: 1, X: cs, Y: 0}},  // cell (1,0)
+			{ID: 4, ComponentState: netplay.ComponentState{Kind: 1, X: 1.0, Y: 0}}, // overflows int64 cell index
+		}
+		tiny.Prepare(tinyEnts)
+		gotTiny := tiny.Query(2, nil)
+		slices.Sort(gotTiny)
+		if !slices.Equal(gotTiny, []netplay.EntityID{1, 2, 3}) {
+			t.Fatalf("CellSize=%g Query = %v, want [1 2 3] (no duplicates, no int64 wrap)", cs, gotTiny)
+		}
+		for _, e := range tinyEnts {
+			want := e.ID != 4
+			if got := tiny.Visible(2, e); got != want {
+				t.Fatalf("CellSize=%g Visible(id=%d) = %v, want %v", cs, e.ID, got, want)
+			}
+		}
+	}
+
+	// Focus at exact int64 boundary cell (-2^63) with Radius=1 must not underflow int64.
+	minInt64F32 := float32(-0x1p63) // -9223372036854775808, exact in float32 & int64
+	nearMaxInt64F32 := math.Nextafter32(float32(0x1p63), 0)
+	boundGrid := &netplay.GridInterest{
+		CellSize: 1,
+		Radius:   1,
+		Focus:    func(netplay.PeerID) (float32, float32, bool) { return minInt64F32, 0, true },
+		Always:   alwaysFn,
+	}
+	boundEnts := []netplay.EntityState{
+		{ID: 1, ComponentState: netplay.ComponentState{Kind: 77, X: minInt64F32, Y: 0}},
+		{ID: 2, ComponentState: netplay.ComponentState{Kind: 1, X: minInt64F32, Y: 0}},
+		{ID: 3, ComponentState: netplay.ComponentState{Kind: 1, X: nearMaxInt64F32, Y: 0}},
+	}
+	boundGrid.Prepare(boundEnts)
+	gotBound := boundGrid.Query(2, nil)
+	slices.Sort(gotBound)
+	if !slices.Equal(gotBound, []netplay.EntityID{1, 2}) {
+		t.Fatalf("minInt64 boundary Query = %v, want [1 2]", gotBound)
+	}
+	if boundGrid.Visible(2, boundEnts[2]) {
+		t.Fatal("entity near +2^63 should not be visible from -2^63 focus with Radius=1")
 	}
 
 	// Randomized parity check: Prepare+Query vs brute-force Visible across radii.
@@ -888,7 +1190,6 @@ type benchAckTransport struct {
 	peers   []netplay.PeerID
 	inbox   []netplay.Packet
 	epoch   uint32
-	ackBuf  []byte
 }
 
 func (t *benchAckTransport) Send(to netplay.PeerID, _ netplay.Channel, payload []byte) error {

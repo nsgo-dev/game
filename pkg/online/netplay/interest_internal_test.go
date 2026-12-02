@@ -119,9 +119,68 @@ func TestInterestIgnoresAckForUnsentFilteredTick(t *testing.T) {
 	if err := cliT.Send(1, ChannelUnreliable, encodeSnapshotAck(srv.Epoch(), 2)); err != nil {
 		t.Fatal(err)
 	}
+	// Peer 2 also spoofs an ack for a future tick (9999) not in w.history.
+	if err := cliT.Send(1, ChannelUnreliable, encodeSnapshotAck(srv.Epoch(), 9999)); err != nil {
+		t.Fatal(err)
+	}
 	srv.drainAcks()
 	if ps.ackedTick != 1 {
-		t.Fatalf("ackedTick = %d after spoofed ack for unsent tick 2, want 1", ps.ackedTick)
+		t.Fatalf("ackedTick = %d after spoofed acks, want 1", ps.ackedTick)
+	}
+}
+
+func TestInterestIgnoresAckForMaxSnapshotSizeSkippedAndPrunedTicks(t *testing.T) {
+	hub := NewLoopbackHub(LoopbackConfig{})
+	srvT := hub.AddPeer(1)
+	cliT := hub.AddPeer(2)
+	srv := NewServerWorld(srvT)
+	cli := NewClientWorld(cliT, 1)
+
+	srv.SetMaxSnapshotSize(256)
+	srv.SetInterest(func(_ PeerID, _ EntityState) bool { return true })
+
+	// Tick 1 succeeds with a small entity and peer 2 acks tick 1.
+	srv.Spawn(EntityState{ComponentState: ComponentState{Kind: 1, X: 10}})
+	if err := srv.Step(1); err != nil {
+		t.Fatal(err)
+	}
+	cli.Poll()
+	srv.drainAcks()
+	ps := srv.peers[2]
+	if !ps.hasAck || ps.ackedTick != 1 {
+		t.Fatalf("ackedTick = %d (hasAck=%v), want 1", ps.ackedTick, ps.hasAck)
+	}
+
+	// Add an oversized entity so tick 2 fails encodeFullSubset with ErrPayloadTooLarge.
+	hugeID := srv.Spawn(EntityState{ComponentState: ComponentState{Kind: 2, Props: make([]byte, 400)}})
+	if err := srv.Step(2); err == nil {
+		t.Fatal("expected ErrPayloadTooLarge on tick 2")
+	}
+	if _, sent := ps.sentTicks[2]; sent {
+		t.Fatal("failed tick 2 should not be recorded in sentTicks")
+	}
+	if err := cliT.Send(1, ChannelUnreliable, encodeSnapshotAck(srv.Epoch(), 2)); err != nil {
+		t.Fatal(err)
+	}
+	srv.drainAcks()
+	if ps.ackedTick != 1 {
+		t.Fatalf("ackedTick = %d after spoofed ack for ErrPayloadTooLarge tick 2, want 1", ps.ackedTick)
+	}
+
+	// Despawn the oversized entity and advance past historyCap so tick 1 is pruned, then spoof ack(1).
+	srv.Despawn(hugeID)
+	srv.SetInterest(nil)
+	for tick := uint32(3); tick <= 140; tick++ {
+		if err := srv.Step(tick); err != nil {
+			t.Fatalf("Step(%d): %v", tick, err)
+		}
+	}
+	if err := cliT.Send(1, ChannelUnreliable, encodeSnapshotAck(srv.Epoch(), 1)); err != nil {
+		t.Fatal(err)
+	}
+	srv.drainAcks()
+	if ps.hasAck {
+		t.Fatalf("pruned filtered tick 1 ack should be ignored, got hasAck=%v ackedTick=%d", ps.hasAck, ps.ackedTick)
 	}
 }
 
