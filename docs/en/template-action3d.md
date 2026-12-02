@@ -19,6 +19,7 @@ or, without the `game` tool, `nsgo init -template github.com/nsgo-dev/game/templ
 - **A level that is a scene file.** Blocks, the spawn, the enemies, the key, the door, the goal and the lamps are objects with components in a [scene file](editor.md), and a connection in that file, not Go code, makes picking up the key unlock the door.
 - **Rendering.** [render3d](render3d.md)'s lit PBR pipeline draws every box from one cube mesh, lit by a moon, an ambient fill and the scene's lamps, on every GPU backend NSGo has, WebGL 2 included.
 - **Every kind of input.** Keyboard and mouse, game controllers and touch all go through one [`input.Actions`](input.md) bound from the input map in `game.yaml`; on-screen sticks and buttons (`input.TouchControls`) built from `controls.touch.yaml` start visible on phones inside the safe area, appear on desktop once the screen is touched, and hide again on keyboard or controller input. The root scope requests landscape orientation.
+- **A pause that is always reachable.** Escape or P, a controller's Start or the HUD's Pause button open a menu over the frozen level with Resume and Restart. Losing focus, the app going to the background or the active controller disconnecting pauses the same way, and resuming ignores the controls for half a second so a movement key still held from before the pause does not lurch the hero.
 - **Tests that play it.** Headless nsgotest tests play the whole run to a win with a game controller and to a loss with the keyboard, drive the touch controls and the mouse, check every data file is valid and canonical, and draw the level on a software GPU.
 
 ## Controls
@@ -29,13 +30,14 @@ or, without the `game` tool, `nsgo init -template github.com/nsgo-dev/game/templ
 | Turn the camera | Q and E, or drag with the mouse | Right stick or the shoulder buttons | Drag on the right half |
 | Jump | Space | A (south) | Jump button |
 | Attack | J or Enter | X (west) or the right trigger | Attack button |
-| Play again | R | Start | Play again button |
+| Pause and resume | Escape or P | Start | The Pause button in the HUD |
+| Play again after the run ends | R | Start | The Play again button |
 
 ## How it is organised
 
 | File | What it holds |
 | --- | --- |
-| `game.yaml` | The [project file](project.md): name, id, window, the input map, the scene and data files it autoloads, and export presets. |
+| `game.yaml` | The [project file](project.md): name, id, window, the input map, the scene and data files it autoloads, and export presets. The input map binds the movement, camera, jump, attack, pause and restart actions. |
 | `controls.touch.yaml` | The on-screen touch layout (`input.TouchControls`): floating move and camera sticks, and Attack and Jump buttons anchored inside the safe area. |
 | `scenes/keep.scene.yaml` | The level. Each object's `x`, `y` (up) and `posZ` place it in meters, its scale sizes a box, and its components say what it is: `block`, `spawn`, `enemy`, `key`, `door`, `goal` or `lamp`. The `connections` wire the key's `collected` event to the door's `unlock` handler. |
 | `data/actors.yaml` | The hero's and the enemies' tuning, the rig of boxes both share, and the animation clips, in meters, degrees and seconds. |
@@ -44,7 +46,7 @@ or, without the `game` tool, `nsgo init -template github.com/nsgo-dev/game/templ
 | `game.go` | The simulation: the physics world, the hero's and the enemies' rules, the key, the door, winning and losing. It knows nothing of devices or the GPU, so tests step it directly. |
 | `rig.go` | Turns the rig and clips into anim3d clips, builds each actor's state machine and poses its boxes. |
 | `render.go` | The camera, the lights and the GPU renderer. |
-| `view.go` | The root component: the fixed-step [`game.Loop`](loop.md), input, the HUD and the touch controls. |
+| `view.go` | The root component: the fixed-step [`game.Loop`](loop.md), input, the HUD with the Pause button, the pause menu and the touch controls. |
 | `*_test.go` | The playthroughs and the input, rendering and file-format tests. |
 
 ## Where to change it
