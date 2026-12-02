@@ -102,6 +102,54 @@ func ReferenceDevicesFor(designW, designH float32) []DeviceProfile {
 	}
 }
 
+// PortraitReferenceDevices returns the two standard portrait phone reference profiles for a 640×360 design canvas:
+// Phone 9:19.5 (portrait) (360×780) with top notch and bottom home-indicator insets,
+// and Phone 9:19.5 (mobile browser) (360×780) with top and bottom browser toolbar insets.
+func PortraitReferenceDevices() []DeviceProfile {
+	return PortraitReferenceDevicesFor(640, 360)
+}
+
+// PortraitReferenceDevicesFor returns portrait phone reference profiles scaled to match a screen's design size:
+// Phone 9:19.5 (portrait) with top notch and bottom home-indicator insets,
+// and Phone 9:19.5 (mobile browser) with top and bottom browser toolbar insets.
+func PortraitReferenceDevicesFor(designW, designH float32) []DeviceProfile {
+	if !isPositiveFinite32(designW) {
+		designW = 640
+	}
+	if !isPositiveFinite32(designH) {
+		designH = 360
+	}
+	short := min(designW, designH)
+	scale := short / 360
+	phoneH := short * 19.5 / 9.0
+	return []DeviceProfile{
+		{
+			ID:     "phone-portrait",
+			Name:   "Phone 9:19.5 (portrait)",
+			Class:  DevicePhone,
+			Width:  short,
+			Height: phoneH,
+			SafeArea: core.Edges{
+				Top:    core.Points(44 * scale),
+				Bottom: core.Points(34 * scale),
+			},
+			Touch: true,
+		},
+		{
+			ID:     "phone-portrait-browser",
+			Name:   "Phone 9:19.5 (mobile browser)",
+			Class:  DevicePhone,
+			Width:  short,
+			Height: phoneH,
+			SafeArea: core.Edges{
+				Top:    core.Points(92 * scale),
+				Bottom: core.Points(68 * scale),
+			},
+			Touch: true,
+		},
+	}
+}
+
 // DesktopTitleBarDevicesFor returns desktop 16:9 and ultrawide 21:9 reference profiles with macOS-style (top-left) and Windows-style (top-right) hidden title-bar controls scaled to a screen's design size.
 func DesktopTitleBarDevicesFor(designW, designH float32) []DeviceProfile {
 	if designW <= 0 {
@@ -1374,12 +1422,19 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 	return built, nil
 }
 
+func isPassThroughContainer(n ScreenNodeDoc) bool {
+	var off ScreenOffsetDoc
+	if n.Offset != nil {
+		off = *n.Offset
+	}
+	return n.Type == NodeContainer && n.Width == 0 && n.Height == 0 && (n.Anchor == "" || n.Anchor == AnchorFill) && off == (ScreenOffsetDoc{})
+}
+
 func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 	var off ScreenOffsetDoc
 	if n.Offset != nil {
 		off = *n.Offset
 	}
-	passThrough := n.Type == NodeContainer && n.Width == 0 && n.Height == 0 && (n.Anchor == "" || n.Anchor == AnchorFill) && off == (ScreenOffsetDoc{})
 	return AnchoredItem{
 		ID:          n.ID,
 		Widget:      w,
@@ -1389,7 +1444,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 		SizeMode:    n.SizeMode,
 		FixedWidth:  n.Width,
 		FixedHeight: n.Height,
-		PassThrough: passThrough,
+		PassThrough: isPassThroughContainer(n),
 	}
 }
 

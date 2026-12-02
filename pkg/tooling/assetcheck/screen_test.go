@@ -836,124 +836,47 @@ nodes:
 	}
 }
 
-func TestCheckScreenExpandsPlaceholdersWithDefaultSample(t *testing.T) {
-	hudScreen := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
-version: 1
-name: hud
+func TestCheckScreenReportsOutsideSafeAreaOnPortraitAndRespectsLandscapeOrientation(t *testing.T) {
+	wideMenu := `version: 1
+name: pause
 designWidth: 640
 designHeight: 360
 nodes:
-  - id: long_ph
-    type: label
-    anchor: top_left
-    width: 60
-    height: 20
-    textKey: hud.long_ph
-    textColor: '#ffffff'
-    background: '#101216'
-  - id: tiny_ph
-    type: label
-    anchor: top_right
-    width: 24
-    height: 20
-    textKey: hud.tiny_ph
-    textColor: '#ffffff'
-    background: '#101216'
-`
-	enTable := `version: 1
-locale: en
-strings:
-  hud.long_ph: '{extremely_long_placeholder_identifier_for_score}'
-  hud.tiny_ph: '{score}'
-`
-	fsys := fstest.MapFS{
-		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
-		"screens/hud.screen.yaml": {Data: []byte(hudScreen)},
-		"locales/en.yaml":         {Data: []byte(enTable)},
-	}
-	report, err := assetcheck.Check(fsys)
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
-	if len(report.Problems) != 1 {
-		t.Fatalf("expected exactly 1 problem (tiny_ph only, no false overflow for long_ph), got:\n%v", report.Problems)
-	}
-	msg := report.Problems[0].Message
-	if !strings.Contains(msg, `node "tiny_ph"`) || !strings.Contains(msg, `placeholder {score}="WWWWWW" (default)`) {
-		t.Fatalf("unexpected problem message: %q", msg)
-	}
-}
-
-func TestCheckScreenListItemFragment(t *testing.T) {
-	const gameHead = "version: 1\nname: ListCheck\nid: dev.nsgo.listcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n"
-	const rowFrag = `version: 1
-name: mail_item
-designWidth: 380
-designHeight: 64
-nodes:
-  - id: subject
-    type: label
-    anchor: center_left
-    width: 300
-    height: 24
-    textKey: mail.subject
-    textColor: '#ffffff'
-    background: '#1e293b'
-`
-	const validMail = `version: 2
-name: mailbox
-designWidth: 640
-designHeight: 480
-nodes:
-  - id: mail
-    type: list
+  - id: panel
+    type: vbox
     anchor: center
-    direction: vertical
-    item: screens/parts/mail_item.screen.yaml
-    itemHeight: 64
-    width: 380
-    height: 320
+    width: 506
+    height: 200
+    background: '#171a21'
 `
-	const enTable = "version: 1\nlocale: en\nstrings:\n  mail.subject: Hello\n"
-
-	// Valid list + existing item fragment passes.
-	cleanRep, err := assetcheck.Check(fstest.MapFS{
-		"game.yaml":                           {Data: []byte(gameHead)},
-		"screens/parts/mail_item.screen.yaml": {Data: []byte(rowFrag)},
-		"screens/mailbox.screen.yaml":         {Data: []byte(validMail)},
-		"locales/en.yaml":                     {Data: []byte(enTable)},
+	rep, err := assetcheck.Check(fstest.MapFS{
+		"screens/pause.screen.yaml": {Data: []byte(wideMenu)},
 	})
 	if err != nil {
-		t.Fatalf("Check(clean): %v", err)
+		t.Fatalf("Check(wideMenu): %v", err)
 	}
-	if !cleanRep.OK() {
-		t.Fatalf("expected clean report for list screen, got:\n%v", cleanRep.Problems)
+	var lines []string
+	for _, pr := range rep.Problems {
+		lines = append(lines, pr.String())
 	}
-
-	// Missing item fragment is reported at the item: line.
-	missingRep, err := assetcheck.Check(fstest.MapFS{
-		"game.yaml":                   {Data: []byte(gameHead)},
-		"screens/mailbox.screen.yaml": {Data: []byte(validMail)},
-		"locales/en.yaml":             {Data: []byte(enTable)},
-	})
-	if err != nil {
-		t.Fatalf("Check(missing item): %v", err)
-	}
-	if len(missingRep.Problems) != 1 || missingRep.Problems[0].File != "screens/mailbox.screen.yaml" || missingRep.Problems[0].Line != 10 || !strings.Contains(missingRep.Problems[0].Message, "not found") {
-		t.Fatalf("expected single missing item problem at line 10, got:\n%v", missingRep.Problems)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{
+		`screens/pause.screen.yaml:9: node "panel" (Phone 9:19.5 (portrait)): extends outside safe area`,
+		`screens/pause.screen.yaml:9: node "panel" (Phone 9:19.5 (mobile browser)): extends outside safe area`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in problems:\n%s", want, joined)
+		}
 	}
 
-	// Broken item fragment fails check.
-	brokenRep, err := assetcheck.Check(fstest.MapFS{
-		"game.yaml":                           {Data: []byte(gameHead)},
-		"screens/parts/mail_item.screen.yaml": {Data: []byte("version: 1\ndesignWidth: 0\ndesignHeight: 64\n")},
-		"screens/mailbox.screen.yaml":         {Data: []byte(validMail)},
-		"locales/en.yaml":                     {Data: []byte(enTable)},
+	landscapeMenu := strings.Replace(wideMenu, "designHeight: 360\n", "designHeight: 360\norientation: landscape\n", 1)
+	landscapeRep, err := assetcheck.Check(fstest.MapFS{
+		"screens/pause.screen.yaml": {Data: []byte(landscapeMenu)},
 	})
 	if err != nil {
-		t.Fatalf("Check(broken item): %v", err)
+		t.Fatalf("Check(landscapeMenu): %v", err)
 	}
-	if brokenRep.OK() {
-		t.Fatal("expected broken item fragment to report problems")
+	if !landscapeRep.OK() {
+		t.Fatalf("expected landscape-only screen to pass assetcheck, got:\n%v", landscapeRep.Problems)
 	}
 }

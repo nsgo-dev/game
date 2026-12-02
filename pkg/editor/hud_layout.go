@@ -1551,6 +1551,14 @@ func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) [
 		return nil
 	}
 
+	totalDevices := len(gameui.ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
+	switch doc.EffectiveOrientation() {
+	case gameui.ScreenOrientationPortrait:
+		totalDevices = len(gameui.PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
+	case gameui.ScreenOrientationAny:
+		totalDevices += len(gameui.PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight))
+	}
+
 	out := make([]HUDProblem, 0, len(rawIssues))
 	for _, iss := range rawIssues {
 		if iss.Locale != "" && activeLocale != "" && iss.Locale != activeLocale {
@@ -1570,7 +1578,7 @@ func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) [
 			prob.Title = iss.NodeID + " · text overflows"
 			if node != nil && node.Width > 0 && over > 0 {
 				sizeNote := "at every size"
-				if len(iss.Devices) > 0 && len(iss.Devices) < 4 {
+				if len(iss.Devices) > 0 && len(iss.Devices) < totalDevices {
 					sizeNote = "on " + strings.Join(iss.Devices, ", ")
 				}
 				prob.Detail = fmt.Sprintf("%s is %s px wider than its %s px box, %s", hudLocaleLabel(activeLocale), formatHUDPoints(over), formatHUDPoints(node.Width), sizeNote)
@@ -1596,6 +1604,9 @@ func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) [
 				key = node.TextKey
 			}
 			prob.Detail = fmt.Sprintf("key %q is missing in %s", key, hudLocaleLabel(activeLocale))
+		case gameui.IssueOutsideSafeArea:
+			prob.Title = iss.NodeID + " · outside safe area"
+			prob.Detail = iss.Message
 		case gameui.IssueTitleBarOverlap:
 			prob.Title = iss.NodeID + " · overlaps window controls"
 			prob.Detail = iss.Message

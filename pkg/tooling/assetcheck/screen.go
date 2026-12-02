@@ -263,8 +263,9 @@ func (c *checker) screenActions(root string) map[string]bool {
 //   - parses and validates the file with gameui.ParseScreen;
 //   - verifies prompt and action bar actions are declared in game.yaml;
 //   - verifies every sprite path exists and decodes (and that spriteFrame exists when sprite points to a sprite atlas);
-//   - runs gameui.CheckScreen for touch area size (< 44 pt), localized text overflow across reference device sizes,
-//     missing localization keys, and text contrast (< 4.5:1), reporting each problem with its file, line, and node.
+//   - runs gameui.CheckScreen for touch area size (< 44 pt), localized text overflow across reference device sizes
+//     (landscape and portrait unless narrowed by orientation), missing localization keys, text contrast (< 4.5:1),
+//     nodes extending outside the safe area, and desktop hidden title-bar overlap, reporting each problem with its file, line, and node.
 func (c *checker) checkScreen(p string) {
 	c.report.Screens++
 	data, ok := c.readFile(p)

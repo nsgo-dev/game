@@ -916,6 +916,8 @@ layers:
 | --- | --- | --- | --- |
 | `*.screen.yaml`, such as `screens/hud.screen.yaml` and `screens/pause.screen.yaml` | `version: 1` or `version: 2` | `gameui.ParseScreen`, `gameui.EncodeScreen`, `gameui.LoadScreenFS`, `gameui.ResolveScreen`, `gameui.BuildScreen` | [gameui](gameui.md); schemas `https://nsgo.games/schemas/screen.v1.json` and `https://nsgo.games/schemas/screen.v2.json` |
 
+Optional top-level `orientation` (`any` by default, `landscape`, or `portrait`) narrows which reference device profiles `gameui.CheckScreen` and `game check` lay the screen out on.
+
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1

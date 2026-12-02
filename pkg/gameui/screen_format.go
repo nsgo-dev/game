@@ -153,6 +153,18 @@ const (
 	ScreenScaleInteger ScreenScaleMode = "integer"
 )
 
+// ScreenOrientation declares which display orientations a screen is designed for.
+type ScreenOrientation string
+
+const (
+	// ScreenOrientationAny means the screen adapts to both landscape and portrait viewports (the default when omitted).
+	ScreenOrientationAny ScreenOrientation = "any"
+	// ScreenOrientationLandscape marks a landscape-only screen; CheckScreen checks landscape reference profiles and skips portrait ones.
+	ScreenOrientationLandscape ScreenOrientation = "landscape"
+	// ScreenOrientationPortrait marks a portrait-only screen; CheckScreen checks portrait reference profiles and skips landscape ones.
+	ScreenOrientationPortrait ScreenOrientation = "portrait"
+)
+
 // ScreenDoc is the root of a versioned *.screen.yaml HUD or menu screen definition.
 type ScreenDoc struct {
 	// Version is the schema version (ScreenMinVersion 1, or ScreenFormatVersion 2 for reusable screen fragments and overrides).
@@ -167,6 +179,8 @@ type ScreenDoc struct {
 	DesignHeight float32 `yaml:"designHeight" schema:"required,exclusiveMinimum=0"`
 	// ScaleMode controls how the screen scales to different window sizes: fit (default), fill, stretch, or integer.
 	ScaleMode ScreenScaleMode `yaml:"scaleMode,omitempty" schema:"enum=fit|fill|stretch|integer"`
+	// Orientation declares which display orientations the screen supports: any (default when omitted), landscape, or portrait.
+	Orientation ScreenOrientation `yaml:"orientation,omitempty" schema:"enum=any|landscape|portrait"`
 	// Animations maps named screen animation clips (such as "reward_in") to project-relative *.animation.yaml paths, followed by refs and game mv.
 	Animations map[string]string `yaml:"animations,omitempty"`
 	// Nodes are the top-level UI nodes of the screen. Canvas widgets render in slice order.
@@ -531,6 +545,14 @@ func (doc *ScreenDoc) EffectiveScaleMode() ScaleMode {
 	}
 }
 
+// EffectiveOrientation returns doc.Orientation, defaulting to ScreenOrientationAny when empty.
+func (doc *ScreenDoc) EffectiveOrientation() ScreenOrientation {
+	if doc == nil || doc.Orientation == "" {
+		return ScreenOrientationAny
+	}
+	return doc.Orientation
+}
+
 const (
 	maxScreenNodeDepth = 64
 	fixScreenDoc       = "write the screen file as version: 1 or version: 2 with positive designWidth and designHeight and valid UI nodes"
@@ -887,6 +909,9 @@ func validateScreen(doc *ScreenDoc, allowResolvedIDs bool) error {
 	}
 	if doc.ScaleMode != "" && !isValidScaleMode(doc.ScaleMode) {
 		return loaderr.Errorf("scaleMode", "use one of fit, fill, stretch, or integer", "gameui: unknown scaleMode %q", doc.ScaleMode)
+	}
+	if doc.Orientation != "" && !isValidOrientation(doc.Orientation) {
+		return loaderr.Errorf("orientation", "use one of any, landscape, or portrait", "gameui: unknown orientation %q", doc.Orientation)
 	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Animations)) {
 		if name == "" || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
@@ -1808,6 +1833,15 @@ func deviceClassRank(c DeviceClass) int {
 func isValidScaleMode(m ScreenScaleMode) bool {
 	switch m {
 	case ScreenScaleFit, ScreenScaleFill, ScreenScaleStretch, ScreenScaleInteger:
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidOrientation(o ScreenOrientation) bool {
+	switch o {
+	case ScreenOrientationAny, ScreenOrientationLandscape, ScreenOrientationPortrait:
 		return true
 	default:
 		return false

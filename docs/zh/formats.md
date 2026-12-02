@@ -916,6 +916,8 @@ layers:
 | --- | --- | --- | --- |
 | `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` 或 `version: 2` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.ResolveScreen`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json` |
 
+顶层可选字段 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）用于限定 `gameui.CheckScreen` 与 `game check` 检查哪些方向的参考设备。
+
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
 version: 1

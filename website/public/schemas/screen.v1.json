@@ -42,6 +42,15 @@
         "integer"
       ]
     },
+    "orientation": {
+      "description": "Orientation declares which display orientations the screen supports: any (default when omitted), landscape, or portrait.",
+      "type": "string",
+      "enum": [
+        "any",
+        "landscape",
+        "portrait"
+      ]
+    },
     "animations": {
       "description": "Animations maps named screen animation clips (such as \"reward_in\") to project-relative *.animation.yaml paths, followed by refs and game mv.",
       "type": "object",

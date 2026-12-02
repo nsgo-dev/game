@@ -19,6 +19,8 @@ const (
 	MinTouchTargetSize float32 = 44
 	// MinTextContrastRatio is the minimum WCAG 2.1 contrast ratio required for screen text against its fill.
 	MinTextContrastRatio float64 = 4.5
+
+	safeAreaOverflowEpsilon float32 = 0.5
 )
 
 // ScreenIssueCode identifies the category of a screen check diagnostic.
@@ -35,6 +37,8 @@ const (
 	IssueLowContrast ScreenIssueCode = "low_contrast"
 	// IssueTitleBarOverlap flags a visible HUD or menu node whose laid-out bounds overlap the desktop window controls of a hidden title bar.
 	IssueTitleBarOverlap ScreenIssueCode = "title_bar_overlap"
+	// IssueOutsideSafeArea flags a visible node whose laid-out bounds extend outside a device viewport's safe area.
+	IssueOutsideSafeArea ScreenIssueCode = "outside_safe_area"
 )
 
 // ScreenIssue is one problem CheckScreen finds in a ScreenDoc.
@@ -76,7 +80,10 @@ type ScreenCheckOptions struct {
 	// so a long placeholder identifier name alone does not cause a false text_overflow.
 	PlaceholderSample string
 	// Devices optionally overrides the reference device profiles; empty uses ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight).
+	// Devices optionally overrides the reference device profiles; empty uses the default reference profiles for the screen's orientation (landscape ReferenceDevicesFor and/or portrait PortraitReferenceDevicesFor).
 	Devices []DeviceProfile
+	// Orientation optionally overrides ScreenDoc.Orientation when Devices is empty: "any" checks both landscape and portrait reference profiles, "landscape" checks landscape profiles only, and "portrait" checks portrait profiles only. Empty uses doc.EffectiveOrientation() (default "any").
+	Orientation ScreenOrientation
 	// Theme optionally overrides the theme used for default text/button colors and text measurement.
 	Theme *Theme
 	// FallbackBackdrop is the backdrop color used to composite translucent fills when no opaque ancestor fill exists (defaults to #101216).
@@ -88,6 +95,7 @@ type ScreenCheckOptions struct {
 type flatScreenNode struct {
 	doc          ScreenNodeDoc
 	path         []string
+	parentIdx    int
 	effectiveDC  deviceClassFilter
 	inheritedBG  core.Color
 	hasAncBG     bool
@@ -96,17 +104,32 @@ type flatScreenNode struct {
 
 // CheckScreen checks doc against the HUD/menu screen quality rules:
 //   - touch areas under 44 pt on phones and tablets;
-//   - localized text overflowing its box at any reference device size (Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9);
+//   - localized text overflowing its box at any reference device size (landscape Phone 19.5:9 with notch, Tablet 4:3, Desktop 16:9, Ultrawide 21:9, and portrait Phone 9:19.5 with notch and mobile-browser toolbars, filtered by screen orientation);
 //   - localization keys, including prompt labels, missing from any project locale;
 //   - text under 4.5:1 WCAG contrast against its own fill;
+//   - visible nodes whose laid-out bounds extend outside a device viewport's safe area (reported per device);
 //   - HUD and menu nodes overlapping desktop hidden title-bar window controls (macOS- and Windows-style).
 func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	if doc == nil {
 		return nil
 	}
+	orientation := doc.EffectiveOrientation()
+	if opts.Orientation != "" {
+		orientation = opts.Orientation
+	}
 	devices := opts.Devices
 	if len(devices) == 0 {
-		devices = ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight)
+		switch orientation {
+		case ScreenOrientationLandscape:
+			devices = ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight)
+		case ScreenOrientationPortrait:
+			devices = PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight)
+		default:
+			devices = append(
+				ReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight),
+				PortraitReferenceDevicesFor(doc.DesignWidth, doc.DesignHeight)...,
+			)
+		}
 	}
 	backdrop := opts.FallbackBackdrop
 	if backdrop == 0 {
@@ -140,19 +163,21 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	}
 	locales := slices.Sorted(maps.Keys(localeSet))
 
-	// Flatten node tree with YAML paths, inherited device classes, and inherited opaque fill.
+	// Flatten node tree with YAML paths, parent index, inherited device classes, and inherited opaque fill.
 	var nodes []flatScreenNode
-	var walk func(list []ScreenNodeDoc, prefix []string, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot bool)
-	walk = func(list []ScreenNodeDoc, prefix []string, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot bool) {
+	var walk func(list []ScreenNodeDoc, prefix []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot bool)
+	walk = func(list []ScreenNodeDoc, prefix []string, parentIdx int, parentDC deviceClassFilter, ancBG core.Color, hasAncBG bool, isRoot bool) {
 		for i, n := range list {
 			p := make([]string, 0, len(prefix)+1)
 			p = append(p, prefix...)
 			p = append(p, strconv.Itoa(i))
 
 			effDC := intersectDeviceClasses(parentDC, n.DeviceClasses)
+			myIdx := len(nodes)
 			nodes = append(nodes, flatScreenNode{
 				doc:          n,
 				path:         p,
+				parentIdx:    parentIdx,
 				effectiveDC:  effDC,
 				inheritedBG:  ancBG,
 				hasAncBG:     hasAncBG,
@@ -177,13 +202,14 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				childPrefix := make([]string, 0, len(p)+1)
 				childPrefix = append(childPrefix, p...)
 				childPrefix = append(childPrefix, "children")
-				walk(n.Children, childPrefix, effDC, nextBG, nextHasBG, n.Type == NodeContainer)
+				walk(n.Children, childPrefix, myIdx, effDC, nextBG, nextHasBG, n.Type == NodeContainer)
 			}
 		}
 	}
-	walk(doc.Nodes, []string{"nodes"}, deviceClassFilter{}, backdrop, false, true)
+	walk(doc.Nodes, []string{"nodes"}, -1, deviceClassFilter{}, backdrop, false, true)
 
 	var issues []ScreenIssue
+	safeHits := make(map[safeAreaKey][]safeAreaLocaleHit)
 
 	// 1. Touch area check (< 44 pt on phones and tablets).
 	for _, fn := range nodes {
@@ -297,10 +323,13 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			}
 			overflows := make(map[string]*overflowRec)
 
-			for _, scale := range textScales {
+			for scaleIdx, scale := range textScales {
 				scaled := th
 				scaled.TextScale = scale
-				for _, dev := range devices {
+				for devIdx, dev := range devices {
+					if !isPositiveFinite32(dev.Width) || !isPositiveFinite32(dev.Height) {
+						continue
+					}
 					built, err := BuildScreen(doc, ScreenBuildOptions{
 						SafeArea:       dev.SafeArea,
 						TitleBar:       dev.TitleBar,
@@ -321,6 +350,12 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 					built.Layout(core.Bounds{
 						Size: core.Size{Width: core.Points(dev.Width), Height: core.Points(dev.Height)},
 					})
+					if scaleIdx == 0 {
+						collectSafeAreaViolations(nodes, built, dev, func(nodeIdx int, over safeAreaOvershoot) {
+							k := safeAreaKey{nodeIdx: nodeIdx, devIdx: devIdx}
+							safeHits[k] = append(safeHits[k], safeAreaLocaleHit{locale: loc, over: over})
+						})
+					}
 					safeW := max(float32(0), dev.Width-float32(dev.SafeArea.Left+dev.SafeArea.Right))
 
 					for _, fn := range nodes {
@@ -531,10 +566,61 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 		}
 	}
 
-	// 5. Desktop hidden title-bar window-control overlap check (macOS- and Windows-style controls).
+	// 5. Safe-area bounds check (visible nodes extending outside the viewport's safe area, reported per device).
+	if len(locales) == 0 {
+		for devIdx, dev := range devices {
+			if !isPositiveFinite32(dev.Width) || !isPositiveFinite32(dev.Height) {
+				continue
+			}
+			built, err := BuildScreen(doc, ScreenBuildOptions{
+				SafeArea:       dev.SafeArea,
+				TitleBar:       dev.TitleBar,
+				DeviceClass:    dev.Class,
+				ViewportWidth:  dev.Width,
+				ViewportHeight: dev.Height,
+				Theme:          &th,
+			})
+			if err != nil {
+				continue
+			}
+			built.Layout(core.Bounds{
+				Size: core.Size{Width: core.Points(dev.Width), Height: core.Points(dev.Height)},
+			})
+			collectSafeAreaViolations(nodes, built, dev, func(nodeIdx int, over safeAreaOvershoot) {
+				k := safeAreaKey{nodeIdx: nodeIdx, devIdx: devIdx}
+				safeHits[k] = append(safeHits[k], safeAreaLocaleHit{over: over})
+			})
+		}
+	}
+	for nodeIdx, fn := range nodes {
+		for devIdx, dev := range devices {
+			hits := safeHits[safeAreaKey{nodeIdx: nodeIdx, devIdx: devIdx}]
+			if len(hits) == 0 {
+				continue
+			}
+			if len(locales) == 0 || len(hits) == len(locales) {
+				var worst safeAreaOvershoot
+				for _, h := range hits {
+					worst.left = max(worst.left, h.over.left)
+					worst.right = max(worst.right, h.over.right)
+					worst.top = max(worst.top, h.over.top)
+					worst.bottom = max(worst.bottom, h.over.bottom)
+				}
+				issues = append(issues, makeOutsideSafeAreaIssue(fn, dev.Name, "", worst))
+			} else {
+				for _, h := range hits {
+					issues = append(issues, makeOutsideSafeAreaIssue(fn, dev.Name, h.locale, h.over))
+				}
+			}
+		}
+	}
+
+	// 6. Desktop hidden title-bar window-control overlap check (macOS- and Windows-style controls).
 	var titleBarDevices []DeviceProfile
 	if len(opts.Devices) == 0 {
-		titleBarDevices = DesktopTitleBarDevicesFor(doc.DesignWidth, doc.DesignHeight)
+		if orientation != ScreenOrientationPortrait {
+			titleBarDevices = DesktopTitleBarDevicesFor(doc.DesignWidth, doc.DesignHeight)
+		}
 	} else {
 		for _, dev := range opts.Devices {
 			if dev.TitleBar.Top > 0 && (dev.TitleBar.Left > 0 || dev.TitleBar.Right > 0) {
@@ -614,6 +700,135 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 	}
 
 	return issues
+}
+
+type safeAreaOvershoot struct {
+	left, right, top, bottom float32
+}
+
+func (o safeAreaOvershoot) max() float32 {
+	return max(max(o.left, o.right), max(o.top, o.bottom))
+}
+
+type safeAreaKey struct {
+	nodeIdx int
+	devIdx  int
+}
+
+type safeAreaLocaleHit struct {
+	locale string
+	over   safeAreaOvershoot
+}
+
+func deviceSafeRect(dev DeviceProfile) (minX, minY, maxX, maxY float32, ok bool) {
+	if !isPositiveFinite32(dev.Width) || !isPositiveFinite32(dev.Height) {
+		return 0, 0, 0, 0, false
+	}
+	clampInset := func(p core.Points) float32 {
+		v := float32(p)
+		if !isFinite32(v) || v < 0 {
+			return 0
+		}
+		return v
+	}
+	l := clampInset(dev.SafeArea.Left)
+	r := clampInset(dev.SafeArea.Right)
+	t := clampInset(dev.SafeArea.Top)
+	b := clampInset(dev.SafeArea.Bottom)
+	minX = min(l, dev.Width)
+	maxX = max(minX, dev.Width-r)
+	minY = min(t, dev.Height)
+	maxY = max(minY, dev.Height-b)
+	return minX, minY, maxX, maxY, true
+}
+
+func collectSafeAreaViolations(nodes []flatScreenNode, built *BuiltScreen, dev DeviceProfile, report func(nodeIdx int, over safeAreaOvershoot)) {
+	safeMinX, safeMinY, safeMaxX, safeMaxY, ok := deviceSafeRect(dev)
+	if !ok || built == nil {
+		return
+	}
+	flagged := make([]bool, len(nodes))
+	for idx, fn := range nodes {
+		if fn.parentIdx >= 0 && flagged[fn.parentIdx] {
+			flagged[idx] = true
+			continue
+		}
+		if !fn.effectiveDC.matches(dev.Class) {
+			continue
+		}
+		if fn.doc.Type == NodeControllerReconnect || isPassThroughContainer(fn.doc) {
+			continue
+		}
+		if fn.doc.Anchor == AnchorFill && !fn.doc.KeepInSafeArea() {
+			continue
+		}
+		w := built.Widget(fn.doc.ID)
+		if w == nil || w.spec().Hidden {
+			continue
+		}
+		b := w.Bounds()
+		x := float32(b.Origin.X)
+		y := float32(b.Origin.Y)
+		bw := float32(b.Size.Width)
+		bh := float32(b.Size.Height)
+		if !isFinite32(x) || !isFinite32(y) || !isPositiveFinite32(bw) || !isPositiveFinite32(bh) {
+			continue
+		}
+		over := safeAreaOvershoot{
+			left:   max(float32(0), safeMinX-x),
+			right:  max(float32(0), (x+bw)-safeMaxX),
+			top:    max(float32(0), safeMinY-y),
+			bottom: max(float32(0), (y+bh)-safeMaxY),
+		}
+		if over.max() <= safeAreaOverflowEpsilon {
+			continue
+		}
+		flagged[idx] = true
+		report(idx, over)
+	}
+}
+
+func makeOutsideSafeAreaIssue(fn flatScreenNode, devName, locale string, over safeAreaOvershoot) ScreenIssue {
+	var edges []string
+	if over.left > safeAreaOverflowEpsilon {
+		edges = append(edges, fmt.Sprintf("left by %s pt", formatPoints(over.left)))
+	}
+	if over.right > safeAreaOverflowEpsilon {
+		edges = append(edges, fmt.Sprintf("right by %s pt", formatPoints(over.right)))
+	}
+	if over.top > safeAreaOverflowEpsilon {
+		edges = append(edges, fmt.Sprintf("top by %s pt", formatPoints(over.top)))
+	}
+	if over.bottom > safeAreaOverflowEpsilon {
+		edges = append(edges, fmt.Sprintf("bottom by %s pt", formatPoints(over.bottom)))
+	}
+	field := "id"
+	switch {
+	case fn.doc.SafeArea != nil && !*fn.doc.SafeArea:
+		field = "safeArea"
+	case (over.left > safeAreaOverflowEpsilon || over.right > safeAreaOverflowEpsilon) && fn.doc.Width > 0:
+		field = "width"
+	case (over.top > safeAreaOverflowEpsilon || over.bottom > safeAreaOverflowEpsilon) && fn.doc.Height > 0:
+		field = "height"
+	case fn.doc.Offset != nil:
+		field = "offset"
+	case fn.doc.Anchor != "":
+		field = "anchor"
+	}
+	var msg string
+	if locale != "" {
+		msg = fmt.Sprintf("node %q (locale %q, %s): extends outside safe area (%s)", fn.doc.ID, locale, devName, strings.Join(edges, ", "))
+	} else {
+		msg = fmt.Sprintf("node %q (%s): extends outside safe area (%s)", fn.doc.ID, devName, strings.Join(edges, ", "))
+	}
+	return ScreenIssue{
+		Code:     IssueOutsideSafeArea,
+		NodeID:   fn.doc.ID,
+		NodePath: appendPath(fn.path, field),
+		Locale:   locale,
+		Devices:  []string{devName},
+		Message:  msg,
+	}
 }
 
 func titleBarControlRects(width float32, tb core.Edges) []core.Bounds {

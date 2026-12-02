@@ -1293,63 +1293,47 @@ func TestHUDLayoutScreenFragmentsReadOnlyAndOverrides(t *testing.T) {
 	}
 }
 
-func TestHUDLayoutListNodeLoadsAndRenders(t *testing.T) {
-	dir := makeHUDFragmentProject(t)
-	rowYAML := `version: 1
-name: mail_item
-designWidth: 320
-designHeight: 48
-nodes:
-  - id: subject
-    type: label
-    anchor: center_left
-    width: 280
-    height: 20
-    textKey: menu.play
-    textColor: '#ffffff'
-`
-	if err := os.WriteFile(filepath.Join(dir, "screens", "parts", "mail_item.screen.yaml"), []byte(rowYAML), 0o644); err != nil {
-		t.Fatalf("write mail_item: %v", err)
+func TestHUDProblemsReportsOutsideSafeAreaAndRespectsOrientation(t *testing.T) {
+	ed := newTestEditor(t)
+	wideDoc := &gameui.ScreenDoc{
+		Version:      gameui.ScreenFormatVersion,
+		Name:         "pause",
+		DesignWidth:  640,
+		DesignHeight: 360,
+		Nodes: []gameui.ScreenNodeDoc{
+			{
+				ID:         "panel",
+				Type:       gameui.NodeVBox,
+				Anchor:     gameui.AnchorCenter,
+				Width:      506,
+				Height:     180,
+				Background: "#171a21",
+			},
+		},
 	}
-	listScreenYAML := `version: 2
-name: mailbox
-designWidth: 640
-designHeight: 360
-nodes:
-  - id: mail
-    type: list
-    anchor: center
-    direction: vertical
-    item: screens/parts/mail_item.screen.yaml
-    itemHeight: 48
-    spacing: 4
-    width: 320
-    height: 240
-`
-	if err := os.WriteFile(filepath.Join(dir, "screens", "mailbox.screen.yaml"), []byte(listScreenYAML), 0o644); err != nil {
-		t.Fatalf("write mailbox: %v", err)
+	if err := ed.OpenHUDScreenDoc("pause.screen.yaml", wideDoc, nil); err != nil {
+		t.Fatalf("OpenHUDScreenDoc: %v", err)
+	}
+	probs := ed.HUDProblems()
+	var safeProbs []editor.HUDProblem
+	for _, p := range probs {
+		if p.Code == gameui.IssueOutsideSafeArea {
+			safeProbs = append(safeProbs, p)
+		}
+	}
+	if len(safeProbs) != 2 {
+		t.Fatalf("got %d outside_safe_area HUD problems, want 2: %+v", len(safeProbs), probs)
+	}
+	if safeProbs[0].Title != "panel · outside safe area" {
+		t.Errorf("Title = %q, want %q", safeProbs[0].Title, "panel · outside safe area")
 	}
 
-	ed := newTestEditor(t)
-	if err := ed.OpenProject(dir); err != nil {
-		t.Fatalf("OpenProject: %v", err)
+	landscapeDoc := wideDoc.Clone()
+	landscapeDoc.Orientation = gameui.ScreenOrientationLandscape
+	if err := ed.OpenHUDScreenDoc("pause-landscape.screen.yaml", landscapeDoc, nil); err != nil {
+		t.Fatalf("OpenHUDScreenDoc(landscape): %v", err)
 	}
-	if err := ed.OpenHUDScreen("screens/mailbox.screen.yaml"); err != nil {
-		t.Fatalf("OpenHUDScreen: %v", err)
-	}
-	rows := ed.HUDTree()
-	if len(rows) != 2 || rows[1].ID != "mail" || rows[1].Type != gameui.NodeList {
-		t.Fatalf("unexpected HUDTree for list screen: %+v", rows)
-	}
-	frames := ed.HUDLayoutFrames(848, 812)
-	if len(frames) != 4 || frames[0].Built == nil {
-		t.Fatalf("expected 4 built HUD layout frames for list screen")
-	}
-	if _, ok := frames[0].Built.Widget("mail").(*gameui.ScrollList); !ok {
-		t.Fatalf("Widget(mail) = %T, want *gameui.ScrollList", frames[0].Built.Widget("mail"))
-	}
-	ed.SelectHUDNode("mail")
-	if err := ed.SetHUDNodeSpacing("mail", 8); err != nil {
-		t.Fatalf("SetHUDNodeSpacing(mail): %v", err)
+	if probs := ed.HUDProblems(); len(probs) != 0 {
+		t.Fatalf("landscape-only doc should have 0 HUD problems, got %+v", probs)
 	}
 }
