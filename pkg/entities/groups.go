@@ -64,7 +64,7 @@ func (w *World) entitySpawnSeq(e Entity) uint64 {
 // AddToGroup adds live entity e to group and updates w's group index.
 // It is a no-op if w is nil or disposed, e is not alive, group is empty, or e is already in group.
 func (w *World) AddToGroup(e Entity, group string) {
-	if w == nil || w.disposed || !w.Alive(e) || group == "" {
+	if w == nil || w.forbidParallelMutation("World.AddToGroup") || w.disposed || !w.Alive(e) || group == "" {
 		return
 	}
 	s := ensureStore[Groups](w)
@@ -86,7 +86,7 @@ func (w *World) AddToGroup(e Entity, group string) {
 // RemoveFromGroup removes live entity e from group and updates w's group index.
 // It is a no-op if w is nil or disposed, e is not alive, group is empty, or e is not in group.
 func (w *World) RemoveFromGroup(e Entity, group string) {
-	if w == nil || w.disposed || !w.Alive(e) || group == "" {
+	if w == nil || w.forbidParallelMutation("World.RemoveFromGroup") || w.disposed || !w.Alive(e) || group == "" {
 		return
 	}
 	s := existingStore[Groups](w)
@@ -126,16 +126,18 @@ func (w *World) InGroup(group string, fn func(Entity) bool) {
 	startEpoch := w.clearEpoch
 	limit := len(b.entities)
 	pendLimit := len(b.pendingAdd)
-	b.iterDepth++
-	defer func() {
-		if w.disposed || w.clearEpoch != startEpoch {
-			return
-		}
-		b.iterDepth--
-		if b.iterDepth == 0 && b.dirty {
-			w.compactGroupBucket(b)
-		}
-	}()
+	if w.parDepth.Load() == 0 {
+		b.iterDepth++
+		defer func() {
+			if w.disposed || w.clearEpoch != startEpoch {
+				return
+			}
+			b.iterDepth--
+			if b.iterDepth == 0 && b.dirty {
+				w.compactGroupBucket(b)
+			}
+		}()
+	}
 
 	if pendLimit == 0 {
 		for i := 0; i < limit; i++ {
@@ -269,7 +271,7 @@ func (s *Store[T]) attachInitialGroups(e Entity, names []string) {
 	}
 	gs.world.recordChange(gs.key(), e, ChangeAdded)
 	if !gs.world.suppressHooks && len(gs.addHooks) > 0 {
-		if gs.iterDepth > 0 || len(gs.world.deferredHooks) > 0 {
+		if gs.iterDepth.Load() > 0 || len(gs.world.deferredHooks) > 0 {
 			valIdx := len(gs.deferredAdds)
 			gs.deferredAdds = append(gs.deferredAdds, v)
 			gs.world.enqueueDeferredHook(deferredHook{

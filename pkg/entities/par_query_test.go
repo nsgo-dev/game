@@ -648,10 +648,11 @@ func TestParQueryReadOnlyAndNestedSafe(t *testing.T) {
 	for i := 0; i < 16; i++ {
 		o := w.Spawn()
 		entities.Set(w, o, parObstacle{X: float64(i * 10), Y: float64(i * 5), R: 2.5})
+		w.AddToGroup(o, "obstacles")
 	}
 	otherW, _ := makeParWorld(128)
 
-	// Run read-only world queries, nested serial Each1, and nested ParEach1
+	// Run read-only world queries, group lookups, nested serial Each1, and nested ParEach1
 	// concurrently across workers and across two Worlds simultaneously.
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -660,6 +661,17 @@ func TestParQueryReadOnlyAndNestedSafe(t *testing.T) {
 		entities.ParEach2(w, entities.ParOptions{Workers: 4, ChunkSize: 16}, func(e entities.Entity, p *parPos, v *parVel) {
 			if !w.Alive(e) || w.Count() == 0 {
 				t.Errorf("unexpected alive/count inside ParEach2")
+			}
+			if first, ok := w.FirstInGroup("obstacles"); !ok || first == entities.Zero {
+				t.Errorf("FirstInGroup(obstacles) failed inside ParEach2")
+			}
+			groupCount := 0
+			w.InGroup("obstacles", func(_ entities.Entity) bool {
+				groupCount++
+				return true
+			})
+			if groupCount != 16 {
+				t.Errorf("InGroup(obstacles) visited %d entities, want 16", groupCount)
 			}
 			var pushX float64
 			entities.Each1(w, func(_ entities.Entity, ob *parObstacle) bool {

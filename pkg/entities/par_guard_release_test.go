@@ -19,6 +19,8 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 	for _, workers := range []int{1, 4} {
 		t.Run(fmt.Sprintf("workers=%d", workers), func(t *testing.T) {
 			w, all := makeParWorld(128)
+			target := all[64]
+			w.AddToGroup(target, "allies")
 			_ = entities.RegisterCodec[parPos](w, "pos")
 			h := w.Hierarchy2D()
 			cmds := w.Commands()
@@ -30,7 +32,6 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			target := all[64]
 			countBefore := w.Count()
 			var errs atomic.Int32
 
@@ -99,6 +100,8 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 						errs.Add(1)
 					}
 					h.DestroyWithPolicy(e, entities.RemoveDetach)
+					w.AddToGroup(e, "enemies")
+					w.RemoveFromGroup(e, "allies")
 				}
 				p.X += 1.0
 			})
@@ -112,6 +115,9 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 			}
 			if entities.Has[extraComp](w, target) {
 				t.Fatal("extraComp was attached despite release refusal")
+			}
+			if g, ok := entities.Get[entities.Groups](w, target); !ok || !g.Has("allies") || g.Has("enemies") {
+				t.Fatalf("group membership mutated despite release refusal: %+v (ok=%v)", g, ok)
 			}
 			if applied := w.ApplyCommands(); applied != 0 {
 				t.Fatalf("ApplyCommands ran %d refused commands, want 0", applied)

@@ -67,11 +67,15 @@ func TestParQueryRefusesStructuralMutationsDev(t *testing.T) {
 			{"Hierarchy2D.SetParent", func(ctx guardCtx) { _ = ctx.h.SetParent(ctx.e, entities.Zero, false) }},
 			{"Hierarchy2D.Sync", func(ctx guardCtx) { ctx.h.Sync() }},
 			{"Hierarchy2D.DestroyWithPolicy", func(ctx guardCtx) { ctx.h.DestroyWithPolicy(ctx.e, entities.RemoveDetach) }},
+			{"World.AddToGroup", func(ctx guardCtx) { ctx.w.AddToGroup(ctx.e, "enemies") }},
+			{"World.RemoveFromGroup", func(ctx guardCtx) { ctx.w.RemoveFromGroup(ctx.e, "allies") }},
 		}
 
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("workers=%d/%s", workers, tc.name), func(t *testing.T) {
 				w, all := makeParWorld(128)
+				target := all[64] // even index -> has both parPos and parVel
+				w.AddToGroup(target, "allies")
 				_ = entities.RegisterCodec[parPos](w, "pos")
 				h := w.Hierarchy2D()
 				cmds := w.Commands()
@@ -83,7 +87,6 @@ func TestParQueryRefusesStructuralMutationsDev(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				target := all[64] // even index -> has both parPos and parVel
 				countBefore := w.Count()
 
 				var recovered any
