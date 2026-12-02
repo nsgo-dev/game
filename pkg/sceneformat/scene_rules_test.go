@@ -971,3 +971,321 @@ connections:
 		t.Fatalf("Emit with failing PlaySound = %v, want %v", err, wantErr)
 	}
 }
+
+func TestSceneRulesEmitRecursionGuardAndOnceWithWhenFalse(t *testing.T) {
+	const varsYAML = `version: 1
+vars:
+  - name: ready
+    kind: bool
+    default: false
+  - name: hits
+    kind: int
+    default: 0
+`
+	const sceneYAML = `version: 1
+name: RecursionAndOnce
+layers:
+  - name: world
+    objects:
+      - id: a
+        components:
+          btn: {}
+      - id: b
+connections:
+  - from: a
+    event: pressed
+    to: game
+    handler: vars.add
+    args:
+      name: hits
+      value: 1
+    once: true
+    when: ready
+  - from: a
+    event: scene.ping
+    to: b
+    handler: scene.emit
+    args:
+      event: pong
+  - from: b
+    event: scene.pong
+    to: a
+    handler: scene.emit
+    args:
+      event: ping
+`
+	varsDoc, vars := testVarsDoc(t, varsYAML)
+	reg := sceneformat.NewComponentRegistry()
+	reg.MustRegister(sceneformat.ComponentType{Name: "btn", Events: []sceneformat.Event{{Name: "pressed"}}})
+
+	doc, err := sceneformat.ParseWith([]byte(sceneYAML), sceneformat.ParseOptions{Components: reg, Vars: varsDoc})
+	if err != nil {
+		t.Fatalf("ParseWith: %v", err)
+	}
+	sig, err := sceneformat.ConnectWith(doc, reg, nil, sceneformat.ConnectOptions{Vars: vars})
+	if err != nil {
+		t.Fatalf("ConnectWith: %v", err)
+	}
+
+	// 1. once: true with when == false MUST NOT consume once.
+	if err := sig.Emit("a", "pressed", nil); err != nil {
+		t.Fatalf("Emit 1 (when=false): %v", err)
+	}
+	if h, _ := vars.Int("hits"); h != 0 {
+		t.Fatalf("hits after when=false = %d, want 0", h)
+	}
+	// Flip ready=true -> fires once!
+	if err := vars.SetBool("ready", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := sig.Emit("a", "pressed", nil); err != nil {
+		t.Fatalf("Emit 2 (when=true): %v", err)
+	}
+	if h, _ := vars.Int("hits"); h != 1 {
+		t.Fatalf("hits after when=true = %d, want 1", h)
+	}
+	// Third emit -> once already consumed, stays 1.
+	if err := sig.Emit("a", "pressed", nil); err != nil {
+		t.Fatalf("Emit 3 (spent): %v", err)
+	}
+	if h, _ := vars.Int("hits"); h != 1 {
+		t.Fatalf("hits after spent once = %d, want 1", h)
+	}
+
+	// 2. Mutual scene.emit loop A -> B -> A is stopped cleanly at MaxEmitDepth (no stack overflow).
+	err = sig.Emit("a", "scene.ping", nil)
+	if err == nil || !strings.Contains(err.Error(), "nest deeper than") {
+		t.Fatalf("mutual scene.emit error = %v, want MaxEmitDepth error", err)
+	}
+}
+
+func TestSceneRulesDestroyDeferredDuringActiveDispatch(t *testing.T) {
+	const varsYAML = `version: 1
+vars:
+  - name: score
+    kind: int
+    default: 0
+`
+	const sceneYAML = `version: 1
+name: DeferredDestroy
+layers:
+  - name: world
+    objects:
+      - id: coin
+        x: 10
+        "y": 20
+        components:
+          spy: {}
+          trigger2d:
+            height: 16
+            shape: box
+            version: 1
+            width: 16
+        children:
+          - id: coin_glow
+            x: 2
+            "y": 2
+            components:
+              spy: {}
+      - id: other
+        x: 0
+        "y": 0
+connections:
+  - from: coin
+    event: trigger2d.enter
+    to: coin
+    handler: scene.destroy
+  - from: coin
+    event: trigger2d.enter
+    to: coin
+    handler: spy.hit
+  - from: coin
+    event: trigger2d.enter
+    to: coin_glow
+    handler: spy.hit
+  - from: coin
+    event: trigger2d.enter
+    to: game
+    handler: vars.add
+    args:
+      name: score
+      value: 10
+  - from: coin
+    event: trigger2d.enter
+    to: other
+    handler: scene.set
+    args:
+      property: x
+      value: 42
+`
+	varsDoc, vars := testVarsDoc(t, varsYAML)
+	var spyHits []string
+	reg := sceneformat.PhysicsComponentRegistry()
+	reg.MustRegister(sceneformat.ComponentType{
+		Name: "spy",
+		Handlers: []sceneformat.Handler{{
+			Name: "hit",
+			Func: func(c sceneformat.Call) {
+				spyHits = append(spyHits, c.Target.ID)
+			},
+		}},
+	})
+
+	doc, err := sceneformat.ParseWith([]byte(sceneYAML), sceneformat.ParseOptions{Components: reg, Vars: varsDoc})
+	if err != nil {
+		t.Fatalf("ParseWith: %v", err)
+	}
+	built, err := sceneformat.Build(doc, nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	// Deliberately omit `built.Signals = sig` to also verify cleanup when only passed as Connect context.
+	sig, err := sceneformat.ConnectWith(built.Doc, reg, built, sceneformat.ConnectOptions{Vars: vars})
+	if err != nil {
+		t.Fatalf("ConnectWith: %v", err)
+	}
+
+	if err := sig.Emit("coin", "trigger2d.enter", nil); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+	// Connections targeting the destroyed coin and its child were skipped.
+	if len(spyHits) != 0 {
+		t.Fatalf("handlers ran on destroyed targets: %v, want none", spyHits)
+	}
+	// Remaining connections of the firing event to game and other live objects still ran!
+	if sc, _ := vars.Int("score"); sc != 10 {
+		t.Fatalf("score = %d, want 10", sc)
+	}
+	if built.Object("other").Doc.X != 42 {
+		t.Fatalf("other.X = %v, want 42", built.Object("other").Doc.X)
+	}
+	// After Emit unwinds, coin and its child are torn down in BuiltScene and unwired in Signals.
+	if built.Object("coin") != nil || built.Object("coin_glow") != nil {
+		t.Fatal("coin or coin_glow still live in BuiltScene after Emit")
+	}
+	if err := sig.Emit("coin", "trigger2d.enter", nil); err == nil {
+		t.Fatal("expected error emitting from destroyed coin after Emit")
+	}
+}
+
+func TestSceneRulesPathConfinementSlotValidationAndNumericEdgeCases(t *testing.T) {
+	const varsYAML = `version: 1
+vars:
+  - name: score
+    kind: int
+    default: 10
+  - name: bonus
+    kind: int
+    default: 7
+  - name: divisor
+    kind: int
+    default: 0
+  - name: target_x
+    kind: float
+    default: 55
+  - name: huge
+    kind: float
+    default: 1
+`
+	varsDoc, vars := testVarsDoc(t, varsYAML)
+	if err := vars.SetFloat("huge", 1e308); err != nil {
+		t.Fatal(err)
+	}
+	reg := sceneformat.NewComponentRegistry()
+	reg.MustRegister(sceneformat.ComponentType{Name: "btn", Events: []sceneformat.Event{{Name: "pressed"}}})
+
+	head := `version: 1
+name: SecurityAndEdges
+layers:
+  - name: world
+    objects:
+      - id: btn
+        components:
+          btn: {}
+      - id: mover
+        x: 0
+        "y": 0
+connections:
+`
+	badPaths := []struct {
+		name string
+		conn string
+	}{
+		{"spawn parent traversal", `  - {from: btn, event: pressed, to: mover, handler: scene.spawn, args: {path: "../evil.scene.yaml"}}`},
+		{"spawn inner dotdot", `  - {from: btn, event: pressed, to: mover, handler: scene.spawn, args: {path: "prefabs/../evil.scene.yaml"}}`},
+		{"spawn leading dot", `  - {from: btn, event: pressed, to: mover, handler: scene.spawn, args: {path: "./prefabs/a.scene.yaml"}}`},
+		{"spawn backslash", `  - {from: btn, event: pressed, to: mover, handler: scene.spawn, args: {path: "prefabs\\a.scene.yaml"}}`},
+		{"spawn windows drive", `  - {from: btn, event: pressed, to: mover, handler: scene.spawn, args: {path: "C:prefabs/a.scene.yaml"}}`},
+		{"scene.change inner dotdot", `  - {from: btn, event: pressed, to: game, handler: scene.change, args: {path: "scenes/../secret.scene.yaml"}}`},
+		{"sound.play traversal", `  - {from: btn, event: pressed, to: game, handler: sound.play, args: {path: "../../etc/passwd"}}`},
+		{"sound.play absolute", `  - {from: btn, event: pressed, to: game, handler: sound.play, args: {path: "/etc/passwd"}}`},
+		{"sound.play backslash", `  - {from: btn, event: pressed, to: game, handler: sound.play, args: {path: "sfx\\coin.wav"}}`},
+		{"save.slot traversal", `  - {from: btn, event: pressed, to: game, handler: save.slot, args: {name: "../escape"}}`},
+		{"save.slot slash", `  - {from: btn, event: pressed, to: game, handler: save.slot, args: {name: "a/b"}}`},
+		{"save.slot reserved settings", `  - {from: btn, event: pressed, to: game, handler: save.slot, args: {name: "settings"}}`},
+		{"save.slot windows reserved", `  - {from: btn, event: pressed, to: game, handler: save.slot, args: {name: "CON"}}`},
+	}
+	for _, tc := range badPaths {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := sceneformat.Parse([]byte(head + tc.conn + "\n")); err == nil {
+				t.Fatalf("Parse accepted unsafe path/slot: %s", tc.conn)
+			}
+		})
+	}
+
+	// Bare variable identifiers in vars.add and scene.set survive Parse, Build, ParseWith, and ConnectWith.
+	bareVarsYAML := head + `  - {from: btn, event: pressed, to: game, handler: vars.add, args: {name: score, value: "bonus"}}
+  - {from: btn, event: pressed, to: mover, handler: scene.set, args: {property: x, value: "target_x"}}
+`
+	plainDoc, err := sceneformat.Parse([]byte(bareVarsYAML))
+	if err != nil {
+		t.Fatalf("Parse bare var expression args: %v", err)
+	}
+	if _, err := sceneformat.Build(plainDoc, nil); err != nil {
+		t.Fatalf("Build bare var expression args: %v", err)
+	}
+	checkedDoc, err := sceneformat.ParseWith([]byte(bareVarsYAML), sceneformat.ParseOptions{Components: reg, Vars: varsDoc})
+	if err != nil {
+		t.Fatalf("ParseWith bare var expression args: %v", err)
+	}
+	sig, err := sceneformat.ConnectWith(checkedDoc, reg, nil, sceneformat.ConnectOptions{Vars: vars})
+	if err != nil {
+		t.Fatalf("ConnectWith bare var expression args: %v", err)
+	}
+	if err := sig.Emit("btn", "pressed", nil); err != nil {
+		t.Fatalf("Emit bare var expression args: %v", err)
+	}
+	if sc, _ := vars.Int("score"); sc != 17 {
+		t.Fatalf("score = %d, want 17", sc)
+	}
+	if checkedDoc.Layers[0].Objects[1].X != 55 {
+		t.Fatalf("mover.X = %v, want 55", checkedDoc.Layers[0].Objects[1].X)
+	}
+
+	// Division by zero, float overflow (Inf), and 2^63 int overflow return errors cleanly without mutating vars.
+	edgeYAML := head + `  - {from: btn, event: pressed, to: game, handler: vars.add, args: {name: score, value: "score / divisor"}}
+  - {from: btn, event: pressed, to: mover, handler: scene.set, args: {property: x, value: "huge * 10"}}
+  - {from: btn, event: pressed, to: game, handler: vars.set, args: {name: score, value: "9223372036854775808"}}
+`
+	edgeDoc, err := sceneformat.ParseWith([]byte(edgeYAML), sceneformat.ParseOptions{Components: reg, Vars: varsDoc})
+	if err != nil {
+		t.Fatalf("ParseWith numeric edges: %v", err)
+	}
+	edgeSig, err := sceneformat.ConnectWith(edgeDoc, reg, nil, sceneformat.ConnectOptions{Vars: vars})
+	if err != nil {
+		t.Fatalf("ConnectWith numeric edges: %v", err)
+	}
+	emitErr := edgeSig.Emit("btn", "pressed", nil)
+	if emitErr == nil {
+		t.Fatal("expected errors for division by zero, Inf, and int overflow")
+	}
+	for _, sub := range []string{"division by zero", "non-finite", "want whole int"} {
+		if !strings.Contains(emitErr.Error(), sub) {
+			t.Errorf("Emit error %q missing %q", emitErr.Error(), sub)
+		}
+	}
+	if sc, _ := vars.Int("score"); sc != 17 {
+		t.Fatalf("score mutated to %d after failed numeric edges, want 17", sc)
+	}
+}

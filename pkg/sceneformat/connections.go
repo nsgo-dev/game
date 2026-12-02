@@ -195,6 +195,84 @@ type Signals struct {
 	hidden map[string]bool
 	// layerNames holds the scene's layer names for validating scene.spawn layer arguments added via Add.
 	layerNames map[string]struct{}
+	// destroyed and pendingDestroys defer scene.destroy teardown until the active dispatch unwinds,
+	// skipping subsequent connections targeting the destroyed object while letting remaining outgoing
+	// connections of the already-firing event (such as to: game) finish in document order.
+	destroyed       map[string]bool
+	pendingDestroys []pendingDestroy
+}
+
+type pendingDestroy struct {
+	id  string
+	ids []string
+	bs  *BuiltScene
+}
+
+func (s *Signals) builtScene() *BuiltScene {
+	if s == nil {
+		return nil
+	}
+	if s.game.BuiltScene != nil {
+		return s.game.BuiltScene
+	}
+	if b, ok := s.ctx.(*BuiltScene); ok && b != nil {
+		return b
+	}
+	if p, ok := s.ctx.(BuiltSceneProvider); ok && p != nil {
+		return p.BuiltScene()
+	}
+	return nil
+}
+
+func (s *Signals) isObjectDead(id string) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	if s.destroyed != nil && s.destroyed[id] {
+		return true
+	}
+	if s.world != nil && !s.world.Alive(s.entityOf[id]) {
+		return true
+	}
+	if bs := s.builtScene(); bs != nil {
+		if bo, ok := bs.Objects[id]; ok && bo.isDead() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Signals) flushPendingDestroys() {
+	if len(s.pendingDestroys) == 0 && len(s.destroyed) == 0 {
+		return
+	}
+	pending := s.pendingDestroys
+	s.pendingDestroys = nil
+	clear(s.destroyed)
+	for _, pd := range pending {
+		if pd.bs != nil {
+			pd.bs.FlushFree()
+			if pd.bs.stepping > 0 {
+				continue
+			}
+			if pd.bs.Signals != s && pd.bs.ScreenSignals != s {
+				s.destroyObjectsNow(pd.ids)
+			}
+			continue
+		}
+		s.destroyObjectsNow(pd.ids)
+	}
+}
+
+func (s *Signals) destroyObjectsNow(ids []string) {
+	if s.world != nil {
+		for _, id := range ids {
+			if e, ok := s.entityOf[id]; ok && s.world.Alive(e) {
+				s.world.Destroy(e)
+			}
+		}
+	}
+	s.Remove(ids...)
 }
 
 // SetRuleContext sets the values, flow.Vars store, and custom functions that connections' When expressions and expression-valued Args read (ConnectionDoc.When). Signals keeps ctx's maps and Vars pointer, not copies, so a game changes a value by mutating them, and each event's conditions read the values as they are when it fires.
@@ -484,7 +562,7 @@ func (s *Signals) Flush() error {
 		if _, exists := s.objects[q.key.from]; !exists {
 			continue
 		}
-		if s.world != nil && !s.world.Alive(s.entityOf[q.key.from]) {
+		if s.isObjectDead(q.key.from) {
 			continue
 		}
 		if q.listen != nil {
@@ -600,8 +678,11 @@ func (s *Signals) resolveEvent(verb, from, event string) (*ObjectDoc, memberRef,
 	m, ok := names[event]
 	if !ok {
 		if comp, evName, qualified := strings.Cut(event, "."); qualified && comp == SceneHandlerSet && validMemberRef(event) {
-			if s.world != nil && !s.world.Alive(s.entityOf[from]) {
-				return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: the entity of object %q has been destroyed", verb, event, from)
+			if s.isObjectDead(from) {
+				if s.world != nil && !s.world.Alive(s.entityOf[from]) {
+					return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: the entity of object %q has been destroyed", verb, event, from)
+				}
+				return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: object %q has been destroyed", verb, event, from)
 			}
 			return s.objects[from], makeMemberRef(SceneHandlerSet, evName), nil
 		}
@@ -610,8 +691,11 @@ func (s *Signals) resolveEvent(verb, from, event string) (*ObjectDoc, memberRef,
 	if m.component == "" {
 		return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: several components of object %q declare the event; name it as component.%s", verb, event, from, event)
 	}
-	if s.world != nil && !s.world.Alive(s.entityOf[from]) {
-		return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: the entity of object %q has been destroyed", verb, event, from)
+	if s.isObjectDead(from) {
+		if s.world != nil && !s.world.Alive(s.entityOf[from]) {
+			return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: the entity of object %q has been destroyed", verb, event, from)
+		}
+		return nil, memberRef{}, fmt.Errorf("sceneformat: %s %q: object %q has been destroyed", verb, event, from)
 	}
 	return s.objects[from], m, nil
 }
@@ -624,6 +708,7 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 	defer func() {
 		s.depth--
 		if s.depth == 0 {
+			s.flushPendingDestroys()
 			s.compactRemoved()
 		}
 	}()
@@ -636,10 +721,12 @@ func (s *Signals) dispatch(k bindKey, payload any) error {
 			continue
 		}
 		var dst entities.Entity
-		if b.target != nil && s.world != nil {
-			dst = s.entityOf[b.target.ID]
-			if !s.world.Alive(dst) {
+		if b.target != nil {
+			if s.isObjectDead(b.target.ID) {
 				continue
+			}
+			if s.world != nil {
+				dst = s.entityOf[b.target.ID]
 			}
 		}
 		targetID := b.targetID
@@ -1318,7 +1405,7 @@ func bindConnectionSlice(
 				}
 				if s, isStr := c.Args[name].(string); isStr && p.Kind != FieldString {
 					pCopy := p
-					ae, errMsg := parseArgExpr(s, p.Kind, &pCopy, vs, funcs)
+					ae, errMsg := parseArgExpr(s, p.Kind, &pCopy, vs, funcs, false)
 					if errMsg != "" {
 						return nil, fail("args", name, errMsg)
 					}

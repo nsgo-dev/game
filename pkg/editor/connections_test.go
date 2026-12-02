@@ -961,6 +961,8 @@ func TestConnectionsInspectorEditsWhenAndBuiltinHandlers(t *testing.T) {
 	}
 	app.Press("id:inspector-conn-handler-opt-vars.add")
 	app.Type("id:inspector-conn-param-name", "score")
+	app.Clear("id:inspector-conn-param-value")
+	app.Type("id:inspector-conn-param-value", "score * 2")
 	app.Type("id:inspector-conn-when", "score < 100")
 	app.Press("id:inspector-conn-save")
 
@@ -971,7 +973,7 @@ func TestConnectionsInspectorEditsWhenAndBuiltinHandlers(t *testing.T) {
 		t.Fatalf("Doc.Connections len = %d, want 1", len(ed.Doc.Connections))
 	}
 	got := ed.Doc.Connections[0]
-	if got.To != "game" || got.Handler != "vars.add" || got.When != "score < 100" || got.Args["name"] != "score" {
+	if got.To != "game" || got.Handler != "vars.add" || got.When != "score < 100" || got.Args["name"] != "score" || got.Args["value"] != "score * 2" {
 		t.Fatalf("saved connection = %+v", got)
 	}
 	if !app.Exists("id:inspector-conn-out-0-when") {

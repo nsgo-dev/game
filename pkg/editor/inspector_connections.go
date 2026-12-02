@@ -537,7 +537,8 @@ func connectionsSection(
 							}
 							return param.Default
 						}
-						isDynamicValue := param.Name == "value" && (hRef == "scene.set" || hRef == "vars.set")
+						_, existingExpr := draftArgs[param.Name].(string)
+						isDynamicValue := (param.Name == "value" && (hRef == "scene.set" || hRef == "vars.set" || hRef == "vars.add")) || (param.Kind != sceneformat.FieldString && existingExpr)
 						var ctrl core.Node
 						if isDynamicValue {
 							ctrl = ui.Input{

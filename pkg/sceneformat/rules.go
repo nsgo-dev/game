@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -422,9 +421,11 @@ func looksLikeExpr(s string) bool {
 
 // parseArgExpr checks whether raw string s is a valid expression for expectedKind (FieldBool,
 // FieldInt, or FieldFloat). When vs != nil, s is type-checked strictly against vs and funcs.
-// When vs == nil, s is accepted as a deferred expression only when looksLikeExpr(s) is true;
-// otherwise it returns (nil, "") so the caller falls back to the literal Field.check error.
-func parseArgExpr(s string, expectedKind FieldKind, param *Field, vs *varSchema, funcs map[string]expr.Func) (*argExpr, string) {
+// When vs == nil, s is accepted as a deferred expression when it contains expression structure
+// (operators/calls/dots) and passes expr.CheckSyntax, or when allowBareIdent is true and s is
+// a bare variable identifier (excluding bool literals). Otherwise it returns (nil, "") so the
+// caller falls back to the literal Field.check error.
+func parseArgExpr(s string, expectedKind FieldKind, param *Field, vs *varSchema, funcs map[string]expr.Func, allowBareIdent bool) (*argExpr, string) {
 	trimmed := strings.TrimSpace(s)
 	wantKind, ok := fieldKindToExprKind(expectedKind)
 	if !ok || expectedKind == FieldString {
@@ -440,12 +441,16 @@ func parseArgExpr(s string, expectedKind FieldKind, param *Field, vs *varSchema,
 		}
 		return &argExpr{src: trimmed, compiled: e, kind: expectedKind, param: param}, ""
 	}
-	// Without a variable schema, accept only strings that have expression structure (operators/calls/dots)
-	// and valid expr syntax; reject invalid expression syntax and let bare words fall through to Field.check.
+	// Without a variable schema, accept strings with expression structure (operators/calls/dots)
+	// or (for built-in rule actions) bare variable identifiers; reject invalid expression syntax
+	// and let non-expression strings fall through to Field.check.
 	if strings.ContainsAny(trimmed, "+-*/%()!<>?=&|:.") {
 		if err := expr.CheckSyntax(trimmed); err != nil {
 			return nil, fmt.Sprintf("want %s (invalid expression %q: %v)", expectedKind, s, err)
 		}
+		return &argExpr{src: trimmed, kind: expectedKind, param: param}, ""
+	}
+	if allowBareIdent && trimmed != "true" && trimmed != "false" && isBareIdentifier(trimmed) {
 		return &argExpr{src: trimmed, kind: expectedKind, param: param}, ""
 	}
 	return nil, ""
@@ -478,10 +483,10 @@ func (ae *argExpr) eval(ctx RuleContext, evCtx ruleEventContext) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("expression %q evaluated to %s, want int", ae.src, v.Kind)
 		}
-		if !isFinite64(n) || math.Trunc(n) != n || n < float64(math.MinInt) || n > float64(math.MaxInt) {
+		iv, ok := float64ToInt(n)
+		if !ok {
 			return nil, fmt.Errorf("expression %q evaluated to %v, want whole int", ae.src, n)
 		}
-		iv := int(n)
 		if ae.param != nil {
 			norm, msg := ae.param.check(iv)
 			if msg != "" {
@@ -948,7 +953,7 @@ func checkBuiltinArgs(
 			}
 			if s, isStr := v.(string); isStr {
 				pCopy := p
-				ae, msg := parseArgExpr(s, FieldFloat, &pCopy, vs, funcs)
+				ae, msg := parseArgExpr(s, FieldFloat, &pCopy, vs, funcs, true)
 				if msg != "" {
 					return nil, nil, axis, msg
 				}
@@ -988,7 +993,7 @@ func checkBuiltinArgs(
 		if knownField {
 			if s, isStr := valRaw.(string); isStr && field.Kind != FieldString {
 				fCopy := field
-				ae, errMsg := parseArgExpr(s, field.Kind, &fCopy, vs, funcs)
+				ae, errMsg := parseArgExpr(s, field.Kind, &fCopy, vs, funcs, true)
 				if errMsg != "" {
 					return nil, nil, "value", errMsg
 				}
@@ -1075,7 +1080,7 @@ func checkBuiltinArgs(
 			f := varDeclToField(decl)
 			if s, isStr := valRaw.(string); isStr && f.Kind != FieldString {
 				fCopy := f
-				ae, errMsg := parseArgExpr(s, f.Kind, &fCopy, vs, funcs)
+				ae, errMsg := parseArgExpr(s, f.Kind, &fCopy, vs, funcs, true)
 				if errMsg != "" {
 					return nil, nil, "value", errMsg
 				}
@@ -1092,7 +1097,7 @@ func checkBuiltinArgs(
 			args["value"] = norm
 			return args, argExprs, "", ""
 		}
-		// Without Vars schema, keep raw value; if it looks like an expr string, pre-check syntax only.
+		// Without Vars schema, keep raw value because the target variable's kind (e.g. string vs numeric) is unknown until runtime.
 		args["value"] = valRaw
 		return args, nil, "", ""
 
@@ -1133,7 +1138,7 @@ func checkBuiltinArgs(
 			return args, nil, "", ""
 		}
 		if s, isStr := valRaw.(string); isStr {
-			ae, errMsg := parseArgExpr(s, expectedKind, nil, vs, funcs)
+			ae, errMsg := parseArgExpr(s, expectedKind, nil, vs, funcs, true)
 			if errMsg != "" {
 				return nil, nil, "value", errMsg
 			}
@@ -1159,6 +1164,9 @@ func checkBuiltinArgs(
 		pStr, ok := pRaw.(string)
 		if !ok || strings.TrimSpace(pStr) == "" {
 			return nil, nil, "path", "sound.play path must be a non-empty string"
+		}
+		if err := validateRelativePath(pStr); err != nil {
+			return nil, nil, "path", fmt.Sprintf("sound.play path %q: %v", pStr, err)
 		}
 		args["path"] = pStr
 		return args, nil, "", ""
@@ -1198,6 +1206,9 @@ func checkBuiltinArgs(
 		if !ok || strings.TrimSpace(nStr) == "" {
 			return nil, nil, "name", "save.slot name must be a non-empty string"
 		}
+		if err := save.ValidateSlot(nStr); err != nil {
+			return nil, nil, "name", fmt.Sprintf("save.slot name %q: %v", nStr, err)
+		}
 		args["name"] = nStr
 		return args, nil, "", ""
 	}
@@ -1220,14 +1231,14 @@ func varDeclToField(d flow.VarDecl) Field {
 }
 
 func validateRelativePath(p string) error {
-	if strings.HasPrefix(p, "/") || strings.Contains(p, "\\") {
+	if strings.Contains(p, "\\") || hasWindowsDrivePrefix(p) || !validFilePath(p) {
 		return errors.New("must be a slash-separated path relative to the project root")
 	}
-	clean := path.Clean(p)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return errors.New("must stay inside the project root")
-	}
 	return nil
+}
+
+func hasWindowsDrivePrefix(p string) bool {
+	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))
 }
 
 // --- Built-in handler execution ---
@@ -1252,20 +1263,80 @@ func resolveBuiltSceneForCall(c Call) (*BuiltScene, AssetResolver) {
 	return bs, res
 }
 
+func collectDestroyIDs(target *ObjectDoc, bs *BuiltScene) []string {
+	if target == nil {
+		return nil
+	}
+	var ids []string
+	if bs != nil {
+		if bo := bs.Objects[target.ID]; bo != nil {
+			var walkBO func(cur *BuiltObject)
+			walkBO = func(cur *BuiltObject) {
+				if cur == nil {
+					return
+				}
+				if cur.Doc != nil && cur.Doc.ID != "" {
+					ids = append(ids, cur.Doc.ID)
+				}
+				for _, ch := range cur.Children {
+					walkBO(ch)
+				}
+			}
+			walkBO(bo)
+			if len(ids) > 0 {
+				return ids
+			}
+		}
+	}
+	var walkDoc func(o *ObjectDoc)
+	walkDoc = func(o *ObjectDoc) {
+		if o == nil {
+			return
+		}
+		if o.ID != "" {
+			ids = append(ids, o.ID)
+		}
+		for i := range o.Children {
+			walkDoc(&o.Children[i])
+		}
+	}
+	walkDoc(target)
+	return ids
+}
+
 func execSceneDestroy(c Call) error {
 	if c.Target == nil {
 		return errors.New("scene.destroy: nil target object")
 	}
 	id := c.Target.ID
-	if bs, _ := resolveBuiltSceneForCall(c); bs != nil {
+	bs, _ := resolveBuiltSceneForCall(c)
+	ids := collectDestroyIDs(c.Target, bs)
+	if c.Signals != nil && c.Signals.depth > 0 {
+		if bs != nil {
+			bs.QueueFree(id)
+		}
+		if c.Signals.destroyed == nil {
+			c.Signals.destroyed = make(map[string]bool, len(ids))
+		}
+		for _, oid := range ids {
+			c.Signals.destroyed[oid] = true
+		}
+		c.Signals.pendingDestroys = append(c.Signals.pendingDestroys, pendingDestroy{
+			id:  id,
+			ids: ids,
+			bs:  bs,
+		})
+		return nil
+	}
+	if bs != nil {
 		bs.Free(id)
+		if c.Signals != nil && bs.stepping == 0 && bs.Signals != c.Signals && bs.ScreenSignals != c.Signals {
+			c.Signals.destroyObjectsNow(ids)
+		}
 		return nil
 	}
 	if c.Signals != nil {
-		if c.Signals.world != nil && c.TargetEntity != entities.Zero && c.Signals.world.Alive(c.TargetEntity) {
-			c.Signals.world.Destroy(c.TargetEntity)
-		}
-		c.Signals.Remove(id)
+		c.Signals.destroyObjectsNow(ids)
 	}
 	return nil
 }
@@ -1281,6 +1352,9 @@ func execSceneSpawn(c Call) error {
 	spawnPath, _ := c.Args["path"].(string)
 	if spawnPath == "" {
 		return errors.New("scene.spawn: empty path")
+	}
+	if err := validateRelativePath(spawnPath); err != nil {
+		return fmt.Errorf("scene.spawn %q: %w", spawnPath, err)
 	}
 	var spawnDoc *SceneDoc
 	if sr, ok := res.(SceneResolver); ok {
@@ -1537,16 +1611,27 @@ func asFloat32(prop string, v any) (float32, error) {
 	}
 }
 
+func float64ToInt(n float64) (int, bool) {
+	if !isFinite64(n) || math.Trunc(n) != n || n < float64(math.MinInt) || n > float64(math.MaxInt) {
+		return 0, false
+	}
+	if math.MaxInt == math.MaxInt64 && n >= float64(math.MaxInt) {
+		return 0, false
+	}
+	return int(n), true
+}
+
 func toIntArg(v any) (int, bool) {
 	switch x := v.(type) {
 	case int:
 		return x, true
 	case int64:
+		if x < int64(math.MinInt) || x > int64(math.MaxInt) {
+			return 0, false
+		}
 		return int(x), true
 	case float64:
-		if isFinite64(x) && math.Trunc(x) == x && x >= float64(math.MinInt) && x <= float64(math.MaxInt) {
-			return int(x), true
-		}
+		return float64ToInt(x)
 	}
 	return 0, false
 }
@@ -1667,6 +1752,9 @@ func execGameVarsAdd(c Call) error {
 		if !ok {
 			return fmt.Errorf("vars.add %q: delta %v is not a whole int", name, val)
 		}
+		if (delta > 0 && cur > math.MaxInt-delta) || (delta < 0 && cur < math.MinInt-delta) {
+			return fmt.Errorf("vars.add %q: integer overflow (%d + %d)", name, cur, delta)
+		}
 		if err := vars.SetInt(name, cur+delta); err != nil {
 			return fmt.Errorf("vars.add %q: %w", name, err)
 		}
@@ -1685,7 +1773,11 @@ func execGameVarsAdd(c Call) error {
 		default:
 			return fmt.Errorf("vars.add %q: want numeric delta, got %T", name, val)
 		}
-		if err := vars.SetFloat(name, cur+delta); err != nil {
+		next := cur + delta
+		if !isFinite64(next) {
+			return fmt.Errorf("vars.add %q: non-finite result %v", name, next)
+		}
+		if err := vars.SetFloat(name, next); err != nil {
 			return fmt.Errorf("vars.add %q: %w", name, err)
 		}
 		return nil
@@ -1699,6 +1791,9 @@ func execGameSoundPlay(c Call) error {
 		return errors.New("sound.play: no PlaySound callback configured (call Signals.SetGameActions)")
 	}
 	p, _ := c.Args["path"].(string)
+	if err := validateRelativePath(p); err != nil {
+		return fmt.Errorf("sound.play %q: %w", p, err)
+	}
 	if err := c.Signals.game.PlaySound(p); err != nil {
 		return fmt.Errorf("sound.play %q: %w", p, err)
 	}
@@ -1710,6 +1805,9 @@ func execGameSceneChange(c Call) error {
 		return errors.New("scene.change: no ChangeScene callback configured (call Signals.SetGameActions or SceneManagerChanger)")
 	}
 	p, _ := c.Args["path"].(string)
+	if err := validateRelativePath(p); err != nil {
+		return fmt.Errorf("scene.change %q: %w", p, err)
+	}
 	tr, _ := c.Args["transition"].(string)
 	if err := c.Signals.game.ChangeScene(p, tr); err != nil {
 		return fmt.Errorf("scene.change %q: %w", p, err)
@@ -1722,6 +1820,9 @@ func execGameSaveSlot(c Call) error {
 		return errors.New("save.slot: no SaveSlot callback configured (call Signals.SetGameActions or SaveVarsSlot)")
 	}
 	name, _ := c.Args["name"].(string)
+	if err := save.ValidateSlot(name); err != nil {
+		return fmt.Errorf("save.slot %q: %w", name, err)
+	}
 	if err := c.Signals.game.SaveSlot(name); err != nil {
 		return fmt.Errorf("save.slot %q: %w", name, err)
 	}
