@@ -61,6 +61,13 @@ type Options struct {
 	Net func() NetSnapshot
 	// Sound, when set, displays live active voice counts, concurrency groups, and bus ducking inside the overlay and exposes them to MCP sound readouts.
 	Sound *sound.Mixer
+	// Categories registers initial gameplay debugger categories shown for the picked entity.
+	Categories []Category
+	// PickedEntity, when set, supplies the stable ID of the currently picked entity shown by the gameplay debugger.
+	// When nil, SetPickedEntity sets the picked entity.
+	PickedEntity func() string
+	// VLog, when set, attaches a visual log to the overlay for picked-entity inspection and shape drawing.
+	VLog *VLog
 }
 
 // DrawStats captures per-frame draw submission counts for overlay display and MCP performance readouts.

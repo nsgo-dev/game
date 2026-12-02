@@ -1552,6 +1552,8 @@ strings:
   cmd.view3dTop.label: 3D 视图：顶视
   cmd.viewportOverlays.desc: 打开或关闭 2D 视口叠加层弹出菜单（碰撞形状、触发器、连接、巡逻路径、导航、相机边界、标签）
   cmd.viewportOverlays.label: 视口叠加层
+  cmd.visualLog.desc: 切换可视化日志面板，查看按步记录的实体日志与调试形状
+  cmd.visualLog.label: 可视化日志
   codeReview.agentFixingPrefix: 智能体正在修复 · {status}
   codeReview.allGoConfirmed: 全部 {count} 个 Go 文件已确认
   codeReview.applyConfirmedMany: 应用 {count} 个已确认更改
@@ -2972,6 +2974,7 @@ strings:
   menu.view2d: 2D 视图
   menu.view3d: 3D 视图
   menu.view3dCamera: 从场景相机查看
+  menu.visualLog: 可视化日志
   mergeConflict.applyYAML: 应用 YAML
   mergeConflict.backToEditor: 返回编辑器
   mergeConflict.cancel: 取消
@@ -5366,6 +5369,24 @@ strings:
   viewport3d.viewRight: 右视图
   viewport3d.viewTop: 顶视图
   viewport3d.viewUserOrtho: 自定义 · 正交
+  visualLog.allEntities: 全部实体
+  visualLog.categoriesLabel: 分类
+  visualLog.categoryAll: 全部
+  visualLog.close: 关闭可视化日志
+  visualLog.empty: 当前步没有可视化日志条目或形状。
+  visualLog.emptyRange: 尚未记录步数
+  visualLog.levelAll: 全部
+  visualLog.levelError: 错误
+  visualLog.levelInfo: 信息
+  visualLog.levelWarn: 警告
+  visualLog.searchLabel: 搜索实体
+  visualLog.searchPlaceholder: 搜索实体…
+  visualLog.shapesAtStep: 第 {step} 步有 {count} 个形状
+  visualLog.stepNext: 下一步
+  visualLog.stepPrev: 上一步
+  visualLog.stepRange: 第 {step} 步（{min}–{max}）
+  visualLog.title: 可视化日志
+  visualLog.viewportPill: 可视化日志 · 第 {step} 步（{count}）
   workspace.dismiss: 关闭
   workspace.loadingProject: 正在加载项目…
   workspace.loadingShort: 加载中…

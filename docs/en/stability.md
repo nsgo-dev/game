@@ -285,6 +285,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/tooling/devstate` | Experimental | [File Formats](formats.md) |
 | `game/pkg/tooling/dlc` | Experimental | [assets](assets.md) |
 | `game/pkg/tooling/gamedebug` | Experimental | [gamedebug](gamedebug.md) |
+| `game/pkg/tooling/gamedebug/categories` | Experimental | [gamedebug](gamedebug.md) |
 | `game/pkg/tooling/genjob` | Experimental | [editor](editor.md) |
 | `game/pkg/tooling/genparams` | Experimental |  |
 | `game/pkg/tooling/godebug` | Experimental | [editor](editor.md) |

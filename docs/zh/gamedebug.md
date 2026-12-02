@@ -234,6 +234,36 @@ overlay.DrawSteering(d, gamedebug.SteeringDebug{
 
 在 `-tags release` 构建下，所有 AI 检查面板与转向绘制辅助函数都会编译为零开销空操作，不会链接进发布包。
 
+## 玩法调试器与系统分类
+
+在 `*Overlay` 上注册各玩法系统的 `gamedebug.Category`（通过 `Options.Categories` 或 `overlay.RegisterCategory`），即可在调试浮层中实时查看当前拾取实体的各系统状态，并可选通过 `gamedebug.CategoryDrawer` 在世界空间绘制调试图形：
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug/categories"
+)
+
+overlay := gamedebug.New(gamedebug.Options{
+	VLog: vlog,
+	PickedEntity: func() string { return pickedID },
+	Categories: []gamedebug.Category{
+		categories.Ability(lookupCaster),
+		categories.Stats(lookupSheet),
+		categories.Perception(lookupPerception),
+		categories.NavAgent(lookupNavAgent),
+	},
+})
+
+// 在触屏设备上，WrapView 会监听三指轻点以切换浮层显示
+// （也可以在自定义的 OnTouch 回调中调用 overlay.HandleTouch(ev)）。
+return overlay.WrapView(cx, gameCanvas)
+```
+
+- **内置分类（`pkg/tooling/gamedebug/categories`）**：提供 `Ability`（`*ability.Caster`）、`Stats`（`*stats.Sheet`）、`Perception`（`*ai.Perception`，同时绘制视野锥、听觉圆和记忆目标）、`Perception3D`（`*perception3d.Perception`）、`NavAgent`（`*pathfind.NavAgent`，同时绘制路径、碰撞半径、速度矢量与目标准星）和 `NavAgent3D`（`*pathfind3d.NavAgent`）。将这些适配器放在独立子包中，避免 `pkg/tooling/gamedebug` 把技能、属性或导航包强行拉入未使用它们的游戏。
+- **自定义分类**：实现 `gamedebug.Category`（`Name() string`、`Snapshot(entity string) []Field`）以及可选的 `gamedebug.CategoryDrawer`（`Draw(entity string, d *core.Drawing)`），再通过 `overlay.RegisterCategory(cat)` 注册并在世界画布绘制回调中调用 `overlay.DrawCategories(d)`。
+- **触屏设备打开方式**：用 `overlay.WrapView(cx, child)` 包裹游戏视图（或把触摸事件转发给 `overlay.HandleTouch(ev)`），除了键盘 `ToggleKey`（默认 `F3`）之外，三指轻点也能打开或关闭调试浮层。
+
 ## 可视化日志
 
 `*VLog` 保存玩法系统做出的决策历史：敌人几秒前为什么选了那条路径，在绘制它的那一帧过去之后依然可查。每条记录都带有产生时的固定步与所属实体：
@@ -241,16 +271,22 @@ overlay.DrawSteering(d, gamedebug.SteeringDebug{
 ```go
 vlog := gamedebug.NewVLog(4096) // 条目与形状各保留的数量；写满后丢弃最旧的
 
-vlog.Log(step, "enemy-3", "ai", gamedebug.VLogWarn, "path blocked, repathing")
-vlog.Shape(step, "enemy-3", "path", [][3]float32{{0, 0, 0}, {4, 0, 2}, {6, 0, 8}})
+vlog.Logf(step, "enemy-3", "ai", gamedebug.VLogWarn, "path blocked, attempt %d", attempt)
+vlog.Line(step, "enemy-3", a, b)
+vlog.Arrow(step, "enemy-3", from, to)
+vlog.Circle(step, "enemy-3", center, radius)
+vlog.Box(step, "enemy-3", minPt, maxPt)
+vlog.Path(step, "enemy-3", [][3]float32{{0, 0, 0}, {4, 0, 2}, {6, 0, 8}})
+vlog.Text(step, "enemy-3", pos, "blocked")
 vlog.Snapshot(step, "enemy-3", statsCategory) // 任意 gamedebug.Category
 ```
 
 - **`Category`** 是系统用来描述单个实体的接口：`Name()` 与 `Snapshot(entity) []Field`。`Snapshot` 把这些字段记成该分类名下的一条 `info` 条目。
-- **`Entries(entity, category, from, to)`** 与 **`Shapes(entity, from, to)`** 按记录顺序返回结果；实体或分类为空时匹配全部，`to == 0` 表示没有上界。将日志挂到 `mcp.Config.VLog` 后，`game_vlog_read` 工具会把相同的实体和步数筛选暴露给编辑器或远程智能体，时间线回看不会改变游戏状态。
-- **`WriteJSONL(w)`** 把日志存为 JSON Lines：先是表头 `{"format":"gamedebug.vlog","version":1}`，随后每个条目一行 `{"type":"entry",...}`、每个形状一行 `{"type":"shape",...}`。输出是确定的，从文件读回的日志再保存一次，字节完全相同。**`ReadVLog(r)`** 负责读回，缺少或无法识别的表头、未知的记录类型或级别、未知字段都会被拒绝。
+- **查询与绘制**：`Entries(entity, category, from, to)`、`FilterEntries(entity, category, level, from, to)`、`Shapes(entity, from, to)`、`Entities()`、`Categories()` 和 `StepRange()` 按记录顺序返回结果；筛选项为空时匹配全部，`to == 0` 表示没有上界。`ShapeOverlay.DrawVLogShapes` 和 `Overlay.DrawVLog` 可把记录的形状绘制到 `*core.Drawing`。
+- **JSON Lines 读写**：`WriteJSONL(w)` 把日志存为确定的 JSON Lines：先是表头 `{"format":"gamedebug.vlog","version":1}`，随后每个条目一行 `{"type":"entry",...}`、每个形状一行 `{"type":"shape",...}`（形状支持可选的 `category`、`radius`、`text` 与 `color` 字段）。`ReadVLog(r)` 与 `VLog.LoadJSONL(r)` 负责读回，缺少或无法识别的表头、未知的记录类型或级别、未知字段都会被拒绝。
+- **编辑器可视化日志面板与滚动回放**：运行模式的滚动回放（`SavePlayRollingReplay` / `AddPlayMark`）在 `Editor.PlayVLog()` 存在记录时，会自动在 `<scene>-<frame>.replay.yaml` 旁保存同名的 `<scene>-<frame>.vlog.jsonl`。打开底部停靠的**可视化日志**面板（`CmdVisualLog`），即可按名称搜索实体、按分类和级别筛选，并前后拖动步数时间线，在暂停的视口上重绘对应步数的调试形状。连接 MCP 后，`game_vlog_read` 读取实时游戏日志，编辑器 MCP 工具 `visual_log_query` 与 `visual_log_scrub` 可查询并拖动面板时间线。
 
-`VLog` 可以并发使用。在 `-tags release` 下，`VLog` 的所有方法都是空实现，`Snapshot` 不会调用分类，`ReadVLog` 返回错误。调试浮层目前还不会绘制日志或展示分类。
+`VLog` 可以并发使用。在 `-tags release` 下，`VLog`、`categories` 与玩法调试器的所有方法都编译为零开销空操作，`Snapshot` 不会调用分类，`ReadVLog` 与 `LoadJSONL` 返回错误，发布二进制不会链接可视化日志或浮层代码。
 
 ## 在发布构建中彻底裁剪
 

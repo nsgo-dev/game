@@ -4362,7 +4362,7 @@ The names are those the game registered with `RegisterFloat`, `RegisterInt`, `Re
 {"type":"shape","step":120,"entity":"enemy-3","kind":"path","points":[[0,0,0],[4,0,2],[6,0,8]]}
 ```
 
-The first line is the header; every entry follows in recorded order, then every shape. `step` is the fixed step the record was made at, `level` is `info`, `warn` or `error`, an entry carries a `message`, the `fields` of a category snapshot, or both, and `points` are world-space `[x, y, z]`. `ReadVLog` refuses a missing or unknown header, an unknown `type` or `level`, and unknown fields.
+The first line is the header; every entry follows in recorded order, then every shape. `step` is the fixed step the record was made at, `level` is `info`, `warn` or `error`, an entry carries a `message`, the `fields` of a category snapshot, or both, and a shape carries `points` as world-space `[x, y, z]` plus optional `category`, `radius`, `text`, and `color` fields. `ReadVLog` refuses a missing or unknown header, an unknown `type` or `level`, and unknown fields.
 
 <!-- format: tooling/gamedebug#movie -->
 ### Movie manifest

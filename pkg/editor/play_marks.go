@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -38,6 +39,8 @@ type PlayMark struct {
 	TimeLabel  string    `json:"timeLabel"`
 	ReplayPath string    `json:"replayPath"`
 	AbsPath    string    `json:"absPath,omitempty"`
+	VLogPath   string    `json:"vlogPath,omitempty"`
+	VLogAbs    string    `json:"vlogAbs,omitempty"`
 	Scene      string    `json:"scene,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	Sent       bool      `json:"sent,omitempty"`
@@ -92,6 +95,8 @@ type playMarksState struct {
 	lastThread     *PlayMarksThread
 	lastReplayPath string
 	lastReplayAbs  string
+	lastVLogPath   string
+	lastVLogAbs    string
 	lastPanicRec   *replay.Recording
 
 	tab          PlayInspectorTab
@@ -649,6 +654,23 @@ func (e *Editor) SavePlayRollingReplay() (relPath, absPath string, rec *replay.R
 	relPath = "replays/" + baseName
 	e.playMarks.lastReplayPath = relPath
 	e.playMarks.lastReplayAbs = absPath
+	e.playMarks.lastVLogPath = ""
+	e.playMarks.lastVLogAbs = ""
+	if e.playVLog != nil {
+		if entries, shapes := e.playVLog.Len(); entries > 0 || shapes > 0 {
+			var vbuf bytes.Buffer
+			if err := e.playVLog.WriteJSONL(&vbuf); err != nil {
+				return "", "", nil, fmt.Errorf("editor: encode visual log: %w", err)
+			}
+			vlogRel := ReplayVLogPath(relPath)
+			vlogAbs := ReplayVLogPath(absPath)
+			if err := writeFileAtomic(vlogAbs, vbuf.Bytes()); err != nil {
+				return "", "", nil, fmt.Errorf("editor: write visual log %s: %w", filepath.Base(vlogAbs), err)
+			}
+			e.playMarks.lastVLogPath = vlogRel
+			e.playMarks.lastVLogAbs = vlogAbs
+		}
+	}
 	e.output.mu.Lock()
 	e.output.lastReplayPath = relPath
 	e.output.lastReplayAbs = absPath
@@ -699,6 +721,8 @@ func (e *Editor) AddPlayMark() (PlayMark, error) {
 		TimeLabel:  formatPlayClock(frame, rate),
 		ReplayPath: relPath,
 		AbsPath:    absPath,
+		VLogPath:   e.playMarks.lastVLogPath,
+		VLogAbs:    e.playMarks.lastVLogAbs,
 		Scene:      e.playSceneDisplayName(),
 		CreatedAt:  e.now(),
 	}

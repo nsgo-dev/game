@@ -48,6 +48,7 @@ const (
 	PanelProblems     = "problems"
 	PanelOutput       = "output"
 	PanelProfiler     = "profiler"
+	PanelVisualLog    = "visual_log"
 	PanelAnimation    = "animation"
 	PanelSearch       = "search"
 	PanelStates       = "states"
@@ -77,7 +78,7 @@ func preferredBottomHeight(key string) core.Points {
 	switch key {
 	case PanelStates:
 		return 404
-	case PanelProfiler, PanelNavMesh, PanelRig:
+	case PanelProfiler, PanelVisualLog, PanelNavMesh, PanelRig:
 		return 324
 	case PanelAnimation, PanelTileset, PanelDataTable, PanelLocalization, PanelParticles, PanelMaterial, PanelEnvironment:
 		return 284
@@ -167,6 +168,7 @@ var builtinPanelSpecs = []builtinPanelSpec{
 	{key: PanelProblems, title: "Problems", defaultDock: DockBottom, persistent: true, closable: true},
 	{key: PanelOutput, title: "Output", defaultDock: DockBottom, persistent: false, closable: true},
 	{key: PanelProfiler, title: "Profiler", defaultDock: DockBottom, persistent: false, closable: true},
+	{key: PanelVisualLog, title: "Visual Log", defaultDock: DockBottom, persistent: false, closable: true},
 	{key: PanelSearch, title: "Search", defaultDock: DockBottom, persistent: false, closable: true},
 	{key: PanelAnimation, title: "Animation", defaultDock: DockBottom, persistent: false, closable: true},
 	{key: PanelStates, title: "States", defaultDock: DockBottom, persistent: false, closable: true},
@@ -1611,6 +1613,8 @@ func (e *Editor) setToggleablePanelOpen(key string, open bool) {
 		e.SetOutputPanelOpen(open)
 	case PanelProfiler:
 		e.SetProfilerOpen(open)
+	case PanelVisualLog:
+		e.SetVisualLogOpen(open)
 	case PanelSearch:
 		e.SetSearchOpen(open)
 	case PanelNavMesh:
@@ -1741,6 +1745,9 @@ func (e *Editor) activePluginPanel(key string) (*Plugin, *Panel, bool) {
 }
 
 func (e *Editor) panelTitle(key string) string {
+	if key == PanelVisualLog {
+		return e.T("visualLog.title")
+	}
 	if spec, ok := builtinSpec(key); ok {
 		return spec.title
 	}
@@ -1815,6 +1822,9 @@ func (e *Editor) dockSyncKey() string {
 	if e.LibraryPanelOpen() {
 		mask |= 1 << 19
 	}
+	if e.VisualLogOpen() {
+		mask |= 1 << 20
+	}
 	fmt.Fprintf(&b, "%d:%x:%d", e.dock.rev, mask, int(e.preferredInspectorWidth()))
 	for _, p := range e.activePlugins() {
 		for _, pn := range p.Panels {
@@ -1854,6 +1864,9 @@ func (e *Editor) availablePanels() map[string]bool {
 	}
 	if e.ProfilerOpen() {
 		avail[PanelProfiler] = true
+	}
+	if e.VisualLogOpen() {
+		avail[PanelVisualLog] = true
 	}
 	if e.Project != nil && e.ProjectPath != "" && e.SearchOpen() {
 		avail[PanelSearch] = true

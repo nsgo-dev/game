@@ -1552,6 +1552,8 @@ strings:
   cmd.view3dTop.label: '3D View: Top'
   cmd.viewportOverlays.desc: Open or close the 2D viewport Overlays popover (collision shapes, triggers, connections, patrol paths, navigation, camera bounds, labels)
   cmd.viewportOverlays.label: Viewport Overlays
+  cmd.visualLog.desc: Toggle the Visual Log panel for recorded per-step entity logs and debug shapes
+  cmd.visualLog.label: Visual Log
   codeReview.agentFixingPrefix: Agent is fixing · {status}
   codeReview.allGoConfirmed: All {count} Go files confirmed
   codeReview.applyConfirmedMany: Apply {count} confirmed
@@ -2972,6 +2974,7 @@ strings:
   menu.view2d: 2D View
   menu.view3d: 3D View
   menu.view3dCamera: Look Through Scene Camera
+  menu.visualLog: Visual Log
   mergeConflict.applyYAML: Apply YAML
   mergeConflict.backToEditor: Back to editor
   mergeConflict.cancel: Cancel
@@ -5366,6 +5369,24 @@ strings:
   viewport3d.viewRight: Right
   viewport3d.viewTop: Top
   viewport3d.viewUserOrtho: User · ortho
+  visualLog.allEntities: All entities
+  visualLog.categoriesLabel: CATEGORIES
+  visualLog.categoryAll: All
+  visualLog.close: Close Visual Log
+  visualLog.empty: No visual log entries or shapes at this step.
+  visualLog.emptyRange: No steps recorded
+  visualLog.levelAll: All
+  visualLog.levelError: Error
+  visualLog.levelInfo: Info
+  visualLog.levelWarn: Warn
+  visualLog.searchLabel: Search entities
+  visualLog.searchPlaceholder: Search entities…
+  visualLog.shapesAtStep: '{count} shapes at step {step}'
+  visualLog.stepNext: Next step
+  visualLog.stepPrev: Previous step
+  visualLog.stepRange: Step {step} ({min}–{max})
+  visualLog.title: Visual Log
+  visualLog.viewportPill: Visual Log · Step {step} ({count})
   workspace.dismiss: Dismiss
   workspace.loadingProject: Loading project…
   workspace.loadingShort: Loading…

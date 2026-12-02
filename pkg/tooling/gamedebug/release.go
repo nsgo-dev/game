@@ -184,3 +184,6 @@ func (*ShapeOverlay) DrawBatchBounds(*core.Drawing, *sprite.Batch, core.Color) {
 
 // DrawFighterBoxes is a no-op in release builds.
 func (*ShapeOverlay) DrawFighterBoxes(*core.Drawing, *framedata.Fighter, core.Color, core.Color) {}
+
+// DrawVLogShapes is a no-op in release builds.
+func (*ShapeOverlay) DrawVLogShapes(*core.Drawing, []VLogShape, core.Color) {}

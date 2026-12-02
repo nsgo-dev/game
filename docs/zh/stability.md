@@ -285,6 +285,7 @@
 | `game/pkg/tooling/devstate` | 实验性 | [文件格式](formats.md) |
 | `game/pkg/tooling/dlc` | 实验性 | [assets](assets.md) |
 | `game/pkg/tooling/gamedebug` | 实验性 | [gamedebug](gamedebug.md) |
+| `game/pkg/tooling/gamedebug/categories` | 实验性 | [gamedebug](gamedebug.md) |
 | `game/pkg/tooling/genjob` | 实验性 | [editor](editor.md) |
 | `game/pkg/tooling/genparams` | 实验性 |  |
 | `game/pkg/tooling/godebug` | 实验性 | [editor](editor.md) |

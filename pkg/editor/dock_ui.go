@@ -423,6 +423,8 @@ func renderDockedPanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], key
 		return OutputPanelView(cx, ed, rev)
 	case PanelProfiler:
 		return ProfilerPanelView(cx, ed, rev)
+	case PanelVisualLog:
+		return VisualLogPanelView(cx, ed, rev)
 	case PanelSearch:
 		return SearchPanelView(cx, ed, rev)
 	case PanelAnimation:

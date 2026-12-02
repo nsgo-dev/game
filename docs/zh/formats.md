@@ -4362,7 +4362,7 @@ runs:
 {"type":"shape","step":120,"entity":"enemy-3","kind":"path","points":[[0,0,0],[4,0,2],[6,0,8]]}
 ```
 
-第一行是表头；随后按记录顺序列出所有条目，再列出所有形状。`step` 是记录产生时的固定步，`level` 为 `info`、`warn` 或 `error`，条目带有 `message`、分类快照的 `fields`，或两者都有，`points` 是世界空间中的 `[x, y, z]`。`ReadVLog` 拒绝缺少或无法识别的表头、未知的 `type` 或 `level`，以及未知字段。
+第一行是表头；随后按记录顺序列出所有条目，再列出所有形状。`step` 是记录产生时的固定步，`level` 为 `info`、`warn` 或 `error`，条目带有 `message`、分类快照的 `fields`，或两者都有；形状带有世界空间中的 `points`（`[x, y, z]`）以及可选的 `category`、`radius`、`text` 和 `color` 字段。`ReadVLog` 拒绝缺少或无法识别的表头、未知的 `type` 或 `level`，以及未知字段。
 
 <!-- format: tooling/gamedebug#movie -->
 ### 影片清单

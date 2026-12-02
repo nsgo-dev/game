@@ -70,6 +70,14 @@ type Overlay struct {
 	scenesSig *core.Signal[uint64]
 	aiSig     *core.Signal[uint64]
 	netSig    *core.Signal[uint64]
+	catSig    *core.Signal[uint64]
+
+	categories     []Category
+	pickedEntity   string
+	catTick        uint64
+	lastCatEntity  string
+	lastCatSnaps   []CategorySnapshot
+	threeFingerTap threeFingerTapDetector
 }
 
 // New returns a configured debug overlay.
@@ -78,12 +86,16 @@ func New(opts Options) *Overlay {
 	if monitors == nil {
 		monitors = NewMonitors(FrameHistory)
 	}
-	return &Overlay{
+	o := &Overlay{
 		opts:     opts,
 		shapes:   ShapeOverlay{LineWidth: opts.LineWidth},
 		monitors: monitors,
 		visible:  opts.Visible,
 	}
+	for _, c := range opts.Categories {
+		o.RegisterCategory(c)
+	}
+	return o
 }
 
 // Attach wires the overlay's reactive signals and toggle key onto cx. Calling Attach more than once on the same scope is a no-op; View calls Attach automatically.
@@ -99,6 +111,7 @@ func (o *Overlay) Attach(cx *core.Scope) {
 	o.scenesSig = core.NewSignal(cx, o.scenesTick)
 	o.aiSig = core.NewSignal(cx, o.aiTick)
 	o.netSig = core.NewSignal(cx, o.netTick)
+	o.catSig = core.NewSignal(cx, o.catTick)
 
 	key := strings.ToLower(strings.TrimSpace(o.opts.ToggleKey))
 	if key == "" {
@@ -116,6 +129,7 @@ func (o *Overlay) Attach(cx *core.Scope) {
 			o.scenesSig = nil
 			o.aiSig = nil
 			o.netSig = nil
+			o.catSig = nil
 		}
 	})
 }
@@ -148,6 +162,10 @@ func (o *Overlay) SetVisible(v bool) {
 	}
 	if v && o.opts.Net != nil && o.netSig != nil {
 		copyNetSnapshot(&o.lastNet, o.opts.Net())
+	}
+	if v && len(o.categories) > 0 && o.catSig != nil {
+		o.lastCatEntity = o.currentPickedEntity()
+		o.lastCatSnaps = o.snapshotCategories(o.lastCatEntity)
 	}
 }
 
@@ -314,6 +332,16 @@ func (o *Overlay) RecordFrame(total, update, draw time.Duration) {
 			if o.netSig != nil {
 				o.netSig.Set(o.netTick)
 			}
+		}
+	}
+	if len(o.categories) > 0 && o.catSig != nil {
+		entity := o.currentPickedEntity()
+		snaps := o.snapshotCategories(entity)
+		if entity != o.lastCatEntity || !categorySnapshotsEqual(o.lastCatSnaps, snaps) {
+			o.lastCatEntity = entity
+			o.lastCatSnaps = snaps
+			o.catTick++
+			o.catSig.Set(o.catTick)
 		}
 	}
 }
@@ -748,6 +776,7 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 				telemetry = append(telemetry, o.soundSummaryView())
 			}
 			telemetry = append(telemetry, o.aiInspectorView())
+			telemetry = append(telemetry, o.gameplayDebuggerView())
 			telemetry = append(telemetry, o.netInspectorView())
 			telemetry = append(telemetry, o.sceneInspectorView())
 			children = append(children, core.View{
@@ -761,7 +790,10 @@ func (o *Overlay) View(cx *core.Scope) core.Node {
 				TestID:        "debug-overlay",
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         overlayPanelStyle,
-				Children:      children,
+				OnTouch: func(ev core.TouchEvent) {
+					o.HandleTouch(ev)
+				},
+				Children: children,
 			}
 			if o.opts.Console == nil {
 				return hud

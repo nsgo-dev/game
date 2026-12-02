@@ -47,6 +47,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/scenemodel"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
 	"github.com/nsgo-dev/nsgo/core"
@@ -714,6 +715,8 @@ type Editor struct {
 	playPrevSeed       uint64
 	playHasPrevSeed    bool
 	playMarks          playMarksState
+	playVLog           *gamedebug.VLog
+	visualLog          visualLogState
 	physicsLayers      *sceneformat.PhysicsLayerTable
 
 	// projectSaved is Project's encoding when it was opened or last saved, which ProjectDirty compares against.

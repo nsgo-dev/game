@@ -200,6 +200,8 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `game_vlog_read` | `entity` (opt stable id), `category` (opt), `from` (opt inclusive step, default `0`), `to` (opt inclusive step, `0` = no bound) | `configured`, the filters echoed, and the bounded `gamedebug` visual-log `entries` and debug `shapes` in the step range; `configured: false` when no `Config.VLog` or `Config.VLogFunc` log is set |
+| `visual_log_query` (editor MCP) | `file` (opt rel `.jsonl`), `entity`, `search`, `category`, `level` (`info`/`warn`/`error`), `from_step`, `to_step` | Queries the editor Visual Log panel (optionally loading a `.vlog.jsonl` file first), returning step bounds, entities, categories, entries, and shapes |
+| `visual_log_scrub` (editor MCP) | `step` (req), `entity`, `category`, `level`, `open` (opt, default `true`), `includeImage` (opt) | Scrubs the editor Visual Log panel to `step` so recorded shapes redraw over the paused viewport, returning matching entries, shapes, and optional viewport PNG |
 
 ### 12. 3D scene and game UI inspection (`pkg/mcp/mcp3d`, `pkg/mcp/mcpui`)
 

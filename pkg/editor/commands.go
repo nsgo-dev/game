@@ -110,6 +110,7 @@ const (
 	CmdExport                 = "project.export"
 	CmdBuildRelease           = "project.buildRelease"
 	CmdProfiler               = "project.profiler"
+	CmdVisualLog              = "project.visualLog"
 	CmdOutputPanel            = "view.output"
 	CmdProblemsPanel          = "view.problems"
 	CmdSearchPanel            = "view.search"
@@ -2085,6 +2086,18 @@ func (e *Editor) initBuiltinCommands() {
 			},
 		},
 		{
+			ID:          CmdVisualLog,
+			Label:       "Visual Log",
+			Description: "Toggle the Visual Log panel for recorded per-step entity logs and debug shapes",
+			Category:    "Project",
+			Keywords:    []string{"visual", "vlog", "log", "debugger", "gameplay", "shapes", "timeline", "scrub", "panel"},
+			Checked:     func() bool { return e.VisualLogOpen() },
+			Run: func() error {
+				e.SetVisualLogOpen(!e.VisualLogOpen())
+				return nil
+			},
+		},
+		{
 			ID:          CmdCheckProblems,
 			Label:       "Check Problems",
 			Description: "Re-run asset and project validation checks",
@@ -2964,6 +2977,7 @@ var builtinCommandKeys = map[string][3]string{
 	CmdExport:                    {"cmd.export.label", "cmd.export.desc", "cmd.category.project"},
 	CmdBuildRelease:              {"cmd.buildRelease.label", "cmd.buildRelease.desc", "cmd.category.project"},
 	CmdProfiler:                  {"cmd.profiler.label", "cmd.profiler.desc", "cmd.category.project"},
+	CmdVisualLog:                 {"cmd.visualLog.label", "cmd.visualLog.desc", "cmd.category.project"},
 	CmdCheckProblems:             {"cmd.checkProblems.label", "cmd.checkProblems.desc", "cmd.category.project"},
 	CmdFindUsages:                {"cmd.findUsages.label", "cmd.findUsages.desc", "cmd.category.project"},
 	CmdPlaytestReport:            {"cmd.playtestReport.label", "cmd.playtestReport.desc", "cmd.category.project"},

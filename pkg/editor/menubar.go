@@ -336,6 +336,7 @@ func (e *Editor) ApplicationMenu() []desktop.MenuItem {
 		cmdItem(CmdLocalization, e.T("menu.localization"), false),
 		cmdItem(CmdHUDLayout, e.T("menu.hudLayout"), false),
 		cmdItem(CmdProfiler, e.T("menu.profiler"), false),
+		cmdItem(CmdVisualLog, e.T("menu.visualLog"), false),
 		cmdItem(CmdParticleEditor, e.T("menu.particleEditor"), false),
 		cmdItem(CmdMaterialEditor, e.T("menu.materialEditor"), false),
 		cmdItem(CmdTerrainEditor, e.T("menu.terrainEditor"), false),
@@ -398,7 +399,7 @@ func (e *Editor) bindApplicationMenu(cx *core.Scope, rev *core.Signal[uint64]) {
 			}
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s|%v|%s|%v|%d|%v|%v|%v|%v|%v|%v|%v|%v|%v|%s|%v|%v|%v|%v|%v|%v|%d|%v|%v|%v|%d|%d|%d|%d|%d|%d|%s|%s|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%d|%d|%v|%v|%v|%d|%s|%v|%v|%v|%s|%v|%v|%d|%v|%s|%d|%v|%s|%v|%v|%v|%v|%v|%d|%d|%v|%v|%v|%v|%v|%v|%v",
+		fmt.Fprintf(&b, "%s|%v|%s|%v|%d|%v|%v|%v|%v|%v|%v|%v|%v|%v|%s|%v|%v|%v|%v|%v|%v|%d|%v|%v|%v|%d|%d|%d|%d|%d|%d|%s|%s|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%v|%d|%d|%v|%v|%v|%d|%s|%v|%v|%v|%s|%v|%v|%d|%v|%s|%d|%v|%s|%v|%v|%v|%v|%v|%d|%d|%v|%v|%v|%v|%v|%v|%v",
 			e.ResolvedLanguage(),
 			e.SettingsOpen(),
 			e.SettingsPage(),
@@ -441,6 +442,7 @@ func (e *Editor) bindApplicationMenu(cx *core.Scope, rev *core.Signal[uint64]) {
 			e.MaterialOpen(),
 			e.ExportPanelOpen(),
 			e.ProfilerOpen(),
+			e.VisualLogOpen(),
 			e.ShowLightingPreview,
 			e.ShowNavMesh2D,
 			e.ShowNavMesh3D,

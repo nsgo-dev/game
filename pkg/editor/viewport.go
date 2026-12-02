@@ -552,6 +552,7 @@ func (e *Editor) DrawViewport(d *core.Drawing, size core.Size) {
 	}
 	e.drawPhysicsDebug2D(d, scene)
 	e.drawRemotePickedOverlay(d)
+	e.drawVisualLogOverlay2D(d)
 	if e.playing {
 		if e.drawOverlayOverride != nil {
 			e.drawViewportOverlays(d, scene)

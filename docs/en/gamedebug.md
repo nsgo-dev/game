@@ -234,6 +234,36 @@ overlay.DrawSteering(d, gamedebug.SteeringDebug{
 
 All AI panel views and steering draw helpers compile to zero-cost no-ops under `-tags release`, so none of the inspection UI or drawing code is linked into release binaries.
 
+## Gameplay debugger and categories
+
+Register per-system `gamedebug.Category` providers on an `*Overlay` (via `Options.Categories` or `overlay.RegisterCategory`) to inspect the currently picked entity live inside the overlay panel and optionally draw world-space overlays via `gamedebug.CategoryDrawer`:
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
+	"github.com/nsgo-dev/game/pkg/tooling/gamedebug/categories"
+)
+
+overlay := gamedebug.New(gamedebug.Options{
+	VLog: vlog,
+	PickedEntity: func() string { return pickedID },
+	Categories: []gamedebug.Category{
+		categories.Ability(lookupCaster),
+		categories.Stats(lookupSheet),
+		categories.Perception(lookupPerception),
+		categories.NavAgent(lookupNavAgent),
+	},
+})
+
+// On touch devices, WrapView listens for a three-finger tap to toggle the overlay
+// (or call overlay.HandleTouch(ev) from your own OnTouch handler).
+return overlay.WrapView(cx, gameCanvas)
+```
+
+- **Built-in categories (`pkg/tooling/gamedebug/categories`)**: `Ability` (`*ability.Caster`), `Stats` (`*stats.Sheet`), `Perception` (`*ai.Perception`, also draws sight cones, hearing circles and memories), `Perception3D` (`*perception3d.Perception`), `NavAgent` (`*pathfind.NavAgent`, also draws paths, body radius, velocity and target reticle), and `NavAgent3D` (`*pathfind3d.NavAgent`). Keeping them in a separate subpackage prevents `pkg/tooling/gamedebug` from pulling ability, stats or navigation packages into games that do not use them.
+- **Custom categories**: implement `gamedebug.Category` (`Name() string`, `Snapshot(entity string) []Field`) and optionally `gamedebug.CategoryDrawer` (`Draw(entity string, d *core.Drawing)`), then call `overlay.RegisterCategory(cat)` and `overlay.DrawCategories(d)` inside your world canvas draw callback.
+- **Opening on touch devices**: wrap your game view with `overlay.WrapView(cx, child)` (or forward touch events to `overlay.HandleTouch(ev)`) so a clean three-finger tap opens and closes the overlay in addition to `ToggleKey` (`F3`).
+
 ## Visual log
 
 A `*VLog` keeps a history of what gameplay systems decided, so the reason an enemy took a path several seconds ago is still there after the frame that drew it. Every record carries the fixed step it was made at and the entity it is about:
@@ -241,16 +271,22 @@ A `*VLog` keeps a history of what gameplay systems decided, so the reason an ene
 ```go
 vlog := gamedebug.NewVLog(4096) // entries and shapes kept; the oldest is dropped once full
 
-vlog.Log(step, "enemy-3", "ai", gamedebug.VLogWarn, "path blocked, repathing")
-vlog.Shape(step, "enemy-3", "path", [][3]float32{{0, 0, 0}, {4, 0, 2}, {6, 0, 8}})
+vlog.Logf(step, "enemy-3", "ai", gamedebug.VLogWarn, "path blocked, attempt %d", attempt)
+vlog.Line(step, "enemy-3", a, b)
+vlog.Arrow(step, "enemy-3", from, to)
+vlog.Circle(step, "enemy-3", center, radius)
+vlog.Box(step, "enemy-3", minPt, maxPt)
+vlog.Path(step, "enemy-3", [][3]float32{{0, 0, 0}, {4, 0, 2}, {6, 0, 8}})
+vlog.Text(step, "enemy-3", pos, "blocked")
 vlog.Snapshot(step, "enemy-3", statsCategory) // any gamedebug.Category
 ```
 
 - **`Category`** is the interface a system implements to describe one entity: `Name()` and `Snapshot(entity) []Field`. `Snapshot` records the fields as an `info` entry under the category's name.
-- **`Entries(entity, category, from, to)`** and **`Shapes(entity, from, to)`** return records in recorded order; an empty entity or category matches any, and `to == 0` means no upper bound. When the log is attached to `mcp.Config.VLog`, the `game_vlog_read` tool exposes the same entity and step filters for an editor or remote agent to scrub the timeline without changing game state.
-- **`WriteJSONL(w)`** saves the log as JSON Lines: a header `{"format":"gamedebug.vlog","version":1}`, then one `{"type":"entry",...}` line per entry and one `{"type":"shape",...}` line per shape. The output is deterministic, so saving a log read back from a file gives the same bytes. **`ReadVLog(r)`** reads it back and refuses a missing or unknown header, an unknown record type or level, and unknown fields.
+- **Queries and drawing**: `Entries(entity, category, from, to)`, `FilterEntries(entity, category, level, from, to)`, `Shapes(entity, from, to)`, `Entities()`, `Categories()`, and `StepRange()` return records in recorded order; an empty filter matches any, and `to == 0` means no upper bound. `ShapeOverlay.DrawVLogShapes` and `Overlay.DrawVLog` render recorded shapes into a `*core.Drawing`.
+- **JSON Lines save/load**: `WriteJSONL(w)` saves the log as deterministic JSON Lines with header `{"format":"gamedebug.vlog","version":1}`, followed by `{"type":"entry",...}` and `{"type":"shape",...}` records (with optional `category`, `radius`, `text`, and `color` shape fields). `ReadVLog(r)` and `VLog.LoadJSONL(r)` read it back and refuse a missing or unknown header, an unknown record type or level, and unknown fields.
+- **Editor Visual Log panel and rolling replay**: Play mode's rolling replay (`SavePlayRollingReplay` / `AddPlayMark`) automatically saves a companion `<scene>-<frame>.vlog.jsonl` beside `<scene>-<frame>.replay.yaml` whenever `Editor.PlayVLog()` has recorded entries or shapes. Open the docked **Visual Log** panel (`CmdVisualLog`) to search entities, filter by category and level, and scrub the step timeline backward and forward to redraw each step's recorded shapes over the paused viewport. When connected over MCP, `game_vlog_read` reads live game logs and the editor MCP tools `visual_log_query` and `visual_log_scrub` query and scrub the panel.
 
-A `VLog` is safe for concurrent use. Under `-tags release` every `VLog` method is a no-op, `Snapshot` does not call the category, and `ReadVLog` returns an error. The overlay does not draw the log or show categories yet.
+A `VLog` is safe for concurrent use. Under `-tags release` every `VLog`, `categories`, and gameplay debugger method compiles to a zero-cost no-op, `Snapshot` does not call the category, `ReadVLog` and `LoadJSONL` return an error, and release binaries link no visual-log or overlay code.
 
 ## Stripping debug code in release builds
 

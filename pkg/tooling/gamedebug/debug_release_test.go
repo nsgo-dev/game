@@ -329,9 +329,26 @@ func TestReleaseBuildIsDisabledZeroCostStub(t *testing.T) {
 	monitors.Reset()
 
 	// Overlay accessors in release build.
-	if dbg.Console() == nil || dbg.Profiler() == nil || dbg.Monitors() == nil || dbg.Memory() == nil || dbg.GC() == nil {
+	if dbg.Console() == nil || dbg.Profiler() == nil || dbg.Monitors() == nil || dbg.Memory() == nil || dbg.GC() == nil || dbg.VLog() == nil {
 		t.Fatal("Overlay release accessors returned nil")
 	}
+	// Gameplay debugger & touch toggle release stubs.
+	if dbg.HandleTouch(core.TouchEvent{Phase: core.TouchEnd}) {
+		t.Fatal("HandleTouch returned true in release build")
+	}
+	child := core.View{TestID: "child"}
+	if got, ok := dbg.WrapView(nil, child).(core.View); !ok || got.TestID != child.TestID {
+		t.Fatal("WrapView wrapped child in release build")
+	}
+	dbg.RegisterCategory(nil)
+	if dbg.UnregisterCategory("x") || dbg.Categories() != nil || dbg.PickedEntity() != "" || dbg.CategorySnapshots() != nil {
+		t.Fatal("gameplay debugger category stubs returned non-empty state in release build")
+	}
+	dbg.SetPickedEntity("enemy")
+	dbg.RefreshCategories()
+	dbg.DrawCategories(nil)
+	dbg.DrawVLog(nil, "enemy", 1, core.RGB(0x38BDF8))
+	shapes.DrawVLogShapes(nil, nil, core.RGB(0x38BDF8))
 
 	// Panic recorder release stubs.
 	if rec := gamedebug.RecordPanic("boom", []byte("stack"), "ctx"); rec != (gamedebug.PanicRecord{}) {
@@ -400,6 +417,11 @@ func TestReleaseBuildLinksNoOverlayCode(t *testing.T) {
 		"game/pkg/tooling/gamedebug.resolveSteeringColors",
 		"game/pkg/tooling/gamedebug.overlayPanelStyle",
 		"game/pkg/tooling/gamedebug.(*Overlay).sceneInspectorView",
+		"game/pkg/tooling/gamedebug.(*Overlay).gameplayDebuggerView",
+		"game/pkg/tooling/gamedebug.(*threeFingerTapDetector).handle",
+		"game/pkg/tooling/gamedebug.drawVLogShape",
+		"game/pkg/tooling/gamedebug.decodeStrict",
+		"game/pkg/tooling/gamedebug.(*VLog).addEntry",
 		"game/pkg/tooling/gamedebug.summarizePprof",
 		"github.com/google/pprof/profile.ParseData",
 	} {
