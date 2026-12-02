@@ -31,7 +31,7 @@ func IsAssetPath(p string) bool {
 		return true
 	}
 	switch strings.ToLower(path.Ext(lower)) {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".aseprite", ".ase",
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".aseprite", ".ase", ".ktx2",
 		".tsj",
 		".wav", ".ogg", ".mp3", ".flac", ".m4a", ".aac", ".opus",
 		".ttf", ".otf", ".woff", ".woff2",

@@ -1047,11 +1047,7 @@ func (r *Renderer) uploadMaterials(cx *core.Scope, label string, retained bool) 
 		return fmt.Errorf("scenemodel: white texture: %w", err)
 	}
 	r.textures = append(r.textures, r.white)
-	type uploadedTex struct {
-		tex     *render3d.GPUTexture
-		sampler render3d.SamplerOptions
-	}
-	uploaded := make(map[*Texture]uploadedTex)
+	uploaded := make(map[*Texture]*render3d.GPUTexture)
 	samplers := make(map[render3d.SamplerOptions]*render3d.GPUSampler)
 	sampler := func(o render3d.SamplerOptions) (*render3d.GPUSampler, error) {
 		o.Retained = retained
@@ -1082,14 +1078,10 @@ func (r *Renderer) uploadMaterials(cx *core.Scope, label string, retained bool) 
 			}
 			tex, samp := r.white, defaultSampler
 			if t := p.Material.BaseColorTexture; t != nil {
-				ut, ok := uploaded[t]
+				gt, ok := uploaded[t]
 				if !ok {
-					var (
-						gt       *render3d.GPUTexture
-						sampOpts render3d.SamplerOptions
-					)
 					if t.KTX2 != nil && len(t.KTX2.Bytes) > 0 {
-						gt, sampOpts, err = render3d.LoadKTX2(cx, dev, t.KTX2.Bytes, render3d.KTX2Upload{
+						gt, _, err = render3d.LoadKTX2(cx, dev, t.KTX2.Bytes, render3d.KTX2Upload{
 							Label:      label + " " + t.Name,
 							Retained:   retained,
 							Sampler:    t.Sampler,
@@ -1102,19 +1094,17 @@ func (r *Renderer) uploadMaterials(cx *core.Scope, label string, retained bool) 
 							Mipmaps:  t.Mipmaps,
 							Retained: retained,
 						})
-						sampOpts = t.Sampler
 					}
 					if err != nil {
 						return fmt.Errorf("scenemodel: object %q texture %s: %w", d.Object, t.Name, err)
 					}
-					ut = uploadedTex{tex: gt, sampler: sampOpts}
-					uploaded[t] = ut
+					uploaded[t] = gt
 					r.textures = append(r.textures, gt)
 				}
-				if samp, err = sampler(ut.sampler); err != nil {
+				if samp, err = sampler(t.Sampler); err != nil {
 					return fmt.Errorf("scenemodel: object %q texture %s sampler: %w", d.Object, t.Name, err)
 				}
-				tex = ut.tex
+				tex = gt
 			}
 			bg, err := render3d.BindTexture(cx, dev, r.texLayout, tex, samp)
 			if err != nil {

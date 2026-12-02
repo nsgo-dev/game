@@ -943,7 +943,7 @@ func isGLTFImageKTX2(img gltf.Image) bool {
 		return true
 	}
 	uri := strings.ToLower(img.URI)
-	if strings.HasPrefix(uri, "data:image/ktx2;") {
+	if strings.HasPrefix(uri, "data:image/ktx2;") || strings.HasPrefix(uri, "data:image/ktx2,") {
 		return true
 	}
 	if q := strings.IndexByte(uri, '?'); q >= 0 {

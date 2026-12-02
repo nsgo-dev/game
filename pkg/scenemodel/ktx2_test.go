@@ -515,6 +515,91 @@ func TestBuildKTX2MaterialAndGLTFBasisU(t *testing.T) {
 	}
 }
 
+func TestMaterialExplicitFilterOverridesKTX2Filter(t *testing.T) {
+	// KTX2 declares game.filter=linear; material explicitly asks for filter: nearest.
+	checker := ktx2CheckerImage(4, color.NRGBA{R: 255, G: 0, B: 0, A: 255}, color.NRGBA{R: 0, G: 0, B: 255, A: 255})
+	linearKTX2 := encodeTestKTX2(t, checker, ktx2.FormatRGBA8, true, false, "linear")
+	nearestKTX2 := encodeTestKTX2(t, checker, ktx2.FormatRGBA8, true, false, "nearest")
+
+	fsys := fstest.MapFS{
+		"textures/linear.ktx2":          {Data: linearKTX2},
+		"textures/nearest.ktx2":         {Data: nearestKTX2},
+		"materials/explicit_near.yaml":  {Data: []byte("type: material\nversion: 1\ntexture: textures/linear.ktx2\nfilter: nearest\n")},
+		"materials/explicit_lin.yaml":   {Data: []byte("type: material\nversion: 1\ntexture: textures/nearest.ktx2\nfilter: linear\n")},
+		"materials/inherit_linear.yaml": {Data: []byte("type: material\nversion: 1\ntexture: textures/linear.ktx2\n")},
+	}
+	assets := scenemodel.NewAssets(fsys)
+	buildMat := func(matPath string) *scenemodel.Built {
+		t.Helper()
+		doc := &sceneformat.SceneDoc{
+			Version: sceneformat.CurrentVersion,
+			Layers: []sceneformat.LayerDoc{{
+				Name:    "l",
+				Objects: []sceneformat.ObjectDoc{{ID: "o", Mesh: sceneformat.MeshPlane, Material: matPath, ScaleX: sceneformat.Float32(4), ScaleZ: sceneformat.Float32(4)}},
+			}},
+		}
+		b, err := scenemodel.Build(doc, scene3d.NewScene().Root(), assets)
+		if err != nil {
+			t.Fatalf("Build(%s): %v", matPath, err)
+		}
+		return b
+	}
+
+	builtNear := buildMat("materials/explicit_near.yaml")
+	nearTex := builtNear.Drawables[0].Parts[0].Material.BaseColorTexture
+	if nearTex.Sampler.MagFilter != gpu.FilterNearest || nearTex.Sampler.MinFilter != gpu.FilterNearest {
+		t.Fatalf("explicit filter: nearest over game.filter=linear got %+v, want FilterNearest", nearTex.Sampler)
+	}
+
+	builtLin := buildMat("materials/explicit_lin.yaml")
+	linTex := builtLin.Drawables[0].Parts[0].Material.BaseColorTexture
+	if linTex.Sampler.MagFilter != gpu.FilterLinear || linTex.Sampler.MinFilter != gpu.FilterLinear {
+		t.Fatalf("explicit filter: linear over game.filter=nearest got %+v, want FilterLinear", linTex.Sampler)
+	}
+
+	builtInherit := buildMat("materials/inherit_linear.yaml")
+	renderPixels := func(built *scenemodel.Built) []byte {
+		t.Helper()
+		sr := gpu.NewSoftwareRenderer(32, 32, gpu.FormatDepth24Plus)
+		defer sr.Close()
+		dev := sr.Device()
+		r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{
+			Label:       "filter-override",
+			DepthFormat: gpu.FormatDepth24Plus,
+		})
+		if err != nil {
+			t.Fatalf("NewRenderer: %v", err)
+		}
+		defer r.Close()
+		cam := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 2.2, Z: 0.01}, math3d.DegToRad(45), 1, 0.1, 20)
+		cam.LookAt(math3d.Vec3Zero(), math3d.Vec3Up())
+		r.SetViewport(32, 32)
+		if _, err := r.Prepare(cam, levelLights); err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		enc := dev.BeginEncoder()
+		pass := enc.BeginRenderPass(gpu.RenderPassDesc{
+			ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore, ClearColor: core.RGB(clearHex)}},
+			DepthStencil:     &gpu.DepthStencilAttachment{DepthLoadOp: gpu.LoadClear, DepthStoreOp: gpu.StoreDiscard, ClearDepth: 1},
+		})
+		r.Draw(pass)
+		pass.End()
+		dev.Submit(enc.Finish())
+		sr.WaitIdle()
+		if err := sr.LastError(); err != nil {
+			t.Fatalf("software renderer: %v", err)
+		}
+		return append([]byte(nil), sr.Image().Pix...)
+	}
+
+	// Renderer must preserve explicit nearest filtering (distinct from inherited linear filtering).
+	pxNear := renderPixels(builtNear)
+	pxInherit := renderPixels(builtInherit)
+	if bytes.Equal(pxNear, pxInherit) {
+		t.Fatal("Renderer rendered identical pixels for explicit filter: nearest and inherited game.filter=linear; explicit material filter was overwritten")
+	}
+}
+
 func TestBuildAndRendererRefuseCorruptOrTruncatedKTX2(t *testing.T) {
 	good := encodeTestKTX2(t, ktx2CheckerImage(8, color.NRGBA{R: 255, A: 255}, color.NRGBA{B: 255, A: 255}), ktx2.FormatUASTC, true, true, "")
 

@@ -101,6 +101,11 @@ func (b *Builder) model(t project.ModelTarget) (prepared, error) {
 				return prepared{}, err
 			}
 			if im != nil {
+				if b.readers[path.Clean(rel)]&readByAtlas == 0 {
+					if err := rejectAtlasImageSettings(rel, im, "a model target encodes the whole image"); err != nil {
+						return prepared{}, err
+					}
+				}
 				if im.Format != "" {
 					if err := project.ValidateModelTextureFormat(im.Format); err != nil {
 						return prepared{}, fmt.Errorf("%s: model texture %s (KHR_texture_basisu): %w", importsettings.Path(rel), rel, err)
@@ -501,19 +506,25 @@ func packGLB(data []byte, files map[string][]byte, s modelSettings, imgSettings 
 	if len(ktx2Images) > 0 {
 		usedBasis := false
 		for _, tex := range objects(doc["textures"]) {
+			exts, _ := tex["extensions"].(map[string]any)
+			_, hasBasis := exts["KHR_texture_basisu"]
+			if hasBasis {
+				usedBasis = true
+			}
 			src, err := intField(tex, "source", -1)
 			if err != nil {
 				continue
 			}
 			if src >= 0 && ktx2Images[src] {
-				exts, _ := tex["extensions"].(map[string]any)
-				if exts == nil {
-					exts = map[string]any{}
-					tex["extensions"] = exts
+				if !hasBasis {
+					if exts == nil {
+						exts = map[string]any{}
+						tex["extensions"] = exts
+					}
+					exts["KHR_texture_basisu"] = map[string]any{"source": json.Number(fmt.Sprint(src))}
+					usedBasis = true
 				}
-				exts["KHR_texture_basisu"] = map[string]any{"source": json.Number(fmt.Sprint(src))}
 				delete(tex, "source")
-				usedBasis = true
 			}
 		}
 		if usedBasis {

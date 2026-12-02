@@ -3,6 +3,8 @@ package assetbuild_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -211,4 +213,181 @@ func TestModelTargetTextureFormatUASTCPacksKHRTextureBasisU(t *testing.T) {
 	if _, err := b.Build(context.Background(), assets); err == nil || !strings.Contains(err.Error(), "KHR_texture_basisu") {
 		t.Fatalf("Build with bc7 image sidecar = %v, want error naming KHR_texture_basisu", err)
 	}
+}
+
+func TestModelTargetTextureFormatDataURIEmbeddedGLBAndOptionalBasisU(t *testing.T) {
+	pngBytes := solidTestPNG(t, 8, 8, color.NRGBA{R: 200, G: 80, B: 40, A: 255})
+	existingKTX2, err := ktx2.Encode(image.NewNRGBA(image.Rect(0, 0, 8, 8)), ktx2.Options{
+		Format:           ktx2.FormatUASTC,
+		SRGB:             true,
+		Mipmaps:          false,
+		Supercompression: ktx2.SupercompressionZLIB,
+		KVD:              map[string]string{render3d.KTX2FilterKey: "nearest"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeTriBin := func() []byte {
+		bin := make([]byte, 3*12+3*8)
+		binary.LittleEndian.PutUint32(bin[12:16], 0x3f800000)
+		binary.LittleEndian.PutUint32(bin[28:32], 0x3f800000)
+		return bin
+	}
+
+	t.Run("data URI PNG converts to UASTC via model sidecar", func(t *testing.T) {
+		dir := t.TempDir()
+		bin := makeTriBin()
+		dataURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+		docObj := map[string]any{
+			"asset":       map[string]any{"version": "2.0"},
+			"scene":       0,
+			"scenes":      []any{map[string]any{"nodes": []int{0}}},
+			"nodes":       []any{map[string]any{"mesh": 0}},
+			"meshes":      []any{map[string]any{"primitives": []any{map[string]any{"attributes": map[string]any{"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}}}},
+			"materials":   []any{map[string]any{"pbrMetallicRoughness": map[string]any{"baseColorTexture": map[string]any{"index": 0}}}},
+			"textures":    []any{map[string]any{"source": 0}},
+			"images":      []any{map[string]any{"uri": dataURI}},
+			"accessors":   []any{map[string]any{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": []float32{0, 0, 0}, "max": []float32{1, 1, 0}}, map[string]any{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}},
+			"bufferViews": []any{map[string]any{"buffer": 0, "byteOffset": 0, "byteLength": 36}, map[string]any{"buffer": 0, "byteOffset": 36, "byteLength": 24}},
+			"buffers":     []any{map[string]any{"uri": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(bin), "byteLength": len(bin)}},
+		}
+		js, _ := json.Marshal(docObj)
+		if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "src", "tri.gltf"), js, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "src", "tri.gltf.import.yaml"), []byte("version: 1\nmodel:\n  textureFormat: uastc\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b := &assetbuild.Builder{Root: dir, Version: "test"}
+		if _, err := b.Build(context.Background(), &project.Assets{
+			Models: []project.ModelTarget{{In: "src/tri.gltf", Out: "gen/tri.glb"}},
+		}); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		glb, err := os.ReadFile(filepath.Join(dir, "gen", "tri.glb"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := gltf.Load(glb, nil)
+		if err != nil {
+			t.Fatalf("gltf.Load: %v", err)
+		}
+		if doc.Textures[0].BasisSource != 0 || doc.Textures[0].Source != -1 {
+			t.Fatalf("texture = %+v, want BasisSource=0 Source=-1", doc.Textures[0])
+		}
+		raw, err := doc.ImageKTX2(0)
+		if err != nil {
+			t.Fatalf("ImageKTX2(0): %v", err)
+		}
+		dec, err := ktx2.Decode(raw)
+		if err != nil || dec.Format != ktx2.FormatUASTC || !dec.SRGB {
+			t.Fatalf("decoded = %+v, err=%v; want UASTC sRGB", dec, err)
+		}
+	})
+
+	t.Run("GLB embedded PNG converts and optional KHR_texture_basisu preserves existing KTX2 source", func(t *testing.T) {
+		dir := t.TempDir()
+		bin := makeTriBin()
+		for len(bin)%4 != 0 {
+			bin = append(bin, 0)
+		}
+		pngOff := len(bin)
+		bin = append(bin, pngBytes...)
+		for len(bin)%4 != 0 {
+			bin = append(bin, 0)
+		}
+		ktxOff := len(bin)
+		bin = append(bin, existingKTX2...)
+		for len(bin)%4 != 0 {
+			bin = append(bin, 0)
+		}
+		docObj := map[string]any{
+			"asset":          map[string]any{"version": "2.0"},
+			"extensionsUsed": []string{"KHR_texture_basisu"},
+			"scene":          0,
+			"scenes":         []any{map[string]any{"nodes": []int{0}}},
+			"nodes":          []any{map[string]any{"mesh": 0}},
+			"meshes":         []any{map[string]any{"primitives": []any{map[string]any{"attributes": map[string]any{"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}}}},
+			"materials": []any{map[string]any{
+				"pbrMetallicRoughness": map[string]any{"baseColorTexture": map[string]any{"index": 0}},
+				"normalTexture":        map[string]any{"index": 1},
+			}},
+			"textures": []any{
+				// Texture 0 has optional KHR_texture_basisu pointing to image 1 (existing KTX2) plus PNG fallback 0.
+				map[string]any{"source": 0, "extensions": map[string]any{"KHR_texture_basisu": map[string]any{"source": 1}}},
+				// Texture 1 uses only embedded PNG image 0.
+				map[string]any{"source": 0},
+			},
+			"images": []any{
+				map[string]any{"bufferView": 2, "mimeType": "image/png"},
+				map[string]any{"bufferView": 3, "mimeType": "image/ktx2"},
+			},
+			"accessors": []any{
+				map[string]any{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": []float32{0, 0, 0}, "max": []float32{1, 1, 0}},
+				map[string]any{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
+			},
+			"bufferViews": []any{
+				map[string]any{"buffer": 0, "byteOffset": 0, "byteLength": 36},
+				map[string]any{"buffer": 0, "byteOffset": 36, "byteLength": 24},
+				map[string]any{"buffer": 0, "byteOffset": pngOff, "byteLength": len(pngBytes)},
+				map[string]any{"buffer": 0, "byteOffset": ktxOff, "byteLength": len(existingKTX2)},
+			},
+			"buffers": []any{map[string]any{"byteLength": len(bin)}},
+		}
+		js, _ := json.Marshal(docObj)
+		for len(js)%4 != 0 {
+			js = append(js, ' ')
+		}
+		total := 12 + 8 + len(js) + 8 + len(bin)
+		glbIn := make([]byte, 0, total)
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, 0x46546C67)
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, 2)
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, uint32(total))
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, uint32(len(js)))
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, 0x4E4F534A)
+		glbIn = append(glbIn, js...)
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, uint32(len(bin)))
+		glbIn = binary.LittleEndian.AppendUint32(glbIn, 0x004E4942)
+		glbIn = append(glbIn, bin...)
+
+		if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "src", "in.glb"), glbIn, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b := &assetbuild.Builder{Root: dir, Version: "test"}
+		if _, err := b.Build(context.Background(), &project.Assets{
+			Models: []project.ModelTarget{{In: "src/in.glb", Out: "gen/out.glb", TextureFormat: "uastc"}},
+		}); err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		glbOut, err := os.ReadFile(filepath.Join(dir, "gen", "out.glb"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := gltf.Load(glbOut, nil)
+		if err != nil {
+			t.Fatalf("gltf.Load: %v", err)
+		}
+		// Texture 0 must keep its original KTX2 BasisSource=1 (not overwrite with converted PNG 0) and drop core source.
+		if doc.Textures[0].BasisSource != 1 || doc.Textures[0].Source != -1 {
+			t.Fatalf("texture[0] = %+v, want BasisSource=1 Source=-1", doc.Textures[0])
+		}
+		// Texture 1 must now reference converted image 0 via KHR_texture_basisu.
+		if doc.Textures[1].BasisSource != 0 || doc.Textures[1].Source != -1 {
+			t.Fatalf("texture[1] = %+v, want BasisSource=0 Source=-1", doc.Textures[1])
+		}
+		raw1, err := doc.ImageKTX2(1)
+		if err != nil || !bytes.Equal(raw1, existingKTX2) {
+			t.Fatalf("existing KTX2 image[1] was modified or unreadable: err=%v", err)
+		}
+		if _, err := doc.ImageKTX2(0); err != nil {
+			t.Fatalf("embedded PNG image[0] was not converted to KTX2: %v", err)
+		}
+	})
 }

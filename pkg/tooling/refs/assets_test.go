@@ -2,6 +2,7 @@ package refs_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -244,5 +245,67 @@ entry: ./mod.tsx
 	wantMissing := []string{"maps/missing_tiles.tsx"}
 	if !slices.Equal(gotMissing, wantMissing) {
 		t.Fatalf("MissingAssets() = %v, want %v", gotMissing, wantMissing)
+	}
+}
+
+func TestMaterialTextureMapsKTX2ScanAndMove(t *testing.T) {
+	if !refs.IsAssetPath("textures/albedo.ktx2") {
+		t.Fatal("IsAssetPath(textures/albedo.ktx2) = false, want true")
+	}
+	matYAML := `type: material
+version: 1
+texture: textures/albedo.ktx2
+normalMap:
+  texture: textures/normal.ktx2
+  scale: 0.8
+ormMap: textures/orm.ktx2
+metallicMap: textures/metallic.ktx2
+roughnessMap: textures/roughness.ktx2
+emissiveMap:
+  texture: textures/emissive.ktx2
+  strength: 1.5
+`
+	fsys := fstest.MapFS{
+		"materials/pbr.material.yaml": {Data: []byte(matYAML)},
+		"textures/albedo.ktx2":        {Data: []byte("ktx2")},
+		"textures/normal.ktx2":        {Data: []byte("ktx2")},
+		"textures/orm.ktx2":           {Data: []byte("ktx2")},
+		"textures/metallic.ktx2":      {Data: []byte("ktx2")},
+		"textures/roughness.ktx2":     {Data: []byte("ktx2")},
+		// textures/emissive.ktx2 intentionally absent to verify MissingAssets.
+	}
+	proj, err := refs.Scan(fsys)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if got := proj.MissingAssets(); !slices.Equal(got, []string{"textures/emissive.ktx2"}) {
+		t.Fatalf("MissingAssets() = %v, want [textures/emissive.ktx2]", got)
+	}
+	for _, target := range []string{
+		"textures/albedo.ktx2",
+		"textures/normal.ktx2",
+		"textures/orm.ktx2",
+		"textures/metallic.ktx2",
+		"textures/roughness.ktx2",
+		"textures/emissive.ktx2",
+	} {
+		used := proj.UsedBy(target)
+		if len(used) != 1 || used[0].File != "materials/pbr.material.yaml" || used[0].Field != refs.FieldTexture {
+			t.Fatalf("UsedBy(%q) = %+v, want 1 ref from materials/pbr.material.yaml", target, used)
+		}
+	}
+
+	plan, err := refs.PlanMove(fsys, "textures/normal.ktx2", "textures/pbr/normal.ktx2")
+	if err != nil {
+		t.Fatalf("PlanMove: %v", err)
+	}
+	var updated string
+	for _, w := range plan.Writes {
+		if w.Path == "materials/pbr.material.yaml" {
+			updated = string(w.Data)
+		}
+	}
+	if !strings.Contains(updated, "  texture: textures/pbr/normal.ktx2\n") {
+		t.Fatalf("PlanMove did not rewrite normalMap.texture:\n%s", updated)
 	}
 }

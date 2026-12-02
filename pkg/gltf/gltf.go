@@ -439,7 +439,7 @@ func decodeDataURI(uri string) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("gltf: malformed data URI (missing comma)")
 	}
-	isBase64 := strings.HasSuffix(meta, ";base64") || strings.EqualFold(meta, "base64")
+	isBase64 := strings.HasSuffix(strings.ToLower(meta), ";base64") || strings.EqualFold(meta, "base64")
 	if isBase64 {
 		if uint64(base64.StdEncoding.DecodedLen(len(payload))) > maxLoadDecodedBytes {
 			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
@@ -451,6 +451,9 @@ func decodeDataURI(uri string) ([]byte, error) {
 			if err != nil {
 				return nil, fmt.Errorf("gltf: decode base64 data URI: %w", err)
 			}
+		}
+		if uint64(len(decoded)) > maxLoadDecodedBytes {
+			return nil, fmt.Errorf("gltf: data URI exceeds %d byte limit", maxLoadDecodedBytes)
 		}
 		return decoded, nil
 	}

@@ -489,7 +489,7 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 			return prepared{}, err
 		}
 		if im != nil {
-			if set := textureSettings(im); len(set) > 0 && b.readers[rel]&readByTexture == 0 {
+			if set := textureSettings(im); len(set) > 0 && b.readers[rel]&(readByTexture|readByModel) == 0 {
 				return prepared{}, fmt.Errorf("%s: %s %s for a texture target, and none reads %s; an atlas packs it into its pages, so only slice, nineSlice, pivot, collision and points apply", importsettings.Path(rel), strings.Join(set, ", "), are(len(set)), rel)
 			}
 			images[i] = im
@@ -565,20 +565,8 @@ func (b *Builder) texture(t project.TextureTarget) (prepared, error) {
 	var filter string
 	if im != nil {
 		if b.readers[path.Clean(t.In)]&readByAtlas == 0 {
-			if im.Slice != nil {
-				return prepared{}, fmt.Errorf("%s: slice cuts a sprite sheet into an atlas's frames, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if im.NineSlice != nil {
-				return prepared{}, fmt.Errorf("%s: nineSlice sets an atlas frame's nine-slice insets, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if im.Pivot != nil {
-				return prepared{}, fmt.Errorf("%s: pivot sets an atlas frame's pivot, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if im.Collision != nil {
-				return prepared{}, fmt.Errorf("%s: collision sets an atlas frame's collision shapes, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if len(im.Points) > 0 || len(im.CellPoints) > 0 {
-				return prepared{}, fmt.Errorf("%s: points set an atlas frame's named points, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
+			if err := rejectAtlasImageSettings(t.In, im, "a texture target encodes the whole image"); err != nil {
+				return prepared{}, err
 			}
 		}
 		if im.Format != "" {
@@ -936,6 +924,26 @@ func (b *Builder) imageSettings(rel string) (*importsettings.Image, []byte, erro
 		return nil, nil, err
 	}
 	return f.Image, data, nil
+}
+
+// rejectAtlasImageSettings refuses atlas-only settings in im when no atlas reads rel.
+func rejectAtlasImageSettings(rel string, im *importsettings.Image, reason string) error {
+	if im.Slice != nil {
+		return fmt.Errorf("%s: slice cuts a sprite sheet into an atlas's frames, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if im.NineSlice != nil {
+		return fmt.Errorf("%s: nineSlice sets an atlas frame's nine-slice insets, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if im.Pivot != nil {
+		return fmt.Errorf("%s: pivot sets an atlas frame's pivot, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if im.Collision != nil {
+		return fmt.Errorf("%s: collision sets an atlas frame's collision shapes, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if len(im.Points) > 0 || len(im.CellPoints) > 0 {
+		return fmt.Errorf("%s: points set an atlas frame's named points, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	return nil
 }
 
 // textureSettings returns the keys of the settings im sets that only a texture target reads.
