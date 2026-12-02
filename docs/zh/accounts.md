@@ -183,7 +183,7 @@ store, err := sqlitestore.Open(ctx, "accounts.db")                  // 开发、
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 生产环境（多个进程）
 ```
 
-`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 4：版本 2 给 `accounts` 加了封禁相关的列，版本 3 加了 `email_verified` 列和 `account_codes` 表，版本 4 加了 `account_public_profiles` 表；打开版本 1、2 或 3 的数据库时，会在记录新版本的同一个事务里完成升级。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
+`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 5：版本 2 给 `accounts` 加了封禁相关的列，版本 3 加了 `email_verified` 列和 `account_codes` 表，版本 4 加了 `account_public_profiles` 表，版本 5 给 `accounts` 加了实名认证相关的列并加了 `account_monthly_spend` 表；打开版本 1、2、3 或 4 的数据库时，会在记录新版本的同一个事务里完成升级。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
 
 自己实现的存储要通过 `storetest.Run`：
 
@@ -351,6 +351,6 @@ core.Show{
 
 ## 中国防沉迷规则
 
-无核心依赖的 `online/antiaddiction` 包使用服务器提供的时钟和节假日日期集合，判断中国大陆未成年人的游戏时间窗口，并提供 8 岁以下、8–15 岁和 16–17 岁的单笔及月度消费上限。时钟和节假日日历必须由服务器维护，客户端时钟和年龄标记不能作为依据。其余发布要求见[在中国大陆发布](shipping-china.md)。
+`accounts.Service` 内置中国大陆实名认证（`VerifyRealName`、`QueryRealName`、`POST /v1/me/realname`）、`Refresh` 未成年游戏时段门控（`Options.AntiAddiction`、`PlayStatus`、`GET /v1/me/compliance`）、按分原子校验的未成年消费上限（`CheckSpend`、`CheckAndRecordSpend`、`POST /v1/me/spend/check`）以及登录/登出行为上报钩子（`Options.BehaviorReporter`）。存储层（`sqlstore`、`sqlitestore`、`pgstore` 第 5 版表结构及 `MemoryStore`）仅保存认证状态、出生年月与去标识化的 `PI`，绝不持久化明文姓名或身份证号。搭配 `online/antiaddiction`（固定 UTC+8 北京时间、版本化 YAML 节假日/调休日历、18 位身份证校验、游客试玩策略与按分消费上限）以及 `online/antiaddiction/nppa`（纯 Go 标准库 AES-128-GCM 与 SHA-256 的 NPPA 客户端）使用。其余发布要求见[在中国大陆发布](shipping-china.md)。
 
 另见[部署后端服务](backend-deploy.md)，了解生产存储和守护进程拓扑。

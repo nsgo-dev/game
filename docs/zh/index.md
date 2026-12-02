@@ -114,7 +114,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#实时通知) | 发给账号的通知：在线订阅者实时收到，持久通知在离线期间保留为历史 |
 | `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [netplay](netplay.md) | 局域网游戏广告：校验玩家人数，并为发现协议生成确定性的 TXT 元数据 |
 | `portmap` | `github.com/nsgo-dev/game/pkg/online/portmap` | [portmap](portmap.md) | 玩家自建服务器的网关端口映射契约，按目标接入 UPnP、NAT-PMP 或 PCP 提供方 |
-| `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人按年龄段的游戏时段与消费上限，使用服务器时钟和节假日历 |
+| `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人游戏时段、带版本的 YAML 节假日/调休日历、18 位身份证校验、游客试玩策略、按分消费上限与并发安全的 `SpendTracker`（另含纯标准库 NPPA 实名认证与批量上下线上报客户端 `antiaddiction/nppa`） |
 | `inventory` | `github.com/nsgo-dev/game/pkg/inventory` | [inventory](inventory.md) | YAML 道具定义、可堆叠的格子容器、带类型的装备槽与存档快照 |
 | `ability` | `github.com/nsgo-dev/game/pkg/ability` | [ability](ability.md) | YAML 技能集与逐步推进的 `Caster`：由输入动作触发的消耗、冷却、充能、施法与引导时间以及条件 |
 | `cues` | `github.com/nsgo-dev/game/pkg/cues` | [cues](cues.md) | 将玩法标签映射到粒子、声音、镜头震动、精灵闪烁与动画的 YAML 提示文件，以及在回滚后忽略重放的单次提示、协调持续提示的客户端 `Player` |

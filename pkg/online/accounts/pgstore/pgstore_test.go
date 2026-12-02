@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -155,11 +157,12 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 	if err := s.CreateAccount(ctx, accounts.Account{ID: "a1", Email: "ada@example.com", Created: created}, "hash"); err != nil {
 		t.Fatal(err)
 	}
-	// Turn the schema back into version 1, as a database written before suspensions, email verification and public profiles existed.
+	// Turn the schema back into version 1, as a database written before suspensions, email verification, public profiles and real-name compliance existed.
 	for _, stmt := range []string{
 		`DROP TABLE account_public_profiles`,
+		`DROP TABLE account_monthly_spend`,
 		`DROP TABLE account_codes`,
-		`ALTER TABLE accounts DROP COLUMN email_verified, DROP COLUMN suspended_at, DROP COLUMN suspended_until, DROP COLUMN suspension_reason, DROP COLUMN suspended_by`,
+		`ALTER TABLE accounts DROP COLUMN realname_status, DROP COLUMN realname_birth_year, DROP COLUMN realname_birth_month, DROP COLUMN realname_pi, DROP COLUMN realname_verified_at, DROP COLUMN email_verified, DROP COLUMN suspended_at, DROP COLUMN suspended_until, DROP COLUMN suspension_reason, DROP COLUMN suspended_by`,
 		`UPDATE accounts_schema SET version = 1`,
 	} {
 		if _, err := s.DB().ExecContext(ctx, stmt); err != nil {
@@ -204,8 +207,9 @@ func TestOpenUpgradesVersion2Schema(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		`DROP TABLE account_public_profiles`,
+		`DROP TABLE account_monthly_spend`,
 		`DROP TABLE account_codes`,
-		`ALTER TABLE accounts DROP COLUMN email_verified`,
+		`ALTER TABLE accounts DROP COLUMN realname_status, DROP COLUMN realname_birth_year, DROP COLUMN realname_birth_month, DROP COLUMN realname_pi, DROP COLUMN realname_verified_at, DROP COLUMN email_verified`,
 		`UPDATE accounts_schema SET version = 2`,
 	} {
 		if _, err := s.DB().ExecContext(ctx, stmt); err != nil {
@@ -257,6 +261,8 @@ func TestOpenUpgradesVersion3Schema(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		`DROP TABLE account_public_profiles`,
+		`DROP TABLE account_monthly_spend`,
+		`ALTER TABLE accounts DROP COLUMN realname_status, DROP COLUMN realname_birth_year, DROP COLUMN realname_birth_month, DROP COLUMN realname_pi, DROP COLUMN realname_verified_at`,
 		`UPDATE accounts_schema SET version = 3`,
 	} {
 		if _, err := s.DB().ExecContext(ctx, stmt); err != nil {
@@ -378,5 +384,75 @@ func TestReopenKeepsPublicProfiles(t *testing.T) {
 	got, err = dir.Users(ctx, nil, []string{"lovelace"})
 	if err != nil || len(got) != 1 || got[0].AccountID != "a2" || got[0].DisplayName != "Bob" {
 		t.Fatalf("reclaimed username after reopen 3 = %+v, %v", got, err)
+	}
+}
+
+func TestOpenUpgradesVersion4SchemaAndRealNameSpend(t *testing.T) {
+	if os.Getenv(dsnEnv) == "" {
+		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
+	}
+	ctx := context.Background()
+	dsn := schemaDSN(t)
+	s, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	if err := s.CreateAccount(ctx, accounts.Account{ID: "a1", Email: "ada@example.com", EmailVerified: true, Created: created}, "hash"); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`DROP TABLE account_monthly_spend`,
+		`ALTER TABLE accounts DROP COLUMN realname_status, DROP COLUMN realname_birth_year, DROP COLUMN realname_birth_month, DROP COLUMN realname_pi, DROP COLUMN realname_verified_at`,
+		`UPDATE accounts_schema SET version = 4`,
+	} {
+		if _, err := s.DB().ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	_ = s.Close()
+
+	s, err = pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open a version 4 schema: %v", err)
+	}
+	defer s.Close()
+	var version int
+	if err := s.DB().QueryRowContext(ctx, `SELECT version FROM accounts_schema`).Scan(&version); err != nil || version != sqlstore.SchemaVersion {
+		t.Fatalf("schema version after upgrade = %d, %v; want %d", version, err, sqlstore.SchemaVersion)
+	}
+	verifiedAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if err := s.SetRealName(ctx, "a1", &accounts.RealName{
+		Status:     accounts.RealNameVerified,
+		BirthYear:  2012,
+		BirthMonth: 5,
+		PI:         "pi-pg-1",
+		VerifiedAt: verifiedAt,
+	}); err != nil {
+		t.Fatalf("SetRealName: %v", err)
+	}
+
+	var okCount atomic.Int32
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.CheckAndRecordSpend(ctx, "a1", "2026-12", 5000, 5000, 20000); err == nil {
+				okCount.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := okCount.Load(); got != 4 {
+		t.Fatalf("concurrent Postgres spend successes = %d, want 4", got)
+	}
+	total, err := s.MonthlySpend(ctx, "a1", "2026-12")
+	if err != nil || total != 20000 {
+		t.Fatalf("MonthlySpend = (%d, %v), want (20000, nil)", total, err)
+	}
+	a, err := s.Account(ctx, "a1")
+	if err != nil || a.RealName == nil || a.RealName.Status != accounts.RealNameVerified || a.RealName.BirthYear != 2012 || a.RealName.BirthMonth != 5 || a.RealName.PI != "pi-pg-1" || !a.RealName.VerifiedAt.Equal(verifiedAt) {
+		t.Fatalf("upgraded account RealName = %+v, %v", a.RealName, err)
 	}
 }

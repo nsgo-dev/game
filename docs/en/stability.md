@@ -154,6 +154,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/admin` | Experimental | [admin](admin.md) |
 | `game/pkg/online/admin/console` | Experimental | [admin](admin.md) |
 | `game/pkg/online/antiaddiction` | Experimental | [Releasing in Mainland China](shipping-china.md) |
+| `game/pkg/online/antiaddiction/nppa` | Experimental | [Releasing in Mainland China](shipping-china.md) |
 | `game/pkg/online/audit` | Experimental | [gameserver](gameserver.md) |
 | `game/pkg/online/backend` | Experimental | [backend](backend.md) |
 | `game/pkg/online/cloudsave` | Experimental | [cloudsave](cloudsave.md) |

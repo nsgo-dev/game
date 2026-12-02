@@ -168,7 +168,7 @@ paths:
         "401":
           $ref: "#/components/responses/InvalidCredentials"
         "403":
-          $ref: "#/components/responses/Suspended"
+          $ref: "#/components/responses/RefreshForbidden"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
         "500":
@@ -472,6 +472,104 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+
+  /v1/me/realname:
+    post:
+      operationId: verifyRealName
+      summary: Submit mainland China real-name verification for the current account
+      description: >-
+        Validates the legal name and 18-digit Resident ID checksum locally,
+        submits verification to the configured authority (such as NPPA), and
+        persists only status, birth year and month, and the pseudonymized PI.
+        Never stores or returns the plaintext name or ID number.
+      requestBody:
+        $ref: "#/components/requestBodies/RealName"
+      responses:
+        "200":
+          description: The updated real-name verification status.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RealName"
+        "400":
+          $ref: "#/components/responses/RealNameBadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "403":
+          $ref: "#/components/responses/Suspended"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RealNameUnavailable"
+
+  /v1/me/compliance:
+    get:
+      operationId: getComplianceStatus
+      summary: Read the current account's anti-addiction play status
+      description: >-
+        Evaluates whether the authenticated account may play now under the
+        server clock, holiday calendar, and guest trial policy, including the
+        next window boundary and grace warning flag.
+      responses:
+        "200":
+          description: The account's current anti-addiction play eligibility.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceStatus"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/me/spend/check:
+    post:
+      operationId: checkSpendCap
+      summary: Check or atomically record a purchase against minor spending caps
+      description: >-
+        Evaluates statutory mainland China per-payment and monthly (Beijing-time
+        calendar month) spending caps in fen (1 CNY = 100 fen). When record is
+        true, checks and increments the monthly total atomically.
+      requestBody:
+        $ref: "#/components/requestBodies/SpendCheck"
+      responses:
+        "200":
+          description: The purchase is allowed within the player's spending cap.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpendCheckResult"
+        "400":
+          $ref: "#/components/responses/SpendBadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "403":
+          $ref: "#/components/responses/SpendForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RealNameUnavailable"
 
   /v1/me/export:
     get:
@@ -999,6 +1097,18 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/CodeRequest"
+    RealName:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RealNameRequest"
+    SpendCheck:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SpendCheckRequest"
 
   responses:
     Credentials:
@@ -1051,6 +1161,51 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/RefreshBadRequestError"
+    RefreshForbidden:
+      description: The account is suspended, outside its minor play window, its guest trial expired, or real-name verification is required.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RefreshForbiddenError"
+    RealNameBadRequest:
+      description: The request body is malformed or the real name or 18-digit Resident ID is invalid.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RealNameBadRequestError"
+    RealNameUnavailable:
+      description: Real-name verification is not configured on this server or the request timed out.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RealNameUnavailableError"
+    SpendBadRequest:
+      description: The request body is malformed or amountFen is not positive.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SpendBadRequestError"
+    SpendForbidden:
+      description: The account is suspended, payments are not allowed for unverified or under-8 players, or the spending cap would be exceeded.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SpendForbiddenError"
     PasswordBadRequest:
       description: The request body is malformed or the new password does not meet policy.
       headers:
@@ -1421,6 +1576,93 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Identity"
+        realName:
+          $ref: "#/components/schemas/RealName"
+
+    RealName:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, verified, failed]
+        birthYear:
+          type: integer
+        birthMonth:
+          type: integer
+        verifiedAt:
+          type: string
+          format: date-time
+
+    RealNameRequest:
+      type: object
+      additionalProperties: false
+      required: [name, idNumber]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        idNumber:
+          type: string
+          minLength: 18
+          maxLength: 18
+
+    ComplianceStatus:
+      type: object
+      additionalProperties: false
+      required: [allowed, graceWarning, remainingSeconds, ageBand]
+      properties:
+        allowed:
+          type: boolean
+        until:
+          type: string
+          format: date-time
+        graceWarning:
+          type: boolean
+        remainingSeconds:
+          type: integer
+        ageBand:
+          type: string
+          enum: [unknown, under8, 8_to_15, 16_to_17, adult]
+        realNameStatus:
+          type: string
+          enum: [pending, verified, failed]
+        reason:
+          type: string
+          enum: [play_window_closed, guest_trial_expired, realname_required]
+
+    SpendCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [amountFen]
+      properties:
+        amountFen:
+          type: integer
+          minimum: 1
+        record:
+          type: boolean
+
+    SpendCheckResult:
+      type: object
+      additionalProperties: false
+      required: [allowed, monthKey, monthTotalFen, perPaymentCapFen, perMonthCapFen, ageBand]
+      properties:
+        allowed:
+          type: boolean
+        monthKey:
+          type: string
+          minLength: 7
+        monthTotalFen:
+          type: integer
+        perPaymentCapFen:
+          type: integer
+        perMonthCapFen:
+          type: integer
+        ageBand:
+          type: string
+          enum: [unknown, under8, 8_to_15, 16_to_17, adult]
 
     Account:
       type: object
@@ -1438,6 +1680,8 @@ components:
         created:
           type: string
           format: date-time
+        realName:
+          $ref: "#/components/schemas/RealName"
 
     Export:
       type: object
@@ -1823,3 +2067,58 @@ components:
         error:
           type: string
           enum: [unavailable]
+
+    RefreshForbiddenError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [suspended, play_window_closed, guest_trial_expired, realname_required]
+        until:
+          type: string
+          format: date-time
+        reason:
+          type: string
+
+    RealNameBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_realname]
+
+    RealNameUnavailableError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [unavailable, realname_disabled]
+
+    SpendBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_spend_amount]
+
+    SpendForbiddenError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [suspended, payment_not_allowed, spend_cap_exceeded]
+        until:
+          type: string
+          format: date-time
+        reason:
+          type: string

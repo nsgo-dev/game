@@ -38,6 +38,9 @@ const maxRequestBytes = 32 << 10
 //	GET  /v1/me                                                                  -> profile, with a bearer token for "accounts"
 //	POST /v1/me/email/verify/request   {"locale"}                                -> 204, with a bearer token for "accounts"
 //	POST /v1/me/email/verify           {"code"}                                  -> 204
+//	POST /v1/me/realname               {"name", "idNumber"}                      -> real-name status, with a bearer token for "accounts"
+//	GET  /v1/me/compliance                                                       -> anti-addiction play status, with a bearer token for "accounts"
+//	POST /v1/me/spend/check            {"amountFen", "record"}                   -> spend cap check, with a bearer token for "accounts"
 //	GET  /v1/me/export                                                           -> the account's data export, with a bearer token for "accounts"
 //	DELETE /v1/me                                                                -> 204, deletes the account, with a bearer token for "accounts"
 //	GET  /v1/keys                                                                -> the key set as YAML
@@ -187,10 +190,83 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 			return
 		}
 		resp := profileResponse{Account: p.ID, Email: p.Email, EmailVerified: p.EmailVerified, Created: p.Created.Format(time.RFC3339Nano), Guest: p.Guest(), Identities: []identityResponse{}}
+		if p.RealName != nil {
+			resp.RealName = toRealNameResponse(*p.RealName)
+		}
 		for _, id := range p.Identities {
 			resp.Identities = append(resp.Identities, identityResponse(id))
 		}
 		writeJSON(w, http.StatusOK, resp)
+	})
+	handle("POST /v1/me/realname", func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := s.activeBearer(w, r)
+		if !ok {
+			return
+		}
+		var req realNameRequest
+		if !readBody(w, r, &req) {
+			return
+		}
+		rn, err := s.VerifyRealName(r.Context(), claims.Subject, req.Name, req.IDNumber)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toRealNameResponse(rn))
+	})
+	handle("GET /v1/me/compliance", func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := s.bearer(w, r)
+		if !ok {
+			return
+		}
+		st, err := s.PlayStatus(r.Context(), claims.Subject)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		resp := complianceResponse{
+			Allowed:        st.Allowed,
+			GraceWarning:   st.GraceWarning,
+			RemainingSec:   int64(st.Remaining / time.Second),
+			AgeBand:        st.AgeBand.String(),
+			RealNameStatus: string(st.RealNameStatus),
+			Reason:         st.Reason,
+		}
+		if !st.Until.IsZero() {
+			resp.Until = st.Until.Format(time.RFC3339Nano)
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+	handle("POST /v1/me/spend/check", func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := s.activeBearer(w, r)
+		if !ok {
+			return
+		}
+		var req spendCheckRequest
+		if !readBody(w, r, &req) {
+			return
+		}
+		var (
+			res SpendCheckResult
+			err error
+		)
+		if req.Record {
+			res, err = s.CheckAndRecordSpend(r.Context(), claims.Subject, req.AmountFen)
+		} else {
+			res, err = s.CheckSpend(r.Context(), claims.Subject, req.AmountFen)
+		}
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, spendCheckResponse{
+			Allowed:          res.Allowed,
+			MonthKey:         res.MonthKey,
+			MonthTotalFen:    res.MonthTotalFen,
+			PerPaymentCapFen: res.PerPaymentCapFen,
+			PerMonthCapFen:   res.PerMonthCapFen,
+			AgeBand:          res.AgeBand.String(),
+		})
 	})
 	handle("POST /v1/me/email/verify/request", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
@@ -319,6 +395,60 @@ type profileResponse struct {
 	Created       string             `json:"created"`
 	Guest         bool               `json:"guest"`
 	Identities    []identityResponse `json:"identities"`
+	RealName      *realNameResponse  `json:"realName,omitempty"`
+}
+
+type realNameRequest struct {
+	Name     string `json:"name"`
+	IDNumber string `json:"idNumber"`
+}
+
+type realNameResponse struct {
+	Status     string `json:"status"`
+	BirthYear  int    `json:"birthYear,omitempty"`
+	BirthMonth int    `json:"birthMonth,omitempty"`
+	VerifiedAt string `json:"verifiedAt,omitempty"`
+}
+
+func toRealNameResponse(rn RealName) *realNameResponse {
+	resp := &realNameResponse{
+		Status:     string(rn.Status),
+		BirthYear:  rn.BirthYear,
+		BirthMonth: rn.BirthMonth,
+	}
+	if !rn.VerifiedAt.IsZero() {
+		resp.VerifiedAt = rn.VerifiedAt.Format(time.RFC3339Nano)
+	}
+	return resp
+}
+
+type complianceResponse struct {
+	Allowed        bool   `json:"allowed"`
+	Until          string `json:"until,omitempty"`
+	GraceWarning   bool   `json:"graceWarning"`
+	RemainingSec   int64  `json:"remainingSeconds"`
+	AgeBand        string `json:"ageBand"`
+	RealNameStatus string `json:"realNameStatus,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+type spendCheckRequest struct {
+	AmountFen int64 `json:"amountFen"`
+	Record    bool  `json:"record,omitempty"`
+}
+
+type spendCheckResponse struct {
+	Allowed          bool   `json:"allowed"`
+	MonthKey         string `json:"monthKey"`
+	MonthTotalFen    int64  `json:"monthTotalFen"`
+	PerPaymentCapFen int64  `json:"perPaymentCapFen"`
+	PerMonthCapFen   int64  `json:"perMonthCapFen"`
+	AgeBand          string `json:"ageBand"`
+}
+
+type playWindowResponse struct {
+	Error string `json:"error"`
+	Until string `json:"until,omitempty"`
 }
 
 type errorResponse struct {
@@ -438,8 +568,16 @@ var errorMappings = []struct {
 	{ErrInvalidSearchLimit, http.StatusBadRequest, "bad_request"},
 	{ErrSuspended, http.StatusForbidden, "suspended"},
 	{ErrEmailUnverified, http.StatusForbidden, "email_unverified"},
+	{ErrPlayWindowClosed, http.StatusForbidden, "play_window_closed"},
+	{ErrGuestTrialExpired, http.StatusForbidden, "guest_trial_expired"},
+	{ErrRealNameRequired, http.StatusForbidden, "realname_required"},
+	{ErrSpendCapExceeded, http.StatusForbidden, "spend_cap_exceeded"},
+	{ErrPaymentNotAllowed, http.StatusForbidden, "payment_not_allowed"},
+	{ErrInvalidRealName, http.StatusBadRequest, "invalid_realname"},
+	{ErrInvalidSpendAmount, http.StatusBadRequest, "invalid_spend_amount"},
 	{ErrRateLimited, http.StatusTooManyRequests, "rate_limited"},
 	{ErrMailDisabled, http.StatusServiceUnavailable, "mail_disabled"},
+	{ErrRealNameDisabled, http.StatusServiceUnavailable, "realname_disabled"},
 	{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable"},
 	{context.Canceled, http.StatusServiceUnavailable, "unavailable"},
 }
@@ -450,6 +588,14 @@ func writeError(w http.ResponseWriter, err error) {
 		resp := suspendedResponse{Error: "suspended", Reason: sus.Reason}
 		if !sus.Until.IsZero() {
 			resp.Until = sus.Until.Format(time.RFC3339Nano)
+		}
+		writeJSON(w, http.StatusForbidden, resp)
+		return
+	}
+	if pw, ok := errors.AsType[*PlayWindowError](err); ok {
+		resp := playWindowResponse{Error: "play_window_closed"}
+		if !pw.Until.IsZero() {
+			resp.Until = pw.Until.Format(time.RFC3339Nano)
 		}
 		writeJSON(w, http.StatusForbidden, resp)
 		return

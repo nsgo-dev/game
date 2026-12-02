@@ -167,7 +167,8 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/realtime` | Experimental | Account notifications (`Store`): live delivery to online subscribers and persistent history |
 | `game/pkg/online/lan` | Experimental | LAN game advertisements (`Game`) with validated player counts and deterministic TXT metadata |
 | `game/pkg/online/portmap` | Experimental | Gateway port-mapping contract (`Request`, `Mapping`, `Provider`) for player-hosted servers |
-| `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`) and spending caps (`SpendAllowed`) on the server's clock and holiday calendar |
+| `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`, `Calendar`), versioned YAML holiday/workday calendar, 18-digit Resident ID validation (`ParseResidentID`), guest trial (`GuestPolicy`), fen spending caps (`SpendAllowedFen`, `SpendTracker`) |
+| `game/pkg/online/antiaddiction/nppa` | Experimental | Pure-Go stdlib NPPA real-name verification (`Check`, `Query`) and batched login/logout reporting (`ReportBehavior`, `BatchReporter`) with AES-128-GCM and SHA-256 signing |
 | `game/pkg/online/storeverify` | Experimental | NSGo-free server verification of App Store StoreKit 2 JWS transactions and Server Notifications V2 (`AppStore`, `NotificationHandler`) plus ES256 promotional offer signing (`SignPromotionalOffer`) |
 | `game/pkg/online/storeverify/wechatpay` | Experimental | NSGo-free server side of WeChat mini game payments: signed orders and idempotent delivery notifications |
 | `game/pkg/online/accounts` | Experimental | Self-hosted player accounts, guest upgrades, OAuth/email, argon2id passwords |

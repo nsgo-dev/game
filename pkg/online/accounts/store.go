@@ -56,6 +56,8 @@ type Account struct {
 	Created time.Time `json:"created"`
 	// Suspension is the account's suspension, nil for none. It is left out of the account's JSON, and so out of the player's data export.
 	Suspension *Suspension `json:"-"`
+	// RealName is the account's real-name verification metadata (status, birth year/month, verification time), nil when unverified. It never holds a plaintext legal name or Resident ID number.
+	RealName *RealName `json:"realName,omitempty"`
 }
 
 // Suspension keeps an account from signing in and refreshing its sessions until it ends. Its sessions are kept, so they refresh again once it is lifted or over; tokens issued before it began stay valid until they expire.

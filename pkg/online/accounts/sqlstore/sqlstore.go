@@ -2,12 +2,13 @@
 //
 // Package sqlstore is an accounts.Store over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores. Open a store with one of those; use this package directly only to add another SQL database through a Dialect.
 //
-// The schema is five tables, created by New when missing and versioned in accounts_schema:
-//   - accounts: id, email (unique, null for none), email_verified, password_hash, created_at, and the suspension: suspended_at (null for none), suspended_until (null for no end), suspension_reason, suspended_by
+// The schema is six tables, created by New when missing and versioned in accounts_schema:
+//   - accounts: id, email (unique, null for none), email_verified, password_hash, created_at, the suspension columns (suspended_at, suspended_until, suspension_reason, suspended_by), and the real-name verification columns (realname_status, realname_birth_year, realname_birth_month, realname_pi, realname_verified_at)
 //   - account_identities: provider and subject (the key), account_id (unique per provider), created_at
 //   - account_sessions: id, account_id, secret_hash, created_at
 //   - account_codes: id, account_id, kind, email, secret_hash, created_at, expires_at
 //   - account_public_profiles: account_id, username (case-insensitively unique), display_name, avatar_url, lang, time_zone, metadata_json, updated_at, username_changed_at
+//   - account_monthly_spend: account_id, month ("YYYY-MM" CST), total_fen
 //
 // Times are Unix milliseconds. Uniqueness is enforced by the database's constraints, so concurrent services sharing one database cannot give one email address, identity or username to two accounts.
 package sqlstore
@@ -19,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,8 +30,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 )
 
-// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; version 3 added email_verified and account_codes; version 4 added account_public_profiles. New upgrades version 1, 2 and 3 databases in place.
-const SchemaVersion = 4
+// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; version 3 added email_verified and account_codes; version 4 added account_public_profiles; version 5 added the real-name verification columns of accounts and account_monthly_spend. New upgrades version 1, 2, 3 and 4 databases in place.
+const SchemaVersion = 5
 
 // Dialect is what differs between SQL databases.
 type Dialect struct {
@@ -54,6 +56,7 @@ type Store struct {
 var (
 	_ accounts.Store              = (*Store)(nil)
 	_ accounts.PublicProfileStore = (*Store)(nil)
+	_ accounts.RealNameStore      = (*Store)(nil)
 )
 
 var schema = []string{
@@ -116,10 +119,23 @@ var upgrades = [][]string{
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS account_public_profiles_username_lower ON account_public_profiles (lower(username))`,
 	},
+	{
+		`ALTER TABLE accounts ADD COLUMN realname_status TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE accounts ADD COLUMN realname_birth_year INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE accounts ADD COLUMN realname_birth_month INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE accounts ADD COLUMN realname_pi TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE accounts ADD COLUMN realname_verified_at BIGINT`,
+		`CREATE TABLE IF NOT EXISTS account_monthly_spend (
+			account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			month TEXT NOT NULL,
+			total_fen BIGINT NOT NULL DEFAULT 0 CHECK (total_fen >= 0),
+			PRIMARY KEY (account_id, month)
+		)`,
+	},
 }
 
 // accountColumns are the columns scanAccount reads, in its order.
-const accountColumns = `id, email, email_verified, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by`
+const accountColumns = `id, email, email_verified, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by, realname_status, realname_birth_year, realname_birth_month, realname_pi, realname_verified_at`
 
 // New returns a store on db, creating the schema when it is missing. It refuses a database whose schema is newer than SchemaVersion.
 func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
@@ -267,8 +283,9 @@ func (s *Store) CreateAccount(ctx context.Context, a accounts.Account, passwordH
 	}
 	defer func() { _ = tx.Rollback() }()
 	since, until, reason, by := suspensionColumns(a.Suspension)
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts (id, email, email_verified, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		a.ID, nullable(a.Email), boolInt(a.EmailVerified), passwordHash, millis(a.Created), since, until, reason, by); err != nil {
+	rnStatus, rnYear, rnMonth, rnPI, rnVerifiedAt := realNameColumns(a.RealName)
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts (id, email, email_verified, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by, realname_status, realname_birth_year, realname_birth_month, realname_pi, realname_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		a.ID, nullable(a.Email), boolInt(a.EmailVerified), passwordHash, millis(a.Created), since, until, reason, by, rnStatus, rnYear, rnMonth, rnPI, rnVerifiedAt); err != nil {
 		if s.d.IsUnique(err) {
 			return accounts.ErrTaken
 		}
@@ -297,6 +314,17 @@ func suspensionColumns(sp *accounts.Suspension) (since, until any, reason, by st
 	return millis(sp.Since), until, sp.Reason, sp.Actor
 }
 
+// realNameColumns are the values of the real-name verification columns for rn.
+func realNameColumns(rn *accounts.RealName) (status string, birthYear, birthMonth int, pi string, verifiedAt any) {
+	if rn == nil || rn.Status == accounts.RealNameUnverified {
+		return "", 0, 0, "", nil
+	}
+	if !rn.VerifiedAt.IsZero() {
+		verifiedAt = millis(rn.VerifiedAt)
+	}
+	return string(rn.Status), rn.BirthYear, rn.BirthMonth, rn.PI, verifiedAt
+}
+
 // scanner is a *sql.Row or *sql.Rows.
 type scanner interface{ Scan(dest ...any) error }
 
@@ -308,7 +336,10 @@ func scanAccountRow(row scanner) (accounts.Account, string, error) {
 	var hash string
 	var created int64
 	var since, until sql.NullInt64
-	if err := row.Scan(&a.ID, &email, &emailVerified, &hash, &created, &since, &until, &reason, &by); err != nil {
+	var rnStatus, rnPI string
+	var rnYear, rnMonth int
+	var rnVerifiedAt sql.NullInt64
+	if err := row.Scan(&a.ID, &email, &emailVerified, &hash, &created, &since, &until, &reason, &by, &rnStatus, &rnYear, &rnMonth, &rnPI, &rnVerifiedAt); err != nil {
 		return accounts.Account{}, "", err
 	}
 	a.Email = email.String
@@ -319,6 +350,18 @@ func scanAccountRow(row scanner) (accounts.Account, string, error) {
 		if until.Valid {
 			a.Suspension.Until = fromMillis(until.Int64)
 		}
+	}
+	if rnStatus != "" {
+		rn := &accounts.RealName{
+			Status:     accounts.RealNameStatus(rnStatus),
+			BirthYear:  rnYear,
+			BirthMonth: rnMonth,
+			PI:         rnPI,
+		}
+		if rnVerifiedAt.Valid {
+			rn.VerifiedAt = fromMillis(rnVerifiedAt.Int64)
+		}
+		a.RealName = rn
 	}
 	return a, hash, nil
 }
@@ -1153,4 +1196,75 @@ func (s *Store) DeletePublicProfile(ctx context.Context, accountID string) error
 		return s.wrap("delete public profile", err)
 	}
 	return nil
+}
+
+// SetRealName implements accounts.RealNameStore.
+func (s *Store) SetRealName(ctx context.Context, id string, rn *accounts.RealName) error {
+	rnStatus, rnYear, rnMonth, rnPI, rnVerifiedAt := realNameColumns(rn)
+	res, err := s.db.ExecContext(ctx, s.q(`UPDATE accounts SET realname_status = ?, realname_birth_year = ?, realname_birth_month = ?, realname_pi = ?, realname_verified_at = ? WHERE id = ?`),
+		rnStatus, rnYear, rnMonth, rnPI, rnVerifiedAt, id)
+	if err != nil {
+		return s.wrap("set real name", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return s.wrap("set real name", err)
+	} else if n == 0 {
+		return accounts.ErrNotFound
+	}
+	return nil
+}
+
+// CheckAndRecordSpend implements accounts.RealNameStore. It locks the account row inside the transaction (Dialect.RowLock on Postgres, _txlock=immediate on SQLite) so concurrent purchase requests for the same account cannot bypass monthly spending caps.
+func (s *Store) CheckAndRecordSpend(ctx context.Context, id, month string, amountFen, perPaymentCapFen, perMonthCapFen int64) (int64, error) {
+	if amountFen <= 0 {
+		return 0, accounts.ErrInvalidSpendAmount
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, s.wrap("check and record spend", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, _, err := s.lockAccount(ctx, tx, "check and record spend", id); err != nil {
+		return 0, err
+	}
+	var current int64
+	err = tx.QueryRowContext(ctx, s.q(`SELECT total_fen FROM account_monthly_spend WHERE account_id = ? AND month = ?`), id, month).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, s.wrap("check and record spend", err)
+	}
+	if perPaymentCapFen > 0 && amountFen > perPaymentCapFen {
+		return current, accounts.ErrSpendCapExceeded
+	}
+	if perMonthCapFen > 0 && current > perMonthCapFen-amountFen {
+		return current, accounts.ErrSpendCapExceeded
+	}
+	if amountFen > math.MaxInt64-current {
+		return current, accounts.ErrSpendCapExceeded
+	}
+	next := current + amountFen
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO account_monthly_spend (account_id, month, total_fen) VALUES (?, ?, ?) ON CONFLICT (account_id, month) DO UPDATE SET total_fen = ?`),
+		id, month, next, next); err != nil {
+		return 0, s.wrap("check and record spend", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, s.wrap("check and record spend", err)
+	}
+	return next, nil
+}
+
+// MonthlySpend implements accounts.RealNameStore.
+func (s *Store) MonthlySpend(ctx context.Context, id, month string) (int64, error) {
+	if _, err := s.Account(ctx, id); err != nil {
+		return 0, err
+	}
+	var total int64
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT total_fen FROM account_monthly_spend WHERE account_id = ? AND month = ?`), id, month).Scan(&total)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, s.wrap("monthly spend", err)
+	}
+	return total, nil
 }

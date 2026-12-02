@@ -2325,6 +2325,24 @@ placements:
       unitId: adunit-menu
 ```
 
+<!-- format: online/antiaddiction -->
+### China anti-addiction holiday calendar
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `calendar.yaml` passed to `antiaddiction.ParseCalendar` or `antiaddiction.LoadCalendarFromRoot` | `version: 1` | `antiaddiction.ParseCalendar`, `(*antiaddiction.Calendar).Marshal` | [Releasing in Mainland China](shipping-china.md#real-name-verification-and-minors-anti-addiction) |
+
+```yaml
+version: 1
+holidays:
+  - "2026-01-01"
+  - "2026-05-01"
+  - "2026-10-01"
+workdays:
+  - "2026-02-14"
+  - "2026-10-10"
+```
+
 <!-- format: online/liveops/schedule -->
 ### Liveops schedules
 

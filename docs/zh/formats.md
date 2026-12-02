@@ -2325,6 +2325,24 @@ placements:
       unitId: adunit-menu
 ```
 
+<!-- format: online/antiaddiction -->
+### 中国大陆防沉迷节假日日历
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 传给 `antiaddiction.ParseCalendar` 或 `antiaddiction.LoadCalendarFromRoot` 的 `calendar.yaml` | `version: 1` | `antiaddiction.ParseCalendar`、`(*antiaddiction.Calendar).Marshal` | [在中国大陆发布](shipping-china.md#实名认证与未成年人防沉迷) |
+
+```yaml
+version: 1
+holidays:
+  - "2026-01-01"
+  - "2026-05-01"
+  - "2026-10-01"
+workdays:
+  - "2026-02-14"
+  - "2026-10-10"
+```
+
 <!-- format: online/liveops/schedule -->
 ### 线上运营定时计划
 

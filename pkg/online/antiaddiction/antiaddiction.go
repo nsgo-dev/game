@@ -1,9 +1,15 @@
 // Package antiaddiction is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// Package antiaddiction contains server-side age-window and spending rules for mainland China publishing compliance. It has no clock or platform dependency: the server passes its own authoritative time and the statutory holiday dates, and identity verification and login and logout reporting stay in the publisher's or channel's integration.
+// Package antiaddiction contains server-side age-window, resident ID validation, guest trial, holiday calendar, and spending rules for mainland China publishing compliance. It has no NSGo dependency and uses a fixed UTC+8 zone for Beijing time so it needs no embedded time/tzdata on mobile or minimal servers. The NPPA real-name authentication and behavior reporting HTTP client lives in package antiaddiction/nppa.
 package antiaddiction
 
 import "time"
+
+// beijingZone is China Standard Time (UTC+8). Mainland China does not observe daylight saving time, so a fixed +08:00 zone matches Asia/Shanghai without pulling time/tzdata into client or mobile binaries.
+var beijingZone = time.FixedZone("CST", 8*3600)
+
+// BeijingLocation returns the fixed UTC+8 time.Location used for mainland China anti-addiction windows and monthly spending boundaries.
+func BeijingLocation() *time.Location { return beijingZone }
 
 // AgeBand is the statutory age group of a verified player, which decides the play window and the spending caps.
 type AgeBand int
@@ -16,6 +22,22 @@ const (
 	Age16To17
 	Adult
 )
+
+// String returns a stable lowercase name for the age band ("unknown", "under8", "8_to_15", "16_to_17", "adult").
+func (b AgeBand) String() string {
+	switch b {
+	case Under8:
+		return "under8"
+	case Age8To15:
+		return "8_to_15"
+	case Age16To17:
+		return "16_to_17"
+	case Adult:
+		return "adult"
+	default:
+		return "unknown"
+	}
+}
 
 // Band returns the age band of a verified age; a negative age is Unknown.
 func Band(age int) AgeBand {
@@ -33,22 +55,25 @@ func Band(age int) AgeBand {
 	}
 }
 
-// Window reports whether a player of age may play at now: always for an adult, and for a minor only from 20:00 to 21:00 Beijing time (Asia/Shanghai) on Friday, Saturday, Sunday and the statutory holidays the caller supplies as "2006-01-02" dates in holidays. The returned until is the next boundary at which the answer may change: the end of the window while it is open, the start of today's window before it opens on an allowed day, and the next midnight otherwise; it is zero for an adult. A negative age, or a system without the Asia/Shanghai zone, is refused.
+// Window reports whether a player of age may play at now: always for an adult, and for a minor only from 20:00 to 21:00 Beijing time (UTC+8) on Friday, Saturday, Sunday and the statutory holidays the caller supplies as "2006-01-02" dates in holidays. The returned until is the next boundary at which the answer may change: the end of the window while it is open, the start of today's window before it opens on an allowed day, and the next midnight otherwise; it is zero for an adult. A negative age is refused.
 func Window(age int, now time.Time, holidays map[string]bool) (bool, time.Time) {
 	if age >= 18 {
 		return true, time.Time{}
 	}
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil || age < 0 {
+	if age < 0 {
 		return false, time.Time{}
 	}
-	n := now.In(loc)
+	n := now.In(beijingZone)
 	day := n.Weekday()
 	allowed := holidays[n.Format("2006-01-02")] || day == time.Friday || day == time.Saturday || day == time.Sunday
-	start := time.Date(n.Year(), n.Month(), n.Day(), 20, 0, 0, 0, loc)
+	return evalDayWindow(n, allowed)
+}
+
+func evalDayWindow(n time.Time, allowedDay bool) (bool, time.Time) {
+	start := time.Date(n.Year(), n.Month(), n.Day(), 20, 0, 0, 0, beijingZone)
 	end := start.Add(time.Hour)
 	switch {
-	case !allowed || !n.Before(end):
+	case !allowedDay || !n.Before(end):
 		return false, nextDay(start)
 	case n.Before(start):
 		return false, start
@@ -82,5 +107,5 @@ func SpendAllowed(age, amount, monthTotal int) bool {
 		return true
 	}
 	p, m := SpendLimit(age)
-	return amount <= p && monthTotal+amount <= m
+	return amount <= p && monthTotal <= m-amount
 }

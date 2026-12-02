@@ -23,6 +23,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/admin"
+	"github.com/nsgo-dev/game/pkg/online/antiaddiction"
 	"github.com/nsgo-dev/game/pkg/online/audit"
 	"github.com/pb33f/libopenapi"
 	validator "github.com/pb33f/libopenapi-validator"
@@ -712,6 +713,60 @@ func TestOpenAPIPlayerContract(t *testing.T) {
 	call(http.MethodPost, "/v1/password/reset", callOpt{handler: mailH, body: `{"code":"` + lastCode + `","newPassword":"short"}`, wantStatus: http.StatusBadRequest, wantErrorCode: "weak_password"})
 	call(http.MethodPost, "/v1/password/reset", callOpt{handler: mailH, body: `{"code":"bad.code","newPassword":"verify password 2"}`, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_code"})
 	call(http.MethodPost, "/v1/password/reset", callOpt{handler: mailH, body: `{"code":"` + lastCode + `","newPassword":"verify password 2"}`, wantStatus: http.StatusNoContent})
+
+	// POST /v1/me/realname (503 realname_disabled on default service), GET /v1/me/compliance, POST /v1/me/spend/check
+	call(http.MethodPost, "/v1/me/realname", callOpt{body: `{"name":"张三","idNumber":"110105199001010010"}`, token: regSelf.Token, wantStatus: http.StatusServiceUnavailable, wantErrorCode: "realname_disabled"})
+	call(http.MethodGet, "/v1/me/compliance", callOpt{token: regSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{body: `{"amountFen":500}`, token: regSelf.Token, wantStatus: http.StatusForbidden, wantErrorCode: "payment_not_allowed"})
+
+	// Configured anti-addiction service covering 200 realname, 400 invalid_realname, 200/403 spend/check, and 403 play_window_closed on /v1/refresh.
+	compKey, err := authtoken.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Monday 20:30 CST (outside minor play window).
+	compNow := time.Date(2026, 11, 30, 20, 30, 0, 0, antiaddiction.BeijingLocation())
+	compCfg := DefaultConfig("https://accounts.example.com", "my-game")
+	compCfg.Password.Argon2id = Argon2Params{Time: 1, MemoryKiB: 1024, Threads: 1}
+	compSvc, err := New(compCfg, Options{
+		Store: NewMemoryStore(),
+		Key:   compKey,
+		Now:   func() time.Time { return compNow },
+		RealNameVerifier: RealNameVerifierFunc(func(_ context.Context, _, _, _ string) (RealNameResult, error) {
+			return RealNameResult{Status: RealNameVerified, PI: "pi-contract-minor"}, nil
+		}),
+		AntiAddiction: &AntiAddictionPolicy{
+			EnforcePlayWindow:  true,
+			GraceWarningWindow: 5 * time.Minute,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compH := compSvc.Handler()
+	compGuestBody := call(http.MethodPost, "/v1/guest", callOpt{handler: compH, body: `{}`, wantStatus: http.StatusCreated})
+	var compGuest credentialsResponse
+	if err := json.Unmarshal(compGuestBody, &compGuest); err != nil {
+		t.Fatal(err)
+	}
+	// Unverified guest without GuestPolicy gets 403 realname_required on game-audience refresh.
+	call(http.MethodPost, "/v1/refresh", callOpt{handler: compH, body: `{"session":"` + compGuest.Session + `"}`, wantStatus: http.StatusForbidden, wantErrorCode: "realname_required"})
+	// ServiceAudience refresh still succeeds so the player can submit real-name verification.
+	compSelfBody := call(http.MethodPost, "/v1/refresh", callOpt{handler: compH, body: `{"session":"` + compGuest.Session + `","audience":"accounts"}`, wantStatus: http.StatusOK})
+	var compSelf credentialsResponse
+	if err := json.Unmarshal(compSelfBody, &compSelf); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/v1/me/realname", callOpt{handler: compH, body: `{"name":"张小明","idNumber":"110105201401010019"}`, token: compSelf.Token, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_realname"})
+	// Valid 12-year-old ID (2014-01-01, ISO 7064 Mod 11-2 check digit 'X').
+	call(http.MethodPost, "/v1/me/realname", callOpt{handler: compH, body: `{"name":"张小明","idNumber":"11010520140101001X"}`, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodGet, "/v1/me", callOpt{handler: compH, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodGet, "/v1/me/export", callOpt{handler: compH, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodGet, "/v1/me/compliance", callOpt{handler: compH, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/refresh", callOpt{handler: compH, body: `{"session":"` + compGuest.Session + `"}`, wantStatus: http.StatusForbidden, wantErrorCode: "play_window_closed"})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{handler: compH, body: `{"amountFen":5000,"record":true}`, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{handler: compH, body: `{"amountFen":5001}`, token: compSelf.Token, wantStatus: http.StatusForbidden, wantErrorCode: "spend_cap_exceeded"})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{handler: compH, body: `{"amountFen":0}`, token: compSelf.Token, wantReqInvalid: true, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_spend_amount"})
 
 	// Suspended account responses (403 suspended with until and reason)
 	until := svc.now().Add(2 * time.Hour)

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/subtle"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -20,11 +21,13 @@ type MemoryStore struct {
 	codes      map[string]Code
 	profiles   map[string]memoryPublicProfile // account ID -> profile and last username change
 	usernames  map[string]string              // lowercased username -> account ID
+	spend      map[string]map[string]int64    // account ID -> month -> total fen
 }
 
 var (
 	_ Store              = (*MemoryStore)(nil)
 	_ PublicProfileStore = (*MemoryStore)(nil)
+	_ RealNameStore      = (*MemoryStore)(nil)
 )
 
 type memoryAccount struct {
@@ -41,6 +44,7 @@ type memoryPublicProfile struct {
 func (r memoryAccount) account() Account {
 	a := r.a
 	a.Suspension = cloneSuspension(a.Suspension)
+	a.RealName = cloneRealName(a.RealName)
 	return a
 }
 
@@ -62,6 +66,7 @@ func NewMemoryStore() *MemoryStore {
 		codes:      map[string]Code{},
 		profiles:   map[string]memoryPublicProfile{},
 		usernames:  map[string]string{},
+		spend:      map[string]map[string]int64{},
 	}
 }
 
@@ -88,6 +93,7 @@ func (m *MemoryStore) CreateAccount(_ context.Context, a Account, passwordHash s
 		providers[id.Provider] = true
 	}
 	a.Suspension = cloneSuspension(a.Suspension)
+	a.RealName = cloneRealName(a.RealName)
 	m.accounts[a.ID] = memoryAccount{a: a, passwordHash: passwordHash}
 	if a.Email != "" {
 		m.emails[a.Email] = a.ID
@@ -327,6 +333,7 @@ func (m *MemoryStore) DeleteAccount(_ context.Context, id string) error {
 		delete(m.usernames, strings.ToLower(prof.profile.Username))
 		delete(m.profiles, id)
 	}
+	delete(m.spend, id)
 	return nil
 }
 
@@ -641,4 +648,63 @@ func (m *MemoryStore) DeletePublicProfile(ctx context.Context, accountID string)
 		delete(m.profiles, accountID)
 	}
 	return nil
+}
+
+// SetRealName implements RealNameStore.
+func (m *MemoryStore) SetRealName(_ context.Context, id string, rn *RealName) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accounts[id]
+	if !ok {
+		return ErrNotFound
+	}
+	rec.a.RealName = cloneRealName(rn)
+	m.accounts[id] = rec
+	return nil
+}
+
+// CheckAndRecordSpend implements RealNameStore.
+func (m *MemoryStore) CheckAndRecordSpend(_ context.Context, id, month string, amountFen, perPaymentCapFen, perMonthCapFen int64) (int64, error) {
+	if amountFen <= 0 {
+		return 0, ErrInvalidSpendAmount
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[id]; !ok {
+		return 0, ErrNotFound
+	}
+	var current int64
+	if byMonth := m.spend[id]; byMonth != nil {
+		current = byMonth[month]
+	}
+	if perPaymentCapFen > 0 && amountFen > perPaymentCapFen {
+		return current, ErrSpendCapExceeded
+	}
+	if perMonthCapFen > 0 && current > perMonthCapFen-amountFen {
+		return current, ErrSpendCapExceeded
+	}
+	if amountFen > math.MaxInt64-current {
+		return current, ErrSpendCapExceeded
+	}
+	byMonth := m.spend[id]
+	if byMonth == nil {
+		byMonth = make(map[string]int64)
+		m.spend[id] = byMonth
+	}
+	next := current + amountFen
+	byMonth[month] = next
+	return next, nil
+}
+
+// MonthlySpend implements RealNameStore.
+func (m *MemoryStore) MonthlySpend(_ context.Context, id, month string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[id]; !ok {
+		return 0, ErrNotFound
+	}
+	if byMonth := m.spend[id]; byMonth != nil {
+		return byMonth[month], nil
+	}
+	return 0, nil
 }

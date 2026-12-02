@@ -82,6 +82,10 @@ type PurchasesOptions struct {
 	Economy *EconomyClient
 	// AccountToken is the UUID of the game's own that each purchase carries to the store and the game's server, "" for none.
 	AccountToken string
+	// PreCheck, when set, is consulted synchronously before Buy or BuyOffer opens the store's purchase sheet. Returning a non-nil error (such as a minor spending-cap refusal) aborts the purchase immediately with BuyFailed without invoking the store sheet.
+	PreCheck func(product string) error
+	// PreCheckAsync, when set, runs after PreCheck before Buy or BuyOffer opens the store's purchase sheet (for example, to call a server-side spend-cap endpoint). Call done once with nil to proceed or an error to refuse the purchase, from any goroutine.
+	PreCheckAsync func(product string, quantity int, done func(error))
 	// OnError hears failures that no Buy or Restore answers: a transaction from the store's updates refused, unsaved or not finished, or entitlements the store could not answer.
 	OnError func(tr core.Transaction, err error)
 	// AgeGate, when set and in ChildMode, requires ParentalGate to succeed before Buy or BuyOffer
@@ -192,7 +196,7 @@ func (p *Purchases) requireParentalGate(answer func(BuyResult, error), proceed f
 	})
 }
 
-// Buy buys quantity of product (0 is 1) through the store's sheet and answers done once: Bought after the transaction is verified and delivered, BuyPending or BuyCancelled, or BuyFailed with the error. When PurchasesOptions.AgeGate is in ChildMode, Buy requires PurchasesOptions.ParentalGate to pass first (failing with ErrParentalGateRequired when nil or ErrParentalGateFailed when declined). done may be nil.
+// Buy buys quantity of product (0 is 1) through the store's sheet and answers done once: Bought after the transaction is verified and delivered, BuyPending or BuyCancelled, or BuyFailed with the error. When PurchasesOptions.AgeGate is in ChildMode, Buy requires PurchasesOptions.ParentalGate to pass first (failing with ErrParentalGateRequired when nil or ErrParentalGateFailed when declined). When PreCheck or PreCheckAsync returns an error, Buy answers BuyFailed before opening the store sheet. done may be nil.
 func (p *Purchases) Buy(product string, quantity int, done func(BuyResult, error)) {
 	answer := func(r BuyResult, err error) {
 		if done != nil {
@@ -204,30 +208,40 @@ func (p *Purchases) Buy(product string, quantity int, done func(BuyResult, error
 			answer(BuyFailed, ErrNoLedger)
 			return
 		}
-		p.cx.Purchase(product, core.PurchaseOptions{AccountToken: p.opts.AccountToken, Quantity: quantity}, func(tr core.Transaction, err error) {
-			switch {
-			case errors.Is(err, core.PurchaseCancelled):
-				answer(BuyCancelled, nil)
-			case errors.Is(err, core.PurchasePending):
-				p.pending[product] = true
-				p.changed()
-				answer(BuyPending, nil)
-			case err != nil:
+		qty := quantity
+		if qty <= 0 {
+			qty = 1
+		}
+		p.runPreCheck(product, qty, func(err error) {
+			if err != nil {
 				answer(BuyFailed, err)
-			default:
-				p.handle(tr, func(err error) {
-					if err != nil {
-						answer(BuyFailed, err)
-						return
-					}
-					answer(Bought, nil)
-				})
+				return
 			}
+			p.cx.Purchase(product, core.PurchaseOptions{AccountToken: p.opts.AccountToken, Quantity: quantity}, func(tr core.Transaction, err error) {
+				switch {
+				case errors.Is(err, core.PurchaseCancelled):
+					answer(BuyCancelled, nil)
+				case errors.Is(err, core.PurchasePending):
+					p.pending[product] = true
+					p.changed()
+					answer(BuyPending, nil)
+				case err != nil:
+					answer(BuyFailed, err)
+				default:
+					p.handle(tr, func(err error) {
+						if err != nil {
+							answer(BuyFailed, err)
+							return
+						}
+						answer(Bought, nil)
+					})
+				}
+			})
 		})
 	})
 }
 
-// BuyOffer buys a subscription with a server-signed promotional offer. The offer is passed through to StoreKit; other targets may reject it as unsupported. When PurchasesOptions.AgeGate is in ChildMode, BuyOffer requires PurchasesOptions.ParentalGate to pass first.
+// BuyOffer buys a subscription with a server-signed promotional offer. The offer is passed through to StoreKit; other targets may reject it as unsupported. When PurchasesOptions.AgeGate is in ChildMode, BuyOffer requires PurchasesOptions.ParentalGate to pass first. When PreCheck or PreCheckAsync returns an error, BuyOffer answers BuyFailed before opening the store sheet.
 func (p *Purchases) BuyOffer(product string, offer *core.PromotionalOffer, done func(BuyResult, error)) {
 	answer := func(r BuyResult, err error) {
 		if done != nil {
@@ -239,29 +253,55 @@ func (p *Purchases) BuyOffer(product string, offer *core.PromotionalOffer, done 
 			answer(BuyFailed, ErrNoLedger)
 			return
 		}
-		p.cx.Purchase(product, core.PurchaseOptions{AccountToken: p.opts.AccountToken, Offer: offer}, func(tr core.Transaction, err error) {
-			if errors.Is(err, core.PurchaseCancelled) {
-				answer(BuyCancelled, nil)
-				return
-			}
-			if errors.Is(err, core.PurchasePending) {
-				p.pending[product] = true
-				p.changed()
-				answer(BuyPending, nil)
-				return
-			}
+		p.runPreCheck(product, 1, func(err error) {
 			if err != nil {
 				answer(BuyFailed, err)
 				return
 			}
-			p.handle(tr, func(e error) {
-				if e != nil {
-					answer(BuyFailed, e)
-				} else {
-					answer(Bought, nil)
+			p.cx.Purchase(product, core.PurchaseOptions{AccountToken: p.opts.AccountToken, Offer: offer}, func(tr core.Transaction, err error) {
+				if errors.Is(err, core.PurchaseCancelled) {
+					answer(BuyCancelled, nil)
+					return
 				}
+				if errors.Is(err, core.PurchasePending) {
+					p.pending[product] = true
+					p.changed()
+					answer(BuyPending, nil)
+					return
+				}
+				if err != nil {
+					answer(BuyFailed, err)
+					return
+				}
+				p.handle(tr, func(e error) {
+					if e != nil {
+						answer(BuyFailed, e)
+					} else {
+						answer(Bought, nil)
+					}
+				})
 			})
 		})
+	})
+}
+
+func (p *Purchases) runPreCheck(product string, quantity int, next func(error)) {
+	if p.opts.PreCheck != nil {
+		if err := p.opts.PreCheck(product); err != nil {
+			next(err)
+			return
+		}
+	}
+	if p.opts.PreCheckAsync == nil {
+		next(nil)
+		return
+	}
+	var answered atomic.Bool
+	p.opts.PreCheckAsync(product, quantity, func(err error) {
+		if answered.Swap(true) {
+			return
+		}
+		p.cx.Post(func() { next(err) })
 	})
 }
 
