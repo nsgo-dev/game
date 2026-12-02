@@ -2027,6 +2027,9 @@ strings:
   exportPanel.toastExporting: Exporting {project}
   exportPanel.toastExportingFor: Exporting {project} for {targets}
   exportPanel.toastFailed: 'Couldn''t export {project}: {error}'
+  fieldDrawer.colorPicker: '{field} color picker'
+  fieldDrawer.colorPlaceholder: '#rrggbb'
+  fieldDrawer.invalidColor: Invalid color {value}
   files.editMaterial: Edit Material
   files.editMaterialLabel: Open the selected material file in the Material Editor
   files.findRefs: Find Refs

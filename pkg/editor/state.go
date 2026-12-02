@@ -1652,6 +1652,7 @@ func (e *Editor) SetComponentRegistry(reg *sceneformat.ComponentRegistry) error 
 		return nil
 	}
 	e.components = reg
+	e.clearDrawerProblems()
 	for i, t := range e.tabs {
 		if i != e.activeTab && t.history != nil {
 			t.history.commands = nil
