@@ -9,10 +9,10 @@ import (
 
 // Run checks any realtime.Store implementation against the shared contract suite.
 func ExampleRun() {
-	var t *testing.T
-	if t != nil {
+	run := func(t *testing.T) {
 		storetest.Run(t, func(*testing.T) realtime.Store {
 			return realtime.NewMemoryStore()
 		})
 	}
+	_ = run
 }

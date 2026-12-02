@@ -9,8 +9,9 @@ import (
 
 // New wraps an open *sql.DB with either sqlstore.SQLite or sqlstore.Postgres.
 func ExampleNew() {
-	var db *sql.DB
-	if db != nil {
-		_, _ = sqlstore.New(context.Background(), db, sqlstore.Postgres)
+	open := func(db *sql.DB) error {
+		_, err := sqlstore.New(context.Background(), db, sqlstore.Postgres)
+		return err
 	}
+	_ = open
 }
