@@ -5,11 +5,13 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -275,13 +277,19 @@ type ScreenBuildOptions struct {
 	// Theme optionally overrides the built Root's theme; nil uses DefaultTheme tuned for DefaultScreenFontSize and screen text measurement.
 	Theme *Theme
 	// OnClick optionally binds click callbacks by node ID for button and touch_button nodes.
+	// BuildScreen returns a *loaderr.Error if a key names no node or a node that does not accept clicks, unless IgnoreUnknownCallbacks is true.
 	OnClick map[string]func()
 	// OnChange optionally binds value-change callbacks by node ID for slider nodes.
+	// BuildScreen returns a *loaderr.Error if a key names no node or a node that does not accept change callbacks, unless IgnoreUnknownCallbacks is true.
 	OnChange map[string]func(float32)
 	// OnToggle optionally binds checked-change callbacks by node ID for toggle nodes.
+	// BuildScreen returns a *loaderr.Error if a key names no node or a node that does not accept toggle callbacks, unless IgnoreUnknownCallbacks is true.
 	OnToggle map[string]func(bool)
 	// OnSubmit optionally binds submit callbacks by callback ID (ScreenNodeDoc.OnSubmit, or node ID when OnSubmit is omitted) for text_field nodes.
+	// BuildScreen returns a *loaderr.Error if a key names no text_field callback or a node of another type, unless IgnoreUnknownCallbacks is true.
 	OnSubmit map[string]func(string)
+	// IgnoreUnknownCallbacks disables callback key validation in BuildScreen so one callback map can be shared across several screens.
+	IgnoreUnknownCallbacks bool
 	// Sprites optionally resolves a node's Sprite path (and optional SpriteFrame) into a core.ImageSource and source rectangle.
 	Sprites func(path, frame string) (core.ImageSource, core.Bounds, bool)
 	// SpriteInsets optionally resolves a node's Sprite path (and optional SpriteFrame) into nine-slice insets
@@ -507,6 +515,7 @@ func buildListItemInstance(itemDoc *ScreenDoc, opts ScreenBuildOptions) Widget {
 	itemOpts.ViewportHeight = 0
 	itemOpts.Animations = nil
 	itemOpts.OnEvent = nil
+	itemOpts.IgnoreUnknownCallbacks = true
 	inst, err := buildScreen(itemDoc, itemOpts)
 	if err != nil || inst == nil || inst.Canvas == nil {
 		return nil
@@ -793,6 +802,9 @@ func BuildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 }
 
 func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) {
+	if err := validateScreenCallbacks(doc, opts); err != nil {
+		return nil, err
+	}
 
 	var th Theme
 	if opts.Theme != nil {
@@ -1435,6 +1447,133 @@ func isPassThroughContainer(n ScreenNodeDoc) bool {
 	return n.Type == NodeContainer && n.Width == 0 && n.Height == 0 && (n.Anchor == "" || n.Anchor == AnchorFill) && off == (ScreenOffsetDoc{})
 }
 
+func validateScreenCallbacks(doc *ScreenDoc, opts ScreenBuildOptions) error {
+	if opts.IgnoreUnknownCallbacks || (len(opts.OnClick) == 0 && len(opts.OnChange) == 0 && len(opts.OnToggle) == 0 && len(opts.OnSubmit) == 0) {
+		return nil
+	}
+	nodeTypes := make(map[string]ScreenNodeType)
+	clickIDs := make(map[string]bool)
+	changeIDs := make(map[string]bool)
+	toggleIDs := make(map[string]bool)
+	submitIDs := make(map[string]bool)
+	submitFallback := make(map[string]string)
+
+	var collect func(nodes []ScreenNodeDoc)
+	collect = func(nodes []ScreenNodeDoc) {
+		for _, n := range nodes {
+			nodeTypes[n.ID] = n.Type
+			switch n.Type {
+			case NodeButton, NodeTouchButton:
+				clickIDs[n.ID] = true
+			case NodeSlider:
+				changeIDs[n.ID] = true
+			case NodeToggle:
+				toggleIDs[n.ID] = true
+			case NodeTextField:
+				if n.OnSubmit != "" {
+					submitIDs[n.OnSubmit] = true
+					if n.OnSubmit != n.ID {
+						submitFallback[n.ID] = n.OnSubmit
+					}
+				} else {
+					submitIDs[n.ID] = true
+				}
+			}
+			if len(n.Children) > 0 {
+				collect(n.Children)
+			}
+		}
+	}
+	collect(doc.Nodes)
+
+	checkSimpleMap := func(mapName string, keys []string, allowed map[string]bool, verb, targetKind string) error {
+		if len(keys) == 0 {
+			return nil
+		}
+		valid := slices.Sorted(maps.Keys(allowed))
+		emptyDesc := fmt.Sprintf("screen has no %s nodes", targetKind)
+		for _, id := range keys {
+			if allowed[id] {
+				continue
+			}
+			var problem string
+			if nt, ok := nodeTypes[id]; ok {
+				problem = fmt.Sprintf("gameui: %s key %q names a %s node, which does not accept %s callbacks", mapName, id, nt, verb)
+			} else {
+				problem = fmt.Sprintf("gameui: %s key %q names no node in screen", mapName, id)
+			}
+			return callbackLoadError(mapName, id, problem, targetKind+" node ID", emptyDesc, valid)
+		}
+		return nil
+	}
+
+	if len(opts.OnClick) > 0 {
+		if err := checkSimpleMap("OnClick", slices.Sorted(maps.Keys(opts.OnClick)), clickIDs, "click", "button or touch_button"); err != nil {
+			return err
+		}
+	}
+	if len(opts.OnChange) > 0 {
+		if err := checkSimpleMap("OnChange", slices.Sorted(maps.Keys(opts.OnChange)), changeIDs, "change", "slider"); err != nil {
+			return err
+		}
+	}
+	if len(opts.OnToggle) > 0 {
+		if err := checkSimpleMap("OnToggle", slices.Sorted(maps.Keys(opts.OnToggle)), toggleIDs, "toggle", "toggle"); err != nil {
+			return err
+		}
+	}
+
+	if len(opts.OnSubmit) > 0 {
+		valid := slices.Sorted(maps.Keys(submitIDs))
+		for _, id := range slices.Sorted(maps.Keys(opts.OnSubmit)) {
+			if submitIDs[id] {
+				continue
+			}
+			if primary, ok := submitFallback[id]; ok {
+				if opts.OnSubmit[primary] == nil {
+					continue
+				}
+				problem := fmt.Sprintf("gameui: OnSubmit key %q is shadowed by text_field %q explicit onSubmit callback ID %q", id, id, primary)
+				return callbackLoadError("OnSubmit", id, problem, "text_field callback ID", "screen has no text_field nodes", valid)
+			}
+			var problem string
+			if nt, ok := nodeTypes[id]; ok {
+				problem = fmt.Sprintf("gameui: OnSubmit key %q names a %s node, which does not accept submit callbacks", id, nt)
+			} else {
+				problem = fmt.Sprintf("gameui: OnSubmit key %q names no text_field callback in screen", id)
+			}
+			return callbackLoadError("OnSubmit", id, problem, "text_field callback ID", "screen has no text_field nodes", valid)
+		}
+	}
+
+	return nil
+}
+
+func callbackLoadError(mapName, key, problem, kindDesc, emptyDesc string, valid []string) *loaderr.Error {
+	var expected, fix string
+	if len(valid) > 0 {
+		listed := formatCallbackIDs(valid)
+		expected = "one of " + listed
+		fix = fmt.Sprintf("use a valid %s (%s), or set ScreenBuildOptions.IgnoreUnknownCallbacks", kindDesc, listed)
+	} else {
+		expected = fmt.Sprintf("no %s entries (%s)", mapName, emptyDesc)
+		fix = fmt.Sprintf("remove %s entries or set ScreenBuildOptions.IgnoreUnknownCallbacks", mapName)
+	}
+	return &loaderr.Error{
+		Field:    loaderr.Path(mapName, key),
+		Problem:  problem,
+		Expected: expected,
+		Fix:      fix,
+	}
+}
+
+func formatCallbackIDs(ids []string) string {
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = strconv.Quote(id)
+	}
+	return strings.Join(quoted, ", ")
+}
 func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 	var off ScreenOffsetDoc
 	if n.Offset != nil {

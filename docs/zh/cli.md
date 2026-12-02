@@ -567,10 +567,11 @@ go tool game generate component player_health
 go tool game generate system movement
 go tool game generate -main scene level_one
 go tool game generate prefab enemy
+go tool game generate screen screens/hud.screen.yaml
 go tool game generate editor
 ```
 
-把一个新的组件、系统、场景或预制体的代码和文件，或者游戏的编辑器命令，写入 `-in`（默认为当前工作目录）中的游戏，布局与 [`game new`](#new) 创建的项目一致，并打印写出的每个文件的路径。Go 代码写进该目录中的包，使用该包的包名，每个 Go 文件旁边都附带一个测试。名称由 ASCII 字母和数字组成、以字母开头，可以用驼峰写法，也可以用 `-` 或 `_` 连接单词，并按用到它的每个地方写成相应的形式：`player_health`、`player-health` 和 `PlayerHealth` 都得到 Go 类型 `PlayerHealth`、键名 `playerHealth` 以及名为 `player_health_*` 的文件。
+把一个新的组件、系统、场景或预制体的代码和文件、某个 `*.screen.yaml` 的强类型 Go 绑定，或者游戏的编辑器命令，写入 `-in`（默认为当前工作目录）中的游戏，布局与 [`game new`](#new) 创建的项目一致，并打印写出的每个文件的路径。Go 代码写进该目录中的包，使用该包的包名，每个脚手架 Go 文件旁边都附带一个测试。`component`、`system`、`scene` 和 `prefab` 的名称由 ASCII 字母和数字组成、以字母开头，可以用驼峰写法，也可以用 `-` 或 `_` 连接单词，并按用到它的每个地方写成相应的形式：`player_health`、`player-health` 和 `PlayerHealth` 都得到 Go 类型 `PlayerHealth`、键名 `playerHealth` 以及名为 `player_health_*` 的文件。
 
 | 种类 | 写出 | 注册到 |
 | --- | --- | --- |
@@ -578,6 +579,7 @@ go tool game generate editor
 | `system` | `<name>_system.go`：一个函数 `MovementSystem(w *entities.World, dt time.Duration)`，以 `movement` 为名加入调度器 | `Systems`，游戏每个固定步长推进一次的 `entities.Scheduler` |
 | `scene` | `scenes/<name>.scene.yaml`：采用场景格式当前版本的场景，含一个名为 `main` 的空图层，虚拟分辨率取自 `game.yaml`（没有时取其窗口大小）；以及 `<name>_scene.go`，它嵌入该文件，并用 `LoadLevelOneScene` 解析，按 `Components` 检查其组件 | 加 `-autoload` 时注册到 `game.yaml` 的 `autoload` 场景，加 `-main` 时同时设为其 `mainScene` |
 | `prefab` | `prefabs/<name>.scene.yaml`：只含一个对象的场景，该对象的 `prefab` 就是这个名称，供其他场景用 `scene: prefabs/enemy.scene.yaml` 实例化；以及 `<name>_prefab.go`，同名的 `entities.Prefab`（`EnemyPrefab`） | `Prefabs`，按名称索引的游戏预制体 |
+| `screen <path>` | `<name>_screen_gen.go`：为 `*.screen.yaml` 生成确定性的强类型绑定（`HUDScreen`、`HUDCallbacks`、`BuildHUDScreen`）；重复运行会逐字节一致地覆盖生成文件，源屏幕修改后未重新生成时 `game check` 会报错 | 无；直接调用 `Build<Name>Screen` |
 | `editor`（不带名称） | `editor.go`：游戏的场景编辑器，一个带 `gameeditor` 构建标签的 `main` 函数，它用 `Components` 和 `editorPlugins`（游戏的编辑器插件，声明时为空）运行 `editorcmd.Main`；以及 `editor_test.go`，用它打开项目 | 给声明游戏自身 `main` 的文件加上 `//go:build !gameeditor`，使带该标签构建时由编辑器取而代之 |
 
 这些注册表各只声明一次，分别在 `components.go`、`systems.go` 和 `prefabs.go` 中，由第一个需要它的组件、系统、场景或预制体写出。每个生成的文件在 `init` 函数中把自己加入注册表，因此 `generate` 从不修改已经存在的文件。游戏在加载场景和运行循环的地方使用它们：`sceneformat.ParseWith(data, sceneformat.ParseOptions{Components: Components})` 拒绝场景中设置了却没有任何组件描述的组件或字段，`game.Loop` 的 `Update` 中调用 `Systems.Step(world, dt)` 按顺序运行各个系统，顺序由加入每个系统时的 `entities.After` 和 `entities.Before` 决定。之后在生成的代码上继续填写：组件的字段以及场景可设置的每个字段对应的 `sceneformat.Field`、系统的查询、用 `entities.With` 给预制体添加的组件。

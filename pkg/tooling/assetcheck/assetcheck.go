@@ -162,7 +162,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, goFiles, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -223,6 +223,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			ldtks = append(ldtks, p)
 		case strings.HasSuffix(name, ".json"):
 			jsons = append(jsons, p)
+		case strings.HasSuffix(name, ".go"):
+			goFiles = append(goFiles, p)
 		case strings.HasSuffix(name, ".yaml"), strings.HasSuffix(name, ".yml"):
 			if d.Name() == project.FileName {
 				gameYAMLs = append(gameYAMLs, p)
@@ -285,6 +287,9 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range screens {
 		c.checkScreen(p)
+	}
+	for _, p := range goFiles {
+		c.checkGeneratedScreen(p)
 	}
 	for _, p := range gridMaps {
 		c.checkGridMap(p)

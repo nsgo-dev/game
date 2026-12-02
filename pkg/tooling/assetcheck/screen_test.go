@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/internal/screenbind"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 )
 
@@ -879,4 +881,169 @@ nodes:
 	if !landscapeRep.OK() {
 		t.Fatalf("expected landscape-only screen to pass assetcheck, got:\n%v", landscapeRep.Problems)
 	}
+}
+
+func TestCheckGeneratedScreenBindings(t *testing.T) {
+	gameYAML := "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	screenV1 := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: pause_button
+    type: button
+    anchor: top_right
+    offset:
+      x: 12
+      "y": 40
+    width: 44
+    height: 44
+    textKey: hud.pause
+    touchHitSize: 44
+    textColor: '#ffffff'
+    background: '#161b26'
+`
+	screenV2 := strings.ReplaceAll(screenV1, "id: pause_button", "id: menu_button")
+	enYAML := "version: 1\nlocale: en\nstrings:\n  hud.pause: P\n"
+
+	doc, err := gameui.ParseScreen([]byte(screenV1))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	genBytes, err := screenbind.Generate(doc, screenbind.Options{
+		Package: "main",
+		Source:  "screens/hud.screen.yaml",
+	})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+
+	t.Run("fresh generated bindings pass", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"game.yaml":               {Data: []byte(gameYAML)},
+			"main.go":                 {Data: []byte("package main\nfunc main() {}\n")},
+			"hud_screen_gen.go":       {Data: genBytes},
+			"screens/hud.screen.yaml": {Data: []byte(screenV1)},
+			"locales/en.yaml":         {Data: []byte(enYAML)},
+		}
+		report, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if !report.OK() {
+			t.Fatalf("expected clean report, got: %v", report.Problems)
+		}
+	})
+
+	t.Run("stale against edited screen reports screen path", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"game.yaml":               {Data: []byte(gameYAML)},
+			"hud_screen_gen.go":       {Data: genBytes},
+			"screens/hud.screen.yaml": {Data: []byte(screenV2)},
+			"locales/en.yaml":         {Data: []byte(enYAML)},
+		}
+		report, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(report.Problems) != 1 {
+			t.Fatalf("got %d problems, want 1: %v", len(report.Problems), report.Problems)
+		}
+		p := report.Problems[0]
+		if p.File != "hud_screen_gen.go" || !strings.Contains(p.Message, "screens/hud.screen.yaml") || !strings.Contains(p.Message, "stale") {
+			t.Fatalf("unexpected problem: %+v", p)
+		}
+	})
+
+	t.Run("hand-edited generated file reports stale", func(t *testing.T) {
+		edited := append([]byte(nil), genBytes...)
+		edited = append(edited, []byte("\n// hand edit\n")...)
+		fsys := fstest.MapFS{
+			"game.yaml":               {Data: []byte(gameYAML)},
+			"hud_screen_gen.go":       {Data: edited},
+			"screens/hud.screen.yaml": {Data: []byte(screenV1)},
+			"locales/en.yaml":         {Data: []byte(enYAML)},
+		}
+		report, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(report.Problems) != 1 || !strings.Contains(report.Problems[0].Message, "screens/hud.screen.yaml") {
+			t.Fatalf("problems = %v, want 1 stale problem naming screens/hud.screen.yaml", report.Problems)
+		}
+	})
+
+	t.Run("missing screen file reports screen path", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"game.yaml":         {Data: []byte(gameYAML)},
+			"hud_screen_gen.go": {Data: genBytes},
+		}
+		report, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(report.Problems) != 1 || !strings.Contains(report.Problems[0].Message, "screens/hud.screen.yaml") || !strings.Contains(report.Problems[0].Message, "missing") {
+			t.Fatalf("problems = %v, want 1 missing screen problem", report.Problems)
+		}
+	})
+
+	t.Run("invalid source extension and subpackage regen hint", func(t *testing.T) {
+		badHeader := []byte(screenbind.Header + "\n" + screenbind.SourcePrefix + "game.yaml\n\npackage main\n")
+		fsys := fstest.MapFS{
+			"game.yaml":         {Data: []byte(gameYAML)},
+			"bad_screen_gen.go": {Data: badHeader},
+		}
+		report, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(report.Problems) != 1 || report.Problems[0].Line != 2 || !strings.Contains(report.Problems[0].Message, "invalid screen path") {
+			t.Fatalf("problems = %v, want 1 invalid screen path problem on line 2", report.Problems)
+		}
+
+		subGen, err := screenbind.Generate(doc, screenbind.Options{
+			Package: "ui",
+			Source:  "screens/hud.screen.yaml",
+		})
+		if err != nil {
+			t.Fatalf("Generate subpackage: %v", err)
+		}
+		staleSubFS := fstest.MapFS{
+			"game.yaml":               {Data: []byte(gameYAML)},
+			"ui/hud_screen_gen.go":    {Data: subGen},
+			"screens/hud.screen.yaml": {Data: []byte(screenV2)},
+			"locales/en.yaml":         {Data: []byte(enYAML)},
+		}
+		subRep, err := assetcheck.Check(staleSubFS)
+		if err != nil {
+			t.Fatalf("Check subpackage: %v", err)
+		}
+		if len(subRep.Problems) != 1 || !strings.Contains(subRep.Problems[0].Message, "go tool game generate -in ui screen screens/hud.screen.yaml") {
+			t.Fatalf("subpackage problems = %v, want -in ui regen hint", subRep.Problems)
+		}
+	})
+
+	t.Run("oversized generated header file is capped safely", func(t *testing.T) {
+		huge := make([]byte, 5<<20)
+		prefix := screenbind.Header + "\n" + screenbind.SourcePrefix + "screens/hud.screen.yaml\n\npackage main\n//"
+		copy(huge, prefix)
+		for i := len(prefix); i < len(huge); i++ {
+			huge[i] = 'a'
+		}
+		unrelated := make([]byte, 5<<20)
+		copy(unrelated, "package main\n//")
+		fsys := fstest.MapFS{
+			"game.yaml":          {Data: []byte(gameYAML)},
+			"huge_screen_gen.go": {Data: huge},
+			"unrelated_big.go":   {Data: unrelated},
+		}
+		report, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(report.Problems) != 1 || report.Problems[0].File != "huge_screen_gen.go" || !strings.Contains(report.Problems[0].Message, "exceed") {
+			t.Fatalf("problems = %v, want 1 size cap problem on huge_screen_gen.go only", report.Problems)
+		}
+	})
 }

@@ -1,8 +1,12 @@
 package assetcheck
 
 import (
+	"bytes"
 	"errors"
+	"go/parser"
+	"go/token"
 	"image"
+	"io"
 	"io/fs"
 	"maps"
 	"path"
@@ -10,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/internal/screenbind"
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/importsettings"
@@ -564,4 +569,104 @@ func (c *checker) checkScreenAnimations(screenFile, proj string, doc *gameui.Scr
 			}
 		}
 	}
+}
+
+const maxGeneratedScreenBytes = 4 << 20 // 4 MiB safety cap for generated screen binding files
+
+// checkGeneratedScreen checks a Go file carrying screenbind.Header against the *.screen.yaml file named in its // Source: header.
+func (c *checker) checkGeneratedScreen(p string) {
+	f, err := c.fsys.Open(p)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	var prefix [len(screenbind.Header) + 2]byte
+	n, err := io.ReadFull(f, prefix[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return
+	}
+	if !screenbind.HasHeader(prefix[:n]) {
+		return
+	}
+
+	rest, err := io.ReadAll(io.LimitReader(f, maxGeneratedScreenBytes-int64(n)+1))
+	if err != nil {
+		c.problem(p, 0, "%v", unwrapPathError(err))
+		return
+	}
+	if int64(n)+int64(len(rest)) > maxGeneratedScreenBytes {
+		c.problem(p, 1, "generated screen bindings exceed %d bytes; regenerate with game generate screen", maxGeneratedScreenBytes)
+		return
+	}
+	data := make([]byte, n+len(rest))
+	copy(data, prefix[:n])
+	copy(data[n:], rest)
+
+	source, ok := screenbind.ParseHeader(data)
+	if !ok {
+		c.problem(p, 1, "generated screen bindings are missing a %q header; regenerate with game generate screen", screenbind.SourcePrefix+"<path>")
+		return
+	}
+	proj := c.projectRoot(path.Dir(p))
+	pkgFile, err := parser.ParseFile(token.NewFileSet(), p, data, parser.PackageClauseOnly)
+	if err != nil || pkgFile == nil || pkgFile.Name == nil {
+		c.problem(p, 1, "generated screen bindings for %s are not valid Go; regenerate with %q", source, generatedScreenRegenCmd(p, proj, source))
+		return
+	}
+	resolved, err := resolve(proj, source)
+	if err != nil {
+		c.problem(p, 2, "generated screen bindings reference invalid screen path %q", source)
+		return
+	}
+	normSource, err := screenbind.NormalizeSource(source)
+	if err != nil {
+		c.problem(p, 2, "generated screen bindings reference invalid screen path %q: %v", source, err)
+		return
+	}
+	regenCmd := generatedScreenRegenCmd(p, proj, normSource)
+	if missErr := c.fileMissing(resolved); missErr != nil {
+		if errors.Is(missErr, errNotFound) {
+			c.problem(p, 2, "generated screen bindings reference missing screen %s%s; remove this file or regenerate with game generate screen", source, c.movedHint(proj, resolved, missErr))
+		} else {
+			c.problem(p, 2, "generated screen bindings reference screen %s: %v", source, missErr)
+		}
+		return
+	}
+	screenData, err := fs.ReadFile(c.fsys, resolved)
+	if err != nil {
+		c.problem(p, 2, "generated screen bindings reference screen %s: %v", source, unwrapPathError(err))
+		return
+	}
+	doc, err := gameui.ParseScreen(screenData)
+	if err != nil {
+		if !c.broken[resolved] {
+			c.problem(p, 2, "generated screen bindings reference invalid screen %s: %v", source, err)
+		}
+		return
+	}
+	want, err := screenbind.Generate(doc, screenbind.Options{
+		Package: pkgFile.Name.Name,
+		Source:  normSource,
+	})
+	if err != nil {
+		c.problem(p, 1, "generated screen bindings are out of date with %s: %v", source, err)
+		return
+	}
+	got := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if !bytes.Equal(got, want) {
+		c.problem(p, 1, "generated screen bindings are stale against %s; run %q", source, regenCmd)
+	}
+}
+
+func generatedScreenRegenCmd(genFile, proj, source string) string {
+	genDir := path.Dir(genFile)
+	if genDir == proj {
+		return "go tool game generate screen " + source
+	}
+	relDir := genDir
+	if proj != "." {
+		relDir = strings.TrimPrefix(genDir, proj+"/")
+	}
+	return "go tool game generate -in " + relDir + " screen " + source
 }

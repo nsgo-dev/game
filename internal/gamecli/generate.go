@@ -2,6 +2,7 @@ package gamecli
 
 import (
 	"bytes"
+	"crypto/rand"
 	"embed"
 	"errors"
 	"flag"
@@ -23,15 +24,18 @@ import (
 	"text/template"
 	"unicode"
 
+	"github.com/nsgo-dev/game/internal/screenbind"
+	"github.com/nsgo-dev/game/pkg/gameui"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
-// generateCommand writes the Go code and the YAML files of a new component, system, scene or prefab into a game project, or the project's own editor command, which `game editor` runs.
+// generateCommand writes the Go code and the YAML files of a new component, system, scene or prefab into a game project, typed Go bindings for a *.screen.yaml file, or the project's own editor command, which `game editor` runs.
 var generateCommand = &command{
 	name:    "generate",
-	args:    "component|system|scene|prefab <name> | editor",
-	summary: "Write a new component, system, scene or prefab into a game project: its Go code and a test, the scene file of a scene or prefab, and its registration; or the project's editor command, which checks the project's components and builds in its editor plugins",
+	args:    "component|system|scene|prefab <name> | screen <path> | editor",
+	summary: "Write a new component, system, scene or prefab into a game project: its Go code and a test, the scene file of a scene or prefab, and its registration; typed Go bindings for a *.screen.yaml file; or the project's editor command, which checks the project's components and builds in its editor plugins",
 	define:  defineGenerate,
 	// The kinds complete at every argument, the name included, since the completion scripts complete a command's arguments alike whatever their position.
 	complete: map[string]completion{
@@ -40,7 +44,7 @@ var generateCommand = &command{
 }
 
 // generateKinds are the kinds game generate writes, in the order its usage names them.
-var generateKinds = []string{"component", "system", "scene", "prefab", "editor"}
+var generateKinds = []string{"component", "system", "scene", "prefab", "screen", "editor"}
 
 // generateFS holds the templates of the Go files game generate writes, rendered with text/template and generateData.
 //
@@ -160,6 +164,21 @@ func defineGenerate(a *app, fs *flag.FlagSet) func() error {
 			return usagef("expected a kind (%s) and a name", strings.Join(generateKinds, ", "))
 		}
 		kindName := fs.Arg(0)
+		if (*autoload || *mainScene) && kindName != "scene" {
+			return usagef("-autoload and -main are for a scene")
+		}
+		if kindName == "screen" {
+			if fs.NArg() != 2 {
+				return usagef("expected a screen file path, such as screens/hud.screen.yaml")
+			}
+			dir := *dirArg
+			outName, err := generateScreen(dir, fs.Arg(1))
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.stdout, filepath.Join(dir, filepath.FromSlash(outName)))
+			return nil
+		}
 		kind, ok := kinds[kindName]
 		if !ok {
 			return usagef("unknown kind %q; use %s", kindName, strings.Join(generateKinds, ", "))
@@ -169,9 +188,6 @@ func defineGenerate(a *app, fs *flag.FlagSet) func() error {
 			return usagef("editor takes no name: the project has one editor command")
 		case !kind.editor && fs.NArg() != 2:
 			return usagef("expected a kind (%s) and a name", strings.Join(generateKinds, ", "))
-		}
-		if (*autoload || *mainScene) && kindName != "scene" {
-			return usagef("-autoload and -main are for a scene")
 		}
 		var data generateData
 		if !kind.editor {
@@ -625,6 +641,10 @@ func importNames(src []byte) ([]string, error) {
 
 // packageDecls returns the name of the Go package in dir and the identifiers it declares at its top level, its in-package tests and files built only for other platforms included, each with what declares it: func, type, var or const.
 func packageDecls(dir string) (string, map[string]string, error) {
+	return packageDeclsExcluding(dir, "")
+}
+
+func packageDeclsExcluding(dir, exclude string) (string, map[string]string, error) {
 	bp, err := build.ImportDir(dir, 0)
 	if err != nil {
 		if _, ok := errors.AsType[*build.NoGoError](err); ok {
@@ -635,6 +655,9 @@ func packageDecls(dir string) (string, map[string]string, error) {
 	declared := map[string]string{}
 	fset := token.NewFileSet()
 	for _, name := range slices.Concat(bp.GoFiles, bp.CgoFiles, bp.TestGoFiles, bp.IgnoredGoFiles) {
+		if exclude != "" && name == exclude {
+			continue
+		}
 		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
 		if err != nil {
 			if slices.Contains(bp.IgnoredGoFiles, name) {
@@ -767,4 +790,208 @@ func replaceFile(name string, content []byte) (err error) {
 		return err
 	}
 	return os.Rename(tmp.Name(), name)
+}
+
+// generateScreen generates typed Go bindings in dir for the *.screen.yaml file named by screenArg.
+// Re-running on an already generated file overwrites it deterministically when its header matches screenArg;
+// a hand-written file, symlink, or file generated from a different screen is refused.
+func generateScreen(dir, screenArg string) (string, error) {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	projRoot := screenProjectRoot(absDir)
+
+	source, err := resolveScreenArg(absDir, projRoot, screenArg)
+	if err != nil {
+		return "", err
+	}
+	if !fs.ValidPath(source) {
+		return "", usagef("invalid screen path %q", screenArg)
+	}
+
+	projFS, err := os.OpenRoot(projRoot)
+	if err != nil {
+		return "", err
+	}
+	defer projFS.Close()
+
+	data, err := projFS.ReadFile(source)
+	if err != nil {
+		return "", fmt.Errorf("read screen %s: %w", screenArg, err)
+	}
+	doc, err := gameui.ParseScreen(data)
+	if err != nil {
+		return "", loaderr.WithFile(err, source)
+	}
+
+	outName, err := screenbind.OutputFileName(source)
+	if err != nil {
+		return "", err
+	}
+	if !fs.ValidPath(outName) || strings.ContainsRune(outName, '/') {
+		return "", fmt.Errorf("invalid generated file name %q", outName)
+	}
+
+	outFS, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer outFS.Close()
+
+	outPath := filepath.Join(dir, outName)
+	var (
+		overwrite    bool
+		existingPerm fs.FileMode
+	)
+	if info, err := outFS.Lstat(outName); err == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s is a symlink; remove it before running game generate screen", outPath)
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("%s is a directory", outPath)
+		}
+		existing, err := outFS.ReadFile(outName)
+		if err != nil {
+			return "", err
+		}
+		if !screenbind.HasHeader(existing) {
+			return "", fmt.Errorf("%s already exists and was not generated by game generate screen; remove or rename it first", outPath)
+		}
+		prevSrc, ok := screenbind.ParseHeader(existing)
+		if !ok {
+			return "", fmt.Errorf("%s already exists and is missing a %q header; remove or rename it first", outPath, screenbind.SourcePrefix+"<path>")
+		}
+		if prevSrc != source {
+			return "", fmt.Errorf("%s was generated from %s, not %s", outPath, prevSrc, source)
+		}
+		overwrite = true
+		existingPerm = info.Mode().Perm()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+
+	exclude := ""
+	if overwrite {
+		exclude = outName
+	}
+	pkg, declared, err := packageDeclsExcluding(dir, exclude)
+	if err != nil {
+		return "", err
+	}
+
+	decls, err := screenbind.TopLevelDecls(source)
+	if err != nil {
+		return "", err
+	}
+	for _, ident := range decls {
+		if declared[ident] != "" {
+			return "", fmt.Errorf("package %s in %s already declares %s, which %s would declare; rename the screen file or existing declaration", pkg, dir, ident, outName)
+		}
+	}
+
+	content, err := screenbind.Generate(doc, screenbind.Options{
+		Package: pkg,
+		Source:  source,
+	})
+	if err != nil {
+		return "", err
+	}
+	imports, err := importNames(content)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", outName, err)
+	}
+	for _, imp := range imports {
+		if declared[imp] != "" {
+			return "", fmt.Errorf("package %s in %s declares %s, which %s imports as a package; rename the %s", pkg, dir, imp, outName, declared[imp])
+		}
+	}
+
+	if overwrite {
+		if err := replaceFileInRoot(outFS, outName, existingPerm, content); err != nil {
+			return "", err
+		}
+	} else {
+		if err := writeProject(dir, []projectFile{{name: outName, content: content}}); err != nil {
+			return "", err
+		}
+	}
+	return outName, nil
+}
+
+// replaceFileInRoot atomically replaces name inside root by writing a sibling temp file
+// opened with O_CREATE|O_EXCL and renaming it over name, removing the temp file on failure.
+func replaceFileInRoot(root *os.Root, name string, perm fs.FileMode, content []byte) (err error) {
+	if perm == 0 {
+		perm = 0o644
+	}
+	tmpName := "." + name + "-" + rand.Text()
+	f, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, root.Remove(tmpName))
+		}
+	}()
+	_, werr := f.Write(content)
+	if werr = errors.Join(werr, f.Chmod(perm), f.Close()); werr != nil {
+		return werr
+	}
+	return root.Rename(tmpName, name)
+}
+
+func screenProjectRoot(absDir string) string {
+	for cur := absDir; ; cur = filepath.Dir(cur) {
+		for _, marker := range []string{project.FileName, project.NSGoFileName, "go.mod"} {
+			if info, err := os.Stat(filepath.Join(cur, marker)); err == nil && !info.IsDir() {
+				return cur
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return absDir
+		}
+	}
+}
+
+func isWithinDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func resolveScreenArg(absDir, projRoot, screenArg string) (string, error) {
+	if strings.TrimSpace(screenArg) == "" {
+		return "", usagef("expected a screen file path, such as screens/hud.screen.yaml")
+	}
+	var absScreen string
+	if filepath.IsAbs(screenArg) {
+		absScreen = filepath.Clean(screenArg)
+	} else {
+		native := filepath.FromSlash(screenArg)
+		candidates := []string{filepath.Join(absDir, native)}
+		if projRoot != absDir {
+			candidates = append(candidates, filepath.Join(projRoot, native))
+		}
+		if wdAbs, err := filepath.Abs(native); err == nil && isWithinDir(projRoot, wdAbs) {
+			candidates = append(candidates, wdAbs)
+		}
+		absScreen = candidates[0]
+		for _, c := range candidates {
+			if info, err := os.Lstat(c); err == nil && !info.IsDir() {
+				absScreen = c
+				break
+			}
+		}
+	}
+	rel, err := filepath.Rel(projRoot, absScreen)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("screen file %q must be inside project directory %s", screenArg, projRoot)
+	}
+	source, err := screenbind.NormalizeSource(filepath.ToSlash(rel))
+	if err != nil {
+		return "", usagef("%v", err)
+	}
+	return source, nil
 }

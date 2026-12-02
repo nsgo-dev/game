@@ -401,10 +401,10 @@ go tool game datatable [flags] import [flags] <input> <output.yaml>
 
 ## game generate
 
-Write a new component, system, scene or prefab into a game project: its Go code and a test, the scene file of a scene or prefab, and its registration; or the project's editor command, which checks the project's components and builds in its editor plugins.
+Write a new component, system, scene or prefab into a game project: its Go code and a test, the scene file of a scene or prefab, and its registration; typed Go bindings for a \*.screen.yaml file; or the project's editor command, which checks the project's components and builds in its editor plugins.
 
 ```sh
-go tool game generate [flags] component|system|scene|prefab <name> | editor
+go tool game generate [flags] component|system|scene|prefab <name> | screen <path> | editor
 ```
 
 | 参数 | 默认值 | 说明 |

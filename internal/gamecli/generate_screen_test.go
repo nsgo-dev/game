@@ -1,0 +1,371 @@
+package gamecli
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testHUDScreenYAML = `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: pause_button
+    type: button
+    anchor: top_right
+    offset:
+      x: 12
+      "y": 40
+    width: 44
+    height: 44
+    textKey: hud.pause
+    touchHitSize: 44
+    textColor: '#ffffff'
+    background: '#161b26'
+    cornerRadius: 6
+  - id: hint
+    type: label
+    anchor: bottom_center
+    offset:
+      "y": 70
+    sizeMode: fit_text
+    height: 22
+    textKey: hud.hint
+    textColor: '#ffffff'
+    background: '#101216'
+  - id: jump
+    type: touch_button
+    anchor: bottom_right
+    offset:
+      x: 24
+      "y": 28
+    width: 52
+    height: 52
+    textKey: hud.jump
+    touchHitSize: 64
+    textColor: '#ffffff'
+    background: '#1c2638'
+    deviceClasses:
+      - phone
+      - tablet
+  - id: hero_name
+    type: text_field
+    anchor: center
+    width: 180
+    height: 30
+    placeholderKey: hud.name_hint
+    onSubmit: save_name
+    textColor: '#ffffff'
+    background: '#161b26'
+`
+
+const testHUDLocaleYAML = `version: 1
+locale: en
+strings:
+  hud.pause: P
+  hud.hint: Jump
+  hud.jump: J
+  hud.name_hint: Hero
+`
+
+func TestGenerateScreenDeterministicAndCheckStale(t *testing.T) {
+	dir := generateProject(t, map[string]string{
+		"screens/hud.screen.yaml": testHUDScreenYAML,
+		"locales/en.yaml":         testHUDLocaleYAML,
+	})
+
+	code, stdout, stderr := runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+	if code != 0 {
+		t.Fatalf("first generate screen failed (exit %d): %s", code, stderr)
+	}
+	wantOut := filepath.Join(dir, "hud_screen_gen.go") + "\n"
+	if stdout != wantOut {
+		t.Errorf("stdout = %q, want %q", stdout, wantOut)
+	}
+	first := []byte(readFile(t, dir, "hud_screen_gen.go"))
+
+	// Second run on unchanged screen writes byte-identical output.
+	code, _, stderr = runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+	if code != 0 {
+		t.Fatalf("second generate screen failed (exit %d): %s", code, stderr)
+	}
+	second := []byte(readFile(t, dir, "hud_screen_gen.go"))
+	if !bytes.Equal(first, second) {
+		t.Fatalf("second run differed from first:\nfirst:\n%s\nsecond:\n%s", first, second)
+	}
+
+	// Fresh generated file passes game check.
+	a, _, chkErr := newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 0 {
+		t.Fatalf("game check on fresh bindings failed (exit %d): %s", code, chkErr)
+	}
+
+	// Editing the screen without regenerating makes game check fail with the screen path.
+	edited := strings.ReplaceAll(testHUDScreenYAML, "id: pause_button", "id: menu_button")
+	writeFiles(t, dir, map[string]string{"screens/hud.screen.yaml": edited})
+
+	a, _, chkErr = newTestApp(t)
+	if code := run([]string{"check", dir}, a); code == 0 {
+		t.Fatal("game check succeeded with stale generated screen bindings")
+	}
+	errMsg := chkErr.String()
+	for _, want := range []string{"hud_screen_gen.go", "screens/hud.screen.yaml", "stale"} {
+		if !strings.Contains(errMsg, want) {
+			t.Errorf("game check stderr missing %q:\n%s", want, errMsg)
+		}
+	}
+
+	// Regenerating brings game check back to clean.
+	code, _, stderr = runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+	if code != 0 {
+		t.Fatalf("regenerate failed (exit %d): %s", code, stderr)
+	}
+	if !strings.Contains(readFile(t, dir, "hud_screen_gen.go"), "MenuButton") {
+		t.Fatal("regenerated file does not reflect renamed MenuButton")
+	}
+	a, _, chkErr = newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 0 {
+		t.Fatalf("game check after regenerate failed (exit %d): %s", code, chkErr)
+	}
+}
+
+func TestGenerateScreenRefusesCollisionsAndForeignFiles(t *testing.T) {
+	t.Run("colliding node names", func(t *testing.T) {
+		colliding := `version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: pause_button
+    type: button
+  - id: pause-button
+    type: button
+`
+		dir := generateProject(t, map[string]string{
+			"screens/hud.screen.yaml": colliding,
+		})
+		code, _, stderr := runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+		if code == 0 {
+			t.Fatal("expected failure on colliding node names")
+		}
+		if !strings.Contains(stderr, "PauseButton") {
+			t.Errorf("stderr = %q, want mention of PauseButton", stderr)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "hud_screen_gen.go")); !os.IsNotExist(err) {
+			t.Fatal("hud_screen_gen.go should not be created on error")
+		}
+	})
+
+	t.Run("refuses hand-written target file", func(t *testing.T) {
+		const handWritten = "package main\n\n// custom file\n"
+		dir := generateProject(t, map[string]string{
+			"screens/hud.screen.yaml": testHUDScreenYAML,
+			"hud_screen_gen.go":       handWritten,
+		})
+		code, _, stderr := runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+		if code == 0 {
+			t.Fatal("expected failure when target file is hand-written")
+		}
+		if !strings.Contains(stderr, "not generated by game generate screen") {
+			t.Errorf("stderr = %q, want foreign-file explanation", stderr)
+		}
+		if got := readFile(t, dir, "hud_screen_gen.go"); got != handWritten {
+			t.Fatal("hand-written file was modified")
+		}
+	})
+
+	t.Run("refuses clobbering another screen's generated file", func(t *testing.T) {
+		dir := generateProject(t, map[string]string{
+			"screens/a/hud.screen.yaml": testHUDScreenYAML,
+			"screens/b/hud.screen.yaml": testHUDScreenYAML,
+		})
+		if code, _, stderr := runGenerate(t, dir, "screen", "screens/a/hud.screen.yaml"); code != 0 {
+			t.Fatalf("first generate failed: %s", stderr)
+		}
+		code, _, stderr := runGenerate(t, dir, "screen", "screens/b/hud.screen.yaml")
+		if code == 0 {
+			t.Fatal("expected failure when overwriting another screen's generated file")
+		}
+		if !strings.Contains(stderr, "screens/a/hud.screen.yaml") {
+			t.Errorf("stderr = %q, want mention of original source screen", stderr)
+		}
+	})
+
+	t.Run("refuses generated file missing Source header", func(t *testing.T) {
+		const broken = "// Code generated by game generate screen; DO NOT EDIT.\npackage main\n"
+		dir := generateProject(t, map[string]string{
+			"screens/hud.screen.yaml": testHUDScreenYAML,
+			"hud_screen_gen.go":       broken,
+		})
+		code, _, stderr := runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+		if code == 0 {
+			t.Fatal("expected failure when existing generated file lacks // Source: header")
+		}
+		if !strings.Contains(stderr, "// Source:") {
+			t.Errorf("stderr = %q, want mention of // Source: header", stderr)
+		}
+		if got := readFile(t, dir, "hud_screen_gen.go"); got != broken {
+			t.Fatal("existing file without // Source: header was modified")
+		}
+	})
+
+	t.Run("refuses symlink screen outside project and symlink output target", func(t *testing.T) {
+		outside := t.TempDir()
+		outsideScreen := filepath.Join(outside, "secret.screen.yaml")
+		if err := os.WriteFile(outsideScreen, []byte(testHUDScreenYAML), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		outsideTarget := filepath.Join(outside, "target.go")
+		if err := os.WriteFile(outsideTarget, []byte("// Code generated by game generate screen; DO NOT EDIT.\n// Source: screens/hud.screen.yaml\npackage main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		dir := generateProject(t, map[string]string{
+			"screens/hud.screen.yaml": testHUDScreenYAML,
+		})
+		if err := os.Symlink(outsideScreen, filepath.Join(dir, "screens", "escape.screen.yaml")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if code, _, _ := runGenerate(t, dir, "screen", "screens/escape.screen.yaml"); code == 0 {
+			t.Fatal("expected failure when screen path is a symlink escaping the project root")
+		}
+
+		if err := os.Symlink(outsideTarget, filepath.Join(dir, "hud_screen_gen.go")); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		code, _, stderr := runGenerate(t, dir, "screen", "screens/hud.screen.yaml")
+		if code == 0 {
+			t.Fatal("expected failure when output file is a symlink")
+		}
+		if !strings.Contains(stderr, "symlink") {
+			t.Errorf("stderr = %q, want mention of symlink", stderr)
+		}
+	})
+
+	t.Run("subpackage generation passes check and reports -in flag when stale", func(t *testing.T) {
+		dir := generateProject(t, map[string]string{
+			"screens/hud.screen.yaml": testHUDScreenYAML,
+			"locales/en.yaml":         testHUDLocaleYAML,
+			"ui/doc.go":               "package ui\n",
+		})
+		uiDir := filepath.Join(dir, "ui")
+		code, _, stderr := runGenerate(t, uiDir, "screen", "screens/hud.screen.yaml")
+		if code != 0 {
+			t.Fatalf("subpackage generate screen failed (exit %d): %s", code, stderr)
+		}
+		gen := readFile(t, uiDir, "hud_screen_gen.go")
+		if !strings.Contains(gen, "package ui\n") || !strings.Contains(gen, "// Source: screens/hud.screen.yaml\n") {
+			t.Fatalf("unexpected subpackage generated header:\n%s", gen)
+		}
+		a, _, chkErr := newTestApp(t)
+		if code := run([]string{"check", dir}, a); code != 0 {
+			t.Fatalf("game check on fresh subpackage bindings failed (exit %d): %s", code, chkErr)
+		}
+
+		edited := strings.ReplaceAll(testHUDScreenYAML, "id: pause_button", "id: menu_button")
+		writeFiles(t, dir, map[string]string{"screens/hud.screen.yaml": edited})
+		a, _, chkErr = newTestApp(t)
+		if code := run([]string{"check", dir}, a); code == 0 {
+			t.Fatal("game check succeeded with stale subpackage bindings")
+		}
+		if !strings.Contains(chkErr.String(), "go tool game generate -in ui screen screens/hud.screen.yaml") {
+			t.Errorf("expected -in ui regen hint, got:\n%s", chkErr.String())
+		}
+	})
+
+	t.Run("usage errors", func(t *testing.T) {
+		dir := generateProject(t, map[string]string{
+			"screens/hud.yaml": testHUDScreenYAML,
+		})
+		if code, _, _ := runGenerate(t, dir, "screen"); code != 2 {
+			t.Errorf("missing path exit = %d, want 2", code)
+		}
+		if code, _, _ := runGenerate(t, dir, "screen", "screens/hud.yaml"); code != 2 {
+			t.Errorf("non-screen ext exit = %d, want 2", code)
+		}
+		if code, _, _ := runGenerate(t, dir, "-autoload", "screen", "screens/hud.screen.yaml"); code != 2 {
+			t.Errorf("-autoload with screen exit = %d, want 2", code)
+		}
+	})
+}
+
+func TestGenerateScreenCompilesAndRunsInProject(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a project")
+	}
+	gameDir, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubGo(t, nil)
+	dir := filepath.Join(t.TempDir(), "mygame")
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"new", "-module", "example.com/mygame", dir}, a); code != 0 {
+		t.Fatalf("game new: exit %d: %s", code, stderr)
+	}
+	writeFiles(t, dir, map[string]string{
+		"screens/hud.screen.yaml": testHUDScreenYAML,
+		"strings/en.yaml":         testHUDLocaleYAML,
+	})
+	if code, _, stderr := runGenerate(t, dir, "screen", "screens/hud.screen.yaml"); code != 0 {
+		t.Fatalf("game generate screen: exit %d: %s", code, stderr)
+	}
+
+	writeFiles(t, dir, map[string]string{
+		"hud_screen_test.go": `package main
+
+import (
+	"os"
+	"testing"
+
+	"github.com/nsgo-dev/game/pkg/gameui"
+)
+
+func TestBuildHUDScreenTypedBindings(t *testing.T) {
+	doc, err := gameui.LoadScreenFS(os.DirFS("."), "screens/hud.screen.yaml")
+	if err != nil {
+		t.Fatalf("LoadScreenFS: %v", err)
+	}
+	var paused, jumped bool
+	var savedName string
+	hud, err := BuildHUDScreen(doc, gameui.ScreenBuildOptions{}, HUDCallbacks{
+		PauseButton: func() { paused = true },
+		Jump:        func() { jumped = true },
+		SaveName:    func(s string) { savedName = s },
+	})
+	if err != nil {
+		t.Fatalf("BuildHUDScreen: %v", err)
+	}
+	if hud.Hint == nil || hud.PauseButton == nil || hud.Jump == nil || hud.HeroName == nil {
+		t.Fatalf("expected all typed widget fields to be populated: %+v", hud)
+	}
+	hud.PauseButton.OnClick()
+	hud.Jump.OnClick()
+	hud.HeroName.SetText("Ada")
+	hud.HeroName.Submit()
+	if !paused || !jumped || savedName != "Ada" {
+		t.Fatalf("callbacks: paused=%v jumped=%v savedName=%q", paused, jumped, savedName)
+	}
+}
+`,
+	})
+
+	env := append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod"))
+	goCmd := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Dir, cmd.Env = dir, env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+	goCmd("mod", "edit", "-replace="+gameModule+"="+gameDir)
+	goCmd("vet", ".")
+	goCmd("tool", "nsgo", "test", "-run", "^TestBuildHUDScreenTypedBindings$", ".", "-count=1")
+}
