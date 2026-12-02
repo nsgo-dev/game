@@ -1778,9 +1778,12 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			occ = r.occ
 		}
 	}
-	r.queue.BufferBytes = r.residentBufferBytes
-	r.queue.TextureBytes = r.residentTextureBytes + r.fixedTextureBytes
 	r.plan = r.queue.BuildWithOcclusion(viewProj, cam.Pos, r.items, occ)
+	// RenderStats reports render3d's live GPU resource totals (render3d.ResourceTotals), which render3d.Resources and frame captures sum to; the renderer's own resident counts stand in only when nothing is tracked.
+	if r.plan.Stats.TextureBytes == 0 && r.plan.Stats.BufferBytes == 0 {
+		r.plan.Stats.TextureBytes = r.residentTextureBytes + r.fixedTextureBytes
+		r.plan.Stats.BufferBytes = r.residentBufferBytes
+	}
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
 		if last := r.gpuTimer.Last(); len(last) > 0 {
