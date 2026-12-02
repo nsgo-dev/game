@@ -1769,6 +1769,8 @@ strings:
   datatable.clearFilterLabel: 清除行筛选
   datatable.closeTable: 关闭数据表
   datatable.colRow: 行
+  datatable.copyTSV: 复制 TSV
+  datatable.copyTSVTooltip: 将选中的单元格、区域或整张表复制为制表符分隔文本（TSV）
   datatable.deleteRow: 删除第 {row} 行
   datatable.dismissError: 关闭错误提示
   datatable.dismissErrorLabel: 关闭数据表错误提示
@@ -1785,6 +1787,14 @@ strings:
   datatable.missingTextKey: （缺失）
   datatable.moveRowDown: 下移第 {row} 行
   datatable.moveRowUp: 上移第 {row} 行
+  datatable.pasteApply: 应用粘贴
+  datatable.pasteCancel: 取消
+  datatable.pastePreviewAdded: 在第 {row} 行（{col}）粘贴 {rows}×{cols} · 新增 {added} 行
+  datatable.pastePreviewInvalid: '{count} 个无效单元格 — 修正后方可应用'
+  datatable.pastePreviewNewRow: 新增
+  datatable.pastePreviewSummary: 在第 {row} 行（{col}）粘贴 {rows}×{cols}
+  datatable.pasteTSV: 粘贴 TSV
+  datatable.pasteTSVTooltip: 在选中单元格处预览并粘贴电子表格制表符分隔文本（TSV）
   datatable.pickRefPlaceholder: 选择 {table}…
   datatable.pickTextKeyLabel: 补全 {col} 文本键
   datatable.pickTextKeyPlaceholder: 文本键…

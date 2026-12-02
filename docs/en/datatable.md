@@ -105,6 +105,23 @@ type Drop struct {
 - Loading stripped tables: the client loads the stripped YAML with the same row type `Drop`, and missing `server` columns stay at their zero values. `schema:"required"` on a `server` (or `client`) column is enforced against the canonical file by `RowType.ValidateRow`, `RowType.ValidateDocument`, `Registry.CheckFS`, and `datatable.Schema`, not when `LoadYAML`, `LoadCSV`, or `LoadJSON` loads a stripped table; `schema:"required"` on a `Both` column and value constraints on present cells are always enforced.
 - Build integration: canonical table files keep every column so the server reads them directly. Add a `dataTables` target to `game.yaml`'s `assets` section (`{in: data, out: build/client/data, side: client}`) so `go tool game assets` delegates to the project's editor command (`-assets`) and strips every `.yaml`/`.yml` table under `in` using the registered row types in `editorcmd.Options.DataTables`. The target fails if any table under `in` matches no registered row type so nothing ships unfiltered by accident.
 
+## Importing from spreadsheets
+
+Designers can keep balancing numbers in a spreadsheet while committing canonical `version: 1` YAML to the repository:
+
+```sh
+go tool game datatable import enemies.csv data/enemies.yaml --header-rows name,comment,type
+go tool game datatable import balance.xlsx data/enemies.yaml --sheet Enemies --header-rows name
+```
+
+- **Canonical YAML output**: `game datatable import` writes a `version: 1` table through `datatable.Document` with deterministic bytes—re-running on the same input produces a byte-identical file so diffs stay clean.
+- **Header rows (`--header-rows`)**: names the leading header rows in order. `name` is required (default `name`); `comment`, `type`, and `side` are optional.
+  - `comment` rows are skipped as designer notes.
+  - `type` rows set each cell's `ValueKind` (`string`, `number`, `int`, `uint`, `float`, `bool`, `duration`, `list`, `[]T`, `expr`, `null`); columns without a `type` row (or with a blank type cell) infer values with `datatable.InferValue`.
+  - `side` rows accept `both`, `client`, `server` (kept in the canonical YAML so `game assets` can strip per side) and `none` / `-` (excluded during import so designer-only scratchpad columns never enter the YAML).
+- **Typed validation**: when `<output.yaml>` lies inside a project with an editor command (`game generate editor` or `cmd/editor`), `game datatable import` runs the project's typed check (`-check`) against its registered `RowType`s and rolls back the output file on failure.
+- **Keep `.xlsx` out of the repository**: `.xlsx` workbooks are an import source only. They are never read at run time (the `excelize` dependency lives in a CLI-only internal package that games and `pkg/datatable` never link) and should not be committed to version control—commit the imported `.yaml` file instead.
+
 ## What a YAML table refuses
 
 A YAML table is strict, so a typo is an error at load time rather than a silently missing value:

@@ -39,3 +39,25 @@ func TestHeadlessPackagesDoNotDependOnNSGo(t *testing.T) {
 		}
 	}
 }
+
+// TestRuntimePackagesDoNotDependOnExcelize verifies that github.com/xuri/excelize/v2 stays
+// scoped to the CLI import helper (internal/gamecli/internal/datatablexlsx) and is never
+// linked by games, pkg/datatable, or pkg/editor.
+func TestRuntimePackagesDoNotDependOnExcelize(t *testing.T) {
+	for _, pattern := range []string{"./pkg/datatable/...", "./pkg/editor/..."} {
+		out, err := exec.Command("go", "list", "-deps", pattern).CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -deps %s: %v\n%s", pattern, err, out)
+		}
+		var deps []string
+		for line := range strings.Lines(string(out)) {
+			line = strings.TrimSpace(line)
+			if strings.Contains(line, "github.com/xuri/excelize") {
+				deps = append(deps, line)
+			}
+		}
+		if len(deps) > 0 {
+			t.Errorf("%s must not depend on excelize, but pulls in: %s", pattern, strings.Join(deps, ", "))
+		}
+	}
+}

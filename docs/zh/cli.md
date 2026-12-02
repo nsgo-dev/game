@@ -550,6 +550,15 @@ credit:
 
 附属文件中的设置是读取其资源的每个目标的键的一部分，因此新增、编辑或删除这些设置只会重建这些目标，在下次运行之前 `-check` 会报告它们已过期。它的 `credit` 部分、注释和排版不属于键，因为它们不改变任何输出：修正作者的名字不会重建任何东西。附属文件不是资源：资源清单会跳过名为 `*.import.yaml` 的文件，图集也只打包 `.png` 文件。`game pack`、`game tex` 和 `game audio` 也读取输入旁的附属文件，命令行参数优先。目标读取的文件夹（图集的文件夹及其下的文件夹，或纹理、音频、字体、模型输入所在的文件夹）里，如果某个附属文件对应的资源没有任何目标读取，它会被拒绝；因此拼错的文件名、图集文件夹里 JPEG 旁边的附属文件、或者与资源大小写不同的名字（例如 `hero.png` 旁边的 `Hero.PNG.import.yaml`）都会报错，而不是让设置悄无声息地不起作用。只含 `credit` 的附属文件不影响构建，所以它可以放在这些文件夹里任何文件旁边，例如 JPEG 或模型嵌入的图片，只要该文件确实以完全相同的名字存在。
 
+### datatable
+
+```sh
+go tool game datatable import enemies.csv data/enemies.yaml --header-rows name,comment,type
+go tool game datatable import balance.xlsx data/enemies.yaml --sheet Enemies --header-rows name
+```
+
+通过 `datatable.Document` 将 `.csv` 或 `.xlsx` 电子表格导入为规范、字节确定的 `version: 1` YAML 数据表（见 [`datatable`](datatable.md#从电子表格导入)）。`--header-rows` 按顺序指定开头的表头行含义（`name` 必填，`comment`、`type` 与 `side` 可选）；`--sheet` 选择 `.xlsx` 工作簿中的工作表（默认读取第一张工作表）。当输出文件位于拥有项目编辑器命令（`game generate editor` 或 `cmd/editor`）的项目中时，命令会通过项目的 `-check` 路径对照已注册的行类型进行校验，失败时自动回滚输出文件。二进制 `.xlsx` 工作簿仅作为导入源，不应提交到仓库。
+
 ### generate
 
 ```sh

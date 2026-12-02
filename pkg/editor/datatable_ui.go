@@ -140,6 +140,36 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		},
 		core.View{Style: core.Style{FlexGrow: 1}},
 		specPanelButton(p, specPanelButtonSpec{
+			TestID:   "datatable-copy-tsv",
+			Text:     ed.T("datatable.copyTSV"),
+			Icon:     lucide.Copy,
+			Label:    ed.T("datatable.copyTSV"),
+			Tooltip:  ed.T("datatable.copyTSVTooltip"),
+			Variant:  specBtnQuiet,
+			Compact:  true,
+			Disabled: disabled,
+			OnPress: func() {
+				_, err := ed.CopyDataTableTSV()
+				ed.report(err)
+			},
+		}),
+		specPanelButton(p, specPanelButtonSpec{
+			TestID:  "datatable-paste-tsv",
+			Text:    ed.T("datatable.pasteTSV"),
+			Icon:    lucide.ClipboardPaste,
+			Label:   ed.T("datatable.pasteTSV"),
+			Tooltip: ed.T("datatable.pasteTSVTooltip"),
+			Variant: specBtnQuiet,
+			Compact: true,
+			Disabled: func() bool {
+				return disabled() || ed.DataTableRPGCategory() != ""
+			},
+			OnPress: func() {
+				_, err := ed.PasteDataTableFromClipboard()
+				ed.report(err)
+			},
+		}),
+		specPanelButton(p, specPanelButtonSpec{
 			TestID:   "datatable-add-row",
 			Text:     ed.T("datatable.addRow"),
 			Icon:     lucide.Plus,
@@ -370,7 +400,203 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 		},
 	}
 
-	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, rpgCategoryBar, errorBanner, renameBanner, grid)
+	pastePreviewBanner := core.Show{
+		When: func() bool {
+			_ = rev.Get()
+			_, ok := ed.DataTablePastePreview()
+			return ok
+		},
+		Then: func(cx *core.Scope) core.Node {
+			p := ed.Palette(cx)
+			headerRow := core.View{
+				Style: core.Style{
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Gap:        specSpace8,
+				},
+				Children: []core.Node{
+					core.Text{
+						TestID: "datatable-paste-summary",
+						ContentFunc: func() string {
+							_ = rev.Get()
+							preview, ok := ed.DataTablePastePreview()
+							if !ok {
+								return ""
+							}
+							if preview.AddedRows > 0 {
+								return ed.T("datatable.pastePreviewAdded",
+									l10n.Param("rows", preview.RowCount),
+									l10n.Param("cols", preview.ColCount),
+									l10n.Param("row", preview.AnchorRow+1),
+									l10n.Param("col", preview.AnchorCol),
+									l10n.Param("added", preview.AddedRows),
+								)
+							}
+							return ed.T("datatable.pastePreviewSummary",
+								l10n.Param("rows", preview.RowCount),
+								l10n.Param("cols", preview.ColCount),
+								l10n.Param("row", preview.AnchorRow+1),
+								l10n.Param("col", preview.AnchorCol),
+							)
+						},
+						Style: core.Style{
+							FontSize:   12,
+							FontWeight: core.FontWeightMedium,
+							Color:      p.TextPrimary,
+						},
+					},
+					core.View{Style: core.Style{FlexGrow: 1}},
+					specPanelButton(p, specPanelButtonSpec{
+						TestID:  "datatable-paste-apply",
+						Text:    ed.T("datatable.pasteApply"),
+						Label:   ed.T("datatable.pasteApply"),
+						Variant: specBtnPrimary,
+						Compact: true,
+						Disabled: func() bool {
+							_ = rev.Get()
+							cur, ok := ed.DataTablePastePreview()
+							return disabled() || !ok || !cur.Valid()
+						},
+						OnPress: func() {
+							ed.report(ed.ApplyDataTablePaste())
+						},
+					}),
+					specPanelButton(p, specPanelButtonSpec{
+						TestID:  "datatable-paste-cancel",
+						Text:    ed.T("datatable.pasteCancel"),
+						Label:   ed.T("datatable.pasteCancel"),
+						Variant: specBtnGhost,
+						Compact: true,
+						OnPress: ed.CancelDataTablePaste,
+					}),
+				},
+			}
+
+			invalidNotice := core.Show{
+				When: func() bool {
+					_ = rev.Get()
+					cur, ok := ed.DataTablePastePreview()
+					return ok && !cur.Valid()
+				},
+				Then: func(cx *core.Scope) core.Node {
+					p := ed.Palette(cx)
+					return core.Text{
+						TestID: "datatable-paste-invalid",
+						ContentFunc: func() string {
+							_ = rev.Get()
+							cur, ok := ed.DataTablePastePreview()
+							if !ok {
+								return ""
+							}
+							return ed.T("datatable.pastePreviewInvalid",
+								l10n.Param("count", cur.InvalidCount()),
+							)
+						},
+						Style: core.Style{
+							FontSize: 11.5,
+							Color:    p.Problem().Fg,
+						},
+					}
+				},
+			}
+
+			details := core.Dynamic(func(cx *core.Scope) core.Node {
+				_ = rev.Get()
+				p := ed.Palette(cx)
+				preview, ok := ed.DataTablePastePreview()
+				if !ok {
+					return nil
+				}
+				const maxPreviewLines = 8
+				var lines []core.Node
+				shown := 0
+				for i, cell := range preview.Cells {
+					if shown >= maxPreviewLines {
+						break
+					}
+					if !preview.Valid() && cell.Err == nil {
+						continue
+					}
+					shown++
+					rowTag := fmt.Sprintf("row %d", cell.DocRow+1)
+					if cell.AddedRow {
+						rowTag += " (" + ed.T("datatable.pastePreviewNewRow") + ")"
+					}
+					colName := cell.Col
+					if colName == "" {
+						colName = fmt.Sprintf("col %d", preview.AnchorColIndex+1)
+					}
+					line := fmt.Sprintf("%s · %s = %q", rowTag, colName, cell.Raw)
+					color := p.TextSecondary
+					if cell.Err != nil {
+						line = fmt.Sprintf("%s · %s: %v", rowTag, colName, cell.Err)
+						color = p.Problem().Fg
+					}
+					lines = append(lines, core.Text{
+						TestID:  fmt.Sprintf("datatable-paste-cell-%d", i),
+						Content: line,
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   11,
+							Color:      color,
+						},
+					})
+				}
+				for i, rerr := range preview.RowErrors {
+					if shown >= maxPreviewLines {
+						break
+					}
+					shown++
+					lines = append(lines, core.Text{
+						TestID:  fmt.Sprintf("datatable-paste-row-err-%d", i),
+						Content: rerr.Error(),
+						Style: core.Style{
+							FontFamily: core.FontMonospace,
+							FontSize:   11,
+							Color:      p.Problem().Fg,
+						},
+					})
+				}
+				if len(lines) == 0 {
+					return nil
+				}
+				return core.View{
+					Style:    core.Style{Gap: specSpace4},
+					Children: lines,
+				}
+			})
+
+			return core.View{
+				TestID: "datatable-paste-preview",
+				Style: core.Style{
+					Padding:    core.Edges{Top: specSpace8, Left: specSpace16, Right: specSpace16},
+					FlexShrink: core.NoShrink,
+				},
+				Children: []core.Node{
+					core.View{
+						StyleFunc: func() core.Style {
+							_ = rev.Get()
+							borderColor := p.Accent.Edge
+							if cur, ok := ed.DataTablePastePreview(); ok && !cur.Valid() {
+								borderColor = p.Problem().Edge
+							}
+							return core.Style{
+								Background:   p.Raised,
+								BorderWidth:  1,
+								BorderColor:  borderColor,
+								CornerRadius: specRadiusCard,
+								Padding:      core.Symmetric(specSpace8, specSpace12),
+								Gap:          specSpace4,
+							}
+						},
+						Children: []core.Node{headerRow, invalidNotice, details},
+					},
+				},
+			}
+		},
+	}
+
+	return specPanelContainer(cx, p, "datatable-panel", ed.T("datatable.title"), 256, header, rpgCategoryBar, errorBanner, renameBanner, pastePreviewBanner, grid)
 }
 
 func dataTableRPGCategoryLabel(ed *Editor, cat string) string {
@@ -691,6 +917,7 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 				return currentCellText(ed, docRow, col.Name)
 			},
 			OnChange: func(v string) {
+				ed.SetDataTableSelectedCell(docRow, col.Name)
 				_ = ed.SetDataTableCellText(docRow, col.Name, v)
 			},
 		}
@@ -766,6 +993,7 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 				return false
 			},
 			OnChange: func(on bool) {
+				ed.SetDataTableSelectedCell(docRow, col.Name)
 				_ = ed.SetDataTableCell(docRow, col.Name, datatable.BoolValue(on))
 			},
 		}
@@ -806,6 +1034,7 @@ func dataTableCellControl(cx *core.Scope, p theme.Palette, ed *Editor, rev *core
 			return currentCellText(ed, docRow, col.Name)
 		},
 		OnFocus: func() {
+			ed.SetDataTableSelectedCell(docRow, col.Name)
 			draft.Set(currentCellText(ed, docRow, col.Name))
 			editing.Set(true)
 			invalid.Set(false)

@@ -550,6 +550,15 @@ credit:
 
 A sidecar's settings are part of the key of every target that reads its asset, so adding, editing or deleting them rebuilds those targets and no others, and `-check` reports them as out of date until the next run. Its `credit` section, comments and layout are not, since they change no output: fixing an author's name rebuilds nothing. Sidecars are not assets: the manifest skips files named `*.import.yaml`, and an atlas packs only `.png` files. `game pack`, `game tex` and `game audio` read the sidecar beside their input too, under the flags given. A sidecar in a folder a target reads from (an atlas's folder and the folders below it, or the folder of a texture, audio, font or model input) whose asset no target reads is refused, so a mistyped name, a sidecar beside a JPEG in an atlas folder, or one named in another case than its asset, such as `Hero.PNG.import.yaml` beside `hero.png`, is an error rather than settings that silently do nothing. A sidecar that holds only a `credit` says nothing about the build, so it may sit beside any file in those folders, such as a JPEG or an image a model embeds, as long as the file is there under exactly its name.
 
+### datatable
+
+```sh
+go tool game datatable import enemies.csv data/enemies.yaml --header-rows name,comment,type
+go tool game datatable import balance.xlsx data/enemies.yaml --sheet Enemies --header-rows name
+```
+
+Imports a `.csv` or `.xlsx` spreadsheet into a canonical, deterministic `version: 1` YAML data table through `datatable.Document` ([`datatable`](datatable.md#importing-from-spreadsheets)). `--header-rows` names the leading header rows in order (`name` is required; `comment`, `type`, and `side` are optional); `--sheet` selects the worksheet in an `.xlsx` workbook (defaulting to the first sheet). When the output sits inside a project with an editor command (`game generate editor` or `cmd/editor`), the command validates the imported table through the project's `-check` path against registered row types and rolls back the output file on failure. Binary `.xlsx` workbooks are import-only sources and should be kept out of the repository.
+
 ### generate
 
 ```sh

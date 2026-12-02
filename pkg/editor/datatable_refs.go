@@ -74,10 +74,12 @@ func (e *Editor) SetDataTableSelectedRow(row int) {
 	if row < 0 || row >= e.table.doc.RowCount() {
 		row = -1
 	}
-	if e.table.selectedRow == row {
+	if e.table.selectedRow == row && e.table.selectedCol == "" && e.table.selection == nil {
 		return
 	}
 	e.table.selectedRow = row
+	e.table.selectedCol = ""
+	e.table.selection = nil
 	e.notify()
 }
 

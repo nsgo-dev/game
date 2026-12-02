@@ -1769,6 +1769,8 @@ strings:
   datatable.clearFilterLabel: Clear row filter
   datatable.closeTable: Close Data Table
   datatable.colRow: ROW
+  datatable.copyTSV: Copy TSV
+  datatable.copyTSVTooltip: Copy the selected cell, range, or table as tab-separated text
   datatable.deleteRow: Delete row {row}
   datatable.dismissError: Dismiss error
   datatable.dismissErrorLabel: Dismiss data table error
@@ -1785,6 +1787,14 @@ strings:
   datatable.missingTextKey: (missing)
   datatable.moveRowDown: Move row {row} down
   datatable.moveRowUp: Move row {row} up
+  datatable.pasteApply: Apply Paste
+  datatable.pasteCancel: Cancel
+  datatable.pastePreviewAdded: Paste {rows}×{cols} at row {row} ({col}) · +{added} new row(s)
+  datatable.pastePreviewInvalid: '{count} invalid cell(s) — fix before applying'
+  datatable.pastePreviewNewRow: new
+  datatable.pastePreviewSummary: Paste {rows}×{cols} at row {row} ({col})
+  datatable.pasteTSV: Paste TSV
+  datatable.pasteTSVTooltip: Preview and paste tab-separated spreadsheet cells at the selected cell
   datatable.pickRefPlaceholder: Select {table}…
   datatable.pickTextKeyLabel: Complete {col} text key
   datatable.pickTextKeyPlaceholder: Keys…
