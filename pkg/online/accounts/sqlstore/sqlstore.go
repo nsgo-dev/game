@@ -105,7 +105,7 @@ var upgrades = [][]string{
 	{
 		`CREATE TABLE IF NOT EXISTS account_public_profiles (
 			account_id TEXT PRIMARY KEY,
-			username TEXT NOT NULL UNIQUE,
+			username TEXT NOT NULL,
 			display_name TEXT NOT NULL DEFAULT '',
 			avatar_url TEXT NOT NULL DEFAULT '',
 			lang TEXT NOT NULL DEFAULT '',
@@ -931,8 +931,16 @@ func scanPublicProfileRow(row scanner) (accounts.PublicProfile, error) {
 
 // SetPublicProfile implements accounts.PublicProfileStore. It locks the account's profile row and relies on the unique username constraints, so concurrent claims, renames and cooldown checks are atomic across processes.
 func (s *Store) SetPublicProfile(ctx context.Context, p accounts.PublicProfile, cooldown time.Duration) (accounts.PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return accounts.PublicProfile{}, err
+		}
+	}
 	if p.AccountID == "" {
 		return accounts.PublicProfile{}, accounts.ErrNotFound
+	}
+	if strings.TrimSpace(p.Username) == "" {
+		return accounts.PublicProfile{}, accounts.ErrInvalidUsername
 	}
 	metaJSON, err := encodeMetadata(p.Metadata)
 	if err != nil {
@@ -1053,6 +1061,11 @@ func placeholders(n int) string {
 
 // PublicProfiles implements accounts.PublicProfileStore.
 func (s *Store) PublicProfiles(ctx context.Context, ids []string, usernames []string) ([]accounts.PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	uniqIDs := uniqueNonEmpty(ids, false)
 	uniqNames := uniqueNonEmpty(usernames, true)
 	if len(uniqIDs) == 0 && len(uniqNames) == 0 {
@@ -1128,6 +1141,11 @@ func (s *Store) PublicProfiles(ctx context.Context, ids []string, usernames []st
 
 // DeletePublicProfile implements accounts.PublicProfileStore.
 func (s *Store) DeletePublicProfile(ctx context.Context, accountID string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	if accountID == "" {
 		return nil
 	}

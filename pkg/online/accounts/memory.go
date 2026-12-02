@@ -555,6 +555,9 @@ func (m *MemoryStore) SetPublicProfile(ctx context.Context, p PublicProfile, coo
 	if p.AccountID == "" {
 		return PublicProfile{}, ErrNotFound
 	}
+	if strings.TrimSpace(p.Username) == "" {
+		return PublicProfile{}, ErrInvalidUsername
+	}
 	updated := p.Updated.UTC().Truncate(time.Millisecond)
 	nameKey := strings.ToLower(p.Username)
 
@@ -604,6 +607,9 @@ func (m *MemoryStore) PublicProfiles(ctx context.Context, ids []string, username
 		}
 	}
 	for _, name := range usernames {
+		if name == "" {
+			continue
+		}
 		if id := m.usernames[strings.ToLower(name)]; id != "" {
 			want[id] = true
 		}

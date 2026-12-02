@@ -188,6 +188,10 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 	if a, err := s.Account(ctx, "a1"); err != nil || a.Suspension == nil || a.Suspension.Reason != "spam" {
 		t.Fatalf("after reopening: %+v, %v", a, err)
 	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_v1", DisplayName: "Ada"}); err != nil {
+		t.Fatalf("Set public profile on v1->v4 upgraded db: %v", err)
+	}
 }
 
 // version2Schema is the schema sqlstore wrote at version 2, before email verification and codes existed.
@@ -241,6 +245,10 @@ func TestOpenUpgradesVersion2Schema(t *testing.T) {
 	}
 	if a, err := s.Account(ctx, "a1"); err != nil || !a.EmailVerified {
 		t.Fatalf("account after verify on upgraded db = %+v, %v", a, err)
+	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_v2", DisplayName: "Ada"}); err != nil {
+		t.Fatalf("Set public profile on v2->v4 upgraded db: %v", err)
 	}
 }
 

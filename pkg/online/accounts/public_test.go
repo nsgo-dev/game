@@ -176,4 +176,64 @@ func TestServiceDeleteAccountReleasesPublicUsername(t *testing.T) {
 			t.Fatalf("reclaim username = %v", err)
 		}
 	})
+
+	t.Run("SameStoreAndOptionDirectory", func(t *testing.T) {
+		store := NewMemoryStore()
+		dir := NewPublicDirectoryWithStore(store)
+		svc, err := New(cfg, Options{Store: store, Key: key, PublicDirectory: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a1, err := svc.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a2, err := svc.CreateGuest(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dir.Set(ctx, a1.AccountID, ProfileUpdate{Username: "scout"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.DeleteAccount(ctx, a1.AccountID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dir.Set(ctx, a2.AccountID, ProfileUpdate{Username: "scout"}); err != nil {
+			t.Fatalf("reclaim username = %v", err)
+		}
+	})
+}
+
+func TestNewPublicDirectoryWithNilStoreAndMetadataCloning(t *testing.T) {
+	ctx := context.Background()
+	d := NewPublicDirectoryWithStore(nil)
+	tags := []string{"alpha", "beta"}
+	labels := map[string]string{"role": "tank"}
+	p, err := d.Set(ctx, "a1", ProfileUpdate{
+		Username: "ada",
+		Metadata: map[string]any{"tags": tags, "labels": labels, "empty": map[string]any{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mutating caller slices/maps and returned profile slices/maps must not corrupt stored state.
+	tags[0] = "mutated"
+	labels["role"] = "mutated"
+	p.Metadata["tags"].([]string)[1] = "mutated"
+	p.Metadata["labels"].(map[string]string)["role"] = "mutated"
+
+	got, err := d.Users(ctx, []string{"a1"}, nil)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("Users = %+v, %v", got, err)
+	}
+	gotTags := got[0].Metadata["tags"].([]string)
+	if len(gotTags) != 2 || gotTags[0] != "alpha" || gotTags[1] != "beta" {
+		t.Fatalf("stored tags corrupted = %v", gotTags)
+	}
+	if got[0].Metadata["labels"].(map[string]string)["role"] != "tank" {
+		t.Fatalf("stored labels corrupted = %v", got[0].Metadata["labels"])
+	}
+	if empty, ok := got[0].Metadata["empty"].(map[string]any); !ok || empty == nil {
+		t.Fatalf("empty nested map = %#v, want non-nil empty map", got[0].Metadata["empty"])
+	}
 }

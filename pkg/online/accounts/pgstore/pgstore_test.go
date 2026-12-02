@@ -80,6 +80,26 @@ func TestOpenRefusesBadDSNWithoutEchoingIt(t *testing.T) {
 	}
 }
 
+func TestNewerSchemaIsRefused(t *testing.T) {
+	if os.Getenv(dsnEnv) == "" {
+		t.Skipf("set %s to a Postgres URL to run the Postgres store tests", dsnEnv)
+	}
+	ctx := context.Background()
+	dsn := schemaDSN(t)
+	s, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `UPDATE accounts_schema SET version = 99`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if s, err := pgstore.Open(ctx, dsn); err == nil {
+		_ = s.Close()
+		t.Fatal("opened a database with a newer schema")
+	}
+}
+
 // checkStats creates two accounts and three sessions, ends one and checks Stats after each step.
 func checkStats(t *testing.T, s *sqlstore.Store) {
 	t.Helper()
@@ -162,6 +182,10 @@ func TestOpenUpgradesVersion1Schema(t *testing.T) {
 	if a, err := s.Account(ctx, "a1"); err != nil || a.Email != "ada@example.com" || a.EmailVerified || a.Suspension == nil || a.Suspension.Reason != "spam" {
 		t.Fatalf("upgraded account = %+v, %v", a, err)
 	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_v1", DisplayName: "Ada"}); err != nil {
+		t.Fatalf("Set public profile on v1->v4 upgraded db: %v", err)
+	}
 }
 
 func TestOpenUpgradesVersion2Schema(t *testing.T) {
@@ -210,6 +234,10 @@ func TestOpenUpgradesVersion2Schema(t *testing.T) {
 	}
 	if a, err := s.Account(ctx, "a1"); err != nil || !a.EmailVerified {
 		t.Fatalf("upgraded account after verify = %+v, %v", a, err)
+	}
+	dir := accounts.NewPublicDirectoryWithStore(s)
+	if _, err := dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "ada_v2", DisplayName: "Ada"}); err != nil {
+		t.Fatalf("Set public profile on v2->v4 upgraded db: %v", err)
 	}
 }
 

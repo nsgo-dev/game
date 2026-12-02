@@ -3,6 +3,8 @@ package accounts
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +40,8 @@ var ErrUsernameCooldown = errors.New("accounts: username change cooldown")
 // Implementations must be safe for concurrent use. MemoryStore and sqlstore.Store (used by sqlitestore and pgstore) implement it, and their DeleteAccount removes the account's public profile and frees its username in the same step.
 type PublicProfileStore interface {
 	// SetPublicProfile stores or replaces p (whose AccountID, Username and Updated are validated and normalized).
-	// When the account already has a profile with a different username and cooldown > 0, it returns ErrUsernameCooldown if p.Updated is sooner than cooldown after the account's previous username change.
+	// It returns ErrNotFound for an empty AccountID and ErrInvalidUsername for an empty Username.
+	// When the account already has a profile with a different username (case-insensitively) and cooldown > 0, it returns ErrUsernameCooldown if p.Updated is sooner than cooldown after the account's previous username change.
 	// It returns ErrTaken when another account holds p.Username (case-insensitively).
 	// Claiming the new username and releasing the account's previous username happen atomically.
 	SetPublicProfile(ctx context.Context, p PublicProfile, cooldown time.Duration) (PublicProfile, error)
@@ -187,13 +190,29 @@ func cloneMetadata(m map[string]any) map[string]any {
 func cloneMetadataValue(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
-		return cloneMetadata(x)
+		if x == nil {
+			return map[string]any(nil)
+		}
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			out[k] = cloneMetadataValue(item)
+		}
+		return out
+	case map[string]string:
+		return maps.Clone(x)
 	case []any:
+		if x == nil {
+			return []any(nil)
+		}
 		out := make([]any, len(x))
 		for i, item := range x {
 			out[i] = cloneMetadataValue(item)
 		}
 		return out
+	case []string:
+		return slices.Clone(x)
+	case []byte:
+		return slices.Clone(x)
 	default:
 		return v
 	}

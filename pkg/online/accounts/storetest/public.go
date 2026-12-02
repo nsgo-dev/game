@@ -56,17 +56,49 @@ func testPublicProfilesSetReadAndRename(t *testing.T, ps accounts.PublicProfileS
 	dir := accounts.NewPublicDirectoryWithStore(ps)
 	dir.Now = func() time.Time { return now }
 
+	// Empty lookup returns empty slice, and canceled context is refused even on empty inputs.
+	if empty, err := ps.PublicProfiles(ctx, nil, nil); err != nil || len(empty) != 0 {
+		t.Fatalf("PublicProfiles(nil, nil) = %+v, %v; want empty", empty, err)
+	}
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := ps.PublicProfiles(canceledCtx, nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PublicProfiles(canceled) = %v, want context.Canceled", err)
+	}
+	if err := ps.DeletePublicProfile(canceledCtx, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeletePublicProfile(canceled) = %v, want context.Canceled", err)
+	}
+
+	// Direct SetPublicProfile rejects empty/whitespace username and empty AccountID.
+	_, err := ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "", Username: "valid"}, 0)
+	wantErr(t, "SetPublicProfile(empty accountID)", err, accounts.ErrNotFound)
+	_, err = ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "acct-empty", Username: ""}, 0)
+	wantErr(t, "SetPublicProfile(empty username)", err, accounts.ErrInvalidUsername)
+	_, err = ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "acct-empty", Username: "   "}, 0)
+	wantErr(t, "SetPublicProfile(blank username)", err, accounts.ErrInvalidUsername)
+
+	inputMeta := map[string]any{
+		"title":    "pioneer",
+		"verified": true,
+		"nested":   map[string]any{"badge": "gold"},
+		"empty":    map[string]any{},
+		"tags":     []any{"a", "b"},
+	}
 	p, err := dir.Set(ctx, "acct-b", accounts.ProfileUpdate{
 		Username:    "Ａda_01",
 		DisplayName: "Ada Lovelace",
 		AvatarURL:   "https://example.com/ada.png",
 		Lang:        "en",
 		TimeZone:    "UTC",
-		Metadata:    map[string]any{"title": "pioneer", "verified": true, "nested": map[string]any{"badge": "gold"}},
+		Metadata:    inputMeta,
 	})
 	if err != nil {
 		t.Fatalf("Set(acct-b) = %v", err)
 	}
+	// Mutating the caller's input metadata after Set must not affect stored state.
+	inputMeta["title"] = "mutated-input"
+	inputMeta["nested"].(map[string]any)["badge"] = "iron"
+	inputMeta["tags"].([]any)[0] = "z"
 	if p.AccountID != "acct-b" || p.Username != "ada_01" || p.DisplayName != "Ada Lovelace" ||
 		p.AvatarURL != "https://example.com/ada.png" || p.Lang != "en" || p.TimeZone != "UTC" || !p.Updated.Equal(now) {
 		t.Fatalf("Set returned %+v", p)
@@ -74,6 +106,7 @@ func testPublicProfilesSetReadAndRename(t *testing.T, ps accounts.PublicProfileS
 	// Mutating the returned metadata must not affect stored state.
 	p.Metadata["title"] = "tampered"
 	p.Metadata["nested"].(map[string]any)["badge"] = "bronze"
+	p.Metadata["tags"].([]any)[1] = "y"
 
 	// Case-insensitive / NFKC conflict is refused.
 	_, err = dir.Set(ctx, "acct-a", accounts.ProfileUpdate{Username: "ADA_01", DisplayName: "Impostor"})
@@ -102,6 +135,14 @@ func testPublicProfilesSetReadAndRename(t *testing.T, ps accounts.PublicProfileS
 	if !ok || nested["badge"] != "gold" {
 		t.Fatalf("acct-b nested Metadata = %+v", got[1].Metadata)
 	}
+	emptyMap, ok := got[1].Metadata["empty"].(map[string]any)
+	if !ok || emptyMap == nil || len(emptyMap) != 0 {
+		t.Fatalf("acct-b empty nested Metadata = %#v, want non-nil empty map", got[1].Metadata["empty"])
+	}
+	tags, ok := got[1].Metadata["tags"].([]any)
+	if !ok || len(tags) != 2 || tags[0] != "a" || tags[1] != "b" {
+		t.Fatalf("acct-b tags Metadata = %#v, want [a b]", got[1].Metadata["tags"])
+	}
 
 	// Renaming releases the old username atomically so another account can claim it.
 	now = now.Add(time.Minute)
@@ -127,6 +168,28 @@ func testPublicProfilesSetReadAndRename(t *testing.T, ps accounts.PublicProfileS
 	}
 	if _, err := dir.Set(ctx, "acct-d", accounts.ProfileUpdate{Username: "ada_01"}); err != nil {
 		t.Fatalf("reclaim after Delete = %v", err)
+	}
+
+	// Large chunked batch lookup (> 999 SQLite bind variable limit) deduplicates and returns results sorted by AccountID.
+	const totalIDs = 1100
+	bigIDs := make([]string, 0, totalIDs)
+	bigNames := make([]string, 0, 300)
+	for i := range totalIDs {
+		bigIDs = append(bigIDs, fmt.Sprintf("missing-%04d", i))
+	}
+	bigIDs[0] = "acct-d"
+	bigIDs[500] = "acct-a"
+	bigIDs[1099] = "acct-d"
+	for i := range 300 {
+		bigNames = append(bigNames, fmt.Sprintf("unknown_%04d", i))
+	}
+	bigNames[299] = "LOVELACE"
+	bigGot, err := dir.Users(ctx, bigIDs, bigNames)
+	if err != nil {
+		t.Fatalf("chunked Users = %v", err)
+	}
+	if len(bigGot) != 3 || bigGot[0].AccountID != "acct-a" || bigGot[1].AccountID != "acct-b" || bigGot[2].AccountID != "acct-d" {
+		t.Fatalf("chunked Users = %+v, want [acct-a acct-b acct-d]", bigGot)
 	}
 }
 
@@ -167,6 +230,21 @@ func testPublicProfilesCooldown(t *testing.T, ps accounts.PublicProfileStore) {
 	now = now.Add(time.Minute)
 	_, err = dir.Set(ctx, "a1", accounts.ProfileUpdate{Username: "gamma"})
 	wantErr(t, "second rename within new cooldown", err, accounts.ErrUsernameCooldown)
+
+	// Direct store case-only username change does not trip cooldown or reset username_changed_at.
+	t0 := at.Add(5 * time.Hour)
+	if _, err := ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "case-acct", Username: "Alice", Updated: t0}, time.Hour); err != nil {
+		t.Fatalf("SetPublicProfile(Alice) = %v", err)
+	}
+	if _, err := ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "case-acct", Username: "ALICE", DisplayName: "Alice", Updated: t0.Add(40 * time.Minute)}, time.Hour); err != nil {
+		t.Fatalf("case-only SetPublicProfile(ALICE) = %v", err)
+	}
+	if _, err := ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "case-acct", Username: "bob", Updated: t0.Add(50 * time.Minute)}, time.Hour); !errors.Is(err, accounts.ErrUsernameCooldown) {
+		t.Fatalf("rename after case-only edit within cooldown = %v, want ErrUsernameCooldown", err)
+	}
+	if _, err := ps.SetPublicProfile(ctx, accounts.PublicProfile{AccountID: "case-acct", Username: "bob", Updated: t0.Add(time.Hour)}, time.Hour); err != nil {
+		t.Fatalf("rename at cooldown boundary after case-only edit = %v", err)
+	}
 }
 
 func testDeleteAccountFreesUsername(t *testing.T, s accounts.Store) {
