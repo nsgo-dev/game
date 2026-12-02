@@ -167,9 +167,123 @@ analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml 
 ANALYTICS_POSTGRES_DSN=postgres://... analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml -addr :8083
 ```
 
-### Load funnel
+### Load funnel ([#1487](https://github.com/nsgo-dev/game/issues/1487))
 
-`liveops.LoadFunnel` records named startup stages and emits one consent-gated `load` event with stage durations when the first playable stage finishes.
+`liveops.LoadFunnel` measures web and native startup from page open through `.wasm` download and compilation to first playable, emitting **at most one** consent-gated `load` event per session through `Analytics`:
+
+- **Canonical stages (deterministic order)**: `LoadStagePageOpen` (`"page_open"`), `LoadStageDownloadStart` (`"download_start"`), `LoadStageDownloadEnd` (`"download_end"`), `LoadStageCompileEnd` (`"compile_end"`), `LoadStageGoStart` (`"go_start"`), `LoadStageFirstUpdate` (`"first_update"`), `LoadStageFirstFrame` (`"first_frame"`), `LoadStageFirstAssetGroup` (`"first_asset_group"`), and `LoadStagePlayable` (`"playable"`).
+- **Loader stages and host bridge**: until NSGo forwards loader timings directly ([nsgo#2688](https://github.com/nsgo-dev/nsgo/issues/2688)), pass loader timestamps in milliseconds from navigation start through `MarkLoader(stage, elapsedMs)` or wire `AttachHost(cx)` to ingest `HostEventLoadStage` (`"loadStage"`) events sent by a web host module via `player.hostEvent` ([#1486](https://github.com/nsgo-dev/game/issues/1486)). `AttachHost(cx)` also watches `cx.Env().Lifecycle()` so moving to the background during loading latches `page_hidden` to `true`.
+- **Startup marks and metadata**: import Go startup milestones ([#1625](https://github.com/nsgo-dev/game/issues/1625)) via `RecordStartup(LoadStartup{...})` (works in both development and release builds) or `SyncStartup()` (reads the development startup recorder; no-op in `-tags release`), and record environment details with `SetBytes`, `SetGPUBackend`, `SetPageHidden` (latched once `true` before `Finish`), and `SetFirstAssetGroupDuration`.
+- **Non-negative monotonic timings**: non-finite (`NaN`/`Inf`) or overflowing loader timestamps are ignored, negative values clamp to `0`, canonical stages are clamped monotonically non-decreasing, and repeated marks keep the first valid timestamp. All properties are flat JSON scalars validated for `BatchProvider` ([#1646](https://github.com/nsgo-dev/game/issues/1646)) and `cmd/analyticsd`.
+- **Strict consent boundary**: **nothing is sent from Go before consent allows analytics.** Calling `Finish()` while consent is `ConsentUnknown` freezes the load timings in memory and sends nothing; once consent is granted, `LoadFunnel` flushes the single `load` event automatically (or when `Flush()` is called after an external storage change). If consent is refused or revoked (including GPC or `AgeGate` child mode), the pending payload is dropped cleanly and never replayed.
+
+| Property | Type | Meaning |
+| --- | --- | --- |
+| `<stage>_ms` | `int64` | Elapsed milliseconds from funnel origin (`page_open` on web, first Go mark on native) to each recorded stage. |
+| `download_ms` | `int64` | `download_end_ms - download_start_ms` when both stages are recorded. |
+| `compile_ms` | `int64` | `compile_end_ms - download_end_ms` when both stages are recorded. |
+| `go_boot_ms` | `int64` | `go_start_ms - compile_end_ms` when both stages are recorded. |
+| `first_asset_group_load_ms` | `int64` | Load duration of the first `assets.Group` when supplied via `RecordStartup`, `SyncStartup`, or `SetFirstAssetGroupDuration`. |
+| `total_ms` | `int64` | Total elapsed milliseconds from funnel origin to `playable`. |
+| `bytes` | `int64` | Total module/load bytes downloaded (omitted when 0). |
+| `gpu_backend` | `string` | Active GPU backend name such as `"webgpu"`, `"webgl2"`, `"metal"`, `"vulkan"` (omitted when empty). |
+| `page_hidden` | `bool` | `true` if the page or app was hidden at any point before `Finish()` (helps filter throttled background tabs). |
+| `stage_order` | `string` | Comma-separated canonical list of stages reached in this session. |
+
+```go
+funnel := liveops.NewLoadFunnel(an)
+funnel.SetClock(cx.Now)
+funnel.AttachHost(cx) // ingests "loadStage" host events and lifecycle backgrounding
+funnel.SetGPUBackend("webgpu")
+
+// When the first playable scene is ready:
+funnel.SyncStartup() // or funnel.RecordStartup(...) in release builds
+funnel.Finish()      // emits once when consented, or queues in memory until consent is decided
+```
+
+**Host module snippet (including pre-Go abandon counts).** Players who close the tab during the `.wasm` download or compilation never start Go, so Go cannot observe them. Point `web.host` in `nsgo.yaml` at a JavaScript host module that forwards loader milestones to `LoadFunnel` over `player.hostEvent("loadStage", ...)` and optionally sends an anonymous `pagehide` beacon when the player leaves before the game posts `"loaded"`:
+
+> **Consent notice:** Go sends **zero** load-funnel events before analytics consent is granted. The optional `pagehide` beacon below sends **no user, install, device, or session identifiers**—only the last stage name reached and whether the tab was hidden—for authors whose privacy and consent policy allows anonymous aggregate load-drop counts. Leave `abandonURL` empty if your policy requires prior consent even for anonymous aggregate counts.
+
+```js
+// web/host.js: forwards loader stages to liveops.LoadFunnel and optionally
+// counts abandoned loads without any user or session identifier.
+const abandonURL = "" // set to e.g. "/metrics/load-abandon" only if your consent policy allows anonymous aggregate counts
+
+let player = null
+let downloadStarted = false
+let downloadEnded = false
+let loaded = false
+let bytesLoaded = 0
+let lastStage = "page_open"
+let pageHidden = document.visibilityState === "hidden"
+const queued = [{ stage: "page_open", ms: 0 }]
+
+function sendStage(payload) {
+  if (player) player.hostEvent("loadStage", payload)
+  else queued.push(payload)
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && !loaded) {
+    pageHidden = true
+    sendStage({ pageHidden: true })
+  }
+})
+
+// Count players who leave before the game finishes loading, using zero
+// identifiers (no user, install, device, or session ID).
+window.addEventListener("pagehide", () => {
+  if (loaded || !abandonURL || typeof navigator.sendBeacon !== "function") return
+  const body = JSON.stringify({ stage: lastStage, page_hidden: pageHidden })
+  navigator.sendBeacon(abandonURL, new Blob([body], { type: "application/json" }))
+})
+
+export function onProgress(state) {
+  const now = performance.now()
+  if (state === null) {
+    if (!downloadEnded) {
+      downloadEnded = true
+      lastStage = "download_end"
+      sendStage({ stage: "download_end", ms: now, bytes: bytesLoaded })
+    }
+    lastStage = "compile_end"
+    sendStage({ stage: "compile_end", ms: now })
+    return
+  }
+  if (!downloadStarted) {
+    downloadStarted = true
+    lastStage = "download_start"
+    sendStage({ stage: "download_start", ms: now })
+  }
+  if (typeof state.loaded === "number" && state.loaded > bytesLoaded) {
+    bytesLoaded = state.loaded
+  }
+  if (!downloadEnded && typeof state.total === "number" && state.total > 0 && state.loaded >= state.total) {
+    downloadEnded = true
+    lastStage = "download_end"
+    sendStage({ stage: "download_end", ms: now, bytes: state.total })
+  }
+}
+
+export async function createHost(p) {
+  player = p
+  const gpuBackend = typeof navigator.gpu === "object" ? "webgpu" : "webgl2"
+  sendStage({ gpuBackend, pageHidden })
+  while (queued.length > 0) player.hostEvent("loadStage", queued.shift())
+  return {
+    call(name) {
+      throw new Error(`the host does not answer ${name}`)
+    },
+    post(name) {
+      if (name === "loaded") {
+        loaded = true
+        lastStage = "loaded"
+      }
+    },
+  }
+}
+```
 
 ## Privacy and consent ([#1647](https://github.com/nsgo-dev/game/issues/1647))
 

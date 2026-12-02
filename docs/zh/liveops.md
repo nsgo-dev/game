@@ -167,9 +167,121 @@ analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml 
 ANALYTICS_POSTGRES_DSN=postgres://... analyticsd serve -config analytics.yaml -catalog catalog.yaml -keyset keys.yaml -addr :8083
 ```
 
-### 加载漏斗
+### 加载漏斗（[#1487](https://github.com/nsgo-dev/game/issues/1487)）
 
-`liveops.LoadFunnel` 记录命名的启动阶段，并在首个可游玩阶段完成时发送一次经过同意门控、包含阶段时长的 `load` 事件。
+`liveops.LoadFunnel` 记录 Web 与原生端从页面打开、`.wasm` 下载与编译到首个可游玩画面的完整启动过程，并在获得同意后通过 `Analytics` 为每次会话**至多发送一条** `load` 事件：
+
+- **规范阶段（确定性顺序）**：`LoadStagePageOpen`（`"page_open"`）、`LoadStageDownloadStart`（`"download_start"`）、`LoadStageDownloadEnd`（`"download_end"`）、`LoadStageCompileEnd`（`"compile_end"`）、`LoadStageGoStart`（`"go_start"`）、`LoadStageFirstUpdate`（`"first_update"`）、`LoadStageFirstFrame`（`"first_frame"`）、`LoadStageFirstAssetGroup`（`"first_asset_group"`）与 `LoadStagePlayable`（`"playable"`）。
+- **加载器阶段与宿主桥接**：在 NSGo 直接向 Go 上报加载器计时（[nsgo#2688](https://github.com/nsgo-dev/nsgo/issues/2688)）之前，可通过 `MarkLoader(stage, elapsedMs)` 传入相对于导航起点的毫秒时间戳，或调用 `AttachHost(cx)` 监听 Web 宿主模块通过 `player.hostEvent` 发送的 `HostEventLoadStage`（`"loadStage"`）事件（[#1486](https://github.com/nsgo-dev/game/issues/1486)）。`AttachHost(cx)` 还会监听 `cx.Env().Lifecycle()`，若加载期间应用切到后台则自动将 `page_hidden` 锁存为 `true`。
+- **启动里程碑与环境元数据**：可通过 `RecordStartup(LoadStartup{...})`（开发与发布构建均可用）或 `SyncStartup()`（读取开发态启动计时器，`-tags release` 下为空操作）导入 Go 侧启动里程碑（[#1625](https://github.com/nsgo-dev/game/issues/1625)），并用 `SetBytes`、`SetGPUBackend`、`SetPageHidden`（`Finish` 前一旦为 `true` 即锁存）及 `SetFirstAssetGroupDuration` 记录环境信息。
+- **非负单调计时与格式校验**：忽略非有限（`NaN`/`Inf`）或溢出的加载器时间戳，负值钳制为 `0`，规范阶段按单调非递减钳制，重复标记保留首次有效值。所有属性均为扁平 JSON 标量，直接通过 `BatchProvider`（[#1646](https://github.com/nsgo-dev/game/issues/1646)）与 `cmd/analyticsd` 校验。
+- **严格的同意边界**：**在获得分析同意前，Go 侧绝不发送任何数据。**若在 `ConsentUnknown` 状态下调用 `Finish()`，漏斗会冻结阶段数据并仅暂存于内存；玩家同意后自动刷新发送该条 `load` 事件（若同意状态由外部写入存储，可调用 `Flush()`）；若玩家拒绝或撤回同意（含 GPC 与 `AgeGate` 儿童模式），暂存数据会立即丢弃，绝不补发。
+
+| 属性 | 类型 | 含义 |
+| --- | --- | --- |
+| `<stage>_ms` | `int64` | 从漏斗起点（Web 为 `page_open`，原生为首个 Go 标记）到各已记录阶段的耗时（毫秒）。 |
+| `download_ms` | `int64` | `download_end_ms - download_start_ms`（两个阶段均记录时输出）。 |
+| `compile_ms` | `int64` | `compile_end_ms - download_end_ms`（两个阶段均记录时输出）。 |
+| `go_boot_ms` | `int64` | `go_start_ms - compile_end_ms`（两个阶段均记录时输出）。 |
+| `first_asset_group_load_ms` | `int64` | 首个 `assets.Group` 的加载时长（通过 `RecordStartup`、`SyncStartup` 或 `SetFirstAssetGroupDuration` 提供时输出）。 |
+| `total_ms` | `int64` | 从漏斗起点到 `playable` 的总耗时（毫秒）。 |
+| `bytes` | `int64` | 启动阶段下载的模块/资源总字节数（为 0 时省略）。 |
+| `gpu_backend` | `string` | 实际 GPU 后端名称，如 `"webgpu"`、`"webgl2"`、`"metal"`、`"vulkan"`（为空时省略）。 |
+| `page_hidden` | `bool` | 在 `Finish()` 之前的任意时刻页面或应用是否曾处于隐藏/后台状态（便于过滤浏览器后台限速样本）。 |
+| `stage_order` | `string` | 本次会话已到达阶段的逗号分隔规范列表。 |
+
+```go
+funnel := liveops.NewLoadFunnel(an)
+funnel.SetClock(cx.Now)
+funnel.AttachHost(cx) // 接收 "loadStage" 宿主事件并监听切后台状态
+funnel.SetGPUBackend("webgpu")
+
+// 首个可游玩场景就绪时：
+funnel.SyncStartup() // 发布构建中可改用 funnel.RecordStartup(...)
+funnel.Finish()      // 已同意则发送一次；未决定则仅暂存内存等待同意结果
+```
+
+**宿主模块示例（统计 Go 启动前的流失）。** 在 `.wasm` 下载或编译期间关闭标签页的玩家不会运行任何 Go 代码，因此 Go 侧无法统计这部分流失。可在 `nsgo.yaml` 中用 `web.host` 指向如下 JavaScript 宿主模块：它将加载器里程碑通过 `player.hostEvent("loadStage", ...)` 传给 `LoadFunnel`，并在玩家于游戏上报 `"loaded"` 前离开页面时可选地发送匿名 `pagehide` 信标：
+
+> **同意合规说明：** 在玩家授予分析同意前，Go 侧发送 **0** 条加载漏斗事件。下方可选的 `pagehide` 信标**不包含任何用户、安装、设备或会话标识符**——仅发送离开前到达的最后阶段名与页面是否隐藏——供隐私与同意政策允许无标识聚合流失计数的作者使用。如果你的政策要求连匿名聚合计数也须先获同意，请将 `abandonURL` 保持为空。
+
+```js
+// web/host.js：向 liveops.LoadFunnel 转发加载器阶段，并可选地在不含任何用户或会话标识的前提下统计加载流失。
+const abandonURL = "" // 仅在隐私与同意政策允许匿名聚合计数时配置，例如 "/metrics/load-abandon"
+
+let player = null
+let downloadStarted = false
+let downloadEnded = false
+let loaded = false
+let bytesLoaded = 0
+let lastStage = "page_open"
+let pageHidden = document.visibilityState === "hidden"
+const queued = [{ stage: "page_open", ms: 0 }]
+
+function sendStage(payload) {
+  if (player) player.hostEvent("loadStage", payload)
+  else queued.push(payload)
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && !loaded) {
+    pageHidden = true
+    sendStage({ pageHidden: true })
+  }
+})
+
+// 统计在游戏加载完成前离开页面的玩家，不携带任何用户、安装、设备或会话标识。
+window.addEventListener("pagehide", () => {
+  if (loaded || !abandonURL || typeof navigator.sendBeacon !== "function") return
+  const body = JSON.stringify({ stage: lastStage, page_hidden: pageHidden })
+  navigator.sendBeacon(abandonURL, new Blob([body], { type: "application/json" }))
+})
+
+export function onProgress(state) {
+  const now = performance.now()
+  if (state === null) {
+    if (!downloadEnded) {
+      downloadEnded = true
+      lastStage = "download_end"
+      sendStage({ stage: "download_end", ms: now, bytes: bytesLoaded })
+    }
+    lastStage = "compile_end"
+    sendStage({ stage: "compile_end", ms: now })
+    return
+  }
+  if (!downloadStarted) {
+    downloadStarted = true
+    lastStage = "download_start"
+    sendStage({ stage: "download_start", ms: now })
+  }
+  if (typeof state.loaded === "number" && state.loaded > bytesLoaded) {
+    bytesLoaded = state.loaded
+  }
+  if (!downloadEnded && typeof state.total === "number" && state.total > 0 && state.loaded >= state.total) {
+    downloadEnded = true
+    lastStage = "download_end"
+    sendStage({ stage: "download_end", ms: now, bytes: state.total })
+  }
+}
+
+export async function createHost(p) {
+  player = p
+  const gpuBackend = typeof navigator.gpu === "object" ? "webgpu" : "webgl2"
+  sendStage({ gpuBackend, pageHidden })
+  while (queued.length > 0) player.hostEvent("loadStage", queued.shift())
+  return {
+    call(name) {
+      throw new Error(`the host does not answer ${name}`)
+    },
+    post(name) {
+      if (name === "loaded") {
+        loaded = true
+        lastStage = "loaded"
+      }
+    },
+  }
+}
+```
 
 ## 隐私与同意（[#1647](https://github.com/nsgo-dev/game/issues/1647)）
 

@@ -2,6 +2,7 @@ package liveops
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -71,6 +72,11 @@ type ConsentRevoker interface {
 	Purge() error
 }
 
+type analyticsConsentListener struct {
+	id uint64
+	fn func(ConsentState)
+}
+
 // Analytics gates event tracking on explicit player consent and optionally persists the consent choice in core.Storage
 // or delegates consent checks to a shared Consent manager for a chosen Purpose.
 //
@@ -87,6 +93,8 @@ type Analytics struct {
 	wasAllowed      bool
 	setConsentDepth int
 	unsub           func()
+	nextSubID       uint64
+	listeners       []analyticsConsentListener
 	provider        AnalyticsProvider
 	now             func() time.Time
 }
@@ -132,7 +140,7 @@ func NewAnalyticsWithConsent(consent *Consent, purpose Purpose, provider Analyti
 		wasAllowed: consent.Allowed(purpose),
 		provider:   provider,
 	}
-	a.unsub = consent.OnChange(func(p Purpose, _ ConsentChoice) {
+	a.unsub = consent.OnChange(func(p Purpose, choice ConsentChoice) {
 		if p != a.purpose {
 			return
 		}
@@ -151,6 +159,7 @@ func NewAnalyticsWithConsent(consent *Consent, purpose Purpose, provider Analyti
 				_ = revoker.Purge()
 			}
 		}
+		a.notifyConsent(consentChoiceToState(choice))
 	})
 	return a
 }
@@ -308,14 +317,16 @@ func (a *Analytics) SetConsent(state ConsentState) error {
 		provider := a.provider
 		a.mu.Unlock()
 
+		var purgeErr error
 		if shouldPurge {
 			if revoker, ok := provider.(ConsentRevoker); ok && revoker != nil {
-				if purgeErr := revoker.Purge(); purgeErr != nil {
-					return errors.Join(setErr, purgeErr)
-				}
+				purgeErr = revoker.Purge()
 			}
 		}
-		return setErr
+		if setErr == nil || state != ConsentGranted {
+			a.notifyConsent(state)
+		}
+		return errors.Join(setErr, purgeErr)
 	}
 	a.mu.Lock()
 	previous := a.consentStateLocked()
@@ -331,23 +342,63 @@ func (a *Analytics) SetConsent(state ConsentState) error {
 			provider := a.provider
 			a.mu.Unlock()
 			// The grant is gone from storage even though the denial was not saved, so events queued under it must not be sent later either.
+			var purgeErr error
 			if state == ConsentDenied && previous == ConsentGranted {
-				if revoker, ok := provider.(ConsentRevoker); ok {
-					return errors.Join(err, revoker.Purge())
+				if revoker, ok := provider.(ConsentRevoker); ok && revoker != nil {
+					purgeErr = revoker.Purge()
 				}
 			}
-			return err
+			if state == ConsentDenied {
+				a.notifyConsent(ConsentDenied)
+			}
+			return errors.Join(err, purgeErr)
 		}
 	}
 	a.consent = state
 	provider := a.provider
 	a.mu.Unlock()
+	var purgeErr error
 	if state != ConsentGranted && previous == ConsentGranted {
 		if revoker, ok := provider.(ConsentRevoker); ok && revoker != nil {
-			return revoker.Purge()
+			purgeErr = revoker.Purge()
 		}
 	}
-	return nil
+	a.notifyConsent(state)
+	return purgeErr
+}
+
+func (a *Analytics) onConsentChange(fn func(ConsentState)) func() {
+	if a == nil || fn == nil {
+		return func() {}
+	}
+	a.mu.Lock()
+	a.nextSubID++
+	id := a.nextSubID
+	a.listeners = append(a.listeners, analyticsConsentListener{id: id, fn: fn})
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		for i, l := range a.listeners {
+			if l.id == id {
+				a.listeners = append(a.listeners[:i], a.listeners[i+1:]...)
+				break
+			}
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *Analytics) notifyConsent(state ConsentState) {
+	a.mu.RLock()
+	if len(a.listeners) == 0 {
+		a.mu.RUnlock()
+		return
+	}
+	listeners := slices.Clone(a.listeners)
+	a.mu.RUnlock()
+	for _, l := range listeners {
+		l.fn(state)
+	}
 }
 
 func (a *Analytics) consentStateLocked() ConsentState {
