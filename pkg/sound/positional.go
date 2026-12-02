@@ -522,8 +522,12 @@ func (p *Playback2D) SetOptions(opts Spatial2DOptions) {
 	if p == nil {
 		return
 	}
+	prevDoppler := p.opts.Doppler
 	p.opts = opts
 	p.refresh()
+	if prevDoppler && !opts.Doppler && !p.Ended() {
+		p.playback.SetRate(p.effectiveRate())
+	}
 }
 
 // Doppler reports whether Doppler pitch shifting is enabled on this playback.

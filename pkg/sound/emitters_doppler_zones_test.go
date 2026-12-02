@@ -267,6 +267,18 @@ func TestDoppler2DApproachingRecedingAndOptIn(t *testing.T) {
 	if !near(ap.Rate, 1.0) {
 		t.Fatalf("after SetDoppler(false), rate = %v, want 1.0", ap.Rate)
 	}
+	// Turning Doppler off via SetOptions also restores base rate 1.0 on the backend playback.
+	pb.SetDoppler(true)
+	pb.SetVelocity(math2d.V2(-80, 0))
+	m.app.Settle()
+	if !(ap.Rate > 1.2) {
+		t.Fatalf("re-enabled 2D Doppler rate = %v, want > 1.2", ap.Rate)
+	}
+	pb.SetOptions(sound.Spatial2DOptions{Doppler: false})
+	m.app.Settle()
+	if !near(ap.Rate, 1.0) {
+		t.Fatalf("after SetOptions(Doppler:false), rate = %v, want 1.0", ap.Rate)
+	}
 	pb.Stop()
 }
 
@@ -340,6 +352,13 @@ func TestDistanceCutoffHzAndSoftwareVoiceLowPass(t *testing.T) {
 	if !(farLoRMS > 0.6) {
 		t.Fatalf("150 Hz low-frequency signal should pass 500 Hz low-pass cleanly, got RMS %v", farLoRMS)
 	}
+
+	// Setting cutoff >= Nyquist bypasses cleanly and reports CutoffHz() == 0.
+	farVoice.SetCutoffHz(float32(sampleRate))
+	if got := farVoice.CutoffHz(); got != 0 {
+		t.Fatalf("above-Nyquist CutoffHz() = %v, want 0 (bypass)", got)
+	}
+	farVoice.SetCutoffHz(sound.DistanceCutoffHz(100, 10, 100, 500))
 
 	// Zero heap allocations per block in steady state.
 	block := make([]float32, 256*2)
@@ -502,5 +521,78 @@ func TestZoneRouterEnterExitFadeMixerAndSoftwareReverbSend(t *testing.T) {
 	}
 	if caveShape.Contains3D(sound.V3(float32(math.NaN()), 0, 0)) {
 		t.Fatal("BoxZone accepted NaN")
+	}
+}
+
+func TestZoneRouterSendRampAndSetZonesReset(t *testing.T) {
+	high := sound.Zone{
+		Name:       "hall",
+		Shape:      sound.RectZone{X: 0, Y: 0, Width: 20, Height: 20},
+		Bus:        "hall",
+		ReverbSend: 0.8,
+		Fade:       400 * time.Millisecond,
+		Priority:   1,
+	}
+	low := sound.Zone{
+		Name:       "alcove",
+		Shape:      sound.RectZone{X: 10, Y: 0, Width: 20, Height: 20},
+		Bus:        "alcove",
+		ReverbSend: 0.2,
+		Fade:       400 * time.Millisecond,
+		Priority:   2,
+	}
+	other := sound.Zone{
+		Name:       "cathedral",
+		Shape:      sound.RectZone{X: 100, Y: 0, Width: 20, Height: 20},
+		Bus:        "cathedral",
+		ReverbSend: 1.0,
+		Fade:       400 * time.Millisecond,
+		Priority:   1,
+	}
+	r := sound.NewZoneRouter("outdoor", high, low, other)
+
+	// Enter hall (0 -> 0.8 over 400ms).
+	r.Step2D(math2d.V2(5, 5), 400*time.Millisecond)
+	if !near(r.SendAmount("reverb"), 0.8) {
+		t.Fatalf("hall send = %v, want 0.8", r.SendAmount("reverb"))
+	}
+
+	// Transition hall (0.8) -> alcove (0.2) over 400ms: halfway (200ms) must be 0.5, full (400ms) must be 0.2.
+	r.Step2D(math2d.V2(15, 5), 200*time.Millisecond)
+	if !near(r.SendAmount("reverb"), 0.5) {
+		t.Fatalf("hall->alcove mid-fade send = %v, want 0.5", r.SendAmount("reverb"))
+	}
+	r.Step2D(math2d.V2(15, 5), 200*time.Millisecond)
+	if !near(r.SendAmount("reverb"), 0.2) {
+		t.Fatalf("hall->alcove post-fade send = %v, want 0.2", r.SendAmount("reverb"))
+	}
+
+	// Exit alcove (0.2 -> 0) over 400ms despite cathedral having ReverbSend 1.0: halfway must be 0.1, full 0.
+	r.Step2D(math2d.V2(-10, 5), 200*time.Millisecond)
+	if !near(r.SendAmount("reverb"), 0.1) {
+		t.Fatalf("alcove exit mid-fade send = %v, want 0.1", r.SendAmount("reverb"))
+	}
+	r.Step2D(math2d.V2(-10, 5), 200*time.Millisecond)
+	if !near(r.SendAmount("reverb"), 0) {
+		t.Fatalf("alcove exit post-fade send = %v, want 0", r.SendAmount("reverb"))
+	}
+
+	// SetZones while active must reset activeIdx so it never falsely activates an unrelated new zone.
+	r.Step2D(math2d.V2(5, 5), 400*time.Millisecond)
+	if z, ok := r.ActiveZone(); !ok || z.Name != "hall" {
+		t.Fatalf("expected active zone hall, got %+v, %v", z, ok)
+	}
+	r.SetZones(sound.Zone{
+		Name:       "forest",
+		Shape:      sound.RectZone{X: 500, Y: 500, Width: 10, Height: 10},
+		Bus:        "forest",
+		ReverbSend: 0.3,
+		Fade:       200 * time.Millisecond,
+	})
+	if z, ok := r.ActiveZone(); ok {
+		t.Fatalf("after SetZones, ActiveZone() = %+v, want none until next Step", z)
+	}
+	if r.ActiveBus() != "outdoor" {
+		t.Fatalf("after SetZones, ActiveBus() = %q, want outdoor", r.ActiveBus())
 	}
 }

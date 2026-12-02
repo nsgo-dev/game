@@ -1740,6 +1740,11 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 // validateSound checks the sound emitter and sound zone attached to o.
 func validateSound(p []string, where string, o *ObjectDoc) error {
 	if s := o.Sound; s != nil {
+		if o.Components != nil {
+			if _, hasComp := o.Components[SoundComponentName]; hasComp {
+				return fieldErr(at(p, "components", SoundComponentName), "sceneformat: %s sets both sound and components.%s", where, SoundComponentName)
+			}
+		}
 		if s.Sound == "" || !validFilePath(s.Sound) {
 			return fieldErr(at(p, "sound", "sound"), "sceneformat: %s sound %q must be a slash-separated path relative to the project root", where, s.Sound)
 		}

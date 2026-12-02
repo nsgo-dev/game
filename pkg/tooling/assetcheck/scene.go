@@ -637,7 +637,8 @@ func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bo
 			if o.CSG != nil {
 				s.csgObject(o, inCSGCombiner, op)
 			}
-			if o.Sound != nil || (o.Components != nil && o.Components[sceneformat.SoundComponentName] != nil) {
+			_, hasSoundComp := o.Components[sceneformat.SoundComponentName]
+			if o.Sound != nil || hasSoundComp {
 				s.soundEmitter(o, op...)
 			}
 			if o.Components != nil {

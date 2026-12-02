@@ -154,4 +154,23 @@ layers:
 	if rep.OK() || rep.Problems[0].File != "sounds/broken.sound.yaml" {
 		t.Fatalf("expected problem on sounds/broken.sound.yaml, got: %v", rep.Problems)
 	}
+
+	// Null components.sound value is caught and reported.
+	nullCompFS := fstest.MapFS{
+		"scenes/level.scene.yaml": {Data: []byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: wf
+        components:
+          sound: null
+`)},
+	}
+	rep, err = assetcheck.Check(nullCompFS)
+	if err != nil {
+		t.Fatalf("Check null comp: %v", err)
+	}
+	if rep.OK() {
+		t.Fatal("expected problem for null components.sound, got 0 problems")
+	}
 }

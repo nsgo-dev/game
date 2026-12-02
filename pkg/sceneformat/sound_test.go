@@ -118,18 +118,18 @@ layers:
 		wantErr string
 	}{
 		{
-			name: "unknown field refused by ComponentRegistry",
-			yaml: "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, bogus: 1}\n",
+			name:    "unknown field refused by ComponentRegistry",
+			yaml:    "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, bogus: 1}\n",
 			wantErr: "bogus",
 		},
 		{
-			name: "negative far refused",
-			yaml: "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, far: -10}\n",
+			name:    "negative far refused",
+			yaml:    "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, far: -10}\n",
 			wantErr: "far",
 		},
 		{
-			name: "volume above 1 refused",
-			yaml: "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, volume: 1.5}\n",
+			name:    "volume above 1 refused",
+			yaml:    "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, volume: 1.5}\n",
 			wantErr: "volume",
 		},
 	}
@@ -406,5 +406,143 @@ layers:
 	app.Settle()
 	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
 		t.Fatalf("after StopAll ActiveVoices = %d, want 0", snap.ActiveVoices)
+	}
+}
+
+func TestSoundEmitterConflictVolumeZeroInstantiateAndUpdateListener(t *testing.T) {
+	// 1. Parse / Validate rejects an object setting both sound and components.sound.
+	conflictYAML := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: dup
+        sound:
+          sound: sounds/a.sound.yaml
+        components:
+          sound:
+            sound: sounds/a.sound.yaml
+`
+	if _, err := sceneformat.Parse([]byte(conflictYAML)); err == nil || !strings.Contains(err.Error(), "both sound and components.sound") {
+		t.Fatalf("expected conflict error on Parse, got %v", err)
+	}
+
+	app, mixer, fx := startTestSoundMixer(t)
+	resolver := soundAtlasResolver{
+		AtlasMap: sceneformat.AtlasMap{},
+		SoundMap: sceneformat.SoundMap{
+			"sounds/waterfall.sound.yaml": {Effect: fx},
+		},
+	}
+
+	// 2. Explicit volume: 0 in components.sound stays silent (0 voices); non-looping emitter plays once and does not restart on re-entry;
+	// BuiltScene.Update preserves SoundMixer.Listener2D() Near/Far/PanWidth when Camera is present.
+	raw := `version: 4
+camera:
+  x: 0
+  y: 0
+layers:
+  - name: world
+    objects:
+      - id: muted
+        x: 10
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            volume: 0
+      - id: oneshot
+        x: 50
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: false
+            far: 200
+`
+	doc, err := sceneformat.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	built.SoundMixer = mixer
+	mixer.SetListener2D(sound.Listener2D{Near: 10, Far: 200, PanWidth: 100})
+
+	// Update uses Camera position while preserving mixer's Near/Far/PanWidth.
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if got := mixer.Listener2D(); got.Near != 10 || got.Far != 200 || got.PanWidth != 100 {
+		t.Fatalf("BuiltScene.Update clobbered Listener2D settings: %+v", got)
+	}
+	if built.Objects["muted"].SoundEmitter.Playing() {
+		t.Fatal("volume: 0 emitter should remain silent")
+	}
+	oneshot := built.Objects["oneshot"].SoundEmitter
+	if !oneshot.Playing() {
+		t.Fatal("oneshot emitter should start playing")
+	}
+	if ap := app.Sounds[0].Playbacks[0]; !near32(ap.Pan, 0.5) {
+		t.Fatalf("oneshot pan with preserved PanWidth=100 = %v, want 0.5", ap.Pan)
+	}
+	// Cull and re-enter: non-looping emitter must not restart.
+	built.Camera.X = 500
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if oneshot.Playing() || !oneshot.Culled() {
+		t.Fatalf("oneshot should be culled outside far")
+	}
+	built.Camera.X = 0
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if oneshot.Playing() {
+		t.Fatal("non-looping emitter restarted after re-entry")
+	}
+
+	// 3. Instantiate registers SoundEmitter2D on instantiated prefabs and Free stops it cleanly.
+	prefabDoc, err := sceneformat.Parse([]byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: torch
+        x: 25
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            far: 200
+`))
+	if err != nil {
+		t.Fatalf("Parse prefab: %v", err)
+	}
+	inst, err := built.Instantiate(prefabDoc, resolver, sceneformat.InstanceOptions{
+		Layer:  "world",
+		Prefix: "t1",
+	})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	torchBO := built.Objects["t1/torch"]
+	if torchBO == nil || torchBO.SoundEmitter == nil {
+		t.Fatalf("instantiated object t1/torch missing SoundEmitter: bo=%v", torchBO)
+	}
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if !torchBO.SoundEmitter.Playing() {
+		t.Fatal("instantiated SoundEmitter did not start playing")
+	}
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 1 {
+		t.Fatalf("ActiveVoices after Instantiate = %d, want 1", snap.ActiveVoices)
+	}
+	built.Free(inst.Root.ID)
+	app.Settle()
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
+		t.Fatalf("ActiveVoices after Free = %d, want 0", snap.ActiveVoices)
 	}
 }

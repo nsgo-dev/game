@@ -640,15 +640,15 @@ func (c *Cue) Play3D(pos Vec3, opts Spatial3DOptions) (CuePick, *Playback3D) {
 // Play3DWith behaves like Play3D while applying per-call concurrency, owner, and priority overrides from playOpts.
 func (c *Cue) Play3DWith(pos Vec3, opts Spatial3DOptions, playOpts PlayOptions) (CuePick, *Playback3D) {
 	if c == nil {
-		return CuePick{Index: -1}, &Playback3D{pos: pos, opts: opts}
+		return CuePick{Index: -1}, &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: 1, dopplerRate: 1}
 	}
 	pick := c.Pick()
 	if !pick.Valid() || pick.Clip.Effect == nil {
-		return pick, &Playback3D{pos: pos, opts: opts}
+		return pick, &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: 1, dopplerRate: 1}
 	}
 	vol := float32(pick.Volume)
 	if vol <= 0 {
-		return pick, &Playback3D{pos: pos, opts: opts}
+		return pick, &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: 1, dopplerRate: 1}
 	}
 	return pick, pick.Clip.Effect.Play3DWith(pos, audio.Voice{Volume: vol, Rate: float32(pick.Pitch)}, opts, c.mergePlayOptions(pick.Clip.Effect, playOpts))
 }

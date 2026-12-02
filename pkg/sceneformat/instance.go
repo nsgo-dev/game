@@ -343,6 +343,12 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		return nil, err
 	}
 
+	// Validate and pre-build 2D sound emitters.
+	soundEmitters, err := extractSubtreeSoundEmitters2D(bl.Name, []*BuiltObject{rootBO}, resolver, false)
+	if err != nil {
+		return nil, err
+	}
+
 	// Pre-plan ECS component spawns.
 	compReg := opts.Components
 	if compReg == nil && opts.Signals != nil {
@@ -479,6 +485,13 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 			s.behaviors = append(s.behaviors, ob)
 			s.behaviorByID[ob.bo.ID] = ob
 		}
+	}
+
+	if len(soundEmitters) > 0 {
+		for _, em := range soundEmitters {
+			em.Object.SoundEmitter = em
+		}
+		s.SoundEmitters = append(s.SoundEmitters, soundEmitters...)
 	}
 
 	for _, sl := range stagedLights {

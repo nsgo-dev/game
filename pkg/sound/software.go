@@ -212,16 +212,17 @@ func (v *SoftwareVoice) SetCutoffHz(hz float32) {
 		return
 	}
 	c := computeBiquadCoeffs(biquadEffect{kind: biquadLowPass, cutoffHz: f, q: 0}, v.sampleRate)
-	v.cutoffHz = hz
 	if c.bypass {
 		if v.filterOn || v.zeroOut {
 			clear(v.z1)
 			clear(v.z2)
 		}
+		v.cutoffHz = 0
 		v.filterOn = false
 		v.zeroOut = false
 		return
 	}
+	v.cutoffHz = hz
 	if c.zero {
 		clear(v.z1)
 		clear(v.z2)

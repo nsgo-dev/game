@@ -185,6 +185,7 @@ type ZoneRouter struct {
 	transitionFade time.Duration
 	busWeights     map[string]float32
 	sendLevels     map[string]float32
+	sendDeltas     map[string]float32
 }
 
 // NewZoneRouter creates a ZoneRouter with defaultBus active outside all zones and the given zones.
@@ -194,6 +195,7 @@ func NewZoneRouter(defaultBus string, zones ...Zone) *ZoneRouter {
 		activeIdx:  -1,
 		busWeights: map[string]float32{},
 		sendLevels: map[string]float32{},
+		sendDeltas: map[string]float32{},
 	}
 	r.SetZones(zones...)
 	return r
@@ -273,9 +275,9 @@ func (r *ZoneRouter) SetZones(zones ...Zone) {
 			r.busWeights[r.defaultBus] = 1
 		}
 	}
-	if r.activeIdx >= len(r.zones) {
-		r.activeIdx = -1
-	}
+	r.activeIdx = -1
+	r.transitionFade = 0
+	clear(r.sendDeltas)
 }
 
 // AddZone appends z to the router.
@@ -392,7 +394,11 @@ func (r *ZoneRouter) stepTo(nextIdx int, dt time.Duration) {
 	if r.sendLevels == nil {
 		r.sendLevels = map[string]float32{}
 	}
-	if nextIdx != r.activeIdx {
+	if r.sendDeltas == nil {
+		r.sendDeltas = map[string]float32{}
+	}
+	transitioned := nextIdx != r.activeIdx
+	if transitioned {
 		var fade time.Duration
 		if nextIdx >= 0 {
 			fade = r.zones[nextIdx].Fade
@@ -421,6 +427,20 @@ func (r *ZoneRouter) stepTo(nextIdx int, dt time.Duration) {
 			}
 		}
 	}
+	if transitioned {
+		clear(r.sendDeltas)
+		for sb, cur := range r.sendLevels {
+			var target float32
+			if sb == targetSendBus {
+				target = targetSendAmt
+			}
+			delta := target - cur
+			if delta < 0 {
+				delta = -delta
+			}
+			r.sendDeltas[sb] = delta
+		}
+	}
 
 	var step float32
 	immediate := r.transitionFade <= 0
@@ -443,30 +463,18 @@ func (r *ZoneRouter) stepTo(nextIdx int, dt time.Duration) {
 		if sb == targetSendBus {
 			target = targetSendAmt
 		}
-		// Scale send ramp rate by the zone's target or departing peak so send finishes over Fade.
 		sendStep := step
-		if !immediate && dt > 0 && targetSendAmt > 0 && sb == targetSendBus {
-			sendStep = step * targetSendAmt
-		} else if !immediate && dt > 0 {
-			// Departing send: ramp smoothly at rate of max(cur, peak)/Fade; if peak was <= 1, step is upper bound.
-			// Use peak of any zone targeting sb so exit completes within Fade cleanly.
-			peak := r.maxSendForBus(sb)
-			if peak > 0 {
-				sendStep = step * peak
+		if !immediate && dt > 0 {
+			if delta := r.sendDeltas[sb]; delta > 0 {
+				sendStep = step * delta
+			} else if target > 0 && sb == targetSendBus {
+				sendStep = step * target
+			} else if cur > 0 {
+				sendStep = step * cur
 			}
 		}
 		r.sendLevels[sb] = moveToward(cur, target, sendStep, immediate)
 	}
-}
-
-func (r *ZoneRouter) maxSendForBus(sendBus string) float32 {
-	var peak float32
-	for _, z := range r.zones {
-		if z.ReverbSend > 0 && z.effectiveSendBus() == sendBus && z.ReverbSend > peak {
-			peak = z.ReverbSend
-		}
-	}
-	return peak
 }
 
 func moveToward(cur, target, step float32, immediate bool) float32 {

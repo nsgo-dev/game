@@ -1297,13 +1297,16 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 	}
 	if len(s.SoundEmitters) > 0 || s.SoundZones != nil {
 		var l sound.Listener2D
-		switch {
-		case s.SoundListener2D != nil:
+		if s.SoundListener2D != nil {
 			l = *s.SoundListener2D
-		case s.Camera != nil:
-			l = sound.Listener2D{Position: math2d.V2(s.Camera.X, s.Camera.Y), Rotation: s.Camera.Rotation}
-		case s.SoundMixer != nil:
-			l = s.SoundMixer.Listener2D()
+		} else {
+			if s.SoundMixer != nil {
+				l = s.SoundMixer.Listener2D()
+			}
+			if s.Camera != nil {
+				l.Position = math2d.V2(s.Camera.X, s.Camera.Y)
+				l.Rotation = s.Camera.Rotation
+			}
 		}
 		s.UpdateSounds(l, dt)
 	}

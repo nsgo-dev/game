@@ -416,7 +416,7 @@ func (e *SoundEmitter2D) Update(listener sound.Listener2D, dt time.Duration) {
 func (e *SoundEmitter2D) start(listener sound.Listener2D, pos math2d.Vec2, spatial sound.Spatial2DOptions) {
 	vol := e.Spec.Volume
 	if !(vol > 0) {
-		vol = 1
+		return
 	}
 	if e.Asset.Cue != nil {
 		pick := e.Asset.Cue.Pick()
@@ -425,6 +425,9 @@ func (e *SoundEmitter2D) start(listener sound.Listener2D, pos math2d.Vec2, spati
 				Volume: vol * float32(pick.Volume),
 				Rate:   float32(pick.Pitch),
 				Loop:   e.Spec.Loop,
+			}
+			if !(v.Volume > 0) {
+				return
 			}
 			pb := pick.Clip.Effect.Play2DOptions(listener, pos, v, spatial, sound.PlayOptions{Owner: e.ID})
 			if pb != nil && pb.Playing() {
@@ -540,6 +543,8 @@ func (e *SoundEmitter3D) Update(listener sound.Listener3D, dt time.Duration) {
 		return
 	}
 	if !e.Node.EffectiveEnabled() {
+		e.hasPrevPos = false
+		e.vel = sound.Vec3{}
 		if e.pb != nil {
 			e.pb.Stop()
 			e.pb = nil
@@ -627,7 +632,7 @@ func (e *SoundEmitter3D) Update(listener sound.Listener3D, dt time.Duration) {
 func (e *SoundEmitter3D) start(pos sound.Vec3, spatial sound.Spatial3DOptions) {
 	vol := e.Spec.Volume
 	if !(vol > 0) {
-		vol = 1
+		return
 	}
 	if e.Asset.Cue != nil {
 		pick := e.Asset.Cue.Pick()
@@ -636,6 +641,9 @@ func (e *SoundEmitter3D) start(pos sound.Vec3, spatial sound.Spatial3DOptions) {
 				Volume: vol * float32(pick.Volume),
 				Rate:   float32(pick.Pitch),
 				Loop:   e.Spec.Loop,
+			}
+			if !(v.Volume > 0) {
+				return
 			}
 			pb := pick.Clip.Effect.Play3DWith(pos, v, spatial, sound.PlayOptions{Owner: e.ID})
 			if pb != nil && pb.Playing() {
@@ -929,7 +937,7 @@ func ExtractSoundZones3D(doc *SceneDoc) []sound.Zone {
 	return out
 }
 
-func extractBuiltSoundEmitters2D(built *BuiltScene, resolver AssetResolver) ([]*SoundEmitter2D, error) {
+func extractSubtreeSoundEmitters2D(layerName string, objs []*BuiltObject, resolver AssetResolver, attach bool) ([]*SoundEmitter2D, error) {
 	sr, hasSR := resolver.(SoundResolver)
 	cache := map[string]SoundAsset{}
 	resolve := func(p string) (SoundAsset, error) {
@@ -947,9 +955,9 @@ func extractBuiltSoundEmitters2D(built *BuiltScene, resolver AssetResolver) ([]*
 		return a, nil
 	}
 	var out []*SoundEmitter2D
-	var visit func(layerName string, objs []*BuiltObject) error
-	visit = func(layerName string, objs []*BuiltObject) error {
-		for _, bo := range objs {
+	var visit func(list []*BuiltObject) error
+	visit = func(list []*BuiltObject) error {
+		for _, bo := range list {
 			spec, has, err := ExtractSoundEmitter(bo.Doc)
 			if err != nil {
 				return fmt.Errorf("sceneformat: layer %q object %q: %w", layerName, bo.ID, err)
@@ -960,21 +968,33 @@ func extractBuiltSoundEmitters2D(built *BuiltScene, resolver AssetResolver) ([]*
 					return fmt.Errorf("sceneformat: layer %q object %q: %w", layerName, bo.ID, err)
 				}
 				em := newSoundEmitter2D(bo, spec, asset)
-				bo.SoundEmitter = em
+				if attach {
+					bo.SoundEmitter = em
+				}
 				out = append(out, em)
 			}
 			if len(bo.Children) > 0 {
-				if err := visit(layerName, bo.Children); err != nil {
+				if err := visit(bo.Children); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
+	if err := visit(objs); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func extractBuiltSoundEmitters2D(built *BuiltScene, resolver AssetResolver) ([]*SoundEmitter2D, error) {
+	var out []*SoundEmitter2D
 	for _, bl := range built.Layers {
-		if err := visit(bl.Name, bl.Objects); err != nil {
+		ems, err := extractSubtreeSoundEmitters2D(bl.Name, bl.Objects, resolver, true)
+		if err != nil {
 			return nil, err
 		}
+		out = append(out, ems...)
 	}
 	return out, nil
 }
