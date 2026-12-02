@@ -41,12 +41,23 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 模组清单，版本 1 | `https://nsgo.games/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 模组清单，版本 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml`（版本 2，支持可选依赖、冲突声明、平台过滤与内容叠加），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 本地提醒，版本 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |
+| Steam 创意工坊元数据，版本 1 | `https://nsgo.games/schemas/workshop.v1.json` | 模组 `mod.yaml` 旁的 `workshop.yaml`，由 `modding.ParseWorkshopMetadata` 读取（见 [modding](modding.md)） |
+| 着色器材质，版本 1 | `https://nsgo.games/schemas/material.v1.json` | `*.material.yaml`，在 `game dev` 中热重载，由 `hotreload.ParseMaterial` 读取 |
+| 资源文件，版本 1 | `https://nsgo.games/schemas/resource.v1.json` | 内置类型 `material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music` 和 `labelStyle` 的 `<名称>.<类型>.yaml`，由 `resource.Parse` 读取（见 [resource](resources.md)） |
+| 骨骼绑定，版本 1 | `https://nsgo.games/schemas/skeletal.v1.json` | `*.skel.yaml`，由 `skeletal.Load` 读取（见 [skeletal](skeletal.md)） |
+| 资源包清单，版本 1 | `https://nsgo.games/schemas/pack.v1.json` | 资源包或插件包根目录的 `pack.yaml`，由 `library.ParseManifest` 读取（见 [library](library.md)） |
+| 包库索引，版本 1 | `https://nsgo.games/schemas/library.v1.json` | 包库根目录的 `index.yaml`，由 `library.ParseIndex` 读取（见 [library](library.md)） |
+| 属性文件，版本 1 | `https://nsgo.games/schemas/stats.v1.json` | 带扁平 `immuneTo` 标签列表的游戏属性 YAML，由 `stats.Parse` 读取（见 [stats](stats.md)） |
+| 属性文件，版本 2 | `https://nsgo.games/schemas/stats.v2.json` | 带 `tags`、`require`、`ongoing`、`stacking` 等玩法效果字段的属性 YAML，由 `stats.Parse` 读取（见 [stats](stats.md)） |
+| 物品目录，版本 1 | `https://nsgo.games/schemas/inventory.v1.json` | 仅含物品的目录，由 `inventory.Parse` 读取（见 [inventory](inventory.md)） |
+| 物品目录，版本 2 | `https://nsgo.games/schemas/inventory.v2.json` | 带 `renamed` 与 `retired` 段的目录，由 `inventory.Parse` 读取（见 [inventory](inventory.md)） |
+| 任务书，版本 1 | `https://nsgo.games/schemas/quest.v1.json` | 仅含任务的任务书，由 `quest.Parse` 读取（见 [quest](quest.md)） |
+| 任务书，版本 2 | `https://nsgo.games/schemas/quest.v2.json` | 带 `renamed` 与 `retired` 段的任务书，由 `quest.Parse` 读取（见 [quest](quest.md)） |
+| 战利品表，版本 1 | `https://nsgo.games/schemas/loot.v1.json` | 战利品文档，由 `loot.Parse` 读取（见 [loot](loot.md)） |
+| 节拍图，版本 1 | `https://nsgo.games/schemas/beatmap.v1.json` | 曲目旁的节拍图，由 `rhythm.ParseBeatMap` 读取（见 [rhythm](rhythm.md)） |
 | 刷怪计划表，版本 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`，由 `spawn.Parse` 和 `spawn.LoadFS` 读取，并由 `game check` 检查（见 [spawn](spawn.md)） |
 | 三消关卡，版本 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` 关卡文件，由 `match3.ParseLevel` 和 `match3.LoadLevelFS` 读取（见 [match3](match3-levels.md)） |
-| 玩法提示映射，版本 1 | `https://nsgo.games/schemas/cues.v1.json` | `cues.yaml` / `*.cues.yaml`，由 `cues.Parse` 和 `cues.Encode` 读取，并由 `game check` 检查（见 [cues](cues.md)） |
-| 数据表 | 用 `datatable.Schema[T]` 按行类型生成 | `*.yaml`，由 `datatable.LoadYAML` 读取 |
-
-其余格式在各自的 YAML 加载器落地时补上 Schema：模组清单（#474）、项目文件（#488）、共享资源（#485）、骨骼绑定（#475）和本地化表（#473）。
+| 数据表外壳 | `https://nsgo.games/schemas/datatable.v1.json` | 所有 `*.yaml` 数据表，由 `datatable.LoadYAML` 读取；外壳校验 `version` 和 `rows`，`datatable.Schema[T]` 另可生成校验某行类型各列的 Schema |
 
 Schema 的 URL 带有格式版本号。`scene.v4.json` 已在 `scene.v1.json`、`scene.v2.json` 与 `scene.v3.json` 旁发布，写着 `version: 1` 的文件仍按 `scene.v1.json` 校验（拒绝版本 2、3 和 4 新增的键），写着 `version: 2` 的文件仍按 `scene.v2.json` 校验（拒绝版本 3 和 4 新增的键），写着 `version: 3` 的文件仍按 `scene.v3.json` 校验（拒绝版本 4 新增的键）；`Encode` 写入的是文档自身版本的 Schema。
 
@@ -60,7 +71,7 @@ version: 1
 name: Cave Room
 ```
 
-YAML 语言服务器（`yaml-language-server`）会读取这条注释，VS Code 的 YAML 扩展（`redhat.vscode-yaml`）运行的就是它，配置了它的 Neovim、Helix 和 Zed 也一样，因此文件无需其他配置即可校验。`Parse` 会像对待其他注释一样忽略它。`importsettings.Encode` 也会在导入设置附属文件的开头写一行同样的注释，指向 `import.v1.json`。
+YAML 语言服务器（`yaml-language-server`）会读取这条注释，VS Code 的 YAML 扩展（`redhat.vscode-yaml`）运行的就是它，配置了它的 Neovim、Helix 和 Zed 也一样，因此文件无需其他配置即可校验。`Parse` 会像对待其他注释一样忽略它。每个格式一旦发布了 Schema，其编码函数都会在文件开头写一行同样的注释，指向文档自身版本的 Schema：`importsettings.Encode` 写 `import.v1.json`，`modding.EncodeManifest` 写 `mod.v1.json` 或 `mod.v2.json`，`resource.Encode` 为内置类型写 `resource.v1.json`，`quest.Encode` 写 `quest.v1.json` 或 `quest.v2.json`，`inventory.Catalog.Encode` 写 `inventory.v1.json` 或 `inventory.v2.json`，`stats.Encode` 写 `stats.v1.json` 或 `stats.v2.json`。
 
 没有这条注释的文件，可以在编辑器设置里把文件模式映射到 Schema，例如 VS Code 的 `.vscode/settings.json`：
 
@@ -84,7 +95,9 @@ YAML 语言服务器（`yaml-language-server`）会读取这条注释，VS Code 
 
 Schema 一次只看一个文件，因此跨越整个文档的规则仍由 `Parse` 检查：图层名和对象 ID 唯一、瓦片地图的 `ref` 指向 `tilemaps` 中的条目、瓦片地图只用一种模式、内联网格的尺寸，以及 `core.ParseColor` 能解析的颜色。个别地方 Schema 比 `Parse` 更严格，例如 `Parse` 会把 `null` 读作字段的零值，而 Schema 会拒绝它；`Encode` 写出的每个场景都能通过 Schema 校验，由模糊测试保证。
 
-导入设置的 Schema 同样只逐个检查字段：已知的键、允许的 `filter`、`format` 和音频 `format` 取值，不为负的尺寸、采样率、间距和模型缩放，以及署名必填的 `author` 和 `license`。它不描述字段之间的组合规则，因为 Schema 生成器不输出 `oneOf`、`not` 或依赖关键字，而循环的终点与起点的大小关系也无法用 JSON Schema 表达；因此没有任何部分或含有 `image`、`audio`、`font` 和 `model` 中多于一个部分的附属文件、同时设置 `peakDB` 和 `rmsDB`、字体的 `chars` 含有控制字符、循环终点不在起点之后、输出为 `aac` 或 `mp3` 却带循环、以及 `license` 不是 SPDX 许可证表达式的附属文件，仍由 `importsettings.Parse` 和 `game assets` 拒绝，而编辑器会把这样的文件显示为有效。
+导入设置的 Schema 同样只逐个检查字段：已知的键、允许的 `filter`、`format` 和音频 `format` 取值，不为负的尺寸、采样率、间距和模型缩放，以及署名必填的 `author` 和 `license`。它不描述字段之间的组合规则，因为 Schema 生成器不输出 `not` 或依赖关键字，而循环的终点与起点的大小关系也无法用 JSON Schema 表达；因此没有任何部分或含有 `image`、`audio`、`font` 和 `model` 中多于一个部分的附属文件、同时设置 `peakDB` 和 `rmsDB`、字体的 `chars` 含有控制字符、循环终点不在起点之后、输出为 `aac` 或 `mp3` 却带循环、以及 `license` 不是 SPDX 许可证表达式的附属文件，仍由 `importsettings.Parse` 和 `game assets` 拒绝，而编辑器会把这样的文件显示为有效。
+
+资源文件的 Schema 由每个内置类型一个分支的 `oneOf` 组成，其 `type` 选择校验其字段的分支；对于加载器会读取多种写法的格式，`jsonschema` 会输出并校验 `oneOf` 关键字，例如 `loot.Range` 既可写成一个整数，也可写成 `min`/`max` 映射。插件的资源类型字段无法被发布的 Schema 所知，因此没有分支覆盖它，`resource.Encode` 也不会为此类文件写入 Schema 注释行。
 
 ## 在 CI 中检查 Schema
 
@@ -95,6 +108,8 @@ go run ./tools/gameschema
 ```
 
 Check 工作流会运行 `go run ./tools/gameschema -check`：提交的 Schema 与 Go 类型生成的结果不一致、缺少某个 Schema，或目录里有不再生成的 Schema 时都会失败。`tools/gameschema` 中的一个测试在 `tools` 模块里运行 `go tool nsgo test` 时做同样的检查。
+
+`internal/repocheck` 中的 `TestEveryFormattestFormatHasASchemaOrAReason` 会在某个带一致性检查的格式既不在 `schemaDocs` 中、也不在 `programWrittenDocs` 许可清单中时失败，也会在某个手工编写的格式既不在 `schemaDocs` 中、也不在签入的 `authoredSchemaDebt` 列表中时失败：新增的人工编写格式必须在同一次改动中补上 Schema 与文档 URL，程序为自己写出的文件则要列明理由，而 `authoredSchemaDebt` 只会在其中已有格式补上 Schema 时缩短。
 
 ## 在 CI 中检查格式
 
@@ -159,6 +174,8 @@ data, err := s.Marshal()
 ```
 
 这份 Schema 描述 [YAML 数据表格式](datatable.md)：一个映射，必须有 `version` 且其值为 `1`，`rows` 是行列表，可以省略或写 `null` 表示空表；其他顶层键都会被标出。每行的键是 `LoadYAML` 匹配的列名：字段的 `table` 标签，其次是 `json` 标签，再次是 Go 字段名，拼写与 `MarshalYAML` 写出的一致；行的 Schema 位于 `#/definitions/<行类型>`。两个字段对应同一列的行类型会报错，与 `LoadYAML` 一致。`time.Duration` 单元格是 `"1.5s"` 这样的字符串或以纳秒计的整数，实现 `encoding.TextMarshaler` 或 `encoding.TextUnmarshaler` 的字段描述为字符串。字段在 `schema` 结构体标签中声明的约束通过 `jsonschema.ParseTag` 与数据表加载器共享，因此 Schema 与 `datatable` 执行同一套规则。Schema 会标出不对应任何字段的列和类型不符的单元格；`LoadYAML` 还会拒绝合并键（`<<`），而 YAML 语言服务器会在校验前先展开合并键，因此 Schema 无法标出它们。
+
+`datatable.MarshalYAML` 会在数据表首行写入外壳 Schema `datatable.v1.json`：它校验 `version` 以及 `rows` 是映射列表，但不校验某张表的列。游戏如果生成了按行类型的 Schema，可以把它首行的 URL 换成自己的 Schema，从而逐列校验并补全。
 
 ## 在 Go 中构建和检查 Schema
 

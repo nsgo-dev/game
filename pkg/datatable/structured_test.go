@@ -28,7 +28,8 @@ type questRow struct {
 	Stats   map[string]int `table:"stats"`
 }
 
-const canonicalQuestsYAML = `version: 1
+const canonicalQuestsYAML = datatable.SchemaComment + `
+version: 1
 rows:
   - id: wolves
     rewards:

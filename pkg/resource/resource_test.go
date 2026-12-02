@@ -155,7 +155,7 @@ func TestEncodeWritesHeaderFirstAndIsDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "type: material\nversion: 1\nbaseColor: red\nopacity: 0.5\nblend: screen\n"
+	want := resource.SchemaComment + "\ntype: material\nversion: 1\nbaseColor: red\nopacity: 0.5\nblend: screen\n"
 	if string(first) != want {
 		t.Fatalf("Encode =\n%s\nwant\n%s", first, want)
 	}

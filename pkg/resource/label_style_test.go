@@ -34,7 +34,7 @@ strike: false
 	if err != nil {
 		t.Fatalf("Encode Theme: %v", err)
 	}
-	if !bytes.Equal(enc, []byte(raw)) {
+	if !bytes.Equal(enc, []byte(resource.SchemaComment+"\n"+raw)) {
 		t.Fatalf("Theme text effects round-trip mismatch:\n--- want\n%s\n--- got\n%s", raw, enc)
 	}
 

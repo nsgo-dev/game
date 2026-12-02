@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/workshop.v1.json",
+  "title": "NSGo game Steam Workshop metadata (version 1)",
+  "description": "WorkshopMetadata is the deterministic YAML sidecar (workshop.yaml) stored in a mod or level directory published to Steam Workshop. Storing PublishedFileID lets subsequent publishes update the existing Workshop item instead of creating duplicates.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version of workshop.yaml. Files must state [WorkshopMetadataVersion]; a value built in code may leave it 0 and [EncodeWorkshopMetadata] writes [WorkshopMetadataVersion].",
+      "type": "integer",
+      "const": 1
+    },
+    "appId": {
+      "description": "AppID is the Steam application ID that owns this Workshop item.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "publishedFileId": {
+      "description": "PublishedFileID is the Steam Workshop item ID assigned on first publish, or 0 before upload.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709552000
+    },
+    "title": {
+      "description": "Title is the Steam Workshop item title (defaults to ModManifest.Name when omitted).",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description is the Steam Workshop item description (defaults to ModManifest.Description when omitted).",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Tags lists Steam Workshop discovery tags such as \"level\", \"gameplay\", or \"ui\".",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "visibility": {
+      "description": "Visibility controls who can see the Workshop item (public, friendsOnly, private, unlisted).",
+      "type": "string"
+    },
+    "preview": {
+      "description": "Preview is a relative slash-separated path inside the mod directory to a preview image.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "appId"
+  ],
+  "additionalProperties": false
+}

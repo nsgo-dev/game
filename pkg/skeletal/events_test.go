@@ -9,7 +9,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/skeletal"
 )
 
-const eventRig = `version: 1
+const eventRig = skeletal.SchemaComment + `
+version: 1
 bones:
   - {name: root}
 animations:

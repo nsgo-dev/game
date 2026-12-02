@@ -75,6 +75,7 @@ func ExampleEncode() {
 	_, err = resource.Parse([]byte(stoneMaterial + "shininess: 3\n"))
 	fmt.Println(err != nil)
 	// Output:
+	// # yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 	// type: material
 	// version: 1
 	// name: Glass

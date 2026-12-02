@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/loot.v1.json
 version: 1
 tables:
   - name: chest

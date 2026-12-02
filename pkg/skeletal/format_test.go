@@ -93,7 +93,8 @@ func TestLoadAcceptsJSONSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `version: 1
+	want := skeletal.SchemaComment + `
+version: 1
 name: legacy
 bones:
   - {name: root}
@@ -170,7 +171,8 @@ func TestEncodeHandBuiltRig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	want := `version: 1
+	want := skeletal.SchemaComment + `
+version: 1
 bones:
   - {name: root}
   - {name: tail, parent: root, x: -0.1, rotation: 0.3, scaleX: 0, scaleY: 1.5, length: 7}

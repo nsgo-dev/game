@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/quest.v2.json
 version: 2
 renamed:
   quests:

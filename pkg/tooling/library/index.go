@@ -20,13 +20,19 @@ const IndexFileName = "index.yaml"
 // IndexVersion is the index schema version this package reads and writes.
 const IndexVersion = 1
 
+// IndexSchemaURL is where the JSON Schema of version 1 library indexes is published. EncodeIndex names it in a yaml-language-server comment on the index's first line, so editors and AI tools validate and complete it as it is written.
+const IndexSchemaURL = "https://nsgo.games/schemas/library.v1.json"
+
+// IndexSchemaComment is the first line EncodeIndex writes: a YAML comment that points a YAML language server at IndexSchemaURL. ParseIndex ignores it like any other comment.
+const IndexSchemaComment = "# yaml-language-server: $schema=" + IndexSchemaURL
+
 // DefaultIndex is the shared library's index, in this repository's library directory, which the game library command reads unless told otherwise.
 const DefaultIndex = "https://raw.githubusercontent.com/nsgo-dev/game/main/library/index.yaml"
 
 // Index is a library's versioned index file.
 type Index struct {
 	// Version is the schema version; it must equal IndexVersion (1).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Packs are the library's packs, in the order the index lists them.
 	Packs []Entry `yaml:"packs,omitempty"`
 }
@@ -34,21 +40,21 @@ type Index struct {
 // Entry is one pack of a library.
 type Entry struct {
 	// Name identifies the pack, as project.ValidatePackName accepts it; it is unique in the index and equals the name in the pack's manifest.
-	Name string `yaml:"name"`
+	Name string `yaml:"name" schema:"required"`
 	// Kind is one of project.PackKinds and equals the manifest's.
-	Kind string `yaml:"kind"`
+	Kind string `yaml:"kind" schema:"required"`
 	// PackVersion is the version the index offers, which equals the manifest's.
-	PackVersion string `yaml:"packVersion"`
+	PackVersion string `yaml:"packVersion" schema:"required"`
 	// Description says in one line what the pack holds.
-	Description string `yaml:"description"`
+	Description string `yaml:"description" schema:"required"`
 	// Tags are lower-case words a search also matches, such as 2d or tiles.
 	Tags []string `yaml:"tags,omitempty,flow"`
 	// License is the license of the pack's files, as an SPDX identifier such as CC0-1.0 or MIT.
-	License string `yaml:"license"`
+	License string `yaml:"license" schema:"required"`
 	// Source is the directory holding the pack's pack.yaml: a slash-separated path relative to the index's directory that stays inside it, or an absolute https URL.
-	Source string `yaml:"source"`
+	Source string `yaml:"source" schema:"required"`
 	// SHA256 is the pack's digest (Digest), 64 lower-case hexadecimal digits; a fetched pack whose digest differs is refused.
-	SHA256 string `yaml:"sha256"`
+	SHA256 string `yaml:"sha256" schema:"required"`
 }
 
 // ParseIndex decodes a YAML index and validates it. Unknown fields and trailing YAML documents are refused.
@@ -68,7 +74,7 @@ func EncodeIndex(idx *Index) ([]byte, error) {
 	if err := ValidateIndex(idx); err != nil {
 		return nil, err
 	}
-	return encode(idx)
+	return encode(IndexSchemaComment, idx)
 }
 
 // ValidateIndex checks that idx conforms to the version 1 schema.
@@ -232,9 +238,10 @@ func decodeStrict(data []byte, v any) error {
 	return nil
 }
 
-// encode writes v as 2-space YAML.
-func encode(v any) ([]byte, error) {
+// encode writes v as 2-space YAML, comment on its first line, so every document states the schema a language server validates it against.
+func encode(comment string, v any) ([]byte, error) {
 	var buf bytes.Buffer
+	buf.WriteString(comment + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(v); err != nil {

@@ -11,7 +11,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/datatable"
 )
 
-const enemiesYAML = `version: 1
+const enemiesYAML = datatable.SchemaComment + `
+version: 1
 rows:
   - enemy_id: goblin
     display_name: Cave Goblin
@@ -110,7 +111,7 @@ func TestMarshalYAMLEmptyTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalYAML: %v", err)
 	}
-	if want := "version: 1\nrows: []\n"; string(data) != want {
+	if want := datatable.SchemaComment + "\nversion: 1\nrows: []\n"; string(data) != want {
 		t.Fatalf("MarshalYAML(nil) = %q, want %q", data, want)
 	}
 	rows, err := datatable.LoadYAML[Enemy]("empty.yaml", data)

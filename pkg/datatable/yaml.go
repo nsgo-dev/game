@@ -367,9 +367,9 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 	return rows, nil
 }
 
-// MarshalYAML encodes rows as a versioned YAML data table that LoadYAML reads back.
+// MarshalYAML encodes rows as a versioned YAML data table that LoadYAML reads back, SchemaComment on its first line.
 //
-// The output is deterministic: version first, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Flat scalar lists are written inline ([a, b]), lists of structs, maps or nested lists are written in block style, structs and maps (with string or encoding.TextMarshaler keys sorted) are written inline when they fit on one line and in block style otherwise, a nil pointer as null, a time.Duration as its String form (such as 1.5s), and a value implementing encoding.TextMarshaler through MarshalText. A nil or empty list is written as [], and a nil or empty map as {}, which load back as empty. Non-finite floats, unsupported field types (interfaces, channels, functions, maps with non-text keys) and a struct type in which two fields share a column name are an error.
+// The output is deterministic: SchemaComment, version, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Flat scalar lists are written inline ([a, b]), lists of structs, maps or nested lists are written in block style, structs and maps (with string or encoding.TextMarshaler keys sorted) are written inline when they fit on one line and in block style otherwise, a nil pointer as null, a time.Duration as its String form (such as 1.5s), and a value implementing encoding.TextMarshaler through MarshalText. A nil or empty list is written as [], and a nil or empty map as {}, which load back as empty. Non-finite floats, unsupported field types (interfaces, channels, functions, maps with non-text keys) and a struct type in which two fields share a column name are an error.
 func MarshalYAML[T any](rows []T) ([]byte, error) {
 	return MarshalYAMLSide(rows, Both)
 }
@@ -441,6 +441,7 @@ func MarshalYAMLSide[T any](rows []T, side Side) ([]byte, error) {
 	}
 
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(root); err != nil {

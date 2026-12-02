@@ -794,7 +794,8 @@ cues:
 
 func TestVersion1AndVersion2Validation(t *testing.T) {
 	// Version 1 file with grantTags and flat immuneTo list loads and round-trips byte-for-byte.
-	v1YAML := `version: 1
+	v1YAML := `# yaml-language-server: $schema=https://nsgo.games/schemas/stats.v1.json
+version: 1
 stats:
   - name: health
     base: 100
@@ -1152,7 +1153,8 @@ func TestRestoreRejectsMalformedEffectSnapshots(t *testing.T) {
 }
 
 func TestEffectCueFieldRoundTripValidationAndEvents(t *testing.T) {
-	src := `version: 2
+	src := `# yaml-language-server: $schema=https://nsgo.games/schemas/stats.v2.json
+version: 2
 stats:
   - name: health
     base: 100

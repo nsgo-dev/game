@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/pack.v1.json",
+  "title": "NSGo game library pack manifest (version 1)",
+  "description": "Manifest is a pack's versioned pack.yaml.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal ManifestVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "Name identifies the pack, as project.ValidatePackName accepts it.",
+      "type": "string"
+    },
+    "kind": {
+      "description": "Kind is one of project.PackKinds.",
+      "type": "string"
+    },
+    "packVersion": {
+      "description": "PackVersion is the pack's own version, such as 1.2.0.",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description says in one line what the pack holds.",
+      "type": "string"
+    },
+    "license": {
+      "description": "License is the license of the pack's files, as an SPDX identifier such as CC0-1.0.",
+      "type": "string"
+    },
+    "into": {
+      "description": "Into is the slash-separated project directory the pack's files are written to; empty is DefaultDir(Name).",
+      "type": "string"
+    },
+    "files": {
+      "description": "Files are the slash-separated paths of the pack's files relative to its directory, pack.yaml aside; no path may be another's directory.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "autoload": {
+      "description": "Autoload lists the pack's files that installing it adds to game.yaml's autoload section; nil adds none.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Autoload"
+        }
+      ]
+    },
+    "plugins": {
+      "description": "Plugins names the editor plugins a plugin pack turns on under game.yaml's editor.plugins; a plugin pack names at least one, and the other kinds none.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "kind",
+    "packVersion",
+    "description",
+    "license"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Autoload": {
+      "description": "Autoload lists the pack files installing a pack autoloads.",
+      "type": "object",
+      "properties": {
+        "scenes": {
+          "description": "Scenes are scene files to autoload; each path is one of Manifest.Files, ending in .yaml or .yml.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        },
+        "resources": {
+          "description": "Resources are other files to autoload; each path is one of Manifest.Files.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Entry": {
+      "description": "Entry is one pack of a library.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the pack, as project.ValidatePackName accepts it; it is unique in the index and equals the name in the pack's manifest.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

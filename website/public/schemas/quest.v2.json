@@ -1,0 +1,247 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/quest.v2.json",
+  "title": "NSGo game quest book (version 2)",
+  "description": "Book is the root of a versioned YAML quest file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version, from MinVersion (1) to FormatVersion (2).",
+      "type": "integer",
+      "const": 2
+    },
+    "renamed": {
+      "description": "Renamed declares quest and objective IDs a release renamed, so saves that name them still restore; version 2 only.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Renames"
+        }
+      ]
+    },
+    "retired": {
+      "description": "Retired declares quests and objectives a release removed, so saves that name them still restore; version 2 only.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Retirements"
+        }
+      ]
+    },
+    "quests": {
+      "description": "Quests lists the book's quests; Log reports them in this order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Quest"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Objective": {
+      "description": "Objective is one goal of a quest.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the objective within its quest and in saves.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is what the objective asks for.",
+          "type": "string",
+          "enum": [
+            "collect",
+            "reach",
+            "defeat",
+            "talk"
+          ]
+        },
+        "target": {
+          "description": "Target is the item, place, enemy or character ID that events must name to advance the objective.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Count is how many matching events (or how much collected) complete the objective; 0 means 1.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "optional": {
+          "description": "Optional objectives never block the quest's completion or, in an ordered quest, later objectives.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Text is the objective's journal line or a localization key; the package does not interpret it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "ObjectiveRename": {
+      "description": "ObjectiveRename renames one objective within a quest.",
+      "type": "object",
+      "properties": {
+        "quest": {
+          "description": "Quest is the quest's current ID.",
+          "type": "string"
+        },
+        "from": {
+          "description": "From is the objective's old ID, which the quest must not define now.",
+          "type": "string"
+        },
+        "to": {
+          "description": "To is the objective it became, which must be an objective of Quest directly or through another rename.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ObjectiveRetirement": {
+      "description": "ObjectiveRetirement retires one objective within a quest.",
+      "type": "object",
+      "properties": {
+        "quest": {
+          "description": "Quest is the quest's current ID.",
+          "type": "string"
+        },
+        "id": {
+          "description": "ID is the objective's retired ID, which the quest must not define now.",
+          "type": "string"
+        },
+        "replacement": {
+          "description": "Replacement is the objective the saved progress counts toward; empty drops the progress.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Quest": {
+      "description": "Quest is one quest: its objectives, prerequisites and rewards.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the quest within the book and in saves.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title is the quest's display name or a localization key; the package does not interpret it.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Description is the quest's journal text or a localization key; the package does not interpret it.",
+          "type": "string"
+        },
+        "requires": {
+          "description": "Requires lists the IDs of quests that must be completed before this one can start.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "autoStart": {
+          "description": "AutoStart starts the quest as soon as its prerequisites are complete, on Log.StartReady and after every quest completion.",
+          "type": "boolean"
+        },
+        "repeatable": {
+          "description": "Repeatable lets Log.Start begin the quest again after it completed.",
+          "type": "boolean"
+        },
+        "ordered": {
+          "description": "Ordered makes objectives advance one at a time in list order: an objective accepts events only once every required objective before it is complete.",
+          "type": "boolean"
+        },
+        "objectives": {
+          "description": "Objectives are the quest's goals; the quest completes when every non-optional one is complete. At least one is required.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Objective"
+          }
+        },
+        "rewards": {
+          "description": "Rewards are reported in the QuestCompleted update for the game to grant.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Reward"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "objectives"
+      ],
+      "additionalProperties": false
+    },
+    "Renames": {
+      "description": "Renames declares quest and objective IDs a release renamed, so a save recorded under the old IDs still restores. It is read from the renamed section of a version 2 quest book.",
+      "type": "object",
+      "properties": {
+        "quests": {
+          "description": "Quests maps an old quest ID to the quest that replaced it, which must be a quest of this book.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "objectives": {
+          "description": "Objectives lists objectives renamed within one quest. Quest names the quest's current ID, and From must not be an objective of it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ObjectiveRename"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Retirements": {
+      "description": "Retirements declares quests and objectives a release removed, so a save recorded under them still restores: progress kept for a renamed responsibility and dropped, with a report, otherwise.",
+      "type": "object",
+      "properties": {
+        "quests": {
+          "description": "Quests lists retired quest IDs, which the book must not define now; their saved progress is dropped.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "objectives": {
+          "description": "Objectives lists objectives retired within one quest; their saved progress moves to Replacement when one is declared and is dropped otherwise.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ObjectiveRetirement"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Reward": {
+      "description": "Reward is something a completed quest grants. The package reports rewards and never grants them, so they can name inventory items, stats, currency or anything else a game defines.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind optionally groups rewards for the game, such as \"item\", \"xp\" or \"gold\"; the package does not interpret it.",
+          "type": "string"
+        },
+        "id": {
+          "description": "ID names the rewarded thing.",
+          "type": "string"
+        },
+        "amount": {
+          "description": "Amount is how many are granted; 0 means 1.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

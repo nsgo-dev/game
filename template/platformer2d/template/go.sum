@@ -59,8 +59,8 @@ github.com/makiuchi-d/gozxing v0.1.1 h1:xxqijhoedi+/lZlhINteGbywIrewVdVv2wl9r5O9
 github.com/makiuchi-d/gozxing v0.1.1/go.mod h1:eRIHbOjX7QWxLIDJoQuMLhuXg9LAuw6znsUtRkNw9DU=
 github.com/modelcontextprotocol/go-sdk v1.8.0 h1:KIvahhYqwtbeniWVPs3TcXEA7b8jEtwfBpOTAI+Urx4=
 github.com/modelcontextprotocol/go-sdk v1.8.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
-github.com/nsgo-dev/game v0.3.1-0.20261201115146-cc3c7a04907f h1:/P6+o0LwQ9n7Sa56546RZ3HVHroqTnTPw4F6tlu+fzk=
-github.com/nsgo-dev/game v0.3.1-0.20261201115146-cc3c7a04907f/go.mod h1:OHW4QpMDDXzOYaVTatU3S26B0NeNhA6N7ulHLX8OKtU=
+github.com/nsgo-dev/game v0.3.1-0.20261201180944-844783a8ced6 h1:f1cXeuis4ez+UnUbQ0vOOZj3jDOSFCsFqpX937K+u0Q=
+github.com/nsgo-dev/game v0.3.1-0.20261201180944-844783a8ced6/go.mod h1:HZs7iWjJ0lEF++qxI9CRCYA1FGLHg18dpcF8XDMTBBI=
 github.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc h1:+NcUDZPrD+8zq8k122Notw/PwWQ6sDvDkfnH6EY34L0=
 github.com/nsgo-dev/goja v0.1.0-nsgo.2.0.20261122032045-fee2b34506fc/go.mod h1:a8RchL/4Hq7YGP5XrWPTMOEFFyo2J6qe8GLHZQNRxxo=
 github.com/nsgo-dev/nsgo v0.4.1-0.20261201083214-6e65ef6838d3 h1:Jtwvhy7e0mXL18438XKemaPGE5RL9X/D8lRRelY9Wlg=

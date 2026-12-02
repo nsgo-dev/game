@@ -1,0 +1,111 @@
+package resource
+
+import (
+	"bytes"
+	"fmt"
+	"reflect"
+
+	"github.com/nsgo-dev/game/pkg/jsonschema"
+)
+
+// SchemaURL is where the JSON Schema of version 1 resource files is published. Encode names it in a yaml-language-server comment on a file's first line, so editors and AI tools validate and complete resource files as they are written.
+const SchemaURL = "https://nsgo.games/schemas/resource.v1.json"
+
+// SchemaComment is the first line Encode writes: a YAML comment that points a YAML language server at SchemaURL. Parse ignores it like any other comment.
+const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
+
+// schemaKinds lists each built-in kind with the Go type Parse decodes a file of that kind into. Plugin kinds registered with RegisterKind are not in the published schema, since their fields belong to the plugin.
+var schemaKinds = []struct {
+	kind Kind
+	typ  reflect.Type
+}{
+	{KindMaterial, reflect.TypeFor[Material]()},
+	{KindCurve, reflect.TypeFor[Curve]()},
+	{KindGradient, reflect.TypeFor[Gradient]()},
+	{KindAnimation, reflect.TypeFor[Animation]()},
+	{KindTheme, reflect.TypeFor[Theme]()},
+	{KindBusLayout, reflect.TypeFor[BusLayout]()},
+	{KindPhysicsMaterial, reflect.TypeFor[PhysicsMaterial]()},
+	{KindAnimGraph, reflect.TypeFor[AnimGraph]()},
+	{KindSound, reflect.TypeFor[Sound]()},
+	{KindMusic, reflect.TypeFor[Music]()},
+	{KindLabelStyle, reflect.TypeFor[LabelStyle]()},
+}
+
+// Schema returns the draft-07 JSON Schema of version 1 resource files, for an editor or AI tool to validate and complete them while they are written.
+//
+// A resource file is one of the built-in kinds, so the schema is a oneOf over one schema per kind: each names its `type` and `version` as the only allowed values, and refuses keys its kind does not define, as Parse does. A plugin kind registered with RegisterKind has fields this schema cannot know, so no arm covers it.
+func Schema(opts jsonschema.Options) (*jsonschema.Schema, error) {
+	root := &jsonschema.Schema{
+		Schema:      jsonschema.Draft07,
+		ID:          opts.ID,
+		Title:       opts.Title,
+		Description: opts.Description,
+		Types:       []jsonschema.Type{jsonschema.TypeObject},
+	}
+	definitions := map[string]*jsonschema.Schema{}
+	for _, sk := range schemaKinds {
+		// Each arm is the kind's own root schema, so it must not repeat the root's $schema or $id.
+		subOpts := opts
+		subOpts.ID, subOpts.Title = "", ""
+		sub, err := jsonschema.Reflect(sk.typ, subOpts)
+		if err != nil {
+			return nil, fmt.Errorf("resource: %s schema: %w", sk.kind, err)
+		}
+		sub.Schema, sub.ID = "", ""
+		sub.Description = fmt.Sprintf("A %s resource file.", sk.kind)
+		if p := sub.Property("type"); p != nil {
+			p.Const = string(sk.kind)
+			p.Types = []jsonschema.Type{jsonschema.TypeString}
+			p.Minimum, p.Maximum = nil, nil
+		} else {
+			return nil, fmt.Errorf("resource: %s schema has no type property", sk.kind)
+		}
+		if p := sub.Property("version"); p != nil {
+			p.Const = int64(CurrentVersion)
+			p.Minimum, p.Maximum = nil, nil
+		} else {
+			return nil, fmt.Errorf("resource: %s schema has no version property", sk.kind)
+		}
+		sub.Required = appendRequired(sub.Required, "type", "version")
+		for name, def := range sub.Definitions {
+			if prev, ok := definitions[name]; ok {
+				prevData, err := prev.MarshalJSON()
+				if err != nil {
+					return nil, err
+				}
+				defData, err := def.MarshalJSON()
+				if err != nil {
+					return nil, err
+				}
+				if !bytes.Equal(prevData, defData) {
+					return nil, fmt.Errorf("resource: two kinds define different schemas under the same definition name %q", name)
+				}
+				continue
+			}
+			definitions[name] = def
+		}
+		root.OneOf = append(root.OneOf, sub)
+	}
+	if len(definitions) > 0 {
+		root.Definitions = definitions
+	}
+	return root, nil
+}
+
+// appendRequired returns required with each name that is not already in it.
+func appendRequired(required []string, names ...string) []string {
+	for _, name := range names {
+		found := false
+		for _, have := range required {
+			if have == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			required = append(required, name)
+		}
+	}
+	return required
+}

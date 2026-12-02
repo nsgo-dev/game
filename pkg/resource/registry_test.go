@@ -278,7 +278,7 @@ func TestBusLayoutCustomEffectValidationAndEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	wantEncoded := "type: busLayout\nversion: 1\nbuses:\n  - name: sfx\n    effects:\n      - lowPass:\n          cutoffHz: 800\n      - custom:\n          type: resdynakit.compressor\n          params:\n            nested:\n              a: 2\n              z: 1\n            ratio: 4\n            thresholdDb: -18\n"
+	wantEncoded := resource.SchemaComment + "\ntype: busLayout\nversion: 1\nbuses:\n  - name: sfx\n    effects:\n      - lowPass:\n          cutoffHz: 800\n      - custom:\n          type: resdynakit.compressor\n          params:\n            nested:\n              a: 2\n              z: 1\n            ratio: 4\n            thresholdDb: -18\n"
 	if string(encoded) != wantEncoded {
 		t.Fatalf("Encode mismatch:\n--- want\n%s\n--- got\n%s", wantEncoded, encoded)
 	}

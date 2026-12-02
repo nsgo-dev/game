@@ -13,7 +13,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/rhythm"
 )
 
-const sampleMap = `version: 1
+const sampleMap = rhythm.SchemaComment + `
+version: 1
 title: Opening
 offsetMs: 120
 tempos:
@@ -66,7 +67,7 @@ func TestBeatMapWritesTheMinimalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "version: 1\ntempos:\n  - beat: 0\n    bpm: 128\n"
+	want := rhythm.SchemaComment + "\nversion: 1\ntempos:\n  - beat: 0\n    bpm: 128\n"
 	if string(out) != want {
 		t.Fatalf("got\n%s\nwant\n%s", out, want)
 	}

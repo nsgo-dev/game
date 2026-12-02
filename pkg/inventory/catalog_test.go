@@ -136,7 +136,7 @@ func TestEncodeIsDeterministicForBuiltCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "version: 2\nitems:\n  - id: gem\n    stats:\n      a: 2\n      m: 3\n      z: 1\n"
+	want := inventory.SchemaComment(inventory.CurrentVersion) + "\nversion: 2\nitems:\n  - id: gem\n    stats:\n      a: 2\n      m: 3\n      z: 1\n"
 	for range 5 {
 		out, err := cat.Encode()
 		if err != nil {
@@ -154,7 +154,7 @@ func TestEncodeIsDeterministicForBuiltCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != "version: 2\nitems: []\n" {
+	if want := inventory.SchemaComment(inventory.CurrentVersion) + "\nversion: 2\nitems: []\n"; string(out) != want {
 		t.Fatalf("empty Encode = %q", out)
 	}
 	if _, err := inventory.Parse(out); err != nil {

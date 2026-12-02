@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/inventory.v1.json",
+  "title": "NSGo game item catalog (version 1)",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "items": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": "https://nsgo.games/schemas/inventory.v1.json",
+        "title": "NSGo game item catalog (version 1)",
+        "description": "ItemDef defines one kind of item.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "ID uniquely identifies the item within its catalog and is what stacks, snapshots and saves refer to. It must be non-empty and contain no whitespace or control characters.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the item's display name or localization key.",
+            "type": "string"
+          },
+          "description": {
+            "description": "Description is optional longer display text or a localization key.",
+            "type": "string"
+          },
+          "icon": {
+            "description": "Icon is an optional asset URI for the item's icon, such as \"asset:icons/potion.png\".",
+            "type": "string"
+          },
+          "maxStack": {
+            "description": "MaxStack is how many of the item one slot holds, in [1, MaxStackLimit]; 0 means 1 and is written by omitting the field, since Parse refuses an explicit \"maxStack: 0\".",
+            "type": "integer",
+            "minimum": -9223372036854776000,
+            "maximum": 9223372036854776000
+          },
+          "equip": {
+            "description": "Equip is the equipment kind the item fits, matched against EquipSlot.Kind; empty means the item cannot be equipped.",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Tags are free-form labels such as \"consumable\" or \"quest\", unique within the item.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stats": {
+            "description": "Stats holds finite numeric values such as damage, armor, weight or price, keyed by non-empty names.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

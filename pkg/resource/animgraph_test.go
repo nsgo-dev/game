@@ -10,7 +10,8 @@ import (
 )
 
 func TestAnimGraphRoundTrip(t *testing.T) {
-	const full = `type: animgraph
+	const full = `# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: animgraph
 version: 1
 name: HeroFull
 model: models/hero.glb
@@ -267,7 +268,8 @@ func TestAnimGraphRefusesUnknownFields(t *testing.T) {
 }
 
 func TestAnimGraphModifiersRoundTripAndValidation(t *testing.T) {
-	const withModifiers = `type: animgraph
+	const withModifiers = `# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: animgraph
 version: 1
 name: HeroWithModifiers
 model: models/hero.glb
@@ -390,7 +392,8 @@ modifiers:
 }
 
 func TestAnimGraphSpringBonesRoundTripAndValidation(t *testing.T) {
-	const canonical = `type: animgraph
+	const canonical = `# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: animgraph
 version: 1
 model: models/avatar.glb
 root:

@@ -137,7 +137,7 @@ if err := gear.Restore(p.Gear); err != nil {
 
 容器与装备是确定性的，不持有全局状态，同样的代码可以在无头[服务器](gameserver.md)上运行。它们不支持并发使用。
 
-`inventory.Schema` 返回 `items.yaml` 的 draft-07 JSON Schema，包含版本与严格的物品、`renamed`、`retired` 和退款字段，可用于编辑器补全与 CI 校验。
+`inventory.Schema` 返回 `items.yaml` 的 draft-07 JSON Schema，包含版本与严格的物品、`renamed`、`retired` 和退款字段，可用于编辑器补全与 CI 校验。`inventory.SchemaForVersion` 生成单个版本的 Schema，发布在 `https://nsgo.games/schemas/inventory.v1.json` 或 `inventory.v2.json`，`Catalog.Encode` 会在文件首行的 `yaml-language-server` 注释中写入该 URL。
 
 ## 发布后变更内容
 

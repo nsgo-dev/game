@@ -441,102 +441,173 @@ func decodeRaw(data []byte) (*rawSkeleton, error) {
 	return &raw, nil
 }
 
-// Raw wire structs for the YAML schema. Pointer fields distinguish omitted values from explicit 0. Field order is the order Encode writes keys in, and named maps are sortedMaps so Encode writes their keys in byte order.
+// Raw wire structs for the YAML schema. Pointer fields distinguish omitted values from explicit 0. Field order is the order Encode writes keys in, and named maps are sortedMaps so Encode writes their keys in byte order. Their doc comments describe the published skeletal schema.
 
+// rawSkeleton is a version 1 skeletal rig file: its bones, slots, skins and animations.
 type rawSkeleton struct {
-	Version    int                             `yaml:"version"`
-	Name       string                          `yaml:"name,omitempty"`
-	Bones      []rawBone                       `yaml:"bones,omitempty"`
-	Slots      []rawSlot                       `yaml:"slots,omitempty"`
-	Skins      sortedMap[sortedMap[rawAttach]] `yaml:"skins,omitempty"`
-	Animations sortedMap[rawAnimation]         `yaml:"animations,omitempty"`
+	// Version is the schema version; it must be FormatVersion (1).
+	Version int `yaml:"version" schema:"required"`
+	// Name is the rig's name, if the file gave one.
+	Name string `yaml:"name,omitempty"`
+	// Bones are the rig's bones in bind pose.
+	Bones []rawBone `yaml:"bones,omitempty"`
+	// Slots are the rig's slots in draw order, back to front.
+	Slots []rawSlot `yaml:"slots,omitempty"`
+	// Skins maps each skin's name to the attachments it places on slots.
+	Skins sortedMap[sortedMap[rawAttach]] `yaml:"skins,omitempty"`
+	// Animations maps each animation's name to its timelines.
+	Animations sortedMap[rawAnimation] `yaml:"animations,omitempty"`
 }
 
+// rawBone is one bone's bind pose relative to its parent.
 type rawBone struct {
-	Name     string   `yaml:"name"`
-	Parent   string   `yaml:"parent,omitempty"`
-	X        float32  `yaml:"x,omitempty"`
-	Y        float32  `yaml:"y,omitempty"`
-	Rotation float32  `yaml:"rotation,omitempty"`
-	ScaleX   *float32 `yaml:"scaleX,omitempty"`
-	ScaleY   *float32 `yaml:"scaleY,omitempty"`
-	Length   float32  `yaml:"length,omitempty"`
+	// Name uniquely identifies the bone in the skeleton.
+	Name string `yaml:"name" schema:"required"`
+	// Parent is the parent bone's name, or empty for a root bone.
+	Parent string `yaml:"parent,omitempty"`
+	// X and Y are the bone's bind-pose offset in its parent's space.
+	X float32 `yaml:"x,omitempty"`
+	// Y is the bone's bind-pose offset on the second axis; X is the first.
+	Y float32 `yaml:"y,omitempty"`
+	// Rotation is the bone's bind-pose rotation in radians, clockwise on the screen.
+	Rotation float32 `yaml:"rotation,omitempty"`
+	// ScaleX is the bone's bind-pose scale on the first axis; nil is 1.
+	ScaleX *float32 `yaml:"scaleX,omitempty"`
+	// ScaleY is the bone's bind-pose scale on the second axis; nil is 1.
+	ScaleY *float32 `yaml:"scaleY,omitempty"`
+	// Length is an optional bone length for editors and debug overlays.
+	Length float32 `yaml:"length,omitempty"`
 }
 
+// rawSlot is one draw slot attached to a bone.
 type rawSlot struct {
-	Name       string   `yaml:"name"`
-	Bone       string   `yaml:"bone"`
-	Attachment string   `yaml:"attachment,omitempty"`
-	Alpha      *float32 `yaml:"alpha,omitempty"`
+	// Name uniquely identifies the slot in the skeleton.
+	Name string `yaml:"name" schema:"required"`
+	// Bone is the name of the bone whose transform the slot follows.
+	Bone string `yaml:"bone" schema:"required"`
+	// Attachment is an optional default atlas frame name when no skin supplies one.
+	Attachment string `yaml:"attachment,omitempty"`
+	// Alpha is the slot's bind-pose opacity in [0, 1]; nil is 1.
+	Alpha *float32 `yaml:"alpha,omitempty"`
 }
 
+// rawAttach places one atlas frame on a slot, relative to the slot's bone.
 type rawAttach struct {
-	Frame    string   `yaml:"frame"`
-	X        float32  `yaml:"x,omitempty"`
-	Y        float32  `yaml:"y,omitempty"`
-	Rotation float32  `yaml:"rotation,omitempty"`
-	ScaleX   *float32 `yaml:"scaleX,omitempty"`
-	ScaleY   *float32 `yaml:"scaleY,omitempty"`
-	OriginX  float32  `yaml:"originX,omitempty"`
-	OriginY  float32  `yaml:"originY,omitempty"`
+	// Frame is the atlas frame name to draw; empty hides the slot.
+	Frame string `yaml:"frame" schema:"required"`
+	// X and Y are the attachment's offset in its bone's local space.
+	X float32 `yaml:"x,omitempty"`
+	// Y is the attachment's offset on the second axis; X is the first.
+	Y float32 `yaml:"y,omitempty"`
+	// Rotation is the attachment's local rotation in radians, clockwise on the screen.
+	Rotation float32 `yaml:"rotation,omitempty"`
+	// ScaleX is the attachment's local scale on the first axis; nil is 1.
+	ScaleX *float32 `yaml:"scaleX,omitempty"`
+	// ScaleY is the attachment's local scale on the second axis; nil is 1.
+	ScaleY *float32 `yaml:"scaleY,omitempty"`
+	// OriginX and OriginY are the pivot point of the untrimmed atlas frame, matching sprite.Sprite.
+	OriginX float32 `yaml:"originX,omitempty"`
+	// OriginY is the pivot point's second coordinate; OriginX is the first.
+	OriginY float32 `yaml:"originY,omitempty"`
 }
 
+// rawAnimation holds the bone and slot timelines of one named motion.
 type rawAnimation struct {
-	Duration *float64                   `yaml:"duration,omitempty"`
-	Loop     bool                       `yaml:"loop,omitempty"`
-	Bones    sortedMap[rawBoneTimeline] `yaml:"bones,omitempty"`
-	Slots    sortedMap[rawSlotTimeline] `yaml:"slots,omitempty"`
-	Events   []rawEvent                 `yaml:"events,omitempty"`
+	// Duration is the length of one pass of the animation in seconds.
+	Duration *float64 `yaml:"duration,omitempty"`
+	// Loop is the file's default looping preference for this animation.
+	Loop bool `yaml:"loop,omitempty"`
+	// Bones maps bone names to their transform timelines.
+	Bones sortedMap[rawBoneTimeline] `yaml:"bones,omitempty"`
+	// Slots maps slot names to their attachment and alpha timelines.
+	Slots sortedMap[rawSlotTimeline] `yaml:"slots,omitempty"`
+	// Events are the animation's event markers, in non-decreasing time order.
+	Events []rawEvent `yaml:"events,omitempty"`
 }
 
+// rawEvent marks a moment in an animation at which Skeleton.OnEvent is called.
 type rawEvent struct {
-	Time float64 `yaml:"time"`
-	Name string  `yaml:"name"`
+	// Time is when the event fires in seconds, from 0 to the animation's duration.
+	Time float64 `yaml:"time" schema:"required"`
+	// Name is passed to Skeleton.OnEvent; it must not be empty.
+	Name string `yaml:"name" schema:"required"`
 }
 
+// rawBoneTimeline holds the optional transform tracks for one bone, applied relative to its bind pose: translate and rotate add; scale multiplies.
 type rawBoneTimeline struct {
-	Translate []rawVec2Keyframe   `yaml:"translate,omitempty"`
-	Rotate    []rawRotateKeyframe `yaml:"rotate,omitempty"`
-	Scale     []rawScaleKeyframe  `yaml:"scale,omitempty"`
+	// Translate moves the bone from its bind pose.
+	Translate []rawVec2Keyframe `yaml:"translate,omitempty"`
+	// Rotate turns the bone from its bind pose, in radians.
+	Rotate []rawRotateKeyframe `yaml:"rotate,omitempty"`
+	// Scale multiplies the bone's bind-pose scale.
+	Scale []rawScaleKeyframe `yaml:"scale,omitempty"`
 }
 
+// rawSlotTimeline holds the optional attachment and opacity tracks for one slot.
 type rawSlotTimeline struct {
+	// Attachment swaps the slot's atlas frame.
 	Attachment []rawAttachKeyframe `yaml:"attachment,omitempty"`
-	Alpha      []rawAlphaKeyframe  `yaml:"alpha,omitempty"`
+	// Alpha changes the slot's opacity.
+	Alpha []rawAlphaKeyframe `yaml:"alpha,omitempty"`
 }
 
+// rawVec2Keyframe is a two-component keyframe, used by translation and scale tracks.
 type rawVec2Keyframe struct {
-	Time   float64   `yaml:"time"`
-	X      float32   `yaml:"x"`
-	Y      float32   `yaml:"y"`
-	Curve  string    `yaml:"curve,omitempty"`
+	// Time is the keyframe's time in seconds, from 0 to the animation's duration.
+	Time float64 `yaml:"time" schema:"required"`
+	// X and Y are the keyframe's value on each axis.
+	X float32 `yaml:"x" schema:"required"`
+	// Y is the keyframe's value on the second axis; X is the first.
+	Y float32 `yaml:"y" schema:"required"`
+	// Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.
+	Curve string `yaml:"curve,omitempty"`
+	// Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.
 	Bezier []float32 `yaml:"bezier,flow,omitempty"`
 }
 
+// rawScaleKeyframe is a two-component scale keyframe.
 type rawScaleKeyframe struct {
-	Time   float64   `yaml:"time"`
-	X      *float32  `yaml:"x,omitempty"`
-	Y      *float32  `yaml:"y,omitempty"`
-	Curve  string    `yaml:"curve,omitempty"`
+	// Time is the keyframe's time in seconds, from 0 to the animation's duration.
+	Time float64 `yaml:"time"`
+	// X is the scale on the first axis; nil is 1.
+	X *float32 `yaml:"x,omitempty"`
+	// Y is the scale on the second axis; nil is 1.
+	Y *float32 `yaml:"y,omitempty"`
+	// Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.
+	Curve string `yaml:"curve,omitempty"`
+	// Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.
 	Bezier []float32 `yaml:"bezier,flow,omitempty"`
 }
 
+// rawRotateKeyframe is a rotation keyframe, in radians.
 type rawRotateKeyframe struct {
-	Time   float64   `yaml:"time"`
-	Angle  float32   `yaml:"angle"`
-	Curve  string    `yaml:"curve,omitempty"`
+	// Time is the keyframe's time in seconds, from 0 to the animation's duration.
+	Time float64 `yaml:"time" schema:"required"`
+	// Angle is the bone's rotation at this keyframe, in radians clockwise on the screen.
+	Angle float32 `yaml:"angle" schema:"required"`
+	// Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.
+	Curve string `yaml:"curve,omitempty"`
+	// Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.
 	Bezier []float32 `yaml:"bezier,flow,omitempty"`
 }
 
+// rawAttachKeyframe swaps a slot's atlas frame at Time; an empty Frame hides the slot.
 type rawAttachKeyframe struct {
-	Time  float64 `yaml:"time"`
-	Frame string  `yaml:"frame"`
+	// Time is when the frame changes in seconds, from 0 to the animation's duration.
+	Time float64 `yaml:"time" schema:"required"`
+	// Frame is the atlas frame name to draw; empty hides the slot.
+	Frame string `yaml:"frame" schema:"required"`
 }
 
+// rawAlphaKeyframe is a slot opacity keyframe.
 type rawAlphaKeyframe struct {
-	Time   float64   `yaml:"time"`
-	Value  float32   `yaml:"value"`
-	Curve  string    `yaml:"curve,omitempty"`
+	// Time is the keyframe's time in seconds, from 0 to the animation's duration.
+	Time float64 `yaml:"time" schema:"required"`
+	// Value is the slot's opacity from 0 (transparent) to 1 (opaque).
+	Value float32 `yaml:"value" schema:"required"`
+	// Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.
+	Curve string `yaml:"curve,omitempty"`
+	// Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.
 	Bezier []float32 `yaml:"bezier,flow,omitempty"`
 }
 

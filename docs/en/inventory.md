@@ -137,7 +137,7 @@ The saved JSON is deterministic:
 
 Containers and equipment are deterministic and hold no global state, so the same code runs on a headless [server](gameserver.md). They are not safe for concurrent use.
 
-`inventory.Schema` returns a draft-07 JSON Schema for `items.yaml`, including the supported versions and the strict item, `renamed`, `retired` and refund fields, for editor completion and CI validation.
+`inventory.Schema` returns a draft-07 JSON Schema for `items.yaml`, including the supported versions and the strict item, `renamed`, `retired` and refund fields, for editor completion and CI validation. `inventory.SchemaForVersion` builds the schema of one version, which is published at `https://nsgo.games/schemas/inventory.v1.json` or `inventory.v2.json`, and `Catalog.Encode` writes that URL in a `yaml-language-server` comment on the file's first line.
 
 ## Changing content after release
 

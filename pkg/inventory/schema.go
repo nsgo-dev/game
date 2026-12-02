@@ -1,16 +1,50 @@
 package inventory
 
 import (
-	"github.com/nsgo-dev/game/pkg/jsonschema"
+	"fmt"
 	"reflect"
+
+	"github.com/nsgo-dev/game/pkg/jsonschema"
 )
+
+// SchemaURLV1 is where the JSON Schema of version 1 item catalogs (items only) is published. Catalog.Encode names it in a yaml-language-server comment on a version 1 catalog's first line.
+const SchemaURLV1 = "https://nsgo.games/schemas/inventory.v1.json"
+
+// SchemaURLV2 is where the JSON Schema of version 2 item catalogs, which add renamed and retired sections, is published. Catalog.Encode names it in a yaml-language-server comment on a version 2 catalog's first line.
+const SchemaURLV2 = "https://nsgo.games/schemas/inventory.v2.json"
+
+// SchemaURL returns the schema URL of a catalog of the given version, SchemaURLV1 for version 1 and SchemaURLV2 otherwise.
+func SchemaURL(version int) string {
+	if version == MinVersion {
+		return SchemaURLV1
+	}
+	return SchemaURLV2
+}
+
+// SchemaComment returns the first line Catalog.Encode writes for a catalog of the given version: a YAML comment that points a YAML language server at SchemaURL. Parse ignores it like any other comment.
+func SchemaComment(version int) string {
+	return "# yaml-language-server: $schema=" + SchemaURL(version)
+}
 
 func reflectItemType() reflect.Type { return reflect.TypeOf(ItemDef{}) }
 
 // Schema returns the draft-07 JSON Schema for an item catalog. The schema
 // requires version 1 or 2 and rejects unknown top-level, item, retired and refund fields.
 func Schema(opts jsonschema.Options) (*jsonschema.Schema, error) {
-	items, err := jsonschema.Reflect(reflectItemType(), opts)
+	return catalogSchema(opts, &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}, Enum: []any{MinVersion, CurrentVersion}}, true, reflectItemType())
+}
+
+// SchemaForVersion returns the draft-07 JSON Schema for an item catalog of the given version, the format Catalog.Encode writes and Parse reads. A version 1 schema has no renamed or retired sections, which Parse refuses in a version 1 catalog, and each version is the only value the schema allows.
+func SchemaForVersion(version int, opts jsonschema.Options) (*jsonschema.Schema, error) {
+	if version != MinVersion && version != CurrentVersion {
+		return nil, fmt.Errorf("inventory: no schema for item catalog version %d (want %d or %d)", version, MinVersion, CurrentVersion)
+	}
+	return catalogSchema(opts, &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}, Const: int64(version)}, version >= CurrentVersion, reflectItemType())
+}
+
+// catalogSchema builds a catalog schema whose version property is versionSchema, with the renamed and retired sections when updates is set.
+func catalogSchema(opts jsonschema.Options, versionSchema *jsonschema.Schema, updates bool, itemType reflect.Type) (*jsonschema.Schema, error) {
+	items, err := jsonschema.Reflect(itemType, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -34,17 +68,20 @@ func Schema(opts jsonschema.Options) (*jsonschema.Schema, error) {
 		Required: []string{"id"}, AdditionalProperties: jsonschema.False(),
 	}
 	renamed := &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeObject}, AdditionalProperties: stringSchema()}
+	props := []jsonschema.Property{{Name: "version", Schema: versionSchema}}
+	if updates {
+		props = append(props,
+			jsonschema.Property{Name: "renamed", Schema: renamed},
+			jsonschema.Property{Name: "retired", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeArray, jsonschema.TypeNull}, Items: retirement}},
+		)
+	}
+	props = append(props, jsonschema.Property{Name: "items", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeArray, jsonschema.TypeNull}, Items: items}})
 	return &jsonschema.Schema{
-		Schema: jsonschema.Draft07,
-		ID:     opts.ID,
-		Title:  opts.Title,
-		Types:  []jsonschema.Type{jsonschema.TypeObject},
-		Properties: []jsonschema.Property{
-			{Name: "version", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}, Enum: []any{MinVersion, CurrentVersion}}},
-			{Name: "renamed", Schema: renamed},
-			{Name: "retired", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeArray, jsonschema.TypeNull}, Items: retirement}},
-			{Name: "items", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeArray, jsonschema.TypeNull}, Items: items}},
-		},
-		Required: []string{"version"}, AdditionalProperties: jsonschema.False(), Definitions: items.Definitions,
+		Schema:     jsonschema.Draft07,
+		ID:         opts.ID,
+		Title:      opts.Title,
+		Types:      []jsonschema.Type{jsonschema.TypeObject},
+		Properties: props,
+		Required:   []string{"version"}, AdditionalProperties: jsonschema.False(), Definitions: items.Definitions,
 	}, nil
 }

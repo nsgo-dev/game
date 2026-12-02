@@ -215,6 +215,14 @@ const (
 	SchemaURLV2 = "https://nsgo.games/schemas/mod.v2.json"
 )
 
+// SchemaComment returns the first line EncodeManifest writes for a manifest of manifestVersion: a YAML comment that points a YAML language server at the schema of that version. ParseManifest ignores it like any other comment.
+func SchemaComment(manifestVersion int) string {
+	if manifestVersion >= ManifestVersion {
+		return "# yaml-language-server: $schema=" + SchemaURLV2
+	}
+	return "# yaml-language-server: $schema=" + SchemaURL
+}
+
 // validPlatforms are the canonical NSGo target platform names accepted in a v2 manifest's platforms field.
 var validPlatforms = []string{
 	"macos",
@@ -492,7 +500,7 @@ func checkManifestYAML(data []byte, version int) error {
 	return nil
 }
 
-// EncodeManifest validates m and writes it as deterministic 2-space YAML: fields in a fixed order, built-in capabilities in canonical order followed by host capabilities sorted in byte order, maps (dependencies, optionalDependencies, conflicts) sorted by ID in byte order, and platforms as a flow sequence sorted in byte order. A ManifestVersion of 0 (a manifest built in code) is written as [ManifestVersion]; version 1 and version 2 manifests preserve their ManifestVersion so existing v1 files round-trip byte for byte.
+// EncodeManifest validates m and writes it as deterministic 2-space YAML, SchemaComment for its manifestVersion on the first line: fields in a fixed order, built-in capabilities in canonical order followed by host capabilities sorted in byte order, maps (dependencies, optionalDependencies, conflicts) sorted by ID in byte order, and platforms as a flow sequence sorted in byte order. A ManifestVersion of 0 (a manifest built in code) is written as [ManifestVersion]; version 1 and version 2 manifests preserve their ManifestVersion so existing v1 files round-trip byte for byte.
 func EncodeManifest(m ModManifest) ([]byte, error) {
 	if m.ManifestVersion == 0 {
 		m.ManifestVersion = ManifestVersion
@@ -530,6 +538,7 @@ func EncodeManifest(m ModManifest) ([]byte, error) {
 	}
 	formatManifestNode(&node)
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment(m.ManifestVersion) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&node); err != nil {

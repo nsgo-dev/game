@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/beatmap.v1.json",
+  "title": "NSGo game beat map (version 1)",
+  "description": "BeatMap is a track's tempo map, as written in a versioned YAML file next to the track: where beat 0 falls in the audio, the tempo from each beat on, and optionally the meter from each bar on.\n\nversion: 1 title: Opening offsetMs: 120 tempos: - beat: 0 bpm: 120 - beat: 64 bpm: 140 meters: - beat: 0 beatsPerBar: 4\n\nA beat is the unit the tempo counts, so a tempo change can start between beats (beat: 62.5) while a meter change starts on a whole bar of the meter before it. Parse and Encode keep the fields in this order and round-trip a valid map unchanged; Timing turns it into times.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must be BeatMapVersion.",
+      "type": "integer",
+      "const": 1
+    },
+    "title": {
+      "description": "Title names the track for people reading the file; nothing uses it.",
+      "type": "string"
+    },
+    "offsetMs": {
+      "description": "OffsetMs is where beat 0 plays in the track, in milliseconds from its start; negative when the track starts after beat 0.",
+      "type": "number"
+    },
+    "tempos": {
+      "description": "Tempos are the tempo changes in beat order, the first at beat 0.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Tempo"
+      }
+    },
+    "meters": {
+      "description": "Meters are the meter changes in beat order, the first at beat 0; none means 4 beats to a bar.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Meter"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "tempos"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Meter": {
+      "description": "Meter is a meter change: from Beat on, bars of BeatsPerBar beats.",
+      "type": "object",
+      "properties": {
+        "beat": {
+          "description": "Beat is where the first bar of the meter starts: a whole number of the previous meter's bars after the previous change.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "beatsPerBar": {
+          "description": "BeatsPerBar is the beats in each bar, 1 to MaxBeatsPerBar.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "beat",
+        "beatsPerBar"
+      ],
+      "additionalProperties": false
+    },
+    "Tempo": {
+      "description": "Tempo is a tempo change: from Beat on, BPM beats a minute.",
+      "type": "object",
+      "properties": {
+        "beat": {
+          "description": "Beat is where the tempo starts, 0 or later and after the change before it.",
+          "type": "number"
+        },
+        "bpm": {
+          "description": "BPM is the beats a minute, from MinBPM to MaxBPM.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "beat",
+        "bpm"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -53,7 +53,7 @@ func (k Kind) Valid() bool {
 // Book is the root of a versioned YAML quest file.
 type Book struct {
 	// Version is the schema version, from MinVersion (1) to FormatVersion (2).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Renamed declares quest and objective IDs a release renamed, so saves that name them still restore; version 2 only.
 	Renamed *Renames `yaml:"renamed,omitempty"`
 	// Retired declares quests and objectives a release removed, so saves that name them still restore; version 2 only.
@@ -65,7 +65,7 @@ type Book struct {
 // Quest is one quest: its objectives, prerequisites and rewards.
 type Quest struct {
 	// ID uniquely identifies the quest within the book and in saves.
-	ID string `yaml:"id"`
+	ID string `yaml:"id" schema:"required"`
 	// Title is the quest's display name or a localization key; the package does not interpret it.
 	Title string `yaml:"title,omitempty"`
 	// Description is the quest's journal text or a localization key; the package does not interpret it.
@@ -79,7 +79,7 @@ type Quest struct {
 	// Ordered makes objectives advance one at a time in list order: an objective accepts events only once every required objective before it is complete.
 	Ordered bool `yaml:"ordered,omitempty"`
 	// Objectives are the quest's goals; the quest completes when every non-optional one is complete. At least one is required.
-	Objectives []Objective `yaml:"objectives"`
+	Objectives []Objective `yaml:"objectives" schema:"required"`
 	// Rewards are reported in the QuestCompleted update for the game to grant.
 	Rewards []Reward `yaml:"rewards,omitempty"`
 }
@@ -87,11 +87,11 @@ type Quest struct {
 // Objective is one goal of a quest.
 type Objective struct {
 	// ID uniquely identifies the objective within its quest and in saves.
-	ID string `yaml:"id"`
+	ID string `yaml:"id" schema:"required"`
 	// Kind is what the objective asks for.
-	Kind Kind `yaml:"kind"`
+	Kind Kind `yaml:"kind" schema:"required"`
 	// Target is the item, place, enemy or character ID that events must name to advance the objective.
-	Target string `yaml:"target"`
+	Target string `yaml:"target" schema:"required"`
 	// Count is how many matching events (or how much collected) complete the objective; 0 means 1.
 	Count int `yaml:"count,omitempty"`
 	// Optional objectives never block the quest's completion or, in an ordered quest, later objectives.
@@ -113,7 +113,7 @@ type Reward struct {
 	// Kind optionally groups rewards for the game, such as "item", "xp" or "gold"; the package does not interpret it.
 	Kind string `yaml:"kind,omitempty"`
 	// ID names the rewarded thing.
-	ID string `yaml:"id"`
+	ID string `yaml:"id" schema:"required"`
 	// Amount is how many are granted; 0 means 1.
 	Amount int `yaml:"amount,omitempty"`
 }
@@ -225,12 +225,13 @@ func LoadFS(fsys fs.FS, name string) (*Book, error) {
 	return b, nil
 }
 
-// Encode validates b and writes it in canonical form: deterministic YAML with 2-space indentation, fields in declaration order, `requires` in flow style and everything else in block style, empty lists and zero values omitted, and no generated values. Parse(Encode(b)) equals b for a book from Parse, and Encode(Parse(f)) gives back f byte for byte when f is already canonical. A file that is not canonical comes back in canonical form, and YAML comments are not kept.
+// Encode validates b and writes it in canonical form, SchemaComment for its version on the first line: deterministic YAML with 2-space indentation, fields in declaration order, `requires` in flow style and everything else in block style, empty lists and zero values omitted, and no generated values. Parse(Encode(b)) equals b for a book from Parse, and Encode(Parse(f)) gives back f byte for byte when f is already canonical. A file that is not canonical comes back in canonical form, and YAML comments other than the schema line are not kept.
 func Encode(b *Book) ([]byte, error) {
 	if err := Validate(b); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment(b.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(b); err != nil {

@@ -21,6 +21,12 @@ const ManifestFileName = "pack.yaml"
 // ManifestVersion is the manifest schema version this package reads and writes.
 const ManifestVersion = 1
 
+// SchemaURL is where the JSON Schema of version 1 pack manifests is published. EncodeManifest names it in a yaml-language-server comment on pack.yaml's first line, so editors and AI tools validate and complete the manifest as it is written.
+const SchemaURL = "https://nsgo.games/schemas/pack.v1.json"
+
+// SchemaComment is the first line EncodeManifest writes: a YAML comment that points a YAML language server at SchemaURL. ParseManifest ignores it like any other comment.
+const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
+
 // MaxFileSize is the largest file a pack may hold, in bytes.
 const MaxFileSize = 64 << 20
 
@@ -30,17 +36,17 @@ const MaxFiles = 4096
 // Manifest is a pack's versioned pack.yaml.
 type Manifest struct {
 	// Version is the schema version; it must equal ManifestVersion (1).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Name identifies the pack, as project.ValidatePackName accepts it.
-	Name string `yaml:"name"`
+	Name string `yaml:"name" schema:"required"`
 	// Kind is one of project.PackKinds.
-	Kind string `yaml:"kind"`
+	Kind string `yaml:"kind" schema:"required"`
 	// PackVersion is the pack's own version, such as 1.2.0.
-	PackVersion string `yaml:"packVersion"`
+	PackVersion string `yaml:"packVersion" schema:"required"`
 	// Description says in one line what the pack holds.
-	Description string `yaml:"description"`
+	Description string `yaml:"description" schema:"required"`
 	// License is the license of the pack's files, as an SPDX identifier such as CC0-1.0.
-	License string `yaml:"license"`
+	License string `yaml:"license" schema:"required"`
 	// Into is the slash-separated project directory the pack's files are written to; empty is DefaultDir(Name).
 	Into string `yaml:"into,omitempty"`
 	// Files are the slash-separated paths of the pack's files relative to its directory, pack.yaml aside; no path may be another's directory.
@@ -79,7 +85,7 @@ func EncodeManifest(m *Manifest) ([]byte, error) {
 	if err := ValidateManifest(m); err != nil {
 		return nil, err
 	}
-	return encode(m)
+	return encode(SchemaComment, m)
 }
 
 // ValidateManifest checks that m conforms to the version 1 schema.

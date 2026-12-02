@@ -18,7 +18,8 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const fullManifest = `manifestVersion: 1
+var fullManifest = modding.SchemaComment(modding.MinManifestVersion) + `
+manifestVersion: 1
 id: com.example.boss-rush
 name: Boss Rush
 version: 1.2.0
@@ -88,7 +89,8 @@ func TestEncodeManifestOrdersCapabilitiesAndDependencies(t *testing.T) {
 		Capabilities:    modding.CapStorage | modding.CapReadState,
 		Dependencies:    map[string]string{"zeta": "*", "alpha": "^1.0.0", "mid": "~0.3.0"},
 	}
-	want := `manifestVersion: 1
+	want := modding.SchemaComment(1) + `
+manifestVersion: 1
 id: sorter
 name: Sorter
 version: 0.1.0
@@ -116,7 +118,7 @@ func TestEncodeManifestOmitsEmptyOptionalFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeManifest: %v", err)
 	}
-	want := "manifestVersion: 1\nid: tiny\nname: Tiny\nversion: 1.0.0\nentry: mod.js\n"
+	want := modding.SchemaComment(1) + "\nmanifestVersion: 1\nid: tiny\nname: Tiny\nversion: 1.0.0\nentry: mod.js\n"
 	if string(out) != want {
 		t.Fatalf("EncodeManifest =\n%s\nwant:\n%s", out, want)
 	}
@@ -150,7 +152,7 @@ func TestManifestBuiltInCodeOmitsManifestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeManifest: %v", err)
 	}
-	want := "manifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\n"
+	want := modding.SchemaComment(2) + "\nmanifestVersion: 2\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\n"
 	if string(out) != want {
 		t.Fatalf("EncodeManifest =\n%s\nwant:\n%s", out, want)
 	}
@@ -169,7 +171,7 @@ func TestEncodeManifestSortsDependenciesInByteOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeManifest: %v", err)
 	}
-	want := "manifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\ndependencies:\n  Mod.z: '*'\n  mod.v10: '*'\n  mod.v9: '*'\n"
+	want := modding.SchemaComment(1) + "\nmanifestVersion: 1\nid: a\nname: A\nversion: 1.0.0\nentry: mod.js\ndependencies:\n  Mod.z: '*'\n  mod.v10: '*'\n  mod.v9: '*'\n"
 	if string(out) != want {
 		t.Fatalf("EncodeManifest =\n%s\nwant:\n%s", out, want)
 	}
@@ -257,7 +259,8 @@ capabilities: [scene.edit, ui, inventory.read, readState, editor.contextAction]
 	if err != nil {
 		t.Fatalf("EncodeManifest: %v", err)
 	}
-	wantYAML := `manifestVersion: 1
+	wantYAML := modding.SchemaComment(1) + `
+manifestVersion: 1
 id: com.example.inv
 name: Inventory Helper
 version: 1.0.0
@@ -287,7 +290,7 @@ capabilities: [readState, ui, editor.contextAction, inventory.read, scene.edit]
 	if err != nil {
 		t.Fatalf("EncodeManifest(hostOnly): %v", err)
 	}
-	wantHostOnly := "manifestVersion: 2\nid: host.only\nname: Host Only\nversion: 1.0.0\nentry: mod.ts\ncapabilities: [a.alpha, z.beta]\n"
+	wantHostOnly := modding.SchemaComment(modding.ManifestVersion) + "\nmanifestVersion: 2\nid: host.only\nname: Host Only\nversion: 1.0.0\nentry: mod.ts\ncapabilities: [a.alpha, z.beta]\n"
 	if string(encoded) != wantHostOnly {
 		t.Fatalf("EncodeManifest(hostOnly) =\n%s\nwant:\n%s", encoded, wantHostOnly)
 	}

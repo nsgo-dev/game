@@ -289,6 +289,19 @@ func (val *validator) check(s *Schema, v any, path string, depth int) {
 	for _, sub := range s.AllOf {
 		val.check(sub, v, path, depth+1)
 	}
+	if len(s.OneOf) > 0 {
+		matches := 0
+		for _, sub := range s.OneOf {
+			branch := validator{root: val.root}
+			branch.check(sub, v, path, depth+1)
+			if len(branch.issues) == 0 {
+				matches++
+			}
+		}
+		if matches != 1 {
+			val.fail(path, "matches %d of the oneOf schemas, want exactly 1", matches)
+		}
+	}
 	v = normalize(v)
 	if len(s.Types) > 0 && !slices.ContainsFunc(s.Types, func(t Type) bool { return hasType(v, t) }) {
 		val.fail(path, "want %s, got %s", joinTypes(s.Types), typeOf(v))

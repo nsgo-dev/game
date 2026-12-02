@@ -726,7 +726,7 @@ func TestParseManifestRefusesInvalidManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := head + "files:\n  - a.json\n  - sub/b.png\nautoload:\n  resources:\n    - name: a\n      path: a.json\n"; string(out) != want {
+	if want := library.SchemaComment + "\n" + head + "files:\n  - a.json\n  - sub/b.png\nautoload:\n  resources:\n    - name: a\n      path: a.json\n"; string(out) != want {
 		t.Fatalf("EncodeManifest = %q, want %q", out, want)
 	}
 }

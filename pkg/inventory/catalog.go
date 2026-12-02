@@ -33,7 +33,7 @@ const MaxContainerSize = 1 << 16
 // ItemDef defines one kind of item.
 type ItemDef struct {
 	// ID uniquely identifies the item within its catalog and is what stacks, snapshots and saves refer to. It must be non-empty and contain no whitespace or control characters.
-	ID string `yaml:"id"`
+	ID string `yaml:"id" schema:"required"`
 	// Name is the item's display name or localization key.
 	Name string `yaml:"name,omitempty"`
 	// Description is optional longer display text or a localization key.
@@ -395,7 +395,7 @@ func refuseExplicitZeroStack(data []byte) error {
 	return nil
 }
 
-// Encode writes the catalog as deterministic 2-space YAML (definitions in catalog order, stats keys sorted, retired entries in catalog order) that Parse reads back unchanged. A version 1 catalog is written as version 1; a version 2 catalog adds its renamed and retired sections.
+// Encode writes the catalog as deterministic 2-space YAML, SchemaComment for its version on the first line (definitions in catalog order, stats keys sorted, retired entries in catalog order) that Parse reads back unchanged. A version 1 catalog is written as version 1; a version 2 catalog adds its renamed and retired sections.
 func (c *Catalog) Encode() ([]byte, error) {
 	doc := catalogFile{Version: c.version, Items: c.items}
 	if c.version >= CurrentVersion {
@@ -412,6 +412,7 @@ func (c *Catalog) Encode() ([]byte, error) {
 		doc.Items = []ItemDef{}
 	}
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment(c.version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(yamlzero.Clean(&doc)); err != nil {

@@ -1,0 +1,151 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/stats.v1.json",
+  "title": "NSGo game stats file (version 1)",
+  "description": "v1File and v1Effect preserve byte-for-byte lossless round trips for version 1 stats files, where immuneTo was a flat string list and v2 gameplay effect fields did not exist.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "stats": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Def"
+      }
+    },
+    "effects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/v1Effect"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "stats"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Def": {
+      "description": "Def defines one stat: its name, base value and optional bounds.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the stat within a sheet; it must be non-empty and unique.",
+          "type": "string"
+        },
+        "base": {
+          "description": "Base is the stat's value before modifiers.",
+          "type": "number"
+        },
+        "min": {
+          "description": "Min, when set, is the lowest value the stat takes after modifiers.",
+          "type": "number"
+        },
+        "max": {
+          "description": "Max, when set, is the highest value the stat takes after modifiers; it must not be below Min.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "base"
+      ],
+      "additionalProperties": false
+    },
+    "Modifier": {
+      "description": "Modifier changes one stat.",
+      "type": "object",
+      "properties": {
+        "stat": {
+          "description": "Stat names the stat the modifier changes.",
+          "type": "string"
+        },
+        "op": {
+          "description": "Op is how the modifier changes it.",
+          "type": "string",
+          "enum": [
+            "add",
+            "mul",
+            "override"
+          ]
+        },
+        "value": {
+          "description": "Value is the amount added, the factor multiplied by, or the value an override sets; it must be finite.",
+          "type": "number"
+        },
+        "priority": {
+          "description": "Priority orders override modifiers on the same stat: the highest wins. Add and mul modifiers ignore it.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "stat",
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "v1Effect": {
+      "description": "v1Effect is the version 1 shape of an Effect: a named group of modifiers with a flat immuneTo tag list and none of the version 2 gameplay fields.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the effect within a file; it must be non-empty and unique.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is instant, timed or infinite; empty means timed when Steps > 0 and infinite otherwise.",
+          "type": "string",
+          "enum": [
+            "instant",
+            "timed",
+            "infinite"
+          ]
+        },
+        "period": {
+          "description": "Period is the interval in fixed steps between periodic ticks.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "grantTags": {
+          "description": "GrantTags are gameplay tags granted to the target Sheet while the effect is active.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "immuneTo": {
+          "description": "ImmuneTo lists the tags an effect refuses while active.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "steps": {
+          "description": "Steps is how many fixed steps a timed effect lasts.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "modifiers": {
+          "description": "Modifiers are the effect's stat changes, applied in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "modifiers"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

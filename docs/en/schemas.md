@@ -41,12 +41,23 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Mod manifest, version 1 | `https://nsgo.games/schemas/mod.v1.json` | `mod.yaml` (version 1) at the root of a mod's directory, read by `modding.ParseManifest` ([modding](modding.md)) |
 | Mod manifest, version 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml` (version 2 with optional dependencies, conflicts, platforms and content overlay), read by `modding.ParseManifest` ([modding](modding.md)) |
 | Local reminders, version 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`, read by `liveops.ParseReminders` and `liveops.LoadRemindersFS` ([liveops](liveops.md#local-reminders)) |
+| Steam Workshop metadata, version 1 | `https://nsgo.games/schemas/workshop.v1.json` | `workshop.yaml` beside a mod's `mod.yaml`, read by `modding.ParseWorkshopMetadata` ([modding](modding.md)) |
+| Shader material, version 1 | `https://nsgo.games/schemas/material.v1.json` | `*.material.yaml`, hot-reloaded in `game dev`, read by `hotreload.ParseMaterial` |
+| Resource file, version 1 | `https://nsgo.games/schemas/resource.v1.json` | `<name>.<type>.yaml` for the built-in kinds `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music` and `labelStyle`, read by `resource.Parse` ([resource](resources.md)) |
+| Skeletal rig, version 1 | `https://nsgo.games/schemas/skeletal.v1.json` | `*.skel.yaml`, read by `skeletal.Load` ([skeletal](skeletal.md)) |
+| Library pack manifest, version 1 | `https://nsgo.games/schemas/pack.v1.json` | `pack.yaml` at the root of an asset or plugin pack, read by `library.ParseManifest` ([library](library.md)) |
+| Library index, version 1 | `https://nsgo.games/schemas/library.v1.json` | `index.yaml` at the root of a pack library, read by `library.ParseIndex` ([library](library.md)) |
+| Stats file, version 1 | `https://nsgo.games/schemas/stats.v1.json` | a game's stats YAML with a flat `immuneTo` tag list, read by `stats.Parse` ([stats](stats.md)) |
+| Stats file, version 2 | `https://nsgo.games/schemas/stats.v2.json` | a stats YAML with gameplay effect fields such as `tags`, `require`, `ongoing` and `stacking`, read by `stats.Parse` ([stats](stats.md)) |
+| Item catalog, version 1 | `https://nsgo.games/schemas/inventory.v1.json` | an items-only catalog, read by `inventory.Parse` ([inventory](inventory.md)) |
+| Item catalog, version 2 | `https://nsgo.games/schemas/inventory.v2.json` | a catalog with `renamed` and `retired` sections, read by `inventory.Parse` ([inventory](inventory.md)) |
+| Quest book, version 1 | `https://nsgo.games/schemas/quest.v1.json` | a quests-only book, read by `quest.Parse` ([quest](quest.md)) |
+| Quest book, version 2 | `https://nsgo.games/schemas/quest.v2.json` | a book with `renamed` and `retired` sections, read by `quest.Parse` ([quest](quest.md)) |
+| Loot tables, version 1 | `https://nsgo.games/schemas/loot.v1.json` | a loot document, read by `loot.Parse` ([loot](loot.md)) |
+| Beat map, version 1 | `https://nsgo.games/schemas/beatmap.v1.json` | a beat map beside its track, read by `rhythm.ParseBeatMap` ([rhythm](rhythm.md)) |
 | Spawn schedule, version 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`, read by `spawn.Parse` and `spawn.LoadFS`, checked by `game check` ([spawn](spawn.md)) |
 | Match-3 level, version 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` level files, read by `match3.ParseLevel` and `match3.LoadLevelFS` ([match3](match3-levels.md)) |
-| Gameplay cue mappings, version 1 | `https://nsgo.games/schemas/cues.v1.json` | `cues.yaml` / `*.cues.yaml`, read by `cues.Parse` and `cues.Encode`, checked by `game check` ([cues](cues.md)) |
-| Data table | generated per row type with `datatable.Schema[T]` | `*.yaml`, read by `datatable.LoadYAML` |
-
-The other formats get their schemas as their YAML loaders land: mod manifests (#474), the project file (#488), shared resources (#485), skeletal rigs (#475) and localization tables (#473).
+| Data table envelope | `https://nsgo.games/schemas/datatable.v1.json` | every `*.yaml` data table, read by `datatable.LoadYAML`; the envelope checks `version` and `rows`, and `datatable.Schema[T]` builds a schema that also checks a row type's columns |
 
 A schema's URL names its format's version. A file that says `version: 1` keeps validating against `scene.v1.json` (which refuses keys versions 2, 3 and 4 added), a `version: 2` file validates against `scene.v2.json` (which refuses keys versions 3 and 4 added), and a `version: 3` file validates against `scene.v3.json` (which refuses keys version 4 added), now that `scene.v4.json` is published beside them; `Encode` names the schema of the document's own version.
 
@@ -60,7 +71,7 @@ version: 1
 name: Cave Room
 ```
 
-The comment is read by the YAML language server (`yaml-language-server`) that VS Code's YAML extension (`redhat.vscode-yaml`) runs, as do Neovim, Helix and Zed when set up with it, so the file validates with nothing else to set up. `Parse` ignores it like any other comment. `importsettings.Encode` writes the same kind of line, naming `import.v1.json`, at the top of an import settings sidecar.
+The comment is read by the YAML language server (`yaml-language-server`) that VS Code's YAML extension (`redhat.vscode-yaml`) runs, as do Neovim, Helix and Zed when set up with it, so the file validates with nothing else to set up. `Parse` ignores it like any other comment. Every encoder whose format has a published schema writes the same kind of line, naming the schema of the document's own version: `importsettings.Encode` writes `import.v1.json`, `modding.EncodeManifest` writes `mod.v1.json` or `mod.v2.json`, `resource.Encode` writes `resource.v1.json` for a built-in kind, `quest.Encode` writes `quest.v1.json` or `quest.v2.json`, `inventory.Catalog.Encode` writes `inventory.v1.json` or `inventory.v2.json`, and `stats.Encode` writes `stats.v1.json` or `stats.v2.json`.
 
 For files without the comment, map a pattern to the schema in the editor's settings instead, such as VS Code's `.vscode/settings.json`:
 
@@ -84,7 +95,9 @@ The scene schema is generated from the Go types `sceneformat.Parse` decodes into
 
 A schema sees one file at a time, so `Parse` still checks what spans the document: unique layer names and object IDs, tilemap `ref`s that name an entry of `tilemaps`, one tilemap mode at a time, inline grid sizes, and colors `core.ParseColor` accepts. In a few places the schema is stricter than `Parse`, such as refusing `null` for a field `Parse` reads as its zero value; every scene `Encode` writes validates against it, which a fuzz test holds.
 
-The import settings schema likewise checks each field on its own: known keys, the allowed `filter`, `format` and audio `format` values, non-negative sizes, rates, paddings and model scales, and a credit's required `author` and `license`. It does not say which fields go together, since the schema generator emits no `oneOf`, `not` or dependency keywords and a loop's end cannot be compared with its start in JSON Schema, so `importsettings.Parse` and `game assets` still refuse a sidecar with no section or with more than one of `image`, `audio`, `font` and `model`, `peakDB` together with `rmsDB`, a font's `chars` holding a control character, a loop whose end is not after its start, a loop with `aac` or `mp3` output, and a `license` that is not an SPDX license expression, while an editor shows such a file as valid.
+The import settings schema likewise checks each field on its own: known keys, the allowed `filter`, `format` and audio `format` values, non-negative sizes, rates, paddings and model scales, and a credit's required `author` and `license`. It does not say which fields go together, since the schema generator emits no `not` or dependency keywords and a loop's end cannot be compared with its start in JSON Schema, so `importsettings.Parse` and `game assets` still refuse a sidecar with no section or with more than one of `image`, `audio`, `font` and `model`, `peakDB` together with `rmsDB`, a font's `chars` holding a control character, a loop whose end is not after its start, a loop with `aac` or `mp3` output, and a `license` that is not an SPDX license expression, while an editor shows such a file as valid.
+
+A resource file is one schema with a `oneOf` over each built-in kind, so its `type` selects the arm that checks its fields; `jsonschema` emits and checks the `oneOf` keyword for formats a loader reads in more than one shape, as `loot.Range` is written as an integer or a `min`/`max` mapping. A plugin resource kind has fields the published schema cannot know, so no arm covers it and `resource.Encode` writes no schema line for such a file.
 
 ## Checking schemas in CI
 
@@ -95,6 +108,8 @@ go run ./tools/gameschema
 ```
 
 The Check workflow runs `go run ./tools/gameschema -check`, which fails when a committed schema differs from what the Go types generate, when one is missing, or when the directory holds a schema it no longer generates. A test in `tools/gameschema` does the same check under `go tool nsgo test` run in the `tools` module.
+
+`TestEveryFormattestFormatHasASchemaOrAReason` in `internal/repocheck` fails when a format with conformance checks is in neither its `schemaDocs` map nor its `programWrittenDocs` allowlist, and when an authored format is neither in `schemaDocs` nor on its checked-in `authoredSchemaDebt` list: a new authored format adds a schema and its docs URL in the same change, while a file a program writes for itself is listed with that reason, and `authoredSchemaDebt` only shrinks as the formats already on it gain schemas.
 
 ## Checking formats in CI
 
@@ -159,6 +174,8 @@ data, err := s.Marshal()
 ```
 
 The schema describes the [YAML data table format](datatable.md): a mapping with a required `version`, which must be `1`, and `rows`, a list of rows that may be left out or `null` for an empty table; any other top-level key is flagged. Each row is keyed by the columns `LoadYAML` matches: a field's `table` tag, else its `json` tag, else its Go name, spelled as `MarshalYAML` writes them, and the row schema is at `#/definitions/<row type>`. A row type in which two fields share a column is an error, as it is for `LoadYAML`. A `time.Duration` cell is a string such as `"1.5s"` or an integer of nanoseconds, and a field whose type implements `encoding.TextMarshaler` or `encoding.TextUnmarshaler` is a string. Constraints declared in `schema` struct tags are shared with the table loaders via `jsonschema.ParseTag`, so the schema and `datatable` enforce the same rules. The schema flags a column that matches no field and a cell of the wrong type; `LoadYAML` also refuses merge keys (`<<`), which a YAML language server resolves before validating, so the schema cannot flag them.
+
+`datatable.MarshalYAML` writes `datatable.v1.json`, the envelope schema, in a table's first line; it checks `version` and that `rows` is a list of mappings, but not a table's columns. A game that writes a per-row-type schema can replace that line with the URL of its own schema, which then checks and completes every column.
 
 ## Building and checking schemas in Go
 

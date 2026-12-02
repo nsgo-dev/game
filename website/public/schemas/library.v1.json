@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/library.v1.json",
+  "title": "NSGo game library index (version 1)",
+  "description": "Index is a library's versioned index file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal IndexVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "packs": {
+      "description": "Packs are the library's packs, in the order the index lists them.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Entry"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Entry": {
+      "description": "Entry is one pack of a library.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the pack, as project.ValidatePackName accepts it; it is unique in the index and equals the name in the pack's manifest.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is one of project.PackKinds and equals the manifest's.",
+          "type": "string"
+        },
+        "packVersion": {
+          "description": "PackVersion is the version the index offers, which equals the manifest's.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Description says in one line what the pack holds.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Tags are lower-case words a search also matches, such as 2d or tiles.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "description": "License is the license of the pack's files, as an SPDX identifier such as CC0-1.0 or MIT.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Source is the directory holding the pack's pack.yaml: a slash-separated path relative to the index's directory that stays inside it, or an absolute https URL.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA256 is the pack's digest (Digest), 64 lower-case hexadecimal digits; a fetched pack whose digest differs is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "packVersion",
+        "description",
+        "license",
+        "source",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

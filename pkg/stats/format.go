@@ -126,7 +126,7 @@ func (e StackExpire) Valid() bool {
 // Stacking configures how repeated applications of an effect combine on a Sheet.
 type Stacking struct {
 	// Limit is the maximum number of stacks (or separate instances for ReapplySeparate). Must be >= 1.
-	Limit int `json:"limit" yaml:"limit"`
+	Limit int `json:"limit" yaml:"limit" schema:"required"`
 	// By groups stacks by target (default) or by source.
 	By StackBy `json:"by,omitempty" yaml:"by,omitempty"`
 	// OnReapply controls duration handling or separate instances on reapply: refresh (default), extend, keep or separate.
@@ -205,9 +205,9 @@ func isEmptyQuery(q *tags.QueryDoc) bool {
 // Def defines one stat: its name, base value and optional bounds.
 type Def struct {
 	// Name identifies the stat within a sheet; it must be non-empty and unique.
-	Name string `json:"name" yaml:"name"`
+	Name string `json:"name" yaml:"name" schema:"required"`
 	// Base is the stat's value before modifiers.
-	Base float64 `json:"base" yaml:"base"`
+	Base float64 `json:"base" yaml:"base" schema:"required"`
 	// Min, when set, is the lowest value the stat takes after modifiers.
 	Min *float64 `json:"min,omitempty" yaml:"min,omitempty"`
 	// Max, when set, is the highest value the stat takes after modifiers; it must not be below Min.
@@ -217,11 +217,11 @@ type Def struct {
 // Modifier changes one stat.
 type Modifier struct {
 	// Stat names the stat the modifier changes.
-	Stat string `json:"stat" yaml:"stat"`
+	Stat string `json:"stat" yaml:"stat" schema:"required"`
 	// Op is how the modifier changes it.
-	Op Op `json:"op" yaml:"op"`
+	Op Op `json:"op" yaml:"op" schema:"required"`
 	// Value is the amount added, the factor multiplied by, or the value an override sets; it must be finite.
-	Value float64 `json:"value" yaml:"value"`
+	Value float64 `json:"value" yaml:"value" schema:"required"`
 	// Priority orders override modifiers on the same stat: the highest wins. Add and mul modifiers ignore it.
 	Priority int `json:"priority,omitempty" yaml:"priority,omitempty"`
 }
@@ -230,7 +230,7 @@ type Modifier struct {
 // an item's bonuses, a stacking buff, a periodic poison, or an immunity ward.
 type Effect struct {
 	// Name identifies the effect within a file; it must be non-empty and unique.
-	Name string `json:"name" yaml:"name"`
+	Name string `json:"name" yaml:"name" schema:"required"`
 	// Kind is instant, timed or infinite. When empty, Steps > 0 behaves as timed and Steps == 0 as infinite.
 	Kind EffectKind `json:"kind,omitempty" yaml:"kind,omitempty"`
 	// Steps is how many fixed steps a timed effect lasts; 0 for instant and infinite effects.
@@ -302,9 +302,9 @@ func (e Effect) Clone() Effect {
 // File is the root of a versioned YAML stats file: stat definitions and the effects that modify them.
 type File struct {
 	// Version is the schema version, from MinVersion (1) to CurrentVersion (2).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Stats are the stat definitions, in the order a sheet built from the file reports changes.
-	Stats []Def `yaml:"stats"`
+	Stats []Def `yaml:"stats" schema:"required"`
 	// Effects are named gameplay effects on those stats.
 	Effects []Effect `yaml:"effects,omitempty"`
 }
@@ -312,19 +312,27 @@ type File struct {
 // v1File and v1Effect preserve byte-for-byte lossless round trips for version 1 stats files,
 // where immuneTo was a flat string list and v2 gameplay effect fields did not exist.
 type v1File struct {
-	Version int        `yaml:"version"`
-	Stats   []Def      `yaml:"stats"`
+	Version int        `yaml:"version" schema:"required"`
+	Stats   []Def      `yaml:"stats" schema:"required"`
 	Effects []v1Effect `yaml:"effects,omitempty"`
 }
 
+// v1Effect is the version 1 shape of an Effect: a named group of modifiers with a flat immuneTo tag list and none of the version 2 gameplay fields.
 type v1Effect struct {
-	Name      string     `yaml:"name"`
-	Kind      EffectKind `yaml:"kind,omitempty"`
-	Period    int        `yaml:"period,omitempty"`
-	GrantTags []string   `yaml:"grantTags,omitempty"`
-	ImmuneTo  []string   `yaml:"immuneTo,omitempty"`
-	Steps     int        `yaml:"steps,omitempty"`
-	Modifiers []Modifier `yaml:"modifiers"`
+	// Name identifies the effect within a file; it must be non-empty and unique.
+	Name string `yaml:"name" schema:"required"`
+	// Kind is instant, timed or infinite; empty means timed when Steps > 0 and infinite otherwise.
+	Kind EffectKind `yaml:"kind,omitempty"`
+	// Period is the interval in fixed steps between periodic ticks.
+	Period int `yaml:"period,omitempty"`
+	// GrantTags are gameplay tags granted to the target Sheet while the effect is active.
+	GrantTags []string `yaml:"grantTags,omitempty"`
+	// ImmuneTo lists the tags an effect refuses while active.
+	ImmuneTo []string `yaml:"immuneTo,omitempty"`
+	// Steps is how many fixed steps a timed effect lasts.
+	Steps int `yaml:"steps,omitempty"`
+	// Modifiers are the effect's stat changes, applied in order.
+	Modifiers []Modifier `yaml:"modifiers" schema:"required"`
 }
 
 // Effect returns the effect with the given name.
@@ -485,13 +493,14 @@ func toV1File(f *File) v1File {
 	return v1
 }
 
-// Encode validates f and writes it as deterministic YAML with 2-space indentation: fields in declaration order and lists in their given order, so Parse then Encode reproduces an encoded file byte for byte.
+// Encode validates f and writes it as deterministic YAML, SchemaComment for its version on the first line, with 2-space indentation: fields in declaration order and lists in their given order, so Parse then Encode reproduces an encoded file byte for byte.
 func Encode(f *File) ([]byte, error) {
 	if err := Validate(f); err != nil {
 		return nil, err
 	}
 	cleaned := yamlzero.Clean(f)
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment(cleaned.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	var target any = cleaned

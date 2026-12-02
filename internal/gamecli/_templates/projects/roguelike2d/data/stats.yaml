@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/stats.v1.json
 version: 1
 stats:
   - name: maxHealth

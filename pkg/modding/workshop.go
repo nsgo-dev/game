@@ -27,6 +27,10 @@ const (
 	WorkshopFile = "workshop.yaml"
 	// WorkshopMetadataVersion is the workshop.yaml schema version this package reads and writes.
 	WorkshopMetadataVersion = 1
+	// WorkshopSchemaURL is where the JSON Schema of version 1 workshop.yaml files is published. EncodeWorkshopMetadata names it in a yaml-language-server comment on the file's first line, so editors and AI tools validate and complete the metadata as it is written.
+	WorkshopSchemaURL = "https://nsgo.games/schemas/workshop.v1.json"
+	// WorkshopSchemaComment is the first line EncodeWorkshopMetadata writes: a YAML comment that points a YAML language server at WorkshopSchemaURL. ParseWorkshopMetadata ignores it like any other comment.
+	WorkshopSchemaComment = "# yaml-language-server: $schema=" + WorkshopSchemaURL
 	// WorkshopLegalAgreementURL is the Steam Workshop Subscriber Agreement page shown when
 	// Steamworks reports that the publisher must accept the legal agreement before an item
 	// becomes visible to other players.
@@ -117,9 +121,9 @@ func visibilityFromSteam(v int32) WorkshopVisibility {
 type WorkshopMetadata struct {
 	// Version is the schema version of workshop.yaml. Files must state [WorkshopMetadataVersion];
 	// a value built in code may leave it 0 and [EncodeWorkshopMetadata] writes [WorkshopMetadataVersion].
-	Version int `yaml:"version" json:"version"`
+	Version int `yaml:"version" json:"version" schema:"required"`
 	// AppID is the Steam application ID that owns this Workshop item.
-	AppID uint32 `yaml:"appId" json:"appId"`
+	AppID uint32 `yaml:"appId" json:"appId" schema:"required"`
 	// PublishedFileID is the Steam Workshop item ID assigned on first publish, or 0 before upload.
 	PublishedFileID PublishedFileID `yaml:"publishedFileId,omitempty" json:"publishedFileId,omitempty"`
 	// Title is the Steam Workshop item title (defaults to ModManifest.Name when omitted).
@@ -228,7 +232,7 @@ func (m WorkshopMetadata) Validate() error {
 	return nil
 }
 
-// EncodeWorkshopMetadata validates m and encodes it as deterministic 2-space YAML with fixed
+// EncodeWorkshopMetadata validates m and encodes it as deterministic 2-space YAML, WorkshopSchemaComment on its first line, with fixed
 // key order and tags sorted in byte order. A Version of 0 is written as [WorkshopMetadataVersion].
 func EncodeWorkshopMetadata(m WorkshopMetadata) ([]byte, error) {
 	if m.Version == 0 {
@@ -248,6 +252,7 @@ func EncodeWorkshopMetadata(m WorkshopMetadata) ([]byte, error) {
 	}
 	formatWorkshopTagsFlow(&node)
 	var buf bytes.Buffer
+	buf.WriteString(WorkshopSchemaComment + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&node); err != nil {

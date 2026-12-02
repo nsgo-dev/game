@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/material.v1.json
 version: 1
 name: Crate
 shader: shaders/lit.wgsl

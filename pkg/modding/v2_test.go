@@ -23,7 +23,8 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-const fullV2Manifest = `manifestVersion: 2
+var fullV2Manifest = modding.SchemaComment(modding.ManifestVersion) + `
+manifestVersion: 2
 id: com.example.boss-rush
 name: Boss Rush
 version: 1.3.0
@@ -95,7 +96,8 @@ func TestManifestV2ParseEncodeRoundTrip(t *testing.T) {
 		Conflicts:            map[string]string{"z.conflict": "*", "a.conflict": "<2.0.0"},
 		Platforms:            []string{"windows", "macos", "linux"},
 	}
-	wantSorted := `manifestVersion: 2
+	wantSorted := modding.SchemaComment(modding.ManifestVersion) + `
+manifestVersion: 2
 id: com.example.sort
 name: Sort
 version: 1.0.0
@@ -121,7 +123,8 @@ platforms: [linux, macos, windows]
 }
 
 func TestManifestV2ContentOnlyRoundTrip(t *testing.T) {
-	raw := `manifestVersion: 2
+	raw := modding.SchemaComment(modding.ManifestVersion) + `
+manifestVersion: 2
 id: com.example.textures
 name: HD Textures
 version: 1.0.0

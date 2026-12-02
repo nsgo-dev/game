@@ -1750,14 +1750,17 @@ func filterValueForSide(val Value, typ reflect.Type, side Side, depth int) (Valu
 	}
 }
 
-// MarshalSide filters d for side through rt and encodes the result as canonical,
-// deterministic `version: 1` YAML with columns in rt's struct declaration order.
+// MarshalSide filters d for side through rt and encodes the result as canonical, deterministic `version: 1` YAML with columns in rt's struct declaration order and SchemaComment on its first line, byte for byte what MarshalYAMLSide writes for the same rows.
 func (d *Document) MarshalSide(rt *RowType, side Side) ([]byte, error) {
 	filtered, err := d.FilterSide(rt, side)
 	if err != nil {
 		return nil, err
 	}
-	return filtered.Marshal()
+	data, err := filtered.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(SchemaComment+"\n"), data...), nil
 }
 
 // Save marshals d and writes it to path.

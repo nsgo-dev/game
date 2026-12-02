@@ -351,6 +351,58 @@ func TestValidateGoValues(t *testing.T) {
 	}
 }
 
+func TestOneOf(t *testing.T) {
+	s := &jsonschema.Schema{
+		Schema: jsonschema.Draft07,
+		ID:     "https://example.com/one.json",
+		OneOf: []*jsonschema.Schema{
+			{Types: []jsonschema.Type{jsonschema.TypeInteger}, Minimum: new(float64)},
+			{
+				Types:                []jsonschema.Type{jsonschema.TypeObject},
+				Properties:           []jsonschema.Property{{Name: "min", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}}}, {Name: "max", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}}}},
+				Required:             []string{"min", "max"},
+				AdditionalProperties: jsonschema.False(),
+			},
+		},
+	}
+	cases := []struct {
+		name  string
+		value any
+		ok    bool
+	}{
+		{name: "integer", value: 3, ok: true},
+		{name: "mapping", value: map[string]any{"min": 1, "max": 2}, ok: true},
+		{name: "neither", value: "x"},
+		{name: "too few branches", value: map[string]any{"min": 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := s.Validate(tc.value)
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("Validate(%v): %v", tc.value, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "oneOf") {
+				t.Fatalf("Validate(%v) = %v, want a oneOf issue", tc.value, err)
+			}
+		})
+	}
+	// A value matching both branches is refused, since oneOf wants exactly one.
+	both := &jsonschema.Schema{OneOf: []*jsonschema.Schema{{Types: []jsonschema.Type{jsonschema.TypeInteger}}, {Types: []jsonschema.Type{jsonschema.TypeNumber}}}}
+	if err := both.Validate(1); err == nil || !strings.Contains(err.Error(), "matches 2 of the oneOf schemas") {
+		t.Fatalf("Validate of a value matching two branches = %v", err)
+	}
+	data, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"oneOf"`) {
+		t.Fatalf("Marshal omitted oneOf:\n%s", data)
+	}
+}
+
 func TestBooleanSchemasAndRefs(t *testing.T) {
 	if err := jsonschema.True().Validate(map[string]any{"a": 1}); err != nil {
 		t.Fatalf("True: %v", err)

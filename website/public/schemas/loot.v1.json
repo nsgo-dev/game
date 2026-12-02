@@ -1,0 +1,172 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/loot.v1.json",
+  "title": "NSGo game loot tables (version 1)",
+  "description": "Document is the root of a versioned YAML loot document.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal CurrentVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "tables": {
+      "description": "Tables are the document's tables. Their names are unique, and entries refer to them by name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Table"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "tables"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Entry": {
+      "description": "Entry is one possible drop of a table. Exactly one of Item, Table and Nothing is set.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "Item names the item this entry drops.",
+          "type": "string"
+        },
+        "table": {
+          "description": "Table names another table of the document that this entry rolls.",
+          "type": "string"
+        },
+        "nothing": {
+          "description": "Nothing marks an empty pick, which drops nothing; its weight sets the chance of a miss.",
+          "type": "boolean"
+        },
+        "weight": {
+          "description": "Weight is the entry's relative chance among the table's Entries. It must be positive there and 0 in Guaranteed.",
+          "type": "number"
+        },
+        "count": {
+          "description": "Count is the item's quantity, or how many times the table entry rolls its table, drawn uniformly from the range; nil means exactly one. A Nothing entry has no Count.",
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": "integer"
+                },
+                "max": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "min",
+                "max"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Pity": {
+      "description": "Pity is a rule that raises the chance of one entry of its table after a run of picks without it. Exactly one of Item and Table names the target entry, and at least one of GuaranteeAt and SoftFrom is set.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the rule's miss counter in State; it is unique within its table.",
+          "type": "string"
+        },
+        "item": {
+          "description": "Item names the target entry by its Item.",
+          "type": "string"
+        },
+        "table": {
+          "description": "Table names the target entry by its Table.",
+          "type": "string"
+        },
+        "guaranteeAt": {
+          "description": "GuaranteeAt, when positive, forces the target on the GuaranteeAt-th pick since it was last picked. When several rules of a table force a pick at once, the first one in order wins and the others keep counting.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "softFrom": {
+          "description": "SoftFrom, when positive, starts the soft ramp: on the n-th pick since the target was last picked, with n >= SoftFrom, the target's weight grows by (n-SoftFrom+1)*SoftStep. It must be below GuaranteeAt when both are set.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "softStep": {
+          "description": "SoftStep is the weight the soft ramp adds per pick. It is positive exactly when SoftFrom is.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Table": {
+      "description": "Table is one named drop table.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the table to Roller.Roll and to entries of other tables.",
+          "type": "string"
+        },
+        "rolls": {
+          "description": "Rolls is how many weighted picks one roll of the table makes, drawn uniformly from the range; nil means exactly one. It must be nil when Entries is empty.",
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "min": {
+                  "type": "integer"
+                },
+                "max": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "min",
+                "max"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "guaranteed": {
+          "description": "Guaranteed entries drop every time the table is rolled, before its weighted picks. Their Weight must be 0 and they cannot be Nothing.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        },
+        "entries": {
+          "description": "Entries are the weighted choices of each pick. Every Weight must be positive, and no two entries may name the same item or the same table.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Entry"
+          }
+        },
+        "pity": {
+          "description": "Pity rules raise the chance of one entry of Entries after a run of picks without it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Pity"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,296 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/stats.v2.json",
+  "title": "NSGo game stats file (version 2)",
+  "description": "File is the root of a versioned YAML stats file: stat definitions and the effects that modify them.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version, from MinVersion (1) to CurrentVersion (2).",
+      "type": "integer",
+      "const": 2
+    },
+    "stats": {
+      "description": "Stats are the stat definitions, in the order a sheet built from the file reports changes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Def"
+      }
+    },
+    "effects": {
+      "description": "Effects are named gameplay effects on those stats.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Effect"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "stats"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Def": {
+      "description": "Def defines one stat: its name, base value and optional bounds.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the stat within a sheet; it must be non-empty and unique.",
+          "type": "string"
+        },
+        "base": {
+          "description": "Base is the stat's value before modifiers.",
+          "type": "number"
+        },
+        "min": {
+          "description": "Min, when set, is the lowest value the stat takes after modifiers.",
+          "type": "number"
+        },
+        "max": {
+          "description": "Max, when set, is the highest value the stat takes after modifiers; it must not be below Min.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "base"
+      ],
+      "additionalProperties": false
+    },
+    "Effect": {
+      "description": "Effect is a named gameplay effect applied from one source, such as instant damage, an item's bonuses, a stacking buff, a periodic poison, or an immunity ward.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the effect within a file; it must be non-empty and unique.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is instant, timed or infinite. When empty, Steps > 0 behaves as timed and Steps == 0 as infinite.",
+          "type": "string",
+          "enum": [
+            "instant",
+            "timed",
+            "infinite"
+          ]
+        },
+        "steps": {
+          "description": "Steps is how many fixed steps a timed effect lasts; 0 for instant and infinite effects.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "period": {
+          "description": "Period is the interval in fixed steps between periodic ticks. When > 0, each tick applies Modifiers to stat base values.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "tickOnApply": {
+          "description": "TickOnApply, when true on a periodic effect, runs one tick immediately on application (if not initially suppressed).",
+          "type": "boolean"
+        },
+        "chance": {
+          "description": "Chance, when set (in [0, 1]), is the probability the effect applies, drawn from Sheet.Random after immunity, require and stacking checks pass.",
+          "type": "number"
+        },
+        "cue": {
+          "description": "Cue (version 2) names a gameplay cue tag (such as \"cue.status.burning\") fired while this effect is active or when it triggers.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Tags identify the effect itself (for example for immunity matching on instant effects and cue dispatch).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "grantTags": {
+          "description": "GrantTags are gameplay tags granted to the target Sheet while the effect is active and not suppressed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "require": {
+          "description": "Require is a tag query checked once against the target Sheet on application; if false, the effect is refused.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryDoc"
+            }
+          ]
+        },
+        "ongoing": {
+          "description": "Ongoing is a tag query evaluated every step; while false, the effect stays on the sheet and counts down its duration, but its modifiers, granted tags, immunity and period ticks are suppressed.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryDoc"
+            }
+          ]
+        },
+        "immuneTo": {
+          "description": "ImmuneTo is a tag query matched against incoming effects' Tags and GrantTags while this effect is active and not suppressed.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryDoc"
+            }
+          ]
+        },
+        "stacking": {
+          "description": "Stacking configures stack limits, grouping (by target or source), reapply duration/period handling, and expiry behavior.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Stacking"
+            }
+          ]
+        },
+        "modifiers": {
+          "description": "Modifiers are the effect's stat changes, applied in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "Modifier": {
+      "description": "Modifier changes one stat.",
+      "type": "object",
+      "properties": {
+        "stat": {
+          "description": "Stat names the stat the modifier changes.",
+          "type": "string"
+        },
+        "op": {
+          "description": "Op is how the modifier changes it.",
+          "type": "string",
+          "enum": [
+            "add",
+            "mul",
+            "override"
+          ]
+        },
+        "value": {
+          "description": "Value is the amount added, the factor multiplied by, or the value an override sets; it must be finite.",
+          "type": "number"
+        },
+        "priority": {
+          "description": "Priority orders override modifiers on the same stat: the highest wins. Add and mul modifiers ignore it.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "stat",
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "QueryDoc": {
+      "description": "QueryDoc is a tag query: every all term must match, at least one any term must match, and no none term may match.",
+      "type": "object",
+      "properties": {
+        "all": {
+          "type": "array",
+          "items": {
+            "description": "A dotted tag name, or a nested tag query.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/QueryDoc"
+              }
+            ]
+          }
+        },
+        "any": {
+          "type": "array",
+          "items": {
+            "description": "A dotted tag name, or a nested tag query.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/QueryDoc"
+              }
+            ]
+          }
+        },
+        "none": {
+          "type": "array",
+          "items": {
+            "description": "A dotted tag name, or a nested tag query.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/QueryDoc"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Stacking": {
+      "description": "Stacking configures how repeated applications of an effect combine on a Sheet.",
+      "type": "object",
+      "properties": {
+        "limit": {
+          "description": "Limit is the maximum number of stacks (or separate instances for ReapplySeparate). Must be >= 1.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "by": {
+          "description": "By groups stacks by target (default) or by source.",
+          "type": "string",
+          "enum": [
+            "target",
+            "source"
+          ]
+        },
+        "onReapply": {
+          "description": "OnReapply controls duration handling or separate instances on reapply: refresh (default), extend, keep or separate.",
+          "type": "string",
+          "enum": [
+            "refresh",
+            "extend",
+            "keep",
+            "separate"
+          ]
+        },
+        "period": {
+          "description": "Period controls a periodic effect's period timer on merged reapply: keep (default) or reset.",
+          "type": "string",
+          "enum": [
+            "keep",
+            "reset"
+          ]
+        },
+        "onExpire": {
+          "description": "OnExpire controls expiry of a timed stacked effect: all (default) or one.",
+          "type": "string",
+          "enum": [
+            "all",
+            "one"
+          ]
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

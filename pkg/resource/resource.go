@@ -56,9 +56,9 @@ func Kinds() []Kind {
 // Header is the common start of every resource file: its type, schema version and stable ID. Every resource type embeds it, so Type, Version and UID are the first fields of each file.
 type Header struct {
 	// Type names the resource's type; it must match the Go type holding it.
-	Type Kind `yaml:"type"`
+	Type Kind `yaml:"type" schema:"required"`
 	// Version is the schema version; it must equal CurrentVersion (1).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.
 	UID string `yaml:"uid,omitempty"`
 }
@@ -227,7 +227,7 @@ func kindOf[T Resource]() Kind {
 	return kindForType(reflect.TypeFor[T]())
 }
 
-// Encode validates r and writes it as deterministic 2-space YAML: the header first, then the type's fields in declaration order, omitting fields left at their defaults.
+// Encode validates r and writes it as deterministic 2-space YAML, SchemaComment on its first line: the header first, then the type's fields in declaration order, omitting fields left at their defaults. A plugin kind registered with RegisterKind has no arm in the published schema, so its file gets no schema comment.
 func Encode(r Resource) ([]byte, error) {
 	if r == nil {
 		return nil, errors.New("resource: nil resource")
@@ -242,6 +242,9 @@ func Encode(r Resource) ([]byte, error) {
 		return nil, err
 	}
 	var buf bytes.Buffer
+	if isBuiltinKind(r.Kind()) {
+		buf.WriteString(SchemaComment + "\n")
+	}
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(yamlzero.Clean(r)); err != nil {

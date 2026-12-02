@@ -10,7 +10,7 @@ import (
 )
 
 func TestSoundRoundTrip(t *testing.T) {
-	src := "type: sound\nversion: 1\nbus: effects\nlimit: 4\nmode: randomNoRepeat\npitch:\n  - 0.92\n  - 1.08\nvolume:\n  - 0.8\n  - 1\nvariants:\n  - source: sfx/a.wav\n    weight: 2\n  - source: sfx/b.wav\nspatial:\n  near: 1\n  far: 25\n  rolloff: inverse\ncaption:\n  key: sfx.footstep\n  kind: important\n  minInterval: 300ms\n"
+	src := resource.SchemaComment + "\ntype: sound\nversion: 1\nbus: effects\nlimit: 4\nmode: randomNoRepeat\npitch:\n  - 0.92\n  - 1.08\nvolume:\n  - 0.8\n  - 1\nvariants:\n  - source: sfx/a.wav\n    weight: 2\n  - source: sfx/b.wav\nspatial:\n  near: 1\n  far: 25\n  rolloff: inverse\ncaption:\n  key: sfx.footstep\n  kind: important\n  minInterval: 300ms\n"
 	s, err := resource.ParseAs[*resource.Sound]([]byte(src))
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestSoundCaptionValidation(t *testing.T) {
 }
 
 func TestSoundDopplerAndFarCutoffRoundTrip(t *testing.T) {
-	src := "type: sound\nversion: 1\nbus: ambient\npitch:\n  - 0.9\n  - 1.1\nvolume:\n  - 0.8\n  - 1\ndoppler: true\nvariants:\n  - source: sfx/water.wav\nspatial:\n  near: 10\n  far: 300\n  rolloff: inverse\n  farCutoffHz: 800\n"
+	src := resource.SchemaComment + "\ntype: sound\nversion: 1\nbus: ambient\npitch:\n  - 0.9\n  - 1.1\nvolume:\n  - 0.8\n  - 1\ndoppler: true\nvariants:\n  - source: sfx/water.wav\nspatial:\n  near: 10\n  far: 300\n  rolloff: inverse\n  farCutoffHz: 800\n"
 	s, err := resource.ParseAs[*resource.Sound]([]byte(src))
 	if err != nil {
 		t.Fatalf("ParseAs: %v", err)

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/quest.v1.json
 version: 1
 quests:
   - id: glowcaps

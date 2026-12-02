@@ -9,7 +9,7 @@
 - **版本。** 文档顶层的 `version` 键是一个整数，表示文档采用该格式的哪个版本；模组清单中这个键叫 `manifestVersion`。缺少它、写成 `version: 0` 或版本比代码能读的更新的文件都会被拒绝。
 - **严格的键。** 格式未定义的键会被拒绝，文件中的第二个 YAML 文档和重复给出的键也一样，错误会指出文件、行号和字段并说明如何修复（[错误](errors.md)）。
 - **唯一的规范形式。** 保存时按固定顺序写出键，对本身没有顺序的内容排序，并且不写时间戳或随机 ID，因此同一个值总是得到相同的字节，规范形式的文件加载再保存后不会改变。手写文件第一次保存时会丢掉注释并把排版改写成规范形式；此后每次保存只改动真正变化的部分。
-- **Schema。** 场景文件和导入设置旁注文件有已发布的 JSON Schema，数据表的 Schema 由其行类型生成，因此编辑器在编写时就能补全和检查它们（[YAML 文件的 Schema](schemas.md)）。
+- **Schema。** 已发布 JSON Schema 的格式在编码器写文件时会在首行写明它，数据表的列还可以用按行类型生成的 Schema 校验，因此编辑器在编写时就能补全和检查（[YAML 文件的 Schema](schemas.md)）。
 
 ## 项目与资源
 
@@ -490,9 +490,10 @@ files:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 资源包或插件包根目录的 `pack.yaml` | `version: 1` | `library.ParseManifest`、`library.EncodeManifest` | [资源与插件库](library.md) |
+| 资源包或插件包根目录的 `pack.yaml` | `version: 1` | `library.ParseManifest`、`library.EncodeManifest` | [资源与插件库](library.md)；Schema `https://nsgo.games/schemas/pack.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/pack.v1.json
 version: 1
 name: coins
 kind: asset
@@ -512,9 +513,10 @@ autoload:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 包库根目录的 `index.yaml` | `version: 1` | `library.ParseIndex`、`library.EncodeIndex` | [资源与插件库](library.md) |
+| 包库根目录的 `index.yaml` | `version: 1` | `library.ParseIndex`、`library.EncodeIndex` | [资源与插件库](library.md)；Schema `https://nsgo.games/schemas/library.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/library.v1.json
 version: 1
 packs:
   - name: dungeon-tiles
@@ -581,6 +583,7 @@ plurals:
 | 模组目录根部的 `mod.yaml` | `manifestVersion: 1` 或 `manifestVersion: 2` | `modding.ParseManifest`、`modding.EncodeManifest` | [modding](modding.md)；Schema `https://nsgo.games/schemas/mod.v1.json`、`https://nsgo.games/schemas/mod.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mod.v1.json
 manifestVersion: 1
 id: com.example.boss-rush
 name: Boss Rush
@@ -595,6 +598,7 @@ capabilities: [readState, spawnEntity, emitEvent, ui]
 版本 2 新增了 `optionalDependencies`、`conflicts`、`platforms` 和 `contributes`（并允许不带 `entry` 的纯内容模组）：
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mod.v2.json
 manifestVersion: 2
 id: com.example.boss-rush
 name: Boss Rush
@@ -619,9 +623,10 @@ contributes:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 发布到 Steam 创意工坊的模组目录中、`mod.yaml` 旁的 `workshop.yaml` | `version: 1` | `modding.ParseWorkshopMetadata`、`modding.EncodeWorkshopMetadata` | [modding](modding.md) |
+| 发布到 Steam 创意工坊的模组目录中、`mod.yaml` 旁的 `workshop.yaml` | `version: 1` | `modding.ParseWorkshopMetadata`、`modding.EncodeWorkshopMetadata` | [modding](modding.md)；Schema `https://nsgo.games/schemas/workshop.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/workshop.v1.json
 version: 1
 appId: 480
 publishedFileId: 1001
@@ -673,9 +678,10 @@ contributes:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.material.yaml`，在 `game dev` 中热重载 | `version: 1` | `hotreload.ParseMaterial`、`hotreload.EncodeMaterial` | [render3d](render3d.md) |
+| `*.material.yaml`，在 `game dev` 中热重载 | `version: 1` | `hotreload.ParseMaterial`、`hotreload.EncodeMaterial` | [render3d](render3d.md)；Schema `https://nsgo.games/schemas/material.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/material.v1.json
 version: 1
 name: Crate
 shader: shaders/lit.wgsl
@@ -1351,9 +1357,10 @@ tiles:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `<名称>.<类型>.yaml`，如 `stone.material.yaml`；`type` 为 `material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music`，或通过 `resource.RegisterKind` 注册的 `<插件>.<名称>` 插件类型（`busLayout` 效果亦支持由 `sound.RegisterEffect` 提供的 `custom` 分支） | `version: 1` | `resource.Parse`、`resource.Encode` | [resource](resources.md) |
+| `<名称>.<类型>.yaml`，如 `stone.material.yaml`；`type` 为 `material`、`curve`、`gradient`、`animation`、`theme`、`busLayout`、`physicsMaterial`、`animgraph`、`sound`、`music`，或通过 `resource.RegisterKind` 注册的 `<插件>.<名称>` 插件类型（`busLayout` 效果亦支持由 `sound.RegisterEffect` 提供的 `custom` 分支） | `version: 1` | `resource.Parse`、`resource.Encode` | [resource](resources.md)；Schema `https://nsgo.games/schemas/resource.v1.json`（内置类型） |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: material
 version: 1
 uid: mat0000000004
@@ -1366,6 +1373,7 @@ roughness: 0.9
 ```
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: curve
 version: 1
 name: Jump height
@@ -1381,6 +1389,7 @@ keys:
 ```
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: animation
 version: 1
 name: Hero walk
@@ -1405,6 +1414,7 @@ events:
 ```
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: animgraph
 version: 1
 name: Hero
@@ -1622,9 +1632,10 @@ params:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.skel.yaml` | `version: 1` | `skeletal.Load`、`skeletal.Encode` | [skeletal](skeletal.md) |
+| `*.skel.yaml` | `version: 1` | `skeletal.Load`、`skeletal.Encode` | [skeletal](skeletal.md)；Schema `https://nsgo.games/schemas/skeletal.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/skeletal.v1.json
 version: 1
 name: waver
 bones:
@@ -1882,9 +1893,10 @@ slots:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `.yaml` 或 `.yml`，如 `weapons.yaml`；也能加载 `.csv` 和 `.json` 导出文件，它们没有版本 | `version: 1` | `datatable.LoadYAML`、`datatable.MarshalYAML`；`datatable.LoadFile` 按扩展名选择读取方式 | [datatable](datatable.md)；Schema 用 `datatable.Schema` 按行类型生成 |
+| `.yaml` 或 `.yml`，如 `weapons.yaml`；也能加载 `.csv` 和 `.json` 导出文件，它们没有版本 | `version: 1` | `datatable.LoadYAML`、`datatable.MarshalYAML`；`datatable.LoadFile` 按扩展名选择读取方式 | [datatable](datatable.md)；外壳 Schema `https://nsgo.games/schemas/datatable.v1.json`，另可用 `datatable.Schema` 按行类型生成 |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/datatable.v1.json
 version: 1
 rows:
   - id: sword
@@ -1911,9 +1923,10 @@ rows:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `hero.yaml` | `version: 1` 或 `2` | `stats.Parse`、`stats.Encode` | [stats](stats.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `hero.yaml` | `version: 1` 或 `2` | `stats.Parse`、`stats.Encode` | [stats](stats.md)；Schema `https://nsgo.games/schemas/stats.v1.json` 与 `https://nsgo.games/schemas/stats.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/stats.v2.json
 version: 2
 stats:
   - name: health
@@ -2051,9 +2064,10 @@ cues:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `items.yaml` | `version: 1`（仅物品）或 `version: 2`（带 `renamed` 与 `retired`） | `inventory.Parse`、`inventory.Catalog.Encode` | [inventory](inventory.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `items.yaml` | `version: 1`（仅物品）或 `version: 2`（带 `renamed` 与 `retired`） | `inventory.Parse`、`inventory.Catalog.Encode` | [inventory](inventory.md)；Schema `https://nsgo.games/schemas/inventory.v1.json`、`https://nsgo.games/schemas/inventory.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/inventory.v2.json
 version: 2
 renamed:
   rusty-sword: copper-sword
@@ -2074,9 +2088,10 @@ items:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `village.yaml` | `version: 1`（仅任务）或 `version: 2`（带 `renamed` 与 `retired`） | `quest.Parse`、`quest.Encode` | [quest](quest.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `village.yaml` | `version: 1`（仅任务）或 `version: 2`（带 `renamed` 与 `retired`） | `quest.Parse`、`quest.Encode` | [quest](quest.md)；Schema `https://nsgo.games/schemas/quest.v1.json`、`https://nsgo.games/schemas/quest.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/quest.v2.json
 version: 2
 renamed:
   quests:
@@ -2166,9 +2181,10 @@ levels:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `chest.yaml` | `version: 1` | `loot.Parse`、`loot.Encode` | [loot](loot.md) |
+| 游戏加载的任意 `.yaml` 文件，如 `chest.yaml` | `version: 1` | `loot.Parse`、`loot.Encode` | [loot](loot.md)；Schema `https://nsgo.games/schemas/loot.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/loot.v1.json
 version: 1
 tables:
   - name: chest
@@ -3117,9 +3133,10 @@ goals:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 曲目旁边的 `.yaml` 文件，如 `opening.beatmap.yaml` | `version: 1` | `rhythm.ParseBeatMap`、`rhythm.EncodeBeatMap` | [rhythm](rhythm.md) |
+| 曲目旁边的 `.yaml` 文件，如 `opening.beatmap.yaml` | `version: 1` | `rhythm.ParseBeatMap`、`rhythm.EncodeBeatMap` | [rhythm](rhythm.md)；Schema `https://nsgo.games/schemas/beatmap.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/beatmap.v1.json
 version: 1
 title: Opening
 offsetMs: 120

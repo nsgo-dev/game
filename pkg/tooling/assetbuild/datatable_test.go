@@ -118,7 +118,7 @@ rows:
 	if err != nil {
 		t.Fatalf("read client drops.yaml: %v", err)
 	}
-	const wantClientDrops = "version: 1\nrows:\n" +
+	const wantClientDrops = datatable.SchemaComment + "\n" + "version: 1\nrows:\n" +
 		"  - id: d1\n    item: sword\n    note: Rare sword\n" +
 		"  - id: d2\n    item: potion\n    note: Healing item\n"
 	if string(clientDropsBytes) != wantClientDrops {

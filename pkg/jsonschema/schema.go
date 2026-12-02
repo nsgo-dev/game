@@ -85,6 +85,8 @@ type Schema struct {
 	AdditionalProperties *Schema
 	// AllOf lists schemas a value must match all of; Reflect uses it to give a $ref a description of its own.
 	AllOf []*Schema
+	// OneOf lists schemas a value must match exactly one of, for formats a loader reads in several shapes, such as a resource file whose type selects the fields or a loot range written as an integer or a min/max mapping.
+	OneOf []*Schema
 	// Definitions holds the named subschemas that Ref points at, set on a root schema only.
 	Definitions map[string]*Schema
 
@@ -226,6 +228,19 @@ func (s *Schema) write(buf *bytes.Buffer) error {
 		w.key("allOf")
 		buf.WriteByte('[')
 		for i, sub := range s.AllOf {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if err := sub.write(buf); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte(']')
+	}
+	if len(s.OneOf) > 0 {
+		w.key("oneOf")
+		buf.WriteByte('[')
+		for i, sub := range s.OneOf {
 			if i > 0 {
 				buf.WriteByte(',')
 			}

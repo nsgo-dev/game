@@ -575,15 +575,7 @@ func TestWorkshopMetadataYAMLStrictAndDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeWorkshopMetadata: %v", err)
 	}
-	want := `version: 1
-appId: 480
-publishedFileId: 123456789
-title: Crystal Caverns
-description: Custom dungeon level pack.
-tags: [dungeon, level]
-visibility: unlisted
-preview: assets/preview.png
-`
+	want := modding.WorkshopSchemaComment + "\nversion: 1\nappId: 480\npublishedFileId: 123456789\ntitle: Crystal Caverns\ndescription: Custom dungeon level pack.\ntags: [dungeon, level]\nvisibility: unlisted\npreview: assets/preview.png\n"
 	if string(encoded) != want {
 		t.Fatalf("encoded workshop.yaml:\n%s\nwant:\n%s", encoded, want)
 	}

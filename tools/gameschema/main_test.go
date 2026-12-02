@@ -9,21 +9,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/formattest"
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/cutscene"
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/gameui"
+	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/rhythm"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/skeletal"
+	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
+	"github.com/nsgo-dev/game/pkg/tooling/library"
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
 	"github.com/nsgo-dev/game/pkg/voxel"
 	"github.com/nsgo-dev/game/pkg/world3d"
@@ -1318,6 +1329,147 @@ func TestAdsSchemaShapeAndValidation(t *testing.T) {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
 			t.Fatalf("ads schema accepted invalid YAML:\n%s", bad)
 		}
+	}
+}
+
+// TestAuthoredFormatSchemasValidateFixtures checks that the committed schema of every authored format this change published accepts its format's canonical testdata file, and that escaping what the Encode functions write validates too.
+func TestAuthoredFormatSchemasValidateFixtures(t *testing.T) {
+	cases := []struct {
+		url  string
+		file string
+	}{
+		{modding.WorkshopSchemaURL, "pkg/modding/testdata/workshop.yaml"},
+		{hotreload.MaterialSchemaURL, "pkg/tooling/hotreload/testdata/crate.material.yaml"},
+		{resource.SchemaURL, "pkg/resource/testdata/stone.material.yaml"},
+		{resource.SchemaURL, "pkg/resource/testdata/default.buses.yaml"},
+		{skeletal.SchemaURL, "pkg/skeletal/testdata/runner.skel.yaml"},
+		{library.SchemaURL, "pkg/tooling/library/testdata/pack.yaml"},
+		{library.IndexSchemaURL, "pkg/tooling/library/testdata/index.yaml"},
+		{datatable.SchemaURL, "pkg/datatable/testdata/weapons.yaml"},
+		{stats.SchemaURLV1, "pkg/stats/testdata/hero.yaml"},
+		{stats.SchemaURLV2, "pkg/stats/testdata/effects_v2.yaml"},
+		{inventory.SchemaURLV1, "pkg/inventory/testdata/items.yaml"},
+		{inventory.SchemaURLV2, "pkg/inventory/testdata/content-updates.yaml"},
+		{quest.SchemaURL, "pkg/quest/testdata/village.yaml"},
+		{quest.SchemaURLV2, "pkg/quest/testdata/content-updates.yaml"},
+		{loot.SchemaURL, "pkg/loot/testdata/chest.yaml"},
+		{rhythm.SchemaURL, "pkg/rhythm/testdata/opening.beatmap.yaml"},
+	}
+	for _, c := range cases {
+		t.Run(filepath.Base(c.file), func(t *testing.T) {
+			s := schemaAt(t, c.url)
+			data, err := os.ReadFile(filepath.Join(root, c.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ValidateYAML(data); err != nil {
+				t.Fatalf("%s refused %s: %v", c.url, c.file, err)
+			}
+		})
+	}
+}
+
+// TestAuthoredSchemaDocsExamplesValidate checks that every YAML example in the File Formats entry of each format this change published validates against its schema, so the pages never show a file the schema would flag.
+func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
+	entries := map[string]string{
+		"modding#workshop":      modding.WorkshopSchemaURL,
+		"tooling/hotreload":     hotreload.MaterialSchemaURL,
+		"resource":              resource.SchemaURL,
+		"skeletal":              skeletal.SchemaURL,
+		"tooling/library":       library.SchemaURL,
+		"tooling/library#index": library.IndexSchemaURL,
+		"datatable":             datatable.SchemaURL,
+		"stats":                 stats.SchemaURLV2,
+		"inventory":             inventory.SchemaURLV2,
+		"quest":                 quest.SchemaURLV2,
+		"loot":                  loot.SchemaURL,
+		"rhythm":                rhythm.SchemaURL,
+	}
+	for _, lang := range []string{"en", "zh"} {
+		data, err := os.ReadFile(filepath.Join(root, "docs", lang, "formats.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := formattest.ParseEntries(data)
+		if err != nil {
+			t.Fatalf("docs/%s/formats.md: %v", lang, err)
+		}
+		for _, entry := range parsed {
+			url, ok := entries[entry.ID]
+			if !ok {
+				continue
+			}
+			s := schemaAt(t, url)
+			for i, block := range entry.Blocks {
+				if block.Lang != "yaml" {
+					continue
+				}
+				if err := s.ValidateYAML(block.Data); err != nil {
+					t.Errorf("docs/%s/formats.md:%d: example %d of %s does not match %s: %v", lang, block.Line, i+1, entry.ID, url, err)
+				}
+			}
+		}
+	}
+}
+
+// TestResourceSchemaIsOneOfTheKinds checks that a resource schema selects its arm by type, so a material key in a curve file is refused and a file of any built-in kind is accepted.
+func TestResourceSchemaIsOneOfTheKinds(t *testing.T) {
+	s := schemaAt(t, resource.SchemaURL)
+	if len(s.OneOf) != len(resource.Kinds()) {
+		t.Fatalf("oneOf has %d arms, want one per built-in kind (%d)", len(s.OneOf), len(resource.Kinds()))
+	}
+	for _, bad := range []string{
+		"type: curve\nversion: 1\nkeys: []\nblend: multiply\n",
+		"type: material\nversion: 2\n",
+		"type: unknown\nversion: 1\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("resource schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
+// TestVersionedSchemasRefuseOlderAndNewerSections checks that a version 1 schema leaves out the sections version 2 added and that each schema allows only its own version.
+func TestVersionedSchemasRefuseOlderAndNewerSections(t *testing.T) {
+	questV1 := schemaAt(t, quest.SchemaURL)
+	if questV1.Property("renamed") != nil || questV1.Property("retired") != nil {
+		t.Fatal("quest v1 schema has the version 2 sections")
+	}
+	if err := questV1.ValidateYAML([]byte("version: 1\nquests: []\nrenamed: {}\n")); err == nil {
+		t.Fatal("quest v1 schema accepted a version 2 section")
+	}
+	inventoryV1 := schemaAt(t, inventory.SchemaURLV1)
+	if inventoryV1.Property("renamed") != nil || inventoryV1.Property("retired") != nil {
+		t.Fatal("inventory v1 schema has the version 2 sections")
+	}
+	for _, tc := range []struct {
+		url  string
+		text string
+	}{
+		{quest.SchemaURL, "version: 2\nquests: []\n"},
+		{inventory.SchemaURLV1, "version: 2\nitems: []\n"},
+		{inventory.SchemaURLV2, "version: 1\nitems: []\n"},
+	} {
+		if err := schemaAt(t, tc.url).ValidateYAML([]byte(tc.text)); err == nil {
+			t.Fatalf("%s accepted the other version:\n%s", tc.url, tc.text)
+		}
+	}
+}
+
+// TestLootRangeSchemaAcceptsItsTwoForms checks that a loot range validates as an integer and as a min/max mapping, and not as a partial mapping.
+func TestLootRangeSchemaAcceptsItsTwoForms(t *testing.T) {
+	s := schemaAt(t, loot.SchemaURL)
+	for _, good := range []string{
+		"version: 1\ntables:\n  - name: t\n    rolls: 2\n    entries:\n      - item: sword\n        weight: 1\n",
+		"version: 1\ntables:\n  - name: t\n    rolls: {min: 1, max: 3}\n    entries:\n      - item: sword\n        weight: 1\n",
+	} {
+		if err := s.ValidateYAML([]byte(good)); err != nil {
+			t.Fatalf("loot schema refused %q: %v", good, err)
+		}
+	}
+	bad := "version: 1\ntables:\n  - name: t\n    rolls: {min: 1}\n    entries:\n      - item: sword\n        weight: 1\n"
+	if err := s.ValidateYAML([]byte(bad)); err == nil {
+		t.Fatalf("loot schema accepted a partial range:\n%s", bad)
 	}
 }
 

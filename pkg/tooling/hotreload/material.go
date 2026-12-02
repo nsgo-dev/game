@@ -83,7 +83,7 @@ func sortedMapKeys[V any](m map[string]V) []string {
 // ParseMaterial and EncodeMaterial.
 type MaterialDef struct {
 	// Version is the schema version; it must equal MaterialVersion (1).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Name is an optional human-readable display name.
 	Name string `yaml:"name,omitempty"`
 	// Shader is a slash-separated relative path to a .wgsl or .kage shader file providing
@@ -168,7 +168,7 @@ func ParseMaterialFile(filePath string, data []byte) (*MaterialDef, error) {
 	return &m, nil
 }
 
-// EncodeMaterial validates m and writes deterministic 2-space YAML with fixed
+// EncodeMaterial validates m and writes deterministic 2-space YAML, MaterialSchemaComment on its first line, with fixed
 // field order and sorted parameter keys. A document produced by EncodeMaterial
 // round-trips through ParseMaterial and EncodeMaterial with identical bytes.
 func EncodeMaterial(m *MaterialDef) ([]byte, error) {
@@ -179,6 +179,7 @@ func EncodeMaterial(m *MaterialDef) ([]byte, error) {
 		return nil, err
 	}
 	var buf bytes.Buffer
+	buf.WriteString(MaterialSchemaComment + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(yamlzero.Clean(m)); err != nil {

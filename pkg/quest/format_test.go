@@ -124,8 +124,8 @@ func TestEncodeWritesCanonicalForm(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Encode: %v", err)
 			}
-			if string(out) != c.want {
-				t.Fatalf("Encode =\n%s\nwant\n%s", out, c.want)
+			if want := quest.SchemaComment(b.Version) + "\n" + c.want; string(out) != want {
+				t.Fatalf("Encode =\n%s\nwant\n%s", out, want)
 			}
 			again, err := quest.Parse(out)
 			if err != nil {

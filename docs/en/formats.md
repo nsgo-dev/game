@@ -9,7 +9,7 @@ The files a game's author writes are YAML, apart from those under JSON files and
 - **A version.** The document's top-level `version` key, an integer, says which version of the format it is in; a mod manifest calls it `manifestVersion`. A file without it, with `version: 0` or with a version newer than the code reads is refused.
 - **Strict keys.** A key the format does not define is refused, as are a second YAML document in the file and a key given twice, with an error that names the file, line and field and says how to fix it ([Errors](errors.md)).
 - **One canonical form.** Saving writes the keys in a fixed order, sorts what has no order of its own and writes no timestamp or random ID, so the same value always gives the same bytes and a file in that form loads and saves back unchanged. The first save of a hand-written file drops its comments and rewrites its layout into that form; every save after that changes only what changed.
-- **Schemas.** Scene files and import settings sidecars have published JSON Schemas, and a data table's schema is generated from its row type, so an editor completes and checks them as they are written ([Schemas for YAML files](schemas.md)).
+- **Schemas.** A format with a published JSON Schema names it on the file's first line when its encoder writes the file, and a data table's columns can be checked by a schema generated from its row type, so an editor completes and checks files as they are written ([Schemas for YAML files](schemas.md)).
 
 ## Project and assets
 
@@ -490,9 +490,10 @@ files:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `pack.yaml` at the root of an asset or plugin pack | `version: 1` | `library.ParseManifest`, `library.EncodeManifest` | [Asset and Plugin Library](library.md) |
+| `pack.yaml` at the root of an asset or plugin pack | `version: 1` | `library.ParseManifest`, `library.EncodeManifest` | [Asset and Plugin Library](library.md); schema `https://nsgo.games/schemas/pack.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/pack.v1.json
 version: 1
 name: coins
 kind: asset
@@ -512,9 +513,10 @@ autoload:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `index.yaml` at the root of a pack library | `version: 1` | `library.ParseIndex`, `library.EncodeIndex` | [Asset and Plugin Library](library.md) |
+| `index.yaml` at the root of a pack library | `version: 1` | `library.ParseIndex`, `library.EncodeIndex` | [Asset and Plugin Library](library.md); schema `https://nsgo.games/schemas/library.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/library.v1.json
 version: 1
 packs:
   - name: dungeon-tiles
@@ -581,6 +583,7 @@ Templates in `strings` and `plurals` support plain `{name}` and styled `{name, s
 | `mod.yaml` at the root of a mod's directory | `manifestVersion: 1` or `manifestVersion: 2` | `modding.ParseManifest`, `modding.EncodeManifest` | [modding](modding.md); schemas `https://nsgo.games/schemas/mod.v1.json`, `https://nsgo.games/schemas/mod.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mod.v1.json
 manifestVersion: 1
 id: com.example.boss-rush
 name: Boss Rush
@@ -595,6 +598,7 @@ capabilities: [readState, spawnEntity, emitEvent, ui]
 Version 2 adds `optionalDependencies`, `conflicts`, `platforms`, and `contributes` (and allows content-only mods without `entry`):
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mod.v2.json
 manifestVersion: 2
 id: com.example.boss-rush
 name: Boss Rush
@@ -619,9 +623,10 @@ contributes:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `workshop.yaml` beside `mod.yaml` in a mod published to Steam Workshop | `version: 1` | `modding.ParseWorkshopMetadata`, `modding.EncodeWorkshopMetadata` | [modding](modding.md) |
+| `workshop.yaml` beside `mod.yaml` in a mod published to Steam Workshop | `version: 1` | `modding.ParseWorkshopMetadata`, `modding.EncodeWorkshopMetadata` | [modding](modding.md); schema `https://nsgo.games/schemas/workshop.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/workshop.v1.json
 version: 1
 appId: 480
 publishedFileId: 1001
@@ -673,9 +678,10 @@ contributes:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.material.yaml`, hot-reloaded in `game dev` | `version: 1` | `hotreload.ParseMaterial`, `hotreload.EncodeMaterial` | [render3d](render3d.md) |
+| `*.material.yaml`, hot-reloaded in `game dev` | `version: 1` | `hotreload.ParseMaterial`, `hotreload.EncodeMaterial` | [render3d](render3d.md); schema `https://nsgo.games/schemas/material.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/material.v1.json
 version: 1
 name: Crate
 shader: shaders/lit.wgsl
@@ -1351,9 +1357,10 @@ tiles:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<name>.<type>.yaml`, such as `stone.material.yaml`; `type` is `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music`, or a namespaced plugin kind `<plugin>.<name>` registered with `resource.RegisterKind` (`busLayout` effects also accept a `custom` arm backed by `sound.RegisterEffect`) | `version: 1` | `resource.Parse`, `resource.Encode` | [resource](resources.md) |
+| `<name>.<type>.yaml`, such as `stone.material.yaml`; `type` is `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout`, `physicsMaterial`, `animgraph`, `sound`, `music`, or a namespaced plugin kind `<plugin>.<name>` registered with `resource.RegisterKind` (`busLayout` effects also accept a `custom` arm backed by `sound.RegisterEffect`) | `version: 1` | `resource.Parse`, `resource.Encode` | [resource](resources.md); schema `https://nsgo.games/schemas/resource.v1.json` (built-in kinds) |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: material
 version: 1
 uid: mat0000000004
@@ -1366,6 +1373,7 @@ roughness: 0.9
 ```
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: curve
 version: 1
 name: Jump height
@@ -1381,6 +1389,7 @@ keys:
 ```
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: animation
 version: 1
 name: Hero walk
@@ -1405,6 +1414,7 @@ events:
 ```
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
 type: animgraph
 version: 1
 name: Hero
@@ -1622,9 +1632,10 @@ params:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.skel.yaml` | `version: 1` | `skeletal.Load`, `skeletal.Encode` | [skeletal](skeletal.md) |
+| `*.skel.yaml` | `version: 1` | `skeletal.Load`, `skeletal.Encode` | [skeletal](skeletal.md); schema `https://nsgo.games/schemas/skeletal.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/skeletal.v1.json
 version: 1
 name: waver
 bones:
@@ -1882,9 +1893,10 @@ slots:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `.yaml` or `.yml`, such as `weapons.yaml`; `.csv` and `.json` exports load too, without a version | `version: 1` | `datatable.LoadYAML`, `datatable.MarshalYAML`; `datatable.LoadFile` picks the reader by extension | [datatable](datatable.md); schema generated per row type with `datatable.Schema` |
+| `.yaml` or `.yml`, such as `weapons.yaml`; `.csv` and `.json` exports load too, without a version | `version: 1` | `datatable.LoadYAML`, `datatable.MarshalYAML`; `datatable.LoadFile` picks the reader by extension | [datatable](datatable.md); envelope schema `https://nsgo.games/schemas/datatable.v1.json`, and a schema generated per row type with `datatable.Schema` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/datatable.v1.json
 version: 1
 rows:
   - id: sword
@@ -1911,9 +1923,10 @@ rows:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `hero.yaml` | `version: 1` or `2` | `stats.Parse`, `stats.Encode` | [stats](stats.md) |
+| Any `.yaml` file the game loads, such as `hero.yaml` | `version: 1` or `2` | `stats.Parse`, `stats.Encode` | [stats](stats.md); schemas `https://nsgo.games/schemas/stats.v1.json` and `https://nsgo.games/schemas/stats.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/stats.v2.json
 version: 2
 stats:
   - name: health
@@ -2051,9 +2064,10 @@ cues:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `items.yaml` | `version: 1` (items) or `version: 2` (items with `renamed` and `retired`) | `inventory.Parse`, `inventory.Catalog.Encode` | [inventory](inventory.md) |
+| Any `.yaml` file the game loads, such as `items.yaml` | `version: 1` (items) or `version: 2` (items with `renamed` and `retired`) | `inventory.Parse`, `inventory.Catalog.Encode` | [inventory](inventory.md); schemas `https://nsgo.games/schemas/inventory.v1.json`, `https://nsgo.games/schemas/inventory.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/inventory.v2.json
 version: 2
 renamed:
   rusty-sword: copper-sword
@@ -2074,9 +2088,10 @@ items:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `village.yaml` | `version: 1` (quests) or `version: 2` (quests with `renamed` and `retired`) | `quest.Parse`, `quest.Encode` | [quest](quest.md) |
+| Any `.yaml` file the game loads, such as `village.yaml` | `version: 1` (quests) or `version: 2` (quests with `renamed` and `retired`) | `quest.Parse`, `quest.Encode` | [quest](quest.md); schemas `https://nsgo.games/schemas/quest.v1.json`, `https://nsgo.games/schemas/quest.v2.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/quest.v2.json
 version: 2
 renamed:
   quests:
@@ -2166,9 +2181,10 @@ levels:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `chest.yaml` | `version: 1` | `loot.Parse`, `loot.Encode` | [loot](loot.md) |
+| Any `.yaml` file the game loads, such as `chest.yaml` | `version: 1` | `loot.Parse`, `loot.Encode` | [loot](loot.md); schema `https://nsgo.games/schemas/loot.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/loot.v1.json
 version: 1
 tables:
   - name: chest
@@ -3117,9 +3133,10 @@ goals:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| A `.yaml` file next to the track, such as `opening.beatmap.yaml` | `version: 1` | `rhythm.ParseBeatMap`, `rhythm.EncodeBeatMap` | [rhythm](rhythm.md) |
+| A `.yaml` file next to the track, such as `opening.beatmap.yaml` | `version: 1` | `rhythm.ParseBeatMap`, `rhythm.EncodeBeatMap` | [rhythm](rhythm.md); schema `https://nsgo.games/schemas/beatmap.v1.json` |
 
 ```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/beatmap.v1.json
 version: 1
 title: Opening
 offsetMs: 120

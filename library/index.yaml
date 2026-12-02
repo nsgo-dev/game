@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/library.v1.json
 version: 1
 packs:
   - name: cc0-adventurers
@@ -7,7 +8,7 @@ packs:
     tags: [3d, characters, rigged, animation, cc0]
     license: CC0-1.0
     source: packs/cc0-adventurers
-    sha256: 5131d5e613ec60826640d07eccf1b8d46851e5e86638395e4094cbfffb4eab94
+    sha256: e99e3456e8d12ccdac157deca28b63cd309ccc83085ee3ad69e5c1fed5fb53d7
   - name: dungeon-tiles
     kind: asset
     packVersion: 1.0.0
@@ -15,4 +16,4 @@ packs:
     tags: [2d, tiles, dungeon, pixel-art]
     license: CC0-1.0
     source: packs/dungeon-tiles
-    sha256: 69d89c016fc8eaf19a83ea7bf3f14800fc4b6fff1384cd4d9f2db29f6e5ab177
+    sha256: aaa9271d22c54e124f688fba0a77ca40c277f590af2d2d539ad5a58e3cca1493

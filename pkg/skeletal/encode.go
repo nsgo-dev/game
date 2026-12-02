@@ -13,7 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Encode serializes sd as a version-1 .skel.yaml document and checks that the result loads.
+// Encode serializes sd as a version-1 .skel.yaml document, SchemaComment on its first line, and checks that the result loads.
 //
 // The output is deterministic: keys follow the schema's order, skins, attachments, animations and timelines are sorted by name in byte order, numbers are written in plain decimal notation without an exponent, every bone, slot, attachment and keyframe sits on one line in flow style, and values equal to their defaults are left out, except that keyframes always spell out their time and values and animations their duration. Encoding the result of Load gives the same bytes back for a file already in this form, and loading the result of Encode gives data equal to sd.
 //
@@ -33,6 +33,7 @@ func Encode(sd *SkeletonData) ([]byte, error) {
 	}
 	plainDecimals(&doc)
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&doc); err != nil {

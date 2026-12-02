@@ -16,6 +16,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editorcmd"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -90,7 +91,8 @@ func TestEditorErrors(t *testing.T) {
 	}
 }
 
-const heroClip = `type: animation
+const heroClip = resource.SchemaComment + `
+type: animation
 version: 1
 name: Hop
 length: 1

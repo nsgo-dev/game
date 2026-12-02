@@ -11,7 +11,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/loot"
 )
 
-const canonicalDoc = `version: 1
+const canonicalDoc = loot.SchemaComment + `
+version: 1
 tables:
   - name: chest
     rolls:

@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/datatable.v1.json",
+  "title": "NSGo game data table (version 1)",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "The data table format version.",
+      "type": "integer",
+      "const": 1
+    },
+    "rows": {
+      "description": "The table's rows, each a mapping of column names to values.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

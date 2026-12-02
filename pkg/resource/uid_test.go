@@ -50,8 +50,8 @@ func TestHeaderUID(t *testing.T) {
 		t.Fatalf("UID = %q", c.UID)
 	}
 	out, err := resource.Encode(c)
-	if err != nil || string(out) != src {
-		t.Fatalf("Encode = %q, %v; want the uid after the version, unchanged", out, err)
+	if want := resource.SchemaComment + "\n" + src; err != nil || string(out) != want {
+		t.Fatalf("Encode = %q, %v; want the uid after the version and the schema comment first", out, err)
 	}
 	if _, err := resource.Parse([]byte(strings.Replace(src, "crv0000000001", "crv000000000u", 1))); err == nil || !strings.Contains(err.Error(), `uid "crv000000000u" must be 13 characters`) {
 		t.Fatalf("Parse with a bad uid: %v", err)

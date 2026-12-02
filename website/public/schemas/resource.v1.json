@@ -1,0 +1,4853 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/resource.v1.json",
+  "title": "NSGo game resource (version 1)",
+  "type": "object",
+  "oneOf": [
+    {
+      "description": "A material resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "material"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "baseColor": {
+          "description": "BaseColor is a CSS color parsed with core.ParseColor; empty is opaque white.",
+          "type": "string"
+        },
+        "texture": {
+          "description": "Texture is an optional slash-separated path to the surface's image, relative to the project root.",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "Opacity multiplies the alpha of everything drawn with the material, from 0 to 1; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "blend": {
+          "description": "Blend is how the surface mixes with what is beneath (see BlendModes); empty is \"sourceOver\".",
+          "type": "string"
+        },
+        "metallic": {
+          "description": "Metallic is the PBR metalness from 0 to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "roughness": {
+          "description": "Roughness is the PBR roughness from 0 to 1; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "emissive": {
+          "description": "Emissive is an optional CSS color the surface gives off; empty is none.",
+          "type": "string"
+        },
+        "doubleSided": {
+          "description": "DoubleSided draws a 3D surface's back faces too.",
+          "type": "boolean"
+        },
+        "unlit": {
+          "description": "Unlit draws a 3D surface in its base color without lighting.",
+          "type": "boolean"
+        },
+        "shader": {
+          "description": "Shader is an optional slash-separated path, relative to the project root, to a custom .wgsl or .kage shader; a material that sets it may not set the built-in PBR fields (texture, metallic, roughness, emissive, unlit, the maps, shading, toon and vertexColors).",
+          "type": "string"
+        },
+        "params": {
+          "description": "Params contains typed values for Shader uniforms; it requires Shader.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ShaderParams"
+            }
+          ]
+        },
+        "normalMap": {
+          "description": "NormalMap is an optional tangent-space normal map.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextureMap"
+            }
+          ]
+        },
+        "ormMap": {
+          "description": "ORMMap is an optional occlusion-roughness-metallic map.",
+          "type": "string"
+        },
+        "metallicMap": {
+          "description": "MetallicMap is an optional separate metallic map.",
+          "type": "string"
+        },
+        "roughnessMap": {
+          "description": "RoughnessMap is an optional separate roughness map.",
+          "type": "string"
+        },
+        "emissiveMap": {
+          "description": "EmissiveMap is an optional emission map and strength.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextureMap"
+            }
+          ]
+        },
+        "alpha": {
+          "description": "Alpha selects opaque, cutout, hash or blend alpha handling.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AlphaSettings"
+            }
+          ]
+        },
+        "cull": {
+          "description": "Cull selects back, front or no face culling.",
+          "type": "string"
+        },
+        "depth": {
+          "description": "Depth controls depth writes and testing.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DepthSettings"
+            }
+          ]
+        },
+        "uv": {
+          "description": "UV controls scale, offset and triplanar projection.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/UVSettings"
+            }
+          ]
+        },
+        "filter": {
+          "description": "Filter is the texture filter: nearest, linear, nearestMipmap or linearMipmap.",
+          "type": "string"
+        },
+        "repeat": {
+          "description": "Repeat wraps texture coordinates outside [0, 1] when true and clamps them when false; nil keeps the renderer's default.",
+          "type": "boolean"
+        },
+        "vertexColors": {
+          "description": "VertexColors multiplies vertex colors into the base color.",
+          "type": "boolean"
+        },
+        "shading": {
+          "description": "Shading selects pbr, unlit or toon shading.",
+          "type": "string"
+        },
+        "toon": {
+          "description": "Toon holds the toon shading controls.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToonSettings"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "AlphaSettings": {
+          "description": "AlphaSettings controls alpha interpretation for a 3D material.",
+          "type": "object",
+          "properties": {
+            "mode": {
+              "description": "Mode is opaque, cutout, hash or blend; empty is opaque.",
+              "type": "string"
+            },
+            "cutoff": {
+              "description": "Cutoff is the alpha below which a cutout surface is discarded, from 0 to 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "DepthSettings": {
+          "description": "DepthSettings controls depth testing and writes.",
+          "type": "object",
+          "properties": {
+            "write": {
+              "description": "Write is auto, on or off; empty is auto.",
+              "type": "string"
+            },
+            "test": {
+              "description": "Test turns depth testing on or off; nil is on.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "ShaderParams": {
+          "description": "ShaderParams holds typed values passed to a custom material shader. Maps are keyed by the shader uniform name, and a name is used by one map only.",
+          "type": "object",
+          "properties": {
+            "float": {
+              "description": "Scalars holds float uniforms.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "vec2": {
+              "description": "Vec2 holds vec2 uniforms.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -3.4028234663852886e+38,
+                  "maximum": 3.4028234663852886e+38
+                }
+              }
+            },
+            "vec3": {
+              "description": "Vec3 holds vec3 uniforms.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -3.4028234663852886e+38,
+                  "maximum": 3.4028234663852886e+38
+                }
+              }
+            },
+            "vec4": {
+              "description": "Vec4 holds vec4 uniforms.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -3.4028234663852886e+38,
+                  "maximum": 3.4028234663852886e+38
+                }
+              }
+            },
+            "color": {
+              "description": "Colors holds color uniforms as CSS colors parsed with core.ParseColor.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "texture": {
+              "description": "Textures holds texture uniforms as slash-separated image paths relative to the project root.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "TextureMap": {
+          "description": "TextureMap names an optional image map and its scalar control.",
+          "type": "object",
+          "properties": {
+            "texture": {
+              "description": "Texture is the slash-separated path to the map's image, relative to the project root.",
+              "type": "string"
+            },
+            "scale": {
+              "description": "Scale scales a normal map's effect, 0 or more; nil is 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "strength": {
+              "description": "Strength scales an emission map's output, 0 or more; nil is 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "ToonSettings": {
+          "description": "ToonSettings contains the optional toon shading controls.",
+          "type": "object",
+          "properties": {
+            "bands": {
+              "description": "Bands is the number of lighting bands, 0 or more; 0 is unset.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "rim": {
+              "description": "Rim is the rim light amount from 0 to 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "UVSettings": {
+          "description": "UVSettings controls texture coordinate scale, offset and triplanar sampling.",
+          "type": "object",
+          "properties": {
+            "scale": {
+              "description": "Scale multiplies texture coordinates; [0, 0] is unset.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "offset": {
+              "description": "Offset is added to texture coordinates after Scale.",
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "triplanar": {
+              "description": "Triplanar projects textures along the three world axes instead of reading texture coordinates.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A curve resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "curve"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "Keys are the curve's keys in strictly increasing Time order; there must be at least one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Key"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "Key": {
+          "description": "Key is one keyed value on a Curve or a numeric animation Track.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the key sits; keys must be in strictly increasing Time order.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "value": {
+              "description": "Value is the value at Time.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "interp": {
+              "description": "Interp is how the value moves from this key to the next; empty is InterpLinear.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A gradient resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "gradient"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "stops": {
+          "description": "Stops are the gradient's colors in non-decreasing Offset order; two stops at one offset make a hard edge. There must be at least one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GradientStop"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "GradientStop": {
+          "description": "GradientStop is one color of a Gradient.",
+          "type": "object",
+          "properties": {
+            "offset": {
+              "description": "Offset is where the color sits, from 0 to 1.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "color": {
+              "description": "Color is a CSS color parsed with core.ParseColor.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A animation resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "animation"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "length": {
+          "description": "Length is the clip's length in seconds; it must be positive.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "loop": {
+          "description": "Loop plays the clip again from the start when it ends.",
+          "type": "boolean"
+        },
+        "tracks": {
+          "description": "Tracks are the clip's keyed properties; each target and property pair appears once.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Track"
+          }
+        },
+        "events": {
+          "description": "Events are named cues on the clip's timeline in time order, such as a footstep sound, which a player reports as playback crosses them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Event"
+          }
+        },
+        "sounds": {
+          "description": "Sounds are sound resources played at times on the clip's timeline, in non-decreasing time order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SoundKey"
+          }
+        },
+        "clips": {
+          "description": "Clips are animation clips started on targets at times on the clip's timeline, in non-decreasing time order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ClipKey"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "ClipKey": {
+          "description": "ClipKey starts a clip on a target at a time on the Animation's timeline; an empty target is the animated object itself.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the clip starts, from 0 to the clip's Length.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "target": {
+              "description": "Target names the object that plays the clip; empty is the animated object itself.",
+              "type": "string"
+            },
+            "clip": {
+              "description": "Clip is the project-relative path of the animation resource to start.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "Event": {
+          "description": "Event is one named cue on an Animation's timeline.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the event sits, from 0 to the clip's Length; events must be in non-decreasing Time order.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "name": {
+              "description": "Name says what happens, such as \"footstep\"; it must not be empty.",
+              "type": "string"
+            },
+            "args": {
+              "description": "Args are named scalar values (strings, numbers or booleans) passed with the event to gameplay callbacks.",
+              "type": "object",
+              "additionalProperties": {}
+            }
+          },
+          "additionalProperties": false
+        },
+        "FrameKey": {
+          "description": "FrameKey is one discrete sprite frame key on an animation Track, holding an atlas frame name from Time until the next key without interpolation.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the frame starts, from 0 to the clip's Length; frame keys must be in strictly increasing Time order.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "frame": {
+              "description": "Frame is the atlas frame name shown from Time until the next key; it must not be empty.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "Key": {
+          "description": "Key is one keyed value on a Curve or a numeric animation Track.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the key sits; keys must be in strictly increasing Time order.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "value": {
+              "description": "Value is the value at Time.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "interp": {
+              "description": "Interp is how the value moves from this key to the next; empty is InterpLinear.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "SoundKey": {
+          "description": "SoundKey plays a sound at a time on an Animation's timeline.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "description": "Time is where the sound starts, from 0 to the clip's Length.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "sound": {
+              "description": "Sound is the project-relative path of the sound resource to play.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "Track": {
+          "description": "Track keys one property of one target over an Animation's length: numeric values in Keys or discrete sprite frames in Frames.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "description": "Target names the object the track drives, such as the ID of an object in a scene (animclip binds it that way); empty is the object the clip plays on.",
+              "type": "string"
+            },
+            "property": {
+              "description": "Property names the property, such as \"x\", \"rotation\", \"alpha\" or \"sprite.frame\".",
+              "type": "string"
+            },
+            "keys": {
+              "description": "Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets either Keys or Frames, not both.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Key"
+              }
+            },
+            "frames": {
+              "description": "Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets either Keys or Frames, not both.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FrameKey"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A theme resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "theme"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "colors": {
+          "description": "Colors holds the theme's CSS colors, each parsed with core.ParseColor.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThemeColors"
+            }
+          ]
+        },
+        "padding": {
+          "description": "Padding is the default inner padding in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cornerRadius": {
+          "description": "CornerRadius is the default corner radius in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "borderWidth": {
+          "description": "BorderWidth is the widget border stroke width in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "focusWidth": {
+          "description": "FocusWidth is the focus outline stroke width in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "font": {
+          "description": "Font is the default font of text-bearing widgets.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThemeFont"
+            }
+          ]
+        },
+        "outline": {
+          "description": "Outline is the default text outline width in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "outlineColor": {
+          "description": "OutlineColor is the default text outline CSS color.",
+          "type": "string"
+        },
+        "shadow": {
+          "description": "Shadow is the default text drop shadow offset in points.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextOffset"
+            }
+          ]
+        },
+        "shadowColor": {
+          "description": "ShadowColor is the default text drop shadow CSS color.",
+          "type": "string"
+        },
+        "shadowBlur": {
+          "description": "ShadowBlur is the default text drop shadow blur radius in points (platform text only).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "underline": {
+          "description": "Underline draws an underline under theme text by default when true.",
+          "type": "boolean"
+        },
+        "strike": {
+          "description": "Strike draws a strikethrough through theme text by default when true.",
+          "type": "boolean"
+        },
+        "styleBoxes": {
+          "description": "StyleBoxes are named widget frames that widget styles refer to by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/StyleBox"
+          }
+        },
+        "types": {
+          "description": "Types holds the style of each widget type, such as button or label, keyed by the type's name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/WidgetStyle"
+          }
+        },
+        "variations": {
+          "description": "Variations are named styles derived from a widget type's style, which a widget picks by name.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ThemeVariation"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "StyleBorder": {
+          "description": "StyleBorder is a StyleBox's border stroke.",
+          "type": "object",
+          "properties": {
+            "width": {
+              "description": "Width is the stroke width in points.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "color": {
+              "description": "Color is the stroke's CSS color.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "StyleBox": {
+          "description": "StyleBox describes a named flat, image or line widget frame.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "description": "Kind is flat, image or line.",
+              "type": "string"
+            },
+            "fill": {
+              "description": "Fill is the frame's CSS fill color.",
+              "type": "string"
+            },
+            "border": {
+              "description": "Border is the frame's border stroke.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/StyleBorder"
+                }
+              ]
+            },
+            "radius": {
+              "description": "Radius is the corner radius in points.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "image": {
+              "description": "Image is the project-relative path of the image an image frame draws; only an image frame sets it, and it must.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "TextOffset": {
+          "description": "TextOffset is a 2D offset in points, such as a text drop shadow offset.",
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "y": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "ThemeColors": {
+          "description": "ThemeColors holds a Theme's colors, one per gameui.Theme color field; an empty one keeps the base theme's.",
+          "type": "object",
+          "properties": {
+            "panelBackground": {
+              "type": "string"
+            },
+            "panelBorder": {
+              "type": "string"
+            },
+            "background": {
+              "type": "string"
+            },
+            "hover": {
+              "type": "string"
+            },
+            "active": {
+              "type": "string"
+            },
+            "focusedBorder": {
+              "type": "string"
+            },
+            "disabled": {
+              "type": "string"
+            },
+            "border": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "disabledText": {
+              "type": "string"
+            },
+            "mutedText": {
+              "type": "string"
+            },
+            "accent": {
+              "type": "string"
+            },
+            "accentHover": {
+              "type": "string"
+            },
+            "accentActive": {
+              "type": "string"
+            },
+            "track": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "ThemeFont": {
+          "description": "ThemeFont is a Theme's default font; an empty or zero field keeps the base theme's.",
+          "type": "object",
+          "properties": {
+            "family": {
+              "description": "Family is a font family name.",
+              "type": "string"
+            },
+            "size": {
+              "description": "Size is the font size in points; 0 keeps the base theme's.",
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "weight": {
+              "description": "Weight is \"light\", \"normal\", \"medium\", \"semibold\" or \"bold\".",
+              "type": "string"
+            },
+            "italic": {
+              "description": "Italic sets the italic style when true; nil keeps the base theme's.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "ThemeVariation": {
+          "description": "ThemeVariation is a named style derived from the widget style Base, overriding its normal properties and its font.",
+          "type": "object",
+          "properties": {
+            "base": {
+              "description": "Base names the widget type whose style the variation starts from.",
+              "type": "string"
+            },
+            "normal": {
+              "description": "Normal overrides properties of the base style's normal state.",
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "font": {
+              "description": "Font overrides the base style's font.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ThemeFont"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "WidgetStyle": {
+          "description": "WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.",
+          "type": "object",
+          "properties": {
+            "normal": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "hover": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "pressed": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "disabled": {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            "font": {
+              "$ref": "#/definitions/ThemeFont"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A busLayout resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "busLayout"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "buses": {
+          "description": "Buses are the layout's buses, each name once.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Bus"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "BandFilterEffect": {
+          "description": "BandFilterEffect is a band-pass or notch filter around Hz.",
+          "type": "object",
+          "properties": {
+            "hz": {
+              "description": "Hz is the band center in hertz; it must be positive.",
+              "type": "number"
+            },
+            "q": {
+              "description": "Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "BitcrushEffect": {
+          "description": "BitcrushEffect quantizes samples and holds frames for a lo-fi sound.",
+          "type": "object",
+          "properties": {
+            "bits": {
+              "description": "Bits is the bit depth from 1 to 15.",
+              "type": "integer",
+              "minimum": -9223372036854776000,
+              "maximum": 9223372036854776000
+            },
+            "downsample": {
+              "description": "Downsample holds every Downsample-th frame; 0 or 1 does not downsample.",
+              "type": "integer",
+              "minimum": -9223372036854776000,
+              "maximum": 9223372036854776000
+            }
+          },
+          "additionalProperties": false
+        },
+        "Bus": {
+          "description": "Bus is one sound bus: a sound.Mixer group and its effects, applied in order.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "Name is the mixer group's name, such as \"music\" or \"effects\".",
+              "type": "string"
+            },
+            "effects": {
+              "description": "Effects is the bus's effect chain, applied in order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/BusEffect"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "BusEffect": {
+          "description": "BusEffect is one effect on a bus. Exactly one field must be set.",
+          "type": "object",
+          "properties": {
+            "lowPass": {
+              "description": "LowPass attenuates frequencies above its cutoff (sound.LowPass).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/FilterEffect"
+                }
+              ]
+            },
+            "highPass": {
+              "description": "HighPass attenuates frequencies below its cutoff (sound.HighPass).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/FilterEffect"
+                }
+              ]
+            },
+            "delay": {
+              "description": "Delay is a feedback echo (sound.Delay).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DelayEffect"
+                }
+              ]
+            },
+            "reverb": {
+              "description": "Reverb is a room reverb (sound.Reverb).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ReverbEffect"
+                }
+              ]
+            },
+            "gain": {
+              "description": "Gain scales every sample (sound.Gain).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/GainEffect"
+                }
+              ]
+            },
+            "bitcrush": {
+              "description": "Bitcrush lowers bit depth and sample rate (sound.Bitcrush).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/BitcrushEffect"
+                }
+              ]
+            },
+            "bandPass": {
+              "description": "BandPass keeps the band around its frequency (sound.BandPass).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/BandFilterEffect"
+                }
+              ]
+            },
+            "notch": {
+              "description": "Notch cuts the band around its frequency (sound.Notch).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/BandFilterEffect"
+                }
+              ]
+            },
+            "peakingEq": {
+              "description": "PeakingEQ boosts or cuts one band by gain (sound.PeakingEQ).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/GainFilterEffect"
+                }
+              ]
+            },
+            "lowShelf": {
+              "description": "LowShelf raises or lowers everything below its frequency (sound.LowShelf).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/GainFilterEffect"
+                }
+              ]
+            },
+            "highShelf": {
+              "description": "HighShelf raises or lowers everything above its frequency (sound.HighShelf).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/GainFilterEffect"
+                }
+              ]
+            },
+            "eq": {
+              "description": "EQ shapes several peaking bands in order (sound.EQ).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/EQEffect"
+                }
+              ]
+            },
+            "compressor": {
+              "description": "Compressor compresses levels above its threshold (sound.Compressor).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/CompressorEffect"
+                }
+              ]
+            },
+            "limiter": {
+              "description": "Limiter clips every sample to its ceiling (sound.Limiter).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/LimiterEffect"
+                }
+              ]
+            },
+            "distortion": {
+              "description": "Distortion shapes a driven signal (sound.Distortion).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DistortionEffect"
+                }
+              ]
+            },
+            "chorus": {
+              "description": "Chorus adds a modulated delay copy (sound.Chorus).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/ChorusEffect"
+                }
+              ]
+            },
+            "phaser": {
+              "description": "Phaser sweeps all-pass stages with feedback (sound.Phaser).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PhaserEffect"
+                }
+              ]
+            },
+            "pitchShift": {
+              "description": "PitchShift retunes by semitones without changing duration (sound.PitchShift).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PitchShiftEffect"
+                }
+              ]
+            },
+            "panner": {
+              "description": "Panner moves a stereo signal between channels (sound.Panner).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PannerEffect"
+                }
+              ]
+            },
+            "stereoWidth": {
+              "description": "StereoWidth narrows or widens a stereo signal (sound.StereoWidth).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/StereoWidthEffect"
+                }
+              ]
+            },
+            "custom": {
+              "description": "Custom is a plugin-registered bus effect built through sound.RegisterEffect.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/CustomEffect"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "ChorusEffect": {
+          "description": "ChorusEffect is a modulated-delay chorus.",
+          "type": "object",
+          "properties": {
+            "rateHz": {
+              "description": "RateHz is the sweep rate; it must be positive.",
+              "type": "number"
+            },
+            "depthMs": {
+              "description": "DepthMs is the sweep depth around 20ms in milliseconds.",
+              "type": "number"
+            },
+            "mix": {
+              "description": "Mix is the dry/wet mix from 0 to 1.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "CompressorEffect": {
+          "description": "CompressorEffect is a feed-forward peak compressor.",
+          "type": "object",
+          "properties": {
+            "thresholdDb": {
+              "description": "ThresholdDB is the level above which the compressor acts.",
+              "type": "number"
+            },
+            "ratio": {
+              "description": "Ratio is how much the level above the threshold is compressed; it must be above 1.",
+              "type": "number"
+            },
+            "attackMs": {
+              "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+              "type": "number"
+            },
+            "releaseMs": {
+              "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+              "type": "number"
+            },
+            "sidechain": {
+              "description": "Sidechain optionally names another bus in this layout whose level keys the compressor.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "CustomEffect": {
+          "description": "CustomEffect configures a plugin-registered sound.BusEffect by its namespaced type and parameters.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "description": "Type is the namespaced effect name registered with sound.RegisterEffect, such as \"dynakit.compressor\".",
+              "type": "string"
+            },
+            "params": {
+              "description": "Params holds effect-specific parameters passed to the registered sound.EffectFactory.",
+              "type": "object",
+              "additionalProperties": {}
+            }
+          },
+          "additionalProperties": false
+        },
+        "DelayEffect": {
+          "description": "DelayEffect is a feedback delay line.",
+          "type": "object",
+          "properties": {
+            "seconds": {
+              "description": "Seconds is the echo spacing; it must be positive.",
+              "type": "number"
+            },
+            "feedback": {
+              "description": "Feedback is how much of each echo feeds the next, from 0 to 0.99.",
+              "type": "number"
+            },
+            "wet": {
+              "description": "Wet is the dry/wet mix from 0 to 1.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "DistortionEffect": {
+          "description": "DistortionEffect drives a signal and shapes it with a transfer curve.",
+          "type": "object",
+          "properties": {
+            "shape": {
+              "description": "Shape is clip, tanh or fold.",
+              "type": "string"
+            },
+            "driveDb": {
+              "description": "DriveDB is how much the signal is driven before shaping, in dB.",
+              "type": "number"
+            },
+            "mix": {
+              "description": "Mix is the dry/wet mix from 0 to 1.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "EQBandEffect": {
+          "description": "EQBandEffect is one band of EQ.",
+          "type": "object",
+          "properties": {
+            "hz": {
+              "description": "Hz is the band center or shelf corner in hertz; it must be positive.",
+              "type": "number"
+            },
+            "gainDb": {
+              "description": "GainDB is the boost or cut in dB.",
+              "type": "number"
+            },
+            "q": {
+              "description": "Q is the band's resonance; 0 is Butterworth (1/sqrt(2)).",
+              "type": "number"
+            },
+            "kind": {
+              "description": "Kind selects the band shape: peaking (default when empty), lowShelf or highShelf.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "EQEffect": {
+          "description": "EQEffect is the peaking bands EQ applies in order.",
+          "type": "object",
+          "properties": {
+            "bands": {
+              "description": "Bands are the peaking bands, each with a center frequency, a gain and an optional resonance.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/EQBandEffect"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "FilterEffect": {
+          "description": "FilterEffect is a low-pass or high-pass biquad filter.",
+          "type": "object",
+          "properties": {
+            "cutoffHz": {
+              "description": "CutoffHz is the cutoff frequency in hertz; it must be positive.",
+              "type": "number"
+            },
+            "q": {
+              "description": "Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "GainEffect": {
+          "description": "GainEffect scales every sample by Factor.",
+          "type": "object",
+          "properties": {
+            "factor": {
+              "description": "Factor is the scale; it must be finite and non-negative.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "GainFilterEffect": {
+          "description": "GainFilterEffect is a peaking or shelf filter around Hz with GainDB.",
+          "type": "object",
+          "properties": {
+            "hz": {
+              "description": "Hz is the band center in hertz for a peaking filter, or the shelf corner; it must be positive.",
+              "type": "number"
+            },
+            "gainDb": {
+              "description": "GainDB is the boost or cut in dB.",
+              "type": "number"
+            },
+            "q": {
+              "description": "Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "LimiterEffect": {
+          "description": "LimiterEffect limits every sample to its ceiling; when ReleaseMs is positive it runs as a lookahead true-peak limiter.",
+          "type": "object",
+          "properties": {
+            "ceilingDb": {
+              "description": "CeilingDB is the loudest level a sample may reach.",
+              "type": "number"
+            },
+            "releaseMs": {
+              "description": "ReleaseMs is the lookahead limiter's release time in milliseconds; 0 uses a sample clipper.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "PannerEffect": {
+          "description": "PannerEffect moves a stereo signal between the channels.",
+          "type": "object",
+          "properties": {
+            "pan": {
+              "description": "Pan is -1 for the left channel, 0 for equal power and 1 for the right.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "PhaserEffect": {
+          "description": "PhaserEffect sweeps four all-pass stages.",
+          "type": "object",
+          "properties": {
+            "rateHz": {
+              "description": "RateHz is the sweep rate; it must be positive.",
+              "type": "number"
+            },
+            "mix": {
+              "description": "Mix is the dry/wet mix from 0 to 1.",
+              "type": "number"
+            },
+            "feedback": {
+              "description": "Feedback feeds the wet output back, from 0 to 0.9.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "PitchShiftEffect": {
+          "description": "PitchShiftEffect retunes a signal by Semitones without changing its duration.",
+          "type": "object",
+          "properties": {
+            "semitones": {
+              "description": "Semitones is the shift from -48 to 48.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "ReverbEffect": {
+          "description": "ReverbEffect is a comb and allpass room reverb.",
+          "type": "object",
+          "properties": {
+            "roomSize": {
+              "description": "RoomSize, Damping and Wet are each from 0 to 1.",
+              "type": "number"
+            },
+            "damping": {
+              "description": "RoomSize, Damping and Wet are each from 0 to 1.",
+              "type": "number"
+            },
+            "wet": {
+              "description": "RoomSize, Damping and Wet are each from 0 to 1.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "StereoWidthEffect": {
+          "description": "StereoWidthEffect narrows or widens a stereo signal.",
+          "type": "object",
+          "properties": {
+            "width": {
+              "description": "Width is 0 for mono, 1 unchanged and wider above 1.",
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A physicsMaterial resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "physicsMaterial"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "friction": {
+          "description": "Friction is the Coulomb friction coefficient; it must be finite and non-negative.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "restitution": {
+          "description": "Restitution is the bounce from 0, which stops dead, to 1, which bounces back fully.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "linearDamping": {
+          "description": "LinearDamping and AngularDamping slow movement and spin each second; they must be finite and non-negative.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "angularDamping": {
+          "description": "LinearDamping and AngularDamping slow movement and spin each second; they must be finite and non-negative.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "A animgraph resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "animgraph"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphParam"
+          }
+        },
+        "root": {
+          "$ref": "#/definitions/AnimGraphRoot"
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphModifier"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "AnimGraphAdd": {
+          "description": "AnimGraphAdd applies an additive clip (optionally computed relative to the reference clip Ref at time 0) at Amount (in [0, 1]) or a float parameter Param.",
+          "type": "object",
+          "properties": {
+            "clip": {
+              "type": "string"
+            },
+            "ref": {
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "amount": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "loop": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphBlend": {
+          "description": "AnimGraphBlend blends between two clips A and B by Weight (in [0, 1]) or a float parameter Param.",
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "loop": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphBlend1D": {
+          "description": "AnimGraphBlend1D blends the clips of Samples by the value of the float parameter Param.",
+          "type": "object",
+          "properties": {
+            "param": {
+              "type": "string"
+            },
+            "samples": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphSample"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphBlend2D": {
+          "description": "AnimGraphBlend2D blends the clips of Samples by two float parameters ParamX and ParamY.",
+          "type": "object",
+          "properties": {
+            "paramX": {
+              "type": "string"
+            },
+            "paramY": {
+              "type": "string"
+            },
+            "samples": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphSample2D"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphBoneWeight": {
+          "description": "AnimGraphBoneWeight sets the blend weight (in [0, 1]) of one named bone in an AnimGraphMask.",
+          "type": "object",
+          "properties": {
+            "bone": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphChainIK": {
+          "description": "AnimGraphChainIK configures an arbitrary bone chain (Root .. Tip) solved by \"fabrik\" (default) or \"ccd\", with optional per-joint Limits.",
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string"
+            },
+            "tip": {
+              "type": "string"
+            },
+            "solver": {
+              "type": "string"
+            },
+            "iterations": {
+              "type": "integer",
+              "minimum": -9223372036854776000,
+              "maximum": 9223372036854776000
+            },
+            "tolerance": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "limits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphJointLimit"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphFoot": {
+          "description": "AnimGraphFoot configures one leg/foot chain inside AnimGraphFootPlacement.Feet.",
+          "type": "object",
+          "properties": {
+            "foot": {
+              "type": "string"
+            },
+            "upperLeg": {
+              "type": "string"
+            },
+            "lowerLeg": {
+              "type": "string"
+            },
+            "poleBone": {
+              "type": "string"
+            },
+            "footHeight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphFootPlacement": {
+          "description": "AnimGraphFootPlacement configures ground ray-cast foot placement and pelvis height adjustment by bone name; the Ray callback is attached at runtime.",
+          "type": "object",
+          "properties": {
+            "foot": {
+              "type": "string"
+            },
+            "feet": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphFoot"
+              }
+            },
+            "pelvis": {
+              "type": "string"
+            },
+            "upperLeg": {
+              "type": "string"
+            },
+            "lowerLeg": {
+              "type": "string"
+            },
+            "poleBone": {
+              "type": "string"
+            },
+            "rayUp": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "rayDown": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "footHeight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "maxPelvisOffset": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "maxFootTilt": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphJointLimit": {
+          "description": "AnimGraphJointLimit constrains one bone's rotation relative to its rest pose inside a ChainIK modifier.",
+          "type": "object",
+          "properties": {
+            "bone": {
+              "type": "string"
+            },
+            "axis": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "minAngle": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "maxAngle": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphLayer": {
+          "description": "AnimGraphLayer is one layer of the graph: exactly one pose source (machine, oneShot, clip, blend1d, blend2d, blend or add), optionally modified by timeScale/timeSeek, masked to a branch or set of bones by name, weighted, and combined with the layers below it by Mode.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "machine": {
+              "$ref": "#/definitions/AnimGraphMachine"
+            },
+            "oneShot": {
+              "$ref": "#/definitions/AnimGraphOneShot"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "blend1d": {
+              "$ref": "#/definitions/AnimGraphBlend1D"
+            },
+            "blend2d": {
+              "$ref": "#/definitions/AnimGraphBlend2D"
+            },
+            "blend": {
+              "$ref": "#/definitions/AnimGraphBlend"
+            },
+            "add": {
+              "$ref": "#/definitions/AnimGraphAdd"
+            },
+            "loop": {
+              "type": "boolean"
+            },
+            "timeScale": {
+              "$ref": "#/definitions/AnimGraphTimeScale"
+            },
+            "timeSeek": {
+              "$ref": "#/definitions/AnimGraphTimeSeek"
+            },
+            "mask": {
+              "$ref": "#/definitions/AnimGraphMask"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "weightParam": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphLookAt": {
+          "description": "AnimGraphLookAt aims Bone's local Forward axis toward its runtime world-space target within MaxYaw and MaxPitch radians, optionally smoothed at Smooth (1/s).",
+          "type": "object",
+          "properties": {
+            "bone": {
+              "type": "string"
+            },
+            "forward": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "up": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "maxYaw": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "maxPitch": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "smooth": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphMachine": {
+          "description": "AnimGraphMachine is a state machine that starts in Entry and moves between States along Transitions.",
+          "type": "object",
+          "properties": {
+            "entry": {
+              "type": "string"
+            },
+            "states": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphState"
+              }
+            },
+            "transitions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphTransition"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphMask": {
+          "description": "AnimGraphMask limits a layer to the skeleton branch rooted at Branch (at Weight) and/or explicit per-bone weights in Bones, all addressed by bone name.",
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "bones": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphBoneWeight"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphModifier": {
+          "description": "AnimGraphModifier defines one post-animation skeleton modifier applied in declaration order after the graph's layers. Exactly one of LookAt, TwoBoneIK, ChainIK, FootPlacement, or SpringBones must be set.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "influence": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "influenceParam": {
+              "type": "string"
+            },
+            "lookAt": {
+              "$ref": "#/definitions/AnimGraphLookAt"
+            },
+            "twoBoneIK": {
+              "$ref": "#/definitions/AnimGraphTwoBoneIK"
+            },
+            "chainIK": {
+              "$ref": "#/definitions/AnimGraphChainIK"
+            },
+            "footPlacement": {
+              "$ref": "#/definitions/AnimGraphFootPlacement"
+            },
+            "springBones": {
+              "$ref": "#/definitions/AnimGraphSpringBones"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphOneShot": {
+          "description": "AnimGraphOneShot plays a clip once when its fire trigger parameter is set, fading in and out over the given seconds and returning automatically when done.",
+          "type": "object",
+          "properties": {
+            "clip": {
+              "type": "string"
+            },
+            "fire": {
+              "type": "string"
+            },
+            "fadeIn": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "fadeOut": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphParam": {
+          "description": "AnimGraphParam declares one parameter the game sets to drive the graph, by name and type (\"float\", \"bool\" or \"trigger\").",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphRoot": {
+          "description": "AnimGraphRoot is the graph's layers, blended in order.",
+          "type": "object",
+          "properties": {
+            "layers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphLayer"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSample": {
+          "description": "AnimGraphSample places a clip at the value At of a 1D blend's parameter, with an optional normalized foot-phase offset.",
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "clip": {
+              "type": "string"
+            },
+            "footPhaseOffset": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSample2D": {
+          "description": "AnimGraphSample2D places a clip at the 2D coordinate (X, Y) of a 2D blend space, with an optional normalized foot-phase offset.",
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "y": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "clip": {
+              "type": "string"
+            },
+            "footPhaseOffset": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringBones": {
+          "description": "AnimGraphSpringBones configures a post-animation spring-bone secondary-motion modifier in an AnimGraph. Chains can be authored explicitly in Chains and/or imported from the model's VRMC_springBone extension via FromGLTF.",
+          "type": "object",
+          "properties": {
+            "fromGLTF": {
+              "type": "boolean"
+            },
+            "wind": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "chains": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphSpringChain"
+              }
+            },
+            "colliders": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphSpringCollider"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringCapsule": {
+          "description": "AnimGraphSpringCapsule configures a capsule collider from Offset to Tail in bone local space.",
+          "type": "object",
+          "properties": {
+            "offset": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "tail": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "inside": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringChain": {
+          "description": "AnimGraphSpringChain describes one secondary-motion bone chain in an AnimGraph. Specify either Root and Tip (with optional per-joint overrides in Joints) or an explicit list of at least two Joints.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "root": {
+              "type": "string"
+            },
+            "tip": {
+              "type": "string"
+            },
+            "center": {
+              "type": "string"
+            },
+            "stiffness": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "drag": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "gravity": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "rotationAxis": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "joints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AnimGraphSpringJoint"
+              }
+            },
+            "colliderGroups": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringCollider": {
+          "description": "AnimGraphSpringCollider attaches a sphere, capsule, or plane collider to Bone (or the model root when Bone is empty) inside AnimGraphSpringBones.",
+          "type": "object",
+          "properties": {
+            "bone": {
+              "type": "string"
+            },
+            "group": {
+              "type": "string"
+            },
+            "sphere": {
+              "$ref": "#/definitions/AnimGraphSpringSphere"
+            },
+            "capsule": {
+              "$ref": "#/definitions/AnimGraphSpringCapsule"
+            },
+            "plane": {
+              "$ref": "#/definitions/AnimGraphSpringPlane"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringJoint": {
+          "description": "AnimGraphSpringJoint configures one joint inside AnimGraphSpringChain.Joints.",
+          "type": "object",
+          "properties": {
+            "bone": {
+              "type": "string"
+            },
+            "stiffness": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "drag": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "gravity": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "rotationAxis": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringPlane": {
+          "description": "AnimGraphSpringPlane configures a plane collider through Offset with outward Normal in bone local space.",
+          "type": "object",
+          "properties": {
+            "offset": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "normal": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphSpringSphere": {
+          "description": "AnimGraphSpringSphere configures a sphere collider in bone local space.",
+          "type": "object",
+          "properties": {
+            "offset": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -3.4028234663852886e+38,
+                "maximum": 3.4028234663852886e+38
+              }
+            },
+            "radius": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "inside": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphState": {
+          "description": "AnimGraphState is one state of a machine, playing a clip, a 1D blend space, or a 2D blend space, with optional loop override, speed, timeScale and timeSeek modifiers.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "clip": {
+              "type": "string"
+            },
+            "blend1d": {
+              "$ref": "#/definitions/AnimGraphBlend1D"
+            },
+            "blend2d": {
+              "$ref": "#/definitions/AnimGraphBlend2D"
+            },
+            "loop": {
+              "type": "boolean"
+            },
+            "speed": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "timeScale": {
+              "$ref": "#/definitions/AnimGraphTimeScale"
+            },
+            "timeSeek": {
+              "$ref": "#/definitions/AnimGraphTimeSeek"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphTimeScale": {
+          "description": "AnimGraphTimeScale scales playback speed by a fixed non-negative Scale, a float parameter Param, or both multiplied together.",
+          "type": "object",
+          "properties": {
+            "scale": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "param": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphTimeSeek": {
+          "description": "AnimGraphTimeSeek seeks playback to a fixed non-negative Time (in seconds) or a float parameter Param.",
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "param": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphTransition": {
+          "description": "AnimGraphTransition moves a machine from From (a state name or \"*\" for any state) to To when its condition holds, cross-fading over XFade seconds.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "when": {
+              "type": "string"
+            },
+            "xfade": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "AnimGraphTwoBoneIK": {
+          "description": "AnimGraphTwoBoneIK configures a two-bone inverse kinematics chain (Root -> Mid -> Tip) with an optional PoleBone to steer the hinge bend plane.",
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string"
+            },
+            "mid": {
+              "type": "string"
+            },
+            "tip": {
+              "type": "string"
+            },
+            "poleBone": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A sound resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "sound"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "bus": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "mode": {
+          "type": "string"
+        },
+        "pitch": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "volume": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "doppler": {
+          "type": "boolean"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SoundVariant"
+          }
+        },
+        "spatial": {
+          "$ref": "#/definitions/SoundSpatial"
+        },
+        "caption": {
+          "$ref": "#/definitions/SoundCaption"
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "SoundCaption": {
+          "description": "SoundCaption describes an optional accessibility caption attached to a sound resource. Key is an l10n string table key (or literal fallback label), Kind classifies the cue (\"sfx\", \"important\", \"music\", or \"chatter\"; empty defaults to \"sfx\"), and MinInterval debounces rapid repeats (such as \"250ms\").",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "minInterval": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "SoundCone": {
+          "description": "SoundCone describes the full inner and outer cone angles in radians.",
+          "type": "object",
+          "properties": {
+            "inner": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "outer": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "outerGain": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        },
+        "SoundSpatial": {
+          "description": "SoundSpatial describes optional distance attenuation, distance low-pass cutoff, and a directional cone.",
+          "type": "object",
+          "properties": {
+            "near": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "far": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "rolloff": {
+              "type": "string"
+            },
+            "farCutoffHz": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "cone": {
+              "$ref": "#/definitions/SoundCone"
+            }
+          },
+          "additionalProperties": false
+        },
+        "SoundVariant": {
+          "description": "SoundVariant is one source clip and its relative selection weight.",
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A music resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "music"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "bpm": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "beatsPerBar": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MusicClip"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MusicTransition"
+          }
+        },
+        "playlist": {
+          "$ref": "#/definitions/MusicPlaylist"
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "MusicClip": {
+          "description": "MusicClip is one named section of a piece of music: one source file or several stems played together, whether it loops, and the clip that follows it.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "stems": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "loop": {
+              "type": "boolean"
+            },
+            "next": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "MusicPlaylist": {
+          "description": "MusicPlaylist plays the clips in an order, cross-fading between them, with Seed fixing a shuffled order.",
+          "type": "object",
+          "properties": {
+            "order": {
+              "type": "string"
+            },
+            "crossfade": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709552000
+            }
+          },
+          "additionalProperties": false
+        },
+        "MusicTransition": {
+          "description": "MusicTransition moves from clip From to clip To at the next point At names, such as a beat or a bar, fading the old clip out and the new one in over the given seconds, optionally through the clip Via.",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            },
+            "fadeOut": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "fadeIn": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "via": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "description": "A labelStyle resource file.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type names the resource's type; it must match the Go type holding it.",
+          "type": "string",
+          "const": "labelStyle"
+        },
+        "version": {
+          "description": "Version is the schema version; it must equal CurrentVersion (1).",
+          "type": "integer",
+          "const": 1
+        },
+        "uid": {
+          "description": "UID is the file's stable ID, which stays the same when the file is renamed or moved so the tools can find it again (see package refs); empty until a tool such as game index gives it one. When set it must be a UID as NewUID returns it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional human-readable name.",
+          "type": "string"
+        },
+        "font": {
+          "description": "Font is a font family name or project-relative font asset path.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size is the font size in points; 0 keeps the caller's default size.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "weight": {
+          "description": "Weight is \"light\", \"normal\", \"medium\", \"semibold\" or \"bold\".",
+          "type": "string"
+        },
+        "italic": {
+          "description": "Italic enables italic rendering when true.",
+          "type": "boolean"
+        },
+        "color": {
+          "description": "Color is the text fill CSS color, parsed with core.ParseColor.",
+          "type": "string"
+        },
+        "outline": {
+          "description": "Outline is the text outline width in points; 0 draws no outline.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "outlineColor": {
+          "description": "OutlineColor is the text outline CSS color, parsed with core.ParseColor.",
+          "type": "string"
+        },
+        "shadow": {
+          "description": "Shadow is the drop shadow offset in points.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TextOffset"
+            }
+          ]
+        },
+        "shadowColor": {
+          "description": "ShadowColor is the drop shadow CSS color, parsed with core.ParseColor.",
+          "type": "string"
+        },
+        "shadowBlur": {
+          "description": "ShadowBlur is the drop shadow blur radius in points (platform text only).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "underline": {
+          "description": "Underline draws a line under the text when true.",
+          "type": "boolean"
+        },
+        "strike": {
+          "description": "Strike draws a line through the text when true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "version"
+      ],
+      "additionalProperties": false,
+      "definitions": {
+        "TextOffset": {
+          "description": "TextOffset is a 2D offset in points, such as a text drop shadow offset.",
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            },
+            "y": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "AlphaSettings": {
+      "description": "AlphaSettings controls alpha interpretation for a 3D material.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "Mode is opaque, cutout, hash or blend; empty is opaque.",
+          "type": "string"
+        },
+        "cutoff": {
+          "description": "Cutoff is the alpha below which a cutout surface is discarded, from 0 to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphAdd": {
+      "description": "AnimGraphAdd applies an additive clip (optionally computed relative to the reference clip Ref at time 0) at Amount (in [0, 1]) or a float parameter Param.",
+      "type": "object",
+      "properties": {
+        "clip": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "loop": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphBlend": {
+      "description": "AnimGraphBlend blends between two clips A and B by Weight (in [0, 1]) or a float parameter Param.",
+      "type": "object",
+      "properties": {
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "loop": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphBlend1D": {
+      "description": "AnimGraphBlend1D blends the clips of Samples by the value of the float parameter Param.",
+      "type": "object",
+      "properties": {
+        "param": {
+          "type": "string"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphSample"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphBlend2D": {
+      "description": "AnimGraphBlend2D blends the clips of Samples by two float parameters ParamX and ParamY.",
+      "type": "object",
+      "properties": {
+        "paramX": {
+          "type": "string"
+        },
+        "paramY": {
+          "type": "string"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphSample2D"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphBoneWeight": {
+      "description": "AnimGraphBoneWeight sets the blend weight (in [0, 1]) of one named bone in an AnimGraphMask.",
+      "type": "object",
+      "properties": {
+        "bone": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphChainIK": {
+      "description": "AnimGraphChainIK configures an arbitrary bone chain (Root .. Tip) solved by \"fabrik\" (default) or \"ccd\", with optional per-joint Limits.",
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "tip": {
+          "type": "string"
+        },
+        "solver": {
+          "type": "string"
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphJointLimit"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphFoot": {
+      "description": "AnimGraphFoot configures one leg/foot chain inside AnimGraphFootPlacement.Feet.",
+      "type": "object",
+      "properties": {
+        "foot": {
+          "type": "string"
+        },
+        "upperLeg": {
+          "type": "string"
+        },
+        "lowerLeg": {
+          "type": "string"
+        },
+        "poleBone": {
+          "type": "string"
+        },
+        "footHeight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphFootPlacement": {
+      "description": "AnimGraphFootPlacement configures ground ray-cast foot placement and pelvis height adjustment by bone name; the Ray callback is attached at runtime.",
+      "type": "object",
+      "properties": {
+        "foot": {
+          "type": "string"
+        },
+        "feet": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphFoot"
+          }
+        },
+        "pelvis": {
+          "type": "string"
+        },
+        "upperLeg": {
+          "type": "string"
+        },
+        "lowerLeg": {
+          "type": "string"
+        },
+        "poleBone": {
+          "type": "string"
+        },
+        "rayUp": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rayDown": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "footHeight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxPelvisOffset": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxFootTilt": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphJointLimit": {
+      "description": "AnimGraphJointLimit constrains one bone's rotation relative to its rest pose inside a ChainIK modifier.",
+      "type": "object",
+      "properties": {
+        "bone": {
+          "type": "string"
+        },
+        "axis": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "minAngle": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxAngle": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphLayer": {
+      "description": "AnimGraphLayer is one layer of the graph: exactly one pose source (machine, oneShot, clip, blend1d, blend2d, blend or add), optionally modified by timeScale/timeSeek, masked to a branch or set of bones by name, weighted, and combined with the layers below it by Mode.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "machine": {
+          "$ref": "#/definitions/AnimGraphMachine"
+        },
+        "oneShot": {
+          "$ref": "#/definitions/AnimGraphOneShot"
+        },
+        "clip": {
+          "type": "string"
+        },
+        "blend1d": {
+          "$ref": "#/definitions/AnimGraphBlend1D"
+        },
+        "blend2d": {
+          "$ref": "#/definitions/AnimGraphBlend2D"
+        },
+        "blend": {
+          "$ref": "#/definitions/AnimGraphBlend"
+        },
+        "add": {
+          "$ref": "#/definitions/AnimGraphAdd"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "timeScale": {
+          "$ref": "#/definitions/AnimGraphTimeScale"
+        },
+        "timeSeek": {
+          "$ref": "#/definitions/AnimGraphTimeSeek"
+        },
+        "mask": {
+          "$ref": "#/definitions/AnimGraphMask"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "weightParam": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphLookAt": {
+      "description": "AnimGraphLookAt aims Bone's local Forward axis toward its runtime world-space target within MaxYaw and MaxPitch radians, optionally smoothed at Smooth (1/s).",
+      "type": "object",
+      "properties": {
+        "bone": {
+          "type": "string"
+        },
+        "forward": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "up": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "maxYaw": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "maxPitch": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "smooth": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphMachine": {
+      "description": "AnimGraphMachine is a state machine that starts in Entry and moves between States along Transitions.",
+      "type": "object",
+      "properties": {
+        "entry": {
+          "type": "string"
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphState"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphTransition"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphMask": {
+      "description": "AnimGraphMask limits a layer to the skeleton branch rooted at Branch (at Weight) and/or explicit per-bone weights in Bones, all addressed by bone name.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "bones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphBoneWeight"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphModifier": {
+      "description": "AnimGraphModifier defines one post-animation skeleton modifier applied in declaration order after the graph's layers. Exactly one of LookAt, TwoBoneIK, ChainIK, FootPlacement, or SpringBones must be set.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "influence": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "influenceParam": {
+          "type": "string"
+        },
+        "lookAt": {
+          "$ref": "#/definitions/AnimGraphLookAt"
+        },
+        "twoBoneIK": {
+          "$ref": "#/definitions/AnimGraphTwoBoneIK"
+        },
+        "chainIK": {
+          "$ref": "#/definitions/AnimGraphChainIK"
+        },
+        "footPlacement": {
+          "$ref": "#/definitions/AnimGraphFootPlacement"
+        },
+        "springBones": {
+          "$ref": "#/definitions/AnimGraphSpringBones"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphOneShot": {
+      "description": "AnimGraphOneShot plays a clip once when its fire trigger parameter is set, fading in and out over the given seconds and returning automatically when done.",
+      "type": "object",
+      "properties": {
+        "clip": {
+          "type": "string"
+        },
+        "fire": {
+          "type": "string"
+        },
+        "fadeIn": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "fadeOut": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphParam": {
+      "description": "AnimGraphParam declares one parameter the game sets to drive the graph, by name and type (\"float\", \"bool\" or \"trigger\").",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphRoot": {
+      "description": "AnimGraphRoot is the graph's layers, blended in order.",
+      "type": "object",
+      "properties": {
+        "layers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphLayer"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSample": {
+      "description": "AnimGraphSample places a clip at the value At of a 1D blend's parameter, with an optional normalized foot-phase offset.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "clip": {
+          "type": "string"
+        },
+        "footPhaseOffset": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSample2D": {
+      "description": "AnimGraphSample2D places a clip at the 2D coordinate (X, Y) of a 2D blend space, with an optional normalized foot-phase offset.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "clip": {
+          "type": "string"
+        },
+        "footPhaseOffset": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringBones": {
+      "description": "AnimGraphSpringBones configures a post-animation spring-bone secondary-motion modifier in an AnimGraph. Chains can be authored explicitly in Chains and/or imported from the model's VRMC_springBone extension via FromGLTF.",
+      "type": "object",
+      "properties": {
+        "fromGLTF": {
+          "type": "boolean"
+        },
+        "wind": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "chains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphSpringChain"
+          }
+        },
+        "colliders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphSpringCollider"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringCapsule": {
+      "description": "AnimGraphSpringCapsule configures a capsule collider from Offset to Tail in bone local space.",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "tail": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "radius": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "inside": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringChain": {
+      "description": "AnimGraphSpringChain describes one secondary-motion bone chain in an AnimGraph. Specify either Root and Tip (with optional per-joint overrides in Joints) or an explicit list of at least two Joints.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "tip": {
+          "type": "string"
+        },
+        "center": {
+          "type": "string"
+        },
+        "stiffness": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "drag": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "gravity": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "radius": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotationAxis": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnimGraphSpringJoint"
+          }
+        },
+        "colliderGroups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringCollider": {
+      "description": "AnimGraphSpringCollider attaches a sphere, capsule, or plane collider to Bone (or the model root when Bone is empty) inside AnimGraphSpringBones.",
+      "type": "object",
+      "properties": {
+        "bone": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "sphere": {
+          "$ref": "#/definitions/AnimGraphSpringSphere"
+        },
+        "capsule": {
+          "$ref": "#/definitions/AnimGraphSpringCapsule"
+        },
+        "plane": {
+          "$ref": "#/definitions/AnimGraphSpringPlane"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringJoint": {
+      "description": "AnimGraphSpringJoint configures one joint inside AnimGraphSpringChain.Joints.",
+      "type": "object",
+      "properties": {
+        "bone": {
+          "type": "string"
+        },
+        "stiffness": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "drag": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "gravity": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "radius": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotationAxis": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringPlane": {
+      "description": "AnimGraphSpringPlane configures a plane collider through Offset with outward Normal in bone local space.",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphSpringSphere": {
+      "description": "AnimGraphSpringSphere configures a sphere collider in bone local space.",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "radius": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "inside": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphState": {
+      "description": "AnimGraphState is one state of a machine, playing a clip, a 1D blend space, or a 2D blend space, with optional loop override, speed, timeScale and timeSeek modifiers.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "clip": {
+          "type": "string"
+        },
+        "blend1d": {
+          "$ref": "#/definitions/AnimGraphBlend1D"
+        },
+        "blend2d": {
+          "$ref": "#/definitions/AnimGraphBlend2D"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "speed": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "timeScale": {
+          "$ref": "#/definitions/AnimGraphTimeScale"
+        },
+        "timeSeek": {
+          "$ref": "#/definitions/AnimGraphTimeSeek"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphTimeScale": {
+      "description": "AnimGraphTimeScale scales playback speed by a fixed non-negative Scale, a float parameter Param, or both multiplied together.",
+      "type": "object",
+      "properties": {
+        "scale": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "param": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphTimeSeek": {
+      "description": "AnimGraphTimeSeek seeks playback to a fixed non-negative Time (in seconds) or a float parameter Param.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "param": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphTransition": {
+      "description": "AnimGraphTransition moves a machine from From (a state name or \"*\" for any state) to To when its condition holds, cross-fading over XFade seconds.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        },
+        "xfade": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "AnimGraphTwoBoneIK": {
+      "description": "AnimGraphTwoBoneIK configures a two-bone inverse kinematics chain (Root -> Mid -> Tip) with an optional PoleBone to steer the hinge bend plane.",
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "mid": {
+          "type": "string"
+        },
+        "tip": {
+          "type": "string"
+        },
+        "poleBone": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BandFilterEffect": {
+      "description": "BandFilterEffect is a band-pass or notch filter around Hz.",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center in hertz; it must be positive.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BitcrushEffect": {
+      "description": "BitcrushEffect quantizes samples and holds frames for a lo-fi sound.",
+      "type": "object",
+      "properties": {
+        "bits": {
+          "description": "Bits is the bit depth from 1 to 15.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "downsample": {
+          "description": "Downsample holds every Downsample-th frame; 0 or 1 does not downsample.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Bus": {
+      "description": "Bus is one sound bus: a sound.Mixer group and its effects, applied in order.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the mixer group's name, such as \"music\" or \"effects\".",
+          "type": "string"
+        },
+        "effects": {
+          "description": "Effects is the bus's effect chain, applied in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BusEffect"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "BusEffect": {
+      "description": "BusEffect is one effect on a bus. Exactly one field must be set.",
+      "type": "object",
+      "properties": {
+        "lowPass": {
+          "description": "LowPass attenuates frequencies above its cutoff (sound.LowPass).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/FilterEffect"
+            }
+          ]
+        },
+        "highPass": {
+          "description": "HighPass attenuates frequencies below its cutoff (sound.HighPass).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/FilterEffect"
+            }
+          ]
+        },
+        "delay": {
+          "description": "Delay is a feedback echo (sound.Delay).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DelayEffect"
+            }
+          ]
+        },
+        "reverb": {
+          "description": "Reverb is a room reverb (sound.Reverb).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReverbEffect"
+            }
+          ]
+        },
+        "gain": {
+          "description": "Gain scales every sample (sound.Gain).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainEffect"
+            }
+          ]
+        },
+        "bitcrush": {
+          "description": "Bitcrush lowers bit depth and sample rate (sound.Bitcrush).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BitcrushEffect"
+            }
+          ]
+        },
+        "bandPass": {
+          "description": "BandPass keeps the band around its frequency (sound.BandPass).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilterEffect"
+            }
+          ]
+        },
+        "notch": {
+          "description": "Notch cuts the band around its frequency (sound.Notch).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/BandFilterEffect"
+            }
+          ]
+        },
+        "peakingEq": {
+          "description": "PeakingEQ boosts or cuts one band by gain (sound.PeakingEQ).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilterEffect"
+            }
+          ]
+        },
+        "lowShelf": {
+          "description": "LowShelf raises or lowers everything below its frequency (sound.LowShelf).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilterEffect"
+            }
+          ]
+        },
+        "highShelf": {
+          "description": "HighShelf raises or lowers everything above its frequency (sound.HighShelf).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/GainFilterEffect"
+            }
+          ]
+        },
+        "eq": {
+          "description": "EQ shapes several peaking bands in order (sound.EQ).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/EQEffect"
+            }
+          ]
+        },
+        "compressor": {
+          "description": "Compressor compresses levels above its threshold (sound.Compressor).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CompressorEffect"
+            }
+          ]
+        },
+        "limiter": {
+          "description": "Limiter clips every sample to its ceiling (sound.Limiter).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/LimiterEffect"
+            }
+          ]
+        },
+        "distortion": {
+          "description": "Distortion shapes a driven signal (sound.Distortion).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/DistortionEffect"
+            }
+          ]
+        },
+        "chorus": {
+          "description": "Chorus adds a modulated delay copy (sound.Chorus).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ChorusEffect"
+            }
+          ]
+        },
+        "phaser": {
+          "description": "Phaser sweeps all-pass stages with feedback (sound.Phaser).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PhaserEffect"
+            }
+          ]
+        },
+        "pitchShift": {
+          "description": "PitchShift retunes by semitones without changing duration (sound.PitchShift).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PitchShiftEffect"
+            }
+          ]
+        },
+        "panner": {
+          "description": "Panner moves a stereo signal between channels (sound.Panner).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/PannerEffect"
+            }
+          ]
+        },
+        "stereoWidth": {
+          "description": "StereoWidth narrows or widens a stereo signal (sound.StereoWidth).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StereoWidthEffect"
+            }
+          ]
+        },
+        "custom": {
+          "description": "Custom is a plugin-registered bus effect built through sound.RegisterEffect.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CustomEffect"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ChorusEffect": {
+      "description": "ChorusEffect is a modulated-delay chorus.",
+      "type": "object",
+      "properties": {
+        "rateHz": {
+          "description": "RateHz is the sweep rate; it must be positive.",
+          "type": "number"
+        },
+        "depthMs": {
+          "description": "DepthMs is the sweep depth around 20ms in milliseconds.",
+          "type": "number"
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ClipKey": {
+      "description": "ClipKey starts a clip on a target at a time on the Animation's timeline; an empty target is the animated object itself.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is where the clip starts, from 0 to the clip's Length.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "target": {
+          "description": "Target names the object that plays the clip; empty is the animated object itself.",
+          "type": "string"
+        },
+        "clip": {
+          "description": "Clip is the project-relative path of the animation resource to start.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CompressorEffect": {
+      "description": "CompressorEffect is a feed-forward peak compressor.",
+      "type": "object",
+      "properties": {
+        "thresholdDb": {
+          "description": "ThresholdDB is the level above which the compressor acts.",
+          "type": "number"
+        },
+        "ratio": {
+          "description": "Ratio is how much the level above the threshold is compressed; it must be above 1.",
+          "type": "number"
+        },
+        "attackMs": {
+          "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+          "type": "number"
+        },
+        "releaseMs": {
+          "description": "AttackMs and ReleaseMs are the envelope times in milliseconds; 0 reacts at once.",
+          "type": "number"
+        },
+        "sidechain": {
+          "description": "Sidechain optionally names another bus in this layout whose level keys the compressor.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CustomEffect": {
+      "description": "CustomEffect configures a plugin-registered sound.BusEffect by its namespaced type and parameters.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type is the namespaced effect name registered with sound.RegisterEffect, such as \"dynakit.compressor\".",
+          "type": "string"
+        },
+        "params": {
+          "description": "Params holds effect-specific parameters passed to the registered sound.EffectFactory.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "DelayEffect": {
+      "description": "DelayEffect is a feedback delay line.",
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "description": "Seconds is the echo spacing; it must be positive.",
+          "type": "number"
+        },
+        "feedback": {
+          "description": "Feedback is how much of each echo feeds the next, from 0 to 0.99.",
+          "type": "number"
+        },
+        "wet": {
+          "description": "Wet is the dry/wet mix from 0 to 1.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DepthSettings": {
+      "description": "DepthSettings controls depth testing and writes.",
+      "type": "object",
+      "properties": {
+        "write": {
+          "description": "Write is auto, on or off; empty is auto.",
+          "type": "string"
+        },
+        "test": {
+          "description": "Test turns depth testing on or off; nil is on.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DistortionEffect": {
+      "description": "DistortionEffect drives a signal and shapes it with a transfer curve.",
+      "type": "object",
+      "properties": {
+        "shape": {
+          "description": "Shape is clip, tanh or fold.",
+          "type": "string"
+        },
+        "driveDb": {
+          "description": "DriveDB is how much the signal is driven before shaping, in dB.",
+          "type": "number"
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EQBandEffect": {
+      "description": "EQBandEffect is one band of EQ.",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center or shelf corner in hertz; it must be positive.",
+          "type": "number"
+        },
+        "gainDb": {
+          "description": "GainDB is the boost or cut in dB.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the band's resonance; 0 is Butterworth (1/sqrt(2)).",
+          "type": "number"
+        },
+        "kind": {
+          "description": "Kind selects the band shape: peaking (default when empty), lowShelf or highShelf.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EQEffect": {
+      "description": "EQEffect is the peaking bands EQ applies in order.",
+      "type": "object",
+      "properties": {
+        "bands": {
+          "description": "Bands are the peaking bands, each with a center frequency, a gain and an optional resonance.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EQBandEffect"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Event": {
+      "description": "Event is one named cue on an Animation's timeline.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is where the event sits, from 0 to the clip's Length; events must be in non-decreasing Time order.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "name": {
+          "description": "Name says what happens, such as \"footstep\"; it must not be empty.",
+          "type": "string"
+        },
+        "args": {
+          "description": "Args are named scalar values (strings, numbers or booleans) passed with the event to gameplay callbacks.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "FilterEffect": {
+      "description": "FilterEffect is a low-pass or high-pass biquad filter.",
+      "type": "object",
+      "properties": {
+        "cutoffHz": {
+          "description": "CutoffHz is the cutoff frequency in hertz; it must be positive.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FrameKey": {
+      "description": "FrameKey is one discrete sprite frame key on an animation Track, holding an atlas frame name from Time until the next key without interpolation.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is where the frame starts, from 0 to the clip's Length; frame keys must be in strictly increasing Time order.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "frame": {
+          "description": "Frame is the atlas frame name shown from Time until the next key; it must not be empty.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GainEffect": {
+      "description": "GainEffect scales every sample by Factor.",
+      "type": "object",
+      "properties": {
+        "factor": {
+          "description": "Factor is the scale; it must be finite and non-negative.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GainFilterEffect": {
+      "description": "GainFilterEffect is a peaking or shelf filter around Hz with GainDB.",
+      "type": "object",
+      "properties": {
+        "hz": {
+          "description": "Hz is the band center in hertz for a peaking filter, or the shelf corner; it must be positive.",
+          "type": "number"
+        },
+        "gainDb": {
+          "description": "GainDB is the boost or cut in dB.",
+          "type": "number"
+        },
+        "q": {
+          "description": "Q is the filter's resonance; 0 is Butterworth (1/sqrt(2)).",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GradientStop": {
+      "description": "GradientStop is one color of a Gradient.",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "description": "Offset is where the color sits, from 0 to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "color": {
+          "description": "Color is a CSS color parsed with core.ParseColor.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Key": {
+      "description": "Key is one keyed value on a Curve or a numeric animation Track.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is where the key sits; keys must be in strictly increasing Time order.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "value": {
+          "description": "Value is the value at Time.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "interp": {
+          "description": "Interp is how the value moves from this key to the next; empty is InterpLinear.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LimiterEffect": {
+      "description": "LimiterEffect limits every sample to its ceiling; when ReleaseMs is positive it runs as a lookahead true-peak limiter.",
+      "type": "object",
+      "properties": {
+        "ceilingDb": {
+          "description": "CeilingDB is the loudest level a sample may reach.",
+          "type": "number"
+        },
+        "releaseMs": {
+          "description": "ReleaseMs is the lookahead limiter's release time in milliseconds; 0 uses a sample clipper.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MusicClip": {
+      "description": "MusicClip is one named section of a piece of music: one source file or several stems played together, whether it loops, and the clip that follows it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MusicPlaylist": {
+      "description": "MusicPlaylist plays the clips in an order, cross-fading between them, with Seed fixing a shuffled order.",
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "string"
+        },
+        "crossfade": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
+        }
+      },
+      "additionalProperties": false
+    },
+    "MusicTransition": {
+      "description": "MusicTransition moves from clip From to clip To at the next point At names, such as a beat or a bar, fading the old clip out and the new one in over the given seconds, optionally through the clip Via.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "fadeOut": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "fadeIn": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PannerEffect": {
+      "description": "PannerEffect moves a stereo signal between the channels.",
+      "type": "object",
+      "properties": {
+        "pan": {
+          "description": "Pan is -1 for the left channel, 0 for equal power and 1 for the right.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PhaserEffect": {
+      "description": "PhaserEffect sweeps four all-pass stages.",
+      "type": "object",
+      "properties": {
+        "rateHz": {
+          "description": "RateHz is the sweep rate; it must be positive.",
+          "type": "number"
+        },
+        "mix": {
+          "description": "Mix is the dry/wet mix from 0 to 1.",
+          "type": "number"
+        },
+        "feedback": {
+          "description": "Feedback feeds the wet output back, from 0 to 0.9.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "PitchShiftEffect": {
+      "description": "PitchShiftEffect retunes a signal by Semitones without changing its duration.",
+      "type": "object",
+      "properties": {
+        "semitones": {
+          "description": "Semitones is the shift from -48 to 48.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ReverbEffect": {
+      "description": "ReverbEffect is a comb and allpass room reverb.",
+      "type": "object",
+      "properties": {
+        "roomSize": {
+          "description": "RoomSize, Damping and Wet are each from 0 to 1.",
+          "type": "number"
+        },
+        "damping": {
+          "description": "RoomSize, Damping and Wet are each from 0 to 1.",
+          "type": "number"
+        },
+        "wet": {
+          "description": "RoomSize, Damping and Wet are each from 0 to 1.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ShaderParams": {
+      "description": "ShaderParams holds typed values passed to a custom material shader. Maps are keyed by the shader uniform name, and a name is used by one map only.",
+      "type": "object",
+      "properties": {
+        "float": {
+          "description": "Scalars holds float uniforms.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "vec2": {
+          "description": "Vec2 holds vec2 uniforms.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          }
+        },
+        "vec3": {
+          "description": "Vec3 holds vec3 uniforms.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          }
+        },
+        "vec4": {
+          "description": "Vec4 holds vec4 uniforms.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": -3.4028234663852886e+38,
+              "maximum": 3.4028234663852886e+38
+            }
+          }
+        },
+        "color": {
+          "description": "Colors holds color uniforms as CSS colors parsed with core.ParseColor.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "texture": {
+          "description": "Textures holds texture uniforms as slash-separated image paths relative to the project root.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SoundCaption": {
+      "description": "SoundCaption describes an optional accessibility caption attached to a sound resource. Key is an l10n string table key (or literal fallback label), Kind classifies the cue (\"sfx\", \"important\", \"music\", or \"chatter\"; empty defaults to \"sfx\"), and MinInterval debounces rapid repeats (such as \"250ms\").",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "minInterval": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SoundCone": {
+      "description": "SoundCone describes the full inner and outer cone angles in radians.",
+      "type": "object",
+      "properties": {
+        "inner": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "outer": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "outerGain": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "SoundKey": {
+      "description": "SoundKey plays a sound at a time on an Animation's timeline.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is where the sound starts, from 0 to the clip's Length.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "sound": {
+          "description": "Sound is the project-relative path of the sound resource to play.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SoundSpatial": {
+      "description": "SoundSpatial describes optional distance attenuation, distance low-pass cutoff, and a directional cone.",
+      "type": "object",
+      "properties": {
+        "near": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "far": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rolloff": {
+          "type": "string"
+        },
+        "farCutoffHz": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "cone": {
+          "$ref": "#/definitions/SoundCone"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SoundVariant": {
+      "description": "SoundVariant is one source clip and its relative selection weight.",
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "StereoWidthEffect": {
+      "description": "StereoWidthEffect narrows or widens a stereo signal.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width is 0 for mono, 1 unchanged and wider above 1.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleBorder": {
+      "description": "StyleBorder is a StyleBox's border stroke.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width is the stroke width in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "color": {
+          "description": "Color is the stroke's CSS color.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleBox": {
+      "description": "StyleBox describes a named flat, image or line widget frame.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is flat, image or line.",
+          "type": "string"
+        },
+        "fill": {
+          "description": "Fill is the frame's CSS fill color.",
+          "type": "string"
+        },
+        "border": {
+          "description": "Border is the frame's border stroke.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StyleBorder"
+            }
+          ]
+        },
+        "radius": {
+          "description": "Radius is the corner radius in points.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "image": {
+          "description": "Image is the project-relative path of the image an image frame draws; only an image frame sets it, and it must.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextOffset": {
+      "description": "TextOffset is a 2D offset in points, such as a text drop shadow offset.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "TextureMap": {
+      "description": "TextureMap names an optional image map and its scalar control.",
+      "type": "object",
+      "properties": {
+        "texture": {
+          "description": "Texture is the slash-separated path to the map's image, relative to the project root.",
+          "type": "string"
+        },
+        "scale": {
+          "description": "Scale scales a normal map's effect, 0 or more; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "strength": {
+          "description": "Strength scales an emission map's output, 0 or more; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeColors": {
+      "description": "ThemeColors holds a Theme's colors, one per gameui.Theme color field; an empty one keeps the base theme's.",
+      "type": "object",
+      "properties": {
+        "panelBackground": {
+          "type": "string"
+        },
+        "panelBorder": {
+          "type": "string"
+        },
+        "background": {
+          "type": "string"
+        },
+        "hover": {
+          "type": "string"
+        },
+        "active": {
+          "type": "string"
+        },
+        "focusedBorder": {
+          "type": "string"
+        },
+        "disabled": {
+          "type": "string"
+        },
+        "border": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "disabledText": {
+          "type": "string"
+        },
+        "mutedText": {
+          "type": "string"
+        },
+        "accent": {
+          "type": "string"
+        },
+        "accentHover": {
+          "type": "string"
+        },
+        "accentActive": {
+          "type": "string"
+        },
+        "track": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeFont": {
+      "description": "ThemeFont is a Theme's default font; an empty or zero field keeps the base theme's.",
+      "type": "object",
+      "properties": {
+        "family": {
+          "description": "Family is a font family name.",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size is the font size in points; 0 keeps the base theme's.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "weight": {
+          "description": "Weight is \"light\", \"normal\", \"medium\", \"semibold\" or \"bold\".",
+          "type": "string"
+        },
+        "italic": {
+          "description": "Italic sets the italic style when true; nil keeps the base theme's.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeVariation": {
+      "description": "ThemeVariation is a named style derived from the widget style Base, overriding its normal properties and its font.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "Base names the widget type whose style the variation starts from.",
+          "type": "string"
+        },
+        "normal": {
+          "description": "Normal overrides properties of the base style's normal state.",
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "font": {
+          "description": "Font overrides the base style's font.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThemeFont"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToonSettings": {
+      "description": "ToonSettings contains the optional toon shading controls.",
+      "type": "object",
+      "properties": {
+        "bands": {
+          "description": "Bands is the number of lighting bands, 0 or more; 0 is unset.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rim": {
+          "description": "Rim is the rim light amount from 0 to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "Track": {
+      "description": "Track keys one property of one target over an Animation's length: numeric values in Keys or discrete sprite frames in Frames.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "description": "Target names the object the track drives, such as the ID of an object in a scene (animclip binds it that way); empty is the object the clip plays on.",
+          "type": "string"
+        },
+        "property": {
+          "description": "Property names the property, such as \"x\", \"rotation\", \"alpha\" or \"sprite.frame\".",
+          "type": "string"
+        },
+        "keys": {
+          "description": "Keys are the track's numeric keys, with times from 0 to the clip's Length. A track sets either Keys or Frames, not both.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Key"
+          }
+        },
+        "frames": {
+          "description": "Frames are the track's discrete sprite frame keys, with times from 0 to the clip's Length, stepping without interpolation. A track sets either Keys or Frames, not both.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FrameKey"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "UVSettings": {
+      "description": "UVSettings controls texture coordinate scale, offset and triplanar sampling.",
+      "type": "object",
+      "properties": {
+        "scale": {
+          "description": "Scale multiplies texture coordinates; [0, 0] is unset.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "offset": {
+          "description": "Offset is added to texture coordinates after Scale.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "triplanar": {
+          "description": "Triplanar projects textures along the three world axes instead of reading texture coordinates.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WidgetStyle": {
+      "description": "WidgetStyle overrides a widget's style properties in its normal, hovered, pressed and disabled states, and its font.",
+      "type": "object",
+      "properties": {
+        "normal": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "hover": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "pressed": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "disabled": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "font": {
+          "$ref": "#/definitions/ThemeFont"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

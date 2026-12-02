@@ -1,0 +1,462 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/skeletal.v1.json",
+  "title": "NSGo game skeletal rig (version 1)",
+  "description": "rawSkeleton is a version 1 skeletal rig file: its bones, slots, skins and animations.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must be FormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "Name is the rig's name, if the file gave one.",
+      "type": "string"
+    },
+    "bones": {
+      "description": "Bones are the rig's bones in bind pose.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/rawBone"
+      }
+    },
+    "slots": {
+      "description": "Slots are the rig's slots in draw order, back to front.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/rawSlot"
+      }
+    },
+    "skins": {
+      "description": "Skins maps each skin's name to the attachments it places on slots.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/definitions/rawAttach"
+        }
+      }
+    },
+    "animations": {
+      "description": "Animations maps each animation's name to its timelines.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/rawAnimation"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "rawAlphaKeyframe": {
+      "description": "rawAlphaKeyframe is a slot opacity keyframe.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is the keyframe's time in seconds, from 0 to the animation's duration.",
+          "type": "number"
+        },
+        "value": {
+          "description": "Value is the slot's opacity from 0 (transparent) to 1 (opaque).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "curve": {
+          "description": "Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.",
+          "type": "string"
+        },
+        "bezier": {
+          "description": "Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "required": [
+        "time",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "rawAnimation": {
+      "description": "rawAnimation holds the bone and slot timelines of one named motion.",
+      "type": "object",
+      "properties": {
+        "duration": {
+          "description": "Duration is the length of one pass of the animation in seconds.",
+          "type": "number"
+        },
+        "loop": {
+          "description": "Loop is the file's default looping preference for this animation.",
+          "type": "boolean"
+        },
+        "bones": {
+          "description": "Bones maps bone names to their transform timelines.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/rawBoneTimeline"
+          }
+        },
+        "slots": {
+          "description": "Slots maps slot names to their attachment and alpha timelines.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/rawSlotTimeline"
+          }
+        },
+        "events": {
+          "description": "Events are the animation's event markers, in non-decreasing time order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rawEvent"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "rawAttach": {
+      "description": "rawAttach places one atlas frame on a slot, relative to the slot's bone.",
+      "type": "object",
+      "properties": {
+        "frame": {
+          "description": "Frame is the atlas frame name to draw; empty hides the slot.",
+          "type": "string"
+        },
+        "x": {
+          "description": "X and Y are the attachment's offset in its bone's local space.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the attachment's offset on the second axis; X is the first.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation is the attachment's local rotation in radians, clockwise on the screen.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scaleX": {
+          "description": "ScaleX is the attachment's local scale on the first axis; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scaleY": {
+          "description": "ScaleY is the attachment's local scale on the second axis; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "originX": {
+          "description": "OriginX and OriginY are the pivot point of the untrimmed atlas frame, matching sprite.Sprite.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "originY": {
+          "description": "OriginY is the pivot point's second coordinate; OriginX is the first.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "frame"
+      ],
+      "additionalProperties": false
+    },
+    "rawAttachKeyframe": {
+      "description": "rawAttachKeyframe swaps a slot's atlas frame at Time; an empty Frame hides the slot.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is when the frame changes in seconds, from 0 to the animation's duration.",
+          "type": "number"
+        },
+        "frame": {
+          "description": "Frame is the atlas frame name to draw; empty hides the slot.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "time",
+        "frame"
+      ],
+      "additionalProperties": false
+    },
+    "rawBone": {
+      "description": "rawBone is one bone's bind pose relative to its parent.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the bone in the skeleton.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Parent is the parent bone's name, or empty for a root bone.",
+          "type": "string"
+        },
+        "x": {
+          "description": "X and Y are the bone's bind-pose offset in its parent's space.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the bone's bind-pose offset on the second axis; X is the first.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation is the bone's bind-pose rotation in radians, clockwise on the screen.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scaleX": {
+          "description": "ScaleX is the bone's bind-pose scale on the first axis; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scaleY": {
+          "description": "ScaleY is the bone's bind-pose scale on the second axis; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "length": {
+          "description": "Length is an optional bone length for editors and debug overlays.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "rawBoneTimeline": {
+      "description": "rawBoneTimeline holds the optional transform tracks for one bone, applied relative to its bind pose: translate and rotate add; scale multiplies.",
+      "type": "object",
+      "properties": {
+        "translate": {
+          "description": "Translate moves the bone from its bind pose.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rawVec2Keyframe"
+          }
+        },
+        "rotate": {
+          "description": "Rotate turns the bone from its bind pose, in radians.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rawRotateKeyframe"
+          }
+        },
+        "scale": {
+          "description": "Scale multiplies the bone's bind-pose scale.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rawScaleKeyframe"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "rawEvent": {
+      "description": "rawEvent marks a moment in an animation at which Skeleton.OnEvent is called.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is when the event fires in seconds, from 0 to the animation's duration.",
+          "type": "number"
+        },
+        "name": {
+          "description": "Name is passed to Skeleton.OnEvent; it must not be empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "time",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "rawRotateKeyframe": {
+      "description": "rawRotateKeyframe is a rotation keyframe, in radians.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is the keyframe's time in seconds, from 0 to the animation's duration.",
+          "type": "number"
+        },
+        "angle": {
+          "description": "Angle is the bone's rotation at this keyframe, in radians clockwise on the screen.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "curve": {
+          "description": "Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.",
+          "type": "string"
+        },
+        "bezier": {
+          "description": "Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "required": [
+        "time",
+        "angle"
+      ],
+      "additionalProperties": false
+    },
+    "rawScaleKeyframe": {
+      "description": "rawScaleKeyframe is a two-component scale keyframe.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is the keyframe's time in seconds, from 0 to the animation's duration.",
+          "type": "number"
+        },
+        "x": {
+          "description": "X is the scale on the first axis; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the scale on the second axis; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "curve": {
+          "description": "Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.",
+          "type": "string"
+        },
+        "bezier": {
+          "description": "Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "rawSlot": {
+      "description": "rawSlot is one draw slot attached to a bone.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the slot in the skeleton.",
+          "type": "string"
+        },
+        "bone": {
+          "description": "Bone is the name of the bone whose transform the slot follows.",
+          "type": "string"
+        },
+        "attachment": {
+          "description": "Attachment is an optional default atlas frame name when no skin supplies one.",
+          "type": "string"
+        },
+        "alpha": {
+          "description": "Alpha is the slot's bind-pose opacity in [0, 1]; nil is 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "required": [
+        "name",
+        "bone"
+      ],
+      "additionalProperties": false
+    },
+    "rawSlotTimeline": {
+      "description": "rawSlotTimeline holds the optional attachment and opacity tracks for one slot.",
+      "type": "object",
+      "properties": {
+        "attachment": {
+          "description": "Attachment swaps the slot's atlas frame.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rawAttachKeyframe"
+          }
+        },
+        "alpha": {
+          "description": "Alpha changes the slot's opacity.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rawAlphaKeyframe"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "rawVec2Keyframe": {
+      "description": "rawVec2Keyframe is a two-component keyframe, used by translation and scale tracks.",
+      "type": "object",
+      "properties": {
+        "time": {
+          "description": "Time is the keyframe's time in seconds, from 0 to the animation's duration.",
+          "type": "number"
+        },
+        "x": {
+          "description": "X and Y are the keyframe's value on each axis.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "y": {
+          "description": "Y is the keyframe's value on the second axis; X is the first.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "curve": {
+          "description": "Curve is how the value interpolates to the next keyframe: linear, stepped or bezier; empty is linear.",
+          "type": "string"
+        },
+        "bezier": {
+          "description": "Bezier holds the cubic Bezier control points cx1, cy1, cx2, cy2 when curve is bezier.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        }
+      },
+      "required": [
+        "time",
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

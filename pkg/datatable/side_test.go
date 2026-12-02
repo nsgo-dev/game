@@ -162,7 +162,7 @@ func TestMarshalYAMLSideAndReloadWithFullRowType(t *testing.T) {
 		t.Fatalf("MarshalYAMLSide(Client) not deterministic:\n%s\n---\n%s", client1, client2)
 	}
 
-	const wantClient = "version: 1\nrows:\n" +
+	const wantClient = datatable.SchemaComment + "\n" + "version: 1\nrows:\n" +
 		"  - id: d1\n    item: sword\n    note: Rare blade\n    label: Epic\n" +
 		"  - id: d2\n    item: potion\n    note: Restores HP\n    label: Common\n"
 	if string(client1) != wantClient {
@@ -197,7 +197,7 @@ func TestMarshalYAMLSideAndReloadWithFullRowType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalYAMLSide(Server): %v", err)
 	}
-	const wantServer = "version: 1\nrows:\n" +
+	const wantServer = datatable.SchemaComment + "\n" + "version: 1\nrows:\n" +
 		"  - id: d1\n    item: sword\n    weight: 0.15\n    secret_tag: anti_cheat_tier_1\n" +
 		"  - id: d2\n    item: potion\n    weight: 0.85\n    secret_tag: common_bucket\n"
 	if string(serverBytes) != wantServer {
@@ -235,7 +235,7 @@ func TestMarshalYAMLSideAndReloadWithFullRowType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalYAMLSide(serverOnly, Client): %v", err)
 	}
-	if want := "version: 1\nrows:\n  - {}\n"; string(emptyClient) != want {
+	if want := datatable.SchemaComment + "\n" + "version: 1\nrows:\n  - {}\n"; string(emptyClient) != want {
 		t.Fatalf("serverOnly Client =\n%s\nwant:\n%s", emptyClient, want)
 	}
 }
@@ -279,7 +279,7 @@ rows:
 		t.Fatalf("Document.MarshalSide not deterministic:\n%s\n---\n%s", clientBytes1, clientBytes2)
 	}
 
-	const wantClient = "version: 1\nrows:\n" +
+	const wantClient = datatable.SchemaComment + "\n" + "version: 1\nrows:\n" +
 		"  - id: d1\n    item: sword\n    note: Rare blade\n" +
 		"  - id: d2\n    item: potion\n    note: Restores HP\n    label: Common\n"
 	if string(clientBytes1) != wantClient {

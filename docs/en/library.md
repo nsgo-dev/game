@@ -60,7 +60,7 @@ packs:
   - name: dungeon-tiles
     kind: asset
     packVersion: 1.0.0
-    sha256: 69d89c016fc8eaf19a83ea7bf3f14800fc4b6fff1384cd4d9f2db29f6e5ab177
+    sha256: aaa9271d22c54e124f688fba0a77ca40c277f590af2d2d539ad5a58e3cca1493
     dir: packs/dungeon-tiles
     files:
       - pack.yaml
@@ -95,7 +95,7 @@ packs:
     tags: [2d, tiles, dungeon, pixel-art]
     license: CC0-1.0
     source: packs/dungeon-tiles
-    sha256: 69d89c016fc8eaf19a83ea7bf3f14800fc4b6fff1384cd4d9f2db29f6e5ab177
+    sha256: aaa9271d22c54e124f688fba0a77ca40c277f590af2d2d539ad5a58e3cca1493
 ```
 
 | Field | What it holds |

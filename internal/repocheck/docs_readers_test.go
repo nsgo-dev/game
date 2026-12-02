@@ -53,6 +53,7 @@ var docsNonReaders = map[string]string{
 	"tools/agenteval/agenteval_test.go":            "fixture tasks, and the tasks' context_docs, which TestAgentEvalContextDocsExist checks",
 	"tools/agenteval/compare_test.go":              "a criterion named docs",
 	"tools/apidiffcheck/main_test.go":              "writes CHANGELOG.md and changelog.d fragments in a temporary directory",
+	"tools/gameschema/main_test.go":                "reads only formattest.DocPages, which internal/ciscope classifies as full, to validate their YAML examples against the generated schemas",
 	"tools/changelog/main_test.go":                 "reads CHANGELOG.md, which internal/ciscope classifies as full, and writes changelog.d fragments in a temporary directory",
 }
 

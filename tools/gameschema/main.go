@@ -21,15 +21,18 @@ import (
 	"github.com/nsgo-dev/game/pkg/animclip"
 	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/cutscene"
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/flow"
 	pluginmanifest "github.com/nsgo-dev/game/pkg/gameplugin/manifest"
 	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
@@ -39,10 +42,18 @@ import (
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
 	"github.com/nsgo-dev/game/pkg/progression"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/rhythm"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/skeletal"
 	"github.com/nsgo-dev/game/pkg/spawn"
+	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/game/pkg/tags"
 	"github.com/nsgo-dev/game/pkg/tilemap"
+	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
+	"github.com/nsgo-dev/game/pkg/tooling/library"
 	"github.com/nsgo-dev/game/pkg/tooling/playtest"
 	"github.com/nsgo-dev/game/pkg/tooling/templatemeta"
 	"github.com/nsgo-dev/game/pkg/voxel"
@@ -61,8 +72,10 @@ type format struct {
 	// url is where the schema is published; its last element is the schema's file name.
 	url   string
 	title string
-	// typ is the Go type a loader decodes the format into.
+	// typ is the Go type a loader decodes the format into; nil when build makes the schema instead, as for a format a loader reads in several shapes or from unexported wire types.
 	typ reflect.Type
+	// build makes the schema of a format typ cannot reflect, given the options the tool fills from the format and its package's doc comments. It is nil for a format typ describes.
+	build func(jsonschema.Options) (*jsonschema.Schema, error)
 	// pkg is the directory of typ's package relative to the repository root, whose doc comments describe the schema's fields.
 	pkg string
 	// version, when non-zero, is the only value the schema allows for the root's version property.
@@ -379,6 +392,121 @@ var formats = []format{
 		types:   durationStringTypes,
 	},
 	{
+		url:     modding.WorkshopSchemaURL,
+		title:   "NSGo game Steam Workshop metadata (version 1)",
+		typ:     reflect.TypeFor[modding.WorkshopMetadata](),
+		pkg:     "modding",
+		version: modding.WorkshopMetadataVersion,
+	},
+	{
+		url:     hotreload.MaterialSchemaURL,
+		title:   "NSGo game shader material (version 1)",
+		typ:     reflect.TypeFor[hotreload.MaterialDef](),
+		pkg:     "tooling/hotreload",
+		version: hotreload.MaterialVersion,
+	},
+	{
+		url:   resource.SchemaURL,
+		title: "NSGo game resource (version 1)",
+		build: resource.Schema,
+		pkg:   "resource",
+	},
+	{
+		url:     skeletal.SchemaURL,
+		title:   "NSGo game skeletal rig (version 1)",
+		build:   skeletal.Schema,
+		pkg:     "skeletal",
+		version: skeletal.FormatVersion,
+	},
+	{
+		url:     library.SchemaURL,
+		title:   "NSGo game library pack manifest (version 1)",
+		typ:     reflect.TypeFor[library.Manifest](),
+		pkg:     "tooling/library",
+		version: library.ManifestVersion,
+	},
+	{
+		url:     library.IndexSchemaURL,
+		title:   "NSGo game library index (version 1)",
+		typ:     reflect.TypeFor[library.Index](),
+		pkg:     "tooling/library",
+		version: library.IndexVersion,
+	},
+	{
+		url:   datatable.SchemaURL,
+		title: "NSGo game data table (version 1)",
+		build: datatable.EnvelopeSchema,
+		pkg:   "datatable",
+	},
+	{
+		url:   stats.SchemaURLV1,
+		title: "NSGo game stats file (version 1)",
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			return stats.SchemaForVersion(stats.MinVersion, opts)
+		},
+		pkg:     "stats",
+		version: stats.MinVersion,
+	},
+	{
+		url:   stats.SchemaURLV2,
+		title: "NSGo game stats file (version 2)",
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			return stats.SchemaForVersion(stats.CurrentVersion, opts)
+		},
+		pkg:     "stats",
+		version: stats.CurrentVersion,
+		types:   statsV2Types,
+	},
+	{
+		url:   inventory.SchemaURLV1,
+		title: "NSGo game item catalog (version 1)",
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			return inventory.SchemaForVersion(inventory.MinVersion, opts)
+		},
+		pkg: "inventory",
+	},
+	{
+		url:   inventory.SchemaURLV2,
+		title: "NSGo game item catalog (version 2)",
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			return inventory.SchemaForVersion(inventory.CurrentVersion, opts)
+		},
+		pkg: "inventory",
+	},
+	{
+		url:   quest.SchemaURL,
+		title: "NSGo game quest book (version 1)",
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			return quest.Schema(quest.MinVersion, opts)
+		},
+		pkg:     "quest",
+		version: quest.MinVersion,
+	},
+	{
+		url:   quest.SchemaURLV2,
+		title: "NSGo game quest book (version 2)",
+		build: func(opts jsonschema.Options) (*jsonschema.Schema, error) {
+			return quest.Schema(quest.FormatVersion, opts)
+		},
+		pkg:     "quest",
+		version: quest.FormatVersion,
+	},
+	{
+		url:     loot.SchemaURL,
+		title:   "NSGo game loot tables (version 1)",
+		typ:     reflect.TypeFor[loot.Document](),
+		pkg:     "loot",
+		version: loot.CurrentVersion,
+		types:   lootSchemaTypes,
+	},
+	{
+		url:     rhythm.SchemaURL,
+		title:   "NSGo game beat map (version 1)",
+		typ:     reflect.TypeFor[rhythm.BeatMap](),
+		pkg:     "rhythm",
+		version: rhythm.BeatMapVersion,
+	},
+	{
 		url:     editor.SettingsSchemaURL,
 		title:   "NSGo game editor settings (version 1)",
 		typ:     reflect.TypeFor[editor.EditorSettings](),
@@ -525,6 +653,56 @@ var formats = []format{
 	},
 }
 
+// lootSchemaTypes maps loot.Range to the two forms its loader reads: a single integer, or a mapping with both min and max.
+var lootSchemaTypes = map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[loot.Range](): {
+		Description: "An inclusive integer range [min, max], written as the integer min when min equals max and as a min/max mapping otherwise.",
+		OneOf: []*jsonschema.Schema{
+			{Types: []jsonschema.Type{jsonschema.TypeInteger}},
+			{
+				Types: []jsonschema.Type{jsonschema.TypeObject},
+				Properties: []jsonschema.Property{
+					{Name: "min", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}}},
+					{Name: "max", Schema: &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}}},
+				},
+				Required:             []string{"min", "max"},
+				AdditionalProperties: jsonschema.False(),
+			},
+		},
+	},
+}
+
+// statsV2Types describes tags.QueryDoc's authored form, which its YAML marshaler writes as a mapping of dotted tag names or nested queries; the reflector cannot see that method, so the schema refers to the QueryDoc definition generate adds.
+var statsV2Types = map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[tags.QueryDoc](): {Ref: "#/definitions/QueryDoc"},
+}
+
+// queryDocSchema returns the authored tag query shape: optional all, any and none lists whose entries are dotted tag names or nested queries.
+func queryDocSchema() *jsonschema.Schema {
+	terms := func() *jsonschema.Schema {
+		return &jsonschema.Schema{
+			Types: []jsonschema.Type{jsonschema.TypeArray},
+			Items: &jsonschema.Schema{
+				Description: "A dotted tag name, or a nested tag query.",
+				OneOf: []*jsonschema.Schema{
+					{Types: []jsonschema.Type{jsonschema.TypeString}},
+					{Ref: "#/definitions/QueryDoc"},
+				},
+			},
+		}
+	}
+	return &jsonschema.Schema{
+		Description: "QueryDoc is a tag query: every all term must match, at least one any term must match, and no none term may match.",
+		Types:       []jsonschema.Type{jsonschema.TypeObject},
+		Properties: []jsonschema.Property{
+			{Name: "all", Schema: terms()},
+			{Name: "any", Schema: terms()},
+			{Name: "none", Schema: terms()},
+		},
+		AdditionalProperties: jsonschema.False(),
+	}
+}
+
 // modManifestTypes maps modding.Capability (a Go bitmask) to its YAML sequence form of built-in and dotted host capability names.
 var modManifestTypes = map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[modding.Capability](): {
@@ -564,7 +742,18 @@ func generate(root string) ([]schemaFile, error) {
 		if types == nil {
 			types = durationTypes
 		}
-		s, err := jsonschema.Reflect(f.typ, jsonschema.Options{ID: f.url, Title: f.title, Docs: docs, FieldName: f.fieldName, Types: types})
+		opts := jsonschema.Options{ID: f.url, Title: f.title, Docs: docs, FieldName: f.fieldName, Types: types}
+		var s *jsonschema.Schema
+		switch {
+		case f.build != nil && f.typ != nil:
+			return nil, fmt.Errorf("%s: set either typ or build, not both", f.url)
+		case f.build != nil:
+			s, err = f.build(opts)
+		case f.typ != nil:
+			s, err = jsonschema.Reflect(f.typ, opts)
+		default:
+			return nil, fmt.Errorf("%s: set typ or build", f.url)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f.url, err)
 		}
@@ -764,6 +953,42 @@ func generate(root string) ([]schemaFile, error) {
 				if params := nodeDef.Property("params"); params != nil {
 					params.AdditionalProperties = btValSchema("")
 				}
+			}
+		}
+		if f.url == stats.SchemaURLV1 || f.url == stats.SchemaURLV2 {
+			if mod := s.Definitions["Modifier"]; mod != nil {
+				if op := mod.Property("op"); op != nil {
+					op.Enum = []any{string(stats.OpAdd), string(stats.OpMul), string(stats.OpOverride)}
+				}
+			}
+			effectDef := "Effect"
+			if f.url == stats.SchemaURLV1 {
+				effectDef = "v1Effect"
+			}
+			if effect := s.Definitions[effectDef]; effect != nil {
+				if kind := effect.Property("kind"); kind != nil {
+					kind.Enum = []any{string(stats.EffectInstant), string(stats.EffectTimed), string(stats.EffectInfinite)}
+				}
+			}
+			if f.url == stats.SchemaURLV2 {
+				if stacking := s.Definitions["Stacking"]; stacking != nil {
+					if by := stacking.Property("by"); by != nil {
+						by.Enum = []any{string(stats.StackByTarget), string(stats.StackBySource)}
+					}
+					if onReapply := stacking.Property("onReapply"); onReapply != nil {
+						onReapply.Enum = []any{string(stats.ReapplyRefresh), string(stats.ReapplyExtend), string(stats.ReapplyKeep), string(stats.ReapplySeparate)}
+					}
+					if period := stacking.Property("period"); period != nil {
+						period.Enum = []any{string(stats.PeriodKeep), string(stats.PeriodReset)}
+					}
+					if onExpire := stacking.Property("onExpire"); onExpire != nil {
+						onExpire.Enum = []any{string(stats.ExpireAll), string(stats.ExpireOne)}
+					}
+				}
+				if s.Definitions == nil {
+					s.Definitions = make(map[string]*jsonschema.Schema)
+				}
+				s.Definitions["QueryDoc"] = queryDocSchema()
 			}
 		}
 		if f.url == playtest.SchemaURL {

@@ -709,7 +709,8 @@ root:
 
 func TestGraphRoundTripDeterminism(t *testing.T) {
 	doc := buildHeroGraphDoc()
-	const raw = `type: animgraph
+	const raw = `# yaml-language-server: $schema=https://nsgo.games/schemas/resource.v1.json
+type: animgraph
 version: 1
 name: Hero
 model: models/hero.glb

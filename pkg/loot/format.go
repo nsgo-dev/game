@@ -33,15 +33,15 @@ const (
 // Document is the root of a versioned YAML loot document.
 type Document struct {
 	// Version is the schema version; it must equal CurrentVersion (1).
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Tables are the document's tables. Their names are unique, and entries refer to them by name.
-	Tables []Table `yaml:"tables"`
+	Tables []Table `yaml:"tables" schema:"required"`
 }
 
 // Table is one named drop table.
 type Table struct {
 	// Name identifies the table to Roller.Roll and to entries of other tables.
-	Name string `yaml:"name"`
+	Name string `yaml:"name" schema:"required"`
 	// Rolls is how many weighted picks one roll of the table makes, drawn uniformly from the range; nil means exactly one. It must be nil when Entries is empty.
 	Rolls *Range `yaml:"rolls,omitempty"`
 	// Guaranteed entries drop every time the table is rolled, before its weighted picks. Their Weight must be 0 and they cannot be Nothing.
@@ -69,7 +69,7 @@ type Entry struct {
 // Pity is a rule that raises the chance of one entry of its table after a run of picks without it. Exactly one of Item and Table names the target entry, and at least one of GuaranteeAt and SoftFrom is set.
 type Pity struct {
 	// Name identifies the rule's miss counter in State; it is unique within its table.
-	Name string `yaml:"name"`
+	Name string `yaml:"name" schema:"required"`
 	// Item names the target entry by its Item.
 	Item string `yaml:"item,omitempty"`
 	// Table names the target entry by its Table.
@@ -198,12 +198,13 @@ func normalize(doc *Document) {
 	}
 }
 
-// Encode validates doc and writes it as deterministic 2-space YAML that Parse decodes to an equal Document.
+// Encode validates doc and writes it as deterministic 2-space YAML, SchemaComment on its first line, that Parse decodes to an equal Document.
 func Encode(doc *Document) ([]byte, error) {
 	if err := Validate(doc); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer
+	buf.WriteString(SchemaComment + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(doc); err != nil {

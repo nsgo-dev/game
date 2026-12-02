@@ -1,0 +1,121 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/material.v1.json",
+  "title": "NSGo game shader material (version 1)",
+  "description": "MaterialDef is the text YAML definition of a 3D shader material: its shader path(s), pipeline render state (blend, cull, front face, depth test/write), and typed parameters (scalars, vectors, CSS colors, and texture paths).\n\nFiles use version: 1, refuse unknown fields, and round-trip deterministically through ParseMaterial and EncodeMaterial.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal MaterialVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "name": {
+      "description": "Name is an optional human-readable display name.",
+      "type": "string"
+    },
+    "shader": {
+      "description": "Shader is a slash-separated relative path to a .wgsl or .kage shader file providing both vertex and fragment stages (unless overridden by VertexShader or FragmentShader).",
+      "type": "string"
+    },
+    "vertexShader": {
+      "description": "VertexShader overrides Shader for the vertex stage when split across files.",
+      "type": "string"
+    },
+    "fragmentShader": {
+      "description": "FragmentShader overrides Shader for the fragment stage when split across files.",
+      "type": "string"
+    },
+    "vertexEntry": {
+      "description": "VertexEntry names the @vertex entry point; empty defaults to \"vs_main\".",
+      "type": "string"
+    },
+    "fragmentEntry": {
+      "description": "FragmentEntry names the @fragment entry point; empty defaults to \"fs_main\" (or \"Fragment\" for .kage).",
+      "type": "string"
+    },
+    "blend": {
+      "description": "Blend selects color/alpha blending (\"opaque\", \"alpha\", \"premultiplied\", \"additive\", \"multiply\"); empty is \"opaque\".",
+      "type": "string"
+    },
+    "cull": {
+      "description": "Cull selects face culling (\"none\", \"front\", \"back\"); empty is \"back\".",
+      "type": "string"
+    },
+    "frontFace": {
+      "description": "FrontFace selects front-facing triangle winding (\"ccw\", \"cw\"); empty is \"ccw\".",
+      "type": "string"
+    },
+    "depthWrite": {
+      "description": "DepthWrite controls whether fragments write depth; nil defaults to true when a depth attachment is used.",
+      "type": "boolean"
+    },
+    "depthCompare": {
+      "description": "DepthCompare selects the depth comparison function (\"never\", \"less\", \"equal\", \"lessEqual\", \"greater\", \"notEqual\", \"greaterEqual\", \"always\"); empty is \"less\".",
+      "type": "string"
+    },
+    "scalars": {
+      "description": "Scalars holds named float32 material parameters (for example roughness, metallic, timeScale).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": -3.4028234663852886e+38,
+        "maximum": 3.4028234663852886e+38
+      }
+    },
+    "vec2": {
+      "description": "Vec2 holds named 2-component float32 parameters (for example uvScale, uvOffset).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      }
+    },
+    "vec3": {
+      "description": "Vec3 holds named 3-component float32 parameters (for example lightDir, rimColor).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      }
+    },
+    "vec4": {
+      "description": "Vec4 holds named 4-component float32 parameters (for example tint, params).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      }
+    },
+    "colors": {
+      "description": "Colors holds named CSS color parameters parsed with core.ParseColor (for example \"#ff8800\", \"rgb(10, 20, 30)\").",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "textures": {
+      "description": "Textures holds named slash-separated relative paths to texture images.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

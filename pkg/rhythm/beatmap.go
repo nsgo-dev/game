@@ -56,13 +56,13 @@ const (
 // A beat is the unit the tempo counts, so a tempo change can start between beats (beat: 62.5) while a meter change starts on a whole bar of the meter before it. Parse and Encode keep the fields in this order and round-trip a valid map unchanged; Timing turns it into times.
 type BeatMap struct {
 	// Version is the schema version; it must be BeatMapVersion.
-	Version int `yaml:"version"`
+	Version int `yaml:"version" schema:"required"`
 	// Title names the track for people reading the file; nothing uses it.
 	Title string `yaml:"title,omitempty"`
 	// OffsetMs is where beat 0 plays in the track, in milliseconds from its start; negative when the track starts after beat 0.
 	OffsetMs float64 `yaml:"offsetMs,omitempty"`
 	// Tempos are the tempo changes in beat order, the first at beat 0.
-	Tempos []Tempo `yaml:"tempos"`
+	Tempos []Tempo `yaml:"tempos" schema:"required"`
 	// Meters are the meter changes in beat order, the first at beat 0; none means 4 beats to a bar.
 	Meters []Meter `yaml:"meters,omitempty"`
 }
@@ -70,17 +70,17 @@ type BeatMap struct {
 // Tempo is a tempo change: from Beat on, BPM beats a minute.
 type Tempo struct {
 	// Beat is where the tempo starts, 0 or later and after the change before it.
-	Beat float64 `yaml:"beat"`
+	Beat float64 `yaml:"beat" schema:"required"`
 	// BPM is the beats a minute, from MinBPM to MaxBPM.
-	BPM float64 `yaml:"bpm"`
+	BPM float64 `yaml:"bpm" schema:"required"`
 }
 
 // Meter is a meter change: from Beat on, bars of BeatsPerBar beats.
 type Meter struct {
 	// Beat is where the first bar of the meter starts: a whole number of the previous meter's bars after the previous change.
-	Beat int `yaml:"beat"`
+	Beat int `yaml:"beat" schema:"required"`
 	// BeatsPerBar is the beats in each bar, 1 to MaxBeatsPerBar.
-	BeatsPerBar int `yaml:"beatsPerBar"`
+	BeatsPerBar int `yaml:"beatsPerBar" schema:"required"`
 }
 
 // ParseBeatMap decodes a YAML beat map and validates it. Unknown fields, a second YAML document, anchors and aliases, and a fraction where a whole number belongs are refused.
@@ -194,7 +194,7 @@ func refuseAliases(n *yaml.Node) error {
 	return nil
 }
 
-// EncodeBeatMap validates m and writes it as deterministic 2-space YAML that ParseBeatMap reads back to an equal map.
+// EncodeBeatMap validates m and writes it as deterministic 2-space YAML, SchemaComment on its first line, that ParseBeatMap reads back to an equal map.
 func EncodeBeatMap(m *BeatMap) ([]byte, error) {
 	if m == nil {
 		return nil, errors.New("rhythm: nil beat map")
@@ -202,12 +202,18 @@ func EncodeBeatMap(m *BeatMap) ([]byte, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
-	return encodeYAML(m)
+	return encodeYAMLWithComment(SchemaComment, m)
 }
 
 // encodeYAML writes v as 2-space YAML.
-func encodeYAML(v any) ([]byte, error) {
+func encodeYAML(v any) ([]byte, error) { return encodeYAMLWithComment("", v) }
+
+// encodeYAMLWithComment writes v as 2-space YAML, comment on the first line when it is not empty.
+func encodeYAMLWithComment(comment string, v any) ([]byte, error) {
 	var buf bytes.Buffer
+	if comment != "" {
+		buf.WriteString(comment + "\n")
+	}
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(yamlzero.Clean(v)); err != nil {
