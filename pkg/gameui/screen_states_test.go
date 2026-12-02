@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/gameui"
@@ -1385,4 +1386,121 @@ nodes:
 	})
 	app.Settle()
 	app.Screenshot("screen-states/after")
+}
+
+func TestCheckScreenNamedStatesOutsideSafeArea(t *testing.T) {
+	doc, err := gameui.ParseScreen([]byte(`version: 1
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: badge
+    type: label
+    anchor: top_left
+    offset: {x: 16, y: 12}
+    width: 120
+    height: 30
+    textKey: ui.badge
+    states:
+      mode:
+        default: normal
+        values:
+          normal: {}
+          pushed:
+            badge:
+              offset: {x: -40, y: 12}
+`))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	issues := gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+		Devices: []gameui.DeviceProfile{
+			{
+				Name:     "Phone",
+				Class:    gameui.DevicePhone,
+				Width:    844,
+				Height:   390,
+				SafeArea: core.Edges{Left: 44, Right: 44, Top: 0, Bottom: 21},
+			},
+		},
+	})
+	var safeIssues []gameui.ScreenIssue
+	for _, iss := range issues {
+		if iss.Code == gameui.IssueOutsideSafeArea {
+			safeIssues = append(safeIssues, iss)
+		}
+	}
+	if len(safeIssues) != 1 {
+		t.Fatalf("got %d outside_safe_area issues (%+v), want 1 (only in non-default state)", len(safeIssues), safeIssues)
+	}
+	if safeIssues[0].State != "badge.mode=pushed" {
+		t.Fatalf("State = %q, want %q", safeIssues[0].State, "badge.mode=pushed")
+	}
+	wantPath := []string{"nodes", "0", "states", "mode", "values", "pushed", "badge", "offset"}
+	if !slices.Equal(safeIssues[0].NodePath, wantPath) {
+		t.Fatalf("NodePath = %v, want %v", safeIssues[0].NodePath, wantPath)
+	}
+}
+
+func TestBuiltScreenStateOverridesOnScrollList(t *testing.T) {
+	doc, err := gameui.ParseScreen([]byte(`version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: mail_list
+    type: list
+    item: rows/mail_item.screen.yaml
+    width: 240
+    height: 180
+    background: "#111111"
+    states:
+      mode:
+        default: compact
+        values:
+          compact: {}
+          expanded:
+            mail_list:
+              width: 360
+              height: 280
+              background: "#223344"
+`))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+	fsys := fstest.MapFS{
+		"rows/mail_item.screen.yaml": &fstest.MapFile{
+			Data: []byte("version: 1\ndesignWidth: 200\ndesignHeight: 32\nnodes:\n  - id: title\n    type: label\n    textKey: row.title\n"),
+		},
+	}
+	resolved, err := gameui.ResolveScreen(doc, fsys)
+	if err != nil {
+		t.Fatalf("ResolveScreen: %v", err)
+	}
+	built, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+	sl, ok := built.Widget("mail_list").(*gameui.ScrollList)
+	if !ok {
+		t.Fatalf("mail_list widget = %T, want *gameui.ScrollList", built.Widget("mail_list"))
+	}
+	if sl.Width != 240 || sl.Height != 180 {
+		t.Fatalf("initial size = (%v, %v), want (240, 180)", sl.Width, sl.Height)
+	}
+	if err := built.SetState("mail_list", "mode", "expanded"); err != nil {
+		t.Fatalf("SetState expanded: %v", err)
+	}
+	if sl.Width != 360 || sl.Height != 280 {
+		t.Fatalf("expanded size = (%v, %v), want (360, 280)", sl.Width, sl.Height)
+	}
+	wantBG, _ := core.ParseColor("#223344")
+	if sl.Background != wantBG {
+		t.Fatalf("expanded background = %v, want %v", sl.Background, wantBG)
+	}
+	if err := built.SetState("mail_list", "mode", "compact"); err != nil {
+		t.Fatalf("SetState compact: %v", err)
+	}
+	wantBaseBG, _ := core.ParseColor("#111111")
+	if sl.Width != 240 || sl.Height != 180 || sl.Background != wantBaseBG {
+		t.Fatalf("reverted = (%v, %v, %v), want (240, 180, %v)", sl.Width, sl.Height, sl.Background, wantBaseBG)
+	}
 }

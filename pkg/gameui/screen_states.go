@@ -851,6 +851,8 @@ func applyWidgetBackground(rec *builtNodeRecord, col core.Color) {
 		w.Background = col
 	case *TextField:
 		w.Background = col
+	case *ScrollList:
+		w.Background = col
 	}
 }
 
@@ -927,6 +929,9 @@ func setWidgetSize(w Widget, width, height float32) {
 		v.Width = width
 		v.Height = height
 	case *TextField:
+		v.Width = width
+		v.Height = height
+	case *ScrollList:
 		v.Width = width
 		v.Height = height
 	}
