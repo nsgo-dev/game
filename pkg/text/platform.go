@@ -72,16 +72,20 @@ func DrawPlatform(d *core.Drawing, text string, x, y float32, style PlatformStyl
 
 	var ta core.TextAlign
 	drawX := x
+	maxW := style.MaxWidth
+	if !finite32(maxW) || maxW < 0 {
+		maxW = 0
+	}
 	switch style.Align {
 	case AlignCenter:
 		ta = core.TextAlignCenter
-		if style.MaxWidth > 0 {
-			drawX = x + style.MaxWidth/2
+		if maxW > 0 {
+			drawX = x + maxW/2
 		}
 	case AlignRight:
 		ta = core.TextAlignRight
-		if style.MaxWidth > 0 {
-			drawX = x + style.MaxWidth
+		if maxW > 0 {
+			drawX = x + maxW
 		}
 	default:
 		ta = core.TextAlignLeft

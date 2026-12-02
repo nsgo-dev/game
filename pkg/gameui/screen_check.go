@@ -492,7 +492,7 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 							}
 						}
 
-						if nodeWrap != text.WrapNone {
+						if nodeWrap != text.WrapNone || (nodeMaxLines > 0 && strings.ContainsAny(exp.text, "\r\n")) {
 							contentW := max(0, availW-padX)
 							measureLine := func(line string) float32 {
 								mw, _ := th.TextMeasurer(line, nodeFont)

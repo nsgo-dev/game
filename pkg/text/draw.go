@@ -479,6 +479,9 @@ func resolveAlpha(alpha float32) float32 {
 }
 
 func alignedX(x, lineWidth, maxWidth float32, align Align) float32 {
+	if !finite32(maxWidth) || maxWidth < 0 {
+		maxWidth = 0
+	}
 	switch align {
 	case AlignCenter:
 		if maxWidth > 0 {

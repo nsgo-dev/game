@@ -593,7 +593,12 @@ func (c *ScreenCanvas) measure(theme *Theme) core.Size {
 		if it.Widget == nil || it.Widget.spec().Hidden {
 			continue
 		}
-		pref := it.Widget.measure(theme)
+		var pref core.Size
+		if it.SizeMode != SizeFitText && it.FixedWidth > 0 {
+			pref = measureWidgetForWidth(it.Widget, it.FixedWidth, theme)
+		} else {
+			pref = it.Widget.measure(theme)
+		}
 		iw := float32(pref.Width)
 		ih := float32(pref.Height)
 		if it.SizeMode != SizeFitText && it.FixedWidth > 0 {
@@ -737,7 +742,12 @@ func (c *ScreenCanvas) layout(bounds core.Bounds, theme *Theme) {
 			it.Widget.layout(target, theme)
 			continue
 		}
-		pref := it.Widget.measure(theme)
+		var pref core.Size
+		if it.SizeMode != SizeFitText && it.FixedWidth > 0 {
+			pref = measureWidgetForWidth(it.Widget, it.FixedWidth, theme)
+		} else {
+			pref = it.Widget.measure(theme)
+		}
 		w := float32(pref.Width)
 		h := float32(pref.Height)
 		if it.SizeMode != SizeFitText && it.FixedWidth > 0 {

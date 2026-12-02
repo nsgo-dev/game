@@ -58,6 +58,10 @@ type Theme struct {
 
 	// drawing is set on the internal resolved Theme copy during Root.Draw so layout measures real text via d.MeasureText.
 	drawing *core.Drawing
+	// drawingSig caches the per-frame probe of drawing's text engine so measureTextBox does not re-probe on every cache hit.
+	drawingSig float32
+	// hasDrawingSig reports whether drawingSig has been computed for drawing.
+	hasDrawingSig bool
 	// measureCache caches text measurements per string, font, width, and wrap/overrun options across frames.
 	measureCache *textMeasureCache
 }

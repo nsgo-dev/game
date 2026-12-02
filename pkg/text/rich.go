@@ -1098,8 +1098,9 @@ func packColor(r, g, b, a uint32) core.Color {
 // --- Rich Layout & Wrapping ---
 
 type indexedRichToken struct {
-	token RichToken
-	index int // revealable unit index (-1 for newlines)
+	token      RichToken
+	index      int  // revealable unit index (-1 for newlines)
+	isEllipsis bool // keeps synthetic ellipsis tokens separate from the last text cluster in RTL reordering
 }
 
 func indexRichTokens(rt RichText) (items []indexedRichToken, totalUnits int) {
@@ -1194,10 +1195,11 @@ func reorderRichLine(line []indexedRichToken, direction RichDirection) []indexed
 		}
 		start, end := i, i+1
 		if idx := line[i].index; idx >= 0 {
-			for start > 0 && line[start-1].index == idx {
+			isEll := line[i].isEllipsis
+			for start > 0 && line[start-1].index == idx && line[start-1].isEllipsis == isEll {
 				start--
 			}
-			for end < len(line) && line[end].index == idx {
+			for end < len(line) && line[end].index == idx && line[end].isEllipsis == isEll {
 				end++
 			}
 		}
@@ -1293,7 +1295,8 @@ func groupRichClusters(seq []indexedRichToken) [][]indexedRichToken {
 		idx := seq[i].index
 		i++
 		if idx >= 0 {
-			for i < len(seq) && seq[i].index == idx {
+			isEll := seq[start].isEllipsis
+			for i < len(seq) && seq[i].index == idx && seq[i].isEllipsis == isEll {
 				i++
 			}
 		}
@@ -1309,7 +1312,7 @@ func makeRichEllipsisTokens(template []indexedRichToken, ellipsis string) []inde
 		last := template[len(template)-1]
 		style = last.token.Style
 		if last.index >= 0 {
-			idx = last.index + 1
+			idx = last.index
 		}
 	}
 	runes := []rune(ellipsis)
@@ -1321,7 +1324,8 @@ func makeRichEllipsisTokens(template []indexedRichToken, ellipsis string) []inde
 				Rune:  r,
 				Style: style,
 			},
-			index: idx,
+			index:      idx,
+			isEllipsis: true,
 		}
 	}
 	return out
@@ -1330,6 +1334,9 @@ func makeRichEllipsisTokens(template []indexedRichToken, ellipsis string) []inde
 func layoutRichLines(items []indexedRichToken, opts LineLayoutOptions, measure func([]indexedRichToken) float32) [][]indexedRichToken {
 	if len(items) == 0 {
 		return nil
+	}
+	if !finite32(opts.MaxWidth) || opts.MaxWidth < 0 {
+		opts.MaxWidth = 0
 	}
 	ellipsis := opts.Ellipsis
 	if ellipsis == "" {
@@ -1495,7 +1502,20 @@ func wrapRichParagraphUAX14(para []indexedRichToken, maxWidth float32, wrap Wrap
 		}
 
 		segVis := visibleRichLine(segItems, false)
-		if measure(segVis) <= maxWidth || wrap == WrapWord {
+		segFits := measure(segVis) <= maxWidth
+		trimmedSeg := trimRightRichSpace(segItems)
+		if segFits && len(trimmedSeg) > 0 && isRichSoftHyphen(trimmedSeg[len(trimmedSeg)-1].token) && idx < len(segs)-1 {
+			if measure(visibleRichLine(segItems, true)) > maxWidth {
+				nextItems := para[segs[idx+1].start:segs[idx+1].end]
+				withNext := make([]indexedRichToken, 0, len(segItems)+len(nextItems))
+				withNext = append(withNext, segItems...)
+				withNext = append(withNext, nextItems...)
+				if measure(visibleRichLine(withNext, false)) > maxWidth {
+					segFits = false
+				}
+			}
+		}
+		if segFits || wrap == WrapWord {
 			curRaw = append([]indexedRichToken(nil), segItems...)
 		} else {
 			trimmed := trimRightRichSpace(segItems)
@@ -1550,7 +1570,7 @@ func splitRichWordByCluster(word []indexedRichToken, maxWidth float32, measure f
 }
 
 func clipRichLine(line []indexedRichToken, maxWidth float32, measure func([]indexedRichToken) float32) []indexedRichToken {
-	if maxWidth <= 0 {
+	if !finite32(maxWidth) || maxWidth <= 0 {
 		return nil
 	}
 	if measure(line) <= maxWidth {
@@ -1574,7 +1594,7 @@ func clipRichLine(line []indexedRichToken, maxWidth float32, measure func([]inde
 func ellipsizeRichLine(line []indexedRichToken, maxWidth float32, mode Overrun, style LineBreakStyle, ellipsis string, forceEllipsis bool, measure func([]indexedRichToken) float32) []indexedRichToken {
 	trimmed := trimRightRichSpace(line)
 	ellToks := makeRichEllipsisTokens(trimmed, ellipsis)
-	if maxWidth <= 0 {
+	if !finite32(maxWidth) || maxWidth <= 0 {
 		if forceEllipsis {
 			return append(append([]indexedRichToken(nil), trimmed...), ellToks...)
 		}

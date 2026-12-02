@@ -6,4 +6,5 @@
 
 ### Changed
 
+- `game/pkg/text`: made `OverrunNone` the zero value of `Overrun` (shifting `OverrunClip`, `OverrunEllipsis`, and `OverrunWordEllipsis`) so default layout options leave text uncut until an explicit overrun policy is chosen (#1419).
 - `game/pkg/gameui`: replaced the `0.6 × fontSize` per-rune width estimate with measured text via `core.Drawing.MeasureText` / `Theme.TextMeasurer`, cached on `Root` per string, font, width, and wrapping/overrun options (#1419).

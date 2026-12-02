@@ -196,7 +196,7 @@ func isConditionalJapaneseStarter(r rune) bool {
 
 func prohibitsBreakAfter(r rune) bool {
 	switch r {
-	case '\u00A0', '\u202F', '\u2060', '\uFEFF', '\u2011',
+	case '\u00A0', '\u202F', '\u2060', '\uFEFF', '\u2011', '\u200D',
 		'(', '[', '{', '「', '『', '（', '［', '｛', '【', '《', '〈', '〔', '〝', '‘', '“':
 		return true
 	}
@@ -228,9 +228,9 @@ func appendSplitSEA(dst []runeSegment, runes []rune, start, end int, mandatory b
 		}
 		// Consume one SEA orthographic syllable starting at i.
 		sylStart := i
-		if sylStart > start && !prohibitsBreakAfter(runes[sylStart-1]) {
-			// Only split before a new syllable if the previous rune is not a leading vowel
-			// or combining-stack joiner.
+		if sylStart > start && !prohibitsBreakAfter(runes[sylStart-1]) && !isSEATrailingAttach(runes[sylStart]) && runes[sylStart] != 0x17D2 && runes[sylStart] != 0x1039 {
+			// Only split before a new syllable if the previous rune allows a break after it
+			// and the current rune is not a trailing/combining mark or subscript stack joiner.
 			cuts = append(cuts, sylStart)
 		}
 		i = advanceSEASyllable(runes, i, end)
@@ -316,6 +316,9 @@ func advanceSEASyllable(runes []rune, i, end int) int {
 func LayoutLines(s string, opts LineLayoutOptions, measure func(string) float32) LineLayout {
 	if s == "" {
 		return LineLayout{}
+	}
+	if !finite32(opts.MaxWidth) || opts.MaxWidth < 0 {
+		opts.MaxWidth = 0
 	}
 	if measure == nil {
 		measure = func(string) float32 { return 0 }
@@ -406,6 +409,9 @@ func LayoutLines(s string, opts LineLayoutOptions, measure func(string) float32)
 		if w := measure(line); w > maxW {
 			maxW = w
 		}
+	}
+	if opts.MaxWidth > 0 && maxW > opts.MaxWidth {
+		overflow = true
 	}
 	return LineLayout{
 		Lines:        lines,
@@ -519,7 +525,19 @@ func wrapParagraphUAX14(para string, maxWidth float32, wrap Wrap, style LineBrea
 
 		// Place segStr onto a fresh line.
 		segVis := visibleLine(segStr, false)
-		if measure(segVis) <= maxWidth {
+		segFits := measure(segVis) <= maxWidth
+		if segFits && endsWithSoftHyphen(trimRightCollapsibleSpace(segStr)) && idx < len(segs)-1 {
+			if measure(visibleLine(segStr, true)) > maxWidth {
+				nextSeg := string(runes[segs[idx+1].start:segs[idx+1].end])
+				if segs[idx+1].mandatory && idx+1 < len(segs)-1 {
+					nextSeg = trimTrailingLineBreak(nextSeg)
+				}
+				if measure(visibleLine(segStr+nextSeg, false)) > maxWidth {
+					segFits = false
+				}
+			}
+		}
+		if segFits {
 			curRaw = segStr
 		} else if wrap == WrapWord {
 			// WrapWord never splits an oversized unbreakable word.
@@ -578,7 +596,7 @@ func splitWordByGrapheme(word string, maxWidth float32, measure func(string) flo
 }
 
 func clipLine(line string, maxWidth float32, measure func(string) float32) string {
-	if maxWidth <= 0 {
+	if !finite32(maxWidth) || maxWidth <= 0 {
 		return ""
 	}
 	if measure(line) <= maxWidth {
@@ -598,7 +616,7 @@ func clipLine(line string, maxWidth float32, measure func(string) float32) strin
 }
 
 func ellipsizeLine(line string, maxWidth float32, mode Overrun, style LineBreakStyle, ellipsis string, forceEllipsis bool, measure func(string) float32) string {
-	if maxWidth <= 0 {
+	if !finite32(maxWidth) || maxWidth <= 0 {
 		if forceEllipsis {
 			return trimRightCollapsibleSpace(line) + ellipsis
 		}

@@ -2,6 +2,7 @@ package text_test
 
 import (
 	"image"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -567,6 +568,86 @@ func TestEllipsisAndMaxLinesBitmapSDFRichAndPlatformIncludingRTL(t *testing.T) {
 		}
 		if !strings.HasPrefix(rtlDrawn[0], "مرحب") {
 			t.Fatalf("DrawPlatform RTL truncated unexpectedly: %q", rtlDrawn[0])
+		}
+	})
+}
+
+func TestLayoutLinesEdgeCasesNonFiniteSoftHyphenAndSEATrailingMarks(t *testing.T) {
+	measure10 := func(s string) float32 {
+		return float32(utf8.RuneCountInString(s)) * 10
+	}
+
+	t.Run("non-finite and non-positive MaxWidth degrade safely without splitting", func(t *testing.T) {
+		for _, mw := range []float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), 0, -50} {
+			res := text.LayoutLines("Hello world", text.LineLayoutOptions{
+				MaxWidth: mw,
+				Wrap:     text.WrapWordSmart,
+				Overrun:  text.OverrunEllipsis,
+			}, measure10)
+			if !slices.Equal(res.Lines, []string{"Hello world"}) {
+				t.Fatalf("MaxWidth=%v: got %q, want [\"Hello world\"]", mw, res.Lines)
+			}
+			if res.Overflow || res.Truncated {
+				t.Fatalf("MaxWidth=%v: unexpected overflow/truncated in %+v", mw, res)
+			}
+		}
+
+		// Bitmap and platform alignment with NaN/+Inf MaxWidth must stay finite.
+		f := makeUnicodeTestFont(true)
+		for _, mw := range []float32{float32(math.NaN()), float32(math.Inf(1))} {
+			ps := f.Layout("Hi", 10, 0, text.Options{MaxWidth: mw, Align: text.AlignCenter, Wrap: text.WrapWordSmart})
+			if len(ps) != 2 {
+				t.Fatalf("bitmap Layout(MaxWidth=%v) placements = %d, want 2", mw, len(ps))
+			}
+			for _, p := range ps {
+				if math.IsNaN(float64(p.X)) || math.IsInf(float64(p.X), 0) {
+					t.Fatalf("bitmap Layout(MaxWidth=%v) produced non-finite X=%v", mw, p.X)
+				}
+			}
+		}
+	})
+
+	t.Run("tight soft hyphen never overflows WrapWordSmart and flags WrapWord overflow", func(t *testing.T) {
+		// "super" is 50pt, "super-" is 60pt > MaxWidth(50).
+		smart := text.LayoutLines("super\u00ADcali", text.LineLayoutOptions{
+			MaxWidth: 50,
+			Wrap:     text.WrapWordSmart,
+		}, measure10)
+		if smart.MaxLineWidth > 50 {
+			t.Fatalf("WrapWordSmart soft hyphen overflowed MaxWidth=50: %+v", smart)
+		}
+		if !slices.Equal(smart.Lines, []string{"super", "cali"}) {
+			t.Fatalf("WrapWordSmart tight soft hyphen = %q, want [\"super\" \"cali\"]", smart.Lines)
+		}
+
+		word := text.LayoutLines("super\u00ADcali", text.LineLayoutOptions{
+			MaxWidth: 50,
+			Wrap:     text.WrapWord,
+		}, measure10)
+		if !word.Overflow {
+			t.Fatalf("WrapWord tight soft hyphen must flag Overflow when emitted hyphenated line exceeds MaxWidth: %+v", word)
+		}
+	})
+
+	t.Run("WrapArbitrary flags Overflow when single cluster exceeds MaxWidth", func(t *testing.T) {
+		res := text.LayoutLines("AB", text.LineLayoutOptions{
+			MaxWidth: 5,
+			Wrap:     text.WrapArbitrary,
+		}, measure10)
+		if !res.Overflow {
+			t.Fatalf("expected Overflow=true when single rune (10pt) > MaxWidth (5pt), got %+v", res)
+		}
+	})
+
+	t.Run("SEA trailing signs and combining marks after non-SEA runes stay attached", func(t *testing.T) {
+		for _, sample := range []string{"100ๆ", "abc\u0E31"} {
+			res := text.LayoutLines(sample, text.LineLayoutOptions{
+				MaxWidth: 30,
+				Wrap:     text.WrapWord,
+			}, measure10)
+			if len(res.Lines) != 1 || res.Lines[0] != sample {
+				t.Fatalf("SEA trailing mark detached in %q: got %q", sample, res.Lines)
+			}
 		}
 	})
 }

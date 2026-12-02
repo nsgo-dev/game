@@ -1,10 +1,12 @@
 package gameui_test
 
 import (
+	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,6 +18,9 @@ import (
 
 func TestLabelMeasuresRealTextAndCachesPerStringFontAndWidth(t *testing.T) {
 	t.Run("platform drawing measures proportional Latin and wide CJK instead of 0.6 estimate", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("nsgo windows.PlatformTextEngine().Prepare passes nil *window and panics in (*preparedText).Layout")
+		}
 		engine := nsgotest.PlatformTextEngine()
 		if engine == nil {
 			t.Skip("no windowless platform text engine on this target")
@@ -131,6 +136,52 @@ func TestLabelMeasuresRealTextAndCachesPerStringFontAndWidth(t *testing.T) {
 		root.Layout(core.Bounds{Size: core.Size{Width: 100, Height: 120}})
 		if calls <= afterFont {
 			t.Fatalf("expected re-measurement when text changed, calls stayed %d", calls)
+		}
+	})
+
+	t.Run("bounded cache handles thousands of dynamic strings without unbounded growth", func(t *testing.T) {
+		calls := 0
+		th := gameui.DefaultTheme()
+		th.TextMeasurer = func(s string, font core.Font) (float32, float32) {
+			calls++
+			return float32(len([]rune(s))) * 8, 16
+		}
+		lbl := &gameui.Label{Text: "Score: 0", Font: core.Font{Size: 16}}
+		root := gameui.NewRoot(&gameui.Panel{Width: 200, Child: lbl})
+		root.Theme = &th
+		bounds := core.Bounds{Size: core.Size{Width: 200, Height: 60}}
+		for i := 0; i < 2500; i++ {
+			lbl.Text = fmt.Sprintf("Score: %d", i)
+			root.Layout(bounds)
+		}
+		// After eviction triggered past 2048 entries, repeating the latest key hits the cache.
+		beforeRepeat := calls
+		root.Layout(bounds)
+		if calls != beforeRepeat {
+			t.Fatalf("expected cache hit after dynamic string rollover, calls went %d -> %d", beforeRepeat, calls)
+		}
+	})
+
+	t.Run("ScreenCanvas FixedWidth wraps auto-height Label", func(t *testing.T) {
+		th := gameui.DefaultTheme()
+		th.TextMeasurer = func(s string, font core.Font) (float32, float32) {
+			return float32(len([]rune(s))) * 10, 20
+		}
+		lbl := &gameui.Label{
+			Text: "one two three four",
+			Font: core.Font{Size: 16},
+			Wrap: text.WrapWordSmart,
+		}
+		canvas := &gameui.ScreenCanvas{
+			Items: []gameui.AnchoredItem{
+				{ID: "wrapped", Widget: lbl, Anchor: gameui.AnchorTopLeft, FixedWidth: 80},
+			},
+		}
+		root := gameui.NewRoot(canvas)
+		root.Theme = &th
+		root.Layout(core.Bounds{Size: core.Size{Width: 320, Height: 180}})
+		if lbl.Bounds().Size.Height < 40 {
+			t.Fatalf("ScreenCanvas FixedWidth wrapped label height = %v, want >= 40", lbl.Bounds().Size.Height)
 		}
 	})
 }
@@ -380,6 +431,9 @@ nodes:
 }
 
 func TestGermanAndJapaneseDialogueBoxBeforeAfterScreenshots(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("nsgo windows.PlatformTextEngine().Prepare passes nil *window and panics in (*preparedText).Layout")
+	}
 	engine := nsgotest.PlatformTextEngine()
 	if engine == nil {
 		t.Skip("no windowless platform text engine on this target")

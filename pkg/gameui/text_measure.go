@@ -61,21 +61,25 @@ func DrawingTextMeasurer(d *core.Drawing) TextMeasurer {
 	}
 }
 
+func measureLineHeightDrawing(d *core.Drawing, f core.Font) float32 {
+	if f.Size <= 0 {
+		f.Size = core.DefaultFontSize
+	}
+	m := d.TextMetrics("Mg", f)
+	if m.LineHeight > 0 {
+		return m.LineHeight
+	}
+	if sum := m.Ascent + m.Descent; sum > 0 {
+		return sum
+	}
+	return float32(f.Size) * 1.25
+}
+
 func measureSingleLineDrawing(d *core.Drawing, s string, f core.Font) (float32, float32) {
 	if f.Size <= 0 {
 		f.Size = core.DefaultFontSize
 	}
-	w := d.MeasureText(s, f)
-	m := d.TextMetrics("Mg", f)
-	h := m.LineHeight
-	if h <= 0 {
-		if sum := m.Ascent + m.Descent; sum > 0 {
-			h = sum
-		} else {
-			h = float32(f.Size) * 1.25
-		}
-	}
-	return w, h
+	return d.MeasureText(s, f), measureLineHeightDrawing(d, f)
 }
 
 type textMeasureKey struct {
@@ -173,8 +177,15 @@ func measureTextBox(s string, font core.Font, maxWidth float32, wrap text.Wrap, 
 	if maxWidth < 0 || math.IsNaN(float64(maxWidth)) || math.IsInf(float64(maxWidth), 0) {
 		maxWidth = 0
 	}
-	// Quantize width to 0.25 pt so floating-point layout jitter hits the cache.
-	quantW := float32(math.Round(float64(maxWidth)*4) / 4)
+	// Quantize positive widths to 0.25 pt so floating-point layout jitter hits the cache
+	// without collapsing tiny positive widths into 0 (unlimited width).
+	var quantW float32
+	if maxWidth > 0 {
+		quantW = float32(math.Round(float64(maxWidth)*4) / 4)
+		if quantW <= 0 {
+			quantW = 0.25
+		}
+	}
 
 	var kind measureSourceKind
 	var customPtr uintptr
@@ -185,7 +196,11 @@ func measureTextBox(s string, font core.Font, maxWidth float32, wrap text.Wrap, 
 		customPtr = funcPointer(theme.TextMeasurer)
 	case theme != nil && theme.drawing != nil:
 		kind = measureSourceDrawing
-		drawingSig = theme.drawing.MeasureText("iW", core.Font{Size: 16})
+		if theme.hasDrawingSig {
+			drawingSig = theme.drawingSig
+		} else {
+			drawingSig = theme.drawing.MeasureText("iW", core.Font{Size: 16})
+		}
 	default:
 		kind = measureSourceFallback
 	}
@@ -255,7 +270,7 @@ func measureTextBox(s string, font core.Font, maxWidth float32, wrap text.Wrap, 
 			measureLine = func(line string) float32 {
 				return d.MeasureText(line, font)
 			}
-			_, lineH = measureSingleLineDrawing(d, "Mg", font)
+			lineH = measureLineHeightDrawing(d, font)
 		default:
 			sz := float32(font.Size)
 			measureLine = func(line string) float32 {

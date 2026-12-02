@@ -105,6 +105,8 @@ func (r *Root) themeWithDrawing(d *core.Drawing) Theme {
 	if th.TextMeasurer == nil {
 		if d != nil {
 			th.drawing = d
+			th.drawingSig = d.MeasureText("iW", core.Font{Size: 16})
+			th.hasDrawingSig = true
 		} else if r.inputBridge != nil && r.inputBridge.cx != nil {
 			cx := r.inputBridge.cx
 			th.TextMeasurer = func(text string, font core.Font) (float32, float32) {
