@@ -77,6 +77,7 @@ func (s *BuiltScene) endStep() {
 		s.flushPendingSceneTiles()
 		s.compactBehaviors()
 		s.compactControllers()
+		s.compactMapEvents()
 	}
 }
 
@@ -389,6 +390,27 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 	if err := buildControllers(rootBO); err != nil {
 		return nil, err
 	}
+	// Validate and pre-build map_event components.
+	var mapEvents []*mapEventRuntime
+	var buildMapEvents func(bo *BuiltObject) error
+	buildMapEvents = func(bo *BuiltObject) error {
+		me, has, err := buildMapEventForObject(s, bo, resolver)
+		if err != nil {
+			return err
+		}
+		if has {
+			mapEvents = append(mapEvents, me)
+		}
+		for _, c := range bo.Children {
+			if err := buildMapEvents(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := buildMapEvents(rootBO); err != nil {
+		return nil, err
+	}
 	// Pre-plan ECS component spawns.
 	compReg := opts.Components
 	if compReg == nil && opts.Signals != nil {
@@ -541,6 +563,15 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 		for _, oc := range controllers {
 			s.controllers = append(s.controllers, oc)
 			s.controllerByID[oc.bo.ID] = oc
+		}
+	}
+	if len(mapEvents) > 0 {
+		if s.mapEventByID == nil {
+			s.mapEventByID = make(map[string]*mapEventRuntime, len(mapEvents))
+		}
+		for _, me := range mapEvents {
+			s.mapEvents = append(s.mapEvents, me)
+			s.mapEventByID[me.bo.ID] = me
 		}
 	}
 	for _, sl := range stagedLights {
@@ -788,6 +819,7 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 			s.controllers = removeControllerCompact(s.controllers, oc)
 		}
 	}
+	s.removeMapEventObject(id)
 
 	delete(s.animators, id)
 	delete(s.Paths2D, id)

@@ -271,9 +271,9 @@ opened := vars.Self("chest_01").Bool("opened")
 - **静态检查**：`go tool game check` 会校验每个 `vars.yaml` / `*.vars.yaml` 文件，并核对 `.yarn` 对话脚本中的每个 `$name` 和 `{name}` 变量引用，对未声明名称报告精确的文件路径与行号。
 - **实时远程检查**：将 `Vars: vars`（或 `VarsFunc`）配置到 `mcp.Config` 即可注册 `game_vars_list`、`game_var_get` 与 `game_var_set`；编辑器的远程检查器会实时列出并允许编辑所有已声明变量，同时展示当前活跃的对象独立变量。
 
-## 地图事件（`ParseMapEvent`、`EventRunner`）
+## 地图事件（`ParseMapEvent`、`Commands`、`EventRunner`）
 
-地图事件把宝箱、告示牌、门和一次性触发写成 YAML，而不是 Go 代码：一个按顺序排列的页面列表，每页有条件、触发方式和一串命令。
+地图事件把宝箱、告示牌、门、NPC 巡逻与一次性触发写成 YAML，而不是 Go 代码：一个按顺序排列的页面列表，每页包含条件、触发方式、可选精灵帧和可恢复的命令列表。
 
 ```yaml
 version: 1
@@ -282,9 +282,13 @@ pages:
       self:
         opened: false
     trigger: action
+    sprite: chest_closed
     commands:
       - say:
           text: chest.found_potion
+      - give:
+          item: potion
+          count: 1
       - wait:
           seconds: 0.5
       - self:
@@ -294,13 +298,13 @@ pages:
       self:
         opened: true
     trigger: action
+    sprite: chest_open
 ```
 
-- **格式**：`flow.ParseMapEvent` 读取第 1 版（`flow.MapEventVersion`），`flow.EncodeMapEvent` 写出它的规范形式。未知字段和命令、没有命令或有多个命令的列表项、未知触发方式、负数、无穷大或 NaN 的等待时长，以及没有名字的 `set` 或 `self`，都会在加载时被拒绝，并返回指明字段和行号的 `loaderr.Error`。没有写 `trigger` 的页面按 `action` 读取。
-- **页面**：`doc.ActivePage(self, switches, variables)` 返回 `when` 条件全部成立的最后一页，没有成立的页面时返回 -1：每个 `self` 和 `switches` 条目等于给定值，每个 `variables` 条目不小于给定值。缺少的名字读作 false 或 0。
-- **触发方式**：页面的触发方式是 `action`、`touch`、`autorun` 或 `parallel`（`flow.TriggerAction` 等）。运行器不监听输入或移动，由游戏在触发条件满足时启动该页，例如玩家面对事件按下按键时启动 `action` 页。
-- **命令**：`say` 把文本（通常是本地化键）传给 `EventRunner.Say`；`wait` 按游戏时间暂停若干秒；`set` 把整数写入 `EventRunner.Variables`；`self` 把独立开关写入 `EventRunner.Self`。
-- **运行**：`flow.NewEventRunner(doc)` 在调用 `Start(page)` 之前处于空闲状态。每个固定步调用 `Update(dt)`，依次执行命令，直到遇到等待或页面结束，从不阻塞循环，运行器空闲后返回 true；等待结束时剩余的时间会继续用于后面的命令。
-- **事件中途存档**：`Snapshot` 返回可序列化为 YAML 或 JSON 的 `flow.EventSnapshot`（当前页，空闲时为 -1、下一条命令、等待剩余时间，以及独立开关和变量）。`Restore` 遇到与运行器文档不匹配的快照时返回 `flow.ErrInvalidEventSnapshot`，并保持运行器不变。
-
-目前只有第一批命令。选项、条件分支、物品与传送命令、游戏注册的命令以及与 `Vars` 的集成还不在格式中。
+- **格式**：`flow.ParseMapEvent` / `flow.ParseMapEventWith(data, reg)` 读取第 1 版（`flow.MapEventVersion`，schema 为 `https://nsgo.games/schemas/mapevent.v1.json`），`flow.EncodeMapEvent` 写出规范形式；`flow.ParseCommands` / `flow.EncodeCommands` 读写独立命令列表 `CommandListDoc`（`version: 1`）。未知字段和命令、空或包含多个命令的列表项、未知触发方式、负数或非有限等待时间、无效的 [expr](expr.md) 语法、无效的 `move` 路线步、未注册或参数类型不符的 `call` 命令都会在加载时被拒绝，并返回指明字段与行号的 `loaderr.Error`。省略 `trigger` 的页面按 `action` 读取。
+- **页面与条件**：`doc.ActivePage(self, switches, variables)` 与 `doc.ActivePageWith(ctx)` 返回 `when` 条件全部成立的最后一页，都不成立时返回 -1。`when` 支持 `self`（对象独立开关，接入 `Vars` 时读写 `Vars.Self(objectID)`）、`switches`（布尔）、`variables`（不小于整数/浮点值）、`items`（持有物品数量不小于给定值）以及 `expr`（通过 [pkg/expr](expr.md) 求值的布尔表达式，内置 `self('key')`、`has_item('id')`、`item_count('id')` 及自定义 `Funcs`）。
+- **触发方式**：`action`（交互按键 / `InteractMapEvent`）、`touch`（玩家踩踏进入边缘触发）、`autorun`（自动运行并在执行期间阻塞玩家移动）和 `parallel`（与游戏流程并发运行）。
+- **命令（`flow.Commands`）**：`say`（即时或通过 `OnSay` + `Continue()` 暂停）、`choose`（按 `when` 过滤选项并通过 `Choose(index)` 继续）、`if` / `else`（由 `pkg/expr` 求值 `when`）、`wait`（按游戏时间等待 `seconds` 秒）、`set`（将字面量或 `expr` 表达式写入 `flow.Vars` 并校验类型与范围）、`self`（设置对象独立开关）、`give` / `take`（增减物品）、`move`（移动路线 `up`/`down`/`left`/`right`/`face_*`/`wait[:sec]`，支持 `wait: true`）、`transfer`（`map`/`scene`、`at`/`x`/`y`、`facing`）、`sound`（`cue`/`path`、`volume`）、`run`（运行另一个命名命令列表 `list` 或 Yarn 对话节点 `dialogue`），以及 `call`（调用游戏在 `flow.CommandRegistry` 中注册的命令并在加载时校验 `CommandParam` 类型与范围）。
+- **对话集成**：`dialogue.Options.Commands` 与 `dialogue.Options.CommandLists` 支持在 Yarn 脚本中用 `<<run list_name>>` 运行命令列表、用 `<<call cmd arg=val>>` 调用注册命令；`dialogue.DialogueStep` 让 `flow.Commands` 的 `run: {dialogue: NodeTitle}` 暂停至对话结束再继续。
+- **场景组件（`map_event`）**：在 `.scene.yaml` 对象上挂载内置 `map_event` 组件（内联 `pages` 或外部 `source: path.event.yaml`）；`BuiltScene.Step` 会推进四种触发方式、自动切换页面精灵、触发 `map_event.*` 信号、通过 `tile_movement` 执行 `move` 路线，并在 `BuiltScene.Snapshot` / `Restore` 中完整保存与恢复状态。
+- **事件中途存档**：`EventRunner.Snapshot`（`EventSnapshot`）、`Commands.Snapshot`（`CommandsSnapshot`）与 `EventRunner.SavePart()` 将当前页、嵌套 `if`/`choose`/`run` 调用栈、等待剩余时间、待选选项及独立/局部变量序列化为 YAML 或 JSON；`Restore` 会在修改任何状态前原子校验快照（`flow.ErrInvalidEventSnapshot`）。

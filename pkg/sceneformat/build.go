@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/lights2d"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
@@ -135,6 +136,18 @@ type BuiltScene struct {
 	Input ActionInput
 	// Pointer holds the world-space pointer state read by built-in drag_drop components during Step (update directly or call SetPointer).
 	Pointer PointerInput
+	// Vars, when non-nil, supplies the shared project variable store used by built-in map_event components.
+	Vars *flow.Vars
+	// EventCommands, when non-nil, validates and executes call commands inside built-in map_event components.
+	EventCommands *flow.CommandRegistry
+	// EventLists maps named command lists invoked by run.list inside built-in map_event components.
+	EventLists map[string][]flow.EventCommand
+	// EventCallbacks configures game hooks invoked when built-in map_event components execute commands.
+	EventCallbacks MapEventCallbacks
+	// EventPlayerID optionally names the player object used for touch and action map_event triggers (defaults to the "player" group or object ID "player").
+	EventPlayerID string
+	// EventAction names the Input action that triggers facing/overlapping "action" map_event components (defaults to DefaultMapEventAction).
+	EventAction string
 
 	// DrawAllTiles makes Draw draw every tile of the layers' maps (BuiltLayer.Map). By default Draw culls them to the scene's view, its virtual viewport through the camera, which a view that shows more of the world, such as an editor's panned past the camera, sets it to avoid.
 	DrawAllTiles bool
@@ -153,6 +166,9 @@ type BuiltScene struct {
 	// controllers holds runtime input-driven controller states in document order, stepped by Step.
 	controllers        []*objectControllers
 	controllerByID     map[string]*objectControllers
+	mapEvents          []*mapEventRuntime
+	mapEventByID       map[string]*mapEventRuntime
+	activeAutorun      string
 	prevPointerPressed bool
 	losBodyScratch     []*physics.Body
 	// tileSolids caches tileshape views of layers with a BuiltLayer.Map for solid queries.
@@ -650,10 +666,16 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	}
 	built.controllers = controllers
 	built.controllerByID = controllerByID
-
 	if err := built.initSceneTiles(); err != nil {
 		return nil, err
 	}
+
+	mapEvents, mapEventByID, err := extractMapEvents(built, resolver)
+	if err != nil {
+		return nil, err
+	}
+	built.mapEvents = mapEvents
+	built.mapEventByID = mapEventByID
 	return built, nil
 }
 

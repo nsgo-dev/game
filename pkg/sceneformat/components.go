@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/flow"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -41,9 +42,11 @@ const (
 	FieldSmartSlots
 	// FieldBezierPoints holds a list of 2D cubic Bézier path points [{x, y, inX, inY, outX, outY}, ...] in object-local space and decodes to a Go []PathPoint2D.
 	FieldBezierPoints
+	// FieldEventPages holds a list of map-event pages (flow.EventPage) and decodes to a Go []flow.EventPage.
+	FieldEventPages
 )
 
-// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle", "polygon", "smart_slots" or "bezier_points".
+// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle", "polygon", "smart_slots", "bezier_points" or "event_pages".
 func (k FieldKind) String() string {
 	switch k {
 	case FieldBool:
@@ -70,6 +73,8 @@ func (k FieldKind) String() string {
 		return "smart_slots"
 	case FieldBezierPoints:
 		return "bezier_points"
+	case FieldEventPages:
+		return "event_pages"
 	default:
 		return "FieldKind(" + strconv.Itoa(int(k)) + ")"
 	}
@@ -227,7 +232,7 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 		}
 		seen[f.Name] = struct{}{}
 		where := fmt.Sprintf("%s %s %q", owner, noun, f.Name)
-		if f.Kind < FieldBool || f.Kind > FieldBezierPoints {
+		if f.Kind < FieldBool || f.Kind > FieldEventPages {
 			return nil, fmt.Errorf("sceneformat: %s has unknown kind %v", where, f.Kind)
 		}
 		if len(f.Enum) > 0 && f.Kind != FieldString {
@@ -592,6 +597,8 @@ func zeroValue(k FieldKind) any {
 		return []SmartSlotDoc(nil)
 	case FieldBezierPoints:
 		return []PathPoint2D(nil)
+	case FieldEventPages:
+		return []flow.EventPage(nil)
 	default:
 		return ""
 	}
@@ -698,6 +705,12 @@ func (f Field) check(v any) (any, string) {
 			return nil, msg
 		}
 		return pts, ""
+	case FieldEventPages:
+		pages, msg := checkEventPages(v)
+		if msg != "" {
+			return nil, msg
+		}
+		return pages, ""
 	default:
 		return nil, fmt.Sprintf("unknown kind %v", f.Kind)
 	}

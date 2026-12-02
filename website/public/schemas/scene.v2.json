@@ -1318,6 +1318,354 @@
       },
       "additionalProperties": false
     },
+    "MapEventComponent": {
+      "description": "Page-based map event with conditions, triggers (action, touch, autorun, parallel), and resumable command lists.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "enabled": {
+          "description": "Whether the map event starts enabled.",
+          "type": "boolean",
+          "default": true
+        },
+        "source": {
+          "description": "Optional project-relative path to a standalone map-event YAML file (mutually exclusive with pages).",
+          "type": "string",
+          "default": ""
+        },
+        "pages": {
+          "description": "Ordered event pages; the last page whose conditions hold is active.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "when": {
+                "type": "object",
+                "properties": {
+                  "self": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  "switches": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  "variables": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  },
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  },
+                  "expr": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "trigger": {
+                "type": "string",
+                "enum": [
+                  "action",
+                  "touch",
+                  "autorun",
+                  "parallel"
+                ]
+              },
+              "sprite": {
+                "type": "string"
+              },
+              "commands": {
+                "description": "Sequence of map-event commands executed in order.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "say": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "speaker": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "choose": {
+                      "type": "object",
+                      "properties": {
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "choices": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "when": {
+                                "type": "string"
+                              },
+                              "commands": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object"
+                                }
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "choices"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "if": {
+                      "type": "object",
+                      "properties": {
+                        "when": {
+                          "type": "string"
+                        },
+                        "then": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        },
+                        "else": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      },
+                      "required": [
+                        "when"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "wait": {
+                      "type": "object",
+                      "properties": {
+                        "seconds": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "set": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": [
+                            "boolean",
+                            "number",
+                            "string"
+                          ]
+                        },
+                        "expr": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "self": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "give": {
+                      "type": "object",
+                      "properties": {
+                        "item": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "item"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "take": {
+                      "type": "object",
+                      "properties": {
+                        "item": {
+                          "type": "string"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "item"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "move": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string"
+                        },
+                        "route": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "wait": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "route"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "transfer": {
+                      "type": "object",
+                      "properties": {
+                        "map": {
+                          "type": "string"
+                        },
+                        "scene": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "x": {
+                          "type": "integer"
+                        },
+                        "y": {
+                          "type": "integer"
+                        },
+                        "facing": {
+                          "type": "string",
+                          "enum": [
+                            "up",
+                            "down",
+                            "left",
+                            "right"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "sound": {
+                      "type": "object",
+                      "properties": {
+                        "cue": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "volume": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "list": {
+                          "type": "string"
+                        },
+                        "dialogue": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "call": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "args": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": [
+                              "boolean",
+                              "number",
+                              "string"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "MoveToComponent": {
       "description": "Moves the object directly toward a destination coordinate with optional acceleration and solid stopping.",
       "type": "object",
@@ -1923,6 +2271,14 @@
               "allOf": [
                 {
                   "$ref": "#/definitions/VCamTriggerComponent"
+                }
+              ]
+            },
+            "map_event": {
+              "description": "Page-based map event with conditions, triggers (action, touch, autorun, parallel), and resumable command lists.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/MapEventComponent"
                 }
               ]
             }

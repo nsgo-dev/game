@@ -4966,7 +4966,7 @@ vars:
 
 | Files | Version | Read / written by | Guide |
 | --- | --- | --- | --- |
-| A map event's pages, each with `when` conditions on self switches, switches and variables, a trigger (`action`, `touch`, `autorun`, `parallel`) and `say`, `wait`, `set` and `self` commands | `1` (`flow.MapEventVersion`) | `flow.ParseMapEvent`, `flow.EncodeMapEvent` | [flow](flow.md#map-events-parsemapevent-eventrunner) |
+| A map event's pages, each with `when` conditions (`self`, `switches`, `variables`, `items`, `expr`), a trigger (`action`, `touch`, `autorun`, `parallel`), optional `sprite`, and commands (`say`, `choose`, `if`, `wait`, `set`, `self`, `give`, `take`, `move`, `transfer`, `sound`, `run`, `call`) | `1` (`flow.MapEventVersion`) | `flow.ParseMapEvent`, `flow.EncodeMapEvent` | [flow](flow.md#map-events-parsemapevent-commands-eventrunner) |
 
 ```yaml
 version: 1

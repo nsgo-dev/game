@@ -72,6 +72,7 @@ var builtinParamComponents = sync.OnceValue(func() *ComponentRegistry {
 	_ = RegisterNavLink(reg)
 	_ = RegisterCoverPoint(reg)
 	_ = RegisterOnScreen(reg)
+	_ = RegisterMapEventComponent(reg)
 	return reg
 })
 

@@ -102,6 +102,8 @@ type Report struct {
 	Sounds int
 	// Vars counts the flow variable declaration files (vars.yaml / *.vars.yaml) that were checked.
 	Vars int
+	// MapEvents counts the standalone map-event YAML files (*.event.yaml / *.event.yml) that were checked.
+	MapEvents int
 	// Tags counts the gameplay tag registry files (tags.yaml / *.tags.yaml or game.yaml tags.file) that were checked.
 	Tags int
 	// Cues counts the gameplay cue mapping files (cues.yaml / *.cues.yaml) that were checked.
@@ -170,7 +172,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		tagsByRoot:      make(map[string]*projectTags),
 		schedulesByRoot: make(map[string]*projectSchedules),
 	}
-	var scenes, cutscenes, screens, goFiles, nonTestGoFiles, statesFiles, animGraphFiles, soundFiles, varsFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
+	var scenes, cutscenes, screens, goFiles, nonTestGoFiles, statesFiles, animGraphFiles, soundFiles, varsFiles, eventFiles, tagsFiles, cuesFiles, scheduleFiles, wireFiles, spawnFiles, yarnFiles, gridMaps, terrains, foliages, lightmapFiles, tiledMaps, tilesets, yamlTilesets, ldtks, jsons, otherYAMLs, gameYAMLs []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -203,6 +205,8 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 			soundFiles = append(soundFiles, p)
 		case name == "vars.yaml", name == "vars.yml", strings.HasSuffix(name, ".vars.yaml"), strings.HasSuffix(name, ".vars.yml"):
 			varsFiles = append(varsFiles, p)
+		case strings.HasSuffix(name, ".event.yaml"), strings.HasSuffix(name, ".event.yml"):
+			eventFiles = append(eventFiles, p)
 		case name == "tags.yaml", name == "tags.yml", strings.HasSuffix(name, ".tags.yaml"), strings.HasSuffix(name, ".tags.yml"):
 			tagsFiles = append(tagsFiles, p)
 		case name == "cues.yaml", name == "cues.yml", strings.HasSuffix(name, ".cues.yaml"), strings.HasSuffix(name, ".cues.yml"):
@@ -282,6 +286,12 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	for _, p := range soundFiles {
 		c.checkSoundFile(p)
 	}
+	for _, p := range varsFiles {
+		c.checkVars(p)
+	}
+	for _, p := range eventFiles {
+		c.checkMapEventFile(p)
+	}
 	for _, p := range scenes {
 		c.checkScene(p)
 	}
@@ -313,9 +323,6 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 	}
 	for _, p := range foliages {
 		c.checkFoliage(p)
-	}
-	for _, p := range varsFiles {
-		c.checkVars(p)
 	}
 	c.checkCuesFiles(cuesFiles, otherYAMLs)
 	c.checkTags(tagsFiles, gameYAMLs, append(slices.Clone(otherYAMLs), cuesFiles...), scenes)

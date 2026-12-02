@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/particles"
@@ -684,6 +685,7 @@ func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bo
 			}
 			if o.Components != nil {
 				s.animator(o, op...)
+				s.mapEvent(o, op)
 			}
 		})
 		childInCombiner := o.CSG != nil && o.CSG.Shape == ""
@@ -722,6 +724,44 @@ func (s *sceneCheck) terrain(ref string, line int) {
 	}
 }
 
+func (s *sceneCheck) mapEvent(o *sceneformat.ObjectDoc, op []string) {
+	raw, has := o.Components[sceneformat.MapEventComponentName]
+	if !has {
+		return
+	}
+	line, col := s.pos(append(slices.Clip(op), "components", sceneformat.MapEventComponentName)...)
+	m, ok := raw.(map[string]any)
+	if !ok {
+		s.problemOnObject(s.path, line, col, o.ID, "map_event must be a mapping of fields")
+		return
+	}
+	resolved, err := sceneformat.MapEventComponentRegistry().Resolve(sceneformat.MapEventComponentName, m)
+	if err != nil {
+		s.problemOnObject(s.path, line, col, o.ID, "%v", err)
+		return
+	}
+	source, _ := resolved["source"].(string)
+	pages, _ := resolved["pages"].([]flow.EventPage)
+	if source != "" && len(pages) > 0 {
+		s.problemOnObject(s.path, line, col, o.ID, "map_event cannot set both source and inline pages")
+		return
+	}
+	if source != "" {
+		srcLine, _ := s.pos(append(slices.Clip(op), "components", sceneformat.MapEventComponentName, "source")...)
+		if srcLine == 0 {
+			srcLine = line
+		}
+		if p, ok := s.fileRef(s.path, srcLine, s.project, source, "map event"); ok && !s.checked[p] {
+			s.checkMapEventFile(p)
+		}
+		return
+	}
+	if len(pages) == 0 {
+		s.problemOnObject(s.path, line, col, o.ID, "map_event must define at least one page or a source file")
+		return
+	}
+	s.checkMapEventVars(s.path, o.ID, s.project, flow.MapEventDoc{Version: flow.MapEventVersion, Pages: pages}, line)
+}
 // overrideModel checks the model that o, an object of the resolved scene, draws after ov, an override of this scene that sets its model, node or mesh, changed it. An override that sets the model is checked like an object that names it, a node or mesh it keeps from the object it overrides reported at the model line; one that sets only the node or mesh is checked against the model the overridden object names, whose own faults its scene reports.
 func (s *sceneCheck) overrideModel(o *sceneformat.ObjectDoc, ov objectOverride) {
 	at := func(key string) int { return s.line(append(slices.Clip(ov.steps), key)...) }

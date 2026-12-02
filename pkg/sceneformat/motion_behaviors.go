@@ -735,12 +735,15 @@ func (s *BuiltScene) Step(dt time.Duration) {
 // StepWithViews is Step with extra camera views used by behaviors whose mode is "view"
 // (wrap and destroy_outside), matching BuiltScene.UpdateWithViews.
 func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
-	if s == nil || dt <= 0 || (len(s.behaviors) == 0 && len(s.controllers) == 0) {
+	if s == nil || dt <= 0 || (len(s.behaviors) == 0 && len(s.controllers) == 0 && len(s.mapEvents) == 0) {
 		return
 	}
 	s.beginStep()
 	defer s.endStep()
 
+	if len(s.mapEvents) > 0 {
+		s.stepMapEvents(dt)
+	}
 	if len(s.controllers) > 0 {
 		s.stepControllers(dt)
 	}

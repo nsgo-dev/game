@@ -4966,7 +4966,7 @@ vars:
 
 | 文件 | 版本 | 读写函数 | 指南 |
 | --- | --- | --- | --- |
-| 地图事件的页面，每页包含对独立开关、开关和变量的 `when` 条件，触发方式（`action`、`touch`、`autorun`、`parallel`），以及 `say`、`wait`、`set` 和 `self` 命令 | `1`（`flow.MapEventVersion`） | `flow.ParseMapEvent`、`flow.EncodeMapEvent` | [flow](flow.md#地图事件parsemapeventeventrunner) |
+| 地图事件的页面，每页包含 `when` 条件（`self`、`switches`、`variables`、`items`、`expr`）、触发方式（`action`、`touch`、`autorun`、`parallel`）、可选 `sprite` 以及命令列表（`say`、`choose`、`if`、`wait`、`set`、`self`、`give`、`take`、`move`、`transfer`、`sound`、`run`、`call`） | `1`（`flow.MapEventVersion`） | `flow.ParseMapEvent`、`flow.EncodeMapEvent` | [flow](flow.md#地图事件parsemapeventcommandseventrunner) |
 
 ```yaml
 version: 1

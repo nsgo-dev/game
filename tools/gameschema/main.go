@@ -642,6 +642,13 @@ var formats = []format{
 		version: flow.VarsFormatVersion,
 	},
 	{
+		url:     flow.MapEventSchemaURL,
+		title:   "NSGo game map event (version 1)",
+		typ:     reflect.TypeFor[flow.MapEventDoc](),
+		pkg:     "flow",
+		version: flow.MapEventVersion,
+	},
+	{
 		url:     spawn.SchemaURL,
 		title:   "NSGo game spawn schedule (version 1)",
 		typ:     reflect.TypeFor[spawn.Document](),
@@ -906,6 +913,7 @@ func generate(root string) ([]schemaFile, error) {
 						{"PathAgentComponent", sceneformat.PathAgentComponent()},
 						{"VCamComponent", sceneformat.VCamComponent()},
 						{"VCamTriggerComponent", sceneformat.VCamTriggerComponent()},
+						{"MapEventComponent", sceneformat.MapEventComponent()},
 					} {
 						s.Definitions[bt.defName] = sceneformat.ComponentTypeSchema(bt.ct)
 						comps.Properties = append(comps.Properties, jsonschema.Property{
@@ -955,6 +963,21 @@ func generate(root string) ([]schemaFile, error) {
 					enum[i] = p
 				}
 				plats.Items.Enum = enum
+			}
+		}
+		if f.url == flow.MapEventSchemaURL {
+			if scDef := s.Definitions["SetCommand"]; scDef != nil {
+				if val := scDef.Property("value"); val != nil {
+					*val = jsonschema.Schema{
+						Description: val.Description,
+						Types:       []jsonschema.Type{jsonschema.TypeBoolean, jsonschema.TypeInteger, jsonschema.TypeNumber, jsonschema.TypeString},
+					}
+				}
+			}
+			if ccDef := s.Definitions["CallCommand"]; ccDef != nil {
+				if args := ccDef.Property("args"); args != nil {
+					args.AdditionalProperties = &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeBoolean, jsonschema.TypeNumber, jsonschema.TypeString}}
+				}
 			}
 		}
 		if f.url == ai.BTSchemaURL {

@@ -98,6 +98,7 @@ func builtinComponentsSchema() *jsonschema.Schema {
 	_ = RegisterPath2DComponents(reg)
 	_ = RegisterInputBehaviorComponents(reg)
 	_ = RegisterVCamComponents(reg)
+	_ = RegisterMapEventComponent(reg)
 	s := reg.JSONSchema()
 	s.AdditionalProperties = &jsonschema.Schema{}
 	return s
@@ -189,6 +190,9 @@ func fieldSchema(f Field) *jsonschema.Schema {
 			Properties:           pathPoint2DProperties(),
 			AdditionalProperties: jsonschema.False(),
 		}
+	case FieldEventPages:
+		fs.Types = []jsonschema.Type{jsonschema.TypeArray}
+		fs.Items = eventPageSchema()
 	}
 	return fs
 }

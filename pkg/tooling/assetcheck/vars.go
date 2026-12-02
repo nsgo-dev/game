@@ -1,6 +1,7 @@
 package assetcheck
 
 import (
+	"maps"
 	"path"
 	"slices"
 
@@ -93,6 +94,78 @@ func (c *checker) checkYarn(p string) {
 	for _, ref := range script.VarRefs() {
 		if !pv.has(ref.Name) {
 			c.problem(p, ref.Line, "undeclared variable $%s (not declared in %s)", ref.Name, sourceList)
+		}
+	}
+}
+
+// checkMapEventFile parses and validates a standalone *.event.yaml / *.event.yml file
+// and verifies any variable references against vars.yaml when declared.
+func (c *checker) checkMapEventFile(p string) {
+	c.report.MapEvents++
+	data, ok := c.readFile(p)
+	if !ok {
+		return
+	}
+	doc, err := flow.ParseMapEvent(data)
+	if err != nil {
+		if le, ok := loaderr.As(err); ok {
+			msg := le.Problem
+			if le.Field != "" {
+				msg = le.Field + ": " + msg
+			}
+			c.problemAt(p, le.Line, le.Column, "%s", msg)
+			return
+		}
+		c.yamlError(p, data, err)
+		return
+	}
+	root := c.projectRoot(path.Dir(p))
+	c.checkMapEventVars(p, "", root, doc, 0)
+}
+
+func (c *checker) checkMapEventVars(file, objectID, root string, doc flow.MapEventDoc, fallbackLine int) {
+	pv := c.varsByRoot[root]
+	if pv == nil {
+		return
+	}
+	sourceList := pv.files[0]
+	if len(pv.files) > 1 {
+		sorted := slices.Clone(pv.files)
+		slices.Sort(sorted)
+		sourceList = sorted[0]
+	}
+	reportVar := func(name string) {
+		if !pv.has(name) {
+			if objectID != "" {
+				c.problemOnObject(file, fallbackLine, 0, objectID, "undeclared variable %q (not declared in %s)", name, sourceList)
+			} else {
+				c.problem(file, fallbackLine, "undeclared variable %q (not declared in %s)", name, sourceList)
+			}
+		}
+	}
+	for _, page := range doc.Pages {
+		for _, k := range slices.Sorted(maps.Keys(page.When.Switches)) {
+			reportVar(k)
+		}
+		for _, k := range slices.Sorted(maps.Keys(page.When.Variables)) {
+			reportVar(k)
+		}
+		checkCmdListVars(page.Commands, reportVar)
+	}
+}
+
+func checkCmdListVars(cmds []flow.EventCommand, reportVar func(string)) {
+	for _, cmd := range cmds {
+		switch {
+		case cmd.Set != nil:
+			reportVar(cmd.Set.Name)
+		case cmd.If != nil:
+			checkCmdListVars(cmd.If.Then, reportVar)
+			checkCmdListVars(cmd.If.Else, reportVar)
+		case cmd.Choose != nil:
+			for _, ch := range cmd.Choose.Choices {
+				checkCmdListVars(ch.Commands, reportVar)
+			}
 		}
 	}
 }

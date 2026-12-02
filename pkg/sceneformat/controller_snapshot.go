@@ -20,6 +20,7 @@ type ControllerSnapshot struct {
 	Version            int                        `yaml:"version" json:"version"`
 	PrevPointerPressed bool                       `yaml:"prevPointerPressed,omitempty" json:"prevPointerPressed,omitempty"`
 	Objects            []ObjectControllerSnapshot `yaml:"objects,omitempty" json:"objects,omitempty"`
+	MapEvents          []MapEventObjectSnapshot   `yaml:"mapEvents,omitempty" json:"mapEvents,omitempty"`
 }
 
 // ObjectControllerSnapshot holds one object's transform and attached controller runtime snapshots.
@@ -135,6 +136,7 @@ func (s *BuiltScene) Snapshot() ControllerSnapshot {
 		return snap
 	}
 	snap.PrevPointerPressed = s.prevPointerPressed
+	snap.MapEvents = s.snapshotMapEvents()
 	if len(s.controllers) == 0 {
 		return snap
 	}
@@ -390,8 +392,14 @@ func (s *BuiltScene) Restore(snap ControllerSnapshot) error {
 		}
 	}
 
+	resolvedMapEvents, err := s.validateMapEventSnapshots(snap.MapEvents)
+	if err != nil {
+		return err
+	}
+
 	// Phase 2: commit atomically.
 	s.prevPointerPressed = snap.PrevPointerPressed
+	s.commitMapEventSnapshots(snap.MapEvents, resolvedMapEvents)
 	for i := range snap.Objects {
 		osnap := &snap.Objects[i]
 		oc := resolved[i]

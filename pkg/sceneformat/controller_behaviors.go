@@ -539,6 +539,7 @@ type tileMoveRuntime struct {
 	stepDirX int
 	stepDirY int
 	simMask  uint8
+	blocked  bool
 }
 
 type carRuntime struct {
@@ -1128,7 +1129,7 @@ func (s *BuiltScene) stepControllers(dt time.Duration) {
 
 func (s *BuiltScene) readAxis2D(axisName string, simMask uint8) (float32, float32) {
 	var ax, ay float32
-	if s != nil && s.Input != nil && axisName != "" {
+	if s != nil && s.Input != nil && axisName != "" && !s.IsMapEventBlocking() {
 		if vi, ok := s.Input.(VectorInput); ok {
 			v := vi.Vector(axisName)
 			ax, ay = v.X, v.Y
@@ -1420,8 +1421,10 @@ func (s *BuiltScene) stepTileMovement(oc *objectControllers, dt time.Duration) b
 			nextX := float64(wx) + float64(reqX)*tm.tileSize
 			nextY := float64(wy) + float64(reqY)*tm.tileSize
 			if s.isTileBlocked(bo, tm.tilemapLayer, tm.tileSize, nextX, nextY) {
+				tm.blocked = true
 				break
 			}
+			tm.blocked = false
 			tm.moving = true
 			tm.startX = float64(wx)
 			tm.startY = float64(wy)

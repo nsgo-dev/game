@@ -271,9 +271,9 @@ opened := vars.Self("chest_01").Bool("opened")
 - **Static validation**: `go tool game check` validates every `vars.yaml` / `*.vars.yaml` file and checks every `$name` and `{name}` variable reference in `.yarn` dialogue scripts against the project's declarations, reporting undeclared names with their exact file and line.
 - **Live remote inspection**: pass `Vars: vars` (or `VarsFunc`) to `mcp.Config` to expose `game_vars_list`, `game_var_get`, and `game_var_set`; the editor's Remote Inspector lists declared variables with live editable controls alongside active per-object self variables.
 
-## Map events (`ParseMapEvent`, `EventRunner`)
+## Map events (`ParseMapEvent`, `Commands`, `EventRunner`)
 
-A map event is a chest, sign, door or one-time trigger written as YAML instead of Go: an ordered list of pages, each with conditions, a trigger and a list of commands.
+A map event is a chest, sign, door, NPC patrol, or one-time trigger written as YAML instead of Go: an ordered list of pages, each with conditions, a trigger, an optional sprite frame, and a resumable command list.
 
 ```yaml
 version: 1
@@ -282,9 +282,13 @@ pages:
       self:
         opened: false
     trigger: action
+    sprite: chest_closed
     commands:
       - say:
           text: chest.found_potion
+      - give:
+          item: potion
+          count: 1
       - wait:
           seconds: 0.5
       - self:
@@ -294,13 +298,13 @@ pages:
       self:
         opened: true
     trigger: action
+    sprite: chest_open
 ```
 
-- **Format**: `flow.ParseMapEvent` reads version 1 (`flow.MapEventVersion`) and `flow.EncodeMapEvent` writes its canonical form. Unknown fields and commands, a list entry with no command or more than one, an unknown trigger, a negative, infinite or NaN wait, and a `set` or `self` without a name are refused at load with a `loaderr.Error` that names the field and line. A page without `trigger` reads as `action`.
-- **Pages**: `doc.ActivePage(self, switches, variables)` returns the last page whose `when` conditions all hold, or -1 when none does: every `self` and `switches` entry equals its value, and every `variables` entry is at least its value. A missing name reads as false or 0.
-- **Triggers**: a page's trigger is `action`, `touch`, `autorun` or `parallel` (`flow.TriggerAction` and so on). The runner does not watch input or movement; the game starts the page when its trigger fires, for example `action` when the player faces the event and presses the button.
-- **Commands**: `say` passes its text, usually a localization key, to `EventRunner.Say`; `wait` pauses for game seconds; `set` writes an integer to `EventRunner.Variables`; `self` writes a self switch to `EventRunner.Self`.
-- **Running**: `flow.NewEventRunner(doc)` is idle until `Start(page)`. `Update(dt)` on each fixed step runs commands until one waits or the page ends, never blocking the loop, and returns true once the runner is idle; time left over when a wait ends carries into the commands after it.
-- **Saving mid-event**: `Snapshot` returns a `flow.EventSnapshot` (the page, -1 when idle, the next command, the time left on a wait, and the self switches and variables) that marshals to YAML or JSON. `Restore` refuses a snapshot that does not fit the runner's document with `flow.ErrInvalidEventSnapshot` and leaves the runner unchanged.
-
-The commands are a first set. Choices, conditional branches, item and transfer commands, game-registered commands and integration with `Vars` are not part of the format yet.
+- **Format**: `flow.ParseMapEvent` / `flow.ParseMapEventWith(data, reg)` reads version 1 (`flow.MapEventVersion`, schema `https://nsgo.games/schemas/mapevent.v1.json`) and `flow.EncodeMapEvent` writes its canonical form. `flow.ParseCommands` / `flow.EncodeCommands` reads and writes standalone `CommandListDoc` command lists (`version: 1`). Unknown fields and commands, list entries with 0 or >1 commands, unknown triggers, negative/non-finite waits, invalid [expr](expr.md) syntax, invalid `move` route steps, and unregistered or mistyped `call` commands are refused at load with a `loaderr.Error` naming the field and line. A page without `trigger` reads as `action`.
+- **Pages and conditions**: `doc.ActivePage(self, switches, variables)` and `doc.ActivePageWith(ctx)` return the last page whose `when` conditions all hold, or -1 when none does. `when` supports `self` (per-object self switches, backed by `Vars.Self(objectID)` when `Vars` is attached), `switches` (bool), `variables` (`>=` int/float), `items` (`>=` item count), and `expr` (a [pkg/expr](expr.md) boolean expression with `self('key')`, `has_item('id')`, `item_count('id')`, and custom `Funcs`).
+- **Triggers**: `action` (interact button / `InteractMapEvent`), `touch` (player overlap edge), `autorun` (runs automatically and blocks player movement while active), and `parallel` (runs concurrently alongside gameplay).
+- **Commands (`flow.Commands`)**: `say` (immediate or paused via `OnSay` + `Continue()`), `choose` (filtered by `when` expressions and resumed via `Choose(index)`), `if` / `else` (`when` evaluated via `pkg/expr`), `wait` (`seconds` of game time), `set` (`bool`/`int`/`float`/`string` literal or `expr` written through `flow.Vars` with kind and bounds enforcement), `self` (per-object switch), `give` / `take` (items), `move` (route steps `up`/`down`/`left`/`right`/`face_*`/`wait[:sec]` with optional `wait: true`), `transfer` (`map`/`scene`, `at`/`x`/`y`, `facing`), `sound` (`cue`/`path`, `volume`), `run` (`list` of another command list or `dialogue` Yarn node), and `call` (game-registered `flow.CommandRegistry` command with typed `CommandParam` validation at load).
+- **Dialogue integration**: `dialogue.Options.Commands` and `dialogue.Options.CommandLists` let Yarn scripts run command lists with `<<run list_name>>` and registered commands with `<<call cmd arg=val>>`, while `dialogue.DialogueStep` lets `flow.Commands` `run: {dialogue: NodeTitle}` pause until the conversation ends.
+- **Scene component (`map_event`)**: attach the built-in `map_event` component (inline `pages` or external `source: path.event.yaml`) to objects in `.scene.yaml`; `BuiltScene.Step` steps all four trigger kinds, switches page sprites, emits `map_event.*` signals, executes `move` routes through `tile_movement`, and includes `map_event` state in `BuiltScene.Snapshot` / `Restore`.
+- **Saving mid-event**: `EventRunner.Snapshot` (`EventSnapshot`), `Commands.Snapshot` (`CommandsSnapshot`), and `EventRunner.SavePart()` persist the active page, full nested `if`/`choose`/`run` call stack, wait remainder, pending choice prompt, and self/local state to YAML or JSON. `Restore` validates against the document before mutating anything (`flow.ErrInvalidEventSnapshot`).

@@ -3,6 +3,8 @@ package sceneformat
 import (
 	"fmt"
 	"slices"
+
+	"github.com/nsgo-dev/game/pkg/flow"
 )
 
 // Point is a 2D point in an object's local coordinate space, used by FieldPoint and FieldPolygon component fields.
@@ -315,6 +317,8 @@ func cloneFieldDefault(v any) any {
 		return cloneSmartSlotDocs(x)
 	case []PathPoint2D:
 		return slices.Clone(x)
+	case []flow.EventPage:
+		return cloneEventPages(x)
 	default:
 		return v
 	}

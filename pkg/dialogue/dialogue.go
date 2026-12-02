@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -107,6 +109,8 @@ const (
 	StepLine
 	// StepChoices indicates one or more player choices are awaiting Choose.
 	StepChoices
+	// StepWaiting indicates an invoked flow.Commands list is still running and needs UpdateCommands(dt).
+	StepWaiting
 )
 
 // String returns a human-readable name for the StepKind.
@@ -118,6 +122,8 @@ func (k StepKind) String() string {
 		return "line"
 	case StepChoices:
 		return "choices"
+	case StepWaiting:
+		return "waiting"
 	default:
 		return fmt.Sprintf("StepKind(%d)", int(k))
 	}
@@ -245,6 +251,11 @@ type Options struct {
 	// MaxStepsPerContinue caps internal statements per Start, Continue, or Choose call
 	// to guard against infinite <<jump>> loops. Defaults to DefaultMaxStepsPerContinue.
 	MaxStepsPerContinue int
+	// Commands, if non-nil, is a resumable command interpreter used by <<run listName>>
+	// and <<call cmdName key=value...>> script commands.
+	Commands *flow.Commands
+	// CommandLists registers named flow command lists runnable from Yarn scripts via <<run listName>>.
+	CommandLists map[string][]flow.EventCommand
 }
 
 // State is a JSON-serializable snapshot of a Runner's variables and node visit counts for save/load persistence.
@@ -1175,6 +1186,8 @@ type Runner struct {
 	frames         []execFrame
 	pendingChoices []Choice
 	pendingOptions []choiceOption
+	activeCmds     *flow.Commands
+	ownedCmds      *flow.Commands
 }
 
 // NewRunner creates a runner for script with the given options.
@@ -1203,6 +1216,7 @@ func (r *Runner) Start(node string) (Step, error) {
 	r.frames = []execFrame{{stmts: n.body}}
 	r.pendingChoices = nil
 	r.pendingOptions = nil
+	r.activeCmds = nil
 	r.currentNode = node
 	r.visited[node]++
 	return r.advance()
@@ -1214,10 +1228,100 @@ func (r *Runner) Continue() (Step, error) {
 	if len(r.pendingChoices) > 0 {
 		return Step{}, ErrChoiceRequired
 	}
+	if r.activeCmds != nil && r.activeCmds.Running() {
+		return Step{Kind: StepWaiting}, nil
+	}
+	r.activeCmds = nil
 	if len(r.frames) == 0 {
 		return Step{Kind: StepEnded}, nil
 	}
 	return r.advance()
+}
+
+// Ended reports whether the runner has finished executing its current node and has no pending choices or command lists.
+func (r *Runner) Ended() bool {
+	return r == nil || (len(r.frames) == 0 && len(r.pendingChoices) == 0 && (r.activeCmds == nil || !r.activeCmds.Running()))
+}
+
+// WaitingCommands reports whether the runner is paused waiting for a flow.Commands list started by <<run ...>>.
+func (r *Runner) WaitingCommands() bool {
+	return r != nil && r.activeCmds != nil && r.activeCmds.Running()
+}
+
+// UpdateCommands advances an active command list started by <<run ...>> by dt.
+// When the command list completes, it advances the dialogue and returns the next Step and completed=true.
+func (r *Runner) UpdateCommands(dt time.Duration) (Step, bool, error) {
+	if !r.WaitingCommands() {
+		return Step{}, false, nil
+	}
+	idle, err := r.activeCmds.Update(dt)
+	if err != nil {
+		r.activeCmds = nil
+		return Step{}, true, err
+	}
+	if !idle {
+		return Step{Kind: StepWaiting}, false, nil
+	}
+	r.activeCmds = nil
+	step, err := r.Continue()
+	return step, true, err
+}
+
+// DialogueStep wraps a [Runner.Start] call on node as a [flow.Step] for [flow.Commands] `run: {dialogue}` commands.
+// The step starts node on its first Update (passing the initial Step to onStep if non-nil) and completes when r.Ended() becomes true.
+func DialogueStep(r *Runner, node string, onStep func(Step)) flow.Step {
+	return &dialogueFlowStep{runner: r, node: node, onStep: onStep}
+}
+
+type dialogueFlowStep struct {
+	runner  *Runner
+	node    string
+	onStep  func(Step)
+	started bool
+	done    bool
+}
+
+func (s *dialogueFlowStep) Update(dt time.Duration) (time.Duration, bool) {
+	if s.done || s.runner == nil {
+		s.done = true
+		return dt, true
+	}
+	if !s.started {
+		s.started = true
+		step, err := s.runner.Start(s.node)
+		if err != nil {
+			s.done = true
+			return dt, true
+		}
+		if s.onStep != nil {
+			s.onStep(step)
+		}
+		if s.runner.Ended() {
+			s.done = true
+			return dt, true
+		}
+		return 0, false
+	}
+	if s.runner.WaitingCommands() {
+		step, completed, err := s.runner.UpdateCommands(dt)
+		if err != nil {
+			s.done = true
+			return 0, true
+		}
+		if completed && s.onStep != nil {
+			s.onStep(step)
+		}
+	}
+	if s.runner.Ended() {
+		s.done = true
+		return 0, true
+	}
+	return 0, false
+}
+
+func (s *dialogueFlowStep) Cancel() {
+	s.done = true
+	s.onStep = nil
 }
 
 // Choose selects optionIndex from the active StepChoices step and advances to
@@ -1566,9 +1670,114 @@ func (r *Runner) advance() (Step, error) {
 			if r.opts.OnCommand != nil {
 				r.opts.OnCommand(ev)
 			}
+			if waiting, err := r.runFlowCommand(ev); err != nil {
+				return Step{}, err
+			} else if waiting {
+				return Step{Kind: StepWaiting}, nil
+			}
 		}
 	}
 
 	r.currentNode = ""
 	return Step{Kind: StepEnded}, nil
+}
+
+func (r *Runner) commandInterpreter() *flow.Commands {
+	if r.opts.Commands != nil {
+		return r.opts.Commands
+	}
+	if len(r.opts.CommandLists) == 0 {
+		return nil
+	}
+	if r.ownedCmds == nil {
+		r.ownedCmds = flow.NewCommands(flow.CommandsOptions{
+			Vars:  r.opts.Vars,
+			Lists: r.opts.CommandLists,
+			Funcs: r.opts.Funcs,
+		})
+	}
+	return r.ownedCmds
+}
+
+func (r *Runner) runFlowCommand(ev Event) (bool, error) {
+	cmds := r.commandInterpreter()
+	if cmds == nil {
+		return false, nil
+	}
+	switch ev.Command {
+	case "run":
+		if len(ev.Args) == 0 || strings.TrimSpace(ev.Args[0]) == "" {
+			return false, fmt.Errorf("dialogue: <<run>> requires a command list name")
+		}
+		listName := ev.Args[0]
+		if list, ok := r.opts.CommandLists[listName]; ok {
+			if err := cmds.Start(list); err != nil {
+				return false, err
+			}
+		} else if err := cmds.StartList(listName); err != nil {
+			return false, err
+		}
+		idle, err := cmds.Update(0)
+		if err != nil {
+			return false, err
+		}
+		if !idle {
+			r.activeCmds = cmds
+			return true, nil
+		}
+		return false, nil
+
+	case "call":
+		if len(ev.Args) == 0 || strings.TrimSpace(ev.Args[0]) == "" {
+			return false, fmt.Errorf("dialogue: <<call>> requires a command name")
+		}
+		callArgs, err := parseDialogueCallArgs(ev.Args[1:])
+		if err != nil {
+			return false, err
+		}
+		if err := cmds.Start([]flow.EventCommand{{Call: &flow.CallCommand{Name: ev.Args[0], Args: callArgs}}}); err != nil {
+			return false, err
+		}
+		idle, err := cmds.Update(0)
+		if err != nil {
+			return false, err
+		}
+		if !idle {
+			r.activeCmds = cmds
+			return true, nil
+		}
+		return false, nil
+	}
+	return false, nil
+}
+
+func parseDialogueCallArgs(rawArgs []string) (map[string]any, error) {
+	if len(rawArgs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]any, len(rawArgs))
+	for _, a := range rawArgs {
+		k, v, ok := strings.Cut(a, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			return nil, fmt.Errorf("dialogue: <<call>> argument %q must be key=value", a)
+		}
+		out[k] = parseDialogueCallValue(v)
+	}
+	return out, nil
+}
+
+func parseDialogueCallValue(v string) any {
+	switch v {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	if iv, err := strconv.Atoi(v); err == nil {
+		return iv
+	}
+	if fv, err := strconv.ParseFloat(v, 64); err == nil {
+		return fv
+	}
+	return v
 }

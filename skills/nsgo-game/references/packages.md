@@ -13,7 +13,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/spatial` | Experimental | 2D broad phase with `Hash` and `Quadtree`, and viewport culling with `Cull` and `CullBatch` |
 | `game/pkg/spatial/index` | Experimental | Core-free float64 spatial indexes with deterministic `Hash` and `Quadtree` queries |
 | `game/pkg/screen` | Stable | Virtual resolution `Viewport` scaling, pixel snapping, safe areas, video settings |
-| `game/pkg/flow` | Stable | Game-clock `Timers`, `Machine[S]`, `Seq`/`Parallel`/`Race`, typed event `Bus` |
+| `game/pkg/flow` | Stable | Game-clock `Timers`, `Machine[S]`, `HSM[S]`, `Seq`/`Parallel`/`Race`, typed event `Bus`, `Vars` (`vars.yaml`), and `MapEventDoc`/`Commands` resumable interpreter |
 | `game/pkg/dialogue` | Stable | Yarn Spinner `ParseYarn`, `Runner` with `Start`/`Continue`/`Choose`, variables, `<<commands>>` as `Event`s and saved `State` |
 | `game/pkg/tween` | Stable | Fixed-step `Tween`, `Timeline`, easing functions, multi-segment `BezierPath` curves, `PathFollower` and camera choreography |
 | `game/pkg/animclip` | Experimental | Property-keyed animation clips played on scene objects through `tween.Timeline` |
