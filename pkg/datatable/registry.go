@@ -70,22 +70,42 @@ func RowTypeOf(t reflect.Type) (*RowType, error) {
 }
 
 func classifyGoType(t reflect.Type) (kind, elemKind ValueKind, nullable bool, err error) {
-	return classifyGoTypeVisited(t, make(map[reflect.Type]bool))
+	return classifyGoTypeVisited(t, make(map[reflect.Type]bool), make(map[reflect.Type]bool))
 }
 
-func classifyGoTypeVisited(t reflect.Type, seen map[reflect.Type]bool) (kind, elemKind ValueKind, nullable bool, err error) {
+func isCyclicPointerType(t reflect.Type) bool {
+	seen := make(map[reflect.Type]bool)
+	for t != nil && t.Kind() == reflect.Pointer {
+		if seen[t] {
+			return true
+		}
+		seen[t] = true
+		t = t.Elem()
+	}
+	return false
+}
+
+func classifyGoTypeVisited(t reflect.Type, active, seen map[reflect.Type]bool) (kind, elemKind ValueKind, nullable bool, err error) {
 	if t == exprPtrType {
 		return KindExpr, KindNull, true, nil
 	}
 	if t.Kind() == reflect.Pointer {
-		k, ek, _, err := classifyGoTypeVisited(t.Elem(), seen)
+		if isCyclicPointerType(t) {
+			return KindNull, KindNull, true, fmt.Errorf("unsupported cyclic pointer type %s", t)
+		}
+		k, ek, _, err := classifyGoTypeVisited(t.Elem(), active, seen)
 		return k, ek, true, err
 	}
 	if implementsTextUnmarshaler(t) {
 		return KindString, KindNull, false, nil
 	}
 	if t.Kind() == reflect.Slice {
-		ek, _, _, err := classifyGoTypeVisited(t.Elem(), seen)
+		if active[t] {
+			return KindList, KindList, false, nil
+		}
+		active[t] = true
+		ek, _, _, err := classifyGoTypeVisited(t.Elem(), active, seen)
+		delete(active, t)
 		if err != nil {
 			return KindList, KindNull, false, err
 		}
@@ -109,7 +129,12 @@ func classifyGoTypeVisited(t reflect.Type, seen map[reflect.Type]bool) (kind, el
 		if !isMapKeyDecodeType(t.Key()) {
 			return KindMap, KindNull, false, fmt.Errorf("unsupported map key type %s", t.Key())
 		}
-		vk, _, _, err := classifyGoTypeVisited(t.Elem(), seen)
+		if active[t] {
+			return KindMap, KindMap, false, nil
+		}
+		active[t] = true
+		vk, _, _, err := classifyGoTypeVisited(t.Elem(), active, seen)
+		delete(active, t)
 		if err != nil {
 			return KindMap, KindNull, false, err
 		}
@@ -121,19 +146,23 @@ func classifyGoTypeVisited(t reflect.Type, seen map[reflect.Type]bool) (kind, el
 		if implementsTextMarshaler(t) {
 			return KindString, KindNull, false, fmt.Errorf("unsupported field type %s: implements encoding.TextMarshaler without encoding.TextUnmarshaler", t)
 		}
-		if seen[t] {
+		if seen[t] || active[t] {
 			return KindMap, KindNull, false, nil
 		}
-		seen[t] = true
+		active[t] = true
 		plan, err := buildNestedYAMLPlan(t)
 		if err != nil {
+			delete(active, t)
 			return KindMap, KindNull, false, err
 		}
 		for _, fb := range plan.fields {
-			if _, _, _, err := classifyGoTypeVisited(fb.typ, seen); err != nil {
+			if _, _, _, err := classifyGoTypeVisited(fb.typ, active, seen); err != nil {
+				delete(active, t)
 				return KindMap, KindNull, false, fmt.Errorf("field %q: %w", fb.name, err)
 			}
 		}
+		delete(active, t)
+		seen[t] = true
 		return KindMap, KindNull, false, nil
 	default:
 		return KindString, KindNull, false, fmt.Errorf("unsupported field type %s", t)
@@ -274,7 +303,7 @@ func decodeCell(filename string, row int, field string, val Value, fb fieldBindi
 		}
 	}
 	fv := reflect.New(fb.typ).Elem()
-	if err := assignFromYAMLNode(fv, node, 0, fb.exprVars); err != nil {
+	if err := assignFromYAMLNode(fv, node, 0, fb.exprVars, newYAMLAliasBudget(), false, true); err != nil {
 		var cpe *cellPathError
 		if errors.As(err, &cpe) {
 			valStr := cpe.value

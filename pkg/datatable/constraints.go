@@ -24,7 +24,7 @@ var (
 )
 
 func implementsTextUnmarshaler(t reflect.Type) bool {
-	if t == nil {
+	if t == nil || t.Kind() == reflect.Interface {
 		return false
 	}
 	if t.Implements(textUnmarshalerType) {
@@ -34,7 +34,7 @@ func implementsTextUnmarshaler(t reflect.Type) bool {
 }
 
 func implementsTextMarshaler(t reflect.Type) bool {
-	if t == nil {
+	if t == nil || t.Kind() == reflect.Interface {
 		return false
 	}
 	if t.Implements(textMarshalerType) {

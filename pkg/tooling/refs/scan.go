@@ -835,24 +835,30 @@ func (p *Project) readDataTableYAML(name string) bool {
 	doc := root.Content[0]
 	f := &File{Path: name, Kind: KindDataTable, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
 	nested := isCanonicalDataTableDoc(doc)
+	aliasBudget := maxDataTableRefAliasNodes
 	var found []Ref
 	for _, kv := range pairs(doc) {
 		seq := kv[1]
 		if seq == nil || seq.Kind != yaml.SequenceNode {
 			continue
 		}
-		for _, row := range items(seq) {
+		for _, rawRow := range seq.Content {
+			rowInAlias := rawRow != nil && rawRow.Kind == yaml.AliasNode
+			row := deref(rawRow)
 			if row == nil || row.Kind != yaml.MappingNode {
 				continue
 			}
-			for _, cell := range pairs(row) {
-				p.collectDataTableCellRefs(f, cell[1], nested, 0, &found)
+			for i := 0; i+1 < len(row.Content); i += 2 {
+				rawV := row.Content[i+1]
+				valInAlias := rowInAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+				p.collectDataTableCellRefs(f, rawV, nested, 0, &aliasBudget, valInAlias, &found)
 			}
 		}
 	}
 	var foundTextKeys []TextKeyRef
 	if rt := p.matchDataTableRowType(f); rt != nil {
-		p.collectDataTableTextKeys(f, doc, rt, &foundTextKeys)
+		textKeyBudget := maxDataTableRefAliasNodes
+		p.collectDataTableTextKeys(f, doc, rt, &textKeyBudget, &foundTextKeys)
 	}
 	if len(found) == 0 && len(foundTextKeys) == 0 {
 		return false
@@ -879,9 +885,12 @@ func (p *Project) matchDataTableRowType(f *File) *datatable.RowType {
 	return nil
 }
 
-const maxDataTableRefDepth = 32
+const (
+	maxDataTableRefDepth      = 32
+	maxDataTableRefAliasNodes = 65536
+)
 
-func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatable.RowType, out *[]TextKeyRef) {
+func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatable.RowType, aliasBudget *int, out *[]TextKeyRef) {
 	ver := field(doc, "version")
 	if ver == nil || ver.Kind != yaml.ScalarNode || ver.Value != strconv.Itoa(datatable.FormatVersion) {
 		return
@@ -890,25 +899,37 @@ func (p *Project) collectDataTableTextKeys(f *File, doc *yaml.Node, rt *datatabl
 	if rows == nil || rows.Kind != yaml.SequenceNode {
 		return
 	}
-	for _, row := range items(rows) {
-		p.collectDataTableStructTextKeys(f, row, rt, 0, out)
+	for _, rawRow := range rows.Content {
+		inAlias := rawRow != nil && rawRow.Kind == yaml.AliasNode
+		p.collectDataTableStructTextKeys(f, rawRow, rt, 0, aliasBudget, inAlias, out)
 	}
 }
 
-func (p *Project) collectDataTableStructTextKeys(f *File, node *yaml.Node, rt *datatable.RowType, depth int, out *[]TextKeyRef) {
+func (p *Project) collectDataTableStructTextKeys(f *File, node *yaml.Node, rt *datatable.RowType, depth int, aliasBudget *int, inAlias bool, out *[]TextKeyRef) {
 	if depth > maxDataTableRefDepth || rt == nil {
 		return
+	}
+	if node != nil && node.Kind == yaml.AliasNode {
+		inAlias = true
 	}
 	node = deref(node)
 	if node == nil || node.Kind != yaml.MappingNode {
 		return
 	}
-	for _, cell := range pairs(node) {
-		spec, ok := rt.Column(cell[0].Value)
+	if inAlias && aliasBudget != nil {
+		if *aliasBudget <= 0 {
+			return
+		}
+		*aliasBudget--
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		kNode, rawV := node.Content[i], node.Content[i+1]
+		spec, ok := rt.Column(kNode.Value)
 		if !ok {
 			continue
 		}
-		val := deref(cell[1])
+		valInAlias := inAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+		val := deref(rawV)
 		if val == nil || val.Tag == "!!null" {
 			continue
 		}
@@ -930,20 +951,32 @@ func (p *Project) collectDataTableStructTextKeys(f *File, node *yaml.Node, rt *d
 			continue
 		}
 		if spec.Kind == datatable.KindMap || spec.Kind == datatable.KindList {
-			p.collectDataTableNestedTextKeys(f, val, spec.Type, depth+1, out)
+			p.collectDataTableNestedTextKeys(f, val, spec.Type, depth+1, aliasBudget, valInAlias, out)
 		}
 	}
 }
 
-func (p *Project) collectDataTableNestedTextKeys(f *File, n *yaml.Node, t reflect.Type, depth int, out *[]TextKeyRef) {
+func (p *Project) collectDataTableNestedTextKeys(f *File, n *yaml.Node, t reflect.Type, depth int, aliasBudget *int, inAlias bool, out *[]TextKeyRef) {
 	if depth > maxDataTableRefDepth || t == nil {
 		return
+	}
+	if n != nil && n.Kind == yaml.AliasNode {
+		inAlias = true
 	}
 	n = deref(n)
 	if n == nil || n.Tag == "!!null" {
 		return
 	}
-	for t.Kind() == reflect.Pointer {
+	if inAlias && aliasBudget != nil {
+		if *aliasBudget <= 0 {
+			return
+		}
+		*aliasBudget--
+	}
+	for steps := 0; t.Kind() == reflect.Pointer; steps++ {
+		if steps > maxDataTableRefDepth {
+			return
+		}
 		t = t.Elem()
 	}
 	switch t.Kind() {
@@ -951,15 +984,18 @@ func (p *Project) collectDataTableNestedTextKeys(f *File, n *yaml.Node, t reflec
 		if n.Kind != yaml.SequenceNode {
 			return
 		}
-		for _, elem := range items(n) {
-			p.collectDataTableNestedTextKeys(f, elem, t.Elem(), depth+1, out)
+		for _, elem := range n.Content {
+			elemInAlias := inAlias || (elem != nil && elem.Kind == yaml.AliasNode)
+			p.collectDataTableNestedTextKeys(f, elem, t.Elem(), depth+1, aliasBudget, elemInAlias, out)
 		}
 	case reflect.Map:
 		if n.Kind != yaml.MappingNode {
 			return
 		}
-		for _, kv := range pairs(n) {
-			p.collectDataTableNestedTextKeys(f, kv[1], t.Elem(), depth+1, out)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			rawV := n.Content[i+1]
+			valInAlias := inAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			p.collectDataTableNestedTextKeys(f, rawV, t.Elem(), depth+1, aliasBudget, valInAlias, out)
 		}
 	case reflect.Struct:
 		if n.Kind != yaml.MappingNode {
@@ -969,7 +1005,7 @@ func (p *Project) collectDataTableNestedTextKeys(f *File, n *yaml.Node, t reflec
 		if err != nil {
 			return
 		}
-		p.collectDataTableStructTextKeys(f, n, subRT, depth+1, out)
+		p.collectDataTableStructTextKeys(f, n, subRT, depth+1, aliasBudget, inAlias, out)
 	}
 }
 
@@ -1016,7 +1052,7 @@ func isCanonicalDataTableDoc(doc *yaml.Node) bool {
 	for _, kv := range pairs(doc) {
 		switch kv[0].Value {
 		case "version":
-			if kv[1] == nil || kv[1].Kind != yaml.ScalarNode || kv[1].Value != strconv.Itoa(datatable.FormatVersion) {
+			if kv[1] == nil || kv[1].Kind != yaml.ScalarNode || kv[1].ShortTag() != "!!int" || kv[1].Value != strconv.Itoa(datatable.FormatVersion) {
 				return false
 			}
 			hasVersion = true
@@ -1032,13 +1068,22 @@ func isCanonicalDataTableDoc(doc *yaml.Node) bool {
 	return hasVersion && hasRows
 }
 
-func (p *Project) collectDataTableCellRefs(f *File, n *yaml.Node, nested bool, depth int, out *[]Ref) {
+func (p *Project) collectDataTableCellRefs(f *File, n *yaml.Node, nested bool, depth int, aliasBudget *int, inAlias bool, out *[]Ref) {
 	if depth > maxDataTableRefDepth {
 		return
+	}
+	if n != nil && n.Kind == yaml.AliasNode {
+		inAlias = true
 	}
 	n = deref(n)
 	if n == nil {
 		return
+	}
+	if inAlias && aliasBudget != nil {
+		if *aliasBudget <= 0 {
+			return
+		}
+		*aliasBudget--
 	}
 	switch n.Kind {
 	case yaml.ScalarNode:
@@ -1058,20 +1103,27 @@ func (p *Project) collectDataTableCellRefs(f *File, n *yaml.Node, nested bool, d
 		}
 		*out = append(*out, r)
 	case yaml.SequenceNode:
-		for _, elem := range items(n) {
+		for _, elem := range n.Content {
 			if elem == nil {
 				continue
 			}
-			if nested || elem.Kind == yaml.ScalarNode {
-				p.collectDataTableCellRefs(f, elem, nested, depth+1, out)
+			elemInAlias := inAlias || elem.Kind == yaml.AliasNode
+			resolved := deref(elem)
+			if resolved == nil {
+				continue
+			}
+			if nested || resolved.Kind == yaml.ScalarNode {
+				p.collectDataTableCellRefs(f, resolved, nested, depth+1, aliasBudget, elemInAlias, out)
 			}
 		}
 	case yaml.MappingNode:
 		if !nested {
 			return
 		}
-		for _, kv := range pairs(n) {
-			p.collectDataTableCellRefs(f, kv[1], nested, depth+1, out)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			rawV := n.Content[i+1]
+			valInAlias := inAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			p.collectDataTableCellRefs(f, rawV, nested, depth+1, aliasBudget, valInAlias, out)
 		}
 	}
 }

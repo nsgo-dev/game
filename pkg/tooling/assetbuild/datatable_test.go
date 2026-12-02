@@ -394,6 +394,111 @@ func TestDataTableBuildTargetWithManifestAndResourcesDir(t *testing.T) {
 	}
 }
 
+func TestDataTableBuildTargetStripsNestedStructServerFieldsAndInvalidatesCache(t *testing.T) {
+	type rewardV1 struct {
+		Item   string  `table:"item" schema:"required"`
+		Count  int     `table:"count" schema:"minimum=1"`
+		Weight float64 `table:"weight,server" schema:"required,minimum=0"`
+		Hint   string  `table:"hint,client"`
+	}
+	type questV1 struct {
+		ID      string              `table:"id,key" schema:"required"`
+		Rewards []rewardV1          `table:"rewards"`
+		ByTier  map[string]rewardV1 `table:"by_tier"`
+	}
+
+	root := t.TempDir()
+	writeProjectFile(t, root, "data/quests.yaml", `version: 1
+rows:
+  - id: wolves
+    rewards:
+      - {item: gold, count: 50, weight: 0.75, hint: shiny}
+    by_tier:
+      hard: {item: fang, count: 1, weight: 0.1, hint: rare}
+`)
+
+	cfg := &project.Assets{
+		DataTables: []project.DataTableTarget{
+			{In: "data", Out: "build/client/data", Side: "client"},
+		},
+	}
+
+	reg1 := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[questV1](reg1, "data/quests.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	b1 := &assetbuild.Builder{Root: root, DataTables: reg1}
+	rep, err := b1.Build(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Build v1: %v", err)
+	}
+	if rep.Count(assetbuild.Built) != 1 {
+		t.Fatalf("v1 built = %d, want 1", rep.Count(assetbuild.Built))
+	}
+	outPath := filepath.Join(root, "build", "client", "data", "quests.yaml")
+	got1, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"weight", "0.75", "0.1"} {
+		if strings.Contains(string(got1), secret) {
+			t.Fatalf("client quests.yaml leaked nested server field/value %q:\n%s", secret, got1)
+		}
+	}
+	if !strings.Contains(string(got1), "hint: shiny") {
+		t.Fatalf("client quests.yaml missing client nested field:\n%s", got1)
+	}
+	loaded, err := datatable.LoadYAML[questV1]("quests.yaml", got1)
+	if err != nil {
+		t.Fatalf("LoadYAML on stripped nested client table: %v", err)
+	}
+	if len(loaded) != 1 || len(loaded[0].Rewards) != 1 || loaded[0].Rewards[0].Weight != 0 {
+		t.Fatalf("loaded = %+v", loaded)
+	}
+
+	// Second build with unchanged nested struct tags must be a cache hit.
+	rep2, err := b1.Build(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Build v1 repeat: %v", err)
+	}
+	if rep2.Count(assetbuild.UpToDate) != 1 {
+		t.Fatalf("v1 repeat up-to-date = %d, want 1", rep2.Count(assetbuild.UpToDate))
+	}
+
+	// Changing a nested struct field's side tag (marking hint server-only) with identical
+	// canonical YAML MUST invalidate the cache and strip hint.
+	type rewardV2 struct {
+		Item   string  `table:"item" schema:"required"`
+		Count  int     `table:"count" schema:"minimum=1"`
+		Weight float64 `table:"weight,server" schema:"required,minimum=0"`
+		Hint   string  `table:"hint,server"`
+	}
+	type questV2 struct {
+		ID      string              `table:"id,key" schema:"required"`
+		Rewards []rewardV2          `table:"rewards"`
+		ByTier  map[string]rewardV2 `table:"by_tier"`
+	}
+	reg2 := datatable.NewRegistry()
+	if err := datatable.RegisterRowType[questV2](reg2, "data/quests.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	b2 := &assetbuild.Builder{Root: root, DataTables: reg2}
+	rep3, err := b2.Build(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Build v2: %v", err)
+	}
+	if rep3.Count(assetbuild.Built) != 1 {
+		t.Fatalf("v2 built = %d, want 1 (nested side tag change must invalidate cache)", rep3.Count(assetbuild.Built))
+	}
+	got2, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got2), "hint") || strings.Contains(string(got2), "shiny") {
+		t.Fatalf("v2 client quests.yaml leaked newly server-only nested field:\n%s", got2)
+	}
+}
+
 func writeProjectFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(rel))

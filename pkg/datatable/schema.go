@@ -67,7 +67,7 @@ func Schema[T any](opts jsonschema.Options) (*jsonschema.Schema, error) {
 
 // columnField names a struct field the way collectFields and resolveColumnName match it to a column, spelled as MarshalYAML writes it.
 func columnField(f reflect.StructField) jsonschema.Field {
-	if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("table") == "" && f.Tag.Get("json") == "" {
+	if f.Anonymous && isStructCellType(f.Type) && f.Tag.Get("table") == "" && f.Tag.Get("json") == "" {
 		return jsonschema.Field{Inline: true}
 	}
 	name, skip := resolveColumnName(f)

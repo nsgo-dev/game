@@ -38,13 +38,14 @@ func collectTypeRefsVisited(t reflect.Type, prefix string, seen map[reflect.Type
 		if t == exprPtrType || t == exprType || implementsTextUnmarshaler(t) || implementsTextMarshaler(t) {
 			return
 		}
+		if seen[t] {
+			return
+		}
 		switch t.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Map:
+			seen[t] = true
 			t = t.Elem()
 		case reflect.Struct:
-			if seen[t] {
-				return
-			}
 			seen[t] = true
 			plan, err := buildStructPlan(t)
 			if err != nil {
@@ -77,13 +78,14 @@ func hasTypeTextKeysVisited(t reflect.Type, seen map[reflect.Type]bool) bool {
 		if t == exprPtrType || t == exprType || implementsTextUnmarshaler(t) || implementsTextMarshaler(t) {
 			return false
 		}
+		if seen[t] {
+			return false
+		}
 		switch t.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Map:
+			seen[t] = true
 			t = t.Elem()
 		case reflect.Struct:
-			if seen[t] {
-				return false
-			}
 			seen[t] = true
 			plan, err := buildStructPlan(t)
 			if err != nil {

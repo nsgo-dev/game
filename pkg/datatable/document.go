@@ -2,11 +2,13 @@ package datatable
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -489,7 +491,7 @@ func parseYAMLSequenceText(s string) (Value, error) {
 	if seq.Kind != yaml.SequenceNode {
 		return Value{}, errors.New("expected YAML list")
 	}
-	return cellValueFromYAMLNode(seq, 0)
+	return cellValueFromYAMLNode(seq, 0, newYAMLAliasBudget(), false)
 }
 
 func parseYAMLMappingText(s string) (Value, error) {
@@ -500,17 +502,23 @@ func parseYAMLMappingText(s string) (Value, error) {
 	if m.Kind != yaml.MappingNode {
 		return Value{}, errors.New("expected YAML mapping")
 	}
-	return cellValueFromYAMLNode(m, 0)
+	return cellValueFromYAMLNode(m, 0, newYAMLAliasBudget(), false)
 }
 
-func cellValueFromYAMLNode(n *yaml.Node, depth int) (Value, error) {
+func cellValueFromYAMLNode(n *yaml.Node, depth int, budget *yamlAliasBudget, inAlias bool) (Value, error) {
 	if depth > maxYAMLDepth {
 		return Value{}, errors.New("YAML nesting limit exceeded")
 	}
 	orig := n
+	if orig != nil && orig.Kind == yaml.AliasNode {
+		inAlias = true
+	}
 	n = resolveYAMLAlias(n, depth)
 	if orig != nil && n == nil {
 		return Value{}, errors.New("YAML alias nesting limit exceeded")
+	}
+	if err := budget.consume(inAlias); err != nil {
+		return Value{}, err
 	}
 	if n == nil || n.Tag == "!!null" {
 		return NullValue(), nil
@@ -519,7 +527,7 @@ func cellValueFromYAMLNode(n *yaml.Node, depth int) (Value, error) {
 	case yaml.SequenceNode:
 		items := make([]Value, len(n.Content))
 		for i, child := range n.Content {
-			v, err := cellValueFromYAMLNode(child, depth+1)
+			v, err := cellValueFromYAMLNode(child, depth+1, budget, inAlias)
 			if err != nil {
 				return Value{}, wrapCellPathError(loaderr.Path(i), formatYAMLNode(child), child.Line, child.Column, "write a valid YAML value in this list element", err)
 			}
@@ -586,7 +594,8 @@ func cellValueFromYAMLNode(n *yaml.Node, depth int) (Value, error) {
 				}
 			}
 			seen[key] = struct{}{}
-			val, err := cellValueFromYAMLNode(vNode, depth+1)
+			valInAlias := inAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			val, err := cellValueFromYAMLNode(vNode, depth+1, budget, valInAlias)
 			if err != nil {
 				return Value{}, wrapCellPathError(loaderr.Path(key), formatYAMLNode(vNode), kNode.Line, kNode.Column, "write a valid YAML value in this mapping entry", err)
 			}
@@ -827,7 +836,11 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 
 	var root *yaml.Node
 	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		root = resolveYAMLAlias(doc.Content[0], 0)
+		rawRoot := doc.Content[0]
+		root = resolveYAMLAlias(rawRoot, 0)
+		if rawRoot != nil && root == nil {
+			return nil, yamlTableError(filename, rawRoot, "remove the cyclic YAML alias", "YAML alias nesting limit exceeded")
+		}
 	}
 	if root == nil || root.Tag == "!!null" {
 		return nil, yamlTableError(filename, nil, fixYAMLTable, "empty YAML data table: want a mapping with %s: %d and %s", yamlVersionKey, FormatVersion, yamlRowsKey)
@@ -841,13 +854,21 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 
 	var versionNode, rowsNode *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		kNode := resolveYAMLAlias(root.Content[i], 0)
-		vNode := resolveYAMLAlias(root.Content[i+1], 0)
+		rawK := root.Content[i]
+		rawV := root.Content[i+1]
+		kNode := resolveYAMLAlias(rawK, 0)
+		if rawK != nil && kNode == nil {
+			return nil, yamlTableError(filename, rawK, "remove the cyclic YAML alias", "YAML alias nesting limit exceeded")
+		}
+		vNode := resolveYAMLAlias(rawV, 0)
 		if kNode == nil || kNode.Kind != yaml.ScalarNode {
-			return nil, yamlTableError(filename, root.Content[i], fixYAMLTable, "top-level keys must be scalars")
+			return nil, yamlTableError(filename, rawK, fixYAMLTable, "top-level keys must be scalars")
 		}
 		if kNode.Tag == yamlMergeTag {
 			return nil, yamlTableError(filename, kNode, "write version and rows out in full", "%v", errYAMLMergeKey)
+		}
+		if rawV != nil && vNode == nil {
+			return nil, yamlTableError(filename, rawV, "remove the cyclic YAML alias", "YAML alias nesting limit exceeded")
 		}
 		switch kNode.Value {
 		case yamlVersionKey:
@@ -891,9 +912,29 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 	}
 
 	d.rows = make([]Row, 0, len(rowsNode.Content))
+	aliasBudget := newYAMLAliasBudget()
 	for i, item := range rowsNode.Content {
 		rowNum := i + 1
+		rowInAlias := item != nil && item.Kind == yaml.AliasNode
 		node := resolveYAMLAlias(item, 0)
+		if item != nil && node == nil {
+			return nil, (&CellError{
+				File:  filename,
+				Row:   rowNum,
+				Field: "<row>",
+				Value: formatYAMLNode(item),
+				Err:   errors.New("YAML alias nesting limit exceeded"),
+			}).located(item.Line, item.Column, loaderr.Path(yamlRowsKey, i), "remove the cyclic YAML alias")
+		}
+		if err := aliasBudget.consume(rowInAlias); err != nil {
+			return nil, (&CellError{
+				File:  filename,
+				Row:   rowNum,
+				Field: "<row>",
+				Value: formatYAMLNode(item),
+				Err:   err,
+			}).located(item.Line, item.Column, loaderr.Path(yamlRowsKey, i), "reduce YAML alias expansion in this table")
+		}
 		if node == nil || node.Kind != yaml.MappingNode {
 			return nil, (&CellError{
 				File:  filename,
@@ -906,8 +947,19 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 		seen := make(map[string]struct{}, len(node.Content)/2)
 		row := Row{Cells: make([]Cell, 0, len(node.Content)/2)}
 		for j := 0; j+1 < len(node.Content); j += 2 {
-			kNode := resolveYAMLAlias(node.Content[j], 0)
-			vNode := resolveYAMLAlias(node.Content[j+1], 0)
+			rawK := node.Content[j]
+			rawV := node.Content[j+1]
+			kNode := resolveYAMLAlias(rawK, 0)
+			if rawK != nil && kNode == nil {
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: "<key>",
+					Value: formatYAMLNode(rawK),
+					Err:   errors.New("YAML alias nesting limit exceeded"),
+				}).located(rawK.Line, rawK.Column, loaderr.Path(yamlRowsKey, i), "remove the cyclic YAML alias")
+			}
+			vNode := resolveYAMLAlias(rawV, 0)
 			if kNode == nil || kNode.Kind != yaml.ScalarNode {
 				return nil, (&CellError{
 					File:  filename,
@@ -915,7 +967,7 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 					Field: "<key>",
 					Value: formatYAMLNode(kNode),
 					Err:   errors.New("row keys must be scalars"),
-				}).located(node.Content[j].Line, node.Content[j].Column, loaderr.Path(yamlRowsKey, i), "name each column with a plain key")
+				}).located(rawK.Line, rawK.Column, loaderr.Path(yamlRowsKey, i), "name each column with a plain key")
 			}
 			if kNode.Tag == yamlMergeTag {
 				return nil, (&CellError{
@@ -927,6 +979,15 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i), "write each column in the row")
 			}
 			key := kNode.Value
+			if rawV != nil && vNode == nil {
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: key,
+					Value: formatYAMLNode(rawV),
+					Err:   errors.New("YAML alias nesting limit exceeded"),
+				}).located(rawV.Line, rawV.Column, loaderr.Path(yamlRowsKey, i, key), "remove the cyclic YAML alias")
+			}
 			if _, dup := seen[key]; dup {
 				return nil, (&CellError{
 					File:  filename,
@@ -937,7 +998,8 @@ func ParseDocument(filename string, data []byte) (*Document, error) {
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i, key), "set the column once in the row")
 			}
 			seen[key] = struct{}{}
-			val, err := cellValueFromYAMLNode(vNode, 0)
+			valInAlias := rowInAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			val, err := cellValueFromYAMLNode(vNode, 0, aliasBudget, valInAlias)
 			if err != nil {
 				var cpe *cellPathError
 				if errors.As(err, &cpe) {
@@ -1084,8 +1146,8 @@ func (d *Document) RowLine(row int) int {
 	return 0
 }
 
-// CellLine returns the 1-based YAML line number of column col in row, or 0 if
-// the cell or its line metadata is unavailable.
+// CellLine returns the 1-based YAML line number of column col (or nested path such as
+// "rewards[1].count") in row, or 0 if the cell or its line metadata is unavailable.
 func (d *Document) CellLine(row int, col string) int {
 	if d == nil || d.rowsNode == nil || row < 0 || row >= len(d.rowsNode.Content) {
 		return 0
@@ -1103,7 +1165,71 @@ func (d *Document) CellLine(row int, col string) int {
 			return kNode.Line
 		}
 	}
-	return 0
+	if !strings.ContainsAny(col, ".[") {
+		return 0
+	}
+	return d.nestedCellLine(node, col)
+}
+
+func (d *Document) nestedCellLine(rowNode *yaml.Node, col string) int {
+	steps := parseCellFieldPath(col)
+	if len(steps) == 0 {
+		return 0
+	}
+	cur := rowNode
+	line := 0
+	for _, step := range steps {
+		cur = resolveYAMLAlias(cur, 0)
+		if cur == nil {
+			return 0
+		}
+		if step.isIndex {
+			if cur.Kind != yaml.SequenceNode || step.index < 0 || step.index >= len(cur.Content) {
+				return 0
+			}
+			elem := cur.Content[step.index]
+			if elem.Line > 0 {
+				line = elem.Line
+			} else if resolved := resolveYAMLAlias(elem, 0); resolved != nil && resolved.Line > 0 {
+				line = resolved.Line
+			}
+			cur = elem
+			continue
+		}
+		if cur.Kind != yaml.MappingNode {
+			return 0
+		}
+		var matchedKey, matchedVal, foldedKey, foldedVal *yaml.Node
+		for i := 0; i+1 < len(cur.Content); i += 2 {
+			raw := cur.Content[i]
+			key := resolveYAMLAlias(raw, 0)
+			if key == nil {
+				continue
+			}
+			if key.Value == step.key {
+				matchedKey = raw
+				matchedVal = cur.Content[i+1]
+				break
+			}
+			if strings.EqualFold(key.Value, step.key) && foldedKey == nil {
+				foldedKey = raw
+				foldedVal = cur.Content[i+1]
+			}
+		}
+		if matchedKey == nil {
+			matchedKey, matchedVal = foldedKey, foldedVal
+		}
+		if matchedKey == nil {
+			return 0
+		}
+		if matchedKey.Line > 0 {
+			line = matchedKey.Line
+		} else if resolved := resolveYAMLAlias(matchedKey, 0); resolved != nil && resolved.Line > 0 {
+			line = resolved.Line
+		}
+		cur = matchedVal
+	}
+	return line
 }
 
 type fieldPathStep struct {
@@ -1493,9 +1619,9 @@ func (d *Document) Marshal() ([]byte, error) {
 }
 
 // FilterSide validates d against rt and returns a new canonical Document containing only
-// the columns read by side, in rt's struct declaration order under their canonical column
-// names. Comments and columns not read by side are omitted, and optional columns absent
-// from a row stay omitted.
+// the columns (and nested struct fields) read by side, in rt's struct declaration order
+// under their canonical column names. Comments and fields not read by side are omitted,
+// and optional fields absent from a row or nested struct stay omitted.
 func (d *Document) FilterSide(rt *RowType, side Side) (*Document, error) {
 	if d == nil {
 		return nil, errors.New("datatable: nil document")
@@ -1528,13 +1654,100 @@ func (d *Document) FilterSide(rt *RowType, side Side) (*Document, error) {
 			if !present {
 				continue
 			}
-			cells = append(cells, Cell{Key: fb.name, Value: val.Clone()})
+			filteredVal, err := filterValueForSide(val, fb.typ, side, 0)
+			if err != nil {
+				return nil, err
+			}
+			cells = append(cells, Cell{Key: fb.name, Value: filteredVal})
 		}
 		if _, err := out.AppendRow(cells...); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func filterValueForSide(val Value, typ reflect.Type, side Side, depth int) (Value, error) {
+	if depth > maxYAMLDepth {
+		return Value{}, errors.New("YAML nesting limit exceeded")
+	}
+	if val.Kind == KindNull || typ == nil {
+		return val.Clone(), nil
+	}
+	for steps := 0; typ != nil && typ.Kind() == reflect.Pointer; steps++ {
+		if typ == exprPtrType || steps > maxYAMLDepth {
+			return val.Clone(), nil
+		}
+		typ = typ.Elem()
+	}
+	if typ == nil || implementsTextUnmarshaler(typ) || implementsTextMarshaler(typ) {
+		return val.Clone(), nil
+	}
+	switch typ.Kind() {
+	case reflect.Slice:
+		if val.Kind != KindList {
+			return val.Clone(), nil
+		}
+		items := make([]Value, len(val.List))
+		for i, elem := range val.List {
+			fv, err := filterValueForSide(elem, typ.Elem(), side, depth+1)
+			if err != nil {
+				return Value{}, err
+			}
+			items[i] = fv
+		}
+		return Value{Kind: KindList, List: items}, nil
+	case reflect.Map:
+		if val.Kind != KindMap {
+			return val.Clone(), nil
+		}
+		entries := make([]Cell, len(val.Map))
+		for i, entry := range val.Map {
+			fv, err := filterValueForSide(entry.Value, typ.Elem(), side, depth+1)
+			if err != nil {
+				return Value{}, err
+			}
+			entries[i] = Cell{Key: entry.Key, Value: fv}
+		}
+		slices.SortFunc(entries, func(a, b Cell) int {
+			return cmp.Compare(a.Key, b.Key)
+		})
+		return Value{Kind: KindMap, Map: entries}, nil
+	case reflect.Struct:
+		if typ == exprType || val.Kind != KindMap {
+			return val.Clone(), nil
+		}
+		plan, err := buildNestedYAMLPlan(typ)
+		if err != nil {
+			return Value{}, err
+		}
+		byPos := make(map[int]Value, len(val.Map))
+		for _, entry := range val.Map {
+			fb, ok := plan.lookup(entry.Key)
+			if !ok {
+				continue
+			}
+			byPos[fb.pos] = entry.Value
+		}
+		entries := make([]Cell, 0, len(plan.fields))
+		for _, fb := range plan.fields {
+			if !side.Includes(fb.side) {
+				continue
+			}
+			subVal, present := byPos[fb.pos]
+			if !present {
+				continue
+			}
+			fv, err := filterValueForSide(subVal, fb.typ, side, depth+1)
+			if err != nil {
+				return Value{}, err
+			}
+			entries = append(entries, Cell{Key: fb.name, Value: fv})
+		}
+		return Value{Kind: KindMap, Map: entries}, nil
+	default:
+		return val.Clone(), nil
+	}
 }
 
 // MarshalSide filters d for side through rt and encodes the result as canonical,
@@ -1669,7 +1882,7 @@ func formatInlineYAMLNode(n *yaml.Node) (string, bool) {
 }
 
 func isSingleLineNode(n *yaml.Node) bool {
-	if n == nil || n.Line <= 0 {
+	if n == nil || n.Line <= 0 || n.Anchor != "" {
 		return false
 	}
 	switch n.Kind {

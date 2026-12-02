@@ -2,6 +2,7 @@ package datatable_test
 
 import (
 	"bytes"
+	"encoding"
 	"errors"
 	"math"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/nsgo-dev/game/pkg/datatable"
+	"github.com/nsgo-dev/game/pkg/jsonschema"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
@@ -109,15 +111,15 @@ func TestStructuredNestedStructsMapsBlockStyleAndTextMarshalerKeys(t *testing.T)
 		Description string `table:"description"`
 	}
 	type encounterRow struct {
-		ID   string `table:"id"`
-		Boss *bossSpec `table:"boss"`
+		ID     string    `table:"id"`
+		Boss   *bossSpec `table:"boss"`
 		Inline struct {
 			Rank  int    `table:"rank"`
 			Title string `table:"title"`
 		} `table:"inline"`
-		Modifiers map[statKey]float64    `table:"modifiers"`
-		EmptyMap  map[string]int         `table:"empty_map"`
-		EmptyList []questReward          `table:"empty_list"`
+		Modifiers map[statKey]float64      `table:"modifiers"`
+		EmptyMap  map[string]int           `table:"empty_map"`
+		EmptyList []questReward            `table:"empty_list"`
 		Groups    map[string][]questReward `table:"groups"`
 	}
 
@@ -197,62 +199,62 @@ func TestStructuredYAMLErrorPathsAndConstraints(t *testing.T) {
 		wantSubstr   string
 	}{
 		{
-			name: "unknown field in list of structs",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50}\n      - {item: pelt, bogus: 2}\n",
+			name:    "unknown field in list of structs",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50}\n      - {item: pelt, bogus: 2}\n",
 			wantRow: 1, wantField: "rewards[1].bogus", wantLoadPath: "rows[0].rewards[1].bogus", wantLine: 6,
 			wantIs: datatable.ErrUnknownField,
 		},
 		{
-			name: "duplicate field by case in nested struct",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50, Count: 10}\n",
+			name:    "duplicate field by case in nested struct",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50, Count: 10}\n",
 			wantRow: 1, wantField: "rewards[0].Count", wantLoadPath: "rows[0].rewards[0].Count", wantLine: 5,
 			wantIs: datatable.ErrDuplicateField,
 		},
 		{
-			name: "type mismatch in list of structs",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50}\n      - {item: pelt, count: lots}\n",
+			name:    "type mismatch in list of structs",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 50}\n      - {item: pelt, count: lots}\n",
 			wantRow: 1, wantField: "rewards[1].count", wantLoadPath: "rows[0].rewards[1].count", wantLine: 6,
 			wantSubstr: "invalid int",
 		},
 		{
-			name: "nested struct minimum constraint",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 0}\n",
+			name:    "nested struct minimum constraint",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {item: gold, count: 0}\n",
 			wantRow: 1, wantField: "rewards[0].count", wantLoadPath: "rows[0].rewards[0].count", wantLine: 5,
 			wantIs: datatable.ErrConstraint,
 		},
 		{
-			name: "nested struct required constraint",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {count: 5}\n",
+			name:    "nested struct required constraint",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - {count: 5}\n",
 			wantRow: 1, wantField: "rewards[0].item", wantLoadPath: "rows[0].rewards[0].item", wantLine: 5,
 			wantIs: datatable.ErrConstraint,
 		},
 		{
-			name: "duplicate key in map",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    stats:\n      hp: 40\n      hp: 50\n",
+			name:    "duplicate key in map",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    stats:\n      hp: 40\n      hp: 50\n",
 			wantRow: 1, wantField: "stats.hp", wantLoadPath: "rows[0].stats.hp", wantLine: 6,
 			wantIs: datatable.ErrDuplicateField,
 		},
 		{
-			name: "type mismatch in map value",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    stats: {attack: 3, hp: strong}\n",
+			name:    "type mismatch in map value",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    stats: {attack: 3, hp: strong}\n",
 			wantRow: 1, wantField: "stats.hp", wantLoadPath: "rows[0].stats.hp", wantLine: 4,
 			wantSubstr: "invalid int",
 		},
 		{
-			name: "merge key in nested struct",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - &r {item: gold, count: 1}\n      - {<<: *r, count: 2}\n",
+			name:    "merge key in nested struct",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards:\n      - &r {item: gold, count: 1}\n      - {<<: *r, count: 2}\n",
 			wantRow: 1, wantField: "rewards[1].<<", wantLoadPath: "rows[0].rewards[1].<<", wantLine: 6,
 			wantSubstr: "merge keys",
 		},
 		{
-			name: "scalar given for list of structs",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    rewards: gold;pelt\n",
+			name:    "scalar given for list of structs",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    rewards: gold;pelt\n",
 			wantRow: 1, wantField: "rewards", wantLoadPath: "rows[0].rewards", wantLine: 4,
 			wantSubstr: "expected sequence",
 		},
 		{
-			name: "scalar given for map",
-			yaml: "version: 1\nrows:\n  - id: wolves\n    stats: hp=40\n",
+			name:    "scalar given for map",
+			yaml:    "version: 1\nrows:\n  - id: wolves\n    stats: hp=40\n",
 			wantRow: 1, wantField: "stats", wantLoadPath: "rows[0].stats", wantLine: 4,
 			wantSubstr: "expected mapping",
 		},
@@ -350,7 +352,7 @@ func TestStructuredAdversarialGuards(t *testing.T) {
 
 	t.Run("negative zero normalized inside nested structs and maps", func(t *testing.T) {
 		type vecRow struct {
-			ID     string             `table:"id"`
+			ID     string `table:"id"`
 			Offset struct {
 				X float64 `table:"x"`
 			} `table:"offset"`
@@ -653,5 +655,324 @@ func TestNestedRefsAndTextKeysInSetAndCheckFS(t *testing.T) {
 	problems = reg.CheckFS(fsys)
 	if len(problems) != 1 || problems[0].Line != 6 || !strings.Contains(problems[0].Message, `rewards[1].label "reward.missing"`) {
 		t.Fatalf("CheckFS nested textkey problems = %+v, want 1 problem at line 6 for rewards[1].label", problems)
+	}
+}
+
+func TestStructuredYAMLAliasExpansionAndTopLevelCycleRefused(t *testing.T) {
+	// 1. Billion-laughs exponential alias DAG (depth 12 < maxYAMLDepth=32, 6^12 logical nodes)
+	// must be rejected quickly in both ParseDocument and LoadYAML.
+	var sb strings.Builder
+	sb.WriteString("version: 1\nrows:\n  - id: bomb\n    data:\n")
+	names := []string{"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12"}
+	sb.WriteString("      " + names[0] + ": &" + names[0] + " {k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6}\n")
+	for i := 1; i < len(names); i++ {
+		p := names[i-1]
+		c := names[i]
+		sb.WriteString("      " + c + ": &" + c + " {k1: *" + p + ", k2: *" + p + ", k3: *" + p + ", k4: *" + p + ", k5: *" + p + ", k6: *" + p + "}\n")
+	}
+	bombYAML := []byte(sb.String())
+
+	if _, err := datatable.ParseDocument("bomb.yaml", bombYAML); err == nil || !strings.Contains(err.Error(), "alias expansion limit") {
+		t.Fatalf("ParseDocument(billion laughs) err = %v, want alias expansion limit error", err)
+	}
+
+	type recMap map[string]recMap
+	type bombRow struct {
+		ID   string            `table:"id"`
+		Data map[string]recMap `table:"data"`
+	}
+	var typedSB strings.Builder
+	typedSB.WriteString("version: 1\nrows:\n  - id: bomb\n    data:\n")
+	typedSB.WriteString("      a0: &a0 {k1: {}, k2: {}, k3: {}, k4: {}, k5: {}, k6: {}}\n")
+	for i := 1; i < len(names); i++ {
+		p := names[i-1]
+		c := names[i]
+		typedSB.WriteString("      " + c + ": &" + c + " {k1: *" + p + ", k2: *" + p + ", k3: *" + p + ", k4: *" + p + ", k5: *" + p + ", k6: *" + p + "}\n")
+	}
+	if _, err := datatable.LoadYAML[bombRow]("bomb.yaml", []byte(typedSB.String())); err == nil || !strings.Contains(err.Error(), "alias expansion limit") {
+		t.Fatalf("LoadYAML(billion laughs) err = %v, want alias expansion limit error", err)
+	}
+
+	// 2. Deep/cyclic alias chain at top-level cell value and rows must be rejected (never silently nil).
+	var deepChain strings.Builder
+	deepChain.WriteString("version: 1\nrows:\n  - id: c\n    stats: &c0\n      a: &c1 *c0\n")
+	type statsRow struct {
+		ID    string         `table:"id"`
+		Stats map[string]int `table:"stats"`
+	}
+	if _, err := datatable.LoadYAML[statsRow]("cycle.yaml", []byte(deepChain.String())); err == nil {
+		t.Fatal("LoadYAML accepted cyclic alias in cell")
+	}
+	if _, err := datatable.ParseDocument("cycle.yaml", []byte(deepChain.String())); err == nil {
+		t.Fatal("ParseDocument accepted cyclic alias in cell")
+	}
+}
+
+type selfRecPtr *selfRecPtr
+type selfRecSlice []selfRecSlice
+type selfRecMap map[string]selfRecMap
+
+func TestStructuredSelfReferentialNonStructTypes(t *testing.T) {
+	type ptrRow struct {
+		ID string     `table:"id"`
+		P  selfRecPtr `table:"p"`
+	}
+	if _, err := datatable.RowTypeFor[ptrRow](); err == nil {
+		t.Fatal("RowTypeFor[ptrRow] accepted cyclic pointer type")
+	}
+	if _, err := datatable.MarshalYAML([]ptrRow{{ID: "a"}}); err == nil {
+		t.Fatal("MarshalYAML[ptrRow] accepted cyclic pointer type")
+	}
+	if _, err := datatable.LoadCSV[ptrRow]("p.csv", []byte("id,p\na,\n")); err == nil {
+		t.Fatal("LoadCSV[ptrRow] accepted cyclic pointer type")
+	}
+
+	type sliceRow struct {
+		ID string       `table:"id"`
+		S  selfRecSlice `table:"s"`
+	}
+	if _, err := datatable.RowTypeFor[sliceRow](); err != nil {
+		t.Fatalf("RowTypeFor[sliceRow]: %v", err)
+	}
+	wantSlice := []sliceRow{{ID: "a", S: selfRecSlice{selfRecSlice{}}}}
+	rawS, err := datatable.MarshalYAML(wantSlice)
+	if err != nil {
+		t.Fatalf("MarshalYAML[sliceRow]: %v", err)
+	}
+	gotS, err := datatable.LoadYAML[sliceRow]("s.yaml", rawS)
+	if err != nil || !reflect.DeepEqual(gotS, wantSlice) {
+		t.Fatalf("LoadYAML[sliceRow] = (%#v, %v), want %#v", gotS, err, wantSlice)
+	}
+
+	type mapRow struct {
+		ID string     `table:"id"`
+		M  selfRecMap `table:"m"`
+	}
+	if _, err := datatable.RowTypeFor[mapRow](); err != nil {
+		t.Fatalf("RowTypeFor[mapRow]: %v", err)
+	}
+	wantMap := []mapRow{{ID: "a", M: selfRecMap{"k": selfRecMap{}}}}
+	rawM, err := datatable.MarshalYAML(wantMap)
+	if err != nil {
+		t.Fatalf("MarshalYAML[mapRow]: %v", err)
+	}
+	gotM, err := datatable.LoadYAML[mapRow]("m.yaml", rawM)
+	if err != nil || !reflect.DeepEqual(gotM, wantMap) {
+		t.Fatalf("LoadYAML[mapRow] = (%#v, %v), want %#v", gotM, err, wantMap)
+	}
+}
+
+func TestStructuredPointerAndInterfaceMapKeysRefused(t *testing.T) {
+	type ptrKeyMapRow struct {
+		ID string           `table:"id"`
+		M  map[*statKey]int `table:"m"`
+	}
+	if _, err := datatable.RowTypeFor[ptrKeyMapRow](); err == nil {
+		t.Fatal("RowTypeFor accepted map[*statKey]int")
+	}
+	if _, err := datatable.LoadYAML[ptrKeyMapRow]("m.yaml", []byte("version: 1\nrows:\n  - id: a\n    m: {atk.crit: 1}\n")); err == nil {
+		t.Fatal("LoadYAML accepted map[*statKey]int")
+	}
+	if _, err := datatable.LoadJSON[ptrKeyMapRow]("m.json", []byte(`[{"id":"a","m":{"atk.crit":1}}]`)); err == nil {
+		t.Fatal("LoadJSON accepted map[*statKey]int")
+	}
+	if _, err := datatable.MarshalYAML([]ptrKeyMapRow{{ID: "a", M: map[*statKey]int{nil: 1}}}); err == nil {
+		t.Fatal("MarshalYAML accepted map[*statKey]int")
+	}
+
+	type ifaceKeyMapRow struct {
+		ID string                         `table:"id"`
+		M  map[encoding.TextMarshaler]int `table:"m"`
+	}
+	if _, err := datatable.RowTypeFor[ifaceKeyMapRow](); err == nil {
+		t.Fatal("RowTypeFor accepted interface map key")
+	}
+	if _, err := datatable.MarshalYAML([]ifaceKeyMapRow{{ID: "a"}}); err == nil {
+		t.Fatal("MarshalYAML accepted interface map key")
+	}
+
+	type ifaceFieldRow struct {
+		ID string                   `table:"id"`
+		V  encoding.TextUnmarshaler `table:"v"`
+	}
+	if _, err := datatable.RowTypeFor[ifaceFieldRow](); err == nil {
+		t.Fatal("RowTypeFor accepted interface field implementing TextUnmarshaler")
+	}
+	if _, err := datatable.LoadYAML[ifaceFieldRow]("i.yaml", []byte("version: 1\nrows:\n  - id: a\n    v: x\n")); err == nil {
+		t.Fatal("LoadYAML accepted interface field implementing TextUnmarshaler")
+	}
+}
+
+type ciTextKey string
+
+func (k *ciTextKey) UnmarshalText(b []byte) error {
+	*k = ciTextKey(strings.ToLower(string(b)))
+	return nil
+}
+
+func TestStructuredJSONDuplicateTextKeyRefused(t *testing.T) {
+	type row struct {
+		ID string            `table:"id"`
+		M  map[ciTextKey]int `table:"m"`
+	}
+	_, err := datatable.LoadJSON[row]("m.json", []byte(`[{"id":"a","m":{"FOO":1,"foo":2}}]`))
+	if !errors.Is(err, datatable.ErrDuplicateField) {
+		t.Fatalf("LoadJSON duplicate decoded text key err = %v, want ErrDuplicateField", err)
+	}
+}
+
+func TestStructuredSideComposition(t *testing.T) {
+	type nestedReward struct {
+		Item       string  `table:"item" schema:"required,minLength=1"`
+		Count      int     `table:"count" schema:"minimum=1"`
+		Weight     float64 `table:"weight,server" schema:"required,minimum=0"`
+		ClientHint string  `table:"client_hint,client"`
+	}
+	type nestedMeta struct {
+		Tier      int    `table:"tier" schema:"minimum=1"`
+		AuditCode string `table:"audit_code,server" schema:"required"`
+		Badge     string `table:"badge,client"`
+	}
+	type questSideRow struct {
+		ID            string                  `table:"id,key" schema:"required"`
+		Meta          nestedMeta              `table:"meta"`
+		Bonus         *nestedMeta             `table:"bonus"`
+		Rewards       []nestedReward          `table:"rewards"`
+		ByTier        map[string]nestedReward `table:"by_tier"`
+		ServerWeights map[string]float64      `table:"server_weights,server" schema:"required"`
+		ClientNotes   map[string]string       `table:"client_notes,client"`
+	}
+
+	canonical := []questSideRow{
+		{
+			ID:    "wolves",
+			Meta:  nestedMeta{Tier: 2, AuditCode: "srv-audit-1", Badge: "silver"},
+			Bonus: &nestedMeta{Tier: 3, AuditCode: "srv-bonus-9", Badge: "gold"},
+			Rewards: []nestedReward{
+				{Item: "gold", Count: 50, Weight: 0.8, ClientHint: "shiny"},
+				{Item: "pelt", Count: 2, Weight: 0.2, ClientHint: "warm"},
+			},
+			ByTier: map[string]nestedReward{
+				"hard":   {Item: "fang", Count: 1, Weight: 0.1, ClientHint: "rare"},
+				"normal": {Item: "gold", Count: 10, Weight: 0.9, ClientHint: "common"},
+			},
+			ServerWeights: map[string]float64{"pity": 0.05},
+			ClientNotes:   map[string]string{"ui": "hunt"},
+		},
+	}
+
+	// 1. MarshalYAMLSide strips both top-level and nested server/client fields cleanly.
+	clientYAML, err := datatable.MarshalYAMLSide(canonical, datatable.Client)
+	if err != nil {
+		t.Fatalf("MarshalYAMLSide(Client): %v", err)
+	}
+	for _, forbidden := range []string{"weight", "audit_code", "srv-audit-1", "srv-bonus-9", "server_weights", "pity"} {
+		if strings.Contains(string(clientYAML), forbidden) {
+			t.Fatalf("MarshalYAMLSide(Client) leaked %q:\n%s", forbidden, clientYAML)
+		}
+	}
+	for _, expected := range []string{"client_hint", "badge", "client_notes", "shiny", "silver"} {
+		if !strings.Contains(string(clientYAML), expected) {
+			t.Fatalf("MarshalYAMLSide(Client) missing %q:\n%s", expected, clientYAML)
+		}
+	}
+
+	serverYAML, err := datatable.MarshalYAMLSide(canonical, datatable.Server)
+	if err != nil {
+		t.Fatalf("MarshalYAMLSide(Server): %v", err)
+	}
+	for _, forbidden := range []string{"client_hint", "badge", "client_notes", "shiny", "silver"} {
+		if strings.Contains(string(serverYAML), forbidden) {
+			t.Fatalf("MarshalYAMLSide(Server) leaked %q:\n%s", forbidden, serverYAML)
+		}
+	}
+	for _, expected := range []string{"weight", "audit_code", "server_weights", "srv-audit-1"} {
+		if !strings.Contains(string(serverYAML), expected) {
+			t.Fatalf("MarshalYAMLSide(Server) missing %q:\n%s", expected, serverYAML)
+		}
+	}
+
+	// 2. Client LoadYAML loads stripped YAML back cleanly with zeroed server fields,
+	// even though nested server fields have schema:"required".
+	loadedClient, err := datatable.LoadYAML[questSideRow]("client_quests.yaml", clientYAML)
+	if err != nil {
+		t.Fatalf("LoadYAML on client-stripped structured YAML: %v", err)
+	}
+	if len(loadedClient) != 1 || loadedClient[0].Meta.AuditCode != "" || loadedClient[0].Meta.Badge != "silver" ||
+		loadedClient[0].Bonus == nil || loadedClient[0].Bonus.AuditCode != "" ||
+		len(loadedClient[0].Rewards) != 2 || loadedClient[0].Rewards[0].Weight != 0 ||
+		loadedClient[0].Rewards[0].ClientHint != "shiny" || loadedClient[0].ServerWeights != nil {
+		t.Fatalf("loadedClient = %+v", loadedClient)
+	}
+
+	// LoadJSON also allows stripped nested server required fields while enforcing Both required fields.
+	strippedJSON := `[{"id":"wolves","meta":{"tier":2,"badge":"silver"},"rewards":[{"item":"gold","count":50}]}]`
+	loadedJSON, err := datatable.LoadJSON[questSideRow]("client_quests.json", []byte(strippedJSON))
+	if err != nil {
+		t.Fatalf("LoadJSON on client-stripped structured JSON: %v", err)
+	}
+	if len(loadedJSON) != 1 || loadedJSON[0].Rewards[0].Weight != 0 {
+		t.Fatalf("loadedJSON = %+v", loadedJSON)
+	}
+	missingBothJSON := `[{"id":"wolves","meta":{"tier":2},"rewards":[{"count":50}]}]`
+	if _, err := datatable.LoadJSON[questSideRow]("bad.json", []byte(missingBothJSON)); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("LoadJSON missing nested Both required field err = %v, want ErrConstraint", err)
+	}
+
+	// 3. Document.FilterSide and Document.MarshalSide strip nested server fields identically
+	// and validate required server fields on the canonical input first.
+	rt, err := datatable.RowTypeFor[questSideRow]()
+	if err != nil {
+		t.Fatalf("RowTypeFor[questSideRow]: %v", err)
+	}
+	fullYAML, err := datatable.MarshalYAML(canonical)
+	if err != nil {
+		t.Fatalf("MarshalYAML(canonical): %v", err)
+	}
+	doc, err := datatable.ParseDocument("quests.yaml", fullYAML)
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	docClientYAML, err := doc.MarshalSide(rt, datatable.Client)
+	if err != nil {
+		t.Fatalf("Document.MarshalSide(Client): %v", err)
+	}
+	if string(docClientYAML) != string(clientYAML) {
+		t.Fatalf("Document.MarshalSide(Client) != MarshalYAMLSide(Client):\ngot:\n%s\nwant:\n%s", docClientYAML, clientYAML)
+	}
+
+	// 4. Canonical validation (RowType.ValidateDocument, Registry.CheckFS, Schema) MUST still
+	// refuse missing required nested server fields!
+	clientDoc, err := datatable.ParseDocument("client_quests.yaml", clientYAML)
+	if err != nil {
+		t.Fatalf("ParseDocument(clientYAML): %v", err)
+	}
+	if err := rt.ValidateDocument("client_quests.yaml", clientDoc); !errors.Is(err, datatable.ErrConstraint) {
+		t.Fatalf("ValidateDocument on stripped nested server required field = %v, want ErrConstraint", err)
+	}
+	reg := datatable.NewRegistry()
+	if err := reg.Register("data/quests.yaml", rt); err != nil {
+		t.Fatal(err)
+	}
+	if probs := reg.CheckFS(fstest.MapFS{"data/quests.yaml": {Data: clientYAML}}); len(probs) == 0 {
+		t.Fatal("CheckFS accepted canonical table missing required nested server field")
+	}
+	s, err := datatable.Schema[questSideRow](jsonschema.Options{})
+	if err != nil {
+		t.Fatalf("Schema[questSideRow]: %v", err)
+	}
+	if err := s.ValidateYAML(clientYAML); err == nil {
+		t.Fatal("Schema.ValidateYAML accepted canonical table missing required nested server field")
+	}
+
+	// 5. Document.CellLine locates nested paths accurately and returns 0 for absent paths.
+	if line := doc.CellLine(0, "rewards[1].weight"); line == 0 {
+		t.Fatalf("CellLine(0, rewards[1].weight) = 0, want > 0 in:\n%s", fullYAML)
+	}
+	if line := doc.CellLine(0, "rewards[1].nonexistent"); line != 0 {
+		t.Fatalf("CellLine(0, rewards[1].nonexistent) = %d, want 0", line)
+	}
+	if line := doc.CellLine(0, "nonexistent"); line != 0 {
+		t.Fatalf("CellLine(0, nonexistent) = %d, want 0", line)
 	}
 }

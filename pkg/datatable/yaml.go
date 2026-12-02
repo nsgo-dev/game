@@ -77,15 +77,14 @@ func validateNestedStructPlans(t reflect.Type, seen map[reflect.Type]bool) error
 		if t == exprPtrType || t == exprType || implementsTextUnmarshaler(t) || implementsTextMarshaler(t) {
 			return nil
 		}
+		if seen[t] {
+			return nil
+		}
 		switch t.Kind() {
-		case reflect.Pointer, reflect.Slice:
-			t = t.Elem()
-		case reflect.Map:
+		case reflect.Pointer, reflect.Slice, reflect.Map:
+			seen[t] = true
 			t = t.Elem()
 		case reflect.Struct:
-			if seen[t] {
-				return nil
-			}
 			_, err := buildYAMLPlanVisited(t, seen, true)
 			return err
 		default:
@@ -124,7 +123,11 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 	}
 	var root *yaml.Node
 	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		root = resolveYAMLAlias(doc.Content[0], 0)
+		rawRoot := doc.Content[0]
+		root = resolveYAMLAlias(rawRoot, 0)
+		if rawRoot != nil && root == nil {
+			return nil, yamlTableError(filename, rawRoot, "remove the cyclic YAML alias", "YAML alias nesting limit exceeded")
+		}
 	}
 	if root == nil || root.Tag == "!!null" {
 		return nil, yamlTableError(filename, nil, fixYAMLTable, "empty YAML data table: want a mapping with %s: %d and %s", yamlVersionKey, FormatVersion, yamlRowsKey)
@@ -138,13 +141,21 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 
 	var versionNode, rowsNode *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		kNode := resolveYAMLAlias(root.Content[i], 0)
-		vNode := resolveYAMLAlias(root.Content[i+1], 0)
+		rawK := root.Content[i]
+		rawV := root.Content[i+1]
+		kNode := resolveYAMLAlias(rawK, 0)
+		if rawK != nil && kNode == nil {
+			return nil, yamlTableError(filename, rawK, "remove the cyclic YAML alias", "YAML alias nesting limit exceeded")
+		}
+		vNode := resolveYAMLAlias(rawV, 0)
 		if kNode == nil || kNode.Kind != yaml.ScalarNode {
-			return nil, yamlTableError(filename, root.Content[i], fixYAMLTable, "top-level keys must be scalars")
+			return nil, yamlTableError(filename, rawK, fixYAMLTable, "top-level keys must be scalars")
 		}
 		if kNode.Tag == yamlMergeTag {
 			return nil, yamlTableError(filename, kNode, "write version and rows out in full", "%v", errYAMLMergeKey)
+		}
+		if rawV != nil && vNode == nil {
+			return nil, yamlTableError(filename, rawV, "remove the cyclic YAML alias", "YAML alias nesting limit exceeded")
 		}
 		switch kNode.Value {
 		case yamlVersionKey:
@@ -181,9 +192,29 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 	rows := make([]T, 0, len(rowsNode.Content))
 	seen := make(map[int]string, len(plan.fields))
 	primaryKeys := newKeyIndex(plan.key)
+	aliasBudget := newYAMLAliasBudget()
 	for i, item := range rowsNode.Content {
 		rowNum := i + 1
+		rowInAlias := item != nil && item.Kind == yaml.AliasNode
 		node := resolveYAMLAlias(item, 0)
+		if item != nil && node == nil {
+			return nil, (&CellError{
+				File:  filename,
+				Row:   rowNum,
+				Field: "<row>",
+				Value: formatYAMLNode(item),
+				Err:   errors.New("YAML alias nesting limit exceeded"),
+			}).located(item.Line, item.Column, loaderr.Path(yamlRowsKey, i), "remove the cyclic YAML alias")
+		}
+		if err := aliasBudget.consume(rowInAlias); err != nil {
+			return nil, (&CellError{
+				File:  filename,
+				Row:   rowNum,
+				Field: "<row>",
+				Value: formatYAMLNode(item),
+				Err:   err,
+			}).located(item.Line, item.Column, loaderr.Path(yamlRowsKey, i), "reduce YAML alias expansion in this table")
+		}
 		if node == nil || node.Kind != yaml.MappingNode {
 			return nil, (&CellError{
 				File:  filename,
@@ -199,8 +230,19 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 		rv := reflect.ValueOf(&elem).Elem()
 		keyNode := node
 		for j := 0; j+1 < len(node.Content); j += 2 {
-			kNode := resolveYAMLAlias(node.Content[j], 0)
-			vNode := resolveYAMLAlias(node.Content[j+1], 0)
+			rawK := node.Content[j]
+			rawV := node.Content[j+1]
+			kNode := resolveYAMLAlias(rawK, 0)
+			if rawK != nil && kNode == nil {
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: "<key>",
+					Value: formatYAMLNode(rawK),
+					Err:   errors.New("YAML alias nesting limit exceeded"),
+				}).located(rawK.Line, rawK.Column, loaderr.Path(yamlRowsKey, i), "remove the cyclic YAML alias")
+			}
+			vNode := resolveYAMLAlias(rawV, 0)
 			if kNode == nil || kNode.Kind != yaml.ScalarNode {
 				return nil, (&CellError{
 					File:  filename,
@@ -208,7 +250,7 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 					Field: "<key>",
 					Value: formatYAMLNode(kNode),
 					Err:   errors.New("row keys must be scalars"),
-				}).located(node.Content[j].Line, node.Content[j].Column, loaderr.Path(yamlRowsKey, i), "name each column with a plain key")
+				}).located(rawK.Line, rawK.Column, loaderr.Path(yamlRowsKey, i), "name each column with a plain key")
 			}
 			if kNode.Tag == yamlMergeTag {
 				return nil, (&CellError{
@@ -220,6 +262,15 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 				}).located(kNode.Line, kNode.Column, loaderr.Path(yamlRowsKey, i), "write each column in the row")
 			}
 			fieldName := kNode.Value
+			if rawV != nil && vNode == nil {
+				return nil, (&CellError{
+					File:  filename,
+					Row:   rowNum,
+					Field: fieldName,
+					Value: formatYAMLNode(rawV),
+					Err:   errors.New("YAML alias nesting limit exceeded"),
+				}).located(rawV.Line, rawV.Column, loaderr.Path(yamlRowsKey, i, fieldName), "remove the cyclic YAML alias")
+			}
 			fb, ok := plan.lookup(fieldName)
 			if !ok {
 				return nil, (&CellError{
@@ -244,7 +295,8 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 				keyNode = kNode
 			}
 			fv := rv.FieldByIndex(fb.index)
-			if err := assignFromYAMLNode(fv, vNode, 0, fb.exprVars); err != nil {
+			valInAlias := rowInAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			if err := assignFromYAMLNode(fv, vNode, 0, fb.exprVars, aliasBudget, valInAlias, false); err != nil {
 				var cpe *cellPathError
 				if errors.As(err, &cpe) {
 					fullField := joinCellPath(fieldName, cpe.path)
@@ -356,7 +408,7 @@ func MarshalYAMLSide[T any](rows []T, side Side) ([]byte, error) {
 			rowNode.Style = yaml.FlowStyle
 		}
 		for _, fb := range fields {
-			vNode, err := yamlNodeFromValue(rv.FieldByIndex(fb.index), 0)
+			vNode, err := yamlNodeFromValue(rv.FieldByIndex(fb.index), 0, side)
 			if err != nil {
 				var cpe *cellPathError
 				if errors.As(err, &cpe) {
@@ -479,61 +531,87 @@ func canInlineMapping(m *yaml.Node, depth int) bool {
 }
 
 func validateEncodeType(t reflect.Type, seen map[reflect.Type]bool) error {
-	for t != nil {
-		if t == exprPtrType {
-			return nil
-		}
-		if t.Kind() == reflect.Pointer {
-			t = t.Elem()
-			continue
-		}
-		if implementsTextMarshaler(t) {
-			return nil
-		}
-		switch t.Kind() {
-		case reflect.String, reflect.Bool,
-			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-			reflect.Float32, reflect.Float64:
-			return nil
-		case reflect.Slice:
-			t = t.Elem()
-			continue
-		case reflect.Map:
-			if !isMapKeyEncodeType(t.Key()) {
-				return fmt.Errorf("unsupported map key type %s", t.Key())
-			}
-			t = t.Elem()
-			continue
-		case reflect.Struct:
-			if t == exprType {
-				return fmt.Errorf("unsupported field type %s (use *expr.Expr)", t)
-			}
-			if implementsTextUnmarshaler(t) {
-				return fmt.Errorf("unsupported field type %s: implements encoding.TextUnmarshaler without encoding.TextMarshaler", t)
-			}
-			if seen[t] {
-				return nil
-			}
-			seen[t] = true
-			plan, err := buildNestedYAMLPlan(t)
-			if err != nil {
-				return err
-			}
-			for _, fb := range plan.fields {
-				if err := validateEncodeType(fb.typ, seen); err != nil {
-					return err
-				}
-			}
-			return nil
-		default:
-			return fmt.Errorf("unsupported field type %s", t)
-		}
-	}
-	return nil
+	return validateEncodeTypeVisited(t, make(map[reflect.Type]bool), seen)
 }
 
-func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
+func validateEncodeTypeVisited(t reflect.Type, active, seen map[reflect.Type]bool) error {
+	if t == nil {
+		return nil
+	}
+	if t == exprPtrType {
+		return nil
+	}
+	if t.Kind() == reflect.Pointer {
+		if isCyclicPointerType(t) {
+			return fmt.Errorf("unsupported cyclic pointer type %s", t)
+		}
+		return validateEncodeTypeVisited(t.Elem(), active, seen)
+	}
+	if implementsTextMarshaler(t) {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return nil
+	case reflect.Slice:
+		if seen[t] || active[t] {
+			return nil
+		}
+		active[t] = true
+		err := validateEncodeTypeVisited(t.Elem(), active, seen)
+		delete(active, t)
+		if err == nil {
+			seen[t] = true
+		}
+		return err
+	case reflect.Map:
+		if !isMapKeyEncodeType(t.Key()) {
+			return fmt.Errorf("unsupported map key type %s", t.Key())
+		}
+		if seen[t] || active[t] {
+			return nil
+		}
+		active[t] = true
+		err := validateEncodeTypeVisited(t.Elem(), active, seen)
+		delete(active, t)
+		if err == nil {
+			seen[t] = true
+		}
+		return err
+	case reflect.Struct:
+		if t == exprType {
+			return fmt.Errorf("unsupported field type %s (use *expr.Expr)", t)
+		}
+		if implementsTextUnmarshaler(t) {
+			return fmt.Errorf("unsupported field type %s: implements encoding.TextUnmarshaler without encoding.TextMarshaler", t)
+		}
+		if seen[t] || active[t] {
+			return nil
+		}
+		active[t] = true
+		plan, err := buildNestedYAMLPlan(t)
+		if err != nil {
+			delete(active, t)
+			return err
+		}
+		for _, fb := range plan.fields {
+			if err := validateEncodeTypeVisited(fb.typ, active, seen); err != nil {
+				delete(active, t)
+				return err
+			}
+		}
+		delete(active, t)
+		seen[t] = true
+		return nil
+	default:
+		return fmt.Errorf("unsupported field type %s", t)
+	}
+}
+
+func yamlNodeFromValue(fv reflect.Value, depth int, side Side) (*yaml.Node, error) {
 	if depth > maxYAMLDepth {
 		return nil, errors.New("YAML nesting limit exceeded")
 	}
@@ -549,9 +627,12 @@ func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 	}
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
+			if err := validateEncodeType(fv.Type(), make(map[reflect.Type]bool)); err != nil {
+				return nil, err
+			}
 			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
 		}
-		return yamlNodeFromValue(fv.Elem(), depth+1)
+		return yamlNodeFromValue(fv.Elem(), depth+1, side)
 	}
 	if tm, ok := asTextMarshaler(fv); ok {
 		text, err := tm.MarshalText()
@@ -569,7 +650,7 @@ func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 		structured := isStructuredElement(fv.Type().Elem())
 		hasCompound := false
 		for i := range fv.Len() {
-			child, err := yamlNodeFromValue(fv.Index(i), depth+1)
+			child, err := yamlNodeFromValue(fv.Index(i), depth+1, side)
 			if err != nil {
 				if structured {
 					return nil, wrapCellPathError(loaderr.Path(i), fmt.Sprint(fv.Index(i).Interface()), 0, 0, "", err)
@@ -598,8 +679,11 @@ func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 		}
 		m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		for _, fb := range plan.fields {
+			if !side.Includes(fb.side) {
+				continue
+			}
 			subFV := fv.FieldByIndex(fb.index)
-			child, err := yamlNodeFromValue(subFV, depth+1)
+			child, err := yamlNodeFromValue(subFV, depth+1, side)
 			if err != nil {
 				return nil, wrapCellPathError(loaderr.Path(fb.name), fmt.Sprint(subFV.Interface()), 0, 0, "", err)
 			}
@@ -647,7 +731,7 @@ func yamlNodeFromValue(fv reflect.Value, depth int) (*yaml.Node, error) {
 			if i > 0 && entries[i-1].key == entry.key {
 				return nil, wrapCellPathError(loaderr.Path(entry.key), entry.key, 0, 0, "", fmt.Errorf("%w: duplicate marshaled map key %q", ErrDuplicateField, entry.key))
 			}
-			child, err := yamlNodeFromValue(entry.val, depth+1)
+			child, err := yamlNodeFromValue(entry.val, depth+1, side)
 			if err != nil {
 				return nil, wrapCellPathError(loaderr.Path(entry.key), fmt.Sprint(entry.val.Interface()), 0, 0, "", err)
 			}

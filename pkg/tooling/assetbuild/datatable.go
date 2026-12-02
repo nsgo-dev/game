@@ -5,9 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -110,16 +112,10 @@ func (b *Builder) dataTables(dt project.DataTableTarget) (prepared, error) {
 	}
 	for _, f := range files {
 		k.input(f.rel, f.data)
-		// Include the matched row type's columns and sides in the cache key so changing a
-		// struct's side tags rebuilds the stripped output even when the canonical YAML is unchanged.
-		for _, col := range f.rt.Columns() {
-			typeName := ""
-			if col.Type != nil {
-				typeName = col.Type.String()
-			}
-			fmt.Fprintf(&k.buf, "column %q %q %s %s %s %t %q %t %q %t\n",
-				f.rel, col.Name, col.Side, col.Kind, col.ElemKind, col.Nullable, typeName, col.Key, col.Ref, col.TextKey)
-		}
+		// Include the matched row type's columns (and any nested struct columns) and sides in the
+		// cache key so changing a struct's side tags rebuilds the stripped output even when the
+		// canonical YAML is unchanged.
+		hashDataTableRowType(&k.buf, f.rel, "", f.rt, make(map[reflect.Type]bool))
 	}
 
 	return prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
@@ -176,6 +172,54 @@ func (b *Builder) dataTables(dt project.DataTableTarget) (prepared, error) {
 		}
 		return outs, nil, nil
 	}}, nil
+}
+
+func hashDataTableRowType(w io.Writer, rel, prefix string, rt *datatable.RowType, seen map[reflect.Type]bool) {
+	if rt == nil {
+		return
+	}
+	if t := rt.Type(); t != nil {
+		if seen[t] {
+			return
+		}
+		seen[t] = true
+	}
+	for _, col := range rt.Columns() {
+		colPath := col.Name
+		if prefix != "" {
+			colPath = prefix + "." + col.Name
+		}
+		typeName := ""
+		if col.Type != nil {
+			typeName = col.Type.String()
+		}
+		fmt.Fprintf(w, "column %q %q %s %s %s %t %q %t %q %t\n",
+			rel, colPath, col.Side, col.Kind, col.ElemKind, col.Nullable, typeName, col.Key, col.Ref, col.TextKey)
+		hashDataTableFieldType(w, rel, colPath, col.Type, seen)
+	}
+}
+
+func hashDataTableFieldType(w io.Writer, rel, prefix string, t reflect.Type, seen map[reflect.Type]bool) {
+	for t != nil {
+		if seen[t] {
+			return
+		}
+		switch t.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Map:
+			seen[t] = true
+			t = t.Elem()
+		case reflect.Struct:
+			subRT, err := datatable.RowTypeOf(t)
+			if err != nil {
+				seen[t] = true
+				return
+			}
+			hashDataTableRowType(w, rel, prefix, subRT, seen)
+			return
+		default:
+			return
+		}
+	}
 }
 
 // writeFileRootAtomic creates parent directories and atomically writes data to rel inside

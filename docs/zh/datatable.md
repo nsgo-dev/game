@@ -80,7 +80,7 @@ rows:
     stats: {attack: 3, hp: 40}
 ```
 
-- **嵌套结构体**（具名结构体、内联结构体字段以及匿名嵌入结构体）沿用相同的 `table`/`json`/Go 字段名标签规则，在每一层都拒绝未知字段（`ErrUnknownField`）、重复字段（`ErrDuplicateField`）、合并键（`<<`）、重名遮蔽列与 `,key`，并强制执行 `schema` 结构体标签约束、`,ref=<table>` 跨表引用检查与 `,textkey` 本地化检查。
+- **嵌套结构体**（具名结构体、内联结构体字段以及匿名嵌入结构体）沿用相同的 `table`/`json`/Go 字段名标签规则，在每一层都拒绝未知字段（`ErrUnknownField`）、重复字段（`ErrDuplicateField`）、合并键（`<<`）、重名遮蔽列与 `,key`，并强制执行 `schema` 结构体标签约束、`,ref=<table>` 跨表引用检查、`,textkey` 本地化检查以及 `,server`/`,client` 端侧过滤。
 - **Map** 支持 `string`、具名字符串类型以及实现 `encoding.TextMarshaler`/`encoding.TextUnmarshaler` 的键，拒绝重复键（`ErrDuplicateField`），并按序列化后的字符串键字典序确定性写出。
 - **嵌套错误路径**：嵌套单元格内的错误会在 `*datatable.CellError.Field` 中给出精确的嵌套路径（如 `rewards[1].count` 或 `stats.hp`），在 `*loaderr.Error.Field` 中给出完整文档路径（如 `rows[0].rewards[1].count`），并附带出错节点的行号和列号。
 - **规范格式**：扁平标量列表写在一行内（`[a, b]`），结构体、map 或嵌套列表组成的切片使用块样式（每项一行 `- `），全部值为单行标量且能在一行内放下的结构体或 map 使用行内样式（`{item: gold, count: 50}`），否则使用块样式。nil 或空列表写为 `[]`，nil 或空 map 写为 `{}`。

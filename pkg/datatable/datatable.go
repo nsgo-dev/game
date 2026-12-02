@@ -129,9 +129,14 @@ func isStructCellType(t reflect.Type) bool {
 }
 
 func isStructuredElement(t reflect.Type) bool {
+	seen := 0
 	for t != nil && t.Kind() == reflect.Pointer {
 		if t == exprPtrType {
 			return false
+		}
+		seen++
+		if seen > maxYAMLDepth {
+			return true
 		}
 		t = t.Elem()
 	}
@@ -147,9 +152,14 @@ func isStructuredElement(t reflect.Type) bool {
 }
 
 func isCSVUnsupportedType(t reflect.Type) bool {
+	seen := 0
 	for t != nil && t.Kind() == reflect.Pointer {
 		if t == exprPtrType {
 			return false
+		}
+		seen++
+		if seen > maxYAMLDepth {
+			return true
 		}
 		t = t.Elem()
 	}
@@ -167,11 +177,17 @@ func isCSVUnsupportedType(t reflect.Type) bool {
 }
 
 func isMapKeyDecodeType(t reflect.Type) bool {
-	return t != nil && (t.Kind() == reflect.String || implementsTextUnmarshaler(t))
+	if t == nil || t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface {
+		return false
+	}
+	return t.Kind() == reflect.String || implementsTextUnmarshaler(t)
 }
 
 func isMapKeyEncodeType(t reflect.Type) bool {
-	return t != nil && (t.Kind() == reflect.String || implementsTextMarshaler(t))
+	if t == nil || t.Kind() == reflect.Pointer || t.Kind() == reflect.Interface {
+		return false
+	}
+	return t.Kind() == reflect.String || implementsTextMarshaler(t)
 }
 
 func yamlNodeKindName(n *yaml.Node) string {
@@ -657,7 +673,32 @@ func LoadJSON[T any](filename string, data []byte) ([]T, error) {
 	return rows, nil
 }
 
-const maxYAMLDepth = 32
+const (
+	maxYAMLDepth      = 32
+	maxYAMLAliasNodes = 65536
+)
+
+// yamlAliasBudget bounds the total number of YAML nodes expanded through aliases
+// across a single decode operation, preventing exponential alias-expansion (billion
+// laughs) attacks while placing no cap on large alias-free tables.
+type yamlAliasBudget struct {
+	remaining int
+}
+
+func newYAMLAliasBudget() *yamlAliasBudget {
+	return &yamlAliasBudget{remaining: maxYAMLAliasNodes}
+}
+
+func (b *yamlAliasBudget) consume(inAlias bool) error {
+	if !inAlias || b == nil {
+		return nil
+	}
+	if b.remaining <= 0 {
+		return errors.New("YAML alias expansion limit exceeded")
+	}
+	b.remaining--
+	return nil
+}
 
 func resolveYAMLAlias(n *yaml.Node, depth int) *yaml.Node {
 	for n != nil && n.Kind == yaml.AliasNode {
@@ -670,14 +711,20 @@ func resolveYAMLAlias(n *yaml.Node, depth int) *yaml.Node {
 	return n
 }
 
-func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[string]expr.Kind) error {
+func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[string]expr.Kind, budget *yamlAliasBudget, inAlias, strictSides bool) error {
 	if depth > maxYAMLDepth {
 		return errors.New("YAML nesting limit exceeded")
 	}
 	orig := n
+	if orig != nil && orig.Kind == yaml.AliasNode {
+		inAlias = true
+	}
 	n = resolveYAMLAlias(n, depth)
 	if orig != nil && n == nil {
 		return errors.New("YAML alias nesting limit exceeded")
+	}
+	if err := budget.consume(inAlias); err != nil {
+		return err
 	}
 	if n == nil || n.Tag == "!!null" {
 		return nil
@@ -695,7 +742,7 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[
 	}
 	if fv.Kind() == reflect.Pointer {
 		elem := reflect.New(fv.Type().Elem())
-		if err := assignFromYAMLNode(elem.Elem(), n, depth+1, exprVars); err != nil {
+		if err := assignFromYAMLNode(elem.Elem(), n, depth+1, exprVars, budget, inAlias, strictSides); err != nil {
 			return err
 		}
 		fv.Set(elem)
@@ -713,7 +760,7 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[
 		case yaml.SequenceNode:
 			slice := reflect.MakeSlice(fv.Type(), len(n.Content), len(n.Content))
 			for i, child := range n.Content {
-				if err := assignFromYAMLNode(slice.Index(i), child, depth+1, exprVars); err != nil {
+				if err := assignFromYAMLNode(slice.Index(i), child, depth+1, exprVars, budget, inAlias, strictSides); err != nil {
 					if structured {
 						return wrapCellPathError(loaderr.Path(i), formatYAMLNode(child), child.Line, child.Column, fixCell(fv.Type().Elem()), err)
 					}
@@ -815,7 +862,8 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[
 			}
 			seen[fb.pos] = fieldName
 			subFV := fv.FieldByIndex(fb.index)
-			if err := assignFromYAMLNode(subFV, vNode, depth+1, fb.exprVars); err != nil {
+			valInAlias := inAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			if err := assignFromYAMLNode(subFV, vNode, depth+1, fb.exprVars, budget, valInAlias, strictSides); err != nil {
 				line, col := cellYAMLPos(kNode, vNode, err)
 				return wrapCellPathError(loaderr.Path(fieldName), formatYAMLNode(vNode), line, col, fixCell(fb.typ), err)
 			}
@@ -831,7 +879,7 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[
 			}
 		}
 		for _, fb := range plan.fields {
-			if fb.constraints.Required {
+			if fb.constraints.Required && (strictSides || fb.side == Both) {
 				if _, ok := seen[fb.pos]; !ok {
 					return &cellPathError{
 						path:  loaderr.Path(fb.name),
@@ -946,7 +994,8 @@ func assignFromYAMLNode(fv reflect.Value, n *yaml.Node, depth int, exprVars map[
 				seenDecoded[kv.Interface()] = rawKey
 			}
 			elemVal := reflect.New(fv.Type().Elem()).Elem()
-			if err := assignFromYAMLNode(elemVal, vNode, depth+1, nil); err != nil {
+			valInAlias := inAlias || (rawV != nil && rawV.Kind == yaml.AliasNode)
+			if err := assignFromYAMLNode(elemVal, vNode, depth+1, nil, budget, valInAlias, strictSides); err != nil {
 				line, col := cellYAMLPos(kNode, vNode, err)
 				return wrapCellPathError(loaderr.Path(rawKey), formatYAMLNode(vNode), line, col, fixCell(fv.Type().Elem()), err)
 			}
@@ -1105,7 +1154,7 @@ func assignFromAny(fv reflect.Value, val any, depth int, exprVars map[string]exp
 			}
 		}
 		for _, fb := range plan.fields {
-			if fb.constraints.Required && !seen[fb.pos] {
+			if fb.constraints.Required && fb.side == Both && !seen[fb.pos] {
 				return &cellPathError{
 					path:  loaderr.Path(fb.name),
 					value: "",
@@ -1131,6 +1180,10 @@ func assignFromAny(fv reflect.Value, val any, depth int, exprVars map[string]exp
 		}
 		sort.Strings(keys)
 		mVal := reflect.MakeMapWithSize(fv.Type(), len(obj))
+		var seenDecoded map[any]string
+		if kt.Comparable() {
+			seenDecoded = make(map[any]string, len(obj))
+		}
 		for _, k := range keys {
 			kv := reflect.New(kt).Elem()
 			if implementsTextUnmarshaler(kt) {
@@ -1144,6 +1197,17 @@ func assignFromAny(fv reflect.Value, val any, depth int, exprVars map[string]exp
 				}
 			} else {
 				kv.SetString(k)
+			}
+			if seenDecoded != nil {
+				if prev, dup := seenDecoded[kv.Interface()]; dup {
+					return &cellPathError{
+						path:  loaderr.Path(k),
+						value: formatAny(obj[k]),
+						fix:   "set each map key once",
+						err:   fmt.Errorf("%w: also set as %q", ErrDuplicateField, prev),
+					}
+				}
+				seenDecoded[kv.Interface()] = k
 			}
 			elemVal := reflect.New(fv.Type().Elem()).Elem()
 			if err := assignFromAny(elemVal, obj[k], depth+1, nil); err != nil {

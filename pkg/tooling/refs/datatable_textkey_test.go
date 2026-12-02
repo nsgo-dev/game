@@ -226,4 +226,42 @@ rows:
 	if len(plan.UpdatedTextKeys) != 2 {
 		t.Fatalf("UpdatedTextKeys = %d, want 2", len(plan.UpdatedTextKeys))
 	}
+
+	// Non-integer version ("1") must not trigger recursive canonical datatable scanning.
+	nonCanonFS := fstest.MapFS{
+		"game.yaml":       {Data: []byte("version: 1\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"icons/gold.png":  {Data: []byte("png")},
+		"data/other.yaml": {Data: []byte("version: \"1\"\nrows:\n  - meta:\n      icon: icons/gold.png\n")},
+	}
+	nonCanonProj, err := refs.ScanWith(nonCanonFS, refs.ScanOptions{})
+	if err != nil {
+		t.Fatalf("ScanWith non-canonical: %v", err)
+	}
+	if got := nonCanonProj.UsedBy("icons/gold.png"); len(got) != 0 {
+		t.Fatalf("non-integer version YAML scanned nested mapping unexpectedly: %+v", got)
+	}
+
+	// Billion-laughs alias DAG in a canonical data table must terminate quickly.
+	bombFS := fstest.MapFS{
+		"game.yaml":      {Data: []byte("version: 1\nname: Quests\nid: dev.nsgo.quests\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"icons/gold.png": {Data: []byte("png")},
+		"data/bomb.yaml": {Data: []byte(`version: 1
+rows:
+  - id: x
+    a0: &a0 {k1: icons/gold.png, k2: icons/gold.png, k3: icons/gold.png, k4: icons/gold.png}
+    a1: &a1 {k1: *a0, k2: *a0, k3: *a0, k4: *a0}
+    a2: &a2 {k1: *a1, k2: *a1, k3: *a1, k4: *a1}
+    a3: &a3 {k1: *a2, k2: *a2, k3: *a2, k4: *a2}
+    a4: &a4 {k1: *a3, k2: *a3, k3: *a3, k4: *a3}
+    a5: &a5 {k1: *a4, k2: *a4, k3: *a4, k4: *a4}
+    a6: &a6 {k1: *a5, k2: *a5, k3: *a5, k4: *a5}
+    a7: &a7 {k1: *a6, k2: *a6, k3: *a6, k4: *a6}
+    a8: &a8 {k1: *a7, k2: *a7, k3: *a7, k4: *a7}
+    a9: &a9 {k1: *a8, k2: *a8, k3: *a8, k4: *a8}
+    a10: &a10 {k1: *a9, k2: *a9, k3: *a9, k4: *a9}
+`)},
+	}
+	if _, err := refs.ScanWith(bombFS, refs.ScanOptions{}); err != nil {
+		t.Fatalf("ScanWith(bomb): %v", err)
+	}
 }
