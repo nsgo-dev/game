@@ -100,9 +100,10 @@ type flowLine struct {
 	maxCross float32
 }
 
-func (f *Flow) computeLines(availMain float32, theme *Theme, zeroHidden bool) ([]flowItem, []flowLine, float32) {
+func (f *Flow) computeLines(availMain float32, wrap bool, theme *Theme, zeroHidden bool) ([]flowItem, []flowLine, float32) {
 	mainGap := nonNegFinite32(f.Spacing)
 	lineGap := nonNegFinite32(f.LineSpacing)
+	availMain = nonNegFinite32(availMain)
 	horizontal := f.Direction == Horizontal
 
 	items := make([]flowItem, 0, len(f.Children))
@@ -118,11 +119,13 @@ func (f *Flow) computeLines(availMain float32, theme *Theme, zeroHidden bool) ([
 			continue
 		}
 		pr := c.measure(theme)
+		pw := nonNegFinite32(float32(pr.Width))
+		ph := nonNegFinite32(float32(pr.Height))
 		var m, cr float32
 		if horizontal {
-			m, cr = float32(pr.Width), float32(pr.Height)
+			m, cr = pw, ph
 		} else {
-			m, cr = float32(pr.Height), float32(pr.Width)
+			m, cr = ph, pw
 		}
 		items = append(items, flowItem{
 			widget:    c,
@@ -143,7 +146,7 @@ func (f *Flow) computeLines(availMain float32, theme *Theme, zeroHidden bool) ([
 	for i := 1; i < len(items); i++ {
 		it := items[i]
 		nextMain := curMain + mainGap + it.mainSize
-		if availMain > 0 && nextMain > availMain+0.01 {
+		if wrap && nextMain > availMain+0.01 {
 			lines = append(lines, flowLine{
 				start:    curStart,
 				end:      i,
@@ -182,12 +185,12 @@ func (f *Flow) measure(theme *Theme) core.Size {
 	padY := nonNegFinite32(float32(f.Padding.Top)) + nonNegFinite32(float32(f.Padding.Bottom))
 
 	if f.Direction == Horizontal {
-		if f.Width > 0 {
+		if isPositiveFinite32(f.Width) {
 			innerW := max(0, f.Width-padX)
-			_, _, totalH := f.computeLines(innerW, theme, false)
+			_, _, totalH := f.computeLines(innerW, true, theme, false)
 			return applySizeConstraints(f.Width, totalH+padY, f.spec())
 		}
-		items, lines, totalH := f.computeLines(0, theme, false)
+		items, lines, totalH := f.computeLines(0, false, theme, false)
 		var totalW float32
 		if len(lines) > 0 && len(items) > 0 {
 			totalW = lines[0].usedMain
@@ -195,12 +198,12 @@ func (f *Flow) measure(theme *Theme) core.Size {
 		return applySizeConstraints(totalW+padX, totalH+padY, f.spec())
 	}
 
-	if f.Height > 0 {
+	if isPositiveFinite32(f.Height) {
 		innerH := max(0, f.Height-padY)
-		_, _, totalW := f.computeLines(innerH, theme, false)
+		_, _, totalW := f.computeLines(innerH, true, theme, false)
 		return applySizeConstraints(totalW+padX, f.Height, f.spec())
 	}
-	items, lines, totalW := f.computeLines(0, theme, false)
+	items, lines, totalW := f.computeLines(0, false, theme, false)
 	var totalH float32
 	if len(lines) > 0 && len(items) > 0 {
 		totalH = lines[0].usedMain
@@ -209,7 +212,8 @@ func (f *Flow) measure(theme *Theme) core.Size {
 }
 
 func (f *Flow) heightForWidth(width float32, theme *Theme) float32 {
-	if f.Height > 0 {
+	width = nonNegFinite32(width)
+	if isPositiveFinite32(f.Height) {
 		return float32(applySizeConstraints(width, f.Height, f.spec()).Height)
 	}
 	if f.Direction != Horizontal {
@@ -218,12 +222,13 @@ func (f *Flow) heightForWidth(width float32, theme *Theme) float32 {
 	padX := nonNegFinite32(float32(f.Padding.Left)) + nonNegFinite32(float32(f.Padding.Right))
 	padY := nonNegFinite32(float32(f.Padding.Top)) + nonNegFinite32(float32(f.Padding.Bottom))
 	innerW := max(0, width-padX)
-	_, _, totalH := f.computeLines(innerW, theme, false)
+	_, _, totalH := f.computeLines(innerW, true, theme, false)
 	return float32(applySizeConstraints(width, totalH+padY, f.spec()).Height)
 }
 
 func (f *Flow) widthForHeight(height float32, theme *Theme) float32 {
-	if f.Width > 0 {
+	height = nonNegFinite32(height)
+	if isPositiveFinite32(f.Width) {
 		return float32(applySizeConstraints(f.Width, height, f.spec()).Width)
 	}
 	if f.Direction != Vertical {
@@ -232,20 +237,21 @@ func (f *Flow) widthForHeight(height float32, theme *Theme) float32 {
 	padX := nonNegFinite32(float32(f.Padding.Left)) + nonNegFinite32(float32(f.Padding.Right))
 	padY := nonNegFinite32(float32(f.Padding.Top)) + nonNegFinite32(float32(f.Padding.Bottom))
 	innerH := max(0, height-padY)
-	_, _, totalW := f.computeLines(innerH, theme, false)
+	_, _, totalW := f.computeLines(innerH, true, theme, false)
 	return float32(applySizeConstraints(totalW+padX, height, f.spec()).Width)
 }
 
 func (f *Flow) layout(bounds core.Bounds, theme *Theme) {
 	f.bounds = bounds
+	bx, by, bw, bh := sanitizeBounds(bounds)
 	padL := nonNegFinite32(float32(f.Padding.Left))
 	padR := nonNegFinite32(float32(f.Padding.Right))
 	padT := nonNegFinite32(float32(f.Padding.Top))
 	padB := nonNegFinite32(float32(f.Padding.Bottom))
-	innerX := float32(bounds.Origin.X) + padL
-	innerY := float32(bounds.Origin.Y) + padT
-	innerW := max(0, float32(bounds.Size.Width)-padL-padR)
-	innerH := max(0, float32(bounds.Size.Height)-padT-padB)
+	innerX := bx + padL
+	innerY := by + padT
+	innerW := max(0, bw-padL-padR)
+	innerH := max(0, bh-padT-padB)
 
 	horizontal := f.Direction == Horizontal
 	var mainStart, crossStart, availMain float32
@@ -255,7 +261,7 @@ func (f *Flow) layout(bounds core.Bounds, theme *Theme) {
 		mainStart, crossStart, availMain = innerY, innerX, innerH
 	}
 
-	items, lines, _ := f.computeLines(availMain, theme, true)
+	items, lines, _ := f.computeLines(availMain, true, theme, true)
 	if len(items) == 0 {
 		return
 	}
@@ -296,7 +302,7 @@ func (f *Flow) layout(bounds core.Bounds, theme *Theme) {
 			}
 			var crossSize, crossPos float32
 			if a == AlignStretch {
-				if fixedCross > 0 {
+				if isPositiveFinite32(fixedCross) {
 					crossSize = min(fixedCross, ln.maxCross)
 				} else {
 					crossSize = ln.maxCross

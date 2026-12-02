@@ -371,14 +371,15 @@ func (t *Tabs) layout(bounds core.Bounds, theme *Theme) {
 		th = DefaultTheme()
 	}
 
+	bx, by, bw, bh := sanitizeBounds(bounds)
 	padL := nonNegFinite32(float32(t.Padding.Left))
 	padR := nonNegFinite32(float32(t.Padding.Right))
 	padT := nonNegFinite32(float32(t.Padding.Top))
 	padB := nonNegFinite32(float32(t.Padding.Bottom))
-	innerX := float32(bounds.Origin.X) + padL
-	innerY := float32(bounds.Origin.Y) + padT
-	innerW := max(0, float32(bounds.Size.Width)-padL-padR)
-	innerH := max(0, float32(bounds.Size.Height)-padT-padB)
+	innerX := bx + padL
+	innerY := by + padT
+	innerW := max(0, bw-padL-padR)
+	innerH := max(0, bh-padT-padB)
 
 	if len(t.Tabs) == 0 {
 		t.contentBounds = core.Bounds{}

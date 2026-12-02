@@ -10,19 +10,18 @@ func GridRects(count, columns int, bounds core.Bounds, spacing float32) []core.B
 	if columns <= 0 {
 		columns = 1
 	}
-	if spacing < 0 {
-		spacing = 0
-	}
-	cellW := max(0, (float32(bounds.Size.Width)-spacing*float32(columns-1))/float32(columns))
+	spacing = nonNegFinite32(spacing)
+	bx, by, bw, bh := sanitizeBounds(bounds)
+	cellW := max(0, (bw-spacing*float32(columns-1))/float32(columns))
 	rows := (count + columns - 1) / columns
-	cellH := max(0, (float32(bounds.Size.Height)-spacing*float32(rows-1))/float32(rows))
+	cellH := max(0, (bh-spacing*float32(rows-1))/float32(rows))
 	out := make([]core.Bounds, count)
 	for i := range count {
 		col, row := i%columns, i/columns
 		out[i] = core.Bounds{
 			Origin: core.Point{
-				X: bounds.Origin.X + core.Points(float32(col)*(cellW+spacing)),
-				Y: bounds.Origin.Y + core.Points(float32(row)*(cellH+spacing)),
+				X: core.Points(bx + float32(col)*(cellW+spacing)),
+				Y: core.Points(by + float32(row)*(cellH+spacing)),
 			},
 			Size: core.Size{Width: core.Points(cellW), Height: core.Points(cellH)},
 		}
@@ -127,11 +126,13 @@ func (g *Grid) measure(theme *Theme) core.Size {
 				continue
 			}
 			cs := c.measure(theme)
-			if float32(cs.Width) > maxW {
-				maxW = float32(cs.Width)
+			cw := nonNegFinite32(float32(cs.Width))
+			ch := nonNegFinite32(float32(cs.Height))
+			if cw > maxW {
+				maxW = cw
 			}
-			if float32(cs.Height) > maxH {
-				maxH = float32(cs.Height)
+			if ch > maxH {
+				maxH = ch
 			}
 		}
 		prefW := float32(cols)*maxW + float32(cols-1)*hGap + padX
@@ -148,8 +149,8 @@ func (g *Grid) measure(theme *Theme) core.Size {
 		}
 		cs := c.measure(theme)
 		col, row := idx%cols, idx/cols
-		colW[col] = max(colW[col], float32(cs.Width))
-		rowH[row] = max(rowH[row], float32(cs.Height))
+		colW[col] = max(colW[col], nonNegFinite32(float32(cs.Width)))
+		rowH[row] = max(rowH[row], nonNegFinite32(float32(cs.Height)))
 		idx++
 	}
 	var sumW, sumH float32
@@ -223,14 +224,15 @@ func resolveGridTracks(count int, avail, spacing float32, prefs, flexes, mins []
 
 func (g *Grid) layout(bounds core.Bounds, theme *Theme) {
 	g.bounds = bounds
+	bx, by, bw, bh := sanitizeBounds(bounds)
 	padL := nonNegFinite32(float32(g.Padding.Left))
 	padR := nonNegFinite32(float32(g.Padding.Right))
 	padT := nonNegFinite32(float32(g.Padding.Top))
 	padB := nonNegFinite32(float32(g.Padding.Bottom))
-	innerX := float32(bounds.Origin.X) + padL
-	innerY := float32(bounds.Origin.Y) + padT
-	innerW := max(0, float32(bounds.Size.Width)-padL-padR)
-	innerH := max(0, float32(bounds.Size.Height)-padT-padB)
+	innerX := bx + padL
+	innerY := by + padT
+	innerW := max(0, bw-padL-padR)
+	innerH := max(0, bh-padT-padB)
 
 	visible := make([]Widget, 0, len(g.Children))
 	anyFlex := false
@@ -242,7 +244,7 @@ func (g *Grid) layout(bounds core.Bounds, theme *Theme) {
 			zeroTreeBounds(c)
 			continue
 		}
-		if c.spec().Flex > 0 {
+		if isPositiveFinite32(c.spec().Flex) {
 			anyFlex = true
 		}
 		visible = append(visible, c)
@@ -307,13 +309,13 @@ func (g *Grid) layout(bounds core.Bounds, theme *Theme) {
 			specs[i] = sp
 			prefs[i] = pr
 			col, row := i%cols, i/cols
-			colPrefs[col] = max(colPrefs[col], float32(pr.Width))
-			rowPrefs[row] = max(rowPrefs[row], float32(pr.Height))
-			if sp.Flex > 0 {
+			colPrefs[col] = max(colPrefs[col], nonNegFinite32(float32(pr.Width)))
+			rowPrefs[row] = max(rowPrefs[row], nonNegFinite32(float32(pr.Height)))
+			if isPositiveFinite32(sp.Flex) {
 				colFlex[col] = max(colFlex[col], sp.Flex)
-				colMins[col] = max(colMins[col], sp.MinWidth)
+				colMins[col] = max(colMins[col], nonNegFinite32(sp.MinWidth))
 				rowFlex[row] = max(rowFlex[row], sp.Flex)
-				rowMins[row] = max(rowMins[row], sp.MinHeight)
+				rowMins[row] = max(rowMins[row], nonNegFinite32(sp.MinHeight))
 			}
 		}
 		colWidths = resolveGridTracks(cols, innerW, hGap, colPrefs, colFlex, colMins)

@@ -292,6 +292,12 @@ func (s *Scroll) scrollWidgetIntoView(w Widget) bool {
 			dy = wy1 - vy1
 		}
 	}
+	if !isFinite32(dx) {
+		dx = 0
+	}
+	if !isFinite32(dy) {
+		dy = 0
+	}
 	if dx == 0 && dy == 0 {
 		return false
 	}
@@ -528,6 +534,7 @@ func (s *Scroll) stepFocus(dx, dy int) bool {
 		}
 	}
 	if moved {
+		s.pendingTarget = nil
 		s.layoutChild()
 	}
 	return moved
@@ -541,11 +548,11 @@ func (s *Scroll) measure(theme *Theme) core.Size {
 	var cw, ch float32
 	if s.Child != nil && !s.Child.spec().Hidden {
 		cs := s.Child.measure(theme)
-		cw, ch = float32(cs.Width), float32(cs.Height)
-		if s.Width > 0 && vert && !horiz {
-			ch = measureHeightForWidth(s.Child, max(0, s.Width-padX), theme)
-		} else if s.Height > 0 && horiz && !vert {
-			cw = measureWidthForHeight(s.Child, max(0, s.Height-padY), theme)
+		cw, ch = nonNegFinite32(float32(cs.Width)), nonNegFinite32(float32(cs.Height))
+		if isPositiveFinite32(s.Width) && vert && !horiz {
+			ch = nonNegFinite32(measureHeightForWidth(s.Child, max(0, s.Width-padX), theme))
+		} else if isPositiveFinite32(s.Height) && horiz && !vert {
+			cw = nonNegFinite32(measureWidthForHeight(s.Child, max(0, s.Height-padY), theme))
 		}
 	}
 
@@ -589,16 +596,7 @@ func (s *Scroll) layout(bounds core.Bounds, theme *Theme) {
 	padR := nonNegFinite32(float32(s.Padding.Right))
 	padT := nonNegFinite32(float32(s.Padding.Top))
 	padB := nonNegFinite32(float32(s.Padding.Bottom))
-	bw := nonNegFinite32(float32(bounds.Size.Width))
-	bh := nonNegFinite32(float32(bounds.Size.Height))
-	bx := float32(bounds.Origin.X)
-	by := float32(bounds.Origin.Y)
-	if !isFinite32(bx) {
-		bx = 0
-	}
-	if !isFinite32(by) {
-		by = 0
-	}
+	bx, by, bw, bh := sanitizeBounds(bounds)
 	s.viewport = core.Bounds{
 		Origin: core.Point{X: core.Points(bx + padL), Y: core.Points(by + padT)},
 		Size: core.Size{
@@ -632,11 +630,11 @@ func (s *Scroll) layout(bounds core.Bounds, theme *Theme) {
 	vert, horiz := s.effectiveAxes()
 
 	cs := s.Child.measure(&th)
-	cw, ch := float32(cs.Width), float32(cs.Height)
-	if vert && !horiz && vw > 0 && s.Child.spec().Height <= 0 {
-		ch = max(ch, measureHeightForWidth(s.Child, vw, &th))
-	} else if horiz && !vert && vh > 0 && s.Child.spec().Width <= 0 {
-		cw = max(cw, measureWidthForHeight(s.Child, vh, &th))
+	cw, ch := nonNegFinite32(float32(cs.Width)), nonNegFinite32(float32(cs.Height))
+	if vert && !horiz && vw > 0 && !isPositiveFinite32(s.Child.spec().Height) {
+		ch = max(ch, nonNegFinite32(measureHeightForWidth(s.Child, vw, &th)))
+	} else if horiz && !vert && vh > 0 && !isPositiveFinite32(s.Child.spec().Width) {
+		cw = max(cw, nonNegFinite32(measureWidthForHeight(s.Child, vh, &th)))
 	}
 
 	if horiz {

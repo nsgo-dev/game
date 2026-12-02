@@ -654,3 +654,116 @@ nodes:
 	app.Settle()
 	app.Screenshot("gameui-containers/after")
 }
+
+func assertFiniteNonNegBounds(t *testing.T, name string, b core.Bounds) {
+	t.Helper()
+	vals := []float32{
+		float32(b.Origin.X),
+		float32(b.Origin.Y),
+		float32(b.Size.Width),
+		float32(b.Size.Height),
+	}
+	for _, v := range vals {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			t.Fatalf("%s bounds has non-finite value: %+v", name, b)
+		}
+	}
+	if b.Size.Width < 0 || b.Size.Height < 0 {
+		t.Fatalf("%s bounds has negative size: %+v", name, b)
+	}
+}
+
+func TestContainersGuardNonFiniteAndZeroNegativeBounds(t *testing.T) {
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	ninf := float32(math.Inf(-1))
+
+	gridChild := &gameui.ColorRect{Width: 40, Height: 20, Flex: inf, MinWidth: nan}
+	grid := &gameui.Grid{
+		Columns:  0,
+		Spacing:  nan,
+		HSpacing: -5,
+		VSpacing: inf,
+		Children: []gameui.Widget{gridChild},
+	}
+	flowChild := &gameui.ColorRect{Width: 50, Height: 20}
+	flowChild2 := &gameui.ColorRect{Width: 50, Height: 20}
+	flow := &gameui.Flow{
+		Spacing:     nan,
+		LineSpacing: -4,
+		Width:       inf,
+		Children:    []gameui.Widget{flowChild, flowChild2},
+	}
+	aspectChild := &gameui.ColorRect{}
+	aspect := &gameui.AspectBox{
+		Ratio:   nan,
+		Width:   inf,
+		Child:   aspectChild,
+		Padding: core.All(-3),
+	}
+	scrollChild := &gameui.ColorRect{Width: 100, Height: 300}
+	scroll := &gameui.Scroll{
+		Vertical: true,
+		Width:    inf,
+		Child:    scrollChild,
+	}
+	tabChild := &gameui.ColorRect{Width: 60, Height: 40}
+	tabs := &gameui.Tabs{
+		TabHeight:  nan,
+		TabSpacing: -2,
+		Tabs:       []gameui.Tab{{Text: "One", Child: tabChild}},
+	}
+
+	badBounds := []core.Bounds{
+		{Origin: core.Point{X: core.Points(nan), Y: core.Points(inf)}, Size: core.Size{Width: core.Points(nan), Height: core.Points(-20)}},
+		{Origin: core.Point{X: core.Points(ninf), Y: 0}, Size: core.Size{Width: core.Points(inf), Height: 0}},
+		{Size: core.Size{Width: 0, Height: 0}},
+	}
+	widgets := []struct {
+		name  string
+		w     gameui.Widget
+		child gameui.Widget
+	}{
+		{"grid", grid, gridChild},
+		{"flow", flow, flowChild},
+		{"aspect", aspect, aspectChild},
+		{"scroll", scroll, scrollChild},
+		{"tabs", tabs, tabChild},
+	}
+
+	for _, item := range widgets {
+		root := &gameui.Root{Child: item.w}
+		for _, bb := range badBounds {
+			root.Layout(bb)
+			assertFiniteNonNegBounds(t, item.name+"-child", item.child.Bounds())
+		}
+	}
+
+	// Zero inner width in Flow (Width equals horizontal padding) must wrap items onto separate lines.
+	z1 := &gameui.ColorRect{Width: 30, Height: 20}
+	z2 := &gameui.ColorRect{Width: 30, Height: 20}
+	zeroInnerFlow := &gameui.Flow{
+		Direction:   gameui.Horizontal,
+		LineSpacing: 8,
+		Padding:     core.Edges{Left: 10, Right: 10},
+		Width:       20,
+		Children:    []gameui.Widget{z1, z2},
+	}
+	(&gameui.Root{Child: zeroInnerFlow}).Layout(core.Bounds{Size: core.Size{Width: 20, Height: 200}})
+	if float32(z2.Bounds().Origin.Y) <= float32(z1.Bounds().Origin.Y) {
+		t.Fatalf("expected zero-inner-width Flow to wrap z2 below z1: z1=%v z2=%v", z1.Bounds(), z2.Bounds())
+	}
+
+	// Root.OnPress on a self-focusable Scroll focuses it.
+	credits := &gameui.Scroll{
+		Vertical: true,
+		Width:    160,
+		Height:   80,
+		Child:    &gameui.Label{Text: "Credits", Height: 240},
+	}
+	creditsRoot := &gameui.Root{Child: credits}
+	creditsRoot.Layout(core.Bounds{Size: core.Size{Width: 160, Height: 80}})
+	if !creditsRoot.OnPress(core.PressEvent{Position: core.Point{X: 40, Y: 40}}) || creditsRoot.Focused() != credits {
+		t.Fatalf("expected OnPress to focus self-focusable Scroll, focused=%v", creditsRoot.Focused())
+	}
+}

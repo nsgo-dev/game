@@ -2093,11 +2093,24 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 	hit, localPt := r.hitTestAt(vp)
 	var sl *ScrollList
 	var slLocal core.Point
+	var sc *Scroll
+	var scLocal core.Point
 	if r.Child != nil {
 		sl, slLocal = scrollListAt(r.Child, vp)
+		sc, scLocal = scrollAt(r.Child, vp)
+	}
+	if sl != nil && sc != nil {
+		if widgetContainsTarget(sc, sl) {
+			sc = nil
+		} else if widgetContainsTarget(sl, sc) {
+			sl = nil
+		}
 	}
 	if sl != nil && hit != nil && hit != Widget(sl) && !widgetContainsTarget(sl, hit) {
 		sl = nil
+	}
+	if sc != nil && hit != nil && hit != Widget(sc) && !widgetContainsTarget(sc, hit) {
+		sc = nil
 	}
 	if sl != nil {
 		sl.attachedRoot = r
@@ -2105,6 +2118,9 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 	if hit == nil && sl != nil {
 		hit = sl
 		localPt = slLocal
+	} else if hit == nil && sc != nil && sc.focusable() {
+		hit = sc
+		localPt = scLocal
 	}
 	if hit == nil {
 		if _, isText := r.focused.(textInputWidget); isText {
@@ -2130,6 +2146,8 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 			return w.Select(idx)
 		}
 		return activateWidget(w)
+	case *Scroll:
+		return true
 	case textInputWidget:
 		th := r.theme()
 		w.placeCaretAt(localPt, &th)

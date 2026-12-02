@@ -133,16 +133,16 @@ func (a *AspectBox) measure(theme *Theme) core.Size {
 	var cw, ch float32
 	if a.Child != nil && !a.Child.spec().Hidden {
 		cs := a.Child.measure(theme)
-		cw, ch = float32(cs.Width), float32(cs.Height)
+		cw, ch = nonNegFinite32(float32(cs.Width)), nonNegFinite32(float32(cs.Height))
 	}
 
 	var prefW, prefH float32
 	switch {
-	case a.Width > 0 && a.Height <= 0:
+	case isPositiveFinite32(a.Width) && !isPositiveFinite32(a.Height):
 		innerW := max(0, a.Width-padX)
 		prefW = a.Width
 		prefH = innerW/ratio + padY
-	case a.Height > 0 && a.Width <= 0:
+	case isPositiveFinite32(a.Height) && !isPositiveFinite32(a.Width):
 		innerH := max(0, a.Height-padY)
 		prefW = innerH*ratio + padX
 		prefH = a.Height
@@ -179,7 +179,8 @@ func (a *AspectBox) measure(theme *Theme) core.Size {
 }
 
 func (a *AspectBox) heightForWidth(width float32, theme *Theme) float32 {
-	if a.Height > 0 {
+	width = nonNegFinite32(width)
+	if isPositiveFinite32(a.Height) {
 		return float32(applySizeConstraints(width, a.Height, a.spec()).Height)
 	}
 	if a.Stretch == AspectHeightControlsWidth {
@@ -192,7 +193,8 @@ func (a *AspectBox) heightForWidth(width float32, theme *Theme) float32 {
 }
 
 func (a *AspectBox) widthForHeight(height float32, theme *Theme) float32 {
-	if a.Width > 0 {
+	height = nonNegFinite32(height)
+	if isPositiveFinite32(a.Width) {
 		return float32(applySizeConstraints(a.Width, height, a.spec()).Width)
 	}
 	if a.Stretch == AspectWidthControlsHeight {
@@ -210,14 +212,15 @@ func (a *AspectBox) layout(bounds core.Bounds, theme *Theme) {
 		a.theme = *theme
 		a.hasTheme = true
 	}
+	bx, by, bw, bh := sanitizeBounds(bounds)
 	padL := nonNegFinite32(float32(a.Padding.Left))
 	padR := nonNegFinite32(float32(a.Padding.Right))
 	padT := nonNegFinite32(float32(a.Padding.Top))
 	padB := nonNegFinite32(float32(a.Padding.Bottom))
-	innerX := float32(bounds.Origin.X) + padL
-	innerY := float32(bounds.Origin.Y) + padT
-	innerW := max(0, float32(bounds.Size.Width)-padL-padR)
-	innerH := max(0, float32(bounds.Size.Height)-padT-padB)
+	innerX := bx + padL
+	innerY := by + padT
+	innerW := max(0, bw-padL-padR)
+	innerH := max(0, bh-padT-padB)
 	a.innerBounds = core.Bounds{
 		Origin: core.Point{X: core.Points(innerX), Y: core.Points(innerY)},
 		Size:   core.Size{Width: core.Points(innerW), Height: core.Points(innerH)},

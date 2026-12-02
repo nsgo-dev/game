@@ -23,18 +23,32 @@ func measureWidgetForWidth(w Widget, maxW float32, theme *Theme) core.Size {
 	return w.measure(theme)
 }
 
+func sanitizeBounds(bounds core.Bounds) (x, y, w, h float32) {
+	x = float32(bounds.Origin.X)
+	if !isFinite32(x) {
+		x = 0
+	}
+	y = float32(bounds.Origin.Y)
+	if !isFinite32(y) {
+		y = 0
+	}
+	w = nonNegFinite32(float32(bounds.Size.Width))
+	h = nonNegFinite32(float32(bounds.Size.Height))
+	return x, y, w, h
+}
+
 func applySizeConstraints(prefW, prefH float32, sp layoutSpec) core.Size {
-	w, h := prefW, prefH
-	if sp.Width > 0 {
+	w, h := nonNegFinite32(prefW), nonNegFinite32(prefH)
+	if isPositiveFinite32(sp.Width) {
 		w = sp.Width
 	}
-	if sp.Height > 0 {
+	if isPositiveFinite32(sp.Height) {
 		h = sp.Height
 	}
-	if sp.MinWidth > 0 && w < sp.MinWidth {
+	if isPositiveFinite32(sp.MinWidth) && w < sp.MinWidth {
 		w = sp.MinWidth
 	}
-	if sp.MinHeight > 0 && h < sp.MinHeight {
+	if isPositiveFinite32(sp.MinHeight) && h < sp.MinHeight {
 		h = sp.MinHeight
 	}
 	return core.Size{Width: core.Points(max(0, w)), Height: core.Points(max(0, h))}
