@@ -368,6 +368,8 @@ func TestAgentPinToBriefWritesFileAndYAMLCarriesNextRequestAndUndoRemovesBoth(t 
 	if err := os.WriteFile(filepath.Join(projDir, "art", "reference", "torch_ref.png"), torchBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The files above land after OpenProject took its snapshot of the project tree, so absorb them now: otherwise the disk watcher reports them as an external change 250 ms after the view mounts, and when that tick's post is still pending at the Press below, the re-render it causes mid-press swallows the press on the pin button.
+	ed.PollDiskChanges()
 
 	spikesBytes := makeSpikesPNG(t, 48, 32)
 	dropFile := filepath.Join(t.TempDir(), "spikes_ref.png")
