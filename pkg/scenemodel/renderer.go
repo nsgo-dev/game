@@ -677,7 +677,7 @@ func (r *Renderer) setup(opts RendererOptions) error {
 	if _, _, err := r.registerBuilt(r.built, true, false); err != nil {
 		return err
 	}
-	if err := r.setupTerrains(nil, label, opts); err != nil {
+	if err := r.setupTerrains(label, opts); err != nil {
 		return err
 	}
 	if opts.LODHysteresis > 0 {
@@ -1788,7 +1788,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			}
 		}
 	}
-	if err := r.prepareTerrains(cam, probeSet, skyCube, skyTex, envIBL); err != nil {
+	if err := r.prepareTerrains(cam, probeSet, skyCube, skyTex, envIBL, writeGPU); err != nil {
 		return render3d.RenderStats{}, err
 	}
 	viewProj := cam.ViewProj()

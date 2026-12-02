@@ -8,7 +8,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/world3d"
-	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
@@ -169,6 +168,10 @@ type gpuTerrainChunk struct {
 
 type gpuFoliagePart struct {
 	src        FoliagePart
+	meshSlot   uint32
+	matSlot    uint32
+	hasMesh    bool
+	hasMat     bool
 	pipelineID uint32
 	draw       partDraw
 	instBuf    *render3d.InstanceBuffer
@@ -215,12 +218,12 @@ func (r *Renderer) hasTransparentFoliage() bool {
 	return false
 }
 
-func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOptions) error {
+func (r *Renderer) setupTerrains(label string, opts RendererOptions) error {
 	if len(r.built.TerrainList) == 0 {
 		return nil
 	}
 	var err error
-	if r.terrainLayout, err = render3d.TerrainMaterialBindGroupLayout(cx, r.dev); err != nil {
+	if r.terrainLayout, err = render3d.TerrainMaterialBindGroupLayout(nil, r.dev); err != nil {
 		return fmt.Errorf("scenemodel: terrain layout: %w", err)
 	}
 	var zeroProbe render3d.ProbeIBLUniform
@@ -241,7 +244,7 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 			worldMat = t.Node.WorldMatrix()
 		}
 		mat.Model = worldMat
-		gpuMat, err := render3d.NewGPUTerrainMaterial(cx, r.dev, mat, render3d.TerrainMaterialUpload{
+		gpuMat, err := render3d.NewGPUTerrainMaterial(nil, r.dev, mat, render3d.TerrainMaterialUpload{
 			Label:    fmt.Sprintf("%s.terrain.%s", label, t.Object),
 			Mipmaps:  true,
 			Retained: opts.Retained,
@@ -276,8 +279,22 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 					gp.src = fp
 					gp.pipelineID = DrawPipeline(fp.Material)
 
+					matSlot, _, err := r.acquireMaterial(t.Object, makeMaterialResKey(r.built, fp.materialKey, fp.MaterialID), &fp.Material, handleRef{}, false)
+					if err != nil {
+						return fmt.Errorf("scenemodel: terrain %q foliage %q material: %w", t.Object, fl.Name, err)
+					}
+					gp.matSlot = matSlot
+					gp.hasMat = true
+
+					meshSlot, _, err := r.acquireMesh(t.Object, makeMeshResKey(r.built, fp.meshKey, fp.MeshID), fp.Mesh, handleRef{}, false)
+					if err != nil {
+						return fmt.Errorf("scenemodel: terrain %q foliage %q mesh: %w", t.Object, fl.Name, err)
+					}
+					gp.meshSlot = meshSlot
+					gp.hasMesh = true
+
 					u := foliageDrawUniform(&fp.Part)
-					drawBuf, err := r.dev.CreateBuffer(cx, gpu.BufferDesc{
+					drawBuf, err := r.dev.CreateBuffer(nil, gpu.BufferDesc{
 						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.draw", label, ti, fi, pi),
 						Size:     render3d.PBRDrawUniformSize,
 						Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
@@ -288,8 +305,9 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 						return fmt.Errorf("scenemodel: terrain %q foliage %q draw buffer: %w", t.Object, fl.Name, err)
 					}
 					gp.draw.drawBuf = drawBuf
+					r.residentBufferBytes += render3d.PBRDrawUniformSize
 
-					probeBuf, err := r.dev.CreateBuffer(cx, gpu.BufferDesc{
+					probeBuf, err := r.dev.CreateBuffer(nil, gpu.BufferDesc{
 						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.probe", label, ti, fi, pi),
 						Size:     render3d.ProbeIBLUniformSize,
 						Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
@@ -300,6 +318,7 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 						return fmt.Errorf("scenemodel: terrain %q foliage %q probe buffer: %w", t.Object, fl.Name, err)
 					}
 					gp.draw.probeBuf = probeBuf
+					r.residentBufferBytes += render3d.ProbeIBLUniformSize
 
 					if err := r.rebindPartDraw(&gp.draw, r.dummyCube.Texture(), r.dummyCube.Texture(), skyTex); err != nil {
 						return fmt.Errorf("scenemodel: terrain %q foliage %q bind group: %w", t.Object, fl.Name, err)
@@ -308,7 +327,7 @@ func (r *Renderer) setupTerrains(cx *core.Scope, label string, opts RendererOpti
 					if fl.Field != nil && fl.Field.TotalCount() > capHint {
 						capHint = min(fl.Field.TotalCount(), 4096)
 					}
-					instBuf, err := render3d.NewInstanceBuffer(cx, r.dev, render3d.InstanceBufferOptions{
+					instBuf, err := render3d.NewInstanceBuffer(nil, r.dev, render3d.InstanceBufferOptions{
 						Label:    fmt.Sprintf("%s.foliage.%d.%d.%d.inst", label, ti, fi, pi),
 						Capacity: capHint,
 						Retained: opts.Retained,
@@ -349,7 +368,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 	if len(r.built.TerrainList) == 0 {
 		return nil
 	}
-	cx, label, opts := r.cx, r.label, r.opts
+	label, opts := r.label, r.opts
 	fallback := r.clustered != nil && r.clustered.IsFallback()
 	src, suffix := terrainShaderWGSL, ""
 	if fallback {
@@ -385,7 +404,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 		render3d.LightGroup:           r.sceneLayout,
 		render3d.TerrainMaterialGroup: r.terrainLayout,
 	}
-	pipe, err := r.dev.CreatePipeline(cx, gpu.PipelineDesc{
+	pipe, err := r.dev.CreatePipeline(nil, gpu.PipelineDesc{
 		Label:         fmt.Sprintf("%s.terrain.pipeline%s", label, suffix),
 		Layouts:       layouts,
 		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
@@ -440,7 +459,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 		if blend {
 			target.Blend = gpu.BlendAlpha()
 		}
-		fp, err := r.dev.CreatePipeline(cx, gpu.PipelineDesc{
+		fp, err := r.dev.CreatePipeline(nil, gpu.PipelineDesc{
 			Label:         fmt.Sprintf("%s.foliage.pipeline.%d%s", label, id, fSuffix),
 			Layouts:       fLayouts,
 			Vertex:        gpu.ShaderStage{Module: fMod, EntryPoint: "vs_main"},
@@ -459,8 +478,8 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 	return nil
 }
 
-func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.ReflectionProbeSet, skyCube *render3d.GPUCubemap, skyTex *gpu.Texture, envIBL float32) error {
-	if len(r.terrains) == 0 {
+func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.ReflectionProbeSet, skyCube *render3d.GPUCubemap, skyTex *gpu.Texture, envIBL float32, writeGPU bool) error {
+	if len(r.terrains) == 0 || !writeGPU {
 		return nil
 	}
 	for ti := range r.terrains {
@@ -512,7 +531,7 @@ func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.Reflec
 				// Splat map dimensions changed (e.g. from 1x1 default to painted map): recreate material in place.
 				mat := t.Material
 				mat.Model = worldMat
-				nextMat, nerr := render3d.NewGPUTerrainMaterial(r.cx, r.dev, mat, render3d.TerrainMaterialUpload{
+				nextMat, nerr := render3d.NewGPUTerrainMaterial(nil, r.dev, mat, render3d.TerrainMaterialUpload{
 					Label:    fmt.Sprintf("%s.terrain.%s", r.label, t.Object),
 					Mipmaps:  true,
 					Retained: r.opts.Retained,
@@ -545,7 +564,7 @@ func (r *Renderer) prepareTerrains(cam *scene3d.Camera, probeSet render3d.Reflec
 			}
 			cached, ok := gt.chunks[ch.Coord]
 			if !ok || cached.rev != ch.Revision || cached.mesh == nil || !cached.mesh.Valid() {
-				gm, err := render3d.UploadMesh(r.cx, r.dev, render3d.MeshFromTerrainMesh(*ch.Mesh), render3d.MeshUpload{
+				gm, err := render3d.UploadMesh(nil, r.dev, render3d.MeshFromTerrainMesh(*ch.Mesh), render3d.MeshUpload{
 					Label:    fmt.Sprintf("%s.terrain.%s.chunk.%d.%d", r.label, t.Object, ch.Coord.X, ch.Coord.Z),
 					Retained: r.opts.Retained,
 				})
@@ -690,6 +709,14 @@ func (r *Renderer) drawFoliage(pass *gpu.RenderPass, transparent bool) {
 				if isBlend != transparent {
 					continue
 				}
+				if int(fp.matSlot) >= len(r.materials) || int(fp.meshSlot) >= len(r.meshes) {
+					continue
+				}
+				mat := r.materials[fp.matSlot]
+				mesh := r.meshes[fp.meshSlot]
+				if mat == nil || mat.group == nil || mesh == nil || mesh.gpu == nil {
+					continue
+				}
 				if !boundHeader {
 					pass.SetBindGroup(render3d.CameraGroup, r.cam.BindGroup())
 					pass.SetBindGroup(render3d.LightGroup, r.sceneGroup)
@@ -700,8 +727,8 @@ func (r *Renderer) drawFoliage(pass *gpu.RenderPass, transparent bool) {
 					pass.SetPipeline(r.foliagePipes[r.shading][currentPipe])
 				}
 				pass.SetBindGroup(render3d.PBRDrawGroup, fp.draw.group)
-				pass.SetBindGroup(BaseColorGroup, r.materials[fp.src.MaterialID])
-				r.meshes[fp.src.MeshID].DrawInstanced(pass, fp.instBuf, 0, fp.count)
+				pass.SetBindGroup(BaseColorGroup, mat.group)
+				mesh.gpu.DrawInstanced(pass, fp.instBuf, 0, fp.count)
 			}
 		}
 	}
@@ -730,9 +757,27 @@ func (r *Renderer) closeTerrains() error {
 				}
 				if fp.draw.drawBuf != nil {
 					err = errors.Join(err, fp.draw.drawBuf.Close())
+					if r.residentBufferBytes >= render3d.PBRDrawUniformSize {
+						r.residentBufferBytes -= render3d.PBRDrawUniformSize
+					} else {
+						r.residentBufferBytes = 0
+					}
 				}
 				if fp.draw.probeBuf != nil {
 					err = errors.Join(err, fp.draw.probeBuf.Close())
+					if r.residentBufferBytes >= render3d.ProbeIBLUniformSize {
+						r.residentBufferBytes -= render3d.ProbeIBLUniformSize
+					} else {
+						r.residentBufferBytes = 0
+					}
+				}
+				if fp.hasMesh {
+					r.releaseMesh(fp.meshSlot)
+					fp.hasMesh = false
+				}
+				if fp.hasMat {
+					r.releaseMaterial(fp.matSlot)
+					fp.hasMat = false
 				}
 			}
 		}

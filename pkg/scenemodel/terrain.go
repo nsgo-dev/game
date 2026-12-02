@@ -297,16 +297,19 @@ func (b *builder) terrain(o *sceneformat.ObjectDoc, n *scene3d.Node) error {
 func (b *builder) foliageParts(objectID string, fl world3d.FoliageLayerDoc) ([]FoliagePart, float32, error) {
 	if !sceneformat.IsModelPath(fl.Mesh) {
 		if mesh, err := b.shape(fl.Mesh); err == nil {
-			mat, matID, err := b.primitiveMaterial(fl.Material)
+			mat, matID, matKey, err := b.primitiveMaterial(fl.Material)
 			if err != nil {
 				return nil, 0, err
 			}
+			mk := meshKey{primitive: fl.Mesh, uvFrom: -1, valid: true}
 			fp := FoliagePart{
 				Part: Part{
-					Mesh:       mesh,
-					MeshID:     b.meshID(meshKey{primitive: fl.Mesh, uvFrom: -1}),
-					Material:   mat,
-					MaterialID: matID,
+					Mesh:        mesh,
+					MeshID:      b.meshID(mk),
+					Material:    mat,
+					MaterialID:  matID,
+					meshKey:     mk,
+					materialKey: matKey,
 				},
 				LocalMatrix: math3d.Mat4Identity(),
 			}

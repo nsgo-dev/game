@@ -1117,5 +1117,17 @@ func (r *Renderer) worldBounds() (math3d.AABB, bool) {
 			any = true
 		}
 	}
+	for ti := range r.terrains {
+		t := r.terrains[ti].src
+		if t == nil || t.Node == nil || t.Heightmap == nil || !t.Node.EffectiveVisible() || !t.Node.EffectiveEnabled() {
+			continue
+		}
+		b := t.Heightmap.Bounds()
+		if b.Empty() {
+			continue
+		}
+		bounds = bounds.Union(b.Transform(t.Node.WorldMatrix()))
+		any = true
+	}
 	return bounds, any
 }
