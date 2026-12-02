@@ -540,7 +540,11 @@ func (c *checker) checkScreen(p string) {
 			}
 		}
 		line := min(yamlLine(&root, steps), lines)
-		c.problem(p, line, "%s", issue.Message)
+		if issue.Severity == gameui.SeverityWarning {
+			c.warning(p, line, "%s", issue.Message)
+		} else {
+			c.problem(p, line, "%s", issue.Message)
+		}
 	}
 }
 

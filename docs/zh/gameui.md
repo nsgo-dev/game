@@ -506,6 +506,20 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 
 明亮背景上的 HUD 在添加文字描边与投影前后的对比：[添加前](../screenshots/text-effects/before.png)、[添加后](../screenshots/text-effects/after.png)。
 
+## 多行标签、自动换行、省略号与真实文本测量
+
+`Label` 与 `Button` 支持 `Wrap`（`text.WrapNone`、`text.WrapWord`、`text.WrapWordSmart`、`text.WrapArbitrary`）、`Overrun`（`text.OverrunClip`、`text.OverrunEllipsis`、`text.OverrunWordEllipsis`）和 `MaxLines`（`> 0` 限制最大可见行数）。`Wrap` 保持零值（`text.WrapDefault`）时维持单行行为；启用换行模式后会调用 `pkg/text` 的 Unicode UAX #14 断行器（含中日韩禁则与东南亚音节断行），并在 `Panel` 和 `VBox` 容器中按换行后的实际行数计算控件高度。
+
+布局不再使用固定的单字符宽度估算，而是测量真实文本：`Root.Draw` 通过 `core.Drawing.MeasureText` 与 `core.Drawing.TextMetrics` 测量平台字体；使用位图或 SDF 字体的游戏可将 `BitmapFontMeasurer`、`SDFFontMeasurer` 或 `DrawingTextMeasurer` 配入 `Theme.TextMeasurer`。测量结果按字符串、字体、宽度与换行/溢出参数缓存在 `Root` 上，跨帧复用。
+
+在 `*.screen.yaml`（v1 与 v2，含片段 `overrides:`）中，`label` 与 `button` 节点支持 `wrap`（`none`、`word`、`word_smart`、`arbitrary`）、`overrun`（`clip`、`ellipsis`、`word_ellipsis`）和 `maxLines`。`CheckScreen` 与 `go tool game check` 会按所有项目语言和参考设备尺寸检查换行结果：
+
+- 在盒子与 `maxLines` 内正常换行容纳的文本直接通过，不报任何诊断。
+- 任意语言中被 `overrun` 截断的文本输出**警告**（`IssueTextOverrun`、`SeverityWarning`，记录在 `assetcheck.Report.Warnings` 中，不令 `game check` 失败）。
+- 未配置 `overrun` 而超出宽度、`maxLines` 或固定 `height` 的文本输出**错误**（`IssueTextOverflow`、`SeverityError`）。
+
+macOS CoreText 渲染的德语对话框（[修改前](../screenshots/text-wrapping/german-before.png)、[修改后](../screenshots/text-wrapping/german-after.png)）与日语对话框（[修改前](../screenshots/text-wrapping/japanese-before.png)、[修改后](../screenshots/text-wrapping/japanese-after.png)）。
+
 ## 文本缩放（`TextScale`）
 
 `Theme.TextScale` 与 `Root.TextScale` 在布局和绘制时放大所有控件的字号：主题的默认 `Font`，以及控件自己的 `Font.Size`（包括 screen 文件里的 `fontSize`）。label、button、toggle、slider、progress bar、list 和 touch button 会随之变大并重新测量，而显式设置的控件尺寸和触控区域保持不变。缩放比例限制在 `MinTextScale`–`MaxTextScale`（1–2）之间；设置了 `Root.TextScale` 时它取代主题的值，`Root.SetTextScale` 会保存并返回限制后的值。`BuiltScreen` 通过 `built.Root.SetTextScale` 设置缩放。

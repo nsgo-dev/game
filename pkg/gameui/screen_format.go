@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
@@ -306,6 +307,12 @@ type ScreenNodeOverride struct {
 	Underline *bool `yaml:"underline,omitempty"`
 	// Strike overrides whether the node's text has a strikethrough.
 	Strike *bool `yaml:"strike,omitempty"`
+	// Wrap overrides the multi-line wrapping mode on label and button nodes: none, word, word_smart, or arbitrary.
+	Wrap *string `yaml:"wrap,omitempty" schema:"enum=none|word|word_smart|arbitrary"`
+	// Overrun overrides how text exceeding its width or maxLines is handled on label and button nodes: clip, ellipsis, or word_ellipsis.
+	Overrun *string `yaml:"overrun,omitempty" schema:"enum=clip|ellipsis|word_ellipsis"`
+	// MaxLines overrides the maximum number of visible lines on label and button nodes.
+	MaxLines *int `yaml:"maxLines,omitempty" schema:"minimum=0"`
 	// Background overrides the CSS background fill color.
 	Background *string `yaml:"background,omitempty"`
 	// CornerRadius overrides the corner radius in virtual points.
@@ -361,6 +368,9 @@ func (ov ScreenNodeOverride) IsEmpty() bool {
 		ov.ShadowBlur == nil &&
 		ov.Underline == nil &&
 		ov.Strike == nil &&
+		ov.Wrap == nil &&
+		ov.Overrun == nil &&
+		ov.MaxLines == nil &&
 		ov.Background == nil &&
 		ov.CornerRadius == nil &&
 		ov.Alpha == nil &&
@@ -492,6 +502,12 @@ type ScreenNodeDoc struct {
 	Underline bool `yaml:"underline,omitempty"`
 	// Strike draws a line through the node's text when true.
 	Strike bool `yaml:"strike,omitempty"`
+	// Wrap controls multi-line wrapping on label and button nodes: none (default), word, word_smart, or arbitrary.
+	Wrap string `yaml:"wrap,omitempty" schema:"enum=none|word|word_smart|arbitrary"`
+	// Overrun controls how text exceeding its width or maxLines is handled on label and button nodes: clip, ellipsis, or word_ellipsis.
+	Overrun string `yaml:"overrun,omitempty" schema:"enum=clip|ellipsis|word_ellipsis"`
+	// MaxLines caps the number of visible lines on label and button nodes (0 means unlimited when wrapping, or single line when not wrapping).
+	MaxLines int `yaml:"maxLines,omitempty" schema:"minimum=0"`
 	// Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It sets the track color on progress_bar, tints fallback sprite_row icons and the touch_stick ring, and fills other nodes.
 	Background string `yaml:"background,omitempty"`
 	// CornerRadius is an optional corner radius in virtual points (vbox, hbox, container, label, button, color_rect, prompt, action_bar).
@@ -1189,6 +1205,19 @@ func validateScreenOverrides(nodeID string, overrides map[string]ScreenNodeOverr
 		if ov.ShadowBlur != nil && !isNonNegFinite32(*ov.ShadowBlur) {
 			return loaderr.Errorf(ovPath("shadowBlur"), "set shadowBlur to a non-negative number", "gameui: node %q override %q shadowBlur must be non-negative, got %v", nodeID, targetID, *ov.ShadowBlur)
 		}
+		if ov.Wrap != nil && *ov.Wrap != "" {
+			if _, ok := text.ParseWrap(*ov.Wrap); !ok {
+				return loaderr.Errorf(ovPath("wrap"), "use none, word, word_smart, or arbitrary", "gameui: node %q override %q has unknown wrap %q", nodeID, targetID, *ov.Wrap)
+			}
+		}
+		if ov.Overrun != nil && *ov.Overrun != "" {
+			if !isValidScreenOverrun(*ov.Overrun) {
+				return loaderr.Errorf(ovPath("overrun"), "use clip, ellipsis, or word_ellipsis", "gameui: node %q override %q has unknown overrun %q", nodeID, targetID, *ov.Overrun)
+			}
+		}
+		if ov.MaxLines != nil && *ov.MaxLines < 0 {
+			return loaderr.Errorf(ovPath("maxLines"), "set maxLines to a non-negative integer", "gameui: node %q override %q maxLines must be non-negative, got %d", nodeID, targetID, *ov.MaxLines)
+		}
 		if ov.CornerRadius != nil && !isNonNegFinite32(*ov.CornerRadius) {
 			return loaderr.Errorf(ovPath("cornerRadius"), "set cornerRadius to a non-negative number", "gameui: node %q override %q cornerRadius must be non-negative, got %v", nodeID, targetID, *ov.CornerRadius)
 		}
@@ -1668,6 +1697,30 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	if n.Strike && !nodeSupportsTextStyle(effType) {
 		return fail(loaderr.Errorf(fieldPath("strike"), "remove strike; this node does not display styled text", "gameui: node %q of type %q does not support strike", n.ID, effType))
 	}
+	if n.Wrap != "" {
+		if !nodeSupportsTextWrap(effType) {
+			return fail(loaderr.Errorf(fieldPath("wrap"), "remove wrap; only label and button nodes support wrap", "gameui: node %q of type %q does not support wrap", n.ID, effType))
+		}
+		if _, ok := text.ParseWrap(n.Wrap); !ok {
+			return fail(loaderr.Errorf(fieldPath("wrap"), "use none, word, word_smart, or arbitrary", "gameui: node %q has unknown wrap %q", n.ID, n.Wrap))
+		}
+	}
+	if n.Overrun != "" {
+		if !nodeSupportsTextWrap(effType) {
+			return fail(loaderr.Errorf(fieldPath("overrun"), "remove overrun; only label and button nodes support overrun", "gameui: node %q of type %q does not support overrun", n.ID, effType))
+		}
+		if !isValidScreenOverrun(n.Overrun) {
+			return fail(loaderr.Errorf(fieldPath("overrun"), "use clip, ellipsis, or word_ellipsis", "gameui: node %q has unknown overrun %q", n.ID, n.Overrun))
+		}
+	}
+	if n.MaxLines != 0 {
+		if !nodeSupportsTextWrap(effType) {
+			return fail(loaderr.Errorf(fieldPath("maxLines"), "remove maxLines; only label and button nodes support maxLines", "gameui: node %q of type %q does not support maxLines", n.ID, effType))
+		}
+		if n.MaxLines < 0 {
+			return fail(loaderr.Errorf(fieldPath("maxLines"), "set maxLines to a non-negative integer", "gameui: node %q maxLines must be non-negative, got %d", n.ID, n.MaxLines))
+		}
+	}
 	if n.Background != "" {
 		if !nodeSupportsBackground(effType) {
 			return fail(loaderr.Errorf(fieldPath("background"), "remove background; image_progress uses under, progress, and over image layers instead of background", "gameui: node %q of type %q does not support background", n.ID, effType))
@@ -1740,6 +1793,29 @@ func nodeSupportsText(t ScreenNodeType) bool {
 
 func nodeSupportsTextStyle(t ScreenNodeType) bool {
 	return nodeSupportsText(t) || t == NodePrompt || t == NodeActionBar || t == NodeTextField
+}
+
+func nodeSupportsTextWrap(t ScreenNodeType) bool {
+	return t == NodeLabel || t == NodeButton
+}
+
+func isValidScreenOverrun(s string) bool {
+	switch s {
+	case "clip", "ellipsis", "word_ellipsis":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseScreenWrap(s string) text.Wrap {
+	w, _ := text.ParseWrap(s)
+	return w
+}
+
+func parseScreenOverrun(s string) text.Overrun {
+	o, _ := text.ParseOverrun(s)
+	return o
 }
 
 func nodeSupportsTextColor(t ScreenNodeType) bool {
@@ -2015,6 +2091,9 @@ func cloneScreenOverride(ov ScreenNodeOverride) ScreenNodeOverride {
 		ShadowBlur:     clonePtrVal(ov.ShadowBlur),
 		Underline:      clonePtrVal(ov.Underline),
 		Strike:         clonePtrVal(ov.Strike),
+		Wrap:           clonePtrVal(ov.Wrap),
+		Overrun:        clonePtrVal(ov.Overrun),
+		MaxLines:       clonePtrVal(ov.MaxLines),
 		Background:     clonePtrVal(ov.Background),
 		CornerRadius:   clonePtrVal(ov.CornerRadius),
 		Alpha:          clonePtrVal(ov.Alpha),

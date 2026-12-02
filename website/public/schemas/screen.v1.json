@@ -471,6 +471,31 @@
           "description": "Strike draws a line through the node's text when true.",
           "type": "boolean"
         },
+        "wrap": {
+          "description": "Wrap controls multi-line wrapping on label and button nodes: none (default), word, word_smart, or arbitrary.",
+          "type": "string",
+          "enum": [
+            "none",
+            "word",
+            "word_smart",
+            "arbitrary"
+          ]
+        },
+        "overrun": {
+          "description": "Overrun controls how text exceeding its width or maxLines is handled on label and button nodes: clip, ellipsis, or word_ellipsis.",
+          "type": "string",
+          "enum": [
+            "clip",
+            "ellipsis",
+            "word_ellipsis"
+          ]
+        },
+        "maxLines": {
+          "description": "MaxLines caps the number of visible lines on label and button nodes (0 means unlimited when wrapping, or single line when not wrapping).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
         "background": {
           "description": "Background is an optional CSS color string parsed with core.ParseColor for canvas nodes other than image_progress. It sets the track color on progress_bar, tints fallback sprite_row icons and the touch_stick ring, and fills other nodes.",
           "type": "string"

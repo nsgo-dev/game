@@ -1120,3 +1120,79 @@ nodes:
 		t.Fatalf("missing-kind problems = %v, want 1 problem mentioning kind", repMissing.Problems)
 	}
 }
+
+func TestCheckScreenOverrunWarningAndOverflowError(t *testing.T) {
+	const gameHead = "version: 1\nname: OverrunTest\nid: dev.nsgo.overrun\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const enTable = "version: 1\nlocale: en\nstrings:\n  hud.status: Offline.\n"
+	const deTable = "version: 1\nlocale: de\nstrings:\n  hud.status: Offline – gespeicherte Bestenliste wird angezeigt.\n"
+
+	// 1. Overrun ellipsis produces a Warning (Report.Warnings), NOT an Error (Report.OK() == true).
+	const warnScreen = `version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: status
+    type: label
+    anchor: top_center
+    width: 140
+    textKey: hud.status
+    fontSize: 14
+    wrap: word_smart
+    maxLines: 2
+    overrun: ellipsis
+    textColor: '#ffffff'
+    background: '#0f172a'
+`
+	warnRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":               {Data: []byte(gameHead)},
+		"screens/hud.screen.yaml": {Data: []byte(warnScreen)},
+		"locales/en.yaml":         {Data: []byte(enTable)},
+		"locales/de.yaml":         {Data: []byte(deTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(warn): %v", err)
+	}
+	if !warnRep.OK() {
+		t.Fatalf("expected overrun warning not to fail Report.OK(), got Problems:\n%v", warnRep.Problems)
+	}
+	if len(warnRep.Warnings) != 1 || !strings.Contains(warnRep.Warnings[0].Message, `cut by overrun "ellipsis"`) || !strings.Contains(warnRep.Warnings[0].Message, `locale "de"`) {
+		t.Fatalf("expected 1 German overrun warning, got Warnings:\n%v", warnRep.Warnings)
+	}
+	if warnRep.Warnings[0].Line <= 0 {
+		t.Fatalf("expected warning line > 0, got %+v", warnRep.Warnings[0])
+	}
+
+	// 2. Without overrun, exceeding maxLines produces an Error (Report.Problems, Report.OK() == false).
+	const errScreen = `version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: status
+    type: label
+    anchor: top_center
+    width: 140
+    textKey: hud.status
+    fontSize: 14
+    wrap: word_smart
+    maxLines: 2
+    textColor: '#ffffff'
+    background: '#0f172a'
+`
+	errRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":               {Data: []byte(gameHead)},
+		"screens/hud.screen.yaml": {Data: []byte(errScreen)},
+		"locales/en.yaml":         {Data: []byte(enTable)},
+		"locales/de.yaml":         {Data: []byte(deTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(err): %v", err)
+	}
+	if errRep.OK() || len(errRep.Problems) == 0 {
+		t.Fatalf("expected overflow error without overrun, got Problems=%v Warnings=%v", errRep.Problems, errRep.Warnings)
+	}
+	if !strings.Contains(errRep.Problems[0].Message, "overflows maxLines") {
+		t.Fatalf("expected maxLines overflow error, got: %v", errRep.Problems[0].Message)
+	}
+}

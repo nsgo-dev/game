@@ -28,6 +28,16 @@ type PlatformStyle struct {
 	// When MaxWidth <= 0, lines do not wrap and AlignCenter/AlignRight align
 	// relative to x directly.
 	MaxWidth float32
+	// Wrap selects how lines break when MaxWidth > 0 (WrapDefault uses WrapWordSmart).
+	Wrap Wrap
+	// LineBreak controls CJK prohibited-character (kinsoku) strictness (LineBreakStrict or LineBreakNormal).
+	LineBreak LineBreakStyle
+	// Overrun controls how text exceeding MaxWidth or MaxLines is clipped or ellipsized.
+	Overrun Overrun
+	// MaxLines caps the number of laid-out lines when > 0.
+	MaxLines int
+	// Direction optionally declares the base text direction (DirectionAuto detects from the line's first strong character).
+	Direction RichDirection
 	// LineHeight overrides the distance between consecutive lines in points when > 0.
 	// When <= 0, it uses the font's measured line height from d.TextMetrics.
 	LineHeight float32
@@ -47,9 +57,10 @@ func DrawPlatform(d *core.Drawing, text string, x, y float32, style PlatformStyl
 	}
 	font := resolvePlatformFont(style.Font)
 	alpha := resolveAlpha(style.Alpha)
-	lines := wrapLines(text, style.MaxWidth, func(line string) float32 {
+	res := LayoutLines(text, style.lineLayoutOptions(), func(line string) float32 {
 		return d.MeasureText(line, font)
 	})
+	lines := res.Lines
 	if len(lines) == 0 {
 		return
 	}
@@ -186,9 +197,10 @@ func MeasurePlatform(d *core.Drawing, text string, style PlatformStyle) core.Siz
 		return core.Size{}
 	}
 	font := resolvePlatformFont(style.Font)
-	lines := wrapLines(text, style.MaxWidth, func(line string) float32 {
+	res := LayoutLines(text, style.lineLayoutOptions(), func(line string) float32 {
 		return d.MeasureText(line, font)
 	})
+	lines := res.Lines
 	if len(lines) == 0 {
 		return core.Size{}
 	}
@@ -201,6 +213,17 @@ func MeasurePlatform(d *core.Drawing, text string, style PlatformStyle) core.Siz
 	lineHeight := resolvePlatformLineHeight(d, font, style.LineHeight)
 	height := float32(len(lines))*lineHeight + float32(len(lines)-1)*style.LineSpacing
 	return core.Size{Width: core.Points(maxW), Height: core.Points(height)}
+}
+
+func (style PlatformStyle) lineLayoutOptions() LineLayoutOptions {
+	return LineLayoutOptions{
+		MaxWidth:  style.MaxWidth,
+		Wrap:      style.Wrap,
+		LineBreak: style.LineBreak,
+		Overrun:   style.Overrun,
+		MaxLines:  style.MaxLines,
+		Ellipsis:  "…",
+	}
 }
 
 func resolvePlatformFont(font core.Font) core.Font {

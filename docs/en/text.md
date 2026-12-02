@@ -196,6 +196,12 @@ Rich text markup supports the same effects as inline tags:
 
 Malformed, unknown, or unclosed tags are refused as markup and emitted verbatim as plain text.
 
-## Wrapping and overrun
+## Wrapping, Unicode line breaking, and overrun
 
-`BreakLines` wraps text at whitespace and rune boundaries, while `Ellipsize` supports clipping, character ellipsis and word ellipsis policies.
+Bitmap (`Options`), signed-distance-field (`SDFOptions`), platform (`PlatformStyle`), and rich text (`RichOptions`) layouts all share Unicode UAX #14 line breaking backed by `github.com/go-text/typesetting/segmenter`:
+
+- **`Wrap`**: `WrapWordSmart` (the default when `MaxWidth > 0`) breaks at UAX #14 opportunities and splits only oversized unbreakable words by extended grapheme cluster; `WrapWord` never splits inside an unbreakable word; `WrapArbitrary` breaks at any grapheme cluster boundary; `WrapNone` disables automatic wrapping and keeps one line per paragraph.
+- **CJK kinsoku (`LineBreak`)**: `LineBreakStrict` (default) enforces Unicode UAX #14 strict rules so closing punctuation (`。`, `、`, `」`, `）`, `！`, `？`), Japanese small kana (`っ`, `ゃ`, `ゅ`, `ょ`), and prolonged sound marks (`ー`) never start a line and opening brackets (`「`, `（`) never end a line. `LineBreakNormal` relaxes conditional Japanese starters (small kana and `ー`) while keeping closing/opening punctuation prohibited.
+- **Soft hyphens, NBSP, and Southeast Asian scripts**: non-breaking spaces (`U+00A0`) and word joiners (`U+2060`) keep tokens glued together; soft hyphens (`U+00AD`) remain hidden unless a soft break occurs after them, where they render as `-`; continuous Thai, Lao, Khmer, and Myanmar runs break along orthographic syllable boundaries without detaching combining marks or leading vowels.
+- **`Overrun` and `MaxLines`**: cap visible lines with `MaxLines` (`> 0`) and control truncation with `OverrunClip`, `OverrunEllipsis`, or `OverrunWordEllipsis` (default `OverrunNone` leaves lines uncut). Bitmap and SDF fonts append `…` when the font defines `U+2026` and fall back to `...` otherwise; platform text uses `…`. Right-to-left lines (`DirectionRTL` or `DirectionAuto` with RTL text) reorder after truncation so the ellipsis sits at the visual left edge.
+- **Standalone helpers**: call `LayoutLines` to run the shared UAX #14 wrapping, line-cap, and overrun engine with any width measurer, `LineBreakOpportunities` to query UAX #14 byte offsets directly, or `BreakLines` and `Ellipsize` for simple rune-count limits.

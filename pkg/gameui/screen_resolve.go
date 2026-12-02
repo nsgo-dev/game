@@ -352,6 +352,18 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 			return loaderr.Errorf(ovPath(ts.name), fmt.Sprintf("remove %s; this node does not display styled text", ts.name), "gameui: node %q override %q of type %q does not support %s", nodeID, targetID, effType, ts.name)
 		}
 	}
+	for _, tw := range []struct {
+		name string
+		set  bool
+	}{
+		{"wrap", ov.Wrap != nil},
+		{"overrun", ov.Overrun != nil},
+		{"maxLines", ov.MaxLines != nil},
+	} {
+		if tw.set && !nodeSupportsTextWrap(effType) {
+			return loaderr.Errorf(ovPath(tw.name), fmt.Sprintf("remove %s; only label and button nodes support %s", tw.name, tw.name), "gameui: node %q override %q of type %q does not support %s", nodeID, targetID, effType, tw.name)
+		}
+	}
 	if ov.TextColor != nil && !nodeSupportsTextColor(effType) {
 		return loaderr.Errorf(ovPath("textColor"), "remove textColor; this node does not display styled text or a thumbstick", "gameui: node %q override %q of type %q does not support textColor", nodeID, targetID, effType)
 	}
@@ -480,6 +492,15 @@ func (ov *ScreenNodeOverride) applyTo(n *ScreenNodeDoc) {
 	}
 	if ov.Strike != nil {
 		n.Strike = *ov.Strike
+	}
+	if ov.Wrap != nil {
+		n.Wrap = *ov.Wrap
+	}
+	if ov.Overrun != nil {
+		n.Overrun = *ov.Overrun
+	}
+	if ov.MaxLines != nil {
+		n.MaxLines = *ov.MaxLines
 	}
 	if ov.Background != nil {
 		n.Background = *ov.Background

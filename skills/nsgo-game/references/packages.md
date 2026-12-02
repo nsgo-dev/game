@@ -33,7 +33,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/assets` | Experimental | Async per-scene asset groups, `Manager`, reactive loading progress, `LoadingScreen`, subpackage hooks (no `net/http` dependency) |
 | `game/pkg/assets/remote` | Experimental | Remote loose assets (`remote.yaml`, quota-bounded `DirCache`/`MemoryCache`, `With`) and signed DLC packs (`DLCManager`, `Catalog`, HTTP Range resume) |
 | `game/pkg/resource` | Experimental | Shared YAML resources (materials, curves, gradients, clips, UI themes, physics materials) and `Library` |
-| `game/pkg/text` | Experimental | AngelCode BMFont bitmap fonts, 2D/3D MSDF/SDF fonts and `DrawPlatform` |
+| `game/pkg/text` | Experimental | AngelCode BMFont bitmap fonts, 2D/3D MSDF/SDF fonts, `DrawPlatform`, rich text, Unicode UAX #14 line breaking (CJK kinsoku, SEA syllables), `Overrun`/ellipsis and `MaxLines` |
 | `game/pkg/particles` | Experimental | Seeded deterministic 2D `Emitter`, spawn shapes, bursts and YAML definitions |
 | `game/pkg/pixelfx` | Experimental | Go port of pixelfx: painter, frames and light, simulation, rig and acts, effect registry, sprite sheet export, `View` |
 | `game/pkg/pixelfx/arcane` | Experimental | pixelfx arcane effects (arcane beam, arcane missiles, arcane orb, blink in/out, magic circle cast, mana burst, portal, rune circle, spell charge, star fall, time stop) |
@@ -72,7 +72,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/input` | Stable | Named `Actions` and axes across keyboard, mouse, touch, pointer-lock and gamepads; `core.Storage` bindings |
 | `game/pkg/physics` | Stable | `Box`/`Circle` overlaps, `MoveAndSlide` tile resolution, `World`, `CharacterBody`, `RigidWorld` |
 | `game/pkg/sound` | Stable | `Mixer`, sound effects, music playback, bus routing, live 2D/3D pan, Doppler, distance low-pass, sound zones and pause-with-game |
-| `game/pkg/gameui` | Experimental | In-canvas box-layout menus, virtual-resolution scaling, spatial focus nav, custom widgets and containers, world-anchored views |
+| `game/pkg/gameui` | Experimental | In-canvas box-layout menus, measured multi-line `Label`/`Button` (`Wrap`, `Overrun`, `MaxLines`), virtual-resolution scaling, spatial focus nav, custom widgets and containers, world-anchored views |
 | `game/pkg/a11y` | Experimental | Live captions, color-blind palettes, CVD simulation, assist options, accessible menus |
 | `game/pkg/l10n` | Experimental | JSON string tables with CLDR plurals, script `FontSet`, RTL ordering, localized asset catalogs |
 | `game/pkg/quality` | Experimental | Low/medium/high quality presets from device class and measured frame times |

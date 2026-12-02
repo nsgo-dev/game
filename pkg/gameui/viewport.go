@@ -476,7 +476,7 @@ func NineSliceStateFrame(normal, hover, pressed, disabled *NineSlice) FrameDrawe
 	}
 }
 
-// TextDrawParams carries the text string, anchor position, font, color, effects, alignment, baseline, and widget bounds
+// TextDrawParams carries the text string, anchor position, font, color, effects, alignment, baseline, wrapping, overrun, line limit, and widget bounds
 // passed to a custom TextDrawer hook.
 type TextDrawParams struct {
 	Text     string
@@ -486,6 +486,14 @@ type TextDrawParams struct {
 	Effects  text.TextEffects
 	Align    core.TextAlign
 	Baseline core.TextBaseline
+	// MaxWidth is the available inner text width in points when > 0.
+	MaxWidth float32
+	// Wrap is the widget's wrapping mode (WrapDefault and WrapNone draw a single line).
+	Wrap text.Wrap
+	// Overrun is the widget's truncation policy when text exceeds MaxWidth or MaxLines.
+	Overrun text.Overrun
+	// MaxLines caps the number of drawn lines when > 0.
+	MaxLines int
 	Bounds   core.Bounds
 }
 

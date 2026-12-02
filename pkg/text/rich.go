@@ -1213,11 +1213,6 @@ func reorderRichLine(line []indexedRichToken, direction RichDirection) []indexed
 	return ordered
 }
 
-type richWrapSegment struct {
-	items []indexedRichToken
-	space bool
-}
-
 func splitRichParagraphs(items []indexedRichToken) [][]indexedRichToken {
 	if len(items) == 0 {
 		return nil
@@ -1234,31 +1229,121 @@ func splitRichParagraphs(items []indexedRichToken) [][]indexedRichToken {
 	return paras
 }
 
-func tokenizeRichParagraph(para []indexedRichToken) []richWrapSegment {
-	var segs []richWrapSegment
-	i := 0
-	for i < len(para) {
-		isSpace := isRichSpace(para[i].token)
-		start := i
-		for i < len(para) && isRichSpace(para[i].token) == isSpace {
-			i++
-		}
-		segs = append(segs, richWrapSegment{items: para[start:i], space: isSpace})
-	}
-	return segs
-}
-
 func isRichSpace(tok RichToken) bool {
 	return tok.Kind == TokenGlyph && (tok.Rune == ' ' || tok.Rune == '\t')
 }
 
-func wrapRichTokens(items []indexedRichToken, maxWidth float32, measure func([]indexedRichToken) float32) [][]indexedRichToken {
+func isRichSoftHyphen(tok RichToken) bool {
+	return tok.Kind == TokenGlyph && tok.Rune == '\u00AD'
+}
+
+func trimRightRichSpace(seq []indexedRichToken) []indexedRichToken {
+	end := len(seq)
+	for end > 0 && isRichSpace(seq[end-1].token) {
+		end--
+	}
+	return seq[:end]
+}
+
+func visibleRichLine(seq []indexedRichToken, softBreak bool) []indexedRichToken {
+	trimmed := trimRightRichSpace(seq)
+	hasSHY := false
+	for _, it := range trimmed {
+		if isRichSoftHyphen(it.token) {
+			hasSHY = true
+			break
+		}
+	}
+	if !hasSHY {
+		return trimmed
+	}
+	out := make([]indexedRichToken, 0, len(trimmed))
+	lastIdx := len(trimmed) - 1
+	for i, it := range trimmed {
+		if isRichSoftHyphen(it.token) {
+			if softBreak && i == lastIdx {
+				it.token.Rune = '-'
+				out = append(out, it)
+			}
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+func richRunes(seq []indexedRichToken) []rune {
+	runes := make([]rune, len(seq))
+	for i, it := range seq {
+		if it.token.Kind == TokenGlyph {
+			runes[i] = it.token.Rune
+		} else {
+			runes[i] = '\uFFFC'
+		}
+	}
+	return runes
+}
+
+// groupRichClusters splits seq into slices where each slice is one extended grapheme cluster
+// (tokens sharing the same revealable unit index) or a single unindexed token.
+func groupRichClusters(seq []indexedRichToken) [][]indexedRichToken {
+	var clusters [][]indexedRichToken
+	for i := 0; i < len(seq); {
+		start := i
+		idx := seq[i].index
+		i++
+		if idx >= 0 {
+			for i < len(seq) && seq[i].index == idx {
+				i++
+			}
+		}
+		clusters = append(clusters, seq[start:i])
+	}
+	return clusters
+}
+
+func makeRichEllipsisTokens(template []indexedRichToken, ellipsis string) []indexedRichToken {
+	var style RichStyle
+	idx := 0
+	if len(template) > 0 {
+		last := template[len(template)-1]
+		style = last.token.Style
+		if last.index >= 0 {
+			idx = last.index + 1
+		}
+	}
+	runes := []rune(ellipsis)
+	out := make([]indexedRichToken, len(runes))
+	for i, r := range runes {
+		out[i] = indexedRichToken{
+			token: RichToken{
+				Kind:  TokenGlyph,
+				Rune:  r,
+				Style: style,
+			},
+			index: idx,
+		}
+	}
+	return out
+}
+
+func layoutRichLines(items []indexedRichToken, opts LineLayoutOptions, measure func([]indexedRichToken) float32) [][]indexedRichToken {
 	if len(items) == 0 {
 		return nil
 	}
+	ellipsis := opts.Ellipsis
+	if ellipsis == "" {
+		ellipsis = "…"
+	}
 	paragraphs := splitRichParagraphs(items)
-	if maxWidth <= 0 {
-		return paragraphs
+
+	effectiveWrap := opts.Wrap
+	if effectiveWrap == WrapDefault {
+		if opts.MaxWidth > 0 {
+			effectiveWrap = WrapWordSmart
+		} else {
+			effectiveWrap = WrapNone
+		}
 	}
 
 	var lines [][]indexedRichToken
@@ -1267,71 +1352,286 @@ func wrapRichTokens(items []indexedRichToken, maxWidth float32, measure func([]i
 			lines = append(lines, nil)
 			continue
 		}
-		paraStart := len(lines)
-		segs := tokenizeRichParagraph(para)
-		var cur, pendingSpace []indexedRichToken
-		for _, seg := range segs {
-			if seg.space {
-				if len(cur) > 0 || len(lines) == paraStart {
-					pendingSpace = append(pendingSpace, seg.items...)
-				}
-				continue
-			}
-			if len(cur) > 0 {
-				candidate := make([]indexedRichToken, 0, len(cur)+len(pendingSpace)+len(seg.items))
-				candidate = append(candidate, cur...)
-				candidate = append(candidate, pendingSpace...)
-				candidate = append(candidate, seg.items...)
-				if measure(candidate) <= maxWidth {
-					cur = candidate
-					pendingSpace = nil
-					continue
-				}
-				lines = append(lines, cur)
-				cur = nil
-				pendingSpace = nil
-				cur = placeRichWord(&lines, seg.items, maxWidth, measure)
-			} else {
-				if len(pendingSpace) > 0 {
-					candidate := make([]indexedRichToken, 0, len(pendingSpace)+len(seg.items))
-					candidate = append(candidate, pendingSpace...)
-					candidate = append(candidate, seg.items...)
-					if measure(candidate) <= maxWidth {
-						cur = candidate
-						pendingSpace = nil
-						continue
+		if opts.MaxWidth <= 0 || effectiveWrap == WrapNone {
+			lines = append(lines, visibleRichLine(para, false))
+			continue
+		}
+		if effectiveWrap == WrapArbitrary {
+			lines = append(lines, wrapRichArbitrary(para, opts.MaxWidth, measure)...)
+			continue
+		}
+		lines = append(lines, wrapRichParagraphUAX14(para, opts.MaxWidth, effectiveWrap, opts.LineBreak, measure)...)
+	}
+
+	hadMoreLines := false
+	if opts.MaxLines > 0 && len(lines) > opts.MaxLines {
+		lines = lines[:opts.MaxLines]
+		hadMoreLines = true
+	}
+
+	if opts.Overrun != OverrunNone {
+		if hadMoreLines && (opts.Overrun == OverrunEllipsis || opts.Overrun == OverrunWordEllipsis) {
+			lastIdx := len(lines) - 1
+			lines[lastIdx] = ellipsizeRichLine(lines[lastIdx], opts.MaxWidth, opts.Overrun, opts.LineBreak, ellipsis, true, measure)
+		}
+		if opts.MaxWidth > 0 {
+			for i, line := range lines {
+				if measure(line) > opts.MaxWidth {
+					if opts.Overrun == OverrunClip {
+						lines[i] = clipRichLine(line, opts.MaxWidth, measure)
+					} else {
+						lines[i] = ellipsizeRichLine(line, opts.MaxWidth, opts.Overrun, opts.LineBreak, ellipsis, false, measure)
 					}
 				}
-				pendingSpace = nil
-				cur = placeRichWord(&lines, seg.items, maxWidth, measure)
 			}
-		}
-		if len(cur) > 0 || len(lines) == paraStart {
-			lines = append(lines, cur)
 		}
 	}
 	return lines
 }
 
-func placeRichWord(lines *[][]indexedRichToken, word []indexedRichToken, maxWidth float32, measure func([]indexedRichToken) float32) []indexedRichToken {
-	if measure(word) <= maxWidth {
-		return append([]indexedRichToken(nil), word...)
+func wrapRichArbitrary(para []indexedRichToken, maxWidth float32, measure func([]indexedRichToken) float32) [][]indexedRichToken {
+	clean := visibleRichLine(para, false)
+	clusters := groupRichClusters(clean)
+	if len(clusters) == 0 {
+		return [][]indexedRichToken{nil}
 	}
-	var chunk []indexedRichToken
-	for _, it := range word {
-		if len(chunk) == 0 {
-			chunk = append(chunk, it)
+	var lines [][]indexedRichToken
+	var cur []indexedRichToken
+	for _, cl := range clusters {
+		if len(cur) == 0 {
+			cur = append(cur, cl...)
 			continue
 		}
-		next := append(chunk, it)
-		if measure(next) <= maxWidth {
-			chunk = next
+		cand := make([]indexedRichToken, 0, len(cur)+len(cl))
+		cand = append(cand, cur...)
+		cand = append(cand, cl...)
+		if measure(cand) <= maxWidth {
+			cur = cand
 		} else {
-			*lines = append(*lines, chunk)
-			chunk = []indexedRichToken{it}
+			lines = append(lines, cur)
+			cur = append([]indexedRichToken(nil), cl...)
 		}
 	}
-	return chunk
+	if len(cur) > 0 || len(lines) == 0 {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
+func wrapRichParagraphUAX14(para []indexedRichToken, maxWidth float32, wrap Wrap, style LineBreakStyle, measure func([]indexedRichToken) float32) [][]indexedRichToken {
+	runes := richRunes(para)
+	segs := segmentRunes(runes, style)
+	if len(segs) == 0 {
+		return [][]indexedRichToken{nil}
+	}
+
+	var lines [][]indexedRichToken
+	var curRaw []indexedRichToken
+	isFirstLine := true
+
+	flushLine := func(softBreak bool) {
+		vis := visibleRichLine(curRaw, softBreak)
+		lines = append(lines, vis)
+		curRaw = nil
+		isFirstLine = false
+	}
+
+	for idx, seg := range segs {
+		segItems := para[seg.start:seg.end]
+		segIsForcedBreak := seg.mandatory && idx < len(segs)-1
+		if segIsForcedBreak {
+			for len(segItems) > 0 && segItems[len(segItems)-1].token.Kind == TokenGlyph {
+				r := segItems[len(segItems)-1].token.Rune
+				if r == '\r' || r == '\n' || r == '\u0085' || r == '\u2028' || r == '\u2029' {
+					segItems = segItems[:len(segItems)-1]
+				} else {
+					break
+				}
+			}
+		}
+		segHasVisible := len(trimRightRichSpace(segItems)) > 0
+
+		if !segHasVisible {
+			if len(curRaw) > 0 || isFirstLine {
+				curRaw = append(curRaw, segItems...)
+			}
+			if segIsForcedBreak {
+				flushLine(false)
+			}
+			continue
+		}
+
+		if len(curRaw) > 0 {
+			candRaw := make([]indexedRichToken, 0, len(curRaw)+len(segItems))
+			candRaw = append(candRaw, curRaw...)
+			candRaw = append(candRaw, segItems...)
+			candVis := visibleRichLine(candRaw, false)
+			fits := measure(candVis) <= maxWidth
+			trimmedCand := trimRightRichSpace(candRaw)
+			if fits && len(trimmedCand) > 0 && isRichSoftHyphen(trimmedCand[len(trimmedCand)-1].token) && idx < len(segs)-1 {
+				if measure(visibleRichLine(candRaw, true)) > maxWidth {
+					nextItems := para[segs[idx+1].start:segs[idx+1].end]
+					withNext := make([]indexedRichToken, 0, len(candRaw)+len(nextItems))
+					withNext = append(withNext, candRaw...)
+					withNext = append(withNext, nextItems...)
+					if measure(visibleRichLine(withNext, false)) > maxWidth {
+						fits = false
+					}
+				}
+			}
+			if fits {
+				curRaw = candRaw
+				if segIsForcedBreak {
+					flushLine(false)
+				}
+				continue
+			}
+
+			if len(trimRightRichSpace(curRaw)) == 0 {
+				curRaw = nil
+			} else {
+				flushLine(true)
+			}
+		}
+
+		segVis := visibleRichLine(segItems, false)
+		if measure(segVis) <= maxWidth || wrap == WrapWord {
+			curRaw = append([]indexedRichToken(nil), segItems...)
+		} else {
+			trimmed := trimRightRichSpace(segItems)
+			trailing := segItems[len(trimmed):]
+			pieces := splitRichWordByCluster(trimmed, maxWidth, measure)
+			for i := 0; i < len(pieces)-1; i++ {
+				lines = append(lines, pieces[i])
+				isFirstLine = false
+			}
+			curRaw = append(pieces[len(pieces)-1], trailing...)
+		}
+
+		if segIsForcedBreak {
+			flushLine(false)
+		}
+	}
+
+	if len(curRaw) > 0 || len(lines) == 0 {
+		vis := visibleRichLine(curRaw, false)
+		if len(vis) > 0 || len(lines) == 0 {
+			lines = append(lines, vis)
+		}
+	}
+	return lines
+}
+
+func splitRichWordByCluster(word []indexedRichToken, maxWidth float32, measure func([]indexedRichToken) float32) [][]indexedRichToken {
+	clean := visibleRichLine(word, false)
+	clusters := groupRichClusters(clean)
+	if len(clusters) == 0 {
+		return [][]indexedRichToken{nil}
+	}
+	var out [][]indexedRichToken
+	var cur []indexedRichToken
+	for _, cl := range clusters {
+		if len(cur) == 0 {
+			cur = append(cur, cl...)
+			continue
+		}
+		cand := make([]indexedRichToken, 0, len(cur)+len(cl))
+		cand = append(cand, cur...)
+		cand = append(cand, cl...)
+		if measure(cand) <= maxWidth {
+			cur = cand
+		} else {
+			out = append(out, cur)
+			cur = append([]indexedRichToken(nil), cl...)
+		}
+	}
+	out = append(out, cur)
+	return out
+}
+
+func clipRichLine(line []indexedRichToken, maxWidth float32, measure func([]indexedRichToken) float32) []indexedRichToken {
+	if maxWidth <= 0 {
+		return nil
+	}
+	if measure(line) <= maxWidth {
+		return line
+	}
+	clusters := groupRichClusters(line)
+	var cur []indexedRichToken
+	for _, cl := range clusters {
+		cand := make([]indexedRichToken, 0, len(cur)+len(cl))
+		cand = append(cand, cur...)
+		cand = append(cand, cl...)
+		if measure(cand) <= maxWidth {
+			cur = cand
+		} else {
+			break
+		}
+	}
+	return trimRightRichSpace(cur)
+}
+
+func ellipsizeRichLine(line []indexedRichToken, maxWidth float32, mode Overrun, style LineBreakStyle, ellipsis string, forceEllipsis bool, measure func([]indexedRichToken) float32) []indexedRichToken {
+	trimmed := trimRightRichSpace(line)
+	ellToks := makeRichEllipsisTokens(trimmed, ellipsis)
+	if maxWidth <= 0 {
+		if forceEllipsis {
+			return append(append([]indexedRichToken(nil), trimmed...), ellToks...)
+		}
+		return trimmed
+	}
+	if !forceEllipsis && measure(trimmed) <= maxWidth {
+		return trimmed
+	}
+	if forceEllipsis {
+		cand := make([]indexedRichToken, 0, len(trimmed)+len(ellToks))
+		cand = append(cand, trimmed...)
+		cand = append(cand, ellToks...)
+		if measure(cand) <= maxWidth {
+			return cand
+		}
+	}
+	if measure(ellToks) > maxWidth {
+		return nil
+	}
+
+	if mode == OverrunWordEllipsis {
+		runes := richRunes(trimmed)
+		segs := segmentRunes(runes, style)
+		for i := len(segs) - 1; i > 0; i-- {
+			prefix := trimRightRichSpace(trimmed[:segs[i].start])
+			if len(prefix) == 0 {
+				continue
+			}
+			el := makeRichEllipsisTokens(prefix, ellipsis)
+			cand := make([]indexedRichToken, 0, len(prefix)+len(el))
+			cand = append(cand, prefix...)
+			cand = append(cand, el...)
+			if measure(cand) <= maxWidth {
+				return cand
+			}
+		}
+	}
+
+	clusters := groupRichClusters(trimmed)
+	for n := len(clusters); n > 0; n-- {
+		var prefix []indexedRichToken
+		for _, cl := range clusters[:n] {
+			prefix = append(prefix, cl...)
+		}
+		prefix = trimRightRichSpace(prefix)
+		if len(prefix) == 0 {
+			continue
+		}
+		el := makeRichEllipsisTokens(prefix, ellipsis)
+		cand := make([]indexedRichToken, 0, len(prefix)+len(el))
+		cand = append(cand, prefix...)
+		cand = append(cand, el...)
+		if measure(cand) <= maxWidth {
+			return cand
+		}
+	}
+	return ellToks
 }
 
 func resolveIconMetrics(icon Icon, tok RichToken, scale float32) (w, h, advance, baseOff float32) {
@@ -1482,9 +1782,13 @@ func LayoutRich(font *Font, rt RichText, opts RichOptions) RichLayout {
 		return penX
 	}
 
-	wrapped := wrapRichTokens(items, opts.MaxWidth, measureSeq)
+	dir := opts.Direction
+	if dir == DirectionAuto && opts.Options.Direction != DirectionAuto {
+		dir = opts.Options.Direction
+	}
+	wrapped := layoutRichLines(items, font.lineLayoutOptions(opts.Options), measureSeq)
 	for i := range wrapped {
-		wrapped[i] = reorderRichLine(wrapped[i], opts.Direction)
+		wrapped[i] = reorderRichLine(wrapped[i], dir)
 	}
 	if len(wrapped) == 0 {
 		return RichLayout{TotalUnits: totalUnits}
@@ -1773,9 +2077,39 @@ func LayoutRichPlatform(d *core.Drawing, rt RichText, style PlatformStyle, opts 
 		return width
 	}
 
-	wrapped := wrapRichTokens(items, maxWidth, measureSeq)
+	wrapMode := style.Wrap
+	if wrapMode == WrapDefault {
+		wrapMode = opts.Wrap
+	}
+	lineBreak := style.LineBreak
+	if lineBreak == LineBreakStrict {
+		lineBreak = opts.LineBreak
+	}
+	overrun := style.Overrun
+	if overrun == OverrunNone {
+		overrun = opts.Overrun
+	}
+	maxLines := style.MaxLines
+	if maxLines <= 0 {
+		maxLines = opts.MaxLines
+	}
+	dir := opts.Direction
+	if dir == DirectionAuto && opts.Options.Direction != DirectionAuto {
+		dir = opts.Options.Direction
+	}
+	if dir == DirectionAuto && style.Direction != DirectionAuto {
+		dir = style.Direction
+	}
+	wrapped := layoutRichLines(items, LineLayoutOptions{
+		MaxWidth:  maxWidth,
+		Wrap:      wrapMode,
+		LineBreak: lineBreak,
+		Overrun:   overrun,
+		MaxLines:  maxLines,
+		Ellipsis:  "…",
+	}, measureSeq)
 	for i := range wrapped {
-		wrapped[i] = reorderRichLine(wrapped[i], opts.Direction)
+		wrapped[i] = reorderRichLine(wrapped[i], dir)
 	}
 	if len(wrapped) == 0 {
 		return RichLayout{TotalUnits: totalUnits, isPlatform: true}

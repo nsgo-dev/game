@@ -31,6 +31,8 @@ const (
 	IssueTouchAreaTooSmall ScreenIssueCode = "touch_area_too_small"
 	// IssueTextOverflow flags a text node whose localized string exceeds its laid-out box width at one or more reference sizes.
 	IssueTextOverflow ScreenIssueCode = "text_overflow"
+	// IssueTextOverrun warns that a text node's localized string is cut by its configured overrun policy (clip, ellipsis, or word_ellipsis) at one or more reference sizes.
+	IssueTextOverrun ScreenIssueCode = "text_overrun"
 	// IssueMissingTextKey flags a localization key absent from a project locale table.
 	IssueMissingTextKey ScreenIssueCode = "missing_text_key"
 	// IssueLowContrast flags text whose contrast ratio against its fill is under 4.5:1.
@@ -43,10 +45,22 @@ const (
 	IssueUnknownCustomKind ScreenIssueCode = "unknown_custom_kind"
 )
 
+// ScreenIssueSeverity classifies whether a ScreenIssue is an error or a warning.
+type ScreenIssueSeverity uint8
+
+const (
+	// SeverityError marks a check failure that should fail game check. This is the zero value.
+	SeverityError ScreenIssueSeverity = iota
+	// SeverityWarning marks a non-fatal diagnostic (such as localized text cut by overrun).
+	SeverityWarning
+)
+
 // ScreenIssue is one problem CheckScreen finds in a ScreenDoc.
 type ScreenIssue struct {
 	// Code classifies the issue.
 	Code ScreenIssueCode
+	// Severity reports whether the issue is an error (SeverityError) or a warning (SeverityWarning).
+	Severity ScreenIssueSeverity
 	// NodeID is the ScreenNodeDoc.ID at fault.
 	NodeID string
 	// NodePath holds the YAML path steps from the document root to the offending node or field (for example ["nodes", "3", "textKey"]).
@@ -337,9 +351,16 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 				maxOver      float32
 				boxW         float32
 				neededW      float32
+				boxH         float32
+				neededH      float32
+				lines        int
+				maxLines     int
+				isHeight     bool
+				isLineCap    bool
 				placeholders []expandedPlaceholder
 			}
 			overflows := make(map[string]*overflowRec)
+			overruns := make(map[string]*overflowRec)
 
 			for scaleIdx, scale := range textScales {
 				scaled := th
@@ -384,10 +405,6 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						if !ok || !fn.effectiveDC.matches(dev.Class) {
 							continue
 						}
-						// A node that already overflows at a smaller scale is reported once, at that scale.
-						if rec := overflows[fn.doc.ID]; rec != nil && rec.scale < scale {
-							continue
-						}
 						w := built.Widget(fn.doc.ID)
 						if w == nil || w.spec().Hidden {
 							continue
@@ -396,15 +413,18 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						if fontSize <= 0 {
 							fontSize = float32(th.Font.Size)
 						}
-						tw, _ := MeasureScreenText(exp.text, fontSize*scale)
-						if fn.doc.Type == NodePrompt && opts.PromptFallback != nil {
-							tw += measurePromptFallback(opts.PromptFallback(fn.doc.Action), fontSize*scale)
-						}
-						var padX float32
+						nodeFont := th.Font
+						nodeFont.Size = core.Points(fontSize * scale)
+
+						var padX, padY float32
 						if fn.doc.Padding != nil {
 							padX = fn.doc.Padding.Left + fn.doc.Padding.Right
+							padY = fn.doc.Padding.Top + fn.doc.Padding.Bottom
 						} else if fn.doc.Type == NodeButton && fn.doc.Width == 0 {
 							padX = 2 * max(th.Padding, 4)
+							padY = max(th.Padding, 4)
+						} else if fn.doc.Type == NodeButton {
+							padY = max(th.Padding, 4)
 						} else if fn.doc.Type == NodeTextField {
 							padL, padR, _, _ := resolveTextFieldPadding(core.Edges{}, &th)
 							padX = padL + padR
@@ -424,7 +444,6 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						} else if fn.doc.Type == NodeProgressBar {
 							padX = 8
 						}
-						neededW := tw + padX
 						boxW := float32(w.Bounds().Size.Width)
 
 						var availW float32
@@ -441,23 +460,119 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 						if availW <= 0 {
 							continue
 						}
-						if over := neededW - availW; over > 0.5 {
-							rec := overflows[fn.doc.ID]
+
+						nodeWrap := resolveWidgetWrap(parseScreenWrap(fn.doc.Wrap))
+						nodeOverrun := parseScreenOverrun(fn.doc.Overrun)
+						nodeMaxLines := fn.doc.MaxLines
+
+						record := func(target map[string]*overflowRec, over float32, recVal overflowRec) {
+							if prev := target[fn.doc.ID]; prev != nil && prev.scale < scale {
+								return
+							}
+							rec := target[fn.doc.ID]
 							if rec == nil {
-								rec = &overflowRec{
-									scale:        scale,
-									boxW:         availW,
-									neededW:      neededW,
-									maxOver:      over,
-									placeholders: exp.placeholders,
-								}
-								overflows[fn.doc.ID] = rec
+								r := recVal
+								r.scale = scale
+								r.maxOver = over
+								r.placeholders = exp.placeholders
+								target[fn.doc.ID] = &r
+								rec = &r
 							}
 							rec.devices = append(rec.devices, dev.Name)
 							if over > rec.maxOver {
 								rec.maxOver = over
-								rec.boxW = availW
-								rec.neededW = neededW
+								rec.boxW = recVal.boxW
+								rec.neededW = recVal.neededW
+								rec.boxH = recVal.boxH
+								rec.neededH = recVal.neededH
+								rec.lines = recVal.lines
+								rec.maxLines = recVal.maxLines
+								rec.isHeight = recVal.isHeight
+								rec.isLineCap = recVal.isLineCap
+							}
+						}
+
+						if nodeWrap != text.WrapNone {
+							contentW := max(0, availW-padX)
+							measureLine := func(line string) float32 {
+								mw, _ := th.TextMeasurer(line, nodeFont)
+								return mw
+							}
+							_, lineH := th.TextMeasurer("Mg", nodeFont)
+							if lineH <= 0 {
+								lineH = fontSize * scale * 1.25
+							}
+							allRes := text.LayoutLines(exp.text, text.LineLayoutOptions{
+								MaxWidth: contentW,
+								Wrap:     nodeWrap,
+								Ellipsis: "…",
+							}, measureLine)
+							exceedsWidth := allRes.MaxLineWidth > contentW+0.5
+							exceedsLines := nodeMaxLines > 0 && len(allRes.Lines) > nodeMaxLines
+							visLines := len(allRes.Lines)
+							if visLines == 0 {
+								visLines = 1
+							}
+							if nodeMaxLines > 0 && visLines > nodeMaxLines {
+								visLines = nodeMaxLines
+							}
+							neededH := float32(visLines)*lineH + padY
+							exceedsHeight := fn.doc.Height > 0 && neededH > fn.doc.Height+0.5
+
+							if !exceedsWidth && !exceedsLines && !exceedsHeight {
+								continue
+							}
+							if nodeOverrun != text.OverrunNone && !exceedsHeight {
+								overVal := float32(len(allRes.Lines) - nodeMaxLines)
+								isLineCap := exceedsLines
+								if !exceedsLines {
+									overVal = allRes.MaxLineWidth - contentW
+								}
+								record(overruns, overVal, overflowRec{
+									boxW:      availW,
+									neededW:   allRes.MaxLineWidth + padX,
+									lines:     len(allRes.Lines),
+									maxLines:  nodeMaxLines,
+									isLineCap: isLineCap,
+								})
+							} else if exceedsHeight {
+								record(overflows, neededH-fn.doc.Height, overflowRec{
+									boxW:     availW,
+									boxH:     fn.doc.Height,
+									neededH:  neededH,
+									lines:    visLines,
+									isHeight: true,
+								})
+							} else if exceedsLines {
+								record(overflows, float32(len(allRes.Lines)-nodeMaxLines), overflowRec{
+									boxW:      availW,
+									lines:     len(allRes.Lines),
+									maxLines:  nodeMaxLines,
+									isLineCap: true,
+								})
+							} else {
+								record(overflows, allRes.MaxLineWidth-contentW, overflowRec{
+									boxW:    availW,
+									neededW: allRes.MaxLineWidth + padX,
+								})
+							}
+							continue
+						}
+
+						tw, _ := th.TextMeasurer(exp.text, nodeFont)
+						if fn.doc.Type == NodePrompt && opts.PromptFallback != nil {
+							tw += measurePromptFallback(opts.PromptFallback(fn.doc.Action), fontSize*scale)
+						}
+						neededW := tw + padX
+						if over := neededW - availW; over > 0.5 {
+							recVal := overflowRec{
+								boxW:    availW,
+								neededW: neededW,
+							}
+							if nodeOverrun != text.OverrunNone {
+								record(overruns, over, recVal)
+							} else {
+								record(overflows, over, recVal)
 							}
 						}
 					}
@@ -465,35 +580,93 @@ func CheckScreen(doc *ScreenDoc, opts ScreenCheckOptions) []ScreenIssue {
 			}
 
 			for _, fn := range nodes {
-				rec := overflows[fn.doc.ID]
-				if rec == nil {
-					continue
+				if rec := overflows[fn.doc.ID]; rec != nil {
+					field, key := fn.doc.localizationKey()
+					if rec.isHeight && fn.doc.Height > 0 {
+						field = "height"
+					} else if rec.isLineCap && fn.doc.MaxLines > 0 {
+						field = "maxLines"
+					} else if fn.doc.SizeMode != SizeFitText && fn.doc.Width > 0 {
+						field = "width"
+					}
+					var atScale string
+					if rec.scale != 1 {
+						atScale = fmt.Sprintf(" at text scale %d%%", int(math.Round(float64(rec.scale)*100)))
+					}
+					var phDetail string
+					if len(rec.placeholders) > 0 {
+						phDetail = "; " + formatExpandedPlaceholders(rec.placeholders)
+					}
+					var msg string
+					switch {
+					case rec.isHeight:
+						msg = fmt.Sprintf(
+							"node %q (locale %q): wrapped text for key %q overflows %s pt height by %s pt%s (needs %s pt across %d lines%s; %s)",
+							fn.doc.ID, loc, key,
+							formatPoints(rec.boxH), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededH), rec.lines, phDetail,
+							strings.Join(rec.devices, ", "),
+						)
+					case rec.isLineCap:
+						msg = fmt.Sprintf(
+							"node %q (locale %q): wrapped text for key %q overflows maxLines %d (needs %d lines in %s pt box%s%s; %s)",
+							fn.doc.ID, loc, key,
+							rec.maxLines, rec.lines, formatPoints(rec.boxW), atScale, phDetail,
+							strings.Join(rec.devices, ", "),
+						)
+					default:
+						msg = fmt.Sprintf(
+							"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt%s; %s)",
+							fn.doc.ID, loc, key,
+							formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW), phDetail,
+							strings.Join(rec.devices, ", "),
+						)
+					}
+					issues = append(issues, ScreenIssue{
+						Code:     IssueTextOverflow,
+						Severity: SeverityError,
+						NodeID:   fn.doc.ID,
+						NodePath: appendPath(fn.path, field),
+						Locale:   loc,
+						Devices:  rec.devices,
+						Message:  msg,
+					})
 				}
-				field, key := fn.doc.localizationKey()
-				if fn.doc.SizeMode != SizeFitText && fn.doc.Width > 0 {
-					field = "width"
+				if rec := overruns[fn.doc.ID]; rec != nil {
+					_, key := fn.doc.localizationKey()
+					var atScale string
+					if rec.scale != 1 {
+						atScale = fmt.Sprintf(" at text scale %d%%", int(math.Round(float64(rec.scale)*100)))
+					}
+					var phDetail string
+					if len(rec.placeholders) > 0 {
+						phDetail = "; " + formatExpandedPlaceholders(rec.placeholders)
+					}
+					var msg string
+					if rec.isLineCap {
+						msg = fmt.Sprintf(
+							"node %q (locale %q): text for key %q is cut by overrun %q after %d lines (needs %d lines in %s pt box%s%s; %s)",
+							fn.doc.ID, loc, key, fn.doc.Overrun,
+							rec.maxLines, rec.lines, formatPoints(rec.boxW), atScale, phDetail,
+							strings.Join(rec.devices, ", "),
+						)
+					} else {
+						msg = fmt.Sprintf(
+							"node %q (locale %q): text for key %q is cut by overrun %q in %s pt box by %s pt%s (needs %s pt%s; %s)",
+							fn.doc.ID, loc, key, fn.doc.Overrun,
+							formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW), phDetail,
+							strings.Join(rec.devices, ", "),
+						)
+					}
+					issues = append(issues, ScreenIssue{
+						Code:     IssueTextOverrun,
+						Severity: SeverityWarning,
+						NodeID:   fn.doc.ID,
+						NodePath: appendPath(fn.path, "overrun"),
+						Locale:   loc,
+						Devices:  rec.devices,
+						Message:  msg,
+					})
 				}
-				var atScale string
-				if rec.scale != 1 {
-					atScale = fmt.Sprintf(" at text scale %d%%", int(math.Round(float64(rec.scale)*100)))
-				}
-				var phDetail string
-				if len(rec.placeholders) > 0 {
-					phDetail = "; " + formatExpandedPlaceholders(rec.placeholders)
-				}
-				issues = append(issues, ScreenIssue{
-					Code:     IssueTextOverflow,
-					NodeID:   fn.doc.ID,
-					NodePath: appendPath(fn.path, field),
-					Locale:   loc,
-					Devices:  rec.devices,
-					Message: fmt.Sprintf(
-						"node %q (locale %q): text for key %q overflows %s pt box by %s pt%s (needs %s pt%s; %s)",
-						fn.doc.ID, loc, key,
-						formatPoints(rec.boxW), formatPoints(rec.maxOver), atScale, formatPoints(rec.neededW), phDetail,
-						strings.Join(rec.devices, ", "),
-					),
-				})
 			}
 		}
 	}

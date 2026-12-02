@@ -1593,6 +1593,9 @@ func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) [
 			} else {
 				prob.Detail = iss.Message
 			}
+		case gameui.IssueTextOverrun:
+			prob.Title = iss.NodeID + " · text cut by overrun"
+			prob.Detail = iss.Message
 		case gameui.IssueTouchAreaTooSmall:
 			hit := effectiveTouchHitSize(node)
 			prob.Title = fmt.Sprintf("%s · touch area %s pt", iss.NodeID, formatHUDPoints(hit))

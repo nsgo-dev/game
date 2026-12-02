@@ -821,9 +821,6 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 		th = DefaultTheme()
 		th.Font.Size = core.Points(DefaultScreenFontSize)
 	}
-	if th.TextMeasurer == nil {
-		th.TextMeasurer = screenTextMeasurer
-	}
 
 	resolveText := opts.Text
 	if resolveText == nil && opts.Catalog != nil {
@@ -1021,6 +1018,9 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Font:         font,
 				Effects:      textFX,
 				TextAlign:    align,
+				Wrap:         parseScreenWrap(n.Wrap),
+				Overrun:      parseScreenOverrun(n.Overrun),
+				MaxLines:     n.MaxLines,
 				Width:        width,
 				Height:       n.Height,
 				Hidden:       hidden,
@@ -1032,6 +1032,9 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				OnClick:      opts.OnClick[n.ID],
 				Font:         font,
 				Effects:      textFX,
+				Wrap:         parseScreenWrap(n.Wrap),
+				Overrun:      parseScreenOverrun(n.Overrun),
+				MaxLines:     n.MaxLines,
 				TextColor:    textColor,
 				Background:   bgColor,
 				CornerRadius: n.CornerRadius,

@@ -979,8 +979,8 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    spriteFrame: panel.png\n    scale: nine_slice\n    width: 320\n    height: 200\n")); err != nil {
 		t.Fatalf("screen schema refused valid image node: %v", err)
 	}
-	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hp\n    type: progress_bar\n    min: 0\n    max: 100\n    value: 80\n    background: '#2a1416'\n    fillColor: '#e04040'\n  - id: music\n    type: slider\n    textKey: options.music\n    min: 0\n    max: 1\n    step: 0.1\n    value: 0.5\n    focusOrder: 1\n  - id: subtitles\n    type: toggle\n    style: switch\n    checked: true\n    group: captions\n    textKey: options.subtitles\n    focusOrder: 2\n")); err != nil {
-		t.Fatalf("screen schema refused valid value nodes: %v", err)
+	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hp\n    type: progress_bar\n    min: 0\n    max: 100\n    value: 80\n    background: '#2a1416'\n    fillColor: '#e04040'\n  - id: music\n    type: slider\n    textKey: options.music\n    min: 0\n    max: 1\n    step: 0.1\n    value: 0.5\n    focusOrder: 1\n  - id: subtitles\n    type: toggle\n    style: switch\n    checked: true\n    group: captions\n    textKey: options.subtitles\n    focusOrder: 2\n  - id: body\n    type: label\n    textKey: dialogue.body\n    wrap: word_smart\n    overrun: ellipsis\n    maxLines: 3\n")); err != nil {
+		t.Fatalf("screen schema refused valid value/text nodes: %v", err)
 	}
 	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: radar\n    type: custom\n    kind: minimap\n    width: 64\n    height: 64\n    focusOrder: 1\n")); err != nil {
 		t.Fatalf("screen schema refused valid custom node: %v", err)
@@ -994,6 +994,9 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/big_button.screen.yaml\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: sub\n    type: toggle\n    style: radio\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    type: slider\n    step: -0.1\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: body\n    type: label\n    wrap: hyphenate\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: body\n    type: label\n    overrun: fade\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: body\n    type: label\n    maxLines: -1\n",
 	}
 	for _, bad := range badDocs {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {

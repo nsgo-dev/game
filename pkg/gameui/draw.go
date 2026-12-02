@@ -83,7 +83,8 @@ func drawText(d *core.Drawing, widgetDrawer TextDrawer, theme *Theme, params Tex
 		d.Restore()
 		return
 	}
-	if !params.Effects.IsZero() {
+	hasLayoutOpts := params.Wrap != text.WrapDefault || params.Overrun != text.OverrunNone || params.MaxLines > 0
+	if !params.Effects.IsZero() || hasLayoutOpts {
 		align := text.AlignLeft
 		switch params.Align {
 		case core.TextAlignCenter:
@@ -91,13 +92,34 @@ func drawText(d *core.Drawing, widgetDrawer TextDrawer, theme *Theme, params Tex
 		case core.TextAlignEnd, core.TextAlignRight:
 			align = text.AlignRight
 		}
-		text.DrawPlatform(d, params.Text, params.X, params.Y, text.PlatformStyle{
+		style := text.PlatformStyle{
 			Effects:  params.Effects,
 			Font:     params.Font,
 			Color:    params.Color,
 			Align:    align,
 			Baseline: params.Baseline,
-		})
+		}
+		drawX, drawY := params.X, params.Y
+		if hasLayoutOpts {
+			style.Wrap = resolveWidgetWrap(params.Wrap)
+			style.Overrun = params.Overrun
+			style.MaxLines = params.MaxLines
+			if params.MaxWidth > 0 {
+				style.MaxWidth = params.MaxWidth
+				switch align {
+				case text.AlignCenter:
+					drawX = params.X - params.MaxWidth/2
+				case text.AlignRight:
+					drawX = params.X - params.MaxWidth
+				}
+			}
+			if params.Baseline == core.BaselineMiddle {
+				style.Baseline = core.BaselineTop
+				sz := text.MeasurePlatform(d, params.Text, style)
+				drawY = params.Y - float32(sz.Height)/2
+			}
+		}
+		text.DrawPlatform(d, params.Text, drawX, drawY, style)
 		return
 	}
 	d.SetFillColor(params.Color).
@@ -199,6 +221,10 @@ func (l *Label) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 		Effects:  resolveTextEffects(l.Effects, theme.TextEffects),
 		Align:    align,
 		Baseline: core.BaselineMiddle,
+		MaxWidth: innerW,
+		Wrap:     l.Wrap,
+		Overrun:  l.Overrun,
+		MaxLines: l.MaxLines,
 		Bounds:   b,
 	})
 }
@@ -246,15 +272,32 @@ func (b *Button) draw(d *core.Drawing, theme *Theme, state WidgetState) {
 
 	if b.Text != "" {
 		font := resolveFont(b.Font, theme.Font, theme.TextScale)
+		var padL, padR float32
+		if b.Padding != (core.Edges{}) {
+			padL = float32(b.Padding.Left)
+			padR = float32(b.Padding.Right)
+		} else {
+			pad := max(theme.Padding, 4)
+			padL, padR = pad, pad
+		}
+		innerW := max(0, w-padL-padR)
+		centerX := x + padL + innerW/2
+		if b.Padding == (core.Edges{}) {
+			centerX = x + w/2
+		}
 		drawText(d, b.TextDrawer, theme, TextDrawParams{
 			Text:     b.Text,
-			X:        x + w/2,
+			X:        centerX,
 			Y:        y + h/2,
 			Font:     font,
 			Color:    textColor,
 			Effects:  resolveTextEffects(b.Effects, theme.TextEffects),
 			Align:    core.TextAlignCenter,
 			Baseline: core.BaselineMiddle,
+			MaxWidth: innerW,
+			Wrap:     b.Wrap,
+			Overrun:  b.Overrun,
+			MaxLines: b.MaxLines,
 			Bounds:   rect,
 		})
 	}

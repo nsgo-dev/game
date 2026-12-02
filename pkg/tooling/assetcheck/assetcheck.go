@@ -120,7 +120,7 @@ type Report struct {
 	Connections int
 	// Problems are the errors found, sorted by file, then line, then message.
 	Problems []Problem
-	// Warnings are non-fatal advisory issues (such as missing per-locale variants in localized asset manifests), sorted by file, then line, then message.
+	// Warnings are non-fatal advisory issues (such as missing per-locale variants in localized asset manifests or localized text cut by overrun), sorted by file, then line, then message.
 	Warnings []Problem
 }
 
@@ -443,6 +443,9 @@ func (c *checker) problemOnObject(file string, line, col int, objectID, format s
 
 // warning records a non-fatal advisory warning in file at line (0 for none).
 func (c *checker) warning(file string, line int, format string, args ...any) {
+	if line < 0 {
+		line = 0
+	}
 	c.report.Warnings = append(c.report.Warnings, Problem{File: file, Line: line, Message: fmt.Sprintf(format, args...)})
 }
 

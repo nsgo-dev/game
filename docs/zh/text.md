@@ -196,6 +196,12 @@ _ = boxSize
 
 格式错误、未知或未闭合的标签会被拒绝作为标记，并按原样回退为纯文本输出。
 
-## 换行与溢出
+## 换行、Unicode 断行与溢出截断
 
-`BreakLines` 按空白和字符边界换行，`Ellipsize` 支持裁剪、字符省略号和单词省略号策略。
+位图字体（`Options`）、有向距离场字体（`SDFOptions`）、平台文本（`PlatformStyle`）与富文本（`RichOptions`）共享基于 `github.com/go-text/typesetting/segmenter` 的 Unicode UAX #14 断行布局：
+
+- **`Wrap`（换行模式）**：`WrapWordSmart`（`MaxWidth > 0` 时的默认行为）按 UAX #14 断点换行，仅当单个不可分词超出 `MaxWidth` 时按扩展字素簇拆分；`WrapWord` 仅在合法断点换行，不拆分超长单词；`WrapArbitrary` 允许在任意扩展字素簇边界换行；`WrapNone` 关闭自动换行，仅按显式换行分段。
+- **中日韩禁则（`LineBreak`）**：`LineBreakStrict`（默认）遵循 UAX #14 严格禁则，避免行首出现句读与右括号（`。`、`、`、`」`、`）`、`！`、`？`）、日语小假名（`っ`、`ゃ`、`ゅ`、`ょ`）与长音符（`ー`），也避免行尾滞留左括号（`「`、`（`）。`LineBreakNormal` 放宽日语条件行首禁则（小假名与 `ー`），同时保留标点与括号禁则。
+- **软连字符、不换行空格与东南亚脚本**：不换行空格（`U+00A0`）与词连接符（`U+2060`）保持词组不断开；软连字符（`U+00AD`）未断行时隐藏，仅在恰好断于其后时渲染为 `-`；无空格的泰语、老挝语、高棉语和缅甸语连续片段按正字法音节边界断行，不会把组合音标、声调或前置元音与基辅音拆开。
+- **`Overrun` 与 `MaxLines`**：通过 `MaxLines`（`> 0`）限制最大可见行数，并用 `OverrunClip`、`OverrunEllipsis` 或 `OverrunWordEllipsis` 控制超限截断（默认 `OverrunNone` 不截断）。位图与 SDF 字体包含 `U+2026` 时使用 `…`，否则自动回退为 `...`；平台文本使用 `…`。从右向左（RTL）文本（`DirectionRTL` 或自动检测为 RTL）会在截断后再按双向规则重排，使省略号落在视觉左端。
+- **独立辅助函数**：可调用 `LayoutLines` 搭配任意宽度测量函数复用同一套 UAX #14 换行与溢出引擎，用 `LineBreakOpportunities` 直接查询断行字节偏移，或继续使用按字符数计数的 `BreakLines` 与 `Ellipsize`。

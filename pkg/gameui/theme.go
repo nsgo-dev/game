@@ -55,6 +55,11 @@ type Theme struct {
 	TextMeasurer TextMeasurer
 	// FocusRing optionally customizes the focus ring drawn around focused widgets.
 	FocusRing *FocusRingStyle
+
+	// drawing is set on the internal resolved Theme copy during Root.Draw so layout measures real text via d.MeasureText.
+	drawing *core.Drawing
+	// measureCache caches text measurements per string, font, width, and wrap/overrun options across frames.
+	measureCache *textMeasureCache
 }
 
 // DefaultTheme returns a high-contrast dark theme suited for in-game overlays and menus.

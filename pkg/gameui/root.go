@@ -56,6 +56,8 @@ type Root struct {
 	popup           *popupMenu
 	popupOwner      Widget
 	contextMenus    map[Widget]func(core.Point)
+	measureCache    *textMeasureCache
+	lastDrawing     *core.Drawing
 
 	activeTouchID         int
 	hasActiveTouch        bool
@@ -80,7 +82,18 @@ func (r *Root) SetTextScale(scale float32) float32 {
 	return scale
 }
 
+func (r *Root) ensureMeasureCache() *textMeasureCache {
+	if r.measureCache == nil {
+		r.measureCache = &textMeasureCache{}
+	}
+	return r.measureCache
+}
+
 func (r *Root) theme() Theme {
+	return r.themeWithDrawing(r.lastDrawing)
+}
+
+func (r *Root) themeWithDrawing(d *core.Drawing) Theme {
 	th := resolveTheme(r.Theme)
 	if r.TextScale > 0 {
 		th.TextScale = clampTextScale(r.TextScale)
@@ -88,17 +101,22 @@ func (r *Root) theme() Theme {
 	if r.FocusRing != nil {
 		th.FocusRing = r.FocusRing
 	}
-	if th.TextMeasurer == nil && r.inputBridge != nil && r.inputBridge.cx != nil {
-		cx := r.inputBridge.cx
-		th.TextMeasurer = func(text string, font core.Font) (float32, float32) {
-			m := core.Untracked(cx, func() core.TextMetrics {
-				return cx.MeasureText(text, font)
-			})
-			h := m.LineHeight
-			if h <= 0 {
-				h = float32(font.Size) * 1.25
+	th.measureCache = r.ensureMeasureCache()
+	if th.TextMeasurer == nil {
+		if d != nil {
+			th.drawing = d
+		} else if r.inputBridge != nil && r.inputBridge.cx != nil {
+			cx := r.inputBridge.cx
+			th.TextMeasurer = func(text string, font core.Font) (float32, float32) {
+				m := core.Untracked(cx, func() core.TextMetrics {
+					return cx.MeasureText(text, font)
+				})
+				h := m.LineHeight
+				if h <= 0 {
+					h = float32(font.Size) * 1.25
+				}
+				return m.Width, h
 			}
-			return m.Width, h
 		}
 	}
 	return th
@@ -110,6 +128,13 @@ func (r *Root) Bounds() core.Bounds { return r.bounds }
 // Layout computes exact rectangles for every widget in the tree inside bounds and refreshes the focusable widget list.
 // When Viewport is set, bounds specifies the physical window rectangle and the widget tree is laid out in virtual coordinates.
 func (r *Root) Layout(bounds core.Bounds) {
+	r.layoutWithDrawing(bounds, r.lastDrawing)
+}
+
+func (r *Root) layoutWithDrawing(bounds core.Bounds, d *core.Drawing) {
+	if d != nil {
+		r.lastDrawing = d
+	}
 	r.bounds = bounds
 	layoutBounds := bounds
 	if r.Viewport != nil {
@@ -135,7 +160,7 @@ func (r *Root) Layout(bounds core.Bounds) {
 		r.notifyFocusChange(prev, nil)
 		return
 	}
-	th := r.theme()
+	th := r.themeWithDrawing(d)
 	if r.Child.spec().Hidden {
 		zeroTreeBounds(r.Child)
 	} else {
@@ -158,11 +183,11 @@ func (r *Root) Draw(d *core.Drawing, bounds core.Bounds) {
 	if d == nil || r.Child == nil {
 		return
 	}
-	r.Layout(bounds)
+	r.layoutWithDrawing(bounds, d)
 	if r.Child.spec().Hidden {
 		return
 	}
-	th := r.theme()
+	th := r.themeWithDrawing(d)
 	shiftY := float32(r.KeyboardOffset())
 	if r.Viewport != nil {
 		d.Save()

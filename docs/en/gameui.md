@@ -506,6 +506,20 @@ In `*.screen.yaml`, text-bearing nodes (`label`, `button`, `touch_button`, `prom
 
 HUD over a bright background without and with text outlines and drop shadows: [before](../screenshots/text-effects/before.png), [after](../screenshots/text-effects/after.png).
 
+## Multi-line labels, wrapping, ellipsis, and measured text
+
+`Label` and `Button` accept `Wrap` (`text.WrapNone`, `text.WrapWord`, `text.WrapWordSmart`, `text.WrapArbitrary`), `Overrun` (`text.OverrunClip`, `text.OverrunEllipsis`, `text.OverrunWordEllipsis`), and `MaxLines` (`> 0` caps visible lines). Leaving `Wrap` at its zero value (`text.WrapDefault`) keeps existing single-line behavior; enabling a wrap mode wraps with `pkg/text`'s Unicode UAX #14 line breaker (including CJK kinsoku and Southeast Asian syllable breaking) and sizes the widget's height to its wrapped lines inside `Panel` and `VBox` containers.
+
+Layout measures real text rather than a fixed per-rune multiplier: `Root.Draw` measures through `core.Drawing.MeasureText` and `core.Drawing.TextMetrics`, and custom bitmap or SDF renderers can plug `BitmapFontMeasurer`, `SDFFontMeasurer`, or `DrawingTextMeasurer` into `Theme.TextMeasurer`. Measurements are cached on `Root` per string, font, width, and wrapping/overrun options across frames.
+
+In `*.screen.yaml` (both v1 and v2, including fragment `overrides:`), `label` and `button` nodes accept `wrap` (`none`, `word`, `word_smart`, `arbitrary`), `overrun` (`clip`, `ellipsis`, `word_ellipsis`), and `maxLines`. `CheckScreen` and `go tool game check` measure wrapped lines against each reference device size across every project locale:
+
+- Wrapped text that fits within its box and `maxLines` passes with no diagnostic.
+- Text cut by `overrun` in any locale emits a **warning** (`IssueTextOverrun`, `SeverityWarning`, reported in `assetcheck.Report.Warnings` without failing `game check`).
+- Text that overflows its width, `maxLines`, or fixed `height` without `overrun` emits an **error** (`IssueTextOverflow`, `SeverityError`).
+
+macOS CoreText renders of a German dialogue box ([before](../screenshots/text-wrapping/german-before.png), [after](../screenshots/text-wrapping/german-after.png)) and a Japanese dialogue box ([before](../screenshots/text-wrapping/japanese-before.png), [after](../screenshots/text-wrapping/japanese-after.png)).
+
 ## Text scale (`TextScale`)
 
 `Theme.TextScale` and `Root.TextScale` multiply every widget font size during layout and drawing: the theme's default `Font` and a widget's own `Font.Size`, including a screen file's `fontSize`, so labels, buttons, toggles, sliders, progress bars, lists and touch buttons grow and re-measure while explicit widget sizes and touch targets stay as they are. The scale is clamped to `MinTextScale`–`MaxTextScale` (1–2); `Root.TextScale` replaces the theme's when it is set, and `Root.SetTextScale` stores and returns the clamped value. A `BuiltScreen` takes it through `built.Root.SetTextScale`.

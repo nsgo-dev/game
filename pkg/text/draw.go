@@ -32,6 +32,16 @@ type Options struct {
 	// When MaxWidth <= 0, lines do not wrap and AlignCenter/AlignRight align
 	// relative to x directly (centered at x, or right edge at x).
 	MaxWidth float32
+	// Wrap selects how lines break when MaxWidth > 0 (WrapDefault uses WrapWordSmart).
+	Wrap Wrap
+	// LineBreak controls CJK prohibited-character (kinsoku) strictness (LineBreakStrict or LineBreakNormal).
+	LineBreak LineBreakStyle
+	// Overrun controls how text exceeding MaxWidth or MaxLines is clipped or ellipsized.
+	Overrun Overrun
+	// MaxLines caps the number of laid-out lines when > 0.
+	MaxLines int
+	// Direction controls bidirectional visual ordering for laid-out lines (DirectionAuto detects from the line's first strong character).
+	Direction RichDirection
 	// Align is the horizontal alignment of each line.
 	Align Align
 	// Scale multiplies glyph positions and sizes; 0 means 1.
@@ -66,19 +76,20 @@ func (f *Font) Measure(s string, opts Options) core.Size {
 		return core.Size{}
 	}
 	scale := resolveScale(opts.Scale)
-	lines := wrapLines(s, opts.MaxWidth, func(line string) float32 {
+	res := LayoutLines(s, f.lineLayoutOptions(opts), func(line string) float32 {
 		return f.measureLine(line, scale)
 	})
-	if len(lines) == 0 {
+	if len(res.Lines) == 0 {
 		return core.Size{}
 	}
 	var maxW float32
-	for _, line := range lines {
-		if w := f.measureLine(line, scale); w > maxW {
+	for _, line := range res.Lines {
+		vis := visualOrderLine(line, opts.Direction)
+		if w := f.measureLine(vis, scale); w > maxW {
 			maxW = w
 		}
 	}
-	height := float32(len(lines))*f.LineHeight*scale + float32(len(lines)-1)*opts.LineSpacing
+	height := float32(len(res.Lines))*f.LineHeight*scale + float32(len(res.Lines)-1)*opts.LineSpacing
 	return core.Size{Width: core.Points(maxW), Height: core.Points(height)}
 }
 
@@ -88,15 +99,16 @@ func (f *Font) Layout(s string, x, y float32, opts Options) []GlyphPlacement {
 		return nil
 	}
 	scale := resolveScale(opts.Scale)
-	lines := wrapLines(s, opts.MaxWidth, func(line string) float32 {
+	res := LayoutLines(s, f.lineLayoutOptions(opts), func(line string) float32 {
 		return f.measureLine(line, scale)
 	})
-	if len(lines) == 0 {
+	if len(res.Lines) == 0 {
 		return nil
 	}
 	lineStep := f.LineHeight*scale + opts.LineSpacing
 	var placements []GlyphPlacement
-	for lineIdx, line := range lines {
+	for lineIdx, rawLine := range res.Lines {
+		line := visualOrderLine(rawLine, opts.Direction)
 		lineW := f.measureLine(line, scale)
 		startX := alignedX(x, lineW, opts.MaxWidth, opts.Align)
 		lineY := y + float32(lineIdx)*lineStep
@@ -252,7 +264,7 @@ func (f *Font) layoutIntoCache(c *bitmapDrawCache, s string, x, y float32, opts 
 	c.lineSpans = c.lineSpans[:0]
 	c.placements = c.placements[:0]
 
-	if opts.MaxWidth <= 0 {
+	if opts.MaxWidth <= 0 && opts.MaxLines <= 0 && opts.Overrun == OverrunNone && (opts.Direction == DirectionLTR || (opts.Direction == DirectionAuto && isPureASCII(s))) && !strings.ContainsRune(s, '\u00AD') {
 		// Split on '\n' (trimming trailing '\r') without heap allocations.
 		start := 0
 		for i := 0; i <= len(s); i++ {
@@ -266,10 +278,12 @@ func (f *Font) layoutIntoCache(c *bitmapDrawCache, s string, x, y float32, opts 
 			}
 		}
 	} else {
-		wrapped := wrapLines(s, opts.MaxWidth, func(line string) float32 {
+		res := LayoutLines(s, f.lineLayoutOptions(opts), func(line string) float32 {
 			return f.measureLine(line, scale)
 		})
-		c.lines = append(c.lines, wrapped...)
+		for _, line := range res.Lines {
+			c.lines = append(c.lines, visualOrderLine(line, opts.Direction))
+		}
 	}
 
 	lineStep := f.LineHeight*scale + opts.LineSpacing
@@ -479,103 +493,4 @@ func alignedX(x, lineWidth, maxWidth float32, align Align) float32 {
 	default:
 		return x
 	}
-}
-
-// wrapLines splits s on explicit newlines and, when maxWidth > 0, word-wraps
-// each paragraph to fit within maxWidth, breaking long words by rune if needed.
-func wrapLines(s string, maxWidth float32, measure func(string) float32) []string {
-	if s == "" {
-		return nil
-	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	paragraphs := strings.Split(s, "\n")
-	if maxWidth <= 0 {
-		return paragraphs
-	}
-
-	var lines []string
-	for _, para := range paragraphs {
-		if para == "" {
-			lines = append(lines, "")
-			continue
-		}
-		paraStart := len(lines)
-		tokens := tokenizeParagraph(para)
-		var cur, pendingSpace string
-		for _, tok := range tokens {
-			if tok.space {
-				if cur != "" || len(lines) == paraStart {
-					pendingSpace += tok.text
-				}
-				continue
-			}
-			if cur != "" {
-				candidate := cur + pendingSpace + tok.text
-				if measure(candidate) <= maxWidth {
-					cur = candidate
-					pendingSpace = ""
-					continue
-				}
-				lines = append(lines, cur)
-				cur = ""
-				pendingSpace = ""
-				cur = placeWord(&lines, tok.text, maxWidth, measure)
-			} else {
-				if pendingSpace != "" && measure(pendingSpace+tok.text) <= maxWidth {
-					cur = pendingSpace + tok.text
-					pendingSpace = ""
-				} else {
-					pendingSpace = ""
-					cur = placeWord(&lines, tok.text, maxWidth, measure)
-				}
-			}
-		}
-		if cur != "" || len(lines) == paraStart {
-			lines = append(lines, cur)
-		}
-	}
-	return lines
-}
-
-type wrapToken struct {
-	text  string
-	space bool
-}
-
-func tokenizeParagraph(para string) []wrapToken {
-	var tokens []wrapToken
-	i := 0
-	for i < len(para) {
-		isSpace := para[i] == ' ' || para[i] == '\t'
-		start := i
-		for i < len(para) && ((para[i] == ' ' || para[i] == '\t') == isSpace) {
-			i++
-		}
-		tokens = append(tokens, wrapToken{text: para[start:i], space: isSpace})
-	}
-	return tokens
-}
-
-// placeWord fits a single non-whitespace word onto lines, breaking by rune if
-// the word itself exceeds maxWidth. It returns the trailing partial line.
-func placeWord(lines *[]string, word string, maxWidth float32, measure func(string) float32) string {
-	if measure(word) <= maxWidth {
-		return word
-	}
-	var chunk []rune
-	for _, r := range word {
-		if len(chunk) == 0 {
-			chunk = append(chunk, r)
-			continue
-		}
-		next := append(chunk, r)
-		if measure(string(next)) <= maxWidth {
-			chunk = next
-		} else {
-			*lines = append(*lines, string(chunk))
-			chunk = []rune{r}
-		}
-	}
-	return string(chunk)
 }

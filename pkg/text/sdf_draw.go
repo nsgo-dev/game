@@ -17,6 +17,16 @@ type SDFOptions struct {
 	Size float32
 	// MaxWidth wraps lines to fit within MaxWidth when > 0 and defines the alignment box [x, x+MaxWidth] for AlignCenter and AlignRight, as Options.MaxWidth does. It is in points for Draw and in world units for DrawWorld.
 	MaxWidth float32
+	// Wrap selects how lines break when MaxWidth > 0 (WrapDefault uses WrapWordSmart).
+	Wrap Wrap
+	// LineBreak controls CJK prohibited-character (kinsoku) strictness (LineBreakStrict or LineBreakNormal).
+	LineBreak LineBreakStyle
+	// Overrun controls how text exceeding MaxWidth or MaxLines is clipped or ellipsized.
+	Overrun Overrun
+	// MaxLines caps the number of laid-out lines when > 0.
+	MaxLines int
+	// Direction controls bidirectional visual ordering for laid-out lines.
+	Direction RichDirection
 	// Align is the horizontal alignment of each line.
 	Align Align
 	// LineSpacing is extra vertical space between lines, in ems.
@@ -76,7 +86,17 @@ func (f *SDFFont) emScale(size float32) float32 {
 
 // layoutOptions returns the Options that lay out text at scale points per atlas pixel: MaxWidth stays in the caller's units, and LineSpacing turns from ems into them.
 func (f *SDFFont) layoutOptions(o SDFOptions, scale float32) Options {
-	return Options{MaxWidth: o.MaxWidth, Align: o.Align, Scale: scale, LineSpacing: o.LineSpacing * f.Size * scale}
+	return Options{
+		MaxWidth:    o.MaxWidth,
+		Wrap:        o.Wrap,
+		LineBreak:   o.LineBreak,
+		Overrun:     o.Overrun,
+		MaxLines:    o.MaxLines,
+		Direction:   o.Direction,
+		Align:       o.Align,
+		Scale:       scale,
+		LineSpacing: o.LineSpacing * f.Size * scale,
+	}
 }
 
 // MissingRunes returns the sorted, deduplicated non-control runes in s that f
@@ -123,11 +143,12 @@ func (f *SDFFont) Draw(d *core.Drawing, s string, x, y float32, opts SDFOptions)
 	hasLines := fx.Underline || fx.Strike
 	var spans []bitmapLineSpan
 	if hasLines {
-		lines := wrapLines(s, lo.MaxWidth, func(line string) float32 {
+		res := LayoutLines(s, lf.lineLayoutOptions(lo), func(line string) float32 {
 			return lf.measureLine(line, scale)
 		})
 		lineStep := f.LineHeight*scale + lo.LineSpacing
-		for i, line := range lines {
+		for i, rawLine := range res.Lines {
+			line := visualOrderLine(rawLine, lo.Direction)
 			w := lf.measureLine(line, scale)
 			if w > 0 {
 				spans = append(spans, bitmapLineSpan{

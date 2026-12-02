@@ -1,26 +1,26 @@
 package gameui
 
 import (
-	"unicode/utf8"
-
+	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-func approxTextSize(text string, font core.Font) (w, h float32) {
-	size := float32(font.Size)
-	if size <= 0 {
-		size = float32(core.DefaultFontSize)
-	}
-	w = 0.6 * size * float32(utf8.RuneCountInString(text))
-	h = 1.25 * size
-	return w, h
+func measureText(s string, font core.Font, theme *Theme) (w, h float32) {
+	m := measureTextBox(s, font, 0, text.WrapNone, text.OverrunNone, 0, theme)
+	return m.width, m.height
 }
 
-func measureText(text string, font core.Font, theme *Theme) (w, h float32) {
-	if theme != nil && theme.TextMeasurer != nil {
-		return theme.TextMeasurer(text, font)
+type widthMeasurable interface {
+	measureForWidth(maxW float32, theme *Theme) core.Size
+}
+
+func measureWidgetForWidth(w Widget, maxW float32, theme *Theme) core.Size {
+	if maxW > 0 {
+		if wm, ok := w.(widthMeasurable); ok {
+			return wm.measureForWidth(maxW, theme)
+		}
 	}
-	return approxTextSize(text, font)
+	return w.measure(theme)
 }
 
 func applySizeConstraints(prefW, prefH float32, sp layoutSpec) core.Size {
@@ -63,28 +63,46 @@ func zeroTreeBounds(w Widget) {
 // --- Measure implementations ---
 
 func (p *Panel) measure(theme *Theme) core.Size {
+	return p.measureForWidth(p.Width, theme)
+}
+
+func (p *Panel) measureForWidth(maxW float32, theme *Theme) core.Size {
 	padX := float32(p.Padding.Left + p.Padding.Right)
 	padY := float32(p.Padding.Top + p.Padding.Bottom)
+	availOuterW := p.Width
+	if availOuterW <= 0 {
+		availOuterW = maxW
+	}
+	innerMaxW := max(0, availOuterW-padX)
 	var cw, ch float32
 	if p.Child != nil && !p.Child.spec().Hidden {
-		cs := p.Child.measure(theme)
+		cs := measureWidgetForWidth(p.Child, innerMaxW, theme)
 		cw, ch = float32(cs.Width), float32(cs.Height)
 	}
 	return applySizeConstraints(cw+padX, ch+padY, p.spec())
 }
 
 func (b *VBox) measure(theme *Theme) core.Size {
+	return b.measureForWidth(b.Width, theme)
+}
+
+func (b *VBox) measureForWidth(maxW float32, theme *Theme) core.Size {
 	padX := float32(b.Padding.Left + b.Padding.Right)
 	padY := float32(b.Padding.Top + b.Padding.Bottom)
-	var maxW, sumH float32
+	availOuterW := b.Width
+	if availOuterW <= 0 {
+		availOuterW = maxW
+	}
+	innerMaxW := max(0, availOuterW-padX)
+	var maxChildW, sumH float32
 	visible := 0
 	for _, c := range b.Children {
 		if c == nil || c.spec().Hidden {
 			continue
 		}
-		cs := c.measure(theme)
-		if float32(cs.Width) > maxW {
-			maxW = float32(cs.Width)
+		cs := measureWidgetForWidth(c, innerMaxW, theme)
+		if float32(cs.Width) > maxChildW {
+			maxChildW = float32(cs.Width)
 		}
 		sumH += float32(cs.Height)
 		visible++
@@ -92,7 +110,7 @@ func (b *VBox) measure(theme *Theme) core.Size {
 	if visible > 1 && b.Spacing > 0 {
 		sumH += b.Spacing * float32(visible-1)
 	}
-	return applySizeConstraints(maxW+padX, sumH+padY, b.spec())
+	return applySizeConstraints(maxChildW+padX, sumH+padY, b.spec())
 }
 
 func (b *HBox) measure(theme *Theme) core.Size {
@@ -118,27 +136,51 @@ func (b *HBox) measure(theme *Theme) core.Size {
 }
 
 func (l *Label) measure(theme *Theme) core.Size {
+	return l.measureForWidth(l.Width, theme)
+}
+
+func (l *Label) measureForWidth(maxW float32, theme *Theme) core.Size {
 	font := resolveFont(l.Font, theme.Font, theme.TextScale)
-	tw, th := measureText(l.Text, font, theme)
 	padX := float32(l.Padding.Left + l.Padding.Right)
 	padY := float32(l.Padding.Top + l.Padding.Bottom)
-	return applySizeConstraints(tw+padX, th+padY, l.spec())
+	availOuterW := l.Width
+	if availOuterW <= 0 {
+		availOuterW = maxW
+	}
+	innerW := max(0, availOuterW-padX)
+	m := measureTextBox(l.Text, font, innerW, l.Wrap, l.Overrun, l.MaxLines, theme)
+	return applySizeConstraints(m.width+padX, m.height+padY, l.spec())
 }
 
 func (b *Button) measure(theme *Theme) core.Size {
+	return b.measureForWidth(b.Width, theme)
+}
+
+func (b *Button) measureForWidth(maxW float32, theme *Theme) core.Size {
 	font := resolveFont(b.Font, theme.Font, theme.TextScale)
-	tw, th := measureText(b.Text, font, theme)
 	var padX, padY float32
-	if b.Padding != (core.Edges{}) {
+	hasCustomPad := b.Padding != (core.Edges{})
+	if hasCustomPad {
 		padX = float32(b.Padding.Left + b.Padding.Right)
 		padY = float32(b.Padding.Top + b.Padding.Bottom)
-		prefW := tw + padX
-		prefH := max(th+padY, 24)
+	} else {
+		pad := max(theme.Padding, 4)
+		padX = 2 * pad
+		padY = pad
+	}
+	availOuterW := b.Width
+	if availOuterW <= 0 {
+		availOuterW = maxW
+	}
+	innerW := max(0, availOuterW-padX)
+	m := measureTextBox(b.Text, font, innerW, b.Wrap, b.Overrun, b.MaxLines, theme)
+	if hasCustomPad {
+		prefW := m.width + padX
+		prefH := max(m.height+padY, 24)
 		return applySizeConstraints(prefW, prefH, b.spec())
 	}
-	pad := max(theme.Padding, 4)
-	prefW := tw + 2*pad
-	prefH := max(th+pad, 32)
+	prefW := m.width + padX
+	prefH := max(m.height+padY, 32)
 	return applySizeConstraints(prefW, prefH, b.spec())
 }
 
@@ -241,7 +283,7 @@ func (p *Panel) layout(bounds core.Bounds, theme *Theme) {
 	innerH := max(0, float32(bounds.Size.Height)-float32(p.Padding.Top+p.Padding.Bottom))
 
 	align := effectiveAlign(sp.Align, p.Align)
-	pref := p.Child.measure(theme)
+	pref := measureWidgetForWidth(p.Child, innerW, theme)
 
 	var cw, ch, cx, cy float32
 	if align == AlignStretch {
@@ -335,7 +377,16 @@ func layoutLinear(vertical bool, bounds core.Bounds, padding core.Edges, spacing
 	var fixedSum, totalFlex float32
 	for i, c := range visible {
 		sp := c.spec()
-		pr := c.measure(theme)
+		var pr core.Size
+		if vertical {
+			childMaxW := innerCross
+			if sp.Width > 0 && sp.Width < childMaxW {
+				childMaxW = sp.Width
+			}
+			pr = measureWidgetForWidth(c, childMaxW, theme)
+		} else {
+			pr = c.measure(theme)
+		}
 		specs[i] = sp
 		prefs[i] = pr
 		if sp.Flex > 0 {

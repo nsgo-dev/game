@@ -177,14 +177,20 @@ func (b *HBox) setBounds(r core.Bounds) { b.bounds = r }
 
 // Label displays non-interactive text. Focus navigation skips labels automatically.
 type Label struct {
-	Text           string
-	Color          core.Color
-	Background     core.Color
-	CornerRadius   float32
-	Padding        core.Edges
-	Font           core.Font
-	Effects        text.TextEffects
-	TextAlign      core.TextAlign
+	Text         string
+	Color        core.Color
+	Background   core.Color
+	CornerRadius float32
+	Padding      core.Edges
+	Font         core.Font
+	Effects      text.TextEffects
+	TextAlign    core.TextAlign
+	// Wrap selects multi-line wrapping inside the label's inner width (WrapDefault and WrapNone keep a single line).
+	Wrap text.Wrap
+	// Overrun selects how text exceeding the label's inner width or MaxLines is clipped or ellipsized.
+	Overrun text.Overrun
+	// MaxLines caps the number of visible lines when > 0 (0 means unlimited when wrapping).
+	MaxLines       int
 	Width          float32
 	Height         float32
 	MinWidth       float32
@@ -224,11 +230,17 @@ func (l *Label) setBounds(r core.Bounds) { l.bounds = r }
 
 // Button is a clickable and focusable action trigger.
 type Button struct {
-	Text           string
-	OnClick        func()
-	Disabled       bool
-	Font           core.Font
-	Effects        text.TextEffects
+	Text     string
+	OnClick  func()
+	Disabled bool
+	Font     core.Font
+	Effects  text.TextEffects
+	// Wrap selects multi-line wrapping inside the button's inner width (WrapDefault and WrapNone keep a single line).
+	Wrap text.Wrap
+	// Overrun selects how text exceeding the button's inner width or MaxLines is clipped or ellipsized.
+	Overrun text.Overrun
+	// MaxLines caps the number of visible lines when > 0 (0 means unlimited when wrapping).
+	MaxLines       int
 	TextColor      core.Color
 	Background     core.Color
 	CornerRadius   float32
