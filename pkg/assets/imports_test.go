@@ -41,10 +41,21 @@ func TestCoreDoesNotImportNetHTTPOrTLS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("go list -deps . (%s): %v\n%s", tc.name, err, out)
 			}
+			// NSGo's core already brings some of these on some targets (on windows, nsgo/core imports golang.org/x/sys/windows, which imports net), and every NSGo app has those whether or not it uses pkg/assets. Only a forbidden package that pkg/assets adds beyond nsgo/core counts.
+			coreCmd := exec.Command("go", "list", "-deps", "github.com/nsgo-dev/nsgo/core")
+			coreCmd.Env = cmd.Env
+			coreOut, err := coreCmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("go list -deps github.com/nsgo-dev/nsgo/core (%s): %v\n%s", tc.name, err, coreOut)
+			}
+			fromCore := map[string]bool{}
+			for line := range strings.Lines(string(coreOut)) {
+				fromCore[strings.TrimSpace(line)] = true
+			}
 			var found []string
 			for line := range strings.Lines(string(out)) {
 				dep := strings.TrimSpace(line)
-				if slices.Contains(forbidden, dep) {
+				if slices.Contains(forbidden, dep) && !fromCore[dep] {
 					found = append(found, dep)
 				}
 			}
