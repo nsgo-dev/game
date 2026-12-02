@@ -1,0 +1,143 @@
+version: 1
+emitters:
+  - config:
+      space: world
+      shape:
+        kind: circle
+        radius: 20
+      rate: 0
+      bursts:
+        - time: 0ms
+          count: 32
+      lifetimeMin: 350ms
+      lifetimeMax: 550ms
+      speedMin: 120
+      speedMax: 260
+      gravityY: 60
+      sizeCurve:
+        - t: 0
+          value: 1.4
+        - t: 1
+          value: 0.3
+      alphaCurve:
+        - t: 0
+          value: 1
+        - t: 0.6
+          value: 0.8
+        - t: 1
+          value: 0
+      colorCurve:
+        - t: 0
+          color: "#ffe8a3ff"
+        - t: 1
+          color: "#ff880000"
+      seed: 11
+      frameNames:
+        - glow
+    duration: 120ms
+  - config:
+      space: world
+      shape:
+        kind: circle
+        radius: 14
+      rate: 120
+      bursts:
+        - time: 60ms
+          count: 20
+      maxParticles: 256
+      lifetimeMin: 400ms
+      lifetimeMax: 800ms
+      speedMin: 600
+      speedMax: 950
+      gravityY: 350
+      angleMin: -2.8
+      angleMax: -0.34
+      sizeCurve:
+        - t: 0
+          value: 0.5
+        - t: 1
+          value: 0.12
+      alphaCurve:
+        - t: 0
+          value: 1
+        - t: 1
+          value: 0
+      colorCurve:
+        - t: 0
+          color: {param: spark}
+        - t: 1
+          color: "#ef476f00"
+      seed: 23
+      frameNames:
+        - spark
+    delay: 60ms
+    duration: 400ms
+  - config:
+      space: world
+      shape:
+        kind: rect
+        width: 14
+        height: 8
+      rate: 40
+      lifetimeMin: 700ms
+      lifetimeMax: 1200ms
+      speedMin: 350
+      speedMax: 600
+      gravityY: 500
+      angleMin: -2.6
+      angleMax: -0.5
+      sizeCurve:
+        - t: 0
+          value: 0.5
+        - t: 1
+          value: 0.2
+      alphaCurve:
+        - t: 0
+          value: 1
+        - t: 1
+          value: 0
+      colorCurve:
+        - t: 0
+          color: "#cbd5e1ff"
+        - t: 1
+          color: "#64748bff"
+      seed: 31
+      frameNames:
+        - spark
+    delay: 90ms
+    duration: 500ms
+  - config:
+      space: world
+      shape:
+        kind: circle
+        radius: 48
+      rate: 20
+      lifetimeMin: 1500ms
+      lifetimeMax: 2500ms
+      speedMin: 80
+      speedMax: 180
+      gravityY: -30
+      sizeCurve:
+        - t: 0
+          value: 1.6
+        - t: 1
+          value: 4
+      alphaCurve:
+        - t: 0
+          value: 0.4
+        - t: 1
+          value: 0
+      colorCurve:
+        - t: 0
+          color: "#94a3b8ff"
+        - t: 1
+          color: "#475569ff"
+      seed: 47
+      frameNames:
+        - glow
+    delay: 150ms
+    duration: 600ms
+params:
+  spark:
+    type: color
+    color: "#ffd166ff"
