@@ -25,5 +25,5 @@ closed so callers can fall back to `RelayTransport`.
 ## Consequences
 
 Games can adopt one lease lifecycle and fallback policy ahead of protocol
-implementations. The current default does not contact gateways, so native
-providers and renewal workers remain follow-up work.
+implementations. Native PCP, NAT-PMP, and UPnP IGD support plus background
+renewal are now implemented in [online-portmap-1446](./2026-12-02-online-portmap-1446.md).

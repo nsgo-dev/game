@@ -178,7 +178,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/realtime/sqlstore` | Experimental | Shared `database/sql` persistent notification store for SQLite and PostgreSQL |
 | `game/pkg/online/realtime/storetest` | Experimental | Conformance contract test suite for `game/pkg/online/realtime` stores |
 | `game/pkg/online/lan` | Experimental | DNS-SD LAN game discovery (`Advertise`, `Browse`, `Advertisement.Update`/`SetPlayers`/`SetLobby`) with validated `Game` records, deterministic RFC 6763 TXT metadata, and `ErrDiscoveryUnavailable` on web |
-| `game/pkg/online/portmap` | Experimental | Gateway port-mapping contract (`Request`, `Mapping`, `Provider`) for player-hosted servers |
+| `game/pkg/online/portmap` | Experimental | Native router port mapping (`Open`, `CloseAll`, `SetProvider`) trying PCP, NAT-PMP, and UPnP IGD v2/v1 with double-NAT/CGNAT detection, background lease renewal, and `ErrUnsupported` on web |
 | `game/pkg/online/antiaddiction` | Experimental | Mainland China minor play windows (`Window`, `Calendar`), versioned YAML holiday/workday calendar, 18-digit Resident ID validation (`ParseResidentID`), guest trial (`GuestPolicy`), fen spending caps (`SpendAllowedFen`, `SpendTracker`) |
 | `game/pkg/online/antiaddiction/nppa` | Experimental | Pure-Go stdlib NPPA real-name verification (`Check`, `Query`) and batched login/logout reporting (`ReportBehavior`, `BatchReporter`) with AES-128-GCM and SHA-256 signing |
 | `game/pkg/online/storeverify` | Experimental | NSGo-free server verification of App Store StoreKit 2 JWS transactions and Server Notifications V2 (`AppStore`, `NotificationHandler`) plus ES256 promotional offer signing (`SignPromotionalOffer`) |

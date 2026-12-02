@@ -450,6 +450,33 @@ A local relay adds roughly 55 to 145 µs to a round trip, well under a milliseco
 go tool nsgo test ./pkg/online/netplay -run '^$' -bench BenchmarkRelayRoundTrip
 ```
 
+### Direct hosting with portmap and relay fallback
+
+For player-hosted servers on desktop or mobile (`netplay.NewListenHost`, `netplay.ListenUDPServer`, or `netplay.ListenWebSocket`), try [`portmap.Open`](portmap.md) before routing traffic through the relay. `portmap` attempts PCP, NAT-PMP, and UPnP IGD v2/v1 with a short timeout, rejects private or carrier-grade NAT external addresses with `portmap.ErrDoubleNAT`, renews the lease in the background, and deletes the mapping on `Close`. Whenever `portmap.Open` returns `ErrNoGateway`, `ErrRefused`, `ErrDoubleNAT`, or `ErrUnsupported` (including all web builds), fall back to `netplay.RelayTransport` so the relay stays the reliable default when direct connectivity is unavailable:
+
+```go
+var relayURL string
+var token []byte
+
+m, err := portmap.Open(ctx, portmap.Request{
+	Protocol:     portmap.UDP,
+	InternalPort: 7777,
+	Description:  "Player Host",
+	Lifetime:     time.Hour,
+})
+if err == nil {
+	defer m.Close()
+	fmt.Println("Direct host:", m.External())
+} else {
+	// ErrNoGateway, ErrRefused, ErrDoubleNAT, or ErrUnsupported: fall back to the relay.
+	cli, dialErr := netplay.DialWebSocket(relayURL, token)
+	if dialErr == nil {
+		peerTx := netplay.NewRelayTransport(cli, netplay.RelayTransportConfig{})
+		defer peerTx.Close()
+	}
+}
+```
+
 ### WebRTC data channels
 
 Decision: `game/online/netplay` does not build WebRTC data channels with STUN now; the relay is the path for every peer-to-peer session.

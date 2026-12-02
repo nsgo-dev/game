@@ -450,6 +450,33 @@ session := netplay.NewRollbackSession(netplay.RollbackConfig{Transport: peerTx, 
 go tool nsgo test ./pkg/online/netplay -run '^$' -bench BenchmarkRelayRoundTrip
 ```
 
+### 通过 portmap 直连与中继回退
+
+对于桌面端或移动端的玩家自建服务器（`netplay.NewListenHost`、`netplay.ListenUDPServer` 或 `netplay.ListenWebSocket`），可以先尝试 [`portmap.Open`](portmap.md) 再决定是否走中继。`portmap` 会在短超时内依次尝试 PCP、NAT-PMP 与 UPnP IGD v2/v1，以 `portmap.ErrDoubleNAT` 拦截私网或运营商级 NAT 外部地址，在后台自动续租并在 `Close` 时移除映射。每当 `portmap.Open` 返回 `ErrNoGateway`、`ErrRefused`、`ErrDoubleNAT` 或 `ErrUnsupported`（包含全部 Web 构建）时，回退到 `netplay.RelayTransport`，让中继继续作为无法直连时的可靠默认通路：
+
+```go
+var relayURL string
+var token []byte
+
+m, err := portmap.Open(ctx, portmap.Request{
+	Protocol:     portmap.UDP,
+	InternalPort: 7777,
+	Description:  "Player Host",
+	Lifetime:     time.Hour,
+})
+if err == nil {
+	defer m.Close()
+	fmt.Println("Direct host:", m.External())
+} else {
+	// ErrNoGateway、ErrRefused、ErrDoubleNAT 或 ErrUnsupported：回退到中继。
+	cli, dialErr := netplay.DialWebSocket(relayURL, token)
+	if dialErr == nil {
+		peerTx := netplay.NewRelayTransport(cli, netplay.RelayTransportConfig{})
+		defer peerTx.Close()
+	}
+}
+```
+
 ### WebRTC 数据通道
 
 决定：`game/online/netplay` 目前不实现带 STUN 的 WebRTC 数据通道；所有点对点会话都走中继。
