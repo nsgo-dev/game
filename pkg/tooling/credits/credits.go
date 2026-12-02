@@ -141,6 +141,14 @@ func Collect(root string, a *project.Assets) ([]Entry, error) {
 	genByAsset := make(map[string]GeneratedAssetLicense, len(generated))
 	for _, g := range generated {
 		genByAsset[g.Asset] = g
+		for _, covered := range g.CoveredFiles() {
+			clean := path.Clean(strings.ReplaceAll(covered, `\`, "/"))
+			if clean != "" && clean != "." {
+				if _, exists := genByAsset[clean]; !exists {
+					genByAsset[clean] = g
+				}
+			}
+		}
 	}
 	assets, err := Assets(root, a)
 	if err != nil {

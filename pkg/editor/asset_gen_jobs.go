@@ -83,10 +83,13 @@ func persistAssetGenJob(root string, req *AssetGenerationRequest, state genjob.S
 	}
 	for i, c := range req.Candidates {
 		ext := ".bin"
-		if c.MimeType == "image/png" {
+		switch c.MimeType {
+		case "image/png":
 			ext = ".png"
-		} else if c.MimeType == "audio/wav" {
+		case "audio/wav":
 			ext = ".wav"
+		case "model/gltf-binary":
+			ext = ".glb"
 		}
 		name := fmt.Sprintf("candidate-%s%s", c.ID, ext)
 		job.Candidates = append(job.Candidates, genjob.Candidate{FileName: name, MediaType: c.MimeType, Bytes: int64(len(c.CleanBytes)), SHA256: sha256Hex(c.CleanBytes)})
@@ -176,12 +179,41 @@ func (e *Editor) assetGenRequestFromJob(root string, job *genjob.Job) (*AssetGen
 			return nil, false
 		}
 		cand := GeneratedCandidate{ID: candidateLetter(i), MimeType: c.MediaType, CleanBytes: data}
-		if req.Kind == AssetGenImages {
+		switch req.Kind {
+		case AssetGenImages, AssetGenTextures, AssetGenTiles:
 			decoded, err := decodeUntrustedImage(data)
 			if err != nil {
 				return nil, false
 			}
 			cand.Width, cand.Height, cand.Pixels, cand.Image = decoded.width, decoded.height, decoded.rgba, imageToSource(decoded.rgba)
+		case AssetGenModels:
+			decoded, err := decodeUntrustedModelCandidate(data, false)
+			if err != nil {
+				return nil, false
+			}
+			cand.Width, cand.Height, cand.Pixels, cand.Image = decoded.previewRGBA.Bounds().Dx(), decoded.previewRGBA.Bounds().Dy(), decoded.previewRGBA, imageToSource(decoded.previewRGBA)
+			cand.ModelTriangles, cand.ModelVertices, cand.ModelTextures, cand.ModelMaxTextureDim = decoded.triangles, decoded.vertices, decoded.textures, decoded.maxTextureDim
+			cand.ModelBoundsMin = [3]float32{decoded.bounds.Min.X, decoded.bounds.Min.Y, decoded.bounds.Min.Z}
+			cand.ModelBoundsMax = [3]float32{decoded.bounds.Max.X, decoded.bounds.Max.Y, decoded.bounds.Max.Z}
+			cand.ModelAnimations, cand.ModelDoc = decoded.animations, decoded.doc
+		case AssetGenAnimation:
+			if isGLBPayload(data) {
+				decoded, err := decodeUntrustedModelCandidate(data, true)
+				if err != nil {
+					return nil, false
+				}
+				cand.Width, cand.Height, cand.Pixels, cand.Image = decoded.previewRGBA.Bounds().Dx(), decoded.previewRGBA.Bounds().Dy(), decoded.previewRGBA, imageToSource(decoded.previewRGBA)
+				cand.ModelTriangles, cand.ModelVertices, cand.ModelTextures, cand.ModelMaxTextureDim = decoded.triangles, decoded.vertices, decoded.textures, decoded.maxTextureDim
+				cand.ModelBoundsMin = [3]float32{decoded.bounds.Min.X, decoded.bounds.Min.Y, decoded.bounds.Min.Z}
+				cand.ModelBoundsMax = [3]float32{decoded.bounds.Max.X, decoded.bounds.Max.Y, decoded.bounds.Max.Z}
+				cand.ModelAnimations, cand.ModelDoc = decoded.animations, decoded.doc
+			} else {
+				decoded, err := decodeUntrustedImage(data)
+				if err != nil {
+					return nil, false
+				}
+				cand.Width, cand.Height, cand.Pixels, cand.Image = decoded.width, decoded.height, decoded.rgba, imageToSource(decoded.rgba)
+			}
 		}
 		req.Candidates = append(req.Candidates, cand)
 	}

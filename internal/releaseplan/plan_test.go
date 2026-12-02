@@ -163,12 +163,21 @@ window: {width: 640, height: 360}
 		t.Fatalf("Build error %q does not include blocked asset path", err.Error())
 	}
 
-	// Resolving the license in .source.yaml unblocks the release build.
-	if err := os.WriteFile(filepath.Join(dir, "audio", "sfx", "torch_flicker.wav.source.yaml"), []byte("version: 1\ngenerator: sfx-gen\nprompt: torch flicker\nlicense: CC0-1.0\ncommercialUse: true\napprovedBy: kim\n"), 0o644); err != nil {
+	// Resolving the license in .source.yaml unblocks the release build and plans GENERATED_CONTENT.md.
+	if err := os.WriteFile(filepath.Join(dir, "audio", "sfx", "torch_flicker.wav.source.yaml"), []byte("version: 2\nkind: sound\nfiles:\n  - audio/sfx/torch_flicker.wav\ngenerator: sfx-gen\nmodel: sfx-v1\nprompt: torch flicker\nlicense: CC0-1.0\ncommercialUse: true\napprovedBy: kim\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(dir, Options{}, SettingsFromProject(f)); err != nil {
+	plan, err := Build(dir, Options{}, SettingsFromProject(f))
+	if err != nil {
 		t.Fatalf("Build after resolving license: %v", err)
+	}
+	if plan.GeneratedContentPath == "" || filepath.Base(plan.GeneratedContentPath) != credits.GeneratedContentFileName || len(plan.GeneratedAssets) != 1 {
+		t.Fatalf("plan generated content = (path=%q count=%d), want %s with 1 asset", plan.GeneratedContentPath, len(plan.GeneratedAssets), credits.GeneratedContentFileName)
+	}
+	var dry bytes.Buffer
+	WriteDryRun(&dry, plan)
+	if !strings.Contains(dry.String(), credits.GeneratedContentFileName) {
+		t.Fatalf("WriteDryRun missing generated-content summary:\n%s", dry.String())
 	}
 }
 

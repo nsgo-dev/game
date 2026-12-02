@@ -547,6 +547,7 @@ strings:
   assetGen.commercialUse: 允许商业使用
   assetGen.emptyBody: 在“设置 › 工具”中连接 MCP 生成服务器，无需写入磁盘即可预览图像或音频候选。
   assetGen.emptyTitle: 暂无生成资源请求
+  assetGen.inspect3D: 查看 3D
   assetGen.licenseEditTitle: 编辑许可证
   assetGen.licensePlaceholder: 许可证（例如 CC0-1.0、CC-BY-4.0、Commercial）
   assetGen.licensesHeader: 许可证 · 导出时检查
@@ -556,6 +557,7 @@ strings:
   assetGen.picked: 已选用
   assetGen.play: 运行
   assetGen.previewOn: 预览背景
+  assetGen.recommended: 智能体推荐
   assetGen.refine: 微调
   assetGen.refinePlaceholder: 用文字微调……例如 仅顶部结霜，保持与 slime.png 相同的眼睛
   assetGen.saveLicense: 保存许可证
@@ -574,8 +576,12 @@ strings:
   assetGenExtra.candidatesSuffix: · {count} 个候选
   assetGenExtra.defaultProjectName: 项目
   assetGenExtra.headerLabel: 生成资源标题栏
+  assetGenExtra.kindAnimation: 动画
   assetGenExtra.kindImages: 图像
+  assetGenExtra.kindModels: 3D 模型
   assetGenExtra.kindSound: 音频
+  assetGenExtra.kindTextures: 材质贴图
+  assetGenExtra.kindTiles: 瓦片集
   assetGenExtra.licenseCommercialSuffix: '{license} · 允许商业使用'
   assetGenExtra.licenseUnknownBlocksExport: 许可证未知 · 会阻止导出
   assetGenExtra.parameters: 参数

@@ -841,6 +841,10 @@ type Plan struct {
 	Credits []credits.Entry
 	// CreditsPath is the full path where CREDITS.md will be written, or empty when AssetsConfigured is false.
 	CreditsPath string
+	// GeneratedAssets are the generated asset provenance records scanned from *.source.yaml sidecars under Dir.
+	GeneratedAssets []credits.GeneratedAssetLicense
+	// GeneratedContentPath is the full path where GENERATED_CONTENT.md will be written beside CREDITS.md, or empty when the project has no generated assets.
+	GeneratedContentPath string
 	// Deliveries lists per-target asset delivery plans for presets that configure delivery.
 	Deliveries []DeliveryPlan
 	// Preset is the selected export preset name when Options.Preset was specified.
@@ -946,6 +950,7 @@ func collectUnsignedTargets(targets []string, nsgo NSGoSettings) []UnsignedTarge
 }
 
 func populatePlanCredits(p *Plan, absDir, outDir string, settings Settings) error {
+	var generated []credits.GeneratedAssetLicense
 	if settings.Assets != nil {
 		entries, err := credits.Collect(absDir, settings.Assets)
 		if err != nil {
@@ -953,10 +958,20 @@ func populatePlanCredits(p *Plan, absDir, outDir string, settings Settings) erro
 		}
 		p.Credits = entries
 		p.CreditsPath = filepath.Join(outDir, credits.FileName)
-		return nil
+		generated, err = credits.ScanGeneratedLicenses(absDir)
+		if err != nil {
+			return err
+		}
+	} else {
+		var err error
+		generated, err = credits.CheckGeneratedLicenses(absDir)
+		if err != nil {
+			return err
+		}
 	}
-	if _, err := credits.CheckGeneratedLicenses(absDir); err != nil {
-		return err
+	if len(generated) > 0 {
+		p.GeneratedAssets = generated
+		p.GeneratedContentPath = filepath.Join(outDir, credits.GeneratedContentFileName)
 	}
 	return nil
 }
@@ -1359,5 +1374,8 @@ func WriteDryRun(w io.Writer, p *Plan) {
 	}
 	if p.CreditsPath != "" {
 		fmt.Fprintf(w, "# then writes the credits of %d assets to %s\n", len(p.Credits), p.CreditsPath)
+	}
+	if p.GeneratedContentPath != "" {
+		fmt.Fprintf(w, "# then writes the generated-content summary of %d assets to %s\n", len(p.GeneratedAssets), p.GeneratedContentPath)
 	}
 }

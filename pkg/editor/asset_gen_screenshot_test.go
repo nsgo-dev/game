@@ -264,3 +264,119 @@ func TestAssetGeneratorMacOSScreenshots(t *testing.T) {
 	app.Press("id:asset-gen-bg-checker")
 	app.Screenshot("asset-gen-checker")
 }
+
+// TestAssetGenerator3DScreenshots captures before (2D-only Generated Assets) and after (3D glTF candidate with brief budget checks, Inspect 3D action, and agent recommendation badge) screenshots.
+func TestAssetGenerator3DScreenshots(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, project.NSGoFileName), []byte("name: dungeon-run\nid: dev.example.dungeon\nversion: 0.1.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "game.yaml"), []byte("version: 1\nname: dungeon-run\nid: dev.example.dungeon\nappVersion: 0.1.0\nwindow: {width: 640, height: 360}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "brief.yaml"), []byte("art:\n  summary: \"Stylized low-poly dungeon props, cold stone and warm torchlight.\"\n  pixelGrid: 16\n  maxColors: 4\nmodels:\n  maxTriangles: 100\n  maxTextures: 2\n  maxTextureSize: 512\n  maxBounds: 4.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	imgBytes := makeSolidPNG(t, 16, 16, color.RGBA{0x7C, 0xC4, 0xE8, 0xFF})
+	imgTr := startCustomGeneratorServer(t, "pixel-gen", "generate_image", func(_ context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": "pixflux-1", "license": "CC0-1.0", "commercialUse": true,
+			"candidates": []map[string]any{
+				{"seed": 4101, "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(imgBytes)},
+				{"seed": 4102, "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(imgBytes)},
+			},
+		})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+
+	glbA := buildFixtureGLB(t, 24, 1.4, 64, false)
+	glbB := buildFixtureGLB(t, 36, 1.8, 64, false)
+	glbC := buildFixtureGLB(t, 180, 5.2, 64, false)
+	modTr := startCustomGeneratorServer(t, "mesh-gen", "generate_model", func(_ context.Context, _ *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		body, _ := json.Marshal(map[string]any{
+			"model": "mesh-v2", "license": "CC0-1.0", "commercialUse": true, "elapsedSeconds": 12,
+			"candidates": []map[string]any{
+				{"seed": 7201, "mimeType": "model/gltf-binary", "data": base64.StdEncoding.EncodeToString(glbA)},
+				{"seed": 7202, "mimeType": "model/gltf-binary", "data": base64.StdEncoding.EncodeToString(glbB)},
+				{"seed": 7203, "mimeType": "model/gltf-binary", "data": base64.StdEncoding.EncodeToString(glbC)},
+			},
+		})
+		return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: string(body)}}}, nil
+	})
+
+	newEditor := func(t *testing.T) *editor.Editor {
+		t.Helper()
+		ed, err := editor.New(editor.DefaultSceneDoc(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(ed.DisconnectAllAssetGenerators)
+		if err := ed.OpenProject(filepath.Join(dir, "game.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		ed.SetAssetApprovalAuthor("kim")
+		_ = ed.SetLanguage(editor.LanguageEnglish)
+		ed.LoadAssetStyleBrief()
+		return ed
+	}
+
+	t.Run("before", func(t *testing.T) {
+		ed := newEditor(t)
+		if err := ed.ConnectAssetGenerator(ctx, editor.GeneratorServerConfig{Name: "pixel-gen", Kind: editor.AssetGenImages}, imgTr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ed.GenerateAsset(ctx, editor.GenerateAssetParams{
+			TargetPath: "art/props/gem.png",
+			Generator:  "pixel-gen",
+			Prompt:     "glowing frost gem icon",
+			Count:      2,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ed.SetAssetGeneratorOpen(true)
+
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			return editor.EditorView(cx, ed)
+		}, nsgotest.Size(1440, 900))
+		if app.Find("id:asset-gen-screen") == nil {
+			t.Fatal("asset-gen-screen not visible")
+		}
+		app.Screenshot("before")
+	})
+
+	t.Run("after", func(t *testing.T) {
+		ed := newEditor(t)
+		if err := ed.ConnectAssetGenerator(ctx, editor.GeneratorServerConfig{Name: "mesh-gen", Kind: editor.AssetGenModels}, modTr); err != nil {
+			t.Fatal(err)
+		}
+		modReq, err := ed.GenerateAsset(ctx, editor.GenerateAssetParams{
+			TargetPath: "models/dungeon_crate.glb",
+			Generator:  "mesh-gen",
+			Kind:       editor.AssetGenModels,
+			Prompt:     "reinforced wooden dungeon crate with iron corner bands",
+			Count:      3,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ed.RecommendGeneratedCandidate(modReq.ID, "A", "Clean silhouette well within the 100-triangle and 4.0 m brief budgets"); err != nil {
+			t.Fatal(err)
+		}
+		ed.SetAssetGeneratorOpen(true)
+
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			return editor.EditorView(cx, ed)
+		}, nsgotest.Size(1440, 900))
+		if app.Find("id:asset-gen-recommended-A") == nil {
+			t.Fatal("recommended badge on candidate A not rendered")
+		}
+		if app.Find("id:asset-gen-inspect3d-A") == nil {
+			t.Fatal("Inspect 3D button on candidate A not rendered")
+		}
+		app.Screenshot("after")
+	})
+}

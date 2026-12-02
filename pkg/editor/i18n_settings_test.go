@@ -220,7 +220,7 @@ func TestEditorSettingsParseEncodeAndPersist(t *testing.T) {
 		"invalidAppear":  "version: 1\nlanguage: en\nappearance: neon\n",
 		"unknownField":   "version: 1\nlanguage: en\nappearance: dark\nextra: true\n",
 		"missingVersion": "language: en\nappearance: dark\n",
-		"futureVersion":  "version: 2\nlanguage: en\nappearance: dark\n",
+		"futureVersion":  "version: 3\nlanguage: en\nappearance: dark\n",
 		"trailingDoc":    "version: 1\nlanguage: en\nappearance: dark\n---\nversion: 1\n",
 		"yamlAnchor":     "version: 1\nlanguage: &l en\nappearance: system\n",
 		"duplicateKey":   "version: 1\nlanguage: en\nlanguage: zh\nappearance: dark\n",

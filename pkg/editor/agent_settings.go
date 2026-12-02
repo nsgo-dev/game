@@ -16,6 +16,7 @@ import (
 	"github.com/nsgo-dev/game/internal/modelclient"
 	"github.com/nsgo-dev/game/pkg/editor/keychain"
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/tooling/genparams"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
@@ -545,6 +546,8 @@ type AgentSettings struct {
 	Tools map[string]bool `yaml:"tools,omitempty"`
 	// MCPServers configures other MCP servers the agent may use alongside the editor's own server.
 	MCPServers []AgentMCPServer `yaml:"mcpServers,omitempty"`
+	// Generators configures MCP asset generator servers (version 2) across images, sound, textures, models, animation, and tiles.
+	Generators []GeneratorServerConfig `yaml:"generators,omitempty"`
 	// WeeklyRequestLimit sets the weekly agent request budget (0 disables the limit; omitted defaults to 300).
 	WeeklyRequestLimit *int `yaml:"weeklyRequestLimit,omitempty"`
 	// WeeklySpendLimitUSD sets the weekly estimated spend cap in US dollars (0 or omitted disables the cap).
@@ -660,9 +663,12 @@ func hasControlChars(s string) bool {
 	return false
 }
 
-func validateAgentSettings(a *AgentSettings) error {
+func validateAgentSettings(a *AgentSettings, version int) error {
 	if a == nil {
 		return nil
+	}
+	if version < SettingsCurrentVersion && len(a.Generators) > 0 {
+		return loaderr.Errorf("agent.generators", fmt.Sprintf("set version: %d to configure agent.generators, or remove agent.generators", SettingsCurrentVersion), "editor: settings version %d does not support agent.generators (use version %d)", version, SettingsCurrentVersion)
 	}
 	if a.BuiltInFormat != "" && a.BuiltInFormat != BuiltInFormatAnthropic && a.BuiltInFormat != BuiltInFormatOpenAI {
 		return loaderr.Errorf("agent.builtInFormat", "choose anthropic or openai", "editor: invalid built-in agent format %q", a.BuiltInFormat)
@@ -731,6 +737,43 @@ func validateAgentSettings(a *AgentSettings) error {
 		for j, arg := range srv.Args {
 			if strings.IndexByte(arg, 0) >= 0 {
 				return loaderr.Errorf(fmt.Sprintf("%s.args[%d]", prefix, j), "remove NUL bytes from server arguments", "editor: invalid argument for MCP server %q", srv.Name)
+			}
+		}
+	}
+	seenGenerators := make(map[string]struct{}, len(a.Generators))
+	for i, gen := range a.Generators {
+		prefix := fmt.Sprintf("agent.generators[%d]", i)
+		if !validMCPServerName(gen.Name) {
+			return loaderr.Errorf(prefix+".name", "use a generator server name of 1 to 64 letters, digits, '_' or '-'", "editor: invalid generator server name %q", gen.Name)
+		}
+		if _, dup := seenGenerators[gen.Name]; dup {
+			return loaderr.Errorf(prefix+".name", "remove duplicate generator server entries", "editor: duplicate generator server %q", gen.Name)
+		}
+		seenGenerators[gen.Name] = struct{}{}
+		if !gen.Kind.Valid() {
+			return loaderr.Errorf(prefix+".kind", "set kind to images, sound, textures, models, animation, or tiles", "editor: generator server %q has invalid kind %q", gen.Name, gen.Kind)
+		}
+		if hasControlChars(gen.Command) {
+			return loaderr.Errorf(prefix+".command", "remove control characters from generator command", "editor: invalid command for generator server %q", gen.Name)
+		}
+		if hasControlChars(gen.Tool) {
+			return loaderr.Errorf(prefix+".tool", "remove control characters from generator tool name", "editor: invalid tool for generator server %q", gen.Name)
+		}
+		if hasControlChars(gen.StatusTool) {
+			return loaderr.Errorf(prefix+".statusTool", "remove control characters from generator statusTool name", "editor: invalid statusTool for generator server %q", gen.Name)
+		}
+		for j, arg := range gen.Args {
+			if strings.IndexByte(arg, 0) >= 0 {
+				return loaderr.Errorf(fmt.Sprintf("%s.args[%d]", prefix, j), "remove NUL bytes from generator arguments", "editor: invalid argument for generator server %q", gen.Name)
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(gen.Params)) {
+			if err := genparams.ValidateOverrideKey(key); err != nil {
+				return loaderr.Errorf(prefix+".params."+key, "use a canonical generation parameter key", "editor: generator server %q: %v", gen.Name, err)
+			}
+			val := gen.Params[key]
+			if strings.TrimSpace(val) == "" || hasControlChars(val) {
+				return loaderr.Errorf(prefix+".params."+key, "set each parameter override to a non-empty wire key without control characters", "editor: generator server %q has invalid param override for %q", gen.Name, key)
 			}
 		}
 	}
@@ -853,6 +896,9 @@ func cloneAgentSettings(a *AgentSettings) *AgentSettings {
 			return strings.Compare(x.Name, y.Name)
 		})
 	}
+	if len(a.Generators) > 0 {
+		out.Generators = cloneGeneratorConfigs(a.Generators)
+	}
 	if a.WeeklyRequestLimit != nil {
 		v := *a.WeeklyRequestLimit
 		out.WeeklyRequestLimit = &v
@@ -901,6 +947,7 @@ func cloneAgentSettings(a *AgentSettings) *AgentSettings {
 		len(out.Routes) == 0 &&
 		len(out.Tools) == 0 &&
 		len(out.MCPServers) == 0 &&
+		len(out.Generators) == 0 &&
 		out.WeeklyRequestLimit == nil &&
 		out.WeeklySpendLimitUSD == nil &&
 		out.RequestSpendLimitUSD == nil &&
@@ -1360,7 +1407,7 @@ func (e *Editor) SetBuiltInConnectionConfig(cfg BuiltInConnectionConfig) error {
 		candidate.BuiltInCapabilities = cfg.Capabilities
 	}
 	candidate = cloneAgentSettings(candidate)
-	if err := validateAgentSettings(candidate); err != nil {
+	if err := validateAgentSettings(candidate, max(e.settings.Version, SettingsVersion)); err != nil {
 		e.settingsMu.Unlock()
 		return err
 	}

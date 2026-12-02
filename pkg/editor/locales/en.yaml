@@ -547,6 +547,7 @@ strings:
   assetGen.commercialUse: Commercial use allowed
   assetGen.emptyBody: Connect an MCP generator server in Settings › Tools to preview image or sound candidates without writing to disk.
   assetGen.emptyTitle: No generated asset requests yet
+  assetGen.inspect3D: Inspect 3D
   assetGen.licenseEditTitle: Edit license
   assetGen.licensePlaceholder: License (e.g. CC0-1.0, CC-BY-4.0, Commercial)
   assetGen.licensesHeader: LICENSES · CHECKED AT EXPORT
@@ -556,6 +557,7 @@ strings:
   assetGen.picked: Picked
   assetGen.play: Play
   assetGen.previewOn: PREVIEW ON
+  assetGen.recommended: Recommended
   assetGen.refine: Refine
   assetGen.refinePlaceholder: Refine with words… e.g. frost only on top, same eyes as slime.png
   assetGen.saveLicense: Save license
@@ -574,8 +576,12 @@ strings:
   assetGenExtra.candidatesSuffix: · {count} candidates
   assetGenExtra.defaultProjectName: project
   assetGenExtra.headerLabel: Generated assets header
+  assetGenExtra.kindAnimation: animation
   assetGenExtra.kindImages: images
+  assetGenExtra.kindModels: 3D models
   assetGenExtra.kindSound: sound
+  assetGenExtra.kindTextures: textures
+  assetGenExtra.kindTiles: tilesets
   assetGenExtra.licenseCommercialSuffix: '{license} · commercial use allowed'
   assetGenExtra.licenseUnknownBlocksExport: License unknown · blocks export
   assetGenExtra.parameters: Parameters

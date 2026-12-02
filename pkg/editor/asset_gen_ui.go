@@ -240,7 +240,7 @@ func (e *Editor) snapshotAssetGenView() assetGenViewSnapshot {
 	var imgReq, sndReq *AssetGenerationRequest
 	for i := range reqs {
 		r := &reqs[i]
-		if r.ID == activeImgID && r.Kind == AssetGenImages {
+		if r.ID == activeImgID && r.Kind != AssetGenSound {
 			imgReq = r
 		}
 		if r.ID == activeSndID && r.Kind == AssetGenSound {
@@ -249,7 +249,7 @@ func (e *Editor) snapshotAssetGenView() assetGenViewSnapshot {
 	}
 	for i := range reqs {
 		r := &reqs[i]
-		if imgReq == nil && r.Kind == AssetGenImages {
+		if imgReq == nil && r.Kind != AssetGenSound {
 			imgReq = r
 		}
 		if sndReq == nil && r.Kind == AssetGenSound {
@@ -540,7 +540,7 @@ func assetGenLeftRailView(ed *Editor, snap assetGenViewSnapshot, p theme.Palette
 			statusText: stText,
 			statusCol:  stCol,
 			selected:   sel,
-			isImage:    r.Kind == AssetGenImages,
+			isImage:    r.Kind != AssetGenSound,
 			pixels:     pix,
 			waveform:   wave,
 			clickable:  true,
@@ -556,7 +556,7 @@ func assetGenLeftRailView(ed *Editor, snap assetGenViewSnapshot, p theme.Palette
 			stText = ed.T("assetGenExtra.statusLicenseUnknown")
 			stCol = p.Removed.Fg
 		}
-		isImg := inferAssetGenKind(lic.Asset, "") == AssetGenImages
+		isImg := inferAssetGenKind(lic.Asset, "") != AssetGenSound
 		rows = append(rows, railRow{
 			id:         "lic-" + lic.Asset,
 			targetPath: lic.Asset,
@@ -746,6 +746,14 @@ func localizedAssetGenKind(ed *Editor, kind AssetGeneratorKind) string {
 		return ed.T("assetGenExtra.kindImages")
 	case AssetGenSound:
 		return ed.T("assetGenExtra.kindSound")
+	case AssetGenTextures:
+		return ed.T("assetGenExtra.kindTextures")
+	case AssetGenModels:
+		return ed.T("assetGenExtra.kindModels")
+	case AssetGenAnimation:
+		return ed.T("assetGenExtra.kindAnimation")
+	case AssetGenTiles:
+		return ed.T("assetGenExtra.kindTiles")
 	default:
 		return string(kind)
 	}
@@ -1327,6 +1335,24 @@ func assetGenCandidateCard(ed *Editor, req *AssetGenerationRequest, cand Generat
 				core.Text{Content: ed.T("assetGen.picked"), Style: core.Style{FontSize: 11, FontWeight: 600, Color: p.Accent.OnFill}},
 			},
 		})
+	} else if cand.Recommended {
+		stageChildren = append(stageChildren, core.View{
+			TestID: "asset-gen-recommended-" + cand.ID,
+			Style: core.Style{
+				Position:       core.Absolute,
+				Top:            core.Pt(8),
+				Right:          core.Pt(8),
+				Height:         core.Pt(20),
+				Padding:        core.Symmetric(0, 8),
+				CornerRadius:   6,
+				Background:     p.Agent.Fg,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifyCenter,
+			},
+			Children: []core.Node{
+				core.Text{Content: ed.T("assetGen.recommended"), Style: core.Style{FontSize: 11, FontWeight: 600, Color: p.Agent.OnFill}},
+			},
+		})
 	}
 	if refLabel != "" && refLabel != "." {
 		stageChildren = append(stageChildren, core.Text{
@@ -1366,6 +1392,30 @@ func assetGenCandidateCard(ed *Editor, req *AssetGenerationRequest, cand Generat
 		})
 	}
 
+	if cand.Recommended && cand.RecommendationReason != "" {
+		checkNodes = append(checkNodes, core.View{
+			TestID: "asset-gen-recommend-reason-" + cand.ID,
+			Style: core.Style{
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          6,
+				Padding:      core.Symmetric(4, 6),
+				CornerRadius: 6,
+				Background:   ui.Alpha(p.Agent.Fg, 0.14),
+				BorderWidth:  1,
+				BorderColor:  ui.Alpha(p.Agent.Fg, 0.36),
+			},
+			Children: []core.Node{
+				core.Icon{SVG: lucide.Sparkles(), Style: core.Style{FontSize: 12, Color: p.Agent.Fg}},
+				core.Text{
+					Content:  cand.RecommendationReason,
+					MaxLines: 2,
+					Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FontSize: 11.5, Color: p.TextSecondary},
+				},
+			},
+		})
+	}
+
 	pickText := ed.T("assetGen.pick") + " " + cand.ID
 	if picked {
 		pickText = ed.T("assetGen.undoPick")
@@ -1380,6 +1430,100 @@ func assetGenCandidateCard(ed *Editor, req *AssetGenerationRequest, cand Generat
 	reqID := req.ID
 	candID := cand.ID
 	actionDisabled := snap.playingGame || snap.mergeConflict
+	cardActions := []core.Node{
+		ui.Button{
+			TestID:   "asset-gen-pick-" + cand.ID,
+			Text:     pickText,
+			Variant:  ui.ButtonGhost,
+			Size:     ui.SizeSmall,
+			Disabled: func() bool { return actionDisabled },
+			Color:    func() core.Color { return pickBg },
+			TextStyle: core.Style{
+				FontSize:   12,
+				FontWeight: 600,
+				Color:      pickTxtCol,
+			},
+			Style: core.Style{
+				FlexGrow:     1,
+				Height:       core.Pt(30),
+				CornerRadius: 8,
+				FocusVisible: p.FocusRing(2),
+			},
+			OnPress: func() {
+				if picked {
+					ed.report(ed.UndoPickedCandidate(reqID, candID))
+				} else {
+					ed.report(ed.PickGeneratedCandidate(reqID, candID))
+				}
+			},
+		},
+		ui.Button{
+			TestID:   "asset-gen-vary-" + cand.ID,
+			Text:     ed.T("assetGen.varyThis"),
+			Variant:  ui.ButtonGhost,
+			Size:     ui.SizeSmall,
+			Disabled: func() bool { return actionDisabled || snap.busy },
+			Color:    func() core.Color { return btnSec },
+			TextStyle: core.Style{
+				FontSize: 12,
+				Color:    p.TextSecondary,
+			},
+			Style: core.Style{
+				Height:       core.Pt(30),
+				Padding:      core.Symmetric(0, 10),
+				CornerRadius: 8,
+				FocusVisible: p.FocusRing(2),
+			},
+			OnPress: func() {
+				ed.report(ed.startVaryGeneratedCandidateAsync(reqID, candID))
+			},
+		},
+	}
+	cardChildren := []core.Node{
+		core.View{
+			TestID: "asset-gen-cand-stage-" + cand.ID,
+			Style: core.Style{
+				Height:       core.Pt(168),
+				CornerRadius: 8,
+				Overflow:     core.Hidden,
+			},
+			OnPress: func(core.PressEvent) {
+				ed.SelectGeneratedCandidate(reqID, candID)
+			},
+			Children: stageChildren,
+		},
+		core.View{
+			Style:    core.Style{Padding: core.Symmetric(0, 4), Gap: 4},
+			Children: checkNodes,
+		},
+		core.View{
+			Style:    core.Style{Direction: core.Row, Gap: 8},
+			Children: cardActions,
+		},
+	}
+	if cand.ModelDoc != nil {
+		cardChildren = append(cardChildren, ui.Button{
+			TestID:   "asset-gen-inspect3d-" + cand.ID,
+			Text:     ed.T("assetGen.inspect3D"),
+			Variant:  ui.ButtonGhost,
+			Size:     ui.SizeSmall,
+			Disabled: func() bool { return actionDisabled },
+			Color:    func() core.Color { return btnSec },
+			TextStyle: core.Style{
+				FontSize: 12,
+				Color:    p.TextSecondary,
+			},
+			Style: core.Style{
+				Height:       core.Pt(28),
+				CornerRadius: 8,
+				FocusVisible: p.FocusRing(2),
+			},
+			OnPress: func() {
+				_, err := ed.PreviewGeneratedModelCandidate(reqID, candID)
+				ed.report(err)
+			},
+		})
+	}
 	return core.View{
 		TestID: "asset-gen-cand-" + cand.ID,
 		Style: core.Style{
@@ -1394,76 +1538,7 @@ func assetGenCandidateCard(ed *Editor, req *AssetGenerationRequest, cand Generat
 			BorderColor:  cardBorder,
 			Opacity:      opacity,
 		},
-		Children: []core.Node{
-			core.View{
-				TestID: "asset-gen-cand-stage-" + cand.ID,
-				Style: core.Style{
-					Height:       core.Pt(168),
-					CornerRadius: 8,
-					Overflow:     core.Hidden,
-				},
-				OnPress: func(core.PressEvent) {
-					ed.SelectGeneratedCandidate(reqID, candID)
-				},
-				Children: stageChildren,
-			},
-			core.View{
-				Style:    core.Style{Padding: core.Symmetric(0, 4), Gap: 4},
-				Children: checkNodes,
-			},
-			core.View{
-				Style: core.Style{Direction: core.Row, Gap: 8},
-				Children: []core.Node{
-					ui.Button{
-						TestID:   "asset-gen-pick-" + cand.ID,
-						Text:     pickText,
-						Variant:  ui.ButtonGhost,
-						Size:     ui.SizeSmall,
-						Disabled: func() bool { return actionDisabled },
-						Color:    func() core.Color { return pickBg },
-						TextStyle: core.Style{
-							FontSize:   12,
-							FontWeight: 600,
-							Color:      pickTxtCol,
-						},
-						Style: core.Style{
-							FlexGrow:     1,
-							Height:       core.Pt(30),
-							CornerRadius: 8,
-							FocusVisible: p.FocusRing(2),
-						},
-						OnPress: func() {
-							if picked {
-								ed.report(ed.UndoPickedCandidate(reqID, candID))
-							} else {
-								ed.report(ed.PickGeneratedCandidate(reqID, candID))
-							}
-						},
-					},
-					ui.Button{
-						TestID:   "asset-gen-vary-" + cand.ID,
-						Text:     ed.T("assetGen.varyThis"),
-						Variant:  ui.ButtonGhost,
-						Size:     ui.SizeSmall,
-						Disabled: func() bool { return actionDisabled || snap.busy },
-						Color:    func() core.Color { return btnSec },
-						TextStyle: core.Style{
-							FontSize: 12,
-							Color:    p.TextSecondary,
-						},
-						Style: core.Style{
-							Height:       core.Pt(30),
-							Padding:      core.Symmetric(0, 10),
-							CornerRadius: 8,
-							FocusVisible: p.FocusRing(2),
-						},
-						OnPress: func() {
-							ed.report(ed.startVaryGeneratedCandidateAsync(reqID, candID))
-						},
-					},
-				},
-			},
-		},
+		Children: cardChildren,
 	}
 }
 
@@ -1740,16 +1815,27 @@ func assetGenRightInspectorBody(ed *Editor, snap assetGenViewSnapshot, onBeginEd
 		commVal := strconv.FormatBool(snap.selectedCand.CommercialUse)
 
 		kvLines := [][2]string{
-			{"version:", strconv.Itoa(importsettings.AssetSourceVersion)},
-			{"generator:", snap.selectedReq.Generator},
-			{"model:", firstNonEmpty(snap.selectedReq.Model, "default")},
-			{"prompt:", strconv.Quote(snap.selectedReq.Prompt)},
-			{"seed:", seedVal},
-			{"references:", refsVal},
-			{"license:", licVal},
-			{"commercialUse:", commVal},
-			{"approvedBy:", approvedVal},
+			{"version:", strconv.Itoa(importsettings.AssetSourceCurrentVersion)},
+			{"kind:", string(snap.selectedReq.Kind)},
 		}
+		if len(snap.selectedCand.ExtraFiles) > 0 {
+			fileNames := make([]string, 0, 1+len(snap.selectedCand.ExtraFiles))
+			fileNames = append(fileNames, snap.selectedReq.TargetPath)
+			for _, ef := range snap.selectedCand.ExtraFiles {
+				fileNames = append(fileNames, ef.Path)
+			}
+			kvLines = append(kvLines, [2]string{"files:", "[" + strings.Join(fileNames, ", ") + "]"})
+		}
+		kvLines = append(kvLines,
+			[2]string{"generator:", snap.selectedReq.Generator},
+			[2]string{"model:", firstNonEmpty(snap.selectedReq.Model, "default")},
+			[2]string{"prompt:", strconv.Quote(snap.selectedReq.Prompt)},
+			[2]string{"seed:", seedVal},
+			[2]string{"references:", refsVal},
+			[2]string{"license:", licVal},
+			[2]string{"commercialUse:", commVal},
+			[2]string{"approvedBy:", approvedVal},
+		)
 		for _, kv := range kvLines {
 			var rowBg core.Color
 			valCol := p.TextSecondary

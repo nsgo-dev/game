@@ -262,6 +262,28 @@ func (s *Server) checkPrivacyPre(ctx context.Context, t Tool, args json.RawMessa
 				return err
 			}
 		}
+	case ToolAssetGenerate:
+		if !policy.ArtAndAudio {
+			return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, ToolAssetGenerate)
+		}
+		var a struct {
+			Target     string   `json:"target"`
+			References []string `json:"references"`
+		}
+		_ = json.Unmarshal(args, &a)
+		if err := checkPathPrivacy(policy, root, a.Target); err != nil {
+			return err
+		}
+		for _, ref := range a.References {
+			refPath, _, _ := strings.Cut(ref, "#")
+			if err := checkPathPrivacy(policy, root, refPath); err != nil {
+				return err
+			}
+		}
+	case ToolAssetCandidates, ToolAssetVary, ToolAssetRecommend:
+		if !policy.ArtAndAudio {
+			return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, t.Name)
+		}
 	case ToolViewportImage, ToolPlayFrame:
 		if !policy.ViewportImages {
 			return editor.PrivacyRefusalError(editor.PrivacyViewportImages, t.Name)
@@ -511,13 +533,16 @@ func (s *Server) checkPrivacyPost(ctx context.Context, t Tool, res *Result, onEd
 		return err
 	}
 	if len(res.PNG) > 0 || len(res.Audio) > 0 {
-		// asset_read's image is the project's art rather than a picture of the viewport.
-		if t.Name == ToolAssetRead {
+		// asset_read and asset generation tools return project/candidate art rather than a picture of the viewport.
+		switch t.Name {
+		case ToolAssetRead, ToolAssetGenerate, ToolAssetCandidates, ToolAssetVary:
 			if !policy.ArtAndAudio {
 				return editor.PrivacyRefusalError(editor.PrivacyArtAndAudio, t.Name)
 			}
-		} else if !policy.ViewportImages {
-			return editor.PrivacyRefusalError(editor.PrivacyViewportImages, t.Name)
+		default:
+			if !policy.ViewportImages {
+				return editor.PrivacyRefusalError(editor.PrivacyViewportImages, t.Name)
+			}
 		}
 	}
 	return nil

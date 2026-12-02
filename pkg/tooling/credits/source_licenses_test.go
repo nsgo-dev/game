@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
 )
 
@@ -123,5 +124,54 @@ func TestScanGeneratedLicensesDetectsEditedAsset(t *testing.T) {
 	}
 	if len(items) != 1 || !items[0].EditedAfterGeneration {
 		t.Fatalf("edited asset scan = %+v, want EditedAfterGeneration", items)
+	}
+}
+
+func TestMultiFileSidecarCreditsAndGeneratedContentSummary(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "art/textures/stone.png", []byte("png"))
+	writeFile(t, root, "art/textures/stone_normal.png", []byte("norm"))
+	writeFile(t, root, "art/textures/stone_roughness.png", []byte("rough"))
+	writeFile(t, root, "art/textures/stone.material.yaml", []byte("type: material\nversion: 1\n"))
+	writeFile(t, root, "art/textures/stone.png.source.yaml", []byte("version: 2\nkind: textures\nfiles:\n  - art/textures/stone.png\n  - art/textures/stone_normal.png\n  - art/textures/stone_roughness.png\n  - art/textures/stone.material.yaml\ngenerator: tex-gen\nmodel: pbr-v1\nprompt: stone bricks\nlicense: CC0-1.0\ncommercialUse: true\napprovedBy: kim\n"))
+
+	assets := &project.Assets{
+		Textures: []project.TextureTarget{
+			{In: "art/textures/stone.png", Out: "dist/stone.ktx2"},
+			{In: "art/textures/stone_normal.png", Out: "dist/stone_normal.ktx2"},
+			{In: "art/textures/stone_roughness.png", Out: "dist/stone_roughness.ktx2"},
+		},
+	}
+	entries, err := credits.Collect(root, assets)
+	if err != nil {
+		t.Fatalf("Collect multi-file generated texture set: %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("entries = %+v, want 3 credited texture files", entries)
+	}
+	items, err := credits.ScanGeneratedLicenses(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md1 := credits.GeneratedContentMarkdown(items)
+	md2 := credits.GeneratedContentMarkdown(items)
+	if !bytes.Equal(md1, md2) {
+		t.Fatal("GeneratedContentMarkdown is not deterministic")
+	}
+	got := string(md1)
+	for _, want := range []string{
+		"# Generated Content Disclosure",
+		"`art/textures/stone.png`",
+		"`art/textures/stone_normal.png`",
+		"`art/textures/stone_roughness.png`",
+		"`art/textures/stone.material.yaml`",
+		"textures",
+		"tex-gen",
+		"pbr-v1",
+		"CC0-1.0",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("GeneratedContentMarkdown missing %q:\n%s", want, got)
+		}
 	}
 }

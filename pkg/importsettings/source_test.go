@@ -73,7 +73,7 @@ func TestAssetSourceUnknownLicenseAndErrors(t *testing.T) {
 	}{
 		{"unknown field", "version: 1\ngenerator: pixel-gen\nprompt: slime\nextra: 1\n", "extra"},
 		{"missing version", "generator: pixel-gen\nprompt: slime\n", "version"},
-		{"future version", "version: 2\ngenerator: pixel-gen\nprompt: slime\n", "version"},
+		{"future version", "version: 3\ngenerator: pixel-gen\nprompt: slime\n", "version"},
 		{"missing generator", "version: 1\nprompt: slime\n", "generator"},
 		{"missing prompt", "version: 1\ngenerator: pixel-gen\n", "prompt"},
 		{"duplicate key", "version: 1\ngenerator: a\ngenerator: b\nprompt: x\n", "already defined"},
@@ -159,5 +159,61 @@ func TestAssetSourceRejectsDuplicateCoveredFiles(t *testing.T) {
 	}
 	if _, err := importsettings.EncodeAssetSource(src); err == nil || !strings.Contains(err.Error(), "duplicate covered file") {
 		t.Fatalf("EncodeAssetSource duplicate files error = %v", err)
+	}
+}
+
+func TestAssetSourceV2ValidationAndMigration(t *testing.T) {
+	seed := int64(42)
+	v1 := &importsettings.AssetSource{
+		Version:       importsettings.AssetSourceVersion,
+		Kind:          "textures",
+		Files:         []string{`art\stone.png`, "art/stone.material.yaml"},
+		Generator:     "tex-gen",
+		Model:         "pbr-v1",
+		Prompt:        "stone tiles",
+		Seed:          &seed,
+		License:       "CC0-1.0",
+		CommercialUse: true,
+		ApprovedBy:    "kim",
+	}
+	v2, err := importsettings.MigrateAssetSource(v1)
+	if err != nil {
+		t.Fatalf("MigrateAssetSource: %v", err)
+	}
+	if v2.Version != importsettings.AssetSourceCurrentVersion {
+		t.Fatalf("migrated version = %d, want %d", v2.Version, importsettings.AssetSourceCurrentVersion)
+	}
+	if len(v2.Files) != 2 || v2.Files[0] != "art/stone.png" || v2.Files[1] != "art/stone.material.yaml" {
+		t.Fatalf("migrated files = %v, want cleaned slash paths", v2.Files)
+	}
+	encoded, err := importsettings.EncodeAssetSource(v2)
+	if err != nil {
+		t.Fatalf("EncodeAssetSource(v2): %v", err)
+	}
+	if !strings.HasPrefix(string(encoded), importsettings.AssetSourceSchemaCommentV2+"\n") {
+		t.Fatalf("encoded v2 header = %q, want %q", string(encoded), importsettings.AssetSourceSchemaCommentV2)
+	}
+	parsed, err := importsettings.ParseAssetSource(encoded)
+	if err != nil {
+		t.Fatalf("ParseAssetSource(v2): %v", err)
+	}
+	again, err := importsettings.EncodeAssetSource(parsed)
+	if err != nil || string(again) != string(encoded) {
+		t.Fatalf("v2 round-trip mismatch:\ngot:\n%s\nwant:\n%s", again, encoded)
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"invalid v2 kind", "version: 2\nkind: meshes\ngenerator: g\nprompt: p\n", "invalid kind"},
+		{"parent traversal file", "version: 2\nkind: models\nfiles:\n  - ../escape.glb\ngenerator: g\nprompt: p\n", "invalid covered file path"},
+		{"absolute file", "version: 2\nkind: models\nfiles:\n  - /abs/file.glb\ngenerator: g\nprompt: p\n", "invalid covered file path"},
+		{"unsupported v3", "version: 3\ngenerator: g\nprompt: p\n", "unsupported asset source version"},
+	} {
+		if _, err := importsettings.ParseAssetSource([]byte(tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want containing %q", tc.name, err, tc.want)
+		}
 	}
 }

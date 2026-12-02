@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,15 +20,41 @@ import (
 // AssetSourceSuffix is appended to a generated asset's file name to name its provenance and license sidecar, such as slime_frost.png.source.yaml beside slime_frost.png.
 const AssetSourceSuffix = ".source.yaml"
 
-// AssetSourceVersion is the YAML schema version of generated asset source sidecars (*.source.yaml).
+// AssetSourceVersion is the oldest YAML schema version of generated asset source sidecars (*.source.yaml) that this package reads and writes (1).
 const AssetSourceVersion = 1
 
+// AssetSourceCurrentVersion is the newest YAML schema version of generated asset source sidecars (*.source.yaml) (2), validating generator kind against the six known media families and requiring clean project-relative paths in files.
+const AssetSourceCurrentVersion = 2
+
 // AssetSourceSchemaURL is where the JSON Schema of version 1 asset source sidecars is published.
-// EncodeAssetSource names it in a yaml-language-server comment on the first line so editors and AI tools validate and complete source files as they are written.
+// EncodeAssetSource names it in a yaml-language-server comment on the first line of version 1 files so editors and AI tools validate and complete source files as they are written.
 const AssetSourceSchemaURL = "https://nsgo.games/schemas/source.v1.json"
 
-// AssetSourceSchemaComment is the first line EncodeAssetSource writes: a YAML comment pointing a YAML language server at AssetSourceSchemaURL. ParseAssetSource ignores it like any other comment.
+// AssetSourceSchemaComment is the first line EncodeAssetSource writes for version 1 sidecars: a YAML comment pointing a YAML language server at AssetSourceSchemaURL. ParseAssetSource ignores it like any other comment.
 const AssetSourceSchemaComment = "# yaml-language-server: $schema=" + AssetSourceSchemaURL
+
+// AssetSourceSchemaURLV2 is where the JSON Schema of version 2 asset source sidecars is published.
+const AssetSourceSchemaURLV2 = "https://nsgo.games/schemas/source.v2.json"
+
+// AssetSourceSchemaCommentV2 is the first line EncodeAssetSource writes for version 2 sidecars, pointing a YAML language server at AssetSourceSchemaURLV2.
+const AssetSourceSchemaCommentV2 = "# yaml-language-server: $schema=" + AssetSourceSchemaURLV2
+
+func assetSourceSchemaComment(version int) string {
+	if version == AssetSourceCurrentVersion {
+		return AssetSourceSchemaCommentV2
+	}
+	return AssetSourceSchemaComment
+}
+
+// ValidAssetSourceKind reports whether kind is one of the six generator families recognized in version 2 source sidecars.
+func ValidAssetSourceKind(kind string) bool {
+	switch kind {
+	case "images", "sound", "textures", "models", "animation", "tiles":
+		return true
+	default:
+		return false
+	}
+}
 
 // AssetSourcePath returns the slash-separated path of the source sidecar of the asset at the slash-separated path asset.
 func AssetSourcePath(asset string) string {
@@ -41,11 +69,11 @@ func IsAssetSource(name string) bool {
 // AssetSource records the provenance, generation parameters, license, and approval of an asset generated through an MCP generator server.
 // It is written beside the picked asset as <file>.source.yaml in deterministic YAML.
 type AssetSource struct {
-	// Version is the schema version; it must equal AssetSourceVersion (1).
+	// Version is the schema version, from AssetSourceVersion (1) to AssetSourceCurrentVersion (2).
 	Version int `yaml:"version" schema:"required"`
-	// Kind identifies the generated media family. Empty preserves version-1 sidecars.
-	Kind string `yaml:"kind,omitempty"`
-	// Files lists additional generated files covered by this provenance record.
+	// Kind identifies the generated media family ("images", "sound", "textures", "models", "animation", or "tiles"). Empty preserves version-1 sidecars.
+	Kind string `yaml:"kind,omitempty" schema:"enum=images|sound|textures|models|animation|tiles"`
+	// Files lists the project-relative generated files covered by this provenance record (including secondary files such as normal/roughness maps, material drafts, atlases, or tilesets).
 	Files []string `yaml:"files,omitempty"`
 	// Generator is the MCP generator server name that produced the asset, such as "pixel-gen" or "sfx-gen".
 	Generator string `yaml:"generator" schema:"required,minLength=1"`
@@ -222,18 +250,18 @@ func checkDuplicateSourceYAMLKeys(n *yaml.Node) error {
 	return nil
 }
 
-// ValidateAssetSource checks s against the version 1 generated asset source schema.
+// ValidateAssetSource checks s against its generated asset source schema version (AssetSourceVersion=1 or AssetSourceCurrentVersion=2).
 // Unknown or empty License values are accepted so unresolved generated assets can be represented on disk and blocked by release/credits checks.
 func ValidateAssetSource(s *AssetSource) error {
 	if s == nil {
 		return loaderr.Errorf("", "pass a non-nil *importsettings.AssetSource to ValidateAssetSource", "importsettings: nil asset source")
 	}
-	switch s.Version {
-	case AssetSourceVersion:
-	case 0:
-		return loaderr.Errorf("version", fmt.Sprintf("add version: %d at the top of the asset source sidecar", AssetSourceVersion), "importsettings: asset source is missing version (want %d)", AssetSourceVersion)
+	switch {
+	case s.Version >= AssetSourceVersion && s.Version <= AssetSourceCurrentVersion:
+	case s.Version == 0:
+		return loaderr.Errorf("version", fmt.Sprintf("add version: %d at the top of the asset source sidecar", AssetSourceCurrentVersion), "importsettings: asset source is missing version (want %d..%d)", AssetSourceVersion, AssetSourceCurrentVersion)
 	default:
-		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the asset source sidecar", AssetSourceVersion), "importsettings: unsupported asset source version %d (want %d)", s.Version, AssetSourceVersion)
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d or %d at the top of the asset source sidecar", AssetSourceVersion, AssetSourceCurrentVersion), "importsettings: unsupported asset source version %d (want %d..%d)", s.Version, AssetSourceVersion, AssetSourceCurrentVersion)
 	}
 	if err := checkLine("generator", s.Generator, true); err != nil {
 		return loaderr.Errorf("generator", "set generator to a non-empty single-line generator name without surrounding spaces", "importsettings: asset source: %w", err)
@@ -259,9 +287,19 @@ func ValidateAssetSource(s *AssetSource) error {
 	if err := checkLine("kind", s.Kind, false); err != nil {
 		return loaderr.Errorf("kind", "set kind to a single-line media family", "importsettings: asset source: %w", err)
 	}
+	if s.Version >= AssetSourceCurrentVersion && s.Kind != "" && !ValidAssetSourceKind(s.Kind) {
+		return loaderr.Errorf("kind", "set kind to images, sound, textures, models, animation, or tiles", "importsettings: asset source: invalid kind %q (want images, sound, textures, models, animation, or tiles)", s.Kind)
+	}
 	for idx, file := range s.Files {
-		if err := checkLine(fmt.Sprintf("files[%d]", idx), file, true); err != nil {
-			return loaderr.Errorf(fmt.Sprintf("files[%d]", idx), "set each covered file to a project-relative path", "importsettings: asset source: %w", err)
+		field := fmt.Sprintf("files[%d]", idx)
+		if err := checkLine(field, file, true); err != nil {
+			return loaderr.Errorf(field, "set each covered file to a project-relative path", "importsettings: asset source: %w", err)
+		}
+		if s.Version >= AssetSourceCurrentVersion {
+			clean := path.Clean(file)
+			if !fs.ValidPath(clean) || clean == "." || clean != file || strings.Contains(file, `\`) {
+				return loaderr.Errorf(field, "write each covered file as a clean slash-separated path relative to the project root", "importsettings: asset source: invalid covered file path %q", file)
+			}
 		}
 	}
 	if len(s.Files) > 1 {
@@ -325,7 +363,47 @@ func checkSHA256(field, digest string) error {
 	return nil
 }
 
-// EncodeAssetSource validates s and writes deterministic 2-space YAML prefixed with AssetSourceSchemaComment.
+// MigrateAssetSource upgrades a valid version 1 or version 2 AssetSource to AssetSourceCurrentVersion (2), returning a cloned and validated document.
+// When assetPath is non-empty and Files is empty, MigrateAssetSource leaves Files empty for single-file v1 sidecars unless multiple files were already recorded, and normalizes any backslash paths in Files to clean slash-separated paths.
+func MigrateAssetSource(s *AssetSource) (*AssetSource, error) {
+	if err := ValidateAssetSource(s); err != nil {
+		return nil, err
+	}
+	out := &AssetSource{
+		Version:         AssetSourceCurrentVersion,
+		Kind:            s.Kind,
+		Generator:       s.Generator,
+		Model:           s.Model,
+		Prompt:          s.Prompt,
+		References:      slices.Clone(s.References),
+		License:         s.License,
+		CommercialUse:   s.CommercialUse,
+		ApprovedBy:      s.ApprovedBy,
+		SHA256:          s.SHA256,
+		Parameters:      maps.Clone(s.Parameters),
+		ReferenceHashes: maps.Clone(s.ReferenceHashes),
+	}
+	if len(s.Files) > 0 {
+		out.Files = make([]string, len(s.Files))
+		for i, f := range s.Files {
+			out.Files[i] = path.Clean(strings.ReplaceAll(strings.TrimSpace(f), `\`, "/"))
+		}
+	}
+	if s.DerivedFrom != nil {
+		parent := *s.DerivedFrom
+		out.DerivedFrom = &parent
+	}
+	if s.Seed != nil {
+		v := *s.Seed
+		out.Seed = &v
+	}
+	if err := ValidateAssetSource(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// EncodeAssetSource validates s and writes deterministic 2-space YAML prefixed with the schema comment for s.Version.
 func EncodeAssetSource(s *AssetSource) ([]byte, error) {
 	if err := ValidateAssetSource(s); err != nil {
 		return nil, err
@@ -354,7 +432,7 @@ func EncodeAssetSource(s *AssetSource) ([]byte, error) {
 		out.Seed = &v
 	}
 	var buf bytes.Buffer
-	buf.WriteString(AssetSourceSchemaComment + "\n")
+	buf.WriteString(assetSourceSchemaComment(out.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&out); err != nil {

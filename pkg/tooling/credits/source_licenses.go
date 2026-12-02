@@ -23,6 +23,8 @@ type GeneratedAssetLicense struct {
 	Asset string
 	// SourcePath is the slash-separated path of the asset's *.source.yaml sidecar relative to the project root.
 	SourcePath string
+	// Kind is the generated media family recorded in the sidecar (for example "images", "sound", "textures", "models", "animation", or "tiles"), if recorded.
+	Kind string
 	// Generator is the MCP generator server name recorded in the sidecar.
 	Generator string
 	// Model is the model identifier recorded in the sidecar, if any.
@@ -37,6 +39,20 @@ type GeneratedAssetLicense struct {
 	UnknownLicense bool
 	// EditedAfterGeneration reports that the asset bytes no longer match the sidecar SHA-256.
 	EditedAfterGeneration bool
+
+	// files stores newline-separated slash paths from src.Files so GeneratedAssetLicense remains comparable.
+	files string
+}
+
+// CoveredFiles returns every project-relative generated file covered by this sidecar (falling back to [GeneratedAssetLicense.Asset] for single-file sidecars).
+func (g GeneratedAssetLicense) CoveredFiles() []string {
+	if g.files != "" {
+		return strings.Split(g.files, "\n")
+	}
+	if g.Asset != "" {
+		return []string{g.Asset}
+	}
+	return nil
 }
 
 // UnknownLicenseError is returned by CheckGeneratedLicenses and Collect when one or more generated assets (*.source.yaml) have an empty or unknown license.
@@ -138,6 +154,7 @@ func ScanGeneratedLicenses(root string) ([]GeneratedAssetLicense, error) {
 		out = append(out, GeneratedAssetLicense{
 			Asset:                 assetPath,
 			SourcePath:            relSlash,
+			Kind:                  src.Kind,
 			Generator:             src.Generator,
 			Model:                 src.Model,
 			License:               src.License,
@@ -145,6 +162,7 @@ func ScanGeneratedLicenses(root string) ([]GeneratedAssetLicense, error) {
 			ApprovedBy:            src.ApprovedBy,
 			UnknownLicense:        importsettings.IsUnknownLicense(src.License),
 			EditedAfterGeneration: edited,
+			files:                 strings.Join(src.Files, "\n"),
 		})
 		return nil
 	})

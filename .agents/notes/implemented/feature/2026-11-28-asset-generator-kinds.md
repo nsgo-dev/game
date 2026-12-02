@@ -23,4 +23,4 @@ The sidecar keeps `version: 1` and gains two optional fields, `kind` and `files`
 
 ## Consequences
 
-Settings and provenance can represent the new generator families and multi-file outputs. Not done yet, and tracked by `nsgo-dev/game#1748`: in-memory validators and previews for textures, models (`pkg/gltf`), animation and tiles; Pick writing more than one file; the credits license scan reading `files`; and the agent-facing MCP tools (`asset_generate`, `asset_candidates`, `asset_vary`).
+Settings and provenance can represent the new generator families and multi-file outputs. The remaining work (in-memory validators and previews for textures, models, animation, and tiles, multi-file Pick/Undo, credits `files` coverage, v2 schemas, and agent MCP tools) is completed in `.agents/notes/implemented/feature/2026-12-02-editor-agent-generated-assets-1748.md`.

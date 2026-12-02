@@ -88,6 +88,7 @@ func ExampleServer_AddTool() {
 	// asset_candidates read
 	// asset_generate run
 	// asset_read read
+	// asset_recommend edit
 	// asset_vary run
 	// brief_edit edit
 	// checkpoint_list read

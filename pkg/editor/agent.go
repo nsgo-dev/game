@@ -1993,6 +1993,11 @@ func (e *Editor) SubmitAgentPrompt(prompt string) error {
 	return e.SubmitAgentTaskPrompt(AgentTaskSceneEdit, prompt)
 }
 
+// SubmitArtAndSoundPrompt submits prompt to the agent routed for Art and sound (AgentTaskArtSound) under WHO DOES WHAT so sprite, texture, 3D model, animation, tileset, and sound requests use the configured Art and sound route and asset generation tools.
+func (e *Editor) SubmitArtAndSoundPrompt(prompt string) error {
+	return e.SubmitAgentTaskPrompt(AgentTaskArtSound, prompt)
+}
+
 // StopAgentRun cancels the currently running agent request or active running plan,
 // keeping completed steps visible, recording done and not-done steps for Resume,
 // and leaving changes unkept until reviewed.

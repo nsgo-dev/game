@@ -33,6 +33,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/nsgo-dev/game/pkg/editor/theme"
+	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/tooling/audioconv"
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
@@ -75,13 +76,13 @@ const (
 	AssetGenImages AssetGeneratorKind = "images"
 	// AssetGenSound produces audio candidates (WAV/OGG decoded strictly in memory).
 	AssetGenSound AssetGeneratorKind = "sound"
-	// AssetGenTextures declares a texture generator (a PNG plus optional normal and roughness maps). Settings accept it, but GenerateAsset refuses it until an in-memory validator exists.
+	// AssetGenTextures produces PBR texture candidates (albedo PNG plus optional normal and roughness maps and a deterministic .material.yaml draft).
 	AssetGenTextures AssetGeneratorKind = "textures"
-	// AssetGenModels declares a 3D model generator (glTF 2.0 binary). Settings accept it, but GenerateAsset refuses it until an in-memory validator exists.
+	// AssetGenModels produces 3D model candidates (glTF 2.0 binary validated strictly in memory with pkg/gltf).
 	AssetGenModels AssetGeneratorKind = "models"
-	// AssetGenAnimation declares an animation generator (a sprite strip or glTF animation clips). Settings accept it, but GenerateAsset refuses it until an in-memory validator exists.
+	// AssetGenAnimation produces animation candidates (a sprite strip sliced into an atlas JSON or glTF animation clips validated with pkg/gltf).
 	AssetGenAnimation AssetGeneratorKind = "animation"
-	// AssetGenTiles declares a tileset generator (a tileset image plus a tileset draft). Settings accept it, but GenerateAsset refuses it until an in-memory validator exists.
+	// AssetGenTiles produces tileset candidates (a tileset image plus a deterministic .tileset.yaml draft with terrain rules).
 	AssetGenTiles AssetGeneratorKind = "tiles"
 )
 
@@ -90,9 +91,9 @@ func (k AssetGeneratorKind) Valid() bool {
 	return k == AssetGenImages || k == AssetGenSound || k == AssetGenTextures || k == AssetGenModels || k == AssetGenAnimation || k == AssetGenTiles
 }
 
-// Generatable reports whether candidates of kind k can be decoded and validated in memory, which GenerateAsset requires before any candidate is shown or picked. Only images and sound have validators so far.
+// Generatable reports whether candidates of kind k can be decoded and validated in memory, which GenerateAsset requires before any candidate is shown or picked.
 func (k AssetGeneratorKind) Generatable() bool {
-	return k == AssetGenImages || k == AssetGenSound
+	return k.Valid()
 }
 
 // GeneratorServerConfig describes one MCP generator server configured under Settings > Tools.
@@ -147,6 +148,16 @@ type AssetStyleBrief struct {
 	MaxPeakDB float64
 	// LoudnessTolDB is the allowed loudness deviation from TargetLoudDB or reference sound in dB (default 3.0).
 	LoudnessTolDB float64
+	// MaxModelTriangles is the maximum triangle budget for generated 3D models (default 10000).
+	MaxModelTriangles int
+	// MaxModelTextures is the maximum number of embedded textures allowed in a generated 3D model (default 4).
+	MaxModelTextures int
+	// MaxModelTextureDim is the maximum width or height in pixels for an embedded texture in a generated 3D model (default 1024).
+	MaxModelTextureDim int
+	// MaxModelBounds is the maximum world-unit bounding extent along any axis for generated 3D models (default 10.0).
+	MaxModelBounds float64
+	// TileSize is the default tile width and height in pixels for generated tilesets (defaults to PixelGrid or 16).
+	TileSize int
 	// Backgrounds are the selectable preview backdrops shown in PREVIEW ON.
 	Backgrounds []AssetPreviewBackground
 }
@@ -160,6 +171,14 @@ func ComposeAssetPrompt(prompt string, brief AssetStyleBrief, kind AssetGenerato
 		parts = append(parts, "transparent background, full subject with comfortable margin")
 	case AssetGenSound:
 		parts = append(parts, "match the brief's tone and audio direction")
+	case AssetGenTextures:
+		parts = append(parts, "seamless tiling surface texture matching the brief's material direction")
+	case AssetGenModels:
+		parts = append(parts, "clean glTF 2.0 3D model within the brief's bounds, triangle and texture budgets")
+	case AssetGenAnimation:
+		parts = append(parts, "consistent animation frames matching the brief's proportions and silhouette")
+	case AssetGenTiles:
+		parts = append(parts, "crisp grid-aligned tileset matching the brief's tile size and terrain style")
 	}
 	var out []string
 	for _, p := range parts {
@@ -179,14 +198,19 @@ func AssetReferenceHash(data []byte) string {
 // DefaultAssetStyleBrief returns default art and audio brief checks matching a 16 px pixel-art game.
 func DefaultAssetStyleBrief() AssetStyleBrief {
 	return AssetStyleBrief{
-		Summary:       "16 px pixel art, 4-colour shading, cold stone with warm torch light. 1 px dark outline on characters.",
-		PixelGrid:     16,
-		MaxColors:     4,
-		OutlineColors: 1,
-		MinContrast:   3.0,
-		TargetLoudDB:  -14.0,
-		MaxPeakDB:     -0.5,
-		LoudnessTolDB: 3.0,
+		Summary:            "16 px pixel art, 4-colour shading, cold stone with warm torch light. 1 px dark outline on characters.",
+		PixelGrid:          16,
+		MaxColors:          4,
+		OutlineColors:      1,
+		MinContrast:        3.0,
+		TargetLoudDB:       -14.0,
+		MaxPeakDB:          -0.5,
+		LoudnessTolDB:      3.0,
+		MaxModelTriangles:  defaultBriefMaxModelTriangles,
+		MaxModelTextures:   defaultBriefMaxModelTextures,
+		MaxModelTextureDim: defaultBriefMaxModelTexDim,
+		MaxModelBounds:     defaultBriefMaxModelBounds,
+		TileSize:           defaultBriefTileSize,
 		Backgrounds: []AssetPreviewBackground{
 			{ID: "floor3", Label: "Floor 3", Color: theme.CompositeOver(ui.Alpha(theme.Dark().Accent.Fg, 0.12), theme.Dark().Raised)},
 			{ID: "floor1", Label: "Floor 1", Color: theme.CompositeOver(ui.Alpha(theme.Dark().Changed.Fg, 0.08), theme.Dark().Raised)},
@@ -219,6 +243,7 @@ type GeneratedCandidate struct {
 	Seed                  *int64
 	MimeType              string
 	CleanBytes            []byte
+	ExtraFiles            []GeneratedAssetFile
 	Width                 int
 	Height                int
 	Pixels                *image.RGBA
@@ -235,6 +260,26 @@ type GeneratedCandidate struct {
 	Waveform              []float32
 	AudioCheckPass        bool
 	AudioCheckText        string
+	ModelTriangles        int
+	ModelVertices         int
+	ModelTextures         int
+	ModelMaxTextureDim    int
+	ModelBoundsMin        [3]float32
+	ModelBoundsMax        [3]float32
+	ModelAnimations       []string
+	ModelDoc              *gltf.Document
+	AnimFrameCount        int
+	AnimFrameWidth        int
+	AnimFrameHeight       int
+	AnimFPS               int
+	AnimClipName          string
+	TileWidth             int
+	TileHeight            int
+	TileColumns           int
+	TileCount             int
+	TerrainNames          []string
+	Recommended           bool
+	RecommendationReason  string
 	Checks                []AssetStyleCheck
 	License               string
 	CommercialUse         bool
@@ -578,6 +623,25 @@ func (e *Editor) SetAssetStyleBrief(brief AssetStyleBrief) {
 	if brief.LoudnessTolDB <= 0 {
 		brief.LoudnessTolDB = 3.0
 	}
+	if brief.MaxModelTriangles <= 0 {
+		brief.MaxModelTriangles = defaultBriefMaxModelTriangles
+	}
+	if brief.MaxModelTextures <= 0 {
+		brief.MaxModelTextures = defaultBriefMaxModelTextures
+	}
+	if brief.MaxModelTextureDim <= 0 {
+		brief.MaxModelTextureDim = defaultBriefMaxModelTexDim
+	}
+	if brief.MaxModelBounds <= 0 {
+		brief.MaxModelBounds = defaultBriefMaxModelBounds
+	}
+	if brief.TileSize <= 0 {
+		if brief.PixelGrid > 0 {
+			brief.TileSize = brief.PixelGrid
+		} else {
+			brief.TileSize = defaultBriefTileSize
+		}
+	}
 	e.assetGen.mu.Lock()
 	e.ensureAssetGenLocked()
 	e.assetGen.brief = brief
@@ -653,6 +717,11 @@ func parseBriefStyleYAML(data []byte, base AssetStyleBrief) AssetStyleBrief {
 			OutlineColors *int    `yaml:"outlineColors"`
 			MinContrast   float64 `yaml:"minContrast"`
 			MinContrastA  float64 `yaml:"min_contrast"`
+			MaxTriangles  int     `yaml:"maxTriangles"`
+			MaxTextures   int     `yaml:"maxTextures"`
+			MaxTextureDim int     `yaml:"maxTextureSize"`
+			MaxBounds     float64 `yaml:"maxBounds"`
+			TileSize      int     `yaml:"tileSize"`
 			Backgrounds   []struct {
 				ID      string `yaml:"id"`
 				Label   string `yaml:"label"`
@@ -660,6 +729,15 @@ func parseBriefStyleYAML(data []byte, base AssetStyleBrief) AssetStyleBrief {
 				Checker bool   `yaml:"checker"`
 			} `yaml:"backgrounds"`
 		} `yaml:"art"`
+		Models struct {
+			MaxTriangles  int     `yaml:"maxTriangles"`
+			MaxTextures   int     `yaml:"maxTextures"`
+			MaxTextureDim int     `yaml:"maxTextureSize"`
+			MaxBounds     float64 `yaml:"maxBounds"`
+		} `yaml:"models"`
+		Tiles struct {
+			TileSize int `yaml:"tileSize"`
+		} `yaml:"tiles"`
 		Audio struct {
 			TargetLoudDB float64 `yaml:"targetLoudnessDB"`
 			TargetLUFS   float64 `yaml:"targetLUFS"`
@@ -736,6 +814,33 @@ func parseBriefStyleYAML(data []byte, base AssetStyleBrief) AssetStyleBrief {
 	}
 	if doc.Audio.ToleranceDB > 0 {
 		base.LoudnessTolDB = doc.Audio.ToleranceDB
+	}
+	if doc.Models.MaxTriangles > 0 {
+		base.MaxModelTriangles = doc.Models.MaxTriangles
+	} else if doc.Art.MaxTriangles > 0 {
+		base.MaxModelTriangles = doc.Art.MaxTriangles
+	}
+	if doc.Models.MaxTextures > 0 {
+		base.MaxModelTextures = doc.Models.MaxTextures
+	} else if doc.Art.MaxTextures > 0 {
+		base.MaxModelTextures = doc.Art.MaxTextures
+	}
+	if doc.Models.MaxTextureDim > 0 {
+		base.MaxModelTextureDim = doc.Models.MaxTextureDim
+	} else if doc.Art.MaxTextureDim > 0 {
+		base.MaxModelTextureDim = doc.Art.MaxTextureDim
+	}
+	if doc.Models.MaxBounds > 0 {
+		base.MaxModelBounds = doc.Models.MaxBounds
+	} else if doc.Art.MaxBounds > 0 {
+		base.MaxModelBounds = doc.Art.MaxBounds
+	}
+	if doc.Tiles.TileSize > 0 {
+		base.TileSize = doc.Tiles.TileSize
+	} else if doc.Art.TileSize > 0 {
+		base.TileSize = doc.Art.TileSize
+	} else if base.PixelGrid > 0 {
+		base.TileSize = base.PixelGrid
 	}
 	return base
 }
@@ -928,8 +1033,17 @@ func (e *Editor) upsertServerLocked(conn *assetGenServerConn) {
 
 func pickGeneratorTool(tools []*sdkmcp.Tool, kind AssetGeneratorKind) string {
 	preferred := []string{"generate_image", "generate_sprite", "generate_asset", "generate"}
-	if kind == AssetGenSound {
+	switch kind {
+	case AssetGenSound:
 		preferred = []string{"generate_sound", "generate_audio", "generate_sfx", "generate_asset", "generate"}
+	case AssetGenTextures:
+		preferred = []string{"generate_texture", "generate_material", "generate_asset", "generate"}
+	case AssetGenModels:
+		preferred = []string{"generate_model", "generate_mesh", "generate_3d", "generate_asset", "generate"}
+	case AssetGenAnimation:
+		preferred = []string{"generate_animation", "generate_anim", "generate_sprite_strip", "generate_asset", "generate"}
+	case AssetGenTiles:
+		preferred = []string{"generate_tiles", "generate_tileset", "generate_asset", "generate"}
 	}
 	for _, want := range preferred {
 		for _, t := range tools {
@@ -1028,10 +1142,13 @@ func (e *Editor) AssetGenerators() []AssetGeneratorServer {
 	return out
 }
 
-// SetGeneratorServerConfigs updates the configured MCP generator servers shown under Settings > Tools and GENERATORS · MCP.
+// SetGeneratorServerConfigs updates the configured MCP generator servers shown under Settings > Tools and GENERATORS · MCP, persisting to editor.yaml when SettingsPath is set. Refused when invoked by an agent.
 func (e *Editor) SetGeneratorServerConfigs(servers []GeneratorServerConfig) error {
 	if e == nil {
 		return nil
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAgentSettingsYouOnly
 	}
 	seen := make(map[string]bool, len(servers))
 	for i, g := range servers {
@@ -1043,7 +1160,7 @@ func (e *Editor) SetGeneratorServerConfigs(servers []GeneratorServerConfig) erro
 		}
 		seen[g.Name] = true
 		if !g.Kind.Valid() {
-			return fmt.Errorf("editor: generator server %q has invalid kind %q (want images or sound)", g.Name, g.Kind)
+			return fmt.Errorf("editor: generator server %q has invalid kind %q (want images, sound, textures, models, animation or tiles)", g.Name, g.Kind)
 		}
 		for canonical := range g.Params {
 			if err := genparams.ValidateOverrideKey(canonical); err != nil {
@@ -1051,10 +1168,27 @@ func (e *Editor) SetGeneratorServerConfigs(servers []GeneratorServerConfig) erro
 			}
 		}
 	}
+	cloned := cloneGeneratorConfigs(servers)
 	e.assetGen.mu.Lock()
-	e.assetGen.configured = cloneGeneratorConfigs(servers)
+	e.assetGen.configured = cloned
 	e.assetGen.rev++
 	e.assetGen.mu.Unlock()
+	e.settingsMu.Lock()
+	if len(cloned) > 0 {
+		if e.settings.Version < SettingsCurrentVersion {
+			e.settings.Version = SettingsCurrentVersion
+		}
+		if e.settings.Agent == nil {
+			e.settings.Agent = &AgentSettings{}
+		}
+		e.settings.Agent.Generators = cloneGeneratorConfigs(cloned)
+	} else if e.settings.Agent != nil {
+		e.settings.Agent.Generators = nil
+	}
+	e.settingsMu.Unlock()
+	if err := e.persistEditorSettings(); err != nil {
+		return err
+	}
 	e.notify()
 	return nil
 }
@@ -1183,9 +1317,18 @@ func inferAssetGenKind(targetPath string, fallback AssetGeneratorKind) AssetGene
 	if fallback.Valid() {
 		return fallback
 	}
+	lower := strings.ToLower(targetPath)
+	switch {
+	case strings.HasSuffix(lower, ".material.yaml"), strings.HasSuffix(lower, ".material.yml"):
+		return AssetGenTextures
+	case strings.HasSuffix(lower, ".tileset.yaml"), strings.HasSuffix(lower, ".tileset.yml"):
+		return AssetGenTiles
+	}
 	switch strings.ToLower(path.Ext(targetPath)) {
 	case ".wav", ".ogg", ".mp3", ".flac", ".m4a", ".aac", ".opus":
 		return AssetGenSound
+	case ".glb", ".gltf":
+		return AssetGenModels
 	default:
 		return AssetGenImages
 	}
@@ -1661,6 +1804,120 @@ func executeAssetGenCall(ctx context.Context, prep *preparedAssetGenCall) (*Asse
 			cand.PeakDBFS = audRes.peakDBFS
 			cand.AudioLoudnessMeasured = audRes.loudnessMeasured
 			cand.Waveform = audRes.waveform
+		case AssetGenTextures:
+			texRes, decErr := decodeUntrustedTextureCandidate(prep.target, rawCand)
+			if decErr != nil {
+				return nil, fmt.Errorf("editor: candidate %s rejected (untrusted texture payload): %w", cid, decErr)
+			}
+			totalDecodedBytes += texRes.totalBytes
+			if totalDecodedBytes > maxGeneratedTotalDecodedBytes {
+				return nil, fmt.Errorf("editor: untrusted output from %q rejected: total decoded texture memory exceeds %d bytes", prep.genName, maxGeneratedTotalDecodedBytes)
+			}
+			cand.MimeType = "image/png"
+			cand.CleanBytes = texRes.albedo.cleanPNG
+			cand.ExtraFiles = texRes.extraFiles
+			cand.Width = texRes.albedo.width
+			cand.Height = texRes.albedo.height
+			cand.Pixels = texRes.albedo.rgba
+			cand.Image = core.ImageSource{Pixels: texRes.albedo.rgba}
+			cand.ColorCount = texRes.albedo.colorCount
+			cand.HasAntiAliasing = texRes.albedo.hasAntiAliasing
+		case AssetGenModels:
+			modRes, decErr := decodeUntrustedModelCandidate(rawCand.Data, false)
+			if decErr != nil {
+				return nil, fmt.Errorf("editor: candidate %s rejected (untrusted 3D model payload): %w", cid, decErr)
+			}
+			totalDecodedBytes += modRes.totalBytes
+			if totalDecodedBytes > maxGeneratedTotalDecodedBytes {
+				return nil, fmt.Errorf("editor: untrusted output from %q rejected: total decoded model memory exceeds %d bytes", prep.genName, maxGeneratedTotalDecodedBytes)
+			}
+			cand.MimeType = "model/gltf-binary"
+			cand.CleanBytes = modRes.cleanBytes
+			cand.Width = modRes.previewRGBA.Bounds().Dx()
+			cand.Height = modRes.previewRGBA.Bounds().Dy()
+			cand.Pixels = modRes.previewRGBA
+			cand.Image = core.ImageSource{Pixels: modRes.previewRGBA}
+			cand.ModelTriangles = modRes.triangles
+			cand.ModelVertices = modRes.vertices
+			cand.ModelTextures = modRes.textures
+			cand.ModelMaxTextureDim = modRes.maxTextureDim
+			cand.ModelBoundsMin = [3]float32{modRes.bounds.Min.X, modRes.bounds.Min.Y, modRes.bounds.Min.Z}
+			cand.ModelBoundsMax = [3]float32{modRes.bounds.Max.X, modRes.bounds.Max.Y, modRes.bounds.Max.Z}
+			cand.ModelAnimations = modRes.animations
+			cand.ModelDoc = modRes.doc
+		case AssetGenAnimation:
+			if isGLBPayload(rawCand.Data) || strings.EqualFold(rawCand.MimeType, "model/gltf-binary") || strings.EqualFold(path.Ext(prep.target), ".glb") {
+				modRes, decErr := decodeUntrustedModelCandidate(rawCand.Data, true)
+				if decErr != nil {
+					return nil, fmt.Errorf("editor: candidate %s rejected (untrusted glTF animation payload): %w", cid, decErr)
+				}
+				totalDecodedBytes += modRes.totalBytes
+				if totalDecodedBytes > maxGeneratedTotalDecodedBytes {
+					return nil, fmt.Errorf("editor: untrusted output from %q rejected: total decoded animation memory exceeds %d bytes", prep.genName, maxGeneratedTotalDecodedBytes)
+				}
+				cand.MimeType = "model/gltf-binary"
+				cand.CleanBytes = modRes.cleanBytes
+				cand.Width = modRes.previewRGBA.Bounds().Dx()
+				cand.Height = modRes.previewRGBA.Bounds().Dy()
+				cand.Pixels = modRes.previewRGBA
+				cand.Image = core.ImageSource{Pixels: modRes.previewRGBA}
+				cand.ModelTriangles = modRes.triangles
+				cand.ModelVertices = modRes.vertices
+				cand.ModelTextures = modRes.textures
+				cand.ModelMaxTextureDim = modRes.maxTextureDim
+				cand.ModelBoundsMin = [3]float32{modRes.bounds.Min.X, modRes.bounds.Min.Y, modRes.bounds.Min.Z}
+				cand.ModelBoundsMax = [3]float32{modRes.bounds.Max.X, modRes.bounds.Max.Y, modRes.bounds.Max.Z}
+				cand.ModelAnimations = modRes.animations
+				cand.ModelDoc = modRes.doc
+			} else {
+				animRes, decErr := decodeUntrustedSpriteStripAnimation(prep.target, rawCand, prep.brief)
+				if decErr != nil {
+					return nil, fmt.Errorf("editor: candidate %s rejected (untrusted animation strip payload): %w", cid, decErr)
+				}
+				totalDecodedBytes += animRes.totalBytes
+				if totalDecodedBytes > maxGeneratedTotalDecodedBytes {
+					return nil, fmt.Errorf("editor: untrusted output from %q rejected: total decoded animation memory exceeds %d bytes", prep.genName, maxGeneratedTotalDecodedBytes)
+				}
+				cand.MimeType = "image/png"
+				cand.CleanBytes = animRes.img.cleanPNG
+				cand.ExtraFiles = []GeneratedAssetFile{animRes.atlasFile}
+				cand.Width = animRes.img.width
+				cand.Height = animRes.img.height
+				cand.Pixels = animRes.img.rgba
+				cand.Image = core.ImageSource{Pixels: animRes.img.rgba}
+				cand.ColorCount = animRes.img.colorCount
+				cand.HasAntiAliasing = animRes.img.hasAntiAliasing
+				cand.AnimFrameCount = animRes.frameCount
+				cand.AnimFrameWidth = animRes.frameW
+				cand.AnimFrameHeight = animRes.frameH
+				cand.AnimFPS = animRes.fps
+				cand.AnimClipName = animRes.clipName
+			}
+		case AssetGenTiles:
+			tilesRes, decErr := decodeUntrustedTilesCandidate(prep.target, rawCand, prep.brief)
+			if decErr != nil {
+				return nil, fmt.Errorf("editor: candidate %s rejected (untrusted tileset payload): %w", cid, decErr)
+			}
+			totalDecodedBytes += tilesRes.totalBytes
+			if totalDecodedBytes > maxGeneratedTotalDecodedBytes {
+				return nil, fmt.Errorf("editor: untrusted output from %q rejected: total decoded tileset memory exceeds %d bytes", prep.genName, maxGeneratedTotalDecodedBytes)
+			}
+			cand.MimeType = "image/png"
+			cand.CleanBytes = tilesRes.img.cleanPNG
+			cand.ExtraFiles = []GeneratedAssetFile{tilesRes.tilesetFile}
+			cand.Width = tilesRes.img.width
+			cand.Height = tilesRes.img.height
+			cand.Pixels = tilesRes.img.rgba
+			cand.Image = core.ImageSource{Pixels: tilesRes.img.rgba}
+			cand.ColorCount = tilesRes.img.colorCount
+			cand.HasAntiAliasing = tilesRes.img.hasAntiAliasing
+			cand.TileWidth = tilesRes.tileW
+			cand.TileHeight = tilesRes.tileH
+			cand.TileColumns = tilesRes.cols
+			cand.TileCount = tilesRes.tileCount
+			cand.TerrainNames = []string{tilesRes.terrainName}
+		default:
+			return nil, fmt.Errorf("editor: unsupported generator kind %q", prep.kind)
 		}
 		req.Candidates = append(req.Candidates, cand)
 	}
@@ -1697,13 +1954,13 @@ func (e *Editor) commitAssetGenResult(prep *preparedAssetGenCall, req *AssetGene
 	if note != "" {
 		req.LastNote = note
 	}
-	if prep.kind == AssetGenImages {
-		e.assetGen.activeRequestID = req.ID
-	} else {
+	if prep.kind == AssetGenSound {
 		e.assetGen.activeSoundReqID = req.ID
 		if e.assetGen.activeRequestID == "" {
 			e.assetGen.activeRequestID = req.ID
 		}
+	} else {
+		e.assetGen.activeRequestID = req.ID
 	}
 	e.assetGen.rev++
 	out := cloneAssetGenRequest(req)
@@ -2057,11 +2314,15 @@ func (e *Editor) setRequestNote(requestID, note string) {
 	e.notify()
 }
 
-// PickGeneratedCandidate writes EXACTLY the picked media file and its <file>.source.yaml sidecar to the open project atomically as ONE undoable History step.
-// Calling Editor.Undo() once removes both files (or restores prior bytes if overwriting).
+// PickGeneratedCandidate writes the picked media file, any validated secondary files (such as normal/roughness maps, .material.yaml, atlas JSON, or .tileset.yaml), and its <file>.source.yaml sidecar to the open project atomically as ONE undoable History step.
+// Calling Editor.Undo() once removes every written file (or restores prior bytes if overwriting).
+// Pick is strictly person-only: calls invoked on behalf of an agent are refused with ErrAssetPickPersonOnly.
 func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAssetPickPersonOnly
 	}
 	if e.playing {
 		return ErrPlaying
@@ -2086,18 +2347,44 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 	}
 	root := filepath.Dir(e.ProjectPath)
 	sourceRel := importsettings.AssetSourcePath(assetRel)
-	assetAbs := filepath.Join(root, filepath.FromSlash(assetRel))
-	sourceAbs := filepath.Join(root, filepath.FromSlash(sourceRel))
-	if err := verifyAssetGenWritePath(root, assetAbs, assetRel); err != nil {
-		return err
+
+	// Build ordered list of files to write: primary target + secondary files + .source.yaml sidecar.
+	type plannedFile struct {
+		rel   string
+		data  []byte
+		limit int64
 	}
-	if err := verifyAssetGenWritePath(root, sourceAbs, sourceRel); err != nil {
-		return err
+	planned := []plannedFile{{
+		rel:   assetRel,
+		data:  slices.Clone(cand.CleanBytes),
+		limit: maxGeneratedModelBytes,
+	}}
+	seenRel := map[string]bool{assetRel: true, sourceRel: true}
+	var coveredFiles []string
+	if len(cand.ExtraFiles) > 0 {
+		coveredFiles = append(coveredFiles, assetRel)
+	}
+	for _, ef := range cand.ExtraFiles {
+		cleanExtra, cleanErr := cleanAssetTargetPath(ef.Path)
+		if cleanErr != nil {
+			return cleanErr
+		}
+		if seenRel[cleanExtra] {
+			continue
+		}
+		seenRel[cleanExtra] = true
+		planned = append(planned, plannedFile{
+			rel:   cleanExtra,
+			data:  slices.Clone(ef.Data),
+			limit: maxGeneratedModelBytes,
+		})
+		coveredFiles = append(coveredFiles, cleanExtra)
 	}
 
 	srcDoc := &importsettings.AssetSource{
-		Version:       importsettings.AssetSourceVersion,
+		Version:       importsettings.AssetSourceCurrentVersion,
 		Kind:          string(req.Kind),
+		Files:         coveredFiles,
 		Generator:     req.Generator,
 		Model:         req.Model,
 		Prompt:        req.Prompt,
@@ -2115,14 +2402,29 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 	if err != nil {
 		return err
 	}
+	planned = append(planned, plannedFile{
+		rel:   sourceRel,
+		data:  sourceBytes,
+		limit: maxGeneratedSourceBytes,
+	})
 
-	beforeAssetExists, beforeAssetBytes, err := readOptionalBoundedFile(assetAbs, maxGeneratedAudioBytes)
-	if err != nil {
-		return err
-	}
-	beforeSourceExists, beforeSourceBytes, err := readOptionalBoundedFile(sourceAbs, maxGeneratedSourceBytes)
-	if err != nil {
-		return err
+	changes := make([]pickedFileChange, 0, len(planned))
+	for _, pf := range planned {
+		abs := filepath.Join(root, filepath.FromSlash(pf.rel))
+		if err := verifyAssetGenWritePath(root, abs, pf.rel); err != nil {
+			return err
+		}
+		existed, beforeBytes, err := readOptionalBoundedFile(abs, pf.limit)
+		if err != nil {
+			return err
+		}
+		changes = append(changes, pickedFileChange{
+			rel:          pf.rel,
+			abs:          abs,
+			beforeExists: existed,
+			beforeBytes:  beforeBytes,
+			afterBytes:   pf.data,
+		})
 	}
 
 	nextStatus := AssetGenPicked
@@ -2131,35 +2433,31 @@ func (e *Editor) PickGeneratedCandidate(requestID, candidateID string) error {
 	}
 
 	cmd := &pickGeneratedAssetCmd{
-		ed:                 e,
-		label:              fmt.Sprintf("Pick %s for %s", candidateID, path.Base(assetRel)),
-		rootDir:            root,
-		requestID:          req.ID,
-		candidateID:        candidateID,
-		assetRel:           assetRel,
-		sourceRel:          sourceRel,
-		assetAbs:           assetAbs,
-		sourceAbs:          sourceAbs,
-		beforeAssetExists:  beforeAssetExists,
-		beforeAssetBytes:   beforeAssetBytes,
-		beforeSourceExists: beforeSourceExists,
-		beforeSourceBytes:  beforeSourceBytes,
-		afterAssetBytes:    slices.Clone(cand.CleanBytes),
-		afterSourceBytes:   sourceBytes,
-		beforePickedID:     req.PickedCandidateID,
-		beforeStatus:       req.Status,
-		afterStatus:        nextStatus,
+		ed:             e,
+		label:          fmt.Sprintf("Pick %s for %s", candidateID, path.Base(assetRel)),
+		rootDir:        root,
+		requestID:      req.ID,
+		candidateID:    candidateID,
+		assetRel:       assetRel,
+		sourceRel:      sourceRel,
+		files:          changes,
+		beforePickedID: req.PickedCandidateID,
+		beforeStatus:   req.Status,
+		afterStatus:    nextStatus,
 	}
 	return e.History.execute(cmd)
 }
 
 // UndoPickedCandidate reverts a previously picked generated asset cleanly.
 // When the pick is still the most recent command in History, it invokes Editor.Undo() directly;
-// otherwise it executes a targeted undoable revert of ONLY that picked asset and its .source.yaml
+// otherwise it executes a targeted undoable revert of ONLY that picked asset, its secondary files, and its .source.yaml
 // without touching unrelated edits on History.
 func (e *Editor) UndoPickedCandidate(requestID, candidateID string) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
+	}
+	if e.AgentMutating() || e.AgentActorActive() {
+		return ErrAssetPickPersonOnly
 	}
 	if e.playing {
 		return ErrPlaying
@@ -2191,65 +2489,58 @@ func (e *Editor) UndoPickedCandidate(requestID, candidateID string) error {
 	}
 	root := filepath.Dir(e.ProjectPath)
 	sourceRel := importsettings.AssetSourcePath(assetRel)
-	assetAbs := filepath.Join(root, filepath.FromSlash(assetRel))
-	sourceAbs := filepath.Join(root, filepath.FromSlash(sourceRel))
-	if err := verifyAssetGenWritePath(root, assetAbs, assetRel); err != nil {
-		return err
-	}
-	if err := verifyAssetGenWritePath(root, sourceAbs, sourceRel); err != nil {
-		return err
-	}
-
-	curAssetExists, curAssetBytes, err := readOptionalBoundedFile(assetAbs, maxGeneratedAudioBytes)
-	if err != nil {
-		return err
-	}
-	curSourceExists, curSourceBytes, err := readOptionalBoundedFile(sourceAbs, maxGeneratedSourceBytes)
-	if err != nil {
-		return err
-	}
 
 	var (
-		restoreAssetExists  bool
-		restoreAssetBytes   []byte
-		restoreSourceExists bool
-		restoreSourceBytes  []byte
-		restorePickedID     string
-		restoreStatus       = AssetGenPending
+		prevFiles       []pickedFileChange
+		restorePickedID string
+		restoreStatus   = AssetGenPending
 	)
 	e.assetGen.mu.Lock()
 	if prev := e.assetGen.lastPickByReq[req.ID]; prev != nil && prev.candidateID == candidateID {
-		restoreAssetExists = prev.beforeAssetExists
-		restoreAssetBytes = slices.Clone(prev.beforeAssetBytes)
-		restoreSourceExists = prev.beforeSourceExists
-		restoreSourceBytes = slices.Clone(prev.beforeSourceBytes)
+		prevFiles = slices.Clone(prev.files)
 		restorePickedID = prev.beforePickedID
 		restoreStatus = prev.beforeStatus
 	}
 	e.assetGen.mu.Unlock()
 
+	if len(prevFiles) == 0 {
+		prevFiles = []pickedFileChange{
+			{rel: assetRel, abs: filepath.Join(root, filepath.FromSlash(assetRel))},
+			{rel: sourceRel, abs: filepath.Join(root, filepath.FromSlash(sourceRel))},
+		}
+	}
+
+	revertFiles := make([]unpickFileChange, 0, len(prevFiles))
+	for _, pf := range prevFiles {
+		if err := verifyAssetGenWritePath(root, pf.abs, pf.rel); err != nil {
+			return err
+		}
+		curExists, curBytes, err := readOptionalBoundedFile(pf.abs, maxGeneratedModelBytes)
+		if err != nil {
+			return err
+		}
+		revertFiles = append(revertFiles, unpickFileChange{
+			rel:           pf.rel,
+			abs:           pf.abs,
+			curExists:     curExists,
+			curBytes:      curBytes,
+			restoreExists: pf.beforeExists,
+			restoreBytes:  slices.Clone(pf.beforeBytes),
+		})
+	}
+
 	cmd := &unpickGeneratedAssetCmd{
-		ed:                  e,
-		label:               fmt.Sprintf("Undo pick %s for %s", candidateID, path.Base(assetRel)),
-		rootDir:             root,
-		requestID:           req.ID,
-		candidateID:         candidateID,
-		assetRel:            assetRel,
-		sourceRel:           sourceRel,
-		assetAbs:            assetAbs,
-		sourceAbs:           sourceAbs,
-		curAssetExists:      curAssetExists,
-		curAssetBytes:       curAssetBytes,
-		curSourceExists:     curSourceExists,
-		curSourceBytes:      curSourceBytes,
-		restoreAssetExists:  restoreAssetExists,
-		restoreAssetBytes:   restoreAssetBytes,
-		restoreSourceExists: restoreSourceExists,
-		restoreSourceBytes:  restoreSourceBytes,
-		curPickedID:         req.PickedCandidateID,
-		curStatus:           req.Status,
-		restorePickedID:     restorePickedID,
-		restoreStatus:       restoreStatus,
+		ed:              e,
+		label:           fmt.Sprintf("Undo pick %s for %s", candidateID, path.Base(assetRel)),
+		rootDir:         root,
+		requestID:       req.ID,
+		candidateID:     candidateID,
+		assetRel:        assetRel,
+		files:           revertFiles,
+		curPickedID:     req.PickedCandidateID,
+		curStatus:       req.Status,
+		restorePickedID: restorePickedID,
+		restoreStatus:   restoreStatus,
 	}
 	return e.History.execute(cmd)
 }
@@ -2265,25 +2556,26 @@ func readOptionalBoundedFile(absPath string, limit int64) (bool, []byte, error) 
 	return true, data, nil
 }
 
+type pickedFileChange struct {
+	rel          string
+	abs          string
+	beforeExists bool
+	beforeBytes  []byte
+	afterBytes   []byte
+}
+
 type pickGeneratedAssetCmd struct {
-	ed                 *Editor
-	label              string
-	rootDir            string
-	requestID          string
-	candidateID        string
-	assetRel           string
-	sourceRel          string
-	assetAbs           string
-	sourceAbs          string
-	beforeAssetExists  bool
-	beforeAssetBytes   []byte
-	beforeSourceExists bool
-	beforeSourceBytes  []byte
-	afterAssetBytes    []byte
-	afterSourceBytes   []byte
-	beforePickedID     string
-	beforeStatus       AssetGenerationStatus
-	afterStatus        AssetGenerationStatus
+	ed             *Editor
+	label          string
+	rootDir        string
+	requestID      string
+	candidateID    string
+	assetRel       string
+	sourceRel      string
+	files          []pickedFileChange
+	beforePickedID string
+	beforeStatus   AssetGenerationStatus
+	afterStatus    AssetGenerationStatus
 }
 
 func (c *pickGeneratedAssetCmd) Label() string { return c.label }
@@ -2291,22 +2583,26 @@ func (c *pickGeneratedAssetCmd) Do()           { c.ed.report(c.do()) }
 func (c *pickGeneratedAssetCmd) Undo()         { c.ed.report(c.undo()) }
 
 func (c *pickGeneratedAssetCmd) do() error {
-	if err := verifyAssetGenWritePath(c.rootDir, c.assetAbs, c.assetRel); err != nil {
-		return err
+	for _, f := range c.files {
+		if err := verifyAssetGenWritePath(c.rootDir, f.abs, f.rel); err != nil {
+			return err
+		}
 	}
-	if err := verifyAssetGenWritePath(c.rootDir, c.sourceAbs, c.sourceRel); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(c.assetAbs), 0o755); err != nil {
-		return err
-	}
-	if err := writeFileAtomic(c.assetAbs, c.afterAssetBytes); err != nil {
-		return err
-	}
-	if err := writeFileAtomic(c.sourceAbs, c.afterSourceBytes); err != nil {
-		// Roll back the asset file if writing the source sidecar failed.
-		_ = restoreOptionalFile(c.assetAbs, c.beforeAssetExists, c.beforeAssetBytes)
-		return err
+	written := 0
+	for _, f := range c.files {
+		if err := os.MkdirAll(filepath.Dir(f.abs), 0o755); err != nil {
+			for i := written - 1; i >= 0; i-- {
+				_ = restoreOptionalFile(c.files[i].abs, c.files[i].beforeExists, c.files[i].beforeBytes)
+			}
+			return err
+		}
+		if err := writeFileAtomic(f.abs, f.afterBytes); err != nil {
+			for i := written - 1; i >= 0; i-- {
+				_ = restoreOptionalFile(c.files[i].abs, c.files[i].beforeExists, c.files[i].beforeBytes)
+			}
+			return err
+		}
+		written++
 	}
 	c.setReqState(c.candidateID, c.afterStatus, true)
 	c.ed.Status = fmt.Sprintf("Picked %s · %s and %s written", c.candidateID, path.Base(c.assetRel), path.Base(c.sourceRel))
@@ -2314,17 +2610,17 @@ func (c *pickGeneratedAssetCmd) do() error {
 }
 
 func (c *pickGeneratedAssetCmd) undo() error {
-	if err := verifyAssetGenWritePath(c.rootDir, c.sourceAbs, c.sourceRel); err != nil {
-		return err
+	for i := len(c.files) - 1; i >= 0; i-- {
+		f := c.files[i]
+		if err := verifyAssetGenWritePath(c.rootDir, f.abs, f.rel); err != nil {
+			return err
+		}
 	}
-	if err := verifyAssetGenWritePath(c.rootDir, c.assetAbs, c.assetRel); err != nil {
-		return err
-	}
-	if err := restoreOptionalFile(c.sourceAbs, c.beforeSourceExists, c.beforeSourceBytes); err != nil {
-		return err
-	}
-	if err := restoreOptionalFile(c.assetAbs, c.beforeAssetExists, c.beforeAssetBytes); err != nil {
-		return err
+	for i := len(c.files) - 1; i >= 0; i-- {
+		f := c.files[i]
+		if err := restoreOptionalFile(f.abs, f.beforeExists, f.beforeBytes); err != nil {
+			return err
+		}
 	}
 	c.setReqState(c.beforePickedID, c.beforeStatus, false)
 	c.ed.Status = fmt.Sprintf("Undid pick for %s", path.Base(c.assetRel))
@@ -2360,28 +2656,27 @@ func (c *pickGeneratedAssetCmd) setReqState(pickedID string, status AssetGenerat
 	c.ed.notify()
 }
 
+type unpickFileChange struct {
+	rel           string
+	abs           string
+	curExists     bool
+	curBytes      []byte
+	restoreExists bool
+	restoreBytes  []byte
+}
+
 type unpickGeneratedAssetCmd struct {
-	ed                  *Editor
-	label               string
-	rootDir             string
-	requestID           string
-	candidateID         string
-	assetRel            string
-	sourceRel           string
-	assetAbs            string
-	sourceAbs           string
-	curAssetExists      bool
-	curAssetBytes       []byte
-	curSourceExists     bool
-	curSourceBytes      []byte
-	restoreAssetExists  bool
-	restoreAssetBytes   []byte
-	restoreSourceExists bool
-	restoreSourceBytes  []byte
-	curPickedID         string
-	curStatus           AssetGenerationStatus
-	restorePickedID     string
-	restoreStatus       AssetGenerationStatus
+	ed              *Editor
+	label           string
+	rootDir         string
+	requestID       string
+	candidateID     string
+	assetRel        string
+	files           []unpickFileChange
+	curPickedID     string
+	curStatus       AssetGenerationStatus
+	restorePickedID string
+	restoreStatus   AssetGenerationStatus
 }
 
 func (c *unpickGeneratedAssetCmd) Label() string { return c.label }
@@ -2389,17 +2684,17 @@ func (c *unpickGeneratedAssetCmd) Do()           { c.ed.report(c.do()) }
 func (c *unpickGeneratedAssetCmd) Undo()         { c.ed.report(c.undo()) }
 
 func (c *unpickGeneratedAssetCmd) do() error {
-	if err := verifyAssetGenWritePath(c.rootDir, c.sourceAbs, c.sourceRel); err != nil {
-		return err
+	for i := len(c.files) - 1; i >= 0; i-- {
+		f := c.files[i]
+		if err := verifyAssetGenWritePath(c.rootDir, f.abs, f.rel); err != nil {
+			return err
+		}
 	}
-	if err := verifyAssetGenWritePath(c.rootDir, c.assetAbs, c.assetRel); err != nil {
-		return err
-	}
-	if err := restoreOptionalFile(c.sourceAbs, c.restoreSourceExists, c.restoreSourceBytes); err != nil {
-		return err
-	}
-	if err := restoreOptionalFile(c.assetAbs, c.restoreAssetExists, c.restoreAssetBytes); err != nil {
-		return err
+	for i := len(c.files) - 1; i >= 0; i-- {
+		f := c.files[i]
+		if err := restoreOptionalFile(f.abs, f.restoreExists, f.restoreBytes); err != nil {
+			return err
+		}
 	}
 	c.setReqState(c.restorePickedID, c.restoreStatus)
 	c.ed.Status = fmt.Sprintf("Undid pick for %s", path.Base(c.assetRel))
@@ -2407,17 +2702,15 @@ func (c *unpickGeneratedAssetCmd) do() error {
 }
 
 func (c *unpickGeneratedAssetCmd) undo() error {
-	if err := verifyAssetGenWritePath(c.rootDir, c.assetAbs, c.assetRel); err != nil {
-		return err
+	for _, f := range c.files {
+		if err := verifyAssetGenWritePath(c.rootDir, f.abs, f.rel); err != nil {
+			return err
+		}
 	}
-	if err := verifyAssetGenWritePath(c.rootDir, c.sourceAbs, c.sourceRel); err != nil {
-		return err
-	}
-	if err := restoreOptionalFile(c.assetAbs, c.curAssetExists, c.curAssetBytes); err != nil {
-		return err
-	}
-	if err := restoreOptionalFile(c.sourceAbs, c.curSourceExists, c.curSourceBytes); err != nil {
-		return err
+	for _, f := range c.files {
+		if err := restoreOptionalFile(f.abs, f.curExists, f.curBytes); err != nil {
+			return err
+		}
 	}
 	c.setReqState(c.curPickedID, c.curStatus)
 	c.ed.Status = fmt.Sprintf("Restored pick %s for %s", c.candidateID, path.Base(c.assetRel))
@@ -2894,7 +3187,10 @@ func cloneAssetGenRequest(r *AssetGenerationRequest) AssetGenerationRequest {
 	for i, c := range r.Candidates {
 		c.Seed = cloneInt64Ptr(c.Seed)
 		c.CleanBytes = slices.Clone(c.CleanBytes)
+		c.ExtraFiles = cloneGeneratedAssetFiles(c.ExtraFiles)
 		c.Waveform = slices.Clone(c.Waveform)
+		c.ModelAnimations = slices.Clone(c.ModelAnimations)
+		c.TerrainNames = slices.Clone(c.TerrainNames)
 		c.Checks = slices.Clone(c.Checks)
 		cp.Candidates[i] = c
 	}
@@ -3025,6 +3321,17 @@ type mcpGeneratorWireCandidate struct {
 	Seed          *int64
 	MimeType      string
 	Data          []byte
+	NormalMap     []byte
+	RoughnessMap  []byte
+	FrameWidth    int
+	FrameHeight   int
+	FrameCount    int
+	FPS           int
+	ClipName      string
+	TileWidth     int
+	TileHeight    int
+	TerrainName   string
+	TerrainMode   string
 	License       string
 	CommercialUse *bool
 }
@@ -3057,6 +3364,28 @@ func parseUntrustedMCPGeneratorResult(res *sdkmcp.CallToolResult, kind AssetGene
 		MimeTypeAlt      string `json:"mime_type,omitempty"`
 		Data             string `json:"data,omitempty"`
 		Base64           string `json:"base64,omitempty"`
+		NormalMap        string `json:"normalMap,omitempty"`
+		NormalAlt        string `json:"normal,omitempty"`
+		RoughnessMap     string `json:"roughnessMap,omitempty"`
+		RoughnessAlt     string `json:"roughness,omitempty"`
+		FrameWidth       int    `json:"frameWidth,omitempty"`
+		FrameWidthAlt    int    `json:"frame_width,omitempty"`
+		FrameHeight      int    `json:"frameHeight,omitempty"`
+		FrameHeightAlt   int    `json:"frame_height,omitempty"`
+		FrameCount       int    `json:"frameCount,omitempty"`
+		FrameCountAlt    int    `json:"frame_count,omitempty"`
+		Frames           int    `json:"frames,omitempty"`
+		FPS              int    `json:"fps,omitempty"`
+		ClipName         string `json:"clipName,omitempty"`
+		ClipNameAlt      string `json:"clip,omitempty"`
+		TileWidth        int    `json:"tileWidth,omitempty"`
+		TileWidthAlt     int    `json:"tile_width,omitempty"`
+		TileHeight       int    `json:"tileHeight,omitempty"`
+		TileHeightAlt    int    `json:"tile_height,omitempty"`
+		TerrainName      string `json:"terrainName,omitempty"`
+		TerrainAlt       string `json:"terrain,omitempty"`
+		TerrainMode      string `json:"terrainMode,omitempty"`
+		TerrainModeAlt   string `json:"terrain_mode,omitempty"`
 		License          string `json:"license,omitempty"`
 		CommercialUse    *bool  `json:"commercialUse,omitempty"`
 		CommercialUseAlt *bool  `json:"commercial_use,omitempty"`
@@ -3129,10 +3458,36 @@ func parseUntrustedMCPGeneratorResult(res *sdkmcp.CallToolResult, kind AssetGene
 	}
 
 	maxRaw := maxGeneratedImageBytes
-	if kind == AssetGenSound {
+	switch kind {
+	case AssetGenSound:
 		maxRaw = maxGeneratedAudioBytes
+	case AssetGenModels, AssetGenAnimation:
+		maxRaw = maxGeneratedModelBytes
 	}
 	maxB64Len := base64.StdEncoding.EncodedLen(maxRaw)
+	maxImgB64Len := base64.StdEncoding.EncodedLen(maxGeneratedImageBytes)
+
+	decodeOptImageB64 := func(field, b64 string, candIdx int, total *int64) ([]byte, error) {
+		b64 = strings.TrimSpace(b64)
+		if b64 == "" {
+			return nil, nil
+		}
+		if len(b64) > maxImgB64Len {
+			return nil, fmt.Errorf("candidate %d %s base64 payload (%d chars) exceeds limit for %d raw bytes", candIdx+1, field, len(b64), maxGeneratedImageBytes)
+		}
+		dec, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return nil, fmt.Errorf("candidate %d %s invalid base64: %w", candIdx+1, field, err)
+		}
+		if len(dec) > maxGeneratedImageBytes {
+			return nil, fmt.Errorf("candidate %d %s payload (%d bytes) exceeds limit %d", candIdx+1, field, len(dec), maxGeneratedImageBytes)
+		}
+		*total += int64(len(dec))
+		if *total > maxGeneratedTotalDecodedBytes {
+			return nil, fmt.Errorf("generator total payload (%d bytes) exceeds limit %d", *total, maxGeneratedTotalDecodedBytes)
+		}
+		return dec, nil
+	}
 
 	// 1. Decode inline JSON candidates when present.
 	if len(meta.Candidates) > maxGeneratedCandidates {
@@ -3158,6 +3513,14 @@ func parseUntrustedMCPGeneratorResult(res *sdkmcp.CallToolResult, kind AssetGene
 		if totalRaw > maxGeneratedTotalDecodedBytes {
 			return nil, fmt.Errorf("generator total payload (%d bytes) exceeds limit %d", totalRaw, maxGeneratedTotalDecodedBytes)
 		}
+		normRaw, err := decodeOptImageB64("normalMap", firstNonEmpty(jc.NormalMap, jc.NormalAlt), i, &totalRaw)
+		if err != nil {
+			return nil, err
+		}
+		roughRaw, err := decodeOptImageB64("roughnessMap", firstNonEmpty(jc.RoughnessMap, jc.RoughnessAlt), i, &totalRaw)
+		if err != nil {
+			return nil, err
+		}
 		comm := jc.CommercialUse
 		if comm == nil {
 			comm = jc.CommercialUseAlt
@@ -3167,10 +3530,29 @@ func parseUntrustedMCPGeneratorResult(res *sdkmcp.CallToolResult, kind AssetGene
 			s := meta.Seeds[i]
 			seed = &s
 		}
+		firstInt := func(vals ...int) int {
+			for _, v := range vals {
+				if v > 0 {
+					return v
+				}
+			}
+			return 0
+		}
 		out.Candidates = append(out.Candidates, mcpGeneratorWireCandidate{
 			Seed:          seed,
 			MimeType:      firstNonEmpty(jc.MimeType, jc.MimeTypeAlt),
 			Data:          raw,
+			NormalMap:     normRaw,
+			RoughnessMap:  roughRaw,
+			FrameWidth:    firstInt(jc.FrameWidth, jc.FrameWidthAlt),
+			FrameHeight:   firstInt(jc.FrameHeight, jc.FrameHeightAlt),
+			FrameCount:    firstInt(jc.FrameCount, jc.FrameCountAlt, jc.Frames),
+			FPS:           jc.FPS,
+			ClipName:      firstNonEmpty(jc.ClipName, jc.ClipNameAlt),
+			TileWidth:     firstInt(jc.TileWidth, jc.TileWidthAlt),
+			TileHeight:    firstInt(jc.TileHeight, jc.TileHeightAlt),
+			TerrainName:   firstNonEmpty(jc.TerrainName, jc.TerrainAlt),
+			TerrainMode:   firstNonEmpty(jc.TerrainMode, jc.TerrainModeAlt),
 			License:       sanitizeSingleLineMeta(jc.License),
 			CommercialUse: comm,
 		})
@@ -3182,7 +3564,7 @@ func parseUntrustedMCPGeneratorResult(res *sdkmcp.CallToolResult, kind AssetGene
 		for _, c := range res.Content {
 			switch block := c.(type) {
 			case *sdkmcp.ImageContent:
-				if kind != AssetGenImages {
+				if kind != AssetGenImages && kind != AssetGenTextures && kind != AssetGenAnimation && kind != AssetGenTiles {
 					continue
 				}
 				if len(out.Candidates) >= maxGeneratedCandidates {
@@ -3512,6 +3894,12 @@ func recheckRequestLocked(req *AssetGenerationRequest, brief AssetStyleBrief, bg
 			evaluateImageCandidate(&req.Candidates[i], req, brief, bg)
 		case AssetGenSound:
 			evaluateSoundCandidate(&req.Candidates[i], req, brief)
+		case AssetGenModels:
+			evaluateModelCandidate(&req.Candidates[i], req, brief)
+		case AssetGenAnimation:
+			evaluateAnimationCandidate(&req.Candidates[i], req, brief, bg)
+		case AssetGenTiles:
+			evaluateTilesCandidate(&req.Candidates[i], req, brief, bg)
 		}
 	}
 }
@@ -3640,6 +4028,23 @@ func evaluateImageCandidate(cand *GeneratedCandidate, req *AssetGenerationReques
 			Summary: summary,
 			Detail:  detail,
 		})
+		if len(cand.ExtraFiles) > 0 {
+			maps := []string{"albedo"}
+			for _, ef := range cand.ExtraFiles {
+				switch {
+				case strings.HasSuffix(ef.Path, "_normal.png"):
+					maps = append(maps, "normal")
+				case strings.HasSuffix(ef.Path, "_roughness.png"):
+					maps = append(maps, "roughness")
+				}
+			}
+			checks = append(checks, AssetStyleCheck{
+				Pass:    true,
+				Title:   "Material draft",
+				Summary: strings.Join(maps, " + ") + " · .material.yaml",
+				Detail:  fmt.Sprintf("%d file(s) ready to write with .material.yaml draft", len(cand.ExtraFiles)+1),
+			})
+		}
 	}
 
 	cand.Checks = checks

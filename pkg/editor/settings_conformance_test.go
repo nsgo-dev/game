@@ -23,9 +23,10 @@ func TestEditorSettingsFormatConformance(t *testing.T) {
 		}
 	}
 	formattest.Run(t, formattest.Format[*editor.EditorSettings]{
-		Doc:    "editor#settings",
-		Decode: decode,
-		Encode: encode,
-		Files:  []string{"testdata/settings.yaml"},
+		Doc:        "editor#settings",
+		Decode:     decode,
+		Encode:     encode,
+		Files:      []string{"testdata/settings.yaml", "testdata/settings_v2.yaml"},
+		MaxVersion: editor.SettingsCurrentVersion,
 	})
 }

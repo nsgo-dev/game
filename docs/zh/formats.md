@@ -129,7 +129,7 @@ tags: [puzzle, grid]
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 位于项目之外的用户配置目录中的 `editor.yaml`（`editor.DefaultSettingsPath`） | `version: 1` | `editor.ParseEditorSettings`、`editor.EncodeEditorSettings` | [编辑器](editor.md#语言与外观设置921)；Schema 为 `https://nsgo.games/schemas/editor-settings.v1.json` |
+| 位于项目之外的用户配置目录中的 `editor.yaml`（`editor.DefaultSettingsPath`） | `version: 1` 或 `version: 2` | `editor.ParseEditorSettings`、`editor.EncodeEditorSettings`、`editor.MigrateEditorSettings` | [编辑器](editor.md#语言与外观设置921)；Schema 为 `https://nsgo.games/schemas/editor-settings.v1.json` 与 `https://nsgo.games/schemas/editor-settings.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json
@@ -187,6 +187,20 @@ agent:
   approvedAutomations:
     - project: /home/you/games/dungeon-run
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+```
+
+版本 2 新增 `agent.generators`，用于配置 MCP 资源生成器服务器（`images`、`sound`、`textures`、`models`、`animation` 与 `tiles`）：
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v2.json
+version: 2
+language: system
+appearance: system
+agent:
+  generators:
+    - name: mesh-gen
+      kind: models
+      command: mesh-gen-mcp
 ```
 
 <!-- format: editor#agents -->
@@ -440,11 +454,12 @@ credit:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 生成图片或声音旁边的 `<资源>.source.yaml`，如 `slime_frost.png.source.yaml` | `version: 1` | `importsettings.ParseAssetSource`、`importsettings.EncodeAssetSource` | [编辑器](editor.md)；Schema 为 `https://nsgo.games/schemas/source.v1.json` |
+| 生成资源旁边的 `<资源>.source.yaml`，如 `slime_frost.png.source.yaml` | `version: 1` 或 `version: 2` | `importsettings.ParseAssetSource`、`importsettings.EncodeAssetSource`、`importsettings.MigrateAssetSource` | [编辑器](editor.md)；Schema 为 `https://nsgo.games/schemas/source.v1.json` 与 `https://nsgo.games/schemas/source.v2.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://nsgo.games/schemas/source.v1.json
-version: 1
+# yaml-language-server: $schema=https://nsgo.games/schemas/source.v2.json
+version: 2
+kind: animation
 files:
   - slime_frost.png
   - slime_frost.json
@@ -464,7 +479,7 @@ derivedFrom:
   sha256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 ```
 
-`files` 中每个生成输出只能出现一次。`sha256` 标识选中的主资源字节，`derivedFrom` 在生成变体或精修时标识父候选的字节。
+版本 2 按六种生成器类型（`images`、`sound`、`textures`、`models`、`animation`、`tiles`）校验 `kind`，并要求 `files` 中的每项都是干净且不重复的项目相对路径；版本 1 旁注文件仍然可读，并可通过 `MigrateAssetSource` 升级。`sha256` 标识选中的主资源字节，`derivedFrom` 在生成变体或精修时标识父候选的字节。
 
 <!-- format: tooling/refs -->
 ### 项目索引

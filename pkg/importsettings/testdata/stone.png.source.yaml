@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/source.v2.json
+version: 2
+kind: textures
+files:
+  - art/textures/stone.png
+  - art/textures/stone_normal.png
+  - art/textures/stone_roughness.png
+  - art/textures/stone.material.yaml
+generator: tex-gen
+model: pbr-v1
+prompt: seamless weathered dungeon stone bricks
+seed: 9120
+license: CC0-1.0
+commercialUse: true
+approvedBy: kim

@@ -1,0 +1,479 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/editor-settings.v2.json",
+  "title": "NSGo game editor settings (version 2)",
+  "description": "EditorSettings holds per-user editor preferences saved outside any game project as versioned YAML. A file looks like this:\n\n# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json version: 1 language: system appearance: system\n\nParseEditorSettings decodes it strictly and EncodeEditorSettings writes it back in canonical form, so a file EncodeEditorSettings wrote survives a load and save byte for byte.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version, from SettingsVersion (1) to SettingsCurrentVersion (2).",
+      "type": "integer",
+      "const": 2
+    },
+    "language": {
+      "description": "Language selects the editor UI language (\"system\", \"en\", or \"zh\").",
+      "type": "string",
+      "enum": [
+        "system",
+        "en",
+        "zh"
+      ]
+    },
+    "appearance": {
+      "description": "Appearance selects the editor color scheme (\"system\", \"light\", or \"dark\").",
+      "type": "string",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    "autoSave": {
+      "description": "AutoSave controls whether kept edits save automatically after 2 seconds. When omitted, autosave is enabled by default.",
+      "type": "boolean"
+    },
+    "interfaceSize": {
+      "description": "InterfaceSize scales editor text and controls together (\"compact\", \"default\", or \"large\"). When omitted, \"default\" is used.",
+      "type": "string",
+      "enum": [
+        "compact",
+        "default",
+        "large"
+      ]
+    },
+    "snap": {
+      "description": "Snap holds per-user viewport snapping and 2D snap grid preferences (step in px, rotation step in degrees, grid overlay).",
+      "allOf": [
+        {
+          "$ref": "#/definitions/SnapSettings"
+        }
+      ]
+    },
+    "showAgentChanges": {
+      "description": "ShowAgentChanges controls whether viewport outlines highlight agent changes while a review is open. When omitted, outlines are shown by default.",
+      "type": "boolean"
+    },
+    "navigation3D": {
+      "description": "Navigation3D selects the 3D viewport's mouse navigation mapping (\"default\", \"blender\", or \"maya\"). When omitted, \"default\" is used.",
+      "type": "string",
+      "enum": [
+        "default",
+        "blender",
+        "maya"
+      ]
+    },
+    "viewportOverlays": {
+      "description": "ViewportOverlays lists the enabled 2D viewport overlay IDs in canonical sorted order. When omitted, the editor uses DefaultViewportOverlays(); an empty list disables all overlays.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hiddenOverlayKinds": {
+      "description": "HiddenOverlayKinds lists Spec overlay legend kinds toggled off by the user (\"selection\", \"agent\", \"added\", \"changed\", \"removed\", \"problem\") in canonical sorted order.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "overlayLegend": {
+      "description": "OverlayLegend lists the enabled Spec viewport overlay legend kinds (\"selection\", \"agent\", \"added\", \"changed\", \"removed\", \"problem\") in canonical sorted order. When omitted, all six legend kinds are enabled by default; an empty list hides all six kinds.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "shortcuts": {
+      "description": "Shortcuts overrides default command shortcuts keyed by command ID (for example \"view.frame\": \"g\"). An empty string explicitly unbinds a command.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "seenTips": {
+      "description": "SeenTips lists the onboarding tip IDs already seen or skipped by this user in canonical sorted order. Help › Replay tips clears the first-run review tip IDs so each tip shows again.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "agent": {
+      "description": "Agent stores per-computer preferences for connected models, MCP tools, external MCP servers, weekly usage limit, and outbound privacy rules. Secrets such as API keys are never stored here.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/AgentSettings"
+        }
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "language",
+    "appearance"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "AgentMCPServer": {
+      "description": "AgentMCPServer configures an external MCP server the agent may use alongside the editor's server. Entries configured here are written into the project's agent MCP configuration (.mcp.json and .codex/config.toml).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the unique MCP server identifier (letters, digits, '_', '-').",
+          "type": "string"
+        },
+        "title": {
+          "description": "Title is the display name shown in Settings › Tools (for example \"Running game · nsgo dev\").",
+          "type": "string"
+        },
+        "description": {
+          "description": "Description briefly describes what the server offers (for example \"inspect and drive the live game\").",
+          "type": "string"
+        },
+        "command": {
+          "description": "Command is the executable launched over stdio (for example \"go\").",
+          "type": "string"
+        },
+        "args": {
+          "description": "Args are optional arguments passed to Command (for example [\"tool\", \"nsgo\", \"mcp\"]).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "Enabled controls whether this server is included in the agent's MCP configuration (default true when omitted).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "AgentModelCapabilities": {
+      "description": "AgentModelCapabilities declares optional capability flags for a built-in model ID in editor.yaml. Omitted fields default to true so models keep full capabilities unless marked otherwise.",
+      "type": "object",
+      "properties": {
+        "images": {
+          "description": "Images reports whether the model accepts image inputs (such as the viewport image chip). Default true.",
+          "type": "boolean"
+        },
+        "toolCalls": {
+          "description": "ToolCalls reports whether the model supports tool/function calling (required for ⌘L and editor tools). Default true.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentPrivacySettings": {
+      "description": "AgentPrivacySettings is the YAML representation of WHAT MAY LEAVE THIS COMPUTER in EditorSettings. Omitted fields fall back to DefaultAgentPrivacyPolicy (SceneAndData=true, ViewportImages=true, GoSource=false, ArtAndAudio=false).",
+      "type": "object",
+      "properties": {
+        "sceneAndData": {
+          "description": "SceneAndData allows MCP tools to return scene, prefab, data table, and project YAML files (default true).",
+          "type": "boolean"
+        },
+        "viewportImages": {
+          "description": "ViewportImages allows viewport_image and frozen-frame tools to return PNG images (default true).",
+          "type": "boolean"
+        },
+        "goSource": {
+          "description": "GoSource allows MCP tools to return Go source code and go.mod files (default false).",
+          "type": "boolean"
+        },
+        "artAndAudio": {
+          "description": "ArtAndAudio allows MCP tools to return art and audio assets or metadata files (default false).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentSettings": {
+      "description": "AgentSettings stores per-computer AI agent preferences in editor.yaml (Settings › Agent group). Secrets such as API keys are NEVER stored in this struct or any file; they live exclusively in the OS keychain.",
+      "type": "object",
+      "properties": {
+        "builtInProvider": {
+          "description": "BuiltInProvider names the built-in API connection configured in the system keychain (for example \"Anthropic API\"); never stores an API key.",
+          "type": "string"
+        },
+        "builtInFormat": {
+          "description": "BuiltInFormat selects the built-in endpoint protocol: anthropic or openai.",
+          "type": "string"
+        },
+        "builtInEndpoint": {
+          "description": "BuiltInEndpoint overrides the built-in endpoint. HTTPS is required except for loopback HTTP.",
+          "type": "string"
+        },
+        "builtInModel": {
+          "description": "BuiltInModel and BuiltInFastModel override the default model IDs for the two built-in routes.",
+          "type": "string"
+        },
+        "builtInFastModel": {
+          "description": "BuiltInModel and BuiltInFastModel override the default model IDs for the two built-in routes.",
+          "type": "string"
+        },
+        "builtInCapabilities": {
+          "description": "BuiltInCapabilities maps a built-in model ID to its declared capabilities (images, toolCalls).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/AgentModelCapabilities"
+          }
+        },
+        "routes": {
+          "description": "Routes maps task keys (\"scene_edits\", \"playtest_analysis\", \"problems_fixes\", \"ask_in_place\", \"art_and_sound\") to preferred model labels.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tools": {
+          "description": "Tools overrides per-tool MCP enabled state keyed by tool name (for example \"game_delete_file\": false).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "mcpServers": {
+          "description": "MCPServers configures other MCP servers the agent may use alongside the editor's own server.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentMCPServer"
+          }
+        },
+        "generators": {
+          "description": "Generators configures MCP asset generator servers (version 2) across images, sound, textures, models, animation, and tiles.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/GeneratorServerConfig"
+          }
+        },
+        "weeklyRequestLimit": {
+          "description": "WeeklyRequestLimit sets the weekly agent request budget (0 disables the limit; omitted defaults to 300).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "weeklySpendLimitUSD": {
+          "description": "WeeklySpendLimitUSD sets the weekly estimated spend cap in US dollars (0 or omitted disables the cap).",
+          "type": "number"
+        },
+        "requestSpendLimitUSD": {
+          "description": "RequestSpendLimitUSD sets the estimated spend cap in US dollars for one request (0 or omitted disables the cap).",
+          "type": "number"
+        },
+        "toolCallLimit": {
+          "description": "ToolCallLimit sets the most tool calls one request may make (0 or omitted disables the cap).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "automationDailyRunLimit": {
+          "description": "AutomationDailyRunLimit sets the maximum number of times each automation may run per calendar day (0 or omitted disables the cap).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "privacy": {
+          "description": "Privacy controls WHAT MAY LEAVE THIS COMPUTER across every connected agent.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentPrivacySettings"
+            }
+          ]
+        },
+        "usage": {
+          "description": "Usage stores local usage counters (requests this week, kept review share, and local playtest runs).",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentUsageStats"
+            }
+          ]
+        },
+        "approvedAutomations": {
+          "description": "ApprovedAutomations lists the projects whose automations.yaml the person allowed to run on this computer, one entry per project folder in canonical sorted order. A project's automations stay off until its file's current SHA-256 is listed here, because a cloned or pulled project writes that file.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ApprovedAutomations"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AgentUsageStats": {
+      "description": "AgentUsageStats records per-computer local agent usage metrics persisted in editor.yaml. No prompts, file contents, or secrets are stored here.",
+      "type": "object",
+      "properties": {
+        "weekStart": {
+          "description": "WeekStart is the UTC Monday date (YYYY-MM-DD) for WeeklyRequests, when recorded.",
+          "type": "string"
+        },
+        "weeklyRequests": {
+          "description": "WeeklyRequests is the number of agent requests made during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "reviewedChanges": {
+          "description": "ReviewedChanges is the total number of agent change reviews resolved (kept or reverted).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "keptChanges": {
+          "description": "KeptChanges is the number of reviewed agent changes kept by the person.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "playtestRuns": {
+          "description": "PlaytestRuns is the number of local headless playtest runs recorded on this computer.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "inputTokens": {
+          "description": "InputTokens is the number of uncached model input tokens used during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "cachedInputTokens": {
+          "description": "CachedInputTokens is the number of model input tokens read from the prompt cache during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "outputTokens": {
+          "description": "OutputTokens is the number of model output tokens used during WeekStart's week.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "estimatedCostUSD": {
+          "description": "EstimatedCostUSD is the estimated model spend in US dollars during WeekStart's week.",
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ApprovedAutomations": {
+      "description": "ApprovedAutomations records that the person allowed one project's automations.yaml, exactly as it was when they allowed it, to run on this computer.",
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "Project is the absolute path of the project folder.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA256 is the lowercase hexadecimal SHA-256 of the automations.yaml bytes the person allowed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "GeneratorServerConfig": {
+      "description": "GeneratorServerConfig describes one MCP generator server configured under Settings > Tools.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the generator server (for example \"pixel-gen\" or \"sfx-gen\").",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "description": "Kind declares what kind of assets the generator produces (\"images\", \"sound\", \"textures\", \"models\", \"animation\" or \"tiles\").",
+          "type": "string",
+          "enum": [
+            "images",
+            "sound",
+            "textures",
+            "models",
+            "animation",
+            "tiles"
+          ]
+        },
+        "command": {
+          "description": "Command is the executable launched over stdio MCP transport when connecting from Settings > Tools.",
+          "type": "string"
+        },
+        "args": {
+          "description": "Args are command-line arguments passed to Command.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool": {
+          "description": "Tool optionally names the specific MCP tool to invoke; empty selects the first matching generate tool advertised by the server.",
+          "type": "string"
+        },
+        "statusTool": {
+          "description": "StatusTool optionally names the MCP tool used to poll a remote task returned by Tool.",
+          "type": "string"
+        },
+        "params": {
+          "description": "Params names the generator's wire keys the canonical vocabulary does not cover, as canonical key to wire key (for example aspectRatio to aspect_ratio); a dotted wire key targets a property nested one object deep. A wire key the tool's schema does not declare, and a canonical key outside the vocabulary, are refused when the server connects.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "SnapSettings": {
+      "description": "SnapSettings holds the editor's snapping and 2D grid overlay preferences. They are editor preferences persisted per project in ViewStateFile (.game/editor.yaml), never in scene files.",
+      "type": "object",
+      "properties": {
+        "grid": {
+          "description": "Grid snaps object placement, drags, 2D handles, and 3D translate gizmos to EffectiveGridStep.",
+          "type": "boolean"
+        },
+        "gridSize": {
+          "description": "GridSize is an explicit grid step in world/layer units; 0 means follow the active layer's tilemap tile size (or 8 when it has none).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "pixel": {
+          "description": "Pixel snaps positions to whole points (1-unit increments) when Grid is off.",
+          "type": "boolean"
+        },
+        "rotation": {
+          "description": "Rotation snaps 2D and 3D rotation drags to RotationStepDeg-degree increments.",
+          "type": "boolean"
+        },
+        "rotationStepDeg": {
+          "description": "RotationStepDeg is the rotation snap step in degrees (defaults to 15 when <= 0).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scale": {
+          "description": "Scale snaps 2D and 3D scale drags to ScaleStep increments.",
+          "type": "boolean"
+        },
+        "scaleStep": {
+          "description": "ScaleStep is the scale snap step (defaults to 0.25 when <= 0).",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "showGrid": {
+          "description": "ShowGrid draws a 2D grid overlay at the active snap step in the 2D edit viewport, following View2D.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -389,9 +389,10 @@ claude mcp add game-editor -- go tool game mcp
 | `selection_get` | read | 无 | 打开的场景、当前图层、选中的对象及其 YAML 行（行号与 `scene_read` 一致）、多选时的全部选中对象列表 `selectedIds`、文件浏览器中选中的文件、当前工具和视图模式。选中的对象带有 `edit`（来源和编辑记录位置）以及与 `scene_read` 相同的 `editable` 能力和拒绝原因。编辑前先读取它。结构化结果还包含 `sceneVersion`，即写入工具作为 `baseVersion` 接受的打开场景版本。 |
 | `viewport_image` | read | `scale`（可选，0.25 到 4）、`viewport_overlays`（可选字符串数组） | 视口当前样子的 PNG：通过编辑器视图看到的场景，以及相机框、瓦片网格、选择框与视口叠加层，尺寸为视口的点尺寸乘以 `scale`。省略 `viewport_overlays` 时使用编辑器当前启用的叠加层集合；传入叠加层 ID（`collision_shapes`、`triggers`、`connections`、`patrol_paths`、`navigation`、`camera_bounds`、`labels` 或已启用的插件叠加层 ID）时仅覆盖本次截图，传 `[]` 则不绘制任何叠加层。叠加层文字（如连接箭头上的 `"pulled → open"`）会渲染到 PNG 中；不在内存中的图片会被略去并给出数量。 |
 | `asset_read` | read | `paths`（必填，1 到 12 个相对项目根目录的路径）、`maxEdge`（图片可选，128 到 1024，默认 512）、`start`（单个 WAV 路径可选，单位为秒） | 读取项目中的 PNG、JPEG 或 GIF 图片，合成一张 PNG 联系表返回；也可以读取一个 WAV 文件，返回不超过 15 秒的单声道 16 kHz WAV 预览。图片按行排列在中性灰底的正方形格子中，带标签且只缩小不放大。每个源文件只读取一次，并从该快照计算哈希。路径离开项目、经过符号链接、指向凭据文件或格式不支持时拒绝。“美术与音频文件”不允许离开本机时拒绝调用；“视口画面”开关不影响它。 |
-| `asset_generate` | run | `target`、`prompt`，可选 `generator`、`kind`、`count`、`references` | 请求图像或音效候选项。智能体可以推荐候选项，但只有用户可以将其选入项目。 |
-| `asset_candidates` | read | 可选 `requestId` | 列出生成请求和候选项 ID。 |
-| `asset_vary` | run | `requestId`、`candidateId` | 请求候选项变体。选入项目仍由用户完成。 |
+| `asset_generate` | run | `target`、`prompt`，可选 `generator`、`kind`（`images`、`sound`、`textures`、`models`、`animation`、`tiles`）、`count`、`references` | 向已配置的生成器请求候选项，返回候选项 ID、`brief.yaml` 风格检查结果与缩略图预览。遵守“美术与音频文件”隐私开关；选入项目严格仅限本人操作。 |
+| `asset_candidates` | read | 可选 `requestId` | 列出当前生成请求、候选项 ID、风格检查结果与推荐状态。遵守“美术与音频文件”隐私开关；选入项目仍仅限本人操作。 |
+| `asset_vary` | run | `requestId`、`candidateId` | 请求现有候选项的变体，返回更新后的风格检查与缩略图预览。遵守“美术与音频文件”隐私开关；选入项目仍仅限本人操作。 |
+| `asset_recommend` | edit | `requestId`、`candidateId`、`reason` | 为单个候选项标记推荐徽章与理由并显示在生成资源卡片上。绝不会选用或写入任何文件；选入项目严格仅限本人操作。 |
 | `game_check` | run | 无 | 运行问题面板的检查（使用编辑器组件注册表的 `assetcheck`，以及 `project.Check`，并包含编辑器中打开且未保存的文档），返回其中的可见问题，每条带文件、从 1 开始的行号、列号（可定位时）和消息。 |
 | `game_frame_capture` | read | `max_draws`、`pass`、`include_images`（均可选） | 逐通道与逐绘制调用捕获一帧 3D 渲染，返回每条绘制调用的着色器、材质、管线、混合/深度状态、三角形数、降采样通道目标 PNG 缩略图，以及与 `RenderStats` 字节总计一致的实时 `render3d.Resources()` 列表。传入 `max_draws` 可在第 N 次绘制后停止（"绘制至此处"拖动），传入 `pass` 可只附加指定（从 0 开始）通道的目标图，传入 `include_images` 为 `false` 时省略 PNG 图像内容。 |
 | `problem_propose_fix` | read | `problem`（必填）、`explanation`（必填）、`edit`（必填） | 在克隆场景上校验针对实时问题的修复建议，计算精确的 `-`/`+` YAML 差异，并在编辑器的 Agent 面板展示审查卡片（含应用修复、定位查看、忽略与提问）。绝不自动应用修复或修改任何文件——没有任何 MCP 工具会直接应用修复。 |

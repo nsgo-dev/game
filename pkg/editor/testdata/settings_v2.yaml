@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v2.json
+version: 2
+language: system
+appearance: system
+agent:
+  generators:
+    - name: pixel-gen
+      kind: images
+      command: pixel-gen-mcp
+    - name: pbr-gen
+      kind: textures
+      command: pbr-gen-mcp
+    - name: mesh-gen
+      kind: models
+      command: mesh-gen-mcp
+    - name: anim-gen
+      kind: animation
+      command: anim-gen-mcp
+    - name: tile-gen
+      kind: tiles
+      command: tile-gen-mcp
+    - name: sfx-gen
+      kind: sound
+      command: sfx-gen-mcp

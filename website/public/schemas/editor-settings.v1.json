@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must equal SettingsVersion (1).",
+      "description": "Version is the schema version, from SettingsVersion (1) to SettingsCurrentVersion (2).",
       "type": "integer",
       "const": 1
     },

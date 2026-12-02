@@ -18,9 +18,10 @@ func TestFormatConformance(t *testing.T) {
 
 func TestAssetSourceFormatConformance(t *testing.T) {
 	formattest.Run(t, formattest.Format[*importsettings.AssetSource]{
-		Decode: importsettings.ParseAssetSource,
-		Encode: importsettings.EncodeAssetSource,
-		Files:  []string{"testdata/*.source.yaml"},
-		Doc:    "importsettings#source",
+		Decode:     importsettings.ParseAssetSource,
+		Encode:     importsettings.EncodeAssetSource,
+		Files:      []string{"testdata/*.source.yaml"},
+		MaxVersion: importsettings.AssetSourceCurrentVersion,
+		Doc:        "importsettings#source",
 	})
 }

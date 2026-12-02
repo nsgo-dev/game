@@ -19,15 +19,31 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// SettingsVersion is the YAML schema version of per-user editor settings files.
+// SettingsVersion is the oldest YAML schema version of per-user editor settings files that this package reads and writes (1).
 const SettingsVersion = 1
 
+// SettingsCurrentVersion is the newest YAML schema version of per-user editor settings files (2), adding agent.generators for MCP asset generator servers across images, sound, textures, models, animation, and tiles.
+const SettingsCurrentVersion = 2
+
 // SettingsSchemaURL is where the JSON Schema of version 1 editor settings files is published.
-// EncodeEditorSettings names it in a yaml-language-server comment on the first line so editors and AI tools validate and complete editor settings files as they are written.
+// EncodeEditorSettings names it in a yaml-language-server comment on the first line of version 1 files so editors and AI tools validate and complete editor settings files as they are written.
 const SettingsSchemaURL = "https://nsgo.games/schemas/editor-settings.v1.json"
 
-// SettingsSchemaComment is the first line EncodeEditorSettings writes: a YAML comment pointing a YAML language server at SettingsSchemaURL. ParseEditorSettings ignores it like any other comment.
+// SettingsSchemaComment is the first line EncodeEditorSettings writes for version 1 settings: a YAML comment pointing a YAML language server at SettingsSchemaURL. ParseEditorSettings ignores it like any other comment.
 const SettingsSchemaComment = "# yaml-language-server: $schema=" + SettingsSchemaURL
+
+// SettingsSchemaURLV2 is where the JSON Schema of version 2 editor settings files is published.
+const SettingsSchemaURLV2 = "https://nsgo.games/schemas/editor-settings.v2.json"
+
+// SettingsSchemaCommentV2 is the first line EncodeEditorSettings writes for version 2 settings, pointing a YAML language server at SettingsSchemaURLV2.
+const SettingsSchemaCommentV2 = "# yaml-language-server: $schema=" + SettingsSchemaURLV2
+
+func settingsSchemaComment(version int) string {
+	if version == SettingsCurrentVersion {
+		return SettingsSchemaCommentV2
+	}
+	return SettingsSchemaComment
+}
 
 // Language selects the editor UI language.
 type Language string
@@ -151,7 +167,7 @@ func (n Navigation3D) Valid() bool {
 //
 // ParseEditorSettings decodes it strictly and EncodeEditorSettings writes it back in canonical form, so a file EncodeEditorSettings wrote survives a load and save byte for byte.
 type EditorSettings struct {
-	// Version is the schema version; it must equal SettingsVersion (1).
+	// Version is the schema version, from SettingsVersion (1) to SettingsCurrentVersion (2).
 	Version int `yaml:"version" schema:"required"`
 	// Language selects the editor UI language ("system", "en", or "zh").
 	Language Language `yaml:"language" schema:"required,enum=system|en|zh"`
@@ -242,8 +258,8 @@ func DefaultEditorSettings() EditorSettings {
 }
 
 const (
-	fixEditorSettings      = "write editor settings as version: 1 with language (system, en, or zh) and appearance (system, light, or dark)"
-	fixSettingsVersion     = "set version: 1"
+	fixEditorSettings      = "write editor settings as version: 1 or version: 2 with language (system, en, or zh) and appearance (system, light, or dark)"
+	fixSettingsVersion     = "set version: 1 or version: 2"
 	fixSettingsYAMLRef     = "write values directly without YAML anchors, aliases or merge keys"
 	fixSettingsLanguage    = "set language to system, en, or zh"
 	fixSettingsAppear      = "set appearance to system, light, or dark"
@@ -342,17 +358,17 @@ func checkNoSettingsYAMLReferences(n *yaml.Node) error {
 	return nil
 }
 
-// ValidateEditorSettings checks s against the version 1 editor settings schema.
+// ValidateEditorSettings checks s against its editor settings schema version (SettingsVersion=1 or SettingsCurrentVersion=2).
 func ValidateEditorSettings(s *EditorSettings) error {
 	if s == nil {
 		return errors.New("editor: nil settings")
 	}
-	switch s.Version {
-	case SettingsVersion:
-	case 0:
-		return loaderr.Errorf("version", fixSettingsVersion, "editor: settings is missing version (want %d)", SettingsVersion)
+	switch {
+	case s.Version >= SettingsVersion && s.Version <= SettingsCurrentVersion:
+	case s.Version == 0:
+		return loaderr.Errorf("version", fixSettingsVersion, "editor: settings is missing version (want %d..%d)", SettingsVersion, SettingsCurrentVersion)
 	default:
-		return loaderr.Errorf("version", fixSettingsVersion, "editor: unsupported settings version %d (want %d)", s.Version, SettingsVersion)
+		return loaderr.Errorf("version", fixSettingsVersion, "editor: unsupported settings version %d (want %d..%d)", s.Version, SettingsVersion, SettingsCurrentVersion)
 	}
 	if !s.Language.Valid() {
 		return loaderr.Errorf("language", fixSettingsLanguage, "editor: invalid settings language %q (want system, en, or zh)", s.Language)
@@ -438,10 +454,41 @@ func ValidateEditorSettings(s *EditorSettings) error {
 			seen[id] = struct{}{}
 		}
 	}
-	if err := validateAgentSettings(s.Agent); err != nil {
+	if err := validateAgentSettings(s.Agent, s.Version); err != nil {
 		return err
 	}
 	return nil
+}
+
+// MigrateEditorSettings upgrades a valid version 1 or version 2 EditorSettings document to SettingsCurrentVersion (2), returning a cloned and validated copy.
+func MigrateEditorSettings(s *EditorSettings) (*EditorSettings, error) {
+	if err := ValidateEditorSettings(s); err != nil {
+		return nil, err
+	}
+	cp := *s
+	cp.Version = SettingsCurrentVersion
+	cp.AutoSave = cloneBoolPtr(s.AutoSave)
+	cp.ShowAgentChanges = cloneBoolPtr(s.ShowAgentChanges)
+	if s.Snap != nil {
+		sn := *s.Snap
+		cp.Snap = &sn
+	}
+	if s.ViewportOverlays != nil {
+		ov := slices.Clone(*s.ViewportOverlays)
+		cp.ViewportOverlays = &ov
+	}
+	cp.HiddenOverlayKinds = slices.Clone(s.HiddenOverlayKinds)
+	if s.OverlayLegend != nil {
+		ol := slices.Clone(*s.OverlayLegend)
+		cp.OverlayLegend = &ol
+	}
+	cp.Shortcuts = maps.Clone(s.Shortcuts)
+	cp.SeenTips = slices.Clone(s.SeenTips)
+	cp.Agent = cloneAgentSettings(s.Agent)
+	if err := ValidateEditorSettings(&cp); err != nil {
+		return nil, err
+	}
+	return &cp, nil
 }
 
 func validateTipID(id string) error {
@@ -520,7 +567,7 @@ func EncodeEditorSettings(s *EditorSettings) ([]byte, error) {
 		out.OverlayLegend = &sorted
 	}
 	var buf bytes.Buffer
-	buf.WriteString(SettingsSchemaComment + "\n")
+	buf.WriteString(settingsSchemaComment(out.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&out); err != nil {
@@ -927,6 +974,12 @@ func (e *Editor) ApplySettings(s EditorSettings) error {
 	e.settings = s
 	e.agent.builtInKeyChecked = false
 	e.settingsMu.Unlock()
+	if s.Agent != nil {
+		e.assetGen.mu.Lock()
+		e.assetGen.configured = cloneGeneratorConfigs(s.Agent.Generators)
+		e.assetGen.rev++
+		e.assetGen.mu.Unlock()
+	}
 	if e.BuiltInEndpointIsLoopback() && len(e.agent.clients) == 0 && e.agent.mode != AgentModeNone {
 		if e.agent.mode == "" {
 			e.agent.mode = AgentModeAPIKey

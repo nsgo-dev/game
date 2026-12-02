@@ -16,4 +16,4 @@ Adding an agent Pick tool would make a paid or authored-project write happen wit
 
 ## Consequences
 
-Agents can request and compare image and sound candidates through the same generator sessions as the UI. Texture, model, animation, and tileset generation still require their validators and multi-file Pick work under the broader issue.
+Agents can request and compare candidates through the same generator sessions as the UI. Privacy gating, thumbnails, style-check responses, `asset_recommend`, and the four new generator kinds (`textures`, `models`, `animation`, `tiles`) are completed in `.agents/notes/implemented/feature/2026-12-02-editor-agent-generated-assets-1748.md`.

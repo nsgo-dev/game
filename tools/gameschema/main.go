@@ -208,6 +208,14 @@ func screenV1Field(f reflect.StructField) jsonschema.Field {
 	return jsonschema.YAMLField(f)
 }
 
+// editorSettingsV1Field maps an EditorSettings field as jsonschema.YAMLField does, skipping agent.generators added in version 2.
+func editorSettingsV1Field(f reflect.StructField) jsonschema.Field {
+	if f.Name == "Generators" {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
 // formats lists every format gameschema writes a schema for. A format that gets a typed YAML loader adds its entry here, and a newer version of a format adds a new entry beside earlier ones, since files that name an old schema keep naming it.
 var formats = []format{
 	{url: templatemeta.SchemaURL, title: "NSGo project template manifest (version 1)", typ: reflect.TypeFor[templatemeta.Manifest](), pkg: "tooling/templatemeta", version: templatemeta.Version},
@@ -273,6 +281,13 @@ var formats = []format{
 		typ:     reflect.TypeFor[importsettings.AssetSource](),
 		pkg:     "importsettings",
 		version: importsettings.AssetSourceVersion,
+	},
+	{
+		url:     importsettings.AssetSourceSchemaURLV2,
+		title:   "NSGo game generated asset source (version 2)",
+		typ:     reflect.TypeFor[importsettings.AssetSource](),
+		pkg:     "importsettings",
+		version: importsettings.AssetSourceCurrentVersion,
 	},
 	{
 		url:     voxel.SchemaURL,
@@ -542,11 +557,19 @@ var formats = []format{
 		version: rhythm.BeatMapVersion,
 	},
 	{
-		url:     editor.SettingsSchemaURL,
-		title:   "NSGo game editor settings (version 1)",
+		url:       editor.SettingsSchemaURL,
+		title:     "NSGo game editor settings (version 1)",
+		typ:       reflect.TypeFor[editor.EditorSettings](),
+		pkg:       "editor",
+		version:   editor.SettingsVersion,
+		fieldName: editorSettingsV1Field,
+	},
+	{
+		url:     editor.SettingsSchemaURLV2,
+		title:   "NSGo game editor settings (version 2)",
 		typ:     reflect.TypeFor[editor.EditorSettings](),
 		pkg:     "editor",
-		version: editor.SettingsVersion,
+		version: editor.SettingsCurrentVersion,
 	},
 	{
 		url:     editor.PermissionsSchemaURL,

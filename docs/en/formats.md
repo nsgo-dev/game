@@ -129,7 +129,7 @@ tags: [puzzle, grid]
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Per-user `editor.yaml` under the user config directory (`editor.DefaultSettingsPath`), outside any project | `version: 1` | `editor.ParseEditorSettings`, `editor.EncodeEditorSettings` | [Editor](editor.md#language-and-appearance-settings-921); schema `https://nsgo.games/schemas/editor-settings.v1.json` |
+| Per-user `editor.yaml` under the user config directory (`editor.DefaultSettingsPath`), outside any project | `version: 1` or `version: 2` | `editor.ParseEditorSettings`, `editor.EncodeEditorSettings`, `editor.MigrateEditorSettings` | [Editor](editor.md#language-and-appearance-settings-921); schemas `https://nsgo.games/schemas/editor-settings.v1.json` and `https://nsgo.games/schemas/editor-settings.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v1.json
@@ -187,6 +187,20 @@ agent:
   approvedAutomations:
     - project: /home/you/games/dungeon-run
       sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+```
+
+Version 2 adds `agent.generators` for MCP asset generator servers (`images`, `sound`, `textures`, `models`, `animation`, and `tiles`):
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/editor-settings.v2.json
+version: 2
+language: system
+appearance: system
+agent:
+  generators:
+    - name: mesh-gen
+      kind: models
+      command: mesh-gen-mcp
 ```
 
 <!-- format: editor#agents -->
@@ -440,11 +454,12 @@ An image's `format` is any of `project.TextureFormats` (`rgba8`, `bc1`, `bc3`, `
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<asset>.source.yaml` beside a generated image or sound, such as `slime_frost.png.source.yaml` | `version: 1` | `importsettings.ParseAssetSource`, `importsettings.EncodeAssetSource` | [Editor](editor.md); schema `https://nsgo.games/schemas/source.v1.json` |
+| `<asset>.source.yaml` beside a generated asset, such as `slime_frost.png.source.yaml` | `version: 1` or `version: 2` | `importsettings.ParseAssetSource`, `importsettings.EncodeAssetSource`, `importsettings.MigrateAssetSource` | [Editor](editor.md); schemas `https://nsgo.games/schemas/source.v1.json` and `https://nsgo.games/schemas/source.v2.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://nsgo.games/schemas/source.v1.json
-version: 1
+# yaml-language-server: $schema=https://nsgo.games/schemas/source.v2.json
+version: 2
+kind: animation
 files:
   - slime_frost.png
   - slime_frost.json
@@ -464,7 +479,7 @@ derivedFrom:
   sha256: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 ```
 
-`files` names each generated output once. `sha256` identifies the picked primary asset, while `derivedFrom` identifies the parent candidate bytes when a variation or refinement was made.
+Version 2 validates `kind` against the six generator families (`images`, `sound`, `textures`, `models`, `animation`, `tiles`) and requires `files` entries to be clean, unique project-relative paths; version 1 sidecars remain readable and can be upgraded with `MigrateAssetSource`. `sha256` identifies the picked primary asset, while `derivedFrom` identifies the parent candidate bytes when a variation or refinement was made.
 
 <!-- format: tooling/refs -->
 ### Project index

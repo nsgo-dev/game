@@ -6,16 +6,24 @@
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must equal AssetSourceVersion (1).",
+      "description": "Version is the schema version, from AssetSourceVersion (1) to AssetSourceCurrentVersion (2).",
       "type": "integer",
       "const": 1
     },
     "kind": {
-      "description": "Kind identifies the generated media family. Empty preserves version-1 sidecars.",
-      "type": "string"
+      "description": "Kind identifies the generated media family (\"images\", \"sound\", \"textures\", \"models\", \"animation\", or \"tiles\"). Empty preserves version-1 sidecars.",
+      "type": "string",
+      "enum": [
+        "images",
+        "sound",
+        "textures",
+        "models",
+        "animation",
+        "tiles"
+      ]
     },
     "files": {
-      "description": "Files lists additional generated files covered by this provenance record.",
+      "description": "Files lists the project-relative generated files covered by this provenance record (including secondary files such as normal/roughness maps, material drafts, atlases, or tilesets).",
       "type": "array",
       "items": {
         "type": "string"
