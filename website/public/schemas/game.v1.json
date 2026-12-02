@@ -78,6 +78,13 @@
         }
       ]
     },
+    "visibilityLayers": {
+      "description": "VisibilityLayers maps human-readable visibility layer names (such as \"p1\", \"p2\", or \"minimap\") to bit indices in [0, 31], shared by scene objects, layers, and split-screen viewport cull masks.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/VisibilityLayer"
+      }
+    },
     "autoload": {
       "description": "Autoload lists the scenes and resources loaded at startup; nil loads nothing.",
       "allOf": [
@@ -2472,6 +2479,26 @@
           "items": {
             "$ref": "#/definitions/Modifier"
           }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "VisibilityLayer": {
+      "description": "VisibilityLayer assigns a human-readable visibility layer name (such as \"p1\", \"p2\", or \"minimap\") to a bit index in [0, 31], referenced by scene objects and layers and matched against viewport cull masks.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the visibility layer.",
+          "type": "string"
+        },
+        "bit": {
+          "description": "Bit is the visibility bit index in [0, 31], matching 1 << Bit.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31
         }
       },
       "required": [

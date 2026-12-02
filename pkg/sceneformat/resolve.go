@@ -133,6 +133,7 @@ func (r *sceneResolver) resolve(doc *SceneDoc, path string) (*SceneDoc, error) {
 		VirtualHeight:   doc.VirtualHeight,
 		BackgroundColor: doc.BackgroundColor,
 		AmbientColor:    doc.AmbientColor,
+		Modulate:        doc.Modulate,
 		Camera:          cloneCamera(doc.Camera),
 		Environment:     doc.Environment.Clone(),
 		Tilemaps:        cloneTilemaps(doc.Tilemaps),
@@ -209,6 +210,9 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 	if own.AmbientColor != "" {
 		out.AmbientColor = own.AmbientColor
 	}
+	if own.Modulate != "" {
+		out.Modulate = own.Modulate
+	}
 	if own.Camera != nil {
 		out.Camera = own.Camera
 	}
@@ -263,7 +267,7 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 			out.Layers = append(out.Layers, *l)
 			continue
 		}
-		if l.Space != "" || l.Order != 0 || l.Visible != nil || l.ParallaxX != nil || l.ParallaxY != nil || l.RepeatX || l.RepeatY || l.RepeatWidth != 0 || l.RepeatHeight != 0 || l.Tilemap != nil {
+		if l.Space != "" || l.Order != 0 || l.Visible != nil || l.Tint != "" || l.Opacity != nil || l.ParallaxX != nil || l.ParallaxY != nil || l.AutoscrollX != 0 || l.AutoscrollY != 0 || l.Scale != nil || l.Rotation != 0 || len(l.VisibilityLayers) > 0 || l.RepeatX || l.RepeatY || l.RepeatWidth != 0 || l.RepeatHeight != 0 || l.Tilemap != nil {
 			return nil, fmt.Errorf("sceneformat: layer %q extends the layer of base scene %q and may only add objects; change the layer under layerOverrides", l.Name, doc.Inherits)
 		}
 		out.Layers[li].Objects = append(out.Layers[li].Objects, l.Objects...)
@@ -446,6 +450,27 @@ func validateSceneRefs(doc *SceneDoc) error {
 		if err := validateLayerOverrideParallax(doc.Version, lp, fmt.Sprintf("layerOverrides %q", name), lo); err != nil {
 			return err
 		}
+		var loTint string
+		if lo.Tint != nil {
+			loTint = *lo.Tint
+		}
+		var loAutoX, loAutoY, loRot float32
+		if lo.AutoscrollX != nil {
+			loAutoX = *lo.AutoscrollX
+		}
+		if lo.AutoscrollY != nil {
+			loAutoY = *lo.AutoscrollY
+		}
+		if lo.Rotation != nil {
+			loRot = *lo.Rotation
+		}
+		var loVis []string
+		if lo.VisibilityLayers != nil {
+			loVis = *lo.VisibilityLayers
+		}
+		if err := validateLayerAppearance(lp, fmt.Sprintf("layerOverrides %q", name), loTint, lo.Opacity, loAutoX, loAutoY, lo.Scale, loRot, loVis); err != nil {
+			return err
+		}
 		if lo.Tilemap != nil {
 			if err := validateTilemap(doc.Version, at(lp, "tilemap"), fmt.Sprintf("layerOverrides %q tilemap", name), lo.Tilemap, true, doc.Tilemaps, false); err != nil {
 				return err
@@ -545,6 +570,16 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	setValue(&o.FlipX, ov.FlipX)
 	setValue(&o.FlipY, ov.FlipY)
 	setPointer(&o.Alpha, ov.Alpha)
+	setValue(&o.Modulate, ov.Modulate)
+	setValue(&o.SelfModulate, ov.SelfModulate)
+	setPointer(&o.Visible, ov.Visible)
+	if ov.VisibilityLayers != nil {
+		if len(*ov.VisibilityLayers) == 0 {
+			o.VisibilityLayers = nil
+		} else {
+			o.VisibilityLayers = slices.Clone(*ov.VisibilityLayers)
+		}
+	}
 	setValue(&o.Z, ov.Z)
 	setPointer(&o.Sprite, ov.Sprite)
 	setValue(&o.Material, ov.Material)
@@ -627,8 +662,21 @@ func (lo *LayerOverride) applyTo(l *LayerDoc) {
 	}
 	setValue(&l.Order, lo.Order)
 	setPointer(&l.Visible, lo.Visible)
+	setValue(&l.Tint, lo.Tint)
+	setPointer(&l.Opacity, lo.Opacity)
 	setPointer(&l.ParallaxX, lo.ParallaxX)
 	setPointer(&l.ParallaxY, lo.ParallaxY)
+	setValue(&l.AutoscrollX, lo.AutoscrollX)
+	setValue(&l.AutoscrollY, lo.AutoscrollY)
+	setPointer(&l.Scale, lo.Scale)
+	setValue(&l.Rotation, lo.Rotation)
+	if lo.VisibilityLayers != nil {
+		if len(*lo.VisibilityLayers) == 0 {
+			l.VisibilityLayers = nil
+		} else {
+			l.VisibilityLayers = slices.Clone(*lo.VisibilityLayers)
+		}
+	}
 	setValue(&l.RepeatX, lo.RepeatX)
 	setValue(&l.RepeatY, lo.RepeatY)
 	setValue(&l.RepeatWidth, lo.RepeatWidth)
@@ -709,8 +757,15 @@ func (doc *SceneDoc) Clone() *SceneDoc {
 			c := lo
 			c.Order = clonePtr(lo.Order)
 			c.Visible = clonePtr(lo.Visible)
+			c.Tint = clonePtr(lo.Tint)
+			c.Opacity = clonePtr(lo.Opacity)
 			c.ParallaxX = clonePtr(lo.ParallaxX)
 			c.ParallaxY = clonePtr(lo.ParallaxY)
+			c.AutoscrollX = clonePtr(lo.AutoscrollX)
+			c.AutoscrollY = clonePtr(lo.AutoscrollY)
+			c.Scale = clonePtr(lo.Scale)
+			c.Rotation = clonePtr(lo.Rotation)
+			c.VisibilityLayers = cloneStringSlicePtr(lo.VisibilityLayers)
 			c.RepeatX = clonePtr(lo.RepeatX)
 			c.RepeatY = clonePtr(lo.RepeatY)
 			c.RepeatWidth = clonePtr(lo.RepeatWidth)
@@ -759,6 +814,8 @@ func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out.ScaleY = clonePtr(o.ScaleY)
 	out.ScaleZ = clonePtr(o.ScaleZ)
 	out.Alpha = clonePtr(o.Alpha)
+	out.Visible = clonePtr(o.Visible)
+	out.VisibilityLayers = slices.Clone(o.VisibilityLayers)
 	out.Sprite = clonePtr(o.Sprite)
 	out.Occluder = cloneOccluder(o.Occluder)
 	out.Particles = clonePtr(o.Particles)
@@ -816,6 +873,10 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.FlipX = clonePtr(ov.FlipX)
 		c.FlipY = clonePtr(ov.FlipY)
 		c.Alpha = clonePtr(ov.Alpha)
+		c.Modulate = clonePtr(ov.Modulate)
+		c.SelfModulate = clonePtr(ov.SelfModulate)
+		c.Visible = clonePtr(ov.Visible)
+		c.VisibilityLayers = cloneStringSlicePtr(ov.VisibilityLayers)
 		c.Z = clonePtr(ov.Z)
 		c.Sprite = clonePtr(ov.Sprite)
 		c.Material = clonePtr(ov.Material)
@@ -844,18 +905,34 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 // cloneLayerFields deep copies l's own fields and leaves its objects nil.
 func cloneLayerFields(l *LayerDoc) LayerDoc {
 	return LayerDoc{
-		Name:         l.Name,
-		Space:        l.Space,
-		Order:        l.Order,
-		Visible:      clonePtr(l.Visible),
-		ParallaxX:    clonePtr(l.ParallaxX),
-		ParallaxY:    clonePtr(l.ParallaxY),
-		RepeatX:      l.RepeatX,
-		RepeatY:      l.RepeatY,
-		RepeatWidth:  l.RepeatWidth,
-		RepeatHeight: l.RepeatHeight,
-		Tilemap:      cloneTilemap(l.Tilemap),
+		Name:             l.Name,
+		Space:            l.Space,
+		Order:            l.Order,
+		Visible:          clonePtr(l.Visible),
+		Tint:             l.Tint,
+		Opacity:          clonePtr(l.Opacity),
+		ParallaxX:        clonePtr(l.ParallaxX),
+		ParallaxY:        clonePtr(l.ParallaxY),
+		AutoscrollX:      l.AutoscrollX,
+		AutoscrollY:      l.AutoscrollY,
+		Scale:            clonePtr(l.Scale),
+		Rotation:         l.Rotation,
+		VisibilityLayers: slices.Clone(l.VisibilityLayers),
+		RepeatX:          l.RepeatX,
+		RepeatY:          l.RepeatY,
+		RepeatWidth:      l.RepeatWidth,
+		RepeatHeight:     l.RepeatHeight,
+		Tilemap:          cloneTilemap(l.Tilemap),
 	}
+}
+
+func cloneStringSlicePtr(p *[]string) *[]string {
+	if p == nil {
+		return nil
+	}
+	c := make([]string, len(*p))
+	copy(c, *p)
+	return &c
 }
 
 func cloneCamera(c *CameraDoc) *CameraDoc {

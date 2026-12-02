@@ -47,10 +47,11 @@ import "github.com/nsgo-dev/game/pkg/sceneformat"
 | `virtualWidth`、`virtualHeight` | `float32` | 虚拟视口尺寸（单位为点）。两者必须同时为 `0` 或同时为正数。 |
 | `backgroundColor` | `string` | 可选的 CSS 颜色字符串，由 `core.ParseColor` 解析（如 `"#141824"`）。在绘制各图层前填充 `(0, 0, virtualWidth, virtualHeight)`。 |
 | `ambientColor` | `string` | 可选的 CSS 颜色字符串，由 `core.ParseColor` 解析（如 `"rgba(12, 16, 30, 0.85)"`）。设置场景 2D 光照通道的环境暗场颜色（`lights2d.Scene.Ambient`，两个版本均可用）。 |
+| `modulate` | `string` | 可选的 `#rrggbb` 或 `#rrggbbaa` 十六进制颜色，与场景中每个图层相乘（`BuiltScene.Modulate`）。 |
 | `camera` | 对象 | 可选的默认 2D 相机配置，作用于世界空间图层（`x`、`y`、`zoom`、`rotation`，以及可选的 `bounds`）。 |
 | `environment` | 对象 | 可选的 3D 场景环境（版本 4）：`sky`（`kind` 为 `color`、`gradient` 或 `hdr`，分别配合 `color`、`zenith`/`horizon`/`ground` 或 `hdr` 路径）、`ambientColor`、`ambientIntensity`、`iblIntensity`、`fog`（`mode` 为 `off`、`linear`、`exp`、`exp2`，含 `color`、`start`、`end`、`density`、`maxOpacity` 及高度雾 `heightEnabled`、`heightBase`、`heightFalloff`、`heightDensity`）、`tonemapping`（`none`、`reinhard`、`aces`、`neutral`、`agx`）与 `exposure`。 |
 | `tilemaps` | 映射 | 可选的命名瓦片地图定义，供图层通过 `tilemap.ref` 引用。 |
-| `layerOverrides` | 映射 | 按名称修改继承来的图层：`space`、`order`、`visible`、`tilemap`（版本 2 及以上），以及 `parallaxX`、`parallaxY`、`repeatX`、`repeatY`、`repeatWidth`、`repeatHeight`（版本 3，需要 `inherits`）。 |
+| `layerOverrides` | 映射 | 按名称修改继承来的图层：`space`、`order`、`visible`、`tint`、`opacity`、`autoscrollX`、`autoscrollY`、`scale`、`rotation`、`visibilityLayers`、`tilemap`（版本 2 及以上），以及 `parallaxX`、`parallaxY`、`repeatX`、`repeatY`、`repeatWidth`、`repeatHeight`（版本 3，需要 `inherits`）。 |
 | `overrides` | 映射 | 按 ID 修改继承来的对象（版本 2 及以上，需要 `inherits`）。 |
 | `parameterValues` | 映射 | 传给 `inherits` 所指基础场景声明的参数值（版本 2 及以上，需要 `inherits`）；`Resolve` 会在 `overrides` 之前应用它们。 |
 | `parameters` | 列表 | 可复用场景声明的类型化参数有序列表（`name`、`type`、`default`、可选 `description` 与 `bind: [{object, component?, property?, field}]`）。 |
@@ -116,7 +117,12 @@ layers:
 - `space`：`"world"`（省略时的默认值，受相机变换影响）或 `"screen"`（直接在画布坐标中绘制，忽略相机）
 - `order`：整数绘制顺序（越小越先绘制）
 - `visible`：布尔值，省略时默认为 `true`
+- `tint`：可选的 `#rrggbb` 或 `#rrggbbaa` 十六进制颜色，与该图层中的每个瓦片地图、精灵、骨骼和粒子发射器相乘
+- `opacity`：可选的 `[0, 1]` 图层不透明度乘数（省略时默认为 `1`）
 - `parallaxX`、`parallaxY`（版本 3）：可选的有限视差滚动系数，作用于 `"world"` 图层的相机位置，与 `scene.Layer` 一致；省略时默认为 `1`，`0` 使图层固定不随相机平移，`0.5` 以半速滚动，大于 `1` 用于前景层。继承场景可通过 `layerOverrides` 覆盖。
+- `autoscrollX`、`autoscrollY`：可选的持续滚动速度（单位：图层点/秒），由 `BuiltScene.Update(dt)` 推进，并在启用 `repeatX` / `repeatY` 时按 `repeatWidth` / `repeatHeight` 平滑折返
+- `scale`、`rotation`：可选的图层等比缩放（默认 `1`）和顺时针旋转弧度
+- `visibilityLayers`：可选的具名可见层列表（名称声明在 `game.yaml` 的 `visibilityLayers` 下；空列表表示在所有视口中可见）
 - `repeatX`、`repeatY`（版本 3）：可选布尔值，使 `"world"` 图层按 `repeatWidth` / `repeatHeight` 在相机可见区域内无缝平铺重复（非负图层点数；为 `0` 时依次回退到图层瓦片地图的像素尺寸或场景的虚拟视口尺寸）。继承场景可通过 `layerOverrides` 覆盖。
 - `tilemap`：可选瓦片地图，绘制在本图层所有对象之下
 - `objects`：放置在本图层中的对象列表
@@ -125,7 +131,7 @@ layers:
 
 - `id`（必填，在整个场景内唯一）
 - `name`、`prefab`（可选）
-- 变换：`x`、`y`、`originX`、`originY`、`rotation`（弧度，顺时针）、`scaleX`（默认 `1`）、`scaleY`（默认 `1`）、`flipX`、`flipY`、`alpha`（范围 `[0, 1]`，默认 `1`）、`z`（图层内绘制顺序，越小越先绘制）
+- 变换与外观：`x`、`y`、`originX`、`originY`、`rotation`（弧度，顺时针）、`scaleX`（默认 `1`）、`scaleY`（默认 `1`）、`flipX`、`flipY`、`alpha`（范围 `[0, 1]`，默认 `1`）、`modulate`（`#rrggbb` 或 `#rrggbbaa` 十六进制着色，作用于本对象及所有后代）、`selfModulate`（`#rrggbb` 或 `#rrggbbaa` 十六进制着色，仅作用于本对象自身，不向子对象继承）、`visible`（布尔值，默认 `true`；设为 `false` 会将整棵子树同时从绘制与命中测试中隐藏）、`visibilityLayers`（来自 `game.yaml` 的具名可见层列表；空列表匹配所有视口）、`z`（图层内绘制顺序，越小越先绘制）
 - `sprite`：可选的 `{atlas, frame}`，引用 `sprite.Atlas` 及其中的帧名
 - `particles`：可选的 `{file, atlas}`（版本 2），在对象上放置一个 2D 粒子发射器 YAML 文件（`file` 为从项目根目录起以斜杠分隔的路径；可选 `atlas` 用于解析发射器的 `frameNames`）。`sceneformat.Build` 在解析器实现 `ParticlesResolver` 时由它加载 `file`，否则回退到 `FileResolver` + `particles.UnmarshalConfigYAML`（因此 `FSAssets` 开箱即用），创建 `BuiltObject.Emitter`（并汇总在 `BuiltLayer.Emitters` 中），按对象的复合世界变换定位（`BuiltObject.Sync` 会同步更新），在 `BuiltScene.Update(dt)` 中推进，并在 `BuiltScene.Draw(d)` 中按 Z 顺序与精灵交错绘制
 - `material`：可选，从项目根目录起、以斜杠分隔的共享材质文件路径，例如 `materials/stone.material.yaml`，在构建时通过 `MaterialResolver` 解析（见 [resource](resources.md)）
@@ -140,7 +146,7 @@ layers:
 
 ### 节点树（#484）
 
-对象可以在 `children` 下包含子对象，最多嵌套 `MaxObjectDepth`（64）层。子对象的变换相对于父对象：`x`、`y`、`rotation`、`scaleX`、`scaleY`（3D 中还有 `posZ`、`rotX`、`rotY`、`rotZ`、`scaleZ`）会与所有祖先的变换复合，`alpha` 会与祖先的相乘。`originX`、`originY`、`flipX`、`flipY` 只属于对象自身；`z` 在整个图层内排序（包括子对象），相同时父对象先于其子对象绘制。子对象属于父对象所在的图层，其 ID 与整个场景共用同一命名空间，因此树中任意位置用过的 ID 在其他任何位置都会被拒绝。
+对象可以在 `children` 下包含子对象，最多嵌套 `MaxObjectDepth`（64）层。子对象的变换相对于父对象：`x`、`y`、`rotation`、`scaleX`、`scaleY`（3D 中还有 `posZ`、`rotX`、`rotY`、`rotZ`、`scaleZ`）会与所有祖先的变换复合，`alpha` 与 `modulate` 会与祖先的相乘，而 `visible: false` 会将整棵子树同时从绘制和命中测试（`BuiltScene.HitTest` 与编辑器 `HitTest`）中隐藏。`selfModulate`、`originX`、`originY`、`flipX`、`flipY` 只属于对象自身；`z` 在整个图层内排序（包括子对象），相同时父对象先于其子对象绘制。子对象属于父对象所在的图层，其 ID 与整个场景共用同一命名空间，因此树中任意位置用过的 ID 在其他任何位置都会被拒绝。
 
 ```yaml
 layers:
@@ -164,7 +170,7 @@ layers:
 
 同一棵树可以用三种方式加载：
 
-- `Build` 把每个 `BuiltObject` 与其 `Parent`、`Children` 关联起来，把 `World` 设为复合后的 2D 仿射变换、`WorldAlpha` 设为复合后的透明度，并按世界位置、旋转和缩放绘制每个子对象的精灵。复合变换带有切变（非等比缩放的父对象下有旋转的子对象）的精灵无法作为精灵绘制，`Validate` 会拒绝它，`Parse`、`Encode` 和 `Build` 因此也会拒绝；`CheckObjectTree` 对单棵树做同样的检查以及嵌套层数检查。父对象在某一轴上缩放为零（例如 `scaleX: 0`）不算切变：其子对象的精灵以零缩放绘制。没有精灵的对象则在 `World` 中保留精确矩阵。`BuiltLayer.Objects` 列出图层的顶层对象，`BuiltScene.Objects` 按 ID 索引所有对象，`BuiltScene.InGroup(group)` 按确定性构建顺序返回带有 `group` 的存活对象（稳态零分配，并随 `Instantiate` 与 `Free` 自动同步），`BuiltObject.Find(path)` 按相对斜杠路径（如 `"body/sprite"` 或 `"Body/Sprite"`）查找子节点（依次匹配精确 ID、实例化局部 ID 后缀与显示名称 `name`，并支持 `.` 与 `..`，零堆分配）。修改已构建对象的文档字段后，`BuiltObject.Sync` 会重新复合它及其后代的 `World`、`WorldAlpha` 和精灵，若修改会使精灵产生切变则返回 false。
+- `Build` 把每个 `BuiltObject` 与其 `Parent`、`Children` 关联起来，把 `World` 设为复合后的 2D 仿射变换、`WorldAlpha` 设为复合后的透明度、`WorldModulate` 设为复合后的 RGBA 着色（包含自身 `selfModulate`，但只向子对象传递 `modulate`）、`WorldVisible` 设为继承后的可见状态，并按它们绘制每个可见的精灵、骨骼和粒子发射器。复合变换带有切变（非等比缩放的父对象下有旋转的子对象）的精灵无法作为精灵绘制，`Validate` 会拒绝它，`Parse`、`Encode` 和 `Build` 因此也会拒绝；`CheckObjectTree` 对单棵树做同样的检查以及嵌套层数检查。父对象在某一轴上缩放为零（例如 `scaleX: 0`）不算切变：其子对象的精灵以零缩放绘制。没有精灵的对象则在 `World` 中保留精确矩阵。`BuiltLayer.Objects` 列出图层的顶层对象，`BuiltScene.Objects` 按 ID 索引所有对象，`BuiltScene.InGroup(group)` 按确定性构建顺序返回带有 `group` 的存活对象（稳态零分配，并随 `Instantiate` 与 `Free` 自动同步），`BuiltObject.Find(path)` 按相对斜杠路径（如 `"body/sprite"` 或 `"Body/Sprite"`）查找子节点（依次匹配精确 ID、实例化局部 ID 后缀与显示名称 `name`，并支持 `.` 与 `..`，零堆分配）。修改已构建对象的文档字段后，`BuiltObject.Sync` 会重新复合它及其后代的 `World`、`WorldAlpha`、`WorldModulate` 和 `WorldVisible` 并更新精灵、骨骼与粒子发射器，若修改会使精灵产生切变则返回 false。macOS 实机截图（图层着色与对象 `modulate`/`selfModulate`）：[染色前](../screenshots/scene-modulate/before.png)、[染色后](../screenshots/scene-modulate/after.png)。
 - `SpawnEntities(doc, world)` 为每个对象在 `entities.World` 中生成一个实体，按对象的嵌套关系在其 `Hierarchy2D` 中设置父子关系，并写入对象的局部 `Transform2D`、记录对象 ID 及所在图层的 `ObjectRef` 组件，以及在对象声明了 `groups` 时附加 `entities.Groups` 组件（自动同步到 `World` 的分组索引供 `InGroup`/`FirstInGroup` 查询）。隐藏图层的顶层对象生成时即为隐藏，因此其整棵子树在世界中不可见。通过 `SpawnEntitiesWith(doc, world, SpawnOptions{Components: reg})` 传入注册表时，会在生成前校验并解析所有组件默认值，并对每个实体调用对应组件类型的 `ComponentType.Spawn` 工厂（出错时回滚已创建的实体）。
 - `BuildNodes3D(doc, scene.Root())` 构建 `scene3d` 节点树：每个图层一个分组节点（带有图层的可见性），每个对象一个以其 ID 命名的节点，`UserData` 指向对应的 `ObjectDoc`，并将 `groups` 中的每一项通过 `AddTag` 写入节点标签（可直接用 `FindByTag` 查找）。`ObjectLocalTransform3D` 给出每个节点的局部变换；`rotX`、`rotY`、`rotZ` 按此顺序绕固定轴旋转，与编辑器 3D 视口使用的顺序相同。
 - `scenemodel.Build(doc, scene.Root(), assets)` 构建同样的节点树，并把每个对象 `mesh`、`model` 或 `gridMap` 的几何体和材质挂到它的节点上，用几何体设置节点的 `LocalBounds`，可直接交给 `render3d.Queue`（[scenemodel](scenemodel.md)）。

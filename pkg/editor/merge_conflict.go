@@ -1961,17 +1961,29 @@ func mergeCloneTilemapDoc(t *sceneformat.TilemapDoc) *sceneformat.TilemapDoc {
 }
 
 func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOverride {
+	var visLayers *[]string
+	if lo.VisibilityLayers != nil {
+		vl := slices.Clone(*lo.VisibilityLayers)
+		visLayers = &vl
+	}
 	return sceneformat.LayerOverride{
-		Space:        lo.Space,
-		Order:        clonePtr(lo.Order),
-		Visible:      cloneBoolPtr(lo.Visible),
-		ParallaxX:    cloneFloat32Ptr(lo.ParallaxX),
-		ParallaxY:    cloneFloat32Ptr(lo.ParallaxY),
-		RepeatX:      cloneBoolPtr(lo.RepeatX),
-		RepeatY:      cloneBoolPtr(lo.RepeatY),
-		RepeatWidth:  cloneFloat32Ptr(lo.RepeatWidth),
-		RepeatHeight: cloneFloat32Ptr(lo.RepeatHeight),
-		Tilemap:      mergeCloneTilemapDoc(lo.Tilemap),
+		Space:            lo.Space,
+		Order:            clonePtr(lo.Order),
+		Visible:          cloneBoolPtr(lo.Visible),
+		Tint:             clonePtr(lo.Tint),
+		Opacity:          cloneFloat32Ptr(lo.Opacity),
+		ParallaxX:        cloneFloat32Ptr(lo.ParallaxX),
+		ParallaxY:        cloneFloat32Ptr(lo.ParallaxY),
+		AutoscrollX:      cloneFloat32Ptr(lo.AutoscrollX),
+		AutoscrollY:      cloneFloat32Ptr(lo.AutoscrollY),
+		Scale:            cloneFloat32Ptr(lo.Scale),
+		Rotation:         cloneFloat32Ptr(lo.Rotation),
+		VisibilityLayers: visLayers,
+		RepeatX:          cloneBoolPtr(lo.RepeatX),
+		RepeatY:          cloneBoolPtr(lo.RepeatY),
+		RepeatWidth:      cloneFloat32Ptr(lo.RepeatWidth),
+		RepeatHeight:     cloneFloat32Ptr(lo.RepeatHeight),
+		Tilemap:          mergeCloneTilemapDoc(lo.Tilemap),
 	}
 }
 

@@ -664,8 +664,9 @@ func (f *File) LoadAutoloads(fsys fs.FS) (*Loaded, error) {
 			return nil, fmt.Errorf("project: autoload scene %q: %w", s.Name, err)
 		}
 		doc, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{
-			File:          s.Path,
-			PhysicsLayers: f.PhysicsLayerTable(),
+			File:             s.Path,
+			PhysicsLayers:    f.PhysicsLayerTable(),
+			VisibilityLayers: f.VisibilityLayerTable(),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("project: autoload scene %q (%s): %w", s.Name, s.Path, err)

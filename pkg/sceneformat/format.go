@@ -95,6 +95,8 @@ type SceneDoc struct {
 	BackgroundColor string `yaml:"backgroundColor,omitempty"`
 	// AmbientColor is an optional CSS color string parsed with core.ParseColor (for example "rgba(12, 16, 30, 0.85)" or "#0c101ed8") that sets the 2D lighting ambient darkness tint (lights2d.Scene.Ambient). Both versions accept it.
 	AmbientColor string `yaml:"ambientColor,omitempty"`
+	// Modulate is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying every layer of the scene; empty leaves the scene untinted.
+	Modulate string `yaml:"modulate,omitempty"`
 	// Camera holds the default camera transform for world-space layers. Nil leaves world space untransformed.
 	Camera *CameraDoc `yaml:"camera,omitempty"`
 	// Environment holds 3D sky, ambient/IBL lighting, fog, tone mapping and exposure settings. Version 4.
@@ -141,10 +143,24 @@ type LayerOverride struct {
 	Order *int `yaml:"order,omitempty"`
 	// Visible replaces the layer's visibility when set.
 	Visible *bool `yaml:"visible,omitempty"`
+	// Tint replaces the layer's hex tint color ("#rrggbb" or "#rrggbbaa") when set; "" clears it.
+	Tint *string `yaml:"tint,omitempty"`
+	// Opacity replaces the layer's opacity in [0, 1] when set.
+	Opacity *float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
 	// ParallaxX replaces the layer's horizontal parallax scroll factor when set. Version 3.
 	ParallaxX *float32 `yaml:"parallaxX,omitempty"`
 	// ParallaxY replaces the layer's vertical parallax scroll factor when set. Version 3.
 	ParallaxY *float32 `yaml:"parallaxY,omitempty"`
+	// AutoscrollX replaces the layer's horizontal autoscroll speed in layer points per second when set.
+	AutoscrollX *float32 `yaml:"autoscrollX,omitempty"`
+	// AutoscrollY replaces the layer's vertical autoscroll speed in layer points per second when set.
+	AutoscrollY *float32 `yaml:"autoscrollY,omitempty"`
+	// Scale replaces the layer's uniform scale factor when set.
+	Scale *float32 `yaml:"scale,omitempty"`
+	// Rotation replaces the layer's clockwise rotation in radians when set.
+	Rotation *float32 `yaml:"rotation,omitempty"`
+	// VisibilityLayers replaces the layer's named visibility layers (from game.yaml) when set; an empty slice clears them to all viewports.
+	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
 	// RepeatX replaces whether a world-space layer tiles horizontally across the camera's visible region when set. Version 3.
 	RepeatX *bool `yaml:"repeatX,omitempty"`
 	// RepeatY replaces whether a world-space layer tiles vertically across the camera's visible region when set. Version 3.
@@ -198,10 +214,24 @@ type LayerDoc struct {
 	Order int `yaml:"order,omitempty"`
 	// Visible controls whether the layer draws; nil defaults to true.
 	Visible *bool `yaml:"visible,omitempty"`
+	// Tint is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying every item in this layer; empty leaves the layer untinted.
+	Tint string `yaml:"tint,omitempty"`
+	// Opacity multiplies the opacity of every item in this layer, in [0, 1]; nil defaults to 1.
+	Opacity *float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
 	// ParallaxX scales how fast a world-space layer scrolls horizontally relative to the camera; nil defaults to 1. Zero pins the layer horizontally against camera translation, 0.5 scrolls at half speed, and values above 1 scroll faster for foreground layers. Version 3.
 	ParallaxX *float32 `yaml:"parallaxX,omitempty"`
 	// ParallaxY scales how fast a world-space layer scrolls vertically relative to the camera; nil defaults to 1. Zero pins the layer vertically against camera translation, 0.5 scrolls at half speed, and values above 1 scroll faster for foreground layers. Version 3.
 	ParallaxY *float32 `yaml:"parallaxY,omitempty"`
+	// AutoscrollX scrolls the layer horizontally in layer points per second during Update; wraps with RepeatWidth when RepeatX is true.
+	AutoscrollX float32 `yaml:"autoscrollX,omitempty"`
+	// AutoscrollY scrolls the layer vertically in layer points per second during Update; wraps with RepeatHeight when RepeatY is true.
+	AutoscrollY float32 `yaml:"autoscrollY,omitempty"`
+	// Scale uniformly scales the layer about its origin; nil defaults to 1.
+	Scale *float32 `yaml:"scale,omitempty"`
+	// Rotation turns the layer clockwise in radians about its origin.
+	Rotation float32 `yaml:"rotation,omitempty"`
+	// VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.
+	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
 	// RepeatX tiles a world-space layer horizontally across the camera's visible region using RepeatWidth (or, when RepeatWidth is 0, the layer's tilemap pixel width or the scene's virtualWidth). Version 3.
 	RepeatX bool `yaml:"repeatX,omitempty"`
 	// RepeatY tiles a world-space layer vertically across the camera's visible region using RepeatHeight (or, when RepeatHeight is 0, the layer's tilemap pixel height or the scene's virtualHeight). Version 3.
@@ -243,6 +273,22 @@ func (l *LayerDoc) EffectiveParallaxY() float32 {
 		return 1
 	}
 	return *l.ParallaxY
+}
+
+// EffectiveOpacity returns Opacity, defaulting to 1 when nil.
+func (l *LayerDoc) EffectiveOpacity() float32 {
+	if l == nil || l.Opacity == nil {
+		return 1
+	}
+	return *l.Opacity
+}
+
+// EffectiveScale returns Scale, defaulting to 1 when nil.
+func (l *LayerDoc) EffectiveScale() float32 {
+	if l == nil || l.Scale == nil {
+		return 1
+	}
+	return *l.Scale
 }
 
 // TilemapDoc describes a tilemap in one of three modes: a reference to a named top-level tilemap (Ref), an external Tiled or LDtk map (Source), or an inline grid. An inline grid is either a single grid of atlas frame numbers (Tileset and Data) or, in version 2, a layered grid that places the tiles of a YAML tileset (TilesetFile and TileLayers).
@@ -642,6 +688,14 @@ type ObjectDoc struct {
 	FlipY bool `yaml:"flipY,omitempty"`
 	// Alpha is the object's opacity in [0, 1]; nil defaults to 1.
 	Alpha *float32 `yaml:"alpha,omitempty" schema:"minimum=0,maximum=1"`
+	// Modulate is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying this object and its children; empty defaults to opaque white.
+	Modulate string `yaml:"modulate,omitempty"`
+	// SelfModulate is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying only this object's own drawables (not inherited by children); empty defaults to opaque white.
+	SelfModulate string `yaml:"selfModulate,omitempty"`
+	// Visible controls whether this object and its entire subtree are drawn and hit-tested; nil defaults to true.
+	Visible *bool `yaml:"visible,omitempty"`
+	// VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.
+	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
 	// Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.
 	Z int `yaml:"z,omitempty"`
 	// Sprite optionally binds the object to a frame in a sprite.Atlas.
@@ -744,6 +798,14 @@ type ObjectOverride struct {
 	FlipY *bool `yaml:"flipY,omitempty"`
 	// Alpha replaces the object's opacity, in [0, 1].
 	Alpha *float32 `yaml:"alpha,omitempty" schema:"minimum=0,maximum=1"`
+	// Modulate replaces the object's modulate hex color ("#rrggbb" or "#rrggbbaa"); "" clears it.
+	Modulate *string `yaml:"modulate,omitempty"`
+	// SelfModulate replaces the object's self-modulate hex color ("#rrggbb" or "#rrggbbaa"); "" clears it.
+	SelfModulate *string `yaml:"selfModulate,omitempty"`
+	// Visible replaces whether the object and its subtree are visible.
+	Visible *bool `yaml:"visible,omitempty"`
+	// VisibilityLayers replaces the object's named visibility layers (from game.yaml); an empty slice clears them to all viewports.
+	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
 	// Z replaces the object's draw order within its layer.
 	Z *int `yaml:"z,omitempty"`
 	// Sprite replaces the atlas frame the object draws.
@@ -824,6 +886,11 @@ func (o *ObjectDoc) EffectiveAlpha() float32 {
 		return 1
 	}
 	return *o.Alpha
+}
+
+// IsVisible reports whether the object is visible, defaulting to true when Visible is nil.
+func (o *ObjectDoc) IsVisible() bool {
+	return o == nil || o.Visible == nil || *o.Visible
 }
 
 // SpriteRef identifies one frame inside a named sprite.Atlas.
@@ -982,11 +1049,13 @@ type ParseOptions struct {
 	Components *ComponentRegistry
 	// PhysicsLayers, when non-nil, validates every named collision layer and mask in built-in physics components (collider2d, trigger2d, collider3d, trigger3d) against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
 	PhysicsLayers *PhysicsLayerTable
+	// VisibilityLayers, when non-nil, validates every named visibility layer in layers, layerOverrides, objects, and overrides against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
+	VisibilityLayers *VisibilityLayerTable
 }
 
 // ParseWith is Parse with a source name for errors and an optional component registry. Defaults of unset component fields are not written into the document, so saving it again changes nothing; read them with ComponentRegistry.Resolve.
 func ParseWith(data []byte, opts ParseOptions) (*SceneDoc, error) {
-	doc, err := parse(data, opts.Components, opts.PhysicsLayers)
+	doc, err := parse(data, opts.Components, opts.PhysicsLayers, opts.VisibilityLayers)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {
@@ -1063,7 +1132,7 @@ func fieldPath(data []byte, steps []string) string {
 	return loaderr.Path(parts...)
 }
 
-func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable) (*SceneDoc, error) {
+func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable, visLayers *VisibilityLayerTable) (*SceneDoc, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, fmt.Errorf("sceneformat: empty scene document")
 	}
@@ -1123,6 +1192,17 @@ func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable) (*Sce
 			return nil, err
 		}
 		if err := ValidatePhysicsLayers(&doc, layers); err != nil {
+			return nil, err
+		}
+	}
+	if visLayers != nil {
+		if err := loadRoot(); err != nil {
+			return nil, err
+		}
+		if err := checkVisibilityLayerNodes(&root, &doc, visLayers); err != nil {
+			return nil, err
+		}
+		if err := ValidateVisibilityLayers(&doc, visLayers); err != nil {
 			return nil, err
 		}
 	}
@@ -1287,6 +1367,11 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 			return fieldErr([]string{"ambientColor"}, "sceneformat: ambientColor %q: %w", doc.AmbientColor, err)
 		}
 	}
+	if doc.Modulate != "" {
+		if _, err := parseHexColor(doc.Modulate); err != nil {
+			return fieldErr([]string{"modulate"}, "sceneformat: modulate %w", err)
+		}
+	}
 	if doc.Camera != nil {
 		if err := validateCamera(doc.Camera); err != nil {
 			return err
@@ -1324,6 +1409,9 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 			return fieldErr(at(lp, "space"), "sceneformat: layer %q has invalid space %q (want %q or %q)", l.Name, l.Space, SpaceWorld, SpaceScreen)
 		}
 		if err := validateLayerParallax(doc.Version, lp, fmt.Sprintf("layer %q", l.Name), l.ParallaxX, l.ParallaxY, l.RepeatX, l.RepeatY, l.RepeatWidth, l.RepeatHeight); err != nil {
+			return err
+		}
+		if err := validateLayerAppearance(lp, fmt.Sprintf("layer %q", l.Name), l.Tint, l.Opacity, l.AutoscrollX, l.AutoscrollY, l.Scale, l.Rotation, l.VisibilityLayers); err != nil {
 			return err
 		}
 		if l.Tilemap != nil {
@@ -1670,6 +1758,21 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 	if o.Alpha != nil {
 		if !isFinite(*o.Alpha) || *o.Alpha < 0 || *o.Alpha > 1 {
 			return fieldErr(at(path, "alpha"), "sceneformat: %s alpha %v must be in [0, 1]", where, *o.Alpha)
+		}
+	}
+	if o.Modulate != "" {
+		if _, err := parseHexColor(o.Modulate); err != nil {
+			return fieldErr(at(path, "modulate"), "sceneformat: %s modulate %w", where, err)
+		}
+	}
+	if o.SelfModulate != "" {
+		if _, err := parseHexColor(o.SelfModulate); err != nil {
+			return fieldErr(at(path, "selfModulate"), "sceneformat: %s selfModulate %w", where, err)
+		}
+	}
+	if len(o.VisibilityLayers) > 0 {
+		if err := validateVisibilityLayerSlice(at(path, "visibilityLayers"), where, o.VisibilityLayers); err != nil {
+			return err
 		}
 	}
 	if o.Sprite != nil {
@@ -2138,6 +2241,36 @@ func validateLayerParallax(version int, path []string, where string, px, py *flo
 	}
 	if !isFinite(repeatH) || repeatH < 0 {
 		return fieldErr(at(path, "repeatHeight"), "sceneformat: %s repeatHeight %v must be finite and non-negative", where, repeatH)
+	}
+	return nil
+}
+
+// validateLayerAppearance checks the tint, opacity, autoscroll, scale, rotation, and visibilityLayers fields on a layer or layerOverride at path.
+func validateLayerAppearance(path []string, where, tint string, opacity *float32, autoX, autoY float32, scale *float32, rotation float32, visLayers []string) error {
+	if tint != "" {
+		if _, err := parseHexColor(tint); err != nil {
+			return fieldErr(at(path, "tint"), "sceneformat: %s tint %w", where, err)
+		}
+	}
+	if opacity != nil && (!isFinite(*opacity) || *opacity < 0 || *opacity > 1) {
+		return fieldErr(at(path, "opacity"), "sceneformat: %s opacity %v must be in [0, 1]", where, *opacity)
+	}
+	if !isFinite(autoX) {
+		return fieldErr(at(path, "autoscrollX"), "sceneformat: %s has non-finite autoscrollX", where)
+	}
+	if !isFinite(autoY) {
+		return fieldErr(at(path, "autoscrollY"), "sceneformat: %s has non-finite autoscrollY", where)
+	}
+	if scale != nil && !isFinite(*scale) {
+		return fieldErr(at(path, "scale"), "sceneformat: %s has non-finite scale", where)
+	}
+	if !isFinite(rotation) {
+		return fieldErr(at(path, "rotation"), "sceneformat: %s has non-finite rotation", where)
+	}
+	if len(visLayers) > 0 {
+		if err := validateVisibilityLayerSlice(at(path, "visibilityLayers"), where, visLayers); err != nil {
+			return err
+		}
 	}
 	return nil
 }

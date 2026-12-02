@@ -103,7 +103,7 @@ func SpawnEntitiesWith(doc *SceneDoc, w *entities.World, opts SpawnOptions) (map
 				Rotation: o.Rotation,
 				ScaleX:   o.EffectiveScaleX(),
 				ScaleY:   o.EffectiveScaleY(),
-				Hidden:   hidden && parent == nil,
+				Hidden:   (hidden && parent == nil) || !o.IsVisible(),
 			})
 			refs.Set(e, ObjectRef{ID: o.ID, Layer: l.Name})
 			if len(o.Groups) > 0 {
@@ -219,6 +219,7 @@ func BuildNodes3D(doc *SceneDoc, parent *scene3d.Node) (*Nodes3D, error) {
 		WalkObjects(l.Objects, func(o, po *ObjectDoc) bool {
 			n := scene3d.NewNode(o.ID)
 			n.Local = ObjectLocalTransform3D(o)
+			n.Visible = o.IsVisible()
 			n.UserData = o
 			for _, g := range canonicalGroupList(o.Groups) {
 				n.AddTag(g)

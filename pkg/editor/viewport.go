@@ -174,7 +174,7 @@ func (e *Editor) HitTest(canvasX, canvasY float32) string {
 		var walk func(objs []*sceneformat.BuiltObject)
 		walk = func(objs []*sceneformat.BuiltObject) {
 			for _, bo := range objs {
-				if e.hidden[bo.ID] || e.locked[bo.ID] {
+				if e.hidden[bo.ID] || e.locked[bo.ID] || !bo.WorldVisible {
 					continue
 				}
 				if hitTestBuiltObject(bo, lx, ly) {
@@ -628,7 +628,7 @@ func (e *Editor) drawNonSpriteMarkers2D(d *core.Drawing, scene *sceneformat.Buil
 				if bo == nil || bo.Doc == nil {
 					continue
 				}
-				h := hidden || e.hidden[bo.ID]
+				h := hidden || e.hidden[bo.ID] || !bo.WorldVisible
 				if !h && bo.Sprite == nil && bo.Skeleton == nil && bo.Emitter == nil && bo.Doc.Light == nil {
 					pos := bo.World.TransformPoint(math2d.Vec2{})
 					cp := m.TransformPoint(pos)
@@ -813,7 +813,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 			var walk func(objs []*sceneformat.BuiltObject, hidden bool)
 			walk = func(objs []*sceneformat.BuiltObject, hidden bool) {
 				for _, bo := range objs {
-					h := hidden || e.hidden[bo.ID]
+					h := hidden || e.hidden[bo.ID] || !bo.WorldVisible
 					if h && bo.Sprite != nil {
 						restore = append(restore, faded{bo: bo, alpha: bo.Sprite.Alpha})
 						bo.Sprite.Alpha = 0
@@ -868,12 +868,21 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 			m := e.layerAffineFor(layer.Space, layer.ParallaxX, layer.ParallaxY)
 			d.Save()
 			applyAffine(d, m)
+			if layer.OffsetX != 0 || layer.OffsetY != 0 {
+				d.Translate(layer.OffsetX, layer.OffsetY)
+			}
+			if layer.Rotation != 0 {
+				d.Rotate(layer.Rotation)
+			}
+			if layer.Scale != 0 && layer.Scale != 1 {
+				d.Scale(layer.Scale, layer.Scale)
+			}
 			if layer.Space == sceneformat.SpaceWorld && (layer.RepeatX || layer.RepeatY) {
 				minCol, maxCol, minRow, maxRow, rx, ry := layer.RepeatTileRanges(
-					v.X*layer.ParallaxX, v.Y*layer.ParallaxY, cw, ch, v.Zoom, v.Rotation,
+					v.X*layer.ParallaxX-layer.OffsetX, v.Y*layer.ParallaxY-layer.OffsetY, cw, ch, v.Zoom, v.Rotation,
 				)
 				if !rx && !ry {
-					drawBuiltLayer(d, layer)
+					scene.DrawLayer(d, layer, nil)
 				} else {
 					for row := minRow; row <= maxRow; row++ {
 						var ty float32
@@ -889,7 +898,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 								d.Save()
 								d.Translate(tx, ty)
 							}
-							drawBuiltLayer(d, layer)
+							scene.DrawLayer(d, layer, nil)
 							if tx != 0 || ty != 0 {
 								d.Restore()
 							}
@@ -897,7 +906,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 					}
 				}
 			} else {
-				drawBuiltLayer(d, layer)
+				scene.DrawLayer(d, layer, nil)
 			}
 			d.Restore()
 		}

@@ -115,6 +115,9 @@ type Emitter struct {
 	Seed uint64
 	// Z sets the sprite Z order used when drawing this emitter's particles.
 	Z int
+	// Tint multiplies every drawn particle's sRGB and alpha channels (on top of ColorCurve and AlphaCurve), as sprite.Sprite.Tint does.
+	// The zero value and opaque white leave particles untinted; any other tint with alpha 0 draws nothing.
+	Tint core.Color
 	// Collision configures optional particle collision detection and response against a Collider.
 	Collision CollisionConfig
 	// Trail, when non-nil, automatically attaches a 2D ribbon trail to each emitted particle.
@@ -527,8 +530,18 @@ func (e *Emitter) Draw(d *core.Drawing) {
 	if d == nil {
 		return
 	}
+	const opaqueWhite = core.Color(0xffffffff)
+	tinted := e.Tint != 0 && e.Tint != opaqueWhite
+	if tinted && e.Tint&0xff == 0 {
+		return
+	}
+	tintAlpha := float32(1)
+	if tinted {
+		tintAlpha = float32(e.Tint&0xff) / 255
+	}
 
 	if len(e.fadingTrails) > 0 || len(e.particleTrails) > 0 {
+		trailStart := len(d.Ops)
 		localTrail := e.Space == SpaceLocal
 		if localTrail && e.hasAnchoredTrails() {
 			drawLocalTrail := func(tr *Trail) {
@@ -573,6 +586,15 @@ func (e *Emitter) Draw(d *core.Drawing) {
 			}
 			if localTrail {
 				d.Restore()
+			}
+		}
+		if tinted {
+			for i := trailStart; i < len(d.Ops); i++ {
+				op := &d.Ops[i]
+				switch op.Kind {
+				case core.DrawFillColor, core.DrawStrokeColor:
+					op.Color = multiplyColorRGBA(op.Color, e.Tint)
+				}
 			}
 		}
 	}
@@ -620,6 +642,12 @@ func (e *Emitter) Draw(d *core.Drawing) {
 					sy = ay + p.Y
 				}
 			}
+			alpha := p.Alpha
+			tint := p.Color | 0xff
+			if tinted {
+				alpha *= tintAlpha
+				tint = multiplyColorRGB(tint, e.Tint)
+			}
 			e.sprites[i] = sprite.Sprite{
 				Frame:    p.Frame,
 				X:        sx,
@@ -629,9 +657,9 @@ func (e *Emitter) Draw(d *core.Drawing) {
 				Rotation: srot,
 				ScaleX:   p.Size,
 				ScaleY:   p.Size,
-				Alpha:    p.Alpha,
-				// The color's alpha is already in p.Alpha, so the tint takes only its RGB.
-				Tint: p.Color | 0xff,
+				Alpha:    alpha,
+				// The color's alpha is already in p.Alpha (and tintAlpha), so the tint takes only its RGB.
+				Tint: tint,
 				Z:    e.Z,
 			}
 			e.batch.Sprites[i] = &e.sprites[i]
@@ -643,9 +671,32 @@ func (e *Emitter) Draw(d *core.Drawing) {
 
 	for _, ch := range e.children {
 		if ch != nil {
-			e.drawChild(d, ch)
+			if tinted {
+				prev := ch.Tint
+				if prev == 0 {
+					ch.Tint = e.Tint
+				} else {
+					ch.Tint = multiplyColorRGBA(prev, e.Tint)
+				}
+				e.drawChild(d, ch)
+				ch.Tint = prev
+			} else {
+				e.drawChild(d, ch)
+			}
 		}
 	}
+}
+
+func multiplyColorRGB(a, b core.Color) core.Color {
+	ar, ag, ab := uint32(a>>24&0xff), uint32(a>>16&0xff), uint32(a>>8&0xff)
+	br, bg, bb := uint32(b>>24&0xff), uint32(b>>16&0xff), uint32(b>>8&0xff)
+	return core.Color(((ar*br+127)/255)<<24 | ((ag*bg+127)/255)<<16 | ((ab*bb+127)/255)<<8 | 0xff)
+}
+
+func multiplyColorRGBA(a, b core.Color) core.Color {
+	ar, ag, ab, aa := uint32(a>>24&0xff), uint32(a>>16&0xff), uint32(a>>8&0xff), uint32(a&0xff)
+	br, bg, bb, ba := uint32(b>>24&0xff), uint32(b>>16&0xff), uint32(b>>8&0xff), uint32(b&0xff)
+	return core.Color(((ar*br+127)/255)<<24 | ((ag*bg+127)/255)<<16 | ((ab*bb+127)/255)<<8 | (aa*ba+127)/255)
 }
 
 // Count returns the number of currently live particles in this emitter (excluding child sub-emitters).

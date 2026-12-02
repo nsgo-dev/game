@@ -361,6 +361,8 @@ type checker struct {
 	actionsByRoot map[string]map[string]bool
 	// audioByRoot caches declared audio concurrency groups from game.yaml per project root.
 	audioByRoot map[string]*soundProjectAudio
+	// visLayersByRoot caches declared visibility layer tables from game.yaml per project root.
+	visLayersByRoot map[string]*sceneformat.VisibilityLayerTable
 	// varsByRoot caches declared flow variables per project root for validating dialogue scripts.
 	varsByRoot map[string]*projectVars
 	// tagsByRoot caches declared gameplay tag registries per project root for validating tags across YAML formats.

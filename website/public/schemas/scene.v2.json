@@ -46,6 +46,10 @@
       "description": "AmbientColor is an optional CSS color string parsed with core.ParseColor (for example \"rgba(12, 16, 30, 0.85)\" or \"#0c101ed8\") that sets the 2D lighting ambient darkness tint (lights2d.Scene.Ambient). Both versions accept it.",
       "type": "string"
     },
+    "modulate": {
+      "description": "Modulate is an optional hex color (\"#rrggbb\" or \"#rrggbbaa\") multiplying every layer of the scene; empty leaves the scene untinted.",
+      "type": "string"
+    },
     "camera": {
       "description": "Camera holds the default camera transform for world-space layers. Nil leaves world space untransformed.",
       "allOf": [
@@ -705,6 +709,47 @@
           "description": "Visible controls whether the layer draws; nil defaults to true.",
           "type": "boolean"
         },
+        "tint": {
+          "description": "Tint is an optional hex color (\"#rrggbb\" or \"#rrggbbaa\") multiplying every item in this layer; empty leaves the layer untinted.",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "Opacity multiplies the opacity of every item in this layer, in [0, 1]; nil defaults to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "autoscrollX": {
+          "description": "AutoscrollX scrolls the layer horizontally in layer points per second during Update; wraps with RepeatWidth when RepeatX is true.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "autoscrollY": {
+          "description": "AutoscrollY scrolls the layer vertically in layer points per second during Update; wraps with RepeatHeight when RepeatY is true.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scale": {
+          "description": "Scale uniformly scales the layer about its origin; nil defaults to 1.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation turns the layer clockwise in radians about its origin.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "visibilityLayers": {
+          "description": "VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "tilemap": {
           "description": "Tilemap optionally attaches a tilemap (by Ref, external Source, or inline grid) drawn beneath Objects.",
           "allOf": [
@@ -747,6 +792,47 @@
         "visible": {
           "description": "Visible replaces the layer's visibility when set.",
           "type": "boolean"
+        },
+        "tint": {
+          "description": "Tint replaces the layer's hex tint color (\"#rrggbb\" or \"#rrggbbaa\") when set; \"\" clears it.",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "Opacity replaces the layer's opacity in [0, 1] when set.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "autoscrollX": {
+          "description": "AutoscrollX replaces the layer's horizontal autoscroll speed in layer points per second when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "autoscrollY": {
+          "description": "AutoscrollY replaces the layer's vertical autoscroll speed in layer points per second when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "scale": {
+          "description": "Scale replaces the layer's uniform scale factor when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "rotation": {
+          "description": "Rotation replaces the layer's clockwise rotation in radians when set.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "visibilityLayers": {
+          "description": "VisibilityLayers replaces the layer's named visibility layers (from game.yaml) when set; an empty slice clears them to all viewports.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "tilemap": {
           "description": "Tilemap replaces the layer's tilemap when set.",
@@ -1170,6 +1256,25 @@
           "minimum": 0,
           "maximum": 1
         },
+        "modulate": {
+          "description": "Modulate is an optional hex color (\"#rrggbb\" or \"#rrggbbaa\") multiplying this object and its children; empty defaults to opaque white.",
+          "type": "string"
+        },
+        "selfModulate": {
+          "description": "SelfModulate is an optional hex color (\"#rrggbb\" or \"#rrggbbaa\") multiplying only this object's own drawables (not inherited by children); empty defaults to opaque white.",
+          "type": "string"
+        },
+        "visible": {
+          "description": "Visible controls whether this object and its entire subtree are drawn and hit-tested; nil defaults to true.",
+          "type": "boolean"
+        },
+        "visibilityLayers": {
+          "description": "VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "z": {
           "description": "Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.",
           "type": "integer",
@@ -1567,6 +1672,25 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "modulate": {
+          "description": "Modulate replaces the object's modulate hex color (\"#rrggbb\" or \"#rrggbbaa\"); \"\" clears it.",
+          "type": "string"
+        },
+        "selfModulate": {
+          "description": "SelfModulate replaces the object's self-modulate hex color (\"#rrggbb\" or \"#rrggbbaa\"); \"\" clears it.",
+          "type": "string"
+        },
+        "visible": {
+          "description": "Visible replaces whether the object and its subtree are visible.",
+          "type": "boolean"
+        },
+        "visibilityLayers": {
+          "description": "VisibilityLayers replaces the object's named visibility layers (from game.yaml); an empty slice clears them to all viewports.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "z": {
           "description": "Z replaces the object's draw order within its layer.",

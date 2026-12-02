@@ -75,9 +75,9 @@ Every file authored by a human or coding agent is plain-text YAML:
 
 | File / pattern | Package | Purpose |
 | --- | --- | --- |
-| `game.yaml` | `project` | Project name/ID, window, virtual resolution, input map, audio buses, autoloads, asset targets, export presets, navigation bake settings and agent types (`version: 1`) |
+| `game.yaml` | `project` | Project name/ID, window, virtual resolution, input map, audio buses, autoloads, visibility layers, asset targets, export presets, navigation bake settings and agent types (`version: 1`) |
 | `<asset>.import.yaml` | `importsettings` | Per-asset texture filter, slicing, audio settings and license/author credits (`version: 1`) |
-| `*.scene.yaml` | `sceneformat` | Scenes and prefabs (`version: 1`); version 2 adds scene instancing and inheritance, glTF models, particle emitters, layered tilemaps and LDtk levels; version 3 adds parallax and repeating layers and tilemap offsets; version 4 (current) adds 3D lights, cameras, reflection probes, light probe grids and scene environment settings |
+| `*.scene.yaml` | `sceneformat` | Scenes and prefabs (`version: 1`); version 2 adds scene instancing and inheritance, glTF models, particle emitters, layered tilemaps and LDtk levels; version 3 adds parallax and repeating layers and tilemap offsets; version 4 (current) adds 3D lights, cameras, reflection probes, light probe grids, scene environment settings, scene/object color modulate and `selfModulate`, per-object `visible`, layer `tint`/`opacity`/`scale`/`rotation`/`autoscrollX`/`autoscrollY`, and named `visibilityLayers` |
 | `*.navmesh.yaml`, named by a scene's `navMesh` | `navbake3d` | Baked 3D navigation meshes, one per agent type, written by `game navmesh` (`version: 1`) |
 | `*.tileset.yaml` | `tilemap` | Tilesets: grid image or atlas frames, per-tile properties, collision flags and shapes, animations and terrains, placed by scenes' layered tilemaps (`version: 1`) |
 | `<name>.<type>.yaml`, such as `stone.material.yaml` | `resource` | Shared resources; `type` is `material`, `curve`, `gradient`, `animation`, `theme`, `busLayout` or `physicsMaterial` (`version: 1`) |

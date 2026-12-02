@@ -47,6 +47,9 @@ type projectFiles struct {
 	// ldtkLoaded caches LDtkOptions read from game.yaml until Refresh.
 	ldtkLoaded bool
 	ldtkOpts   tilemap.LDtkOptions
+	// visLoaded caches the visibility layer table read from game.yaml until Refresh.
+	visLoaded bool
+	visLayers *sceneformat.VisibilityLayerTable
 }
 
 // loadedAtlas is an atlas file's load result.
@@ -80,6 +83,7 @@ func (r *Resolver) Refresh() {
 	defer f.mu.Unlock()
 	f.listed, f.atlasPaths, f.listErr = false, nil, nil
 	f.ldtkLoaded, f.ldtkOpts = false, tilemap.LDtkOptions{}
+	f.visLoaded, f.visLayers = false, nil
 	clear(f.atlases)
 	f.materials = resource.NewLibrary(f.fsys)
 }
@@ -231,6 +235,21 @@ func (r *Resolver) LDtkOptions() tilemap.LDtkOptions {
 		IntGridFlags:      maps.Clone(f.ldtkOpts.IntGridFlags),
 		IntGridValueFlags: maps.Clone(f.ldtkOpts.IntGridValueFlags),
 	}
+}
+
+// VisibilityLayers returns the sceneformat.VisibilityLayerTable derived from game.yaml's visibilityLayers section, if present,
+// implementing sceneformat.VisibilityLayerResolver so scenes resolve named visibility layers into 32-bit bitmasks automatically.
+func (r *Resolver) VisibilityLayers() *sceneformat.VisibilityLayerTable {
+	f := r.files
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.visLoaded {
+		f.visLoaded = true
+		if pf, err := ReadFS(f.fsys); err == nil && pf != nil {
+			f.visLayers = pf.VisibilityLayerTable()
+		}
+	}
+	return f.visLayers
 }
 
 // list returns the project's atlas files, walking it on first use. f.mu is held.

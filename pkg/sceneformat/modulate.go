@@ -1,0 +1,908 @@
+package sceneformat
+
+import (
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/sprite"
+	"github.com/nsgo-dev/game/pkg/tilemap"
+	"github.com/nsgo-dev/nsgo/core"
+	"go.yaml.in/yaml/v3"
+)
+
+const opaqueWhite = core.Color(0xffffffff)
+
+// StringSlice returns a pointer to a cloned string slice for optional override fields such as ObjectOverride.VisibilityLayers and LayerOverride.VisibilityLayers.
+// Calling StringSlice() with no arguments returns a non-nil pointer to an empty slice, which clears an inherited layer list when applied.
+func StringSlice(v ...string) *[]string {
+	out := make([]string, len(v))
+	copy(out, v)
+	return &out
+}
+
+// parseHexColor parses a strict "#rrggbb" or "#rrggbbaa" hex color string into a core.Color.
+func parseHexColor(s string) (core.Color, error) {
+	if len(s) != 7 && len(s) != 9 || s[0] != '#' {
+		return 0, fmt.Errorf("color %q must be #rrggbb or #rrggbbaa", s)
+	}
+	var vals [4]byte
+	vals[3] = 0xff
+	pairs := (len(s) - 1) / 2
+	for i := range pairs {
+		hi, ok1 := hexNibble(s[1+i*2])
+		lo, ok2 := hexNibble(s[2+i*2])
+		if !ok1 || !ok2 {
+			return 0, fmt.Errorf("color %q must be #rrggbb or #rrggbbaa", s)
+		}
+		vals[i] = hi<<4 | lo
+	}
+	return core.Color(uint32(vals[0])<<24 | uint32(vals[1])<<16 | uint32(vals[2])<<8 | uint32(vals[3])), nil
+}
+
+func hexNibble(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+func parseColorOrWhite(s string) core.Color {
+	if s == "" {
+		return opaqueWhite
+	}
+	c, err := parseHexColor(s)
+	if err != nil {
+		return opaqueWhite
+	}
+	return c
+}
+
+func multiplyColor(a, b core.Color) core.Color {
+	if a == opaqueWhite {
+		return b
+	}
+	if b == opaqueWhite {
+		return a
+	}
+	ar, ag, ab, aa := uint32(a>>24&0xff), uint32(a>>16&0xff), uint32(a>>8&0xff), uint32(a&0xff)
+	br, bg, bb, ba := uint32(b>>24&0xff), uint32(b>>16&0xff), uint32(b>>8&0xff), uint32(b&0xff)
+	return core.Color(((ar*br+127)/255)<<24 | ((ag*bg+127)/255)<<16 | ((ab*bb+127)/255)<<8 | (aa*ba+127)/255)
+}
+
+func visibilityMatches(mask, cullMask uint32) bool {
+	return cullMask == 0 || mask == 0 || (mask&cullMask) != 0
+}
+
+// VisibilityLayerDef assigns a human-readable visibility layer name to a bit index in [0, 31].
+type VisibilityLayerDef struct {
+	Name string
+	Bit  int
+}
+
+// VisibilityLayerTable resolves human-readable visibility layer names (such as "p1", "p2", or "minimap")
+// to 32-bit visibility bitmasks matched against viewport cull masks.
+type VisibilityLayerTable struct {
+	bits  map[string]uint
+	names []string
+}
+
+// NewVisibilityLayerTable builds a validated visibility layer table from defs.
+// It refuses empty/whitespace names, duplicate names, bits outside [0, 31], and duplicate bit indices.
+func NewVisibilityLayerTable(defs []VisibilityLayerDef) (*VisibilityLayerTable, error) {
+	bits := make(map[string]uint, len(defs))
+	usedBits := make(map[int]string, len(defs))
+	names := make([]string, 0, len(defs))
+	for i, d := range defs {
+		if strings.TrimSpace(d.Name) == "" || strings.TrimSpace(d.Name) != d.Name {
+			return nil, fmt.Errorf("sceneformat: visibility layer %d has invalid name %q", i, d.Name)
+		}
+		if _, dup := bits[d.Name]; dup {
+			return nil, fmt.Errorf("sceneformat: duplicate visibility layer %q", d.Name)
+		}
+		if d.Bit < 0 || d.Bit > 31 {
+			return nil, fmt.Errorf("sceneformat: visibility layer %q bit %d must be in [0, 31]", d.Name, d.Bit)
+		}
+		if prev, dup := usedBits[d.Bit]; dup {
+			return nil, fmt.Errorf("sceneformat: visibility layer %q reuses bit %d (already assigned to %q)", d.Name, d.Bit, prev)
+		}
+		bits[d.Name] = uint(d.Bit)
+		usedBits[d.Bit] = d.Name
+		names = append(names, d.Name)
+	}
+	slices.Sort(names)
+	return &VisibilityLayerTable{bits: bits, names: names}, nil
+}
+
+// MustVisibilityLayerTable is NewVisibilityLayerTable for tests and setup code; it panics on error.
+func MustVisibilityLayerTable(defs []VisibilityLayerDef) *VisibilityLayerTable {
+	t, err := NewVisibilityLayerTable(defs)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// Bit returns the bit index in [0, 31] assigned to name and whether name is declared.
+func (t *VisibilityLayerTable) Bit(name string) (uint, bool) {
+	if t == nil {
+		return 0, false
+	}
+	b, ok := t.bits[name]
+	return b, ok
+}
+
+// Names returns all declared visibility layer names in ascending order.
+func (t *VisibilityLayerTable) Names() []string {
+	if t == nil {
+		return nil
+	}
+	return slices.Clone(t.names)
+}
+
+func (t *VisibilityLayerTable) expectedList() string {
+	if t == nil || len(t.names) == 0 {
+		return "a layer declared under visibilityLayers in game.yaml"
+	}
+	return "one of " + strings.Join(t.names, ", ")
+}
+
+// Mask resolves names into a 32-bit visibility bitmask. Empty names returns 0 (visible in all viewports).
+func (t *VisibilityLayerTable) Mask(names ...string) (uint32, error) {
+	var mask uint32
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		bit, ok := t.Bit(n)
+		if !ok {
+			return 0, fmt.Errorf("unknown visibility layer %q (expected %s)", n, t.expectedList())
+		}
+		mask |= uint32(1) << bit
+	}
+	return mask, nil
+}
+
+// VisibilityLayerResolver may optionally be implemented by an AssetResolver to resolve named visibility layers
+// (LayerDoc.VisibilityLayers, ObjectDoc.VisibilityLayers) into 32-bit bitmasks when Build builds a BuiltScene.
+type VisibilityLayerResolver interface {
+	VisibilityLayers() *VisibilityLayerTable
+}
+
+const fixVisibilityLayer = "check the visibility layer name spelling or declare it under visibilityLayers in game.yaml"
+
+func unknownVisibilityLayerErr(line, col int, field, where, layerName string, layers *VisibilityLayerTable) *loaderr.Error {
+	return &loaderr.Error{
+		Line:     line,
+		Column:   col,
+		Field:    field,
+		Problem:  fmt.Sprintf("sceneformat: %s: unknown visibility layer %q", where, layerName),
+		Expected: layers.expectedList(),
+		Fix:      fixVisibilityLayer,
+	}
+}
+
+func validateVisibilityLayerSlice(path []string, where string, names []string) error {
+	if len(names) > 32 {
+		return fieldErr(path, "sceneformat: %s has %d visibilityLayers, at most 32 allowed", where, len(names))
+	}
+	seen := make(map[string]struct{}, len(names))
+	for i, name := range names {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
+			return fieldErr(at(path, strconv.Itoa(i)), "sceneformat: %s visibilityLayers[%d] %q must be a non-empty name without surrounding whitespace", where, i, name)
+		}
+		if _, dup := seen[name]; dup {
+			return fieldErr(at(path, strconv.Itoa(i)), "sceneformat: %s has duplicate visibility layer %q", where, name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}
+
+// ValidateVisibilityLayers checks every named visibility layer in doc (layers, layerOverrides, objects, and overrides)
+// against layers. Unknown or misspelled layer names return a *loaderr.Error naming the field path.
+// Prefer ParseWith with ParseOptions.VisibilityLayers when loading files so errors also carry exact 1-based line and column numbers.
+func ValidateVisibilityLayers(doc *SceneDoc, layers *VisibilityLayerTable) error {
+	if doc == nil || layers == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(doc.LayerOverrides)) {
+		lo := doc.LayerOverrides[name]
+		if lo.VisibilityLayers != nil {
+			for i, vn := range *lo.VisibilityLayers {
+				if _, ok := layers.Bit(vn); !ok {
+					return unknownVisibilityLayerErr(0, 0, loaderr.Path("layerOverrides", name, "visibilityLayers", i), fmt.Sprintf("layerOverrides %q", name), vn, layers)
+				}
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(doc.Overrides)) {
+		ov := doc.Overrides[id]
+		if ov.VisibilityLayers != nil {
+			for i, vn := range *ov.VisibilityLayers {
+				if _, ok := layers.Bit(vn); !ok {
+					return unknownVisibilityLayerErr(0, 0, loaderr.Path("overrides", id, "visibilityLayers", i), fmt.Sprintf("overrides %q", id), vn, layers)
+				}
+			}
+		}
+	}
+	for li := range doc.Layers {
+		l := &doc.Layers[li]
+		for i, vn := range l.VisibilityLayers {
+			if _, ok := layers.Bit(vn); !ok {
+				return unknownVisibilityLayerErr(0, 0, loaderr.Path("layers", li, "visibilityLayers", i), fmt.Sprintf("layer %q", l.Name), vn, layers)
+			}
+		}
+		if err := validateObjectsVisibilityLayers(l.Name, l.Objects, loaderr.Path("layers", li, "objects"), layers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateObjectsVisibilityLayers(layer string, objs []ObjectDoc, base string, layers *VisibilityLayerTable) error {
+	for oi := range objs {
+		o := &objs[oi]
+		op := loaderr.Join(base, oi)
+		where := fmt.Sprintf("layer %q object %q", layer, o.ID)
+		for i, vn := range o.VisibilityLayers {
+			if _, ok := layers.Bit(vn); !ok {
+				return unknownVisibilityLayerErr(0, 0, loaderr.Join(op, "visibilityLayers", i), where, vn, layers)
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(o.Overrides)) {
+			ov := o.Overrides[id]
+			if ov.VisibilityLayers != nil {
+				for i, vn := range *ov.VisibilityLayers {
+					if _, ok := layers.Bit(vn); !ok {
+						return unknownVisibilityLayerErr(0, 0, loaderr.Join(op, "overrides", id, "visibilityLayers", i), fmt.Sprintf("%s overrides %q", where, id), vn, layers)
+					}
+				}
+			}
+		}
+		if err := validateObjectsVisibilityLayers(layer, o.Children, loaderr.Join(op, "children"), layers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkVisibilityLayerNodes(root *yaml.Node, doc *SceneDoc, layers *VisibilityLayerTable) error {
+	m := resolveAlias(root)
+	if m != nil && m.Kind == yaml.DocumentNode && len(m.Content) > 0 {
+		m = resolveAlias(m.Content[0])
+	}
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	if loNode := mappingValue(m, "layerOverrides"); loNode != nil {
+		lm := resolveAlias(loNode)
+		if lm != nil && lm.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(lm.Content); i += 2 {
+				name := lm.Content[i].Value
+				lo, ok := doc.LayerOverrides[name]
+				if !ok || lo.VisibilityLayers == nil {
+					continue
+				}
+				if err := checkVisSeqNode(mappingValue(resolveAlias(lm.Content[i+1]), "visibilityLayers"), *lo.VisibilityLayers, loaderr.Path("layerOverrides", name, "visibilityLayers"), fmt.Sprintf("layerOverrides %q", name), layers); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if ovsNode := mappingValue(m, "overrides"); ovsNode != nil {
+		if err := checkOverridesVisNodes(ovsNode, doc.Overrides, "overrides", "overrides", layers); err != nil {
+			return err
+		}
+	}
+	if layersNode := mappingValue(m, "layers"); layersNode != nil {
+		ls := resolveAlias(layersNode)
+		if ls != nil && ls.Kind == yaml.SequenceNode {
+			for li := 0; li < len(ls.Content) && li < len(doc.Layers); li++ {
+				l := &doc.Layers[li]
+				ln := resolveAlias(ls.Content[li])
+				if len(l.VisibilityLayers) > 0 {
+					if err := checkVisSeqNode(mappingValue(ln, "visibilityLayers"), l.VisibilityLayers, loaderr.Path("layers", li, "visibilityLayers"), fmt.Sprintf("layer %q", l.Name), layers); err != nil {
+						return err
+					}
+				}
+				if objsNode := mappingValue(ln, "objects"); objsNode != nil {
+					if err := checkObjectsVisNodes(objsNode, l.Name, l.Objects, loaderr.Path("layers", li, "objects"), layers); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkOverridesVisNodes(ovsNode *yaml.Node, ovs map[string]ObjectOverride, wherePrefix, base string, layers *VisibilityLayerTable) error {
+	om := resolveAlias(ovsNode)
+	if om == nil || om.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(om.Content); i += 2 {
+		id := om.Content[i].Value
+		ov, ok := ovs[id]
+		if !ok || ov.VisibilityLayers == nil {
+			continue
+		}
+		if err := checkVisSeqNode(mappingValue(resolveAlias(om.Content[i+1]), "visibilityLayers"), *ov.VisibilityLayers, loaderr.Join(base, id, "visibilityLayers"), fmt.Sprintf("%s %q", wherePrefix, id), layers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkObjectsVisNodes(seq *yaml.Node, layer string, objs []ObjectDoc, base string, layers *VisibilityLayerTable) error {
+	s := resolveAlias(seq)
+	if s == nil || s.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for oi := 0; oi < len(s.Content) && oi < len(objs); oi++ {
+		o := &objs[oi]
+		on := resolveAlias(s.Content[oi])
+		op := loaderr.Join(base, oi)
+		where := fmt.Sprintf("layer %q object %q", layer, o.ID)
+		if len(o.VisibilityLayers) > 0 {
+			if err := checkVisSeqNode(mappingValue(on, "visibilityLayers"), o.VisibilityLayers, loaderr.Join(op, "visibilityLayers"), where, layers); err != nil {
+				return err
+			}
+		}
+		if ovsNode := mappingValue(on, "overrides"); ovsNode != nil {
+			if err := checkOverridesVisNodes(ovsNode, o.Overrides, where+" overrides", loaderr.Join(op, "overrides"), layers); err != nil {
+				return err
+			}
+		}
+		if kidsNode := mappingValue(on, "children"); kidsNode != nil {
+			if err := checkObjectsVisNodes(kidsNode, layer, o.Children, loaderr.Join(op, "children"), layers); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkVisSeqNode(seqNode *yaml.Node, names []string, fieldBase, where string, layers *VisibilityLayerTable) error {
+	sn := resolveAlias(seqNode)
+	for i, name := range names {
+		if _, ok := layers.Bit(name); ok {
+			continue
+		}
+		var line, col int
+		if sn != nil && sn.Kind == yaml.SequenceNode && i < len(sn.Content) {
+			line, col = sn.Content[i].Line, sn.Content[i].Column
+		} else if sn != nil {
+			line, col = sn.Line, sn.Column
+		}
+		return unknownVisibilityLayerErr(line, col, loaderr.Join(fieldBase, i), where, name, layers)
+	}
+	return nil
+}
+
+// Step advances the built layer's OffsetX and OffsetY by AutoscrollX and AutoscrollY over dt.
+// When RepeatX (or RepeatY) is enabled with a positive finite RepeatWidth (or RepeatHeight),
+// the scrolled offset wraps cleanly into [0, period). Non-positive dt and non-finite speeds or offsets are ignored.
+func (l *BuiltLayer) Step(dt time.Duration) {
+	if l == nil || dt <= 0 {
+		return
+	}
+	sec := dt.Seconds()
+	if l.AutoscrollX != 0 && isFinite(l.AutoscrollX) && isFinite(l.OffsetX) {
+		next := float64(l.OffsetX) + float64(l.AutoscrollX)*sec
+		if isFinite64(next) {
+			if l.RepeatX && isFinite(l.RepeatWidth) && l.RepeatWidth > 0 {
+				l.OffsetX = wrapScrollOffset(next, float64(l.RepeatWidth))
+			} else if isFinite(float32(next)) {
+				l.OffsetX = float32(next)
+			}
+		}
+	}
+	if l.AutoscrollY != 0 && isFinite(l.AutoscrollY) && isFinite(l.OffsetY) {
+		next := float64(l.OffsetY) + float64(l.AutoscrollY)*sec
+		if isFinite64(next) {
+			if l.RepeatY && isFinite(l.RepeatHeight) && l.RepeatHeight > 0 {
+				l.OffsetY = wrapScrollOffset(next, float64(l.RepeatHeight))
+			} else if isFinite(float32(next)) {
+				l.OffsetY = float32(next)
+			}
+		}
+	}
+}
+
+func wrapScrollOffset(v, period float64) float32 {
+	w := math.Mod(v, period)
+	if w < 0 {
+		w += period
+	}
+	out := float32(w)
+	if out >= float32(period) || out < 0 {
+		out = 0
+	}
+	return out
+}
+
+func clamp01f32(v float32) float32 {
+	if !isFinite(v) || v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v
+}
+
+func combineSceneLayerModulate(sceneMod, layerTint core.Color, layerOpacity float32) (tintRGB core.Color, alpha float32, tinted bool, hidden bool) {
+	if !isFinite(layerOpacity) {
+		return 0, 0, false, true
+	}
+	alpha = clamp01f32(layerOpacity)
+	if alpha <= 0 {
+		return 0, 0, false, true
+	}
+	c := opaqueWhite
+	if sceneMod != 0 {
+		if sceneMod&0xff == 0 {
+			return 0, 0, false, true
+		}
+		c = multiplyColor(c, sceneMod)
+	}
+	if layerTint != 0 {
+		if layerTint&0xff == 0 {
+			return 0, 0, false, true
+		}
+		c = multiplyColor(c, layerTint)
+	}
+	alpha *= float32(c&0xff) / 255
+	if alpha <= 0 {
+		return 0, 0, false, true
+	}
+	rgb := c | 0xff
+	return rgb, alpha, rgb != opaqueWhite, false
+}
+
+// EffectiveScale returns l.Scale, defaulting to 1 when l is nil or unset on a hand-built layer without Doc.
+func (l *BuiltLayer) effectiveScale() float32 {
+	if l == nil {
+		return 1
+	}
+	if l.Scale == 0 && (l.Doc == nil || l.Doc.Scale == nil) {
+		return 1
+	}
+	return l.Scale
+}
+
+// EffectiveOpacity returns l.Opacity, defaulting to 1 when l is nil or unset on a hand-built layer without Doc.
+func (l *BuiltLayer) effectiveOpacity() float32 {
+	if l == nil {
+		return 1
+	}
+	if l.Opacity == 0 && (l.Doc == nil || l.Doc.Opacity == nil) {
+		return 1
+	}
+	return l.Opacity
+}
+
+func (l *BuiltLayer) drawWithModulate(d *core.Drawing, view *tilemap.Camera, sceneMod core.Color, cullMask uint32) {
+	if l == nil || d == nil {
+		return
+	}
+	tintRGB, alpha, tinted, hidden := combineSceneLayerModulate(sceneMod, l.Tint, l.effectiveOpacity())
+	if hidden {
+		return
+	}
+	modActive := tinted || alpha < 1
+
+	// Suppress objects culled by cullMask for this draw call.
+	type savedSprite struct {
+		sp    *sprite.Sprite
+		alpha float32
+		tint  core.Color
+	}
+	var savedSprites []savedSprite
+	if cullMask != 0 {
+		var walk func(objs []*BuiltObject)
+		walk = func(objs []*BuiltObject) {
+			for _, bo := range objs {
+				if bo == nil {
+					continue
+				}
+				if bo.Sprite != nil && !visibilityMatches(bo.VisibilityLayers, cullMask) {
+					savedSprites = append(savedSprites, savedSprite{sp: bo.Sprite, alpha: bo.Sprite.Alpha, tint: bo.Sprite.Tint})
+					bo.Sprite.Alpha = 0
+				}
+				walk(bo.Children)
+			}
+		}
+		walk(l.Objects)
+		defer func() {
+			for i := len(savedSprites) - 1; i >= 0; i-- {
+				s := savedSprites[i]
+				s.sp.Alpha = s.alpha
+				s.sp.Tint = s.tint
+			}
+		}()
+	}
+
+	if !modActive {
+		if l.Tilemap != nil {
+			l.Tilemap.Draw(d)
+		}
+		if l.Map != nil {
+			l.Map.Draw(d, view)
+		}
+		l.drawObjectsWithCull(d, cullMask, 0, 1, false)
+		return
+	}
+
+	// Modulate tilemap batch if present.
+	if l.Tilemap != nil {
+		drawBatchWithModulate(l.Tilemap, d, tintRGB, alpha, tinted)
+	}
+	// Modulate layered/external tilemap if present.
+	if l.Map != nil {
+		drawTilemapWithModulate(l.Map, d, view, tintRGB, alpha, tinted)
+	}
+	l.drawObjectsWithCull(d, cullMask, tintRGB, alpha, tinted)
+}
+
+func (l *BuiltLayer) drawObjectsWithCull(d *core.Drawing, cullMask uint32, tintRGB core.Color, alpha float32, tinted bool) {
+	modActive := tinted || alpha < 1
+	drawBatch := func(b *sprite.Batch) {
+		if !modActive {
+			b.Draw(d)
+			return
+		}
+		drawBatchWithModulate(b, d, tintRGB, alpha, tinted)
+	}
+	drawEmitter := func(bo *BuiltObject) {
+		if bo == nil || bo.Emitter == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+			return
+		}
+		if !modActive {
+			bo.Emitter.Draw(d)
+			return
+		}
+		prev := bo.Emitter.Tint
+		eff := prev
+		if eff == 0 {
+			eff = opaqueWhite
+		}
+		aByte := uint32(math.Round(float64(clamp01f32(alpha) * 255)))
+		modColor := core.Color(uint32(tintRGB&0xffffff00) | aByte)
+		combined := multiplyColor(eff, modColor)
+		if combined&0xff == 0 {
+			return
+		}
+		bo.Emitter.Tint = combined
+		bo.Emitter.Draw(d)
+		bo.Emitter.Tint = prev
+	}
+	drawSkeleton := func(bo *BuiltObject) {
+		if bo == nil || bo.Skeleton == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+			return
+		}
+		if !modActive {
+			bo.Skeleton.Draw(d)
+			return
+		}
+		prevAlpha, prevTint := bo.Skeleton.Alpha, bo.Skeleton.Tint
+		bo.Skeleton.Alpha *= alpha
+		if tinted {
+			if bo.Skeleton.Tint == 0 {
+				bo.Skeleton.Tint = tintRGB
+			} else {
+				bo.Skeleton.Tint = multiplyColor(bo.Skeleton.Tint, tintRGB)
+			}
+		}
+		bo.Skeleton.Draw(d)
+		bo.Skeleton.Alpha = prevAlpha
+		bo.Skeleton.Tint = prevTint
+	}
+
+	drawEffect := func(bo *BuiltObject) {
+		if bo == nil || bo.Effect == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+			return
+		}
+		bo.Effect.Draw(d)
+	}
+	drawPoly := func(bo *BuiltObject) {
+		if bo == nil || bo.Polygon == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+			return
+		}
+		drawMesh2DObject(d, bo, bo.Polygon.Draw)
+	}
+	drawLine := func(bo *BuiltObject) {
+		if bo == nil || bo.Line == nil || !bo.WorldVisible || !visibilityMatches(bo.VisibilityLayers, cullMask) {
+			return
+		}
+		drawMesh2DObject(d, bo, bo.Line.Draw)
+	}
+
+	if len(l.drawItems) > 0 {
+		for _, item := range l.drawItems {
+			if item.batch != nil {
+				drawBatch(item.batch)
+			} else if item.emitter != nil {
+				drawEmitter(item.emitter)
+			} else if item.effect != nil {
+				drawEffect(item.effect)
+			} else if item.skel != nil {
+				drawSkeleton(item.skel)
+			} else if item.poly != nil {
+				drawPoly(item.poly)
+			} else if item.line != nil {
+				drawLine(item.line)
+			}
+		}
+		return
+	}
+	for _, b := range l.Batches {
+		drawBatch(b)
+	}
+	for _, bo := range l.Emitters {
+		drawEmitter(bo)
+	}
+	for _, bo := range l.Effects {
+		drawEffect(bo)
+	}
+	for _, bo := range l.Skeletons {
+		drawSkeleton(bo)
+	}
+	for _, bo := range l.Polygons {
+		drawPoly(bo)
+	}
+	for _, bo := range l.Lines {
+		drawLine(bo)
+	}
+}
+
+func drawBatchWithModulate(b *sprite.Batch, d *core.Drawing, tintRGB core.Color, alpha float32, tinted bool) {
+	if b == nil {
+		return
+	}
+	type saved struct {
+		sp    *sprite.Sprite
+		alpha float32
+		tint  core.Color
+	}
+	prev := make([]saved, 0, len(b.Sprites))
+	for _, sp := range b.Sprites {
+		if sp == nil {
+			continue
+		}
+		prev = append(prev, saved{sp: sp, alpha: sp.Alpha, tint: sp.Tint})
+		sp.Alpha *= alpha
+		if tinted {
+			if sp.Tint == 0 {
+				sp.Tint = tintRGB
+			} else {
+				sp.Tint = multiplyColor(sp.Tint, tintRGB)
+			}
+		}
+	}
+	b.Draw(d)
+	for i := len(prev) - 1; i >= 0; i-- {
+		prev[i].sp.Alpha = prev[i].alpha
+		prev[i].sp.Tint = prev[i].tint
+	}
+}
+
+func drawTilemapWithModulate(m *tilemap.Tilemap, d *core.Drawing, view *tilemap.Camera, tintRGB core.Color, alpha float32, tinted bool) {
+	type savedTL struct {
+		opacity float32
+		tint    core.Color
+		tinted  bool
+	}
+	tlSaved := make([]savedTL, len(m.Layers))
+	for i := range m.Layers {
+		tl := &m.Layers[i]
+		tlSaved[i] = savedTL{opacity: tl.Opacity, tint: tl.TintColor, tinted: tl.Tinted}
+		tl.Opacity *= alpha
+		if tinted {
+			if !tl.Tinted && tl.TintColor == 0 {
+				tl.TintColor = tintRGB
+			} else {
+				tl.TintColor = multiplyColor(tl.TintColor, tintRGB)
+			}
+			tl.Tinted = true
+		}
+	}
+	ilSaved := make([]savedTL, len(m.ImageLayers))
+	for i := range m.ImageLayers {
+		il := &m.ImageLayers[i]
+		ilSaved[i] = savedTL{opacity: il.Opacity, tint: il.TintColor, tinted: il.Tinted}
+		il.Opacity *= alpha
+		if tinted {
+			if !il.Tinted && il.TintColor == 0 {
+				il.TintColor = tintRGB
+			} else {
+				il.TintColor = multiplyColor(il.TintColor, tintRGB)
+			}
+			il.Tinted = true
+		}
+	}
+	olSaved := make([]savedTL, len(m.Objects))
+	for i := range m.Objects {
+		ol := &m.Objects[i]
+		olSaved[i] = savedTL{opacity: ol.Opacity, tint: ol.TintColor, tinted: ol.Tinted}
+		ol.Opacity *= alpha
+		if tinted {
+			if !ol.Tinted && ol.TintColor == 0 {
+				ol.TintColor = tintRGB
+			} else {
+				ol.TintColor = multiplyColor(ol.TintColor, tintRGB)
+			}
+			ol.Tinted = true
+		}
+	}
+	m.Draw(d, view)
+	for i := range m.Layers {
+		m.Layers[i].Opacity = tlSaved[i].opacity
+		m.Layers[i].TintColor = tlSaved[i].tint
+		m.Layers[i].Tinted = tlSaved[i].tinted
+	}
+	for i := range m.ImageLayers {
+		m.ImageLayers[i].Opacity = ilSaved[i].opacity
+		m.ImageLayers[i].TintColor = ilSaved[i].tint
+		m.ImageLayers[i].Tinted = ilSaved[i].tinted
+	}
+	for i := range m.Objects {
+		m.Objects[i].Opacity = olSaved[i].opacity
+		m.Objects[i].TintColor = olSaved[i].tint
+		m.Objects[i].Tinted = olSaved[i].tinted
+	}
+}
+
+// HitTest returns the topmost visible BuiltObject hit by canvas/virtual-viewport point (x, y), or nil if none hits.
+// Hidden layers, layers/objects excluded by BuiltScene.CullMask, and objects with WorldVisible == false (along with their entire subtrees) are skipped.
+func (s *BuiltScene) HitTest(x, y float32) *BuiltObject {
+	hits := s.HitTestAll(x, y)
+	if len(hits) == 0 {
+		return nil
+	}
+	return hits[0]
+}
+
+// HitTestAll returns all visible BuiltObjects hit by canvas/virtual-viewport point (x, y), ordered topmost to bottommost.
+// Hidden layers, layers/objects excluded by BuiltScene.CullMask, and objects with WorldVisible == false (along with their entire subtrees) are skipped.
+func (s *BuiltScene) HitTestAll(x, y float32) []*BuiltObject {
+	if s == nil || !isFinite(x) || !isFinite(y) {
+		return nil
+	}
+	var vw, vh float32
+	if s.Doc != nil {
+		vw, vh = s.Doc.VirtualWidth, s.Doc.VirtualHeight
+	}
+	var out []*BuiltObject
+	for li := len(s.Layers) - 1; li >= 0; li-- {
+		layer := s.Layers[li]
+		if layer == nil || !layer.Visible || !visibilityMatches(layer.VisibilityLayers, s.CullMask) {
+			continue
+		}
+		scale := layer.effectiveScale()
+		if !isFinite(scale) || scale == 0 || !isFinite(layer.Rotation) {
+			continue
+		}
+		lx, ly := s.viewToLayerContent(layer, vw, vh, scale, x, y)
+		var layerHits []*BuiltObject
+		var walk func(objs []*BuiltObject)
+		walk = func(objs []*BuiltObject) {
+			for _, bo := range objs {
+				if bo == nil || bo.isDead() || !bo.WorldVisible {
+					continue
+				}
+				if visibilityMatches(bo.VisibilityLayers, s.CullMask) && builtObjectContains(bo, lx, ly) {
+					layerHits = append(layerHits, bo)
+				}
+				walk(bo.Children)
+			}
+		}
+		walk(layer.Objects)
+		if len(layerHits) > 1 {
+			// Sort topmost first: highest Z, ties broken by later in depth-first document order.
+			// Record original index for stable reverse-document-order tie breaking.
+			type indexed struct {
+				bo  *BuiltObject
+				idx int
+			}
+			tmp := make([]indexed, len(layerHits))
+			for i, bo := range layerHits {
+				tmp[i] = indexed{bo: bo, idx: i}
+			}
+			slices.SortFunc(tmp, func(a, b indexed) int {
+				az, bz := a.bo.Doc.Z, b.bo.Doc.Z
+				if az != bz {
+					if az > bz {
+						return -1
+					}
+					return 1
+				}
+				if a.idx > b.idx {
+					return -1
+				}
+				return 1
+			})
+			for i, it := range tmp {
+				layerHits[i] = it.bo
+			}
+		}
+		out = append(out, layerHits...)
+	}
+	return out
+}
+
+func (s *BuiltScene) viewToLayerContent(layer *BuiltLayer, vw, vh, scale, x, y float32) (float32, float32) {
+	wx, wy := x, y
+	if layer.Space == SpaceWorld && s.Camera != nil {
+		cam := s.Camera
+		zoom := cam.EffectiveZoom()
+		if zoom <= 0 {
+			zoom = 1
+		}
+		cx, cy := vw/2, vh/2
+		camX, camY := clampCamera(cam.X, cam.Y, vw, vh, zoom, cam.Bounds)
+		pcamX, pcamY := camX*layer.ParallaxX-layer.OffsetX, camY*layer.ParallaxY-layer.OffsetY
+		rx := float64(x-cx) / float64(zoom)
+		ry := float64(y-cy) / float64(zoom)
+		if cam.Rotation != 0 {
+			sn, cs := math.Sincos(float64(cam.Rotation))
+			rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+		}
+		wx = float32(rx) + pcamX
+		wy = float32(ry) + pcamY
+	} else {
+		wx -= layer.OffsetX
+		wy -= layer.OffsetY
+	}
+	if layer.Rotation != 0 || scale != 1 {
+		rx, ry := float64(wx), float64(wy)
+		if layer.Rotation != 0 {
+			sn, cs := math.Sincos(float64(-layer.Rotation))
+			rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+		}
+		wx = float32(rx / float64(scale))
+		wy = float32(ry / float64(scale))
+	}
+	return wx, wy
+}
+
+func builtObjectContains(bo *BuiltObject, lx, ly float32) bool {
+	if bo == nil || bo.Doc == nil || !bo.WorldVisible {
+		return false
+	}
+	inv, ok := bo.World.Invert()
+	if !ok {
+		return false
+	}
+	p := inv.TransformPoint(math2d.Vec2{X: lx, Y: ly})
+	if bo.Sprite != nil {
+		fw, fh := bo.Sprite.Frame.Width, bo.Sprite.Frame.Height
+		if fw <= 0 {
+			fw = bo.Sprite.Frame.W
+		}
+		if fh <= 0 {
+			fh = bo.Sprite.Frame.H
+		}
+		if fw <= 0 || fh <= 0 {
+			return false
+		}
+		u := p.X + bo.Doc.OriginX
+		v := p.Y + bo.Doc.OriginY
+		return u >= 0 && u <= fw && v >= 0 && v <= fh
+	}
+	return false
+}

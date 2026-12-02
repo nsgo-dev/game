@@ -207,7 +207,7 @@ func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts Ins
 	var emitters []*BuiltObject
 	var materialed []*BuiltObject
 
-	rootBO, err := buildSubtreeObject(bl, parent, &rootDoc, resolver, getters, localObjs, &drawables, &emitters, &materialed)
+	rootBO, err := buildSubtreeObject(s.visTable, bl, parent, &rootDoc, resolver, getters, localObjs, &drawables, &emitters, &materialed)
 	if err != nil {
 		return nil, err
 	}
@@ -1315,6 +1315,7 @@ func makeAssetGetters(resolver AssetResolver) assetGetters {
 }
 
 func buildSubtreeObject(
+	visTable *VisibilityLayerTable,
 	bl *BuiltLayer,
 	parent *BuiltObject,
 	od *ObjectDoc,
@@ -1326,16 +1327,17 @@ func buildSubtreeObject(
 	materialed *[]*BuiltObject,
 ) (*BuiltObject, error) {
 	bo := &BuiltObject{
-		Doc:        od,
-		ID:         od.ID,
-		Layer:      bl.Name,
-		Parent:     parent,
-		World:      od.LocalTransform(),
-		WorldAlpha: od.EffectiveAlpha(),
+		Doc:    od,
+		ID:     od.ID,
+		Layer:  bl.Name,
+		Parent: parent,
+		World:  od.LocalTransform(),
 	}
 	if parent != nil {
 		bo.World = parent.World.Mul(bo.World)
-		bo.WorldAlpha *= parent.WorldAlpha
+	}
+	if err := bo.computeAppearance(parent, od, visTable); err != nil {
+		return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
 	}
 	if od.Material != "" {
 		mat, err := g.getMaterial(od.Material)
@@ -1369,12 +1371,11 @@ func buildSubtreeObject(
 		sp.OriginY = od.OriginY
 		sp.FlipX = od.FlipX
 		sp.FlipY = od.FlipY
-		sp.Alpha = bo.WorldAlpha
 		sp.Z = od.Z
 		bo.Atlas = atlas
 		bo.Sprite = &sp
+		bo.syncSpriteAppearance()
 		if bo.Material != nil {
-			bo.syncMaterial()
 			*materialed = append(*materialed, bo)
 		}
 		*drawables = append(*drawables, layerDrawable{z: sp.Z, sprite: bo})
@@ -1405,6 +1406,7 @@ func buildSubtreeObject(
 		bo.Emitter = em
 		bo.emitterBaseRot = cfg.Rotation
 		bo.emitterZ = em.Z
+		bo.syncEmitterAppearance()
 		*emitters = append(*emitters, bo)
 		*drawables = append(*drawables, layerDrawable{z: bo.emitterZ, emitter: bo})
 	}
@@ -1425,7 +1427,7 @@ func buildSubtreeObject(
 	}
 	localObjs[od.ID] = bo
 	for i := range od.Children {
-		child, err := buildSubtreeObject(bl, bo, &od.Children[i], resolver, g, localObjs, drawables, emitters, materialed)
+		child, err := buildSubtreeObject(visTable, bl, bo, &od.Children[i], resolver, g, localObjs, drawables, emitters, materialed)
 		if err != nil {
 			return nil, err
 		}
@@ -2406,11 +2408,10 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 		od := bo.Doc
 		slot.allDocs[i] = od
 		bo.World = od.LocalTransform()
-		bo.WorldAlpha = od.EffectiveAlpha()
 		if bo.Parent != nil {
 			bo.World = bo.Parent.World.Mul(bo.World)
-			bo.WorldAlpha *= bo.Parent.WorldAlpha
 		}
+		_ = bo.computeAppearance(bo.Parent, od, s.visTable)
 		if bo.Sprite != nil {
 			sp := bo.Sprite
 			node := &p.nodes[i]
@@ -2424,10 +2425,9 @@ func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
 			}
 			sp.OriginX, sp.OriginY = od.OriginX, od.OriginY
 			sp.FlipX, sp.FlipY = od.FlipX, od.FlipY
-			sp.Alpha = bo.WorldAlpha
 			sp.Z = od.Z
+			bo.syncSpriteAppearance()
 			if bo.Material != nil {
-				bo.syncMaterial()
 				s.materialed = append(s.materialed, bo)
 			}
 			bl.insertDrawable(layerDrawable{z: sp.Z, sprite: bo})

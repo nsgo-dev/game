@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -86,9 +87,35 @@ func (c *checker) checkScene(p string) {
 			registry = nil
 		}
 	}
+	if visLayers := c.projectVisibilityLayers(s.project); visLayers != nil {
+		if _, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{VisibilityLayers: visLayers}); err != nil {
+			c.yamlError(p, data, err)
+		}
+	}
 	if doc.RefersToScenes() {
 		s.sceneRefs(doc, registry, ownLocalWarn, ownDirWarn)
 	}
+}
+
+func (c *checker) projectVisibilityLayers(root string) *sceneformat.VisibilityLayerTable {
+	if c.visLayersByRoot == nil {
+		c.visLayersByRoot = make(map[string]*sceneformat.VisibilityLayerTable)
+	}
+	if tbl, ok := c.visLayersByRoot[root]; ok {
+		return tbl
+	}
+	var tbl *sceneformat.VisibilityLayerTable
+	p := project.FileName
+	if root != "." {
+		p = path.Join(root, project.FileName)
+	}
+	if data, err := fs.ReadFile(c.fsys, p); err == nil {
+		if f, err := project.Parse(data); err == nil {
+			tbl = f.VisibilityLayerTable()
+		}
+	}
+	c.visLayersByRoot[root] = tbl
+	return tbl
 }
 
 // located records err, a *sceneformat.ComponentError or *sceneformat.ConnectionError that names its line and column in the scene, at that position.

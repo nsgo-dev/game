@@ -13,7 +13,8 @@
 | `Node.process_mode`（`PAUSABLE`、`WHEN_PAUSED`、`ALWAYS`、`DISABLED`）、`Engine.time_scale`、`create_timer(..., process_always, ignore_time_scale)` | `Loop.PausedUpdate` / `Loop.RealUpdate`、`Loop.TimeScale`、`entities.Mode`（`ProcessPausable`、`ProcessWhenPaused`、`ProcessAlways`）、`Scheduler.StepPaused`、`Scheduler.SetEnabled`，以及带 `UpdateReal` 的 `flow.Timers.AfterOn(flow.ClockReal, ...)` | [Loop](loop.md#暂停时或忽略时间缩放的更新pausedupdaterealupdate)、[实体](entities.md#系统与更新顺序)、[flow](flow.md#游戏时钟与真实时钟-timers) |
 | `.tscn` 场景、`PackedScene` | YAML 场景文档（`sceneformat`），构建为图层 | [编辑器与场景格式](editor.md) |
 | `get_tree().change_scene_to_file()` | 带过渡效果的 `scene.Manager.Switch` | [scene](scene.md) |
-| `Node2D` 树、`CanvasLayer` | 世界空间或屏幕空间的 `scene.Scene` 图层 | [scene](scene.md) |
+| `Node2D` 树、`CanvasLayer` | 世界空间或屏幕空间的 `scene.Scene` 图层（支持 `Tint`、`Opacity`、`Scale`、`Rotation`、`AutoscrollX`/`AutoscrollY` 与 `VisibilityLayers`） | [scene](scene.md) |
+| `CanvasItem.modulate`、`self_modulate`、`visible`、`visibility_layer`、`CanvasModulate`、`Viewport.canvas_cull_mask`、`Parallax2D.autoscroll` | 场景 `modulate`、对象 `modulate`/`selfModulate`/`visible`/`visibilityLayers`（`BuiltObject.WorldModulate`、`WorldVisible`）、图层 `tint`/`opacity`/`autoscrollX`/`autoscrollY`/`scale`/`rotation`/`visibilityLayers`、`Scene.Tint`/`CullMask` 以及 `SplitViewport.CullMask` | [scene](scene.md)、[编辑器与场景格式](editor.md) |
 | `Line2D` | `sprite.Line`（或内置 `line2d` 场景组件），支持宽度曲线、渐变色、平铺/拉伸纹理、折角、端帽与闭合回路 | [sprite](sprite.md#纹理折线与多边形) |
 | `Polygon2D` | `sprite.Polygon`（或内置 `polygon2d` 场景组件），支持凹多边形耳切三角化、逐顶点颜色、显式或平移/旋转/缩放平铺 UV 以及反转填充 | [sprite](sprite.md#纹理折线与多边形) |
 | `VisibleOnScreenNotifier2D`、`VisibleOnScreenEnabler2D` | 场景对象的内置 `on_screen` 组件（`entered`/`exited` 事件与 `pause` 列表），或 Go 中的 `scene.ScreenNotifier` | [scene](scene.md#场景文件中的在屏通知器) |
