@@ -2030,6 +2030,9 @@ strings:
   exportPanel.toastExporting: 正在导出 {project}
   exportPanel.toastExportingFor: 正在为 {targets} 导出 {project}
   exportPanel.toastFailed: 无法导出 {project}：{error}
+  fieldDrawer.colorPicker: '{field} 取色器'
+  fieldDrawer.colorPlaceholder: '#rrggbb'
+  fieldDrawer.invalidColor: 无效的颜色 {value}
   files.editMaterial: 编辑材质
   files.editMaterialLabel: 在材质编辑器中打开所选材质文件
   files.findRefs: 查找引用

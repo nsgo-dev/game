@@ -34,7 +34,7 @@ func Type() sceneformat.ComponentType {
 		Name: Name,
 		Doc:  "Hit points a patient has and the most it can be healed to.",
 		Fields: []sceneformat.Field{
-			{Name: FieldHP, Kind: sceneformat.FieldInt, Default: DefaultHP, Min: sceneformat.Float64(0), Max: sceneformat.Float64(Limit), Doc: "Hit points left; a patient at 0 is lost."},
+			{Name: FieldHP, Kind: sceneformat.FieldInt, Default: DefaultHP, Min: sceneformat.Float64(0), Max: sceneformat.Float64(Limit), Editor: "health.bar", Doc: "Hit points left; a patient at 0 is lost."},
 			{Name: FieldMax, Kind: sceneformat.FieldInt, Default: DefaultMax, Min: sceneformat.Float64(1), Max: sceneformat.Float64(Limit), Doc: "The most hit points healing brings the patient to."},
 		},
 		Spawn: spawn,

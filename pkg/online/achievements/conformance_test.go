@@ -10,10 +10,11 @@ import (
 func TestFormatConformance(t *testing.T) {
 	t.Run("definitions", func(t *testing.T) {
 		formattest.Run(t, formattest.Format[*achievements.Set]{
-			Decode: achievements.Parse,
-			Encode: achievements.Encode,
-			Files:  []string{"testdata/achievements.yaml"},
-			Doc:    "online/achievements",
+			Decode:     achievements.Parse,
+			Encode:     achievements.Encode,
+			Files:      []string{"testdata/achievements.yaml", "testdata/achievements_v2.yaml"},
+			MaxVersion: achievements.CurrentVersion,
+			Doc:        "online/achievements",
 		})
 	})
 	t.Run("progress", func(t *testing.T) {
