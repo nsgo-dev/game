@@ -161,6 +161,7 @@ func decodeWireFrame(src []byte) (wireFrame, error) {
 		}
 		src = src[n:]
 		f.components = make([]wireComponent, 0, count)
+		seenNames := make(map[string]struct{}, count)
 		for range count {
 			if len(src) < 2 {
 				return wireFrame{}, fmt.Errorf("%w: truncated component entry", ErrMalformedPayload)
@@ -176,6 +177,10 @@ func decodeWireFrame(src []byte) (wireFrame, error) {
 			}
 			src = src[m:]
 			name := string(src[:nlen])
+			if _, dup := seenNames[name]; dup {
+				return wireFrame{}, fmt.Errorf("%w: duplicate component %q", ErrMalformedPayload, name)
+			}
+			seenNames[name] = struct{}{}
 			src = src[nlen:]
 			wc := wireComponent{
 				name:        name,
@@ -326,7 +331,16 @@ func quantRange(q *netplay.LayoutQuantization) (minV, maxV float32, bits int, ok
 	if q == nil || q.Min == nil || q.Max == nil || q.Bits < 1 || q.Bits > 32 {
 		return 0, 0, 0, false
 	}
-	return float32(*q.Min), float32(*q.Max), q.Bits, true
+	lo := float32(*q.Min)
+	hi := float32(*q.Max)
+	if !isFiniteFloat64(float64(lo)) || !isFiniteFloat64(float64(hi)) || lo >= hi {
+		return 0, 0, 0, false
+	}
+	return lo, hi, q.Bits, true
+}
+
+func isFiniteFloat64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 func scalarFloat32LayoutCodec[T any](q *netplay.LayoutQuantization) LayoutCodec[T] {
@@ -339,6 +353,9 @@ func scalarFloat32LayoutCodec[T any](q *netplay.LayoutQuantization) LayoutCodec[
 				u := wire.QuantizeFloat(f, minV, maxV, bits)
 				return packQuantUint(nil, u, bits), nil
 			}
+			if !isFiniteFloat64(float64(f)) {
+				return nil, fmt.Errorf("%w: non-finite float32 in layout payload", ErrMalformedPayload)
+			}
 			return binary.LittleEndian.AppendUint32(nil, math.Float32bits(f)), nil
 		},
 		Decode: func(data []byte) (T, error) {
@@ -347,14 +364,17 @@ func scalarFloat32LayoutCodec[T any](q *netplay.LayoutQuantization) LayoutCodec[
 			if useQuant {
 				u, rest, err := unpackQuantUint(data, bits)
 				if err != nil || len(rest) != 0 {
-					return zero, fmt.Errorf("worldsync: invalid quantized float32 payload")
+					return zero, fmt.Errorf("%w: invalid quantized float32 payload", ErrMalformedPayload)
 				}
 				f = wire.DequantizeFloat(u, minV, maxV, bits)
 			} else {
 				if len(data) != 4 {
-					return zero, fmt.Errorf("worldsync: float32 expects 4 bytes, got %d", len(data))
+					return zero, fmt.Errorf("%w: float32 expects 4 bytes, got %d", ErrMalformedPayload, len(data))
 				}
 				f = math.Float32frombits(binary.LittleEndian.Uint32(data))
+				if !isFiniteFloat64(float64(f)) {
+					return zero, fmt.Errorf("%w: non-finite float32 in layout payload", ErrMalformedPayload)
+				}
 			}
 			rv := reflect.New(t).Elem()
 			rv.SetFloat(float64(f))
@@ -376,6 +396,9 @@ func structFloatLayoutCodec[T any](fields []floatFieldInfo, q *netplay.LayoutQua
 					u := wire.QuantizeFloat(f, minV, maxV, bits)
 					buf = packQuantUint(buf, u, bits)
 				} else {
+					if !isFiniteFloat64(float64(f)) {
+						return nil, fmt.Errorf("%w: non-finite float32 in layout payload", ErrMalformedPayload)
+					}
 					buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(f))
 				}
 			}
@@ -396,15 +419,18 @@ func structFloatLayoutCodec[T any](fields []floatFieldInfo, q *netplay.LayoutQua
 					f = wire.DequantizeFloat(u, minV, maxV, bits)
 				} else {
 					if len(src) < 4 {
-						return zero, fmt.Errorf("worldsync: truncated float vector payload")
+						return zero, fmt.Errorf("%w: truncated float vector payload", ErrMalformedPayload)
 					}
 					f = math.Float32frombits(binary.LittleEndian.Uint32(src[:4]))
+					if !isFiniteFloat64(float64(f)) {
+						return zero, fmt.Errorf("%w: non-finite float32 in layout payload", ErrMalformedPayload)
+					}
 					src = src[4:]
 				}
 				rv.FieldByIndex(fi.index).SetFloat(float64(f))
 			}
 			if len(src) != 0 {
-				return zero, fmt.Errorf("worldsync: trailing bytes in float vector payload")
+				return zero, fmt.Errorf("%w: trailing bytes in float vector payload", ErrMalformedPayload)
 			}
 			return rv.Interface().(T), nil
 		},
@@ -425,33 +451,39 @@ func packQuantUint(dst []byte, v uint32, bits int) []byte {
 }
 
 func unpackQuantUint(src []byte, bits int) (uint32, []byte, error) {
+	var v uint32
+	var rest []byte
 	switch {
 	case bits <= 8:
 		if len(src) < 1 {
-			return 0, nil, fmt.Errorf("worldsync: truncated quantized value")
+			return 0, nil, fmt.Errorf("%w: truncated quantized value", ErrMalformedPayload)
 		}
-		return uint32(src[0]), src[1:], nil
+		v, rest = uint32(src[0]), src[1:]
 	case bits <= 16:
 		if len(src) < 2 {
-			return 0, nil, fmt.Errorf("worldsync: truncated quantized value")
+			return 0, nil, fmt.Errorf("%w: truncated quantized value", ErrMalformedPayload)
 		}
-		return uint32(binary.LittleEndian.Uint16(src[:2])), src[2:], nil
+		v, rest = uint32(binary.LittleEndian.Uint16(src[:2])), src[2:]
 	case bits <= 24:
 		if len(src) < 3 {
-			return 0, nil, fmt.Errorf("worldsync: truncated quantized value")
+			return 0, nil, fmt.Errorf("%w: truncated quantized value", ErrMalformedPayload)
 		}
-		v := uint32(src[0]) | uint32(src[1])<<8 | uint32(src[2])<<16
-		return v, src[3:], nil
+		v, rest = uint32(src[0])|uint32(src[1])<<8|uint32(src[2])<<16, src[3:]
 	default:
 		if len(src) < 4 {
-			return 0, nil, fmt.Errorf("worldsync: truncated quantized value")
+			return 0, nil, fmt.Errorf("%w: truncated quantized value", ErrMalformedPayload)
 		}
-		return binary.LittleEndian.Uint32(src[:4]), src[4:], nil
+		v, rest = binary.LittleEndian.Uint32(src[:4]), src[4:]
 	}
+	if bits < 32 && v > (uint32(1)<<bits)-1 {
+		return 0, nil, fmt.Errorf("%w: quantized value %d exceeds %d bits", ErrMalformedPayload, v, bits)
+	}
+	return v, rest, nil
 }
 
 // buildDefaultInterpolator returns a reflection-cached interpolator for T based on mode.
 // Float32/float64 scalars and structs with exported float32/float64 fields blend smoothly;
+// 4-float structs with InterpolateSlerp use shortest-arc spherical linear interpolation;
 // non-float fields step at alpha >= 0.5.
 func buildDefaultInterpolator[T any](mode InterpolationMode) func(a, b T, alpha float32) T {
 	if mode == "" || mode == InterpolateNone {
@@ -459,13 +491,32 @@ func buildDefaultInterpolator[T any](mode InterpolationMode) func(a, b T, alpha 
 	}
 	if mode == InterpolateStep {
 		return func(a, b T, alpha float32) T {
-			if alpha < 0.5 {
+			if clampAlpha(float64(alpha)) < 0.5 {
 				return a
 			}
 			return b
 		}
 	}
 	t := reflect.TypeFor[T]()
+	if mode == InterpolateSlerp {
+		if fields, ok := exportedFloatFields(t, 4); ok {
+			return func(a, b T, alpha float32) T {
+				ra := reflect.ValueOf(a)
+				rb := reflect.ValueOf(b)
+				var qa, qb [4]float64
+				for i, fi := range fields {
+					qa[i] = ra.FieldByIndex(fi.index).Float()
+					qb[i] = rb.FieldByIndex(fi.index).Float()
+				}
+				out := slerpQuat4(qa, qb, clampAlpha(float64(alpha)))
+				dst := reflect.New(t).Elem()
+				for i, fi := range fields {
+					dst.FieldByIndex(fi.index).SetFloat(out[i])
+				}
+				return dst.Interface().(T)
+			}
+		}
+	}
 	isAngle := mode == InterpolateAngle
 	if t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64 {
 		return func(a, b T, alpha float32) T {
@@ -490,8 +541,9 @@ func buildDefaultInterpolator[T any](mode InterpolationMode) func(a, b T, alpha 
 		}
 		if len(floatIndices) > 0 {
 			return func(a, b T, alpha float32) T {
+				al := clampAlpha(float64(alpha))
 				var base T
-				if alpha < 0.5 {
+				if al < 0.5 {
 					base = a
 				} else {
 					base = b
@@ -503,27 +555,123 @@ func buildDefaultInterpolator[T any](mode InterpolationMode) func(a, b T, alpha 
 				for _, idx := range floatIndices {
 					af := ra.FieldByIndex(idx).Float()
 					bf := rb.FieldByIndex(idx).Float()
-					dst.FieldByIndex(idx).SetFloat(blendFloat64(af, bf, float64(alpha), isAngle))
+					dst.FieldByIndex(idx).SetFloat(blendFloat64(af, bf, al, isAngle))
 				}
 				return dst.Interface().(T)
 			}
 		}
 	}
 	return func(a, b T, alpha float32) T {
-		if alpha < 0.5 {
+		if clampAlpha(float64(alpha)) < 0.5 {
 			return a
 		}
 		return b
 	}
 }
 
+func clampAlpha(alpha float64) float64 {
+	if math.IsNaN(alpha) || alpha <= 0 {
+		return 0
+	}
+	if alpha >= 1 {
+		return 1
+	}
+	return alpha
+}
+
+func slerpQuat4(a, b [4]float64, alpha float64) [4]float64 {
+	aNorm, aOK := normalizeQuat4(a)
+	bNorm, bOK := normalizeQuat4(b)
+	switch {
+	case !aOK && !bOK:
+		return [4]float64{0, 0, 0, 1}
+	case !aOK:
+		return bNorm
+	case !bOK:
+		return aNorm
+	}
+	dot := aNorm[0]*bNorm[0] + aNorm[1]*bNorm[1] + aNorm[2]*bNorm[2] + aNorm[3]*bNorm[3]
+	if dot < 0 {
+		dot = -dot
+		for i := range bNorm {
+			bNorm[i] = -bNorm[i]
+		}
+	}
+	if dot > 0.9995 {
+		var out [4]float64
+		for i := range out {
+			out[i] = aNorm[i] + (bNorm[i]-aNorm[i])*alpha
+		}
+		if norm, ok := normalizeQuat4(out); ok {
+			return norm
+		}
+		return aNorm
+	}
+	if dot > 1 {
+		dot = 1
+	}
+	theta0 := math.Acos(dot)
+	theta := theta0 * alpha
+	sinTheta0 := math.Sin(theta0)
+	if sinTheta0 == 0 || !isFiniteFloat64(sinTheta0) {
+		return aNorm
+	}
+	s0 := math.Cos(theta) - dot*math.Sin(theta)/sinTheta0
+	s1 := math.Sin(theta) / sinTheta0
+	var out [4]float64
+	for i := range out {
+		out[i] = s0*aNorm[i] + s1*bNorm[i]
+	}
+	if norm, ok := normalizeQuat4(out); ok {
+		return norm
+	}
+	return aNorm
+}
+
+func normalizeQuat4(q [4]float64) ([4]float64, bool) {
+	for _, v := range q {
+		if !isFiniteFloat64(v) {
+			return [4]float64{}, false
+		}
+	}
+	sq := q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]
+	if sq == 0 || !isFiniteFloat64(sq) {
+		return [4]float64{}, false
+	}
+	inv := 1 / math.Sqrt(sq)
+	return [4]float64{q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv}, true
+}
+
 func blendFloat64(a, b, alpha float64, angle bool) float64 {
+	al := clampAlpha(alpha)
+	aFinite := isFiniteFloat64(a)
+	bFinite := isFiniteFloat64(b)
+	switch {
+	case !aFinite && !bFinite:
+		return 0
+	case !aFinite:
+		return b
+	case !bFinite:
+		return a
+	}
 	if angle {
 		diff := math.Remainder(b-a, 2*math.Pi)
-		if math.IsNaN(diff) || math.IsInf(diff, 0) {
+		if !isFiniteFloat64(diff) {
 			return a
 		}
-		return a + diff*alpha
+		res := a + diff*al
+		if !isFiniteFloat64(res) {
+			return a
+		}
+		return res
 	}
-	return a + (b-a)*alpha
+	diff := b - a
+	if !isFiniteFloat64(diff) {
+		return a*(1-al) + b*al
+	}
+	res := a + diff*al
+	if !isFiniteFloat64(res) {
+		return a
+	}
+	return res
 }

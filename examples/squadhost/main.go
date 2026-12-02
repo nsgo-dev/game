@@ -328,11 +328,11 @@ func newSquadHost(transport gameserver.Transport, doc *netplay.ReplicationDocume
 }
 
 type squadClient struct {
-	peerID     netplay.PeerID
-	world      *entities.World
-	clientNet  *netplay.ClientWorld
-	mirror     *worldsync.WorldMirror
-	spawnTags  map[netplay.EntityID]string
+	peerID    netplay.PeerID
+	world     *entities.World
+	clientNet *netplay.ClientWorld
+	mirror    *worldsync.WorldMirror
+	spawnTags map[netplay.EntityID]string
 }
 
 func newSquadClient(tx netplay.Transport, serverID netplay.PeerID, doc *netplay.ReplicationDocument) (*squadClient, error) {

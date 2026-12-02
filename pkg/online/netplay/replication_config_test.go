@@ -146,6 +146,59 @@ func TestReplicationConfigLoadErrors(t *testing.T) {
 		_, err := netplay.ParseReplicationYAML(data)
 		loaderrtest.Expect(t, err, "", 3)
 	})
+	t.Run("missing prefabs", func(t *testing.T) {
+		data := []byte("version: 1\n")
+		_, err := netplay.ParseReplicationYAML(data)
+		e := loaderrtest.Expect(t, err, "", 1)
+		if e.Field != "prefabs" {
+			t.Errorf("Field = %q, want prefabs", e.Field)
+		}
+	})
+	t.Run("empty document", func(t *testing.T) {
+		_, err := netplay.ParseReplicationYAML(nil)
+		loaderrtest.Expect(t, err, "", 0)
+	})
+	t.Run("whitespace prefab name", func(t *testing.T) {
+		data := []byte("version: 1\nprefabs:\n  - kind: 1\n    prefab: \" soldier \"\n")
+		_, err := netplay.ParseReplicationYAML(data)
+		e := loaderrtest.Expect(t, err, "", 4)
+		if e.Field != "prefabs[0].prefab" {
+			t.Errorf("Field = %q, want prefabs[0].prefab", e.Field)
+		}
+	})
+	t.Run("whitespace component name", func(t *testing.T) {
+		data := []byte("version: 1\nprefabs: []\ncomponents:\n  - name: \" health\"\n")
+		_, err := netplay.ParseReplicationYAML(data)
+		e := loaderrtest.Expect(t, err, "", 4)
+		if e.Field != "components[0].name" {
+			t.Errorf("Field = %q, want components[0].name", e.Field)
+		}
+	})
+}
+
+func TestPrefabTableHashStabilityAndDistinctness(t *testing.T) {
+	a := map[uint16]string{1: "soldier", 2: "crate"}
+	b := map[uint16]string{2: "crate", 1: "soldier"}
+	swapped := map[uint16]string{1: "crate", 2: "soldier"}
+	extra := map[uint16]string{1: "soldier", 2: "crate", 3: "turret"}
+	empty := map[uint16]string{}
+
+	ha := netplay.PrefabTableHash(a)
+	if ha != netplay.PrefabTableHash(b) {
+		t.Fatalf("PrefabTableHash not order-independent: %x != %x", ha, netplay.PrefabTableHash(b))
+	}
+	if ha == netplay.PrefabTableHash(swapped) {
+		t.Fatal("PrefabTableHash collided on swapped kinds")
+	}
+	if ha == netplay.PrefabTableHash(extra) {
+		t.Fatal("PrefabTableHash collided with extra entry")
+	}
+	if ha == netplay.PrefabTableHash(empty) {
+		t.Fatal("PrefabTableHash collided with empty map")
+	}
+	if netplay.PrefabTableHash(nil) != netplay.PrefabTableHash(empty) {
+		t.Fatal("PrefabTableHash(nil) != PrefabTableHash(empty)")
+	}
 }
 
 func TestReplicationConfigFormatConformance(t *testing.T) {

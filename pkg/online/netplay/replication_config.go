@@ -71,6 +71,9 @@ func (d *ReplicationDocument) Validate() error {
 	if d.SpawnLimit < 0 {
 		return loaderr.Errorf("spawnLimit", "set spawnLimit to 0 (unlimited) or a positive integer", "netplay: spawnLimit must be non-negative")
 	}
+	if d.Prefabs == nil {
+		return loaderr.Errorf("prefabs", "declare prefabs as a YAML list (use [] if none)", "netplay: replication config requires a prefabs list")
+	}
 
 	kinds := make(map[uint16]struct{}, len(d.Prefabs))
 	for i, p := range d.Prefabs {

@@ -68,7 +68,6 @@ var notJSONFormats = map[string]string{
 	"online/storeverify":                "decodes Apple App Store StoreKit 2 JWS transaction, renewal info and Server Notifications V2 payloads, which are data on the wire",
 	"online/storeverify/wechatpay":      "decodes the Payload of WeChat's goods delivery pushes, which is data on the wire",
 	"online/liveops/analytics/pgstore":  "marshals and unmarshals JSONB properties columns inside PostgreSQL rather than a standalone file format",
-	"online/netplay/worldsync":          "decodes JSON component payloads carried inside EntityState.Props on the wire when falling back to entities.RegisterCodec",
 	"rooms":                             "reads LDtk projects, the format of the tilemap#ldtk entry",
 	"tooling/assetcheck":                "scans other formats' JSON documents for asset references",
 	"tooling/refs":                      "scans other formats' JSON documents for file references",

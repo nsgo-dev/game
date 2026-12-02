@@ -993,3 +993,331 @@ func TestEveryCadenceAndServerRestartEpochReset(t *testing.T) {
 		t.Fatalf("counts after epoch reset: mirror=%d world=%d, want 1", mirror.Count(), cliWorld.Count())
 	}
 }
+
+func TestSecurityForgedOwnerKindAndCorruptedWirePayloads(t *testing.T) {
+	t.Run("Forged OwnerUpdate cannot mutate entity Kind or non-Props fields", func(t *testing.T) {
+		hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+		srvTx := hub.AddPeer(1)
+		ownerTx := hub.AddPeer(2)
+
+		srvWorld := entities.NewWorld()
+		ownerWorld := entities.NewWorld()
+		registerTestCodecs(t, srvWorld)
+		registerTestCodecs(t, ownerWorld)
+
+		srvPrefabs, _, _ := newTestPrefabs()
+		ownerPrefabs, _, _ := newTestPrefabs()
+
+		srvNet := netplay.NewServerWorld(srvTx)
+		ownerNet := netplay.NewClientWorld(ownerTx, 1)
+
+		rep, err := worldsync.NewWorldReplicator(srvNet, srvWorld, worldsync.ReplicatorConfig{Prefabs: srvPrefabs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rep.Close()
+		mirror, err := worldsync.NewWorldMirror(ownerNet, ownerWorld, worldsync.ReplicatorConfig{Prefabs: ownerPrefabs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mirror.Close()
+
+		for _, target := range []worldsync.SyncTarget{rep, mirror} {
+			_ = worldsync.Sync[Aim](target, worldsync.Always, worldsync.WithOwner[Aim](worldsync.OwnerClient))
+			_ = worldsync.Sync[Health](target, worldsync.OnChange)
+		}
+
+		_, netID, err := rep.Spawn(1, nil, worldsync.WithOwnerPeer(2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = rep.Step(1)
+		pump(hub)
+		if err := mirror.Poll(); err != nil {
+			t.Fatal(err)
+		}
+
+		// Attacker crafts an OwnerUpdate forging Kind=999, X=777, and corrupt Props.
+		st, _ := ownerNet.Entity(netID)
+		st.Kind = 999
+		st.X = 777
+		st.Props = []byte("not-a-worldsync-frame")
+		if !ownerNet.Publish(netID, st) {
+			t.Fatal("ownerNet.Publish failed")
+		}
+		pump(hub)
+		_ = rep.Step(2)
+
+		srvState, exists := srvNet.Entity(netID)
+		if !exists {
+			t.Fatal("entity disappeared on server")
+		}
+		if srvState.Kind != 1 {
+			t.Fatalf("forged OwnerUpdate changed server entity Kind to %d, want 1", srvState.Kind)
+		}
+		if srvState.X != 0 {
+			t.Fatalf("forged OwnerUpdate changed server entity X to %v, want 0", srvState.X)
+		}
+
+		// Also forge Kind=2 alongside valid Aim payload: Kind must still remain 1.
+		ownerEnt, _ := mirror.Entity(netID)
+		entities.Set(ownerWorld, ownerEnt, Aim{Yaw: 1.5, Pitch: 0.25})
+		if err := mirror.PublishEntity(netID); err != nil {
+			t.Fatal(err)
+		}
+		validSt, _ := ownerNet.Entity(netID)
+		validSt.Kind = 2
+		validSt.X = 123
+		if !ownerNet.Publish(netID, validSt) {
+			t.Fatal("ownerNet.Publish(valid+forgedKind) failed")
+		}
+		pump(hub)
+		_ = rep.Step(3)
+		srvState, _ = srvNet.Entity(netID)
+		if srvState.Kind != 1 || srvState.X != 0 {
+			t.Fatalf("valid Aim OwnerUpdate allowed forged Kind=%d X=%v, want Kind=1 X=0", srvState.Kind, srvState.X)
+		}
+	})
+
+	t.Run("Corrupted server Props and strict JSON rejection on client never panic or leak", func(t *testing.T) {
+		hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+		srvTx := hub.AddPeer(1)
+		cliTx := hub.AddPeer(2)
+
+		cliWorld := entities.NewWorld()
+		registerTestCodecs(t, cliWorld)
+		cliPrefabs, _, _ := newTestPrefabs()
+		cliNet := netplay.NewClientWorld(cliTx, 1)
+		mirror, err := worldsync.NewWorldMirror(cliNet, cliWorld, worldsync.ReplicatorConfig{Prefabs: cliPrefabs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mirror.Close()
+		registerDefaultSyncedComponents(t, mirror)
+
+		srvNet := netplay.NewServerWorld(srvTx)
+		// Spawn raw server entity with garbage Props.
+		id1 := srvNet.Spawn(netplay.EntityState{
+			ComponentState: netplay.ComponentState{
+				Kind:  1,
+				Props: []byte{0x00, 0x01, 0x02},
+			},
+		})
+		_ = srvNet.Step(1)
+		pump(hub)
+		err = mirror.Poll()
+		if !errors.Is(err, worldsync.ErrMalformedPayload) {
+			t.Fatalf("corrupt Props err = %v, want ErrMalformedPayload", err)
+		}
+		if mirror.Count() != 0 || cliWorld.Count() != 0 {
+			t.Fatalf("corrupt Props leaked entity: mirror=%d world=%d", mirror.Count(), cliWorld.Count())
+		}
+		srvNet.Despawn(id1)
+
+		// Spawn entity with matching tableHash but binary/JSON flag mismatch on transform.
+		tmpWorld := entities.NewWorld()
+		registerTestCodecs(t, tmpWorld)
+		tmpPrefabs, _, _ := newTestPrefabs()
+		tmpSrv := netplay.NewServerWorld(netplay.NewLoopbackHub(netplay.LoopbackConfig{}).AddPeer(9))
+		tmpRep, _ := worldsync.NewWorldReplicator(tmpSrv, tmpWorld, worldsync.ReplicatorConfig{Prefabs: tmpPrefabs})
+		_ = worldsync.Sync[Transform3D](tmpRep, worldsync.Always, worldsync.WithName[Transform3D]("transform"), worldsync.WithCodec(worldsync.LayoutCodec[Transform3D]{
+			Encode: func(v Transform3D) ([]byte, error) { return []byte{1, 2, 3, 4}, nil },
+			Decode: func(b []byte) (Transform3D, error) { return Transform3D{}, nil },
+		}))
+		_, tmpID, _ := tmpRep.Spawn(1, nil)
+		binarySt, _ := tmpSrv.Entity(tmpID)
+		tmpRep.Close()
+
+		srvNet.Spawn(netplay.EntityState{
+			ComponentState: netplay.ComponentState{
+				Kind:  1,
+				Props: binarySt.Props,
+			},
+		})
+		_ = srvNet.Step(2)
+		pump(hub)
+		err = mirror.Poll()
+		if !errors.Is(err, worldsync.ErrMalformedPayload) {
+			t.Fatalf("binary/JSON mismatch err = %v, want ErrMalformedPayload", err)
+		}
+		if mirror.Count() != 0 || cliWorld.Count() != 0 {
+			t.Fatalf("binary/JSON mismatch leaked entity: mirror=%d world=%d", mirror.Count(), cliWorld.Count())
+		}
+	})
+}
+
+func TestWorldMirrorLifecycleResetInterpolateAndRemoval(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srvTx := hub.AddPeer(1)
+	cliTx := hub.AddPeer(2)
+
+	srvWorld := entities.NewWorld()
+	cliWorld := entities.NewWorld()
+	registerTestCodecs(t, srvWorld)
+	registerTestCodecs(t, cliWorld)
+
+	srvPrefabs, _, _ := newTestPrefabs()
+	cliPrefabs, _, _ := newTestPrefabs()
+
+	srvNet := netplay.NewServerWorld(srvTx)
+	cliNet := netplay.NewClientWorld(cliTx, 1)
+
+	rep, err := worldsync.NewWorldReplicator(srvNet, srvWorld, worldsync.ReplicatorConfig{Prefabs: srvPrefabs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rep.Close()
+	mirror, err := worldsync.NewWorldMirror(cliNet, cliWorld, worldsync.ReplicatorConfig{Prefabs: cliPrefabs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mirror.Close()
+
+	// Invalid Sync options must return ErrInvalidConfig.
+	if err := worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.WithInterpolation[Transform3D]("bogus")); !errors.Is(err, worldsync.ErrInvalidConfig) {
+		t.Fatalf("invalid interpolation err = %v, want ErrInvalidConfig", err)
+	}
+	if err := worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.WithName[Transform3D](" transform ")); !errors.Is(err, worldsync.ErrInvalidConfig) {
+		t.Fatalf("whitespace name err = %v, want ErrInvalidConfig", err)
+	}
+
+	registerDefaultSyncedComponents(t, rep)
+	registerDefaultSyncedComponents(t, mirror)
+
+	// Interpolate before any snapshot is a safe no-op.
+	mirror.Interpolate(0)
+	mirror.Interpolate(-10)
+	mirror.Interpolate(math.NaN())
+	mirror.Interpolate(math.Inf(1))
+
+	e, id, err := rep.Spawn(1, nil, worldsync.WithSetup(func(w *entities.World, e entities.Entity) {
+		entities.Set(w, e, Transform3D{X: 0, Y: 0, Z: 0})
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rep.Step(10)
+	pump(hub)
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single snapshot (freshly spawned) + edge renderTicks must never panic or NaN.
+	mirror.Interpolate(0)
+	mirror.Interpolate(-5)
+	mirror.Interpolate(math.NaN())
+	mirror.Interpolate(math.Inf(-1))
+
+	entities.Set(srvWorld, e, Transform3D{X: 100, Y: 0, Z: 0})
+	_ = rep.Step(20)
+	pump(hub)
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Interpolate halfway, then call idle Poll() (no new snapshots) -> interpolated value must persist!
+	mirror.Interpolate(15.0)
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	ce, _ := mirror.Entity(id)
+	if tr, _ := entities.Get[Transform3D](cliWorld, ce); math.Abs(float64(tr.X-50)) > 1e-4 {
+		t.Fatalf("idle Poll overwrote interpolated Transform3D: got %+v, want X=50", tr)
+	}
+
+	// Removing an interpolated component on server must NOT be resurrected by subsequent Interpolate().
+	entities.Remove[Transform3D](srvWorld, e)
+	_ = rep.Step(21)
+	pump(hub)
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	mirror.Interpolate(20.5)
+	if entities.Has[Transform3D](cliWorld, ce) {
+		t.Fatal("Interpolate resurrected removed Transform3D component")
+	}
+
+	// ClientWorld.Reset() followed by Poll() cleans maps and destroys entities.
+	cliNet.Reset()
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	if mirror.Count() != 0 || cliWorld.Count() != 0 {
+		t.Fatalf("after ClientWorld.Reset: mirror=%d world=%d, want 0", mirror.Count(), cliWorld.Count())
+	}
+
+	// Re-sync from tick 1 on new server epoch after Reset works cleanly.
+	srvNet.SetEpoch(srvNet.Epoch() + 1)
+	entities.Set(srvWorld, e, Transform3D{X: 10, Y: 0, Z: 0})
+	_ = rep.Step(1)
+	pump(hub)
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	entities.Set(srvWorld, e, Transform3D{X: 30, Y: 0, Z: 0})
+	_ = rep.Step(5)
+	pump(hub)
+	if err := mirror.Poll(); err != nil {
+		t.Fatal(err)
+	}
+	mirror.Interpolate(3.0)
+	ce2, ok := mirror.Entity(id)
+	if !ok {
+		t.Fatal("entity missing after Reset + new epoch")
+	}
+	if tr, _ := entities.Get[Transform3D](cliWorld, ce2); math.Abs(float64(tr.X-20)) > 1e-4 {
+		t.Fatalf("Interpolate(3.0) after Reset = %+v, want X=20", tr)
+	}
+
+	// Direct local cliWorld.Destroy cleans mirror maps immediately.
+	cliWorld.Destroy(ce2)
+	if mirror.Count() != 0 {
+		t.Fatalf("mirror.Count after local Destroy = %d, want 0", mirror.Count())
+	}
+	if _, ok := mirror.Entity(id); ok {
+		t.Fatal("mirror.Entity still returned destroyed entity")
+	}
+}
+
+func TestServerSpawnRollbackOnEncodeErrorLeavesNoOrphan(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srvTx := hub.AddPeer(1)
+	srvWorld := entities.NewWorld()
+	prefabs, _, _ := newTestPrefabs()
+	srvNet := netplay.NewServerWorld(srvTx)
+
+	rep, err := worldsync.NewWorldReplicator(srvNet, srvWorld, worldsync.ReplicatorConfig{
+		Prefabs:    prefabs,
+		SpawnLimit: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rep.Close()
+
+	failEncode := true
+	if err := worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.WithName[Transform3D]("transform"), worldsync.WithCodec(worldsync.LayoutCodec[Transform3D]{
+		Encode: func(v Transform3D) ([]byte, error) {
+			if failEncode {
+				return nil, errors.New("encode boom")
+			}
+			return []byte{1}, nil
+		},
+		Decode: func(b []byte) (Transform3D, error) { return Transform3D{}, nil },
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := rep.Spawn(1, nil); err == nil {
+		t.Fatal("expected Spawn to fail when initial encode fails")
+	}
+	if srvWorld.Count() != 0 || rep.Count() != 0 || len(srvNet.Entities()) != 0 {
+		t.Fatalf("failed Spawn leaked entity: world=%d rep=%d server=%d", srvWorld.Count(), rep.Count(), len(srvNet.Entities()))
+	}
+
+	// SpawnLimit slot must still be free!
+	failEncode = false
+	if _, _, err := rep.Spawn(1, nil); err != nil {
+		t.Fatalf("Spawn after failed Spawn should succeed within SpawnLimit=1: %v", err)
+	}
+}
