@@ -1121,6 +1121,10 @@ func TestBuildObjectCSGSharesGPUMesh(t *testing.T) {
 			},
 		}
 	}
+	s0, err := r.Prepare(cam, levelLights)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b1, err := scenemodel.BuildObject(makeCSG("block1", -2), world.Root(), assets)
 	if err != nil {
 		t.Fatalf("BuildObject CSG 1: %v", err)
@@ -1149,11 +1153,12 @@ func TestBuildObjectCSGSharesGPUMesh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Adding a second identical CSG block must only grow BufferBytes by per-part uniform buffers, not re-upload the mesh.
-	delta := s2.BufferBytes - s1.BufferBytes
-	wantDelta := uint64(render3d.PBRDrawUniformSize + render3d.ProbeIBLUniformSize)
-	if delta != wantDelta {
-		t.Fatalf("second identical CSG block grew BufferBytes by %d, want %d (shared mesh)", delta, wantDelta)
+	if s1.BufferBytes <= s0.BufferBytes {
+		t.Fatalf("first CSG block left BufferBytes at %d, want it above %d (uploaded mesh)", s1.BufferBytes, s0.BufferBytes)
+	}
+	// Adding a second identical CSG block must not re-upload the mesh. RenderStats.BufferBytes counts render3d's tracked GPU resources (render3d.ResourceTotals), which the per-part uniform buffers are not, so sharing the mesh leaves it unchanged.
+	if delta := s2.BufferBytes - s1.BufferBytes; delta != 0 {
+		t.Fatalf("second identical CSG block grew BufferBytes by %d, want 0 (shared mesh)", delta)
 	}
 	r.Remove(h1)
 	r.Remove(h2)
