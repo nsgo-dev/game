@@ -136,6 +136,7 @@ func (e *Editor) RegisterNamedDataTableRowType(name, pattern string, rt *datatab
 	}
 	if e.table != nil {
 		e.table.rowType = e.DataTableRowTypeFor(e.table.path)
+		e.table.pastePreview = nil
 		e.table.lastErr = nil
 		e.notify()
 	}
@@ -168,6 +169,7 @@ func (e *Editor) RegisterDataTableRowType(pattern string, rt *datatable.RowType)
 	}
 	if e.table != nil {
 		e.table.rowType = e.DataTableRowTypeFor(e.table.path)
+		e.table.pastePreview = nil
 		e.table.lastErr = nil
 		e.notify()
 	}
@@ -187,6 +189,7 @@ func (e *Editor) SetDataTableRegistry(reg *datatable.Registry) error {
 			return err
 		}
 		e.table.rowType = rt
+		e.table.pastePreview = nil
 		e.table.lastErr = nil
 	}
 	e.tableTypes = reg.Clone()

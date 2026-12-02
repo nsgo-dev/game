@@ -414,10 +414,13 @@ func (e *Editor) CancelDataTablePaste() {
 // PreviewDataTablePasteAt previews pasting tsv anchored at 0-based document row (or
 // doc.RowCount() to append at the end) and column col.
 func (e *Editor) PreviewDataTablePasteAt(row int, col, tsv string) (DataTablePastePreview, error) {
+	if e == nil {
+		return DataTablePastePreview{}, ErrNoDataTable
+	}
 	if e.playing {
 		return DataTablePastePreview{}, ErrPlaying
 	}
-	if e == nil || e.table == nil || e.table.doc == nil {
+	if e.table == nil || e.table.doc == nil {
 		return DataTablePastePreview{}, ErrNoDataTable
 	}
 	return e.previewDataTablePaste(row, col, tsv)
@@ -428,10 +431,13 @@ func (e *Editor) PreviewDataTablePasteAt(row int, col, tsv string) (DataTablePas
 // RowType.ParseCellText when a row type is registered, or the table's inferred column kind
 // otherwise. Invalid cells are recorded on the preview and refuse ApplyDataTablePaste.
 func (e *Editor) PreviewDataTablePasteTSV(tsv string) (DataTablePastePreview, error) {
+	if e == nil {
+		return DataTablePastePreview{}, ErrNoDataTable
+	}
 	if e.playing {
 		return DataTablePastePreview{}, ErrPlaying
 	}
-	if e == nil || e.table == nil || e.table.doc == nil {
+	if e.table == nil || e.table.doc == nil {
 		return DataTablePastePreview{}, ErrNoDataTable
 	}
 	anchorRow := -1
@@ -451,10 +457,13 @@ func (e *Editor) PreviewDataTablePasteTSV(tsv string) (DataTablePastePreview, er
 // PasteDataTableFromClipboard reads text from the clipboard (via ReadClipboard or the
 // attached UI scope) and opens a TSV paste preview anchored at the selected cell.
 func (e *Editor) PasteDataTableFromClipboard() (DataTablePastePreview, error) {
+	if e == nil {
+		return DataTablePastePreview{}, ErrNoDataTable
+	}
 	if e.playing {
 		return DataTablePastePreview{}, ErrPlaying
 	}
-	if e == nil || e.table == nil || e.table.doc == nil {
+	if e.table == nil || e.table.doc == nil {
 		return DataTablePastePreview{}, ErrNoDataTable
 	}
 	var (
@@ -516,10 +525,7 @@ func (e *Editor) previewDataTablePaste(anchorRow int, anchorCol, tsv string) (Da
 		anchorCol = cols[0].Name
 	}
 
-	if anchorRow < 0 {
-		anchorRow = 0
-	}
-	if anchorRow > doc.RowCount() {
+	if anchorRow < 0 || anchorRow > doc.RowCount() {
 		err := fmt.Errorf("editor: table row %d out of range [0, %d]", anchorRow, doc.RowCount())
 		e.failDataTable(err)
 		return DataTablePastePreview{}, err
@@ -764,10 +770,13 @@ func attachPasteError(preview *DataTablePastePreview, err error) {
 // single undo step (one swapDataTableCmd). It refuses while any cell or row validation error
 // is present, leaving the document unchanged.
 func (e *Editor) ApplyDataTablePaste() error {
+	if e == nil {
+		return ErrNoDataTable
+	}
 	if e.playing {
 		return ErrPlaying
 	}
-	if e == nil || e.table == nil || e.table.doc == nil {
+	if e.table == nil || e.table.doc == nil {
 		return ErrNoDataTable
 	}
 	p := e.table.pastePreview

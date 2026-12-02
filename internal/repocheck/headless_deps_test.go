@@ -1,6 +1,7 @@
 package repocheck_test
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -45,7 +46,9 @@ func TestHeadlessPackagesDoNotDependOnNSGo(t *testing.T) {
 // linked by games, pkg/datatable, or pkg/editor.
 func TestRuntimePackagesDoNotDependOnExcelize(t *testing.T) {
 	for _, pattern := range []string{"./pkg/datatable/...", "./pkg/editor/..."} {
-		out, err := exec.Command("go", "list", "-deps", pattern).CombinedOutput()
+		cmd := exec.Command("go", "list", "-deps", pattern)
+		cmd.Env = append(os.Environ(), "GOFLAGS=")
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("go list -deps %s: %v\n%s", pattern, err, out)
 		}

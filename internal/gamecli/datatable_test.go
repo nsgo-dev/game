@@ -498,11 +498,76 @@ func TestDataTableImportValidationErrors(t *testing.T) {
 	if !strings.Contains(stderr2.String(), `invalid side "admin"`) {
 		t.Fatalf("stderr = %q, want invalid side error", stderr2.String())
 	}
+
+	// Typed list with empty or null elements must fail instead of silently emitting "".
+	for _, listCase := range []struct {
+		name string
+		cell string
+	}{
+		{"empty comma element", `"1, , 3"`},
+		{"yaml null element", `"[1, null, 3]"`},
+		{"yaml empty string element", `"[1, \"\", 3]"`},
+	} {
+		t.Run(listCase.name, func(t *testing.T) {
+			p := filepath.Join(dir, strings.ReplaceAll(listCase.name, " ", "_")+".csv")
+			if err := os.WriteFile(p, []byte("id,scores\nstring,[]int\ngoblin,"+listCase.cell+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			appInst, _, errBuf := newTestApp(t)
+			if code := run([]string{"datatable", "import", p, outPath, "--header-rows", "name,type"}, appInst); code != 1 {
+				t.Fatalf("%s exited %d, want 1 (stderr: %s)", listCase.name, code, errBuf)
+			}
+		})
+	}
+
+	// Empty CSV file fails clearly instead of emitting an empty YAML file.
+	emptyCSV := filepath.Join(dir, "empty.csv")
+	if err := os.WriteFile(emptyCSV, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a3, _, stderr3 := newTestApp(t)
+	if code := run([]string{"datatable", "import", emptyCSV, outPath}, a3); code != 1 {
+		t.Fatalf("empty csv exited %d, want 1", code)
+	}
+	if !strings.Contains(stderr3.String(), "need at least 1 header row") {
+		t.Fatalf("stderr = %q, want header row error", stderr3.String())
+	}
+}
+
+func TestDataTableImportEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+
+	// UTF-8 BOM, designer-note-only rows in side=none columns, and `--` separator before dash-prefixed filename.
+	inCSV := filepath.Join(dir, "-bom-notes.csv")
+	content := "\xef\xbb\xbfid,hp,notes\n" +
+		"string,int,string\n" +
+		"both,both,none\n" +
+		",,--- Bosses ---\n" +
+		"goblin,45,starter foe\n" +
+		",,\n"
+	if err := os.WriteFile(inCSV, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outYAML := filepath.Join(dir, "out.yaml")
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"datatable", "import", "--header-rows", "name,type,side", "--", inCSV, outYAML}, a); code != 0 {
+		t.Fatalf("import with BOM and -- exited %d: %s", code, stderr)
+	}
+	got, err := os.ReadFile(outYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "version: 1\nrows:\n  - id: goblin\n    hp: 45\n"
+	if string(got) != want {
+		t.Fatalf("YAML mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
 }
 
 func TestRuntimePackagesDoNotLinkExcelize(t *testing.T) {
 	for _, pkg := range []string{"github.com/nsgo-dev/game/pkg/datatable", "github.com/nsgo-dev/game/pkg/editor"} {
-		out, err := exec.Command("go", "list", "-deps", pkg).CombinedOutput()
+		cmd := exec.Command("go", "list", "-deps", pkg)
+		cmd.Env = append(os.Environ(), "GOFLAGS=")
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("go list -deps %s: %v\n%s", pkg, err, out)
 		}

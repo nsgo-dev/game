@@ -1790,8 +1790,10 @@ strings:
   datatable.pasteApply: Apply Paste
   datatable.pasteCancel: Cancel
   datatable.pastePreviewAdded: Paste {rows}×{cols} at row {row} ({col}) · +{added} new row(s)
+  datatable.pastePreviewCol: col {col}
   datatable.pastePreviewInvalid: '{count} invalid cell(s) — fix before applying'
   datatable.pastePreviewNewRow: new
+  datatable.pastePreviewRow: row {row}
   datatable.pastePreviewSummary: Paste {rows}×{cols} at row {row} ({col})
   datatable.pasteTSV: Paste TSV
   datatable.pasteTSVTooltip: Preview and paste tab-separated spreadsheet cells at the selected cell

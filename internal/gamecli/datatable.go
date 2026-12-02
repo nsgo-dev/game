@@ -62,10 +62,12 @@ func defineDataTable(a *app, fs *flag.FlagSet) func() error {
 // and `game datatable --header-rows name,type import in.csv out.yaml` parse cleanly.
 func normalizeDataTableArgs(args []string) []string {
 	var flags, pos []string
+	sawDashDash := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			pos = append(pos, args[i:]...)
+			sawDashDash = true
+			pos = append(pos, args[i+1:]...)
 			break
 		}
 		if strings.HasPrefix(arg, "-") && arg != "-" {
@@ -78,6 +80,9 @@ func normalizeDataTableArgs(args []string) []string {
 			continue
 		}
 		pos = append(pos, arg)
+	}
+	if sawDashDash {
+		flags = append(flags, "--")
 	}
 	return append(flags, pos...)
 }
@@ -232,7 +237,10 @@ func (ct importColType) parseCell(raw string) (datatable.Value, bool, error) {
 			}
 			items := make([]datatable.Value, len(v.List))
 			for i, item := range v.List {
-				pv, _, err := ct.elem.parseCell(item.Display())
+				if item.Kind == datatable.KindNull && ct.elem.kind != datatable.KindNull && ct.elem.kind != datatable.KindString {
+					return datatable.Value{}, false, fmt.Errorf("element %d: null is not valid for %s", i, ct.elem.kind)
+				}
+				pv, err := ct.elem.parseElement(item.Display())
 				if err != nil {
 					return datatable.Value{}, false, fmt.Errorf("element %d: %w", i, err)
 				}
@@ -245,7 +253,7 @@ func (ct importColType) parseCell(raw string) (datatable.Value, bool, error) {
 		for i, p := range parts {
 			itemText := strings.TrimSpace(p)
 			if ct.elem != nil {
-				pv, _, err := ct.elem.parseCell(itemText)
+				pv, err := ct.elem.parseElement(itemText)
 				if err != nil {
 					return datatable.Value{}, false, fmt.Errorf("element %d (%q): %w", i, itemText, err)
 				}
@@ -262,23 +270,42 @@ func (ct importColType) parseCell(raw string) (datatable.Value, bool, error) {
 		if strings.EqualFold(trimmed, "null") {
 			return datatable.NullValue(), true, nil
 		}
-		val, err := datatable.ParseValue(ct.kind, raw)
+		val, err := ct.parseElement(raw)
 		if err != nil {
 			return datatable.Value{}, false, err
+		}
+		return val, true, nil
+	}
+}
+
+func (ct importColType) parseElement(raw string) (datatable.Value, error) {
+	trimmed := strings.TrimSpace(raw)
+	switch ct.kind {
+	case datatable.KindString:
+		return datatable.StringValue(raw), nil
+	case datatable.KindNull:
+		if trimmed == "" || strings.EqualFold(trimmed, "null") {
+			return datatable.NullValue(), nil
+		}
+		return normalizeInferredNumber(datatable.InferValue(raw)), nil
+	default:
+		val, err := datatable.ParseValue(ct.kind, raw)
+		if err != nil {
+			return datatable.Value{}, err
 		}
 		if ct.kind == datatable.KindNumber {
 			val = normalizeInferredNumber(val)
 			if ct.intSigned {
 				if _, ok := val.Int64(); !ok {
-					return datatable.Value{}, false, fmt.Errorf("invalid integer %q", raw)
+					return datatable.Value{}, fmt.Errorf("invalid integer %q", raw)
 				}
 			} else if ct.intUint {
 				if _, ok := val.Uint64(); !ok {
-					return datatable.Value{}, false, fmt.Errorf("invalid unsigned integer %q", raw)
+					return datatable.Value{}, fmt.Errorf("invalid unsigned integer %q", raw)
 				}
 			}
 		}
-		return val, true, nil
+		return val, nil
 	}
 }
 
@@ -409,22 +436,26 @@ func buildImportedDocument(inputPath string, rawRows [][]string, headerKinds []h
 	doc := datatable.NewDocument()
 	for rIdx, row := range dataRows {
 		sourceRowNum := len(headerKinds) + rIdx + 1
-		// Skip completely empty trailing/blank rows common in spreadsheets.
-		allEmpty := true
-		for _, cell := range row {
-			if strings.TrimSpace(cell) != "" {
-				allEmpty = false
-				break
-			}
-		}
-		if allEmpty {
-			continue
-		}
-		// Reject non-empty cells past the named header columns.
+		// Reject non-empty cells past the named header columns before skipping blank rows.
 		for cIdx := len(cols); cIdx < len(row); cIdx++ {
 			if val := strings.TrimSpace(row[cIdx]); val != "" {
 				return nil, fmt.Errorf("%s: row %d, column %d: value %q has no column name in header", inputPath, sourceRowNum, cIdx+1, val)
 			}
+		}
+		// Skip rows where every exported (non-skipped) column is blank, including
+		// trailing blank lines and designer-note-only rows in side=none columns.
+		allExportedEmpty := true
+		for _, col := range cols {
+			if col.skip {
+				continue
+			}
+			if strings.TrimSpace(colAt(row, col.index)) != "" {
+				allExportedEmpty = false
+				break
+			}
+		}
+		if allExportedEmpty {
+			continue
 		}
 
 		cells := make([]datatable.Cell, 0, len(cols))

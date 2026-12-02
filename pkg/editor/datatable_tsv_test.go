@@ -76,6 +76,14 @@ func TestParseAndFormatDataTableTSV(t *testing.T) {
 				{"goblin", "45"},
 			},
 		},
+		{
+			name: "CR-only row endings and bare quote in unquoted field",
+			in:   "a\t3\" pipe\rb\t4\r",
+			want: [][]string{
+				{"a", `3" pipe`},
+				{"b", "4"},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -411,5 +419,49 @@ func TestDataTableTSVPasteAndCopyUI(t *testing.T) {
 	app.Settle()
 	if ed.DataTable().RowCount() != 3 {
 		t.Fatalf("RowCount after UI Undo = %d, want 3", ed.DataTable().RowCount())
+	}
+}
+
+func TestDataTableTSVEdgeGuards(t *testing.T) {
+	// Nil receiver must return ErrNoDataTable instead of panicking.
+	var nilEd *editor.Editor
+	if _, err := nilEd.PreviewDataTablePasteAt(0, "hp", "10"); !errors.Is(err, editor.ErrNoDataTable) {
+		t.Fatalf("nil PreviewDataTablePasteAt err = %v, want ErrNoDataTable", err)
+	}
+	if _, err := nilEd.PreviewDataTablePasteTSV("10"); !errors.Is(err, editor.ErrNoDataTable) {
+		t.Fatalf("nil PreviewDataTablePasteTSV err = %v, want ErrNoDataTable", err)
+	}
+	if _, err := nilEd.PasteDataTableFromClipboard(); !errors.Is(err, editor.ErrNoDataTable) {
+		t.Fatalf("nil PasteDataTableFromClipboard err = %v, want ErrNoDataTable", err)
+	}
+	if err := nilEd.ApplyDataTablePaste(); !errors.Is(err, editor.ErrNoDataTable) {
+		t.Fatalf("nil ApplyDataTablePaste err = %v, want ErrNoDataTable", err)
+	}
+
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenDataTableYAML("data/enemies.yaml", []byte(sampleEnemiesTable)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Negative row anchor must be rejected rather than silently clamping to row 0.
+	if _, err := ed.PreviewDataTablePasteAt(-1, "hp", "10"); err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("negative row anchor err = %v, want out of range error", err)
+	}
+
+	// Registering a RowType while a paste preview is open must clear the stale preview.
+	if _, err := ed.PreviewDataTablePasteAt(0, "hp", "0"); err != nil {
+		t.Fatalf("PreviewDataTablePasteAt untyped: %v", err)
+	}
+	if _, open := ed.DataTablePastePreview(); !open {
+		t.Fatal("expected paste preview to be open before RegisterDataTableType")
+	}
+	if err := editor.RegisterDataTableType[pasteEnemyRow](ed, "data/enemies.yaml"); err != nil {
+		t.Fatalf("RegisterDataTableType: %v", err)
+	}
+	if _, open := ed.DataTablePastePreview(); open {
+		t.Fatal("RegisterDataTableType should clear stale paste preview")
 	}
 }

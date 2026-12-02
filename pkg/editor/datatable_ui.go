@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -518,13 +519,18 @@ func dataTablePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 						continue
 					}
 					shown++
-					rowTag := fmt.Sprintf("row %d", cell.DocRow+1)
+					rowTag := ed.T("datatable.pastePreviewRow", l10n.Param("row", cell.DocRow+1))
 					if cell.AddedRow {
 						rowTag += " (" + ed.T("datatable.pastePreviewNewRow") + ")"
 					}
 					colName := cell.Col
 					if colName == "" {
-						colName = fmt.Sprintf("col %d", preview.AnchorColIndex+1)
+						var ce *datatable.CellError
+						if errors.As(cell.Err, &ce) && ce.Field != "" {
+							colName = ce.Field
+						} else {
+							colName = ed.T("datatable.pastePreviewCol", l10n.Param("col", preview.AnchorColIndex+1))
+						}
 					}
 					line := fmt.Sprintf("%s · %s = %q", rowTag, colName, cell.Raw)
 					color := p.TextSecondary

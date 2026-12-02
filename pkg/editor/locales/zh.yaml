@@ -1790,8 +1790,10 @@ strings:
   datatable.pasteApply: 应用粘贴
   datatable.pasteCancel: 取消
   datatable.pastePreviewAdded: 在第 {row} 行（{col}）粘贴 {rows}×{cols} · 新增 {added} 行
+  datatable.pastePreviewCol: 第 {col} 列
   datatable.pastePreviewInvalid: '{count} 个无效单元格 — 修正后方可应用'
   datatable.pastePreviewNewRow: 新增
+  datatable.pastePreviewRow: 第 {row} 行
   datatable.pastePreviewSummary: 在第 {row} 行（{col}）粘贴 {rows}×{cols}
   datatable.pasteTSV: 粘贴 TSV
   datatable.pasteTSVTooltip: 在选中单元格处预览并粘贴电子表格制表符分隔文本（TSV）
