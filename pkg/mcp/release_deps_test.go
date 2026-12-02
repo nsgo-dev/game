@@ -126,6 +126,14 @@ func main() {
 		binPath += ".exe"
 	}
 	buildCmd := exec.Command("go", "build", "-tags", "release", "-o", binPath, mainPath)
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GOFLAGS=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	buildCmd.Env = env
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build -tags release failed: %v\n%s", err, out)
 	}

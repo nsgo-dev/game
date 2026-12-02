@@ -314,6 +314,7 @@ func DefaultOverlayStyle() OverlayStyle {
 
 // LogBuffer is a pass-through slog.Handler stub in release builds that buffers nothing while still forwarding to any downstream Next handler.
 type LogBuffer struct {
+	_    [0]func() // match !release non-comparability
 	next slog.Handler
 }
 
@@ -324,6 +325,9 @@ func NewLogBuffer(opts LogBufferOptions) *LogBuffer {
 
 // Tee returns a LogBuffer stub that forwards log records to next in release builds.
 func (b *LogBuffer) Tee(next slog.Handler) *LogBuffer {
+	if b == nil {
+		return nil
+	}
 	return &LogBuffer{next: next}
 }
 
@@ -335,9 +339,9 @@ func (b *LogBuffer) Enabled(ctx context.Context, level slog.Level) bool {
 	return false
 }
 
-// Handle forwards the record to the downstream handler when present, or returns nil in release builds.
+// Handle forwards the record to the downstream handler when present and enabled, or returns nil in release builds.
 func (b *LogBuffer) Handle(ctx context.Context, r slog.Record) error {
-	if b != nil && b.next != nil {
+	if b != nil && b.next != nil && b.next.Enabled(ctx, r.Level) {
 		return b.next.Handle(ctx, r)
 	}
 	return nil
@@ -345,7 +349,10 @@ func (b *LogBuffer) Handle(ctx context.Context, r slog.Record) error {
 
 // WithAttrs forwards attributes to the downstream handler when present.
 func (b *LogBuffer) WithAttrs(attrs []slog.Attr) slog.Handler {
-	if b != nil && b.next != nil {
+	if b == nil || len(attrs) == 0 {
+		return b
+	}
+	if b.next != nil {
 		return &LogBuffer{next: b.next.WithAttrs(attrs)}
 	}
 	return b
@@ -353,7 +360,10 @@ func (b *LogBuffer) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 // WithGroup forwards the group name to the downstream handler when present.
 func (b *LogBuffer) WithGroup(name string) slog.Handler {
-	if b != nil && b.next != nil {
+	if b == nil || name == "" {
+		return b
+	}
+	if b.next != nil {
 		return &LogBuffer{next: b.next.WithGroup(name)}
 	}
 	return b
@@ -381,6 +391,7 @@ var _ replay.ActionSource = (*ReplayController)(nil)
 
 // ReplayController is a pass-through replay.ActionSource stub in release builds that forwards directly to ReplayConfig.Source without linking recording or playback code.
 type ReplayController struct {
+	_      [0]func() // match !release non-comparability
 	source replay.ActionSource
 }
 
@@ -434,8 +445,13 @@ func (c *ReplayController) Recording() bool { return false }
 // Replaying always reports false in release builds.
 func (c *ReplayController) Replaying() bool { return false }
 
-// SaveRecording is a no-op in release builds.
-func (c *ReplayController) SaveRecording(string, *replay.Recording) error { return nil }
+// SaveRecording is a no-op in release builds, returning ErrReplayNotConfigured for a nil receiver.
+func (c *ReplayController) SaveRecording(string, *replay.Recording) error {
+	if c == nil {
+		return ErrReplayNotConfigured
+	}
+	return nil
+}
 
 // GetRecording always reports not found in release builds.
 func (c *ReplayController) GetRecording(string) (*replay.Recording, bool) { return nil, false }

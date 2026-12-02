@@ -134,30 +134,51 @@ func TestReleaseCameraFallback(t *testing.T) {
 }
 
 type stubHandler struct {
-	count int
-	attrs int
-	group string
+	minLevel        slog.Level
+	count           int
+	attrs           int
+	withAttrsCalled int
+	withGroupCalled int
+	group           string
 }
 
-func (h *stubHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *stubHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= h.minLevel
+}
 func (h *stubHandler) Handle(context.Context, slog.Record) error {
 	h.count++
 	return nil
 }
 func (h *stubHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.withAttrsCalled++
 	h.attrs += len(attrs)
 	return h
 }
 func (h *stubHandler) WithGroup(name string) slog.Handler {
+	h.withGroupCalled++
 	h.group = name
 	return h
 }
 
 func TestReleaseLogBufferPassThrough(t *testing.T) {
-	next := &stubHandler{}
+	next := &stubHandler{minLevel: slog.LevelInfo}
 	buf := mcp.NewLogBuffer(mcp.LogBufferOptions{Capacity: 128, Next: next})
 	if buf.Len() != 0 || buf.Cap() != 0 || buf.Dropped() != 0 || buf.LatestSeq() != 0 {
 		t.Fatalf("unexpected non-zero buffer stats: len=%d cap=%d dropped=%d seq=%d", buf.Len(), buf.Cap(), buf.Dropped(), buf.LatestSeq())
+	}
+	// Empty WithAttrs / WithGroup must return receiver unchanged per slog.Handler contract.
+	if buf.WithAttrs(nil) != buf || next.withAttrsCalled != 0 {
+		t.Fatalf("WithAttrs(nil) delegated to next (calls=%d)", next.withAttrsCalled)
+	}
+	if buf.WithGroup("") != buf || next.withGroupCalled != 0 {
+		t.Fatalf("WithGroup(\"\") delegated to next (calls=%d)", next.withGroupCalled)
+	}
+	// Direct Handle below next's minLevel must not invoke next.Handle.
+	if err := buf.Handle(context.Background(), slog.Record{Level: slog.LevelDebug, Message: "skip"}); err != nil {
+		t.Fatalf("Handle(debug): %v", err)
+	}
+	if next.count != 0 {
+		t.Fatalf("Handle forwarded disabled level: count=%d", next.count)
 	}
 	logger := slog.New(buf).With("k", "v").WithGroup("g")
 	logger.Info("hello")
@@ -173,6 +194,26 @@ func TestReleaseLogBufferPassThrough(t *testing.T) {
 	if b.LogBuffer() != buf {
 		t.Fatalf("LogBuffer() = %p, want %p", b.LogBuffer(), buf)
 	}
+
+	// Nil LogBuffer must never panic and matches !release nil semantics.
+	var nilBuf *mcp.LogBuffer
+	if nilBuf.Tee(next) != nil {
+		t.Fatal("(*LogBuffer)(nil).Tee(next) != nil")
+	}
+	if nilBuf.Enabled(context.Background(), slog.LevelError) {
+		t.Fatal("(*LogBuffer)(nil).Enabled() = true")
+	}
+	if err := nilBuf.Handle(context.Background(), slog.Record{}); err != nil {
+		t.Fatalf("(*LogBuffer)(nil).Handle() = %v", err)
+	}
+	if nilBuf.WithAttrs([]slog.Attr{slog.String("a", "b")}) != nilBuf {
+		t.Fatal("(*LogBuffer)(nil).WithAttrs() != nilBuf")
+	}
+	if nilBuf.WithGroup("g") != nilBuf {
+		t.Fatal("(*LogBuffer)(nil).WithGroup() != nilBuf")
+	}
+	nilBuf.Clear()
+	_ = nilBuf.Read(mcp.LogReadOptions{})
 }
 
 type stubActionSource struct {
@@ -222,6 +263,16 @@ func TestReleaseReplayControllerPassThrough(t *testing.T) {
 	b.SetReplay(nil)
 	if b.Replay() != nil {
 		t.Fatal("SetReplay(nil) did not clear Replay()")
+	}
+
+	// Nil ReplayController must never panic and matches !release nil SaveRecording error.
+	var nilCtrl *mcp.ReplayController
+	nilCtrl.Step()
+	if nilCtrl.Pressed("a") || nilCtrl.JustPressed("a") || nilCtrl.JustReleased("a") || nilCtrl.Axis("x") != 0 {
+		t.Fatal("nil ReplayController returned non-zero input")
+	}
+	if !errors.Is(nilCtrl.SaveRecording("r", &replay.Recording{}), mcp.ErrReplayNotConfigured) {
+		t.Fatalf("nil.SaveRecording = %v, want ErrReplayNotConfigured", nilCtrl.SaveRecording("r", &replay.Recording{}))
 	}
 }
 
