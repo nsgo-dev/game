@@ -1229,6 +1229,7 @@ func (o *ObjectDoc) EffectiveCastShadow() CastShadowMode {
 	}
 	return o.CastShadow
 }
+
 // SpriteRef identifies one frame inside a named sprite.Atlas.
 type SpriteRef struct {
 	// Atlas names the sprite.Atlas an AssetResolver looks up.
