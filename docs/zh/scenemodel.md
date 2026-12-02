@@ -144,6 +144,7 @@ world.Root().RemoveChild(projNode)
 
 - **共享 GPU 资源与引用计数**：`Renderer` 跨初始 `Built` 与所有动态 `Add` 的 `Handle` 对网格、纹理、采样器和材质绑定组去重，键与 `Build` 分配 `MeshID`、`MaterialID` 所用的基本形体、模型路径、材质与纹理键一致。再生成一个已常驻模型的实例不会重复上传网格或纹理；调用 `Remove` 会立即释放该实例的每部件 uniform 缓冲与绑定组，并在最后一个使用者离开时释放共享网格、纹理、采样器与材质绑定组。
 - **配合 `render3d.Uploader` 非阻塞上传**：设置 `RendererOptions.Uploader` 可将新出现的网格和纹理按每帧字节预算分帧流式上传，避免生成大型预制体时卡顿。`Add` 会立即返回，待 `Uploader.Step()` 完成全部必需上传后 `Handle.Ready()` 变为 `true`（未配置上传器或所需资源已常驻时立刻为 `true`）。`Handle.Err()` 返回异步上传错误；在完成前调用 `Remove` 会取消不再被其他句柄等待的在途上传。
+- **烘焙光照贴图与 KTX2 纹理**：部件带有烘焙光照贴图的动态 `Built` 与初始场景使用同一套 PBR 光照贴图管线绘制；光照贴图网格、材质与纹理归该句柄所有，`Remove` 时一并关闭。KTX2 纹理（`Texture.KTX2`）即使设置了 `RendererOptions.Uploader` 也通过 `render3d.LoadKTX2` 同步上传，因为上传器只流式处理已解码的图像。
 - **句柄安全与实时统计**：对零值、已移除、来自其他渲染器或渲染器已关闭后的 `Handle` 调用 `Remove` 均安全且幂等。`Renderer.DrawableCount()` 与 `RenderStats`（`TotalItems`、`BufferBytes`、`TextureBytes`）实时反映存活绘制对象与常驻 GPU 内存，且在没有增删对象的稳态帧中零分配。
 
 ### 各目标平台光源上限
