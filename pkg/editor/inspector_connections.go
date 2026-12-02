@@ -2,6 +2,8 @@ package editor
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/l10n"
@@ -36,6 +38,7 @@ func connectionsSection(
 	eventRef := core.NewSignal(cx, "")
 	targetID := core.NewSignal(cx, "")
 	handlerRef := core.NewSignal(cx, "")
+	whenExpr := core.NewSignal(cx, "")
 	onceVal := core.NewSignal(cx, false)
 	var draftArgs map[string]any
 	var editedConn sceneformat.ConnectionDoc
@@ -118,6 +121,7 @@ func connectionsSection(
 		eventRef.Set(ev)
 		targetID.Set("")
 		handlerRef.Set("")
+		whenExpr.Set("")
 		onceVal.Set(false)
 		setDraftArgs(nil)
 		editIndex.Set(-1)
@@ -131,6 +135,7 @@ func connectionsSection(
 		eventRef.Set(entry.Conn.Event)
 		targetID.Set(entry.Conn.To)
 		handlerRef.Set(entry.Conn.Handler)
+		whenExpr.Set(entry.Conn.When)
 		onceVal.Set(entry.Conn.Once)
 		setDraftArgs(cloneMap(entry.Conn.Args))
 		editIndex.Set(entry.Index)
@@ -191,7 +196,7 @@ func connectionsSection(
 		to := strings.TrimSpace(targetID.GetUntracked())
 		handler := strings.TrimSpace(handlerRef.GetUntracked())
 		args := cloneMap(draftArgs)
-		if ed.ComponentRegistry() != nil {
+		if _, ok := ed.resolveObjectHandler(to, handler); ok {
 			args = pruneArgsFor(to, handler, args)
 		}
 		conn := sceneformat.ConnectionDoc{
@@ -201,8 +206,7 @@ func connectionsSection(
 			Handler: handler,
 			Args:    args,
 			Once:    onceVal.GetUntracked(),
-			// The form has no field for When yet, so an edit keeps the connection's condition.
-			When: editedConn.When,
+			When:    strings.TrimSpace(whenExpr.GetUntracked()),
 		}
 		var err error
 		if m == connFormNew {
@@ -400,11 +404,21 @@ func connectionsSection(
 					_ = rev.Get()
 					cur := targetID.Get()
 					ids := ed.SceneObjectIDs()
-					opts := make([]ui.Option[string], 0, len(ids)+1)
+					opts := make([]ui.Option[string], 0, len(ids)+2)
 					listed := false
+					hasGame := false
 					for _, id := range ids {
 						listed = listed || id == cur
+						hasGame = hasGame || id == sceneformat.GameTargetID
 						opts = append(opts, ui.Option[string]{Value: id, Label: id})
+					}
+					if !hasGame {
+						listed = listed || cur == sceneformat.GameTargetID
+						opts = append(opts, ui.Option[string]{
+							Value: sceneformat.GameTargetID,
+							Label: sceneformat.GameTargetID,
+							Group: ed.T("inspectorConn.builtinTarget"),
+						})
 					}
 					if cur != "" && !listed {
 						opts = append([]ui.Option[string]{{Value: cur, Label: cur}}, opts...)
@@ -453,7 +467,7 @@ func connectionsSection(
 			handlerChips := core.Dynamic(func(cx *core.Scope) core.Node {
 				_ = rev.Get()
 				tID := targetID.Get()
-				if tID == "" || ed.ComponentRegistry() == nil {
+				if tID == "" {
 					return nil
 				}
 				handlers := ed.ObjectHandlers(tID)
@@ -523,37 +537,57 @@ func connectionsSection(
 							}
 							return param.Default
 						}
-						set := func(val any) {
-							if disabled != nil && disabled() {
-								return
+						isDynamicValue := param.Name == "value" && (hRef == "scene.set" || hRef == "vars.set")
+						var ctrl core.Node
+						if isDynamicValue {
+							ctrl = ui.Input{
+								TestID:   "inspector-conn-param-" + param.Name,
+								Label:    param.Name,
+								Disabled: disabled,
+								Value: func() string {
+									v := get()
+									if v == nil {
+										return ""
+									}
+									return fmt.Sprint(v)
+								},
+								OnChange: func(text string) { setArg(param.Name, parseDynamicConnectionArg(text)) },
+								OnSubmit: func(string) { submitForm() },
 							}
-							setArg(param.Name, val)
+						} else {
+							set := func(val any) {
+								if disabled != nil && disabled() {
+									return
+								}
+								setArg(param.Name, val)
+							}
+							paramTestID := "inspector-conn-param-" + param.Name
+							var ok bool
+							ctrl, ok = ed.fieldDrawerControl(cx, paramRev, fieldDrawerCallOpts{
+								testID:      paramTestID,
+								label:       param.Name,
+								objectID:    tID,
+								component:   handlerComp,
+								handlerName: hRef,
+								field:       param,
+								disabled:    disabled,
+								get:         get,
+								set:         set,
+								commitLive:  true,
+							})
+							if !ok {
+								ctrl = registeredFieldControlFor(
+									ed,
+									paramTestID,
+									param.Name,
+									param,
+									disabled,
+									get,
+									func(val any) { setArg(param.Name, val) },
+								)
+							}
 						}
-						paramTestID := "inspector-conn-param-" + param.Name
-						ctrl, ok := ed.fieldDrawerControl(cx, paramRev, fieldDrawerCallOpts{
-							testID:      paramTestID,
-							label:       param.Name,
-							objectID:    tID,
-							component:   handlerComp,
-							handlerName: hRef,
-							field:       param,
-							disabled:    disabled,
-							get:         get,
-							set:         set,
-							commitLive:  true,
-						})
-						if !ok {
-							ctrl = registeredFieldControlFor(
-								ed,
-								paramTestID,
-								param.Name,
-								param,
-								disabled,
-								get,
-								set,
-							)
-						}
-						rows = append(rows, describedRow(param.Name, paramTestID+"-label", localizedFieldTooltip(ed, param), ctrl))
+						rows = append(rows, describedRow(param.Name, "inspector-conn-param-"+param.Name+"-label", localizedFieldTooltip(ed, param), ctrl))
 					}
 					return core.View{Style: core.Style{Gap: 6}, Children: rows}
 				}
@@ -616,6 +650,15 @@ func connectionsSection(
 				describedRow(ed.T("inspectorConn.handler"), "", "", handlerInput),
 				handlerChips,
 				paramsView,
+				describedRow(ed.T("inspectorConn.when"), "", ed.T("inspectorConn.whenTip"), ui.Input{
+					TestID:      "inspector-conn-when",
+					Label:       ed.T("inspectorConn.when"),
+					Placeholder: ed.T("inspectorConn.whenPlaceholder"),
+					Disabled:    disabled,
+					Value:       whenExpr.Get,
+					OnChange:    whenExpr.Set,
+					OnSubmit:    func(string) { submitForm() },
+				}),
 				describedRow(ed.T("inspectorConn.once"), "", ed.T("inspectorConn.onceTip"), ui.Checkbox{
 					TestID:   "inspector-conn-once",
 					Label:    ed.T("inspectorConn.once"),
@@ -688,11 +731,18 @@ func connectionsSection(
 				Style:   core.Style{FontSize: 11, Color: colors.Text()},
 			},
 		}
-		if argsText != "" || en.Conn.Once {
+		if argsText != "" || en.Conn.When != "" || en.Conn.Once {
 			var meta []core.Node
 			if argsText != "" {
 				meta = append(meta, core.Text{
 					Content: argsText,
+					Style:   core.Style{FontSize: 10, Color: colors.Muted()},
+				})
+			}
+			if en.Conn.When != "" {
+				meta = append(meta, core.Text{
+					TestID:  rowID + "-when",
+					Content: ed.T("inspectorConn.when") + ": " + en.Conn.When,
 					Style:   core.Style{FontSize: 10, Color: colors.Muted()},
 				})
 			}
@@ -705,43 +755,47 @@ func connectionsSection(
 			})
 		}
 
-		actions := core.View{
-			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
-			Children: []core.Node{
-				ui.IconButton{
-					TestID:   rowID + "-jump",
-					Icon:     lucide.ArrowUpRight,
-					Label:    ed.T("inspector.jumpTo", l10n.Param("id", otherID)),
-					Size:     20,
-					IconSize: 12,
-					OnPress: func() {
-						ed.jumpToConnectionObject(otherID)
-					},
+		actionBtns := make([]core.Node, 0, 3)
+		if otherID != sceneformat.GameTargetID || ed.findObjectForConnection(otherID) != nil {
+			actionBtns = append(actionBtns, ui.IconButton{
+				TestID:   rowID + "-jump",
+				Icon:     lucide.ArrowUpRight,
+				Label:    ed.T("inspector.jumpTo", l10n.Param("id", otherID)),
+				Size:     20,
+				IconSize: 12,
+				OnPress: func() {
+					ed.jumpToConnectionObject(otherID)
 				},
-				ui.IconButton{
-					TestID:   rowID + "-edit",
-					Icon:     lucide.Pencil,
-					Label:    ed.T("inspector.editConnection"),
-					Size:     20,
-					IconSize: 12,
-					Disabled: disabled,
-					OnPress:  func() { openEdit(en) },
-				},
-				ui.IconButton{
-					TestID:   rowID + "-remove",
-					Icon:     lucide.X,
-					Label:    ed.T("inspector.removeConnection"),
-					Size:     20,
-					IconSize: 12,
-					Disabled: disabled,
-					OnPress: func() {
-						if mode.GetUntracked() == connFormEdit && editIndex.GetUntracked() == en.Index {
-							closeForm()
-						}
-						_ = ed.RemoveConnection(en.Index)
-					},
+			})
+		}
+		actionBtns = append(actionBtns,
+			ui.IconButton{
+				TestID:   rowID + "-edit",
+				Icon:     lucide.Pencil,
+				Label:    ed.T("inspector.editConnection"),
+				Size:     20,
+				IconSize: 12,
+				Disabled: disabled,
+				OnPress:  func() { openEdit(en) },
+			},
+			ui.IconButton{
+				TestID:   rowID + "-remove",
+				Icon:     lucide.X,
+				Label:    ed.T("inspector.removeConnection"),
+				Size:     20,
+				IconSize: 12,
+				Disabled: disabled,
+				OnPress: func() {
+					if mode.GetUntracked() == connFormEdit && editIndex.GetUntracked() == en.Index {
+						closeForm()
+					}
+					_ = ed.RemoveConnection(en.Index)
 				},
 			},
+		)
+		actions := core.View{
+			Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
+			Children: actionBtns,
 		}
 
 		return core.View{
@@ -808,4 +862,25 @@ func connectionsSection(
 			listsView,
 		},
 	}
+}
+
+// parseDynamicConnectionArg converts text typed into a dynamic value param (scene.set or vars.set)
+// into a bool, int, finite float64, or string/expression.
+func parseDynamicConnectionArg(text string) any {
+	trimmed := strings.TrimSpace(text)
+	switch trimmed {
+	case "":
+		return ""
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	if iv, err := strconv.Atoi(trimmed); err == nil {
+		return iv
+	}
+	if fv, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
+		return fv
+	}
+	return text
 }
