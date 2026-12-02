@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
 )
@@ -61,12 +61,12 @@ func TestBuildRemoteHashesAndManifest(t *testing.T) {
 		t.Fatalf("expected manifest + remote built, got %+v", rep.Targets)
 	}
 
-	manifestPath := filepath.Join(root, "dist", "cdn", assets.RemoteManifestFile)
+	manifestPath := filepath.Join(root, "dist", "cdn", remote.ManifestFile)
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatalf("read remote.yaml: %v", err)
 	}
-	rm, err := assets.ParseRemoteManifest(data)
+	rm, err := remote.ParseManifest(data)
 	if err != nil {
 		t.Fatalf("ParseRemoteManifest: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestBuildRemoteHashesAndManifest(t *testing.T) {
 	if e.URI != "asset:music/theme.m4a" || e.Size != int64(len(themeV1)) {
 		t.Fatalf("unexpected entry: %+v", e)
 	}
-	if wantPath := assets.HashedPath("music/theme.m4a", e.SHA256); e.Path != wantPath {
+	if wantPath := remote.HashedPath("music/theme.m4a", e.SHA256); e.Path != wantPath {
 		t.Fatalf("entry.Path = %q, want %q", e.Path, wantPath)
 	}
 	hashedV1 := filepath.Join(root, "dist", "cdn", filepath.FromSlash(e.Path))
@@ -128,7 +128,7 @@ func TestBuildRemoteHashesAndManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rm2, err := assets.ParseRemoteManifest(data2)
+	rm2, err := remote.ParseManifest(data2)
 	if err != nil {
 		t.Fatal(err)
 	}

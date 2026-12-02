@@ -1,6 +1,6 @@
 //go:build windows
 
-package assets
+package remote
 
 import (
 	"os"

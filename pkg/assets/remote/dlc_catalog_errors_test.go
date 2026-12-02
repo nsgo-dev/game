@@ -1,4 +1,4 @@
-package assets_test
+package remote_test
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/internal/loaderrtest"
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
@@ -27,10 +27,10 @@ func TestParseCatalogRoundTripAndDeterminism(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	cat := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  7,
-		Packs: []assets.PackSpec{
+		Packs: []remote.PackSpec{
 			{
 				ID:       "zebra",
 				Group:    "grp-z",
@@ -50,7 +50,7 @@ func TestParseCatalogRoundTripAndDeterminism(t *testing.T) {
 			},
 		},
 	}
-	sig, err := assets.SignCatalog(priv, cat)
+	sig, err := remote.SignCatalog(priv, cat)
 	if err != nil {
 		t.Fatalf("SignCatalog: %v", err)
 	}
@@ -68,28 +68,28 @@ func TestParseCatalogRoundTripAndDeterminism(t *testing.T) {
 		t.Fatalf("CanonicalBytes lost URL query: %s", canonical)
 	}
 
-	encoded1, err := assets.EncodeCatalog(cat)
+	encoded1, err := remote.EncodeCatalog(cat)
 	if err != nil {
 		t.Fatalf("EncodeCatalog: %v", err)
 	}
-	parsed1, err := assets.ParseCatalog(encoded1)
+	parsed1, err := remote.ParseCatalog(encoded1)
 	if err != nil {
 		t.Fatalf("ParseCatalog: %v", err)
 	}
-	if err := assets.VerifyCatalog(pub, parsed1); err != nil {
+	if err := remote.VerifyCatalog(pub, parsed1); err != nil {
 		t.Fatalf("VerifyCatalog after round-trip: %v", err)
 	}
 	if len(parsed1.Packs) != 2 || parsed1.Packs[0].ID != "alpha" || parsed1.Packs[1].ID != "zebra" {
 		t.Fatalf("expected sorted packs [alpha zebra], got %+v", parsed1.Packs)
 	}
-	encoded2, err := assets.EncodeCatalog(parsed1)
+	encoded2, err := remote.EncodeCatalog(parsed1)
 	if err != nil {
 		t.Fatalf("second EncodeCatalog: %v", err)
 	}
 	if !bytes.Equal(encoded1, encoded2) {
 		t.Fatalf("round-trip changed bytes:\n--- first ---\n%s\n--- second ---\n%s", encoded1, encoded2)
 	}
-	parsed2, err := assets.ParseCatalog(encoded2)
+	parsed2, err := remote.ParseCatalog(encoded2)
 	if err != nil {
 		t.Fatalf("second ParseCatalog: %v", err)
 	}
@@ -98,19 +98,19 @@ func TestParseCatalogRoundTripAndDeterminism(t *testing.T) {
 	}
 
 	// Empty catalog round-trips with "packs": [] instead of null.
-	empty := &assets.Catalog{Version: assets.CatalogVersion, Serial: 1}
-	emptyBytes, err := assets.EncodeCatalog(empty)
+	empty := &remote.Catalog{Version: remote.CatalogVersion, Serial: 1}
+	emptyBytes, err := remote.EncodeCatalog(empty)
 	if err != nil {
 		t.Fatalf("EncodeCatalog empty: %v", err)
 	}
 	if !bytes.Contains(emptyBytes, []byte(`"packs": []`)) {
 		t.Fatalf("empty catalog did not encode empty array: %s", emptyBytes)
 	}
-	parsedEmpty, err := assets.ParseCatalog(emptyBytes)
+	parsedEmpty, err := remote.ParseCatalog(emptyBytes)
 	if err != nil {
 		t.Fatalf("ParseCatalog empty: %v", err)
 	}
-	emptyBytes2, err := assets.EncodeCatalog(parsedEmpty)
+	emptyBytes2, err := remote.EncodeCatalog(parsedEmpty)
 	if err != nil {
 		t.Fatalf("re-encode empty: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestParseCatalogRefusesInvalidAndReportsLoadErr(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := assets.ParseCatalog([]byte(tc.json))
+			_, err := remote.ParseCatalog([]byte(tc.json))
 			loaderrtest.Expect(t, loaderr.WithFile(err, "catalog.json"), "catalog.json", tc.line)
 		})
 	}
@@ -158,10 +158,10 @@ func TestVerifyCatalogSignatureScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	base := assets.Catalog{
-		Version: assets.CatalogVersion,
+	base := remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  3,
-		Packs: []assets.PackSpec{{
+		Packs: []remote.PackSpec{{
 			ID:       "chapter-2",
 			Group:    "levels",
 			URL:      "https://cdn.example.test/packs/chapter-2-1.0.0.zip",
@@ -172,46 +172,46 @@ func TestVerifyCatalogSignatureScope(t *testing.T) {
 			SHA256:   testSHA("chapter-2"),
 		}},
 	}
-	if _, err := assets.SignCatalog(priv, &base); err != nil {
+	if _, err := remote.SignCatalog(priv, &base); err != nil {
 		t.Fatalf("SignCatalog: %v", err)
 	}
-	if err := assets.VerifyCatalog(pub, &base); err != nil {
+	if err := remote.VerifyCatalog(pub, &base); err != nil {
 		t.Fatalf("VerifyCatalog valid: %v", err)
 	}
-	if err := assets.VerifyCatalog(otherPub, &base); !errors.Is(err, assets.ErrInvalidSignature) {
+	if err := remote.VerifyCatalog(otherPub, &base); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("VerifyCatalog wrong key = %v, want ErrInvalidSignature", err)
 	}
 
-	clone := func() assets.Catalog {
+	clone := func() remote.Catalog {
 		c := base
-		c.Packs = append([]assets.PackSpec(nil), base.Packs...)
+		c.Packs = append([]remote.PackSpec(nil), base.Packs...)
 		return c
 	}
 
 	mutations := []struct {
 		name   string
-		mutate func(*assets.Catalog)
+		mutate func(*remote.Catalog)
 	}{
-		{"serial", func(c *assets.Catalog) { c.Serial = 4 }},
-		{"pack id", func(c *assets.Catalog) { c.Packs[0].ID = "chapter-3" }},
-		{"pack group", func(c *assets.Catalog) { c.Packs[0].Group = "other-group" }},
-		{"pack url", func(c *assets.Catalog) { c.Packs[0].URL = "https://evil.example.test/pack.zip" }},
-		{"pack version", func(c *assets.Catalog) { c.Packs[0].Version = "1.0.1" }},
-		{"pack min_build", func(c *assets.Catalog) { c.Packs[0].MinBuild = 1 }},
-		{"pack max_build", func(c *assets.Catalog) { c.Packs[0].MaxBuild = 99 }},
-		{"pack size", func(c *assets.Catalog) { c.Packs[0].Size = 9999 }},
-		{"pack sha256", func(c *assets.Catalog) { c.Packs[0].SHA256 = testSHA("other") }},
-		{"extra pack", func(c *assets.Catalog) {
-			c.Packs = append(c.Packs, assets.PackSpec{ID: "extra", Version: "1.0.0", SHA256: testSHA("extra")})
+		{"serial", func(c *remote.Catalog) { c.Serial = 4 }},
+		{"pack id", func(c *remote.Catalog) { c.Packs[0].ID = "chapter-3" }},
+		{"pack group", func(c *remote.Catalog) { c.Packs[0].Group = "other-group" }},
+		{"pack url", func(c *remote.Catalog) { c.Packs[0].URL = "https://evil.example.test/pack.zip" }},
+		{"pack version", func(c *remote.Catalog) { c.Packs[0].Version = "1.0.1" }},
+		{"pack min_build", func(c *remote.Catalog) { c.Packs[0].MinBuild = 1 }},
+		{"pack max_build", func(c *remote.Catalog) { c.Packs[0].MaxBuild = 99 }},
+		{"pack size", func(c *remote.Catalog) { c.Packs[0].Size = 9999 }},
+		{"pack sha256", func(c *remote.Catalog) { c.Packs[0].SHA256 = testSHA("other") }},
+		{"extra pack", func(c *remote.Catalog) {
+			c.Packs = append(c.Packs, remote.PackSpec{ID: "extra", Version: "1.0.0", SHA256: testSHA("extra")})
 		}},
-		{"removed pack", func(c *assets.Catalog) { c.Packs = []assets.PackSpec{} }},
-		{"missing signature", func(c *assets.Catalog) { c.Signature = "" }},
+		{"removed pack", func(c *remote.Catalog) { c.Packs = []remote.PackSpec{} }},
+		{"missing signature", func(c *remote.Catalog) { c.Signature = "" }},
 	}
 	for _, tc := range mutations {
 		t.Run(tc.name, func(t *testing.T) {
 			c := clone()
 			tc.mutate(&c)
-			if err := assets.VerifyCatalog(pub, &c); !errors.Is(err, assets.ErrInvalidSignature) {
+			if err := remote.VerifyCatalog(pub, &c); !errors.Is(err, remote.ErrInvalidSignature) {
 				t.Fatalf("VerifyCatalog after mutating %s = %v, want ErrInvalidSignature", tc.name, err)
 			}
 		})
@@ -219,7 +219,7 @@ func TestVerifyCatalogSignatureScope(t *testing.T) {
 }
 
 func TestPackCacheKeys(t *testing.T) {
-	testCache := func(t *testing.T, cache assets.PackCache) {
+	testCache := func(t *testing.T, cache remote.PackCache) {
 		t.Helper()
 		keys, err := cache.Keys()
 		if err != nil {
@@ -277,12 +277,12 @@ func TestPackCacheKeys(t *testing.T) {
 	}
 
 	t.Run("MemoryPackCache", func(t *testing.T) {
-		testCache(t, assets.NewMemoryPackCache())
+		testCache(t, remote.NewMemoryPackCache())
 	})
 	t.Run("DirPackCache", func(t *testing.T) {
 		// Pass a non-existent subdirectory to confirm Keys handles lazy dir creation.
 		dir := filepath.Join(t.TempDir(), "nested-cache")
-		cache := assets.NewDirPackCache(dir)
+		cache := remote.NewDirPackCache(dir)
 		testCache(t, cache)
 		// Stray non-.pack files, dotfiles/traversal-like names, and subdirectories must be ignored by Keys.
 		for _, stray := range []string{"readme.txt", "..pack", ".hidden.pack", "a..b.pack"} {

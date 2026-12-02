@@ -90,6 +90,7 @@
 | `game/pkg/anim3d` | 实验性 | [anim3d](anim3d.md) |
 | `game/pkg/animclip` | 实验性 | [animclip](animclip.md) |
 | `game/pkg/assets` | 实验性 | [assets](assets.md) |
+| `game/pkg/assets/remote` | 实验性 | [assets](assets.md) |
 | `game/pkg/battle` | 实验性 | [battle](battle.md) |
 | `game/pkg/bullets` | 实验性 | [bullets](bullets.md) |
 | `game/pkg/cards` | 实验性 | [cards](cards.md) |
@@ -179,6 +180,7 @@
 | `game/pkg/online/liveops` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics/pgstore` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/liveops/consent` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |

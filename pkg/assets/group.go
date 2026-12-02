@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"reflect"
 	"time"
@@ -77,7 +78,7 @@ type Group struct {
 	name      string
 	evictable bool
 	fs        fs.FS
-	pack      *mountedPack // the pack FetchGroup mounted as fs, released when it is replaced
+	ownedFS   io.Closer // closer owned by the group when mounted via MountFS
 
 	specs []assetSpec
 	index map[string]int
@@ -156,17 +157,41 @@ func (g *Group) Evictable() bool { return g != nil && g.evictable }
 
 // SetFS mounts fsys as the primary file system for this group's file-backed assets, such as a downloaded DLC zip archive. When set, asset URIs in this group are read from fsys first and fall back to the Manager's asset reader if a file is not present in fsys.
 //
-// Replacing the pack DLCManager.FetchGroup mounted on the group releases that pack, as Reset does; setting that same pack again keeps it.
+// Replacing a file system mounted via MountFS (such as a DLC pack) closes that previous file system, as Reset does; setting the same file system again keeps it.
 func (g *Group) SetFS(fsys fs.FS) *Group {
 	if sameFS(g.fs, fsys) {
 		return g
 	}
 	g.m.releaseGroupMemory(g.name)
-	if g.pack == nil || fsys != fs.FS(g.pack) {
-		g.releasePack()
-	}
+	g.releaseOwnedFS()
 	g.fs = fsys
 	return g
+}
+
+// MountFS mounts fsys on this group like SetFS and takes ownership of closing
+// it (when fsys implements io.Closer) on Reset, SetFS with a different file
+// system, a later MountFS, or Manager disposal. pkg/assets/remote's
+// DLCManager.FetchGroup uses MountFS so a mounted pack stays open across
+// Release/Load cycles and is released once replaced or disposed.
+func (g *Group) MountFS(fsys fs.FS) *Group {
+	if sameFS(g.fs, fsys) {
+		if c, ok := fsys.(io.Closer); ok {
+			g.ownedFS = c
+		}
+		return g
+	}
+	g.m.releaseGroupMemory(g.name)
+	g.releaseOwnedFS()
+	g.fs = fsys
+	g.ownedFS, _ = fsys.(io.Closer)
+	return g
+}
+
+func (g *Group) releaseOwnedFS() {
+	if g.ownedFS != nil {
+		_ = g.ownedFS.Close()
+		g.ownedFS = nil
+	}
 }
 
 func sameFS(a, b fs.FS) bool {
@@ -591,9 +616,11 @@ func (g *Group) Load(onDone func(error)) {
 		g.failLoad(gen, subpkgInitErr)
 		return
 	}
-	if g.m.remote != nil && g.m.remote.initErr != nil {
-		g.failLoad(gen, g.m.remote.initErr)
-		return
+	if g.m.remote != nil {
+		if err := g.m.remote.InitErr(); err != nil {
+			g.failLoad(gen, err)
+			return
+		}
 	}
 
 	if !needsSubpkg {
@@ -854,43 +881,43 @@ func (g *Group) finishEmptySubpackage(gen uint64) {
 }
 
 func (g *Group) pinRemote(ratio float32) {
-	if g.m.remote == nil || g.m.remote.cache == nil {
+	if g.m.remote == nil {
 		return
 	}
 	seen := map[string]bool{}
-	pinEntry := func(e RemoteEntry) {
-		if e.SHA256 == "" || seen[e.SHA256] {
+	pinKey := func(key string) {
+		if key == "" || seen[key] {
 			return
 		}
-		seen[e.SHA256] = true
-		g.m.remote.cache.Pin(e.SHA256)
-		g.remotePins = append(g.remotePins, e.SHA256)
+		seen[key] = true
+		g.m.remote.Pin(key)
+		g.remotePins = append(g.remotePins, key)
 	}
 	for _, spec := range g.specs {
 		switch spec.kind {
 		case kindBytes, kindCustom:
 			if !g.readsFromPack(spec.uri) {
-				if e, ok := g.m.remote.lookup(spec.uri); ok {
-					pinEntry(e)
+				if _, key, ok := g.m.remote.Entry(spec.uri); ok {
+					pinKey(key)
 				}
 			}
 		case kindAtlas:
 			if !g.readsFromPack(spec.uri) {
-				if e, ok := g.m.remote.lookup(spec.uri); ok {
-					pinEntry(e)
+				if _, key, ok := g.m.remote.Entry(spec.uri); ok {
+					pinKey(key)
 				}
 			}
-			if _, e, ok := g.m.remote.resolveImageURI(spec.img, ratio); ok {
-				pinEntry(e)
+			if _, key, ok := g.m.remote.ResolveImageURI(spec.img, ratio); ok {
+				pinKey(key)
 			}
 		case kindImage:
-			if _, e, ok := g.m.remote.resolveImageURI(spec.img, ratio); ok {
-				pinEntry(e)
+			if _, key, ok := g.m.remote.ResolveImageURI(spec.img, ratio); ok {
+				pinKey(key)
 			}
 		case kindSound:
 			if len(spec.sound.Data) == 0 && spec.sound.URI != "" {
-				if e, ok := g.m.remote.lookup(spec.sound.URI); ok {
-					pinEntry(e)
+				if _, key, ok := g.m.remote.Entry(spec.sound.URI); ok {
+					pinKey(key)
 				}
 			}
 		}
@@ -901,9 +928,9 @@ func (g *Group) unpinRemote() {
 	if len(g.remotePins) == 0 {
 		return
 	}
-	if g.m.remote != nil && g.m.remote.cache != nil {
-		for _, hash := range g.remotePins {
-			g.m.remote.cache.Unpin(hash)
+	if g.m.remote != nil {
+		for _, key := range g.remotePins {
+			g.m.remote.Unpin(key)
 		}
 	}
 	g.remotePins = nil
@@ -958,21 +985,21 @@ func (g *Group) startSpec(gen uint64, loadCtx context.Context, readFn func(conte
 
 func (g *Group) fetchRemoteWithRetry(ctx context.Context, gen uint64, specName, uri string, offset int64) ([]byte, error) {
 	return g.readWithRetry(ctx, uri, func(ctx context.Context, uri string) ([]byte, error) {
-		return g.m.remote.fetchBytesProgress(ctx, uri, func(n int64) {
+		return g.m.remote.Fetch(ctx, uri, func(n int64) {
 			g.reportSpecBytes(gen, specName, offset+n)
 		})
 	})
 }
 
 func (g *Group) readSpecBytes(ctx context.Context, gen uint64, readFn func(context.Context, string) ([]byte, error), specName, uri string, offset int64) ([]byte, error) {
-	if g.m.remote != nil && !g.readsFromPack(uri) && g.m.remote.has(uri) {
+	if g.m.remote != nil && !g.readsFromPack(uri) && g.m.remote.Has(uri) {
 		return g.fetchRemoteWithRetry(ctx, gen, specName, uri, offset)
 	}
 	return g.readWithRetry(ctx, uri, readFn)
 }
 
 func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(context.Context, string) ([]byte, error), ratio float32, spec assetSpec) {
-	remoteImgURI, _, remoteImg := g.m.remote.resolveImageURI(spec.img, ratio)
+	remoteImgURI, _, remoteImg := g.m.resolveRemoteImageURI(spec.img, ratio)
 	prefetch := needsPrefetch(spec.img) && !remoteImg
 	var (
 		parsed              *sprite.Atlas
@@ -1055,7 +1082,7 @@ func (g *Group) startAtlas(gen uint64, loadCtx context.Context, readFn func(cont
 }
 
 func (g *Group) startSound(gen uint64, loadCtx context.Context, spec assetSpec) {
-	if len(spec.sound.Data) == 0 && spec.sound.URI != "" && g.m.remote != nil && g.m.remote.has(spec.sound.URI) {
+	if len(spec.sound.Data) == 0 && spec.sound.URI != "" && g.m.remote != nil && g.m.remote.Has(spec.sound.URI) {
 		uri := spec.sound.URI
 		go func() {
 			data, err := g.fetchRemoteWithRetry(loadCtx, gen, spec.name, uri, 0)
@@ -1104,7 +1131,7 @@ func (g *Group) loadSoundSpec(gen uint64, name string, src audio.Source) {
 }
 
 func (g *Group) startImage(gen uint64, loadCtx context.Context, ratio float32, spec assetSpec) {
-	if remoteImgURI, _, ok := g.m.remote.resolveImageURI(spec.img, ratio); ok {
+	if remoteImgURI, _, ok := g.m.resolveRemoteImageURI(spec.img, ratio); ok {
 		go func() {
 			data, err := g.fetchRemoteWithRetry(loadCtx, gen, spec.name, remoteImgURI, 0)
 			if err != nil {
@@ -1444,7 +1471,7 @@ func (g *Group) Reset() {
 	g.releaseResources(!g.m.isDisposed())
 	g.specs = nil
 	g.index = make(map[string]int)
-	g.releasePack()
+	g.releaseOwnedFS()
 	g.fs = nil
 	if !g.m.isDisposed() {
 		g.m.cx.Batch(func() { g.totalSig.Set(0) })

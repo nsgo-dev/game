@@ -1,6 +1,6 @@
 //go:build !js
 
-package assets_test
+package remote_test
 
 import (
 	"archive/zip"
@@ -27,6 +27,7 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -119,7 +120,7 @@ func TestDLCFetchVerifyMountAndLoadGroup(t *testing.T) {
 		"maps/chapter2.dat": []byte("chapter-2-castle"),
 		"notes/story.txt":   []byte("welcome to chapter 2"),
 	})
-	shaHex, sigHex := assets.SignPack(priv, packBytes)
+	shaHex, sigHex := remote.SignPack(priv, packBytes)
 
 	var reqCount atomic.Int32
 	srv := httptest.NewServer(serveRangeBytes(packBytes, func(*http.Request, int64) {
@@ -132,8 +133,8 @@ func TestDLCFetchVerifyMountAndLoadGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode hex sig: %v", err)
 	}
-	manifestJSON, err := json.Marshal(assets.PackManifest{
-		Packs: []assets.PackSpec{{
+	manifestJSON, err := json.Marshal(remote.PackManifest{
+		Packs: []remote.PackSpec{{
 			ID:        "chapter-2",
 			Group:     "dlc-chapter-2",
 			URL:       srv.URL + "/chapter-2.zip",
@@ -148,15 +149,15 @@ func TestDLCFetchVerifyMountAndLoadGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal manifest: %v", err)
 	}
-	parsedSpecs, err := assets.ParsePackManifest(manifestJSON)
+	parsedSpecs, err := remote.ParsePackManifest(manifestJSON)
 	if err != nil || len(parsedSpecs) != 1 {
 		t.Fatalf("ParsePackManifest = %v, %v", parsedSpecs, err)
 	}
 	spec := parsedSpecs[0]
 
 	cacheDir := t.TempDir()
-	cache := assets.NewDirPackCache(cacheDir)
-	dlc := assets.NewDLCManager(assets.DLCOptions{
+	cache := remote.NewDirPackCache(cacheDir)
+	dlc := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:   15,
 		PublicKey:  pub,
 		Cache:      cache,
@@ -292,7 +293,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 	validZip := buildTestZip(t, map[string][]byte{
 		"data/hello.txt": []byte("hello dlc world"),
 	})
-	validSHA, validSig := assets.SignPack(priv, validZip)
+	validSHA, validSig := remote.SignPack(priv, validZip)
 
 	t.Run("corrupt bytes hash mismatch", func(t *testing.T) {
 		corrupt := append([]byte(nil), validZip...)
@@ -302,13 +303,13 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		defer srv.Close()
 
 		cacheDir := t.TempDir()
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   100,
 			PublicKey:  pub,
-			Cache:      assets.NewDirPackCache(cacheDir),
+			Cache:      remote.NewDirPackCache(cacheDir),
 			HTTPClient: srv.Client(),
 		})
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "corrupt-pack",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -317,7 +318,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 			Signature: validSig,
 		}
 		_, err := dlc.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrHashMismatch) {
+		if !errors.Is(err, remote.ErrHashMismatch) {
 			t.Fatalf("err = %v, want ErrHashMismatch", err)
 		}
 		assertCacheDirEmpty(t, cacheDir)
@@ -329,13 +330,13 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		defer srv.Close()
 
 		cacheDir := t.TempDir()
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   100,
 			PublicKey:  pub,
-			Cache:      assets.NewDirPackCache(cacheDir),
+			Cache:      remote.NewDirPackCache(cacheDir),
 			HTTPClient: srv.Client(),
 		})
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "short-pack",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -344,25 +345,25 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 			Signature: validSig,
 		}
 		_, err := dlc.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrSizeMismatch) {
+		if !errors.Is(err, remote.ErrSizeMismatch) {
 			t.Fatalf("err = %v, want ErrSizeMismatch", err)
 		}
 		assertCacheDirEmpty(t, cacheDir)
 	})
 
 	t.Run("bad ed25519 signature", func(t *testing.T) {
-		_, wrongSig := assets.SignPack(otherPriv, validZip)
+		_, wrongSig := remote.SignPack(otherPriv, validZip)
 		srv := httptest.NewServer(serveRangeBytes(validZip, nil))
 		defer srv.Close()
 
 		cacheDir := t.TempDir()
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   100,
 			PublicKey:  pub,
-			Cache:      assets.NewDirPackCache(cacheDir),
+			Cache:      remote.NewDirPackCache(cacheDir),
 			HTTPClient: srv.Client(),
 		})
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "bad-sig-pack",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -371,7 +372,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 			Signature: wrongSig,
 		}
 		_, err := dlc.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrInvalidSignature) {
+		if !errors.Is(err, remote.ErrInvalidSignature) {
 			t.Fatalf("err = %v, want ErrInvalidSignature", err)
 		}
 		assertCacheDirEmpty(t, cacheDir)
@@ -379,7 +380,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		// Missing signature when PublicKey is configured must also fail.
 		spec.Signature = ""
 		_, err = dlc.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrInvalidSignature) {
+		if !errors.Is(err, remote.ErrInvalidSignature) {
 			t.Fatalf("missing sig err = %v, want ErrInvalidSignature", err)
 		}
 		assertCacheDirEmpty(t, cacheDir)
@@ -393,12 +394,12 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		defer srv.Close()
 
 		cacheDir := t.TempDir()
-		cache := assets.NewDirPackCache(cacheDir)
+		cache := remote.NewDirPackCache(cacheDir)
 
 		// First cache it with a compatible build, then try fetching with an
 		// incompatible build to confirm it is rejected and cleaned up without
 		// hitting the network.
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "build-gated",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -408,7 +409,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 			SHA256:    validSHA,
 			Signature: validSig,
 		}
-		okDLC := assets.NewDLCManager(assets.DLCOptions{
+		okDLC := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   55,
 			PublicKey:  pub,
 			Cache:      cache,
@@ -422,14 +423,14 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		}
 
 		// Too old build -> ErrIncompatibleBuild, zero new HTTP requests, removed from cache.
-		oldDLC := assets.NewDLCManager(assets.DLCOptions{
+		oldDLC := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   49,
 			PublicKey:  pub,
 			Cache:      cache,
 			HTTPClient: srv.Client(),
 		})
 		_, err := oldDLC.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrIncompatibleBuild) {
+		if !errors.Is(err, remote.ErrIncompatibleBuild) {
 			t.Fatalf("old build err = %v, want ErrIncompatibleBuild", err)
 		}
 		if reqCount.Load() != 1 {
@@ -438,14 +439,14 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		assertCacheDirEmpty(t, cacheDir)
 
 		// Too new build -> ErrIncompatibleBuild, zero HTTP requests.
-		newDLC := assets.NewDLCManager(assets.DLCOptions{
+		newDLC := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   61,
 			PublicKey:  pub,
 			Cache:      cache,
 			HTTPClient: srv.Client(),
 		})
 		_, err = newDLC.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrIncompatibleBuild) {
+		if !errors.Is(err, remote.ErrIncompatibleBuild) {
 			t.Fatalf("new build err = %v, want ErrIncompatibleBuild", err)
 		}
 		if reqCount.Load() != 1 {
@@ -456,19 +457,19 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 
 	t.Run("invalid zip archive", func(t *testing.T) {
 		notAZip := []byte("this is definitely not a zip archive, even though it is properly signed")
-		notZipSHA, notZipSig := assets.SignPack(priv, notAZip)
+		notZipSHA, notZipSig := remote.SignPack(priv, notAZip)
 
 		srv := httptest.NewServer(serveRangeBytes(notAZip, nil))
 		defer srv.Close()
 
 		cacheDir := t.TempDir()
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   100,
 			PublicKey:  pub,
-			Cache:      assets.NewDirPackCache(cacheDir),
+			Cache:      remote.NewDirPackCache(cacheDir),
 			HTTPClient: srv.Client(),
 		})
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "not-a-zip",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -477,7 +478,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 			Signature: notZipSig,
 		}
 		_, err := dlc.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrCorruptPack) {
+		if !errors.Is(err, remote.ErrCorruptPack) {
 			t.Fatalf("err = %v, want ErrCorruptPack", err)
 		}
 		assertCacheDirEmpty(t, cacheDir)
@@ -491,13 +492,13 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 		defer srv.Close()
 
 		cacheDir := t.TempDir()
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   100,
 			PublicKey:  pub,
-			Cache:      assets.NewDirPackCache(cacheDir),
+			Cache:      remote.NewDirPackCache(cacheDir),
 			HTTPClient: srv.Client(),
 		})
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "tamper-test",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -526,7 +527,7 @@ func TestDLCRejectsAndRemovesInvalidPacks(t *testing.T) {
 
 		// Re-verification catches tampering, rejects with ErrHashMismatch, and deletes the file.
 		_, err = dlc.Fetch(context.Background(), spec, nil)
-		if !errors.Is(err, assets.ErrHashMismatch) {
+		if !errors.Is(err, remote.ErrHashMismatch) {
 			t.Fatalf("tampered cache Fetch err = %v, want ErrHashMismatch", err)
 		}
 		assertCacheDirEmpty(t, cacheDir)
@@ -563,7 +564,7 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 		"levels/world3.bin": payload,
 		"meta/version.txt":  []byte("3.0.0"),
 	})
-	shaHex, sigHex := assets.SignPack(priv, packBytes)
+	shaHex, sigHex := remote.SignPack(priv, packBytes)
 	cutAt := len(packBytes) / 3
 
 	var (
@@ -622,7 +623,7 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	spec := assets.PackSpec{
+	spec := remote.PackSpec{
 		ID:        "world-3",
 		Group:     "world-3",
 		URL:       srv.URL + "/world-3.zip",
@@ -636,10 +637,10 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 	cacheDir := t.TempDir()
 
 	// Launch 1: download is interrupted mid-transfer.
-	launch1 := assets.NewDLCManager(assets.DLCOptions{
+	launch1 := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:   10,
 		PublicKey:  pub,
-		Cache:      assets.NewDirPackCache(cacheDir),
+		Cache:      remote.NewDirPackCache(cacheDir),
 		HTTPClient: srv.Client(),
 		ChunkSize:  1024,
 	})
@@ -648,7 +649,7 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 	}
 
 	// Verify .part file was preserved at the exact cut offset and no .pack was committed.
-	cacheCheck := assets.NewDirPackCache(cacheDir)
+	cacheCheck := remote.NewDirPackCache(cacheDir)
 	if cacheCheck.Has(spec.CacheKey()) {
 		t.Fatal("partial download should not have committed a .pack file")
 	}
@@ -658,10 +659,10 @@ func TestDLCResumesInterruptedDownloadViaRange(t *testing.T) {
 	}
 
 	// Launch 2: fresh DLCManager pointing at the same cache directory resumes via 206.
-	launch2 := assets.NewDLCManager(assets.DLCOptions{
+	launch2 := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:   10,
 		PublicKey:  pub,
-		Cache:      assets.NewDirPackCache(cacheDir),
+		Cache:      remote.NewDirPackCache(cacheDir),
 		HTTPClient: srv.Client(),
 		ChunkSize:  1024,
 	})
@@ -708,7 +709,7 @@ func TestDLCResumeMemoryCacheAnd200Fallback(t *testing.T) {
 	packBytes := buildTestZip(t, map[string][]byte{
 		"data/mem.bin": payload,
 	})
-	shaHex, sigHex := assets.SignPack(priv, packBytes)
+	shaHex, sigHex := remote.SignPack(priv, packBytes)
 
 	t.Run("context cancel resumes on MemoryPackCache", func(t *testing.T) {
 		var (
@@ -722,15 +723,15 @@ func TestDLCResumeMemoryCacheAnd200Fallback(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		memCache := assets.NewMemoryPackCache()
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		memCache := remote.NewMemoryPackCache()
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   1,
 			PublicKey:  pub,
 			Cache:      memCache,
 			HTTPClient: srv.Client(),
 			ChunkSize:  256,
 		})
-		spec := assets.PackSpec{
+		spec := remote.PackSpec{
 			ID:        "mem-pack",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -778,8 +779,8 @@ func TestDLCResumeMemoryCacheAnd200Fallback(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		memCache := assets.NewMemoryPackCache()
-		spec := assets.PackSpec{
+		memCache := remote.NewMemoryPackCache()
+		spec := remote.PackSpec{
 			ID:        "no-range",
 			URL:       srv.URL,
 			Version:   "1.0.0",
@@ -795,7 +796,7 @@ func TestDLCResumeMemoryCacheAnd200Fallback(t *testing.T) {
 		_, _ = pw.Write(packBytes[:128])
 		_ = pw.Close()
 
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AppBuild:   1,
 			PublicKey:  pub,
 			Cache:      memCache,

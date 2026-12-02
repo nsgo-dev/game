@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/internal/releaseplan"
-	runtimeassets "github.com/nsgo-dev/game/pkg/assets"
+	assetsremote "github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/tooling/sizecheck"
 )
 
@@ -205,11 +205,11 @@ export:
 	}
 
 	// Verify remote manifest for miniprogram_wechat.
-	mpRemoteBytes, err := os.ReadFile(filepath.Join(dir, "dist", "remote", "miniprogram_wechat", runtimeassets.RemoteManifestFile))
+	mpRemoteBytes, err := os.ReadFile(filepath.Join(dir, "dist", "remote", "miniprogram_wechat", assetsremote.ManifestFile))
 	if err != nil {
 		t.Fatalf("read miniprogram remote.yaml: %v", err)
 	}
-	mpRemote, err := runtimeassets.ParseRemoteManifest(mpRemoteBytes)
+	mpRemote, err := assetsremote.ParseManifest(mpRemoteBytes)
 	if err != nil || len(mpRemote.Files) != 1 || mpRemote.Files[0].URI != "asset:music/theme.ogg" {
 		t.Fatalf("miniprogram remote manifest = %+v, err=%v", mpRemote, err)
 	}
@@ -417,7 +417,7 @@ export:
 		if err != nil {
 			t.Fatal(err)
 		}
-		remoteYAML, err = os.ReadFile(filepath.Join(dir, "dist", "remote", "miniprogram_wechat", runtimeassets.RemoteManifestFile))
+		remoteYAML, err = os.ReadFile(filepath.Join(dir, "dist", "remote", "miniprogram_wechat", assetsremote.ManifestFile))
 		if err != nil {
 			t.Fatal(err)
 		}

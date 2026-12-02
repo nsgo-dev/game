@@ -1,4 +1,4 @@
-package assets_test
+package remote_test
 
 import (
 	"bytes"
@@ -14,20 +14,52 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
+
+const heroAtlasJSON = `{
+	"frames": {
+		"idle.png": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}},
+		"run.png":  {"frame": {"x": 16, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}}
+	},
+	"meta": {"scale": "1"}
+}`
+
+type fakeMap struct {
+	Name string
+}
+
+var playsAudio = core.Environment{Audio: true}
+
+func envWithMedia(opts ...nsgotest.Option) []nsgotest.Option {
+	base := []nsgotest.Option{
+		nsgotest.Environment(playsAudio),
+		func(a *nsgotest.App) {
+			a.AudioDurations = map[string]time.Duration{
+				"asset:sounds/click.wav": 100 * time.Millisecond,
+				"asset:sounds/jump.wav":  150 * time.Millisecond,
+			}
+			a.ImageSizes = map[string]core.Size{
+				"asset:sprites/hero.png": {Width: 32, Height: 16},
+				"asset:images/bg.png":    {Width: 320, Height: 180},
+			}
+		},
+	}
+	return append(base, opts...)
+}
 
 func remoteSHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
-func makeRemoteEntry(uri, relPath string, data []byte) assets.RemoteEntry {
+func makeRemoteEntry(uri, relPath string, data []byte) remote.Entry {
 	sum := remoteSHA256Hex(data)
-	return assets.RemoteEntry{
+	return remote.Entry{
 		URI:    uri,
-		Path:   assets.HashedPath(relPath, sum),
+		Path:   remote.HashedPath(relPath, sum),
 		Size:   int64(len(data)),
 		SHA256: sum,
 	}
@@ -48,21 +80,21 @@ func TestHashedPath(t *testing.T) {
 		{"dir/.keep", "dir/.keep.9f86d081"},
 	}
 	for _, tc := range cases {
-		if got := assets.HashedPath(tc.rel, hash); got != tc.want {
+		if got := remote.HashedPath(tc.rel, hash); got != tc.want {
 			t.Errorf("HashedPath(%q) = %q, want %q", tc.rel, got, tc.want)
 		}
 	}
 }
 
 func TestRemoteURL(t *testing.T) {
-	u, err := assets.RemoteURL("https://cdn.example.com/game", "music/boss theme.9f86d081.m4a")
+	u, err := remote.URL("https://cdn.example.com/game", "music/boss theme.9f86d081.m4a")
 	if err != nil {
 		t.Fatalf("RemoteURL: %v", err)
 	}
 	if want := "https://cdn.example.com/game/music/boss%20theme.9f86d081.m4a"; u != want {
 		t.Fatalf("RemoteURL = %q, want %q", u, want)
 	}
-	u2, err := assets.RemoteURL("https://cdn.example.com/game/", "hero.9f86d081.png")
+	u2, err := remote.URL("https://cdn.example.com/game/", "hero.9f86d081.png")
 	if err != nil {
 		t.Fatalf("RemoteURL with trailing slash: %v", err)
 	}
@@ -83,7 +115,7 @@ func TestRemoteURL(t *testing.T) {
 		{"https://cdn.example.com/game/", ""},
 	}
 	for _, tc := range badCases {
-		if got, err := assets.RemoteURL(tc.base, tc.rel); err == nil {
+		if got, err := remote.URL(tc.base, tc.rel); err == nil {
 			t.Errorf("RemoteURL(%q, %q) succeeded with %q, want error", tc.base, tc.rel, got)
 		}
 	}
@@ -93,15 +125,15 @@ func TestParseRemoteManifestValidation(t *testing.T) {
 	validHash := remoteSHA256Hex([]byte("hello"))
 	validYAML := "version: 1\nbase: https://cdn.example.com/game/\nfiles:\n  - uri: asset:b.txt\n    path: b." + validHash[:8] + ".txt\n    size: 5\n    sha256: " + validHash + "\n  - uri: asset:a.txt\n    path: a." + validHash[:8] + ".txt\n    size: 5\n    sha256: " + validHash + "\n"
 
-	m, err := assets.ParseRemoteManifest([]byte(validYAML))
+	m, err := remote.ParseManifest([]byte(validYAML))
 	if err != nil {
 		t.Fatalf("ParseRemoteManifest valid: %v", err)
 	}
-	encoded, err := assets.EncodeRemoteManifest(m)
+	encoded, err := remote.EncodeManifest(m)
 	if err != nil {
 		t.Fatalf("EncodeRemoteManifest: %v", err)
 	}
-	m2, err := assets.ParseRemoteManifest(encoded)
+	m2, err := remote.ParseManifest(encoded)
 	if err != nil {
 		t.Fatalf("re-parse encoded: %v", err)
 	}
@@ -129,14 +161,14 @@ func TestParseRemoteManifestValidation(t *testing.T) {
 		{"short sha256", "version: 1\nfiles:\n  - uri: asset:a.txt\n    path: a.txt\n    size: 1\n    sha256: deadbeef\n"},
 	}
 	for _, tc := range badDocs {
-		if _, err := assets.ParseRemoteManifest([]byte(tc.src)); err == nil {
+		if _, err := remote.ParseManifest([]byte(tc.src)); err == nil {
 			t.Errorf("%s: ParseRemoteManifest succeeded, want error", tc.name)
 		}
 	}
 }
 
 func TestMemoryRemoteCacheQuotaAndPinning(t *testing.T) {
-	cache := assets.NewMemoryRemoteCache(100)
+	cache := remote.NewMemoryCache(100)
 	d1 := bytes.Repeat([]byte("a"), 40)
 	d2 := bytes.Repeat([]byte("b"), 40)
 	d3 := bytes.Repeat([]byte("c"), 40)
@@ -187,12 +219,12 @@ func TestMemoryRemoteCacheQuotaAndPinning(t *testing.T) {
 func TestWithRemoteCustomFetchCrossPlatform(t *testing.T) {
 	payload := []byte("remote-level-bytes-v1")
 	entry := makeRemoteEntry("asset:levels/l1.bin", "levels/l1.bin", payload)
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    "https://cdn.example.com/game/",
-		Files:   []assets.RemoteEntry{entry},
+		Files:   []remote.Entry{entry},
 	}
-	cache := assets.NewMemoryRemoteCache(1024)
+	cache := remote.NewMemoryCache(1024)
 
 	var (
 		fetches  atomic.Int32
@@ -214,7 +246,7 @@ func TestWithRemoteCustomFetchCrossPlatform(t *testing.T) {
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Fetch:    fetchFn,
 			Cache:    cache,

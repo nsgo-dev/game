@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 )
 
 func TestBuildIsDeterministicAndVerifies(t *testing.T) {
@@ -244,12 +244,12 @@ func TestBuildCatalogEndToEndWithDLCManager(t *testing.T) {
 		t.Fatalf("Verify v1: %v", err)
 	}
 
-	cache := assets.NewDirPackCache(t.TempDir())
-	dlcMgr := assets.NewDLCManager(assets.DLCOptions{
+	cache := remote.NewDirPackCache(t.TempDir())
+	dlcMgr := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:     1,
 		PublicKey:    pub,
 		Cache:        cache,
-		CatalogStore: assets.NewFileCatalogStore(filepath.Join(t.TempDir(), "catalog.json")),
+		CatalogStore: remote.NewFileCatalogStore(filepath.Join(t.TempDir(), "catalog.json")),
 		HTTPClient:   srv.Client(),
 	})
 

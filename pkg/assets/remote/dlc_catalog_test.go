@@ -1,6 +1,6 @@
 //go:build !js
 
-package assets_test
+package remote_test
 
 import (
 	"bytes"
@@ -18,19 +18,19 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func signedCatalogBytes(t *testing.T, priv ed25519.PrivateKey, cat *assets.Catalog) []byte {
+func signedCatalogBytes(t *testing.T, priv ed25519.PrivateKey, cat *remote.Catalog) []byte {
 	t.Helper()
 	if priv != nil {
-		if _, err := assets.SignCatalog(priv, cat); err != nil {
+		if _, err := remote.SignCatalog(priv, cat); err != nil {
 			t.Fatalf("SignCatalog: %v", err)
 		}
 	}
-	b, err := assets.EncodeCatalog(cat)
+	b, err := remote.EncodeCatalog(cat)
 	if err != nil {
 		t.Fatalf("EncodeCatalog: %v", err)
 	}
@@ -77,10 +77,10 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 		mu.Unlock()
 	}
 
-	catV1 := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	catV1 := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  1,
-		Packs: []assets.PackSpec{{
+		Packs: []remote.PackSpec{{
 			ID:       "forest",
 			Group:    "forest",
 			URL:      srv.URL + "/forest-1.0.0.zip",
@@ -94,10 +94,10 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 	}
 	catV1Bytes := signedCatalogBytes(t, priv, catV1)
 
-	catV2 := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	catV2 := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  2,
-		Packs: []assets.PackSpec{{
+		Packs: []remote.PackSpec{{
 			ID:       "forest",
 			Group:    "forest",
 			URL:      srv.URL + "/forest-2.0.0.zip",
@@ -114,8 +114,8 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 	app := nsgotest.Start(t, func(*core.Scope) core.Node { return core.View{} })
 	storage := app.Storage()
 
-	cache := assets.NewDirPackCache(t.TempDir())
-	dlc := assets.NewDLCManager(assets.DLCOptions{
+	cache := remote.NewDirPackCache(t.TempDir())
+	dlc := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:   15,
 		PublicKey:  pub,
 		Cache:      cache,
@@ -124,13 +124,13 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 	})
 
 	// 1. Tampered catalog (bad signature / wrong key / altered field) is refused.
-	wrongKeyBytes := signedCatalogBytes(t, otherPriv, &assets.Catalog{
-		Version: assets.CatalogVersion,
+	wrongKeyBytes := signedCatalogBytes(t, otherPriv, &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  1,
 		Packs:   catV1.Packs,
 	})
 	setCatalog(wrongKeyBytes, http.StatusOK)
-	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrInvalidSignature) {
+	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("wrong-key catalog err = %v, want ErrInvalidSignature", err)
 	}
 
@@ -139,18 +139,18 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 		t.Fatal("failed to construct tampered catalog")
 	}
 	setCatalog(tamperedBytes, http.StatusOK)
-	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrInvalidSignature) {
+	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("tampered catalog err = %v, want ErrInvalidSignature", err)
 	}
 
 	// Unsigned catalog is refused without AllowUnsigned.
-	unsignedBytes := signedCatalogBytes(t, nil, &assets.Catalog{
-		Version: assets.CatalogVersion,
+	unsignedBytes := signedCatalogBytes(t, nil, &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  1,
 		Packs:   catV1.Packs,
 	})
 	setCatalog(unsignedBytes, http.StatusOK)
-	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrInvalidSignature) {
+	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("unsigned catalog err = %v, want ErrInvalidSignature", err)
 	}
 
@@ -163,7 +163,7 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 	if got1.Serial != 1 || len(got1.Packs) != 1 || got1.Packs[0].Version != "1.0.0" {
 		t.Fatalf("unexpected v1 catalog: %+v", got1)
 	}
-	if _, ok := storage.GetItem(assets.DefaultCatalogStorageKey); !ok {
+	if _, ok := storage.GetItem(remote.DefaultCatalogStorageKey); !ok {
 		t.Fatal("expected catalog to be persisted in core.Storage")
 	}
 
@@ -181,7 +181,7 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 	// Tampering a pack field locally before Fetch must fail closed.
 	alteredSpec := got1.Packs[0]
 	alteredSpec.Group = "hijacked"
-	if _, err := dlc.Fetch(context.Background(), alteredSpec, nil); !errors.Is(err, assets.ErrInvalidSignature) {
+	if _, err := dlc.Fetch(context.Background(), alteredSpec, nil); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("Fetch tampered catalog pack = %v, want ErrInvalidSignature", err)
 	}
 
@@ -199,23 +199,23 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 	// 4. Serving older signed catalog (serial 1 < 2) or a different catalog with
 	// the same serial (serial 2 equivocation) is refused with ErrCatalogRollback.
 	setCatalog(catV1Bytes, http.StatusOK)
-	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
+	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrCatalogRollback) {
 		t.Fatalf("rollback FetchCatalog err = %v, want ErrCatalogRollback", err)
 	}
-	catV2Equiv := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	catV2Equiv := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  2,
 		Packs:   catV1.Packs,
 	}
 	catV2EquivBytes := signedCatalogBytes(t, priv, catV2Equiv)
 	setCatalog(catV2EquivBytes, http.StatusOK)
-	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
+	if _, err := dlc.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrCatalogRollback) {
 		t.Fatalf("same-serial equivocation FetchCatalog err = %v, want ErrCatalogRollback", err)
 	}
 
 	// 5. A fresh DLCManager backed by the same core.Storage still enforces serial >= 2
 	// and refuses both lower serials and same-serial equivocation.
-	freshDLC := assets.NewDLCManager(assets.DLCOptions{
+	freshDLC := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:   15,
 		PublicKey:  pub,
 		Cache:      cache,
@@ -223,11 +223,11 @@ func TestDLCCatalogFetchTamperAndRollbackProtection(t *testing.T) {
 		HTTPClient: srv.Client(),
 	})
 	setCatalog(catV1Bytes, http.StatusOK)
-	if _, err := freshDLC.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
+	if _, err := freshDLC.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrCatalogRollback) {
 		t.Fatalf("fresh manager rollback err = %v, want ErrCatalogRollback", err)
 	}
 	setCatalog(catV2EquivBytes, http.StatusOK)
-	if _, err := freshDLC.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, assets.ErrCatalogRollback) {
+	if _, err := freshDLC.FetchCatalog(context.Background(), srv.URL+"/catalog.json"); !errors.Is(err, remote.ErrCatalogRollback) {
 		t.Fatalf("fresh manager same-serial equivocation err = %v, want ErrCatalogRollback", err)
 	}
 
@@ -256,10 +256,10 @@ func TestDLCCatalogOfflineStartFromCache(t *testing.T) {
 		}
 	}))
 
-	cat := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	cat := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  4,
-		Packs: []assets.PackSpec{{
+		Packs: []remote.PackSpec{{
 			ID:      "chapter",
 			URL:     srv.URL + "/chapter-1.0.0.zip",
 			Version: "1.0.0",
@@ -273,10 +273,10 @@ func TestDLCCatalogOfflineStartFromCache(t *testing.T) {
 	catalogFile := filepath.Join(t.TempDir(), "state", "catalog.json")
 
 	// Launch 1 (online): fetch catalog and pack.
-	launch1 := assets.NewDLCManager(assets.DLCOptions{
+	launch1 := remote.NewDLCManager(remote.DLCOptions{
 		PublicKey:    pub,
-		Cache:        assets.NewDirPackCache(cacheDir),
-		CatalogStore: assets.NewFileCatalogStore(catalogFile),
+		Cache:        remote.NewDirPackCache(cacheDir),
+		CatalogStore: remote.NewFileCatalogStore(catalogFile),
 		HTTPClient:   srv.Client(),
 	})
 	fetched, err := launch1.FetchCatalog(context.Background(), srv.URL+"/catalog.json")
@@ -294,10 +294,10 @@ func TestDLCCatalogOfflineStartFromCache(t *testing.T) {
 	srv.Close()
 
 	// Launch 2 (offline): fresh DLCManager starts from verified cached catalog and cached pack.
-	launch2 := assets.NewDLCManager(assets.DLCOptions{
+	launch2 := remote.NewDLCManager(remote.DLCOptions{
 		PublicKey:    pub,
-		Cache:        assets.NewDirPackCache(cacheDir),
-		CatalogStore: assets.NewFileCatalogStore(catalogFile),
+		Cache:        remote.NewDirPackCache(cacheDir),
+		CatalogStore: remote.NewFileCatalogStore(catalogFile),
 		HTTPClient:   srv.Client(),
 	})
 	offlineCat, err := launch2.FetchCatalog(context.Background(), catalogURL)
@@ -330,23 +330,23 @@ func TestDLCCatalogOfflineStartFromCache(t *testing.T) {
 	if err := os.WriteFile(catalogFile, tampered, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	launch3 := assets.NewDLCManager(assets.DLCOptions{
+	launch3 := remote.NewDLCManager(remote.DLCOptions{
 		PublicKey:    pub,
-		Cache:        assets.NewDirPackCache(cacheDir),
-		CatalogStore: assets.NewFileCatalogStore(catalogFile),
+		Cache:        remote.NewDirPackCache(cacheDir),
+		CatalogStore: remote.NewFileCatalogStore(catalogFile),
 		HTTPClient:   srv.Client(),
 	})
-	if _, err := launch3.FetchCatalog(context.Background(), catalogURL); !errors.Is(err, assets.ErrInvalidSignature) {
+	if _, err := launch3.FetchCatalog(context.Background(), catalogURL); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("tampered offline FetchCatalog = %v, want ErrInvalidSignature", err)
 	}
-	if _, err := launch3.CachedCatalog(); !errors.Is(err, assets.ErrInvalidSignature) {
+	if _, err := launch3.CachedCatalog(); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("tampered CachedCatalog = %v, want ErrInvalidSignature", err)
 	}
 
 	// Empty cache offline returns the network error rather than nil.
-	emptyLaunch := assets.NewDLCManager(assets.DLCOptions{
+	emptyLaunch := remote.NewDLCManager(remote.DLCOptions{
 		PublicKey:    pub,
-		CatalogStore: assets.NewMemoryCatalogStore(),
+		CatalogStore: remote.NewMemoryCatalogStore(),
 		HTTPClient:   srv.Client(),
 	})
 	if _, err := emptyLaunch.FetchCatalog(context.Background(), catalogURL); err == nil {
@@ -375,15 +375,15 @@ func TestDLCCatalogUpdatesAndDownloadSizes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cachedSHA, cachedSig := assets.SignPack(priv, cachedZip)
-	partialSHA, partialSig := assets.SignPack(priv, partialZip)
-	freshSHA, freshSig := assets.SignPack(priv, freshZip)
-	futureSHA, futureSig := assets.SignPack(priv, futureZip)
+	cachedSHA, cachedSig := remote.SignPack(priv, cachedZip)
+	partialSHA, partialSig := remote.SignPack(priv, partialZip)
+	freshSHA, freshSig := remote.SignPack(priv, freshZip)
+	futureSHA, futureSig := remote.SignPack(priv, futureZip)
 
-	cat := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	cat := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  1,
-		Packs: []assets.PackSpec{
+		Packs: []remote.PackSpec{
 			{ID: "cached", URL: srv.URL + "/cached.zip", Version: "1.0.0", Size: int64(len(cachedZip)), SHA256: cachedSHA, Signature: cachedSig},
 			{ID: "partial", URL: srv.URL + "/partial.zip", Version: "1.0.0", Size: int64(len(partialZip)), SHA256: partialSHA, Signature: partialSig},
 			{ID: "fresh", URL: srv.URL + "/fresh.zip", Version: "1.0.0", Size: int64(len(freshZip)), SHA256: freshSHA, Signature: freshSig},
@@ -392,8 +392,8 @@ func TestDLCCatalogUpdatesAndDownloadSizes(t *testing.T) {
 	}
 
 	cacheDir := t.TempDir()
-	cache := assets.NewDirPackCache(cacheDir)
-	dlc := assets.NewDLCManager(assets.DLCOptions{
+	cache := remote.NewDirPackCache(cacheDir)
+	dlc := remote.NewDLCManager(remote.DLCOptions{
 		AppBuild:   10,
 		PublicKey:  pub,
 		Cache:      cache,
@@ -466,7 +466,7 @@ func TestDLCCatalogUpdatesAndDownloadSizes(t *testing.T) {
 }
 
 func TestDLCCatalogPruneSkipsMountedPack(t *testing.T) {
-	runPruneTest := func(t *testing.T, newCache func(t *testing.T) assets.PackCache) {
+	runPruneTest := func(t *testing.T, newCache func(t *testing.T) remote.PackCache) {
 		t.Helper()
 		forestV1 := buildTestZip(t, map[string][]byte{"map.txt": []byte("forest v1")})
 		forestV2 := buildTestZip(t, map[string][]byte{"map.txt": []byte("forest v2")})
@@ -488,12 +488,12 @@ func TestDLCCatalogPruneSkipsMountedPack(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		specForestV1 := assets.PackSpec{ID: "forest", URL: srv.URL + "/forest-1.0.0.zip", Version: "1.0.0", Size: int64(len(forestV1)), SHA256: sha256Hex(forestV1)}
-		specForestV2 := assets.PackSpec{ID: "forest", URL: srv.URL + "/forest-2.0.0.zip", Version: "2.0.0", Size: int64(len(forestV2)), SHA256: sha256Hex(forestV2)}
-		specDesertV1 := assets.PackSpec{ID: "desert", URL: srv.URL + "/desert-1.0.0.zip", Version: "1.0.0", Size: int64(len(desertV1)), SHA256: sha256Hex(desertV1)}
+		specForestV1 := remote.PackSpec{ID: "forest", URL: srv.URL + "/forest-1.0.0.zip", Version: "1.0.0", Size: int64(len(forestV1)), SHA256: sha256Hex(forestV1)}
+		specForestV2 := remote.PackSpec{ID: "forest", URL: srv.URL + "/forest-2.0.0.zip", Version: "2.0.0", Size: int64(len(forestV2)), SHA256: sha256Hex(forestV2)}
+		specDesertV1 := remote.PackSpec{ID: "desert", URL: srv.URL + "/desert-1.0.0.zip", Version: "1.0.0", Size: int64(len(desertV1)), SHA256: sha256Hex(desertV1)}
 
 		cache := newCache(t)
-		dlc := assets.NewDLCManager(assets.DLCOptions{
+		dlc := remote.NewDLCManager(remote.DLCOptions{
 			AllowUnsigned: true,
 			Cache:         cache,
 			HTTPClient:    srv.Client(),
@@ -521,10 +521,10 @@ func TestDLCCatalogPruneSkipsMountedPack(t *testing.T) {
 		}
 
 		// New catalog only lists forest@2.0.0.
-		catV2 := &assets.Catalog{
-			Version: assets.CatalogVersion,
+		catV2 := &remote.Catalog{
+			Version: remote.CatalogVersion,
 			Serial:  2,
-			Packs:   []assets.PackSpec{specForestV2},
+			Packs:   []remote.PackSpec{specForestV2},
 		}
 		pruned, err := dlc.Prune(catV2)
 		if err != nil {
@@ -561,13 +561,13 @@ func TestDLCCatalogPruneSkipsMountedPack(t *testing.T) {
 	}
 
 	t.Run("DirPackCache", func(t *testing.T) {
-		runPruneTest(t, func(t *testing.T) assets.PackCache {
-			return assets.NewDirPackCache(t.TempDir())
+		runPruneTest(t, func(t *testing.T) remote.PackCache {
+			return remote.NewDirPackCache(t.TempDir())
 		})
 	})
 	t.Run("MemoryPackCache", func(t *testing.T) {
-		runPruneTest(t, func(*testing.T) assets.PackCache {
-			return assets.NewMemoryPackCache()
+		runPruneTest(t, func(*testing.T) remote.PackCache {
+			return remote.NewMemoryPackCache()
 		})
 	})
 }
@@ -579,17 +579,17 @@ func TestDLCCatalogConcurrentFetchAndPruneUnsafeKey(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	spec := assets.PackSpec{
+	spec := remote.PackSpec{
 		ID:      "dlc/chapter 1",
 		URL:     srv.URL + "/chapter.zip",
 		Version: "1.0.0",
 		Size:    int64(len(packBytes)),
 		SHA256:  sha256Hex(packBytes),
 	}
-	emptyCat := &assets.Catalog{Version: assets.CatalogVersion, Serial: 1}
-	dlc := assets.NewDLCManager(assets.DLCOptions{
+	emptyCat := &remote.Catalog{Version: remote.CatalogVersion, Serial: 1}
+	dlc := remote.NewDLCManager(remote.DLCOptions{
 		AllowUnsigned: true,
-		Cache:         assets.NewDirPackCache(t.TempDir()),
+		Cache:         remote.NewDirPackCache(t.TempDir()),
 		HTTPClient:    srv.Client(),
 	})
 

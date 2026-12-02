@@ -1,4 +1,4 @@
-package assets
+package remote
 
 import (
 	"archive/zip"
@@ -24,6 +24,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -32,22 +33,29 @@ import (
 // by DLCManager when DLCOptions.ChunkSize is zero or negative.
 const DefaultDLCChunkSize = 32 * 1024
 
+// nonRetryableError marks sentinel integrity errors so pkg/assets's per-item
+// retry loop never retries hash or size mismatches.
+type nonRetryableError string
+
+func (e nonRetryableError) Error() string   { return string(e) }
+func (e nonRetryableError) Retryable() bool { return false }
+
 var (
 	// ErrIncompatibleBuild reports that a pack's MinBuild/MaxBuild range does
 	// not include the running application's AppBuild.
 	ErrIncompatibleBuild = errors.New("assets: pack incompatible with app build")
-	// ErrHashMismatch reports that a pack's SHA-256 digest does not match
-	// PackSpec.SHA256.
-	ErrHashMismatch = errors.New("assets: pack sha256 mismatch")
+	// ErrHashMismatch reports that a pack's or remote file's SHA-256 digest
+	// does not match the manifest or PackSpec.SHA256.
+	ErrHashMismatch error = nonRetryableError("assets: pack sha256 mismatch")
 	// ErrInvalidSignature reports that a pack's Ed25519 signature failed
 	// verification against DLCOptions.PublicKey.
 	ErrInvalidSignature = errors.New("assets: pack signature invalid")
 	// ErrCorruptPack reports that a pack archive is unreadable or not a valid
 	// ZIP archive.
 	ErrCorruptPack = errors.New("assets: pack archive corrupt")
-	// ErrSizeMismatch reports that a pack's byte length does not match
-	// PackSpec.Size.
-	ErrSizeMismatch = errors.New("assets: pack size mismatch")
+	// ErrSizeMismatch reports that a pack's or remote file's byte length does
+	// not match the manifest or PackSpec.Size.
+	ErrSizeMismatch error = nonRetryableError("assets: pack size mismatch")
 	// ErrPackTooLarge reports that a pack archive, or a file read from a mounted pack, would exceed PackLimits: a download without a PackSpec.Size that grows past MaxPackBytes, or an entry that decompresses past MaxFileBytes.
 	ErrPackTooLarge = errors.New("assets: pack exceeds its size limit")
 )
@@ -1051,24 +1059,25 @@ func closeReader(r io.ReaderAt) {
 // The group owns the mounted pack: Group.Reset, Group.SetFS, a later FetchGroup into the same group and disposing loader's scope release it, and with it the cache entry for Remove.
 func (d *DLCManager) FetchGroup(
 	ctx context.Context,
-	loader *Manager,
+	loader *assets.Manager,
 	spec PackSpec,
-	registerFn func(g *Group, packFS fs.FS) error,
+	registerFn func(g *assets.Group, packFS fs.FS) error,
 	onProgress func(downloaded, total int64),
-) (*Group, error) {
+) (*assets.Group, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if loader == nil {
 		return nil, errors.New("assets: dlc: asset manager is nil")
 	}
-	if loader.isDisposed() {
+	loaderCtx := loader.Context()
+	if loaderCtx.Err() != nil {
 		return nil, context.Canceled
 	}
 
 	fetchCtx, cancelFetch := context.WithCancel(ctx)
 	defer cancelFetch()
-	stopWatch := context.AfterFunc(loader.ctx, cancelFetch)
+	stopWatch := context.AfterFunc(loaderCtx, cancelFetch)
 	defer stopWatch()
 
 	packFS, err := d.Fetch(fetchCtx, spec, onProgress)
@@ -1082,22 +1091,16 @@ func (d *DLCManager) FetchGroup(
 	}
 
 	type loadResult struct {
-		group *Group
+		group *assets.Group
 		err   error
 	}
 	doneCh := make(chan loadResult, 1)
 
-	loader.cx.Post(func() {
-		if loader.isDisposed() {
-			closeFS(packFS)
-			doneCh <- loadResult{err: context.Canceled}
-			return
-		}
+	loader.Post(func() {
 		g := loader.Group(groupName)
 		// A reused group must forget the previous pack's specs; otherwise its next load reads the old pack's asset list against the new pack. Reset also releases the previous pack.
 		g.Reset()
-		g.SetFS(packFS)
-		g.pack, _ = packFS.(*mountedPack)
+		g.MountFS(packFS)
 		if registerFn != nil {
 			if err := registerFn(g, packFS); err != nil {
 				doneCh <- loadResult{err: err}
@@ -1107,6 +1110,9 @@ func (d *DLCManager) FetchGroup(
 		g.Load(func(err error) {
 			doneCh <- loadResult{group: g, err: err}
 		})
+	}, func() {
+		closeFS(packFS)
+		doneCh <- loadResult{err: context.Canceled}
 	})
 
 	select {
@@ -1117,8 +1123,8 @@ func (d *DLCManager) FetchGroup(
 		return res.group, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-loader.ctx.Done():
-		return nil, loader.ctx.Err()
+	case <-loaderCtx.Done():
+		return nil, loaderCtx.Err()
 	}
 }
 

@@ -137,6 +137,25 @@ func (m *MemoryTracker) UntrackAtlasPage(group, name string) {
 	m.Untrack(group, name)
 }
 
+// TrackAsset records or updates an asset named name in group under kind
+// ("image", "atlas", "audio", or "other") with size in bytes.
+// It implements assets.MemoryTracker so a MemoryTracker can be passed directly
+// to assets.WithMemoryTracker without pkg/assets importing gamedebug.
+func (m *MemoryTracker) TrackAsset(group, name, kind string, bytes int64) {
+	var k AssetKind
+	switch kind {
+	case "image":
+		k = AssetImage
+	case "atlas":
+		k = AssetAtlas
+	case "audio":
+		k = AssetAudio
+	default:
+		k = AssetOther
+	}
+	m.Track(group, name, k, bytes)
+}
+
 // ReleaseGroup drops all tracked assets and bytes belonging to group. Any configured budget for group is retained.
 func (m *MemoryTracker) ReleaseGroup(group string) {
 	if m == nil || group == "" {

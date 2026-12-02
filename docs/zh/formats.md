@@ -4456,23 +4456,23 @@ bones:
   Spine: mixamorig:Spine
 ```
 
-<!-- format: assets -->
+<!-- format: assets/remote -->
 ### DLC 包清单
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏下载的 `.json` 文件，列出可以安装的包 | 无；每个包有自己的 `version` | `assets.ParsePackManifest` | [assets](assets.md) |
+| 游戏下载的 `.json` 文件，列出可以安装的包 | 无；每个包有自己的 `version` | `remote.ParsePackManifest` | [assets](assets.md) |
 
 ```json
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
-<!-- format: assets#catalog -->
+<!-- format: assets/remote#catalog -->
 ### 已签名的 DLC 目录
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 由 `game dlc build` 写出并由 `DLCManager.FetchCatalog` 拉取的 `catalog.json` | `version: 1` | `assets.ParseCatalog`、`assets.EncodeCatalog`、`assets.SignCatalog`、`assets.VerifyCatalog` | [assets](assets.md#可下载资源包dlc) |
+| 由 `game dlc build` 写出并由 `DLCManager.FetchCatalog` 拉取的 `catalog.json` | `version: 1` | `remote.ParseCatalog`、`remote.EncodeCatalog`、`remote.SignCatalog`、`remote.VerifyCatalog` | [assets](assets.md#可下载资源包dlc) |
 
 `serial` 是用于回滚保护的严格递增正整数；`signature` 是对 `Catalog.CanonicalBytes()`（`version`、`serial` 以及按 `id` 排序的 `packs`，覆盖每个包的 `id`、`group`、`url`、`version`、`min_build`、`max_build`、`size` 与小写 `sha256`）的十六进制或 base64 编码 Ed25519 签名。未知字段、重复键、尾部多余数据、为 0 的 `serial`、重复包 ID 以及格式错误的哈希或签名都会被拒绝。
 
@@ -4514,12 +4514,12 @@ include: [levels/forest/**, music/forest*.m4a]
 exclude: ['**/*.psd']
 ```
 
-<!-- format: assets#remote -->
+<!-- format: assets/remote#manifest -->
 ### 远程资源清单
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 配置 `assets.remote` 时由 `game assets` 写出的 `remote.yaml` | `version: 1` | `assets.ParseRemoteManifest`、`assets.EncodeRemoteManifest` | [assets](assets.md#远程资源) |
+| 配置 `assets.remote` 时由 `game assets` 写出的 `remote.yaml` | `version: 1` | `remote.ParseManifest`、`remote.EncodeManifest` | [assets](assets.md#远程资源) |
 
 ```yaml
 version: 1
@@ -4535,12 +4535,12 @@ files:
     sha256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
-<!-- format: assets#remote-cache -->
+<!-- format: assets/remote#cache -->
 ### 远程资源缓存索引
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `DirRemoteCache` 目录中的 `index.yaml` | `version: 1` | `assets.DirRemoteCache` | [assets](assets.md#远程资源) |
+| `DirCache` 目录中的 `index.yaml` | `version: 1` | `remote.DirCache` | [assets](assets.md#远程资源) |
 
 ```yaml
 version: 1

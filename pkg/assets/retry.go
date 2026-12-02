@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -33,6 +31,14 @@ const (
 	loadErrNotFound
 )
 
+// netError matches net.Error (including *net.DNSError and *net.OpError)
+// structurally so pkg/assets does not have to import net or net/http.
+type netError interface {
+	error
+	Timeout() bool
+	Temporary() bool
+}
+
 func classifyLoadError(err error) loadErrorKind {
 	if isNotFoundError(err) {
 		return loadErrNotFound
@@ -50,9 +56,10 @@ func isNotFoundError(err error) bool {
 	if errors.Is(err, core.ErrAssetNotFound) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, os.ErrNotExist) {
 		return true
 	}
-	var statusErr *remoteHTTPStatusError
+	var statusErr interface{ HTTPStatus() int }
 	if errors.As(err, &statusErr) {
-		return statusErr.statusCode == http.StatusNotFound || statusErr.statusCode == http.StatusGone
+		code := statusErr.HTTPStatus()
+		return code == 404 || code == 410
 	}
 	return false
 }
@@ -61,12 +68,8 @@ func isOfflineError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || isNotFoundError(err) {
 		return false
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	var ne netError
+	if errors.As(err, &ne) {
 		return true
 	}
 	var urlErr *url.Error
@@ -106,16 +109,21 @@ func isTransientNetworkError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if errors.Is(err, ErrHashMismatch) || errors.Is(err, ErrSizeMismatch) || isNotFoundError(err) {
+	if isNotFoundError(err) {
 		return false
 	}
 	var budget *MemoryBudgetError
 	if errors.As(err, &budget) {
 		return false
 	}
-	var statusErr *remoteHTTPStatusError
+	var statusErr interface{ HTTPStatus() int }
 	if errors.As(err, &statusErr) {
-		return statusErr.retryable()
+		code := statusErr.HTTPStatus()
+		return code == 429 || code >= 500
+	}
+	var retryErr interface{ Retryable() bool }
+	if errors.As(err, &retryErr) {
+		return retryErr.Retryable()
 	}
 	if isOfflineError(err) {
 		return true
@@ -132,8 +140,8 @@ func isTransientNetworkError(err error) bool {
 }
 
 func (g *Group) itemRetryPolicy(uri string) (retries int, backoff time.Duration) {
-	// Avoid double-retrying when WithRemote already retries this URI itself.
-	if g.m.remote != nil && g.m.remote.has(uri) && g.m.remote.retries > 0 {
+	// Avoid double-retrying when a RemoteLoader already retries this URI itself.
+	if g.m.remote != nil && g.m.remote.Has(uri) && g.m.remote.RetriesConfigured() {
 		return 0, 0
 	}
 	return g.m.itemRetries, g.m.itemRetryBackoff

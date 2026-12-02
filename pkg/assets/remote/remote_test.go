@@ -1,6 +1,6 @@
 //go:build !js
 
-package assets_test
+package remote_test
 
 import (
 	"bytes"
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -48,7 +49,7 @@ func TestRemoteAssetsEndToEndHTTPAndCacheHit(t *testing.T) {
 	levelBin := []byte("remote-level-binary-payload")
 	localBin := []byte("local-config-payload")
 
-	entries := []assets.RemoteEntry{
+	entries := []remote.Entry{
 		makeRemoteEntry("asset:sprites/hero.json", "sprites/hero.json", atlasJSON),
 		makeRemoteEntry("asset:sprites/hero.png", "sprites/hero.png", heroPNG),
 		makeRemoteEntry("asset:images/bg.png", "images/bg.png", bgPNG),
@@ -81,19 +82,19 @@ func TestRemoteAssetsEndToEndHTTPAndCacheHit(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
 		Files:   entries,
 	}
 	cacheDir := t.TempDir()
-	cache := assets.NewDirRemoteCache(cacheDir)
+	cache := remote.NewDirCache(cacheDir)
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		mgr = assets.NewManager(cx,
 			assets.WithFS(fstest.MapFS{"local/cfg.txt": &fstest.MapFile{Data: localBin}}),
-			assets.WithRemote(assets.RemoteOptions{
+			remote.With(remote.Options{
 				Manifest: manifest,
 				Cache:    cache,
 			}),
@@ -183,16 +184,16 @@ func TestRemoteAssetsRejectsCorruptedDownload(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cache := assets.NewDirRemoteCache(t.TempDir())
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	cache := remote.NewDirCache(t.TempDir())
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
-		Files:   []assets.RemoteEntry{entryTampered, entryShort, entryLong},
+		Files:   []remote.Entry{entryTampered, entryShort, entryLong},
 	}
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Cache:    cache,
 		}))
@@ -203,9 +204,9 @@ func TestRemoteAssetsRejectsCorruptedDownload(t *testing.T) {
 		uri     string
 		wantErr error
 	}{
-		{entryTampered.URI, assets.ErrHashMismatch},
-		{entryShort.URI, assets.ErrSizeMismatch},
-		{entryLong.URI, assets.ErrSizeMismatch},
+		{entryTampered.URI, remote.ErrHashMismatch},
+		{entryShort.URI, remote.ErrSizeMismatch},
+		{entryLong.URI, remote.ErrSizeMismatch},
 	}
 	for _, tc := range cases {
 		ch := make(chan error, 1)
@@ -245,16 +246,16 @@ func TestRemoteAssetsQuotaEvictionSparesLoadedGroups(t *testing.T) {
 	defer srv.Close()
 
 	// Quota fits 2 files (80 bytes), not 3 (120 bytes).
-	cache := assets.NewDirRemoteCache(t.TempDir(), 90)
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	cache := remote.NewDirCache(t.TempDir(), 90)
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
-		Files:   []assets.RemoteEntry{eA, eB, eC},
+		Files:   []remote.Entry{eA, eB, eC},
 	}
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Cache:    cache,
 		}))
@@ -289,7 +290,7 @@ func TestRemoteAssetsQuotaEvictionSparesLoadedGroups(t *testing.T) {
 	if !cache.Has(eC.SHA256) {
 		t.Fatal("newly loaded group gC's file missing from cache")
 	}
-	u := mgr.RemoteCache().Usage()
+	u := remote.CacheOf(mgr).Usage()
 	if u.Bytes != 80 || u.Quota != 90 || u.Files != 2 || u.PinnedBytes != 80 {
 		t.Fatalf("unexpected usage with gA+gC loaded: %+v", u)
 	}
@@ -321,20 +322,20 @@ func TestRemoteAssetsOfflineStartFromPersistedCache(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
-		Files:   []assets.RemoteEntry{e1, e2},
+		Files:   []remote.Entry{e1, e2},
 	}
 
 	cacheDir := t.TempDir()
 
 	// Session 1: populate cache while online.
 	{
-		cache1 := assets.NewDirRemoteCache(cacheDir)
+		cache1 := remote.NewDirCache(cacheDir)
 		var mgr1 *assets.Manager
 		app1 := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-			mgr1 = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+			mgr1 = assets.NewManager(cx, remote.With(remote.Options{
 				Manifest: manifest,
 				Cache:    cache1,
 			}))
@@ -360,10 +361,10 @@ func TestRemoteAssetsOfflineStartFromPersistedCache(t *testing.T) {
 	}
 
 	// Session 2: fresh DirRemoteCache and Manager start completely offline.
-	cache2 := assets.NewDirRemoteCache(cacheDir)
+	cache2 := remote.NewDirCache(cacheDir)
 	var mgr2 *assets.Manager
 	app2 := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr2 = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr2 = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Cache:    cache2,
 		}))
@@ -418,16 +419,16 @@ func TestRemoteAssetsCorruptAndPartialCacheRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cache := assets.NewDirRemoteCache(cacheDir)
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	cache := remote.NewDirCache(cacheDir)
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
-		Files:   []assets.RemoteEntry{entry},
+		Files:   []remote.Entry{entry},
 	}
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Cache:    cache,
 		}))
@@ -490,16 +491,16 @@ func TestRemoteAssetsConcurrentDeduplicationAndSelectiveCancel(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
-		Files:   []assets.RemoteEntry{entry},
+		Files:   []remote.Entry{entry},
 	}
-	cache := assets.NewDirRemoteCache(t.TempDir())
+	cache := remote.NewDirCache(t.TempDir())
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Cache:    cache,
 		}))
@@ -519,9 +520,9 @@ func TestRemoteAssetsConcurrentDeduplicationAndSelectiveCancel(t *testing.T) {
 	}
 	// The request starts as soon as the first group's load joins; wait until the second has joined too, or releasing gCancel would leave the fetch with no waiters, cancel it, and make gKeep start a second, legitimate request.
 	deadline := time.Now().Add(3 * time.Second)
-	for assets.RemoteWaiters(mgr, entry.SHA256) < 2 {
+	for remote.Waiters(mgr, entry.SHA256) < 2 {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for both groups to join the fetch: %d waiting", assets.RemoteWaiters(mgr, entry.SHA256))
+			t.Fatalf("timed out waiting for both groups to join the fetch: %d waiting", remote.Waiters(mgr, entry.SHA256))
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -548,10 +549,10 @@ func TestRemoteAssetsCancelAbortsInFlightFetch(t *testing.T) {
 	started := make(chan struct{}, 1)
 	aborted := make(chan struct{}, 1)
 
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    "https://cdn.example.com/game/",
-		Files:   []assets.RemoteEntry{entry},
+		Files:   []remote.Entry{entry},
 	}
 	fetchFn := func(ctx context.Context, _ string) (io.ReadCloser, int64, error) {
 		select {
@@ -568,7 +569,7 @@ func TestRemoteAssetsCancelAbortsInFlightFetch(t *testing.T) {
 
 	var mgr *assets.Manager
 	nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Fetch:    fetchFn,
 		}))
@@ -615,17 +616,17 @@ func TestRemoteAssetsRetriesTransientErrors(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    srv.URL + "/",
-		Files:   []assets.RemoteEntry{eFlaky, eMissing},
+		Files:   []remote.Entry{eFlaky, eMissing},
 	}
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest:     manifest,
-			Cache:        assets.NewDirRemoteCache(t.TempDir()),
+			Cache:        remote.NewDirCache(t.TempDir()),
 			Retries:      2,
 			RetryBackoff: 5 * time.Millisecond,
 		}))
@@ -665,10 +666,10 @@ func TestRemoteAssetsReloadAfterCancelStartsFreshFetch(t *testing.T) {
 	firstGate := make(chan struct{})
 	var calls atomic.Int32
 
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
+	manifest := &remote.Manifest{
+		Version: remote.ManifestVersion,
 		Base:    "https://cdn.example.com/game/",
-		Files:   []assets.RemoteEntry{entry},
+		Files:   []remote.Entry{entry},
 	}
 	// The first fetch returns only after firstGate closes, as a transport that is slow to abort would; every later fetch succeeds.
 	fetchFn := func(ctx context.Context, _ string) (io.ReadCloser, int64, error) {
@@ -684,7 +685,7 @@ func TestRemoteAssetsReloadAfterCancelStartsFreshFetch(t *testing.T) {
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr = assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+		mgr = assets.NewManager(cx, remote.With(remote.Options{
 			Manifest: manifest,
 			Fetch:    fetchFn,
 		}))

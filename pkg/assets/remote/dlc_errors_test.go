@@ -1,11 +1,11 @@
-package assets_test
+package remote_test
 
 import (
 	"encoding/json"
 	"testing"
 
 	"github.com/nsgo-dev/game/internal/loaderrtest"
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
@@ -21,7 +21,7 @@ func TestParsePackManifestErrorsNameFileLineAndFix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := assets.ParsePackManifest([]byte(tc.json))
+			_, err := remote.ParsePackManifest([]byte(tc.json))
 			loaderrtest.Expect(t, loaderr.WithFile(err, "dlc.json"), "dlc.json", tc.line)
 		})
 	}
@@ -42,11 +42,11 @@ func TestParsePackManifestRefusesUnknownFields(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := assets.ParsePackManifest([]byte(tc.json))
+			_, err := remote.ParsePackManifest([]byte(tc.json))
 			loaderrtest.Expect(t, loaderr.WithFile(err, "dlc.json"), "dlc.json", tc.line)
 		})
 	}
-	if _, err := assets.ParsePackManifest([]byte(`{"packs": [{"id": "a", "group": "g", "url": "u", "version": "1", "min_build": 1, "max_build": 2, "size": 3, "sha256": "s", "signature": "x"}]}`)); err != nil {
+	if _, err := remote.ParsePackManifest([]byte(`{"packs": [{"id": "a", "group": "g", "url": "u", "version": "1", "min_build": 1, "max_build": 2, "size": 3, "sha256": "s", "signature": "x"}]}`)); err != nil {
 		t.Fatalf("every defined field: %v", err)
 	}
 }
@@ -56,16 +56,16 @@ func FuzzParsePackManifest(f *testing.F) {
 	f.Add([]byte(`[{"id": "a", "size": 12, "min_build": 3}]`))
 	f.Add([]byte(`{"packs": [], "x": 1}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		packs, err := assets.ParsePackManifest(data)
+		packs, err := remote.ParsePackManifest(data)
 		if err != nil {
 			return
 		}
 		// What parses encodes to a manifest that parses to the same packs.
-		out, err := json.Marshal(assets.PackManifest{Packs: packs})
+		out, err := json.Marshal(remote.PackManifest{Packs: packs})
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
-		again, err := assets.ParsePackManifest(out)
+		again, err := remote.ParsePackManifest(out)
 		if err != nil {
 			t.Fatalf("reparse %s: %v", out, err)
 		}

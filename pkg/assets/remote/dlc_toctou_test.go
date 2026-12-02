@@ -1,6 +1,6 @@
 //go:build !js
 
-package assets_test
+package remote_test
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 )
 
 func TestDLCMountServesVerifiedBytesAfterCacheFileIsReplaced(t *testing.T) {
@@ -24,8 +24,8 @@ func TestDLCMountServesVerifiedBytesAfterCacheFileIsReplaced(t *testing.T) {
 	defer srv.Close()
 
 	cacheDir := t.TempDir()
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: assets.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
-	spec := assets.PackSpec{ID: "pack", URL: srv.URL + "/pack.zip", Size: int64(len(packBytes)), SHA256: shaHex}
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: remote.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
+	spec := remote.PackSpec{ID: "pack", URL: srv.URL + "/pack.zip", Size: int64(len(packBytes)), SHA256: shaHex}
 	packFS, err := dlc.Fetch(context.Background(), spec, nil)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -65,16 +65,16 @@ func TestDLCPackLimitsAreConfigurable(t *testing.T) {
 	shaHex := sha256Hex(packBytes)
 	srv := httptest.NewServer(serveRangeBytes(packBytes, nil))
 	defer srv.Close()
-	spec := assets.PackSpec{ID: "pack", URL: srv.URL + "/pack.zip", Size: int64(len(packBytes)), SHA256: shaHex}
+	spec := remote.PackSpec{ID: "pack", URL: srv.URL + "/pack.zip", Size: int64(len(packBytes)), SHA256: shaHex}
 
-	strict := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, HTTPClient: srv.Client(), Limits: assets.PackLimits{MaxEntries: 1}})
-	if _, err := strict.Fetch(context.Background(), spec, nil); !errors.Is(err, assets.ErrCorruptPack) {
+	strict := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, HTTPClient: srv.Client(), Limits: remote.PackLimits{MaxEntries: 1}})
+	if _, err := strict.Fetch(context.Background(), spec, nil); !errors.Is(err, remote.ErrCorruptPack) {
 		t.Fatalf("Fetch with MaxEntries 1 = %v, want ErrCorruptPack", err)
 	}
-	if def := assets.DefaultPackLimits(); def.MaxEntries <= 1 || def.MaxFileBytes == 0 || def.MaxTotalBytes == 0 {
+	if def := remote.DefaultPackLimits(); def.MaxEntries <= 1 || def.MaxFileBytes == 0 || def.MaxTotalBytes == 0 {
 		t.Fatalf("DefaultPackLimits = %+v", def)
 	}
-	loose := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, HTTPClient: srv.Client()})
+	loose := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, HTTPClient: srv.Client()})
 	if _, err := loose.Fetch(context.Background(), spec, nil); err != nil {
 		t.Fatalf("Fetch with default limits: %v", err)
 	}
@@ -89,13 +89,13 @@ func TestDLCWithoutPublicKeyFailsClosed(t *testing.T) {
 	packBytes := buildTestZip(t, map[string][]byte{"a.txt": []byte("a")})
 	srv := httptest.NewServer(serveRangeBytes(packBytes, nil))
 	defer srv.Close()
-	spec := assets.PackSpec{ID: "pack", URL: srv.URL + "/pack.zip", Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
+	spec := remote.PackSpec{ID: "pack", URL: srv.URL + "/pack.zip", Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
 
-	strict := assets.NewDLCManager(assets.DLCOptions{HTTPClient: srv.Client()})
-	if _, err := strict.Fetch(context.Background(), spec, nil); !errors.Is(err, assets.ErrInvalidSignature) {
+	strict := remote.NewDLCManager(remote.DLCOptions{HTTPClient: srv.Client()})
+	if _, err := strict.Fetch(context.Background(), spec, nil); !errors.Is(err, remote.ErrInvalidSignature) {
 		t.Fatalf("Fetch without a key or AllowUnsigned = %v, want ErrInvalidSignature", err)
 	}
-	dev := assets.NewDLCManager(assets.DLCOptions{HTTPClient: srv.Client(), AllowUnsigned: true})
+	dev := remote.NewDLCManager(remote.DLCOptions{HTTPClient: srv.Client(), AllowUnsigned: true})
 	if _, err := dev.Fetch(context.Background(), spec, nil); err != nil {
 		t.Fatalf("Fetch with AllowUnsigned: %v", err)
 	}

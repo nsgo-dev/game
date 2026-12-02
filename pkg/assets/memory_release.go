@@ -2,15 +2,12 @@
 
 package assets
 
-import (
-	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
-	"github.com/nsgo-dev/nsgo/core"
-)
+import "github.com/nsgo-dev/nsgo/core"
 
 type memoryState struct{}
 
 // WithMemoryTracker is a no-op in release builds.
-func WithMemoryTracker(*gamedebug.MemoryTracker) Option { return func(*Manager) {} }
+func WithMemoryTracker(MemoryTracker) Option { return func(*Manager) {} }
 
 // WithOnBudget is a no-op in release builds.
 func WithOnBudget(func(group string, err error)) Option { return func(*Manager) {} }

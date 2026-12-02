@@ -1,4 +1,4 @@
-package assets
+package remote
 
 import (
 	"bytes"
@@ -15,10 +15,10 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
-// DefaultRemoteCacheQuota is the default byte budget (200 MiB) for
-// DirRemoteCache and MemoryRemoteCache, matching the local file system cap of
+// DefaultCacheQuota is the default byte budget (200 MiB) for
+// DirCache and MemoryCache, matching the local file system cap of
 // mini-game runtimes such as WeChat.
-const DefaultRemoteCacheQuota int64 = 200 << 20
+const DefaultCacheQuota int64 = 200 << 20
 
 const (
 	remoteCacheIndexVersion = 1
@@ -26,9 +26,9 @@ const (
 	remoteCacheFilesDir     = "files"
 )
 
-// RemoteCacheUsage summarizes the footprint of a RemoteCache, suitable for
+// CacheUsage summarizes the footprint of a Cache, suitable for
 // displaying in a game's settings or storage management screen.
-type RemoteCacheUsage struct {
+type CacheUsage struct {
 	// Bytes is the total size in bytes of all cached files.
 	Bytes int64
 	// Quota is the configured maximum cache size in bytes.
@@ -39,10 +39,10 @@ type RemoteCacheUsage struct {
 	PinnedBytes int64
 }
 
-// RemoteCache stores verified remote asset files keyed by their lowercase hex
+// Cache stores verified remote asset files keyed by their lowercase hex
 // SHA-256 digest and enforces a byte quota with least-recently-used eviction.
 // Implementations must be safe for concurrent use.
-type RemoteCache interface {
+type Cache interface {
 	// Get returns the cached bytes for sha256Hex and updates its last-access
 	// time, or returns fs.ErrNotExist if not cached.
 	Get(sha256Hex string) ([]byte, error)
@@ -58,7 +58,7 @@ type RemoteCache interface {
 	Unpin(sha256Hex string)
 	// Usage returns the cache's current byte usage, quota, file count, and
 	// pinned byte count.
-	Usage() RemoteCacheUsage
+	Usage() CacheUsage
 }
 
 type remoteCacheIndex struct {
@@ -72,8 +72,8 @@ type remoteCacheIndexEntry struct {
 	Accessed int64  `yaml:"accessed"`
 }
 
-func parseRemoteCacheIndex(data []byte) (*remoteCacheIndex, error) {
-	const fix = "delete index.yaml so DirRemoteCache rebuilds it from disk"
+func parseCacheIndex(data []byte) (*remoteCacheIndex, error) {
+	const fix = "delete index.yaml so DirCache rebuilds it from disk"
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, loaderr.Locate(loaderr.Errorf("", fix, "assets: remote cache index: empty document"), "", data, "")
 	}
@@ -104,7 +104,7 @@ func parseRemoteCacheIndex(data []byte) (*remoteCacheIndex, error) {
 	return &idx, nil
 }
 
-func encodeRemoteCacheIndex(idx *remoteCacheIndex) ([]byte, error) {
+func encodeCacheIndex(idx *remoteCacheIndex) ([]byte, error) {
 	if idx == nil {
 		return nil, errors.New("assets: remote cache index is nil")
 	}
@@ -120,13 +120,13 @@ func encodeRemoteCacheIndex(idx *remoteCacheIndex) ([]byte, error) {
 	return encodeYAML(&out)
 }
 
-// DirRemoteCache stores remote loose asset files on disk under a directory,
-// held to Quota (DefaultRemoteCacheQuota, 200 MiB, when <= 0) via
+// DirCache stores remote loose asset files on disk under a directory,
+// held to Quota (DefaultCacheQuota, 200 MiB, when <= 0) via
 // least-recently-used eviction that never removes a file pinned by a loaded
 // group, with access times persisted in a small YAML index (index.yaml).
-type DirRemoteCache struct {
+type DirCache struct {
 	// Quota is the maximum total size of cached files in bytes. When <= 0,
-	// DefaultRemoteCacheQuota (200 MiB) is used.
+	// DefaultCacheQuota (200 MiB) is used.
 	Quota int64
 	// FlushInterval controls how frequently Get access-time updates are written
 	// to index.yaml. Zero writes immediately on every access; Put and Remove
@@ -150,15 +150,15 @@ type remoteCacheEntry struct {
 	accessed int64
 }
 
-// NewDirRemoteCache returns a filesystem-backed RemoteCache rooted at dir.
-// If quota is given and positive, it sets Quota; otherwise DefaultRemoteCacheQuota
+// NewDirCache returns a filesystem-backed Cache rooted at dir.
+// If quota is given and positive, it sets Quota; otherwise DefaultCacheQuota
 // (200 MiB) is used. Directories are created lazily on first write.
-func NewDirRemoteCache(dir string, quota ...int64) *DirRemoteCache {
-	q := DefaultRemoteCacheQuota
+func NewDirCache(dir string, quota ...int64) *DirCache {
+	q := DefaultCacheQuota
 	if len(quota) > 0 && quota[0] > 0 {
 		q = quota[0]
 	}
-	return &DirRemoteCache{
+	return &DirCache{
 		Quota:   q,
 		dir:     dir,
 		entries: map[string]*remoteCacheEntry{},
@@ -167,23 +167,23 @@ func NewDirRemoteCache(dir string, quota ...int64) *DirRemoteCache {
 }
 
 // Dir returns the cache root directory.
-func (c *DirRemoteCache) Dir() string { return c.dir }
+func (c *DirCache) Dir() string { return c.dir }
 
-func (c *DirRemoteCache) effectiveQuotaLocked() int64 {
+func (c *DirCache) effectiveQuotaLocked() int64 {
 	if c.Quota <= 0 {
-		return DefaultRemoteCacheQuota
+		return DefaultCacheQuota
 	}
 	return c.Quota
 }
 
-func (c *DirRemoteCache) now() time.Time {
+func (c *DirCache) now() time.Time {
 	if c.nowFn != nil {
 		return c.nowFn()
 	}
 	return time.Now()
 }
 
-func (c *DirRemoteCache) nextTickLocked() int64 {
+func (c *DirCache) nextTickLocked() int64 {
 	t := c.now().UnixNano()
 	if t <= c.lastTick {
 		t = c.lastTick + 1
@@ -192,15 +192,15 @@ func (c *DirRemoteCache) nextTickLocked() int64 {
 	return t
 }
 
-func (c *DirRemoteCache) indexPath() string {
+func (c *DirCache) indexPath() string {
 	return filepath.Join(filepath.Clean(c.dir), remoteCacheIndexName)
 }
 
-func (c *DirRemoteCache) filesDir() string {
+func (c *DirCache) filesDir() string {
 	return filepath.Join(filepath.Clean(c.dir), remoteCacheFilesDir)
 }
 
-func (c *DirRemoteCache) blobPath(sha256Hex string) (string, error) {
+func (c *DirCache) blobPath(sha256Hex string) (string, error) {
 	if strings.TrimSpace(c.dir) == "" {
 		return "", errors.New("assets: remote cache: directory is empty")
 	}
@@ -218,7 +218,7 @@ func (c *DirRemoteCache) blobPath(sha256Hex string) (string, error) {
 // ensureLoadedLocked initializes the in-memory index from disk once, reconciling
 // against the files directory so a missing or corrupted index.yaml recovers
 // cleanly and leftover temporary files from interrupted writes are removed.
-func (c *DirRemoteCache) ensureLoadedLocked() error {
+func (c *DirCache) ensureLoadedLocked() error {
 	if c.loaded {
 		return nil
 	}
@@ -232,7 +232,7 @@ func (c *DirRemoteCache) ensureLoadedLocked() error {
 	indexed := map[string]remoteCacheIndexEntry{}
 	indexCorrupt := false
 	if data, err := os.ReadFile(c.indexPath()); err == nil {
-		if idx, parseErr := parseRemoteCacheIndex(data); parseErr == nil {
+		if idx, parseErr := parseCacheIndex(data); parseErr == nil {
 			for _, e := range idx.Entries {
 				indexed[e.SHA256] = e
 				if e.Accessed > c.lastTick {
@@ -310,7 +310,7 @@ func (c *DirRemoteCache) ensureLoadedLocked() error {
 }
 
 // Has reports whether sha256Hex is currently present in the cache.
-func (c *DirRemoteCache) Has(sha256Hex string) bool {
+func (c *DirCache) Has(sha256Hex string) bool {
 	if validateLowerSHA256(sha256Hex) != nil {
 		return false
 	}
@@ -323,8 +323,8 @@ func (c *DirRemoteCache) Has(sha256Hex string) bool {
 	return ok
 }
 
-// Get implements RemoteCache.
-func (c *DirRemoteCache) Get(sha256Hex string) ([]byte, error) {
+// Get implements Cache.
+func (c *DirCache) Get(sha256Hex string) ([]byte, error) {
 	p, err := c.blobPath(sha256Hex)
 	if err != nil {
 		return nil, err
@@ -355,9 +355,9 @@ func (c *DirRemoteCache) Get(sha256Hex string) ([]byte, error) {
 	return data, nil
 }
 
-// Put implements RemoteCache using atomic temp-file writes and LRU eviction of
+// Put implements Cache using atomic temp-file writes and LRU eviction of
 // unpinned entries to stay within Quota.
-func (c *DirRemoteCache) Put(sha256Hex string, data []byte) error {
+func (c *DirCache) Put(sha256Hex string, data []byte) error {
 	p, err := c.blobPath(sha256Hex)
 	if err != nil {
 		return err
@@ -387,8 +387,8 @@ func (c *DirRemoteCache) Put(sha256Hex string, data []byte) error {
 	return c.flushLocked(true)
 }
 
-// Remove implements RemoteCache.
-func (c *DirRemoteCache) Remove(sha256Hex string) error {
+// Remove implements Cache.
+func (c *DirCache) Remove(sha256Hex string) error {
 	p, err := c.blobPath(sha256Hex)
 	if err != nil {
 		return err
@@ -410,8 +410,8 @@ func (c *DirRemoteCache) Remove(sha256Hex string) error {
 	return nil
 }
 
-// Pin implements RemoteCache.
-func (c *DirRemoteCache) Pin(sha256Hex string) {
+// Pin implements Cache.
+func (c *DirCache) Pin(sha256Hex string) {
 	if validateLowerSHA256(sha256Hex) != nil {
 		return
 	}
@@ -420,8 +420,8 @@ func (c *DirRemoteCache) Pin(sha256Hex string) {
 	c.mu.Unlock()
 }
 
-// Unpin implements RemoteCache.
-func (c *DirRemoteCache) Unpin(sha256Hex string) {
+// Unpin implements Cache.
+func (c *DirCache) Unpin(sha256Hex string) {
 	c.mu.Lock()
 	if n := c.pinned[sha256Hex]; n <= 1 {
 		delete(c.pinned, sha256Hex)
@@ -431,8 +431,8 @@ func (c *DirRemoteCache) Unpin(sha256Hex string) {
 	c.mu.Unlock()
 }
 
-// Usage implements RemoteCache.
-func (c *DirRemoteCache) Usage() RemoteCacheUsage {
+// Usage implements Cache.
+func (c *DirCache) Usage() CacheUsage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_ = c.ensureLoadedLocked()
@@ -442,7 +442,7 @@ func (c *DirRemoteCache) Usage() RemoteCacheUsage {
 			pinnedBytes += e.size
 		}
 	}
-	return RemoteCacheUsage{
+	return CacheUsage{
 		Bytes:       c.totalSize,
 		Quota:       c.effectiveQuotaLocked(),
 		Files:       len(c.entries),
@@ -452,7 +452,7 @@ func (c *DirRemoteCache) Usage() RemoteCacheUsage {
 
 // Clear removes every unpinned file from the cache, sparing files currently
 // pinned by loaded groups.
-func (c *DirRemoteCache) Clear() error {
+func (c *DirCache) Clear() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.ensureLoadedLocked(); err != nil {
@@ -484,7 +484,7 @@ func (c *DirRemoteCache) Clear() error {
 }
 
 // Flush persists any buffered access-time updates to index.yaml on disk.
-func (c *DirRemoteCache) Flush() error {
+func (c *DirCache) Flush() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loaded || !c.dirty {
@@ -494,11 +494,11 @@ func (c *DirRemoteCache) Flush() error {
 }
 
 // Close flushes any pending index updates to disk.
-func (c *DirRemoteCache) Close() error {
+func (c *DirCache) Close() error {
 	return c.Flush()
 }
 
-func (c *DirRemoteCache) evictLocked(keepKey string) {
+func (c *DirCache) evictLocked(keepKey string) {
 	quota := c.effectiveQuotaLocked()
 	if c.totalSize <= quota {
 		return
@@ -538,7 +538,7 @@ func (c *DirRemoteCache) evictLocked(keepKey string) {
 	}
 }
 
-func (c *DirRemoteCache) flushLocked(force bool) error {
+func (c *DirCache) flushLocked(force bool) error {
 	if !c.dirty {
 		return nil
 	}
@@ -560,7 +560,7 @@ func (c *DirRemoteCache) flushLocked(force bool) error {
 			Accessed: e.accessed,
 		})
 	}
-	data, err := encodeRemoteCacheIndex(idx)
+	data, err := encodeCacheIndex(idx)
 	if err != nil {
 		return fmt.Errorf("assets: remote cache: encode index: %w", err)
 	}
@@ -594,11 +594,11 @@ func writeFileAtomic(dest, tempPattern string, data []byte) error {
 	return nil
 }
 
-// MemoryRemoteCache is an in-memory RemoteCache enforcing Quota, LRU eviction,
+// MemoryCache is an in-memory Cache enforcing Quota, LRU eviction,
 // and loaded-group pinning on every target including Web/WASM and unit tests.
-type MemoryRemoteCache struct {
+type MemoryCache struct {
 	// Quota is the maximum total size of cached files in bytes. When <= 0,
-	// DefaultRemoteCacheQuota (200 MiB) is used.
+	// DefaultCacheQuota (200 MiB) is used.
 	Quota int64
 
 	mu        sync.Mutex
@@ -613,37 +613,37 @@ type memRemoteEntry struct {
 	accessed int64
 }
 
-// NewMemoryRemoteCache returns an empty in-memory RemoteCache. If quota is
-// given and positive, it sets Quota; otherwise DefaultRemoteCacheQuota is used.
-func NewMemoryRemoteCache(quota ...int64) *MemoryRemoteCache {
-	q := DefaultRemoteCacheQuota
+// NewMemoryCache returns an empty in-memory Cache. If quota is
+// given and positive, it sets Quota; otherwise DefaultCacheQuota is used.
+func NewMemoryCache(quota ...int64) *MemoryCache {
+	q := DefaultCacheQuota
 	if len(quota) > 0 && quota[0] > 0 {
 		q = quota[0]
 	}
-	return &MemoryRemoteCache{
+	return &MemoryCache{
 		Quota:   q,
 		entries: map[string]*memRemoteEntry{},
 		pinned:  map[string]int{},
 	}
 }
 
-func (c *MemoryRemoteCache) effectiveQuotaLocked() int64 {
+func (c *MemoryCache) effectiveQuotaLocked() int64 {
 	if c.Quota <= 0 {
-		return DefaultRemoteCacheQuota
+		return DefaultCacheQuota
 	}
 	return c.Quota
 }
 
 // Has reports whether sha256Hex is currently cached.
-func (c *MemoryRemoteCache) Has(sha256Hex string) bool {
+func (c *MemoryCache) Has(sha256Hex string) bool {
 	c.mu.Lock()
 	_, ok := c.entries[sha256Hex]
 	c.mu.Unlock()
 	return ok
 }
 
-// Get implements RemoteCache.
-func (c *MemoryRemoteCache) Get(sha256Hex string) ([]byte, error) {
+// Get implements Cache.
+func (c *MemoryCache) Get(sha256Hex string) ([]byte, error) {
 	if err := validateLowerSHA256(sha256Hex); err != nil {
 		return nil, fmt.Errorf("assets: remote cache: invalid key: %w", err)
 	}
@@ -658,8 +658,8 @@ func (c *MemoryRemoteCache) Get(sha256Hex string) ([]byte, error) {
 	return slices.Clone(entry.data), nil
 }
 
-// Put implements RemoteCache.
-func (c *MemoryRemoteCache) Put(sha256Hex string, data []byte) error {
+// Put implements Cache.
+func (c *MemoryCache) Put(sha256Hex string, data []byte) error {
 	if err := validateLowerSHA256(sha256Hex); err != nil {
 		return fmt.Errorf("assets: remote cache: invalid key: %w", err)
 	}
@@ -679,8 +679,8 @@ func (c *MemoryRemoteCache) Put(sha256Hex string, data []byte) error {
 	return nil
 }
 
-// Remove implements RemoteCache.
-func (c *MemoryRemoteCache) Remove(sha256Hex string) error {
+// Remove implements Cache.
+func (c *MemoryCache) Remove(sha256Hex string) error {
 	c.mu.Lock()
 	if prev, ok := c.entries[sha256Hex]; ok {
 		c.totalSize -= int64(len(prev.data))
@@ -690,8 +690,8 @@ func (c *MemoryRemoteCache) Remove(sha256Hex string) error {
 	return nil
 }
 
-// Pin implements RemoteCache.
-func (c *MemoryRemoteCache) Pin(sha256Hex string) {
+// Pin implements Cache.
+func (c *MemoryCache) Pin(sha256Hex string) {
 	if validateLowerSHA256(sha256Hex) != nil {
 		return
 	}
@@ -700,8 +700,8 @@ func (c *MemoryRemoteCache) Pin(sha256Hex string) {
 	c.mu.Unlock()
 }
 
-// Unpin implements RemoteCache.
-func (c *MemoryRemoteCache) Unpin(sha256Hex string) {
+// Unpin implements Cache.
+func (c *MemoryCache) Unpin(sha256Hex string) {
 	c.mu.Lock()
 	if n := c.pinned[sha256Hex]; n <= 1 {
 		delete(c.pinned, sha256Hex)
@@ -711,8 +711,8 @@ func (c *MemoryRemoteCache) Unpin(sha256Hex string) {
 	c.mu.Unlock()
 }
 
-// Usage implements RemoteCache.
-func (c *MemoryRemoteCache) Usage() RemoteCacheUsage {
+// Usage implements Cache.
+func (c *MemoryCache) Usage() CacheUsage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var pinnedBytes int64
@@ -721,7 +721,7 @@ func (c *MemoryRemoteCache) Usage() RemoteCacheUsage {
 			pinnedBytes += int64(len(e.data))
 		}
 	}
-	return RemoteCacheUsage{
+	return CacheUsage{
 		Bytes:       c.totalSize,
 		Quota:       c.effectiveQuotaLocked(),
 		Files:       len(c.entries),
@@ -730,7 +730,7 @@ func (c *MemoryRemoteCache) Usage() RemoteCacheUsage {
 }
 
 // Clear removes all unpinned cached entries.
-func (c *MemoryRemoteCache) Clear() {
+func (c *MemoryCache) Clear() {
 	c.mu.Lock()
 	for k, e := range c.entries {
 		if c.pinned[k] > 0 {
@@ -742,7 +742,7 @@ func (c *MemoryRemoteCache) Clear() {
 	c.mu.Unlock()
 }
 
-func (c *MemoryRemoteCache) evictLocked(keepKey string) {
+func (c *MemoryCache) evictLocked(keepKey string) {
 	quota := c.effectiveQuotaLocked()
 	if c.totalSize <= quota {
 		return

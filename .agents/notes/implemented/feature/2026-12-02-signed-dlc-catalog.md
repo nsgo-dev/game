@@ -35,3 +35,5 @@ Status: implemented
 
 - **Benefits**: Pack metadata (`id`, `group`, `url`, `version`, build range, `size`, `sha256`) and catalog freshness (`serial`) are cryptographically bound under one Ed25519 signature; games can preview exact remaining download sizes before downloading, start offline from a re-verified cached catalog, and reclaim disk space safely without breaking mounted packs.
 - **Costs**: Adding `Keys() ([]string, error)` to `PackCache` is an incompatible API change for any out-of-tree `PackCache` implementation (documented under `### Changed` in `changelog.d/signed-dlc-catalog.md` per the experimental package policy). `Updates` hashes already-cached packs to guarantee accuracy against on-disk corruption, which does linear I/O over cached packs when called.
+
+Moved from `pkg/assets` to `pkg/assets/remote` in [Decouple pkg/assets from net/http and crypto/tls via pkg/assets/remote](../architecture/2026-12-02-assets-remote-split-2914.md).

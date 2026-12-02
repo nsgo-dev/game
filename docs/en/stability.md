@@ -90,6 +90,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/anim3d` | Experimental | [anim3d](anim3d.md) |
 | `game/pkg/animclip` | Experimental | [animclip](animclip.md) |
 | `game/pkg/assets` | Experimental | [assets](assets.md) |
+| `game/pkg/assets/remote` | Experimental | [assets](assets.md) |
 | `game/pkg/battle` | Experimental | [battle](battle.md) |
 | `game/pkg/bullets` | Experimental | [bullets](bullets.md) |
 | `game/pkg/cards` | Experimental | [cards](cards.md) |
@@ -179,6 +180,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/liveops` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics/pgstore` | Experimental | [liveops](liveops.md) |
+| `game/pkg/online/liveops/consent` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | Experimental | [netplay](netplay.md) |

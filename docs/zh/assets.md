@@ -47,7 +47,7 @@ level1 := mgr.Group("level1").
 
 调用 `mgr.LoadGroup("level1", onDone)` 或 `level1.Load(onDone)` 开始异步加载。`Load` 是幂等的：已加载完成的组会立刻触发 `onDone(nil)`，正在加载中的组会把回调排入当前加载队列。网络相关的瞬态错误会在资源组失败前按单项以指数退避自动重试（默认重试 2 次，初始退避 200 ms；可通过 `assets.WithRetry` 调整或关闭）。资源组因非预算原因失败时，已经加载完成的资源会保留在内存中，再次调用 `Load`（例如点击**重试**）时只会加载缺失的资源；如需丢弃已加载的部分资源，请调用 `Release` 或 `Reset`。
 
-传入 `assets.WithSizes(genassets.Sizes)`（使用 `go tool game assets` / `pkg/tooling/manifest` 在 `All` 旁边写出的 `Sizes` 映射）后，`Group.Progress()` 会按预期字节大小而非文件数量加权计算进度；列在 `WithRemote` 的 `RemoteManifest` 中的资源会自动按字节加权并在下载过程中流式更新已加载字节数。未知大小的资源会回退到平均计数权重，从而在混合资源组中也能保持进度单调递增。
+传入 `assets.WithSizes(genassets.Sizes)`（使用 `go tool game assets` / `pkg/tooling/manifest` 在 `All` 旁边写出的 `Sizes` 映射）后，`Group.Progress()` 会按预期字节大小而非文件数量加权计算进度；列在 `remote.With` 的 `remote.Manifest` 中的资源会自动按字节加权并在下载过程中流式更新已加载字节数。未知大小的资源会回退到平均计数权重，从而在混合资源组中也能保持进度单调递增。
 
 `*Group` 的状态方法均由 `core.Signal` 驱动，在 NSGo 视图中读取即可自动订阅变化：
 
@@ -178,15 +178,15 @@ go tool game dlc build packs/forest.pack.yaml -root resources -out dist/packs -u
 go tool game dlc verify dist/packs/catalog.json -key "$GAME_PACK_PUBLIC_KEY"
 ```
 
-`assets.NewDLCManager(assets.DLCOptions{...})` 拉取并校验已签名目录（`FetchCatalog`），检查哪些包需要下载以及剩余下载字节数（`Updates`），下载由 `PackSpec` 描述的 ZIP 资源包（来自 `Catalog` 或通过 `ParsePackManifest` 解析的独立清单），用 HTTP Range 请求续传中断的下载，校验大小、SHA-256 以及 Ed25519 签名，缓存在 `PackCache` 中，并清理已过时的旧版本（`Prune`）。`Fetch` 以 `fs.FS` 返回校验通过的资源包；`FetchGroup` 还会把它挂载到 `Group` 并完成加载。
+`github.com/nsgo-dev/game/pkg/assets/remote` 中的 `remote.NewDLCManager(remote.DLCOptions{...})` 拉取并校验已签名目录（`FetchCatalog`），检查哪些包需要下载以及剩余下载字节数（`Updates`），下载由 `PackSpec` 描述的 ZIP 资源包（来自 `Catalog` 或通过 `ParsePackManifest` 解析的独立清单），用 HTTP Range 请求续传中断的下载，校验大小、SHA-256 以及 Ed25519 签名，缓存在 `PackCache` 中，并清理已过时的旧版本（`Prune`）。`Fetch` 以 `fs.FS` 返回校验通过的资源包；`FetchGroup` 还会把它挂载到 `assets.Group` 并完成加载。将远程加载与 DLC 放在 `pkg/assets/remote` 中，使仅加载随包资源的游戏通过核心 `pkg/assets` 运行时不会链接 `net/http` 与 `crypto/tls`。
 
 ```go
-dlc := assets.NewDLCManager(assets.DLCOptions{
+dlc := remote.NewDLCManager(remote.DLCOptions{
 	AppBuild:  42,
 	PublicKey: packPublicKey,
-	Cache:     assets.NewDirPackCache(cacheDir),
+	Cache:     remote.NewDirPackCache(cacheDir),
 	Storage:   cx.Storage(), // 持久化最近接受的目录与序号
-	Limits:    assets.PackLimits{MaxTotalBytes: 256 << 20},
+	Limits:    remote.PackLimits{MaxTotalBytes: 256 << 20},
 })
 catalog, err := dlc.FetchCatalog(ctx, "https://cdn.example.com/packs/catalog.json")
 if err != nil {
@@ -275,25 +275,25 @@ image:
 
 ## 远程资源
 
-对于托管在 CDN 上的散装资源文件（例如为了留在小游戏或 Web 包体上限内而移出主包的音乐或关卡美术），可在 `game.yaml` 中配置 [`assets.remote`](cli.md#assets)，让 `go tool game assets` 将文件复制为内容哈希路径（`<name>.<hash8>.<ext>`）并写出带版本号且按 URI 排序的 `remote.yaml` 清单，然后在创建 `Manager` 时传入 `assets.WithRemote`：
+对于托管在 CDN 上的散装资源文件（例如为了留在小游戏或 Web 包体上限内而移出主包的音乐或关卡美术），可在 `game.yaml` 中配置 [`assets.remote`](cli.md#assets)，让 `go tool game assets` 将文件复制为内容哈希路径（`<name>.<hash8>.<ext>`）并写出带版本号且按 URI 排序的 `remote.yaml` 清单，然后导入 `github.com/nsgo-dev/game/pkg/assets/remote` 并在创建 `Manager` 时传入 `remote.With`（不导入 `pkg/assets/remote` 的游戏不会链接 `net/http` 与 `crypto/tls`）：
 
 ```go
-manifest, err := assets.ParseRemoteManifest(remoteManifestYAML)
+manifest, err := remote.ParseManifest(remoteManifestYAML)
 if err != nil {
 	return err
 }
-cache := assets.NewDirRemoteCache(cacheDir) // 默认 200 MiB 配额
-mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+cache := remote.NewDirCache(cacheDir) // 默认 200 MiB 配额
+mgr := assets.NewManager(cx, remote.With(remote.Options{
 	Manifest: manifest,
 	Cache:    cache,
 }))
 ```
 
-- 凡在 `Manifest` 中列出的 URI（原始字节、自定义资源、图片、图集 JSON/图片与音效）都会通过 `Base`（省略时取 `Manifest.Base`）拼接内容哈希路径拉取，严格校验字节大小与 SHA-256（`ErrSizeMismatch` / `ErrHashMismatch`）并写入 `Cache`。未列入 `Manifest` 的 URI 会继续回退到本地来源（`WithReadAsset`、`WithFS` 或应用打包的 `resources/`）。
+- 凡在 `Manifest` 中列出的 URI（原始字节、自定义资源、图片、图集 JSON/图片与音效）都会通过 `Base`（省略时取 `Manifest.Base`）拼接内容哈希路径拉取，严格校验字节大小与 SHA-256（`remote.ErrSizeMismatch` / `remote.ErrHashMismatch`）并写入 `Cache`。未列入 `Manifest` 的 URI 会继续回退到本地来源（`WithReadAsset`、`WithFS` 或应用打包的 `resources/`）。
 - 缓存中已存在且大小与 SHA-256 相符的文件无需发起网络请求，因此缓存预热后可支持离线启动；损坏或截断的缓存条目会被自动清理并重新拉取。
 - 对同一内容哈希的并发加载会合并为单次在途请求；取消其中一个等待者不影响其他等待者，只有最后一个等待者取消时才会中止底层请求。
-- `RemoteOptions.Fetch`（`func(ctx context.Context, url string) (io.ReadCloser, int64, error)`）是传输扩展点，默认使用 `net/http`，小游戏等不使用 `net/http` 的目标可直接接入宿主请求接口。
-- `DirRemoteCache` 按 `Quota`（默认 200 MiB，对齐小游戏本地文件系统上限）执行最近最少使用（LRU）淘汰，且绝不移除正在加载或已加载的 `Group` 所固定的文件；它通过临时文件原子写入，将访问时间持久化在紧凑的 `index.yaml` 文本索引中，并提供 `Usage()`（`Bytes`、`Quota`、`Files`、`PinnedBytes`）与 `Clear()` 供设置界面展示与清理。在没有本地磁盘的目标（如 Web）上可使用 `MemoryRemoteCache`。
+- `remote.Options.Fetch`（`func(ctx context.Context, url string) (io.ReadCloser, int64, error)`）是传输扩展点，默认使用 `net/http`，小游戏等不使用 `net/http` 的目标可直接接入宿主请求接口。
+- `remote.DirCache` 按 `Quota`（默认 200 MiB，对齐小游戏本地文件系统上限）执行最近最少使用（LRU）淘汰，且绝不移除正在加载或已加载的 `Group` 所固定的文件；它通过临时文件原子写入，将访问时间持久化在紧凑的 `index.yaml` 文本索引中，并提供 `Usage()`（`Bytes`、`Quota`、`Files`、`PinnedBytes`）与 `Clear()` 供设置界面展示与清理（可通过 `remote.CacheOf(mgr)` 获取已挂载的缓存）。在没有本地磁盘的目标（如 Web）上可使用 `remote.MemoryCache`。
 
 ### 内存预算
 
@@ -311,7 +311,7 @@ mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
 
 `tooling/refs.ParseLFSPointer` 识别 Git LFS 指针并提供真实内容 SHA-256 与声明大小，使索引和加载工具能明确报告尚未获取的内容。
 
-通过 `WithSizes` 或 `RemoteManifest` 登记预期大小后，`Group.BytesLoaded()` 与 `Group.BytesTotal()` 会提供响应式的预期字节进度。`Group.ByteProgress()` 返回来自 `Group.Stats()` 的非响应式已解码字节快照，随资源解码完成而增长。`Group.LoadDuration()`（以及 `GroupStats.LoadDuration`）返回最近一次完整加载的耗时（未加载、加载中或失败时为 0）；在开发构建中，首个完成加载的资源组还会将组名与耗时上报给 `gamedebug.StartupTimings()`。
+通过 `WithSizes` 或 `remote.Manifest` 登记预期大小后，`Group.BytesLoaded()` 与 `Group.BytesTotal()` 会提供响应式的预期字节进度。`Group.ByteProgress()` 返回来自 `Group.Stats()` 的非响应式已解码字节快照，随资源解码完成而增长。`Group.LoadDuration()`（以及 `GroupStats.LoadDuration`）返回最近一次完整加载的耗时（未加载、加载中或失败时为 0）；在开发构建中，首个完成加载的资源组还会将组名与耗时上报给 `gamedebug.StartupTimings()`。
 
 ## 无缝瓦片与派生贴图
 

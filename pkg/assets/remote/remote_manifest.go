@@ -1,9 +1,8 @@
-package assets
+package remote
 
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,28 +16,28 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// RemoteManifestVersion is the schema version of remote.yaml.
-const RemoteManifestVersion = 1
+// ManifestVersion is the schema version of remote.yaml.
+const ManifestVersion = 1
 
-// RemoteManifestFile is the canonical filename written beside content-hashed
+// ManifestFile is the canonical filename written beside content-hashed
 // remote assets by `game assets`.
-const RemoteManifestFile = "remote.yaml"
+const ManifestFile = "remote.yaml"
 
-// RemoteManifest maps logical asset URIs (such as "asset:music/theme.m4a") to
+// Manifest maps logical asset URIs (such as "asset:music/theme.m4a") to
 // content-hashed paths on a remote origin, with each file's exact byte size
 // and SHA-256 digest.
-type RemoteManifest struct {
-	// Version is the schema version; must equal RemoteManifestVersion (1).
+type Manifest struct {
+	// Version is the schema version; must equal ManifestVersion (1).
 	Version int `yaml:"version"`
 	// Base is the default origin URL prefix (for example "https://cdn.example.com/game/")
-	// joined with each entry's Path when RemoteOptions.Base is empty.
+	// joined with each entry's Path when Options.Base is empty.
 	Base string `yaml:"base,omitempty"`
 	// Files lists the remotely delivered assets, sorted by URI in canonical output.
-	Files []RemoteEntry `yaml:"files,omitempty"`
+	Files []Entry `yaml:"files,omitempty"`
 }
 
-// RemoteEntry describes one loose asset file served from a remote origin.
-type RemoteEntry struct {
+// Entry describes one loose asset file served from a remote origin.
+type Entry struct {
 	// URI is the logical asset URI (for example "asset:music/theme.m4a").
 	URI string `yaml:"uri"`
 	// Path is the content-hashed relative path under Base (for example "music/theme.9f86d081.m4a").
@@ -49,41 +48,40 @@ type RemoteEntry struct {
 	SHA256 string `yaml:"sha256"`
 }
 
-// ParseRemoteManifest decodes a remote.yaml manifest, refusing unknown fields,
+// ParseManifest decodes a remote.yaml manifest, refusing unknown fields,
 // trailing YAML documents, unsupported versions, duplicate URIs, invalid paths,
 // negative sizes, and malformed SHA-256 digests.
-func ParseRemoteManifest(data []byte) (*RemoteManifest, error) {
+func ParseManifest(data []byte) (*Manifest, error) {
 	const fix = "regenerate remote.yaml with go tool game assets or start it with version: 1"
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, loaderr.Locate(loaderr.Errorf("", fix, "assets: remote manifest: empty document"), "", data, "")
 	}
-	var m RemoteManifest
+	var m Manifest
 	if err := decodeStrictYAML(data, &m); err != nil {
 		return nil, loaderr.Locate(fmt.Errorf("assets: remote manifest: %w", err), "", data, fix)
 	}
-	if err := validateRemoteManifest(&m); err != nil {
+	if err := validateManifest(&m); err != nil {
 		return nil, loaderr.Locate(err, "", data, fix)
 	}
 	return &m, nil
 }
 
-// EncodeRemoteManifest encodes m as canonical 2-space YAML with Files sorted
-// by URI so a round trip through ParseRemoteManifest and EncodeRemoteManifest
-// changes nothing.
-func EncodeRemoteManifest(m *RemoteManifest) ([]byte, error) {
+// EncodeManifest encodes m as canonical 2-space YAML with Files sorted by URI
+// so a round trip through ParseManifest and EncodeManifest changes nothing.
+func EncodeManifest(m *Manifest) ([]byte, error) {
 	if m == nil {
 		return nil, errors.New("assets: remote manifest is nil")
 	}
-	if err := validateRemoteManifest(m); err != nil {
+	if err := validateManifest(m); err != nil {
 		return nil, err
 	}
-	out := RemoteManifest{
+	out := Manifest{
 		Version: m.Version,
 		Base:    m.Base,
 	}
 	if len(m.Files) > 0 {
 		out.Files = slices.Clone(m.Files)
-		slices.SortFunc(out.Files, func(a, b RemoteEntry) int {
+		slices.SortFunc(out.Files, func(a, b Entry) int {
 			return strings.Compare(a.URI, b.URI)
 		})
 	}
@@ -92,9 +90,9 @@ func EncodeRemoteManifest(m *RemoteManifest) ([]byte, error) {
 
 // Lookup returns the manifest entry for uri (normalizing "asset:" paths), if
 // present.
-func (m *RemoteManifest) Lookup(uri string) (RemoteEntry, bool) {
+func (m *Manifest) Lookup(uri string) (Entry, bool) {
 	if m == nil || len(m.Files) == 0 {
-		return RemoteEntry{}, false
+		return Entry{}, false
 	}
 	want := normalizeURI(uri)
 	for _, f := range m.Files {
@@ -102,7 +100,7 @@ func (m *RemoteManifest) Lookup(uri string) (RemoteEntry, bool) {
 			return f, true
 		}
 	}
-	return RemoteEntry{}, false
+	return Entry{}, false
 }
 
 // HashedPath inserts the first 8 lowercase hex characters of sha256Hex before
@@ -135,9 +133,9 @@ func fileExt(base string) string {
 	return ext
 }
 
-// RemoteURL joins an HTTP(S) base URL with a clean relative slash-separated
-// asset path, escaping each path segment and refusing path traversal.
-func RemoteURL(base, relPath string) (string, error) {
+// URL joins an HTTP(S) base URL with a clean relative slash-separated asset
+// path, escaping each path segment and refusing path traversal.
+func URL(base, relPath string) (string, error) {
 	u, err := parseRemoteBaseURL(base)
 	if err != nil {
 		return "", err
@@ -162,9 +160,9 @@ func RemoteURL(base, relPath string) (string, error) {
 	return joined.Scheme + "://" + joined.Host + basePath + strings.Join(escaped, "/"), nil
 }
 
-func validateRemoteManifest(m *RemoteManifest) error {
-	if m.Version != RemoteManifestVersion {
-		return loaderr.Errorf("version", fmt.Sprintf("set version: %d or regenerate remote.yaml with go tool game assets", RemoteManifestVersion), "assets: remote manifest: unsupported version %d (want %d)", m.Version, RemoteManifestVersion)
+func validateManifest(m *Manifest) error {
+	if m.Version != ManifestVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d or regenerate remote.yaml with go tool game assets", ManifestVersion), "assets: remote manifest: unsupported version %d (want %d)", m.Version, ManifestVersion)
 	}
 	if m.Base != "" {
 		if _, err := parseRemoteBaseURL(m.Base); err != nil {
@@ -240,9 +238,12 @@ func validateLowerSHA256(s string) error {
 	return nil
 }
 
-func sumSHA256Hex(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+func normalizeURI(uri string) string {
+	rel, ok := strings.CutPrefix(uri, "asset:")
+	if !ok {
+		return uri
+	}
+	return "asset:" + strings.TrimPrefix(path.Clean("/"+rel), "/")
 }
 
 func decodeStrictYAML(data []byte, out any) error {

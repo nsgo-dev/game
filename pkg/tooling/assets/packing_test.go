@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	runtimeassets "github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/project"
 )
 
@@ -213,11 +213,11 @@ func TestMeasureDirAndApplyLayoutMiniProgramDeterministic(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(pkg1, "resources", "music", "theme.ogg")); !os.IsNotExist(err) {
 		t.Fatalf("music/theme.ogg still in package")
 	}
-	manifestBytes1, err := os.ReadFile(filepath.Join(rem1, runtimeassets.RemoteManifestFile))
+	manifestBytes1, err := os.ReadFile(filepath.Join(rem1, remote.ManifestFile))
 	if err != nil {
 		t.Fatalf("read remote.yaml: %v", err)
 	}
-	manifest, err := runtimeassets.ParseRemoteManifest(manifestBytes1)
+	manifest, err := remote.ParseManifest(manifestBytes1)
 	if err != nil || len(manifest.Files) != 1 || manifest.Files[0].URI != "asset:music/theme.ogg" {
 		t.Fatalf("parsed remote.yaml = %+v, err=%v", manifest, err)
 	}
@@ -246,7 +246,7 @@ func TestMeasureDirAndApplyLayoutMiniProgramDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestBytes2, err := os.ReadFile(filepath.Join(rem2, runtimeassets.RemoteManifestFile))
+	manifestBytes2, err := os.ReadFile(filepath.Join(rem2, remote.ManifestFile))
 	if err != nil {
 		t.Fatal(err)
 	}

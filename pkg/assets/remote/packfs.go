@@ -1,4 +1,4 @@
-package assets
+package remote
 
 import (
 	"archive/zip"
@@ -204,13 +204,5 @@ func (d *DLCManager) mounted(key string) bool {
 func (d *DLCManager) removeUnlessMounted(key string) {
 	if !d.mounted(key) {
 		_ = d.cache.Remove(key)
-	}
-}
-
-// releasePack closes a pack FetchGroup mounted on g, if any.
-func (g *Group) releasePack() {
-	if g.pack != nil {
-		_ = g.pack.Close()
-		g.pack = nil
 	}
 }

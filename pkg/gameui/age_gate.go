@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/l10n"
-	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/liveops/consent"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -80,10 +80,10 @@ func DefaultAgeGateText() AgeGateText {
 	}
 }
 
-// AgeGateScreenConfig configures an AgeGateScreen bound to a liveops.AgeGate.
+// AgeGateScreenConfig configures an AgeGateScreen bound to a consent.AgeGate.
 type AgeGateScreenConfig struct {
 	// Gate persists the derived AgeBand and determines whether the prompt is required.
-	Gate *liveops.AgeGate
+	Gate *consent.AgeGate
 	// Mode chooses between AgeGateModeBands (default) and AgeGateModeBirthDate.
 	Mode AgeGateMode
 	// Catalog optionally localizes all screen strings through l10n.
@@ -95,22 +95,22 @@ type AgeGateScreenConfig struct {
 	// Theme restyles the screen surface, typography and buttons. Nil uses DefaultTheme.
 	Theme *Theme
 	// OnComplete runs after a valid AgeBand is stored.
-	OnComplete func(liveops.AgeBand)
+	OnComplete func(consent.AgeBand)
 }
 
 // AgeGateScreen renders a neutral age-band or date-of-birth prompt with no pre-filled values and
-// no visual or textual hint toward a preferred answer. Only the derived liveops.AgeBand and
+// no visual or textual hint toward a preferred answer. Only the derived consent.AgeBand and
 // asked-at timestamp are ever written to storage.
 type AgeGateScreen struct {
-	gate       *liveops.AgeGate
+	gate       *consent.AgeGate
 	mode       AgeGateMode
 	catalog    *l10n.Catalog
 	locale     string
 	text       AgeGateText
 	theme      *Theme
-	onComplete func(liveops.AgeBand)
+	onComplete func(consent.AgeBand)
 
-	selected   liveops.AgeBand
+	selected   consent.AgeBand
 	yearInput  string
 	monthInput string
 	dayInput   string
@@ -175,7 +175,7 @@ func (s *AgeGateScreen) Close() {
 }
 
 // Selected returns the currently highlighted AgeBand in band mode, or ("", false) when nothing is selected.
-func (s *AgeGateScreen) Selected() (liveops.AgeBand, bool) {
+func (s *AgeGateScreen) Selected() (consent.AgeBand, bool) {
 	if s == nil || !s.selected.Valid() {
 		return "", false
 	}
@@ -183,7 +183,7 @@ func (s *AgeGateScreen) Selected() (liveops.AgeBand, bool) {
 }
 
 // Select highlights b in band mode without saving until Submit is called.
-func (s *AgeGateScreen) Select(b liveops.AgeBand) {
+func (s *AgeGateScreen) Select(b consent.AgeBand) {
 	if s == nil || !b.Valid() {
 		return
 	}
@@ -221,14 +221,14 @@ func (s *AgeGateScreen) Submit() error {
 		return nil
 	}
 	def := DefaultAgeGateText()
-	var band liveops.AgeBand
+	var band consent.AgeBand
 	switch s.mode {
 	case AgeGateModeBirthDate:
 		y, errY := strconv.Atoi(strings.TrimSpace(s.yearInput))
 		m, errM := strconv.Atoi(strings.TrimSpace(s.monthInput))
 		d, errD := strconv.Atoi(strings.TrimSpace(s.dayInput))
 		if errY != nil || errM != nil || errD != nil {
-			s.lastErr = liveops.ErrInvalidBirthDate
+			s.lastErr = consent.ErrInvalidBirthDate
 			s.errMsg = resolveConsentString(s.catalog, s.locale, s.text.InvalidDate, AgeGateKeyInvalidDate, def.InvalidDate)
 			s.bumpRev()
 			return s.lastErr
@@ -236,7 +236,7 @@ func (s *AgeGateScreen) Submit() error {
 		b, err := s.gate.SetBirthDate(y, time.Month(m), d)
 		if err != nil {
 			s.lastErr = err
-			if errors.Is(err, liveops.ErrInvalidBirthDate) {
+			if errors.Is(err, consent.ErrInvalidBirthDate) {
 				s.errMsg = resolveConsentString(s.catalog, s.locale, s.text.InvalidDate, AgeGateKeyInvalidDate, def.InvalidDate)
 			} else {
 				s.errMsg = resolveConsentString(s.catalog, s.locale, s.text.SaveError, AgeGateKeySaveError, def.SaveError)
@@ -251,7 +251,7 @@ func (s *AgeGateScreen) Submit() error {
 		s.dayInput = ""
 	default:
 		if !s.selected.Valid() {
-			s.lastErr = liveops.ErrInvalidAgeBand
+			s.lastErr = consent.ErrInvalidAgeBand
 			s.errMsg = resolveConsentString(s.catalog, s.locale, s.text.SelectPrompt, AgeGateKeySelectPrompt, def.SelectPrompt)
 			s.bumpRev()
 			return s.lastErr
@@ -385,16 +385,16 @@ func (s *AgeGateScreen) overlay() core.Node {
 	default:
 		canConfirm = s.selected.Valid()
 		bands := []struct {
-			band  liveops.AgeBand
+			band  consent.AgeBand
 			label string
 		}{
-			{liveops.Under13, resolveConsentString(s.catalog, s.locale, s.text.Under13, AgeGateKeyUnder13, def.Under13)},
-			{liveops.Age13To15, resolveConsentString(s.catalog, s.locale, s.text.Age13To15, AgeGateKey13To15, def.Age13To15)},
-			{liveops.Age16To17, resolveConsentString(s.catalog, s.locale, s.text.Age16To17, AgeGateKey16To17, def.Age16To17)},
-			{liveops.Adult, resolveConsentString(s.catalog, s.locale, s.text.Adult, AgeGateKeyAdult, def.Adult)},
+			{consent.Under13, resolveConsentString(s.catalog, s.locale, s.text.Under13, AgeGateKeyUnder13, def.Under13)},
+			{consent.Age13To15, resolveConsentString(s.catalog, s.locale, s.text.Age13To15, AgeGateKey13To15, def.Age13To15)},
+			{consent.Age16To17, resolveConsentString(s.catalog, s.locale, s.text.Age16To17, AgeGateKey16To17, def.Age16To17)},
+			{consent.Adult, resolveConsentString(s.catalog, s.locale, s.text.Adult, AgeGateKeyAdult, def.Adult)},
 		}
 
-		makeBandButton := func(b liveops.AgeBand, label string) core.Node {
+		makeBandButton := func(b consent.AgeBand, label string) core.Node {
 			selected := s.selected == b
 			bg := theme.Background
 			border := theme.Border

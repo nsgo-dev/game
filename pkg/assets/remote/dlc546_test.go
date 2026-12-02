@@ -1,6 +1,6 @@
 //go:build !js
 
-package assets_test
+package remote_test
 
 import (
 	"bytes"
@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -38,8 +39,8 @@ func TestDLCRemoveWaitsForTheLastMountOfAPack(t *testing.T) {
 	srv := httptest.NewServer(serveRangeBytes(packBytes, nil))
 	defer srv.Close()
 	cacheDir := t.TempDir()
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: assets.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
-	spec := assets.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: remote.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
+	spec := remote.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
 
 	first, err := dlc.Fetch(context.Background(), spec, nil)
 	if err != nil {
@@ -85,8 +86,8 @@ func TestDLCFetchAfterRemoveKeepsThePack(t *testing.T) {
 	srv := httptest.NewServer(serveRangeBytes(packBytes, nil))
 	defer srv.Close()
 	cacheDir := t.TempDir()
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: assets.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
-	spec := assets.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: remote.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
+	spec := remote.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
 
 	first, err := dlc.Fetch(context.Background(), spec, nil)
 	if err != nil {
@@ -111,8 +112,8 @@ func TestDLCFetchGroupReleasesThePackOnReset(t *testing.T) {
 	srv := httptest.NewServer(serveRangeBytes(packBytes, nil))
 	defer srv.Close()
 	cacheDir := t.TempDir()
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: assets.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
-	spec := assets.PackSpec{ID: "chapter", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: remote.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
+	spec := remote.PackSpec{ID: "chapter", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -164,14 +165,14 @@ func TestDLCMalformedSpecKeepsTheCachedPack(t *testing.T) {
 	pub, priv := newTestKeyPair(t)
 	_, otherPriv := newTestKeyPair(t)
 	packBytes := buildTestZip(t, map[string][]byte{"a.txt": []byte("a")})
-	shaHex, sigHex := assets.SignPack(priv, packBytes)
-	_, otherSig := assets.SignPack(otherPriv, packBytes)
+	shaHex, sigHex := remote.SignPack(priv, packBytes)
+	_, otherSig := remote.SignPack(otherPriv, packBytes)
 	var requests atomic.Int32
 	srv := httptest.NewServer(serveRangeBytes(packBytes, func(*http.Request, int64) { requests.Add(1) }))
 	defer srv.Close()
 	cacheDir := t.TempDir()
-	dlc := assets.NewDLCManager(assets.DLCOptions{PublicKey: pub, Cache: assets.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
-	good := assets.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: shaHex, Signature: sigHex}
+	dlc := remote.NewDLCManager(remote.DLCOptions{PublicKey: pub, Cache: remote.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
+	good := remote.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: shaHex, Signature: sigHex}
 	packFS, err := dlc.Fetch(context.Background(), good, nil)
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
@@ -180,14 +181,14 @@ func TestDLCMalformedSpecKeepsTheCachedPack(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		edit func(*assets.PackSpec)
+		edit func(*remote.PackSpec)
 		want error
 	}{
-		{"malformed sha256", func(s *assets.PackSpec) { s.SHA256 = "not-hex" }, assets.ErrHashMismatch},
-		{"short sha256", func(s *assets.PackSpec) { s.SHA256 = "abcd" }, assets.ErrHashMismatch},
-		{"malformed signature", func(s *assets.PackSpec) { s.Signature = "%%%" }, assets.ErrInvalidSignature},
-		{"negative size", func(s *assets.PackSpec) { s.Size = -1 }, assets.ErrSizeMismatch},
-		{"wrong signature", func(s *assets.PackSpec) { s.Signature = otherSig }, assets.ErrInvalidSignature},
+		{"malformed sha256", func(s *remote.PackSpec) { s.SHA256 = "not-hex" }, remote.ErrHashMismatch},
+		{"short sha256", func(s *remote.PackSpec) { s.SHA256 = "abcd" }, remote.ErrHashMismatch},
+		{"malformed signature", func(s *remote.PackSpec) { s.Signature = "%%%" }, remote.ErrInvalidSignature},
+		{"negative size", func(s *remote.PackSpec) { s.Size = -1 }, remote.ErrSizeMismatch},
+		{"wrong signature", func(s *remote.PackSpec) { s.Signature = otherSig }, remote.ErrInvalidSignature},
 	} {
 		spec := good
 		tc.edit(&spec)
@@ -230,26 +231,26 @@ func TestDLCDownloadWithoutSizeStopsAtMaxPackBytes(t *testing.T) {
 			srv := httptest.NewServer(tc.handler)
 			defer srv.Close()
 			cacheDir := t.TempDir()
-			dlc := assets.NewDLCManager(assets.DLCOptions{
+			dlc := remote.NewDLCManager(remote.DLCOptions{
 				AllowUnsigned: true,
-				Cache:         assets.NewDirPackCache(cacheDir),
+				Cache:         remote.NewDirPackCache(cacheDir),
 				HTTPClient:    srv.Client(),
 				ChunkSize:     512,
-				Limits:        assets.PackLimits{MaxPackBytes: 4096},
+				Limits:        remote.PackLimits{MaxPackBytes: 4096},
 			})
-			spec := assets.PackSpec{ID: "unsized", URL: srv.URL, SHA256: sha256Hex(body)}
-			if _, err := dlc.Fetch(context.Background(), spec, nil); !errors.Is(err, assets.ErrPackTooLarge) {
+			spec := remote.PackSpec{ID: "unsized", URL: srv.URL, SHA256: sha256Hex(body)}
+			if _, err := dlc.Fetch(context.Background(), spec, nil); !errors.Is(err, remote.ErrPackTooLarge) {
 				t.Fatalf("Fetch = %v, want ErrPackTooLarge", err)
 			}
 			assertCacheDirEmpty(t, cacheDir)
 		})
 	}
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Limits: assets.PackLimits{MaxPackBytes: 4096}})
-	spec := assets.PackSpec{ID: "big", URL: "http://127.0.0.1:1/never", Size: 5000, SHA256: sha256Hex(body)}
-	if _, err := dlc.Fetch(context.Background(), spec, nil); !errors.Is(err, assets.ErrPackTooLarge) {
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Limits: remote.PackLimits{MaxPackBytes: 4096}})
+	spec := remote.PackSpec{ID: "big", URL: "http://127.0.0.1:1/never", Size: 5000, SHA256: sha256Hex(body)}
+	if _, err := dlc.Fetch(context.Background(), spec, nil); !errors.Is(err, remote.ErrPackTooLarge) {
 		t.Fatalf("Fetch of a spec over MaxPackBytes = %v, want ErrPackTooLarge", err)
 	}
-	if def := assets.DefaultPackLimits(); def.MaxPackBytes < int64(def.MaxTotalBytes) {
+	if def := remote.DefaultPackLimits(); def.MaxPackBytes < int64(def.MaxTotalBytes) {
 		t.Fatalf("DefaultPackLimits().MaxPackBytes = %d, want at least MaxTotalBytes %d", def.MaxPackBytes, def.MaxTotalBytes)
 	}
 }
@@ -273,8 +274,8 @@ func TestDLC206WithoutContentRangeStartsOver(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cache := assets.NewMemoryPackCache()
-	spec := assets.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
+	cache := remote.NewMemoryPackCache()
+	spec := remote.PackSpec{ID: "pack", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
 	w, err := cache.OpenPartWriter(spec.CacheKey(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -284,7 +285,7 @@ func TestDLC206WithoutContentRangeStartsOver(t *testing.T) {
 	}
 	_ = w.Close()
 
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: cache, HTTPClient: srv.Client()})
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: cache, HTTPClient: srv.Client()})
 	packFS, err := dlc.Fetch(context.Background(), spec, nil)
 	if err != nil {
 		t.Fatalf("Fetch = %v; a 206 without Content-Range should restart the download", err)
@@ -299,7 +300,7 @@ func TestDLC206WithoutContentRangeStartsOver(t *testing.T) {
 
 func TestMemoryPackCacheHoldsAPackOnce(t *testing.T) {
 	const size = 8 << 20
-	cache := assets.NewMemoryPackCache()
+	cache := remote.NewMemoryPackCache()
 	w, err := cache.OpenPartWriter("pack", false)
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +336,7 @@ func BenchmarkMemoryPackCacheCommit(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	for b.Loop() {
-		cache := assets.NewMemoryPackCache()
+		cache := remote.NewMemoryPackCache()
 		w, _ := cache.OpenPartWriter("pack", false)
 		_, _ = w.Write(data)
 		_ = w.Close()
@@ -354,15 +355,15 @@ func BenchmarkMemoryPackCacheCommit(b *testing.B) {
 func TestDirPackCacheMountSurvivesRemove(t *testing.T) {
 	packBytes := buildTestZip(t, map[string][]byte{"a.txt": []byte("kept")})
 	cacheDir := t.TempDir()
-	cache := assets.NewDirPackCache(cacheDir)
+	cache := remote.NewDirPackCache(cacheDir)
 	w, _ := cache.OpenPartWriter("pack", false)
 	_, _ = w.Write(packBytes)
 	_ = w.Close()
 	if err := cache.CommitPart("pack"); err != nil {
 		t.Fatal(err)
 	}
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: cache})
-	packFS, err := dlc.Fetch(context.Background(), assets.PackSpec{ID: "pack", Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}, nil)
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: cache})
+	packFS, err := dlc.Fetch(context.Background(), remote.PackSpec{ID: "pack", Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}, nil)
 	if err != nil {
 		t.Fatalf("Fetch from cache: %v", err)
 	}
@@ -379,8 +380,8 @@ func TestDLCFetchGroupKeepsThePackWhenRegisterSetsItAgain(t *testing.T) {
 	srv := httptest.NewServer(serveRangeBytes(packBytes, nil))
 	defer srv.Close()
 	cacheDir := t.TempDir()
-	dlc := assets.NewDLCManager(assets.DLCOptions{AllowUnsigned: true, Cache: assets.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
-	spec := assets.PackSpec{ID: "chapter", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
+	dlc := remote.NewDLCManager(remote.DLCOptions{AllowUnsigned: true, Cache: remote.NewDirPackCache(cacheDir), HTTPClient: srv.Client()})
+	spec := remote.PackSpec{ID: "chapter", URL: srv.URL, Size: int64(len(packBytes)), SHA256: sha256Hex(packBytes)}
 
 	var mgr *assets.Manager
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {

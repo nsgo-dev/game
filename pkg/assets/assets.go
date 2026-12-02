@@ -155,7 +155,7 @@ type Manager struct {
 	cx               *core.Scope
 	fs               fs.FS
 	overlay          fs.FS
-	remote           *remoteLoader
+	remote           RemoteLoader
 	subpackages      *subpackageLoader
 	sizes            map[string]int64
 	itemRetries      int
@@ -209,6 +209,31 @@ func NewManager(cx *core.Scope, opts ...Option) *Manager {
 		cx.Cleanup(m.dispose)
 	})
 	return m
+}
+
+// Context returns a context that is cancelled when the Manager's scope is
+// disposed.
+func (m *Manager) Context() context.Context {
+	if m == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx
+	}
+	return m.ctx
+}
+
+// Post schedules fn to run on the engine goroutine under the Manager's scope.
+// If the Manager is already disposed, or is disposed before fn runs, onDisposed
+// (when non-nil) is invoked instead so callers can release resources without
+// leaking.
+func (m *Manager) Post(fn func(), onDisposed func()) {
+	if m == nil {
+		if onDisposed != nil {
+			onDisposed()
+		}
+		return
+	}
+	m.postWithCleanup(onDisposed, fn)
 }
 
 func (m *Manager) nowTime() time.Time {
@@ -435,7 +460,7 @@ func (m *Manager) LoadAtlas(jsonURI string, img core.ImageSource, done func(*spr
 	readFn := m.readAssetFunc()
 	ctx := m.ctx
 	ratio := core.Untracked(m.cx, func() float32 { return m.cx.Env().PixelRatio() })
-	remoteImgURI, _, remoteImg := m.remote.resolveImageURI(img, ratio)
+	remoteImgURI, _, remoteImg := m.resolveRemoteImageURI(img, ratio)
 	prefetch := needsPrefetch(img) && !remoteImg
 
 	var (
@@ -479,7 +504,7 @@ func (m *Manager) LoadAtlas(jsonURI string, img core.ImageSource, done func(*spr
 	go func() {
 		resolvedImg := img
 		if remoteImg {
-			imgData, err := m.remote.fetchBytes(ctx, remoteImgURI)
+			imgData, err := m.remote.Fetch(ctx, remoteImgURI, nil)
 			if err != nil {
 				m.postWithCleanup(nil, func() {
 					deliver(fmt.Errorf("assets: atlas %q: read image %q: %w", jsonURI, remoteImgURI, err))
@@ -518,8 +543,7 @@ func (m *Manager) LoadSound(src audio.Source, done func(*audio.Sound, error)) {
 		return
 	}
 	if len(src.Data) == 0 && src.URI != "" && m.remote != nil {
-		if m.remote.initErr != nil {
-			err := m.remote.initErr
+		if err := m.remote.InitErr(); err != nil {
 			m.postWithCleanup(nil, func() {
 				if done != nil {
 					done(nil, err)
@@ -527,11 +551,11 @@ func (m *Manager) LoadSound(src audio.Source, done func(*audio.Sound, error)) {
 			})
 			return
 		}
-		if m.remote.has(src.URI) {
+		if m.remote.Has(src.URI) {
 			ctx := m.ctx
 			uri := src.URI
 			go func() {
-				data, err := m.remote.fetchBytes(ctx, uri)
+				data, err := m.remote.Fetch(ctx, uri, nil)
 				if err != nil {
 					m.postWithCleanup(nil, func() {
 						if done != nil {
@@ -632,7 +656,7 @@ func (m *Manager) dispose() {
 	for _, name := range m.groupOrder {
 		if g, ok := m.groups[name]; ok {
 			g.releaseResources(false)
-			g.releasePack()
+			g.releaseOwnedFS()
 		}
 	}
 	for p := range pending {
@@ -640,7 +664,9 @@ func (m *Manager) dispose() {
 			p.close()
 		}
 	}
-	m.remote.flush()
+	if m.remote != nil {
+		m.remote.Flush()
+	}
 }
 
 func (m *Manager) isDisposed() bool {
@@ -709,11 +735,11 @@ func (m *Manager) readAssetFunc() func(context.Context, string) ([]byte, error) 
 	if m.remote != nil {
 		remote := m.remote
 		baseRead = func(ctx context.Context, uri string) ([]byte, error) {
-			if remote.initErr != nil {
-				return nil, remote.initErr
+			if err := remote.InitErr(); err != nil {
+				return nil, err
 			}
-			if remote.has(uri) {
-				return remote.fetchBytes(ctx, uri)
+			if remote.Has(uri) {
+				return remote.Fetch(ctx, uri, nil)
 			}
 			return localRead(ctx, uri)
 		}
@@ -835,8 +861,8 @@ func (m *Manager) expectedURIBytes(uri string) (int64, bool) {
 		}
 	}
 	if m.remote != nil {
-		if e, ok := m.remote.lookup(norm); ok {
-			return e.Size, true
+		if sz, _, ok := m.remote.Entry(norm); ok {
+			return sz, true
 		}
 	}
 	return 0, false

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 )
 
 func TestDLCBuildAndVerifyCatalog(t *testing.T) {
@@ -38,7 +38,7 @@ func TestDLCBuildAndVerifyCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read catalog.json: %v", err)
 	}
-	cat, err := assets.ParseCatalog(catBytes)
+	cat, err := remote.ParseCatalog(catBytes)
 	if err != nil {
 		t.Fatalf("ParseCatalog: %v", err)
 	}

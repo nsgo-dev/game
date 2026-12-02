@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"go.yaml.in/yaml/v3"
 )
@@ -145,8 +145,8 @@ type BuildResult struct {
 	PackPath     string
 	ManifestPath string
 	CatalogPath  string
-	Spec         assets.PackSpec
-	Catalog      *assets.Catalog
+	Spec         remote.PackSpec
+	Catalog      *remote.Catalog
 }
 
 // Build creates a deterministic ZIP, merges its entry into manifest.json, and
@@ -196,7 +196,7 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	if err := os.WriteFile(filepathFromSlash(packPath), archive.Bytes(), 0o644); err != nil {
 		return BuildResult{}, err
 	}
-	spec := assets.PackSpec{ID: d.ID, Group: d.Group, Version: d.PackVersion, MinBuild: d.MinBuild, MaxBuild: d.MaxBuild, Size: int64(len(archive.Bytes())), SHA256: hex.EncodeToString(digest[:])}
+	spec := remote.PackSpec{ID: d.ID, Group: d.Group, Version: d.PackVersion, MinBuild: d.MinBuild, MaxBuild: d.MaxBuild, Size: int64(len(archive.Bytes())), SHA256: hex.EncodeToString(digest[:])}
 	if len(opts.PrivateKey) != 0 {
 		if len(opts.PrivateKey) != ed25519.PrivateKeySize {
 			return BuildResult{}, errors.New("dlc build: private key has wrong length")
@@ -210,11 +210,11 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	manifestPath := path.Join(opts.OutputDir, "manifest.json")
 	catalogPath := path.Join(opts.OutputDir, "catalog.json")
 	var (
-		packs          []assets.PackSpec
+		packs          []remote.PackSpec
 		existingSerial uint64
 	)
 	if oldCatBytes, err := os.ReadFile(filepathFromSlash(catalogPath)); err == nil {
-		oldCat, err := assets.ParseCatalog(oldCatBytes)
+		oldCat, err := remote.ParseCatalog(oldCatBytes)
 		if err != nil {
 			return BuildResult{}, fmt.Errorf("read %s: %w", catalogPath, err)
 		}
@@ -223,7 +223,7 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return BuildResult{}, fmt.Errorf("read %s: %w", catalogPath, err)
 	} else if old, err := os.ReadFile(filepathFromSlash(manifestPath)); err == nil {
-		packs, err = assets.ParsePackManifest(old)
+		packs, err = remote.ParsePackManifest(old)
 		if err != nil {
 			return BuildResult{}, fmt.Errorf("read %s: %w", manifestPath, err)
 		}
@@ -239,15 +239,15 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	} else if existingSerial > 0 && serial < existingSerial {
 		return BuildResult{}, fmt.Errorf("dlc build: serial %d is lower than existing catalog serial %d", serial, existingSerial)
 	}
-	filtered := make([]assets.PackSpec, 0, len(packs)+1)
+	filtered := make([]remote.PackSpec, 0, len(packs)+1)
 	for _, p := range packs {
 		if p.ID != spec.ID {
 			filtered = append(filtered, p)
 		}
 	}
 	filtered = append(filtered, spec)
-	slices.SortFunc(filtered, func(a, b assets.PackSpec) int { return strings.Compare(a.ID, b.ID) })
-	manifest, err := json.MarshalIndent(assets.PackManifest{Packs: filtered}, "", "  ")
+	slices.SortFunc(filtered, func(a, b remote.PackSpec) int { return strings.Compare(a.ID, b.ID) })
+	manifest, err := json.MarshalIndent(remote.PackManifest{Packs: filtered}, "", "  ")
 	if err != nil {
 		return BuildResult{}, err
 	}
@@ -255,17 +255,17 @@ func Build(d *Definition, opts BuildOptions) (BuildResult, error) {
 	if err := os.WriteFile(filepathFromSlash(manifestPath), manifest, 0o644); err != nil {
 		return BuildResult{}, err
 	}
-	cat := &assets.Catalog{
-		Version: assets.CatalogVersion,
+	cat := &remote.Catalog{
+		Version: remote.CatalogVersion,
 		Serial:  serial,
 		Packs:   filtered,
 	}
 	if len(opts.PrivateKey) != 0 {
-		if _, err := assets.SignCatalog(opts.PrivateKey, cat); err != nil {
+		if _, err := remote.SignCatalog(opts.PrivateKey, cat); err != nil {
 			return BuildResult{}, err
 		}
 	}
-	catalogBytes, err := assets.EncodeCatalog(cat)
+	catalogBytes, err := remote.EncodeCatalog(cat)
 	if err != nil {
 		return BuildResult{}, err
 	}
@@ -291,22 +291,22 @@ func Verify(manifestPath string, publicKey ed25519.PublicKey) error {
 		return err
 	}
 	var (
-		packs     []assets.PackSpec
+		packs     []remote.PackSpec
 		isCatalog = isCatalogDocument(manifestPath, data)
 	)
 	if isCatalog {
-		cat, err := assets.ParseCatalog(data)
+		cat, err := remote.ParseCatalog(data)
 		if err != nil {
 			return err
 		}
 		if len(publicKey) > 0 {
-			if err := assets.VerifyCatalog(publicKey, cat); err != nil {
+			if err := remote.VerifyCatalog(publicKey, cat); err != nil {
 				return err
 			}
 		}
 		packs = cat.Packs
 	} else {
-		packs, err = assets.ParsePackManifest(data)
+		packs, err = remote.ParsePackManifest(data)
 		if err != nil {
 			return err
 		}

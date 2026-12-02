@@ -1,4 +1,4 @@
-package assets
+package remote
 
 import (
 	"bytes"
@@ -16,21 +16,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// DefaultRemoteRetryBackoff is the initial wait before the first retry when
-// RemoteOptions.Retries > 0 and RemoteOptions.RetryBackoff <= 0.
-const DefaultRemoteRetryBackoff = 100 * time.Millisecond
+// DefaultRetryBackoff is the initial wait before the first retry when
+// Options.Retries > 0 and Options.RetryBackoff <= 0.
+const DefaultRetryBackoff = 100 * time.Millisecond
 
-// RemoteOptions configures loading loose asset files from a remote origin by
+// Options configures loading loose asset files from a remote origin by
 // content-hashed URL, verified against size and SHA-256 and cached under a
 // byte quota.
-type RemoteOptions struct {
+type Options struct {
 	// Manifest maps logical asset URIs to content-hashed paths, exact byte
 	// sizes and SHA-256 digests. URIs not listed in Manifest fall through to
 	// the Manager's local reader.
-	Manifest *RemoteManifest
+	Manifest *Manifest
 	// Base is the remote origin URL prefix (for example "https://cdn.example.com/game/").
 	// When empty, Manifest.Base is used.
 	Base string
@@ -39,46 +40,51 @@ type RemoteOptions struct {
 	// When nil, net/http with http.DefaultClient is used.
 	Fetch func(ctx context.Context, url string) (io.ReadCloser, int64, error)
 	// Cache stores verified remote files keyed by SHA-256 and enforces a byte
-	// quota with LRU eviction. When nil, a MemoryRemoteCache with
-	// DefaultRemoteCacheQuota is used.
-	Cache RemoteCache
+	// quota with LRU eviction. When nil, a MemoryCache with DefaultCacheQuota
+	// is used.
+	Cache Cache
 	// Retries is the number of additional attempts after a transient fetch
 	// error (network failure, HTTP 429 or 5xx). Integrity mismatches and 4xx
 	// responses are never retried. Zero disables retries.
 	Retries int
 	// RetryBackoff is the initial delay before the first retry (doubled on
-	// each subsequent attempt). When <= 0, DefaultRemoteRetryBackoff is used.
+	// each subsequent attempt). When <= 0, DefaultRetryBackoff is used.
 	RetryBackoff time.Duration
 }
 
-// WithRemote configures Manager to load any asset URI listed in opts.Manifest
-// from a remote origin by its content-hashed URL, verifying exact size and
-// SHA-256 and storing verified files in opts.Cache. URIs not present in
-// opts.Manifest continue to load from the Manager's local source (WithReadAsset,
-// WithFS, or packaged app resources).
-func WithRemote(opts RemoteOptions) Option {
-	return func(m *Manager) {
-		m.remote = newRemoteLoader(opts, m.ctx)
+// With configures an assets.Manager to load any asset URI listed in
+// opts.Manifest from a remote origin by its content-hashed URL, verifying exact
+// size and SHA-256 and storing verified files in opts.Cache. URIs not present
+// in opts.Manifest continue to load from the Manager's local source
+// (WithReadAsset, WithFS, or packaged app resources).
+func With(opts Options) assets.Option {
+	return func(m *assets.Manager) {
+		assets.WithRemoteLoader(newRemoteLoader(opts, m.Context()))(m)
 	}
 }
 
-// RemoteCache returns the RemoteCache configured via WithRemote, or nil if no
-// remote origin is configured. Callers can read Usage() for a settings screen.
-func (m *Manager) RemoteCache() RemoteCache {
-	if m == nil || m.remote == nil {
+// CacheOf returns the Cache configured on m via With, or nil if no remote
+// origin is configured on m. Callers can read Usage() for a settings screen.
+func CacheOf(m *assets.Manager) Cache {
+	if m == nil {
 		return nil
 	}
-	return m.remote.cache
+	if rl, ok := m.RemoteLoader().(*remoteLoader); ok && rl != nil {
+		return rl.cache
+	}
+	return nil
 }
+
+var _ assets.RemoteLoader = (*remoteLoader)(nil)
 
 type remoteLoader struct {
 	parentCtx    context.Context
 	base         string
 	fetch        func(ctx context.Context, url string) (io.ReadCloser, int64, error)
-	cache        RemoteCache
+	cache        Cache
 	retries      int
 	retryBackoff time.Duration
-	entries      map[string]RemoteEntry
+	entries      map[string]Entry
 	initErr      error
 
 	mu       sync.Mutex
@@ -104,17 +110,23 @@ func (e *remoteHTTPStatusError) Error() string {
 	return fmt.Sprintf("unexpected HTTP status %s", e.status)
 }
 
+// HTTPStatus implements pkg/assets's structural HTTP status check for
+// player-facing error classification and per-item retry decisions.
+func (e *remoteHTTPStatusError) HTTPStatus() int {
+	return e.statusCode
+}
+
 func (e *remoteHTTPStatusError) retryable() bool {
 	return e.statusCode == http.StatusTooManyRequests || e.statusCode >= 500
 }
 
-func newRemoteLoader(opts RemoteOptions, parentCtx context.Context) *remoteLoader {
+func newRemoteLoader(opts Options, parentCtx context.Context) *remoteLoader {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
 	cache := opts.Cache
 	if cache == nil {
-		cache = NewMemoryRemoteCache()
+		cache = NewMemoryCache()
 	}
 	fetchFn := opts.Fetch
 	if fetchFn == nil {
@@ -122,7 +134,7 @@ func newRemoteLoader(opts RemoteOptions, parentCtx context.Context) *remoteLoade
 	}
 	backoff := opts.RetryBackoff
 	if backoff <= 0 {
-		backoff = DefaultRemoteRetryBackoff
+		backoff = DefaultRetryBackoff
 	}
 	retries := opts.Retries
 	if retries < 0 {
@@ -134,13 +146,13 @@ func newRemoteLoader(opts RemoteOptions, parentCtx context.Context) *remoteLoade
 		cache:        cache,
 		retries:      retries,
 		retryBackoff: backoff,
-		entries:      map[string]RemoteEntry{},
+		entries:      map[string]Entry{},
 		inFlight:     map[string]*remoteCall{},
 	}
 	if opts.Manifest == nil {
 		return rl
 	}
-	if err := validateRemoteManifest(opts.Manifest); err != nil {
+	if err := validateManifest(opts.Manifest); err != nil {
 		rl.initErr = err
 		return rl
 	}
@@ -160,41 +172,78 @@ func newRemoteLoader(opts RemoteOptions, parentCtx context.Context) *remoteLoade
 	return rl
 }
 
-func (r *remoteLoader) lookup(uri string) (RemoteEntry, bool) {
+func (r *remoteLoader) InitErr() error {
+	if r == nil {
+		return nil
+	}
+	return r.initErr
+}
+
+func (r *remoteLoader) lookup(uri string) (Entry, bool) {
 	if r == nil || len(r.entries) == 0 {
-		return RemoteEntry{}, false
+		return Entry{}, false
 	}
 	e, ok := r.entries[normalizeURI(uri)]
 	return e, ok
 }
 
-func (r *remoteLoader) has(uri string) bool {
+func (r *remoteLoader) Has(uri string) bool {
 	_, ok := r.lookup(uri)
 	return ok
 }
 
-// resolveImageURI picks the remote URI for img at ratio, checking the
-// density-selected variant first when Scales are configured and falling back
-// to img.URI.
-func (r *remoteLoader) resolveImageURI(img core.ImageSource, ratio float32) (string, RemoteEntry, bool) {
+func (r *remoteLoader) Entry(uri string) (size int64, pinKey string, ok bool) {
+	e, found := r.lookup(uri)
+	if !found {
+		return 0, "", false
+	}
+	return e.Size, e.SHA256, true
+}
+
+func (r *remoteLoader) RetriesConfigured() bool {
+	return r != nil && r.retries > 0
+}
+
+func (r *remoteLoader) Pin(key string) {
+	if r == nil || r.cache == nil {
+		return
+	}
+	r.cache.Pin(key)
+}
+
+func (r *remoteLoader) Unpin(key string) {
+	if r == nil || r.cache == nil {
+		return
+	}
+	r.cache.Unpin(key)
+}
+
+func needsPrefetch(img core.ImageSource) bool {
+	return img.URI != "" && len(img.Data) == 0 && img.Pixels == nil
+}
+
+// ResolveImageURI picks the remote URI and SHA-256 pin key for img at ratio,
+// checking the density-selected variant first when Scales are configured and
+// falling back to img.URI.
+func (r *remoteLoader) ResolveImageURI(img core.ImageSource, ratio float32) (string, string, bool) {
 	if r == nil || !needsPrefetch(img) {
-		return "", RemoteEntry{}, false
+		return "", "", false
 	}
 	if img.Scales != 0 && ratio > 0 {
 		picked := core.PickImageScale(img, ratio)
 		if picked.URI != "" {
 			if e, ok := r.lookup(picked.URI); ok {
-				return picked.URI, e, true
+				return picked.URI, e.SHA256, true
 			}
 		}
 	}
 	if e, ok := r.lookup(img.URI); ok {
-		return img.URI, e, true
+		return img.URI, e.SHA256, true
 	}
-	return "", RemoteEntry{}, false
+	return "", "", false
 }
 
-func (r *remoteLoader) flush() {
+func (r *remoteLoader) Flush() {
 	if r == nil || r.cache == nil {
 		return
 	}
@@ -203,11 +252,7 @@ func (r *remoteLoader) flush() {
 	}
 }
 
-func (r *remoteLoader) fetchBytes(ctx context.Context, uri string) ([]byte, error) {
-	return r.fetchBytesProgress(ctx, uri, nil)
-}
-
-func (r *remoteLoader) fetchBytesProgress(ctx context.Context, uri string, onProgress func(int64)) ([]byte, error) {
+func (r *remoteLoader) Fetch(ctx context.Context, uri string, onProgress func(int64)) ([]byte, error) {
 	if r.initErr != nil {
 		return nil, r.initErr
 	}
@@ -313,7 +358,7 @@ func (r *remoteLoader) notifyProgress(call *remoteCall, loaded int64) {
 	}
 }
 
-func (r *remoteLoader) runCall(ctx context.Context, call *remoteCall, entry RemoteEntry) {
+func (r *remoteLoader) runCall(ctx context.Context, call *remoteCall, entry Entry) {
 	defer func() {
 		call.cancel()
 		r.mu.Lock()
@@ -333,7 +378,7 @@ func (r *remoteLoader) runCall(ctx context.Context, call *remoteCall, entry Remo
 		_ = r.cache.Remove(entry.SHA256)
 	}
 
-	fullURL, err := RemoteURL(r.base, entry.Path)
+	fullURL, err := URL(r.base, entry.Path)
 	if err != nil {
 		call.err = fmt.Errorf("assets: remote %q: %w", entry.URI, err)
 		return
@@ -372,7 +417,7 @@ func (r *remoteLoader) runCall(ctx context.Context, call *remoteCall, entry Remo
 	call.data = data
 }
 
-func (r *remoteLoader) fetchAndVerifyOnce(ctx context.Context, call *remoteCall, fullURL string, entry RemoteEntry) ([]byte, error) {
+func (r *remoteLoader) fetchAndVerifyOnce(ctx context.Context, call *remoteCall, fullURL string, entry Entry) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -434,7 +479,7 @@ func (r *remoteLoader) fetchAndVerifyOnce(ctx context.Context, call *remoteCall,
 	return buf.Bytes(), nil
 }
 
-func verifyRemoteBytes(data []byte, entry RemoteEntry) error {
+func verifyRemoteBytes(data []byte, entry Entry) error {
 	if int64(len(data)) != entry.Size {
 		return fmt.Errorf("%w: got %d bytes, want %d", ErrSizeMismatch, len(data), entry.Size)
 	}

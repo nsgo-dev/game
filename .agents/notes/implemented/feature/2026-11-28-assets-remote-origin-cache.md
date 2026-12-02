@@ -25,4 +25,6 @@ Loose remote asset delivery is split across a versioned YAML manifest (`remote.y
 ## Consequences
 
 - **Benefits**: Games stay within mini-game and web package caps while serving immutable CDN assets on demand; offline restarts work from verified disk caches; loaded groups are immune to mid-scene eviction; mini-program hosts can inject a custom `Fetch` without depending on `net/http`.
-- **Costs and known limits**: Per-group `delivery.remote` assignment in `game.yaml` export presets awaits #1735 (currently `assets.remote.include` filters published paths), and mini-program host `Fetch` wiring awaits `nsgo-dev/nsgo#2671`. On targets without local disk storage (such as the web), callers use `MemoryRemoteCache` (the default when `Cache` is nil) rather than `DirRemoteCache`.
+- **Costs and known limits**: Per-group `delivery.remote` assignment in `game.yaml` export presets awaits #1735 (currently `assets.remote.include` filters published paths), and mini-program host `Fetch` wiring awaits `nsgo-dev/nsgo#2671`. On targets without local disk storage (such as the web), callers use `MemoryCache` (the default when `Cache` is nil) rather than `DirCache`.
+
+Moved from `pkg/assets` to `pkg/assets/remote` in [Decouple pkg/assets from net/http and crypto/tls via pkg/assets/remote](../architecture/2026-12-02-assets-remote-split-2914.md).
