@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -122,6 +123,8 @@ type Emitter struct {
 	SubEmitters []SubEmitterRule
 	// Stats, when not nil, counts draw submissions and batch-break reasons for this emitter's particle batch (and any child sub-emitters without their own Stats). Draw adds to it and never resets it. Compiled to nothing under -tags release.
 	Stats *sprite.DrawCounter
+	// ReduceFlashes, when set, is asked during Update and Burst; while it reports true, strobe-like bursts (both scheduled Bursts and manual Burst calls) are rate-limited to at most MaxReducedBurstsPerSecond (3) per simulated second, particle opacity is capped at ReducedFlashAlpha (0.25), and saturated-red particle colors are desaturated. Pass an a11y.Assist's ReduceFlashes.
+	ReduceFlashes func() bool
 
 	particles  []Particle
 	sprites    []sprite.Sprite
@@ -131,6 +134,7 @@ type Emitter struct {
 	emitAcc    float64
 	elapsed    time.Duration
 	burstFired []int64
+	burstTimes []time.Duration
 
 	attachFn          func() (float32, float32)
 	attachTransformFn func() (float32, float32, float32)
@@ -430,22 +434,31 @@ func (e *Emitter) fireScheduledBursts() {
 		if room <= 0 {
 			continue
 		}
+		if e.ReduceFlashes != nil && e.ReduceFlashes() {
+			for range due {
+				if len(e.particles) >= maxP || !allowReducedBurst(&e.burstTimes, e.elapsed) {
+					break
+				}
+				e.burst(b.Count, 0, 0, false)
+			}
+			continue
+		}
 		var toSpawn int
 		if due >= int64(room) || int64(b.Count) >= int64(room) || due*int64(b.Count) >= int64(room) {
 			toSpawn = room
 		} else {
 			toSpawn = int(due) * b.Count
 		}
-		e.Burst(toSpawn)
+		e.burst(toSpawn, 0, 0, false)
 	}
 }
 
-// Burst immediately emits up to count particles without waiting for Update or requiring Rate > 0, stopping at MaxParticles.
+// Burst immediately emits up to count particles without waiting for Update or requiring Rate > 0, stopping at MaxParticles. When ReduceFlashes reports true, bursts are rate-limited to at most MaxReducedBurstsPerSecond per simulated second.
 func (e *Emitter) Burst(count int) {
-	e.burstWithInheritedVel(count, 0, 0)
+	e.burst(count, 0, 0, true)
 }
 
-func (e *Emitter) burstWithInheritedVel(count int, ivx, ivy float32) {
+func (e *Emitter) burst(count int, ivx, ivy float32, checkLimit bool) {
 	if count <= 0 {
 		return
 	}
@@ -454,6 +467,9 @@ func (e *Emitter) burstWithInheritedVel(count int, ivx, ivy float32) {
 		count = room
 	}
 	if count <= 0 {
+		return
+	}
+	if checkLimit && e.ReduceFlashes != nil && e.ReduceFlashes() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
 		return
 	}
 	e.initRNG()
@@ -606,6 +622,7 @@ func (e *Emitter) Clear() {
 	e.elapsed = 0
 	clear(e.burstFired)
 	e.burstFired = e.burstFired[:0]
+	e.burstTimes = e.burstTimes[:0]
 	e.hasPrevPos = false
 
 	for _, tr := range e.particleTrails {
@@ -780,6 +797,10 @@ func (e *Emitter) evalCurves(p *Particle) {
 	if len(e.ColorCurve) > 0 {
 		color = e.ColorCurve.At(t)
 		alpha *= float32(color&0xff) / 255
+	}
+	if e.ReduceFlashes != nil && e.ReduceFlashes() {
+		color = flashcolor.DesaturateRed(color)
+		alpha = min(alpha, ReducedFlashAlpha)
 	}
 	p.Color = color
 	p.Alpha = clamp01(alpha)

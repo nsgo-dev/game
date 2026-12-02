@@ -561,7 +561,7 @@
       "additionalProperties": false
     },
     "Binding": {
-      "description": "Binding is one physical input bound to an action.",
+      "description": "Binding is one physical input bound to an action, with an optional fixed-step trigger and value modifiers.",
       "type": "object",
       "properties": {
         "kind": {
@@ -595,6 +595,21 @@
               "$ref": "#/definitions/Rect"
             }
           ]
+        },
+        "trigger": {
+          "description": "Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation for this binding.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Trigger"
+            }
+          ]
+        },
+        "modifiers": {
+          "description": "Modifiers transform this binding's evaluated value in order (negate, swizzle, scale).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
         }
       },
       "required": [
@@ -1446,7 +1461,7 @@
       "additionalProperties": false
     },
     "Input": {
-      "description": "Input is a game's input map: named actions with their physical bindings, axes over pairs of actions, device motion axes and game controller stick axes.",
+      "description": "Input is a game's input map: named actions with their physical bindings, prioritized mapping contexts, axes over pairs of actions, device motion axes, game controller stick axes and 2D vector actions.",
       "type": "object",
       "properties": {
         "actions": {
@@ -1454,6 +1469,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/Action"
+          }
+        },
+        "contexts": {
+          "description": "Contexts are named mapping contexts with priorities; an enabled context's bindings consume their physical inputs so lower-priority contexts and top-level actions do not see them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InputContext"
           }
         },
         "axes": {
@@ -1476,8 +1498,46 @@
           "items": {
             "$ref": "#/definitions/GamepadAxis"
           }
+        },
+        "vectors": {
+          "description": "Vectors are named 2D actions read by input.Actions.Vector, normalized to length 1 by default.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vector"
+          }
         }
       },
+      "additionalProperties": false
+    },
+    "InputContext": {
+      "description": "InputContext is a named set of action bindings with a priority for one mode of play, such as walking, driving or a menu.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the mapping context.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Priority orders contexts: a higher priority takes precedence, and among equal priorities the context pushed last does.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "enabled": {
+          "description": "Enabled controls whether BindInput leaves this context enabled after pushing it; omitted defaults to true.",
+          "type": "boolean"
+        },
+        "actions": {
+          "description": "Actions are the context's named actions and their bindings in declaration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Action"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     },
     "LDtkIntGridRule": {
@@ -1589,6 +1649,40 @@
           ]
         }
       },
+      "additionalProperties": false
+    },
+    "Modifier": {
+      "description": "Modifier transforms an evaluated binding or vector value.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is \"negate\", \"swizzle\" or \"scale\".",
+          "type": "string",
+          "enum": [
+            "negate",
+            "swizzle",
+            "scale"
+          ]
+        },
+        "scale": {
+          "description": "Scale uniformly multiplies the value when Kind is \"scale\" and X/Y are omitted; must be finite and positive. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "x": {
+          "description": "X multiplies the X component when Kind is \"scale\"; must be finite and non-negative. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "y": {
+          "description": "Y multiplies the Y component when Kind is \"scale\"; must be finite and non-negative. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind"
+      ],
       "additionalProperties": false
     },
     "MotionAxis": {
@@ -2225,6 +2319,43 @@
       },
       "additionalProperties": false
     },
+    "Trigger": {
+      "description": "Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation on a Binding.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is \"hold\", \"tap\", \"doubleTap\", \"chord\" or \"repeat\".",
+          "type": "string",
+          "enum": [
+            "hold",
+            "tap",
+            "doubleTap",
+            "chord",
+            "repeat"
+          ]
+        },
+        "time": {
+          "description": "Time is the hold duration, maximum tap duration, or optional repeat initial delay in milliseconds; refused by \"chord\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "interval": {
+          "description": "Interval is the double-tap window or repeat interval in milliseconds; required and positive for \"repeat\", refused by \"hold\", \"tap\" and \"chord\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "with": {
+          "description": "With names the declared action required by a \"chord\" trigger; refused by other trigger kinds.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
     "Vec2": {
       "description": "Vec2 is a two-dimensional vector in game.yaml, such as 2D gravity.",
       "type": "object",
@@ -2267,6 +2398,85 @@
           "maximum": 3.4028234663852886e+38
         }
       },
+      "additionalProperties": false
+    },
+    "Vector": {
+      "description": "Vector is a named 2D action read by input.Actions.Vector, driven by two axes (X and Y), four directional actions (Left, Right, Up, Down), and/or a gamepad stick (\"left\" or \"right\").",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the vector action.",
+          "type": "string"
+        },
+        "x": {
+          "description": "X names a declared axis or action contributing to the horizontal component.",
+          "type": "string"
+        },
+        "y": {
+          "description": "Y names a declared axis or action contributing to the vertical component.",
+          "type": "string"
+        },
+        "left": {
+          "description": "Left names a declared action driving X toward -1.",
+          "type": "string"
+        },
+        "right": {
+          "description": "Right names a declared action driving X toward +1.",
+          "type": "string"
+        },
+        "up": {
+          "description": "Up names a declared action driving Y toward -1.",
+          "type": "string"
+        },
+        "down": {
+          "description": "Down names a declared action driving Y toward +1.",
+          "type": "string"
+        },
+        "stick": {
+          "description": "Stick names a gamepad stick (\"left\" or \"right\") driving X and Y.",
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ]
+        },
+        "deadZone": {
+          "description": "DeadZone is the stick dead zone strictly less than 1 when Stick is set; 0 uses input.DefaultGamepadDeadZone and a negative value turns it off. Refused without Stick.",
+          "type": "number",
+          "exclusiveMaximum": 1
+        },
+        "axial": {
+          "description": "Axial applies DeadZone per axis instead of radially when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "description": "Sensitivity multiplies stick readings when Stick is set; 0 uses 1. Refused without Stick.",
+          "type": "number",
+          "minimum": 0
+        },
+        "invertX": {
+          "description": "InvertX negates the stick's horizontal axis when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "invertY": {
+          "description": "InvertY negates the stick's vertical axis when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "normalize": {
+          "description": "Normalize scales vectors longer than 1 back to length 1; omitted defaults to true.",
+          "type": "boolean"
+        },
+        "modifiers": {
+          "description": "Modifiers transform the vector value in order (negate, swizzle, scale).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     },
     "Window": {

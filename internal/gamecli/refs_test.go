@@ -453,3 +453,74 @@ func TestMvTextKeyDelegatesToProjectEditorCommand(t *testing.T) {
 		t.Fatalf("stdout = %q", stdout2.String())
 	}
 }
+
+func TestMoveScreenFragmentAndRenameOverrideTextKey(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"game.yaml": "version: 1\nname: MenuTest\nid: dev.nsgo.menutest\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"screens/parts/big_button.screen.yaml": `version: 1
+designWidth: 200
+designHeight: 48
+nodes:
+  - id: frame
+    type: button
+    anchor: fill
+    width: 180
+    height: 44
+    background: '#22304a'
+  - id: label
+    type: label
+    anchor: center
+    height: 20
+    textKey: ui.ok
+    textColor: '#ffffff'
+`,
+		"screens/menu.screen.yaml": `# Menu screen
+version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    anchor: bottom_center
+    offset:
+      "y": 24
+    overrides:
+      label: {textKey: menu.play}
+      frame: {width: 220}
+`,
+		"locales/en.yaml": "version: 1\nlocale: en\nstrings:\n  ui.ok: OK\n  menu.play: Play\n",
+	})
+
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 0 {
+		t.Fatalf("initial check exit %d (stderr: %s)", code, stderr)
+	}
+
+	// Move fragment via game mv.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"mv", "-in", dir, filepath.Join(dir, "screens", "parts", "big_button.screen.yaml"), filepath.Join(dir, "screens", "components", "big_button.screen.yaml")}, a); code != 0 {
+		t.Fatalf("game mv fragment exit %d (stderr: %s)", code, stderr)
+	}
+	if got := readPath(t, filepath.Join(dir, "screens", "menu.screen.yaml")); !strings.Contains(got, "screen: screens/components/big_button.screen.yaml") {
+		t.Fatalf("menu.screen.yaml did not update screen path:\n%s", got)
+	}
+
+	// Rename overridden text key via game mv -text-key.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"mv", "-in", dir, "-text-key", "menu.play", "menu.start"}, a); code != 0 {
+		t.Fatalf("game mv -text-key exit %d (stderr: %s)", code, stderr)
+	}
+	if got := readPath(t, filepath.Join(dir, "screens", "menu.screen.yaml")); !strings.Contains(got, "label: {textKey: menu.start}") {
+		t.Fatalf("menu.screen.yaml did not update override textKey:\n%s", got)
+	}
+	if got := readPath(t, filepath.Join(dir, "locales", "en.yaml")); !strings.Contains(got, "menu.start: Play") {
+		t.Fatalf("locales/en.yaml did not update textKey:\n%s", got)
+	}
+
+	// Project remains clean under game check.
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 0 {
+		t.Fatalf("check after moves exit %d (stderr: %s)", code, stderr)
+	}
+}

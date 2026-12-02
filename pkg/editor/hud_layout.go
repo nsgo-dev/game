@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/editor/theme"
@@ -80,6 +82,12 @@ type HUDTreeRow struct {
 	Index int
 	// SiblingLen is the total number of siblings in the parent container.
 	SiblingLen int
+	// Instanced reports whether this node originates from an instanced screen fragment (read-only structure; overrides editable).
+	Instanced bool
+	// FragmentPath is the project-relative *.screen.yaml path for an instance node or instanced descendant.
+	FragmentPath string
+	// HasOverrides reports whether per-use overrides are active for this node (or on an instance root node).
+	HasOverrides bool
 }
 
 // HUDTextWidthRow is one row of the TEXT WIDTH, PX table comparing a text node's box against its width in every project locale.
@@ -768,13 +776,173 @@ func (e *Editor) HUDActiveScreenPath() string {
 	return rec.path
 }
 
-// HUDActiveScreen returns a deep clone of the active ScreenDoc, or nil if no valid screen is open.
+// HUDActiveScreen returns a deep clone of the active ScreenDoc (as authored, preserving fragment references and overrides), or nil if no valid screen is open.
 func (e *Editor) HUDActiveScreen() *gameui.ScreenDoc {
 	rec := e.activeHUDScreenRecord()
 	if rec == nil || rec.doc == nil {
 		return nil
 	}
 	return rec.doc.Clone()
+}
+
+// HUDResolvedActiveScreen returns a resolved copy of the active screen with any instanced screen fragments
+// expanded and per-use overrides applied, or nil when no valid screen is open or resolution fails.
+func (e *Editor) HUDResolvedActiveScreen() (*gameui.ScreenDoc, error) {
+	return e.resolveHUDScreen(e.activeHUDScreenRecord())
+}
+
+// HUDNodeIsInstanced reports whether nodeID in the active screen originates from an instanced screen fragment
+// (and is therefore structurally read-only with editable per-use overrides), returning the owning fragment path.
+func (e *Editor) HUDNodeIsInstanced(nodeID string) (fragmentPath string, ok bool) {
+	rec := e.activeHUDScreenRecord()
+	if rec == nil || rec.doc == nil || !strings.ContainsRune(nodeID, '/') {
+		return "", false
+	}
+	owner, _ := findHUDInstanceOwner(rec.doc.Nodes, nodeID)
+	if owner == nil {
+		return "", false
+	}
+	return owner.Screen, true
+}
+
+// HUDNodeOverride returns the current per-use override for instanced nodeID in the active screen, if any.
+func (e *Editor) HUDNodeOverride(nodeID string) (gameui.ScreenNodeOverride, bool) {
+	rec := e.activeHUDScreenRecord()
+	if rec == nil || rec.doc == nil || !strings.ContainsRune(nodeID, '/') {
+		return gameui.ScreenNodeOverride{}, false
+	}
+	owner, targetID := findHUDInstanceOwner(rec.doc.Nodes, nodeID)
+	if owner == nil {
+		return gameui.ScreenNodeOverride{}, false
+	}
+	ov, ok := owner.Overrides[targetID]
+	if !ok {
+		return gameui.ScreenNodeOverride{}, false
+	}
+	return cloneHUDNodeOverride(ov), true
+}
+
+func cloneHUDNodeOverride(ov gameui.ScreenNodeOverride) gameui.ScreenNodeOverride {
+	doc := (&gameui.ScreenDoc{
+		Nodes: []gameui.ScreenNodeDoc{{Overrides: map[string]gameui.ScreenNodeOverride{"_": ov}}},
+	}).Clone()
+	return doc.Nodes[0].Overrides["_"]
+}
+
+type hudOverlayFS struct {
+	ed      *Editor
+	baseDir string
+}
+
+func (f hudOverlayFS) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	clean := path.Clean(name)
+	if f.ed != nil {
+		for i := range f.ed.hud.screens {
+			r := &f.ed.hud.screens[i]
+			if r.path != clean {
+				continue
+			}
+			data := r.raw
+			if len(data) == 0 && r.doc != nil {
+				if encoded, err := gameui.EncodeScreen(r.doc); err == nil {
+					data = encoded
+				}
+			}
+			if len(data) > 0 {
+				return &hudMemFile{name: path.Base(clean), data: data}, nil
+			}
+		}
+	}
+	if f.baseDir != "" {
+		if f.ed != nil && f.ed.ProjectPath != "" {
+			abs := filepath.Join(f.baseDir, filepath.FromSlash(clean))
+			if err := f.ed.checkHUDProjectSymlink(abs, true); err != nil {
+				return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+			}
+		}
+		root, err := os.OpenRoot(f.baseDir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		file, err := root.Open(filepath.FromSlash(clean))
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		data, err := io.ReadAll(file)
+		if err != nil {
+			return nil, err
+		}
+		return &hudMemFile{name: path.Base(clean), data: data}, nil
+	}
+	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+}
+
+type hudMemFile struct {
+	name   string
+	data   []byte
+	offset int64
+}
+
+func (f *hudMemFile) Stat() (fs.FileInfo, error) {
+	return hudMemFileInfo{name: f.name, size: int64(len(f.data))}, nil
+}
+
+func (f *hudMemFile) Read(p []byte) (int, error) {
+	if f.offset >= int64(len(f.data)) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.data[f.offset:])
+	f.offset += int64(n)
+	return n, nil
+}
+
+func (f *hudMemFile) Close() error { return nil }
+
+type hudMemFileInfo struct {
+	name string
+	size int64
+}
+
+func (i hudMemFileInfo) Name() string       { return i.name }
+func (i hudMemFileInfo) Size() int64        { return i.size }
+func (i hudMemFileInfo) Mode() fs.FileMode  { return 0o444 }
+func (i hudMemFileInfo) ModTime() time.Time { return time.Time{} }
+func (i hudMemFileInfo) IsDir() bool        { return false }
+func (i hudMemFileInfo) Sys() any           { return nil }
+
+func (e *Editor) hudScreenFS(rec *hudScreenRecord) fs.FS {
+	var baseDir string
+	if e != nil && e.ProjectPath != "" {
+		baseDir = filepath.Dir(e.ProjectPath)
+	} else if rec != nil && rec.absPath != "" {
+		baseDir = filepath.Dir(rec.absPath)
+	}
+	return hudOverlayFS{ed: e, baseDir: baseDir}
+}
+
+func (e *Editor) resolveHUDScreen(rec *hudScreenRecord) (*gameui.ScreenDoc, error) {
+	if rec == nil || rec.doc == nil {
+		return nil, nil
+	}
+	if !rec.doc.RefersToScreens() {
+		return rec.doc, nil
+	}
+	return gameui.ResolveScreen(rec.doc, e.hudScreenFS(rec))
+}
+
+func (e *Editor) hudDisplayDoc(rec *hudScreenRecord) *gameui.ScreenDoc {
+	if rec == nil || rec.doc == nil {
+		return nil
+	}
+	if resolved, err := e.resolveHUDScreen(rec); err == nil && resolved != nil {
+		return resolved
+	}
+	return rec.doc
 }
 
 // HUDLoadErr returns the parse/validation error of the active screen, or nil.
@@ -811,8 +979,14 @@ func (e *Editor) HUDScreens() []HUDScreenEntry {
 			LoadErr: rec.loadErr,
 		}
 		if rec.doc != nil {
-			entry.NodeCount = countScreenNodes(rec.doc.Nodes)
-			entry.ProblemCount = len(e.hudProblemsForDoc(rec.doc, e.HUDLocale()))
+			resolved, resErr := e.resolveHUDScreen(rec)
+			if resErr != nil {
+				entry.NodeCount = countScreenNodes(rec.doc.Nodes)
+				entry.ProblemCount = 1
+			} else if resolved != nil {
+				entry.NodeCount = countScreenNodes(resolved.Nodes)
+				entry.ProblemCount = len(e.hudProblemsForDoc(resolved, e.HUDLocale()))
+			}
 		}
 		out = append(out, entry)
 	}
@@ -958,7 +1132,7 @@ func (e *Editor) HUDSelectedNodeID() string {
 	return e.hud.selectedNodeID
 }
 
-// SelectHUDNode selects the node with id in the active screen.
+// SelectHUDNode selects the node with id in the active screen (authored or instanced).
 func (e *Editor) SelectHUDNode(id string) {
 	if e == nil || id == e.hud.selectedNodeID {
 		return
@@ -967,7 +1141,8 @@ func (e *Editor) SelectHUDNode(id string) {
 	if rec == nil || rec.doc == nil {
 		return
 	}
-	if id != "" && findHUDNode(rec.doc.Nodes, id) == nil {
+	display := e.hudDisplayDoc(rec)
+	if id != "" && findHUDNode(display.Nodes, id) == nil {
 		return
 	}
 	e.hud.selectedNodeID = id
@@ -981,13 +1156,14 @@ func (e *Editor) selectFirstInterestingHUDNode() {
 		e.hud.selectedNodeID = ""
 		return
 	}
-	probs := e.hudProblemsForDoc(rec.doc, e.HUDLocale())
+	display := e.hudDisplayDoc(rec)
+	probs := e.hudProblemsForDoc(display, e.HUDLocale())
 	if len(probs) > 0 && probs[0].NodeID != "" {
 		e.hud.selectedNodeID = probs[0].NodeID
 		return
 	}
-	if len(rec.doc.Nodes) > 0 {
-		e.hud.selectedNodeID = rec.doc.Nodes[0].ID
+	if len(display.Nodes) > 0 {
+		e.hud.selectedNodeID = display.Nodes[0].ID
 	}
 }
 
@@ -997,7 +1173,8 @@ func (e *Editor) ensureHUDSelection() {
 		e.hud.selectedNodeID = ""
 		return
 	}
-	if e.hud.selectedNodeID != "" && findHUDNode(rec.doc.Nodes, e.hud.selectedNodeID) != nil {
+	display := e.hudDisplayDoc(rec)
+	if e.hud.selectedNodeID != "" && findHUDNode(display.Nodes, e.hud.selectedNodeID) != nil {
 		return
 	}
 	e.selectFirstInterestingHUDNode()
@@ -1077,13 +1254,15 @@ func (e *Editor) hudStableFingerprint() uint64 {
 	return h.Sum64()
 }
 
-// HUDTree returns the flattened node tree for the active screen's NODES rail.
+// HUDTree returns the flattened node tree for the active screen's NODES rail,
+// expanding instanced screen fragments with Instanced=true and override status.
 func (e *Editor) HUDTree() []HUDTreeRow {
 	rec := e.activeHUDScreenRecord()
 	if rec == nil || rec.doc == nil {
 		return nil
 	}
-	probs := e.hudProblemsForDoc(rec.doc, e.HUDLocale())
+	display := e.hudDisplayDoc(rec)
+	probs := e.hudProblemsForDoc(display, e.HUDLocale())
 	probIDs := make(map[string]bool, len(probs))
 	for _, p := range probs {
 		probIDs[p.NodeID] = true
@@ -1106,16 +1285,37 @@ func (e *Editor) HUDTree() []HUDTreeRow {
 					tag = hudAnchorTag(n.EffectiveAnchor())
 				}
 			}
+			rowName := n.ID
+			var instanced bool
+			var fragPath string
+			var hasOv bool
+			if owner, relID := findHUDInstanceOwner(rec.doc.Nodes, n.ID); owner != nil {
+				instanced = true
+				fragPath = owner.Screen
+				_, hasOv = owner.Overrides[relID]
+				if idx := strings.LastIndexByte(n.ID, '/'); idx >= 0 {
+					rowName = n.ID[idx+1:]
+				}
+			} else if authored := findHUDNode(rec.doc.Nodes, n.ID); authored != nil && authored.Screen != "" {
+				fragPath = authored.Screen
+				hasOv = len(authored.Overrides) > 0
+				if tag == "" {
+					tag = "frag"
+				}
+			}
 			rows = append(rows, HUDTreeRow{
-				ID:         n.ID,
-				Name:       n.ID,
-				Type:       n.Type,
-				Depth:      depth,
-				AnchorTag:  tag,
-				HasProblem: probIDs[n.ID],
-				ParentID:   parentID,
-				Index:      i,
-				SiblingLen: len(list),
+				ID:           n.ID,
+				Name:         rowName,
+				Type:         n.Type,
+				Depth:        depth,
+				AnchorTag:    tag,
+				HasProblem:   probIDs[n.ID],
+				ParentID:     parentID,
+				Index:        i,
+				SiblingLen:   len(list),
+				Instanced:    instanced,
+				FragmentPath: fragPath,
+				HasOverrides: hasOv,
 			})
 			if len(n.Children) > 0 {
 				isBox := n.Type == gameui.NodeVBox || n.Type == gameui.NodeHBox
@@ -1123,7 +1323,7 @@ func (e *Editor) HUDTree() []HUDTreeRow {
 			}
 		}
 	}
-	walk(rec.doc.Nodes, 1, "", false)
+	walk(display.Nodes, 1, "", false)
 	return rows
 }
 
@@ -1235,12 +1435,13 @@ func hudNodeTypeLabel(n *gameui.ScreenNodeDoc) string {
 	}
 }
 
-// HUDTextWidths computes the TEXT WIDTH, PX table for every text-bearing node in the active screen across all project locales.
+// HUDTextWidths computes the TEXT WIDTH, PX table for every text-bearing node in the active screen (including instanced nodes) across all project locales.
 func (e *Editor) HUDTextWidths() []HUDTextWidthRow {
 	rec := e.activeHUDScreenRecord()
 	if rec == nil || rec.doc == nil {
 		return nil
 	}
+	display := e.hudDisplayDoc(rec)
 	locales := e.HUDLocales()
 	var rows []HUDTextWidthRow
 
@@ -1278,7 +1479,7 @@ func (e *Editor) HUDTextWidths() []HUDTextWidthRow {
 			}
 		}
 	}
-	walk(rec.doc.Nodes)
+	walk(display.Nodes)
 	return rows
 }
 
@@ -1316,7 +1517,14 @@ func (e *Editor) HUDProblems() []HUDProblem {
 	if rec == nil || rec.doc == nil {
 		return nil
 	}
-	return e.hudProblemsForDoc(rec.doc, e.HUDLocale())
+	resolved, err := e.resolveHUDScreen(rec)
+	if err != nil {
+		return []HUDProblem{{
+			Title:  "Fragment resolution error",
+			Detail: err.Error(),
+		}}
+	}
+	return e.hudProblemsForDoc(resolved, e.HUDLocale())
 }
 
 func (e *Editor) hudProblemsForDoc(doc *gameui.ScreenDoc, activeLocale string) []HUDProblem {
@@ -1505,13 +1713,17 @@ func (e *Editor) HUDLayoutFrames(canvasW, canvasH float32) []HUDFrameLayout {
 		return key
 	}
 
+	resolved, resErr := e.resolveHUDScreen(rec)
+	if resErr != nil || resolved == nil {
+		return nil
+	}
 	frames := make([]HUDFrameLayout, 0, len(devices))
 	for i, dev := range devices {
 		if i >= len(slots) {
 			break
 		}
 		sl := slots[i]
-		built, err := gameui.BuildScreen(rec.doc, gameui.ScreenBuildOptions{
+		built, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 			SafeArea:       dev.SafeArea,
 			DeviceClass:    dev.Class,
 			ViewportWidth:  dev.Width,
@@ -1677,7 +1889,11 @@ func (e *Editor) commitHUDScreenEdit(label string, edit func(doc *gameui.ScreenD
 }
 
 // SetHUDNodeAnchor changes nodeID's anchor point (one of the 9 anchor positions or fill) in one undo step and saves the screen file.
+// Instanced fragment nodes are structurally read-only and cannot change anchor here.
 func (e *Editor) SetHUDNodeAnchor(nodeID string, anchor gameui.ScreenAnchor) error {
+	if strings.ContainsRune(nodeID, '/') {
+		return fmt.Errorf("editor: instanced node %q is read-only; edit its overrides or open the fragment screen", nodeID)
+	}
 	return e.commitHUDScreenEdit("Set anchor "+nodeID, func(doc *gameui.ScreenDoc) error {
 		n := findHUDNode(doc.Nodes, nodeID)
 		if n == nil {
@@ -1692,7 +1908,11 @@ func (e *Editor) SetHUDNodeAnchor(nodeID string, anchor gameui.ScreenAnchor) err
 }
 
 // SetHUDNodeSafeArea sets whether nodeID stays inside the display safe area in one undo step and saves the screen file.
+// Instanced fragment nodes are structurally read-only and cannot change safeArea here.
 func (e *Editor) SetHUDNodeSafeArea(nodeID string, keepInSafeArea bool) error {
+	if strings.ContainsRune(nodeID, '/') {
+		return fmt.Errorf("editor: instanced node %q is read-only; edit its overrides or open the fragment screen", nodeID)
+	}
 	return e.commitHUDScreenEdit("Toggle safe area "+nodeID, func(doc *gameui.ScreenDoc) error {
 		n := findHUDNode(doc.Nodes, nodeID)
 		if n == nil {
@@ -1705,7 +1925,14 @@ func (e *Editor) SetHUDNodeSafeArea(nodeID string, keepInSafeArea bool) error {
 }
 
 // SetHUDNodeSizeMode toggles nodeID's sizing mode between fixed and fit_text in one undo step and saves the screen file.
+// For an instanced fragment node, this writes sizeMode to its per-use override on the owning instance node.
 func (e *Editor) SetHUDNodeSizeMode(nodeID string, mode gameui.SizeMode) error {
+	if strings.ContainsRune(nodeID, '/') {
+		return e.UpdateHUDNodeOverride(nodeID, func(ov *gameui.ScreenNodeOverride) {
+			m := mode
+			ov.SizeMode = &m
+		})
+	}
 	return e.commitHUDScreenEdit("Set size mode "+nodeID, func(doc *gameui.ScreenDoc) error {
 		n := findHUDNode(doc.Nodes, nodeID)
 		if n == nil {
@@ -1717,7 +1944,11 @@ func (e *Editor) SetHUDNodeSizeMode(nodeID string, mode gameui.SizeMode) error {
 }
 
 // SetHUDNodeOffset updates nodeID's anchor offset (x, y) in one undo step and saves the screen file.
+// Instanced fragment nodes are structurally read-only and cannot change offset here.
 func (e *Editor) SetHUDNodeOffset(nodeID string, x, y float32) error {
+	if strings.ContainsRune(nodeID, '/') {
+		return fmt.Errorf("editor: instanced node %q is read-only; edit its overrides or open the fragment screen", nodeID)
+	}
 	return e.commitHUDScreenEdit("Move "+nodeID, func(doc *gameui.ScreenDoc) error {
 		n := findHUDNode(doc.Nodes, nodeID)
 		if n == nil {
@@ -1733,9 +1964,16 @@ func (e *Editor) SetHUDNodeOffset(nodeID string, x, y float32) error {
 }
 
 // SetHUDNodeSpacing updates the child spacing of a container (vbox, hbox, sprite_row) in one undo step and saves the screen file.
+// For an instanced fragment node, this writes spacing to its per-use override on the owning instance node.
 func (e *Editor) SetHUDNodeSpacing(nodeID string, spacing float32) error {
 	if spacing < 0 {
 		spacing = 0
+	}
+	if strings.ContainsRune(nodeID, '/') {
+		return e.UpdateHUDNodeOverride(nodeID, func(ov *gameui.ScreenNodeOverride) {
+			s := spacing
+			ov.Spacing = &s
+		})
 	}
 	return e.commitHUDScreenEdit("Set spacing "+nodeID, func(doc *gameui.ScreenDoc) error {
 		n := findHUDNode(doc.Nodes, nodeID)
@@ -1747,10 +1985,66 @@ func (e *Editor) SetHUDNodeSpacing(nodeID string, spacing float32) error {
 	})
 }
 
+// SetHUDNodeOverride replaces the per-use override for instanced nodeID (such as "play/label")
+// in one undo step and saves the active screen file without modifying the referenced fragment.
+// Passing an empty override clears the override entry.
+func (e *Editor) SetHUDNodeOverride(nodeID string, ov gameui.ScreenNodeOverride) error {
+	if e == nil {
+		return ErrNoHUDScreen
+	}
+	rec := e.activeHUDScreenRecord()
+	if rec == nil || rec.doc == nil {
+		return ErrNoHUDScreen
+	}
+	fsys := e.hudScreenFS(rec)
+	return e.commitHUDScreenEdit("Override "+nodeID, func(doc *gameui.ScreenDoc) error {
+		owner, targetID := findHUDInstanceOwner(doc.Nodes, nodeID)
+		if owner == nil {
+			return fmt.Errorf("editor: HUD node %q is not an instanced fragment node", nodeID)
+		}
+		if ov.IsEmpty() {
+			if owner.Overrides != nil {
+				delete(owner.Overrides, targetID)
+				if len(owner.Overrides) == 0 {
+					owner.Overrides = nil
+				}
+			}
+		} else {
+			if owner.Overrides == nil {
+				owner.Overrides = make(map[string]gameui.ScreenNodeOverride)
+			}
+			owner.Overrides[targetID] = cloneHUDNodeOverride(ov)
+		}
+		if _, err := gameui.ResolveScreen(doc, fsys); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+// UpdateHUDNodeOverride edits the current per-use override for instanced nodeID in place in one undo step.
+func (e *Editor) UpdateHUDNodeOverride(nodeID string, edit func(*gameui.ScreenNodeOverride)) error {
+	if edit == nil {
+		return nil
+	}
+	ov, _ := e.HUDNodeOverride(nodeID)
+	edit(&ov)
+	return e.SetHUDNodeOverride(nodeID, ov)
+}
+
+// ClearHUDNodeOverride removes all per-use overrides for instanced nodeID in one undo step.
+func (e *Editor) ClearHUDNodeOverride(nodeID string) error {
+	return e.SetHUDNodeOverride(nodeID, gameui.ScreenNodeOverride{})
+}
+
 // ReorderHUDNode moves nodeID by delta (-1 for earlier, +1 for later) within its parent container in one undo step and saves the screen file.
+// Instanced fragment nodes are structurally read-only and cannot be reordered here.
 func (e *Editor) ReorderHUDNode(nodeID string, delta int) error {
 	if delta == 0 {
 		return nil
+	}
+	if strings.ContainsRune(nodeID, '/') {
+		return fmt.Errorf("editor: instanced node %q is read-only; edit its overrides or open the fragment screen", nodeID)
 	}
 	return e.commitHUDScreenEdit("Reorder "+nodeID, func(doc *gameui.ScreenDoc) error {
 		slicePtr, idx := findHUDNodeSlot(&doc.Nodes, nodeID)
@@ -1782,6 +2076,7 @@ func (e *Editor) HitTestHUDCanvas(canvasX, canvasY, canvasW, canvasH float32) (n
 	if rec == nil || rec.doc == nil {
 		return "", ""
 	}
+	display := e.hudDisplayDoc(rec)
 	frames := e.HUDLayoutFrames(canvasW, canvasH)
 	for i := range frames {
 		fr := &frames[i]
@@ -1793,7 +2088,7 @@ func (e *Editor) HitTestHUDCanvas(canvasX, canvasY, canvasW, canvasH float32) (n
 		}
 		vx := (canvasX - fr.X) / fr.Scale
 		vy := (canvasY - fr.Y) / fr.Scale
-		if hit := hitTestScreenNodes(rec.doc.Nodes, fr.Built, vx, vy); hit != "" {
+		if hit := hitTestScreenNodes(display.Nodes, fr.Built, vx, vy); hit != "" {
 			return hit, fr.Device.ID
 		}
 	}
@@ -1844,6 +2139,7 @@ func (e *Editor) BeginHUDTouchDrag(canvasX, canvasY, canvasW, canvasH float32) b
 	if rec == nil || rec.doc == nil {
 		return false
 	}
+	display := e.hudDisplayDoc(rec)
 	frames := e.HUDLayoutFrames(canvasW, canvasH)
 	for i := range frames {
 		fr := &frames[i]
@@ -1855,7 +2151,7 @@ func (e *Editor) BeginHUDTouchDrag(canvasX, canvasY, canvasW, canvasH float32) b
 		}
 		vx := (canvasX - fr.X) / fr.Scale
 		vy := (canvasY - fr.Y) / fr.Scale
-		hit := hitTestScreenNodes(rec.doc.Nodes, fr.Built, vx, vy)
+		hit := hitTestScreenNodes(display.Nodes, fr.Built, vx, vy)
 		if hit == "" {
 			continue
 		}
@@ -2088,6 +2384,22 @@ func findHUDNode(nodes []gameui.ScreenNodeDoc, id string) *gameui.ScreenNodeDoc 
 		}
 	}
 	return nil
+}
+
+func findHUDInstanceOwner(nodes []gameui.ScreenNodeDoc, resolvedID string) (*gameui.ScreenNodeDoc, string) {
+	for i := range nodes {
+		if nodes[i].Screen != "" {
+			if rel, ok := strings.CutPrefix(resolvedID, nodes[i].ID+"/"); ok && rel != "" {
+				return &nodes[i], rel
+			}
+		}
+		if len(nodes[i].Children) > 0 {
+			if owner, rel := findHUDInstanceOwner(nodes[i].Children, resolvedID); owner != nil {
+				return owner, rel
+			}
+		}
+	}
+	return nil, ""
 }
 
 func findHUDNodeSlot(nodes *[]gameui.ScreenNodeDoc, id string) (*[]gameui.ScreenNodeDoc, int) {

@@ -38,4 +38,10 @@ UPDATE_GOLDEN=1 go tool nsgo test ./pkg/gametest
 
 ## 光敏安全分析
 
-`AnalyzePhotosensitivity` 检查渲染帧序列，发现任意一秒内超过三次的闪烁，以及覆盖至少 20% 画面的高对比条纹。一次闪烁是画面平均相对亮度（sRGB 解码为线性光）一对方向相反、幅度至少 0.1 的变化，且较暗的状态低于 0.8；朝同一方向持续的渐变只算一次变化。3 Hz 的频闪通过，5 Hz 的不通过。若序列不是以默认的 60 Hz 采集，请设置 `PhotosensitivityOptions.FrameRate`，例如 `PhotosensitivityOptions{FrameRate: 30}`。报告把第一个不通过的一秒列为 `flash`，把每个有条纹的帧列为 `pattern`，并标出各自的帧范围。饱和红色闪烁目前还不检查。
+`NewPhotosensitivity(opts)` 与 `AnalyzePhotosensitivity(frames, opts)` 按 WCAG 2.3.1 / XAG 118 标准结合画面面积检查渲染帧序列：
+
+- **常规闪烁（`flash`）**：相对亮度（sRGB 解码为线性光）一对方向相反、幅度至少 `0.1` 的变化，且较暗状态低于 `0.8`；朝同一方向持续的渐变只算一次变化。任意一秒内覆盖至少 20% 画面面积且超过三次闪烁即不通过（3 Hz 频闪通过，5 Hz 不通过）。
+- **高饱和红光闪烁（`red_flash`）**：涉及高饱和红色（`R/(R+G+B) >= 0.8`）的一对相反变化，其红色过量差 `|max(0, R-G-B)_1 - max(0, R-G-B)_2| >= 20/320`，可检出仅看亮度容易遗漏的等亮度红光频闪。任意一秒内覆盖至少 20% 画面面积且超过三次即不通过。
+- **高对比条纹图案（`pattern`）**：水平或垂直相邻像素的相对亮度差至少 `0.5`，且覆盖至少 20% 画面面积。
+
+若帧序列不是以默认的 60 Hz 采集，请设置 `PhotosensitivityOptions.FrameRate`，例如 `PhotosensitivityOptions{FrameRate: 30}`。对于较长的回放循环或黄金图测试，可用 `ps := gametest.NewPhotosensitivity(opts)` 配合 `ps.Add(frame)`、`ps.AddDrawing(w, h, &d)` 或 `ps.AssertGoldenAt(t, goldenPath, got)` 流式分析而无需在内存中保留全部帧，最后调用 `ps.Assert(t)`（对帧切片也可直接调用 `AssertPhotosensitivity(t, frames, opts)`）。在命令行中，`go tool game check flashes <recording>` 支持检查 PNG 帧目录、单张 PNG 图片或 `.replay.yaml` 回放文件（可直接配合 `-scene` 渲染，或通过读取 `gametest.EnvFlashRecording` 的项目测试执行）。

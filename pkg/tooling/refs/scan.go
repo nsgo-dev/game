@@ -94,6 +94,8 @@ const (
 	FieldCutsceneAudio    = "cutscene audio"
 	// FieldSkeletalRig is a .skel.yaml rig path referenced by an object's "skeletal" component.
 	FieldSkeletalRig = "skeletal rig"
+	// FieldScreen is a *.screen.yaml fragment path referenced by a *.screen.yaml node.
+	FieldScreen = "screen"
 	// FieldScreenSprite is a sprite image or atlas path referenced by a *.screen.yaml node.
 	FieldScreenSprite = "sprite"
 	// FieldScreenAnimation is an animation clip path referenced in a *.screen.yaml animations map.
@@ -374,6 +376,12 @@ func ScanWith(fsys fs.FS, opts ScanOptions) (*Project, error) {
 				changed = true
 				break
 			}
+			if r.Field == FieldScreen && slices.Contains(pending, r.Target) {
+				pending = slices.DeleteFunc(pending, func(s string) bool { return s == r.Target })
+				p.readScreenYAML(r.Target)
+				changed = true
+				break
+			}
 		}
 	}
 	// Classify .tsx files before scanning data tables so Project.IsAsset distinguishes Tiled XML tilesets from TSX mod scripts.
@@ -611,6 +619,26 @@ func (p *Project) readYAML(name string, asScene bool) bool {
 		return true
 	}
 	return false
+}
+
+// readScreenYAML reads the YAML file at name as a gameui screen document referenced by another screen's screen field.
+func (p *Project) readScreenYAML(name string) {
+	data, err := fs.ReadFile(p.fsys, name)
+	if err != nil {
+		return
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil || root.Kind != yaml.DocumentNode || len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		p.unread = append(p.unread, name)
+		return
+	}
+	doc := root.Content[0]
+	f := &File{Path: name, Kind: KindScreen, data: data, starts: lineStarts(data), doc: doc, Root: p.Root(name)}
+	p.add(f)
+	for _, kv := range pairs(field(doc, "animations")) {
+		p.ref(f, kv[1], FieldScreenAnimation)
+	}
+	p.screenRefs(f, field(doc, "nodes"), 0)
 }
 
 // readGridMapYAML reads the YAML file at name as a world3d GridMap document referenced by a scene.
@@ -1106,12 +1134,14 @@ func (p *Project) skeletalComponentRef(f *File, obj *yaml.Node) {
 	p.ref(f, field(skel, "rig"), FieldSkeletalRig)
 }
 
-// screenRefs records sprite path references and localization key usages in a *.screen.yaml node tree.
+// screenRefs records fragment screen paths, sprite path references, and localization key usages
+// in a *.screen.yaml node tree, including per-use overrides on instanced fragments.
 func (p *Project) screenRefs(f *File, nodes *yaml.Node, depth int) {
 	if depth > maxDepth {
 		return
 	}
 	for _, n := range items(nodes) {
+		p.ref(f, field(n, "screen"), FieldScreen)
 		p.ref(f, field(n, "sprite"), FieldScreenSprite)
 		p.ref(f, field(n, "under"), FieldScreenSprite)
 		p.ref(f, field(n, "progress"), FieldScreenSprite)
@@ -1126,6 +1156,25 @@ func (p *Project) screenRefs(f *File, nodes *yaml.Node, depth int) {
 		p.textKeyRef(f, field(n, "messageKey"), FieldTextKey, nodeID)
 		if kind := field(n, "type"); kind != nil && kind.Value == "prompt" {
 			p.textKeyRef(f, field(n, "label"), FieldTextKey, nodeID)
+		}
+		for _, kv := range pairs(field(n, "overrides")) {
+			targetID := kv[0].Value
+			ov := kv[1]
+			fullID := nodeID
+			if nodeID != "" && targetID != "" {
+				fullID = nodeID + "/" + targetID
+			} else if targetID != "" {
+				fullID = targetID
+			}
+			p.ref(f, field(ov, "sprite"), FieldScreenSprite)
+			p.ref(f, field(ov, "under"), FieldScreenSprite)
+			p.ref(f, field(ov, "progress"), FieldScreenSprite)
+			p.ref(f, field(ov, "over"), FieldScreenSprite)
+			p.textKeyRef(f, field(ov, "textKey"), FieldTextKey, fullID)
+			p.textKeyRef(f, field(ov, "placeholderKey"), FieldTextKey, fullID)
+			p.textKeyRef(f, field(ov, "titleKey"), FieldTextKey, fullID)
+			p.textKeyRef(f, field(ov, "messageKey"), FieldTextKey, fullID)
+			p.textKeyRef(f, field(ov, "label"), FieldTextKey, fullID)
 		}
 		p.screenRefs(f, field(n, "children"), depth+1)
 	}

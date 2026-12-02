@@ -2215,11 +2215,18 @@ strings:
   hudLayout.emptyTitle: No HUD or menu screens yet
   hudLayout.errorTitle: Could not open {file}
   hudLayout.fill: Fill
+  hudLayout.fragmentHeading: FRAGMENT
+  hudLayout.fragmentNoOverrides: No overrides yet. Select any child node below to customize it for this instance.
+  hudLayout.fragmentOpen: Open fragment
+  hudLayout.fragmentType: Fragment · {file}
   hudLayout.gameCheckHeading: GAME CHECK · {screen}
   hudLayout.headerLabel: HUD layout header
+  hudLayout.height: Height
   hudLayout.increaseSpacing: Increase spacing
   hudLayout.inspectorEmptyHint: Select or open a screen file to inspect anchors, localized text width, and GAME CHECK diagnostics.
   hudLayout.inspectorRegionLabel: HUD node inspector
+  hudLayout.instancedBanner: Instanced from {file}. Structure is read-only here; edit per-use overrides below.
+  hudLayout.instancedTag: instanced (read-only)
   hudLayout.keepInSafeArea: Keep inside the safe area
   hudLayout.language: Language
   hudLayout.languageItemLabel: Language {language}
@@ -2240,6 +2247,18 @@ strings:
   hudLayout.overlay.focusOrder: Focus order
   hudLayout.overlay.safeAreas: Safe areas
   hudLayout.overlay.touchAreas: Touch areas
+  hudLayout.override.background: Background
+  hudLayout.override.decreaseHeight: Decrease height override
+  hudLayout.override.decreaseWidth: Decrease width override
+  hudLayout.override.increaseHeight: Increase height override
+  hudLayout.override.increaseWidth: Increase width override
+  hudLayout.override.reset: Reset
+  hudLayout.override.resetLabel: Reset overrides for {id}
+  hudLayout.override.sprite: Sprite
+  hudLayout.override.spriteFrame: Frame
+  hudLayout.override.textColor: Text color
+  hudLayout.override.textKey: Text key
+  hudLayout.overridesHeading: OVERRIDES
   hudLayout.play: Play
   hudLayout.railFooterHint: 'By hand: order inside a container, spacing, and dragging touch controls. The agent builds the rest.'
   hudLayout.screenError: error
@@ -2281,6 +2300,8 @@ strings:
   inputMap.addAxisLabel: Add Axis
   inputMap.addBinding: Add Binding
   inputMap.addBindingLabel: Add input binding
+  inputMap.addContext: Add Context
+  inputMap.addContextLabel: Add Mapping Context
   inputMap.addGamepadLabel: Add Gamepad Axis
   inputMap.addMotionLabel: Add Motion Axis
   inputMap.axial: Axial
@@ -2298,15 +2319,23 @@ strings:
   inputMap.cancelKeyCaptureLabel: Cancel key capture
   inputMap.close: Close
   inputMap.closeLabel: Close Input map
+  inputMap.contextActionCount: '{count} action(s)'
+  inputMap.contextEnabled: Enabled
+  inputMap.contextEnabledLabel: Enable Context {context}
+  inputMap.contextPriority: Priority
+  inputMap.contextPriorityLabel: Context {context} Priority
+  inputMap.contextsHeading: MAPPING CONTEXTS
   inputMap.deadZone: DeadZone
   inputMap.deleteActionLabel: Delete Action {action}
   inputMap.deleteAxisLabel: Delete Axis {axis}
+  inputMap.deleteContextLabel: Delete Context {context}
   inputMap.deleteGamepadLabel: Delete Gamepad Axis {axis}
   inputMap.deleteMotionLabel: Delete Motion Axis {axis}
   inputMap.editTriggersLabel: Edit triggers for {action}
   inputMap.emptyActions: No actions yet. Add an action to bind keys, gamepad or regions.
   inputMap.emptyAxes: No action axes.
   inputMap.emptyBindings: No bindings yet. Press "Press a key" or add a binding.
+  inputMap.emptyContexts: No mapping contexts yet. Add a context to layer prioritized bindings.
   inputMap.emptyGamepadAxes: No gamepad stick axes.
   inputMap.emptyMotion: No motion axes.
   inputMap.gamepadFieldLabel: Gamepad Axis {index} {field}
@@ -2333,6 +2362,8 @@ strings:
   inputMap.newAxisNamePlaceholder: Axis
   inputMap.newAxisNegLabel: New Axis Negative Action
   inputMap.newAxisPosLabel: New Axis Positive Action
+  inputMap.newContextNameLabel: New Context Name
+  inputMap.newContextNamePlaceholder: Context name
   inputMap.newGamepadNameLabel: New Gamepad Axis Name
   inputMap.newGamepadNamePlaceholder: Stick
   inputMap.newGamepadStickLabel: New Gamepad Stick Axis
@@ -2369,6 +2400,7 @@ strings:
   inputMap.statusCapturePrompt: Press a key to bind to "{action}"...
   inputMap.tab.actions: Actions
   inputMap.tab.axes: Axes
+  inputMap.tab.contexts: Contexts
   inputMap.triggerMouseButton: mouse {button}
   inputMap.triggerMouseRegion: mouse region
   inputMap.triggerTouchRegion: touch region

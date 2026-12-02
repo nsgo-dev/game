@@ -528,10 +528,17 @@ func ExtractOccluder2D(o *ObjectDoc, world *math2d.Affine) (Occluder2DDebug, boo
 // BuildLights2D constructs a *lights2d.Scene from a BuiltScene's AmbientColor, built-in light2d and occluder2d components on visible world-space layers, and any tilemap collision occluders referenced by occluder2d (shape: "tilemap").
 // It returns (nil, nil) when the scene declares no ambientColor, no light2d components, and no occluder2d components.
 func BuildLights2D(scene *BuiltScene) (*lights2d.Scene, error) {
+	ls, _, _, err := buildLights2DTracked(scene)
+	return ls, err
+}
+
+func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*lights2d.Light, []string, error) {
 	if scene == nil {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
 	ls := &lights2d.Scene{}
+	var lightByObj map[string]*lights2d.Light
+	var occluderOwner []string
 	hasAny := false
 	if scene.HasAmbient {
 		ls.Ambient = scene.AmbientColor
@@ -551,6 +558,10 @@ func BuildLights2D(scene *BuiltScene) (*lights2d.Scene, error) {
 				}
 				if l != nil {
 					ls.Lights = append(ls.Lights, l)
+					if lightByObj == nil {
+						lightByObj = make(map[string]*lights2d.Light)
+					}
+					lightByObj[bo.ID] = l
 					hasAny = true
 				}
 			}
@@ -562,6 +573,7 @@ func BuildLights2D(scene *BuiltScene) (*lights2d.Scene, error) {
 				if ok {
 					hasAny = true
 					if occ.Enabled {
+						before := len(ls.Occluders)
 						switch occ.Shape {
 						case "rect", "polygon":
 							if len(occ.WorldVertices) >= 2 {
@@ -569,6 +581,9 @@ func BuildLights2D(scene *BuiltScene) (*lights2d.Scene, error) {
 							}
 						case "tilemap":
 							ls.Occluders = appendTilemapOccluders(ls.Occluders, scene, layer, occ.Layer, occ.TileLayers)
+						}
+						for k := before; k < len(ls.Occluders); k++ {
+							occluderOwner = append(occluderOwner, bo.ID)
 						}
 					}
 				}
@@ -587,14 +602,113 @@ func BuildLights2D(scene *BuiltScene) (*lights2d.Scene, error) {
 			continue
 		}
 		if err := walk(layer, layer.Objects); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
 
 	if !hasAny {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
-	return ls, nil
+	return ls, lightByObj, occluderOwner, nil
+}
+
+func (s *BuiltScene) ensureLights2D() *lights2d.Scene {
+	if s.Lights2D != nil {
+		return s.Lights2D
+	}
+	if s.lights2DSpare != nil {
+		ls := s.lights2DSpare
+		s.lights2DSpare = nil
+		if s.HasAmbient {
+			ls.Ambient = s.AmbientColor
+		} else {
+			ls.Ambient = 0
+		}
+		ls.Lights = ls.Lights[:0]
+		ls.Occluders = ls.Occluders[:0]
+		s.Lights2D = ls
+		return ls
+	}
+	ls := &lights2d.Scene{}
+	if s.HasAmbient {
+		ls.Ambient = s.AmbientColor
+	}
+	s.Lights2D = ls
+	return ls
+}
+
+func (s *BuiltScene) registerLight2D(objID string, l *lights2d.Light) {
+	if l == nil {
+		return
+	}
+	ls := s.ensureLights2D()
+	ls.Lights = append(ls.Lights, l)
+	if s.lightByObj == nil {
+		s.lightByObj = make(map[string]*lights2d.Light)
+	}
+	s.lightByObj[objID] = l
+}
+
+func (s *BuiltScene) registerOccluders2D(objID string, occs []lights2d.Occluder) {
+	if len(occs) == 0 {
+		return
+	}
+	ls := s.ensureLights2D()
+	// Keep occluderOwner aligned if caller mutated Lights2D.Occluders directly.
+	if len(s.occluderOwner) != len(ls.Occluders) {
+		s.occluderOwner = make([]string, len(ls.Occluders))
+	}
+	ls.Occluders = append(ls.Occluders, occs...)
+	for range occs {
+		s.occluderOwner = append(s.occluderOwner, objID)
+	}
+}
+
+func (s *BuiltScene) removeObjectLights2D(objID string) {
+	if s == nil || s.Lights2D == nil {
+		return
+	}
+	changed := false
+	if l, ok := s.lightByObj[objID]; ok {
+		delete(s.lightByObj, objID)
+		lights := s.Lights2D.Lights
+		for i, existing := range lights {
+			if existing == l {
+				copy(lights[i:], lights[i+1:])
+				lights[len(lights)-1] = nil
+				s.Lights2D.Lights = lights[:len(lights)-1]
+				changed = true
+				break
+			}
+		}
+	}
+	if len(s.occluderOwner) > 0 && len(s.occluderOwner) == len(s.Lights2D.Occluders) {
+		occs := s.Lights2D.Occluders
+		owners := s.occluderOwner
+		dst := 0
+		for i, owner := range owners {
+			if owner == objID {
+				changed = true
+				continue
+			}
+			if dst != i {
+				occs[dst] = occs[i]
+				owners[dst] = owners[i]
+			}
+			dst++
+		}
+		if dst < len(occs) {
+			clear(occs[dst:])
+			clear(owners[dst:])
+			s.Lights2D.Occluders = occs[:dst]
+			s.occluderOwner = owners[:dst]
+		}
+	}
+	if changed && !s.HasAmbient && len(s.Lights2D.Lights) == 0 && len(s.Lights2D.Occluders) == 0 {
+		// Recycle the empty scene struct so subsequent pooled spawns incur 0 allocations.
+		s.lights2DSpare = s.Lights2D
+		s.Lights2D = nil
+	}
 }
 
 func appendTilemapOccluders(dst []lights2d.Occluder, scene *BuiltScene, currentLayer *BuiltLayer, layerName string, tileLayers []string) []lights2d.Occluder {
@@ -632,7 +746,7 @@ func (s *BuiltScene) SyncLights2D() error {
 		prevCompExplicit = prevComp == 0 && s.Lights2D.EffectiveLightComposite() == core.CompositeSourceOver
 		prevDisable = s.Lights2D.DisableShadows
 	}
-	next, err := BuildLights2D(s)
+	next, lightByObj, occluderOwner, err := buildLights2DTracked(s)
 	if err != nil {
 		return err
 	}
@@ -645,6 +759,8 @@ func (s *BuiltScene) SyncLights2D() error {
 		next.DisableShadows = prevDisable
 	}
 	s.Lights2D = next
+	s.lightByObj = lightByObj
+	s.occluderOwner = occluderOwner
 	return nil
 }
 

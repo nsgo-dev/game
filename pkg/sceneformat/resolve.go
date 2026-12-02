@@ -64,11 +64,19 @@ func (doc *SceneDoc) RefersToScenes() bool {
 //
 // Resolve refuses a cycle of scenes that instance or inherit each other, a chain deeper than MaxSceneNesting files, a result of more than MaxResolvedObjects objects, a scene file that fails to load or validate, an instanced scene with a tilemap, an override that names no object or layer of the scene it changes, a layer that extends a base layer and sets more than its objects, and a result that does not validate, such as one whose instanced IDs collide with others. It never modifies doc or the documents scenes returns, and scenes may be nil when doc refers to no other scene. The result has doc's version.
 func Resolve(doc *SceneDoc, scenes SceneResolver) (*SceneDoc, error) {
+	return resolveWithSource(doc, scenes, "")
+}
+
+// resolveWithSource is Resolve with an optional source path seeded onto the cycle stack so a scene file that instances or inherits itself is caught immediately.
+func resolveWithSource(doc *SceneDoc, scenes SceneResolver, source string) (*SceneDoc, error) {
 	if err := Validate(doc); err != nil {
 		return nil, err
 	}
 	r := &sceneResolver{scenes: scenes, done: make(map[string]*SceneDoc)}
-	return r.resolve(doc, "")
+	if source != "" {
+		r.stack = []string{source}
+	}
+	return r.resolve(doc, source)
 }
 
 // sceneResolver carries one Resolve call's state: the files resolved so far, the chain of files being resolved, and the objects created.

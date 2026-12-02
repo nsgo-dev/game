@@ -1,0 +1,26 @@
+version: 2
+leaderboards:
+  - name: high-score
+    gameCenter: dev.nsgo.game.example.high_score
+    playGames: CgkI6v7z8vQREAIQAQ
+    steam: global_high
+    miniGame:
+      key: best
+      order: desc
+  - name: fastest-run
+    gameCenter: dev.nsgo.game.example.fastest_run
+    steam:
+      name: fastest_run
+      sort: asc
+      display: milliseconds
+      upload: keepBest
+    miniGame:
+      key: fastest
+      order: asc
+  - name: daily
+    playGames: CgkI6v7z8vQREAIQAw
+    steam:
+      name: daily_best
+      sort: desc
+      display: numeric
+      upload: forceUpdate

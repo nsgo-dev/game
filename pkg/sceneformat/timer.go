@@ -57,27 +57,71 @@ type sceneTimer struct {
 func (s *Signals) addTimers(doc *SceneDoc) {
 	for li := range doc.Layers {
 		WalkObjects(doc.Layers[li].Objects, func(o, _ *ObjectDoc) bool {
-			raw, ok := o.Components[TimerComponentName]
-			if !ok {
-				return true
-			}
-			m, ok := raw.(map[string]any)
-			if !ok {
-				return true
-			}
-			resolved, err := builtinTimerReg.Resolve(TimerComponentName, m)
-			if err != nil {
-				return true
-			}
-			seconds := resolved["seconds"].(float64)
-			t := &sceneTimer{id: o.ID, seconds: seconds, oneShot: resolved["oneShot"].(bool), running: resolved["autostart"].(bool), remaining: seconds}
-			s.timers = append(s.timers, t)
-			if s.timerOf == nil {
-				s.timerOf = make(map[string]*sceneTimer)
-			}
-			s.timerOf[o.ID] = t
+			s.addTimerObject(o)
 			return true
 		})
+	}
+}
+
+func makeSceneTimer(o *ObjectDoc) *sceneTimer {
+	if o == nil {
+		return nil
+	}
+	raw, ok := o.Components[TimerComponentName]
+	if !ok {
+		return nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	resolved, err := builtinTimerReg.Resolve(TimerComponentName, m)
+	if err != nil {
+		return nil
+	}
+	seconds := resolved["seconds"].(float64)
+	return &sceneTimer{
+		id:        o.ID,
+		seconds:   seconds,
+		oneShot:   resolved["oneShot"].(bool),
+		running:   resolved["autostart"].(bool),
+		remaining: seconds,
+	}
+}
+
+func (s *Signals) addTimerObject(o *ObjectDoc) {
+	t := makeSceneTimer(o)
+	if t == nil {
+		return
+	}
+	s.registerSceneTimer(t)
+}
+
+func (s *Signals) registerSceneTimer(t *sceneTimer) {
+	if t == nil {
+		return
+	}
+	s.timers = append(s.timers, t)
+	if s.timerOf == nil {
+		s.timerOf = make(map[string]*sceneTimer)
+	}
+	s.timerOf[t.id] = t
+}
+
+func (s *Signals) removeTimerObject(id string) {
+	t, ok := s.timerOf[id]
+	if !ok {
+		return
+	}
+	t.running = false
+	delete(s.timerOf, id)
+	for i, existing := range s.timers {
+		if existing == t {
+			copy(s.timers[i:], s.timers[i+1:])
+			s.timers[len(s.timers)-1] = nil
+			s.timers = s.timers[:len(s.timers)-1]
+			break
+		}
 	}
 }
 
