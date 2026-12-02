@@ -1225,6 +1225,11 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		GridMap:          mergePtr(m, st, ctx, fn("gridMap"), b.GridMap, o.GridMap, t.GridMap),
 		Terrain:          mergePtr(m, st, ctx, fn("terrain"), b.Terrain, o.Terrain, t.Terrain),
 		Occluder:         m.mergeOccluder(st, ctx, fn("occluder"), b.Occluder, o.Occluder, t.Occluder),
+		CastShadow:       mergePtr(m, st, ctx, fn("castShadow"), b.CastShadow, o.CastShadow, t.CastShadow),
+		Layers:           mergePtr(m, st, ctx, fn("layers"), b.Layers, o.Layers, t.Layers),
+		VisibilityRange:  m.mergeVisibilityRange(st, ctx, fn("visibilityRange"), b.VisibilityRange, o.VisibilityRange, t.VisibilityRange),
+		SkipOcclusion:    mergePtr(m, st, ctx, fn("skipOcclusion"), b.SkipOcclusion, o.SkipOcclusion, t.SkipOcclusion),
+		ExtraCullMargin:  mergePtr(m, st, ctx, fn("extraCullMargin"), b.ExtraCullMargin, o.ExtraCullMargin, t.ExtraCullMargin),
 		FlipX:            mergePtr(m, st, ctx, fn("flipX"), b.FlipX, o.FlipX, t.FlipX),
 		FlipY:            mergePtr(m, st, ctx, fn("flipY"), b.FlipY, o.FlipY, t.FlipY),
 		Alpha:            mergePtr(m, st, ctx, fn("alpha"), b.Alpha, o.Alpha, t.Alpha),
@@ -1557,17 +1562,61 @@ func (m *sceneMerger) mergeLight(st *sideTracker, ctx conflictCtx, prefix string
 		b = &LightDoc{Kind: ours.Kind}
 	}
 	return &LightDoc{
-		Kind:      ours.Kind,
-		Color:     mergeScalar(m, st, ctx, prefix+".color", b.Color, ours.Color, theirs.Color),
-		Intensity: mergePtr(m, st, ctx, prefix+".intensity", b.Intensity, ours.Intensity, theirs.Intensity),
-		Range:     mergeScalar(m, st, ctx, prefix+".range", b.Range, ours.Range, theirs.Range),
-		InnerCone: mergeScalar(m, st, ctx, prefix+".innerCone", b.InnerCone, ours.InnerCone, theirs.InnerCone),
-		OuterCone: mergePtr(m, st, ctx, prefix+".outerCone", b.OuterCone, ours.OuterCone, theirs.OuterCone),
-		Shadows:   mergeScalar(m, st, ctx, prefix+".shadows", b.Shadows, ours.Shadows, theirs.Shadows),
-		Bake:      mergeScalar(m, st, ctx, prefix+".bake", b.Bake, ours.Bake, theirs.Bake),
-		Shadow:    mergeScalar(m, st, ctx, prefix+".shadow", b.Shadow, ours.Shadow, theirs.Shadow),
-		Fade:      mergeScalar(m, st, ctx, prefix+".fade", b.Fade, ours.Fade, theirs.Fade),
-		Projector: mergeScalar(m, st, ctx, prefix+".projector", b.Projector, ours.Projector, theirs.Projector),
+		Kind:       ours.Kind,
+		Color:      mergeScalar(m, st, ctx, prefix+".color", b.Color, ours.Color, theirs.Color),
+		Intensity:  mergePtr(m, st, ctx, prefix+".intensity", b.Intensity, ours.Intensity, theirs.Intensity),
+		Range:      mergeScalar(m, st, ctx, prefix+".range", b.Range, ours.Range, theirs.Range),
+		InnerCone:  mergeScalar(m, st, ctx, prefix+".innerCone", b.InnerCone, ours.InnerCone, theirs.InnerCone),
+		OuterCone:  mergePtr(m, st, ctx, prefix+".outerCone", b.OuterCone, ours.OuterCone, theirs.OuterCone),
+		Shadows:    mergeScalar(m, st, ctx, prefix+".shadows", b.Shadows, ours.Shadows, theirs.Shadows),
+		LightMask:  mergeScalar(m, st, ctx, prefix+".lightMask", b.LightMask, ours.LightMask, theirs.LightMask),
+		ShadowMask: mergeScalar(m, st, ctx, prefix+".shadowMask", b.ShadowMask, ours.ShadowMask, theirs.ShadowMask),
+		Bake:       mergeScalar(m, st, ctx, prefix+".bake", b.Bake, ours.Bake, theirs.Bake),
+		Shadow:     mergeScalar(m, st, ctx, prefix+".shadow", b.Shadow, ours.Shadow, theirs.Shadow),
+		Fade:       mergeScalar(m, st, ctx, prefix+".fade", b.Fade, ours.Fade, theirs.Fade),
+		Projector:  mergeScalar(m, st, ctx, prefix+".projector", b.Projector, ours.Projector, theirs.Projector),
+	}
+}
+
+func (m *sceneMerger) mergeVisibilityRange(st *sideTracker, ctx conflictCtx, prefix string, base, ours, theirs *VisibilityRangeDoc) *VisibilityRangeDoc {
+	if visibilityRangeEqual(ours, theirs) {
+		if !visibilityRangeEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if visibilityRangeEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if visibilityRangeEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if ours == nil || theirs == nil {
+		st.mark(true, true)
+		m.addConflict(MergeConflict{
+			Layer:   ctx.layer,
+			Object:  ctx.object,
+			Target:  ctx.target,
+			Field:   prefix,
+			Message: "visibilityRange added/removed on one side and edited on the other",
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &VisibilityRangeDoc{}
+	}
+	return &VisibilityRangeDoc{
+		Begin:       mergeScalar(m, st, ctx, prefix+".begin", b.Begin, ours.Begin, theirs.Begin),
+		End:         mergeScalar(m, st, ctx, prefix+".end", b.End, ours.End, theirs.End),
+		BeginMargin: mergeScalar(m, st, ctx, prefix+".beginMargin", b.BeginMargin, ours.BeginMargin, theirs.BeginMargin),
+		EndMargin:   mergeScalar(m, st, ctx, prefix+".endMargin", b.EndMargin, ours.EndMargin, theirs.EndMargin),
+		Fade:        mergeScalar(m, st, ctx, prefix+".fade", b.Fade, ours.Fade, theirs.Fade),
 	}
 }
 
@@ -2380,6 +2429,11 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		GridMap:          mergeScalar(m, st, ctx, "gridMap", b.GridMap, o.GridMap, t.GridMap),
 		Terrain:          mergeScalar(m, st, ctx, "terrain", b.Terrain, o.Terrain, t.Terrain),
 		Occluder:         m.mergeOccluder(st, ctx, "occluder", b.Occluder, o.Occluder, t.Occluder),
+		CastShadow:       mergeScalar(m, st, ctx, "castShadow", b.CastShadow, o.CastShadow, t.CastShadow),
+		Layers:           mergeScalar(m, st, ctx, "layers", b.Layers, o.Layers, t.Layers),
+		VisibilityRange:  m.mergeVisibilityRange(st, ctx, "visibilityRange", b.VisibilityRange, o.VisibilityRange, t.VisibilityRange),
+		SkipOcclusion:    mergeScalar(m, st, ctx, "skipOcclusion", b.SkipOcclusion, o.SkipOcclusion, t.SkipOcclusion),
+		ExtraCullMargin:  mergeScalar(m, st, ctx, "extraCullMargin", b.ExtraCullMargin, o.ExtraCullMargin, t.ExtraCullMargin),
 		FlipX:            mergeScalar(m, st, ctx, "flipX", b.FlipX, o.FlipX, t.FlipX),
 		FlipY:            mergeScalar(m, st, ctx, "flipY", b.FlipY, o.FlipY, t.FlipY),
 		Alpha:            mergePtr(m, st, ctx, "alpha", b.Alpha, o.Alpha, t.Alpha),
@@ -2785,10 +2839,19 @@ func lightEqual(a, b *LightDoc) bool {
 		a.InnerCone == b.InnerCone &&
 		ptrEqual(a.OuterCone, b.OuterCone) &&
 		a.Shadows == b.Shadows &&
+		a.LightMask == b.LightMask &&
+		a.ShadowMask == b.ShadowMask &&
 		a.Bake == b.Bake &&
 		a.Shadow == b.Shadow &&
 		a.Fade == b.Fade &&
 		a.Projector == b.Projector
+}
+
+func visibilityRangeEqual(a, b *VisibilityRangeDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func camera3DEqual(a, b *Camera3DDoc) bool {
@@ -2952,6 +3015,11 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.GridMap, b.GridMap) &&
 		ptrEqual(a.Terrain, b.Terrain) &&
 		occluderEqual(a.Occluder, b.Occluder) &&
+		ptrEqual(a.CastShadow, b.CastShadow) &&
+		ptrEqual(a.Layers, b.Layers) &&
+		visibilityRangeEqual(a.VisibilityRange, b.VisibilityRange) &&
+		ptrEqual(a.SkipOcclusion, b.SkipOcclusion) &&
+		ptrEqual(a.ExtraCullMargin, b.ExtraCullMargin) &&
 		ptrEqual(a.FlipX, b.FlipX) &&
 		ptrEqual(a.FlipY, b.FlipY) &&
 		ptrEqual(a.Alpha, b.Alpha) &&
@@ -3010,6 +3078,11 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		a.GridMap == b.GridMap &&
 		a.Terrain == b.Terrain &&
 		occluderEqual(a.Occluder, b.Occluder) &&
+		a.CastShadow == b.CastShadow &&
+		a.Layers == b.Layers &&
+		visibilityRangeEqual(a.VisibilityRange, b.VisibilityRange) &&
+		a.SkipOcclusion == b.SkipOcclusion &&
+		a.ExtraCullMargin == b.ExtraCullMargin &&
 		a.FlipX == b.FlipX &&
 		a.FlipY == b.FlipY &&
 		ptrEqual(a.Alpha, b.Alpha) &&
@@ -3176,6 +3249,11 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		GridMap:          clonePtr(o.GridMap),
 		Terrain:          clonePtr(o.Terrain),
 		Occluder:         cloneOccluder(o.Occluder),
+		CastShadow:       clonePtr(o.CastShadow),
+		Layers:           clonePtr(o.Layers),
+		VisibilityRange:  o.VisibilityRange.Clone(),
+		SkipOcclusion:    clonePtr(o.SkipOcclusion),
+		ExtraCullMargin:  clonePtr(o.ExtraCullMargin),
 		FlipX:            clonePtr(o.FlipX),
 		FlipY:            clonePtr(o.FlipY),
 		Alpha:            clonePtr(o.Alpha),
@@ -3236,6 +3314,7 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 	cp.VisibilityLayers = slices.Clone(o.VisibilityLayers)
 	cp.Sprite = cloneSprite(o.Sprite)
 	cp.Occluder = cloneOccluder(o.Occluder)
+	cp.VisibilityRange = o.VisibilityRange.Clone()
 	cp.Particles = cloneParticles(o.Particles)
 	cp.Light = o.Light.Clone()
 	cp.Camera = o.Camera.Clone()

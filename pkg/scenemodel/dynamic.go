@@ -148,6 +148,7 @@ type sharedMaterial struct {
 type partRecord struct {
 	drawable  *Drawable
 	part      *Part
+	objIdx    uint64
 	meshSlot  uint32
 	matSlot   uint32
 	lodSlots  []uint32
@@ -397,6 +398,7 @@ func (r *Renderer) registerBuilt(b *Built, isBase, allowAsync bool) (uint32, uin
 			return rollback(fmt.Errorf("scenemodel: object %q drawable %d has a nil node", d.Object, di))
 		}
 		drawableCount++
+		objIdx := r.internObjectName(d.Object)
 		for pi := range d.Parts {
 			p := &d.Parts[pi]
 			if !p.meshKey.valid && b.Meshes > 0 && int(p.MeshID) >= b.Meshes {
@@ -458,7 +460,7 @@ func (r *Renderer) registerBuilt(b *Built, isBase, allowAsync bool) (uint32, uin
 				}
 			}
 
-			u := drawUniform(d, p)
+			u := drawUniform(d, p, d.Node.Layer, 1)
 			drawBuf, err := r.dev.CreateBuffer(nil, gpu.BufferDesc{
 				Label:    fmt.Sprintf("%s.draw.%d.%d.%d", r.label, slot, di, pi),
 				Size:     render3d.PBRDrawUniformSize,
@@ -517,6 +519,7 @@ func (r *Renderer) registerBuilt(b *Built, isBase, allowAsync bool) (uint32, uin
 			r.handles[slot].parts = append(r.handles[slot].parts, partRecord{
 				drawable:  d,
 				part:      p,
+				objIdx:    objIdx,
 				meshSlot:  meshSlot,
 				matSlot:   matSlot,
 				lodSlots:  lodSlots,

@@ -40,26 +40,39 @@ func (b BlendMode) String() string {
 
 // DrawItem describes a single renderable 3D object submitted to [Queue.Build].
 type DrawItem struct {
-	ID          uint64
-	MeshID      uint32
-	MaterialID  uint32
-	PipelineID  uint32
-	Blend       BlendMode
-	Transform   math3d.Mat4
-	WorldBounds math3d.AABB
-	Triangles   uint32
-	Vertices    uint32
-	LODs        []LODLevel // optional; ordered from finest (index 0) to coarsest
+	ID              uint64
+	MeshID          uint32
+	MaterialID      uint32
+	PipelineID      uint32
+	Blend           BlendMode
+	Shadow          ShadowMode      // shadow casting mode; zero value is ShadowOn (#1370)
+	Layer           uint32          // render layer bitmask; zero defaults to scene3d.LayerDefault (#1370)
+	Transform       math3d.Mat4
+	WorldBounds     math3d.AABB
+	ExtraCullMargin float32         // expands WorldBounds on all axes for frustum & occlusion culling (#1370)
+	SkipOcclusion   bool            // skips OcclusionBuffer.TestAABB when true (#1370)
+	Visibility      VisibilityRange // optional distance culling & screen-door fade (#1370)
+	Triangles       uint32
+	Vertices        uint32
+	LODs            []LODLevel // optional; ordered from finest (index 0) to coarsest
 }
 
-// ResolvedDraw is a visible draw item after frustum culling and LOD selection.
+// EffectiveLayer returns d.Layer, defaulting zero to [scene3d.LayerDefault].
+func (d DrawItem) EffectiveLayer() uint32 {
+	return EffectiveLayer(d.Layer)
+}
+
+// ResolvedDraw is a visible draw item after frustum culling, range evaluation, and LOD selection.
 type ResolvedDraw struct {
 	ID         uint64
 	MeshID     uint32
 	MaterialID uint32
 	PipelineID uint32
 	Blend      BlendMode
-	LODIndex   int // selected index into DrawItem.LODs, or -1 if LODs is empty
+	Shadow     ShadowMode
+	Layer      uint32  // effective render layer bitmask (never zero)
+	Fade       float32 // screen-door visibility fade factor in (0, 1]; 1 when not fading
+	LODIndex   int     // selected index into DrawItem.LODs, or -1 if LODs is empty
 	Transform  math3d.Mat4
 	DistanceSq float32
 	// SortDepth is the center's clip-space depth after perspective divide:
@@ -116,22 +129,97 @@ type Queue struct {
 	// WorldBounds fail [OcclusionBuffer.TestAABB] and records them in
 	// [RenderStats.Occluded].
 	Occluder *OcclusionBuffer
+	// LayerMask filters submitted items by [DrawItem.Layer] in [Queue.Build]
+	// and [Queue.BuildWithOcclusion]. Zero defaults to all layers ([scene3d.LayerAll]).
+	LayerMask uint32
 	// TextureBytes and BufferBytes are optional resident GPU memory totals
 	// copied into RenderPlan.Stats for budget checking.
 	TextureBytes uint64
 	BufferBytes  uint64
 
-	opaque      []ResolvedDraw
-	transparent []ResolvedDraw
-	batches     []InstanceBatch
-	transforms  []math3d.Mat4
-	prevLOD     map[uint64]int
-	lodSeen     map[uint64]struct{}
+	opaque           []ResolvedDraw
+	transparent      []ResolvedDraw
+	shadowCasters    []ResolvedDraw
+	batches          []InstanceBatch
+	transforms       []math3d.Mat4
+	prevLOD          map[uint64]int
+	lodSeen          map[uint64]struct{}
+	prevRangeVisible map[uint64]bool
+	rangeSeen        map[uint64]struct{}
+	visibleIDs       map[uint64]struct{}
 }
 
 // ResetLODHistory clears cached per-ID LOD indices used for hysteresis.
 func (q *Queue) ResetLODHistory() {
 	clear(q.prevLOD)
+}
+
+// ResetVisibilityHistory clears cached per-ID visibility-range hysteresis and
+// last-frame [Queue.Visible] state.
+func (q *Queue) ResetVisibilityHistory() {
+	clear(q.prevRangeVisible)
+	clear(q.visibleIDs)
+}
+
+// Visible reports whether the non-zero DrawItem ID passed culling (layer,
+// shadow mode, frustum, occlusion, and visibility range) on the most recent
+// [Queue.Build] or [Queue.BuildWithOcclusion] call (#1370).
+func (q *Queue) Visible(id uint64) bool {
+	if q == nil || id == 0 || q.visibleIDs == nil {
+		return false
+	}
+	_, ok := q.visibleIDs[id]
+	return ok
+}
+
+// BuildShadowCasters filters items for a shadow pass with light frustum
+// lightViewProj and caster layer mask shadowMask (0 meaning all layers),
+// skipping [ShadowOff] items and layers excluded by shadowMask, and returns
+// the visible casters in reusable internal storage (0 steady-state allocs).
+func (q *Queue) BuildShadowCasters(lightViewProj math3d.Mat4, shadowMask uint32, items []DrawItem) []ResolvedDraw {
+	q.shadowCasters = q.shadowCasters[:0]
+	frustum := math3d.FrustumFromMat4NO(lightViewProj)
+	effMask := EffectiveLightMask(shadowMask)
+	for i := range items {
+		item := &items[i]
+		if !item.Shadow.CastsShadow() {
+			continue
+		}
+		layer := item.EffectiveLayer()
+		if layer&effMask == 0 {
+			continue
+		}
+		bounds := expandedCullBounds(item.WorldBounds, item.ExtraCullMargin)
+		if !frustum.IntersectsAABB(bounds) {
+			continue
+		}
+		q.shadowCasters = append(q.shadowCasters, ResolvedDraw{
+			ID:         item.ID,
+			MeshID:     item.MeshID,
+			MaterialID: item.MaterialID,
+			PipelineID: item.PipelineID,
+			Blend:      item.Blend,
+			Shadow:     item.Shadow,
+			Layer:      layer,
+			Fade:       1,
+			LODIndex:   -1,
+			Transform:  item.Transform,
+			Triangles:  item.Triangles,
+			Vertices:   item.Vertices,
+		})
+	}
+	return q.shadowCasters
+}
+
+func expandedCullBounds(b math3d.AABB, extraMargin float32) math3d.AABB {
+	if b.Empty() || !finite(extraMargin) || extraMargin <= 0 {
+		return b
+	}
+	pad := math3d.Vec3{X: extraMargin, Y: extraMargin, Z: extraMargin}
+	return math3d.AABB{
+		Min: b.Min.Sub(pad),
+		Max: b.Max.Add(pad),
+	}
 }
 
 // Build culls items against the frustum of viewProj (and against [Queue.Occluder]
@@ -154,11 +242,18 @@ func (q *Queue) BuildWithOcclusion(viewProj math3d.Mat4, camPos math3d.Vec3, ite
 	if q.lodSeen != nil {
 		clear(q.lodSeen)
 	}
+	if q.rangeSeen != nil {
+		clear(q.rangeSeen)
+	}
+	if q.visibleIDs != nil {
+		clear(q.visibleIDs)
+	}
 
 	// Always use the [-1, 1] extraction: it is correct for NO projections and
 	// conservative for ZO ones, while the [0, 1] extraction silently culls the
 	// near half of an NO projection (#546).
 	frustum := math3d.FrustumFromMat4NO(viewProj)
+	layerMask := EffectiveLightMask(q.LayerMask)
 
 	texBytes := q.TextureBytes
 	bufBytes := q.BufferBytes
@@ -173,11 +268,22 @@ func (q *Queue) BuildWithOcclusion(viewProj math3d.Mat4, camPos math3d.Vec3, ite
 
 	for i := range items {
 		item := &items[i]
-		if !frustum.IntersectsAABB(item.WorldBounds) {
+		if !item.Shadow.DrawsMain() {
 			stats.CulledItems++
 			continue
 		}
-		if occluder != nil && !occluder.TestAABB(item.WorldBounds, viewProj) {
+		layer := item.EffectiveLayer()
+		if layer&layerMask == 0 {
+			stats.CulledItems++
+			continue
+		}
+
+		cullBounds := expandedCullBounds(item.WorldBounds, item.ExtraCullMargin)
+		if !frustum.IntersectsAABB(cullBounds) {
+			stats.CulledItems++
+			continue
+		}
+		if occluder != nil && !item.SkipOcclusion && !occluder.TestAABB(cullBounds, viewProj) {
 			stats.CulledItems++
 			stats.Occluded++
 			continue
@@ -185,13 +291,42 @@ func (q *Queue) BuildWithOcclusion(viewProj math3d.Mat4, camPos math3d.Vec3, ite
 
 		center := item.WorldBounds.Center()
 		distSq := center.DistSq(camPos)
+		dist := float32(-1)
+
+		fade := float32(1)
+		if item.Visibility.Active() {
+			dist = float32(math.Sqrt(float64(distSq)))
+			wasVisible := false
+			trackHysteresis := item.ID != 0 && item.Visibility.Fade == VisibilityFadeDisabled && (item.Visibility.BeginMargin > 0 || item.Visibility.EndMargin > 0)
+			if trackHysteresis && q.prevRangeVisible != nil {
+				wasVisible = q.prevRangeVisible[item.ID]
+			}
+			visOK, f := item.Visibility.Evaluate(dist, wasVisible)
+			if trackHysteresis {
+				if q.prevRangeVisible == nil {
+					q.prevRangeVisible = make(map[uint64]bool)
+				}
+				if q.rangeSeen == nil {
+					q.rangeSeen = make(map[uint64]struct{})
+				}
+				q.prevRangeVisible[item.ID] = visOK
+				q.rangeSeen[item.ID] = struct{}{}
+			}
+			if !visOK {
+				stats.CulledItems++
+				continue
+			}
+			fade = f
+		}
 
 		meshID := item.MeshID
 		tris := item.Triangles
 		verts := item.Vertices
 		lodIdx := -1
 		if len(item.LODs) > 0 {
-			dist := float32(math.Sqrt(float64(distSq)))
+			if dist < 0 {
+				dist = float32(math.Sqrt(float64(distSq)))
+			}
 			screenRatio := ProjectScreenRatio(item.WorldBounds, viewProj)
 			prev := -1
 			if q.LODHysteresis > 0 && item.ID != 0 && q.prevLOD != nil {
@@ -236,12 +371,22 @@ func (q *Queue) BuildWithOcclusion(viewProj math3d.Mat4, camPos math3d.Vec3, ite
 			MaterialID: item.MaterialID,
 			PipelineID: item.PipelineID,
 			Blend:      item.Blend,
+			Shadow:     item.Shadow,
+			Layer:      layer,
+			Fade:       fade,
 			LODIndex:   lodIdx,
 			Transform:  item.Transform,
 			DistanceSq: distSq,
 			SortDepth:  sortDepth,
 			Triangles:  tris,
 			Vertices:   verts,
+		}
+
+		if item.ID != 0 {
+			if q.visibleIDs == nil {
+				q.visibleIDs = make(map[uint64]struct{})
+			}
+			q.visibleIDs[item.ID] = struct{}{}
 		}
 
 		stats.Triangles += uint64(tris)
@@ -297,6 +442,11 @@ func (q *Queue) BuildWithOcclusion(viewProj math3d.Mat4, camPos math3d.Vec3, ite
 			delete(q.prevLOD, id)
 		}
 	}
+	for id := range q.prevRangeVisible {
+		if _, ok := q.rangeSeen[id]; !ok {
+			delete(q.prevRangeVisible, id)
+		}
+	}
 
 	stats.OpaqueDraws = len(q.opaque)
 	stats.TransparentDraws = len(q.transparent)
@@ -346,7 +496,9 @@ func canInstanceTogether(a, b ResolvedDraw) bool {
 	return a.PipelineID == b.PipelineID &&
 		a.MaterialID == b.MaterialID &&
 		a.MeshID == b.MeshID &&
-		a.Blend == b.Blend
+		a.Blend == b.Blend &&
+		a.Layer == b.Layer &&
+		a.Fade == b.Fade
 }
 
 func cmpOpaque(a, b ResolvedDraw) int {

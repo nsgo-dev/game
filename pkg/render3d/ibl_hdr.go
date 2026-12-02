@@ -89,6 +89,12 @@ fn fs_main(in: MaterialVertexOut, @builtin(front_facing) front_facing: bool) -> 
 	if (material.flags.x > 0.5 && material.flags.x < 1.5 && base_color.a < material.params.w) {
 		discard;
 	}
+	if (material.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(material.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= mat_visibility_dither(in.clip_pos.xy)) {
+			discard;
+		}
+	}
 
 	var geom_n = normalize(in.world_normal);
 	if (material.flags.y > 0.5 && !front_facing) {

@@ -1,0 +1,473 @@
+package render3d
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+
+	"github.com/nsgo-dev/game/pkg/scene3d"
+)
+
+// ErrInvalidVisibilityRange is wrapped by errors returned from [VisibilityRange.Validate].
+var ErrInvalidVisibilityRange = errors.New("render3d: invalid visibility range")
+
+// ShadowMode controls whether a [DrawItem] casts shadows and whether it is
+// rendered in the main color pass (#1370).
+type ShadowMode uint8
+
+const (
+	// ShadowOn draws the object in the main pass and casts shadows (the zero default).
+	ShadowOn ShadowMode = iota
+	// ShadowOff draws the object in the main pass and excludes it from shadow passes.
+	ShadowOff
+	// ShadowDoubleSided draws the object in the main pass and renders both faces
+	// (no face culling) in shadow passes.
+	ShadowDoubleSided
+	// ShadowOnly skips the object in the main pass and renders it only in shadow passes.
+	ShadowOnly
+)
+
+// String returns a human-readable shadow mode name.
+func (m ShadowMode) String() string {
+	switch m {
+	case ShadowOn:
+		return "on"
+	case ShadowOff:
+		return "off"
+	case ShadowDoubleSided:
+		return "double_sided"
+	case ShadowOnly:
+		return "only"
+	default:
+		return "unknown"
+	}
+}
+
+// CastsShadow reports whether an item with mode m is submitted to shadow passes.
+func (m ShadowMode) CastsShadow() bool {
+	return m == ShadowOn || m == ShadowDoubleSided || m == ShadowOnly
+}
+
+// DrawsMain reports whether an item with mode m is drawn in the main color pass.
+func (m ShadowMode) DrawsMain() bool {
+	return m != ShadowOnly
+}
+
+// DoubleSided reports whether an item with mode m disables face culling in shadow passes.
+func (m ShadowMode) DoubleSided() bool {
+	return m == ShadowDoubleSided
+}
+
+// VisibilityFadeMode selects how [VisibilityRange] transitions an object across
+// its Begin and End distance boundaries (#1370).
+type VisibilityFadeMode uint8
+
+const (
+	// VisibilityFadeDisabled hard-culls at Begin and End using BeginMargin and
+	// EndMargin as hysteresis deadbands when DrawItem.ID != 0 (the zero default).
+	VisibilityFadeDisabled VisibilityFadeMode = iota
+	// VisibilityFadeSelf fades the object smoothly via screen-door dithering across
+	// [Begin, Begin+BeginMargin] and [End-EndMargin, End].
+	VisibilityFadeSelf
+	// VisibilityFadeDependencies fades the object smoothly across the same bands as
+	// VisibilityFadeSelf, intended for HLOD parent/child handoffs.
+	VisibilityFadeDependencies
+)
+
+// String returns a human-readable visibility fade mode name.
+func (m VisibilityFadeMode) String() string {
+	switch m {
+	case VisibilityFadeDisabled:
+		return "disabled"
+	case VisibilityFadeSelf:
+		return "self"
+	case VisibilityFadeDependencies:
+		return "dependencies"
+	default:
+		return "unknown"
+	}
+}
+
+func validVisibilityFadeMode(m VisibilityFadeMode) bool {
+	return m == VisibilityFadeDisabled || m == VisibilityFadeSelf || m == VisibilityFadeDependencies
+}
+
+// VisibilityRange configures distance-based culling and optional screen-door
+// dithered fading for a [DrawItem] (#1370).
+//
+// The zero value imposes no distance restrictions (always visible with fade 1).
+// When Begin > 0, objects closer than Begin are culled; when End > 0, objects
+// farther than End are culled.
+//
+// When Fade is [VisibilityFadeDisabled], BeginMargin and EndMargin act as
+// hysteresis deadbands for items with a non-zero [DrawItem.ID]: an already
+// visible item stays visible down to Begin-BeginMargin and up to End+EndMargin,
+// preventing popping at distance thresholds.
+//
+// When Fade is [VisibilityFadeSelf] or [VisibilityFadeDependencies], the item
+// smoothly ramps its screen-door dither fade factor from 0 to 1 over
+// [Begin, Begin+BeginMargin] and from 1 to 0 over [End-EndMargin, End], keeping
+// opaque sorting and depth writes intact.
+type VisibilityRange struct {
+	Begin       float32
+	End         float32
+	BeginMargin float32
+	EndMargin   float32
+	Fade        VisibilityFadeMode
+}
+
+// Active reports whether r restricts visibility by camera distance.
+func (r VisibilityRange) Active() bool {
+	return r.Begin != 0 || r.End != 0 || !finite(r.Begin) || !finite(r.End) || !finite(r.BeginMargin) || !finite(r.EndMargin)
+}
+
+// Validate checks that every distance and margin is finite and non-negative,
+// that End (when positive) is at least Begin, and that Fade is a recognized mode.
+// Every error wraps [ErrInvalidVisibilityRange].
+func (r VisibilityRange) Validate() error {
+	if !finite(r.Begin) || r.Begin < 0 {
+		return fmt.Errorf("%w: Begin %v must be finite and non-negative", ErrInvalidVisibilityRange, r.Begin)
+	}
+	if !finite(r.End) || r.End < 0 {
+		return fmt.Errorf("%w: End %v must be finite and non-negative", ErrInvalidVisibilityRange, r.End)
+	}
+	if !finite(r.BeginMargin) || r.BeginMargin < 0 {
+		return fmt.Errorf("%w: BeginMargin %v must be finite and non-negative", ErrInvalidVisibilityRange, r.BeginMargin)
+	}
+	if !finite(r.EndMargin) || r.EndMargin < 0 {
+		return fmt.Errorf("%w: EndMargin %v must be finite and non-negative", ErrInvalidVisibilityRange, r.EndMargin)
+	}
+	if r.End > 0 && r.End < r.Begin {
+		return fmt.Errorf("%w: End %v must be >= Begin %v", ErrInvalidVisibilityRange, r.End, r.Begin)
+	}
+	if !validVisibilityFadeMode(r.Fade) {
+		return fmt.Errorf("%w: unknown Fade mode %d", ErrInvalidVisibilityRange, r.Fade)
+	}
+	return nil
+}
+
+// Evaluate tests camera distance dist against r and returns whether the object
+// is visible along with its screen-door fade factor in (0, 1] (or 0 when culled).
+//
+// Non-finite distances or non-finite/inverted bounds safely cull (false, 0).
+// Negative distances are clamped to 0; negative fields are clamped to 0.
+func (r VisibilityRange) Evaluate(dist float32, wasVisible bool) (visible bool, fade float32) {
+	if !finite(dist) || !finite(r.Begin) || !finite(r.End) || !finite(r.BeginMargin) || !finite(r.EndMargin) {
+		return false, 0
+	}
+	if dist < 0 {
+		dist = 0
+	}
+	begin := max(r.Begin, 0)
+	end := max(r.End, 0)
+	beginMargin := max(r.BeginMargin, 0)
+	endMargin := max(r.EndMargin, 0)
+
+	if begin == 0 && end == 0 {
+		return true, 1
+	}
+	if end > 0 && end < begin {
+		return false, 0
+	}
+
+	if r.Fade == VisibilityFadeSelf || r.Fade == VisibilityFadeDependencies {
+		nearFade := float32(1)
+		if begin > 0 {
+			if beginMargin > 0 {
+				if dist <= begin {
+					return false, 0
+				}
+				if dist < begin+beginMargin {
+					nearFade = (dist - begin) / beginMargin
+				}
+			} else if dist < begin {
+				return false, 0
+			}
+		}
+		farFade := float32(1)
+		if end > 0 {
+			if endMargin > 0 {
+				if dist >= end {
+					return false, 0
+				}
+				if dist > end-endMargin {
+					farFade = (end - dist) / endMargin
+				}
+			} else if dist > end {
+				return false, 0
+			}
+		}
+		f := clamp01(min(nearFade, farFade))
+		if f <= 0 {
+			return false, 0
+		}
+		return true, f
+	}
+
+	// Hard cull with optional Schmitt-trigger hysteresis deadband.
+	effBegin := begin
+	effEnd := end
+	if wasVisible {
+		if effBegin > 0 && beginMargin > 0 {
+			effBegin = max(effBegin-beginMargin, 0)
+		}
+		if effEnd > 0 && endMargin > 0 {
+			effEnd += endMargin
+		}
+	}
+	if effBegin > 0 && dist < effBegin {
+		return false, 0
+	}
+	if effEnd > 0 && dist > effEnd {
+		return false, 0
+	}
+	return true, 1
+}
+
+// EffectiveLayer returns layer, defaulting zero to [scene3d.LayerDefault] (1).
+func EffectiveLayer(layer uint32) uint32 {
+	if layer == 0 {
+		return scene3d.LayerDefault
+	}
+	return layer
+}
+
+// EffectiveLightMask returns mask, defaulting zero to [scene3d.LayerAll] so
+// struct literals illuminate or shadow every layer unless restricted.
+func EffectiveLightMask(mask uint32) uint32 {
+	if mask == 0 {
+		return scene3d.LayerAll
+	}
+	return mask
+}
+
+// LightMatchesLayer reports whether a light with cull mask lightMask (0 meaning
+// [scene3d.LayerAll]) illuminates an object on layer (0 meaning [scene3d.LayerDefault]).
+func LightMatchesLayer(lightMask, layer uint32) bool {
+	return EffectiveLightMask(lightMask)&EffectiveLayer(layer) != 0
+}
+
+// ShouldCastShadow reports whether item should be rendered into a shadow map
+// whose light has caster mask shadowMask (0 meaning [scene3d.LayerAll]).
+func ShouldCastShadow(item DrawItem, shadowMask uint32) bool {
+	if !item.Shadow.CastsShadow() {
+		return false
+	}
+	return LightMatchesLayer(shadowMask, item.Layer)
+}
+
+// bayer4x4 holds the 4x4 ordered Bayer matrix values in [0, 15], matching
+// visibility_dither_threshold in [LightWGSL], [MaterialBindingsWGSL] and
+// [ExtendedMaterialBindingsWGSL].
+var bayer4x4 = [4][4]float32{
+	{0, 8, 2, 10},
+	{12, 4, 14, 6},
+	{3, 11, 1, 9},
+	{15, 7, 13, 5},
+}
+
+// VisibilityDitherThreshold returns the 4x4 ordered Bayer screen-door dither
+// threshold in (0, 1) for integer pixel coordinates (x, y), matching the WGSL
+// shaders byte-for-byte. Negative coordinates are clamped to 0.
+func VisibilityDitherThreshold(x, y int) float32 {
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	return (bayer4x4[y&3][x&3] + 0.5) / 16.0
+}
+
+// VisibilityDitherKeep reports whether a fragment at pixel (x, y) survives
+// screen-door dithering for fade factor fade in [0, 1] (0 or >= 1 in a uniform
+// default means fully visible; pass explicit fade values from [VisibilityRange.Evaluate]).
+func VisibilityDitherKeep(fade float32, x, y int) bool {
+	if !finite(fade) || fade <= 0 {
+		return false
+	}
+	if fade >= 1 {
+		return true
+	}
+	return fade > VisibilityDitherThreshold(x, y)
+}
+
+// encodeDissolveU16 encodes a visibility fade factor into the uint32 dissolve
+// lane written to PBRDrawUniform / MaterialUniforms (0 = fully visible, no
+// dither; 65535 = fully discarded). Zero and values >= 1 encode as 0 so
+// zero-initialized uniforms always render fully opaque.
+func encodeDissolveU16(fade float32) uint32 {
+	if !finite(fade) || fade <= 0 || fade >= 1 {
+		return 0
+	}
+	d := math.Round(float64(1-fade) * 65535.0)
+	if d <= 0 {
+		return 0
+	}
+	if d >= 65535 {
+		return 65535
+	}
+	return uint32(d)
+}
+
+// VisibilityTracker diffs per-frame visible object ID sets produced by
+// [Queue.Build] (or custom visibility sources) and reports which non-zero IDs
+// entered or exited the view without allocating in steady state (#1370).
+//
+// Entered and Exited slices are sorted ascending for deterministic order across
+// runs and alias internal storage valid until the next Update call.
+// [VisibilityTracker.Dispatch] snapshots the diff before invoking callbacks so
+// re-entrant mutations inside onEnter or onExit cannot corrupt iteration.
+type VisibilityTracker struct {
+	prev    map[uint64]struct{}
+	curr    map[uint64]struct{}
+	entered []uint64
+	exited  []uint64
+
+	dispatchEntered []uint64
+	dispatchExited  []uint64
+	dispatching     bool
+}
+
+// UpdatePlan diffs the visible non-zero draw IDs in plan (both Opaque and
+// Transparent draws) against the previous frame.
+func (t *VisibilityTracker) UpdatePlan(plan RenderPlan) {
+	if t == nil {
+		return
+	}
+	t.beginUpdate()
+	for i := range plan.Opaque {
+		t.markVisible(plan.Opaque[i].ID)
+	}
+	for i := range plan.Transparent {
+		t.markVisible(plan.Transparent[i].ID)
+	}
+	t.endUpdate()
+}
+
+// UpdateIDs diffs the non-zero IDs in visibleIDs against the previous frame.
+// Duplicate IDs in visibleIDs are deduplicated without extra allocations.
+func (t *VisibilityTracker) UpdateIDs(visibleIDs []uint64) {
+	if t == nil {
+		return
+	}
+	t.beginUpdate()
+	for _, id := range visibleIDs {
+		t.markVisible(id)
+	}
+	t.endUpdate()
+}
+
+func (t *VisibilityTracker) beginUpdate() {
+	if t.prev == nil {
+		t.prev = make(map[uint64]struct{})
+	}
+	if t.curr == nil {
+		t.curr = make(map[uint64]struct{})
+	} else {
+		clear(t.curr)
+	}
+	t.entered = t.entered[:0]
+	t.exited = t.exited[:0]
+}
+
+func (t *VisibilityTracker) markVisible(id uint64) {
+	if id == 0 {
+		return
+	}
+	if _, dup := t.curr[id]; dup {
+		return
+	}
+	t.curr[id] = struct{}{}
+	if _, was := t.prev[id]; !was {
+		t.entered = append(t.entered, id)
+	}
+}
+
+func (t *VisibilityTracker) endUpdate() {
+	for id := range t.prev {
+		if _, now := t.curr[id]; !now {
+			t.exited = append(t.exited, id)
+		}
+	}
+	slices.Sort(t.entered)
+	slices.Sort(t.exited)
+	t.prev, t.curr = t.curr, t.prev
+}
+
+// Entered returns the sorted slice of IDs that became visible on the most
+// recent Update call. The slice aliases internal storage and remains valid
+// until the next Update or Reset call.
+func (t *VisibilityTracker) Entered() []uint64 {
+	if t == nil {
+		return nil
+	}
+	return t.entered
+}
+
+// Exited returns the sorted slice of IDs that stopped being visible on the
+// most recent Update call. The slice aliases internal storage and remains valid
+// until the next Update or Reset call.
+func (t *VisibilityTracker) Exited() []uint64 {
+	if t == nil {
+		return nil
+	}
+	return t.exited
+}
+
+// Visible reports whether id was visible on the most recent Update call.
+func (t *VisibilityTracker) Visible(id uint64) bool {
+	if t == nil || id == 0 || t.prev == nil {
+		return false
+	}
+	_, ok := t.prev[id]
+	return ok
+}
+
+// VisibleCount returns the number of distinct IDs currently visible.
+func (t *VisibilityTracker) VisibleCount() int {
+	if t == nil {
+		return 0
+	}
+	return len(t.prev)
+}
+
+// Reset clears all tracked visibility state while retaining internal storage
+// for zero-allocation reuse.
+func (t *VisibilityTracker) Reset() {
+	if t == nil {
+		return
+	}
+	clear(t.prev)
+	clear(t.curr)
+	t.entered = t.entered[:0]
+	t.exited = t.exited[:0]
+}
+
+// Dispatch invokes onEnter for each entered ID and onExit for each exited ID
+// from the most recent Update call in deterministic ascending order.
+//
+// Dispatch snapshots the diff slices before firing callbacks so re-entrant
+// calls to UpdatePlan, UpdateIDs, or Reset inside a callback never corrupt the
+// active iteration, and ignores nested re-entrant Dispatch calls to prevent
+// accidental infinite recursion. Steady-state calls allocate zero bytes.
+func (t *VisibilityTracker) Dispatch(onEnter, onExit func(id uint64)) {
+	if t == nil || t.dispatching || (onEnter == nil && onExit == nil) {
+		return
+	}
+	t.dispatching = true
+	defer func() { t.dispatching = false }()
+	t.dispatchEntered = append(t.dispatchEntered[:0], t.entered...)
+	t.dispatchExited = append(t.dispatchExited[:0], t.exited...)
+	if onEnter != nil {
+		for _, id := range t.dispatchEntered {
+			onEnter(id)
+		}
+	}
+	if onExit != nil {
+		for _, id := range t.dispatchExited {
+			onExit(id)
+		}
+	}
+}

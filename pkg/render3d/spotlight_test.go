@@ -138,8 +138,8 @@ func TestSpotConeAttenuation(t *testing.T) {
 }
 
 func TestSpotLightUniformLayout(t *testing.T) {
-	if render3d.LightUniformSize != 1056 {
-		t.Fatalf("LightUniformSize = %d, want 1056", render3d.LightUniformSize)
+	if render3d.LightUniformSize != 1168 {
+		t.Fatalf("LightUniformSize = %d, want 1168", render3d.LightUniformSize)
 	}
 	spot := render3d.SpotLight{
 		Position:       math3d.Vec3{X: 1, Y: 2, Z: 3},
@@ -181,10 +181,18 @@ func TestSpotLightUniformLayout(t *testing.T) {
 			t.Errorf("spot[0] float %d at offset %d = %v, want %v", i, base+4*i, got, w)
 		}
 	}
-	for off := base + 48; off < render3d.LightUniformSize; off += 4 {
+	const spotEnd = base + render3d.MaxSpotLights*48
+	for off := base + 48; off < spotEnd; off += 4 {
 		if u32(off) != 0 {
 			t.Fatalf("unused spot slot at offset %d = %x, want 0", off, u32(off))
 		}
+	}
+	// Light masks follow the spot table: point_masks[0] and spot_masks[0] default to 0xFFFFFFFF.
+	if got := u32(spotEnd + 16); got != 0xFFFFFFFF {
+		t.Errorf("point_masks[0] = %#x, want 0xffffffff", got)
+	}
+	if got := u32(spotEnd + 16 + 64); got != 0xFFFFFFFF {
+		t.Errorf("spot_masks[0] = %#x, want 0xffffffff", got)
 	}
 
 	appended := rig.AppendUniformData(nil)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -27,13 +28,13 @@ const (
 	// MaxPointLights is the maximum number of point lights a [LightRig] encodes into the GPU uniform block.
 	MaxPointLights = 16
 
-	// LightUniformSize is the byte size of the light uniform block that [LightRig.AppendUniformData] and [LightUniforms.Encode] write and [LightWGSL] declares: ambient (16) + counts (16) + MaxDirectionalLights*32 + MaxPointLights*32 + [MaxSpotLights]*48 = 1056 bytes.
-	LightUniformSize = 16 + 16 + MaxDirectionalLights*32 + MaxPointLights*32 + MaxSpotLights*48
+	// LightUniformSize is the byte size of the light uniform block that [LightRig.AppendUniformData] and [LightUniforms.Encode] write and [LightWGSL] declares: ambient (16) + counts (16) + MaxDirectionalLights*32 + MaxPointLights*32 + [MaxSpotLights]*48 + dir_masks (16) + point_masks (64) + spot_masks (32) = 1168 bytes.
+	LightUniformSize = 16 + 16 + MaxDirectionalLights*32 + MaxPointLights*32 + MaxSpotLights*48 + 16 + 64 + 32
 
 	// PBRDrawUniformSize is the byte size of the per-draw PBR uniform block that [PBRDrawUniform.Encode]
 	// writes and [LitPBRWGSL] declares: model (64) + normal_matrix (64) + base_color (16) +
-	// pbr_params (16) + emissive (16) = 176 bytes.
-	PBRDrawUniformSize = 64 + 64 + 16 + 16 + 16
+	// pbr_params (16) + emissive (16) + visibility (16) = 192 bytes.
+	PBRDrawUniformSize = 64 + 64 + 16 + 16 + 16 + 16
 
 	minPerceptualRoughness = 0.045
 	dielectricF0           = 0.04
@@ -86,9 +87,53 @@ struct LightRigUniform {
 	directional: array<DirectionalLightUniform, 4>,
 	point: array<PointLightUniform, 16>,
 	spot: array<SpotLightUniform, 8>,
+	dir_masks: vec4<u32>,
+	point_masks: array<vec4<u32>, 4>,
+	spot_masks: array<vec4<u32>, 2>,
 }
 
 @group(1) @binding(0) var<uniform> lights: LightRigUniform;
+
+fn light_mask_u32(v: vec4<u32>, lane: u32) -> u32 {
+	if (lane == 0u) { return v.x; }
+	if (lane == 1u) { return v.y; }
+	if (lane == 2u) { return v.z; }
+	return v.w;
+}
+
+fn light_mask_matches(light_mask: u32, draw_layer: u32) -> bool {
+	var eff_layer = draw_layer;
+	if (eff_layer == 0u) {
+		eff_layer = 1u;
+	}
+	if (light_mask == 0u) {
+		return true;
+	}
+	return (light_mask & eff_layer) != 0u;
+}
+
+fn visibility_dither_threshold(frag_xy: vec2<f32>) -> f32 {
+	let p = vec2<u32>(u32(max(floor(frag_xy.x), 0.0)), u32(max(floor(frag_xy.y), 0.0)));
+	let x = p.x & 3u;
+	let y = p.y & 3u;
+	var row = vec4<f32>(0.0, 8.0, 2.0, 10.0);
+	if (y == 1u) {
+		row = vec4<f32>(12.0, 4.0, 14.0, 6.0);
+	} else if (y == 2u) {
+		row = vec4<f32>(3.0, 11.0, 1.0, 9.0);
+	} else if (y == 3u) {
+		row = vec4<f32>(15.0, 7.0, 13.0, 5.0);
+	}
+	var b: f32 = row.x;
+	if (x == 1u) {
+		b = row.y;
+	} else if (x == 2u) {
+		b = row.z;
+	} else if (x == 3u) {
+		b = row.w;
+	}
+	return (b + 0.5) / 16.0;
+}
 
 fn point_light_attenuation(dist_sq: f32, light_range: f32) -> f32 {
 	let inv_d2 = 1.0 / max(dist_sq, 1e-4);
@@ -144,7 +189,7 @@ fn pbr_brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base_color: vec3<f32>, met
 	return diff + spec;
 }
 
-fn shade_pbr_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32) -> vec3<f32> {
+fn shade_pbr_layered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, draw_layer: u32) -> vec3<f32> {
 	let n = normalize(normal);
 	let v = normalize(view_dir);
 	var lo = lights.ambient.xyz * base_color;
@@ -152,6 +197,9 @@ fn shade_pbr_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<
 	for (var di: u32 = 0u; di < 4u; di = di + 1u) {
 		if (di >= dir_count) {
 			break;
+		}
+		if (!light_mask_matches(light_mask_u32(lights.dir_masks, di), draw_layer)) {
+			continue;
 		}
 		let dl = lights.directional[di];
 		let l = dl.to_light.xyz;
@@ -168,6 +216,10 @@ fn shade_pbr_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<
 	for (var pi_idx: u32 = 0u; pi_idx < 16u; pi_idx = pi_idx + 1u) {
 		if (pi_idx >= pt_count) {
 			break;
+		}
+		let pt_mask = light_mask_u32(lights.point_masks[pi_idx / 4u], pi_idx % 4u);
+		if (!light_mask_matches(pt_mask, draw_layer)) {
+			continue;
 		}
 		let pl = lights.point[pi_idx];
 		let to_light = pl.position_range.xyz - world_pos;
@@ -190,6 +242,10 @@ fn shade_pbr_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<
 		if (si >= spot_count) {
 			break;
 		}
+		let spot_mask = light_mask_u32(lights.spot_masks[si / 4u], si % 4u);
+		if (!light_mask_matches(spot_mask, draw_layer)) {
+			continue;
+		}
 		let sl = lights.spot[si];
 		let to_light = sl.position_range.xyz - world_pos;
 		let dist_sq = dot(to_light, to_light);
@@ -207,6 +263,10 @@ fn shade_pbr_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<
 		}
 	}
 	return lo;
+}
+
+fn shade_pbr_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32) -> vec3<f32> {
+	return shade_pbr_layered(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis, 1u);
 }
 
 fn shade_pbr_shadowed(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32) -> vec3<f32> {
@@ -282,6 +342,7 @@ struct PBRDrawUniform {
 	base_color: vec4<f32>,
 	pbr_params: vec4<f32>,
 	emissive: vec4<f32>,
+	visibility: vec4<u32>,
 }
 
 @group(2) @binding(0) var<uniform> pbr_draw: PBRDrawUniform;
@@ -320,6 +381,7 @@ struct PBRDrawUniform {
 	base_color: vec4<f32>,
 	pbr_params: vec4<f32>,
 	emissive: vec4<f32>,
+	visibility: vec4<u32>,
 }
 
 @group(2) @binding(0) var<uniform> pbr_draw: PBRDrawUniform;
@@ -335,14 +397,24 @@ struct PBRVertexOut {
 const litPBRFragmentHeadWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-	let lit = shade_pbr(
+	let lit = shade_pbr_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
 		pbr_draw.base_color.rgb,
 		pbr_draw.pbr_params.x,
 		pbr_draw.pbr_params.y,
+		1.0,
+		1.0,
+		1.0,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb;
 `
 
@@ -350,14 +422,24 @@ fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
 const litPBRColoredFragmentHeadWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-	let lit = shade_pbr(
+	let lit = shade_pbr_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
 		(pbr_draw.base_color.rgb * in.color.rgb),
 		pbr_draw.pbr_params.x,
 		pbr_draw.pbr_params.y,
+		1.0,
+		1.0,
+		1.0,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb;
 `
 
@@ -381,7 +463,19 @@ type DirectionalLight struct {
 	Direction math3d.Vec3
 	Color     math3d.Vec3
 	Intensity float32
+	// LightMask selects which object render layers ([DrawItem.Layer], [scene3d.Node.Layer])
+	// this light illuminates. Zero defaults to [scene3d.LayerAll] (#1370).
+	LightMask uint32
+	// ShadowMask selects which object render layers cast shadows for this light.
+	// Zero defaults to [scene3d.LayerAll] (#1370).
+	ShadowMask uint32
 }
+
+// EffectiveLightMask returns l.LightMask, defaulting zero to [scene3d.LayerAll].
+func (l DirectionalLight) EffectiveLightMask() uint32 { return EffectiveLightMask(l.LightMask) }
+
+// EffectiveShadowMask returns l.ShadowMask, defaulting zero to [scene3d.LayerAll].
+func (l DirectionalLight) EffectiveShadowMask() uint32 { return EffectiveLightMask(l.ShadowMask) }
 
 // Validate reports whether l has a finite non-zero direction, finite non-negative color channels,
 // and a finite non-negative intensity. Every error wraps [ErrInvalidLight].
@@ -410,7 +504,19 @@ type PointLight struct {
 	Color     math3d.Vec3
 	Intensity float32
 	Range     float32
+	// LightMask selects which object render layers ([DrawItem.Layer], [scene3d.Node.Layer])
+	// this light illuminates. Zero defaults to [scene3d.LayerAll] (#1370).
+	LightMask uint32
+	// ShadowMask selects which object render layers cast shadows for this light.
+	// Zero defaults to [scene3d.LayerAll] (#1370).
+	ShadowMask uint32
 }
+
+// EffectiveLightMask returns l.LightMask, defaulting zero to [scene3d.LayerAll].
+func (l PointLight) EffectiveLightMask() uint32 { return EffectiveLightMask(l.LightMask) }
+
+// EffectiveShadowMask returns l.ShadowMask, defaulting zero to [scene3d.LayerAll].
+func (l PointLight) EffectiveShadowMask() uint32 { return EffectiveLightMask(l.ShadowMask) }
 
 // Validate reports whether l has a finite position, finite non-negative color channels, and finite
 // non-negative intensity and range. Every error wraps [ErrInvalidLight].
@@ -538,6 +644,11 @@ type LightUniforms struct {
 	Directional      [MaxDirectionalLights]GPUDirectionalLight
 	Point            [MaxPointLights]GPUPointLight
 	Spot             [MaxSpotLights]GPUSpotLight
+	// DirectionalMasks, PointMasks, and SpotMasks hold the effective 32-bit render
+	// layer masks of the active lights (zero defaults to scene3d.LayerAll during packing).
+	DirectionalMasks [MaxDirectionalLights]uint32
+	PointMasks       [MaxPointLights]uint32
+	SpotMasks        [MaxSpotLights]uint32
 }
 
 // NewLightUniforms validates rig and packs it into a GPU-ready [LightUniforms].
@@ -557,6 +668,7 @@ func packLightUniforms(rig LightRig) LightUniforms {
 	u.DirectionalCount = uint32(nDir)
 	for i := range nDir {
 		dl := rig.Directional[i]
+		u.DirectionalMasks[i] = dl.EffectiveLightMask()
 		lenSq := dl.Direction.LenSq()
 		if lenSq <= minLightDirLenSq {
 			continue
@@ -574,6 +686,7 @@ func packLightUniforms(rig LightRig) LightUniforms {
 	u.PointCount = uint32(nPt)
 	for i := range nPt {
 		pl := rig.Point[i]
+		u.PointMasks[i] = pl.EffectiveLightMask()
 		col := pl.Color.Scale(pl.Intensity)
 		u.Point[i] = GPUPointLight{
 			PositionRange: math3d.Vec4{X: pl.Position.X, Y: pl.Position.Y, Z: pl.Position.Z, W: pl.Range},
@@ -585,6 +698,7 @@ func packLightUniforms(rig LightRig) LightUniforms {
 	u.SpotCount = uint32(nSpot)
 	for i := range nSpot {
 		sl := rig.Spot[i]
+		u.SpotMasks[i] = sl.EffectiveLightMask()
 		dir, ok := spotUnitDirection(sl)
 		if !ok {
 			continue
@@ -638,6 +752,18 @@ func (u *LightUniforms) Encode(dst []byte) []byte {
 		putVec4(dst[off+16:], u.Spot[i].DirectionScale)
 		putVec4(dst[off+32:], u.Spot[i].ColorOffset)
 		off += 48
+	}
+	for i := range MaxDirectionalLights {
+		binary.LittleEndian.PutUint32(dst[off:], u.DirectionalMasks[i])
+		off += 4
+	}
+	for i := range MaxPointLights {
+		binary.LittleEndian.PutUint32(dst[off:], u.PointMasks[i])
+		off += 4
+	}
+	for i := range MaxSpotLights {
+		binary.LittleEndian.PutUint32(dst[off:], u.SpotMasks[i])
+		off += 4
 	}
 	return dst
 }
@@ -852,13 +978,21 @@ func (m PBRMaterial) WithVertexColor(c math3d.Vec4) PBRMaterial {
 	return m
 }
 
-// PBRDrawUniform holds the per-draw world transform, normal matrix, and [PBRMaterial] matching [LitPBRWGSL].
+// PBRDrawUniform holds the per-draw world transform, normal matrix, [PBRMaterial],
+// render layer bitmask, and screen-door visibility fade matching [LitPBRWGSL].
 type PBRDrawUniform struct {
 	Model        math3d.Mat4
 	NormalMatrix math3d.Mat4
 	BaseColor    math3d.Vec4
 	PBRParams    math3d.Vec4
 	Emissive     math3d.Vec4
+	// Layer is the object's 32-bit render layer bitmask tested against each
+	// light's LightMask. Zero defaults to [scene3d.LayerDefault] (1).
+	Layer uint32
+	// Fade is the screen-door dither visibility factor in (0, 1] produced by
+	// [VisibilityRange.Evaluate]. Zero (or >= 1) disables dithering so zero-value
+	// struct literals render fully opaque.
+	Fade float32
 }
 
 // NewPBRDrawUniform constructs a [PBRDrawUniform] from an object-to-world model matrix and a [PBRMaterial],
@@ -883,6 +1017,8 @@ func NewPBRDrawUniform(model math3d.Mat4, mat PBRMaterial) PBRDrawUniform {
 		BaseColor:    math3d.Vec4{X: mat.BaseColor.X, Y: mat.BaseColor.Y, Z: mat.BaseColor.Z, W: clamp01(alpha)},
 		PBRParams:    math3d.Vec4{X: clamp01(mat.Metallic), Y: clamp01(mat.Roughness)},
 		Emissive:     math3d.Vec4{X: mat.Emissive.X, Y: mat.Emissive.Y, Z: mat.Emissive.Z},
+		Layer:        scene3d.LayerDefault,
+		Fade:         1,
 	}
 }
 
@@ -903,6 +1039,10 @@ func (u *PBRDrawUniform) Encode(dst []byte) []byte {
 	putVec4(dst[128:], u.BaseColor)
 	putVec4(dst[144:], u.PBRParams)
 	putVec4(dst[160:], u.Emissive)
+	binary.LittleEndian.PutUint32(dst[176:], EffectiveLayer(u.Layer))
+	binary.LittleEndian.PutUint32(dst[180:], encodeDissolveU16(u.Fade))
+	binary.LittleEndian.PutUint32(dst[184:], 0)
+	binary.LittleEndian.PutUint32(dst[188:], 0)
 	return dst
 }
 
@@ -1358,6 +1498,14 @@ type LightVisibility struct {
 
 // ShadePointVisibility is [ShadePoint] with rig.Directional[0], rig.Point[0] and rig.Spot[0] scaled by the matching fields of vis, matching shade_pbr_visibility in [LightWGSL] and the lighting of [LitPBRShadowWGSL], [LitPBRSpotShadowWGSL] and [LitPBRPointShadowWGSL]. Pass [EvaluateSpotShadow] or [EvaluatePointShadow] results to reproduce a pixel those shaders draw.
 func ShadePointVisibility(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial, rig LightRig, vis LightVisibility) math3d.Vec3 {
+	return ShadePointLayered(worldPos, normal, viewDir, mat, rig, vis, scene3d.LayerDefault)
+}
+
+// ShadePointLayered is [ShadePointVisibility] restricted to the lights in rig whose
+// LightMask intersects layer (zero layer defaults to [scene3d.LayerDefault], zero
+// LightMask defaults to [scene3d.LayerAll]), matching shade_pbr_layered in [LightWGSL].
+func ShadePointLayered(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial, rig LightRig, vis LightVisibility, layer uint32) math3d.Vec3 {
+	effLayer := EffectiveLayer(layer)
 	amb := rig.Ambient.Color.Scale(rig.Ambient.Intensity)
 	tr := clamp01(mat.Transmission)
 	cc := clamp01(mat.Clearcoat)
@@ -1389,6 +1537,9 @@ func ShadePointVisibility(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial
 	nDir := min(len(rig.Directional), MaxDirectionalLights)
 	for i := range nDir {
 		dl := rig.Directional[i]
+		if dl.EffectiveLightMask()&effLayer == 0 {
+			continue
+		}
 		dLenSq := dl.Direction.LenSq()
 		if dLenSq <= minLightDirLenSq {
 			continue
@@ -1412,6 +1563,9 @@ func ShadePointVisibility(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial
 	nPt := min(len(rig.Point), MaxPointLights)
 	for i := range nPt {
 		pl := rig.Point[i]
+		if pl.EffectiveLightMask()&effLayer == 0 {
+			continue
+		}
 		toLight := pl.Position.Sub(worldPos)
 		distSq := toLight.LenSq()
 		atten := PointLightAttenuation(distSq, pl.Range)
@@ -1437,6 +1591,9 @@ func ShadePointVisibility(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial
 	nSpot := min(len(rig.Spot), MaxSpotLights)
 	for i := range nSpot {
 		sl := rig.Spot[i]
+		if sl.EffectiveLightMask()&effLayer == 0 {
+			continue
+		}
 		dir, ok := spotUnitDirection(sl)
 		if !ok {
 			continue

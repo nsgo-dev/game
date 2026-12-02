@@ -571,6 +571,13 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	if ov.Occluder != nil {
 		o.Occluder = cloneOccluder(ov.Occluder)
 	}
+	setValue(&o.CastShadow, ov.CastShadow)
+	setValue(&o.Layers, ov.Layers)
+	if ov.VisibilityRange != nil {
+		o.VisibilityRange = ov.VisibilityRange.Clone()
+	}
+	setValue(&o.SkipOcclusion, ov.SkipOcclusion)
+	setValue(&o.ExtraCullMargin, ov.ExtraCullMargin)
 	setValue(&o.FlipX, ov.FlipX)
 	setValue(&o.FlipY, ov.FlipY)
 	setPointer(&o.Alpha, ov.Alpha)
@@ -826,6 +833,7 @@ func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out.VisibilityLayers = slices.Clone(o.VisibilityLayers)
 	out.Sprite = clonePtr(o.Sprite)
 	out.Occluder = cloneOccluder(o.Occluder)
+	out.VisibilityRange = o.VisibilityRange.Clone()
 	out.Particles = clonePtr(o.Particles)
 	out.Light = o.Light.Clone()
 	out.Camera = o.Camera.Clone()
@@ -879,6 +887,11 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.GridMap = clonePtr(ov.GridMap)
 		c.Terrain = clonePtr(ov.Terrain)
 		c.Occluder = cloneOccluder(ov.Occluder)
+		c.CastShadow = clonePtr(ov.CastShadow)
+		c.Layers = clonePtr(ov.Layers)
+		c.VisibilityRange = ov.VisibilityRange.Clone()
+		c.SkipOcclusion = clonePtr(ov.SkipOcclusion)
+		c.ExtraCullMargin = clonePtr(ov.ExtraCullMargin)
 		c.FlipX = clonePtr(ov.FlipX)
 		c.FlipY = clonePtr(ov.FlipY)
 		c.Alpha = clonePtr(ov.Alpha)

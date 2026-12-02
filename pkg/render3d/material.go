@@ -16,7 +16,7 @@ import (
 const MaterialGroup = 1
 
 // MaterialUniformSize is the byte size of the 16-byte-aligned uniform block [MaterialUniforms.AppendUniformData] and [MaterialUniforms.Encode] write, matching struct MaterialUniforms in [MaterialBindingsWGSL].
-const MaterialUniformSize = 64
+const MaterialUniformSize = 80
 
 // Binding indices inside [MaterialGroup] declared by [MaterialBindGroupLayout] and [MaterialBindingsWGSL].
 const (
@@ -134,6 +134,13 @@ type Material struct {
 	AlphaMode   AlphaMode
 	AlphaCutoff float32
 	DoubleSided bool
+	// Layer is the optional 32-bit render layer bitmask tested against each
+	// light's LightMask in lit material shaders ([ExtendedMaterialLitWGSL]).
+	// Zero defaults to [scene3d.LayerDefault] (#1370).
+	Layer uint32
+	// VisibilityFade is the optional screen-door dither fade factor in (0, 1]
+	// resolved from [VisibilityRange.Evaluate]. Zero (or 1) disables dithering (#1370).
+	VisibilityFade float32
 	// Features contains optional advanced PBR effects.
 	Features MaterialFeatures
 }
@@ -213,6 +220,9 @@ func (m Material) Validate() error {
 	if !finite(m.AlphaCutoff) || m.AlphaCutoff < 0 || m.AlphaCutoff > 1 {
 		return fmt.Errorf("%w: AlphaCutoff = %v must be finite in [0, 1]", ErrInvalidMaterial, m.AlphaCutoff)
 	}
+	if !finite(m.VisibilityFade) || m.VisibilityFade < 0 || m.VisibilityFade > 1 {
+		return fmt.Errorf("%w: VisibilityFade = %v must be finite in [0, 1]", ErrInvalidMaterial, m.VisibilityFade)
+	}
 	if m.BaseColorTexture != nil && !m.BaseColorTexture.Valid() {
 		return fmt.Errorf("%w: BaseColorTexture is not valid", ErrInvalidMaterial)
 	}
@@ -288,7 +298,7 @@ func (m Material) Validate() error {
 	return nil
 }
 
-// MaterialUniforms holds the 64-byte uniform payload encoded for struct MaterialUniforms in [MaterialBindingsWGSL].
+// MaterialUniforms holds the 80-byte uniform payload encoded for struct MaterialUniforms in [MaterialBindingsWGSL].
 type MaterialUniforms struct {
 	BaseColorFactor   [4]float32
 	EmissiveFactor    [3]float32
@@ -301,6 +311,8 @@ type MaterialUniforms struct {
 	DoubleSided       bool
 	HasNormalMap      bool
 	HasEmissiveMap    bool
+	Layer             uint32
+	VisibilityFade    float32
 }
 
 // Uniforms packs m's scalar parameters and texture-presence flags into [MaterialUniforms].
@@ -317,6 +329,8 @@ func (m Material) Uniforms() MaterialUniforms {
 		DoubleSided:       m.DoubleSided,
 		HasNormalMap:      m.NormalTexture != nil,
 		HasEmissiveMap:    m.EmissiveTexture != nil,
+		Layer:             m.Layer,
+		VisibilityFade:    m.VisibilityFade,
 	}
 }
 
@@ -368,6 +382,11 @@ func (u *MaterialUniforms) Encode(dst []byte) []byte {
 	putF32(52, boolF32(u.DoubleSided))
 	putF32(56, boolF32(u.HasNormalMap))
 	putF32(60, boolF32(u.HasEmissiveMap))
+	// vec4<u32> visibility (offset 64..79): layer, dissolve_u16, 0, 0
+	binary.LittleEndian.PutUint32(dst[64:], EffectiveLayer(u.Layer))
+	binary.LittleEndian.PutUint32(dst[68:], encodeDissolveU16(u.VisibilityFade))
+	binary.LittleEndian.PutUint32(dst[72:], 0)
+	binary.LittleEndian.PutUint32(dst[76:], 0)
 	return dst
 }
 
@@ -934,6 +953,7 @@ const MaterialBindingsWGSL = `struct MaterialUniforms {
 	emissive_factor: vec4<f32>,
 	params: vec4<f32>,
 	flags: vec4<f32>,
+	visibility: vec4<u32>,
 }
 
 @group(1) @binding(0) var<uniform> material: MaterialUniforms;
@@ -947,6 +967,29 @@ const MaterialBindingsWGSL = `struct MaterialUniforms {
 @group(1) @binding(8) var occlusion_samp: sampler;
 @group(1) @binding(9) var emissive_tex: texture_2d<f32>;
 @group(1) @binding(10) var emissive_samp: sampler;
+
+fn mat_visibility_dither(frag_xy: vec2<f32>) -> f32 {
+	let p = vec2<u32>(u32(max(floor(frag_xy.x), 0.0)), u32(max(floor(frag_xy.y), 0.0)));
+	let x = p.x & 3u;
+	let y = p.y & 3u;
+	var row = vec4<f32>(0.0, 8.0, 2.0, 10.0);
+	if (y == 1u) {
+		row = vec4<f32>(12.0, 4.0, 14.0, 6.0);
+	} else if (y == 2u) {
+		row = vec4<f32>(3.0, 11.0, 1.0, 9.0);
+	} else if (y == 3u) {
+		row = vec4<f32>(15.0, 7.0, 13.0, 5.0);
+	}
+	var b: f32 = row.x;
+	if (x == 1u) {
+		b = row.y;
+	} else if (x == 2u) {
+		b = row.z;
+	} else if (x == 3u) {
+		b = row.w;
+	}
+	return (b + 0.5) / 16.0;
+}
 
 fn pbr_pow5(x: f32) -> f32 {
 	let c = clamp(x, 0.0, 1.0);
@@ -1173,9 +1216,15 @@ const materialFragmentSampleWGSL = `	// Sample every map and compute screen-spac
 	let duv2 = dpdy(in.uv);
 `
 
-// materialFragmentShadeWGSL applies AlphaMask discard, normal mapping, metallic-roughness Cook-Torrance GGX shading, hemisphere ambient, and emissive once base_color is defined.
+// materialFragmentShadeWGSL applies AlphaMask discard, visibility dither discard, normal mapping, metallic-roughness Cook-Torrance GGX shading, hemisphere ambient, and emissive once base_color is defined.
 const materialFragmentShadeWGSL = `	if (material.flags.x > 0.5 && material.flags.x < 1.5 && base_color.a < material.params.w) {
 		discard;
+	}
+	if (material.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(material.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= mat_visibility_dither(in.clip_pos.xy)) {
+			discard;
+		}
 	}
 
 	var geom_n = normalize(in.world_normal);

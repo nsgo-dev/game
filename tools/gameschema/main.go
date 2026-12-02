@@ -96,14 +96,28 @@ var sceneV2Fields = map[string]bool{"Inherits": true, "LayerOverrides": true, "O
 var sceneV3Fields = map[string]bool{"ParallaxX": true, "ParallaxY": true, "RepeatX": true, "RepeatY": true, "RepeatWidth": true, "RepeatHeight": true}
 
 // sceneV4Fields names the Go fields of the scene document types that scene format version 4 added; older schemas leave them out, since Validate refuses them in versions 1-3.
-var sceneV4Fields = map[string]bool{"Environment": true, "Light": true, "ReflectionProbe": true, "LightProbeGrid": true, "FogVolume": true, "Terrain": true}
+var sceneV4Fields = map[string]bool{
+	"Environment":     true,
+	"Light":           true,
+	"ReflectionProbe": true,
+	"LightProbeGrid":  true,
+	"FogVolume":       true,
+	"Terrain":         true,
+	"CastShadow":      true,
+	"VisibilityRange": true,
+	"SkipOcclusion":   true,
+	"ExtraCullMargin": true,
+}
 
-// isSceneV4Field reports whether f was added in scene format version 4, including ObjectDoc.Camera and ObjectOverride.Camera (distinct from SceneDoc.Camera, which is version 1).
+// isSceneV4Field reports whether f was added in scene format version 4, including ObjectDoc.Camera and ObjectOverride.Camera (distinct from SceneDoc.Camera, which is version 1) and ObjectDoc.Layers / ObjectOverride.Layers (distinct from SceneDoc.Layers and DecalDoc.Layers).
 func isSceneV4Field(f reflect.StructField) bool {
 	if sceneV4Fields[f.Name] {
 		return true
 	}
-	return f.Name == "Camera" && f.Type == reflect.TypeFor[*sceneformat.Camera3DDoc]()
+	if f.Name == "Camera" && f.Type == reflect.TypeFor[*sceneformat.Camera3DDoc]() {
+		return true
+	}
+	return f.Name == "Layers" && (f.Type == reflect.TypeFor[uint32]() || f.Type == reflect.TypeFor[*uint32]())
 }
 
 // sceneV1Field maps a scene document field as jsonschema.YAMLField does, skipping the fields versions 2, 3 and 4 added.

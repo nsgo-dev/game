@@ -70,6 +70,10 @@ type LightDoc struct {
 	OuterCone *float32 `yaml:"outerCone,omitempty" schema:"exclusiveMinimum=0,maximum=90"`
 	// Shadows enables shadow casting for this light.
 	Shadows bool `yaml:"shadows,omitempty"`
+	// LightMask is the 32-bit bitmask of 3D render layers this light illuminates; 0 illuminates all layers.
+	LightMask uint32 `yaml:"lightMask,omitempty"`
+	// ShadowMask is the 32-bit bitmask of 3D render layers that cast shadows for this light; 0 includes all layers.
+	ShadowMask uint32 `yaml:"shadowMask,omitempty"`
 	// Bake selects how lightmap baking treats this light: "static" bakes it, "dynamic" leaves it real-time, "off" excludes it from bakes; empty leaves the renderer default.
 	Bake string `yaml:"bake,omitempty" schema:"enum=static|dynamic|off"`
 
@@ -103,6 +107,79 @@ func (l *LightDoc) EffectiveColor() string {
 		return "#ffffff"
 	}
 	return l.Color
+}
+
+// EffectiveLightMask returns l.LightMask, defaulting zero to all 32 render layers (^uint32(0)).
+func (l *LightDoc) EffectiveLightMask() uint32 {
+	if l == nil || l.LightMask == 0 {
+		return ^uint32(0)
+	}
+	return l.LightMask
+}
+
+// EffectiveShadowMask returns l.ShadowMask, defaulting zero to all 32 render layers (^uint32(0)).
+func (l *LightDoc) EffectiveShadowMask() uint32 {
+	if l == nil || l.ShadowMask == 0 {
+		return ^uint32(0)
+	}
+	return l.ShadowMask
+}
+
+// CastShadowMode selects whether a 3D object casts shadows and draws in the main pass (ObjectDoc.CastShadow).
+type CastShadowMode string
+
+const (
+	// CastShadowOn draws the object in both the main pass and shadow passes (the empty default).
+	CastShadowOn CastShadowMode = "on"
+	// CastShadowOff draws the object in the main pass and excludes it from shadow passes.
+	CastShadowOff CastShadowMode = "off"
+	// CastShadowDoubleSided draws the object in the main pass and renders both faces in shadow passes.
+	CastShadowDoubleSided CastShadowMode = "doubleSided"
+	// CastShadowOnly skips the object in the main pass and renders it only in shadow passes.
+	CastShadowOnly CastShadowMode = "only"
+)
+
+// VisibilityFadeMode selects how a 3D object transitions across its visibility range margins (VisibilityRangeDoc.Fade).
+type VisibilityFadeMode string
+
+const (
+	// VisibilityFadeDisabled hard-culls at Begin and End using BeginMargin and EndMargin as hysteresis deadbands.
+	VisibilityFadeDisabled VisibilityFadeMode = "disabled"
+	// VisibilityFadeSelf fades the object smoothly via screen-door dithering across its margins.
+	VisibilityFadeSelf VisibilityFadeMode = "self"
+	// VisibilityFadeDependencies fades the object smoothly across its margins for HLOD parent/child handoffs.
+	VisibilityFadeDependencies VisibilityFadeMode = "dependencies"
+)
+
+// VisibilityRangeDoc configures camera-distance culling and screen-door dither fading for a 3D object (ObjectDoc.VisibilityRange). Version 4.
+type VisibilityRangeDoc struct {
+	// Begin is the minimum camera distance in world units at which the object becomes visible; 0 disables the near cutoff.
+	Begin float32 `yaml:"begin,omitempty" schema:"minimum=0"`
+	// End is the maximum camera distance in world units beyond which the object is culled; 0 disables the far cutoff.
+	End float32 `yaml:"end,omitempty" schema:"minimum=0"`
+	// BeginMargin is the hysteresis deadband (for fade "disabled") or fade-in width (for "self"/"dependencies") around Begin.
+	BeginMargin float32 `yaml:"beginMargin,omitempty" schema:"minimum=0"`
+	// EndMargin is the hysteresis deadband (for fade "disabled") or fade-out width (for "self"/"dependencies") around End.
+	EndMargin float32 `yaml:"endMargin,omitempty" schema:"minimum=0"`
+	// Fade selects "disabled" (default, hard cull with hysteresis), "self" (dithered fade), or "dependencies" (HLOD dithered fade).
+	Fade VisibilityFadeMode `yaml:"fade,omitempty" schema:"enum=disabled|self|dependencies"`
+}
+
+// EffectiveFade returns v.Fade, defaulting empty to VisibilityFadeDisabled.
+func (v *VisibilityRangeDoc) EffectiveFade() VisibilityFadeMode {
+	if v == nil || v.Fade == "" {
+		return VisibilityFadeDisabled
+	}
+	return v.Fade
+}
+
+// Clone returns a deep copy of v, or nil when v is nil.
+func (v *VisibilityRangeDoc) Clone() *VisibilityRangeDoc {
+	if v == nil {
+		return nil
+	}
+	out := *v
+	return &out
 }
 
 // Clone returns a deep copy of l, or nil when l is nil.
@@ -918,4 +995,56 @@ func CheckObjectCamera3D(o *ObjectDoc) error {
 		return nil
 	}
 	return validateCamera3D(CurrentVersion, nil, fmt.Sprintf("object %q", o.ID), o.Camera)
+}
+
+// validateObjectVisibility checks the version 4 per-object shadow casting, render
+// layer, visibility range, occlusion skip, and extra cull margin fields.
+func validateObjectVisibility(version int, p []string, where string, o *ObjectDoc) error {
+	if o.CastShadow != "" {
+		if version < 4 {
+			return fieldErr(at(p, "castShadow"), "sceneformat: %s: castShadow needs version 4, not %d", where, version)
+		}
+		switch o.CastShadow {
+		case CastShadowOn, CastShadowOff, CastShadowDoubleSided, CastShadowOnly:
+		default:
+			return fieldErr(at(p, "castShadow"), "sceneformat: %s castShadow %q is invalid (want on, off, doubleSided or only)", where, o.CastShadow)
+		}
+	}
+	if o.Layers != 0 && version < 4 {
+		return fieldErr(at(p, "layers"), "sceneformat: %s: layers needs version 4, not %d", where, version)
+	}
+	if o.SkipOcclusion && version < 4 {
+		return fieldErr(at(p, "skipOcclusion"), "sceneformat: %s: skipOcclusion needs version 4, not %d", where, version)
+	}
+	if !isFinite(o.ExtraCullMargin) || o.ExtraCullMargin < 0 {
+		return fieldErr(at(p, "extraCullMargin"), "sceneformat: %s extraCullMargin %v must be finite and non-negative", where, o.ExtraCullMargin)
+	}
+	if o.ExtraCullMargin != 0 && version < 4 {
+		return fieldErr(at(p, "extraCullMargin"), "sceneformat: %s: extraCullMargin needs version 4, not %d", where, version)
+	}
+	if vr := o.VisibilityRange; vr != nil {
+		vp := at(p, "visibilityRange")
+		if version < 4 {
+			return fieldErr(vp, "sceneformat: %s: visibilityRange needs version 4, not %d", where, version)
+		}
+		for _, nv := range []namedFloat{
+			{"begin", vr.Begin},
+			{"end", vr.End},
+			{"beginMargin", vr.BeginMargin},
+			{"endMargin", vr.EndMargin},
+		} {
+			if !isFinite(nv.value) || nv.value < 0 {
+				return fieldErr(at(vp, nv.name), "sceneformat: %s visibilityRange %s %v must be finite and non-negative", where, nv.name, nv.value)
+			}
+		}
+		if vr.End > 0 && vr.End < vr.Begin {
+			return fieldErr(at(vp, "end"), "sceneformat: %s visibilityRange end %v must be >= begin %v", where, vr.End, vr.Begin)
+		}
+		switch vr.Fade {
+		case "", VisibilityFadeDisabled, VisibilityFadeSelf, VisibilityFadeDependencies:
+		default:
+			return fieldErr(at(vp, "fade"), "sceneformat: %s visibilityRange fade %q is invalid (want disabled, self or dependencies)", where, vr.Fade)
+		}
+	}
+	return nil
 }

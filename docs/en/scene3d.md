@@ -177,6 +177,10 @@ layers:
 
 Scene objects can carry `decal`, `particles3d`, `label3d`, `sprite3d` and `path3d` records. Validation checks project-relative asset paths, finite non-negative sizes and ranges, positive sprite frame grids, supported billboard modes and at least two finite path points. Paths use explicit points with in/out handles and tilt, while labels and sprites keep their texture/font paths and billboard settings in text for deterministic tooling. Runtime construction and rendering remain follow-up work.
 
+## On-screen visibility notifier (`VisibleOnScreenNotifier3D`)
+
+`VisibleOnScreenNotifier3D` tracks whether a 3D `Node`'s world-space bounding box (either its `LocalBounds` or an explicit `LocalBounds` override) is visible to any of the cameras passed to `Update(cams ...*Camera)` (or to a custom view-projection matrix via `UpdateView`). Optional `BeginDistance` / `EndDistance` restrict visibility by camera distance, and `Margin` adds a one-directional hysteresis band when exiting so an object near a frustum edge does not flap. State commits before `OnEnter` / `OnExit` fire, so re-entrant callbacks observe consistent state without double-firing, and steady-state `Update` allocates zero heap memory.
+
 ## Virtual cameras and Director
 
 `game/camera` adds Cinemachine-style virtual cameras (`*camera.VirtualCamera`) coordinated by a `camera.Director` that writes one final pose per step into `*scene3d.Camera`:

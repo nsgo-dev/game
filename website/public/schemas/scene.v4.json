@@ -1657,6 +1657,18 @@
           "description": "Shadows enables shadow casting for this light.",
           "type": "boolean"
         },
+        "lightMask": {
+          "description": "LightMask is the 32-bit bitmask of 3D render layers this light illuminates; 0 illuminates all layers.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "shadowMask": {
+          "description": "ShadowMask is the 32-bit bitmask of 3D render layers that cast shadows for this light; 0 includes all layers.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "bake": {
           "description": "Bake selects how lightmap baking treats this light: \"static\" bakes it, \"dynamic\" leaves it real-time, \"off\" excludes it from bakes; empty leaves the renderer default.",
           "type": "string",
@@ -2180,6 +2192,40 @@
               "$ref": "#/definitions/OccluderDoc"
             }
           ]
+        },
+        "castShadow": {
+          "description": "CastShadow selects how this 3D object participates in shadow and main passes: \"on\" (default), \"off\", \"doubleSided\" or \"only\". Version 4.",
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "doubleSided",
+            "only"
+          ]
+        },
+        "layers": {
+          "description": "Layers is the 32-bit bitmask of 3D render layers this object belongs to (matching scene3d.Node.Layer); 0 defaults to layer 1 (scene3d.LayerDefault). Version 4.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "visibilityRange": {
+          "description": "VisibilityRange optionally configures camera-distance culling and screen-door dither fading for this 3D object. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/VisibilityRangeDoc"
+            }
+          ]
+        },
+        "skipOcclusion": {
+          "description": "SkipOcclusion skips software occlusion culling for this 3D object when true. Version 4.",
+          "type": "boolean"
+        },
+        "extraCullMargin": {
+          "description": "ExtraCullMargin expands this 3D object's world bounding box on all axes for frustum and occlusion culling; must be finite and non-negative. Version 4.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         },
         "flipX": {
           "description": "FlipX and FlipY mirror the sprite inside its untrimmed frame box.",
@@ -2741,6 +2787,41 @@
               "$ref": "#/definitions/OccluderDoc"
             }
           ]
+        },
+        "castShadow": {
+          "description": "CastShadow replaces the object's 3D shadow casting mode; \"\" restores the default (\"on\"). Version 4.",
+          "type": "string",
+          "enum": [
+            "",
+            "on",
+            "off",
+            "doubleSided",
+            "only"
+          ]
+        },
+        "layers": {
+          "description": "Layers replaces the object's 32-bit 3D render layer bitmask. Version 4.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "visibilityRange": {
+          "description": "VisibilityRange replaces the object's 3D visibility range configuration. Version 4.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/VisibilityRangeDoc"
+            }
+          ]
+        },
+        "skipOcclusion": {
+          "description": "SkipOcclusion replaces whether the object skips software occlusion culling. Version 4.",
+          "type": "boolean"
+        },
+        "extraCullMargin": {
+          "description": "ExtraCullMargin replaces the object's extra frustum/occlusion cull margin. Version 4.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         },
         "flipX": {
           "description": "FlipX replaces whether the sprite is mirrored horizontally.",
@@ -4477,6 +4558,46 @@
           "description": "Whether this camera trigger zone is active.",
           "type": "boolean",
           "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "VisibilityRangeDoc": {
+      "description": "VisibilityRangeDoc configures camera-distance culling and screen-door dither fading for a 3D object (ObjectDoc.VisibilityRange). Version 4.",
+      "type": "object",
+      "properties": {
+        "begin": {
+          "description": "Begin is the minimum camera distance in world units at which the object becomes visible; 0 disables the near cutoff.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "end": {
+          "description": "End is the maximum camera distance in world units beyond which the object is culled; 0 disables the far cutoff.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "beginMargin": {
+          "description": "BeginMargin is the hysteresis deadband (for fade \"disabled\") or fade-in width (for \"self\"/\"dependencies\") around Begin.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "endMargin": {
+          "description": "EndMargin is the hysteresis deadband (for fade \"disabled\") or fade-out width (for \"self\"/\"dependencies\") around End.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "fade": {
+          "description": "Fade selects \"disabled\" (default, hard cull with hysteresis), \"self\" (dithered fade), or \"dependencies\" (HLOD dithered fade).",
+          "type": "string",
+          "enum": [
+            "disabled",
+            "self",
+            "dependencies"
+          ]
         }
       },
       "additionalProperties": false

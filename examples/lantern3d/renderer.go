@@ -27,6 +27,7 @@ struct PBRDrawUniform {
 	base_color: vec4<f32>,
 	pbr_params: vec4<f32>,
 	emissive: vec4<f32>,
+	visibility: vec4<u32>,
 }
 
 @group(2) @binding(0) var<uniform> pbr_draw: PBRDrawUniform;

@@ -183,6 +183,7 @@ struct PBRDrawUniform {
 	base_color: vec4<f32>,
 	pbr_params: vec4<f32>,
 	emissive: vec4<f32>,
+	visibility: vec4<u32>,
 }
 
 @group(2) @binding(0) var<uniform> pbr_draw: PBRDrawUniform;
@@ -224,6 +225,12 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
 	if (pbr_draw.pbr_params.z > 0.0 && base.a < pbr_draw.pbr_params.z) {
 		discard;
 	}
+	if (pbr_draw.visibility.y > 0u) {
+		let dissolve = f32(pbr_draw.visibility.y) / 65535.0;
+		if (visibility_dither_threshold(in.clip.xy) < dissolve) {
+			discard;
+		}
+	}
 	var n = normalize(in.world_normal);
 	if (pbr_draw.pbr_params.w > 0.5 && !front_facing) {
 		n = -n;
@@ -241,7 +248,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
 	if (scene_env.extra.x > 0.5) {
 		spot_vis = sample_spot_shadow(in.world_pos, n);
 	}
-	var lit = shade_pbr_clustered_visibility(in.world_pos, n, view_dir, base.rgb, pbr_draw.pbr_params.x, pbr_draw.pbr_params.y, dir_vis, pt_vis, spot_vis, in.clip) + pbr_draw.emissive.rgb;
+	var lit = shade_pbr_clustered_layered(in.world_pos, n, view_dir, base.rgb, pbr_draw.pbr_params.x, pbr_draw.pbr_params.y, dir_vis, pt_vis, spot_vis, in.clip, pbr_draw.visibility.x) + pbr_draw.emissive.rgb;
 	if (probe_ibl.params.x > 0.0) {
 		lit = lit + evaluate_probe_ibl(in.world_pos, n, view_dir, base.rgb, pbr_draw.pbr_params.x, pbr_draw.pbr_params.y, 1.0);
 	}
@@ -272,6 +279,12 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let base = pbr_draw.base_color * texel;
 	if (pbr_draw.pbr_params.z > 0.0 && base.a < pbr_draw.pbr_params.z) {
 		discard;
+	}
+	if (pbr_draw.visibility.y > 0u) {
+		let dissolve = f32(pbr_draw.visibility.y) / 65535.0;
+		if (visibility_dither_threshold(in.clip.xy) < dissolve) {
+			discard;
+		}
 	}
 	var alpha = 1.0;
 	if (pbr_draw.emissive.w > 0.5) {
@@ -454,6 +467,9 @@ type Renderer struct {
 	dirShadowActive  bool
 	spotShadowActive bool
 	ptShadowActive   bool
+	dirShadowMask    uint32
+	spotShadowMask   uint32
+	ptShadowMask     uint32
 
 	skyPipe    *gpu.Pipeline
 	skyLayout  *gpu.BindGroupLayout
@@ -536,6 +552,16 @@ type Renderer struct {
 	shadowTarget timedShadowTarget
 	passColors   []gpu.ColorAttachment
 	fogVols      fogVolumeState
+
+	visTracker        render3d.VisibilityTracker
+	objNames          []string
+	objByName         map[string]uint64
+	visibleObjScratch []uint64
+	enteredNames      []string
+	exitedNames       []string
+	dispatchEntered   []string
+	dispatchExited    []string
+	dispatchingVis    bool
 }
 
 type gpuDebugGroupTarget interface {
@@ -1498,7 +1524,7 @@ func (r *Renderer) ClearColor(fallback core.Color) core.Color {
 }
 
 // drawUniform returns the per-draw uniform of part p of drawable d at its node's current world transform.
-func drawUniform(d *Drawable, p *Part) render3d.PBRDrawUniform {
+func drawUniform(d *Drawable, p *Part, layer uint32, fade float32) render3d.PBRDrawUniform {
 	m := &p.Material
 	u := render3d.NewPBRDrawUniform(d.Node.WorldMatrix(), render3d.PBRMaterial{
 		BaseColor: m.BaseColor.XYZ(),
@@ -1517,7 +1543,149 @@ func drawUniform(d *Drawable, p *Part) render3d.PBRDrawUniform {
 	if m.AlphaMode == render3d.AlphaBlend {
 		u.Emissive.W = 1
 	}
+	u.Layer = layer
+	u.Fade = fade
 	return u
+}
+
+func (r *Renderer) internObjectName(name string) uint64 {
+	if r.objByName == nil {
+		r.objByName = make(map[string]uint64)
+	}
+	if idx, ok := r.objByName[name]; ok {
+		return idx
+	}
+	idx := uint64(len(r.objNames) + 1)
+	r.objNames = append(r.objNames, name)
+	r.objByName[name] = idx
+	return idx
+}
+
+func (r *Renderer) updateVisibility() {
+	r.visibleObjScratch = r.visibleObjScratch[:0]
+	for _, rd := range r.plan.Opaque {
+		if pr := r.partRecordFor(rd.ID); pr != nil && pr.objIdx != 0 {
+			r.visibleObjScratch = append(r.visibleObjScratch, pr.objIdx)
+		}
+	}
+	for _, rd := range r.plan.Transparent {
+		if rd.PipelineID == fogVolumePipelineID {
+			continue
+		}
+		if pr := r.partRecordFor(rd.ID); pr != nil && pr.objIdx != 0 {
+			r.visibleObjScratch = append(r.visibleObjScratch, pr.objIdx)
+		}
+	}
+	r.visTracker.UpdateIDs(r.visibleObjScratch)
+	r.enteredNames = r.enteredNames[:0]
+	for _, id := range r.visTracker.Entered() {
+		if id > 0 && int(id) <= len(r.objNames) {
+			r.enteredNames = append(r.enteredNames, r.objNames[id-1])
+		}
+	}
+	r.exitedNames = r.exitedNames[:0]
+	for _, id := range r.visTracker.Exited() {
+		if id > 0 && int(id) <= len(r.objNames) {
+			r.exitedNames = append(r.exitedNames, r.objNames[id-1])
+		}
+	}
+}
+
+// SetLayerMask sets the bitmask of render layers the renderer's internal queue
+// accepts in the main color pass (0 defaults to [scene3d.LayerAll]) (#1370).
+func (r *Renderer) SetLayerMask(mask uint32) {
+	if r == nil {
+		return
+	}
+	r.queue.LayerMask = mask
+}
+
+// LayerMask returns the render layer bitmask configured via [Renderer.SetLayerMask].
+func (r *Renderer) LayerMask() uint32 {
+	if r == nil {
+		return 0
+	}
+	return r.queue.LayerMask
+}
+
+// Visible reports whether any part of the scene object named objectID survived
+// frustum, layer, visibility-range, and occlusion culling on the most recent
+// [Renderer.Prepare] or [Renderer.PrepareScene] call (#1370).
+func (r *Renderer) Visible(objectID string) bool {
+	if r == nil {
+		return false
+	}
+	idx, ok := r.objByName[objectID]
+	if !ok {
+		return false
+	}
+	return r.visTracker.Visible(idx)
+}
+
+// EnteredObjects returns the scene object IDs that became visible on the most
+// recent Prepare call, in deterministic document order. The returned slice is
+// owned by the renderer and reused across frames (#1370).
+func (r *Renderer) EnteredObjects() []string {
+	if r == nil {
+		return nil
+	}
+	return r.enteredNames
+}
+
+// ExitedObjects returns the scene object IDs that were visible on the previous
+// Prepare call and are no longer visible on the most recent call, in
+// deterministic document order. The returned slice is owned by the renderer and
+// reused across frames (#1370).
+func (r *Renderer) ExitedObjects() []string {
+	if r == nil {
+		return nil
+	}
+	return r.exitedNames
+}
+
+// DispatchVisibility invokes onEnter for each object in [Renderer.EnteredObjects]
+// and onExit for each object in [Renderer.ExitedObjects]. It snapshots the
+// transition lists and guards against re-entrant calls so callbacks may safely
+// mutate scene nodes or trigger visibility resets (#1370).
+func (r *Renderer) DispatchVisibility(onEnter, onExit func(objectID string)) {
+	if r == nil || r.dispatchingVis {
+		return
+	}
+	r.dispatchingVis = true
+	defer func() { r.dispatchingVis = false }()
+	r.dispatchEntered = append(r.dispatchEntered[:0], r.enteredNames...)
+	r.dispatchExited = append(r.dispatchExited[:0], r.exitedNames...)
+	if onEnter != nil {
+		for _, id := range r.dispatchEntered {
+			onEnter(id)
+		}
+	}
+	if onExit != nil {
+		for _, id := range r.dispatchExited {
+			onExit(id)
+		}
+	}
+}
+
+// ResetVisibility clears tracked on-screen visibility history and distance
+// hysteresis state without releasing backing storage (#1370).
+func (r *Renderer) ResetVisibility() {
+	if r == nil {
+		return
+	}
+	r.visTracker.Reset()
+	r.queue.ResetVisibilityHistory()
+	r.enteredNames = r.enteredNames[:0]
+	r.exitedNames = r.exitedNames[:0]
+}
+
+// VisibilityTracker returns the underlying [render3d.VisibilityTracker] used to
+// diff per-object on-screen visibility across frames (#1370).
+func (r *Renderer) VisibilityTracker() *render3d.VisibilityTracker {
+	if r == nil {
+		return nil
+	}
+	return &r.visTracker
 }
 
 // SetViewport sets the render target size in pixels used to map fragment coordinates to clustered light tiles. Call it before PrepareScene when rendering into a target whose dimensions differ from dev.SurfaceSize(); non-positive or non-finite values reset to using dev.SurfaceSize().
@@ -1645,6 +1813,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	}
 
 	r.dirShadowActive, r.ptShadowActive, r.spotShadowActive = false, false, false
+	r.dirShadowMask, r.ptShadowMask, r.spotShadowMask = 0, 0, 0
 	if useSceneShadows && r.shading != ShadingUnlit {
 		dirL, ptL, spotL := r.built.ShadowLights()
 		if dirL != nil && r.dirShadow != nil {
@@ -1658,6 +1827,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 						r.dev.WriteBuffer(r.dirShadowBuf, 0, r.dirShadowScratch)
 					}
 					r.dirShadowActive = true
+					r.dirShadowMask = dirL.ShadowMask
 				}
 			}
 		}
@@ -1676,6 +1846,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 					r.dev.WriteBuffer(r.spotShadowBuf, 0, encoded)
 				}
 				r.spotShadowActive = true
+				r.spotShadowMask = spotL.ShadowMask
 			}
 		}
 		if ptL != nil && r.pointShadow != nil {
@@ -1686,6 +1857,7 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 					r.dev.WriteBuffer(r.ptShadowBuf, 0, encoded)
 				}
 				r.ptShadowActive = true
+				r.ptShadowMask = ptL.ShadowMask
 			}
 		}
 	}
@@ -1729,63 +1901,22 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 			p := pr.part
 			world := d.Node.WorldMatrix()
 			r.items = append(r.items, render3d.DrawItem{
-				ID:          uint64(hSlot)<<32 | uint64(uint32(pi)),
-				MeshID:      pr.meshSlot,
-				MaterialID:  pr.matSlot,
-				PipelineID:  DrawPipeline(p.Material),
-				Blend:       p.Material.AlphaMode.BlendMode(),
-				Transform:   world,
-				WorldBounds: p.Mesh.Bounds().Transform(world),
-				Triangles:   pr.triangles,
-				Vertices:    pr.vertices,
-				LODs:        pr.lodLevels,
+				ID:              uint64(hSlot)<<32 | uint64(uint32(pi)),
+				MeshID:          pr.meshSlot,
+				MaterialID:      pr.matSlot,
+				PipelineID:      DrawPipeline(p.Material),
+				Blend:           p.Material.AlphaMode.BlendMode(),
+				Shadow:          d.Shadow,
+				Layer:           d.Node.Layer,
+				ExtraCullMargin: d.ExtraCullMargin,
+				SkipOcclusion:   d.SkipOcclusion,
+				Visibility:      d.VisibilityRange,
+				Transform:       world,
+				WorldBounds:     p.Mesh.Bounds().Transform(world),
+				Triangles:       pr.triangles,
+				Vertices:        pr.vertices,
+				LODs:            pr.lodLevels,
 			})
-
-			pd := &pr.draw
-			u := drawUniform(d, p)
-			drawEncoded := u.Encode(r.drawScratch[:])
-			if writeGPU {
-				r.dev.WriteBuffer(pd.drawBuf, 0, drawEncoded)
-				if pd.lm != nil {
-					if err := pd.lm.SetModel(r.dev, world); err != nil {
-						return render3d.RenderStats{}, fmt.Errorf("scenemodel: lightmap transform for %q: %w", d.Object, err)
-					}
-				}
-			}
-
-			worldCenter := world.TransformPoint(p.Mesh.Bounds().Center())
-			blend := render3d.ProbeBlendResult{SkyWeight: 1}
-			var sh render3d.IrradianceSH
-			hasLPG := false
-			if !r.opts.DisableProbes {
-				if len(probeSet.Probes) > 0 {
-					blend = probeSet.SelectReflectionProbes(worldCenter)
-				}
-				sh, hasLPG = r.built.SampleLightProbes(worldCenter)
-			}
-			if !hasLPG {
-				sh = r.built.Environment.IBLIrradiance.Scale(envIBL)
-			}
-			pu := render3d.NewProbeIBLUniform(sh, blend, skyCube, 1)
-			pu.SkyWeight *= envIBL
-			if !hasLPG && envIBL <= 0 && pu.Probe0Weight <= 0 && pu.Probe1Weight <= 0 {
-				pu.Intensity = 0
-			}
-			tex0 := r.dummyCube.Texture()
-			if blend.Primary != nil && blend.Primary.GPUCubemap != nil && blend.Primary.GPUCubemap.Valid() && pu.Probe0Weight > 0 {
-				tex0 = blend.Primary.GPUCubemap.Texture()
-			}
-			tex1 := r.dummyCube.Texture()
-			if blend.Secondary != nil && blend.Secondary.GPUCubemap != nil && blend.Secondary.GPUCubemap.Valid() && pu.Probe1Weight > 0 {
-				tex1 = blend.Secondary.GPUCubemap.Texture()
-			}
-			if err := r.rebindPartDraw(pd, tex0, tex1, skyTex); err != nil {
-				return render3d.RenderStats{}, fmt.Errorf("scenemodel: bind probes for %q: %w", d.Object, err)
-			}
-			probeEncoded := pu.Encode(r.probeScratch[:])
-			if writeGPU {
-				r.dev.WriteBuffer(pd.probeBuf, 0, probeEncoded)
-			}
 		}
 	}
 	if err := r.prepareTerrains(cam, probeSet, skyCube, skyTex, envIBL, writeGPU); err != nil {
@@ -1822,6 +1953,74 @@ func (r *Renderer) prepare(cam *scene3d.Camera, lights render3d.LightRig, localL
 	if err := r.uploadFogVolumes(cam, vpW, vpH, lights); err != nil {
 		return render3d.RenderStats{}, err
 	}
+	r.updateVisibility()
+
+	uploadDraw := func(rd render3d.ResolvedDraw) error {
+		if rd.PipelineID == fogVolumePipelineID {
+			return nil
+		}
+		pr := r.partRecordFor(rd.ID)
+		if pr == nil {
+			return nil
+		}
+		d, p, pd := pr.drawable, pr.part, &pr.draw
+		world := d.Node.WorldMatrix()
+		u := drawUniform(d, p, rd.Layer, rd.Fade)
+		drawEncoded := u.Encode(r.drawScratch[:])
+		if writeGPU {
+			r.dev.WriteBuffer(pd.drawBuf, 0, drawEncoded)
+			if pd.lm != nil {
+				if err := pd.lm.SetModel(r.dev, world); err != nil {
+					return fmt.Errorf("scenemodel: lightmap transform for %q: %w", d.Object, err)
+				}
+			}
+		}
+
+		worldCenter := world.TransformPoint(p.Mesh.Bounds().Center())
+		blend := render3d.ProbeBlendResult{SkyWeight: 1}
+		var sh render3d.IrradianceSH
+		hasLPG := false
+		if !r.opts.DisableProbes {
+			if len(probeSet.Probes) > 0 {
+				blend = probeSet.SelectReflectionProbes(worldCenter)
+			}
+			sh, hasLPG = r.built.SampleLightProbes(worldCenter)
+		}
+		if !hasLPG {
+			sh = r.built.Environment.IBLIrradiance.Scale(envIBL)
+		}
+		pu := render3d.NewProbeIBLUniform(sh, blend, skyCube, 1)
+		pu.SkyWeight *= envIBL
+		if !hasLPG && envIBL <= 0 && pu.Probe0Weight <= 0 && pu.Probe1Weight <= 0 {
+			pu.Intensity = 0
+		}
+		tex0 := r.dummyCube.Texture()
+		if blend.Primary != nil && blend.Primary.GPUCubemap != nil && blend.Primary.GPUCubemap.Valid() && pu.Probe0Weight > 0 {
+			tex0 = blend.Primary.GPUCubemap.Texture()
+		}
+		tex1 := r.dummyCube.Texture()
+		if blend.Secondary != nil && blend.Secondary.GPUCubemap != nil && blend.Secondary.GPUCubemap.Valid() && pu.Probe1Weight > 0 {
+			tex1 = blend.Secondary.GPUCubemap.Texture()
+		}
+		if err := r.rebindPartDraw(pd, tex0, tex1, skyTex); err != nil {
+			return fmt.Errorf("scenemodel: bind probes for %q: %w", d.Object, err)
+		}
+		probeEncoded := pu.Encode(r.probeScratch[:])
+		if writeGPU {
+			r.dev.WriteBuffer(pd.probeBuf, 0, probeEncoded)
+		}
+		return nil
+	}
+	for _, rd := range r.plan.Opaque {
+		if err := uploadDraw(rd); err != nil {
+			return render3d.RenderStats{}, err
+		}
+	}
+	for _, rd := range r.plan.Transparent {
+		if err := uploadDraw(rd); err != nil {
+			return render3d.RenderStats{}, err
+		}
+	}
 	if r.gpuTimer != nil {
 		r.gpuTimer.BeginFrame()
 		if last := r.gpuTimer.Last(); len(last) > 0 {
@@ -1854,7 +2053,7 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 	}
 	fc := r.activeCapture()
 	casterMesh := func(it *render3d.DrawItem) *render3d.GPUMesh {
-		if it.Blend == render3d.BlendAlphaBlend {
+		if it.Blend == render3d.BlendAlphaBlend || it.PipelineID == fogVolumePipelineID {
 			return nil
 		}
 		hSlot, pIdx := int(it.ID>>32), int(uint32(it.ID))
@@ -1886,13 +2085,13 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 			}
 			for i := range r.items {
 				gm := casterMesh(&r.items[i])
-				if gm == nil {
+				if gm == nil || !render3d.ShouldCastShadow(r.items[i], r.dirShadowMask) {
 					continue
 				}
 				if fc != nil && !fc.RecordDraw(r.capturedShadowDraw(r.items[i], "shadow.directional")) {
 					continue
 				}
-				r.dirShadow.DrawCaster(pass, gm, r.items[i].Transform)
+				r.dirShadow.DrawCasterWithMode(pass, gm, r.items[i].Transform, r.items[i].Shadow)
 			}
 			for ti := range r.terrains {
 				gt := &r.terrains[ti]
@@ -1923,13 +2122,13 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 			}
 			for i := range r.items {
 				gm := casterMesh(&r.items[i])
-				if gm == nil {
+				if gm == nil || !render3d.ShouldCastShadow(r.items[i], r.spotShadowMask) {
 					continue
 				}
 				if fc != nil && !fc.RecordDraw(r.capturedShadowDraw(r.items[i], "shadow.spot")) {
 					continue
 				}
-				r.spotShadow.DrawCaster(pass, gm, r.items[i].Transform)
+				r.spotShadow.DrawCasterWithMode(pass, gm, r.items[i].Transform, r.items[i].Shadow)
 			}
 			for ti := range r.terrains {
 				gt := &r.terrains[ti]
@@ -1960,13 +2159,13 @@ func (r *Renderer) RecordShadows(target render3d.ShadowPassTarget) {
 				}
 				for i := range r.items {
 					gm := casterMesh(&r.items[i])
-					if gm == nil {
+					if gm == nil || !render3d.ShouldCastShadow(r.items[i], r.ptShadowMask) {
 						continue
 					}
 					if fc != nil && !fc.RecordDraw(r.capturedShadowDraw(r.items[i], fmt.Sprintf("shadow.point.face%d", face))) {
 						continue
 					}
-					r.pointShadow.DrawCaster(pass, gm, r.items[i].Transform)
+					r.pointShadow.DrawCasterWithMode(pass, gm, r.items[i].Transform, r.items[i].Shadow)
 				}
 				for ti := range r.terrains {
 					gt := &r.terrains[ti]

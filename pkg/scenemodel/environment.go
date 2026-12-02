@@ -197,9 +197,11 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 		switch l.Doc.Kind {
 		case sceneformat.LightDirectional:
 			dl := render3d.DirectionalLight{
-				Direction: dir,
-				Color:     col,
-				Intensity: intensity,
+				Direction:  dir,
+				Color:      col,
+				Intensity:  intensity,
+				LightMask:  l.Doc.LightMask,
+				ShadowMask: l.Doc.ShadowMask,
 			}
 			if l.Doc.Shadows {
 				dirShadow = append(dirShadow, dl)
@@ -208,10 +210,12 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 			}
 		case sceneformat.LightPoint:
 			pl := render3d.PointLight{
-				Position:  wt.Pos,
-				Color:     col,
-				Intensity: intensity,
-				Range:     l.Doc.Range,
+				Position:   wt.Pos,
+				Color:      col,
+				Intensity:  intensity,
+				Range:      l.Doc.Range,
+				LightMask:  l.Doc.LightMask,
+				ShadowMask: l.Doc.ShadowMask,
 			}
 			rp := rankedPoint{light: pl, shadow: l.Doc.Shadows, order: idx, distSq: wt.Pos.Sub(cameraPos).LenSq()}
 			if l.Doc.Shadows {
@@ -228,6 +232,8 @@ func (b *Built) lightRigNear(cameraPos math3d.Vec3, skipStatic bool) render3d.Li
 				Range:          l.Doc.Range,
 				InnerConeAngle: math3d.DegToRad(l.Doc.InnerCone),
 				OuterConeAngle: math3d.DegToRad(l.Doc.EffectiveOuterCone()),
+				LightMask:      l.Doc.LightMask,
+				ShadowMask:     l.Doc.ShadowMask,
 			}
 			rs := rankedSpot{light: sl, shadow: l.Doc.Shadows, order: idx, distSq: wt.Pos.Sub(cameraPos).LenSq()}
 			if l.Doc.Shadows {
@@ -362,9 +368,11 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 		switch l.Doc.Kind {
 		case sceneformat.LightDirectional:
 			dl := render3d.DirectionalLight{
-				Direction: dir,
-				Color:     col,
-				Intensity: intensity,
+				Direction:  dir,
+				Color:      col,
+				Intensity:  intensity,
+				LightMask:  l.Doc.LightMask,
+				ShadowMask: l.Doc.ShadowMask,
 			}
 			if l.Doc.Shadows {
 				dirShadow = append(dirShadow, dl)
@@ -373,10 +381,12 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 			}
 		case sceneformat.LightPoint:
 			pl := render3d.PointLight{
-				Position:  wt.Pos,
-				Color:     col,
-				Intensity: intensity,
-				Range:     l.Doc.Range,
+				Position:   wt.Pos,
+				Color:      col,
+				Intensity:  intensity,
+				Range:      l.Doc.Range,
+				LightMask:  l.Doc.LightMask,
+				ShadowMask: l.Doc.ShadowMask,
 			}
 			if l.Doc.Shadows && !hasShadowPt {
 				rig.Point = append(rig.Point, pl)
@@ -400,6 +410,8 @@ func (b *Built) appendSceneLightsFiltered(dst []render3d.ClusterLight, sc *scene
 				Range:          l.Doc.Range,
 				InnerConeAngle: math3d.DegToRad(l.Doc.InnerCone),
 				OuterConeAngle: math3d.DegToRad(l.Doc.EffectiveOuterCone()),
+				LightMask:      l.Doc.LightMask,
+				ShadowMask:     l.Doc.ShadowMask,
 			}
 			if l.Doc.Shadows && !hasShadowSpot {
 				rig.Spot = append(rig.Spot, sl)
@@ -458,12 +470,25 @@ func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.
 		switch l.Doc.Kind {
 		case sceneformat.LightDirectional:
 			if dir == nil {
-				dl := render3d.DirectionalLight{Direction: fwd, Color: col, Intensity: intensity}
+				dl := render3d.DirectionalLight{
+					Direction:  fwd,
+					Color:      col,
+					Intensity:  intensity,
+					LightMask:  l.Doc.LightMask,
+					ShadowMask: l.Doc.ShadowMask,
+				}
 				dir = &dl
 			}
 		case sceneformat.LightPoint:
 			if point == nil {
-				pl := render3d.PointLight{Position: wt.Pos, Color: col, Intensity: intensity, Range: l.Doc.Range}
+				pl := render3d.PointLight{
+					Position:   wt.Pos,
+					Color:      col,
+					Intensity:  intensity,
+					Range:      l.Doc.Range,
+					LightMask:  l.Doc.LightMask,
+					ShadowMask: l.Doc.ShadowMask,
+				}
 				point = &pl
 			}
 		case sceneformat.LightSpot:
@@ -476,6 +501,8 @@ func (b *Built) ShadowLights() (dir *render3d.DirectionalLight, point *render3d.
 					Range:          l.Doc.Range,
 					InnerConeAngle: math3d.DegToRad(l.Doc.InnerCone),
 					OuterConeAngle: math3d.DegToRad(l.Doc.EffectiveOuterCone()),
+					LightMask:      l.Doc.LightMask,
+					ShadowMask:     l.Doc.ShadowMask,
 				}
 				spot = &sl
 			}

@@ -607,9 +607,12 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 				case reflect.String:
 					v, ok := look[key]
 					if !ok {
-						if key == "modulate" || key == "selfModulate" {
+						switch key {
+						case "modulate", "selfModulate":
 							v = "#ff8040"
-						} else {
+						case "castShadow":
+							v = string(sceneformat.CastShadowOff)
+						default:
 							v = "v"
 						}
 					}
@@ -625,6 +628,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 					e.SetFloat(0.25)
 				case reflect.Int:
 					e.SetInt(2)
+				case reflect.Uint32:
+					e.SetUint(2)
 				case reflect.Bool:
 					e.SetBool(true)
 				case reflect.Struct:
@@ -667,6 +672,8 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 						e.Set(reflect.ValueOf(sceneformat.SoundZoneDoc{Bus: "cave"}))
 					case reflect.TypeFor[sceneformat.LightmapDoc]():
 						e.Set(reflect.ValueOf(sceneformat.LightmapDoc{Static: true, TexelScale: 2}))
+					case reflect.TypeFor[sceneformat.VisibilityRangeDoc]():
+						e.Set(reflect.ValueOf(sceneformat.VisibilityRangeDoc{Begin: 1, End: 20, EndMargin: 2, Fade: sceneformat.VisibilityFadeSelf}))
 					default:
 						t.Fatalf("unhandled struct override field type %v", e.Type())
 					}

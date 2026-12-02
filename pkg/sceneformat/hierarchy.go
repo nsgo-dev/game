@@ -220,6 +220,9 @@ func BuildNodes3D(doc *SceneDoc, parent *scene3d.Node) (*Nodes3D, error) {
 			n := scene3d.NewNode(o.ID)
 			n.Local = ObjectLocalTransform3D(o)
 			n.Visible = o.IsVisible()
+			if o.Layers != 0 {
+				n.Layer = o.Layers
+			}
 			n.UserData = o
 			for _, g := range canonicalGroupList(o.Groups) {
 				n.AddTag(g)

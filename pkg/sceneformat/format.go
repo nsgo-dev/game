@@ -984,6 +984,16 @@ type ObjectDoc struct {
 	Terrain string `yaml:"terrain,omitempty"`
 	// Occluder optionally marks this 3D object as an occluder for render3d.OcclusionBuffer, using either its own 3D geometry (mode "model") or an explicit local-space box (mode "box"). Version 2.
 	Occluder *OccluderDoc `yaml:"occluder,omitempty"`
+	// CastShadow selects how this 3D object participates in shadow and main passes: "on" (default), "off", "doubleSided" or "only". Version 4.
+	CastShadow CastShadowMode `yaml:"castShadow,omitempty" schema:"enum=on|off|doubleSided|only"`
+	// Layers is the 32-bit bitmask of 3D render layers this object belongs to (matching scene3d.Node.Layer); 0 defaults to layer 1 (scene3d.LayerDefault). Version 4.
+	Layers uint32 `yaml:"layers,omitempty"`
+	// VisibilityRange optionally configures camera-distance culling and screen-door dither fading for this 3D object. Version 4.
+	VisibilityRange *VisibilityRangeDoc `yaml:"visibilityRange,omitempty"`
+	// SkipOcclusion skips software occlusion culling for this 3D object when true. Version 4.
+	SkipOcclusion bool `yaml:"skipOcclusion,omitempty"`
+	// ExtraCullMargin expands this 3D object's world bounding box on all axes for frustum and occlusion culling; must be finite and non-negative. Version 4.
+	ExtraCullMargin float32 `yaml:"extraCullMargin,omitempty" schema:"minimum=0"`
 	// FlipX and FlipY mirror the sprite inside its untrimmed frame box.
 	FlipX bool `yaml:"flipX,omitempty"`
 	FlipY bool `yaml:"flipY,omitempty"`
@@ -1097,6 +1107,16 @@ type ObjectOverride struct {
 	Terrain *string `yaml:"terrain,omitempty"`
 	// Occluder replaces the object's 3D occluder definition.
 	Occluder *OccluderDoc `yaml:"occluder,omitempty"`
+	// CastShadow replaces the object's 3D shadow casting mode; "" restores the default ("on"). Version 4.
+	CastShadow *CastShadowMode `yaml:"castShadow,omitempty" schema:"enum=|on|off|doubleSided|only"`
+	// Layers replaces the object's 32-bit 3D render layer bitmask. Version 4.
+	Layers *uint32 `yaml:"layers,omitempty"`
+	// VisibilityRange replaces the object's 3D visibility range configuration. Version 4.
+	VisibilityRange *VisibilityRangeDoc `yaml:"visibilityRange,omitempty"`
+	// SkipOcclusion replaces whether the object skips software occlusion culling. Version 4.
+	SkipOcclusion *bool `yaml:"skipOcclusion,omitempty"`
+	// ExtraCullMargin replaces the object's extra frustum/occlusion cull margin. Version 4.
+	ExtraCullMargin *float32 `yaml:"extraCullMargin,omitempty" schema:"minimum=0"`
 	// FlipX replaces whether the sprite is mirrored horizontally.
 	FlipX *bool `yaml:"flipX,omitempty"`
 	// FlipY replaces whether the sprite is mirrored vertically.
@@ -1202,6 +1222,13 @@ func (o *ObjectDoc) IsVisible() bool {
 	return o == nil || o.Visible == nil || *o.Visible
 }
 
+// EffectiveCastShadow returns CastShadow, defaulting empty to CastShadowOn.
+func (o *ObjectDoc) EffectiveCastShadow() CastShadowMode {
+	if o == nil || o.CastShadow == "" {
+		return CastShadowOn
+	}
+	return o.CastShadow
+}
 // SpriteRef identifies one frame inside a named sprite.Atlas.
 type SpriteRef struct {
 	// Atlas names the sprite.Atlas an AssetResolver looks up.
@@ -2181,6 +2208,9 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 		}
 	}
 	if err := validateScene3DAttachments(path, where, o); err != nil {
+		return err
+	}
+	if err := validateObjectVisibility(version, path, where, o); err != nil {
 		return err
 	}
 	if err := validateLight(version, path, where, o.Light); err != nil {

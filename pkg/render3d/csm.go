@@ -865,9 +865,15 @@ const litPBRCSMLinearWGSL = litPBRPreludeWGSL + CSMWGSL + litPBRCSMFragmentHeadW
 const litPBRCSMFragmentHeadWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let shadow_vis = sample_csm_shadow(in.world_pos, in.world_normal);
-	let lit = (shade_pbr_shadowed(
+	let lit = (shade_pbr_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
@@ -875,6 +881,9 @@ fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
 		pbr_draw.pbr_params.x,
 		pbr_draw.pbr_params.y,
 		shadow_vis,
+		1.0,
+		1.0,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb) * csm_debug_tint(in.world_pos);
 `
 

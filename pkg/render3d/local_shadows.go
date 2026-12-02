@@ -264,9 +264,15 @@ const litPBRSpotShadowLinearWGSL = litPBRPreludeWGSL + SpotShadowWGSL + litPBRSp
 const litPBRSpotShadowFragmentHeadWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let spot_vis = sample_spot_shadow(in.world_pos, in.world_normal);
-	let lit = shade_pbr_visibility(
+	let lit = shade_pbr_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
@@ -276,6 +282,7 @@ fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
 		1.0,
 		1.0,
 		spot_vis,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb;
 `
 
@@ -292,9 +299,15 @@ const litPBRPointShadowLinearWGSL = litPBRPreludeWGSL + PointShadowWGSL + litPBR
 const litPBRPointShadowFragmentHeadWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let point_vis = sample_point_shadow(in.world_pos, in.world_normal);
-	let lit = shade_pbr_visibility(
+	let lit = shade_pbr_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
@@ -304,6 +317,7 @@ fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
 		1.0,
 		point_vis,
 		1.0,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb;
 `
 
@@ -651,16 +665,18 @@ func (u *PointShadowUniform) Encode(dst []byte) []byte {
 
 // localShadowResources holds the GPU objects a spot or point shadow map owns.
 type localShadowResources struct {
-	rt           *gpu.RenderTarget
-	sampler      *gpu.Sampler
-	uniformBuf   *gpu.Buffer
-	casterBuf    *gpu.Buffer
-	layout       *gpu.BindGroupLayout
-	bindGroup    *gpu.BindGroup
-	casterLayout *gpu.BindGroupLayout
-	casterGroup  *gpu.BindGroup
-	depthPipe    *gpu.Pipeline
-	tracked      trackedResourceSet
+	rt                   *gpu.RenderTarget
+	sampler              *gpu.Sampler
+	uniformBuf           *gpu.Buffer
+	casterBuf            *gpu.Buffer
+	layout               *gpu.BindGroupLayout
+	bindGroup            *gpu.BindGroup
+	casterLayout         *gpu.BindGroupLayout
+	casterGroup          *gpu.BindGroup
+	depthPipe            *gpu.Pipeline
+	depthPipeDoubleSided *gpu.Pipeline
+	curDoubleSided       bool
+	tracked              trackedResourceSet
 }
 
 // newLocalShadowResources creates a width x height Depth32Float target, its comparison sampler and sampling bind group, a uniformSize uniform buffer, a casterSlots-slot dynamic-offset caster buffer and the depth-only caster pipeline.
@@ -761,7 +777,7 @@ func newLocalShadowResources(cx *core.Scope, dev *gpu.Device, label string, widt
 	if err != nil {
 		return fail(err)
 	}
-	if r.depthPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+	pipeDesc := gpu.PipelineDesc{
 		Label:         label + ".depth_pipe",
 		Vertex:        gpu.ShaderStage{Module: depthMod, EntryPoint: "vs_local_shadow_depth"},
 		Layouts:       []*gpu.BindGroupLayout{r.casterLayout},
@@ -777,8 +793,17 @@ func newLocalShadowResources(cx *core.Scope, dev *gpu.Device, label string, widt
 			DepthCompare: gpu.CompareLess,
 		},
 		Retained: retained,
-	}); err != nil {
+	}
+	if r.depthPipe, err = dev.CreatePipeline(cx, pipeDesc); err != nil {
 		return fail(err)
+	}
+	if cull != gpu.CullNone {
+		dsDesc := pipeDesc
+		dsDesc.Label = label + ".depth_pipe_double_sided"
+		dsDesc.Primitive.CullMode = gpu.CullNone
+		if r.depthPipeDoubleSided, err = dev.CreatePipeline(cx, dsDesc); err != nil {
+			return fail(err)
+		}
 	}
 	return r, nil
 }
@@ -800,6 +825,9 @@ func (r *localShadowResources) close() error {
 	var err error
 	closeOne := func(c interface{ Close() error }) {
 		err = errors.Join(err, c.Close())
+	}
+	if r.depthPipeDoubleSided != nil {
+		closeOne(r.depthPipeDoubleSided)
 	}
 	if r.depthPipe != nil {
 		closeOne(r.depthPipe)
@@ -992,6 +1020,7 @@ func (s *SpotShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPassTarget
 	insertPassDebugMarker(pass, "render3d.shadow.spot")
 	s.passDev = dev
 	s.casterSlot = 0
+	s.res.curDoubleSided = false
 	r := s.cfg.Resolution
 	pass.SetViewport(0, 0, float32(r), float32(r), 0, 1)
 	pass.SetScissor(0, 0, int32(r), int32(r))
@@ -1001,11 +1030,27 @@ func (s *SpotShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPassTarget
 
 // DrawCaster records a shadow caster draw for mesh transformed by model inside the pass started by [SpotShadowMap.BeginShadowPass]. Each call uses its own 256-byte dynamic-offset uniform slot, so casters drawn in one pass never overwrite each other's transforms. It returns false and draws nothing when an argument is invalid, [SpotShadowMap.Update] has not been called yet, or [SpotShadowMap.MaxCasters] casters were already drawn in this pass.
 func (s *SpotShadowMap) DrawCaster(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4) bool {
-	if s == nil || pass == nil || s.passDev == nil || !s.updated || !s.Valid() || !mesh.Valid() {
+	return s.DrawCasterWithMode(pass, mesh, model, ShadowOn)
+}
+
+// DrawCasterWithMode records one shadow caster draw honoring mode: [ShadowOff]
+// is skipped, [ShadowDoubleSided] disables face culling, and [ShadowOn] /
+// [ShadowOnly] use the configured cull mode (#1370).
+func (s *SpotShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4, mode ShadowMode) bool {
+	if s == nil || pass == nil || s.passDev == nil || !s.updated || !s.Valid() || !mesh.Valid() || !mode.CastsShadow() {
 		return false
 	}
 	if s.casterSlot >= s.cfg.MaxCasters {
 		return false
+	}
+	wantDS := mode.DoubleSided() && s.res.depthPipeDoubleSided != nil
+	if wantDS != s.res.curDoubleSided {
+		if wantDS {
+			pass.SetPipeline(s.res.depthPipeDoubleSided)
+		} else {
+			pass.SetPipeline(s.res.depthPipe)
+		}
+		s.res.curDoubleSided = wantDS
 	}
 	s.res.drawCaster(s.passDev, pass, s.casterScratch[:], s.casterSlot, s.uniforms.ViewProj, model, mesh)
 	s.casterSlot++
@@ -1223,6 +1268,7 @@ func (p *PointShadowMap) BeginFacePass(dev *gpu.Device, target ShadowPassTarget,
 	p.passDev = dev
 	p.activeFace = face
 	p.faceSlot[face] = 0
+	p.res.curDoubleSided = false
 	vx, vy, vw, vh := p.FaceViewport(face)
 	pass.SetViewport(float32(vx), float32(vy), float32(vw), float32(vh), 0, 1)
 	pass.SetScissor(int32(vx), int32(vy), int32(vw), int32(vh))
@@ -1232,12 +1278,28 @@ func (p *PointShadowMap) BeginFacePass(dev *gpu.Device, target ShadowPassTarget,
 
 // DrawCaster records a shadow caster draw for mesh transformed by model into the face pass most recently started by [PointShadowMap.BeginFacePass]. It returns false and draws nothing when an argument is invalid, [PointShadowMap.Update] has not been called yet, or [PointShadowMap.MaxCasters] casters were already drawn into this face.
 func (p *PointShadowMap) DrawCaster(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4) bool {
-	if p == nil || pass == nil || p.passDev == nil || !p.updated || !p.Valid() || !mesh.Valid() {
+	return p.DrawCasterWithMode(pass, mesh, model, ShadowOn)
+}
+
+// DrawCasterWithMode records one shadow caster draw into the active cube face
+// honoring mode: [ShadowOff] is skipped, [ShadowDoubleSided] disables face
+// culling, and [ShadowOn] / [ShadowOnly] use the configured cull mode (#1370).
+func (p *PointShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4, mode ShadowMode) bool {
+	if p == nil || pass == nil || p.passDev == nil || !p.updated || !p.Valid() || !mesh.Valid() || !mode.CastsShadow() {
 		return false
 	}
 	face := p.activeFace
 	if p.faceSlot[face] >= p.cfg.MaxCasters {
 		return false
+	}
+	wantDS := mode.DoubleSided() && p.res.depthPipeDoubleSided != nil
+	if wantDS != p.res.curDoubleSided {
+		if wantDS {
+			pass.SetPipeline(p.res.depthPipeDoubleSided)
+		} else {
+			pass.SetPipeline(p.res.depthPipe)
+		}
+		p.res.curDoubleSided = wantDS
 	}
 	slot := uint32(face)*p.cfg.MaxCasters + p.faceSlot[face]
 	p.res.drawCaster(p.passDev, pass, p.casterScratch[:], slot, p.faceViewProj[face], model, mesh)

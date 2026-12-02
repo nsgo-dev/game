@@ -39,13 +39,13 @@ const (
 	// MaxClusterIndexEntries bounds TilesX * TilesY * SlicesZ * MaxLightsPerCluster, the number of light-index slots [ClusterGrid] preallocates (64 MiB of uint32 indices).
 	MaxClusterIndexEntries = 1 << 24
 
-	// ClusterLightGPUSize is the byte size of one GPU light record (4 vec4<f32>, 16-byte aligned in both std140 and std430).
-	ClusterLightGPUSize = 64
+	// ClusterLightGPUSize is the byte size of one GPU light record (4 vec4<f32> + 1 vec4<u32>, 16-byte aligned in both std140 and std430).
+	ClusterLightGPUSize = 80
 	// ClusterParamsUniformSize is the byte size of the clustered-path ClusterParams uniform block at [LightGroup] binding 1: grid_info (16) + viewport_depth (16) + 17*vec4 slice_depths (272) = 304 bytes.
 	ClusterParamsUniformSize = 304
 	// ClusterCellGPUSize is the byte size of one cluster cell offset/count entry (vec4<u32>, 16-byte aligned across all backends).
 	ClusterCellGPUSize = 16
-	// ClusteredFallbackUniformSize is the byte size of the fallback uniform block at [LightGroup] binding 1: info (16) + 16*ClusterLightGPUSize (1024) = 1040 bytes.
+	// ClusteredFallbackUniformSize is the byte size of the fallback uniform block at [LightGroup] binding 1: info (16) + 16*ClusterLightGPUSize (1280) = 1296 bytes.
 	ClusteredFallbackUniformSize = 16 + MaxFallbackLights*ClusterLightGPUSize
 
 	// ClusterRangeCutoff is the radiance below which [ClusterLightFromPoint] and [ClusterLightFromSpot] treat a light with Range 0 (unbounded, the glTF default) as finished: the derived range is sqrt(Intensity * max(Color) / ClusterRangeCutoff).
@@ -87,14 +87,22 @@ type ClusterLight struct {
 	// InnerConeCos and OuterConeCos are cos(innerHalfAngle) and cos(outerHalfAngle) for [ClusterLightSpot] with 1 >= InnerConeCos >= OuterConeCos >= -1.
 	InnerConeCos float32
 	OuterConeCos float32
+	// LightMask selects which object render layers ([DrawItem.Layer], [scene3d.Node.Layer])
+	// this local light illuminates. Zero defaults to [scene3d.LayerAll] (#1370).
+	LightMask uint32
 }
+
+// EffectiveLightMask returns l.LightMask, defaulting zero to [scene3d.LayerAll].
+func (l ClusterLight) EffectiveLightMask() uint32 { return EffectiveLightMask(l.LightMask) }
 
 // ClusterLightFromPoint validates l and converts it to a [ClusterLightPoint]. When l.Range is 0 (unbounded), the range is derived as sqrt(Intensity * max(Color) / [ClusterRangeCutoff]), where the light's unwindowed radiance falls to the cutoff; the windowed falloff then reaches exactly zero there instead of trailing off forever. Errors wrap [ErrInvalidLight].
 func ClusterLightFromPoint(l PointLight) (ClusterLight, error) {
 	if err := l.Validate(); err != nil {
 		return ClusterLight{}, err
 	}
-	return NewPointClusterLight(l.Position, l.Color, l.Intensity, clusterRange(l.Range, l.Color, l.Intensity)), nil
+	cl := NewPointClusterLight(l.Position, l.Color, l.Intensity, clusterRange(l.Range, l.Color, l.Intensity))
+	cl.LightMask = l.LightMask
+	return cl, nil
 }
 
 // ClusterLightFromSpot validates l and converts it to a [ClusterLightSpot] with the same cone, deriving a range for Range 0 as [ClusterLightFromPoint] does. Errors wrap [ErrInvalidLight].
@@ -112,6 +120,7 @@ func ClusterLightFromSpot(l SpotLight) (ClusterLight, error) {
 		Direction:    dir,
 		InnerConeCos: float32(math.Cos(float64(l.InnerConeAngle))),
 		OuterConeCos: float32(math.Cos(float64(l.OuterConeAngle))),
+		LightMask:    l.LightMask,
 	}, nil
 }
 
@@ -925,12 +934,24 @@ func EvaluateLightAttenuation(light ClusterLight, worldPos math3d.Vec3) (dirToLi
 
 // ShadeClusteredPoint is [ShadePoint] for rig plus every light in lights, shaded with the same Cook-Torrance BRDF ([EvaluatePBR]). It is the brute-force reference for shade_pbr_clustered in [ClusteredBindingsWGSL] and [ClusteredFallbackBindingsWGSL] when no light is culled or truncated; call [LinearToSRGB] on the result to compare it with what [ClusteredLitWGSL] writes.
 func ShadeClusteredPoint(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial, rig LightRig, lights []ClusterLight) math3d.Vec3 {
-	lo := ShadePoint(worldPos, normal, viewDir, mat, rig)
+	return ShadeClusteredPointLayered(worldPos, normal, viewDir, mat, rig, lights, scene3d.LayerDefault)
+}
+
+// ShadeClusteredPointLayered is [ShadeClusteredPoint] restricted to rig and local
+// lights whose LightMask intersects layer (0 defaults to [scene3d.LayerDefault]),
+// matching shade_pbr_clustered_layered in [ClusteredBindingsWGSL] and
+// [ClusteredFallbackBindingsWGSL].
+func ShadeClusteredPointLayered(worldPos, normal, viewDir math3d.Vec3, mat PBRMaterial, rig LightRig, lights []ClusterLight, layer uint32) math3d.Vec3 {
+	effLayer := EffectiveLayer(layer)
+	lo := ShadePointLayered(worldPos, normal, viewDir, mat, rig, LightVisibility{Directional0: 1, Point0: 1, Spot0: 1}, effLayer)
 	n, v, ok := clusterUnitNormalView(normal, viewDir)
 	if !ok {
 		return lo
 	}
 	for i := range lights {
+		if lights[i].EffectiveLightMask()&effLayer == 0 {
+			continue
+		}
 		lo = lo.Add(clusterLightRadiance(lights[i], worldPos, n, v, mat))
 	}
 	return lo
@@ -1025,9 +1046,13 @@ struct ClusterLightGPU {
 	color_intensity: vec4<f32>,
 	dir_kind: vec4<f32>,
 	spot_params: vec4<f32>,
+	mask_pad: vec4<u32>,
 }
 
-fn cluster_light_radiance(light: ClusterLightGPU, world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+fn cluster_light_radiance(light: ClusterLightGPU, world_pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, draw_layer: u32) -> vec3<f32> {
+	if (!light_mask_matches(light.mask_pad.x, draw_layer)) {
+		return vec3<f32>(0.0, 0.0, 0.0);
+	}
 	let intensity = light.color_intensity.w;
 	if (light.pos_range.w <= 0.0 || intensity <= 0.0) {
 		return vec3<f32>(0.0, 0.0, 0.0);
@@ -1092,8 +1117,8 @@ fn cluster_find_slice(view_z: f32) -> u32 {
 	return min(lo, slices - 1u);
 }
 
-fn shade_pbr_clustered_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, frag_pos: vec4<f32>) -> vec3<f32> {
-	var lo = shade_pbr_visibility(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis);
+fn shade_pbr_clustered_layered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, frag_pos: vec4<f32>, draw_layer: u32) -> vec3<f32> {
+	var lo = shade_pbr_layered(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis, draw_layer);
 	let tiles_x = cluster_params.grid_info.x;
 	let tiles_y = cluster_params.grid_info.y;
 	if (tiles_x == 0u || tiles_y == 0u) {
@@ -1110,9 +1135,13 @@ fn shade_pbr_clustered_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_
 	let cell = cluster_cells[(slice_z * tiles_y + ty) * tiles_x + tx];
 	for (var i: u32 = 0u; i < cell.y; i = i + 1u) {
 		let light_idx = cluster_indices[cell.x + i];
-		lo = lo + cluster_light_radiance(cluster_lights[light_idx], world_pos, n, v, base_color, metallic, roughness);
+		lo = lo + cluster_light_radiance(cluster_lights[light_idx], world_pos, n, v, base_color, metallic, roughness, draw_layer);
 	}
 	return lo;
+}
+
+fn shade_pbr_clustered_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, frag_pos: vec4<f32>) -> vec3<f32> {
+	return shade_pbr_clustered_layered(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis, frag_pos, 1u);
 }
 
 fn shade_pbr_clustered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, frag_pos: vec4<f32>) -> vec3<f32> {
@@ -1129,15 +1158,19 @@ struct FallbackLightUniform {
 
 @group(1) @binding(1) var<uniform> fallback_lights: FallbackLightUniform;
 
-fn shade_pbr_clustered_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, frag_pos: vec4<f32>) -> vec3<f32> {
-	var lo = shade_pbr_visibility(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis);
+fn shade_pbr_clustered_layered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, frag_pos: vec4<f32>, draw_layer: u32) -> vec3<f32> {
+	var lo = shade_pbr_layered(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis, draw_layer);
 	let n = normalize(normal);
 	let v = normalize(view_dir);
 	let count = min(fallback_lights.info.x, 16u);
 	for (var i: u32 = 0u; i < count; i = i + 1u) {
-		lo = lo + cluster_light_radiance(fallback_lights.local[i], world_pos, n, v, base_color, metallic, roughness);
+		lo = lo + cluster_light_radiance(fallback_lights.local[i], world_pos, n, v, base_color, metallic, roughness, draw_layer);
 	}
 	return lo;
+}
+
+fn shade_pbr_clustered_visibility(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, shadow_vis: f32, point0_vis: f32, spot0_vis: f32, frag_pos: vec4<f32>) -> vec3<f32> {
+	return shade_pbr_clustered_layered(world_pos, normal, view_dir, base_color, metallic, roughness, shadow_vis, point0_vis, spot0_vis, frag_pos, 1u);
 }
 
 fn shade_pbr_clustered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f32>, base_color: vec3<f32>, metallic: f32, roughness: f32, frag_pos: vec4<f32>) -> vec3<f32> {
@@ -1145,19 +1178,29 @@ fn shade_pbr_clustered(world_pos: vec3<f32>, normal: vec3<f32>, view_dir: vec3<f
 }
 `
 
-// clusteredLitFragmentWGSL is the fragment stage of [ClusteredLitWGSL] and [ClusteredFallbackWGSL]: [LitPBRWGSL]'s, with shade_pbr_clustered in place of shade_pbr.
+// clusteredLitFragmentWGSL is the fragment stage of [ClusteredLitWGSL] and [ClusteredFallbackWGSL]: [LitPBRWGSL]'s, with shade_pbr_clustered_layered in place of shade_pbr_layered.
 const clusteredLitFragmentWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
-	let lit = shade_pbr_clustered(
+	let lit = shade_pbr_clustered_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
 		pbr_draw.base_color.rgb,
 		pbr_draw.pbr_params.x,
 		pbr_draw.pbr_params.y,
+		1.0,
+		1.0,
+		1.0,
 		in.clip,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb;
 	return vec4<f32>(linear_to_srgb(lit), pbr_draw.base_color.a);
 }
@@ -1650,6 +1693,11 @@ func encodeClusterLightGPU(dst []byte, l ClusterLight) {
 	clusterPutFloat32LE(dst[52:], offset)
 	clusterPutFloat32LE(dst[56:], l.OuterConeCos)
 	clusterPutFloat32LE(dst[60:], l.InnerConeCos)
+	// vec4 mask_pad
+	binary.LittleEndian.PutUint32(dst[64:], l.EffectiveLightMask())
+	binary.LittleEndian.PutUint32(dst[68:], 0)
+	binary.LittleEndian.PutUint32(dst[72:], 0)
+	binary.LittleEndian.PutUint32(dst[76:], 0)
 }
 
 func encodeClusterParams(dst *[ClusterParamsUniformSize]byte, cfg ClusterConfig, lightCount uint32, viewportW, viewportH, near, far float32, sliceDepths []float32) {

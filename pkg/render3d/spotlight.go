@@ -29,7 +29,19 @@ type SpotLight struct {
 	Range          float32
 	InnerConeAngle float32
 	OuterConeAngle float32
+	// LightMask selects which object render layers ([DrawItem.Layer], [scene3d.Node.Layer])
+	// this light illuminates. Zero defaults to [scene3d.LayerAll] (#1370).
+	LightMask uint32
+	// ShadowMask selects which object render layers cast shadows for this light.
+	// Zero defaults to [scene3d.LayerAll] (#1370).
+	ShadowMask uint32
 }
+
+// EffectiveLightMask returns l.LightMask, defaulting zero to [scene3d.LayerAll].
+func (l SpotLight) EffectiveLightMask() uint32 { return EffectiveLightMask(l.LightMask) }
+
+// EffectiveShadowMask returns l.ShadowMask, defaulting zero to [scene3d.LayerAll].
+func (l SpotLight) EffectiveShadowMask() uint32 { return EffectiveLightMask(l.ShadowMask) }
 
 // Validate reports whether l has a finite position, a finite non-zero direction, finite non-negative color channels, intensity and range, and cone half-angles with 0 <= InnerConeAngle < OuterConeAngle <= pi/2, the bounds glTF KHR_lights_punctual sets. Every error wraps [ErrInvalidLight].
 func (l SpotLight) Validate() error {

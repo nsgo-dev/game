@@ -11,8 +11,8 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
-// ExtendedMaterialUniformSize is the byte size of the 16-byte-aligned uniform block [ExtendedMaterialUniforms.AppendUniformData] and [ExtendedMaterialUniforms.Encode] write, matching struct ExtendedMaterialUniforms in [ExtendedMaterialBindingsWGSL] (64 bytes of [MaterialUniforms] plus 32 bytes of clearcoat, transmission, and IOR parameters).
-const ExtendedMaterialUniformSize = 96
+// ExtendedMaterialUniformSize is the byte size of the 16-byte-aligned uniform block [ExtendedMaterialUniforms.AppendUniformData] and [ExtendedMaterialUniforms.Encode] write, matching struct ExtendedMaterialUniforms in [ExtendedMaterialBindingsWGSL] (80 bytes of [MaterialUniforms] plus 32 bytes of clearcoat, transmission, and IOR parameters).
+const ExtendedMaterialUniformSize = 112
 
 // Binding indices inside [MaterialGroup] (group 1) added by [ExtendedMaterialBindGroupLayout] after the base bindings 0..10 of [MaterialBindGroupLayout].
 const (
@@ -97,16 +97,16 @@ func (u *ExtendedMaterialUniforms) Encode(dst []byte) []byte {
 	if ior == 0 {
 		ior = DefaultMaterialIOR
 	}
-	// vec4 ext_params (offset 64..79): clearcoat_factor, clearcoat_roughness_factor, clearcoat_normal_scale, transmission_factor
-	putF32(64, u.ClearcoatFactor)
-	putF32(68, u.ClearcoatRoughnessFactor)
-	putF32(72, u.ClearcoatNormalScale)
-	putF32(76, u.TransmissionFactor)
-	// vec4 ext_flags (offset 80..95): ior, has_clearcoat_normal_map, has_clearcoat_map, has_transmission_map
-	putF32(80, ior)
-	putF32(84, boolF32(u.HasClearcoatNormalMap))
-	putF32(88, boolF32(u.HasClearcoatMap))
-	putF32(92, boolF32(u.HasTransmissionMap))
+	// vec4 ext_params (offset 80..95): clearcoat_factor, clearcoat_roughness_factor, clearcoat_normal_scale, transmission_factor
+	putF32(MaterialUniformSize+0, u.ClearcoatFactor)
+	putF32(MaterialUniformSize+4, u.ClearcoatRoughnessFactor)
+	putF32(MaterialUniformSize+8, u.ClearcoatNormalScale)
+	putF32(MaterialUniformSize+12, u.TransmissionFactor)
+	// vec4 ext_flags (offset 96..111): ior, has_clearcoat_normal_map, has_clearcoat_map, has_transmission_map
+	putF32(MaterialUniformSize+16, ior)
+	putF32(MaterialUniformSize+20, boolF32(u.HasClearcoatNormalMap))
+	putF32(MaterialUniformSize+24, boolF32(u.HasClearcoatMap))
+	putF32(MaterialUniformSize+28, boolF32(u.HasTransmissionMap))
 	return dst
 }
 
@@ -892,6 +892,7 @@ const ExtendedMaterialBindingsWGSL = `struct ExtendedMaterialUniforms {
 	emissive_factor: vec4<f32>,
 	params: vec4<f32>,
 	flags: vec4<f32>,
+	visibility: vec4<u32>,
 	ext_params: vec4<f32>,
 	ext_flags: vec4<f32>,
 }
@@ -915,6 +916,29 @@ const ExtendedMaterialBindingsWGSL = `struct ExtendedMaterialUniforms {
 @group(1) @binding(16) var clearcoat_normal_samp: sampler;
 @group(1) @binding(17) var transmission_tex: texture_2d<f32>;
 @group(1) @binding(18) var transmission_samp: sampler;
+
+fn ext_visibility_dither(frag_xy: vec2<f32>) -> f32 {
+	let p = vec2<u32>(u32(max(floor(frag_xy.x), 0.0)), u32(max(floor(frag_xy.y), 0.0)));
+	let x = p.x & 3u;
+	let y = p.y & 3u;
+	var row = vec4<f32>(0.0, 8.0, 2.0, 10.0);
+	if (y == 1u) {
+		row = vec4<f32>(12.0, 4.0, 14.0, 6.0);
+	} else if (y == 2u) {
+		row = vec4<f32>(3.0, 11.0, 1.0, 9.0);
+	} else if (y == 3u) {
+		row = vec4<f32>(15.0, 7.0, 13.0, 5.0);
+	}
+	var b: f32 = row.x;
+	if (x == 1u) {
+		b = row.y;
+	} else if (x == 2u) {
+		b = row.z;
+	} else if (x == 3u) {
+		b = row.w;
+	}
+	return (b + 0.5) / 16.0;
+}
 
 fn ext_pow5(x: f32) -> f32 {
 	let c = clamp(x, 0.0, 1.0);
@@ -1141,6 +1165,12 @@ fn fs_main(in: MaterialVertexOut, @builtin(front_facing) front_facing: bool) -> 
 	if (material.flags.x > 0.5 && material.flags.x < 1.5 && base_color.a < material.params.w) {
 		discard;
 	}
+	if (material.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(material.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= ext_visibility_dither(in.clip_pos.xy)) {
+			discard;
+		}
+	}
 
 	var geom_n = normalize(in.world_normal);
 	if (material.flags.y > 0.5 && !front_facing) {
@@ -1195,10 +1225,14 @@ const extRigLightingBodyWGSL = `
 	var base_lit = lights.ambient.xyz * base_color.rgb * (1.0 - transmission) * occlusion + transmitted;
 	var cc_lit = vec3<f32>(0.0, 0.0, 0.0);
 
+	let draw_layer = material.visibility.x;
 	let dir_count = lights.counts.x;
 	for (var di: u32 = 0u; di < 4u; di = di + 1u) {
 		if (di >= dir_count) {
 			break;
+		}
+		if (!light_mask_matches(light_mask_u32(lights.dir_masks, di), draw_layer)) {
+			continue;
 		}
 		let dl = lights.directional[di];
 		let l = dl.to_light.xyz;
@@ -1211,6 +1245,10 @@ const extRigLightingBodyWGSL = `
 	for (var pi_idx: u32 = 0u; pi_idx < 16u; pi_idx = pi_idx + 1u) {
 		if (pi_idx >= pt_count) {
 			break;
+		}
+		let pt_mask = light_mask_u32(lights.point_masks[pi_idx / 4u], pi_idx % 4u);
+		if (!light_mask_matches(pt_mask, draw_layer)) {
+			continue;
 		}
 		let pl = lights.point[pi_idx];
 		let to_light = pl.position_range.xyz - in.world_pos;
@@ -1229,6 +1267,10 @@ const extRigLightingBodyWGSL = `
 	for (var si: u32 = 0u; si < 8u; si = si + 1u) {
 		if (si >= spot_count) {
 			break;
+		}
+		let spot_mask = light_mask_u32(lights.spot_masks[si / 4u], si % 4u);
+		if (!light_mask_matches(spot_mask, draw_layer)) {
+			continue;
 		}
 		let sl = lights.spot[si];
 		let to_light = sl.position_range.xyz - in.world_pos;

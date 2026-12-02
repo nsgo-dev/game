@@ -115,8 +115,8 @@ func TestPointLightAttenuation(t *testing.T) {
 }
 
 func TestLightUniformLayout(t *testing.T) {
-	if render3d.LightUniformSize != 1056 {
-		t.Fatalf("LightUniformSize = %d, want 1056", render3d.LightUniformSize)
+	if render3d.LightUniformSize != 1168 {
+		t.Fatalf("LightUniformSize = %d, want 1168", render3d.LightUniformSize)
 	}
 	rig := render3d.LightRig{
 		Ambient: render3d.AmbientLight{Color: math3d.Vec3{X: 0.2, Y: 0.4, Z: 0.6}, Intensity: 0.5},
@@ -184,10 +184,32 @@ func TestLightUniformLayout(t *testing.T) {
 	if !nearF32(f32(176), 1, 1e-6) || !nearF32(f32(180), 2, 1e-6) || !nearF32(f32(184), 4, 1e-6) || !nearF32(f32(188), 4, 1e-6) {
 		t.Errorf("point[0].color = (%v, %v, %v, %v)", f32(176), f32(180), f32(184), f32(188))
 	}
-	// Unused Point[1..15] and every spot slot from offset 192 must be zeroed.
-	for off := 192; off < render3d.LightUniformSize; off += 4 {
+	// Unused Point[1..15] and every spot slot from offset 192..1055 must be zeroed.
+	for off := 192; off < 1056; off += 4 {
 		if u32(off) != 0 {
-			t.Fatalf("unused point slot at offset %d = %x, want 0", off, u32(off))
+			t.Fatalf("unused point/spot slot at offset %d = %x, want 0", off, u32(off))
+		}
+	}
+	// Light masks at offsets 1056..1167: active dir[0] and point[0] default to 0xFFFFFFFF; unused slots are 0.
+	if got := u32(1056); got != 0xFFFFFFFF {
+		t.Errorf("dir_masks[0] = %#x, want 0xffffffff", got)
+	}
+	for i := 1; i < render3d.MaxDirectionalLights; i++ {
+		if got := u32(1056 + 4*i); got != 0 {
+			t.Errorf("dir_masks[%d] = %#x, want 0", i, got)
+		}
+	}
+	if got := u32(1072); got != 0xFFFFFFFF {
+		t.Errorf("point_masks[0] = %#x, want 0xffffffff", got)
+	}
+	for i := 1; i < render3d.MaxPointLights; i++ {
+		if got := u32(1072 + 4*i); got != 0 {
+			t.Errorf("point_masks[%d] = %#x, want 0", i, got)
+		}
+	}
+	for i := range render3d.MaxSpotLights {
+		if got := u32(1136 + 4*i); got != 0 {
+			t.Errorf("spot_masks[%d] = %#x, want 0", i, got)
 		}
 	}
 

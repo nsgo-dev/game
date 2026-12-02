@@ -558,24 +558,26 @@ type DirectionalShadowMap struct {
 	maxCasters  uint32
 	casterAlign uint64
 
-	rt            *gpu.RenderTarget
-	depthPipe     *gpu.Pipeline
-	casterBuf     *gpu.Buffer
-	casterLayout  *gpu.BindGroupLayout
-	casterBG      *gpu.BindGroup
-	uniformBuf    *gpu.Buffer
-	sampleLayout  *gpu.BindGroupLayout
-	nearestSamp   *gpu.Sampler
-	linearSamp    *gpu.Sampler
-	hardBG        *gpu.BindGroup
-	pcfBG         *gpu.BindGroup
-	activeFilter  ShadowFilter
-	uniforms      ShadowUniforms
-	passDev       *gpu.Device
-	casterSlot    uint32
-	uniformBytes  [ShadowUniformSize]byte
-	casterScratch [ShadowCasterUniformSize]byte
-	tracked       trackedResourceSet
+	rt                   *gpu.RenderTarget
+	depthPipe            *gpu.Pipeline
+	depthPipeDoubleSided *gpu.Pipeline
+	casterBuf            *gpu.Buffer
+	casterLayout         *gpu.BindGroupLayout
+	casterBG             *gpu.BindGroup
+	uniformBuf           *gpu.Buffer
+	sampleLayout         *gpu.BindGroupLayout
+	nearestSamp          *gpu.Sampler
+	linearSamp           *gpu.Sampler
+	hardBG               *gpu.BindGroup
+	pcfBG                *gpu.BindGroup
+	activeFilter         ShadowFilter
+	uniforms             ShadowUniforms
+	passDev              *gpu.Device
+	casterSlot           uint32
+	curDoubleSided       bool
+	uniformBytes         [ShadowUniformSize]byte
+	casterScratch        [ShadowCasterUniformSize]byte
+	tracked              trackedResourceSet
 }
 
 // NewDirectionalShadowMap validates opts and allocates all GPU resources for directional shadow mapping on dev, scoped to cx. Invalid options return an error wrapping [ErrInvalidShadow] before creating any GPU object; a nil or lost device returns [gpu.ErrDeviceLost].
@@ -671,7 +673,7 @@ func NewDirectionalShadowMap(cx *core.Scope, dev *gpu.Device, opts ShadowMapOpti
 		return nil, err
 	}
 
-	sm.depthPipe, err = dev.CreatePipeline(cx, gpu.PipelineDesc{
+	depthPipeDesc := gpu.PipelineDesc{
 		Label:   label + " depth pipeline",
 		Vertex:  gpu.ShaderStage{Module: depthMod, EntryPoint: "vs_shadow"},
 		Layouts: []*gpu.BindGroupLayout{sm.casterLayout},
@@ -697,9 +699,19 @@ func NewDirectionalShadowMap(cx *core.Scope, dev *gpu.Device, opts ShadowMapOpti
 			DepthBiasSlopeScale: opts.DepthBiasSlopeScale,
 		},
 		Retained: opts.Retained,
-	})
+	}
+	sm.depthPipe, err = dev.CreatePipeline(cx, depthPipeDesc)
 	if err != nil {
 		return nil, err
+	}
+	if opts.CullMode != gpu.CullNone {
+		dsDesc := depthPipeDesc
+		dsDesc.Label = label + " depth pipeline double-sided"
+		dsDesc.Primitive.CullMode = gpu.CullNone
+		sm.depthPipeDoubleSided, err = dev.CreatePipeline(cx, dsDesc)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	sm.uniformBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
@@ -979,6 +991,7 @@ func (s *DirectionalShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPas
 	}
 	s.passDev = dev
 	s.casterSlot = 0
+	s.curDoubleSided = false
 	pass := target.BeginRenderPass(gpu.RenderPassDesc{
 		Label: s.label + " pass",
 		DepthStencil: &gpu.DepthStencilAttachment{
@@ -998,11 +1011,28 @@ func (s *DirectionalShadowMap) BeginShadowPass(dev *gpu.Device, target ShadowPas
 
 // DrawCaster records one shadow-casting [GPUMesh] with world transform model inside the shadow pass started by [DirectionalShadowMap.BeginShadowPass]. Each call writes lightViewProj * model into its own dynamic-offset uniform slot so multiple casters can be drawn in one pass without overwriting earlier draws. Returns false if any argument is invalid or [DirectionalShadowMap.MaxCasters] slots have been exhausted.
 func (s *DirectionalShadowMap) DrawCaster(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4) bool {
-	if s == nil || pass == nil || s.passDev == nil || !s.Valid() || !mesh.Valid() {
+	return s.DrawCasterWithMode(pass, mesh, model, ShadowOn)
+}
+
+// DrawCasterWithMode records one shadow-casting [GPUMesh] honoring mode:
+// [ShadowOff] is skipped (returning false), [ShadowDoubleSided] draws both
+// faces with no face culling, and [ShadowOn] / [ShadowOnly] use the shadow
+// map's configured cull mode (#1370).
+func (s *DirectionalShadowMap) DrawCasterWithMode(pass *gpu.RenderPass, mesh *GPUMesh, model math3d.Mat4, mode ShadowMode) bool {
+	if s == nil || pass == nil || s.passDev == nil || !s.Valid() || !mesh.Valid() || !mode.CastsShadow() {
 		return false
 	}
 	if s.casterSlot >= s.maxCasters {
 		return false
+	}
+	wantDS := mode.DoubleSided() && s.depthPipeDoubleSided != nil
+	if wantDS != s.curDoubleSided {
+		if wantDS {
+			pass.SetPipeline(s.depthPipeDoubleSided)
+		} else {
+			pass.SetPipeline(s.depthPipe)
+		}
+		s.curDoubleSided = wantDS
 	}
 	offset := uint64(s.casterSlot) * s.casterAlign
 	s.casterSlot++
@@ -1046,6 +1076,9 @@ func (s *DirectionalShadowMap) Close() error {
 	if s.uniformBuf != nil {
 		closeOne(s.uniformBuf)
 	}
+	if s.depthPipeDoubleSided != nil {
+		closeOne(s.depthPipeDoubleSided)
+	}
 	if s.depthPipe != nil {
 		closeOne(s.depthPipe)
 	}
@@ -1078,9 +1111,15 @@ const litPBRShadowLinearWGSL = litPBRPreludeWGSL + ShadowWGSL + litPBRShadowFrag
 const litPBRShadowFragmentHeadWGSL = `
 @fragment
 fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
+	if (pbr_draw.visibility.y > 0u) {
+		let vis_fade = 1.0 - f32(min(pbr_draw.visibility.y, 65535u)) / 65535.0;
+		if (vis_fade <= visibility_dither_threshold(in.clip.xy)) {
+			discard;
+		}
+	}
 	let view_dir = normalize(camera.eye.xyz - in.world_pos * camera.eye.w);
 	let shadow_vis = sample_directional_shadow(in.world_pos, in.world_normal);
-	let lit = shade_pbr_shadowed(
+	let lit = shade_pbr_layered(
 		in.world_pos,
 		in.world_normal,
 		view_dir,
@@ -1088,6 +1127,9 @@ fn fs_main(in: PBRVertexOut) -> @location(0) vec4<f32> {
 		pbr_draw.pbr_params.x,
 		pbr_draw.pbr_params.y,
 		shadow_vis,
+		1.0,
+		1.0,
+		pbr_draw.visibility.x,
 	) + pbr_draw.emissive.rgb;
 `
 

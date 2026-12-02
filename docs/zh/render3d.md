@@ -1605,3 +1605,12 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 - `FrameCapture.FinishFrame(dev)` 会通过 `Device.ReadTexture` 回读缩小的通道目标 PNG 缩略图（支持普通颜色、HDR float16 与 depth32 深度图）并快照 `render3d.Resources()`。
 - `render3d.Resources()` 按 `Bytes` 降序确定性返回所有存活的 GPU 纹理与缓冲（含 `Label`、`Kind`、`Bytes`、`Format` 与 `Owner`）。未手动覆盖时，`Queue.Build` 与 `Queue.BuildWithOcclusion` 会直接用同一套实时总计（`ResourceTotals()`）填充 `RenderStats.TextureBytes` 与 `RenderStats.BufferBytes`。
 - 在 `-tags release` 构建下，`FrameCapture` 编译为零开销空操作（`FrameCaptureEnabled() == false`）。编辑器性能分析器的帧调试标签与 `game_frame_capture` MCP 工具见 [gamedebug](gamedebug.md)。
+
+## 逐对象阴影模式、光源剔除掩码、可见范围与在屏追踪
+
+`DrawItem` 支持逐对象的 `Shadow`（`ShadowOn`、`ShadowOff`、`ShadowDoubleSided`、`ShadowOnly`）、`Layer`（位掩码，零值默认为 `scene3d.LayerDefault`）、`ExtraCullMargin`、`SkipOcclusion` 与 `Visibility`（`VisibilityRange`）：
+
+- **阴影投射模式**：`Queue.Build` 在主颜色通道中跳过 `ShadowOnly` 条目，而 `Queue.BuildShadowCasters(lightViewProj, shadowMask, items)` 与 `ShouldCastShadow(item, shadowMask)` 会保留匹配光源 `ShadowMask` 的 `ShadowOn`、`ShadowDoubleSided` 与 `ShadowOnly` 投射体。`DirectionalShadowMap`、`SpotShadowMap` 与 `PointShadowMap` 提供 `DrawCasterWithMode(pass, mesh, model, mode)`，对 `ShadowDoubleSided` 切换到双面（`gpu.CullNone`）阴影管线并跳过 `ShadowOff`。
+- **光照与阴影剔除掩码**：`DirectionalLight`、`PointLight`、`SpotLight` 与 `ClusterLight` 携带 `LightMask`（灯光组光源还携带 `ShadowMask`），零值默认等同于 `scene3d.LayerAll` 以保持向后兼容。`LightUniforms`、`ClusterLightGPU`、`PBRDrawUniform` 与 `Material` 将掩码与绘制图层打包为 `u32` 位掩码，在 `LitPBRWGSL`、集群/阴影/扩展材质着色器以及 CPU 参考实现（`ShadePointLayered`、`ShadeClusteredPointLayered`）中一致求值。
+- **带迟滞与屏幕门抖动淡出的可见范围**：`VisibilityRange{Begin, End, BeginMargin, EndMargin, Fade}` 在 `Queue.BuildWithOcclusion` 中按相机距离执行剔除（零值表示无限制；`Validate` 拒绝负数、非有限值或 `End < Begin`，`Evaluate` 对非有限距离安全剔除）。当 `Fade` 为 `VisibilityFadeDisabled` 时，`BeginMargin` 与 `EndMargin` 为非零 `ID` 条目提供迟滞死区；为 `VisibilityFadeSelf` 或 `VisibilityFadeDependencies` 时，`ResolvedDraw.Fade` 平滑过渡，片元着色器应用 4x4 Bayer 屏幕门抖动（`VisibilityDitherThreshold`、`VisibilityDitherKeep`），同时保持不透明排序与深度写入不变。
+- **在屏可见性追踪**：`Queue.Visible(id)` 查询条目是否在最近一次构建中存活，`VisibilityTracker` 跨帧比对可见 ID（`UpdatePlan`、`UpdateIDs`、`Entered`、`Exited`、`Visible` 以及防重入的 `Dispatch`），稳态下零堆分配。

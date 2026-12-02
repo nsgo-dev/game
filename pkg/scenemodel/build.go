@@ -111,6 +111,14 @@ type Drawable struct {
 	Object string
 	// Parts are what the node draws, in the order the model lists them.
 	Parts []Part
+	// Shadow controls how the drawable participates in shadow and main passes (#1370).
+	Shadow render3d.ShadowMode
+	// VisibilityRange configures distance culling and optional screen-door dither fading (#1370).
+	VisibilityRange render3d.VisibilityRange
+	// ExtraCullMargin expands the world-space AABB for frustum and occlusion culling (#1370).
+	ExtraCullMargin float32
+	// SkipOcclusion exempts the drawable from CPU software occlusion culling (#1370).
+	SkipOcclusion bool
 }
 
 // Built is a scene's 3D node tree with the geometry, lights, cameras and environment each scene declares, from Build.
@@ -499,8 +507,53 @@ func (b *builder) object(o, parentObj *sceneformat.ObjectDoc, n *scene3d.Node) e
 			return err
 		}
 	}
+	shadow := shadowModeFromDoc(o.CastShadow)
+	visRange := visibilityRangeFromDoc(o.VisibilityRange)
+	for _, d := range b.built.Drawables[startDrawables:] {
+		d.Shadow = shadow
+		d.VisibilityRange = visRange
+		d.ExtraCullMargin = o.ExtraCullMargin
+		d.SkipOcclusion = o.SkipOcclusion
+		if o.Layers != 0 && d.Node != nil {
+			d.Node.Layer = o.Layers
+		}
+	}
 	b.buildObjectOccluders(o, n, startDrawables)
 	return nil
+}
+
+func shadowModeFromDoc(m sceneformat.CastShadowMode) render3d.ShadowMode {
+	switch m {
+	case sceneformat.CastShadowOff:
+		return render3d.ShadowOff
+	case sceneformat.CastShadowDoubleSided:
+		return render3d.ShadowDoubleSided
+	case sceneformat.CastShadowOnly:
+		return render3d.ShadowOnly
+	default:
+		return render3d.ShadowOn
+	}
+}
+
+func visibilityRangeFromDoc(vr *sceneformat.VisibilityRangeDoc) render3d.VisibilityRange {
+	if vr == nil {
+		return render3d.VisibilityRange{}
+	}
+	out := render3d.VisibilityRange{
+		Begin:       vr.Begin,
+		End:         vr.End,
+		BeginMargin: vr.BeginMargin,
+		EndMargin:   vr.EndMargin,
+	}
+	switch vr.Fade {
+	case sceneformat.VisibilityFadeSelf:
+		out.Fade = render3d.VisibilityFadeSelf
+	case sceneformat.VisibilityFadeDependencies:
+		out.Fade = render3d.VisibilityFadeDependencies
+	default:
+		out.Fade = render3d.VisibilityFadeDisabled
+	}
+	return out
 }
 
 // shape returns the geometry of the primitive shape name, building it once.
@@ -1469,16 +1522,21 @@ func (b *Built) AppendDrawItems(dst []render3d.DrawItem) []render3d.DrawItem {
 				tris = uint32(len(p.Mesh.Positions) / 3)
 			}
 			dst = append(dst, render3d.DrawItem{
-				ID:          DrawItemID(di, pi),
-				MeshID:      p.MeshID,
-				MaterialID:  p.MaterialID,
-				PipelineID:  DrawPipeline(p.Material),
-				Blend:       p.Material.AlphaMode.BlendMode(),
-				Transform:   world,
-				WorldBounds: p.Mesh.Bounds().Transform(world),
-				Triangles:   tris,
-				Vertices:    uint32(len(p.Mesh.Positions)),
-				LODs:        p.lodLevels,
+				ID:              DrawItemID(di, pi),
+				MeshID:          p.MeshID,
+				MaterialID:      p.MaterialID,
+				PipelineID:      DrawPipeline(p.Material),
+				Blend:           p.Material.AlphaMode.BlendMode(),
+				Shadow:          d.Shadow,
+				Layer:           d.Node.Layer,
+				ExtraCullMargin: d.ExtraCullMargin,
+				SkipOcclusion:   d.SkipOcclusion,
+				Visibility:      d.VisibilityRange,
+				Transform:       world,
+				WorldBounds:     p.Mesh.Bounds().Transform(world),
+				Triangles:       tris,
+				Vertices:        uint32(len(p.Mesh.Positions)),
+				LODs:            p.lodLevels,
 			})
 		}
 	}
