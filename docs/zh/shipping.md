@@ -424,7 +424,7 @@ portal:
   provider: auto
 ```
 
-`auto` 在 `js/wasm` 上自动检查 `window.location.hostname`、`document.referrer` 以及页面已注入的 SDK 全局对象，在桌面端、移动端和测试中退化为 `liveops.PortalNone`，从而让同一套代码适配所有目标。完整示例见 `examples/caverun`。
+`auto` 在 `js/wasm` 上自动检查 `window.location.hostname`、`document.referrer` 以及页面已注入的 SDK 全局对象，在桌面端、移动端和测试中退化为 `liveops.PortalNone`，从而让同一套代码适配所有目标。完整示例见 `examples/slidegem`。
 
 **各门户审核检查项：**
 

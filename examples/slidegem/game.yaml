@@ -22,3 +22,5 @@ export:
     - platform: android
     - platform: web
     - platform: ios
+portal:
+  provider: auto

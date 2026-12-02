@@ -60,6 +60,8 @@ func TestPortalValidation(t *testing.T) {
 		base + "portal:\n  provider: poki\n",
 		base + "portal:\n  provider: crazygames\n  scriptURL: sdk/crazygames-local.js\n",
 		base + "portal:\n  provider: poki\n  scriptURL: http://localhost:8080/poki-sdk.js\n",
+		base + "portal:\n  provider: poki\n  scriptURL: http://127.0.0.1:8080/poki-sdk.js\n",
+		base + "portal:\n  provider: poki\n  scriptURL: http://[::1]:8080/poki-sdk.js\n",
 	}
 	for i, tc := range validCases {
 		if _, err := project.Parse([]byte(tc)); err != nil {
@@ -75,8 +77,13 @@ func TestPortalValidation(t *testing.T) {
 		{"unknown field", base + "portal:\n  provider: poki\n  extra: true\n"},
 		{"scriptURL with none", base + "portal:\n  provider: none\n  scriptURL: https://example.com/sdk.js\n"},
 		{"javascript scheme", base + "portal:\n  provider: poki\n  scriptURL: javascript:alert(1)\n"},
+		{"data scheme", base + "portal:\n  provider: poki\n  scriptURL: data:text/javascript,alert(1)\n"},
+		{"remote http scheme", base + "portal:\n  provider: poki\n  scriptURL: http://evil.example/sdk.js\n"},
 		{"protocol relative", base + "portal:\n  provider: poki\n  scriptURL: //evil.example/sdk.js\n"},
 		{"missing host", base + "portal:\n  provider: poki\n  scriptURL: https:///sdk.js\n"},
+		{"port without host", base + "portal:\n  provider: poki\n  scriptURL: https://:8080/sdk.js\n"},
+		{"query without host", base + "portal:\n  provider: poki\n  scriptURL: https://?x=1\n"},
+		{"userinfo", base + "portal:\n  provider: poki\n  scriptURL: https://user:pass@example.com/sdk.js\n"},
 		{"whitespace", base + "portal:\n  provider: poki\n  scriptURL: https://example.com/sdk .js\n"},
 		{"backslash", base + "portal:\n  provider: poki\n  scriptURL: sdk\\poki.js\n"},
 	}

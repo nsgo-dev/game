@@ -475,4 +475,163 @@ func TestPortalOptionalExtensionsAndMuteAudioWithoutScope(t *testing.T) {
 	if !slices.Equal(gotMute, []string{"mute", "unmute"}) {
 		t.Fatalf("muteEvents = %v, want [mute unmute]", gotMute)
 	}
+	if p.AudioMuted() {
+		t.Fatal("expected AudioMuted() == false after Close()")
+	}
+}
+
+func TestPortalScriptURLValidation(t *testing.T) {
+	valid := []string{
+		"",
+		"https://game-cdn.poki.com/scripts/v2/poki-sdk.js",
+		"http://localhost:8080/poki-sdk.js",
+		"http://127.0.0.1:8080/poki-sdk.js",
+		"http://[::1]:8080/poki-sdk.js",
+		"sdk/local-stub.js",
+	}
+	for _, u := range valid {
+		p, err := NewPortal(nil, PortalOptions{
+			Provider:  PortalPoki,
+			ScriptURL: u,
+			SDK:       &fakePortal{},
+		})
+		if err != nil {
+			t.Errorf("NewPortal(ScriptURL=%q) failed: %v", u, err)
+			continue
+		}
+		_ = p.Close()
+	}
+
+	invalid := []string{
+		"javascript:alert(1)",
+		"JAVASCRIPT:alert(1)",
+		"data:text/javascript,alert(1)",
+		"file:///etc/passwd",
+		"http://evil.example/sdk.js",
+		"//evil.example/sdk.js",
+		"https:///sdk.js",
+		"https://:8080/sdk.js",
+		"https://user:pass@example.com/sdk.js",
+		"https://example.com/sdk\n.js",
+		"https://example.com/sdk .js",
+		`sdk\poki.js`,
+	}
+	for _, u := range invalid {
+		if _, err := NewPortal(nil, PortalOptions{
+			Provider:  PortalPoki,
+			ScriptURL: u,
+			SDK:       &fakePortal{},
+		}); err == nil {
+			t.Errorf("NewPortal(ScriptURL=%q) unexpectedly succeeded", u)
+		}
+	}
+}
+
+func TestPortalRewardedLateCallbackAfterTimeoutNeverGrants(t *testing.T) {
+	release := make(chan struct{})
+	sdk := &hungRewardedPortalSDK{release: release}
+	p, err := NewPortal(nil, PortalOptions{
+		Provider: PortalPoki,
+		SDK:      sdk,
+		Timeout:  25 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewPortal: %v", err)
+	}
+	defer func() { _ = p.Close() }()
+
+	var (
+		mu      sync.Mutex
+		calls   int
+		granted bool
+		gotErr  error
+		doneCh  = make(chan struct{}, 2)
+	)
+	p.RewardedAsync(nil, func(g bool, err error) {
+		mu.Lock()
+		calls++
+		granted = g
+		gotErr = err
+		mu.Unlock()
+		doneCh <- struct{}{}
+	})
+	select {
+	case <-doneCh:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for RewardedAsync timeout")
+	}
+
+	// Now let the hung SDK return (true, nil) AFTER timeout; it must never
+	// invoke done a second time or grant a reward.
+	close(release)
+	time.Sleep(30 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("done calls = %d, want 1", calls)
+	}
+	if granted {
+		t.Fatal("late SDK resolution granted reward after timeout")
+	}
+	if !errors.Is(gotErr, ErrPortalTimeout) {
+		t.Fatalf("gotErr = %v, want ErrPortalTimeout", gotErr)
+	}
+}
+
+type hungRewardedPortalSDK struct {
+	release chan struct{}
+}
+
+func (*hungRewardedPortalSDK) LoadingFinished(context.Context) error { return nil }
+func (*hungRewardedPortalSDK) GameplayStart(context.Context) error   { return nil }
+func (*hungRewardedPortalSDK) GameplayStop(context.Context) error    { return nil }
+func (*hungRewardedPortalSDK) CommercialBreak(context.Context) error { return nil }
+func (h *hungRewardedPortalSDK) RewardedBreak(context.Context) (bool, error) {
+	// Intentionally ignores ctx.Done() and resolves true later.
+	<-h.release
+	return true, nil
+}
+
+func TestPortalCloseDuringInFlightBreakReleasesOnce(t *testing.T) {
+	release := make(chan struct{})
+	sdk := &hungRewardedPortalSDK{release: release}
+
+	var (
+		mu      sync.Mutex
+		pauses  int
+		resumes int
+		mutes   int
+		unmutes int
+	)
+	p, err := NewPortal(nil, PortalOptions{
+		Provider: PortalPoki,
+		SDK:      sdk,
+		Timeout:  time.Second,
+		Hooks: PortalHooks{
+			Pause:  func() { mu.Lock(); pauses++; mu.Unlock() },
+			Resume: func() { mu.Lock(); resumes++; mu.Unlock() },
+			Mute:   func() { mu.Lock(); mutes++; mu.Unlock() },
+			Unmute: func() { mu.Lock(); unmutes++; mu.Unlock() },
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewPortal: %v", err)
+	}
+
+	p.RewardedAsync(nil, func(bool, error) {})
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	close(release)
+	time.Sleep(30 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if pauses != 1 || resumes != 1 || mutes != 1 || unmutes != 1 {
+		t.Fatalf("hook counts = pause:%d resume:%d mute:%d unmute:%d, want all 1", pauses, resumes, mutes, unmutes)
+	}
 }

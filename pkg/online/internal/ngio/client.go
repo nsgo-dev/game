@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // DefaultEndpoint is the production Newgrounds.io v3 HTTP gateway URL.
@@ -99,6 +100,8 @@ func NewClient(cfg Config) (*Client, error) {
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
 		endpoint = DefaultEndpoint
+	} else if err := validateEndpoint(endpoint); err != nil {
+		return nil, fmt.Errorf("ngio: invalid endpoint %q: %w", endpoint, err)
 	}
 	sessionID := strings.TrimSpace(cfg.SessionID)
 	if sessionID == "" {
@@ -116,6 +119,25 @@ func NewClient(cfg Config) (*Client, error) {
 		debug:      cfg.Debug,
 		httpClient: httpClient,
 	}, nil
+}
+
+func validateEndpoint(raw string) error {
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("must not contain whitespace or control characters")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https", "http":
+	default:
+		return errors.New("scheme must be https or http")
+	}
+	if u.Hostname() == "" {
+		return errors.New("missing host")
+	}
+	return nil
 }
 
 // ParseID parses a positive decimal integer Newgrounds medal or scoreboard ID.

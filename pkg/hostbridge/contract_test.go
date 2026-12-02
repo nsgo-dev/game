@@ -370,3 +370,89 @@ func TestBridgeComposableHoldsAndEventObserver(t *testing.T) {
 		t.Fatalf("observed events = %v, want %v", got, want)
 	}
 }
+
+func TestBridgeHostInterleavingAndSelfUnsubscribe(t *testing.T) {
+	host := core.NewHost()
+	log := &eventLog{}
+	var (
+		loop   *game.Loop
+		mixer  *sound.Mixer
+		bridge *hostbridge.Bridge
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop = &game.Loop{}
+		mixer = sound.NewMixer(cx, "hostbridge.interleave")
+		bridge = hostbridge.Attach(cx, loop, mixer)
+		listen(cx, log, hostbridge.EventPause, hostbridge.EventResume, hostbridge.EventMute, hostbridge.EventUnmute)
+		return core.View{}
+	}, nsgotest.Host(host))
+
+	// Host pause + portal HoldPause: host resume must not unpause until portal releases.
+	host.Send(hostbridge.EventPause, nil)
+	host.Send(hostbridge.EventMute, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 2
+	})
+	var portalPause, portalMute func()
+	app.Post(func() {
+		portalPause = bridge.HoldPause()
+		portalMute = bridge.SuspendAudio()
+	})
+	app.Settle()
+
+	host.Send(hostbridge.EventResume, nil)
+	host.Send(hostbridge.EventUnmute, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 4
+	})
+	var paused, suspended bool
+	app.Post(func() {
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if !paused || !suspended {
+		t.Fatalf("after host resume while portal hold active: paused=%v suspended=%v, want true/true", paused, suspended)
+	}
+
+	// Releasing portal holds (twice, idempotently) now restores both.
+	app.Post(func() {
+		portalPause()
+		portalPause()
+		portalMute()
+		portalMute()
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if paused || suspended {
+		t.Fatalf("after portal release: paused=%v suspended=%v, want false/false", paused, suspended)
+	}
+
+	// Re-entrant self-unsubscribe during OnEvent dispatch must not deadlock or panic.
+	var (
+		selfCalls  int
+		otherCalls int
+		selfUnsub  func()
+	)
+	app.Post(func() {
+		selfUnsub = bridge.OnEvent(func(ev string) {
+			selfCalls++
+			if selfUnsub != nil {
+				selfUnsub()
+				selfUnsub() // idempotent second unsubscribe
+			}
+		})
+		bridge.OnEvent(func(ev string) {
+			otherCalls++
+		})
+		bridge.Loaded()
+		bridge.GameplayStarted()
+	})
+	app.Settle()
+	if selfCalls != 1 || otherCalls != 2 {
+		t.Fatalf("re-entrant OnEvent calls: self=%d other=%d, want 1/2", selfCalls, otherCalls)
+	}
+}

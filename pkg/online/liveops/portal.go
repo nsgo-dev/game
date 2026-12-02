@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/nsgo/core"
@@ -262,6 +263,11 @@ func NewPortal(cx *core.Scope, opts PortalOptions) (*Portal, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opts.ScriptURL != "" {
+		if err := validatePortalScriptURL(opts.ScriptURL); err != nil {
+			return nil, fmt.Errorf("liveops: invalid portal scriptURL %q: %w", opts.ScriptURL, err)
+		}
+	}
 
 	sdk := opts.SDK
 	if sdk == nil && provider != PortalNone {
@@ -398,13 +404,59 @@ func resolvePortalProvider(opts PortalOptions) (PortalProvider, error) {
 	}
 }
 
+func validatePortalScriptURL(raw string) error {
+	if raw == "" {
+		return errors.New("empty script URL")
+	}
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("must not contain whitespace or control characters")
+	}
+	if strings.Contains(raw, `\`) {
+		return errors.New("must use forward slashes")
+	}
+	if strings.HasPrefix(raw, "//") {
+		return errors.New("protocol-relative URLs are not allowed")
+	}
+	if strings.Contains(raw, ":") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		if u.User != nil {
+			return errors.New("userinfo is not allowed")
+		}
+		host := strings.ToLower(u.Hostname())
+		if host == "" {
+			return errors.New("missing host")
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			return nil
+		case "http":
+			if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+				return nil
+			}
+			return errors.New("plain http is only allowed for localhost; use https")
+		default:
+			return errors.New("scheme must be https (or http for localhost)")
+		}
+	}
+	return nil
+}
+
 func (p *Portal) wireAudioMute(cx *core.Scope, audioState PortalAudioState, bridge PortalBridge, userHooks PortalHooks) {
 	var (
-		muteMu   sync.Mutex
-		mutedNow bool
-		release  func()
+		muteMu     sync.Mutex
+		muteClosed bool
+		mutedNow   bool
+		release    func()
 	)
 	applyMute := func(muted bool) {
+		muteMu.Lock()
+		if muteClosed {
+			muteMu.Unlock()
+			return
+		}
 		p.mu.Lock()
 		closed := p.closed
 		if !closed {
@@ -412,10 +464,10 @@ func (p *Portal) wireAudioMute(cx *core.Scope, audioState PortalAudioState, brid
 		}
 		p.mu.Unlock()
 		if closed {
+			muteMu.Unlock()
 			return
 		}
 
-		muteMu.Lock()
 		if muted == mutedNow {
 			muteMu.Unlock()
 			return
@@ -430,7 +482,7 @@ func (p *Portal) wireAudioMute(cx *core.Scope, audioState PortalAudioState, brid
 				userHooks.Mute()
 			}
 			muteMu.Lock()
-			if !mutedNow {
+			if muteClosed || !mutedNow {
 				muteMu.Unlock()
 				if rel != nil {
 					rel()
@@ -468,6 +520,7 @@ func (p *Portal) wireAudioMute(cx *core.Scope, audioState PortalAudioState, brid
 			unsub()
 		}
 		muteMu.Lock()
+		muteClosed = true
 		wasMuted := mutedNow
 		mutedNow = false
 		rel := release
@@ -571,8 +624,12 @@ func (p *Portal) AudioMuted() bool {
 		return false
 	}
 	p.mu.Lock()
+	closed := p.closed
 	muted := p.audioMuted
 	p.mu.Unlock()
+	if closed {
+		return false
+	}
 	if muted {
 		return true
 	}
@@ -702,10 +759,14 @@ func (p *Portal) acquireBreak() bool {
 	return true
 }
 
-func (p *Portal) setActiveRestore(fn func()) {
+func (p *Portal) setActiveRestore(fn func()) bool {
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
 	p.activeRestore = fn
-	p.mu.Unlock()
+	return true
 }
 
 func (p *Portal) releaseBreak() {
@@ -788,7 +849,11 @@ func (p *Portal) BreakAsync(cx *core.Scope, done func(error)) {
 	}
 
 	restore := p.suspend()
-	p.setActiveRestore(restore)
+	if !p.setActiveRestore(restore) {
+		restore()
+		p.releaseBreak()
+		return
+	}
 	c, cancel := context.WithTimeout(p.lifecycleContext(), p.timeout())
 
 	go func() {
@@ -804,6 +869,7 @@ func (p *Portal) BreakAsync(cx *core.Scope, done func(error)) {
 		}
 		if cx != nil {
 			if p.isClosed() {
+				restore()
 				p.releaseBreak()
 				return
 			}
@@ -847,7 +913,11 @@ func (p *Portal) RewardedAsync(cx *core.Scope, done func(granted bool, err error
 	}
 
 	restore := p.suspend()
-	p.setActiveRestore(restore)
+	if !p.setActiveRestore(restore) {
+		restore()
+		p.releaseBreak()
+		return
+	}
 	c, cancel := context.WithTimeout(p.lifecycleContext(), p.timeout())
 
 	go func() {
@@ -869,6 +939,7 @@ func (p *Portal) RewardedAsync(cx *core.Scope, done func(granted bool, err error
 		}
 		if cx != nil {
 			if p.isClosed() {
+				restore()
 				p.releaseBreak()
 				return
 			}
@@ -905,6 +976,7 @@ func (p *Portal) Close() error {
 		return nil
 	}
 	p.closed = true
+	p.audioMuted = false
 	cancel := p.cancelBase
 	p.cancelBase = nil
 	restore := p.activeRestore

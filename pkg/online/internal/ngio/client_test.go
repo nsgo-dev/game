@@ -189,4 +189,59 @@ func TestClientErrorMapping(t *testing.T) {
 	if _, err := NewClient(Config{AppID: "1:a", EncryptionKey: base64.StdEncoding.EncodeToString([]byte("short"))}); err == nil {
 		t.Fatal("expected error for wrong-length AES key")
 	}
+	for _, badEndpoint := range []string{
+		"javascript:alert(1)",
+		"file:///etc/passwd",
+		"https:///gateway.php",
+		"https://www.newgrounds.io/gateway\n.php",
+	} {
+		if _, err := NewClient(Config{AppID: "1:a", Endpoint: badEndpoint}); err == nil {
+			t.Errorf("expected error for invalid endpoint %q", badEndpoint)
+		}
+	}
+}
+
+func TestEncryptAES128CBCRandomIVAndResponseCap(t *testing.T) {
+	key := []byte("0123456789abcdef")
+	plain := []byte(`{"component":"Medal.unlock","parameters":{"id":1}}`)
+	c1, err := encryptAES128CBC(key, plain)
+	if err != nil {
+		t.Fatalf("encrypt 1: %v", err)
+	}
+	c2, err := encryptAES128CBC(key, plain)
+	if err != nil {
+		t.Fatalf("encrypt 2: %v", err)
+	}
+	if c1 == c2 {
+		t.Fatal("encryptAES128CBC produced identical ciphertext for two encryptions (fixed IV?)")
+	}
+	dec1, err := decryptAES128CBC(key, c1)
+	if err != nil || !bytes.Equal(dec1, plain) {
+		t.Fatalf("decrypt 1 = %q, %v", dec1, err)
+	}
+	dec2, err := decryptAES128CBC(key, c2)
+	if err != nil || !bytes.Equal(dec2, plain) {
+		t.Fatalf("decrypt 2 = %q, %v", dec2, err)
+	}
+
+	oversized := bytes.Repeat([]byte("a"), maxResponseBytes+64)
+	client, err := NewClient(Config{
+		AppID:     "54321:TestApp",
+		SessionID: "sess-1",
+		HTTPClient: &http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewReader(oversized)),
+				}, nil
+			}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.UnlockMedal(context.Background(), 1); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("oversized response err = %v, want ErrUnavailable", err)
+	}
 }

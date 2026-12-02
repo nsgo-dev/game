@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -8,9 +9,11 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/hostbridge"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/online/achievements"
+	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/screen"
@@ -35,11 +38,12 @@ const (
 	atlasFramePx = 64
 	gemDrawScale = float32(CellSize-8) / float32(atlasFramePx)
 
-	bounceHalfDur  = 105 * time.Millisecond
-	fallBaseDur    = 130 * time.Millisecond
-	fallPerRowDur  = 32 * time.Millisecond
-	popupDuration  = 650 * time.Millisecond
-	swipeThreshold = CellSize * 0.42
+	bounceHalfDur      = 105 * time.Millisecond
+	fallBaseDur        = 130 * time.Millisecond
+	fallPerRowDur      = 32 * time.Millisecond
+	popupDuration      = 650 * time.Millisecond
+	swipeThreshold     = CellSize * 0.42
+	rewardedBonusMoves = 5
 )
 
 type animPhase uint8
@@ -87,6 +91,9 @@ type slideGemGame struct {
 	store    *save.Store
 	trophies *achievements.Tracker
 	mixer    *sound.Mixer
+	loop     *game.Loop
+	host     *hostbridge.Bridge
+	portal   *liveops.Portal
 	chimeSFX *sound.Effect
 	bounceFX *sound.Effect
 	tapSFX   *sound.Effect
@@ -94,6 +101,7 @@ type slideGemGame struct {
 	phase        animPhase
 	turnActive   bool
 	pendingSteps []match3.Step
+	scoreOffset  int
 	displayScore int
 	bestScore    int
 	pulseSec     float64
@@ -139,7 +147,21 @@ func Root(cx *core.Scope) core.Node {
 	return node
 }
 
+func portalScriptURL() string {
+	if gameProject.Portal == nil {
+		return ""
+	}
+	return gameProject.Portal.ScriptURL
+}
+
 func newSlideGem(cx *core.Scope, seed uint64) (*slideGemGame, core.Node) {
+	return newSlideGemWithPortal(cx, seed, liveops.PortalOptions{
+		Config:    gameProject.Portal.EffectiveProvider(),
+		ScriptURL: portalScriptURL(),
+	})
+}
+
+func newSlideGemWithPortal(cx *core.Scope, seed uint64, portalOpts liveops.PortalOptions) (*slideGemGame, core.Node) {
 	atlas := buildGemAtlas()
 	store := save.NewStorageStore(cx.Storage(), "slidegem", save.WithVersion(1))
 	var stats savedStats
@@ -203,7 +225,7 @@ func newSlideGem(cx *core.Scope, seed uint64) (*slideGemGame, core.Node) {
 	g.syncGridVisImmediate()
 
 	// Fixed-step 60 Hz game loop stepping input, tweens, timelines, and particles.
-	loop := &game.Loop{
+	g.loop = &game.Loop{
 		Rate: 60,
 		Update: func(dt time.Duration) {
 			g.update(dt)
@@ -212,7 +234,15 @@ func newSlideGem(cx *core.Scope, seed uint64) (*slideGemGame, core.Node) {
 			g.frameTick.Update(func(n uint64) uint64 { return n + 1 })
 		},
 	}
-	loop.Run(cx)
+	g.host = hostbridge.Attach(cx, g.loop, g.mixer)
+	portalOpts.Bridge = g.host
+	portalOpts.Actions = g.actions
+	if portal, err := liveops.NewPortal(cx, portalOpts); err == nil {
+		g.portal = portal
+	}
+	g.loop.Run(cx)
+	g.host.Loaded()
+	g.host.GameplayStarted()
 
 	return g, g.buildTree()
 }
@@ -422,6 +452,19 @@ func (g *slideGemGame) buildTree() core.Node {
 								Style: core.Style{
 									FontSize: 13,
 									Color:    core.RGB(0xCBD5E1),
+								},
+							},
+							core.Show{
+								When: func() bool {
+									return g.portal != nil && g.portal.Provider != liveops.PortalNone
+								},
+								Then: func(*core.Scope) core.Node {
+									return ui.Button{
+										Text:    fmt.Sprintf("Watch Ad (+%d Moves)", rewardedBonusMoves),
+										Variant: ui.ButtonSecondary,
+										TestID:  "btn-continue-ad",
+										OnPress: g.continueWithReward,
+									}
 								},
 							},
 							ui.Button{
@@ -752,7 +795,7 @@ func (g *slideGemGame) playNextStep() {
 	if len(g.pendingSteps) == 0 {
 		if g.turnActive {
 			g.turnActive = false
-			g.displayScore = g.board.Score()
+			g.displayScore = g.scoreOffset + g.board.Score()
 			g.scoreSig.Set(g.displayScore)
 			g.movesSig.Set(g.board.MovesLeft())
 			g.comboSig.Set(0)
@@ -760,6 +803,9 @@ func (g *slideGemGame) playNextStep() {
 			if g.board.GameOver() {
 				g.gameOverSig.Set(true)
 				g.statusSig.Set("Out of moves!")
+				if g.host != nil {
+					g.host.GameplayStopped()
+				}
 			} else if g.board.EnsurePlayable() {
 				g.statusSig.Set("No moves left — board reshuffled!")
 				g.syncGridVisDropIn()
@@ -991,9 +1037,13 @@ func (g *slideGemGame) recordBestScore(score int) {
 	if score <= g.bestScore {
 		return
 	}
+	wasRecord := g.bestScore > 0
 	g.bestScore = score
 	g.bestSig.Set(score)
 	_ = g.store.Save(saveSlotName, savedStats{BestScore: score})
+	if wasRecord && g.portal != nil && g.portal.Provider != liveops.PortalNone {
+		go func() { _ = g.portal.Happytime(context.Background()) }()
+	}
 }
 
 func (g *slideGemGame) requestHint() {
@@ -1010,12 +1060,23 @@ func (g *slideGemGame) requestHint() {
 }
 
 func (g *slideGemGame) newGame() {
+	if g.portal != nil && g.portal.Provider != liveops.PortalNone {
+		g.portal.BreakAsync(g.cx, func(error) {
+			g.doNewGame()
+		})
+		return
+	}
+	g.doNewGame()
+}
+
+func (g *slideGemGame) doNewGame() {
 	g.tweens.Clear()
 	g.bounceTL = nil
 	g.sparkles.Clear()
 	g.popping = g.popping[:0]
 	g.popups = g.popups[:0]
 	g.pendingSteps = nil
+	g.scoreOffset = 0
 	g.displayScore = 0
 	g.hasSelected = false
 	g.hasHint = false
@@ -1032,6 +1093,48 @@ func (g *slideGemGame) newGame() {
 	g.statusSig.Set("Tap or swipe adjacent gems")
 	g.syncGridVisDropIn()
 	g.playTap()
+	if g.host != nil {
+		g.host.GameplayStarted()
+	}
+}
+
+// continueWithReward runs a portal rewarded break from game over and grants
+// rewardedBonusMoves on a fresh board while keeping the player's current score
+// only when the portal confirms the reward.
+func (g *slideGemGame) continueWithReward() {
+	if g.portal == nil || g.portal.Provider == liveops.PortalNone || !g.gameOverSig.GetUntracked() {
+		return
+	}
+	g.portal.RewardedAsync(g.cx, func(granted bool, err error) {
+		if err != nil || !granted || !g.gameOverSig.GetUntracked() {
+			return
+		}
+		g.scoreOffset += g.board.Score()
+		g.displayScore = g.scoreOffset
+		g.tweens.Clear()
+		g.bounceTL = nil
+		g.sparkles.Clear()
+		g.popping = g.popping[:0]
+		g.popups = g.popups[:0]
+		g.pendingSteps = nil
+		g.hasSelected = false
+		g.hasHint = false
+		g.dragging = false
+		g.turnActive = false
+
+		g.seed++
+		g.board = NewBoardWithMoves(g.seed, rewardedBonusMoves)
+		g.scoreSig.Set(g.displayScore)
+		g.movesSig.Set(g.board.MovesLeft())
+		g.comboSig.Set(0)
+		g.gameOverSig.Set(false)
+		g.statusSig.Set(fmt.Sprintf("Bonus +%d moves!", rewardedBonusMoves))
+		g.syncGridVisDropIn()
+		g.playTap()
+		if g.host != nil {
+			g.host.GameplayStarted()
+		}
+	})
 }
 
 func (g *slideGemGame) syncGridVisImmediate() {

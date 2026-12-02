@@ -87,8 +87,16 @@ type Board struct {
 // matches and at least one guaranteed valid move.
 func NewBoard(seed uint64) *Board {
 	// The move budget comes from vars.yaml (initial_moves) so a playground edit changes both the HUD and the board.
+	return NewBoardWithMoves(seed, InitialMoves)
+}
+
+// NewBoardWithMoves creates a deterministic seeded 6x6 match3 board with a
+// custom move budget (used for rewarded bonus-move continues).
+func NewBoardWithMoves(seed uint64, moves int) *Board {
 	lvl := slideGemLevel
-	lvl.Moves = InitialMoves
+	if moves > 0 {
+		lvl.Moves = moves
+	}
 	inner, err := match3.NewBoard(lvl, random.New(seed))
 	if err != nil {
 		panic("slidegem: new board: " + err.Error())

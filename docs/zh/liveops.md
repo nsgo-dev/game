@@ -9,7 +9,7 @@
   - **Poki（`PokiSDK`）**：若页面尚未加载则注入 `poki-sdk.js`，等待 `PokiSDK.init()`，上报 `gameLoadingFinished()`、`gameplayStart()` 和 `gameplayStop()`，并执行 `commercialBreak()` 与 `rewardedBreak()`（仅当 Promise 解析为 `true` 时发放奖励）。
   - **CrazyGames SDK v3（`CrazyGames.SDK`）**：若页面尚未加载则注入 `crazygames-sdk-v3.js`，等待 `SDK.init()`，支持 `LoadingStart`（`game.loadingStart()`）、`LoadingFinished`（`game.loadingStop()`）、`GameplayStart` / `GameplayStop`、`Happytime`（`game.happytime()`）、`ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`，并通过 `addSettingsChangeListener` 遵循 `game.settings.muteAudio`（单独持有一个 `Bridge.SuspendAudio()`，避免广告结束后错误解除门户静音）。
 - **广告间隔生命周期与安全性**：`Break` / `BreakAsync` 和 `Rewarded` / `RewardedAsync` 保证同一时间只运行一个广告间隔（重叠调用返回 `ErrPortalBusy`），严格按 `Pause` -> `Mute` -> `ResetInput` -> SDK 广告 -> `Unmute` -> `Resume` 顺序执行，用 `Timeout`（默认 10 秒）限制每次 SDK 调用（即使 SDK 永不回调也会超时恢复并返回 `ErrPortalTimeout`），并且**仅在**超时前收到供应商确认成功时才发放奖励。
-- **与 HostBridge 协作**：向 `NewPortal` 传入 `Bridge: bridge` 与 `Actions: actions` 后，广告暂停与静音通过 `Bridge.HoldPause()` 和 `Bridge.SuspendAudio()` 组合，不覆盖游戏自身暂停或门户静音；`Bridge.Loaded()`、`GameplayStarted()` 与 `GameplayStopped()` 按 FIFO 顺序转发给门户 SDK；在 `cx.Cleanup` 或 `Portal.Close()` 时释放全部 JS 回调与监听器。完整接入示例见 [`examples/caverun`](https://github.com/nsgo-dev/game/tree/main/examples/caverun)。
+- **与 HostBridge 协作**：向 `NewPortal` 传入 `Bridge: bridge` 与 `Actions: actions` 后，广告暂停与静音通过 `Bridge.HoldPause()` 和 `Bridge.SuspendAudio()` 组合，不覆盖游戏自身暂停或门户静音；`Bridge.Loaded()`、`GameplayStarted()` 与 `GameplayStopped()` 按 FIFO 顺序转发给门户 SDK；在 `cx.Cleanup` 或 `Portal.Close()` 时释放全部 JS 回调与监听器。完整接入示例见 [`examples/slidegem`](https://github.com/nsgo-dev/game/tree/main/examples/slidegem)。
 
 ```go
 bridge := hostbridge.Attach(cx, &loop, mixer)

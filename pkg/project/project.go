@@ -1517,7 +1517,7 @@ func validatePortal(p *Portal) error {
 			return loaderr.Errorf("portal.scriptURL", `remove portal.scriptURL or set portal.provider to "poki", "crazygames" or "auto"`, "project: portal.scriptURL cannot be set when portal.provider is %q", PortalProviderNone)
 		}
 		if err := validatePortalScriptURL(p.ScriptURL); err != nil {
-			return loaderr.Errorf("portal.scriptURL", "set portal.scriptURL to an https://, http://, or relative script path without spaces", "project: portal.scriptURL %q: %w", p.ScriptURL, err)
+			return loaderr.Errorf("portal.scriptURL", "set portal.scriptURL to an https:// URL, a localhost http:// URL, or a relative script path without spaces", "project: portal.scriptURL %q: %w", p.ScriptURL, err)
 		}
 	}
 	return nil
@@ -1527,29 +1527,82 @@ func validatePortalScriptURL(raw string) error {
 	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errors.New("must not contain whitespace or control characters")
 	}
+	if strings.Contains(raw, `\`) {
+		return errors.New("must use forward slashes")
+	}
 	if strings.HasPrefix(raw, "//") {
 		return errors.New("protocol-relative URLs are not allowed")
 	}
 	if strings.Contains(raw, ":") {
-		rest := ""
+		lower := strings.ToLower(raw)
+		var (
+			rest   string
+			isHTTP bool
+		)
 		switch {
-		case strings.HasPrefix(raw, "https://"):
-			rest = strings.TrimPrefix(raw, "https://")
-		case strings.HasPrefix(raw, "http://"):
-			rest = strings.TrimPrefix(raw, "http://")
+		case strings.HasPrefix(lower, "https://"):
+			rest = raw[len("https://"):]
+		case strings.HasPrefix(lower, "http://"):
+			rest = raw[len("http://"):]
+			isHTTP = true
 		default:
-			return errors.New("scheme must be https or http")
+			return errors.New("scheme must be https (or http for localhost)")
 		}
-		host, _, _ := strings.Cut(rest, "/")
-		if host == "" {
+		authority := rest
+		if idx := strings.IndexAny(authority, "/?#"); idx >= 0 {
+			authority = authority[:idx]
+		}
+		if authority == "" {
 			return errors.New("missing host")
+		}
+		if strings.Contains(authority, "@") {
+			return errors.New("userinfo is not allowed")
+		}
+		host, port, err := splitHostPortStrict(authority)
+		if err != nil {
+			return err
+		}
+		if port != "" {
+			for i := 0; i < len(port); i++ {
+				if port[i] < '0' || port[i] > '9' {
+					return errors.New("invalid port")
+				}
+			}
+		}
+		if isHTTP {
+			h := strings.ToLower(host)
+			if h != "localhost" && h != "127.0.0.1" && h != "::1" {
+				return errors.New("plain http is only allowed for localhost; use https")
+			}
 		}
 		return nil
 	}
-	if strings.Contains(raw, `\`) {
-		return errors.New("must use forward slashes")
-	}
 	return nil
+}
+
+func splitHostPortStrict(authority string) (host, port string, err error) {
+	if strings.HasPrefix(authority, "[") {
+		end := strings.IndexByte(authority, ']')
+		if end <= 1 {
+			return "", "", errors.New("invalid IPv6 host")
+		}
+		host = authority[1:end]
+		tail := authority[end+1:]
+		if tail == "" {
+			return host, "", nil
+		}
+		if !strings.HasPrefix(tail, ":") || len(tail) == 1 {
+			return "", "", errors.New("invalid port")
+		}
+		return host, tail[1:], nil
+	}
+	if h, p, ok := strings.Cut(authority, ":"); ok {
+		if h == "" || p == "" {
+			return "", "", errors.New("missing host or port")
+		}
+		return h, p, nil
+	}
+	return authority, "", nil
 }
 
 func validateTags(t *Tags) error {

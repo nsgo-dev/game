@@ -151,7 +151,11 @@ func (b *Bridge) SuspendAudio() func() {
 	if b == nil || b.mixer == nil {
 		return func() {}
 	}
-	return b.mixer.Suspend()
+	release := b.mixer.Suspend()
+	var once sync.Once
+	return func() {
+		once.Do(release)
+	}
 }
 
 // OnEvent registers fn to be notified whenever Loaded, GameplayStarted, or GameplayStopped runs (receiving EventLoaded, EventGameplayStart, or EventGameplayStop), and returns an idempotent unsubscribe function.

@@ -425,7 +425,7 @@ portal:
   provider: auto
 ```
 
-`auto` inspects `window.location.hostname`, `document.referrer` and already-loaded SDK globals on `js/wasm`, and degrades to `liveops.PortalNone` on desktop, mobile and tests so one codebase ships everywhere. See `examples/caverun` for a complete example wired to `hostbridge` and `liveops.Portal`.
+`auto` inspects `window.location.hostname`, `document.referrer` and already-loaded SDK globals on `js/wasm`, and degrades to `liveops.PortalNone` on desktop, mobile and tests so one codebase ships everywhere. See `examples/slidegem` for a complete example wired to `hostbridge` and `liveops.Portal`.
 
 **What each portal checks during QA:**
 
