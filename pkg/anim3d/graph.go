@@ -715,7 +715,7 @@ func (g *Graph) buildModifiers(
 			if sbDef.FromGLTF {
 				loaded, err := SpringBonesFromGLTF(doc)
 				if err != nil {
-					return loaderr.Errorf(mPath+".springBones.fromGLTF", "provide a valid VRMC_springBone 1.0 extension in the model", "anim3d: animgraph springBones fromGLTF: %v", err)
+					return loaderr.Errorf(mPath+".springBones.fromGLTF", "provide a valid VRMC_springBone 1.0 extension in the model", "anim3d: animgraph springBones fromGLTF: %w", err)
 				}
 				sb = loaded
 			} else {
@@ -750,6 +750,7 @@ func (g *Graph) buildModifiers(
 				var joints []SpringJoint
 				if len(chDef.Joints) > 0 {
 					joints = make([]SpringJoint, len(chDef.Joints))
+					prevJointIdx := -1
 					for k, jtDef := range chDef.Joints {
 						jPath := fmt.Sprintf("%s.joints[%d].bone", cPath, k)
 						jIdx, err := resolveBone(jtDef.Bone, jPath)
@@ -767,7 +768,12 @@ func (g *Graph) buildModifiers(
 							if !inChain {
 								return loaderr.Errorf(jPath, "set bone to a joint on the chain from root to tip", "anim3d: animgraph springBones joint %q is not on the chain from %q to %q", jtDef.Bone, chDef.Root, chDef.Tip)
 							}
+						} else if k > 0 {
+							if chain, ok := rig.chainByIndex(prevJointIdx, jIdx); !ok || len(chain) < 2 {
+								return loaderr.Errorf(jPath, "list springBones joints in descending parent-to-child hierarchy order", "anim3d: animgraph springBones joint %q is not a descendant of %q", jtDef.Bone, chDef.Joints[k-1].Bone)
+							}
 						}
+						prevJointIdx = jIdx
 						stiffness := chDef.Stiffness
 						if jtDef.Stiffness != nil {
 							stiffness = *jtDef.Stiffness

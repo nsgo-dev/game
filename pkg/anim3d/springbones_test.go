@@ -1046,4 +1046,177 @@ modifiers:
 	if le, ok := loaderr.As(err); !ok || le.Field != "modifiers[0].springBones.chains[0].tip" {
 		t.Fatalf("expected *loaderr.Error for non-descendant tip, got %v", err)
 	}
+
+	// Explicit joints list with reversed/cyclic hierarchy returns located *loaderr.Error.
+	const reversedJoints = `type: animgraph
+version: 1
+model: models/avatar.glb
+root:
+  layers:
+    - name: base
+      clip: Idle
+modifiers:
+  - springBones:
+      chains:
+        - joints:
+            - bone: Hair3
+            - bone: Hair1
+`
+	_, err = anim3d.ParseGraph([]byte(reversedJoints), doc)
+	if le, ok := loaderr.As(err); !ok || le.Field != "modifiers[0].springBones.chains[0].joints[1].bone" {
+		t.Fatalf("expected *loaderr.Error for non-descendant explicit joint, got %v", err)
+	}
+}
+
+func TestSpringBonesHingeWithOffAxisColliderAndEdgeCases(t *testing.T) {
+	t.Run("hinge-with-off-axis-sphere-collider", func(t *testing.T) {
+		const hitRadius float32 = 0.02
+		const sphereRadius float32 = 0.14
+		rig := makeHairRig(t, 0.15)
+		rest := rig.RestPose()
+
+		// Hinge around local X axis (motion restricted to Y-Z plane, X == 0).
+		springs := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+			Root: "Hair1", Tip: "Hair5",
+			Stiffness: 0.5, Drag: 0.3, Gravity: math3d.Vec3{Y: -1}, Radius: hitRadius,
+			RotationAxis: math3d.Vec3{X: 1},
+		})
+		// Sphere is offset in X so raw sphere resolution pushes off the hinge plane;
+		// alternating projection must keep the hair both on X==0 AND outside the sphere.
+		sphereOff := math3d.Vec3{X: 0.06, Y: -0.20, Z: 0.08}
+		springs.AddCollider(anim3d.SphereCollider{
+			Bone:   "Head",
+			Offset: sphereOff,
+			Radius: sphereRadius,
+		})
+		springs.SetWind(math3d.Vec3{Z: 3.0})
+
+		mw := math3d.Mat4Identity()
+		minAllowed := sphereRadius + hitRadius - 2e-3
+		for step := range 90 {
+			out := springs.Apply(rest, mw, 1.0/60.0)
+			pos := rigWorldPositions(rig, out, mw)
+			sphereCenter := pos[1].Add(sphereOff)
+			for j := 3; j <= 6; j++ {
+				if math.Abs(float64(pos[j].X)) > 1e-4 {
+					t.Fatalf("step %d joint %d violated hinge plane: pos=%v", step, j, pos[j])
+				}
+				if dist := pos[j].Dist(sphereCenter); dist < minAllowed {
+					t.Fatalf("step %d joint %d penetrated sphere on hinge plane: dist=%v < %v", step, j, dist, minAllowed)
+				}
+			}
+		}
+	})
+
+	t.Run("hinge-180-flip-and-parallel-axis", func(t *testing.T) {
+		rig := makeHairRig(t, 0.15)
+		rest := rig.RestPose()
+		// 180-degree opposite wind on X-hinge chain.
+		hinge := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+			Root: "Hair1", Tip: "Hair3", Stiffness: 0.1, Drag: 0.2,
+			RotationAxis: math3d.Vec3{X: 1},
+		})
+		hinge.SetWind(math3d.Vec3{Y: 25.0, Z: 0.01})
+		mw := math3d.Mat4Identity()
+		for range 60 {
+			out := hinge.Apply(rest, mw, 1.0/60.0)
+			pos := rigWorldPositions(rig, out, mw)
+			for j := 2; j <= 4; j++ {
+				if !pos[j].IsFinite() || math.Abs(float64(pos[j].X)) > 1e-4 {
+					t.Fatalf("180-flip hinge invalid pos[%d]=%v", j, pos[j])
+				}
+			}
+		}
+
+		// RotationAxis parallel to bone (-Y) stays at rest cleanly.
+		twist := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+			Root: "Hair1", Tip: "Hair3", Stiffness: 0.5, Drag: 0.3,
+			RotationAxis: math3d.Vec3{Y: 1},
+		})
+		twist.SetWind(math3d.Vec3{X: 5.0})
+		want := rigWorldPositions(rig, rest, mw)
+		for range 30 {
+			out := twist.Apply(rest, mw, 1.0/60.0)
+			got := rigWorldPositions(rig, out, mw)
+			if !got[4].ApproxEqual(want[4], 1e-5) {
+				t.Fatalf("parallel RotationAxis moved bone: got=%v want=%v", got[4], want[4])
+			}
+		}
+	})
+
+	t.Run("scaled-center-space-matches-world-space-response", func(t *testing.T) {
+		const scale float32 = 0.01
+		rig := makeHairRig(t, 15.0) // 15 cm in cm units -> 0.15 m when scaled by 0.01
+		rest := rig.RestPose()
+
+		worldSprings := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+			Root: "Hair1", Tip: "Hair5",
+			Stiffness: 0.8, Drag: 0.4, Gravity: math3d.Vec3{Y: -1},
+		})
+		centerSprings := anim3d.NewSpringBones(rig, anim3d.SpringChain{
+			Root: "Hair1", Tip: "Hair5", Center: "Head",
+			Stiffness: 0.8, Drag: 0.4, Gravity: math3d.Vec3{Y: -1},
+		})
+		worldSprings.SetWind(math3d.Vec3{X: 2.0})
+		centerSprings.SetWind(math3d.Vec3{X: 2.0})
+
+		mw := math3d.Scale(math3d.Vec3{X: scale, Y: scale, Z: scale})
+		var wp, cp anim3d.Pose
+		for range 40 {
+			wp = worldSprings.Apply(rest, mw, 1.0/60.0)
+			cp = centerSprings.Apply(rest, mw, 1.0/60.0)
+		}
+		wPos := rigWorldPositions(rig, wp, mw)
+		cPos := rigWorldPositions(rig, cp, mw)
+		if !wPos[6].ApproxEqual(cPos[6], 1e-3) {
+			t.Fatalf("scaled Center space diverged from world space: center=%v world=%v", cPos[6], wPos[6])
+		}
+	})
+
+	t.Run("degenerate-capsule-plane-and-cyclic-chain", func(t *testing.T) {
+		rig := makeHairRig(t, 0.15)
+		rest := rig.RestPose()
+		springs := anim3d.NewSpringBones(rig,
+			anim3d.SpringChain{
+				Root: "Hair1", Tip: "Hair3", Stiffness: 0.4, Drag: 0.3, Radius: 0.02,
+			},
+			// Cyclic / reversed explicit joints chain must be ignored safely.
+			anim3d.SpringChain{
+				Joints: []anim3d.SpringJoint{
+					{Bone: "Hair3", Stiffness: 0.5, Drag: 0.5},
+					{Bone: "Hair1", Stiffness: 0.5, Drag: 0.5},
+					{Bone: "Hair3", Stiffness: 0.5, Drag: 0.5},
+				},
+			},
+		)
+		// Zero-length capsule (Tail == Offset) behaves like a sphere.
+		springs.AddCollider(anim3d.CapsuleCollider{
+			Bone: "Head", Offset: math3d.Vec3{X: 0.1, Y: -0.1}, Tail: math3d.Vec3{X: 0.1, Y: -0.1}, Radius: 0.12,
+		})
+		// Inside capsule keeps joints inside.
+		springs.AddCollider(anim3d.CapsuleCollider{
+			Bone: "Head", Offset: math3d.Vec3{Y: 0.1}, Tail: math3d.Vec3{Y: -0.4}, Radius: 0.35, Inside: true,
+		})
+		// Plane with zero normal defaults to +Y cleanly.
+		springs.AddCollider(anim3d.PlaneCollider{
+			Bone: "Root", Offset: math3d.Vec3Zero(), Normal: math3d.Vec3Zero(),
+		})
+		springs.SetWind(math3d.Vec3{X: 3.0})
+
+		mw := math3d.Mat4Identity()
+		for range 40 {
+			out := springs.Apply(rest, mw, 1.0/60.0)
+			pos := rigWorldPositions(rig, out, mw)
+			for i, p := range pos {
+				if !p.IsFinite() {
+					t.Fatalf("non-finite pos[%d]=%v", i, p)
+				}
+			}
+			// Zero-length capsule at Head + (0.1, -0.1, 0), radius 0.12 + hitRadius 0.02.
+			capCenter := pos[1].Add(math3d.Vec3{X: 0.1, Y: -0.1})
+			if dist := pos[3].Dist(capCenter); dist < 0.14-1e-4 {
+				t.Fatalf("joint penetrated zero-length capsule: dist=%v", dist)
+			}
+		}
+	})
 }

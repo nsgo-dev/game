@@ -307,13 +307,15 @@ func load(data []byte, resolver BufferResolver) (*Document, []byte, error) {
 	if err := doc.ComputeWorldMatrices(); err != nil {
 		return nil, jsonData, loaderr.Errorf("nodes", fixGLTF, "%w", err)
 	}
+	validatedSpringBone := false
 	for i, ext := range doc.ExtensionsRequired {
 		switch ext {
 		case "KHR_materials_unlit", "KHR_materials_emissive_strength", extMaterialsClearcoat, extMaterialsTransmission, extTextureBasisU,
 			extTextureTransform, extMaterialsVariants, "KHR_mesh_quantization",
 			extDraco, extMeshoptEXT, extMeshoptKHR, ExtMOZLightmap, ExtLightmap,
 			ExtVRMCSpringBone, ExtVRMCSpringBoneExtendedCollider:
-			if ext == ExtVRMCSpringBone {
+			if (ext == ExtVRMCSpringBone || ext == ExtVRMCSpringBoneExtendedCollider) && !validatedSpringBone {
+				validatedSpringBone = true
 				if _, err := doc.SpringBone(); err != nil {
 					return nil, jsonData, err
 				}

@@ -244,9 +244,6 @@ func SpringBonesFromGLTF(doc *gltf.Document) (*SpringBones, error) {
 		return nil, err
 	}
 	if sb == nil {
-		if _, hasLegacyVRM := doc.Extensions["VRM"]; hasLegacyVRM {
-			return nil, fmt.Errorf("anim3d: VRM 0.x extension is not supported; export with %s specVersion %q", gltf.ExtVRMCSpringBone, gltf.VRMCSpringBoneSpecVersion)
-		}
 		rig, err := NewRig(doc, 0)
 		if err != nil {
 			return nil, err
@@ -623,8 +620,7 @@ func (s *SpringBones) applyInPlace(pose *Pose, modelWorld math3d.Mat4, dt float3
 	// Initialize any uninitialized segments from the current animated pose.
 	for ci := range s.chains {
 		ch := &s.chains[ci]
-		centerMat, invCenterMat, _, useCenter := s.centerTransform(ch.centerIdx)
-		_ = centerMat
+		_, invCenterMat, _, useCenter := s.centerTransform(ch.centerIdx)
 		for si := range ch.segments {
 			seg := &ch.segments[si]
 			if seg.initialized || seg.restLen <= 1e-6 {
@@ -634,6 +630,9 @@ func (s *SpringBones) applyInPlace(pose *Pose, modelWorld math3d.Mat4, dt float3
 			tailPos := s.segmentAnimatedTailPos(pose, seg, headPos)
 			if useCenter {
 				tailPos = invCenterMat.TransformPoint(tailPos)
+			}
+			if !tailPos.IsFinite() {
+				continue
 			}
 			seg.prevTail = tailPos
 			seg.currTail = tailPos
@@ -687,15 +686,22 @@ func (s *SpringBones) applyPausedPose(pose *Pose, modelWorld math3d.Mat4, modelR
 			parentMat, parentRot := s.parentWorld(seg.headIdx, modelWorld, modelRot)
 			headLocal := seg.animLocal
 			headPos := parentMat.TransformPoint(headLocal.Pos)
+			headAnimMat := parentMat.Mul(headLocal.ToMat4())
 			targetWorldRot := parentRot.Mul(headLocal.Rot).Norm()
-			targetDirWorld := targetWorldRot.RotateVec3(seg.boneAxis).Norm()
+			tailAnimPos := s.segmentAnimatedTailPosWithMat(pose, seg, headAnimMat)
+			boneVecWorld := tailAnimPos.Sub(headPos)
+			boneLen := boneVecWorld.Len()
+			if !isFiniteFloat32(boneLen) || boneLen < 1e-6 {
+				continue
+			}
+			targetDirWorld := boneVecWorld.Scale(1 / boneLen)
 
 			currTailWorld := seg.currTail
 			if useCenter {
 				currTailWorld = centerMat.TransformPoint(currTailWorld)
 			}
 			diff := currTailWorld.Sub(headPos)
-			if diff.LenSq() < 1e-12 {
+			if !diff.IsFinite() || diff.LenSq() < 1e-12 {
 				continue
 			}
 			newDirWorld := diff.Norm()
@@ -734,7 +740,9 @@ func (s *SpringBones) stepSegment(
 	headSim := headPos
 	targetDirSim := targetDirWorld
 	simBoneLen := boneLen
-	extForceSim := seg.gravity.Add(s.wind)
+	extForceWorld := seg.gravity.Add(s.wind)
+	stiffnessDisp := targetDirWorld.Scale(seg.stiffness * h)
+	externalDisp := extForceWorld.Scale(h)
 	var axisWorld, axisSim math3d.Vec3
 	if seg.hasRotAxis {
 		axisWorld = targetWorldRot.RotateVec3(seg.rotAxis).Norm()
@@ -749,7 +757,10 @@ func (s *SpringBones) stepSegment(
 			return
 		}
 		targetDirSim = simVec.Scale(1 / simBoneLen)
-		extForceSim = invCenterRot.RotateVec3(extForceSim)
+		// Transform displacements via invCenterMat so scaled rigs (e.g. 0.01 cm-to-m)
+		// preserve identical stiffness and gravity/wind response in center space.
+		stiffnessDisp = invCenterMat.TransformDir(stiffnessDisp)
+		externalDisp = invCenterMat.TransformDir(externalDisp)
 		if seg.hasRotAxis {
 			axisSim = invCenterRot.RotateVec3(axisWorld).Norm()
 		}
@@ -772,8 +783,6 @@ func (s *SpringBones) stepSegment(
 	}
 
 	inertia := seg.currTail.Sub(seg.prevTail).Scale(velScale)
-	stiffnessDisp := targetDirSim.Scale(seg.stiffness * h)
-	externalDisp := extForceSim.Scale(h)
 	nextTail := seg.currTail.Add(inertia).Add(stiffnessDisp).Add(externalDisp)
 
 	// Constrain to bone length and optional local rotation axis.
@@ -789,10 +798,10 @@ func (s *SpringBones) stepSegment(
 		if useCenter {
 			nextTailWorld = centerMat.TransformPoint(nextTail)
 		}
-		// Early-exit Gauss-Seidel passes resolve multi-collider corners where
-		// pushing out of one collider nudges the tail into a neighbor.
+		// Early-exit Gauss-Seidel passes resolve multi-collider corners and
+		// alternating collider + hinge-axis projections without sinking back in.
 		maxPasses := 1
-		if len(ch.colliderIdx) > 1 {
+		if len(ch.colliderIdx) > 1 || seg.hasRotAxis {
 			maxPasses = 4
 		}
 		for range maxPasses {
@@ -807,6 +816,9 @@ func (s *SpringBones) stepSegment(
 					nextTailWorld = updated
 					moved = true
 				}
+			}
+			if seg.hasRotAxis && moved {
+				nextTailWorld = constrainSpringAxis(headPos, nextTailWorld, targetDirWorld, axisWorld, boneLen)
 			}
 			if !moved {
 				break
@@ -987,13 +999,21 @@ func resolveSphereCollision(headPos, tailPos, fallbackDir math3d.Vec3, boneLen, 
 			return headPos.Add(u.Scale(boneLen))
 		}
 		// Exact intersection circle of sphere(headPos, boneLen) and sphere(center, maxDist).
-		rEff := max(maxDist-1e-6, 0)
-		a := math3d.Clamp((boneLen*boneLen+d*d-rEff*rEff)/(2*d), -boneLen, boneLen)
-		b := float32(math.Sqrt(math.Max(0, float64(boneLen*boneLen)-float64(a*a))))
+		rEff := max(float64(maxDist)-1e-6, 0)
+		l64 := float64(boneLen)
+		d64 := float64(d)
+		a64 := (l64*l64 + d64*d64 - rEff*rEff) / (2 * d64)
+		a := math3d.Clamp(float32(a64), -boneLen, boneLen)
+		b := float32(math.Sqrt(math.Max(0, l64*l64-float64(a)*float64(a))))
 		rel := tailPos.Sub(headPos)
 		perp := rel.Sub(u.Scale(rel.Dot(u)))
 		if perp.LenSq() < 1e-12 {
-			perp = arbitraryPerpendicular(u)
+			perp = fallbackDir.Sub(u.Scale(fallbackDir.Dot(u)))
+			if perp.LenSq() < 1e-12 {
+				perp = arbitraryPerpendicular(u)
+			} else {
+				perp = perp.Norm()
+			}
 		} else {
 			perp = perp.Norm()
 		}
@@ -1021,16 +1041,24 @@ func resolveSphereCollision(headPos, tailPos, fallbackDir math3d.Vec3, boneLen, 
 		return headPos.Sub(u.Scale(boneLen))
 	}
 	// Exact intersection circle where |p - headPos| == boneLen and |p - center| == minDist.
-	rEff := minDist + 1e-6
-	if d+boneLen <= rEff {
-		rEff = minDist
+	rEff := float64(minDist) + 1e-6
+	l64 := float64(boneLen)
+	d64 := float64(d)
+	if d64+l64 <= rEff {
+		rEff = float64(minDist)
 	}
-	a := math3d.Clamp((boneLen*boneLen+d*d-rEff*rEff)/(2*d), -boneLen, boneLen)
-	b := float32(math.Sqrt(math.Max(0, float64(boneLen*boneLen)-float64(a*a))))
+	a64 := (l64*l64 + d64*d64 - rEff*rEff) / (2 * d64)
+	a := math3d.Clamp(float32(a64), -boneLen, boneLen)
+	b := float32(math.Sqrt(math.Max(0, l64*l64-float64(a)*float64(a))))
 	rel := tailPos.Sub(headPos)
 	perp := rel.Sub(u.Scale(rel.Dot(u)))
 	if perp.LenSq() < 1e-12 {
-		perp = arbitraryPerpendicular(u)
+		perp = fallbackDir.Sub(u.Scale(fallbackDir.Dot(u)))
+		if perp.LenSq() < 1e-12 {
+			perp = arbitraryPerpendicular(u)
+		} else {
+			perp = perp.Norm()
+		}
 	} else {
 		perp = perp.Norm()
 	}
@@ -1235,8 +1263,8 @@ func (s *SpringBones) appendResolvedChain(nodeIndices []int, joints []SpringJoin
 	for i := 0; i+1 < len(nodeIndices); i++ {
 		headIdx := nodeIndices[i]
 		tailIdx := nodeIndices[i+1]
-		if headIdx < 0 || headIdx >= len(s.restWorld) || tailIdx < 0 || tailIdx >= len(s.restWorld) || headIdx == tailIdx {
-			continue
+		if headIdx < 0 || headIdx >= len(s.restWorld) || tailIdx < 0 || tailIdx >= len(s.restWorld) || !s.isDescendant(headIdx, tailIdx) {
+			return
 		}
 		var tailLocal math3d.Vec3
 		if s.rig.parents[tailIdx] == headIdx {
@@ -1282,6 +1310,18 @@ func (s *SpringBones) appendResolvedChain(nodeIndices []int, joints []SpringJoin
 		segments:       segs,
 		colliderGroups: append([]string(nil), colliderGroups...),
 	})
+}
+
+func (s *SpringBones) isDescendant(ancestor, node int) bool {
+	if s.rig == nil || ancestor < 0 || node < 0 || ancestor == node || node >= len(s.rig.parents) {
+		return false
+	}
+	for cur := s.rig.parents[node]; cur >= 0; cur = s.rig.parents[cur] {
+		if cur == ancestor {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *SpringBones) rebuildChainColliderIndices() {

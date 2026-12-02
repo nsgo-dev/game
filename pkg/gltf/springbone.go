@@ -161,15 +161,28 @@ type rawVRMCSpringJoint struct {
 const fixVRMCSpringBone = `export a valid VRMC_springBone extension with specVersion "1.0" and valid node, collider, and colliderGroup indices`
 
 // SpringBone parses and validates the document's root VRMC_springBone extension.
-// It returns (nil, nil) when the document carries no VRMC_springBone extension.
-// Unknown specVersion values and invalid node, collider, colliderGroup, or
-// parameter values return a descriptive *loaderr.Error.
+// It returns (nil, nil) when the document carries neither VRMC_springBone nor a
+// legacy VRM 0.x extension. Unknown specVersion values, legacy VRM 0.x
+// extensions (including secondaryAnimation), and invalid node, collider,
+// colliderGroup, or parameter values return a descriptive *loaderr.Error.
 func (d *Document) SpringBone() (*VRMCSpringBone, error) {
 	if d == nil {
 		return nil, fmt.Errorf("gltf: nil document")
 	}
 	rawExt, ok := d.Extensions[ExtVRMCSpringBone]
 	if !ok {
+		if rawVRM, hasLegacyVRM := d.Extensions["VRM"]; hasLegacyVRM {
+			vrmPath := loaderr.Path("extensions", "VRM")
+			if isJSONObject(rawVRM) {
+				var legacy struct {
+					SecondaryAnimation json.RawMessage `json:"secondaryAnimation"`
+				}
+				if err := json.Unmarshal(rawVRM, &legacy); err == nil && len(legacy.SecondaryAnimation) > 0 && !isJSONNull(legacy.SecondaryAnimation) {
+					vrmPath = loaderr.Path(vrmPath, "secondaryAnimation")
+				}
+			}
+			return nil, loaderr.Errorf(vrmPath, fixVRMCSpringBone, "gltf: legacy VRM 0.x extension is not supported; export with %s specVersion %q", ExtVRMCSpringBone, VRMCSpringBoneSpecVersion)
+		}
 		return nil, nil
 	}
 	base := loaderr.Path("extensions", ExtVRMCSpringBone)
@@ -539,7 +552,7 @@ func parseVRMCColliderShape(rawShape json.RawMessage, shapePath string, allowIns
 }
 
 func parseVRMCVec3(raw json.RawMessage, fieldPath string) (math3d.Vec3, error) {
-	var vals []float32
+	var vals []*float32
 	if err := json.Unmarshal(raw, &vals); err != nil {
 		return math3d.Vec3{}, loaderr.Errorf(fieldPath, fixVRMCSpringBone, "gltf: %s must be a 3-element numeric array: %w", fieldPath, err)
 	}
@@ -547,11 +560,14 @@ func parseVRMCVec3(raw json.RawMessage, fieldPath string) (math3d.Vec3, error) {
 		return math3d.Vec3{}, loaderr.Errorf(fieldPath, fixVRMCSpringBone, "gltf: %s must have 3 elements, got %d", fieldPath, len(vals))
 	}
 	for i, v := range vals {
-		if !isFiniteF32(v) {
+		if v == nil {
+			return math3d.Vec3{}, loaderr.Errorf(fieldPath, fixVRMCSpringBone, "gltf: %s[%d] must be a finite number, not null", fieldPath, i)
+		}
+		if !isFiniteF32(*v) {
 			return math3d.Vec3{}, loaderr.Errorf(fieldPath, fixVRMCSpringBone, "gltf: %s[%d] must be finite", fieldPath, i)
 		}
 	}
-	return math3d.Vec3{X: vals[0], Y: vals[1], Z: vals[2]}, nil
+	return math3d.Vec3{X: *vals[0], Y: *vals[1], Z: *vals[2]}, nil
 }
 
 func isFiniteF32(v float32) bool {

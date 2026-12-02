@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 )
 
@@ -394,6 +395,55 @@ func TestVRMCSpringBoneValidationErrors(t *testing.T) {
 			},
 			wantSub: "colliderGroup",
 		},
+		{
+			name: "extended collider required fails Load on bad specVersion",
+			ext: map[string]any{
+				gltf.ExtVRMCSpringBone: map[string]any{
+					"specVersion": "1.0",
+					"colliders": []map[string]any{{
+						"node":  1,
+						"shape": map[string]any{"sphere": map[string]any{"radius": 0.1}},
+						"extensions": map[string]any{
+							gltf.ExtVRMCSpringBoneExtendedCollider: map[string]any{
+								"specVersion": "2.0",
+								"shape":       map[string]any{"plane": map[string]any{}},
+							},
+						},
+					}},
+				},
+			},
+			required: []string{gltf.ExtVRMCSpringBoneExtendedCollider},
+			wantSub:  "specVersion",
+			onLoad:   true,
+		},
+		{
+			name: "vec3 array with null element rejected",
+			ext: map[string]any{
+				gltf.ExtVRMCSpringBone: map[string]any{
+					"specVersion": "1.0",
+					"colliders": []map[string]any{{
+						"node": 1,
+						"shape": map[string]any{
+							"sphere": map[string]any{
+								"offset": []any{0, nil, 0},
+								"radius": 0.1,
+							},
+						},
+					}},
+				},
+			},
+			wantSub: "not null",
+		},
+		{
+			name: "legacy VRM 0.x secondaryAnimation rejected",
+			ext: map[string]any{
+				"VRM": map[string]any{
+					"specVersion":        "0.0",
+					"secondaryAnimation": map[string]any{"boneGroups": []any{}},
+				},
+			},
+			wantSub: "VRM 0.x",
+		},
 	}
 
 	for _, tc := range cases {
@@ -404,6 +454,9 @@ func TestVRMCSpringBoneValidationErrors(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 					t.Fatalf("Load err = %v, want substring %q", err, tc.wantSub)
 				}
+				if _, ok := loaderr.As(err); !ok {
+					t.Fatalf("Load err = %T, want *loaderr.Error", err)
+				}
 				return
 			}
 			if err != nil {
@@ -412,6 +465,9 @@ func TestVRMCSpringBoneValidationErrors(t *testing.T) {
 			_, err = doc.SpringBone()
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("SpringBone err = %v, want substring %q", err, tc.wantSub)
+			}
+			if _, ok := loaderr.As(err); !ok {
+				t.Fatalf("SpringBone err = %T, want *loaderr.Error", err)
 			}
 		})
 	}
