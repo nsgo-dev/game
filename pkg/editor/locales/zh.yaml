@@ -4620,6 +4620,34 @@ strings:
   startScreen.creationFailedHeading: 项目创建失败
   startScreen.creationOutputHeading: 项目创建输出
   startScreen.filterAll: 全部
+  startScreen.filterGenre: 类型
+  startScreen.filterGenre.action: 动作
+  startScreen.filterGenre.arcade: 街机
+  startScreen.filterGenre.card: 纸牌
+  startScreen.filterGenre.co-op: 协作
+  startScreen.filterGenre.fighting: 格斗
+  startScreen.filterGenre.fps: FPS
+  startScreen.filterGenre.idle: 放置
+  startScreen.filterGenre.platformer: 平台跳跃
+  startScreen.filterGenre.puzzle: 解谜
+  startScreen.filterGenre.racing: 赛车
+  startScreen.filterGenre.rhythm: 节奏
+  startScreen.filterGenre.roguelike: 肉鸽
+  startScreen.filterGenre.rpg: RPG
+  startScreen.filterGenre.rts: 即时战略
+  startScreen.filterGenre.shmup: 射击
+  startScreen.filterGenre.starter: 入门
+  startScreen.filterGenre.tower-defense: 塔防
+  startScreen.filterGenre.visual-novel: 视觉小说
+  startScreen.filterInput: 输入
+  startScreen.filterInput.gamepad: 手柄
+  startScreen.filterInput.keyboard: 键盘
+  startScreen.filterInput.mouse: 鼠标
+  startScreen.filterInput.touch: 触屏
+  startScreen.filterOrientation: 方向
+  startScreen.filterOrientation.any: 自适应
+  startScreen.filterOrientation.landscape: 横屏
+  startScreen.filterOrientation.portrait: 竖屏
   startScreen.folderHeading: 文件夹
   startScreen.ideaHeading: 你想做什么游戏？
   startScreen.ideaLabel: 描述你的游戏

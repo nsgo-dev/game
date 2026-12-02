@@ -3,8 +3,10 @@ version: 1
 id: rpg2d
 title:
   en: RPG
+  zh: 俯视角 RPG
 summary:
   en: 'A top-down RPG: a town and a meadow, people with branching dialogue, an inventory with equipment, one quest, turn-based battles and three save slots'
+  zh: 俯视角 RPG：小镇与草地、分支对话人物、带装备的物品栏、一个任务、回合制战斗与三个存档槽
 genre: rpg
 dimension: 2d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [rpg]

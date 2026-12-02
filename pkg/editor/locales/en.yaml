@@ -4620,6 +4620,34 @@ strings:
   startScreen.creationFailedHeading: PROJECT CREATION FAILED
   startScreen.creationOutputHeading: PROJECT CREATION OUTPUT
   startScreen.filterAll: All
+  startScreen.filterGenre: Genre
+  startScreen.filterGenre.action: Action
+  startScreen.filterGenre.arcade: Arcade
+  startScreen.filterGenre.card: Card
+  startScreen.filterGenre.co-op: Co-op
+  startScreen.filterGenre.fighting: Fighting
+  startScreen.filterGenre.fps: FPS
+  startScreen.filterGenre.idle: Idle
+  startScreen.filterGenre.platformer: Platformer
+  startScreen.filterGenre.puzzle: Puzzle
+  startScreen.filterGenre.racing: Racing
+  startScreen.filterGenre.rhythm: Rhythm
+  startScreen.filterGenre.roguelike: Roguelike
+  startScreen.filterGenre.rpg: RPG
+  startScreen.filterGenre.rts: RTS
+  startScreen.filterGenre.shmup: Shooter
+  startScreen.filterGenre.starter: Starter
+  startScreen.filterGenre.tower-defense: Tower Defense
+  startScreen.filterGenre.visual-novel: Visual Novel
+  startScreen.filterInput: Input
+  startScreen.filterInput.gamepad: Gamepad
+  startScreen.filterInput.keyboard: Keyboard
+  startScreen.filterInput.mouse: Mouse
+  startScreen.filterInput.touch: Touch
+  startScreen.filterOrientation: Orientation
+  startScreen.filterOrientation.any: Any
+  startScreen.filterOrientation.landscape: Landscape
+  startScreen.filterOrientation.portrait: Portrait
   startScreen.folderHeading: Folder
   startScreen.ideaHeading: What do you want to make?
   startScreen.ideaLabel: Describe your game

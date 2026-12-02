@@ -36,7 +36,7 @@ func TestManifestRoundTripsByteForByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.TitleFor("zh") != "解谜" || m.TitleFor("ja") != "Puzzle" || m.Players.Max != 1 || m.Dimension != "2d" {
+	if m.TitleFor("zh") != "解谜" || m.TitleFor("zh-CN") != "解谜" || m.TitleFor("ja") != "Puzzle" || m.SummaryFor("zh") != m.Summary["en"] || m.ControlsFor("en") != "Arrow keys or swipes." || m.Players.Max != 1 || m.Dimension != "2d" {
 		t.Fatalf("parsed %+v", m)
 	}
 	out, err := templatemeta.Encode(m)

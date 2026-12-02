@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -150,18 +151,20 @@ func editorTemplatesFromRegistry() []editor.ProjectTemplate {
 	for i, t := range ok {
 		m := t.manifest
 		out[i] = editor.ProjectTemplate{
-			Name:        t.name,
-			Title:       m.TitleFor("en"),
-			Summary:     m.SummaryFor("en"),
-			Dimension:   m.Dimension,
-			Genre:       m.Genre,
-			Orientation: m.Orientation,
-			Inputs:      slices.Clone(m.Inputs),
-			PlayersMin:  m.Players.Min,
-			PlayersMax:  m.Players.Max,
-			Default:     t.name == projectTemplates[0].name,
-			Module:      t.module,
-			Files:       t.files,
+			Name:             t.name,
+			Title:            m.TitleFor("en"),
+			LocalizedTitle:   maps.Clone(m.Title),
+			Summary:          m.SummaryFor("en"),
+			LocalizedSummary: maps.Clone(m.Summary),
+			Dimension:        m.Dimension,
+			Genre:            m.Genre,
+			Orientation:      m.Orientation,
+			Inputs:           slices.Clone(m.Inputs),
+			PlayersMin:       m.Players.Min,
+			PlayersMax:       m.Players.Max,
+			Default:          t.name == projectTemplates[0].name,
+			Module:           t.module,
+			Files:            t.files,
 		}
 	}
 	return out

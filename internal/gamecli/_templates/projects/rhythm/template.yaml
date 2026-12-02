@@ -3,8 +3,10 @@ version: 1
 id: rhythm
 title:
   en: Rhythm
+  zh: 节奏音游
 summary:
   en: 'Pulse Lanes, a four-lane rhythm game: charts in YAML on a music clock, timing judgements, combo, score and energy, and audio and video latency calibration'
+  zh: Pulse Lanes 四轨道节奏游戏：音乐时钟上的 YAML 谱面、判定、连击、分数与能量条，以及音画延迟校准
 genre: rhythm
 dimension: 2d
 orientation: landscape
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄、触屏或鼠标操作。
 tags: [rhythm]

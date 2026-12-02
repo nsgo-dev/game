@@ -3,8 +3,10 @@ version: 1
 id: tap2d
 title:
   en: Tap Runner
+  zh: 一触无尽跑酷
 summary:
   en: 'A one-touch endless game: deterministic difficulty, instant retry, a best score and a portrait-first canvas'
+  zh: 一触式无尽游戏：确定性难度曲线、即时重试、保存的最高分与竖屏优先画布
 genre: arcade
 dimension: 2d
 orientation: portrait
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Tap or click the arena, press Space or Enter, or the gamepad's south button.
+  zh: 轻触或点击场地、按空格键或回车键，或按手柄南键。
 tags: [arcade, endless, one-touch]

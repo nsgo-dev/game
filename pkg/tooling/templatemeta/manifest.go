@@ -170,18 +170,38 @@ func Encode(m Manifest) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// TitleFor returns the title for locale lang, or the en title when the manifest has none for lang.
+// TitleFor returns the title for locale lang (matching exact tag, lowercase tag, or primary language subtag), or the en title when the manifest has none for lang.
 func (m Manifest) TitleFor(lang string) string {
-	if v := m.Title[lang]; v != "" {
-		return v
-	}
-	return m.Title["en"]
+	return localizedValue(m.Title, lang)
 }
 
-// SummaryFor returns the summary for locale lang, or the en summary when the manifest has none for lang.
+// SummaryFor returns the summary for locale lang (matching exact tag, lowercase tag, or primary language subtag), or the en summary when the manifest has none for lang.
 func (m Manifest) SummaryFor(lang string) string {
-	if v := m.Summary[lang]; v != "" {
+	return localizedValue(m.Summary, lang)
+}
+
+// ControlsFor returns the controls text for locale lang (matching exact tag, lowercase tag, or primary language subtag), or the en controls text when the manifest has none for lang.
+func (m Manifest) ControlsFor(lang string) string {
+	return localizedValue(m.Controls, lang)
+}
+
+func localizedValue(values map[string]string, lang string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	if v := values[lang]; v != "" {
 		return v
 	}
-	return m.Summary["en"]
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
+	if norm != "" {
+		if v := values[norm]; v != "" {
+			return v
+		}
+		if primary, _, ok := strings.Cut(norm, "-"); ok {
+			if v := values[primary]; v != "" {
+				return v
+			}
+		}
+	}
+	return values["en"]
 }

@@ -3,8 +3,10 @@ version: 1
 id: puzzle2d
 title:
   en: Puzzle
+  zh: 网格解谜
 summary:
   en: 'A 2D grid puzzle: slide a spark to light every lamp, with levels in YAML, undo and redo, a move limit, stars per level and a level select that saves progress'
+  zh: 2D 网格解谜：滑动火花点亮每盏灯，含 YAML 关卡、撤销重做、步数上限、每关星级与带存档的选关界面
 genre: puzzle
 dimension: 2d
 orientation: portrait
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄、触屏或鼠标操作。
 tags: [puzzle]

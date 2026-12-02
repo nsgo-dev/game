@@ -3,8 +3,10 @@ version: 1
 id: starter
 title:
   en: Starter
+  zh: 入门模板
 summary:
   en: 'A tap-to-score 2D game: an animated sprite on a fixed-step loop, a native HUD and headless tests, the smallest project to grow from'
+  zh: 一个点击得分的 2D 游戏：固定步长循环上的动画精灵、原生 HUD 和无头测试，是最小的起步项目
 genre: starter
 dimension: 2d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [starter]

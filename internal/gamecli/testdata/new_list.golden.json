@@ -1,0 +1,679 @@
+[
+  {
+    "version": 1,
+    "id": "starter",
+    "title": {
+      "en": "Starter",
+      "zh": "入门模板"
+    },
+    "summary": {
+      "en": "A tap-to-score 2D game: an animated sprite on a fixed-step loop, a native HUD and headless tests, the smallest project to grow from",
+      "zh": "一个点击得分的 2D 游戏：固定步长循环上的动画精灵、原生 HUD 和无头测试，是最小的起步项目"
+    },
+    "genre": "starter",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "starter"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "action3d",
+    "title": {
+      "en": "Third-person Action",
+      "zh": "第三人称动作"
+    },
+    "summary": {
+      "en": "A third-person 3D action adventure: an orbit camera, run, jump and attack animations on a state machine, melee enemies, and a key that opens the gate to the goal",
+      "zh": "第三人称 3D 动作冒险：环绕相机、状态机混合的奔跑跳跃与攻击动画、近战敌人，以及打开通往目标大门的钥匙"
+    },
+    "genre": "action",
+    "dimension": "3d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "action"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "cards2d",
+    "title": {
+      "en": "Card Game",
+      "zh": "纸牌游戏"
+    },
+    "summary": {
+      "en": "A single-player 2D card game: drag and drop, a draw pile, a hand and a discard pile, rules in code and data in YAML, a seeded deal, saves, and a win and a loss played through by tests",
+      "zh": "单人 2D 纸牌游戏：拖放操作、抽牌堆、手牌与弃牌堆、规则在代码与数据在 YAML 中、编号发牌、存档以及胜负通关测试"
+    },
+    "genre": "card",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄、触屏或鼠标操作。"
+    },
+    "tags": [
+      "card"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "coop2d",
+    "title": {
+      "en": "Co-op Room",
+      "zh": "协作房间"
+    },
+    "summary": {
+      "en": "The authoritative rules of a 2D co-op room: room codes and invite links, a fixed tick, rejoining within a grace period, teammate revival and solo respawn, with no network transport yet",
+      "zh": "2D 协作房间的权威规则：房间码与邀请链接、固定 tick、宽限期内重连、队友救起与单人重生，尚无网络传输"
+    },
+    "genre": "co-op",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 4,
+      "online": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "co-op"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "fighting2d",
+    "title": {
+      "en": "Fighting Game",
+      "zh": "格斗游戏"
+    },
+    "summary": {
+      "en": "A one-on-one 2D fighting game: two fighters with special moves from motion inputs, combos, guards, rounds and a timer, against the CPU or a second player",
+      "zh": "一对一 2D 格斗游戏：两名角色、搓招必杀技、连段、防御、回合与计时，可对战电脑或本地双人"
+    },
+    "genre": "fighting",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 2,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "fighting"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "fps3d",
+    "title": {
+      "en": "First-person Shooter",
+      "zh": "第一人称射击"
+    },
+    "summary": {
+      "en": "A first-person shooter arena in 3D: hitscan and projectile weapons, enemies that patrol, hunt and shoot, health and ammo pickups and three waves to clear",
+      "zh": "3D 第一人称射击竞技场：即时命中与弹体武器、巡逻搜寻并射击的敌人、生命与弹药拾取物以及三波敌人"
+    },
+    "genre": "fps",
+    "dimension": "3d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键鼠、手柄或触屏操作。"
+    },
+    "tags": [
+      "fps"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "idle",
+    "title": {
+      "en": "Idle Game",
+      "zh": "放置游戏"
+    },
+    "summary": {
+      "en": "An idle game: generators, upgrades, large numbers, offline progress on return and prestige, with a win and a loss",
+      "zh": "放置与增量游戏：生产器、升级、大数、返回时结算离线进度和转生，有胜有负"
+    },
+    "genre": "idle",
+    "dimension": "2d",
+    "orientation": "portrait",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄、触屏或鼠标操作。"
+    },
+    "tags": [
+      "idle"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "tap2d",
+    "title": {
+      "en": "Tap Runner",
+      "zh": "一触无尽跑酷"
+    },
+    "summary": {
+      "en": "A one-touch endless game: deterministic difficulty, instant retry, a best score and a portrait-first canvas",
+      "zh": "一触式无尽游戏：确定性难度曲线、即时重试、保存的最高分与竖屏优先画布"
+    },
+    "genre": "arcade",
+    "dimension": "2d",
+    "orientation": "portrait",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Tap or click the arena, press Space or Enter, or the gamepad's south button.",
+      "zh": "轻触或点击场地、按空格键或回车键，或按手柄南键。"
+    },
+    "tags": [
+      "arcade",
+      "endless",
+      "one-touch"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "platformer2d",
+    "title": {
+      "en": "Platformer",
+      "zh": "平台跳跃"
+    },
+    "summary": {
+      "en": "A side-scrolling platformer: a controller with coyote time and jump buffering, three rooms with camera bounds, spikes, pits, sparks to collect, a checkpoint and a goal",
+      "zh": "横版平台跳跃游戏：带土狼时间与跳跃缓冲的控制器、三个带相机边界的房间、尖刺、深坑、可收集火花、检查点与终点"
+    },
+    "genre": "platformer",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "platformer"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "puzzle2d",
+    "title": {
+      "en": "Puzzle",
+      "zh": "网格解谜"
+    },
+    "summary": {
+      "en": "A 2D grid puzzle: slide a spark to light every lamp, with levels in YAML, undo and redo, a move limit, stars per level and a level select that saves progress",
+      "zh": "2D 网格解谜：滑动火花点亮每盏灯，含 YAML 关卡、撤销重做、步数上限、每关星级与带存档的选关界面"
+    },
+    "genre": "puzzle",
+    "dimension": "2d",
+    "orientation": "portrait",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄、触屏或鼠标操作。"
+    },
+    "tags": [
+      "puzzle"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "racing3d",
+    "title": {
+      "en": "Racing",
+      "zh": "3D 赛车"
+    },
+    "summary": {
+      "en": "A 3D racer: two laps against racing-line rivals with raycast cars, checkpoints, a countdown, a best-lap ghost and a results screen",
+      "zh": "3D 赛车游戏：与沿赛车线行驶的对手比拼两圈，含射线车辆、检查点、倒计时、最佳圈幽灵车与结算画面"
+    },
+    "genre": "racing",
+    "dimension": "3d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "racing"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "rhythm",
+    "title": {
+      "en": "Rhythm",
+      "zh": "节奏音游"
+    },
+    "summary": {
+      "en": "Pulse Lanes, a four-lane rhythm game: charts in YAML on a music clock, timing judgements, combo, score and energy, and audio and video latency calibration",
+      "zh": "Pulse Lanes 四轨道节奏游戏：音乐时钟上的 YAML 谱面、判定、连击、分数与能量条，以及音画延迟校准"
+    },
+    "genre": "rhythm",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄、触屏或鼠标操作。"
+    },
+    "tags": [
+      "rhythm"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "roguelike2d",
+    "title": {
+      "en": "Roguelike",
+      "zh": "回合制肉鸽"
+    },
+    "summary": {
+      "en": "A turn-based roguelike: floors generated from a seed, bump-to-attack combat, weighted loot, stats with equipment and tonics, two abilities, permadeath and a run summary",
+      "zh": "回合制 Roguelike：按种子生成的楼层、撞击攻击战斗、加权掉落、带装备与药剂的属性、两个技能、永久死亡与本局总结"
+    },
+    "genre": "roguelike",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "roguelike"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "rpg2d",
+    "title": {
+      "en": "RPG",
+      "zh": "俯视角 RPG"
+    },
+    "summary": {
+      "en": "A top-down RPG: a town and a meadow, people with branching dialogue, an inventory with equipment, one quest, turn-based battles and three save slots",
+      "zh": "俯视角 RPG：小镇与草地、分支对话人物、带装备的物品栏、一个任务、回合制战斗与三个存档槽"
+    },
+    "genre": "rpg",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "rpg"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "rts2d",
+    "title": {
+      "en": "RTS",
+      "zh": "即时战略"
+    },
+    "summary": {
+      "en": "A 2D real-time strategy skirmish: gather crystals, build barracks, train three unit types and destroy a computer opponent's base, with fog of war, box selection and control groups",
+      "zh": "2D 即时战略遭遇战：采集水晶、建造兵营、训练三种单位并摧毁电脑基地，带战争迷雾、框选与编队"
+    },
+    "genre": "rts",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键鼠、手柄或触屏操作。"
+    },
+    "tags": [
+      "rts"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "shmup2d",
+    "title": {
+      "en": "Shooter",
+      "zh": "纵版射击"
+    },
+    "summary": {
+      "en": "A vertical scrolling shooter: enemy waves and a stage in YAML, bullet patterns, power-ups, bombs, a boss with phases, lives and a score",
+      "zh": "纵向卷轴射击游戏：YAML 敌机波次与关卡、弹幕样式、强化道具、炸弹、多阶段 Boss、残机与分数"
+    },
+    "genre": "shmup",
+    "dimension": "2d",
+    "orientation": "portrait",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键鼠、手柄或触屏操作。"
+    },
+    "tags": [
+      "shmup"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "towerdefense2d",
+    "title": {
+      "en": "Tower Defense",
+      "zh": "塔防游戏"
+    },
+    "summary": {
+      "en": "A 2D tower defense game: towers with upgrades beside a road enemies follow, waves defined in YAML, money and lives, with keyboard, gamepad and touch controls",
+      "zh": "2D 塔防游戏：在敌人行进道路旁建造可升级防御塔、YAML 波次、金钱与生命，支持键盘、手柄和触屏操作"
+    },
+    "genre": "tower-defense",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键盘、手柄或触屏操作。"
+    },
+    "tags": [
+      "tower-defense"
+    ]
+  },
+  {
+    "version": 1,
+    "id": "visualnovel",
+    "title": {
+      "en": "Visual Novel",
+      "zh": "视觉小说"
+    },
+    "summary": {
+      "en": "A short branching visual novel: two characters, drawn backgrounds, choices that change the ending, a backlog, auto and skip modes, save slots and two languages",
+      "zh": "分支短篇视觉小说：两名角色、代码绘制背景、影响结局的选项、对话记录、自动与快进模式、存档槽与双语支持"
+    },
+    "genre": "visual-novel",
+    "dimension": "2d",
+    "orientation": "landscape",
+    "players": {
+      "min": 1,
+      "max": 1,
+      "local": true
+    },
+    "inputs": [
+      "keyboard",
+      "gamepad",
+      "touch",
+      "mouse"
+    ],
+    "platforms": [
+      "desktop",
+      "web",
+      "mobile"
+    ],
+    "controls": {
+      "en": "Keyboard, gamepad, or touch controls.",
+      "zh": "支持键鼠、手柄或触屏操作。"
+    },
+    "tags": [
+      "visual-novel"
+    ]
+  }
+]

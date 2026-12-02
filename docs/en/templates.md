@@ -105,7 +105,7 @@ A template is added in one pull request of its own:
 1. Create the module: `template/<name>/go.mod` declaring `module github.com/nsgo-dev/game/template/<name>` with the `go` line of `template/go.mod`, and the project in `template/<name>/template/`. Its name is lower-case letters, digits and `-`, starting with a letter, and not `template`.
 2. Add `./template/<name>` to the `use` list of `go.work`.
 3. Copy the project into the `game` CLI package, from `internal/gamecli`: `cp -R ../../template/<name>/template _templates/projects/<name>`.
-4. Write the template's [`template.yaml`](#template-manifests), with `id: <name>` and a `summary.en` of one line saying what the game is, and add one entry to `projectTemplates` in `internal/gamecli/templates.go`: `newProjectTemplate("<name>", templateModuleRoot+"/<name>")`.
+4. Write the template's [`template.yaml`](#template-manifests), with `id: <name>` and a `summary.en` of one line saying what the game is, add one entry to `projectTemplates` in `internal/gamecli/templates.go`: `newProjectTemplate("<name>", templateModuleRoot+"/<name>")`, and run `bun run generate:showcase` so `website/src/content/showcase.templates.generated.ts` stays in sync.
 5. Add a row for the template to the table above, in `docs/en/templates.md` and `docs/zh/templates.md`, and a fragment under `changelog.d/`.
 
 The project in `template/<name>/template/` follows these rules, which the tests check where they can:
@@ -122,7 +122,7 @@ CI's `templates` job needs no edit for a new template: it lists `template/templa
 
 ## Template manifests
 
-Every template ships a `template.yaml` beside `game.yaml`, which describes it to the tools that offer it: `game new -list` prints its `summary`, `game new -list -json` prints the whole manifest, the editor Start Screen takes the card's title, summary and dimension from it, and the editor MCP tool `templates_list` returns it filtered by genre, dimension, orientation, input and player count. The format is read and written by `pkg/tooling/templatemeta` (`Parse`, `Validate`, `Encode`), and its JSON Schema is published at `https://nsgo.games/schemas/template.v1.json`.
+Every template ships a `template.yaml` beside `game.yaml`, which describes it to the tools that offer it: `game new -list` prints its `summary`, `game new -list -json` prints the whole manifest, the editor Start Screen takes each card's localized title, summary, dimension, genre, orientation and inputs from it (and provides filter chips for each), the website showcase entries in `website/src/content/showcase.templates.generated.ts` are generated from it by `bun run generate:showcase` (and checked in CI by `bun run check:showcase`), and the editor MCP tool `templates_list` returns it filtered by genre, dimension, orientation, input and player count. The format is read and written by `pkg/tooling/templatemeta` (`Parse`, `Validate`, `Encode`), and its JSON Schema is published at `https://nsgo.games/schemas/template.v1.json`.
 
 | Field | Meaning |
 | --- | --- |

@@ -3,8 +3,10 @@ version: 1
 id: coop2d
 title:
   en: Co-op Room
+  zh: 协作房间
 summary:
   en: 'The authoritative rules of a 2D co-op room: room codes and invite links, a fixed tick, rejoining within a grace period, teammate revival and solo respawn, with no network transport yet'
+  zh: 2D 协作房间的权威规则：房间码与邀请链接、固定 tick、宽限期内重连、队友救起与单人重生，尚无网络传输
 genre: co-op
 dimension: 2d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [co-op]

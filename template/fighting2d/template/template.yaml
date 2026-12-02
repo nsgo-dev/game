@@ -3,8 +3,10 @@ version: 1
 id: fighting2d
 title:
   en: Fighting Game
+  zh: 格斗游戏
 summary:
   en: 'A one-on-one 2D fighting game: two fighters with special moves from motion inputs, combos, guards, rounds and a timer, against the CPU or a second player'
+  zh: 一对一 2D 格斗游戏：两名角色、搓招必杀技、连段、防御、回合与计时，可对战电脑或本地双人
 genre: fighting
 dimension: 2d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [fighting]

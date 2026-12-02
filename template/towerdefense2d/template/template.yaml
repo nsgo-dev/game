@@ -3,8 +3,10 @@ version: 1
 id: towerdefense2d
 title:
   en: Tower Defense
+  zh: 塔防游戏
 summary:
   en: 'A 2D tower defense game: towers with upgrades beside a road enemies follow, waves defined in YAML, money and lives, with keyboard, gamepad and touch controls'
+  zh: 2D 塔防游戏：在敌人行进道路旁建造可升级防御塔、YAML 波次、金钱与生命，支持键盘、手柄和触屏操作
 genre: tower-defense
 dimension: 2d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [tower-defense]

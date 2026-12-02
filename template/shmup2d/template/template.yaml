@@ -3,8 +3,10 @@ version: 1
 id: shmup2d
 title:
   en: Shooter
+  zh: 纵版射击
 summary:
   en: 'A vertical scrolling shooter: enemy waves and a stage in YAML, bullet patterns, power-ups, bombs, a boss with phases, lives and a score'
+  zh: 纵向卷轴射击游戏：YAML 敌机波次与关卡、弹幕样式、强化道具、炸弹、多阶段 Boss、残机与分数
 genre: shmup
 dimension: 2d
 orientation: portrait
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键鼠、手柄或触屏操作。
 tags: [shmup]

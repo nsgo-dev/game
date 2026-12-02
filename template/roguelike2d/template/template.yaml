@@ -3,8 +3,10 @@ version: 1
 id: roguelike2d
 title:
   en: Roguelike
+  zh: 回合制肉鸽
 summary:
   en: 'A turn-based roguelike: floors generated from a seed, bump-to-attack combat, weighted loot, stats with equipment and tonics, two abilities, permadeath and a run summary'
+  zh: 回合制 Roguelike：按种子生成的楼层、撞击攻击战斗、加权掉落、带装备与药剂的属性、两个技能、永久死亡与本局总结
 genre: roguelike
 dimension: 2d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [roguelike]

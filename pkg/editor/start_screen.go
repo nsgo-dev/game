@@ -27,8 +27,12 @@ type ProjectTemplate struct {
 	Name string
 	// Title is the human-readable card title; derived from Name when empty.
 	Title string
+	// LocalizedTitle maps BCP-47 locale codes (such as "en" and "zh") to localized card titles from template.yaml; falls back to Title when absent.
+	LocalizedTitle map[string]string
 	// Summary is the one-line description shown on the template card.
 	Summary string
+	// LocalizedSummary maps BCP-47 locale codes (such as "en" and "zh") to localized one-line descriptions from template.yaml; falls back to Summary when absent.
+	LocalizedSummary map[string]string
 	// Cover is the URI of the template's gallery cover image, drawn over the card's swatch; empty leaves the swatch color.
 	Cover string
 	// Dimension classifies the template for Start Screen filter chips: "2d" or "3d" ("2d" when empty).
@@ -72,6 +76,43 @@ func (t ProjectTemplate) DisplayTitle() string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// DisplayTitleFor returns the localized title for lang from LocalizedTitle (trying exact tag, lowercase tag, primary subtag, then "en"), falling back to DisplayTitle.
+func (t ProjectTemplate) DisplayTitleFor(lang string) string {
+	if v := lookupLocalizedTemplateText(t.LocalizedTitle, lang); v != "" {
+		return v
+	}
+	return t.DisplayTitle()
+}
+
+// SummaryFor returns the localized summary for lang from LocalizedSummary (trying exact tag, lowercase tag, primary subtag, then "en"), falling back to Summary.
+func (t ProjectTemplate) SummaryFor(lang string) string {
+	if v := lookupLocalizedTemplateText(t.LocalizedSummary, lang); v != "" {
+		return v
+	}
+	return t.Summary
+}
+
+func lookupLocalizedTemplateText(values map[string]string, lang string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	if v := strings.TrimSpace(values[lang]); v != "" {
+		return v
+	}
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
+	if norm != "" {
+		if v := strings.TrimSpace(values[norm]); v != "" {
+			return v
+		}
+		if primary, _, ok := strings.Cut(norm, "-"); ok {
+			if v := strings.TrimSpace(values[primary]); v != "" {
+				return v
+			}
+		}
+	}
+	return strings.TrimSpace(values["en"])
 }
 
 // EffectiveDimension returns "3d" or "2d" for Start Screen template filtering: Dimension when it is one of them, otherwise "2d".
@@ -179,7 +220,10 @@ type startScreenState struct {
 	open               bool
 	hasEnteredEditor   bool
 	templates          []ProjectTemplate
-	filter             string // "all", "2d", "3d"
+	filter             string // dimension filter: "all", "2d", "3d"
+	genreFilter        string // "all" or a genre such as "puzzle", "co-op"
+	orientationFilter  string // "all", "landscape", "portrait", "any"
+	inputFilter        string // "all", "keyboard", "gamepad", "touch", "mouse"
 	selectedTemplate   string
 	idea               string
 	aiNotice           string
@@ -268,6 +312,15 @@ func (e *Editor) ensureStartScreenInit() {
 	e.startScreen.initialized = true
 	if e.startScreen.filter == "" {
 		e.startScreen.filter = "all"
+	}
+	if e.startScreen.genreFilter == "" {
+		e.startScreen.genreFilter = "all"
+	}
+	if e.startScreen.orientationFilter == "" {
+		e.startScreen.orientationFilter = "all"
+	}
+	if e.startScreen.inputFilter == "" {
+		e.startScreen.inputFilter = "all"
 	}
 	if e.startScreen.name == "" {
 		e.startScreen.name = "my-game"
@@ -394,28 +447,46 @@ func (e *Editor) residueTemplates() []templateresidue.Template {
 	return out
 }
 
-// FilteredProjectTemplates returns the templates matching the active Start Screen filter chip ("all", "2d", or "3d").
+// FilteredProjectTemplates returns the templates matching every active Start Screen filter (dimension, genre, orientation and input).
 func (e *Editor) FilteredProjectTemplates() []ProjectTemplate {
 	if e == nil {
 		return nil
 	}
 	e.startScreen.mu.Lock()
 	filter := e.startScreen.filter
+	genre := e.startScreen.genreFilter
+	orientation := e.startScreen.orientationFilter
+	input := e.startScreen.inputFilter
 	tmpls := slices.Clone(e.startScreen.templates)
 	e.startScreen.mu.Unlock()
-	if filter == "" || filter == "all" {
+	if (filter == "" || filter == "all") &&
+		(genre == "" || genre == "all") &&
+		(orientation == "" || orientation == "all") &&
+		(input == "" || input == "all") {
 		return tmpls
 	}
 	var out []ProjectTemplate
 	for _, t := range tmpls {
-		if t.EffectiveDimension() == filter {
-			out = append(out, t)
+		if filter != "" && filter != "all" && t.EffectiveDimension() != filter {
+			continue
 		}
+		if genre != "" && genre != "all" && !strings.EqualFold(strings.TrimSpace(t.Genre), genre) {
+			continue
+		}
+		if orientation != "" && orientation != "all" && !strings.EqualFold(strings.TrimSpace(t.Orientation), orientation) {
+			continue
+		}
+		if input != "" && input != "all" && !slices.ContainsFunc(t.Inputs, func(in string) bool {
+			return strings.EqualFold(strings.TrimSpace(in), input)
+		}) {
+			continue
+		}
+		out = append(out, t)
 	}
 	return out
 }
 
-// StartTemplateFilter returns the active Start Screen template filter ("all", "2d", or "3d").
+// StartTemplateFilter returns the active Start Screen dimension filter ("all", "2d", or "3d").
 func (e *Editor) StartTemplateFilter() string {
 	if e == nil {
 		return "all"
@@ -426,7 +497,7 @@ func (e *Editor) StartTemplateFilter() string {
 	return e.startScreen.filter
 }
 
-// SetStartTemplateFilter sets the Start Screen template filter ("all", "2d", or "3d").
+// SetStartTemplateFilter sets the Start Screen dimension filter ("all", "2d", or "3d").
 func (e *Editor) SetStartTemplateFilter(filter string) {
 	if e == nil {
 		return
@@ -443,6 +514,169 @@ func (e *Editor) SetStartTemplateFilter(filter string) {
 	if changed {
 		e.notify()
 	}
+}
+
+// StartTemplateGenreFilter returns the active Start Screen genre filter ("all" or a genre such as "puzzle").
+func (e *Editor) StartTemplateGenreFilter() string {
+	if e == nil {
+		return "all"
+	}
+	e.ensureStartScreenInit()
+	e.startScreen.mu.Lock()
+	defer e.startScreen.mu.Unlock()
+	return e.startScreen.genreFilter
+}
+
+// SetStartTemplateGenreFilter sets the Start Screen genre filter ("all" or empty resets the filter).
+func (e *Editor) SetStartTemplateGenreFilter(genre string) {
+	if e == nil {
+		return
+	}
+	e.ensureStartScreenInit()
+	g := strings.ToLower(strings.TrimSpace(genre))
+	if g == "" {
+		g = "all"
+	}
+	e.startScreen.mu.Lock()
+	changed := e.startScreen.genreFilter != g
+	e.startScreen.genreFilter = g
+	e.startScreen.mu.Unlock()
+	if changed {
+		e.notify()
+	}
+}
+
+// StartTemplateOrientationFilter returns the active Start Screen orientation filter ("all", "landscape", "portrait", or "any").
+func (e *Editor) StartTemplateOrientationFilter() string {
+	if e == nil {
+		return "all"
+	}
+	e.ensureStartScreenInit()
+	e.startScreen.mu.Lock()
+	defer e.startScreen.mu.Unlock()
+	return e.startScreen.orientationFilter
+}
+
+// SetStartTemplateOrientationFilter sets the Start Screen orientation filter ("all", "landscape", "portrait", or "any").
+func (e *Editor) SetStartTemplateOrientationFilter(orientation string) {
+	if e == nil {
+		return
+	}
+	e.ensureStartScreenInit()
+	o := strings.ToLower(strings.TrimSpace(orientation))
+	if o != "all" && o != "landscape" && o != "portrait" && o != "any" {
+		o = "all"
+	}
+	e.startScreen.mu.Lock()
+	changed := e.startScreen.orientationFilter != o
+	e.startScreen.orientationFilter = o
+	e.startScreen.mu.Unlock()
+	if changed {
+		e.notify()
+	}
+}
+
+// StartTemplateInputFilter returns the active Start Screen input filter ("all", "keyboard", "gamepad", "touch", or "mouse").
+func (e *Editor) StartTemplateInputFilter() string {
+	if e == nil {
+		return "all"
+	}
+	e.ensureStartScreenInit()
+	e.startScreen.mu.Lock()
+	defer e.startScreen.mu.Unlock()
+	return e.startScreen.inputFilter
+}
+
+// SetStartTemplateInputFilter sets the Start Screen input filter ("all", "keyboard", "gamepad", "touch", or "mouse").
+func (e *Editor) SetStartTemplateInputFilter(input string) {
+	if e == nil {
+		return
+	}
+	e.ensureStartScreenInit()
+	in := strings.ToLower(strings.TrimSpace(input))
+	if in != "all" && in != "keyboard" && in != "gamepad" && in != "touch" && in != "mouse" {
+		in = "all"
+	}
+	e.startScreen.mu.Lock()
+	changed := e.startScreen.inputFilter != in
+	e.startScreen.inputFilter = in
+	e.startScreen.mu.Unlock()
+	if changed {
+		e.notify()
+	}
+}
+
+// ResetStartTemplateFilters clears the Start Screen dimension, genre, orientation, and input filters back to "all".
+func (e *Editor) ResetStartTemplateFilters() {
+	if e == nil {
+		return
+	}
+	e.ensureStartScreenInit()
+	e.startScreen.mu.Lock()
+	changed := e.startScreen.filter != "all" ||
+		e.startScreen.genreFilter != "all" ||
+		e.startScreen.orientationFilter != "all" ||
+		e.startScreen.inputFilter != "all"
+	e.startScreen.filter = "all"
+	e.startScreen.genreFilter = "all"
+	e.startScreen.orientationFilter = "all"
+	e.startScreen.inputFilter = "all"
+	e.startScreen.mu.Unlock()
+	if changed {
+		e.notify()
+	}
+}
+
+func (e *Editor) availableTemplateGenres() []string {
+	tmpls := e.ProjectTemplates()
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range tmpls {
+		g := strings.ToLower(strings.TrimSpace(t.Genre))
+		if g == "" || seen[g] {
+			continue
+		}
+		seen[g] = true
+		out = append(out, g)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (e *Editor) availableTemplateOrientations() []string {
+	tmpls := e.ProjectTemplates()
+	seen := map[string]bool{}
+	for _, t := range tmpls {
+		if o := strings.ToLower(strings.TrimSpace(t.Orientation)); o != "" {
+			seen[o] = true
+		}
+	}
+	var out []string
+	for _, o := range []string{"landscape", "portrait", "any"} {
+		if seen[o] {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func (e *Editor) availableTemplateInputs() []string {
+	tmpls := e.ProjectTemplates()
+	seen := map[string]bool{}
+	for _, t := range tmpls {
+		for _, in := range t.Inputs {
+			if norm := strings.ToLower(strings.TrimSpace(in)); norm != "" {
+				seen[norm] = true
+			}
+		}
+	}
+	var out []string
+	for _, in := range []string{"keyboard", "gamepad", "touch", "mouse"} {
+		if seen[in] {
+			out = append(out, in)
+		}
+	}
+	return out
 }
 
 // SelectedProjectTemplate returns the currently selected template name on the Start Screen.

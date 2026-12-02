@@ -1,0 +1,3 @@
+### Added
+
+- `game/pkg/editor`, `website`: localized template titles and summaries in every template's `template.yaml` and on the editor Start Screen, Start Screen filter chips for genre, orientation and input (`SetStartTemplateGenreFilter`, `SetStartTemplateOrientationFilter`, `SetStartTemplateInputFilter`, `ResetStartTemplateFilters`), a golden test for `game new -list -json`, and a Bun showcase generator (`bun run generate:showcase` / `bun run check:showcase`) emitting `website/src/content/showcase.templates.generated.ts` from `template/**/template.yaml` with CI staleness enforcement (#1955).

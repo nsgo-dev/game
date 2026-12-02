@@ -8,7 +8,9 @@
     "preview": "vite preview",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "playground": "bun scripts/build-playground.ts"
+    "playground": "bun scripts/build-playground.ts",
+    "generate:showcase": "bun scripts/generate-showcase.ts",
+    "check:showcase": "bun scripts/generate-showcase.ts --check"
   },
   "dependencies": {
     "@tanstack/react-router": "1.170.46",

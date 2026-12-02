@@ -105,7 +105,7 @@ internal/gamecli/
 1. 创建模块：`template/<name>/go.mod` 声明 `module github.com/nsgo-dev/game/template/<name>`，`go` 行与 `template/go.mod` 相同，项目放在 `template/<name>/template/`。名称只能用小写字母、数字和 `-`，以字母开头，且不能是 `template`。
 2. 把 `./template/<name>` 加入 `go.work` 的 `use` 列表。
 3. 在 `internal/gamecli` 中把项目复制进 `game` 命令包：`cp -R ../../template/<name>/template _templates/projects/<name>`。
-4. 编写模板的 [`template.yaml`](#模板清单)，其中 `id: <name>`，`summary.en` 用一行英文说明这是什么游戏；再在 `internal/gamecli/templates.go` 的 `projectTemplates` 中加一条：`newProjectTemplate("<name>", templateModuleRoot+"/<name>")`。
+4. 编写模板的 [`template.yaml`](#模板清单)，其中 `id: <name>`，`summary.en` 用一行英文说明这是什么游戏；再在 `internal/gamecli/templates.go` 的 `projectTemplates` 中加一条：`newProjectTemplate("<name>", templateModuleRoot+"/<name>")`，并运行 `bun run generate:showcase` 保持 `website/src/content/showcase.templates.generated.ts` 同步。
 5. 在 `docs/en/templates.md` 和 `docs/zh/templates.md` 上面的表格中为模板各加一行，并在 `changelog.d/` 下加一个片段。
 
 `template/<name>/template/` 中的项目遵循以下规则，测试会尽可能检查它们：
@@ -122,7 +122,7 @@ internal/gamecli/
 
 ## 模板清单
 
-每个模板都在 `game.yaml` 旁边带有一份 `template.yaml`，向提供模板的工具描述它：`game new -list` 打印其中的 `summary`，`game new -list -json` 打印整份清单，编辑器开始界面从中取卡片的标题、简介和维度，编辑器 MCP 工具 `templates_list` 则按类型、维度、方向、输入方式和玩家数筛选后返回它。该格式由 `pkg/tooling/templatemeta`（`Parse`、`Validate`、`Encode`）读写，其 JSON Schema 发布在 `https://nsgo.games/schemas/template.v1.json`。
+每个模板都在 `game.yaml` 旁边带有一份 `template.yaml`，向提供模板的工具描述它：`game new -list` 打印其中的 `summary`，`game new -list -json` 打印整份清单，编辑器开始界面从中取卡片的本地化标题、简介、维度、类型、方向与输入方式（并提供对应的筛选标签），网站作品展示页的模板条目由 `bun run generate:showcase` 从它生成到 `website/src/content/showcase.templates.generated.ts`（CI 通过 `bun run check:showcase` 校验是否过期），编辑器 MCP 工具 `templates_list` 则按类型、维度、方向、输入方式和玩家数筛选后返回它。该格式由 `pkg/tooling/templatemeta`（`Parse`、`Validate`、`Encode`）读写，其 JSON Schema 发布在 `https://nsgo.games/schemas/template.v1.json`。
 
 | 字段 | 含义 |
 | --- | --- |

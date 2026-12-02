@@ -3,8 +3,10 @@ version: 1
 id: cards2d
 title:
   en: Card Game
+  zh: 纸牌游戏
 summary:
   en: 'A single-player 2D card game: drag and drop, a draw pile, a hand and a discard pile, rules in code and data in YAML, a seeded deal, saves, and a win and a loss played through by tests'
+  zh: 单人 2D 纸牌游戏：拖放操作、抽牌堆、手牌与弃牌堆、规则在代码与数据在 YAML 中、编号发牌、存档以及胜负通关测试
 genre: card
 dimension: 2d
 orientation: landscape
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄、触屏或鼠标操作。
 tags: [card]

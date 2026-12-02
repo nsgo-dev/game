@@ -3,8 +3,10 @@ version: 1
 id: racing3d
 title:
   en: Racing
+  zh: 3D 赛车
 summary:
   en: 'A 3D racer: two laps against racing-line rivals with raycast cars, checkpoints, a countdown, a best-lap ghost and a results screen'
+  zh: 3D 赛车游戏：与沿赛车线行驶的对手比拼两圈，含射线车辆、检查点、倒计时、最佳圈幽灵车与结算画面
 genre: racing
 dimension: 3d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [racing]

@@ -202,6 +202,19 @@ func TestNewListJSON(t *testing.T) {
 	if first["id"] != "starter" || first["dimension"] != "2d" || first["players"].(map[string]any)["min"] != float64(1) {
 		t.Errorf("first manifest = %v, want starter's with lower-case JSON keys", first)
 	}
+	goldenPath := filepath.Join("testdata", "new_list.golden.json")
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(goldenPath, stdout.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantGolden, err := os.ReadFile(goldenPath)
+	if err != nil {
+		t.Fatalf("read golden %s: %v", goldenPath, err)
+	}
+	if !bytes.Equal(stdout.Bytes(), wantGolden) {
+		t.Errorf("game new -list -json differs from %s; rerun with UPDATE_GOLDEN=1 after intentional manifest changes", goldenPath)
+	}
 	if code := run([]string{"new", "-json", "mygame"}, a); code != 2 || !strings.Contains(stderr.String(), "-json takes -list") {
 		t.Errorf("game new -json mygame: exit %d, stderr %q", code, stderr)
 	}

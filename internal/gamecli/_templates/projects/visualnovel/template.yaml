@@ -3,8 +3,10 @@ version: 1
 id: visualnovel
 title:
   en: Visual Novel
+  zh: 视觉小说
 summary:
   en: 'A short branching visual novel: two characters, drawn backgrounds, choices that change the ending, a backlog, auto and skip modes, save slots and two languages'
+  zh: 分支短篇视觉小说：两名角色、代码绘制背景、影响结局的选项、对话记录、自动与快进模式、存档槽与双语支持
 genre: visual-novel
 dimension: 2d
 orientation: landscape
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键鼠、手柄或触屏操作。
 tags: [visual-novel]

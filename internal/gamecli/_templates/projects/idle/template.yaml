@@ -3,8 +3,10 @@ version: 1
 id: idle
 title:
   en: Idle Game
+  zh: 放置游戏
 summary:
   en: 'An idle game: generators, upgrades, large numbers, offline progress on return and prestige, with a win and a loss'
+  zh: 放置与增量游戏：生产器、升级、大数、返回时结算离线进度和转生，有胜有负
 genre: idle
 dimension: 2d
 orientation: portrait
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄、触屏或鼠标操作。
 tags: [idle]

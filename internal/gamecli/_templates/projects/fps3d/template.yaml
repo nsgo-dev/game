@@ -3,8 +3,10 @@ version: 1
 id: fps3d
 title:
   en: First-person Shooter
+  zh: 第一人称射击
 summary:
   en: 'A first-person shooter arena in 3D: hitscan and projectile weapons, enemies that patrol, hunt and shoot, health and ammo pickups and three waves to clear'
+  zh: 3D 第一人称射击竞技场：即时命中与弹体武器、巡逻搜寻并射击的敌人、生命与弹药拾取物以及三波敌人
 genre: fps
 dimension: 3d
 orientation: landscape
@@ -12,8 +14,9 @@ players:
   min: 1
   max: 1
   local: true
-inputs: [keyboard, gamepad, touch]
+inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键鼠、手柄或触屏操作。
 tags: [fps]

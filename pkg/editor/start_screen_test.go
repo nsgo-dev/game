@@ -723,3 +723,114 @@ func TestStartScreenTemplateCardDrawsDeclaredCoverOnly(t *testing.T) {
 		t.Fatal("template without a Cover rendered a cover image")
 	}
 }
+
+func TestStartScreenFacetFiltersAndLocalizedTitles(t *testing.T) {
+	ed, err := editor.NewDemo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetLanguage(editor.LanguageEnglish); err != nil {
+		t.Fatal(err)
+	}
+	// Intentionally name a 2D template with "3d" in its name and a 3D template without "3d" to verify Dimension drives classification instead of text heuristics.
+	ed.SetProjectTemplates([]editor.ProjectTemplate{
+		{
+			Name:             "block3d-flat",
+			Title:            "Block Grid",
+			LocalizedTitle:   map[string]string{"en": "Block Grid", "zh": "方块网格"},
+			Summary:          "A flat 2D puzzle with 3d in the name",
+			LocalizedSummary: map[string]string{"en": "A flat 2D puzzle with 3d in the name", "zh": "名字含 3d 的平面 2D 解谜"},
+			Dimension:        "2d",
+			Genre:            "puzzle",
+			Orientation:      "portrait",
+			Inputs:           []string{"keyboard", "touch", "mouse"},
+			Default:          true,
+		},
+		{
+			Name:             "marble",
+			Title:            "Marble Track",
+			LocalizedTitle:   map[string]string{"en": "Marble Track", "zh": "弹珠赛道"},
+			Summary:          "A 3D circuit racer",
+			LocalizedSummary: map[string]string{"en": "A 3D circuit racer", "zh": "3D 赛道竞速"},
+			Dimension:        "3d",
+			Genre:            "racing",
+			Orientation:      "landscape",
+			Inputs:           []string{"keyboard", "gamepad"},
+		},
+		{
+			Name:             "coop-room",
+			Title:            "Co-op Room",
+			LocalizedTitle:   map[string]string{"en": "Co-op Room", "zh": "协作房间"},
+			Summary:          "Shared 2D co-op lobby",
+			LocalizedSummary: map[string]string{"en": "Shared 2D co-op lobby", "zh": "共享 2D 协作房间"},
+			Dimension:        "2d",
+			Genre:            "co-op",
+			Orientation:      "landscape",
+			Inputs:           []string{"keyboard", "gamepad", "touch"},
+		},
+	})
+	ed.SetStartScreenOpen(true)
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1280, 900))
+
+	// Dimension uses the manifest's Dimension field, never a "3d" substring heuristic.
+	app.Press("id:start-filter-3d")
+	if app.Exists("id:start-template-block3d-flat") || !app.Exists("id:start-template-marble") || app.Exists("id:start-template-coop-room") {
+		t.Fatal("3D filter did not classify strictly from ProjectTemplate.Dimension")
+	}
+	app.Press("id:start-filter-all")
+
+	// Filter by genre chip.
+	app.Press("id:start-filter-genre-puzzle")
+	if ed.StartTemplateGenreFilter() != "puzzle" {
+		t.Fatalf("StartTemplateGenreFilter = %q, want puzzle", ed.StartTemplateGenreFilter())
+	}
+	if !app.Exists("id:start-template-block3d-flat") || app.Exists("id:start-template-marble") || app.Exists("id:start-template-coop-room") {
+		t.Fatal("genre filter did not isolate puzzle template")
+	}
+	// Clicking the active genre chip again toggles it back to all.
+	app.Press("id:start-filter-genre-puzzle")
+	if ed.StartTemplateGenreFilter() != "all" || !app.Exists("id:start-template-marble") {
+		t.Fatalf("toggling active genre chip failed: filter=%q", ed.StartTemplateGenreFilter())
+	}
+
+	// Filter by orientation + input together.
+	app.Press("id:start-filter-orientation-landscape")
+	app.Press("id:start-filter-input-touch")
+	if app.Exists("id:start-template-block3d-flat") || app.Exists("id:start-template-marble") || !app.Exists("id:start-template-coop-room") {
+		t.Fatal("combined orientation=landscape + input=touch did not isolate coop-room")
+	}
+
+	// Combining with 3D yields empty state; Show all resets every filter.
+	app.Press("id:start-filter-3d")
+	if !app.Exists("id:start-templates-empty") {
+		t.Fatal("expected empty template state when no template matches combined filters")
+	}
+	app.Press("id:start-templates-show-all")
+	if ed.StartTemplateFilter() != "all" || ed.StartTemplateGenreFilter() != "all" || ed.StartTemplateOrientationFilter() != "all" || ed.StartTemplateInputFilter() != "all" {
+		t.Fatalf("Show all did not reset all filters: dim=%q genre=%q orient=%q input=%q",
+			ed.StartTemplateFilter(), ed.StartTemplateGenreFilter(), ed.StartTemplateOrientationFilter(), ed.StartTemplateInputFilter())
+	}
+	if !app.Exists("id:start-template-block3d-flat") || !app.Exists("id:start-template-marble") || !app.Exists("id:start-template-coop-room") {
+		t.Fatal("Show all did not restore all templates")
+	}
+
+	// Localized title and summary switch with the editor language.
+	if got := app.Find("id:start-template-title-block3d-flat").Text; got != "Block Grid" {
+		t.Fatalf("EN template title = %q, want Block Grid", got)
+	}
+	app.Post(func() {
+		if err := ed.SetLanguage(editor.LanguageChinese); err != nil {
+			t.Error(err)
+		}
+	})
+	app.Settle()
+	if got := app.Find("id:start-template-title-block3d-flat").Text; got != "方块网格" {
+		t.Fatalf("ZH template title = %q, want 方块网格", got)
+	}
+	if got := app.Find("id:start-template-summary-block3d-flat").Text; got != "名字含 3d 的平面 2D 解谜" {
+		t.Fatalf("ZH template summary = %q, want 名字含 3d 的平面 2D 解谜", got)
+	}
+}

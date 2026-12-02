@@ -3,8 +3,10 @@ version: 1
 id: action3d
 title:
   en: Third-person Action
+  zh: 第三人称动作
 summary:
   en: 'A third-person 3D action adventure: an orbit camera, run, jump and attack animations on a state machine, melee enemies, and a key that opens the gate to the goal'
+  zh: 第三人称 3D 动作冒险：环绕相机、状态机混合的奔跑跳跃与攻击动画、近战敌人，以及打开通往目标大门的钥匙
 genre: action
 dimension: 3d
 orientation: landscape
@@ -16,4 +18,5 @@ inputs: [keyboard, gamepad, touch]
 platforms: [desktop, web, mobile]
 controls:
   en: Keyboard, gamepad, or touch controls.
+  zh: 支持键盘、手柄或触屏操作。
 tags: [action]

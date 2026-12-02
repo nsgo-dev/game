@@ -689,15 +689,15 @@ func startIdeaSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) 
 
 func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 	p := ed.Palette(cx)
-	filterChip := func(id, label string) core.Node {
+	chipButton := func(testID, label string, active func() bool, onPress func()) core.Node {
 		return ui.Button{
-			TestID:  "start-filter-" + id,
+			TestID:  testID,
 			Text:    label,
 			Variant: ui.ButtonGhost,
 			Size:    ui.SizeSmall,
 			Color: func() core.Color {
 				_ = rev.Get()
-				if ed.StartTemplateFilter() == id {
+				if active() {
 					return p.Accent.Fill
 				}
 				return p.Raised
@@ -708,16 +708,51 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 				Color:      p.TextPrimary,
 			},
 			Style: core.Style{
-				Height:       core.Pt(28),
+				Height:       core.Pt(26),
 				CornerRadius: 6,
-				Padding:      core.Symmetric(0, 12),
+				Padding:      core.Symmetric(0, 10),
 				BorderWidth:  1,
 				BorderColor:  p.LineRaised,
 			},
-			OnPress: func() {
-				ed.SetStartTemplateFilter(id)
-			},
+			OnPress: onPress,
 		}
+	}
+	filterChip := func(id, label string) core.Node {
+		return chipButton(
+			"start-filter-"+id,
+			label,
+			func() bool { return ed.StartTemplateFilter() == id },
+			func() { ed.SetStartTemplateFilter(id) },
+		)
+	}
+	filterGroupRow := func(testID, heading string, chips []core.Node) core.Node {
+		return core.View{
+			TestID: testID,
+			Style: core.Style{
+				Direction:  core.Row,
+				Wrap:       core.Wrap,
+				AlignItems: core.AlignCenter,
+				Gap:        6,
+			},
+			Children: append([]core.Node{
+				core.Text{
+					Content: heading,
+					Style: core.Style{
+						FontSize:   11.5,
+						FontWeight: 500,
+						Color:      p.TextMuted,
+						MinWidth:   core.Pt(68),
+					},
+				},
+			}, chips...),
+		}
+	}
+	filterOptionLabel := func(prefix, value string) string {
+		key := prefix + "." + value
+		if ed.Catalog().Has(ed.ResolvedLanguage(), key) {
+			return ed.T(key)
+		}
+		return value
 	}
 
 	return core.View{
@@ -764,6 +799,97 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 			},
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				_ = rev.Get()
+				genres := ed.availableTemplateGenres()
+				orientations := ed.availableTemplateOrientations()
+				inputs := ed.availableTemplateInputs()
+				if len(genres) == 0 && len(orientations) == 0 && len(inputs) == 0 {
+					return core.View{}
+				}
+				var rows []core.Node
+				if len(genres) > 0 {
+					chips := make([]core.Node, 0, len(genres)+1)
+					chips = append(chips, chipButton(
+						"start-filter-genre-all",
+						ed.T("startScreen.filterAll"),
+						func() bool { return ed.StartTemplateGenreFilter() == "all" },
+						func() { ed.SetStartTemplateGenreFilter("all") },
+					))
+					for _, g := range genres {
+						genre := g
+						chips = append(chips, chipButton(
+							"start-filter-genre-"+genre,
+							filterOptionLabel("startScreen.filterGenre", genre),
+							func() bool { return ed.StartTemplateGenreFilter() == genre },
+							func() {
+								if ed.StartTemplateGenreFilter() == genre {
+									ed.SetStartTemplateGenreFilter("all")
+								} else {
+									ed.SetStartTemplateGenreFilter(genre)
+								}
+							},
+						))
+					}
+					rows = append(rows, filterGroupRow("start-filter-genres", ed.T("startScreen.filterGenre"), chips))
+				}
+				if len(orientations) > 0 {
+					chips := make([]core.Node, 0, len(orientations)+1)
+					chips = append(chips, chipButton(
+						"start-filter-orientation-all",
+						ed.T("startScreen.filterAll"),
+						func() bool { return ed.StartTemplateOrientationFilter() == "all" },
+						func() { ed.SetStartTemplateOrientationFilter("all") },
+					))
+					for _, o := range orientations {
+						orient := o
+						chips = append(chips, chipButton(
+							"start-filter-orientation-"+orient,
+							filterOptionLabel("startScreen.filterOrientation", orient),
+							func() bool { return ed.StartTemplateOrientationFilter() == orient },
+							func() {
+								if ed.StartTemplateOrientationFilter() == orient {
+									ed.SetStartTemplateOrientationFilter("all")
+								} else {
+									ed.SetStartTemplateOrientationFilter(orient)
+								}
+							},
+						))
+					}
+					rows = append(rows, filterGroupRow("start-filter-orientations", ed.T("startScreen.filterOrientation"), chips))
+				}
+				if len(inputs) > 0 {
+					chips := make([]core.Node, 0, len(inputs)+1)
+					chips = append(chips, chipButton(
+						"start-filter-input-all",
+						ed.T("startScreen.filterAll"),
+						func() bool { return ed.StartTemplateInputFilter() == "all" },
+						func() { ed.SetStartTemplateInputFilter("all") },
+					))
+					for _, in := range inputs {
+						input := in
+						chips = append(chips, chipButton(
+							"start-filter-input-"+input,
+							filterOptionLabel("startScreen.filterInput", input),
+							func() bool { return ed.StartTemplateInputFilter() == input },
+							func() {
+								if ed.StartTemplateInputFilter() == input {
+									ed.SetStartTemplateInputFilter("all")
+								} else {
+									ed.SetStartTemplateInputFilter(input)
+								}
+							},
+						))
+					}
+					rows = append(rows, filterGroupRow("start-filter-inputs", ed.T("startScreen.filterInput"), chips))
+				}
+				return core.View{
+					TestID:   "start-filter-facets",
+					Style:    core.Style{Gap: 8},
+					Children: rows,
+				}
+			}),
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				_ = rev.Get()
+				lang := ed.ResolvedLanguage()
 				tmpls := ed.FilteredProjectTemplates()
 				selected := ed.SelectedProjectTemplate()
 				if len(tmpls) == 0 {
@@ -803,7 +929,7 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 									Padding:      core.Symmetric(0, 10),
 								},
 								OnPress: func() {
-									ed.SetStartTemplateFilter("all")
+									ed.ResetStartTemplateFilters()
 								},
 							},
 						},
@@ -813,6 +939,8 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 				cards := make([]core.Node, 0, len(tmpls))
 				for _, t := range tmpls {
 					tmpl := t
+					title := tmpl.DisplayTitleFor(lang)
+					summary := tmpl.SummaryFor(lang)
 					isSelected := tmpl.Name == selected
 					borderColor := p.LineRaised
 					borderWidth := core.Points(1)
@@ -823,7 +951,7 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 					cards = append(cards, core.View{
 						TestID: "start-template-" + tmpl.Name,
 						Role:   core.RoleButton,
-						Label:  ed.T("startScreen.selectTemplateLabel", l10n.Param("title", tmpl.DisplayTitle())),
+						Label:  ed.T("startScreen.selectTemplateLabel", l10n.Param("title", title)),
 						Style: core.Style{
 							Width:        core.Pt(220),
 							Background:   p.Raised,
@@ -874,7 +1002,8 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 								},
 								Children: []core.Node{
 									core.Text{
-										Content: tmpl.DisplayTitle(),
+										TestID:  "start-template-title-" + tmpl.Name,
+										Content: title,
 										Style: core.Style{
 											FontSize:   13,
 											FontWeight: 600,
@@ -882,7 +1011,8 @@ func startTemplatesSectionView(cx *core.Scope, ed *Editor, rev *core.Signal[uint
 										},
 									},
 									core.Text{
-										Content: tmpl.Summary,
+										TestID:  "start-template-summary-" + tmpl.Name,
+										Content: summary,
 										Style: core.Style{
 											FontSize: 12,
 											Color:    p.TextMuted,
@@ -1168,10 +1298,11 @@ func startCreateFormView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 								TestID: "start-picked-template",
 								ContentFunc: func() string {
 									_ = rev.Get()
+									lang := ed.ResolvedLanguage()
 									sel := ed.SelectedProjectTemplate()
 									for _, t := range ed.ProjectTemplates() {
 										if t.Name == sel {
-											return ed.T("startScreen.pickedTemplate", l10n.Param("title", t.DisplayTitle()))
+											return ed.T("startScreen.pickedTemplate", l10n.Param("title", t.DisplayTitleFor(lang)))
 										}
 									}
 									if sel == "" {
