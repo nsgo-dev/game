@@ -2484,7 +2484,7 @@ func (r *Renderer) CaptureFrame(desc gpu.RenderPassDesc, width, height int, opts
 	}
 
 	preserve := false
-	hasTransparent := len(r.plan.Transparent) > 0
+	hasTransparent := len(r.plan.Transparent) > 0 || r.hasTransparentFoliage()
 	if r.HasSky() {
 		runPass("sky", "sky", preserve, true, r.DrawSky)
 		preserve = true

@@ -292,6 +292,7 @@ func (r *Renderer) recordSceneWithFogVolumes(target render3d.ShadowPassTarget, d
 	volSlot := 0
 	maxSlots := r.fogVols.activeCount()
 	trans := r.plan.Transparent
+	foliageDrawn := false
 	for i := 0; i < len(trans); {
 		if trans[i].PipelineID == fogVolumePipelineID {
 			j := i
@@ -320,9 +321,20 @@ func (r *Renderer) recordSceneWithFogVolumes(target render3d.ShadowPassTarget, d
 		moreAfter := j < len(trans)
 		if pass := target.BeginRenderPass(makeDesc("transparent", preserve, true, moreAfter)); pass != nil {
 			r.drawList(pass, trans[i:j])
+			if !moreAfter && !foliageDrawn && r.hasTransparentFoliage() {
+				r.drawFoliage(pass, true)
+				foliageDrawn = true
+			}
 			pass.End()
 			preserve = true
 		}
 		i = j
+	}
+	if !foliageDrawn && r.hasTransparentFoliage() {
+		if pass := target.BeginRenderPass(makeDesc("transparent", preserve, true, false)); pass != nil {
+			r.drawFoliage(pass, true)
+			pass.End()
+			preserve = true
+		}
 	}
 }
