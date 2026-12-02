@@ -327,7 +327,6 @@ func (m Manifest) Validate() error {
 		return loaderr.Errorf("packs", "list at least one level pack", "progression: manifest has no packs")
 	}
 	ids := make(map[string]bool)
-	packLevelOwner := make(map[string]string)
 	for pi, p := range m.Packs {
 		ppath := fmt.Sprintf("packs[%d]", pi)
 		if p.ID == "" || strings.TrimSpace(p.ID) != p.ID {
@@ -360,7 +359,6 @@ func (m Manifest) Validate() error {
 				return loaderr.Errorf(lpath+".id", "give each pack and level a unique id", "progression: duplicate id %q", l.ID)
 			}
 			ids[l.ID] = true
-			packLevelOwner[l.ID] = p.ID
 			if err := validateNameMap(l.Name, lpath+".name"); err != nil {
 				return err
 			}
@@ -438,7 +436,6 @@ func (m Manifest) Validate() error {
 			}
 		}
 	}
-	_ = packLevelOwner
 	return nil
 }
 

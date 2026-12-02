@@ -174,6 +174,9 @@ func (p *Progress) UnmarshalJSON(data []byte) error {
 	if err := dec.Decode(&extra); err != io.EOF {
 		return errors.New("progression: unexpected trailing JSON data in progress")
 	}
+	if wire.Version != ProgressVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version to %d", ProgressVersion), "progression: unsupported progress version %d", wire.Version)
+	}
 	next := Progress{
 		Version:  wire.Version,
 		Levels:   wire.Levels,
@@ -248,6 +251,9 @@ func (p *Progress) recordInternal(m *Manifest, levelID string, res Result) bool 
 		next := BestResult{Stars: stars}
 		if res.Value != nil {
 			v := *res.Value
+			if v == 0 {
+				v = 0
+			}
 			next.Value = &v
 			if direction == LowerIsBetter || hasLevel {
 				next.Direction = direction
@@ -266,6 +272,9 @@ func (p *Progress) recordInternal(m *Manifest, levelID string, res Result) bool 
 	if res.Value != nil {
 		if next.Value == nil || betterMetric(*res.Value, *next.Value, direction) {
 			v := *res.Value
+			if v == 0 {
+				v = 0
+			}
 			next.Value = &v
 			improved = true
 		}

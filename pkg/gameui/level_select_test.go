@@ -165,6 +165,47 @@ packs:
 	if len(activated) != 2 || activated[1] != "l1" {
 		t.Fatalf("tapping done tile activated = %v, want [l2 l1]", activated)
 	}
+
+	// Pre-set Selected must not be clobbered when tapping/selecting a locked tile.
+	ls.Selected = 1
+	ls.Refresh()
+	if ls.Select(2) {
+		t.Fatal("Select on locked tile should return false")
+	}
+	root.OnPointerDown(tapLocked)
+	root.OnPointerUp(tapLocked)
+	if ls.Selected != 1 {
+		t.Fatalf("tapping locked tile clobbered Selected = %d, want 1", ls.Selected)
+	}
+
+	// Keyboard focus + activation navigates to locked tiles without firing OnSelect, and fires on unlocked tiles.
+	ls.JumpToCurrent()
+	root.SetFocus(ls.ScrollList())
+	root.OnKeyDown(core.KeyEvent{Key: "ArrowRight"})
+	root.OnKeyDown(core.KeyEvent{Key: "Enter"})
+	if len(activated) != 2 {
+		t.Fatalf("keyboard Enter on locked tile triggered OnSelect: %v", activated)
+	}
+	root.OnKeyDown(core.KeyEvent{Key: "ArrowLeft"})
+	root.OnKeyDown(core.KeyEvent{Key: "Enter"})
+	if len(activated) != 3 || activated[2] != "l2" {
+		t.Fatalf("keyboard Enter on current tile activated = %v, want [l2 l1 l2]", activated)
+	}
+
+	// Empty pack / nil callback safety.
+	if ls.SetPack(m, "missing-pack", p, progression.UnlockContext{}, "en") {
+		t.Fatal("SetPack(missing-pack) should return false")
+	}
+	ls.OnSelect = nil
+	ls.Select(0)
+	ls.SetItems(nil)
+	root.Layout(core.Bounds{Size: core.Size{Width: core.Points(460), Height: core.Points(200)}})
+	if ls.JumpToCurrent() {
+		t.Fatal("JumpToCurrent on empty LevelSelect should return false")
+	}
+	if ls.Selected != -1 {
+		t.Fatalf("Selected after clearing Items = %d, want -1", ls.Selected)
+	}
 }
 
 func TestLevelSelectScreenshot(t *testing.T) {

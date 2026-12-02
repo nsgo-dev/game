@@ -319,3 +319,77 @@ func TestManifestValidationRefusesErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestThresholdAndValidationEdgeCases(t *testing.T) {
+	// Equal and negative thresholds are valid in both directions.
+	equalHigher := progression.StarThresholds{
+		Metric:    "delta",
+		Direction: progression.HigherIsBetter,
+		One:       progression.Metric(-10),
+		Two:       0,
+		Three:     0,
+	}
+	if got := equalHigher.Evaluate(-11); got != 0 {
+		t.Fatalf("equalHigher(-11) = %d, want 0", got)
+	}
+	if got := equalHigher.Evaluate(-10); got != 1 {
+		t.Fatalf("equalHigher(-10) = %d, want 1", got)
+	}
+	if got := equalHigher.Evaluate(0); got != 3 {
+		t.Fatalf("equalHigher(0) = %d, want 3", got)
+	}
+	if got := equalHigher.Evaluate(math.Inf(1)); got != 3 {
+		t.Fatalf("equalHigher(+Inf) = %d, want 3", got)
+	}
+	if got := equalHigher.Evaluate(math.Inf(-1)); got != 0 {
+		t.Fatalf("equalHigher(-Inf) = %d, want 0", got)
+	}
+
+	equalLower := progression.StarThresholds{
+		Metric:    "time",
+		Direction: progression.LowerIsBetter,
+		One:       progression.Metric(10),
+		Two:       10,
+		Three:     10,
+	}
+	if got := equalLower.Evaluate(10); got != 3 {
+		t.Fatalf("equalLower(10) = %d, want 3", got)
+	}
+	if got := equalLower.Evaluate(10.1); got != 0 {
+		t.Fatalf("equalLower(10.1) = %d, want 0", got)
+	}
+	if got := equalLower.Evaluate(math.Inf(-1)); got != 3 {
+		t.Fatalf("equalLower(-Inf) = %d, want 3", got)
+	}
+	if got := equalLower.Evaluate(math.Inf(1)); got != 0 {
+		t.Fatalf("equalLower(+Inf) = %d, want 0", got)
+	}
+
+	for name, tc := range map[string]struct {
+		src   string
+		field string
+	}{
+		"multi-hop cycle": {
+			src:   "version: 1\npacks:\n  - id: p1\n    unlock:\n      after: [l2]\n    levels:\n      - id: l1\n  - id: p2\n    unlock:\n      after: [p1]\n    levels:\n      - id: l2\n",
+			field: "packs",
+		},
+		"duplicate after entry": {
+			src:   "version: 1\npacks:\n  - id: p1\n    levels:\n      - id: l1\n      - id: l2\n        unlock:\n          after: [l1, l1]\n",
+			field: "packs[0].levels[1].unlock.after[1]",
+		},
+		"duplicate pack ids": {
+			src:   "version: 1\npacks:\n  - id: p1\n    levels:\n      - id: l1\n  - id: p1\n    levels:\n      - id: l2\n",
+			field: "packs[1].id",
+		},
+		"non-finite threshold": {
+			src:   "version: 1\npacks:\n  - id: p1\n    levels:\n      - id: l1\n        stars:\n          metric: score\n          two: .nan\n          three: 100\n",
+			field: "packs[0].levels[0].stars.two",
+		},
+	} {
+		_, err := progression.ParseManifest([]byte(tc.src))
+		le, ok := loaderr.As(err)
+		if !ok || le.Field != tc.field {
+			t.Errorf("%s: err = %v, want *loaderr.Error for field %q", name, err, tc.field)
+		}
+	}
+}

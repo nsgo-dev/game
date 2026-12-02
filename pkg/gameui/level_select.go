@@ -181,10 +181,9 @@ type LevelSelect struct {
 	Transform      Transform
 	OnContextMenu  func(core.Point)
 
-	bounds       core.Bounds
-	list         *ScrollList
-	lastSelected int
-	hasSelected  bool
+	bounds      core.Bounds
+	list        *ScrollList
+	hasSelected bool
 }
 
 // Bounds returns the widget's laid-out rectangle.
@@ -221,6 +220,10 @@ func (l *LevelSelect) ScrollList() *ScrollList {
 // SetItems replaces the displayed level items and refreshes the virtualized list.
 func (l *LevelSelect) SetItems(items []LevelSelectItem) {
 	l.Items = append([]LevelSelectItem(nil), items...)
+	if l.Selected >= len(l.Items) {
+		l.Selected = -1
+		l.hasSelected = false
+	}
 	l.syncListConfig()
 	l.ensureList().Refresh()
 }
@@ -305,7 +308,6 @@ func (l *LevelSelect) PoolCount() int { return l.ensureList().PoolCount() }
 
 func (l *LevelSelect) ensureList() *ScrollList {
 	if l.list == nil {
-		l.lastSelected = -1
 		l.list = &ScrollList{
 			Selected: -1,
 		}
@@ -396,11 +398,9 @@ func (l *LevelSelect) syncListConfig() {
 		}
 		item := l.Items[index]
 		if item.State == LevelLocked {
-			sl.Selected = l.lastSelected
-			l.Selected = l.lastSelected
+			sl.Selected = l.Selected
 			return
 		}
-		l.lastSelected = index
 		l.Selected = index
 		l.hasSelected = true
 		sl.Refresh()

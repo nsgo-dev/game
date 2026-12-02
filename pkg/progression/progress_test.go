@@ -3,8 +3,10 @@ package progression_test
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/progression"
 	"github.com/nsgo-dev/game/pkg/save"
@@ -294,5 +296,93 @@ func TestSaveAndLoadProgressThroughSaveStore(t *testing.T) {
 	var bad progression.Progress
 	if err := json.Unmarshal([]byte(`{"version":1,"unknown":123}`), &bad); err == nil {
 		t.Fatal("UnmarshalJSON accepted unknown field")
+	}
+}
+
+func TestProgressEdgeCasesAndAssociativity(t *testing.T) {
+	m, err := progression.ParseManifest([]byte(`version: 1
+packs:
+  - id: p1
+    unlock:
+      from: "2026-12-01T00:00:00Z"
+    levels:
+      - id: l1
+        stars: {metric: moves, direction: lower, two: 5, three: 3}
+      - id: l2
+        stars: {metric: score, direction: higher, two: 100, three: 200}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := progression.NewProgress(m)
+	// Reject invalid IDs, non-finite metrics, and empty zero-star attempts.
+	for _, tc := range []struct {
+		id  string
+		res progression.Result
+	}{
+		{"", progression.Result{Stars: 1}},
+		{" l1 ", progression.Result{Stars: 1}},
+		{"l1", progression.Result{Value: progression.Metric(math.NaN())}},
+		{"l1", progression.Result{Value: progression.Metric(math.Inf(1))}},
+		{"l1", progression.Result{Value: progression.Metric(math.Inf(-1))}},
+		{"l1", progression.Result{Stars: 0}},
+	} {
+		if p.Record(tc.id, tc.res) {
+			t.Errorf("Record(%q, %+v) unexpectedly succeeded", tc.id, tc.res)
+		}
+	}
+
+	// Non-UTC UnlockContext.Now instant comparison against UTC from timestamp.
+	jst := time.FixedZone("JST", 9*3600)
+	beforeUTC := time.Date(2026, 12, 1, 8, 59, 59, 0, jst) // 2026-11-30T23:59:59Z
+	exactUTC := time.Date(2026, 12, 1, 9, 0, 0, 0, jst)    // 2026-12-01T00:00:00Z
+	if p.Unlocked("p1", progression.UnlockContext{Now: beforeUTC}) {
+		t.Fatal("p1 should remain locked 1s before UTC release in JST")
+	}
+	if !p.Unlocked("p1", progression.UnlockContext{Now: exactUTC}) {
+		t.Fatal("p1 should unlock at exact UTC instant in JST")
+	}
+
+	// 3-way Merge associativity.
+	a := progression.NewProgress(m)
+	a.Record("l1", progression.Result{Value: progression.Metric(6)})
+	a.Record("l2", progression.Result{Value: progression.Metric(120)})
+	b := progression.NewProgress(m)
+	b.Record("l1", progression.Result{Value: progression.Metric(4)})
+	b.Record("unknown-1", progression.Result{Stars: 2})
+	c := progression.NewProgress(m)
+	c.Record("l1", progression.Result{Value: progression.Metric(2)})
+	c.Record("l2", progression.Result{Value: progression.Metric(250)})
+
+	left := progression.Merge(progression.Merge(a, b, m), c, m)
+	right := progression.Merge(a, progression.Merge(b, c, m), m)
+	if !reflect.DeepEqual(left.Levels, right.Levels) {
+		t.Fatalf("Merge is not associative:\nleft:  %+v\nright: %+v", left.Levels, right.Levels)
+	}
+	if left.Merge(left) {
+		t.Fatal("self-merge should report false")
+	}
+
+	// Strict JSON validation: missing version, future version, invalid stars, trailing tokens.
+	for _, raw := range []string{
+		`{}`,
+		`{"levels":{"l1":{"stars":2}}}`,
+		`{"version":2}`,
+		`{"version":1,"levels":{"l1":{"stars":4}}}`,
+		`{"version":1}{"version":1}`,
+	} {
+		var dst progression.Progress
+		if err := json.Unmarshal([]byte(raw), &dst); err == nil {
+			t.Errorf("UnmarshalJSON accepted invalid input %s", raw)
+		}
+	}
+
+	// Nil store guards.
+	if err := progression.SaveProgress(nil, "slot", p); err == nil {
+		t.Fatal("SaveProgress(nil, ...) should fail")
+	}
+	if _, err := progression.LoadProgress(nil, "slot"); err == nil {
+		t.Fatal("LoadProgress(nil, ...) should fail")
 	}
 }
