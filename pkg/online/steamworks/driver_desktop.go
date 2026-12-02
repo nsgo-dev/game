@@ -3,6 +3,7 @@
 package steamworks
 
 import (
+	"encoding/binary"
 	"fmt"
 	"runtime"
 	"unsafe"
@@ -45,6 +46,12 @@ var (
 		"SteamAPI_SteamFriends_v015",
 		"SteamFriends",
 	}
+	steamUserStatsAccessors = []string{
+		"SteamAPI_SteamUserStats_v013",
+		"SteamAPI_SteamUserStats_v012",
+		"SteamAPI_SteamUserStats_v011",
+		"SteamUserStats",
+	}
 )
 
 type desktopDriver struct {
@@ -64,9 +71,10 @@ type desktopDriver struct {
 	manualDispatchFreeLastCallback func(pipe int32)
 	manualDispatchGetAPICallResult func(pipe int32, call uint64, callback *byte, size int32, expected int32, failed *bool) bool
 
-	getUtils   func() uintptr
-	getUser    func() uintptr
-	getFriends func() uintptr
+	getUtils     func() uintptr
+	getUser      func() uintptr
+	getFriends   func() uintptr
+	getUserStats func() uintptr
 
 	getAppID                func(self uintptr) uint32
 	isSteamDeck             func(self uintptr) bool
@@ -78,10 +86,28 @@ type desktopDriver struct {
 	getAuthTicketForWebAPI  func(self uintptr, identity *byte) uint32
 	cancelAuthTicket        func(self uintptr, handle uint32)
 	getPersonaName          func(self uintptr) *byte
+	getFriendPersonaName    func(self uintptr, steamIDFriend uint64) *byte
 	setRichPresence         func(self uintptr, key, value *byte) bool
 	clearRichPresence       func(self uintptr)
 	activateOverlay         func(self uintptr, dialog *byte)
 	activateOverlayToWebURL func(self uintptr, url *byte, mode int32)
+
+	requestCurrentStats           func(self uintptr) bool
+	getStatInt32                  func(self uintptr, name *byte, data *int32) bool
+	setStatInt32                  func(self uintptr, name *byte, data int32) bool
+	getStatFloat                  func(self uintptr, name *byte, data *float32) bool
+	setStatFloat                  func(self uintptr, name *byte, data float32) bool
+	updateAvgRateStat             func(self uintptr, name *byte, countThisSession float32, sessionLength float64) bool
+	getAchievement                func(self uintptr, name *byte, achieved *bool) bool
+	setAchievement                func(self uintptr, name *byte) bool
+	clearAchievement              func(self uintptr, name *byte) bool
+	indicateAchievementProgress   func(self uintptr, name *byte, current, max uint32) bool
+	storeStats                    func(self uintptr) bool
+	findOrCreateLeaderboard       func(self uintptr, name *byte, sortMethod, displayType int32) uint64
+	findLeaderboard               func(self uintptr, name *byte) uint64
+	uploadLeaderboardScore        func(self uintptr, board uint64, method, score int32, details *int32, detailsCount int32) uint64
+	downloadLeaderboardEntries    func(self uintptr, board uint64, request, rangeStart, rangeEnd int32) uint64
+	getDownloadedLeaderboardEntry func(self uintptr, entries uint64, index int32, entry *byte, details *int32, detailsMax int32) bool
 }
 
 func openPlatformDriver(opts Options) (Driver, error) {
@@ -161,6 +187,7 @@ func (d *desktopDriver) bindCoreSymbols() error {
 	d.bindOptional(&d.getUtils, steamUtilsAccessors...)
 	d.bindOptional(&d.getUser, steamUserAccessors...)
 	d.bindOptional(&d.getFriends, steamFriendsAccessors...)
+	d.bindOptional(&d.getUserStats, steamUserStatsAccessors...)
 
 	d.bindOptional(&d.getAppID, "SteamAPI_ISteamUtils_GetAppID")
 	d.bindOptional(&d.isSteamDeck, "SteamAPI_ISteamUtils_IsSteamRunningOnSteamDeck")
@@ -174,10 +201,28 @@ func (d *desktopDriver) bindCoreSymbols() error {
 	d.bindOptional(&d.cancelAuthTicket, "SteamAPI_ISteamUser_CancelAuthTicket")
 
 	d.bindOptional(&d.getPersonaName, "SteamAPI_ISteamFriends_GetPersonaName")
+	d.bindOptional(&d.getFriendPersonaName, "SteamAPI_ISteamFriends_GetFriendPersonaName")
 	d.bindOptional(&d.setRichPresence, "SteamAPI_ISteamFriends_SetRichPresence")
 	d.bindOptional(&d.clearRichPresence, "SteamAPI_ISteamFriends_ClearRichPresence")
 	d.bindOptional(&d.activateOverlay, "SteamAPI_ISteamFriends_ActivateGameOverlay")
 	d.bindOptional(&d.activateOverlayToWebURL, "SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage")
+
+	d.bindOptional(&d.requestCurrentStats, "SteamAPI_ISteamUserStats_RequestCurrentStats")
+	d.bindOptional(&d.getStatInt32, "SteamAPI_ISteamUserStats_GetStatInt32")
+	d.bindOptional(&d.setStatInt32, "SteamAPI_ISteamUserStats_SetStatInt32")
+	d.bindOptional(&d.getStatFloat, "SteamAPI_ISteamUserStats_GetStatFloat")
+	d.bindOptional(&d.setStatFloat, "SteamAPI_ISteamUserStats_SetStatFloat")
+	d.bindOptional(&d.updateAvgRateStat, "SteamAPI_ISteamUserStats_UpdateAvgRateStat")
+	d.bindOptional(&d.getAchievement, "SteamAPI_ISteamUserStats_GetAchievement")
+	d.bindOptional(&d.setAchievement, "SteamAPI_ISteamUserStats_SetAchievement")
+	d.bindOptional(&d.clearAchievement, "SteamAPI_ISteamUserStats_ClearAchievement")
+	d.bindOptional(&d.indicateAchievementProgress, "SteamAPI_ISteamUserStats_IndicateAchievementProgress")
+	d.bindOptional(&d.storeStats, "SteamAPI_ISteamUserStats_StoreStats")
+	d.bindOptional(&d.findOrCreateLeaderboard, "SteamAPI_ISteamUserStats_FindOrCreateLeaderboard")
+	d.bindOptional(&d.findLeaderboard, "SteamAPI_ISteamUserStats_FindLeaderboard")
+	d.bindOptional(&d.uploadLeaderboardScore, "SteamAPI_ISteamUserStats_UploadLeaderboardScore")
+	d.bindOptional(&d.downloadLeaderboardEntries, "SteamAPI_ISteamUserStats_DownloadLeaderboardEntries")
+	d.bindOptional(&d.getDownloadedLeaderboardEntry, "SteamAPI_ISteamUserStats_GetDownloadedLeaderboardEntry")
 	return nil
 }
 
@@ -211,6 +256,13 @@ func (d *desktopDriver) Init() (InitResult, string, error) {
 		d.shutdown()
 		d.initialized = false
 		return InitFailedGeneric, "SteamAPI_GetHSteamPipe returned 0", nil
+	}
+	// Pre-1.61 Steamworks SDKs require RequestCurrentStats before stat/achievement calls;
+	// SDK 1.61+ (ISteamUserStats_v013) syncs stats before launch and removed the symbol.
+	if d.requestCurrentStats != nil {
+		if us := d.userStatsPtr(); us != 0 {
+			d.requestCurrentStats(us)
+		}
 	}
 	return InitOK, "", nil
 }
@@ -298,6 +350,264 @@ func (d *desktopDriver) friendsPtr() uintptr {
 		return 0
 	}
 	return d.getFriends()
+}
+
+func (d *desktopDriver) userStatsPtr() uintptr {
+	if d.getUserStats == nil {
+		return 0
+	}
+	return d.getUserStats()
+}
+
+var _ UserStatsDriver = (*desktopDriver)(nil)
+
+func (d *desktopDriver) FriendPersonaName(steamID uint64) string {
+	if d.getFriendPersonaName == nil || steamID == 0 {
+		return ""
+	}
+	f := d.friendsPtr()
+	if f == 0 {
+		return ""
+	}
+	return readCStringPtr(d.getFriendPersonaName(f, steamID), 4096)
+}
+
+func (d *desktopDriver) GetStatInt(name string) (int32, bool) {
+	if d.getStatInt32 == nil {
+		return 0, false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0, false
+	}
+	c := cBytes(name)
+	var v int32
+	ok := d.getStatInt32(us, &c[0], &v)
+	runtime.KeepAlive(c)
+	return v, ok
+}
+
+func (d *desktopDriver) SetStatInt(name string, value int32) bool {
+	if d.setStatInt32 == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	c := cBytes(name)
+	ok := d.setStatInt32(us, &c[0], value)
+	runtime.KeepAlive(c)
+	return ok
+}
+
+func (d *desktopDriver) GetStatFloat(name string) (float32, bool) {
+	if d.getStatFloat == nil {
+		return 0, false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0, false
+	}
+	c := cBytes(name)
+	var v float32
+	ok := d.getStatFloat(us, &c[0], &v)
+	runtime.KeepAlive(c)
+	return v, ok
+}
+
+func (d *desktopDriver) SetStatFloat(name string, value float32) bool {
+	if d.setStatFloat == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	c := cBytes(name)
+	ok := d.setStatFloat(us, &c[0], value)
+	runtime.KeepAlive(c)
+	return ok
+}
+
+func (d *desktopDriver) UpdateAvgRateStat(name string, countThisSession float32, sessionLength float64) bool {
+	if d.updateAvgRateStat == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	c := cBytes(name)
+	ok := d.updateAvgRateStat(us, &c[0], countThisSession, sessionLength)
+	runtime.KeepAlive(c)
+	return ok
+}
+
+func (d *desktopDriver) GetAchievement(name string) (bool, bool) {
+	if d.getAchievement == nil {
+		return false, false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false, false
+	}
+	c := cBytes(name)
+	var achieved bool
+	ok := d.getAchievement(us, &c[0], &achieved)
+	runtime.KeepAlive(c)
+	return achieved, ok
+}
+
+func (d *desktopDriver) SetAchievement(name string) bool {
+	if d.setAchievement == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	c := cBytes(name)
+	ok := d.setAchievement(us, &c[0])
+	runtime.KeepAlive(c)
+	return ok
+}
+
+func (d *desktopDriver) ClearAchievement(name string) bool {
+	if d.clearAchievement == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	c := cBytes(name)
+	ok := d.clearAchievement(us, &c[0])
+	runtime.KeepAlive(c)
+	return ok
+}
+
+func (d *desktopDriver) IndicateAchievementProgress(name string, current, max uint32) bool {
+	if d.indicateAchievementProgress == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	c := cBytes(name)
+	ok := d.indicateAchievementProgress(us, &c[0], current, max)
+	runtime.KeepAlive(c)
+	return ok
+}
+
+func (d *desktopDriver) StoreStats() bool {
+	if d.storeStats == nil {
+		return false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return false
+	}
+	return d.storeStats(us)
+}
+
+func (d *desktopDriver) FindOrCreateLeaderboard(name string, sort LeaderboardSort, display LeaderboardDisplay) uint64 {
+	if d.findOrCreateLeaderboard == nil {
+		return 0
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0
+	}
+	c := cBytes(name)
+	call := d.findOrCreateLeaderboard(us, &c[0], int32(sort), int32(display))
+	runtime.KeepAlive(c)
+	return call
+}
+
+func (d *desktopDriver) FindLeaderboard(name string) uint64 {
+	if d.findLeaderboard == nil {
+		return 0
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0
+	}
+	c := cBytes(name)
+	call := d.findLeaderboard(us, &c[0])
+	runtime.KeepAlive(c)
+	return call
+}
+
+func (d *desktopDriver) UploadLeaderboardScore(board LeaderboardHandle, method LeaderboardUploadMethod, score int32, details []int32) uint64 {
+	if d.uploadLeaderboardScore == nil {
+		return 0
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0
+	}
+	var detailsPtr *int32
+	if len(details) > 0 {
+		detailsPtr = &details[0]
+	}
+	call := d.uploadLeaderboardScore(us, uint64(board), int32(method), score, detailsPtr, int32(len(details)))
+	runtime.KeepAlive(details)
+	return call
+}
+
+func (d *desktopDriver) DownloadLeaderboardEntries(board LeaderboardHandle, request LeaderboardDataRequest, rangeStart, rangeEnd int32) uint64 {
+	if d.downloadLeaderboardEntries == nil {
+		return 0
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0
+	}
+	return d.downloadLeaderboardEntries(us, uint64(board), int32(request), rangeStart, rangeEnd)
+}
+
+func (d *desktopDriver) GetDownloadedLeaderboardEntry(entriesHandle uint64, index int32, maxDetails int32) (uint64, int32, int32, []int32, bool) {
+	if d.getDownloadedLeaderboardEntry == nil {
+		return 0, 0, 0, nil, false
+	}
+	us := d.userStatsPtr()
+	if us == 0 {
+		return 0, 0, 0, nil, false
+	}
+	var entryAligned [8]uint64
+	entryBuf := unsafe.Slice((*byte)(unsafe.Pointer(&entryAligned[0])), 64)
+	var detailsBuf [MaxLeaderboardDetails]int32
+	var detailsPtr *int32
+	if maxDetails < 0 {
+		maxDetails = 0
+	}
+	if maxDetails > MaxLeaderboardDetails {
+		maxDetails = MaxLeaderboardDetails
+	}
+	if maxDetails > 0 {
+		detailsPtr = &detailsBuf[0]
+	}
+	ok := d.getDownloadedLeaderboardEntry(us, entriesHandle, index, &entryBuf[0], detailsPtr, maxDetails)
+	runtime.KeepAlive(&entryAligned)
+	runtime.KeepAlive(&detailsBuf)
+	if !ok {
+		return 0, 0, 0, nil, false
+	}
+	steamID := binary.LittleEndian.Uint64(entryBuf[0:8])
+	rank := int32(binary.LittleEndian.Uint32(entryBuf[8:12]))
+	score := int32(binary.LittleEndian.Uint32(entryBuf[12:16]))
+	cDetails := int32(binary.LittleEndian.Uint32(entryBuf[16:20]))
+	var details []int32
+	if cDetails > 0 && maxDetails > 0 {
+		if cDetails > maxDetails {
+			cDetails = maxDetails
+		}
+		details = make([]int32, cDetails)
+		copy(details, detailsBuf[:cDetails])
+	}
+	return steamID, rank, score, details, true
 }
 
 func (d *desktopDriver) AppID() uint32 {

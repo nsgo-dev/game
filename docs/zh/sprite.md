@@ -198,7 +198,7 @@ fx.Flash.Strength = 0
 1. **`PaletteSwap`**：在非预乘 8 位 sRGB 空间中按顺序匹配 `Entries`（允许 `Tolerance` 容差，先匹配者生效），并按 `To` 的不透明度缩放像素 alpha。
 2. **`Sprite.Tint`**：若同时设置了 `Tint`，在基础精灵颜色上执行乘法着色（因此闪白和描边不会被基础着色压暗）。
 3. **`Dissolve`**：丢弃噪声值低于 `Threshold`（`[0, 1]`）的像素，并可将 `[Threshold, Threshold+EdgeWidth)` 范围内的存活像素向 `EdgeColor` 混合。默认使用由 `Seed` 与单元大小 `Scale` 控制的确定性哈希/值噪声，也可采样自定义灰度 `Noise` 图像。
-4. **`Flash`**：按 `Strength`（`[0, 1]`）把非透明像素的 RGB 向 `Flash.Color` 插值并保留每个像素的透明度。`Silhouette(color)` 等价于 `Strength: 1`。
+4. **`Flash`**：按 `Strength`（`[0, 1]`）把非透明像素的 RGB 向 `Flash.Color` 插值并保留每个像素的透明度。`Silhouette(color)` 等价于 `Strength: 1`。将 `assist.ReduceFlashes` 设为 `Effect.ReduceFlashes` 或 `Batch.ReduceFlashes` 后，玩家开启“减弱闪烁”时闪光强度会被限制在 `ReducedFlashStrength`（`0.2`），且高饱和红色（`R/(R+G+B) >= 0.8`）会被去饱和为低对比度染色。
 5. **`Outline`**：在不透明度达到 `AlphaThreshold`（默认任意非零透明像素）的区域外围绘制宽度为 `Thickness`（源像素单位）的纯色描边。缓冲区会自动在四边扩展 `ceil(Thickness)` 像素的透明边距，因此紧裁剪帧不会被截断，图集中紧邻的其他帧也不会渗色到描边里。
 6. **`Custom`**：可选的逐像素回调 `func(x, y, w, h int, r, g, b, a float32) (nr, ng, nb, na float32)`，在所有内置阶段之后运行于预乘 RGBA 通道上。
 

@@ -4,9 +4,11 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -397,5 +399,54 @@ func TestAssetsFontPrintsMissingGlyphWarning(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "warning: font assets/fonts/ui-zh.fnt:") || !strings.Contains(stderr.String(), "得") {
 		t.Fatalf("stderr = %q, want missing glyph warning for 得", stderr)
+	}
+}
+
+func TestAssetsDataTablesDelegatesToProjectEditor(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data/drops.yaml"), []byte("version: 1\nrows: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gameYAML := filepath.Join(root, "game.yaml")
+	cfg := assetsProjectHead + "assets:\n  dataTables:\n    - in: data\n      out: build/client/data\n      side: client\n"
+	if err := os.WriteFile(gameYAML, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without a project editor command, game assets fails clearly.
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"assets", "-in", gameYAML}, a); code != 1 || !strings.Contains(stderr.String(), "dataTables targets require a project editor command") {
+		t.Fatalf("without project editor: exit %d, stderr = %q", code, stderr.String())
+	}
+
+	// With cmd/editor importing editorcmd, game assets delegates with -assets and flags.
+	if err := os.MkdirAll(filepath.Join(root, "cmd", "editor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	editorSrc := "package main\nimport \"github.com/nsgo-dev/game/pkg/editor/editorcmd\"\nfunc main() { editorcmd.Main(editorcmd.Options{}) }\n"
+	if err := os.WriteFile(filepath.Join(root, "cmd", "editor", "main.go"), []byte(editorSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, stdout, stderr := newTestApp(t)
+	var gotDir string
+	var gotArgs []string
+	a.goRun = func(d string, args []string, out, _ io.Writer) error {
+		gotDir, gotArgs = d, args
+		_, err := io.WriteString(out, "built datatable build/client/data\n1 built, 0 up to date\n")
+		return err
+	}
+	if code := run([]string{"assets", "-in", gameYAML, "-check", "-resources"}, a); code != 0 {
+		t.Fatalf("delegated exit %d (stderr: %s)", code, stderr.String())
+	}
+	wantArgs := []string{"run", "./cmd/editor", "-assets", gameYAML, "-assets-check", "-resources"}
+	if gotDir != root || !slices.Equal(gotArgs, wantArgs) {
+		t.Fatalf("goRun(%q, %q), want (%q, %q)", gotDir, gotArgs, root, wantArgs)
+	}
+	if !strings.Contains(stdout.String(), "built datatable build/client/data") {
+		t.Fatalf("stdout = %q", stdout.String())
 	}
 }

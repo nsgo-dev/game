@@ -18,7 +18,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 | `game generate` | `game generate [-in -autoload -main] (component\|system\|scene\|prefab <name> \| editor)` | Generate Go code, tests, `.scene.yaml` files and registrations, or the project's component-aware editor command |
 | `game editor` | `game editor [-library] [project-dir \| game.yaml \| scene.yaml] [clip.animation.yaml [object-id]]` | Open the scene and animation clip editor |
 | `game mcp` | `game mcp [-project dir] [install \| prompt [-host claude\|codex\|other]]` | Serve all of the open editor's MCP tools and resources on stdio, forwarding to the editor that has the project open; `install` writes the project-level `.mcp.json` and `.codex/config.toml` for Claude Code and Codex; `prompt` prints a setup prompt that proves the connection with a read-only `selection_get` call |
-| `game check` | `game check [-in] [dir]` | Validate scenes, Tiled/LDtk maps, sprite atlases and every referenced file |
+| `game check` | `game check [-in] [dir]` / `game check flashes [-fps -scene -width -height -run -pkg] <recording>` | Validate scenes, Tiled/LDtk maps, sprite atlases and every referenced file, or check PNG frame sequences and `.replay.yaml` recordings for photosensitive flashes and stripe patterns |
 | `game deps` | `game deps [-in -json] <scene>` | List every asset and scene file a scene depends on, deduplicated and sorted by kind and path |
 | `game doctor` | `game doctor [-json] [dir]` | Check the module's pinned `game` and `nsgo` tools, `game.yaml` and its agreement with `nsgo.yaml`, the application ID and the release targets before building or releasing; `-json` writes finding objects for agents and editors, and errors exit 1 |
 | `game index` | `game index [-dry-run -check -in] [dir]` | Assign stable UIDs to scene/resource files and update the project index (`-check` prints the plan and exits 1 without writing when stale) |
@@ -32,7 +32,7 @@ go get -tool github.com/nsgo-dev/game/cmd/game@latest
 
 | Command | Usage | Purpose |
 | --- | --- | --- |
-| `game assets` | `game assets [-in game.yaml -check -force]` | Incrementally build all atlases, textures, audio and manifests declared in `game.yaml` |
+| `game assets` | `game assets [-in game.yaml -check -force -resources]` | Incrementally build all atlases, textures, audio, fonts, models, side-filtered data tables and manifests declared in `game.yaml` |
 | `game pack` | `game pack -in <dir> [-out -name -padding -extrude -trim -max-width -max-height -scale]` | Pack a folder of PNGs into sprite atlas pages + TexturePacker JSON |
 | `game sprite` | `game sprite frames -in <dir\|file.gif> [-out -name -fps -loop -key -tolerance -softness -despill -seam -min-frames -max-frames -anchor -width -height -padding]` | Turn raw PNG or GIF frames into a keyed, looped, anchored atlas + `.animation.yaml` clip |
 | `game audio` | `game audio -in <wav> -out <file> [-format wav\|aac\|mp3 -rate -channels -bitrate -peak-db -rms-db]` | Normalize, resample and convert audio |

@@ -1,0 +1,2506 @@
+package sceneformat
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/lights2d"
+	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/physics"
+	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/skeletal"
+	"github.com/nsgo-dev/game/pkg/sprite"
+)
+
+// InstanceOptions configures BuiltScene.Instantiate and BuiltScene.NewInstancePool.
+type InstanceOptions struct {
+	// Layer is the name of the layer in BuiltScene to add the instance to; required.
+	Layer string
+	// Parent is the object ID to parent the instance under; empty adds the instance root to Layer directly.
+	// When set, Parent must name a live object on Layer.
+	Parent string
+	// X and Y are the local position of the instance root (relative to Parent, or Layer when Parent is empty).
+	X, Y float32
+	// Prefix is the ID prefix for the instance root and its children ("<Prefix>/<childID>").
+	// When empty, Instantiate picks "<base>#<n>" unique in the scene, deriving <base> from Source (file base name without .scene.yaml / .yaml), then doc.Name, then "instance".
+	Prefix string
+	// Source optionally names the source scene file path (such as "prefabs/enemy.scene.yaml"), used to derive the default Prefix base and for cycle detection when resolving nested or recursive instances.
+	Source string
+	// World optionally spawns ECS entities for the instance root and its descendants into World, parented under Parent's entity when Parent has a live entity in World.
+	// When Signals was created by SpawnConnected and World is nil, Signals' world is used automatically.
+	World *entities.World
+	// Signals optionally registers the instance's objects and wires its connections into Signals in place, keeping pending queued events and once-connection state for other objects intact.
+	Signals *Signals
+	// Components optionally validates object components and invokes registered ComponentType.Spawn factories when spawning entities into World. When nil and Signals is non-nil, Signals' ComponentRegistry is used.
+	Components *ComponentRegistry
+}
+
+// Instance is one scene instance added to a running BuiltScene by Instantiate or InstancePool.Spawn.
+type Instance struct {
+	// Prefix is the unique ID prefix assigned to this instance (also equal to Root.ID).
+	Prefix string
+	// Root is the root BuiltObject of the instance, holding all instanced top-level objects as Children.
+	Root *BuiltObject
+	// Entities maps each instanced object ID (Root and its descendants) to its spawned entities.Entity when a World was provided, or nil otherwise.
+	Entities map[string]entities.Entity
+}
+
+// Freed reports whether bo has been removed from its BuiltScene via BuiltScene.Free.
+func (bo *BuiltObject) Freed() bool {
+	return bo == nil || bo.freed
+}
+
+func (s *BuiltScene) beginStep() {
+	if s == nil {
+		return
+	}
+	s.stepping++
+}
+
+func (s *BuiltScene) endStep() {
+	if s == nil || s.stepping <= 0 {
+		return
+	}
+	s.stepping--
+	if s.stepping == 0 {
+		s.flushPendingFrees()
+		s.compactBehaviors()
+	}
+}
+
+func (s *BuiltScene) compactBehaviors() {
+	if s == nil || len(s.behaviors) == 0 {
+		return
+	}
+	kept := s.behaviors[:0]
+	for _, ob := range s.behaviors {
+		if ob == nil || ob.bo.isDead() {
+			continue
+		}
+		kept = append(kept, ob)
+	}
+	if len(kept) < len(s.behaviors) {
+		clear(s.behaviors[len(kept):])
+		s.behaviors = kept
+	}
+}
+
+// Instantiate resolves and validates doc, builds its objects under opts.Layer (optionally parented under opts.Parent) at local position (opts.X, opts.Y), appends them and their prefixed connections to BuiltScene.Doc, and registers them with all active runtime systems (sprites/batches in Z order, emitters, skeletons, materials, 2D/3D physics, 2D lighting, 2D navigation, on-screen notifiers, motion behaviors, optional ECS World entities and ComponentType.Spawn factories, and optional Signals connections).
+//
+// Nothing in s, s.Doc, opts.World, or opts.Signals changes if validation, resolution, asset loading, component spawning, or connection wiring fails. Cyclic scene references (static or recursive runtime instancing) and nesting deeper than MaxSceneNesting are refused.
+func (s *BuiltScene) Instantiate(doc *SceneDoc, resolver AssetResolver, opts InstanceOptions) (*Instance, error) {
+	if s == nil || s.Doc == nil {
+		return nil, errors.New("sceneformat: instantiate on nil BuiltScene")
+	}
+	if doc == nil {
+		return nil, errors.New("sceneformat: instantiate nil scene document")
+	}
+	if opts.Layer == "" {
+		return nil, errors.New("sceneformat: instantiate requires a layer name")
+	}
+	bl := s.Layer(opts.Layer)
+	if bl == nil {
+		return nil, fmt.Errorf("sceneformat: layer %q not found", opts.Layer)
+	}
+	if !isFinite(opts.X) || !isFinite(opts.Y) {
+		return nil, fmt.Errorf("sceneformat: instantiate position (%v, %v) must be finite", opts.X, opts.Y)
+	}
+
+	var parent *BuiltObject
+	if opts.Parent != "" {
+		parent = s.Objects[opts.Parent]
+		if parent.isDead() {
+			return nil, fmt.Errorf("sceneformat: parent object %q not found", opts.Parent)
+		}
+		if parent.Layer != opts.Layer {
+			return nil, fmt.Errorf("sceneformat: parent object %q belongs to layer %q, not %q", opts.Parent, parent.Layer, opts.Layer)
+		}
+		depth := 0
+		for cur := parent; cur != nil; cur = cur.Parent {
+			depth++
+			if depth >= MaxSceneNesting {
+				return nil, fmt.Errorf("sceneformat: runtime scene instancing under %q exceeds maximum nesting depth of %d", opts.Parent, MaxSceneNesting)
+			}
+		}
+	}
+
+	world := opts.World
+	if opts.Signals != nil && opts.Signals.world != nil {
+		if world != nil && world != opts.Signals.world {
+			return nil, errors.New("sceneformat: InstanceOptions.World does not match InstanceOptions.Signals' world")
+		}
+		if world == nil {
+			world = opts.Signals.world
+		}
+	}
+	if world != nil && world.Disposed() {
+		return nil, fmt.Errorf("sceneformat: instantiate: %w", entities.ErrWorldDisposed)
+	}
+
+	// Guard against cyclic or overly deep recursive runtime instancing (for example from ComponentType.Spawn or OnSpawn hooks).
+	if s.instantiateDepth >= MaxSceneNesting {
+		return nil, fmt.Errorf("sceneformat: runtime scene instancing nests deeper than %d levels", MaxSceneNesting)
+	}
+	if opts.Source != "" {
+		if idx := slices.Index(s.instantiateStack, opts.Source); idx >= 0 {
+			chain := append(slices.Clone(s.instantiateStack[idx:]), opts.Source)
+			return nil, fmt.Errorf("sceneformat: cyclic runtime scene instancing %s", strings.Join(quoteAll(chain), " -> "))
+		}
+	}
+	if slices.Contains(s.instantiateDocs, doc) {
+		name := opts.Source
+		if name == "" {
+			name = doc.Name
+		}
+		if name == "" {
+			name = "<scene>"
+		}
+		return nil, fmt.Errorf("sceneformat: cyclic runtime scene instancing of %q", name)
+	}
+
+	s.instantiateDepth++
+	s.instantiateDocs = append(s.instantiateDocs, doc)
+	if opts.Source != "" {
+		s.instantiateStack = append(s.instantiateStack, opts.Source)
+	}
+	defer func() {
+		s.instantiateDepth--
+		s.instantiateDocs[len(s.instantiateDocs)-1] = nil
+		s.instantiateDocs = s.instantiateDocs[:len(s.instantiateDocs)-1]
+		if opts.Source != "" {
+			s.instantiateStack[len(s.instantiateStack)-1] = ""
+			s.instantiateStack = s.instantiateStack[:len(s.instantiateStack)-1]
+		}
+	}()
+
+	resolved, err := resolveInstancedDoc(doc, resolver, opts.Source)
+	if err != nil {
+		return nil, err
+	}
+
+	origIDs := collectDocObjectIDs(resolved)
+	if len(s.Objects)+1+len(origIDs) > MaxResolvedObjects {
+		return nil, fmt.Errorf("sceneformat: instancing exceeds maximum of %d objects", MaxResolvedObjects)
+	}
+
+	prefix, base, counterNext, err := s.chooseInstancePrefix(opts.Prefix, opts.Source, resolved, origIDs, opts.Signals)
+	if err != nil {
+		return nil, err
+	}
+
+	rootDoc, conns := buildPrefixedInstanceDoc(resolved, prefix, opts.X, opts.Y, origIDs)
+
+	// Build and validate every runtime piece into temporary state before mutating s.
+	getters := makeAssetGetters(resolver)
+	localObjs := make(map[string]*BuiltObject, 1+len(origIDs))
+	var drawables []layerDrawable
+	var emitters []*BuiltObject
+	var materialed []*BuiltObject
+
+	rootBO, err := buildSubtreeObject(bl, parent, &rootDoc, resolver, getters, localObjs, &drawables, &emitters, &materialed)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate and pre-extract 2D lights & occluders (visible world-space layers only).
+	type stagedLight struct {
+		id    string
+		light *lights2d.Light
+	}
+	type stagedOcc struct {
+		id   string
+		occs []lights2d.Occluder
+	}
+	var stagedLights []stagedLight
+	var stagedOccs []stagedOcc
+	hasNav := false
+	if bl.Visible && bl.Space == SpaceWorld {
+		var checkVis func(bo *BuiltObject) error
+		checkVis = func(bo *BuiltObject) error {
+			if _, hasLight := bo.Doc.Components[Light2DComponentName]; hasLight {
+				l, _, err := ExtractLight2D(bo.Doc, &bo.World)
+				if err != nil {
+					return err
+				}
+				if l != nil {
+					stagedLights = append(stagedLights, stagedLight{id: bo.ID, light: l})
+				}
+			}
+			if _, hasOcc := bo.Doc.Components[Occluder2DComponentName]; hasOcc {
+				occ, ok, err := ExtractOccluder2D(bo.Doc, &bo.World)
+				if err != nil {
+					return err
+				}
+				if ok && occ.Enabled {
+					var occs []lights2d.Occluder
+					switch occ.Shape {
+					case "rect", "polygon":
+						if len(occ.WorldVertices) >= 2 {
+							occs = []lights2d.Occluder{lights2d.PolygonOccluder(occ.WorldVertices...)}
+						}
+					case "tilemap":
+						occs = appendTilemapOccluders(nil, s, bl, occ.Layer, occ.TileLayers)
+					}
+					if len(occs) > 0 {
+						stagedOccs = append(stagedOccs, stagedOcc{id: bo.ID, occs: occs})
+					}
+				}
+			}
+			if _, hasNavReg := bo.Doc.Components[NavRegion2DComponentName]; hasNavReg {
+				if _, ok, err := ExtractNavRegion2D(bo.Doc, &bo.World); err != nil {
+					return err
+				} else if ok {
+					hasNav = true
+				}
+			}
+			if rawLink, hasLink := bo.Doc.Components[NavLinkComponentName]; hasLink {
+				if _, err := decodeNavLink(bo.ID, rawLink); err != nil {
+					return err
+				}
+				hasNav = true
+			}
+			for _, c := range bo.Children {
+				if err := checkVis(c); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := checkVis(rootBO); err != nil {
+			return nil, err
+		}
+	}
+
+	// Validate and pre-build on_screen notifiers.
+	var notifiers []*ScreenNotifier
+	var buildNotifiers func(bo *BuiltObject) error
+	buildNotifiers = func(bo *BuiltObject) error {
+		if raw, has := bo.Doc.Components[OnScreenComponentName]; has {
+			d, err := decodeOnScreen(bo.ID, raw)
+			if err != nil {
+				return err
+			}
+			id := bo.ID
+			n := &ScreenNotifier{
+				Object:         bo,
+				PauseParticles: d.pauseParticles,
+				PauseSkeleton:  d.pauseSkeleton,
+				local:          d.local,
+			}
+			n.Margin = d.margin
+			n.OnEnter = func() {
+				if sig := s.ScreenSignals; sig != nil {
+					_ = sig.Emit(id, "on_screen.entered", nil)
+				}
+			}
+			n.OnExit = func() {
+				if sig := s.ScreenSignals; sig != nil {
+					_ = sig.Emit(id, "on_screen.exited", nil)
+				}
+			}
+			notifiers = append(notifiers, n)
+		}
+		for _, c := range bo.Children {
+			if err := buildNotifiers(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := buildNotifiers(rootBO); err != nil {
+		return nil, err
+	}
+
+	// Validate and pre-build motion behaviors.
+	var behaviors []*objectBehaviors
+	var buildBehaviors func(bo *BuiltObject) error
+	buildBehaviors = func(bo *BuiltObject) error {
+		ob, err := extractObjectBehaviors(bo)
+		if err != nil {
+			return err
+		}
+		if ob != nil {
+			behaviors = append(behaviors, ob)
+		}
+		for _, c := range bo.Children {
+			if err := buildBehaviors(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := buildBehaviors(rootBO); err != nil {
+		return nil, err
+	}
+
+	// Pre-plan ECS component spawns.
+	compReg := opts.Components
+	if compReg == nil && opts.Signals != nil {
+		compReg = opts.Signals.reg
+	}
+	var compPlan map[string][]resolvedSpawn
+	if world != nil && compReg != nil {
+		compPlan, err = planObjectComponentSpawns(&rootDoc, compReg)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Pre-plan Signals additions without mutating opts.Signals.
+	var sigPlan *signalsAddPlan
+	if opts.Signals != nil {
+		sigPlan, err = opts.Signals.planAdd([]*ObjectDoc{&rootDoc}, conns)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Register physics (rolls itself back cleanly on error before anything else mutates).
+	var parentWorld3D math3d.Transform
+	if parent != nil {
+		parentWorld3D = builtObjectWorldTransform3D(parent)
+	} else {
+		parentWorld3D = math3d.TransformIdentity()
+	}
+	if s.Physics != nil {
+		if err := s.Physics.addSubtree(rootBO, parentWorld3D, resolver); err != nil {
+			return nil, err
+		}
+	}
+
+	rollbackPhysics := func() {
+		if s.Physics == nil {
+			return
+		}
+		for id := range localObjs {
+			s.Physics.removeObject2D(id)
+			s.Physics.removeObject3D(id)
+		}
+	}
+
+	// Spawn ECS entities (rolls back created entities and physics on error).
+	var spawned map[string]entities.Entity
+	if world != nil {
+		parentEntity := entities.Zero
+		if parent != nil {
+			parentEntity = s.findEntity(parent.ID, world, opts.Signals)
+		}
+		spawned, err = spawnSubtreeEntities(rootBO, bl, world, parentEntity, compPlan)
+		if err != nil {
+			rollbackPhysics()
+			return nil, err
+		}
+	}
+
+	// Commit everything to BuiltScene.Doc and BuiltScene runtime tables.
+	// Track opts.Signals BEFORE appending/rebinding so sibling *ObjectDoc pointers inside opts.Signals are updated if backing slices reallocate.
+	if opts.Signals != nil {
+		s.trackSignals(opts.Signals)
+	}
+	if opts.Prefix == "" {
+		if s.prefixCounters == nil {
+			s.prefixCounters = make(map[string]int)
+		}
+		s.prefixCounters[base] = counterNext
+	}
+
+	if parent != nil {
+		parent.Doc.Children = append(parent.Doc.Children, rootDoc)
+		parent.Children = append(parent.Children, rootBO)
+		s.rebindSliceDocs(parent.Children, parent.Doc.Children)
+	} else {
+		bl.Doc.Objects = append(bl.Doc.Objects, rootDoc)
+		bl.Objects = append(bl.Objects, rootBO)
+		s.rebindSliceDocs(bl.Objects, bl.Doc.Objects)
+	}
+	if len(conns) > 0 {
+		s.Doc.Connections = append(s.Doc.Connections, conns...)
+	}
+
+	for id, bo := range localObjs {
+		s.Objects[id] = bo
+		if world != nil {
+			e := spawned[id]
+			bo.world = world
+			bo.entity = e
+			if s.entityByObj == nil {
+				s.entityByObj = make(map[string]entities.Entity)
+			}
+			s.entityByObj[id] = e
+		}
+		if opts.Signals != nil {
+			bo.signals = opts.Signals
+		}
+	}
+
+	if len(emitters) > 0 {
+		bl.Emitters = append(bl.Emitters, emitters...)
+	}
+	if len(materialed) > 0 {
+		s.materialed = append(s.materialed, materialed...)
+	}
+	for _, dr := range drawables {
+		bl.insertDrawable(dr)
+	}
+
+	if len(notifiers) > 0 {
+		if s.notifierByObject == nil {
+			s.notifierByObject = make(map[*BuiltObject]*ScreenNotifier, len(notifiers))
+		}
+		for _, n := range notifiers {
+			s.Notifiers = append(s.Notifiers, n)
+			s.notifierByObject[n.Object] = n
+		}
+	}
+
+	if len(behaviors) > 0 {
+		if s.behaviorByID == nil {
+			s.behaviorByID = make(map[string]*objectBehaviors, len(behaviors))
+		}
+		for _, ob := range behaviors {
+			s.behaviors = append(s.behaviors, ob)
+			s.behaviorByID[ob.bo.ID] = ob
+		}
+	}
+
+	for _, sl := range stagedLights {
+		s.registerLight2D(sl.id, sl.light)
+	}
+	for _, so := range stagedOccs {
+		s.registerOccluders2D(so.id, so.occs)
+	}
+	if hasNav {
+		_ = s.SyncNavMesh2D()
+	}
+
+	if opts.Signals != nil {
+		// Rebind plan object pointers to the live ObjectDocs inside s.Doc before committing.
+		for i, o := range sigPlan.objects {
+			if bo := localObjs[o.ID]; bo != nil {
+				sigPlan.objects[i] = bo.Doc
+			}
+		}
+		for _, b := range sigPlan.bindings {
+			if bo := localObjs[b.source.ID]; bo != nil {
+				b.source = bo.Doc
+			}
+			if bo := localObjs[b.target.ID]; bo != nil {
+				b.target = bo.Doc
+			}
+		}
+		opts.Signals.commitAdd(sigPlan, spawned)
+	}
+
+	return &Instance{
+		Prefix:   prefix,
+		Root:     rootBO,
+		Entities: spawned,
+	}, nil
+}
+
+// Free removes the built object with ID id and all of its descendants from s (and from s.Doc) so they are no longer drawn, updated, stepped, lit, navigated, or queried in physics, unwires their connections from Signals, and destroys any live ECS entities spawned for them.
+//
+// When called during BuiltScene.Update, BuiltScene.Step, or PhysicsScene.Step, Free marks the object and its descendants as pending-free so they stop stepping immediately and defers structural teardown to the end of the step. Free is idempotent and returns false when s is nil or has no live object with ID id.
+func (s *BuiltScene) Free(id string) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	bo := s.Objects[id]
+	if bo.isDead() {
+		return false
+	}
+	if s.stepping > 0 {
+		markPendingFree(bo)
+		s.pendingFrees = append(s.pendingFrees, id)
+		return true
+	}
+	return s.freeNow(id)
+}
+
+// QueueFree marks object id and its descendants as pending-free and schedules them for teardown on the next FlushFree (or at the end of the current/next Update, Step, or PhysicsScene.Step). It is idempotent and returns false when s has no live object with ID id.
+func (s *BuiltScene) QueueFree(id string) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	bo := s.Objects[id]
+	if bo.isDead() {
+		return false
+	}
+	markPendingFree(bo)
+	s.pendingFrees = append(s.pendingFrees, id)
+	return true
+}
+
+// FlushFree tears down every object queued by QueueFree or deferred Free calls and returns how many queued roots were freed. Calling FlushFree while an Update, Step, or PhysicsScene.Step is active returns 0; those frees flush automatically when the step finishes.
+func (s *BuiltScene) FlushFree() int {
+	if s == nil || s.stepping > 0 || s.flushingFrees || len(s.pendingFrees) == 0 {
+		return 0
+	}
+	return s.flushPendingFrees()
+}
+
+func markPendingFree(bo *BuiltObject) {
+	if bo == nil || bo.pendingFree {
+		return
+	}
+	bo.pendingFree = true
+	for _, c := range bo.Children {
+		markPendingFree(c)
+	}
+}
+
+func markFreeing(bo *BuiltObject) {
+	if bo == nil || bo.freeing {
+		return
+	}
+	bo.freeing = true
+	for _, c := range bo.Children {
+		markFreeing(c)
+	}
+}
+
+func (s *BuiltScene) flushPendingFrees() int {
+	if s == nil || s.flushingFrees || len(s.pendingFrees) == 0 {
+		return 0
+	}
+	s.flushingFrees = true
+	defer func() {
+		clear(s.pendingFrees)
+		s.pendingFrees = s.pendingFrees[:0]
+		s.flushingFrees = false
+	}()
+	freed := 0
+	for head := 0; head < len(s.pendingFrees); head++ {
+		id := s.pendingFrees[head]
+		s.pendingFrees[head] = ""
+		if s.freeNow(id) {
+			freed++
+		}
+	}
+	return freed
+}
+
+func (s *BuiltScene) freeNow(id string) bool {
+	bo := s.Objects[id]
+	if bo == nil || bo.freed || bo.freeing {
+		return false
+	}
+	markFreeing(bo)
+	layer := s.Layer(bo.Layer)
+	poolSlot := bo.poolSlot
+	parent := bo.Parent
+
+	// Check whether any object in the subtree carries navregion2d or nav_link on a visible world layer.
+	hasNav := false
+	if layer != nil && layer.Visible && layer.Space == SpaceWorld {
+		hasNav = subtreeHasNav2D(bo)
+	}
+
+	// Detach top-level root from parent/layer objects & Doc slice FIRST (before recursive teardown clears Children).
+	if parent != nil {
+		idx := indexOfBuiltObject(parent.Children, bo)
+		if idx >= 0 {
+			copy(parent.Children[idx:], parent.Children[idx+1:])
+			parent.Children[len(parent.Children)-1] = nil
+			parent.Children = parent.Children[:len(parent.Children)-1]
+			if parent.Doc != nil && idx < len(parent.Doc.Children) {
+				copy(parent.Doc.Children[idx:], parent.Doc.Children[idx+1:])
+				parent.Doc.Children[len(parent.Doc.Children)-1] = ObjectDoc{}
+				parent.Doc.Children = parent.Doc.Children[:len(parent.Doc.Children)-1]
+				s.rebindSliceDocs(parent.Children[idx:], parent.Doc.Children[idx:])
+			}
+		}
+		bo.Parent = nil
+	} else if layer != nil {
+		idx := indexOfBuiltObject(layer.Objects, bo)
+		if idx >= 0 {
+			copy(layer.Objects[idx:], layer.Objects[idx+1:])
+			layer.Objects[len(layer.Objects)-1] = nil
+			layer.Objects = layer.Objects[:len(layer.Objects)-1]
+			if layer.Doc != nil && idx < len(layer.Doc.Objects) {
+				copy(layer.Doc.Objects[idx:], layer.Doc.Objects[idx+1:])
+				layer.Doc.Objects[len(layer.Doc.Objects)-1] = ObjectDoc{}
+				layer.Doc.Objects = layer.Doc.Objects[:len(layer.Doc.Objects)-1]
+				s.rebindSliceDocs(layer.Objects[idx:], layer.Doc.Objects[idx:])
+			}
+		}
+	}
+
+	// Tear down descendants bottom-up (children before parent) so entity destruction hooks run child-first.
+	s.teardownSubtree(bo, layer, poolSlot != nil)
+
+	if hasNav {
+		_ = s.SyncNavMesh2D()
+	}
+	if poolSlot != nil {
+		poolSlot.pool.returnSlot(poolSlot)
+	}
+	return true
+}
+
+func subtreeHasNav2D(bo *BuiltObject) bool {
+	if bo == nil {
+		return false
+	}
+	if bo.Doc != nil && len(bo.Doc.Components) > 0 {
+		if _, ok := bo.Doc.Components[NavRegion2DComponentName]; ok {
+			return true
+		}
+		if _, ok := bo.Doc.Components[NavLinkComponentName]; ok {
+			return true
+		}
+	}
+	for _, c := range bo.Children {
+		if subtreeHasNav2D(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChildrenSlice bool) {
+	if bo == nil || bo.freed {
+		return
+	}
+	// Children first (reverse order for deterministic bottom-up cleanup).
+	for i := len(bo.Children) - 1; i >= 0; i-- {
+		child := bo.Children[i]
+		s.teardownSubtree(child, layer, keepChildrenSlice)
+		if !keepChildrenSlice {
+			bo.Children[i] = nil
+		}
+	}
+	if !keepChildrenSlice {
+		bo.Children = bo.Children[:0]
+	}
+
+	id := bo.ID
+	bo.freed = true
+	bo.pendingFree = false
+	bo.freeing = false
+	delete(s.Objects, id)
+
+	if layer != nil {
+		layer.removeObjectDrawables(bo)
+	}
+
+	s.materialed = removeBuiltObjectCompact(s.materialed, bo)
+
+	if n := s.notifierByObject[bo]; n != nil {
+		delete(s.notifierByObject, bo)
+		s.Notifiers = removeNotifierCompact(s.Notifiers, n)
+	}
+
+	if ob := s.behaviorByID[id]; ob != nil {
+		delete(s.behaviorByID, id)
+		if s.stepping == 0 {
+			s.behaviors = removeBehaviorCompact(s.behaviors, ob)
+		}
+	}
+
+	delete(s.animators, id)
+
+	if s.Physics != nil {
+		s.Physics.removeObject2D(id)
+		s.Physics.removeObject3D(id)
+	}
+
+	s.removeObjectLights2D(id)
+
+	// Remove any connections referencing id from s.Doc.Connections in place.
+	if s.Doc != nil && len(s.Doc.Connections) > 0 {
+		conns := s.Doc.Connections
+		kept := conns[:0]
+		for i := range conns {
+			if conns[i].From == id || conns[i].To == id {
+				continue
+			}
+			kept = append(kept, conns[i])
+		}
+		if len(kept) < len(conns) {
+			clear(conns[len(kept):])
+			s.Doc.Connections = kept
+		}
+	}
+
+	// Destroy ECS entity (capture before Signals.Remove clears entityOf).
+	entWorld := bo.world
+	ent := bo.entity
+	if ent == entities.Zero {
+		if sig := s.Signals; sig != nil && sig.world != nil {
+			if e, ok := sig.Entity(id); ok {
+				entWorld = sig.world
+				ent = e
+			}
+		}
+		if ent == entities.Zero {
+			if sig := s.ScreenSignals; sig != nil && sig.world != nil {
+				if e, ok := sig.Entity(id); ok {
+					entWorld = sig.world
+					ent = e
+				}
+			}
+		}
+		if ent == entities.Zero {
+			for _, sig := range s.boundSignals {
+				if sig != nil && sig.world != nil {
+					if e, ok := sig.Entity(id); ok {
+						entWorld = sig.world
+						ent = e
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// Unwire from all Signals instances tracking this object.
+	if bo.signals != nil {
+		bo.signals.Remove(id)
+	}
+	if s.Signals != nil && s.Signals != bo.signals {
+		s.Signals.Remove(id)
+	}
+	if s.ScreenSignals != nil && s.ScreenSignals != bo.signals && s.ScreenSignals != s.Signals {
+		s.ScreenSignals.Remove(id)
+	}
+	for _, sig := range s.boundSignals {
+		if sig != nil && sig != bo.signals && sig != s.Signals && sig != s.ScreenSignals {
+			sig.Remove(id)
+		}
+	}
+
+	delete(s.entityByObj, id)
+	bo.entity = entities.Zero
+	if !keepChildrenSlice {
+		bo.world = nil
+		bo.signals = nil
+	}
+
+	if entWorld != nil && ent != entities.Zero && entWorld.Alive(ent) {
+		entWorld.Destroy(ent)
+	}
+}
+
+func (s *BuiltScene) trackSignals(sig *Signals) {
+	if s == nil || sig == nil {
+		return
+	}
+	if sig == s.Signals || sig == s.ScreenSignals {
+		return
+	}
+	if slices.Contains(s.boundSignals, sig) {
+		return
+	}
+	s.boundSignals = append(s.boundSignals, sig)
+}
+
+func (s *BuiltScene) rebindSliceDocs(bos []*BuiltObject, docs []ObjectDoc) {
+	n := min(len(bos), len(docs))
+	for i := 0; i < n; i++ {
+		s.rebindSubtreeDoc(bos[i], &docs[i])
+	}
+}
+
+func (s *BuiltScene) rebindSubtreeDoc(bo *BuiltObject, doc *ObjectDoc) {
+	if bo == nil || doc == nil {
+		return
+	}
+	if bo.Doc != doc {
+		bo.Doc = doc
+		s.rebindSignalDoc(bo.ID, doc)
+	}
+	if len(bo.Children) > 0 && len(doc.Children) == len(bo.Children) {
+		for i, child := range bo.Children {
+			s.rebindSubtreeDoc(child, &doc.Children[i])
+		}
+	}
+}
+
+func (s *BuiltScene) rebindSignalDoc(id string, doc *ObjectDoc) {
+	if s.Signals != nil {
+		s.Signals.rebindDoc(id, doc)
+	}
+	if s.ScreenSignals != nil && s.ScreenSignals != s.Signals {
+		s.ScreenSignals.rebindDoc(id, doc)
+	}
+	for _, sig := range s.boundSignals {
+		if sig != nil && sig != s.Signals && sig != s.ScreenSignals {
+			sig.rebindDoc(id, doc)
+		}
+	}
+}
+
+func (s *BuiltScene) findEntity(objectID string, world *entities.World, sig *Signals) entities.Entity {
+	if world == nil || objectID == "" {
+		return entities.Zero
+	}
+	if s.entityByObj != nil {
+		if e, ok := s.entityByObj[objectID]; ok && world.Alive(e) {
+			return e
+		}
+	}
+	for _, candidate := range []*Signals{sig, s.Signals, s.ScreenSignals} {
+		if candidate != nil && candidate.world == world {
+			if e, ok := candidate.Entity(objectID); ok && world.Alive(e) {
+				return e
+			}
+		}
+	}
+	// Fallback: look up by ObjectRef component in world (e.g. when SpawnEntities was called directly).
+	var found entities.Entity
+	entities.Each1(world, func(e entities.Entity, ref *ObjectRef) bool {
+		if ref.ID == objectID {
+			found = e
+			return false
+		}
+		return true
+	})
+	if found != entities.Zero {
+		if s.entityByObj == nil {
+			s.entityByObj = make(map[string]entities.Entity)
+		}
+		s.entityByObj[objectID] = found
+	}
+	return found
+}
+
+// --- BuiltLayer Z-order drawable insertion, removal, and batch pooling ---
+
+func (l *BuiltLayer) popBatch(atlas *sprite.Atlas) *sprite.Batch {
+	if n := len(l.batchPool); n > 0 {
+		b := l.batchPool[n-1]
+		l.batchPool[n-1] = nil
+		l.batchPool = l.batchPool[:n-1]
+		b.Atlas = atlas
+		b.Sprites = b.Sprites[:0]
+		return b
+	}
+	return &sprite.Batch{Atlas: atlas}
+}
+
+func (l *BuiltLayer) putBatch(b *sprite.Batch) {
+	if b == nil {
+		return
+	}
+	clear(b.Sprites)
+	b.Sprites = b.Sprites[:0]
+	b.Atlas = nil
+	l.batchPool = append(l.batchPool, b)
+}
+
+func (l *BuiltLayer) insertDrawable(dr layerDrawable) {
+	n := len(l.drawables)
+	if n == 0 || dr.z >= l.drawables[n-1].z {
+		l.drawables = append(l.drawables, dr)
+		if dr.emitter != nil {
+			l.drawItems = append(l.drawItems, layerDrawItem{emitter: dr.emitter})
+			return
+		}
+		if dr.skel != nil {
+			l.Skeletons = append(l.Skeletons, dr.skel)
+			l.drawItems = append(l.drawItems, layerDrawItem{skel: dr.skel})
+			return
+		}
+		bo := dr.sprite
+		if m := len(l.drawItems); m > 0 && l.drawItems[m-1].batch != nil && l.drawItems[m-1].batch.Atlas == bo.Atlas {
+			l.drawItems[m-1].batch.Sprites = append(l.drawItems[m-1].batch.Sprites, bo.Sprite)
+			return
+		}
+		b := l.popBatch(bo.Atlas)
+		b.Sprites = append(b.Sprites, bo.Sprite)
+		l.Batches = append(l.Batches, b)
+		l.drawItems = append(l.drawItems, layerDrawItem{batch: b})
+		return
+	}
+
+	// Insert into exact ascending Z position (after equal Z to preserve document order).
+	idx := n
+	for i := 0; i < n; i++ {
+		if l.drawables[i].z > dr.z {
+			idx = i
+			break
+		}
+	}
+	l.drawables = append(l.drawables, layerDrawable{})
+	copy(l.drawables[idx+1:], l.drawables[idx:])
+	l.drawables[idx] = dr
+	l.rebuildDrawablesFromSlice()
+}
+
+func (l *BuiltLayer) rebuildDrawablesFromSlice() {
+	for _, b := range l.Batches {
+		l.putBatch(b)
+	}
+	clear(l.Batches)
+	l.Batches = l.Batches[:0]
+	clear(l.Skeletons)
+	l.Skeletons = l.Skeletons[:0]
+	clear(l.drawItems)
+	l.drawItems = l.drawItems[:0]
+
+	for _, dr := range l.drawables {
+		if dr.emitter != nil {
+			l.drawItems = append(l.drawItems, layerDrawItem{emitter: dr.emitter})
+			continue
+		}
+		if dr.skel != nil {
+			l.Skeletons = append(l.Skeletons, dr.skel)
+			l.drawItems = append(l.drawItems, layerDrawItem{skel: dr.skel})
+			continue
+		}
+		bo := dr.sprite
+		if m := len(l.drawItems); m > 0 && l.drawItems[m-1].batch != nil && l.drawItems[m-1].batch.Atlas == bo.Atlas {
+			l.drawItems[m-1].batch.Sprites = append(l.drawItems[m-1].batch.Sprites, bo.Sprite)
+			continue
+		}
+		b := l.popBatch(bo.Atlas)
+		b.Sprites = append(b.Sprites, bo.Sprite)
+		l.Batches = append(l.Batches, b)
+		l.drawItems = append(l.drawItems, layerDrawItem{batch: b})
+	}
+}
+
+func (l *BuiltLayer) removeObjectDrawables(bo *BuiltObject) {
+	if bo.Sprite == nil && bo.Emitter == nil && bo.Skeleton == nil {
+		return
+	}
+	if len(l.drawables) > 0 {
+		kept := l.drawables[:0]
+		for _, dr := range l.drawables {
+			if dr.sprite == bo || dr.emitter == bo || dr.skel == bo {
+				continue
+			}
+			kept = append(kept, dr)
+		}
+		if len(kept) < len(l.drawables) {
+			clear(l.drawables[len(kept):])
+			l.drawables = kept
+		}
+	}
+	if bo.Sprite != nil {
+		removedEmpty := false
+		for i := 0; i < len(l.Batches); i++ {
+			b := l.Batches[i]
+			for j, sp := range b.Sprites {
+				if sp == bo.Sprite {
+					copy(b.Sprites[j:], b.Sprites[j+1:])
+					b.Sprites[len(b.Sprites)-1] = nil
+					b.Sprites = b.Sprites[:len(b.Sprites)-1]
+					break
+				}
+			}
+			if len(b.Sprites) == 0 {
+				copy(l.Batches[i:], l.Batches[i+1:])
+				l.Batches[len(l.Batches)-1] = nil
+				l.Batches = l.Batches[:len(l.Batches)-1]
+				for k, it := range l.drawItems {
+					if it.batch == b {
+						copy(l.drawItems[k:], l.drawItems[k+1:])
+						l.drawItems[len(l.drawItems)-1] = layerDrawItem{}
+						l.drawItems = l.drawItems[:len(l.drawItems)-1]
+						break
+					}
+				}
+				l.putBatch(b)
+				removedEmpty = true
+				i--
+			}
+		}
+		_ = removedEmpty
+	}
+	if bo.Emitter != nil {
+		l.Emitters = removeBuiltObjectCompact(l.Emitters, bo)
+	}
+	if bo.Skeleton != nil {
+		l.Skeletons = removeBuiltObjectCompact(l.Skeletons, bo)
+	}
+	if bo.Emitter != nil || bo.Skeleton != nil {
+		kept := l.drawItems[:0]
+		for _, it := range l.drawItems {
+			if it.emitter == bo || it.skel == bo {
+				continue
+			}
+			kept = append(kept, it)
+		}
+		if len(kept) < len(l.drawItems) {
+			clear(l.drawItems[len(kept):])
+			l.drawItems = kept
+		}
+	}
+}
+
+// --- Shared helpers for Instantiate & InstancePool ---
+
+func resolveInstancedDoc(doc *SceneDoc, resolver AssetResolver, source string) (*SceneDoc, error) {
+	if err := Validate(doc); err != nil {
+		return nil, err
+	}
+	resolved := doc
+	if doc.RefersToScenes() {
+		scenes, _ := resolver.(SceneResolver)
+		var err error
+		resolved, err = resolveWithSource(doc, scenes, source)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for li := range resolved.Layers {
+		if resolved.Layers[li].Tilemap != nil {
+			return nil, fmt.Errorf("sceneformat: cannot instantiate scene whose layer %q holds a tilemap", resolved.Layers[li].Name)
+		}
+	}
+	return resolved, nil
+}
+
+func collectDocObjectIDs(doc *SceneDoc) []string {
+	var ids []string
+	for li := range doc.Layers {
+		WalkObjects(doc.Layers[li].Objects, func(o, _ *ObjectDoc) bool {
+			ids = append(ids, o.ID)
+			return true
+		})
+	}
+	return ids
+}
+
+func instancePrefixBase(source string, doc *SceneDoc) string {
+	if source != "" {
+		base := path.Base(strings.ReplaceAll(source, "\\", "/"))
+		lower := strings.ToLower(base)
+		for _, suf := range []string{".scene.yaml", ".scene.yml", ".prefab.yaml", ".prefab.yml", ".yaml", ".yml"} {
+			if strings.HasSuffix(lower, suf) {
+				base = base[:len(base)-len(suf)]
+				break
+			}
+		}
+		base = strings.TrimSpace(base)
+		if base != "" && base != "." && base != "/" {
+			return base
+		}
+	}
+	if doc != nil {
+		if name := strings.TrimSpace(doc.Name); name != "" {
+			return name
+		}
+	}
+	return "instance"
+}
+
+func (s *BuiltScene) idTaken(id string, sig *Signals) bool {
+	if _, ok := s.Objects[id]; ok {
+		return true
+	}
+	if sig != nil {
+		if _, ok := sig.objects[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *BuiltScene) chooseInstancePrefix(explicit, source string, doc *SceneDoc, origIDs []string, sig *Signals) (prefix, base string, next int, err error) {
+	if explicit != "" {
+		if s.idTaken(explicit, sig) {
+			return "", "", 0, fmt.Errorf("sceneformat: instance prefix %q collides with an existing object", explicit)
+		}
+		for _, oid := range origIDs {
+			pid := explicit + "/" + oid
+			if s.idTaken(pid, sig) {
+				return "", "", 0, fmt.Errorf("sceneformat: instanced object id %q collides with an existing object", pid)
+			}
+		}
+		return explicit, "", 0, nil
+	}
+	base = instancePrefixBase(source, doc)
+	n := 0
+	if s.prefixCounters != nil {
+		n = s.prefixCounters[base]
+	}
+	for {
+		n++
+		cand := base + "#" + strconv.Itoa(n)
+		if s.idTaken(cand, sig) {
+			continue
+		}
+		collision := false
+		for _, oid := range origIDs {
+			if s.idTaken(cand+"/"+oid, sig) {
+				collision = true
+				break
+			}
+		}
+		if !collision {
+			return cand, base, n, nil
+		}
+	}
+}
+
+func buildPrefixedInstanceDoc(doc *SceneDoc, prefix string, x, y float32, origIDs []string) (ObjectDoc, []ConnectionDoc) {
+	var origSet map[string]struct{}
+	if len(origIDs) > 0 {
+		origSet = make(map[string]struct{}, len(origIDs))
+		for _, id := range origIDs {
+			origSet[id] = struct{}{}
+		}
+	}
+	var kids []ObjectDoc
+	for li := range doc.Layers {
+		for j := range doc.Layers[li].Objects {
+			kids = append(kids, doc.Layers[li].Objects[j].Clone())
+		}
+	}
+	WalkObjects(kids, func(c, _ *ObjectDoc) bool {
+		c.ID = prefix + "/" + c.ID
+		// If an orbit behavior targets another object inside the same instanced scene, prefix the target ID too.
+		if raw, ok := c.Components[OrbitComponentName]; ok {
+			if m, ok := raw.(map[string]any); ok {
+				if tgt, ok := m["target"].(string); ok && tgt != "" {
+					if _, internal := origSet[tgt]; internal {
+						m["target"] = prefix + "/" + tgt
+					}
+				}
+			}
+		}
+		return true
+	})
+	var conns []ConnectionDoc
+	if len(doc.Connections) > 0 {
+		conns = cloneConnections(doc.Connections)
+		for i := range conns {
+			conns[i].From = prefix + "/" + conns[i].From
+			conns[i].To = prefix + "/" + conns[i].To
+		}
+	}
+	root := ObjectDoc{
+		ID:       prefix,
+		X:        x,
+		Y:        y,
+		Children: kids,
+	}
+	return root, conns
+}
+
+type assetGetters struct {
+	getAtlas     func(string) (*sprite.Atlas, error)
+	getMaterial  func(string) (*resource.Material, error)
+	getParticles func(string) (particles.Config, error)
+	getSkeleton  func(string) (*skeletal.SkeletonData, error)
+}
+
+func makeAssetGetters(resolver AssetResolver) assetGetters {
+	atlases := make(map[string]*sprite.Atlas)
+	getAtlas := func(name string) (*sprite.Atlas, error) {
+		if a, ok := atlases[name]; ok {
+			return a, nil
+		}
+		if resolver == nil {
+			return nil, fmt.Errorf("sceneformat: cannot resolve atlas %q with nil resolver", name)
+		}
+		a, err := resolver.Atlas(name)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: resolve atlas %q: %w", name, err)
+		}
+		if a == nil {
+			return nil, fmt.Errorf("sceneformat: resolver returned nil atlas for %q", name)
+		}
+		atlases[name] = a
+		return a, nil
+	}
+
+	materials := make(map[string]*resource.Material)
+	getMaterial := func(p string) (*resource.Material, error) {
+		if m, ok := materials[p]; ok {
+			return m, nil
+		}
+		mr, ok := resolver.(MaterialResolver)
+		if !ok {
+			return nil, fmt.Errorf("sceneformat: material %q requires a MaterialResolver", p)
+		}
+		m, err := mr.Material(p)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: resolve material %q: %w", p, err)
+		}
+		if m == nil {
+			return nil, fmt.Errorf("sceneformat: resolver returned nil material for %q", p)
+		}
+		materials[p] = m
+		return m, nil
+	}
+
+	particleConfigs := make(map[string]particles.Config)
+	getParticles := func(file string) (particles.Config, error) {
+		if cfg, ok := particleConfigs[file]; ok {
+			return cfg, nil
+		}
+		if pr, ok := resolver.(ParticlesResolver); ok {
+			cfg, err := pr.Particles(file)
+			if err != nil {
+				return particles.Config{}, fmt.Errorf("sceneformat: resolve particles %q: %w", file, err)
+			}
+			particleConfigs[file] = cfg
+			return cfg, nil
+		}
+		fr, ok := resolver.(FileResolver)
+		if !ok {
+			return particles.Config{}, fmt.Errorf("sceneformat: particles %q requires a ParticlesResolver or FileResolver (such as FSAssets)", file)
+		}
+		data, err := fr.ReadFile(file)
+		if err != nil {
+			return particles.Config{}, fmt.Errorf("sceneformat: read particles %q: %w", file, err)
+		}
+		cfg, err := particles.UnmarshalConfigYAML(data)
+		if err != nil {
+			return particles.Config{}, fmt.Errorf("sceneformat: parse particles %q: %w", file, loaderr.WithFile(err, file))
+		}
+		particleConfigs[file] = cfg
+		return cfg, nil
+	}
+
+	return assetGetters{
+		getAtlas:     getAtlas,
+		getMaterial:  getMaterial,
+		getParticles: getParticles,
+		getSkeleton:  makeSkeletonLoader(resolver),
+	}
+}
+
+func buildSubtreeObject(
+	bl *BuiltLayer,
+	parent *BuiltObject,
+	od *ObjectDoc,
+	resolver AssetResolver,
+	g assetGetters,
+	localObjs map[string]*BuiltObject,
+	drawables *[]layerDrawable,
+	emitters *[]*BuiltObject,
+	materialed *[]*BuiltObject,
+) (*BuiltObject, error) {
+	bo := &BuiltObject{
+		Doc:        od,
+		ID:         od.ID,
+		Layer:      bl.Name,
+		Parent:     parent,
+		World:      od.LocalTransform(),
+		WorldAlpha: od.EffectiveAlpha(),
+	}
+	if parent != nil {
+		bo.World = parent.World.Mul(bo.World)
+		bo.WorldAlpha *= parent.WorldAlpha
+	}
+	if od.Material != "" {
+		mat, err := g.getMaterial(od.Material)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+		}
+		bo.Material = mat
+	}
+	if od.Sprite != nil {
+		atlas, err := g.getAtlas(od.Sprite.Atlas)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+		}
+		frame, ok := atlas.Frames[od.Sprite.Frame]
+		if !ok {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: atlas %q has no frame %q", bl.Name, od.ID, od.Sprite.Atlas, od.Sprite.Frame)
+		}
+		sp := sprite.NewSprite(frame)
+		if parent == nil {
+			sp.X, sp.Y = od.X, od.Y
+			sp.Rotation = od.Rotation
+			sp.ScaleX, sp.ScaleY = od.EffectiveScaleX(), od.EffectiveScaleY()
+		} else {
+			x, y, rot, sx, sy, ok := decomposeTRS(bo.World)
+			if !ok {
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, errShearedSprite)
+			}
+			sp.X, sp.Y, sp.Rotation, sp.ScaleX, sp.ScaleY = x, y, rot, sx, sy
+		}
+		sp.OriginX = od.OriginX
+		sp.OriginY = od.OriginY
+		sp.FlipX = od.FlipX
+		sp.FlipY = od.FlipY
+		sp.Alpha = bo.WorldAlpha
+		sp.Z = od.Z
+		bo.Atlas = atlas
+		bo.Sprite = &sp
+		if bo.Material != nil {
+			bo.syncMaterial()
+			*materialed = append(*materialed, bo)
+		}
+		*drawables = append(*drawables, layerDrawable{z: sp.Z, sprite: bo})
+	}
+	if od.Particles != nil {
+		cfg, err := g.getParticles(od.Particles.File)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+		}
+		em := &particles.Emitter{}
+		if od.Particles.Atlas != "" {
+			atlas, err := g.getAtlas(od.Particles.Atlas)
+			if err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: particles atlas: %w", bl.Name, od.ID, err)
+			}
+			if err := checkParticleFrames(atlas, od.Particles.Atlas, cfg); err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+			}
+			em.Atlas = atlas
+		}
+		em.ReloadConfig(cfg)
+		wx, wy, wrot := emitterWorldTransform(parent, od, bo.World)
+		em.X, em.Y = wx, wy
+		em.Rotation = wrot + cfg.Rotation
+		if od.Z != 0 {
+			em.Z = od.Z
+		}
+		bo.Emitter = em
+		bo.emitterBaseRot = cfg.Rotation
+		bo.emitterZ = em.Z
+		*emitters = append(*emitters, bo)
+		*drawables = append(*drawables, layerDrawable{z: bo.emitterZ, emitter: bo})
+	}
+	if err := buildObjectSkeleton(bl, bo, resolver, g.getAtlas, g.getSkeleton); err != nil {
+		return nil, err
+	}
+	if bo.Skeleton != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, skel: bo})
+	}
+	localObjs[od.ID] = bo
+	for i := range od.Children {
+		child, err := buildSubtreeObject(bl, bo, &od.Children[i], resolver, g, localObjs, drawables, emitters, materialed)
+		if err != nil {
+			return nil, err
+		}
+		bo.Children = append(bo.Children, child)
+	}
+	return bo, nil
+}
+
+func planObjectComponentSpawns(root *ObjectDoc, reg *ComponentRegistry) (map[string][]resolvedSpawn, error) {
+	var plan map[string][]resolvedSpawn
+	var firstErr error
+	var visit func(o *ObjectDoc) bool
+	visit = func(o *ObjectDoc) bool {
+		if len(o.Components) > 0 {
+			for _, name := range slices.Sorted(maps.Keys(o.Components)) {
+				raw := o.Components[name]
+				if err := reg.CheckComponent(name, raw); err != nil {
+					var ce *ComponentError
+					if errors.As(err, &ce) {
+						ce.Object = o.ID
+					}
+					firstErr = err
+					return false
+				}
+				ct := reg.lookup(name)
+				if ct == nil || ct.Spawn == nil {
+					continue
+				}
+				data, _ := raw.(map[string]any)
+				fields, err := reg.Resolve(name, data)
+				if err != nil {
+					var ce *ComponentError
+					if errors.As(err, &ce) {
+						ce.Object = o.ID
+					}
+					firstErr = err
+					return false
+				}
+				if plan == nil {
+					plan = make(map[string][]resolvedSpawn)
+				}
+				plan[o.ID] = append(plan[o.ID], resolvedSpawn{
+					name:   name,
+					spawn:  ct.Spawn,
+					fields: fields,
+				})
+			}
+		}
+		for i := range o.Children {
+			if !visit(&o.Children[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	visit(root)
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return plan, nil
+}
+
+func spawnSubtreeEntities(
+	root *BuiltObject,
+	bl *BuiltLayer,
+	w *entities.World,
+	parentEntity entities.Entity,
+	plan map[string][]resolvedSpawn,
+) (map[string]entities.Entity, error) {
+	h := w.Hierarchy2D()
+	refs := entities.Component[ObjectRef](w)
+	spawned := make(map[string]entities.Entity)
+	var created []entities.Entity
+	rollback := func() {
+		for i := len(created) - 1; i >= 0; i-- {
+			w.Destroy(created[i])
+		}
+	}
+	hidden := !bl.Visible
+	var spawnErr error
+	var walk func(bo *BuiltObject, pEnt entities.Entity) bool
+	walk = func(bo *BuiltObject, pEnt entities.Entity) bool {
+		o := bo.Doc
+		e := w.Spawn()
+		if e == entities.Zero {
+			spawnErr = fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, o.ID, entities.ErrWorldDisposed)
+			return false
+		}
+		spawned[o.ID] = e
+		created = append(created, e)
+		h.SetLocal(e, entities.Transform2D{
+			X:        o.X,
+			Y:        o.Y,
+			Rotation: o.Rotation,
+			ScaleX:   o.EffectiveScaleX(),
+			ScaleY:   o.EffectiveScaleY(),
+			Hidden:   hidden && bo == root && pEnt == entities.Zero,
+		})
+		refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name})
+		if pEnt != entities.Zero {
+			if err := h.SetParent(e, pEnt, false); err != nil {
+				spawnErr = fmt.Errorf("sceneformat: layer %q object %q: parent entity: %w", bl.Name, o.ID, err)
+				return false
+			}
+		}
+		for _, task := range plan[o.ID] {
+			if err := task.spawn(w, e, task.fields); err != nil {
+				spawnErr = fmt.Errorf("sceneformat: layer %q object %q component %q: %w", bl.Name, o.ID, task.name, err)
+				return false
+			}
+		}
+		for _, child := range bo.Children {
+			if !walk(child, e) {
+				return false
+			}
+		}
+		return true
+	}
+	if !walk(root, parentEntity) {
+		rollback()
+		return nil, spawnErr
+	}
+	return spawned, nil
+}
+
+func indexOfBuiltObject(slice []*BuiltObject, target *BuiltObject) int {
+	for i, item := range slice {
+		if item == target {
+			return i
+		}
+	}
+	return -1
+}
+
+func removeBuiltObjectCompact(slice []*BuiltObject, target *BuiltObject) []*BuiltObject {
+	for i, item := range slice {
+		if item == target {
+			copy(slice[i:], slice[i+1:])
+			slice[len(slice)-1] = nil
+			return slice[:len(slice)-1]
+		}
+	}
+	return slice
+}
+
+func removeNotifierCompact(slice []*ScreenNotifier, target *ScreenNotifier) []*ScreenNotifier {
+	for i, item := range slice {
+		if item == target {
+			copy(slice[i:], slice[i+1:])
+			slice[len(slice)-1] = nil
+			return slice[:len(slice)-1]
+		}
+	}
+	return slice
+}
+
+func removeBehaviorCompact(slice []*objectBehaviors, target *objectBehaviors) []*objectBehaviors {
+	for i, item := range slice {
+		if item == target {
+			copy(slice[i:], slice[i+1:])
+			slice[len(slice)-1] = nil
+			return slice[:len(slice)-1]
+		}
+	}
+	return slice
+}
+
+// --- Zero-allocation steady-state InstancePool ---
+
+// InstancePool pre-compiles a scene document for repeated runtime spawning and freeing on one BuiltScene layer with zero steady-state heap allocations after warm-up.
+// Calling BuiltScene.Free(inst.Root.ID) or pool.Free(inst) tears down every subsystem (sprites, physics, 2D lights, signals, ECS entities) in the same step and recycles the slot back into the pool.
+type InstancePool struct {
+	scene    *BuiltScene
+	layer    *BuiltLayer
+	parentID string
+	base     string
+	resolver AssetResolver
+	world    *entities.World
+	signals  *Signals
+	compReg  *ComponentRegistry
+
+	// Pre-compiled template nodes in depth-first order (index 0 is the root container).
+	nodes   []poolNodeTemplate
+	conns   []poolConnTemplate
+	origIDs []string
+
+	free   []*instancePoolSlot
+	active int
+	nextID int
+}
+
+type poolNodeTemplate struct {
+	parentIdx  int // -1 for root
+	origID     string
+	template   ObjectDoc // cloned template fields (without children)
+	atlas      *sprite.Atlas
+	frame      sprite.Frame
+	hasSprite  bool
+	material   *resource.Material
+	hasLight2D bool
+	lightTpl   lights2d.Light
+	lightOffX  float32
+	lightOffY  float32
+	lightDir   float32
+	// 2D physics templates (non-sprite simple shapes).
+	hasPhysBody2D bool
+	physKind      string
+	physShapeTpl  physics.Shape
+	physRigidTpl  physics.RigidBody
+	physOffX      float32
+	physOffY      float32
+	physLayer     physics.LayerMask
+	physMask      physics.LayerMask
+	physVX        float32
+	physVY        float32
+	hasPhysTrig2D bool
+	trigComp      string
+	trigShapeTpl  physics.Shape
+	trigOffX      float32
+	trigOffY      float32
+	trigLayer     physics.LayerMask
+	trigMask      physics.LayerMask
+	// Pre-resolved ECS component spawns.
+	spawns []resolvedSpawn
+	// Pre-resolved Signals event names map (read-only after init).
+	evNames map[string]memberRef
+	// Pre-resolved built-in timer config.
+	hasTimer       bool
+	timerSeconds   float64
+	timerOneShot   bool
+	timerAutostart bool
+}
+
+type poolConnTemplate struct {
+	srcIdx int // index into nodes
+	dstIdx int // index into nodes
+	doc    ConnectionDoc
+	ev     memberRef
+	hm     memberRef
+	fn     HandlerFunc
+	args   map[string]any
+	once   bool
+	when   *whenExpr
+}
+
+type instancePoolSlot struct {
+	pool       *InstancePool
+	prefix     string
+	instance   Instance
+	ids        []string       // pre-formatted ID per node (0 = prefix, i = prefix+"/"+origID)
+	docs       []ObjectDoc    // working ObjectDoc per node (for re-seeding rootDoc & children slices)
+	childBufs  [][]ObjectDoc  // per-node pre-allocated Children slice backing arrays
+	bos        []*BuiltObject // pre-allocated BuiltObject per node
+	boChildBuf [][]*BuiltObject
+	sprites    []*sprite.Sprite
+	lights     []*lights2d.Light
+	physBodies []*physicsBinding2D
+	physTrigs  []*physicsBinding2D
+	conns      []ConnectionDoc
+	bindings   []*binding
+	timers     []*sceneTimer
+	evNames    []map[string]memberRef
+	entityVals []entities.Entity
+	allDocs    []*ObjectDoc
+}
+
+// NewInstancePool validates and pre-compiles doc for repeated steady-state spawning on s under opts.Layer (and optional opts.Parent, opts.World, opts.Signals, opts.Components).
+// Nothing in s changes if doc, assets, components, physics, lights, or connections are invalid.
+func (s *BuiltScene) NewInstancePool(doc *SceneDoc, resolver AssetResolver, opts InstanceOptions) (*InstancePool, error) {
+	if s == nil || s.Doc == nil {
+		return nil, errors.New("sceneformat: NewInstancePool on nil BuiltScene")
+	}
+	if doc == nil {
+		return nil, errors.New("sceneformat: NewInstancePool with nil scene document")
+	}
+	if opts.Layer == "" {
+		return nil, errors.New("sceneformat: NewInstancePool requires a layer name")
+	}
+	bl := s.Layer(opts.Layer)
+	if bl == nil {
+		return nil, fmt.Errorf("sceneformat: layer %q not found", opts.Layer)
+	}
+	if opts.Parent != "" {
+		parent := s.Objects[opts.Parent]
+		if parent.isDead() {
+			return nil, fmt.Errorf("sceneformat: parent object %q not found", opts.Parent)
+		}
+		if parent.Layer != opts.Layer {
+			return nil, fmt.Errorf("sceneformat: parent object %q belongs to layer %q, not %q", opts.Parent, parent.Layer, opts.Layer)
+		}
+		depth := 0
+		for cur := parent; cur != nil; cur = cur.Parent {
+			depth++
+			if depth >= MaxSceneNesting {
+				return nil, fmt.Errorf("sceneformat: runtime scene instancing under %q exceeds maximum nesting depth of %d", opts.Parent, MaxSceneNesting)
+			}
+		}
+	}
+
+	if opts.Signals != nil && opts.Signals.reg == nil {
+		return nil, errors.New("sceneformat: Signals has no component registry (create it with Connect or SpawnConnected)")
+	}
+
+	world := opts.World
+	if opts.Signals != nil && opts.Signals.world != nil {
+		if world != nil && world != opts.Signals.world {
+			return nil, errors.New("sceneformat: InstanceOptions.World does not match InstanceOptions.Signals' world")
+		}
+		if world == nil {
+			world = opts.Signals.world
+		}
+	}
+	if world != nil && world.Disposed() {
+		return nil, fmt.Errorf("sceneformat: NewInstancePool: %w", entities.ErrWorldDisposed)
+	}
+
+	resolved, err := resolveInstancedDoc(doc, resolver, opts.Source)
+	if err != nil {
+		return nil, err
+	}
+
+	base := opts.Prefix
+	if base == "" {
+		base = instancePrefixBase(opts.Source, resolved)
+	}
+	origIDs := collectDocObjectIDs(resolved)
+
+	compReg := opts.Components
+	if compReg == nil && opts.Signals != nil {
+		compReg = opts.Signals.reg
+	}
+
+	getters := makeAssetGetters(resolver)
+
+	p := &InstancePool{
+		scene:    s,
+		layer:    bl,
+		parentID: opts.Parent,
+		base:     base,
+		resolver: resolver,
+		world:    world,
+		signals:  opts.Signals,
+		compReg:  compReg,
+		origIDs:  origIDs,
+	}
+
+	// Node 0 is the instance root container.
+	p.nodes = append(p.nodes, poolNodeTemplate{parentIdx: -1})
+	origToIdx := make(map[string]int, len(origIDs))
+
+	var compileNode func(od *ObjectDoc, parentIdx int) error
+	compileNode = func(od *ObjectDoc, parentIdx int) error {
+		idx := len(p.nodes)
+		origToIdx[od.ID] = idx
+
+		tpl := cloneObjectFields(od)
+		node := poolNodeTemplate{
+			parentIdx: parentIdx,
+			origID:    od.ID,
+			template:  tpl,
+		}
+		if od.Material != "" {
+			mat, err := getters.getMaterial(od.Material)
+			if err != nil {
+				return fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+			}
+			node.material = mat
+		}
+		if od.Sprite != nil {
+			atlas, err := getters.getAtlas(od.Sprite.Atlas)
+			if err != nil {
+				return fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+			}
+			frame, ok := atlas.Frames[od.Sprite.Frame]
+			if !ok {
+				return fmt.Errorf("sceneformat: layer %q object %q: atlas %q has no frame %q", bl.Name, od.ID, od.Sprite.Atlas, od.Sprite.Frame)
+			}
+			node.atlas = atlas
+			node.frame = frame
+			node.hasSprite = true
+		}
+		if bl.Visible && bl.Space == SpaceWorld {
+			if _, hasLight := od.Components[Light2DComponentName]; hasLight {
+				idAffine := math2d.Identity()
+				l, dbg, err := ExtractLight2D(od, &idAffine)
+				if err != nil {
+					return err
+				}
+				if l != nil {
+					node.hasLight2D = true
+					node.lightTpl = *l
+					node.lightOffX = dbg.OffsetX
+					node.lightOffY = dbg.OffsetY
+					node.lightDir = dbg.Direction
+				}
+			}
+		}
+		if s.Physics != nil {
+			if err := compilePoolPhysics2D(&node, od, s.Physics, resolver); err != nil {
+				return err
+			}
+		}
+		if compReg != nil && len(od.Components) > 0 {
+			for _, name := range slices.Sorted(maps.Keys(od.Components)) {
+				raw := od.Components[name]
+				if err := compReg.CheckComponent(name, raw); err != nil {
+					var ce *ComponentError
+					if errors.As(err, &ce) {
+						ce.Object = od.ID
+					}
+					return err
+				}
+				ct := compReg.lookup(name)
+				if ct != nil && ct.Spawn != nil {
+					data, _ := raw.(map[string]any)
+					fields, err := compReg.Resolve(name, data)
+					if err != nil {
+						var ce *ComponentError
+						if errors.As(err, &ce) {
+							ce.Object = od.ID
+						}
+						return err
+					}
+					node.spawns = append(node.spawns, resolvedSpawn{
+						name:   name,
+						spawn:  ct.Spawn,
+						fields: fields,
+					})
+				}
+			}
+		}
+		if opts.Signals != nil && opts.Signals.reg != nil {
+			node.evNames = eventNames(od, opts.Signals.reg)
+			if t := makeSceneTimer(od); t != nil {
+				node.hasTimer = true
+				node.timerSeconds = t.seconds
+				node.timerOneShot = t.oneShot
+				node.timerAutostart = t.running
+			}
+		}
+
+		p.nodes = append(p.nodes, node)
+		for i := range od.Children {
+			if err := compileNode(&od.Children[i], idx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for li := range resolved.Layers {
+		for j := range resolved.Layers[li].Objects {
+			if err := compileNode(&resolved.Layers[li].Objects[j], 0); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Pre-compile internal connections for Signals.
+	if opts.Signals != nil && len(resolved.Connections) > 0 {
+		if opts.Signals.reg == nil {
+			return nil, errors.New("sceneformat: Signals has no component registry (create it with Connect or SpawnConnected)")
+		}
+		byOrig := make(map[string]*ObjectDoc, len(p.nodes))
+		for i := 1; i < len(p.nodes); i++ {
+			byOrig[p.nodes[i].origID] = &p.nodes[i].template
+		}
+		bs, err := bindConnectionSlice(resolved.Connections, func(id string) (*ObjectDoc, bool) {
+			o, ok := byOrig[id]
+			return o, ok
+		}, opts.Signals.reg, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		for i, b := range bs {
+			p.conns = append(p.conns, poolConnTemplate{
+				srcIdx: origToIdx[b.source.ID],
+				dstIdx: origToIdx[b.target.ID],
+				doc:    resolved.Connections[i],
+				ev:     b.event,
+				hm:     b.handler,
+				fn:     b.fn,
+				args:   b.args,
+				once:   b.once,
+				when:   b.when,
+			})
+		}
+	}
+
+	if opts.Signals != nil {
+		s.trackSignals(opts.Signals)
+	}
+
+	return p, nil
+}
+
+func compilePoolPhysics2D(node *poolNodeTemplate, od *ObjectDoc, ps *PhysicsScene, resolver AssetResolver) error {
+	rawBody, hasBody := od.Components[Body2DComponentName]
+	rawCol, hasCol := od.Components[Collider2DComponentName]
+	rawTrig, hasTrig := od.Components[Trigger2DComponentName]
+	if !hasBody && !hasCol && !hasTrig {
+		return nil
+	}
+	asx := float32(math.Abs(float64(od.EffectiveScaleX())))
+	asy := float32(math.Abs(float64(od.EffectiveScaleY())))
+	if asx == 0 {
+		asx = 1
+	}
+	if asy == 0 {
+		asy = 1
+	}
+	if hasTrig {
+		resolved, err := resolvePhysicsComponent(od.ID, Trigger2DComponentName, rawTrig)
+		if err != nil {
+			return err
+		}
+		layerMask, maskBits, err := resolveLayerMask2D(od.ID, Trigger2DComponentName, resolved, ps.layers)
+		if err != nil {
+			return err
+		}
+		shape, offX, offY, err := buildShape2D(od.ID, Trigger2DComponentName, resolved, 0, 0, asx, asy)
+		if err != nil {
+			return err
+		}
+		node.hasPhysTrig2D = true
+		node.trigComp = Trigger2DComponentName
+		node.trigShapeTpl = shape
+		node.trigOffX = offX
+		node.trigOffY = offY
+		node.trigLayer = layerMask
+		node.trigMask = maskBits
+	}
+	if !hasBody && !hasCol {
+		return nil
+	}
+	var colResolved map[string]any
+	if hasCol {
+		var err error
+		colResolved, err = resolvePhysicsComponent(od.ID, Collider2DComponentName, rawCol)
+		if err != nil {
+			return err
+		}
+	} else {
+		colResolved, _ = builtinPhysicsReg.Resolve(Collider2DComponentName, nil)
+	}
+	layerMask, maskBits, err := resolveLayerMask2D(od.ID, Collider2DComponentName, colResolved, ps.layers)
+	if err != nil {
+		return err
+	}
+	shape, offX, offY, err := buildShape2D(od.ID, Collider2DComponentName, colResolved, 0, 0, asx, asy)
+	if err != nil {
+		return err
+	}
+	if hasCol && colResolved["isTrigger"].(bool) && !hasBody {
+		node.hasPhysTrig2D = true
+		node.trigComp = Collider2DComponentName
+		node.trigShapeTpl = shape
+		node.trigOffX = offX
+		node.trigOffY = offY
+		node.trigLayer = layerMask
+		node.trigMask = maskBits
+		return nil
+	}
+	kind := "static"
+	var bodyResolved map[string]any
+	var rawBodyMap map[string]any
+	if hasBody {
+		var err error
+		bodyResolved, err = resolvePhysicsComponent(od.ID, Body2DComponentName, rawBody)
+		if err != nil {
+			return err
+		}
+		rawBodyMap, _ = rawBody.(map[string]any)
+		kind = bodyResolved["kind"].(string)
+	} else {
+		bodyResolved, _ = builtinPhysicsReg.Resolve(Body2DComponentName, map[string]any{"kind": "static"})
+	}
+
+	mass := float32(bodyResolved["mass"].(float64))
+	if kind != "dynamic" {
+		mass = 0
+	}
+	var rb *physics.RigidBody
+	switch shape.Kind {
+	case physics.ShapeCircle:
+		rb = physics.NewRigidCircle(offX, offY, shape.Circle.R, mass)
+	case physics.ShapeBox:
+		rb = physics.NewRigidBox(offX, offY, shape.Box.W, shape.Box.H, mass)
+	default:
+		if shape.Kind == physics.ShapeSegment && kind == "dynamic" {
+			return &ComponentError{Object: od.ID, Component: Collider2DComponentName, Field: "shape", Msg: `shape "segment" has no area and cannot collide on a dynamic body`}
+		}
+		rb = physics.NewRigidBody(shape, mass)
+	}
+	rb.Layer = layerMask
+	rb.Mask = maskBits
+	if matPath, _ := bodyResolved["material"].(string); matPath != "" {
+		getMat := ps.physicsMaterialGetter(resolver)
+		pm, err := getMat(matPath)
+		if err != nil {
+			return fmt.Errorf("sceneformat: object %q component %q: %w", od.ID, Body2DComponentName, err)
+		}
+		pm.ApplyTo(rb)
+	}
+	applyBody2DMaterialFields(rb, bodyResolved, rawBodyMap)
+	if kind == "dynamic" {
+		rb.VX = float32(bodyResolved["vx"].(float64))
+		rb.VY = float32(bodyResolved["vy"].(float64))
+		rb.SetGravityScale(float32(bodyResolved["gravityScale"].(float64)))
+	}
+	if kind == "kinematic" || kind == "dynamic" {
+		node.physVX = float32(bodyResolved["vx"].(float64))
+		node.physVY = float32(bodyResolved["vy"].(float64))
+	}
+
+	node.hasPhysBody2D = true
+	node.physKind = kind
+	node.physShapeTpl = shape
+	node.physRigidTpl = *rb
+	node.physOffX = offX
+	node.physOffY = offY
+	node.physLayer = layerMask
+	node.physMask = maskBits
+	return nil
+}
+
+// Prewarm ensures at least n recycled slots are ready in p so subsequent Spawn calls perform zero heap allocations.
+func (p *InstancePool) Prewarm(n int) error {
+	if p == nil {
+		return errors.New("sceneformat: Prewarm on nil InstancePool")
+	}
+	if n < 0 {
+		return fmt.Errorf("sceneformat: Prewarm count %d must be non-negative", n)
+	}
+	maxSlots := MaxResolvedObjects / max(1, len(p.nodes))
+	if n > maxSlots {
+		return fmt.Errorf("sceneformat: Prewarm count %d exceeds maximum of %d slots", n, maxSlots)
+	}
+	for len(p.free) < n {
+		slot := p.newSlot()
+		p.free = append(p.free, slot)
+	}
+	return nil
+}
+
+// Active returns how many instances from p are currently live in its BuiltScene.
+func (p *InstancePool) Active() int {
+	if p == nil {
+		return 0
+	}
+	return p.active
+}
+
+// Available returns how many pre-allocated recycled slots are waiting in p.
+func (p *InstancePool) Available() int {
+	if p == nil {
+		return 0
+	}
+	return len(p.free)
+}
+
+// Free removes inst from p's BuiltScene and returns its slot to p. It returns false if inst is nil, already freed, or does not belong to p.
+func (p *InstancePool) Free(inst *Instance) bool {
+	if p == nil || p.scene == nil || inst == nil || inst.Root == nil {
+		return false
+	}
+	if inst.Root.poolSlot == nil || inst.Root.poolSlot.pool != p {
+		return false
+	}
+	return p.scene.Free(inst.Root.ID)
+}
+
+func (p *InstancePool) newSlot() *instancePoolSlot {
+	nNodes := len(p.nodes)
+	// Pick a unique prefix for this slot.
+	var prefix string
+	for {
+		p.nextID++
+		cand := p.base + "#" + strconv.Itoa(p.nextID)
+		if p.scene.idTaken(cand, p.signals) {
+			continue
+		}
+		taken := false
+		for _, oid := range p.origIDs {
+			if p.scene.idTaken(cand+"/"+oid, p.signals) {
+				taken = true
+				break
+			}
+		}
+		if !taken {
+			prefix = cand
+			break
+		}
+	}
+	if p.scene.prefixCounters == nil {
+		p.scene.prefixCounters = make(map[string]int)
+	}
+	if p.nextID > p.scene.prefixCounters[p.base] {
+		p.scene.prefixCounters[p.base] = p.nextID
+	}
+
+	slot := &instancePoolSlot{
+		pool:       p,
+		prefix:     prefix,
+		ids:        make([]string, nNodes),
+		docs:       make([]ObjectDoc, nNodes),
+		childBufs:  make([][]ObjectDoc, nNodes),
+		bos:        make([]*BuiltObject, nNodes),
+		boChildBuf: make([][]*BuiltObject, nNodes),
+		sprites:    make([]*sprite.Sprite, nNodes),
+		lights:     make([]*lights2d.Light, nNodes),
+		physBodies: make([]*physicsBinding2D, nNodes),
+		physTrigs:  make([]*physicsBinding2D, nNodes),
+		evNames:    make([]map[string]memberRef, nNodes),
+		allDocs:    make([]*ObjectDoc, nNodes),
+	}
+	if p.world != nil {
+		slot.instance.Entities = make(map[string]entities.Entity, nNodes)
+		slot.entityVals = make([]entities.Entity, nNodes)
+	}
+
+	// Count children per node so each node's child slice has exact capacity.
+	childCounts := make([]int, nNodes)
+	for i := 1; i < nNodes; i++ {
+		childCounts[p.nodes[i].parentIdx]++
+	}
+	for i := 0; i < nNodes; i++ {
+		if i == 0 {
+			slot.ids[i] = prefix
+		} else {
+			slot.ids[i] = prefix + "/" + p.nodes[i].origID
+		}
+		if childCounts[i] > 0 {
+			slot.childBufs[i] = make([]ObjectDoc, childCounts[i])
+			slot.boChildBuf[i] = make([]*BuiltObject, 0, childCounts[i])
+		}
+		node := &p.nodes[i]
+		slot.docs[i] = cloneObjectFields(&node.template)
+		slot.docs[i].ID = slot.ids[i]
+		slot.evNames[i] = node.evNames
+
+		bo := &BuiltObject{
+			ID:       slot.ids[i],
+			Layer:    p.layer.Name,
+			Atlas:    node.atlas,
+			Material: node.material,
+			world:    p.world,
+			signals:  p.signals,
+			freed:    true,
+		}
+		if i == 0 {
+			bo.poolSlot = slot
+		}
+		if node.hasSprite {
+			sp := sprite.NewSprite(node.frame)
+			slot.sprites[i] = &sp
+			bo.Sprite = &sp
+		}
+		if node.hasLight2D {
+			l := node.lightTpl
+			slot.lights[i] = &l
+		}
+		slot.bos[i] = bo
+		if i > 0 {
+			pIdx := node.parentIdx
+			bo.Parent = slot.bos[pIdx]
+			slot.boChildBuf[pIdx] = append(slot.boChildBuf[pIdx], bo)
+		}
+	}
+	for i := 0; i < nNodes; i++ {
+		slot.bos[i].Children = slot.boChildBuf[i]
+	}
+
+	// Pre-allocate 2D physics bindings for pooled nodes.
+	if p.scene.Physics != nil {
+		for i := 1; i < nNodes; i++ {
+			node := &p.nodes[i]
+			bo := slot.bos[i]
+			if node.hasPhysTrig2D {
+				tr := p.scene.Physics.makeTrigger2D(bo.ID, node.trigComp, node.trigShapeTpl, node.trigLayer, node.trigMask)
+				slot.physTrigs[i] = &physicsBinding2D{
+					bo:          bo,
+					offsetX:     node.trigOffX,
+					offsetY:     node.trigOffY,
+					isTrigger:   true,
+					trigger:     tr,
+					triggerComp: node.trigComp,
+				}
+			}
+			if node.hasPhysBody2D {
+				body := &physics.Body{
+					Tag:      bo.ID,
+					Shape:    node.physShapeTpl,
+					Layer:    node.physLayer,
+					Mask:     node.physMask,
+					VX:       node.physVX,
+					VY:       node.physVY,
+					UserData: bo,
+				}
+				rb := new(physics.RigidBody)
+				*rb = node.physRigidTpl
+				rb.Tag = bo.ID
+				rb.UserData = bo
+				slot.physBodies[i] = &physicsBinding2D{
+					bo:      bo,
+					kind:    node.physKind,
+					body:    body,
+					rigid:   rb,
+					offsetX: node.physOffX,
+					offsetY: node.physOffY,
+				}
+			}
+		}
+	}
+
+	// Pre-allocate Signals bindings, timers, and ConnectionDocs.
+	if len(p.conns) > 0 {
+		slot.conns = make([]ConnectionDoc, len(p.conns))
+		slot.bindings = make([]*binding, len(p.conns))
+		for i, ct := range p.conns {
+			cd := ct.doc
+			cd.From = slot.ids[ct.srcIdx]
+			cd.To = slot.ids[ct.dstIdx]
+			slot.conns[i] = cd
+			slot.bindings[i] = &binding{
+				index:   i,
+				event:   ct.ev,
+				handler: ct.hm,
+				fn:      ct.fn,
+				args:    ct.args,
+				once:    ct.once,
+				when:    ct.when,
+			}
+		}
+	}
+	for i := 1; i < nNodes; i++ {
+		if p.nodes[i].hasTimer {
+			slot.timers = append(slot.timers, &sceneTimer{
+				id:      slot.ids[i],
+				seconds: p.nodes[i].timerSeconds,
+				oneShot: p.nodes[i].timerOneShot,
+			})
+		}
+	}
+
+	slot.instance.Prefix = prefix
+	slot.instance.Root = slot.bos[0]
+	return slot
+}
+
+func (p *InstancePool) returnSlot(slot *instancePoolSlot) {
+	if p == nil || slot == nil {
+		return
+	}
+	if p.active > 0 {
+		p.active--
+	}
+	for i, bo := range slot.bos {
+		bo.Parent = nil
+		if len(bo.Children) > 0 {
+			clear(bo.Children)
+		}
+		if len(slot.boChildBuf[i]) > 0 {
+			clear(slot.boChildBuf[i])
+			slot.boChildBuf[i] = slot.boChildBuf[i][:0]
+		}
+		bo.Children = slot.boChildBuf[i]
+	}
+	if slot.instance.Entities != nil {
+		clear(slot.instance.Entities)
+	}
+	for i := range slot.entityVals {
+		slot.entityVals[i] = entities.Zero
+	}
+	p.free = append(p.free, slot)
+}
+
+// Spawn activates one instance from p at local position (x, y) on p's layer (and optional parent) with zero steady-state heap allocations once p is warmed up.
+func (p *InstancePool) Spawn(x, y float32) (*Instance, error) {
+	if p == nil || p.scene == nil || p.scene.Doc == nil {
+		return nil, errors.New("sceneformat: Spawn on nil InstancePool")
+	}
+	if !isFinite(x) || !isFinite(y) {
+		return nil, fmt.Errorf("sceneformat: spawn position (%v, %v) must be finite", x, y)
+	}
+	if len(p.scene.Objects)+len(p.nodes) > MaxResolvedObjects {
+		return nil, fmt.Errorf("sceneformat: spawn exceeds maximum of %d objects", MaxResolvedObjects)
+	}
+	var parent *BuiltObject
+	if p.parentID != "" {
+		parent = p.scene.Objects[p.parentID]
+		if parent.isDead() {
+			return nil, fmt.Errorf("sceneformat: parent object %q not found", p.parentID)
+		}
+	}
+	if p.world != nil && p.world.Disposed() {
+		return nil, fmt.Errorf("sceneformat: spawn: %w", entities.ErrWorldDisposed)
+	}
+
+	var slot *instancePoolSlot
+	if n := len(p.free); n > 0 {
+		slot = p.free[n-1]
+		p.free[n-1] = nil
+		p.free = p.free[:n-1]
+	} else {
+		slot = p.newSlot()
+	}
+
+	s := p.scene
+	bl := p.layer
+	nNodes := len(p.nodes)
+
+	// Re-seed ObjectDocs from compiled templates into slot.docs & slot.childBufs (0 allocs).
+	slot.docs[0].ID = slot.ids[0]
+	slot.docs[0].X = x
+	slot.docs[0].Y = y
+	slot.docs[0].Children = slot.childBufs[0]
+
+	childPos := [64]int{}
+	var childPosSlice []int
+	if nNodes <= len(childPos) {
+		childPosSlice = childPos[:nNodes]
+	} else {
+		childPosSlice = make([]int, nNodes)
+	}
+	for i := 0; i < nNodes; i++ {
+		slot.boChildBuf[i] = slot.boChildBuf[i][:0]
+	}
+	for i := 1; i < nNodes; i++ {
+		tpl := &p.nodes[i].template
+		d := &slot.docs[i]
+		d.X, d.Y, d.PosZ = tpl.X, tpl.Y, tpl.PosZ
+		d.OriginX, d.OriginY = tpl.OriginX, tpl.OriginY
+		d.Rotation, d.RotX, d.RotY, d.RotZ = tpl.Rotation, tpl.RotX, tpl.RotY, tpl.RotZ
+		d.ScaleX, d.ScaleY, d.ScaleZ = tpl.ScaleX, tpl.ScaleY, tpl.ScaleZ
+		d.FlipX, d.FlipY = tpl.FlipX, tpl.FlipY
+		d.Alpha = tpl.Alpha
+		d.Z = tpl.Z
+		d.Children = slot.childBufs[i]
+		pIdx := p.nodes[i].parentIdx
+		slot.bos[i].Parent = slot.bos[pIdx]
+		slot.boChildBuf[pIdx] = append(slot.boChildBuf[pIdx], slot.bos[i])
+	}
+	for i := 0; i < nNodes; i++ {
+		slot.bos[i].Children = slot.boChildBuf[i]
+	}
+	for i := 1; i < nNodes; i++ {
+		pIdx := p.nodes[i].parentIdx
+		slot.childBufs[pIdx][childPosSlice[pIdx]] = slot.docs[i]
+		childPosSlice[pIdx]++
+	}
+	slot.docs[0].Children = slot.childBufs[0]
+
+	// Append rootDoc to parent.Doc.Children or bl.Doc.Objects and rebind all Doc pointers.
+	rootBO := slot.bos[0]
+	rootBO.Parent = parent
+	if parent != nil {
+		parent.Doc.Children = append(parent.Doc.Children, slot.docs[0])
+		parent.Children = append(parent.Children, rootBO)
+		s.rebindSliceDocs(parent.Children, parent.Doc.Children)
+	} else {
+		bl.Doc.Objects = append(bl.Doc.Objects, slot.docs[0])
+		bl.Objects = append(bl.Objects, rootBO)
+		s.rebindSliceDocs(bl.Objects, bl.Doc.Objects)
+	}
+
+	// Reset BuiltObjects, transforms, sprites, lights, physics, and register into BuiltScene.
+	for i := 0; i < nNodes; i++ {
+		bo := slot.bos[i]
+		bo.freed = false
+		bo.pendingFree = false
+		bo.freeing = false
+		bo.world = p.world
+		bo.signals = p.signals
+		od := bo.Doc
+		slot.allDocs[i] = od
+		bo.World = od.LocalTransform()
+		bo.WorldAlpha = od.EffectiveAlpha()
+		if bo.Parent != nil {
+			bo.World = bo.Parent.World.Mul(bo.World)
+			bo.WorldAlpha *= bo.Parent.WorldAlpha
+		}
+		if bo.Sprite != nil {
+			sp := bo.Sprite
+			node := &p.nodes[i]
+			sp.Frame = node.frame
+			if bo.Parent == nil {
+				sp.X, sp.Y = od.X, od.Y
+				sp.Rotation = od.Rotation
+				sp.ScaleX, sp.ScaleY = od.EffectiveScaleX(), od.EffectiveScaleY()
+			} else if tx, ty, rot, sx, sy, ok := decomposeTRS(bo.World); ok {
+				sp.X, sp.Y, sp.Rotation, sp.ScaleX, sp.ScaleY = tx, ty, rot, sx, sy
+			}
+			sp.OriginX, sp.OriginY = od.OriginX, od.OriginY
+			sp.FlipX, sp.FlipY = od.FlipX, od.FlipY
+			sp.Alpha = bo.WorldAlpha
+			sp.Z = od.Z
+			if bo.Material != nil {
+				bo.syncMaterial()
+				s.materialed = append(s.materialed, bo)
+			}
+			bl.insertDrawable(layerDrawable{z: sp.Z, sprite: bo})
+		}
+		if l := slot.lights[i]; l != nil {
+			node := &p.nodes[i]
+			*l = node.lightTpl
+			wp := bo.World.TransformPoint(math2d.V2(node.lightOffX, node.lightOffY))
+			l.X = wp.X
+			l.Y = wp.Y
+			if l.ConeSpread != 0 {
+				sinD, cosD := math.Sincos(float64(node.lightDir))
+				dirVec := bo.World.TransformVector(math2d.Vec2{X: float32(cosD), Y: float32(sinD)})
+				l.ConeAngle = float32(math.Atan2(float64(dirVec.Y), float64(dirVec.X)))
+			}
+			s.registerLight2D(bo.ID, l)
+		}
+		if s.Physics != nil {
+			wx, wy, wrot, _, _, ok := decomposeTRS(bo.World)
+			if !ok {
+				wx, wy = od.X, od.Y
+				wrot = od.Rotation
+			}
+			if b2 := slot.physTrigs[i]; b2 != nil {
+				node := &p.nodes[i]
+				b2.trigger.Shape = node.trigShapeTpl.Translated(wx, wy)
+				s.Physics.addPooled2D(b2)
+			}
+			if b2 := slot.physBodies[i]; b2 != nil {
+				node := &p.nodes[i]
+				b2.body.Shape = node.physShapeTpl.Translated(wx, wy)
+				b2.body.VX = node.physVX
+				b2.body.VY = node.physVY
+				b2.body.UserData = bo
+				if b2.rigid != nil {
+					*b2.rigid = node.physRigidTpl
+					b2.rigid.Tag = bo.ID
+					b2.rigid.UserData = bo
+					b2.rigid.X = wx + node.physOffX
+					b2.rigid.Y = wy + node.physOffY
+					b2.rigid.Angle = wrot
+					b2.rigid.Shape = node.physShapeTpl.Translated(wx, wy)
+				}
+				s.Physics.addPooled2D(b2)
+			}
+		}
+		s.Objects[bo.ID] = bo
+	}
+
+	// Spawn ECS entities if configured (0 allocs once World is warmed up).
+	if p.world != nil {
+		h := p.world.Hierarchy2D()
+		refs := entities.Component[ObjectRef](p.world)
+		parentEntity := entities.Zero
+		if parent != nil {
+			parentEntity = s.findEntity(parent.ID, p.world, p.signals)
+		}
+		hidden := !bl.Visible
+		for i := 0; i < nNodes; i++ {
+			bo := slot.bos[i]
+			o := bo.Doc
+			e := p.world.Spawn()
+			if e == entities.Zero {
+				p.active++
+				s.freeNow(rootBO.ID)
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, o.ID, entities.ErrWorldDisposed)
+			}
+			slot.entityVals[i] = e
+			slot.instance.Entities[o.ID] = e
+			bo.entity = e
+			if s.entityByObj == nil {
+				s.entityByObj = make(map[string]entities.Entity)
+			}
+			s.entityByObj[o.ID] = e
+			pEnt := parentEntity
+			if i > 0 {
+				pEnt = slot.entityVals[p.nodes[i].parentIdx]
+			}
+			h.SetLocal(e, entities.Transform2D{
+				X:        o.X,
+				Y:        o.Y,
+				Rotation: o.Rotation,
+				ScaleX:   o.EffectiveScaleX(),
+				ScaleY:   o.EffectiveScaleY(),
+				Hidden:   hidden && i == 0 && pEnt == entities.Zero,
+			})
+			refs.Set(e, ObjectRef{ID: o.ID, Layer: bl.Name})
+			if pEnt != entities.Zero {
+				if err := h.SetParent(e, pEnt, false); err != nil {
+					p.active++
+					s.freeNow(rootBO.ID)
+					return nil, fmt.Errorf("sceneformat: layer %q object %q: parent entity: %w", bl.Name, o.ID, err)
+				}
+			}
+			for _, task := range p.nodes[i].spawns {
+				if err := task.spawn(p.world, e, task.fields); err != nil {
+					p.active++
+					s.freeNow(rootBO.ID)
+					return nil, fmt.Errorf("sceneformat: layer %q object %q component %q: %w", bl.Name, o.ID, task.name, err)
+				}
+			}
+		}
+	}
+
+	if len(slot.conns) > 0 {
+		s.Doc.Connections = append(s.Doc.Connections, slot.conns...)
+	}
+
+	if p.signals != nil {
+		for i, ct := range p.conns {
+			slot.bindings[i].source = slot.allDocs[ct.srcIdx]
+			slot.bindings[i].target = slot.allDocs[ct.dstIdx]
+		}
+		ti := 0
+		for i := 1; i < nNodes; i++ {
+			if p.nodes[i].hasTimer {
+				slot.timers[ti].remaining = p.nodes[i].timerSeconds
+				slot.timers[ti].running = p.nodes[i].timerAutostart
+				ti++
+			}
+		}
+		p.signals.addPooled(slot.allDocs, slot.evNames, slot.bindings, slot.timers, slot.ids, slot.entityVals)
+	}
+
+	p.active++
+	return &slot.instance, nil
+}

@@ -272,7 +272,7 @@ overlay.Sync(proj)
 
 ## 界面屏幕文件（`*.screen.yaml`）
 
-可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
+可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
 屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`）：
 
@@ -405,6 +405,61 @@ screen.Update(dt)
 
 屏幕节点轨道支持 `x`、`y`、`scaleX`、`scaleY`、`rotation`、`alpha` 和 `visible` 属性，关键帧可使用 `resource.Interp` 上的任意具名缓动（`sine`、`quad`、`cubic`、`expo`、`back`、`bounce`、`elastic` 与 `_in`、`_out`、`_in_out` 组合）。奖励弹窗入场途中与落定后的实机截图对比：[入场中](../screenshots/screen-animations/before.png)、[落定后](../screenshots/screen-animations/after.png)。
 
+### 可复用界面片段（版本 2）
+
+`version: 2` 屏幕文件（`https://nsgo.games/schemas/screen.v2.json`）可在节点上用 `screen:` 替代 `type:` 来实例化其他任意 `*.screen.yaml` 文件，并通过 `overrides:` 为该片段内部节点覆写视觉、尺寸、文本、精灵、颜色、变换或 `deviceClasses` 等字段。结构字段（`id`、`type`、`screen`、`overrides`、`children`）不能出现在 `overrides:` 中。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
+```
+
+作者编写的节点 ID 不能包含 `/`。调用 `ResolveScreen(doc, fsys)` 展开 ID 为 `play` 的片段实例时，片段内所有节点都会获得带前缀的 ID（如 `play/frame`、`play/label`，嵌套实例递归形成 `<outer>/<inner>/<leaf>`）。`BuildScreen` 与 `CheckScreen` 作用于展开后的副本，`BuiltScreen.Nodes`、`BuiltScreen.Widget`、`ScreenBuildOptions.OnClick` 以及 `animations:` 轨道均按完整的带前缀 ID 引用实例节点。对尚未展开的屏幕调用 `BuildScreen` 会返回 `ErrUnresolvedScreen`；`EncodeScreen` 按作者编写的引用与覆写原样写回，不会展平文件。
+
+```go
+raw, err := gameui.LoadScreenFS(assetsFS, "screens/title.screen.yaml")
+if err != nil {
+	return err
+}
+resolved, err := gameui.ResolveScreen(raw, assetsFS)
+if err != nil {
+	return err
+}
+menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
+	Catalog: catalog,
+	Locale:  "en",
+	OnClick: map[string]func(){
+		"play/label": startGame,
+		"quit/label": quitGame,
+	},
+})
+```
+
+在编辑器的 HUD 布局视图中，实例节点带锁标显示为只读结构，而每个实例的属性覆写可直接编辑并实时刷新四种参考设备预览，同时不修改共享片段文件：[修改覆写前](../screenshots/screen-fragments/before.png)、[修改覆写后](../screenshots/screen-fragments/after.png)。
+
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
 `game check`（及 `gameui.CheckScreen`）会检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
@@ -417,9 +472,10 @@ screen.Update(dt)
 - `scale: nine_slice` 的 `image` 节点引用了没有 `meta.slices` 的图集帧（或缺少有效 `image.nineSlice` 伴随文件的普通 PNG）；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失；
-- `animations` 引用的片段文件缺失、轨道目标为空或指向不存在的屏幕节点 ID、使用了未知屏幕属性，或关键帧数值越界。
+- `animations` 引用的片段文件缺失、轨道目标为空或指向不存在的屏幕节点 ID、使用了未知屏幕属性，或关键帧数值越界；
+- 片段 `screen:` 循环引用、片段文件缺失、`overrides:` 指向不存在的节点 ID，或覆写字段不被目标节点类型支持。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `animations` 片段路径、`sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `screen:` 片段路径、`animations` 片段路径、`sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`），并覆盖 `overrides:` 中的条目。`game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` 会原地更新 `screen:` 引用，`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml`（含片段覆写）与 YAML 本地化字符串表中的键。
 
 ## 文本效果
 
