@@ -1708,22 +1708,27 @@
       "additionalProperties": false
     },
     "ParticlesRef": {
-      "description": "ParticlesRef binds an object to a versioned 2D particle emitter YAML file (particles.Config) and an optional sprite atlas for its frameNames.",
+      "description": "ParticlesRef binds an object to a versioned 2D particle emitter YAML file (particles.Config) or a versioned effect file (particles.Effect), with an optional sprite atlas for its frameNames and, for an effect, parameter values set per object.",
       "type": "object",
       "properties": {
         "file": {
-          "description": "File is the slash-separated path from the project root to a particle emitter YAML file, such as \"fx/fire.particles.yaml\".",
-          "type": "string",
-          "minLength": 1
+          "description": "File is the slash-separated path from the project root to a particle emitter YAML file, such as \"fx/fire.particles.yaml\". Exactly one of File and Effect is set.",
+          "type": "string"
+        },
+        "effect": {
+          "description": "Effect is the slash-separated path from the project root to a particle effect YAML file, such as \"fx/explosion.effect.yaml\". Exactly one of File and Effect is set.",
+          "type": "string"
         },
         "atlas": {
-          "description": "Atlas optionally names the sprite.Atlas an AssetResolver looks up to resolve the emitter's frameNames.",
+          "description": "Atlas optionally names the sprite.Atlas an AssetResolver looks up to resolve the emitter's or effect's frameNames.",
           "type": "string"
+        },
+        "params": {
+          "description": "Params sets the effect's declared parameters for this object, keyed by parameter name; a value is a number, a quoted color such as \"#rrggbb\" or \"#rrggbbaa\", or a list of two numbers. It is only valid with Effect.",
+          "type": "object",
+          "additionalProperties": {}
         }
       },
-      "required": [
-        "file"
-      ],
       "additionalProperties": false
     },
     "Path3DDoc": {
