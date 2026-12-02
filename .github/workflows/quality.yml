@@ -68,7 +68,8 @@ jobs:
     name: Performance baselines
     needs: scope
     runs-on: depot-ubuntu-24.04-4
-    timeout-minutes: 15
+    # -against runs every benchmark six times, three on each checkout, so the job's length follows the machine: 5 minutes on an AMD EPYC 9R45, 7 to 14 on an EPYC 9R14 or an Intel Xeon 6975P-C, and past 15 on a slow one of those, which cut runs off before they reached ./pkg/physics. The limit only stops a hung run.
+    timeout-minutes: 30
     steps:
       - name: Check out
         if: needs.scope.outputs.full == 'true'
