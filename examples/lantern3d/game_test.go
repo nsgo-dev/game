@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"slices"
 	"strings"
@@ -11,7 +15,9 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/nsgo/automation"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -1000,5 +1006,78 @@ func TestAmbientMusicUnblocksAfterFirstWebClick(t *testing.T) {
 				t.Fatalf("after %s: playing=%v closed=%v loop=%v vol=%v; want playing looping at 0.45", tc.name, p.Playing, p.Closed, p.Loop, p.Volume)
 			}
 		})
+	}
+}
+
+func TestMCP3DInspectionAndScreenshot(t *testing.T) {
+	var rootScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rootScope = cx
+		_, node := NewView(cx)
+		return node
+	}, nsgotest.Size(480, 320), nsgotest.ManualFrames())
+	app.Settle()
+
+	call := func(tool, args string) json.RawMessage {
+		t.Helper()
+		var raw json.RawMessage
+		var err error
+		app.Post(func() {
+			raw, err = automation.Call(rootScope, t.Context(), tool, json.RawMessage(args))
+		})
+		app.Settle()
+		if err != nil {
+			t.Fatalf("%s(%s): %v", tool, args, err)
+		}
+		return raw
+	}
+
+	var listRes struct {
+		Nodes []mcp3d.Node `json:"nodes"`
+		Total int          `json:"total"`
+	}
+	if err := json.Unmarshal(call(mcp3d.ToolNodesList, `{}`), &listRes); err != nil {
+		t.Fatal(err)
+	}
+	shrinePath := ""
+	for _, n := range listRes.Nodes {
+		if n.Name == "ShrineCore" {
+			shrinePath = n.Path
+			break
+		}
+	}
+	if shrinePath == "" {
+		t.Fatalf("ShrineCore node missing from game3d_nodes_list (total=%d)", listRes.Total)
+	}
+
+	var shrineNode mcp3d.Node
+	if err := json.Unmarshal(call(mcp3d.ToolNodeInspect, `{"path":"`+shrinePath+`"}`), &shrineNode); err != nil {
+		t.Fatal(err)
+	}
+	if shrineNode.MeshCount == 0 || !shrineNode.HasBounds {
+		t.Fatalf("expected ShrineCore mesh/bounds, got %+v", shrineNode)
+	}
+
+	var camRes mcp3d.Camera
+	if err := json.Unmarshal(call(mcp3d.ToolCamera, `{}`), &camRes); err != nil {
+		t.Fatal(err)
+	}
+	if camRes.Projection != "perspective" || len(camRes.Frustum) != 6 {
+		t.Fatalf("unexpected camera readout: %+v", camRes)
+	}
+
+	var shotRes mcp3d.ScreenshotResult
+	if err := json.Unmarshal(call(mcp3d.ToolScreenshot, `{"width":240,"height":135,"bounds":true,"frusta":true}`), &shotRes); err != nil {
+		t.Fatal(err)
+	}
+	if shotRes.OverlaysDrawn.Meshes == 0 || shotRes.OverlaysDrawn.Bounds == 0 || shotRes.PNGBase64 == "" {
+		t.Fatalf("unexpected lantern3d screenshot result: %+v", shotRes)
+	}
+	pngBytes, err := base64.StdEncoding.DecodeString(shotRes.PNGBase64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img, err := png.Decode(bytes.NewReader(pngBytes)); err != nil || img.Bounds().Dx() != 240 || img.Bounds().Dy() != 135 {
+		t.Fatalf("invalid lantern3d PNG: %v", err)
 	}
 }

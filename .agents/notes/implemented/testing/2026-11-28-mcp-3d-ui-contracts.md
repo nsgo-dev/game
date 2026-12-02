@@ -16,7 +16,7 @@ Importing renderer and UI packages into `pkg/mcp` would expose richer inspection
 
 ## Consequences
 
-Games can validate their provider implementations and preserve path-safe UI actions without pulling in renderer dependencies. Full MCP tool registration and screenshots remain a separate integration task.
+Games can validate their provider implementations and preserve path-safe UI actions without pulling in renderer dependencies. Full MCP tool registration (`mcp3d.Attach`, `mcpui.Attach`) and 3D wireframe screenshots are now implemented in [Optional mcp3d and mcpui subpackage registration and import isolation](../feature/2026-12-02-mcp3d-and-mcpui-subpackages-1745.md).
 
 ## Verification
 

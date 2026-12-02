@@ -461,3 +461,28 @@ func (c *ReplayController) DeleteRecording(string) bool { return false }
 
 // RecordingNames always returns nil in release builds.
 func (c *ReplayController) RecordingNames() []string { return nil }
+
+// ScreenshotDir returns "" in release builds.
+func (b *Bridge) ScreenshotDir() string { return "" }
+
+// Viewport returns the zero Viewport and false in release builds.
+func (b *Bridge) Viewport() (screen.Viewport, bool) { return screen.Viewport{}, false }
+
+// ViewSize returns the zero Size in release builds.
+func (b *Bridge) ViewSize() core.Size { return core.Size{} }
+
+// RegisterTool is a no-op in release builds.
+func (b *Bridge) RegisterTool(automation.Tool) error {
+	if b == nil {
+		return ErrNilBridge
+	}
+	return nil
+}
+
+// RegisterTools is a no-op in release builds.
+func (b *Bridge) RegisterTools(...automation.Tool) error {
+	if b == nil {
+		return ErrNilBridge
+	}
+	return nil
+}

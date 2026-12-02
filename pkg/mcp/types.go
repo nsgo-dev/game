@@ -13,8 +13,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/input"
-	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
-	"github.com/nsgo-dev/game/pkg/mcp/mcpui"
 	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/replay"
@@ -54,15 +52,15 @@ var (
 	ErrEmptyComponentName = errors.New("mcp: empty component name")
 	// ErrDuplicateComponent reports registering a component name that is already registered on the Bridge.
 	ErrDuplicateComponent = errors.New("mcp: duplicate component registration")
+	// ErrEmptyToolName reports registering an extension tool with an empty name.
+	ErrEmptyToolName = errors.New("mcp: empty tool name")
+	// ErrDuplicateTool reports registering an extension tool whose name is already registered on the Bridge.
+	ErrDuplicateTool = errors.New("mcp: duplicate tool registration")
 )
 
 // Config names the parts of a running game that MCP tools inspect and drive.
 // Every field is optional; tools whose subsystem is unconfigured still register and return either an empty list or an explanatory error when called.
 type Config struct {
-	// ThreeD provides optional runtime 3D scene graph, camera and raycast inspection tools.
-	ThreeD mcp3d.Provider
-	// UI provides optional runtime UI tree and widget activation tools.
-	UI mcpui.Provider
 	// Scenes is the game's scene stack manager. When set, game_scenes_list reports the active stack and transition state, and game_layers_list defaults to the current scene.
 	Scenes *scene.Manager
 

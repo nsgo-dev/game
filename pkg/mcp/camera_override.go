@@ -9,7 +9,6 @@ import (
 	"math"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/tilemap"
@@ -198,14 +197,14 @@ func (b *Bridge) WithDrawCamera(fn func()) {
 }
 
 type cameraOverrideArgs struct {
-	Enabled  *bool       `json:"enabled"`
-	X        *float64    `json:"x"`
-	Y        *float64    `json:"y"`
-	Zoom     *float64    `json:"zoom"`
-	Position *mcp3d.Vec3 `json:"position"`
-	Yaw      *float64    `json:"yaw"`
-	Pitch    *float64    `json:"pitch"`
-	FOV      *float64    `json:"fov"`
+	Enabled  *bool    `json:"enabled"`
+	X        *float64 `json:"x"`
+	Y        *float64 `json:"y"`
+	Zoom     *float64 `json:"zoom"`
+	Position *Vec3    `json:"position"`
+	Yaw      *float64 `json:"yaw"`
+	Pitch    *float64 `json:"pitch"`
+	FOV      *float64 `json:"fov"`
 }
 
 func (b *Bridge) handleCameraOverride(_ context.Context, raw json.RawMessage) (any, error) {
@@ -436,7 +435,7 @@ func camera2DOverrideResult(enabled bool, cam *tilemap.Camera) CameraOverrideRes
 }
 
 func camera3DOverrideResult(enabled bool, cam *scene3d.Camera, yaw, pitch, fov float32) CameraOverrideResult {
-	pos := mcp3d.Vec3{X: cam.Pos.X, Y: cam.Pos.Y, Z: cam.Pos.Z}
+	pos := Vec3{X: cam.Pos.X, Y: cam.Pos.Y, Z: cam.Pos.Z}
 	return CameraOverrideResult{
 		Enabled:  enabled,
 		Mode:     "3d",

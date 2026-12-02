@@ -214,8 +214,8 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | --- | --- | --- |
 | `game/pkg/tooling/gamedebug` | Experimental | Frame-time `Overlay`, `Profiler`, `GCMonitor`, `MemoryTracker`, `Console` tunables, wireframe debug draw (`-tags release` stripped) |
 | `game/pkg/mcp` | Experimental | `Bridge` registering game MCP tools with `nsgo/automation` for `nsgo mcp` and `nsgotest` |
-| `game/pkg/mcp/mcp3d` | Experimental | 3D node, camera and raycast records behind a game-implemented `Provider` (contract only, no MCP tools yet) |
-| `game/pkg/mcp/mcpui` | Experimental | UI widget snapshot, lookup by path or unique label, and `Activate` through the game's own handler (contract only, no MCP tools yet) |
+| `game/pkg/mcp/mcp3d` | Experimental | Optional 3D MCP tools (`mcp3d.Attach`) over `scene3d`, `physics3d`, `scenemodel`, `world3d`, and `render3d` wireframe screenshots (`game3d_nodes_list`, `game3d_node_inspect`, `game3d_camera`, `game3d_raycast`, `game3d_bodies_list`, `game3d_screenshot`; `-tags release` no-op) |
+| `game/pkg/mcp/mcpui` | Experimental | Optional game UI MCP tools (`mcpui.Attach`) over `gameui` (`Root`, `BuiltScreen`, `SettingsMenu`) for `game_ui_tree` and `game_ui_activate` through widget handlers (`-tags release` no-op) |
 | `game/pkg/replay` | Experimental | `Recorder`/`Player`, editable YAML recordings and deterministic replay assertions |
 | `game/pkg/tooling/playtest` | Experimental | `playtest.yaml` parser/encoder, headless seeded bot runner with replays, metrics collector, `platformer-runner` profile and YAML report |
 | `game/pkg/statedump` | Experimental | Headless deterministic YAML state dumps and line diffs between runs |

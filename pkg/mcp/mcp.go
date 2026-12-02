@@ -73,6 +73,10 @@ type Bridge struct {
 	lastSeed            uint64
 	hasLastSeed         bool
 	camOverride         cameraOverrideState
+
+	extraMu        sync.RWMutex
+	extraTools     []automation.Tool
+	extraToolNames map[string]struct{}
 }
 
 // New constructs a Bridge for cfg without registering its tools yet.
@@ -223,11 +227,94 @@ func (b *Bridge) SetVars(v *flow.Vars) {
 	b.cfg.Vars = v
 }
 
-// Tools returns the full set of automation.Tool definitions owned by b, assembled from each tool group.
-func (b *Bridge) Tools() []automation.Tool {
+// ScreenshotDir returns the configured screenshot root directory, or "" when unset.
+func (b *Bridge) ScreenshotDir() string {
 	if b == nil {
+		return ""
+	}
+	return b.cfg.ScreenshotDir
+}
+
+// Viewport returns the bridge's active screen.Viewport and whether one is configured.
+func (b *Bridge) Viewport() (screen.Viewport, bool) {
+	return b.activeViewport()
+}
+
+// ViewSize returns the bridge's current view size in points from Config.ViewSizeFunc, the attached window, or the configured viewport.
+func (b *Bridge) ViewSize() core.Size {
+	vp, hasVP := b.activeViewport()
+	return b.activeViewSize(vp, hasVP)
+}
+
+// RegisterTool registers one additional automation.Tool on b.
+// Optional extension packages (such as pkg/mcp/mcp3d and pkg/mcp/mcpui) use this to attach tools onto an existing Bridge without coupling pkg/mcp to their dependencies.
+// When b is already attached to a live scope, the tool is also registered immediately on that scope; call RegisterTool on the engine goroutine.
+func (b *Bridge) RegisterTool(tool automation.Tool) error {
+	return b.RegisterTools(tool)
+}
+
+// RegisterTools validates and registers one or more additional automation.Tool definitions on b.
+// All tools in the batch are validated for non-empty unique names and handlers before any tool is added.
+// When b is already attached to a live scope, each tool is also registered immediately on that scope; call RegisterTools on the engine goroutine.
+func (b *Bridge) RegisterTools(tools ...automation.Tool) error {
+	if b == nil {
+		return ErrNilBridge
+	}
+	if len(tools) == 0 {
 		return nil
 	}
+	b.extraMu.Lock()
+	defer b.extraMu.Unlock()
+
+	existing := make(map[string]struct{}, len(b.extraTools)+64)
+	for _, t := range b.builtinTools() {
+		existing[t.Name] = struct{}{}
+	}
+	for name := range b.extraToolNames {
+		existing[name] = struct{}{}
+	}
+	batch := make(map[string]struct{}, len(tools))
+	for _, tool := range tools {
+		if strings.TrimSpace(tool.Name) == "" {
+			return ErrEmptyToolName
+		}
+		if tool.Handler == nil && tool.Start == nil {
+			return fmt.Errorf("mcp: tool %q has no handler", tool.Name)
+		}
+		if _, dup := existing[tool.Name]; dup {
+			return fmt.Errorf("mcp: tool %q: %w", tool.Name, ErrDuplicateTool)
+		}
+		if _, dup := batch[tool.Name]; dup {
+			return fmt.Errorf("mcp: tool %q: %w", tool.Name, ErrDuplicateTool)
+		}
+		batch[tool.Name] = struct{}{}
+	}
+	if b.Attached() {
+		var batchSub *core.Scope
+		b.sub.Run(func() {
+			batchSub = b.sub.Child()
+		})
+		if batchSub == nil {
+			return errors.New("mcp: failed to create tool registration scope")
+		}
+		for _, tool := range tools {
+			if err := automation.Register(batchSub, tool); err != nil {
+				batchSub.Dispose()
+				return err
+			}
+		}
+	}
+	if b.extraToolNames == nil {
+		b.extraToolNames = make(map[string]struct{}, len(tools))
+	}
+	for _, tool := range tools {
+		b.extraToolNames[tool.Name] = struct{}{}
+		b.extraTools = append(b.extraTools, tool)
+	}
+	return nil
+}
+
+func (b *Bridge) builtinTools() []automation.Tool {
 	var out []automation.Tool
 	out = append(out, b.inspectTools()...)
 	out = append(out, b.stateDumpTools()...)
@@ -243,11 +330,22 @@ func (b *Bridge) Tools() []automation.Tool {
 	out = append(out, b.assetTools()...)
 	out = append(out, b.screenshotTools()...)
 	out = append(out, b.logTools()...)
-	out = append(out, b.runtimeInspectionTools()...)
 	out = append(out, b.vlogTools()...)
 	out = append(out, b.movieTools()...)
 	out = append(out, b.pickingTools()...)
 	out = append(out, b.cameraOverrideTools()...)
+	return out
+}
+
+// Tools returns the full set of automation.Tool definitions owned by b, assembled from each built-in tool group and any extension tools registered with RegisterTool or RegisterTools.
+func (b *Bridge) Tools() []automation.Tool {
+	if b == nil {
+		return nil
+	}
+	out := b.builtinTools()
+	b.extraMu.RLock()
+	out = append(out, b.extraTools...)
+	b.extraMu.RUnlock()
 	return out
 }
 

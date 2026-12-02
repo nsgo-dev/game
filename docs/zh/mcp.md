@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/mcp"
 
 在引擎 goroutine 上调用 `mcp.Attach`（或先调用 `mcp.New` 再调用 `bridge.Attach`），传入希望智能体检查的子系统。`mcp.Config` 的每个字段都是可选的；注册的工具会一直有效，直到 `cx` 被销毁或调用 `bridge.Detach()`。
 
-可通过 `Config.ThreeD` 和 `Config.UI` 挂接运行时检查提供者。它们会注册 `game3d_nodes_list`、`game3d_node_inspect`、`game3d_camera`、`game3d_raycast`、`game_ui_tree` 和 `game_ui_activate`。渲染、物理与控件处理器仍由游戏提供者负责，MCP 返回确定性的快照，并通过控件自己的处理器执行激活。
+如需在不让 `game/mcp` 引入 3D 渲染器依赖的前提下检查 3D 场景、3D 物理或 `gameui` 界面，可以在同一个 `*mcp.Bridge` 上挂接可选子包 `mcp3d.Attach(bridge, mcp3d.Config{...})` 和 `mcpui.Attach(bridge, mcpui.Config{...})`（参见[3D 场景与游戏 UI 子包](#3d-场景与游戏-ui-子包)）。也可以通过 `bridge.RegisterTool` / `bridge.RegisterTools` 注册额外的自定义工具。
 
 ```go
 bridge, err := mcp.Attach(cx, mcp.Config{
@@ -296,21 +296,53 @@ app.Post(func() {
 app.Settle()
 ```
 
-## UI 与 3D 契约
+## 3D 场景与游戏 UI 子包
 
-两个可选子包定义游戏为菜单和 3D 场景交给智能体的数据，`game/mcp` 本身不必导入 `gameui` 或任何 3D 包：
-
-- `game/mcp/mcpui`：`Widget` 和 `Snapshot` 描述 UI 树（路径、类型、标签、虚拟坐标中的矩形、是否启用、是否聚焦、值）。游戏基于自己的控件实现 `Provider`；`mcpui.Activate(provider, "Play", mcpui.Action{Kind: "press"})` 先按路径查找控件，找不到时再按只有一个控件使用的标签查找，对禁用的控件返回 `ErrDisabled`，对多个控件共用的标签返回 `ErrAmbiguous`，然后以控件路径调用 provider 的 `Activate`，让控件自己的处理函数执行。
-- `game/mcp/mcp3d`：`Node`、`Camera` 和 `Hit` 描述场景节点（路径、类型、变换、包围盒、模型、材质）、当前相机（位姿、投影、视场角）和射线命中（节点路径、命中点、法线、距离）。游戏基于自己的场景和物理实现带 `Nodes`、`Camera`、`Raycast` 的 `Provider`；`mcp3d.Find` 按路径查找节点。
-
-这两个包只包含契约，由 `game/mcp` 把它们变成工具。把 `mcp.Config.UI` 设为一个 `mcpui.Provider` 会注册 `game_ui_tree` 和 `game_ui_activate`，把 `mcp.Config.ThreeD` 设为一个 `mcp3d.Provider` 会注册 `game3d_nodes_list`、`game3d_node_inspect`、`game3d_camera` 和 `game3d_raycast`，智能体随后可通过 `nsgo mcp` 调用。渲染、物理和控件处理函数仍由游戏负责。
+两个可选子包通过 `Bridge.RegisterTools` 将 3D 场景、3D 物理与 `gameui` 检查/驱动工具挂接到现有的 `*mcp.Bridge` 上，使 `game/mcp` 保持不导入 `render3d`、`scenemodel`、`anim3d`、`mcp3d` 和 `mcpui`。当 `bridge == nil` 或使用 `-tags release` 构建时，两者的 `Attach` 都是零开销空操作，且不包含任何 `init()` 钩子。
 
 ```go
 import (
 	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/game/pkg/mcp/mcpui"
 )
+
+if err := mcp3d.Attach(bridge, mcp3d.Config{
+	Scene:   g.scene3d,
+	Camera:  g.camera3d,
+	Physics: g.physics3d,
+	Built:   g.level,
+}); err != nil {
+	return err
+}
+
+if err := mcpui.Attach(bridge, mcpui.Config{
+	RootFunc: func() *gameui.Root { return g.activeUI },
+}); err != nil {
+	return err
+}
 ```
+
+### `game/mcp/mcp3d` 工具
+
+`mcp3d.Attach` 可检查运行中的 `*scene3d.Scene`、`*scene3d.Camera`、`*physics3d.World`、`*scenemodel.Built`、可选的 `*world3d.GridMap` 以及自定义 `mcp3d.Provider` 回退：
+
+| 工具 | 参数 | 返回内容 |
+| --- | --- | --- |
+| `game3d_nodes_list` | `tag`、`name`、`parent`、`visible_only`、`offset`、`limit`（均可选） | 确定性的场景节点列表（`id`、`path`、`name`、`kind`、`parent`、`children`、`tags`、`visible`、`enabled`、`local`/`world` 变换、`boundsMin`/`boundsMax`、`sockets`、`model`、`material`、`meshCount`、`triangleCount`、`materialInfo`），以及 `total` 和 `returned`。 |
+| `game3d_node_inspect` | `path`（必填） | 按唯一路径检查单个 3D 场景节点的详细信息（局部/世界变换、包围盒、挂点及挂载子节点、模型、材质摘要、标签、子节点）。 |
+| `game3d_camera` | `{}` | 当前 3D 相机的 `position`、`forward`、`up`、`right`、`rotation`、`projection`（`"perspective"` 或 `"orthographic"`）、`fov`（角度）、`orthoHeight`、`aspect`、`near`、`far`，以及全部 6 个朝内的视锥体平面 `frustum`（`left`、`right`、`bottom`、`top`、`near`、`far`）。若桥接器启用了 `game_camera_override`，会自动反映覆盖相机。 |
+| `game3d_raycast` | 屏幕点（`x`、`y`，可选 `width`、`height`）或世界射线（`origin`、`direction`），以及可选 `max_distance`、`source`（`"all"`、`"scene3d"`、`"physics3d"`）、`layer_mask`、`all` | 在 `scene3d` 拾取与 `physics3d` 射线检测中按距离排序的最近 `hit`（未命中时省略）与完整 `hits`（`source`、`nodePath`、`nodeId`、`nodeName`、`bodyId`、`bodyTag`、`point`、`normal`、`distance`、`triangleIndex`），以及反投影得到的世界 `ray`。 |
+| `game3d_bodies_list` | `tag`、`kind`（`"dynamic"`、`"static"`、`"kinematic"`、`"trigger"`）、`sleeping`、`offset`、`limit`（均可选） | `physics3d` 刚体与触发器列表（`id`、`tag`、`kind`、`position`、`rotation`、`velocity`、`angularVelocity`、`mass`、`sleeping`、`isTrigger`、`layer`、`mask`、`shape` 以及活跃接触 `contacts`），以及 `total`、`returned` 和 `active_contacts`。 |
+| `game3d_screenshot` | `width`/`height`（可选成对指定）、`path`（可选，经 `os.Root` 限制在 `ScreenshotDir` 内的相对 `.png` 路径）、`bounds`、`colliders`/`physics`、`frusta`/`cameras`、`grid`、`axes`、`wireframe`（支持顶层或嵌套在 `overlays` 中） | 若配置了 `Config.CaptureFrame` 则先抓取画面，否则通过 `render3d.DebugDraw` 与 `mcp.RenderRGBA` 渲染确定性的软件线框视图，并在其上合成请求的包围盒、碰撞体、相机视锥体、网格与坐标轴线框叠加层；返回 `width`、`height`、`format`、`bytes`、`path` 或 `png_base64` 以及 `overlays_drawn`。 |
+
+### `game/mcp/mcpui` 工具
+
+`mcpui.Attach` 可检查并驱动运行中的 `*gameui.Root`、`*gameui.BuiltScreen`、`*gameui.SettingsMenu`、可选的 `*gameui.SpatialNavigator` 或自定义 `mcpui.Provider`：
+
+| 工具 | 参数 | 返回内容 |
+| --- | --- | --- |
+| `game_ui_tree` | `include_hidden`（可选布尔值，默认 `true`） | 按遍历顺序展平的控件树（`path`、`id`、`parent`、`kind`、`label`、虚拟坐标矩形 `x`/`y`/`width`/`height`、映射后的 `gameRect`、`visible`、`enabled`、`focused`、`focusable`、`value`、`checked`、`min`/`max`、`selected`、`items`），覆盖 `Panel`、`VBox`、`HBox`、`Grid`、`ScreenCanvas`、`Button`、`TouchButton`、`Label`、`Toggle`、`Slider`、`ProgressBar`、`ImageProgress`、`List`、`Dropdown`、`MenuButton`、`TextField`、`TextArea` 与 `SettingsMenu`。 |
+| `game_ui_activate` | `target`（必填：路径、ID 或唯一标签）、`action`（`{kind, value}`）或顶层 `kind`/`value`（`"press"`/`"click"`、`"toggle"`、`"set"`/`"set_value"`/`"slider"`、`"select"`、`"focus"`） | 直接调用控件自身的处理函数（`OnClick`、`OnChange`、`Slider.SetValue`、`List.Select`、`Dropdown.Select`、`Root.SetFocus`），因此按下 `"Play"` 会执行与点击完全相同的代码。对禁用（`ErrDisabled`）、隐藏（`ErrHidden`）、缺失（`ErrNotFound`）或重名（`ErrAmbiguous`）的目标会清晰报错拒绝。 |
 
 ## 把绘制渲染为 PNG
 

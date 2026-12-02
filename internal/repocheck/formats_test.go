@@ -64,6 +64,8 @@ var notJSONFormats = map[string]string{
 	"placeholder/internal/samplegltf":   "validates the sample glTF models, glTF being the gltf entry's format",
 	"loaderr":                           "decodes a document only to find a field's line and column for an error",
 	"mcp":                               "decodes JSON arguments and results of MCP automation tool calls, which are RPC payloads on the wire",
+	"mcp/mcp3d":                         "decodes JSON arguments and results of 3D MCP automation tool calls, which are RPC payloads on the wire",
+	"mcp/mcpui":                         "decodes JSON arguments and results of game UI MCP automation tool calls, which are RPC payloads on the wire",
 	"physics3d":                         "decodes a ConvexHull's geometry inside WorldSnapshot, an in-memory/JSON world snapshot for Save/Restore and rollback netcode rather than a standalone file format, as physics3d.SnapshotVersion explains",
 	"online/backend":                    "decodes the JSON bodies of game RPC calls, which are data on the wire",
 	"online/presence":                   "decodes JSON frames of Discord's local IPC protocol, which are RPC messages on the wire",

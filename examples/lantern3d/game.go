@@ -7,6 +7,8 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
@@ -45,6 +47,7 @@ type Controller struct {
 	Renderer *Renderer
 	Loop     *game.Loop
 	HUD      *scene.HUD3D
+	MCP      *mcp.Bridge
 
 	// SwitchFade is the duration of the twilight fade used when switching between 2D and 3D scenes.
 	SwitchFade time.Duration
@@ -183,6 +186,34 @@ func newView(cx *core.Scope, initialMode SceneMode) (*Controller, core.Node) {
 		},
 	}
 	c.Loop.Run(cx)
+
+	if bridge, err := mcp.Attach(cx, mcp.Config{
+		Scenes:   c.Manager,
+		Actions:  c.Actions,
+		Loop:     c.Loop,
+		Viewport: &c.viewport,
+		Scene3D:  c.Scene.World,
+		Camera3D: c.Scene.Camera,
+		SceneName: func(ctrl *scene.Controller) string {
+			switch ctrl {
+			case c.shrine3D:
+				return "shrine3d"
+			case c.map2D:
+				return "map2d"
+			case c.pauseOverlay:
+				return "pause"
+			default:
+				return ""
+			}
+		},
+	}); err == nil {
+		_ = mcp3d.Attach(bridge, mcp3d.Config{
+			Scene:  c.Scene.World,
+			Camera: c.Scene.Camera,
+			Built:  c.Scene.Level,
+		})
+		c.MCP = bridge
+	}
 
 	return c, c.view(cx)
 }

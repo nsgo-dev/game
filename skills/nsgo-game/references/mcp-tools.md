@@ -201,18 +201,20 @@ Stable entity references use `"entity:<index>:<generation>"` (`mcp.FormatEntityR
 | --- | --- | --- |
 | `game_vlog_read` | `entity` (opt stable id), `category` (opt), `from` (opt inclusive step, default `0`), `to` (opt inclusive step, `0` = no bound) | `configured`, the filters echoed, and the bounded `gamedebug` visual-log `entries` and debug `shapes` in the step range; `configured: false` when no `Config.VLog` or `Config.VLogFunc` log is set |
 
-### 12. 3D scene and game UI inspection
+### 12. 3D scene and game UI inspection (`pkg/mcp/mcp3d`, `pkg/mcp/mcpui`)
 
-These need a provider in `Config.ThreeD` or `Config.UI`; without one the call fails with "provider is not configured".
+Attach these optional subpackages onto an existing `*mcp.Bridge` via `mcp3d.Attach(bridge, mcp3d.Config{...})` and `mcpui.Attach(bridge, mcpui.Config{...})` (zero-cost no-ops when `bridge == nil` or under `-tags release`). Keeping them separate keeps `pkg/mcp` free of `render3d` and `scenemodel`.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `game3d_nodes_list` | `{}` | `nodes` of the configured 3D scene graph with paths, transforms, bounds and assets |
-| `game3d_node_inspect` | `path` (req) | The one node at `path` |
-| `game3d_camera` | `{}` | The 3D camera pose and projection |
-| `game3d_raycast` | `origin` (req, `{x, y, z}`), `direction` (req, `{x, y, z}`) | `hit`, the nearest hit, omitted when the ray hits nothing |
-| `game_ui_tree` | `{}` | The game UI widget tree snapshot with labels, bounds, focus and values |
-| `game_ui_activate` | `target` (req, widget path or unique label), `action` (req, `{kind, value}`) | `activated` target, after running the widget's own handler |
+| `game3d_nodes_list` | `tag`, `name`, `parent`, `visible_only`, `offset`, `limit` (all opt) | Deterministic `nodes` of the `scene3d` scene graph (`id`, `path`, `name`, `kind`, `parent`, `children`, `tags`, `visible`, `enabled`, `local`/`world` transforms, `boundsMin`/`boundsMax`, `sockets`, `model`, `material`, `meshCount`, `triangleCount`, `materialInfo`), plus `total` and `returned` |
+| `game3d_node_inspect` | `path` (req) | Full inspection of one 3D scene node at `path` (transforms, bounds, sockets, model, material summary, tags, children) |
+| `game3d_camera` | `{}` | Active 3D camera `position`, `forward`, `up`, `right`, `rotation`, `projection`, `fov`, `orthoHeight`, `aspect`, `near`, `far`, and 6 `frustum` planes |
+| `game3d_raycast` | Screen (`x`, `y`, opt `width`, `height`) OR world (`origin`, `direction`), plus opt `max_distance`, `source` (`"all"` \| `"scene3d"` \| `"physics3d"`), `layer_mask`, `all` | Nearest `hit` (omitted on miss), distance-sorted `hits` across `scene3d` picking and `physics3d`, and the world `ray` |
+| `game3d_bodies_list` | `tag`, `kind` (`"dynamic"` \| `"static"` \| `"kinematic"` \| `"trigger"`), `sleeping`, `offset`, `limit` (all opt) | `physics3d` bodies (`id`, `tag`, `kind`, `position`, `rotation`, `velocity`, `angularVelocity`, `mass`, `sleeping`, `shape`, active `contacts`), plus `total`, `returned`, `active_contacts` |
+| `game3d_screenshot` | `width`/`height` (opt pair), `path` (opt rel `.png` under `ScreenshotDir`), `bounds`, `colliders`/`physics`, `frusta`/`cameras`, `grid`, `axes`, `wireframe` (top-level or under `overlays`) | Captures `CaptureFrame` or renders software wireframe via `render3d.DebugDraw`, compositing requested wireframe overlays; returns PNG (`png_base64` or confined `path`) and `overlays_drawn` |
+| `game_ui_tree` | `include_hidden` (opt bool, default `true`) | `gameui` widget tree snapshot (`path`, `id`, `parent`, `kind`, `label`, virtual rect `x`/`y`/`width`/`height`, mapped `gameRect`, `visible`, `enabled`, `focused`, `value`, `checked`, `min`/`max`, `selected`, `items`) |
+| `game_ui_activate` | `target` (req: path, ID, or unique label), `action` (`{kind, value}`) or top-level `kind`/`value` (`"press"`/`"click"`, `"toggle"`, `"set"`/`"set_value"`/`"slider"`, `"select"`, `"focus"`) | Runs the widget's own handler (`OnClick`, `OnChange`, `Slider.SetValue`, `List.Select`, `Dropdown.Select`, `Root.SetFocus`) and returns updated widget state; refuses disabled, hidden, missing, or ambiguous targets |
 
 ### 13. Viewport entity picking and detached debug camera
 

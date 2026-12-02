@@ -16,6 +16,8 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
+	"github.com/nsgo-dev/game/pkg/mcp/mcpui"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/scene"
@@ -262,7 +264,14 @@ func TestAgentSkillValid(t *testing.T) {
 		documentedTools[m[1]] = true
 		documentedArgs[m[1]] = skillToolArguments(m[2])
 	}
-	tools := mcp.New(mcp.Config{}).Tools()
+	bridge := mcp.New(mcp.Config{})
+	if err := mcp3d.Attach(bridge, mcp3d.Config{}); err != nil {
+		t.Fatalf("mcp3d.Attach: %v", err)
+	}
+	if err := mcpui.Attach(bridge, mcpui.Config{}); err != nil {
+		t.Fatalf("mcpui.Attach: %v", err)
+	}
+	tools := bridge.Tools()
 	if len(tools) == 0 {
 		t.Fatal("mcp.New returned zero tools")
 	}

@@ -85,6 +85,14 @@ func NewNode(name string) *Node {
 	}
 }
 
+// ID returns n's scene-assigned unique identifier, or 0 if n is nil or not attached to a Scene.
+func (n *Node) ID() uint64 {
+	if n == nil {
+		return 0
+	}
+	return n.id
+}
+
 // Parent returns n's parent node, or nil if n is a root.
 func (n *Node) Parent() *Node {
 	if n == nil {
@@ -591,6 +599,19 @@ func (n *Node) DefineSocket(name string, local math3d.Transform) *Node {
 	_ = n.AddChild(sock)
 	n.sockets[name] = sock
 	return sock
+}
+
+// SocketNames returns the sorted names of sockets defined directly on n.
+func (n *Node) SocketNames() []string {
+	if n == nil || len(n.sockets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(n.sockets))
+	for name := range n.sockets {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // Socket returns the node for a named socket on n, checking sockets defined on

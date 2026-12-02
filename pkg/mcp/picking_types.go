@@ -1,6 +1,11 @@
 package mcp
 
-import "github.com/nsgo-dev/game/pkg/mcp/mcp3d"
+// Vec3 is a 3D coordinate or vector in JSON tool arguments and results.
+type Vec3 struct {
+	X float32 `json:"x"`
+	Y float32 `json:"y"`
+	Z float32 `json:"z"`
+}
 
 // Tool names for viewport entity picking and detached debug camera override.
 const (
@@ -52,16 +57,16 @@ type EntityAtResult struct {
 
 // CameraOverrideResult is the JSON result of game_camera_override.
 type CameraOverrideResult struct {
-	Enabled  bool        `json:"enabled"`
-	Mode     string      `json:"mode,omitempty"`
-	X        *float32    `json:"x,omitempty"`
-	Y        *float32    `json:"y,omitempty"`
-	Zoom     *float32    `json:"zoom,omitempty"`
-	Rotation *float32    `json:"rotation,omitempty"`
-	Width    *float32    `json:"width,omitempty"`
-	Height   *float32    `json:"height,omitempty"`
-	Position *mcp3d.Vec3 `json:"position,omitempty"`
-	Yaw      *float32    `json:"yaw,omitempty"`
-	Pitch    *float32    `json:"pitch,omitempty"`
-	FOV      *float32    `json:"fov,omitempty"`
+	Enabled  bool     `json:"enabled"`
+	Mode     string   `json:"mode,omitempty"`
+	X        *float32 `json:"x,omitempty"`
+	Y        *float32 `json:"y,omitempty"`
+	Zoom     *float32 `json:"zoom,omitempty"`
+	Rotation *float32 `json:"rotation,omitempty"`
+	Width    *float32 `json:"width,omitempty"`
+	Height   *float32 `json:"height,omitempty"`
+	Position *Vec3    `json:"position,omitempty"`
+	Yaw      *float32 `json:"yaw,omitempty"`
+	Pitch    *float32 `json:"pitch,omitempty"`
+	FOV      *float32 `json:"fov,omitempty"`
 }

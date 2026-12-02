@@ -476,6 +476,36 @@ func (w *World) ContactEvents() []ContactEvent {
 	return w.contactEvents
 }
 
+// ActiveContacts returns a deterministic snapshot of every currently active
+// solid and trigger contact pair tracked by w, ordered by body and compound
+// child IDs. Each entry carries Kind ContactStay.
+func (w *World) ActiveContacts() []ContactEvent {
+	if w == nil || len(w.activeContacts) == 0 {
+		return nil
+	}
+	keys := make([]contactKey, 0, len(w.activeContacts))
+	for k := range w.activeContacts {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, compareContactKeys)
+	out := make([]ContactEvent, 0, len(keys))
+	for _, k := range keys {
+		rec := w.activeContacts[k]
+		out = append(out, ContactEvent{
+			Kind:        ContactStay,
+			BodyA:       rec.a,
+			BodyB:       rec.b,
+			ChildIndexA: rec.childA,
+			ChildIndexB: rec.childB,
+			Point:       rec.point,
+			Normal:      rec.normal,
+			Depth:       rec.depth,
+			IsTrigger:   rec.isTrigger,
+		})
+	}
+	return out
+}
+
 // IgnoreCollision disables collision and trigger detection between bodies a and b.
 func (w *World) IgnoreCollision(a, b *Body) {
 	if a == nil || b == nil || a.ID == b.ID {

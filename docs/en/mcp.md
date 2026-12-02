@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/mcp"
 
 Call `mcp.Attach` (or `mcp.New` followed by `bridge.Attach`) on the engine goroutine with the subsystems you want agents to inspect. Every field in `mcp.Config` is optional; tools remain registered until `cx` is disposed or `bridge.Detach()` is called.
 
-Runtime inspection providers can be attached with `Config.ThreeD` and `Config.UI`. They register `game3d_nodes_list`, `game3d_node_inspect`, `game3d_camera`, `game3d_raycast`, `game_ui_tree`, and `game_ui_activate`. The providers keep ownership of rendering, physics and widget handlers while MCP exposes deterministic snapshots and routes activation through the widget's own handler.
+To inspect 3D scenes, 3D physics, or `gameui` screens without adding 3D renderer dependencies to `game/mcp`, attach the optional subpackages `mcp3d.Attach(bridge, mcp3d.Config{...})` and `mcpui.Attach(bridge, mcpui.Config{...})` onto the same `*mcp.Bridge` (see [3D scene and game UI subpackages](#3d-scene-and-game-ui-subpackages)). Additional custom tools can also be added with `bridge.RegisterTool` / `bridge.RegisterTools`.
 
 ```go
 bridge, err := mcp.Attach(cx, mcp.Config{
@@ -296,21 +296,53 @@ app.Post(func() {
 app.Settle()
 ```
 
-## UI and 3D contracts
+## 3D scene and game UI subpackages
 
-Two optional subpackages define the data a game hands to an agent for its menus and its 3D scenes, without `game/mcp` importing `gameui` or any 3D package:
-
-- `game/mcp/mcpui`: `Widget` and `Snapshot` describe the UI tree (path, kind, label, rectangle in virtual coordinates, enabled, focused, value). The game implements `Provider` over its own widgets; `mcpui.Activate(provider, "Play", mcpui.Action{Kind: "press"})` finds the widget by path, or else by a label that only one widget carries, refuses a disabled widget with `ErrDisabled` and a shared label with `ErrAmbiguous`, and calls the provider's `Activate` with the widget's path so the widget's own handler runs.
-- `game/mcp/mcp3d`: `Node`, `Camera` and `Hit` describe scene nodes (path, kind, transform, bounds, model, material), the active camera (pose, projection, field of view) and a ray hit (node path, point, normal, distance). The game implements `Provider` with `Nodes`, `Camera` and `Raycast` over its own scene and physics; `mcp3d.Find` looks a node up by path.
-
-The packages hold the contracts; `game/mcp` turns them into tools. Set `mcp.Config.UI` to a `mcpui.Provider` to register `game_ui_tree` and `game_ui_activate`, and `mcp.Config.ThreeD` to a `mcp3d.Provider` to register `game3d_nodes_list`, `game3d_node_inspect`, `game3d_camera` and `game3d_raycast`, which an agent then calls through `nsgo mcp`. The game keeps ownership of rendering, physics and widget handlers.
+Two optional subpackages attach 3D scene, 3D physics, and `gameui` inspection/control tools onto an existing `*mcp.Bridge` via `Bridge.RegisterTools`, keeping `game/mcp` free of `render3d`, `scenemodel`, `anim3d`, `mcp3d`, and `mcpui` imports. Both are zero-cost no-ops when `bridge == nil` or built with `-tags release`, and carry no `init()` hooks.
 
 ```go
 import (
 	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/game/pkg/mcp/mcpui"
 )
+
+if err := mcp3d.Attach(bridge, mcp3d.Config{
+	Scene:   g.scene3d,
+	Camera:  g.camera3d,
+	Physics: g.physics3d,
+	Built:   g.level,
+}); err != nil {
+	return err
+}
+
+if err := mcpui.Attach(bridge, mcpui.Config{
+	RootFunc: func() *gameui.Root { return g.activeUI },
+}); err != nil {
+	return err
+}
 ```
+
+### `game/mcp/mcp3d` tools
+
+`mcp3d.Attach` inspects a live `*scene3d.Scene`, `*scene3d.Camera`, `*physics3d.World`, `*scenemodel.Built`, optional `*world3d.GridMap` instances, and optional custom `mcp3d.Provider` fallback:
+
+| Tool | Arguments | What it returns |
+| --- | --- | --- |
+| `game3d_nodes_list` | `tag`, `name`, `parent`, `visible_only`, `offset`, `limit` (all optional) | Deterministic list of scene nodes (`id`, `path`, `name`, `kind`, `parent`, `children`, `tags`, `visible`, `enabled`, `local`/`world` transforms, `boundsMin`/`boundsMax`, `sockets`, `model`, `material`, `meshCount`, `triangleCount`, `materialInfo`), plus `total` and `returned`. |
+| `game3d_node_inspect` | `path` (required) | Full inspection of one 3D scene node by unique path (local/world transform, bounds, sockets and attached children, model, material summary, tags, children). |
+| `game3d_camera` | `{}` | Active 3D camera `position`, `forward`, `up`, `right`, `rotation`, `projection` (`"perspective"` or `"orthographic"`), `fov` (degrees), `orthoHeight`, `aspect`, `near`, `far`, and all 6 inward-pointing `frustum` planes (`left`, `right`, `bottom`, `top`, `near`, `far`). Respects active `game_camera_override` when attached to the bridge. |
+| `game3d_raycast` | Screen point (`x`, `y`, optional `width`, `height`) OR world ray (`origin`, `direction`), plus optional `max_distance`, `source` (`"all"`, `"scene3d"`, `"physics3d"`), `layer_mask`, `all` | Nearest `hit` (omitted on miss) and distance-sorted `hits` across `scene3d` picking and `physics3d` raycasts (`source`, `nodePath`, `nodeId`, `nodeName`, `bodyId`, `bodyTag`, `point`, `normal`, `distance`, `triangleIndex`), plus the unprojected world `ray`. |
+| `game3d_bodies_list` | `tag`, `kind` (`"dynamic"`, `"static"`, `"kinematic"`, `"trigger"`), `sleeping`, `offset`, `limit` (all optional) | `physics3d` bodies (`id`, `tag`, `kind`, `position`, `rotation`, `velocity`, `angularVelocity`, `mass`, `sleeping`, `isTrigger`, `layer`, `mask`, `shape`, and active `contacts`), plus `total`, `returned`, and `active_contacts`. |
+| `game3d_screenshot` | `width`/`height` (optional pair), `path` (optional relative `.png` confined to `ScreenshotDir` via `os.Root`), `bounds`, `colliders`/`physics`, `frusta`/`cameras`, `grid`, `axes`, `wireframe` (top-level or nested under `overlays`) | Captures `Config.CaptureFrame` when set, or renders a deterministic software wireframe frame via `render3d.DebugDraw` and `mcp.RenderRGBA`, compositing requested wireframe bounds, collider, camera frustum, grid, and axis overlays; returns `width`, `height`, `format`, `bytes`, `path` or `png_base64`, and `overlays_drawn`. |
+
+### `game/mcp/mcpui` tools
+
+`mcpui.Attach` inspects and drives a live `*gameui.Root`, `*gameui.BuiltScreen`, `*gameui.SettingsMenu`, optional `*gameui.SpatialNavigator`, or custom `mcpui.Provider`:
+
+| Tool | Arguments | What it returns |
+| --- | --- | --- |
+| `game_ui_tree` | `include_hidden` (optional bool, default `true`) | Flattened widget tree in traversal order (`path`, `id`, `parent`, `kind`, `label`, virtual rect `x`/`y`/`width`/`height`, mapped `gameRect`, `visible`, `enabled`, `focused`, `focusable`, `value`, `checked`, `min`/`max`, `selected`, `items`) across `Panel`, `VBox`, `HBox`, `Grid`, `ScreenCanvas`, `Button`, `TouchButton`, `Label`, `Toggle`, `Slider`, `ProgressBar`, `ImageProgress`, `List`, `Dropdown`, `MenuButton`, `TextField`, `TextArea`, and `SettingsMenu`. |
+| `game_ui_activate` | `target` (required: path, ID, or unique label), `action` (`{kind, value}`) or top-level `kind`/`value` (`"press"`/`"click"`, `"toggle"`, `"set"`/`"set_value"`/`"slider"`, `"select"`, `"focus"`) | Runs the widget's own handler (`OnClick`, `OnChange`, `Slider.SetValue`, `List.Select`, `Dropdown.Select`, `Root.SetFocus`) so pressing `"Play"` runs the exact same code as a tap/click. Refuses disabled (`ErrDisabled`), hidden (`ErrHidden`), missing (`ErrNotFound`), or ambiguous (`ErrAmbiguous`) targets cleanly. |
 
 ## Rendering a drawing to PNG
 

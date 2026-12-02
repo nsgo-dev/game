@@ -10,7 +10,6 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/math2d"
 	gamemcp "github.com/nsgo-dev/game/pkg/mcp"
-	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -468,7 +467,7 @@ func (e *Editor) RemoteFlyLook3D(dx, dy float32) error {
 		e.remote.mu.Unlock()
 		return errors.New("editor: 3D remote free camera is not active")
 	}
-	pos := mcp3d.Vec3{}
+	pos := gamemcp.Vec3{}
 	if e.remote.freeCam.Position != nil {
 		pos = *e.remote.freeCam.Position
 	}
@@ -548,7 +547,7 @@ func (e *Editor) remoteFlyMove3D(right, up, forward float32, fast bool, dt time.
 		e.remote.mu.Unlock()
 		return errors.New("editor: 3D remote free camera is not active")
 	}
-	pos := mcp3d.Vec3{}
+	pos := gamemcp.Vec3{}
 	if e.remote.freeCam.Position != nil {
 		pos = *e.remote.freeCam.Position
 	}
