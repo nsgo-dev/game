@@ -127,3 +127,39 @@ Available camera tweens:
 | `CameraFollowTransition(cam, targetFn, d, curve)` | Blends smoothly from the camera's starting position onto a live moving `targetFn()`, ending directly on `targetFn()`. |
 
 Each camera tween captures the camera's starting position, zoom, or rotation when it first runs. Calling `Reset()` clears that captured start so replaying the tween starts from the camera's current state, whereas `Seek(0)` keeps the captured start so scrubbing and timeline restarts stay deterministic.
+
+## Curves, Bézier paths, and followers
+
+`game/tween` provides arc-length parameterized 2D curves (`QuadraticBezier`, `CubicBezier`, `NewCatmullRom`, `Polyline`, `CurveFromTiledObject`, and multi-segment `BezierPath`) and a deterministic `PathFollower`:
+
+```go
+pts := []tween.BezierPoint{
+	{Pos: core.Point{X: 0, Y: 0}, Out: core.Point{X: 40, Y: -20}},
+	{Pos: core.Point{X: 120, Y: 0}, In: core.Point{X: -40, Y: -20}, Out: core.Point{X: 40, Y: 20}},
+	{Pos: core.Point{X: 240, Y: 0}, In: core.Point{X: -40, Y: 20}},
+}
+path := tween.NewBezierPath(pts, false) // or NewBezierPathWithInterval(pts, closed, bakeInterval)
+
+// Closest point / offset queries (rail cameras, rejoining patrol routes)
+offset := path.ClosestDistance(enemyPos)
+nearest := path.ClosestPoint(enemyPos)
+
+// Evenly spaced tessellation for drawing rails or placing collectibles
+samples := path.EvenPoints(16)
+
+// Deterministic follower with tangent orientation and lateral/longitudinal offsets
+follower := tween.NewPathFollower(path, tween.FollowerOptions{
+	Speed:           80,
+	Loop:            tween.LoopRepeat, // or LoopNone, LoopPingPong
+	OrientToTangent: true,
+	HOffset:         12, // across tangent (right-hand normal (-ty, tx))
+	VOffset:         0,  // along tangent (tx, ty)
+})
+follower.SeekDistance(offset)
+follower.Update(dt)
+```
+
+- **`BezierPoint`**: `In` and `Out` are cubic control handle offsets relative to `Pos`. When `closed` is `true` and at least two points are present, an explicit closing cubic segment connects the last anchor back to the first via `points[last].Out` and `points[0].In`.
+- **Baked arc length**: `NewBezierPath` bakes a per-segment cumulative arc-length lookup table using 5-point Gauss-Legendre quadrature (default interval `DefaultBezierBakeInterval = 5` points; override with `NewBezierPathWithInterval`). `PointAtDistance`, `TangentAtDistance`, `NormalAtDistance`, `ClosestDistance`, and `ClosestPoint` run with zero heap allocations.
+- **Even spacing**: `EvenPoints(spacing)` tessellates the path into points separated by uniform arc-length intervals at most `spacing` (including both endpoints for open paths and omitting the duplicate seam vertex for closed paths).
+- **Follower offsets & seeking**: `FollowerOptions.HOffset` shifts `Position()` laterally across the curve tangent (along the right-hand normal `(-ty, tx)` in Y-down 2D space) and `VOffset` shifts it longitudinally along the tangent `(tx, ty)`, while `Distance()` stays the unshifted arc-length offset. Use `Seek(progress)` for `[0, 1]` ratios or `SeekDistance(dist)` to jump directly to a `ClosestDistance` result. To author paths and followers in `.scene.yaml` files, see [Built-in 2D path and follower components](editor.md#built-in-2d-path-and-follower-components-1372).

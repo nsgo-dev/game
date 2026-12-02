@@ -292,6 +292,7 @@ var formatVersions = map[string]string{
 	"sceneformat.NavRegion2DComponentVersion":       "sceneformat",
 	"sceneformat.SmartObjectComponentVersion":       "sceneformat",
 	"sceneformat.OnScreenComponentVersion":          "sceneformat",
+	"sceneformat.Path2DComponentVersion":            "sceneformat",
 	"sceneformat.PhysicsComponentVersion":           "sceneformat",
 	"sceneformat.Polygon2DComponentVersion":         "sceneformat",
 	"sceneformat.SkeletalComponentVersion":          "sceneformat",

@@ -139,6 +139,8 @@ func allFieldKindsComponent() sceneformat.ComponentType {
 			{Name: "radius", Kind: sceneformat.FieldCircle, Default: sceneformat.Circle{X: 0, Y: 0, Radius: 6}, Doc: "A local circle."},
 			{Name: "poly", Kind: sceneformat.FieldPolygon, Default: []sceneformat.Point{{X: 0, Y: 0}, {X: 10, Y: 0}, {X: 5, Y: 5}}, Doc: "A local polygon."},
 			{Name: "unsetPoly", Kind: sceneformat.FieldPolygon, Doc: "An unset polygon."},
+			{Name: "curve", Kind: sceneformat.FieldBezierPoints, Default: []sceneformat.PathPoint2D{{X: 0, Y: 0, OutX: 20, OutY: -10}, {X: 60, Y: 0, InX: -20, InY: -10}}, Doc: "A local cubic Bézier path."},
+			{Name: "unsetCurve", Kind: sceneformat.FieldBezierPoints, Doc: "An unset Bézier path."},
 		},
 	}
 }
@@ -172,6 +174,8 @@ func TestComponentTypeSchemaCoversEveryFieldKind(t *testing.T) {
 		"radius":     jsonschema.TypeObject,
 		"poly":       jsonschema.TypeArray,
 		"unsetPoly":  jsonschema.TypeArray,
+		"curve":      jsonschema.TypeArray,
+		"unsetCurve": jsonschema.TypeArray,
 	}
 	for name, wantType := range wantTypes {
 		prop := s.Property(name)
@@ -201,7 +205,7 @@ func TestComponentTypeSchemaCoversEveryFieldKind(t *testing.T) {
 		t.Fatalf("json.Unmarshal: %v\n%s", err, raw)
 	}
 	propsMap := parsed["properties"].(map[string]any)
-	for _, unset := range []string{"unsetTags", "unsetVerts", "unsetPoly"} {
+	for _, unset := range []string{"unsetTags", "unsetVerts", "unsetPoly", "unsetCurve"} {
 		if _, hasDefault := propsMap[unset].(map[string]any)["default"]; hasDefault {
 			t.Errorf("property %q has default, want omitted for nil slice", unset)
 		}

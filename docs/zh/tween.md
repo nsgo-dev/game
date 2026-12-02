@@ -127,3 +127,39 @@ intro.Play()
 | `CameraFollowTransition(cam, targetFn, d, curve)` | 从相机起始位置平滑过渡到持续移动的 `targetFn()`，结束时精确落在该目标上。 |
 
 每个相机补间在首次运行时捕获相机当前的位置、缩放或旋转。调用 `Reset()` 会清除已捕获的起始状态，使重播时从相机当前状态出发；而 `Seek(0)` 会保留已捕获的起始状态，使拖拽与时间轴重启保持确定性。
+
+## 曲线、贝塞尔路径与路径跟随器
+
+`game/tween` 提供按弧长参数化的 2D 曲线（`QuadraticBezier`、`CubicBezier`、`NewCatmullRom`、`Polyline`、`CurveFromTiledObject` 以及多段 `BezierPath`）以及确定性的 `PathFollower`：
+
+```go
+pts := []tween.BezierPoint{
+	{Pos: core.Point{X: 0, Y: 0}, Out: core.Point{X: 40, Y: -20}},
+	{Pos: core.Point{X: 120, Y: 0}, In: core.Point{X: -40, Y: -20}, Out: core.Point{X: 40, Y: 20}},
+	{Pos: core.Point{X: 240, Y: 0}, In: core.Point{X: -40, Y: 20}},
+}
+path := tween.NewBezierPath(pts, false) // 或 NewBezierPathWithInterval(pts, closed, bakeInterval)
+
+// 最近点 / 最近弧长偏移查询（轨道相机、敌人重新回到巡逻路径）
+offset := path.ClosestDistance(enemyPos)
+nearest := path.ClosestPoint(enemyPos)
+
+// 按弧长等距采样，用于绘制轨道或沿路径摆放道具
+samples := path.EvenPoints(16)
+
+// 支持切线朝向与横向/纵向偏移的确定性跟随器
+follower := tween.NewPathFollower(path, tween.FollowerOptions{
+	Speed:           80,
+	Loop:            tween.LoopRepeat, // 或 LoopNone、LoopPingPong
+	OrientToTangent: true,
+	HOffset:         12, // 垂直切线的横向偏移（右手方向法线 (-ty, tx)）
+	VOffset:         0,  // 沿切线的纵向偏移 (tx, ty)
+})
+follower.SeekDistance(offset)
+follower.Update(dt)
+```
+
+- **`BezierPoint`**：`In` 与 `Out` 均为相对于 `Pos` 的三次贝塞尔控制手柄偏移。当 `closed` 为 `true` 且至少有两个点时，会通过 `points[last].Out` 与 `points[0].In` 自动补充连接首尾的闭合段。
+- **弧长烘焙**：`NewBezierPath` 使用 5 点 Gauss-Legendre 数值积分按段烘焙累计弧长查表（默认步距 `DefaultBezierBakeInterval = 5` 点，可通过 `NewBezierPathWithInterval` 自定义）。`PointAtDistance`、`TangentAtDistance`、`NormalAtDistance`、`ClosestDistance` 与 `ClosestPoint` 均零堆分配执行。
+- **等距采样**：`EvenPoints(spacing)` 按不超过 `spacing` 的均匀弧长间距对路径细分采样（开放路径包含起点和终点，闭合路径不重复接缝点）。
+- **跟随器偏移与跳转**：`FollowerOptions.HOffset` 沿 2D（Y 轴向下）切线右手方向法线 `(-ty, tx)` 横向偏移 `Position()`，`VOffset` 沿切线 `(tx, ty)` 纵向偏移，同时 `Distance()` 仍保持未偏移的弧长距离。可用 `Seek(progress)` 按 `[0, 1]` 比例跳转，或用 `SeekDistance(dist)` 直接跳转到 `ClosestDistance` 的结果。要在 `.scene.yaml` 场景文件中直接编排路径与跟随器，见[内置 2D 路径与跟随组件](editor.md#内置-2d-路径与跟随组件1372)。

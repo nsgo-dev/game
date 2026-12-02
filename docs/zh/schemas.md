@@ -134,7 +134,7 @@ go tool game schema -out schemas/scene.json
 在 Go 中，`pkg/sceneformat` 直接提供相应的构建能力：
 
 - `(*ComponentRegistry).Merge(other)` 将 `other` 中的所有组件类型以原子方式（全有或全无）合并到接收者中；若存在同名冲突，保持接收者不变，并在错误中列出冲突组件名与双方定义。
-- `ComponentTypeSchema(t)` 为单个 `ComponentType` 构建 draft-07 JSON Schema，覆盖全部 `FieldKind`（`FieldBool`、`FieldInt`、`FieldFloat`、`FieldString`、`FieldStringList`、`FieldPointList`、`FieldPoint`、`FieldRect`、`FieldCircle`、`FieldPolygon`），并输出 `default`、`enum`、数值范围、说明和 `additionalProperties: false`。
+- `ComponentTypeSchema(t)` 为单个 `ComponentType` 构建 draft-07 JSON Schema，覆盖全部 `FieldKind`（`FieldBool`、`FieldInt`、`FieldFloat`、`FieldString`、`FieldStringList`、`FieldPointList`、`FieldPoint`、`FieldRect`、`FieldCircle`、`FieldPolygon`、`FieldBezierPoints`），并输出 `default`、`enum`、数值范围、说明和 `additionalProperties: false`。
 - `(*ComponentRegistry).JSONSchema()` 按 `Names()` 升序生成场景对象 `components` 映射的 Schema，注册表非空时拒绝未注册的组件名。
 - `SceneSchema(reg)` 构建完整的场景文档 Schema（接受 `MinVersion` 至 `CurrentVersion` 的版本），为 `ObjectDoc.components` 和 `ObjectOverride.components` 应用 `reg.JSONSchema()`（`reg` 为 nil 时为内置组件生成类型定义并保留 `additionalProperties: {}`）。
 

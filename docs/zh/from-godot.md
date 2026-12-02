@@ -51,6 +51,7 @@
 | `.tscn` 里的 `[connection]` | 场景文件的 `connections`，由 `sceneformat.Connect` 与 `Signals.Emit` 运行，或者像 `CONNECT_DEFERRED` 那样用 `Signals.Enqueue` 与 `Flush` 延后运行；`SpawnConnected` 把它们绑定到实体，`Signals.Listen` 则像 `Signal.connect` 那样在运行时从 Go 订阅 | [编辑器与场景格式](editor.md#连接490) |
 | `Timer` 节点、`await` 信号 | Go 里的 `flow.Timers`、`flow.Seq` 与 `flow.Wait`；场景中内置的 `timer` 组件，在 `Signals.Update` 上把 `timeout` 发给场景的连接 | [flow](flow.md)、[编辑器与场景格式](editor.md#内置计时器组件1362) |
 | `Tween` | `tween.Tween`、`tween.Timeline` | [tween](tween.md) |
+| `Path2D`、`Curve2D`、`PathFollow2D` | `tween.BezierPath`（`NewBezierPath`、`ClosestDistance`、`ClosestPoint`、`EvenPoints`）、`tween.PathFollower`（`HOffset`、`VOffset`、`SeekDistance`），以及由 `BuiltScene.Update` 推进的场景组件 `path2d` 和 `path_follow2d` | [tween](tween.md#曲线贝塞尔路径与路径跟随器)、[编辑器与场景格式](editor.md#内置-2d-路径与跟随组件1372) |
 | `RandomNumberGenerator`（`randf`、`randi_range`、`randfn`、`rand_weighted`） | 按用途播种和派生的 `random.Stream`（`Float64`、`IntRange`、`Normal`、`WeightedIndex`） | [确定性](determinism.md) |
 | 输入映射、`Input.is_action_just_pressed` | `input.Actions`、`JustPressed` | [input](input.md) |
 | `CharacterBody2D.move_and_slide()` | 针对物体、形状、瓦片与静态刚体的 `World.MoveAndSlide` / `MoveAndSlideWith`（纯瓦片可用 `physics.MoveAndSlide`，平台跳跃可用 `platformer.Controller.StepWorld`） | [physics](physics.md)、[platformer](platformer.md) |

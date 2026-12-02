@@ -86,7 +86,7 @@ func SceneSchema(reg *ComponentRegistry) (*jsonschema.Schema, error) {
 	return s, nil
 }
 
-// builtinComponentsSchema returns the components schema used by SceneSchema(nil): built-in physics, skeletal, 2D nav-region, 2D mesh sprite, smart-object and 2D motion behavior components are typed, and additionalProperties allows any project-defined component.
+// builtinComponentsSchema returns the components schema used by SceneSchema(nil): built-in physics, skeletal, 2D nav-region, 2D mesh sprite, smart-object, 2D motion behavior, sound and 2D path components are typed, and additionalProperties allows any project-defined component.
 func builtinComponentsSchema() *jsonschema.Schema {
 	reg := PhysicsComponentRegistry()
 	_ = RegisterSkeletalComponent(reg)
@@ -95,6 +95,7 @@ func builtinComponentsSchema() *jsonschema.Schema {
 	_ = RegisterSmartObjectComponent(reg)
 	_ = RegisterBehaviorComponents(reg)
 	_ = RegisterSoundComponent(reg)
+	_ = RegisterPath2DComponents(reg)
 	s := reg.JSONSchema()
 	s.AdditionalProperties = &jsonschema.Schema{}
 	return s
@@ -179,6 +180,13 @@ func fieldSchema(f Field) *jsonschema.Schema {
 			Required:             []string{"id"},
 			AdditionalProperties: jsonschema.False(),
 		}
+	case FieldBezierPoints:
+		fs.Types = []jsonschema.Type{jsonschema.TypeArray}
+		fs.Items = &jsonschema.Schema{
+			Types:                []jsonschema.Type{jsonschema.TypeObject},
+			Properties:           pathPoint2DProperties(),
+			AdditionalProperties: jsonschema.False(),
+		}
 	}
 	return fs
 }
@@ -245,6 +253,11 @@ func schemaDefault(f Field) any {
 		}
 		return v
 	case []SmartSlotDoc:
+		if len(v) == 0 {
+			return nil
+		}
+		return v
+	case []PathPoint2D:
 		if len(v) == 0 {
 			return nil
 		}

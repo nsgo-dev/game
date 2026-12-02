@@ -731,6 +731,8 @@ func (s *BuiltScene) teardownSubtree(bo *BuiltObject, layer *BuiltLayer, keepChi
 	}
 
 	delete(s.animators, id)
+	delete(s.Paths2D, id)
+	delete(s.pathFollowerByID, id)
 
 	if s.Physics != nil {
 		s.Physics.removeObject2D(id)

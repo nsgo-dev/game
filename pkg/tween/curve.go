@@ -841,6 +841,11 @@ type FollowerOptions struct {
 	OrientToTangent bool
 	// RotationOffset is added in radians to the heading angle.
 	RotationOffset float32
+	// HOffset shifts Position() laterally across the curve tangent (along its right-hand
+	// normal (-ty, tx) in 2D screen coordinates where X is right and Y is down), in points.
+	HOffset float32
+	// VOffset shifts Position() longitudinally along the curve tangent (tx, ty), in points.
+	VOffset float32
 	// OnUpdate is invoked whenever the follower moves or seeks with the current position and angle (radians).
 	OnUpdate func(pos core.Point, angle float32)
 	// OnComplete is invoked once when a LoopNone follower finishes the curve.
@@ -891,15 +896,16 @@ func (f *PathFollower) passDurationSeconds() (float64, bool) {
 	if f.opts.Duration > 0 {
 		return f.opts.Duration.Seconds(), true
 	}
-	if f.opts.Speed > 0 {
+	speed := float64(f.opts.Speed)
+	if !math.IsNaN(speed) && !math.IsInf(speed, 0) && speed > 0 {
 		if f.curve == nil {
 			return 0, true
 		}
 		length := float64(f.curve.Length())
-		if length <= 0 {
+		if math.IsNaN(length) || math.IsInf(length, 0) || length <= 0 {
 			return 0, true
 		}
-		return length / float64(f.opts.Speed), true
+		return length / speed, true
 	}
 	return 0, false
 }
@@ -909,35 +915,59 @@ func (f *PathFollower) sample(progress float64, forward bool) {
 	f.progress = u
 	f.forward = forward
 
+	rotOff := sanitizeFloat32(f.opts.RotationOffset)
 	if f.curve == nil {
 		f.distance = 0
 		f.pos = core.Point{}
 		f.tan = core.Point{}
-		f.angle = f.opts.RotationOffset
+		f.angle = rotOff
 		return
 	}
 
 	eased := f.evalEase(u)
 	length := float64(f.curve.Length())
+	if math.IsNaN(length) || math.IsInf(length, 0) || length < 0 {
+		length = 0
+	}
 	dist := eased * length
 	f.distance = dist
-	f.pos = f.curve.PointAtDistance(float32(dist))
+	pos := f.curve.PointAtDistance(float32(dist))
 	tan := f.curve.TangentAtDistance(float32(dist))
 	if f.opts.Loop == LoopPingPong && !forward {
 		tan = core.Point{X: -tan.X, Y: -tan.Y}
 	}
 	f.tan = tan
 
+	if tan.X != 0 || tan.Y != 0 {
+		hOff := sanitizeFloat32(f.opts.HOffset)
+		vOff := sanitizeFloat32(f.opts.VOffset)
+		if hOff != 0 || vOff != 0 {
+			// HOffset moves across the tangent along the right-hand normal (-ty, tx);
+			// VOffset moves along the tangent (tx, ty).
+			tx, ty := float64(tan.X), float64(tan.Y)
+			pos.X += core.Points(-ty*float64(hOff) + tx*float64(vOff))
+			pos.Y += core.Points(tx*float64(hOff) + ty*float64(vOff))
+		}
+	}
+	f.pos = pos
+
 	if f.opts.OrientToTangent && (tan.X != 0 || tan.Y != 0) {
-		f.angle = float32(math.Atan2(float64(tan.Y), float64(tan.X))) + f.opts.RotationOffset
+		f.angle = float32(math.Atan2(float64(tan.Y), float64(tan.X))) + rotOff
 	} else {
-		f.angle = f.opts.RotationOffset
+		f.angle = rotOff
 	}
 }
 
 func (f *PathFollower) applyPhase(phase float64) (completed bool) {
-	if math.IsNaN(phase) || phase < 0 {
+	if math.IsNaN(phase) || math.IsInf(phase, -1) || phase < 0 {
 		phase = 0
+	}
+	if math.IsInf(phase, 1) {
+		if f.opts.Loop == LoopNone {
+			phase = 1.0
+		} else {
+			phase = 0
+		}
 	}
 	f.phase = phase
 	switch f.opts.Loop {
@@ -992,10 +1022,11 @@ func (f *PathFollower) Update(dt time.Duration) {
 
 // Step advances the follower by dt seconds.
 func (f *PathFollower) Step(dt float32) {
-	if f.done || dt <= 0 || math.IsNaN(float64(dt)) {
+	d := float64(dt)
+	if f.done || d <= 0 || math.IsNaN(d) || math.IsInf(d, 0) {
 		return
 	}
-	f.advanceSeconds(float64(dt))
+	f.advanceSeconds(d)
 }
 
 func (f *PathFollower) advanceSeconds(dtSec float64) {
@@ -1045,6 +1076,26 @@ func (f *PathFollower) Done() bool { return f.done }
 // Seek moves the follower directly to normalized progress in [0, 1] without firing OnComplete.
 func (f *PathFollower) Seek(progress float32) {
 	f.seekProgress(clamp01f32(progress), true)
+}
+
+// SeekDistance moves the follower directly to linear arc-length distance dist along the curve
+// (clamped to [0, curve.Length()]) without firing OnComplete.
+func (f *PathFollower) SeekDistance(dist float32) {
+	if f.curve == nil {
+		f.seekProgress(0, true)
+		return
+	}
+	length := float64(f.curve.Length())
+	d := float64(dist)
+	if math.IsNaN(d) || math.IsInf(d, -1) || d <= 0 || length <= 0 || math.IsNaN(length) || math.IsInf(length, 0) {
+		f.seekProgress(0, true)
+		return
+	}
+	if math.IsInf(d, 1) || d >= length {
+		f.seekProgress(1, true)
+		return
+	}
+	f.seekProgress(d/length, true)
 }
 
 func (f *PathFollower) seekProgress(u float64, notify bool) {

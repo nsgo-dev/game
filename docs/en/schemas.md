@@ -134,7 +134,7 @@ When the project has its own editor command (`cmd/editor` importing `pkg/editor/
 In Go, `pkg/sceneformat` provides the building blocks directly:
 
 - `(*ComponentRegistry).Merge(other)` registers every component type from `other` into the receiver in an all-or-nothing step, failing with an error naming the colliding component and both definitions if any name is already registered.
-- `ComponentTypeSchema(t)` builds a draft-07 JSON Schema for one `ComponentType`, covering every `FieldKind` (`FieldBool`, `FieldInt`, `FieldFloat`, `FieldString`, `FieldStringList`, `FieldPointList`, `FieldPoint`, `FieldRect`, `FieldCircle`, `FieldPolygon`), `default`, `enum`, numeric bounds, descriptions and `additionalProperties: false`.
+- `ComponentTypeSchema(t)` builds a draft-07 JSON Schema for one `ComponentType`, covering every `FieldKind` (`FieldBool`, `FieldInt`, `FieldFloat`, `FieldString`, `FieldStringList`, `FieldPointList`, `FieldPoint`, `FieldRect`, `FieldCircle`, `FieldPolygon`, `FieldBezierPoints`), `default`, `enum`, numeric bounds, descriptions and `additionalProperties: false`.
 - `(*ComponentRegistry).JSONSchema()` builds the schema of a scene object's `components` map in ascending `Names()` order, refusing unregistered component names when the registry is non-nil.
 - `SceneSchema(reg)` builds the full scene document schema (accepting versions `MinVersion` through `CurrentVersion`) using `reg.JSONSchema()` for `ObjectDoc.components` and `ObjectOverride.components` (or the built-in components with `additionalProperties: {}` when `reg` is nil).
 

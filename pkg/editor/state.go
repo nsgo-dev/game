@@ -3661,6 +3661,8 @@ func cloneAny(v any) any {
 		return slices.Clone(x)
 	case []sceneformat.SmartSlotDoc:
 		return cloneSmartSlotDocsEditor(x)
+	case []sceneformat.PathPoint2D:
+		return slices.Clone(x)
 	default:
 		return v
 	}

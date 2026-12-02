@@ -1693,6 +1693,22 @@
                   "$ref": "#/definitions/FlashComponent"
                 }
               ]
+            },
+            "path2d": {
+              "description": "2D multi-segment cubic Bézier path in object-local space with in/out control handles.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Path2DComponent"
+                }
+              ]
+            },
+            "path_follow2d": {
+              "description": "Moves a child object along its parent object's path2d curve during BuiltScene.Update.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PathFollow2DComponent"
+                }
+              ]
             }
           },
           "additionalProperties": {}
@@ -2170,6 +2186,65 @@
       },
       "additionalProperties": false
     },
+    "Path2DComponent": {
+      "description": "2D multi-segment cubic Bézier path in object-local space with in/out control handles.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "closed": {
+          "description": "When true, connects the last point back to the first point to form a closed loop.",
+          "type": "boolean",
+          "default": false
+        },
+        "bakeInterval": {
+          "description": "Target arc-length spacing in points between lookup-table samples (> 0).",
+          "type": "number",
+          "default": 5,
+          "minimum": 0.1
+        },
+        "points": {
+          "description": "Control points [{x, y, inX, inY, outX, outY}, ...] in object-local space (handles relative to x, y).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "description": "Anchor horizontal coordinate in object-local space.",
+                "type": "number"
+              },
+              "y": {
+                "description": "Anchor vertical coordinate in object-local space.",
+                "type": "number"
+              },
+              "inX": {
+                "description": "Incoming control handle horizontal offset relative to x.",
+                "type": "number"
+              },
+              "inY": {
+                "description": "Incoming control handle vertical offset relative to y.",
+                "type": "number"
+              },
+              "outX": {
+                "description": "Outgoing control handle horizontal offset relative to x.",
+                "type": "number"
+              },
+              "outY": {
+                "description": "Outgoing control handle vertical offset relative to y.",
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "Path3DDoc": {
       "description": "Path3DDoc describes a deterministic 3D curve path (ObjectDoc.Path3D).",
       "type": "object",
@@ -2228,6 +2303,63 @@
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "PathFollow2DComponent": {
+      "description": "Moves a child object along its parent object's path2d curve during BuiltScene.Update.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "speed": {
+          "description": "Travel speed in points per second along the parent path's arc length (>= 0).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "loop": {
+          "description": "When true, continues cycling after reaching the end of the path; when false, stops at the end and emits completed.",
+          "type": "boolean",
+          "default": true
+        },
+        "pingPong": {
+          "description": "When true and loop is true, reverses direction at each end instead of wrapping back to the start.",
+          "type": "boolean",
+          "default": false
+        },
+        "rotates": {
+          "description": "When true, updates the object's rotation to match the path tangent plus rotationOffset.",
+          "type": "boolean",
+          "default": true
+        },
+        "hOffset": {
+          "description": "Lateral offset across the path tangent (along its right-hand normal) in points.",
+          "type": "number",
+          "default": 0
+        },
+        "vOffset": {
+          "description": "Longitudinal offset along the path tangent in points.",
+          "type": "number",
+          "default": 0
+        },
+        "startProgress": {
+          "description": "Initial normalized progress ratio along the path in [0, 1].",
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rotationOffset": {
+          "description": "Additional heading rotation offset in radians applied when rotates is true.",
+          "type": "number",
+          "default": 0
         }
       },
       "additionalProperties": false

@@ -663,6 +663,8 @@ func generate(root string) ([]schemaFile, error) {
 						{"DestroyOutsideComponent", sceneformat.DestroyOutsideComponent()},
 						{"FadeComponent", sceneformat.FadeComponent()},
 						{"FlashComponent", sceneformat.FlashComponent()},
+						{"Path2DComponent", sceneformat.Path2DComponent()},
+						{"PathFollow2DComponent", sceneformat.PathFollow2DComponent()},
 					} {
 						s.Definitions[bt.defName] = sceneformat.ComponentTypeSchema(bt.ct)
 						comps.Properties = append(comps.Properties, jsonschema.Property{

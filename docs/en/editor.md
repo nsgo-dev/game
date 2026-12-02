@@ -378,7 +378,7 @@ When both sides edit the same field differently, one side deletes what the other
 
 ### Component types
 
-A `ComponentRegistry` declares, in Go and without reflection, the component types scene files may use: each type's name and documentation, and each field's name, kind (`FieldBool`, `FieldInt`, `FieldFloat`, `FieldString`, `FieldStringList`, `FieldPoint`, `FieldRect`, `FieldCircle` or `FieldPolygon`), optional allowed `Enum` values (for `FieldString` fields), default, optional inclusive range, optional `Step` for the inspector, documentation, and optional presentation-only `Editor` hint (`"name"` or `"name:arg"`, such as `"multiline"`, `"color"`, `"angle"`, `"angle:rad"`, `"asset:.png,.atlas.yaml"`, `"object"`, `"object:health"`, or a plugin drawer like `"health.bar"`). `Register` refuses empty or duplicate names, ranges or steps on non-numeric fields, `Enum` on non-`FieldString` fields, a minimum above the maximum, a fractional range or step on a `FieldInt`, a negative step, an `Editor` hint containing spaces, control characters, or a leading `:`, and a default of the wrong kind or out of range. `Field.Editor` is presentation-only and does not change the YAML value on disk, runtime validation, `object_set_field`, or generated scene JSON schemas.
+A `ComponentRegistry` declares, in Go and without reflection, the component types scene files may use: each type's name and documentation, and each field's name, kind (`FieldBool`, `FieldInt`, `FieldFloat`, `FieldString`, `FieldStringList`, `FieldPointList`, `FieldPoint`, `FieldRect`, `FieldCircle`, `FieldPolygon` or `FieldBezierPoints`), optional allowed `Enum` values (for `FieldString` fields), default, optional inclusive range, optional `Step` for the inspector, documentation, and optional presentation-only `Editor` hint (`"name"` or `"name:arg"`, such as `"multiline"`, `"color"`, `"angle"`, `"angle:rad"`, `"asset:.png,.atlas.yaml"`, `"object"`, `"object:health"`, or a plugin drawer like `"health.bar"`). `Register` refuses empty or duplicate names, ranges or steps on non-numeric fields, `Enum` on non-`FieldString` fields, a minimum above the maximum, a fractional range or step on a `FieldInt`, a negative step, an `Editor` hint containing spaces, control characters, or a leading `:`, and a default of the wrong kind or out of range. `Field.Editor` is presentation-only and does not change the YAML value on disk, runtime validation, `object_set_field`, or generated scene JSON schemas.
 
 The four 2D shape kinds (`FieldKind.IsShape`) describe world geometry in an object's local coordinate space and are also published as `Point`, `Rect`, `Circle` and `Polygon` definitions in `scene.v1.json`, `scene.v2.json` and `scene.v3.json`:
 
@@ -483,6 +483,43 @@ In the editor, `Editor.SetComponentRegistry(reg)` checks the open scene's compon
 | `destroy_outside` | `margin` (`64`), `mode` (`scene\|view`); event `destroyed`; handlers `start`, `stop` |
 | `fade` | `fadeIn` (`0`), `wait` (`1`), `fadeOut` (`0.5`), `destroy` (`true`), `autostart` (`true`); event `finished`; handlers `start`, `stop` |
 | `flash` | `on` (`0.05`), `off` (`0.05`), `duration` (`0`); event `finished`; handlers `flash(duration)`, `stop` |
+
+### Built-in 2D path and follower components (#1372)
+
+`sceneformat` ships two versioned built-in 2D path components (`Path2DComponentVersion = 1`), registered together with `RegisterPath2DComponents(reg)` or `Path2DComponentRegistry()` (and available automatically in the editor's inspector, Play-in-Editor, and the scene JSON schemas):
+
+| Component | Key fields and events |
+| --- | --- |
+| `path2d` | `version` (`1`), `closed` (`false`), `bakeInterval` (`5`, `>= 0.1`), `points` (`[]sceneformat.PathPoint2D`, flow YAML `[{x, y, inX, inY, outX, outY}, ...]`, relative `in`/`out` handles, capped at `MaxPath2DPoints = 4096`) |
+| `path_follow2d` | `version` (`1`), `speed` (`0`, `>= 0`), `loop` (`true`), `pingPong` (`false`), `rotates` (`true`), `hOffset` (`0`), `vOffset` (`0`), `startProgress` (`0`, `[0, 1]`), `rotationOffset` (`0`); declares event `completed` |
+
+```yaml
+- id: rail
+  x: 100
+  y: 50
+  components:
+    path2d:
+      version: 1
+      closed: false
+      points:
+        - {x: 0, y: 0, inX: 0, inY: 0, outX: 40, outY: -20}
+        - {x: 120, y: 0, inX: -40, inY: -20, outX: 0, outY: 0}
+  children:
+    - id: platform
+      sprite: {atlas: props, frame: platform}
+      components:
+        path_follow2d:
+          version: 1
+          speed: 60
+          loop: true
+          rotates: false
+          hOffset: 0
+          vOffset: 0
+          startProgress: 0.25
+```
+
+- **Automatic build and stepping**: `sceneformat.Build` constructs a local-space `*tween.BezierPath` for every `path2d` object in `BuiltScene.Paths2D[id]` (also accessible directly with `ExtractPath2D` or world-transformed via `ExtractPath2DWorld`) and creates a `*BuiltPathFollower` in `BuiltScene.PathFollowers` (`BuiltScene.PathFollower(id)`) for every child carrying `path_follow2d` whose parent carries `path2d`. Children start positioned at `startProgress` immediately on `Build`.
+- **Deterministic updates**: `BuiltScene.Update(dt)` advances each follower along its parent path's arc length, writes the child's local `X`, `Y` (and `Rotation` when `rotates` is `true`), calls `BuiltObject.Sync()` so sprites, emitters, skeletons, and nested descendants follow, and syncs attached 2D physics bodies when `BuiltScene.Physics` is set. A non-looping follower (`loop: false`) stops at the end and emits `path_follow2d.completed` once through `BuiltScene.Signals` (or `ScreenSignals`).
 
 ### Connections (#490)
 

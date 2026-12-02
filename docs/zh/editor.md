@@ -378,7 +378,7 @@ built.Draw(d)
 
 ### 组件类型
 
-`ComponentRegistry` 用 Go 代码显式声明场景文件可以使用的组件类型，运行时不依赖反射：每个类型的名称和说明，以及每个字段的名称、种类（`FieldBool`、`FieldInt`、`FieldFloat`、`FieldString`、`FieldStringList`、`FieldPoint`、`FieldRect`、`FieldCircle` 或 `FieldPolygon`）、可选的允许取值 `Enum`（仅用于 `FieldString` 字段）、默认值、可选的闭区间范围、供检查器使用的可选 `Step`、说明，以及仅用于界面展示的可选 `Editor` 提示（形如 `"name"` 或 `"name:arg"`，例如 `"multiline"`、`"color"`、`"angle"`、`"angle:rad"`、`"asset:.png,.atlas.yaml"`、`"object"`、`"object:health"` 或插件绘制器 `"health.bar"`）。`Register` 会拒绝空名称或重复名称、非数值字段上的范围或步长、非 `FieldString` 字段上的 `Enum`、最小值大于最大值、`FieldInt` 上的小数范围或步长、负步长、含空白/控制字符或以 `:` 开头的 `Editor` 提示，以及种类不符或超出范围的默认值。`Field.Editor` 仅影响工具展示，不改变磁盘上的 YAML 值、运行时校验、`object_set_field` 或生成的场景 JSON Schema。
+`ComponentRegistry` 用 Go 代码显式声明场景文件可以使用的组件类型，运行时不依赖反射：每个类型的名称和说明，以及每个字段的名称、种类（`FieldBool`、`FieldInt`、`FieldFloat`、`FieldString`、`FieldStringList`、`FieldPointList`、`FieldPoint`、`FieldRect`、`FieldCircle`、`FieldPolygon` 或 `FieldBezierPoints`）、可选的允许取值 `Enum`（仅用于 `FieldString` 字段）、默认值、可选的闭区间范围、供检查器使用的可选 `Step`、说明，以及仅用于界面展示的可选 `Editor` 提示（形如 `"name"` 或 `"name:arg"`，例如 `"multiline"`、`"color"`、`"angle"`、`"angle:rad"`、`"asset:.png,.atlas.yaml"`、`"object"`、`"object:health"` 或插件绘制器 `"health.bar"`）。`Register` 会拒绝空名称或重复名称、非数值字段上的范围或步长、非 `FieldString` 字段上的 `Enum`、最小值大于最大值、`FieldInt` 上的小数范围或步长、负步长、含空白/控制字符或以 `:` 开头的 `Editor` 提示，以及种类不符或超出范围的默认值。`Field.Editor` 仅影响工具展示，不改变磁盘上的 YAML 值、运行时校验、`object_set_field` 或生成的场景 JSON Schema。
 
 四种 2D 形状字段（`FieldKind.IsShape`）在对象局部坐标系下描述世界几何形状，并在 `scene.v1.json`、`scene.v2.json` 与 `scene.v3.json` 中以 `Point`、`Rect`、`Circle` 和 `Polygon` 定义发布：
 
@@ -483,6 +483,43 @@ scenes/room.scene.yaml:11:13: sceneformat: object "hero" component "body" field 
 | `destroy_outside` | `margin`（`64`）、`mode`（`scene\|view`）；事件 `destroyed`；处理函数 `start`、`stop` |
 | `fade` | `fadeIn`（`0`）、`wait`（`1`）、`fadeOut`（`0.5`）、`destroy`（`true`）、`autostart`（`true`）；事件 `finished`；处理函数 `start`、`stop` |
 | `flash` | `on`（`0.05`）、`off`（`0.05`）、`duration`（`0`）；事件 `finished`；处理函数 `flash(duration)`、`stop` |
+
+### 内置 2D 路径与跟随组件（#1372）
+
+`sceneformat` 内置两个带版本号的 2D 路径组件（`Path2DComponentVersion = 1`），可通过 `RegisterPath2DComponents(reg)` 或 `Path2DComponentRegistry()` 一起注册（在编辑器检查器、编辑器内试玩与场景 JSON Schema 中默认自动可用）：
+
+| 组件 | 主要字段与事件 |
+| --- | --- |
+| `path2d` | `version`（`1`）、`closed`（`false`）、`bakeInterval`（`5`，`>= 0.1`）、`points`（`[]sceneformat.PathPoint2D`，流式 YAML `[{x, y, inX, inY, outX, outY}, ...]`，`in`/`out` 手柄相对 `x`/`y` 偏移，点数上限 `MaxPath2DPoints = 4096`） |
+| `path_follow2d` | `version`（`1`）、`speed`（`0`，`>= 0`）、`loop`（`true`）、`pingPong`（`false`）、`rotates`（`true`）、`hOffset`（`0`）、`vOffset`（`0`）、`startProgress`（`0`，`[0, 1]`）、`rotationOffset`（`0`）；声明事件 `completed` |
+
+```yaml
+- id: rail
+  x: 100
+  y: 50
+  components:
+    path2d:
+      version: 1
+      closed: false
+      points:
+        - {x: 0, y: 0, inX: 0, inY: 0, outX: 40, outY: -20}
+        - {x: 120, y: 0, inX: -40, inY: -20, outX: 0, outY: 0}
+  children:
+    - id: platform
+      sprite: {atlas: props, frame: platform}
+      components:
+        path_follow2d:
+          version: 1
+          speed: 60
+          loop: true
+          rotates: false
+          hOffset: 0
+          vOffset: 0
+          startProgress: 0.25
+```
+
+- **自动构建与步进**：`sceneformat.Build` 为每个带 `path2d` 的对象在 `BuiltScene.Paths2D[id]` 中构建局部空间 `*tween.BezierPath`（也可通过 `ExtractPath2D` 直接提取或用 `ExtractPath2DWorld` 转换到世界空间），并为每个父对象带有 `path2d` 且自身带有 `path_follow2d` 的子对象在 `BuiltScene.PathFollowers`（`BuiltScene.PathFollower(id)`）中创建 `*BuiltPathFollower`。子对象在 `Build` 完成时即已位于 `startProgress` 对应的初始位姿。
+- **确定性更新**：`BuiltScene.Update(dt)` 按弧长推进每个跟随器，更新子对象的局部 `X`、`Y`（以及 `rotates` 为 `true` 时的 `Rotation`），调用 `BuiltObject.Sync()` 同步精灵、粒子发射器、骨骼与后代节点，并在设置了 `BuiltScene.Physics` 时同步附着的 2D 物理刚体。非循环跟随器（`loop: false`）在到达终点时停止，并通过 `BuiltScene.Signals`（或 `ScreenSignals`）触发一次 `path_follow2d.completed` 事件。
 
 ### 连接（#490）
 

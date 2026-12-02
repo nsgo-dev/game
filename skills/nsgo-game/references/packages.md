@@ -15,7 +15,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/screen` | Stable | Virtual resolution `Viewport` scaling, pixel snapping, safe areas, video settings |
 | `game/pkg/flow` | Stable | Game-clock `Timers`, `Machine[S]`, `Seq`/`Parallel`/`Race`, typed event `Bus` |
 | `game/pkg/dialogue` | Stable | Yarn Spinner `ParseYarn`, `Runner` with `Start`/`Continue`/`Choose`, variables, `<<commands>>` as `Event`s and saved `State` |
-| `game/pkg/tween` | Stable | Fixed-step `Tween`, `Timeline`, easing functions and camera choreography |
+| `game/pkg/tween` | Stable | Fixed-step `Tween`, `Timeline`, easing functions, multi-segment `BezierPath` curves, `PathFollower` and camera choreography |
 | `game/pkg/animclip` | Experimental | Property-keyed animation clips played on scene objects through `tween.Timeline` |
 | `game/pkg/loaderr` | Stable | Structured load errors with file, line, field and actionable fix hints |
 
