@@ -503,3 +503,133 @@ layers:
 	close(stop)
 	wg.Wait()
 }
+
+type scaledLocaleCatalog struct {
+	mu       sync.Mutex
+	locale   string
+	listener func([]string, string)
+}
+
+func (c *scaledLocaleCatalog) ResolvePath(name string) (string, bool) {
+	c.mu.Lock()
+	loc := c.locale
+	c.mu.Unlock()
+	switch name {
+	case "atlases/ui.json", "atlases/ui.png":
+		return "locales/" + loc + "/" + name, true
+	default:
+		return "", false
+	}
+}
+
+func (c *scaledLocaleCatalog) OnReload(fn func([]string, string)) func() {
+	c.mu.Lock()
+	c.listener = fn
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		c.listener = nil
+		c.mu.Unlock()
+	}
+}
+
+func TestAtlasScaleWithLocaleCatalog(t *testing.T) {
+	fullJSON := []byte(`{
+  "frames": {"btn": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}, "sourceSize": {"w": 16, "h": 16}}},
+  "meta": {"image": "ui.png", "size": {"w": 16, "h": 16}, "scale": "1"}
+}`)
+	halfJSON := []byte(`{
+  "frames": {"btn": {"frame": {"x": 0, "y": 0, "w": 8, "h": 8}, "sourceSize": {"w": 8, "h": 8}}},
+  "meta": {"image": "ui@0.5x.png", "size": {"w": 8, "h": 8}, "scale": "0.5"}
+}`)
+	fsys := fstest.MapFS{
+		"locales/en/atlases/ui.json":      {Data: fullJSON},
+		"locales/en/atlases/ui.png":       {Data: []byte("en-1x")},
+		"locales/en/atlases/ui@0.5x.json": {Data: halfJSON},
+		"locales/en/atlases/ui@0.5x.png":  {Data: []byte("en-0.5x")},
+		"locales/ja/atlases/ui.json":      {Data: fullJSON},
+		"locales/ja/atlases/ui.png":       {Data: []byte("ja-1x")},
+	}
+	cat := &scaledLocaleCatalog{locale: "en"}
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx,
+			assets.WithFS(fsys),
+			assets.WithLocaleCatalog(cat),
+			assets.WithAtlasScale(func() float32 { return 0.5 }),
+			assets.WithSizes(map[string]int64{
+				"asset:locales/en/atlases/ui@0.5x.json": 100,
+				"asset:locales/en/atlases/ui@0.5x.png":  200,
+				"asset:locales/en/atlases/ui.json":      1000,
+				"asset:locales/en/atlases/ui.png":       2000,
+			}),
+		)
+		mgr.Group("ui").AddAtlas("ui", "asset:atlases/ui.json", core.Src("asset:atlases/ui.png"))
+		return core.View{}
+	}, func(a *nsgotest.App) {
+		a.ImageSizes = map[string]core.Size{
+			"asset:locales/en/atlases/ui.png":      {Width: 16, Height: 16},
+			"asset:locales/en/atlases/ui@0.5x.png": {Width: 8, Height: 8},
+			"asset:locales/ja/atlases/ui.png":      {Width: 16, Height: 16},
+		}
+	})
+
+	ch := make(chan error, 1)
+	app.Post(func() { mgr.LoadGroup("ui", func(err error) { ch <- err }) })
+	waitForLoad(t, app, ch)
+
+	var (
+		gotAtlas   *sprite.Atlas
+		gotStats   assets.GroupStats
+		bytesTotal int64
+	)
+	runOnEngine(app, func() {
+		gotAtlas, _ = mgr.Atlas("ui")
+		gotStats = mgr.Group("ui").Stats()
+		bytesTotal = mgr.Group("ui").BytesTotal()
+	})
+	if gotAtlas == nil || gotAtlas.PageWidth != 8 || gotAtlas.Image.URI != "asset:locales/en/atlases/ui@0.5x.png" {
+		t.Fatalf("en scaled localized atlas = %+v, want PageWidth 8 and locales/en/atlases/ui@0.5x.png", gotAtlas)
+	}
+	if len(gotStats.Assets) != 1 || gotStats.Assets[0].URI != "asset:locales/en/atlases/ui@0.5x.json" {
+		t.Fatalf("en scaled localized stats = %+v, want locales/en/atlases/ui@0.5x.json", gotStats.Assets)
+	}
+	if bytesTotal != 300 {
+		t.Fatalf("BytesTotal = %d, want 300 (locale-resolved 0.5x variant sizes)", bytesTotal)
+	}
+
+	// Standalone LoadAtlas also resolves locale first, then @0.5x variant.
+	oneOffCh := make(chan *sprite.Atlas, 1)
+	app.Post(func() {
+		mgr.LoadAtlas("asset:atlases/ui.json", core.Src("asset:atlases/ui.png"), func(a *sprite.Atlas, err error) {
+			if err != nil {
+				t.Errorf("LoadAtlas: %v", err)
+			}
+			oneOffCh <- a
+		})
+	})
+	waitUntil(t, app, func() bool { return len(oneOffCh) == 1 })
+	if oneOff := <-oneOffCh; oneOff == nil || oneOff.PageWidth != 8 || oneOff.Image.URI != "asset:locales/en/atlases/ui@0.5x.png" {
+		t.Fatalf("LoadAtlas en scaled localized = %+v, want PageWidth 8 and locales/en/atlases/ui@0.5x.png", oneOff)
+	}
+
+	// Switching to ja (which has only 1x atlas) reloads the group and falls back cleanly.
+	app.Post(func() {
+		cat.mu.Lock()
+		cat.locale = "ja"
+		fn := cat.listener
+		cat.mu.Unlock()
+		fn([]string{"ui"}, "ja")
+	})
+	waitUntil(t, app, func() bool {
+		a, ok := mgr.Atlas("ui")
+		return ok && a != nil && a.Image.URI == "asset:locales/ja/atlases/ui.png"
+	})
+	runOnEngine(app, func() {
+		gotAtlas, _ = mgr.Atlas("ui")
+		gotStats = mgr.Group("ui").Stats()
+	})
+	if gotAtlas.PageWidth != 16 || gotStats.Assets[0].URI != "asset:locales/ja/atlases/ui.json" {
+		t.Fatalf("ja fallback localized atlas = %+v, stats = %+v, want PageWidth 16 and locales/ja/atlases/ui.json", gotAtlas, gotStats.Assets)
+	}
+}
