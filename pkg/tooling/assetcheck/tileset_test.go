@@ -256,16 +256,28 @@ layers:
 		fsys["scenes/dungeon.scene.yaml"] = &fstest.MapFile{Data: []byte(roomScene)}
 		return fsys
 	}
-	if r := mustCheck(t, baseFS()); !r.OK() {
+	r := mustCheck(t, baseFS())
+	if !r.OK() {
 		t.Fatalf("clean v2 tileset project reported problems:\n%s", problems(r))
+	}
+	if r.Scenes != 3 {
+		t.Fatalf("r.Scenes = %d, want 3 (scene tiles must not be double-counted)", r.Scenes)
 	}
 
 	// Missing scene tile target reports file and line in tileset.
 	missingSceneFS := baseFS()
 	delete(missingSceneFS, "scenes/torch.scene.yaml")
-	r := mustCheck(t, missingSceneFS)
+	r = mustCheck(t, missingSceneFS)
 	if len(r.Problems) != 1 || r.Problems[0].File != "tilesets/dungeon.tileset.yaml" || !strings.Contains(r.Problems[0].Message, `scene tile "scenes/torch.scene.yaml": not found`) {
 		t.Fatalf("missing scene tile problems:\n%s", problems(r))
+	}
+
+	// Fault in a scene tile's scene file is reported once, not duplicated.
+	badTileSceneFS := baseFS()
+	badTileSceneFS["scenes/torch.scene.yaml"] = &fstest.MapFile{Data: []byte("version: 4\nlayers:\n  - name: main\n    objects:\n      - id: flame\n        sprite:\n          atlas: missing_atlas\n          frame: spark\n")}
+	r = mustCheck(t, badTileSceneFS)
+	if len(r.Problems) != 1 || r.Problems[0].File != "scenes/torch.scene.yaml" {
+		t.Fatalf("expected 1 problem in scenes/torch.scene.yaml:\n%s", problems(r))
 	}
 
 	// Unknown alternative suffix reports file and line in scene.

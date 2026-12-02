@@ -27,6 +27,10 @@ import (
 
 // checkScene checks the scene file at p: that sceneformat parses and validates it, and that what it refers to exists and loads.
 func (c *checker) checkScene(p string) {
+	if c.checked[p] {
+		return
+	}
+	c.checked[p] = true
 	c.report.Scenes++
 	data, ok := c.readFile(p)
 	if !ok {

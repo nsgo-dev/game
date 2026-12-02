@@ -522,3 +522,53 @@ func TestTileChangeHookOnSetTileAltAndFillRect(t *testing.T) {
 		t.Fatalf("ev[2] = %+v", got[2])
 	}
 }
+
+func TestDrawZUsesLayerFastPathWhenLayerHasNoAltZ(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := range 16 {
+		for x := range 16 {
+			img.SetRGBA(x, y, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+		}
+	}
+	doc, err := tilemap.ParseTileset([]byte(`version: 2
+tileWidth: 16
+tileHeight: 16
+image: tiles/sheet.png
+columns: 1
+tileCount: 1
+tiles:
+  - id: 0
+    alternatives:
+      - alt: 1
+        z: 1
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := tilemap.New(1, 1, 16, 16)
+	if _, err := m.AddTilesetDoc(doc, 1, tilemap.TilesetAssets{
+		Image: func(string) (core.ImageSource, error) {
+			return core.ImageSource{Pixels: img, Size: core.Size{Width: 16, Height: 16}}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.Layers = append(m.Layers,
+		tilemap.NewTileLayer("base", 1, 1, []uint32{1}),
+		tilemap.NewTileLayer("overlay", 1, 1, nil),
+	)
+	m.SetTileAlt(1, 0, 0, 1, 1)
+	if _, _, err := m.CacheStaticLayer(0, nil); err != nil {
+		t.Fatalf("CacheStaticLayer: %v", err)
+	}
+	var d0 core.Drawing
+	m.DrawZ(&d0, nil, 0)
+	if len(d0.Ops) != 1 || d0.Ops[0].Kind != core.DrawImage {
+		t.Fatalf("DrawZ(0) ops = %+v, want single cached DrawImage", d0.Ops)
+	}
+	var d1 core.Drawing
+	m.DrawZ(&d1, nil, 1)
+	if len(d1.Ops) != 1 || d1.Ops[0].Kind != core.DrawImage {
+		t.Fatalf("DrawZ(1) ops = %+v, want single alt DrawImage", d1.Ops)
+	}
+}

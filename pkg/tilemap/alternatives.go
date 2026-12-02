@@ -698,6 +698,12 @@ func (m *Tilemap) drawLayerFilterZ(d *core.Drawing, layer *TileLayer, cam *Camer
 	if layer == nil || !layer.Visible || layer.Opacity <= 0 || isInvisibleTint(layer.TintColor, layer.Tinted) {
 		return
 	}
+	if !m.layerHasAltZ(layer) {
+		if !filterZ || targetZ == 0 {
+			m.DrawLayer(d, layer, cam)
+		}
+		return
+	}
 	if layer.YSort {
 		m.syncDrawerStats()
 		m.ysortBuf = m.AppendYSortTiles(m.ysortBuf[:0], layer, cam)
@@ -713,13 +719,6 @@ func (m *Tilemap) drawLayerFilterZ(d *core.Drawing, layer *TileLayer, cam *Camer
 		return
 	}
 	if m.TileWidth <= 0 || m.TileHeight <= 0 {
-		return
-	}
-	if filterZ && targetZ != 0 && !m.layerHasAltZ(layer) {
-		return
-	}
-	if !filterZ && !m.layerHasAltZ(layer) {
-		m.DrawLayer(d, layer, cam)
 		return
 	}
 
