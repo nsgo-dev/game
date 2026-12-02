@@ -72,19 +72,19 @@ func (d RenderTextureDesc) effectiveSampleCount() int {
 type RenderTexture struct {
 	cx *core.Scope
 	// owner is a child of cx that holds only the current target's cleanups. gpu registers a cleanup on the scope for every texture it creates and closing the texture early does not remove it, so Resize disposes the old target's child scope instead of letting cx collect one set of cleanups per resize (nsgo-dev/nsgo#2339). It is nil when cx is nil.
-	owner       *core.Scope
-	target      *gpu.RenderTarget
-	gpuTex      *GPUTexture
-	label       string
-	width       uint32
-	height      uint32
-	colorFormat gpu.TextureFormat
-	depthFormat gpu.TextureFormat
-	sampleCount    int
-	retained       bool
-	generation     uint64
-	colorTrackID   uint64
-	depthTrackID   uint64
+	owner        *core.Scope
+	target       *gpu.RenderTarget
+	gpuTex       *GPUTexture
+	label        string
+	width        uint32
+	height       uint32
+	colorFormat  gpu.TextureFormat
+	depthFormat  gpu.TextureFormat
+	sampleCount  int
+	retained     bool
+	generation   uint64
+	colorTrackID uint64
+	depthTrackID uint64
 }
 
 // NewRenderTexture validates desc and allocates an offscreen [RenderTexture] on dev, scoped to cx (nil for headless tests closed explicitly). Invalid descriptors return an error wrapping [ErrInvalidRenderTexture] before creating any GPU resource; a nil or lost device returns [gpu.ErrDeviceLost].

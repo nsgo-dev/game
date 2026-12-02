@@ -73,8 +73,8 @@ struct VSOut {
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		Targets:       []gpu.ColorTargetState{{Format: gpu.FormatRGBA8Unorm}},
 		DepthStencil: &gpu.DepthStencilState{
-			Format:      gpu.FormatDepth24Plus,
-			DepthWrite:  true,
+			Format:       gpu.FormatDepth24Plus,
+			DepthWrite:   true,
 			DepthCompare: gpu.CompareLess,
 		},
 	})
