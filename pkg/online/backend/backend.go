@@ -113,7 +113,6 @@ func (e StatusError) Unwrap() error { return e.Err }
 type Backend struct {
 	mux            *http.ServeMux
 	rpcMux         *http.ServeMux
-	rpcHandler     http.Handler
 	auth           func(*http.Request) (Caller, error)
 	mounts         map[string]struct{}
 	rpcs           map[string]struct{}
@@ -199,7 +198,6 @@ func NewWithOptions(auth func(*http.Request) (Caller, error), opts Options) (*Ba
 	return &Backend{
 		mux:            mux,
 		rpcMux:         rpcMux,
-		rpcHandler:     rpcHandler,
 		auth:           auth,
 		mounts:         make(map[string]struct{}),
 		rpcs:           make(map[string]struct{}),

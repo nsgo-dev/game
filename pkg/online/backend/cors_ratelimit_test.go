@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -740,5 +741,358 @@ func TestRateLimitConcurrentRace(t *testing.T) {
 
 	if okCount.Load() != 10 || limitedCount.Load() != 40 {
 		t.Fatalf("concurrent burst: ok=%d limited=%d, want 10 and 40", okCount.Load(), limitedCount.Load())
+	}
+}
+
+func assertHeapInvariants(t *testing.T, l *rateLimiter) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.buckets) != len(l.order) {
+		t.Fatalf("buckets len %d != heap len %d", len(l.buckets), len(l.order))
+	}
+	if len(l.buckets) > l.maxBuckets {
+		t.Fatalf("buckets len %d > maxBuckets %d", len(l.buckets), l.maxBuckets)
+	}
+	for i, b := range l.order {
+		if b.index != i {
+			t.Fatalf("heap[%d].index = %d, want %d", i, b.index, i)
+		}
+		if l.buckets[b.key] != b {
+			t.Fatalf("buckets[%q] does not point to heap[%d]", b.key, i)
+		}
+		if i > 0 {
+			parent := (i - 1) / 2
+			if b.tat.Before(l.order[parent].tat) {
+				t.Fatalf("min-heap violated: heap[%d].tat=%v < heap[%d].tat=%v", i, b.tat, parent, l.order[parent].tat)
+			}
+		}
+	}
+}
+
+func TestCORSEdgeCasesMounted429AndNonPreflightOptions(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+	// 1. Uppercase and default-port origins do not match normalized allowlist entries.
+	b, err := NewWithOptions(okAuth, Options{
+		AllowedOrigins: []string{"https://play.example.com"},
+		RateLimit:      RateLimit{Limit: 1, Window: time.Minute},
+		Now:            func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = b.RPC("ping", func(context.Context, Caller, json.RawMessage) (any, error) { return "pong", nil })
+
+	for _, origin := range []string{
+		"HTTPS://play.example.com",
+		"https://PLAY.EXAMPLE.COM",
+		"https://play.example.com:443",
+	} {
+		pre := httptest.NewRequest(http.MethodOptions, "/v1/rpc/ping", nil)
+		pre.Header.Set("Origin", origin)
+		pre.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, pre)
+		if rec.Code != http.StatusForbidden || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("preflight(%q) status=%d headers=%v, want 403 without ACAO", origin, rec.Code, rec.Header())
+		}
+	}
+
+	// 2. Non-preflight OPTIONS (without Access-Control-Request-Method or Origin) IS rate-limited.
+	opt1 := httptest.NewRequest(http.MethodOptions, "/v1/rpc/ping", nil)
+	opt1.RemoteAddr = "198.51.100.30:1001"
+	opt1.Header.Set("Origin", "https://play.example.com")
+	rec1 := httptest.NewRecorder()
+	b.ServeHTTP(rec1, opt1)
+	if rec1.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("non-preflight OPTIONS #1 status=%d, want 405", rec1.Code)
+	}
+	opt2 := httptest.NewRequest(http.MethodOptions, "/v1/rpc/ping", nil)
+	opt2.RemoteAddr = "198.51.100.30:1002"
+	rec2 := httptest.NewRecorder()
+	b.ServeHTTP(rec2, opt2)
+	if rec2.Code != http.StatusTooManyRequests {
+		t.Fatalf("non-preflight OPTIONS #2 status=%d, want 429", rec2.Code)
+	}
+
+	// 3. Mounted service with its own AllowedOrigins when backend AllowedOrigins is empty vs set on 429.
+	makeMounted := func(backendOrigins []string) *Backend {
+		be, err := NewWithOptions(okAuth, Options{
+			AllowedOrigins: backendOrigins,
+			RateLimit:      RateLimit{Limit: 1, Window: time.Minute},
+			Now:            func() time.Time { return now },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svcMux := http.NewServeMux()
+		svcMux.HandleFunc("GET /v1/item", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		svc := cors.Wrap(svcMux, cors.Policy{
+			Origins:       []string{"https://play.example.com"},
+			Methods:       []string{http.MethodGet},
+			ExposeHeaders: []string{"ETag"},
+		})
+		if err := be.Mount("/svc/", svc); err != nil {
+			t.Fatal(err)
+		}
+		return be
+	}
+
+	// Backend AllowedOrigins empty: 200 uses service CORS; 429 does NOT leak ACAO or duplicate Vary.
+	emptyCORS := makeMounted(nil)
+	req := httptest.NewRequest(http.MethodGet, "/svc/v1/item", nil)
+	req.RemoteAddr = "198.51.100.40:1"
+	req.Header.Set("Origin", "https://play.example.com")
+	rec := httptest.NewRecorder()
+	emptyCORS.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "https://play.example.com" {
+		t.Fatalf("empty backend CORS 200 status=%d headers=%v", rec.Code, rec.Header())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/svc/v1/item", nil)
+	req.RemoteAddr = "198.51.100.40:2"
+	req.Header.Set("Origin", "https://play.example.com")
+	rec = httptest.NewRecorder()
+	emptyCORS.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests ||
+		rec.Header().Get("Access-Control-Allow-Origin") != "" ||
+		!slices.Equal(rec.Header().Values("Vary"), []string{"Origin"}) {
+		t.Fatalf("empty backend CORS 429 status=%d headers=%v", rec.Code, rec.Header())
+	}
+
+	// Both backend and mounted service allow origin: 429 sets single ACAO, single Vary, Retry-After exposed;
+	// disallowed origin on 429 never receives ACAO.
+	bothCORS := makeMounted([]string{"https://play.example.com"})
+	req = httptest.NewRequest(http.MethodGet, "/svc/v1/item", nil)
+	req.RemoteAddr = "198.51.100.41:1"
+	req.Header.Set("Origin", "https://play.example.com")
+	bothCORS.ServeHTTP(httptest.NewRecorder(), req)
+
+	req = httptest.NewRequest(http.MethodGet, "/svc/v1/item", nil)
+	req.RemoteAddr = "198.51.100.41:2"
+	req.Header.Set("Origin", "https://play.example.com")
+	rec = httptest.NewRecorder()
+	bothCORS.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests ||
+		!slices.Equal(rec.Header().Values("Access-Control-Allow-Origin"), []string{"https://play.example.com"}) ||
+		!slices.Equal(rec.Header().Values("Vary"), []string{"Origin"}) ||
+		rec.Header().Get("Access-Control-Expose-Headers") != "Retry-After" {
+		t.Fatalf("both CORS 429 allowed status=%d headers=%v", rec.Code, rec.Header())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/svc/v1/item", nil)
+	req.RemoteAddr = "198.51.100.41:3"
+	req.Header.Set("Origin", "https://evil.example.com")
+	rec = httptest.NewRecorder()
+	bothCORS.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests ||
+		rec.Header().Get("Access-Control-Allow-Origin") != "" ||
+		!slices.Equal(rec.Header().Values("Vary"), []string{"Origin"}) {
+		t.Fatalf("both CORS 429 disallowed status=%d headers=%v", rec.Code, rec.Header())
+	}
+}
+
+func TestRateLimiterExtremeWindowsClockJumpsAndHeapInvariants(t *testing.T) {
+	// Extreme max duration window + extreme backward/forward clock jumps (500 years).
+	lim := newRateLimiter(RateLimit{Limit: 1, Window: time.Duration(math.MaxInt64)}, 8)
+	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+	if ok, wait := lim.allow("a", t0); !ok || wait != 0 {
+		t.Fatalf("first extreme allow=(%v, %v), want (true, 0)", ok, wait)
+	}
+	assertHeapInvariants(t, lim)
+
+	ok, wait := lim.allow("a", t0)
+	if ok || wait != time.Duration(math.MaxInt64) {
+		t.Fatalf("second extreme allow=(%v, %v), want (false, MaxInt64)", ok, wait)
+	}
+	wantRetry := int64(math.MaxInt64/int64(time.Second)) + 1
+	if got := retryAfterSeconds(wait); got != wantRetry {
+		t.Fatalf("retryAfterSeconds(MaxInt64) = %d, want %d", got, wantRetry)
+	}
+
+	// Backward jump of 500 years must still clamp tat to now + burst without overflowing Duration.
+	tBack := t0.AddDate(-500, 0, 0)
+	ok, wait = lim.allow("a", tBack)
+	if ok || wait <= 0 {
+		t.Fatalf("after 500y back jump allow=(%v, %v), want denied with positive wait", ok, wait)
+	}
+	if !lim.buckets["a"].tat.Equal(tBack.Add(lim.burst)) {
+		t.Fatalf("tat after 500y back jump = %v, want %v", lim.buckets["a"].tat, tBack.Add(lim.burst))
+	}
+	assertHeapInvariants(t, lim)
+
+	// Forward jump of 500 years resets bucket cleanly.
+	tFwd := t0.AddDate(500, 0, 0)
+	if ok, wait := lim.allow("a", tFwd); !ok || wait != 0 {
+		t.Fatalf("after 500y forward jump allow=(%v, %v), want (true, 0)", ok, wait)
+	}
+	assertHeapInvariants(t, lim)
+
+	// Verify heap invariants across mixed updates, backward clamps, and flood evictions.
+	lim2 := newRateLimiter(RateLimit{Limit: 3, Window: 30 * time.Second}, 5)
+	now := t0
+	for i := range 3 {
+		if ok, _ := lim2.allow("hot", now); !ok {
+			t.Fatalf("hot #%d denied", i+1)
+		}
+		assertHeapInvariants(t, lim2)
+	}
+	for i := range 25 {
+		lim2.allow(fmt.Sprintf("spray-%d", i), now)
+		assertHeapInvariants(t, lim2)
+	}
+	if ok, _ := lim2.allow("hot", now); ok {
+		t.Fatal("hot bucket was evicted by fresh spray")
+	}
+	now = now.Add(-10 * time.Minute)
+	lim2.allow("hot", now)
+	assertHeapInvariants(t, lim2)
+}
+
+func TestGuestCreateRouteMatchingEdgeCases(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	b, err := NewWithOptions(okAuth, Options{
+		GuestCreateRateLimit: RateLimit{Limit: 1, Window: time.Minute},
+		Now:                  func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountsMux := http.NewServeMux()
+	accountsMux.HandleFunc("POST /v1/guest", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	})
+	_ = b.Mount("/accounts/", accountsMux)
+
+	// Exhaust guest creation with a query string.
+	req := httptest.NewRequest(http.MethodPost, "/accounts/v1/guest?source=web", nil)
+	req.RemoteAddr = "198.51.100.88:1000"
+	rec := httptest.NewRecorder()
+	b.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first guest with query status=%d, want 201", rec.Code)
+	}
+
+	// All unclean, root-relative, query, and percent-encoded variants hit guest limiter (429).
+	for _, target := range []string{
+		"//v1/guest",
+		"/accounts/../v1/guest",
+		"/accounts/v1/guest/",
+		"/accounts/v1/guest?retry=1",
+		"/accounts/v1%2fguest",
+	} {
+		req := httptest.NewRequest(http.MethodPost, target, nil)
+		req.RemoteAddr = "198.51.100.88:1001"
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("POST %q status=%d, want 429", target, rec.Code)
+		}
+	}
+
+	// Non-POST method and different case are NOT matched as guest creation (general RateLimit is zero).
+	for _, tc := range []struct {
+		method, target string
+		wantStatus     int
+	}{
+		{http.MethodGet, "/accounts/v1/guest", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/accounts/V1/GUEST", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.target, nil)
+		req.RemoteAddr = "198.51.100.88:1002"
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, req)
+		if rec.Code != tc.wantStatus {
+			t.Fatalf("%s %s status=%d, want %d", tc.method, tc.target, rec.Code, tc.wantStatus)
+		}
+	}
+}
+
+func TestClientAddrIPv6ZonesMappedAndAllTrustedXFF(t *testing.T) {
+	b, err := NewWithOptions(okAuth, Options{
+		TrustedProxies: []string{"::ffff:10.0.0.0/104", "fe80::/10"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeReq := func(remote string, xff ...string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/v1/rpc/ok", nil)
+		req.RemoteAddr = remote
+		for _, v := range xff {
+			req.Header.Add("X-Forwarded-For", v)
+		}
+		return req
+	}
+
+	cases := []struct {
+		name   string
+		remote string
+		xff    []string
+		want   string
+	}{
+		{
+			name:   "IPv4-mapped IPv6 trusted proxy resolves XFF",
+			remote: "[::ffff:10.0.0.1]:1234",
+			xff:    []string{"203.0.113.55"},
+			want:   "203.0.113.55",
+		},
+		{
+			name:   "IPv4-mapped IPv6 inside XFF is unmapped",
+			remote: "10.0.0.1:1234",
+			xff:    []string{"::ffff:203.0.113.55"},
+			want:   "203.0.113.55",
+		},
+		{
+			name:   "zoned link-local IPv6 peer matches TrustedProxies",
+			remote: "[fe80::1%eth0]:1234",
+			xff:    []string{"203.0.113.77"},
+			want:   "203.0.113.77",
+		},
+		{
+			name:   "zoned link-local IPv6 peer without XFF strips zone",
+			remote: "[fe80::1%eth0]:1234",
+			want:   "fe80::1",
+		},
+		{
+			name:   "zoned IPv6 inside XFF falls back to peer",
+			remote: "10.0.0.1:1234",
+			xff:    []string{"fe80::2%eth0"},
+			want:   "10.0.0.1",
+		},
+		{
+			name:   "empty XFF header falls back to peer",
+			remote: "10.0.0.1:1234",
+			xff:    []string{""},
+			want:   "10.0.0.1",
+		},
+		{
+			name:   "comma-only XFF falls back to peer",
+			remote: "10.0.0.1:1234",
+			xff:    []string{" , "},
+			want:   "10.0.0.1",
+		},
+		{
+			name:   "all-trusted XFF chain returns leftmost trusted IP",
+			remote: "10.0.0.2:1234",
+			xff:    []string{"10.0.0.5", "10.0.0.1"},
+			want:   "10.0.0.5",
+		},
+		{
+			name:   "bare bracketed IPv6 RemoteAddr",
+			remote: "[::1]",
+			want:   "::1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := b.clientAddr(makeReq(tc.remote, tc.xff...)); got != tc.want {
+				t.Fatalf("clientAddr(%q, %v) = %q, want %q", tc.remote, tc.xff, got, tc.want)
+			}
+		})
 	}
 }

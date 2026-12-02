@@ -89,9 +89,9 @@ func (l *rateLimiter) allow(key string, now time.Time) (bool, time.Duration) {
 		tat := b.tat
 		if tat.Before(now) {
 			tat = now
-		} else if tat.Sub(now) > l.burst {
+		} else if maxTAT := now.Add(l.burst); tat.After(maxTAT) {
 			// Guard against backward wall-clock jumps locking out a client.
-			tat = now.Add(l.burst)
+			tat = maxTAT
 		}
 		newTAT := tat.Add(l.interval)
 		allowAt := newTAT.Add(-l.burst)
@@ -188,9 +188,12 @@ func parseRemoteIP(remoteAddr string) (netip.Addr, string) {
 		host = h
 	} else {
 		host = strings.TrimSpace(remoteAddr)
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+		}
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		addr = addr.Unmap()
+		addr = addr.WithZone("").Unmap()
 		return addr, addr.String()
 	}
 	return netip.Addr{}, host
@@ -239,7 +242,7 @@ func isCORSPreflight(r *http.Request) bool {
 }
 
 func (b *Backend) isGuestCreate(r *http.Request) bool {
-	if r.Method != http.MethodPost {
+	if r.Method != http.MethodPost || r.URL == nil {
 		return false
 	}
 	p := r.URL.Path
@@ -270,17 +273,17 @@ func (b *Backend) writeRateLimited(w http.ResponseWriter, r *http.Request, wait 
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
+	w.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(wait), 10))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusTooManyRequests)
 	_, _ = w.Write([]byte("{\"error\":\"rate_limited\"}\n"))
 }
 
-func retryAfterSeconds(wait time.Duration) int {
+func retryAfterSeconds(wait time.Duration) int64 {
 	if wait <= 0 {
 		return 1
 	}
-	secs := int(wait / time.Second)
+	secs := int64(wait / time.Second)
 	if wait%time.Second != 0 {
 		secs++
 	}
