@@ -534,3 +534,198 @@ func TestWithLocaleResolverStandalone(t *testing.T) {
 		t.Fatalf("got %q, want ja variant", got)
 	}
 }
+
+func TestLocaleResolverConfinementAndAssetPrefixPreservation(t *testing.T) {
+	resolvedMap := map[string]string{
+		// Direct match with "asset:" key returning a bare relative path must preserve "asset:".
+		"asset:voice/direct.wav": "locales/ja/voice/direct.wav",
+		// Direct match returning an explicit confined "asset:" URI is accepted.
+		"voice/explicit.wav": "asset:locales/ja/voice/explicit.wav",
+		// Path traversal, absolute paths, Windows paths, and non-asset schemes must be rejected.
+		"voice/dotdot.wav":    "../secret.txt",
+		"voice/nested_up.wav": "locales/../../secret.txt",
+		"voice/abs.wav":       "/etc/passwd",
+		"voice/file_uri.wav":  "file:///etc/passwd",
+		"voice/http_uri.wav":  "https://evil.example/payload.wav",
+		"voice/backslash.wav": `locales\ja\voice.wav`,
+		"voice/drive.wav":     "C:/Windows/win.ini",
+		"voice/asset_up.wav":  "asset:../secret.txt",
+		"voice/asset_abs.wav": "asset://host/secret.txt",
+	}
+
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx,
+			assets.WithLocaleResolver(func(name string) (string, bool) {
+				v, ok := resolvedMap[name]
+				return v, ok
+			}),
+			assets.WithReadAsset(func(_ context.Context, uri string) ([]byte, error) {
+				return []byte(uri), nil
+			}),
+		)
+		return core.View{}
+	})
+
+	readURI := func(in string) string {
+		t.Helper()
+		ch := make(chan string, 1)
+		app.Post(func() {
+			mgr.LoadBytes(in, func(b []byte, err error) {
+				if err != nil {
+					t.Errorf("LoadBytes(%q): %v", in, err)
+					ch <- ""
+					return
+				}
+				ch <- string(b)
+			})
+		})
+		var got string
+		waitUntil(t, app, func() bool {
+			select {
+			case got = <-ch:
+				return true
+			default:
+				return false
+			}
+		})
+		return got
+	}
+
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"asset:voice/direct.wav", "asset:locales/ja/voice/direct.wav"},
+		{"asset:voice/explicit.wav", "asset:locales/ja/voice/explicit.wav"},
+		{"asset:voice/dotdot.wav", "asset:voice/dotdot.wav"},
+		{"asset:voice/nested_up.wav", "asset:voice/nested_up.wav"},
+		{"asset:voice/abs.wav", "asset:voice/abs.wav"},
+		{"asset:voice/file_uri.wav", "asset:voice/file_uri.wav"},
+		{"asset:voice/http_uri.wav", "asset:voice/http_uri.wav"},
+		{"asset:voice/backslash.wav", "asset:voice/backslash.wav"},
+		{"asset:voice/drive.wav", "asset:voice/drive.wav"},
+		{"asset:voice/asset_up.wav", "asset:voice/asset_up.wav"},
+		{"asset:voice/asset_abs.wav", "asset:voice/asset_abs.wav"},
+	}
+	for _, tc := range cases {
+		if got := readURI(tc.in); got != tc.want {
+			t.Errorf("resolve %q = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+type duplicateGroupCatalog struct {
+	mu       sync.Mutex
+	variant  string
+	listener func([]string, string)
+}
+
+func (c *duplicateGroupCatalog) ResolvePath(name string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if name == "voice/dup.wav" {
+		return "locales/" + c.variant + "/voice/dup.wav", true
+	}
+	return "", false
+}
+
+func (c *duplicateGroupCatalog) OnReload(fn func([]string, string)) func() {
+	c.mu.Lock()
+	c.listener = fn
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		c.listener = nil
+		c.mu.Unlock()
+	}
+}
+
+func TestLocaleCatalogHotReloadAndDuplicateGroups(t *testing.T) {
+	cat := &duplicateGroupCatalog{variant: "en"}
+	var (
+		mu    sync.Mutex
+		reads = map[string]int{}
+		files = map[string][]byte{
+			"asset:locales/en/voice/dup.wav": []byte("dup-en"),
+			"asset:locales/ja/voice/dup.wav": []byte("dup-ja"),
+		}
+	)
+
+	var mgr *assets.Manager
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mgr = assets.NewManager(cx,
+			assets.WithLocaleCatalog(cat),
+			assets.WithReadAsset(func(_ context.Context, uri string) ([]byte, error) {
+				mu.Lock()
+				reads[uri]++
+				data, ok := files[uri]
+				mu.Unlock()
+				if !ok {
+					return nil, fmt.Errorf("missing %q", uri)
+				}
+				return append([]byte(nil), data...), nil
+			}),
+		)
+		mgr.Group("voice").AddBytes("dup", "asset:voice/dup.wav")
+		return core.View{}
+	})
+
+	ch := make(chan error, 1)
+	app.Post(func() { mgr.LoadGroup("voice", func(err error) { ch <- err }) })
+	waitForLoad(t, app, ch)
+
+	// Duplicate group names in OnReload must reload the group only once.
+	ch = make(chan error, 1)
+	app.Post(func() {
+		cat.mu.Lock()
+		cat.variant = "ja"
+		fn := cat.listener
+		cat.mu.Unlock()
+		fn([]string{"voice", "voice"}, "ja")
+		mgr.LoadGroup("voice", func(err error) { ch <- err })
+	})
+	waitForLoad(t, app, ch)
+
+	mu.Lock()
+	jaReads := reads["asset:locales/ja/voice/dup.wav"]
+	mu.Unlock()
+	if jaReads != 1 {
+		t.Fatalf("duplicate group notification read ja variant %d times, want 1", jaReads)
+	}
+
+	// Manager.Reload matches the active locale's resolved variant path.
+	var (
+		reloaded []string
+		relErr   error
+		gotBytes []byte
+	)
+	runOnEngine(app, func() {
+		reloaded, relErr = mgr.Reload("asset:locales/ja/voice/dup.wav", []byte("dup-ja-hot"))
+		gotBytes, _ = mgr.Bytes("dup")
+	})
+	if relErr != nil {
+		t.Fatalf("Reload: %v", relErr)
+	}
+	if len(reloaded) != 1 || reloaded[0] != "dup" || string(gotBytes) != "dup-ja-hot" {
+		t.Fatalf("Reload = %v, bytes = %q, want [dup] and dup-ja-hot", reloaded, gotBytes)
+	}
+
+	// Manager.ReloadAsset matches both logical URI and resolved variant URI.
+	mu.Lock()
+	files["asset:locales/ja/voice/dup.wav"] = []byte("dup-ja-v2")
+	mu.Unlock()
+	runOnEngine(app, func() {
+		res, err := mgr.ReloadAsset(context.Background(), "", "asset:voice/dup.wav")
+		if err != nil {
+			t.Errorf("ReloadAsset(logical): %v", err)
+		}
+		if len(res) != 1 || res[0].Name != "dup" {
+			t.Errorf("ReloadAsset(logical) = %+v", res)
+		}
+		gotBytes, _ = mgr.Bytes("dup")
+	})
+	if string(gotBytes) != "dup-ja-v2" {
+		t.Fatalf("after ReloadAsset(logical) bytes = %q, want dup-ja-v2", gotBytes)
+	}
+}

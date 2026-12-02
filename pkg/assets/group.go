@@ -873,6 +873,8 @@ func (g *Group) finishEmptySubpackage(gen uint64) {
 	}
 	waiters := g.waiters
 	g.waiters = nil
+	bumpRev := g.localeReloadPending
+	g.localeReloadPending = false
 	g.m.cx.Batch(func() {
 		g.loadedSig.Set(0)
 		g.totalSig.Set(0)
@@ -882,6 +884,9 @@ func (g *Group) finishEmptySubpackage(gen uint64) {
 		g.loadingSig.Set(false)
 		g.doneSig.Set(true)
 		g.errSig.Set(nil)
+		if bumpRev {
+			g.m.revision.Set(g.m.revision.GetUntracked() + 1)
+		}
 	})
 	for _, fn := range waiters {
 		if g.m.isDisposed() {

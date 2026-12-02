@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"io/fs"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/audio"
@@ -48,19 +49,59 @@ func (m *Manager) resolveURI(uri string) string {
 	if m == nil || m.localeResolve == nil || uri == "" {
 		return uri
 	}
+	rel, hasAsset := strings.CutPrefix(uri, "asset:")
 	if resolved, ok := m.localeResolve(uri); ok && resolved != "" {
-		return resolved
+		if safe, ok := sanitizeResolvedURI(resolved, hasAsset); ok {
+			return safe
+		}
+		return uri
 	}
-	if rel, hasAsset := strings.CutPrefix(uri, "asset:"); hasAsset {
+	if hasAsset {
 		cleanRel := strings.TrimPrefix(rel, "/")
 		if resolved, ok := m.localeResolve(cleanRel); ok && resolved != "" {
-			if hasURIScheme(resolved) {
-				return resolved
+			if safe, ok := sanitizeResolvedURI(resolved, true); ok {
+				return safe
 			}
-			return "asset:" + strings.TrimPrefix(resolved, "/")
+			return uri
 		}
 	}
 	return uri
+}
+
+func sanitizeResolvedURI(resolved string, wantAssetPrefix bool) (string, bool) {
+	if resolved == "" || strings.ContainsRune(resolved, '\\') || strings.ContainsRune(resolved, '\x00') {
+		return "", false
+	}
+	if inner, hasAsset := strings.CutPrefix(resolved, "asset:"); hasAsset {
+		if strings.HasPrefix(inner, "//") {
+			return "", false
+		}
+		cleanInner := strings.TrimPrefix(inner, "/")
+		if !isConfinedRelPath(cleanInner) {
+			return "", false
+		}
+		return "asset:" + cleanInner, true
+	}
+	if !isConfinedRelPath(resolved) {
+		return "", false
+	}
+	if wantAssetPrefix {
+		return "asset:" + resolved, true
+	}
+	return resolved, true
+}
+
+func isConfinedRelPath(p string) bool {
+	if p == "" || p == "." || strings.HasPrefix(p, "/") || strings.ContainsRune(p, '\\') || strings.ContainsRune(p, '\x00') {
+		return false
+	}
+	if len(p) >= 2 && p[1] == ':' {
+		return false
+	}
+	if hasURIScheme(p) {
+		return false
+	}
+	return fs.ValidPath(p)
 }
 
 func (m *Manager) resolveImageSource(src core.ImageSource) core.ImageSource {
@@ -99,7 +140,17 @@ func (m *Manager) reloadLocaleGroups(groups []string) {
 	if m == nil || m.isDisposed() || len(groups) == 0 {
 		return
 	}
+	var seen map[string]struct{}
+	if len(groups) > 1 {
+		seen = make(map[string]struct{}, len(groups))
+	}
 	for _, name := range groups {
+		if seen != nil {
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+		}
 		g, ok := m.groups[name]
 		if !ok || g == nil || g.state == stateIdle {
 			continue
