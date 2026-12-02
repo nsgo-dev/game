@@ -835,3 +835,51 @@ nodes:
 		t.Fatalf("expected missing textKey problem at screens/menu.screen.yaml:9, got:\n%v", missingKeyRep.Problems)
 	}
 }
+
+func TestCheckScreenExpandsPlaceholdersWithDefaultSample(t *testing.T) {
+	hudScreen := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: long_ph
+    type: label
+    anchor: top_left
+    width: 60
+    height: 20
+    textKey: hud.long_ph
+    textColor: '#ffffff'
+    background: '#101216'
+  - id: tiny_ph
+    type: label
+    anchor: top_right
+    width: 24
+    height: 20
+    textKey: hud.tiny_ph
+    textColor: '#ffffff'
+    background: '#101216'
+`
+	enTable := `version: 1
+locale: en
+strings:
+  hud.long_ph: '{extremely_long_placeholder_identifier_for_score}'
+  hud.tiny_ph: '{score}'
+`
+	fsys := fstest.MapFS{
+		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/hud.screen.yaml": {Data: []byte(hudScreen)},
+		"locales/en.yaml":         {Data: []byte(enTable)},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(report.Problems) != 1 {
+		t.Fatalf("expected exactly 1 problem (tiny_ph only, no false overflow for long_ph), got:\n%v", report.Problems)
+	}
+	msg := report.Problems[0].Message
+	if !strings.Contains(msg, `node "tiny_ph"`) || !strings.Contains(msg, `placeholder {score}="WWWWWW" (default)`) {
+		t.Fatalf("unexpected problem message: %q", msg)
+	}
+}

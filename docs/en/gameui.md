@@ -493,6 +493,8 @@ HUD over a bright background without and with text outlines and drop shadows: [b
 
 When a game uses readable fallback text for prompt bindings, pass `ScreenCheckOptions.PromptFallback` with the binding prefix for each action, such as `"[Space] "`. The checker includes that prefix when measuring a prompt without an icon. Return an empty string when the runtime always resolves an icon for that action.
 
+For localized templates with `{placeholder}` tokens (plain `{name}`, styled `{gold, number}`, CLDR `Plurals`, inline ICU `plural`/`select`, and `{@key}` references), `CheckScreen` expands placeholders before measuring text width so a short placeholder does not hide runtime overflow and a long placeholder name alone does not trigger a false `text_overflow`. Supply realistic worst-case values through `ScreenCheckOptions.Samples` (checked as `"<key>.<placeholder>"` first for per-key overrides that preserve each locale's surrounding text, then `"<placeholder>"` globally); any unsampled placeholder falls back to `ScreenCheckOptions.PlaceholderSample` (or `DefaultPlaceholderSample`, `"WWWWWW"`, when empty), while escaped `{{` / `}}` braces remain literal. When a template overflows, the `text_overflow` diagnostic names the expanded placeholder(s) and sample value(s).
+
 The settings menu applies the player's `TextScale` setting to its own theme font across the complete validated `save.MinCaptionScale`–`save.MaxCaptionScale` range (`0.5`–`3.0`), including the 200% and 300% choices. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest scale those roots support.
 
 ## Custom widgets

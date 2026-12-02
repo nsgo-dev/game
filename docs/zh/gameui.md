@@ -493,6 +493,8 @@ menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
 
 当游戏在输入提示没有图标时使用可读的绑定文本，请传入 `ScreenCheckOptions.PromptFallback`，为每个动作返回绑定前缀，例如 `"[Space] "`。检查器会在测量没有图标的提示时计入此前缀；如果该动作在运行时总能解析出图标，则返回空字符串。
 
+对于包含 `{placeholder}` 占位符的本地化模板（普通 `{name}`、带样式的 `{gold, number}`、CLDR `Plurals`、内联 ICU `plural`/`select` 以及 `{@key}` 引用），`CheckScreen` 会在测量文本宽度前先展开占位符，避免短占位符掩盖运行时溢出，也避免过长的占位符名称本身造成误报 `text_overflow`。可通过 `ScreenCheckOptions.Samples` 提供贴近实际的最宽示例值（先按 `"<key>.<placeholder>"` 查找以按消息键覆写并保留各语言的前后缀文本，再按全局 `"<placeholder>"` 查找）；未提供示例的占位符会回退到 `ScreenCheckOptions.PlaceholderSample`（为空时使用 `DefaultPlaceholderSample`，即 `"WWWWWW"`），而转义后的 `{{` / `}}` 仍按字面括号处理。模板溢出时，`text_overflow` 诊断信息会列出展开的占位符及对应示例值。
+
 设置菜单把玩家的 `TextScale` 设置应用到自身主题字体上，使用经过校验的完整 `save.MinCaptionScale`–`save.MaxCaptionScale` 范围（`0.5`–`3.0`），包含 200% 和 300% 两档。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与这些根节点支持的最大比例保持一致。
 
 ## 自定义控件
