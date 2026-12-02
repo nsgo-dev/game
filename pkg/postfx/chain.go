@@ -11,13 +11,10 @@
 // Compile fuses a chain's effects into one program, in which each effect's Input calls the effect before it, so the passes run in one draw with no texture between them: a pass that reads its input at several points runs the passes before it at each of them. View draws a frame, usually a pixel buffer the game writes (core.ImageSource.Pixels), through a chain.
 package postfx
 
+//go:generate go run ./internal/postfxgen
+
 import (
-	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/scanner"
-	"go/token"
 	"regexp"
 	"slices"
 	"strings"
@@ -80,12 +77,26 @@ func Compile(effects ...Effect) (*Chain, error) {
 	var fused strings.Builder
 	fused.WriteString("package main\n")
 	for i, e := range effects {
-		f, err := parseEffect(e.Source)
+		if tmpl, params := lookupBuiltinTemplate(e.Source); tmpl != nil {
+			slot := 0
+			if tmpl.usesTexture {
+				c.texCount++
+				if c.texCount > maxEffectImages {
+					return nil, fmt.Errorf("postfx: %s: a chain reads at most %d effect textures besides the frame", e.label(i), maxEffectImages)
+				}
+				slot = c.texCount
+				c.texSlots[i] = slot
+			}
+			c.uniforms[i] = tmpl.uniformMap()
+			fmt.Fprintf(&fused, "\n// Effect %d.\n%s\n", i, tmpl.render(i, slot, params))
+			continue
+		}
+		tmpl, err := parseEffect(e.Source)
 		if err != nil {
 			return nil, fmt.Errorf("postfx: %s: %w", e.label(i), err)
 		}
 		slot := 0
-		if usesTexture(f) {
+		if tmpl.usesTexture {
 			c.texCount++
 			if c.texCount > maxEffectImages {
 				return nil, fmt.Errorf("postfx: %s: a chain reads at most %d effect textures besides the frame", e.label(i), maxEffectImages)
@@ -101,8 +112,8 @@ func Compile(effects ...Effect) (*Chain, error) {
 		if _, err := core.CompileShader(e.Source + suffix); err != nil {
 			return nil, fmt.Errorf("postfx: %s: %w", e.label(i), err)
 		}
-		c.uniforms[i] = uniformsOf(f)
-		fmt.Fprintf(&fused, "\n// Effect %d.\n%s\n", i, rename(f, e.Source, i, slot))
+		c.uniforms[i] = tmpl.uniformMap()
+		fmt.Fprintf(&fused, "\n// Effect %d.\n%s\n", i, tmpl.render(i, slot, nil))
 	}
 	last := inputOf(len(effects))
 	fmt.Fprintf(&fused, `
@@ -247,137 +258,4 @@ func inputOf(i int) string {
 		return "image0At"
 	}
 	return declPrefix(i-1) + entryName
-}
-
-// parseEffect parses an effect's source and checks the names it declares and reads.
-func parseEffect(src string) (*ast.File, error) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "", src, parser.AllErrors)
-	if err != nil {
-		var list scanner.ErrorList
-		if errors.As(err, &list) && len(list) > 0 {
-			return nil, list[0]
-		}
-		return nil, err
-	}
-	if len(f.Imports) > 0 {
-		return nil, fmt.Errorf("%s: an effect imports nothing", fset.Position(f.Imports[0].Pos()))
-	}
-	for _, name := range []string{inputName, inputSizeName, textureName, textureSizeName, fragmentName} {
-		if o := f.Scope.Lookup(name); o != nil {
-			return nil, fmt.Errorf("%s: %s is the chain's, which an effect does not declare", fset.Position(o.Pos()), name)
-		}
-	}
-	if o := f.Scope.Lookup(entryName); o == nil || o.Kind != ast.Fun {
-		return nil, fmt.Errorf("an effect declares func %s(pos vec2) vec4", entryName)
-	}
-	var bad error
-	ast.Inspect(f, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		if !ok || bad != nil || id == f.Name {
-			return bad == nil
-		}
-		switch {
-		case reservedName.MatchString(id.Name):
-			bad = fmt.Errorf("%s: %s: names starting with p or P, digits and _ are the chain's", fset.Position(id.Pos()), id.Name)
-		case id.Obj == nil && imageName.MatchString(id.Name):
-			bad = fmt.Errorf("%s: an effect reads the frame with %s and %s, not %s", fset.Position(id.Pos()), inputName, inputSizeName, id.Name)
-		case id.Obj == nil && viewNames[id.Name]:
-			bad = fmt.Errorf("%s: an effect works in the frame's pixels, which %s measures, not the view's %s", fset.Position(id.Pos()), inputSizeName, id.Name)
-		case strings.HasPrefix(id.Name, "__"):
-			bad = fmt.Errorf("%s: %s: names starting with __ are the shader compiler's", fset.Position(id.Pos()), id.Name)
-		}
-		return bad == nil
-	})
-	return f, bad
-}
-
-// uniformsOf returns the uniforms f declares: its package-level variables.
-func uniformsOf(f *ast.File) map[string]bool {
-	out := map[string]bool{}
-	for name, o := range f.Scope.Objects {
-		if o.Kind == ast.Var {
-			out[name] = true
-		}
-	}
-	return out
-}
-
-// usesTexture reports whether f references the chain's Texture or TextureSize built-ins.
-func usesTexture(f *ast.File) bool {
-	found := false
-	var visit func(n ast.Node) bool
-	visit = func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		switch n := n.(type) {
-		case *ast.SelectorExpr:
-			ast.Inspect(n.X, visit)
-			return false
-		case *ast.Ident:
-			if n.Obj == nil && (n.Name == textureName || n.Name == textureSizeName) {
-				found = true
-				return false
-			}
-		}
-		return true
-	}
-	for _, d := range f.Decls {
-		ast.Inspect(d, visit)
-	}
-	return found
-}
-
-// rename returns effect i's source, f parsed, without its package clause, with its package-level names prefixed for the chain, its Input and InputSize calling what it reads, and its Texture and TextureSize calling its assigned image slot when slot > 0.
-func rename(f *ast.File, src string, i, slot int) string {
-	type edit struct {
-		at, end int
-		to      string
-	}
-	var edits []edit
-	pos := func(p token.Pos) int { return int(p) - int(f.FileStart) }
-	var visit func(n ast.Node) bool
-	visit = func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.SelectorExpr:
-			// A selector's name is a field or a swizzle, never a package-level name.
-			ast.Inspect(n.X, visit)
-			return false
-		case *ast.Ident:
-			to := ""
-			switch {
-			case n.Obj != nil && f.Scope.Lookup(n.Name) == n.Obj && n.Obj.Kind == ast.Var:
-				to = uniformPrefix(i) + n.Name
-			case n.Obj != nil && f.Scope.Lookup(n.Name) == n.Obj:
-				to = declPrefix(i) + n.Name
-			case n.Obj == nil && n.Name == inputName:
-				to = inputOf(i)
-			case n.Obj == nil && n.Name == inputSizeName:
-				to = "image0Size"
-			case slot > 0 && n.Obj == nil && n.Name == textureName:
-				to = fmt.Sprintf("image%dAt", slot)
-			case slot > 0 && n.Obj == nil && n.Name == textureSizeName:
-				to = fmt.Sprintf("image%dSize", slot)
-			}
-			if to != "" {
-				at := pos(n.Pos())
-				edits = append(edits, edit{at, at + len(n.Name), to})
-			}
-		}
-		return true
-	}
-	for _, d := range f.Decls {
-		ast.Inspect(d, visit)
-	}
-	slices.SortFunc(edits, func(a, b edit) int { return a.at - b.at })
-	var b strings.Builder
-	at := pos(f.Name.End())
-	for _, e := range edits {
-		b.WriteString(src[at:e.at])
-		b.WriteString(e.to)
-		at = e.end
-	}
-	b.WriteString(src[at:])
-	return strings.TrimSpace(b.String())
 }

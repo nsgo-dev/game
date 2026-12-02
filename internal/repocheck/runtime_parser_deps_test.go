@@ -1,0 +1,114 @@
+package repocheck_test
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+var forbiddenRuntimeParserPkgs = map[string]bool{
+	"go/ast":     true,
+	"go/format":  true,
+	"go/parser":  true,
+	"go/printer": true,
+	"go/scanner": true,
+	"go/token":   true,
+	"go/types":   true,
+}
+
+type depTarget struct {
+	name string
+	env  []string
+}
+
+var runtimeParserTargets = []depTarget{
+	{name: "native"},
+	{name: "wasm", env: []string{"GOOS=js", "GOARCH=wasm"}},
+}
+
+// runGoListDeps runs `go list -deps -f '{{.ImportPath}} {{join .Imports " "}}'`
+// and returns a map of importPath -> direct imports.
+func runGoListDeps(t *testing.T, dir string, env []string, args ...string) map[string][]string {
+	t.Helper()
+	cmdArgs := append([]string{"list", "-deps", "-f", `{{.ImportPath}} {{join .Imports " "}}`}, args...)
+	cmd := exec.Command("go", cmdArgs...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go %s (dir=%q env=%v): %v\n%s", strings.Join(cmdArgs, " "), dir, env, err, out)
+	}
+	deps := make(map[string][]string)
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		deps[fields[0]] = fields[1:]
+	}
+	return deps
+}
+
+func isGameModulePkg(importPath string) bool {
+	return importPath == "github.com/nsgo-dev/game" || strings.HasPrefix(importPath, "github.com/nsgo-dev/game/")
+}
+
+// TestRuntimePackagesDoNotLinkModuleGoParser ensures pkg/jsonschema and
+// pkg/postfx do not pull go/parser, go/ast, go/scanner, or go/token from this
+// module into native or WebAssembly builds (issue #2915).
+func TestRuntimePackagesDoNotLinkModuleGoParser(t *testing.T) {
+	for _, target := range runtimeParserTargets {
+		t.Run("jsonschema/"+target.name, func(t *testing.T) {
+			deps := runGoListDeps(t, "", target.env, "./pkg/jsonschema")
+			for pkg := range deps {
+				if forbiddenRuntimeParserPkgs[pkg] {
+					t.Errorf("./pkg/jsonschema (%s) must not transitively depend on %s", target.name, pkg)
+				}
+			}
+		})
+
+		t.Run("postfx/"+target.name, func(t *testing.T) {
+			// pkg/postfx depends on github.com/nsgo-dev/nsgo/core, whose shader front
+			// end is tracked separately in nsgo-dev/nsgo; verify no package in this
+			// module imported by pkg/postfx links go/parser or its siblings.
+			deps := runGoListDeps(t, "", target.env, "./pkg/postfx")
+			for pkg, imports := range deps {
+				if !isGameModulePkg(pkg) {
+					continue
+				}
+				for _, imp := range imports {
+					if forbiddenRuntimeParserPkgs[imp] {
+						t.Errorf("./pkg/postfx (%s): module package %s must not import %s", target.name, pkg, imp)
+					}
+				}
+			}
+		})
+
+		t.Run("caverun-release/"+target.name, func(t *testing.T) {
+			deps := runGoListDeps(t, "examples/caverun", target.env, "-tags", "release", ".")
+			for _, want := range []string{
+				"github.com/nsgo-dev/game/pkg/postfx",
+				"github.com/nsgo-dev/game/pkg/jsonschema",
+			} {
+				if _, ok := deps[want]; !ok {
+					t.Fatalf("examples/caverun (%s) no longer depends on %s; update the representative game target", target.name, want)
+				}
+			}
+			for pkg, imports := range deps {
+				if !isGameModulePkg(pkg) {
+					continue
+				}
+				for _, imp := range imports {
+					if forbiddenRuntimeParserPkgs[imp] {
+						t.Errorf("examples/caverun -tags release (%s): module package %s must not import %s", target.name, pkg, imp)
+					}
+				}
+			}
+		})
+	}
+}

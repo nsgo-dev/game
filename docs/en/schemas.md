@@ -141,7 +141,7 @@ In Go, `pkg/sceneformat` provides the building blocks directly:
 A data table's rows are a game's own Go type, so `datatable.Schema[T]` builds the schema for it, for the game to write next to its tables:
 
 ```go
-docs, err := jsonschema.PackageDocs("internal/tables") // the doc comments of the package that declares Enemy
+docs, err := sourcedocs.PackageDocs("internal/tables") // from github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs
 if err != nil {
 	return err
 }
@@ -162,6 +162,6 @@ The schema describes the [YAML data table format](datatable.md): a mapping with 
 
 - `jsonschema.Reflect(t, opts)` builds a draft-07 schema from a Go type: struct fields become properties named by their `yaml` tags (or by `Options.FieldName`), types implementing `encoding.TextMarshaler` or `encoding.TextUnmarshaler` become strings, named structs become `definitions` shared through `$ref`, integers and `float32` are bounded by their Go type's range, and unknown keys are refused unless `Options.AllowUnknown` is set. Two fields under one key are an error unless `Options.FirstFieldWins` keeps the first. A field's `schema` tag takes `required`, `const=V`, `enum=A|B`, `minimum=N`, `maximum=N`, `exclusiveMinimum=N`, `exclusiveMaximum=N`, `minLength=N`, `minItems=N` and `maxItems=N`.
 - `jsonschema.ParseTag(field)` parses a field's `schema` struct tag into a `jsonschema.Tag`, so loaders such as `datatable` can enforce the exact same constraints that `Reflect` emits.
-- `jsonschema.PackageDocs(dir)` reads a package's doc comments into `Options.Docs`, so each property is described by its field's comment.
+- `sourcedocs.PackageDocs(dir)` (in `github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs`) reads a package's doc comments into `Options.Docs`, so each property is described by its field's comment without linking `go/parser` into runtime game builds.
 - `Schema.Marshal()` writes indented JSON with a fixed key order, so the same types always give the same bytes.
 - `Schema.Validate(v)` and `Schema.ValidateYAML(data)` check a value against the keywords `Reflect` writes and return a `*ValidationError` listing every issue with its JSON Pointer path, for example `/layers/0/objects/1/alpha: 1.5 is greater than the maximum 1`, or `/layers/0/nmae: unknown key "nmae" (known keys: name, space, …)`. `ValidateYAML` reads YAML as a language server does: keys are strings, timestamps are strings, merge keys are merged, a key repeated within one mapping is an error, and aliases are expanded up to a bound.

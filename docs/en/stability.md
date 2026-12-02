@@ -126,6 +126,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/input` | Stable | [input](input.md) |
 | `game/pkg/inventory` | Experimental | [inventory](inventory.md) |
 | `game/pkg/jsonschema` | Experimental | [Schemas for YAML files](schemas.md) |
+| `game/pkg/jsonschema/sourcedocs` | Experimental | [Schemas for YAML files](schemas.md) |
 | `game/pkg/ktx2` | Experimental | [render3d](render3d.md) |
 | `game/pkg/l10n` | Experimental | [l10n](l10n.md) |
 | `game/pkg/lights2d` | Experimental | [lights2d](lights2d.md) |

@@ -141,7 +141,7 @@ go tool game schema -out schemas/scene.json
 数据表的行是游戏自己的 Go 类型，因此由 `datatable.Schema[T]` 为其构建 Schema，游戏把它写在数据表旁边：
 
 ```go
-docs, err := jsonschema.PackageDocs("internal/tables") // the doc comments of the package that declares Enemy
+docs, err := sourcedocs.PackageDocs("internal/tables") // 来自 github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs
 if err != nil {
 	return err
 }
@@ -162,6 +162,6 @@ data, err := s.Marshal()
 
 - `jsonschema.Reflect(t, opts)` 从 Go 类型构建 draft-07 Schema：结构体字段成为属性，按 `yaml` 标签（或 `Options.FieldName`）命名；实现 `encoding.TextMarshaler` 或 `encoding.TextUnmarshaler` 的类型描述为字符串；具名结构体成为 `definitions`，通过 `$ref` 共享；整数和 `float32` 以其 Go 类型的取值范围为界；除非设置 `Options.AllowUnknown`，否则拒绝未知键。两个字段对应同一个键时报错，除非设置 `Options.FirstFieldWins` 保留第一个。字段的 `schema` 标签接受 `required`、`const=V`、`enum=A|B`、`minimum=N`、`maximum=N`、`exclusiveMinimum=N`、`exclusiveMaximum=N`、`minLength=N`、`minItems=N` 和 `maxItems=N`。
 - `jsonschema.ParseTag(field)` 将字段的 `schema` 结构体标签解析为 `jsonschema.Tag`，供 `datatable` 等加载器执行与 `Reflect` 完全一致的约束。
-- `jsonschema.PackageDocs(dir)` 把一个包的文档注释读入 `Options.Docs`，每个属性都以对应字段的注释作说明。
+- `sourcedocs.PackageDocs(dir)`（位于 `github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs`）把一个包的文档注释读入 `Options.Docs`，每个属性都以对应字段的注释作说明，同时避免将 `go/parser` 链接进运行时游戏构建。
 - `Schema.Marshal()` 以固定的键顺序写出缩进的 JSON，相同的类型总是得到相同的字节。
 - `Schema.Validate(v)` 和 `Schema.ValidateYAML(data)` 按 `Reflect` 写出的关键字检查值，返回 `*ValidationError`，列出每个问题及其 JSON Pointer 路径，例如 `/layers/0/objects/1/alpha: 1.5 is greater than the maximum 1`，或 `/layers/0/nmae: unknown key "nmae" (known keys: name, space, …)`。`ValidateYAML` 按语言服务器的方式读取 YAML：键是字符串，时间戳是字符串，合并键会被合并，同一映射中重复的键会报错，别名会在上限内展开。

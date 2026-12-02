@@ -1,4 +1,7 @@
-package jsonschema
+// Package sourcedocs is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
+//
+// Package sourcedocs extracts Go doc comments from source directories into the description map jsonschema.Options.Docs takes. Keeping source-reading doc extraction in this tooling subpackage lets runtime game builds import pkg/jsonschema without linking go/parser, go/ast, go/scanner, or go/token.
+package sourcedocs
 
 import (
 	"fmt"
@@ -11,13 +14,13 @@ import (
 	"strings"
 )
 
-// PackageDocs reads the doc comments of the Go package in dir (its non-test .go files) into the map Options.Docs takes: each type's comment under its name, and each struct field's under "Type.Field".
+// PackageDocs reads the doc comments of the Go package in dir (its non-test .go files) into the map jsonschema.Options.Docs takes: each type's comment under its name, and each struct field's under "Type.Field".
 //
 // A field with no comment of its own takes the comment of the nearest commented field before it in the same struct when that comment names it, as in "X and Y are the world coordinates", so a pair documented together gets the same description. A comment's lines are joined into paragraphs separated by a blank line.
 func PackageDocs(dir string) (map[string]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("jsonschema: read package %s: %w", dir, err)
+		return nil, fmt.Errorf("sourcedocs: read package %s: %w", dir, err)
 	}
 	fset := token.NewFileSet()
 	docs := map[string]string{}
@@ -28,7 +31,7 @@ func PackageDocs(dir string) (map[string]string, error) {
 		}
 		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
-			return nil, fmt.Errorf("jsonschema: parse %s: %w", name, err)
+			return nil, fmt.Errorf("sourcedocs: parse %s: %w", name, err)
 		}
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)

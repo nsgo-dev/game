@@ -27,6 +27,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
+	"github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
@@ -516,7 +517,7 @@ type schemaFile struct {
 func generate(root string) ([]schemaFile, error) {
 	files := make([]schemaFile, 0, len(formats))
 	for _, f := range formats {
-		docs, err := jsonschema.PackageDocs(filepath.Join(root, "pkg", filepath.FromSlash(f.pkg)))
+		docs, err := sourcedocs.PackageDocs(filepath.Join(root, "pkg", filepath.FromSlash(f.pkg)))
 		if err != nil {
 			return nil, err
 		}

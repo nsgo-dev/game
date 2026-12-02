@@ -29,7 +29,7 @@ type Options struct {
 	Description string
 	// FieldName maps a struct field to the key its loader reads; nil uses YAMLField.
 	FieldName func(reflect.StructField) Field
-	// Docs maps a Go type's name ("SceneDoc") or a type's field ("SceneDoc.Name") to the description written for it, as PackageDocs reads them from a package's doc comments.
+	// Docs maps a Go type's name ("SceneDoc") or a type's field ("SceneDoc.Name") to the description written for it, as pkg/jsonschema/sourcedocs.PackageDocs reads them from a package's doc comments.
 	Docs map[string]string
 	// Types overrides the schema of a Go type wherever it appears, for types a loader reads in a form their kind does not say, such as a time.Duration written "1.5s". Each use gets its own copy.
 	Types map[reflect.Type]*Schema
