@@ -148,8 +148,8 @@ Any omitted or `<= 0` field is left unbounded.
     "upload_bps": 93750,
     "latency_ms": 150
   },
-  "max_first_frame_ms": 38500,
-  "max_first_playable_ms": 39000,
+  "max_first_frame_ms": 29000,
+  "max_first_playable_ms": 30000,
   "note": "Web startup budget for examples/starburst under slow-4G throttling"
 }
 ```

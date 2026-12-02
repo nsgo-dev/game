@@ -40,7 +40,7 @@ The repo-only tool `tools/startupcheck` implements:
 - `platform` accepts `"web"` or `"android"` (Android emulator enforcement is deferred until issue #1306 lands).
 - `max_first_frame_ms` and `max_first_playable_ms` are measured in milliseconds from browser navigation start (`performance.timeOrigin`).
 
-See [Startup timings in development builds](../feature/2026-11-30-game-startup-timing.md) for the companion in-process development telemetry. The budget is refreshed when the current main baseline changes materially. The current 30.67 s first-frame and 30.69 s first-playable measurements use 5.68 MiB Brotli output, with limits of 38.5 s and 39 s preserving the original approximately 25% CI headroom.
+See [Startup timings in development builds](../feature/2026-11-30-game-startup-timing.md) for the companion in-process development telemetry.
 
 ## Alternatives considered
 
@@ -51,7 +51,7 @@ See [Startup timings in development builds](../feature/2026-11-30-game-startup-t
 ## Consequences
 
 - **Benefits**: Every pull request touching code builds Starburst's real web release bundle, verifies Brotli-negotiated slow-4G first frame and first playable timings, verifies interactive HUD input, and publishes a Markdown table in `$GITHUB_STEP_SUMMARY`.
-- **Costs**: `quality.yml` adds one Chromium-backed job (~1–2 minutes including Playwright Chromium install and ~31 s slow-4G load). The budget includes ~25% headroom over the current baseline to absorb Depot runner CPU and headless Chromium scheduling variance without flakes.
+- **Costs**: `quality.yml` adds one Chromium-backed job (~1–2 minutes including Playwright Chromium install and ~23 s slow-4G load). The budget includes ~25% headroom over the ~23.1 s baseline to absorb Depot runner CPU and headless Chromium scheduling variance without flakes; tighter budgets can follow once multi-run CI history is observed.
 
 ## Verification
 
