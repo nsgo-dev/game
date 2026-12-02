@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
@@ -266,6 +267,9 @@ func (s *Service) Friends(ctx context.Context, account string, state EdgeState, 
 	if state != "" && !state.Valid() {
 		return EdgePage{}, ErrInvalidQuery
 	}
+	if !utf8.ValidString(cursor) {
+		return EdgePage{}, ErrInvalidQuery
+	}
 	if limit == 0 {
 		limit = DefaultFriendsPageLimit
 	}
@@ -456,6 +460,9 @@ func (s *Service) ImportFriends(ctx context.Context, account, provider string, s
 	res := ImportResult{Added: []string{}}
 	seen := make(map[string]struct{}, len(subjects))
 	for _, rawSubj := range subjects {
+		if !utf8.ValidString(rawSubj) {
+			return ImportResult{}, ErrInvalidQuery
+		}
 		subj := strings.TrimSpace(rawSubj)
 		if subj == "" {
 			continue

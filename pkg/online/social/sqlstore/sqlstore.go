@@ -338,6 +338,9 @@ func (s *Store) Friends(ctx context.Context, account string, state social.EdgeSt
 	if state != "" && !state.Valid() {
 		return social.EdgePage{}, social.ErrInvalidQuery
 	}
+	if !utf8.ValidString(cursor) {
+		return social.EdgePage{}, social.ErrInvalidQuery
+	}
 	if limit < 1 || limit > social.MaxFriendsPageLimit {
 		return social.EdgePage{}, social.ErrInvalidQuery
 	}

@@ -510,4 +510,7 @@ func testInvalidInputs(t *testing.T, s social.Store) {
 	if _, err := s.Friends(ctx, "ana", "", "", social.MaxFriendsPageLimit+1); !errors.Is(err, social.ErrInvalidQuery) {
 		t.Fatalf("huge limit = %v, want ErrInvalidQuery", err)
 	}
+	if _, err := s.Friends(ctx, "ana", "", "\xff", 10); !errors.Is(err, social.ErrInvalidQuery) {
+		t.Fatalf("invalid utf8 cursor = %v, want ErrInvalidQuery", err)
+	}
 }

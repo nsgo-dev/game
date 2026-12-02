@@ -329,4 +329,7 @@ func TestServiceImportFriendsViaAccountsStore(t *testing.T) {
 	if fmt.Sprint(res2.AlreadyConnected) != "[cid]" || !res2.LimitReached {
 		t.Fatalf("second import = %+v", res2)
 	}
+	if _, err := svc.ImportFriends(ctx, "ana", "steam", []string{"\xff"}); !errors.Is(err, social.ErrInvalidQuery) {
+		t.Fatalf("invalid utf8 subject = %v, want ErrInvalidQuery", err)
+	}
 }

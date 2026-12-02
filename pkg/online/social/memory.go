@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // MemoryStore is an in-memory Store safe for concurrent use. Every operation runs atomically under a mutex, matching the transactional contract of sqlstore.Store.
@@ -150,6 +151,9 @@ func (s *MemoryStore) Friends(ctx context.Context, account string, state EdgeSta
 		return EdgePage{}, ErrInvalidAccount
 	}
 	if state != "" && !state.Valid() {
+		return EdgePage{}, ErrInvalidQuery
+	}
+	if !utf8.ValidString(cursor) {
 		return EdgePage{}, ErrInvalidQuery
 	}
 	if limit < 1 || limit > MaxFriendsPageLimit {

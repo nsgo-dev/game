@@ -327,6 +327,10 @@ func TestHTTPValidationAndCORS(t *testing.T) {
 	if rec := doJSON(t, h, http.MethodGet, "/v1/friends?limit=0", tok, ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("limit=0 = %d, want 400", rec.Code)
 	}
+	// Invalid UTF-8 cursor query parameter refused.
+	if rec := doJSON(t, h, http.MethodGet, "/v1/friends?cursor=%FF", tok, ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid utf8 cursor = %d, want 400", rec.Code)
+	}
 	// Import disabled returns 403.
 	if rec := doJSON(t, h, http.MethodPost, "/v1/friends/import", tok, `{"provider":"steam","subjects":["1"]}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("import disabled = %d, want 403", rec.Code)
