@@ -1,0 +1,180 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/progression.v1.json",
+  "title": "NSGo game level progression manifest (version 1)",
+  "description": "Manifest is a versioned YAML catalog of level packs, star thresholds, and unlock rules.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal ManifestVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "packs": {
+      "description": "Packs lists the game's level packs in display order.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/LevelPack"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "packs"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "LevelPack": {
+      "description": "LevelPack groups an ordered sequence of levels with pack-level localization and unlock rules.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the pack within the Manifest.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name maps locale codes (such as \"en\", \"zh\") to localized pack titles.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nameKey": {
+          "description": "NameKey optionally names a localization catalog key when pack titles live in l10n tables.",
+          "type": "string"
+        },
+        "unlock": {
+          "description": "Unlock optionally restricts when the pack and all levels inside it can be played.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/UnlockRule"
+            }
+          ]
+        },
+        "levels": {
+          "description": "Levels lists the pack's levels in display/play order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/LevelSpec"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "levels"
+      ],
+      "additionalProperties": false
+    },
+    "LevelSpec": {
+      "description": "LevelSpec describes one level in a LevelPack.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the level across the entire Manifest and keys saved progress.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name maps locale codes (such as \"en\", \"zh\") to localized display titles.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nameKey": {
+          "description": "NameKey optionally names a localization catalog key when titles live in l10n tables.",
+          "type": "string"
+        },
+        "file": {
+          "description": "File optionally points to the level's data or scene file.",
+          "type": "string"
+        },
+        "stars": {
+          "description": "Stars optionally defines named-metric thresholds for awarding 0–3 stars.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StarThresholds"
+            }
+          ]
+        },
+        "unlock": {
+          "description": "Unlock optionally restricts when the level can be played.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/UnlockRule"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "StarThresholds": {
+      "description": "StarThresholds configures how a named metric maps to 0–3 stars.",
+      "type": "object",
+      "properties": {
+        "metric": {
+          "description": "Metric names the score, moves, time, or other value evaluated (such as \"score\", \"moves\", or \"time\").",
+          "type": "string"
+        },
+        "direction": {
+          "description": "Direction is \"higher\" (default when omitted) or \"lower\".",
+          "type": "string",
+          "enum": [
+            "higher",
+            "lower"
+          ]
+        },
+        "one": {
+          "description": "One optionally sets the minimum (\"higher\") or maximum (\"lower\") value needed for 1 star. When omitted, any completed run earns at least 1 star.",
+          "type": "number"
+        },
+        "two": {
+          "description": "Two is the threshold that earns 2 stars.",
+          "type": "number"
+        },
+        "three": {
+          "description": "Three is the threshold that earns 3 stars.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "metric",
+        "two",
+        "three"
+      ],
+      "additionalProperties": false
+    },
+    "UnlockRule": {
+      "description": "UnlockRule defines the requirements for a pack or level to be unlocked. All specified conditions must be satisfied together.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "description": "After lists level or pack IDs that must be won (at least 1 star on each level) before this entry unlocks.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stars": {
+          "description": "Stars is the minimum total stars earned across the manifest needed to unlock.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "owned": {
+          "description": "Owned names an entitlement or purchase ID that must be present in UnlockContext.Owned.",
+          "type": "string"
+        },
+        "from": {
+          "description": "From is an optional UTC date (\"YYYY-MM-DD\") or RFC 3339 timestamp from which this entry unlocks.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

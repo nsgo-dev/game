@@ -37,6 +37,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
+	"github.com/nsgo-dev/game/pkg/progression"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -507,6 +508,20 @@ var formats = []format{
 		typ:     reflect.TypeFor[cues.Set](),
 		pkg:     "cues",
 		version: cues.CurrentVersion,
+	},
+	{
+		url:     progression.SchemaURL,
+		title:   "NSGo game level progression manifest (version 1)",
+		typ:     reflect.TypeFor[progression.Manifest](),
+		pkg:     "progression",
+		version: progression.ManifestVersion,
+	},
+	{
+		url:     progression.PackSchemaURL,
+		title:   "NSGo game level progression pack (version 1)",
+		typ:     reflect.TypeFor[progression.Pack](),
+		pkg:     "progression",
+		version: progression.FormatVersion,
 	},
 }
 

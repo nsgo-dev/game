@@ -16,4 +16,4 @@ Keeping unlock rules in a template would duplicate validation across games. Usin
 
 ## Consequences
 
-Future level-select templates can build saves and UI on this format. Per-level scoring, pack metadata, and editor tooling remain follow-up work.
+Future level-select templates can build saves and UI on this format. Per-level scoring, multi-pack manifests, cloud-merge saves, and `gameui.LevelSelect` landed in [Level-pack manifest, progression saves, cloud merge, and virtualized level select](2026-12-02-progression-level-packs.md).

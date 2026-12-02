@@ -635,3 +635,7 @@ Canvas games can use `NewCanvasQuitConfirmation` instead of mounting the native 
 ## Desktop title-bar safe area
 
 A hidden desktop title bar reports its control area through `desktop.TitleBar(cx)`. Pass those edges to `ScreenBuildOptions.TitleBar` or `BuiltScreen.SetTitleBar` alongside the platform safe area before laying out a screen; the screen keeps `safeArea` HUD and menu widgets below the title-bar band on macOS, Windows and Linux while preserving horizontal centering and full-bleed `anchor: fill` backgrounds. Passing zero edges in full screen or with `titleBar: system` clears the title-bar inset while keeping the platform safe area. `CheckScreen` checks every screen against desktop reference sizes with macOS-style (top-left) and Windows-style (top-right) controls and reports `IssueTitleBarOverlap` when a widget overlaps them. Mount `TitleBarDragRegion(cx)` in the root view to keep the top strip between window controls draggable without taking game input when the title bar is visible, in full screen, or off desktop.
+
+## Level select
+
+`LevelSelect` builds a virtualized scrolling level grid or map on top of `ScrollList`. Populate `Items` manually or from a `progression.Manifest` and `progression.Progress` via `SetPack` or `LevelSelectItems` to display `LevelLocked`, `LevelCurrent`, and `LevelDone` tiles with vector star ratings and optional best-result labels. `JumpToCurrent` scrolls straight to the next unplayed unlocked level, and tapping or activating a `LevelLocked` tile never fires `OnSelect` ([Level progression](progression.md)).

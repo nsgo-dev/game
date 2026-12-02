@@ -50,3 +50,33 @@ func ExampleParse_invalid() {
 	// Output:
 	// levels[0].stars
 }
+
+func ExampleParseManifest() {
+	manifest, err := progression.ParseManifest([]byte(`version: 1
+packs:
+  - id: meadow
+    name:
+      en: Meadow
+    levels:
+      - id: meadow-1
+        stars:
+          metric: moves
+          direction: lower
+          two: 5
+          three: 3
+      - id: meadow-2
+        unlock:
+          after: [meadow-1]
+`))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	progress := progression.NewProgress(manifest)
+	progress.Record("meadow-1", progression.Result{Value: progression.Metric(3)})
+	next, ok := progress.Next(progression.UnlockContext{})
+	fmt.Println(progress.Stars("meadow-1"), progress.Unlocked("meadow-2", progression.UnlockContext{}), ok, next.ID)
+	// Output:
+	// 3 true true meadow-2
+}

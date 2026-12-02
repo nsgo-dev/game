@@ -2104,6 +2104,54 @@ quests:
         amount: 20
 ```
 
+<!-- format: progression -->
+### Level progression manifest
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `levels.yaml` | `version: 1` | `progression.ParseManifest`, `progression.EncodeManifest` | [progression](progression.md); schema `https://nsgo.games/schemas/progression.v1.json` |
+
+```yaml
+version: 1
+packs:
+  - id: meadow
+    name:
+      en: Meadow
+      zh: 草地
+    levels:
+      - id: meadow-1
+        name:
+          en: First Light
+          zh: 初光
+        file: levels/meadow-1.yaml
+        stars:
+          metric: moves
+          direction: lower
+          two: 5
+          three: 3
+      - id: meadow-2
+        file: levels/meadow-2.yaml
+        unlock:
+          after: [meadow-1]
+```
+
+<!-- format: progression#pack -->
+### Level pack
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `pack.yaml` | `version: 1` | `progression.Parse`, `progression.Encode` | [progression](progression.md); schema `https://nsgo.games/schemas/progression-pack.v1.json` |
+
+```yaml
+version: 1
+levels:
+  - id: meadow-1
+    stars: 3
+  - id: meadow-2
+    stars: 3
+    unlockAt: 2
+```
+
 <!-- format: loot -->
 ### Loot tables
 
@@ -4122,6 +4170,17 @@ These formats are JSON: a program writes most of them for itself, and the rest a
 ```
 
 `state` is `active`, `completed`, `failed` or `abandoned`; a quest that has not started is left out, as is an objective with no progress.
+
+<!-- format: progression#progress -->
+### Level progression progress
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Inside a `save.Store` slot, as JSON | `version: 1` | `progression.SaveProgress`, `progression.LoadProgress`, `progression.Progress` | [progression](progression.md) |
+
+```json
+{"version":1,"levels":{"meadow-1":{"stars":3,"value":3,"direction":"lower"},"meadow-2":{"stars":2,"value":1450}}}
+```
 
 <!-- format: fog -->
 ### Fog of war

@@ -33,6 +33,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/online/liveops/analytics"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/progression"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/tooling/devstate"
@@ -117,6 +118,7 @@ var codeFormats = map[string]codeFormat{
 	"online/liveops#batch-state":          {decl: "batchState", lang: "json", checkedBy: "TestBatchStateExamplesOnFormatsPage"},
 	"online/liveops/analytics#events":     {decl: "DecodeRecord", lang: "json", read: readAnalyticsRecord},
 	"quest#snapshot":                      {decl: "Snapshot", lang: "json", read: readQuestSnapshot},
+	"progression#progress":                {decl: "Progress.UnmarshalJSON", lang: "json", read: readStrict[progression.Progress]},
 	"online/leaderboard/selfhost#records": {decl: "FileStore.Load", lang: "json", read: readLeaderboardRecords},
 	"online/netplay":                      {decl: "ReadCapture", lang: "json", read: readNetplayCapture},
 	"online/audit":                        {decl: "Open", lang: "json", read: readAuditLog},
@@ -175,7 +177,9 @@ var formatVersions = map[string]string{
 	"cutscene.MinVersion":                           "cutscene",
 	"datatable.FormatVersion":                       "datatable",
 	"mergegame.FormatVersion":                       "",
-	"progression.FormatVersion":                     "",
+	"progression.FormatVersion":                     "progression#pack",
+	"progression.ManifestVersion":                   "progression",
+	"progression.ProgressVersion":                   "progression#progress",
 	"spawn.CurrentVersion":                          "spawn",
 	"editor/diaglog.ManifestVersion":                "editor/diaglog",
 	"editor.AgentDefinitionsVersion":                "editor#agents",
@@ -330,7 +334,6 @@ var formatVersions = map[string]string{
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
 var notFormatVersions = map[string]string{
 	"mergegame.FormatVersion":                       "the version of the merge-game YAML format, documented with the package API",
-	"progression.FormatVersion":                     "the version of the progression YAML format, documented with the package API",
 	"online/accounts/sqlstore.SchemaVersion":        "the version of a PostgreSQL schema, which lives in the database",
 	"ai.BTSnapshotVersion":                          "the version of in-memory/JSON behavior tree snapshots saved inside game save slots rather than a standalone file format; docs/en/ai.md documents it",
 	"online/cloudsave/sqlstore.SchemaVersion":       "the version of a PostgreSQL schema, which lives in the database",

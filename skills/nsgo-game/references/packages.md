@@ -116,7 +116,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/match3` | Experimental | Deterministic match-3 boards from YAML levels: 3/4/5/L/T shapes, extensible specials and combos, jelly/ice/chain/crate blockers, cascades, hints, reshuffles, snapshots, and headless solver/simulator |
 | `game/pkg/mergegame` | Experimental | Versioned merge-game chain format |
 | `game/pkg/placement` | Experimental | Rotated footprint placement grid |
-| `game/pkg/progression` | Experimental | Deterministic progression packs and unlocks |
+| `game/pkg/progression` | Experimental | Versioned YAML level-pack manifests (`Manifest`), named-metric star thresholds (`higher`/`lower`), pack/level unlock rules (`after`, `stars`, `owned`, `from`), stable-ID `Progress` with `save.Store` persistence and cloud merge, and `gameui.LevelSelect` |
 | `game/pkg/spawn` | Experimental | Deterministic spawn director schedules |
 | `game/pkg/cards` | Experimental | Board slot drag-and-drop, fanned hands, decks, piles, grids and YAML boards |
 | `game/pkg/rooms` | Experimental | Room maps with per-room camera bounds and cut/slide/fade transitions |

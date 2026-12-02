@@ -635,3 +635,7 @@ canvas := core.Canvas{
 ## 桌面标题栏安全区
 
 隐藏桌面标题栏会通过 `desktop.TitleBar(cx)` 报告窗口控件区域。在构建或布局 screen 时把这些边传给 `ScreenBuildOptions.TitleBar` 或 `BuiltScreen.SetTitleBar`，screen 会让启用了 `safeArea` 的 HUD 和菜单控件避开 macOS、Windows 和 Linux 的标题栏控件区域，同时保持水平居中和 `anchor: fill` 全屏背景不受影响；在全屏或使用 `titleBar: system` 时传入零边会清除标题栏边距并保留平台安全区。`CheckScreen` 会按 macOS（左上控件）和 Windows（右上控件）桌面参考尺寸检查每个界面，若控件与窗口控件重叠则报告 `IssueTitleBarOverlap`。在根视图中挂载 `TitleBarDragRegion(cx)` 即可让窗口控件之间的顶部条带可拖动，且在显示系统标题栏、全屏或非桌面平台上不会拦截游戏输入。
+
+## 关卡选择
+
+`LevelSelect` 基于 `ScrollList` 提供虚拟化滚动关卡网格或地图控件。既可直接填充 `Items`，也可通过 `SetPack` 或 `LevelSelectItems` 从 `progression.Manifest` 与 `progression.Progress` 生成，展示 `LevelLocked`（锁定）、`LevelCurrent`（当前可玩）和 `LevelDone`（已通关）状态卡片、矢量星级与可选的最佳成绩标签。调用 `JumpToCurrent` 会直接滚动到下一个尚未通关的已解锁关卡，点击或激活 `LevelLocked` 项不会触发 `OnSelect`（见[关卡进度](progression.md)）。

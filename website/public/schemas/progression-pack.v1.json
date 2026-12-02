@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/progression-pack.v1.json",
+  "title": "NSGo game level progression pack (version 1)",
+  "description": "Pack is a versioned collection of level unlock records.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "levels": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Level"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Level": {
+      "description": "Level describes a level's star target and unlock threshold.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "stars": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "unlockAt": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

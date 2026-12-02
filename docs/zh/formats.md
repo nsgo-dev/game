@@ -2104,6 +2104,54 @@ quests:
         amount: 20
 ```
 
+<!-- format: progression -->
+### 关卡进度清单
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `levels.yaml` | `version: 1` | `progression.ParseManifest`、`progression.EncodeManifest` | [progression](progression.md)；schema `https://nsgo.games/schemas/progression.v1.json` |
+
+```yaml
+version: 1
+packs:
+  - id: meadow
+    name:
+      en: Meadow
+      zh: 草地
+    levels:
+      - id: meadow-1
+        name:
+          en: First Light
+          zh: 初光
+        file: levels/meadow-1.yaml
+        stars:
+          metric: moves
+          direction: lower
+          two: 5
+          three: 3
+      - id: meadow-2
+        file: levels/meadow-2.yaml
+        unlock:
+          after: [meadow-1]
+```
+
+<!-- format: progression#pack -->
+### 简单关卡包
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `pack.yaml` | `version: 1` | `progression.Parse`、`progression.Encode` | [progression](progression.md)；schema `https://nsgo.games/schemas/progression-pack.v1.json` |
+
+```yaml
+version: 1
+levels:
+  - id: meadow-1
+    stars: 3
+  - id: meadow-2
+    stars: 3
+    unlockAt: 2
+```
+
 <!-- format: loot -->
 ### 掉落表
 
@@ -4122,6 +4170,17 @@ runs:
 ```
 
 `state` 为 `active`、`completed`、`failed` 或 `abandoned`；尚未开始的任务不写出，没有进度的目标也不写出。
+
+<!-- format: progression#progress -->
+### 关卡进度存档
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `save.Store` 存档槽内，JSON 形式 | `version: 1` | `progression.SaveProgress`、`progression.LoadProgress`、`progression.Progress` | [progression](progression.md) |
+
+```json
+{"version":1,"levels":{"meadow-1":{"stars":3,"value":3,"direction":"lower"},"meadow-2":{"stars":2,"value":1450}}}
+```
 
 <!-- format: fog -->
 ### 战争迷雾

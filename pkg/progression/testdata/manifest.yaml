@@ -1,0 +1,48 @@
+version: 1
+packs:
+  - id: meadow
+    name:
+      en: Meadow
+      zh: 草地
+    levels:
+      - id: meadow-1
+        name:
+          en: First Light
+          zh: 初光
+        file: levels/meadow-1.yaml
+        stars:
+          metric: moves
+          direction: lower
+          two: 5
+          three: 3
+      - id: meadow-2
+        name:
+          en: Detour
+          zh: 绕路
+        file: levels/meadow-2.yaml
+        stars:
+          metric: score
+          direction: higher
+          one: 500
+          two: 1200
+          three: 2500
+        unlock:
+          after: [meadow-1]
+  - id: cavern
+    name:
+      en: Starlight Cavern
+      zh: 星光洞穴
+    unlock:
+      after: [meadow]
+      stars: 4
+      owned: pack-cavern
+      from: "2026-12-01"
+    levels:
+      - id: cavern-1
+        file: levels/cavern-1.yaml
+        stars:
+          metric: time
+          direction: lower
+          one: 60
+          two: 40
+          three: 25

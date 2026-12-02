@@ -1,0 +1,7 @@
+version: 1
+levels:
+  - id: meadow-1
+    stars: 3
+  - id: meadow-2
+    stars: 3
+    unlockAt: 2
