@@ -14,6 +14,7 @@ import (
 )
 
 func TestRendererCaptureFramePassesDrawsResourcesAndScrub(t *testing.T) {
+	baseTex, baseBuf := render3d.ResourceTotals()
 	_, built := buildLevel(t)
 
 	sr := gpu.NewSoftwareRenderer(renderWidth, renderHeight, gpu.FormatDepth24Plus)
