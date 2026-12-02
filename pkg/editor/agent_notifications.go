@@ -755,6 +755,15 @@ func (e *Editor) PlayTaskDot() PlayTaskDotState {
 			AriaLabel:   aria,
 			HoverLabel:  e.T("agent.playDot.hoverFormat", l10n.Param("summary", aria)),
 		}
+	case e.PlayAgentPlaying():
+		label := e.T("agent.playDot.agentPlaying")
+		return PlayTaskDotState{
+			Visible:     true,
+			UrgentState: TaskRunning,
+			UrgentCount: 1,
+			AriaLabel:   label,
+			HoverLabel:  label,
+		}
 	default:
 		return PlayTaskDotState{}
 	}

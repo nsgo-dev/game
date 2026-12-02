@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime/debug"
 	"time"
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/editor/internal/profiler"
-	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/replay"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
@@ -408,11 +405,15 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 		if e.playReplayPlayer == nil {
 			e.playReplayPlayer = replay.NewPlayer(playback)
 		}
+		e.playAgentActions = nil
+		e.playCompositeIn = nil
 		e.playRolling = newPlayRollingRecorder(e.playReplayPlayer, seed, rate, actions, axes)
 		e.playMarks.activeReplay = playback.Clone()
 	} else {
 		e.playReplayPlayer = nil
-		e.playRolling = newPlayRollingRecorder(e.PlayInputSource, seed, rate, actions, axes)
+		e.playAgentActions = e.newPlayAgentActions(rate)
+		e.playCompositeIn = &compositePlayInput{ed: e, agent: e.playAgentActions}
+		e.playRolling = newPlayRollingRecorder(e.playCompositeIn, seed, rate, actions, axes)
 		e.playMarks.marks = nil
 		e.playMarks.askOpen = false
 		e.playMarks.agentPill = ""
@@ -461,14 +462,6 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 		e.Status = "Playing"
 	}
 
-	if cx == nil {
-		e.playLoop = nil
-		e.playStop = nil
-		e.notify()
-		e.emitPluginEvent(Event{Kind: EventPlayStarted})
-		return nil
-	}
-
 	playProf := gamedebug.NewProfiler(300)
 	playProf.BeginFrame()
 	playGC := gamedebug.NewGCMonitor(gamedebug.FrameHistory)
@@ -476,50 +469,7 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 		Profiler: playProf,
 		GC:       playGC,
 	})
-	useLocalProfiler := !e.ProfilerConnected()
-	if useLocalProfiler {
-		profileDir := filepath.Join(os.TempDir(), "nsgo-editor-profiles")
-		if root := e.codeReviewProjectRoot(); root != "" {
-			profileDir = filepath.Join(root, ".nsgo", "profiles")
-		}
-		bridge := mcp.New(mcp.Config{
-			Overlay:    playOverlay,
-			Profiler:   playProf,
-			GC:         playGC,
-			ProfileDir: profileDir,
-			RenderStatsFunc: func() mcp.PerfRender3DStats {
-				if e.ViewMode != ViewMode3D {
-					return mcp.PerfRender3DStats{}
-				}
-				rs := e.RenderStats3D()
-				out := mcp.PerfRender3DStats{
-					TotalItems:       rs.TotalItems,
-					CulledItems:      rs.CulledItems,
-					Occluded:         rs.Occluded,
-					VisibleItems:     rs.VisibleItems,
-					OpaqueDraws:      rs.OpaqueDraws,
-					TransparentDraws: rs.TransparentDraws,
-					InstancedBatches: rs.InstancedBatches,
-					TotalDrawCalls:   rs.TotalDrawCalls,
-					Triangles:        rs.Triangles,
-					Vertices:         rs.Vertices,
-					MaterialSwitches: rs.MaterialSwitches,
-					PipelineSwitches: rs.PipelineSwitches,
-					TextureBytes:     rs.TextureBytes,
-					BufferBytes:      rs.BufferBytes,
-					GPUMs:            rs.GPUMs,
-				}
-				if len(rs.Passes) > 0 {
-					out.Passes = make([]mcp.PerfPassTime, len(rs.Passes))
-					for i, pt := range rs.Passes {
-						out.Passes[i] = mcp.PerfPassTime{Label: pt.Label, DurationMs: pt.Ms(), Frame: pt.Frame}
-					}
-				}
-				return out
-			},
-		})
-		e.profiler.Attach(profiler.NewBridgeClient(bridge), true, "Play · live")
-	}
+	bridge := e.initPlayBridge(playOverlay, playProf, playGC)
 
 	var updateCost time.Duration
 	var lastDrawEnd time.Time
@@ -587,6 +537,15 @@ func (e *Editor) startPlaySession(cx *core.Scope, playback *replay.Recording, st
 		},
 	}
 	e.playLoop = loop
+	if cx == nil {
+		e.playStop = nil
+		e.notify()
+		e.emitPluginEvent(Event{Kind: EventPlayStarted})
+		return nil
+	}
+	if !e.ProfilerConnected() {
+		e.profiler.Attach(profiler.NewBridgeClient(bridge), true, "Play · live")
+	}
 	cx.Run(func() {
 		e.playStop = loop.Run(cx)
 		cx.Cleanup(func() {
@@ -650,6 +609,7 @@ func (e *Editor) runPlayStep(dt time.Duration, playProf *gamedebug.Profiler) {
 			e.OnPlayUpdate(e.playScene, dt)
 		}
 	}
+	e.SyncPlayBridgeWorld()
 	e.notify()
 }
 
@@ -676,6 +636,7 @@ func (e *Editor) stopInternal(sendMarks bool) error {
 	e.playLoop = nil
 	e.playing = false
 	e.playPaused = false
+	e.playAgentPlaying = false
 	e.playScene = nil
 	e.playPhysics = nil
 	e.playSignals = nil
@@ -683,6 +644,22 @@ func (e *Editor) stopInternal(sendMarks bool) error {
 	e.playReplayPlayer = nil
 	e.playReplayPath = ""
 	e.playReplayRunIndex = 0
+	e.playAgentActions = nil
+	e.playCompositeIn = nil
+	e.playBridge = nil
+	if e.playWorld != nil {
+		e.playWorld.Dispose()
+		e.playWorld = nil
+	}
+	e.playEntities = nil
+	e.playEntityObject = nil
+	e.playSceneMirror = nil
+	e.playRegComps = nil
+	if e.playHasPrevSeed {
+		e.PlaySeed = e.playPrevSeed
+		e.playPrevSeed = 0
+		e.playHasPrevSeed = false
+	}
 	e.playMarks.askOpen = false
 	e.playMarks.agentPill = ""
 	e.profiler.DetachPlay()

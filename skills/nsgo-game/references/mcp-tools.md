@@ -261,7 +261,7 @@ The tools above reach a running game. The NSGo Game Editor has its own MCP serve
 
 - Project, scene and file reads and edits (`scene_read`, `scene_edit`, `file_edit`), object and inspector operations, selection, viewport images, references and safe renames.
 - Reviewable agent turns (`turn_start`, `turn_end`, `turn_status`), change reviews and notes, unified history and checkpoints.
-- Project checks, playtests and Play-mode replay, 3D frame debugging (`game_frame_capture`: pass/draw tree, pass target PNG thumbnails, draw-up-to-here `max_draws` scrubbing, and live GPU resources), Go code review, tile and tileset editing, data tables, animation state machines and cutscenes.
+- Project checks, playtests and live or frozen Play control (`play_start`, `play_stop`, `play_step`, `play_input`, `play_state`, `play_frame`, `output_read`, `play_frozen_context`, `play_replay_step`), 3D frame debugging (`game_frame_capture`: pass/draw tree, pass target PNG thumbnails, draw-up-to-here `max_draws` scrubbing, and live GPU resources), Go code review, tile and tileset editing, data tables, animation state machines and cutscenes.
 - Background tasks, plans, permissions, merges, releases and project context.
 
 Resources `editor://scene`, `editor://selection`, `editor://agent/turn`, `editor://brief`, `editor://rules` and `editor://context` carry the change stream: subscribe for a notice on each change, whose `_meta` says whether the person or the agent made it.

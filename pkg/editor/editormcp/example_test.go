@@ -121,13 +121,20 @@ func ExampleServer_AddTool() {
 	// object_select_same_prefab read
 	// object_set_field edit
 	// object_visibility edit
+	// output_read read
 	// permissions_draft read
 	// phone_call_tool run
 	// phone_sessions_list read
 	// plan_propose read
 	// plan_step_update read
+	// play_frame read
 	// play_frozen_context read
+	// play_input run
 	// play_replay_step run
+	// play_start run
+	// play_state read
+	// play_step run
+	// play_stop run
 	// playtest_define edit
 	// playtest_report edit
 	// problem_propose_fix read

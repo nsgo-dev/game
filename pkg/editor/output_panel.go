@@ -69,6 +69,7 @@ func (l OutputLevel) String() string {
 
 // OutputEntry is one timestamped line in the editor's Output panel history.
 type OutputEntry struct {
+	Cursor uint64
 	Time   time.Time
 	Source OutputSource
 	Level  OutputLevel
@@ -79,11 +80,24 @@ type OutputEntry struct {
 	Line int
 }
 
+// OutputReadSnapshot is a paginated snapshot of Output panel entries and the latest panic report.
+type OutputReadSnapshot struct {
+	Entries    []OutputEntry
+	NextCursor uint64
+	Dropped    uint64
+	Missed     uint64
+	HasMore    bool
+	Truncated  bool
+	Panic      *PanicReport
+}
+
 type outputPanelState struct {
 	mu               sync.Mutex
 	open             bool
 	errorsOnly       bool
 	entries          []OutputEntry
+	nextCursor       uint64
+	dropped          uint64
 	lastStatus       string
 	lastBuildErr     string
 	runCount         int
@@ -177,6 +191,76 @@ func (e *Editor) FilteredOutputEntries() []OutputEntry {
 	return out
 }
 
+// OutputRead returns Output panel entries with Cursor > since, filtered by level ("all", "info", or "error") up to limit (default 200, max 2000), along with pagination metadata and the latest panic report. Safe to call from any goroutine.
+func (e *Editor) OutputRead(since uint64, level string, limit int) OutputReadSnapshot {
+	if e == nil {
+		return OutputReadSnapshot{}
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > maxOutputEntries {
+		limit = maxOutputEntries
+	}
+
+	e.output.mu.Lock()
+	dropped := e.output.dropped
+	latest := e.output.nextCursor
+	var oldest uint64
+	if len(e.output.entries) > 0 {
+		oldest = e.output.entries[0].Cursor
+	}
+	var missed uint64
+	if since > 0 && oldest > 0 && since+1 < oldest {
+		missed = oldest - (since + 1)
+	}
+	matched := make([]OutputEntry, 0, min(len(e.output.entries), limit))
+	for _, entry := range e.output.entries {
+		if entry.Cursor <= since {
+			continue
+		}
+		switch level {
+		case "", "all":
+		case "info":
+			if entry.Level != OutputInfo {
+				continue
+			}
+		case "error":
+			if entry.Level != OutputError {
+				continue
+			}
+		}
+		matched = append(matched, entry)
+	}
+	panicCopy := e.output.panicReport.Clone()
+	e.output.mu.Unlock()
+
+	var (
+		hasMore   bool
+		truncated bool
+		nextCur   = max(since, latest)
+	)
+	if len(matched) > limit {
+		if since > 0 {
+			matched = matched[:limit]
+			nextCur = matched[len(matched)-1].Cursor
+			hasMore = true
+		} else {
+			matched = matched[len(matched)-limit:]
+			truncated = true
+		}
+	}
+	return OutputReadSnapshot{
+		Entries:    matched,
+		NextCursor: nextCur,
+		Dropped:    dropped,
+		Missed:     missed,
+		HasMore:    hasMore,
+		Truncated:  truncated,
+		Panic:      panicCopy,
+	}
+}
+
 // ClearOutput removes all recorded entries and any panic card from the Output panel.
 func (e *Editor) ClearOutput() {
 	if e == nil {
@@ -187,6 +271,7 @@ func (e *Editor) ClearOutput() {
 	e.output.runLines = nil
 	e.output.panicReport = nil
 	e.output.panicRuntimeOpen = false
+	e.output.dropped = 0
 	e.output.mu.Unlock()
 	e.notify()
 }
@@ -312,9 +397,12 @@ func (e *Editor) appendOutputEntryWithPanicDetect(source OutputSource, level Out
 		Line:   line,
 	}
 	e.output.mu.Lock()
+	e.output.nextCursor++
+	entry.Cursor = e.output.nextCursor
 	e.output.entries = append(e.output.entries, entry)
 	if len(e.output.entries) > maxOutputEntries {
 		drop := len(e.output.entries) - maxOutputEntries
+		e.output.dropped += uint64(drop)
 		e.output.entries = slices.Clone(e.output.entries[drop:])
 	}
 	if detectPanic && (source == OutputStdout || source == OutputStderr) {

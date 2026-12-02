@@ -33,8 +33,8 @@ func (e *Editor) drawPhysicsDebug2D(d *core.Drawing, scene *sceneformat.BuiltSce
 	if e.drawOverlayOverride == nil && !e.ShowPhysicsDebug {
 		return
 	}
-	showCollision := e.playing || e.overlayActive(OverlayCollisionShapes)
-	showTriggers := e.playing || e.overlayActive(OverlayTriggers)
+	showCollision := (e.playing && e.drawOverlayOverride == nil) || e.overlayActive(OverlayCollisionShapes)
+	showTriggers := (e.playing && e.drawOverlayOverride == nil) || e.overlayActive(OverlayTriggers)
 	if !showCollision && !showTriggers {
 		return
 	}

@@ -410,6 +410,13 @@ claude mcp add game-editor -- go tool game mcp
 | `merge_abort` | run | 无 | 中止当前 Git 合并、变基、拣选、还原或储藏冲突，恢复分支与工作树，并关闭冲突解决器。 |
 | `play_frozen_context` | read | `includeImage`（可选，默认 `true`） | 读取冻结的运行模式上下文：截取的视口帧 PNG（`includeImage` 为 `true` 时附上）、作者的问题、已保存或最近 60 秒滚动输入回放（版本 2 YAML）及 `windowStartFrame`、实时实体状态与改动、运行标记（含 `LastMarksThread`）、输出面板检测到的 panic 报告以及当前智能体步进日志。 |
 | `play_replay_step` | run | `from_frame`、`to_frame`、`steps`（1–3600，与 `to_frame` 互斥）、`replay_file`（可选项目内 `.replay.yaml` 相对路径）、`note`、`includeImage`（均可选） | 使用已保存或滚动输入回放在 `from_frame..to_frame` 区间内步进运行模式（每次最多 3,600 帧）并始终保持暂停，更新视口智能体徽章（`"agent stepping frames A–B"`）和 Agent 标签页步进日志（`"Stepped frames A–B with game_loop_step…"`），并可选返回结果暂停帧的 PNG。 |
+| `play_start` | run | `paused`、`seed`、`replay_file`（均可选） | 在当前打开的场景上启动编辑器内 Play 模式（可通过 `paused: true` 暂停启动、指定确定性 `seed`，或加载 `.replay.yaml` 回放文件）并挂接进程内 `mcp.Bridge`；将运行角标显示为 `"agent playing"`；当回合持有当前活动场景之外的未保存暂存修改时拒绝启动。 |
+| `play_stop` | run | 无 | 停止 Play 模式，恢复进入 Play 前的场景快照，并清除 `"agent playing"` 运行角标；当回合持有当前活动场景之外的未保存暂存修改时拒绝停止。 |
+| `play_step` | run | `count`（可选，1–3600，默认 1） | 通过 `game_loop_step` 将暂停的 Play 模式推进 `count` 个固定仿真步长，返回步数统计、暂停状态以及中止运行的 panic 报告。 |
+| `play_input` | run | `action`（必填）、`event`（必填：`press`、`release`、`tap`、`axis`、`pointer`）、`value`、`x`、`y`、`space`（`game` 或 `world`）、`button`（`left`、`right`、`middle`） | 向实时 Play 会话注入动作按住、松开、点按、`[-1, 1]` 范围的模拟轴 `axis` 或 `game`/`world` 坐标下的 `pointer` 事件；用户本人的 Play 输入（`Editor.PlayInputSource`）始终优先于智能体 `play_input`。 |
+| `play_state` | read | `component`、`layer`、`name`、`tag`、`parent`、`offset`、`limit`（均可选） | 读取当前 Play 模式状态：`playing`、`paused`、`step`、`scene`、实时 `loop` 状态（`game_loop_status`）以及按条件过滤后的实体记录（`id`、`name`、`tags`、`x`、`y`、`z`）。 |
+| `play_frame` | read | `scale`（`0.25`–`4`，默认 1）、`viewport_overlays`（可选叠加层名称数组或 `[]`） | 截取当前 Play 视口的 PNG 图像；2D 模式下支持与 `viewport_image` 相同的 `viewport_overlays` ID（如 `collision_shapes`、`labels`、`triggers` 等），并遵守**视口图像**隐私开关。 |
+| `output_read` | read | `since`（游标）、`level`（`all`、`info`、`error`）、`limit`（1–2000，默认 200） | 读取严格位于游标 `since` 之后、按 `level` 过滤的输出面板条目，返回分页信息（`next_cursor`、`dropped`、`missed`、`has_more`、`truncated`）以及最近一次捕获到的 `panic` 报告。 |
 | `code_review_propose` | code | `files`（必填数组，元素为 `{path, content, delete?, note?}`）、`prompt`、`round`、`summary`、`failure_explanation`、`suspect_file`、`suspect_line`、`play_impact`、`open`（默认 `true`）、`run_checks`（默认 `true`） | 在不触碰磁盘的情况下，将待审 Go 文件（及可选的伴随 YAML/预制体文件）暂存到编辑器的逐文件 Go 代码审查中；若审查已打开则在同一回合内原位推进为 Round 2，并在 UI goroutine 之外针对 Go 构建覆盖层运行 `nsgo check` 与 `nsgo test`。 |
 | `code_review_status` | read | 无 | 返回当前 Go 代码审查状态：轮次、待审 YAML 与 Go 文件的行数变化与确认状态、`nsgo check` / `nsgo test` 结果与失败详情、`fixRequested` 标志以及保留后仍等待确认的 Go 文件列表。 |
 | `code_review_run_checks` | run | `failure_explanation`、`suspect_file`、`suspect_line`（均可选） | 在不修改磁盘文件的前提下，针对当前待审 Go 构建覆盖层重新运行 `nsgo check` 与 `nsgo test`，并返回更新后的结构化检查与测试状态。 |
@@ -571,9 +578,13 @@ NSGo 的 `automation` 只在 `nsgo dev -automation` 和测试构建中注册应�
 - **`permissions_draft`**：提交一份仅限用户权限草案卡片（`Editor.SubmitPermissionsDraft`），默认不勾选任何规则，绝不直接写入 `permissions.yaml`，必须由用户手动勾选并点击应用。
 - **`game_delete_file`**：直接拒绝仅限用户文件、符号链接、`.git/**`、`game.yaml`、已打开的场景标签页以及大于 1 MiB 的文件；对普通项目文件，只在审查面板中提议删除并展示行数与场景引用情况（`Editor.ProposeFileDeletion`），绝不直接删除磁盘文件。**全部保留**不会删除待确认文件；经用户确认删除后可通过 `⌘Z` 从检查点逐字节恢复。
 
-## 编辑器 MCP 的实时 Play 契约（#1743）
+## 编辑器 MCP 的实时 Play 工具（#1743）
 
-`pkg/editor/editormcp` 预留了实时 Play 工具的名称 `play_start`、`play_stop`、`play_step`、`play_input`、`play_state`、`play_frame` 和 `output_read`（`ToolPlayStart` 等常量），并导出它们的线上类型：`PlayStartArgs`（`paused`、`seed`、`replay_file`）、`PlayStepArgs`（`count`）、`PlayInputArgs`（`action`、`event`、`value`、`x`、`y`）、带 `PlayEntity` 记录的 `PlayState`，以及 `OutputEntry`（`cursor`、`level`、`message`、`file`、`line`）。`ValidatePlayStep` 接受 1 到 3600 的 `count`；`ValidatePlayInput` 要求提供 `action`，`event` 为 `press`、`release`、`tap`、`axis` 或 `pointer` 之一，`axis` 的取值与 `game_input_action` 一样限定在 `[-1, 1]`。服务器尚未注册这些工具：在注册之前，编辑器中的 Agent 只能通过 `play_frozen_context` 和 `play_replay_step` 驱动 Play。
+`pkg/editor/editormcp` 现已注册并实现七个实时 Play 工具（`ToolPlayStart`、`ToolPlayStop`、`ToolPlayStep`、`ToolPlayInput`、`ToolPlayState`、`ToolPlayFrame` 与 `ToolOutputRead`），底层由每次 Play 会话自动构建的进程内 `mcp.Bridge` 提供支持：
+
+- `play_start`（`paused`、`seed`、`replay_file`）、`play_stop`、`play_step`（`count` 范围为 `1..3600`）与 `play_input`（`action`、`event` 为 `press`/`release`/`tap`/`axis`/`pointer`、`value` 在 `[-1, 1]`、`x`、`y`、`space`、`button`）均以 `editor.PermissionActionRun` 检查 `editor.PermissionRunPlaytests` 权限。当进行中或保留状态的回合持有当前活动场景之外的未保存暂存修改（或其他打开文档标签页有未保存修改）时，`play_start` 与 `play_stop` 会拒绝执行，避免 Play 与未落盘修改静默偏离。
+- 用户本人的 Play 输入（`Editor.PlayInputSource`）始终优先于智能体 `play_input`：合成输入源一旦检测到用户操作就会抑制并重置智能体持有的按键与轴值；在没有更高优先级任务角标（`Failed`、`Waiting`、`ReadyToReview`）时，Play 模式角标会显示 `"agent playing"`。
+- `play_state` 沿用 `game_entities_list` 的 `component`、`layer`、`name`、`tag`、`parent`、`offset`、`limit` 过滤语义并返回 `game_loop_status` 指标；`play_frame` 渲染 Play 视口 PNG，支持 2D 模式下的 `viewport_overlays` 并遵守 `PrivacyViewportImages`；`output_read` 提供单调游标分页与 `level`（`all`、`info`、`error`）过滤及最近一次 `PanicReport`。全部七个工具均受 `PrivacySceneAndData` 隐私开关约束。
 
 ## MCP Apps 小组件
 

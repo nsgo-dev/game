@@ -563,7 +563,7 @@ func (e *Editor) DrawViewportWithOverlays(d *core.Drawing, size core.Size, overl
 
 // drawViewportOverlays runs all active custom/built-in viewport overlays in canonical order.
 func (e *Editor) drawViewportOverlays(d *core.Drawing, scene *sceneformat.BuiltScene) {
-	if e == nil || d == nil || scene == nil || e.playing {
+	if e == nil || d == nil || scene == nil || (e.playing && e.drawOverlayOverride == nil) {
 		return
 	}
 	for _, o := range e.ViewportOverlays() {

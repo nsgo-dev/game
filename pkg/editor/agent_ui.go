@@ -555,18 +555,28 @@ func AgentStatusChipView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 				Children: []core.Node{
 					core.View{
 						TestID: "agent-status-dot",
-						Style: core.Style{
-							Width:        core.Pt(6),
-							Height:       core.Pt(6),
-							CornerRadius: 3,
-							Background:   p.Added.Fg,
-							FlexShrink:   core.NoShrink,
+						StyleFunc: func() core.Style {
+							_ = rev.Get()
+							bg := p.Added.Fg
+							if ed.PlayAgentPlaying() {
+								bg = p.Agent.Fg
+							}
+							return core.Style{
+								Width:        core.Pt(6),
+								Height:       core.Pt(6),
+								CornerRadius: 3,
+								Background:   bg,
+								FlexShrink:   core.NoShrink,
+							}
 						},
 					},
 					core.Text{
 						TestID: "agent-status-text",
 						ContentFunc: func() string {
 							_ = rev.Get()
+							if ed.PlayAgentPlaying() {
+								return ed.T("agent.playDot.agentPlaying")
+							}
 							if ed.AgentUsingLocalBuiltInServer() {
 								return ed.T("agentUI.connectedLocal")
 							}

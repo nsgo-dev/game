@@ -1,8 +1,13 @@
 package editormcp
 
-import "fmt"
+import (
+	"fmt"
+	"math"
 
-// Names reserved for the live Play tools (#1743). Server does not register them yet; the argument and result types below are the wire contract their handlers will use.
+	gamemcp "github.com/nsgo-dev/game/pkg/mcp"
+)
+
+// Tool names for the live Play mode tools (#1743).
 const (
 	// ToolPlayStart starts a Play-in-editor session (PlayStartArgs).
 	ToolPlayStart = "play_start"
@@ -47,7 +52,7 @@ type PlayStepArgs struct {
 
 // PlayInputArgs are the arguments of play_input.
 type PlayInputArgs struct {
-	// Action is the input action name from the project's input bindings.
+	// Action is the input action name from the project's input bindings, or for PlayInputPointer one of "press", "release", "move", "click", or a named aim action.
 	Action string `json:"action"`
 	// Event is one of PlayInputPress, PlayInputRelease, PlayInputTap, PlayInputAxis or PlayInputPointer.
 	Event string `json:"event"`
@@ -56,15 +61,20 @@ type PlayInputArgs struct {
 	// X and Y are the pointer position for PlayInputPointer.
 	X float64 `json:"x,omitempty"`
 	Y float64 `json:"y,omitempty"`
+	// Space selects "game" (default) or "world" coordinates for PlayInputPointer.
+	Space string `json:"space,omitempty"`
+	// Button selects "left" (default), "right", or "middle" for PlayInputPointer.
+	Button string `json:"button,omitempty"`
 }
 
 // PlayState is the result of play_state.
 type PlayState struct {
-	Playing  bool         `json:"playing"`
-	Paused   bool         `json:"paused"`
-	Step     int          `json:"step"`
-	Scene    string       `json:"scene"`
-	Entities []PlayEntity `json:"entities"`
+	Playing  bool                      `json:"playing"`
+	Paused   bool                      `json:"paused"`
+	Step     int                       `json:"step"`
+	Scene    string                    `json:"scene"`
+	Loop     *gamemcp.LoopStatusResult `json:"loop,omitempty"`
+	Entities []PlayEntity              `json:"entities"`
 }
 
 // PlayEntity is one live entity in a PlayState.
@@ -100,10 +110,25 @@ func ValidatePlayInput(a PlayInputArgs) error {
 		return fmt.Errorf("editormcp: play_input action is required")
 	}
 	switch a.Event {
-	case PlayInputPress, PlayInputRelease, PlayInputTap, PlayInputPointer:
+	case PlayInputPress, PlayInputRelease, PlayInputTap:
+		return nil
+	case PlayInputPointer:
+		if math.IsNaN(a.X) || math.IsInf(a.X, 0) || math.IsNaN(a.Y) || math.IsInf(a.Y, 0) {
+			return fmt.Errorf("editormcp: play_input pointer coordinates (%v, %v) must be finite", a.X, a.Y)
+		}
+		switch a.Space {
+		case "", "game", "world":
+		default:
+			return fmt.Errorf("editormcp: unknown play_input pointer space %q (want game or world)", a.Space)
+		}
+		switch a.Button {
+		case "", "left", "right", "middle":
+		default:
+			return fmt.Errorf("editormcp: unknown play_input pointer button %q (want left, right, or middle)", a.Button)
+		}
 		return nil
 	case PlayInputAxis:
-		if a.Value < -1 || a.Value > 1 {
+		if math.IsNaN(a.Value) || math.IsInf(a.Value, 0) || a.Value < -1 || a.Value > 1 {
 			return fmt.Errorf("editormcp: play_input axis value must be between -1 and 1, got %v", a.Value)
 		}
 		return nil

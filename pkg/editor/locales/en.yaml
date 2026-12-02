@@ -44,6 +44,7 @@ strings:
   agent.notify.failedTitle: Task failed
   agent.notify.reviewTitle: Ready to review
   agent.notify.waitingTitle: Agent needs permission
+  agent.playDot.agentPlaying: agent playing
   agent.playDot.hoverFormat: '{summary} · stop Play to open'
   agent.ref.always: Always
   agent.ref.alwaysIncluded: 'Always included: {label}'

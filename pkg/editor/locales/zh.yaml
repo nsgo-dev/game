@@ -44,6 +44,7 @@ strings:
   agent.notify.failedTitle: 任务失败
   agent.notify.reviewTitle: 待审查
   agent.notify.waitingTitle: 智能体需要权限
+  agent.playDot.agentPlaying: 智能体运行中
   agent.playDot.hoverFormat: '{summary} · 停止播放以打开'
   agent.ref.always: 始终附带
   agent.ref.alwaysIncluded: 始终附带：{label}

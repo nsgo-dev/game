@@ -1000,6 +1000,9 @@ func playInspectorTabBarView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64
 								}
 								return fmt.Sprintf("%d/%d", min(done+1, len(steps)), len(steps))
 							}
+							if ed.PlayAgentPlaying() {
+								return ed.T("agent.playDot.agentPlaying")
+							}
 							return "MCP"
 						},
 						Style: core.Style{FontSize: 10.5, Color: pal.TextMuted},

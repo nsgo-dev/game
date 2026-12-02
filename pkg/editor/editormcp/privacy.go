@@ -262,9 +262,9 @@ func (s *Server) checkPrivacyPre(ctx context.Context, t Tool, args json.RawMessa
 				return err
 			}
 		}
-	case ToolViewportImage:
+	case ToolViewportImage, ToolPlayFrame:
 		if !policy.ViewportImages {
-			return editor.PrivacyRefusalError(editor.PrivacyViewportImages, ToolViewportImage)
+			return editor.PrivacyRefusalError(editor.PrivacyViewportImages, t.Name)
 		}
 	case ToolPlayFrozenContext:
 		var a struct {
@@ -473,6 +473,12 @@ func (s *Server) checkPrivacyPre(ctx context.Context, t Tool, args json.RawMessa
 		ToolGamePlaytest,
 		ToolPlaytestDefine,
 		ToolPlaytestReport,
+		ToolPlayStart,
+		ToolPlayStop,
+		ToolPlayStep,
+		ToolPlayInput,
+		ToolPlayState,
+		ToolOutputRead,
 		ToolProblemProposeFix,
 		ToolProjectContext,
 		ToolBriefEdit,

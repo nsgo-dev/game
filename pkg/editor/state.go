@@ -30,15 +30,19 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor/internal/profiler"
 	"github.com/nsgo-dev/game/pkg/editor/keychain"
 	"github.com/nsgo-dev/game/pkg/editor/theme"
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	gamemcp "github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/replay"
 	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
 	"github.com/nsgo-dev/game/pkg/tilemap"
@@ -683,6 +687,7 @@ type Editor struct {
 
 	playing            bool
 	playPaused         bool
+	playAgentPlaying   bool
 	playTimeScale      float64
 	playLoop           *game.Loop
 	playSnapshot       []byte
@@ -698,6 +703,16 @@ type Editor struct {
 	playReplayPath     string
 	playReplayRunIndex int
 	playRolling        *playRollingRecorder
+	playAgentActions   *input.Actions
+	playCompositeIn    *compositePlayInput
+	playBridge         *gamemcp.Bridge
+	playWorld          *entities.World
+	playEntities       map[string]entities.Entity
+	playEntityObject   map[entities.Entity]*sceneformat.BuiltObject
+	playSceneMirror    *scene.Scene
+	playRegComps       map[string]bool
+	playPrevSeed       uint64
+	playHasPrevSeed    bool
 	playMarks          playMarksState
 	physicsLayers      *sceneformat.PhysicsLayerTable
 
