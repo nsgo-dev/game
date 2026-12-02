@@ -961,7 +961,7 @@
           "type": "boolean"
         },
         "textKey": {
-          "description": "TextKey overrides the node's localization key (label, button, touch_button).",
+          "description": "TextKey overrides the node's localization key (label, button, touch_button, progress_bar, slider, toggle).",
           "type": "string",
           "minLength": 1
         },
