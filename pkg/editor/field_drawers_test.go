@@ -681,13 +681,20 @@ layers:
 		FieldDrawers: []editor.FieldDrawer{{
 			Name:  "fxp.meter",
 			Kinds: []sceneformat.FieldKind{sceneformat.FieldInt},
-			View: func(_ *core.Scope, _ *editor.Editor, rev *core.Signal[uint64], f editor.FieldRef) core.Node {
+			View: func(cx *core.Scope, _ *editor.Editor, rev *core.Signal[uint64], f editor.FieldRef) core.Node {
+				// Follow edits via rev.Get() + cx.Untrack(f.Get) to verify connections inspector bumps the drawer's rev signal on f.Set.
+				syncedVal := core.NewSignal(cx, 0)
+				cx.Effect(func() {
+					_ = rev.Get()
+					cx.Untrack(func() {
+						n, _ := f.Get().(int)
+						syncedVal.Set(n)
+					})
+				})
 				return ui.Button{
 					TestID: "fxp-meter-set",
 					TextFunc: func() string {
-						_ = rev.Get()
-						n, _ := f.Get().(int)
-						return strings.Repeat("+", n)
+						return strings.Repeat("+", syncedVal.Get())
 					},
 					OnPress: func() { f.Set(5) },
 				}
@@ -731,12 +738,16 @@ layers:
 		t.Fatalf("connections inspector did not report unknown param hint: %+v", ed.Problems())
 	}
 
+	// Typing a valid hex color in the connections inspector commits live into draftArgs without requiring Enter/Submit before Save.
 	app.Clear("id:inspector-conn-param-tint")
 	app.Type("id:inspector-conn-param-tint", "#445566")
-	app.Submit("id:inspector-conn-param-tint")
 	app.Press("id:inspector-conn-param-target")
 	app.Press("role:option lamp")
 	app.Press("id:fxp-meter-set")
+	app.Settle()
+	if got := strings.TrimSpace(allText(app.Find("id:fxp-meter-set"))); got != "+++++" {
+		t.Fatalf("fxp-meter-set text after f.Set in connections inspector = %q, want +++++", got)
+	}
 	app.Press("id:inspector-conn-save")
 	app.Settle()
 
@@ -746,5 +757,199 @@ layers:
 	args := ed.Doc.Connections[0].Args
 	if args["tint"] != "#445566" || args["target"] != "lamp" || args["power"] != 5 {
 		t.Fatalf("connection args = %#v, want tint=#445566 target=lamp power=5", args)
+	}
+}
+
+func TestFieldDrawerEdgeCasesNonFiniteEmptySceneAndPlayMode(t *testing.T) {
+	reg := sceneformat.NewComponentRegistry()
+	reg.MustRegister(sceneformat.ComponentType{
+		Name: "edge",
+		Fields: []sceneformat.Field{
+			{Name: "note", Kind: sceneformat.FieldString, Default: "hello", Editor: "multiline"},
+			{Name: "tint", Kind: sceneformat.FieldString, Default: "#123456", Editor: "color"},
+			{Name: "angle", Kind: sceneformat.FieldFloat, Default: 0.0, Editor: "angle"},
+			{Name: "icon", Kind: sceneformat.FieldString, Editor: "asset:.png"},
+			{Name: "target", Kind: sceneformat.FieldString, Editor: "object:nonexistent"},
+		},
+	})
+
+	sceneYAML := `version: 1
+name: Main
+layers:
+  - name: actors
+    objects:
+      - id: only
+        components:
+          edge: {}
+`
+	dir := writeDrawerProject(t, nil, sceneYAML, nil)
+	ed, err := editor.New(nil, sceneformat.AtlasMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ed.WaitForProblems)
+	if err := ed.SetComponentRegistry(reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	// Inject a non-finite float directly into the in-memory component map to verify angleFieldDrawer degrades safely.
+	obj, _, _ := ed.FindObject("only")
+	obj.Components["edge"].(map[string]any)["angle"] = math.NaN()
+	ed.SelectObject("only")
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1400, 1200))
+	app.WaitUntil(5*time.Second, func() bool { return !ed.CheckingProblems() })
+	app.Settle()
+
+	// Non-finite angle, empty asset list, and empty filtered object list render without panicking.
+	for _, id := range []string{
+		"id:inspector-comp-edge-angle-dial",
+		"id:inspector-comp-edge-angle",
+		"id:inspector-comp-edge-icon",
+		"id:inspector-comp-edge-target",
+	} {
+		if !app.Exists(id) {
+			t.Fatalf("missing drawer control %s on edge-case scene", id)
+		}
+	}
+
+	// Opening empty asset and object dropdowns succeeds without crashing.
+	app.Press("id:inspector-comp-edge-icon")
+	app.Settle()
+	app.Press("id:inspector-comp-edge-target")
+	app.Settle()
+
+	// Focusing and blurring multiline/color without changing text pushes zero undo steps.
+	steps := ed.History.Index()
+	app.Focus("id:inspector-comp-edge-note")
+	app.Focus("id:inspector-comp-edge-tint")
+	app.Focus("id:inspector-name")
+	app.Settle()
+	if ed.History.Index() != steps {
+		t.Fatalf("no-op focus/blur pushed %d undo steps, want 0", ed.History.Index()-steps)
+	}
+
+	// Entering play mode disables drawer controls via FieldRef.Disabled.
+	if !app.Enabled("id:inspector-comp-edge-note") || !app.Enabled("id:inspector-comp-edge-tint") || !app.Enabled("id:inspector-comp-edge-angle") {
+		t.Fatal("built-in field drawers should be enabled in edit mode")
+	}
+	app.Post(func() {
+		if err := ed.Play(); err != nil {
+			t.Error(err)
+		}
+	})
+	app.Settle()
+	t.Cleanup(func() { _ = ed.Stop() })
+	for _, id := range []string{
+		"id:inspector-comp-edge-note",
+		"id:inspector-comp-edge-tint",
+		"id:inspector-comp-edge-angle",
+		"id:inspector-comp-edge-icon",
+		"id:inspector-comp-edge-target",
+	} {
+		if app.Exists(id) && app.Enabled(id) {
+			t.Fatalf("drawer control %s remained enabled while playing", id)
+		}
+	}
+}
+
+func TestFieldDrawerPluginEnableTransitionsUnknownToKindMismatch(t *testing.T) {
+	reg := sceneformat.NewComponentRegistry()
+	reg.MustRegister(sceneformat.ComponentType{
+		Name: "mismatch",
+		Fields: []sceneformat.Field{
+			{Name: "label", Kind: sceneformat.FieldString, Default: "x", Editor: "badge.stars"},
+		},
+	})
+
+	sceneYAML := `version: 1
+name: Main
+layers:
+  - name: actors
+    objects:
+      - id: item_1
+        components:
+          mismatch: {}
+`
+	dir := writeDrawerProject(t, nil, sceneYAML, nil)
+	ed, err := editor.New(nil, sceneformat.AtlasMap{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ed.WaitForProblems)
+	if err := ed.SetComponentRegistry(reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.RegisterPlugin(editor.Plugin{
+		Name: "badge",
+		API:  gameplugin.APIVersion,
+		FieldDrawers: []editor.FieldDrawer{{
+			Name:  "badge.stars",
+			Kinds: []sceneformat.FieldKind{sceneformat.FieldInt},
+			View: func(_ *core.Scope, _ *editor.Editor, _ *core.Signal[uint64], _ editor.FieldRef) core.Node {
+				return core.Text{Content: "stars"}
+			},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	ed.SelectObject("item_1")
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1400, 900))
+	app.WaitUntil(5*time.Second, func() bool { return !ed.CheckingProblems() })
+	app.Settle()
+
+	// While badge is disabled, hint is reported as unknown.
+	if !slices.ContainsFunc(ed.Problems(), func(p assetcheck.Problem) bool {
+		return strings.Contains(p.Message, "unknown editor hint") && strings.Contains(p.Message, "badge.stars")
+	}) {
+		t.Fatalf("expected unknown hint problem while plugin disabled, got %+v", ed.Problems())
+	}
+
+	// Enabling badge must replace the stale "unknown" problem with a kind-mismatch problem.
+	app.Post(func() {
+		if err := ed.SetPluginEnabled("badge", true); err != nil {
+			t.Error(err)
+		}
+	})
+	app.Settle()
+	probs := ed.Problems()
+	if slices.ContainsFunc(probs, func(p assetcheck.Problem) bool {
+		return strings.Contains(p.Message, "unknown editor hint")
+	}) {
+		t.Fatalf("enabling plugin left stale unknown hint problem: %+v", probs)
+	}
+	if !slices.ContainsFunc(probs, func(p assetcheck.Problem) bool {
+		return strings.Contains(p.Message, "does not support kind string") && strings.Contains(p.Message, "badge.stars")
+	}) {
+		t.Fatalf("enabling plugin did not record kind-mismatch problem: %+v", probs)
+	}
+
+	// Disabling badge again must replace kind-mismatch back with unknown hint.
+	app.Post(func() {
+		if err := ed.SetPluginEnabled("badge", false); err != nil {
+			t.Error(err)
+		}
+	})
+	app.Settle()
+	probs = ed.Problems()
+	if slices.ContainsFunc(probs, func(p assetcheck.Problem) bool {
+		return strings.Contains(p.Message, "does not support kind")
+	}) {
+		t.Fatalf("disabling plugin left stale kind-mismatch problem: %+v", probs)
+	}
+	if !slices.ContainsFunc(probs, func(p assetcheck.Problem) bool {
+		return strings.Contains(p.Message, "unknown editor hint") && strings.Contains(p.Message, "badge.stars")
+	}) {
+		t.Fatalf("disabling plugin did not record unknown hint problem: %+v", probs)
 	}
 }

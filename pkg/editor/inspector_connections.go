@@ -40,6 +40,14 @@ func connectionsSection(
 	var draftArgs map[string]any
 	var editedConn sceneformat.ConnectionDoc
 	argsRev := core.NewSignal(cx, uint64(0))
+	paramRev := core.NewSignal(cx, uint64(0))
+	cx.Effect(func() {
+		_ = rev.Get()
+		_ = argsRev.Get()
+		cx.Untrack(func() {
+			paramRev.Set(paramRev.GetUntracked() + 1)
+		})
+	})
 	setDraftArgs := func(m map[string]any) {
 		draftArgs = m
 		argsRev.Set(argsRev.GetUntracked() + 1)
@@ -227,13 +235,7 @@ func connectionsSection(
 				b.WriteString(p.Kind.String())
 				if p.Editor != "" {
 					b.WriteByte('@')
-					if _, owner, _, st := ed.lookupFieldDrawer(p.Editor, p.Kind); st == fieldDrawerOK {
-						b.WriteString(owner)
-						b.WriteByte('\x00')
-						b.WriteString(p.Editor)
-					} else {
-						b.WriteString("fallback")
-					}
+					b.WriteString(ed.fieldDrawerSchemaTag(p.Editor, p.Kind))
 				}
 				b.WriteByte(',')
 			}
@@ -521,9 +523,14 @@ func connectionsSection(
 							}
 							return param.Default
 						}
-						set := func(val any) { setArg(param.Name, val) }
+						set := func(val any) {
+							if disabled != nil && disabled() {
+								return
+							}
+							setArg(param.Name, val)
+						}
 						paramTestID := "inspector-conn-param-" + param.Name
-						ctrl, ok := ed.fieldDrawerControl(cx, rev, fieldDrawerCallOpts{
+						ctrl, ok := ed.fieldDrawerControl(cx, paramRev, fieldDrawerCallOpts{
 							testID:      paramTestID,
 							label:       param.Name,
 							objectID:    tID,

@@ -34,6 +34,7 @@ type fieldDrawerProblemKey struct {
 type fieldDrawerProblemEntry struct {
 	key     fieldDrawerProblemKey
 	kind    sceneformat.FieldKind
+	status  fieldDrawerLookupStatus
 	problem assetcheck.Problem
 }
 
@@ -156,6 +157,19 @@ func (e *Editor) lookupFieldDrawer(hint string, kind sceneformat.FieldKind) (*Fi
 	return drawer, owner, arg, fieldDrawerOK
 }
 
+// fieldDrawerSchemaTag encodes the resolved drawer owner and lookup status for schema keys so toggling a plugin between active, unknown, and kind-mismatched remounts the row.
+func (e *Editor) fieldDrawerSchemaTag(hint string, kind sceneformat.FieldKind) string {
+	_, owner, _, st := e.lookupFieldDrawer(hint, kind)
+	switch st {
+	case fieldDrawerOK:
+		return owner + "\x00" + hint
+	case fieldDrawerKindMismatch:
+		return "fallback:mismatch\x00" + owner + "\x00" + hint
+	default:
+		return "fallback:unknown\x00" + hint
+	}
+}
+
 // fieldDrawerControl resolves opts.field.Editor against built-in and active plugin drawers.
 // When a matching drawer accepts opts.field.Kind, it renders and returns it with true.
 // When opts.field.Editor is unknown or mismatches the field kind, it records a deduplicated
@@ -169,12 +183,16 @@ func (e *Editor) fieldDrawerControl(cx *core.Scope, rev *core.Signal[uint64], op
 		e.recordFieldDrawerProblem(cx, opts, drawer, status)
 		return nil, false
 	}
+	disabled := opts.disabled
+	if disabled == nil {
+		disabled = func() bool { return false }
+	}
 	ref := FieldRef{
 		ObjectID:   opts.objectID,
 		Component:  opts.component,
 		Field:      opts.field,
 		Arg:        arg,
-		Disabled:   opts.disabled,
+		Disabled:   disabled,
 		Get:        opts.get,
 		Set:        opts.set,
 		testID:     opts.testID,
@@ -261,6 +279,7 @@ func (e *Editor) recordFieldDrawerProblem(cx *core.Scope, opts fieldDrawerCallOp
 	e.problems.drawerProblemEntries = append(e.problems.drawerProblemEntries, fieldDrawerProblemEntry{
 		key:     key,
 		kind:    opts.field.Kind,
+		status:  status,
 		problem: prob,
 	})
 	e.problems.drawerProblems = append(e.problems.drawerProblems, prob)
@@ -293,23 +312,22 @@ func (e *Editor) clearDrawerProblems() {
 	e.problems.mu.Unlock()
 }
 
-// pruneResolvedDrawerProblems drops any recorded drawer hint warning whose drawer now exists and accepts the field's kind (for example after turning on a plugin).
+// pruneResolvedDrawerProblems drops any recorded drawer hint warning whose drawer now resolves or whose lookup status changed (for example unknown -> kind mismatch when a plugin is enabled).
 func (e *Editor) pruneResolvedDrawerProblems() {
 	if e == nil {
 		return
 	}
 	e.problems.mu.Lock()
-	entries := slices.Clone(e.problems.drawerProblemEntries)
-	e.problems.mu.Unlock()
-	if len(entries) == 0 {
+	defer e.problems.mu.Unlock()
+	if len(e.problems.drawerProblemEntries) == 0 {
 		return
 	}
 	var keptEntries []fieldDrawerProblemEntry
 	var keptProblems []assetcheck.Problem
-	keptKeys := make(map[fieldDrawerProblemKey]struct{}, len(entries))
+	keptKeys := make(map[fieldDrawerProblemKey]struct{}, len(e.problems.drawerProblemEntries))
 	changed := false
-	for _, entry := range entries {
-		if _, _, _, status := e.lookupFieldDrawer(entry.key.hint, entry.kind); status == fieldDrawerOK {
+	for _, entry := range e.problems.drawerProblemEntries {
+		if _, _, _, status := e.lookupFieldDrawer(entry.key.hint, entry.kind); status == fieldDrawerOK || status != entry.status {
 			changed = true
 			continue
 		}
@@ -320,7 +338,6 @@ func (e *Editor) pruneResolvedDrawerProblems() {
 	if !changed {
 		return
 	}
-	e.problems.mu.Lock()
 	e.problems.drawerProblemEntries = keptEntries
 	e.problems.drawerProblems = keptProblems
 	if len(keptKeys) == 0 {
@@ -330,7 +347,6 @@ func (e *Editor) pruneResolvedDrawerProblems() {
 	}
 	e.recomputeVisibleProblemsLocked()
 	e.problems.version++
-	e.problems.mu.Unlock()
 }
 
 // --- Built-in field drawers ---
@@ -356,7 +372,12 @@ func multilineFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], 
 			Disabled:  f.Disabled,
 			Style:     core.Style{Width: core.Pct(100), MinHeight: core.Pt(minH)},
 			Value:     current,
-			OnChange:  func(text string) { f.Set(text) },
+			OnChange: func(text string) {
+				if f.Disabled() {
+					return
+				}
+				f.Set(text)
+			},
 		})
 	}
 	draft := core.NewSignal(cx, current())
@@ -374,7 +395,14 @@ func multilineFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], 
 	})
 	commit := func(text string) {
 		dirty.Set(false)
+		if f.Disabled() {
+			draft.Set(current())
+			return
+		}
 		draft.Set(text)
+		if text == current() {
+			return
+		}
 		f.Set(text)
 	}
 	return specInputField(cx, ed, ui.Input{
@@ -435,6 +463,10 @@ func colorFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 
 	commitText := func(raw string) {
 		dirty.Set(false)
+		if f.Disabled() {
+			draft.Set(current())
+			return
+		}
 		trimmed := strings.TrimSpace(raw)
 		if trimmed != "" {
 			if _, err := core.ParseColor(trimmed); err != nil {
@@ -444,6 +476,9 @@ func colorFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 			}
 		}
 		draft.Set(trimmed)
+		if trimmed == current() {
+			return
+		}
 		f.Set(trimmed)
 	}
 
@@ -486,10 +521,16 @@ func colorFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 			NoAlpha:  f.Arg == "noalpha" || f.Arg == "rgb",
 			Disabled: f.Disabled,
 			OnChange: func(_ core.Color, formatted string) {
+				if f.Disabled() {
+					return
+				}
 				pendingColor.Set(formatted)
 			},
 			OnChangeEnd: func(_ core.Color, formatted string) {
 				pendingColor.Set("")
+				if f.Disabled() {
+					return
+				}
 				f.Set(formatted)
 			},
 		},
@@ -515,6 +556,16 @@ func colorFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 		OnChange: func(text string) {
 			draft.Set(text)
 			dirty.Set(true)
+			if f.commitLive && !f.Disabled() {
+				trimmed := strings.TrimSpace(text)
+				if trimmed == text {
+					if trimmed == "" {
+						f.Set("")
+					} else if _, err := core.ParseColor(trimmed); err == nil {
+						f.Set(trimmed)
+					}
+				}
+			}
 		},
 		OnSubmit: func(text string) {
 			draft.Set(text)
@@ -582,8 +633,15 @@ func angleFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 
 	currentDeg := func() float64 {
 		_ = rev.Get()
-		v, _ := anyToFloat64(f.Get())
-		return toDeg(v)
+		v, ok := anyToFloat64(f.Get())
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0
+		}
+		deg := toDeg(v)
+		if math.IsNaN(deg) || math.IsInf(deg, 0) {
+			return 0
+		}
+		return deg
 	}
 
 	spec := ed.Palette(cx)
@@ -591,6 +649,7 @@ func angleFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 		TestID: testID + "-dial",
 		Style:  core.Style{Width: core.Pt(24), Height: core.Pt(24), FlexShrink: core.NoShrink},
 		Draw: func(d *core.Drawing, sz core.Size) {
+			pal := ed.Palette(cx)
 			deg := currentDeg()
 			rad := deg * math.Pi / 180
 			cxPt := float32(sz.Width) / 2
@@ -599,27 +658,42 @@ func angleFieldDrawer(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 			if r < 2 {
 				return
 			}
-			d.SetStrokeColor(spec.LineRaised).SetLineWidth(1.5)
+			d.SetStrokeColor(pal.LineRaised).SetLineWidth(1.5)
 			d.BeginPath().Arc(cxPt, cyPt, r, 0, float32(2*math.Pi), false).Stroke()
 			ex := cxPt + float32(math.Cos(rad))*(r-1.5)
 			ey := cyPt + float32(math.Sin(rad))*(r-1.5)
-			d.SetStrokeColor(spec.Accent.Fg).SetLineWidth(2).SetLineCap(core.CapRound)
+			d.SetStrokeColor(pal.Accent.Fg).SetLineWidth(2).SetLineCap(core.CapRound)
 			d.BeginPath().MoveTo(cxPt, cyPt).LineTo(ex, ey).Stroke()
-			d.SetFillColor(spec.Accent.Fg).BeginPath().Arc(cxPt, cyPt, 2, 0, float32(2*math.Pi), false).Fill()
+			d.SetFillColor(pal.Accent.Fg).BeginPath().Arc(cxPt, cyPt, 2, 0, float32(2*math.Pi), false).Fill()
 		},
 	}
 
 	num := ui.NumberInput{
-		TestID:   testID,
-		Label:    label,
-		Min:      lo,
-		Max:      hi,
-		Step:     step,
-		Format:   func(v float64) string { return strconv.FormatFloat(math.Round(v*1000)/1000, 'g', -1, 64) },
+		TestID: testID,
+		Label:  label,
+		Min:    lo,
+		Max:    hi,
+		Step:   step,
+		Format: func(v float64) string {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return "0"
+			}
+			r := math.Round(v*1000) / 1000
+			if r == 0 {
+				r = 0
+			}
+			return strconv.FormatFloat(r, 'g', -1, 64)
+		},
 		Disabled: f.Disabled,
 		Value:    currentDeg,
 		OnChange: func(deg float64) {
+			if f.Disabled() || math.IsNaN(deg) || math.IsInf(deg, 0) {
+				return
+			}
 			stored := clampStored(fromDeg(deg))
+			if math.IsNaN(stored) || math.IsInf(stored, 0) {
+				return
+			}
 			if isInt {
 				f.Set(int(math.Round(stored)))
 				return
@@ -724,9 +798,19 @@ func assetFieldDrawer(_ *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fie
 			}
 			return opts
 		},
-		Value:    current,
-		OnChange: func(v string) { f.Set(v) },
-		OnClear:  func() { f.Set("") },
+		Value: current,
+		OnChange: func(v string) {
+			if f.Disabled() {
+				return
+			}
+			f.Set(v)
+		},
+		OnClear: func() {
+			if f.Disabled() {
+				return
+			}
+			f.Set("")
+		},
 	}
 }
 
@@ -791,8 +875,18 @@ func objectFieldDrawer(_ *core.Scope, ed *Editor, rev *core.Signal[uint64], f Fi
 			}
 			return opts
 		},
-		Value:    current,
-		OnChange: func(v string) { f.Set(v) },
-		OnClear:  func() { f.Set("") },
+		Value: current,
+		OnChange: func(v string) {
+			if f.Disabled() {
+				return
+			}
+			f.Set(v)
+		},
+		OnClear: func() {
+			if f.Disabled() {
+				return
+			}
+			f.Set("")
+		},
 	}
 }

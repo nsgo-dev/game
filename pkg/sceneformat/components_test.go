@@ -324,6 +324,8 @@ func TestFieldEditorHintValidation(t *testing.T) {
 			{Name: "heading", Kind: sceneformat.FieldFloat, Editor: "angle"},
 			{Name: "rad", Kind: sceneformat.FieldFloat, Editor: "angle:rad"},
 			{Name: "icon", Kind: sceneformat.FieldString, Editor: "asset:.png,.atlas.yaml"},
+			{Name: "any_asset", Kind: sceneformat.FieldString, Editor: "asset:"},
+			{Name: "range_arg", Kind: sceneformat.FieldString, Editor: "range.slider:0:100"},
 			{Name: "target", Kind: sceneformat.FieldString, Editor: "object"},
 			{Name: "hp", Kind: sceneformat.FieldInt, Editor: "health.bar"},
 		},
@@ -390,10 +392,14 @@ layers:
 	badHints := []string{
 		"color picker",
 		"asset: .png",
+		"asset:\u00a0.png",
 		"multi\tline",
 		"multi\nline",
+		"multi\rline",
 		"bad\x00hint",
 		"bad\x7fhint",
+		"bad\u0085hint",
+		"bad\u009fhint",
 		":.png",
 		":",
 	}

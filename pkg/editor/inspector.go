@@ -543,13 +543,7 @@ func inspectorSchemaKey(ed *Editor) string {
 					b.WriteString(f.Name)
 					if f.Editor != "" {
 						b.WriteByte('@')
-						if _, owner, _, st := ed.lookupFieldDrawer(f.Editor, f.Kind); st == fieldDrawerOK {
-							b.WriteString(owner)
-							b.WriteByte('\x00')
-							b.WriteString(f.Editor)
-						} else {
-							b.WriteString("fallback")
-						}
+						b.WriteString(ed.fieldDrawerSchemaTag(f.Editor, f.Kind))
 					}
 					b.WriteByte(',')
 				}
