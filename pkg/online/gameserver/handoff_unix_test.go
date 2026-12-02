@@ -41,7 +41,9 @@ func TestHandoffHelperProcess(t *testing.T) {
 	case "fail-exit":
 		os.Exit(1)
 	case "hang":
-		select {}
+		// Not select {}: the helper runs without -test.timeout, so with no pending timer the runtime reports "all goroutines are asleep - deadlock!" and exits 2 before the parent's deadline, which is what made the concurrency test flaky. The sleep keeps a timer pending until the parent kills the child, and the bound ends an orphan whose parent died.
+		time.Sleep(time.Minute)
+		os.Exit(1)
 	case "close-ready-no-msg":
 		if raw := os.Getenv("NSGO_HANDOFF_READY_FD"); raw != "" {
 			if fd, err := strconv.Atoi(raw); err == nil {
