@@ -180,7 +180,7 @@ func (c *Client) readLoop(conn net.Conn, br *bufio.Reader) {
 				c.closeWith(CloseProtocolError, "")
 				return
 			}
-			if uint64(len(fragBuf)+len(payload)) > c.maxMessage {
+			if uint64(len(fragBuf))+uint64(len(payload)) > c.maxMessage {
 				cause = ErrMessageTooLarge
 				code, reason = CloseMessageTooBig, ""
 				c.closeWith(CloseMessageTooBig, "")

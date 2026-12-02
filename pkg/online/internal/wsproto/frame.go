@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -32,6 +33,8 @@ const (
 	MaxMessageSize = 4 << 20 // 4 MiB safety cap
 	// EagerAlloc is the largest payload ReadFrameLimit allocates before its bytes arrive. A larger payload grows with the bytes actually received, so a peer that announces a 4 MiB frame and then trickles it (a slow-loris attack) holds memory only for what it has sent (#546).
 	EagerAlloc = 64 << 10
+	// maxFrameHeaderLen is the maximum RFC 6455 frame header length in bytes (2 base + 8 extended length + 4 masking key).
+	maxFrameHeaderLen = 14
 )
 
 var (
@@ -84,10 +87,10 @@ func WriteFrameLimit(w io.Writer, opcode byte, masked bool, payload []byte, limi
 
 // WriteFrameLimitRSV writes one unfragmented frame with the given RSV bits whose payload is at most limit bytes. Clients mask, servers do not (RFC 6455 §5.3).
 func WriteFrameLimitRSV(w io.Writer, rsv byte, opcode byte, masked bool, payload []byte, limit uint64) error {
-	if uint64(len(payload)) > limit {
+	if uint64(len(payload)) > limit || len(payload) > math.MaxInt-maxFrameHeaderLen {
 		return ErrPayloadTooLarge
 	}
-	var header [14]byte
+	var header [maxFrameHeaderLen]byte
 	header[0] = 0x80 | (rsv & (RSV1 | RSV2 | RSV3)) | (opcode & 0x0F) // FIN=1
 
 	var maskBit byte
@@ -117,13 +120,30 @@ func WriteFrameLimitRSV(w io.Writer, rsv byte, opcode byte, masked bool, payload
 		}
 		copy(header[n:n+4], maskKey[:])
 		n += 4
-		buf := make([]byte, n+plen)
-		copy(buf[:n], header[:n])
-		for i := range plen {
-			buf[n+i] = payload[i] ^ maskKey[i&3]
+		if plen <= EagerAlloc {
+			buf := make([]byte, n+plen)
+			copy(buf[:n], header[:n])
+			for i := range plen {
+				buf[n+i] = payload[i] ^ maskKey[i&3]
+			}
+			_, err := w.Write(buf)
+			return err
 		}
-		_, err := w.Write(buf)
-		return err
+		if _, err := w.Write(header[:n]); err != nil {
+			return err
+		}
+		chunk := make([]byte, EagerAlloc)
+		for off := 0; off < plen; off += len(chunk) {
+			end := min(off+len(chunk), plen)
+			chunkLen := end - off
+			for i := range chunkLen {
+				chunk[i] = payload[off+i] ^ maskKey[(off+i)&3]
+			}
+			if _, err := w.Write(chunk[:chunkLen]); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	if _, err := w.Write(header[:n]); err != nil {
