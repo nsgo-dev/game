@@ -94,6 +94,7 @@
 | `game/pkg/assets/remote` | 实验性 | [assets](assets.md) |
 | `game/pkg/battle` | 实验性 | [battle](battle.md) |
 | `game/pkg/bullets` | 实验性 | [bullets](bullets.md) |
+| `game/pkg/camera` | 实验性 | [scene3d](scene3d.md) |
 | `game/pkg/cards` | 实验性 | [cards](cards.md) |
 | `game/pkg/cards/deck` | 实验性 | [cards](cards.md) |
 | `game/pkg/cues` | 实验性 | [cues](cues.md) |

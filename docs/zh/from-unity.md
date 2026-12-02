@@ -14,6 +14,7 @@
 | `SceneManager.LoadScene`、叠加加载 | `scene.Manager.Switch`、`Push` 与 `Pop` | [scene](scene.md) |
 | 带组件的 GameObject、`MonoBehaviour` | `entities.World` 的实体、组件与系统 | [实体](entities.md) |
 | `Transform` 层级 | `scene3d.Node` 树 | [scene3d](scene3d.md) |
+| Cinemachine 虚拟相机、Brain、Confiner、Impulse | `camera.Director`、`camera.VirtualCamera`、`Confiner3D`、`ImpulseSource`、`vcam` / `vcam_trigger` | [scene3d](scene3d.md#虚拟相机与-director)、[tilemap](tilemap.md#虚拟相机cameradirector) |
 | 预制体、`Instantiate`、`Destroy` | `entities.Prefab`、`World.Spawn`、`World.Destroy` | [实体](entities.md) |
 | `Resources.Load`、Addressables | 图像和声音用 `"asset:"` URI，基于嵌入文件系统的 `assets.Manager` 资源组 | [assets](assets.md) |
 | C# 事件、`UnityEvent` | `flow.Bus`；界面状态用 `core.Signal` | [flow](flow.md) |
@@ -106,6 +107,6 @@ Build Settings 和 Player Settings 变成项目根目录下的 `nsgo.yaml`：产
 
 ## 包映射
 
-NSGo 的 `gameui` 与 `*.screen.yaml` 对应 uGUI 和 UI Toolkit。触控布局使用 `input.TouchControls`，ScriptableObject 使用 `resources` 与 `datatable`，Timeline 使用 `cutscene`，Cinemachine 风格摄像机使用 `scene3d` 与 `tilemap`，本地化使用 `l10n`（通过 YAML 字符串表、ICU `plural`/`select` 分支以及 `{@key}` 键引用替代 Unity Localization 的 Smart Strings），NavMesh 与地形使用 `navbake3d` 和 `world3d`，样条使用 `math3d` 与 `tween` 路径，性能分析与帧调试使用 `gamedebug`、`render3d.FrameCapture`/`render3d.Resources()`（对应 Unity 的 Frame Debugger 与显存分析器），以及编辑器 Profiler 的**帧调试**标签和 `game_frame_capture` MCP 工具。
+NSGo 的 `gameui` 与 `*.screen.yaml` 对应 uGUI 和 UI Toolkit。触控布局使用 `input.TouchControls`，ScriptableObject 使用 `resources` 与 `datatable`，Timeline 使用 `cutscene`，Cinemachine 风格摄像机使用 `camera`（`Director`、`VirtualCamera`、`Confiner3D`、`ImpulseSource`）配合 `scene3d` / `tilemap` 与场景中的 `vcam` / `vcam_trigger` 组件，本地化使用 `l10n`（通过 YAML 字符串表、ICU `plural`/`select` 分支以及 `{@key}` 键引用替代 Unity Localization 的 Smart Strings），NavMesh 与地形使用 `navbake3d` 和 `world3d`，样条使用 `math3d` 与 `tween` 路径，性能分析与帧调试使用 `gamedebug`、`render3d.FrameCapture`/`render3d.Resources()`（对应 Unity 的 Frame Debugger 与显存分析器），以及编辑器 Profiler 的**帧调试**标签和 `game_frame_capture` MCP 工具。
 
 使用 `nsgotest`、`replay`、`playtest` 与 `gametest` 实现 Unity Test Framework 风格的测试、Golden 图像、回放和确定性无头运行。资源组、DLC 与本地化目录覆盖 Addressables 和远程内容。`liveops`、`cloudsave`、`leaderboard-selfhost` 与 `accounts` 覆盖常见 Unity Gaming Services 需求。自定义材质与粒子文件覆盖 Shader Graph 和 VFX Graph，`entities`、`determinism` 与 `gc-and-allocations` 覆盖 Jobs 与 Burst 风格的数据导向工作负载。

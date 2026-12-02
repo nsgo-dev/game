@@ -158,3 +158,44 @@ A 3D scene object may name a relative `.terrain.yaml` or `.terrain.yml` file wit
 ## Scene-authored 3D objects
 
 Scene objects can carry `decal`, `particles3d`, `label3d`, `sprite3d` and `path3d` records. Validation checks project-relative asset paths, finite non-negative sizes and ranges, positive sprite frame grids, supported billboard modes and at least two finite path points. Paths use explicit points with in/out handles and tilt, while labels and sprites keep their texture/font paths and billboard settings in text for deterministic tooling. Runtime construction and rendering remain follow-up work.
+
+## Virtual cameras and Director
+
+`game/camera` adds Cinemachine-style virtual cameras (`*camera.VirtualCamera`) coordinated by a `camera.Director` that writes one final pose per step into `*scene3d.Camera`:
+
+- **Priority arbitration & Solo**: register cameras with `dir.Add(vcam, priority)` and change priorities dynamically with `SetPriority`, `SetEnabled`, or `Solo(vcam)` (`Active()` reports the current winner; `NextActive` picks the next-highest fallback). Ties break deterministically by `Add` order.
+- **Interruptible blends**: configure `Director.DefaultBlend` and per-pair overrides via `SetBlendOverride` / `SetBlendOverrideByName` using `BlendCut`, `BlendLinear`, `BlendSmooth`, `BlendEaseIn`, `BlendEaseOut`, `BlendEaseInOut`, any `resource.Interp`, or a `*resource.Curve`. Interrupting a transition mid-blend immediately starts a new blend from the camera's current blended pose with zero jump.
+- **3D virtual camera kinds**: wrap `scene3d` controllers (`NewOrbit3D`, `NewFPS3D`, `NewThirdPerson3D`), fixed/look-at mounts (`NewFixed3D`, `NewLookAt3D`), spline dollies (`NewDolly3D` over `math3d.Curve3D` or `camera.NewPath3D` with tangent/look-at/fixed orientation and optional target tracking), multi-target framing (`NewGroup3D` using `GroupFrameDistance`, `GroupFrameFOV`, or `GroupFrameBoth` with per-target weights and radii), or custom functions (`NewFunc3D`).
+- **3D confiners**: clamp or smooth-damped-clamp the camera inside a `Confiner3D` built from an axis-aligned box (`NewBoxConfiner3D`), oriented box (`NewOrientedBoxConfiner3D`), or convex plane/point hull (`NewConvexConfiner3D` / `NewConvexHullConfiner3D`).
+- **Post-blend impulses & reduced motion**: trigger additive, deterministically seeded noise hits with `dir.Impulse(source, strength)` (optionally attenuated by distance via `ImpulseSource.HasPosition` and `MaxDistance`). Impulses apply after blending and scale automatically via `Director.Assist` (`a11y.Assist`), `Director.Scope` (`core.Scope.Env().ReduceMotion()`), or `Director.ReduceMotion` / `ReducedMotionImpulseScale`.
+- **Scene components & cutscenes**: author `"vcam"` and `"vcam_trigger"` components in `.scene.yaml` (`BuiltScene.BuildVCamDirector`), and attach `cutscene.TimelineTarget.Director` so cutscene timelines hand back control seamlessly.
+
+```go
+cam3d := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 3, Z: 8}, math3d.DegToRad(55), 16.0/9.0, 0.1, 200)
+dir3d := camera.NewDirector3D(cam3d)
+dir3d.DefaultBlend = camera.BlendDef{Duration: 400 * time.Millisecond, Style: camera.BlendEaseInOut}
+dir3d.Confiner3D = camera.NewBoxConfiner3D(math3d.AABB{
+	Min: math3d.Vec3{X: -12, Y: 1, Z: -12},
+	Max: math3d.Vec3{X: 12, Y: 12, Z: 12},
+})
+
+heroOrbit := scene3d.NewOrbitController(math3d.Vec3{X: -2, Y: 1, Z: 1.5}, 5.5)
+vOrbit := camera.NewOrbit3D("orbit", heroOrbit)
+vArena := camera.NewGroup3D("arena_group",
+	camera.GroupTarget3D{Pos: math3d.Vec3{X: -2, Y: 1, Z: 1.5}, Weight: 1, Radius: 1},
+	camera.GroupTarget3D{Pos: math3d.Vec3{X: 3, Y: 1, Z: -2}, Weight: 1, Radius: 1},
+)
+dir3d.Add(vOrbit, 10)
+dir3d.Add(vArena, 5)
+dir3d.Snap()
+
+// Switch to arena framing and add a decaying impact shake:
+dir3d.SetPriority(vArena, 20)
+hitSrc := &camera.ImpulseSource{Profile: camera.DefaultImpulseProfile(), Seed: 7}
+dir3d.Impulse(hitSrc, 0.6)
+dir3d.Step(16 * time.Millisecond)
+```
+
+![3D Orbit camera before switching to arena Group framing](../screenshots/virtual-cameras/action3d-before.png)
+
+![3D Director blended to arena Group camera inside Confiner3D](../screenshots/virtual-cameras/action3d-after.png)

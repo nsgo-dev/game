@@ -158,3 +158,44 @@ decalRenderer.DrawWithCamera(pass, camBuf.BindGroup())
 ## 场景中的 3D 对象
 
 场景对象可包含 `decal`、`particles3d`、`label3d`、`sprite3d` 与 `path3d` 记录。校验会检查项目相对资源路径、有限且非负的尺寸与范围、正数精灵帧网格、支持的广告牌模式以及至少两个有限的路径点。路径使用带进出控制柄和倾斜的显式点，标签与精灵在文本中保存纹理/字体路径及广告牌设置，便于确定性工具处理。运行时构建和渲染仍留待后续实现。
+
+## 虚拟相机与 Director
+
+`game/camera` 提供类似 Cinemachine 的虚拟相机（`*camera.VirtualCamera`），由 `camera.Director` 统一调度并在每步将最终位姿写入 `*scene3d.Camera`：
+
+- **优先级仲裁与 Solo**：用 `dir.Add(vcam, priority)` 注册虚拟相机，并用 `SetPriority`、`SetEnabled` 或 `Solo(vcam)` 动态切换优先级（`Active()` 返回当前胜出者，`NextActive` 返回下一顺位后备相机）；优先级相同时按 `Add` 顺序确定性裁决。
+- **可中断过渡**：通过 `Director.DefaultBlend` 及 `SetBlendOverride` / `SetBlendOverrideByName` 配置 `BlendCut`、`BlendLinear`、`BlendSmooth`、`BlendEaseIn`、`BlendEaseOut`、`BlendEaseInOut`、任意 `resource.Interp` 或 `*resource.Curve`。在过渡中途被打断时，新过渡会直接从当前已混合的位姿平滑衔接，不会产生跳变。
+- **3D 虚拟相机类型**：可包装 `scene3d` 控制器（`NewOrbit3D`、`NewFPS3D`、`NewThirdPerson3D`）、固定或朝向机位（`NewFixed3D`、`NewLookAt3D`）、样条轨道机位（`NewDolly3D`，支持 `math3d.Curve3D` 与 `camera.NewPath3D`，可选切线/朝向/固定姿态及目标跟随）、多目标取景（`NewGroup3D`，支持 `GroupFrameDistance`、`GroupFrameFOV`、`GroupFrameBoth` 及各自权重与半径）以及自定义回调（`NewFunc3D`）。
+- **3D 边界约束（Confiner3D）**：使用轴对齐包围盒（`NewBoxConfiner3D`）、有向包围盒（`NewOrientedBoxConfiner3D`）或凸平面/凸包（`NewConvexConfiner3D` / `NewConvexHullConfiner3D`）对相机位置做钳位或平滑阻尼约束。
+- **混合后脉冲震动与减弱动态效**：调用 `dir.Impulse(source, strength)` 触发可叠加的确定性噪声脉冲（可通过 `ImpulseSource.HasPosition` 与 `MaxDistance` 做距离衰减）。脉冲在相机混合之后叠加，并随 `Director.Assist`（`a11y.Assist`）、`Director.Scope`（`core.Scope.Env().ReduceMotion()`）或 `Director.ReduceMotion` / `ReducedMotionImpulseScale` 自动缩放。
+- **场景组件与过场衔接**：在 `.scene.yaml` 中编写 `"vcam"` 与 `"vcam_trigger"` 组件并通过 `BuiltScene.BuildVCamDirector` 构建，也可接入 `cutscene.TimelineTarget.Director` 与过场时间轴无缝交接控制权。
+
+```go
+cam3d := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 3, Z: 8}, math3d.DegToRad(55), 16.0/9.0, 0.1, 200)
+dir3d := camera.NewDirector3D(cam3d)
+dir3d.DefaultBlend = camera.BlendDef{Duration: 400 * time.Millisecond, Style: camera.BlendEaseInOut}
+dir3d.Confiner3D = camera.NewBoxConfiner3D(math3d.AABB{
+	Min: math3d.Vec3{X: -12, Y: 1, Z: -12},
+	Max: math3d.Vec3{X: 12, Y: 12, Z: 12},
+})
+
+heroOrbit := scene3d.NewOrbitController(math3d.Vec3{X: -2, Y: 1, Z: 1.5}, 5.5)
+vOrbit := camera.NewOrbit3D("orbit", heroOrbit)
+vArena := camera.NewGroup3D("arena_group",
+	camera.GroupTarget3D{Pos: math3d.Vec3{X: -2, Y: 1, Z: 1.5}, Weight: 1, Radius: 1},
+	camera.GroupTarget3D{Pos: math3d.Vec3{X: 3, Y: 1, Z: -2}, Weight: 1, Radius: 1},
+)
+dir3d.Add(vOrbit, 10)
+dir3d.Add(vArena, 5)
+dir3d.Snap()
+
+// Switch to arena framing and add a decaying impact shake:
+dir3d.SetPriority(vArena, 20)
+hitSrc := &camera.ImpulseSource{Profile: camera.DefaultImpulseProfile(), Seed: 7}
+dir3d.Impulse(hitSrc, 0.6)
+dir3d.Step(16 * time.Millisecond)
+```
+
+![切换为竞技场群组取景前的 3D Orbit 相机画面](../screenshots/virtual-cameras/action3d-before.png)
+
+![在 Confiner3D 约束下混合到竞技场 Group 相机的 3D Director 画面](../screenshots/virtual-cameras/action3d-after.png)

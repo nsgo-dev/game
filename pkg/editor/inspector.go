@@ -400,6 +400,9 @@ var builtinEditorComponents = func() *sceneformat.ComponentRegistry {
 	if err := sceneformat.RegisterInputBehaviorComponents(reg); err != nil {
 		panic(err)
 	}
+	if err := sceneformat.RegisterVCamComponents(reg); err != nil {
+		panic(err)
+	}
 	return reg
 }()
 

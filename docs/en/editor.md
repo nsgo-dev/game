@@ -521,6 +521,17 @@ In the editor, `Editor.SetComponentRegistry(reg)` checks the open scene's compon
 - **Automatic build and stepping**: `sceneformat.Build` constructs a local-space `*tween.BezierPath` for every `path2d` object in `BuiltScene.Paths2D[id]` (also accessible directly with `ExtractPath2D` or world-transformed via `ExtractPath2DWorld`) and creates a `*BuiltPathFollower` in `BuiltScene.PathFollowers` (`BuiltScene.PathFollower(id)`) for every child carrying `path_follow2d` whose parent carries `path2d`. Children start positioned at `startProgress` immediately on `Build`.
 - **Deterministic updates**: `BuiltScene.Update(dt)` advances each follower along its parent path's arc length, writes the child's local `X`, `Y` (and `Rotation` when `rotates` is `true`), calls `BuiltObject.Sync()` so sprites, emitters, skeletons, and nested descendants follow, and syncs attached 2D physics bodies when `BuiltScene.Physics` is set. A non-looping follower (`loop: false`) stops at the end and emits `path_follow2d.completed` once through `BuiltScene.Signals` (or `ScreenSignals`).
 
+### Built-in virtual camera components (#1634)
+
+`sceneformat` ships two versioned built-in camera components (`VCamComponentVersion = 1`), registered together with `RegisterVCamComponents(reg)` or `VCamComponentRegistry()` (and available automatically in the editor's inspector and `scene.v1.json`–`scene.v4.json`):
+
+| Component | Key fields, events and handlers |
+| --- | --- |
+| `vcam` | `version` (`1`), `dimension` (`""\|2d\|3d`), `kind` (`fixed\|orbit\|fps\|third_person\|follow2d\|look_at\|dolly\|group`), `priority` (`0`), `enabled` (`true`), `target`, `targets` (`["id", "id:weight"]`), `path`, `fov`, `orthoHeight`, `zoom`, `distance`, `height`, `yaw`, `pitch`, `offsetX`/`Y`/`Z`, `lookAhead`, `damping`, `deadZoneLeft`/`Right`/`Top`/`Bottom`, `padding`, `minDistance`/`maxDistance`, `minZoom`/`maxZoom`, `groupMode`, `minFov`/`maxFov`, `dollySpeed`, `dollyLoop`, `dollyOrient`, `confiner`, `confinerSmoothing`, `blendDuration`, `blendCurve`; events `activated`, `deactivated`; handlers `enable`, `disable`, `solo` |
+| `vcam_trigger` | `version` (`1`), `vcam` (target vcam object ID), `priority` (`100`), `boost` (`0`), `tag` (optional required body tag/group/ID), `enabled` (`true`); events `entered`, `exited` |
+
+- **Director assembly (`BuildVCamDirector`)**: call `BuiltScene.BuildVCamDirector(viewWidth, viewHeight, opts)` (or `sceneformat.BuildVCamDirector(opts)`) to instantiate a `*sceneformat.VCamSystem` wrapping a live `*camera.Director`, subscribe `vcam_trigger` zones to 2D `PhysicsTriggerEvent` occupancy (or manual `NotifyEnter`/`NotifyExit` calls for 3D trigger volumes), and step all virtual cameras and blends deterministically via `VCamSystem.Step(dt)`.
+
 ### Connections (#490)
 
 A scene file connects an event one object emits to a handler of another object, so a button opens a door with no Go code that names either of them:

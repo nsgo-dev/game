@@ -521,6 +521,17 @@ scenes/room.scene.yaml:11:13: sceneformat: object "hero" component "body" field 
 - **自动构建与步进**：`sceneformat.Build` 为每个带 `path2d` 的对象在 `BuiltScene.Paths2D[id]` 中构建局部空间 `*tween.BezierPath`（也可通过 `ExtractPath2D` 直接提取或用 `ExtractPath2DWorld` 转换到世界空间），并为每个父对象带有 `path2d` 且自身带有 `path_follow2d` 的子对象在 `BuiltScene.PathFollowers`（`BuiltScene.PathFollower(id)`）中创建 `*BuiltPathFollower`。子对象在 `Build` 完成时即已位于 `startProgress` 对应的初始位姿。
 - **确定性更新**：`BuiltScene.Update(dt)` 按弧长推进每个跟随器，更新子对象的局部 `X`、`Y`（以及 `rotates` 为 `true` 时的 `Rotation`），调用 `BuiltObject.Sync()` 同步精灵、粒子发射器、骨骼与后代节点，并在设置了 `BuiltScene.Physics` 时同步附着的 2D 物理刚体。非循环跟随器（`loop: false`）在到达终点时停止，并通过 `BuiltScene.Signals`（或 `ScreenSignals`）触发一次 `path_follow2d.completed` 事件。
 
+### 内置虚拟相机组件（#1634）
+
+`sceneformat` 内置两个带版本号的虚拟相机组件（`VCamComponentVersion = 1`），可通过 `RegisterVCamComponents(reg)` 或 `VCamComponentRegistry()` 一起注册（在编辑器检查器与 `scene.v1.json`–`scene.v4.json` 中默认自动可用）：
+
+| 组件 | 主要字段、事件与处理函数 |
+| --- | --- |
+| `vcam` | `version`（`1`）、`dimension`（`""\|2d\|3d`）、`kind`（`fixed\|orbit\|fps\|third_person\|follow2d\|look_at\|dolly\|group`）、`priority`（`0`）、`enabled`（`true`）、`target`、`targets`（`["id", "id:weight"]`）、`path`、`fov`、`orthoHeight`、`zoom`、`distance`、`height`、`yaw`、`pitch`、`offsetX`/`Y`/`Z`、`lookAhead`、`damping`、`deadZoneLeft`/`Right`/`Top`/`Bottom`、`padding`、`minDistance`/`maxDistance`、`minZoom`/`maxZoom`、`groupMode`、`minFov`/`maxFov`、`dollySpeed`、`dollyLoop`、`dollyOrient`、`confiner`、`confinerSmoothing`、`blendDuration`、`blendCurve`；事件 `activated`、`deactivated`；处理函数 `enable`、`disable`、`solo` |
+| `vcam_trigger` | `version`（`1`）、`vcam`（目标虚拟相机对象 ID）、`priority`（`100`）、`boost`（`0`）、`tag`（可选刚体标签/组名/对象 ID 过滤）、`enabled`（`true`）；事件 `entered`、`exited` |
+
+- **Director 装配（`BuildVCamDirector`）**：调用 `BuiltScene.BuildVCamDirector(viewWidth, viewHeight, opts)`（或 `sceneformat.BuildVCamDirector(opts)`）即可生成包装了实时 `*camera.Director` 的 `*sceneformat.VCamSystem`，自动将 `vcam_trigger` 区域挂接到 2D `PhysicsTriggerEvent` 占位状态（3D 触发区可通过 `NotifyEnter`/`NotifyExit` 驱动），并在每步通过 `VCamSystem.Step(dt)` 确定性推进虚拟相机与混合过渡。
+
 ### 连接（#490）
 
 场景文件可以把一个对象发出的事件连接到另一个对象的处理函数，于是按钮能打开门，而不需要任何点名这两个对象的 Go 代码：

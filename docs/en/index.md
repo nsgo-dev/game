@@ -130,6 +130,7 @@ The loop, input actions, sound, assets and scene switching are shared by both 2D
 | `gameplugin/manifest` | `github.com/nsgo-dev/game/pkg/gameplugin/manifest` | [Plugins](plugins.md) | Strict parser, validator and deterministic YAML encoder for Go plugin `plugin.yaml` manifests |
 | `math3d` | `github.com/nsgo-dev/game/pkg/math3d` | [math3d](math3d.md) | 3D vectors, matrices, quaternions, transforms, bounds, rays, frustums and conventions |
 | `scene3d` | `github.com/nsgo-dev/game/pkg/scene3d` | [scene3d](scene3d.md) | 3D node tree, sockets/attachments, dynamic fat-AABB/SAH BVH, Orbit/FPS/ThirdPerson cameras and picking |
+| `camera` | `github.com/nsgo-dev/game/pkg/camera` | [scene3d](scene3d.md#virtual-cameras-and-director) | 2D & 3D virtual cameras with priority arbitration, interrupted blends (curves and per-pair overrides), dolly paths, group framing, 3D confiners and reduced-motion-scaled impulses |
 | `anim3d` | `github.com/nsgo-dev/game/pkg/anim3d` | [anim3d](anim3d.md) | 3D pose state machines, 1D/2D blend spaces, bone-masked/additive layers, clip events, IK and root motion |
 | `world3d` | `github.com/nsgo-dev/game/pkg/world3d` | [world3d](world3d.md) | Heightmap terrain, 3D `GridMap`, scattered foliage and floating-origin chunk streaming |
 | `pathfind3d` | `github.com/nsgo-dev/game/pkg/pathfind3d` | [pathfind3d](pathfind3d.md) | Multi-level 3D `NavMesh` with areas, off-mesh links and reusable queries, `NavAgent` groups, and tiled meshes with dynamic obstacles that stream with `world3d` chunks |

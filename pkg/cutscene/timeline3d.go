@@ -964,6 +964,10 @@ func (p *TimelinePlayer) evalCamera3D(at time.Duration) scene3d.Camera {
 		gameplayCam := p.initCam3D
 		if p.target.Scene3D != nil && p.target.Scene3D.GameplayCamera != nil {
 			gameplayCam = p.target.Scene3D.GameplayCamera()
+		} else if p.target.Director != nil {
+			if next := p.target.Director.NextActive(p.dirVCam); next != nil {
+				gameplayCam = next.Pose3D()
+			}
 		}
 		cam = cam.Lerp(&gameplayCam, alpha)
 	}

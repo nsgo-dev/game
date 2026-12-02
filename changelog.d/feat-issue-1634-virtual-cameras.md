@@ -1,0 +1,5 @@
+### Added
+
+- `game/pkg/camera`: added Cinemachine-style virtual cameras (`VirtualCamera`) and `Director` for 2D and 3D scenes with priority arbitration (`Add`, `SetPriority`, `Solo`, `Active`, `NextActive`), interruptible blends (`BlendDef` with cut/linear/smooth/ease curves, `resource.Interp`, `*resource.Curve`, and per-pair overrides), 3D/2D dollies (`Path3D`, `math3d.Curve3D`, `tween.BezierPath`), weighted group framing (`NewGroup3D`, `NewGroup2D`), `Confiner3D` (AABB, oriented box, convex hull), and post-blend additive `Impulse` shake scaled by reduced-motion accessibility settings (#1634).
+- `game/pkg/sceneformat`: added built-in `vcam` and `vcam_trigger` components (`VCamComponentVersion = 1`) and `BuiltScene.BuildVCamDirector` / `BuildVCamDirector` to wire scene-authored virtual cameras and tagged trigger zones into `camera.Director` (#1634).
+- `game/pkg/cutscene`: integrated `TimelineTarget.Director` and `TimelinePlayer.VirtualCamera()` so 2D and 3D cutscene timelines participate in `camera.Director` priority and blend handoffs (#1634).

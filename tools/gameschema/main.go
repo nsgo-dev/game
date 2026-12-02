@@ -673,6 +673,8 @@ func generate(root string) ([]schemaFile, error) {
 						{"TurretComponent", sceneformat.TurretComponent()},
 						{"LineOfSightComponent", sceneformat.LineOfSightComponent()},
 						{"PathAgentComponent", sceneformat.PathAgentComponent()},
+						{"VCamComponent", sceneformat.VCamComponent()},
+						{"VCamTriggerComponent", sceneformat.VCamTriggerComponent()},
 					} {
 						s.Definitions[bt.defName] = sceneformat.ComponentTypeSchema(bt.ct)
 						comps.Properties = append(comps.Properties, jsonschema.Property{

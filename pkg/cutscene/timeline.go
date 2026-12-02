@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/camera"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -56,6 +57,10 @@ type TimelineTarget struct {
 	OnMusicStop func(clip Clip, fadeOut time.Duration)
 	// OnDone is called once when the cutscene finishes, is skipped or is stopped.
 	OnDone func(Result)
+	// Director, when non-nil, automatically receives a cutscene VirtualCamera while the timeline plays and disables it on finish, skip, stop, or reset so the Director blends back to gameplay.
+	Director *camera.Director
+	// CutscenePriority is the priority assigned to the timeline's VirtualCamera on Director (defaults to 1000 when 0).
+	CutscenePriority int
 }
 
 type vec2 struct {
@@ -134,6 +139,7 @@ type TimelinePlayer struct {
 	aspect3D       float32
 	near3D         float32
 	far3D          float32
+	dirVCam        *camera.VirtualCamera
 }
 
 // NewTimelinePlayer validates c as a timeline cutscene, resolves its scene objects against target.Scene, target.Scene3D or target.Doc (when provided), snapshots initial poses and returns a player positioned at time 0.
@@ -238,7 +244,49 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 			p.camTracks = append(p.camTracks, tr)
 		}
 	}
+	if target.Director != nil {
+		pri := target.CutscenePriority
+		if pri == 0 {
+			pri = 1000
+		}
+		vc := p.VirtualCamera()
+		vc.SetEnabled(false)
+		target.Director.Add(vc, pri)
+	}
 	return p, nil
+}
+
+// VirtualCamera returns a camera.VirtualCamera that reflects this timeline player's current 2D or 3D camera pose.
+// When TimelineTarget.Director is set, the VirtualCamera is registered automatically at CutscenePriority, enabled on Play, and disabled on Reset/Finish/Skip/Stop.
+func (p *TimelinePlayer) VirtualCamera() *camera.VirtualCamera {
+	if p == nil {
+		return nil
+	}
+	if p.dirVCam != nil {
+		return p.dirVCam
+	}
+	name := "cutscene"
+	if p.c.Scene != "" {
+		name = "cutscene:" + p.c.Scene
+	}
+	if p.mode3D {
+		p.dirVCam = camera.NewFunc3D(name, func(time.Duration) scene3d.Camera {
+			cam, ok := p.Camera3D()
+			if ok {
+				return cam
+			}
+			return p.initCam3D
+		})
+	} else {
+		p.dirVCam = camera.NewFunc2D(name, func(time.Duration) camera.Pose2D {
+			x, y, z, _ := p.CameraState()
+			if z <= 0 {
+				z = 1
+			}
+			return camera.Pose2D{X: x, Y: y, Zoom: z}
+		})
+	}
+	return p.dirVCam
 }
 
 // Cutscene returns the cutscene definition p plays.
@@ -283,6 +331,12 @@ func (p *TimelinePlayer) Play() {
 	}
 	p.playing = true
 	p.started = true
+	if p.dirVCam != nil && p.target.Director != nil {
+		if p.c.BlendOut > 0 {
+			p.target.Director.SetBlendOverride(p.dirVCam, nil, camera.BlendDef{Style: camera.BlendCut})
+		}
+		p.dirVCam.SetEnabled(true)
+	}
 	p.applyPose(p.elapsed, true)
 	p.notifyHook()
 }
@@ -306,6 +360,9 @@ func (p *TimelinePlayer) Reset() {
 	p.steppedOnce = false
 	p.elapsed = 0
 	p.skippable = p.c.Skippable && p.c.SkipAfter <= 0
+	if p.dirVCam != nil && p.target.Director != nil {
+		p.dirVCam.SetEnabled(false)
+	}
 	for ti := range p.fired {
 		clear(p.fired[ti])
 	}
@@ -425,6 +482,12 @@ func (p *TimelinePlayer) finish(reason Reason, notify bool) {
 	p.playing = false
 	p.started = false
 	p.done = true
+	if p.dirVCam != nil && p.target.Director != nil {
+		if p.c.BlendOut <= 0 || reason == Stopped {
+			p.target.Director.SetBlendOverride(p.dirVCam, nil, p.target.Director.DefaultBlend)
+		}
+		p.dirVCam.SetEnabled(false)
+	}
 	p.stopAllMusic(0)
 	if p.dialogue.Active {
 		p.dialogue = DialogueLine{}

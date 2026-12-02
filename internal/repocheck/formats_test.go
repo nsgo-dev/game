@@ -298,6 +298,7 @@ var formatVersions = map[string]string{
 	"sceneformat.PhysicsComponentVersion":           "sceneformat",
 	"sceneformat.Polygon2DComponentVersion":         "sceneformat",
 	"sceneformat.SkeletalComponentVersion":          "sceneformat",
+	"sceneformat.VCamComponentVersion":              "sceneformat",
 	"skeletal.FormatVersion":                        "skeletal",
 	"statedump.FormatVersion":                       "statedump",
 	"stats.CurrentVersion":                          "stats",

@@ -428,3 +428,37 @@ stream.Draw(d, cam)
 [tileshape](tileshape.md) 基于这两者：它的 `View` 同样是 `physics.TileGrid`，从瓦片形状推导斜坡，并把实心格子与非整格瓦片形状合并为 `Boxes`、`StaticShapes`、`Outline` 和光照遮挡体，在每次变化后只重建附近的部分。
 
 普通正交、投影和分块图层可以调用 `Tilemap.SetAtlasBatching(true)`，将同一图集纹理中兼容的图块收集为 `DrawAtlas` 批次。默认行为保留原有操作顺序。带色调和翻转的图块会在不兼容批次处刷新；动画图块则使用当前帧的源矩形参与批处理。
+
+## 虚拟相机（`camera.Director`）
+
+当 2D 游戏需要在 `CameraRig`、Boss 房固定机位、`tween.BezierPath` 轨道机位与多目标群组取景之间平滑切换时，可通过 `game/camera` 的 `NewDirector2D` 驱动 `*tilemap.Camera`：
+
+- **2D 虚拟相机类型**：自由组合 `camera.NewRig2D`（包装 `*tilemap.CameraRig`）、`camera.NewFixed2D`、`camera.NewDolly2D`（沿 `*tween.BezierPath` 匀速行进或跟随目标）、`camera.NewGroup2D`（按权重、边距与 `[MinZoom, MaxZoom]` 框选多个目标）以及 `camera.NewFunc2D`。
+- **边界与减弱动态效脉冲**：设置 `Director.Bounds2D`（或单机位 `Bounds2D`）将未震动前的 2D 位姿钳位在关卡 `Bounds` 内，并通过 `dir.Impulse(&camera.ImpulseSource{Profile: camera.DefaultImpulseProfile2D()}, strength)` 触发混合后可叠加震动（自动遵守 `a11y.Assist` 与 `core.Scope` 的减弱动态效设置）。
+- **场景集成**：在 `.scene.yaml` 中编写 `"vcam"` 与 `"vcam_trigger"` 组件并通过 `BuiltScene.BuildVCamDirector` 构建，即可在玩家进入触发区域时自动切换相机优先级。
+
+```go
+cam2d := &tilemap.Camera{Width: 640, Height: 360, Zoom: 1}
+dir2d := camera.NewDirector2D(cam2d)
+dir2d.DefaultBlend = camera.BlendDef{Duration: 350 * time.Millisecond, Style: camera.BlendEaseInOut}
+
+rig2d := &tilemap.CameraRig{Camera: &tilemap.Camera{Width: 640, Height: 360, Zoom: 1.6}}
+vFollow := camera.NewRig2D("follow", rig2d)
+vFollow.Rig2DPosFn = func() core.Point { return core.Point{X: 160, Y: 220} }
+
+vGroup2d := camera.NewGroup2D("arena",
+	camera.GroupTarget2D{Pos: core.Point{X: 160, Y: 220}, Weight: 1, Radius: 24},
+	camera.GroupTarget2D{Pos: core.Point{X: 620, Y: 180}, Weight: 1, Radius: 24},
+)
+dir2d.Add(vFollow, 10)
+dir2d.Add(vGroup2d, 5)
+dir2d.Snap()
+
+dir2d.SetPriority(vGroup2d, 20)
+dir2d.Step(16 * time.Millisecond)
+```
+
+![Director 混合前由 Rig2D 单目标跟随的 2D 画面](../screenshots/virtual-cameras/platformer2d-before.png)
+
+![Director 混合到 Group2D 同时框选主角与目标的 2D 画面](../screenshots/virtual-cameras/platformer2d-after.png)
+

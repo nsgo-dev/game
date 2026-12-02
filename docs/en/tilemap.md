@@ -428,3 +428,37 @@ The collision object group authored on each tile in Tiled's collision editor (`.
 [tileshape](tileshape.md) builds on both: its `View` is also a `physics.TileGrid`, derives slopes from tile shapes, merges solid cells and partial tile shapes into `Boxes`, `StaticShapes`, `Outline`, and light occluders, and rebuilds only around each change.
 
 Plain orthogonal, projected and chunked layers can opt into `Tilemap.SetAtlasBatching(true)` to collect compatible tiles from the same tileset image into `DrawAtlas` runs. The default keeps legacy operation ordering. Tinted and flipped tiles flush around incompatible runs; animated tiles batch using their current frame rectangles.
+
+## Virtual cameras (`camera.Director`)
+
+When a 2D game blends between a `CameraRig`, boss-room fixed shots, `tween.BezierPath` dollies, or multi-target group framing, drive `*tilemap.Camera` through `game/camera`'s `NewDirector2D`:
+
+- **Virtual cameras for 2D**: combine `camera.NewRig2D` (wrapping `*tilemap.CameraRig`), `camera.NewFixed2D`, `camera.NewDolly2D` (following a `*tween.BezierPath` at constant speed or closest to a tracked target), `camera.NewGroup2D` (weighted targets framed with padding and `[MinZoom, MaxZoom]`), and `camera.NewFunc2D`.
+- **Bounds & reduced-motion impulses**: set `Director.Bounds2D` (or per-camera `Bounds2D`) to clamp every unshaken 2D pose inside level `Bounds`, and trigger post-blend additive shake with `dir.Impulse(&camera.ImpulseSource{Profile: camera.DefaultImpulseProfile2D()}, strength)` (honoring `a11y.Assist` and `core.Scope` reduced-motion settings).
+- **Scene integration**: `.scene.yaml` `"vcam"` and `"vcam_trigger"` components wire directly into `BuiltScene.BuildVCamDirector` to switch camera priorities when the player enters trigger zones.
+
+```go
+cam2d := &tilemap.Camera{Width: 640, Height: 360, Zoom: 1}
+dir2d := camera.NewDirector2D(cam2d)
+dir2d.DefaultBlend = camera.BlendDef{Duration: 350 * time.Millisecond, Style: camera.BlendEaseInOut}
+
+rig2d := &tilemap.CameraRig{Camera: &tilemap.Camera{Width: 640, Height: 360, Zoom: 1.6}}
+vFollow := camera.NewRig2D("follow", rig2d)
+vFollow.Rig2DPosFn = func() core.Point { return core.Point{X: 160, Y: 220} }
+
+vGroup2d := camera.NewGroup2D("arena",
+	camera.GroupTarget2D{Pos: core.Point{X: 160, Y: 220}, Weight: 1, Radius: 24},
+	camera.GroupTarget2D{Pos: core.Point{X: 620, Y: 180}, Weight: 1, Radius: 24},
+)
+dir2d.Add(vFollow, 10)
+dir2d.Add(vGroup2d, 5)
+dir2d.Snap()
+
+dir2d.SetPriority(vGroup2d, 20)
+dir2d.Step(16 * time.Millisecond)
+```
+
+![2D Rig2D single-target follow before Director blend](../screenshots/virtual-cameras/platformer2d-before.png)
+
+![2D Director blended to Group2D framing hero and goal](../screenshots/virtual-cameras/platformer2d-after.png)
+

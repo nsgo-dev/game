@@ -1949,6 +1949,22 @@
                   "$ref": "#/definitions/PathAgentComponent"
                 }
               ]
+            },
+            "vcam": {
+              "description": "Virtual camera with priority, controller/rig settings, group framing, confiner, and blend override.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/VCamComponent"
+                }
+              ]
+            },
+            "vcam_trigger": {
+              "description": "Camera trigger zone that raises a target virtual camera's priority while a tagged body is inside.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/VCamTriggerComponent"
+                }
+              ]
             }
           },
           "additionalProperties": {}
@@ -3273,6 +3289,305 @@
         },
         "enabled": {
           "description": "When false, BuiltScene.Step pauses this controller.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "VCamComponent": {
+      "description": "Virtual camera with priority, controller/rig settings, group framing, confiner, and blend override.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "dimension": {
+          "description": "Optional explicit camera dimension: \"2d\", \"3d\", or \"\" (auto-detect from scene/kind).",
+          "type": "string",
+          "default": "",
+          "enum": [
+            "",
+            "2d",
+            "3d"
+          ]
+        },
+        "kind": {
+          "description": "Virtual camera mode: \"fixed\", \"orbit\", \"fps\", \"third_person\", \"follow2d\", \"look_at\", \"dolly\", or \"group\".",
+          "type": "string",
+          "default": "fixed",
+          "enum": [
+            "fixed",
+            "orbit",
+            "fps",
+            "third_person",
+            "follow2d",
+            "look_at",
+            "dolly",
+            "group"
+          ]
+        },
+        "priority": {
+          "description": "Base camera priority; highest-priority enabled vcam drives the Director.",
+          "type": "integer",
+          "default": 0
+        },
+        "enabled": {
+          "description": "Whether this virtual camera participates in priority arbitration.",
+          "type": "boolean",
+          "default": true
+        },
+        "target": {
+          "description": "Primary target object ID (for orbit, third_person, follow2d, look_at, or target-tracked dolly).",
+          "type": "string",
+          "default": ""
+        },
+        "targets": {
+          "description": "Target object IDs for group framing (each entry is \"id\" or \"id:weight\").",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "description": "Path object ID (Path3D or path2d) for dolly cameras.",
+          "type": "string",
+          "default": ""
+        },
+        "fov": {
+          "description": "Vertical field of view in degrees for 3D perspective cameras.",
+          "type": "number",
+          "default": 60,
+          "minimum": 1,
+          "maximum": 179
+        },
+        "orthoHeight": {
+          "description": "Orthographic vertical height in world units (when > 0, selects 3D orthographic projection).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "zoom": {
+          "description": "2D camera zoom factor.",
+          "type": "number",
+          "default": 1,
+          "minimum": 0.01
+        },
+        "distance": {
+          "description": "Trailing or orbit distance in world units (orbit, third_person, 3D group).",
+          "type": "number",
+          "default": 5,
+          "minimum": 0
+        },
+        "height": {
+          "description": "Elevation above target in world units (third_person).",
+          "type": "number",
+          "default": 2
+        },
+        "yaw": {
+          "description": "Initial yaw in degrees (orbit, fps, 3D group).",
+          "type": "number",
+          "default": 0
+        },
+        "pitch": {
+          "description": "Initial pitch in degrees (orbit, fps, 3D group).",
+          "type": "number",
+          "default": 0,
+          "minimum": -89,
+          "maximum": 89
+        },
+        "offsetX": {
+          "description": "Local target X offset.",
+          "type": "number",
+          "default": 0
+        },
+        "offsetY": {
+          "description": "Local target Y offset.",
+          "type": "number",
+          "default": 0
+        },
+        "offsetZ": {
+          "description": "Local target Z offset (3D).",
+          "type": "number",
+          "default": 0
+        },
+        "lookAhead": {
+          "description": "Forward look-ahead distance (third_person) or velocity lead multiplier (follow2d).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "damping": {
+          "description": "Exponential smoothing rate per second (0 snaps immediately).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "deadZoneLeft": {
+          "description": "2D follow2d left drag margin fraction in [0, 1].",
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "deadZoneRight": {
+          "description": "2D follow2d right drag margin fraction in [0, 1].",
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "deadZoneTop": {
+          "description": "2D follow2d top drag margin fraction in [0, 1].",
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "deadZoneBottom": {
+          "description": "2D follow2d bottom drag margin fraction in [0, 1].",
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1
+        },
+        "padding": {
+          "description": "Framing padding around group targets.",
+          "type": "number",
+          "default": 1,
+          "minimum": 0
+        },
+        "minDistance": {
+          "description": "Minimum orbit or 3D group framing distance.",
+          "type": "number",
+          "default": 2,
+          "minimum": 0.001
+        },
+        "maxDistance": {
+          "description": "Maximum orbit or 3D group framing distance (0 = unbounded).",
+          "type": "number",
+          "default": 40,
+          "minimum": 0
+        },
+        "minZoom": {
+          "description": "Minimum 2D group framing zoom.",
+          "type": "number",
+          "default": 0.25,
+          "minimum": 0.01
+        },
+        "maxZoom": {
+          "description": "Maximum 2D group framing zoom.",
+          "type": "number",
+          "default": 2,
+          "minimum": 0.01
+        },
+        "groupMode": {
+          "description": "3D group framing mode: \"distance\", \"fov\", or \"both\".",
+          "type": "string",
+          "default": "distance",
+          "enum": [
+            "distance",
+            "fov",
+            "both"
+          ]
+        },
+        "minFov": {
+          "description": "Minimum 3D group framing vertical FOV in degrees.",
+          "type": "number",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 179
+        },
+        "maxFov": {
+          "description": "Maximum 3D group framing vertical FOV in degrees.",
+          "type": "number",
+          "default": 100,
+          "minimum": 1,
+          "maximum": 179
+        },
+        "dollySpeed": {
+          "description": "Auto-travel speed along dolly path in world units/s (0 when target-tracked or manual).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "dollyLoop": {
+          "description": "Loops auto-travel dolly cameras.",
+          "type": "boolean",
+          "default": false
+        },
+        "dollyOrient": {
+          "description": "3D dolly orientation mode: \"tangent\", \"look_at\", or \"fixed\".",
+          "type": "string",
+          "default": "tangent",
+          "enum": [
+            "tangent",
+            "look_at",
+            "fixed"
+          ]
+        },
+        "confiner": {
+          "description": "Optional 3D box volume object ID confining this virtual camera's pose.",
+          "type": "string",
+          "default": ""
+        },
+        "confinerSmoothing": {
+          "description": "Exponential smoothing rate (1/s) applied by confiner (0 clamps immediately).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "blendDuration": {
+          "description": "Incoming blend duration override in seconds (< 0 uses Director default, 0 cuts).",
+          "type": "number",
+          "default": -1,
+          "minimum": -1
+        },
+        "blendCurve": {
+          "description": "Incoming blend curve name (\"cut\", \"linear\", \"smooth\", \"ease_in\", \"ease_out\", \"ease_in_out\", any resource.Interp, or a .curve.yaml path).",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false
+    },
+    "VCamTriggerComponent": {
+      "description": "Camera trigger zone that raises a target virtual camera's priority while a tagged body is inside.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1,
+          "maximum": 1
+        },
+        "vcam": {
+          "description": "Object ID of the virtual camera whose priority is raised while occupied.",
+          "type": "string",
+          "default": ""
+        },
+        "priority": {
+          "description": "Priority applied to vcam while a matching body is inside (when boost == 0).",
+          "type": "integer",
+          "default": 100
+        },
+        "boost": {
+          "description": "Additive priority delta added to vcam's base priority when non-zero.",
+          "type": "integer",
+          "default": 0
+        },
+        "tag": {
+          "description": "Required body tag, group name, or object ID (empty matches any body).",
+          "type": "string",
+          "default": ""
+        },
+        "enabled": {
+          "description": "Whether this camera trigger zone is active.",
           "type": "boolean",
           "default": true
         }
