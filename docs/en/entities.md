@@ -293,3 +293,11 @@ entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Positio
 	return true
 })
 ```
+
+## Network replication
+
+To replicate a `World` across a server and clients without hand-writing spawn and component glue, use `github.com/nsgo-dev/game/pkg/online/netplay/worldsync` (see [netplay](netplay.md#world-replication-worldsync)). Register the same `uint16` kind-to-`*entities.Prefab` map on both ends (or load `net/replication.yaml` with `netplay.ParseReplicationYAML` and `worldsync.PrefabsFromDocument`), register the components you want synced with `worldsync.Sync[T]`, spawn through `WorldReplicator.Spawn`, and poll on clients through `WorldMirror.Poll`:
+
+- Synced components use a binary `worldsync.LayoutCodec[T]` or a matching quantized `netplay.LayoutDocument` field codec when available, falling back to codecs registered on the world via `entities.RegisterCodec[T]`.
+- Components not registered with `worldsync.Sync[T]` (such as client-only visual effects or audio handles) stay local and are never overwritten by snapshots.
+- Destroying an entity on the server with `WorldReplicator.Despawn` or `world.Destroy` removes it from `ServerWorld` and destroys the mirrored entity on every client.

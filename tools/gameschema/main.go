@@ -31,6 +31,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
@@ -415,6 +416,13 @@ var formats = []format{
 		typ:     reflect.TypeFor[wire.Schema](),
 		pkg:     "online/netplay/wire",
 		version: wire.CurrentVersion,
+	},
+	{
+		url:     netplay.ReplicationSchemaURL,
+		title:   "NSGo game netplay world replication configuration (version 1)",
+		typ:     reflect.TypeFor[netplay.ReplicationDocument](),
+		pkg:     "online/netplay",
+		version: netplay.ReplicationConfigVersion,
 	},
 	{
 		url:          modding.SchemaURL,

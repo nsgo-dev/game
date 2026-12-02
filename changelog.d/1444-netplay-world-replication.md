@@ -1,0 +1,5 @@
+### Added
+
+- `game/pkg/online/netplay`: add the version 1 `net/replication.yaml` format (`ReplicationDocument`, `ParseReplicationYAML`, `EncodeReplicationYAML`, `PrefabTableHash`) with strict unknown-field refusal, deterministic sorting, located `*loaderr.Error` diagnostics, and published JSON Schema `https://nsgo.games/schemas/replication.v1.json` (#1444).
+- `game/pkg/online/netplay/worldsync`: add `WorldReplicator`, `WorldMirror`, `Sync[T]`, `SyncFromDocument`, and `PrefabsFromDocument` to bridge `entities.World` and `netplay` replication with registered prefab spawning by kind, 64-bit prefab table fingerprint verification (`ErrPrefabTableMismatch`), enforced `SpawnLimit` (`ErrSpawnLimitReached`), custom `spawnData` delivery, binary `LayoutCodec[T]` and `#1442` `LayoutDocument` codecs with `entities.RegisterCodec` fallback, client interpolation, and `#1443` per-component owner validation (#1444).
+- `examples/squadhost`: add an end-to-end `gameserver.Host` + `worldsync` + `net/replication.yaml` example demonstrating spawning, late join, owner clamping, and despawn over loopback (#1444).

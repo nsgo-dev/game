@@ -182,6 +182,7 @@
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | 实验性 | [netplay/wire](netplay-wire.md) |
+| `game/pkg/online/netplay/worldsync` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/portmap` | 实验性 | [portmap](portmap.md) |
 | `game/pkg/online/presence` | 实验性 | [presence](presence.md) |
 | `game/pkg/online/realtime` | 实验性 | [social](social.md) |

@@ -651,3 +651,43 @@ go tool game net stats session.capture.jsonl
 ## 每个对等端的复制带宽预算
 
 `ServerWorld.SetPeerBudget` 使用每个对等端的令牌桶限制平均每秒字节数，在预算可用前延迟完整快照，并通过 `ReplicationStats` 报告累计延迟字节。`PeerBudget` 可返回配置的速率供诊断使用。
+
+## 实体世界复制（worldsync）
+
+`pkg/online/netplay/worldsync` 将 `entities.World` 桥接到 `netplay` 的 `ServerWorld` / `ClientWorld`，同时保持无头包 `pkg/online/netplay` 和 `pkg/online/gameserver` 不引入任何 NSGo 平台依赖：
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/online/netplay/worldsync"
+)
+```
+
+- **预制体表一致性校验**：服务端（`NewWorldReplicator`）与客户端（`NewWorldMirror`）均通过 `worldsync.ReplicatorConfig` 注册非零 `uint16` 种类到 `*entities.Prefab` 的映射（或用 `netplay.ParseReplicationYAML` 与 `worldsync.PrefabsFromDocument` 加载 `net/replication.yaml`）。每个复制实体都携带 64 位 SHA-256 预制体表指纹（`netplay.PrefabTableHash`），客户端表不一致时会返回 `ErrPrefabTableMismatch` 而不是静默生成错误预制体，未注册种类则返回 `ErrUnknownKind`。
+- **生成上限与自定义生成数据**：`WorldReplicator.Spawn(kind, spawnData, opts...)` 在服务端本地生成预制体并复制给对等端，严格执行 `ReplicatorConfig.SpawnLimit`（超出时返回 `ErrSpawnLimitReached`），支持 `WithOwnerPeer(peer)` 与 `WithSetup(...)`，并通过 `ReplicatorConfig.OnSpawnData` 将 `spawnData` 传递给每个客户端（含迟到加入者）。若 `OnSpawnData` 返回错误，`WorldMirror.Poll` 会回滚销毁该实体并返回错误。
+- **按组件选择性同步与编解码**：`worldsync.Sync[T](target, mode, opts...)` 可在 `*WorldReplicator` 和 `*WorldMirror` 上注册同步组件，支持 `Always`、`OnChange`、`OnSpawn`、`Never`、发送间隔 `WithEvery[T](n)` 及插值 `Interpolate[T]()` / `WithLerp[T](fn)`。优先使用显式 `WithCodec[T]` 或匹配 `LayoutDocument` 的量化二进制布局编解码器，否则回退到 `entities.RegisterCodec[T]`。未注册同步的组件在两端保持纯本地状态。
+- **按组件所有权规则**：将组件标记为 `WithOwner[T](worldsync.OwnerClient)`（或在 `net/replication.yaml` / `LayoutDocument` 中设置 `owner: client`）后，拥有该实体的客户端可通过 `WorldMirror.Publish()` / `PublishEntity(id)` 发布本地更新。`WorldReplicator` 通过 `ReplicatorConfig.OnOwnerComponent` 校验或钳制更新，拒绝客户端覆盖 `OwnerServer` 组件，并在拒绝或钳制时向所有者发送权威纠偏快照。
+- **双向映射与生命周期清理**：两端均通过 `Entity(netID)` 与 `NetID(e)` 维护 `netplay.EntityID <-> entities.Entity` 映射。通过 `WorldReplicator.Despawn` 或直接 `world.Destroy` 销毁实体都会在客户端干净移除，服务端重启（纪元切换）也会先销毁旧实体再同步新纪元。
+- **端到端 Host 示例**：参见 `examples/squadhost`，它完整演示了 `gameserver.Host`、`worldsync` 与 `net/replication.yaml` 的迟到加入、所有者钳制与销毁流程。
+
+```go
+// 服务端
+rep, err := worldsync.NewWorldReplicator(serverWorld, ecsWorld, worldsync.ReplicatorConfig{
+	Prefabs:    map[uint16]*entities.Prefab{1: soldierPrefab, 2: cratePrefab},
+	SpawnLimit: 128,
+})
+_ = worldsync.Sync[Health](rep, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.Interpolate[Transform3D]())
+e, id, err := rep.Spawn(1, []byte("squad-alpha"))
+_ = rep.Step(tick)
+
+// 客户端
+mirror, err := worldsync.NewWorldMirror(clientWorld, clientECS, cfg)
+_ = worldsync.Sync[Health](mirror, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](mirror, worldsync.Always, worldsync.Interpolate[Transform3D]())
+if err := mirror.Poll(); err != nil {
+	// 报告 ErrPrefabTableMismatch、ErrUnknownKind 或解码错误
+}
+mirror.Interpolate(renderTick)
+```

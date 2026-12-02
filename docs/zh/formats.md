@@ -4241,6 +4241,37 @@ layouts:
         every: 2
 ```
 
+<!-- format: online/netplay#replication -->
+### 世界复制配置
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 声明可生成预制体种类、可选生成上限和同步组件的 `net/replication.yaml` | `version: 1`（`netplay.ReplicationConfigVersion`） | `netplay.ParseReplicationYAML`、`netplay.EncodeReplicationYAML` | [netplay](netplay.md#实体世界复制worldsync)；schema `https://nsgo.games/schemas/replication.v1.json` |
+
+`prefabs` 将唯一的非零线上传输 `kind` 编号映射到预制体名称（`worldsync.PrefabsFromDocument` 将其绑定到 `*entities.Prefab` 模板，并在每个快照中校验 64 位 `PrefabTableHash`）。`spawnLimit` 限制服务端同时存活的复制实体上限（`0` 表示不限制，负数会被拒绝）。`components` 列出要同步的组件名称及可选的 `sync`（`always`、`on_change`、`spawn` 或 `never`）、`interpolate`（`none`、`linear`、`slerp`、`angle` 或 `step`）、更新间隔 `every` 和所有权 `owner`（`server` 或 `client`）。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝；`EncodeReplicationYAML` 按 `kind` 升序写出 `prefabs` 并按 `name` 升序写出 `components`。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 128
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear
+```
+
 <!-- format: online/audit -->
 ### 审计日志
 

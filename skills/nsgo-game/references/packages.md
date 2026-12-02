@@ -145,6 +145,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/online/netplay` | Experimental | Cross-target WebSocket/UDP/loopback transports, snapshot replication, lockstep/rollback |
 | `game/pkg/online/netplay/roomstate` | Experimental | Named room fields with owner/team/server views and deterministic JSON deltas of changed fields per viewer |
 | `game/pkg/online/netplay/wire` | Experimental | YAML wire message schemas (`*.wire.yaml`), integer-only `qfloat`/`fixed` quantization, bit packing and zero-allocation Go codec generation |
+| `game/pkg/online/netplay/worldsync` | Experimental | Replicates `entities.World` over `netplay` (`WorldReplicator`, `WorldMirror`, `Sync[T]`) with prefab table verification, layout/component codecs, interpolation, and per-component owner rules |
 | `game/pkg/online/wsclient` | Experimental | Plain RFC 6455 WebSocket client for third-party servers, same API on native and web |
 | `game/pkg/online/gameserver` | Experimental | Headless fixed-step `Runner` for dedicated game servers with multiple match loops |
 | `game/pkg/online/gameserver/loadtest` | Experimental | Headless network load-test bot runner (`Client`, `Load`, `Run`, `RunWith`, `Main`) over WebSocket and UDP with deterministic YAML reports and `/metrics` sampling |

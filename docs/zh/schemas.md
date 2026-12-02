@@ -37,6 +37,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 精灵状态机，版本 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`，由 `animclip.ParseStateMachine` 和 `animclip.FSStates` 读取 |
 | 粒子发射器（2D），版本 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`，由 `particles.UnmarshalConfigYAML` 和 `particles.LoadConfigFS` 读取 |
 | 网络线路消息 Schema，版本 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`，由 `wire.Parse` 和 `game wire` 读取（见 [netplay/wire](netplay-wire.md)） |
+| 网络实体世界复制配置，版本 1 | `https://nsgo.games/schemas/replication.v1.json` | `net/replication.yaml`，由 `netplay.ParseReplicationYAML` 读取（见 [netplay](netplay.md#实体世界复制worldsync)） |
 | 模组清单，版本 1 | `https://nsgo.games/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 模组清单，版本 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml`（版本 2，支持可选依赖、冲突声明、平台过滤与内容叠加），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 本地提醒，版本 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |

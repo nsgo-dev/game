@@ -4241,6 +4241,37 @@ layouts:
         every: 2
 ```
 
+<!-- format: online/netplay#replication -->
+### World replication configuration
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `net/replication.yaml` declaring spawnable prefab kinds, optional spawn limit, and synced components | `version: 1` (`netplay.ReplicationConfigVersion`) | `netplay.ParseReplicationYAML`, `netplay.EncodeReplicationYAML` | [netplay](netplay.md#world-replication-worldsync); schema `https://nsgo.games/schemas/replication.v1.json` |
+
+`prefabs` maps unique non-zero wire `kind` numbers to prefab names (`worldsync.PrefabsFromDocument` binds them to `*entities.Prefab` templates and checks the 64-bit `PrefabTableHash` on every snapshot). `spawnLimit` caps live server spawns (`0` means unlimited; negative values are refused). `components` lists synced component names with optional `sync` (`always`, `on_change`, `spawn`, or `never`), `interpolate` (`none`, `linear`, `slerp`, `angle`, or `step`), `every` tick interval, and `owner` (`server` or `client`). Unknown fields, trailing YAML documents, and any version other than 1 are refused, and `EncodeReplicationYAML` writes prefabs sorted by ascending `kind` and components sorted by ascending `name`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 128
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear
+```
+
 <!-- format: online/audit -->
 ### Audit log
 

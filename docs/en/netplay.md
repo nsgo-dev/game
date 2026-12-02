@@ -651,3 +651,43 @@ A server can keep one peer's seat longer than the default: `WebSocketServer.Exte
 ## Per-peer replication budgets
 
 `ServerWorld.SetPeerBudget` limits average bytes per second with a per-peer token bucket, deferring whole snapshots until budget is available and exposing cumulative deferred bytes in `ReplicationStats`. `PeerBudget` reports the configured rate for diagnostics.
+
+## World replication (worldsync)
+
+`pkg/online/netplay/worldsync` bridges `entities.World` and `netplay`'s `ServerWorld` / `ClientWorld` without adding any NSGo dependency to headless `pkg/online/netplay` or `pkg/online/gameserver` servers:
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/online/netplay/worldsync"
+)
+```
+
+- **Prefab table verification**: both server (`NewWorldReplicator`) and client (`NewWorldMirror`) pass a `worldsync.ReplicatorConfig` mapping non-zero `uint16` kinds to `*entities.Prefab` templates (or load `net/replication.yaml` with `netplay.ParseReplicationYAML` and `worldsync.PrefabsFromDocument`). Every replicated entity carries a 64-bit SHA-256 table fingerprint (`netplay.PrefabTableHash`), so a client whose prefab table disagrees with the server reports `ErrPrefabTableMismatch` instead of spawning the wrong prefab, and an unregistered kind reports `ErrUnknownKind`.
+- **Spawn limits and custom spawn data**: `WorldReplicator.Spawn(kind, spawnData, opts...)` spawns the prefab locally, enforces `ReplicatorConfig.SpawnLimit` (returning `ErrSpawnLimitReached` rather than silently dropping), attaches optional `WithOwnerPeer(peer)` or `WithSetup(...)`, and delivers `spawnData` to `ReplicatorConfig.OnSpawnData` on every client (including late joiners). If `OnSpawnData` returns an error, `WorldMirror.Poll` rolls back and destroys the spawned entity.
+- **Selective component syncing and codecs**: `worldsync.Sync[T](target, mode, opts...)` registers a component on either a `*WorldReplicator` or `*WorldMirror` with mode `Always`, `OnChange`, `OnSpawn`, or `Never`, optional `WithEvery[T](n)`, and optional `Interpolate[T]()` / `WithLerp[T](fn)`. Components encode with an explicit `WithCodec[T]` binary codec or a matching quantized `LayoutDocument` field codec when present, falling back to `entities.RegisterCodec[T]`. Non-synced components remain purely local on both server and client.
+- **Per-component owner authority**: mark a component `WithOwner[T](worldsync.OwnerClient)` (or `owner: client` in `net/replication.yaml` / `LayoutDocument`) so the owning peer can publish local updates through `WorldMirror.Publish()` / `PublishEntity(id)`. `WorldReplicator` validates incoming updates via `ReplicatorConfig.OnOwnerComponent`, refuses any client attempt to overwrite `OwnerServer` components, and sends authoritative corrections when an update is clamped or rejected.
+- **Bidirectional mapping and cleanup**: `Entity(netID)` and `NetID(e)` map between `netplay.EntityID` and `entities.Entity` on both ends. Destroying an entity via `WorldReplicator.Despawn` or `world.Destroy` despawns it on clients, and server restarts (epoch changes) cleanly destroy old client entities before spawning the new epoch's entities.
+- **End-to-end Host example**: see `examples/squadhost` for a complete `gameserver.Host` + `worldsync` + `net/replication.yaml` integration over loopback with late join, owner clamping, and despawn.
+
+```go
+// Server
+rep, err := worldsync.NewWorldReplicator(serverWorld, ecsWorld, worldsync.ReplicatorConfig{
+	Prefabs:    map[uint16]*entities.Prefab{1: soldierPrefab, 2: cratePrefab},
+	SpawnLimit: 128,
+})
+_ = worldsync.Sync[Health](rep, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.Interpolate[Transform3D]())
+e, id, err := rep.Spawn(1, []byte("squad-alpha"))
+_ = rep.Step(tick)
+
+// Client
+mirror, err := worldsync.NewWorldMirror(clientWorld, clientECS, cfg)
+_ = worldsync.Sync[Health](mirror, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](mirror, worldsync.Always, worldsync.Interpolate[Transform3D]())
+if err := mirror.Poll(); err != nil {
+	// reports ErrPrefabTableMismatch, ErrUnknownKind, or decode errors
+}
+mirror.Interpolate(renderTick)
+```

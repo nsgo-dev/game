@@ -293,3 +293,11 @@ entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Positio
 	return true
 })
 ```
+
+## 网络复制
+
+若要在服务端和客户端之间自动复制整个 `World` 而无需手写实体生成与组件同步胶水代码，可使用 `github.com/nsgo-dev/game/pkg/online/netplay/worldsync`（详见 [netplay](netplay.md#实体世界复制worldsync)）。在服务端与客户端注册相同的 `uint16` 种类到 `*entities.Prefab` 映射（或用 `netplay.ParseReplicationYAML` 和 `worldsync.PrefabsFromDocument` 加载 `net/replication.yaml`），用 `worldsync.Sync[T]` 声明要同步的组件，在服务端调用 `WorldReplicator.Spawn`，在客户端调用 `WorldMirror.Poll`：
+
+- 同步组件优先使用二进制 `worldsync.LayoutCodec[T]` 或匹配的 `netplay.LayoutDocument` 量化布局编解码器，没有时自动回退到世界通过 `entities.RegisterCodec[T]` 注册的组件编解码器。
+- 未用 `worldsync.Sync[T]` 注册的组件（如仅客户端使用的特效或音频句柄）始终保持本地，不会被网络快照覆盖。
+- 在服务端通过 `WorldReplicator.Despawn` 或 `world.Destroy` 销毁实体时，会自动从 `ServerWorld` 移除并在所有客户端销毁对应的镜像实体。
