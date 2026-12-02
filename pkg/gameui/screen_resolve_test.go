@@ -509,3 +509,65 @@ func TestResolveScreenErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveScreenPrefixesFragmentStateTargets(t *testing.T) {
+	rowYAML := `version: 1
+designWidth: 200
+designHeight: 40
+nodes:
+  - id: row
+    type: hbox
+    anchor: center
+    width: 200
+    height: 40
+    states:
+      read:
+        default: unread
+        values:
+          read:
+            dot:
+              visible: false
+          unread: {}
+    children:
+      - id: dot
+        type: color_rect
+        width: 8
+        height: 8
+        background: '#f5b82e'
+`
+	menuYAML := `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: first
+    screen: screens/parts/row.screen.yaml
+    anchor: center
+`
+	fsys := fstest.MapFS{
+		"screens/parts/row.screen.yaml": {Data: []byte(rowYAML)},
+		"screens/menu.screen.yaml":      {Data: []byte(menuYAML)},
+	}
+	doc, err := gameui.LoadScreenFS(fsys, "screens/menu.screen.yaml")
+	if err != nil {
+		t.Fatalf("LoadScreenFS: %v", err)
+	}
+	resolved, err := gameui.ResolveScreen(doc, fsys)
+	if err != nil {
+		t.Fatalf("ResolveScreen with a stateful fragment: %v", err)
+	}
+	screen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+	screen.Layout(core.Bounds{Size: core.Size{Width: 640, Height: 360}})
+	dot := screen.Widget("first/dot").(*gameui.ColorRect)
+	if dot.Hidden {
+		t.Fatal("first/dot should be visible in the default unread state")
+	}
+	if err := screen.SetState("first/row", "read", "read"); err != nil {
+		t.Fatalf("SetState first/row read=read: %v", err)
+	}
+	if !dot.Hidden {
+		t.Fatal("first/dot should be hidden after first/row read=read")
+	}
+}

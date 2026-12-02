@@ -606,6 +606,19 @@ func prefixScreenNodeIDPtr(n *ScreenNodeDoc, prefix string) {
 		return
 	}
 	n.ID = prefix + n.ID
+	// State sets inside the fragment target node IDs in that fragment, so their target keys take the same prefix as the nodes they name.
+	for setName, set := range n.States {
+		values := make(map[string]map[string]ScreenNodeOverrideDoc, len(set.Values))
+		for valName, targets := range set.Values {
+			prefixed := make(map[string]ScreenNodeOverrideDoc, len(targets))
+			for targetID, ov := range targets {
+				prefixed[prefix+targetID] = ov
+			}
+			values[valName] = prefixed
+		}
+		set.Values = values
+		n.States[setName] = set
+	}
 	if len(n.Children) > 0 {
 		prefixScreenNodeIDs(n.Children, prefix)
 	}
