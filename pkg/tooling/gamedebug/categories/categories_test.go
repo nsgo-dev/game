@@ -251,3 +251,41 @@ func TestNavAgent3DCategorySnapshots(t *testing.T) {
 		t.Fatalf("3D nav state = %q, want moving", fm["state"])
 	}
 }
+
+func TestNilLookupMissingEntitiesAndNilDrawingAreSafe(t *testing.T) {
+	ab := categories.Ability(nil)
+	st := categories.Stats(nil)
+	p2 := categories.Perception(nil)
+	p3 := categories.Perception3D(nil)
+	n2 := categories.NavAgent(nil)
+	n3 := categories.NavAgent3D(nil)
+
+	for _, c := range []gamedebug.Category{ab, st, p2, p3, n2, n3} {
+		if c.Name() == "" {
+			t.Fatal("category returned empty Name")
+		}
+		if got := c.Snapshot("missing"); got != nil {
+			t.Fatalf("%s.Snapshot with nil lookup = %+v, want nil", c.Name(), got)
+		}
+	}
+
+	var d core.Drawing
+	p2.Draw("missing", nil)
+	p2.Draw("missing", &d)
+	n2.Draw("missing", nil)
+	n2.Draw("missing", &d)
+	if len(d.Ops) != 0 {
+		t.Fatalf("nil-lookup Draw emitted %d ops, want 0", len(d.Ops))
+	}
+
+	// Non-finite Perception position must not emit drawing ops.
+	badAgent := &ai.Perception{
+		Pos:   core.Point{X: core.Points(math.NaN()), Y: 0},
+		Sight: ai.SightConfig{Range: 100, HalfAngle: math.Pi / 4},
+	}
+	badCat := categories.Perception(func(string) *ai.Perception { return badAgent })
+	badCat.Draw("bad", &d)
+	if len(d.Ops) != 0 {
+		t.Fatalf("non-finite Perception.Draw emitted %d ops, want 0", len(d.Ops))
+	}
+}

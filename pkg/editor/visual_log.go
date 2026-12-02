@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -20,10 +21,10 @@ import (
 
 // VisualLogEntitySummary summarizes one entity present in the editor's Visual Log panel.
 type VisualLogEntitySummary struct {
-	Entity     string `json:"entity"`
-	Entries    int    `json:"entries"`
-	Shapes     int    `json:"shapes"`
-	MaxLevel   gamedebug.VLogLevel `json:"maxLevel,omitempty"`
+	Entity   string              `json:"entity"`
+	Entries  int                 `json:"entries"`
+	Shapes   int                 `json:"shapes"`
+	MaxLevel gamedebug.VLogLevel `json:"maxLevel,omitempty"`
 }
 
 type visualLogState struct {
@@ -189,41 +190,47 @@ func (e *Editor) SaveVisualLogFile(path string) error {
 	if e == nil {
 		return errors.New("editor: nil editor")
 	}
-	capNeeded := max(len(e.visualLog.entries), len(e.visualLog.shapes))
-	if capNeeded < gamedebug.DefaultVLogCapacity {
-		capNeeded = gamedebug.DefaultVLogCapacity
+	if strings.TrimSpace(path) == "" {
+		return errors.New("editor: visual log path is empty")
 	}
-	tmp := gamedebug.NewVLog(capNeeded)
-	for _, entry := range e.visualLog.entries {
-		if len(entry.Fields) > 0 {
-			tmp.Snapshot(entry.Step, entry.Entity, staticVLogCategory{name: entry.Category, fields: entry.Fields})
-			if entry.Message != "" {
-				tmp.Log(entry.Step, entry.Entity, entry.Category, entry.Level, entry.Message)
-			}
-			continue
-		}
-		tmp.Log(entry.Step, entry.Entity, entry.Category, entry.Level, entry.Message)
+	type headerLine struct {
+		Format  string `json:"format"`
+		Version int    `json:"version"`
 	}
-	for _, shape := range e.visualLog.shapes {
-		tmp.ShapeWith(shape)
+	type entryLine struct {
+		Type string `json:"type"`
+		gamedebug.VLogEntry
+	}
+	type shapeLine struct {
+		Type string `json:"type"`
+		gamedebug.VLogShape
 	}
 	var buf bytes.Buffer
-	if err := tmp.WriteJSONL(&buf); err != nil {
+	enc := json.NewEncoder(&buf)
+	if err := enc.Encode(headerLine{Format: gamedebug.VLogFormat, Version: gamedebug.VLogVersion}); err != nil {
 		return err
+	}
+	for _, entry := range e.visualLog.entries {
+		if entry.Level == "" {
+			entry.Level = gamedebug.VLogInfo
+		}
+		if err := enc.Encode(entryLine{Type: "entry", VLogEntry: entry}); err != nil {
+			return err
+		}
+	}
+	for _, shape := range e.visualLog.shapes {
+		if !isFiniteEditorVLogShape(shape) {
+			continue
+		}
+		if err := enc.Encode(shapeLine{Type: "shape", VLogShape: shape}); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return writeFileAtomic(path, buf.Bytes())
 }
-
-type staticVLogCategory struct {
-	name   string
-	fields []gamedebug.Field
-}
-
-func (c staticVLogCategory) Name() string               { return c.name }
-func (c staticVLogCategory) Snapshot(string) []gamedebug.Field { return c.fields }
 
 // RefreshRemoteVisualLog queries game_vlog_read over the connected remote MCP bridge and loads the returned entries and shapes.
 func (e *Editor) RefreshRemoteVisualLog() error {
@@ -354,16 +361,21 @@ func (e *Editor) SetVisualLogStep(step uint64) {
 	if e == nil {
 		return
 	}
-	if e.visualLog.hasSteps {
-		if step < e.visualLog.minStep {
-			step = e.visualLog.minStep
-		}
-		if step > e.visualLog.maxStep {
-			step = e.visualLog.maxStep
-		}
+	if !e.visualLog.hasSteps {
+		e.visualLog.scrubStep = 0
+		e.visualLog.scrubActive = false
+		e.visualLog.seq++
+		e.notify()
+		return
+	}
+	if step < e.visualLog.minStep {
+		step = e.visualLog.minStep
+	}
+	if step > e.visualLog.maxStep {
+		step = e.visualLog.maxStep
 	}
 	e.visualLog.scrubStep = step
-	e.visualLog.scrubActive = e.visualLog.hasSteps
+	e.visualLog.scrubActive = true
 	e.visualLog.seq++
 	e.notify()
 }
@@ -373,14 +385,24 @@ func (e *Editor) StepVisualLog(delta int64) {
 	if e == nil || !e.visualLog.hasSteps {
 		return
 	}
-	cur := int64(e.visualLog.scrubStep) + delta
-	if cur < int64(e.visualLog.minStep) {
-		cur = int64(e.visualLog.minStep)
+	cur := e.visualLog.scrubStep
+	var next uint64
+	if delta < 0 {
+		sub := uint64(-(delta + 1)) + 1
+		if sub >= cur || cur-sub < e.visualLog.minStep {
+			next = e.visualLog.minStep
+		} else {
+			next = cur - sub
+		}
+	} else {
+		add := uint64(delta)
+		if add >= e.visualLog.maxStep-cur {
+			next = e.visualLog.maxStep
+		} else {
+			next = cur + add
+		}
 	}
-	if cur > int64(e.visualLog.maxStep) {
-		cur = int64(e.visualLog.maxStep)
-	}
-	e.SetVisualLogStep(uint64(cur))
+	e.SetVisualLogStep(next)
 }
 
 func (e *Editor) recomputeVisualLogBounds() {
@@ -642,7 +664,27 @@ func visualLogShapeColor(p theme.Palette, sh gamedebug.VLogShape) core.Color {
 	}
 }
 
+func isFiniteEditorFloat32(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func isFiniteEditorVLogShape(sh gamedebug.VLogShape) bool {
+	if !isFiniteEditorFloat32(sh.Radius) {
+		return false
+	}
+	for _, pt := range sh.Points {
+		if !isFiniteEditorFloat32(pt[0]) || !isFiniteEditorFloat32(pt[1]) || !isFiniteEditorFloat32(pt[2]) {
+			return false
+		}
+	}
+	return true
+}
+
 func drawEditorVLogShape(d *core.Drawing, p theme.Palette, sh gamedebug.VLogShape, col core.Color, lw, scale float32) {
+	if !isFiniteEditorVLogShape(sh) {
+		return
+	}
 	switch sh.Kind {
 	case gamedebug.VLogShapeLine:
 		if len(sh.Points) < 2 {
@@ -726,7 +768,7 @@ func drawEditorVLogShape(d *core.Drawing, p theme.Palette, sh gamedebug.VLogShap
 			SetFillColor(p.PillBg).
 			BeginPath().RoundRect(x-padX, y-boxH+padY, boxW, boxH, 4/scale).Fill().
 			SetStrokeColor(p.Accent.Edge).
-			SetLineWidth(1 / scale).
+			SetLineWidth(1/scale).
 			BeginPath().RoundRect(x-padX, y-boxH+padY, boxW, boxH, 4/scale).Stroke().
 			SetFillColor(col).
 			FillText(sh.Text, x, y, font).

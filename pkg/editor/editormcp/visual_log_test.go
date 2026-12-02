@@ -118,4 +118,58 @@ func TestVisualLogMCPQueryAndScrub(t *testing.T) {
 	if !hasImage {
 		t.Fatal("expected PNG ImageContent from visual_log_scrub with includeImage=true")
 	}
+
+	// 4. Verify File is project-relative and Entities respects query search independently of panel search.
+	if qOut.File != "replays/level-12.vlog.jsonl" {
+		t.Fatalf("visual_log_query File = %q, want project-relative replays/level-12.vlog.jsonl", qOut.File)
+	}
+	f.ed.SetVisualLogSearch("only-matches-nothing")
+	qAll, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      editormcp.ToolVisualLogQuery,
+		Arguments: map[string]any{},
+	})
+	if err != nil || qAll.IsError {
+		t.Fatalf("visual_log_query with stale UI search failed: err=%v res=%+v", err, qAll)
+	}
+	var qAllOut editormcp.VisualLogQueryResult
+	rawAll, _ := json.Marshal(qAll.StructuredContent)
+	if err := json.Unmarshal(rawAll, &qAllOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(qAllOut.Entities) != 2 {
+		t.Fatalf("visual_log_query Entities = %+v, want 2 entities independent of panel search", qAllOut.Entities)
+	}
+
+	// 5. Reject path traversal, non-jsonl files, invalid level, and negative steps.
+	for _, tc := range []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"path traversal", editormcp.ToolVisualLogQuery, map[string]any{"file": "../outside.vlog.jsonl"}},
+		{"non-jsonl", editormcp.ToolVisualLogQuery, map[string]any{"file": "game.yaml"}},
+		{"invalid query level", editormcp.ToolVisualLogQuery, map[string]any{"level": "fatal"}},
+		{"negative from_step", editormcp.ToolVisualLogQuery, map[string]any{"from_step": -1}},
+		{"invalid scrub level", editormcp.ToolVisualLogScrub, map[string]any{"step": 10, "level": "debug"}},
+		{"negative scrub step", editormcp.ToolVisualLogScrub, map[string]any{"step": -5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+			if err == nil && !r.IsError {
+				t.Fatalf("%s(%+v) succeeded, want error", tc.tool, tc.args)
+			}
+		})
+	}
+
+	// 6. visual_log_scrub with open=false closes the Visual Log panel.
+	closeRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      editormcp.ToolVisualLogScrub,
+		Arguments: map[string]any{"step": 10, "open": false},
+	})
+	if err != nil || closeRes.IsError {
+		t.Fatalf("visual_log_scrub(open=false) failed: err=%v res=%+v", err, closeRes)
+	}
+	if f.ed.VisualLogOpen() {
+		t.Fatal("VisualLogOpen() = true after visual_log_scrub(open=false), want false")
+	}
 }

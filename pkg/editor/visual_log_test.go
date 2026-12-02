@@ -2,6 +2,7 @@ package editor_test
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,4 +255,78 @@ func hasDrawTextContaining(ops []core.DrawOp, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestVisualLogEdgeCasesEmptyOOBNaNAndRoundTrip(t *testing.T) {
+	ed, dir := setupVisualLogFixture(t)
+
+	// Empty log scrubbing must stay at step 0 and inactive.
+	ed.SetVisualLogStep(99)
+	ed.StepVisualLog(5)
+	ed.StepVisualLog(-5)
+	if ed.VisualLogStep() != 0 || ed.VisualLogScrubActive() {
+		t.Fatalf("empty log scrub = (step=%d, active=%v), want (0, false)", ed.VisualLogStep(), ed.VisualLogScrubActive())
+	}
+
+	// Entries carrying both Message and Fields + non-info Level must round-trip faithfully.
+	entries := []gamedebug.VLogEntry{
+		{
+			Step:     10,
+			Entity:   "guard",
+			Category: "ai",
+			Level:    gamedebug.VLogWarn,
+			Message:  "low stamina",
+			Fields:   []gamedebug.Field{{Name: "stamina", Value: "5"}},
+		},
+	}
+	shapes := []gamedebug.VLogShape{
+		{Step: 10, Entity: "guard", Kind: gamedebug.VLogShapeCircle, Points: [][3]float32{{10, 20, 0}}, Radius: 15},
+		{Step: 10, Entity: "guard", Kind: gamedebug.VLogShapeCircle, Points: [][3]float32{{float32(math.NaN()), 0, 0}}, Radius: 15},
+	}
+	ed.LoadVisualLogData(entries, shapes)
+	ed.SetVisualLogOpen(true)
+
+	// OOB scrub and extreme delta must clamp cleanly without overflow/underflow.
+	ed.SetVisualLogStep(999)
+	if ed.VisualLogStep() != 10 {
+		t.Fatalf("clamped OOB step = %d, want 10", ed.VisualLogStep())
+	}
+	ed.StepVisualLog(math.MinInt64)
+	if ed.VisualLogStep() != 10 {
+		t.Fatalf("clamped MinInt64 step = %d, want 10", ed.VisualLogStep())
+	}
+	ed.StepVisualLog(math.MaxInt64)
+	if ed.VisualLogStep() != 10 {
+		t.Fatalf("clamped MaxInt64 step = %d, want 10", ed.VisualLogStep())
+	}
+
+	// Viewport draw with a NaN shape must not emit NaN ops.
+	var d core.Drawing
+	ed.DrawViewport(&d, core.Size{Width: 640, Height: 360})
+	for _, op := range d.Ops {
+		if math.IsNaN(float64(op.X)) || math.IsNaN(float64(op.Y)) || math.IsNaN(float64(op.W)) || math.IsNaN(float64(op.H)) {
+			t.Fatalf("DrawViewport emitted NaN draw op: %+v", op)
+		}
+	}
+
+	// SaveVisualLogFile -> LoadVisualLogFile round-trip preserves level, message, and fields.
+	outPath := filepath.Join(dir, "replays", "roundtrip.vlog.jsonl")
+	if err := ed.SaveVisualLogFile(outPath); err != nil {
+		t.Fatalf("SaveVisualLogFile: %v", err)
+	}
+	if err := ed.SaveVisualLogFile("   "); err == nil {
+		t.Fatal("SaveVisualLogFile with blank path succeeded, want error")
+	}
+
+	ed2, _ := setupVisualLogFixture(t)
+	if err := ed2.LoadVisualLogFile(outPath); err != nil {
+		t.Fatalf("LoadVisualLogFile: %v", err)
+	}
+	gotE, gotS := ed2.VisualLogQuery("guard", "", "ai", gamedebug.VLogWarn, 10, 10)
+	if len(gotE) != 1 || gotE[0].Message != "low stamina" || len(gotE[0].Fields) != 1 || gotE[0].Fields[0].Value != "5" {
+		t.Fatalf("round-tripped entries = %+v, want 1 warn entry with message + fields", gotE)
+	}
+	if len(gotS) != 1 {
+		t.Fatalf("round-tripped finite shapes = %d, want 1", len(gotS))
+	}
 }

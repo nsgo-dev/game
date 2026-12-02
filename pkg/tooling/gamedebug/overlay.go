@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game"
@@ -72,11 +73,13 @@ type Overlay struct {
 	netSig    *core.Signal[uint64]
 	catSig    *core.Signal[uint64]
 
+	catMu          sync.RWMutex
 	categories     []Category
 	pickedEntity   string
 	catTick        uint64
 	lastCatEntity  string
 	lastCatSnaps   []CategorySnapshot
+	touchMu        sync.Mutex
 	threeFingerTap threeFingerTapDetector
 }
 
@@ -163,9 +166,13 @@ func (o *Overlay) SetVisible(v bool) {
 	if v && o.opts.Net != nil && o.netSig != nil {
 		copyNetSnapshot(&o.lastNet, o.opts.Net())
 	}
-	if v && len(o.categories) > 0 && o.catSig != nil {
-		o.lastCatEntity = o.currentPickedEntity()
-		o.lastCatSnaps = o.snapshotCategories(o.lastCatEntity)
+	if v && o.catSig != nil && (o.hasCategories() || o.opts.PickedEntity != nil) {
+		entity := o.currentPickedEntity()
+		snaps := o.snapshotCategories(entity)
+		o.catMu.Lock()
+		o.lastCatEntity = entity
+		o.lastCatSnaps = snaps
+		o.catMu.Unlock()
 	}
 }
 
@@ -334,14 +341,21 @@ func (o *Overlay) RecordFrame(total, update, draw time.Duration) {
 			}
 		}
 	}
-	if len(o.categories) > 0 && o.catSig != nil {
+	if o.catSig != nil && (o.hasCategories() || o.opts.PickedEntity != nil) {
 		entity := o.currentPickedEntity()
 		snaps := o.snapshotCategories(entity)
-		if entity != o.lastCatEntity || !categorySnapshotsEqual(o.lastCatSnaps, snaps) {
+		o.catMu.Lock()
+		changed := entity != o.lastCatEntity || !categorySnapshotsEqual(o.lastCatSnaps, snaps)
+		var tick uint64
+		if changed {
 			o.lastCatEntity = entity
 			o.lastCatSnaps = snaps
 			o.catTick++
-			o.catSig.Set(o.catTick)
+			tick = o.catTick
+		}
+		o.catMu.Unlock()
+		if changed {
+			o.catSig.Set(tick)
 		}
 	}
 }

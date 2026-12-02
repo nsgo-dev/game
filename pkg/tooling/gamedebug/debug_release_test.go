@@ -420,8 +420,9 @@ func TestReleaseBuildLinksNoOverlayCode(t *testing.T) {
 		"game/pkg/tooling/gamedebug.(*Overlay).gameplayDebuggerView",
 		"game/pkg/tooling/gamedebug.(*threeFingerTapDetector).handle",
 		"game/pkg/tooling/gamedebug.drawVLogShape",
-		"game/pkg/tooling/gamedebug.decodeStrict",
+		"game/pkg/tooling/gamedebug.decodeStrictLine",
 		"game/pkg/tooling/gamedebug.(*VLog).addEntry",
+		"game/pkg/tooling/gamedebug.(*Overlay).snapshotCategories",
 		"game/pkg/tooling/gamedebug.summarizePprof",
 		"github.com/google/pprof/profile.ParseData",
 	} {

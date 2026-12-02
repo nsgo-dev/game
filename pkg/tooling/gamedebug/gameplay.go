@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -24,11 +25,15 @@ type threeFingerTapDetector struct {
 	peakFingers  int
 	startTime    time.Duration
 	starts       map[int]core.Point
+	down         map[int]struct{}
 }
 
 func (d *threeFingerTapDetector) handle(ev core.TouchEvent) bool {
 	switch ev.Phase {
 	case core.TouchStart:
+		if len(ev.Touches) == 0 {
+			return false
+		}
 		if !d.active {
 			d.active = true
 			d.disqualified = false
@@ -39,17 +44,23 @@ func (d *threeFingerTapDetector) handle(ev core.TouchEvent) bool {
 			} else {
 				clear(d.starts)
 			}
-		}
-		if len(ev.Touches) > d.peakFingers {
-			d.peakFingers = len(ev.Touches)
-		}
-		if len(ev.Touches) > 3 {
-			d.disqualified = true
+			if d.down == nil {
+				d.down = make(map[int]struct{}, 3)
+			} else {
+				clear(d.down)
+			}
 		}
 		for _, t := range ev.Touches {
+			d.down[t.ID] = struct{}{}
 			if _, ok := d.starts[t.ID]; !ok {
 				d.starts[t.ID] = t.Position
 			}
+		}
+		if len(d.down) > d.peakFingers {
+			d.peakFingers = len(d.down)
+		}
+		if len(d.down) > 3 || len(d.starts) > 3 {
+			d.disqualified = true
 		}
 		return false
 
@@ -57,15 +68,11 @@ func (d *threeFingerTapDetector) handle(ev core.TouchEvent) bool {
 		if !d.active || d.disqualified {
 			return false
 		}
-		if len(ev.Touches) > 3 {
-			d.disqualified = true
-			return false
-		}
 		for _, t := range ev.Touches {
 			if start, ok := d.starts[t.ID]; ok {
 				dx := float64(t.Position.X - start.X)
 				dy := float64(t.Position.Y - start.Y)
-				if math.Hypot(dx, dy) > threeFingerTapMaxMove {
+				if !(math.Hypot(dx, dy) <= threeFingerTapMaxMove) {
 					d.disqualified = true
 					return false
 				}
@@ -82,30 +89,30 @@ func (d *threeFingerTapDetector) handle(ev core.TouchEvent) bool {
 			return false
 		}
 		anyChanged := false
-		remaining := 0
 		for _, t := range ev.Touches {
 			if t.Changed {
 				anyChanged = true
-				if start, ok := d.starts[t.ID]; ok {
-					dx := float64(t.Position.X - start.X)
-					dy := float64(t.Position.Y - start.Y)
-					if math.Hypot(dx, dy) > threeFingerTapMaxMove {
-						d.disqualified = true
-					}
-				}
-			} else {
-				remaining++
+				break
 			}
 		}
-		// If a synthetic event did not mark Changed on any touch, treat all listed touches as lifted.
-		if !anyChanged {
-			remaining = 0
+		for _, t := range ev.Touches {
+			released := t.Changed || !anyChanged
+			if start, ok := d.starts[t.ID]; ok {
+				dx := float64(t.Position.X - start.X)
+				dy := float64(t.Position.Y - start.Y)
+				if !(math.Hypot(dx, dy) <= threeFingerTapMaxMove) {
+					d.disqualified = true
+				}
+			}
+			if released {
+				delete(d.down, t.ID)
+			}
 		}
-		if remaining > 0 {
+		if len(d.down) > 0 {
 			return false
 		}
 		tapped := !d.disqualified && d.peakFingers == 3
-		if tapped && d.startTime > 0 && ev.Time > d.startTime && ev.Time-d.startTime > threeFingerTapMaxDuration {
+		if tapped && ev.Time >= d.startTime && ev.Time-d.startTime > threeFingerTapMaxDuration {
 			tapped = false
 		}
 		d.reset()
@@ -120,6 +127,7 @@ func (d *threeFingerTapDetector) reset() {
 	d.peakFingers = 0
 	d.startTime = 0
 	clear(d.starts)
+	clear(d.down)
 }
 
 // HandleTouch feeds a touch event into the overlay's three-finger tap recognizer and toggles the overlay when a clean three-finger tap completes. It returns true when the event triggered a toggle.
@@ -127,7 +135,10 @@ func (o *Overlay) HandleTouch(ev core.TouchEvent) bool {
 	if o == nil {
 		return false
 	}
-	if o.threeFingerTap.handle(ev) {
+	o.touchMu.Lock()
+	triggered := o.threeFingerTap.handle(ev)
+	o.touchMu.Unlock()
+	if triggered {
 		o.Toggle()
 		return true
 	}
@@ -155,42 +166,75 @@ func (o *Overlay) WrapView(cx *core.Scope, child core.Node) core.Node {
 
 // RegisterCategory adds a gameplay debugger Category to the overlay, replacing any existing category with the same Name.
 func (o *Overlay) RegisterCategory(c Category) {
-	if o == nil || c == nil || c.Name() == "" {
+	if o == nil || c == nil {
 		return
 	}
 	name := c.Name()
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	o.catMu.Lock()
+	replaced := false
 	for i, existing := range o.categories {
 		if existing.Name() == name {
 			o.categories[i] = c
-			o.bumpCategories()
-			return
+			replaced = true
+			break
 		}
 	}
-	o.categories = append(o.categories, c)
-	o.bumpCategories()
+	if !replaced {
+		o.categories = append(o.categories, c)
+	}
+	o.catTick++
+	tick := o.catTick
+	o.catMu.Unlock()
+	if o.catSig != nil {
+		o.catSig.Set(tick)
+	}
 }
 
 // UnregisterCategory removes the gameplay debugger Category with the given name and reports whether one was removed.
 func (o *Overlay) UnregisterCategory(name string) bool {
-	if o == nil || name == "" {
+	if o == nil || strings.TrimSpace(name) == "" {
 		return false
 	}
+	o.catMu.Lock()
+	removed := false
+	var tick uint64
 	for i, existing := range o.categories {
 		if existing.Name() == name {
 			o.categories = slices.Delete(o.categories, i, i+1)
-			o.bumpCategories()
-			return true
+			o.catTick++
+			tick = o.catTick
+			removed = true
+			break
 		}
 	}
-	return false
+	o.catMu.Unlock()
+	if removed && o.catSig != nil {
+		o.catSig.Set(tick)
+	}
+	return removed
 }
 
 // Categories returns a copy of the registered gameplay debugger categories in registration order.
 func (o *Overlay) Categories() []Category {
-	if o == nil || len(o.categories) == 0 {
+	if o == nil {
+		return nil
+	}
+	o.catMu.RLock()
+	defer o.catMu.RUnlock()
+	if len(o.categories) == 0 {
 		return nil
 	}
 	return slices.Clone(o.categories)
+}
+
+func (o *Overlay) hasCategories() bool {
+	o.catMu.RLock()
+	n := len(o.categories)
+	o.catMu.RUnlock()
+	return n > 0
 }
 
 // SetPickedEntity sets the entity inspected by the overlay's gameplay debugger when Options.PickedEntity is nil, and immediately refreshes category views.
@@ -198,8 +242,14 @@ func (o *Overlay) SetPickedEntity(entity string) {
 	if o == nil {
 		return
 	}
+	o.catMu.Lock()
 	o.pickedEntity = entity
-	o.bumpCategories()
+	o.catTick++
+	tick := o.catTick
+	o.catMu.Unlock()
+	if o.catSig != nil {
+		o.catSig.Set(tick)
+	}
 }
 
 // PickedEntity returns the currently picked entity ID from Options.PickedEntity if set, otherwise the value set via SetPickedEntity.
@@ -217,7 +267,10 @@ func (o *Overlay) currentPickedEntity() string {
 	if o.opts.PickedEntity != nil {
 		return o.opts.PickedEntity()
 	}
-	return o.pickedEntity
+	o.catMu.RLock()
+	entity := o.pickedEntity
+	o.catMu.RUnlock()
+	return entity
 }
 
 // RefreshCategories re-reads the picked entity and every registered category immediately.
@@ -225,15 +278,16 @@ func (o *Overlay) RefreshCategories() {
 	if o == nil {
 		return
 	}
-	o.lastCatEntity = o.currentPickedEntity()
-	o.lastCatSnaps = o.snapshotCategories(o.lastCatEntity)
-	o.bumpCategories()
-}
-
-func (o *Overlay) bumpCategories() {
+	entity := o.currentPickedEntity()
+	snaps := o.snapshotCategories(entity)
+	o.catMu.Lock()
+	o.lastCatEntity = entity
+	o.lastCatSnaps = snaps
 	o.catTick++
+	tick := o.catTick
+	o.catMu.Unlock()
 	if o.catSig != nil {
-		o.catSig.Set(o.catTick)
+		o.catSig.Set(tick)
 	}
 }
 
@@ -246,11 +300,15 @@ func (o *Overlay) CategorySnapshots() []CategorySnapshot {
 }
 
 func (o *Overlay) snapshotCategories(entity string) []CategorySnapshot {
-	if len(o.categories) == 0 || entity == "" {
+	if entity == "" {
 		return nil
 	}
-	out := make([]CategorySnapshot, 0, len(o.categories))
-	for _, c := range o.categories {
+	cats := o.Categories()
+	if len(cats) == 0 {
+		return nil
+	}
+	out := make([]CategorySnapshot, 0, len(cats))
+	for _, c := range cats {
 		out = append(out, CategorySnapshot{
 			Name:   c.Name(),
 			Fields: slices.Clone(c.Snapshot(entity)),
@@ -268,7 +326,7 @@ func (o *Overlay) DrawCategories(d *core.Drawing) {
 	if entity == "" {
 		return
 	}
-	for _, c := range o.categories {
+	for _, c := range o.Categories() {
 		if cd, ok := c.(CategoryDrawer); ok {
 			d.Save()
 			cd.Draw(entity, d)
@@ -310,7 +368,7 @@ func (o *Overlay) gameplayDebuggerView() core.Node {
 			if o.catSig != nil {
 				_ = o.catSig.Get()
 			}
-			return len(o.categories) > 0 || o.currentPickedEntity() != ""
+			return o.hasCategories() || o.currentPickedEntity() != ""
 		},
 		Then: func(cx *core.Scope) core.Node {
 			return core.View{

@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/editor/theme"
@@ -52,12 +53,16 @@ func VisualLogPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 				ed.SetVisualLogStep(step)
 			}
 
-			levelBtn := func(level gamedebug.VLogLevel, idSuffix, labelKey string) core.Node {
+			levelBtn := func(active gamedebug.VLogLevel, level gamedebug.VLogLevel, idSuffix, labelKey string) core.Node {
+				variant := specBtnQuiet
+				if active == level {
+					variant = specBtnAccent
+				}
 				return specPanelButton(p, specPanelButtonSpec{
 					TestID:  "visual-log-level-" + idSuffix,
 					Text:    ed.T(labelKey),
 					Compact: true,
-					Variant: specBtnQuiet,
+					Variant: variant,
 					OnPress: func() {
 						ed.SetVisualLogLevel(level)
 					},
@@ -109,10 +114,19 @@ func VisualLogPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 					OnPress: func() { ed.StepVisualLog(1) },
 				}),
 				// Level filters
-				levelBtn("", "all", "visualLog.levelAll"),
-				levelBtn(gamedebug.VLogInfo, "info", "visualLog.levelInfo"),
-				levelBtn(gamedebug.VLogWarn, "warn", "visualLog.levelWarn"),
-				levelBtn(gamedebug.VLogError, "error", "visualLog.levelError"),
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					_ = rev.Get()
+					active := ed.VisualLogLevel()
+					return core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: specSpace4},
+						Children: []core.Node{
+							levelBtn(active, "", "all", "visualLog.levelAll"),
+							levelBtn(active, gamedebug.VLogInfo, "info", "visualLog.levelInfo"),
+							levelBtn(active, gamedebug.VLogWarn, "warn", "visualLog.levelWarn"),
+							levelBtn(active, gamedebug.VLogError, "error", "visualLog.levelError"),
+						},
+					}
+				}),
 				// Close button
 				specPanelButton(p, specPanelButtonSpec{
 					TestID:  "visual-log-close",
@@ -497,11 +511,16 @@ func drawVisualLogTimeline(d *core.Drawing, p theme.Palette, ed *Editor, size co
 		if maxStep <= minStep {
 			return pad + trackW*0.5
 		}
-		frac := float32(step-minStep) / float32(maxStep-minStep)
+		if step < minStep {
+			step = minStep
+		} else if step > maxStep {
+			step = maxStep
+		}
+		frac := float32(float64(step-minStep) / float64(maxStep-minStep))
 		return pad + frac*trackW
 	}
 
-	// Draw per-step markers for entries and shapes.
+	// Draw per-step markers for entries and shapes in deterministic step order.
 	entries, shapes := ed.VisualLogQuery(ed.VisualLogEntity(), ed.VisualLogSearch(), ed.VisualLogCategory(), ed.VisualLogLevel(), 0, 0)
 	stepLevel := make(map[uint64]gamedebug.VLogLevel)
 	for _, entry := range entries {
@@ -509,7 +528,13 @@ func drawVisualLogTimeline(d *core.Drawing, p theme.Palette, ed *Editor, size co
 			stepLevel[entry.Step] = entry.Level
 		}
 	}
-	for step, lvl := range stepLevel {
+	entrySteps := make([]uint64, 0, len(stepLevel))
+	for step := range stepLevel {
+		entrySteps = append(entrySteps, step)
+	}
+	slices.Sort(entrySteps)
+	for _, step := range entrySteps {
+		lvl := stepLevel[step]
 		col := p.Accent.Fg
 		switch lvl {
 		case gamedebug.VLogWarn:
@@ -521,11 +546,16 @@ func drawVisualLogTimeline(d *core.Drawing, p theme.Palette, ed *Editor, size co
 		d.Save().SetStrokeColor(col).SetLineWidth(2).
 			BeginPath().MoveTo(x, 4).LineTo(x, h-4).Stroke().Restore()
 	}
-	shapeSteps := make(map[uint64]struct{})
+	shapeSet := make(map[uint64]struct{})
 	for _, sh := range shapes {
-		shapeSteps[sh.Step] = struct{}{}
+		shapeSet[sh.Step] = struct{}{}
 	}
-	for step := range shapeSteps {
+	shapeSteps := make([]uint64, 0, len(shapeSet))
+	for step := range shapeSet {
+		shapeSteps = append(shapeSteps, step)
+	}
+	slices.Sort(shapeSteps)
+	for _, step := range shapeSteps {
 		x := xFor(step)
 		d.Save().SetFillColor(p.Agent.Fg).
 			BeginPath().Arc(x, midY, 3, 0, 2*math.Pi, false).Fill().Restore()

@@ -3,6 +3,7 @@
 package gamedebug
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+const maxVLogLineBytes = 4 << 20 // 4 MiB max per JSONL line
 
 // VLog is a bounded visual log of entity messages, Category snapshots and debug shapes, each tagged with the fixed step it was recorded at. Once full, recording a new entry drops the oldest entry, and likewise for shapes. A VLog is safe for concurrent use, and every method on a nil *VLog is a no-op.
 type VLog struct {
@@ -84,15 +87,39 @@ func (l *VLog) Shape(step uint64, entity, kind string, points [][3]float32) {
 	l.ShapeWith(VLogShape{Step: step, Entity: entity, Kind: kind, Points: points})
 }
 
-// ShapeWith records a full VLogShape, copying its points slice.
+func (l *VLog) cap() int {
+	if l.max <= 0 {
+		return DefaultVLogCapacity
+	}
+	return l.max
+}
+
+func isFiniteFloat32(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func isFiniteVLogShape(s VLogShape) bool {
+	if !isFiniteFloat32(s.Radius) {
+		return false
+	}
+	for _, pt := range s.Points {
+		if !isFiniteFloat32(pt[0]) || !isFiniteFloat32(pt[1]) || !isFiniteFloat32(pt[2]) {
+			return false
+		}
+	}
+	return true
+}
+
+// ShapeWith records a full VLogShape, copying its points slice. Shapes containing non-finite (NaN or Inf) coordinates or radii are ignored.
 func (l *VLog) ShapeWith(s VLogShape) {
-	if l == nil {
+	if l == nil || !isFiniteVLogShape(s) {
 		return
 	}
 	s.Points = slices.Clone(s.Points)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.shapes.push(s, l.max)
+	l.shapes.push(s, l.cap())
 }
 
 // Line records a line segment from a to b for entity at step.
@@ -129,9 +156,13 @@ func (l *VLog) addEntry(e VLogEntry) {
 	if l == nil {
 		return
 	}
+	if e.Level == "" {
+		e.Level = VLogInfo
+	}
+	e.Fields = slices.Clone(e.Fields)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.entries.push(e, l.max)
+	l.entries.push(e, l.cap())
 }
 
 // Entries returns, in recorded order, the entries whose step is in [from, to] and that match entity and category. An empty entity or category matches any, and a to of 0 means no upper bound.
@@ -152,6 +183,7 @@ func (l *VLog) FilterEntries(entity, category string, level VLogLevel, from, to 
 			(category == "" || e.Category == category) &&
 			(level == "" || e.Level == level) &&
 			inSteps(e.Step, from, to) {
+			e.Fields = slices.Clone(e.Fields)
 			out = append(out, e)
 		}
 	}
@@ -266,15 +298,19 @@ func (l *VLog) LoadJSONL(r io.Reader) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	capLimit := l.cap()
 	l.entries = vlogRing[VLogEntry]{}
 	l.shapes = vlogRing[VLogShape]{}
 	for _, e := range entries {
 		e.Fields = slices.Clone(e.Fields)
-		l.entries.push(e, l.max)
+		l.entries.push(e, capLimit)
 	}
 	for _, s := range shapes {
+		if !isFiniteVLogShape(s) {
+			continue
+		}
 		s.Points = slices.Clone(s.Points)
-		l.shapes.push(s, l.max)
+		l.shapes.push(s, capLimit)
 	}
 	return nil
 }
@@ -289,6 +325,7 @@ func (l *VLog) Shapes(entity string, from, to uint64) []VLogShape {
 	var out []VLogShape
 	for s := range l.shapes.all {
 		if (entity == "" || s.Entity == entity) && inSteps(s.Step, from, to) {
+			s.Points = slices.Clone(s.Points)
 			out = append(out, s)
 		}
 	}
@@ -348,63 +385,88 @@ func (l *VLog) WriteJSONL(w io.Writer) error {
 	return nil
 }
 
-// ReadVLog reads a log written by WriteJSONL. It refuses a missing or unknown header, an unknown record type or level, and unknown fields.
+// ReadVLog reads a log written by WriteJSONL. It refuses a missing or unknown header, an unknown record type or level, unknown fields, malformed JSON Lines, and lines larger than 4 MiB.
 func ReadVLog(r io.Reader) ([]VLogEntry, []VLogShape, error) {
-	dec := json.NewDecoder(r)
-	var header vlogHeader
-	if err := decodeStrict(dec, &header); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, nil, errors.New("gamedebug: visual log has no header")
+	if r == nil {
+		return nil, nil, errors.New("gamedebug: visual log reader is nil")
+	}
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxVLogLineBytes)
+
+	var (
+		gotHeader bool
+		entries   []VLogEntry
+		shapes    []VLogShape
+		lineNum   int
+	)
+	for scanner.Scan() {
+		lineNum++
+		raw := bytes.TrimSpace(scanner.Bytes())
+		if len(raw) == 0 {
+			continue
 		}
-		return nil, nil, fmt.Errorf("gamedebug: visual log header: %w", err)
-	}
-	if header.Format != VLogFormat || header.Version != VLogVersion {
-		return nil, nil, fmt.Errorf("gamedebug: visual log header is %q version %d, want %q version %d", header.Format, header.Version, VLogFormat, VLogVersion)
-	}
-	var entries []VLogEntry
-	var shapes []VLogShape
-	for n := 2; ; n++ {
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			if errors.Is(err, io.EOF) {
-				return entries, shapes, nil
+		if !gotHeader {
+			var header vlogHeader
+			if err := decodeStrictLine(raw, &header); err != nil {
+				return nil, nil, fmt.Errorf("gamedebug: visual log header: %w", err)
 			}
-			return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", n, err)
+			if header.Format != VLogFormat || header.Version != VLogVersion {
+				return nil, nil, fmt.Errorf("gamedebug: visual log header is %q version %d, want %q version %d", header.Format, header.Version, VLogFormat, VLogVersion)
+			}
+			gotHeader = true
+			continue
 		}
 		var kind struct {
 			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(raw, &kind); err != nil {
-			return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", n, err)
+			return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", lineNum, err)
 		}
-		rec := json.NewDecoder(bytes.NewReader(raw))
 		switch kind.Type {
 		case "entry":
 			var line vlogEntryLine
-			if err := decodeStrict(rec, &line); err != nil {
-				return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", n, err)
+			if err := decodeStrictLine(raw, &line); err != nil {
+				return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", lineNum, err)
 			}
 			switch line.Level {
 			case VLogInfo, VLogWarn, VLogError:
 			default:
-				return nil, nil, fmt.Errorf("gamedebug: visual log record %d: unknown level %q", n, line.Level)
+				return nil, nil, fmt.Errorf("gamedebug: visual log record %d: unknown level %q", lineNum, line.Level)
 			}
 			entries = append(entries, line.VLogEntry)
 		case "shape":
 			var line vlogShapeLine
-			if err := decodeStrict(rec, &line); err != nil {
-				return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", n, err)
+			if err := decodeStrictLine(raw, &line); err != nil {
+				return nil, nil, fmt.Errorf("gamedebug: visual log record %d: %w", lineNum, err)
 			}
 			shapes = append(shapes, line.VLogShape)
 		default:
-			return nil, nil, fmt.Errorf("gamedebug: visual log record %d: unknown type %q", n, kind.Type)
+			return nil, nil, fmt.Errorf("gamedebug: visual log record %d: unknown type %q", lineNum, kind.Type)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, nil, fmt.Errorf("gamedebug: read visual log line %d: %w", lineNum+1, err)
+	}
+	if !gotHeader {
+		return nil, nil, errors.New("gamedebug: visual log has no header")
+	}
+	return entries, shapes, nil
 }
 
-func decodeStrict(dec *json.Decoder, v any) error {
+func decodeStrictLine(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("unexpected trailing JSON token on line")
+		}
+		return err
+	}
+	return nil
 }
 
 // String summarizes the log's size.
@@ -429,6 +491,9 @@ func (s *ShapeOverlay) DrawVLogShapes(d *core.Drawing, shapes []VLogShape, col c
 }
 
 func drawVLogShape(d *core.Drawing, sh VLogShape, col core.Color, lw float32) {
+	if !isFiniteVLogShape(sh) {
+		return
+	}
 	switch sh.Kind {
 	case VLogShapeLine:
 		if len(sh.Points) < 2 {

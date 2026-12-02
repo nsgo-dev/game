@@ -15,9 +15,9 @@ import (
 
 type noopCategory string
 
-func (n noopCategory) Name() string                  { return string(n) }
+func (n noopCategory) Name() string                    { return string(n) }
 func (noopCategory) Snapshot(string) []gamedebug.Field { return nil }
-func (noopCategory) Draw(string, *core.Drawing)      {}
+func (noopCategory) Draw(string, *core.Drawing)        {}
 
 // Ability returns a zero-cost no-op Category in release builds.
 func Ability(func(entity string) *ability.Caster) gamedebug.Category { return noopCategory("ability") }

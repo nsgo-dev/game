@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/editor"
@@ -127,6 +129,7 @@ func visualLogQuery(ctx context.Context, c *Call) (*Result, error) {
 
 	var out VisualLogQueryResult
 	if err := c.Editor(ctx, func(ed *editor.Editor) error {
+		var loadedRel string
 		if args.File != "" {
 			clean, err := cleanProjectPath(args.File)
 			if err != nil {
@@ -152,19 +155,25 @@ func visualLogQuery(ctx context.Context, c *Call) (*Result, error) {
 			if err := ed.LoadVisualLogFile(resolved); err != nil {
 				return err
 			}
+			loadedRel = clean
 		} else {
 			ed.RefreshVisualLog()
 		}
 
 		minS, maxS, ok := ed.VisualLogStepRange()
 		entries, shapes := ed.VisualLogQuery(args.Entity, args.Search, args.Category, lvl, args.FromStep, args.ToStep)
+		allEntries, allShapes := ed.VisualLogQuery("", args.Search, "", "", 0, 0)
+		fileLabel := loadedRel
+		if fileLabel == "" {
+			fileLabel = relativeVisualLogFile(ed, ed.VisualLogFile())
+		}
 		out = VisualLogQueryResult{
 			Loaded:     ok,
-			File:       ed.VisualLogFile(),
+			File:       fileLabel,
 			MinStep:    minS,
 			MaxStep:    maxS,
 			ScrubStep:  ed.VisualLogStep(),
-			Entities:   ed.VisualLogEntities(),
+			Entities:   summarizeVisualLogEntities(allEntries, allShapes),
 			Categories: ed.VisualLogCategories(),
 			Entries:    entries,
 			Shapes:     shapes,
@@ -178,6 +187,81 @@ func visualLogQuery(ctx context.Context, c *Call) (*Result, error) {
 		Text:       fmt.Sprintf("Visual Log query: %d entries, %d shapes (steps %d–%d).", len(out.Entries), len(out.Shapes), out.MinStep, out.MaxStep),
 		Structured: out,
 	}, nil
+}
+
+func relativeVisualLogFile(ed *editor.Editor, abs string) string {
+	if abs == "" {
+		return ""
+	}
+	root := projectRoot(ed)
+	if root == "" {
+		root = ed.ReplayDir
+	}
+	if root == "" {
+		return abs
+	}
+	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
+		root = realRoot
+	}
+	if realAbs, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = realAbs
+	}
+	if rel, err := filepath.Rel(root, abs); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return abs
+}
+
+func summarizeVisualLogEntities(entries []gamedebug.VLogEntry, shapes []gamedebug.VLogShape) []editor.VisualLogEntitySummary {
+	rank := func(lvl gamedebug.VLogLevel) int {
+		switch lvl {
+		case gamedebug.VLogError:
+			return 3
+		case gamedebug.VLogWarn:
+			return 2
+		case gamedebug.VLogInfo:
+			return 1
+		default:
+			return 0
+		}
+	}
+	byName := make(map[string]*editor.VisualLogEntitySummary)
+	for _, entry := range entries {
+		if entry.Entity == "" {
+			continue
+		}
+		sum := byName[entry.Entity]
+		if sum == nil {
+			sum = &editor.VisualLogEntitySummary{Entity: entry.Entity}
+			byName[entry.Entity] = sum
+		}
+		sum.Entries++
+		if rank(entry.Level) > rank(sum.MaxLevel) {
+			sum.MaxLevel = entry.Level
+		}
+	}
+	for _, shape := range shapes {
+		if shape.Entity == "" {
+			continue
+		}
+		sum := byName[shape.Entity]
+		if sum == nil {
+			sum = &editor.VisualLogEntitySummary{Entity: shape.Entity}
+			byName[shape.Entity] = sum
+		}
+		sum.Shapes++
+	}
+	if len(byName) == 0 {
+		return nil
+	}
+	out := make([]editor.VisualLogEntitySummary, 0, len(byName))
+	for _, sum := range byName {
+		out = append(out, *sum)
+	}
+	slices.SortFunc(out, func(a, b editor.VisualLogEntitySummary) int {
+		return strings.Compare(a.Entity, b.Entity)
+	})
+	return out
 }
 
 type visualLogScrubArgs struct {
@@ -214,8 +298,9 @@ func visualLogScrub(ctx context.Context, c *Call) (*Result, error) {
 		bg      core.Color
 	)
 	if err := c.Editor(ctx, func(ed *editor.Editor) error {
-		if openPanel {
-			ed.SetVisualLogOpen(true)
+		ed.SetVisualLogOpen(openPanel)
+		if _, _, ok := ed.VisualLogStepRange(); !ok {
+			ed.RefreshVisualLog()
 		}
 		if args.Entity != nil {
 			ed.SetVisualLogEntity(*args.Entity)

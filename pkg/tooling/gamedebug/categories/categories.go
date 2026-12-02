@@ -184,13 +184,16 @@ func (c perceptionCategory) Draw(entity string, d *core.Drawing) {
 	}
 	eyeX := float32(p.Pos.X + p.EyeOffset.X)
 	eyeY := float32(p.Pos.Y + p.EyeOffset.Y)
+	if !isFinite32(eyeX) || !isFinite32(eyeY) {
+		return
+	}
 
 	// Sight cone
-	if p.Sight.Range > 0 && !math.IsInf(float64(p.Sight.Range), 0) && !math.IsNaN(float64(p.Sight.Range)) &&
-		p.Sight.HalfAngle > 0 && !math.IsNaN(float64(p.Sight.HalfAngle)) {
+	if p.Sight.Range > 0 && isFinite32(p.Sight.Range) &&
+		p.Sight.HalfAngle > 0 && isFinite32(p.Sight.HalfAngle) {
 		fx, fy := float64(p.Facing.X), float64(p.Facing.Y)
 		baseAngle := 0.0
-		if fx != 0 || fy != 0 {
+		if !math.IsNaN(fx) && !math.IsInf(fx, 0) && !math.IsNaN(fy) && !math.IsInf(fy, 0) && (fx != 0 || fy != 0) {
 			baseAngle = math.Atan2(fy, fx)
 		}
 		half := float64(p.Sight.HalfAngle)
@@ -211,7 +214,7 @@ func (c perceptionCategory) Draw(entity string, d *core.Drawing) {
 	}
 
 	// Hearing circle
-	if p.Hearing.Range > 0 && !math.IsInf(float64(p.Hearing.Range), 0) && !math.IsNaN(float64(p.Hearing.Range)) {
+	if p.Hearing.Range > 0 && isFinite32(p.Hearing.Range) {
 		d.Save().SetStrokeColor(core.RGBA(0x38BDF8, 0.55)).SetLineWidth(1).
 			BeginPath().Arc(eyeX, eyeY, p.Hearing.Range, 0, 2*math.Pi, false).Stroke().Restore()
 	}
@@ -219,6 +222,9 @@ func (c perceptionCategory) Draw(entity string, d *core.Drawing) {
 	// Remembered stimuli
 	for _, m := range p.Memories() {
 		mx, my := float32(m.Pos.X), float32(m.Pos.Y)
+		if !isFinite32(mx) || !isFinite32(my) {
+			continue
+		}
 		col := core.RGBA(0xF59E0B, 0.8)
 		if m.Visible {
 			col = core.RGB(0xEF4444)
@@ -416,4 +422,9 @@ func (c navAgent3DCategory) Snapshot(entity string) []gamedebug.Field {
 
 func formatFloat(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func isFinite32(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }

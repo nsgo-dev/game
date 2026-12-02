@@ -689,6 +689,8 @@ func (e *Editor) resetPlayMarksForProject() {
 	}
 	e.playMarks = playMarksState{}
 	e.playRolling = nil
+	e.playVLog = nil
+	e.visualLog = visualLogState{}
 	e.output.mu.Lock()
 	e.output.panicReport = nil
 	e.output.panicRuntimeOpen = false

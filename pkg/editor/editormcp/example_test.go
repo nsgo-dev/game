@@ -178,4 +178,6 @@ func ExampleServer_AddTool() {
 	// turn_start edit
 	// turn_status read
 	// viewport_image read
+	// visual_log_query read
+	// visual_log_scrub read
 }
