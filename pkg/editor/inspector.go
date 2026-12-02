@@ -2795,6 +2795,9 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 
 		// Each Component as its own titled Spec section (e.g. PATROL, HEALTH, PHYSICS).
 		if obj != nil {
+			structOff := func() bool {
+				return disabled() || !isLocal
+			}
 			for _, compName := range sortedMapKeys(obj.Components) {
 				cn := compName
 				compTitle := strings.ToUpper(cn)
@@ -2805,11 +2808,61 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				remove := removeButton("inspector-comp-"+cn+"-remove", ed.T("inspector.removeComponent", l10n.Param("name", cn)), disabled, func() {
 					ed.report(ed.RemoveComponent(objID, cn))
 				})
+				menuLabel := ed.T("inspector.componentMenu", l10n.Param("name", cn))
+				menuChildren := []core.Node{
+					ui.MenuItem{
+						TestID:   "inspector-comp-" + cn + "-menu-remove",
+						Text:     ed.T("inspector.removeComponentMenu"),
+						Variant:  ui.MenuItemDanger,
+						Disabled: disabled,
+						OnSelect: func() {
+							ed.report(ed.RemoveComponent(objID, cn))
+						},
+					},
+					pluginContextMenuNodes{
+						ed:           ed,
+						rev:          rev,
+						target:       TargetComponent,
+						ref:          ContextRef{ObjectID: objID, Layer: layerName, Component: cn},
+						testIDPrefix: "inspector-comp-menu",
+						leadingSep:   true,
+						disabled:     structOff,
+					},
+				}
+				kebab := ui.Menu{
+					TestID: "inspector-comp-" + cn + "-menu",
+					Label:  menuLabel,
+					Trigger: ui.Button{
+						Icon:     lucide.EllipsisVertical,
+						Label:    menuLabel,
+						Size:     ui.SizeSmall,
+						Variant:  ui.ButtonGhost,
+						Side:     24,
+						IconSize: 13,
+						Tint:     func() core.Color { return ed.Palette(cx).TextFaint },
+						Style: core.Style{
+							CornerRadius: specRadiusControl,
+							FocusVisible: spec.FocusRing(-2),
+						},
+					},
+					Children: menuChildren,
+				}
+				compTrailing := core.View{
+					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
+					Children: []core.Node{kebab, remove},
+				}
+				wrapHeader := func(hdr core.Node) core.Node {
+					return ui.ContextMenu{
+						TestID:   "inspector-comp-" + cn + "-context",
+						Trigger:  hdr,
+						Children: menuChildren,
+					}
+				}
 
 				if in, plugin := ed.pluginInspector(cn); in != nil {
 					if !filtering || matchesInspectorFilter(q, compTitle, cn) {
-						nodes = append(nodes, inspectorTitledSection(
-							cx, ed, rev, "comp-"+cn, "inspector-comp-"+cn, compTitle, compDoc, 1, nil, nil, remove, filtering,
+						nodes = append(nodes, inspectorTitledSectionWithHeaderWrap(
+							cx, ed, rev, "comp-"+cn, "inspector-comp-"+cn, compTitle, compDoc, 1, nil, nil, compTrailing, wrapHeader, filtering,
 							[]core.Node{
 								core.View{
 									TestID:   "inspector-plugin-" + plugin + "-" + cn,
@@ -3001,7 +3054,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 							}
 						}
 						fNames := fieldNames
-						nodes = append(nodes, inspectorTitledSection(
+						nodes = append(nodes, inspectorTitledSectionWithHeaderWrap(
 							cx, ed, rev, "comp-"+cn, "inspector-comp-"+cn, compTitle, compDoc, matchedFields,
 							func() int {
 								n := 0
@@ -3021,7 +3074,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 								}
 								return n
 							},
-							remove, filtering, compRows,
+							compTrailing, wrapHeader, filtering, compRows,
 						))
 					}
 					continue
@@ -3030,8 +3083,8 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				m, ok := obj.Components[cn].(map[string]any)
 				if !ok {
 					if !filtering || matchesInspectorFilter(q, compTitle, cn) {
-						nodes = append(nodes, inspectorTitledSection(
-							cx, ed, rev, "comp-"+cn, "inspector-comp-"+cn, compTitle, compDoc, 0, nil, nil, remove, filtering, nil,
+						nodes = append(nodes, inspectorTitledSectionWithHeaderWrap(
+							cx, ed, rev, "comp-"+cn, "inspector-comp-"+cn, compTitle, compDoc, 0, nil, nil, compTrailing, wrapHeader, filtering, nil,
 						))
 					}
 					continue
@@ -3150,7 +3203,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 				}
 				if len(compRows) > 0 || (!filtering && len(m) == 0) || (filtering && matchesInspectorFilter(q, compTitle, cn)) {
 					fNames := fieldNames
-					nodes = append(nodes, inspectorTitledSection(
+					nodes = append(nodes, inspectorTitledSectionWithHeaderWrap(
 						cx, ed, rev, "comp-"+cn, "inspector-comp-"+cn, compTitle, compDoc, len(compRows),
 						func() int {
 							n := 0
@@ -3170,7 +3223,7 @@ func inspectorFieldsView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], o
 							}
 							return n
 						},
-						remove, filtering, compRows,
+						compTrailing, wrapHeader, filtering, compRows,
 					))
 				}
 			}

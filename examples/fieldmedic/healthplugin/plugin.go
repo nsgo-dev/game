@@ -54,6 +54,23 @@ func Plugin() editor.Plugin {
 			},
 			Run: HealAll,
 		}},
+		ContextActions: []editor.ContextAction{{
+			ID:     "heal",
+			Label:  "Heal",
+			Target: editor.TargetObject,
+			Action: editor.AgentEdit,
+			Applies: func(ed *editor.Editor, t editor.ContextRef) bool {
+				o, _ := ed.FindResolvedObject(t.ObjectID)
+				if o == nil || o.Components == nil {
+					return false
+				}
+				_, ok := o.Components[health.Name]
+				return ok
+			},
+			Run: func(ed *editor.Editor, t editor.ContextRef) error {
+				return Heal(ed, t.ObjectID)
+			},
+		}},
 	}
 }
 
@@ -223,6 +240,28 @@ func drawPatients(ed *editor.Editor, d *core.Drawing) {
 			d.ClosePath().Stroke()
 		}
 	}
+}
+
+// Heal sets patient objectID's hit points to its max as one undoable step, and returns editor.ErrPlaying while the scene plays. A patient already at its max is left as it is without adding a step.
+func Heal(ed *editor.Editor, objectID string) error {
+	if ed.Playing() {
+		return editor.ErrPlaying
+	}
+	o, _, _ := ed.FindObject(objectID)
+	if o == nil {
+		return fmt.Errorf("health: object %q not found", objectID)
+	}
+	s, ok, err := health.Read(o)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("health: object %q has no %s component", objectID, health.Name)
+	}
+	if s.HP >= s.Max {
+		return nil
+	}
+	return ed.SetComponentField(objectID, health.Name, health.FieldHP, s.Max)
 }
 
 // HealAll sets every patient's hit points to its max as one undoable step, and returns editor.ErrPlaying while the scene plays. Patients already at their max are left as they are, and it adds no step when every patient is.

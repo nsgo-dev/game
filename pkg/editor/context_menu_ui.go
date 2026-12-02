@@ -558,6 +558,11 @@ func objectContextMenuItems(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]
 		)
 	}
 
+	items = append(items, ed.pluginContextMenuItems(cx, rev, TargetObject, ContextRef{
+		ObjectID: id,
+		Layer:    layerName,
+	}, "context-menu", len(items) > 0, structOff)...)
+
 	return items
 }
 

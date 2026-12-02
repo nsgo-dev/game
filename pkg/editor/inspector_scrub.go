@@ -401,6 +401,28 @@ func inspectorTitledSection(
 	forceExpanded bool,
 	body []core.Node,
 ) core.Node {
+	return inspectorTitledSectionWithHeaderWrap(
+		cx, ed, rev, sectionID, titleTestID, title, titleTip, fieldCount,
+		problemCount, reviewCount, trailing, nil, forceExpanded, body,
+	)
+}
+
+func inspectorTitledSectionWithHeaderWrap(
+	cx *core.Scope,
+	ed *Editor,
+	rev *core.Signal[uint64],
+	sectionID string,
+	titleTestID string,
+	title string,
+	titleTip string,
+	fieldCount int,
+	problemCount func() int,
+	reviewCount func() int,
+	trailing core.Node,
+	wrapHeader func(core.Node) core.Node,
+	forceExpanded bool,
+	body []core.Node,
+) core.Node {
 	type sectionMeta struct {
 		probs   int
 		reviews int
@@ -556,6 +578,9 @@ func inspectorTitledSection(
 			},
 			Children: []core.Node{headerBtn, trailing},
 		}
+	}
+	if wrapHeader != nil {
+		headerRow = wrapHeader(headerRow)
 	}
 
 	return core.View{

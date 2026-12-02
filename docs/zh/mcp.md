@@ -536,7 +536,7 @@ claude mcp add game-editor -- go tool game mcp
 
 工具是一个注册表，编辑器的其他部分通过 `Server.AddTool` 加入，使每个带按钮或快捷键的操作都有对应的工具。`Tool` 有名称、描述、参数的 JSON Schema、`Action`（`ActionRead`、`ActionEdit`、`ActionCreate`、`ActionDelete`、`ActionRun` 或 `ActionCode`，编辑器的权限规则据此判断）、可选的 `Target` 目标解析函数以及处理函数。处理函数运行在服务器的某个 goroutine 上，通过 `Call.Editor` 访问编辑器：它把一个函数交给编辑器的 goroutine 执行并等待完成，因此工具可以等待别处的工作，也可以返回图片。工具列表变化时会通知客户端。
 
-编辑器插件也可以在不导入 `editormcp` 的情况下自动贡献工具：在 `editor.Plugin` 上声明 `AgentTools`（`editor.AgentTool`）或在 `PluginCommand` 上设置 `Action`（`editor.AgentAction`，详见[编辑器插件](editor.md#编辑器插件492898)）。每个 `editormcp.Server` 都会订阅编辑器的插件启停生命周期，自动以 `plugin.<plugin>.<name>` 增删启用插件的工具（并在 `Server.RegisterAutomation` 中使用按插件隔离的子作用域），应用与内置工具相同的 **Settings › Tools** 开关（`AgentDelete` 默认关闭）和 `permissions.yaml` 权限规则。
+编辑器插件也可以在不导入 `editormcp` 的情况下自动贡献工具：在 `editor.Plugin` 上声明 `AgentTools`（`editor.AgentTool`）、`ContextActions`（`editor.ContextAction`）或在 `PluginCommand` 上设置 `Action`（`editor.AgentAction`，详见[编辑器插件](editor.md#编辑器插件492898)）。每个 `editormcp.Server` 都会订阅编辑器的插件启停生命周期，自动以 `plugin.<plugin>.<name>` 增删启用插件的工具（并在 `Server.RegisterAutomation` 中使用按插件隔离的子作用域），应用与内置工具相同的 **Settings › Tools** 开关（`AgentDelete` 默认关闭）和 `permissions.yaml` 权限规则。
 
 ### 权限规则强制执行
 

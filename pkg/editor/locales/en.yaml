@@ -2495,6 +2495,7 @@ strings:
   inspector.collider.heightfield: Heightfield
   inspector.collider.sphere: Sphere
   inspector.collider.trimesh: Triangle mesh
+  inspector.componentMenu: Component actions for {name}
   inspector.connect: Connect
   inspector.delete: Delete
   inspector.deleteProperty: Delete property {key}
@@ -2549,6 +2550,7 @@ strings:
   inspector.problemCountOther: '{count} problems'
   inspector.remoteTitle: Remote Inspector
   inspector.removeComponent: Remove component {name}
+  inspector.removeComponentMenu: Remove
   inspector.removeConnection: Remove connection
   inspector.removeGroup: Remove group {name}
   inspector.rotX: Rot X

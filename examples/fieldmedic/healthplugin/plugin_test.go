@@ -465,3 +465,126 @@ func TestHealAllToolThroughMCPServer(t *testing.T) {
 		t.Fatalf("expected %s to reappear after Undo turns health plugin back on", toolName)
 	}
 }
+
+func TestHealObjectContextMenuAndMCPTool(t *testing.T) {
+	ed := newEditor(t)
+	if _, err := ed.PlaceObject("patients", sceneformat.ObjectDoc{
+		ID:   "bench",
+		Name: "Bench",
+		X:    20,
+		Y:    20,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ed.ClearSelection()
+	ed.History.Clear()
+
+	before, err := ed.SaveYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1400, 900), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+
+	// 1. Object without health omits Heal.
+	app.RightClick("id:scene-tree-row-bench")
+	if app.Exists("id:context-menu-plugin-health-heal") {
+		t.Fatal("object without health should omit Heal context menu item")
+	}
+	app.Key("escape")
+	if app.Exists("id:scene-tree-copy-bench") {
+		t.Fatal("bench context menu stayed open after Escape")
+	}
+
+	// 2. Patient with health shows Heal, heals to max in one step, and ONE Undo restores byte-for-byte.
+	app.RightClick("id:scene-tree-row-bram")
+	if !app.Exists("id:context-menu-plugin-health-heal") {
+		t.Fatal("patient bram missing context-menu-plugin-health-heal item")
+	}
+	if got := fieldText(app.Find("id:context-menu-plugin-health-heal")); got != "Heal" {
+		t.Fatalf("Heal item text = %q, want Heal", got)
+	}
+	app.Press("id:context-menu-plugin-health-heal")
+	app.Settle()
+	if got := hp(ed, "bram"); got != 12 {
+		t.Fatalf("bram hp after Heal = %d, want 12 (status=%q)", got, ed.Status)
+	}
+	app.Key("meta+z")
+	afterUndo, err := ed.SaveYAML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterUndo) != string(before) {
+		t.Fatalf("ONE Undo did not restore scene:\n%s\nwant:\n%s", afterUndo, before)
+	}
+
+	// 3. MCP tool plugin.health.heal heals ada and refuses bench (without health).
+	edMCP := newEditor(t)
+	if _, err := edMCP.PlaceObject("patients", sceneformat.ObjectDoc{
+		ID:   "bench",
+		Name: "Bench",
+		X:    20,
+		Y:    20,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	edMCP.History.Clear()
+
+	ctx := context.Background()
+	var srv *editormcp.Server
+	edMCP.RunHeadless(func() {
+		srv = editormcp.New(edMCP, editormcp.Options{})
+	})
+	t.Cleanup(func() {
+		edMCP.RunHeadless(func() { _ = srv.Close() })
+	})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverTransport); err != nil {
+		t.Fatal(err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "fieldmedic-heal-test", Version: "1.0.0"}, nil)
+	cs, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "plugin.health.heal",
+		Arguments: map[string]any{"id": "bench"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError {
+		t.Fatal("expected plugin.health.heal on bench without health to fail")
+	}
+
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "plugin.health.heal",
+		Arguments: map[string]any{"id": "ada"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		var msg string
+		if len(res.Content) > 0 {
+			if tc, ok := res.Content[0].(*mcp.TextContent); ok {
+				msg = tc.Text
+			}
+		}
+		t.Fatalf("plugin.health.heal on ada returned error: %q (%+v)", msg, res.Content)
+	}
+	edMCP.RunHeadless(func() {
+		if got := hp(edMCP, "ada"); got != 10 {
+			t.Errorf("ada hp after MCP heal = %d, want 10", got)
+		}
+		edMCP.Undo()
+		if got := hp(edMCP, "ada"); got != 8 {
+			t.Errorf("ada hp after Undo = %d, want 8", got)
+		}
+	})
+}

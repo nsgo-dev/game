@@ -92,7 +92,7 @@ func LayersView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node 
 	row := func(cx *core.Scope, item ui.TreeItem) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			name, _ := item.Key().(string)
-			return layerPanelRow(cx, ed, layers, name, editing, hint, startEdit, editsOff)
+			return layerPanelRow(cx, ed, rev, layers, name, editing, hint, startEdit, editsOff)
 		})
 	}
 
@@ -171,7 +171,7 @@ func layerPosition(ls []LayerInfo, name string) (int, int) {
 	return slices.IndexFunc(ls, func(l LayerInfo) bool { return l.Name == name }), len(ls)
 }
 
-func layerPanelRow(cx *core.Scope, ed *Editor, layers func() []LayerInfo, name string, editing *core.Signal[string], hint *core.Signal[layerHint], startEdit func(string), editsOff func() bool) core.Node {
+func layerPanelRow(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], layers func() []LayerInfo, name string, editing *core.Signal[string], hint *core.Signal[layerHint], startEdit func(string), editsOff func() bool) core.Node {
 	colors := ui.ColorsOf(cx)
 	rowRef := new(core.Ref)
 	info := func() LayerInfo {
@@ -350,6 +350,15 @@ func layerPanelRow(cx *core.Scope, ed *Editor, layers func() []LayerInfo, name s
 			OnSelect: func() { ed.report(ed.RevertLayerOverrides(name)) }},
 		ui.MenuItem{TestID: "layers-remove-" + name, Text: ed.T("layers.remove"), Variant: ui.MenuItemDanger, Disabled: editsOff,
 			OnSelect: func() { ed.report(ed.RemoveLayer(name)) }},
+		pluginContextMenuNodes{
+			ed:           ed,
+			rev:          rev,
+			target:       TargetLayer,
+			ref:          ContextRef{Layer: name},
+			testIDPrefix: "layers-ctx",
+			leadingSep:   true,
+			disabled:     editsOff,
+		},
 	}
 
 	return ui.ContextMenu{

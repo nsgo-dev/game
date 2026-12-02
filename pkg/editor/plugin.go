@@ -135,6 +135,8 @@ type Plugin struct {
 	Overlays []ViewportOverlay
 	// Commands are added to the editor's command registry, desktop menu bar, command palette, and keyboard shortcuts while the plugin is on.
 	Commands []PluginCommand
+	// ContextActions are added to object, component, file, and layer context menus and exposed as MCP tools ("plugin.<plugin>.<id>") while the plugin is on.
+	ContextActions []ContextAction
 	// AgentTools are added to the editor's MCP server (and automation registry) while the plugin is on, served as "plugin.<plugin>.<name>".
 	AgentTools []AgentTool
 	// Catalog optionally supplies localized strings for this plugin (for example English and Simplified Chinese) resolved in the editor's active language via Editor.PluginT, Editor.PluginPlural, and panel/tool/command TitleKey/LabelKey fields.
@@ -376,7 +378,83 @@ type PluginCommand struct {
 	Run func(ed *Editor) error
 }
 
-// RegisterPlugin makes p available to the editor. It is on while the open project names it under editor.plugins in game.yaml, or after SetPluginEnabled turns it on. RegisterPlugin refuses a name that is empty, has spaces or control characters or is already registered, an invalid Module path, an API other than gameplugin.APIVersion (ErrPluginAPIMismatch), an invalid or unsatisfied Engine constraint against the linked github.com/nsgo-dev/game version (ErrPluginEngineUnsatisfied; a "(devel)" build skips the check with a status note), a panel, inspector, tool, command or agent tool without its ID/Name, title, label, component, valid Action or function, a panel or tool ID or component name with control characters, a command ID with spaces or control characters, an agent tool or command with Action whose full MCP tool name ("plugin.<plugin>.<name>") is invalid or collides with another tool, an agent tool whose InputSchema is not a JSON Schema object with type "object", a panel with an unknown dock, two panels, inspectors, tools, commands or agent tools of p with the same ID/Name or component, and any command whose shortcut is invalid or clashes with an already-registered shortcut. An API mismatch or unsatisfied engine constraint is recorded so PluginProblems reports it if the open project lists p.Name. The editor keeps a copy of p's lists.
+// ContextTarget identifies which editor context menu hosts a ContextAction.
+type ContextTarget int
+
+const (
+	// TargetObject places the action in the object context menu (2D/3D viewports, keyboard menu key, and Scene Tree rows).
+	TargetObject ContextTarget = iota
+	// TargetComponent places the action in a component's inspector section menu (kebab button and header right-click).
+	TargetComponent
+	// TargetFile places the action in the Files panel row context menu.
+	TargetFile
+	// TargetLayer places the action in the Layers panel row context menu.
+	TargetLayer
+)
+
+// Valid reports whether t is one of the recognized ContextTarget values.
+func (t ContextTarget) Valid() bool {
+	return t >= TargetObject && t <= TargetLayer
+}
+
+// String returns the target's canonical name: "object", "component", "file", or "layer".
+func (t ContextTarget) String() string {
+	switch t {
+	case TargetObject:
+		return "object"
+	case TargetComponent:
+		return "component"
+	case TargetFile:
+		return "file"
+	case TargetLayer:
+		return "layer"
+	default:
+		return fmt.Sprintf("ContextTarget(%d)", int(t))
+	}
+}
+
+// ContextRef identifies the target passed to ContextAction.Applies and ContextAction.Run.
+// Only the fields relevant to ContextAction.Target are populated:
+//   - TargetObject: ObjectID, Layer
+//   - TargetComponent: ObjectID, Layer, Component
+//   - TargetFile: File
+//   - TargetLayer: Layer
+type ContextRef struct {
+	ObjectID  string
+	Layer     string
+	Component string
+	File      string
+}
+
+// ContextAction is a context-menu action contributed by a plugin while it is on.
+// It appears in the menu for Target when Applies (if non-nil) returns true (with menu item test IDs
+// "context-menu-plugin-<plugin>-<id>", "inspector-comp-menu-plugin-<plugin>-<id>",
+// "files-ctx-plugin-<plugin>-<id>", and "layers-ctx-plugin-<plugin>-<id>"), and is also exposed
+// as an MCP tool named "plugin.<plugin>.<id>" with Action's permission tier.
+type ContextAction struct {
+	// ID identifies the action within its plugin; unique across the plugin's commands, agent tools, and context actions; its MCP tool name is "plugin.<plugin>.<id>".
+	ID string
+	// Label is the display text shown in the context menu (and the MCP tool title).
+	Label string
+	// LabelKey is an optional localization key in the plugin's catalog used in place of Label when present.
+	LabelKey string
+	// Target selects which context menu hosts this action (TargetObject, TargetComponent, TargetFile, or TargetLayer).
+	Target ContextTarget
+	// Group optionally groups the action into a submenu with this title.
+	Group string
+	// GroupKey is an optional localization key in the plugin's catalog used in place of Group when present.
+	GroupKey string
+	// Danger styles the menu item with ui.MenuItemDanger.
+	Danger bool
+	// Action classifies what the action does for MCP permission evaluation and UI edit guards (AgentRead, AgentEdit, AgentCreate, AgentDelete, AgentRun, or AgentCode). Required.
+	Action AgentAction
+	// Applies, when set, reports whether the action applies to t; returning false omits the item from the menu and refuses MCP execution (nil means always).
+	Applies func(ed *Editor, t ContextRef) bool
+	// Run executes the action on the editor goroutine against t. Required.
+	Run func(ed *Editor, t ContextRef) error
+}
+
+// RegisterPlugin makes p available to the editor. It is on while the open project names it under editor.plugins in game.yaml, or after SetPluginEnabled turns it on. RegisterPlugin refuses a name that is empty, has spaces or control characters or is already registered, an invalid Module path, an API other than gameplugin.APIVersion (ErrPluginAPIMismatch), an invalid or unsatisfied Engine constraint against the linked github.com/nsgo-dev/game version (ErrPluginEngineUnsatisfied; a "(devel)" build skips the check with a status note), a panel, inspector, tool, command, context action or agent tool without its ID/Name, title, label, component, valid Target, valid Action or function, a panel or tool ID or component name with control characters, a command or context action ID with spaces or control characters, an agent tool, context action or command with Action whose full MCP tool name ("plugin.<plugin>.<name>") is invalid or collides with another tool, an agent tool whose InputSchema is not a JSON Schema object with type "object", a panel with an unknown dock, two panels, inspectors, tools, commands, context actions or agent tools of p with the same ID/Name or component, and any command whose shortcut is invalid or clashes with an already-registered shortcut. An API mismatch or unsatisfied engine constraint is recorded so PluginProblems reports it if the open project lists p.Name. The editor keeps a copy of p's lists.
 func (e *Editor) RegisterPlugin(p Plugin) error {
 	if err := validatePluginName(p.Name); err != nil {
 		return err
@@ -515,6 +593,13 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 		clonedAgentTools[i] = t
 	}
 	p.AgentTools = clonedAgentTools
+	for _, a := range p.ContextActions {
+		full := pluginAgentToolName(p.Name, a.ID)
+		if e.hasRegisteredPluginAgentTool(full) {
+			return fmt.Errorf("editor: plugin %s: agent tool %q is already registered", p.Name, full)
+		}
+	}
+	p.ContextActions = slices.Clone(p.ContextActions)
 	cat, err := buildPluginCatalog(&p)
 	if err != nil {
 		return err
@@ -685,7 +770,8 @@ func validatePlugin(p *Plugin) error {
 		overlays[o.ID] = struct{}{}
 	}
 	cmds := make(map[string]struct{}, len(p.Commands))
-	agentTools := make(map[string]struct{}, len(p.AgentTools)+len(p.Commands))
+	toolNames := make(map[string]struct{}, len(p.AgentTools))
+	agentTools := make(map[string]struct{}, len(p.AgentTools)+len(p.Commands)+len(p.ContextActions))
 	for i, c := range p.Commands {
 		switch {
 		case c.ID == "":
@@ -732,6 +818,42 @@ func validatePlugin(p *Plugin) error {
 		if _, dup := agentTools[full]; dup {
 			return fmt.Errorf("%s: duplicate agent tool name %q", where, full)
 		}
+		toolNames[t.Name] = struct{}{}
+		agentTools[full] = struct{}{}
+	}
+	ctxActions := make(map[string]struct{}, len(p.ContextActions))
+	for i, a := range p.ContextActions {
+		switch {
+		case a.ID == "":
+			return fmt.Errorf("%s: context action %d has no ID", where, i)
+		case strings.IndexFunc(a.ID, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0:
+			return fmt.Errorf("%s: context action ID %q must have no spaces or control characters", where, a.ID)
+		case strings.TrimSpace(a.Label) == "" && strings.TrimSpace(a.LabelKey) == "":
+			return fmt.Errorf("%s: context action %q has no label", where, a.ID)
+		case !a.Target.Valid():
+			return fmt.Errorf("%s: context action %q has unknown target %v", where, a.ID, a.Target)
+		case !a.Action.Valid():
+			return fmt.Errorf("%s: context action %q must specify a valid Action (read, edit, create, delete, run, or code), got %q", where, a.ID, a.Action)
+		case a.Run == nil:
+			return fmt.Errorf("%s: context action %q has no Run", where, a.ID)
+		}
+		full := pluginAgentToolName(p.Name, a.ID)
+		if !validAgentToolName(a.ID) || !validAgentToolName(full) {
+			return fmt.Errorf("%s: context action %q cannot form a valid tool name %q (must be 1 to 128 letters, digits, '_', '-' or '.')", where, a.ID, full)
+		}
+		if _, dup := cmds[a.ID]; dup {
+			return fmt.Errorf("%s: context action %q collides with command %q", where, a.ID, a.ID)
+		}
+		if _, dup := toolNames[a.ID]; dup {
+			return fmt.Errorf("%s: context action %q collides with agent tool %q", where, a.ID, a.ID)
+		}
+		if _, dup := ctxActions[a.ID]; dup {
+			return fmt.Errorf("%s: two context actions have ID %q", where, a.ID)
+		}
+		if _, dup := agentTools[full]; dup {
+			return fmt.Errorf("%s: duplicate agent tool name %q", where, full)
+		}
+		ctxActions[a.ID] = struct{}{}
 		agentTools[full] = struct{}{}
 	}
 	return nil
@@ -765,6 +887,11 @@ func (e *Editor) hasRegisteredPluginAgentTool(fullName string) bool {
 		}
 		for _, c := range p.Commands {
 			if c.Action != "" && pluginCommandID(p.Name, c.ID) == fullName {
+				return true
+			}
+		}
+		for _, a := range p.ContextActions {
+			if pluginAgentToolName(p.Name, a.ID) == fullName {
 				return true
 			}
 		}
@@ -1417,6 +1544,195 @@ func (e *Editor) PluginAgentTools(pluginName string) []AgentTool {
 		})
 	}
 	return out
+}
+
+// PluginContextActions returns the context-menu actions contributed by the active plugin named pluginName
+// with Label and Group resolved in the editor's active language, or nil when pluginName is not currently active.
+func (e *Editor) PluginContextActions(pluginName string) []ContextAction {
+	if e == nil || pluginName == "" {
+		return nil
+	}
+	p := e.activePlugin(pluginName)
+	if p == nil || len(p.ContextActions) == 0 {
+		return nil
+	}
+	out := make([]ContextAction, len(p.ContextActions))
+	for i, a := range p.ContextActions {
+		a.Label = e.translatePluginText(p, a.LabelKey, a.Label)
+		a.Group = e.translatePluginText(p, a.GroupKey, a.Group)
+		out[i] = a
+	}
+	return out
+}
+
+func (e *Editor) pluginContextMenuDigest(target ContextTarget, ref ContextRef) string {
+	if e == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range e.activePlugins() {
+		var matched strings.Builder
+		for _, a := range p.ContextActions {
+			if a.Target != target {
+				continue
+			}
+			if a.Applies != nil && !a.Applies(e, ref) {
+				continue
+			}
+			matched.WriteByte('|')
+			matched.WriteString(a.ID)
+			matched.WriteByte(':')
+			matched.WriteString(e.translatePluginText(p, a.GroupKey, a.Group))
+			matched.WriteByte(':')
+			matched.WriteString(e.translatePluginText(p, a.LabelKey, a.Label))
+			if a.Danger {
+				matched.WriteString(":danger")
+			}
+		}
+		if matched.Len() > 0 {
+			if b.Len() == 0 {
+				b.WriteString(e.ResolvedLanguage())
+			}
+			b.WriteByte('\n')
+			b.WriteString(p.Name)
+			b.WriteString(matched.String())
+		}
+	}
+	return b.String()
+}
+
+func (e *Editor) pluginContextMenuItems(
+	_ *core.Scope,
+	_ *core.Signal[uint64],
+	target ContextTarget,
+	ref ContextRef,
+	testIDPrefix string,
+	leadingSep bool,
+	mutDisabled func() bool,
+) []core.Node {
+	if e == nil {
+		return nil
+	}
+	type menuEntry struct {
+		groupName string
+		node      core.Node
+		children  []core.Node
+	}
+	var out []core.Node
+	backLabel := e.T("contextMenu.back")
+	for _, p := range e.activePlugins() {
+		var entries []menuEntry
+		groupIdx := make(map[string]int)
+		for _, a := range p.ContextActions {
+			if a.Target != target {
+				continue
+			}
+			if a.Applies != nil && !a.Applies(e, ref) {
+				continue
+			}
+			act := a
+			label := e.translatePluginText(p, act.LabelKey, act.Label)
+			if label == "" {
+				label = act.ID
+			}
+			var itemDisabled func() bool
+			if act.Action != AgentRead {
+				itemDisabled = mutDisabled
+			}
+			item := ui.MenuItem{
+				TestID:   testIDPrefix + "-plugin-" + p.Name + "-" + act.ID,
+				Text:     label,
+				Disabled: itemDisabled,
+				OnSelect: func() {
+					e.report(act.Run(e, ref))
+				},
+			}
+			if act.Danger {
+				item.Variant = ui.MenuItemDanger
+			}
+			groupLabel := e.translatePluginText(p, act.GroupKey, act.Group)
+			if groupLabel == "" {
+				entries = append(entries, menuEntry{node: item})
+				continue
+			}
+			if idx, ok := groupIdx[groupLabel]; ok {
+				entries[idx].children = append(entries[idx].children, item)
+			} else {
+				groupIdx[groupLabel] = len(entries)
+				entries = append(entries, menuEntry{groupName: groupLabel, children: []core.Node{item}})
+			}
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		if len(out) > 0 || leadingSep {
+			out = append(out, ui.MenuSeparator{})
+		}
+		usedSlugs := make(map[string]int)
+		for _, ent := range entries {
+			if ent.groupName == "" {
+				out = append(out, ent.node)
+				continue
+			}
+			slug := sanitizePluginMenuGroupSlug(ent.groupName)
+			if count := usedSlugs[slug]; count > 0 {
+				usedSlugs[slug] = count + 1
+				slug = fmt.Sprintf("%s-%d", slug, count+1)
+			} else {
+				usedSlugs[slug] = 1
+			}
+			out = append(out, ui.Submenu{
+				TestID:   testIDPrefix + "-plugin-" + p.Name + "-group-" + slug,
+				Text:     ent.groupName,
+				Back:     backLabel,
+				Children: ent.children,
+			})
+		}
+	}
+	return out
+}
+
+func sanitizePluginMenuGroupSlug(group string) string {
+	var b strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(group)) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+			prevDash = false
+		case !prevDash && b.Len() > 0:
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	slug := strings.TrimRight(b.String(), "-")
+	if slug == "" {
+		return "group"
+	}
+	return slug
+}
+
+type pluginContextMenuNodes struct {
+	ed           *Editor
+	rev          *core.Signal[uint64]
+	target       ContextTarget
+	ref          ContextRef
+	testIDPrefix string
+	leadingSep   bool
+	disabled     func() bool
+}
+
+func (n pluginContextMenuNodes) Render(cx *core.Scope) core.Node {
+	key := core.NewMemo(cx, func() string {
+		_ = n.rev.Get()
+		return n.ed.pluginContextMenuDigest(n.target, n.ref)
+	})
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if key.Get() == "" {
+			return core.Group{}
+		}
+		return core.Group(n.ed.pluginContextMenuItems(cx, n.rev, n.target, n.ref, n.testIDPrefix, n.leadingSep, n.disabled))
+	})
 }
 
 func validateEmptyAgentArgs(args json.RawMessage) error {

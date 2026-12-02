@@ -915,5 +915,10 @@ func (e *Editor) objectContextMenuDigest(id string, dark bool) string {
 		b.WriteString(e.Doc.Layers[li].Name)
 		fmt.Fprintf(&b, ":%d", len(e.Doc.Layers[li].Objects))
 	}
+	_, layerName, _, _ := e.resolveContextObject(id)
+	if pd := e.pluginContextMenuDigest(TargetObject, ContextRef{ObjectID: id, Layer: layerName}); pd != "" {
+		b.WriteByte('|')
+		b.WriteString(pd)
+	}
 	return b.String()
 }

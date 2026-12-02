@@ -2495,6 +2495,7 @@ strings:
   inspector.collider.heightfield: 高度场
   inspector.collider.sphere: 球体
   inspector.collider.trimesh: 三角网格
+  inspector.componentMenu: 组件 {name} 操作
   inspector.connect: 连接
   inspector.delete: 删除
   inspector.deleteProperty: 删除属性 {key}
@@ -2549,6 +2550,7 @@ strings:
   inspector.problemCountOther: '{count} 个问题'
   inspector.remoteTitle: 远程检查器
   inspector.removeComponent: 移除组件 {name}
+  inspector.removeComponentMenu: 移除
   inspector.removeConnection: 移除连接
   inspector.removeGroup: 移除分组 {name}
   inspector.rotX: 旋转 X

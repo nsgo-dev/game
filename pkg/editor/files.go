@@ -231,6 +231,15 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 							ed.report(ed.OpenNewAssetDialog(NewAssetTileset, ctxDir))
 						},
 					},
+					pluginContextMenuNodes{
+						ed:           ed,
+						rev:          rev,
+						target:       TargetFile,
+						ref:          ContextRef{File: p},
+						testIDPrefix: "files-ctx",
+						leadingSep:   true,
+						disabled:     func() bool { _ = rev.Get(); return ed.Playing() },
+					},
 				},
 			})
 		}
