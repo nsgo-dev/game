@@ -160,10 +160,15 @@ func (q *Queue) BuildWithOcclusion(viewProj math3d.Mat4, camPos math3d.Vec3, ite
 	// near half of an NO projection (#546).
 	frustum := math3d.FrustumFromMat4NO(viewProj)
 
+	texBytes := q.TextureBytes
+	bufBytes := q.BufferBytes
+	if texBytes == 0 && bufBytes == 0 {
+		texBytes, bufBytes = ResourceTotals()
+	}
 	stats := RenderStats{
 		TotalItems:   len(items),
-		TextureBytes: q.TextureBytes,
-		BufferBytes:  q.BufferBytes,
+		TextureBytes: texBytes,
+		BufferBytes:  bufBytes,
 	}
 
 	for i := range items {

@@ -350,7 +350,11 @@ func mergeSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *cor
 				chipFg = p.TextSecondary
 				switch item.Choice {
 				case MergeChoiceAgent:
-					chipText = ed.T("mergeConflict.chip.agent")
+					if item.Agent.Source == "agent" {
+						chipText = ed.T("mergeConflict.chip.agent")
+					} else {
+						chipText = ed.T("mergeConflict.chip.rule")
+					}
 				case MergeChoiceMine:
 					chipText = ed.T("mergeConflict.chip.mine")
 				case MergeChoiceTheirs:
@@ -605,31 +609,53 @@ func mergeSidebarView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *cor
 						},
 					),
 				},
-				ui.Button{
-					TestID:  "merge-take-all-agent",
-					Text:    ed.T("mergeConflict.takeAllAgent", l10n.Param("count", total)),
-					Icon:    lucide.Sparkles,
-					Variant: ui.ButtonGhost,
-					Size:    ui.SizeSmall,
-					Color:   func() core.Color { return agentTint },
-					Tint:    func() core.Color { return p.Agent.Fg },
-					TextStyle: core.Style{
-						FontSize:   12,
-						FontWeight: 500,
-						Color:      p.TextPrimary,
-					},
-					Style: core.Style{
-						Width:          core.Pct(100),
-						Height:         core.Pt(32),
-						JustifyContent: core.JustifyCenter,
-						CornerRadius:   8,
-						BorderWidth:    1,
-						BorderColor:    agentEdge,
-					},
-					OnPress: func() {
-						ed.report(ed.TakeAllAgentMergeSuggestions())
-					},
-				},
+				func() core.Node {
+					allAgent, anyAgent := sess.mergeSuggestionSources()
+					btnText := ed.T("mergeConflict.takeAllRule", l10n.Param("count", total))
+					btnIcon := lucide.GitMerge
+					btnColor := func() core.Color { return p.Raised }
+					btnTint := func() core.Color { return p.TextSecondary }
+					btnBorder := p.LineRaised
+					if allAgent {
+						btnText = ed.T("mergeConflict.takeAllAgent", l10n.Param("count", total))
+						btnIcon = lucide.Sparkles
+						btnColor = func() core.Color { return agentTint }
+						btnTint = func() core.Color { return p.Agent.Fg }
+						btnBorder = agentEdge
+					} else if anyAgent {
+						btnText = ed.T("mergeConflict.takeAllMixed", l10n.Param("count", total))
+						btnIcon = lucide.Sparkles
+						btnColor = func() core.Color { return agentTint }
+						btnTint = func() core.Color { return p.Agent.Fg }
+						btnBorder = agentEdge
+					}
+					return ui.Button{
+						TestID:  "merge-take-all-agent",
+						Text:    btnText,
+						Label:   btnText,
+						Icon:    btnIcon,
+						Variant: ui.ButtonGhost,
+						Size:    ui.SizeSmall,
+						Color:   btnColor,
+						Tint:    btnTint,
+						TextStyle: core.Style{
+							FontSize:   12,
+							FontWeight: 500,
+							Color:      p.TextPrimary,
+						},
+						Style: core.Style{
+							Width:          core.Pct(100),
+							Height:         core.Pt(32),
+							JustifyContent: core.JustifyCenter,
+							CornerRadius:   8,
+							BorderWidth:    1,
+							BorderColor:    btnBorder,
+						},
+						OnPress: func() {
+							ed.report(ed.TakeAllAgentMergeSuggestions())
+						},
+					}
+				}(),
 			},
 		}
 	})
@@ -1057,6 +1083,12 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 				},
 			}
 			if opt.Reason != "" {
+				reasonIcon := lucide.GitMerge()
+				reasonIconColor := p.TextFaint
+				if isAgent {
+					reasonIcon = lucide.Sparkles()
+					reasonIconColor = p.Agent.Fg
+				}
 				cardChildren = append(cardChildren, core.View{
 					Style: core.Style{
 						Direction:  core.Row,
@@ -1065,13 +1097,13 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 					},
 					Children: []core.Node{
 						core.Icon{
-							SVG: lucide.Sparkles(),
+							SVG: reasonIcon,
 							Style: core.Style{
 								Width:      core.Pt(13),
 								Height:     core.Pt(13),
 								FlexShrink: core.NoShrink,
 								Margin:     core.Edges{Top: 2},
-								Color:      p.Agent.Fg,
+								Color:      reasonIconColor,
 							},
 						},
 						core.Text{
@@ -1081,6 +1113,43 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 								FlexBasis: core.Pt(0),
 								FontSize:  12,
 								Color:     p.TextSecondary,
+							},
+						},
+					},
+				})
+			}
+			if opt.FallbackNote != "" {
+				cardChildren = append(cardChildren, core.View{
+					TestID: testID + "-fallback-note",
+					Style: core.Style{
+						Width:        core.Pct(100),
+						Direction:    core.Row,
+						AlignItems:   core.AlignStart,
+						Gap:          6,
+						Padding:      core.Symmetric(6, 8),
+						CornerRadius: 6,
+						Background:   p.Warning.Fill,
+						BorderWidth:  1,
+						BorderColor:  p.Warning.Edge,
+					},
+					Children: []core.Node{
+						core.Icon{
+							SVG: lucide.TriangleAlert(),
+							Style: core.Style{
+								Width:      core.Pt(12),
+								Height:     core.Pt(12),
+								FlexShrink: core.NoShrink,
+								Margin:     core.Edges{Top: 2},
+								Color:      p.Warning.Fg,
+							},
+						},
+						core.Text{
+							Content: opt.FallbackNote,
+							Style: core.Style{
+								FlexGrow:  1,
+								FlexBasis: core.Pt(0),
+								FontSize:  11.5,
+								Color:     p.Warning.Fg,
 							},
 						},
 					},
@@ -1112,7 +1181,7 @@ func mergeInspectorView(cx *core.Scope, p theme.Palette, ed *Editor, mergeRev *c
 
 		itemID := item.ID
 		bodyChildren := []core.Node{
-			optionCard("merge-option-agent", item.Agent, true),
+			optionCard("merge-option-agent", item.Agent, item.Agent.Source == "agent"),
 			optionCard("merge-option-mine", item.Mine, false),
 			optionCard("merge-option-theirs", item.Theirs, false),
 		}

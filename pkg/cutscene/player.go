@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/scene"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -249,6 +250,15 @@ func (p *Player) Step(dt time.Duration) {
 // Dialogue returns the active dialogue line of the playing timeline cutscene. Read in a view or computation, it subscribes to changes so a HUD can render subtitles automatically.
 func (p *Player) Dialogue() DialogueLine { return p.dialogue.Get() }
 
+// Camera3D returns the active 3D camera of the playing timeline cutscene and true, or the zero camera and false when no 3D timeline cutscene is playing.
+func (p *Player) Camera3D() (scene3d.Camera, bool) {
+	pb := p.cur.GetUntracked()
+	if pb == nil || pb.tl == nil {
+		return scene3d.Camera{}, false
+	}
+	return pb.tl.Camera3D()
+}
+
 // Scene returns a scene that plays video cutscene c as it enters and calls done as it ends, for a cutscene between two scenes: switch to it, and switch on from done.
 //
 //	intro, err := player.Scene(c, func(cutscene.Result) { scenes.Switch(level1, fade) })
@@ -351,13 +361,21 @@ func (p *Player) end(reason Reason, err error, notify bool) {
 	if pb == nil {
 		return
 	}
+	p.cur.Set(nil)
 	if pb.tl != nil {
 		pb.position = pb.tl.Time()
 		pb.tl.onStateHook = nil
 		pb.tl.target.OnDone = nil
-		pb.tl.stopQuiet()
+		if reason == Skipped {
+			pb.tl.playing = false
+			pb.tl.started = false
+			pb.tl.done = true
+			pb.tl.applyFinalForSkip()
+			pb.tl.finish(Skipped, false)
+		} else {
+			pb.tl.stopQuiet()
+		}
 	}
-	p.cur.Set(nil)
 	p.dialogue.Set(DialogueLine{})
 	p.restore(pb)
 	if notify && pb.done != nil {

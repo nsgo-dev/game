@@ -19,6 +19,12 @@ import (
 // ghostKey is the storage key the best lap's ghost is saved under, as the YAML vehicle3d.EncodeGhost writes.
 const ghostKey = "racing.bestLap"
 
+// actionPause is the input map's pause action: Escape or P, the controller's Start, or a press of the HUD's Pause button.
+const actionPause = "pause"
+
+// resumeGraceSteps is how many steps after resuming ignore the player's controls, so a key or trigger still held through the pause does not send the car off before the player has let go.
+const resumeGraceSteps = 30
+
 // racingGame is the running game: the race, the input that drives it, the chase camera and the signals the HUD reads.
 type racingGame struct {
 	cx       *core.Scope
@@ -40,8 +46,13 @@ type racingGame struct {
 	lap, place, lapTime, best, countdown *core.Signal[string]
 	over                                 *core.Signal[bool]
 	errText                              *core.Signal[string]
+	paused                               *core.Signal[bool]
 	ghostReadOnly                        bool
 	padTick                              *core.Signal[int]
+
+	// grace is how many steps left in which resuming ignores the player's controls, and lossPaused whether the pause menu was opened by a controller loss, so a still-lost controller does not reopen it.
+	grace      int
+	lossPaused bool
 
 	wasTouchVisible bool
 	lastTouchAlpha  float32
@@ -67,7 +78,9 @@ func root(cx *core.Scope, started func(*racingGame)) core.Node {
 	loop := &game.Loop{
 		Rate:      stepRate,
 		Immersive: true,
-		Update:    g.update,
+		// Losing the window or sending the app to the background opens the same pause menu, and the race stays stopped until Resume.
+		OnLeave: func(bool) { g.pauseFromLeave() },
+		Update:  g.update,
 		Draw: func(alpha float64) {
 			g.alpha = float32(alpha)
 			visible, touchAlpha := g.touch.Visible(), g.touch.Alpha()
@@ -94,7 +107,7 @@ func root(cx *core.Scope, started func(*racingGame)) core.Node {
 					cam := g.prevCam.Lerp(&g.cam, g.alpha)
 					g.renderer.draw(frame, g.race, cam, g.alpha)
 				},
-				Children: []core.Node{g.touchLayer(), g.hudView(), g.countdownView(), g.resultsView()},
+				Children: []core.Node{g.touchLayer(), g.hudView(), g.countdownView(), g.resultsView(), g.pauseView()},
 			}),
 		},
 	}
@@ -126,11 +139,13 @@ func newRacingGame(cx *core.Scope) (*racingGame, error) {
 		countdown: core.NewSignal(cx, ""),
 		over:      core.NewSignal(cx, false),
 		errText:   core.NewSignal(cx, ""),
+		paused:    core.NewSignal(cx, false),
 		padTick:   core.NewSignal(cx, 0),
 	}
 	Project.BindInput(g.actions)
 	g.actions.WatchKeys(cx)
 	g.actions.WatchGamepads(cx)
+	g.actions.SetControllerLossPolicy(input.ControllerLossPolicy{Pause: true, AcceptOtherController: true, AcceptKeyboard: true})
 	g.touch.BindActions(g.actions)
 	g.touch.Haptics = input.NewHaptics(cx)
 	g.wasTouchVisible = g.touch.Visible()
@@ -202,7 +217,9 @@ func (g *racingGame) restart() error {
 	g.race = race
 	g.snapCamera()
 	g.actions.Reset()
+	g.touch.Reset()
 	g.touch.Wake()
+	g.grace = 0
 	g.over.Set(false)
 	g.syncHUD()
 	return nil
@@ -219,13 +236,64 @@ func (g *racingGame) setupGPU(cx *core.Scope, dev *gpu.Device) {
 func (g *racingGame) update(dt time.Duration) {
 	g.actions.Step()
 	g.touch.Update(dt)
+	waiting := g.actions.PausedByControllerLoss()
+	if waiting && !g.lossPaused && g.race.phase != phaseFinished {
+		g.lossPaused = true
+		g.setPaused(true)
+	}
+	if !waiting {
+		g.lossPaused = false
+	}
 	if g.race.phase == phaseFinished && g.actions.JustPressed("confirm") {
 		g.again()
+		return
+	}
+	if g.paused.GetUntracked() {
+		if g.actions.JustPressed(actionPause) {
+			g.setPaused(false)
+		}
+		return
+	}
+	if g.actions.JustPressed(actionPause) && g.race.phase != phaseFinished {
+		g.setPaused(true)
+		return
+	}
+	if g.grace > 0 {
+		// Resuming holds the car's controls still for a moment, so a throttle or steering input still held from before the pause does not lurch it.
+		g.grace--
+		g.race.Step(vehicle3d.Input{}, false)
+		g.followCamera(0.12)
+		g.syncHUD()
 		return
 	}
 	g.race.Step(g.controls.Read(g.actions), g.actions.JustPressed("respawn"))
 	g.followCamera(0.12)
 	g.syncHUD()
+}
+
+// setPaused pauses or resumes the race and its clock, resetting the devices so nothing held on the menu reaches the car.
+func (g *racingGame) setPaused(paused bool) {
+	if paused && g.race.phase == phaseFinished {
+		return
+	}
+	if g.paused.GetUntracked() == paused {
+		return
+	}
+	g.paused.Set(paused)
+	g.actions.Reset()
+	g.touch.Reset()
+	if paused {
+		return
+	}
+	g.grace = resumeGraceSteps
+	g.touch.Wake()
+}
+
+// pauseFromLeave pauses a race in progress when the app leaves the foreground, so returning shows the pause menu instead of gameplay already running.
+func (g *racingGame) pauseFromLeave() {
+	if g.race != nil && g.race.phase != phaseFinished {
+		g.setPaused(true)
+	}
 }
 
 // again starts the next race from the results screen.
@@ -275,19 +343,23 @@ func (g *racingGame) syncHUD() {
 	g.over.Set(r.phase == phaseFinished)
 }
 
-// hudView is the panel of lap, position and times at the top left.
+// hudView is the panel of lap, position and times at the top left, and the Pause button at the top right.
 func (g *racingGame) hudView() core.Node {
 	text := func(id string, s *core.Signal[string], size core.Points, color uint32) core.Node {
 		return core.Text{TestID: id, ContentFunc: s.Get, Style: core.Style{Color: core.RGB(color), FontSize: size, FontWeight: core.FontWeightBold}}
 	}
 	return core.View{
-		PointerEvents: core.PointerEventsNone,
+		PointerEvents: core.PointerEventsBoxNone,
 		Style: core.Style{
-			Position:   core.Absolute,
-			Top:        core.Pt(0),
-			Left:       core.Pt(0),
-			Padding:    core.All(16),
-			PaddingEnv: core.EnvAll(core.EnvSafeArea),
+			Position:       core.Absolute,
+			Top:            core.Pt(0),
+			Left:           core.Pt(0),
+			Right:          core.Pt(0),
+			Direction:      core.Row,
+			JustifyContent: core.JustifySpaceBetween,
+			AlignItems:     core.AlignStart,
+			Padding:        core.All(16),
+			PaddingEnv:     core.EnvAll(core.EnvSafeArea),
 		},
 		Children: []core.Node{
 			core.View{
@@ -300,8 +372,49 @@ func (g *racingGame) hudView() core.Node {
 					core.Text{TestID: "error", ContentFunc: g.errText.Get, Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 12}},
 				},
 			},
+			base.Button{
+				TestID:   "pause-button",
+				Label:    "Pause",
+				OnPress:  func(core.PressEvent) { g.setPaused(true) },
+				Disabled: func() bool { return g.over.Get() },
+				Style:    core.Style{Background: core.RGB(0x0284c7), CornerRadius: 10, Padding: core.Symmetric(8, 16), Active: &core.Style{Opacity: core.Alpha(0.8)}},
+				Children: []core.Node{
+					core.Text{Content: "Pause", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 15, FontWeight: core.FontWeightBold}},
+				},
+			},
 		},
 	}
+}
+
+// pauseView is the pause menu over the frozen race: Resume or start the race again.
+func (g *racingGame) pauseView() core.Node {
+	return core.Show{When: g.paused.Get, Then: func(*core.Scope) core.Node {
+		button := func(id, label string, press func()) core.Node {
+			return base.Button{
+				TestID:  id,
+				Label:   label,
+				OnPress: func(core.PressEvent) { press() },
+				Style:   core.Style{Background: core.RGB(0x0284c7), CornerRadius: 10, Padding: core.Symmetric(10, 22), Active: &core.Style{Opacity: core.Alpha(0.8)}},
+				Children: []core.Node{
+					core.Text{Content: label, Style: core.Style{Color: core.RGB(0xffffff), FontSize: 16, FontWeight: core.FontWeightBold}},
+				},
+			}
+		}
+		return core.View{
+			TestID: "pause-menu",
+			Style:  fill(core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Background: core.RGBA(0x020617, 0.55), Padding: core.All(24)}),
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{AlignItems: core.AlignCenter, Gap: 12, Padding: core.Symmetric(20, 28), CornerRadius: 14, Background: core.RGBA(0x0f172a, 0.92)},
+					Children: []core.Node{
+						core.Text{TestID: "pause-title", Content: "Paused", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 28, FontWeight: core.FontWeightBold}},
+						button("resume", "Resume", func() { g.setPaused(false) }),
+						button("restart", "Restart", func() { g.setPaused(false); g.again() }),
+					},
+				},
+			},
+		}
+	}}
 }
 
 // countdownView is the big countdown in the middle of the screen.

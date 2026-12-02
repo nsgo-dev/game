@@ -50,6 +50,7 @@ go tool game help
 | `credits` | 写出 `release` 随发布附带的署名文件：每个资源的作者和许可证，取自它旁边的导入设置附属文件，有资源缺少署名时失败 |
 | `pixelfx` | 把 pixelfx 特效或其表演版本渲染为 PNG 精灵表和供 `sprite.LoadAtlas` 读取的 Aseprite JSON |
 | `navmesh` | 把场景的 glTF 关卡几何体为 `game.yaml` 声明的每种代理类型烘焙成导航网格，写入场景的 `navMesh` 指定的文件 |
+| `bake` | 把场景的 CSG 子树烘焙为 `.glb` 模型（`bake csg`），或将静态场景光照贴图与光照探针烘焙为 `*.lightmaps.yaml` 附属文件（`bake lightmaps`） |
 | `merge` | 为 Git 按对象合并场景 YAML 文件，或在项目中配置与检查 `nsgo-scene` Git 合并驱动 |
 | `schema` | 输出项目的场景 JSON Schema（含项目注册的组件与插件），项目没有自己的编辑器命令时输出内置场景 Schema |
 | `admin` | 向服务的运维人员文件添加运维人员、设置其密码、为其启用 TOTP 登录，或吊销其持有者令牌 |
@@ -266,7 +267,7 @@ go run github.com/nsgo-dev/game/cmd/game@latest new -list
 
 游戏名称默认取目录名，`-name` 可以另行指定（字母、数字、空格、`-` 和 `_`，以字母开头）。名称写入 `game.yaml` 和 `nsgo.yaml` 的 `name`，`id` 由它派生为 `dev.nsgo.<去掉空格和标点的小写名称>`。模块路径默认是小写名称、单词之间用 `-` 连接，`-module` 可以另行指定。与标准库包同名的模块路径（例如名为 Time 的游戏得到的 `time`）会被拒绝，因为这样的项目无法构建，此时需要用 `-module` 指定，例如 `-module example.com/time`。`-version` 是要依赖的游戏层版本，例如 `v0.4.0`、某个提交或 `latest`；默认是正在运行的命令自身的版本，所以 `go run …@v0.4.0 new` 或以 `v0.4.0` 安装的 `nsgo-game` 创建的项目使用 `v0.4.0`，而从本仓库的检出构建的命令则使用 `latest`。`-template` 选择模板，默认是 `starter`；未知的模板名会被拒绝，并列出现有的模板名。`-list` 打印每个模板的名称（标出默认模板）和一行说明，不创建任何文件。这些说明来自各模板的 [`template.yaml`](templates.md#模板清单)，`-list -json` 则把这些清单本身以 JSON 数组打印出来，供脚本和智能体使用；清单无法加载的模板不会列出，并在标准错误中报告。[项目模板](templates.md)列出了所有模板以及 `nsgo init -template` 对应的模块，并说明模板的目录结构和如何新增模板。
 
-只要目录中已经存在任何一个将要写入的文件，`new` 就什么也不写，并以 1 退出。每个模板都包含设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary` 并把 `*.scene.yaml` 和 `*.scene.yml` 注册给 `nsgo-scene` 合并驱动的 `.gitattributes`，以及忽略 `.nsgo/`、`.game/` 和 `dist/` 的 `.gitignore`；`new` 会在新建目录中通过 `git rev-parse --show-toplevel` 查找仓库，只要位于已有 Git 仓库内（包括上级目录或 monorepo）就自动写入本地 Git 驱动配置，否则会打印在 `git init` 后需运行的 `go tool game merge -setup`。由于 Git 不会共享 `.git/config`，每个克隆都需运行一次 `go tool game merge -setup`（或在编辑器横幅中一键启用）。`go get` 或 `go mod tidy` 失败时（例如没有网络），已写入的文件会保留，错误信息会列出还需在该目录运行的命令以完成项目：`go get` 失败时是 `go get -tool …` 和 `go mod tidy` 两条，`go mod tidy` 失败时只有它一条。
+只要目录中已经存在任何一个将要写入的文件，`new` 就什么也不写，并以 1 退出。每个模板都包含设置 `* text=auto eol=lf`、将二进制媒体扩展名标记为 `binary` 并把 `*.scene.yaml` 和 `*.scene.yml` 注册给 `nsgo-scene` 合并驱动的 `.gitattributes`，忽略 `.nsgo/`、`.game/` 和 `dist/` 的 `.gitignore`，以及 `.github/workflows/ci.yml` 中的 GitHub Actions 工作流：在 Linux、macOS 和 Windows 上运行 `go tool nsgo test ./...`，运行 `go tool game project check`、`go tool game check`、`go tool game index -check`、`go tool game assets -check`（当 `game.yaml` 定义了 `assets` 节时）和 `go tool game replay ./...`（当存在 `*.replay.yaml` 录制文件时），并在 `v*` 标签上用 `go tool game release` 构建并向 GitHub Release 附加 `dist/`（运行器标签可通过 `RUNNER_LINUX`、`RUNNER_MACOS` 和 `RUNNER_WINDOWS` 变量替换）。传入 `-ci=none` 可以省略 `.github/workflows/ci.yml`（默认为 `-ci=github`）。`new` 会在新建目录中通过 `git rev-parse --show-toplevel` 查找仓库，只要位于已有 Git 仓库内（包括上级目录或 monorepo）就自动写入本地 Git 驱动配置，否则会打印在 `git init` 后需运行的 `go tool game merge -setup`。由于 Git 不会共享 `.git/config`，每个克隆都需运行一次 `go tool game merge -setup`（或在编辑器横幅中一键启用）。`go get` 或 `go mod tidy` 失败时（例如没有网络），已写入的文件会保留，错误信息会列出还需在该目录运行的命令以完成项目：`go get` 失败时是 `go get -tool …` 和 `go mod tidy` 两条，`go mod tidy` 失败时只有它一条。
 
 ### project
 
@@ -331,7 +332,7 @@ game check: 1 problem
 scenes/room.scene.yaml:10: material "materials/stone.material.yaml": not found; it moved to "materials/rock.material.yaml"; run game index to update the reference
 ```
 
-当 `game.yaml` 记录的 [`origin`](project.md#文件内容) 类型为 `template`，并且指向当前版本的 `game` 内置的模板时，`game check` 还会逐字节比较项目与该模板，把仍未改动的内容作为警告打印在问题之后，格式为 `file:line: warning: message`：与模板相同的规则 Go 文件（`main.go` 和测试除外）和数据文件（YAML、JSON、CSV 和 Yarn 文件，`game.yaml`、`nsgo.yaml`、`game.index.yaml`、`brief.yaml`、`template.yaml`、`playtest.yaml`、触控布局和 `.vscode` 下的文件除外）合并为一条警告列出；`name` 或窗口标题仍是模板的；`README.md` 或 `CREDITS.md` 仍是模板的。警告不会让命令失败：没有问题时命令以 0 退出，摘要中会统计警告数。若有意原样复制，在 `origin.keep` 中列出不再报告的警告：`rules`、`data`、`name`、`readme` 或 `credits`。
+当 `game.yaml` 记录的 [`origin`](project.md#文件内容) 类型为 `template`，并且指向当前版本的 `game` 内置的模板时，`game check` 还会逐字节比较项目与该模板，把仍未改动的内容作为警告打印在问题之后，格式为 `file:line: warning: message`：与模板相同的规则 Go 文件（`main.go` 和测试除外）和数据文件（YAML、JSON、CSV 和 Yarn 文件，`game.yaml`、`nsgo.yaml`、`game.index.yaml`、`brief.yaml`、`template.yaml`、`playtest.yaml`、触控布局和 `.vscode` 或 `.github` 下的文件除外）合并为一条警告列出；`name` 或窗口标题仍是模板的；`README.md` 或 `CREDITS.md` 仍是模板的。警告不会让命令失败：没有问题时命令以 0 退出，摘要中会统计警告数。若有意原样复制，在 `origin.keep` 中列出不再报告的警告：`rules`、`data`、`name`、`readme` 或 `credits`。
 
 ```text
 game.yaml:20: warning: 12 rule and data files still equal template "cards2d": board.yaml, game.go, hud.go, notice.go, project.go, render.go, rules.go, rules.yaml, save.go, strings/en.yaml, strings/zh.yaml, table.go; change them, or add rules or data to origin.keep for a deliberate copy
@@ -346,6 +347,16 @@ README.md: warning: README.md is still template "cards2d"'s; rewrite it for this
 
 Examples 工作流会对示例游戏运行 `game check`。要在自己游戏的 CI 中运行它，按上文把命令作为工具加入模块，然后在游戏目录下运行 `go tool game check`。这些检查也是一个包，`github.com/nsgo-dev/game/pkg/tooling/assetcheck`，它的 `Check` 接受一个 `fs.FS`，以值的形式返回问题；它的 `CheckWith` 还接受游戏的组件注册表，便于在测试中直接检查事件和处理函数（例如 `action3d` 模板中的 `TestScenesCheck`），无需编辑器命令。
 
+要检查录制帧或回放中的光敏常规闪烁、高饱和红光闪烁和高对比条纹图案（WCAG 2.3.1 / XAG 118），可运行 `game check flashes`：
+
+```sh
+go tool game check flashes path/to/frames/
+go tool game check flashes -scene scenes/level.scene.yaml testdata/boss.replay.yaml
+go tool game check flashes -run TestFlashes testdata/boss.replay.yaml
+```
+
+传入 `.png` 帧目录（按字典序读取）或单张 `.png` 图片时，会直接通过 `gametest.Photosensitivity` 按 `-fps`（默认 `60`）分析；传入 `.replay.yaml` 文件时会先用 `replay.LoadFile` 校验，然后配合 `-scene` 按 `-width`/`-height`（默认 `320×180`）逐帧无头渲染分析，或在未指定 `-scene` 时通过 `go tool nsgo test -run <regexp> <pkg> -count=1` 运行项目测试并设置 `NSGO_FLASH_RECORDING` 与 `NSGO_FLASH_FPS`。每条失败都会打印类型（`flash`、`red_flash` 或 `pattern`）和帧范围，并以 1 退出。
+
 ### deps
 
 ```sh
@@ -354,7 +365,6 @@ go tool game deps -json scenes/level1.scene.yaml
 ```
 
 使用 `sceneformat.Dependencies` 解析一个 YAML 场景文件（包括实例化与继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），并按类型和路径去重排序打印全部依赖。可通过 `-in <dir>` 指定项目根目录，或传入 `-json` 输出由 `{"kind", "path"}` 组成的 JSON 数组，供资源包或 DLC 构建脚本使用。
-
 ### assets
 
 ```sh
@@ -424,6 +434,10 @@ assets:
       out: assets/ship.glb
       scale: 0.01         # 省略时为 1
       animations: true    # 省略时为 true
+  dataTables:
+    - in: data            # 规范 YAML 数据表目录，递归查找
+      out: build/client/data
+      side: client        # client 或 server
   manifest:
     in: assets
     out: assets/manifest_gen.go
@@ -445,7 +459,9 @@ assets:
 
 模型目标把 glTF 模型打包成一个[无需再解析任何外部文件](3d-models-blender.md)的二进制 glTF 文件：模型包含或引用的缓冲区（包括 `.glb` 文件的二进制块）合并进 GLB 的二进制块，它通过文件或 data URI 引用的每张图片连同媒体类型嵌入其中。其他属性全部保留，包括扩展和 extras，结果会通过加载来检查。`scale` 在模型各场景的每个根节点之上加一个按它缩放的新节点，同一根节点被多个场景列出时也只加一个，例如以厘米导出的模型用 `0.01`；`animations: false` 不保留动画。模型引用的缓冲区和图片必须是项目内的相对路径；它们是目标的输入，所以编辑 `.gltf` 文件旁的纹理会重新打包它。
 
-配置 `remote` 后，`go tool game assets` 会把散装资源复制到 `remote.out` 下的内容哈希文件名（`<name>.<hash8>.<ext>`），并写出按 URI 排序且带版本号的 `remote.yaml` 清单，将每个 URI（默认前缀 `"asset:"`，或 `remote.prefix` 加相对路径）映射到其哈希路径、字节大小与 SHA-256，并将 `remote.base` 记为默认源站地址供 [`assets.WithRemote`](assets.md#远程资源) 使用。它扫描 `remote.in`，省略时使用 `manifest.in`（两者都未设置时取其余构建目标的输出），跳过以点开头的文件、`.go` 文件与 `*.import.yaml` 附属文件，并可用 `remote.include` 按前缀或通配符筛选。内容变动后旧的哈希文件会自动清理；`-resources` 会重定向 `remote.in` 而保持 `remote.out` 不变。
+`dataTables` 目标通过项目编辑器命令中注册的 Go 行类型（`editorcmd.Options.DataTables`）过滤 `in` 目录下的每份 `.yaml`/`.yml` 数据表，剥离标记为另一端的列并在 `out` 下写出规范的 `version: 1` YAML（见 [datatable](datatable.md#服务端与客户端专用列)）。由于需要项目的行类型，只要配置了 `dataTables`，`go tool game assets` 就会委托给项目编辑器命令（`-assets`）执行，且 `in` 下出现任何未匹配已注册行类型的数据表都会直接失败，避免数据未经裁剪被打包。缓存键同时覆盖表文件与匹配行类型的列和端侧定义，`-check` 会检出并由构建清理 `out` 中多余的 YAML 文件。
+
+配置 `remote` 后，`go tool game assets` 会把散装资源复制到 `remote.out` 下的内容哈希文件名（`<name>.<hash8>.<ext>`），并写出按 URI 排序且带版本号的 `remote.yaml` 清单，将每个 URI（默认前缀 `"asset:"`，或 `remote.prefix` 加相对路径）映射到其哈希路径、字节大小与 SHA-256，并将 `remote.base` 记为默认源站地址供 `pkg/assets/remote` 的 [`remote.With`](assets.md#远程资源) 使用。它扫描 `remote.in`，省略时使用 `manifest.in`（两者都未设置时取其余构建目标的输出），跳过以点开头的文件、`.go` 文件与 `*.import.yaml` 附属文件，并可用 `remote.include` 按前缀或通配符筛选。内容变动后旧的哈希文件会自动清理；`-resources` 会重定向 `remote.in` 而保持 `remote.out` 不变。
 
 每个目标由什么构建而来记录在缓存里，默认是 `.game/assets-cache.yaml`，`assets.cache` 可指定其他路径。缓存是 YAML：为每个目标记录一个 SHA-256 键，覆盖它的设置、构建它的游戏层版本、每个输入（包括模型的缓冲区和图片）及其旁边导入设置附属文件的路径和内容，以及 AAC 和 MP3 所用的外部编码器及其版本，并记录它写出的每个文件的路径和 SHA-256。键相同且输出仍以同样内容留在磁盘上时目标才算最新，因此修改或删除某个输出会让它重建，换装另一个编码器也会。图集需要的页面比上次少时，不再写出的页面会被删除，它文件夹里同名的其他页面文件也会被删除。目标被改名、改到别的输出位置或从 `game.yaml` 中删除时，它上次写出的文件会在生成资源清单之前被删除。资源清单不需要缓存条目：它每次都会生成，生成时不读取任何文件内容，只有与现有文件不同时才写入。缓存缺失或损坏只会导致一次完整重建。请把 `.game` 文件夹加入 `.gitignore`。
 
@@ -529,11 +545,20 @@ credit:
 - 纹理目标读取 `filter`、`format`、`mipmaps` 和 `srgb`。`filter` 存放在 KTX2 文件键值数据的 `game.filter` 键下，[`render3d.LoadKTX2`](render3d.md) 加载纹理时据此设置采样器的过滤方式：`nearest` 让它绘制得清晰锐利，适合像素画；`linear` 混合相邻纹素。`slice` 和 `pivot` 会被拒绝，因为纹理包含整张图片，除非还有图集读取这张图片。
 - 图集目标从它文件夹里每张图片的附属文件中读取 `slice` 和 `pivot`：`slice` 把图片切成 `width` × `height` 像素的格子，距上边和左边 `margin` 像素，格子之间相隔 `spacing` 像素，逐行取出，`run.png` 的第 `i` 个格子作为帧 `run_i.png` 打包；`count` 只保留前若干个格子，省略时每个放得下的格子都是一帧。`pivot` 以未裁剪帧尺寸的比例设置归一化 `[x, y]` 枢轴坐标（`[0, 0]` 为左上角，`[0.5, 1]` 为底部中心），写入打包后每帧的 TexturePacker `pivot` 字段，由 `sprite.LoadAtlas` 读入 `Frame.PivotX` 和 `Frame.PivotY`：`default` 适用于未切分图片以及切分精灵表中未单独覆盖的每个格子，`cells` 按 0 起始格子序号升序列出单格 `{cell, pivot}` 覆盖（需同时设置 `slice`）。纹理设置（包括 `filter`）在这里会被拒绝，因为图集页面是打包进去的所有图片共用的一张纹理，除非还有纹理目标读取这张图片：同时被两者读取的图片可以同时带两类设置，每个目标各取所需。与文件夹里另一张图片同名的帧会被拒绝。
 - 字体目标读取全部 `font` 设置：`size`、`chars` 和 `padding`。以另一种顺序列出同样的字符不会改变任何东西。
-- 模型目标读取全部 `model` 设置：`scale` 和 `animations`。
+- 模型目标读取 `scale`、`animations` 和 `textureFormat`（`uastc`，可将模型的 PNG/JPEG 纹理转为带 `KHR_texture_basisu` 的 UASTC KTX2；外部图片还会遵循自身图片附属文件的 `filter`、`mipmaps` 与 `srgb`）。
 - `game release` 和 `game credits` 读取 `credit`。任何资源的附属文件都可以带它，可以与 `image`、`audio`、`font` 或 `model` 部分并存，也可以单独出现；`game assets` 不根据它构建任何东西。`author` 和 `license` 是必填项。`license` 是一个 [SPDX 许可证表达式](https://spdx.github.io/spdx-spec/v2.3/SPDX-license-expressions/)：SPDX 许可证列表中的标识符，例如 `CC0-1.0`、`CC-BY-4.0` 或 `OFL-1.1`，用 `AND` 和 `OR` 连接、用括号分组，`+` 表示“或任何更新版本”，`WITH` 表示例外条款，例如 `MIT OR Apache-2.0`；没有标识符的许可证（例如商店或工作室自己的许可证）写作 `LicenseRef-` 加上自己的名字，条款写在 `notice` 里。这里只检查表达式的形式，不对照列表检查标识符，并拒绝 `NONE` 和 `NOASSERTION`。`source` 是资源的来源，通常是一个 URL；`notice` 是许可证要求随资源附带的文字，例如版权声明，会逐字保留，需要时可以写成多行。
 - 音频目标读取全部 `audio` 设置。`loop` 以无限重复的正向循环写入 WAV 输出的 `smpl` 块，并按输出采样率缩放；AAC 和 MP3 不带循环点，所以带循环的声音必须转换为 `wav`。源 WAV 的 `smpl` 块里已有的循环也会照此保留。
 
 附属文件中的设置是读取其资源的每个目标的键的一部分，因此新增、编辑或删除这些设置只会重建这些目标，在下次运行之前 `-check` 会报告它们已过期。它的 `credit` 部分、注释和排版不属于键，因为它们不改变任何输出：修正作者的名字不会重建任何东西。附属文件不是资源：资源清单会跳过名为 `*.import.yaml` 的文件，图集也只打包 `.png` 文件。`game pack`、`game tex` 和 `game audio` 也读取输入旁的附属文件，命令行参数优先。目标读取的文件夹（图集的文件夹及其下的文件夹，或纹理、音频、字体、模型输入所在的文件夹）里，如果某个附属文件对应的资源没有任何目标读取，它会被拒绝；因此拼错的文件名、图集文件夹里 JPEG 旁边的附属文件、或者与资源大小写不同的名字（例如 `hero.png` 旁边的 `Hero.PNG.import.yaml`）都会报错，而不是让设置悄无声息地不起作用。只含 `credit` 的附属文件不影响构建，所以它可以放在这些文件夹里任何文件旁边，例如 JPEG 或模型嵌入的图片，只要该文件确实以完全相同的名字存在。
+
+### datatable
+
+```sh
+go tool game datatable import enemies.csv data/enemies.yaml --header-rows name,comment,type
+go tool game datatable import balance.xlsx data/enemies.yaml --sheet Enemies --header-rows name
+```
+
+通过 `datatable.Document` 将 `.csv` 或 `.xlsx` 电子表格导入为规范、字节确定的 `version: 1` YAML 数据表（见 [`datatable`](datatable.md#从电子表格导入)）。`--header-rows` 按顺序指定开头的表头行含义（`name` 必填，`comment`、`type` 与 `side` 可选）；`--sheet` 选择 `.xlsx` 工作簿中的工作表（默认读取第一张工作表）。当输出文件位于拥有项目编辑器命令（`game generate editor` 或 `cmd/editor`）的项目中时，命令会通过项目的 `-check` 路径对照已注册的行类型进行校验，失败时自动回滚输出文件。二进制 `.xlsx` 工作簿仅作为导入源，不应提交到仓库。
 
 ### generate
 
@@ -649,6 +674,19 @@ go tool game navmesh -out build/level1.navmesh.yaml scenes/level1.scene.yaml
 ```
 
 烘焙一个 3D 场景的[导航网格](navbake3d.md)：它解析该场景实例化和继承的场景，从项目根目录加载每个对象的 `mesh` 指定的 glTF 模型（`.gltf` 或 `.glb`），放在对象的 3D 变换处，再按[项目文件](project.md)中 `navigation` 部分的设置，为其中的每种代理类型各烘焙一次；没有该部分时，用默认设置烘焙一种名为 `default` 的代理类型。它把[导航网格文件](formats.md#3d-导航网格)写到 `-out`，或写到场景的 `navMesh` 从项目根目录指定的文件，并输出该文件以及每种代理类型的多边形数。项目目录为 `-in`，或工作目录及其上级目录中最近一个含有 `game.yaml`、`nsgo.yaml` 或 `go.mod` 的目录，场景必须位于其中。同样的场景和设置总是写出同样的字节，因此该文件应与场景一起纳入版本控制，未改变任何东西的烘焙不会产生差异。场景没有 `navMesh` 且未给出 `-out` 时退出码为 2，没有可烘焙的几何体时退出码为 1。
+
+### bake
+
+```sh
+go tool game bake csg scenes/level.scene.yaml room
+go tool game bake lightmaps scenes/level.scene.yaml
+go tool game bake -res 512 -samples 64 -bounces 2 -format rgbm lightmaps scenes/level.scene.yaml
+```
+
+以纯 Go 离线烘焙 3D 场景资源：
+
+- `bake csg <scene.yaml> <object>` 将场景中的 CSG 子树求值并导出为静态 `.glb` 网格（默认写入场景旁的 `<object>.glb` 或 `-out`），并把场景文件中的 CSG 子树替换为 `model:` 引用。
+- `bake lightmaps <scene.yaml>` 对场景中所有静态对象（`lightmap.static: true`）与静态光源（`bake: static`）运行 `pkg/render3d/lightbake`：为缺少 `TEXCOORD_1` 的网格展开 UV2 并写出 glTF 风格的 `.uv2.bin` 缓冲区，通过 CPU 路径追踪计算直接光、多反弹间接光、自发光、天空光、环境光遮蔽与可选的 L1 球谐方向图（`-directional`），输出 RGBM PNG（`-format rgbm`）或 Radiance `.hdr`（`-format hdr`）图集、供动态物体使用的 `LightProbeGrid`（`*.probes.yaml`，除非指定 `-no-probes`），以及位于场景旁（或 `-out`）的带版本号 `<scene>.lightmaps.yaml` 附属文件。固定 `-seed` 下输出逐字节确定，场景改动导致 `sceneHash` 失配时 `game check` 会报告附属文件过期。
 
 ### merge
 

@@ -154,7 +154,7 @@ func builtinTools() []Tool {
 			Target:      tilesetEditTarget,
 			Handler:     tilesetEdit,
 		},
-	}, append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(playtestTools(), templateTools()...), assetTools()...), mergeTools()...), refsTools()...), tileTools()...), inspectorTools()...), objectMenuTools()...), releaseTools()...), phoneTools()...), problemTools()...), playFrozenTools()...), agentTools()...), taskTools()...), contextTools()...), historyTools()...), youOnlyTools()...), reviewTools()...), dataTableReviewTools()...), sketchTools()...), checkpointTools()...), turnTools()...), codeReviewTools()...), planTools()...)...)
+	}, append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(playtestTools(), frameCaptureTools()...), templateTools()...), assetTools()...), newAssetTools()...), mergeTools()...), refsTools()...), tileTools()...), inspectorTools()...), objectMenuTools()...), releaseTools()...), phoneTools()...), problemTools()...), playFrozenTools()...), agentTools()...), taskTools()...), contextTools()...), historyTools()...), youOnlyTools()...), reviewTools()...), dataTableReviewTools()...), sketchTools()...), checkpointTools()...), turnTools()...), codeReviewTools()...), planTools()...)...)
 }
 
 // projectRoot returns the absolute, symlink-free root of ed's project, or "" without one.
@@ -267,6 +267,10 @@ type FileText struct {
 	Objects []ObjectEdit `json:"objects,omitempty"`
 	// Parameters lists typed parameters declared by the open scene.
 	Parameters []sceneformat.SceneParameter `json:"parameters,omitempty"`
+	// ParameterValues holds the parameter values this inheriting scene passes to its base scene, when set.
+	ParameterValues map[string]any `json:"parameterValues,omitempty"`
+	// InstanceParameters holds parameter values set on each scene-instancing object of the open scene, keyed by object ID.
+	InstanceParameters map[string]map[string]any `json:"instanceParameters,omitempty"`
 }
 
 // ObjectEdit is where an object of the open scene comes from and where an edit to it is recorded, from Editor.ObjectOverrideInfo, the routing the inspector uses.
@@ -279,6 +283,10 @@ type ObjectEdit struct {
 	SourceScene string `json:"sourceScene,omitempty"`
 	// RecordsIn is where an edit to an instanced or inherited object is written as an override; nil for a local object, whose edits change its own entry in the open scene.
 	RecordsIn *EditRecord `json:"recordsIn,omitempty"`
+	// Parameters holds the parameter values this scene-instancing object passes to SourceScene, when set.
+	Parameters map[string]any `json:"parameters,omitempty"`
+	// DeclaredParameters lists the typed parameters declared by SourceScene when this object instances a scene.
+	DeclaredParameters []sceneformat.SceneParameter `json:"declaredParameters,omitempty"`
 	// Editable reports which object actions are currently allowed and why a disabled action is refused.
 	Editable ObjectCapabilities `json:"editable"`
 }
@@ -314,6 +322,17 @@ func objectEdit(ed *editor.Editor, file, id string, s *Server, taskID string) Ob
 	info := ed.ObjectOverrideInfo(id)
 	out := ObjectEdit{ID: id, Origin: info.Origin.String(), SourceScene: info.SourceScene}
 	switch info.Origin {
+	case editor.ObjectLocal:
+		if info.SourceScene != "" {
+			if decl, values, err := ed.InstanceParameters(id); err == nil {
+				if len(values) > 0 {
+					out.Parameters = values
+				}
+				if len(decl) > 0 {
+					out.DeclaredParameters = decl
+				}
+			}
+		}
 	case editor.ObjectInstanced:
 		out.RecordsIn = &EditRecord{File: file, Instance: info.InstanceID, OverridesKey: info.Key}
 	case editor.ObjectInherited:
@@ -388,6 +407,41 @@ func heldByTitle(ed *editor.Editor, s *Server, id, taskID string) string {
 }
 
 // sceneObjectEdits is objectEdit for every object of ed's resolved open scene, in the order its layers and children list them.
+func populateSceneParameters(info *FileText, doc *sceneformat.SceneDoc) {
+	if doc == nil {
+		return
+	}
+	if len(doc.Parameters) > 0 {
+		info.Parameters = slices.Clone(doc.Parameters)
+	}
+	if len(doc.ParameterValues) > 0 {
+		cp := make(map[string]any, len(doc.ParameterValues))
+		for k, v := range doc.ParameterValues {
+			cp[k] = jsonValue(v)
+		}
+		info.ParameterValues = cp
+	}
+	var instParams map[string]map[string]any
+	for i := range doc.Layers {
+		sceneformat.WalkObjects(doc.Layers[i].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			if o.Scene != "" && len(o.Parameters) > 0 {
+				if instParams == nil {
+					instParams = make(map[string]map[string]any)
+				}
+				cp := make(map[string]any, len(o.Parameters))
+				for k, v := range o.Parameters {
+					cp[k] = jsonValue(v)
+				}
+				instParams[o.ID] = cp
+			}
+			return true
+		})
+	}
+	if len(instParams) > 0 {
+		info.InstanceParameters = instParams
+	}
+}
+
 func sceneObjectEdits(ed *editor.Editor, file string, s *Server, taskID string) []ObjectEdit {
 	doc := ed.Doc
 	if ed.Built != nil && ed.BuildErr == nil && ed.Built.Doc != nil {
@@ -443,7 +497,7 @@ func sceneRead(ctx context.Context, c *Call) (*Result, error) {
 				info.Objects = sceneObjectEdits(ed, info.File, c.s, c.taskID)
 			}
 			if ed.Doc != nil {
-				info.Parameters = slices.Clone(ed.Doc.Parameters)
+				populateSceneParameters(&info, ed.Doc)
 			}
 			return nil
 		case root == "":
@@ -467,7 +521,7 @@ func sceneRead(ctx context.Context, c *Call) (*Result, error) {
 				info.Objects = sceneObjectEdits(ed, clean, c.s, c.taskID)
 			}
 			if ed.Doc != nil {
-				info.Parameters = slices.Clone(ed.Doc.Parameters)
+				populateSceneParameters(&info, ed.Doc)
 			}
 		case args.Objects:
 			return fmt.Errorf("scene_read: %s: objects lists the objects of the scene open in the editor only; read it without a file, or call scene_read on %s without objects", args.File, args.File)

@@ -254,12 +254,13 @@ A `VLog` is safe for concurrent use. Under `-tags release` every `VLog` method i
 
 ## Stripping debug code in release builds
 
-Release builds strip `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing when built with the `release` Go build tag:
+Release builds strip `pkg/mcp`, `pkg/tooling/gamedebug`, `pkg/tooling/hotreload`, `pkg/tooling/devstate`, and physics/AI debug drawing when built with the `release` Go build tag:
 
 - **`game release` and the scene editor's Export / Build and Release screens** pass `GOFLAGS=-tags=release` to `nsgo build` automatically, and `game release` checks built desktop binaries afterwards to fail if the `release` tag is missing or a debug-only symbol was linked.
-- **Plain `nsgo build` or `go build`** does not set `release` automatically yet (tracked upstream in [nsgo-dev/nsgo#2695](https://github.com/nsgo-dev/nsgo/issues/2695)), so pass it through `GOFLAGS` for the invocation:
+- **Direct `nsgo build -release` (and `-channel store` / `-channel steam`)** applies `build.release_tags: [release]` from `nsgo.yaml` (preconfigured in all project templates) without affecting `nsgo dev` or `nsgo test`. For projects without `build.release_tags` or plain `go build`, pass `-tags release` directly:
 
 ```sh
+go tool nsgo build -release -target macos,windows,linux,web
 GOFLAGS=-tags=release go tool nsgo build -target macos,windows,linux,web
 go build -tags release ./...
 ```
@@ -331,3 +332,13 @@ Under `-tags release`, `RecordMovie` and `StartMovie` return an unavailable erro
 - **`Summarize(profile, top)`** parses raw CPU or heap pprof bytes through `github.com/google/pprof/profile` into a deterministic `ProfileSummary` of top functions with `Flat`, `FlatPct`, `Cum`, `CumPct`, and `File`/`Line`/`Location` (`file:line`), plus `InuseBytes` and `AllocBytes` breakdowns for heap profiles.
 - **WebAssembly (`js`, `wasip1`)**: `StartCPUProfile` and `ProfileCPU` return `ErrCPUProfileUnsupported` ("CPU profiling is unavailable in WebAssembly") instead of failing silently.
 - **Release builds (`-tags release`)**: all runtime profiling functions compile to zero-cost no-ops and link neither `runtime/pprof` sampling hooks nor `github.com/google/pprof/profile`.
+
+## 3D frame debugger
+
+`render3d.FrameCapture` and `render3d.Resources()` complement the timing and memory counters with a pass-by-pass, draw-by-draw 3D frame debugger:
+
+- **GPU debug groups**: `render3d` and `scenemodel` label every pass and draw group through NSGo `gpu`'s `PushDebugGroup`/`PopDebugGroup` (`render3d.shadows`, `render3d.sky`, `render3d.opaque`, `render3d.transparent`, `render3d.post.*`, `render3d.viewport`) so external tools such as Xcode and RenderDoc show readable hierarchies at zero runtime cost in release builds.
+- **One-shot capture (`render3d.FrameCapture`)**: attach a `*render3d.FrameCapture` to `ViewportRenderer`, `PostStack3D`, or `scenemodel.Renderer` and call `Arm(opts)` to capture the next rendered frame. After submission, `FinishFrame(dev)` reads back downsampled pass target PNG thumbnails via `Device.ReadTexture` (bounded to `MaxThumbnailWidth` × `MaxThumbnailHeight`, default `256 × 144`, capped at `512 × 512`), attaches live GPU resources from `render3d.Resources()`, and disarms automatically. Setting `FrameCaptureOptions.MaxDraws` stops issuing GPU draw calls after draw `N` ("draw up to here" scrubbing) while recording skipped draws in the tree.
+- **Live GPU resources (`render3d.Resources()`)**: lists live GPU textures and buffers sorted deterministically by size descending with `Label`, `Kind` (`texture` or `buffer`), `Bytes`, `Format`, and `Owner` (`mesh`, `material`, `texture`, `shadow_map`, `shadow_atlas`, `post_target`, `render_target`, etc.), whose texture and buffer sums match `RenderStats.TextureBytes` and `RenderStats.BufferBytes`.
+- **Editor Profiler Frame Debug tab and MCP**: open the Profiler panel's **Frame Debug** tab to inspect the pass and draw tree, preview each pass's render target, scrub draw calls with **Draw up to here**, and audit GPU memory by size. Agents can capture the same JSON plus pass PNG thumbnails through the editor MCP tool [`game_frame_capture`](mcp.md).
+- **Release builds (`-tags release`)**: `render3d.FrameCapture` compiles to zero-cost no-ops (`render3d.FrameCaptureEnabled() == false`) and skips PNG readback entirely.

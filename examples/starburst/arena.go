@@ -31,16 +31,9 @@ const (
 	// DefaultSeed seeds deterministic waves, spawns, and particle streams.
 	DefaultSeed uint64 = 0x57A8B057
 
-	playerMaxHP     = 5
 	playerRadius    = 7.0
-	playerAccel     = 840.0
-	playerMaxSpeed  = 168.0
 	playerDrag      = 6.5
 	playerInvulnSec = 0.90
-	playerFireRate  = 0.11
-	novaCooldownSec = 3.50
-	novaBlastRadius = 92.0
-	orbMagnetRadius = 68.0
 	orbRadius       = 4.5
 	bulletRadius    = 3.5
 
@@ -927,6 +920,9 @@ func (a *Arena) stepSpawning(dtSec float32) {
 				a.waveRemaining--
 			}
 			interval := max(float32(0.24), 0.82-float32(a.Wave)*0.055)
+			if spawnRateScale > 0 {
+				interval /= spawnRateScale
+			}
 			a.spawnTimer = interval
 		}
 		return
@@ -1013,7 +1009,7 @@ func (a *Arena) spawnEnemyAt(kind EnemyKind, x, y float32) {
 			X:         x,
 			Y:         y,
 			Radius:    droneRadius,
-			Speed:     54 + float32(a.Wave)*2.2 + a.spawnRNG.Range32(0, 12),
+			Speed:     (54 + float32(a.Wave)*2.2 + a.spawnRNG.Range32(0, 12)) * enemySpeedScale,
 			Spin:      a.spawnRNG.Range32(-2.2, 2.2),
 			OrbitSign: orbit,
 			HP:        3,
@@ -1027,7 +1023,7 @@ func (a *Arena) spawnEnemyAt(kind EnemyKind, x, y float32) {
 			X:         x,
 			Y:         y,
 			Radius:    swarmRadius,
-			Speed:     86 + float32(a.Wave)*3.0 + a.spawnRNG.Range32(0, 18),
+			Speed:     (86 + float32(a.Wave)*3.0 + a.spawnRNG.Range32(0, 18)) * enemySpeedScale,
 			OrbitSign: orbit,
 			HP:        1,
 			MaxHP:     1,

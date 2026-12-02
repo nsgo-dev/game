@@ -29,6 +29,8 @@ func V3(x, y, z float32) Vec3 { return Vec3{X: x, Y: y, Z: z} }
 type Listener3D struct {
 	// Position is where the listener is in the world, such as sound.Vec3(cam.Pos).
 	Position Vec3
+	// Velocity is the listener's world-space velocity in world units per second, used for Doppler pitch shift when enabled on a Playback3D.
+	Velocity Vec3
 	// Forward is the direction the listener faces, such as sound.Vec3(cam.Forward()).
 	// A zero or non-finite Forward defaults to (0, 0, -1).
 	Forward Vec3
@@ -55,6 +57,12 @@ type Listener3D struct {
 	// When 0, negative, or non-finite, pan uses the 3D directional azimuth dot(dir, right),
 	// which is 0 directly in front, behind, above, or below, -1 directly left, and +1 directly right.
 	PanWidth float32
+	// SpeedOfSound is the speed of sound in world units per second used for Doppler pitch shift;
+	// <= 0 or non-finite defaults to DefaultSpeedOfSound (343).
+	SpeedOfSound float32
+	// DopplerScale scales Doppler pitch shift on Play3D sources that opt into Doppler;
+	// <= 0 or non-finite defaults to 1.
+	DopplerScale float32
 }
 
 // SetPose updates l's Position, Forward, and Up without changing its attenuation or pan settings.
@@ -109,6 +117,15 @@ type Spatial3DOptions struct {
 	OuterConeAngle float32
 	// OuterGain is the cone gain multiplier outside OuterConeAngle, clamped to [0, 1].
 	OuterGain float32
+
+	// Velocity is the source's initial 3D velocity in world units per second (used when Doppler is true).
+	Velocity Vec3
+	// Doppler enables live Doppler pitch shifting based on relative velocity between source and listener.
+	Doppler bool
+	// DopplerScale overrides Listener3D.DopplerScale when > 0 and finite.
+	DopplerScale float32
+	// FarCutoffHz is the distance low-pass cutoff frequency in hertz reached at Far; <= 0 disables distance filtering.
+	FarCutoffHz float32
 }
 
 // Spatial3D holds the computed 3D spatialization for a source relative to a Listener3D.
@@ -472,7 +489,7 @@ func (s *Effect) PlayAt3DWith(l Listener3D, pos Vec3, v audio.Voice, opts PlayOp
 		return false
 	}
 	v.Pan = sp.Pan
-	_, ok := s.playInternal(v, sp.Distance, nil, opts)
+	_, ok := s.playInternal(v, sp.Distance, nil, nil, opts)
 	if ok {
 		s.emitCaption(sp.Pan)
 		angle, hasAngle := l.captionAngle(pos)
@@ -508,13 +525,13 @@ func (c *Cue) PlayAt3DWith(l Listener3D, pos Vec3, opts PlayOptions) (CuePick, b
 
 // SetListener3D sets the mixer's active 3D listener and refreshes every live Playback3D started
 // through Effect.Play3D or Cue.Play3D: each playback recomputes its 3D spatialization against l
-// and updates its underlying audio.Playback volume immediately (respecting master/group volumes,
-// ducking, pause, suspend, and background muting).
-//
-// Because NSGo's audio.Playback cannot change stereo pan after a playback starts, Pan() on a live
-// Playback3D reflects the latest computed pan while the backend's active pan stays at its initial
-// value; live distance, rear, and source-cone attenuation update continuously via SetVolume.
+// and updates its underlying audio.Playback volume, stereo pan, Doppler playback rate (when enabled),
+// and distance low-pass cutoff immediately (respecting master/group volumes, ducking, zones,
+// mono/balance, pause, suspend, and background muting).
 func (m *Mixer) SetListener3D(l Listener3D) {
+	if m == nil {
+		return
+	}
 	m.listener3D = l
 	for s := range m.sounds {
 		if s.prune() == 0 {
@@ -526,19 +543,26 @@ func (m *Mixer) SetListener3D(l Listener3D) {
 			if p.spatial == nil {
 				continue
 			}
-			p.spatial.spatial = l.Spatialize(p.spatial.pos, p.spatial.opts)
+			p.spatial.recompute(l)
+			p.distance = p.spatial.spatial.Distance
 			p.playback.SetVolume(p.effectiveVolume(g))
 			setPlaybackPan(p.playback, m.effectivePan(p.spatial.spatial.Pan))
+			if p.spatial.opts.Doppler {
+				p.playback.SetRate(p.spatial.effectiveRate())
+			}
 		}
 	}
 	for _, f := range m.fading {
 		if f.spatial == nil || ended(m.cx, f.playback) {
 			continue
 		}
-		f.spatial.spatial = l.Spatialize(f.spatial.pos, f.spatial.opts)
+		f.spatial.recompute(l)
 		g := m.gain(f.effect.Group)
 		f.playback.SetVolume(f.effectiveVolume(g))
 		setPlaybackPan(f.playback, m.effectivePan(f.spatial.spatial.Pan))
+		if f.spatial.opts.Doppler {
+			f.playback.SetRate(f.spatial.effectiveRate())
+		}
 	}
 }
 
@@ -546,21 +570,26 @@ func (m *Mixer) SetListener3D(l Listener3D) {
 func (m *Mixer) Listener3D() Listener3D { return m.listener3D }
 
 // Playback3D is a live 3D-positioned playback started by Effect.Play3D or Cue.Play3D.
-// Moving the source via SetPosition, updating its directional cone via SetOptions, or moving the
-// listener via Mixer.SetListener3D recomputes its spatialization and updates its underlying
-// audio.Playback volume live while honoring the mixer's group volume, master volume, ducking, pause,
-// suspend, and background states.
+// Moving the source via SetPosition, updating velocity via SetVelocity, updating its directional
+// cone or options via SetOptions, or moving the listener via Mixer.SetListener3D recomputes its
+// spatialization and updates its underlying audio.Playback volume, stereo pan, and (when Doppler
+// is enabled) playback rate live while honoring the mixer's group volume, master volume, ducking,
+// zones, mono/balance, pause, suspend, and background states.
 //
 // All methods on a nil or ended Playback3D are safe no-ops.
 type Playback3D struct {
-	effect     *Effect
-	playback   *audio.Playback
-	entry      *playback
-	fading     *fadingPlayback
-	baseVolume float32
-	pos        Vec3
-	opts       Spatial3DOptions
-	spatial    Spatial3D
+	effect      *Effect
+	playback    *audio.Playback
+	entry       *playback
+	fading      *fadingPlayback
+	baseVolume  float32
+	baseRate    float32
+	dopplerRate float32
+	pos         Vec3
+	vel         Vec3
+	opts        Spatial3DOptions
+	spatial     Spatial3D
+	cutoffHz    float32
 }
 
 // Play3D starts a live 3D playback of s at pos using s's mixer's Listener3D and opts, returning a
@@ -575,26 +604,28 @@ func (s *Effect) Play3D(pos Vec3, v audio.Voice, opts Spatial3DOptions) *Playbac
 // Play3DWith behaves like Play3D while applying per-call concurrency, owner, and priority overrides from playOpts.
 func (s *Effect) Play3DWith(pos Vec3, v audio.Voice, opts Spatial3DOptions, playOpts PlayOptions) *Playback3D {
 	if s == nil || s.m == nil || s.sound == nil {
-		return &Playback3D{pos: pos, opts: opts}
+		return &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: voiceRate(v.Rate), dopplerRate: 1}
 	}
 	baseVol := voiceVolume(v.Volume)
 	if v.Muted {
 		baseVol = 0
 	}
-	sp := s.m.listener3D.Spatialize(pos, opts)
 	pb := &Playback3D{
-		effect:     s,
-		baseVolume: baseVol,
-		pos:        pos,
-		opts:       opts,
-		spatial:    sp,
+		effect:      s,
+		baseVolume:  baseVol,
+		baseRate:    voiceRate(v.Rate),
+		dopplerRate: 1,
+		pos:         pos,
+		vel:         opts.Velocity,
+		opts:        opts,
 	}
-	_, ok := s.playInternal(v, sp.Distance, pb, playOpts)
+	pb.recompute(s.m.listener3D)
+	_, ok := s.playInternal(v, pb.spatial.Distance, pb, nil, playOpts)
 	if ok {
-		s.emitCaption(sp.Pan)
+		s.emitCaption(pb.spatial.Pan)
 		angle, hasAngle := s.m.listener3D.captionAngle(pos)
-		loudness := baseVol * sp.Gain * s.m.gain(s.Group)
-		s.emitCaptionEvent(playOpts, sp.Pan, sp.Front, angle, loudness, true, true, hasAngle)
+		loudness := baseVol * pb.spatial.Gain * s.m.gain(s.Group)
+		s.emitCaptionEvent(playOpts, pb.spatial.Pan, pb.spatial.Front, angle, loudness, true, true, hasAngle)
 	}
 	return pb
 }
@@ -609,15 +640,15 @@ func (c *Cue) Play3D(pos Vec3, opts Spatial3DOptions) (CuePick, *Playback3D) {
 // Play3DWith behaves like Play3D while applying per-call concurrency, owner, and priority overrides from playOpts.
 func (c *Cue) Play3DWith(pos Vec3, opts Spatial3DOptions, playOpts PlayOptions) (CuePick, *Playback3D) {
 	if c == nil {
-		return CuePick{Index: -1}, &Playback3D{pos: pos, opts: opts}
+		return CuePick{Index: -1}, &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: 1, dopplerRate: 1}
 	}
 	pick := c.Pick()
 	if !pick.Valid() || pick.Clip.Effect == nil {
-		return pick, &Playback3D{pos: pos, opts: opts}
+		return pick, &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: 1, dopplerRate: 1}
 	}
 	vol := float32(pick.Volume)
 	if vol <= 0 {
-		return pick, &Playback3D{pos: pos, opts: opts}
+		return pick, &Playback3D{pos: pos, vel: opts.Velocity, opts: opts, baseRate: 1, dopplerRate: 1}
 	}
 	return pick, pick.Clip.Effect.Play3DWith(pos, audio.Voice{Volume: vol, Rate: float32(pick.Pitch)}, opts, c.mergePlayOptions(pick.Clip.Effect, playOpts))
 }
@@ -640,6 +671,23 @@ func (p *Playback3D) SetPosition(pos Vec3) {
 	p.refresh()
 }
 
+// Velocity returns the playback's current 3D world velocity.
+func (p *Playback3D) Velocity() Vec3 {
+	if p == nil {
+		return Vec3{}
+	}
+	return p.vel
+}
+
+// SetVelocity updates the playback's 3D world velocity and refreshes its Doppler rate when enabled.
+func (p *Playback3D) SetVelocity(vel Vec3) {
+	if p == nil {
+		return
+	}
+	p.vel = vel
+	p.refresh()
+}
+
 // Options returns the playback's current per-source 3D spatialization options.
 func (p *Playback3D) Options() Spatial3DOptions {
 	if p == nil {
@@ -649,13 +697,18 @@ func (p *Playback3D) Options() Spatial3DOptions {
 }
 
 // SetOptions updates the playback's per-source 3D spatialization options (such as a rotating
-// directional cone), recomputes spatialization, and updates the underlying audio.Playback volume.
+// directional cone, Doppler toggle, or distance low-pass cutoff), recomputes spatialization,
+// and updates the underlying audio.Playback volume, pan, and rate.
 func (p *Playback3D) SetOptions(opts Spatial3DOptions) {
 	if p == nil {
 		return
 	}
+	prevDoppler := p.opts.Doppler
 	p.opts = opts
 	p.refresh()
+	if prevDoppler && !opts.Doppler && !p.Ended() {
+		p.playback.SetRate(p.effectiveRate())
+	}
 }
 
 // Spatial returns the playback's latest computed 3D spatialization (Gain, Pan, and Distance).
@@ -682,12 +735,33 @@ func (p *Playback3D) Pan() float32 {
 	return p.spatial.Pan
 }
 
-// SetRate updates the playback's playback rate on the underlying audio.Playback when still playing.
+// CutoffHz returns the latest computed distance low-pass cutoff in hertz (0 when bypassed).
+func (p *Playback3D) CutoffHz() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.cutoffHz
+}
+
+// Rate returns the playback's effective playback rate including any active Doppler pitch shift.
+func (p *Playback3D) Rate() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.effectiveRate()
+}
+
+// SetRate updates the playback's base playback rate on the underlying audio.Playback when still
+// playing, reapplying Doppler scaling when enabled.
 func (p *Playback3D) SetRate(rate float32) {
+	if p == nil {
+		return
+	}
+	p.baseRate = voiceRate(rate)
 	if p.Ended() {
 		return
 	}
-	p.playback.SetRate(rate)
+	p.playback.SetRate(p.effectiveRate())
 }
 
 // Stop stops the playback immediately. Calling Stop on a nil or already-ended Playback3D is a no-op.
@@ -710,11 +784,41 @@ func (p *Playback3D) Ended() bool {
 // Playing reports whether the playback is currently active.
 func (p *Playback3D) Playing() bool { return !p.Ended() }
 
+func (p *Playback3D) recompute(l Listener3D) {
+	p.spatial = l.Spatialize(p.pos, p.opts)
+	near, far, _, _, attenOn := l.effectiveAttenuation(p.opts)
+	if attenOn {
+		p.cutoffHz = DistanceCutoffHz(p.spatial.Distance, float32(near), float32(far), p.opts.FarCutoffHz)
+	} else {
+		p.cutoffHz = 0
+	}
+	if p.opts.Doppler {
+		scale := effectiveDopplerScale(l.DopplerScale, p.opts.DopplerScale)
+		p.dopplerRate = DopplerFactor3D(l.Position, l.Velocity, p.pos, p.vel, l.SpeedOfSound, scale)
+	} else {
+		p.dopplerRate = 1
+	}
+}
+
+func (p *Playback3D) effectiveRate() float32 {
+	r := p.baseRate
+	if !(r > 0) {
+		r = 1
+	}
+	if p.opts.Doppler {
+		r *= p.dopplerRate
+	}
+	return voiceRate(r)
+}
+
 func (p *Playback3D) refresh() {
 	if p == nil || p.effect == nil || p.effect.m == nil {
 		return
 	}
-	p.spatial = p.effect.m.listener3D.Spatialize(p.pos, p.opts)
+	p.recompute(p.effect.m.listener3D)
+	if p.entry != nil {
+		p.entry.distance = p.spatial.Distance
+	}
 	if p.playback == nil || ended(p.effect.m.cx, p.playback) {
 		return
 	}
@@ -730,4 +834,7 @@ func (p *Playback3D) refresh() {
 	}
 	p.playback.SetVolume(vol)
 	setPlaybackPan(p.playback, p.effect.m.effectivePan(p.spatial.Pan))
+	if p.opts.Doppler {
+		p.playback.SetRate(p.effectiveRate())
+	}
 }

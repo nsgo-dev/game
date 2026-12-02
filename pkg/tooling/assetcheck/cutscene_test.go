@@ -144,3 +144,168 @@ tracks:
 		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
 	}
 }
+
+const testCutsceneScene3D = `version: 4
+layers:
+  - name: world
+    objects:
+      - id: hero
+        posZ: 6
+        mesh: capsule
+      - id: boss_cam
+        "y": 5
+        posZ: -8
+        camera:
+          projection: perspective
+          fov: 40
+      - id: cam_path
+        path3d:
+          points:
+            - p: [-6, 3, 6]
+            - p: [6, 3, 6]
+      - id: hero_path
+        path3d:
+          points:
+            - p: [0, 0, 0]
+            - p: [4, 0, 0]
+`
+
+func TestCheckCutscene3DValidAndDimensionChecks(t *testing.T) {
+	const valid3D = `# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 1s
+tracks:
+  - kind: camera
+    clips:
+      - id: c1
+        start: 0s
+        duration: 2s
+        action: shot
+        pos: [0, 4, 10]
+        target: hero
+      - id: c2
+        start: 2s
+        duration: 2s
+        action: dolly
+        path: cam_path
+        target: hero
+      - id: c3
+        start: 4s
+        duration: 2s
+        action: useCamera
+        target: boss_cam
+  - kind: actor
+    target: hero
+    clips:
+      - id: a1
+        start: 0s
+        duration: 4s
+        action: move3d
+        path: hero_path
+        state: walk
+        crossfade: 150ms
+      - id: a2
+        start: 4s
+        duration: 2s
+        action: state
+        state: idle
+`
+	fsysValid := fstest.MapFS{
+		"nsgo.yaml":                       {Data: []byte("name: test\n")},
+		"scenes/keep.scene.yaml":          {Data: []byte(testCutsceneScene3D)},
+		"cutscenes/intro3d.cutscene.yaml": {Data: []byte(valid3D)},
+	}
+	rep, err := assetcheck.Check(fsysValid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK() {
+		t.Fatalf("valid 3D cutscene reported problems: %v", rep.Problems)
+	}
+
+	// 2D-only actions in a 3D scene must be refused, naming the clip.
+	const twoDIn3D = `version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 4s
+tracks:
+  - kind: camera
+    clips:
+      - id: bad_hold
+        start: 0s
+        duration: 2s
+        action: hold
+        target: hero
+  - kind: actor
+    target: hero
+    clips:
+      - id: bad_walk
+        start: 0s
+        duration: 2s
+        action: walk
+        toX: 100
+`
+	// 3D-only actions in a version 2 (2D) scene must be refused, naming the clip.
+	const threeDIn2D = `version: 2
+kind: timeline
+scene: scenes/level_01.scene.yaml
+length: 4s
+tracks:
+  - kind: camera
+    clips:
+      - id: bad_shot
+        start: 0s
+        duration: 2s
+        action: shot
+        pos: [0, 3, 8]
+        target: knight
+`
+	// useCamera on a non-camera object and dolly on a non-Path3D object must be refused.
+	const badTargets3D = `version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 4s
+tracks:
+  - kind: camera
+    clips:
+      - id: not_a_cam
+        start: 0s
+        duration: 2s
+        action: useCamera
+        target: hero
+      - id: not_a_path
+        start: 2s
+        duration: 2s
+        action: dolly
+        path: hero
+`
+	fsysBad := fstest.MapFS{
+		"nsgo.yaml":                             {Data: []byte("name: test\n")},
+		"scenes/keep.scene.yaml":                {Data: []byte(testCutsceneScene3D)},
+		"scenes/level_01.scene.yaml":            {Data: []byte(testCutsceneScene)},
+		"cutscenes/two_d_in_3d.cutscene.yaml":   {Data: []byte(twoDIn3D)},
+		"cutscenes/three_d_in_2d.cutscene.yaml": {Data: []byte(threeDIn2D)},
+		"cutscenes/bad_targets.cutscene.yaml":   {Data: []byte(badTargets3D)},
+	}
+	repBad, err := assetcheck.Check(fsysBad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range repBad.Problems {
+		got = append(got, p.String())
+	}
+	want := []string{
+		`cutscenes/bad_targets.cutscene.yaml:12: cutscene clip "not_a_cam": useCamera target "hero" in scene "scenes/keep.scene.yaml" is not a 3D camera object`,
+		`cutscenes/bad_targets.cutscene.yaml:17: cutscene clip "not_a_path": path "hero" in scene "scenes/keep.scene.yaml" is not a Path3D object`,
+		`cutscenes/three_d_in_2d.cutscene.yaml:11: cutscene clip "bad_shot": 3D action "shot" requires a version 4+ 3D scene, but "scenes/level_01.scene.yaml" is version 2`,
+		`cutscenes/two_d_in_3d.cutscene.yaml:11: cutscene clip "bad_hold": 2D action "hold" cannot run in 3D scene "scenes/keep.scene.yaml"`,
+		`cutscenes/two_d_in_3d.cutscene.yaml:19: cutscene clip "bad_walk": 2D action "walk" cannot run in 3D scene "scenes/keep.scene.yaml"`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems:\n%v\nwant:\n%v", got, want)
+	}
+}

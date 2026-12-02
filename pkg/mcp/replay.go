@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -17,79 +19,9 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 )
 
-// Replay tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolReplayStatus reports current recording/playback state, frame progress and saved recording names.
-	ToolReplayStatus = "game_replay_status"
-	// ToolReplayRecordStart starts recording fixed-step inputs into a named recording.
-	ToolReplayRecordStart = "game_replay_record_start"
-	// ToolReplayRecordStop stops the active recording, stores it and returns its deterministic YAML text and summary.
-	ToolReplayRecordStop = "game_replay_record_stop"
-	// ToolReplayPlay starts replaying a stored recording by name or an inline YAML recording.
-	ToolReplayPlay = "game_replay_play"
-	// ToolReplayStop stops an active replay playback.
-	ToolReplayStop = "game_replay_stop"
-	// ToolReplayList lists stored recordings with their frame counts, seeds, step rates and metadata.
-	ToolReplayList = "game_replay_list"
-)
-
-var (
-	// ErrReplayNotConfigured reports a replay tool call on a Bridge without a configured ReplayController.
-	ErrReplayNotConfigured = errors.New("mcp: no replay controller configured")
-	// ErrAlreadyRecording reports starting a recording while another recording is already active.
-	ErrAlreadyRecording = errors.New("mcp: recording is already in progress")
-	// ErrNotRecording reports stopping a recording when none is active.
-	ErrNotRecording = errors.New("mcp: no recording in progress")
-	// ErrAlreadyReplaying reports starting a recording or replay while playback is already in progress.
-	ErrAlreadyReplaying = errors.New("mcp: replay is already in progress")
-	// ErrNotReplaying reports stopping a replay when none is active.
-	ErrNotReplaying = errors.New("mcp: no replay in progress")
-)
-
 const defaultReplayStepRate = 60
 
 var _ replay.ActionSource = (*ReplayController)(nil)
-
-// ReplayConfig configures a ReplayController for MCP input recording and deterministic playback.
-//
-// Pass the resulting *ReplayController as your game's replay.ActionSource so live play, recording and playback share the exact same update loop.
-type ReplayConfig struct {
-	// Source is the live replay.ActionSource (such as *input.Actions) forwarded during live play and wrapped by a fresh replay.Recorder on each game_replay_record_start. It is required for recording, and it keeps being stepped during playback so its previous-step snapshot is current when live input resumes.
-	Source replay.ActionSource
-
-	// Actions lists the default watched action names recorded by game_replay_record_start when the caller omits actions.
-	Actions []string
-
-	// Axes lists the default watched axis names recorded by game_replay_record_start when the caller omits axes.
-	Axes []string
-
-	// StepRate is the game's fixed step rate in steps per second when the Bridge has no game loop (Config.Loop or Config.LoopFunc); with a loop, the loop's StepRate is used. It defaults to 60. Recordings are made at this rate, and game_replay_play refuses a recording made at another rate.
-	StepRate int
-
-	// StepFunc, when set, advances the simulation by one fixed step of duration dt and is expected to call the controller's Step method once. game_replay_play uses it for run_to_end and steps; without it, those advance the Bridge's game loop with Loop.StepNow.
-	StepFunc func(dt time.Duration)
-
-	// SeedFunc, when set, supplies the default seed for game_replay_record_start when the caller omits seed.
-	SeedFunc func() uint64
-
-	// ResetFunc, when set, resets the simulation deterministically to seed. With reset (the default when ResetFunc or a seed target is configured), game_replay_record_start and game_replay_play first re-seed the Bridge's seed targets (Config.Random, Config.RandomStreams, Config.SetSeed) and then call ResetFunc, so a recording and its replay start from the same state.
-	ResetFunc func(seed uint64) error
-
-	// OnRecordStart, when set, is called after a recording starts.
-	OnRecordStart func(name string, seed uint64)
-
-	// OnRecordStop, when set, is called after a recording stops with the stored name and a copy of the completed recording.
-	OnRecordStop func(name string, rec *replay.Recording)
-
-	// OnReplayStart, when set, is called after ResetFunc succeeds and playback starts.
-	OnReplayStart func(rec *replay.Recording)
-
-	// OnReplayStop, when set, is called when playback finishes or is stopped early.
-	OnReplayStop func()
-
-	// SaveDir is an optional root directory on disk where game_replay_record_stop may write YAML recordings when save_path is supplied. Writes go through os.Root, so relative paths and symbolic links cannot leave SaveDir; when SaveDir is empty, save_path is refused.
-	SaveDir string
-}
 
 type storedRecording struct {
 	rec      *replay.Recording
@@ -360,84 +292,6 @@ func (c *ReplayController) allocateName() string {
 			return candidate
 		}
 	}
-}
-
-// ReplayStatusResult is the JSON result of game_replay_status.
-type ReplayStatusResult struct {
-	Recording         bool              `json:"recording"`
-	RecordingName     string            `json:"recording_name,omitempty"`
-	RecordingSeed     uint64            `json:"recording_seed,omitempty"`
-	RecordingStepRate int               `json:"recording_step_rate,omitempty"`
-	RecordingMetadata map[string]string `json:"recording_metadata,omitempty"`
-	FramesRecorded    int               `json:"frames_recorded"`
-	Replaying         bool              `json:"replaying"`
-	ReplayDone        bool              `json:"replay_done,omitempty"`
-	ReplayName        string            `json:"replay_name,omitempty"`
-	ReplayFrame       int               `json:"replay_frame"`
-	ReplayTotalFrames int               `json:"replay_total_frames"`
-	SavedRecordings   []string          `json:"saved_recordings"`
-}
-
-// ReplayRecordStartResult is the JSON result of game_replay_record_start.
-type ReplayRecordStartResult struct {
-	Recording bool              `json:"recording"`
-	Name      string            `json:"name"`
-	Seed      uint64            `json:"seed"`
-	StepRate  int               `json:"step_rate"`
-	Actions   []string          `json:"actions,omitempty"`
-	Axes      []string          `json:"axes,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
-}
-
-// ReplayRecordStopResult is the JSON result of game_replay_record_stop.
-type ReplayRecordStopResult struct {
-	Name      string            `json:"name"`
-	Frames    int               `json:"frames"`
-	Seed      uint64            `json:"seed"`
-	StepRate  int               `json:"step_rate"`
-	Events    int               `json:"events"`
-	Actions   []string          `json:"actions,omitempty"`
-	Axes      []string          `json:"axes,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
-	SavedPath string            `json:"saved_path,omitempty"`
-	YAML      string            `json:"yaml"`
-}
-
-// ReplayPlayResult is the JSON result of game_replay_play.
-type ReplayPlayResult struct {
-	Name              string `json:"name,omitempty"`
-	Seed              uint64 `json:"seed"`
-	StepRate          int    `json:"step_rate"`
-	Replaying         bool   `json:"replaying"`
-	Completed         bool   `json:"completed"`
-	FramesPlayed      int    `json:"frames_played"`
-	ReplayTotalFrames int    `json:"replay_total_frames"`
-}
-
-// ReplayStopResult is the JSON result of game_replay_stop.
-type ReplayStopResult struct {
-	Stopped           bool   `json:"stopped"`
-	Name              string `json:"name,omitempty"`
-	FramesPlayed      int    `json:"frames_played"`
-	ReplayTotalFrames int    `json:"replay_total_frames"`
-}
-
-// ReplaySummary describes one stored recording returned by game_replay_list.
-type ReplaySummary struct {
-	Name     string            `json:"name"`
-	Frames   int               `json:"frames"`
-	Seed     uint64            `json:"seed"`
-	StepRate int               `json:"step_rate"`
-	Events   int               `json:"events"`
-	Actions  []string          `json:"actions,omitempty"`
-	Axes     []string          `json:"axes,omitempty"`
-	Metadata map[string]string `json:"metadata,omitempty"`
-}
-
-// ReplayListResult is the JSON result of game_replay_list.
-type ReplayListResult struct {
-	Count      int             `json:"count"`
-	Recordings []ReplaySummary `json:"recordings"`
 }
 
 var (

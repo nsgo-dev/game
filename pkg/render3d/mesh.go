@@ -227,6 +227,8 @@ type GPUMesh struct {
 	vertexCount uint32
 	indexCount  uint32
 	bounds      math3d.AABB
+	vbTrackID   uint64
+	ibTrackID   uint64
 }
 
 // UploadMesh validates m and creates its vertex buffer and, when m is indexed, its index buffer on dev, scoped to cx. A malformed mesh returns an error wrapping [ErrInvalidMesh] before anything is created; a device error (such as [gpu.ErrDeviceLost] or a buffer size over [gpu.Limits].MaxBufferSize) is returned as the [gpu.Error] NSGo reports, with no buffer left behind.
@@ -237,9 +239,36 @@ func UploadMesh(cx *core.Scope, dev *gpu.Device, m Mesh, opts MeshUpload) (*GPUM
 	if dev == nil {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
 	}
-	return uploadMesh(m, opts, func(desc gpu.BufferDesc) (*gpu.Buffer, error) {
+	g, err := uploadMesh(m, opts, func(desc gpu.BufferDesc) (*gpu.Buffer, error) {
 		return dev.CreateBuffer(cx, desc)
 	})
+	if err != nil {
+		return nil, err
+	}
+	g.track(cx, opts.Label)
+	return g, nil
+}
+
+func (g *GPUMesh) track(cx *core.Scope, label string) {
+	if g == nil {
+		return
+	}
+	if g.vertices != nil {
+		g.vbTrackID = trackGPUResource(cx, GPUResource{
+			Label: bufferLabel(label, "vertices"),
+			Kind:  GPUResourceBuffer,
+			Bytes: g.vertices.Size(),
+			Owner: "mesh",
+		})
+	}
+	if g.indices != nil {
+		g.ibTrackID = trackGPUResource(cx, GPUResource{
+			Label: bufferLabel(label, "indices"),
+			Kind:  GPUResourceBuffer,
+			Bytes: g.indices.Size(),
+			Owner: "mesh",
+		})
+	}
 }
 
 // uploadMesh creates a validated mesh's buffers through create, closing the vertex buffer again when the index buffer cannot be created.
@@ -373,6 +402,10 @@ func (g *GPUMesh) Close() error {
 	if g == nil {
 		return nil
 	}
+	untrackGPUResource(g.vbTrackID)
+	untrackGPUResource(g.ibTrackID)
+	g.vbTrackID = 0
+	g.ibTrackID = 0
 	err := g.vertices.Close()
 	if g.indices != nil {
 		err = errors.Join(err, g.indices.Close())

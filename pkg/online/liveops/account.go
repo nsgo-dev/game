@@ -91,6 +91,10 @@ type AccountOptions struct {
 	AppleProvider string
 	// MiniProgramProvider maps a core.MiniProgramPlatform to the account service identity provider name for SignInMiniProgram and LinkMiniProgram; when nil or returning "", string(platform) ("wechat", "qq", "alipay", "douyin") is used.
 	MiniProgramProvider func(core.MiniProgramPlatform) string
+	// AgeGate, when set and in ChildMode, restricts the account client to email-free guest accounts:
+	// Register, SignInEmail and LinkEmail return ErrChildModeRestricted, SignInWithApple and LinkWithApple
+	// clear Email and FullName scopes, and CreateGuest/AutoGuest create guests without email.
+	AgeGate *AgeGate
 	// Now returns the clock time used to check token expiry; time.Now when nil.
 	Now func() time.Time
 }
@@ -534,6 +538,13 @@ func (a *Account) refresh(ctx context.Context, session string, gen uint64) (tok 
 	return out.Token, false, nil
 }
 
+// ChildMode reports whether this Account is linked to an AgeGate currently in child mode.
+// While true, email registration, email sign-in and email linking are refused so only email-free
+// guest accounts are created.
+func (a *Account) ChildMode() bool {
+	return a != nil && a.opts.AgeGate != nil && a.opts.AgeGate.ChildMode()
+}
+
 // CreateGuest creates a guest account and saves the new session to the keychain.
 func (a *Account) CreateGuest(ctx context.Context) error {
 	var c credentials
@@ -545,7 +556,11 @@ func (a *Account) CreateGuest(ctx context.Context) error {
 }
 
 // SignInEmail signs in with an email address and password and saves the new session.
+// Returns ErrChildModeRestricted when AccountOptions.AgeGate is in child mode.
 func (a *Account) SignInEmail(ctx context.Context, email, password string) error {
+	if a.ChildMode() {
+		return ErrChildModeRestricted
+	}
 	var c credentials
 	if err := a.request(ctx, "/v1/signin/email", map[string]string{"email": email, "password": password}, &c); err != nil {
 		return err
@@ -555,7 +570,11 @@ func (a *Account) SignInEmail(ctx context.Context, email, password string) error
 }
 
 // Register creates an email account and signs it in.
+// Returns ErrChildModeRestricted when AccountOptions.AgeGate is in child mode.
 func (a *Account) Register(ctx context.Context, email, password string) error {
+	if a.ChildMode() {
+		return ErrChildModeRestricted
+	}
 	var c credentials
 	if err := a.request(ctx, "/v1/register", map[string]string{"email": email, "password": password}, &c); err != nil {
 		return err
@@ -575,7 +594,12 @@ func (a *Account) SignInIdentity(ctx context.Context, provider, credential strin
 }
 
 // SignInWithApple shows the system Sign in with Apple flow through the scope, signs in to the account service with the identity token, saves the session and records the Apple user ID for revocation checks. Call off the engine goroutine.
+// In child mode, Email and FullName scopes are cleared before invoking the system sheet.
 func (a *Account) SignInWithApple(ctx context.Context, opts core.AppleSignInOptions) error {
+	if a.ChildMode() {
+		opts.Email = false
+		opts.FullName = false
+	}
 	cred, err := a.requestAppleCredential(ctx, opts)
 	if err != nil {
 		return err
@@ -609,7 +633,11 @@ func (a *Account) SignInMiniProgram(ctx context.Context, opts core.MiniProgramSi
 }
 
 // LinkEmail adds an email/password login to the current account.
+// Returns ErrChildModeRestricted when AccountOptions.AgeGate is in child mode.
 func (a *Account) LinkEmail(ctx context.Context, email, password string) error {
+	if a.ChildMode() {
+		return ErrChildModeRestricted
+	}
 	tok, gen, err := a.serviceToken(ctx)
 	if err != nil {
 		return err
@@ -627,7 +655,12 @@ func (a *Account) LinkIdentity(ctx context.Context, provider, credential string)
 }
 
 // LinkWithApple runs Sign in with Apple through the scope and links the identity token to the current account. It returns an *AccountConflict when another account already owns the Apple identity, and records the Apple user ID for revocation checks when linked or switched to. Call off the engine goroutine.
+// In child mode, Email and FullName scopes are cleared before invoking the system sheet.
 func (a *Account) LinkWithApple(ctx context.Context, opts core.AppleSignInOptions) error {
+	if a.ChildMode() {
+		opts.Email = false
+		opts.FullName = false
+	}
 	cred, err := a.requestAppleCredential(ctx, opts)
 	if err != nil {
 		return err

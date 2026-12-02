@@ -1363,6 +1363,9 @@ func fmtParticlesRef(r *sceneformat.ParticlesRef) string {
 	if r == nil {
 		return "none"
 	}
+	if r.Effect != "" {
+		return "effect " + r.Effect
+	}
 	return r.File
 }
 

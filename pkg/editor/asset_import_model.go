@@ -1262,10 +1262,11 @@ func buildModelPreviewScene(
 			return nil, nil
 		}
 		t := &doc.Textures[ti]
-		if t.Source < 0 || t.Source >= len(doc.Images) {
+		imgIdx := t.ImageIndex()
+		if imgIdx < 0 || imgIdx >= len(doc.Images) {
 			return nil, nil
 		}
-		key := texKey{t.Source, t.Sampler}
+		key := texKey{imgIdx, t.Sampler}
 		if cached, ok := texCache[key]; ok {
 			return cached, nil
 		}
@@ -1277,14 +1278,22 @@ func buildModelPreviewScene(
 		if err != nil {
 			opts, mips = render3d.SamplerLinearRepeat(), false
 		}
-		img, err := doc.DecodeImage(t.Source)
-		if err != nil {
-			// Fall back to untextured base color if an unsupported image format (e.g., KTX2-only without PNG) fails decode.
-			return nil, nil
-		}
-		name := fmt.Sprintf("image %d", t.Source)
-		if n := doc.Images[t.Source].Name; n != "" {
+		name := fmt.Sprintf("image %d", imgIdx)
+		if n := doc.Images[imgIdx].Name; n != "" {
 			name = n
+		}
+		if raw, err := doc.ImageKTX2(imgIdx); err == nil {
+			if ktxOpts, kerr := render3d.KTX2Sampler(raw, opts); kerr == nil {
+				opts = ktxOpts
+			}
+			tex := &scenemodel.Texture{Name: name, KTX2: &scenemodel.KTX2Data{Bytes: raw}, Sampler: opts, Mipmaps: true}
+			texCache[key] = tex
+			return tex, nil
+		}
+		img, err := doc.DecodeImage(imgIdx)
+		if err != nil {
+			// Fall back to untextured base color if an unsupported image format fails decode.
+			return nil, nil
 		}
 		tex := &scenemodel.Texture{Name: name, Image: img, Sampler: opts, Mipmaps: mips}
 		texCache[key] = tex

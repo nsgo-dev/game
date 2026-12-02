@@ -46,6 +46,9 @@ type CrashOptions struct {
 	Consent *Consent
 	// ConsentPurpose is the purpose checked on Consent; CrashPurpose when empty.
 	ConsentPurpose Purpose
+	// AgeGate, when set and in ChildMode (or when Consent is linked to an AgeGate in ChildMode),
+	// prevents CaptureState from being called and drops State snapshots from crash reports.
+	AgeGate *AgeGate
 }
 
 // CrashReporter records recent simulation steps in a fixed-size ring buffer and catches panics in guarded callbacks or game.Loop runs, building a CrashReport for the app's Reporter.
@@ -63,14 +66,17 @@ type CrashReporter struct {
 	now            func() time.Time
 	consent        *Consent
 	consentPurpose Purpose
+	ageGate        *AgeGate
 }
 
 // CrashUploader delivers queued reports after the game starts again. Consent
-// is checked before reading or uploading any report. A failed upload leaves the
-// queue intact for a later retry.
+// is checked before reading or uploading any report. When AgeGate is set and in
+// ChildMode, State snapshots are cleared before Scrub and Upload. A failed upload
+// leaves the queue intact for a later retry.
 type CrashUploader struct {
 	QueueDir string
 	Consent  func() bool
+	AgeGate  *AgeGate
 	Upload   func(CrashReport) error
 	Scrub    func(*CrashReport)
 }
@@ -103,6 +109,9 @@ func (u CrashUploader) Flush() error {
 		var report CrashReport
 		if err := json.Unmarshal(data, &report); err != nil {
 			continue
+		}
+		if u.AgeGate != nil && u.AgeGate.ChildMode() {
+			report.State = nil
 		}
 		if u.Scrub != nil {
 			u.Scrub(&report)
@@ -137,6 +146,7 @@ func NewCrashReporter(opts CrashOptions) *CrashReporter {
 		now:            opts.Now,
 		consent:        opts.Consent,
 		consentPurpose: purpose,
+		ageGate:        opts.AgeGate,
 	}
 }
 
@@ -307,10 +317,12 @@ func (c *CrashReporter) reportPanic(r any) any {
 	c.mu.Lock()
 	consent := c.consent
 	consentPurpose := c.consentPurpose
+	ageGate := c.ageGate
 	c.mu.Unlock()
 	if consent != nil && !consent.Allowed(consentPurpose) {
 		return r
 	}
+	childMode := (ageGate != nil && ageGate.ChildMode()) || (consent != nil && consent.ChildMode())
 
 	stack := string(debug.Stack())
 	c.mu.Lock()
@@ -330,7 +342,7 @@ func (c *CrashReporter) reportPanic(r any) any {
 	}
 
 	var state any
-	if capture != nil {
+	if capture != nil && !childMode {
 		state = safeCapture(capture)
 	}
 

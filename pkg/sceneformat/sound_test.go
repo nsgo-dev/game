@@ -1,0 +1,548 @@
+package sceneformat_test
+
+import (
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/nsgo/audio"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+type soundAtlasResolver struct {
+	sceneformat.AtlasMap
+	sceneformat.SoundMap
+}
+
+func startTestSoundMixer(t *testing.T) (*nsgotest.App, *sound.Mixer, *sound.Effect) {
+	t.Helper()
+	var mixer *sound.Mixer
+	var fx *sound.Effect
+	const uri = "asset:sounds/waterfall.wav"
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mixer = sound.NewMixer(cx, "scene_sound")
+		audio.LoadSound(cx, audio.Source{URI: uri}, func(s *audio.Sound, err error) {
+			if err != nil {
+				t.Errorf("LoadSound: %v", err)
+				return
+			}
+			fx = mixer.Effect(s, "ambient", 8)
+		})
+		return core.View{}
+	}, nsgotest.Environment(core.Environment{Audio: true}), func(a *nsgotest.App) {
+		a.AudioDurations = map[string]time.Duration{uri: time.Second}
+	})
+	if fx == nil {
+		t.Fatal("test effect did not load")
+	}
+	return app, mixer, fx
+}
+
+func near32(a, b float32) bool { return math.Abs(float64(a-b)) < 1e-2 }
+
+func TestSoundComponentValidationAndRoundTrip(t *testing.T) {
+	reg := sceneformat.SoundComponentRegistry()
+	if !sceneformat.IsSoundComponent(sceneformat.SoundComponentName) || sceneformat.IsSoundComponent("other") {
+		t.Fatal("IsSoundComponent unexpected result")
+	}
+
+	raw := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 120
+        y: 40
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 800
+            doppler: true
+            bus: ambient
+            volume: 0.75
+`
+	doc, err := sceneformat.ParseWith([]byte(raw), sceneformat.ParseOptions{Components: reg})
+	if err != nil {
+		t.Fatalf("ParseWith valid sound component: %v", err)
+	}
+	spec, ok, err := sceneformat.ExtractSoundEmitter(&doc.Layers[0].Objects[0])
+	if err != nil || !ok {
+		t.Fatalf("ExtractSoundEmitter = %+v, %v, %v", spec, ok, err)
+	}
+	if spec.Sound != "sounds/waterfall.sound.yaml" || !spec.Autoplay || !spec.Loop || spec.Near != 20 || spec.Far != 300 || spec.FarCutoffHz != 800 || !spec.Doppler || spec.Bus != "ambient" || !near32(spec.Volume, 0.75) {
+		t.Fatalf("unexpected spec: %+v", spec)
+	}
+
+	// Deterministic YAML round-trip.
+	enc1, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode 1: %v", err)
+	}
+	doc2, err := sceneformat.ParseWith(enc1, sceneformat.ParseOptions{Components: reg})
+	if err != nil {
+		t.Fatalf("ParseWith round-trip: %v", err)
+	}
+	enc2, err := sceneformat.Encode(doc2)
+	if err != nil {
+		t.Fatalf("Encode 2: %v", err)
+	}
+	if string(enc1) != string(enc2) {
+		t.Fatalf("round-trip non-deterministic:\n%s\n---\n%s", enc1, enc2)
+	}
+
+	// Dependencies tracks components.sound as DependencySound.
+	deps, err := sceneformat.Dependencies(doc, nil)
+	if err != nil {
+		t.Fatalf("Dependencies: %v", err)
+	}
+	if len(deps) != 1 || deps[0].Kind != sceneformat.DependencySound || deps[0].Path != "sounds/waterfall.sound.yaml" {
+		t.Fatalf("Dependencies = %+v, want [{sound sounds/waterfall.sound.yaml}]", deps)
+	}
+
+	// Invalid component cases: unknown field, negative far, near > far, missing/invalid path.
+	badCases := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{
+			name:    "unknown field refused by ComponentRegistry",
+			yaml:    "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, bogus: 1}\n",
+			wantErr: "bogus",
+		},
+		{
+			name:    "negative far refused",
+			yaml:    "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, far: -10}\n",
+			wantErr: "far",
+		},
+		{
+			name:    "volume above 1 refused",
+			yaml:    "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, volume: 1.5}\n",
+			wantErr: "volume",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := sceneformat.ParseWith([]byte(tc.yaml), sceneformat.ParseOptions{Components: reg})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ParseWith err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	// ExtractSoundEmitter rejects missing path and near > far.
+	docNearGtFar, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {sound: sounds/a.sound.yaml, near: 200, far: 100}\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, _, err := sceneformat.ExtractSoundEmitter(&docNearGtFar.Layers[0].Objects[0]); err == nil || !strings.Contains(err.Error(), "near") {
+		t.Fatalf("expected near > far error, got %v", err)
+	}
+	docNoPath, err := sceneformat.Parse([]byte("version: 4\nlayers:\n  - name: world\n    objects:\n      - id: a\n        components:\n          sound: {autoplay: true}\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, _, err := sceneformat.ExtractSoundEmitter(&docNoPath.Layers[0].Objects[0]); err == nil || !strings.Contains(err.Error(), "sound") {
+		t.Fatalf("expected missing sound path error, got %v", err)
+	}
+}
+
+func TestBuiltSceneSoundEmitter2DPlayPanDopplerAndDistanceCulling(t *testing.T) {
+	app, mixer, fx := startTestSoundMixer(t)
+
+	raw := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 100
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 600
+            doppler: true
+            volume: 0.8
+      - id: cave
+        x: 500
+        y: 0
+        soundZone:
+          bus: cave
+          fade: 0.4
+          reverbSend: 0.8
+          radius: 100
+`
+	doc, err := sceneformat.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	res := &resource.Sound{
+		Header:  resource.Header{Type: resource.KindSound, Version: 1},
+		Bus:     "ambient",
+		Doppler: true,
+		Variants: []resource.SoundVariant{
+			{Source: "sounds/waterfall.wav"},
+		},
+	}
+	resolver := soundAtlasResolver{
+		AtlasMap: sceneformat.AtlasMap{},
+		SoundMap: sceneformat.SoundMap{
+			"sounds/waterfall.sound.yaml": {Effect: fx, Resource: res},
+		},
+	}
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	built.SoundMixer = mixer
+	if len(built.SoundEmitters) != 1 || built.Objects["waterfall"].SoundEmitter == nil {
+		t.Fatalf("expected 1 sound emitter on waterfall, got %d", len(built.SoundEmitters))
+	}
+	em := built.Objects["waterfall"].SoundEmitter
+
+	// Listener at origin (distance 100 < 300): emitter starts and pans right (+100/200 = +0.5).
+	listener := sound.Listener2D{
+		Position: math2d.V2(0, 0),
+		Near:     20,
+		Far:      300,
+		PanWidth: 200,
+	}
+	built.UpdateSounds(listener, 16*time.Millisecond)
+	app.Settle()
+	if !em.Playing() || em.Culled() || em.Playback() == nil {
+		t.Fatalf("expected waterfall emitter to play within range: playing=%v culled=%v", em.Playing(), em.Culled())
+	}
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 1 {
+		t.Fatalf("ActiveVoices = %d, want 1", snap.ActiveVoices)
+	}
+	ap := app.Sounds[0].Playbacks[0]
+	if !near32(ap.Pan, 0.5) {
+		t.Fatalf("initial pan = %v, want 0.5", ap.Pan)
+	}
+	if !(em.CutoffHz() > 600 && em.CutoffHz() < 20000) {
+		t.Fatalf("expected intermediate distance cutoff, got %v", em.CutoffHz())
+	}
+
+	// Move waterfall object toward listener at -100 units/s (over 100ms: x goes 100 -> 90, velocity -100):
+	// pan decreases and Doppler pitch rises above 1.0!
+	built.Objects["waterfall"].Doc.X = 90
+	built.Objects["waterfall"].Sync()
+	built.UpdateSounds(listener, 100*time.Millisecond)
+	app.Settle()
+	if !near32(ap.Pan, 0.45) {
+		t.Fatalf("moved pan = %v, want 0.45", ap.Pan)
+	}
+	if !(ap.Rate > 1.2) {
+		t.Fatalf("approaching emitter Doppler rate = %v, want > 1.2", ap.Rate)
+	}
+
+	// Move listener beyond Far (x = 500 -> distance 410 >= 300):
+	// emitter MUST stop playback and hold ZERO active voices!
+	listener.Position = math2d.V2(500, 0)
+	built.UpdateSounds(listener, 200*time.Millisecond)
+	app.Settle()
+	if em.Playing() || !em.Culled() || em.Playback() != nil {
+		t.Fatalf("expected culled emitter outside far: playing=%v culled=%v pb=%v", em.Playing(), em.Culled(), em.Playback())
+	}
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
+		t.Fatalf("culled emitter still holds voices: ActiveVoices = %d, want 0", snap.ActiveVoices)
+	}
+	// Listener at (500, 0) is also inside the cave soundZone (radius 100, fade 0.4s -> halfway at 200ms)!
+	if built.SoundZones == nil || built.SoundZones.ActiveBus() != "cave" || !near32(built.SoundZones.BusWeight("cave"), 0.5) {
+		t.Fatalf("expected cave sound zone halfway active, got active=%q weight=%v",
+			built.SoundZones.ActiveBus(), built.SoundZones.BusWeight("cave"))
+	}
+
+	// Move listener back inside Far (x = 120 -> distance 30 < 300):
+	// looping emitter restarts automatically and pans left (source at 90 is left of listener at 120)!
+	listener.Position = math2d.V2(120, 0)
+	built.UpdateSounds(listener, 100*time.Millisecond)
+	app.Settle()
+	if !em.Playing() || em.Culled() || em.Playback() == nil {
+		t.Fatalf("expected emitter to restart on re-entry: playing=%v culled=%v", em.Playing(), em.Culled())
+	}
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 1 {
+		t.Fatalf("restarted emitter ActiveVoices = %d, want 1", snap.ActiveVoices)
+	}
+	if !(em.Playback().Pan() < 0) {
+		t.Fatalf("expected source left of listener to pan negative, got %v", em.Playback().Pan())
+	}
+
+	// QueueFree + FlushFree stops emitter and leaves zero active voices.
+	built.QueueFree("waterfall")
+	built.FlushFree()
+	app.Settle()
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
+		t.Fatalf("after QueueFree ActiveVoices = %d, want 0", snap.ActiveVoices)
+	}
+}
+
+func TestSoundScene3DEmittersAndZones(t *testing.T) {
+	app, mixer, fx := startTestSoundMixer(t)
+
+	raw := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: generator
+        x: 5
+        y: 0
+        posZ: 0
+        components:
+          sound:
+            sound: sounds/generator.sound.yaml
+            autoplay: true
+            loop: true
+            near: 2
+            far: 20
+            farCutoffHz: 500
+            doppler: true
+      - id: cave
+        x: 30
+        y: 0
+        posZ: 0
+        soundZone:
+          bus: cave
+          fade: 0.4
+          reverbSend: 0.7
+          size: [10, 10, 10]
+`
+	doc, err := sceneformat.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	sc3 := scene3d.NewScene()
+	nodes, err := sceneformat.BuildNodes3D(doc, sc3.Root())
+	if err != nil {
+		t.Fatalf("BuildNodes3D: %v", err)
+	}
+	soundScene, err := sceneformat.BuildSoundEmitters3D(doc, nodes, sceneformat.SoundMap{
+		"sounds/generator.sound.yaml": {Effect: fx},
+	})
+	if err != nil {
+		t.Fatalf("BuildSoundEmitters3D: %v", err)
+	}
+	soundScene.Mixer = mixer
+	soundScene.Zones.SetDefaultBus("outdoor")
+
+	// Node attachment holds the *SoundEmitter3D under scene3d.AttachmentSoundEmitter.
+	genNode := nodes.Objects["generator"]
+	em, ok := scene3d.AttachmentAs[*sceneformat.SoundEmitter3D](genNode, scene3d.AttachmentSoundEmitter)
+	if !ok || em == nil {
+		t.Fatal("expected *SoundEmitter3D attachment on 3D generator node")
+	}
+
+	// Listener at origin facing -Z: generator at (+5, 0, 0) is full right (+1) and inside far (20).
+	l := sound.Listener3D{
+		Position: sound.V3(0, 0, 0),
+		Forward:  sound.V3(0, 0, -1),
+		Up:       sound.V3(0, 1, 0),
+		Near:     2,
+		Far:      20,
+	}
+	soundScene.Update(l, 16*time.Millisecond)
+	app.Settle()
+	if !em.Playing() || em.Culled() {
+		t.Fatalf("3D generator should be playing: playing=%v culled=%v", em.Playing(), em.Culled())
+	}
+	ap := app.Sounds[0].Playbacks[0]
+	if !near32(ap.Pan, 1) {
+		t.Fatalf("3D generator initial pan = %v, want +1", ap.Pan)
+	}
+
+	// Move 3D node to (-5, 0, 0): live pan follows to -1!
+	genNode.SetPosition(math3d.Vec3{X: -5, Y: 0, Z: 0})
+	soundScene.Update(l, 100*time.Millisecond)
+	app.Settle()
+	if !near32(ap.Pan, -1) {
+		t.Fatalf("moved 3D generator pan = %v, want -1", ap.Pan)
+	}
+
+	// Move listener into cave at (30, 0, 0): generator is 35 units away (> 20) -> culled with 0 voices,
+	// and cave zone fades in halfway over 200ms!
+	l.Position = sound.V3(30, 0, 0)
+	soundScene.Update(l, 200*time.Millisecond)
+	app.Settle()
+	if em.Playing() || !em.Culled() || em.Playback() != nil {
+		t.Fatalf("3D generator outside far should be culled: playing=%v culled=%v", em.Playing(), em.Culled())
+	}
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
+		t.Fatalf("culled 3D emitter holds voices: ActiveVoices = %d, want 0", snap.ActiveVoices)
+	}
+	if soundScene.Zones.ActiveBus() != "cave" || !near32(soundScene.Zones.BusWeight("cave"), 0.5) {
+		t.Fatalf("3D cave zone mid-fade unexpected: active=%q weight=%v",
+			soundScene.Zones.ActiveBus(), soundScene.Zones.BusWeight("cave"))
+	}
+
+	// Listener returns near generator at (0, 0, 0): restarts automatically!
+	l.Position = sound.V3(0, 0, 0)
+	soundScene.Update(l, 400*time.Millisecond)
+	app.Settle()
+	if !em.Playing() || em.Culled() {
+		t.Fatalf("3D generator should restart on re-entry: playing=%v culled=%v", em.Playing(), em.Culled())
+	}
+	if soundScene.Zones.ActiveBus() != "outdoor" || !near32(soundScene.Zones.BusWeight("outdoor"), 1) {
+		t.Fatalf("3D zone after exit unexpected: active=%q weight=%v",
+			soundScene.Zones.ActiveBus(), soundScene.Zones.BusWeight("outdoor"))
+	}
+
+	soundScene.StopAll()
+	app.Settle()
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
+		t.Fatalf("after StopAll ActiveVoices = %d, want 0", snap.ActiveVoices)
+	}
+}
+
+func TestSoundEmitterConflictVolumeZeroInstantiateAndUpdateListener(t *testing.T) {
+	// 1. Parse / Validate rejects an object setting both sound and components.sound.
+	conflictYAML := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: dup
+        sound:
+          sound: sounds/a.sound.yaml
+        components:
+          sound:
+            sound: sounds/a.sound.yaml
+`
+	if _, err := sceneformat.Parse([]byte(conflictYAML)); err == nil || !strings.Contains(err.Error(), "both sound and components.sound") {
+		t.Fatalf("expected conflict error on Parse, got %v", err)
+	}
+
+	app, mixer, fx := startTestSoundMixer(t)
+	resolver := soundAtlasResolver{
+		AtlasMap: sceneformat.AtlasMap{},
+		SoundMap: sceneformat.SoundMap{
+			"sounds/waterfall.sound.yaml": {Effect: fx},
+		},
+	}
+
+	// 2. Explicit volume: 0 in components.sound stays silent (0 voices); non-looping emitter plays once and does not restart on re-entry;
+	// BuiltScene.Update preserves SoundMixer.Listener2D() Near/Far/PanWidth when Camera is present.
+	raw := `version: 4
+camera:
+  x: 0
+  y: 0
+layers:
+  - name: world
+    objects:
+      - id: muted
+        x: 10
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            volume: 0
+      - id: oneshot
+        x: 50
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: false
+            far: 200
+`
+	doc, err := sceneformat.Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	built, err := sceneformat.Build(doc, resolver)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	built.SoundMixer = mixer
+	mixer.SetListener2D(sound.Listener2D{Near: 10, Far: 200, PanWidth: 100})
+
+	// Update uses Camera position while preserving mixer's Near/Far/PanWidth.
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if got := mixer.Listener2D(); got.Near != 10 || got.Far != 200 || got.PanWidth != 100 {
+		t.Fatalf("BuiltScene.Update clobbered Listener2D settings: %+v", got)
+	}
+	if built.Objects["muted"].SoundEmitter.Playing() {
+		t.Fatal("volume: 0 emitter should remain silent")
+	}
+	oneshot := built.Objects["oneshot"].SoundEmitter
+	if !oneshot.Playing() {
+		t.Fatal("oneshot emitter should start playing")
+	}
+	if ap := app.Sounds[0].Playbacks[0]; !near32(ap.Pan, 0.5) {
+		t.Fatalf("oneshot pan with preserved PanWidth=100 = %v, want 0.5", ap.Pan)
+	}
+	// Cull and re-enter: non-looping emitter must not restart.
+	built.Camera.X = 500
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if oneshot.Playing() || !oneshot.Culled() {
+		t.Fatalf("oneshot should be culled outside far")
+	}
+	built.Camera.X = 0
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if oneshot.Playing() {
+		t.Fatal("non-looping emitter restarted after re-entry")
+	}
+
+	// 3. Instantiate registers SoundEmitter2D on instantiated prefabs and Free stops it cleanly.
+	prefabDoc, err := sceneformat.Parse([]byte(`version: 4
+layers:
+  - name: world
+    objects:
+      - id: torch
+        x: 25
+        y: 0
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            far: 200
+`))
+	if err != nil {
+		t.Fatalf("Parse prefab: %v", err)
+	}
+	inst, err := built.Instantiate(prefabDoc, resolver, sceneformat.InstanceOptions{
+		Layer:  "world",
+		Prefix: "t1",
+	})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	torchBO := built.Objects["t1/torch"]
+	if torchBO == nil || torchBO.SoundEmitter == nil {
+		t.Fatalf("instantiated object t1/torch missing SoundEmitter: bo=%v", torchBO)
+	}
+	built.Update(16 * time.Millisecond)
+	app.Settle()
+	if !torchBO.SoundEmitter.Playing() {
+		t.Fatal("instantiated SoundEmitter did not start playing")
+	}
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 1 {
+		t.Fatalf("ActiveVoices after Instantiate = %d, want 1", snap.ActiveVoices)
+	}
+	built.Free(inst.Root.ID)
+	app.Settle()
+	if snap := mixer.DebugSnapshot(); snap.ActiveVoices != 0 {
+		t.Fatalf("ActiveVoices after Free = %d, want 0", snap.ActiveVoices)
+	}
+}

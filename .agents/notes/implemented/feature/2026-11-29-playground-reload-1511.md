@@ -16,4 +16,4 @@ Adding a browser compiler or remote editor would expand the playground beyond it
 
 ## Consequences
 
-Restart and source-tab links are deterministic and covered by Bun tests. Runtime browser compilation and persistence of unsaved edits remain future work.
+Restart and source-tab links are deterministic and covered by Bun tests. Editable YAML overlays, client-side schema validation, and compressed URL-fragment share links extend this contract in `.agents/notes/implemented/feature/2026-12-01-playground-yaml-overlay.md`; runtime browser Go compilation remains future work.

@@ -33,6 +33,18 @@ const (
 	CallbackSteamShutdown int32 = 704
 	// CallbackGamepadTextInputDismissed is GamepadTextInputDismissed_t (k_iSteamUtilsCallbacks + 14).
 	CallbackGamepadTextInputDismissed int32 = 714
+	// CallbackUserStatsReceived is UserStatsReceived_t (k_iSteamUserStatsCallbacks + 1).
+	CallbackUserStatsReceived int32 = 1101
+	// CallbackUserStatsStored is UserStatsStored_t (k_iSteamUserStatsCallbacks + 2).
+	CallbackUserStatsStored int32 = 1102
+	// CallbackUserAchievementStored is UserAchievementStored_t (k_iSteamUserStatsCallbacks + 3).
+	CallbackUserAchievementStored int32 = 1103
+	// CallbackLeaderboardFindResult is LeaderboardFindResult_t (k_iSteamUserStatsCallbacks + 4).
+	CallbackLeaderboardFindResult int32 = 1104
+	// CallbackLeaderboardScoresDownloaded is LeaderboardScoresDownloaded_t (k_iSteamUserStatsCallbacks + 5).
+	CallbackLeaderboardScoresDownloaded int32 = 1105
+	// CallbackLeaderboardScoreUploaded is LeaderboardScoreUploaded_t (k_iSteamUserStatsCallbacks + 6).
+	CallbackLeaderboardScoreUploaded int32 = 1106
 	// CallbackItemInstalled is ItemInstalled_t (k_iSteamUGCCallbacks + 5).
 	CallbackItemInstalled int32 = 3405
 )
@@ -226,6 +238,16 @@ func (t AuthTicket) Hex() string {
 	return strings.ToUpper(hex.EncodeToString(t.Bytes))
 }
 
+type apiCallCallback struct {
+	expected int32
+	fn       func([]byte, error)
+}
+
+type storeWaiter struct {
+	id uint64
+	fn func(error)
+}
+
 type apiCallOutcome struct {
 	callbackID int32
 	data       []byte
@@ -291,10 +313,12 @@ type Client struct {
 	rawSubs     []rawCallbackSub
 
 	callWaiters    map[uint64]chan apiCallOutcome
+	callCallbacks  map[uint64]apiCallCallback
 	completedCalls map[uint64]apiCallOutcome
 	completedOrder []uint64
 
-	authWaiters map[uint32]chan authTicketOutcome
+	authWaiters  map[uint32]chan authTicketOutcome
+	storeWaiters []storeWaiter
 }
 
 // Current returns the currently open process-wide Steamworks client, or nil if
@@ -402,6 +426,7 @@ func Open(cx *core.Scope, opts Options) (*Client, error) {
 		launchLobbyID:      launchLobby,
 		launchLobbyPending: launchLobby != 0,
 		callWaiters:        make(map[uint64]chan apiCallOutcome),
+		callCallbacks:      make(map[uint64]apiCallCallback),
 		completedCalls:     make(map[uint64]apiCallOutcome),
 		authWaiters:        make(map[uint32]chan authTicketOutcome),
 	}
@@ -492,10 +517,17 @@ func (c *Client) detachScope(attachID uint64) {
 		ch <- apiCallOutcome{err: ErrClosed}
 		delete(c.callWaiters, call)
 	}
+	var closedCallCBs []func([]byte, error)
+	for call, cb := range c.callCallbacks {
+		closedCallCBs = append(closedCallCBs, cb.fn)
+		delete(c.callCallbacks, call)
+	}
 	for handle, ch := range c.authWaiters {
 		ch <- authTicketOutcome{err: ErrClosed}
 		delete(c.authWaiters, handle)
 	}
+	closedStoreWaiters := c.storeWaiters
+	c.storeWaiters = nil
 	clear(c.completedCalls)
 	c.completedOrder = nil
 	c.overlaySubs = nil
@@ -513,6 +545,13 @@ func (c *Client) detachScope(attachID uint64) {
 	_ = c.drv.Shutdown()
 	c.drvMu.Unlock()
 	processMu.Unlock()
+
+	for _, fn := range closedCallCBs {
+		fn(nil, ErrClosed)
+	}
+	for _, w := range closedStoreWaiters {
+		w.fn(ErrClosed)
+	}
 }
 
 // Closed reports whether the client's owning scopes have all been disposed.
@@ -826,6 +865,51 @@ func (c *Client) AwaitCall(ctx context.Context, call uint64, expectedCallback in
 		delete(c.callWaiters, call)
 		c.mu.Unlock()
 		return nil, ctx.Err()
+	}
+}
+
+// OnAPICall registers fn to run on the engine goroutine once SteamAPICall_t
+// completes during [Client.Pump]. If the call already completed and is still
+// cached, fn runs immediately. Calling stop unregisters fn if it has not yet
+// run.
+func (c *Client) OnAPICall(call uint64, expectedCallback int32, fn func([]byte, error)) (stop func()) {
+	if fn == nil {
+		return func() {}
+	}
+	if c == nil {
+		fn(nil, ErrUnavailable)
+		return func() {}
+	}
+	if call == 0 {
+		fn(nil, errors.New("steamworks: invalid SteamAPICall_t handle"))
+		return func() {}
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		fn(nil, ErrClosed)
+		return func() {}
+	}
+	if done, ok := c.completedCalls[call]; ok {
+		delete(c.completedCalls, call)
+		c.mu.Unlock()
+		if done.err != nil {
+			fn(nil, done.err)
+			return func() {}
+		}
+		if expectedCallback != 0 && done.callbackID != 0 && done.callbackID != expectedCallback {
+			fn(nil, fmt.Errorf("steamworks: API call %d returned callback %d, want %d", call, done.callbackID, expectedCallback))
+			return func() {}
+		}
+		fn(done.data, nil)
+		return func() {}
+	}
+	c.callCallbacks[call] = apiCallCallback{expected: expectedCallback, fn: fn}
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		delete(c.callCallbacks, call)
+		c.mu.Unlock()
 	}
 }
 
@@ -1184,6 +1268,11 @@ func (c *Client) Pump() {
 				callbackID: cb.CallbackID,
 				rawData:    cb.Data,
 			})
+		case CallbackUserStatsStored:
+			events = append(events, drainedEvent{
+				callbackID: cb.CallbackID,
+				rawData:    cb.Data,
+			})
 		default:
 			events = append(events, drainedEvent{
 				callbackID: cb.CallbackID,
@@ -1194,9 +1283,20 @@ func (c *Client) Pump() {
 	c.drvMu.Unlock()
 
 	// Deliver call completions, auth tickets, update overlay state, and check pending launch joins under c.mu.
+	type readyCallCB struct {
+		fn   func([]byte, error)
+		data []byte
+		err  error
+	}
+	type readyStoreCB struct {
+		fn  func(error)
+		err error
+	}
 	var (
 		launchJoin  *JoinEvent
 		launchLobby *LobbyJoinEvent
+		callCBs     []readyCallCB
+		storeCBs    []readyStoreCB
 	)
 	c.mu.Lock()
 	if c.closed {
@@ -1207,6 +1307,13 @@ func (c *Client) Pump() {
 		if ch, ok := c.callWaiters[rc.call]; ok {
 			delete(c.callWaiters, rc.call)
 			ch <- rc.outcome
+		} else if cb, ok := c.callCallbacks[rc.call]; ok {
+			delete(c.callCallbacks, rc.call)
+			err := rc.outcome.err
+			if err == nil && cb.expected != 0 && rc.outcome.callbackID != 0 && rc.outcome.callbackID != cb.expected {
+				err = fmt.Errorf("steamworks: API call %d returned callback %d, want %d", rc.call, rc.outcome.callbackID, cb.expected)
+			}
+			callCBs = append(callCBs, readyCallCB{fn: cb.fn, data: rc.outcome.data, err: err})
 		} else {
 			if _, exists := c.completedCalls[rc.call]; !exists {
 				if len(c.completedOrder) >= maxCachedAPICallResult {
@@ -1225,6 +1332,26 @@ func (c *Client) Pump() {
 			ch <- ra.outcome
 		}
 	}
+	for _, ev := range events {
+		if ev.callbackID != CallbackUserStatsStored {
+			continue
+		}
+		gameID, eResult, ok := decodeUserStatsStored(ev.rawData)
+		if !ok {
+			continue
+		}
+		if gameID != 0 && c.appID != 0 && uint32(gameID&0xFFFFFF) != c.appID {
+			continue
+		}
+		var err error
+		if eResult != steamResultOK {
+			err = fmt.Errorf("%w (EResult=%d)", ErrStoreStats, eResult)
+		}
+		for _, w := range c.storeWaiters {
+			storeCBs = append(storeCBs, readyStoreCB{fn: w.fn, err: err})
+		}
+		c.storeWaiters = nil
+	}
 	if c.launchJoinPending && len(c.joinSubs) > 0 {
 		c.launchJoinPending = false
 		ev := JoinEvent{Connect: c.launchConnect, FromLaunch: true}
@@ -1236,6 +1363,13 @@ func (c *Client) Pump() {
 		launchLobby = &ev
 	}
 	c.mu.Unlock()
+
+	for _, cb := range callCBs {
+		cb.fn(cb.data, cb.err)
+	}
+	for _, cb := range storeCBs {
+		cb.fn(cb.err)
+	}
 
 	if launchJoin != nil {
 		for _, sub := range c.snapshotJoinSubs() {

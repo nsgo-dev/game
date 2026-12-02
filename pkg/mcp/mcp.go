@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -7,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
 	"io"
 	"math"
 	"reflect"
@@ -16,279 +17,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nsgo-dev/game"
-	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/input"
-	"github.com/nsgo-dev/game/pkg/mcp/mcp3d"
-	"github.com/nsgo-dev/game/pkg/mcp/mcpui"
-	"github.com/nsgo-dev/game/pkg/physics"
-	"github.com/nsgo-dev/game/pkg/random"
-	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/scene"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/screen"
-	"github.com/nsgo-dev/game/pkg/sound"
-	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
-	"github.com/nsgo-dev/game/pkg/tooling/hotreload"
 	"github.com/nsgo-dev/nsgo/automation"
 	"github.com/nsgo-dev/nsgo/core"
 )
-
-// Tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolScenesList lists active scenes on the stack and any registered named scenes.
-	ToolScenesList = "game_scenes_list"
-	// ToolLayersList lists layers in a scene in draw order.
-	ToolLayersList = "game_layers_list"
-	// ToolEntitiesList lists live entities with stable generational references.
-	ToolEntitiesList = "game_entities_list"
-	// ToolEntityInspect reads a single live entity's metadata, hierarchy and component values.
-	ToolEntityInspect = "game_entity_inspect"
-	// ToolComponentGet reads one component's value on a live entity.
-	ToolComponentGet = "game_component_get"
-)
-
-var (
-	// ErrNilBridge reports an operation attempted on a nil Bridge.
-	ErrNilBridge = errors.New("mcp: nil bridge")
-	// ErrAlreadyAttached reports calling Bridge.Attach on a Bridge that is already attached to a live scope.
-	ErrAlreadyAttached = errors.New("mcp: bridge is already attached")
-	// ErrEmptyComponentName reports registering a component inspector with an empty name.
-	ErrEmptyComponentName = errors.New("mcp: empty component name")
-	// ErrDuplicateComponent reports registering a component name that is already registered on the Bridge.
-	ErrDuplicateComponent = errors.New("mcp: duplicate component registration")
-)
-
-// Config names the parts of a running game that MCP tools inspect and drive.
-// Every field is optional; tools whose subsystem is unconfigured still register and return either an empty list or an explanatory error when called.
-type Config struct {
-	// ThreeD provides optional runtime 3D scene graph, camera and raycast inspection tools.
-	ThreeD mcp3d.Provider
-	// UI provides optional runtime UI tree and widget activation tools.
-	UI mcpui.Provider
-	// Scenes is the game's scene stack manager. When set, game_scenes_list reports the active stack and transition state, and game_layers_list defaults to the current scene.
-	Scenes *scene.Manager
-
-	// Scene is a standalone active scene for games that do not use a scene.Manager.
-	Scene *scene.Scene
-
-	// SceneFunc dynamically resolves the active scene on each tool call (for example, when restarting a level allocates a new *scene.Scene). When non-nil and returning a non-nil scene, it overrides Scene.
-	SceneFunc func() *scene.Scene
-
-	// SceneName maps a scene.Controller on Scenes's stack to a human-readable name such as "title", "gameplay" or "pause". When nil or returning "", stack entries receive stable fallback names ("scene:0", "scene:1", ...).
-	SceneName func(*scene.Controller) string
-
-	// NamedScenes registers additional named scenes (active or inactive) so game_scenes_list lists them and game_layers_list can inspect them by name.
-	NamedScenes map[string]*scene.Scene
-
-	// World is the game's ECS entity world for entity and component inspection tools.
-	World *entities.World
-
-	// WorldFunc dynamically resolves the active entity world on each tool call (for example, when switching levels replaces the *entities.World). When non-nil and returning a non-nil world, it overrides World.
-	WorldFunc func() *entities.World
-
-	// EntityName returns a human-readable name for a live entity (such as "player" or "slime_1"). When nil or returning "", inspection falls back to sceneformat.ObjectRef.ID if attached.
-	EntityName func(entities.Entity) string
-
-	// EntityTags returns labels/tags attached to a live entity (such as ["enemy", "boss"]).
-	EntityTags func(entities.Entity) []string
-
-	// EntityLayer returns the scene layer name an entity belongs to. When nil or returning "", inspection falls back to sceneformat.ObjectRef.Layer if attached.
-	EntityLayer func(entities.Entity) string
-	// Loop is the game's fixed-step loop for pause, resume, synchronous stepping and time-scale tools.
-	Loop *game.Loop
-
-	// LoopFunc dynamically resolves the active game loop on each tool call. When non-nil and returning a non-nil loop, it overrides Loop.
-	LoopFunc func() *game.Loop
-
-	// Random is a deterministic random stream re-seeded by game_loop_seed.
-	Random *random.Stream
-
-	// RandomStreams is a named deterministic random stream manager re-seeded by game_loop_seed.
-	RandomStreams *random.Streams
-
-	// SetSeed is a custom callback invoked by game_loop_seed to apply a deterministic random seed.
-	SetSeed func(uint64)
-
-	// Actions is the game's input action map driven by game_input_action, game_input_axis, game_input_actions_list and game_input_pointer.
-	Actions *input.Actions
-
-	// ActionsFunc dynamically resolves the active input.Actions on each tool call. When non-nil and returning a non-nil *input.Actions, it overrides Actions.
-	ActionsFunc func() *input.Actions
-
-	// Viewport maps virtual game coordinates to view coordinates for game_input_pointer, and maps the game's virtual canvas onto the image when game_screenshot renders the game view and aligns overlays.
-	Viewport *screen.Viewport
-
-	// ViewportFunc dynamically resolves the active screen.Viewport on each tool call. When non-nil and returning a viewport with positive dimensions, it overrides Viewport.
-	ViewportFunc func() screen.Viewport
-
-	// ViewSizeFunc returns the current canvas/view size in points for Viewport.Layout and Viewport.GameToView.
-	// When nil or returning a non-positive size, pointer mapping falls back to the attached scope's Env().Window(), and then to the viewport's virtual size.
-	ViewSizeFunc func() core.Size
-
-	// OnPointer is called whenever game_input_pointer injects a pointer press, release or move, after viewport mapping and scene hit testing.
-	OnPointer func(PointerEvent)
-
-	// Console is the game's debug console for tunable inspection/mutation and command execution tools.
-	Console *gamedebug.Console
-
-	// ConsoleFunc dynamically resolves the active debug console on each tool call. When non-nil and returning a non-nil console, it overrides Console.
-	ConsoleFunc func() *gamedebug.Console
-
-	// Vars is the game's shared project variable and switch store exposed via game_vars_list, game_var_get, and game_var_set.
-	Vars *flow.Vars
-
-	// VarsFunc dynamically resolves the active flow.Vars store on each tool call. When non-nil and returning a non-nil store, it overrides Vars.
-	VarsFunc func() *flow.Vars
-
-	// Prefabs registers named prefab spawners available to game_prefabs_list and game_entity_spawn. Additional prefabs (including *entities.Prefab and *sceneformat.SceneDoc templates) can also be registered on the Bridge via RegisterPrefab, RegisterEntityPrefab and RegisterScenePrefab.
-	Prefabs map[string]PrefabSpawner
-
-	// Replay configures input recording and deterministic playback tools.
-	Replay *ReplayController
-
-	// Overlay is the game's development debug overlay for frame timing, draw statistics, GC/allocation and asset memory readouts.
-	Overlay *gamedebug.Overlay
-
-	// Profiler is a named-scope timing profiler. When nil, performance tools fall back to Overlay.Profiler().
-	Profiler *gamedebug.Profiler
-
-	// GC is a per-frame GC and allocation monitor. When nil, performance tools fall back to Overlay.GC().
-	GC *gamedebug.GCMonitor
-
-	// Memory is an asset memory tracker. When nil, performance tools fall back to Overlay.Memory().
-	Memory *gamedebug.MemoryTracker
-
-	// Monitors is a registry of named runtime monitors exposed via game_perf_readout and game_perf_monitor. When nil, performance tools fall back to Overlay.Monitors().
-	Monitors *gamedebug.Monitors
-
-	// Sound is the game's sound.Mixer for live voice, concurrency group, and bus ducking readouts. When nil, game_sound_readout falls back to SoundFunc or Overlay.Sound().
-	Sound *sound.Mixer
-
-	// SoundFunc dynamically resolves the active sound.Mixer on each tool call. When non-nil and returning a non-nil mixer, it overrides Sound.
-	SoundFunc func() *sound.Mixer
-
-	// DrawStatsFunc dynamically supplies per-frame draw statistics (draw calls, sprites, batches, triangles, vertices). When nil, performance tools fall back to DrawCounter, Overlay.DrawStats(), or RenderStatsFunc.
-	DrawStatsFunc func() gamedebug.DrawStats
-
-	// DrawCounter supplies live per-frame draw submission counts and batch-break reasons from sprite batches, tilemaps, particle emitters, and scenes. When nil, performance tools fall back to Overlay.DrawCounter().
-	DrawCounter *gamedebug.DrawCounter
-
-	// RenderStatsFunc supplies 3D per-frame render statistics (culling, batching, state switches, geometry, GPU memory, and optional per-pass GPU timings).
-	RenderStatsFunc func() PerfRender3DStats
-
-	// GPUTimingSupported optionally reports whether the active GPU device supports timestamp queries (gpu.Device.Capabilities().TimestampQueries).
-	// When nil, sources.gpu_timing is inferred as true whenever GPU pass timings or frame GPU durations are present.
-	GPUTimingSupported func() bool
-
-	// Assets is the game's asset manager for listing loaded asset groups/memory and reloading assets or groups.
-	Assets *assets.Manager
-
-	// AssetsFunc dynamically resolves the active asset manager on each tool call. When non-nil and returning a non-nil manager, it overrides Assets.
-	AssetsFunc func() *assets.Manager
-
-	// Resources is an optional resource.Library whose loaded YAML resources are listed and can be reloaded by path.
-	Resources *resource.Library
-
-	// Shaders is an optional hotreload.ShaderReloader whose tracked shaders are listed and can be reloaded by name or path.
-	Shaders *hotreload.ShaderReloader
-
-	// Materials is an optional hotreload.MaterialReloader whose tracked materials are listed and can be reloaded by name or path.
-	Materials *hotreload.MaterialReloader
-
-	// ReloadAsset is an optional custom reload callback invoked by game_asset_reload when no configured asset manager, reloader or custom asset owns key.
-	ReloadAsset func(ctx context.Context, key string) error
-
-	// Physics is the game's 2D physics world used to draw collision shape overlays in game_screenshot.
-	Physics *physics.World
-
-	// PhysicsFunc dynamically resolves the active 2D physics world on each screenshot call. When non-nil and returning a non-nil world, it overrides Physics.
-	PhysicsFunc func() *physics.World
-
-	// RigidPhysics is an optional 2D rigid-body physics world whose bodies are drawn alongside Physics when collision shape overlays are enabled.
-	RigidPhysics *physics.RigidWorld
-
-	// RigidPhysicsFunc dynamically resolves the active 2D rigid-body physics world on each screenshot call. When non-nil and returning a non-nil world, it overrides RigidPhysics.
-	RigidPhysicsFunc func() *physics.RigidWorld
-
-	// DrawFrame optionally records the game's current frame into d for a target of width by height pixels. When nil, game_screenshot renders the active scene (from Scenes or Scene/SceneFunc) under Viewport if configured.
-	DrawFrame func(d *core.Drawing, width, height int)
-
-	// CaptureFrame optionally returns an already-rendered game frame (for example from a GPU readback or offscreen canvas). Requested overlays are composited on top in the same camera and viewport coordinates.
-	CaptureFrame func(ctx context.Context) (*image.RGBA, error)
-
-	// ScreenshotDir confines relative output paths written when game_screenshot is called with a path or diff_path argument, and serves as the fallback root for relative compare_to PNG paths when ProjectDir is empty. When empty, writing to disk via path or diff_path is refused.
-	ScreenshotDir string
-
-	// ProfileDir confines relative output paths written by game_profile_cpu and game_profile_heap through os.Root. When set, each call writes the raw pprof profile inside ProfileDir (using the requested relative path or an auto-generated .pprof filename) alongside returning the JSON summary. When empty, explicit path arguments are refused and summaries are returned in memory without writing to disk.
-	ProfileDir string
-
-	// ProjectDir optionally confines project-relative PNG paths read by game_screenshot's compare_to argument (read-only via os.Root). Writes never target ProjectDir; they always require ScreenshotDir.
-	ProjectDir string
-
-	// ScreenshotBackground optionally fills the screenshot canvas before drawing the game frame when CaptureFrame is nil. Zero leaves the background transparent.
-	ScreenshotBackground core.Color
-
-	// MovieDir confines relative output directories written by game_movie_start (falls back to ScreenshotDir when empty). When both are empty, game_movie_start refuses to write to disk.
-	MovieDir string
-
-	// MovieTarget optionally selects the NSGo surface/view captured by cx.Capture when game_movie_start runs with CaptureFrame nil and no software screenshot source configured.
-	MovieTarget *core.Ref
-
-	// MovieAudio optionally pulls interleaved float32 samples per movie frame to write audio.wav beside the PNG sequence during game_movie_start.
-	MovieAudio func(dst []float32) error
-
-	// MovieAudioSampleRate sets the sample rate in Hz when MovieAudio is set (default 48000).
-	MovieAudioSampleRate int
-
-	// MovieAudioChannels sets the channel count when MovieAudio is set (default 2).
-	MovieAudioChannels int
-
-	// StateValues optionally returns game-wide key-value state included by game_state_dump and game_state_capture alongside the entity world and scene stack.
-	StateValues func() map[string]any
-
-	// Log enables bounded slog capture for game_log_read. Set to &mcp.LogConfig{} to install a tee slog.Handler around slog.Default() while the Bridge is attached (restoring the previous default logger on Detach), or pass a pre-created LogBuffer.
-	Log *LogConfig
-
-	// VLog is an optional bounded gameplay visual log exposed through game_vlog_read for timeline and entity inspection.
-	VLog *gamedebug.VLog
-	// VLogFunc dynamically resolves the visual log on each game_vlog_read call and takes precedence over VLog when it returns a non-nil log.
-	VLogFunc func() *gamedebug.VLog
-
-	// Camera is the game's 2D draw camera used by game_entity_at and game_camera_override when CameraFunc is nil. When both are nil, the active 2D scene's Camera is used.
-	Camera *tilemap.Camera
-	// CameraFunc dynamically resolves the game's 2D draw camera on each tool call and takes precedence over Camera when returning non-nil.
-	CameraFunc func() *tilemap.Camera
-
-	// Camera3D is the game's 3D draw camera used by game_entity_at and game_camera_override when Camera3DFunc is nil.
-	Camera3D *scene3d.Camera
-	// Camera3DFunc dynamically resolves the game's 3D draw camera on each tool call and takes precedence over Camera3D when returning non-nil.
-	Camera3DFunc func() *scene3d.Camera
-
-	// Scene3D is the game's active 3D scene raycast by game_entity_at through scene3d.Pick when Scene3DFunc is nil.
-	Scene3D *scene3d.Scene
-	// Scene3DFunc dynamically resolves the active 3D scene on each game_entity_at call and takes precedence over Scene3D when returning non-nil.
-	Scene3DFunc func() *scene3d.Scene
-
-	// PickPoint optionally supplies additional custom entity hits for game_entity_at at mapped viewport coordinates.
-	PickPoint PickPointFunc
-	// SpriteEntity optionally maps a hit *sprite.Sprite in a 2D scene layer to its live entities.Entity for game_entity_at.
-	SpriteEntity func(*sprite.Sprite) entities.Entity
-	// DrawableEntity optionally maps a hit *scene.Drawable in a 2D scene layer to its live entities.Entity for game_entity_at.
-	DrawableEntity func(*scene.Drawable) entities.Entity
-	// BodyEntity optionally maps a hit *physics.Body to its live entities.Entity for game_entity_at (falls back to Body.UserData and Body.Tag).
-	BodyEntity func(*physics.Body) entities.Entity
-	// TriggerEntity optionally maps a hit *physics.Trigger to its live entities.Entity for game_entity_at (falls back to Trigger.UserData and Trigger.Tag).
-	TriggerEntity func(*physics.Trigger) entities.Entity
-	// RigidBodyEntity optionally maps a hit *physics.RigidBody to its live entities.Entity for game_entity_at (falls back to RigidBody.UserData and RigidBody.Tag).
-	RigidBodyEntity func(*physics.RigidBody) entities.Entity
-	// Node3DEntity optionally maps a hit *scene3d.Node to its live entities.Entity for game_entity_at (falls back to Node.UserData and Node.Name).
-	Node3DEntity func(*scene3d.Node) entities.Entity
-}
 
 type compTypeKey any
 

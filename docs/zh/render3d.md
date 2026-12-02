@@ -370,7 +370,7 @@ mesh.Draw(pass)
 ```
 
 - **Mipmap 链**：开启 `TextureUpload.Mipmaps` 会在 CPU 上生成面积加权盒式滤波的 mipmap 链（`SRGB` 为 true 时在线性光下求平均，避免暗边）并通过 `Device.WriteTextureMip` 逐级上传。这不依赖后端的 GPU mipmap 生成能力，在所有 NSGo 后端行为一致，且在 `Retained` 开启时设备丢失后会自动重放所有层级；可用 `TextureUpload.MaxMipLevels` 限制层数。
-- **KTX2 纹理**：`LoadKTX2` 上传 `game assets` 和 `game tex` 写出的那种 2D KTX2 文件，包括它含有的每一级 mip，保持其 sRGB 或线性格式，并返回绘制它所用的采样器：即 `KTX2Upload.Sampler`，其过滤方式按文件的 `game.filter` 键（`KTX2FilterKey`）设置，这个键由图片[导入设置附属文件](cli.md#资源旁的导入设置)的 `filter` 写入，因此 `nearest` 让像素画清晰锐利，`linear` 则做混合。BasisLZ、Zstandard 和 ZLIB 超压缩的层级会先解压。BC1、BC3、BC7、ETC2 RGB8 与 RGBA8 以及 ASTC 4x4 层级（包括 `astcenc` 写出的多分区、双平面与 BISE 编码块）在 `Device.SupportsCompressedFormat` 允许时以压缩格式上传，否则在 CPU 上解码为 RGBA8，因此在所有后端都能加载，但有三条限制，防止小文件耗尽内存：各层级解压后合计超过 256 MiB 的 Zstandard 或 ZLIB 文件（例如完整 mip 链的 16384x16384 BC7）不会加载；CPU 不会解码大于 8192x8192 的层级（其 RGBA 图像会超过 256 MiB），也不会把纹理转码成合计超过 256 MiB 的层级（例如完整 mip 链的 8192x8192 RGBA8）；因此超过这些尺寸的纹理只能在支持其自身块格式的设备上加载，而总要转码的 UASTC 或 BasisLZ/ETC1S 纹理则不会加载；`KTX2Sampler` 无需设备即可把过滤方式应用到采样器选项上。不是这类纹理的文件或未知的过滤方式会返回包装 `ErrInvalidTexture` 的错误：
+- **KTX2 纹理**：`LoadKTX2` 上传 `game assets` 和 `game tex` 写出的那种 2D KTX2 文件，包括它含有的每一级 mip，保持其 sRGB 或线性格式（也可通过 `KTX2Upload.ColorSpace` 设为 `KTX2ColorSpaceAuto`、`KTX2ColorSpaceSRGB` 或 `KTX2ColorSpaceLinear` 强制指定），并返回绘制它所用的采样器：即 `KTX2Upload.Sampler`，其过滤方式按文件的 `game.filter` 键（`KTX2FilterKey`）设置，这个键由图片[导入设置附属文件](cli.md#资源旁的导入设置)的 `filter` 写入，因此 `nearest` 让像素画清晰锐利，`linear` 则做混合。BasisLZ、Zstandard 和 ZLIB 超压缩的层级会先解压。BC1、BC3、BC7、ETC2 RGB8 与 RGBA8 以及 ASTC 4x4 层级（包括 `astcenc` 写出的多分区、双平面与 BISE 编码块）在 `Device.SupportsCompressedFormat` 允许时以压缩格式上传，否则在 CPU 上解码为 RGBA8，因此在所有后端都能加载，但有三条限制，防止小文件耗尽内存：各层级解压后合计超过 256 MiB 的 Zstandard 或 ZLIB 文件（例如完整 mip 链的 16384x16384 BC7）不会加载；CPU 不会解码大于 8192x8192 的层级（其 RGBA 图像会超过 256 MiB），也不会把纹理转码成合计超过 256 MiB 的层级（例如完整 mip 链的 8192x8192 RGBA8）；因此超过这些尺寸的纹理只能在支持其自身块格式的设备上加载，而总要转码的 UASTC 或 BasisLZ/ETC1S 纹理则不会加载；`KTX2Sampler` 无需设备即可把过滤方式应用到采样器选项上。不是这类纹理的文件或未知的过滤方式会返回包装 `ErrInvalidTexture` 的错误：
 
   ```go
   data, err := fs.ReadFile(assets, "albedo.ktx2")
@@ -613,7 +613,7 @@ gpuMesh.Draw(pass)
 - **目标色彩空间与 CPU 参考一致**：`NewUnlitPipeline` 对非 sRGB 渲染目标（如 `FormatRGBA8Unorm`）选择 `fs_main`（在着色器内完成线性到 sRGB 编码）；对 sRGB 目标（`ColorFormat.IsSRGB()`，由硬件在写入时编码）或为 `HDRTarget` 设置了 `LinearOutput` 时选择 `fs_linear`（输出线性值）。`NewMaterialPipeline` 与带光照的 PBR 管线总是在着色器内编码，不会根据 sRGB 格式切换，因此无光照与 PBR 绘制共用同一渲染通道时，请使用非 sRGB 目标。`EvaluateUnlit` 提供对应的纯 Go CPU 参考实现（`Linear`、`SRGB`、`Discarded`、`RGBA8()`、`BlendOver()`）。
 - **无光照与 PBR 管线均支持顶点色**：`ColoredVertexLayout` 与 `GPUColoredMesh` 既可用于 `NewUnlitPipeline`，也可在设置 `MaterialPipelineOptions.VertexColors: true` 时用于 `NewMaterialPipeline`（`MaterialColoredWGSL`），或在设置 `LitPBRPipelineOptions.VertexColors: true` 时用于 `NewLitPBRPipelineWithOptions`（`LitPBRColoredWGSL` 及其雾、IBL、阴影与 CSM 变体）。未开启 `VertexColors` 时，金属度-粗糙度与光照 PBR 管线保持原有的 `MeshVertexLayout` 不变。
 - **零分配 uniform 更新与设备丢失恢复**：`AppendUnlitUniforms` 在切片容量足够时以零分配写出 32 字节 uniform 块；`GPUUnlitMaterial.Update(dev, mat)` 原地更新参数且不缓存 `*gpu.Device` 指针，开启 `Retained: true` 的材质在设备丢失恢复后仍可继续更新与绘制。NSGo 只在有已恢复的绑定组使用某个绑定组布局时才恢复该布局，因此只有存在 retained 的 `GPUUnlitMaterial` 时 `MaterialDefaults.UnlitLayout()` 才会恢复；`MaterialDefaults.Valid` 不检查它。
-- **glTF 辅助函数**：`UnlitMaterialFromGLTF` 校验 glTF 材质是否声明 `KHR_materials_unlit`（未声明时返回包装 `ErrInvalidUnlitMaterial` 的错误）。`UploadGLTFUnlitMaterial` 以 sRGB 解码并上传内嵌或外部的 `baseColorTexture` 图像，采样器由 `SamplerOptionsFromGLTF` 转换（因此即使纹理带有 mipmap，非 mipmap 的 `minFilter` 也只采样第 0 级），并像 `UploadGLTFMaterials` 一样应用 `GLTFMaterialUpload` 的 mipmap、各向异性与 `Retained` 选项。若 `baseColorTexture` 的图像只通过 `KHR_texture_basisu` 等扩展提供，则返回 `ErrInvalidUnlitMaterial`，而不是绘制成白色。
+- **glTF 辅助函数**：`UnlitMaterialFromGLTF` 校验 glTF 材质是否声明 `KHR_materials_unlit`（未声明时返回包装 `ErrInvalidUnlitMaterial` 的错误）。`UploadGLTFUnlitMaterial` 与 `UploadGLTFMaterials` 上传内嵌或外部的 `baseColorTexture` 与 PBR 贴图图像（`KHR_texture_basisu` KTX2 纹理走 `LoadKTX2`，基础色与自发光用 sRGB、数据贴图用线性空间；PNG/JPEG 走 `UploadTexture`），采样器由 `SamplerOptionsFromGLTF` 转换（因此即使纹理带有 mipmap，非 mipmap 的 `minFilter` 也只采样第 0 级），并应用 `GLTFMaterialUpload` 的 mipmap、各向异性与 `Retained` 选项。若 `baseColorTexture` 的图像只通过不受支持的扩展（如 `EXT_texture_webp`）提供，则返回 `ErrInvalidUnlitMaterial`，而不是绘制成白色。
 - **参考渲染验证**：`render3d` 的测试端到端绘制 Khronos `UnlitTest` 样例（加载器、`ColoredMeshFromGLTF`、`UploadGLTFUnlitMaterial`、`NewUnlitPipeline`），要求每个被覆盖的像素都是样例规定的纯色 `#FF7F00` 或 `#007FFF`；同时将涵盖不透明、顶点色、纹理叠加、镂空裁剪与半透明混合的场景与参考图 `render3d/testdata/golden/unlit_vertex_colors_scene.png` 比对，并在无界面 `gpu.View` 上同时验证完整能力与 `nsgotest.NoGPUCompute`（WebGL 2 / GLES 3.0）配置与 `EvaluateUnlit` 的像素一致性。
 
 ## 卡通着色（`ToonMaterial`、`ToonRenderer`）
@@ -1254,6 +1254,27 @@ lmMesh.Draw(pass)
 - **使用 `LightmapRenderer`**：适合轻量级静态建筑、移动端/低端设备填充率预算紧张的场景，或只需要反照率贴图（`UV0`）、烘焙光照贴图（`UV1`）以及至多一盏 Lambert 方向光的纯漫反射烘焙几何——每次绘制只绑定两张纹理，并通过 `BeginFrame` / `Draw` 自动管理动态 uniform 环形缓冲。
 - **使用 PBR 光照贴图路径（`NewPBRLightmapPipeline` + `GPUPBRLightmap`）**：只要烘焙几何还需要金属度-粗糙度贴图、切线空间法线贴图、环境遮蔽贴图、自发光贴图、Alpha Mask/Blend、双面材质、HDR `LinearOutput`，或需要在同一条管线中叠加 `LightRig` 的方向光、点光源与聚光灯动态直接光，就应选择 PBR 光照贴图路径。
 
+### 场景光照贴图烘焙（`render3d/lightbake` 与 `game bake lightmaps`）
+
+要在不往返 Blender 的情况下直接从场景 YAML 烘焙光照贴图，可为静态几何体设置 `lightmap: {static: true, texelScale: 1}`、为静态光源设置 `bake: static`（`dynamic` 保持实时照明，`off` 排除在烘焙之外），然后运行：
+
+```sh
+go tool game bake lightmaps scenes/level.scene.yaml
+```
+
+`github.com/nsgo-dev/game/pkg/render3d/lightbake` 中的离线纯 Go 烘焙器（游戏运行时不会引入）按四个阶段执行：
+
+1. **UV2 展开与打包**：对缺少 `TEXCOORD_1` 的网格按法线和无重叠投影切分 UV 岛，并以可配置的纹素间距（`-padding`）打包进光照图集。已有 glTF `TEXCOORD_1` 时直接复用；生成的 UV2 以 glTF 风格的小端 `float32x2` `.uv2.bin` 缓冲区写在场景旁。
+2. **确定性多线程 CPU 路径追踪**：在所有可见静态几何体上构建分桶 SAH BVH，积分 `bake: static` 光源的直接光、可配置间接反弹次数（`-bounces`）、天空光、自发光表面、环境光遮蔽以及可选的 L1 球谐方向图（`-directional`）。每个纹素从 `(seed, atlas, y, x)` 派生 SplitMix64 种子，不同线程数下产出逐比特一致的结果。
+3. **保边去噪与边缘膨胀**：先按 UV 岛编号、法线与世界坐标执行 à-trous 小波（`-denoise atrous`）或双边滤波（`-denoise bilateral`），再沿 UV 岛边界向外膨胀有效纹素，避免双线性采样渗出黑边。
+4. **附属文件与光照探针输出**：写出 RGBM PNG（`-format rgbm`）或 Radiance `.hdr`（`-format hdr`）图集、供动态物体采样的 `LightProbeGrid`（`*.probes.yaml`）以及带版本号的 YAML 附属文件（`<scene>.lightmaps.yaml`，参见[烘焙光照贴图附属文件](formats.md#烘焙光照贴图附属文件)），其中记录由 `sceneformat.LightmapSceneHash` 计算的 `sceneHash`。`game check` 会校验全部引用，并在场景光源或静态几何体改动后报告附属文件过期。
+
+运行时，`scenemodel.Build`（读取 `SceneDoc.Lightmaps`）或 `scenemodel.BuildWith`（按 `BuildOptions.ScenePath` 自动发现 `<scene>.lightmaps.yaml`，并同时支持 glTF `MOZ_lightmap` / `EXT_lightmap` / `extras.lightmap`）会挂载烘焙光照贴图和探针网格。`scenemodel.Renderer` 通过 `NewPBRLightmapPipeline` 绘制带光照贴图的静态部件，跳过这些部件上 `bake: static` 光源的实时计算，同时继续用动态光源与烘焙 `LightProbeGrid` 照亮动态物体。
+
+| 烘焙前（仅实时点光源直接光） | 烘焙后（`game bake lightmaps`） |
+| --- | --- |
+| ![烘焙光照贴图前的房间渲染](../screenshots/render3d-lightmaps/before.png) | ![烘焙光照贴图后的房间渲染，带有柔和阴影、红绿间接溢色与探针照亮的动态球体](../screenshots/render3d-lightmaps/after.png) |
+
 ## 点光源与聚光灯阴影（`SpotShadowMap`、`PointShadowMap`）
 
 `SpotShadowMap` 与 `PointShadowMap` 为 `LightRig` 的第一盏聚光灯（`rig.Spot[0]`）和第一盏点光源（`rig.Point[0]`）生成阴影。它们根据光照组自身的 `SpotLight` 与 `PointLight` 渲染纯深度 `FormatDepth32Float` 阴影贴图，带阴影的 PBR 管线再把该光源的贡献乘以阴影可见度，因此带阴影的光源与 `LitPBRWGSL` 中同一光源的着色完全一致（Cook-Torrance GGX、能量守恒的 Lambert、`PointLightAttenuation`、glTF 锥角衰减）。所有功能在每个 NSGo 后端上都能运行，包括 WebGL 2 / OpenGL ES 3.0 配置（`nsgotest.NoGPUCompute`）与软件渲染器：
@@ -1535,3 +1556,14 @@ textBatch.Draw(pass)
 ## 程序化与物理天空
 
 天空文档除 `color`、`gradient` 与 `hdr` 外还支持 `procedural` 与 `physical` 类型，可设置 `top`（CSS 颜色，其他类型会拒绝）、`horizonCurve`、`rotation`、`update`（`automatic`、`incremental`、`everyFrame`）、`radianceSize`（取值 `[16, 2048]`）与 `sunDiskScale`。解析时会拒绝未知的更新模式、超出范围的尺寸以及负数或非有限值。场景格式为天空烘焙器记录这些天空；`scenemodel` 目前尚不为它们绘制天空或生成基于图像的光照。
+
+## GPU 调试分组、帧捕获与实时资源列表
+
+`render3d` 的每个渲染通道与绘制分组都会通过 NSGo GPU 调试分组（`PushDebugGroup`/`PopDebugGroup`）打标，让 Xcode、RenderDoc 与 WebGPU 抓帧清晰区分阴影、天空盒、不透明/透明几何体、多视口与后处理阶段，且在发布构建中零运行时开销。
+
+将 `*render3d.FrameCapture` 附加到 `ViewportRenderer.SetFrameCapture`、`PostStack3D.SetFrameCapture` 或 `scenemodel.Renderer.SetFrameCapture`（或直接调用 `scenemodel.Renderer.CaptureFrame`）即可逐通道、逐绘制捕获单帧：
+
+- `FrameCapture.Arm(FrameCaptureOptions{MaxDraws: k})` 会记录每个通道（`CapturedPass`）及每条绘制调用（`CapturedDraw`：对象 ID/名称、网格、材质、着色器、关键字、管线键、混合与深度状态、实例数与三角形数）；当 `k > 0` 时在第 `k` 次绘制后停止执行（"绘制至此处"）。
+- `FrameCapture.FinishFrame(dev)` 会通过 `Device.ReadTexture` 回读缩小的通道目标 PNG 缩略图（支持普通颜色、HDR float16 与 depth32 深度图）并快照 `render3d.Resources()`。
+- `render3d.Resources()` 按 `Bytes` 降序确定性返回所有存活的 GPU 纹理与缓冲（含 `Label`、`Kind`、`Bytes`、`Format` 与 `Owner`）。未手动覆盖时，`Queue.Build` 与 `Queue.BuildWithOcclusion` 会直接用同一套实时总计（`ResourceTotals()`）填充 `RenderStats.TextureBytes` 与 `RenderStats.BufferBytes`。
+- 在 `-tags release` 构建下，`FrameCapture` 编译为零开销空操作（`FrameCaptureEnabled() == false`）。编辑器性能分析器的帧调试标签与 `game_frame_capture` MCP 工具见 [gamedebug](gamedebug.md)。

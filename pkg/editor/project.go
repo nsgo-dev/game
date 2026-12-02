@@ -175,6 +175,7 @@ func (e *Editor) openProject(path, scene string, withScene bool) error {
 	e.tableReview = nil
 	e.tableSaved = nil
 	e.rig = nil
+	e.newAssetDialog = newAssetDialogState{}
 	e.l10n = nil
 	e.stopTileAnimLoop()
 	e.tileset = nil

@@ -11,7 +11,10 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor/internal/profiler"
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 var (
@@ -59,6 +62,8 @@ const (
 	ProfilerMetricProfiles = profiler.MetricProfiles
 	// ProfilerMetricGPU charts per-pass stacked GPU execution times and lists the per-pass table.
 	ProfilerMetricGPU = profiler.MetricGPU
+	// ProfilerMetricFrameDebug displays the 3D frame debugger: pass/draw tree, pass target thumbnail, draw-up-to-here scrubber, and GPU resources.
+	ProfilerMetricFrameDebug = profiler.MetricFrameDebug
 
 	// ProfilerSortFlat orders sampled functions by self/flat time or bytes.
 	ProfilerSortFlat = profiler.ProfileSortFlat
@@ -133,6 +138,7 @@ func (e *Editor) newProfilerHost() profiler.Host {
 		OnOpenPprof:       func() func(profilePath string) error { return e.OnOpenProfilerPprof },
 		CPUProfileSeconds: func() float64 { return e.ProfilerCPUSeconds },
 		PollInterval:      func() time.Duration { return e.ProfilerPollInterval },
+		CaptureFrame:      e.captureEditorFrame3D,
 	}
 }
 
@@ -247,6 +253,107 @@ func (e *Editor) ToggleProfilerProfileSort(col ProfilerProfileSortColumn) {
 // OpenProfilerFunction opens entry's source file and line in the author's external editor via OpenCodeReviewInExternalEditor.
 func (e *Editor) OpenProfilerFunction(entry mcp.ProfileFunctionResult) error {
 	return e.prof().OpenProfileFunction(entry)
+}
+
+// CaptureProfilerFrame captures one 3D frame (stopping after maxDraws draws when > 0 for "draw up to here" scrubbing), stores it in the Profiler panel's Frame Debug tab, and returns the immutable capture snapshot.
+func (e *Editor) CaptureProfilerFrame(ctx context.Context, maxDraws int) (*render3d.CapturedFrame, error) {
+	return e.prof().CaptureFrame(ctx, maxDraws)
+}
+
+// SetProfilerFrameCapture stores frame directly in the Profiler panel's Frame Debug tab.
+func (e *Editor) SetProfilerFrameCapture(frame *render3d.CapturedFrame) {
+	e.prof().SetFrameCapture(frame)
+}
+
+// SelectProfilerFramePass selects passIndex (0-based) in the Profiler panel's Frame Debug tab.
+func (e *Editor) SelectProfilerFramePass(passIndex int) {
+	e.prof().SelectFramePass(passIndex)
+}
+
+// SelectProfilerFrameDraw selects drawIndex (1-based) in the Profiler panel's Frame Debug tab and re-renders stopping after drawIndex when a frame capture hook or 3D scene is available.
+func (e *Editor) SelectProfilerFrameDraw(drawIndex int) {
+	e.prof().SelectFrameDraw(drawIndex)
+}
+
+// ScrubProfilerFrameDraws sets the Frame Debug tab's "draw up to here" draw limit (0 = full frame) and re-renders the captured frame.
+func (e *Editor) ScrubProfilerFrameDraws(maxDraws int) {
+	e.prof().ScrubFrameDraws(maxDraws)
+}
+
+func (e *Editor) captureEditorFrame3D(ctx context.Context, maxDraws int) (*render3d.CapturedFrame, error) {
+	if e == nil {
+		return nil, nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if e.OnCaptureProfilerFrame != nil {
+		return e.OnCaptureProfilerFrame(ctx, maxDraws)
+	}
+	built, err := e.Scene3D()
+	if err != nil {
+		return nil, err
+	}
+	if built == nil || len(built.Drawables) == 0 {
+		// No 3D drawables in the open scene: preserve any previously stored capture or return an empty v1 capture.
+		if existing := e.prof().FrameCapture(); existing != nil {
+			return existing, nil
+		}
+		res := render3d.Resources()
+		texBytes, bufBytes := render3d.ResourceTotalsFromList(res)
+		return &render3d.CapturedFrame{
+			Version:      render3d.FrameCaptureVersion,
+			MaxDraws:     maxDraws,
+			TextureBytes: texBytes,
+			BufferBytes:  bufBytes,
+			Resources:    res,
+		}, nil
+	}
+
+	const (
+		captureW = 320
+		captureH = 180
+	)
+	sr := gpu.NewSoftwareRenderer(captureW, captureH, gpu.FormatDepth24Plus)
+	defer sr.Close()
+	dev := sr.Device()
+
+	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{
+		Label:       "editor.frame_capture",
+		ColorFormat: gpu.FormatRGBA8Unorm,
+		DepthFormat: gpu.FormatDepth24Plus,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = r.Close() }()
+
+	cam := e.Camera3D.SceneCamera(captureW, captureH)
+	if _, err := r.PrepareScene(cam); err != nil {
+		return nil, err
+	}
+
+	rt, err := render3d.NewRenderTexture(nil, dev, render3d.RenderTextureDesc{
+		Label:       "editor.frame_capture.target",
+		Width:       captureW,
+		Height:      captureH,
+		ColorFormat: gpu.FormatRGBA8Unorm,
+		DepthFormat: gpu.FormatDepth24Plus,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rt.Close() }()
+
+	clearColor := r.ClearColor(e.background3D())
+	passDesc := rt.PassDesc("scene", clearColor, 1)
+	return r.CaptureFrame(passDesc, captureW, captureH, render3d.FrameCaptureOptions{
+		MaxThumbnailWidth:  256,
+		MaxThumbnailHeight: 144,
+		MaxDraws:           maxDraws,
+	})
 }
 
 // OpenProfilerInPprof launches `go tool pprof -http` on the latest saved profile file on desktop (or calls OnOpenProfilerPprof when set).

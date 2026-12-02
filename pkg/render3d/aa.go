@@ -921,6 +921,8 @@ func (p *FXAAPass) Draw(pass *gpu.RenderPass, src *gpu.Texture) error {
 	if err != nil {
 		return err
 	}
+	pushPassDebugGroup(pass, "render3d.post.fxaa")
+	defer popPassDebugGroup(pass)
 	pass.SetPipeline(p.pipeline)
 	pass.SetBindGroup(0, bg)
 	pass.Draw(3, 0)

@@ -134,6 +134,8 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 							ed.report(ed.OpenRoomsProjectFile(p))
 						case isRigFile(p):
 							ed.report(ed.OpenRigProjectFile(p, ""))
+						case isGridMapFile(p):
+							ed.report(ed.OpenGridMapProjectFile(p))
 						case isScreenFile(p):
 							ed.report(ed.OpenHUDScreen(p))
 						case isPlaytestReportFile(p):
@@ -169,6 +171,13 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 					},
 				}
 			}
+			ctxDir := p
+			if !isDir {
+				ctxDir = path.Dir(p)
+				if ctxDir == "." {
+					ctxDir = ""
+				}
+			}
 			rows = append(rows, ui.ContextMenu{
 				TestID:  "files-menu-" + p,
 				Trigger: trigger,
@@ -195,6 +204,31 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 								return
 							}
 							ed.report(ed.StartSafeRename())
+						},
+					},
+					ui.MenuSeparator{},
+					ui.MenuItem{
+						TestID:   "files-ctx-new-rig-" + p,
+						Text:     ed.T("menu.newRig"),
+						Disabled: func() bool { _ = rev.Get(); return ed.Playing() || ed.ProjectPath == "" },
+						OnSelect: func() {
+							ed.report(ed.OpenNewAssetDialog(NewAssetRig, ctxDir))
+						},
+					},
+					ui.MenuItem{
+						TestID:   "files-ctx-new-gridmap-" + p,
+						Text:     ed.T("menu.newGridMap"),
+						Disabled: func() bool { _ = rev.Get(); return ed.Playing() || ed.ProjectPath == "" },
+						OnSelect: func() {
+							ed.report(ed.OpenNewAssetDialog(NewAssetGridMap, ctxDir))
+						},
+					},
+					ui.MenuItem{
+						TestID:   "files-ctx-new-tileset-" + p,
+						Text:     ed.T("menu.newTileset"),
+						Disabled: func() bool { _ = rev.Get(); return ed.Playing() || ed.ProjectPath == "" },
+						OnSelect: func() {
+							ed.report(ed.OpenNewAssetDialog(NewAssetTileset, ctxDir))
 						},
 					},
 				},
@@ -238,7 +272,7 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 									if ed.Playing() || p == "" || slices.ContainsFunc(files.Get().files, func(f ProjectFile) bool { return f.Path == p && f.Dir }) {
 										return true
 									}
-									if isMaterialFile(p) || isStatesFile(p) || isCutsceneFile(p) || isTilesetFile(p) || isParticleFilePath(p) || isRoomsFile(p) || isScreenFile(p) || isPlaytestReportFile(p) {
+									if isMaterialFile(p) || isStatesFile(p) || isCutsceneFile(p) || isTilesetFile(p) || isParticleFilePath(p) || isRoomsFile(p) || isRigFile(p) || isGridMapFile(p) || isScreenFile(p) || isPlaytestReportFile(p) {
 										return false
 									}
 									return p == ed.ScenePath || !isProjectScene(ed.Project, p)
@@ -258,6 +292,10 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 											ed.report(ed.OpenParticleEmitterProjectFile(p))
 										case isRoomsFile(p):
 											ed.report(ed.OpenRoomsProjectFile(p))
+										case isRigFile(p):
+											ed.report(ed.OpenRigProjectFile(p, ""))
+										case isGridMapFile(p):
+											ed.report(ed.OpenGridMapProjectFile(p))
 										case isScreenFile(p):
 											ed.report(ed.OpenHUDScreen(p))
 										case isPlaytestReportFile(p):
@@ -457,6 +495,33 @@ func FilesView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.Node {
 												return
 											}
 											ed.report(ed.OpenRigProjectFile(from, ""))
+										},
+									}
+								},
+							},
+							core.Show{
+								When: func() bool {
+									_ = rev.Get()
+									from := current.Get()
+									return from != "" && isGridMapFile(from)
+								},
+								Then: func(cx *core.Scope) core.Node {
+									return ui.Button{
+										TestID:  "files-open-gridmap",
+										Text:    ed.T("filesExtra.openGridMap"),
+										Label:   ed.T("filesExtra.openGridMapLabel"),
+										Size:    ui.SizeSmall,
+										Variant: ui.ButtonSecondary,
+										Disabled: func() bool {
+											_ = rev.Get()
+											return ed.Playing()
+										},
+										OnPress: func() {
+											from := current.Get()
+											if from == "" {
+												return
+											}
+											ed.report(ed.OpenGridMapProjectFile(from))
 										},
 									}
 								},

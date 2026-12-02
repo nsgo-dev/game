@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -23,6 +24,11 @@ const (
 // a sprite effect buffer is written, preventing pixel-cache collisions across
 // frames or temporary Batch literals.
 var nextEffectVersion atomic.Uint64
+
+// ReducedFlashStrength caps a sprite Flash's Strength when Effect.ReduceFlashes
+// or Batch.ReduceFlashes reports true, turning harsh strobes and solid-color
+// silhouettes into a low-contrast tint.
+const ReducedFlashStrength float32 = 0.2
 
 // Flash blends a sprite's non-transparent RGB toward Color by Strength in
 // [0, 1] while preserving each pixel's alpha. Strength <= 0 (or NaN) disables
@@ -218,6 +224,13 @@ type Effect struct {
 	Dissolve Dissolve
 	// PaletteSwap remaps source colors per sprite.
 	PaletteSwap PaletteSwap
+	// ReduceFlashes, when set, is asked whenever Flash is evaluated (by Apply,
+	// Batch.Draw, or Uniforms). While it reports true, Flash.Strength is capped
+	// at ReducedFlashStrength (0.2) and saturated-red flash colors are
+	// desaturated to the gray of the same relative luminance. Pass an
+	// a11y.Assist's ReduceFlashes. When nil, Batch.Draw falls back to
+	// Batch.ReduceFlashes.
+	ReduceFlashes func() bool
 	// Custom, if set, runs last on each pixel of the sprite's frame buffer.
 	// x and y are source-pixel coordinates relative to the unpadded frame's
 	// top-left (outside [0, w) x [0, h) inside Outline padding); w and h are
@@ -245,6 +258,19 @@ func (e *Effect) OutlinePadding() int {
 	return e.Outline.padding()
 }
 
+func effectiveFlash(fx *Effect, reduce bool) (active bool, c core.Color, strength float64) {
+	if fx == nil || !fx.Flash.active() {
+		return false, 0, 0
+	}
+	c = fx.Flash.Color
+	strength = fx.Flash.strength()
+	if reduce {
+		strength = min(strength, float64(ReducedFlashStrength))
+		c = flashcolor.DesaturateRed(c)
+	}
+	return strength > 0, c, strength
+}
+
 // Apply renders frame of src through e into a new premultiplied *image.RGBA,
 // returning the image and the outline padding in source pixels added on each
 // side. It returns (nil, 0) if src is nil or frame has non-positive dimensions.
@@ -270,7 +296,7 @@ func (e *Effect) Apply(src image.Image, frame Frame) (out *image.RGBA, pad int) 
 	pad = fx.Outline.padding()
 	dst := image.NewRGBA(image.Rect(0, 0, srcW+2*pad, srcH+2*pad))
 	var alphaScratch []uint8
-	applyEffectInto(dst, &alphaScratch, rgba, sx0, sy0, srcW, srcH, pad, 0, fx)
+	applyEffectInto(dst, &alphaScratch, rgba, sx0, sy0, srcW, srcH, pad, 0, fx, fx.ReduceFlashes != nil && fx.ReduceFlashes())
 	return dst, pad
 }
 
@@ -316,7 +342,7 @@ func normF32Bits(v float64) uint32 {
 	return math.Float32bits(f)
 }
 
-func makeEffectCacheKey(src *image.RGBA, srcVersion uint64, sx0, sy0, srcW, srcH int, tint core.Color, fx *Effect) (effectCacheKey, bool) {
+func makeEffectCacheKey(src *image.RGBA, srcVersion uint64, sx0, sy0, srcW, srcH int, tint core.Color, fx *Effect, reduceFlashes bool) (effectCacheKey, bool) {
 	if fx.Custom != nil {
 		return effectCacheKey{}, false
 	}
@@ -344,6 +370,7 @@ func makeEffectCacheKey(src *image.RGBA, srcVersion uint64, sx0, sy0, srcW, srcH
 	if tint == untinted {
 		tint = 0
 	}
+	_, flashColor, flashStrength := effectiveFlash(fx, reduceFlashes)
 	return effectCacheKey{
 		src:            src,
 		srcVersion:     srcVersion,
@@ -352,8 +379,8 @@ func makeEffectCacheKey(src *image.RGBA, srcVersion uint64, sx0, sy0, srcW, srcH
 		srcW:           srcW,
 		srcH:           srcH,
 		tint:           tint,
-		flashColor:     fx.Flash.Color,
-		flashStrength:  normF32Bits(fx.Flash.strength()),
+		flashColor:     flashColor,
+		flashStrength:  normF32Bits(flashStrength),
 		outlineColor:   fx.Outline.Color,
 		outlineThick:   normF32Bits(fx.Outline.thickness()),
 		outlineThresh:  fx.Outline.thresholdByte(),
@@ -463,14 +490,18 @@ func atlasPixelScale(img core.ImageSource, src *image.RGBA) (pxPerPtX, pxPerPtY 
 // drawEffect renders s with its active Effect into d using a reused per-slot
 // pixel buffer when atlas pixels are readable, or falls back to per-draw
 // tinting on URI-only atlases.
-func (s *Sprite) drawEffect(d *core.Drawing, atlas *Atlas, slot *effectSlot) {
+func (s *Sprite) drawEffect(d *core.Drawing, atlas *Atlas, slot *effectSlot, batchReduceFlashes bool) {
 	if s.hidden() {
 		return
 	}
 	fx := s.Effect
+	reduceFlashes := batchReduceFlashes
+	if fx.ReduceFlashes != nil {
+		reduceFlashes = fx.ReduceFlashes()
+	}
 	src, srcVer, ok := resolveAtlasPixels(atlas)
 	if !ok {
-		s.drawEffectFallback(d, atlas.Image)
+		s.drawEffectFallback(d, atlas.Image, reduceFlashes)
 		return
 	}
 
@@ -491,7 +522,7 @@ func (s *Sprite) drawEffect(d *core.Drawing, atlas *Atlas, slot *effectSlot) {
 	if s.tinted() {
 		tint = s.Tint
 	}
-	key, cacheable := makeEffectCacheKey(src, srcVer, sx0, sy0, srcW, srcH, tint, fx)
+	key, cacheable := makeEffectCacheKey(src, srcVer, sx0, sy0, srcW, srcH, tint, fx, reduceFlashes)
 	hit := cacheable && slot.valid && slot.key == key && slices.Equal(slot.entries, fx.PaletteSwap.Entries) &&
 		slot.pixels != nil && slot.pixels.Rect.Dx() == outW && slot.pixels.Rect.Dy() == outH
 	if !hit {
@@ -504,7 +535,7 @@ func (s *Sprite) drawEffect(d *core.Drawing, atlas *Atlas, slot *effectSlot) {
 			slot.pixels.Stride = outW * 4
 			slot.pixels.Rect = wantRect
 		}
-		applyEffectInto(slot.pixels, &slot.alpha, src, sx0, sy0, srcW, srcH, pad, tint, fx)
+		applyEffectInto(slot.pixels, &slot.alpha, src, sx0, sy0, srcW, srcH, pad, tint, fx, reduceFlashes)
 		slot.version = nextEffectVersion.Add(1)
 		slot.key = key
 		slot.entries = append(slot.entries[:0], fx.PaletteSwap.Entries...)
@@ -555,17 +586,17 @@ func (s *Sprite) drawEffect(d *core.Drawing, atlas *Atlas, slot *effectSlot) {
 // (URI-only). Full dissolve skips drawing; Flash degrades to a per-draw
 // multiply tint (DrawTintedImageFrom) so dark silhouettes remain exact and
 // neighbors are never affected.
-func (s *Sprite) drawEffectFallback(d *core.Drawing, img core.ImageSource) {
+func (s *Sprite) drawEffectFallback(d *core.Drawing, img core.ImageSource, reduceFlashes bool) {
 	fx := s.Effect
 	if fx.Dissolve.fullyDissolved() && fx.Custom == nil {
 		return
 	}
-	if !fx.Flash.active() {
+	hasFlash, flashColor, k := effectiveFlash(fx, reduceFlashes)
+	if !hasFlash {
 		s.draw(d, img)
 		return
 	}
-	k := fx.Flash.strength()
-	fr, fg, fb, _ := fx.Flash.Color.Components()
+	fr, fg, fb, _ := flashColor.Components()
 	// Lerp opaque white (identity tint) toward Flash.Color by Strength.
 	tr := 1 + (fr-1)*k
 	tg := 1 + (fg-1)*k
@@ -590,7 +621,7 @@ func (s *Sprite) drawEffectFallback(d *core.Drawing, img core.ImageSource) {
 	cp.draw(d, img)
 }
 
-func applyEffectInto(dst *image.RGBA, alphaScratch *[]uint8, src *image.RGBA, sx0, sy0, srcW, srcH, pad int, tint core.Color, fx *Effect) {
+func applyEffectInto(dst *image.RGBA, alphaScratch *[]uint8, src *image.RGBA, sx0, sy0, srcW, srcH, pad int, tint core.Color, fx *Effect, reduceFlashes bool) {
 	outW, outH := srcW+2*pad, srcH+2*pad
 	clear(dst.Pix)
 
@@ -618,9 +649,8 @@ func applyEffectInto(dst *image.RGBA, alphaScratch *[]uint8, src *image.RGBA, sx
 		noiseBounds = dissolveNoise.Bounds()
 	}
 
-	hasFlash := fx.Flash.active()
-	flashK := fx.Flash.strength()
-	flashR, flashG, flashB, _ := fx.Flash.Color.Components()
+	hasFlash, flashColor, flashK := effectiveFlash(fx, reduceFlashes)
+	flashR, flashG, flashB, _ := flashColor.Components()
 
 	for y := range srcH {
 		sy := srcBounds.Min.Y + sy0 + y

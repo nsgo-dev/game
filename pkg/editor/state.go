@@ -508,6 +508,8 @@ type Editor struct {
 	OnExportProfilerTrace func(data []byte) error
 	// OnOpenProfilerPprof is invoked by the Profiler panel's Open in pprof button with the saved .pprof file path; when nil on desktop, the editor launches `go tool pprof -http=localhost:0 <path>`.
 	OnOpenProfilerPprof func(profilePath string) error
+	// OnCaptureProfilerFrame optionally overrides how the Profiler's Frame Debug tab and game_frame_capture MCP tool capture a 3D frame (stopping after maxDraws draws when > 0). When nil, the editor captures its open 3D scene via scenemodel.Renderer and render3d.FrameCapture.
+	OnCaptureProfilerFrame func(ctx context.Context, maxDraws int) (*render3d.CapturedFrame, error)
 	// ProfilerCPUSeconds optionally overrides the duration (in seconds) of the Profiler panel's Record CPU button (defaults to 5 when <= 0).
 	ProfilerCPUSeconds float64
 	// ProfilerPollInterval configures how often the editor polls game_perf_readout and game_perf_zones while connected to a running game (defaults to 250ms when <= 0).
@@ -744,6 +746,8 @@ type Editor struct {
 	rig *rigState
 	// rigStepRev records the revision emitted by a pure StepRig playback tick so unsavedMemo skips full YAML re-encoding at 60 Hz.
 	rigStepRev uint64
+	// newAssetDialog holds the state of the New Rig / New GridMap / New Tileset dialog.
+	newAssetDialog newAssetDialogState
 
 	// The material editor: the open *.material.yaml document, live preview state, and live reload revision.
 	material    *materialEditorState
@@ -1652,6 +1656,7 @@ func (e *Editor) SetComponentRegistry(reg *sceneformat.ComponentRegistry) error 
 		return nil
 	}
 	e.components = reg
+	e.clearDrawerProblems()
 	for i, t := range e.tabs {
 		if i != e.activeTab && t.history != nil {
 			t.history.commands = nil
@@ -3644,10 +3649,18 @@ func cloneAny(v any) any {
 		return out
 	case []string:
 		return slices.Clone(x)
+	case []float64:
+		return slices.Clone(x)
+	case []float32:
+		return slices.Clone(x)
+	case []int:
+		return slices.Clone(x)
 	case [][2]float64:
 		return slices.Clone(x)
 	case []sceneformat.Point:
 		return slices.Clone(x)
+	case []sceneformat.SmartSlotDoc:
+		return cloneSmartSlotDocsEditor(x)
 	default:
 		return v
 	}

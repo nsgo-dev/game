@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
 )
@@ -26,10 +29,12 @@ type DialogueLine struct {
 
 // TimelineTarget connects a TimelinePlayer to a scene, localization catalog, audio callbacks and mixer.
 type TimelineTarget struct {
-	// Scene, when non-nil, is the built scene whose objects and camera the player drives directly.
+	// Scene, when non-nil, is the built 2D scene whose objects and camera the player drives directly.
 	// Actor clips update BuiltObject.Doc.X/Y and call BuiltObject.Sync; camera clips update Scene.Camera.
 	Scene *sceneformat.BuiltScene
-	// Doc, when non-nil and Scene is nil, is a SceneDoc whose objects and camera the player drives directly.
+	// Scene3D, when non-nil, connects the player to a 3D scene (scenemodel.Built, scenemodel.Renderer, node lookup, anim3d state machines and gameplay camera for blendOut).
+	Scene3D *Scene3DTarget
+	// Doc, when non-nil and Scene/Scene3D are nil, is a SceneDoc whose objects and camera the player drives directly.
 	Doc *sceneformat.SceneDoc
 	// Catalog, when non-nil, resolves dialogue clip line IDs into localized text for ActiveDialogue and OnDialogue.
 	Catalog *l10n.Catalog
@@ -108,9 +113,30 @@ type TimelinePlayer struct {
 	fired       [][]bool
 	playingMus  []*activeMusic
 	onStateHook func()
+	// poseGen increments on every applyPose, Reset and finish so a re-entrant callback (Skip/Stop/Seek/Reset) aborts the stale outer applyPose without overwriting the newer state.
+	poseGen uint64
+
+	// 3D mode state (populated when running against a 3D scene or 3D actions).
+	mode3D         bool
+	nodes3D        map[string]*scene3d.Node
+	initNodes3D    map[string]math3d.Transform
+	initDoc3D      map[string]docPose3D
+	initActors3D   map[string]actorPose3D
+	curActors3D    map[string]actorPose3D
+	initAnimStates map[string]string
+	paths3D        map[string]*path3DCurve
+	cameras3D      map[string]*scenemodel.Camera
+	docParents     map[string]*sceneformat.ObjectDoc
+	initCam3D      scene3d.Camera
+	curCam3D       scene3d.Camera
+	hadCam3D       bool
+	hasCam3DPose   bool
+	aspect3D       float32
+	near3D         float32
+	far3D          float32
 }
 
-// NewTimelinePlayer validates c as a timeline cutscene, resolves its scene objects against target.Scene or target.Doc (when provided), snapshots initial poses and returns a player positioned at time 0.
+// NewTimelinePlayer validates c as a timeline cutscene, resolves its scene objects against target.Scene, target.Scene3D or target.Doc (when provided), snapshots initial poses and returns a player positioned at time 0.
 func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, error) {
 	if err := check(c); err != nil {
 		return nil, err
@@ -118,6 +144,7 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 	if c.EffectiveKind() != KindTimeline {
 		return nil, errors.New("cutscene: video cutscene cannot be played with TimelinePlayer")
 	}
+	has2D, has3D := cutsceneHasDimensions(c)
 	p := &TimelinePlayer{
 		c:            c,
 		target:       target,
@@ -132,60 +159,66 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 		fired:        make([][]bool, len(c.Tracks)),
 	}
 
-	// Index scene objects if a scene or document was provided.
-	hasScene := target.Scene != nil || target.Doc != nil
-	if target.Scene != nil {
-		for id, bo := range target.Scene.Objects {
-			if bo != nil && bo.Doc != nil {
-				p.builtObjects[id] = bo
-				p.docObjects[id] = bo.Doc
-				p.initActors[id] = vec2{x: bo.Doc.X, y: bo.Doc.Y}
-				p.curActors[id] = vec2{x: bo.Doc.X, y: bo.Doc.Y}
-			}
-		}
-		if target.Scene.Camera != nil {
-			p.hadCam = true
-			p.initCam = camPose{
-				x:       target.Scene.Camera.X,
-				y:       target.Scene.Camera.Y,
-				zoom:    target.Scene.Camera.EffectiveZoom(),
-				hasZoom: target.Scene.Camera.Zoom != nil,
-			}
-		} else {
-			p.initCam = camPose{zoom: 1}
-		}
-	} else if target.Doc != nil {
-		for li := range target.Doc.Layers {
-			sceneformat.WalkObjects(target.Doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
-				p.docObjects[o.ID] = o
-				p.initActors[o.ID] = vec2{x: o.X, y: o.Y}
-				p.curActors[o.ID] = vec2{x: o.X, y: o.Y}
-				return true
-			})
-		}
-		if target.Doc.Camera != nil {
-			p.hadCam = true
-			p.initCam = camPose{
-				x:       target.Doc.Camera.X,
-				y:       target.Doc.Camera.Y,
-				zoom:    target.Doc.Camera.EffectiveZoom(),
-				hasZoom: target.Doc.Camera.Zoom != nil,
-			}
-		} else {
-			p.initCam = camPose{zoom: 1}
-		}
-	} else {
-		p.initCam = camPose{zoom: 1}
+	if err := p.init3D(has2D, has3D); err != nil {
+		return nil, err
 	}
-	p.curCam = p.initCam
 
-	// Validate object targets against the scene and group tracks.
+	// Index 2D scene objects when running in 2D mode.
+	hasScene2D := !p.mode3D && (target.Scene != nil || target.Doc != nil)
+	if !p.mode3D {
+		if target.Scene != nil {
+			for id, bo := range target.Scene.Objects {
+				if bo != nil && bo.Doc != nil {
+					p.builtObjects[id] = bo
+					p.docObjects[id] = bo.Doc
+					p.initActors[id] = vec2{x: bo.Doc.X, y: bo.Doc.Y}
+					p.curActors[id] = vec2{x: bo.Doc.X, y: bo.Doc.Y}
+				}
+			}
+			if target.Scene.Camera != nil {
+				p.hadCam = true
+				p.initCam = camPose{
+					x:       target.Scene.Camera.X,
+					y:       target.Scene.Camera.Y,
+					zoom:    target.Scene.Camera.EffectiveZoom(),
+					hasZoom: target.Scene.Camera.Zoom != nil,
+				}
+			} else {
+				p.initCam = camPose{zoom: 1}
+			}
+		} else if target.Doc != nil {
+			for li := range target.Doc.Layers {
+				sceneformat.WalkObjects(target.Doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+					p.docObjects[o.ID] = o
+					p.initActors[o.ID] = vec2{x: o.X, y: o.Y}
+					p.curActors[o.ID] = vec2{x: o.X, y: o.Y}
+					return true
+				})
+			}
+			if target.Doc.Camera != nil {
+				p.hadCam = true
+				p.initCam = camPose{
+					x:       target.Doc.Camera.X,
+					y:       target.Doc.Camera.Y,
+					zoom:    target.Doc.Camera.EffectiveZoom(),
+					hasZoom: target.Doc.Camera.Zoom != nil,
+				}
+			} else {
+				p.initCam = camPose{zoom: 1}
+			}
+		} else {
+			p.initCam = camPose{zoom: 1}
+		}
+		p.curCam = p.initCam
+	}
+
+	// Validate 2D object targets against the scene and group tracks.
 	for ti := range p.c.Tracks {
 		tr := &p.c.Tracks[ti]
 		p.fired[ti] = make([]bool, len(tr.Clips))
 		switch tr.Kind {
 		case TrackActor:
-			if hasScene && p.docObjects[tr.Target] == nil {
+			if hasScene2D && p.docObjects[tr.Target] == nil {
 				return nil, fmt.Errorf("cutscene: track %d: scene has no actor object %q", ti, tr.Target)
 			}
 			if _, dup := p.actorTracks[tr.Target]; dup {
@@ -194,10 +227,12 @@ func NewTimelinePlayer(c Cutscene, target TimelineTarget) (*TimelinePlayer, erro
 			p.actorTracks[tr.Target] = tr
 			p.actorOrder = append(p.actorOrder, tr.Target)
 		case TrackCamera:
-			for ci := range tr.Clips {
-				cl := &tr.Clips[ci]
-				if cl.Target != "" && hasScene && p.docObjects[cl.Target] == nil {
-					return nil, fmt.Errorf("cutscene: track %d clip %d: scene has no camera target %q", ti, ci, cl.Target)
+			if hasScene2D {
+				for ci := range tr.Clips {
+					cl := &tr.Clips[ci]
+					if cl.Target != "" && p.docObjects[cl.Target] == nil {
+						return nil, fmt.Errorf("cutscene: track %d clip %d: scene has no camera target %q", ti, ci, cl.Target)
+					}
 				}
 			}
 			p.camTracks = append(p.camTracks, tr)
@@ -263,6 +298,7 @@ func (p *TimelinePlayer) Pause() {
 
 // Reset rewinds to time 0, restores initial actor and camera poses, stops active cutscene music and clears done state.
 func (p *TimelinePlayer) Reset() {
+	p.poseGen++
 	p.stopAllMusic(0)
 	p.playing = false
 	p.started = false
@@ -273,21 +309,25 @@ func (p *TimelinePlayer) Reset() {
 	for ti := range p.fired {
 		clear(p.fired[ti])
 	}
-	for _, id := range p.actorOrder {
-		initPos := p.initActors[id]
-		p.curActors[id] = initPos
-		p.writeActorPos(id, initPos)
-		if p.actorStates[id] != "" {
-			p.actorStates[id] = ""
-			if p.target.OnActorState != nil {
-				p.target.OnActorState(id, "")
+	if p.mode3D {
+		p.reset3D()
+	} else {
+		for _, id := range p.actorOrder {
+			initPos := p.initActors[id]
+			p.curActors[id] = initPos
+			p.writeActorPos(id, initPos)
+			if p.actorStates[id] != "" {
+				p.actorStates[id] = ""
+				if p.target.OnActorState != nil {
+					p.target.OnActorState(id, "")
+				}
 			}
 		}
-	}
-	p.curCam = p.initCam
-	p.hasCamPose = false
-	if p.hadCam {
-		p.writeCamera(p.initCam)
+		p.curCam = p.initCam
+		p.hasCamPose = false
+		if p.hadCam {
+			p.writeCamera(p.initCam)
+		}
 	}
 	if p.dialogue.Active {
 		p.dialogue = DialogueLine{}
@@ -316,10 +356,16 @@ func (p *TimelinePlayer) Update(dt time.Duration) {
 	}
 
 	p.applyPose(p.elapsed, true)
+	if !p.playing || p.done {
+		return
+	}
 	p.fireAudio(prev, p.elapsed, firstStep)
+	if !p.playing || p.done {
+		return
+	}
 	p.notifyHook()
 
-	if p.elapsed >= p.length {
+	if p.elapsed >= p.length && p.playing && !p.done {
 		p.finish(Finished, true)
 	}
 }
@@ -338,13 +384,23 @@ func (p *TimelinePlayer) Seek(at time.Duration) {
 	p.notifyHook()
 }
 
-// Skip ends playback with Skipped if the cutscene is playing and CanSkip reports true.
+// Skip ends playback with Skipped if the cutscene is playing and CanSkip reports true, applying the timeline's final poses deterministically (including BlendOut) while reporting the timestamp at which the player skipped.
 func (p *TimelinePlayer) Skip() bool {
 	if !p.CanSkip() {
 		return false
 	}
+	// Mark ended before applying final poses so a re-entrant callback (OnActorPose3D / OnActorState / OnDialogue) cannot recurse into Skip or Stop.
+	p.playing = false
+	p.started = false
+	p.done = true
+	p.applyFinalForSkip()
 	p.finish(Skipped, true)
 	return true
+}
+
+// applyFinalForSkip applies the timeline's final poses at p.length without firing audio or changing p.elapsed.
+func (p *TimelinePlayer) applyFinalForSkip() {
+	p.applyPose(p.length, true)
 }
 
 // Stop ends playback with Stopped regardless of Skippable, reporting whether the cutscene was active (playing or paused mid-cutscene).
@@ -365,6 +421,7 @@ func (p *TimelinePlayer) stopQuiet() {
 }
 
 func (p *TimelinePlayer) finish(reason Reason, notify bool) {
+	p.poseGen++
 	p.playing = false
 	p.started = false
 	p.done = true
@@ -389,6 +446,12 @@ func (p *TimelinePlayer) notifyHook() {
 
 // applyPose evaluates all actor, camera and dialogue tracks purely at timestamp at.
 func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
+	p.poseGen++
+	gen := p.poseGen
+	if p.mode3D {
+		p.applyPose3D(at, notify, gen)
+		return
+	}
 	// 1. Evaluate actors first so camera tracks can follow/pan to their live positions.
 	for _, id := range p.actorOrder {
 		pos, state := p.evalActor(id, at)
@@ -398,6 +461,9 @@ func (p *TimelinePlayer) applyPose(at time.Duration, notify bool) {
 			p.actorStates[id] = state
 			if notify && p.target.OnActorState != nil {
 				p.target.OnActorState(id, state)
+				if p.poseGen != gen {
+					return
+				}
 			}
 		}
 	}

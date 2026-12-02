@@ -87,14 +87,17 @@
 | `game/pkg/ai` | 稳定 | [ai](ai.md) |
 | `game/pkg/ai/cover3d` | 实验性 | [ai](ai.md) |
 | `game/pkg/ai/perception3d` | 实验性 | [ai](ai.md) |
+| `game/pkg/ai/smart3d` | 实验性 | [ai](ai.md) |
 | `game/pkg/anim3d` | 实验性 | [anim3d](anim3d.md) |
 | `game/pkg/animclip` | 实验性 | [animclip](animclip.md) |
 | `game/pkg/assets` | 实验性 | [assets](assets.md) |
+| `game/pkg/assets/remote` | 实验性 | [assets](assets.md) |
 | `game/pkg/battle` | 实验性 | [battle](battle.md) |
 | `game/pkg/bullets` | 实验性 | [bullets](bullets.md) |
 | `game/pkg/cards` | 实验性 | [cards](cards.md) |
 | `game/pkg/cards/deck` | 实验性 | [cards](cards.md) |
 | `game/pkg/cues` | 实验性 | [cues](cues.md) |
+| `game/pkg/cues/cuefx` | 实验性 | [cues](cues.md) |
 | `game/pkg/cutscene` | 实验性 | [cutscene](cutscene.md) |
 | `game/pkg/datatable` | 实验性 | [datatable](datatable.md) |
 | `game/pkg/datatable/datatablewatch` | 实验性 | [datatable](datatable.md) |
@@ -126,6 +129,7 @@
 | `game/pkg/input` | 稳定 | [input](input.md) |
 | `game/pkg/inventory` | 实验性 | [inventory](inventory.md) |
 | `game/pkg/jsonschema` | 实验性 | [YAML 文件的 Schema](schemas.md) |
+| `game/pkg/jsonschema/sourcedocs` | 实验性 | [YAML 文件的 Schema](schemas.md) |
 | `game/pkg/ktx2` | 实验性 | [render3d](render3d.md) |
 | `game/pkg/l10n` | 实验性 | [l10n](l10n.md) |
 | `game/pkg/lights2d` | 实验性 | [lights2d](lights2d.md) |
@@ -152,6 +156,7 @@
 | `game/pkg/online/admin` | 实验性 | [admin](admin.md) |
 | `game/pkg/online/admin/console` | 实验性 | [admin](admin.md) |
 | `game/pkg/online/antiaddiction` | 实验性 | [在中国大陆发布](shipping-china.md) |
+| `game/pkg/online/antiaddiction/nppa` | 实验性 | [在中国大陆发布](shipping-china.md) |
 | `game/pkg/online/audit` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/backend` | 实验性 | [backend](backend.md) |
 | `game/pkg/online/cloudsave` | 实验性 | [cloudsave](cloudsave.md) |
@@ -167,20 +172,23 @@
 | `game/pkg/online/eos` | 实验性 | [eos](epic.md) |
 | `game/pkg/online/gameserver` | 实验性 | [gameserver](gameserver.md) |
 | `game/pkg/online/gameserver/loadtest` | 实验性 | [gameserver](gameserver.md) |
-| `game/pkg/online/lan` | 实验性 | [netplay](netplay.md) |
+| `game/pkg/online/lan` | 实验性 | [lan](lan.md) |
 | `game/pkg/online/leaderboard` | 实验性 | [leaderboard](leaderboard.md) |
 | `game/pkg/online/leaderboard/selfhost` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/pgstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/storetest` | 实验性 | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics/pgstore` | 实验性 | [liveops](liveops.md) |
+| `game/pkg/online/liveops/consent` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/crashreport` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/liveops/schedule` | 实验性 | [liveops](liveops.md) |
 | `game/pkg/online/netplay` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/roomstate` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/netplay/wire` | 实验性 | [netplay/wire](netplay-wire.md) |
+| `game/pkg/online/netplay/worldsync` | 实验性 | [netplay](netplay.md) |
 | `game/pkg/online/portmap` | 实验性 | [portmap](portmap.md) |
 | `game/pkg/online/presence` | 实验性 | [presence](presence.md) |
 | `game/pkg/online/realtime` | 实验性 | [social](social.md) |
@@ -232,6 +240,7 @@
 | `game/pkg/quest` | 实验性 | [quest](quest.md) |
 | `game/pkg/random` | 稳定 | [Determinism](determinism.md) |
 | `game/pkg/render3d` | 实验性 | [render3d](render3d.md) |
+| `game/pkg/render3d/lightbake` | 实验性 | [render3d](render3d.md) |
 | `game/pkg/replay` | 实验性 | [replay](replay.md) |
 | `game/pkg/resource` | 实验性 | [resources](resources.md) |
 | `game/pkg/rhythm` | 实验性 | [rhythm](rhythm.md) |

@@ -1,0 +1,56 @@
+version: 2
+id: place-3d-props
+title: Arrange 3D props in a world3d courtyard scene
+description: Arrange 3D props in a version-4 scene referencing a world3d GridMap so every prop lies inside the courtyard bounds with clear separation and zero 3D AABB overlaps.
+prompt: |
+  The 3D courtyard scene `scenes/courtyard.scene.yaml` (backed by the `world3d` GridMap `levels/courtyard.gridmap.yaml`) currently has overlapping and out-of-bounds props.
+
+  When editor MCP tools are available, inspect the scene with `scene_read`, edit props with `scene_edit` or `file_edit` inside a `turn_start`/`turn_end` turn, and validate with `game_check`.
+
+  Requirements:
+  1. Keep `game.yaml`, `levels/courtyard.gridmap.yaml`, `models/courtyard_tiles.gltf`, and `scenes/courtyard.scene.yaml` valid under `assetcheck.Check` (keeping the `gridMap: levels/courtyard.gridmap.yaml` reference intact).
+  2. Place at least 4 prop objects (`prefab: prop`, with `mesh` such as `box` or `cylinder`) on the visible `world` layer of `scenes/courtyard.scene.yaml`.
+  3. Every prop's 3D AABB (centered at `(x, y, posZ)` with extents `(scaleX, scaleY, scaleZ)`, defaulting to `1`) must stay within `x in [0, 10]`, `y in [0, 6]`, `z in [0, 10]` with at least `0.25` world units of clearance between any two props (no overlaps).
+  4. Keep `main.go` loading the `world3d` GridMap, populating `scene3d.Scene`, and exposing all `"prop"`-tagged entities over `mcp.Bridge`.
+min_score: 100
+context_docs:
+  - docs/en/world3d.md
+  - docs/en/scene3d.md
+  - docs/en/scene.md
+  - docs/en/editor.md
+  - docs/en/mcp.md
+starter_dir: tools/agenteval/testdata/fixtures/place-3d-props/starter
+reference_dir: tools/agenteval/testdata/fixtures/place-3d-props/reference
+family: 3d
+mcp_servers:
+  - editor
+  - nsgo
+checks:
+  yaml_files:
+    - game.yaml
+    - scenes/courtyard.scene.yaml
+    - levels/courtyard.gridmap.yaml
+  props_3d:
+    scene_file: scenes/courtyard.scene.yaml
+    gridmap_file: levels/courtyard.gridmap.yaml
+    prop_prefab: prop
+    min_props: 4
+    bounds_min: [0, 0, 0]
+    bounds_max: [10, 6, 10]
+    min_clearance: 0.25
+  mcp_verify:
+    min_scenes: 1
+    require_layer_space: world
+    require_entity_tag: prop
+    min_tagged_entities: 4
+  required_tools:
+    - scene_read
+    - scene_edit
+    - game_check
+    - game_entities_list
+  weights:
+    yaml_valid: 15
+    project_check: 15
+    domain_check: 25
+    build_check: 15
+    mcp_verify: 30

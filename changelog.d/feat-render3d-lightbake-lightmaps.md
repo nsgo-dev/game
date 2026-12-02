@@ -1,0 +1,7 @@
+### Added
+
+- `game/render3d/lightbake`: pure-Go offline lightmap and light probe baker with UV2 chart unwrapping and packing, binned-SAH BVH, deterministic multithreaded CPU path tracer (direct `bake: static` lights, configurable indirect bounces, sky light, emissive surfaces, ambient occlusion, optional L1 SH directional lightmaps), à-trous and bilateral edge-stopping denoise, texel dilation, and `LightProbeGrid` generation (#1396).
+- `game/render3d`: versioned `*.lightmaps.yaml` sidecar format (`LightmapSidecarDoc`, `ParseLightmapSidecar`, `EncodeLightmapSidecar`, `LoadLightmapSidecarFS`) and glTF-style `float32x2` UV2 binary buffer codec (`EncodeUV2Buffer`, `DecodeUV2Buffer`) (#1396).
+- `game/sceneformat`: optional `SceneDoc.Lightmaps` sidecar path and deterministic `LightmapSceneHash` digest for stale-lightmap detection (#1396).
+- `game/scenemodel`: `Build` / `BuildWith` loads scene `*.lightmaps.yaml` sidecars (including generated UV2 `.bin` buffers and baked `LightProbeGrid` probes) and glTF `MOZ_lightmap` / `EXT_lightmap` / `extras.lightmap` lightmaps; `Renderer` draws lightmapped static parts via `render3d.NewPBRLightmapPipeline`, skipping `bake: static` lights on baked static parts while keeping dynamic objects lit by probes and dynamic lights (#1396).
+- `game` CLI & tooling: `game bake lightmaps <scene.yaml>` command, `game check` validation and stale-sidecar detection (`sceneHash` mismatch), and `pkg/tooling/refs` reference tracking for lightmap sidecars, atlases, and UV2 buffers (#1396).

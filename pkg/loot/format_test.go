@@ -251,8 +251,8 @@ func TestGuideExamplesParse(t *testing.T) {
 			t.Fatal(err)
 		}
 		blocks := strings.Split(string(data), "```yaml\n")[1:]
-		if len(blocks) != 2 {
-			t.Fatalf("%s: found %d YAML blocks, want 2", lang, len(blocks))
+		if len(blocks) != 4 {
+			t.Fatalf("%s: found %d YAML blocks, want 4", lang, len(blocks))
 		}
 		boss := strings.SplitN(blocks[0], "```", 2)[0]
 		banner := strings.SplitN(blocks[1], "```", 2)[0]
@@ -263,6 +263,20 @@ func TestGuideExamplesParse(t *testing.T) {
 		}
 		if len(doc.Tables) != 6 {
 			t.Fatalf("%s: %d tables", lang, len(doc.Tables))
+		}
+		for i, raw := range blocks[2:] {
+			src := strings.SplitN(raw, "```", 2)[0]
+			pool, err := loot.ParsePool([]byte(src))
+			if err != nil {
+				t.Fatalf("%s: pool example %d: %v", lang, i+1, err)
+			}
+			out, err := loot.EncodePool(pool)
+			if err != nil {
+				t.Fatalf("%s: encode pool example %d: %v", lang, i+1, err)
+			}
+			if string(out) != src {
+				t.Fatalf("%s: pool example %d is not canonical:\ngot:\n%s\nwant:\n%s", lang, i+1, out, src)
+			}
 		}
 	}
 }

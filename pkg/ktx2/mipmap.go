@@ -30,7 +30,7 @@ func linearToSRGBByte(v float64) uint8 {
 	if v <= 0.0031308 {
 		s = v * 12.92
 	} else {
-		s = 1.055*math.Pow(v, 1.0/2.4) - 0.055
+		s = float64(1.055*math.Pow(v, 1.0/2.4)) - 0.055
 	}
 	return clampByte(int(math.Round(s * 255.0)))
 }
@@ -140,15 +140,15 @@ func downsampleBox(src *image.NRGBA, dstW, dstH int, srgb bool) *image.NRGBA {
 					a := src.Pix[off+3]
 
 					if srgb {
-						sumR += srgbToLinearLUT[r] * w
-						sumG += srgbToLinearLUT[g] * w
-						sumB += srgbToLinearLUT[b] * w
+						sumR += float64(srgbToLinearLUT[r] * w)
+						sumG += float64(srgbToLinearLUT[g] * w)
+						sumB += float64(srgbToLinearLUT[b] * w)
 					} else {
-						sumR += float64(r) * w
-						sumG += float64(g) * w
-						sumB += float64(b) * w
+						sumR += float64(float64(r) * w)
+						sumG += float64(float64(g) * w)
+						sumB += float64(float64(b) * w)
 					}
-					sumA += float64(a) * w
+					sumA += float64(float64(a) * w)
 					sumW += w
 				}
 			}

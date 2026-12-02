@@ -37,3 +37,15 @@ layers:
         properties:
           kind: exit
           map: field
+      - id: pond-bench
+        name: Pond Bench
+        x: 240
+        "y": 112
+        properties:
+          kind: bench
+      - id: garden-bench
+        name: Garden Bench
+        x: 224
+        "y": 240
+        properties:
+          kind: bench

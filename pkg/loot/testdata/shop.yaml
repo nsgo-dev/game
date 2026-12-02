@@ -1,0 +1,30 @@
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+  - at: 4
+    weights:
+      common: 50
+      epic: 15
+      rare: 35
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: archer
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+  - id: dragon
+    weight: 1
+    rarity: epic
+    copies: 10

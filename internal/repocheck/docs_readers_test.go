@@ -28,6 +28,7 @@ var docsReaders = map[string][]string{
 	"pkg/editor/editormcp/docs_test.go":        {"TestEditorToolReferenceMatchesServer"},
 	"pkg/editor/shortcuts_reference_test.go":   {"TestShortcutDocsMatchRegistry"},
 	"pkg/loot/format_test.go":                  {"TestGuideExamplesParse"},
+	"pkg/particles/effect_screenshot_test.go":  {"TestEffectPlaybackScreenshots"},
 	"pkg/placeholder/credits_test.go":          {"TestExamplesUseCreditedAssets"},
 }
 
@@ -44,6 +45,7 @@ var docsNonReaders = map[string]string{
 	"skills/embed_test.go":                         "tests embedded skill paths, not repository documentation",
 	"pkg/editor/export_panel_test.go":              "a docs folder in a temporary project",
 	"pkg/editor/you_only_test.go":                  "a docs/ path as a permission target",
+	"pkg/render3d/lightbake/scene_test.go":         "writes before/after lightmap screenshots under docs/screenshots/render3d-lightmaps when UPDATE_SCREENSHOTS=1, never reads repository documentation",
 	"pkg/tooling/assetbuild/sidecar_test.go":       "a docs folder in a temporary project",
 	"pkg/tooling/refs/packs_test.go":               "a docs/ path in a temporary project",
 	"tools/agenteval/agent_test.go":                "checks the prompt names the staged docs; the staged docs are the tasks' context_docs, which TestAgentEvalContextDocsExist checks",

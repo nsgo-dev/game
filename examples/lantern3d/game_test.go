@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
@@ -164,13 +165,23 @@ func TestGLBAssetLoadsWithTexturesAndHierarchy(t *testing.T) {
 			t.Fatalf("drawable %q of object %q has bounds %v", d.Node.Name, d.Object, d.Node.WorldBounds())
 		}
 	}
+	if !slices.Contains(sc.Model.ExtensionsRequired, "KHR_texture_basisu") {
+		t.Fatalf("ExtensionsRequired = %v, want KHR_texture_basisu", sc.Model.ExtensionsRequired)
+	}
 	for i := range sc.Model.Images {
-		img, err := sc.Model.DecodeImage(i)
+		raw, err := sc.Model.ImageKTX2(i)
 		if err != nil {
-			t.Fatalf("DecodeImage(%d): %v", i, err)
+			t.Fatalf("ImageKTX2(%d): %v", i, err)
 		}
-		if img.Bounds().Dx() < 16 || img.Bounds().Dy() < 16 {
-			t.Fatalf("image %d size = %v, want >= 16x16", i, img.Bounds())
+		h, _, err := ktx2.DecodeHeader(raw)
+		if err != nil {
+			t.Fatalf("DecodeHeader(%d): %v", i, err)
+		}
+		if h.PixelWidth < 16 || h.PixelHeight < 16 {
+			t.Fatalf("image %d size = %dx%d, want >= 16x16", i, h.PixelWidth, h.PixelHeight)
+		}
+		if _, err := sc.Model.DecodeImage(i); err == nil || !strings.Contains(err.Error(), "KHR_texture_basisu") {
+			t.Fatalf("DecodeImage(%d) = %v, want error naming KHR_texture_basisu", i, err)
 		}
 	}
 	if sc.MeshCount() < 10 || sc.TriangleCount() < 100 {

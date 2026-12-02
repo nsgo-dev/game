@@ -23,6 +23,7 @@ func ExampleGame_TXT() {
 	// name=Cave Run
 	// password=false
 	// players=1/4
+	// transport=udp
 	// version=1.2.0
 }
 
@@ -33,4 +34,15 @@ func ExampleGame_Validate() {
 	// Output:
 	// lan: invalid game advertisement
 	// lan: invalid player counts
+}
+
+// Addr and WebSocketURL format discovered endpoints for netplay.DialUDP and netplay.DialWebSocket.
+func ExampleGame_Addr() {
+	udp := lan.Game{Address: "192.168.1.42", Port: 7777, Type: "_game._udp"}
+	ws := lan.Game{Address: "host.local.", Port: 8080, Type: "_game._tcp", Transport: lan.TransportWebSocket}
+	fmt.Println(udp.Addr())
+	fmt.Println(ws.WebSocketURL("/play"))
+	// Output:
+	// 192.168.1.42:7777
+	// ws://host.local.:8080/play
 }

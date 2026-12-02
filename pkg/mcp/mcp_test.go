@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp_test
 
 import (

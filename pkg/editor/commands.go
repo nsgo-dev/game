@@ -16,6 +16,9 @@ import (
 // Built-in editor command IDs registered in the unified command registry.
 const (
 	CmdNewProject             = "file.newProject"
+	CmdNewRig                 = "file.newRig"
+	CmdNewGridMap             = "file.newGridMap"
+	CmdNewTileset             = "file.newTileset"
 	CmdOpenProject            = "file.openProject"
 	CmdStartScreen            = "file.startScreen"
 	CmdSave                   = "file.save"
@@ -405,6 +408,33 @@ func (e *Editor) initBuiltinCommands() {
 				e.NewAgentThread()
 				return nil
 			},
+		},
+		{
+			ID:          CmdNewRig,
+			Label:       "New Rig…",
+			Description: "Create a new 2D skeletal rig (*.skel.yaml) and open it in the Rig Editor",
+			Category:    "File",
+			Keywords:    []string{"new", "rig", "skeletal", "skeleton", "bones", "skel", "animation"},
+			Enabled:     func() bool { return hasProject() && !e.Playing() },
+			Run:         func() error { return e.OpenNewAssetDialog(NewAssetRig, "") },
+		},
+		{
+			ID:          CmdNewGridMap,
+			Label:       "New GridMap…",
+			Description: "Create a new 3D GridMap (*.gridmap.yaml) and open it for 3D painting",
+			Category:    "File",
+			Keywords:    []string{"new", "gridmap", "grid", "3d", "modular", "voxel", "mesh"},
+			Enabled:     func() bool { return hasProject() && !e.Playing() },
+			Run:         func() error { return e.OpenNewAssetDialog(NewAssetGridMap, "") },
+		},
+		{
+			ID:          CmdNewTileset,
+			Label:       "New Tileset…",
+			Description: "Create a new YAML tileset (*.tileset.yaml) and open it in the Tileset Editor",
+			Category:    "File",
+			Keywords:    []string{"new", "tileset", "tile", "tilemap", "terrain", "collision", "yaml"},
+			Enabled:     func() bool { return hasProject() && !e.Playing() },
+			Run:         func() error { return e.OpenNewAssetDialog(NewAssetTileset, "") },
 		},
 		{
 			ID:          CmdOpenProject,
@@ -2841,6 +2871,9 @@ func pluginCommandID(pluginName, cmdID string) string {
 // builtinCommandKeys maps built-in command IDs to their localization keys for label, description and category.
 var builtinCommandKeys = map[string][3]string{
 	CmdNewProject:                {"cmd.newProject.label", "cmd.newProject.desc", "cmd.category.file"},
+	CmdNewRig:                    {"cmd.newRig.label", "cmd.newRig.desc", "cmd.category.file"},
+	CmdNewGridMap:                {"cmd.newGridMap.label", "cmd.newGridMap.desc", "cmd.category.file"},
+	CmdNewTileset:                {"cmd.newTileset.label", "cmd.newTileset.desc", "cmd.category.file"},
 	CmdOpenProject:               {"cmd.openProject.label", "cmd.openProject.desc", "cmd.category.file"},
 	CmdStartScreen:               {"cmd.startScreen.label", "cmd.startScreen.desc", "cmd.category.file"},
 	CmdSave:                      {"cmd.save.label", "cmd.save.desc", "cmd.category.file"},

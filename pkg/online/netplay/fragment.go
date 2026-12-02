@@ -94,13 +94,14 @@ type fragKey struct {
 }
 
 type partialMessage struct {
-	ch        Channel
-	msgID     uint32
-	count     uint16
-	parts     map[uint16][]byte
-	bytes     int
-	createdAt time.Time
-	seqOrder  uint64
+	ch         Channel
+	msgID      uint32
+	count      uint16
+	compressed bool
+	parts      map[uint16][]byte
+	bytes      int
+	createdAt  time.Time
+	seqOrder   uint64
 }
 
 // fragReassembler reassembles fragmented unreliable and unreliable-sequenced messages for one peer while enforcing a strict per-peer byte cap across both unreliable and reliable partial messages.
@@ -164,7 +165,7 @@ func (r *fragReassembler) evictFor(need, extra, maxBytes int, skip fragKey, hasS
 }
 
 // add records one fragment of an unreliable or unreliable-sequenced message and returns the complete payload once all fragments have arrived.
-func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint16, data []byte, extraHeld, maxBytes int, now time.Time) ([]byte, bool) {
+func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint16, compressed bool, data []byte, extraHeld, maxBytes int, now time.Time) ([]byte, bool) {
 	r.pruneExpired(now)
 	if len(data) > maxUDPPayloadSize {
 		return nil, false
@@ -178,7 +179,7 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 	key := fragKey{ch: ch, msgID: msgID}
 	pm := r.partials[key]
 	if pm != nil {
-		if pm.count != fragCount {
+		if pm.count != fragCount || pm.compressed != compressed {
 			return nil, false
 		}
 		if _, dup := pm.parts[fragIdx]; dup {
@@ -216,12 +217,13 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 		}
 		r.nextOrder++
 		pm = &partialMessage{
-			ch:        ch,
-			msgID:     msgID,
-			count:     fragCount,
-			parts:     make(map[uint16][]byte),
-			createdAt: now,
-			seqOrder:  r.nextOrder,
+			ch:         ch,
+			msgID:      msgID,
+			count:      fragCount,
+			compressed: compressed,
+			parts:      make(map[uint16][]byte),
+			createdAt:  now,
+			seqOrder:   r.nextOrder,
 		}
 		r.partials[key] = pm
 	}
@@ -245,11 +247,12 @@ func (r *fragReassembler) add(ch Channel, msgID uint32, fragIdx, fragCount uint1
 
 // reliableLane holds one reliable ordered stream and its in-order fragmented message assembler.
 type reliableLane struct {
-	stream     reliableStream
-	fragMsgSeq uint32
-	fragCount  uint16
-	fragNext   uint16
-	fragBuf    []byte
+	stream         reliableStream
+	fragMsgSeq     uint32
+	fragCount      uint16
+	fragNext       uint16
+	fragCompressed bool
+	fragBuf        []byte
 }
 
 func (l *reliableLane) discardPartial(reasm *fragReassembler) {
@@ -260,6 +263,7 @@ func (l *reliableLane) discardPartial(reasm *fragReassembler) {
 	l.fragMsgSeq = 0
 	l.fragCount = 0
 	l.fragNext = 0
+	l.fragCompressed = false
 }
 
 // udpPeerState holds all per-peer reliable streams, unreliable-sequenced high-water marks, and fragment reassembly state shared by UDPServer (one per session) and UDPClient (one for the server). Its owner serializes access with its mutex.
@@ -350,12 +354,33 @@ func (st *udpPeerState) prepareSend(
 	sendSeq *uint32,
 	cipher *udpCipher,
 ) ([][]byte, error) {
+	return st.prepareSendCompressed(ch, payload, false, cfg, now, dir, peer, dataTyp, relTyp, fragTyp, sendSeq, cipher)
+}
+
+// prepareSendCompressed is prepareSend setting wireFlagCompressed on the sealed channel byte (and preserving it on reliable retransmissions) when compressed is true.
+func (st *udpPeerState) prepareSendCompressed(
+	ch Channel,
+	payload []byte,
+	compressed bool,
+	cfg ChannelConfig,
+	now time.Time,
+	dir uint32,
+	peer PeerID,
+	dataTyp, relTyp, fragTyp byte,
+	sendSeq *uint32,
+	cipher *udpCipher,
+) ([][]byte, error) {
 	if !cfg.allowsChannel(ch) {
 		return nil, ErrInvalidPacket
 	}
 	if len(payload) > maxUDPPayloadSize {
 		return nil, ErrPayloadTooLarge
 	}
+	var flags byte
+	if compressed {
+		flags = wireFlagCompressed
+	}
+	rawCh := byte(ch) | flags
 	mtu := cfg.mtu()
 
 	if ch.isUnreliable() {
@@ -364,7 +389,7 @@ func (st *udpPeerState) prepareSend(
 			if !ok {
 				return nil, ErrSequenceExhausted
 			}
-			return [][]byte{cipher.seal(nil, dir, dataTyp, peer, seq, ch, payload)}, nil
+			return [][]byte{cipher.sealRaw(nil, dir, dataTyp, peer, seq, rawCh, payload)}, nil
 		}
 		maxFrag := udpMaxFragmentData(mtu)
 		count := (len(payload) + maxFrag - 1) / maxFrag
@@ -381,7 +406,7 @@ func (st *udpPeerState) prepareSend(
 			end := min(start+maxFrag, len(payload))
 			seq, _ := nextSeq(sendSeq)
 			body := encodeUDPFragmentPayload(msgID, uint16(i), uint16(count), payload[start:end])
-			dgrams = append(dgrams, cipher.seal(nil, dir, fragTyp, peer, seq, ch, body))
+			dgrams = append(dgrams, cipher.sealRaw(nil, dir, fragTyp, peer, seq, rawCh, body))
 		}
 		return dgrams, nil
 	}
@@ -410,23 +435,47 @@ func (st *udpPeerState) prepareSend(
 			end := min(start+maxFrag, len(payload))
 			chunk = payload[start:end]
 		}
-		seg := ln.stream.enqueue(now, func(relSeq uint32) []byte {
+		seg := ln.stream.enqueueFlags(now, flags, func(relSeq uint32) []byte {
 			return encodeUDPReliablePayload(relSeq, uint16(i), uint16(count), chunk)
 		})
 		seq, _ := nextSeq(sendSeq)
-		dgrams = append(dgrams, cipher.seal(nil, dir, relTyp, peer, seq, ch, seg.payload))
+		dgrams = append(dgrams, cipher.sealRaw(nil, dir, relTyp, peer, seq, rawCh, seg.payload))
 	}
 	return dgrams, nil
 }
 
+func resolveUDPMaxInflated(maxInflated int) int {
+	if maxInflated <= 0 || maxInflated > maxUDPPayloadSize {
+		return maxUDPPayloadSize
+	}
+	return maxInflated
+}
+
 func (st *udpPeerState) handleData(ch Channel, aeadSeq uint32, pt []byte, from PeerID, cfg ChannelConfig, deliver func(Packet)) {
+	st.handleDataCompressed(ch, aeadSeq, pt, false, from, cfg, maxUDPPayloadSize, nil, deliver)
+}
+
+func (st *udpPeerState) handleDataCompressed(ch Channel, aeadSeq uint32, pt []byte, compressed bool, from PeerID, cfg ChannelConfig, maxInflated int, onDecompRefused func(), deliver func(Packet)) {
 	if !cfg.allowsChannel(ch) || !ch.isUnreliable() {
 		return
 	}
-	if ch == ChannelUnreliableSequenced {
-		if aeadSeq <= st.seqHigh[ch] {
+	if ch == ChannelUnreliableSequenced && aeadSeq <= st.seqHigh[ch] {
+		return
+	}
+	var payload []byte
+	if compressed {
+		inflated, err := DecompressPayload(pt, resolveUDPMaxInflated(maxInflated))
+		if err != nil {
+			if onDecompRefused != nil {
+				onDecompRefused()
+			}
 			return
 		}
+		payload = inflated
+	} else {
+		payload = slices.Clone(pt)
+	}
+	if ch == ChannelUnreliableSequenced {
 		if st.seqHigh == nil {
 			st.seqHigh = make(map[Channel]uint32)
 		}
@@ -436,12 +485,16 @@ func (st *udpPeerState) handleData(ch Channel, aeadSeq uint32, pt []byte, from P
 	deliver(Packet{
 		From:    from,
 		Channel: ch,
-		Payload: slices.Clone(pt),
+		Payload: payload,
 		Seq:     aeadSeq,
 	})
 }
 
 func (st *udpPeerState) handleFragment(ch Channel, pt []byte, from PeerID, cfg ChannelConfig, now time.Time, deliver func(Packet)) {
+	st.handleFragmentCompressed(ch, pt, false, from, cfg, now, maxUDPPayloadSize, nil, deliver)
+}
+
+func (st *udpPeerState) handleFragmentCompressed(ch Channel, pt []byte, compressed bool, from PeerID, cfg ChannelConfig, now time.Time, maxInflated int, onDecompRefused func(), deliver func(Packet)) {
 	if !cfg.allowsChannel(ch) || !ch.isUnreliable() {
 		return
 	}
@@ -452,9 +505,19 @@ func (st *udpPeerState) handleFragment(ch Channel, pt []byte, from PeerID, cfg C
 	if ch == ChannelUnreliableSequenced && msgID <= st.seqHigh[ch] {
 		return
 	}
-	assembled, complete := st.reasm.add(ch, msgID, fragIdx, fragCount, data, st.reliableOOOBytes(), cfg.maxReassemblyBytes(), now)
+	assembled, complete := st.reasm.add(ch, msgID, fragIdx, fragCount, compressed, data, st.reliableOOOBytes(), cfg.maxReassemblyBytes(), now)
 	if !complete {
 		return
+	}
+	if compressed {
+		inflated, err := DecompressPayload(assembled, resolveUDPMaxInflated(maxInflated))
+		if err != nil {
+			if onDecompRefused != nil {
+				onDecompRefused()
+			}
+			return
+		}
+		assembled = inflated
 	}
 	if ch == ChannelUnreliableSequenced {
 		if msgID <= st.seqHigh[ch] {
@@ -474,19 +537,36 @@ func (st *udpPeerState) handleFragment(ch Channel, pt []byte, from PeerID, cfg C
 	})
 }
 
-func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, from PeerID, raw []byte, fromOOO bool, maxBytes int, canDeliver func() bool, deliver func(Packet) bool) bool {
+func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, from PeerID, raw []byte, flags byte, fromOOO bool, maxBytes int, maxInflated int, onDecompRefused func(), canDeliver func() bool, deliver func(Packet) bool) bool {
 	relSeq, fragIdx, fragCount, data, ok := decodeUDPReliablePayload(raw)
 	if !ok {
 		return true
 	}
+	compressed := (flags & wireFlagCompressed) != 0
 	if fragCount == 1 {
 		if fromOOO && canDeliver != nil && !canDeliver() {
 			return false
 		}
+		var payload []byte
+		if compressed {
+			inflated, err := DecompressPayload(data, resolveUDPMaxInflated(maxInflated))
+			if err != nil {
+				if onDecompRefused != nil {
+					onDecompRefused()
+				}
+				if ln.fragCount != 0 {
+					ln.discardPartial(&st.reasm)
+				}
+				return true
+			}
+			payload = inflated
+		} else {
+			payload = slices.Clone(data)
+		}
 		if !deliver(Packet{
 			From:    from,
 			Channel: ch,
-			Payload: slices.Clone(data),
+			Payload: payload,
 			Seq:     relSeq,
 		}) {
 			return false
@@ -521,12 +601,13 @@ func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, fro
 		ln.fragMsgSeq = relSeq
 		ln.fragCount = fragCount
 		ln.fragNext = 1
+		ln.fragCompressed = compressed
 		ln.fragBuf = append(ln.fragBuf[:0], data...)
 		st.reasm.reliableBytes += len(data)
 		return true
 	}
 
-	if ln.fragCount != fragCount || fragIdx != ln.fragNext {
+	if ln.fragCount != fragCount || fragIdx != ln.fragNext || compressed != ln.fragCompressed {
 		ln.discardPartial(&st.reasm)
 		return true
 	}
@@ -545,6 +626,17 @@ func (st *udpPeerState) deliverReliableSegment(ch Channel, ln *reliableLane, fro
 		full := make([]byte, totalLen)
 		copy(full, ln.fragBuf)
 		copy(full[len(ln.fragBuf):], data)
+		if ln.fragCompressed {
+			inflated, err := DecompressPayload(full, resolveUDPMaxInflated(maxInflated))
+			if err != nil {
+				if onDecompRefused != nil {
+					onDecompRefused()
+				}
+				ln.discardPartial(&st.reasm)
+				return true
+			}
+			full = inflated
+		}
 		msgSeq := ln.fragMsgSeq
 		if !deliver(Packet{
 			From:    from,
@@ -583,6 +675,25 @@ func (st *udpPeerState) handleReliable(
 	canDeliver func() bool,
 	deliver func(Packet) bool,
 ) []byte {
+	return st.handleReliableCompressed(ch, pt, false, from, cfg, dir, peer, ackTyp, sendSeq, cipher, maxUDPPayloadSize, nil, canDeliver, deliver)
+}
+
+func (st *udpPeerState) handleReliableCompressed(
+	ch Channel,
+	pt []byte,
+	compressed bool,
+	from PeerID,
+	cfg ChannelConfig,
+	dir uint32,
+	peer PeerID,
+	ackTyp byte,
+	sendSeq *uint32,
+	cipher *udpCipher,
+	maxInflated int,
+	onDecompRefused func(),
+	canDeliver func() bool,
+	deliver func(Packet) bool,
+) []byte {
 	if !cfg.allowsChannel(ch) || !ch.isReliable() {
 		return nil
 	}
@@ -606,8 +717,12 @@ func (st *udpPeerState) handleReliable(
 		}
 		streamCap = min(reliableMaxBuffered, avail)
 	}
-	ln.stream.receive(relSeq, pt, streamCap, func(_ uint32, segBody []byte, fromOOO bool) bool {
-		return st.deliverReliableSegment(ch, ln, from, segBody, fromOOO, maxBytes, canDeliver, deliver)
+	var flags byte
+	if compressed {
+		flags = wireFlagCompressed
+	}
+	ln.stream.receiveFlags(relSeq, pt, flags, streamCap, func(_ uint32, segBody []byte, segFlags byte, fromOOO bool) bool {
+		return st.deliverReliableSegment(ch, ln, from, segBody, segFlags, fromOOO, maxBytes, maxInflated, onDecompRefused, canDeliver, deliver)
 	})
 	if next, mask, ackReady := ln.stream.takeAck(); ackReady {
 		if seq, ok := nextSeq(sendSeq); ok {
@@ -652,6 +767,23 @@ func (st *udpPeerState) pump(
 	canDeliver func() bool,
 	deliver func(Packet) bool,
 ) [][]byte {
+	return st.pumpCompressed(from, cfg, now, dir, peer, relTyp, ackTyp, sendSeq, cipher, maxUDPPayloadSize, nil, canDeliver, deliver)
+}
+
+func (st *udpPeerState) pumpCompressed(
+	from PeerID,
+	cfg ChannelConfig,
+	now time.Time,
+	dir uint32,
+	peer PeerID,
+	relTyp, ackTyp byte,
+	sendSeq *uint32,
+	cipher *udpCipher,
+	maxInflated int,
+	onDecompRefused func(),
+	canDeliver func() bool,
+	deliver func(Packet) bool,
+) [][]byte {
 	st.reasm.pruneExpired(now)
 	if len(st.lanes) == 0 {
 		return nil
@@ -665,8 +797,8 @@ func (st *udpPeerState) pump(
 	var out [][]byte
 	for _, ch := range chs {
 		ln := st.lanes[ch]
-		ln.stream.drainBuffered(func(_ uint32, segBody []byte, fromOOO bool) bool {
-			return st.deliverReliableSegment(ch, ln, from, segBody, fromOOO, maxBytes, canDeliver, deliver)
+		ln.stream.drainBufferedFlags(func(_ uint32, segBody []byte, segFlags byte, fromOOO bool) bool {
+			return st.deliverReliableSegment(ch, ln, from, segBody, segFlags, fromOOO, maxBytes, maxInflated, onDecompRefused, canDeliver, deliver)
 		})
 		if next, mask, ok := ln.stream.takeAck(); ok {
 			if seq, ok := nextSeq(sendSeq); ok {
@@ -678,7 +810,7 @@ func (st *udpPeerState) pump(
 			if !ok {
 				return false
 			}
-			out = append(out, cipher.seal(nil, dir, relTyp, peer, seq, ch, seg.payload))
+			out = append(out, cipher.sealRaw(nil, dir, relTyp, peer, seq, byte(ch)|seg.flags, seg.payload))
 			return true
 		})
 	}

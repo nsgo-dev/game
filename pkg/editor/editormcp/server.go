@@ -140,6 +140,8 @@ type Result struct {
 	Structured any
 	// PNG is an image the tool returns, such as viewport_image's, or nil.
 	PNG []byte
+	// Images holds optional additional PNG images returned alongside PNG (for example per-pass target thumbnails from game_frame_capture).
+	Images [][]byte
 	// Audio is an optional audio payload.
 	Audio []byte
 	// AudioMIME is the MIME type of Audio. It defaults to audio/wav.
@@ -1206,6 +1208,11 @@ func sdkResult(res *Result, err error) *mcp.CallToolResult {
 	}
 	if res.PNG != nil {
 		r.Content = append(r.Content, &mcp.ImageContent{Data: res.PNG, MIMEType: "image/png"})
+	}
+	for _, img := range res.Images {
+		if len(img) > 0 {
+			r.Content = append(r.Content, &mcp.ImageContent{Data: img, MIMEType: "image/png"})
+		}
 	}
 	if res.Audio != nil {
 		mime := res.AudioMIME

@@ -12,14 +12,15 @@ import (
 
 func TestCheckReportsRulesDataNameWindowTitleReadmeAndCredits(t *testing.T) {
 	tmplFiles := fstest.MapFS{
-		project.FileName:      {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.sample\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n  title: Sample Window\n")},
-		"rules.go":            {Data: []byte("package main\n")},
-		"rules_test.go":       {Data: []byte("package main\n")},
-		"main.go":             {Data: []byte("package main\n")},
-		"data/tune.yaml":      {Data: []byte("speed: 1\n")},
-		"README.md":           {Data: []byte("# Sample Game\n")},
-		"CREDITS.md":          {Data: []byte("# Credits\n")},
-		".vscode/launch.json": {Data: []byte("{}\n")},
+		project.FileName:           {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.sample\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n  title: Sample Window\n")},
+		"rules.go":                 {Data: []byte("package main\n")},
+		"rules_test.go":            {Data: []byte("package main\n")},
+		"main.go":                  {Data: []byte("package main\n")},
+		"data/tune.yaml":           {Data: []byte("speed: 1\n")},
+		"README.md":                {Data: []byte("# Sample Game\n")},
+		"CREDITS.md":               {Data: []byte("# Credits\n")},
+		".vscode/launch.json":      {Data: []byte("{}\n")},
+		".github/workflows/ci.yml": {Data: []byte("name: CI\n")},
 	}
 	tmpls := []templateresidue.Template{
 		{Name: "sample", Module: "github.com/nsgo-dev/game/template/sample", Files: tmplFiles},
@@ -27,14 +28,15 @@ func TestCheckReportsRulesDataNameWindowTitleReadmeAndCredits(t *testing.T) {
 	}
 
 	proj := fstest.MapFS{
-		project.FileName:      {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.mygame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n  title: Sample Window\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n")},
-		"rules.go":            {Data: []byte("package main\n")},
-		"rules_test.go":       {Data: []byte("package main\n")},
-		"main.go":             {Data: []byte("package main\n")},
-		"data/tune.yaml":      {Data: []byte("speed: 1\n")},
-		"README.md":           {Data: []byte("# Sample Game\n")},
-		"CREDITS.md":          {Data: []byte("# Credits\n")},
-		".vscode/launch.json": {Data: []byte("{}\n")},
+		project.FileName:           {Data: []byte("version: 1\nname: Sample Game\nid: dev.example.mygame\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n  title: Sample Window\norigin:\n  kind: template\n  source: github.com/nsgo-dev/game/template/sample\n  path: sample\n")},
+		"rules.go":                 {Data: []byte("package main\n")},
+		"rules_test.go":            {Data: []byte("package main\n")},
+		"main.go":                  {Data: []byte("package main\n")},
+		"data/tune.yaml":           {Data: []byte("speed: 1\n")},
+		"README.md":                {Data: []byte("# Sample Game\n")},
+		"CREDITS.md":               {Data: []byte("# Credits\n")},
+		".vscode/launch.json":      {Data: []byte("{}\n")},
+		".github/workflows/ci.yml": {Data: []byte("name: CI\n")},
 	}
 
 	got := templateresidue.Check(proj, tmpls)
@@ -82,7 +84,7 @@ func TestCheckReportsRulesDataNameWindowTitleReadmeAndCredits(t *testing.T) {
 	}
 
 	// Kind excludes non-rule/non-data files.
-	excluded := []string{"main.go", "foo_test.go", "go.mod.tmpl", "game.yaml", "nsgo.yaml", "game.index.yaml", "playtest.yaml", "brief.yaml", "template.yaml", "hud.touch.yaml", ".vscode/launch.json", "README.md"}
+	excluded := []string{"main.go", "foo_test.go", "go.mod.tmpl", "game.yaml", "nsgo.yaml", "game.index.yaml", "playtest.yaml", "brief.yaml", "template.yaml", "hud.touch.yaml", ".vscode/launch.json", ".github/workflows/ci.yml", "README.md"}
 	for _, f := range excluded {
 		if k := templateresidue.Kind(f); k != "" {
 			t.Errorf("Kind(%q) = %q, want empty", f, k)

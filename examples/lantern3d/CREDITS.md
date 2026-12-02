@@ -1,12 +1,12 @@
 # Lantern 3D — Asset Credits & Licenses
 
-All 3D scene geometry and embedded textures in `examples/lantern3d/assets/` are **100% original works** created specifically for the `github.com/nsgo-dev/game` repository. They are deterministically generated from scratch using only the Go standard library by [`tools/genassets/main.go`](tools/genassets/main.go), with zero third-party models or textures.
+All 3D scene geometry and embedded textures in `examples/lantern3d/assets/` are **100% original works** created specifically for the `github.com/nsgo-dev/game` repository. They are deterministically generated from scratch by [`tools/genassets/main.go`](tools/genassets/main.go) using the Go standard library and `pkg/ktx2`, with zero third-party models or textures.
 
 ## Asset Inventory
 
 | File | Kind | Author | License |
 | --- | --- | --- | --- |
-| `assets/lantern_shrine.glb` | Binary glTF 2.0 3D scene (courtyard shrine, lantern, pillars, crate, crystal cluster, orbiting light wisp, and embedded stone/cedar PNG textures) | NSGo Game Contributors (`tools/genassets`) | [CC0-1.0](#cc0-10-universal) |
+| `assets/lantern_shrine.glb` | Binary glTF 2.0 3D scene (courtyard shrine, lantern, pillars, crate, crystal cluster, orbiting light wisp, and embedded stone/cedar UASTC KTX2 textures via `KHR_texture_basisu`) | NSGo Game Contributors (`tools/genassets`) | [CC0-1.0](#cc0-10-universal) |
 
 ## Regenerating Assets
 

@@ -172,3 +172,98 @@ func TestASaturatedRedFlashIsDesaturated(t *testing.T) {
 		}
 	}
 }
+
+func TestOverlappingFadingFlashReducesPeak(t *testing.T) {
+	shared := &postfx.FlashLimiter{}
+	var f1, f2 *postfx.Flash
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		f1 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xffffff), Limiter: shared})
+		f2 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xd8e8ff), Limiter: shared})
+		return core.View{Children: []core.Node{
+			core.View{TestID: "f1", Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, OnPress: func(core.PressEvent) {
+				f1.Trigger(0.8, 400*time.Millisecond)
+			}},
+			core.View{TestID: "f2", Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, OnPress: func(core.PressEvent) {
+				f2.Trigger(0.8, 400*time.Millisecond)
+			}},
+			core.View{TestID: "stop1", Style: core.Style{Width: core.Pt(20), Height: core.Pt(20)}, OnPress: func(core.PressEvent) {
+				f1.Stop()
+			}},
+		}}
+	}, nsgotest.ManualFrames())
+
+	// First flash runs at full requested peak.
+	app.Press("id:f1")
+	if got := value(app, f1.Amount()); math.Abs(got-0.8) > 1e-6 {
+		t.Fatalf("first flash peak = %g, want 0.8", got)
+	}
+	// Halfway through f1's fade (200ms of 400ms remaining -> 0.5), f2 on the same shared limiter gets a reduced peak: 0.8 * (1 - 0.5*0.5) = 0.6.
+	app.Advance(200 * time.Millisecond)
+	app.Press("id:f2")
+	if got := value(app, f2.Amount()); math.Abs(got-0.6) > 1e-6 {
+		t.Fatalf("overlapping flash on shared limiter peaked at %g, want 0.6", got)
+	}
+	// After the fade and rolling window clear, a new flash runs at full peak again.
+	app.Advance(1100 * time.Millisecond)
+	app.Press("id:f1")
+	if got := value(app, f1.Amount()); math.Abs(got-0.8) > 1e-6 {
+		t.Fatalf("post-fade flash peak = %g, want 0.8", got)
+	}
+	// Explicit Stop clears the active fade so an immediate subsequent flash is not attenuated.
+	app.Press("id:stop1")
+	app.Press("id:f2")
+	if got := value(app, f2.Amount()); math.Abs(got-0.8) > 1e-6 {
+		t.Fatalf("flash after Stop peaked at %g, want 0.8", got)
+	}
+}
+
+func TestSharedLimiterPreservesLongerActiveFadeAndRejectsInvalidTriggers(t *testing.T) {
+	shared := &postfx.FlashLimiter{}
+	var f1, f2, f3 *postfx.Flash
+	var invalidOK []bool
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		f1 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xffffff), Limiter: shared})
+		f2 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xd8e8ff), Limiter: shared})
+		f3 = postfx.NewFlash(cx, postfx.FlashConfig{Color: core.RGB(0xc8d8ff), Limiter: shared})
+		return core.View{Children: []core.Node{
+			core.View{TestID: "invalid", Style: core.Style{Width: core.Pt(10), Height: core.Pt(10)}, OnPress: func(core.PressEvent) {
+				invalidOK = append(invalidOK,
+					f1.Trigger(math.NaN(), 100*time.Millisecond),
+					f1.Trigger(-0.5, 100*time.Millisecond),
+					f1.Trigger(0, 100*time.Millisecond),
+					f1.Trigger(0.5, 0),
+					f1.Trigger(0.5, -10*time.Millisecond),
+				)
+			}},
+			core.View{TestID: "long", Style: core.Style{Width: core.Pt(10), Height: core.Pt(10)}, OnPress: func(core.PressEvent) {
+				f1.Trigger(1, 600*time.Millisecond)
+			}},
+			core.View{TestID: "short", Style: core.Style{Width: core.Pt(10), Height: core.Pt(10)}, OnPress: func(core.PressEvent) {
+				f2.Trigger(1, 50*time.Millisecond)
+			}},
+			core.View{TestID: "third", Style: core.Style{Width: core.Pt(10), Height: core.Pt(10)}, OnPress: func(core.PressEvent) {
+				f3.Trigger(1, 100*time.Millisecond)
+			}},
+		}}
+	}, nsgotest.ManualFrames())
+
+	// Invalid peaks and durations must fail without consuming limiter slots.
+	app.Press("id:invalid")
+	for i, ok := range invalidOK {
+		if ok {
+			t.Fatalf("invalid trigger %d unexpectedly ran", i)
+		}
+	}
+
+	// f1 starts a 600ms fade at t=0.
+	app.Press("id:long")
+	// At t=100ms, f2 triggers a shorter 50ms fade (ends at 150ms) — must not erase f1's 600ms fade.
+	app.Advance(100 * time.Millisecond)
+	app.Press("id:short")
+	// At t=300ms, f2 is finished but f1 still has 300/600 = 0.5 remaining -> f3 peaks at 1*(1-0.5*0.5) = 0.75.
+	app.Advance(200 * time.Millisecond)
+	app.Press("id:third")
+	if got := value(app, f3.Amount()); math.Abs(got-0.75) > 1e-6 {
+		t.Fatalf("f3 peak while f1 still fading = %g, want 0.75", got)
+	}
+}

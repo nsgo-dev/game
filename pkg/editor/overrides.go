@@ -496,6 +496,9 @@ func (e *Editor) ObjectOverrideFields(objectID string) []string {
 	if ov.Prefab != nil {
 		fields = append(fields, "prefab")
 	}
+	if ov.Groups != nil {
+		fields = append(fields, "groups")
+	}
 	if ov.X != nil {
 		fields = append(fields, "x")
 	}
@@ -561,6 +564,18 @@ func (e *Editor) ObjectOverrideFields(objectID string) []string {
 	}
 	if ov.Alpha != nil {
 		fields = append(fields, "alpha")
+	}
+	if ov.Modulate != nil {
+		fields = append(fields, "modulate")
+	}
+	if ov.SelfModulate != nil {
+		fields = append(fields, "selfModulate")
+	}
+	if ov.Visible != nil {
+		fields = append(fields, "visible")
+	}
+	if ov.VisibilityLayers != nil {
+		fields = append(fields, "visibilityLayers")
 	}
 	if ov.Z != nil {
 		fields = append(fields, "z")
@@ -682,6 +697,11 @@ func (e *Editor) ObjectBaseValue(objectID, fieldKey string) string {
 		return fmt.Sprintf("%q", base.Name)
 	case "prefab":
 		return fmt.Sprintf("%q", base.Prefab)
+	case "groups":
+		if len(base.Groups) == 0 {
+			return "none"
+		}
+		return strings.Join(base.Groups, ", ")
 	case "x":
 		return fmtF32(base.X)
 	case "y":
@@ -734,6 +754,14 @@ func (e *Editor) ObjectBaseValue(objectID, fieldKey string) string {
 		return strconv.FormatBool(base.FlipY)
 	case "alpha":
 		return fmtF32(base.EffectiveAlpha())
+	case "modulate":
+		return base.Modulate
+	case "selfModulate":
+		return base.SelfModulate
+	case "visible":
+		return strconv.FormatBool(base.IsVisible())
+	case "visibilityLayers":
+		return strings.Join(base.VisibilityLayers, ", ")
 	case "z":
 		return strconv.Itoa(base.Z)
 	case "sprite":
@@ -818,6 +846,8 @@ func (e *Editor) RevertObjectOverrideField(objectID, fieldKey string) error {
 			ov.Name = nil
 		case "prefab":
 			ov.Prefab = nil
+		case "groups":
+			ov.Groups = nil
 		case "x":
 			ov.X = nil
 		case "y":
@@ -864,6 +894,14 @@ func (e *Editor) RevertObjectOverrideField(objectID, fieldKey string) error {
 			ov.FlipY = nil
 		case "alpha":
 			ov.Alpha = nil
+		case "modulate":
+			ov.Modulate = nil
+		case "selfModulate":
+			ov.SelfModulate = nil
+		case "visible":
+			ov.Visible = nil
+		case "visibilityLayers":
+			ov.VisibilityLayers = nil
 		case "z":
 			ov.Z = nil
 		case "sprite":
@@ -1136,11 +1174,32 @@ func (e *Editor) LayerOverrideFields(layerName string) []string {
 	if lo.Visible != nil {
 		fields = append(fields, "visible")
 	}
+	if lo.Tint != nil {
+		fields = append(fields, "tint")
+	}
+	if lo.Opacity != nil {
+		fields = append(fields, "opacity")
+	}
 	if lo.ParallaxX != nil {
 		fields = append(fields, "parallaxX")
 	}
 	if lo.ParallaxY != nil {
 		fields = append(fields, "parallaxY")
+	}
+	if lo.AutoscrollX != nil {
+		fields = append(fields, "autoscrollX")
+	}
+	if lo.AutoscrollY != nil {
+		fields = append(fields, "autoscrollY")
+	}
+	if lo.Scale != nil {
+		fields = append(fields, "scale")
+	}
+	if lo.Rotation != nil {
+		fields = append(fields, "rotation")
+	}
+	if lo.VisibilityLayers != nil {
+		fields = append(fields, "visibilityLayers")
 	}
 	if lo.RepeatX != nil {
 		fields = append(fields, "repeatX")
@@ -1180,10 +1239,24 @@ func (e *Editor) LayerBaseValue(layerName, fieldKey string) string {
 		return strconv.Itoa(base.Order)
 	case "visible":
 		return strconv.FormatBool(base.IsVisible())
+	case "tint":
+		return base.Tint
+	case "opacity":
+		return fmtF32(base.EffectiveOpacity())
 	case "parallaxX":
 		return fmtF32(base.EffectiveParallaxX())
 	case "parallaxY":
 		return fmtF32(base.EffectiveParallaxY())
+	case "autoscrollX":
+		return fmtF32(base.AutoscrollX)
+	case "autoscrollY":
+		return fmtF32(base.AutoscrollY)
+	case "scale":
+		return fmtF32(base.EffectiveScale())
+	case "rotation":
+		return fmtF32(base.Rotation)
+	case "visibilityLayers":
+		return strings.Join(base.VisibilityLayers, ", ")
 	case "repeatX":
 		return strconv.FormatBool(base.RepeatX)
 	case "repeatY":
@@ -1209,10 +1282,24 @@ func (e *Editor) RevertLayerOverrideField(layerName, fieldKey string) error {
 			lo.Order = nil
 		case "visible":
 			lo.Visible = nil
+		case "tint":
+			lo.Tint = nil
+		case "opacity":
+			lo.Opacity = nil
 		case "parallaxX":
 			lo.ParallaxX = nil
 		case "parallaxY":
 			lo.ParallaxY = nil
+		case "autoscrollX":
+			lo.AutoscrollX = nil
+		case "autoscrollY":
+			lo.AutoscrollY = nil
+		case "scale":
+			lo.Scale = nil
+		case "rotation":
+			lo.Rotation = nil
+		case "visibilityLayers":
+			lo.VisibilityLayers = nil
 		case "repeatX":
 			lo.RepeatX = nil
 		case "repeatY":
@@ -1686,6 +1773,13 @@ func applyObjectOverrideToDoc(o *sceneformat.ObjectDoc, ov sceneformat.ObjectOve
 	if ov.Prefab != nil {
 		o.Prefab = *ov.Prefab
 	}
+	if ov.Groups != nil {
+		if len(*ov.Groups) == 0 {
+			o.Groups = nil
+		} else {
+			o.Groups = slices.Clone(*ov.Groups)
+		}
+	}
 	if ov.X != nil {
 		o.X = *ov.X
 	}
@@ -1752,6 +1846,22 @@ func applyObjectOverrideToDoc(o *sceneformat.ObjectDoc, ov sceneformat.ObjectOve
 	if ov.Alpha != nil {
 		o.Alpha = cloneFloat32Ptr(ov.Alpha)
 	}
+	if ov.Modulate != nil {
+		o.Modulate = *ov.Modulate
+	}
+	if ov.SelfModulate != nil {
+		o.SelfModulate = *ov.SelfModulate
+	}
+	if ov.Visible != nil {
+		o.Visible = clonePtr(ov.Visible)
+	}
+	if ov.VisibilityLayers != nil {
+		if len(*ov.VisibilityLayers) == 0 {
+			o.VisibilityLayers = nil
+		} else {
+			o.VisibilityLayers = slices.Clone(*ov.VisibilityLayers)
+		}
+	}
 	if ov.Z != nil {
 		o.Z = *ov.Z
 	}
@@ -1795,6 +1905,9 @@ func mergeObjectOverride(dst, src sceneformat.ObjectOverride) sceneformat.Object
 	}
 	if src.Prefab != nil {
 		out.Prefab = clonePtr(src.Prefab)
+	}
+	if src.Groups != nil {
+		out.Groups = sceneformat.Strings(*src.Groups...)
 	}
 	if src.X != nil {
 		out.X = cloneFloat32Ptr(src.X)
@@ -1861,6 +1974,22 @@ func mergeObjectOverride(dst, src sceneformat.ObjectOverride) sceneformat.Object
 	}
 	if src.Alpha != nil {
 		out.Alpha = cloneFloat32Ptr(src.Alpha)
+	}
+	if src.Modulate != nil {
+		out.Modulate = clonePtr(src.Modulate)
+	}
+	if src.SelfModulate != nil {
+		out.SelfModulate = clonePtr(src.SelfModulate)
+	}
+	if src.Visible != nil {
+		out.Visible = clonePtr(src.Visible)
+	}
+	if src.VisibilityLayers != nil {
+		vl := slices.Clone(*src.VisibilityLayers)
+		if vl == nil {
+			vl = []string{}
+		}
+		out.VisibilityLayers = &vl
 	}
 	if src.Z != nil {
 		out.Z = clonePtr(src.Z)
@@ -2141,6 +2270,7 @@ func normalizeObjectOverride(ov *sceneformat.ObjectOverride) {
 func isEmptyObjectOverride(ov sceneformat.ObjectOverride) bool {
 	return ov.Name == nil &&
 		ov.Prefab == nil &&
+		ov.Groups == nil &&
 		ov.X == nil &&
 		ov.Y == nil &&
 		ov.PosZ == nil &&
@@ -2163,6 +2293,10 @@ func isEmptyObjectOverride(ov sceneformat.ObjectOverride) bool {
 		ov.FlipX == nil &&
 		ov.FlipY == nil &&
 		ov.Alpha == nil &&
+		ov.Modulate == nil &&
+		ov.SelfModulate == nil &&
+		ov.Visible == nil &&
+		ov.VisibilityLayers == nil &&
 		ov.Z == nil &&
 		ov.Sprite == nil &&
 		ov.Material == nil &&
@@ -2177,8 +2311,15 @@ func isEmptyLayerOverride(lo sceneformat.LayerOverride) bool {
 	return lo.Space == "" &&
 		lo.Order == nil &&
 		lo.Visible == nil &&
+		lo.Tint == nil &&
+		lo.Opacity == nil &&
 		lo.ParallaxX == nil &&
 		lo.ParallaxY == nil &&
+		lo.AutoscrollX == nil &&
+		lo.AutoscrollY == nil &&
+		lo.Scale == nil &&
+		lo.Rotation == nil &&
+		lo.VisibilityLayers == nil &&
 		lo.RepeatX == nil &&
 		lo.RepeatY == nil &&
 		lo.RepeatWidth == nil &&
@@ -2190,6 +2331,9 @@ func cloneResolvedObjectOverride(ov sceneformat.ObjectOverride) sceneformat.Obje
 	c := ov
 	c.Name = clonePtr(ov.Name)
 	c.Prefab = clonePtr(ov.Prefab)
+	if ov.Groups != nil {
+		c.Groups = sceneformat.Strings(*ov.Groups...)
+	}
 	c.X = cloneFloat32Ptr(ov.X)
 	c.Y = cloneFloat32Ptr(ov.Y)
 	c.PosZ = cloneFloat32Ptr(ov.PosZ)
@@ -2212,6 +2356,13 @@ func cloneResolvedObjectOverride(ov sceneformat.ObjectOverride) sceneformat.Obje
 	c.FlipX = clonePtr(ov.FlipX)
 	c.FlipY = clonePtr(ov.FlipY)
 	c.Alpha = cloneFloat32Ptr(ov.Alpha)
+	c.Modulate = clonePtr(ov.Modulate)
+	c.SelfModulate = clonePtr(ov.SelfModulate)
+	c.Visible = clonePtr(ov.Visible)
+	if ov.VisibilityLayers != nil {
+		vl := slices.Clone(*ov.VisibilityLayers)
+		c.VisibilityLayers = &vl
+	}
 	c.Z = clonePtr(ov.Z)
 	c.Sprite = cloneSprite(ov.Sprite)
 	c.Material = clonePtr(ov.Material)
@@ -2238,8 +2389,18 @@ func cloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOverride 
 	c := lo
 	c.Order = clonePtr(lo.Order)
 	c.Visible = clonePtr(lo.Visible)
+	c.Tint = clonePtr(lo.Tint)
+	c.Opacity = cloneFloat32Ptr(lo.Opacity)
 	c.ParallaxX = cloneFloat32Ptr(lo.ParallaxX)
 	c.ParallaxY = cloneFloat32Ptr(lo.ParallaxY)
+	c.AutoscrollX = cloneFloat32Ptr(lo.AutoscrollX)
+	c.AutoscrollY = cloneFloat32Ptr(lo.AutoscrollY)
+	c.Scale = cloneFloat32Ptr(lo.Scale)
+	c.Rotation = cloneFloat32Ptr(lo.Rotation)
+	if lo.VisibilityLayers != nil {
+		vl := slices.Clone(*lo.VisibilityLayers)
+		c.VisibilityLayers = &vl
+	}
 	c.RepeatX = clonePtr(lo.RepeatX)
 	c.RepeatY = clonePtr(lo.RepeatY)
 	c.RepeatWidth = cloneFloat32Ptr(lo.RepeatWidth)

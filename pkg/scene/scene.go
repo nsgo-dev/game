@@ -87,10 +87,26 @@ type Layer struct {
 	ParallaxX, ParallaxY float32
 	// OffsetX and OffsetY shift the layer's content in layer coordinates.
 	OffsetX, OffsetY float32
+	// AutoscrollX and AutoscrollY continuously scroll OffsetX and OffsetY in layer points per second when Step or Scene.Update runs.
+	// When RepeatX / RepeatY are enabled with positive periods, offsets wrap cleanly into [0, period).
+	AutoscrollX, AutoscrollY float32
 	// RepeatX and RepeatY tile a SpaceWorld layer seamlessly across the camera's visible region using RepeatWidth and RepeatHeight as periods.
 	RepeatX, RepeatY bool
 	// RepeatWidth and RepeatHeight are the horizontal and vertical repeat periods in layer points when RepeatX / RepeatY are enabled.
 	RepeatWidth, RepeatHeight float32
+	// Tint multiplies the sRGB and alpha channels of every item drawn in this layer.
+	// The zero value and opaque white leave the layer untinted; any other tint with alpha 0 draws nothing.
+	Tint core.Color
+	// Opacity multiplies the opacity of every item drawn in this layer, in [0, 1].
+	// On a struct literal without SetOpacity/NewLayer/NewParallaxLayer, a zero value defaults to 1.0.
+	Opacity float32
+	// Scale uniformly scales the layer's content about its origin.
+	// On a struct literal without SetScale/NewLayer/NewParallaxLayer, a zero value defaults to 1.0.
+	Scale float32
+	// Rotation rotates the layer's content clockwise in radians about its origin.
+	Rotation float32
+	// VisibilityLayers is a 32-bit bitmask of visibility layers this layer belongs to; 0 matches every viewport cull mask.
+	VisibilityLayers uint32
 
 	// DepthSort controls how items and sprites within the layer are depth-sorted during Draw and HitTest.
 	DepthSort SortMode
@@ -101,13 +117,19 @@ type Layer struct {
 	// SortFunc supplies a custom item comparator when DepthSort is SortCustom.
 	SortFunc func(a, b Item) int
 
-	parallaxSet  bool
-	order        []Item
-	entries      []drawEntry
-	ysortTiles   []tilemap.YSortTile
-	ysortDrawer  tilemap.YSortDrawer
-	scratchBatch sprite.Batch
-	scratchOne   [1]*sprite.Sprite
+	parallaxSet       bool
+	opacitySet        bool
+	scaleSet          bool
+	order             []Item
+	entries           []drawEntry
+	ysortTiles        []tilemap.YSortTile
+	ysortDrawer       tilemap.YSortDrawer
+	scratchBatch      sprite.Batch
+	scratchOne        [1]*sprite.Sprite
+	savedSprites      []savedSpriteTint
+	savedTileLayers   []savedTileLayerTint
+	savedImageLayers  []savedImageLayerTint
+	savedObjectLayers []savedObjectLayerTint
 }
 
 // NewLayer returns a visible Layer with the given name, coordinate space, and draw order.
@@ -119,7 +141,11 @@ func NewLayer(name string, space Space, order int) *Layer {
 		Order:       order,
 		ParallaxX:   1,
 		ParallaxY:   1,
+		Opacity:     1,
+		Scale:       1,
 		parallaxSet: true,
+		opacitySet:  true,
+		scaleSet:    true,
 	}
 }
 
@@ -170,18 +196,22 @@ func (l *Layer) sortedItems() []Item {
 }
 
 func (l *Layer) draw(d *core.Drawing, cam *tilemap.Camera) {
-	l.drawWithStats(d, cam, nil)
+	l.drawWithStatsAndTint(d, cam, nil, 0)
 }
 
-func (l *Layer) drawWithStats(d *core.Drawing, cam *tilemap.Camera, stats *sprite.DrawCounter) {
+func (l *Layer) drawWithStatsAndTint(d *core.Drawing, cam *tilemap.Camera, stats *sprite.DrawCounter, sceneTint core.Color) {
 	if l == nil || !l.Visible || len(l.Items) == 0 {
 		return
 	}
-	l.drawWithParallax(d, cam, stats)
+	l.drawWithParallax(d, cam, stats, sceneTint)
 }
 
 func (l *Layer) update(dt time.Duration) {
-	if l == nil || len(l.Items) == 0 {
+	if l == nil {
+		return
+	}
+	l.Step(dt)
+	if len(l.Items) == 0 {
 		return
 	}
 	items := l.sortedItems()
@@ -211,6 +241,12 @@ type Scene struct {
 	Camera *tilemap.Camera
 	// Layers are the scene's layers, drawn in stable ascending Layer.Order.
 	Layers []*Layer
+	// Tint multiplies the sRGB and alpha channels of every layer drawn in the scene.
+	// The zero value and opaque white leave the scene untinted; any other tint with alpha 0 draws nothing.
+	Tint core.Color
+	// CullMask restricts Draw and HitTest to layers matching CullMask (0 includes all layers).
+	// SplitScreen sets CullMask per viewport from SplitViewport.CullMask.
+	CullMask uint32
 	// Stats, when not nil, counts draw submissions and batch-break reasons for every batch, tilemap, and Y-sorted tile drawn by Draw (items with their own Stats keep theirs). Draw adds to Stats and never resets it. Compiled to nothing under -tags release.
 	Stats *sprite.DrawCounter
 
@@ -277,9 +313,15 @@ func (s *Scene) Draw(d *core.Drawing) {
 	if s == nil || d == nil {
 		return
 	}
+	if s.Tint != 0 && s.Tint&0xff == 0 {
+		return
+	}
 	layers := s.sortedLayers()
 	defer clear(s.order)
 	for _, l := range layers {
-		l.drawWithStats(d, s.Camera, s.Stats)
+		if l == nil || !layerVisibleForMask(l.VisibilityLayers, s.CullMask) {
+			continue
+		}
+		l.drawWithStatsAndTint(d, s.Camera, s.Stats, s.Tint)
 	}
 }

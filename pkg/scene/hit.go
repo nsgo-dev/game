@@ -260,7 +260,11 @@ func (s *Scene) walkHits(p core.Point, yield func(HitResult) bool) {
 
 	for li := len(layers) - 1; li >= 0; li-- {
 		l := layers[li]
-		if l == nil || !l.Visible || len(l.Items) == 0 {
+		if l == nil || !l.Visible || len(l.Items) == 0 || !layerVisibleForMask(l.VisibilityLayers, s.CullMask) {
+			continue
+		}
+		scale := l.EffectiveScale()
+		if !isFinite32(scale) || scale == 0 || !isFinite32(l.Rotation) {
 			continue
 		}
 		entries := l.buildDrawEntries(nil, nil, false)
@@ -271,7 +275,9 @@ func (s *Scene) walkHits(p core.Point, yield func(HitResult) bool) {
 		if l.Space == SpaceWorld && s.Camera != nil {
 			pcam := l.parallaxCamera(s.Camera)
 			pt := pcam.ViewToWorld(p)
-			minCol, maxCol, minRow, maxRow, rx, ry := l.repeatRanges(pcam.VisibleBounds())
+			pt = invertLayerRotScale(pt, l.Rotation, scale)
+			cc := l.contentCamera(pcam, scale)
+			minCol, maxCol, minRow, maxRow, rx, ry := l.repeatRanges(cc.VisibleBounds())
 			if !rx && !ry {
 				if !s.walkLayerEntries(l, entries, p, pt, yield) {
 					return
@@ -316,9 +322,25 @@ func (s *Scene) walkHits(p core.Point, yield func(HitResult) bool) {
 			X: p.X - core.Points(l.OffsetX),
 			Y: p.Y - core.Points(l.OffsetY),
 		}
+		pt = invertLayerRotScale(pt, l.Rotation, scale)
 		if !s.walkLayerEntries(l, entries, p, pt, yield) {
 			return
 		}
+	}
+}
+
+func invertLayerRotScale(pt core.Point, rot, scale float32) core.Point {
+	if rot == 0 && scale == 1 {
+		return pt
+	}
+	rx, ry := float64(pt.X), float64(pt.Y)
+	if rot != 0 {
+		sn, cs := math.Sincos(float64(-rot))
+		rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+	}
+	return core.Point{
+		X: core.Points(rx / float64(scale)),
+		Y: core.Points(ry / float64(scale)),
 	}
 }
 

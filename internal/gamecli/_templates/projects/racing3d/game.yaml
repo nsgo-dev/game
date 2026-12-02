@@ -55,6 +55,14 @@ input:
           code: KeyR
         - kind: gamepadButton
           button: north
+    - name: pause
+      bindings:
+        - kind: key
+          key: escape
+        - kind: key
+          key: p
+        - kind: gamepadButton
+          button: start
     - name: confirm
       bindings:
         - kind: key

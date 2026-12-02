@@ -25,6 +25,8 @@ const (
 type Listener2D struct {
 	// Position is where the listener is in the world, usually the 2D camera's center, as tilemap.Camera's X and Y.
 	Position math2d.Vec2
+	// Velocity is the listener's world-space velocity in world units per second, used for Doppler pitch shift when enabled on a Playback2D.
+	Velocity math2d.Vec2
 	// Rotation turns the listener clockwise in the world, in radians, as tilemap.Camera.Rotation turns the camera, so left and right are the view's; an infinite or NaN one counts as 0.
 	Rotation float32
 	// Near is the distance up to which an effect plays at full volume; a negative one or NaN counts as 0.
@@ -35,6 +37,10 @@ type Listener2D struct {
 	Rolloff Rolloff
 	// PanWidth is how far to the side of the listener, across the view, an effect pans fully left or right, panning in proportion closer in; 0, less or NaN takes Far, and with distance attenuation off every effect plays centered. An effect straight above or below the listener plays centered at any distance.
 	PanWidth float32
+	// SpeedOfSound is the speed of sound in world units per second used for Doppler pitch shift; <= 0 or non-finite defaults to DefaultSpeedOfSound (343).
+	SpeedOfSound float32
+	// DopplerScale scales Doppler pitch shift on Play2D sources that opt into Doppler; <= 0 or non-finite defaults to 1.
+	DopplerScale float32
 }
 
 // Pan returns where an effect at pos plays from, -1 for fully left through 0 for centered to 1 for fully right, as audio.Voice.Pan takes it: its offset across the view divided by PanWidth, clamped. A pos with a NaN coordinate plays centered.
@@ -153,7 +159,7 @@ func (l Listener2D) toView(pos math2d.Vec2) (x, y float64) {
 	return dx*cos + dy*sin, -dx*sin + dy*cos
 }
 
-// PlayAt plays the effect at pos in the world as l hears it: panned by l.Pan (adjusted by the mixer's mono and balance settings) and at v's volume times l.Gain, then the group's and the master volume, as Play does, and reports whether it played. It plays nothing where the effect is silent, beyond l's Far, and replaces v's pan. The pan and volume hold for the playback's whole length, as audio's playbacks cannot change their pan once started.
+// PlayAt plays the effect at pos in the world as l hears it: panned by l.Pan (adjusted by the mixer's mono and balance settings) and at v's volume times l.Gain, then the group's and the master volume, as Play does, and reports whether it played. It plays nothing where the effect is silent, beyond l's Far, and replaces v's pan. Use Effect.Play2D with Mixer.SetListener2D for playbacks whose pan, volume, and Doppler pitch follow a moving listener or source.
 func (s *Effect) PlayAt(l Listener2D, pos math2d.Vec2, v audio.Voice) bool {
 	return s.PlayAtWith(l, pos, v, PlayOptions{})
 }
@@ -172,7 +178,7 @@ func (s *Effect) PlayAtWith(l Listener2D, pos math2d.Vec2, v audio.Voice, opts P
 	if math.IsNaN(d) || math.IsInf(d, 0) {
 		d = 0
 	}
-	_, ok := s.playInternal(v, float32(d), nil, opts)
+	_, ok := s.playInternal(v, float32(d), nil, nil, opts)
 	if ok {
 		s.emitCaption(v.Pan)
 		var angle float32
@@ -185,6 +191,481 @@ func (s *Effect) PlayAtWith(l Listener2D, pos math2d.Vec2, v audio.Voice, opts P
 		s.emitCaptionEvent(opts, v.Pan, 0, angle, loudness, true, false, hasAngle)
 	}
 	return ok
+}
+
+// Spatial2DOptions customizes 2D spatialization for a single live Playback2D, such as per-source
+// distance attenuation overrides, Doppler tracking, and a distance low-pass cutoff.
+type Spatial2DOptions struct {
+	// Near overrides Listener2D.Near when > 0 and finite.
+	Near float32
+	// Far overrides Listener2D.Far when > 0 and finite.
+	Far float32
+	// HasRolloff selects Rolloff over Listener2D.Rolloff when true.
+	HasRolloff bool
+	// Rolloff overrides Listener2D.Rolloff when HasRolloff is true.
+	Rolloff Rolloff
+	// Velocity is the source's initial 2D velocity in world units per second (used when Doppler is true).
+	Velocity math2d.Vec2
+	// Doppler enables live Doppler pitch shifting based on relative velocity between source and listener.
+	Doppler bool
+	// DopplerScale overrides Listener2D.DopplerScale when > 0 and finite.
+	DopplerScale float32
+	// FarCutoffHz is the distance low-pass cutoff frequency in hertz reached at Far; <= 0 disables distance filtering.
+	FarCutoffHz float32
+}
+
+// SetListener2D sets the mixer's active 2D listener and refreshes every live Playback2D started
+// through Effect.Play2D or Cue.Play2D: each playback updates its volume, live stereo pan, Doppler
+// pitch rate (when enabled), and distance low-pass cutoff immediately.
+func (m *Mixer) SetListener2D(l Listener2D) {
+	if m == nil {
+		return
+	}
+	m.listener2D = l
+	for s := range m.sounds {
+		if s.prune() == 0 {
+			delete(m.sounds, s)
+			continue
+		}
+		g := m.gain(s.Group)
+		for _, p := range s.live {
+			if p.spatial2D == nil {
+				continue
+			}
+			p.spatial2D.listener = l
+			p.spatial2D.recompute()
+			p.distance = p.spatial2D.dist
+			p.playback.SetVolume(p.effectiveVolume(g))
+			setPlaybackPan(p.playback, m.effectivePan(p.spatial2D.pan))
+			if p.spatial2D.opts.Doppler {
+				p.playback.SetRate(p.spatial2D.effectiveRate())
+			}
+		}
+	}
+	for _, f := range m.fading {
+		if f.spatial2D == nil || ended(m.cx, f.playback) {
+			continue
+		}
+		f.spatial2D.listener = l
+		f.spatial2D.recompute()
+		g := m.gain(f.effect.Group)
+		f.playback.SetVolume(f.effectiveVolume(g))
+		setPlaybackPan(f.playback, m.effectivePan(f.spatial2D.pan))
+		if f.spatial2D.opts.Doppler {
+			f.playback.SetRate(f.spatial2D.effectiveRate())
+		}
+	}
+}
+
+// Listener2D returns the mixer's active 2D listener.
+func (m *Mixer) Listener2D() Listener2D {
+	if m == nil {
+		return Listener2D{}
+	}
+	return m.listener2D
+}
+
+// Playback2D is a live 2D-positioned playback started by Effect.Play2D or Cue.Play2D.
+// Moving the source via SetPosition, updating velocity via SetVelocity, or moving the listener via
+// Mixer.SetListener2D recomputes its spatialization and updates its underlying audio.Playback volume,
+// stereo pan, and (when Doppler is enabled) playback rate live while honoring mixer volumes,
+// ducking, zones, mono/balance, pause, suspend, and background states.
+//
+// All methods on a nil or ended Playback2D are safe no-ops.
+type Playback2D struct {
+	effect      *Effect
+	playback    *audio.Playback
+	entry       *playback
+	fading      *fadingPlayback
+	listener    Listener2D
+	baseVolume  float32
+	baseRate    float32
+	dopplerRate float32
+	pos         math2d.Vec2
+	vel         math2d.Vec2
+	opts        Spatial2DOptions
+	gain        float32
+	pan         float32
+	dist        float32
+	cutoffHz    float32
+}
+
+// Play2D starts a live 2D playback of s at pos as l hears it, returning a Playback2D handle whose
+// position, velocity, volume, stereo pan, and Doppler pitch can update while playing and refresh
+// automatically on Mixer.SetListener2D. Like Effect.PlayAt, it starts nothing where silent or
+// refused, returning an ended Playback2D holding no voice.
+func (s *Effect) Play2D(l Listener2D, pos math2d.Vec2, v audio.Voice) *Playback2D {
+	return s.Play2DOptions(l, pos, v, Spatial2DOptions{}, PlayOptions{})
+}
+
+// Play2DWith behaves like Play2D while applying per-call concurrency, owner, and priority overrides from opts.
+func (s *Effect) Play2DWith(l Listener2D, pos math2d.Vec2, v audio.Voice, opts PlayOptions) *Playback2D {
+	return s.Play2DOptions(l, pos, v, Spatial2DOptions{}, opts)
+}
+
+// Play2DOptions behaves like Play2DWith while also applying per-source 2D spatialization options
+// such as distance attenuation overrides, Doppler tracking, and a distance low-pass cutoff.
+func (s *Effect) Play2DOptions(l Listener2D, pos math2d.Vec2, v audio.Voice, spatial Spatial2DOptions, opts PlayOptions) *Playback2D {
+	if s == nil || s.m == nil || s.sound == nil {
+		return &Playback2D{listener: l, pos: pos, vel: spatial.Velocity, opts: spatial, baseRate: voiceRate(v.Rate), dopplerRate: 1}
+	}
+	baseVol := voiceVolume(v.Volume)
+	if v.Muted {
+		baseVol = 0
+	}
+	pb := &Playback2D{
+		effect:      s,
+		listener:    l,
+		baseVolume:  baseVol,
+		baseRate:    voiceRate(v.Rate),
+		dopplerRate: 1,
+		pos:         pos,
+		vel:         spatial.Velocity,
+		opts:        spatial,
+	}
+	pb.recompute()
+	_, ok := s.playInternal(v, pb.dist, nil, pb, opts)
+	if ok {
+		s.emitCaption(pb.pan)
+		var angle float32
+		var hasAngle bool
+		if vx, vy := l.toView(pos); !math.IsNaN(vx) && !math.IsNaN(vy) && math.Hypot(vx, vy) > 1e-6 {
+			angle = float32(math.Atan2(vy, vx))
+			hasAngle = true
+		}
+		loudness := baseVol * pb.gain * s.m.gain(s.Group)
+		s.emitCaptionEvent(opts, pb.pan, 0, angle, loudness, true, false, hasAngle)
+	}
+	return pb
+}
+
+// Play2D picks the cue's next variant and starts a live 2D playback of its effect at pos as l hears it.
+func (c *Cue) Play2D(l Listener2D, pos math2d.Vec2) (CuePick, *Playback2D) {
+	return c.Play2DOptions(l, pos, Spatial2DOptions{}, PlayOptions{})
+}
+
+// Play2DWith behaves like Cue.Play2D while applying per-call concurrency, owner, and priority overrides from opts.
+func (c *Cue) Play2DWith(l Listener2D, pos math2d.Vec2, opts PlayOptions) (CuePick, *Playback2D) {
+	return c.Play2DOptions(l, pos, Spatial2DOptions{}, opts)
+}
+
+// Play2DOptions behaves like Cue.Play2DWith while also applying per-source 2D spatialization options.
+func (c *Cue) Play2DOptions(l Listener2D, pos math2d.Vec2, spatial Spatial2DOptions, opts PlayOptions) (CuePick, *Playback2D) {
+	if c == nil {
+		return CuePick{Index: -1}, &Playback2D{listener: l, pos: pos, vel: spatial.Velocity, opts: spatial, baseRate: 1, dopplerRate: 1}
+	}
+	pick := c.Pick()
+	if !pick.Valid() || pick.Clip.Effect == nil {
+		return pick, &Playback2D{listener: l, pos: pos, vel: spatial.Velocity, opts: spatial, baseRate: 1, dopplerRate: 1}
+	}
+	vol := float32(pick.Volume)
+	if vol <= 0 {
+		return pick, &Playback2D{listener: l, pos: pos, vel: spatial.Velocity, opts: spatial, baseRate: 1, dopplerRate: 1}
+	}
+	return pick, pick.Clip.Effect.Play2DOptions(l, pos, audio.Voice{Volume: vol, Rate: float32(pick.Pitch)}, spatial, c.mergePlayOptions(pick.Clip.Effect, opts))
+}
+
+func (l Listener2D) effectiveSpan(opts Spatial2DOptions) (near, far float64, rolloff Rolloff, ok bool) {
+	near = float64(l.Near)
+	if on := float64(opts.Near); on > 0 && !math.IsInf(on, 1) {
+		near = on
+	}
+	if !(near > 0) || math.IsInf(near, 1) {
+		near = 0
+	}
+	far = float64(l.Far)
+	if of := float64(opts.Far); of > 0 && !math.IsInf(of, 1) {
+		far = of
+	}
+	if !(far > near) || math.IsInf(far, 1) {
+		return 0, 0, l.Rolloff, false
+	}
+	rolloff = l.Rolloff
+	if opts.HasRolloff {
+		rolloff = opts.Rolloff
+	}
+	return near, far, rolloff, true
+}
+
+func (p *Playback2D) recompute() {
+	l := p.listener
+	near, far, rolloff, attenOn := l.effectiveSpan(p.opts)
+
+	dx := float64(p.pos.X) - float64(l.Position.X)
+	dy := float64(p.pos.Y) - float64(l.Position.Y)
+	d := math.Hypot(dx, dy)
+
+	var gain float64
+	switch {
+	case !attenOn:
+		if math.IsNaN(d) {
+			gain = 0
+		} else {
+			gain = 1
+		}
+	case math.IsNaN(d):
+		gain = 0
+	case d <= near:
+		gain = 1
+	case d >= far:
+		gain = 0
+	default:
+		gain = rolloffGain(d, near, far, rolloff, 0)
+	}
+	p.gain = float32(gain)
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		p.dist = 0
+	} else {
+		p.dist = float32(d)
+	}
+
+	// Pan uses PanWidth, falling back to effective far when PanWidth <= 0.
+	width := float64(l.PanWidth)
+	if !(width > 0) || math.IsInf(width, 1) {
+		if attenOn {
+			width = far
+		} else {
+			width = 0
+		}
+	}
+	if width > 0 {
+		vx, _ := l.toView(p.pos)
+		pan := vx / width
+		if math.IsNaN(pan) {
+			p.pan = 0
+		} else {
+			p.pan = float32(min(max(pan, -1), 1))
+		}
+	} else {
+		p.pan = 0
+	}
+
+	if attenOn {
+		p.cutoffHz = DistanceCutoffHz(float32(d), float32(near), float32(far), p.opts.FarCutoffHz)
+	} else {
+		p.cutoffHz = 0
+	}
+
+	if p.opts.Doppler {
+		scale := effectiveDopplerScale(l.DopplerScale, p.opts.DopplerScale)
+		p.dopplerRate = DopplerFactor2D(l.Position, l.Velocity, p.pos, p.vel, l.SpeedOfSound, scale)
+	} else {
+		p.dopplerRate = 1
+	}
+}
+
+func (p *Playback2D) effectiveRate() float32 {
+	r := p.baseRate
+	if !(r > 0) {
+		r = 1
+	}
+	if p.opts.Doppler {
+		r *= p.dopplerRate
+	}
+	return voiceRate(r)
+}
+
+// Position returns the playback's current 2D world position.
+func (p *Playback2D) Position() math2d.Vec2 {
+	if p == nil {
+		return math2d.Vec2{}
+	}
+	return p.pos
+}
+
+// SetPosition moves the playback to pos, recomputes its 2D spatialization, and updates the
+// underlying audio.Playback volume, pan, and (when Doppler is enabled) rate immediately.
+func (p *Playback2D) SetPosition(pos math2d.Vec2) {
+	if p == nil {
+		return
+	}
+	p.pos = pos
+	p.refresh()
+}
+
+// SetListener updates the 2D listener used by this playback and refreshes its volume, pan, Doppler rate, and cutoff.
+func (p *Playback2D) SetListener(l Listener2D) {
+	if p == nil {
+		return
+	}
+	p.listener = l
+	p.refresh()
+}
+
+// Velocity returns the playback's current 2D world velocity.
+func (p *Playback2D) Velocity() math2d.Vec2 {
+	if p == nil {
+		return math2d.Vec2{}
+	}
+	return p.vel
+}
+
+// SetVelocity updates the playback's 2D world velocity and refreshes its Doppler rate when enabled.
+func (p *Playback2D) SetVelocity(vel math2d.Vec2) {
+	if p == nil {
+		return
+	}
+	p.vel = vel
+	p.refresh()
+}
+
+// Options returns the playback's per-source 2D spatialization options.
+func (p *Playback2D) Options() Spatial2DOptions {
+	if p == nil {
+		return Spatial2DOptions{}
+	}
+	return p.opts
+}
+
+// SetOptions replaces the playback's per-source 2D spatialization options and refreshes immediately.
+func (p *Playback2D) SetOptions(opts Spatial2DOptions) {
+	if p == nil {
+		return
+	}
+	prevDoppler := p.opts.Doppler
+	p.opts = opts
+	p.refresh()
+	if prevDoppler && !opts.Doppler && !p.Ended() {
+		p.playback.SetRate(p.effectiveRate())
+	}
+}
+
+// Doppler reports whether Doppler pitch shifting is enabled on this playback.
+func (p *Playback2D) Doppler() bool {
+	if p == nil {
+		return false
+	}
+	return p.opts.Doppler
+}
+
+// SetDoppler enables or disables Doppler pitch shifting on this playback and refreshes its rate.
+func (p *Playback2D) SetDoppler(enabled bool) {
+	if p == nil {
+		return
+	}
+	prev := p.opts.Doppler
+	p.opts.Doppler = enabled
+	p.refresh()
+	if prev && !enabled && !p.Ended() {
+		p.playback.SetRate(p.effectiveRate())
+	}
+}
+
+// FarCutoffHz returns the configured distance low-pass cutoff at Far (0 when disabled).
+func (p *Playback2D) FarCutoffHz() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.opts.FarCutoffHz
+}
+
+// SetFarCutoffHz sets the distance low-pass cutoff at Far and recomputes CutoffHz.
+func (p *Playback2D) SetFarCutoffHz(hz float32) {
+	if p == nil {
+		return
+	}
+	p.opts.FarCutoffHz = hz
+	p.refresh()
+}
+
+// CutoffHz returns the latest computed distance low-pass cutoff in hertz (0 when bypassed).
+func (p *Playback2D) CutoffHz() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.cutoffHz
+}
+
+// Gain returns the playback's latest computed 2D spatial gain in [0, 1].
+func (p *Playback2D) Gain() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.gain
+}
+
+// Pan returns the playback's latest computed stereo pan in [-1, 1].
+func (p *Playback2D) Pan() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.pan
+}
+
+// Distance returns the playback's latest computed Euclidean distance to the listener.
+func (p *Playback2D) Distance() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.dist
+}
+
+// Rate returns the playback's effective playback rate including any active Doppler pitch shift.
+func (p *Playback2D) Rate() float32 {
+	if p == nil {
+		return 0
+	}
+	return p.effectiveRate()
+}
+
+// SetRate updates the playback's base rate and reapplies Doppler scaling when enabled.
+func (p *Playback2D) SetRate(rate float32) {
+	if p == nil {
+		return
+	}
+	p.baseRate = voiceRate(rate)
+	if p.Ended() {
+		return
+	}
+	p.playback.SetRate(p.effectiveRate())
+}
+
+// Stop stops the playback immediately. Calling Stop on a nil or already-ended Playback2D is a no-op.
+func (p *Playback2D) Stop() {
+	if p.Ended() {
+		return
+	}
+	p.playback.Stop()
+	p.effect.m.onPlaybackEnded()
+}
+
+// Ended reports whether the playback has finished, was stopped, or never started.
+func (p *Playback2D) Ended() bool {
+	if p == nil || p.playback == nil || p.effect == nil || p.effect.m == nil {
+		return true
+	}
+	return ended(p.effect.m.cx, p.playback)
+}
+
+// Playing reports whether the playback is currently active.
+func (p *Playback2D) Playing() bool { return !p.Ended() }
+
+func (p *Playback2D) refresh() {
+	if p == nil || p.effect == nil || p.effect.m == nil {
+		return
+	}
+	p.recompute()
+	if p.entry != nil {
+		p.entry.distance = p.dist
+	}
+	if p.playback == nil || ended(p.effect.m.cx, p.playback) {
+		return
+	}
+	g := p.effect.m.gain(p.effect.Group)
+	var vol float32
+	switch {
+	case p.fading != nil:
+		vol = p.fading.effectiveVolume(g)
+	case p.entry != nil:
+		vol = p.entry.effectiveVolume(g)
+	default:
+		vol = p.baseVolume * p.gain * g
+	}
+	p.playback.SetVolume(vol)
+	setPlaybackPan(p.playback, p.effect.m.effectivePan(p.pan))
+	if p.opts.Doppler {
+		p.playback.SetRate(p.effectiveRate())
+	}
 }
 
 // PlayAt picks the cue's next variant, as Play does, and plays it at pos in the world as l hears it, as Effect.PlayAt does: at the variant's volume times l.Gain, panned by l.Pan, at the variant's pitch. It reports the pick and whether it played; beyond l's Far it plays nothing, though the pick still counts towards the cue's repeat avoidance.

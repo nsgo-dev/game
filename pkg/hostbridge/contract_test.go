@@ -1,0 +1,372 @@
+package hostbridge_test
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/hostbridge"
+	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+// eventLog records the host events a test listener hears and the paused states loop.OnPause enters.
+type eventLog struct {
+	mu     sync.Mutex
+	events []string
+	pauses []bool
+}
+
+func (l *eventLog) heard(event string) {
+	l.mu.Lock()
+	l.events = append(l.events, event)
+	l.mu.Unlock()
+}
+
+func (l *eventLog) paused(paused bool) {
+	l.mu.Lock()
+	l.pauses = append(l.pauses, paused)
+	l.mu.Unlock()
+}
+
+func (l *eventLog) snapshot() (events []string, pauses []bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.events), slices.Clone(l.pauses)
+}
+
+// postLog collects the posts the game sends a fake host.
+type postLog struct {
+	mu       sync.Mutex
+	names    []string
+	payloads []map[string]float64
+}
+
+func (l *postLog) handle(call *core.HostCall) {
+	if !call.IsPost() {
+		call.Resolve(nil)
+		return
+	}
+	payload := map[string]float64{}
+	if data, ok := call.Data.(map[string]any); ok {
+		for name, value := range data {
+			if number, ok := value.(float64); ok {
+				payload[name] = number
+			}
+		}
+	}
+	l.mu.Lock()
+	l.names = append(l.names, call.Name)
+	l.payloads = append(l.payloads, payload)
+	l.mu.Unlock()
+}
+
+func (l *postLog) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.names)
+}
+
+func (l *postLog) snapshot() (names []string, payloads []map[string]float64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.names), slices.Clone(l.payloads)
+}
+
+// listen records the host events the embedding page sends.
+func listen(cx *core.Scope, log *eventLog, names ...string) {
+	for _, name := range names {
+		event := name
+		cx.OnHostEvent(event, func(any) { log.heard(event) })
+	}
+}
+
+func TestHostPauseResumeRestoresGamePause(t *testing.T) {
+	host := core.NewHost()
+	log := &eventLog{}
+	var loop *game.Loop
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop = &game.Loop{OnPause: log.paused}
+		hostbridge.Attach(cx, loop, nil)
+		listen(cx, log, hostbridge.EventPause, hostbridge.EventResume)
+		return core.View{}
+	}, nsgotest.Host(host))
+
+	// A host pause pauses the loop and a host resume unpauses it again.
+	host.Send(hostbridge.EventPause, nil)
+	host.Send(hostbridge.EventResume, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 2
+	})
+	events, pauses := log.snapshot()
+	if !slices.Equal(events, []string{hostbridge.EventPause, hostbridge.EventResume}) {
+		t.Fatalf("events = %v, want pause then resume", events)
+	}
+	if !slices.Equal(pauses, []bool{true, false}) {
+		t.Fatalf("pause states = %v, want true then false", pauses)
+	}
+	var paused bool
+	app.Post(func() { paused = loop.Paused })
+	app.Settle()
+	if paused {
+		t.Fatal("the loop stayed paused after a host resume")
+	}
+
+	// A game that had paused itself stays paused across a host pause and resume.
+	app.Post(func() { loop.SetPaused(true) })
+	app.Settle()
+	if _, pauses := log.snapshot(); len(pauses) != 3 || !pauses[2] {
+		t.Fatalf("pause states = %v, want the game's own pause appended", pauses)
+	}
+	host.Send(hostbridge.EventPause, nil)
+	host.Send(hostbridge.EventResume, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 4
+	})
+	app.Post(func() { paused = loop.Paused })
+	app.Settle()
+	if !paused {
+		t.Fatal("a host resume unpaused a game that had paused itself")
+	}
+}
+
+func TestHostMuteHoldsOneSuspend(t *testing.T) {
+	host := core.NewHost()
+	log := &eventLog{}
+	var mixer *sound.Mixer
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		mixer = sound.NewMixer(cx, "hostbridge.test")
+		hostbridge.Attach(cx, nil, mixer)
+		listen(cx, log, hostbridge.EventMute, hostbridge.EventUnmute)
+		return core.View{}
+	}, nsgotest.Host(host))
+
+	// Two mute events hold one suspension, so one unmute releases it.
+	host.Send(hostbridge.EventMute, nil)
+	host.Send(hostbridge.EventMute, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 2
+	})
+	var suspended bool
+	app.Post(func() { suspended = mixer.Suspended() })
+	app.Settle()
+	if !suspended {
+		t.Fatal("the mixer did not suspend after a host mute")
+	}
+	host.Send(hostbridge.EventUnmute, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 3
+	})
+	app.Post(func() { suspended = mixer.Suspended() })
+	app.Settle()
+	if suspended {
+		t.Fatal("one unmute released more than one host mute")
+	}
+
+	// Another unmute has nothing left to release.
+	host.Send(hostbridge.EventUnmute, nil)
+	app.WaitUntil(time.Second, func() bool {
+		events, _ := log.snapshot()
+		return len(events) == 4
+	})
+	app.Post(func() { suspended = mixer.Suspended() })
+	app.Settle()
+	if suspended {
+		t.Fatal("the mixer suspended without a mute")
+	}
+}
+
+func TestPostsArriveInOrder(t *testing.T) {
+	host := core.NewHost()
+	posts := &postLog{}
+	host.HandleDefault(posts.handle)
+	var (
+		bridge *hostbridge.Bridge
+		group  *assets.Group
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		manager := assets.NewManager(cx, assets.WithReadAsset(func(context.Context, string) ([]byte, error) {
+			return []byte("level"), nil
+		}))
+		group = manager.Group("first").AddBytes("level", "asset:first.level")
+		bridge = hostbridge.Attach(cx, &game.Loop{}, sound.NewMixer(cx, "hostbridge.test"))
+		bridge.WatchGroup(group)
+		return core.View{}
+	}, nsgotest.Host(host))
+
+	// The watcher posts the group's first counts, then its last counts and loaded.
+	app.WaitUntil(time.Second, func() bool { return posts.count() >= 1 })
+	app.Post(func() { group.Load(nil) })
+	app.WaitUntil(time.Second, func() bool {
+		names, _ := posts.snapshot()
+		return len(names) > 0 && names[len(names)-1] == hostbridge.EventLoaded
+	})
+
+	// Gameplay events posted after loading keep their order behind it.
+	app.Post(func() {
+		bridge.GameplayStarted()
+		bridge.GameplayStopped()
+	})
+	app.Settle()
+	names, payloads := posts.snapshot()
+	want := []string{
+		hostbridge.EventLoadingProgress,
+		hostbridge.EventLoadingProgress,
+		hostbridge.EventLoaded,
+		hostbridge.EventGameplayStart,
+		hostbridge.EventGameplayStop,
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("posts = %v, want %v", names, want)
+	}
+	if payloads[0]["loaded"] != 0 || payloads[0]["total"] != 1 {
+		t.Fatalf("first loadingProgress = %v, want loaded 0 of 1", payloads[0])
+	}
+	if payloads[1]["loaded"] != 1 || payloads[1]["total"] != 1 {
+		t.Fatalf("last loadingProgress = %v, want loaded 1 of 1", payloads[1])
+	}
+}
+
+func TestBridgeWithoutHostIsInert(t *testing.T) {
+	log := &eventLog{}
+	var (
+		loop   *game.Loop
+		group  *assets.Group
+		bridge *hostbridge.Bridge
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop = &game.Loop{OnPause: log.paused}
+		bridge = hostbridge.Attach(cx, loop, nil)
+		manager := assets.NewManager(cx, assets.WithReadAsset(func(context.Context, string) ([]byte, error) {
+			return []byte("level"), nil
+		}))
+		group = manager.Group("first").AddBytes("level", "asset:first.level")
+		bridge.WatchGroup(group)
+		return core.View{}
+	})
+	// Without a host the bridge still runs, but nothing it sends or listens for has an effect.
+	loaded := false
+	var loadErr error
+	app.Post(func() {
+		group.Load(func(err error) {
+			loadErr = err
+			loaded = true
+		})
+	})
+	app.WaitUntil(2*time.Second, func() bool { return loaded })
+	if loadErr != nil {
+		t.Fatalf("the asset group failed to load: %v", loadErr)
+	}
+	app.Post(func() {
+		bridge.GameplayStarted()
+		bridge.GameplayStopped()
+	})
+	app.Settle()
+	if events, _ := log.snapshot(); len(events) != 0 {
+		t.Fatalf("events = %v without a host", events)
+	}
+	var paused bool
+	app.Post(func() { paused = loop.Paused })
+	app.Settle()
+	if paused {
+		t.Fatal("the loop paused without a host event")
+	}
+}
+
+func TestBridgeComposableHoldsAndEventObserver(t *testing.T) {
+	host := core.NewHost()
+	var (
+		loop   *game.Loop
+		mixer  *sound.Mixer
+		bridge *hostbridge.Bridge
+		heard  []string
+		mu     sync.Mutex
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		loop = &game.Loop{}
+		mixer = sound.NewMixer(cx, "hostbridge.holds")
+		bridge = hostbridge.Attach(cx, loop, mixer)
+		return core.View{}
+	}, nsgotest.Host(host))
+
+	var (
+		unsub  func()
+		p1, p2 func()
+		m1, m2 func()
+	)
+	app.Post(func() {
+		unsub = bridge.OnEvent(func(ev string) {
+			mu.Lock()
+			heard = append(heard, ev)
+			mu.Unlock()
+		})
+		// Overlapping pause holds keep the loop paused until all holds release.
+		p1 = bridge.HoldPause()
+		p2 = bridge.HoldPause()
+		m1 = bridge.SuspendAudio()
+		m2 = bridge.SuspendAudio()
+	})
+	app.Settle()
+
+	var paused, suspended bool
+	app.Post(func() {
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if !paused || !suspended {
+		t.Fatalf("after holds: paused=%v suspended=%v, want true/true", paused, suspended)
+	}
+
+	// Releasing only one hold (and calling it twice) leaves the other active.
+	app.Post(func() {
+		p1()
+		p1()
+		m1()
+		m1()
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if !paused || !suspended {
+		t.Fatalf("after releasing first hold: paused=%v suspended=%v, want true/true", paused, suspended)
+	}
+
+	// Releasing the second hold restores both.
+	app.Post(func() {
+		p2()
+		m2()
+		paused = loop.Paused
+		suspended = mixer.Suspended()
+	})
+	app.Settle()
+	if paused || suspended {
+		t.Fatalf("after releasing all holds: paused=%v suspended=%v, want false/false", paused, suspended)
+	}
+
+	// Event observer receives Loaded/GameplayStarted/GameplayStopped in order until unsubscribed.
+	app.Post(func() {
+		bridge.Loaded()
+		bridge.GameplayStarted()
+		bridge.GameplayStopped()
+		unsub()
+		bridge.GameplayStarted()
+	})
+	app.Settle()
+	mu.Lock()
+	got := slices.Clone(heard)
+	mu.Unlock()
+	want := []string{hostbridge.EventLoaded, hostbridge.EventGameplayStart, hostbridge.EventGameplayStop}
+	if !slices.Equal(got, want) {
+		t.Fatalf("observed events = %v, want %v", got, want)
+	}
+}

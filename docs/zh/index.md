@@ -63,6 +63,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `ai` | `github.com/nsgo-dev/game/pkg/ai` | [ai](ai.md) | 转向行为、ORCA 避障、行为树、效用 AI、GOAP、战术查询与感知 |
 | `ai/perception3d` | `github.com/nsgo-dev/game/pkg/ai/perception3d` | [ai](ai.md#3d) | 面向 3D 智能体的 `ai` 感知，基于 `math3d.Vec3`，用 `physics3d` 判定视线 |
 | `ai/cover3d` | `github.com/nsgo-dev/game/pkg/ai/cover3d` | [ai](ai.md#掩体点与自动生成) | 由 `physics3d` 世界的碰撞体在 XZ 平面上生成的 `ai` 掩体点 |
+| `ai/smart3d` | `github.com/nsgo-dev/game/pkg/ai/smart3d` | [ai](ai.md#智能对象smart-objects) | 基于 `math3d.Vec3` 与 `math3d.Quat` 的 3D 智能对象槽位注册表 |
 | `pathfind` | `github.com/nsgo-dev/game/pkg/pathfind` | [pathfind](pathfind.md) | 网格 `AStar`、HPA*、JPS、图与航点搜索、带 `NavAgent` 的 2D `NavMesh`、分块网格与限额寻路队列 |
 | `pathfind/navbake` | `github.com/nsgo-dev/game/pkg/pathfind/navbake` | [navbake](navbake.md) | 按代理半径从凹障碍物或 tilemap 的实心格烘焙 `pathfind.NavMesh` 多边形，保存为带版本的 YAML，并提供调试叠加绘制 |
 | `rts` | `github.com/nsgo-dev/game/pkg/rts` | [rts](rts.md) | 流场、带分离的大规模单位群 `Crowd`、YAML 阵型、框选/点选与编队 |
@@ -112,12 +113,13 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `records` | `github.com/nsgo-dev/game/pkg/online/records` | [records](records.md) | 按所有者、集合和键存储的服务器权威 JSON 记录：乐观版本、读取权限与全有或全无的事务 |
 | `social` | `github.com/nsgo-dev/game/pkg/online/social` | [social](social.md) | 服务器端社交核心：好友与屏蔽关系、带角色的群组、可交接队长的队伍，以及带审核与保留期限的聊天频道 |
 | `realtime` | `github.com/nsgo-dev/game/pkg/online/realtime` | [social](social.md#实时通知) | 发给账号的通知：在线订阅者实时收到，持久通知在离线期间保留为历史 |
-| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [netplay](netplay.md) | 局域网游戏广告：校验玩家人数，并为发现协议生成确定性的 TXT 元数据 |
+| `lan` | `github.com/nsgo-dev/game/pkg/online/lan` | [lan](lan.md) | 基于 DNS-SD 的局域网游戏发布与发现（`Advertise`、`Browse`、TXT 实时刷新）、校验后的 `Game` 元数据与 Web 端 `ErrDiscoveryUnavailable` |
 | `portmap` | `github.com/nsgo-dev/game/pkg/online/portmap` | [portmap](portmap.md) | 玩家自建服务器的网关端口映射契约，按目标接入 UPnP、NAT-PMP 或 PCP 提供方 |
-| `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人按年龄段的游戏时段与消费上限，使用服务器时钟和节假日历 |
+| `antiaddiction` | `github.com/nsgo-dev/game/pkg/online/antiaddiction` | [在中国大陆发布](shipping-china.md) | 中国大陆未成年人游戏时段、带版本的 YAML 节假日/调休日历、18 位身份证校验、游客试玩策略、按分消费上限与并发安全的 `SpendTracker`（另含纯标准库 NPPA 实名认证与批量上下线上报客户端 `antiaddiction/nppa`） |
 | `inventory` | `github.com/nsgo-dev/game/pkg/inventory` | [inventory](inventory.md) | YAML 道具定义、可堆叠的格子容器、带类型的装备槽与存档快照 |
 | `ability` | `github.com/nsgo-dev/game/pkg/ability` | [ability](ability.md) | YAML 技能集与逐步推进的 `Caster`：由输入动作触发的消耗、冷却、充能、施法与引导时间以及条件 |
 | `cues` | `github.com/nsgo-dev/game/pkg/cues` | [cues](cues.md) | 将玩法标签映射到粒子、声音、镜头震动、精灵闪烁与动画的 YAML 提示文件，以及在回滚后忽略重放的单次提示、协调持续提示的客户端 `Player` |
+| `cues/cuefx` | `github.com/nsgo-dev/game/pkg/cues/cuefx` | [cues](cues.md#客户端提示运行器cuefx) | 客户端提示表现运行器：订阅 `ability.Caster` 与 `stats.Sheet`、粒子发射器对象池、循环音效管理、镜头震动与精灵闪烁 |
 | `quest` | `github.com/nsgo-dev/game/pkg/quest` | [quest](quest.md) | YAML 任务书：收集/到达/击败/对话目标、前置任务与奖励，由总线事件推进并以快照存档 |
 | `loot` | `github.com/nsgo-dev/game/pkg/loot` | [loot](loot.md) | YAML 编写的可嵌套加权掉落表，支持保底掉落与基于种子随机流的硬/软保底计数 |
 | `rpgdata` | `github.com/nsgo-dev/game/pkg/rpgdata` | [rpgdata](rpgdata.md) | YAML 编写的 RPG 数据库：带等级曲线和习得技能的职业、角色、技能、敌人和敌群，加载时检查引用，并提供线性经验升级 |

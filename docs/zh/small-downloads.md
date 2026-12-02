@@ -61,8 +61,8 @@ mobile:
     - hd_cutscenes/
 ```
 
-- **将可选章节、扩展内容或大型资源包做成 DLC**，不要把所有关卡都塞进首次下载。使用 `go tool game dlc build` 构建确定性的签名 ZIP 资源包，上传前用 `go tool game dlc verify` 校验哈希与 Ed25519 签名，在运行时通过 `assets.NewDLCManager`（`FetchGroup`）按需拉取；见[可下载资源包（DLC）](assets.md#可下载资源包dlc)。
-- **按需流式加载单个远程资源**：使用 `assets.WithRemote` 与内容寻址清单，配合 `DirRemoteCache`（带 LRU 配额淘汰）或在 Web 上使用 `MemoryRemoteCache`；见[远程资源](assets.md#远程资源)。
+- **将可选章节、扩展内容或大型资源包做成 DLC**，不要把所有关卡都塞进首次下载。使用 `go tool game dlc build` 构建确定性的签名 ZIP 资源包，上传前用 `go tool game dlc verify` 校验哈希与 Ed25519 签名，在运行时通过 `pkg/assets/remote` 的 `remote.NewDLCManager`（`FetchGroup`）按需拉取；见[可下载资源包（DLC）](assets.md#可下载资源包dlc)。
+- **按需流式加载单个远程资源**：使用 `pkg/assets/remote` 的 `remote.With` 与内容寻址清单，配合 `remote.DirCache`（带 LRU 配额淘汰）或在 Web 上使用 `remote.MemoryCache`；见[远程资源](assets.md#远程资源)。
 
 ## Web 分发：压缩、`web.offline` 与下载进度条
 

@@ -7,9 +7,11 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/physics3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -17,6 +19,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 // AttachmentKey is the scene3d.Node attachment under which Build stores the *Drawable of each node that draws geometry, so code that holds a node, such as an editor's picking, can find what it draws with scene3d.AttachmentAs.
@@ -52,15 +55,23 @@ type Material struct {
 	DoubleSided bool
 }
 
-// Texture is a decoded image a Material samples. Build returns one *Texture per image and sampler, which every material that uses them shares, so a renderer uploads each once.
+// KTX2Data holds the encoded bytes of a KTX2 container shared across materials that sample it.
+type KTX2Data struct {
+	// Bytes are the encoded KTX2 file bytes passed to render3d.LoadKTX2.
+	Bytes []byte
+}
+
+// Texture is an image or KTX2 container a Material samples. Build returns one *Texture per image and sampler, which every material that uses them shares, so a renderer uploads each once.
 type Texture struct {
 	// Name says where the image came from, such as "models/crate.glb image 0" or "textures/stone.png", for debug labels.
 	Name string
-	// Image is the decoded image: sRGB color for a base color or emissive texture, linear data for a metallic-roughness, normal or occlusion texture.
+	// Image is the decoded PNG or JPEG image: sRGB color for a base color or emissive texture, linear data for a metallic-roughness, normal or occlusion texture. Nil when KTX2 is set.
 	Image image.Image
-	// Sampler is how the image is filtered and wrapped: the glTF texture's sampler, or linear filtering with repeat wrapping for a material file's texture.
+	// KTX2 holds the encoded KTX2 container when the texture comes from a .ktx2 material texture or a glTF KHR_texture_basisu image, for render3d.LoadKTX2 at upload. Nil for PNG and JPEG textures.
+	KTX2 *KTX2Data
+	// Sampler is how the image is filtered and wrapped: the glTF texture's sampler, or the material file's sampler (with a KTX2 file's game.filter applied when present).
 	Sampler render3d.SamplerOptions
-	// Mipmaps reports whether the sampler filters between mip levels, so the image needs a mip chain.
+	// Mipmaps reports whether the texture carries or needs a mip chain.
 	Mipmaps bool
 
 	// key is the canonical texture cache key set by Build/BuildObject/BuildPrefab
@@ -78,6 +89,8 @@ type Part struct {
 	Material Material
 	// MaterialID identifies Material among the materials of one Built, from 0 up, shared by the parts that use the same glTF material or material file.
 	MaterialID uint32
+	// Lightmap optionally binds this part to a baked lightmap from the scene's .lightmaps.yaml sidecar or a glTF MOZ_lightmap/EXT_lightmap/extras.lightmap material extension.
+	Lightmap *PartLightmap
 	// LODs are the detail levels for this part, ordered from finest (index 0, matching Mesh and MeshID) to coarsest. Empty when the part has only one detail level.
 	LODs []PartLOD
 
@@ -122,6 +135,8 @@ type Built struct {
 	ReflectionProbes []*ReflectionProbe
 	// LightProbeGrids are the scene's 3D light probe grid objects in depth-first document order, linked to their scene3d nodes and any loaded baked SH irradiance grids.
 	LightProbeGrids []*LightProbeGrid
+	// LightmapSidecar holds the parsed *.lightmaps.yaml sidecar loaded for the scene, or nil when none was loaded.
+	LightmapSidecar *render3d.LightmapSidecarDoc
 	// Environment holds the resolved sky, ambient/IBL lighting, fog, tone mapping and exposure from SceneDoc.Environment.
 	Environment Environment
 	// Meshes and Materials count the distinct MeshID and MaterialID values the parts use.
@@ -140,6 +155,11 @@ type Built struct {
 //
 // Build returns an error and leaves parent unchanged when doc is invalid or still instances or inherits other scene files (pass it through sceneformat.Resolve first), when parent is nil, or when a model, node, mesh, grid map, material or image cannot be loaded or found.
 func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver) (*Built, error) {
+	return BuildWith(doc, parent, models, BuildOptions{})
+}
+
+// BuildWith is [Build] with additional options such as a scene path or explicit lightmap sidecar path for loading baked *.lightmaps.yaml lightmaps.
+func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver, opts BuildOptions) (*Built, error) {
 	if parent == nil {
 		return nil, scene3d.ErrNilNode
 	}
@@ -168,6 +188,9 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 			return nil, objErr
 		}
 	}
+	if err := b.applyLightmapSidecar(doc, opts); err != nil {
+		return nil, err
+	}
 	// Move the finished layer nodes under parent last, so a failure above leaves parent untouched.
 	layers := staging.Children()
 	for i, ln := range layers {
@@ -179,7 +202,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 		}
 	}
 	b.finalizeCSGColliders()
-	b.built.Meshes, b.built.Materials = len(b.meshIDs), len(b.matIDs)
+	b.built.Meshes, b.built.Materials = int(b.nextMeshID), len(b.matIDs)
 	return b.built, nil
 }
 
@@ -384,6 +407,14 @@ func makeGLTFMaterialKey(modelPath string, doc *gltf.Document, matIdx int) mater
 	return materialKey{doc: doc, index: matIdx, valid: true}
 }
 
+// fileTexKey identifies a material file texture loaded with one sampler setup.
+type fileTexKey struct {
+	path           string
+	sampler        render3d.SamplerOptions
+	mipmaps        bool
+	explicitFilter bool
+}
+
 // builder holds what one Build has loaded so far.
 type builder struct {
 	built         *Built
@@ -394,11 +425,13 @@ type builder struct {
 	sidecars      map[string]*importsettings.File
 	sidecarLoaded map[string]bool
 	meshIDs       map[meshKey]uint32
+	nextMeshID    uint32
 	matIDs        map[materialKey]uint32
 	gltfMats      map[materialKey]Material
 	fileMats      map[string]Material
 	textures      map[textureKey]*Texture
-	fileTexts     map[string]*Texture
+	fileTexts     map[fileTexKey]*Texture
+	gltfLightmaps map[gltfLightmapKey]*LightmapTexture
 	// shapes caches the geometry of each primitive shape.
 	shapes map[string]render3d.Mesh
 	// path3Ds maps object ID -> ObjectDoc for Path3D objects in the scene.
@@ -487,8 +520,16 @@ func (b *builder) meshID(k meshKey) uint32 {
 	if id, ok := b.meshIDs[k]; ok {
 		return id
 	}
-	id := uint32(len(b.meshIDs))
+	id := b.nextMeshID
+	b.nextMeshID++
 	b.meshIDs[k] = id
+	return id
+}
+
+// allocUniqueMeshID allocates a fresh MeshID for a part whose geometry was customized (such as per-object UV2 from a lightmap sidecar).
+func (b *builder) allocUniqueMeshID() uint32 {
+	id := b.nextMeshID
+	b.nextMeshID++
 	return id
 }
 
@@ -897,6 +938,10 @@ func (g *gltfObject) meshParts(mi int, weights []float32) ([]Part, error) {
 		if err != nil {
 			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
 		}
+		plm, lmRef, err := g.gltfPartLightmap(prim.Material)
+		if err != nil {
+			return nil, fmt.Errorf("mesh %d (%q) primitive %d: %w", mi, gm.Name, pi, err)
+		}
 		// The base color texture may read another UV set or transform it; a material file's texture reads TEXCOORD_0.
 		var uvRef *gltf.TextureRef
 		uvFrom := -1
@@ -929,8 +974,8 @@ func anyNonZero(weights []float32) bool {
 	return false
 }
 
-// primitiveMesh converts a glTF triangle primitive into a triangle list, with UVs from uvRef's UV set and transform when it is not nil, and morph weights applied.
-func (g *gltfObject) primitiveMesh(prim *gltf.Primitive, uvRef *gltf.TextureRef, weights []float32) (render3d.Mesh, error) {
+// primitiveMesh converts a glTF triangle primitive into a triangle list, with UVs from uvRef's UV set and transform when it is not nil, UV2s from lmRef (or TEXCOORD_1 when present), and morph weights applied.
+func (g *gltfObject) primitiveMesh(prim *gltf.Primitive, uvRef *gltf.TextureRef, lmRef *gltf.LightmapRef, weights []float32) (render3d.Mesh, error) {
 	m := render3d.Mesh{Positions: prim.Positions, Normals: prim.Normals, UVs: prim.TexCoords0}
 	if len(prim.Targets) > 0 && anyNonZero(weights) {
 		m.Positions = gltf.EvaluateMorphPositions(*prim, weights, nil)
@@ -944,6 +989,15 @@ func (g *gltfObject) primitiveMesh(prim *gltf.Primitive, uvRef *gltf.TextureRef,
 			return render3d.Mesh{}, err
 		}
 		m.UVs = uvs
+	}
+	if lmRef != nil {
+		uv2, _, err := g.doc.LightmapTexCoords(*prim, lmRef)
+		if err != nil {
+			return render3d.Mesh{}, err
+		}
+		m.UV2s = uv2
+	} else if len(prim.TexCoords1) == len(m.Positions) && len(prim.TexCoords1) > 0 {
+		m.UV2s = prim.TexCoords1
 	}
 	indices, err := triangleList(prim.Mode, prim.Indices, len(m.Positions))
 	if err != nil {
@@ -1003,6 +1057,9 @@ func flatShaded(m render3d.Mesh) render3d.Mesh {
 	if len(m.UVs) == len(m.Positions) {
 		out.UVs = make([]math3d.Vec2, len(idx))
 	}
+	if len(m.UV2s) == len(m.Positions) {
+		out.UV2s = make([]math3d.Vec2, len(idx))
+	}
 	for t := 0; t+2 < len(idx); t += 3 {
 		var p [3]math3d.Vec3
 		for k := range 3 {
@@ -1014,6 +1071,9 @@ func flatShaded(m render3d.Mesh) render3d.Mesh {
 			out.Positions[t+k] = p[k]
 			if out.UVs != nil {
 				out.UVs[t+k] = m.UVs[v]
+			}
+			if out.UV2s != nil {
+				out.UV2s[t+k] = m.UV2s[v]
 			}
 		}
 		n := p[1].Sub(p[0]).Cross(p[2].Sub(p[0]))
@@ -1115,7 +1175,21 @@ func decodeGLTFTexture(doc *gltf.Document, t *gltf.Texture, key textureKey) (*Te
 	return &Texture{Name: name, Image: img, Sampler: opts, Mipmaps: mips, key: key}, nil
 }
 
-// gltfTexture returns the decoded image and sampler of the model's texture ti, or nil for a texture without an image.
+func isGLTFImageKTX2(img gltf.Image) bool {
+	if strings.EqualFold(img.MimeType, "image/ktx2") {
+		return true
+	}
+	uri := strings.ToLower(img.URI)
+	if strings.HasPrefix(uri, "data:image/ktx2;") || strings.HasPrefix(uri, "data:image/ktx2,") {
+		return true
+	}
+	if q := strings.IndexByte(uri, '?'); q >= 0 {
+		uri = uri[:q]
+	}
+	return strings.HasSuffix(uri, ".ktx2")
+}
+
+// gltfTexture returns the decoded image or KTX2 container and sampler of the model's texture ti, or nil for a texture without an image.
 func (g *gltfObject) gltfTexture(ti int) (*Texture, error) {
 	if g.assets != nil {
 		return g.assets.gltfTexture(g.modelPath, g.doc, ti)
@@ -1124,7 +1198,8 @@ func (g *gltfObject) gltfTexture(ti int) (*Texture, error) {
 		return nil, fmt.Errorf("texture %d is out of range", ti)
 	}
 	t := &g.doc.Textures[ti]
-	if t.Source < 0 {
+	imgIdx := t.ImageIndex()
+	if imgIdx < 0 {
 		return nil, nil
 	}
 	key := makeGLTFTextureKey(g.modelPath, g.doc, t.Source, t.Sampler)
@@ -1182,7 +1257,38 @@ func MaterialFromFile(rm *resource.Material) Material {
 	return m
 }
 
-// materialFromFile converts the material file rm, loading its texture through the ModelResolver's ImageResolver.
+func materialSampler(rm *resource.Material) (opts render3d.SamplerOptions, mips, explicitFilter bool) {
+	opts = render3d.SamplerLinearRepeat()
+	mips = true
+	if rm.Repeat != nil && !*rm.Repeat {
+		opts.AddressU = gpu.AddressClampToEdge
+		opts.AddressV = gpu.AddressClampToEdge
+	}
+	switch rm.Filter {
+	case "nearest":
+		opts.MinFilter, opts.MagFilter, opts.MipmapFilter = gpu.FilterNearest, gpu.FilterNearest, gpu.FilterNearest
+		opts.MaxAnisotropy = 0
+		mips = false
+		explicitFilter = true
+	case "linear":
+		opts.MinFilter, opts.MagFilter = gpu.FilterLinear, gpu.FilterLinear
+		opts.MipmapFilter = gpu.FilterNearest
+		mips = false
+		explicitFilter = true
+	case "nearestMipmap":
+		opts.MinFilter, opts.MagFilter, opts.MipmapFilter = gpu.FilterNearest, gpu.FilterNearest, gpu.FilterNearest
+		opts.MaxAnisotropy = 0
+		mips = true
+		explicitFilter = true
+	case "linearMipmap":
+		opts.MinFilter, opts.MagFilter, opts.MipmapFilter = gpu.FilterLinear, gpu.FilterLinear, gpu.FilterLinear
+		mips = true
+		explicitFilter = true
+	}
+	return opts, mips, explicitFilter
+}
+
+// materialFromFile converts the material file rm, loading its textures through the ModelResolver's ImageResolver or KTX2Resolver.
 func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 	if rm == nil {
 		return Material{}, errors.New("the MaterialResolver returned no material")
@@ -1201,21 +1307,101 @@ func (b *builder) materialFromFile(rm *resource.Material) (Material, error) {
 	}
 	if tex, ok := b.fileTexts[rm.Texture]; ok {
 		m.BaseColorTexture = tex
-		return m, nil
 	}
-	ir, ok := b.models.(ImageResolver)
-	if !ok {
-		return Material{}, fmt.Errorf("texture %q requires a ModelResolver that is also an ImageResolver", rm.Texture)
+	if rm.NormalMap != nil {
+		tex, err := b.fileTexture(rm.NormalMap.Texture, opts, mips, explicitFilter)
+		if err != nil {
+			return Material{}, fmt.Errorf("normalMap %q: %w", rm.NormalMap.Texture, err)
+		}
+		m.NormalTexture = tex
+		m.NormalScale = 1
+		if rm.NormalMap.Scale != nil {
+			m.NormalScale = *rm.NormalMap.Scale
+		}
 	}
-	img, err := ir.Image(rm.Texture)
-	if err != nil {
-		return Material{}, fmt.Errorf("texture %q: %w", rm.Texture, err)
+	if rm.ORMMap != "" {
+		tex, err := b.fileTexture(rm.ORMMap, opts, mips, explicitFilter)
+		if err != nil {
+			return Material{}, fmt.Errorf("ormMap %q: %w", rm.ORMMap, err)
+		}
+		m.MetallicRoughnessTexture = tex
+		m.OcclusionTexture = tex
+		m.OcclusionStrength = 1
+	}
+	if rm.EmissiveMap != nil {
+		tex, err := b.fileTexture(rm.EmissiveMap.Texture, opts, mips, explicitFilter)
+		if err != nil {
+			return Material{}, fmt.Errorf("emissiveMap %q: %w", rm.EmissiveMap.Texture, err)
+		}
+		m.EmissiveTexture = tex
+		if rm.EmissiveMap.Strength != nil {
+			if m.Emissive == (math3d.Vec3{}) {
+				m.Emissive = math3d.Vec3{X: 1, Y: 1, Z: 1}
+			}
+			m.Emissive = m.Emissive.Scale(*rm.EmissiveMap.Strength)
+		}
 	}
 	opts := render3d.SamplerLinearRepeat()
 	tex := &Texture{Name: rm.Texture, Image: img, Sampler: opts, Mipmaps: true, key: textureKey{file: rm.Texture, valid: true}}
 	b.fileTexts[rm.Texture] = tex
 	m.BaseColorTexture = tex
 	return m, nil
+}
+
+func (b *builder) fileTexture(texPath string, baseOpts render3d.SamplerOptions, baseMips, explicitFilter bool) (*Texture, error) {
+	key := fileTexKey{path: texPath, sampler: baseOpts, mipmaps: baseMips, explicitFilter: explicitFilter}
+	if tex, ok := b.fileTexts[key]; ok {
+		return tex, nil
+	}
+	var (
+		img image.Image
+		raw []byte
+		err error
+	)
+	if tr, ok := b.models.(textureDataResolver); ok {
+		img, raw, err = tr.loadTextureData(texPath)
+		if err != nil {
+			return nil, err
+		}
+	} else if strings.HasSuffix(strings.ToLower(texPath), ".ktx2") {
+		kr, ok := b.models.(KTX2Resolver)
+		if !ok {
+			return nil, fmt.Errorf("requires a ModelResolver that is also a KTX2Resolver")
+		}
+		raw, err = kr.KTX2(texPath)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		ir, ok := b.models.(ImageResolver)
+		if !ok {
+			return nil, fmt.Errorf("requires a ModelResolver that is also an ImageResolver")
+		}
+		img, err = ir.Image(texPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var tex *Texture
+	if len(raw) > 0 {
+		h, _, err := ktx2.DecodeHeader(raw)
+		if err != nil {
+			return nil, err
+		}
+		samp := baseOpts
+		if !explicitFilter {
+			if samp, err = render3d.KTX2Sampler(raw, samp); err != nil {
+				return nil, err
+			}
+		} else if _, err := render3d.KTX2Sampler(raw, samp); err != nil {
+			return nil, err
+		}
+		tex = &Texture{Name: texPath, KTX2: &KTX2Data{Bytes: raw}, Sampler: samp, Mipmaps: h.LevelCount > 1}
+	} else {
+		tex = &Texture{Name: texPath, Image: img, Sampler: baseOpts, Mipmaps: baseMips}
+	}
+	b.fileTexts[key] = tex
+	return tex, nil
 }
 
 // srgbToLinear converts one sRGB channel from 0 to 1 into linear light.

@@ -3,6 +3,7 @@ go 1.27.4
 use (
 	.
 	./examples/caverun
+	./examples/crowdroom
 	./examples/cryptquest
 	./examples/dedicatedserver
 	./examples/fieldmedic
@@ -12,6 +13,7 @@ use (
 	./examples/netarena
 	./examples/observatory
 	./examples/slidegem
+	./examples/squadhost
 	./examples/starburst
 	./examples/tutorial
 	./template

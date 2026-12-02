@@ -12,7 +12,7 @@ import (
 
 ## 布局容器、控件与 `Root`
 
-用布局容器（`Panel`、`VBox`、`HBox`）和控件（`Label`、`Button`、`Toggle`、`Slider`、`List`、`ProgressBar`、`ImageProgress`、`Spacer`）组装控件树，再用 `Root` 包装：
+用布局容器（`Panel`、`VBox`、`HBox`）和控件（`Label`、`Button`、`Toggle`、`Slider`、`List`、`ScrollList`、`ProgressBar`、`ImageProgress`、`Spacer`）组装控件树，再用 `Root` 包装：
 
 ```go
 theme := gameui.DefaultTheme()
@@ -40,7 +40,7 @@ uiRoot := gameui.NewRoot(menu)
 uiRoot.Theme = &theme
 ```
 
-在 `Canvas.Draw` 中调用 `uiRoot.Draw(d, bounds)`（内部自动执行 `Layout` 并包裹在 `Save`/`Restore` 中，不会污染调用方的画布状态）。指针与键盘事件通过 `OnPointerMove`、`OnPointerDown`、`OnPointerUp`、`OnPress` 和 `OnKeyDown` 派发。
+在 `Canvas.Draw` 中调用 `uiRoot.Draw(d, bounds)`（内部自动执行 `Layout` 并包裹在 `Save`/`Restore` 中，不会污染调用方的画布状态）。指针、滚轮与键盘事件通过 `OnPointerMove`、`OnPointerDown`、`OnPointerUp`、`OnPress`、`OnWheel` 和 `OnKeyDown` 派发，并每帧调用 `uiRoot.Update(dt)` 以驱动触控长按和 `ScrollList` 的惯性/边缘回弹。
 
 可通过 `Theme`、`NineSlice` 九宫格边框（`NineSlice.FrameDrawer()`、`NineSliceStateFrame`，支持通过 `TileCenter: true` 将中心区域按原始尺寸平铺而非拉伸）以及自定义的 `TextDrawer` / `TextMeasurer` 钩子接入位图字体与自定义皮肤。
 
@@ -68,6 +68,31 @@ bossBar := &gameui.ImageProgress{
 	Value:      bossHP,
 }
 ```
+
+### 虚拟化滚动列表（`ScrollList`）
+
+`List` 保留了面向短固定菜单的无滚动字符串列表行为；对于长列表（背包、邮件、商店、排行榜、聊天记录）、多列网格、循环轮播或多控件行模板，请使用 `ScrollList`。仅处于裁切视口内加少量 `Overscan` 预渲染边距（默认前后各 1 行）的行会通过 `NewItem` 构造并用 `BindItem` 绑定，滚出视口的行控件会被自动回收复用。
+
+```go
+mailList := &gameui.ScrollList{
+	Direction:  gameui.Vertical, // 或 gameui.Horizontal
+	Columns:    1,               // 大于 1 时启用多列网格
+	ItemCount:  len(mail),
+	ItemHeight: 64,
+	Spacing:    6,
+	NewItem:    func() gameui.Widget { return screen.Instance("mail_item") },
+	BindItem:   func(w gameui.Widget, i int) { bindMail(w, mail[i]) },
+	OnSelect:   func(i int) { openMail(mail[i]) },
+	Loop:       false, // 设为 true 时启用无缝循环轮播
+}
+mailList.ScrollTo(499, gameui.ScrollCenter) // ScrollStart、ScrollCenter、ScrollEnd、ScrollNearest
+```
+
+- **拖拽、惯性、回弹与滚轮**：指针与触控拖拽自带平滑指数惯性，非循环模式下拖出边界时提供橡皮筋阻尼与回弹（每帧调用 `Root.Update(dt)` 或 `BuiltScreen.Update(dt)` 驱动物理）。鼠标滚轮与触控板滚动通过 `Root.OnWheel` 或 `Layers.OnWheel` 派发。
+- **手柄与键盘焦点**：`SpatialNavigator` 会将焦点移入可见行、自动滚动新聚焦行进入视口、在 `NavConfirm` 时调用 `OnSelect(index)`，并在非循环模式到达边界时把焦点平滑移出到外部控件。
+- **数据刷新**：修改底层数据后调用 `Refresh()` 或 `Invalidate()` 即可重新绑定可见行，无需分配新控件。
+
+以下 macOS 截图对比了在 270 pt 视口中显示 60 封邮件的效果：[修改前（`List`）](../screenshots/scroll-list/before.png)、[修改后（`ScrollList`）](../screenshots/scroll-list/after.png)。
 
 ## 虚拟分辨率缩放（`Viewport`）
 
@@ -272,19 +297,21 @@ overlay.Sync(proj)
 
 ## 界面屏幕文件（`*.screen.yaml`）
 
-可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
+可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
-屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`）：
+屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）以及节点树（`vbox`、`hbox`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`progress_bar`、`slider`、`toggle`、`prompt`、`action_bar`、`text_field`、`list`）：
 
 - **锚点与安全区**：通过 `anchor` 指定九宫格锚点（`top_left`、`top_center`、`top_right`、`center_left`、`center`、`center_right`、`bottom_left`、`bottom_center`、`bottom_right`）或 `fill`，通过 `offset`（右侧/底部锚点的正值向内缩进）设置偏移，并用 `safeArea` 控制是否保持在安全区内（非 `fill` 默认为 `true`，`fill` 默认为 `false`）。
 - **尺寸与本地化文本**：在 `textKey` 中存放本地化键而非字面文本，在 `label` 与 `button` 节点上使用 `sizeMode: fixed` 搭配 `width` 或 `sizeMode: fit_text` 随翻译文本自适应宽度，并按节点类型支持的属性（见下表）设置样式。
-- **焦点顺序、触控热区与设备类别**：在 `button`、`touch_button` 与 `text_field` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick` 与 `touch_button` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
+- **焦点顺序、触控热区与设备类别**：在 `button`、`touch_button`、`text_field`、`slider`、`toggle` 与 `list` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick`、`touch_button`、`slider` 与 `toggle` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
 - **图像、九宫格面板与平铺帧**：`image` 节点绘制 `sprite`（及可选的图集帧 `spriteFrame`），支持 `scale: simple`（默认拉伸）、`scale: nine_slice`（按 `ScreenBuildOptions.SpriteInsets` 提供的边距保持四角不缩放，通常来自 `sprite.Atlas.Slices`）以及 `scale: tile`（按原始尺寸平铺并裁切末尾行列）。源 PNG 可在旁的 `*.import.yaml` 伴随文件中声明 `image.nineSlice`（见[资源文档](assets.md#九宫格图像)），或直接由 Aseprite 导出 `meta.slices`，两者以相同方式加载到 `sprite.Atlas.Slices`。以下 macOS 截图展示了将 48×48 装饰面板在平铺背景上缩放至 460×210 的对比：[修改前（`scale: simple`）](../screenshots/nine-slice/before.png)、[修改后（`scale: nine_slice`）](../screenshots/nine-slice/after.png)。
-- **图像填充进度条**：`image_progress` 节点将 `under`、`progress`、`over` 三个图像路径叠加为 `ImageProgress`，支持 `fill`（`left_to_right`、`right_to_left`、`top_to_bottom`、`bottom_to_top`、`center_h`、`center_v`、`clockwise`、`counter_clockwise`）、径向填充的 `startAngle` 与 `span`，以及初始量程 `min`/`max`/`value`。游戏代码在运行时更新控件的 `Value`。
+- **图像填充进度条**：`image_progress` 节点将 `under`、`progress`、`over` 三个图像路径叠加为 `ImageProgress`，支持 `fill`（`left_to_right`、`right_to_left`、`top_to_bottom`、`bottom_to_top`、`center_h`、`center_v`、`clockwise`、`counter_clockwise`）、径向填充的 `startAngle` 与 `span`，以及初始量程 `min`/`max`/`value`。游戏代码在运行时通过 `screen.SetValue(id, v)` 或控件的 `Value` 字段更新进度。
+- **数值与开关控件（进度条、滑块与开关）**：直接在 YAML 中声明 HUD 血条与选项界面，支持 `progress_bar`（`min`、`max`、`value`、轨道背景 `background`、填充色 `fillColor` 及可选 `textKey`）、`slider`（`textKey`、`min`、`max`、`step`、`value`、`focusOrder`、`touchHitSize`）以及 `toggle`（`textKey`、`style: checkbox` 默认或 `switch`、`checked`、可选单选分组 `group`、`focusOrder`、`touchHitSize`）。`ParseScreen` 会拒绝越界的 `value`、无效范围（`min >= max`）、负数或非有限的 `step`、未知 `style`、同一单选 `group` 中多个 `checked: true`，以及类型不支持的字段。将单选 `group` 中的某个开关打开时，同组其他已选开关会自动关闭。通过 `ScreenBuildOptions.OnChange`（`slider`）与 `ScreenBuildOptions.OnToggle`（`toggle`）绑定回调，并通过 `screen.SetValue`、`screen.Value`、`screen.SetChecked` 与 `screen.Checked` 在运行时读写状态。以下 macOS 截图展示了由 YAML 构建的 HUD 进度条与选项界面在运行时更新前后的效果：[更新前](../screenshots/gameui-value-nodes/before.png)、[更新后](../screenshots/gameui-value-nodes/after.png)。
+- **虚拟化滚动列表**：`list` 节点会构建为 `ScrollList`，其行模板由必填的 `item` 字段指向一个 `*.screen.yaml` 片段（并支持可选的 `direction: vertical|horizontal`、`columns`、`itemHeight`、`itemWidth`、`loop`、`padding`、`spacing`、`cornerRadius` 与 `focusOrder`）。含 `list` 节点的屏幕文件须先经 `ResolveScreen(doc, fsys)` 解析再调用 `BuildScreen`；`BuildScreen` 会自动将 `item` 片段绑定为 `ScrollList.NewItem`，并提供 `BuiltScreen.Instance(name)` 用于手动实例化，在 `BindItem` 中可通过 `w.(*gameui.ScreenCanvas).Widget(id)` 查找行内子控件。`refs`/`game mv` 会自动跟踪并改写 `item:` 路径，`game check` 也会校验引用的片段是否存在且可正常解析。
 
 #### 各节点类型支持的字段
 
-画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 外，画布节点也支持 `background`，用于填充盒容器、容器、标签、按钮、纯色矩形、回退图标/图像或摇杆底环。下表列出各类型额外支持的字段。
+画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 外，画布节点也支持 `background`，用于设置 `progress_bar` 的轨道颜色，填充盒容器、容器、标签、按钮、滑块、开关、纯色矩形、回退图标/图像或摇杆底环。下表列出各类型额外支持的字段。
 
 | 节点类型 | 额外支持的字段 |
 | --- | --- |
@@ -298,9 +325,13 @@ overlay.Sync(proj)
 | `touch_stick` | `touchHitSize`、`textColor`（摇杆旋钮颜色） |
 | `touch_button` | `textKey`、`fontSize`、`textColor`、`focusOrder`、`touchHitSize` |
 | `image_progress` | `under`、`progress`、`over`、`fill`、`startAngle`、`span`、`min`、`max`、`value` |
+| `progress_bar` | `min`、`max`、`value`、`fillColor`、`textKey`、`fontSize`、`textColor` |
+| `slider` | `textKey`、`min`、`max`、`step`、`value`、`fontSize`、`textColor`、`focusOrder`、`touchHitSize` |
+| `toggle` | `textKey`、`style`、`checked`、`group`、`fontSize`、`textColor`、`focusOrder`、`touchHitSize` |
 | `prompt` | `action`、`label`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
 | `action_bar` | `actions`、`padding`、`spacing`、`fontSize`、`textColor`、`cornerRadius` |
 | `text_field` | `placeholderKey`、`maxLength`、`keyboard`、`secret`、`onSubmit`、`padding`、`fontSize`、`textColor`、`cornerRadius`、`focusOrder` |
+| `list` | `item`（必填）、`direction`、`columns`、`itemHeight`、`itemWidth`、`loop`、`padding`、`spacing`、`cornerRadius`、`focusOrder` |
 
 运行时调用 `BuildScreen` 将屏幕文件构建为 `gameui.Root` 与 `SpatialNavigator`：
 
@@ -405,6 +436,61 @@ screen.Update(dt)
 
 屏幕节点轨道支持 `x`、`y`、`scaleX`、`scaleY`、`rotation`、`alpha` 和 `visible` 属性，关键帧可使用 `resource.Interp` 上的任意具名缓动（`sine`、`quad`、`cubic`、`expo`、`back`、`bounce`、`elastic` 与 `_in`、`_out`、`_in_out` 组合）。奖励弹窗入场途中与落定后的实机截图对比：[入场中](../screenshots/screen-animations/before.png)、[落定后](../screenshots/screen-animations/after.png)。
 
+### 可复用界面片段（版本 2）
+
+`version: 2` 屏幕文件（`https://nsgo.games/schemas/screen.v2.json`）可在节点上用 `screen:` 替代 `type:` 来实例化其他任意 `*.screen.yaml` 文件，并通过 `overrides:` 为该片段内部节点覆写视觉、尺寸、文本、精灵、颜色、变换或 `deviceClasses` 等字段。结构字段（`id`、`type`、`screen`、`overrides`、`children`）不能出现在 `overrides:` 中。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
+```
+
+作者编写的节点 ID 不能包含 `/`。调用 `ResolveScreen(doc, fsys)` 展开 ID 为 `play` 的片段实例时，片段内所有节点都会获得带前缀的 ID（如 `play/frame`、`play/label`，嵌套实例递归形成 `<outer>/<inner>/<leaf>`），片段内部的开关单选 `group` 也会按实例自动加前缀隔离（除非通过 `overrides` 显式覆盖）。`BuildScreen` 与 `CheckScreen` 作用于展开后的副本，`BuiltScreen.Nodes`、`BuiltScreen.Widget`、`BuiltScreen.SetValue`/`SetChecked`、`ScreenBuildOptions.OnClick`/`OnChange`/`OnToggle` 以及 `animations:` 轨道均按完整的带前缀 ID 引用实例节点。对尚未展开的屏幕调用 `BuildScreen` 会返回 `ErrUnresolvedScreen`；`EncodeScreen` 按作者编写的引用与覆写原样写回，不会展平文件。
+
+```go
+raw, err := gameui.LoadScreenFS(assetsFS, "screens/title.screen.yaml")
+if err != nil {
+	return err
+}
+resolved, err := gameui.ResolveScreen(raw, assetsFS)
+if err != nil {
+	return err
+}
+menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
+	Catalog: catalog,
+	Locale:  "en",
+	OnClick: map[string]func(){
+		"play/label": startGame,
+		"quit/label": quitGame,
+	},
+})
+```
+
+在编辑器的 HUD 布局视图中，实例节点带锁标显示为只读结构，而每个实例的属性覆写可直接编辑并实时刷新四种参考设备预览，同时不修改共享片段文件：[修改覆写前](../screenshots/screen-fragments/before.png)、[修改覆写后](../screenshots/screen-fragments/after.png)。
+
 ### 静态检查（`game check`）与安全重构（`tooling/refs`、`game mv`）
 
 `game check`（及 `gameui.CheckScreen`）会检查项目中的所有 `*.screen.yaml` 文件，并按文件、行号和节点 ID 报告以下问题：
@@ -417,15 +503,16 @@ screen.Update(dt)
 - `scale: nine_slice` 的 `image` 节点引用了没有 `meta.slices` 的图集帧（或缺少有效 `image.nineSlice` 伴随文件的普通 PNG）；
 - `prompt` 或 `action_bar` 引用了项目 `game.yaml` 的 `input.actions` 中未声明的动作；
 - `image_progress` 节点引用的 `under`、`progress` 或 `over` 图片缺失；
-- `animations` 引用的片段文件缺失、轨道目标为空或指向不存在的屏幕节点 ID、使用了未知屏幕属性，或关键帧数值越界。
+- `animations` 引用的片段文件缺失、轨道目标为空或指向不存在的屏幕节点 ID、使用了未知屏幕属性，或关键帧数值越界；
+- 片段 `screen:` 循环引用、片段文件缺失、`overrides:` 指向不存在的节点 ID，或覆写字段不被目标节点类型支持。
 
-`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `animations` 片段路径、`sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`）。`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml` 与 YAML 本地化字符串表中的键。
+`tooling/refs` 与 `game mv` 会追踪 `*.screen.yaml` 中的 `screen:` 片段路径、`animations` 片段路径、`sprite` 路径、`image_progress` 图层路径和本地化键（`textKey`、`placeholderKey`、`titleKey`、`messageKey` 和 `prompt.label`），并覆盖 `overrides:` 中的条目。`game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` 会原地更新 `screen:` 引用，`game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` 会原地更新 `animations:`，`game mv art/heart.png art/ui/heart.png` 会原地更新 `sprite:`，而 `game mv -text-key hud.hint.lever hud.tip.lever` 会同步重命名所有 `*.screen.yaml`（含片段覆写）与 YAML 本地化字符串表中的键。
 
 ## 文本效果
 
 `Label`、`Button`、`Toggle`、`Slider`、`ProgressBar`、`List`、`TouchButton`、`TextField` 与 `TextArea` 均接受 `Effects`（`text.TextEffects`），`Theme.TextEffects` 则提供所有文本控件共同继承的默认效果。`TextDrawParams.Effects` 会将合并后的效果传给自定义 `TextDrawer` 钩子；默认渲染器通过 `text.DrawPlatform` 绘制描边、投影（含可选模糊）、下划线和删除线。
 
-在 `*.screen.yaml` 中，文本节点（`label`、`button`、`touch_button`、`prompt`、`action_bar`、`text_field`）支持 `outline`、`outlineColor`、`shadow`（`x`、`y`）、`shadowColor`、`shadowBlur`、`underline` 与 `strike`。若多个标签需要共享同一套字体、字号、颜色与效果，可使用 `type: labelStyle` 资源（[resource](resources.md#labelstyle)）。
+在 `*.screen.yaml` 中，文本节点（`label`、`button`、`touch_button`、`progress_bar`、`slider`、`toggle`、`prompt`、`action_bar`、`text_field`）支持 `outline`、`outlineColor`、`shadow`（`x`、`y`）、`shadowColor`、`shadowBlur`、`underline` 与 `strike`。若多个标签需要共享同一套字体、字号、颜色与效果，可使用 `type: labelStyle` 资源（[resource](resources.md#labelstyle)）。
 
 明亮背景上的 HUD 在添加文字描边与投影前后的对比：[添加前](../screenshots/text-effects/before.png)、[添加后](../screenshots/text-effects/after.png)。
 
@@ -436,6 +523,8 @@ screen.Update(dt)
 `ScreenCheckOptions.TextScale` 表示游戏支持的最大缩放比例。`CheckScreen` 会在该比例和主题自身的比例下各布局一次，只在较大比例下出现的 `text_overflow` 会在消息里注明比例（`at text scale 200%`）。
 
 当游戏在输入提示没有图标时使用可读的绑定文本，请传入 `ScreenCheckOptions.PromptFallback`，为每个动作返回绑定前缀，例如 `"[Space] "`。检查器会在测量没有图标的提示时计入此前缀；如果该动作在运行时总能解析出图标，则返回空字符串。
+
+对于包含 `{placeholder}` 占位符的本地化模板（普通 `{name}`、带样式的 `{gold, number}`、CLDR `Plurals`、内联 ICU `plural`/`select` 以及 `{@key}` 引用），`CheckScreen` 会在测量文本宽度前先展开占位符，避免短占位符掩盖运行时溢出，也避免过长的占位符名称本身造成误报 `text_overflow`。可通过 `ScreenCheckOptions.Samples` 提供贴近实际的最宽示例值（先按 `"<key>.<placeholder>"` 查找以按消息键覆写并保留各语言的前后缀文本，再按全局 `"<placeholder>"` 查找）；未提供示例的占位符会回退到 `ScreenCheckOptions.PlaceholderSample`（为空时使用 `DefaultPlaceholderSample`，即 `"WWWWWW"`），而转义后的 `{{` / `}}` 仍按字面括号处理。模板溢出时，`text_overflow` 诊断信息会列出展开的占位符及对应示例值。
 
 设置菜单把玩家的 `TextScale` 设置应用到自身主题字体上，使用经过校验的完整 `save.MinCaptionScale`–`save.MaxCaptionScale` 范围（`0.5`–`3.0`），包含 200% 和 300% 两档。其他根节点仍需把 `Root.TextScale` 或 `Theme.TextScale` 接到同一个设置，并让 `ScreenCheckOptions.TextScale` 与这些根节点支持的最大比例保持一致。
 

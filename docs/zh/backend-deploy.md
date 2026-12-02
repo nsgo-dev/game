@@ -10,7 +10,7 @@
 | 自行备份的单节点、本地开发、测试 | SQLite（`sqlitestore`，`-sqlite`） | SQLite（`sqlitestore`，`-sqlite`） | SQLite（`sqlitestore`，`-sqlite`）或 JSON Lines（`-data`） |
 | 仅用于测试 | `accounts.NewMemoryStore` | `cloudsave.NewMemoryStore` | `selfhost.NewMemoryStore` |
 
-三个服务的表名各自带有前缀（`accounts`、`account_identities`、`account_sessions`、`accounts_schema`；`cloudsave_slots`、`cloudsave_versions`、`cloudsave_schema`；`leaderboard_records`、`leaderboard_hidden`、`leaderboard_resets`、`leaderboard_schema`）。你可以让它们共用一个 Postgres 数据库（放在默认 schema，或通过 DSN 中的 `search_path` 为每个服务分配独立 schema），也可以在需要独立凭据或独立扩容时分别使用各自的数据库。
+三个服务的表名各自带有前缀（`accounts`、`account_identities`、`account_sessions`、`accounts_schema`；`cloudsave_slots`、`cloudsave_versions`、`cloudsave_schema`；`leaderboard_records`、`leaderboard_period_counts`、`leaderboard_hidden`、`leaderboard_resets`、`leaderboard_schema`）。你可以让它们共用一个 Postgres 数据库（放在默认 schema，或通过 DSN 中的 `search_path` 为每个服务分配独立 schema），也可以在需要独立凭据或独立扩容时分别使用各自的数据库。
 
 每个守护进程都支持从环境变量读取 Postgres 连接串，避免把密钥暴露在进程命令行中：
 
@@ -27,14 +27,14 @@ SQLite（`sqlitestore`）是纯 Go 实现，不需要外部数据库服务器，
 - **WAL 文件必须一同备份**：SQLite 会在 `<file>` 旁边写出 `<file>-wal` 和 `<file>-shm`。绝对不要在守护进程运行时只复制主 `.db` 文件。要么先停止守护进程再把三个文件一并复制，要么使用 SQLite 的在线备份接口生成一致快照（例如 `sqlite3 saves.db ".backup saves-backup.db"`）。
 - **存储卷必须比容器活得久**：使用临时磁盘的容器一旦被编排器重新调度到另一台节点，就会丢失所有账号和存档。务必挂载持久卷并定期做异地备份。
 
-## 排行榜持久化与单进程排名
+## 排行榜持久化与排名
 
 `leaderboardd` 支持三种存储：
 
-- **文件存储（`-data <dir>`）**：每个榜单周期一个 JSON Lines 文件，外加 `_admin.yaml`。它只适用于单进程，启动时会把所有活跃周期完整加载到内存中，启动时间随条目数增长。在可能断电的机器上可传 `-sync`，让每条成绩确认前先刷盘。
-- **SQL 存储（`-sqlite <file>`、`-postgres` / `LEADERBOARD_POSTGRES_DSN`）**：以事务方式把成绩、被隐藏账号和手动重置持久化到 SQLite 或 Postgres。
+- **文件存储（`-data <dir>`）**：每个榜单周期一个 JSON Lines 文件，外加 `_admin.yaml`。它通过 `selfhost.MemoryRanker` 在单进程内存中排名，启动时会加载所有活跃周期，启动时间随条目数增长。在可能断电的机器上可传 `-sync`，让每条成绩确认前先刷盘。
+- **SQL 存储（`-sqlite <file>`、`-postgres` / `LEADERBOARD_POSTGRES_DSN`）**：以事务方式把成绩、周期计数、被隐藏账号和手动重置持久化到 SQLite 或 Postgres，并直接通过 SQL 执行排名查询（`selfhost.Ranker`），启动时无需把条目加载进内存。
 
-即使使用 Postgres，`selfhost.Service` 目前仍是在内存中构建和查询排名索引的。启动时会从存储加载活跃周期，且**同一张榜同时只能由一个 `leaderboardd` 进程提供服务**（共用同一个 Postgres 的其他进程写入的变更只有在重启后才会可见）。
+使用 Postgres（`-postgres` / `LEADERBOARD_POSTGRES_DSN`）时，**多个 `leaderboardd` 副本可以在负载均衡器之后同时服务同一张榜**：原子 upsert 在跨进程并发提交时保留最优成绩和增量，在一个进程中提交的成绩、删除、隐藏和手动重置会立即对其他进程生效。SQLite 仍遵循上文所述的单文件单进程限制。
 
 ## 备份、恢复与 Schema 升级
 

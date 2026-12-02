@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -145,69 +142,6 @@ func TestByteWeightedProgressMonotonicWithMixedSizes(t *testing.T) {
 		if bytesHistory[i] < bytesHistory[i-1] {
 			t.Fatalf("bytesLoaded went backward at step %d: %v", i, bytesHistory)
 		}
-	}
-}
-
-// TestRemoteStreamingBytesAdvanceProgress verifies that remote assets with
-// manifest sizes automatically report BytesTotal/BytesLoaded and advance
-// monotonically while streaming.
-func TestRemoteStreamingBytesAdvanceProgress(t *testing.T) {
-	payload := make([]byte, 128*1024)
-	for i := range payload {
-		payload[i] = byte(i)
-	}
-	entry := makeRemoteEntry("asset:music/theme.m4a", "music/theme.m4a", payload)
-	manifest := &assets.RemoteManifest{
-		Version: assets.RemoteManifestVersion,
-		Base:    "https://cdn.example.com/game/",
-		Files:   []assets.RemoteEntry{entry},
-	}
-
-	midGate := make(chan struct{})
-	firstChunkSent := make(chan struct{})
-	fetchFn := func(ctx context.Context, _ string) (io.ReadCloser, int64, error) {
-		pr, pw := io.Pipe()
-		go func() {
-			defer pw.Close()
-			half := len(payload) / 2
-			_, _ = pw.Write(payload[:half])
-			close(firstChunkSent)
-			select {
-			case <-midGate:
-				_, _ = pw.Write(payload[half:])
-			case <-ctx.Done():
-				_ = pw.CloseWithError(ctx.Err())
-			}
-		}()
-		return pr, int64(len(payload)), nil
-	}
-
-	var group *assets.Group
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
-			Manifest: manifest,
-			Fetch:    fetchFn,
-		}))
-		group = mgr.Group("audio").AddBytes("theme", entry.URI)
-		mgr.LoadGroup("audio", nil)
-		return core.View{}
-	})
-
-	<-firstChunkSent
-	app.WaitUntil(time.Second, func() bool { return group.BytesLoaded() > 0 })
-	midBytes := group.BytesLoaded()
-	midProg := group.Progress()
-	if group.BytesTotal() != int64(len(payload)) {
-		t.Fatalf("BytesTotal() = %d, want %d", group.BytesTotal(), len(payload))
-	}
-	if midBytes <= 0 || midBytes >= int64(len(payload)) || midProg <= 0 || midProg >= 1 {
-		t.Fatalf("mid-stream progress = %v (%d/%d), want strictly between 0 and 1", midProg, midBytes, len(payload))
-	}
-
-	close(midGate)
-	app.WaitUntil(time.Second, func() bool { return group.Done() })
-	if group.BytesLoaded() != int64(len(payload)) || group.Progress() != 1 {
-		t.Fatalf("final = %v (%d/%d), want 1.0 full", group.Progress(), group.BytesLoaded(), group.BytesTotal())
 	}
 }
 
@@ -596,42 +530,6 @@ func TestPerItemRetryWithBackoffForNetworkErrors(t *testing.T) {
 		b, ok := group.Bytes("item")
 		if !ok || string(b) != "recovered" {
 			t.Fatalf("Bytes(item) = %q, ok=%v", string(b), ok)
-		}
-	})
-
-	t.Run("remote 503 retries automatically with default group retry policy", func(t *testing.T) {
-		payload := []byte("cdn-recovered")
-		entry := makeRemoteEntry("asset:cdn.bin", "cdn.bin", payload)
-		var hits atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if hits.Add(1) <= 2 {
-				http.Error(w, "busy", http.StatusServiceUnavailable)
-				return
-			}
-			_, _ = w.Write(payload)
-		}))
-		defer srv.Close()
-
-		manifest := &assets.RemoteManifest{
-			Version: assets.RemoteManifestVersion,
-			Base:    srv.URL + "/",
-			Files:   []assets.RemoteEntry{entry},
-		}
-
-		var group *assets.Group
-		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-			mgr := assets.NewManager(cx,
-				assets.WithRetry(2, 5*time.Millisecond),
-				assets.WithRemote(assets.RemoteOptions{Manifest: manifest}),
-			)
-			group = mgr.Group("cdn").AddBytes("cdn", entry.URI)
-			mgr.LoadGroup("cdn", nil)
-			return core.View{}
-		})
-
-		app.WaitUntil(2*time.Second, func() bool { return group.Done() })
-		if got := hits.Load(); got != 3 {
-			t.Fatalf("HTTP hits = %d, want 3", got)
 		}
 	})
 

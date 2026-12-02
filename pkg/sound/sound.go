@@ -36,8 +36,14 @@ type Mixer struct {
 	dryLogged map[string]bool
 	// defaults are the volumes, by storage key, that SetDefaultMaster and SetDefaultVolume give keys the storage keeps none for.
 	defaults map[string]float32
-	// listener3D is the active 3D listener used by Effect.Play3D and Cue.Play3D; SetListener3D refreshes live Playback3D volumes.
+	// listener2D is the active 2D listener used by Mixer.SetListener2D to refresh live Playback2D handles.
+	listener2D Listener2D
+	// listener3D is the active 3D listener used by Effect.Play3D and Cue.Play3D; SetListener3D refreshes live Playback3D volume, pan, and Doppler rate.
 	listener3D Listener3D
+	// zoneGains holds transient per-bus crossfade multipliers in [0, 1] driven by sound zones without modifying core.Storage.
+	zoneGains map[string]float32
+	// zoneRouter is the optional ZoneRouter installed via SetZones.
+	zoneRouter *ZoneRouter
 	// mono holds an explicit SetMono override when monoSet is true; otherwise systemMono applies.
 	mono       bool
 	monoSet    bool
@@ -283,14 +289,9 @@ func (m *Mixer) effectivePan(pan float32) float32 {
 	return clampPan(clampPan(pan) + m.balance)
 }
 
-// panSetter matches NSGo's audio.Playback.SetPan once available (nsgo-dev/nsgo#2676; absent on NSGo v0.3.4).
-type panSetter interface {
-	SetPan(float32)
-}
-
 func setPlaybackPan(p *audio.Playback, pan float32) {
-	if ps, ok := any(p).(panSetter); ok {
-		ps.SetPan(pan)
+	if p != nil {
+		p.SetPan(pan)
 	}
 }
 
@@ -320,13 +321,13 @@ func (m *Mixer) baseGain(group string) float32 {
 	return core.Untracked(m.cx, func() float32 { return m.Master() * m.Volume(group) })
 }
 
-// gain is what group plays at: its base gain times any active bus ducking multiplier.
+// gain is what group plays at: its base gain times any active bus ducking and sound-zone multipliers.
 func (m *Mixer) gain(group string) float32 {
 	g := m.baseGain(group)
 	if g <= 0 {
 		return 0
 	}
-	return g * m.busDuckGain(group)
+	return g * m.busDuckGain(group) * m.busZoneGain(group)
 }
 
 // apply sets the effects and the music playing to the volumes and updates pan where supported.
@@ -399,13 +400,14 @@ func (s *Effect) emitCaption(pan float32) {
 }
 
 // playback is a playback of an effect and its voice's own volume, base pan, concurrency metadata, and duck envelope.
-// When spatial is non-nil, the playback is tracked in 3D and spatial.spatial provides its live Gain, Distance, and base Pan.
+// When spatial or spatial2D is non-nil, the playback is tracked live and supplies its live Gain, Distance, and base Pan.
 type playback struct {
 	playback    *audio.Playback
 	volume      float32
 	pan         float32
 	distance    float32
 	spatial     *Playback3D
+	spatial2D   *Playback2D
 	seq         uint64
 	concurrency string
 	owner       any
@@ -420,6 +422,8 @@ func (p *playback) effectiveVolume(groupGain float32) float32 {
 	v := p.volume * groupGain * p.duckLevel
 	if p.spatial != nil {
 		v *= p.spatial.spatial.Gain
+	} else if p.spatial2D != nil {
+		v *= p.spatial2D.gain
 	}
 	return v
 }
@@ -427,6 +431,9 @@ func (p *playback) effectiveVolume(groupGain float32) float32 {
 func (p *playback) basePan() float32 {
 	if p.spatial != nil {
 		return p.spatial.spatial.Pan
+	}
+	if p.spatial2D != nil {
+		return p.spatial2D.pan
 	}
 	return p.pan
 }
@@ -470,7 +477,7 @@ func (s *Effect) PlayWith(v audio.Voice, opts PlayOptions) bool {
 	if s == nil || s.m == nil || s.sound == nil {
 		return false
 	}
-	_, ok := s.playInternal(v, 0, nil, opts)
+	_, ok := s.playInternal(v, 0, nil, nil, opts)
 	if ok {
 		loudness := voiceVolume(v.Volume) * s.m.gain(s.Group)
 		s.emitCaptionEvent(opts, 0, 0, 0, loudness, false, false, false)
@@ -479,8 +486,8 @@ func (s *Effect) PlayWith(v audio.Voice, opts PlayOptions) bool {
 }
 
 // playInternal runs the full concurrency, retrigger, per-effect Limit, global voice budget, ducking, and playback pipeline.
-// When spatial3D is non-nil, spatial3D.spatial supplies distance, gain, and base pan; otherwise v.Volume and v.Pan are used directly with dist.
-func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D, opts PlayOptions) (*playback, bool) {
+// When spatial3D or spatial2D is non-nil, it supplies distance, gain, base pan, and (when Doppler is enabled) effective rate.
+func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D, spatial2D *Playback2D, opts PlayOptions) (*playback, bool) {
 	baseVol := voiceVolume(v.Volume)
 	if v.Muted {
 		baseVol = 0
@@ -491,6 +498,16 @@ func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D
 		spatialGain = spatial3D.spatial.Gain
 		basePan = spatial3D.spatial.Pan
 		dist = spatial3D.spatial.Distance
+		if spatial3D.opts.Doppler {
+			v.Rate = spatial3D.effectiveRate()
+		}
+	} else if spatial2D != nil {
+		spatialGain = spatial2D.gain
+		basePan = spatial2D.pan
+		dist = spatial2D.dist
+		if spatial2D.opts.Doppler {
+			v.Rate = spatial2D.effectiveRate()
+		}
 	}
 	if dist != dist || dist < 0 {
 		dist = 0
@@ -538,7 +555,7 @@ func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D
 		}
 	}
 
-	audibleVol := baseBusGain * m.busDuckGain(s.Group) * baseVol * spatialGain
+	audibleVol := baseBusGain * m.busDuckGain(s.Group) * m.busZoneGain(s.Group) * baseVol * spatialGain
 	cand := candidateMetrics{
 		volume:   audibleVol,
 		distance: dist,
@@ -614,10 +631,17 @@ func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D
 	}
 
 	v.Volume = audibleVol
+	if !(audibleVol > 0) {
+		v.Volume = 0
+		v.Muted = true
+	}
 	v.Pan = m.effectivePan(basePan)
 	p := s.sound.Play(v)
 	if spatial3D != nil {
 		spatial3D.playback = p
+	}
+	if spatial2D != nil {
+		spatial2D.playback = p
 	}
 	if ended(m.cx, p) {
 		// The playback never started, so it takes no place and the ones already playing keep it.
@@ -665,6 +689,7 @@ func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D
 		pan:         basePan,
 		distance:    dist,
 		spatial:     spatial3D,
+		spatial2D:   spatial2D,
 		seq:         m.nextSeq,
 		concurrency: groupName,
 		owner:       ownerKey,
@@ -674,6 +699,9 @@ func (s *Effect) playInternal(v audio.Voice, dist float32, spatial3D *Playback3D
 	}
 	if spatial3D != nil {
 		spatial3D.entry = entry
+	}
+	if spatial2D != nil {
+		spatial2D.entry = entry
 	}
 	s.live = append(s.live, entry)
 	m.sounds[s] = struct{}{}
@@ -963,7 +991,7 @@ func (mu *Music) fadeTo(t *track, fade time.Duration) {
 // apply sets each track's volume, pausing them all while the group cannot be heard and playing them otherwise.
 func (mu *Music) apply() {
 	g := mu.m.baseGain(mu.Group)
-	duck := mu.m.busDuckGain(mu.Group)
+	duck := mu.m.busDuckGain(mu.Group) * mu.m.busZoneGain(mu.Group)
 	if mu.current != nil {
 		resumed := mu.current.apply(g, duck)
 		if resumed && mu.current.next != nil {

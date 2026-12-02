@@ -47,7 +47,7 @@ For one-off loads outside a group, `Manager` also exposes `LoadAtlas`, `LoadSoun
 
 Start a group with `mgr.LoadGroup("level1", onDone)` or `level1.Load(onDone)`. Loading is idempotent: calling `Load` on an already-loaded group runs `onDone(nil)` immediately, and calling it while loading queues `onDone` onto the active load. Transient network errors retry per item with exponential backoff before failing the group (2 retries starting at 200 ms by default; configure or disable with `assets.WithRetry`). When a load fails for a non-budget reason, items that already loaded stay in memory so a subsequent `Load` (such as pressing **Retry**) loads only the missing items; call `Release` or `Reset` to discard them instead.
 
-Pass `assets.WithSizes(genassets.Sizes)` (using the `Sizes` map `go tool game assets` / `pkg/tooling/manifest` writes beside `All`) so `Group.Progress()` weights items by expected byte size rather than file count; items listed in `WithRemote`'s `RemoteManifest` are weighted automatically and stream byte updates during download. Items without a known size fall back to an average count weight so progress stays monotonic even in mixed groups.
+Pass `assets.WithSizes(genassets.Sizes)` (using the `Sizes` map `go tool game assets` / `pkg/tooling/manifest` writes beside `All`) so `Group.Progress()` weights items by expected byte size rather than file count; items listed in `remote.With`'s `remote.Manifest` are weighted automatically and stream byte updates during download. Items without a known size fall back to an average count weight so progress stays monotonic even in mixed groups.
 
 Every status method on `*Group` is backed by a `core.Signal`, so reading them inside an NSGo view subscribes automatically:
 
@@ -178,15 +178,15 @@ go tool game dlc build packs/forest.pack.yaml -root resources -out dist/packs -u
 go tool game dlc verify dist/packs/catalog.json -key "$GAME_PACK_PUBLIC_KEY"
 ```
 
-`assets.NewDLCManager(assets.DLCOptions{...})` fetches and verifies signed catalogs (`FetchCatalog`), checks which packs need downloading and how many bytes remain (`Updates`), downloads ZIP packs described by a `PackSpec` (from a `Catalog` or standalone manifest parsed with `ParsePackManifest`), resumes interrupted downloads with HTTP Range requests, verifies size, SHA-256 and Ed25519 signatures, caches packs in a `PackCache`, and prunes superseded versions (`Prune`). `Fetch` returns the verified pack as an `fs.FS`; `FetchGroup` also mounts it into a `Group` and loads it.
+`remote.NewDLCManager(remote.DLCOptions{...})` in `github.com/nsgo-dev/game/pkg/assets/remote` fetches and verifies signed catalogs (`FetchCatalog`), checks which packs need downloading and how many bytes remain (`Updates`), downloads ZIP packs described by a `PackSpec` (from a `Catalog` or standalone manifest parsed with `ParsePackManifest`), resumes interrupted downloads with HTTP Range requests, verifies size, SHA-256 and Ed25519 signatures, caches packs in a `PackCache`, and prunes superseded versions (`Prune`). `Fetch` returns the verified pack as an `fs.FS`; `FetchGroup` also mounts it into an `assets.Group` and loads it. Keeping remote loading and DLC in `pkg/assets/remote` keeps core `pkg/assets` free of `net/http` and `crypto/tls` for games that only load bundled assets.
 
 ```go
-dlc := assets.NewDLCManager(assets.DLCOptions{
+dlc := remote.NewDLCManager(remote.DLCOptions{
 	AppBuild:  42,
 	PublicKey: packPublicKey,
-	Cache:     assets.NewDirPackCache(cacheDir),
+	Cache:     remote.NewDirPackCache(cacheDir),
 	Storage:   cx.Storage(), // persists the last accepted catalog and serial
-	Limits:    assets.PackLimits{MaxTotalBytes: 256 << 20},
+	Limits:    remote.PackLimits{MaxTotalBytes: 256 << 20},
 })
 catalog, err := dlc.FetchCatalog(ctx, "https://cdn.example.com/packs/catalog.json")
 if err != nil {
@@ -275,25 +275,25 @@ Insets must be non-negative, at least one side must be positive, and opposite si
 
 ## Remote assets
 
-For loose files hosted on a CDN (such as music tracks or per-level art kept out of mini-game or web bundles), configure [`assets.remote`](cli.md#assets) in `game.yaml` so `go tool game assets` copies them to content-hashed paths (`<name>.<hash8>.<ext>`) and writes a sorted, versioned `remote.yaml` manifest, then pass `assets.WithRemote` when creating the `Manager`:
+For loose files hosted on a CDN (such as music tracks or per-level art kept out of mini-game or web bundles), configure [`assets.remote`](cli.md#assets) in `game.yaml` so `go tool game assets` copies them to content-hashed paths (`<name>.<hash8>.<ext>`) and writes a sorted, versioned `remote.yaml` manifest, then import `github.com/nsgo-dev/game/pkg/assets/remote` and pass `remote.With` when creating the `Manager` (games that do not import `pkg/assets/remote` never link `net/http` or `crypto/tls`):
 
 ```go
-manifest, err := assets.ParseRemoteManifest(remoteManifestYAML)
+manifest, err := remote.ParseManifest(remoteManifestYAML)
 if err != nil {
 	return err
 }
-cache := assets.NewDirRemoteCache(cacheDir) // default 200 MiB quota
-mgr := assets.NewManager(cx, assets.WithRemote(assets.RemoteOptions{
+cache := remote.NewDirCache(cacheDir) // default 200 MiB quota
+mgr := assets.NewManager(cx, remote.With(remote.Options{
 	Manifest: manifest,
 	Cache:    cache,
 }))
 ```
 
-- Any URI listed in `Manifest` (bytes, custom assets, images, atlas JSON/images, and sounds) is fetched from `Base` (defaulting to `Manifest.Base`) using its content-hashed path, checked against exact byte size and SHA-256 (`ErrSizeMismatch` / `ErrHashMismatch`), and stored in `Cache`. URIs not in `Manifest` fall through to local sources (`WithReadAsset`, `WithFS`, or packaged `resources/`).
+- Any URI listed in `Manifest` (bytes, custom assets, images, atlas JSON/images, and sounds) is fetched from `Base` (defaulting to `Manifest.Base`) using its content-hashed path, checked against exact byte size and SHA-256 (`remote.ErrSizeMismatch` / `remote.ErrHashMismatch`), and stored in `Cache`. URIs not in `Manifest` fall through to local sources (`WithReadAsset`, `WithFS`, or packaged `resources/`).
 - A cached file whose bytes still match the manifest's size and SHA-256 is served without a network request, allowing offline startups once cached. A corrupted or truncated cache entry is removed and re-fetched automatically.
 - Concurrent loads for the same content digest share a single in-flight request; cancelling one waiter leaves sibling waiters running, and cancelling the last waiter aborts the underlying fetch.
-- `RemoteOptions.Fetch` (`func(ctx context.Context, url string) (io.ReadCloser, int64, error)`) is the transport seam, defaulting to `net/http`. Targets without `net/http` (such as mini-program runtimes) can plug in their host request API directly.
-- `DirRemoteCache` enforces `Quota` (200 MiB by default, matching mini-game filesystem caps) with least-recently-used eviction that never removes files pinned by a loaded or loading `Group`, writes files atomically via temporary files, persists access times in a small `index.yaml` text index, and exposes `Usage()` (`Bytes`, `Quota`, `Files`, `PinnedBytes`) and `Clear()` for a settings screen. Use `MemoryRemoteCache` on targets without local disk storage (such as the web).
+- `remote.Options.Fetch` (`func(ctx context.Context, url string) (io.ReadCloser, int64, error)`) is the transport seam, defaulting to `net/http`. Targets without `net/http` (such as mini-program runtimes) can plug in their host request API directly.
+- `remote.DirCache` enforces `Quota` (200 MiB by default, matching mini-game filesystem caps) with least-recently-used eviction that never removes files pinned by a loaded or loading `Group`, writes files atomically via temporary files, persists access times in a small `index.yaml` text index, and exposes `Usage()` (`Bytes`, `Quota`, `Files`, `PinnedBytes`) and `Clear()` for a settings screen (retrieve an attached cache with `remote.CacheOf(mgr)`). Use `remote.MemoryCache` on targets without local disk storage (such as the web).
 
 ### Memory budgets
 
@@ -311,7 +311,7 @@ At run time, pass `assets.WithSubpackages(assets.SubpackageOptions{Host: host, S
 
 `tooling/refs.ParseLFSPointer` recognizes Git LFS pointers and exposes the underlying SHA-256 and declared size so index and loader tooling can report unfetched content clearly.
 
-`Group.BytesLoaded()` and `Group.BytesTotal()` expose reactive expected byte progress when sizes are registered via `WithSizes` or `RemoteManifest`. `Group.ByteProgress()` returns a non-reactive snapshot of decoded asset bytes from `Group.Stats()`, which grows as assets finish decoding. `Group.LoadDuration()` (and `GroupStats.LoadDuration`) returns how long the group's most recent completed load took (0 while unloaded, loading, or failed); in development builds, the first group to finish loading also reports its name and duration to `gamedebug.StartupTimings()`.
+`Group.BytesLoaded()` and `Group.BytesTotal()` expose reactive expected byte progress when sizes are registered via `WithSizes` or `remote.Manifest`. `Group.ByteProgress()` returns a non-reactive snapshot of decoded asset bytes from `Group.Stats()`, which grows as assets finish decoding. `Group.LoadDuration()` (and `GroupStats.LoadDuration`) returns how long the group's most recent completed load took (0 while unloaded, loading, or failed); in development builds, the first group to finish loading also reports its name and duration to `gamedebug.StartupTimings()`.
 
 ## Seamless tiles and derived maps
 

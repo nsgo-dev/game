@@ -1851,6 +1851,7 @@ func (w *RigidWorld) Restore(snap RigidWorldSnapshot) error {
 	}
 	w.contactEvents = nil
 	w.sensorEvents = nil
+	w.bp.reset()
 	return nil
 }
 

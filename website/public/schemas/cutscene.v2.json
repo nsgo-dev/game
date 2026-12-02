@@ -30,6 +30,10 @@
       "description": "Length is the total duration of a timeline cutscene, written as a Go duration string such as \"12s\". Version 2 timeline cutscenes only.",
       "type": "string"
     },
+    "blendOut": {
+      "description": "BlendOut is the trailing duration over which a 3D timeline cutscene blends its camera back to the gameplay camera with scene3d.Camera.Lerp; 0 cuts directly. Version 2 timeline cutscenes only.",
+      "type": "string"
+    },
     "group": {
       "description": "Group is the mixer group whose volume, times the master volume, the cutscene's audio plays at; empty for the master volume alone (video) or per-track defaults (timeline).",
       "type": "string"
@@ -100,71 +104,228 @@
           ]
         },
         "action": {
-          "description": "Action selects the operation on a camera track (\"hold\", \"pan\", \"follow\") or actor track (\"walk\", \"state\", \"drop\", \"patrol\").",
+          "description": "Action selects the operation on a camera track (\"hold\", \"pan\", \"follow\" in 2D; \"shot\", \"move\", \"orbit\", \"dolly\", \"useCamera\" in 3D) or actor track (\"walk\", \"state\", \"drop\", \"patrol\" in 2D; \"move3d\", \"state\" in 3D).",
           "type": "string",
           "enum": [
             "hold",
             "pan",
             "follow",
+            "shot",
+            "move",
+            "orbit",
+            "dolly",
+            "useCamera",
             "walk",
             "state",
             "drop",
-            "patrol"
+            "patrol",
+            "move3d"
           ]
         },
         "target": {
-          "description": "Target is the scene object ID a camera clip holds on, pans to or follows.",
+          "description": "Target is the scene object ID a camera clip holds on, pans to, follows, looks at, orbits or activates (\"useCamera\").",
           "type": "string"
         },
         "fromX": {
-          "description": "FromX is the optional starting X coordinate for a camera pan or an actor walk, drop or patrol clip.",
+          "description": "FromX is the optional starting X coordinate for a 2D camera pan or a 2D actor walk, drop or patrol clip.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "fromY": {
-          "description": "FromY is the optional starting Y coordinate for a camera pan or an actor walk, drop or patrol clip.",
+          "description": "FromY is the optional starting Y coordinate for a 2D camera pan or a 2D actor walk, drop or patrol clip.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "toX": {
-          "description": "ToX is the destination X coordinate for a camera hold/pan or an actor walk, drop or patrol clip.",
+          "description": "ToX is the destination X coordinate for a 2D camera hold/pan or a 2D actor walk, drop or patrol clip.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "toY": {
-          "description": "ToY is the destination Y coordinate for a camera hold/pan or an actor walk, drop or patrol clip.",
+          "description": "ToY is the destination Y coordinate for a 2D camera hold/pan or a 2D actor walk, drop or patrol clip.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "offsetX": {
-          "description": "OffsetX is an optional horizontal camera offset applied when holding on, panning to or following a target object.",
+          "description": "OffsetX is an optional horizontal 2D camera offset applied when holding on, panning to or following a target object.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "offsetY": {
-          "description": "OffsetY is an optional vertical camera offset applied when holding on, panning to or following a target object.",
+          "description": "OffsetY is an optional vertical 2D camera offset applied when holding on, panning to or following a target object.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "zoom": {
-          "description": "Zoom is the optional target camera zoom factor (positive) on a camera clip.",
+          "description": "Zoom is the optional target 2D camera zoom factor (positive) on a 2D camera clip.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "exclusiveMinimum": 0,
           "maximum": 3.4028234663852886e+38
         },
+        "pos": {
+          "description": "Pos is the 3D world position [x, y, z] for a 3D camera \"shot\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "lookAt": {
+          "description": "LookAt is the 3D world look-at point [x, y, z] for a 3D camera \"shot\", \"orbit\" or \"dolly\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "euler": {
+          "description": "Euler is the 3D camera orientation [pitch, yaw, roll] in degrees for a 3D camera \"shot\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "fromPos": {
+          "description": "FromPos is the optional starting 3D position [x, y, z] for a 3D camera \"move\" or 3D actor \"move3d\" clip; defaults to the previous pose when omitted.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "toPos": {
+          "description": "ToPos is the destination 3D position [x, y, z] for a 3D camera \"move\" or 3D actor \"move3d\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "fromLookAt": {
+          "description": "FromLookAt is the optional starting 3D look-at point [x, y, z] for a 3D camera \"move\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "toLookAt": {
+          "description": "ToLookAt is the destination 3D look-at point [x, y, z] for a 3D camera \"move\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "fromEuler": {
+          "description": "FromEuler is the optional starting 3D orientation [pitch, yaw, roll] in degrees for a 3D camera \"move\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "toEuler": {
+          "description": "ToEuler is the destination 3D orientation [pitch, yaw, roll] in degrees for a 3D camera \"move\" clip.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "offset": {
+          "description": "Offset is an optional 3D world-space offset [x, y, z] added to a 3D camera clip's target object position.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "fov": {
+          "description": "FOV is the optional vertical field of view in degrees, in (0, 180), for 3D camera clips (\"shot\", \"move\", \"orbit\", \"dolly\", \"useCamera\").",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38,
+          "exclusiveMaximum": 180
+        },
+        "fromFov": {
+          "description": "FromFOV is the optional starting vertical field of view in degrees, in (0, 180), for a 3D camera \"move\" clip.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38,
+          "exclusiveMaximum": 180
+        },
+        "path": {
+          "description": "Path names a Path3D scene object ID followed by a 3D camera \"dolly\" clip or a 3D actor \"move3d\" clip.",
+          "type": "string"
+        },
+        "radius": {
+          "description": "Radius is the orbit distance (positive) around the target or lookAt center for a 3D camera \"orbit\" clip.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "exclusiveMinimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "height": {
+          "description": "Height is the vertical offset above the orbit center for a 3D camera \"orbit\" clip; defaults to 0.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "startAngle": {
+          "description": "StartAngle is the starting azimuth angle in degrees around +Y (0 = +Z, 90 = +X) for a 3D camera \"orbit\" clip; defaults to 0.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "endAngle": {
+          "description": "EndAngle is the ending azimuth angle in degrees around +Y for a 3D camera \"orbit\" clip.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "fromYaw": {
+          "description": "FromYaw is the optional starting yaw angle in degrees around +Y for a 3D actor \"move3d\" clip; defaults to the actor's current yaw when omitted.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
+        "toYaw": {
+          "description": "ToYaw is the optional ending yaw angle in degrees around +Y for a 3D actor \"move3d\" clip; when omitted, the actor faces its direction of motion.",
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        },
         "state": {
-          "description": "State is the animation state name played by an actor clip (required for \"state\" clips, optional for \"walk\", \"drop\" and \"patrol\").",
+          "description": "State is the animation state name played by an actor clip (required for \"state\" clips, optional for \"walk\", \"drop\", \"patrol\" and \"move3d\").",
+          "type": "string"
+        },
+        "crossfade": {
+          "description": "Crossfade is the optional anim3d crossfade duration for an actor \"state\" or \"move3d\" clip, written as a Go duration string such as \"200ms\".",
           "type": "string"
         },
         "speed": {
-          "description": "Speed is the optional travel speed in world units per second for an actor \"patrol\" clip; when omitted, patrol completes one full round-trip over Duration.",
+          "description": "Speed is the optional travel speed in world units per second for a 2D actor \"patrol\" clip; when omitted, patrol completes one full round-trip over Duration.",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "exclusiveMinimum": 0,

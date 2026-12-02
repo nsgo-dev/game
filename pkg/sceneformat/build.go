@@ -3,6 +3,7 @@ package sceneformat
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -10,14 +11,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/lights2d"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind"
 	"github.com/nsgo-dev/game/pkg/pathfind/navbake"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/skeletal"
+	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tilemap"
 	"github.com/nsgo-dev/game/pkg/tilemap/tileshape"
@@ -82,6 +86,10 @@ type BuiltScene struct {
 	// AmbientColor is the parsed 2D lighting ambient color; HasAmbient reports whether the scene sets one.
 	AmbientColor core.Color
 	HasAmbient   bool
+	// Modulate is the parsed whole-scene modulate color multiplying every layer; opaque white when unset.
+	Modulate core.Color
+	// CullMask restricts Draw and HitTest to layers and objects whose VisibilityLayers matches CullMask; 0 includes all layers and objects.
+	CullMask uint32
 	// Lights2D is the 2D lighting scene built from SceneDoc.AmbientColor, built-in light2d and occluder2d components, and tilemap collision shapes, or nil when the scene defines none.
 	Lights2D *lights2d.Scene
 	// SkipLights2D disables drawing Lights2D inside Draw when true (for example when an editor toggles lighting preview off).
@@ -107,6 +115,16 @@ type BuiltScene struct {
 	Signals *Signals
 	// Physics is the PhysicsScene built from this scene by BuildPhysics (set automatically by BuildPhysics), used by built-in motion behaviors such as bullet.bounceOffSolids and move_to.stopOnSolids.
 	Physics *PhysicsScene
+	// SoundEmitters are the 2D sound emitters built from ObjectDoc.Sound and the built-in "sound" component, in document order.
+	SoundEmitters []*SoundEmitter2D
+	// SoundZones is the 2D sound zone router built from ObjectDoc.SoundZone regions, or nil when the scene defines none.
+	SoundZones *sound.ZoneRouter
+	// SoundMixer, when set, receives live 2D listener updates and zone bus crossfade weights during UpdateSounds / Update.
+	SoundMixer *sound.Mixer
+	// SoundSoftware, when set, receives zone reverb send levels during UpdateSounds / Update.
+	SoundSoftware *sound.SoftwareMixer
+	// SoundListener2D, when non-nil, supplies the 2D listener used automatically by Update / UpdateWithViews.
+	SoundListener2D *sound.Listener2D
 
 	// DrawAllTiles makes Draw draw every tile of the layers' maps (BuiltLayer.Map). By default Draw culls them to the scene's view, its virtual viewport through the camera, which a view that shows more of the world, such as an editor's panned past the camera, sets it to avoid.
 	DrawAllTiles bool
@@ -123,6 +141,22 @@ type BuiltScene struct {
 	// tileSolids caches tileshape views of layers with a BuiltLayer.Map for solid queries.
 	tileSolids      []*tileshape.View
 	tileSolidsReady bool
+
+	// Runtime instancing, deferred free, and incremental subsystem ownership state.
+	groups           map[string][]*BuiltObject
+	visTable         *VisibilityLayerTable
+	prefixCounters   map[string]int
+	stepping         int
+	flushingFrees    bool
+	pendingFrees     []string
+	instantiateDepth int
+	instantiateStack []string
+	instantiateDocs  []*SceneDoc
+	boundSignals     []*Signals
+	lightByObj       map[string]*lights2d.Light
+	occluderOwner    []string
+	lights2DSpare    *lights2d.Scene
+	entityByObj      map[string]entities.Entity
 }
 
 // SetAnimator attaches ctrl as the runtime AnimatorController for objectID on this built scene (passing nil removes it).
@@ -161,9 +195,25 @@ type BuiltLayer struct {
 	Order int
 	// Visible controls whether Draw renders this layer.
 	Visible bool
+	// Tint is the parsed layer tint color multiplying every item in this layer; opaque white when unset.
+	Tint core.Color
+	// Opacity multiplies the opacity of every item in this layer, in [0, 1]; defaults to 1.
+	Opacity float32
 	// ParallaxX and ParallaxY are the layer's horizontal and vertical parallax scroll factors, defaulting to 1.
 	ParallaxX float32
 	ParallaxY float32
+	// OffsetX and OffsetY are the layer's current scroll offset in layer points, advanced by Step when AutoscrollX/Y are non-zero.
+	OffsetX float32
+	OffsetY float32
+	// AutoscrollX and AutoscrollY are the layer's continuous scroll speeds in layer points per second.
+	AutoscrollX float32
+	AutoscrollY float32
+	// Scale is the layer's uniform scale factor, defaulting to 1.
+	Scale float32
+	// Rotation is the layer's clockwise rotation in radians.
+	Rotation float32
+	// VisibilityLayers is the 32-bit visibility bitmask resolved from LayerDoc.VisibilityLayers; 0 matches every cull mask.
+	VisibilityLayers uint32
 	// RepeatX and RepeatY report whether a world-space layer tiles horizontally or vertically across the camera's visible region.
 	RepeatX bool
 	RepeatY bool
@@ -178,19 +228,32 @@ type BuiltLayer struct {
 	Batches []*sprite.Batch
 	// Emitters are the layer's built objects that carry a live 2D particle emitter (ObjectDoc.Particles), in document order.
 	Emitters []*BuiltObject
+	// Effects are the layer's built objects that carry a live particle effect player (ObjectDoc.Particles.Effect), in document order.
+	Effects []*BuiltObject
 	// Skeletons are the layer's built objects that carry a live 2D skeletal rig (BuiltObject.Skeleton), in Z order.
 	Skeletons []*BuiltObject
+	// Lines are the layer's built objects that carry a live 2D polyline mesh (BuiltObject.Line), in Z order.
+	Lines []*BuiltObject
+	// Polygons are the layer's built objects that carry a live 2D polygon mesh (BuiltObject.Polygon), in Z order.
+	Polygons []*BuiltObject
 	// Objects are the layer's top-level built objects in document order; each one's descendants hang from BuiltObject.Children.
 	Objects []*BuiltObject
 
-	// drawItems interleaves sprite batches, particle emitters, and skeletal rigs in exact ascending Z order.
+	// drawItems interleaves sprite batches, particle emitters, skeletal rigs, polylines, and polygons in exact ascending Z order.
 	drawItems []layerDrawItem
+	// drawables keeps every live drawable in exact ascending Z order so runtime inserts/removals maintain Z order and batch splitting.
+	drawables []layerDrawable
+	// batchPool recycles emptied sprite.Batch structs for zero-allocation steady-state spawning.
+	batchPool []*sprite.Batch
 }
 
 type layerDrawItem struct {
 	batch   *sprite.Batch
 	emitter *BuiltObject
+	effect  *BuiltObject
 	skel    *BuiltObject
+	line    *BuiltObject
+	poly    *BuiltObject
 }
 
 // BuiltObject is one object instantiated from an ObjectDoc.
@@ -207,10 +270,18 @@ type BuiltObject struct {
 	Sprite *sprite.Sprite
 	// Skeleton is the live 2D skeletal rig built from the object's "skeletal" component, or nil when none is configured. Its root transform, flips, alpha and Z track the object's world values and BuiltScene.Update advances its playback.
 	Skeleton *skeletal.Skeleton
+	// Line is the live 2D polyline mesh built from the object's "line2d" component, or nil when none is configured.
+	Line *sprite.Line
+	// Polygon is the live 2D polygon mesh built from the object's "polygon2d" component, or nil when none is configured.
+	Polygon *sprite.Polygon
 	// Material is the shared material resolved from Doc.Material, or nil when the object names none. It is the resolver's value, not a copy, so an edit reloaded into it reaches every scene that uses it.
 	Material *resource.Material
 	// Emitter is the live 2D particle emitter built from Doc.Particles, or nil when the object has none. BuiltScene.Update steps it and BuiltScene.Draw draws it at the object's world transform.
 	Emitter *particles.Emitter
+	// Effect is the live effect player built from Doc.Particles.Effect, or nil when the object has none. BuiltScene.Update steps it and BuiltScene.Draw draws it at the object's world transform; BuiltObject.Sync and BuiltScene.SetParticleQuality keep its placement and quality current.
+	Effect *particles.EffectPlayer
+	// SoundEmitter is the live 2D sound emitter built from Doc.Sound or the built-in "sound" component, or nil when the object has none.
+	SoundEmitter *SoundEmitter2D
 	// Parent is the object this one is a child of, or nil for a top-level object.
 	Parent *BuiltObject
 	// Children are the object's built children in document order.
@@ -219,10 +290,28 @@ type BuiltObject struct {
 	World math2d.Affine
 	// WorldAlpha is the object's alpha multiplied by every ancestor's.
 	WorldAlpha float32
+	// WorldModulate is the object's composed RGBA modulate color for its own drawables (parent inherited modulate * Doc.Modulate * Doc.SelfModulate); opaque white when untinted.
+	WorldModulate core.Color
+	// WorldVisible reports whether this object and every ancestor are visible; false skips drawing and hit testing for the entire subtree.
+	WorldVisible bool
+	// VisibilityLayers is the 32-bit visibility bitmask resolved from Doc.VisibilityLayers; 0 matches every cull mask.
+	VisibilityLayers uint32
 
-	emitterBaseRot float32
-	emitterZ       int
-	freed          bool
+	inheritedModulate core.Color
+	hasInheritedMod   bool
+	emitterBaseRot    float32
+	emitterZ          int
+	freed             bool
+	pendingFree       bool
+	freeing           bool
+	world             *entities.World
+	entity            entities.Entity
+	signals           *Signals
+	poolSlot          *instancePoolSlot
+}
+
+func (bo *BuiltObject) isDead() bool {
+	return bo == nil || bo.freed || bo.pendingFree || bo.freeing
 }
 
 // Build validates doc, resolves its referenced atlases and tilemaps through resolver, and returns a BuiltScene ready to draw. A single grid of atlas frames becomes a sprite batch (BuiltLayer.Tilemap); a layered grid, with the YAML tileset it names read through a FileResolver, and a Tiled or LDtk source, read through a TilemapResolver when the resolver implements one and otherwise through a FileResolver, become a tilemap.Tilemap (BuiltLayer.Map). A scene that instances or inherits other scene files (SceneDoc.RefersToScenes) is first resolved with Resolve, which loads them through resolver when it implements SceneResolver.
@@ -239,9 +328,23 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 		doc = resolved
 	}
 
+	var visTable *VisibilityLayerTable
+	if vr, ok := resolver.(VisibilityLayerResolver); ok {
+		visTable = vr.VisibilityLayers()
+	}
+
 	built := &BuiltScene{
-		Doc:     doc,
-		Objects: make(map[string]*BuiltObject),
+		Doc:      doc,
+		Modulate: opaqueWhite,
+		Objects:  make(map[string]*BuiltObject),
+		visTable: visTable,
+	}
+	if doc.Modulate != "" {
+		c, err := parseHexColor(doc.Modulate)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: modulate %w", err)
+		}
+		built.Modulate = c
 	}
 	if doc.BackgroundColor != "" {
 		c, err := core.ParseColor(doc.BackgroundColor)
@@ -343,6 +446,48 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	getSkeleton := makeSkeletonLoader(resolver)
 	tiles := &tilemapBuilder{doc: doc, resolver: resolver, getAtlas: getAtlas, tilesets: make(map[string]*tilemap.TilesetDoc)}
 
+	particle3DConfigs := make(map[string]particles.Emitter3DConfig)
+	getParticles3D := func(file string) (particles.Emitter3DConfig, error) {
+		if cfg, ok := particle3DConfigs[file]; ok {
+			return cfg, nil
+		}
+		fr, ok := resolver.(FileResolver)
+		if !ok {
+			return particles.Emitter3DConfig{}, fmt.Errorf("sceneformat: 3D particles %q requires a FileResolver (such as FSAssets)", file)
+		}
+		data, err := fr.ReadFile(file)
+		if err != nil {
+			return particles.Emitter3DConfig{}, fmt.Errorf("sceneformat: read 3D particles %q: %w", file, err)
+		}
+		cfg, err := particles.UnmarshalConfig3DYAML(data)
+		if err != nil {
+			return particles.Emitter3DConfig{}, fmt.Errorf("sceneformat: parse 3D particles %q: %w", file, loaderr.WithFile(err, file))
+		}
+		particle3DConfigs[file] = cfg
+		return cfg, nil
+	}
+
+	effectFiles := make(map[string]*particles.Effect)
+	getEffect := func(file string) (*particles.Effect, error) {
+		if e, ok := effectFiles[file]; ok {
+			return e, nil
+		}
+		fr, ok := resolver.(FileResolver)
+		if !ok {
+			return nil, fmt.Errorf("sceneformat: effect %q requires a FileResolver (such as FSAssets)", file)
+		}
+		data, err := fr.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: read effect %q: %w", file, err)
+		}
+		e, err := particles.UnmarshalEffectYAML(data)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: parse effect %q: %w", file, loaderr.WithFile(err, file))
+		}
+		effectFiles[file] = &e
+		return &e, nil
+	}
+
 	// Sort layer indices stably by Order so doc.Layers is never mutated.
 	order := make([]int, len(doc.Layers))
 	for i := range order {
@@ -355,19 +500,42 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	built.Layers = make([]*BuiltLayer, 0, len(doc.Layers))
 	for _, idx := range order {
 		ld := &doc.Layers[idx]
+		layerTint := opaqueWhite
+		if ld.Tint != "" {
+			c, err := parseHexColor(ld.Tint)
+			if err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q tint %w", ld.Name, err)
+			}
+			layerTint = c
+		}
+		var layerVisMask uint32
+		if visTable != nil && len(ld.VisibilityLayers) > 0 {
+			mask, err := visTable.Mask(ld.VisibilityLayers...)
+			if err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q: %w", ld.Name, err)
+			}
+			layerVisMask = mask
+		}
 		bl := &BuiltLayer{
-			Doc:          ld,
-			Name:         ld.Name,
-			Space:        ld.EffectiveSpace(),
-			Order:        ld.Order,
-			Visible:      ld.IsVisible(),
-			ParallaxX:    ld.EffectiveParallaxX(),
-			ParallaxY:    ld.EffectiveParallaxY(),
-			RepeatX:      ld.RepeatX,
-			RepeatY:      ld.RepeatY,
-			RepeatWidth:  ld.RepeatWidth,
-			RepeatHeight: ld.RepeatHeight,
-			Objects:      make([]*BuiltObject, 0, len(ld.Objects)),
+			Doc:              ld,
+			Name:             ld.Name,
+			Space:            ld.EffectiveSpace(),
+			Order:            ld.Order,
+			Visible:          ld.IsVisible(),
+			Tint:             layerTint,
+			Opacity:          ld.EffectiveOpacity(),
+			ParallaxX:        ld.EffectiveParallaxX(),
+			ParallaxY:        ld.EffectiveParallaxY(),
+			AutoscrollX:      ld.AutoscrollX,
+			AutoscrollY:      ld.AutoscrollY,
+			Scale:            ld.EffectiveScale(),
+			Rotation:         ld.Rotation,
+			VisibilityLayers: layerVisMask,
+			RepeatX:          ld.RepeatX,
+			RepeatY:          ld.RepeatY,
+			RepeatWidth:      ld.RepeatWidth,
+			RepeatHeight:     ld.RepeatHeight,
+			Objects:          make([]*BuiltObject, 0, len(ld.Objects)),
 		}
 
 		if ld.Tilemap != nil {
@@ -391,22 +559,25 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 
 		var drawables []layerDrawable
 		for j := range ld.Objects {
-			bo, err := buildObject(built, bl, nil, &ld.Objects[j], resolver, getAtlas, getMaterial, getParticles, getSkeleton, &drawables)
+			bo, err := buildObject(built, bl, nil, &ld.Objects[j], resolver, getAtlas, getMaterial, getParticles, getParticles3D, getEffect, getSkeleton, &drawables)
 			if err != nil {
 				return nil, err
 			}
 			bl.Objects = append(bl.Objects, bo)
 		}
 
-		bl.Batches, bl.Skeletons, bl.drawItems = groupLayerDrawables(drawables)
+		bl.Batches, bl.Skeletons, bl.Lines, bl.Polygons, bl.drawItems = groupLayerDrawables(drawables)
+		bl.drawables = drawables
 		built.Layers = append(built.Layers, bl)
 	}
 
-	lights, err := BuildLights2D(built)
+	lights, lightByObj, occluderOwner, err := buildLights2DTracked(built)
 	if err != nil {
 		return nil, err
 	}
 	built.Lights2D = lights
+	built.lightByObj = lightByObj
+	built.occluderOwner = occluderOwner
 
 	navBake, navMesh, err := BuildNavMesh2D(built)
 	if err != nil {
@@ -434,6 +605,15 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 	built.behaviors = behaviors
 	built.behaviorByID = behaviorByID
 
+	soundEmitters, err := extractBuiltSoundEmitters2D(built, resolver)
+	if err != nil {
+		return nil, err
+	}
+	built.SoundEmitters = soundEmitters
+	if zones := ExtractSoundZones2D(doc); len(zones) > 0 {
+		built.SoundZones = sound.NewZoneRouter("", zones...)
+	}
+
 	return built, nil
 }
 
@@ -441,22 +621,26 @@ type layerDrawable struct {
 	z       int
 	sprite  *BuiltObject
 	emitter *BuiltObject
+	effect  *BuiltObject
 	skel    *BuiltObject
+	line    *BuiltObject
+	poly    *BuiltObject
 }
 
 // buildObject builds od under parent (nil for a top-level object), composing its world transform, then builds its children. It records every built object in built.Objects and appends the ones with a sprite, particle emitter, or skeletal rig to drawables in depth-first order, each parent before its children.
-func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *ObjectDoc, resolver AssetResolver, getAtlas func(string) (*sprite.Atlas, error), getMaterial func(string) (*resource.Material, error), getParticles func(string) (particles.Config, error), getSkeleton func(string) (*skeletal.SkeletonData, error), drawables *[]layerDrawable) (*BuiltObject, error) {
+func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *ObjectDoc, resolver AssetResolver, getAtlas func(string) (*sprite.Atlas, error), getMaterial func(string) (*resource.Material, error), getParticles func(string) (particles.Config, error), getParticles3D func(string) (particles.Emitter3DConfig, error), getEffect func(string) (*particles.Effect, error), getSkeleton func(string) (*skeletal.SkeletonData, error), drawables *[]layerDrawable) (*BuiltObject, error) {
 	bo := &BuiltObject{
-		Doc:        od,
-		ID:         od.ID,
-		Layer:      bl.Name,
-		Parent:     parent,
-		World:      od.LocalTransform(),
-		WorldAlpha: od.EffectiveAlpha(),
+		Doc:    od,
+		ID:     od.ID,
+		Layer:  bl.Name,
+		Parent: parent,
+		World:  od.LocalTransform(),
 	}
 	if parent != nil {
 		bo.World = parent.World.Mul(bo.World)
-		bo.WorldAlpha *= parent.WorldAlpha
+	}
+	if err := bo.computeAppearance(parent, od, built.visTable); err != nil {
+		return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
 	}
 	if od.Material != "" {
 		mat, err := getMaterial(od.Material)
@@ -491,17 +675,52 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 		sp.OriginY = od.OriginY
 		sp.FlipX = od.FlipX
 		sp.FlipY = od.FlipY
-		sp.Alpha = bo.WorldAlpha
 		sp.Z = od.Z
 		bo.Atlas = atlas
 		bo.Sprite = &sp
+		bo.syncSpriteAppearance()
 		if bo.Material != nil {
-			bo.syncMaterial()
 			built.materialed = append(built.materialed, bo)
 		}
 		*drawables = append(*drawables, layerDrawable{z: sp.Z, sprite: bo})
 	}
-	if od.Particles != nil {
+	if od.Particles != nil && od.Particles.Effect != "" {
+		eff, err := getEffect(od.Particles.Effect)
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+		}
+		// Each object gets its own parameter values; the loaded effect is shared by every object that names it.
+		objectEffect := *eff
+		objectEffect.Params = maps.Clone(eff.Params)
+		for _, name := range slices.Sorted(maps.Keys(od.Particles.Params)) {
+			if err := objectEffect.SetParamValue(name, od.Particles.Params[name]); err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: particles params: %w", bl.Name, od.ID, err)
+			}
+		}
+		player, err := particles.NewEffectPlayer(&objectEffect, particles.EffectFiles{Particle2D: getParticles, Particle3D: getParticles3D})
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+		}
+		if od.Particles.Atlas != "" {
+			atlas, err := getAtlas(od.Particles.Atlas)
+			if err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: particles atlas: %w", bl.Name, od.ID, err)
+			}
+			if err := player.SetAtlas(atlas); err != nil {
+				return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
+			}
+		}
+		if od.Z != 0 {
+			player.SetZ(od.Z)
+		}
+		wx, wy, wrot := emitterWorldTransform(parent, od, bo.World)
+		player.Play(wx, wy)
+		player.SetTransform(wx, wy, wrot)
+		bo.Effect = player
+		bo.emitterZ = od.Z
+		bl.Effects = append(bl.Effects, bo)
+		*drawables = append(*drawables, layerDrawable{z: bo.emitterZ, effect: bo})
+	} else if od.Particles != nil {
 		cfg, err := getParticles(od.Particles.File)
 		if err != nil {
 			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
@@ -527,6 +746,7 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 		bo.Emitter = em
 		bo.emitterBaseRot = cfg.Rotation
 		bo.emitterZ = em.Z
+		bo.syncEmitterAppearance()
 		bl.Emitters = append(bl.Emitters, bo)
 		*drawables = append(*drawables, layerDrawable{z: bo.emitterZ, emitter: bo})
 	}
@@ -536,9 +756,19 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 	if bo.Skeleton != nil {
 		*drawables = append(*drawables, layerDrawable{z: od.Z, skel: bo})
 	}
+	if err := buildObjectMesh2D(bl, bo, resolver); err != nil {
+		return nil, err
+	}
+	if bo.Polygon != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, poly: bo})
+	}
+	if bo.Line != nil {
+		*drawables = append(*drawables, layerDrawable{z: od.Z, line: bo})
+	}
 	built.Objects[od.ID] = bo
+	built.addObjectGroups(bo)
 	for i := range od.Children {
-		child, err := buildObject(built, bl, bo, &od.Children[i], resolver, getAtlas, getMaterial, getParticles, getSkeleton, drawables)
+		child, err := buildObject(built, bl, bo, &od.Children[i], resolver, getAtlas, getMaterial, getParticles, getParticles3D, getEffect, getSkeleton, drawables)
 		if err != nil {
 			return nil, err
 		}
@@ -839,25 +1069,41 @@ func buildTilemapBatch(layerName string, resolved *TilemapDoc, getAtlas func(str
 	return &sprite.Batch{Atlas: atlas, Sprites: sprites}, float32(resolved.Width) * float32(resolved.TileWidth), float32(resolved.Height) * float32(resolved.TileHeight), nil
 }
 
-// groupLayerDrawables sorts drawables stably by Z, groups consecutive sprites sharing an atlas into sprite.Batch values, and returns the sprite batches list, the layer's skeleton list, and the interleaved draw items preserving exact Z order across sprites, particle emitters, and skeletal rigs.
-func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltObject, []layerDrawItem) {
+// groupLayerDrawables sorts drawables stably by Z, groups consecutive sprites sharing an atlas into sprite.Batch values, and returns the sprite batches list, the layer's skeleton, line, and polygon lists, and the interleaved draw items preserving exact Z order.
+func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltObject, []*BuiltObject, []*BuiltObject, []layerDrawItem) {
 	if len(drawables) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	slices.SortStableFunc(drawables, func(a, b layerDrawable) int {
 		return cmp.Compare(a.z, b.z)
 	})
 	var batches []*sprite.Batch
 	var skeletons []*BuiltObject
+	var lines []*BuiltObject
+	var polygons []*BuiltObject
 	var items []layerDrawItem
 	for _, dr := range drawables {
 		if dr.emitter != nil {
 			items = append(items, layerDrawItem{emitter: dr.emitter})
 			continue
 		}
+		if dr.effect != nil {
+			items = append(items, layerDrawItem{effect: dr.effect})
+			continue
+		}
 		if dr.skel != nil {
 			skeletons = append(skeletons, dr.skel)
 			items = append(items, layerDrawItem{skel: dr.skel})
+			continue
+		}
+		if dr.poly != nil {
+			polygons = append(polygons, dr.poly)
+			items = append(items, layerDrawItem{poly: dr.poly})
+			continue
+		}
+		if dr.line != nil {
+			lines = append(lines, dr.line)
+			items = append(items, layerDrawItem{line: dr.line})
 			continue
 		}
 		bo := dr.sprite
@@ -872,10 +1118,93 @@ func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltOb
 		batches = append(batches, b)
 		items = append(items, layerDrawItem{batch: b})
 	}
-	return batches, skeletons, items
+	return batches, skeletons, lines, polygons, items
 }
 
-// syncSkeleton copies the object's composed world transform, flips, alpha and Z onto its live skeletal rig and updates its bone world transforms. It reports false when the composed world transform is sheared.
+func (bo *BuiltObject) computeAppearance(parent *BuiltObject, od *ObjectDoc, visTable *VisibilityLayerTable) error {
+	parentAlpha := float32(1)
+	parentMod := opaqueWhite
+	parentVisible := true
+	if parent != nil {
+		parentAlpha = parent.WorldAlpha
+		if parent.hasInheritedMod {
+			parentMod = parent.inheritedModulate
+		}
+		parentVisible = parent.WorldVisible
+	}
+	bo.WorldAlpha = parentAlpha * od.EffectiveAlpha()
+	ownMod := parseColorOrWhite(od.Modulate)
+	ownSelf := parseColorOrWhite(od.SelfModulate)
+	bo.inheritedModulate = multiplyColor(parentMod, ownMod)
+	bo.hasInheritedMod = true
+	bo.WorldModulate = multiplyColor(bo.inheritedModulate, ownSelf)
+	bo.WorldVisible = parentVisible && od.IsVisible()
+	if visTable != nil {
+		if len(od.VisibilityLayers) > 0 {
+			mask, err := visTable.Mask(od.VisibilityLayers...)
+			if err != nil {
+				return err
+			}
+			bo.VisibilityLayers = mask
+		} else {
+			bo.VisibilityLayers = 0
+		}
+	} else if len(od.VisibilityLayers) == 0 {
+		bo.VisibilityLayers = 0
+	}
+	return nil
+}
+
+func (bo *BuiltObject) syncSpriteAppearance() {
+	if bo.Sprite == nil {
+		return
+	}
+	if !bo.WorldVisible {
+		bo.Sprite.Alpha = 0
+		bo.Sprite.Tint = 0
+		if bo.Material != nil {
+			bo.Sprite.Blend = bo.Material.BlendOp()
+		}
+		return
+	}
+	modAlpha := float32(bo.WorldModulate&0xff) / 255
+	alpha := bo.WorldAlpha * modAlpha
+	if bo.Material != nil {
+		alpha *= bo.Material.EffectiveOpacity()
+		bo.Sprite.Blend = bo.Material.BlendOp()
+	}
+	bo.Sprite.Alpha = alpha
+	rgb := bo.WorldModulate | 0xff
+	if rgb == opaqueWhite {
+		bo.Sprite.Tint = 0
+	} else {
+		bo.Sprite.Tint = rgb
+	}
+}
+
+func (bo *BuiltObject) syncEmitterAppearance() {
+	if bo.Emitter == nil {
+		return
+	}
+	if !bo.WorldVisible {
+		bo.Emitter.Tint = 0xff000000
+		return
+	}
+	a := float32(bo.WorldModulate&0xff) * bo.WorldAlpha
+	ai := uint32(math.Round(float64(clamp01f32(a/255) * 255)))
+	if ai == 0 {
+		bo.Emitter.Tint = 0xff000000
+		return
+	}
+	c := core.Color(uint32(bo.WorldModulate&0xffffff00) | ai)
+	if c == opaqueWhite {
+		bo.Emitter.Tint = 0
+	} else {
+		bo.Emitter.Tint = c
+	}
+}
+
+// syncSkeleton copies the object's composed world transform, flips, alpha, modulate, visibility and Z onto its live skeletal rig and updates its bone world transforms. It reports false when the composed world transform is sheared.
 func (bo *BuiltObject) syncSkeleton() bool {
 	if bo.Skeleton == nil || bo.Doc == nil {
 		return true
@@ -893,30 +1222,40 @@ func (bo *BuiltObject) syncSkeleton() bool {
 	}
 	sk.FlipX = od.FlipX
 	sk.FlipY = od.FlipY
-	sk.Alpha = bo.WorldAlpha
+	if !bo.WorldVisible {
+		sk.Alpha = 0
+		sk.Tint = 0
+	} else {
+		modAlpha := float32(bo.WorldModulate&0xff) / 255
+		sk.Alpha = bo.WorldAlpha * modAlpha
+		rgb := bo.WorldModulate | 0xff
+		if rgb == opaqueWhite {
+			sk.Tint = 0
+		} else {
+			sk.Tint = rgb
+		}
+	}
 	sk.Z = od.Z
 	sk.UpdateWorldTransforms()
 	return true
 }
 
-// syncMaterial sets the object's sprite to draw with its material: the object's world alpha (its alpha times every ancestor's) times the material's opacity, and the material's blend mode.
+// syncMaterial sets the object's sprite to draw with its material: the object's world alpha and modulate times the material's opacity, and the material's blend mode.
 func (bo *BuiltObject) syncMaterial() {
 	if bo.Sprite == nil || bo.Material == nil {
 		return
 	}
-	bo.Sprite.Alpha = bo.WorldAlpha * bo.Material.EffectiveOpacity()
-	bo.Sprite.Blend = bo.Material.BlendOp()
+	bo.syncSpriteAppearance()
 }
 
-// Sync recomputes the object's World and WorldAlpha from its document and its parent's, copies its transform, sprite frame (when found in Atlas), origin, flip and alpha onto its sprite (times its material's opacity, as Build does), and does the same for its descendants, so an edit to the document fields of a built object, such as one an animation makes, shows on the next Draw. It reports false, and leaves the sprite's transform as it was, for a sprite whose composed transform is sheared, which a sprite cannot draw.
+// Sync recomputes the object's World, WorldAlpha, WorldModulate and WorldVisible from its document and its parent's, copies its transform, sprite frame (when found in Atlas), origin, flip, alpha, modulate and visibility onto its sprite, emitter and skeleton, and does the same for its descendants, so an edit to the document fields of a built object, such as one an animation makes, shows on the next Draw. It reports false, and leaves the sprite's transform as it was, for a sprite whose composed transform is sheared, which a sprite cannot draw.
 func (bo *BuiltObject) Sync() bool {
 	od := bo.Doc
 	bo.World = od.LocalTransform()
-	bo.WorldAlpha = od.EffectiveAlpha()
 	if bo.Parent != nil {
 		bo.World = bo.Parent.World.Mul(bo.World)
-		bo.WorldAlpha *= bo.Parent.WorldAlpha
 	}
+	_ = bo.computeAppearance(bo.Parent, od, nil)
 	ok := true
 	if sp := bo.Sprite; sp != nil {
 		if bo.Parent == nil {
@@ -935,13 +1274,17 @@ func (bo *BuiltObject) Sync() bool {
 		}
 		sp.OriginX, sp.OriginY = od.OriginX, od.OriginY
 		sp.FlipX, sp.FlipY = od.FlipX, od.FlipY
-		sp.Alpha = bo.WorldAlpha
-		bo.syncMaterial()
+		bo.syncSpriteAppearance()
 	}
 	if bo.Emitter != nil {
 		wx, wy, wrot := emitterWorldTransform(bo.Parent, od, bo.World)
 		bo.Emitter.Follow(wx, wy)
 		bo.Emitter.Rotation = wrot + bo.emitterBaseRot
+		bo.syncEmitterAppearance()
+	}
+	if bo.Effect != nil {
+		wx, wy, wrot := emitterWorldTransform(bo.Parent, od, bo.World)
+		bo.Effect.SetTransform(wx, wy, wrot)
 	}
 	if !bo.syncSkeleton() {
 		ok = false
@@ -952,6 +1295,20 @@ func (bo *BuiltObject) Sync() bool {
 		}
 	}
 	return ok
+}
+
+// SetParticleQuality sets the quality level every built effect player compares its emitters' minQuality against, such as the level quality.Selector currently picks. BuiltScene.Update steps players whose emitters are below the level without emitting, and BuiltScene.Draw skips them.
+func (s *BuiltScene) SetParticleQuality(level quality.Level) {
+	if s == nil {
+		return
+	}
+	for _, l := range s.Layers {
+		for _, bo := range l.Effects {
+			if bo.Effect != nil {
+				bo.Effect.SetQuality(level)
+			}
+		}
+	}
 }
 
 // SyncMaterials copies the current state of every object's material onto its sprite, so a material reloaded in place (resource.Library.Reload) shows on the next draw. Draw calls it first; call it directly to read the sprites without drawing.
@@ -1018,15 +1375,38 @@ func (s *BuiltScene) Draw(d *core.Drawing) {
 	}
 
 	for i, layer := range s.Layers {
-		if !layer.Visible {
+		if !layer.Visible || !visibilityMatches(layer.VisibilityLayers, s.CullMask) {
 			continue
 		}
-		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 {
+		scale := layer.effectiveScale()
+		if !isFinite(scale) || scale == 0 || !isFinite(layer.Rotation) {
+			if i == lastWorld {
+				drawLights()
+			}
+			continue
+		}
+		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 || len(layer.Lines) > 0 || len(layer.Polygons) > 0 {
 			view := s.tileView(layer.Space, vw, vh)
 			if layer.Space == SpaceWorld && s.Camera != nil {
-				s.drawWithCamera(d, vw, vh, layer, view)
+				s.drawWithCamera(d, vw, vh, layer, view, scale)
 			} else {
-				drawLayer(d, layer, view)
+				hasXform := layer.OffsetX != 0 || layer.OffsetY != 0 || layer.Rotation != 0 || scale != 1
+				if hasXform {
+					d.Save()
+					if layer.OffsetX != 0 || layer.OffsetY != 0 {
+						d.Translate(layer.OffsetX, layer.OffsetY)
+					}
+					if layer.Rotation != 0 {
+						d.Rotate(layer.Rotation)
+					}
+					if scale != 1 {
+						d.Scale(scale, scale)
+					}
+				}
+				layer.drawWithModulate(d, view, s.Modulate, s.CullMask)
+				if hasXform {
+					d.Restore()
+				}
 			}
 		}
 		if i == lastWorld {
@@ -1060,49 +1440,98 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 	if s == nil {
 		return
 	}
+	s.beginStep()
+	defer s.endStep()
 	if len(s.Notifiers) > 0 {
 		vs := s.notifierViews(views)
 		for _, n := range s.Notifiers {
+			if n.Object.isDead() {
+				continue
+			}
 			n.syncRect()
 			n.Step(vs...)
 		}
 	}
 	for _, l := range s.Layers {
+		l.Step(dt)
 		if l.Map != nil {
 			l.Map.Update(dt)
 		}
 		for _, bo := range l.Emitters {
+			if bo.isDead() {
+				continue
+			}
 			if bo.Emitter != nil && !s.paused(s.notifierByObject, bo, onScreenPauseParticles) {
 				bo.Emitter.Update(dt)
 			}
 		}
+		for _, bo := range l.Effects {
+			if bo.Effect != nil && !s.paused(s.notifierByObject, bo, onScreenPauseParticles) {
+				bo.Effect.Update(dt)
+			}
+		}
 		for _, bo := range l.Skeletons {
+			if bo.isDead() {
+				continue
+			}
 			if bo.Skeleton != nil && !s.paused(s.notifierByObject, bo, onScreenPauseSkeleton) {
 				bo.Skeleton.Update(dt)
 			}
 		}
 	}
+	if len(s.SoundEmitters) > 0 || s.SoundZones != nil {
+		var l sound.Listener2D
+		if s.SoundListener2D != nil {
+			l = *s.SoundListener2D
+		} else {
+			if s.SoundMixer != nil {
+				l = s.SoundMixer.Listener2D()
+			}
+			if s.Camera != nil {
+				l.Position = math2d.V2(s.Camera.X, s.Camera.Y)
+				l.Rotation = s.Camera.Rotation
+			}
+		}
+		s.UpdateSounds(l, dt)
+	}
 }
 
-func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *BuiltLayer, view *tilemap.Camera) {
+func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *BuiltLayer, view *tilemap.Camera, scale float32) {
 	cam := s.Camera
 	zoom := cam.EffectiveZoom()
 	cx, cy := vw/2, vh/2
 	camX, camY := clampCamera(cam.X, cam.Y, vw, vh, zoom, cam.Bounds)
-	pcamX, pcamY := camX*layer.ParallaxX, camY*layer.ParallaxY
+	pcamX, pcamY := camX*layer.ParallaxX-layer.OffsetX, camY*layer.ParallaxY-layer.OffsetY
+
+	contentX, contentY := pcamX, pcamY
+	contentZoom := zoom
+	contentRot := cam.Rotation
+	if layer.Rotation != 0 || scale != 1 {
+		rx, ry := float64(pcamX), float64(pcamY)
+		if layer.Rotation != 0 {
+			sn, cs := math.Sincos(float64(-layer.Rotation))
+			rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+		}
+		contentX = float32(rx / float64(scale))
+		contentY = float32(ry / float64(scale))
+		contentZoom = zoom * float32(math.Abs(float64(scale)))
+		contentRot = cam.Rotation - layer.Rotation
+	}
 
 	layerView := view
 	if layerView != nil {
 		pview := *layerView
-		pview.X = pcamX
-		pview.Y = pcamY
+		pview.X = contentX
+		pview.Y = contentY
+		pview.Zoom = contentZoom
+		pview.Rotation = contentRot
 		layerView = &pview
 	}
-	minCol, maxCol, minRow, maxRow, rx, ry := layer.RepeatTileRanges(pcamX, pcamY, vw, vh, zoom, cam.Rotation)
+	minCol, maxCol, minRow, maxRow, rx, ry := layer.RepeatTileRanges(contentX, contentY, vw, vh, contentZoom, contentRot)
 
-	// Identity camera without repeat needs no Save/Restore wrapper.
-	if zoom == 1 && cam.Rotation == 0 && cx-pcamX == 0 && cy-pcamY == 0 && !rx && !ry {
-		drawLayer(d, layer, layerView)
+	// Identity camera and layer transform without repeat needs no Save/Restore wrapper.
+	if zoom == 1 && cam.Rotation == 0 && cx-pcamX == 0 && cy-pcamY == 0 && layer.Rotation == 0 && scale == 1 && !rx && !ry {
+		layer.drawWithModulate(d, layerView, s.Modulate, s.CullMask)
 		return
 	}
 
@@ -1125,8 +1554,14 @@ func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *Buil
 			d.Translate(-pcamX, -pcamY)
 		}
 	}
+	if layer.Rotation != 0 {
+		d.Rotate(layer.Rotation)
+	}
+	if scale != 1 {
+		d.Scale(scale, scale)
+	}
 	if !rx && !ry {
-		drawLayer(d, layer, layerView)
+		layer.drawWithModulate(d, layerView, s.Modulate, s.CullMask)
 	} else {
 		for row := minRow; row <= maxRow; row++ {
 			var ty float32
@@ -1149,7 +1584,7 @@ func (s *BuiltScene) drawWithCamera(d *core.Drawing, vw, vh float32, layer *Buil
 					d.Save()
 					d.Translate(tx, ty)
 				}
-				drawLayer(d, layer, tileView)
+				layer.drawWithModulate(d, tileView, s.Modulate, s.CullMask)
 				if tx != 0 || ty != 0 {
 					d.Restore()
 				}
@@ -1271,52 +1706,32 @@ func clampCamera(x, y, vw, vh, zoom float32, b *BoundsDoc) (float32, float32) {
 	return x, y
 }
 
-// DrawObjects draws the layer's sprite batches, particle emitters, and skeletal rigs into d in exact Z order.
+// DrawObjects draws the layer's sprite batches, particle emitters, particle effects, skeletal rigs, polygons, and polylines into d in exact Z order.
 func (l *BuiltLayer) DrawObjects(d *core.Drawing) {
 	if l == nil || d == nil {
 		return
 	}
-	if len(l.drawItems) > 0 {
-		for _, item := range l.drawItems {
-			if item.batch != nil {
-				item.batch.Draw(d)
-			} else if item.emitter != nil && item.emitter.Emitter != nil {
-				item.emitter.Emitter.Draw(d)
-			} else if item.skel != nil && item.skel.Skeleton != nil {
-				item.skel.Skeleton.Draw(d)
-			}
-		}
-		return
-	}
-	for _, b := range l.Batches {
-		b.Draw(d)
-	}
-	for _, bo := range l.Emitters {
-		if bo.Emitter != nil {
-			bo.Emitter.Draw(d)
-		}
-	}
-	for _, bo := range l.Skeletons {
-		if bo.Skeleton != nil {
-			bo.Skeleton.Draw(d)
-		}
-	}
+	l.drawObjectsWithCull(d, 0, 0, 1, false)
 }
 
-// Draw draws the layer's tilemap, layered map, and Z-order interleaved sprite batches, particle emitters, and skeletal rigs into d. When view is nil, every tile of Map draws without culling.
+// Draw draws the layer's tilemap, layered map, and Z-order interleaved sprite batches, particle emitters, and skeletal rigs into d, applying the layer's Tint and Opacity. When view is nil, every tile of Map draws without culling.
 func (l *BuiltLayer) Draw(d *core.Drawing, view *tilemap.Camera) {
 	if l == nil || d == nil {
 		return
 	}
-	if l.Tilemap != nil {
-		l.Tilemap.Draw(d)
-	}
-	if l.Map != nil {
-		l.Map.Draw(d, view)
-	}
-	l.DrawObjects(d)
+	l.drawWithModulate(d, view, 0, 0)
 }
 
-func drawLayer(d *core.Drawing, layer *BuiltLayer, view *tilemap.Camera) {
-	layer.Draw(d, view)
+// DrawLayer draws layer into d applying both the scene's Modulate and CullMask alongside the layer's Tint and Opacity. When view is nil, every tile of Map draws without culling.
+func (s *BuiltScene) DrawLayer(d *core.Drawing, layer *BuiltLayer, view *tilemap.Camera) {
+	if layer == nil || d == nil {
+		return
+	}
+	var mod core.Color
+	var mask uint32
+	if s != nil {
+		mod = s.Modulate
+		mask = s.CullMask
+	}
+	layer.drawWithModulate(d, view, mod, mask)
 }

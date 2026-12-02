@@ -113,7 +113,7 @@ paths:
         "401":
           $ref: "#/components/responses/InvalidCredentials"
         "403":
-          $ref: "#/components/responses/Suspended"
+          $ref: "#/components/responses/SignInForbidden"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
         "500":
@@ -168,7 +168,7 @@ paths:
         "401":
           $ref: "#/components/responses/InvalidCredentials"
         "403":
-          $ref: "#/components/responses/Suspended"
+          $ref: "#/components/responses/RefreshForbidden"
         "413":
           $ref: "#/components/responses/RequestTooLarge"
         "500":
@@ -287,6 +287,58 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
+  /v1/password/reset/request:
+    post:
+      operationId: requestPasswordReset
+      summary: Request a password reset email
+      description: >-
+        Sends a single-use, expiring password reset code to the email address if
+        it belongs to an active account. Unknown and suspended addresses answer
+        204 and take as long as known ones so this route does not reveal whether
+        an address is registered. Rate-limited per address identically for known
+        and unknown addresses.
+      security: []
+      requestBody:
+        $ref: "#/components/requestBodies/PasswordResetRequest"
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/PasswordResetRequestBadRequest"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/MailUnavailable"
+
+  /v1/password/reset:
+    post:
+      operationId: resetPassword
+      summary: Reset a password with a single-use code
+      description: >-
+        Consumes a single-use password reset code, sets newPassword, and revokes
+        every open session of the account atomically. Refused while the account
+        is suspended.
+      security: []
+      requestBody:
+        $ref: "#/components/requestBodies/PasswordReset"
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/PasswordResetBadRequest"
+        "403":
+          $ref: "#/components/responses/Suspended"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
   /v1/unlink/identity:
     post:
       operationId: unlinkIdentity
@@ -361,6 +413,163 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
+
+  /v1/me/email/verify/request:
+    post:
+      operationId: requestEmailVerification
+      summary: Request an email verification code
+      description: >-
+        Creates a single-use, expiring verification code for the authenticated
+        account's email address and sends it via the configured mailer. Returns
+        204 without sending mail when the email is already verified. Refused
+        while the account is suspended or when rate-limited.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocaleRequest"
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "403":
+          $ref: "#/components/responses/Suspended"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/MailUnavailable"
+
+  /v1/me/email/verify:
+    post:
+      operationId: verifyEmail
+      summary: Verify an account email address with a single-use code
+      description: >-
+        Consumes a single-use verification code and marks the account's email
+        address as verified. Refused while the account is suspended.
+      security: []
+      requestBody:
+        $ref: "#/components/requestBodies/Code"
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/VerifyEmailBadRequest"
+        "403":
+          $ref: "#/components/responses/Suspended"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/me/realname:
+    post:
+      operationId: verifyRealName
+      summary: Submit mainland China real-name verification for the current account
+      description: >-
+        Validates the legal name and 18-digit Resident ID checksum locally,
+        submits verification to the configured authority (such as NPPA), and
+        persists only status, birth year and month, and the pseudonymized PI.
+        Never stores or returns the plaintext name or ID number.
+      requestBody:
+        $ref: "#/components/requestBodies/RealName"
+      responses:
+        "200":
+          description: The updated real-name verification status.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RealName"
+        "400":
+          $ref: "#/components/responses/RealNameBadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "403":
+          $ref: "#/components/responses/Suspended"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RealNameUnavailable"
+
+  /v1/me/compliance:
+    get:
+      operationId: getComplianceStatus
+      summary: Read the current account's anti-addiction play status
+      description: >-
+        Evaluates whether the authenticated account may play now under the
+        server clock, holiday calendar, and guest trial policy, including the
+        next window boundary and grace warning flag.
+      responses:
+        "200":
+          description: The account's current anti-addiction play eligibility.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceStatus"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/me/spend/check:
+    post:
+      operationId: checkSpendCap
+      summary: Check or atomically record a purchase against minor spending caps
+      description: >-
+        Evaluates statutory mainland China per-payment and monthly (Beijing-time
+        calendar month) spending caps in fen (1 CNY = 100 fen). When record is
+        true, checks and increments the monthly total atomically.
+      requestBody:
+        $ref: "#/components/requestBodies/SpendCheck"
+      responses:
+        "200":
+          description: The purchase is allowed within the player's spending cap.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpendCheckResult"
+        "400":
+          $ref: "#/components/responses/SpendBadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidToken"
+        "403":
+          $ref: "#/components/responses/SpendForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/RequestTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RealNameUnavailable"
 
   /v1/me/export:
     get:
@@ -870,6 +1079,36 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/PasswordChangeRequest"
+    PasswordResetRequest:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PasswordResetRequest"
+    PasswordReset:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PasswordReset"
+    Code:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/CodeRequest"
+    RealName:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RealNameRequest"
+    SpendCheck:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SpendCheckRequest"
 
   responses:
     Credentials:
@@ -922,6 +1161,51 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/RefreshBadRequestError"
+    RefreshForbidden:
+      description: The account is suspended, outside its minor play window, its guest trial expired, or real-name verification is required.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RefreshForbiddenError"
+    RealNameBadRequest:
+      description: The request body is malformed or the real name or 18-digit Resident ID is invalid.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RealNameBadRequestError"
+    RealNameUnavailable:
+      description: Real-name verification is not configured on this server or the request timed out.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RealNameUnavailableError"
+    SpendBadRequest:
+      description: The request body is malformed or amountFen is not positive.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SpendBadRequestError"
+    SpendForbidden:
+      description: The account is suspended, payments are not allowed for unverified or under-8 players, or the spending cap would be exceeded.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SpendForbiddenError"
     PasswordBadRequest:
       description: The request body is malformed or the new password does not meet policy.
       headers:
@@ -931,6 +1215,60 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/PasswordBadRequestError"
+    PasswordResetRequestBadRequest:
+      description: The request body or email address is invalid.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PasswordResetRequestBadRequestError"
+    PasswordResetBadRequest:
+      description: The request body is malformed, the reset code is invalid or expired, or the new password does not meet policy.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PasswordResetBadRequestError"
+    VerifyEmailBadRequest:
+      description: The request body is malformed or the verification code is invalid or expired.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/VerifyEmailBadRequestError"
+    SignInForbidden:
+      description: The account is currently suspended or its email address is not yet verified when requireVerifiedEmail is enabled.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SignInForbiddenError"
+    RateLimited:
+      description: Too many verification or password-reset emails were requested for this address within the configured window.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/RateLimitedError"
+    MailUnavailable:
+      description: The request was cancelled or timed out, or the service is configured without a mailer.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/CacheControl"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MailUnavailableError"
     SuspendBadRequest:
       description: The request body is malformed or the suspension parameters are invalid.
       headers:
@@ -1163,6 +1501,47 @@ components:
         session:
           type: string
 
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        locale:
+          type: string
+          maxLength: 32
+
+    PasswordReset:
+      type: object
+      required: [code, newPassword]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+        newPassword:
+          type: string
+          minLength: 1
+
+    LocaleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        locale:
+          type: string
+          maxLength: 32
+
+    CodeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+
     Identity:
       type: object
       additionalProperties: false
@@ -1178,7 +1557,7 @@ components:
     Profile:
       type: object
       additionalProperties: false
-      required: [account, created, guest, identities]
+      required: [account, created, emailVerified, guest, identities]
       properties:
         account:
           type: string
@@ -1186,6 +1565,8 @@ components:
         email:
           type: string
           format: email
+        emailVerified:
+          type: boolean
         created:
           type: string
           format: date-time
@@ -1195,6 +1576,93 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Identity"
+        realName:
+          $ref: "#/components/schemas/RealName"
+
+    RealName:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, verified, failed]
+        birthYear:
+          type: integer
+        birthMonth:
+          type: integer
+        verifiedAt:
+          type: string
+          format: date-time
+
+    RealNameRequest:
+      type: object
+      additionalProperties: false
+      required: [name, idNumber]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        idNumber:
+          type: string
+          minLength: 18
+          maxLength: 18
+
+    ComplianceStatus:
+      type: object
+      additionalProperties: false
+      required: [allowed, graceWarning, remainingSeconds, ageBand]
+      properties:
+        allowed:
+          type: boolean
+        until:
+          type: string
+          format: date-time
+        graceWarning:
+          type: boolean
+        remainingSeconds:
+          type: integer
+        ageBand:
+          type: string
+          enum: [unknown, under8, 8_to_15, 16_to_17, adult]
+        realNameStatus:
+          type: string
+          enum: [pending, verified, failed]
+        reason:
+          type: string
+          enum: [play_window_closed, guest_trial_expired, realname_required]
+
+    SpendCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [amountFen]
+      properties:
+        amountFen:
+          type: integer
+          minimum: 1
+        record:
+          type: boolean
+
+    SpendCheckResult:
+      type: object
+      additionalProperties: false
+      required: [allowed, monthKey, monthTotalFen, perPaymentCapFen, perMonthCapFen, ageBand]
+      properties:
+        allowed:
+          type: boolean
+        monthKey:
+          type: string
+          minLength: 7
+        monthTotalFen:
+          type: integer
+        perPaymentCapFen:
+          type: integer
+        perMonthCapFen:
+          type: integer
+        ageBand:
+          type: string
+          enum: [unknown, under8, 8_to_15, 16_to_17, adult]
 
     Account:
       type: object
@@ -1207,9 +1675,13 @@ components:
         email:
           type: string
           format: email
+        emailVerified:
+          type: boolean
         created:
           type: string
           format: date-time
+        realName:
+          $ref: "#/components/schemas/RealName"
 
     Export:
       type: object
@@ -1252,6 +1724,8 @@ components:
         email:
           type: string
           format: email
+        emailVerified:
+          type: boolean
         created:
           type: string
           format: date-time
@@ -1293,6 +1767,8 @@ components:
         email:
           type: string
           format: email
+        emailVerified:
+          type: boolean
         created:
           type: string
           format: date-time
@@ -1385,6 +1861,67 @@ components:
         error:
           type: string
           enum: [bad_request, weak_password]
+
+    PasswordResetRequestBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_email]
+
+    PasswordResetBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_code, weak_password]
+
+    VerifyEmailBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_code]
+
+    SignInForbiddenError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [suspended, email_unverified]
+        until:
+          type: string
+          format: date-time
+          description: When the suspension ends; present with suspended when not indefinite.
+        reason:
+          type: string
+          description: Public reason shown to the player; present with suspended when non-empty.
+
+    RateLimitedError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [rate_limited]
+
+    MailUnavailableError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [unavailable, mail_disabled]
 
     SuspendBadRequestError:
       type: object
@@ -1530,3 +2067,58 @@ components:
         error:
           type: string
           enum: [unavailable]
+
+    RefreshForbiddenError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [suspended, play_window_closed, guest_trial_expired, realname_required]
+        until:
+          type: string
+          format: date-time
+        reason:
+          type: string
+
+    RealNameBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_realname]
+
+    RealNameUnavailableError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [unavailable, realname_disabled]
+
+    SpendBadRequestError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [bad_request, invalid_spend_amount]
+
+    SpendForbiddenError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [suspended, payment_not_allowed, spend_cap_exceeded]
+        until:
+          type: string
+          format: date-time
+        reason:
+          type: string

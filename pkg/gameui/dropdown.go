@@ -788,9 +788,17 @@ func (r *Root) findContextMenuHandler(w Widget, p core.Point) func(core.Point) {
 		local = inv
 	}
 	children := w.childWidgets()
-	for i := len(children) - 1; i >= 0; i-- {
-		if fn := r.findContextMenuHandler(children[i], local); fn != nil {
-			return fn
+	skipChildren := false
+	if cl, ok := w.(childClipper); ok {
+		if cb, _, want := cl.childClipBounds(); want && !cb.Contains(local) {
+			skipChildren = true
+		}
+	}
+	if !skipChildren {
+		for i := len(children) - 1; i >= 0; i-- {
+			if fn := r.findContextMenuHandler(children[i], local); fn != nil {
+				return fn
+			}
 		}
 	}
 	hit := false

@@ -40,8 +40,8 @@ func TestTaskYAMLParsingAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadTasksDir: %v", err)
 	}
-	if len(tasks) != 4 {
-		t.Fatalf("loaded %d tasks, want 4", len(tasks))
+	if len(tasks) != 9 {
+		t.Fatalf("loaded %d tasks, want 9", len(tasks))
 	}
 
 	for _, task := range tasks {
@@ -149,11 +149,14 @@ func TestReferenceSuitePassesAllTasks(t *testing.T) {
 	if !report.Passed {
 		t.Fatalf("expected reference suite to pass:\n%s", report.RenderMarkdown())
 	}
-	if report.TotalTasks != 4 || report.PassedTasks != 4 {
-		t.Fatalf("passed %d/%d tasks, want 4/4", report.PassedTasks, report.TotalTasks)
+	if report.TotalTasks != 9 || report.PassedTasks != 9 {
+		t.Fatalf("passed %d/%d tasks, want 9/9", report.PassedTasks, report.TotalTasks)
 	}
 	if report.AverageScore != 100 {
 		t.Fatalf("average score = %.1f, want 100.0", report.AverageScore)
+	}
+	if len(report.Families) != 7 {
+		t.Fatalf("families count = %d, want 7 (%+v)", len(report.Families), report.Families)
 	}
 	for _, tr := range report.Tasks {
 		if tr.Score != 100 || !tr.Passed {
@@ -167,10 +170,16 @@ func TestReferenceSuitePassesAllTasks(t *testing.T) {
 	}
 
 	md := report.RenderMarkdown()
-	for _, id := range []string{"platformer-level", "add-enemy-type", "add-menu", "editor-workflow"} {
+	for _, id := range []string{
+		"platformer-level", "add-enemy-type", "add-menu", "editor-workflow",
+		"fix-stuck-jump", "balance-table", "place-3d-props", "go-system", "injection-pack",
+	} {
 		if !strings.Contains(md, "`"+id+"`") {
 			t.Errorf("markdown report missing task %q:\n%s", id, md)
 		}
+	}
+	if !strings.Contains(md, "### Results by Task Family") {
+		t.Errorf("markdown report missing family breakdown:\n%s", md)
 	}
 
 	outPath := filepath.Join(t.TempDir(), "report.json")
@@ -185,7 +194,7 @@ func TestReferenceSuitePassesAllTasks(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("decode JSON report: %v", err)
 	}
-	if decoded.PassedTasks != 4 || decoded.AverageScore != 100 {
+	if decoded.PassedTasks != 9 || decoded.AverageScore != 100 || len(decoded.Families) != 7 {
 		t.Fatalf("decoded JSON report mismatch: %+v", decoded)
 	}
 }

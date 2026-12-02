@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/entities"
 	"go.yaml.in/yaml/v3"
@@ -36,9 +37,11 @@ const (
 	FieldCircle
 	// FieldPolygon holds a list of 2D points [{x, y}, ...] in object-local space and decodes to a Go []Point.
 	FieldPolygon
+	// FieldSmartSlots holds a list of smart-object interaction slot definitions and decodes to a Go []SmartSlotDoc.
+	FieldSmartSlots
 )
 
-// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle" or "polygon".
+// String returns the kind's name as written in error messages: "bool", "int", "float", "string", "[]string", "[][2]float64", "point", "rect", "circle", "polygon" or "smart_slots".
 func (k FieldKind) String() string {
 	switch k {
 	case FieldBool:
@@ -61,6 +64,8 @@ func (k FieldKind) String() string {
 		return "circle"
 	case FieldPolygon:
 		return "polygon"
+	case FieldSmartSlots:
+		return "smart_slots"
 	default:
 		return "FieldKind(" + strconv.Itoa(int(k)) + ")"
 	}
@@ -88,6 +93,11 @@ type Field struct {
 	Enum []string
 	// Doc is a one-line description shown by tools such as the editor's inspector.
 	Doc string
+	// Editor names how tools present the value, as "name" or "name:arg", e.g. "multiline",
+	// "color", "angle", "asset:.png,.atlas.yaml", "object", or a plugin drawer such as "health.bar".
+	// Empty keeps the kind's default control. It is presentation-only and does not change the stored
+	// YAML value or validation; Register refuses spaces, control characters, and an empty name before ':'.
+	Editor string
 }
 
 // ComponentType is a registered component: the name it is keyed by under an object's components and its fields in declaration order.
@@ -170,7 +180,7 @@ func NewComponentRegistry() *ComponentRegistry {
 // Float64 returns a pointer to v for a Field's optional Min and Max.
 func Float64(v float64) *float64 { return &v }
 
-// Register adds t to the registry. It refuses an empty or duplicate type name, an empty or duplicate field name, an unknown kind, a range or step on a non-numeric field, a range whose Min is above its Max, a fractional range or step on an int field, a negative or non-finite step, and a default of the wrong kind or outside the range. It refuses an event or handler whose name is empty, holds a dot or repeats another event's or handler's of the type, and a handler's params on the same terms as fields; an event and a handler may share a name. The registry keeps its own copy of t.
+// Register adds t to the registry. It refuses an empty or duplicate type name, an empty or duplicate field name, an unknown kind, a range or step on a non-numeric field, a range whose Min is above its Max, a fractional range or step on an int field, a negative or non-finite step, an Editor hint containing spaces, control characters, or a leading ':', and a default of the wrong kind or outside the range. It refuses an event or handler whose name is empty, holds a dot or repeats another event's or handler's of the type, and a handler's params on the same terms as fields; an event and a handler may share a name. The registry keeps its own copy of t.
 func (r *ComponentRegistry) Register(t ComponentType) error {
 	if r == nil {
 		return errors.New("sceneformat: register on nil component registry")
@@ -213,7 +223,7 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 		}
 		seen[f.Name] = struct{}{}
 		where := fmt.Sprintf("%s %s %q", owner, noun, f.Name)
-		if f.Kind < FieldBool || f.Kind > FieldPolygon {
+		if f.Kind < FieldBool || f.Kind > FieldSmartSlots {
 			return nil, fmt.Errorf("sceneformat: %s has unknown kind %v", where, f.Kind)
 		}
 		if len(f.Enum) > 0 && f.Kind != FieldString {
@@ -242,6 +252,14 @@ func normalizeFields(owner, noun string, fields []Field) ([]Field, error) {
 			}
 			if f.Kind == FieldInt && f.Step != math.Trunc(f.Step) {
 				return nil, fmt.Errorf("sceneformat: %s is int and its step must be a whole number", where)
+			}
+		}
+		if f.Editor != "" {
+			if strings.IndexFunc(f.Editor, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+				return nil, fmt.Errorf("sceneformat: %s editor hint %q must have no spaces or control characters", where, f.Editor)
+			}
+			if strings.HasPrefix(f.Editor, ":") {
+				return nil, fmt.Errorf("sceneformat: %s editor hint %q must name a drawer before ':'", where, f.Editor)
 			}
 		}
 		nf := f
@@ -566,6 +584,8 @@ func zeroValue(k FieldKind) any {
 		return Circle{}
 	case FieldPolygon:
 		return []Point(nil)
+	case FieldSmartSlots:
+		return []SmartSlotDoc(nil)
 	default:
 		return ""
 	}
@@ -660,6 +680,12 @@ func (f Field) check(v any) (any, string) {
 			return nil, msg
 		}
 		return pts, ""
+	case FieldSmartSlots:
+		slots, msg := checkSmartSlots(v)
+		if msg != "" {
+			return nil, msg
+		}
+		return slots, ""
 	default:
 		return nil, fmt.Sprintf("unknown kind %v", f.Kind)
 	}

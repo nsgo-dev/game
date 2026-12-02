@@ -53,6 +53,7 @@ var explicitDocImports = map[string]string{
 
 	// Disambiguated game packages (names shared by more than one package under pkg/).
 	"assets":   "github.com/nsgo-dev/game/pkg/assets",
+	"remote":   "github.com/nsgo-dev/game/pkg/assets/remote",
 	"manifest": "github.com/nsgo-dev/game/pkg/tooling/manifest",
 	"spawn":    "github.com/nsgo-dev/game/pkg/spawn",
 

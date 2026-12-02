@@ -914,7 +914,7 @@ layers:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://nsgo.games/schemas/screen.v1.json` |
+| `*.screen.yaml`，如 `screens/hud.screen.yaml` 和 `screens/pause.screen.yaml` | `version: 1` 或 `version: 2` | `gameui.ParseScreen`、`gameui.EncodeScreen`、`gameui.LoadScreenFS`、`gameui.ResolveScreen`、`gameui.BuildScreen` | [gameui](gameui.md)；Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
@@ -1005,6 +1005,34 @@ nodes:
     pivot:
       x: 0.5
       "y": 0.5
+```
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
 ```
 
 <!-- format: input#touch -->
@@ -1187,6 +1215,44 @@ probes:
       - [0, 0, 0]
       - [0, 0, 0]
       - [0, 0, 0]
+```
+
+<!-- format: render3d#lightmaps -->
+### 烘焙光照贴图附属文件
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `*.lightmaps.yaml`，如 `scenes/room.lightmaps.yaml`，位于场景旁或由 `SceneDoc.Lightmaps` 指定 | `version: 1` | `render3d.ParseLightmapSidecar`、`render3d.EncodeLightmapSidecar`、`render3d.LoadLightmapSidecarFS`；由 `game bake lightmaps`（`render3d/lightbake.BakeScene`）写出 | [render3d](render3d.md)；Schema 为 `https://nsgo.games/schemas/lightmaps.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightmaps.v1.json
+version: 1
+sceneHash: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+probeGrid: scenes/room.probes.yaml
+atlases:
+  - id: atlas0
+    path: scenes/room.lightmap_0.png
+    width: 256
+    height: 256
+    encoding: rgbm
+    rgbmMaxRange: 8
+objects:
+  - object: floor
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0, 0]
+    intensity: 1
+    uv2:
+      source: bin
+      buffer: scenes/room.uv2.bin
+      vertexCount: 4
+  - object: wall
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0.5, 0]
+    intensity: 1
+    uv2:
+      source: texcoord1
 ```
 
 <!-- format: tilemap#tileset -->
@@ -1379,6 +1445,13 @@ root:
         branch: Spine
         weight: 1
       mode: override
+modifiers:
+  - name: headLook
+    lookAt:
+      bone: Head
+      maxYaw: 1.2
+      maxPitch: 0.6
+      smooth: 8
 ```
 
 <!-- format: animclip -->
@@ -1663,6 +1736,56 @@ tracks:
         fadeIn: 2s
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 800ms
+skippable: true
+tracks:
+  - id: camera
+    kind: camera
+    clips:
+      - id: open
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 52
+      - id: sweep
+        start: 2s
+        duration: 4s
+        easing: easeInOut
+        action: dolly
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 55
+        path: cam_path
+  - id: hero
+    kind: actor
+    target: hero
+    clips:
+      - id: approach
+        start: 0s
+        duration: 3s
+        easing: easeOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: idle
+        start: 3s
+        duration: 3s
+        action: state
+        state: idle
+        crossfade: 200ms
+```
+
 <!-- format: rooms -->
 ### 房间地图
 
@@ -1879,7 +2002,7 @@ abilities:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏加载的任意 `.yaml` 文件，如 `combat.cues.yaml` | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md) |
+| `cues.yaml` / `*.cues.yaml`（由 `game check` 检查） | `version: 1` | `cues.Parse`、`cues.Encode` | [cues](cues.md)；schema `https://nsgo.games/schemas/cues.v1.json` |
 
 ```yaml
 version: 1
@@ -2045,6 +2168,33 @@ curves:
         maxLive: 160
 ```
 
+<!-- format: loot#pool -->
+### 抽取池
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `upgrades.yaml` 或 `shop.yaml` | `version: 1` | `loot.ParsePool`、`loot.EncodePool` | [loot](loot.md#抽取池) |
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+```
+
 <!-- format: rpgdata -->
 ### RPG 数据库
 
@@ -2112,10 +2262,10 @@ troops:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `achievements.yaml` | `version: 1` | `achievements.Parse`、`achievements.Encode` | [achievements](achievements.md) |
+| 游戏嵌入的任意 `.yaml` 文件，如 `achievements.yaml` | `version: 1` 或 `2` | `achievements.Parse`、`achievements.Encode` | [achievements](achievements.md) |
 
 ```yaml
-version: 1
+version: 2
 achievements:
   - id: gem-collector
     title: Gem Collector
@@ -2124,6 +2274,13 @@ achievements:
     platforms:
       gameCenter: dev.nsgo.test.gem_collector
       playGames: CgkIabc123EAIQAg
+      steam:
+        achievement: ACH_GEMS
+        stat: gems
+        thresholds:
+          - 100
+          - 250
+      newgrounds: "12345"
 ```
 
 <!-- format: online/leaderboard -->
@@ -2131,17 +2288,22 @@ achievements:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `leaderboards.yaml` | `version: 1` | `leaderboard.Parse`、`leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
+| 游戏嵌入的任意 `.yaml` 文件，如 `leaderboards.yaml` | `version: 1` 或 `2` | `leaderboard.Parse`、`leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
 
 ```yaml
-version: 1
+version: 2
 leaderboards:
   - name: high-score
     gameCenter: dev.nsgo.game.example.high_score
     playGames: CgkI6v7z8vQREAIQAQ
+    steam:
+      name: global_high
+      sort: desc
+      display: numeric
     miniGame:
       key: best
       order: desc
+    newgrounds: "67890"
 ```
 
 <!-- format: online/liveops#reminders -->
@@ -2201,6 +2363,24 @@ placements:
     - name: menu
       kind: banner
       unitId: adunit-menu
+```
+
+<!-- format: online/antiaddiction -->
+### 中国大陆防沉迷节假日日历
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 传给 `antiaddiction.ParseCalendar` 或 `antiaddiction.LoadCalendarFromRoot` 的 `calendar.yaml` | `version: 1` | `antiaddiction.ParseCalendar`、`(*antiaddiction.Calendar).Marshal` | [在中国大陆发布](shipping-china.md#实名认证与未成年人防沉迷) |
+
+```yaml
+version: 1
+holidays:
+  - "2026-01-01"
+  - "2026-05-01"
+  - "2026-10-01"
+workdays:
+  - "2026-02-14"
+  - "2026-10-10"
 ```
 
 <!-- format: online/liveops/schedule -->
@@ -4101,6 +4281,19 @@ audioChannels: 2
 
 它记录每个已声明用途的选择（`"unknown"`、`"granted"` 或 `"denied"`）、UTC 时间戳、隐私政策版本和来源（`"prompt"`、`"settings"`、`"default"`、`"gpc"` 或 `"migration"`）。遇到任何未知字段、尾随数据、无法识别的选择或不支持的版本号时，所有模式下都会安全关闭且不覆写该键，直到玩家重新保存有效选择。
 
+<!-- format: online/liveops#age-gate -->
+### 年龄门记录
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `core.Storage` 中的一个键 `Key`（默认 `age_gate`） | `version: 1` | `liveops.AgeGate`，仅供其自身使用 | [liveops](liveops.md#年龄门与儿童模式) |
+
+```json
+{"version":1,"band":"under13","asked_at":"2026-11-30T10:00:00Z"}
+```
+
+它只记录玩家申报的年龄段（`"under13"`、`"13to15"`、`"16to17"` 或 `"adult"`）与回答时的 UTC RFC 3339 时间戳，绝不保存出生日期。遇到任何未知字段、尾随数据、无法识别的年龄段、零值时间戳或不支持的版本号时，一律安全关闭为儿童模式且不覆写该键。
+
 <!-- format: online/liveops#batch-state -->
 ### 分析批量队列状态
 
@@ -4203,6 +4396,37 @@ layouts:
         every: 2
 ```
 
+<!-- format: online/netplay#replication -->
+### 世界复制配置
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 声明可生成预制体种类、可选生成上限和同步组件的 `net/replication.yaml` | `version: 1`（`netplay.ReplicationConfigVersion`） | `netplay.ParseReplicationYAML`、`netplay.EncodeReplicationYAML` | [netplay](netplay.md#实体世界复制worldsync)；schema `https://nsgo.games/schemas/replication.v1.json` |
+
+`prefabs` 将唯一的非零线上传输 `kind` 编号映射到预制体名称（`worldsync.PrefabsFromDocument` 将其绑定到 `*entities.Prefab` 模板，并在每个快照中校验 64 位 `PrefabTableHash`）。`spawnLimit` 限制服务端同时存活的复制实体上限（`0` 表示不限制，负数会被拒绝）。`components` 列出要同步的组件名称及可选的 `sync`（`always`、`on_change`、`spawn` 或 `never`）、`interpolate`（`none`、`linear`、`slerp`、`angle` 或 `step`）、更新间隔 `every` 和所有权 `owner`（`server` 或 `client`）。未知字段、第二个 YAML 文档以及 1 以外的版本都会被拒绝；`EncodeReplicationYAML` 按 `kind` 升序写出 `prefabs` 并按 `name` 升序写出 `components`。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 128
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear
+```
+
 <!-- format: online/audit -->
 ### 审计日志
 
@@ -4290,23 +4514,23 @@ bones:
   Spine: mixamorig:Spine
 ```
 
-<!-- format: assets -->
+<!-- format: assets/remote -->
 ### DLC 包清单
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏下载的 `.json` 文件，列出可以安装的包 | 无；每个包有自己的 `version` | `assets.ParsePackManifest` | [assets](assets.md) |
+| 游戏下载的 `.json` 文件，列出可以安装的包 | 无；每个包有自己的 `version` | `remote.ParsePackManifest` | [assets](assets.md) |
 
 ```json
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
-<!-- format: assets#catalog -->
+<!-- format: assets/remote#catalog -->
 ### 已签名的 DLC 目录
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 由 `game dlc build` 写出并由 `DLCManager.FetchCatalog` 拉取的 `catalog.json` | `version: 1` | `assets.ParseCatalog`、`assets.EncodeCatalog`、`assets.SignCatalog`、`assets.VerifyCatalog` | [assets](assets.md#可下载资源包dlc) |
+| 由 `game dlc build` 写出并由 `DLCManager.FetchCatalog` 拉取的 `catalog.json` | `version: 1` | `remote.ParseCatalog`、`remote.EncodeCatalog`、`remote.SignCatalog`、`remote.VerifyCatalog` | [assets](assets.md#可下载资源包dlc) |
 
 `serial` 是用于回滚保护的严格递增正整数；`signature` 是对 `Catalog.CanonicalBytes()`（`version`、`serial` 以及按 `id` 排序的 `packs`，覆盖每个包的 `id`、`group`、`url`、`version`、`min_build`、`max_build`、`size` 与小写 `sha256`）的十六进制或 base64 编码 Ed25519 签名。未知字段、重复键、尾部多余数据、为 0 的 `serial`、重复包 ID 以及格式错误的哈希或签名都会被拒绝。
 
@@ -4348,12 +4572,12 @@ include: [levels/forest/**, music/forest*.m4a]
 exclude: ['**/*.psd']
 ```
 
-<!-- format: assets#remote -->
+<!-- format: assets/remote#manifest -->
 ### 远程资源清单
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 配置 `assets.remote` 时由 `game assets` 写出的 `remote.yaml` | `version: 1` | `assets.ParseRemoteManifest`、`assets.EncodeRemoteManifest` | [assets](assets.md#远程资源) |
+| 配置 `assets.remote` 时由 `game assets` 写出的 `remote.yaml` | `version: 1` | `remote.ParseManifest`、`remote.EncodeManifest` | [assets](assets.md#远程资源) |
 
 ```yaml
 version: 1
@@ -4369,12 +4593,12 @@ files:
     sha256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
-<!-- format: assets#remote-cache -->
+<!-- format: assets/remote#cache -->
 ### 远程资源缓存索引
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| `DirRemoteCache` 目录中的 `index.yaml` | `version: 1` | `assets.DirRemoteCache` | [assets](assets.md#远程资源) |
+| `DirCache` 目录中的 `index.yaml` | `version: 1` | `remote.DirCache` | [assets](assets.md#远程资源) |
 
 ```yaml
 version: 1

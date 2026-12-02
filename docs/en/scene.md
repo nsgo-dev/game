@@ -26,10 +26,12 @@ hud.AddDrawable(scene.NewDrawable(func(d *core.Drawing) {
 ```
 
 - **Items**: a layer accepts `AddTilemap`, `AddTileLayer`, `AddBatch`, `AddDrawable`, or an explicit `AddItem(scene.Item{...})`. Items inside a layer draw in stable ascending `Z`.
-- **Parallax & repeat**: `SpaceWorld` layers support `ParallaxX` / `ParallaxY` scroll factors (0 pins a layer against camera translation, 0.5 scrolls at half speed, 1.0 matches the camera, >1.0 scrolls faster for foregrounds; start with `scene.NewParallaxLayer` or `Layer.SetParallax`), `OffsetX` / `OffsetY`, and seamless tiling via `RepeatX` / `RepeatY` with `RepeatWidth` / `RepeatHeight`. YAML scenes (`game/sceneformat` version 3) expose `parallaxX`, `parallaxY`, `repeatX`, `repeatY`, `repeatWidth`, and `repeatHeight` with identical camera semantics ([Editor & Scene Format](editor.md)).
+- **Parallax, autoscroll & repeat**: `SpaceWorld` layers support `ParallaxX` / `ParallaxY` scroll factors (0 pins a layer against camera translation, 0.5 scrolls at half speed, 1.0 matches the camera, >1.0 scrolls faster for foregrounds; start with `scene.NewParallaxLayer` or `Layer.SetParallax`), `OffsetX` / `OffsetY`, continuous drift via `AutoscrollX` / `AutoscrollY` (advanced by `Layer.Step(dt)` and `Scene.Update(dt)` and wrapped cleanly into `[0, RepeatWidth)` / `[0, RepeatHeight)` when repeat is enabled), and seamless tiling via `RepeatX` / `RepeatY` with `RepeatWidth` / `RepeatHeight`. YAML scenes (`game/sceneformat`) expose `parallaxX`, `parallaxY`, `autoscrollX`, `autoscrollY`, `repeatX`, `repeatY`, `repeatWidth`, and `repeatHeight` with identical camera semantics ([Editor & Scene Format](editor.md)).
+- **Layer tint, opacity, transform & whole-scene tint**: `Layer.Tint` and `Layer.Opacity` (via `NewLayer`, `NewParallaxLayer`, or `Layer.SetOpacity`; zero on a struct literal defaults to opaque `1`) multiply the color and alpha of every sprite, tilemap, and custom drawable in the layer, while `Scene.Tint` multiplies every layer in the scene at once (for night tints or world damage flashes). `Layer.Scale` (via `Layer.SetScale`, defaulting to `1` on struct literals) and `Layer.Rotation` (clockwise radians) transform layer content and invert identically in `HitTest`. Captured on macOS (tinted clouds layer plus inherited object `modulate` vs non-inherited `selfModulate`): [before](../screenshots/scene-modulate/before.png), [after](../screenshots/scene-modulate/after.png).
+- **Visibility layers & split-screen cull masks**: set `Layer.VisibilityLayers` (a 32-bit bitmask, `0` = visible in all viewports) and match it against `Scene.CullMask` or per-viewport `SplitViewport.CullMask` so player-specific markers or minimap layers draw and hit-test only in matching split-screen viewports. Declare human-readable names under `visibilityLayers` in `game.yaml` and reference them from YAML scenes via `visibilityLayers`.
 - **Y-sorting (`DepthSort = scene.SortY`)**: sorts sprites, custom `Drawable`s, and tiles from any `tilemap.TileLayer` with `YSort: true` in one stable painter's-order list by ascending Y (with optional `SortKey` / `SpriteSortKey` overrides and per-tile `sort_origin_y` offsets). Non-Y-sorted tilemap layers before Y-sorted layers draw behind sprites, and trailing non-Y-sorted layers (such as roofs) draw above them; use `AddTileLayer(m, layer)` to bind a single tile layer to a specific scene layer.
 - **`Drawable`**: wraps custom `Draw`, `Update`, `Hit`, `OnPress`, and `OnTouch` hooks with its own `Z` and `Visible` flag. Its zero value has `Visible: false`; start with `scene.NewDrawable(fn)`.
-- **`Scene.Update(dt)`** advances `Camera`, tilemaps, and custom drawables in layer order; **`Scene.Draw(d)`** draws every visible layer while preserving `d`'s transform and paint state.
+- **`Scene.Update(dt)`** advances `Camera`, layer autoscroll (`Layer.Step`), tilemaps, and custom drawables in layer order; **`Scene.Draw(d)`** draws every visible layer matching `Scene.CullMask` while preserving `d`'s transform and paint state.
 
 ## Hit testing and input dispatch
 
@@ -141,7 +143,7 @@ mgr.SwitchWhenLoaded(levelGroup, func() *scene.Controller {
 
 Call `mgr.Reload(transition)` to restart the active top controller: it exits the top controller (disposing its child `*core.Scope`) and re-enters it in a fresh child scope, optionally across a transition, without disturbing any scenes underneath it on the stack.
 
-To inspect every resource a YAML scene file needs (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) in deterministic sorted order, call `sceneformat.Dependencies(doc, scenes)` or run `go tool game deps <scene>`.
+To inspect every resource a YAML scene file needs (including instanced and inherited scenes, tilemaps, tilesets, images, atlases, materials, particles, models, sounds, and skeletal rigs) in deterministic sorted order, call `sceneformat.Dependencies(doc, scenes)` or run `go tool game deps <scene>`. For 3D scenes built with [`game/scenemodel`](scenemodel.md), material files may reference `.ktx2` textures and glTF models may use `KHR_texture_basisu` so textures upload compressed through `render3d.LoadKTX2` instead of CPU-decoding PNG or JPEG.
 
 ## 2D layers over a 3D view (`Overlay3D`)
 
@@ -268,6 +270,60 @@ YAML scenes can also set `ambientColor` and attach built-in `light2d` and `occlu
 
 YAML scenes can declare walkable and obstacle `navregion2d` polygons directly on objects, optionally subtracting solid tilemap collision geometry (`subtractTileCollision: true`). `sceneformat.Build` bakes them via [`game/pathfind/navbake`](navbake.md) into `BuiltScene.NavBake2D` (`*navbake.Mesh`) and `BuiltScene.NavMesh2D` (`*pathfind.NavMesh`), so the editor's 2D NavMesh overlay and **Test Path** tool produce the exact same path as the game ([`game/editor`](editor.md#built-in-2d-navigation-region-components-888)).
 
+## Particle effects in scene files
+
+An object's `particles` block names exactly one of `file`, a versioned particle emitter file, and `effect`, a versioned [particle effect file](particles.md#effect-files) that plays several emitters with their delays, durations and quality levels. An optional `atlas` resolves the frame names of every emitter, and `params` sets an effect's declared parameters for that object:
+
+```yaml
+objects:
+  - id: blast
+    x: 120
+    y: 80
+    particles:
+      effect: fx/explosion.effect.yaml
+      atlas: fx
+      params:
+        tint: "#ff8800ff"
+        rate: 120
+```
+
+`sceneformat.Build` builds a live `particles.EffectPlayer` on `BuiltObject.Effect`, applies the parameters in name order, and starts it at the object's world position; `BuiltScene.Update` steps it and `BuiltScene.Draw` draws it in Z order, and `BuiltObject.Sync` follows a moved object. `BuiltScene.SetParticleQuality` passes the game's current quality level to every built player, so each emitter's `minQuality` decides whether it plays. A parameter a scene sets that the effect does not declare, a missing file-backed emitter, and an atlas missing a frame are all problems `game check` reports.
+
+## Sound emitters and sound zones in scene files
+
+Objects in 2D and 3D YAML scenes can place ambient or moving sound emitters via the built-in `sound` component (`sceneformat.RegisterSoundComponent`) or the `sound` object field, and define spatial audio bus regions via `soundZone`:
+
+```yaml
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 120
+        y: 40
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 800
+            doppler: true
+      - id: cave
+        x: 500
+        y: 0
+        soundZone:
+          bus: cave
+          fade: 0.5
+          reverbSend: 0.8
+          radius: 120
+```
+
+- **2D runtime**: implement `sceneformat.SoundResolver` (such as `sceneformat.SoundMap`) on the resolver passed to `sceneformat.Build` (or call `BuiltScene.BindSounds`). `BuiltScene.SoundEmitters` holds the live `*sceneformat.SoundEmitter2D` handles and `BuiltScene.SoundZones` holds the `*sound.ZoneRouter`. Call `BuiltScene.UpdateSounds(listener, dt)` (or set `BuiltScene.SoundMixer` / `SoundListener2D` and call `BuiltScene.Update(dt)`) each tick.
+- **3D runtime**: after `sceneformat.BuildNodes3D`, call `sceneformat.BuildSoundEmitters3D(doc, nodes, resolver)` to build a `*sceneformat.SoundScene3D` and attach each `*sceneformat.SoundEmitter3D` to its `*scene3d.Node` under `scene3d.AttachmentSoundEmitter` (and zones under `scene3d.AttachmentSoundZone`). Calling `SoundScene3D.Update(listener3D, dt)` tracks moving 3D nodes, live pan, Doppler velocity, distance cutoff, and 3D zones.
+- **Distance culling**: emitters outside `far` immediately stop their playback and hold zero active voices, restarting automatically when the listener returns within range.
+- **Validation and refactoring**: `go tool game check` (`assetcheck`) verifies every emitter's `sound` path exists and parses `.sound.yaml` resources with exact file and line diagnostics, and `refs.PlanMove` rewrites emitter paths when sound files are moved.
+
 ## On-screen notifiers in scene files
 
 An object's built-in `on_screen` component watches a rectangle in the object's local space against the camera views and reports when it enters or leaves the screen:
@@ -321,6 +377,18 @@ components:
 ## Spawning scene components into ECS
 
 A `sceneformat.ComponentType` can declare an optional `Spawn func(w *entities.World, e entities.Entity, fields map[string]any) error` factory that turns a YAML component into typed ECS state in `game/entities` ([Entities](entities.md#spawning-from-yaml-scenes)). Pass the registry to `sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{Components: reg})` (or to `sceneformat.SpawnConnected`, which forwards its registry automatically). Every component is validated and resolved with its registered defaults before the first entity is spawned; entities spawn in depth-first document order and each object's components run in sorted component-name order. If any `Spawn` returns an error, all entities created so far are destroyed and the error names the layer, object ID and component. `SpawnEntities(doc, world)` remains equivalent to `SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{})`.
+
+Each registered `sceneformat.Field` (and handler parameter) may also carry a presentation-only `Editor` hint (`"name"` or `"name:arg"`, such as `"multiline"`, `"color"`, `"angle"`, `"asset:.png,.atlas.yaml"`, `"object"`, or a plugin drawer like `"health.bar"`). `ComponentRegistry.Register` refuses spaces, control characters, and an empty drawer name before `:`, while leaving the YAML value on disk, runtime validation, `Spawn`, and generated schemas unchanged ([Editor](editor.md#component-types)).
+
+## Runtime scene instancing
+
+`BuiltScene.Instantiate(doc, resolver, opts)` instances a saved YAML scene file into a running `BuiltScene` at run time under `opts.Layer` (and optionally parented under `opts.Parent`) at local position `(opts.X, opts.Y)`, and `BuiltScene.Free(id)` removes an object and all of its descendants again:
+
+- **Prefixing & document sync**: `Instantiate` creates a root object with ID `opts.Prefix` (or a unique `<base>#<n>` derived from `opts.Source`, `doc.Name`, or `"instance"` when `opts.Prefix` is empty) and prefixes every instanced object and connection as `<prefix>/<id>`, matching static `ObjectDoc.Scene` resolution. It appends the objects and prefixed connections to `BuiltScene.Doc` as well so `Encode`, MCP scene inspection, and the editor's remote tree stay in sync, rebinding `*ObjectDoc` pointers if backing slices grow or shift.
+- **Validation, cycles & atomicity**: `doc` is validated and resolved (refusing tilemaps, static/recursive scene cycles, nesting deeper than `MaxSceneNesting`, asset errors, colliding IDs, or failing `ComponentType.Spawn` / connection checks) before mutating the scene; on error nothing changes.
+- **All runtime systems**: instanced objects join the same systems as built ones — sprites insert into `BuiltLayer.Batches` in exact Z order (splitting batches when atlases interleave), emitters and skeletal rigs join layer updates, object `groups` join `BuiltScene.InGroup` (and `BuiltObject.Find` resolves relative child paths like `"body/sprite"` across instanced prefixes), 2D/3D colliders/bodies/triggers register with `BuiltScene.Physics`, `light2d` and `occluder2d` join `BuiltScene.Lights2D`, `navregion2d` and `nav_link` update `BuiltScene.NavBake2D` and `BuiltScene.NavMesh2D`, `on_screen` notifiers and motion behaviors join `Update`/`Step`, optional `opts.World` entities spawn parented under `opts.Parent`'s entity with `entities.Groups` and `ComponentType.Spawn`, and optional `opts.Signals` wires connections in place via `Signals.Add` without dropping queued events or once-connection state for other objects.
+- **Clean & deferred teardown**: `BuiltScene.Free(id)` detaches the object and its descendants from every system above in the same step (calling `Signals.Remove` and destroying spawned ECS entities bottom-up) and is idempotent on double-free. Calling `Free` during `BuiltScene.Update`, `BuiltScene.Step`, or `PhysicsScene.Step` marks the subtree dead immediately and defers structural teardown to the end of the step; outside those loops, `QueueFree` and `FlushFree` provide explicit deferred teardown.
+- **Zero-allocation pooling**: for high-rate spawning (such as bullets or enemies at 1000+ instances/sec), `BuiltScene.NewInstancePool(doc, resolver, opts)` pre-compiles the prefab once (`Prewarm`, `Spawn(x, y)`, `Free(inst)`) so steady-state spawning and freeing across sprites, 2D physics, 2D lights, ECS entities, and internal signal connections allocates nothing per step after warm-up.
 
 ## Partitioning a large scene into cells
 

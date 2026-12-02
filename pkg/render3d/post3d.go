@@ -764,6 +764,9 @@ type BloomPass struct {
 	cachedCompTex    *gpu.Texture
 	cachedCompBG     *gpu.BindGroup
 
+	trackedTargets trackedResourceSet
+	trackedBuffers trackedResourceSet
+
 	closed bool
 }
 
@@ -811,6 +814,7 @@ func NewBloomPass(cx *core.Scope, dev *gpu.Device, opts BloomPassOptions) (*Bloo
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: p.vb.Size(), Owner: "post_process"})
 	if p.linearSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".linear",
 		MinFilter:    gpu.FilterLinear,
@@ -825,12 +829,16 @@ func NewBloomPass(cx *core.Scope, dev *gpu.Device, opts BloomPassOptions) (*Bloo
 		return nil, err
 	}
 	mkUniform := func(name string, size uint64) (*gpu.Buffer, error) {
-		return dev.CreateBuffer(cx, gpu.BufferDesc{
+		buf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
 			Label:    label + "." + name,
 			Size:     size,
 			Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
 			Retained: opts.Retained,
 		})
+		if err == nil {
+			p.trackedBuffers.add(cx, GPUResource{Label: label + "." + name, Kind: GPUResourceBuffer, Bytes: buf.Size(), Owner: "post_process"})
+		}
+		return buf, err
 	}
 	if p.extractBuf, err = mkUniform("extract.u", postBloomExtractUniformSize); err != nil {
 		_ = p.Close()
@@ -987,6 +995,9 @@ func (p *BloomPass) allocTargets(dev *gpu.Device) error {
 		return err
 	}
 	_ = postCloseAll(p.horizBlurBG, p.vertBlurBG, p.cachedCompBG, p.pingRT, p.pongRT)
+	p.trackedTargets.release()
+	p.trackedTargets.addRenderTarget(p.cx, p.label+".ping", "post_target", bw, bh, p.colorFormat, gpu.FormatUndefined, 1)
+	p.trackedTargets.addRenderTarget(p.cx, p.label+".pong", "post_target", bw, bh, p.colorFormat, gpu.FormatUndefined, 1)
 	p.pingRT = ping
 	p.pongRT = pong
 	p.horizBlurBG = nil
@@ -1105,6 +1116,8 @@ func (p *BloomPass) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, dst
 }
 
 func (p *BloomPass) applyTo(dev *gpu.Device, rec RenderPassRecorder, srcColor, dstColor *gpu.Texture, dstFmt gpu.TextureFormat) error {
+	pushDebugGroup(rec, "render3d.post.bloom")
+	defer popDebugGroup(rec)
 	if dev == nil {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
 	}
@@ -1216,6 +1229,8 @@ func (p *BloomPass) Close() error {
 		return nil
 	}
 	p.closed = true
+	p.trackedTargets.release()
+	p.trackedBuffers.release()
 	p.cachedExtractTex = nil
 	p.cachedCompTex = nil
 	return postCloseAll(
@@ -1451,8 +1466,10 @@ type SSAOPass struct {
 	cachedCompAO    *gpu.Texture
 	cachedCompBG    *gpu.BindGroup
 
-	lastAO *gpu.Texture
-	closed bool
+	lastAO         *gpu.Texture
+	trackedTargets trackedResourceSet
+	trackedBuffers trackedResourceSet
+	closed         bool
 }
 
 // NewSSAOPass creates a scope-owned [SSAOPass] on dev.
@@ -1499,6 +1516,7 @@ func NewSSAOPass(cx *core.Scope, dev *gpu.Device, opts SSAOPassOptions) (*SSAOPa
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: p.vb.Size(), Owner: "post_process"})
 	if p.nearestSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".nearest",
 		MinFilter:    gpu.FilterNearest,
@@ -1534,6 +1552,7 @@ func NewSSAOPass(cx *core.Scope, dev *gpu.Device, opts SSAOPassOptions) (*SSAOPa
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".u", Kind: GPUResourceBuffer, Bytes: p.ssaoBuf.Size(), Owner: "post_process"})
 	if p.blurBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".blur.u",
 		Size:     postSSAOBlurUniformSize,
@@ -1543,6 +1562,7 @@ func NewSSAOPass(cx *core.Scope, dev *gpu.Device, opts SSAOPassOptions) (*SSAOPa
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".blur.u", Kind: GPUResourceBuffer, Bytes: p.blurBuf.Size(), Owner: "post_process"})
 
 	if err := p.buildPipelines(dev, shaders); err != nil {
 		_ = p.Close()
@@ -1658,6 +1678,9 @@ func (p *SSAOPass) allocTargets(dev *gpu.Device) error {
 		return err
 	}
 	_ = postCloseAll(p.cachedBlurBG, p.cachedCompBG, p.aoRawRT, p.aoBlurRT)
+	p.trackedTargets.release()
+	p.trackedTargets.addRenderTarget(p.cx, p.label+".raw", "post_target", p.width, p.height, gpu.FormatRGBA8Unorm, gpu.FormatUndefined, 1)
+	p.trackedTargets.addRenderTarget(p.cx, p.label+".blur", "post_target", p.width, p.height, gpu.FormatRGBA8Unorm, gpu.FormatUndefined, 1)
 	p.aoRawRT = rawRT
 	p.aoBlurRT = blurRT
 	p.cachedBlurDepth = nil
@@ -1866,6 +1889,8 @@ func (p *SSAOPass) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, dept
 }
 
 func (p *SSAOPass) applyTo(dev *gpu.Device, rec RenderPassRecorder, srcColor, depthTex, dstColor *gpu.Texture, dstFmt gpu.TextureFormat) error {
+	pushDebugGroup(rec, "render3d.post.ssao")
+	defer popDebugGroup(rec)
 	if p == nil || p.closed {
 		return fmt.Errorf("%w: ssao pass is not valid", ErrInvalidPostProcess)
 	}
@@ -1911,6 +1936,8 @@ func (p *SSAOPass) Close() error {
 		return nil
 	}
 	p.closed = true
+	p.trackedTargets.release()
+	p.trackedBuffers.release()
 	p.cachedSSAODepth = nil
 	p.cachedBlurDepth = nil
 	p.cachedCompSrc = nil
@@ -2060,6 +2087,9 @@ type DepthOfFieldPass struct {
 	cachedBokehSrc *gpu.Texture
 	cachedBokehBG  *gpu.BindGroup
 
+	trackedTargets trackedResourceSet
+	trackedBuffers trackedResourceSet
+
 	closed bool
 }
 
@@ -2107,6 +2137,7 @@ func NewDepthOfFieldPass(cx *core.Scope, dev *gpu.Device, opts DepthOfFieldPassO
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: p.vb.Size(), Owner: "post_process"})
 	if p.linearSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".linear",
 		MinFilter:    gpu.FilterLinear,
@@ -2142,6 +2173,7 @@ func NewDepthOfFieldPass(cx *core.Scope, dev *gpu.Device, opts DepthOfFieldPassO
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".coc.u", Kind: GPUResourceBuffer, Bytes: p.cocBuf.Size(), Owner: "post_process"})
 	if p.bokehBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".bokeh.u",
 		Size:     postDoFBokehUniformSize,
@@ -2151,6 +2183,7 @@ func NewDepthOfFieldPass(cx *core.Scope, dev *gpu.Device, opts DepthOfFieldPassO
 		_ = p.Close()
 		return nil, err
 	}
+	p.trackedBuffers.add(cx, GPUResource{Label: label + ".bokeh.u", Kind: GPUResourceBuffer, Bytes: p.bokehBuf.Size(), Owner: "post_process"})
 
 	if err := p.buildPipelines(dev, shaders); err != nil {
 		_ = p.Close()
@@ -2236,6 +2269,8 @@ func (p *DepthOfFieldPass) allocTargets(dev *gpu.Device) error {
 		return err
 	}
 	_ = postCloseAll(p.cachedBokehBG, p.cocRT)
+	p.trackedTargets.release()
+	p.trackedTargets.addRenderTarget(p.cx, p.label+".coc", "post_target", p.width, p.height, p.colorFormat, gpu.FormatUndefined, 1)
 	p.cocRT = rt
 	p.cachedBokehSrc = nil
 	p.cachedBokehBG = nil
@@ -2334,6 +2369,8 @@ func (p *DepthOfFieldPass) Apply(dev *gpu.Device, rec RenderPassRecorder, srcCol
 }
 
 func (p *DepthOfFieldPass) applyTo(dev *gpu.Device, rec RenderPassRecorder, srcColor, depthTex, dstColor *gpu.Texture, dstFmt gpu.TextureFormat) error {
+	pushDebugGroup(rec, "render3d.post.dof")
+	defer popDebugGroup(rec)
 	if dev == nil {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
 	}
@@ -2435,6 +2472,8 @@ func (p *DepthOfFieldPass) Close() error {
 		return nil
 	}
 	p.closed = true
+	p.trackedTargets.release()
+	p.trackedBuffers.release()
 	p.cachedCoCSrc = nil
 	p.cachedCoCDepth = nil
 	p.cachedBokehSrc = nil
@@ -2512,10 +2551,31 @@ type PostStack3D struct {
 	cachedBlitSrc *gpu.Texture
 	cachedBlitBG  *gpu.BindGroup
 
-	gpuTimer *GPUTimer
-	timedRec timedPassRecorder
+	gpuTimer       *GPUTimer
+	timedRec       timedPassRecorder
+	capture        *FrameCapture
+	trackedTargets trackedResourceSet
+	trackedBuffers trackedResourceSet
 
 	closed bool
+}
+
+// SetFrameCapture attaches an optional [FrameCapture] so [PostStack3D.Apply] and
+// [PostStack3D.ApplyScene] record each active post-processing pass ("post.ssao",
+// "post.dof", "post.bloom", or "post.blit") and its full-screen draw into fc when armed.
+func (s *PostStack3D) SetFrameCapture(fc *FrameCapture) {
+	if s == nil {
+		return
+	}
+	s.capture = fc
+}
+
+// FrameCapture returns the [FrameCapture] attached via [PostStack3D.SetFrameCapture], or nil.
+func (s *PostStack3D) FrameCapture() *FrameCapture {
+	if s == nil {
+		return nil
+	}
+	return s.capture
 }
 
 // SetGPUTimer attaches an optional [GPUTimer] so [PostStack3D.Apply] and
@@ -2645,6 +2705,7 @@ func NewPostStack3D(cx *core.Scope, dev *gpu.Device, opts PostStack3DOptions) (*
 		_ = s.Close()
 		return nil, err
 	}
+	s.trackedBuffers.add(cx, GPUResource{Label: label + ".vb", Kind: GPUResourceBuffer, Bytes: s.vb.Size(), Owner: "post_process"})
 	if s.linearSamp, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:        label + ".blit.samp",
 		MinFilter:    gpu.FilterLinear,
@@ -2738,6 +2799,10 @@ func (s *PostStack3D) allocTargets(dev *gpu.Device) error {
 		return err
 	}
 	_ = postCloseAll(s.cachedBlitBG, s.sceneRT, s.pingRT, s.pongRT)
+	s.trackedTargets.release()
+	s.trackedTargets.addRenderTarget(s.cx, s.label+".scene", "post_target", s.width, s.height, s.colorFormat, s.depthFormat, 1)
+	s.trackedTargets.addRenderTarget(s.cx, s.label+".ping", "post_target", s.width, s.height, s.colorFormat, gpu.FormatUndefined, 1)
+	s.trackedTargets.addRenderTarget(s.cx, s.label+".pong", "post_target", s.width, s.height, s.colorFormat, gpu.FormatUndefined, 1)
 	s.sceneRT = sceneRT
 	s.pingRT = pingRT
 	s.pongRT = pongRT
@@ -3034,6 +3099,8 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 	}
 
 	if n == 0 {
+		pushDebugGroup(rec, "render3d.post.blit")
+		defer popDebugGroup(rec)
 		if s.cachedBlitSrc != srcColor || !s.cachedBlitBG.Valid() {
 			bg, err := dev.CreateBindGroupDesc(s.cx, gpu.BindGroupDesc{
 				Label:  s.label + ".blit.bg",
@@ -3056,9 +3123,38 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 			s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.blit"}
 			passRec = &s.timedRec
 		}
-		drawPostFullscreen(passRec, s.label+".blit", dstColor, pipe, s.cachedBlitBG, s.vb)
+		shouldDraw := true
+		if s.capture != nil && s.capture.Active() {
+			s.capture.BeginPass("post.blit", "post", CapturedTarget{
+				Label:       s.label + ".blit",
+				Width:       int(s.width),
+				Height:      int(s.height),
+				ColorFormat: dstFmt.String(),
+				SampleCount: 1,
+				LoadColor:   "clear",
+			}, dstColor, false)
+			shouldDraw = s.capture.RecordDraw(CapturedDraw{
+				ObjectName:    "fullscreen_blit",
+				Mesh:          "fullscreen_triangle",
+				Material:      "post.blit",
+				Shader:        "post.blit",
+				PipelineKey:   "post.blit:" + dstFmt.String(),
+				BlendState:    "opaque",
+				DepthState:    "disabled",
+				InstanceCount: 1,
+				Triangles:     1,
+				Vertices:      3,
+			})
+			defer s.capture.EndPass()
+		}
+		if shouldDraw {
+			drawPostFullscreen(passRec, s.label+".blit", dstColor, pipe, s.cachedBlitBG, s.vb)
+		}
 		return nil
 	}
+
+	pushDebugGroup(rec, "render3d.post")
+	defer popDebugGroup(rec)
 
 	cur := srcColor
 	pingNext := true
@@ -3086,19 +3182,103 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.ssao"}
 				passRec = &s.timedRec
 			}
-			err = s.ssao.applyTo(dev, passRec, cur, depthTex, target, targetFmt)
+			shouldDraw := true
+			if s.capture != nil && s.capture.Active() {
+				s.capture.BeginPass("post.ssao", "post", CapturedTarget{
+					Label:       s.label + ".ssao",
+					Width:       int(s.width),
+					Height:      int(s.height),
+					ColorFormat: targetFmt.String(),
+					SampleCount: 1,
+					LoadColor:   "clear",
+				}, target, false)
+				shouldDraw = s.capture.RecordDraw(CapturedDraw{
+					ObjectName:    "post.ssao",
+					Mesh:          "fullscreen_triangle",
+					Material:      "post.ssao",
+					Shader:        "post.ssao",
+					PipelineKey:   "post.ssao:" + targetFmt.String(),
+					BlendState:    "opaque",
+					DepthState:    "disabled",
+					InstanceCount: 1,
+					Triangles:     1,
+					Vertices:      3,
+				})
+			}
+			if shouldDraw {
+				err = s.ssao.applyTo(dev, passRec, cur, depthTex, target, targetFmt)
+			}
+			if s.capture != nil && s.capture.Active() {
+				s.capture.EndPass()
+			}
 		case stageDoF:
 			if s.gpuTimer != nil {
 				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.dof"}
 				passRec = &s.timedRec
 			}
-			err = s.dof.applyTo(dev, passRec, cur, depthTex, target, targetFmt)
+			shouldDraw := true
+			if s.capture != nil && s.capture.Active() {
+				s.capture.BeginPass("post.dof", "post", CapturedTarget{
+					Label:       s.label + ".dof",
+					Width:       int(s.width),
+					Height:      int(s.height),
+					ColorFormat: targetFmt.String(),
+					SampleCount: 1,
+					LoadColor:   "clear",
+				}, target, false)
+				shouldDraw = s.capture.RecordDraw(CapturedDraw{
+					ObjectName:    "post.dof",
+					Mesh:          "fullscreen_triangle",
+					Material:      "post.dof",
+					Shader:        "post.dof",
+					PipelineKey:   "post.dof:" + targetFmt.String(),
+					BlendState:    "opaque",
+					DepthState:    "disabled",
+					InstanceCount: 1,
+					Triangles:     1,
+					Vertices:      3,
+				})
+			}
+			if shouldDraw {
+				err = s.dof.applyTo(dev, passRec, cur, depthTex, target, targetFmt)
+			}
+			if s.capture != nil && s.capture.Active() {
+				s.capture.EndPass()
+			}
 		case stageBloom:
 			if s.gpuTimer != nil {
 				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.bloom"}
 				passRec = &s.timedRec
 			}
-			err = s.bloom.applyTo(dev, passRec, cur, target, targetFmt)
+			shouldDraw := true
+			if s.capture != nil && s.capture.Active() {
+				s.capture.BeginPass("post.bloom", "post", CapturedTarget{
+					Label:       s.label + ".bloom",
+					Width:       int(s.width),
+					Height:      int(s.height),
+					ColorFormat: targetFmt.String(),
+					SampleCount: 1,
+					LoadColor:   "clear",
+				}, target, false)
+				shouldDraw = s.capture.RecordDraw(CapturedDraw{
+					ObjectName:    "post.bloom",
+					Mesh:          "fullscreen_triangle",
+					Material:      "post.bloom",
+					Shader:        "post.bloom",
+					PipelineKey:   "post.bloom:" + targetFmt.String(),
+					BlendState:    "opaque",
+					DepthState:    "disabled",
+					InstanceCount: 1,
+					Triangles:     1,
+					Vertices:      3,
+				})
+			}
+			if shouldDraw {
+				err = s.bloom.applyTo(dev, passRec, cur, target, targetFmt)
+			}
+			if s.capture != nil && s.capture.Active() {
+				s.capture.EndPass()
+			}
 		}
 		if err != nil {
 			return err
@@ -3114,6 +3294,8 @@ func (s *PostStack3D) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.trackedTargets.release()
+	s.trackedBuffers.release()
 	s.cachedBlitSrc = nil
 	return postCloseAll(
 		s.cachedBlitBG,

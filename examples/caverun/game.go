@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"time"
 
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/gameui"
+	"github.com/nsgo-dev/game/pkg/hostbridge"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/math2d"
+	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/scene"
@@ -63,6 +66,10 @@ type caveRun struct {
 	gameRef  core.Ref
 
 	loop game.Loop
+	// host is the embedding page's pause, mute, loading and gameplay bridge; it does nothing on targets without a host.
+	host *hostbridge.Bridge
+	// portal layers Poki / CrazyGames web SDK loading, gameplay, commercial break and rewarded ad calls on top of host; off the web it is PortalNone.
+	portal *liveops.Portal
 	// debug is the development overlay and console, F3 toggles it and release builds compile it out.
 	debug       *gamedebug.Overlay
 	drawCounter gamedebug.DrawCounter
@@ -120,6 +127,20 @@ type caveRun struct {
 }
 
 func newCaveRun(cx *core.Scope) (*caveRun, error) {
+	return newCaveRunWithPortal(cx, liveops.PortalOptions{
+		Config:    gameProject.Portal.EffectiveProvider(),
+		ScriptURL: portalScriptURL(),
+	})
+}
+
+func portalScriptURL() string {
+	if gameProject.Portal == nil {
+		return ""
+	}
+	return gameProject.Portal.ScriptURL
+}
+
+func newCaveRunWithPortal(cx *core.Scope, portalOpts liveops.PortalOptions) (*caveRun, error) {
 	assets, err := loadTitleAssets(cx)
 	if err != nil {
 		return nil, err
@@ -191,6 +212,14 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 		DrawCounter: &g.drawCounter,
 	})
 	g.debug.WrapLoop(&g.loop)
+	g.host = hostbridge.Attach(cx, &g.loop, g.mixer)
+	portalOpts.Bridge = g.host
+	portalOpts.Actions = g.actions
+	portal, err := liveops.NewPortal(cx, portalOpts)
+	if err != nil {
+		return nil, err
+	}
+	g.portal = portal
 
 	g.initSettings(cx)
 	g.captions = a11y.NewCaptionTrack(cx)
@@ -201,6 +230,9 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 	// Show the title screen immediately using the embedded title font, and
 	// stream the level group from resources/ in the background.
 	g.scenes.Switch(g.titleController(), nil)
+	if g.assets.mgr != nil {
+		g.host.WatchGroup(g.assets.mgr.Group("level1"))
+	}
 	g.assets.loadLevelGroup(func(err error) {
 		if err != nil {
 			g.levelErr.Set(err)
@@ -304,6 +336,10 @@ func (g *caveRun) resetLevel() error {
 			g.syncHUD()
 			g.music.Stop(300 * time.Millisecond)
 			g.phase.Set(phaseVictory)
+			g.host.GameplayStopped()
+			if g.portal != nil && g.portal.Provider != liveops.PortalNone {
+				go func() { _ = g.portal.Happytime(context.Background()) }()
+			}
 			g.paused.Set(false)
 			g.loop.Immersive = false
 			g.clearHeldInputs()
@@ -313,6 +349,7 @@ func (g *caveRun) resetLevel() error {
 			g.syncHUD()
 			g.music.Stop(250 * time.Millisecond)
 			g.phase.Set(phaseGameOver)
+			g.host.GameplayStopped()
 			g.paused.Set(false)
 			g.loop.Immersive = false
 			g.clearHeldInputs()
@@ -370,12 +407,23 @@ func (g *caveRun) startGame() {
 	g.paused.Set(false)
 	g.loop.Immersive = true
 	g.phase.Set(phasePlaying)
+	g.host.GameplayStarted()
 	g.scenes.Switch(g.playingController(), scene.Fade(sceneFadeDuration, core.RGB(0x0b0d17)))
 	g.music.Play(g.assets.musicCave, 300*time.Millisecond)
 	g.gameRef.Focus()
 }
 
 func (g *caveRun) restartGame() {
+	if g.portal != nil && g.portal.Provider != liveops.PortalNone {
+		g.portal.BreakAsync(g.cx, func(error) {
+			g.doRestartGame()
+		})
+		return
+	}
+	g.doRestartGame()
+}
+
+func (g *caveRun) doRestartGame() {
 	if err := g.resetLevel(); err != nil {
 		return
 	}
@@ -383,9 +431,35 @@ func (g *caveRun) restartGame() {
 	g.paused.Set(false)
 	g.loop.Immersive = true
 	g.phase.Set(phasePlaying)
+	g.host.GameplayStarted()
 	g.scenes.Switch(g.playingController(), scene.Fade(sceneFadeDuration, core.RGB(0x0b0d17)))
 	g.music.Play(g.assets.musicCave, 200*time.Millisecond)
 	g.gameRef.Focus()
+}
+
+// continueWithReward runs a portal rewarded break from game over and revives
+// the explorer with one heart only when the portal confirms the reward.
+func (g *caveRun) continueWithReward() {
+	if g.portal == nil || g.portal.Provider == liveops.PortalNone || g.phase.GetUntracked() != phaseGameOver {
+		return
+	}
+	g.portal.RewardedAsync(g.cx, func(granted bool, err error) {
+		if err != nil || !granted || g.level == nil || g.phase.GetUntracked() != phaseGameOver {
+			return
+		}
+		g.level.hearts = 1
+		g.level.invulnTimer = invulnDuration
+		g.level.outcome = outcomeNone
+		g.syncHUD()
+		g.clearHeldInputs()
+		g.paused.Set(false)
+		g.loop.Immersive = true
+		g.phase.Set(phasePlaying)
+		g.host.GameplayStarted()
+		g.scenes.Switch(g.playingController(), scene.Fade(sceneFadeDuration, core.RGB(0x0b0d17)))
+		g.music.Play(g.assets.musicCave, 200*time.Millisecond)
+		g.gameRef.Focus()
+	})
 }
 
 func (g *caveRun) pauseGame() {
@@ -394,6 +468,7 @@ func (g *caveRun) pauseGame() {
 	}
 	g.paused.Set(true)
 	g.loop.Immersive = false
+	g.host.GameplayStopped()
 	g.clearHeldInputs()
 	g.music.Stop(150 * time.Millisecond)
 }
@@ -403,6 +478,7 @@ func (g *caveRun) resumeGame() {
 		return
 	}
 	g.paused.Set(false)
+	g.host.GameplayStarted()
 	g.clearHeldInputs()
 	g.music.Play(g.assets.musicCave, 150*time.Millisecond)
 	g.gameRef.Focus()

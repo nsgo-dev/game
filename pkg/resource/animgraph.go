@@ -2,17 +2,19 @@ package resource
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 )
 
-// AnimGraph is a text-authored 3D animation graph with layers, state machines, blend spaces, one-shots, blend/additive nodes, time modifiers and named bone masks.
+// AnimGraph is a text-authored 3D animation graph with layers, state machines, blend spaces, one-shots, blend/additive nodes, time modifiers, named bone masks, and optional post-animation skeleton modifiers.
 type AnimGraph struct {
-	Header `yaml:",inline"`
-	Name   string           `yaml:"name,omitempty"`
-	Model  string           `yaml:"model"`
-	Params []AnimGraphParam `yaml:"params,omitempty"`
-	Root   AnimGraphRoot    `yaml:"root"`
+	Header    `yaml:",inline"`
+	Name      string              `yaml:"name,omitempty"`
+	Model     string              `yaml:"model"`
+	Params    []AnimGraphParam    `yaml:"params,omitempty"`
+	Root      AnimGraphRoot       `yaml:"root"`
+	Modifiers []AnimGraphModifier `yaml:"modifiers,omitempty"`
 }
 
 // AnimGraphParam declares one parameter the game sets to drive the graph, by name and type ("float", "bool" or "trigger").
@@ -149,6 +151,154 @@ type AnimGraphMask struct {
 type AnimGraphBoneWeight struct {
 	Bone   string  `yaml:"bone"`
 	Weight float32 `yaml:"weight"`
+}
+
+// AnimGraphModifier defines one post-animation skeleton modifier applied in
+// declaration order after the graph's layers. Exactly one of LookAt, TwoBoneIK,
+// ChainIK, FootPlacement, or SpringBones must be set.
+type AnimGraphModifier struct {
+	Name           string                  `yaml:"name,omitempty"`
+	Influence      *float32                `yaml:"influence,omitempty"`
+	InfluenceParam string                  `yaml:"influenceParam,omitempty"`
+	LookAt         *AnimGraphLookAt        `yaml:"lookAt,omitempty"`
+	TwoBoneIK      *AnimGraphTwoBoneIK     `yaml:"twoBoneIK,omitempty"`
+	ChainIK        *AnimGraphChainIK       `yaml:"chainIK,omitempty"`
+	FootPlacement  *AnimGraphFootPlacement `yaml:"footPlacement,omitempty"`
+	SpringBones    *AnimGraphSpringBones   `yaml:"springBones,omitempty"`
+}
+
+// AnimGraphLookAt aims Bone's local Forward axis toward its runtime world-space
+// target within MaxYaw and MaxPitch radians, optionally smoothed at Smooth (1/s).
+type AnimGraphLookAt struct {
+	Bone     string    `yaml:"bone"`
+	Forward  []float32 `yaml:"forward,omitempty"`
+	Up       []float32 `yaml:"up,omitempty"`
+	MaxYaw   float32   `yaml:"maxYaw,omitempty"`
+	MaxPitch float32   `yaml:"maxPitch,omitempty"`
+	Smooth   float32   `yaml:"smooth,omitempty"`
+}
+
+// AnimGraphTwoBoneIK configures a two-bone inverse kinematics chain (Root -> Mid -> Tip)
+// with an optional PoleBone to steer the hinge bend plane.
+type AnimGraphTwoBoneIK struct {
+	Root     string `yaml:"root"`
+	Mid      string `yaml:"mid"`
+	Tip      string `yaml:"tip"`
+	PoleBone string `yaml:"poleBone,omitempty"`
+}
+
+// AnimGraphChainIK configures an arbitrary bone chain (Root .. Tip) solved by
+// "fabrik" (default) or "ccd", with optional per-joint Limits.
+type AnimGraphChainIK struct {
+	Root       string                `yaml:"root"`
+	Tip        string                `yaml:"tip"`
+	Solver     string                `yaml:"solver,omitempty"`
+	Iterations int                   `yaml:"iterations,omitempty"`
+	Tolerance  float32               `yaml:"tolerance,omitempty"`
+	Limits     []AnimGraphJointLimit `yaml:"limits,omitempty"`
+}
+
+// AnimGraphJointLimit constrains one bone's rotation relative to its rest pose
+// inside a ChainIK modifier.
+type AnimGraphJointLimit struct {
+	Bone     string    `yaml:"bone"`
+	Axis     []float32 `yaml:"axis,omitempty"`
+	MinAngle float32   `yaml:"minAngle,omitempty"`
+	MaxAngle float32   `yaml:"maxAngle,omitempty"`
+}
+
+// AnimGraphFootPlacement configures ground ray-cast foot placement and pelvis
+// height adjustment by bone name; the Ray callback is attached at runtime.
+type AnimGraphFootPlacement struct {
+	Foot            string          `yaml:"foot,omitempty"`
+	Feet            []AnimGraphFoot `yaml:"feet,omitempty"`
+	Pelvis          string          `yaml:"pelvis,omitempty"`
+	UpperLeg        string          `yaml:"upperLeg,omitempty"`
+	LowerLeg        string          `yaml:"lowerLeg,omitempty"`
+	PoleBone        string          `yaml:"poleBone,omitempty"`
+	RayUp           float32         `yaml:"rayUp,omitempty"`
+	RayDown         float32         `yaml:"rayDown,omitempty"`
+	FootHeight      float32         `yaml:"footHeight,omitempty"`
+	MaxPelvisOffset float32         `yaml:"maxPelvisOffset,omitempty"`
+	MaxFootTilt     float32         `yaml:"maxFootTilt,omitempty"`
+	Up              []float32       `yaml:"up,omitempty"`
+}
+
+// AnimGraphFoot configures one leg/foot chain inside AnimGraphFootPlacement.Feet.
+type AnimGraphFoot struct {
+	Foot       string  `yaml:"foot"`
+	UpperLeg   string  `yaml:"upperLeg,omitempty"`
+	LowerLeg   string  `yaml:"lowerLeg,omitempty"`
+	PoleBone   string  `yaml:"poleBone,omitempty"`
+	FootHeight float32 `yaml:"footHeight,omitempty"`
+}
+
+// AnimGraphSpringBones configures a post-animation spring-bone secondary-motion
+// modifier in an AnimGraph. Chains can be authored explicitly in Chains and/or
+// imported from the model's VRMC_springBone extension via FromGLTF.
+type AnimGraphSpringBones struct {
+	FromGLTF  bool                      `yaml:"fromGLTF,omitempty"`
+	Wind      []float32                 `yaml:"wind,omitempty"`
+	Chains    []AnimGraphSpringChain    `yaml:"chains,omitempty"`
+	Colliders []AnimGraphSpringCollider `yaml:"colliders,omitempty"`
+}
+
+// AnimGraphSpringChain describes one secondary-motion bone chain in an AnimGraph.
+// Specify either Root and Tip (with optional per-joint overrides in Joints) or
+// an explicit list of at least two Joints.
+type AnimGraphSpringChain struct {
+	Name           string                 `yaml:"name,omitempty"`
+	Root           string                 `yaml:"root,omitempty"`
+	Tip            string                 `yaml:"tip,omitempty"`
+	Center         string                 `yaml:"center,omitempty"`
+	Stiffness      float32                `yaml:"stiffness,omitempty"`
+	Drag           float32                `yaml:"drag,omitempty"`
+	Gravity        []float32              `yaml:"gravity,omitempty"`
+	Radius         float32                `yaml:"radius,omitempty"`
+	RotationAxis   []float32              `yaml:"rotationAxis,omitempty"`
+	Joints         []AnimGraphSpringJoint `yaml:"joints,omitempty"`
+	ColliderGroups []string               `yaml:"colliderGroups,omitempty"`
+}
+
+// AnimGraphSpringJoint configures one joint inside AnimGraphSpringChain.Joints.
+type AnimGraphSpringJoint struct {
+	Bone         string    `yaml:"bone"`
+	Stiffness    *float32  `yaml:"stiffness,omitempty"`
+	Drag         *float32  `yaml:"drag,omitempty"`
+	Gravity      []float32 `yaml:"gravity,omitempty"`
+	Radius       *float32  `yaml:"radius,omitempty"`
+	RotationAxis []float32 `yaml:"rotationAxis,omitempty"`
+}
+
+// AnimGraphSpringCollider attaches a sphere, capsule, or plane collider to Bone
+// (or the model root when Bone is empty) inside AnimGraphSpringBones.
+type AnimGraphSpringCollider struct {
+	Bone    string                  `yaml:"bone,omitempty"`
+	Group   string                  `yaml:"group,omitempty"`
+	Sphere  *AnimGraphSpringSphere  `yaml:"sphere,omitempty"`
+	Capsule *AnimGraphSpringCapsule `yaml:"capsule,omitempty"`
+	Plane   *AnimGraphSpringPlane   `yaml:"plane,omitempty"`
+}
+
+// AnimGraphSpringSphere configures a sphere collider in bone local space.
+type AnimGraphSpringSphere struct {
+	Offset []float32 `yaml:"offset,omitempty"`
+	Radius float32   `yaml:"radius"`
+	Inside bool      `yaml:"inside,omitempty"`
+}
+
+// AnimGraphSpringCapsule configures a capsule collider from Offset to Tail in bone local space.
+type AnimGraphSpringCapsule struct {
+	Offset []float32 `yaml:"offset,omitempty"`
+	Tail   []float32 `yaml:"tail,omitempty"`
+	Radius float32   `yaml:"radius"`
+	Inside bool      `yaml:"inside,omitempty"`
+}
+
+// AnimGraphSpringPlane configures a plane collider through Offset with outward Normal in bone local space.
+type AnimGraphSpringPlane struct {
+	Offset []float32 `yaml:"offset,omitempty"`
+	Normal []float32 `yaml:"normal,omitempty"`
 }
 
 // Kind returns KindAnimGraph.
@@ -290,6 +440,9 @@ func (a *AnimGraph) Validate() error {
 		if l.WeightParam != "" && params[l.WeightParam] != "float" {
 			return loaderr.Errorf(path+".weightParam", "set weightParam to a parameter declared with type float", "resource: animgraph layer %q weightParam %q is not a float parameter", l.Name, l.WeightParam)
 		}
+	}
+	if err := validateAnimGraphModifiers(a.Modifiers, params); err != nil {
+		return err
 	}
 	return nil
 }
@@ -466,6 +619,320 @@ func (ts *AnimGraphTimeSeek) validate(path, owner string, params map[string]stri
 	}
 	if ts.Param != "" && params[ts.Param] != "float" {
 		return loaderr.Errorf(path+".param", "set param to a parameter declared with type float", "resource: animgraph %s timeSeek param %q is not a float parameter", owner, ts.Param)
+	}
+	return nil
+}
+
+func validateAnimGraphModifiers(mods []AnimGraphModifier, params map[string]string) error {
+	names := make(map[string]bool, len(mods))
+	for i, m := range mods {
+		path := fmt.Sprintf("modifiers[%d]", i)
+		if m.Name != "" {
+			if names[m.Name] {
+				return loaderr.Errorf(path+".name", "give every named modifier a unique name", "resource: animgraph modifier %d has duplicate name %q", i, m.Name)
+			}
+			names[m.Name] = true
+		}
+		if m.Influence != nil && (!isFinite(*m.Influence) || *m.Influence < 0 || *m.Influence > 1) {
+			return loaderr.Errorf(path+".influence", "set influence to a number in [0, 1]", "resource: animgraph modifier %d influence %v must be in [0, 1]", i, *m.Influence)
+		}
+		if m.InfluenceParam != "" && params[m.InfluenceParam] != "float" {
+			return loaderr.Errorf(path+".influenceParam", "set influenceParam to a parameter declared with type float", "resource: animgraph modifier %d influenceParam %q is not a float parameter", i, m.InfluenceParam)
+		}
+		kinds := 0
+		if m.LookAt != nil {
+			kinds++
+		}
+		if m.TwoBoneIK != nil {
+			kinds++
+		}
+		if m.ChainIK != nil {
+			kinds++
+		}
+		if m.FootPlacement != nil {
+			kinds++
+		}
+		if m.SpringBones != nil {
+			kinds++
+		}
+		if kinds != 1 {
+			return loaderr.Errorf(path, "give the modifier exactly one of lookAt, twoBoneIK, chainIK, footPlacement or springBones", "resource: animgraph modifier %d must set exactly one modifier kind", i)
+		}
+		if m.LookAt != nil {
+			if err := m.LookAt.validate(path + ".lookAt"); err != nil {
+				return err
+			}
+		}
+		if m.TwoBoneIK != nil {
+			if err := m.TwoBoneIK.validate(path + ".twoBoneIK"); err != nil {
+				return err
+			}
+		}
+		if m.ChainIK != nil {
+			if err := m.ChainIK.validate(path + ".chainIK"); err != nil {
+				return err
+			}
+		}
+		if m.FootPlacement != nil {
+			if err := m.FootPlacement.validate(path + ".footPlacement"); err != nil {
+				return err
+			}
+		}
+		if m.SpringBones != nil {
+			if err := m.SpringBones.validate(path + ".springBones"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateNonZeroVec3(path, where string, v []float32) error {
+	if len(v) == 0 {
+		return nil
+	}
+	if len(v) != 3 {
+		return loaderr.Errorf(path, "provide a 3-element [x, y, z] vector", "resource: %s must have 3 elements, got %d", where, len(v))
+	}
+	var lenSq float64
+	for _, c := range v {
+		if !isFinite(c) {
+			return loaderr.Errorf(path, "use finite coordinates", "resource: %s contains non-finite component %v", where, c)
+		}
+		lenSq += float64(c) * float64(c)
+	}
+	if lenSq < 1e-12 {
+		return loaderr.Errorf(path, "use a non-zero direction vector", "resource: %s must not be the zero vector", where)
+	}
+	return nil
+}
+
+func (l *AnimGraphLookAt) validate(path string) error {
+	if l.Bone == "" {
+		return loaderr.Errorf(path+".bone", "set bone to a bone name in the model's skeleton", "resource: animgraph lookAt has no bone")
+	}
+	if err := validateNonZeroVec3(path+".forward", "animgraph lookAt forward", l.Forward); err != nil {
+		return err
+	}
+	if err := validateNonZeroVec3(path+".up", "animgraph lookAt up", l.Up); err != nil {
+		return err
+	}
+	if !isFinite(l.MaxYaw) || l.MaxYaw < 0 || float64(l.MaxYaw) > math.Pi+1e-5 {
+		return loaderr.Errorf(path+".maxYaw", "set maxYaw to a number in [0, pi]", "resource: animgraph lookAt maxYaw %v must be in [0, pi]", l.MaxYaw)
+	}
+	if !isFinite(l.MaxPitch) || l.MaxPitch < 0 || float64(l.MaxPitch) > math.Pi/2+1e-5 {
+		return loaderr.Errorf(path+".maxPitch", "set maxPitch to a number in [0, pi/2]", "resource: animgraph lookAt maxPitch %v must be in [0, pi/2]", l.MaxPitch)
+	}
+	if err := checkNonNegative(path+".smooth", "animgraph lookAt smooth", l.Smooth); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (ik *AnimGraphTwoBoneIK) validate(path string) error {
+	if ik.Root == "" {
+		return loaderr.Errorf(path+".root", "set root to a bone name in the model's skeleton", "resource: animgraph twoBoneIK has no root bone")
+	}
+	if ik.Mid == "" {
+		return loaderr.Errorf(path+".mid", "set mid to a bone name in the model's skeleton", "resource: animgraph twoBoneIK has no mid bone")
+	}
+	if ik.Tip == "" {
+		return loaderr.Errorf(path+".tip", "set tip to a bone name in the model's skeleton", "resource: animgraph twoBoneIK has no tip bone")
+	}
+	return nil
+}
+
+func (c *AnimGraphChainIK) validate(path string) error {
+	if c.Root == "" {
+		return loaderr.Errorf(path+".root", "set root to a bone name in the model's skeleton", "resource: animgraph chainIK has no root bone")
+	}
+	if c.Tip == "" {
+		return loaderr.Errorf(path+".tip", "set tip to a bone name in the model's skeleton", "resource: animgraph chainIK has no tip bone")
+	}
+	switch c.Solver {
+	case "", "fabrik", "ccd":
+	default:
+		return loaderr.Errorf(path+".solver", "set solver to fabrik or ccd, or omit it", "resource: animgraph chainIK solver %q is invalid", c.Solver)
+	}
+	if c.Iterations < 0 {
+		return loaderr.Errorf(path+".iterations", "set iterations to a non-negative integer", "resource: animgraph chainIK iterations %d must be non-negative", c.Iterations)
+	}
+	if err := checkNonNegative(path+".tolerance", "animgraph chainIK tolerance", c.Tolerance); err != nil {
+		return err
+	}
+	for i, lim := range c.Limits {
+		lPath := fmt.Sprintf("%s.limits[%d]", path, i)
+		if lim.Bone == "" {
+			return loaderr.Errorf(lPath+".bone", "set bone to a bone name in the chain", "resource: animgraph chainIK limit %d has no bone", i)
+		}
+		if err := validateNonZeroVec3(lPath+".axis", "animgraph chainIK limit axis", lim.Axis); err != nil {
+			return err
+		}
+		if !isFinite(lim.MinAngle) || float64(lim.MinAngle) < -math.Pi-1e-5 || float64(lim.MinAngle) > math.Pi+1e-5 {
+			return loaderr.Errorf(lPath+".minAngle", "set minAngle to a number in [-pi, pi]", "resource: animgraph chainIK limit %q minAngle %v must be in [-pi, pi]", lim.Bone, lim.MinAngle)
+		}
+		if !isFinite(lim.MaxAngle) || float64(lim.MaxAngle) < -math.Pi-1e-5 || float64(lim.MaxAngle) > math.Pi+1e-5 {
+			return loaderr.Errorf(lPath+".maxAngle", "set maxAngle to a number in [-pi, pi]", "resource: animgraph chainIK limit %q maxAngle %v must be in [-pi, pi]", lim.Bone, lim.MaxAngle)
+		}
+		if lim.MinAngle > lim.MaxAngle {
+			return loaderr.Errorf(lPath+".minAngle", "set minAngle <= maxAngle", "resource: animgraph chainIK limit %q minAngle %v exceeds maxAngle %v", lim.Bone, lim.MinAngle, lim.MaxAngle)
+		}
+	}
+	return nil
+}
+
+func (fp *AnimGraphFootPlacement) validate(path string) error {
+	if fp.Foot == "" && len(fp.Feet) == 0 {
+		return loaderr.Errorf(path+".foot", "set foot or list entries in feet", "resource: animgraph footPlacement has no foot or feet")
+	}
+	for i, f := range fp.Feet {
+		fPath := fmt.Sprintf("%s.feet[%d]", path, i)
+		if f.Foot == "" {
+			return loaderr.Errorf(fPath+".foot", "set foot to a bone name in the model's skeleton", "resource: animgraph footPlacement foot %d has no bone name", i)
+		}
+		if !isFinite(f.FootHeight) {
+			return loaderr.Errorf(fPath+".footHeight", "set footHeight to a finite number", "resource: animgraph footPlacement foot %q footHeight %v must be finite", f.Foot, f.FootHeight)
+		}
+	}
+	if err := checkNonNegative(path+".rayUp", "animgraph footPlacement rayUp", fp.RayUp); err != nil {
+		return err
+	}
+	if err := checkNonNegative(path+".rayDown", "animgraph footPlacement rayDown", fp.RayDown); err != nil {
+		return err
+	}
+	if !isFinite(fp.FootHeight) {
+		return loaderr.Errorf(path+".footHeight", "set footHeight to a finite number", "resource: animgraph footPlacement footHeight %v must be finite", fp.FootHeight)
+	}
+	if err := checkNonNegative(path+".maxPelvisOffset", "animgraph footPlacement maxPelvisOffset", fp.MaxPelvisOffset); err != nil {
+		return err
+	}
+	if !isFinite(fp.MaxFootTilt) || fp.MaxFootTilt < 0 || float64(fp.MaxFootTilt) > math.Pi/2+1e-5 {
+		return loaderr.Errorf(path+".maxFootTilt", "set maxFootTilt to a number in [0, pi/2]", "resource: animgraph footPlacement maxFootTilt %v must be in [0, pi/2]", fp.MaxFootTilt)
+	}
+	if err := validateNonZeroVec3(path+".up", "animgraph footPlacement up", fp.Up); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateFiniteVec3(path, where string, v []float32) error {
+	if len(v) == 0 {
+		return nil
+	}
+	if len(v) != 3 {
+		return loaderr.Errorf(path, "provide a 3-element [x, y, z] vector", "resource: %s must have 3 elements, got %d", where, len(v))
+	}
+	for _, c := range v {
+		if !isFinite(c) {
+			return loaderr.Errorf(path, "use finite coordinates", "resource: %s contains non-finite component %v", where, c)
+		}
+	}
+	return nil
+}
+
+func (sb *AnimGraphSpringBones) validate(path string) error {
+	if !sb.FromGLTF && len(sb.Chains) == 0 {
+		return loaderr.Errorf(path+".chains", "list at least one chain or set fromGLTF: true", "resource: animgraph springBones has no chains and fromGLTF is false")
+	}
+	if err := validateFiniteVec3(path+".wind", "animgraph springBones wind", sb.Wind); err != nil {
+		return err
+	}
+	for i, ch := range sb.Chains {
+		cPath := fmt.Sprintf("%s.chains[%d]", path, i)
+		hasRootTip := ch.Root != "" || ch.Tip != ""
+		if hasRootTip {
+			if ch.Root == "" {
+				return loaderr.Errorf(cPath+".root", "set root to a bone name in the model's skeleton", "resource: animgraph springBones chain %d has tip without root", i)
+			}
+			if ch.Tip == "" {
+				return loaderr.Errorf(cPath+".tip", "set tip to a bone name in the model's skeleton", "resource: animgraph springBones chain %d has root without tip", i)
+			}
+		} else if len(ch.Joints) < 2 {
+			return loaderr.Errorf(cPath+".joints", "set root and tip or list at least two joints", "resource: animgraph springBones chain %d must specify root/tip or at least two joints", i)
+		}
+		if err := checkNonNegative(cPath+".stiffness", "animgraph springBones stiffness", ch.Stiffness); err != nil {
+			return err
+		}
+		if !isFinite(ch.Drag) || ch.Drag < 0 || ch.Drag > 1 {
+			return loaderr.Errorf(cPath+".drag", "set drag to a number in [0, 1]", "resource: animgraph springBones chain %d drag %v must be in [0, 1]", i, ch.Drag)
+		}
+		if err := validateFiniteVec3(cPath+".gravity", "animgraph springBones gravity", ch.Gravity); err != nil {
+			return err
+		}
+		if err := checkNonNegative(cPath+".radius", "animgraph springBones radius", ch.Radius); err != nil {
+			return err
+		}
+		if err := validateNonZeroVec3(cPath+".rotationAxis", "animgraph springBones rotationAxis", ch.RotationAxis); err != nil {
+			return err
+		}
+		for j, jt := range ch.Joints {
+			jPath := fmt.Sprintf("%s.joints[%d]", cPath, j)
+			if jt.Bone == "" {
+				return loaderr.Errorf(jPath+".bone", "set bone to a bone name in the model's skeleton", "resource: animgraph springBones chain %d joint %d has no bone", i, j)
+			}
+			if jt.Stiffness != nil {
+				if err := checkNonNegative(jPath+".stiffness", "animgraph springBones joint stiffness", *jt.Stiffness); err != nil {
+					return err
+				}
+			}
+			if jt.Drag != nil && (!isFinite(*jt.Drag) || *jt.Drag < 0 || *jt.Drag > 1) {
+				return loaderr.Errorf(jPath+".drag", "set drag to a number in [0, 1]", "resource: animgraph springBones chain %d joint %q drag %v must be in [0, 1]", i, jt.Bone, *jt.Drag)
+			}
+			if err := validateFiniteVec3(jPath+".gravity", "animgraph springBones joint gravity", jt.Gravity); err != nil {
+				return err
+			}
+			if jt.Radius != nil {
+				if err := checkNonNegative(jPath+".radius", "animgraph springBones joint radius", *jt.Radius); err != nil {
+					return err
+				}
+			}
+			if err := validateNonZeroVec3(jPath+".rotationAxis", "animgraph springBones joint rotationAxis", jt.RotationAxis); err != nil {
+				return err
+			}
+		}
+	}
+	for i, col := range sb.Colliders {
+		cPath := fmt.Sprintf("%s.colliders[%d]", path, i)
+		kinds := 0
+		if col.Sphere != nil {
+			kinds++
+		}
+		if col.Capsule != nil {
+			kinds++
+		}
+		if col.Plane != nil {
+			kinds++
+		}
+		if kinds != 1 {
+			return loaderr.Errorf(cPath, "set exactly one of sphere, capsule or plane on the collider", "resource: animgraph springBones collider %d must set exactly one shape", i)
+		}
+		if col.Sphere != nil {
+			if err := validateFiniteVec3(cPath+".sphere.offset", "animgraph springBones sphere offset", col.Sphere.Offset); err != nil {
+				return err
+			}
+			if err := checkNonNegative(cPath+".sphere.radius", "animgraph springBones sphere radius", col.Sphere.Radius); err != nil {
+				return err
+			}
+		}
+		if col.Capsule != nil {
+			if err := validateFiniteVec3(cPath+".capsule.offset", "animgraph springBones capsule offset", col.Capsule.Offset); err != nil {
+				return err
+			}
+			if err := validateFiniteVec3(cPath+".capsule.tail", "animgraph springBones capsule tail", col.Capsule.Tail); err != nil {
+				return err
+			}
+			if err := checkNonNegative(cPath+".capsule.radius", "animgraph springBones capsule radius", col.Capsule.Radius); err != nil {
+				return err
+			}
+		}
+		if col.Plane != nil {
+			if err := validateFiniteVec3(cPath+".plane.offset", "animgraph springBones plane offset", col.Plane.Offset); err != nil {
+				return err
+			}
+			if err := validateNonZeroVec3(cPath+".plane.normal", "animgraph springBones plane normal", col.Plane.Normal); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

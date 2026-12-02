@@ -1,0 +1,76 @@
+package sceneformat_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+)
+
+func TestLightmapSceneHashDeterminismAndSensitivity(t *testing.T) {
+	src := `version: 4
+layers:
+  - name: world
+    objects:
+      - id: floor
+        mesh: box
+        scaleX: 6
+        scaleY: 0.2
+        scaleZ: 6
+        lightmap:
+          static: true
+          texelScale: 1
+      - id: lamp
+        y: 2.5
+        light:
+          kind: point
+          color: "#ffeedd"
+          intensity: 4
+          range: 8
+          bake: static
+      - id: player
+        y: 1
+        mesh: sphere
+`
+	doc, err := sceneformat.Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	h1 := sceneformat.LightmapSceneHash(doc)
+	h2 := sceneformat.LightmapSceneHash(doc.Clone())
+	if !strings.HasPrefix(h1, "sha256:") || len(h1) != len("sha256:")+64 {
+		t.Fatalf("unexpected hash format %q", h1)
+	}
+	if h1 != h2 {
+		t.Fatalf("hash not deterministic: %q vs %q", h1, h2)
+	}
+
+	// Changing non-lighting fields (e.g. moving a dynamic object or setting scene.Lightmaps) must NOT change the hash.
+	dNoChange := doc.Clone()
+	dNoChange.Lightmaps = "scenes/level.lightmaps.yaml"
+	dNoChange.Layers[0].Objects[2].X = 3.5
+	if got := sceneformat.LightmapSceneHash(dNoChange); got != h1 {
+		t.Fatalf("moving dynamic object or setting Lightmaps changed hash: %q vs %q", got, h1)
+	}
+
+	// Moving a static object MUST change the hash.
+	dMovedStatic := doc.Clone()
+	dMovedStatic.Layers[0].Objects[0].X = 1.0
+	if got := sceneformat.LightmapSceneHash(dMovedStatic); got == h1 {
+		t.Fatal("moving static object did not change hash")
+	}
+
+	// Changing texelScale MUST change the hash.
+	dTexel := doc.Clone()
+	dTexel.Layers[0].Objects[0].Lightmap.TexelScale = 2
+	if got := sceneformat.LightmapSceneHash(dTexel); got == h1 {
+		t.Fatal("changing texelScale did not change hash")
+	}
+
+	// Changing light bake mode or intensity MUST change the hash.
+	dLight := doc.Clone()
+	dLight.Layers[0].Objects[1].Light.Bake = "dynamic"
+	if got := sceneformat.LightmapSceneHash(dLight); got == h1 {
+		t.Fatal("changing light bake mode did not change hash")
+	}
+}

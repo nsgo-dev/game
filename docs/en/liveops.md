@@ -1,8 +1,38 @@
 # Live operations
 
-## Web portal breaks
+## Web portal breaks ([#1766](https://github.com/nsgo-dev/game/issues/1766))
 
-`liveops.Portal` provides a provider-neutral seam for Poki and CrazyGames web SDKs. Call `LoadingFinished` after the first playable scene and bracket active play with `GameplayStart` and `GameplayStop`. `Break` and `Rewarded` pause the game, mute audio and reset input before invoking the SDK, then restore audio and play state on success, error or timeout. A rewarded result is granted only when the provider returns `true`; `PortalNone` is a no-op for native builds and tests.
+`liveops.Portal` coordinates Poki (`PortalPoki`) and CrazyGames SDK v3 (`PortalCrazyGames`) on web builds (`js/wasm`), while degrading to `PortalNone` (a safe no-op) on native targets and in tests. It builds directly on [`pkg/hostbridge`](shipping.md#web-host-bridge) (#1486) rather than duplicating pause, mute, loading, or gameplay handling.
+
+- **Provider selection**: configure `portal:` in `game.yaml` (`provider: auto | none | poki | crazygames`, optional `scriptURL` for local SDK testing) and pass `gameProject.Portal.EffectiveProvider()` to `liveops.NewPortal`, or pass `AutoDetect: true` to match the browser's page host or iframe referrer via `DetectPortalProvider`.
+- **Web SDK bindings (`js/wasm`)**:
+  - **Poki (`PokiSDK`)**: loads `poki-sdk.js` if not already on the page, awaits `PokiSDK.init()`, reports `gameLoadingFinished()`, `gameplayStart()` and `gameplayStop()`, and runs `commercialBreak()` and `rewardedBreak()` (granting only when the promise resolves `true`).
+  - **CrazyGames SDK v3 (`CrazyGames.SDK`)**: loads `crazygames-sdk-v3.js` if absent, awaits `SDK.init()`, supports `LoadingStart` (`game.loadingStart()`), `LoadingFinished` (`game.loadingStop()`), `GameplayStart` / `GameplayStop`, `Happytime` (`game.happytime()`), `ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`, and follows `game.settings.muteAudio` via `addSettingsChangeListener` (holding a separate `Bridge.SuspendAudio()` so ad breaks never unmute a portal-muted game).
+- **Break lifecycle & safety**: `Break` / `BreakAsync` and `Rewarded` / `RewardedAsync` enforce one active break at a time (`ErrPortalBusy` on overlap), run hooks in strict order (`Pause` -> `Mute` -> `ResetInput` -> SDK break -> `Unmute` -> `Resume`), bound every SDK call with `Timeout` (default 10 s, recovering even when an SDK never calls back and returning `ErrPortalTimeout`), and grant a reward **only** when the SDK reports verified success before timeout.
+- **HostBridge wiring**: passing `Bridge: bridge` and `Actions: actions` to `NewPortal` composes pause and audio holds with `Bridge.HoldPause()` and `Bridge.SuspendAudio()`, forwards `Bridge.Loaded()`, `GameplayStarted()`, and `GameplayStopped()` to the portal SDK in FIFO order, and releases JS callbacks and listeners on `cx.Cleanup` or `Portal.Close()`. See [`examples/caverun`](https://github.com/nsgo-dev/game/tree/main/examples/caverun) for a complete wired example.
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+portal, err := liveops.NewPortal(cx, liveops.PortalOptions{
+	Config:  gameProject.Portal.EffectiveProvider(), // "auto", "poki", "crazygames", or "none"
+	Bridge:  bridge,
+	Actions: actions,
+})
+
+// Before restarting a run:
+portal.BreakAsync(cx, func(error) {
+	restartRun()
+})
+
+// Opt-in rewarded continue:
+portal.RewardedAsync(cx, func(granted bool, err error) {
+	if err == nil && granted {
+		revivePlayer()
+	}
+})
+```
+
+For Newgrounds web games, declare medal IDs in `achievements.yaml` (`platforms.newgrounds`) with `achievements.NewgroundsReporter` and scoreboard IDs in `leaderboards.yaml` (`newgrounds`) with `leaderboard.WithNewgrounds`. See [Achievements](achievements.md#newgroundsio-medals) and [leaderboard](leaderboard.md#newgroundsio-scoreboards).
 
 ```go
 import "github.com/nsgo-dev/game/pkg/online/liveops"
@@ -23,6 +53,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **Share cards and invites** ([#1738](https://github.com/nsgo-dev/game/issues/1738)) | In scope | `Invites` over `ShareHost`: bounded canonical `key=value&…` payloads with optional HMAC-SHA256 signing, at-most-once cold-launch and warm-resume delivery, native/web `PlatformShareHost`, mini-game `MiniGameShareHost` (ready for [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)), and 5:4 frame snapshot helpers. |
 | **Remote push** ([#1310](https://github.com/nsgo-dev/game/issues/1310)) | Pending upstream | Waiting on NSGo remote push ([nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)) and its design decisions ([nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)). Remote push is currently unavailable everywhere. |
 | **Mini-game ads** ([#1739](https://github.com/nsgo-dev/game/issues/1739)) | In scope | `Ads` over a host `AdHost`: rewards only for a video watched to the end and at most once per show, no-fill and failure results, one ad at a time, interstitial cap, interval and `Disabled` predicate, and pause and input-reset hooks. The mini-game host waits on [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672). |
+| **Web portal SDKs** ([#1766](https://github.com/nsgo-dev/game/issues/1766)) | In scope | `Portal` and `NewPortal` over `hostbridge.Bridge` (#1486) and `input.Actions`: Poki (`PokiSDK`) and CrazyGames SDK v3 (`CrazyGames.SDK`) bindings on `js/wasm` with script loading, `game.yaml` or host detection, `muteAudio`, non-overlapping commercial/rewarded breaks with timeout fallback, and no-op `PortalNone` off the web. |
 | **Wall-clock schedules** ([#1333](https://github.com/nsgo-dev/game/issues/1333)) | In scope | NSGo-free `pkg/online/liveops/schedule` for daily, weekly and monthly resets and half-open `[start, end)` event windows in IANA time zones (embedded `time/tzdata`), driven by caller-supplied server time. |
 | **Native ad SDKs** ([#199](https://github.com/nsgo-dev/game/issues/199)) | Out of scope | Ad networks (AdMob, AppLovin and similar) require proprietary native SDKs with heavy store-policy and privacy obligations. Keep them out of the core `game` module; games that need them embed native SDK views directly via NSGo. |
 
@@ -197,7 +228,54 @@ Apple's App Tracking Transparency (ATT) prompt is separate from in-app consent a
 
 ### Age gate and child mode
 
-`liveops.NewAgeGate` stores only an age band and the time the question was answered through a caller-supplied text storage adapter. An unanswered or corrupt record fails closed as child mode. Games can use `AgeGate.ChildMode()` to disable analytics, personalized offers and links until a parental gate succeeds.
+`liveops.AgeGate` and `gameui.AgeGateScreen` / `gameui.ParentalGate` provide COPPA, GDPR Article 8, Apple Kids category (Guideline 1.3) and Google Play Families compliance across every liveops feature ([#1648](https://github.com/nsgo-dev/game/issues/1648)):
+
+- **Neutral age gate and band-only persistence**: `NewAgeGateWithOptions` stores only the derived `AgeBand` (`Under13`, `Age13To15`, `Age16To17`, `Adult`) and the UTC `asked_at` timestamp as strict versioned JSON text (`AgeRecordVersion = 1`) in `core.Storage` (or any `AgeStorage` adapter) under `Key` (`DefaultAgeGateKey` = `"age_gate"`). `SetBirthDate` and `AgeBandForBirthDate` derive the band and discard the date of birth immediately. Unanswered, unreadable, unknown-field or unsupported-version records fail closed into `ChildMode() == true` without overwriting storage.
+- **Regional digital-consent ages and forced child mode**: configure `AgeGateOptions.Region` (ISO 3166-1 alpha-2, using `DefaultRegionConsentAges()`: 13 for US COPPA/UK, 13–16 across GDPR Article 8 member states, overridable via `RegionConsentAges`), `ConsentAge`, or `ForceChildMode: true` for kids-category apps. Because only the band is stored, any band whose lower bound is below the regional consent age (such as `13to15` in a region with digital-consent age 14, 15 or 16) fails closed as child mode.
+- **Platform age signal hook**: pass `AgeGateOptions.PlatformSignal` (or call `ApplyPlatformSignal` / `SyncPlatformSignal`) to consume Apple's Declared Age Range or Google Play's Age Signals once NSGo exposes them; ranges crossing a band boundary fail closed to the lower bound's band, and unavailable signals fall back to showing `gameui.AgeGateScreen`.
+- **Automatic `ChildMode` gating across liveops**:
+  - `Consent` (`ConsentOptions.AgeGate`): refuses `AnalyticsPurpose`, `PersonalizationPurpose` and `MarketingPurpose` across all regimes (including `OptOut` and previously granted records), returning `ErrChildModeRestricted` on grant attempts and notifying listeners so `Analytics` purges buffered events immediately.
+  - `BatchProvider` (`BatchOptions.AgeGate` / `SetAgeGate`): sends nothing in child mode (`Send` returns `ErrChildModeRestricted`, `Flush` and background uploads are no-ops, no install ID is created, and entering child mode purges queued events and state).
+  - `CrashReporter` (`CrashOptions.AgeGate` or via `ConsentOptions.AgeGate`) and `CrashUploader` (`CrashUploader.AgeGate`): never invoke `CaptureState` and drop `CrashReport.State` snapshots while child mode is on.
+  - `Account` (`AccountOptions.AgeGate`): restricts accounts to email-free guests (`CreateGuest` and `AutoGuest` `Token` succeed with empty email; `Register`, `SignInEmail` and `LinkEmail` return `ErrChildModeRestricted`; `SignInWithApple` and `LinkWithApple` clear `Email` and `FullName` scopes).
+- **Parental gate for purchases and external links**:
+  - `gameui.NewAgeGateScreen` renders a neutral age-band (`AgeGateModeBands`) or empty date-of-birth (`AgeGateModeBirthDate`) prompt with no pre-filled values and no hint toward a preferred answer.
+  - `gameui.NewParentalGate` renders an adult-only two-step multi-digit arithmetic instruction with a numeric keypad, rotating challenges on wrong answers and failing closed after `MaxAttempts` (default 3). Pass `parentalGate.Ask` as `PurchasesOptions.ParentalGate` and to `liveops.OpenURL(cx, url, ageGate, parentalGate.Ask, done)`: when `ChildMode` is on, `Purchases.Buy` and `Purchases.BuyOffer` refuse with `ErrParentalGateRequired` if no gate is set or `ErrParentalGateFailed` if the gate fails, and `liveops.OpenURL` refuses to open the URL until the gate passes.
+
+```go
+ageGate := liveops.NewAgeGateWithOptions(liveops.AgeGateOptions{
+	Storage: cx.Storage(),
+	Region:  "US", // COPPA 13; use "DE" (16), "FR" (15), etc. for GDPR Article 8
+	Now:     cx.Now,
+})
+parental := gameui.NewParentalGate(gameui.ParentalGateConfig{
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+ageScreen := gameui.NewAgeGateScreen(gameui.AgeGateScreenConfig{
+	Gate:    ageGate,
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+
+consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+	Storage: cx.Storage(),
+	Policy:  "2026-11",
+	Regime:  liveops.OptIn,
+	AgeGate: ageGate,
+	Now:     cx.Now,
+})
+shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
+	Ledger:       &progress.Purchases,
+	AgeGate:      ageGate,
+	ParentalGate: parental.Ask,
+	Credit:       creditCoins,
+	Save:         saveProgress,
+})
+
+// External links in child mode require passing the parental gate first:
+liveops.OpenURL(cx, "https://example.com/privacy", ageGate, parental.Ask, nil)
+```
 
 ## Cloud saves
 
@@ -358,6 +436,7 @@ To check a restore by hand under StoreKit Testing, add a StoreKit configuration 
 `github.com/nsgo-dev/game/pkg/online/storeverify` is the NSGo-free server side of App Store purchases:
 
 - **Account tokens**: set `PurchasesOptions.AccountToken` to `accounts.AppAccountToken(accountID)` so every App Store transaction and Server Notification V2 carries the player's account as StoreKit's UUID `appAccountToken`. It is derived from the 32-hex account ID with SHA-256, is identical across devices without exposing the account ID, and returns `""` for invalid IDs.
+- **Pre-purchase compliance checks**: set `PurchasesOptions.PreCheck` (synchronous) or `PurchasesOptions.PreCheckAsync` (asynchronous, e.g. querying the server's `POST /v1/me/spend/check` endpoint) to refuse purchases that violate minor spending caps before the platform store sheet opens; `Buy` and `BuyOffer` answer `BuyFailed` with the returned error without invoking the store.
 - **Transaction verification (`AppStore.VerifyTransaction`)**: verifies a StoreKit 2 JWS (`Transaction.Signed`) offline in pure Go. It requires `alg: "ES256"`, validates the 3-certificate `x5c` chain against the embedded **Apple Root CA - G3** (overridable via `AppStore.Roots` for tests), enforces Apple's leaf (`1.2.840.113635.100.6.11.1`) and WWDR intermediate (`1.2.840.113635.100.6.2.1`) OIDs, ignores any root embedded in `x5c[2]` as a trust anchor, verifies the raw 64-byte ES256 signature, and checks `BundleID`, `AppAppleID` (when present) and `Environments` (defaulting to `EnvProduction` only so Sandbox and Xcode tokens are rejected unless explicitly allowed). Never include `EnvXcode` in production: Xcode StoreKit Testing tokens carry no Apple-signed `x5c` chain.
 - **Server Notifications V2 (`AppStore.VerifyNotification` and `AppStore.NotificationHandler`)**: verifies the outer `signedPayload` JWS, checks `BundleID`, `Environment` and (for Production) `AppAppleID`, and independently verifies nested `signedTransactionInfo` and `signedRenewalInfo` JWS payloads. `NotificationHandler` decodes `POST {"signedPayload":"..."}` and answers Apple's retry contract: `200 OK` when the callback returns `nil` (Apple stops retrying), `500 Internal Server Error` when the callback returns an error (Apple retries Production notifications at 1, 12, 24, 48 and 72 hours), `400 Bad Request` on malformed or unverified payloads, and `405 Method Not Allowed` on non-POST requests. Make callbacks idempotent on `Notification.NotificationUUID`.
 - **Promotional offers (`AppStore.SignPromotionalOffer` and `Purchases.BuyOffer`)**: `ParseOfferKey` loads an App Store Connect In-App Purchase `.p8` P-256 key, and `SignPromotionalOffer(key, productID, offerID, appAccountToken)` signs Apple's `U+2063`-delimited payload with ES256 (ASN.1 DER) and a fresh lowercase UUID v4 nonce. The returned `storeverify.PromotionalOffer` marshals to JSON matching `core.PromotionalOffer`, which the client passes to `Purchases.BuyOffer(product, offer, done)`.

@@ -1,8 +1,38 @@
 # 线上运营（Live operations）
 
-## Web 门户广告间隔
+## Web 门户广告间隔（[#1766](https://github.com/nsgo-dev/game/issues/1766)）
 
-`liveops.Portal` 为 Poki 和 CrazyGames Web SDK 提供与供应商无关的接口。首个可玩的场景准备好后调用 `LoadingFinished`，并使用 `GameplayStart` 与 `GameplayStop` 包围实际游玩。`Break` 和 `Rewarded` 会在调用 SDK 前暂停游戏、静音并重置输入，在成功、错误或超时后恢复音频与游玩状态。只有供应商返回 `true` 时才发放奖励；原生构建和测试中的 `PortalNone` 是空操作。
+`liveops.Portal` 在 Web 构建（`js/wasm`）上协调 Poki（`PortalPoki`）和 CrazyGames SDK v3（`PortalCrazyGames`），并在原生目标和测试中自动退化为无副作用的 `PortalNone`。它直接构建在 [`pkg/hostbridge`](shipping.md#web-宿主桥接)（#1486）之上，不重复实现暂停、静音、加载与游玩状态管理。
+
+- **供应商选择**：在 `game.yaml` 中配置 `portal:`（`provider: auto | none | poki | crazygames`，可选 `scriptURL` 用于本地 SDK 测试）并将 `gameProject.Portal.EffectiveProvider()` 传给 `liveops.NewPortal`，或设置 `AutoDetect: true` 通过 `DetectPortalProvider` 从浏览器页面主机名或 iframe `referrer` 自动识别门户。
+- **Web SDK 绑定（`js/wasm`）**：
+  - **Poki（`PokiSDK`）**：若页面尚未加载则注入 `poki-sdk.js`，等待 `PokiSDK.init()`，上报 `gameLoadingFinished()`、`gameplayStart()` 和 `gameplayStop()`，并执行 `commercialBreak()` 与 `rewardedBreak()`（仅当 Promise 解析为 `true` 时发放奖励）。
+  - **CrazyGames SDK v3（`CrazyGames.SDK`）**：若页面尚未加载则注入 `crazygames-sdk-v3.js`，等待 `SDK.init()`，支持 `LoadingStart`（`game.loadingStart()`）、`LoadingFinished`（`game.loadingStop()`）、`GameplayStart` / `GameplayStop`、`Happytime`（`game.happytime()`）、`ad.requestAd("midgame" | "rewarded", {adStarted, adFinished, adError})`，并通过 `addSettingsChangeListener` 遵循 `game.settings.muteAudio`（单独持有一个 `Bridge.SuspendAudio()`，避免广告结束后错误解除门户静音）。
+- **广告间隔生命周期与安全性**：`Break` / `BreakAsync` 和 `Rewarded` / `RewardedAsync` 保证同一时间只运行一个广告间隔（重叠调用返回 `ErrPortalBusy`），严格按 `Pause` -> `Mute` -> `ResetInput` -> SDK 广告 -> `Unmute` -> `Resume` 顺序执行，用 `Timeout`（默认 10 秒）限制每次 SDK 调用（即使 SDK 永不回调也会超时恢复并返回 `ErrPortalTimeout`），并且**仅在**超时前收到供应商确认成功时才发放奖励。
+- **与 HostBridge 协作**：向 `NewPortal` 传入 `Bridge: bridge` 与 `Actions: actions` 后，广告暂停与静音通过 `Bridge.HoldPause()` 和 `Bridge.SuspendAudio()` 组合，不覆盖游戏自身暂停或门户静音；`Bridge.Loaded()`、`GameplayStarted()` 与 `GameplayStopped()` 按 FIFO 顺序转发给门户 SDK；在 `cx.Cleanup` 或 `Portal.Close()` 时释放全部 JS 回调与监听器。完整接入示例见 [`examples/caverun`](https://github.com/nsgo-dev/game/tree/main/examples/caverun)。
+
+```go
+bridge := hostbridge.Attach(cx, &loop, mixer)
+portal, err := liveops.NewPortal(cx, liveops.PortalOptions{
+	Config:  gameProject.Portal.EffectiveProvider(), // "auto"、"poki"、"crazygames" 或 "none"
+	Bridge:  bridge,
+	Actions: actions,
+})
+
+// 重新开始一局前触发插屏广告间隔：
+portal.BreakAsync(cx, func(error) {
+	restartRun()
+})
+
+// 自选激励视频复活：
+portal.RewardedAsync(cx, func(granted bool, err error) {
+	if err == nil && granted {
+		revivePlayer()
+	}
+})
+```
+
+面向 Newgrounds 的 Web 游戏可在 `achievements.yaml` 中通过 `platforms.newgrounds` 与 `achievements.NewgroundsReporter` 接入勋章，在 `leaderboards.yaml` 中通过 `newgrounds` 与 `leaderboard.WithNewgrounds` 接入记分板，详见[成就](achievements.md#newgroundsio-勋章)与[排行榜](leaderboard.md#newgroundsio-记分板)。
 
 ```go
 import "github.com/nsgo-dev/game/pkg/online/liveops"
@@ -23,6 +53,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **分享卡片与邀请**（[#1738](https://github.com/nsgo-dev/game/issues/1738)） | 纳入范围 | 基于 `ShareHost` 接口的 `Invites`：有界规范 `key=value&…` 负载、可选 HMAC-SHA256 签名校验、冷启动与运行期重入各至多一次投递、原生/Web 适配器 `PlatformShareHost`、小游戏适配器 `MiniGameShareHost`（等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)）以及 5:4 画面截图助手。 |
 | **远程推送**（[#1310](https://github.com/nsgo-dev/game/issues/1310)） | 等待上游 | 等待 NSGo 落地远程推送（[nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)）并确定开放设计决策（[nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)）。在此之前，远程推送在所有平台上均不可用。 |
 | **小游戏广告**（[#1739](https://github.com/nsgo-dev/game/issues/1739)） | 纳入 | 基于宿主 `AdHost` 的 `Ads`：仅在视频完整播放时发放奖励且每次展示至多一次，区分无填充与失败结果，同一时间只展示一个广告，插屏广告遵守会话上限、最小间隔与 `Disabled` 条件，并提供暂停与输入重置钩子。小游戏宿主实现等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)。 |
+| **Web 门户 SDK**（[#1766](https://github.com/nsgo-dev/game/issues/1766)） | 纳入范围 | 基于 `hostbridge.Bridge`（#1486）和 `input.Actions` 的 `Portal` 与 `NewPortal`：在 `js/wasm` 上绑定 Poki（`PokiSDK`）和 CrazyGames SDK v3（`CrazyGames.SDK`），支持脚本加载、`game.yaml` 或宿主检测、`muteAudio`、防重叠且带超时恢复的插屏/激励广告间隔，以及非 Web 目标的空操作 `PortalNone`。 |
 | **墙上时钟计划**（[#1333](https://github.com/nsgo-dev/game/issues/1333)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/schedule`：基于 IANA 时区（内置 `time/tzdata`）与调用方提供的服务端时间计算日/周/月重置周期和半开区间 `[start, end)` 活动窗口。 |
 | **原生广告 SDK**（[#199](https://github.com/nsgo-dev/game/issues/199)） | 不纳入核心层 | 广告网络（AdMob、AppLovin 等）依赖专有原生 SDK，并伴随繁重的商店政策与隐私合规义务，不放入核心 `game` 模块；需要的游戏可直接通过 NSGo 嵌入原生 SDK 视图。 |
 
@@ -197,7 +228,54 @@ Apple 的应用跟踪透明度（ATT）弹窗独立于应用内同意管理器�
 
 ### 年龄门与儿童模式
 
-`liveops.NewAgeGate` 通过调用者提供的文本存储适配器，只保存年龄段和回答时间。未回答或损坏的记录按儿童模式安全关闭。游戏可以使用 `AgeGate.ChildMode()`，在家长门通过前禁用分析、个性化优惠和外链。
+`liveops.AgeGate` 与 `gameui.AgeGateScreen`、`gameui.ParentalGate` 为所有线上运营能力提供面向 COPPA、GDPR 第 8 条、Apple 儿童类别（审核指南 1.3）与 Google Play 家庭政策的统一合规控制（[#1648](https://github.com/nsgo-dev/game/issues/1648)）：
+
+- **中性年龄门与仅保存年龄段**：`NewAgeGateWithOptions` 只将推导出的 `AgeBand`（`Under13`、`Age13To15`、`Age16To17`、`Adult`）及回答时的 UTC 时间戳 `asked_at` 以严格版本化 JSON 文本（`AgeRecordVersion = 1`）保存在 `core.Storage`（或任意 `AgeStorage` 适配器）的 `Key` 下（默认 `DefaultAgeGateKey` = `"age_gate"`）。`SetBirthDate` 与 `AgeBandForBirthDate` 计算年龄段后立即丢弃出生日期。未回答、内容损坏、含未知字段或不支持版本号的记录一律安全关闭为 `ChildMode() == true`，且不覆写原存储。
+- **按地区配置数字同意年龄与强制儿童模式**：可通过 `AgeGateOptions.Region`（ISO 3166-1 两位国家/地区代码，内置 `DefaultRegionConsentAges()`：美国 COPPA/英国 13 岁、GDPR 第 8 条各成员国 13–16 岁，可通过 `RegionConsentAges` 覆盖）、`ConsentAge` 或面向儿童类别应用的 `ForceChildMode: true` 控制儿童模式边界。由于只保存年龄段，下界低于地区数字同意年龄的年龄段（例如在同意年龄为 14、15 或 16 岁的地区处于 `13to15`）一律安全关闭为儿童模式。
+- **平台年龄信号钩子**：通过 `AgeGateOptions.PlatformSignal`（或直接调用 `ApplyPlatformSignal` / `SyncPlatformSignal`）对接 NSGo 未来暴露的 Apple Declared Age Range 或 Google Play Age Signals；跨越年龄段边界的区间按区间下界安全关闭，平台未提供信号时回退展示 `gameui.AgeGateScreen`。
+- **线上运营全链路 `ChildMode` 自动门控**：
+  - `Consent`（`ConsentOptions.AgeGate`）：在所有模式（含 `OptOut` 及先前已同意的记录）下拒绝 `AnalyticsPurpose`、`PersonalizationPurpose` 与 `MarketingPurpose`，尝试授权返回 `ErrChildModeRestricted`，并通知监听器让 `Analytics` 立即清除缓冲事件。
+  - `BatchProvider`（`BatchOptions.AgeGate` / `SetAgeGate`）：儿童模式下不发送任何数据（`Send` 返回 `ErrChildModeRestricted`，`Flush` 与后台上传为空操作，不生成持久 `install` ID，切入儿童模式时立即清除队列与状态文件）。
+  - `CrashReporter`（`CrashOptions.AgeGate` 或通过 `ConsentOptions.AgeGate` 自动生效）与 `CrashUploader`（`CrashUploader.AgeGate`）：儿童模式下绝不调用 `CaptureState`，并丢弃 `CrashReport.State` 状态快照。
+  - `Account`（`AccountOptions.AgeGate`）：仅允许创建无邮箱游客账号（`CreateGuest` 与 `AutoGuest` `Token` 正常工作且邮箱为空；`Register`、`SignInEmail` 与 `LinkEmail` 返回 `ErrChildModeRestricted`；`SignInWithApple` 与 `LinkWithApple` 自动清空 `Email` 与 `FullName` 权限）。
+- **面向购买与外部链接的家长门**：
+  - `gameui.NewAgeGateScreen` 提供中性年龄段选择（`AgeGateModeBands`）或空白出生日期输入（`AgeGateModeBirthDate`），无预填值，也无任何倾向性提示。
+  - `gameui.NewParentalGate` 展示面向成人的两步多位数算术文字指令与数字键盘，答错后立即刷新题目且超过 `MaxAttempts`（默认 3 次）即安全失败关闭。将 `parentalGate.Ask` 直接传入 `PurchasesOptions.ParentalGate` 与 `liveops.OpenURL(cx, url, ageGate, parentalGate.Ask, done)`：儿童模式开启时，未配置家长门的 `Purchases.Buy` / `BuyOffer` 会直接返回 `ErrParentalGateRequired`，家长门未通过返回 `ErrParentalGateFailed`，`liveops.OpenURL` 也会在通过家长门前拒绝打开外链。
+
+```go
+ageGate := liveops.NewAgeGateWithOptions(liveops.AgeGateOptions{
+	Storage: cx.Storage(),
+	Region:  "US", // COPPA 13 岁；GDPR 第 8 条地区可设 "DE"（16）、"FR"（15）等
+	Now:     cx.Now,
+})
+parental := gameui.NewParentalGate(gameui.ParentalGateConfig{
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+ageScreen := gameui.NewAgeGateScreen(gameui.AgeGateScreenConfig{
+	Gate:    ageGate,
+	Catalog: catalog,
+	Locale:  activeLocale,
+})
+
+consent := liveops.NewConsentWithOptions(liveops.ConsentOptions{
+	Storage: cx.Storage(),
+	Policy:  "2026-11",
+	Regime:  liveops.OptIn,
+	AgeGate: ageGate,
+	Now:     cx.Now,
+})
+shop := liveops.NewPurchases(cx, liveops.PurchasesOptions{
+	Ledger:       &progress.Purchases,
+	AgeGate:      ageGate,
+	ParentalGate: parental.Ask,
+	Credit:       creditCoins,
+	Save:         saveProgress,
+})
+
+// 儿童模式下打开外部链接前自动经过家长门校验：
+liveops.OpenURL(cx, "https://example.com/privacy", ageGate, parental.Ask, nil)
+```
 
 ## 云存档
 
@@ -358,6 +436,7 @@ showNoAds := !shop.Owned("com.example.noads")
 `github.com/nsgo-dev/game/pkg/online/storeverify` 是不依赖 NSGo 的 App Store 应用内购买服务端包：
 
 - **账户令牌**：把 `PurchasesOptions.AccountToken` 设为 `accounts.AppAccountToken(accountID)`，每笔 App Store 交易与 Server Notifications V2 都会以 StoreKit 的 UUID `appAccountToken` 把玩家账号带给游戏服务器。它由 32 位十六进制账号 ID 经 SHA-256 派生，同一账号在每台设备上都相同且不暴露账号 ID；传入非法 ID 时返回 `""`。
+- **购买前合规拦截**：配置 `PurchasesOptions.PreCheck`（同步）或 `PurchasesOptions.PreCheckAsync`（异步，例如请求服务端的 `POST /v1/me/spend/check`），即可在拉起系统商店支付页之前拒绝超出未成年人消费上限的订单；`Buy` 与 `BuyOffer` 会直接返回 `BuyFailed` 与对应错误，不会弹出商店页。
 - **交易校验（`AppStore.VerifyTransaction`）**：以纯 Go 离线校验 StoreKit 2 的 JWS（`Transaction.Signed`）。要求 `alg: "ES256"`，用内置的 **Apple Root CA - G3**（测试中可通过 `AppStore.Roots` 覆盖）校验 3 级 `x5c` 证书链，强制检查 Apple 叶子证书 OID（`1.2.840.113635.100.6.11.1`）与 WWDR 中间证书 OID（`1.2.840.113635.100.6.2.1`），绝不信任 `x5c[2]` 中自报的根证书，校验 64 字节原始 ES256 签名，并核对 `BundleID`、`AppAppleID`（存在时）以及 `Environments`（为空时默认仅允许 `EnvProduction`，防止沙箱或 Xcode 凭证混入生产环境）。切勿在生产环境开启 `EnvXcode`：Xcode StoreKit Testing 的 JWS 不带 Apple 签发的 `x5c` 证书链。
 - **服务器通知 V2（`AppStore.VerifyNotification` 与 `AppStore.NotificationHandler`）**：校验外层 `signedPayload` JWS，核对 `BundleID`、`Environment` 与（生产环境必需的）`AppAppleID`，并独立校验内嵌的 `signedTransactionInfo` 和 `signedRenewalInfo` JWS。`NotificationHandler` 接收 `POST {"signedPayload":"..."}` 并遵循 Apple 的重试语义：回调返回 `nil` 时应答 `200 OK`（Apple 停止重试），回调返回错误时应答 `500 Internal Server Error`（Apple 会在 1、12、24、48、72 小时重试生产通知），负载格式错误或验签失败应答 `400 Bad Request`，非 POST 请求应答 `405 Method Not Allowed`。请按 `Notification.NotificationUUID` 保证回调幂等。
 - **促销优惠（`AppStore.SignPromotionalOffer` 与 `Purchases.BuyOffer`）**：`ParseOfferKey` 加载 App Store Connect 的 In-App Purchase `.p8` P-256 私钥，`SignPromotionalOffer(key, productID, offerID, appAccountToken)` 以 ES256（ASN.1 DER）和全新的小写 UUID v4 nonce 签名 Apple 要求的 `U+2063` 分隔负载。返回的 `storeverify.PromotionalOffer` 序列化为 JSON 后与 `core.PromotionalOffer` 字段一致，客户端解码后即可直接传给 `Purchases.BuyOffer(product, offer, done)`。

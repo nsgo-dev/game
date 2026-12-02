@@ -17,4 +17,4 @@ Add `ReplicatorConfig` with deterministic kind-to-prefab names and a validated s
 
 ## Consequences
 
-Replicator implementations can validate mappings before spawning and report configuration errors. Entity codec synchronization and live server/client bridge behavior remain follow-up work.
+Replicator implementations can validate mappings before spawning and report configuration errors. The full `net/replication.yaml` loader, prefab table fingerprint, and live `entities.World` bridge are implemented in [Netplay entities.World replication bridge and net/replication.yaml format](2026-12-02-netplay-world-replication-1444.md).

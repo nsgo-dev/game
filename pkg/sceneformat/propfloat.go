@@ -11,6 +11,14 @@ import (
 func floatKinds(doc *SceneDoc) *SceneDoc {
 	out := *doc
 	out.Overrides = floatOverrides(doc.Overrides)
+	out.ParameterValues = floatMap(doc.ParameterValues)
+	if doc.Parameters != nil {
+		out.Parameters = make([]SceneParameter, len(doc.Parameters))
+		for i, p := range doc.Parameters {
+			p.Default = floatValue(p.Default)
+			out.Parameters[i] = p
+		}
+	}
 	if doc.Layers != nil {
 		out.Layers = make([]LayerDoc, len(doc.Layers))
 		for i, l := range doc.Layers {
@@ -28,6 +36,7 @@ func floatObjects(objs []ObjectDoc) []ObjectDoc {
 	out := make([]ObjectDoc, len(objs))
 	for i, o := range objs {
 		o.Properties = floatMap(o.Properties)
+		o.Parameters = floatMap(o.Parameters)
 		o.Overrides = floatOverrides(o.Overrides)
 		o.Children = floatObjects(o.Children)
 		out[i] = o
@@ -42,6 +51,7 @@ func floatOverrides(m map[string]ObjectOverride) map[string]ObjectOverride {
 	out := make(map[string]ObjectOverride, len(m))
 	for k, ov := range m {
 		ov.Properties = floatMap(ov.Properties)
+		ov.Parameters = floatMap(ov.Parameters)
 		out[k] = ov
 	}
 	return out
@@ -86,6 +96,18 @@ func floatValue(v any) any {
 		}
 		return out
 	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = floatValue(e)
+		}
+		return out
+	case []float64:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = floatValue(e)
+		}
+		return out
+	case []float32:
 		out := make([]any, len(x))
 		for i, e := range x {
 			out[i] = floatValue(e)

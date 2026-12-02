@@ -88,6 +88,8 @@ type SceneDoc struct {
 	Name string `yaml:"name,omitempty"`
 	// NavMesh optionally names the scene's baked navigation mesh file by its slash-separated path from the project root, such as "levels/level1.navmesh.yaml": a navbake3d file with one mesh per agent type, which the game navmesh command writes from the scene's geometry. In a scene that inherits another, a NavMesh set replaces the base's. Both versions accept it.
 	NavMesh string `yaml:"navMesh,omitempty"`
+	// Lightmaps optionally names the scene's baked lightmap sidecar file by its slash-separated path from the project root, such as "levels/level1.lightmaps.yaml", written by `game bake lightmaps`. In a scene that inherits another, a Lightmaps set replaces the base's.
+	Lightmaps string `yaml:"lightmaps,omitempty"`
 	// VirtualWidth and VirtualHeight are the scene's virtual viewport size in points. Both must be 0 or both positive.
 	VirtualWidth  float32 `yaml:"virtualWidth,omitempty" schema:"minimum=0"`
 	VirtualHeight float32 `yaml:"virtualHeight,omitempty" schema:"minimum=0"`
@@ -95,6 +97,8 @@ type SceneDoc struct {
 	BackgroundColor string `yaml:"backgroundColor,omitempty"`
 	// AmbientColor is an optional CSS color string parsed with core.ParseColor (for example "rgba(12, 16, 30, 0.85)" or "#0c101ed8") that sets the 2D lighting ambient darkness tint (lights2d.Scene.Ambient). Both versions accept it.
 	AmbientColor string `yaml:"ambientColor,omitempty"`
+	// Modulate is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying every layer of the scene; empty leaves the scene untinted.
+	Modulate string `yaml:"modulate,omitempty"`
 	// Camera holds the default camera transform for world-space layers. Nil leaves world space untransformed.
 	Camera *CameraDoc `yaml:"camera,omitempty"`
 	// Environment holds 3D sky, ambient/IBL lighting, fog, tone mapping and exposure settings. Version 4.
@@ -105,6 +109,8 @@ type SceneDoc struct {
 	LayerOverrides map[string]LayerOverride `yaml:"layerOverrides,omitempty"`
 	// Overrides changes the inherited objects whose IDs are its keys, nested children and the objects of instanced scenes (such as "enemy_1/body") included; it requires Inherits. Version 2.
 	Overrides map[string]ObjectOverride `yaml:"overrides,omitempty"`
+	// ParameterValues supplies values for parameters declared by the base scene named in Inherits; it requires Inherits. Resolve applies them before Overrides. Version 2.
+	ParameterValues map[string]any `yaml:"parameterValues,omitempty"`
 	// Parameters declares the typed values exposed by this reusable scene.
 	Parameters []SceneParameter `yaml:"parameters,omitempty"`
 	// Layers are the scene's layers, drawn lowest Order first and in slice order for equal Order. In a scene that inherits another, a layer named like one of the base's adds its objects to that layer and may set nothing else (LayerOverrides changes the layer itself), and any other layer is added after the base's layers.
@@ -139,10 +145,24 @@ type LayerOverride struct {
 	Order *int `yaml:"order,omitempty"`
 	// Visible replaces the layer's visibility when set.
 	Visible *bool `yaml:"visible,omitempty"`
+	// Tint replaces the layer's hex tint color ("#rrggbb" or "#rrggbbaa") when set; "" clears it.
+	Tint *string `yaml:"tint,omitempty"`
+	// Opacity replaces the layer's opacity in [0, 1] when set.
+	Opacity *float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
 	// ParallaxX replaces the layer's horizontal parallax scroll factor when set. Version 3.
 	ParallaxX *float32 `yaml:"parallaxX,omitempty"`
 	// ParallaxY replaces the layer's vertical parallax scroll factor when set. Version 3.
 	ParallaxY *float32 `yaml:"parallaxY,omitempty"`
+	// AutoscrollX replaces the layer's horizontal autoscroll speed in layer points per second when set.
+	AutoscrollX *float32 `yaml:"autoscrollX,omitempty"`
+	// AutoscrollY replaces the layer's vertical autoscroll speed in layer points per second when set.
+	AutoscrollY *float32 `yaml:"autoscrollY,omitempty"`
+	// Scale replaces the layer's uniform scale factor when set.
+	Scale *float32 `yaml:"scale,omitempty"`
+	// Rotation replaces the layer's clockwise rotation in radians when set.
+	Rotation *float32 `yaml:"rotation,omitempty"`
+	// VisibilityLayers replaces the layer's named visibility layers (from game.yaml) when set; an empty slice clears them to all viewports.
+	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
 	// RepeatX replaces whether a world-space layer tiles horizontally across the camera's visible region when set. Version 3.
 	RepeatX *bool `yaml:"repeatX,omitempty"`
 	// RepeatY replaces whether a world-space layer tiles vertically across the camera's visible region when set. Version 3.
@@ -196,10 +216,24 @@ type LayerDoc struct {
 	Order int `yaml:"order,omitempty"`
 	// Visible controls whether the layer draws; nil defaults to true.
 	Visible *bool `yaml:"visible,omitempty"`
+	// Tint is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying every item in this layer; empty leaves the layer untinted.
+	Tint string `yaml:"tint,omitempty"`
+	// Opacity multiplies the opacity of every item in this layer, in [0, 1]; nil defaults to 1.
+	Opacity *float32 `yaml:"opacity,omitempty" schema:"minimum=0,maximum=1"`
 	// ParallaxX scales how fast a world-space layer scrolls horizontally relative to the camera; nil defaults to 1. Zero pins the layer horizontally against camera translation, 0.5 scrolls at half speed, and values above 1 scroll faster for foreground layers. Version 3.
 	ParallaxX *float32 `yaml:"parallaxX,omitempty"`
 	// ParallaxY scales how fast a world-space layer scrolls vertically relative to the camera; nil defaults to 1. Zero pins the layer vertically against camera translation, 0.5 scrolls at half speed, and values above 1 scroll faster for foreground layers. Version 3.
 	ParallaxY *float32 `yaml:"parallaxY,omitempty"`
+	// AutoscrollX scrolls the layer horizontally in layer points per second during Update; wraps with RepeatWidth when RepeatX is true.
+	AutoscrollX float32 `yaml:"autoscrollX,omitempty"`
+	// AutoscrollY scrolls the layer vertically in layer points per second during Update; wraps with RepeatHeight when RepeatY is true.
+	AutoscrollY float32 `yaml:"autoscrollY,omitempty"`
+	// Scale uniformly scales the layer about its origin; nil defaults to 1.
+	Scale *float32 `yaml:"scale,omitempty"`
+	// Rotation turns the layer clockwise in radians about its origin.
+	Rotation float32 `yaml:"rotation,omitempty"`
+	// VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.
+	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
 	// RepeatX tiles a world-space layer horizontally across the camera's visible region using RepeatWidth (or, when RepeatWidth is 0, the layer's tilemap pixel width or the scene's virtualWidth). Version 3.
 	RepeatX bool `yaml:"repeatX,omitempty"`
 	// RepeatY tiles a world-space layer vertically across the camera's visible region using RepeatHeight (or, when RepeatHeight is 0, the layer's tilemap pixel height or the scene's virtualHeight). Version 3.
@@ -241,6 +275,22 @@ func (l *LayerDoc) EffectiveParallaxY() float32 {
 		return 1
 	}
 	return *l.ParallaxY
+}
+
+// EffectiveOpacity returns Opacity, defaulting to 1 when nil.
+func (l *LayerDoc) EffectiveOpacity() float32 {
+	if l == nil || l.Opacity == nil {
+		return 1
+	}
+	return *l.Opacity
+}
+
+// EffectiveScale returns Scale, defaulting to 1 when nil.
+func (l *LayerDoc) EffectiveScale() float32 {
+	if l == nil || l.Scale == nil {
+		return 1
+	}
+	return *l.Scale
 }
 
 // TilemapDoc describes a tilemap in one of three modes: a reference to a named top-level tilemap (Ref), an external Tiled or LDtk map (Source), or an inline grid. An inline grid is either a single grid of atlas frame numbers (Tileset and Data) or, in version 2, a layered grid that places the tiles of a YAML tileset (TilesetFile and TileLayers).
@@ -493,12 +543,18 @@ type SoundEmitterDoc struct {
 	Autoplay bool `yaml:"autoplay,omitempty"`
 	// Loop repeats the sound until the emitter stops.
 	Loop bool `yaml:"loop,omitempty"`
+	// Near is the distance in world units up to which the emitter plays at full volume; 0 uses the sound resource or listener default.
+	Near float32 `yaml:"near,omitempty" schema:"minimum=0"`
 	// Far is the listener distance in world units beyond which the emitter is culled; 0 sets no limit.
 	Far float32 `yaml:"far,omitempty" schema:"minimum=0"`
 	// FarCutoffHz is the low-pass cutoff in hertz the emitter reaches at Far; 0 applies no distance filter.
 	FarCutoffHz float32 `yaml:"farCutoffHz,omitempty" schema:"minimum=0"`
 	// Doppler shifts the pitch with the emitter's velocity relative to the listener.
 	Doppler bool `yaml:"doppler,omitempty"`
+	// Bus optionally overrides the mixer bus the emitter plays on.
+	Bus string `yaml:"bus,omitempty"`
+	// Volume scales the emitter's playback volume in [0, 1]; 0 uses 1.
+	Volume float32 `yaml:"volume,omitempty" schema:"minimum=0,maximum=1"`
 }
 
 // SoundZoneDoc changes the active bus while the listener is inside an object region.
@@ -509,6 +565,14 @@ type SoundZoneDoc struct {
 	Fade float32 `yaml:"fade,omitempty" schema:"minimum=0"`
 	// ReverbSend is the reverb send amount from 0 to 1 while the listener is inside the zone.
 	ReverbSend float32 `yaml:"reverbSend,omitempty" schema:"minimum=0,maximum=1"`
+	// SendBus optionally names the auxiliary send bus driven by ReverbSend; empty defaults to "reverb".
+	SendBus string `yaml:"sendBus,omitempty"`
+	// Priority resolves overlapping sound zones; higher values win.
+	Priority int `yaml:"priority,omitempty"`
+	// Size is the optional local box extent [width, height, depth] centered on the object; zero uses the object's scale.
+	Size [3]float32 `yaml:"size,omitempty"`
+	// Radius, when positive, shapes the zone as a circle (2D) or sphere (3D) centered on the object instead of a box.
+	Radius float32 `yaml:"radius,omitempty" schema:"minimum=0"`
 }
 
 // LightmapDoc marks static geometry for baked lightmap sampling.
@@ -517,6 +581,14 @@ type LightmapDoc struct {
 	Static bool `yaml:"static,omitempty"`
 	// TexelScale multiplies the scene's lightmap texel density for this object; 0 uses 1.
 	TexelScale float32 `yaml:"texelScale,omitempty" schema:"minimum=0"`
+}
+
+// EffectiveTexelScale returns l.TexelScale, defaulting to 1 when l is nil or TexelScale is 0.
+func (l *LightmapDoc) EffectiveTexelScale() float32 {
+	if l == nil || l.TexelScale == 0 {
+		return 1
+	}
+	return l.TexelScale
 }
 
 // DecalDoc places a projected texture on nearby geometry (ObjectDoc.Decal). The scene format records it; Build does not create a decal from it yet.
@@ -599,6 +671,8 @@ type ObjectDoc struct {
 	Name string `yaml:"name,omitempty"`
 	// Prefab optionally names a prefab or archetype template.
 	Prefab string `yaml:"prefab,omitempty"`
+	// Groups optionally tags the object with one or more group names for runtime queries (BuiltScene.InGroup, World.InGroup, scene3d.Node.FindByTag). Group names start with an ASCII letter or underscore and contain only ASCII letters, digits, underscores, or hyphens. Encode sorts and deduplicates them.
+	Groups []string `yaml:"groups,omitempty"`
 	// X and Y are where the object's origin sits in its parent's space, which for a top-level object is its layer's coordinate space.
 	X float32 `yaml:"x,omitempty"`
 	Y float32 `yaml:"y,omitempty"`
@@ -638,6 +712,14 @@ type ObjectDoc struct {
 	FlipY bool `yaml:"flipY,omitempty"`
 	// Alpha is the object's opacity in [0, 1]; nil defaults to 1.
 	Alpha *float32 `yaml:"alpha,omitempty" schema:"minimum=0,maximum=1"`
+	// Modulate is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying this object and its children; empty defaults to opaque white.
+	Modulate string `yaml:"modulate,omitempty"`
+	// SelfModulate is an optional hex color ("#rrggbb" or "#rrggbbaa") multiplying only this object's own drawables (not inherited by children); empty defaults to opaque white.
+	SelfModulate string `yaml:"selfModulate,omitempty"`
+	// Visible controls whether this object and its entire subtree are drawn and hit-tested; nil defaults to true.
+	Visible *bool `yaml:"visible,omitempty"`
+	// VisibilityLayers lists named visibility layers (from game.yaml) matched against viewport cull masks; empty draws in every viewport.
+	VisibilityLayers []string `yaml:"visibilityLayers,omitempty,flow"`
 	// Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.
 	Z int `yaml:"z,omitempty"`
 	// Sprite optionally binds the object to a frame in a sprite.Atlas.
@@ -692,6 +774,8 @@ type ObjectOverride struct {
 	Name *string `yaml:"name,omitempty"`
 	// Prefab replaces the prefab the object names.
 	Prefab *string `yaml:"prefab,omitempty"`
+	// Groups replaces the object's group list; set to an empty slice to clear inherited groups.
+	Groups *[]string `yaml:"groups,omitempty"`
 	// X replaces where the object's origin sits along x in its parent's space.
 	X *float32 `yaml:"x,omitempty"`
 	// Y replaces where the object's origin sits along y in its parent's space.
@@ -738,6 +822,14 @@ type ObjectOverride struct {
 	FlipY *bool `yaml:"flipY,omitempty"`
 	// Alpha replaces the object's opacity, in [0, 1].
 	Alpha *float32 `yaml:"alpha,omitempty" schema:"minimum=0,maximum=1"`
+	// Modulate replaces the object's modulate hex color ("#rrggbb" or "#rrggbbaa"); "" clears it.
+	Modulate *string `yaml:"modulate,omitempty"`
+	// SelfModulate replaces the object's self-modulate hex color ("#rrggbb" or "#rrggbbaa"); "" clears it.
+	SelfModulate *string `yaml:"selfModulate,omitempty"`
+	// Visible replaces whether the object and its subtree are visible.
+	Visible *bool `yaml:"visible,omitempty"`
+	// VisibilityLayers replaces the object's named visibility layers (from game.yaml); an empty slice clears them to all viewports.
+	VisibilityLayers *[]string `yaml:"visibilityLayers,omitempty,flow"`
 	// Z replaces the object's draw order within its layer.
 	Z *int `yaml:"z,omitempty"`
 	// Sprite replaces the atlas frame the object draws.
@@ -820,6 +912,11 @@ func (o *ObjectDoc) EffectiveAlpha() float32 {
 	return *o.Alpha
 }
 
+// IsVisible reports whether the object is visible, defaulting to true when Visible is nil.
+func (o *ObjectDoc) IsVisible() bool {
+	return o == nil || o.Visible == nil || *o.Visible
+}
+
 // SpriteRef identifies one frame inside a named sprite.Atlas.
 type SpriteRef struct {
 	// Atlas names the sprite.Atlas an AssetResolver looks up.
@@ -877,12 +974,16 @@ func (o *OccluderDoc) LocalBounds() (lo, hi [3]float32) {
 	return [3]float32{c[0] - hx, c[1] - hy, c[2] - hz}, [3]float32{c[0] + hx, c[1] + hy, c[2] + hz}
 }
 
-// ParticlesRef binds an object to a versioned 2D particle emitter YAML file (particles.Config) and an optional sprite atlas for its frameNames.
+// ParticlesRef binds an object to a versioned 2D particle emitter YAML file (particles.Config) or a versioned effect file (particles.Effect), with an optional sprite atlas for its frameNames and, for an effect, parameter values set per object.
 type ParticlesRef struct {
-	// File is the slash-separated path from the project root to a particle emitter YAML file, such as "fx/fire.particles.yaml".
-	File string `yaml:"file" schema:"required,minLength=1"`
-	// Atlas optionally names the sprite.Atlas an AssetResolver looks up to resolve the emitter's frameNames.
+	// File is the slash-separated path from the project root to a particle emitter YAML file, such as "fx/fire.particles.yaml". Exactly one of File and Effect is set.
+	File string `yaml:"file,omitempty"`
+	// Effect is the slash-separated path from the project root to a particle effect YAML file, such as "fx/explosion.effect.yaml". Exactly one of File and Effect is set.
+	Effect string `yaml:"effect,omitempty"`
+	// Atlas optionally names the sprite.Atlas an AssetResolver looks up to resolve the emitter's or effect's frameNames.
 	Atlas string `yaml:"atlas,omitempty"`
+	// Params sets the effect's declared parameters for this object, keyed by parameter name; a value is a number, a quoted color such as "#rrggbb" or "#rrggbbaa", or a list of two numbers. It is only valid with Effect.
+	Params map[string]any `yaml:"params,omitempty"`
 }
 
 // MaxObjectDepth is how many levels of objects a layer may nest: a top-level object is at depth 1, its children at depth 2, and so on. Validate refuses a deeper tree.
@@ -972,11 +1073,13 @@ type ParseOptions struct {
 	Components *ComponentRegistry
 	// PhysicsLayers, when non-nil, validates every named collision layer and mask in built-in physics components (collider2d, trigger2d, collider3d, trigger3d) against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
 	PhysicsLayers *PhysicsLayerTable
+	// VisibilityLayers, when non-nil, validates every named visibility layer in layers, layerOverrides, objects, and overrides against the table. An unknown or misspelled layer name fails the load with a *loaderr.Error carrying File and 1-based Line and Column.
+	VisibilityLayers *VisibilityLayerTable
 }
 
 // ParseWith is Parse with a source name for errors and an optional component registry. Defaults of unset component fields are not written into the document, so saving it again changes nothing; read them with ComponentRegistry.Resolve.
 func ParseWith(data []byte, opts ParseOptions) (*SceneDoc, error) {
-	doc, err := parse(data, opts.Components, opts.PhysicsLayers)
+	doc, err := parse(data, opts.Components, opts.PhysicsLayers, opts.VisibilityLayers)
 	if err != nil {
 		var ce *ComponentError
 		if errors.As(err, &ce) {
@@ -995,6 +1098,14 @@ func ParseWith(data []byte, opts ParseOptions) (*SceneDoc, error) {
 
 // fixScene is the fix for a scene document error that has no more specific one.
 const fixScene = "correct the scene document to match its version's schema in docs/en/scene.md"
+
+// LocateError turns a *FieldError (such as one returned by Validate or Resolve) into a *loaderr.Error pointing at file and the 1-based line and column in data. Errors without a *FieldError are returned with file attached via loaderr.WithFile.
+func LocateError(err error, file string, data []byte) error {
+	if err == nil {
+		return nil
+	}
+	return loaderr.Locate(fieldError(err, data), file, data, fixScene)
+}
 
 // fieldError returns err as a *loaderr.Error about the field a *FieldError in its chain names, which wraps err, or err itself when it holds no FieldError.
 func fieldError(err error, data []byte) error {
@@ -1045,7 +1156,7 @@ func fieldPath(data []byte, steps []string) string {
 	return loaderr.Path(parts...)
 }
 
-func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable) (*SceneDoc, error) {
+func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable, visLayers *VisibilityLayerTable) (*SceneDoc, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, fmt.Errorf("sceneformat: empty scene document")
 	}
@@ -1063,7 +1174,7 @@ func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable) (*Sce
 		}
 		return nil, fmt.Errorf("sceneformat: decode: %w", err)
 	}
-	if err := Validate(&doc); err != nil {
+	if err := validateDoc(&doc, reg); err != nil {
 		return nil, err
 	}
 	var root yaml.Node
@@ -1108,6 +1219,17 @@ func parse(data []byte, reg *ComponentRegistry, layers *PhysicsLayerTable) (*Sce
 			return nil, err
 		}
 	}
+	if visLayers != nil {
+		if err := loadRoot(); err != nil {
+			return nil, err
+		}
+		if err := checkVisibilityLayerNodes(&root, &doc, visLayers); err != nil {
+			return nil, err
+		}
+		if err := ValidateVisibilityLayers(&doc, visLayers); err != nil {
+			return nil, err
+		}
+	}
 	yamlzero.Normalize(&doc)
 	return &doc, nil
 }
@@ -1138,7 +1260,7 @@ func Encode(doc *SceneDoc) ([]byte, error) {
 	buf.WriteString(SchemaCommentFor(doc.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(canonicalComponents(canonicalTilemaps(floatKinds(yamlzero.Clean(doc))))); err != nil {
+	if err := enc.Encode(canonicalGroups(canonicalComponents(canonicalTilemaps(floatKinds(yamlzero.Clean(doc)))))); err != nil {
 		_ = enc.Close()
 		return nil, fmt.Errorf("sceneformat: encode: %w", err)
 	}
@@ -1222,13 +1344,17 @@ func at(base []string, steps ...string) []string {
 
 // Validate checks that doc conforms to the schema rules of its version. It checks a scene's references to other scene files only for their form; Resolve loads them and validates the result. Every error it returns is a *FieldError naming the field at fault. When several fields are wrong it reports the first in document order, taking the entries of Tilemaps in key order.
 func Validate(doc *SceneDoc) error {
+	return validateDoc(doc, nil)
+}
+
+func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 	if doc == nil {
 		return fieldErr(nil, "sceneformat: nil scene document")
 	}
 	if doc.Version < MinVersion || doc.Version > CurrentVersion {
 		return fieldErr([]string{"version"}, "sceneformat: unsupported version %d (want %d to %d)", doc.Version, MinVersion, CurrentVersion)
 	}
-	if err := validateSceneParameters(doc); err != nil {
+	if err := validateSceneParametersWithRegistry(doc, reg); err != nil {
 		return err
 	}
 	if doc.UID != "" && !resource.ValidUID(doc.UID) {
@@ -1239,6 +1365,9 @@ func Validate(doc *SceneDoc) error {
 	}
 	if doc.NavMesh != "" && !validFilePath(doc.NavMesh) {
 		return fieldErr([]string{"navMesh"}, "sceneformat: navMesh %q must be a slash-separated path relative to the project root", doc.NavMesh)
+	}
+	if doc.Lightmaps != "" && !validFilePath(doc.Lightmaps) {
+		return fieldErr([]string{"lightmaps"}, "sceneformat: lightmaps %q must be a slash-separated path relative to the project root", doc.Lightmaps)
 	}
 	if !isFinite(doc.VirtualWidth) || !isFinite(doc.VirtualHeight) || doc.VirtualWidth < 0 || doc.VirtualHeight < 0 {
 		field := "virtualHeight"
@@ -1263,6 +1392,11 @@ func Validate(doc *SceneDoc) error {
 	if doc.AmbientColor != "" {
 		if _, err := core.ParseColor(doc.AmbientColor); err != nil {
 			return fieldErr([]string{"ambientColor"}, "sceneformat: ambientColor %q: %w", doc.AmbientColor, err)
+		}
+	}
+	if doc.Modulate != "" {
+		if _, err := parseHexColor(doc.Modulate); err != nil {
+			return fieldErr([]string{"modulate"}, "sceneformat: modulate %w", err)
 		}
 	}
 	if doc.Camera != nil {
@@ -1302,6 +1436,9 @@ func Validate(doc *SceneDoc) error {
 			return fieldErr(at(lp, "space"), "sceneformat: layer %q has invalid space %q (want %q or %q)", l.Name, l.Space, SpaceWorld, SpaceScreen)
 		}
 		if err := validateLayerParallax(doc.Version, lp, fmt.Sprintf("layer %q", l.Name), l.ParallaxX, l.ParallaxY, l.RepeatX, l.RepeatY, l.RepeatWidth, l.RepeatHeight); err != nil {
+			return err
+		}
+		if err := validateLayerAppearance(lp, fmt.Sprintf("layer %q", l.Name), l.Tint, l.Opacity, l.AutoscrollX, l.AutoscrollY, l.Scale, l.Rotation, l.VisibilityLayers); err != nil {
 			return err
 		}
 		if l.Tilemap != nil {
@@ -1613,6 +1750,11 @@ func validateLayeredTilemap(path []string, where string, tm *TilemapDoc) error {
 
 // validateObject checks o's own field values, found at path in the document; where names it in errors, such as `layer "a" object "b"`.
 func validateObject(version int, path []string, where string, o *ObjectDoc) error {
+	for i, g := range o.Groups {
+		if !ValidGroupName(g) {
+			return fieldErr(at(path, "groups", strconv.Itoa(i)), "sceneformat: %s group %q must start with an ASCII letter or underscore and contain only ASCII letters, digits, underscores, or hyphens", where, g)
+		}
+	}
 	transform := []struct {
 		field string
 		v     float32
@@ -1645,6 +1787,21 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 			return fieldErr(at(path, "alpha"), "sceneformat: %s alpha %v must be in [0, 1]", where, *o.Alpha)
 		}
 	}
+	if o.Modulate != "" {
+		if _, err := parseHexColor(o.Modulate); err != nil {
+			return fieldErr(at(path, "modulate"), "sceneformat: %s modulate %w", where, err)
+		}
+	}
+	if o.SelfModulate != "" {
+		if _, err := parseHexColor(o.SelfModulate); err != nil {
+			return fieldErr(at(path, "selfModulate"), "sceneformat: %s selfModulate %w", where, err)
+		}
+	}
+	if len(o.VisibilityLayers) > 0 {
+		if err := validateVisibilityLayerSlice(at(path, "visibilityLayers"), where, o.VisibilityLayers); err != nil {
+			return err
+		}
+	}
 	if o.Sprite != nil {
 		if o.Sprite.Atlas == "" || o.Sprite.Frame == "" {
 			return fieldErr(at(path, "sprite"), "sceneformat: %s sprite requires both atlas and frame", where)
@@ -1654,11 +1811,19 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 		return fieldErr(at(path, "material"), "sceneformat: %s material %q must be a slash-separated path relative to the project root", where, o.Material)
 	}
 	if o.Particles != nil {
-		if o.Particles.File == "" {
-			return fieldErr(at(path, "particles", "file"), "sceneformat: %s particles requires a file", where)
+		if (o.Particles.File == "") == (o.Particles.Effect == "") {
+			return fieldErr(at(path, "particles"), "sceneformat: %s particles requires exactly one of file and effect", where)
 		}
-		if !validFilePath(o.Particles.File) {
-			return fieldErr(at(path, "particles", "file"), "sceneformat: %s particles file %q must be a slash-separated path relative to the project root", where, o.Particles.File)
+		file := o.Particles.File
+		field := "file"
+		if file == "" {
+			file, field = o.Particles.Effect, "effect"
+		}
+		if !validFilePath(file) {
+			return fieldErr(at(path, "particles", field), "sceneformat: %s particles %s %q must be a slash-separated path relative to the project root", where, field, file)
+		}
+		if o.Particles.File != "" && len(o.Particles.Params) > 0 {
+			return fieldErr(at(path, "particles", "params"), "sceneformat: %s particles params need effect, not file", where)
 		}
 	}
 	if err := validateScene3DAttachments(path, where, o); err != nil {
@@ -1691,14 +1856,28 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 // validateSound checks the sound emitter and sound zone attached to o.
 func validateSound(p []string, where string, o *ObjectDoc) error {
 	if s := o.Sound; s != nil {
+		if o.Components != nil {
+			if _, hasComp := o.Components[SoundComponentName]; hasComp {
+				return fieldErr(at(p, "components", SoundComponentName), "sceneformat: %s sets both sound and components.%s", where, SoundComponentName)
+			}
+		}
 		if s.Sound == "" || !validFilePath(s.Sound) {
 			return fieldErr(at(p, "sound", "sound"), "sceneformat: %s sound %q must be a slash-separated path relative to the project root", where, s.Sound)
+		}
+		if !isFinite(s.Near) || s.Near < 0 {
+			return fieldErr(at(p, "sound", "near"), "sceneformat: %s sound near %v must be finite and non-negative", where, s.Near)
 		}
 		if !isFinite(s.Far) || s.Far < 0 {
 			return fieldErr(at(p, "sound", "far"), "sceneformat: %s sound far %v must be finite and non-negative", where, s.Far)
 		}
+		if s.Far > 0 && s.Near > s.Far {
+			return fieldErr(at(p, "sound", "near"), "sceneformat: %s sound near %v must not exceed far %v", where, s.Near, s.Far)
+		}
 		if !isFinite(s.FarCutoffHz) || s.FarCutoffHz < 0 {
 			return fieldErr(at(p, "sound", "farCutoffHz"), "sceneformat: %s sound farCutoffHz %v must be finite and non-negative", where, s.FarCutoffHz)
+		}
+		if !isFinite(s.Volume) || s.Volume < 0 || s.Volume > 1 {
+			return fieldErr(at(p, "sound", "volume"), "sceneformat: %s sound volume %v must be in [0, 1]", where, s.Volume)
 		}
 	}
 	if z := o.SoundZone; z != nil {
@@ -1710,6 +1889,14 @@ func validateSound(p []string, where string, o *ObjectDoc) error {
 		}
 		if !isFinite(z.ReverbSend) || z.ReverbSend < 0 || z.ReverbSend > 1 {
 			return fieldErr(at(p, "soundZone", "reverbSend"), "sceneformat: %s soundZone reverbSend %v must be in [0, 1]", where, z.ReverbSend)
+		}
+		if !isFinite(z.Radius) || z.Radius < 0 {
+			return fieldErr(at(p, "soundZone", "radius"), "sceneformat: %s soundZone radius %v must be finite and non-negative", where, z.Radius)
+		}
+		for i, dim := range z.Size {
+			if !isFinite(dim) || dim < 0 {
+				return fieldErr(at(p, "soundZone", "size", strconv.Itoa(i)), "sceneformat: %s soundZone size[%d] %v must be finite and non-negative", where, i, dim)
+			}
 		}
 	}
 	return nil
@@ -2103,6 +2290,36 @@ func validateLayerParallax(version int, path []string, where string, px, py *flo
 	}
 	if !isFinite(repeatH) || repeatH < 0 {
 		return fieldErr(at(path, "repeatHeight"), "sceneformat: %s repeatHeight %v must be finite and non-negative", where, repeatH)
+	}
+	return nil
+}
+
+// validateLayerAppearance checks the tint, opacity, autoscroll, scale, rotation, and visibilityLayers fields on a layer or layerOverride at path.
+func validateLayerAppearance(path []string, where, tint string, opacity *float32, autoX, autoY float32, scale *float32, rotation float32, visLayers []string) error {
+	if tint != "" {
+		if _, err := parseHexColor(tint); err != nil {
+			return fieldErr(at(path, "tint"), "sceneformat: %s tint %w", where, err)
+		}
+	}
+	if opacity != nil && (!isFinite(*opacity) || *opacity < 0 || *opacity > 1) {
+		return fieldErr(at(path, "opacity"), "sceneformat: %s opacity %v must be in [0, 1]", where, *opacity)
+	}
+	if !isFinite(autoX) {
+		return fieldErr(at(path, "autoscrollX"), "sceneformat: %s has non-finite autoscrollX", where)
+	}
+	if !isFinite(autoY) {
+		return fieldErr(at(path, "autoscrollY"), "sceneformat: %s has non-finite autoscrollY", where)
+	}
+	if scale != nil && !isFinite(*scale) {
+		return fieldErr(at(path, "scale"), "sceneformat: %s has non-finite scale", where)
+	}
+	if !isFinite(rotation) {
+		return fieldErr(at(path, "rotation"), "sceneformat: %s has non-finite rotation", where)
+	}
+	if len(visLayers) > 0 {
+		if err := validateVisibilityLayerSlice(at(path, "visibilityLayers"), where, visLayers); err != nil {
+			return err
+		}
 	}
 	return nil
 }

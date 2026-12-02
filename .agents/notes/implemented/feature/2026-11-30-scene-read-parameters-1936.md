@@ -16,4 +16,4 @@ Adding a separate MCP tool would require clients to read the same scene twice. I
 
 ## Consequences
 
-Agents can discover reusable parameters in one read. Mutation and promotion still require the existing editor commands.
+Agents can discover reusable parameters in one read. Instance parameter values, promotion, and `scene_edit` parameter operations are implemented in [scene parameters resolution and editing](2026-12-02-scene-parameters-resolution-and-editing.md).

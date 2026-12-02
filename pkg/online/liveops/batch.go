@@ -96,6 +96,10 @@ type BatchOptions struct {
 	Now func() time.Time
 	// Rand overrides randomness for install/session IDs and retry jitter in tests (defaults to crypto/rand.Reader).
 	Rand io.Reader
+	// AgeGate, when set and in ChildMode, causes BatchProvider to send nothing (Send returns
+	// ErrChildModeRestricted, Flush and background uploads become no-ops, and entering child mode
+	// purges queued events and state).
+	AgeGate *AgeGate
 	// OnError optionally receives asynchronous disk or upload errors.
 	OnError func(error)
 }
@@ -171,6 +175,8 @@ type BatchProvider struct {
 
 	metaMu         sync.Mutex
 	closed         bool
+	ageGate        *AgeGate
+	unsubAge       func()
 	sendGen        uint64
 	installID      string
 	sessionID      string
@@ -320,6 +326,7 @@ func NewBatchProviderWithOptions(opts BatchOptions) (*BatchProvider, error) {
 		now:            nowFn,
 		rand:           rnd,
 		onError:        opts.OnError,
+		ageGate:        opts.AgeGate,
 		inbox:          make(chan queuedEvent, bufSize),
 		cmdCh:          make(chan batchCmd, 16),
 		done:           make(chan struct{}),
@@ -330,7 +337,62 @@ func NewBatchProviderWithOptions(opts BatchOptions) (*BatchProvider, error) {
 	b.pendingOnDisk = countQueueLines(b.path)
 
 	go b.run()
+	if opts.AgeGate != nil {
+		unsub := opts.AgeGate.OnChange(func(_ AgeBand, childMode bool) {
+			if childMode {
+				_ = b.Purge()
+			}
+		})
+		b.metaMu.Lock()
+		b.unsubAge = unsub
+		b.metaMu.Unlock()
+	}
 	return b, nil
+}
+
+// SetAgeGate attaches or replaces the AgeGate guarding this BatchProvider. When g is in
+// ChildMode, Send returns ErrChildModeRestricted, Flush and background uploads send nothing,
+// and transitioning into child mode purges queued events and persisted state.
+func (b *BatchProvider) SetAgeGate(g *AgeGate) {
+	if b == nil {
+		return
+	}
+	b.metaMu.Lock()
+	prevUnsub := b.unsubAge
+	b.unsubAge = nil
+	b.ageGate = g
+	b.metaMu.Unlock()
+	if prevUnsub != nil {
+		prevUnsub()
+	}
+	if g != nil {
+		unsub := g.OnChange(func(_ AgeBand, childMode bool) {
+			if childMode {
+				_ = b.Purge()
+			}
+		})
+		b.metaMu.Lock()
+		if b.closed || b.ageGate != g {
+			b.metaMu.Unlock()
+			unsub()
+			return
+		}
+		b.unsubAge = unsub
+		b.metaMu.Unlock()
+		if g.ChildMode() {
+			_ = b.Purge()
+		}
+	}
+}
+
+func (b *BatchProvider) isChildMode() bool {
+	if b == nil {
+		return false
+	}
+	b.metaMu.Lock()
+	g := b.ageGate
+	b.metaMu.Unlock()
+	return g != nil && g.ChildMode()
 }
 
 func (b *BatchProvider) loadInitialState() {
@@ -372,7 +434,7 @@ func (b *BatchProvider) loadInitialState() {
 			}
 		}
 	}
-	if b.installID == "" {
+	if b.installID == "" && !b.isChildMode() {
 		b.installID = b.randomID()
 	}
 }
@@ -457,7 +519,7 @@ func (b *BatchProvider) AttachLifecycle(cx *core.Scope) {
 // OnBackground records the background timestamp and schedules an immediate
 // non-blocking upload flush of queued events.
 func (b *BatchProvider) OnBackground() {
-	if !b.async {
+	if !b.async || b.isChildMode() {
 		return
 	}
 	b.metaMu.Lock()
@@ -495,7 +557,11 @@ func (b *BatchProvider) OnForeground() {
 
 // Send validates ev, attaches install/session/seq/app/platform/locale context
 // (in async mode), and queues it without blocking on disk or network I/O.
+// When BatchOptions.AgeGate is in ChildMode, Send drops the event and returns ErrChildModeRestricted.
 func (b *BatchProvider) Send(ev Event) error {
+	if b.isChildMode() {
+		return ErrChildModeRestricted
+	}
 	if !b.async {
 		return b.sendSync(ev)
 	}
@@ -549,6 +615,10 @@ func (b *BatchProvider) Send(ev Event) error {
 	}
 	b.metaMu.Unlock()
 
+	if b.isChildMode() {
+		return ErrChildModeRestricted
+	}
+
 	select {
 	case b.inbox <- queuedEvent{gen: gen, ev: ev}:
 		return nil
@@ -566,6 +636,9 @@ func (b *BatchProvider) sendSync(ev Event) error {
 	raw = append(raw, '\n')
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.isChildMode() {
+		return ErrChildModeRestricted
+	}
 	f, e := os.OpenFile(b.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if e != nil {
 		return e
@@ -609,7 +682,11 @@ func trimToMaxBytes(data []byte, maxBytes int) []byte {
 
 // Flush drains queued events to disk and uploads all pending batches to the
 // sink, returning the first sink error while leaving failed batches intact.
+// When BatchOptions.AgeGate is in ChildMode, Flush is a no-op returning nil.
 func (b *BatchProvider) Flush() error {
+	if b.isChildMode() {
+		return nil
+	}
 	if !b.async {
 		return b.flushSync()
 	}
@@ -679,8 +756,13 @@ func (b *BatchProvider) Purge() error {
 }
 
 func (b *BatchProvider) purgeClosed() error {
+	childMode := b.isChildMode()
 	b.metaMu.Lock()
-	b.installID = b.randomID()
+	if childMode {
+		b.installID = ""
+	} else {
+		b.installID = b.randomID()
+	}
 	b.sessionID = ""
 	b.seq = 0
 	b.lastActive = time.Time{}
@@ -715,17 +797,30 @@ func (b *BatchProvider) Pending() int {
 // Close flushes all in-memory events to the durable queue file on disk and
 // stops the background worker goroutine. Safe to call more than once.
 func (b *BatchProvider) Close() error {
+	b.metaMu.Lock()
+	unsub := b.unsubAge
+	b.unsubAge = nil
 	if !b.async {
+		b.closed = true
+		b.metaMu.Unlock()
+		if unsub != nil {
+			unsub()
+		}
 		return nil
 	}
-	b.metaMu.Lock()
 	if b.closed {
 		b.metaMu.Unlock()
+		if unsub != nil {
+			unsub()
+		}
 		<-b.done
 		return nil
 	}
 	b.closed = true
 	b.metaMu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
 
 	select {
 	case b.cmdCh <- batchCmd{kind: cmdClose}:
@@ -783,7 +878,7 @@ func (b *BatchProvider) run() {
 			}
 		}
 	doneDrain:
-		if len(batch) == 0 {
+		if len(batch) == 0 || b.isChildMode() {
 			return
 		}
 		if err := b.appendEventsToDisk(batch); err != nil {
@@ -799,6 +894,10 @@ func (b *BatchProvider) run() {
 	}
 
 	startUpload := func(force bool) {
+		if b.isChildMode() {
+			replyFlushWaiters(nil)
+			return
+		}
 		if b.uploading {
 			return
 		}
@@ -845,7 +944,7 @@ func (b *BatchProvider) run() {
 				}
 			}
 		persist:
-			if len(batch) == 0 {
+			if len(batch) == 0 || b.isChildMode() {
 				continue
 			}
 			if err := b.appendEventsToDisk(batch); err != nil {
@@ -950,9 +1049,14 @@ func (b *BatchProvider) run() {
 				if b.uploadCancel != nil {
 					b.uploadCancel()
 				}
+				childMode := b.isChildMode()
 				b.metaMu.Lock()
 				b.sendGen = b.purgeGen
-				b.installID = b.randomID()
+				if childMode {
+					b.installID = ""
+				} else {
+					b.installID = b.randomID()
+				}
 				b.sessionID = ""
 				b.seq = 0
 				b.lastActive = time.Time{}

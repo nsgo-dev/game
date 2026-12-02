@@ -598,3 +598,92 @@ func TestBuyResultStrings(t *testing.T) {
 		}
 	}
 }
+
+func TestBuyPreCheckBlocksStoreSheet(t *testing.T) {
+	errCap := errors.New("spend cap exceeded")
+	var state purchaseProgress
+	var p *liveops.Purchases
+	checked := ""
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		p = liveops.NewPurchases(cx, liveops.PurchasesOptions{
+			Ledger: &state.Purchases,
+			Credit: func(core.Transaction) { state.Coins += 100 },
+			Save:   func() error { return nil },
+			PreCheck: func(product string) error {
+				checked = product
+				return errCap
+			},
+		})
+	}, storeKit)
+	app.Products = []core.Product{coins, noAds, monthly}
+
+	var gotRes liveops.BuyResult
+	var gotErr error
+	p.Buy("coins.100", 1, func(r liveops.BuyResult, err error) {
+		gotRes, gotErr = r, err
+	})
+	app.Settle()
+	if checked != "coins.100" || gotRes != liveops.BuyFailed || !errors.Is(gotErr, errCap) || state.Coins != 0 || len(state.Purchases.Credited) != 0 {
+		t.Fatalf("PreCheck Buy = checked:%q res:%v err:%v coins:%d", checked, gotRes, gotErr, state.Coins)
+	}
+
+	// BuyOffer also consults PreCheck before opening the store sheet.
+	gotRes, gotErr = liveops.Bought, nil
+	p.BuyOffer("pass.monthly", &core.PromotionalOffer{ID: "promo"}, func(r liveops.BuyResult, err error) {
+		gotRes, gotErr = r, err
+	})
+	app.Settle()
+	if checked != "pass.monthly" || gotRes != liveops.BuyFailed || !errors.Is(gotErr, errCap) || p.Owned("pass.monthly") {
+		t.Fatalf("PreCheck BuyOffer = checked:%q res:%v err:%v owned:%v", checked, gotRes, gotErr, p.Owned("pass.monthly"))
+	}
+}
+
+func TestBuyPreCheckAsyncAllowsAndRefuses(t *testing.T) {
+	errBlocked := errors.New("server spend cap refused")
+	var state purchaseProgress
+	var p *liveops.Purchases
+	allow := false
+	var resume func(error)
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		p = liveops.NewPurchases(cx, liveops.PurchasesOptions{
+			Ledger: &state.Purchases,
+			Credit: func(core.Transaction) { state.Coins += 100 },
+			Save:   func() error { return nil },
+			PreCheckAsync: func(_ string, _ int, done func(error)) {
+				resume = done
+			},
+		})
+	}, storeKit)
+	app.Products = []core.Product{coins, noAds, monthly}
+
+	var gotRes liveops.BuyResult
+	var gotErr error
+	p.Buy("coins.100", 1, func(r liveops.BuyResult, err error) { gotRes, gotErr = r, err })
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		if !allow {
+			resume(errBlocked)
+			return
+		}
+		resume(nil)
+	}()
+	<-doneCh
+	app.Settle()
+	if gotRes != liveops.BuyFailed || !errors.Is(gotErr, errBlocked) || state.Coins != 0 {
+		t.Fatalf("refused async pre-check = res:%v err:%v coins:%d", gotRes, gotErr, state.Coins)
+	}
+
+	allow = true
+	p.Buy("coins.100", 1, func(r liveops.BuyResult, err error) { gotRes, gotErr = r, err })
+	doneCh2 := make(chan struct{})
+	go func() {
+		defer close(doneCh2)
+		resume(nil)
+	}()
+	<-doneCh2
+	app.Settle()
+	if gotRes != liveops.Bought || gotErr != nil || state.Coins != 100 {
+		t.Fatalf("allowed async pre-check = res:%v err:%v coins:%d", gotRes, gotErr, state.Coins)
+	}
+}

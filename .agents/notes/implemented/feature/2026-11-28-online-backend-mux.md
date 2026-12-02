@@ -22,4 +22,4 @@ An RPC handler returns `StatusError` for an error the client should see, with it
 
 ## Consequences
 
-One process can expose enabled services and game RPCs behind one handler. Mounted service-specific hooks, a `Caller` with direct service access, the combined YAML configuration and the example server from #1694 remain application-level work.
+One process can expose enabled services and game RPCs behind one handler. RPC CORS (`AllowedOrigins`) and per-client rate limiting (including tighter guest creation limits) are added via `NewWithOptions` in [backend CORS and rate limiting](2026-12-02-backend-cors-ratelimit-2929.md). Mounted service-specific hooks, a `Caller` with direct service access, the combined YAML configuration and the example server from #1694 remain application-level work.

@@ -68,3 +68,11 @@ unions:
         tag: 3
         message: RelayAck
         doc: Cumulative + 64-bit SACK acknowledgment (0x03).
+      - name: unreliable_compressed
+        tag: 129
+        message: RelayUnreliable
+        doc: Raw deflate-compressed unreliable peer datagram (0x81).
+      - name: reliable_compressed
+        tag: 130
+        message: RelayReliable
+        doc: Raw deflate-compressed reliable ordered peer segment (0x82).

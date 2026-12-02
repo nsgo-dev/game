@@ -67,6 +67,20 @@ func layerTilemapSection(
 		return opts
 	}
 
+	tilesetFileOptions := func(current string) []ui.Option[string] {
+		files := ed.TilesetFiles()
+		opts := make([]ui.Option[string], 0, len(files)+1)
+		listed := false
+		for _, f := range files {
+			listed = listed || f == current
+			opts = append(opts, ui.Option[string]{Value: f, Label: f})
+		}
+		if current != "" && !listed {
+			opts = append([]ui.Option[string]{{Value: current, Label: current}}, opts...)
+		}
+		return opts
+	}
+
 	pairRow := func(label string, a, b core.Node) core.Node {
 		return fieldRow(label, core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
@@ -80,15 +94,40 @@ func layerTilemapSection(
 	// Read the layer untracked: the enclosing inspector Dynamic already rebuilds when the tilemap's shape changes (inspectorSchemaKey includes layerTilemapSchemaTag), and tracking rev here would rebuild the whole layer inspector on every notify, such as a live problem check finishing, remounting its rows under a press and resetting the add-tilemap form.
 	lNow := core.Untracked(cx, layer)
 	if lNow == nil || lNow.Tilemap == nil {
+		defaultMode := "atlas"
+		tsFilesNow := ed.TilesetFiles()
+		defaultTSFile := ""
+		if len(tsFilesNow) > 0 {
+			defaultTSFile = tsFilesNow[0]
+		}
+		if len(ed.atlasNames()) == 0 && defaultTSFile != "" {
+			defaultMode = "tilesetFile"
+		}
+		sourceMode := core.NewSignal(cx, defaultMode)
 		tileset := core.NewSignal(cx, ed.defaultTileAtlas())
+		tilesetFile := core.NewSignal(cx, defaultTSFile)
 		tileW := core.NewSignal(cx, 16)
 		tileH := core.NewSignal(cx, 16)
 		gridW := core.NewSignal(cx, 16)
 		gridH := core.NewSignal(cx, 12)
 
-		var tilesetControl core.Node
+		syncTileSizeFromFile := func(p string) {
+			if doc, err := ed.loadTilesetDoc(strings.TrimSpace(p)); err == nil && doc != nil {
+				if doc.TileWidth > 0 {
+					tileW.Set(doc.TileWidth)
+				}
+				if doc.TileHeight > 0 {
+					tileH.Set(doc.TileHeight)
+				}
+			}
+		}
+		if defaultMode == "tilesetFile" && defaultTSFile != "" {
+			syncTileSizeFromFile(defaultTSFile)
+		}
+
+		var atlasControl core.Node
 		if len(ed.atlasNames()) > 0 {
-			tilesetControl = ui.Select[string]{
+			atlasControl = ui.Select[string]{
 				TestID:      "inspector-layer-tilemap-add-tileset",
 				Label:       ed.T("tilemapSetup.tilesetAtlasLabel"),
 				Placeholder: ed.T("tilemapSetup.chooseAtlas"),
@@ -103,7 +142,7 @@ func layerTilemapSection(
 				OnChange: tileset.Set,
 			}
 		} else {
-			tilesetControl = ui.Input{
+			atlasControl = ui.Input{
 				TestID:      "inspector-layer-tilemap-add-tileset",
 				Label:       ed.T("tilemapSetup.tilesetAtlasLabel"),
 				Placeholder: ed.T("tilemapSetup.tilesPlaceholder"),
@@ -113,9 +152,127 @@ func layerTilemapSection(
 			}
 		}
 
+		fileControl := core.Dynamic(func(cx *core.Scope) core.Node {
+			_ = rev.Get()
+			if len(ed.TilesetFiles()) > 0 {
+				return ui.Select[string]{
+					TestID:      "inspector-layer-tilemap-add-tileset-file",
+					Label:       ed.T("tilemapSetup.tilesetFileLabel"),
+					Placeholder: ed.T("tilemapSetup.chooseTilesetFile"),
+					Searchable:  true,
+					Disabled:    disabled,
+					Style:       core.Style{Width: core.Pct(100)},
+					OptionsFunc: func() []ui.Option[string] {
+						_ = rev.Get()
+						return tilesetFileOptions(tilesetFile.Get())
+					},
+					Value: tilesetFile.Get,
+					OnChange: func(v string) {
+						tilesetFile.Set(v)
+						syncTileSizeFromFile(v)
+					},
+				}
+			}
+			return ui.Input{
+				TestID:      "inspector-layer-tilemap-add-tileset-file",
+				Label:       ed.T("tilemapSetup.tilesetFileLabel"),
+				Placeholder: ed.T("tilemapSetup.tilesetFilePlaceholder"),
+				Disabled:    disabled,
+				Value:       tilesetFile.Get,
+				OnChange:    tilesetFile.Set,
+			}
+		})
+
+		sourceToggle := core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+			Children: []core.Node{
+				ui.ToggleButton{
+					TestID:   "inspector-layer-tilemap-add-mode-atlas",
+					Text:     ed.T("tilemapSetup.modeAtlas"),
+					Disabled: disabled,
+					On:       func() bool { return sourceMode.Get() == "atlas" },
+					OnChange: func(on bool) {
+						if on {
+							sourceMode.Set("atlas")
+						}
+					},
+				},
+				ui.ToggleButton{
+					TestID:   "inspector-layer-tilemap-add-mode-file",
+					Text:     ed.T("tilemapSetup.modeTilesetFile"),
+					Disabled: disabled,
+					On:       func() bool { return sourceMode.Get() == "tilesetFile" },
+					OnChange: func(on bool) {
+						if on {
+							sourceMode.Set("tilesetFile")
+							if tilesetFile.Get() == "" {
+								if files := ed.TilesetFiles(); len(files) > 0 {
+									tilesetFile.Set(files[0])
+									syncTileSizeFromFile(files[0])
+								}
+							}
+						}
+					},
+				},
+			},
+		}
+
+		addActions := []core.Node{
+			ui.Button{
+				TestID:   "inspector-layer-tilemap-add",
+				Text:     ed.T("tilemapSetup.addTilemap"),
+				Size:     ui.SizeSmall,
+				Variant:  ui.ButtonPrimary,
+				Disabled: disabled,
+				OnPress: func() {
+					if sourceMode.Get() == "tilesetFile" {
+						ed.report(ed.AddLayerLayeredTilemap(
+							layerName,
+							strings.TrimSpace(tilesetFile.Get()),
+							"",
+							tileW.Get(),
+							tileH.Get(),
+							gridW.Get(),
+							gridH.Get(),
+						))
+						return
+					}
+					ed.report(ed.AddLayerTilemap(
+						layerName,
+						strings.TrimSpace(tileset.Get()),
+						tileW.Get(),
+						tileH.Get(),
+						gridW.Get(),
+						gridH.Get(),
+					))
+				},
+			},
+		}
+		if ed.ProjectPath != "" {
+			addActions = append(addActions, ui.Button{
+				TestID:   "inspector-layer-tilemap-new-tileset",
+				Text:     ed.T("menu.newTileset"),
+				Size:     ui.SizeSmall,
+				Variant:  ui.ButtonSecondary,
+				Disabled: disabled,
+				OnPress: func() {
+					ed.report(ed.OpenNewAssetDialog(NewAssetTileset, ""))
+				},
+			})
+		}
+
 		return []core.Node{
 			sectionHeader(ed.T("tilemapSetup.heading")),
-			fieldRow(ed.T("tilemapSetup.tileset"), tilesetControl),
+			fieldRow(ed.T("tilemapSetup.source"), sourceToggle),
+			core.Show{
+				When: func() bool { return sourceMode.Get() == "tilesetFile" },
+				Then: func(cx *core.Scope) core.Node {
+					return fieldRow(ed.T("tilemapSetup.tilesetFile"), fileControl)
+				},
+				Else: func(cx *core.Scope) core.Node {
+					return fieldRow(ed.T("tilemapSetup.tileset"), atlasControl)
+				},
+			},
 			pairRow(ed.T("tilemapSetup.tileSize"),
 				ui.NumberInput{
 					TestID:      "inspector-layer-tilemap-add-tile-w",
@@ -160,23 +317,7 @@ func layerTilemapSection(
 					OnChange:    func(v float64) { gridH.Set(int(math.Round(v))) },
 				},
 			),
-			ui.Button{
-				TestID:   "inspector-layer-tilemap-add",
-				Text:     ed.T("tilemapSetup.addTilemap"),
-				Size:     ui.SizeSmall,
-				Variant:  ui.ButtonPrimary,
-				Disabled: disabled,
-				OnPress: func() {
-					ed.report(ed.AddLayerTilemap(
-						layerName,
-						strings.TrimSpace(tileset.Get()),
-						tileW.Get(),
-						tileH.Get(),
-						gridW.Get(),
-						gridH.Get(),
-					))
-				},
-			},
+			ui.HStack{Gap: 6, Children: addActions},
 		}
 	}
 
@@ -262,31 +403,142 @@ func layerTilemapSection(
 	tmNow, refNow := tmSnap.tm, tmSnap.ref
 	if tmNow != nil && tmNow.IsInline() {
 		if !tmNow.IsLayered() {
-			nodes = append(nodes, fieldRow(ed.T("tilemapSetup.tileset"), ui.Select[string]{
-				TestID:      "inspector-layer-tilemap-tileset",
-				Label:       ed.T("tilemapSetup.tilesetAtlasLabel"),
-				Placeholder: ed.T("tilemapSetup.chooseAtlas"),
-				Searchable:  true,
-				Disabled:    disabled,
-				Style:       core.Style{Width: core.Pct(100)},
-				OptionsFunc: func() []ui.Option[string] {
-					_ = rev.Get()
-					cur := ""
-					if tm, _ := resolvedTM(); tm != nil {
-						cur = tm.Tileset
+			convertFile := core.NewSignal(cx, tmNow.TilesetFile)
+			if convertFile.Get() == "" {
+				if files := ed.TilesetFiles(); len(files) > 0 {
+					convertFile.Set(files[0])
+				}
+			}
+			convertPicker := core.Dynamic(func(cx *core.Scope) core.Node {
+				_ = rev.Get()
+				if len(ed.TilesetFiles()) > 0 {
+					return ui.Select[string]{
+						TestID:      "inspector-layer-tilemap-tileset-file",
+						Label:       ed.T("tilemapSetup.tilesetFileLabel"),
+						Placeholder: ed.T("tilemapSetup.chooseTilesetFile"),
+						Searchable:  true,
+						Disabled:    disabled,
+						Style:       core.Style{Width: core.Pct(100)},
+						OptionsFunc: func() []ui.Option[string] {
+							_ = rev.Get()
+							return tilesetFileOptions(convertFile.Get())
+						},
+						Value:    convertFile.Get,
+						OnChange: convertFile.Set,
 					}
-					return atlasOptions(cur)
+				}
+				return ui.Input{
+					TestID:      "inspector-layer-tilemap-tileset-file",
+					Label:       ed.T("tilemapSetup.tilesetFileLabel"),
+					Placeholder: ed.T("tilemapSetup.tilesetFilePlaceholder"),
+					Disabled:    disabled,
+					Value:       convertFile.Get,
+					OnChange:    convertFile.Set,
+				}
+			})
+			nodes = append(nodes,
+				fieldRow(ed.T("tilemapSetup.tileset"), ui.Select[string]{
+					TestID:      "inspector-layer-tilemap-tileset",
+					Label:       ed.T("tilemapSetup.tilesetAtlasLabel"),
+					Placeholder: ed.T("tilemapSetup.chooseAtlas"),
+					Searchable:  true,
+					Disabled:    disabled,
+					Style:       core.Style{Width: core.Pct(100)},
+					OptionsFunc: func() []ui.Option[string] {
+						_ = rev.Get()
+						cur := ""
+						if tm, _ := resolvedTM(); tm != nil {
+							cur = tm.Tileset
+						}
+						return atlasOptions(cur)
+					},
+					Value: func() string {
+						if tm, _ := resolvedTM(); tm != nil {
+							return tm.Tileset
+						}
+						return ""
+					},
+					OnChange: func(v string) {
+						ed.report(ed.SetLayerTilemapTileset(layerName, v))
+					},
+				}),
+				fieldRow(ed.T("tilemapSetup.tilesetFile"), convertPicker),
+				ui.Button{
+					TestID:   "inspector-layer-tilemap-use-tileset-file",
+					Text:     ed.T("tilemapSetup.convertToTilesetFile"),
+					Size:     ui.SizeSmall,
+					Variant:  ui.ButtonSecondary,
+					Disabled: disabled,
+					OnPress: func() {
+						ed.report(ed.SetLayerTilemapTilesetFile(layerName, strings.TrimSpace(convertFile.Get())))
+					},
 				},
-				Value: func() string {
-					if tm, _ := resolvedTM(); tm != nil {
-						return tm.Tileset
+			)
+		} else {
+			layeredPicker := core.Dynamic(func(cx *core.Scope) core.Node {
+				_ = rev.Get()
+				cur := ""
+				if tm, _ := resolvedTM(); tm != nil {
+					cur = tm.TilesetFile
+				}
+				if len(ed.TilesetFiles()) > 0 || cur != "" {
+					return ui.Select[string]{
+						TestID:      "inspector-layer-tilemap-tileset-file",
+						Label:       ed.T("tilemapSetup.tilesetFileLabel"),
+						Placeholder: ed.T("tilemapSetup.chooseTilesetFile"),
+						Searchable:  true,
+						Disabled:    disabled,
+						Style:       core.Style{Width: core.Pct(100)},
+						OptionsFunc: func() []ui.Option[string] {
+							_ = rev.Get()
+							c := ""
+							if tm, _ := resolvedTM(); tm != nil {
+								c = tm.TilesetFile
+							}
+							return tilesetFileOptions(c)
+						},
+						Value: func() string {
+							if tm, _ := resolvedTM(); tm != nil {
+								return tm.TilesetFile
+							}
+							return ""
+						},
+						OnChange: func(v string) {
+							ed.report(ed.SetLayerTilemapTilesetFile(layerName, v))
+						},
 					}
-					return ""
+				}
+				return ui.Input{
+					TestID:      "inspector-layer-tilemap-tileset-file",
+					Label:       ed.T("tilemapSetup.tilesetFileLabel"),
+					Placeholder: ed.T("tilemapSetup.tilesetFilePlaceholder"),
+					Disabled:    disabled,
+					Value: func() string {
+						if tm, _ := resolvedTM(); tm != nil {
+							return tm.TilesetFile
+						}
+						return ""
+					},
+					OnSubmit: func(v string) {
+						ed.report(ed.SetLayerTilemapTilesetFile(layerName, strings.TrimSpace(v)))
+					},
+				}
+			})
+			nodes = append(nodes,
+				fieldRow(ed.T("tilemapSetup.tilesetFile"), layeredPicker),
+				ui.Button{
+					TestID:   "inspector-layer-tilemap-edit-tileset",
+					Text:     ed.T("filesExtra.editTileset"),
+					Size:     ui.SizeSmall,
+					Variant:  ui.ButtonSecondary,
+					Disabled: disabled,
+					OnPress: func() {
+						if tm, _ := resolvedTM(); tm != nil && tm.TilesetFile != "" {
+							ed.report(ed.OpenTilesetProjectFile(tm.TilesetFile))
+						}
+					},
 				},
-				OnChange: func(v string) {
-					ed.report(ed.SetLayerTilemapTileset(layerName, v))
-				},
-			}))
+			)
 		}
 
 		nodes = append(nodes,

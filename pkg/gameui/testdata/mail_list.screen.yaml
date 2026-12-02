@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: mailbox
+designWidth: 640
+designHeight: 480
+nodes:
+  - id: mail
+    type: list
+    anchor: center
+    width: 380
+    height: 473
+    spacing: 6
+    direction: vertical
+    item: screens/parts/mail_item.screen.yaml
+    itemHeight: 64
+    background: '#0f172a'
+    cornerRadius: 8

@@ -283,6 +283,70 @@ func TestPauseStopsTheRunAndResumesFromTheHUD(t *testing.T) {
 	}
 }
 
+// TestPauseFromControllerAndTouch pauses with each device the template offers besides the keyboard, and checks the run stays stopped until Resume.
+func TestPauseFromControllerAndTouch(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pause func(*nsgotest.App)
+	}{
+		{"controller", func(app *nsgotest.App) {
+			app.ConnectGamepad(1, "Xbox Wireless Controller")
+			app.SetGamepadButton(1, gamepad.ButtonStart, 1)
+			app.Advance(2 * frame)
+			app.SetGamepadButton(1, gamepad.ButtonStart, 0)
+			app.Advance(2 * frame)
+		}},
+		{"touch", func(app *nsgotest.App) { app.Press("id:pause-button") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, g := startGame(t)
+			tc.pause(app)
+			if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+				t.Fatal("the pause input did not open the pause menu")
+			}
+			steps := g.world.steps
+			x, y := g.world.body.Bounds().X, g.world.body.Bounds().Y
+			app.Advance(500 * time.Millisecond)
+			if g.world.steps != steps || g.world.body.Bounds().X != x || g.world.body.Bounds().Y != y {
+				t.Fatal("the run advanced while paused")
+			}
+			app.Press("id:resume")
+			app.Advance(2 * frame)
+			if g.paused.GetUntracked() || app.Exists("id:pause-menu") {
+				t.Fatal("Resume did not resume the run")
+			}
+			if g.world.steps <= steps {
+				t.Fatal("the run did not continue after Resume")
+			}
+		})
+	}
+}
+
+// TestFocusLossOpensThePauseMenu checks that leaving the foreground stops the run and shows the same pause menu.
+func TestFocusLossOpensThePauseMenu(t *testing.T) {
+	app, g := startGame(t)
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleInactive})
+	app.Advance(frame)
+	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("leaving the foreground did not open the pause menu")
+	}
+	steps := g.world.steps
+	app.Advance(500 * time.Millisecond)
+	if g.world.steps != steps {
+		t.Fatal("the run advanced while the window was inactive")
+	}
+	app.SetEnvironment(core.Environment{Lifecycle: core.LifecycleActive})
+	app.Advance(frame)
+	if !g.paused.GetUntracked() || !app.Exists("id:pause-menu") {
+		t.Fatal("returning to the foreground resumed gameplay without Resume")
+	}
+	app.Press("id:resume")
+	app.Advance(2 * frame)
+	if g.world.steps <= steps {
+		t.Fatal("Resume did not resume the run after returning")
+	}
+}
+
 func TestControllerReconnectPreservesPauseAndRecoveryInput(t *testing.T) {
 	app, g := startGame(t)
 	const alert = "id:controller-reconnect-panel"

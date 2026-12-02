@@ -492,6 +492,13 @@
           "description": "Animations keeps the model's animations when true and leaves them out of the GLB when false.",
           "type": "boolean"
         },
+        "textureFormat": {
+          "description": "TextureFormat, when set (one of project.ModelTextureFormats, such as \"uastc\"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB; empty keeps the target's setting.",
+          "type": "string",
+          "enum": [
+            "uastc"
+          ]
+        },
         "lods": {
           "description": "LODs declares the model's levels of detail from finest (index 0) to coarsest, with screen-ratio (and optional distance) thresholds. When omitted, scenemodel.Build pairs glTF nodes following the _LOD1, _LOD2 naming convention with default screen-ratio thresholds.",
           "type": "array",

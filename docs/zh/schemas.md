@@ -33,14 +33,17 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 试玩配置，版本 1 | `https://nsgo.games/schemas/playtest.v1.json` | `playtest.yaml`，由 `playtest.ParseConfig`、`go tool game playtest` 与 `game_playtest` 读取（见 [playtest](playtest.md)） |
 | 触屏控件布局，版本 1 | `https://nsgo.games/schemas/touchlayout.v1.json` | `*.touch.yaml`，由 `input.ParseTouchLayout` 和 `input.TouchControls.Load` 读取（见 [input](input.md#屏幕触控控件)） |
 | 游戏界面屏幕，版本 1 | `https://nsgo.games/schemas/screen.v1.json` | `*.screen.yaml`，由 `gameui.ParseScreen` 和 `gameui.LoadScreenFS` 读取 |
+| 游戏界面屏幕，版本 2 | `https://nsgo.games/schemas/screen.v2.json` | `*.screen.yaml`（版本 2，支持可复用片段 `screen:` 实例与按实例 `overrides:`），由 `gameui.ParseScreen`、`gameui.LoadScreenFS` 和 `gameui.ResolveScreen` 读取 |
 | 精灵状态机，版本 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`，由 `animclip.ParseStateMachine` 和 `animclip.FSStates` 读取 |
 | 粒子发射器（2D），版本 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`，由 `particles.UnmarshalConfigYAML` 和 `particles.LoadConfigFS` 读取 |
 | 网络线路消息 Schema，版本 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`，由 `wire.Parse` 和 `game wire` 读取（见 [netplay/wire](netplay-wire.md)） |
+| 网络实体世界复制配置，版本 1 | `https://nsgo.games/schemas/replication.v1.json` | `net/replication.yaml`，由 `netplay.ParseReplicationYAML` 读取（见 [netplay](netplay.md#实体世界复制worldsync)） |
 | 模组清单，版本 1 | `https://nsgo.games/schemas/mod.v1.json` | 模组目录根部的 `mod.yaml`（版本 1），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 模组清单，版本 2 | `https://nsgo.games/schemas/mod.v2.json` | `mod.yaml`（版本 2，支持可选依赖、冲突声明、平台过滤与内容叠加），由 `modding.ParseManifest` 读取（见 [modding](modding.md)） |
 | 本地提醒，版本 1 | `https://nsgo.games/schemas/reminders.v1.json` | `reminders.yaml`，由 `liveops.ParseReminders` 和 `liveops.LoadRemindersFS` 读取（见 [liveops](liveops.md#本地提醒)） |
 | 刷怪计划表，版本 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`，由 `spawn.Parse` 和 `spawn.LoadFS` 读取，并由 `game check` 检查（见 [spawn](spawn.md)） |
 | 三消关卡，版本 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` 关卡文件，由 `match3.ParseLevel` 和 `match3.LoadLevelFS` 读取（见 [match3](match3-levels.md)） |
+| 玩法提示映射，版本 1 | `https://nsgo.games/schemas/cues.v1.json` | `cues.yaml` / `*.cues.yaml`，由 `cues.Parse` 和 `cues.Encode` 读取，并由 `game check` 检查（见 [cues](cues.md)） |
 | 数据表 | 用 `datatable.Schema[T]` 按行类型生成 | `*.yaml`，由 `datatable.LoadYAML` 读取 |
 
 其余格式在各自的 YAML 加载器落地时补上 Schema：模组清单（#474）、项目文件（#488）、共享资源（#485）、骨骼绑定（#475）和本地化表（#473）。
@@ -140,7 +143,7 @@ go tool game schema -out schemas/scene.json
 数据表的行是游戏自己的 Go 类型，因此由 `datatable.Schema[T]` 为其构建 Schema，游戏把它写在数据表旁边：
 
 ```go
-docs, err := jsonschema.PackageDocs("internal/tables") // the doc comments of the package that declares Enemy
+docs, err := sourcedocs.PackageDocs("internal/tables") // 来自 github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs
 if err != nil {
 	return err
 }
@@ -161,6 +164,6 @@ data, err := s.Marshal()
 
 - `jsonschema.Reflect(t, opts)` 从 Go 类型构建 draft-07 Schema：结构体字段成为属性，按 `yaml` 标签（或 `Options.FieldName`）命名；实现 `encoding.TextMarshaler` 或 `encoding.TextUnmarshaler` 的类型描述为字符串；具名结构体成为 `definitions`，通过 `$ref` 共享；整数和 `float32` 以其 Go 类型的取值范围为界；除非设置 `Options.AllowUnknown`，否则拒绝未知键。两个字段对应同一个键时报错，除非设置 `Options.FirstFieldWins` 保留第一个。字段的 `schema` 标签接受 `required`、`const=V`、`enum=A|B`、`minimum=N`、`maximum=N`、`exclusiveMinimum=N`、`exclusiveMaximum=N`、`minLength=N`、`minItems=N` 和 `maxItems=N`。
 - `jsonschema.ParseTag(field)` 将字段的 `schema` 结构体标签解析为 `jsonschema.Tag`，供 `datatable` 等加载器执行与 `Reflect` 完全一致的约束。
-- `jsonschema.PackageDocs(dir)` 把一个包的文档注释读入 `Options.Docs`，每个属性都以对应字段的注释作说明。
+- `sourcedocs.PackageDocs(dir)`（位于 `github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs`）把一个包的文档注释读入 `Options.Docs`，每个属性都以对应字段的注释作说明，同时避免将 `go/parser` 链接进运行时游戏构建。
 - `Schema.Marshal()` 以固定的键顺序写出缩进的 JSON，相同的类型总是得到相同的字节。
 - `Schema.Validate(v)` 和 `Schema.ValidateYAML(data)` 按 `Reflect` 写出的关键字检查值，返回 `*ValidationError`，列出每个问题及其 JSON Pointer 路径，例如 `/layers/0/objects/1/alpha: 1.5 is greater than the maximum 1`，或 `/layers/0/nmae: unknown key "nmae" (known keys: name, space, …)`。`ValidateYAML` 按语言服务器的方式读取 YAML：键是字符串，时间戳是字符串，合并键会被合并，同一映射中重复的键会报错，别名会在上限内展开。

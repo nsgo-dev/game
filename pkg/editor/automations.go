@@ -82,6 +82,8 @@ type AutomationDraft struct {
 	YAML  string
 	// Source is "agent" for a connected drafter and "rule" for the deterministic fallback.
 	Source string
+	// FallbackNote explains why the editor fell back to the deterministic keyword rule when a connected agent failed or returned a malformed answer.
+	FallbackNote string
 }
 
 type automationLocalStateDoc struct {
@@ -942,35 +944,47 @@ func (e *Editor) DraftAutomationFromWords(words string) (*AutomationDraft, error
 	e.automations.mu.Unlock()
 
 	var (
-		rule   AutomationRule
-		err    error
-		source = "rule"
+		rule         AutomationRule
+		source       = "rule"
+		fallbackNote = ""
 	)
 	if e.AutomationDrafter != nil {
-		source = "agent"
 		ctx, cancel := context.WithTimeout(context.Background(), automationDraftTimeout)
-		rule, err = e.AutomationDrafter(ctx, trimmed)
+		cand, derr := e.AutomationDrafter(ctx, trimmed)
 		cancel()
+		if derr != nil {
+			rule = defaultDraftAutomationFromWords(trimmed)
+			if !errors.Is(derr, ErrNoAgentConnected) {
+				fallbackNote = e.draftFallbackNote(derr)
+			}
+		} else {
+			e.automations.mu.Lock()
+			e.automations.ensureInitLocked()
+			cand.ID = uniqueAutomationIDLocked(e.automations.file.Automations, cand.ID)
+			e.automations.mu.Unlock()
+			if verr := validateAutomationRule(cand, "automations[0]"); verr != nil {
+				rule = defaultDraftAutomationFromWords(trimmed)
+				fallbackNote = e.draftFallbackNote(fmt.Errorf("%w: %v", ErrMalformedAgentDraft, verr))
+			} else {
+				rule = cand
+				source = "agent"
+			}
+		}
 	} else {
 		rule = defaultDraftAutomationFromWords(trimmed)
 	}
-	if err != nil {
+	if source == "rule" {
 		e.automations.mu.Lock()
-		e.automations.draftErr = err.Error()
+		e.automations.ensureInitLocked()
+		rule.ID = uniqueAutomationIDLocked(e.automations.file.Automations, rule.ID)
 		e.automations.mu.Unlock()
-		e.notify()
-		return nil, err
-	}
-	e.automations.mu.Lock()
-	e.automations.ensureInitLocked()
-	rule.ID = uniqueAutomationIDLocked(e.automations.file.Automations, rule.ID)
-	e.automations.mu.Unlock()
-	if err := validateAutomationRule(rule, "automations[0]"); err != nil {
-		e.automations.mu.Lock()
-		e.automations.draftErr = err.Error()
-		e.automations.mu.Unlock()
-		e.notify()
-		return nil, err
+		if err := validateAutomationRule(rule, "automations[0]"); err != nil {
+			e.automations.mu.Lock()
+			e.automations.draftErr = err.Error()
+			e.automations.mu.Unlock()
+			e.notify()
+			return nil, err
+		}
 	}
 	previewDoc := &AutomationsFile{
 		Version:     AutomationsVersion,
@@ -985,10 +999,11 @@ func (e *Editor) DraftAutomationFromWords(words string) (*AutomationDraft, error
 		return nil, err
 	}
 	draft := &AutomationDraft{
-		Words:  trimmed,
-		Rule:   rule,
-		YAML:   string(enc),
-		Source: source,
+		Words:        trimmed,
+		Rule:         rule,
+		YAML:         string(enc),
+		Source:       source,
+		FallbackNote: fallbackNote,
 	}
 	e.automations.mu.Lock()
 	e.automations.draft = draft
@@ -1628,7 +1643,7 @@ func (e *Editor) NotifyAutomationFileChanged(relPath string) int {
 		if !MatchAutomationGlob(rule.Trigger.Glob, rel) {
 			continue
 		}
-		if e.startAutomationTask(rule, "File changed · "+rel) {
+		if e.startAutomationTaskWithPin(rule, "File changed · "+rel, e.automationTargetScenePath(rel), nil) {
 			started++
 		}
 	}
@@ -1662,7 +1677,7 @@ func (e *Editor) triggerReviewKeptAutomations(relPath, skipAutomationID string) 
 		if rel != "" {
 			detail += " · " + rel
 		}
-		if e.startAutomationTask(rule, detail) {
+		if e.startAutomationTaskWithPin(rule, detail, e.automationTargetScenePath(rel), nil) {
 			started++
 		}
 	}
@@ -1692,7 +1707,7 @@ func (e *Editor) NotifyAutomationFileAdded(relPath string) int {
 		if rule.Trigger.Glob != "" && !MatchAutomationGlob(rule.Trigger.Glob, rel) {
 			continue
 		}
-		if e.startAutomationTask(rule, fmt.Sprintf("Added %s · %s", kind, rel)) {
+		if e.startAutomationTaskWithPin(rule, fmt.Sprintf("Added %s · %s", kind, rel), e.automationTargetScenePath(rel), nil) {
 			started++
 		}
 	}
@@ -1861,8 +1876,29 @@ func (e *Editor) automationRunner() AgentRunner {
 	return nil
 }
 
+func (e *Editor) automationTargetScenePath(relPath string) string {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
+		return e.effectiveScenePath()
+	}
+	norm := normalizeProjectRelPath(strings.ReplaceAll(trimmed, "\\", "/"))
+	if norm != "" && strings.HasSuffix(strings.ToLower(norm), ".scene.yaml") {
+		return norm
+	}
+	if strings.HasSuffix(strings.ToLower(trimmed), ".scene.yaml") {
+		// Preserve non-project or traversal .scene.yaml paths as normalized non-open paths
+		// so captureAgentTurnContext refuses to pin the open scene's selection.
+		return normalizeScenePathForCompare(trimmed)
+	}
+	return e.effectiveScenePath()
+}
+
 // startAutomationTask takes a checkpoint BEFORE starting the runner, creates an AgentTurn in the Agent panel and a matching TaskSourceAutomation entry in the shared background task list, and executes the automation under bounded concurrency and the project's permission rules; the runner's edits arrive as MCP tool calls, each run as the agent.
 func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) bool {
+	return e.startAutomationTaskWithPin(rule, triggerDetail, e.effectiveScenePath(), nil)
+}
+
+func (e *Editor) startAutomationTaskWithPin(rule AutomationRule, triggerDetail, targetScene string, pinned *agentSelectionPin) bool {
 	if e == nil || e.AutomationsHeld() || e.AutomationsPausedToday() || e.agent.mode == AgentModeNone || e.playing || e.HistoryPreviewActive() {
 		return false
 	}
@@ -1874,18 +1910,48 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		return false
 	}
 
+	var pin agentSelectionPin
+	if pinned != nil {
+		pin = agentSelectionPin{
+			ctx:       cloneAgentTurnContext(pinned.ctx),
+			primaryID: pinned.primaryID,
+		}
+		if e.isOpenScenePath(pin.ctx.ScenePath) {
+			if pin.ctx.SceneName == "" && e.Doc != nil {
+				pin.ctx.SceneName = e.Doc.Name
+			}
+			if pin.ctx.Layer == "" {
+				pin.ctx.Layer = e.ActiveLayer
+			}
+			if pin.ctx.ViewMode == "" {
+				pin.ctx.ViewMode = e.ViewMode.String()
+			}
+		}
+	} else {
+		scenePath := targetScene
+		if scenePath == "" {
+			scenePath = e.effectiveScenePath()
+		}
+		pin = e.captureAgentSelectionPin(scenePath)
+	}
+
 	queueAtCap := func(capReason string) bool {
 		if len(e.agent.queued) < maxQueuedAgentRequests {
 			e.agent.queueSeq++
 			e.agent.queued = append(e.agent.queued, AgentQueuedRequest{
-				ID:             fmt.Sprintf("queued-%d", e.agent.queueSeq),
-				Task:           AgentTaskSceneEdit,
-				Prompt:         rule.Instruction,
-				QueuedAt:       e.nowTime(),
-				AutomationID:   rule.ID,
-				AutomationName: rule.DisplayName(),
-				TriggerDetail:  triggerDetail,
-				CapReason:      capReason,
+				ID:                 fmt.Sprintf("queued-%d", e.agent.queueSeq),
+				Task:               AgentTaskSceneEdit,
+				Prompt:             rule.Instruction,
+				QueuedAt:           e.nowTime(),
+				AutomationID:       rule.ID,
+				AutomationName:     rule.DisplayName(),
+				TriggerDetail:      triggerDetail,
+				CapReason:          capReason,
+				ScenePath:          pin.ctx.ScenePath,
+				SelectionIDs:       slices.Clone(pin.ctx.SelectionIDs),
+				SelectionNames:     slices.Clone(pin.ctx.SelectionNames),
+				PrimarySelectionID: pin.primaryID,
+				pinCaptured:        true,
 			})
 		}
 		e.recordAutomationQueuedByCap(rule.ID)
@@ -1915,8 +1981,8 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 		clientName = c.DisplayName
 		agentKind = DetectExternalAgentKind(c.Name)
 	}
-	scenePath := e.ScenePath
-	turnContext := e.captureAgentTurnContext(scenePath)
+	scenePath := pin.ctx.ScenePath
+	turnContext := cloneAgentTurnContext(pin.ctx)
 
 	turn := AgentTurn{
 		ID:             turnID,
@@ -1955,10 +2021,11 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 	req := AgentRequest{
 		ThreadID:       e.agent.threadID,
 		SessionID:      e.agent.sessionID,
+		TaskID:         turnID,
 		Prompt:         rule.Instruction,
 		ProjectRoot:    e.agentProjectRoot(),
-		ScenePath:      e.ScenePath,
-		SelectedID:     e.SelectedID,
+		ScenePath:      scenePath,
+		SelectedID:     pin.primaryID,
 		AgentKind:      agentKind,
 		Permissions:    e.agent.permissions,
 		MaxBudgetUSD:   e.RequestSpendLimitUSD(),
@@ -1980,17 +2047,21 @@ func (e *Editor) startAutomationTask(rule AutomationRule, triggerDetail string) 
 	e.automations.mu.Unlock()
 	e.notify()
 
+	taskScenePath := normalizeScenePathForCompare(scenePath)
+	if !validTaskScenePath(taskScenePath) {
+		taskScenePath = ""
+	}
 	// Register matching background task in the shared Tasks list (Tasks.dc.html / #1022).
-	_, _ = e.SubmitTask(TaskRequest{
+	_, _ = e.submitTask(TaskRequest{
 		ID:           turnID,
 		Title:        rule.DisplayName(),
 		Prompt:       rule.Instruction,
 		Source:       TaskSourceAutomation,
 		StartMode:    TaskStartParallel,
 		InitialState: TaskRunning,
-		ScenePath:    scenePath,
+		ScenePath:    taskScenePath,
 		StepSummary:  triggerDetail,
-	})
+	}, &pin)
 
 	go func() {
 		// Enforce bounded concurrent execution while respecting cancellation.

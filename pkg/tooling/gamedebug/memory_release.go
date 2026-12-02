@@ -29,6 +29,9 @@ func (*MemoryTracker) TrackAtlasPage(string, string, int64) {}
 // UntrackAtlasPage is a no-op in release builds.
 func (*MemoryTracker) UntrackAtlasPage(string, string) {}
 
+// TrackAsset is a no-op in release builds.
+func (*MemoryTracker) TrackAsset(string, string, string, int64) {}
+
 // ReleaseGroup is a no-op in release builds.
 func (*MemoryTracker) ReleaseGroup(string) {}
 

@@ -148,12 +148,11 @@ hit.PlayAt(listener, math2d.V2(enemy.X, enemy.Y), audio.Voice{Volume: 0.9})
 - `Position` 和 `Rotation` 跟随摄像机，例如取 `tilemap.Camera` 的 `X`、`Y` 和 `Rotation`，这样摄像机旋转时左右仍按画面来算。距离以世界单位计，不受摄像机缩放影响。
 - `Gain(pos)` 在 `Near` 以内为 `1`，在 `Far` 及更远处为 `0`，两者之间按 `Rolloff` 衰减：`RolloffLinear`（默认）为直线下降，`RolloffInverse` 按 `Near / 距离` 下降并重新缩放使其在 `Far` 处恰好为 `0`，`RolloffExponential` 按 `(Near / 距离)^2` 下降并重新缩放使其在 `Far` 处为 `0`。`Far` 不大于 `Near`、为无穷大或 `NaN` 时关闭距离衰减。
 - `Pan(pos)` 是音效在画面横向上的偏移除以 `PanWidth`，限制在 `[-1, 1]`；`PanWidth` 为 `0` 时取 `Far`。正上方或正下方的音效居中播放。
-- `PlayAt(l, pos, v)` 以 `v.Volume * l.Gain(pos)` 播放，再像 `Play` 一样乘上分组音量和主音量，并用 `l.Pan(pos)` 替换 `v.Pan`。超出 `Far` 时返回 `false`、不播放，因此听不到的音效不会占用发声数，也不计入 `Limit`。
-- `Cue.PlayAt(l, pos)` 像 `Play` 一样选出 cue 的下一个变体，并以该变体的音量和音高通过其音效的 `PlayAt` 播放，因此随机化的脚步声、击打声也能定位。
+- `PlayAt(l, pos, v)` 播放一次性发声，以 `v.Volume * l.Gain(pos)` 并用 `l.Pan(pos)` 替换 `v.Pan`。超出 `Far` 时返回 `false`、不播放，因此听不到的音效不会占用发声数，也不计入 `Limit`。
+- `Play2D(l, pos, v)`（以及 `Play2DWith` / `Play2DOptions`）返回实时 `*Playback2D` 句柄，可在播放期间更新位置（`SetPosition`）、速度（`SetVelocity`）、多普勒开关（`SetDoppler`）与距离低通截止频率（`SetFarCutoffHz`）。调用 `Mixer.SetListener2D(l)` 会立即刷新所有活跃 `Playback2D` 的音量、实时立体声声像（`audio.Playback.SetPan`）、多普勒速率与距离低通截止频率。
+- `Cue.PlayAt(l, pos)` 与 `Cue.Play2D(l, pos)` 选出 cue 的下一个变体，并以该变体的音量和音高在 `pos` 处播放。
 - `Voice(pos, v)` 返回 `PlayAt` 会使用的 voice，用于直接播放 `audio.Sound`。音效听不到时会设置 `Muted`，因为 `audio` 会把音量 `0` 当作满音量播放。
 - 摄像机旋转只影响声像，距离不受其影响；`Rotation` 为无穷大或 `NaN` 时按 `0` 处理。
-
-声像和音量在播放开始时就已确定，因为 NSGo 的 `audio.Playback` 播放后无法再修改声像。它适合短音效；跟随移动声源的长音需要重新播放。
 
 ## 3D 定位音效
 
@@ -162,6 +161,7 @@ hit.PlayAt(listener, math2d.V2(enemy.X, enemy.Y), audio.Voice{Volume: 0.9})
 ```go
 listener := sound.Listener3D{
 	Position: sound.Vec3(cam.Pos),
+	Velocity: sound.Vec3(camVel),
 	Forward:  sound.Vec3(cam.Forward()),
 	Up:       sound.Vec3(cam.Up()),
 	Near:     2,
@@ -173,17 +173,48 @@ mixer.SetListener3D(listener)
 // 一次性 3D 音效（对应 Effect.PlayAt）：
 hit.PlayAt3D(listener, sound.Vec3(enemyPos), audio.Voice{Volume: 0.9})
 
-// 跟随摄像机与声源移动的实时 3D 播放：
-engine := loopSFX.Play3D(sound.Vec3(shipPos), audio.Voice{Loop: true}, sound.Spatial3DOptions{})
+// 支持实时声像、多普勒频移与距离低通滤波的实时 3D 播放：
+engine := loopSFX.Play3D(sound.Vec3(shipPos), audio.Voice{Loop: true}, sound.Spatial3DOptions{
+	Doppler:     true,
+	Velocity:    sound.Vec3(shipVel),
+	FarCutoffHz: 800,
+})
 engine.SetPosition(sound.Vec3(nextShipPos))
+engine.SetVelocity(sound.Vec3(nextShipVel))
 ```
 
 - **距离衰减**：`Gain(pos)` 在 `Near` 以内为 `1`，在 `Far` 及更远处为 `0`，两者之间按 `Rolloff`（`RolloffLinear`、`RolloffInverse` 或 `RolloffExponential`，可通过 `RolloffFactor` 调整陡峭度）衰减。`Far` 不大于 `Near`、为无穷大或 `NaN` 时关闭距离衰减。
 - **后方头影衰减**：位于听者后方（`dot(dir, forward) < 0`）的声源从侧面平面的 `1` 线性衰减到正后方的 `RearGain`（`RearGain` 为零、负数或 `NaN` 时默认使用 `DefaultRearGain` 即 `0.7`；设为 `1` 可关闭）。因此摄像机身后的音效比前方等距音效更轻，同时仍准确偏向其所在左右声道。
-- **立体声声像**：`Pan(pos)` 将听者指向声源的单位方向投影到听者右轴（`dot(dir, right)`），限制在 `[-1, 1]`。位于听者原点、正前、正后、正上、正下或含 `NaN` 坐标的声源居中（`0`）播放。设置正有限值 `PanWidth` 可改用类似 `Listener2D` 的横向偏移线性声像。
+- **实时立体声声像**：`Pan(pos)` 将听者指向声源的单位方向投影到听者右轴（`dot(dir, right)`），限制在 `[-1, 1]`。位于听者原点、正前、正后、正上、正下或含 `NaN` 坐标的声源居中（`0`）播放。设置正有限值 `PanWidth` 可改用类似 `Listener2D` 的横向偏移线性声像。移动听者（`Mixer.SetListener3D`）或移动声源（`Playback3D.SetPosition` / `SetOptions`）都会通过 `audio.Playback.SetVolume` 和 `audio.Playback.SetPan` 实时更新音量与声像。
+- **按需开启的多普勒频移**：在 `Spatial3DOptions` / `Spatial2DOptions` 中设置 `Doppler: true`（或在 `.sound.yaml` 资源中设置 `doppler: true`），并传入 `Listener3D.Velocity` / `Playback3D.SetVelocity`（或 2D 对应方法）。播放速率按 `(c + k*vL) / (c + k*vS)` 缩放，使用 `SpeedOfSound`（默认 `DefaultSpeedOfSound` 即 `343`）与 `DopplerScale`（默认 `1`），并安全钳制在 `[MinDopplerRatio, MaxDopplerRatio]`（`[0.5, 2.0]`）内，防范 `NaN`、无穷大、零距离与超音速接近速度。`Doppler` 为 `false` 时，速度变化不会改动播放速率。
+- **距离低通滤波（`farCutoffHz`）**：在 `Spatial3DOptions` / `Spatial2DOptions`（或 `.sound.yaml` 的 `spatial.farCutoffHz`）中设置 `FarCutoffHz`，即可通过 `DistanceCutoffHz` 与 `Playback3D.CutoffHz()` / `Playback2D.CutoffHz()` 在 `Near`（直通，`0`）与 `Far`（`farCutoffHz`）之间按对数插值计算低通截止频率。将单次播放 PCM 经 `SoftwareMixer.NewVoice()` / `SoftwareVoice.SetCutoffHz` 与 `SoftwareMixer.MixVoice` 混音，可实现无爆音、每块零分配的距离低通滤波。
 - **定向声源锥与单声源覆盖**：将 `Spatial3DOptions` 传入 `Listener3D.Spatialize`、`Spatialize3D`、`Listener3D.VoiceWithOptions`、`Effect.Play3D` 或 `Cue.Play3D`，可配置定向发射锥（`SourceForward`、`InnerConeAngle`、`OuterConeAngle`、`OuterGain`）或覆盖单个声源的 `Near`/`Far`/`Rolloff`/`RolloffFactor`。
-- **实时 `Playback3D` 跟踪**：`Mixer.SetListener3D(l)` 会刷新所有通过 `Effect.Play3D` 或 `Cue.Play3D` 启动的活跃 `Playback3D`，`Playback3D.SetPosition` / `SetOptions` 会刷新单个声源。距离、后方头影与定向声源锥衰减都会通过 `audio.Playback.SetVolume` 实时更新，同时完整遵循主音量、分组音量、`SetPaused`、`SetPauseExempt`、`Suspend` 与后台静音。由于 NSGo 的 `audio.Playback` 在起播后无法修改立体声声像，`Playback3D.Pan()` 记录最新计算的声像，底层播放保持起播时的声像。
 - **姿态辅助与 Cue**：`Listener3D.SetPose(pos, forward, up)` 和 `Listener3D.LookAt(target, up)` 在保留衰减参数的前提下更新姿态；`Cue.PlayAt3D` 和 `Cue.Play3D` 可在 3D 空间中播放随机化音效变体。
+
+## 声音区域
+
+`sound.Zone` 定义一个 2D 或 3D 空间区域（`RectZone`、`CircleZone`、`BoxZone`、`SphereZone` 或自定义 `ZoneShape`），在听者进入区域时激活指定混音总线和/或驱动 `SoftwareMixer` 的辅助混响发送量，并在进出区域时按 `Fade` 时长平滑渐变：
+
+```go
+zones := mixer.SetZones("outdoor",
+	sound.Zone{
+		Name:       "cave",
+		Shape:      sound.BoxZone{Min: sound.V3(10, -5, -5), Max: sound.V3(30, 5, 5)},
+		Bus:        "cave",
+		ReverbSend: 0.8,                  // [0, 1] 范围内的辅助混响发送量
+		Fade:       500 * time.Millisecond,
+		Priority:   1,
+	},
+)
+
+// 每帧更新：
+activeBus := mixer.StepZones3D(sound.Vec3(cam.Pos), dt)
+zones.ApplySoftware(swMixer, "cave") // 平滑渐变 cave -> reverb 发送量
+```
+
+- **无损总线交叉淡化**：`Mixer.SetZones`、`StepZones2D`、`StepZones3D` 与 `ZoneRouter.ApplyMixer` 使用临时区域增益乘子淡入淡出总线，不会覆盖玩家保存在 `core.Storage` 中的音量设置。
+- **辅助混响发送**：`SoftwareMixer.SetBusSend(bus, sendBus, amount)` 将 `bus` 的效果后信号按比例发送到 `sendBus`（默认 `DefaultReverbSendBus` 即 `"reverb"`），并自动忽略自发送以避免反馈环路。`ZoneRouter.ApplySoftware` 随各区域 `Fade` 时长平滑更新发送量。
+- **重叠区域与安全性**：多个区域同时包含听者时，`Priority` 较高者胜出（优先级相同时按注册顺序决出）。固定 `dt` 下步进完全确定，含 `NaN` 的听者坐标视为位于所有区域之外。
 
 ## 单声道音频与左右平衡
 

@@ -485,6 +485,7 @@ type GPUCubemap struct {
 	size      uint32
 	mipLevels uint32
 	format    gpu.TextureFormat
+	trackID   uint64
 }
 
 // UploadCubemap validates cm and uploads all six faces and their mip chain to dev, scoped to cx. A malformed cubemap returns an error wrapping [ErrInvalidCubemap] before creating any GPU resources.
@@ -571,13 +572,21 @@ func UploadCubemap(cx *core.Scope, dev *gpu.Device, cm *Cubemap, opts CubemapUpl
 		_ = tex.Close()
 		return nil, err
 	}
-	return &GPUCubemap{
+	cmGPU := &GPUCubemap{
 		tex:       tex,
 		sampler:   samp,
 		size:      size,
 		mipLevels: mipLevels,
 		format:    format,
-	}, nil
+	}
+	cmGPU.trackID = trackGPUResource(cx, GPUResource{
+		Label:  texLabel,
+		Kind:   GPUResourceTexture,
+		Bytes:  cmGPU.ByteSize(),
+		Format: format.String(),
+		Owner:  "skybox",
+	})
+	return cmGPU, nil
 }
 
 // Texture returns the underlying [gpu.DimCube] texture.
@@ -651,6 +660,8 @@ func (g *GPUCubemap) Close() error {
 	if g == nil {
 		return nil
 	}
+	untrackGPUResource(g.trackID)
+	g.trackID = 0
 	var err error
 	if g.sampler != nil {
 		err = errors.Join(err, g.sampler.Close())
@@ -858,6 +869,8 @@ func (s *SkyboxPipeline) Draw(pass *gpu.RenderPass, group *gpu.BindGroup) {
 	if pass == nil || !s.Valid() || group == nil || !group.Valid() {
 		return
 	}
+	pushPassDebugGroup(pass, "render3d.sky")
+	defer popPassDebugGroup(pass)
 	pass.SetPipeline(s.pipe)
 	pass.SetBindGroup(0, group)
 	pass.Draw(3, 0)

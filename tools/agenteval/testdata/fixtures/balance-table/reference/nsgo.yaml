@@ -1,0 +1,4 @@
+name: Balance Table Eval
+id: dev.nsgo.agenteval.balancetable
+version: 0.1.0
+game: true

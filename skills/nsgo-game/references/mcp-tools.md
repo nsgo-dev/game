@@ -1,6 +1,6 @@
 # `game/mcp` Tool Reference
 
-`github.com/nsgo-dev/game/pkg/mcp` registers game-specific MCP tools on NSGo's reactive graph through `github.com/nsgo-dev/nsgo/automation`. When the game runs under `go tool nsgo dev -automation` (or `go tool nsgo test`), `go tool nsgo mcp` serves these tools alongside NSGo's built-in view tools. In ordinary and release builds, `automation.Register` is a no-op.
+`github.com/nsgo-dev/game/pkg/mcp` registers game-specific MCP tools on NSGo's reactive graph through `github.com/nsgo-dev/nsgo/automation`. When the game runs under `go tool nsgo dev -automation` (or `go tool nsgo test`), `go tool nsgo mcp` serves these tools alongside NSGo's built-in view tools. Under `-tags release` (applied automatically by `go tool game release`, and by `go tool nsgo build -release` / `-channel store` / `-channel steam` when `nsgo.yaml` declares `build.release_tags: [release]`), `mcp.Attach` and `mcp.New` compile to a lightweight no-op bridge that drops the tool implementations and web bridge while keeping `mcp.Attach` calls unchanged.
 
 ## Connecting an MCP client
 
@@ -259,7 +259,7 @@ The tools above reach a running game. The NSGo Game Editor has its own MCP serve
 
 - Project, scene and file reads and edits (`scene_read`, `scene_edit`, `file_edit`), object and inspector operations, selection, viewport images, references and safe renames.
 - Reviewable agent turns (`turn_start`, `turn_end`, `turn_status`), change reviews and notes, unified history and checkpoints.
-- Project checks, playtests and Play-mode replay, Go code review, tile and tileset editing, data tables, animation state machines and cutscenes.
+- Project checks, playtests and Play-mode replay, 3D frame debugging (`game_frame_capture`: pass/draw tree, pass target PNG thumbnails, draw-up-to-here `max_draws` scrubbing, and live GPU resources), Go code review, tile and tileset editing, data tables, animation state machines and cutscenes.
 - Background tasks, plans, permissions, merges, releases and project context.
 
 Resources `editor://scene`, `editor://selection`, `editor://agent/turn`, `editor://brief`, `editor://rules` and `editor://context` carry the change stream: subscribe for a notice on each change, whose `_meta` says whether the person or the agent made it.

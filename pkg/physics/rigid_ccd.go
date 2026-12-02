@@ -103,39 +103,55 @@ type ccdSupport struct {
 
 // sweepFastBodies sweeps every awake dynamic body that needs it from its pose in starts to its integrated pose against the static bodies and tiles, and sweeps Bullet bodies against dynamic and kinematic bodies too, stopping each at its earliest impact. manifolds are this step's contacts, which name the static surfaces each body rests on, and a body is not swept against a body a joint in ignoredPairs keeps it from colliding with.
 func (w *RigidWorld) sweepFastBodies(starts []rigidPose, manifolds []rigidManifold, restitutionThresh float64, ignoredPairs map[[2]*RigidBody]struct{}) {
-	statics := w.scratch.statics[:0]
-	movers := w.scratch.movers[:0]
-	hasBullet := false
-	for i, b := range w.Bodies {
-		if b == nil || b.Sensor || b.Shape.Empty() {
-			continue
-		}
-		if b.Static {
-			statics = append(statics, i)
-		} else {
-			movers = append(movers, i)
-			if b.Bullet && b.awakeDynamic() {
-				hasBullet = true
-			}
-		}
-	}
-	w.scratch.statics = statics
-	w.scratch.movers = movers
-	if len(statics) == 0 && !w.anyTilesActive() && (!hasBullet || len(movers) < 2) {
+	if len(w.bp.awakeDynList) == 0 {
 		return
 	}
-	contacts := w.scratch.ccdContacts[:0]
-	for mi := range manifolds {
-		m := &manifolds[mi]
-		switch {
-		case m.b.Static && m.a.awakeDynamic():
-			contacts = append(contacts, ccdContact{body: m.a, st: m.b, sub: m.sub, n: vec2{m.nx, m.ny}})
-		case m.a.Static && m.b.awakeDynamic():
-			contacts = append(contacts, ccdContact{body: m.b, st: m.a, sub: m.sub, n: vec2{-m.nx, -m.ny}})
+	var statics []int
+	var movers []int
+	var contacts []ccdContact
+	prepared := false
+	hasBullet := false
+	ensurePrepared := func() bool {
+		if prepared {
+			return len(statics) > 0 || w.anyTilesActive() || (hasBullet && len(movers) >= 2)
 		}
+		prepared = true
+		statics = w.scratch.statics[:0]
+		movers = w.scratch.movers[:0]
+		for i, b := range w.Bodies {
+			if b == nil || b.Sensor || b.Shape.Empty() {
+				continue
+			}
+			if b.Static {
+				statics = append(statics, i)
+			} else {
+				movers = append(movers, i)
+				if b.Bullet && b.awakeDynamic() {
+					hasBullet = true
+				}
+			}
+		}
+		w.scratch.statics = statics
+		w.scratch.movers = movers
+		if len(statics) == 0 && !w.anyTilesActive() && (!hasBullet || len(movers) < 2) {
+			return false
+		}
+		contacts = w.scratch.ccdContacts[:0]
+		for mi := range manifolds {
+			m := &manifolds[mi]
+			switch {
+			case m.b.Static && m.a.awakeDynamic():
+				contacts = append(contacts, ccdContact{body: m.a, st: m.b, sub: m.sub, n: vec2{m.nx, m.ny}})
+			case m.a.Static && m.b.awakeDynamic():
+				contacts = append(contacts, ccdContact{body: m.b, st: m.a, sub: m.sub, n: vec2{-m.nx, -m.ny}})
+			}
+		}
+		w.scratch.ccdContacts = contacts
+		return true
 	}
-	w.scratch.ccdContacts = contacts
-	for i, b := range w.Bodies {
+
+	for _, i := range w.bp.awakeDynList {
+		b := w.Bodies[i]
 		if !b.awakeDynamic() || b.Sensor || b.Shape.Empty() {
 			continue
 		}
@@ -143,6 +159,29 @@ func (w *RigidWorld) sweepFastBodies(starts []rigidPose, manifolds []rigidManifo
 		x0, y0, a0 := float64(s.x), float64(s.y), float64(s.angle)
 		x1, y1, a1 := float64(b.X), float64(b.Y), float64(b.Angle)
 		dx, dy, da := x1-x0, y1-y0, a1-a0
+		if !b.Bullet {
+			if dx == 0 && dy == 0 && da == 0 {
+				continue
+			}
+			// Fast conservative skip for common Box/Circle shapes before invoking Sincos/Hypot in sweepHull.
+			switch b.Shape.Kind {
+			case ShapeBox:
+				w, h := float64(b.Shape.Box.W), float64(b.Shape.Box.H)
+				if w > 0 && h > 0 {
+					halfMin := float64(min(w, h) * 0.5)
+					halfSum := float64((w + h) * 0.5)
+					upper := (math.Abs(dx) + math.Abs(dy)) + float64(math.Abs(da)*halfSum)
+					if upper <= halfMin {
+						continue
+					}
+				}
+			case ShapeCircle:
+				r := float64(b.Shape.Circle.R)
+				if r > 0 && math.Abs(dx)+math.Abs(dy) <= r {
+					continue
+				}
+			}
+		}
 		_, reach, half, ok := b.sweepHull(x1, y1, a1)
 		if !ok {
 			continue
@@ -154,6 +193,9 @@ func (w *RigidWorld) sweepFastBodies(starts []rigidPose, manifolds []rigidManifo
 		}
 		if math.IsNaN(dist) || math.IsInf(dist, 0) || math.IsNaN(da) || math.IsInf(da, 0) {
 			continue
+		}
+		if !ensurePrepared() {
+			return
 		}
 		startHull, _, _, ok := b.sweepHull(x0, y0, a0)
 		if !ok {

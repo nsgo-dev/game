@@ -167,14 +167,29 @@ func (e *Editor) HitTest(canvasX, canvasY float32) string {
 		if !layer.Visible || e.layerLocked[layer.Name] {
 			continue
 		}
+		scale := editorLayerScale(layer)
+		if !isFiniteFloat32(scale) || scale == 0 || !isFiniteFloat32(layer.Rotation) {
+			continue
+		}
 		lx, ly := e.canvasToLayerFor(layer.Space, layer.ParallaxX, layer.ParallaxY, canvasX, canvasY)
+		lx -= layer.OffsetX
+		ly -= layer.OffsetY
+		if layer.Rotation != 0 || scale != 1 {
+			rx, ry := float64(lx), float64(ly)
+			if layer.Rotation != 0 {
+				sn, cs := math.Sincos(float64(-layer.Rotation))
+				rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+			}
+			lx = float32(rx / float64(scale))
+			ly = float32(ry / float64(scale))
+		}
 		// Find the topmost object in this layer: the highest Z, ties broken by the later in draw order, which is depth first with each parent before its children.
 		var best *sceneformat.BuiltObject
 		bestZ := math.MinInt
 		var walk func(objs []*sceneformat.BuiltObject)
 		walk = func(objs []*sceneformat.BuiltObject) {
 			for _, bo := range objs {
-				if e.hidden[bo.ID] || e.locked[bo.ID] {
+				if e.hidden[bo.ID] || e.locked[bo.ID] || !bo.WorldVisible {
 					continue
 				}
 				if hitTestBuiltObject(bo, lx, ly) {
@@ -217,7 +232,30 @@ func hitTestBuiltObject(bo *sceneformat.BuiltObject, lx, ly float32) bool {
 		dy >= -defaultMarkerHalfSize && dy <= defaultMarkerHalfSize {
 		return true
 	}
-	return hitTestOccluder2D(o, dx, dy) || hitTestNavRegion2D(o, dx, dy)
+	return hitTestOccluder2D(o, dx, dy) || hitTestNavRegion2D(o, dx, dy) || hitTestMesh2D(bo, dx, dy)
+}
+
+func hitTestMesh2D(bo *sceneformat.BuiltObject, dx, dy float32) bool {
+	if bo == nil {
+		return false
+	}
+	if bo.Polygon != nil {
+		b := bo.Polygon.Bounds()
+		if b.Size.Width > 0 && b.Size.Height > 0 &&
+			dx >= float32(b.Origin.X) && dx <= float32(b.Origin.X+b.Size.Width) &&
+			dy >= float32(b.Origin.Y) && dy <= float32(b.Origin.Y+b.Size.Height) {
+			return true
+		}
+	}
+	if bo.Line != nil {
+		b := bo.Line.Bounds()
+		if b.Size.Width > 0 && b.Size.Height > 0 &&
+			dx >= float32(b.Origin.X) && dx <= float32(b.Origin.X+b.Size.Width) &&
+			dy >= float32(b.Origin.Y) && dy <= float32(b.Origin.Y+b.Size.Height) {
+			return true
+		}
+	}
+	return false
 }
 
 // HandleCanvasPress dispatches a click/tap at canvas coordinates (x, y) according to the active ViewMode and Tool. On a locked active layer (SetLayerLocked) the Place, Paint, Erase and Fill tools change nothing and the status bar says why. With the Pick tool, a press on a painted cell makes its tile the active tile and Paint the active tool.
@@ -536,6 +574,7 @@ func (e *Editor) DrawViewport(d *core.Drawing, size core.Size) {
 	e.drawAgentLiveOverlays(d, scene)
 	e.drawSceneOverlays2D(d, scene)
 	e.drawComponentShapes2D(d, scene)
+	e.drawSmartObjectOverlays2D(d, scene)
 	e.drawViewportOverlays(d, scene)
 	e.drawPlanGhostsOverlay(d)
 	e.drawProblemOverlays2D(d, scene)
@@ -605,7 +644,7 @@ func (e *Editor) drawNonSpriteMarkers2D(d *core.Drawing, scene *sceneformat.Buil
 				if bo == nil || bo.Doc == nil {
 					continue
 				}
-				h := hidden || e.hidden[bo.ID]
+				h := hidden || e.hidden[bo.ID] || !bo.WorldVisible
 				if !h && bo.Sprite == nil && bo.Skeleton == nil && bo.Emitter == nil && bo.Doc.Light == nil {
 					pos := bo.World.TransformPoint(math2d.Vec2{})
 					cp := m.TransformPoint(pos)
@@ -790,7 +829,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 			var walk func(objs []*sceneformat.BuiltObject, hidden bool)
 			walk = func(objs []*sceneformat.BuiltObject, hidden bool) {
 				for _, bo := range objs {
-					h := hidden || e.hidden[bo.ID]
+					h := hidden || e.hidden[bo.ID] || !bo.WorldVisible
 					if h && bo.Sprite != nil {
 						restore = append(restore, faded{bo: bo, alpha: bo.Sprite.Alpha})
 						bo.Sprite.Alpha = 0
@@ -841,16 +880,47 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 		if !layer.Visible {
 			continue
 		}
+		scale := editorLayerScale(layer)
+		if !isFiniteFloat32(scale) || scale == 0 || !isFiniteFloat32(layer.Rotation) {
+			if i == lastWorld {
+				drawLights()
+			}
+			continue
+		}
 		if layer.Tilemap != nil || layer.Map != nil || len(layer.Batches) > 0 || len(layer.Emitters) > 0 || len(layer.Skeletons) > 0 {
 			m := e.layerAffineFor(layer.Space, layer.ParallaxX, layer.ParallaxY)
 			d.Save()
 			applyAffine(d, m)
+			if layer.OffsetX != 0 || layer.OffsetY != 0 {
+				d.Translate(layer.OffsetX, layer.OffsetY)
+			}
+			if layer.Rotation != 0 {
+				d.Rotate(layer.Rotation)
+			}
+			if scale != 1 {
+				d.Scale(scale, scale)
+			}
 			if layer.Space == sceneformat.SpaceWorld && (layer.RepeatX || layer.RepeatY) {
+				pcamX, pcamY := v.X*layer.ParallaxX-layer.OffsetX, v.Y*layer.ParallaxY-layer.OffsetY
+				contentX, contentY := pcamX, pcamY
+				contentZoom := v.Zoom
+				contentRot := v.Rotation
+				if layer.Rotation != 0 || scale != 1 {
+					rx, ry := float64(pcamX), float64(pcamY)
+					if layer.Rotation != 0 {
+						sn, cs := math.Sincos(float64(-layer.Rotation))
+						rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+					}
+					contentX = float32(rx / float64(scale))
+					contentY = float32(ry / float64(scale))
+					contentZoom = v.Zoom * float32(math.Abs(float64(scale)))
+					contentRot = v.Rotation - layer.Rotation
+				}
 				minCol, maxCol, minRow, maxRow, rx, ry := layer.RepeatTileRanges(
-					v.X*layer.ParallaxX, v.Y*layer.ParallaxY, cw, ch, v.Zoom, v.Rotation,
+					contentX, contentY, cw, ch, contentZoom, contentRot,
 				)
 				if !rx && !ry {
-					drawBuiltLayer(d, layer)
+					scene.DrawLayer(d, layer, nil)
 				} else {
 					for row := minRow; row <= maxRow; row++ {
 						var ty float32
@@ -866,7 +936,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 								d.Save()
 								d.Translate(tx, ty)
 							}
-							drawBuiltLayer(d, layer)
+							scene.DrawLayer(d, layer, nil)
 							if tx != 0 || ty != 0 {
 								d.Restore()
 							}
@@ -874,7 +944,7 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 					}
 				}
 			} else {
-				drawBuiltLayer(d, layer)
+				scene.DrawLayer(d, layer, nil)
 			}
 			d.Restore()
 		}
@@ -893,6 +963,16 @@ func (e *Editor) drawEditScene(d *core.Drawing, scene *sceneformat.BuiltScene, s
 	for _, he := range restoreEmitters {
 		he.bo.Emitter = he.em
 	}
+}
+
+func editorLayerScale(layer *sceneformat.BuiltLayer) float32 {
+	if layer == nil {
+		return 1
+	}
+	if layer.Scale == 0 && (layer.Doc == nil || layer.Doc.Scale == nil) {
+		return 1
+	}
+	return layer.Scale
 }
 
 func drawBuiltLayer(d *core.Drawing, layer *sceneformat.BuiltLayer) {

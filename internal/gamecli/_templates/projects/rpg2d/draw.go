@@ -67,6 +67,13 @@ func (g *Game) drawMap(d *core.Drawing) {
 	d.SetImageSmoothing(false)
 	cam.Apply(d)
 	tm.Draw(d, &cam)
+	if g.smartObjects != nil {
+		for _, o := range g.smartObjects.Snapshot().Objects {
+			if o.Enabled {
+				g.drawFrame(d, "bench", float32(o.X), float32(o.Y), size, false)
+			}
+		}
+	}
 	for _, it := range g.level.Items {
 		if !g.taken[it.ID] {
 			g.drawFrame(d, g.c.itemArt(it.Item), float32(it.At.X())*size, float32(it.At.Y())*size, size, false)

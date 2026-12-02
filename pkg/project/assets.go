@@ -23,8 +23,14 @@ const DefaultAssetsCache = ".game/assets-cache.yaml"
 // TextureFormats are the KTX2 formats a texture target may name, as game tex's -format flag spells them.
 var TextureFormats = []string{"rgba8", "bc1", "bc3", "bc7", "etc2", "etc2-rgba", "astc4x4", "uastc"}
 
+// ModelTextureFormats are the Basis Universal KTX2 formats a model target or model sidecar may convert a glTF model's textures into (KHR_texture_basisu).
+var ModelTextureFormats = []string{"uastc"}
+
 // AudioFormats are the formats an audio target may name, as game audio's -format flag spells them.
 var AudioFormats = []string{"wav", "aac", "mp3"}
+
+// DataTableSides are the sides a dataTables target may name.
+var DataTableSides = []string{"client", "server"}
 
 // DefaultFontSize is the size in pixels a font target bakes its glyphs at when neither it nor its font's import settings set one.
 const DefaultFontSize = 32
@@ -35,7 +41,7 @@ const MaxFontSize = 2048
 // DefaultFontChars are the characters a font target bakes when neither it nor its font's import settings list them: printable ASCII, from the space to the tilde.
 const DefaultFontChars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
 
-// Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.
+// Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack, the data tables to filter by side and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.
 type Assets struct {
 	// Cache is the build cache's path; empty is DefaultAssetsCache.
 	Cache string `yaml:"cache,omitempty"`
@@ -49,6 +55,8 @@ type Assets struct {
 	Fonts []FontTarget `yaml:"fonts,omitempty"`
 	// Models are the glTF models to pack into single GLB files.
 	Models []ModelTarget `yaml:"models,omitempty"`
+	// DataTables are the folders of canonical YAML data tables to strip to the columns read by a side (client or server).
+	DataTables []DataTableTarget `yaml:"dataTables,omitempty"`
 	// Manifest, when set, is the typed Go asset manifest generated after every other target is built.
 	Manifest *ManifestTarget `yaml:"manifest,omitempty"`
 	// Remote, when set, copies loose assets to content-hashed filenames (<name>.<hash8>.<ext>) under its out folder and writes remote.yaml for CDN hosting.
@@ -147,6 +155,18 @@ type ModelTarget struct {
 	Scale float64 `yaml:"scale,omitempty"`
 	// Animations keeps the model's animations when true and leaves them out when false; nil is true.
 	Animations *bool `yaml:"animations,omitempty"`
+	// TextureFormat, when set (one of ModelTextureFormats, such as "uastc"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB. Empty keeps the model's images as written.
+	TextureFormat string `yaml:"textureFormat,omitempty" schema:"enum=uastc"`
+}
+
+// DataTableTarget filters every YAML data table under In through its registered Go row type and writes canonical version 1 YAML containing only the columns read by Side under Out.
+type DataTableTarget struct {
+	// In is the folder of canonical YAML data tables, searched recursively.
+	In string `yaml:"in" schema:"required"`
+	// Out is the folder the filtered YAML data tables are written to.
+	Out string `yaml:"out" schema:"required"`
+	// Side is which side reads the written tables: "client" or "server".
+	Side string `yaml:"side" schema:"required,enum=client|server"`
 }
 
 // FontPages returns the slash-separated folder a font target writes its pages to and the name they are named after: Out's folder and its base name without the .fnt extension.
@@ -209,6 +229,17 @@ func ValidateFontCharsFile(p string) error {
 func ValidateModelScale(scale float64) error {
 	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0 {
 		return fmt.Errorf("scale %v must be a finite number that is not negative", scale)
+	}
+	return nil
+}
+
+// ValidateModelTextureFormat checks the textureFormat of a model target or a model's import settings: empty (keep images as written) or one of ModelTextureFormats.
+func ValidateModelTextureFormat(format string) error {
+	if format == "" {
+		return nil
+	}
+	if !slices.Contains(ModelTextureFormats, format) {
+		return fmt.Errorf("textureFormat %q must be %s", format, strings.Join(ModelTextureFormats, ", "))
 	}
 	return nil
 }
@@ -278,6 +309,12 @@ func (a *Assets) IsOutput(p string) bool {
 	}
 	for _, m := range a.Models {
 		if p == path.Clean(m.Out) {
+			return true
+		}
+	}
+	for _, dt := range a.DataTables {
+		out := path.Clean(dt.Out)
+		if p == out || strings.HasPrefix(p, out+"/") {
 			return true
 		}
 	}
@@ -395,6 +432,32 @@ func (a *Assets) Validate() error {
 			return err
 		}
 	}
+	for i, dt := range a.DataTables {
+		where := fmt.Sprintf("dataTables[%d]", i)
+		if err := validateDataTableTarget(dt); err != nil {
+			return loaderr.Errorf("assets."+where, "fix the dataTables target settings in game.yaml", "project: assets %s: %w", where, err)
+		}
+		if scannedUnder(dt.Out, dt.In) {
+			return loaderr.Errorf("assets."+where+".out", "write dataTables out outside its own input folder or into a dot-prefixed folder", "project: assets %s writes to %s, inside its own input folder %s; write it elsewhere or to a folder whose name starts with a dot", where, dt.Out, dt.In)
+		}
+		if scannedUnder(dt.In, dt.Out) {
+			return loaderr.Errorf("assets."+where+".out", "write dataTables out outside its own input folder", "project: assets %s writes to %s, which contains its own input folder %s", where, dt.Out, dt.In)
+		}
+		if scannedUnder(a.CachePath(), dt.In) {
+			return loaderr.Errorf("assets.cache", "move assets.cache outside dataTables input folder or into a dot-prefixed folder", "project: assets cache %s is inside %s's folder %s; move it out or into a folder whose name starts with a dot", a.CachePath(), where, dt.In)
+		}
+		for j, prev := range a.DataTables[:i] {
+			if scannedUnder(dt.Out, prev.Out) || scannedUnder(prev.Out, dt.Out) {
+				return loaderr.Errorf("assets."+where+".out", "choose non-overlapping output folders for dataTables targets", "project: assets %s writes to %s, which overlaps dataTables[%d]'s output folder %s", where, dt.Out, j, prev.Out)
+			}
+			if scannedUnder(dt.Out, prev.In) {
+				return loaderr.Errorf("assets."+where+".out", "write dataTables out outside every dataTables input folder or into a dot-prefixed folder", "project: assets %s writes to %s, inside dataTables[%d]'s input folder %s", where, dt.Out, j, prev.In)
+			}
+			if scannedUnder(prev.Out, dt.In) {
+				return loaderr.Errorf("assets."+where+".in", "do not read a folder that another dataTables target writes into", "project: assets dataTables[%d] writes to %s, inside %s's input folder %s", j, prev.Out, where, dt.In)
+			}
+		}
+	}
 	if m := a.Manifest; m != nil {
 		if err := validateManifestTarget(*m); err != nil {
 			return loaderr.Errorf("assets.manifest", "fix the manifest target settings in game.yaml", "project: assets manifest: %w", err)
@@ -428,6 +491,14 @@ func (a *Assets) Validate() error {
 				return loaderr.Errorf("assets.remote.out", "write assets.remote.out outside every atlas input directory or into a dot-prefixed folder", "project: assets remote writes to %s, inside atlases[%d]'s images in %s; write it elsewhere or to a folder whose name starts with a dot", r.Out, i, at.In)
 			}
 		}
+		for i, dt := range a.DataTables {
+			if scannedUnder(r.Out, dt.In) {
+				return loaderr.Errorf("assets.remote.out", "write assets.remote.out outside every dataTables input folder or into a dot-prefixed folder", "project: assets remote writes to %s, inside dataTables[%d]'s folder %s; write it elsewhere or to a folder whose name starts with a dot", r.Out, i, dt.In)
+			}
+			if scannedUnder(r.Out, dt.Out) || scannedUnder(dt.Out, r.Out) {
+				return loaderr.Errorf("assets.remote.out", "choose non-overlapping output folders for assets.remote and assets.dataTables", "project: assets remote writes to %s, which overlaps dataTables[%d]'s output folder %s", r.Out, i, dt.Out)
+			}
+		}
 	}
 	// reads maps each path a target reads, file or folder, to the first target that reads it.
 	reads := map[string]string{}
@@ -457,6 +528,9 @@ func (a *Assets) Validate() error {
 	}
 	for i, m := range a.Models {
 		read(m.In, fmt.Sprintf("models[%d]", i))
+	}
+	for i, dt := range a.DataTables {
+		read(dt.In, fmt.Sprintf("dataTables[%d]", i))
 	}
 	if m := a.Manifest; m != nil {
 		read(m.In, "manifest")
@@ -492,6 +566,14 @@ func (a *Assets) Validate() error {
 				return loaderr.Errorf(field, "write generated PNG files outside every atlas input directory or into a dot-prefixed folder", "project: assets %s writes %s, inside atlases[%d]'s images in %s; write it elsewhere or to a folder whose name starts with a dot", files[f], f, i, at.In)
 			}
 		}
+		for i, dt := range a.DataTables {
+			if scannedUnder(f, dt.Out) {
+				return loaderr.Errorf(field, "choose an output path outside every dataTables output folder", "project: assets %s writes %s, inside dataTables[%d]'s output folder %s", files[f], f, i, dt.Out)
+			}
+			if ext := strings.ToLower(path.Ext(f)); (ext == ".yaml" || ext == ".yml") && scannedUnder(f, dt.In) {
+				return loaderr.Errorf(field, "write YAML files outside every dataTables input folder or into a dot-prefixed folder", "project: assets %s writes %s, inside dataTables[%d]'s input folder %s", files[f], f, i, dt.In)
+			}
+		}
 	}
 	return nil
 }
@@ -521,6 +603,9 @@ func (a *Assets) normalize() {
 	}
 	if len(a.Models) == 0 {
 		a.Models = nil
+	}
+	if len(a.DataTables) == 0 {
+		a.DataTables = nil
 	}
 	if a.Remote != nil && len(a.Remote.Include) == 0 {
 		a.Remote.Include = nil
@@ -571,6 +656,7 @@ func (a *Assets) clone() *Assets {
 			c.Models[i] = m
 		}
 	}
+	c.DataTables = slices.Clone(a.DataTables)
 	return &c
 }
 
@@ -814,7 +900,23 @@ func validateModelTarget(m ModelTarget) error {
 	if path.Ext(m.Out) != ".glb" {
 		return fmt.Errorf("out %q must be a .glb file", m.Out)
 	}
-	return ValidateModelScale(m.Scale)
+	if err := ValidateModelScale(m.Scale); err != nil {
+		return err
+	}
+	return ValidateModelTextureFormat(m.TextureFormat)
+}
+
+func validateDataTableTarget(dt DataTableTarget) error {
+	if err := validateAssetIO(dt.In, dt.Out, false); err != nil {
+		return err
+	}
+	if dt.Side == "" {
+		return fmt.Errorf("side is required (%s)", strings.Join(DataTableSides, " or "))
+	}
+	if !slices.Contains(DataTableSides, dt.Side) {
+		return fmt.Errorf("side %q must be %s", dt.Side, strings.Join(DataTableSides, " or "))
+	}
+	return nil
 }
 
 func validateManifestTarget(m ManifestTarget) error {

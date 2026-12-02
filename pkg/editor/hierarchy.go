@@ -689,6 +689,15 @@ func (e *Editor) SetObjectID(oldID, newID string) error {
 			cmd.overrides = append(cmd.overrides, [2]string{key, renamed})
 		}
 	}
+	for i := range e.Doc.Parameters {
+		for j, b := range e.Doc.Parameters[i].Bind {
+			if renamed, ok := renameRef(b.Object, oldID, newID, cmd.instancing); ok {
+				cmd.paramBinds = append(cmd.paramBinds, paramBindRename{
+					param: i, bind: j, oldObject: b.Object, newObject: renamed,
+				})
+			}
+		}
+	}
 	candidate := e.Doc.Clone()
 	cmd.apply(candidate, false)
 	if err := sceneformat.Validate(candidate); err != nil {
@@ -724,6 +733,12 @@ type connRename struct {
 	oldFrom, oldTo, newFrom, newTo string
 }
 
+// paramBindRename is a parameter binding whose object target an ID change rewrote.
+type paramBindRename struct {
+	param, bind          int
+	oldObject, newObject string
+}
+
 type objectIDCmd struct {
 	ed           *Editor
 	oldID, newID string
@@ -731,6 +746,8 @@ type objectIDCmd struct {
 	conns        []connRename
 	// overrides are the scene override keys the change renames, each as {old, new}.
 	overrides [][2]string
+	// paramBinds are the parameter bindings whose object ID the change rewrites.
+	paramBinds []paramBindRename
 	// tracks are the indexes of the open clip's tracks whose target names the object; History being linear, the clip holds the same tracks whenever the command is done or undone.
 	tracks []int
 }
@@ -765,6 +782,16 @@ func (c *objectIDCmd) apply(doc *sceneformat.SceneDoc, undo bool) {
 		if ov, ok := doc.Overrides[k0]; ok {
 			delete(doc.Overrides, k0)
 			doc.Overrides[k1] = ov
+		}
+	}
+	for _, pb := range c.paramBinds {
+		if pb.param >= len(doc.Parameters) || pb.bind >= len(doc.Parameters[pb.param].Bind) {
+			continue
+		}
+		if undo {
+			doc.Parameters[pb.param].Bind[pb.bind].Object = pb.oldObject
+		} else {
+			doc.Parameters[pb.param].Bind[pb.bind].Object = pb.newObject
 		}
 	}
 }

@@ -15,11 +15,11 @@ import (
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
 )
 
-// checkCommand checks the scenes, maps and atlases under a directory and the references between them, printing each problem with its file and line. When the directory is a project with its own editor command (a main package in cmd/editor importing editorcmd, or a main built with the gameeditor tag), it runs that command with -check so the project can validate its registered component types and data tables.
+// checkCommand checks the scenes, maps and atlases under a directory and the references between them, printing each problem with its file and line. When the directory is a project with its own editor command (a main package in cmd/editor importing editorcmd, or a main built with the gameeditor tag), it runs that command with -check so the project can validate its registered component types and data tables. With the `flashes` subcommand, it checks recorded frames or a replay for photosensitive flashes and stripe patterns.
 var checkCommand = &command{
 	name:    "check",
-	args:    "[dir]",
-	summary: "Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to",
+	args:    "[dir] | flashes [flags] <recording>",
+	summary: "Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to, or check recorded frames and replays for photosensitive flashes and stripe patterns",
 	define:  defineCheck,
 	complete: map[string]completion{
 		"": filePaths,
@@ -30,6 +30,12 @@ func defineCheck(a *app, fs *flag.FlagSet) func() error {
 	inArg := inFlag(fs, "", "directory to check (alternative to the positional argument; defaults to the current directory)")
 
 	return func() error {
+		if fs.NArg() > 0 && fs.Arg(0) == "flashes" {
+			if strings.TrimSpace(*inArg) != "" {
+				return usagef("cannot combine -in with flashes; pass flags after `game check flashes`")
+			}
+			return runCheckFlashes(a, fs.Args()[1:])
+		}
 		dir := strings.TrimSpace(*inArg)
 		switch {
 		case dir != "" && fs.NArg() > 0:

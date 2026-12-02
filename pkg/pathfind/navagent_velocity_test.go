@@ -157,3 +157,102 @@ func TestNavAgentStepWithVelocityTraversesLinks(t *testing.T) {
 		t.Fatalf("agent did not cross the off-mesh link: state=%v pos=%v jumps=%d", agent.State(), agent.Pos(), jumps)
 	}
 }
+
+func TestNavAgentCollectBoundarySegmentsAndZeroAllocs(t *testing.T) {
+	// Two rooms [0,10]x[0,10] and [10,20]x[0,10] joined only across doorway y in [4,6].
+	mesh := pathfind.BuildNavMeshWithAreas([]pathfind.NavPolygonInput{
+		{Vertices: rectPoly(0, 0, 10, 10)},
+		{Vertices: rectPoly(10, 4, 14, 6), Area: pathfind.NavAreaDoor, Flags: pathfind.NavFlagWalk | pathfind.NavFlagDoor},
+		{Vertices: rectPoly(14, 0, 24, 10)},
+	})
+	agent := pathfind.NewNavAgent(mesh, pt(9, 5), pathfind.NavAgentConfig{Radius: 0.5})
+
+	var segs []pathfind.NavBoundarySegment
+	segs = agent.CollectBoundarySegments(segs, 4)
+	if len(segs) == 0 {
+		t.Fatal("expected boundary segments near doorway")
+	}
+	// The doorway opening [4,6] on x=10 must NOT be covered by a wall segment.
+	for _, s := range segs {
+		if math.Abs(float64(s.A.X-10)) < 1e-3 && math.Abs(float64(s.B.X-10)) < 1e-3 {
+			lo := min(float64(s.A.Y), float64(s.B.Y))
+			hi := max(float64(s.A.Y), float64(s.B.Y))
+			if hi > 4.01 && lo < 5.99 {
+				t.Fatalf("doorway opening was falsely emitted as boundary wall: %v -> %v", s.A, s.B)
+			}
+		}
+	}
+
+	// Disabling the door polygon must turn x=10 across [4,6] into a solid wall.
+	mesh.AddPolygonFlags(1, pathfind.NavFlagDisabled)
+	segs = agent.CollectBoundarySegments(segs, 4)
+	foundClosedDoor := false
+	for _, s := range segs {
+		if math.Abs(float64(s.A.X-10)) < 1e-3 && math.Abs(float64(s.B.X-10)) < 1e-3 {
+			lo := min(float64(s.A.Y), float64(s.B.Y))
+			hi := max(float64(s.A.Y), float64(s.B.Y))
+			if lo <= 0.01 && hi >= 9.99 {
+				foundClosedDoor = true
+			}
+		}
+	}
+	if !foundClosedDoor {
+		t.Fatalf("disabled doorway was not emitted as a solid boundary wall: %v", segs)
+	}
+
+	// Steady-state CollectBoundarySegments must allocate zero times.
+	allocs := testing.AllocsPerRun(50, func() {
+		segs = agent.CollectBoundarySegments(segs, 4)
+	})
+	if allocs != 0 {
+		t.Fatalf("CollectBoundarySegments allocated %.1f times/op, want 0", allocs)
+	}
+}
+
+func TestNavAgentMoveOnSurfaceAndGroupStepWithVelocities(t *testing.T) {
+	mesh := pathfind.BuildNavMesh([][]core.Point{
+		rectPoly(0, 0, 10, 10),
+		rectPoly(10, 0, 20, 10),
+	})
+	a := pathfind.NewNavAgent(mesh, pt(9.5, 5), pathfind.NavAgentConfig{MaxSpeed: 10, Radius: 0.5})
+	a.SetTarget(pt(18, 5))
+
+	// Move across shared edge into polygon 1.
+	p := a.MoveOnSurface(pt(11, 5))
+	if math.Abs(float64(p.X-11)) > 1e-3 || math.Abs(float64(p.Y-5)) > 1e-3 {
+		t.Fatalf("MoveOnSurface across portal = %v, want (11,5)", p)
+	}
+	// Pushing outside the mesh must clamp strictly onto the boundary.
+	clamped := a.MoveOnSurface(pt(11, -5))
+	if mesh.FindPolygon(clamped) < 0 || math.Abs(float64(clamped.Y)) > 1e-3 {
+		t.Fatalf("MoveOnSurface out-of-mesh did not clamp to wall: %v", clamped)
+	}
+	// Non-finite target leaves position unchanged.
+	before := a.Pos()
+	a.MoveOnSurface(pt(float32(math.NaN()), float32(math.Inf(1))))
+	if a.Pos() != before {
+		t.Fatalf("non-finite MoveOnSurface moved agent from %v to %v", before, a.Pos())
+	}
+
+	// Group.StepWithVelocities keeps the replan budget.
+	const maxBudget = 2
+	group := pathfind.NewNavAgentGroup(pathfind.NavAgentGroupConfig{MaxReplansPerStep: maxBudget})
+	agents := make([]*pathfind.NavAgent, 8)
+	for i := range agents {
+		agents[i] = group.Add(mesh, pt(2, float32(1+i)), pathfind.NavAgentConfig{MaxSpeed: 10, MaxAcceleration: 50})
+		agents[i].SetTarget(pt(18, float32(1+i)))
+	}
+	vels := make([]core.Point, len(agents))
+	for step := range 4 {
+		for i, ag := range agents {
+			vels[i] = ag.DesiredVelocity()
+		}
+		group.StepWithVelocities(vels, time.Second/60)
+		if got := group.LastStepReplans(); got != maxBudget {
+			t.Fatalf("step %d: LastStepReplans = %d, want %d", step, got, maxBudget)
+		}
+	}
+	if group.Steps() != 4 {
+		t.Fatalf("Steps = %d, want 4", group.Steps())
+	}
+}

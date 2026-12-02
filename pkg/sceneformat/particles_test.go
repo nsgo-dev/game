@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
@@ -108,6 +109,133 @@ frameNames:
 	}
 	if torch.Emitter.X != 140 || torch.Emitter.Y != 75 {
 		t.Fatalf("emitter pos after Sync = (%v, %v), want (140, 75)", torch.Emitter.X, torch.Emitter.Y)
+	}
+}
+
+func TestParticlesEffectObjectBuildParamsUpdateAndSync(t *testing.T) {
+	effectYAML := `version: 1
+emitters:
+  - config:
+      space: world
+      rate: {param: rate}
+      lifetimeMin: 500ms
+      lifetimeMax: 500ms
+      speedMin: 20
+      speedMax: 20
+    duration: 500ms
+params:
+  rate:
+    type: float
+    float: 30
+`
+	fsys := fstest.MapFS{
+		"fx/explosion.effect.yaml": &fstest.MapFile{Data: []byte(effectYAML)},
+	}
+	doc := &sceneformat.SceneDoc{
+		Version:       sceneformat.CurrentVersion,
+		Name:          "Effect Room",
+		VirtualWidth:  320,
+		VirtualHeight: 180,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "fx",
+			Objects: []sceneformat.ObjectDoc{{
+				ID: "blast",
+				X:  100,
+				Y:  50,
+				Z:  5,
+				Particles: &sceneformat.ParticlesRef{
+					Effect: "fx/explosion.effect.yaml",
+					Params: map[string]any{"rate": 90},
+				},
+			}, {
+				ID: "second",
+				X:  200,
+				Y:  50,
+				Particles: &sceneformat.ParticlesRef{
+					Effect: "fx/explosion.effect.yaml",
+					Params: map[string]any{"rate": 30},
+				},
+			}},
+		}},
+	}
+	encoded, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	parsed, err := sceneformat.Parse(encoded)
+	if err != nil {
+		t.Fatalf("Parse: %v\n%s", err, encoded)
+	}
+	again, err := sceneformat.Encode(parsed)
+	if err != nil || string(again) != string(encoded) {
+		t.Fatalf("round-trip changed bytes (%v):\n%s\n---\n%s", err, encoded, again)
+	}
+	built, err := sceneformat.Build(parsed, sceneformat.FSAssets{FS: fsys})
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	blast := built.Object("blast")
+	if blast == nil || blast.Effect == nil {
+		t.Fatalf("built blast object has nil Effect: %+v", blast)
+	}
+	em := blast.Effect.Emitters()[0]
+	if em.Rate != 90 {
+		t.Fatalf("emitter rate = %v, want the scene param 90", em.Rate)
+	}
+	if second := built.Object("second"); second == nil || second.Effect == nil || second.Effect.Emitters()[0].Rate != 30 {
+		t.Fatalf("second object's effect params leaked: %+v", second)
+	}
+	if em.X != 100 || em.Y != 50 {
+		t.Fatalf("effect emitter at (%v, %v), want (100, 50)", em.X, em.Y)
+	}
+	built.Update(100 * time.Millisecond)
+	if blast.Effect.TotalCount() == 0 {
+		t.Fatal("BuiltScene.Update did not emit effect particles")
+	}
+	built.SetParticleQuality(quality.Low)
+	blast.Doc.X = 140
+	blast.Doc.Y = 75
+	if !blast.Sync() {
+		t.Fatal("Sync returned false")
+	}
+	if em.X != 140 || em.Y != 75 {
+		t.Fatalf("effect emitter after Sync = (%v, %v), want (140, 75)", em.X, em.Y)
+	}
+}
+
+func TestParticlesEffectValidationAndParams(t *testing.T) {
+	// Both file and effect are refused.
+	both := objectScene("2", "particles: {file: fx/fire.particles.yaml, effect: fx/explosion.effect.yaml}")
+	if _, err := sceneformat.Parse([]byte(both)); err == nil || !strings.Contains(err.Error(), "exactly one of file and effect") {
+		t.Fatalf("Parse with file and effect = %v", err)
+	}
+	// Params without effect are refused.
+	params := objectScene("2", "particles: {file: fx/fire.particles.yaml, params: {rate: 2}}")
+	if _, err := sceneformat.Parse([]byte(params)); err == nil || !strings.Contains(err.Error(), "params need effect") {
+		t.Fatalf("Parse with params and file = %v", err)
+	}
+	// An escaping effect path is refused.
+	badPath := objectScene("2", "particles: {effect: ../explosion.effect.yaml}")
+	if _, err := sceneformat.Parse([]byte(badPath)); err == nil || !strings.Contains(err.Error(), "particles effect") {
+		t.Fatalf("Parse bad effect path = %v", err)
+	}
+	// An unknown param and a wrong type are refused by Build with the effect's error.
+	fsys := fstest.MapFS{
+		"fx/explosion.effect.yaml": &fstest.MapFile{Data: []byte("version: 1\nemitters:\n  - config:\n      rate: 10\nparams:\n  rate: {type: float, float: 10}\n")},
+	}
+	doc, err := sceneformat.Parse([]byte(objectScene("2", "particles: {effect: fx/explosion.effect.yaml, params: {missing: 3}}")))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := sceneformat.Build(doc, sceneformat.FSAssets{FS: fsys}); err == nil || !strings.Contains(err.Error(), "unknown param") {
+		t.Fatalf("Build with unknown param = %v", err)
+	}
+	doc2, err := sceneformat.Parse([]byte(objectScene("2", "particles: {effect: fx/explosion.effect.yaml, params: {rate: nope}}")))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := sceneformat.Build(doc2, sceneformat.FSAssets{FS: fsys}); err == nil || !strings.Contains(err.Error(), "needs a number") {
+		t.Fatalf("Build with a string rate = %v", err)
 	}
 }
 

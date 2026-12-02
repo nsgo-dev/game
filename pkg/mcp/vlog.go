@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -5,23 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/automation"
 )
-
-// ToolVLogRead reads recorded gameplay visual-log entries and shapes by entity and fixed-step range.
-const ToolVLogRead = "game_vlog_read"
-
-// VLogReadResult is the JSON result returned by game_vlog_read.
-type VLogReadResult struct {
-	Configured bool                  `json:"configured"`
-	Entity     string                `json:"entity,omitempty"`
-	Category   string                `json:"category,omitempty"`
-	From       uint64                `json:"from"`
-	To         uint64                `json:"to,omitempty"`
-	Entries    []gamedebug.VLogEntry `json:"entries,omitempty"`
-	Shapes     []gamedebug.VLogShape `json:"shapes,omitempty"`
-}
 
 var schemaVLogRead = json.RawMessage(`{
   "type": "object",

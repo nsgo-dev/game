@@ -1,0 +1,35 @@
+version: 1
+emitters:
+  - config:
+      space: world
+      shape:
+        kind: circle
+        radius: {param: radius}
+      rate: {param: rate, scale: 0.5}
+      maxParticles: {param: cap}
+      speedMin: {param: speed}
+      speedMax: {param: speed}
+      colorCurve:
+        - t: 0
+          color: {param: tint}
+    offsetX: {param: origin, scale: 2}
+    duration: 1s
+params:
+  cap:
+    type: int
+    int: 8
+  origin:
+    type: float
+    float: 2
+  radius:
+    type: float
+    float: 3
+  rate:
+    type: float
+    float: 20
+  speed:
+    type: float
+    float: 4
+  tint:
+    type: color
+    color: "#ff0000ff"

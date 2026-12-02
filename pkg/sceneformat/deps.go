@@ -312,6 +312,15 @@ func collectObjectDeps(
 	if o.Sound != nil && o.Sound.Sound != "" {
 		add(DependencySound, o.Sound.Sound)
 	}
+	if raw, has := o.Components[SoundComponentName]; has {
+		spec, err := resolveSoundComponent(o.ID, raw)
+		if err != nil {
+			return err
+		}
+		if spec.Sound != "" {
+			add(DependencySound, spec.Sound)
+		}
+	}
 	if o.Decal != nil {
 		if o.Decal.Texture != "" {
 			add(DependencyImage, o.Decal.Texture)
@@ -336,6 +345,24 @@ func collectObjectDeps(
 		}
 		if spec.atlas != "" {
 			add(DependencyAtlas, spec.atlas)
+		}
+	}
+	if raw, has := o.Components[Line2DComponentName]; has {
+		res, err := resolveMesh2DComponent(o.ID, Line2DComponentName, raw)
+		if err != nil {
+			return err
+		}
+		if tex := res["texture"].(string); tex != "" {
+			add(DependencyImage, tex)
+		}
+	}
+	if raw, has := o.Components[Polygon2DComponentName]; has {
+		res, err := resolveMesh2DComponent(o.ID, Polygon2DComponentName, raw)
+		if err != nil {
+			return err
+		}
+		if tex := res["texture"].(string); tex != "" {
+			add(DependencyImage, tex)
 		}
 	}
 	return nil

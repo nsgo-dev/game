@@ -16,4 +16,4 @@ Implicitly applying LOD to every system was rejected because replication and bro
 
 ## Consequences
 
-Games opt systems into distance LOD incrementally and keep fixed-step replay behavior. `LOD` is not yet registered as a snapshot codec, and the `LODSystem`, per-level caps, query exclusion filters and time slicing remain follow-up work in #1727.
+Games opt systems into distance LOD incrementally and keep fixed-step replay behavior. The `LODSystem`, per-level caps, query exclusion filters and time slicing landed in [Entity LOD scheduling, caps and time slices](./2026-12-02-entities-lod-scheduling.md), and `LOD` can be registered as a snapshot codec there, so its cadence state survives a reload.

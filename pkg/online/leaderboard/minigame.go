@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -40,7 +41,9 @@ type MiniGameHost interface {
 }
 
 type serviceConfig struct {
-	miniHost MiniGameHost
+	miniHost    MiniGameHost
+	steamClient *steamworks.Client
+	ngConfig    *NewgroundsConfig
 }
 
 // Option configures a Service created by New.
@@ -50,6 +53,13 @@ type Option func(*serviceConfig)
 func WithMiniGameHost(host MiniGameHost) Option {
 	return func(cfg *serviceConfig) {
 		cfg.miniHost = host
+	}
+}
+
+// WithSteamClient pins Service to client when running under ProviderSteam instead of looking up steamworks.Current(). When nil (the default), Service uses steamworks.Current() when a shared Steamworks client is open.
+func WithSteamClient(client *steamworks.Client) Option {
+	return func(cfg *serviceConfig) {
+		cfg.steamClient = client
 	}
 }
 

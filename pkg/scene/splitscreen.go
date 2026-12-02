@@ -15,6 +15,9 @@ type SplitViewport struct {
 	Camera *tilemap.Camera
 	// Region is the viewport rectangle in parent view coordinates.
 	Region core.Bounds
+	// CullMask restricts which scene layers draw and hit-test in this viewport.
+	// A layer is included when CullMask is 0, Layer.VisibilityLayers is 0, or (Layer.VisibilityLayers & CullMask) != 0.
+	CullMask uint32
 	// DrawHUD optionally draws per-viewport HUD elements in viewport-local coordinates
 	// (0..Region.Size.Width, 0..Region.Size.Height) after the scene draws.
 	DrawHUD func(d *core.Drawing, size core.Size)
@@ -136,10 +139,13 @@ func (ss *SplitScreen) Draw(d *core.Drawing, s *Scene) {
 		return
 	}
 	var savedCam *tilemap.Camera
+	var savedMask uint32
 	if s != nil {
 		savedCam = s.Camera
+		savedMask = s.CullMask
 		defer func() {
 			s.Camera = savedCam
+			s.CullMask = savedMask
 		}()
 	}
 
@@ -164,6 +170,7 @@ func (ss *SplitScreen) Draw(d *core.Drawing, s *Scene) {
 		}
 		if s != nil {
 			s.Camera = v.Camera
+			s.CullMask = v.CullMask
 			s.Draw(d)
 		}
 		if v.DrawHUD != nil {
@@ -325,14 +332,17 @@ func (ss *SplitScreen) HitTest(s *Scene, p core.Point) (viewportIndex int, hit *
 	}
 
 	savedCam := s.Camera
+	savedMask := s.CullMask
 	defer func() {
 		s.Camera = savedCam
+		s.CullMask = savedMask
 	}()
 	if v.Camera != nil {
 		v.Camera.Width = float32(v.Region.Size.Width)
 		v.Camera.Height = float32(v.Region.Size.Height)
 	}
 	s.Camera = v.Camera
+	s.CullMask = v.CullMask
 
 	hit, ok = s.HitTest(localP)
 	if !ok {
@@ -358,14 +368,17 @@ func (ss *SplitScreen) HitTestAll(s *Scene, p core.Point) (viewportIndex int, hi
 	}
 
 	savedCam := s.Camera
+	savedMask := s.CullMask
 	defer func() {
 		s.Camera = savedCam
+		s.CullMask = savedMask
 	}()
 	if v.Camera != nil {
 		v.Camera.Width = float32(v.Region.Size.Width)
 		v.Camera.Height = float32(v.Region.Size.Height)
 	}
 	s.Camera = v.Camera
+	s.CullMask = v.CullMask
 
 	hits = s.HitTestAll(localP)
 	for i := range hits {

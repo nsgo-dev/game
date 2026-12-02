@@ -61,8 +61,8 @@ mobile:
     - hd_cutscenes/
 ```
 
-- **Move optional chapters, expansions or large packs to DLC** instead of shipping every level in the initial download. Build deterministic signed ZIP packs with `go tool game dlc build`, verify hashes and Ed25519 signatures before uploading with `go tool game dlc verify`, and fetch them on demand with `assets.NewDLCManager` (`FetchGroup`); see [Downloadable packs (DLC)](assets.md#downloadable-packs-dlc).
-- **Stream individual remote assets** with `assets.WithRemote` and a content-addressed manifest backed by `DirRemoteCache` (with LRU quota enforcement) or `MemoryRemoteCache` on the web; see [Remote assets](assets.md#remote-assets).
+- **Move optional chapters, expansions or large packs to DLC** instead of shipping every level in the initial download. Build deterministic signed ZIP packs with `go tool game dlc build`, verify hashes and Ed25519 signatures before uploading with `go tool game dlc verify`, and fetch them on demand with `remote.NewDLCManager` (`FetchGroup`) from `pkg/assets/remote`; see [Downloadable packs (DLC)](assets.md#downloadable-packs-dlc).
+- **Stream individual remote assets** with `remote.With` from `pkg/assets/remote` and a content-addressed manifest backed by `remote.DirCache` (with LRU quota enforcement) or `remote.MemoryCache` on the web; see [Remote assets](assets.md#remote-assets).
 
 ## Web delivery: compression, `web.offline` and the download bar
 

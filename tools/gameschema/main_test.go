@@ -847,6 +847,19 @@ func TestCutsceneSchemasShapeAndValidation(t *testing.T) {
 	if err := s2.ValidateYAML(v2Data); err != nil {
 		t.Fatalf("v2 schema refused floor1_intro.cutscene.yaml: %v", err)
 	}
+	v23DData, err := os.ReadFile(filepath.Join(root, "pkg", "cutscene", "testdata", "keep_intro_3d.cutscene.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(v23DData, []byte(cutscene.SchemaCommentV2+"\n")) {
+		t.Fatalf("keep_intro_3d.cutscene.yaml does not start with %q", cutscene.SchemaCommentV2)
+	}
+	if err := s2.ValidateYAML(v23DData); err != nil {
+		t.Fatalf("v2 schema refused keep_intro_3d.cutscene.yaml: %v", err)
+	}
+	if err := s1.ValidateYAML([]byte("version: 1\nsource: asset:a.mp4\nblendOut: 500ms\n")); err == nil {
+		t.Fatal("v1 cutscene schema accepted blendOut")
+	}
 	for _, bad := range []string{
 		"version: 2\nkind: audio\nlength: 5s\n",
 		"version: 2\nkind: timeline\nlength: 5s\nunknownKey: true\n",
@@ -923,7 +936,7 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if s.Schema != jsonschema.Draft07 || s.ID != gameui.ScreenSchemaURL {
 		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
 	}
-	if version := s.Property("version"); version == nil || version.Const != int64(gameui.ScreenFormatVersion) {
+	if version := s.Property("version"); version == nil || version.Const != int64(gameui.ScreenMinVersion) {
 		t.Fatalf("version property = %+v", version)
 	}
 	if b, ok := s.AdditionalProperties.Boolean(); !ok || b {
@@ -960,16 +973,66 @@ func TestScreenSchemaShapeAndValidation(t *testing.T) {
 	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    spriteFrame: panel.png\n    scale: nine_slice\n    width: 320\n    height: 200\n")); err != nil {
 		t.Fatalf("screen schema refused valid image node: %v", err)
 	}
+	if err := s.ValidateYAML([]byte("version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: hp\n    type: progress_bar\n    min: 0\n    max: 100\n    value: 80\n    background: '#2a1416'\n    fillColor: '#e04040'\n  - id: music\n    type: slider\n    textKey: options.music\n    min: 0\n    max: 1\n    step: 0.1\n    value: 0.5\n    focusOrder: 1\n  - id: subtitles\n    type: toggle\n    style: switch\n    checked: true\n    group: captions\n    textKey: options.subtitles\n    focusOrder: 2\n")); err != nil {
+		t.Fatalf("screen schema refused valid value nodes: %v", err)
+	}
 	badDocs := []string{
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nunknownKey: true\n",
 		"version: 1\ndesignWidth: 0\ndesignHeight: 360\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: unknown\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: container\n    deviceClasses: [watch]\n",
 		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: panel\n    type: image\n    sprite: art/ui/ui.atlas.json\n    scale: stretch\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/big_button.screen.yaml\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: sub\n    type: toggle\n    style: radio\n",
+		"version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    type: slider\n    step: -0.1\n",
 	}
 	for _, bad := range badDocs {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
-			t.Fatalf("screen schema accepted invalid YAML:\n%s", bad)
+			t.Fatalf("screen v1 schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+
+	s2 := schemaAt(t, gameui.ScreenSchemaURLV2)
+	if s2.Schema != jsonschema.Draft07 || s2.ID != gameui.ScreenSchemaURLV2 {
+		t.Fatalf("v2 $schema %q, $id %q", s2.Schema, s2.ID)
+	}
+	if version := s2.Property("version"); version == nil || version.Const != int64(gameui.ScreenFormatVersion) {
+		t.Fatalf("v2 version property = %+v", version)
+	}
+	for _, defName := range []string{"ScreenNodeDoc", "ScreenNodeOverride", "ScreenOffsetDoc", "ScreenPaddingDoc"} {
+		def := s2.Definitions[defName]
+		if def == nil || def.Description == "" {
+			t.Fatalf("v2 definition %s = %+v, want one with a description", defName, def)
+		}
+		if b, ok := def.AdditionalProperties.Boolean(); !ok || b {
+			t.Fatalf("v2 definition %s accepts unknown keys", defName)
+		}
+		for _, p := range def.Properties {
+			if p.Schema.Description == "" {
+				t.Errorf("v2 %s.%s has no description", defName, p.Name)
+			}
+		}
+	}
+	fragData, err := os.ReadFile(filepath.Join(root, "pkg", "gameui", "testdata", "menu_fragment.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.ValidateYAML(fragData); err != nil {
+		t.Fatalf("screen v2 schema refused menu_fragment.screen.yaml: %v", err)
+	}
+	if err := s2.ValidateYAML([]byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    screen: screens/parts/slider.screen.yaml\n    overrides:\n      ctrl:\n        min: 0\n        max: 10\n        step: 1\n        value: 5\n  - id: mode\n    screen: screens/parts/toggle.screen.yaml\n    overrides:\n      tog:\n        style: switch\n        checked: true\n        group: mode\n")); err != nil {
+		t.Fatalf("screen v2 schema refused valid value-node overrides: %v", err)
+	}
+	badV2Docs := []string{
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        type: button\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        children: []\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/btn.screen.yaml\n    overrides:\n      label:\n        deviceClasses: [watch]\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: mode\n    screen: screens/parts/toggle.screen.yaml\n    overrides:\n      tog:\n        style: radio\n",
+		"version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: vol\n    screen: screens/parts/slider.screen.yaml\n    overrides:\n      ctrl:\n        step: -1\n",
+	}
+	for _, bad := range badV2Docs {
+		if err := s2.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("screen v2 schema accepted invalid YAML:\n%s", bad)
 		}
 	}
 }

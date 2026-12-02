@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"testing/fstest"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -295,4 +296,114 @@ func ExampleComponentRegistry_JSONSchema() {
 	// Output:
 	// <nil>
 	// true
+}
+
+// A level scene's built-in timer spawns an enemy scene file into the running BuiltScene at runtime via Instantiate, wires its internal connections and ECS components, and frees it with Free when it dies.
+func ExampleBuiltScene_Instantiate() {
+	type HP struct{ Value int }
+
+	world := entities.NewWorld()
+	reg := sceneformat.NewComponentRegistry()
+	_ = sceneformat.RegisterTimerComponent(reg)
+
+	var built *sceneformat.BuiltScene
+	var sig *sceneformat.Signals
+	var enemyDoc *sceneformat.SceneDoc
+	var spawnedIDs []string
+
+	reg.MustRegister(sceneformat.ComponentType{
+		Name: "spawner",
+		Handlers: []sceneformat.Handler{{
+			Name: "spawn",
+			Func: func(c sceneformat.Call) {
+				inst, err := built.Instantiate(enemyDoc, nil, sceneformat.InstanceOptions{
+					Layer:      "actors",
+					X:          float32(len(spawnedIDs)+1) * 32,
+					Y:          64,
+					Source:     "prefabs/goblin.scene.yaml",
+					World:      world,
+					Signals:    sig,
+					Components: reg,
+				})
+				if err != nil {
+					fmt.Println("spawn error:", err)
+					return
+				}
+				spawnedIDs = append(spawnedIDs, inst.Prefix)
+				fmt.Println("spawned", inst.Prefix)
+			},
+		}},
+	})
+	reg.MustRegister(sceneformat.ComponentType{
+		Name:   "enemy",
+		Fields: []sceneformat.Field{{Name: "hp", Kind: sceneformat.FieldInt, Default: 2}},
+		Events: []sceneformat.Event{{Name: "hit"}, {Name: "died"}},
+		Handlers: []sceneformat.Handler{{
+			Name: "hurt",
+			Func: func(c sceneformat.Call) {
+				hp, ok := entities.Get[HP](world, c.TargetEntity)
+				if !ok {
+					return
+				}
+				hp.Value--
+				entities.Set(world, c.TargetEntity, hp)
+				if hp.Value <= 0 {
+					_ = c.Signals.Emit(c.Target.ID, "enemy.died", nil)
+				}
+			},
+		}},
+		Spawn: func(w *entities.World, e entities.Entity, fields map[string]any) error {
+			entities.Set(w, e, HP{Value: fields["hp"].(int)})
+			return nil
+		},
+	})
+
+	levelDoc, _ := sceneformat.ParseWith([]byte(`version: 1
+layers:
+  - name: actors
+    objects:
+      - id: wave_spawner
+        components:
+          timer: {seconds: 1, autostart: true}
+          spawner: {}
+      - {id: dummy, components: {enemy: {hp: 1}}}
+connections:
+  - {from: wave_spawner, event: timer.timeout, to: wave_spawner, handler: spawner.spawn}
+`), sceneformat.ParseOptions{Components: reg})
+
+	enemyDoc, _ = sceneformat.ParseWith([]byte(`version: 1
+layers:
+  - name: p
+    objects:
+      - id: body
+        components:
+          enemy: {hp: 2}
+connections:
+  - {from: body, event: enemy.hit, to: body, handler: enemy.hurt}
+`), sceneformat.ParseOptions{Components: reg})
+
+	built, _ = sceneformat.Build(levelDoc, nil)
+	_, sig, _ = sceneformat.SpawnConnected(built.Doc, world, reg, built)
+	built.Signals = sig
+
+	// Free each enemy root as soon as its body emits enemy.died.
+	stop, _ := sig.Listen("", "enemy.died", func(c sceneformat.Call) {
+		if body := built.Object(c.Source.ID); body != nil && body.Parent != nil {
+			rootID := body.Parent.ID
+			built.Free(rootID)
+			fmt.Println("freed", rootID)
+		}
+	}, sceneformat.ListenOptions{})
+	defer stop()
+
+	// Step the timer once to spawn goblin#1, hit it twice so it dies and frees itself.
+	_ = sig.Update(time.Second)
+	_ = sig.Flush()
+	_ = sig.Emit("goblin#1/body", "enemy.hit", nil)
+	_ = sig.Emit("goblin#1/body", "enemy.hit", nil)
+	fmt.Println("alive:", built.Object("goblin#1") != nil)
+	// Output:
+	// spawned goblin#1
+	// freed goblin#1
+	// alive: false
 }

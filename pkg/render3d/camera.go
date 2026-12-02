@@ -82,6 +82,7 @@ type CameraBuffer struct {
 	layout  *gpu.BindGroupLayout
 	group   *gpu.BindGroup
 	scratch [CameraUniformSize]byte
+	trackID uint64
 }
 
 // NewCameraBuffer creates a camera uniform buffer, its bind group layout and its bind group on dev, owned by cx (nil for resources the caller closes itself, as in headless tests).
@@ -116,7 +117,13 @@ func NewCameraBuffer(cx *core.Scope, dev *gpu.Device) (*CameraBuffer, error) {
 		_ = buf.Close()
 		return nil, err
 	}
-	return &CameraBuffer{dev: dev, buf: buf, layout: layout, group: group}, nil
+	trackID := trackGPUResource(cx, GPUResource{
+		Label: "render3d.camera",
+		Kind:  GPUResourceBuffer,
+		Bytes: CameraUniformSize,
+		Owner: "camera",
+	})
+	return &CameraBuffer{dev: dev, buf: buf, layout: layout, group: group, trackID: trackID}, nil
 }
 
 // Write uploads u to the buffer; draws recorded after it read the new values. It encodes into storage the CameraBuffer owns, so the only copy made is the one gpu.Device.WriteBuffer takes of the bytes it queues.
@@ -140,6 +147,11 @@ func (b *CameraBuffer) BindGroup() *gpu.BindGroup { return b.group }
 
 // Close releases the bind group, layout and buffer now rather than with the owning scope. It returns the first error and is safe to call more than once.
 func (b *CameraBuffer) Close() error {
+	if b == nil {
+		return nil
+	}
+	untrackGPUResource(b.trackID)
+	b.trackID = 0
 	var first error
 	for _, c := range []interface{ Close() error }{b.group, b.layout, b.buf} {
 		if err := c.Close(); err != nil && first == nil {

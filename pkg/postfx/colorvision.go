@@ -174,33 +174,7 @@ func Effect(pos vec2) vec4 {
 }
 `
 
-// ColorVisionEffect returns a frame effect that either simulates a color-vision
-// deficiency (correct == false, using the same linear-RGB dichromacy matrices as
-// a11y.Simulate) or applies daltonization correction (correct == true, shifting lost
-// contrast into channels the viewer can distinguish). For ColorVisionHighContrast,
-// correct == true boosts sRGB contrast around mid-gray by up to 50%, while
-// simulation passes the frame through unchanged (matching a11y.Simulate).
-//
-// severity is clamped to [0, 1] (NaN acts as 0). When mode is ColorVisionNone,
-// severity <= 0, or mode is ColorVisionHighContrast with correct == false, the
-// returned effect passes its input through unchanged. Colors stay premultiplied and
-// each pixel's alpha is preserved. The effect carries a CPU Reference so a chain of
-// it draws reference pictures headless.
-func ColorVisionEffect(mode ColorVisionMode, severity float64, correct bool) Effect {
-	s := saturate(severity)
-	if s <= 0 || mode == ColorVisionNone || (mode == ColorVisionHighContrast && !correct) {
-		return Effect{
-			Name:   "color-vision",
-			Source: colorVisionPassThroughSource,
-			Reference: func(in Input, _ core.Uniforms, x, y float64) [4]float64 {
-				return in.At(x, y)
-			},
-		}
-	}
-
-	if mode == ColorVisionHighContrast {
-		scale := 1.0 + 0.5*s
-		src := fmt.Sprintf(`package main
+const colorVisionHighContrastSource = `package main
 
 func Effect(pos vec2) vec4 {
 	c := Input(pos)
@@ -211,26 +185,9 @@ func Effect(pos vec2) vec4 {
 	out := clamp((rgb-vec3(0.5))*%.9f+vec3(0.5), 0.0, 1.0)
 	return vec4(out*c.a, c.a)
 }
-`, scale)
-		return Effect{
-			Name:   "color-vision",
-			Source: src,
-			Reference: func(in Input, _ core.Uniforms, x, y float64) [4]float64 {
-				c := in.At(x, y)
-				if !(c[3] > 0) {
-					return c
-				}
-				a := c[3]
-				r := saturate((saturate(c[0]/a)-0.5)*scale + 0.5)
-				g := saturate((saturate(c[1]/a)-0.5)*scale + 0.5)
-				b := saturate((saturate(c[2]/a)-0.5)*scale + 0.5)
-				return [4]float64{r * a, g * a, b * a, a}
-			},
-		}
-	}
+`
 
-	m := ColorVisionMatrix(mode, s, correct)
-	src := fmt.Sprintf(`package main
+const colorVisionMatrixSource = `package main
 
 func srgbToLinear(u float) float {
 	if u <= 0.04045 {
@@ -265,7 +222,54 @@ func Effect(pos vec2) vec4 {
 	)
 	return vec4(out*c.a, c.a)
 }
-`,
+`
+
+// ColorVisionEffect returns a frame effect that either simulates a color-vision
+// deficiency (correct == false, using the same linear-RGB dichromacy matrices as
+// a11y.Simulate) or applies daltonization correction (correct == true, shifting lost
+// contrast into channels the viewer can distinguish). For ColorVisionHighContrast,
+// correct == true boosts sRGB contrast around mid-gray by up to 50%, while
+// simulation passes the frame through unchanged (matching a11y.Simulate).
+//
+// severity is clamped to [0, 1] (NaN acts as 0). When mode is ColorVisionNone,
+// severity <= 0, or mode is ColorVisionHighContrast with correct == false, the
+// returned effect passes its input through unchanged. Colors stay premultiplied and
+// each pixel's alpha is preserved. The effect carries a CPU Reference so a chain of
+// it draws reference pictures headless.
+func ColorVisionEffect(mode ColorVisionMode, severity float64, correct bool) Effect {
+	s := saturate(severity)
+	if s <= 0 || mode == ColorVisionNone || (mode == ColorVisionHighContrast && !correct) {
+		return Effect{
+			Name:   "color-vision",
+			Source: colorVisionPassThroughSource,
+			Reference: func(in Input, _ core.Uniforms, x, y float64) [4]float64 {
+				return in.At(x, y)
+			},
+		}
+	}
+
+	if mode == ColorVisionHighContrast {
+		scale := 1.0 + 0.5*s
+		src := fmt.Sprintf(colorVisionHighContrastSource, scale)
+		return Effect{
+			Name:   "color-vision",
+			Source: src,
+			Reference: func(in Input, _ core.Uniforms, x, y float64) [4]float64 {
+				c := in.At(x, y)
+				if !(c[3] > 0) {
+					return c
+				}
+				a := c[3]
+				r := saturate((saturate(c[0]/a)-0.5)*scale + 0.5)
+				g := saturate((saturate(c[1]/a)-0.5)*scale + 0.5)
+				b := saturate((saturate(c[2]/a)-0.5)*scale + 0.5)
+				return [4]float64{r * a, g * a, b * a, a}
+			},
+		}
+	}
+
+	m := ColorVisionMatrix(mode, s, correct)
+	src := fmt.Sprintf(colorVisionMatrixSource,
 		m[0][0], m[0][1], m[0][2],
 		m[1][0], m[1][1], m[1][2],
 		m[2][0], m[2][1], m[2][2],

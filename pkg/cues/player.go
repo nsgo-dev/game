@@ -158,6 +158,41 @@ func (p *Player) Forget(before uint64) {
 	}
 }
 
+// DispatchAll delivers each event in events in order.
+func (p *Player) DispatchAll(events []Event) {
+	if p == nil {
+		return
+	}
+	for _, e := range events {
+		p.Dispatch(e)
+	}
+}
+
+// IsActive reports whether the while-active cue tag is currently active on target.
+func (p *Player) IsActive(tag, target string) bool {
+	if p == nil {
+		return false
+	}
+	_, ok := p.active[activeKey{tag: tag, target: target}]
+	return ok
+}
+
+// Active returns the currently active while-active cues ordered by tag and then target.
+func (p *Player) Active() []Active {
+	if p == nil {
+		return nil
+	}
+	keys := p.sortedActive()
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]Active, len(keys))
+	for i, k := range keys {
+		out[i] = Active{Tag: k.tag, Target: k.target}
+	}
+	return out
+}
+
 // Reset stops every active cue, ordered by tag and then target, and clears the one-shot records.
 func (p *Player) Reset(step uint64) {
 	for _, k := range p.sortedActive() {

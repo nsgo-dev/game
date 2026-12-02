@@ -62,6 +62,9 @@ func dialWebSocket(rawURL string, o DialOptions, resume resumeState) (*WebSocket
 	if len(o.Token) > MaxTokenSize {
 		return nil, ErrTokenTooLarge
 	}
+	if err := o.Compression.Validate(); err != nil {
+		return nil, err
+	}
 	if !js.Global().Get("WebSocket").Truthy() {
 		return nil, errors.New("net: browser WebSocket API unavailable")
 	}
@@ -80,6 +83,11 @@ func (wt *WebSocketTransport) SetChannelConfig(cfg ChannelConfig) {
 	wt.mu.Lock()
 	defer wt.mu.Unlock()
 	wt.channels = cfg
+}
+
+// SetCompression validates cfg. In browsers the WebSocket stack negotiates and applies RFC 7692 permessage-deflate transparently when enabled on the server.
+func (wt *WebSocketTransport) SetCompression(cfg CompressionConfig) error {
+	return cfg.Validate()
 }
 
 // DialWebSocketResume is DialWebSocket for a page that stored a ResumeToken, for example in core.Storage across a reload: within the server's grace period it resumes the session, keeping the peer ID, and Resumed reports true once State is ConnOpen. Past it, or when the server replaced the token's secret, the handshake is a fresh join that Auth.Verify checks as usual. A malformed token returns ErrInvalidResumeToken without dialing.

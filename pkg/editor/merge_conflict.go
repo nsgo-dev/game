@@ -66,13 +66,15 @@ type MergeSideMeta struct {
 type MergeOption struct {
 	Choice MergeChoice `json:"choice"`
 	Title  string      `json:"title"`
-	// Source identifies whether the text came from a connected agent or the deterministic fallback rule.
-	Source  string                 `json:"source,omitempty"`
-	Meta    string                 `json:"meta"`
-	YAML    string                 `json:"yaml"`
-	Reason  string                 `json:"reason,omitempty"`
-	Deleted bool                   `json:"deleted,omitempty"`
-	Object  *sceneformat.ObjectDoc `json:"-"`
+	// Source identifies whether the text came from a connected agent ("agent") or the deterministic fallback rule ("rule").
+	Source string `json:"source,omitempty"`
+	// FallbackNote explains why the editor fell back to the deterministic rule when a connected agent failed or returned a malformed answer.
+	FallbackNote string                 `json:"fallbackNote,omitempty"`
+	Meta         string                 `json:"meta"`
+	YAML         string                 `json:"yaml"`
+	Reason       string                 `json:"reason,omitempty"`
+	Deleted      bool                   `json:"deleted,omitempty"`
+	Object       *sceneformat.ObjectDoc `json:"-"`
 	// fieldSide picks "ours" or "theirs" per conflict field path for non-object or field-level merges.
 	fieldSide map[string]MergeChoice
 }
@@ -331,11 +333,20 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 		}
 		var sug MergeSuggestion
 		source := "rule"
+		fallbackNote := ""
 		if e.MergeSuggester != nil {
+			itemCtx, cancel := context.WithTimeout(ctx, defaultAgentDraftTimeout)
 			var serr error
-			sug, serr = e.MergeSuggester(ctx, req)
+			sug, serr = e.MergeSuggester(itemCtx, req)
+			cancel()
 			if serr != nil {
 				sug = DefaultMergeSuggestion(req)
+				if !errors.Is(serr, ErrNoAgentConnected) {
+					fallbackNote = e.draftFallbackNote(serr)
+				}
+			} else if verr := validateMergeSuggestion(&items[i], &sug, res.Doc); verr != nil {
+				sug = DefaultMergeSuggestion(req)
+				fallbackNote = e.draftFallbackNote(verr)
 			} else {
 				source = "agent"
 			}
@@ -343,15 +354,16 @@ func (e *Editor) OpenMergeConflictSession(cfg MergeConflictSessionConfig) error 
 			sug = DefaultMergeSuggestion(req)
 		}
 		items[i].Agent = MergeOption{
-			Choice:    MergeChoiceAgent,
-			Title:     mergeSuggestionTitle(source),
-			Source:    source,
-			Meta:      sug.Meta,
-			YAML:      sug.YAML,
-			Reason:    sug.Reason,
-			Deleted:   sug.Deleted,
-			Object:    mergeCloneObjectDocPtr(sug.Object),
-			fieldSide: mapsCloneChoice(sug.FieldSide),
+			Choice:       MergeChoiceAgent,
+			Title:        mergeSuggestionTitle(source),
+			Source:       source,
+			FallbackNote: fallbackNote,
+			Meta:         sug.Meta,
+			YAML:         sug.YAML,
+			Reason:       sug.Reason,
+			Deleted:      sug.Deleted,
+			Object:       mergeCloneObjectDocPtr(sug.Object),
+			fieldSide:    mapsCloneChoice(sug.FieldSide),
 		}
 	}
 
@@ -393,6 +405,21 @@ func mergeSuggestionTitle(source string) string {
 		return "Agent's suggestion"
 	}
 	return "Suggested by rule"
+}
+
+func (s *MergeConflictSession) mergeSuggestionSources() (allAgent, anyAgent bool) {
+	if s == nil || len(s.Conflicts) == 0 {
+		return false, false
+	}
+	allAgent = true
+	for _, item := range s.Conflicts {
+		if item.Agent.Source == "agent" {
+			anyAgent = true
+		} else {
+			allAgent = false
+		}
+	}
+	return allAgent, anyAgent
 }
 
 // ResolvedCount returns how many conflict items in s currently have a valid resolution chosen.
@@ -1933,55 +1960,75 @@ func mergeCloneTilemapDoc(t *sceneformat.TilemapDoc) *sceneformat.TilemapDoc {
 	return &cp
 }
 
+func mergeCloneStringSlicePtr(p *[]string) *[]string {
+	if p == nil {
+		return nil
+	}
+	vl := make([]string, len(*p))
+	copy(vl, *p)
+	return &vl
+}
+
 func mergeCloneLayerOverride(lo sceneformat.LayerOverride) sceneformat.LayerOverride {
 	return sceneformat.LayerOverride{
-		Space:        lo.Space,
-		Order:        clonePtr(lo.Order),
-		Visible:      cloneBoolPtr(lo.Visible),
-		ParallaxX:    cloneFloat32Ptr(lo.ParallaxX),
-		ParallaxY:    cloneFloat32Ptr(lo.ParallaxY),
-		RepeatX:      cloneBoolPtr(lo.RepeatX),
-		RepeatY:      cloneBoolPtr(lo.RepeatY),
-		RepeatWidth:  cloneFloat32Ptr(lo.RepeatWidth),
-		RepeatHeight: cloneFloat32Ptr(lo.RepeatHeight),
-		Tilemap:      mergeCloneTilemapDoc(lo.Tilemap),
+		Space:            lo.Space,
+		Order:            clonePtr(lo.Order),
+		Visible:          cloneBoolPtr(lo.Visible),
+		Tint:             clonePtr(lo.Tint),
+		Opacity:          cloneFloat32Ptr(lo.Opacity),
+		ParallaxX:        cloneFloat32Ptr(lo.ParallaxX),
+		ParallaxY:        cloneFloat32Ptr(lo.ParallaxY),
+		AutoscrollX:      cloneFloat32Ptr(lo.AutoscrollX),
+		AutoscrollY:      cloneFloat32Ptr(lo.AutoscrollY),
+		Scale:            cloneFloat32Ptr(lo.Scale),
+		Rotation:         cloneFloat32Ptr(lo.Rotation),
+		VisibilityLayers: mergeCloneStringSlicePtr(lo.VisibilityLayers),
+		RepeatX:          cloneBoolPtr(lo.RepeatX),
+		RepeatY:          cloneBoolPtr(lo.RepeatY),
+		RepeatWidth:      cloneFloat32Ptr(lo.RepeatWidth),
+		RepeatHeight:     cloneFloat32Ptr(lo.RepeatHeight),
+		Tilemap:          mergeCloneTilemapDoc(lo.Tilemap),
 	}
 }
 
 func mergeCloneObjectOverride(oo sceneformat.ObjectOverride) sceneformat.ObjectOverride {
 	return sceneformat.ObjectOverride{
-		Name:       clonePtr(oo.Name),
-		Prefab:     clonePtr(oo.Prefab),
-		X:          cloneFloat32Ptr(oo.X),
-		Y:          cloneFloat32Ptr(oo.Y),
-		PosZ:       cloneFloat32Ptr(oo.PosZ),
-		OriginX:    cloneFloat32Ptr(oo.OriginX),
-		OriginY:    cloneFloat32Ptr(oo.OriginY),
-		Rotation:   cloneFloat32Ptr(oo.Rotation),
-		RotX:       cloneFloat32Ptr(oo.RotX),
-		RotY:       cloneFloat32Ptr(oo.RotY),
-		RotZ:       cloneFloat32Ptr(oo.RotZ),
-		ScaleX:     cloneFloat32Ptr(oo.ScaleX),
-		ScaleY:     cloneFloat32Ptr(oo.ScaleY),
-		ScaleZ:     cloneFloat32Ptr(oo.ScaleZ),
-		Depth:      cloneFloat32Ptr(oo.Depth),
-		Mesh:       clonePtr(oo.Mesh),
-		Model:      clonePtr(oo.Model),
-		ModelNode:  clonePtr(oo.ModelNode),
-		ModelMesh:  clonePtr(oo.ModelMesh),
-		GridMap:    clonePtr(oo.GridMap),
-		Occluder:   cloneOccluderDoc(oo.Occluder),
-		FlipX:      cloneBoolPtr(oo.FlipX),
-		FlipY:      cloneBoolPtr(oo.FlipY),
-		Alpha:      cloneFloat32Ptr(oo.Alpha),
-		Z:          clonePtr(oo.Z),
-		Sprite:     cloneSprite(oo.Sprite),
-		Material:   clonePtr(oo.Material),
-		Particles:  cloneParticlesRef(oo.Particles),
-		Light:      oo.Light.Clone(),
-		Camera:     oo.Camera.Clone(),
-		Components: cloneMap(oo.Components),
-		Properties: cloneMap(oo.Properties),
+		Name:             clonePtr(oo.Name),
+		Prefab:           clonePtr(oo.Prefab),
+		X:                cloneFloat32Ptr(oo.X),
+		Y:                cloneFloat32Ptr(oo.Y),
+		PosZ:             cloneFloat32Ptr(oo.PosZ),
+		OriginX:          cloneFloat32Ptr(oo.OriginX),
+		OriginY:          cloneFloat32Ptr(oo.OriginY),
+		Rotation:         cloneFloat32Ptr(oo.Rotation),
+		RotX:             cloneFloat32Ptr(oo.RotX),
+		RotY:             cloneFloat32Ptr(oo.RotY),
+		RotZ:             cloneFloat32Ptr(oo.RotZ),
+		ScaleX:           cloneFloat32Ptr(oo.ScaleX),
+		ScaleY:           cloneFloat32Ptr(oo.ScaleY),
+		ScaleZ:           cloneFloat32Ptr(oo.ScaleZ),
+		Depth:            cloneFloat32Ptr(oo.Depth),
+		Mesh:             clonePtr(oo.Mesh),
+		Model:            clonePtr(oo.Model),
+		ModelNode:        clonePtr(oo.ModelNode),
+		ModelMesh:        clonePtr(oo.ModelMesh),
+		GridMap:          clonePtr(oo.GridMap),
+		Occluder:         cloneOccluderDoc(oo.Occluder),
+		FlipX:            cloneBoolPtr(oo.FlipX),
+		FlipY:            cloneBoolPtr(oo.FlipY),
+		Alpha:            cloneFloat32Ptr(oo.Alpha),
+		Modulate:         clonePtr(oo.Modulate),
+		SelfModulate:     clonePtr(oo.SelfModulate),
+		Visible:          cloneBoolPtr(oo.Visible),
+		VisibilityLayers: mergeCloneStringSlicePtr(oo.VisibilityLayers),
+		Z:                clonePtr(oo.Z),
+		Sprite:           cloneSprite(oo.Sprite),
+		Material:         clonePtr(oo.Material),
+		Particles:        cloneParticlesRef(oo.Particles),
+		Light:            oo.Light.Clone(),
+		Camera:           oo.Camera.Clone(),
+		Components:       cloneMap(oo.Components),
+		Properties:       cloneMap(oo.Properties),
 	}
 }
 
@@ -2105,11 +2152,28 @@ func applyParticlesFieldFrom(dst **sceneformat.ParticlesRef, src *sceneformat.Pa
 		*dst = cloneParticlesRef(src)
 		return
 	}
-	switch sub {
-	case "file":
+	switch {
+	case sub == "file":
 		(*dst).File = src.File
-	case "atlas":
+	case sub == "effect":
+		(*dst).Effect = src.Effect
+	case sub == "atlas":
 		(*dst).Atlas = src.Atlas
+	case sub == "params":
+		(*dst).Params = cloneParticlesRef(src).Params
+	case strings.HasPrefix(sub, "params."):
+		key := strings.TrimPrefix(sub, "params.")
+		if v, ok := src.Params[key]; ok {
+			if (*dst).Params == nil {
+				(*dst).Params = make(map[string]any)
+			}
+			(*dst).Params[key] = cloneParticlesParamValue(v)
+		} else {
+			delete((*dst).Params, key)
+			if len((*dst).Params) == 0 {
+				(*dst).Params = nil
+			}
+		}
 	}
 }
 
@@ -2304,6 +2368,14 @@ func applyObjectOverrideFieldFrom(dst, src *sceneformat.ObjectOverride, field st
 		dst.FlipY = cloneBoolPtr(src.FlipY)
 	case "alpha":
 		dst.Alpha = cloneFloat32Ptr(src.Alpha)
+	case "modulate":
+		dst.Modulate = clonePtr(src.Modulate)
+	case "selfModulate":
+		dst.SelfModulate = clonePtr(src.SelfModulate)
+	case "visible":
+		dst.Visible = cloneBoolPtr(src.Visible)
+	case "visibilityLayers":
+		dst.VisibilityLayers = mergeCloneStringSlicePtr(src.VisibilityLayers)
 	case "z":
 		dst.Z = clonePtr(src.Z)
 	case "sprite":
@@ -2411,6 +2483,8 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				doc.BackgroundColor = src.BackgroundColor
 			case "ambientColor":
 				doc.AmbientColor = src.AmbientColor
+			case "modulate":
+				doc.Modulate = src.Modulate
 			case "navMesh":
 				doc.NavMesh = src.NavMesh
 			case "inherits":
@@ -2533,10 +2607,24 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				doc.Layers[foundIdx].Order = srcLayer.Order
 			case c.Field == "visible":
 				doc.Layers[foundIdx].Visible = cloneBoolPtr(srcLayer.Visible)
+			case c.Field == "tint":
+				doc.Layers[foundIdx].Tint = srcLayer.Tint
+			case c.Field == "opacity":
+				doc.Layers[foundIdx].Opacity = cloneFloat32Ptr(srcLayer.Opacity)
 			case c.Field == "parallaxX":
 				doc.Layers[foundIdx].ParallaxX = cloneFloat32Ptr(srcLayer.ParallaxX)
 			case c.Field == "parallaxY":
 				doc.Layers[foundIdx].ParallaxY = cloneFloat32Ptr(srcLayer.ParallaxY)
+			case c.Field == "autoscrollX":
+				doc.Layers[foundIdx].AutoscrollX = srcLayer.AutoscrollX
+			case c.Field == "autoscrollY":
+				doc.Layers[foundIdx].AutoscrollY = srcLayer.AutoscrollY
+			case c.Field == "scale":
+				doc.Layers[foundIdx].Scale = cloneFloat32Ptr(srcLayer.Scale)
+			case c.Field == "rotation":
+				doc.Layers[foundIdx].Rotation = srcLayer.Rotation
+			case c.Field == "visibilityLayers":
+				doc.Layers[foundIdx].VisibilityLayers = slices.Clone(srcLayer.VisibilityLayers)
 			case c.Field == "repeatX":
 				doc.Layers[foundIdx].RepeatX = srcLayer.RepeatX
 			case c.Field == "repeatY":
@@ -2607,10 +2695,24 @@ func applyNonObjectResolution(doc, mineDoc, theirsDoc *sceneformat.SceneDoc, ite
 				cur.Order = clonePtr(srcLO.Order)
 			case c.Field == "visible":
 				cur.Visible = cloneBoolPtr(srcLO.Visible)
+			case c.Field == "tint":
+				cur.Tint = clonePtr(srcLO.Tint)
+			case c.Field == "opacity":
+				cur.Opacity = cloneFloat32Ptr(srcLO.Opacity)
 			case c.Field == "parallaxX":
 				cur.ParallaxX = cloneFloat32Ptr(srcLO.ParallaxX)
 			case c.Field == "parallaxY":
 				cur.ParallaxY = cloneFloat32Ptr(srcLO.ParallaxY)
+			case c.Field == "autoscrollX":
+				cur.AutoscrollX = cloneFloat32Ptr(srcLO.AutoscrollX)
+			case c.Field == "autoscrollY":
+				cur.AutoscrollY = cloneFloat32Ptr(srcLO.AutoscrollY)
+			case c.Field == "scale":
+				cur.Scale = cloneFloat32Ptr(srcLO.Scale)
+			case c.Field == "rotation":
+				cur.Rotation = cloneFloat32Ptr(srcLO.Rotation)
+			case c.Field == "visibilityLayers":
+				cur.VisibilityLayers = mergeCloneStringSlicePtr(srcLO.VisibilityLayers)
 			case c.Field == "repeatX":
 				cur.RepeatX = cloneBoolPtr(srcLO.RepeatX)
 			case c.Field == "repeatY":
@@ -2842,9 +2944,18 @@ func parseCustomObjectYAML(item *MergeConflictItem, raw string, mergedDoc *scene
 	}
 
 	// Accept either a single YAML mapping (`id: door\nx: 580`) or a 1-element sequence (`- id: door\n  x: 580`).
+	// Reject multi-document YAML streams so trailing documents cannot be smuggled past validation.
+	rawDec := yaml.NewDecoder(strings.NewReader(raw))
 	var root yaml.Node
-	if err := yaml.Unmarshal([]byte(raw), &root); err != nil {
+	if err := rawDec.Decode(&root); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, true, nil
+		}
 		return nil, false, fmt.Errorf("invalid YAML: %w", err)
+	}
+	var extraDoc yaml.Node
+	if err := rawDec.Decode(&extraDoc); !errors.Is(err, io.EOF) {
+		return nil, false, errors.New("expected a single YAML document for the object")
 	}
 	if root.Kind == 0 || len(root.Content) == 0 {
 		return nil, true, nil
@@ -3127,6 +3238,14 @@ func applyConflictingFieldFrom(dst, src *sceneformat.ObjectDoc, field string) {
 		dst.Occluder = cloneOccluderDoc(src.Occluder)
 	case "alpha":
 		dst.Alpha = cloneFloat32Ptr(src.Alpha)
+	case "modulate":
+		dst.Modulate = src.Modulate
+	case "selfModulate":
+		dst.SelfModulate = src.SelfModulate
+	case "visible":
+		dst.Visible = cloneBoolPtr(src.Visible)
+	case "visibilityLayers":
+		dst.VisibilityLayers = slices.Clone(src.VisibilityLayers)
 	case "flipX":
 		dst.FlipX = src.FlipX
 	case "flipY":

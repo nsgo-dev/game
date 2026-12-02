@@ -38,6 +38,10 @@ assets:
   models:
     - in: models/ship.gltf
       out: gen/ship.glb
+  dataTables:
+    - in: data
+      out: build/client/data
+      side: client
   manifest:
     in: gen
     out: gen/manifest_gen.go
@@ -83,10 +87,12 @@ func TestPathRefs(t *testing.T) {
 		"30:18 assets font charsFile fonts/extra.txt dir=false output=false",
 		"32:11 assets model in models/ship.gltf dir=false output=false",
 		"33:12 assets model out gen/ship.glb dir=false output=true",
-		"35:9 assets manifest in gen dir=true output=true",
-		"36:10 assets manifest out gen/manifest_gen.go dir=false output=true",
-		"44:10 pack dir packs/dungeon-tiles dir=true output=false",
-		"51:10 pack dir packs/ui-kit dir=true output=false",
+		"35:11 assets dataTables in data dir=true output=false",
+		"36:12 assets dataTables out build/client/data dir=true output=true",
+		"39:9 assets manifest in gen dir=true output=true",
+		"40:10 assets manifest out gen/manifest_gen.go dir=false output=true",
+		"48:10 pack dir packs/dungeon-tiles dir=true output=false",
+		"55:10 pack dir packs/ui-kit dir=true output=false",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PathRefs:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

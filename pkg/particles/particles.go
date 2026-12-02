@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/nsgo-dev/game/internal/flashcolor"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -114,14 +115,21 @@ type Emitter struct {
 	Seed uint64
 	// Z sets the sprite Z order used when drawing this emitter's particles.
 	Z int
+	// Tint multiplies every drawn particle's sRGB and alpha channels (on top of ColorCurve and AlphaCurve), as sprite.Sprite.Tint does.
+	// The zero value and opaque white leave particles untinted; any other tint with alpha 0 draws nothing.
+	Tint core.Color
 	// Collision configures optional particle collision detection and response against a Collider.
 	Collision CollisionConfig
 	// Trail, when non-nil, automatically attaches a 2D ribbon trail to each emitted particle.
 	Trail *TrailConfig
 	// SubEmitters configures child bursts triggered on particle birth, death, or collision.
 	SubEmitters []SubEmitterRule
+	// OnParticleEvent, when non-nil, is called for every particle death and collision during Update, with the event's world position and velocity. It is not called for the emitter's child sub-emitters' own particles. Compiling event reporting into the game is opt-in: leave it nil to pay nothing.
+	OnParticleEvent func(ParticleEvent)
 	// Stats, when not nil, counts draw submissions and batch-break reasons for this emitter's particle batch (and any child sub-emitters without their own Stats). Draw adds to it and never resets it. Compiled to nothing under -tags release.
 	Stats *sprite.DrawCounter
+	// ReduceFlashes, when set, is asked during Update and Burst; while it reports true, strobe-like bursts (both scheduled Bursts and manual Burst calls) are rate-limited to at most MaxReducedBurstsPerSecond (3) per simulated second, particle opacity is capped at ReducedFlashAlpha (0.25), and saturated-red particle colors are desaturated. Pass an a11y.Assist's ReduceFlashes.
+	ReduceFlashes func() bool
 
 	particles  []Particle
 	sprites    []sprite.Sprite
@@ -131,6 +139,7 @@ type Emitter struct {
 	emitAcc    float64
 	elapsed    time.Duration
 	burstFired []int64
+	burstTimes []time.Duration
 
 	attachFn          func() (float32, float32)
 	attachTransformFn func() (float32, float32, float32)
@@ -148,6 +157,15 @@ type Emitter struct {
 // Update advances live particles by dt, removes expired ones, resolves collisions, updates trails and sub-emitters, and emits new particles at Rate.
 // Non-positive dt does nothing.
 func (e *Emitter) Update(dt time.Duration) {
+	e.update(dt, true)
+}
+
+// Advance advances live particles by dt as Update does but emits none: continuous emission and scheduled bursts stay off, while live particles age, collide, and expire, and death-triggered sub-emitter bursts still fire. A stopped effect ages its trailing particles with it.
+func (e *Emitter) Advance(dt time.Duration) {
+	e.update(dt, false)
+}
+
+func (e *Emitter) update(dt time.Duration, emit bool) {
 	if dt <= 0 {
 		return
 	}
@@ -170,7 +188,11 @@ func (e *Emitter) Update(dt time.Duration) {
 	// Advance existing child sub-emitters before triggering new bursts from this step's events.
 	for _, ch := range e.children {
 		if ch != nil {
-			ch.Update(dt)
+			if emit {
+				ch.Update(dt)
+			} else {
+				ch.Advance(dt)
+			}
 		}
 	}
 
@@ -194,8 +216,15 @@ func (e *Emitter) Update(dt time.Duration) {
 
 	collideActive := e.Collision.Enabled && e.Collision.Mode != CollideNone && e.Collision.Collider != nil
 	hasSubs := len(e.SubEmitters) > 0 && e.subDepth < maxSubEmitterDepth
+	hasEvents := e.OnParticleEvent != nil
 	hasTrails := e.Trail != nil || len(e.particleTrails) > 0
 	isLocal := e.Space == SpaceLocal
+
+	var eventBuf [16]ParticleEvent
+	var events []ParticleEvent
+	if hasEvents {
+		events = eventBuf[:0]
+	}
 
 	write := 0
 	for i := range e.particles {
@@ -215,10 +244,15 @@ func (e *Emitter) Update(dt time.Duration) {
 					e.releaseTrail(tr)
 				}
 			}
-			if hasSubs {
+			if hasEvents || hasSubs {
 				wx, wy := e.particleLocalToWorld(p, p.X, p.Y)
 				wvx, wvy := e.localVelToWorld(p.VX, p.VY)
-				e.triggerSubEmitters(TriggerOnDeath, wx, wy, wvx, wvy)
+				if hasEvents {
+					events = append(events, ParticleEvent{Kind: ParticleEventDeath, X: wx, Y: wy, VX: wvx, VY: wvy})
+				}
+				if hasSubs {
+					e.triggerSubEmitters(TriggerOnDeath, wx, wy, wvx, wvy)
+				}
 			}
 			continue
 		}
@@ -259,9 +293,14 @@ func (e *Emitter) Update(dt time.Duration) {
 			hit, hitX, hitY, nx, ny := e.Collision.Collider.ResolveParticle(wPrevX, wPrevY, wx, wy, e.Collision.Radius)
 			if hit {
 				var wvx, wvy float32
-				if hasSubs {
+				if hasEvents || hasSubs {
 					wvx, wvy = e.localVelToWorld(p.VX, p.VY)
-					e.triggerSubEmitters(TriggerOnCollision, hitX, hitY, wvx, wvy)
+					if hasEvents {
+						events = append(events, ParticleEvent{Kind: ParticleEventCollision, X: hitX, Y: hitY, VX: wvx, VY: wvy})
+					}
+					if hasSubs {
+						e.triggerSubEmitters(TriggerOnCollision, hitX, hitY, wvx, wvy)
+					}
 				}
 				switch e.Collision.Mode {
 				case CollideKill:
@@ -272,6 +311,9 @@ func (e *Emitter) Update(dt time.Duration) {
 						} else {
 							e.releaseTrail(tr)
 						}
+					}
+					if hasEvents {
+						events = append(events, ParticleEvent{Kind: ParticleEventDeath, X: hitX, Y: hitY, VX: wvx, VY: wvy})
 					}
 					if hasSubs {
 						e.triggerSubEmitters(TriggerOnDeath, hitX, hitY, wvx, wvy)
@@ -341,7 +383,7 @@ func (e *Emitter) Update(dt time.Duration) {
 		}
 	}
 
-	if e.Rate > 0 {
+	if emit && e.Rate > 0 {
 		e.emitAcc += float64(e.Rate) * dt.Seconds()
 		if e.emitAcc >= 1 {
 			n := int(e.emitAcc)
@@ -376,12 +418,20 @@ func (e *Emitter) Update(dt time.Duration) {
 	} else {
 		e.elapsed += dt
 	}
-	if len(e.Bursts) > 0 {
+	if emit && len(e.Bursts) > 0 {
 		e.fireScheduledBursts()
 	}
 
 	e.prevX, e.prevY = e.X, e.Y
 	e.hasPrevPos = true
+
+	for _, ev := range events {
+		fn := e.OnParticleEvent
+		if fn == nil {
+			break
+		}
+		fn(ev)
+	}
 }
 
 func (e *Emitter) fireScheduledBursts() {
@@ -430,22 +480,31 @@ func (e *Emitter) fireScheduledBursts() {
 		if room <= 0 {
 			continue
 		}
+		if e.ReduceFlashes != nil && e.ReduceFlashes() {
+			for range due {
+				if len(e.particles) >= maxP || !allowReducedBurst(&e.burstTimes, e.elapsed) {
+					break
+				}
+				e.burst(b.Count, 0, 0, false)
+			}
+			continue
+		}
 		var toSpawn int
 		if due >= int64(room) || int64(b.Count) >= int64(room) || due*int64(b.Count) >= int64(room) {
 			toSpawn = room
 		} else {
 			toSpawn = int(due) * b.Count
 		}
-		e.Burst(toSpawn)
+		e.burst(toSpawn, 0, 0, false)
 	}
 }
 
-// Burst immediately emits up to count particles without waiting for Update or requiring Rate > 0, stopping at MaxParticles.
+// Burst immediately emits up to count particles without waiting for Update or requiring Rate > 0, stopping at MaxParticles. When ReduceFlashes reports true, bursts are rate-limited to at most MaxReducedBurstsPerSecond per simulated second.
 func (e *Emitter) Burst(count int) {
-	e.burstWithInheritedVel(count, 0, 0)
+	e.burst(count, 0, 0, true)
 }
 
-func (e *Emitter) burstWithInheritedVel(count int, ivx, ivy float32) {
+func (e *Emitter) burst(count int, ivx, ivy float32, checkLimit bool) {
 	if count <= 0 {
 		return
 	}
@@ -454,6 +513,9 @@ func (e *Emitter) burstWithInheritedVel(count int, ivx, ivy float32) {
 		count = room
 	}
 	if count <= 0 {
+		return
+	}
+	if checkLimit && e.ReduceFlashes != nil && e.ReduceFlashes() && !allowReducedBurst(&e.burstTimes, e.elapsed) {
 		return
 	}
 	e.initRNG()
@@ -468,8 +530,18 @@ func (e *Emitter) Draw(d *core.Drawing) {
 	if d == nil {
 		return
 	}
+	const opaqueWhite = core.Color(0xffffffff)
+	tinted := e.Tint != 0 && e.Tint != opaqueWhite
+	if tinted && e.Tint&0xff == 0 {
+		return
+	}
+	tintAlpha := float32(1)
+	if tinted {
+		tintAlpha = float32(e.Tint&0xff) / 255
+	}
 
 	if len(e.fadingTrails) > 0 || len(e.particleTrails) > 0 {
+		trailStart := len(d.Ops)
 		localTrail := e.Space == SpaceLocal
 		if localTrail && e.hasAnchoredTrails() {
 			drawLocalTrail := func(tr *Trail) {
@@ -514,6 +586,15 @@ func (e *Emitter) Draw(d *core.Drawing) {
 			}
 			if localTrail {
 				d.Restore()
+			}
+		}
+		if tinted {
+			for i := trailStart; i < len(d.Ops); i++ {
+				op := &d.Ops[i]
+				switch op.Kind {
+				case core.DrawFillColor, core.DrawStrokeColor:
+					op.Color = multiplyColorRGBA(op.Color, e.Tint)
+				}
 			}
 		}
 	}
@@ -561,6 +642,12 @@ func (e *Emitter) Draw(d *core.Drawing) {
 					sy = ay + p.Y
 				}
 			}
+			alpha := p.Alpha
+			tint := p.Color | 0xff
+			if tinted {
+				alpha *= tintAlpha
+				tint = multiplyColorRGB(tint, e.Tint)
+			}
 			e.sprites[i] = sprite.Sprite{
 				Frame:    p.Frame,
 				X:        sx,
@@ -570,9 +657,9 @@ func (e *Emitter) Draw(d *core.Drawing) {
 				Rotation: srot,
 				ScaleX:   p.Size,
 				ScaleY:   p.Size,
-				Alpha:    p.Alpha,
-				// The color's alpha is already in p.Alpha, so the tint takes only its RGB.
-				Tint: p.Color | 0xff,
+				Alpha:    alpha,
+				// The color's alpha is already in p.Alpha (and tintAlpha), so the tint takes only its RGB.
+				Tint: tint,
 				Z:    e.Z,
 			}
 			e.batch.Sprites[i] = &e.sprites[i]
@@ -584,9 +671,34 @@ func (e *Emitter) Draw(d *core.Drawing) {
 
 	for _, ch := range e.children {
 		if ch != nil {
-			e.drawChild(d, ch)
+			if tinted {
+				prev := ch.Tint
+				combined := e.Tint
+				if prev != 0 {
+					combined = multiplyColorRGBA(prev, e.Tint)
+				}
+				if combined&0xff != 0 {
+					ch.Tint = combined
+					e.drawChild(d, ch)
+					ch.Tint = prev
+				}
+			} else {
+				e.drawChild(d, ch)
+			}
 		}
 	}
+}
+
+func multiplyColorRGB(a, b core.Color) core.Color {
+	ar, ag, ab := uint32(a>>24&0xff), uint32(a>>16&0xff), uint32(a>>8&0xff)
+	br, bg, bb := uint32(b>>24&0xff), uint32(b>>16&0xff), uint32(b>>8&0xff)
+	return core.Color(((ar*br+127)/255)<<24 | ((ag*bg+127)/255)<<16 | ((ab*bb+127)/255)<<8 | 0xff)
+}
+
+func multiplyColorRGBA(a, b core.Color) core.Color {
+	ar, ag, ab, aa := uint32(a>>24&0xff), uint32(a>>16&0xff), uint32(a>>8&0xff), uint32(a&0xff)
+	br, bg, bb, ba := uint32(b>>24&0xff), uint32(b>>16&0xff), uint32(b>>8&0xff), uint32(b&0xff)
+	return core.Color(((ar*br+127)/255)<<24 | ((ag*bg+127)/255)<<16 | ((ab*bb+127)/255)<<8 | (aa*ba+127)/255)
 }
 
 // Count returns the number of currently live particles in this emitter (excluding child sub-emitters).
@@ -606,6 +718,7 @@ func (e *Emitter) Clear() {
 	e.elapsed = 0
 	clear(e.burstFired)
 	e.burstFired = e.burstFired[:0]
+	e.burstTimes = e.burstTimes[:0]
 	e.hasPrevPos = false
 
 	for _, tr := range e.particleTrails {
@@ -780,6 +893,10 @@ func (e *Emitter) evalCurves(p *Particle) {
 	if len(e.ColorCurve) > 0 {
 		color = e.ColorCurve.At(t)
 		alpha *= float32(color&0xff) / 255
+	}
+	if e.ReduceFlashes != nil && e.ReduceFlashes() {
+		color = flashcolor.DesaturateRed(color)
+		alpha = min(alpha, ReducedFlashAlpha)
 	}
 	p.Color = color
 	p.Alpha = clamp01(alpha)

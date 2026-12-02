@@ -14,7 +14,7 @@ import (
 	"sort"
 	"strings"
 
-	runtimeassets "github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/project"
 )
 
@@ -126,7 +126,7 @@ func ApplyLayout(pkgDir, target string, delivery *project.AssetDelivery, planned
 	supportsSub := SupportsSubpackages(target)
 
 	// 1. Stage remote files out of the built package.
-	var remoteEntries []runtimeassets.RemoteEntry
+	var remoteEntries []remote.Entry
 	var remoteFiles []File
 	var remoteBytes int64
 	if len(planned.Remote) > 0 {
@@ -143,7 +143,7 @@ func ApplyLayout(pkgDir, target string, delivery *project.AssetDelivery, planned
 			sum := sha256.Sum256(data)
 			digest := hex.EncodeToString(sum[:])
 			if remoteOutDir != "" {
-				hashed := runtimeassets.HashedPath(rf.Path, digest)
+				hashed := remote.HashedPath(rf.Path, digest)
 				if prev, dup := seenHashed[hashed]; dup {
 					return Report{}, fmt.Errorf("assets: remote files %q and %q collide at %q", prev, rf.Path, hashed)
 				}
@@ -152,7 +152,7 @@ func ApplyLayout(pkgDir, target string, delivery *project.AssetDelivery, planned
 				if err := writeFileAtomic(dest, data); err != nil {
 					return Report{}, fmt.Errorf("assets: write remote file %s: %w", hashed, err)
 				}
-				remoteEntries = append(remoteEntries, runtimeassets.RemoteEntry{
+				remoteEntries = append(remoteEntries, remote.Entry{
 					URI:    "asset:" + rf.Path,
 					Path:   hashed,
 					Size:   int64(len(data)),
@@ -167,15 +167,15 @@ func ApplyLayout(pkgDir, target string, delivery *project.AssetDelivery, planned
 			remoteBytes += int64(len(data))
 		}
 		if remoteOutDir != "" && len(remoteEntries) > 0 {
-			manifestBytes, err := runtimeassets.EncodeRemoteManifest(&runtimeassets.RemoteManifest{
-				Version: runtimeassets.RemoteManifestVersion,
+			manifestBytes, err := remote.EncodeManifest(&remote.Manifest{
+				Version: remote.ManifestVersion,
 				Base:    remoteBase,
 				Files:   remoteEntries,
 			})
 			if err != nil {
 				return Report{}, fmt.Errorf("assets: encode remote manifest: %w", err)
 			}
-			if err := writeFileAtomic(filepath.Join(remoteOutDir, runtimeassets.RemoteManifestFile), manifestBytes); err != nil {
+			if err := writeFileAtomic(filepath.Join(remoteOutDir, remote.ManifestFile), manifestBytes); err != nil {
 				return Report{}, fmt.Errorf("assets: write remote manifest: %w", err)
 			}
 		}

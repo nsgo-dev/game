@@ -1,3 +1,5 @@
+//go:build !release
+
 package mcp
 
 import (
@@ -17,52 +19,6 @@ import (
 	"github.com/nsgo-dev/nsgo/automation"
 	"github.com/nsgo-dev/nsgo/core"
 )
-
-// Movie capture tool names registered by Bridge with github.com/nsgo-dev/nsgo/automation.
-const (
-	// ToolMovieStart starts deterministic fixed-rate movie frame capture via gamedebug.StartMovie.
-	ToolMovieStart = "game_movie_start"
-	// ToolMovieStop stops the active movie recording and returns the written movie.yaml summary.
-	ToolMovieStop = "game_movie_stop"
-)
-
-var (
-	// ErrMovieAlreadyRecording reports calling game_movie_start while another movie recording is active.
-	ErrMovieAlreadyRecording = errors.New("mcp: movie recording is already in progress")
-	// ErrMovieNotRecording reports calling game_movie_stop when no movie recording is active.
-	ErrMovieNotRecording = errors.New("mcp: no movie recording in progress")
-)
-
-// MovieStartResult is the JSON result of game_movie_start.
-type MovieStartResult struct {
-	Recording     bool   `json:"recording"`
-	Dir           string `json:"dir"`
-	FPS           int    `json:"fps"`
-	Rate          int    `json:"rate"`
-	StepsPerFrame int    `json:"steps_per_frame"`
-	TargetFrames  int    `json:"target_frames,omitempty"`
-	Seed          uint64 `json:"seed,omitempty"`
-	Replay        string `json:"replay,omitempty"`
-	Audio         string `json:"audio"`
-}
-
-// MovieStopResult is the JSON result of game_movie_stop.
-type MovieStopResult struct {
-	Stopped         bool   `json:"stopped"`
-	Dir             string `json:"dir"`
-	ManifestPath    string `json:"manifest_path"`
-	FPS             int    `json:"fps"`
-	Rate            int    `json:"rate"`
-	Frames          int    `json:"frames"`
-	Steps           int    `json:"steps"`
-	Width           int    `json:"width"`
-	Height          int    `json:"height"`
-	Seed            uint64 `json:"seed,omitempty"`
-	Replay          string `json:"replay,omitempty"`
-	Audio           string `json:"audio"`
-	AudioSampleRate int    `json:"audio_sample_rate,omitempty"`
-	AudioChannels   int    `json:"audio_channels,omitempty"`
-}
 
 var (
 	schemaMovieStart = json.RawMessage(`{

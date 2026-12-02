@@ -17,7 +17,7 @@ Add `TriggerSpec` and validation for the five trigger kinds and their duration/c
 
 ## Consequences
 
-Configs can validate trigger intent consistently while existing context/vector behavior remains unchanged. Runtime trigger adapters can consume the descriptor without sharing mutable state.
+Configs can validate trigger intent consistently while existing context/vector behavior remains unchanged. Fixed-step evaluation of `TriggerSpec`, `Actions.Phase`, modifiers, `game.yaml` schema wiring, and per-context storage were subsequently implemented in [contexts, triggers and vectors in game.yaml](2026-12-01-input-contexts-triggers-vectors-game-yaml-1723.md).
 
 ## Verification
 

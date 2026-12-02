@@ -60,11 +60,16 @@ type problemState struct {
 	hasRun      bool
 	projectPath string
 	rawProblems []assetcheck.Problem
-	problems    []assetcheck.Problem
-	checkErr    error
-	run         *problemCheckRun
-	timer       *time.Timer
-	scope       *core.Scope
+	// drawerProblems holds deduplicated warnings reported when a Field.Editor hint
+	// is unknown or mismatches the field's kind; merged into problems alongside rawProblems.
+	drawerProblems       []assetcheck.Problem
+	drawerProblemEntries []fieldDrawerProblemEntry
+	drawerProblemKeys    map[fieldDrawerProblemKey]struct{}
+	problems             []assetcheck.Problem
+	checkErr             error
+	run                  *problemCheckRun
+	timer                *time.Timer
+	scope                *core.Scope
 
 	// cancel cancels the context of the latest check, scheduled or in flight, so its reads stop at the next file once it is superseded, stopped or held off the project (holdProjectReads).
 	cancel context.CancelFunc
@@ -183,6 +188,9 @@ func (e *Editor) resetProblemsForProject() {
 	e.problems.hasRun = false
 	e.problems.projectPath = ""
 	e.problems.rawProblems = nil
+	e.problems.drawerProblems = nil
+	e.problems.drawerProblemEntries = nil
+	e.problems.drawerProblemKeys = nil
 	e.problems.problems = nil
 	e.problems.checkErr = nil
 	e.problems.run = nil
@@ -253,6 +261,9 @@ func (e *Editor) startProblemCheck(delay time.Duration) {
 	if e.problems.projectPath != projectPath {
 		e.problems.projectPath = projectPath
 		e.problems.rawProblems = nil
+		e.problems.drawerProblems = nil
+		e.problems.drawerProblemEntries = nil
+		e.problems.drawerProblemKeys = nil
 		e.problems.problems = nil
 		e.problems.checkErr = nil
 		e.problems.hasRun = false
@@ -401,16 +412,26 @@ func (e *Editor) evictChangedIgnoresWithHashesLocked(fileHashes map[string]strin
 }
 
 func (e *Editor) recomputeVisibleProblemsLocked() {
-	if len(e.problems.rawProblems) == 0 {
+	total := len(e.problems.rawProblems) + len(e.problems.drawerProblems)
+	if total == 0 {
 		e.problems.problems = nil
 		return
 	}
+	combined := make([]assetcheck.Problem, 0, total)
+	combined = append(combined, e.problems.rawProblems...)
+	combined = append(combined, e.problems.drawerProblems...)
+	if len(e.problems.drawerProblems) > 0 {
+		slices.SortFunc(combined, func(a, b assetcheck.Problem) int {
+			return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Object, b.Object), cmp.Compare(a.Message, b.Message))
+		})
+		combined = slices.Compact(combined)
+	}
 	if len(e.problems.ignored) == 0 {
-		e.problems.problems = slices.Clone(e.problems.rawProblems)
+		e.problems.problems = combined
 		return
 	}
-	visible := make([]assetcheck.Problem, 0, len(e.problems.rawProblems))
-	for _, p := range e.problems.rawProblems {
+	visible := make([]assetcheck.Problem, 0, len(combined))
+	for _, p := range combined {
 		if _, ign := e.problems.ignored[p]; !ign {
 			visible = append(visible, p)
 		}

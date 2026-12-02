@@ -18,4 +18,4 @@ Add `anim3d.ModifierStack` with ordered `Modifier` callbacks and clamped per-mod
 
 ## Consequences
 
-Future look-at, CCD, limits and foot-placement implementations share one deterministic entry point. Solvers, bone-name rig resolution and allocation-free pose reuse remain follow-up work.
+Future look-at, CCD, limits and foot-placement implementations share one deterministic entry point. The full rig-bound, zero-allocation modifier stack (`Rig`, `LookAt`, `TwoBoneIK`, `ChainIK`, `FootPlacement`, and YAML `modifiers`) supersedes the initial stub contract in [3D skeleton modifier stack](../feature/2026-12-02-anim3d-modifier-stack-1406.md).

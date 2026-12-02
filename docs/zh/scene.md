@@ -26,10 +26,12 @@ hud.AddDrawable(scene.NewDrawable(func(d *core.Drawing) {
 ```
 
 - **图层项**：通过 `AddTilemap`、`AddTileLayer`、`AddBatch`、`AddDrawable` 或显式 `AddItem(scene.Item{...})` 添加。同一图层内的各项按 `Z` 稳定升序绘制。
-- **视差与平铺重复**：`SpaceWorld` 图层支持 `ParallaxX` / `ParallaxY` 视差滚动系数（`0` 固定不随相机平移，`0.5` 以半速滚动，`1.0` 与相机同步，大于 `1.0` 用于滚动更快的前景层；可通过 `scene.NewParallaxLayer` 或 `Layer.SetParallax` 配置）、`OffsetX` / `OffsetY`，以及通过 `RepeatX` / `RepeatY` 配合 `RepeatWidth` / `RepeatHeight` 实现无缝平铺重复。YAML 场景格式（`game/sceneformat` 版本 3）提供 `parallaxX`、`parallaxY`、`repeatX`、`repeatY`、`repeatWidth` 和 `repeatHeight`，与 `scene.Layer` 具有一致的相机语义（见[编辑器与场景格式](editor.md)）。
+- **视差、自动滚动与平铺重复**：`SpaceWorld` 图层支持 `ParallaxX` / `ParallaxY` 视差滚动系数（`0` 固定不随相机平移，`0.5` 以半速滚动，`1.0` 与相机同步，大于 `1.0` 用于滚动更快的前景层；可通过 `scene.NewParallaxLayer` 或 `Layer.SetParallax` 配置）、`OffsetX` / `OffsetY`，以及通过 `AutoscrollX` / `AutoscrollY` 实现持续漂移（由 `Layer.Step(dt)` 和 `Scene.Update(dt)` 推进，并在启用平铺重复时平滑折返到 `[0, RepeatWidth)` / `[0, RepeatHeight)`），配合 `RepeatX` / `RepeatY` 与 `RepeatWidth` / `RepeatHeight` 实现无缝平铺。YAML 场景格式（`game/sceneformat`）提供 `parallaxX`、`parallaxY`、`autoscrollX`、`autoscrollY`、`repeatX`、`repeatY`、`repeatWidth` 和 `repeatHeight`，与 `scene.Layer` 具有一致的相机语义（见[编辑器与场景格式](editor.md)）。
+- **图层染色、透明度、变换与整场景着色**：`Layer.Tint` 与 `Layer.Opacity`（通过 `NewLayer`、`NewParallaxLayer` 或 `Layer.SetOpacity` 配置；结构体字面量上的零值默认为不透明 `1`）会与图层内每个精灵、瓦片地图和自定义 `Drawable` 的颜色与透明度相乘；`Scene.Tint` 则一次为整张场景的所有图层统一着色（适合夜景调色或全屏受击闪烁）。`Layer.Scale`（通过 `Layer.SetScale` 配置，结构体字面量零值默认为 `1`）与 `Layer.Rotation`（顺时针弧度）变换图层内容，并在 `HitTest` 中按精确逆变换判定。macOS 实机截图（云层着色与可继承对象 `modulate` / 仅自身 `selfModulate` 对比）：[染色前](../screenshots/scene-modulate/before.png)、[染色后](../screenshots/scene-modulate/after.png)。
+- **可见层与分屏剔除掩码**：设置 `Layer.VisibilityLayers`（32 位位掩码，`0` 表示在所有视口中可见）并与 `Scene.CullMask` 或每个视口的 `SplitViewport.CullMask` 匹配，即可让特定玩家标记或小地图图层仅在对应分屏视口中绘制与响应命中测试。在 `game.yaml` 的 `visibilityLayers` 下声明可读名称，即可在 YAML 场景中用 `visibilityLayers` 引用。
 - **Y 轴排序（`DepthSort = scene.SortY`）**：将精灵、自定义 `Drawable` 以及开启了 `YSort: true` 的 `tilemap.TileLayer` 中的可见瓦片合并到同一份稳定绘制列表中按 Y 升序绘制（支持 `SortKey` / `SpriteSortKey` 自定义键以及逐瓦片 `sort_origin_y` 偏移）。位于 Y 排序图层之前的普通瓦片层绘制在精灵后方，位于其后的普通瓦片层（如屋顶）绘制在精灵前方；也可通过 `AddTileLayer(m, layer)` 将单个瓦片层绑定到指定场景图层。
 - **`Drawable`**：封装自定义 `Draw`、`Update`、`Hit`、`OnPress` 和 `OnTouch` 回调，自带 `Z` 与 `Visible` 字段。零值的 `Visible` 为 `false`，建议用 `scene.NewDrawable(fn)` 创建。
-- **`Scene.Update(dt)`** 按图层顺序推进 `Camera`、瓦片地图和自定义 `Drawable`；**`Scene.Draw(d)`** 绘制所有可见图层，并在完成后恢复 `d` 的变换与画笔状态。
+- **`Scene.Update(dt)`** 按图层顺序推进 `Camera`、图层自动滚动（`Layer.Step`）、瓦片地图和自定义 `Drawable`；**`Scene.Draw(d)`** 绘制所有匹配 `Scene.CullMask` 的可见图层，并在完成后恢复 `d` 的变换与画笔状态。
 
 ## 命中测试与输入派发
 
@@ -141,7 +143,7 @@ mgr.SwitchWhenLoaded(levelGroup, func() *scene.Controller {
 
 调用 `mgr.Reload(transition)` 可重启栈顶活动控制器：退出栈顶控制器（销毁其子 `*core.Scope`）并在新的子作用域中重新进入它，可选带过渡动画，同时不影响栈中位于其下方的场景。
 
-如需以确定性排序列表查看 YAML 场景文件所需的全部资源（包括实例化和继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），可调用 `sceneformat.Dependencies(doc, scenes)` 或运行 `go tool game deps <scene>`。
+如需以确定性排序列表查看 YAML 场景文件所需的全部资源（包括实例化和继承的场景、瓦片地图、图块集、图片、图集、材质、粒子、模型、声音与骨骼），可调用 `sceneformat.Dependencies(doc, scenes)` 或运行 `go tool game deps <scene>`。对于使用 [`game/scenemodel`](scenemodel.md) 构建的 3D 场景，材质文件可直接引用 `.ktx2` 纹理，glTF 模型可使用 `KHR_texture_basisu`，使纹理经由 `render3d.LoadKTX2` 压缩上传，而无需在 CPU 上解码 PNG 或 JPEG。
 
 ## 3D 视图上的 2D 图层（`Overlay3D`）
 
@@ -268,6 +270,60 @@ YAML 场景还可以设置 `ambientColor`，并在对象上附加内置的 `ligh
 
 YAML 场景可以在对象上直接声明可行走或障碍物 `navregion2d` 多边形，并可选扣除瓦片地图的实心碰撞几何（`subtractTileCollision: true`）。`sceneformat.Build` 会通过 [`game/pathfind/navbake`](navbake.md) 将其烘焙为 `BuiltScene.NavBake2D`（`*navbake.Mesh`）与 `BuiltScene.NavMesh2D`（`*pathfind.NavMesh`），从而使编辑器的 2D 导航网格叠加层和 **Test Path** 工具得到与游戏完全一致的寻路结果（[`game/editor`](editor.md#内置-2d-导航区域组件888)）。
 
+## 场景文件中的粒子效果
+
+对象的 `particles` 块恰好指定 `file`（版本化的粒子发射器文件）与 `effect`（版本化的[粒子效果文件](particles.md#效果文件)，用各自的延迟、时长和画质等级一起播放多个发射器）之一。可选的 `atlas` 解析每个发射器的帧名，`params` 按对象设置效果声明的参数：
+
+```yaml
+objects:
+  - id: blast
+    x: 120
+    y: 80
+    particles:
+      effect: fx/explosion.effect.yaml
+      atlas: fx
+      params:
+        tint: "#ff8800ff"
+        rate: 120
+```
+
+`sceneformat.Build` 在 `BuiltObject.Effect` 上构建活动的 `particles.EffectPlayer`，按名称顺序应用参数，并在对象的世界位置启动；`BuiltScene.Update` 步进它，`BuiltScene.Draw` 按 Z 顺序绘制它，`BuiltObject.Sync` 跟随移动的对象。`BuiltScene.SetParticleQuality` 把游戏当前的画质等级传给每个已构建的播放器，由每个发射器的 `minQuality` 决定是否播放。场景设置了效果未声明的参数、缺失的以文件引用的发射器，以及图集缺少帧，都会被 `game check` 报告。
+
+## 场景文件中的声音发射器与声音区域
+
+2D 与 3D YAML 场景中的对象可以通过内置的 `sound` 组件（`sceneformat.RegisterSoundComponent`）或 `sound` 字段放置环境或移动声源，也可以通过 `soundZone` 定义空间音频总线区域：
+
+```yaml
+layers:
+  - name: world
+    objects:
+      - id: waterfall
+        x: 120
+        y: 40
+        components:
+          sound:
+            sound: sounds/waterfall.sound.yaml
+            autoplay: true
+            loop: true
+            near: 20
+            far: 300
+            farCutoffHz: 800
+            doppler: true
+      - id: cave
+        x: 500
+        y: 0
+        soundZone:
+          bus: cave
+          fade: 0.5
+          reverbSend: 0.8
+          radius: 120
+```
+
+- **2D 运行时**：在传给 `sceneformat.Build` 的解析器上实现 `sceneformat.SoundResolver`（例如 `sceneformat.SoundMap`），或在构建后调用 `BuiltScene.BindSounds`。`BuiltScene.SoundEmitters` 保存实时 `*sceneformat.SoundEmitter2D` 句柄，`BuiltScene.SoundZones` 保存 `*sound.ZoneRouter`。每帧调用 `BuiltScene.UpdateSounds(listener, dt)`（或设置 `BuiltScene.SoundMixer` / `SoundListener2D` 后调用 `BuiltScene.Update(dt)`）。
+- **3D 运行时**：在 `sceneformat.BuildNodes3D` 之后调用 `sceneformat.BuildSoundEmitters3D(doc, nodes, resolver)` 构建 `*sceneformat.SoundScene3D`，并将每个 `*sceneformat.SoundEmitter3D` 以 `scene3d.AttachmentSoundEmitter` 键挂载到对应 `*scene3d.Node` 上（区域以 `scene3d.AttachmentSoundZone` 挂载）。调用 `SoundScene3D.Update(listener3D, dt)` 即可同步移动的 3D 节点、实时声像、多普勒速度、距离低通与 3D 声音区域。
+- **距离剔除**：超出 `far` 距离的发射器会立即停止播放并释放全部发声槽（零活跃发声），待听者重新回到范围内时自动重启循环播放。
+- **校验与重命名**：`go tool game check`（`assetcheck`）会校验每个发射器的 `sound` 路径存在并解析 `.sound.yaml` 资源，按精确文件与行号报错；移动音频文件时 `refs.PlanMove` 会自动重写场景中的发射器路径。
+
 ## 场景文件中的在屏通知器
 
 对象的内置 `on_screen` 组件会以相机视野为参照，监视对象局部空间中的一个矩形，并在它进入或离开画面时发出通知：
@@ -321,6 +377,18 @@ components:
 ## 将场景组件生成到 ECS
 
 `sceneformat.ComponentType` 可以声明可选的 `Spawn func(w *entities.World, e entities.Entity, fields map[string]any) error` 工厂函数，将 YAML 组件转换为 `game/entities` 中的强类型 ECS 组件状态（[实体](entities.md#从-yaml-场景生成实体)）。将组件注册表传入 `sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{Components: reg})`（或传入 `sceneformat.SpawnConnected`，它会自动转发注册表）即可启用。在生成第一个实体之前，所有组件都会先按注册表校验并填充默认值；随后实体按深度优先的文档顺序生成，同一对象上的组件按组件名升序执行 `Spawn`。若任一 `Spawn` 返回错误，已生成的实体会全部销毁回滚，并返回包含图层名、对象 ID 与组件名的错误。`SpawnEntities(doc, world)` 仍等价于 `SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{})`。
+
+每个已注册的 `sceneformat.Field`（及处理器参数）还可以声明仅用于界面展示的 `Editor` 提示（`"name"` 或 `"name:arg"`，例如 `"multiline"`、`"color"`、`"angle"`、`"asset:.png,.atlas.yaml"`、`"object"` 或插件绘制器 `"health.bar"`）。`ComponentRegistry.Register` 会拒绝其中的空白字符、控制字符以及 `:` 前为空的绘制器名称，同时保持磁盘上的 YAML 值、运行时校验、`Spawn` 与生成的 JSON Schema 完全不变（[编辑器](editor.md#组件类型)）。
+
+## 运行时场景实例化
+
+`BuiltScene.Instantiate(doc, resolver, opts)` 可在运行时把保存好的 YAML 场景文件实例化到正在运行的 `BuiltScene` 的 `opts.Layer` 图层下（可选挂到父对象 `opts.Parent` 下，局部位置为 `(opts.X, opts.Y)`），`BuiltScene.Free(id)` 则可随时移除该对象及其全部子节点：
+
+- **ID 前缀与文档同步**：`Instantiate` 创建 ID 为 `opts.Prefix` 的根对象（若 `opts.Prefix` 为空，则按 `opts.Source` 文件名、`doc.Name` 或 `"instance"` 派生场景内唯一的 `<base>#<n>`），并把所有被实例化对象与连接加上 `<prefix>/<id>` 前缀，与静态 `ObjectDoc.Scene` 解析保持一致。同时把对象和带前缀的连接追加到 `BuiltScene.Doc`，让 `Encode`、MCP 场景检查与编辑器远程场景树保持同步，并在底层切片扩容或移动时重新绑定 `*ObjectDoc` 指针。
+- **校验、防循环与原子性**：在修改场景前先完成文档校验与解析（拒绝瓦片地图、静态或运行时递归循环引用、超过 `MaxSceneNesting` 层的嵌套、资源缺失、ID 冲突，以及 `ComponentType.Spawn` 或连接校验失败）；出错时场景、实体世界与信号表均保持原状。
+- **接入全部运行时系统**：运行时生成的对象接入与静态构建相同的系统——精灵按精确 Z 序插入 `BuiltLayer.Batches`（跨图集时自动拆分批次），粒子发射器与骨骼加入图层更新，对象 `groups` 加入 `BuiltScene.InGroup`（`BuiltObject.Find` 亦支持跨实例化前缀解析 `"body/sprite"` 等相对子路径），2D/3D 刚体、碰撞体与触发器注册到 `BuiltScene.Physics`，`light2d` 与 `occluder2d` 注册到 `BuiltScene.Lights2D`，`navregion2d` 与 `nav_link` 更新 `BuiltScene.NavBake2D` 与 `BuiltScene.NavMesh2D`，`on_screen` 通知器与运动行为加入 `Update`/`Step`，可选 `opts.World` 会在 `opts.Parent` 实体下建立父子层级并附加 `entities.Groups` 与执行 `ComponentType.Spawn`，可选 `opts.Signals` 通过 `Signals.Add` 原地挂载连接并保留其余对象的待派发事件与一次性连接状态。
+- **完整与延迟释放**：`BuiltScene.Free(id)` 在同一步内把对象及其子节点从上述所有系统卸载（调用 `Signals.Remove` 并自底向上销毁 ECS 实体），重复调用幂等返回 `false`。在 `BuiltScene.Update`、`BuiltScene.Step` 或 `PhysicsScene.Step` 期间调用 `Free` 会立即标记待释放并延后到步末执行结构清理；在这些循环之外也可使用 `QueueFree` 与 `FlushFree` 显式延迟释放。
+- **零分配实例池**：对于高频生成场景（例如每秒生成并销毁 1000 个以上的子弹或敌人），`BuiltScene.NewInstancePool(doc, resolver, opts)` 会预先编译预制体模板（`Prewarm`、`Spawn(x, y)`、`Free(inst)`），预热后稳态生成与销毁（含精灵、2D 物理、2D 光照、ECS 实体与内部信号连接）每步零堆分配。
 
 ## 将大型场景划分为网格单元
 

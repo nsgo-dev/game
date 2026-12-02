@@ -3,12 +3,15 @@ package gltf_test
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -1024,19 +1027,69 @@ func TestClearcoatAndTransmissionParsingAndValidation(t *testing.T) {
 	}
 }
 
+func testPNGBytes(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func buildTestGLB(jsonText string, bin []byte) []byte {
+	js := []byte(jsonText)
+	for len(js)%4 != 0 {
+		js = append(js, ' ')
+	}
+	b := append([]byte(nil), bin...)
+	for len(b)%4 != 0 {
+		b = append(b, 0)
+	}
+	total := 12 + 8 + len(js) + 8 + len(b)
+	out := make([]byte, 0, total)
+	out = binary.LittleEndian.AppendUint32(out, 0x46546C67)
+	out = binary.LittleEndian.AppendUint32(out, 2)
+	out = binary.LittleEndian.AppendUint32(out, uint32(total))
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(js)))
+	out = binary.LittleEndian.AppendUint32(out, 0x4E4F534A)
+	out = append(out, js...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(b)))
+	out = binary.LittleEndian.AppendUint32(out, 0x004E4942)
+	out = append(out, b...)
+	return out
+}
+
 func TestBasisUTextureSourceAndImageBytes(t *testing.T) {
-	src := []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"extensionsRequired":["KHR_texture_basisu"],"images":[{"uri":"diffuse.png","mimeType":"image/png"},{"uri":"diffuse.ktx2","mimeType":"image/ktx2"}],"textures":[{"source":0,"extensions":{"KHR_texture_basisu":{"source":1}}}]}`)
+	ktx2Stub := []byte{0xab, 'K', 'T', 'X', ' ', '2', '0', 0xbb, '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+	src := []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"extensionsRequired":["KHR_texture_basisu"],"images":[{"uri":"diffuse.png","mimeType":"image/png"},{"uri":"diffuse.ktx2","mimeType":"image/ktx2"}],"textures":[{"source":0,"extensions":{"KHR_texture_basisu":{"source":1}}},{"source":0}]}`)
 	doc, err := gltf.Load(src, func(uri string) ([]byte, error) {
-		return []byte{0xab, 'K', 'T', 'X', ' ', '2', '0', 0xbb, '\r', '\n', 0x1a, '\n'}, nil
+		if uri == "diffuse.ktx2" {
+			return ktx2Stub, nil
+		}
+		return testPNGBytes(t), nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := doc.Textures[0].ImageIndex(); got != 1 {
-		t.Fatalf("ImageIndex = %d, want 1", got)
+		t.Fatalf("ImageIndex(0) = %d, want 1", got)
+	}
+	if got := doc.Textures[1].ImageIndex(); got != 0 {
+		t.Fatalf("ImageIndex(1) = %d, want 0 (PNG fallback when KHR_texture_basisu absent)", got)
 	}
 	if _, err := doc.ImageKTX2(1); err != nil {
-		t.Fatalf("ImageKTX2 = %v", err)
+		t.Fatalf("ImageKTX2(1) = %v", err)
+	}
+	if _, err := doc.ImageKTX2(0); err == nil {
+		t.Fatal("ImageKTX2(0) accepted a PNG image")
+	}
+	if _, err := doc.DecodeImage(1); err == nil || !strings.Contains(err.Error(), "KHR_texture_basisu") {
+		t.Fatalf("DecodeImage(1) = %v, want error naming KHR_texture_basisu", err)
+	}
+	if img, err := doc.DecodeImage(0); err != nil || img.Bounds().Dx() != 2 {
+		t.Fatalf("DecodeImage(0) = %v, %v; want 2x2 PNG", img, err)
 	}
 	bad, err := gltf.Load(src, func(uri string) ([]byte, error) { return []byte("not ktx2"), nil })
 	if err != nil {
@@ -1047,8 +1100,73 @@ func TestBasisUTextureSourceAndImageBytes(t *testing.T) {
 	}
 }
 
+func TestBasisUEmbeddedBufferViewDataURIAndLoadFS(t *testing.T) {
+	ktx2Stub := []byte{0xab, 'K', 'T', 'X', ' ', '2', '0', 0xbb, '\r', '\n', 0x1a, '\n', 1, 2, 3, 4}
+
+	t.Run("embedded GLB bufferView without core source", func(t *testing.T) {
+		jsonDoc := `{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"extensionsRequired":["KHR_texture_basisu"],"buffers":[{"byteLength":16}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":16}],"images":[{"bufferView":0,"mimeType":"image/ktx2"}],"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]}`
+		glb := buildTestGLB(jsonDoc, ktx2Stub)
+		doc, err := gltf.Load(glb, nil)
+		if err != nil {
+			t.Fatalf("Load GLB: %v", err)
+		}
+		if doc.Textures[0].Source != -1 || doc.Textures[0].BasisSource != 0 || doc.Textures[0].ImageIndex() != 0 {
+			t.Fatalf("texture = %+v, want Source=-1 BasisSource=0", doc.Textures[0])
+		}
+		got, err := doc.ImageKTX2(0)
+		if err != nil || !bytes.Equal(got, ktx2Stub) {
+			t.Fatalf("ImageKTX2 = %x, %v", got, err)
+		}
+		if _, err := doc.DecodeImage(0); err == nil || !strings.Contains(err.Error(), "KHR_texture_basisu") {
+			t.Fatalf("DecodeImage = %v, want error naming KHR_texture_basisu", err)
+		}
+	})
+
+	t.Run("data URI without explicit mimeType", func(t *testing.T) {
+		uri := "data:image/ktx2;base64," + base64.StdEncoding.EncodeToString(ktx2Stub)
+		src := []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"images":[{"uri":"` + uri + `"}],"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]}`)
+		doc, err := gltf.Load(src, nil)
+		if err != nil {
+			t.Fatalf("Load data URI: %v", err)
+		}
+		got, err := doc.ImageKTX2(0)
+		if err != nil || !bytes.Equal(got, ktx2Stub) {
+			t.Fatalf("ImageKTX2 = %x, %v", got, err)
+		}
+	})
+
+	t.Run("LoadFS external URI and path traversal rejection", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"models/crate.gltf":      {Data: []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"extensionsRequired":["KHR_texture_basisu"],"images":[{"uri":"tex/albedo.ktx2","mimeType":"image/ktx2"}],"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]}`)},
+			"models/tex/albedo.ktx2": {Data: ktx2Stub},
+			"models/escape.gltf":     {Data: []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"images":[{"uri":"../../secret.ktx2","mimeType":"image/ktx2"}],"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]}`)},
+			"models/backslash.gltf":  {Data: []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"images":[{"uri":"tex\\albedo.ktx2","mimeType":"image/ktx2"}],"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]}`)},
+			"models/scheme.gltf":     {Data: []byte(`{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],"images":[{"uri":"file:albedo.ktx2","mimeType":"image/ktx2"}],"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]}`)},
+		}
+		doc, err := gltf.LoadFS(fsys, "models/crate.gltf")
+		if err != nil {
+			t.Fatalf("LoadFS: %v", err)
+		}
+		got, err := doc.ImageKTX2(0)
+		if err != nil || !bytes.Equal(got, ktx2Stub) {
+			t.Fatalf("ImageKTX2 = %x, %v", got, err)
+		}
+		for _, badPath := range []string{"models/escape.gltf", "models/backslash.gltf", "models/scheme.gltf"} {
+			badDoc, err := gltf.LoadFS(fsys, badPath)
+			if err != nil {
+				t.Fatalf("LoadFS(%s): %v", badPath, err)
+			}
+			if _, err := badDoc.ImageKTX2(0); err == nil {
+				t.Errorf("%s: ImageKTX2 accepted unsafe URI", badPath)
+			}
+		}
+	})
+}
+
 func TestBasisUTextureRefusesMalformedSource(t *testing.T) {
 	for name, ext := range map[string]string{
+		"null":         `null`,
+		"array":        `[]`,
 		"negative":     `{"source":-1}`,
 		"missing":      `{}`,
 		"not a number": `{"source":"1"}`,

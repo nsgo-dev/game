@@ -65,6 +65,10 @@ const (
 	Handle2DNavRegionVertex
 	// Handle2DNavRegionEdgeMid is an edge-midpoint handle on a selected navregion2d polygon: a drag inserts a new vertex on that edge and moves it.
 	Handle2DNavRegionEdgeMid
+	// Handle2DSmartSlot is a slot position handle on a selected smart_object: a drag moves that slot's local offset.
+	Handle2DSmartSlot
+	// Handle2DSmartSlotFacing is a slot facing handle on a selected smart_object: a drag rotates that slot's local facing angle.
+	Handle2DSmartSlotFacing
 )
 
 // String returns a human-readable label for the handle.
@@ -118,6 +122,10 @@ func (h GizmoHandle2D) String() string {
 		return "Nav Region Vertex"
 	case Handle2DNavRegionEdgeMid:
 		return "Insert Nav Region Vertex"
+	case Handle2DSmartSlot:
+		return "Smart Slot"
+	case Handle2DSmartSlotFacing:
+		return "Smart Slot Facing"
 	default:
 		return "None"
 	}
@@ -141,9 +149,14 @@ func (h GizmoHandle2D) IsNavRegion() bool {
 	return h == Handle2DNavRegionVertex || h == Handle2DNavRegionEdgeMid
 }
 
-// IsComponentHandle reports whether h edits a component (light2d, occluder2d, or navregion2d) rather than the object's 2D transform.
+// IsSmartSlot reports whether h is one of the 2D smart_object slot position or facing handles.
+func (h GizmoHandle2D) IsSmartSlot() bool {
+	return h == Handle2DSmartSlot || h == Handle2DSmartSlotFacing
+}
+
+// IsComponentHandle reports whether h edits a component (light2d, occluder2d, navregion2d, or smart_object) rather than the object's 2D transform.
 func (h GizmoHandle2D) IsComponentHandle() bool {
-	return h.IsLight() || h.IsOccluder() || h.IsNavRegion()
+	return h.IsLight() || h.IsOccluder() || h.IsNavRegion() || h.IsSmartSlot()
 }
 
 // The 2D gizmo's sizes, in canvas points, which stay the same at any zoom.
@@ -506,6 +519,9 @@ func (e *Editor) pickGizmo2DWithIndex(x, y float32) (GizmoHandle2D, int) {
 		if nh, idx := e.pickNavRegionHandle2D(x, y); nh != Handle2DNone {
 			return nh, idx
 		}
+		if sh, idx := e.pickSmartSlotHandle2D(x, y); sh != Handle2DNone {
+			return sh, idx
+		}
 	}
 	if h := g.pick(p); h != Handle2DNone {
 		return h, -1
@@ -536,6 +552,13 @@ func (e *Editor) BeginDrag2D(x, y float32) GizmoHandle2D {
 			return Handle2DNone
 		}
 		return e.beginNavRegionDrag2D(h, idx, x, y)
+	}
+	if h.IsSmartSlot() {
+		if err := e.checkAgentTouchLock(e.SelectedID); err != nil {
+			e.report(err)
+			return Handle2DNone
+		}
+		return e.beginSmartSlotDrag2D(h, idx, x, y)
 	}
 	if h.IsComponentHandle() {
 		if err := e.checkAgentTouchLock(e.SelectedID); err != nil {
@@ -707,6 +730,10 @@ func (e *Editor) UpdateDrag2D(x, y float32, keepAspect bool) {
 	}
 	if e.drag2D.handle.IsNavRegion() {
 		e.updateNavRegionDrag2D(x, y)
+		return
+	}
+	if e.drag2D.handle.IsSmartSlot() {
+		e.updateSmartSlotDrag2D(x, y)
 		return
 	}
 	if e.drag2D.handle.IsComponentHandle() {

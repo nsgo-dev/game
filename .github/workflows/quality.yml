@@ -105,6 +105,12 @@ jobs:
       - name: Check A* and HPA* search baselines
         if: needs.scope.outputs.full == 'true'
         run: go tool game bench -baseline benchmarks/hpa-baseline.yaml -against "$RUNNER_TEMP/base" -bench 'Benchmark(AStar|HPA)1024$' ./pkg/pathfind
+      - name: Check 3D physics broadphase and solver baselines
+        if: needs.scope.outputs.full == 'true'
+        run: go tool game bench -baseline benchmarks/physics3d-baseline.yaml -against "$RUNNER_TEMP/base" -bench 'BenchmarkWorld(2000Boxes|10000Boxes|10000Sparse|Sleeping)$' ./pkg/physics3d
+      - name: Check 2D and 3D 1000-agent NavCrowd baselines
+        if: needs.scope.outputs.full == 'true'
+        run: go tool game bench -baseline benchmarks/navcrowd-baseline.yaml -against "$RUNNER_TEMP/base" -bench 'BenchmarkNavCrowd(2D|3D)Step1000$' ./pkg/ai ./pkg/pathfind3d
       - name: Check the self-hosted leaderboard's 50 ms query budget on a million entries
         if: needs.scope.outputs.full == 'true'
         run: go test -run='^$' -bench='Top|Around|Friends' -benchtime=50x ./pkg/online/leaderboard/selfhost

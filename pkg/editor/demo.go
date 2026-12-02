@@ -200,6 +200,7 @@ func (e *Editor) OpenDemo() error {
 	e.tableReview = nil
 	e.tableSaved = nil
 	e.rig = nil
+	e.newAssetDialog = newAssetDialogState{}
 	e.l10n = nil
 	e.stopTileAnimLoop()
 	e.tileset = nil

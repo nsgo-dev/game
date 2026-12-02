@@ -58,3 +58,43 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func FuzzParsePool(f *testing.F) {
+	for _, seed := range []string{canonicalPoolDoc, "version: 1\noptions: []\n", "version: 1\noptions:\n  - id: a\n    weight: 1\n"} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		pool, err := loot.ParsePool(data)
+		if err != nil {
+			return
+		}
+		out, err := loot.EncodePool(pool)
+		if err != nil {
+			t.Fatalf("EncodePool failed: %v", err)
+		}
+		pool2, err := loot.ParsePool(out)
+		if err != nil {
+			t.Fatalf("ParsePool(EncodePool) failed: %v\n%s", err, out)
+		}
+		if !reflect.DeepEqual(pool, pool2) {
+			t.Fatalf("ParsePool(EncodePool(pool)) differs from pool")
+		}
+		out2, err := loot.EncodePool(pool2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(out, out2) {
+			t.Fatalf("EncodePool is not stable")
+		}
+		d, err := loot.NewDrafter(pool, random.New(1))
+		if err != nil {
+			t.Fatalf("NewDrafter rejected a parsed pool: %v", err)
+		}
+		o := d.Offer(3)
+		if len(o.Choices) > 0 {
+			_ = d.Lock(o.Choices[0].ID)
+			_ = d.Reroll()
+			_ = d.Take(o.Choices[0].ID)
+		}
+	})
+}

@@ -530,6 +530,38 @@ func gridMapPalettePanel(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) c
 					},
 				},
 			},
+			ui.HStack{
+				Gap: 4,
+				Children: []core.Node{
+					ui.Button{
+						TestID:  "gridmap-place-scene",
+						Text:    ed.T("gridmap.placeInScene"),
+						Size:    ui.SizeSmall,
+						Variant: ui.ButtonSecondary,
+						Disabled: func() bool {
+							_ = rev.Get()
+							return ed.Playing() || ed.GridMap() == nil || ed.Doc == nil || ed.GridMapPath() == ""
+						},
+						OnPress: func() {
+							_, err := ed.PlaceOpenGridMap("", 0, 0, 0)
+							ed.report(err)
+						},
+					},
+					ui.Button{
+						TestID:  "gridmap-save",
+						Text:    ed.T("gridmap.save"),
+						Size:    ui.SizeSmall,
+						Variant: ui.ButtonOutline,
+						Disabled: func() bool {
+							_ = rev.Get()
+							return ed.Playing() || ed.GridMap() == nil
+						},
+						OnPress: func() {
+							ed.report(ed.SaveGridMap())
+						},
+					},
+				},
+			},
 			ui.ScrollView{
 				Style:    core.Style{FlexGrow: 1},
 				Children: []core.Node{grid},

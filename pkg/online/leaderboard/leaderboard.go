@@ -1,10 +1,13 @@
 package leaderboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 
+	"github.com/nsgo-dev/game/pkg/online/internal/ngio"
+	"github.com/nsgo-dev/game/pkg/online/steamworks"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gameservices"
 )
@@ -64,9 +67,11 @@ const (
 	ProviderMiniGame
 	// ProviderSteam is Valve Steamworks on desktop. It comes last so the providers before it keep their values.
 	ProviderSteam
+	// ProviderNewgrounds is Newgrounds.io scoreboards on the web. It is appended after ProviderSteam so existing providers keep their values.
+	ProviderNewgrounds
 )
 
-// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam" or "none".
+// String returns the provider's catalog key: "gameCenter", "playGames", "miniGame", "steam", "newgrounds" or "none".
 func (p Provider) String() string {
 	switch p {
 	case ProviderGameCenter:
@@ -77,12 +82,18 @@ func (p Provider) String() string {
 		return "steam"
 	case ProviderMiniGame:
 		return "miniGame"
+	case ProviderNewgrounds:
+		return "newgrounds"
 	}
 	return "none"
 }
 
-// ProviderFor returns the leaderboard provider for env: ProviderMiniGame inside a mini program host (CanSignInMiniProgram), ProviderNone when env is nil or Simulated (such as a web build run with --nsgo-os ios), ProviderGameCenter on native macOS and iOS (which covers iPadOS and tvOS), ProviderPlayGames on native Android, and ProviderNone elsewhere.
+// ProviderFor returns the leaderboard provider for env: ProviderMiniGame inside a mini program host (CanSignInMiniProgram), ProviderNone when env is nil or Simulated (such as a web build run with --nsgo-os ios), ProviderSteam on desktop (macOS, Windows, Linux) when a shared steamworks.Client is open, ProviderGameCenter on native macOS and iOS (which covers iPadOS and tvOS), ProviderPlayGames on native Android, and ProviderNone elsewhere.
 func ProviderFor(env *core.Env) Provider {
+	return providerForWithClient(env, steamworks.Current())
+}
+
+func providerForWithClient(env *core.Env, steamClient *steamworks.Client) Provider {
 	if env == nil {
 		return ProviderNone
 	}
@@ -91,6 +102,12 @@ func ProviderFor(env *core.Env) Provider {
 	}
 	if env.Simulated() {
 		return ProviderNone
+	}
+	switch env.OS() {
+	case core.OSMacOS, core.OSWindows, core.OSLinux:
+		if steamClient != nil && !steamClient.Closed() {
+			return ProviderSteam
+		}
 	}
 	switch env.OS() {
 	case core.OSMacOS, core.OSIOS:
@@ -105,13 +122,15 @@ func ProviderFor(env *core.Env) Provider {
 type Query struct {
 	// Players chooses everyone (Global, the default) or the local player's friends (Friends).
 	Players PlayerScope
+	// AroundPlayer centers the requested range around the signed-in player on providers that support it (such as ProviderSteam's global-around-user range). Ignored when Players is Friends.
+	AroundPlayer bool
 	// Time chooses all-time scores (AllTime, the default), this week's (Week) or today's (Today).
 	Time TimeScope
 	// Limit is the most rows to load; 0 or less means 25, and more than 100 is clamped to 100.
 	Limit int
 }
 
-// Service submits scores to and shows the leaderboards a Catalog declares, through NSGo's gameservices package (Game Center or Play Games) or a mini-game host's friend cloud storage and open data context (WeChat and Douyin). Every callback runs on the engine goroutine, after the call that started it has returned, so it may update signals and views directly.
+// Service submits scores to and shows the leaderboards a Catalog declares, through NSGo's gameservices package (Game Center or Play Games), Steamworks (when a shared steamworks.Client is open on desktop), or a mini-game host's friend cloud storage and open data context (WeChat and Douyin). Every callback runs on the engine goroutine, after the call that started it has returned, so it may update signals and views directly.
 type Service struct {
 	cx       *core.Scope
 	catalog  Catalog
@@ -120,9 +139,24 @@ type Service struct {
 
 	bestMu   sync.Mutex
 	miniBest map[string]int64
+
+	steamClientOpt *steamworks.Client
+	steamMu        sync.Mutex
+	steamDisposed  bool
+	steamClientRef *steamworks.Client
+	steamHandles   map[string]steamworks.LeaderboardHandle
+	steamFinding   map[string][]func(steamworks.LeaderboardHandle, error)
+	steamStops     map[uint64]func()
+	steamNextStop  uint64
+
+	ngClient   *ngio.Client
+	ngMu       sync.Mutex
+	ngDisposed bool
+	ngCtx      context.Context
+	ngCancel   context.CancelFunc
 }
 
-// New validates c and returns a Service bound to cx, which keeps its own copy of the catalog. The service starts signed out; on Game Center and Play Games call SignIn before submitting scores. Pass Option values such as WithMiniGameHost to override the mini-game host in tests.
+// New validates c and returns a Service bound to cx, which keeps its own copy of the catalog. The service starts signed out; on Game Center, Play Games, Steam and Newgrounds call SignIn before submitting scores or reading Player. Pass Option values such as WithMiniGameHost, WithSteamClient or WithNewgrounds to configure platform providers or override them in tests.
 func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 	if cx == nil {
 		return nil, errors.New("leaderboard: nil scope")
@@ -136,13 +170,45 @@ func New(cx *core.Scope, c *Catalog, opts ...Option) (*Service, error) {
 			opt(&cfg)
 		}
 	}
-	return &Service{
-		cx:       cx,
-		catalog:  Catalog{Version: c.Version, Leaderboards: cloneBoards(c.Leaderboards)},
-		player:   core.NewSignal(cx, Player{}),
-		miniHost: cfg.miniHost,
-		miniBest: make(map[string]int64),
-	}, nil
+	var (
+		ngClient *ngio.Client
+		ngCtx    context.Context
+		ngCancel context.CancelFunc
+	)
+	if cfg.ngConfig != nil {
+		var err error
+		ngClient, err = ngio.NewClient(ngio.Config{
+			AppID:         cfg.ngConfig.AppID,
+			SessionID:     cfg.ngConfig.SessionID,
+			EncryptionKey: cfg.ngConfig.EncryptionKey,
+			Endpoint:      cfg.ngConfig.Endpoint,
+			Debug:         cfg.ngConfig.Debug,
+			HTTPClient:    cfg.ngConfig.HTTPClient,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("leaderboard: newgrounds: %w", err)
+		}
+		ngCtx, ngCancel = context.WithCancel(context.Background())
+	}
+	s := &Service{
+		cx:             cx,
+		catalog:        Catalog{Version: c.Version, Leaderboards: cloneBoards(c.Leaderboards)},
+		player:         core.NewSignal(cx, Player{}),
+		miniHost:       cfg.miniHost,
+		miniBest:       make(map[string]int64),
+		steamClientOpt: cfg.steamClient,
+		steamHandles:   make(map[string]steamworks.LeaderboardHandle),
+		steamFinding:   make(map[string][]func(steamworks.LeaderboardHandle, error)),
+		steamStops:     make(map[uint64]func()),
+		ngClient:       ngClient,
+		ngCtx:          ngCtx,
+		ngCancel:       ngCancel,
+	}
+	cx.Cleanup(func() {
+		s.disposeSteam()
+		s.disposeNewgrounds()
+	})
+	return s, nil
 }
 
 // Catalog returns a deep copy of the catalog the service was built from.
@@ -152,17 +218,29 @@ func (s *Service) Catalog() *Catalog {
 
 // Provider returns the game service of the platform the game runs on, whether or not it is reachable.
 func (s *Service) Provider() Provider {
-	return core.Untracked(s.cx, func() Provider { return ProviderFor(s.cx.Env()) })
+	return core.Untracked(s.cx, func() Provider { return s.providerFor(s.cx.Env()) })
+}
+
+func (s *Service) providerFor(env *core.Env) Provider {
+	if s.ngClient != nil {
+		return ProviderNewgrounds
+	}
+	return providerForWithClient(env, s.steamClient())
 }
 
 // Available reports whether the platform's game service can be used here. It reads the environment reactively, so a view that calls it updates when that changes.
 func (s *Service) Available() bool {
 	env := s.cx.Env()
-	switch ProviderFor(env) {
+	switch s.providerFor(env) {
 	case ProviderGameCenter, ProviderPlayGames:
 		return env.CanUseGameServices()
 	case ProviderMiniGame:
 		return s.miniGameHost() != nil
+	case ProviderSteam:
+		c := s.steamClient()
+		return c != nil && !c.Closed()
+	case ProviderNewgrounds:
+		return s.ngClient != nil
 	default:
 		return false
 	}
@@ -200,8 +278,15 @@ func (s *Service) SignIn(done func(Player, error)) {
 		})
 		return
 	}
-	if s.Provider() == ProviderMiniGame {
+	switch s.Provider() {
+	case ProviderMiniGame:
 		s.signInMiniGame(done)
+		return
+	case ProviderSteam:
+		s.signInSteam(done)
+		return
+	case ProviderNewgrounds:
+		s.signInNewgrounds(done)
 		return
 	}
 	gameservices.Authenticate(s.cx, func(p Player, err error) {
@@ -221,15 +306,27 @@ func (s *Service) SignIn(done func(Player, error)) {
 	})
 }
 
-// Submit sends score to the board name for the signed-in player and calls done with the result; done may be nil. On Game Center and Play Games the platform keeps each player's best score by the board's own sort order; on ProviderMiniGame Service writes through host user cloud storage only when score improves on the player's previous best for the board's Order. A board the catalog does not declare, a platform without a game service or a board without an entry here fail through done without reaching the platform.
+// Submit sends score to the board name for the signed-in player and calls done with the result; done may be nil. On Game Center and Play Games the platform keeps each player's best score by the board's own sort order; on ProviderSteam it uploads with the board's configured sort, display and upload method (keepBest by default); on ProviderMiniGame Service writes through host user cloud storage only when score improves on the player's previous best for the board's Order. A board the catalog does not declare, a platform without a game service or a board without an entry here fail through done without reaching the platform.
 func (s *Service) Submit(name string, score int64, done func(error)) {
+	s.SubmitWithDetails(name, score, nil, done)
+}
+
+// SubmitWithDetails submits score along with optional int32 metadata details (up to 64 values on ProviderSteam). Providers that do not support score details ignore details and behave identically to Submit.
+func (s *Service) SubmitWithDetails(name string, score int64, details []int32, done func(error)) {
 	b, id, err := s.resolveBoardNow(name)
 	if err != nil {
 		s.fail(err, done)
 		return
 	}
-	if s.Provider() == ProviderMiniGame {
+	switch s.Provider() {
+	case ProviderMiniGame:
 		s.submitMiniGame(b, score, done)
+		return
+	case ProviderSteam:
+		s.submitSteam(b, score, details, done)
+		return
+	case ProviderNewgrounds:
+		s.submitNewgrounds(b, score, done)
 		return
 	}
 	gameservices.SubmitScore(s.cx, id, score, func(err error) {
@@ -240,12 +337,12 @@ func (s *Service) Submit(name string, score int64, done func(error)) {
 	})
 }
 
-// Show presents the platform's own leaderboard UI for the board name. On ProviderMiniGame it presents the open data context friend ranking over the full game view; call ShowIn to place it inside a specific rectangle and Hide to remove it. It reports ErrUnknownLeaderboard, ErrUnsupported or ErrNoPlatformID instead of silently doing nothing; once it returns nil on Game Center or Play Games, what the platform shows (including its sign-in prompt) is up to the platform.
+// Show presents the platform's own leaderboard UI for the board name. On ProviderMiniGame it presents the open data context friend ranking over the full game view; call ShowIn to place it inside a specific rectangle and Hide to remove it. On ProviderSteam it opens the Steam Overlay stats dialog. It reports ErrUnknownLeaderboard, ErrUnsupported or ErrNoPlatformID instead of silently doing nothing; once it returns nil on Game Center or Play Games, what the platform shows (including its sign-in prompt) is up to the platform.
 func (s *Service) Show(name string) error {
 	return s.show(name, core.Bounds{}, false)
 }
 
-// ShowIn presents the leaderboard UI for name over bounds (in points relative to the game view). On ProviderMiniGame it sizes and positions the open data context friend ranking at bounds (or the full window when bounds.Size is zero). On Game Center and Play Games native sheets are full-screen, so ShowIn behaves like Show.
+// ShowIn presents the leaderboard UI for name over bounds (in points relative to the game view). On ProviderMiniGame it sizes and positions the open data context friend ranking at bounds (or the full window when bounds.Size is zero). On Game Center, Play Games and Steam native overlays are full-screen, so ShowIn behaves like Show.
 func (s *Service) ShowIn(name string, bounds core.Bounds) error {
 	return s.show(name, bounds, true)
 }
@@ -255,14 +352,19 @@ func (s *Service) show(name string, bounds core.Bounds, hasBounds bool) error {
 	if err != nil {
 		return err
 	}
-	if s.Provider() == ProviderMiniGame {
+	switch s.Provider() {
+	case ProviderMiniGame:
 		return s.showMiniGame(b, bounds, hasBounds)
+	case ProviderSteam:
+		return s.showSteam()
+	case ProviderNewgrounds:
+		return ErrUnsupported
 	}
 	gameservices.ShowLeaderboard(s.cx, id)
 	return nil
 }
 
-// Hide removes the open data context friend ranking presented by Show or ShowIn on ProviderMiniGame. On platforms without an available game service it returns ErrUnsupported; on Game Center and Play Games native overlays are dismissed by the player and Hide returns nil.
+// Hide removes the open data context friend ranking presented by Show or ShowIn on ProviderMiniGame. On platforms without an available game service it returns ErrUnsupported; on Game Center, Play Games and Steam native overlays are dismissed by the player and Hide returns nil.
 func (s *Service) Hide() error {
 	if !s.availableNow() {
 		return ErrUnsupported
@@ -295,6 +397,14 @@ func (s *Service) Scores(name string, q Query, done func([]Entry, error)) {
 	id := b.ID(provider)
 	if id == "" {
 		s.post(func() { done(nil, fmt.Errorf("%w: board %q has no %s ID", ErrNoPlatformID, name, provider)) })
+		return
+	}
+	if provider == ProviderSteam {
+		s.scoresSteam(b, q, done)
+		return
+	}
+	if provider == ProviderNewgrounds {
+		s.scoresNewgrounds(b, q, done)
 		return
 	}
 	gameservices.LoadScores(s.cx, id, q.Players, q.Time, q.Limit, func(entries []Entry, err error) {

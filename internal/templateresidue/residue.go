@@ -49,10 +49,10 @@ func Resolve(o *project.Origin, templates []Template) (Template, bool) {
 // Kind returns the origin.keep category a template file counts toward ("rules" or "data"),
 // or "" for a file the comparison leaves out: files game new renders from the project's name and module,
 // project and build settings, the game brief, the template manifest, editor debug configuration under .vscode,
-// tests, playtest recordings and touch layouts.
+// CI workflows under .github, tests, playtest recordings and touch layouts.
 func Kind(name string) string {
 	base := path.Base(name)
-	if strings.HasPrefix(name, ".vscode/") {
+	if strings.HasPrefix(name, ".vscode/") || strings.HasPrefix(name, ".github/") {
 		return ""
 	}
 	switch {

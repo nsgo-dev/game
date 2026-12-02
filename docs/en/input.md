@@ -568,9 +568,9 @@ if err != nil {
 _ = found
 ```
 
-`Load` merges per name across actions, opposite-action axes, motion axes, pointer axes and gamepad axes: any name present in the saved value replaces that name's binding, while names absent from the saved value keep their current (default) bindings. That way, controls added in a newer build stay bound for players loading an older save.
+`Load` merges per name across actions (including triggers and modifiers), mapping contexts, opposite-action axes, motion axes, pointer axes, gamepad axes and vectors: any name present in the saved value replaces that name's binding, while names absent from the saved value keep their current (default) bindings. For a context already pushed onto `Actions`, `Load` merges its saved action bindings while preserving its current runtime priority and enabled state. That way, controls added in a newer build stay bound for players loading an older save.
 
-Explicit unbindings made with `Unbind`, `UnbindAxis`, `UnbindMotionAxis`, `UnbindPointerAxis` or `UnbindGamepadAxis` (or `Bind` with no inputs) are written by `Save` (`[{"kind":"none"}]` for an action, `{}` for an opposite-action axis, and `{"axis":"none"}` for a motion, pointer or gamepad axis), so `Load` keeps them unbound rather than restoring the default. Call `LoadReplace` instead when you want to replace all bindings wholesale with the saved snapshot and drop any binding absent from it.
+Explicit unbindings made with `Unbind`, `UnbindInContext`, `UnbindAxis`, `UnbindMotionAxis`, `UnbindPointerAxis`, `UnbindGamepadAxis` or `UnbindVector` (or `Bind` with no inputs) are written by `Save` (`[{"kind":"none"}]` for an action, `{}` for an opposite-action axis or vector, and `{"axis":"none"}` for a motion, pointer or gamepad axis), so `Load` keeps them unbound rather than restoring the default. Call `LoadReplace` instead when you want to replace all bindings and contexts wholesale with the saved snapshot and drop any binding absent from it.
 
 When `key` is absent, both `Load` and `LoadReplace` return `(false, nil)` and leave existing default bindings intact. If the stored JSON is invalid, has a field they do not know or uses an unknown format, they leave bindings untouched and return `(false, err)`.
 
@@ -593,23 +593,57 @@ actions.PushContext(input.InputContext{
 actions.PopContext("menu")
 ```
 
-An enabled context's bindings are evaluated together with those made with `Bind`. A physical input bound in a context is consumed: contexts of lower precedence and the bindings made with `Bind` do not see it, so two modes that bind the same key never both fire. A higher `Priority` takes precedence, and among equal priorities the context pushed last does. Pushing a context under a name already pushed replaces it. `SetContextEnabled(name, false)` turns a context off without losing its place, and `Contexts()` lists the enabled contexts, highest precedence first. Inputs are compared whole, so two touch regions consume each other only when their bounds are equal.
+An enabled context's bindings are evaluated together with those made with `Bind` / `BindAction`. A physical input bound in a context is consumed: contexts of lower precedence and the bindings made with `Bind` do not see it, so two modes that bind the same key never both fire. A higher `Priority` takes precedence, and among equal priorities the context pushed last does. Pushing a context under a name already pushed replaces it. `SetContextEnabled(name, false)` turns a context off without losing its place, `Contexts()` lists the enabled contexts highest precedence first, and `AllContexts()` lists all pushed contexts including disabled ones. Inputs are compared whole, so two touch regions consume each other only when their bounds are equal.
 
-`ActionNames` includes the actions bound in contexts, while `Bindings`, `Save` and `Load` cover only the bindings made with `Bind`. `Reset` keeps the pushed contexts. Each `Player` has its own `Actions`, so each player pushes its own contexts.
+Rebind actions inside a pushed context with `BindInContext`, `BindActionInContext` and `UnbindInContext`, and inspect them with `ContextBindings` and `ContextActionBindings`. `ActionNames` includes the actions bound in contexts, while `Bindings` covers only top-level bindings made with `Bind`. `Save` and `Load` persist bindings per context. `Reset` keeps the pushed contexts. Each `Player` exposes `PushContext`, `PopContext`, `SetContextEnabled`, `Contexts`, `Vector` and `Phase` on its own `Actions`.
 
 ## Vector actions
 
-`BindVector` reads a two-dimensional action from two axes, such as axes over four movement actions or a stick bound with `BindGamepadAxis`, and `Vector` returns it as a `math2d.Vec2` for the current step:
+`BindVector` reads a two-dimensional action from two axes, and `BindVectorSpec` reads a 2D action from axes (`X`, `Y`), four directional actions (`Left`, `Right`, `Up`, `Down`) and/or a gamepad stick (`GamepadStickLeft`, `GamepadStickRight`), with optional `Modifiers`. `Vector` returns the result as a `math2d.Vec2` for the current step:
 
 ```go
-actions.BindAxis("move_x", "left", "right")
-actions.BindAxis("move_y", "up", "down")
-actions.BindVector("move", input.VectorBinding{X: "move_x", Y: "move_y"})
+actions.BindVectorSpec("move", input.VectorSpec{
+	Left:  "left",
+	Right: "right",
+	Up:    "up",
+	Down:  "down",
+	Stick: input.GamepadStickLeft,
+})
 
 v := actions.Vector("move")
 ```
 
-A vector longer than 1, such as two digital axes held at once, is scaled back to length 1 so a diagonal is no faster than a straight line; a shorter one, such as a partly tilted stick, is returned as read. Set `Raw: true` to get the two axis values as read. `BindVector` with empty `X` and `Y` unbinds the vector, and `VectorBinding(name)` returns its binding.
+A vector longer than 1, such as two digital axes held at once, is scaled back to length 1 so a diagonal is no faster than a straight line; a shorter one, such as a partly tilted stick, is returned as read. Set `Raw: true` to skip length normalization. `SetVectorModifiers` attaches ordered `Modifier` transforms (`ModifierNegate`, `ModifierSwizzle`, `ModifierScale`), `UnbindVector` (or `BindVector` with empty axes) unbinds the vector, and `VectorBinding`, `VectorSpec` and `VectorNames` inspect bound vectors.
+
+## Fixed-step triggers, phases and modifiers
+
+Bind physical inputs with fixed-step `TriggerSpec` and `Modifier` lists via `BindAction`, `BindActionInContext`, `InputContext.ActionBindings` or `game.yaml` (`trigger` and `modifiers` on any binding):
+
+```go
+actions.SetStepRate(60)
+actions.BindAction("charge", input.ActionBinding{
+	Input:   input.Key("e"),
+	Trigger: &input.TriggerSpec{Kind: input.TriggerHold, TimeMillis: 500},
+})
+actions.BindAction("heavyAttack", input.ActionBinding{
+	Input:   input.MouseButton(core.MouseButtonLeft),
+	Trigger: &input.TriggerSpec{Kind: input.TriggerChord, With: "shift"},
+})
+```
+
+All five trigger kinds are evaluated strictly on fixed `Actions.Step()` ticks using `StepRate()` so live runs and [`replay`](replay.md) recordings match bit for bit:
+
+| `TriggerKind` | Behavior |
+| --- | --- |
+| `TriggerHold` (`hold`) | Fires once the binding has been held continuously for `TimeMillis` (defaults to `DefaultHoldTimeMillis`, 500 ms). Releasing earlier reports `PhaseCanceled`. |
+| `TriggerTap` (`tap`) | Fires on release when released within `TimeMillis` (defaults to `DefaultTapTimeMillis`, 200 ms). Holding past `TimeMillis` reports `PhaseCanceled`. |
+| `TriggerDoubleTap` (`doubleTap`) | Fires on a second tap completed within `IntervalMillis` (defaults to `DefaultDoubleTapIntervalMillis`, 300 ms) of the first tap. |
+| `TriggerChord` (`chord`) | Fires while the binding is held together with the action named by `With`. Self-references and chord cycles fail closed. |
+| `TriggerRepeat` (`repeat`) | Fires on press and then every `IntervalMillis` while held (after an optional `TimeMillis` initial delay), alternating through released steps so `JustPressed` and replays observe every pulse. |
+
+Query `Actions.Phase(name)` (or `Player.Phase(name)`) on each step to inspect the lifecycle phase: `PhaseNone`, `PhaseStarted`, `PhaseOngoing`, `PhaseTriggered`, `PhaseCompleted` or `PhaseCanceled`. Untriggered actions report `PhaseTriggered` while pressed and `PhaseCompleted` on `JustReleased`.
+
+Per-binding `Modifiers` (`ModifierNegate`, `ModifierSwizzle`, `ModifierScale`) transform evaluated values in order through `ApplyModifiers`, scaling or negating scalar contributions in `Axis` and assembling 2D vectors in `Vector`. Non-finite or negative scale parameters are rejected by `Modifier.Validate` and ignored safely at runtime.
 
 ## Glyph sets and prompts
 
@@ -623,9 +657,9 @@ The [placeholder pack](placeholder.md#loading-it-in-code) provides a CC0 glyph s
 
 `Actions.Pointer` returns the latest pointer position through the same `MapPoint` transform used for region bindings. `Actions.Touches` returns current touch IDs in stable order, so gameplay can read them from one input owner instead of duplicating view callbacks. Wheel accumulation and replay fields remain separate extensions.
 
-## Contexts, vectors and trigger descriptors
+## Contexts, vectors and triggers in game.yaml
 
-`Actions.PushContext` installs prioritized binding layers with physical-input consumption, and `Vector` normalizes paired axes by default. `TriggerSpec` is a serializable descriptor for hold, tap, double-tap, chord and repeat triggers, and `TriggerSpec.Validate` checks its kind and durations. `Actions` does not evaluate triggers yet, so a game validates the descriptor and runs its own fixed-step adapter.
+Declare `input.contexts`, `input.vectors`, and per-binding `trigger` and `modifiers` directly in [`game.yaml`](project.md#the-file) and apply them with `project.File.BindInput`. The editor's Input map page shows and edits declared contexts with full undo/redo support.
 
 ## Controller reconnect panel
 

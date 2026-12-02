@@ -914,7 +914,7 @@ layers:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `*.screen.yaml`, such as `screens/hud.screen.yaml` and `screens/pause.screen.yaml` | `version: 1` | `gameui.ParseScreen`, `gameui.EncodeScreen`, `gameui.LoadScreenFS`, `gameui.BuildScreen` | [gameui](gameui.md); schema `https://nsgo.games/schemas/screen.v1.json` |
+| `*.screen.yaml`, such as `screens/hud.screen.yaml` and `screens/pause.screen.yaml` | `version: 1` or `version: 2` | `gameui.ParseScreen`, `gameui.EncodeScreen`, `gameui.LoadScreenFS`, `gameui.ResolveScreen`, `gameui.BuildScreen` | [gameui](gameui.md); schemas `https://nsgo.games/schemas/screen.v1.json` and `https://nsgo.games/schemas/screen.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
@@ -1005,6 +1005,34 @@ nodes:
     pivot:
       x: 0.5
       "y": 0.5
+```
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
 ```
 
 <!-- format: input#touch -->
@@ -1187,6 +1215,44 @@ probes:
       - [0, 0, 0]
       - [0, 0, 0]
       - [0, 0, 0]
+```
+
+<!-- format: render3d#lightmaps -->
+### Baked lightmap sidecars
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `*.lightmaps.yaml`, such as `scenes/room.lightmaps.yaml`, beside a scene or named by `SceneDoc.Lightmaps` | `version: 1` | `render3d.ParseLightmapSidecar`, `render3d.EncodeLightmapSidecar`, `render3d.LoadLightmapSidecarFS`; written by `game bake lightmaps` (`render3d/lightbake.BakeScene`) | [render3d](render3d.md); schema `https://nsgo.games/schemas/lightmaps.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/lightmaps.v1.json
+version: 1
+sceneHash: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+probeGrid: scenes/room.probes.yaml
+atlases:
+  - id: atlas0
+    path: scenes/room.lightmap_0.png
+    width: 256
+    height: 256
+    encoding: rgbm
+    rgbmMaxRange: 8
+objects:
+  - object: floor
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0, 0]
+    intensity: 1
+    uv2:
+      source: bin
+      buffer: scenes/room.uv2.bin
+      vertexCount: 4
+  - object: wall
+    atlas: atlas0
+    scale: [0.5, 0.5]
+    offset: [0.5, 0]
+    intensity: 1
+    uv2:
+      source: texcoord1
 ```
 
 <!-- format: tilemap#tileset -->
@@ -1379,6 +1445,13 @@ root:
         branch: Spine
         weight: 1
       mode: override
+modifiers:
+  - name: headLook
+    lookAt:
+      bone: Head
+      maxYaw: 1.2
+      maxPitch: 0.6
+      smooth: 8
 ```
 
 <!-- format: animclip -->
@@ -1663,6 +1736,56 @@ tracks:
         fadeIn: 2s
 ```
 
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cutscene.v2.json
+version: 2
+kind: timeline
+scene: scenes/keep.scene.yaml
+length: 6s
+blendOut: 800ms
+skippable: true
+tracks:
+  - id: camera
+    kind: camera
+    clips:
+      - id: open
+        start: 0s
+        duration: 2s
+        action: shot
+        target: hero
+        pos: [0, 4, 12]
+        offset: [0, 1.2, 0]
+        fov: 52
+      - id: sweep
+        start: 2s
+        duration: 4s
+        easing: easeInOut
+        action: dolly
+        target: hero
+        offset: [0, 1.2, 0]
+        fov: 55
+        path: cam_path
+  - id: hero
+    kind: actor
+    target: hero
+    clips:
+      - id: approach
+        start: 0s
+        duration: 3s
+        easing: easeOut
+        action: move3d
+        fromPos: [0, 0, 6]
+        toPos: [0, 0, 0]
+        state: run
+        crossfade: 200ms
+      - id: idle
+        start: 3s
+        duration: 3s
+        action: state
+        state: idle
+        crossfade: 200ms
+```
+
 <!-- format: rooms -->
 ### Room map
 
@@ -1879,7 +2002,7 @@ abilities:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game loads, such as `combat.cues.yaml` | `version: 1` | `cues.Parse`, `cues.Encode` | [cues](cues.md) |
+| `cues.yaml` / `*.cues.yaml` (checked by `game check`) | `version: 1` | `cues.Parse`, `cues.Encode` | [cues](cues.md); schema `https://nsgo.games/schemas/cues.v1.json` |
 
 ```yaml
 version: 1
@@ -2045,6 +2168,33 @@ curves:
         maxLive: 160
 ```
 
+<!-- format: loot#pool -->
+### Loot draft pools
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `upgrades.yaml` or `shop.yaml` | `version: 1` | `loot.ParsePool`, `loot.EncodePool` | [loot](loot.md#draft-pools) |
+
+```yaml
+version: 1
+name: shop
+levelName: level
+rarityCurve:
+  - at: 1
+    weights:
+      common: 80
+      rare: 20
+options:
+  - id: knight
+    weight: 1
+    rarity: common
+    copies: 22
+  - id: mage
+    weight: 1
+    rarity: rare
+    copies: 14
+```
+
 <!-- format: rpgdata -->
 ### RPG database
 
@@ -2112,10 +2262,10 @@ troops:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game embeds, such as `achievements.yaml` | `version: 1` | `achievements.Parse`, `achievements.Encode` | [achievements](achievements.md) |
+| Any `.yaml` file the game embeds, such as `achievements.yaml` | `version: 1` or `2` | `achievements.Parse`, `achievements.Encode` | [achievements](achievements.md) |
 
 ```yaml
-version: 1
+version: 2
 achievements:
   - id: gem-collector
     title: Gem Collector
@@ -2124,6 +2274,13 @@ achievements:
     platforms:
       gameCenter: dev.nsgo.test.gem_collector
       playGames: CgkIabc123EAIQAg
+      steam:
+        achievement: ACH_GEMS
+        stat: gems
+        thresholds:
+          - 100
+          - 250
+      newgrounds: "12345"
 ```
 
 <!-- format: online/leaderboard -->
@@ -2131,17 +2288,22 @@ achievements:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game embeds, such as `leaderboards.yaml` | `version: 1` | `leaderboard.Parse`, `leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
+| Any `.yaml` file the game embeds, such as `leaderboards.yaml` | `version: 1` or `2` | `leaderboard.Parse`, `leaderboard.Catalog.Encode` | [leaderboard](leaderboard.md) |
 
 ```yaml
-version: 1
+version: 2
 leaderboards:
   - name: high-score
     gameCenter: dev.nsgo.game.example.high_score
     playGames: CgkI6v7z8vQREAIQAQ
+    steam:
+      name: global_high
+      sort: desc
+      display: numeric
     miniGame:
       key: best
       order: desc
+    newgrounds: "67890"
 ```
 
 <!-- format: online/liveops#reminders -->
@@ -2201,6 +2363,24 @@ placements:
     - name: menu
       kind: banner
       unitId: adunit-menu
+```
+
+<!-- format: online/antiaddiction -->
+### China anti-addiction holiday calendar
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `calendar.yaml` passed to `antiaddiction.ParseCalendar` or `antiaddiction.LoadCalendarFromRoot` | `version: 1` | `antiaddiction.ParseCalendar`, `(*antiaddiction.Calendar).Marshal` | [Releasing in Mainland China](shipping-china.md#real-name-verification-and-minors-anti-addiction) |
+
+```yaml
+version: 1
+holidays:
+  - "2026-01-01"
+  - "2026-05-01"
+  - "2026-10-01"
+workdays:
+  - "2026-02-14"
+  - "2026-10-10"
 ```
 
 <!-- format: online/liveops/schedule -->
@@ -4101,6 +4281,19 @@ It records the current app version, first-launch timestamp, lifetime session cou
 
 It records each declared purpose's choice (`"unknown"`, `"granted"`, or `"denied"`), UTC timestamp, privacy policy version, and source (`"prompt"`, `"settings"`, `"default"`, `"gpc"`, or `"migration"`). Any unknown field, trailing data, unrecognised choice or unsupported version fails closed across every regime without overwriting the key until the player saves new choices.
 
+<!-- format: online/liveops#age-gate -->
+### Age gate record
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| A key in `core.Storage`, `Key` (default `age_gate`) | `version: 1` | `liveops.AgeGate`, which keeps it for itself | [liveops](liveops.md#age-gate-and-child-mode) |
+
+```json
+{"version":1,"band":"under13","asked_at":"2026-11-30T10:00:00Z"}
+```
+
+It records only the player's declared age band (`"under13"`, `"13to15"`, `"16to17"`, or `"adult"`) and the UTC RFC 3339 timestamp when the question was answered — never a date of birth. Any unknown field, trailing data, unrecognised band, zero timestamp or unsupported version fails closed into child mode without overwriting the key.
+
 <!-- format: online/liveops#batch-state -->
 ### Analytics batch queue state
 
@@ -4203,6 +4396,37 @@ layouts:
         every: 2
 ```
 
+<!-- format: online/netplay#replication -->
+### World replication configuration
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `net/replication.yaml` declaring spawnable prefab kinds, optional spawn limit, and synced components | `version: 1` (`netplay.ReplicationConfigVersion`) | `netplay.ParseReplicationYAML`, `netplay.EncodeReplicationYAML` | [netplay](netplay.md#world-replication-worldsync); schema `https://nsgo.games/schemas/replication.v1.json` |
+
+`prefabs` maps unique non-zero wire `kind` numbers to prefab names (`worldsync.PrefabsFromDocument` binds them to `*entities.Prefab` templates and checks the 64-bit `PrefabTableHash` on every snapshot). `spawnLimit` caps live server spawns (`0` means unlimited; negative values are refused). `components` lists synced component names with optional `sync` (`always`, `on_change`, `spawn`, or `never`), `interpolate` (`none`, `linear`, `slerp`, `angle`, or `step`), `every` tick interval, and `owner` (`server` or `client`). Unknown fields, trailing YAML documents, and any version other than 1 are refused, and `EncodeReplicationYAML` writes prefabs sorted by ascending `kind` and components sorted by ascending `name`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/replication.v1.json
+version: 1
+spawnLimit: 128
+prefabs:
+  - kind: 1
+    prefab: soldier
+  - kind: 2
+    prefab: crate
+components:
+  - name: aim
+    sync: always
+    owner: client
+  - name: health
+    sync: on_change
+  - name: team
+    sync: spawn
+  - name: transform
+    sync: always
+    interpolate: linear
+```
+
 <!-- format: online/audit -->
 ### Audit log
 
@@ -4290,23 +4514,23 @@ bones:
   Spine: mixamorig:Spine
 ```
 
-<!-- format: assets -->
+<!-- format: assets/remote -->
 ### DLC pack manifest
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| A `.json` file the game downloads, listing the packs it can install | none; each pack has its own `version` | `assets.ParsePackManifest` | [assets](assets.md) |
+| A `.json` file the game downloads, listing the packs it can install | none; each pack has its own `version` | `remote.ParsePackManifest` | [assets](assets.md) |
 
 ```json
 {"packs": [{"id": "forest", "url": "https://cdn.example.com/forest.zip", "version": "1.0.0", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
 ```
 
-<!-- format: assets#catalog -->
+<!-- format: assets/remote#catalog -->
 ### Signed DLC catalog
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `catalog.json`, written by `game dlc build` and fetched by `DLCManager.FetchCatalog` | `version: 1` | `assets.ParseCatalog`, `assets.EncodeCatalog`, `assets.SignCatalog`, `assets.VerifyCatalog` | [assets](assets.md#downloadable-packs-dlc) |
+| `catalog.json`, written by `game dlc build` and fetched by `DLCManager.FetchCatalog` | `version: 1` | `remote.ParseCatalog`, `remote.EncodeCatalog`, `remote.SignCatalog`, `remote.VerifyCatalog` | [assets](assets.md#downloadable-packs-dlc) |
 
 `serial` is a strictly positive integer that increases on every update for rollback protection; `signature` is a hex- or base64-encoded Ed25519 signature over `Catalog.CanonicalBytes()` (`version`, `serial`, and `packs` sorted by `id`, covering each pack's `id`, `group`, `url`, `version`, `min_build`, `max_build`, `size`, and lowercase `sha256`). Unknown fields, duplicate keys, trailing data, a zero `serial`, duplicate pack IDs, and malformed hashes or signatures are refused.
 
@@ -4348,12 +4572,12 @@ include: [levels/forest/**, music/forest*.m4a]
 exclude: ['**/*.psd']
 ```
 
-<!-- format: assets#remote -->
+<!-- format: assets/remote#manifest -->
 ### Remote asset manifest
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `remote.yaml`, written by `game assets` when `assets.remote` is configured | `version: 1` | `assets.ParseRemoteManifest`, `assets.EncodeRemoteManifest` | [assets](assets.md#remote-assets) |
+| `remote.yaml`, written by `game assets` when `assets.remote` is configured | `version: 1` | `remote.ParseManifest`, `remote.EncodeManifest` | [assets](assets.md#remote-assets) |
 
 ```yaml
 version: 1
@@ -4369,12 +4593,12 @@ files:
     sha256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
-<!-- format: assets#remote-cache -->
+<!-- format: assets/remote#cache -->
 ### Remote asset cache index
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `index.yaml` inside a `DirRemoteCache` directory | `version: 1` | `assets.DirRemoteCache` | [assets](assets.md#remote-assets) |
+| `index.yaml` inside a `DirCache` directory | `version: 1` | `remote.DirCache` | [assets](assets.md#remote-assets) |
 
 ```yaml
 version: 1

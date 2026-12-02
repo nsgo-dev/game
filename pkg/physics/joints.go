@@ -231,10 +231,10 @@ func bodyLocalDir(b *RigidBody, world core.Point, defX, defY float64) core.Point
 }
 
 func applyAngularImpulse2D(a, b *RigidBody, imp float64) {
-	if a != nil && !a.Static {
+	if a != nil && !a.fixed() {
 		a.AngularVel = float32(float64(a.AngularVel) - float64(imp*float64(a.InvInertia)))
 	}
-	if b != nil && !b.Static {
+	if b != nil && !b.fixed() {
 		b.AngularVel = float32(float64(b.AngularVel) + float64(imp*float64(b.InvInertia)))
 	}
 }
@@ -1414,12 +1414,12 @@ func (j *PrismaticJoint) applyAxisImpulse(imp float64) {
 		return
 	}
 	lx, ly := float64(imp*j.ax), float64(imp*j.ay)
-	if !j.A.Static {
+	if !j.A.fixed() {
 		j.A.VX = float32(float64(j.A.VX) - float64(lx*float64(j.A.InvMass)))
 		j.A.VY = float32(float64(j.A.VY) - float64(ly*float64(j.A.InvMass)))
 		j.A.AngularVel = float32(float64(j.A.AngularVel) - float64(float64(imp*j.a1)*float64(j.A.InvInertia)))
 	}
-	if !j.B.Static {
+	if !j.B.fixed() {
 		j.B.VX = float32(float64(j.B.VX) + float64(lx*float64(j.B.InvMass)))
 		j.B.VY = float32(float64(j.B.VY) + float64(ly*float64(j.B.InvMass)))
 		j.B.AngularVel = float32(float64(j.B.AngularVel) + float64(float64(imp*j.a2)*float64(j.B.InvInertia)))
@@ -1461,13 +1461,13 @@ func (j *PrismaticJoint) solveVelocity() {
 	}
 
 	pLx, pLy := float64(lamPerp*j.px), float64(lamPerp*j.py)
-	if !j.A.Static {
+	if !j.A.fixed() {
 		j.A.VX = float32(float64(j.A.VX) - float64(pLx*float64(j.A.InvMass)))
 		j.A.VY = float32(float64(j.A.VY) - float64(pLy*float64(j.A.InvMass)))
 		angA := float64(lamPerp*j.s1) + lamAng
 		j.A.AngularVel = float32(float64(j.A.AngularVel) - float64(angA*float64(j.A.InvInertia)))
 	}
-	if !j.B.Static {
+	if !j.B.fixed() {
 		j.B.VX = float32(float64(j.B.VX) + float64(pLx*float64(j.B.InvMass)))
 		j.B.VY = float32(float64(j.B.VY) + float64(pLy*float64(j.B.InvMass)))
 		angB := float64(lamPerp*j.s2) + lamAng
@@ -1985,12 +1985,12 @@ func (j *WheelJoint) applyWheelAxisImpulse(imp float64) {
 		return
 	}
 	lx, ly := float64(imp*j.ax), float64(imp*j.ay)
-	if !j.A.Static {
+	if !j.A.fixed() {
 		j.A.VX = float32(float64(j.A.VX) - float64(lx*float64(j.A.InvMass)))
 		j.A.VY = float32(float64(j.A.VY) - float64(ly*float64(j.A.InvMass)))
 		j.A.AngularVel = float32(float64(j.A.AngularVel) - float64(float64(imp*j.a1)*float64(j.A.InvInertia)))
 	}
-	if !j.B.Static {
+	if !j.B.fixed() {
 		j.B.VX = float32(float64(j.B.VX) + float64(lx*float64(j.B.InvMass)))
 		j.B.VY = float32(float64(j.B.VY) + float64(ly*float64(j.B.InvMass)))
 		j.B.AngularVel = float32(float64(j.B.AngularVel) + float64(float64(imp*j.a2)*float64(j.B.InvInertia)))
@@ -2054,12 +2054,12 @@ func (j *WheelJoint) solveVelocity() {
 			float64(j.sAx*float64(j.A.AngularVel))
 		lam := float64(-vPerp * j.perpMass)
 		pLx, pLy := float64(lam*j.px), float64(lam*j.py)
-		if !j.A.Static {
+		if !j.A.fixed() {
 			j.A.VX = float32(float64(j.A.VX) - float64(pLx*float64(j.A.InvMass)))
 			j.A.VY = float32(float64(j.A.VY) - float64(pLy*float64(j.A.InvMass)))
 			j.A.AngularVel = float32(float64(j.A.AngularVel) - float64(float64(lam*j.sAx)*float64(j.A.InvInertia)))
 		}
-		if !j.B.Static {
+		if !j.B.fixed() {
 			j.B.VX = float32(float64(j.B.VX) + float64(pLx*float64(j.B.InvMass)))
 			j.B.VY = float32(float64(j.B.VY) + float64(pLy*float64(j.B.InvMass)))
 			j.B.AngularVel = float32(float64(j.B.AngularVel) + float64(float64(lam*j.sBx)*float64(j.B.InvInertia)))

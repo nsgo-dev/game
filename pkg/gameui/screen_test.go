@@ -44,11 +44,11 @@ func TestScreenParseValidationAndRoundTrip(t *testing.T) {
 		{"empty", "", "empty"},
 		{"missing version", "designWidth: 640\ndesignHeight: 360\n", "version"},
 		{"zero version", "version: 0\ndesignWidth: 640\ndesignHeight: 360\n", "version"},
-		{"future version", "version: 2\ndesignWidth: 640\ndesignHeight: 360\n", "version"},
+		{"future version", "version: 3\ndesignWidth: 640\ndesignHeight: 360\n", "version"},
 		{"unknown field", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nextra: 1\n", "extra"},
 		{"non-positive designWidth", "version: 1\ndesignWidth: 0\ndesignHeight: 360\n", "designWidth"},
 		{"bad scaleMode", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nscaleMode: zoom\n", "scaleMode"},
-		{"unknown node type", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: slider\n", "unknown type"},
+		{"unknown node type", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: spinner\n", "unknown type"},
 		{"unknown anchor", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: label\n    anchor: middle\n", "unknown anchor"},
 		{"duplicate id", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: dup\n    type: label\n  - id: dup\n    type: button\n", "duplicate node id"},
 		{"duplicate focusOrder", "version: 1\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    type: button\n    focusOrder: 1\n  - id: b\n    type: button\n    focusOrder: 1\n", "repeats focusOrder"},
@@ -686,6 +686,9 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 		gameui.NodeControllerReconnect,
 		gameui.NodeTextField,
 		gameui.NodeImage,
+		gameui.NodeProgressBar,
+		gameui.NodeSlider,
+		gameui.NodeToggle,
 	}
 
 	type fieldCase struct {
@@ -725,6 +728,9 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeTouchButton: true,
 				gameui.NodeTextField:   true,
 				gameui.NodeImage:       true,
+				gameui.NodeProgressBar: true,
+				gameui.NodeSlider:      true,
+				gameui.NodeToggle:      true,
 			},
 		},
 		{
@@ -762,6 +768,9 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeLabel:       true,
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
+				gameui.NodeProgressBar: true,
+				gameui.NodeSlider:      true,
+				gameui.NodeToggle:      true,
 			},
 		},
 		{
@@ -807,6 +816,9 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
 				gameui.NodeTextField:   true,
+				gameui.NodeProgressBar: true,
+				gameui.NodeSlider:      true,
+				gameui.NodeToggle:      true,
 			},
 		},
 		{
@@ -818,6 +830,9 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeTouchButton: true,
 				gameui.NodeTouchStick:  true,
 				gameui.NodeTextField:   true,
+				gameui.NodeProgressBar: true,
+				gameui.NodeSlider:      true,
+				gameui.NodeToggle:      true,
 			},
 		},
 		{
@@ -840,6 +855,8 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeButton:      true,
 				gameui.NodeTouchButton: true,
 				gameui.NodeTextField:   true,
+				gameui.NodeSlider:      true,
+				gameui.NodeToggle:      true,
 			},
 		},
 		{
@@ -849,6 +866,8 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 				gameui.NodeButton:      true,
 				gameui.NodeTouchStick:  true,
 				gameui.NodeTouchButton: true,
+				gameui.NodeSlider:      true,
+				gameui.NodeToggle:      true,
 			},
 		},
 		{
@@ -925,9 +944,11 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 		},
 		{
 			field:   "min",
-			snippet: "    min: 10\n",
+			snippet: "    min: -10\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeImageProgress: true,
+				gameui.NodeProgressBar:   true,
+				gameui.NodeSlider:        true,
 			},
 		},
 		{
@@ -935,13 +956,52 @@ func TestScreenNodeTypeFieldValidationMatrix(t *testing.T) {
 			snippet: "    max: 100\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeImageProgress: true,
+				gameui.NodeProgressBar:   true,
+				gameui.NodeSlider:        true,
+			},
+		},
+		{
+			field:   "step",
+			snippet: "    step: 0.1\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeSlider: true,
 			},
 		},
 		{
 			field:   "value",
-			snippet: "    value: 40\n",
+			snippet: "    value: 0.4\n",
 			allowed: map[gameui.ScreenNodeType]bool{
 				gameui.NodeImageProgress: true,
+				gameui.NodeProgressBar:   true,
+				gameui.NodeSlider:        true,
+			},
+		},
+		{
+			field:   "fillColor",
+			snippet: "    fillColor: '#e04040'\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeProgressBar: true,
+			},
+		},
+		{
+			field:   "style",
+			snippet: "    style: switch\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeToggle: true,
+			},
+		},
+		{
+			field:   "checked",
+			snippet: "    checked: true\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeToggle: true,
+			},
+		},
+		{
+			field:   "group",
+			snippet: "    group: difficulty\n",
+			allowed: map[gameui.ScreenNodeType]bool{
+				gameui.NodeToggle: true,
 			},
 		},
 		{

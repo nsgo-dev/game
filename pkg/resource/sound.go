@@ -20,6 +20,7 @@ type Sound struct {
 	Mode     string         `yaml:"mode,omitempty"`
 	Pitch    [2]float32     `yaml:"pitch,omitempty"`
 	Volume   [2]float32     `yaml:"volume,omitempty"`
+	Doppler  bool           `yaml:"doppler,omitempty"`
 	Variants []SoundVariant `yaml:"variants"`
 	Spatial  *SoundSpatial  `yaml:"spatial,omitempty"`
 	Caption  *SoundCaption  `yaml:"caption,omitempty"`
@@ -57,12 +58,13 @@ type SoundVariant struct {
 	Weight float32 `yaml:"weight,omitempty"`
 }
 
-// SoundSpatial describes optional distance attenuation and a directional cone.
+// SoundSpatial describes optional distance attenuation, distance low-pass cutoff, and a directional cone.
 type SoundSpatial struct {
-	Near    float32    `yaml:"near,omitempty"`
-	Far     float32    `yaml:"far,omitempty"`
-	Rolloff string     `yaml:"rolloff,omitempty"`
-	Cone    *SoundCone `yaml:"cone,omitempty"`
+	Near        float32    `yaml:"near,omitempty"`
+	Far         float32    `yaml:"far,omitempty"`
+	Rolloff     string     `yaml:"rolloff,omitempty"`
+	FarCutoffHz float32    `yaml:"farCutoffHz,omitempty"`
+	Cone        *SoundCone `yaml:"cone,omitempty"`
 }
 
 // SoundCone describes the full inner and outer cone angles in radians.
@@ -112,6 +114,9 @@ func (s *Sound) Validate() error {
 		}
 		if s.Spatial.Rolloff != "" && s.Spatial.Rolloff != "linear" && s.Spatial.Rolloff != "inverse" && s.Spatial.Rolloff != "exponential" {
 			return loaderr.Errorf("spatial.rolloff", "choose linear, inverse or exponential", "resource: sound spatial rolloff %q is invalid", s.Spatial.Rolloff)
+		}
+		if !finiteNonNegative(s.Spatial.FarCutoffHz) {
+			return loaderr.Errorf("spatial.farCutoffHz", "set farCutoffHz to a finite number >= 0", "resource: sound spatial farCutoffHz %v must be finite and non-negative", s.Spatial.FarCutoffHz)
 		}
 		if c := s.Spatial.Cone; c != nil {
 			const maxAngle = float32(2 * math.Pi)

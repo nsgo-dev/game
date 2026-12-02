@@ -8,10 +8,12 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -86,7 +88,7 @@ func TestTemplateRegistry(t *testing.T) {
 		}
 
 		files := collectFiles(t, tmpl.files)
-		for _, need := range []string{"go.mod.tmpl", "go.sum", "game.yaml", "template.yaml", "nsgo.yaml", "main.go", "README.md", ".gitignore", ".gitattributes"} {
+		for _, need := range []string{"go.mod.tmpl", "go.sum", "game.yaml", "template.yaml", "nsgo.yaml", "main.go", "README.md", ".gitignore", ".gitattributes", ciWorkflowPath} {
 			if _, ok := files[need]; !ok {
 				t.Errorf("template %s has no %s", tmpl.name, need)
 			}
@@ -254,7 +256,8 @@ func TestTemplateExportPresets(t *testing.T) {
 			}
 			var nsgo struct {
 				Build struct {
-					Targets []string `yaml:"targets"`
+					Targets     []string `yaml:"targets"`
+					ReleaseTags []string `yaml:"release_tags"`
 				} `yaml:"build"`
 			}
 			if err := yaml.Unmarshal(nsgoData, &nsgo); err != nil {
@@ -262,6 +265,9 @@ func TestTemplateExportPresets(t *testing.T) {
 			}
 			if len(nsgo.Build.Targets) == 0 {
 				t.Fatalf("%s: build.targets is empty", project.NSGoFileName)
+			}
+			if !slices.Contains(nsgo.Build.ReleaseTags, releaseplan.ReleaseTag) {
+				t.Errorf("%s: build.release_tags = %v, missing %q so nsgo build -release compiles out pkg/mcp and dev packages", project.NSGoFileName, nsgo.Build.ReleaseTags, releaseplan.ReleaseTag)
 			}
 			for _, target := range nsgo.Build.Targets {
 				if !project.IsPortableTarget(target) {
@@ -331,6 +337,351 @@ func TestTemplateGitFiles(t *testing.T) {
 				if !slices.Contains(lines, want) {
 					t.Errorf(".gitignore missing %q:\n%s", want, ignore)
 				}
+			}
+		})
+	}
+}
+
+type githubWorkflowDoc struct {
+	Name string                       `yaml:"name"`
+	Jobs map[string]githubWorkflowJob `yaml:"jobs"`
+}
+
+type githubWorkflowJob struct {
+	Name     string `yaml:"name"`
+	If       string `yaml:"if"`
+	RunsOn   string `yaml:"runs-on"`
+	Strategy struct {
+		Matrix struct {
+			Include []struct {
+				Name string `yaml:"name"`
+				OS   string `yaml:"os"`
+			} `yaml:"include"`
+		} `yaml:"matrix"`
+	} `yaml:"strategy"`
+	Steps []struct {
+		Name  string `yaml:"name"`
+		Uses  string `yaml:"uses"`
+		Run   string `yaml:"run"`
+		Shell string `yaml:"shell"`
+	} `yaml:"steps"`
+}
+
+// TestTemplateCIWorkflow checks that every template ships the canonical .github/workflows/ci.yml with LF line endings, configurable runner variables, only real game/nsgo CLI commands and flags, and passes actionlint.
+func TestTemplateCIWorkflow(t *testing.T) {
+	want := defaultCIWorkflowContent()
+	for _, tmpl := range projectTemplates {
+		t.Run(tmpl.name, func(t *testing.T) {
+			raw, err := fs.ReadFile(tmpl.files, ciWorkflowPath)
+			if err != nil {
+				t.Fatalf("%s: %v", ciWorkflowPath, err)
+			}
+			if bytes.ContainsRune(raw, '\r') {
+				t.Errorf("%s contains CR bytes; use LF line endings", ciWorkflowPath)
+			}
+			if string(raw) != want {
+				t.Errorf("%s differs from defaultCIWorkflowContent()", ciWorkflowPath)
+			}
+		})
+	}
+
+	var wf githubWorkflowDoc
+	if err := yaml.Unmarshal([]byte(want), &wf); err != nil {
+		t.Fatalf("parse %s: %v", ciWorkflowPath, err)
+	}
+	if strings.Contains(want, "depot-") {
+		t.Errorf("%s must not hardcode Depot runner labels for user projects", ciWorkflowPath)
+	}
+	for _, runnerVar := range []string{"vars.RUNNER_LINUX", "vars.RUNNER_MACOS", "vars.RUNNER_WINDOWS"} {
+		if !strings.Contains(want, runnerVar) {
+			t.Errorf("%s does not expose runner variable %s", ciWorkflowPath, runnerVar)
+		}
+	}
+
+	checkJob, ok := wf.Jobs["check"]
+	if !ok {
+		t.Fatalf("%s missing check job", ciWorkflowPath)
+	}
+	testJob, ok := wf.Jobs["test"]
+	if !ok {
+		t.Fatalf("%s missing test job", ciWorkflowPath)
+	}
+	releaseJob, ok := wf.Jobs["release"]
+	if !ok {
+		t.Fatalf("%s missing release job", ciWorkflowPath)
+	}
+	if !strings.Contains(releaseJob.If, "refs/tags/v") {
+		t.Errorf("release job condition %q does not gate on v* tags", releaseJob.If)
+	}
+	var matrixOS []string
+	for _, entry := range testJob.Strategy.Matrix.Include {
+		matrixOS = append(matrixOS, entry.Name)
+	}
+	for _, osName := range []string{"Linux", "macOS", "Windows"} {
+		if !slices.Contains(matrixOS, osName) {
+			t.Errorf("test matrix = %v, missing %s", matrixOS, osName)
+		}
+	}
+
+	// Verify every `go tool game ...` and `go tool nsgo ...` command named in the workflow exists and passes valid flags/verbs.
+	var foundCommands []string
+	for jobName, job := range wf.Jobs {
+		for _, step := range job.Steps {
+			if step.Run == "" {
+				continue
+			}
+			for line := range strings.Lines(step.Run) {
+				fields := strings.Fields(line)
+				if len(fields) < 4 || fields[0] != "go" || fields[1] != "tool" {
+					continue
+				}
+				tool, sub := fields[2], fields[3]
+				args := fields[4:]
+				foundCommands = append(foundCommands, strings.Join(fields, " "))
+				switch tool {
+				case "nsgo":
+					if !slices.Contains(nsgoCommands, sub) {
+						t.Errorf("job %s step %q invokes unknown nsgo command %q", jobName, step.Name, sub)
+					}
+				case "game":
+					cmd := lookup(sub)
+					if cmd == nil {
+						t.Errorf("job %s step %q invokes unknown game command %q", jobName, step.Name, sub)
+						continue
+					}
+					spec := specOf(cmd)
+					flagNames := make(map[string]bool, len(spec.flags))
+					for _, fl := range spec.flags {
+						flagNames[fl.name] = true
+					}
+					for _, arg := range args {
+						if strings.HasPrefix(arg, "-") {
+							flagName, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+							if !flagNames[flagName] {
+								t.Errorf("job %s step %q passes unknown flag %q to game %s", jobName, step.Name, arg, sub)
+							}
+							continue
+						}
+						if sub == "project" && !slices.Contains(projectVerbs, arg) {
+							t.Errorf("job %s step %q passes unknown verb %q to game project", jobName, step.Name, arg)
+						}
+					}
+				default:
+					t.Errorf("job %s step %q invokes unexpected go tool %q", jobName, step.Name, tool)
+				}
+			}
+		}
+	}
+	requiredCommands := []string{
+		"go tool game project check",
+		"go tool game check",
+		"go tool game index -check",
+		"go tool game assets -check",
+		"go tool game replay ./...",
+		"go tool nsgo test ./...",
+		"go tool game release",
+	}
+	for _, req := range requiredCommands {
+		if !slices.Contains(foundCommands, req) {
+			t.Errorf("%s missing required command %q (found %q)", ciWorkflowPath, req, foundCommands)
+		}
+	}
+	if len(checkJob.Steps) == 0 || len(testJob.Steps) == 0 || len(releaseJob.Steps) == 0 {
+		t.Errorf("workflow jobs must declare steps")
+	}
+
+	t.Run("actionlint", func(t *testing.T) {
+		bin, err := exec.LookPath("actionlint")
+		if err != nil {
+			if os.Getenv("REQUIRE_ACTIONLINT") == "1" {
+				t.Fatalf("actionlint is required on PATH when REQUIRE_ACTIONLINT=1: %v", err)
+			}
+			t.Skipf("actionlint not found on PATH: %v", err)
+		}
+		cmd := exec.Command(bin, "-")
+		cmd.Stdin = strings.NewReader(want)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("actionlint failed on %s: %v\n%s", ciWorkflowPath, err, out)
+		}
+	})
+
+	t.Run("release publish script", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("release job runs on macOS bash")
+		}
+		bash := "/bin/bash"
+		if _, err := os.Stat(bash); err != nil {
+			bash, err = exec.LookPath("bash")
+			if err != nil {
+				t.Skipf("bash not found: %v", err)
+			}
+		}
+		var script string
+		for _, step := range releaseJob.Steps {
+			if step.Name == "Publish GitHub Release" {
+				script = step.Run
+				break
+			}
+		}
+		if script == "" {
+			t.Fatalf("release job missing Publish GitHub Release step")
+		}
+
+		runPublish := func(t *testing.T, tag string, existing bool, files []string, dirs []string) string {
+			t.Helper()
+			dir := t.TempDir()
+			binDir := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(dir, "gh.log")
+			ghStub := "#!/bin/sh\n" +
+				"if [ \"$1\" = \"release\" ] && [ \"$2\" = \"view\" ]; then\n" +
+				"  [ \"${GH_EXISTING:-0}\" = \"1\" ] && exit 0 || exit 1\n" +
+				"fi\n" +
+				"printf '%s\\n' \"$*\" >> \"$GH_LOG\"\n"
+			if err := os.WriteFile(filepath.Join(binDir, "gh"), []byte(ghStub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range dirs {
+				if err := os.MkdirAll(filepath.Join(dir, filepath.FromSlash(d)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, f := range files {
+				p := filepath.Join(dir, filepath.FromSlash(f))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("artifact"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command(bash, "-c", script)
+			cmd.Dir = dir
+			existingFlag := "0"
+			if existing {
+				existingFlag = "1"
+			}
+			cmd.Env = append(os.Environ(),
+				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"GH_TOKEN=test-token",
+				"TAG="+tag,
+				"GH_LOG="+logPath,
+				"GH_EXISTING="+existingFlag,
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("publish script failed for tag %q: %v\n%s", tag, err, out)
+			}
+			got, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatalf("read gh log: %v", err)
+			}
+			return strings.TrimSpace(string(got))
+		}
+
+		// Stable tag (no hyphen) exercises bash 3.2 set -u with no --prerelease flag.
+		got := runPublish(t, "v1.0.0", false, []string{"dist/releases/game-macos.dmg", "dist/CREDITS.md"}, []string{"dist/releases/subdir"})
+		if want := "release create v1.0.0 --verify-tag --generate-notes dist/releases/game-macos.dmg dist/CREDITS.md"; got != want {
+			t.Errorf("stable release:\n got: %q\nwant: %q", got, want)
+		}
+
+		// Prerelease tag falling back to top-level dist/* even when dist/CREDITS.md is present.
+		got = runPublish(t, "v1.0.0-rc.1", false, []string{"dist/game-web.zip", "dist/CREDITS.md"}, []string{"dist/web"})
+		if want := "release create v1.0.0-rc.1 --verify-tag --generate-notes --prerelease dist/CREDITS.md dist/game-web.zip"; got != want {
+			t.Errorf("prerelease fallback:\n got: %q\nwant: %q", got, want)
+		}
+
+		// Existing release uploads with --clobber.
+		got = runPublish(t, "v1.0.0", true, []string{"dist/releases/game-macos.dmg"}, nil)
+		if want := "release upload v1.0.0 --clobber dist/releases/game-macos.dmg"; got != want {
+			t.Errorf("existing release upload:\n got: %q\nwant: %q", got, want)
+		}
+	})
+}
+
+// TestGeneratedProjectCIWorkflowRuns creates a project from platformer2d with game new, parses its generated .github/workflows/ci.yml, and executes the workflow's check steps (on Unix) and test steps (on every OS) against this checkout of the game module.
+func TestGeneratedProjectCIWorkflowRuns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs generated project workflow commands")
+	}
+	gameDir, err := filepath.Abs(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubGo(t, nil)
+	dir := filepath.Join(t.TempDir(), "ci-smoke")
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"new", "-template", "platformer2d", "-module", "example.com/ci-smoke", dir}, a); code != 0 {
+		t.Fatalf("game new exit %d: %s", code, stderr)
+	}
+
+	env := append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod"))
+	goCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("go", args...)
+		cmd.Dir, cmd.Env = dir, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	goCmd("mod", "edit", "-replace="+gameModule+"="+gameDir, "-tool="+gameTool)
+	mergeGoSum(t, filepath.Join(dir, "go.sum"), filepath.Join(gameDir, "go.sum"))
+	download := exec.Command("go", "mod", "download")
+	download.Dir, download.Env = dir, append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=mod"))
+	if out, err := download.CombinedOutput(); err != nil {
+		t.Fatalf("go mod download: %v\n%s", err, out)
+	}
+	goCmd("list", gameTool)
+
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(ciWorkflowPath)))
+	if err != nil {
+		t.Fatalf("read generated %s: %v", ciWorkflowPath, err)
+	}
+	var wf githubWorkflowDoc
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatalf("parse generated %s: %v", ciWorkflowPath, err)
+	}
+
+	runStep := func(t *testing.T, script string) {
+		t.Helper()
+		trimmed := strings.TrimSpace(script)
+		// Single-line `go ...` steps run directly so they work without requiring a POSIX shell on Windows.
+		if !strings.Contains(trimmed, "\n") && strings.HasPrefix(trimmed, "go ") {
+			fields := strings.Fields(trimmed)
+			cmd := exec.Command(fields[0], fields[1:]...)
+			cmd.Dir, cmd.Env = dir, env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s failed: %v\n%s", trimmed, err, out)
+			}
+			return
+		}
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			t.Fatalf("bash required to run workflow step %q: %v", trimmed, err)
+		}
+		cmd := exec.Command(bash, "-euo", "pipefail", "-c", trimmed)
+		cmd.Dir, cmd.Env = dir, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("step failed: %v\nscript:\n%s\noutput:\n%s", err, trimmed, out)
+		}
+	}
+
+	t.Run("test", func(t *testing.T) {
+		for _, step := range wf.Jobs["test"].Steps {
+			if step.Run == "" {
+				continue
+			}
+			runStep(t, step.Run)
+		}
+	})
+	if runtime.GOOS != "windows" {
+		t.Run("check", func(t *testing.T) {
+			for _, step := range wf.Jobs["check"].Steps {
+				if step.Run == "" {
+					continue
+				}
+				runStep(t, step.Run)
 			}
 		})
 	}

@@ -21,7 +21,7 @@ import (
 	"github.com/nsgo-dev/game/internal/apiref"
 	"github.com/nsgo-dev/game/internal/formattest"
 	"github.com/nsgo-dev/game/pkg/anim3d"
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/entities"
 	"github.com/nsgo-dev/game/pkg/fog"
@@ -51,6 +51,8 @@ var notJSONFormats = map[string]string{
 	"internal/modelclient":              "decodes JSON request and response bodies for Anthropic Messages and OpenAI-compatible Chat Completions HTTP APIs on the wire",
 	"online/accounts":                   "decodes the JSON bodies of its HTTP API, which is data on the wire",
 	"online/accounts/authtoken":         "decodes the JSON payload of a signed token, which is data on the wire",
+	"online/accounts/sqlstore":          "marshals and unmarshals the JSON metadata column of account_public_profiles inside SQLite and PostgreSQL rather than a standalone file format",
+	"online/antiaddiction/nppa":         "decodes the JSON request and response envelopes of the NPPA HTTP API, which is data on the wire",
 	"online/admin":                      "decodes the JSON bodies of the admin listener's HTTP API, which is data on the wire",
 	"online/admin/console/internal/web": "decodes the JSON answers of the admin listeners' HTTP APIs and of console.json, which are data on the wire",
 	"online/economy":                    "decodes JSON bodies of its HTTP API and internal server-owned records, not a standalone file format",
@@ -75,8 +77,11 @@ var notJSONFormats = map[string]string{
 	"internal/gamecli":                  "decodes project settings JSON and command payloads, not a standalone file format",
 	"editor/internal/acp":               "decodes the JSON-RPC messages of the Agent Client Protocol exchanged with a coding agent over stdio, which are RPC messages on the wire",
 	"online/accounts/identity":          "decodes the claims of signed identity tokens and the provider key sets it fetches, which are data on the wire",
+	"online/internal/ngio":              "decodes JSON responses of the Newgrounds.io v3 HTTP gateway, which is data on the wire",
 	"tooling/godebug":                   "merges its attach configuration into .vscode/launch.json, a file format VS Code defines",
 	"tooling/assets":                    "merges subPackages entries into mini-program app.json or game.json manifests defined by the host platforms",
+	"assets":                            "reads meta.image from packed sprite atlas JSON files",
+	"online/liveops/consent":            "decodes the JSON consent envelope whose format is documented under online/liveops#consent",
 }
 
 // codeFormat is an entry of the File Formats page for a format that is not a YAML format with conformance checks: a JSON format, a Yarn script or another tool's format.
@@ -108,6 +113,7 @@ var codeFormats = map[string]codeFormat{
 	"online/liveops#sync":                 {decl: "syncState", lang: "json", checkedBy: "TestSyncStateExamplesOnFormatsPage"},
 	"online/liveops#review":               {decl: "reviewPromptState", lang: "json", checkedBy: "TestReviewStateExamplesOnFormatsPage"},
 	"online/liveops#consent":              {decl: "consentEnvelope", lang: "json", checkedBy: "TestConsentRecordExamplesOnFormatsPage"},
+	"online/liveops#age-gate":             {decl: "ageGateEnvelope", lang: "json", checkedBy: "TestAgeRecordExamplesOnFormatsPage"},
 	"online/liveops#batch-state":          {decl: "batchState", lang: "json", checkedBy: "TestBatchStateExamplesOnFormatsPage"},
 	"online/liveops/analytics#events":     {decl: "DecodeRecord", lang: "json", read: readAnalyticsRecord},
 	"quest#snapshot":                      {decl: "Snapshot", lang: "json", read: readQuestSnapshot},
@@ -116,8 +122,8 @@ var codeFormats = map[string]codeFormat{
 	"online/audit":                        {decl: "Open", lang: "json", read: readAuditLog},
 	"l10n#catalog":                        {decl: "Catalog.LoadJSON", lang: "json", read: readStringTable},
 	"anim3d":                              {decl: "LoadEventsSidecar", lang: "json", read: readClipEvents},
-	"assets":                              {decl: "ParsePackManifest", lang: "json", read: readPackManifest},
-	"assets#catalog":                      {decl: "ParseCatalog", lang: "json", read: readCatalog},
+	"assets/remote":                       {decl: "ParsePackManifest", lang: "json", read: readPackManifest},
+	"assets/remote#catalog":               {decl: "ParseCatalog", lang: "json", read: readCatalog},
 	"tooling/sizecheck":                   {decl: "LoadBudget", lang: "json", checkedBy: "TestBudgetExamplesOnFormatsPage"},
 	"tooling/sizecheck#mobile":            {decl: "LoadMobileBudget", lang: "json", checkedBy: "TestBudgetExamplesOnFormatsPage"},
 	"internal/apiref":                     {decl: "Unmarshal", lang: "json", read: readAPIReference},
@@ -147,6 +153,8 @@ var formatVersions = map[string]string{
 	"online/gameserver/loadtest.ConfigVersion":      "online/gameserver/loadtest",
 	"online/gameserver/loadtest.ReportVersion":      "online/gameserver/loadtest#report",
 	"online/achievements.CurrentVersion":            "online/achievements",
+	"online/achievements.MinVersion":                "online/achievements",
+	"online/achievements.ProgressVersion":           "online/achievements#progress",
 	"online/audit.SchemaVersion":                    "online/audit",
 	"ai.BTFormatVersion":                            "ai#bt",
 	"ai.BTSnapshotVersion":                          "",
@@ -155,8 +163,8 @@ var formatVersions = map[string]string{
 	"ai.UtilityVersion":                             "ai",
 	"anim3d.EventsSidecarVersion":                   "anim3d",
 	"animclip.StateMachineVersion":                  "animclip",
-	"assets.CatalogVersion":                         "assets#catalog",
-	"assets.RemoteManifestVersion":                  "assets#remote",
+	"assets/remote.CatalogVersion":                  "assets/remote#catalog",
+	"assets/remote.ManifestVersion":                 "assets/remote#manifest",
 	"bullets.FormatVersion":                         "bullets",
 	"cards.FormatVersion":                           "cards",
 	"online/cloudsave.ConfigVersion":                "online/cloudsave",
@@ -189,6 +197,7 @@ var formatVersions = map[string]string{
 	"fighting.FormatVersion":                        "fighting",
 	"framedata.CurrentVersion":                      "framedata",
 	"gameui.ScreenFormatVersion":                    "gameui",
+	"gameui.ScreenMinVersion":                       "gameui",
 	"idle.JobsStateVersion":                         "idle#jobs",
 	"idle.LocaleVersion":                            "idle",
 	"idle.MeterStateVersion":                        "idle#meter",
@@ -202,6 +211,7 @@ var formatVersions = map[string]string{
 	"l10n.AssetManifestVersion":                     "l10n",
 	"l10n.StringTableVersion":                       "l10n#strings",
 	"online/leaderboard.CurrentVersion":             "online/leaderboard",
+	"online/leaderboard.MinVersion":                 "online/leaderboard",
 	"online/leaderboard/selfhost.ConfigVersion":     "online/leaderboard/selfhost",
 	"online/leaderboard/selfhost.AdminStateVersion": "online/leaderboard/selfhost#admin",
 	"online/liveops.CloudSaveVersion":               "online/liveops",
@@ -209,13 +219,18 @@ var formatVersions = map[string]string{
 	"online/liveops.RemindersVersion":               "online/liveops#reminders",
 	"online/liveops.ReviewPromptStateVersion":       "online/liveops#review",
 	"online/liveops.ConsentRecordVersion":           "online/liveops#consent",
+	"online/liveops.AgeRecordVersion":               "online/liveops#age-gate",
+	"online/liveops/consent.ConsentRecordVersion":   "online/liveops#consent",
+	"online/liveops/consent.AgeRecordVersion":       "online/liveops#age-gate",
 	"online/liveops.BatchStateVersion":              "online/liveops#batch-state",
 	"online/liveops/analytics.CatalogVersion":       "online/liveops/analytics",
 	"online/liveops/analytics.ConfigVersion":        "online/liveops/analytics#config",
 	"online/liveops/analytics.RecordVersion":        "online/liveops/analytics#events",
 	"online/liveops/analytics.ProfilesVersion":      "online/liveops/analytics#events",
+	"online/antiaddiction.FormatVersion":            "online/antiaddiction",
 	"online/liveops/schedule.FormatVersion":         "online/liveops/schedule",
 	"loot.CurrentVersion":                           "loot",
+	"loot.PoolVersion":                              "loot#pool",
 	"match3.FormatVersion":                          "match3",
 	"match3.SnapshotVersion":                        "",
 	"rpgdata.CurrentVersion":                        "rpgdata",
@@ -226,6 +241,7 @@ var formatVersions = map[string]string{
 	"pathfind3d/navbake3d.FormatVersion":            "pathfind3d/navbake3d",
 	"online/netplay.CaptureVersion":                 "online/netplay",
 	"online/netplay.LayoutVersion":                  "online/netplay#layout",
+	"online/netplay.ReplicationConfigVersion":       "online/netplay#replication",
 	"online/netplay.ReplicationVersion":             "",
 	"online/netplay/wire.CurrentVersion":            "online/netplay/wire",
 	"online/netplay/wire.HandshakeHelloVersion":     "",
@@ -260,6 +276,7 @@ var formatVersions = map[string]string{
 	"tooling/refs.IndexVersion":                     "tooling/refs",
 	"tooling/storecapture.Version":                  "tooling/storecapture",
 	"render3d.LightProbeGridVersion":                "render3d#lightprobes",
+	"render3d.LightmapSidecarVersion":               "render3d#lightmaps",
 	"replay.FormatVersion":                          "replay",
 	"resource.CurrentVersion":                       "resource",
 	"rhythm.BeatMapVersion":                         "rhythm",
@@ -270,10 +287,13 @@ var formatVersions = map[string]string{
 	"sceneformat.ConflictVersion":                   "sceneformat#conflict",
 	"sceneformat.CurrentVersion":                    "sceneformat",
 	"sceneformat.Lights2DComponentVersion":          "sceneformat",
+	"sceneformat.Line2DComponentVersion":            "sceneformat",
 	"sceneformat.MinVersion":                        "sceneformat",
 	"sceneformat.NavRegion2DComponentVersion":       "sceneformat",
+	"sceneformat.SmartObjectComponentVersion":       "sceneformat",
 	"sceneformat.OnScreenComponentVersion":          "sceneformat",
 	"sceneformat.PhysicsComponentVersion":           "sceneformat",
+	"sceneformat.Polygon2DComponentVersion":         "sceneformat",
 	"sceneformat.SkeletalComponentVersion":          "sceneformat",
 	"skeletal.FormatVersion":                        "skeletal",
 	"statedump.FormatVersion":                       "statedump",
@@ -291,6 +311,7 @@ var formatVersions = map[string]string{
 	"undo.LogVersion":                               "undo",
 	"vehicle3d.ConfigVersion":                       "vehicle3d",
 	"vehicle3d.GhostVersion":                        "vehicle3d#ghost",
+	"render3d.FrameCaptureVersion":                  "",
 	"vehicle3d.SnapshotVersion":                     "",
 	"vn.CastVersion":                                "vn",
 	"voxel.FormatVersion":                           "voxel",
@@ -325,6 +346,7 @@ var notFormatVersions = map[string]string{
 	"online/netplay/wire.ReplicationMessageVersion": "the version of the replication v3 nibble header on the wire, generated from pkg/online/netplay/wire/replication.wire.yaml; docs/en/netplay-wire.md documents it",
 	"physics.SnapshotVersion":                       "the version of in-memory/JSON 2D physics world snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/physics.md documents it",
 	"physics3d.SnapshotVersion":                     "the version of in-memory/JSON 3D physics world snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/physics3d.md documents it",
+	"render3d.FrameCaptureVersion":                  "the version of in-memory/JSON 3D frame debugger captures returned by render3d.FrameCapture and game_frame_capture rather than a standalone file format; docs/en/render3d.md and docs/en/gamedebug.md document it",
 	"gameplugin.APIVersion":                         "the Go API contract version of runtime and editor plugins rather than a standalone file format; docs/en/plugins.md documents it",
 	"vehicle3d.SnapshotVersion":                     "the version of in-memory/JSON vehicle simulation snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/determinism.md documents it",
 	"match3.SnapshotVersion":                        "the version of in-memory/JSON match-3 board snapshots saved inside game save slots rather than a standalone file format; docs/en/match3.md documents it",
@@ -628,20 +650,20 @@ func readClipEvents(_ *testing.T, data []byte) error {
 }
 
 func readPackManifest(_ *testing.T, data []byte) error {
-	_, err := assets.ParsePackManifest(data)
+	_, err := remote.ParsePackManifest(data)
 	return err
 }
 
 func readCatalog(_ *testing.T, data []byte) error {
-	cat, err := assets.ParseCatalog(data)
+	cat, err := remote.ParseCatalog(data)
 	if err != nil {
 		return err
 	}
-	encoded, err := assets.EncodeCatalog(cat)
+	encoded, err := remote.EncodeCatalog(cat)
 	if err != nil {
 		return err
 	}
-	_, err = assets.ParseCatalog(encoded)
+	_, err = remote.ParseCatalog(encoded)
 	return err
 }
 

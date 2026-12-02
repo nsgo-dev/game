@@ -10,13 +10,14 @@ import "github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 
 | 包 | 内容 |
 | --- | --- |
-| `leaderboard/selfhost` | `Service`、`Config`、`Store` 接口及 `MemoryStore` 与 `FileStore`、`ProofSigner` 和 HTTP `Handler` |
-| `leaderboard/selfhost/sqlitestore` | 存于 SQLite 文件的 `Store`（纯 Go，无 cgo）；本地开发、测试或带持久卷的单节点 |
-| `leaderboard/selfhost/pgstore` | 存于 Postgres 的 `Store`（生产环境） |
-| `leaderboard/selfhost/sqlstore` | 两种存储共用的 SQL 表结构与查询 |
+| `leaderboard/selfhost` | `Service`、`Config`、`Store` 接口（`MemoryStore`、`FileStore`）、`Ranker` 接口（`MemoryRanker`）、`ProofSigner` 和 HTTP `Handler` |
+| `leaderboard/selfhost/sqlitestore` | 存于 SQLite 文件的 `Store` 与 `Ranker`（纯 Go，无 cgo）；本地开发、测试或带持久卷的单节点 |
+| `leaderboard/selfhost/pgstore` | 存于 Postgres 的 `Store` 与 `Ranker`（生产环境，支持多进程共享） |
+| `leaderboard/selfhost/sqlstore` | 两种 SQL 存储共用的表结构、迁移与排名查询 |
+| `leaderboard/selfhost/storetest` | `Ranker` 契约测试套件，适用于任意自定义 `Ranker` 实现 |
 | `cmd/leaderboardd` | 支持 Postgres、SQLite 或目录持久化的独立 HTTP 服务器 |
 
-生产环境请使用 Postgres（`leaderboard/selfhost/pgstore`），但由于排名仍在内存中维护，每张榜仍由单个 `leaderboardd` 进程提供服务。`sqlitestore` 或 `FileStore` 用于本地开发、测试或自行备份的单节点，`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
+生产环境请使用 Postgres（`leaderboard/selfhost/pgstore`），排名直接在 SQL 中完成，多个 `leaderboardd` 进程可在负载均衡器之后共同服务同一张榜。`sqlitestore` 或 `FileStore` 用于本地开发、测试或自行备份的单节点，`MemoryStore` 仅用于测试；详见[部署后端服务](backend-deploy.md)。
 
 ## 声明排行榜
 
@@ -99,7 +100,7 @@ pals, err := svc.Friends(ctx, "high-score", "", friendIDs)              // 这�
 
 错误有 `ErrUnknownBoard`、`ErrUnknownPeriod`（没有这个周期，或已不再保留）、`ErrNotRanked`、`ErrInvalidAccount`、`ErrScoreOutOfRange`、`ErrProofRequired`、`ErrInvalidProof`、`ErrProofExpired` 和 `ErrInvalidQuery`。
 
-每个周期在内存里是一个顺序统计跳表，所以每次查询的开销是 O(log n) 加上返回的条目数。在一百万个账号的排行榜上，基准测试取前 100 名约 7 µs，取榜单深处的 100 个条目约 60 µs，取账号附近的条目约 40 µs，提交约 10 µs（`go tool nsgo test ./pkg/online/leaderboard/selfhost -run '^$' -bench .`）；任何查询超过 50 ms 时基准测试失败，CI 在每个拉取请求上运行这些查询基准测试。
+排名逻辑位于 `Ranker` 接口之后（`Submit`、`Top`、`Around`、`Rank`、`Friends`、`Total`、`DropPeriod`）。对于 `MemoryStore`、`FileStore` 或自定义 `Store`，`Service` 会用 `MemoryRanker` 包装该存储，每个周期在内存中维护一个顺序统计跳表（开销为 `O(log n)` 加上返回的条目数）。在一百万个账号的排行榜上，进程内基准测试取前 100 名约 7 µs，取榜单深处的 100 个条目约 60 µs，取账号附近的条目约 40 µs，提交约 10 µs（`go tool nsgo test ./pkg/online/leaderboard/selfhost -- -run '^$' -bench .`）；任何进程内查询超过 50 ms 时基准测试失败，CI 在每个拉取请求上运行这些查询基准测试。当存储本身实现了 `Ranker`（如 `sqlstore.Store`）时，`Service` 直接委托 SQL 执行排名，而不会把条目加载进内存。
 
 ## 服务器校验的成绩
 
@@ -145,9 +146,35 @@ proof, err := prover.Sign("weekly-sprint", claims.Subject, result.TimeMillis)
 
 `New` 读取这些文件。它截掉崩溃时写了一半的最后一行，把大多是已被超越的成绩的文件改写为每个账号一行，并删除比排行榜保留的周期更早的周期；重置发生时也会随即删除。写入失败时会撤回已写的部分，所以文件里不会留下已告知客户端丢失的成绩。`New` 只删除它能归位的周期：从配置里移除的排行榜的成绩，以及在排行榜修改 `reset` 或 `weekStart` 之前保存的周期，都留在磁盘上，不再提供，并记录一条警告。比当前周期更晚的周期（开机时时钟落后的机器会看到这种情况）会保留下来，等时钟走到它时再提供。`FileStoreOptions.Sync` 让每次写入都刷到磁盘，适用于可能断电的机器。成绩之外的运维改动，即被隐藏的账号和手动重置，保存在 `<dir>/_admin.yaml` 中，这是一个带版本的 YAML 文件（见[文件格式](formats.md)），通过临时文件加重命名改写；删除账号的条目时也以同样方式改写其周期文件。自己实现的 `Store` 需要提供 `Load`、`Save`、`Drop`、`DeleteAccount`、`LoadAdmin`、`SaveHidden`、`DeleteHidden` 和 `SaveReset`。
 
-## SQL 持久化
+## SQL 存储与排名
 
-`selfhost/sqlitestore.Open` 打开纯 Go 的 SQLite 数据库，`selfhost/pgstore.Open` 打开 Postgres；把任一存储传给 `selfhost.New` 即可。两者都会创建 `leaderboard_records` 表（每个榜单、周期和账号一行，含分数、达成时间、子分数和元数据），以及 `leaderboard_hidden`（每个被隐藏的账号一行）和 `leaderboard_resets`（每次手动重置一行），并在 `leaderboard_schema` 中记录结构版本（3）；版本 1 的数据库会加上子分数和元数据两列，原有行读作子分数 0、没有元数据；版本 2 的数据库会加上这两张新表；更新的版本会被拒绝。每次写入都是一个事务：在 best 榜上保留更好的分数，其次是更高的子分数，因此重试和并发写入不会用较差成绩覆盖最佳成绩；在 set、increment 或 decrement 榜上保存服务计算出的结果。服务仍在内存中排名，所以一个榜单只能由一个进程提供服务。SQLite 使用单写连接和 WAL 模式；Postgres 在迁移和每条记录的写入时获取事务级 advisory lock。
+`selfhost/sqlitestore.Open` 打开纯 Go 的 SQLite 数据库，`selfhost/pgstore.Open` 打开 Postgres；通过 `Options.Store`（或 `Options.Ranker`）把任一 `*sqlstore.Store` 传给 `selfhost.New` 即可。由于 `sqlstore.Store` 同时实现了 `Store` 和 `Ranker`，`Service` 启动时不会把榜单条目加载到内存中，所有排名查询都在 SQL 中执行，因此共享同一个 Postgres 数据库的多个 `leaderboardd` 进程可以同时服务同一张榜。
+
+两种后端都会在事务锁（Postgres 事务级咨询锁，或 SQLite 立即写事务）下把结构迁移到版本 4（`leaderboard_schema`）：
+
+- `leaderboard_records` 按 `(board, period, account)` 保存每条记录的 `score`、`achieved`、`subscore` 和 `metadata`，并建立两个带方向的覆盖索引：`leaderboard_rank_desc` `(board, period, score DESC, subscore DESC, achieved ASC, account ASC)` 与 `leaderboard_rank_asc` `(board, period, score ASC, subscore DESC, achieved ASC, account ASC)`（在 Postgres 上为 `account` 指定 `COLLATE "C"`，确保在任意区域设置下都与 Go 的 UTF-8 字节序一致）。
+- `leaderboard_period_counts` 通过 `AFTER INSERT` 和 `AFTER DELETE` 触发器精确维护每个 `(board, period)` 的条目总数，使 `Total`、`Top` 总数和启动时的周期发现保持 `O(1)`。
+- `leaderboard_hidden` 和 `leaderboard_resets` 分别保存运维隐藏记录和手动重置；版本 1、2、3 的数据库会自动向前迁移，更新的 schema 版本会被拒绝。
+
+每次 `Submit` 以单条原子 SQL upsert（`INSERT ... ON CONFLICT DO UPDATE`）执行：在 `best` 榜上，`WHERE` 子句只在分数更优（或同分且 `subscore` 更高）时更新；在 `set` 榜上直接替换；在 `increment` / `decrement` 榜上带 `MaxSafeScore` 边界检查并 `RETURNING score`，因此多进程并发提交绝不会丢失更优成绩或增量。`Top` 直接顺序读取方向索引；`Rank` 通过四段纯覆盖索引范围扫描统计严格更优的行数；`Around` 结合 `Rank` 与基于键值的双向邻域定位；`Friends` 对排序后的好友逐段计算互不相交区间的行数，使总扫描量不超过单次遍历。SQLite 使用 WAL 模式与单写连接（配合 `sqlitestore.OpenReader` 供健康探针只读查询）；Postgres 使用 `github.com/jackc/pgx/v5`。
+
+自定义 `Ranker` 应通过 `storetest.Run` 契约测试：
+
+```go
+storetest.Run(t, func(t *testing.T) selfhost.Ranker { return openEmptyRanker(t) })
+```
+
+### 百万条目 SQL 基准测试
+
+在一张含 1,000,000 条记录的 `descending` 总榜上（随机分数分布于 `[0, 10_000_000)`）：
+
+| 后端 | `Top`（前 100 名） | `Around`（随机名次，radius 10） | `Submit`（高分段刷新） | 命令 |
+| --- | --- | --- | --- | --- |
+| 进程内（`MemoryRanker`） | 约 0.007 ms | 约 0.04 ms | 约 0.01 ms | `go tool nsgo test ./pkg/online/leaderboard/selfhost -- -run '^$' -bench .` |
+| SQLite（`modernc.org/sqlite`，WAL，Apple M 系列） | 约 0.24 ms | 约 80 ms | 约 0.84 ms | `go tool nsgo test ./pkg/online/leaderboard/selfhost/sqlitestore -- -run '^$' -bench BenchmarkSQLite` |
+| Postgres（`pgx/v5`） | 亚毫秒级索引扫描 | 覆盖索引名次计数 + 键值定位 | 亚毫秒级 upsert + 名次计数 | `LEADERBOARD_POSTGRES_DSN=... go tool nsgo test ./pkg/online/leaderboard/selfhost/pgstore -- -run '^$' -bench BenchmarkPostgres` |
+
+得益于 `leaderboard_period_counts` 以 `O(1)` 返回总数以及方向索引免排序读取前 N 条，`Top` 和高分段 `Submit` 在百万条目下均保持亚毫秒级。榜单中段的 `Around` 主要耗时在于对前方约 500,000 条记录做精确覆盖索引计数（纯 Go 转译版 SQLite 约 80 ms；可在目标 Postgres 实例上运行 `BenchmarkPostgres` 测量原生 C 覆盖索引扫描延迟）。
 
 ## leaderboardd
 
@@ -178,7 +205,7 @@ LEADERBOARD_POSTGRES_DSN=postgres://... leaderboardd serve -config leaderboards.
 
 每项改动都经过内存中的排名，所以下一次查询就能看到；同时写入存储，所以重启后依然有效。删除的条目从 `top`、`around` 和 `friends` 中消失，其下的名次随之前移。被隐藏的账号不出现在其他玩家的任何页面中，对他们而言其下的名次也随之前移；而该账号自己的 `top`、`around`、`friends` 和提交结果仍会显示它，名次按它在未被隐藏账号中的位置计算。`until` 是未来的 RFC 3339 时间，到时隐藏结束；不给出时账号一直隐藏到被取消隐藏。`reason`（最多 256 字节）和运维人员只供运维查看，从不展示给玩家。重置每日、每周或每月榜时，当前周期在当前这一秒结束，并开始一个 ID 为该 UTC 时间（`20261125T163000Z`）的新周期，一直持续到被截断的周期原本的结束时间；结束的周期成为 `previous`，排行榜按 `keep` 保留更早的周期，自身的定期重置照常进行。总榜不保留更早的周期，所以重置会删除全部条目。同一秒内再次重置，或因时钟回拨而早于该榜上一次重置的重置，返回 `reset_too_soon`（409）。删除的审计记录列出每条被删条目的周期、分数、子分数和达成时间，重置的审计记录写明删除的条目数，因此运维失误可以查明并手工修复。错误是 `{"error": code}`：`bad_request` 和 `invalid_account` 400，`unauthorized` 401，`forbidden` 和 `csrf` 403，`unknown_board`、`unknown_period`、`not_ranked` 和 `not_hidden` 404，`request_too_large` 413，`unavailable` 503，`internal` 500。这些路由与玩家路由一起列在 [OpenAPI 描述文件](https://nsgo.games/schemas/leaderboard-selfhost-openapi.v1.yaml)中。
 
-在 Go 中，`Service.DeleteAccount`、`Hide`、`Unhide`、`HiddenAccounts` 和 `ResetBoard` 完成同样的操作；`DeleteAccount(ctx, board, selfhost.AllPeriods, account)` 从该榜清除账号数据：它还会在服务不提供的周期中删除该账号，并移除对它的隐藏及其原因和运维人员；即使服务提供的周期里没有它的条目也会成功。`Top` 和 `Friends` 显示任何玩家看到的内容；`TopAs` 和 `FriendsAs` 接受查看的账号，HTTP 处理器从令牌中取得它。与其他进程共享 Postgres 存储时，在一个进程中所做的改动和成绩一样，要等其他进程重启后才能看到。
+在 Go 中，`Service.DeleteAccount`、`Hide`、`Unhide`、`HiddenAccounts` 和 `ResetBoard` 完成同样的操作；`DeleteAccount(ctx, board, selfhost.AllPeriods, account)` 从该榜清除账号数据：它还会在服务不提供的周期中删除该账号，并移除对它的隐藏及其原因和运维人员；即使服务提供的周期里没有它的条目也会成功。`Top` 和 `Friends` 显示任何玩家看到的内容；`TopAs` 和 `FriendsAs` 接受查看的账号，HTTP 处理器从令牌中取得它。多个进程共享同一个 Postgres 存储时，在一个进程中提交的成绩、删除、隐藏和手动重置会立即对其他进程生效，无需重启。
 
 ## 锦标赛生命周期核心
 

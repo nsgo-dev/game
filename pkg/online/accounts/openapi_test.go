@@ -23,6 +23,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/online/accounts/authtoken"
 	"github.com/nsgo-dev/game/pkg/online/admin"
+	"github.com/nsgo-dev/game/pkg/online/antiaddiction"
 	"github.com/nsgo-dev/game/pkg/online/audit"
 	"github.com/pb33f/libopenapi"
 	validator "github.com/pb33f/libopenapi-validator"
@@ -322,6 +323,10 @@ func TestOpenAPIServed(t *testing.T) {
 }
 
 func newContractService(t *testing.T, store Store, mutate func(*Config)) *Service {
+	return newContractServiceWithMailer(t, store, nil, mutate)
+}
+
+func newContractServiceWithMailer(t *testing.T, store Store, mailer Mailer, mutate func(*Config)) *Service {
 	t.Helper()
 	key, err := authtoken.GenerateKey(nil)
 	if err != nil {
@@ -338,9 +343,10 @@ func newContractService(t *testing.T, store Store, mutate func(*Config)) *Servic
 	}
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	svc, err := New(cfg, Options{
-		Store: store,
-		Key:   key,
-		Now:   func() time.Time { return now },
+		Store:  store,
+		Key:    key,
+		Mailer: mailer,
+		Now:    func() time.Time { return now },
 		Identities: map[string]IdentityVerifier{
 			"steam": IdentityVerifierFunc(func(_ context.Context, cred string) (string, error) {
 				if sub, ok := strings.CutPrefix(cred, "ok:"); ok && sub != "" {
@@ -405,6 +411,15 @@ func (f failingAccountStore) SetSuspension(context.Context, string, *Suspension)
 func (f failingAccountStore) RemoveIdentity(context.Context, string, string) error     { return f.err }
 func (f failingAccountStore) Sessions(context.Context, string) ([]Session, error)      { return nil, f.err }
 func (f failingAccountStore) DeleteSessions(context.Context, string) (int, error)      { return 0, f.err }
+func (f failingAccountStore) CreateCode(context.Context, Code) error                   { return f.err }
+func (f failingAccountStore) Code(context.Context, string) (Code, error)               { return Code{}, f.err }
+func (f failingAccountStore) DeleteCode(context.Context, string) error                 { return f.err }
+func (f failingAccountStore) VerifyEmailCode(context.Context, string, string, time.Time) (string, error) {
+	return "", f.err
+}
+func (f failingAccountStore) ResetPasswordCode(context.Context, string, string, string, time.Time) (string, error) {
+	return "", f.err
+}
 
 func findSpecResponse(model *v3.Document, opKey string, status int) (*v3.Response, error) {
 	method, pathStr, ok := strings.Cut(opKey, " ")
@@ -662,6 +677,96 @@ func TestOpenAPIPlayerContract(t *testing.T) {
 	call(http.MethodPost, "/v1/password", callOpt{body: `{"oldPassword":"wrong password","newPassword":"registered password 2"}`, token: regSelf.Token, wantStatus: http.StatusUnauthorized, wantErrorCode: "invalid_credentials"})
 	call(http.MethodPost, "/v1/password", callOpt{body: `{"oldPassword":"registered password 1","newPassword":"registered password 2"}`, token: "bad-token", wantStatus: http.StatusUnauthorized, wantErrorCode: "invalid_token"})
 	call(http.MethodPost, "/v1/password", callOpt{body: `{"oldPassword":"registered password 1","newPassword":"registered password 2","session":"` + regCreds.Session + `"}`, token: regSelf.Token, wantStatus: http.StatusNoContent})
+
+	// POST /v1/me/email/verify/request, POST /v1/me/email/verify, POST /v1/password/reset/request, POST /v1/password/reset
+	call(http.MethodPost, "/v1/me/email/verify/request", callOpt{body: `{}`, token: regSelf.Token, wantStatus: http.StatusServiceUnavailable, wantErrorCode: "mail_disabled"})
+	call(http.MethodPost, "/v1/password/reset/request", callOpt{body: `{"email":"registered@example.com"}`, wantStatus: http.StatusServiceUnavailable, wantErrorCode: "mail_disabled"})
+
+	var lastCode string
+	mailSvc := newContractServiceWithMailer(t, nil, MailerFunc(func(_ context.Context, _, _ string, data map[string]string) error {
+		lastCode = data["code"]
+		return nil
+	}), func(c *Config) {
+		c.RequireVerifiedEmail = true
+		c.Mail = &MailConfig{RateLimit: 1, RateWindow: Duration(15 * time.Minute)}
+	})
+	mailH := mailSvc.Handler()
+	mRegBody := call(http.MethodPost, "/v1/register", callOpt{handler: mailH, body: `{"email":"verify@example.com","password":"verify password 1"}`, wantStatus: http.StatusCreated})
+	var mReg credentialsResponse
+	if err := json.Unmarshal(mRegBody, &mReg); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/v1/signin/email", callOpt{handler: mailH, body: `{"email":"verify@example.com","password":"verify password 1"}`, wantStatus: http.StatusForbidden, wantErrorCode: "email_unverified"})
+	mSelfBody := call(http.MethodPost, "/v1/refresh", callOpt{handler: mailH, body: `{"session":"` + mReg.Session + `","audience":"accounts"}`, wantStatus: http.StatusOK})
+	var mSelf credentialsResponse
+	if err := json.Unmarshal(mSelfBody, &mSelf); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/v1/me/email/verify/request", callOpt{handler: mailH, body: `{"locale":"en"}`, token: mSelf.Token, wantStatus: http.StatusNoContent})
+	call(http.MethodPost, "/v1/me/email/verify/request", callOpt{handler: mailH, body: `{}`, token: mSelf.Token, wantStatus: http.StatusTooManyRequests, wantErrorCode: "rate_limited"})
+	call(http.MethodPost, "/v1/me/email/verify", callOpt{handler: mailH, body: `{"code":"bad.code"}`, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_code"})
+	call(http.MethodPost, "/v1/me/email/verify", callOpt{handler: mailH, body: `{"code":"` + lastCode + `"}`, wantStatus: http.StatusNoContent})
+	call(http.MethodPost, "/v1/signin/email", callOpt{handler: mailH, body: `{"email":"verify@example.com","password":"verify password 1"}`, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/password/reset/request", callOpt{handler: mailH, body: `{"email":"not-an-email"}`, wantReqInvalid: true, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_email"})
+	call(http.MethodPost, "/v1/password/reset/request", callOpt{handler: mailH, body: `{"email":"verify@example.com","locale":"zh"}`, wantStatus: http.StatusNoContent})
+	call(http.MethodPost, "/v1/password/reset/request", callOpt{handler: mailH, body: `{"email":"verify@example.com"}`, wantStatus: http.StatusTooManyRequests, wantErrorCode: "rate_limited"})
+	call(http.MethodPost, "/v1/password/reset", callOpt{handler: mailH, body: `{"code":"` + lastCode + `","newPassword":"short"}`, wantStatus: http.StatusBadRequest, wantErrorCode: "weak_password"})
+	call(http.MethodPost, "/v1/password/reset", callOpt{handler: mailH, body: `{"code":"bad.code","newPassword":"verify password 2"}`, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_code"})
+	call(http.MethodPost, "/v1/password/reset", callOpt{handler: mailH, body: `{"code":"` + lastCode + `","newPassword":"verify password 2"}`, wantStatus: http.StatusNoContent})
+
+	// POST /v1/me/realname (503 realname_disabled on default service), GET /v1/me/compliance, POST /v1/me/spend/check
+	call(http.MethodPost, "/v1/me/realname", callOpt{body: `{"name":"张三","idNumber":"110105199001010010"}`, token: regSelf.Token, wantStatus: http.StatusServiceUnavailable, wantErrorCode: "realname_disabled"})
+	call(http.MethodGet, "/v1/me/compliance", callOpt{token: regSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{body: `{"amountFen":500}`, token: regSelf.Token, wantStatus: http.StatusForbidden, wantErrorCode: "payment_not_allowed"})
+
+	// Configured anti-addiction service covering 200 realname, 400 invalid_realname, 200/403 spend/check, and 403 play_window_closed on /v1/refresh.
+	compKey, err := authtoken.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Monday 20:30 CST (outside minor play window).
+	compNow := time.Date(2026, 11, 30, 20, 30, 0, 0, antiaddiction.BeijingLocation())
+	compCfg := DefaultConfig("https://accounts.example.com", "my-game")
+	compCfg.Password.Argon2id = Argon2Params{Time: 1, MemoryKiB: 1024, Threads: 1}
+	compSvc, err := New(compCfg, Options{
+		Store: NewMemoryStore(),
+		Key:   compKey,
+		Now:   func() time.Time { return compNow },
+		RealNameVerifier: RealNameVerifierFunc(func(_ context.Context, _, _, _ string) (RealNameResult, error) {
+			return RealNameResult{Status: RealNameVerified, PI: "pi-contract-minor"}, nil
+		}),
+		AntiAddiction: &AntiAddictionPolicy{
+			EnforcePlayWindow:  true,
+			GraceWarningWindow: 5 * time.Minute,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compH := compSvc.Handler()
+	compGuestBody := call(http.MethodPost, "/v1/guest", callOpt{handler: compH, body: `{}`, wantStatus: http.StatusCreated})
+	var compGuest credentialsResponse
+	if err := json.Unmarshal(compGuestBody, &compGuest); err != nil {
+		t.Fatal(err)
+	}
+	// Unverified guest without GuestPolicy gets 403 realname_required on game-audience refresh.
+	call(http.MethodPost, "/v1/refresh", callOpt{handler: compH, body: `{"session":"` + compGuest.Session + `"}`, wantStatus: http.StatusForbidden, wantErrorCode: "realname_required"})
+	// ServiceAudience refresh still succeeds so the player can submit real-name verification.
+	compSelfBody := call(http.MethodPost, "/v1/refresh", callOpt{handler: compH, body: `{"session":"` + compGuest.Session + `","audience":"accounts"}`, wantStatus: http.StatusOK})
+	var compSelf credentialsResponse
+	if err := json.Unmarshal(compSelfBody, &compSelf); err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPost, "/v1/me/realname", callOpt{handler: compH, body: `{"name":"张小明","idNumber":"110105201401010019"}`, token: compSelf.Token, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_realname"})
+	// Valid 12-year-old ID (2014-01-01, ISO 7064 Mod 11-2 check digit 'X').
+	call(http.MethodPost, "/v1/me/realname", callOpt{handler: compH, body: `{"name":"张小明","idNumber":"11010520140101001X"}`, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodGet, "/v1/me", callOpt{handler: compH, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodGet, "/v1/me/export", callOpt{handler: compH, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodGet, "/v1/me/compliance", callOpt{handler: compH, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/refresh", callOpt{handler: compH, body: `{"session":"` + compGuest.Session + `"}`, wantStatus: http.StatusForbidden, wantErrorCode: "play_window_closed"})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{handler: compH, body: `{"amountFen":5000,"record":true}`, token: compSelf.Token, wantStatus: http.StatusOK})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{handler: compH, body: `{"amountFen":5001}`, token: compSelf.Token, wantStatus: http.StatusForbidden, wantErrorCode: "spend_cap_exceeded"})
+	call(http.MethodPost, "/v1/me/spend/check", callOpt{handler: compH, body: `{"amountFen":0}`, token: compSelf.Token, wantReqInvalid: true, wantStatus: http.StatusBadRequest, wantErrorCode: "invalid_spend_amount"})
 
 	// Suspended account responses (403 suspended with until and reason)
 	until := svc.now().Add(2 * time.Hour)
@@ -1029,7 +1134,7 @@ func TestOpenAPIDriftDetection(t *testing.T) {
 	rec.Header().Set("Content-Type", "application/json")
 	rec.Header().Set("Cache-Control", "no-store")
 	rec.WriteHeader(http.StatusOK)
-	_, _ = rec.WriteString(`{"account":"a1","created":"2026-11-24T10:00:00Z","guest":true,"identities":[],"extra":1}`)
+	_, _ = rec.WriteString(`{"account":"a1","created":"2026-11-24T10:00:00Z","emailVerified":false,"guest":true,"identities":[],"extra":1}`)
 	if ok, _ := v.ValidateHttpResponse(req, rec.Result()); ok {
 		t.Error("expected response with undeclared field to fail validation")
 	}
@@ -1050,7 +1155,7 @@ func TestOpenAPIDriftDetection(t *testing.T) {
 	rec.Header().Set("Cache-Control", "no-store")
 	rec.Header().Set("X-Undocumented", "1")
 	rec.WriteHeader(http.StatusOK)
-	_, _ = rec.WriteString(`{"account":"a1","created":"2026-11-24T10:00:00Z","guest":true,"identities":[]}`)
+	_, _ = rec.WriteString(`{"account":"a1","created":"2026-11-24T10:00:00Z","emailVerified":false,"guest":true,"identities":[]}`)
 	if ok, _ := v.ValidateHttpResponse(req, rec.Result()); ok {
 		t.Error("expected response with undocumented header to fail validation")
 	}

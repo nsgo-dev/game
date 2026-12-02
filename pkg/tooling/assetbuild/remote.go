@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nsgo-dev/game/pkg/assets"
+	"github.com/nsgo-dev/game/pkg/assets/remote"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/project"
 )
@@ -55,13 +55,13 @@ func (b *Builder) remote(a *project.Assets, builtOutputs []string) (prepared, er
 	}
 
 	return prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
-		entries := make([]assets.RemoteEntry, 0, len(files))
+		entries := make([]remote.Entry, 0, len(files))
 		outs := make([]string, 0, len(files)+1)
 		seenHashed := make(map[string]string, len(files))
 
 		for _, f := range files {
 			digest := sum(f.data)
-			hashed := assets.HashedPath(f.rel, digest)
+			hashed := remote.HashedPath(f.rel, digest)
 			if prev, dup := seenHashed[hashed]; dup {
 				return nil, nil, fmt.Errorf("files %q and %q map to the same hashed path %q", prev, f.rel, hashed)
 			}
@@ -72,7 +72,7 @@ func (b *Builder) remote(a *project.Assets, builtOutputs []string) (prepared, er
 				return nil, nil, err
 			}
 			outs = append(outs, dest)
-			entries = append(entries, assets.RemoteEntry{
+			entries = append(entries, remote.Entry{
 				URI:    prefix + f.rel,
 				Path:   hashed,
 				Size:   int64(len(f.data)),
@@ -80,15 +80,15 @@ func (b *Builder) remote(a *project.Assets, builtOutputs []string) (prepared, er
 			})
 		}
 
-		manifestData, err := assets.EncodeRemoteManifest(&assets.RemoteManifest{
-			Version: assets.RemoteManifestVersion,
+		manifestData, err := remote.EncodeManifest(&remote.Manifest{
+			Version: remote.ManifestVersion,
 			Base:    r.Base,
 			Files:   entries,
 		})
 		if err != nil {
 			return nil, nil, err
 		}
-		manifestDest := under(root, path.Join(r.Out, assets.RemoteManifestFile))
+		manifestDest := under(root, path.Join(r.Out, remote.ManifestFile))
 		if err := writeFile(manifestDest, manifestData); err != nil {
 			return nil, nil, err
 		}

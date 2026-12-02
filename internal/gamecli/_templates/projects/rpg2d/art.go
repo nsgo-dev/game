@@ -68,6 +68,7 @@ var figureArt = []figure{
 	{name: "glowcap", rows: [8]string{"........", "..cccc..", ".cYccYc.", "cccccccc", "...qq...", "...qq...", "..qqqq..", "........"}},
 	{name: "potion", rows: [8]string{"...tt...", "...WW...", "..WWWW..", ".WrrrrW.", ".WrrrrW.", ".WrrrrW.", "..WWWW..", "........"}},
 	{name: "bundle", rows: [8]string{"........", "...tt...", "..bbbb..", ".bbffbb.", ".bbbbbb.", ".bbbbbb.", "..bbbb..", "........"}},
+	{name: "bench", rows: [8]string{"........", "........", ".bbbbbb.", ".ffffff.", ".bbbbbb.", ".t....t.", ".t....t.", "........"}},
 }
 
 // portraitBackground fills a portrait behind its figure.

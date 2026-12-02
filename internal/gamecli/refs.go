@@ -135,7 +135,7 @@ func defineIndex(a *app, fs *flag.FlagSet) func() error {
 			if err := finishPlan(a.stdout, dir, plan, true); err != nil {
 				return err
 			}
-			return errors.New("game index: index is out of date")
+			return errors.New("index is out of date; run game index")
 		}
 		return finishPlan(a.stdout, dir, plan, *dryRun)
 	}

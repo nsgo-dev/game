@@ -688,3 +688,272 @@ tracks:
 		}
 	}
 }
+
+func TestCheckScreenFragmentsCyclesMissingAndOverrides(t *testing.T) {
+	const gameHead = "version: 1\nname: FragCheck\nid: dev.nsgo.fragcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n"
+	const bigBtn = `version: 1
+designWidth: 200
+designHeight: 48
+nodes:
+  - id: frame
+    type: button
+    anchor: fill
+    width: 180
+    height: 44
+    background: '#22304a'
+  - id: label
+    type: label
+    anchor: center
+    height: 20
+    textKey: ui.ok
+    textColor: '#ffffff'
+`
+	const validMenu = `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    anchor: bottom_center
+    offset:
+      "y": 24
+    overrides:
+      label:
+        textKey: menu.play
+      frame:
+        width: 220
+`
+	enTable := "version: 1\nlocale: en\nstrings:\n  ui.ok: OK\n  menu.play: Play\n"
+
+	// Clean project passes.
+	cleanFS := fstest.MapFS{
+		"game.yaml":                            {Data: []byte(gameHead)},
+		"screens/parts/big_button.screen.yaml": {Data: []byte(bigBtn)},
+		"screens/menu.screen.yaml":             {Data: []byte(validMenu)},
+		"locales/en.yaml":                      {Data: []byte(enTable)},
+	}
+	cleanRep, err := assetcheck.Check(cleanFS)
+	if err != nil {
+		t.Fatalf("Check(clean): %v", err)
+	}
+	if !cleanRep.OK() {
+		t.Fatalf("expected clean report, got:\n%v", cleanRep.Problems)
+	}
+
+	// Cycle is refused with file and line.
+	cycleFS := fstest.MapFS{
+		"game.yaml":             {Data: []byte(gameHead)},
+		"screens/a.screen.yaml": {Data: []byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: b\n    screen: screens/b.screen.yaml\n")},
+		"screens/b.screen.yaml": {Data: []byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: a\n    screen: screens/a.screen.yaml\n")},
+	}
+	cycleRep, err := assetcheck.Check(cycleFS)
+	if err != nil {
+		t.Fatalf("Check(cycle): %v", err)
+	}
+	var foundCycle bool
+	for _, pr := range cycleRep.Problems {
+		if pr.File == "screens/a.screen.yaml" && pr.Line == 6 && strings.Contains(pr.Message, "screen cycle") {
+			foundCycle = true
+		}
+	}
+	if !foundCycle {
+		t.Fatalf("expected cycle problem at screens/a.screen.yaml:6, got:\n%v", cycleRep.Problems)
+	}
+
+	// Missing fragment file is refused with file and line.
+	missingFS := fstest.MapFS{
+		"game.yaml":                {Data: []byte(gameHead)},
+		"screens/menu.screen.yaml": {Data: []byte("version: 2\ndesignWidth: 640\ndesignHeight: 360\nnodes:\n  - id: play\n    screen: screens/parts/gone.screen.yaml\n")},
+	}
+	missingRep, err := assetcheck.Check(missingFS)
+	if err != nil {
+		t.Fatalf("Check(missing): %v", err)
+	}
+	if len(missingRep.Problems) != 1 || missingRep.Problems[0].File != "screens/menu.screen.yaml" || missingRep.Problems[0].Line != 6 || !strings.Contains(missingRep.Problems[0].Message, "not found") {
+		t.Fatalf("expected single missing file problem at line 6, got:\n%v", missingRep.Problems)
+	}
+
+	// Unknown override ID is refused with file and line.
+	unknownOvYAML := `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    overrides:
+      ghost:
+        textKey: menu.play
+`
+	unknownOvFS := fstest.MapFS{
+		"game.yaml":                            {Data: []byte(gameHead)},
+		"screens/parts/big_button.screen.yaml": {Data: []byte(bigBtn)},
+		"screens/menu.screen.yaml":             {Data: []byte(unknownOvYAML)},
+		"locales/en.yaml":                      {Data: []byte(enTable)},
+	}
+	unknownOvRep, err := assetcheck.Check(unknownOvFS)
+	if err != nil {
+		t.Fatalf("Check(unknown override): %v", err)
+	}
+	var foundUnknownOv bool
+	for _, pr := range unknownOvRep.Problems {
+		if pr.File == "screens/menu.screen.yaml" && pr.Line == 8 && strings.Contains(pr.Message, `overrides unknown node "ghost"`) {
+			foundUnknownOv = true
+		}
+	}
+	if !foundUnknownOv {
+		t.Fatalf("expected unknown override problem at screens/menu.screen.yaml:8, got:\n%v", unknownOvRep.Problems)
+	}
+
+	// Overridden missing textKey is reported at the override textKey line.
+	missingKeyYAML := `version: 2
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    overrides:
+      label:
+        textKey: menu.missing_key
+`
+	missingKeyFS := fstest.MapFS{
+		"game.yaml":                            {Data: []byte(gameHead)},
+		"screens/parts/big_button.screen.yaml": {Data: []byte(bigBtn)},
+		"screens/menu.screen.yaml":             {Data: []byte(missingKeyYAML)},
+		"locales/en.yaml":                      {Data: []byte(enTable)},
+	}
+	missingKeyRep, err := assetcheck.Check(missingKeyFS)
+	if err != nil {
+		t.Fatalf("Check(missing override key): %v", err)
+	}
+	var foundMissingKey bool
+	for _, pr := range missingKeyRep.Problems {
+		if pr.File == "screens/menu.screen.yaml" && pr.Line == 9 && strings.Contains(pr.Message, `menu.missing_key`) {
+			foundMissingKey = true
+		}
+	}
+	if !foundMissingKey {
+		t.Fatalf("expected missing textKey problem at screens/menu.screen.yaml:9, got:\n%v", missingKeyRep.Problems)
+	}
+}
+
+func TestCheckScreenExpandsPlaceholdersWithDefaultSample(t *testing.T) {
+	hudScreen := `# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v1.json
+version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: long_ph
+    type: label
+    anchor: top_left
+    width: 60
+    height: 20
+    textKey: hud.long_ph
+    textColor: '#ffffff'
+    background: '#101216'
+  - id: tiny_ph
+    type: label
+    anchor: top_right
+    width: 24
+    height: 20
+    textKey: hud.tiny_ph
+    textColor: '#ffffff'
+    background: '#101216'
+`
+	enTable := `version: 1
+locale: en
+strings:
+  hud.long_ph: '{extremely_long_placeholder_identifier_for_score}'
+  hud.tiny_ph: '{score}'
+`
+	fsys := fstest.MapFS{
+		"game.yaml":               {Data: []byte("version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n")},
+		"screens/hud.screen.yaml": {Data: []byte(hudScreen)},
+		"locales/en.yaml":         {Data: []byte(enTable)},
+	}
+	report, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(report.Problems) != 1 {
+		t.Fatalf("expected exactly 1 problem (tiny_ph only, no false overflow for long_ph), got:\n%v", report.Problems)
+	}
+	msg := report.Problems[0].Message
+	if !strings.Contains(msg, `node "tiny_ph"`) || !strings.Contains(msg, `placeholder {score}="WWWWWW" (default)`) {
+		t.Fatalf("unexpected problem message: %q", msg)
+	}
+}
+
+func TestCheckScreenListItemFragment(t *testing.T) {
+	const gameHead = "version: 1\nname: ListCheck\nid: dev.nsgo.listcheck\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n"
+	const rowFrag = `version: 1
+name: mail_item
+designWidth: 380
+designHeight: 64
+nodes:
+  - id: subject
+    type: label
+    anchor: center_left
+    width: 300
+    height: 24
+    textKey: mail.subject
+    textColor: '#ffffff'
+    background: '#1e293b'
+`
+	const validMail = `version: 2
+name: mailbox
+designWidth: 640
+designHeight: 480
+nodes:
+  - id: mail
+    type: list
+    anchor: center
+    direction: vertical
+    item: screens/parts/mail_item.screen.yaml
+    itemHeight: 64
+    width: 380
+    height: 320
+`
+	const enTable = "version: 1\nlocale: en\nstrings:\n  mail.subject: Hello\n"
+
+	// Valid list + existing item fragment passes.
+	cleanRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":                           {Data: []byte(gameHead)},
+		"screens/parts/mail_item.screen.yaml": {Data: []byte(rowFrag)},
+		"screens/mailbox.screen.yaml":         {Data: []byte(validMail)},
+		"locales/en.yaml":                     {Data: []byte(enTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(clean): %v", err)
+	}
+	if !cleanRep.OK() {
+		t.Fatalf("expected clean report for list screen, got:\n%v", cleanRep.Problems)
+	}
+
+	// Missing item fragment is reported at the item: line.
+	missingRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":                   {Data: []byte(gameHead)},
+		"screens/mailbox.screen.yaml": {Data: []byte(validMail)},
+		"locales/en.yaml":             {Data: []byte(enTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(missing item): %v", err)
+	}
+	if len(missingRep.Problems) != 1 || missingRep.Problems[0].File != "screens/mailbox.screen.yaml" || missingRep.Problems[0].Line != 10 || !strings.Contains(missingRep.Problems[0].Message, "not found") {
+		t.Fatalf("expected single missing item problem at line 10, got:\n%v", missingRep.Problems)
+	}
+
+	// Broken item fragment fails check.
+	brokenRep, err := assetcheck.Check(fstest.MapFS{
+		"game.yaml":                           {Data: []byte(gameHead)},
+		"screens/parts/mail_item.screen.yaml": {Data: []byte("version: 1\ndesignWidth: 0\ndesignHeight: 64\n")},
+		"screens/mailbox.screen.yaml":         {Data: []byte(validMail)},
+		"locales/en.yaml":                     {Data: []byte(enTable)},
+	})
+	if err != nil {
+		t.Fatalf("Check(broken item): %v", err)
+	}
+	if brokenRep.OK() {
+		t.Fatal("expected broken item fragment to report problems")
+	}
+}

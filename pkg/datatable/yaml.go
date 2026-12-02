@@ -223,7 +223,9 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 			}
 		}
 		for _, fb := range plan.fields {
-			if fb.constraints.Required {
+			// Single-side columns (server or client) may be absent in stripped builds;
+			// required on those columns is checked against the canonical file by RowType/CheckFS.
+			if fb.constraints.Required && fb.side == Both {
 				if _, ok := seen[fb.pos]; !ok {
 					return nil, (&CellError{
 						File:  filename,
@@ -252,10 +254,26 @@ func LoadYAML[T any](filename string, data []byte) ([]T, error) {
 //
 // The output is deterministic: version first, then rows, each row writing every field of T in struct declaration order under its table tag, json tag or Go field name, with two-space indentation. Lists are written inline ([a, b]), a nil pointer as null, a time.Duration as its String form (such as 1.5s), and a value implementing encoding.TextMarshaler through MarshalText. A nil list and an empty list are both written as [], which loads back as an empty list. Non-finite floats, field types LoadYAML cannot read (maps, structs without TextMarshaler, interfaces) and a row type in which two fields share a column name are an error.
 func MarshalYAML[T any](rows []T) ([]byte, error) {
+	return MarshalYAMLSide(rows, Both)
+}
+
+// MarshalYAMLSide encodes rows as a canonical versioned YAML data table containing only the columns read by side, in struct declaration order.
+//
+// When side is Both, every column is written (matching MarshalYAML). When side is Client, columns tagged `server` are omitted; when side is Server, columns tagged `client` are omitted. The output is deterministic `version: 1` YAML that LoadYAML[T] loads back with any stripped columns left at their zero values.
+func MarshalYAMLSide[T any](rows []T, side Side) ([]byte, error) {
+	if !side.valid() {
+		return nil, fmt.Errorf("datatable: invalid side %v", side)
+	}
 	var zero T
 	plan, err := buildYAMLPlan(reflect.TypeOf(zero))
 	if err != nil {
 		return nil, err
+	}
+	var fields []fieldBinding
+	for _, fb := range plan.fields {
+		if side.Includes(fb.side) {
+			fields = append(fields, fb)
+		}
 	}
 
 	rowsNode := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
@@ -269,10 +287,10 @@ func MarshalYAML[T any](rows []T) ([]byte, error) {
 			return nil, err
 		}
 		rowNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		if len(plan.fields) == 0 {
+		if len(fields) == 0 {
 			rowNode.Style = yaml.FlowStyle
 		}
-		for _, fb := range plan.fields {
+		for _, fb := range fields {
 			vNode, err := yamlNodeFromValue(rv.FieldByIndex(fb.index), 0)
 			if err != nil {
 				return nil, &CellError{
@@ -310,7 +328,12 @@ func MarshalYAML[T any](rows []T) ([]byte, error) {
 
 // SaveYAML writes rows to path as a versioned YAML data table in the form MarshalYAML produces.
 func SaveYAML[T any](path string, rows []T) error {
-	data, err := MarshalYAML(rows)
+	return SaveYAMLSide(path, rows, Both)
+}
+
+// SaveYAMLSide writes rows to path as a canonical versioned YAML data table containing only the columns read by side.
+func SaveYAMLSide[T any](path string, rows []T, side Side) error {
+	data, err := MarshalYAMLSide(rows, side)
 	if err != nil {
 		return fmt.Errorf("datatable: %s: %w", path, err)
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/flow"
@@ -27,10 +28,12 @@ import (
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/jsonschema"
+	"github.com/nsgo-dev/game/pkg/jsonschema/sourcedocs"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/match3"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/pathfind3d/navbake3d"
@@ -72,7 +75,7 @@ type format struct {
 }
 
 // sceneV2Fields names the Go fields of the scene document types that scene format version 2 added; the version 1 schema leaves them out, since Validate refuses them in a version 1 document.
-var sceneV2Fields = map[string]bool{"Inherits": true, "LayerOverrides": true, "Overrides": true, "Scene": true, "Model": true, "ModelNode": true, "ModelMesh": true, "GridMap": true, "Occluder": true, "Particles": true, "Level": true, "TilesetFile": true, "TileLayers": true}
+var sceneV2Fields = map[string]bool{"Inherits": true, "LayerOverrides": true, "Overrides": true, "ParameterValues": true, "Scene": true, "Model": true, "ModelNode": true, "ModelMesh": true, "GridMap": true, "Occluder": true, "Particles": true, "Level": true, "TilesetFile": true, "TileLayers": true}
 
 // sceneV3Fields names the Go fields of the scene document types that scene format version 3 added; the version 1 and version 2 schemas leave them out, since Validate refuses them in older versions.
 var sceneV3Fields = map[string]bool{"ParallaxX": true, "ParallaxY": true, "RepeatX": true, "RepeatY": true, "RepeatWidth": true, "RepeatHeight": true, "OffsetX": true, "OffsetY": true}
@@ -113,7 +116,7 @@ func sceneV3Field(f reflect.StructField) jsonschema.Field {
 }
 
 // cutsceneV2Fields names the Go fields of Cutscene that version 2 added; the version 1 schema leaves them out, since Validate refuses them in a version 1 document.
-var cutsceneV2Fields = map[string]bool{"Kind": true, "Scene": true, "Length": true, "Tracks": true}
+var cutsceneV2Fields = map[string]bool{"Kind": true, "Scene": true, "Length": true, "BlendOut": true, "Tracks": true}
 
 // cutsceneV1Field maps a Cutscene field as jsonschema.YAMLField does, skipping the timeline fields version 2 added.
 func cutsceneV1Field(f reflect.StructField) jsonschema.Field {
@@ -140,6 +143,17 @@ var modV2Fields = map[string]bool{"OptionalDependencies": true, "Conflicts": tru
 // modV1Field maps a ModManifest field as jsonschema.YAMLField does, skipping the fields manifestVersion 2 added.
 func modV1Field(f reflect.StructField) jsonschema.Field {
 	if modV2Fields[f.Name] {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
+// screenV2Fields names the Go fields of ScreenNodeDoc that screen format version 2 added; the version 1 schema leaves them out, since ValidateScreen refuses them in a version 1 file.
+var screenV2Fields = map[string]bool{"Screen": true, "Overrides": true}
+
+// screenV1Field maps a screen document field as jsonschema.YAMLField does, skipping the fragment fields version 2 added.
+func screenV1Field(f reflect.StructField) jsonschema.Field {
+	if screenV2Fields[f.Name] {
 		return jsonschema.Field{Skip: true}
 	}
 	return jsonschema.YAMLField(f)
@@ -261,6 +275,13 @@ var formats = []format{
 		version: render3d.LightProbeGridVersion,
 	},
 	{
+		url:     render3d.LightmapSidecarSchemaURL,
+		title:   "NSGo game baked scene lightmap sidecar (version 1)",
+		typ:     reflect.TypeFor[render3d.LightmapSidecarDoc](),
+		pkg:     "render3d",
+		version: render3d.LightmapSidecarVersion,
+	},
+	{
 		url:     project.SchemaURL,
 		title:   "NSGo game project (version 1)",
 		typ:     reflect.TypeFor[project.File](),
@@ -327,8 +348,16 @@ var formats = []format{
 		types: durationStringTypes,
 	},
 	{
-		url:     gameui.ScreenSchemaURL,
-		title:   "NSGo game UI screen (version 1)",
+		url:       gameui.ScreenSchemaURL,
+		title:     "NSGo game UI screen (version 1)",
+		typ:       reflect.TypeFor[gameui.ScreenDoc](),
+		pkg:       "gameui",
+		version:   gameui.ScreenMinVersion,
+		fieldName: screenV1Field,
+	},
+	{
+		url:     gameui.ScreenSchemaURLV2,
+		title:   "NSGo game UI screen (version 2)",
 		typ:     reflect.TypeFor[gameui.ScreenDoc](),
 		pkg:     "gameui",
 		version: gameui.ScreenFormatVersion,
@@ -398,6 +427,13 @@ var formats = []format{
 		version: wire.CurrentVersion,
 	},
 	{
+		url:     netplay.ReplicationSchemaURL,
+		title:   "NSGo game netplay world replication configuration (version 1)",
+		typ:     reflect.TypeFor[netplay.ReplicationDocument](),
+		pkg:     "online/netplay",
+		version: netplay.ReplicationConfigVersion,
+	},
+	{
 		url:          modding.SchemaURL,
 		title:        "NSGo game mod manifest (version 1)",
 		typ:          reflect.TypeFor[modding.ModManifest](),
@@ -465,6 +501,13 @@ var formats = []format{
 		// ParseLevel decodes timeLimit directly into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
 		types: durationStringTypes,
 	},
+	{
+		url:     cues.SchemaURL,
+		title:   "NSGo game gameplay cue mappings (version 1)",
+		typ:     reflect.TypeFor[cues.Set](),
+		pkg:     "cues",
+		version: cues.CurrentVersion,
+	},
 }
 
 // modManifestTypes maps modding.Capability (a Go bitmask) to its YAML sequence form of built-in and dotted host capability names.
@@ -475,10 +518,11 @@ var modManifestTypes = map[reflect.Type]*jsonschema.Schema{
 	},
 }
 
-// durationTypes maps duration types to their YAML schema forms: time.Duration accepts a Go duration string or integer nanoseconds; cutscene.Duration accepts only Go duration strings such as "1.5s".
+// durationTypes maps duration types to their YAML schema forms: time.Duration accepts a Go duration string or integer nanoseconds; cutscene.Duration and cues.Duration accept only Go duration strings such as "1.5s".
 var durationTypes = map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[time.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString, jsonschema.TypeInteger}},
 	reflect.TypeFor[cutscene.Duration](): {Types: []jsonschema.Type{jsonschema.TypeString}},
+	reflect.TypeFor[cues.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString}},
 }
 
 // durationStringTypes allows a time.Duration written only as a Go duration string such as "250ms", for formats whose loader decodes it with no integer fallback.
@@ -497,7 +541,7 @@ type schemaFile struct {
 func generate(root string) ([]schemaFile, error) {
 	files := make([]schemaFile, 0, len(formats))
 	for _, f := range formats {
-		docs, err := jsonschema.PackageDocs(filepath.Join(root, "pkg", filepath.FromSlash(f.pkg)))
+		docs, err := sourcedocs.PackageDocs(filepath.Join(root, "pkg", filepath.FromSlash(f.pkg)))
 		if err != nil {
 			return nil, err
 		}
@@ -568,6 +612,22 @@ func generate(root string) ([]schemaFile, error) {
 						Schema: &jsonschema.Schema{
 							Description: sceneformat.NavRegion2DComponent().Doc,
 							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/NavRegion2DComponent"}},
+						},
+					})
+					s.Definitions["Line2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.Line2DComponent())
+					comps.Properties = append(comps.Properties, jsonschema.Property{
+						Name: sceneformat.Line2DComponentName,
+						Schema: &jsonschema.Schema{
+							Description: sceneformat.Line2DComponent().Doc,
+							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/Line2DComponent"}},
+						},
+					})
+					s.Definitions["Polygon2DComponent"] = sceneformat.ComponentTypeSchema(sceneformat.Polygon2DComponent())
+					comps.Properties = append(comps.Properties, jsonschema.Property{
+						Name: sceneformat.Polygon2DComponentName,
+						Schema: &jsonschema.Schema{
+							Description: sceneformat.Polygon2DComponent().Doc,
+							AllOf:       []*jsonschema.Schema{{Ref: "#/definitions/Polygon2DComponent"}},
 						},
 					})
 					s.Definitions["TimerComponent"] = sceneformat.ComponentTypeSchema(sceneformat.TimerComponent())
@@ -675,15 +735,24 @@ func generate(root string) ([]schemaFile, error) {
 				}
 			}
 		}
-		if f.url == gameui.ScreenSchemaURL {
+		if f.url == gameui.ScreenSchemaURL || f.url == gameui.ScreenSchemaURLV2 {
+			deviceEnum := []any{
+				string(gameui.DevicePhone),
+				string(gameui.DeviceTablet),
+				string(gameui.DeviceDesktop),
+				string(gameui.DeviceUltrawide),
+			}
 			if nodeDef := s.Definitions["ScreenNodeDoc"]; nodeDef != nil {
+				if f.url == gameui.ScreenSchemaURL && !slices.Contains(nodeDef.Required, "type") {
+					nodeDef.Required = append(nodeDef.Required, "type")
+				}
 				if dc := nodeDef.Property("deviceClasses"); dc != nil && dc.Items != nil {
-					dc.Items.Enum = []any{
-						string(gameui.DevicePhone),
-						string(gameui.DeviceTablet),
-						string(gameui.DeviceDesktop),
-						string(gameui.DeviceUltrawide),
-					}
+					dc.Items.Enum = deviceEnum
+				}
+			}
+			if ovDef := s.Definitions["ScreenNodeOverride"]; ovDef != nil {
+				if dc := ovDef.Property("deviceClasses"); dc != nil && dc.Items != nil {
+					dc.Items.Enum = deviceEnum
 				}
 			}
 		}

@@ -1,0 +1,12 @@
+version: 1
+name: 3D Props Eval
+id: dev.nsgo.agenteval.place3dprops
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+autoload:
+  mainScene: courtyard
+  scenes:
+    - name: courtyard
+      path: scenes/courtyard.scene.yaml

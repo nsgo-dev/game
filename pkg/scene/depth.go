@@ -333,7 +333,7 @@ func (l *Layer) buildDrawEntries(dst []drawEntry, tmCam *tilemap.Camera, collect
 	}
 }
 
-func (l *Layer) drawEntries(d *core.Drawing, entries []drawEntry, tmCam *tilemap.Camera, stats *sprite.DrawCounter) {
+func (l *Layer) drawEntries(d *core.Drawing, entries []drawEntry, tmCam *tilemap.Camera, stats *sprite.DrawCounter, mod layerModulate) {
 	setYSortDrawerStats(&l.ysortDrawer, stats)
 	defer setYSortDrawerStats(&l.ysortDrawer, nil)
 	for _, e := range entries {
@@ -351,22 +351,29 @@ func (l *Layer) drawEntries(d *core.Drawing, entries []drawEntry, tmCam *tilemap
 			drawImageLayerWithStats(e.tilemap, d, e.imageLayer, tmCam, stats)
 		case entryBatch:
 			if e.batch.Atlas != nil {
-				drawBatchWithStats(e.batch, d, stats)
+				l.drawBatchModulated(e.batch, d, stats, mod)
 			}
 		case entrySprite:
 			if e.batch.Atlas != nil && e.sprite != nil {
+				var origAlpha float32
+				var origTint core.Color
+				if mod.active {
+					origAlpha, origTint = mod.applySprite(e.sprite)
+				}
 				l.scratchBatch.Atlas = e.batch.Atlas
 				l.scratchOne[0] = e.sprite
 				l.scratchBatch.Sprites = l.scratchOne[:]
 				drawScratchBatchWithStats(&l.scratchBatch, d, e.batch.Stats, stats)
+				if mod.active {
+					e.sprite.Alpha = origAlpha
+					e.sprite.Tint = origTint
+				}
 				l.scratchOne[0] = nil
 				l.scratchBatch.Atlas = nil
 			}
 		case entryDrawable:
 			if e.drawable.Visible && e.drawable.Draw != nil {
-				d.Save()
-				e.drawable.Draw(d)
-				d.Restore()
+				drawDrawableModulated(d, e.drawable.Draw, mod)
 			}
 		}
 	}

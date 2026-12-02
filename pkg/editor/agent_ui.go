@@ -1230,7 +1230,7 @@ func AgentPanelView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) core.N
 			}
 		}
 		for _, q := range ed.agent.queued {
-			fmt.Fprintf(&b, "q=%s:%v;", q.ID, q.Offline)
+			fmt.Fprintf(&b, "q=%s:%v:%d;", q.ID, q.Offline, len(q.SelectionIDs))
 		}
 		if ask := ed.PendingAgentPermissionAsk(); ask != nil {
 			fmt.Fprintf(&b, "ask:%s|", ask.ID)
@@ -2309,6 +2309,37 @@ func agentQueuedRequestsView(ed *Editor, queued []AgentQueuedRequest, limitReach
 	for i, q := range queued {
 		item := q
 		idx := i
+		detailKids := []core.Node{
+			core.Text{
+				TestID:  fmt.Sprintf("agent-queued-text-%d", idx),
+				Content: item.Prompt,
+				Style: core.Style{
+					FontSize: 12.5,
+					Color:    p.TextSecondary,
+				},
+			},
+			core.Text{
+				Content: func() string {
+					if item.AutomationName != "" {
+						return ed.T("agentUI.queuedAutomation",
+							l10n.Param("name", item.AutomationName),
+							l10n.Param("time", item.QueuedAt.Format("15:04")),
+						)
+					}
+					return ed.T("agentUI.queuedAt", l10n.Param("time", item.QueuedAt.Format("15:04")))
+				}(),
+				Style: core.Style{
+					FontSize: 11.5,
+					Color:    p.TextFaint,
+				},
+			},
+		}
+		if chip := agentSelectionChip(p, "agent-queued-selection-"+item.ID, item.SelectionIDs, item.SelectionNames); chip != nil {
+			detailKids = append(detailKids, core.View{
+				Style:    core.Style{Direction: core.Row},
+				Children: []core.Node{chip},
+			})
+		}
 		rowChildren := []core.Node{
 			core.View{
 				Style: core.Style{
@@ -2317,31 +2348,7 @@ func agentQueuedRequestsView(ed *Editor, queued []AgentQueuedRequest, limitReach
 					MinWidth:   core.Pt(0),
 					Gap:        2,
 				},
-				Children: []core.Node{
-					core.Text{
-						TestID:  fmt.Sprintf("agent-queued-text-%d", idx),
-						Content: item.Prompt,
-						Style: core.Style{
-							FontSize: 12.5,
-							Color:    p.TextSecondary,
-						},
-					},
-					core.Text{
-						Content: func() string {
-							if item.AutomationName != "" {
-								return ed.T("agentUI.queuedAutomation",
-									l10n.Param("name", item.AutomationName),
-									l10n.Param("time", item.QueuedAt.Format("15:04")),
-								)
-							}
-							return ed.T("agentUI.queuedAt", l10n.Param("time", item.QueuedAt.Format("15:04")))
-						}(),
-						Style: core.Style{
-							FontSize: 11.5,
-							Color:    p.TextFaint,
-						},
-					},
-				},
+				Children: detailKids,
 			},
 		}
 		if !limitReached {

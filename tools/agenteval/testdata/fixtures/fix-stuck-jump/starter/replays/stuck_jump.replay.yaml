@@ -1,0 +1,11 @@
+version: 2
+seed: 1
+rate: 60
+actions: [left, right, jump]
+axes: [move]
+total_steps: 110
+steps:
+  - {step: 0, press: [right], axes: {move: 1}}
+  - {step: 32, press: [jump]}
+  - {step: 50, release: [jump]}
+  - {step: 95, release: [right], axes: {move: 0}}

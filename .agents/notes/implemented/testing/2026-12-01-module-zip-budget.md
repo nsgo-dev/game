@@ -10,7 +10,7 @@ Every `go get` of `github.com/nsgo-dev/game` downloads and unpacks the root modu
 
 `internal/repocheck/module_layout_test.go`'s `TestRootModuleZipFitsBudget` builds the module zip the proxy serves for the current tree with `golang.org/x/mod/zip`, asserts no `website/` or `design/` file is in it, and compares the measured byte size and file count against `benchmarks/module-zip-budget.json`. A change that grows past either limit fails the repocheck suite and raises the budget in the same change, so the growth is a recorded decision instead of a silent regression.
 
-The budget holds `max_zip_bytes` and `max_files`. Its baseline was measured on 2026-12-01 at about 28.4 MiB in 6,368 files, and it adds about 5% headroom, the same margin the other budget files in `benchmarks/` use.
+The budget holds `max_zip_bytes` and `max_files`. Its baseline was measured on 2026-12-02 at 31,265,479 bytes in 7,143 files after the scene3d terrain rendering changes, and the checked-in limits retain headroom for current tooling.
 
 ## Alternatives considered
 

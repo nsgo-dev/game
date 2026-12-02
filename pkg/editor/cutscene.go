@@ -2645,6 +2645,31 @@ func cutsceneClipDisplayLabel(kind cutscene.TrackKind, cl cutscene.Clip) string 
 			return "Pan"
 		case cutscene.ActionFollow:
 			return "Follow " + cl.Target
+		case cutscene.ActionShot:
+			if cl.Target != "" {
+				return "Shot · " + cl.Target
+			}
+			return "Shot"
+		case cutscene.ActionMove:
+			if cl.Target != "" {
+				return "Move · " + cl.Target
+			}
+			return "Move"
+		case cutscene.ActionOrbit:
+			if cl.Target != "" {
+				return "Orbit " + cl.Target
+			}
+			return "Orbit"
+		case cutscene.ActionDolly:
+			if cl.Path != "" {
+				return "Dolly · " + cl.Path
+			}
+			return "Dolly"
+		case cutscene.ActionUseCamera:
+			if cl.Target != "" {
+				return "Camera · " + cl.Target
+			}
+			return "Use Camera"
 		}
 	case cutscene.TrackActor:
 		switch cl.Action {
@@ -2665,6 +2690,11 @@ func cutsceneClipDisplayLabel(kind cutscene.TrackKind, cl cutscene.Clip) string 
 				return fmt.Sprintf("Patrol %.0f → %.0f", *cl.FromX, *cl.ToX)
 			}
 			return "Patrol"
+		case cutscene.ActionMove3D:
+			if cl.Path != "" {
+				return "Move 3D · " + cl.Path
+			}
+			return "Move 3D"
 		}
 	case cutscene.TrackSound:
 		return strings.TrimSuffix(path.Base(cl.Source), path.Ext(cl.Source))

@@ -16,7 +16,7 @@ Calling `syscall/js` directly from each game would duplicate ordering and timeou
 
 ## Consequences
 
-Poki and CrazyGames adapters can share the pause, mute and input contract while provider-specific JavaScript remains outside the core package. Newgrounds achievements and leaderboard mapping remain a later slice, and actual web script loading is left to page adapters.
+Poki and CrazyGames adapters can share the pause, mute and input contract while provider-specific JavaScript remains outside the core package. [Web portal SDK adapters, game.yaml portal config, and Newgrounds medals and scoreboards](2026-12-02-liveops-web-portals-1766.md) builds on this boundary by adding `js/wasm` Poki and CrazyGames SDK adapters, `hostbridge` composition, `game.yaml` portal selection, and Newgrounds medals and scoreboards.
 
 ## Verification
 

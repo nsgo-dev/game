@@ -17,7 +17,7 @@ Accounts could link credentials but could not replace an email password or remov
 
 ## Consequences
 
-Players can recover from a password leak and correct a linked provider without changing the account ID. The service-level last-credential check proved racy and a change left other sessions alive; [atomic last-credential check and session revocation](../bug-fix/2026-11-30-accounts-password-sessions-unlink.md) moves both checks into the store. The last identity-only credential remains protected. Password reset, email verification, mail delivery and session-wide revocation remain deferred to the session-management and mailer work tracked by #1651 and #1683.
+Players can recover from a password leak and correct a linked provider without changing the account ID. The service-level last-credential check proved racy and a change left other sessions alive; [atomic last-credential check and session revocation](../bug-fix/2026-11-30-accounts-password-sessions-unlink.md) moves both checks into the store. The last identity-only credential remains protected. Password reset, email verification, and SMTP mail delivery are implemented in [accounts email verification, password reset, and SMTP delivery](2026-12-01-accounts-email-verify-password-reset.md).
 
 ## Verification
 

@@ -10,21 +10,33 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"reflect"
 
 	"github.com/nsgo-dev/game/pkg/sprite"
-	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/core"
 	_ "golang.org/x/image/webp"
 )
 
 type memoryState struct {
-	tracker  *gamedebug.MemoryTracker
+	tracker  MemoryTracker
 	onBudget func(group string, err error)
 }
 
-// WithMemoryTracker reports each successfully loaded group asset's decoded size to tracker. Tracking and budget callbacks are compiled out in release builds.
-func WithMemoryTracker(tracker *gamedebug.MemoryTracker) Option {
-	return func(m *Manager) { m.memory.tracker = tracker }
+// WithMemoryTracker reports each successfully loaded group asset's decoded size
+// to tracker (such as a *gamedebug.MemoryTracker). Tracking and budget
+// callbacks are compiled out in release builds.
+func WithMemoryTracker(tracker MemoryTracker) Option {
+	return func(m *Manager) {
+		if tracker == nil {
+			m.memory.tracker = nil
+			return
+		}
+		if v := reflect.ValueOf(tracker); v.Kind() == reflect.Pointer && v.IsNil() {
+			m.memory.tracker = nil
+			return
+		}
+		m.memory.tracker = tracker
+	}
 }
 
 // WithOnBudget sets the callback invoked when a load or reload crosses a group's budget or the total budget. The group argument is empty for the total budget. Loading continues, and a callback fires again only after usage returns within its budget and crosses it again. It is compiled out in release builds.
@@ -37,15 +49,15 @@ func prefetchImage(cx *core.Scope, src core.ImageSource, done func(core.Size, bo
 }
 
 func (m *Manager) trackAtlasMemory(g *Group, spec assetSpec) {
-	m.trackMemory(g.name, spec.name, gamedebug.AssetAtlas, decodedAtlasBytes(g.atlases[spec.name]))
+	m.trackMemory(g.name, spec.name, "atlas", decodedAtlasBytes(g.atlases[spec.name]))
 }
 
 func (m *Manager) trackImageMemory(g *Group, spec assetSpec, pixels core.Size) {
-	bytes := gamedebug.EstimateImageBytes(int(pixels.Width), int(pixels.Height))
+	bytes := estimateRGBA8Bytes(int(pixels.Width), int(pixels.Height))
 	if bytes == 0 {
 		bytes = decodedImageBytes(g.images[spec.name])
 	}
-	m.trackMemory(g.name, spec.name, gamedebug.AssetImage, bytes)
+	m.trackMemory(g.name, spec.name, "image", bytes)
 }
 
 func (m *Manager) trackSoundMemory(g *Group, spec assetSpec) {
@@ -54,11 +66,11 @@ func (m *Manager) trackSoundMemory(g *Group, spec assetSpec) {
 		// NSGo currently exposes a sound's duration but not its decoded frame layout. Match GroupStats' PCM estimate until the platform reports exact decoded bytes.
 		bytes = int64(math.Round(s.Duration().Seconds() * 44100 * 2 * 2))
 	}
-	m.trackMemory(g.name, spec.name, gamedebug.AssetAudio, bytes)
+	m.trackMemory(g.name, spec.name, "audio", bytes)
 }
 
 func (m *Manager) trackBytesMemory(g *Group, spec assetSpec) {
-	m.trackMemory(g.name, spec.name, gamedebug.AssetOther, int64(len(g.bytes[spec.name])))
+	m.trackMemory(g.name, spec.name, "other", int64(len(g.bytes[spec.name])))
 }
 
 func (m *Manager) trackCustomMemory(g *Group, spec assetSpec, value any, rawBytes, sizedBytes int64, sized bool) {
@@ -66,7 +78,7 @@ func (m *Manager) trackCustomMemory(g *Group, spec assetSpec, value any, rawByte
 	if !sized {
 		bytes = estimateCustomBytes(value, rawBytes)
 	}
-	m.trackMemory(g.name, spec.name, gamedebug.AssetOther, bytes)
+	m.trackMemory(g.name, spec.name, "other", bytes)
 }
 
 func (m *Manager) trackReloadedMemory(g *Group, spec assetSpec) {
@@ -86,14 +98,14 @@ func (m *Manager) releaseGroupMemory(group string) {
 	}
 }
 
-func (m *Manager) trackMemory(group, name string, kind gamedebug.AssetKind, bytes int64) {
+func (m *Manager) trackMemory(group, name, kind string, bytes int64) {
 	tracker := m.memory.tracker
 	if tracker == nil {
 		return
 	}
 	groupWasOver := tracker.CheckBudget(group) != nil
 	totalWasOver := tracker.CheckAllBudgets() != nil && tracker.TotalBudget() > 0 && tracker.TotalBytes() > tracker.TotalBudget()
-	tracker.Track(group, name, kind, bytes)
+	tracker.TrackAsset(group, name, kind, bytes)
 	if m.memory.onBudget == nil {
 		return
 	}
@@ -105,6 +117,13 @@ func (m *Manager) trackMemory(group, name string, kind gamedebug.AssetKind, byte
 	}
 }
 
+func estimateRGBA8Bytes(w, h int) int64 {
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	return int64(w) * int64(h) * 4
+}
+
 func decodedAtlasBytes(a *sprite.Atlas) int64 {
 	if a == nil {
 		return 0
@@ -114,7 +133,7 @@ func decodedAtlasBytes(a *sprite.Atlas) int64 {
 			return bytes
 		}
 	}
-	if bytes := gamedebug.EstimateImageBytes(a.PageWidth, a.PageHeight); bytes > 0 {
+	if bytes := estimateRGBA8Bytes(a.PageWidth, a.PageHeight); bytes > 0 {
 		return bytes
 	}
 	return decodedImageBytes(a.Image)
@@ -122,11 +141,11 @@ func decodedAtlasBytes(a *sprite.Atlas) int64 {
 
 func decodedImageBytes(img core.ImageSource) int64 {
 	if img.Pixels != nil {
-		return gamedebug.EstimateImageBytes(img.Pixels.Rect.Dx(), img.Pixels.Rect.Dy())
+		return estimateRGBA8Bytes(img.Pixels.Rect.Dx(), img.Pixels.Rect.Dy())
 	}
 	if len(img.Data) > 0 {
 		if cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data)); err == nil {
-			if bytes := gamedebug.EstimateImageBytes(cfg.Width, cfg.Height); bytes > 0 {
+			if bytes := estimateRGBA8Bytes(cfg.Width, cfg.Height); bytes > 0 {
 				return bytes
 			}
 		}
@@ -138,7 +157,7 @@ func decodedImageBytes(img core.ImageSource) int64 {
 		}
 		width := int(math.Ceil(float64(img.Size.Width) * density))
 		height := int(math.Ceil(float64(img.Size.Height) * density))
-		return gamedebug.EstimateImageBytes(width, height)
+		return estimateRGBA8Bytes(width, height)
 	}
 	return 0
 }

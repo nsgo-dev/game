@@ -535,11 +535,31 @@ type ScreenCanvas struct {
 
 	bounds       core.Bounds
 	beforeLayout func()
+	nodes        map[string]Widget
 }
 
 // Bounds returns the canvas's laid-out rectangle.
 func (c *ScreenCanvas) Bounds() core.Bounds         { return c.bounds }
 func (c *ScreenCanvas) widgetTransform() *Transform { return &c.Transform }
+
+// Widget returns the descendant widget with id built into this canvas (for example,
+// a child inside a list item fragment instance), or nil if none has that ID.
+func (c *ScreenCanvas) Widget(id string) Widget {
+	if c == nil || id == "" {
+		return nil
+	}
+	if c.nodes != nil {
+		if w, ok := c.nodes[id]; ok {
+			return w
+		}
+	}
+	for _, it := range c.Items {
+		if it.ID == id {
+			return it.Widget
+		}
+	}
+	return nil
+}
 
 // ChildWidgets returns the direct child widgets in render order.
 func (c *ScreenCanvas) ChildWidgets() []Widget {
@@ -567,8 +587,37 @@ func (c *ScreenCanvas) spec() layoutSpec {
 	}
 }
 
-func (c *ScreenCanvas) measure(_ *Theme) core.Size {
-	return applySizeConstraints(0, 0, c.spec())
+func (c *ScreenCanvas) measure(theme *Theme) core.Size {
+	var w, h float32
+	for _, it := range c.Items {
+		if it.Widget == nil || it.Widget.spec().Hidden {
+			continue
+		}
+		pref := it.Widget.measure(theme)
+		iw := float32(pref.Width)
+		ih := float32(pref.Height)
+		if it.SizeMode != SizeFitText && it.FixedWidth > 0 {
+			iw = it.FixedWidth
+		}
+		if it.FixedHeight > 0 {
+			ih = it.FixedHeight
+		}
+		if it.Anchor != AnchorFill {
+			if it.Offset.X > 0 {
+				iw += it.Offset.X
+			}
+			if it.Offset.Y > 0 {
+				ih += it.Offset.Y
+			}
+		}
+		if iw > w {
+			w = iw
+		}
+		if ih > h {
+			h = ih
+		}
+	}
+	return applySizeConstraints(w, h, c.spec())
 }
 
 func (c *ScreenCanvas) focusable() bool        { return false }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/math2d"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -55,4 +56,37 @@ func ExampleSprite() {
 	fmt.Println(s.Bounds())
 	// Output:
 	// {84 18 32 32}
+}
+
+// A Line builds a cached triangle mesh for a thick polyline and draws it via Drawing.DrawVertices.
+func ExampleLine() {
+	l := &sprite.Line{
+		Points:   []math2d.Vec2{{X: 0, Y: 10}, {X: 40, Y: 10}, {X: 40, Y: 50}},
+		Width:    8,
+		Color:    core.RGB(0xe76f51),
+		Joint:    sprite.LineJointBevel,
+		BeginCap: sprite.LineCapBox,
+		EndCap:   sprite.LineCapBox,
+	}
+	d := core.NewDrawing(nil)
+	l.Draw(d)
+	fmt.Println(len(d.Ops), len(l.Vertices())/3)
+	// Output:
+	// 1 9
+}
+
+// A Polygon triangulates concave outlines into a cached triangle mesh drawn via Drawing.DrawVertices.
+func ExamplePolygon() {
+	p := &sprite.Polygon{
+		Points: []math2d.Vec2{
+			{X: 0, Y: 0}, {X: 40, Y: 0}, {X: 40, Y: 16},
+			{X: 16, Y: 16}, {X: 16, Y: 40}, {X: 0, Y: 40},
+		},
+		Color: core.RGB(0x2a9d8f),
+	}
+	d := core.NewDrawing(nil)
+	p.Draw(d)
+	fmt.Println(len(d.Ops), len(p.Vertices())/3)
+	// Output:
+	// 1 4
 }

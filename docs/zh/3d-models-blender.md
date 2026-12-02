@@ -216,7 +216,7 @@ blender --background --python tools/convert_to_glb.py -- art/character.fbx resou
 - **Draco** 对密集的静态网格压缩率最高，但解码较慢，且可能改变顶点的顺序和数量，因此与未压缩文件对比的工具必须按数值而非索引匹配。量化有损：Blender 默认 14 位的位置精度足以应付道具，大型网格请检查近景效果。
 - **meshopt** 解码快得多，保持顶点顺序，还能压缩动画数据，适合蒙皮角色和由大量小网格组成的场景。它的滤波器（octahedral、quaternion、exponential、color）有损；不加滤波器的属性流、三角形流和索引流无损。
 
-两种解码器在分配之前，就把输出和工作内存与未压缩数据计入同一份单次加载预算，因此声明了巨大数量或大量宽属性的小数据流会立即失败；格式错误的数据流返回错误而不会 panic。`EXT_meshopt_compression` 文件只能使用该扩展定义的内容：属性编码第 0 版，且不能用 `COLOR` 过滤器。其他必需扩展（如 `KHR_texture_basisu`）在加载时仍会被拒绝。
+两种解码器在分配之前，就把输出和工作内存与未压缩数据计入同一份单次加载预算，因此声明了巨大数量或大量宽属性的小数据流会立即失败；格式错误的数据流返回错误而不会 panic。`EXT_meshopt_compression` 文件只能使用该扩展定义的内容：属性编码第 0 版，且不能用 `COLOR` 过滤器。不受支持的必需扩展（如 `EXT_texture_webp`）在加载时会被拒绝。
 
 ## 纹理变换与材质变体
 
@@ -368,8 +368,15 @@ go tool nsgo test ./pkg/placeholder/internal/samplegltf -update
 
 ### Basis Universal 纹理
 
-glTF 读取器会保留 `KHR_texture_basisu` 纹理条目。使用 `Texture.ImageIndex()` 选择扩展中的 KTX2 图像，再通过 `Document.ImageKTX2` 取得字节并传给 `render3d.LoadKTX2`。读取器接受必需的 `KHR_texture_basisu`，格式错误的源索引会被拒绝。
+glTF 读取器同时接受出现在 `extensionsUsed` 和 `extensionsRequired` 中的 `KHR_texture_basisu`，并拒绝格式错误的源索引。`Texture.ImageIndex()` 会优先选择扩展中的 KTX2 图像（覆盖可选的 PNG/JPEG 回退 `source`），`Document.ImageKTX2` 返回其 KTX2 字节，`Document.DecodeImage` 遇到 KTX2 图像时返回指明 `KHR_texture_basisu` 的错误。`scenemodel`（面向场景模型与 `.ktx2` 材质文件）以及 `render3d.UploadGLTFMaterials` / `UploadGLTFUnlitMaterial` 均会自动通过 `render3d.LoadKTX2` 上传 `KHR_texture_basisu` 纹理（基础色与自发光槽位使用 sRGB，法线、金属度-粗糙度与遮蔽槽位使用线性空间）。若希望在 `game assets` 打包 GLB 时把模型的 PNG/JPEG 纹理自动转为 UASTC KTX2，请在 `assets.models` 目标或模型的 `.import.yaml` 附属文件中设置 `textureFormat: uastc`；外部贴图还会遵循其自身图片附属文件的 `filter`、`mipmaps` 与 `srgb` 设置。
 
 模型 sidecar 可以通过 `model.clips`、`model.materials` 与 `model.skipNodes` 声明命名动画切片、循环偏好、材质重映射和要跳过的辅助节点（[文件格式](formats.md#导入设置旁注文件)）。目前它们只做记录和校验：`game assets` 尚不会切分动画或跳过节点，`scenemodel` 也尚不会重映射材质，在此之前请在 Go 中设置循环标志。
 
 在名称不同的骨骼之间共享动画时，请将审核后的 `boneMap` YAML 与骨架放在一起。
+
+### 弹簧骨骼（`VRMC_springBone`）
+
+`game/gltf` 通过 `doc.SpringBone()` 解析 VRM 1.0 的 `VRMC_springBone` 扩展（`specVersion: "1.0"`，同时支持 `VRMC_springBone_extended_collider` 平面与内部球体/胶囊碰撞体），并在 `extensionsUsed` 和 `extensionsRequired` 中接受这两个扩展。`anim3d.SpringBonesFromGLTF(doc)` 直接从已加载文档构建确定性固定步长的 `anim3d.SpringBones` 模拟器，无需任何中间转换步骤。
+
+- **从 Blender 导出**：使用 Blender 的 VRM 插件以 **VRM 1.0**（`VRMC_springBone` `specVersion: "1.0"`）为目标配置头发、尾巴、耳朵或饰品骨骼链与球体/胶囊/平面碰撞体。每条弹簧链末尾都应保留末端节点，以便最后一节可动骨骼拥有明确的静息长度。
+- **不支持的版本**：遇到未知的 `VRMC_springBone` `specVersion` 或旧版 VRM 0.x（`VRM` `secondaryAnimation`）文件时，会返回指明扩展版本的清晰错误；请重新导出为 VRM 1.0，或改在 `*.animgraph.yaml` 的 `springBones` 修改器中列出骨骼链。

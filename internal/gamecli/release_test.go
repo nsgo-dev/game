@@ -493,7 +493,7 @@ func TestParseReleaseSettingsFollowsAliases(t *testing.T) {
 }
 
 func TestParseReleaseSettingsAcceptsEveryProjectSection(t *testing.T) {
-	settings, err := parseReleaseSettings([]byte(assetsProjectHead + "physics:\n  gravity2D: {\"y\": 980}\neditor:\n  plugins: [health]\nexport:\n  presets: [{platform: web}]\nassets:\n  manifest: {in: assets, out: gen/assets.go}\n"))
+	settings, err := parseReleaseSettings([]byte(assetsProjectHead + "physics:\n  gravity2D: {\"y\": 980}\nvisibilityLayers:\n  - name: p1\n    bit: 0\neditor:\n  plugins: [health]\nexport:\n  presets: [{platform: web}]\nassets:\n  manifest: {in: assets, out: gen/assets.go}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestParseReleaseSettingsAcceptsEveryProjectSection(t *testing.T) {
 	if settings, err := parseReleaseSettings([]byte("version: 1\nname: Demo\nassets: null\n")); err != nil || settings.Assets != nil {
 		t.Fatalf("a null assets section: %+v, %v", settings, err)
 	}
-	want := []string{"version", "name", "id", "appVersion", "origin", "window", "runtime", "display", "input", "audio", "physics", "autoload", "export", "editor", "assets", "navigation", "tags", "packs"}
+	want := []string{"version", "name", "id", "appVersion", "origin", "window", "runtime", "display", "input", "audio", "physics", "visibilityLayers", "autoload", "export", "editor", "assets", "navigation", "tags", "packs"}
 	if !reflect.DeepEqual(gameFileKeys, want) {
 		t.Fatalf("gameFileKeys = %q, want %q", gameFileKeys, want)
 	}

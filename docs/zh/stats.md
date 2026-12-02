@@ -238,6 +238,7 @@ hero.Apply("spider", poison)
 | `effects[].period` | int，可选 | 周期基础值跳动的固定步长间隔（0 表示非周期） |
 | `effects[].tickOnApply` | bool，可选（v2） | 施加时立即执行一次周期跳动（须设置 `period > 0`） |
 | `effects[].chance` | `[0, 1]` 数值，可选（v2） | 在免疫、条件与叠层通过后从 `Sheet.Random` 抽样的概率 |
+| `effects[].cue` | 标签，可选（v2） | 由 `EffectEvent.CueEvents` 触发并由 `Sheet.ActiveCues` 追踪的玩法提示标签（如 `cue.status.burning`） |
 | `effects[].tags` | 标签列表，可选（v2） | 标识效果本身的玩法标签（供 `immuneTo` 与提示匹配） |
 | `effects[].grantTags` | 标签列表，可选 | 效果生效且未被抑制期间授予属性表的玩法标签 |
 | `effects[].require` | 标签查询，可选（v2） | 施加时检查一次的 `{all, any, none}` 标签查询 |

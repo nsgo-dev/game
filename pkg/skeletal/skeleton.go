@@ -33,6 +33,9 @@ type Skeleton struct {
 	FlipX, FlipY bool
 	// Alpha multiplies every slot's opacity, from 0 (draws nothing) to 1.
 	Alpha float32
+	// Tint multiplies every slot's sRGB and alpha channels before compositing, as sprite.Sprite.Tint does.
+	// The zero value and opaque white leave slots untinted; any other tint with alpha 0 draws nothing.
+	Tint core.Color
 	// Z is passed to each sprite drawn by Draw.
 	Z       int
 	OnEvent func(animation, name string)
@@ -243,6 +246,20 @@ func (s *Skeleton) Draw(d *core.Drawing) {
 	if s.data == nil || s.atlas == nil || s.Alpha <= 0 || s.ScaleX == 0 || s.ScaleY == 0 {
 		return
 	}
+	tint := s.Tint
+	tintAlpha := float32(1)
+	if tint != 0 && tint != core.RGB(0xffffff) {
+		if tint&0xff == 0 {
+			return
+		}
+		tintAlpha = float32(tint&0xff) / 255
+		tint |= 0xff
+		if tint == core.RGB(0xffffff) {
+			tint = 0
+		}
+	} else {
+		tint = 0
+	}
 	s.UpdateWorldTransforms()
 	s.batch.Atlas = s.atlas
 	s.batch.Sprites = s.batch.Sprites[:0]
@@ -279,7 +296,7 @@ func (s *Skeleton) Draw(d *core.Drawing) {
 			continue
 		}
 
-		alpha := min(max(s.Alpha*s.slotAlpha[i], 0), 1)
+		alpha := min(max(s.Alpha*s.slotAlpha[i]*tintAlpha, 0), 1)
 		if alpha <= 0 {
 			continue
 		}
@@ -296,6 +313,7 @@ func (s *Skeleton) Draw(d *core.Drawing) {
 			ScaleX:   wt.ScaleX,
 			ScaleY:   wt.ScaleY,
 			Alpha:    alpha,
+			Tint:     tint,
 			Z:        s.Z,
 		}
 		s.batch.Sprites = append(s.batch.Sprites, sp)

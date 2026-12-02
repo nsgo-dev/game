@@ -65,14 +65,33 @@ onDisagreePrivacy := func() {
 ### Health advisory, age rating, and publishing disclosures
 
 - **Health game advisory (健康游戏忠告)**: display the standard NPPA advisory text on the splash/login screen (*抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。*).
-- **Age-appropriateness notice (适龄提示)**: display the CADPA age badge (such as 8+, 12+, or 16+) on the start screen and store listing pages.
+- **Age-appropriateness notice (适龄提示)**: display the CADPA age badge (such as 8+, 12+, 16+, or 18+) on the start screen and store listing pages.
 - **Publishing & filing information**: display your NPPA approval number (文号), ISBN, publisher (出版单位), copyright holder (著作权人), and APP/ICP filing number (备案号) on the start/login/about screen and enter the matching fields in every store console.
+
+`pkg/gameui` provides `gameui.NewHealthAdvisoryScreen` with `gameui.ChinaHealthAdvisoryTitle`, `gameui.ChinaHealthAdvisoryText`, built-in CADPA age badges (`CADPAAge8Plus`, `CADPAAge12Plus`, `CADPAAge16Plus`, `CADPAAge18Plus`) or a custom `AgeBadgeSlot`, and an optional `HealthAdvisoryDisclosure` footer:
+
+```go
+advisory := gameui.NewHealthAdvisoryScreen(gameui.HealthAdvisoryConfig{
+	AgeRating: gameui.CADPAAge12Plus,
+	Disclosure: gameui.HealthAdvisoryDisclosure{
+		ApprovalNumber: "国新出审〔2026〕0001号",
+		ISBN:           "ISBN 978-7-000-00000-0",
+		Publisher:      "Example Publisher",
+		FilingNumber:   "京ICP备00000000号-1A",
+	},
+})
+```
 
 ### Real-name verification and minors anti-addiction
 
 Commercial online games published in mainland China must verify every player against the NPPA real-name verification system (网络游戏防沉迷实名认证系统), enforce minor play-time windows (under 18: 20:00–21:00 Beijing time on Fridays, Saturdays, Sundays, and statutory holidays), enforce age-tiered spending caps (under 8: no payments; 8–15: max 50 CNY per payment and 200 CNY per month; 16–17: max 100 CNY per payment and 400 CNY per month), and report login/logout behavior from the server rather than trusting the client clock.
 
-> **Current status (partial)**: `pkg/online/antiaddiction` provides the server-side minor play-window and spending-cap checks (see [Reusable policy checks](#reusable-policy-checks)). NSGo Game does not yet ship built-in NPPA real-name verification, login/logout reporting, `Purchases` pre-check hooks, or a template advisory splash screen; they are tracked in [#1649](https://github.com/nsgo-dev/game/issues/1649). Until they land, implement verification and reporting on your server or integrate your publisher's / channel's compliance SDK, and call the checks from it.
+NSGo Game ships the full server- and client-side building blocks without third-party SDKs:
+
+- **Policy rules & holiday calendar (`pkg/online/antiaddiction`)**: fixed UTC+8 Beijing time (no embedded `time/tzdata` required on mobile), strict versioned YAML holiday/workday calendar (`ParseCalendar` / `LoadCalendarFromRoot`), 18-digit PRC Resident ID validation (`ParseResidentID`, ISO 7064 Mod 11-2 checksum + leap-year birth date checks), exact and conservative year-month age calculation (`AgeAt`, `AgeFromYearMonth`), guest trial rules (`GuestPolicy`), minor-unit fen spending caps (`SpendLimitFen`, `SpendAllowedFen`, `MonthKey`), and concurrent-safe `SpendTracker`.
+- **NPPA HTTP client (`pkg/online/antiaddiction/nppa`)**: pure-Go stdlib AES-128-GCM payload encryption and SHA-256 request signing for `/authentication/check`, `/authentication/query`, and batched `/behavior/collection/loginout` (`Client`, `BatchReporter` up to 128 records per batch).
+- **Account service integration (`pkg/online/accounts`)**: schema version 4 (`MemoryStore`, `sqlitestore`, `pgstore`) stores only verification `Status` (`pending`, `verified`, `failed`), birth year and month, and pseudonymized `PI`—never the plaintext legal name or Resident ID number. Configure `Options.RealNameVerifier`, `Options.BehaviorReporter`, and `Options.AntiAddiction` to verify via `POST /v1/me/realname`, expose play status at `GET /v1/me/compliance`, refuse game-audience `Refresh` outside the minor window or after guest trial expiry (`403 play_window_closed` / `guest_trial_expired` / `realname_required`, while keeping `ServiceAudience` open for verification), and atomically enforce monthly spending caps at `POST /v1/me/spend/check`. Dedicated game servers look up and kick active minor connections at 21:00 CST using `netplay`'s `PeerByAccount`.
+- **Store sheet pre-check (`pkg/online/liveops`)**: pass `PurchasesOptions.PreCheck` or `PurchasesOptions.PreCheckAsync` backed by the server's spend check to refuse capped purchases before the platform store sheet opens.
 
 ## Online packages without Google Play Services
 
@@ -80,18 +99,18 @@ Android devices sold in mainland China ship without Google Play Services (GMS), 
 
 | Package | Without Google services | Behavior on Google-free Android & fallback |
 | --- | --- | --- |
-| `pkg/online/accounts` | Works | Self-hosted HTTPS account service (`cmd/accountsd`, plus `accounts/authtoken`, `sqlitestore`, `pgstore`, `sqlstore`, `storetest`). Works with guest accounts, email/password, or custom `IdentityVerifier` backends (WeChat, Huawei, TapTap, Apple, mini programs) instead of Play Games. NPPA real-name extensions are planned in [#1649](https://github.com/nsgo-dev/game/issues/1649). |
+| `pkg/online/accounts` | Works | Self-hosted HTTPS account service (`cmd/accountsd`, plus `accounts/authtoken`, `sqlitestore`, `pgstore`, `sqlstore`, `storetest`). Works with guest accounts, email/password, or custom `IdentityVerifier` backends (WeChat, Huawei, TapTap, Apple, mini programs) instead of Play Games, plus built-in China real-name verification (`VerifyRealName`), play-window enforcement on `Refresh`, atomic fen spending caps, and login/logout behavior reporting hooks. |
 | `pkg/online/achievements` | Partial | Local `Tracker` and `Persist` (`core.Storage`) work everywhere without Google services. `ServiceFor(core.OSAndroid)` selects `PlayGames`, so `SignIn` fails with `gameservices.ErrUnsupported` on Google-free Android (and on NSGo `v0.3.4` Android overall; see [Platform support](platforms.md)). Render your own in-game UI or attach a custom `Reporter` through `Tracker.Connect`. |
 | `pkg/online/admin` | Works | Pure server-side operator sign-in, roles and audited admin routes for the self-hosted daemons (`pkg/online/admin`); no client or Google dependency. |
 | `pkg/online/admin/console` | Works | The operator console, a web app the daemons' admin listeners serve from their own origin; it loads nothing from a third-party host or CDN, and needs no Google service. |
-| `pkg/online/antiaddiction` | Works | Pure server-side mainland China minor play windows and spending caps by age band (`pkg/online/antiaddiction`), on the server's clock and holiday calendar; no client or Google dependency. Real-name verification and NPPA reporting stay in the publisher's or channel's integration. |
+| `pkg/online/antiaddiction` | Works | Pure server-side mainland China minor play windows, versioned YAML holiday/workday calendar, 18-digit Resident ID validation, guest trial policy, fen spending caps and atomic `SpendTracker`, plus the pure-Go stdlib NPPA real-name verification and batched login/logout reporting client in `pkg/online/antiaddiction/nppa`; no client or Google dependency. |
 | `pkg/online/audit` | Works | Pure server-side append-only JSON Lines audit log (`pkg/online/audit`); no client or Google dependency. |
 | `pkg/online/backend` | Works | Pure server-side HTTP mux for the self-hosted services and game RPCs (`pkg/online/backend`); no client or Google dependency. |
 | `pkg/online/cloudsave` | Works | Self-hosted HTTPS cloud save service (`cmd/cloudsaved`, plus `sqlitestore`, `pgstore`, `sqlstore`, `storetest`), authenticated by `accounts/authtoken`. Recommended fallback for Android without Google Play Services and HarmonyOS. |
 | `pkg/online/economy` | Works | Self-hosted server-owned wallet and inventory service (`cmd/economyd`, plus `sqlitestore`, `pgstore`, `sqlstore`, `storetest`), backed by `records.Tx` and authenticated by `accounts/authtoken`; no Google dependency. |
 | `pkg/online/eos` | Unavailable | Epic Online Services boundary for the Epic Games Store on desktop PCs; it ships no native adapter yet, so a game supplies its own `Driver`, and `New` returns `ErrUnavailable` without one. Not used on Android; no Google dependency. |
 | `pkg/online/gameserver` | Works | Server-side headless fixed-step match runner, rooms, matchmaking, health, and metrics; no Google dependency. |
-| `pkg/online/lan` | Works | Pure-Go LAN game advertisement metadata (`pkg/online/lan`) for a discovery protocol the game supplies; no Google dependency. |
+| `pkg/online/lan` | Works | Local network DNS-SD game discovery (`pkg/online/lan`) over NSGo's native mDNS/Bonjour/NsdManager/Avahi APIs with deterministic RFC 6763 TXT metadata; no Google dependency. |
 | `pkg/online/leaderboard` | Unavailable | `ProviderFor(core.OSAndroid)` selects `ProviderPlayGames`; without Google Play Services `Available()` is `false` and `SignIn`/`Submit`/`Show`/`Scores` return `ErrUnsupported` (Game Center still works on iOS/macOS). Use [`pkg/online/leaderboard/selfhost`](leaderboard-selfhost.md) instead. |
 | `pkg/online/leaderboard/selfhost` | Works | Self-hosted cross-platform leaderboards over HTTPS (`cmd/leaderboardd`), authenticated by `accounts/authtoken`. Recommended fallback on Google-free Android, HarmonyOS, Windows, Linux, and the web. |
 | `pkg/online/liveops` | Partial | `CrashReporter` (and `liveops/crashreport`), `liveops/schedule`, consent-gated `Analytics` (`BatchProvider`, self-hosted `liveops/analytics` / `pgstore` / `cmd/analyticsd`), `CloudClient` (backed by `cloudsave`), `DirCloud`, and `Reminders` (OS-native local notifications) all work without Google services. `PlatformCloud` picks `CloudProviderPlayGames` on Android and fails with `ErrCloudUnavailable`—use `CloudClient` instead. `Purchases` is unavailable on Android (`core.PurchasesUnavailable`; [nsgo#1369](https://github.com/nsgo-dev/nsgo/issues/1369), [nsgo#1370](https://github.com/nsgo-dev/nsgo/issues/1370); Apple StoreKit works on iOS mainland China). `ReviewPrompt` is a safe no-op where `CanRequestReview()` is `false`. Remote push is unavailable everywhere ([nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59), [nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)). |
@@ -193,4 +212,4 @@ GOFLAGS=-tags=release go tool nsgo build -target miniprogram_wechat
 
 ### Reusable policy checks
 
-`pkg/online/antiaddiction` provides provider-neutral checks for a verified age: `Window` reports the 20:00–21:00 Beijing-time minor window on Friday, Saturday, Sunday and supplied public holidays, with the next time the answer changes, and `SpendLimit` and `SpendAllowed` apply the statutory per-payment and monthly CNY caps. Pass server-authoritative time and a holiday calendar to `Window`. Keep NPPA identity verification, login/logout reporting, health-advisory presentation and consent in the publisher or channel integration.
+`pkg/online/antiaddiction` evaluates minor play windows on a fixed UTC+8 Beijing clock (`Window`, `Calendar.Allowed`, `Calendar.GraceRemaining`), loads strict versioned holiday/workday calendars (`ParseCalendar`, `LoadCalendarFromRoot`), validates 18-digit PRC Resident IDs (`ParseResidentID`), tracks guest trial windows (`GuestPolicy`), and enforces statutory per-payment and Beijing-calendar-month spending caps in yuan or integer fen (`SpendLimit`, `SpendAllowed`, `SpendLimitFen`, `SpendAllowedFen`, `SpendTracker`). Pair it with `pkg/online/antiaddiction/nppa` (`Client`, `BatchReporter`), `pkg/online/accounts` (`Options.RealNameVerifier`, `Options.BehaviorReporter`, `Options.AntiAddiction`), `liveops.PurchasesOptions.PreCheck`, and `gameui.NewHealthAdvisoryScreen` for end-to-end compliance.

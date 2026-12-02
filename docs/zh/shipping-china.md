@@ -65,14 +65,33 @@ onDisagreePrivacy := func() {
 ### 健康游戏忠告、适龄提示与资质公示
 
 - **健康游戏忠告**：在启动屏或登录界面醒目展示国家新闻出版署规定的 48 字《健康游戏忠告》（“抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。”）。
-- **适龄提示**：按中国音像与数字出版协会（CADPA）标准在起始画面与商店详情页展示适龄提示标识（如 8+、12+、16+）。
+- **适龄提示**：按中国音像与数字出版协会（CADPA）标准在起始画面与商店详情页展示适龄提示标识（如 8+、12+、16+、18+）。
 - **版号与备案号公示**：按要求在启动屏、登录页或“关于”界面公示版号审批文号、ISBN、出版单位、著作权人以及 APP / ICP 备案号，并在各商店后台填报一致的信息。
+
+`pkg/gameui` 提供 `gameui.NewHealthAdvisoryScreen`，内置 `gameui.ChinaHealthAdvisoryTitle`、`gameui.ChinaHealthAdvisoryText`、CADPA 适龄标识（`CADPAAge8Plus`、`CADPAAge12Plus`、`CADPAAge16Plus`、`CADPAAge18Plus`）或自定义 `AgeBadgeSlot` 插槽，以及可选的 `HealthAdvisoryDisclosure` 资质公示栏：
+
+```go
+advisory := gameui.NewHealthAdvisoryScreen(gameui.HealthAdvisoryConfig{
+	AgeRating: gameui.CADPAAge12Plus,
+	Disclosure: gameui.HealthAdvisoryDisclosure{
+		ApprovalNumber: "国新出审〔2026〕0001号",
+		ISBN:           "ISBN 978-7-000-00000-0",
+		Publisher:      "示例出版单位",
+		FilingNumber:   "京ICP备00000000号-1A",
+	},
+})
+```
 
 ### 实名认证与未成年人防沉迷
 
 在中国大陆商业化发行的网络游戏必须接入国家新闻出版署网络游戏防沉迷实名认证系统，强制执行未成年人游戏时长限制（未满 18 周岁玩家仅可在周五、周六、周日及法定节假日每日 20:00–21:00 北京时间游玩）、按年龄分级执行充值限额（未满 8 周岁禁止付费；8 至 15 周岁单次不超过 50 元、每月累计不超过 200 元；16 至 17 周岁单次不超过 100 元、每月累计不超过 400 元），并由服务端上报登录/登出行为，绝不能依赖客户端本地时钟。
 
-> **当前状态（部分可用）**：`pkg/online/antiaddiction` 提供服务端的未成年人游戏时段与充值限额检查（见[可复用的合规策略检查](#可复用的合规策略检查)）。NSGo Game 目前尚未内置国家新闻出版署实名认证接口、登录/登出上报、`Purchases` 购买前拦截钩子或忠告启动屏模板，这些在 [#1649](https://github.com/nsgo-dev/game/issues/1649) 中追踪。落地前，商业化发行团队需自行在服务端实现实名认证与上报，或接入出版方/渠道方的合规 SDK，并在其中调用上述检查。
+NSGo Game 现已内置完整的服务端与客户端合规构件，无需引入第三方 SDK：
+
+- **策略规则与节假日日历（`pkg/online/antiaddiction`）**：固定 UTC+8 北京时间（移动端无需内嵌 `time/tzdata`）、严格校验的版本化 YAML 节假日/调休工作日历（`ParseCalendar` / `LoadCalendarFromRoot`）、18 位居民身份证号校验（`ParseResidentID`，含 ISO 7064 Mod 11-2 校验位与闰年生日检查）、精确及保守按年月年龄计算（`AgeAt`、`AgeFromYearMonth`）、游客试玩规则（`GuestPolicy`）、以分为单位的整数充值上限（`SpendLimitFen`、`SpendAllowedFen`、`MonthKey`）与并发安全的 `SpendTracker`。
+- **NPPA HTTP 客户端（`pkg/online/antiaddiction/nppa`）**：纯 Go 标准库实现 AES-128-GCM 请求体加密与 SHA-256 签名，覆盖 `/authentication/check`、`/authentication/query` 与支持单批最多 128 条记录的 `/behavior/collection/loginout`（`Client`、`BatchReporter`）。
+- **账号服务集成（`pkg/online/accounts`）**：表结构第 4 版（`MemoryStore`、`sqlitestore`、`pgstore`）仅持久化认证状态 `Status`（`pending`、`verified`、`failed`）、出生年月与去标识化的 `PI`，绝不存储明文姓名或身份证号。配置 `Options.RealNameVerifier`、`Options.BehaviorReporter` 与 `Options.AntiAddiction` 即可通过 `POST /v1/me/realname` 提交实名认证、通过 `GET /v1/me/compliance` 查询当前游戏资格与倒计时提醒、在未成年人可玩时段外或游客试玩到期后拒绝游戏受众的 `Refresh`（返回 `403 play_window_closed` / `guest_trial_expired` / `realname_required`，同时保持 `ServiceAudience` 可用以便完成实名认证），并通过 `POST /v1/me/spend/check` 原子校验并记录按分月度消费。专用游戏服务器可在 21:00 CST 通过 `netplay` 的 `PeerByAccount` 定位并踢出在线未成年连接。
+- **商店拉起前拦截（`pkg/online/liveops`）**：在 `PurchasesOptions.PreCheck` 或 `PurchasesOptions.PreCheckAsync` 中接入服务端充值限额检查，在弹出系统支付页之前拦截超限购买。
 
 ## 缺少 Google Play 服务时各在线包的行为
 
@@ -80,18 +99,18 @@ onDisagreePrivacy := func() {
 
 | 包 | 无 Google 服务状态 | 无 Google 服务 Android 上的行为与替代方案 |
 | --- | --- | --- |
-| `pkg/online/accounts` | 可用 | 自部署 HTTPS 账号服务（`cmd/accountsd`，含 `accounts/authtoken`、`sqlitestore`、`pgstore`、`sqlstore`、`storetest`）。支持游客、邮箱密码，以及通过自定义 `IdentityVerifier` 对接微信、华为、TapTap、Apple 或小程序身份，不依赖 Play 游戏服务。实名认证扩展规划见 [#1649](https://github.com/nsgo-dev/game/issues/1649)。 |
+| `pkg/online/accounts` | 可用 | 自部署 HTTPS 账号服务（`cmd/accountsd`，含 `accounts/authtoken`、`sqlitestore`、`pgstore`、`sqlstore`、`storetest`）。支持游客、邮箱密码，以及通过自定义 `IdentityVerifier` 对接微信、华为、TapTap、Apple 或小程序身份，不依赖 Play 游戏服务，并内置中国大陆实名认证（`VerifyRealName`）、`Refresh` 时段拦截、按分消费限额与登录/登出行为上报钩子。 |
 | `pkg/online/achievements` | 部分可用 | 本地 `Tracker` 与 `Persist`（`core.Storage`）在所有平台均无 Google 依赖。`ServiceFor(core.OSAndroid)` 会选择 `PlayGames`，在无 Google Play 服务的 Android 设备（以及当前 NSGo `v0.3.4` 的 Android 整体；见[平台支持](platforms.md)）上 `SignIn` 会返回 `gameservices.ErrUnsupported`。可自行绘制游戏内成就界面，或通过 `Tracker.Connect` 挂载自定义 `Reporter`。 |
 | `pkg/online/admin` | 可用 | 纯服务端的运维人员登录、角色与带审计的管理路由，供自部署守护进程使用（`pkg/online/admin`），无客户端或 Google 依赖。 |
 | `pkg/online/admin/console` | 可用 | 运维控制台，由守护进程的管理监听地址从自身的源提供的 Web 应用；不从第三方主机或 CDN 加载任何内容，也不需要 Google 服务。 |
-| `pkg/online/antiaddiction` | 可用 | 纯服务端的中国大陆未成年人游戏时段与按年龄段消费上限（`pkg/online/antiaddiction`），使用服务器时钟和节假日历，无客户端或 Google 依赖。实名认证与 NPPA 上报仍由发行商或渠道集成负责。 |
+| `pkg/online/antiaddiction` | 可用 | 纯服务端的中国大陆未成年人游戏时段、带版本的 YAML 节假日/调休日历、18 位身份证校验、游客试玩策略、按分消费上限与并发安全的 `SpendTracker`，以及 `pkg/online/antiaddiction/nppa` 纯 Go 标准库 NPPA 实名认证与批量登录/登出上报客户端，无客户端或 Google 依赖。 |
 | `pkg/online/audit` | 可用 | 纯服务端只追加 JSON Lines 审计日志（`pkg/online/audit`），无客户端或 Google 依赖。 |
 | `pkg/online/backend` | 可用 | 纯服务端 HTTP 路由，组合自部署服务与游戏 RPC（`pkg/online/backend`），无客户端或 Google 依赖。 |
 | `pkg/online/cloudsave` | 可用 | 自部署 HTTPS 云存档服务（`cmd/cloudsaved`，含 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），由 `accounts/authtoken` 鉴权。推荐作为无 Google 服务 Android 与鸿蒙的云存档替代方案。 |
 | `pkg/online/economy` | 可用 | 自托管服务端权威钱包与物品栏服务（`cmd/economyd` 及 `sqlitestore`、`pgstore`、`sqlstore`、`storetest`），基于 `records.Tx` 与 `accounts/authtoken`，无 Google 依赖。 |
 | `pkg/online/eos` | 不可用 | 面向桌面端 Epic Games Store 的 Epic Online Services 边界；暂未附带原生适配器，游戏需自行提供 `Driver`，没有时 `New` 返回 `ErrUnavailable`。Android 上不使用；无 Google 依赖。 |
 | `pkg/online/gameserver` | 可用 | 纯服务端无头固定步长对局运行器、房间、匹配、健康检查与指标，无 Google 依赖。 |
-| `pkg/online/lan` | 可用 | 纯 Go 的局域网游戏广告元数据（`pkg/online/lan`），配合游戏提供的发现协议使用，无 Google 依赖。 |
+| `pkg/online/lan` | 可用 | 基于 NSGo 原生 DNS-SD（Bonjour/NsdManager/Avahi）的局域网游戏发布与发现（`pkg/online/lan`），附带确定性 RFC 6763 TXT 元数据，无 Google 依赖。 |
 | `pkg/online/leaderboard` | 不可用 | `ProviderFor(core.OSAndroid)` 选择 `ProviderPlayGames`；缺少 Google Play 服务时 `Available()` 返回 `false`，`SignIn`/`Submit`/`Show`/`Scores` 返回 `ErrUnsupported`（iOS/macOS 上的 Game Center 仍正常）。请改用 [`pkg/online/leaderboard/selfhost`](leaderboard-selfhost.md)。 |
 | `pkg/online/leaderboard/selfhost` | 可用 | 自部署跨平台 HTTPS 排行榜服务（`cmd/leaderboardd`），由 `accounts/authtoken` 鉴权。推荐用于无 Google 服务 Android、鸿蒙、桌面端与 Web。 |
 | `pkg/online/liveops` | 部分可用 | `CrashReporter`（及 `liveops/crashreport`）、`liveops/schedule`、显式同意门控的 `Analytics`（`BatchProvider` 及自部署 `liveops/analytics` / `pgstore` / `cmd/analyticsd`）、`CloudClient`（对接 `cloudsave`）、`DirCloud` 和 `Reminders`（系统原生本地通知）均不依赖 Google 服务。`PlatformCloud` 在 Android 上选择 `CloudProviderPlayGames` 并返回 `ErrCloudUnavailable`，请改用 `CloudClient`。`Purchases` 在 Android 上不可用（返回 `core.PurchasesUnavailable`；[nsgo#1369](https://github.com/nsgo-dev/nsgo/issues/1369)、[nsgo#1370](https://github.com/nsgo-dev/nsgo/issues/1370)；中国大陆 iOS 上 Apple StoreKit 可用）。`ReviewPrompt` 在 `CanRequestReview()` 为 `false` 时安全空操作。远程推送目前在所有平台均不可用（[nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)、[nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)）。 |
@@ -193,4 +212,4 @@ GOFLAGS=-tags=release go tool nsgo build -target miniprogram_wechat
 
 ### 可复用的合规策略检查
 
-`pkg/online/antiaddiction` 针对已验证年龄提供与平台无关的检查：`Window` 判断周五至周日及传入法定节假日的北京时间 20:00–21:00 未成年人游戏时段，并给出结果下次变化的时间；`SpendLimit` 与 `SpendAllowed` 套用法定单笔与每月人民币支付上限。将服务器权威时间和节假日历传给 `Window`。NPPA 实名验证、登录/登出上报、健康提示界面和同意流程仍由发行商或渠道集成负责。
+`pkg/online/antiaddiction` 在固定 UTC+8 北京时间下评估未成年人游戏时段（`Window`、`Calendar.Allowed`、`Calendar.GraceRemaining`），加载严格校验的版本化节假日/调休日历（`ParseCalendar`、`LoadCalendarFromRoot`），校验 18 位居民身份证号（`ParseResidentID`），管理游客试玩窗口（`GuestPolicy`），并按人民币元或整数分实施单笔与北京自然月消费上限（`SpendLimit`、`SpendAllowed`、`SpendLimitFen`、`SpendAllowedFen`、`SpendTracker`）。结合 `pkg/online/antiaddiction/nppa`（`Client`、`BatchReporter`）、`pkg/online/accounts`（`Options.RealNameVerifier`、`Options.BehaviorReporter`、`Options.AntiAddiction`）、`liveops.PurchasesOptions.PreCheck` 以及 `gameui.NewHealthAdvisoryScreen` 即可组成完整的端到端防沉迷合规链路。

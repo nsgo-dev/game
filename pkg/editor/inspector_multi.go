@@ -982,6 +982,22 @@ func multiRegisteredFieldControl(
 			sub("x", "X", func(p sceneformat.Point) float64 { return p.X }, func(p sceneformat.Point, v float64) sceneformat.Point { p.X = v; return p }),
 			sub("y", "Y", func(p sceneformat.Point) float64 { return p.Y }, func(p sceneformat.Point, v float64) sceneformat.Point { p.Y = v; return p }),
 		}}
+	case sceneformat.FieldSmartSlots:
+		return core.Text{
+			TestID: testID,
+			ContentFunc: func() string {
+				v, mixed := read()
+				if mixed {
+					return ed.T("inspector.mixed")
+				}
+				slots, _ := sceneformat.ParseSmartSlots(v)
+				if len(slots) == 0 {
+					return ed.T("inspector.smartObjectSlotsEmpty")
+				}
+				return ed.T("inspector.smartObjectSlotsCount", l10n.Param("count", len(slots)), l10n.Param("list", strconv.Itoa(len(slots))))
+			},
+			Style: core.Style{FontSize: 12},
+		}
 	default:
 		if len(f.Enum) > 0 {
 			opts := make([]ui.Option[string], len(f.Enum))

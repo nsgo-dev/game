@@ -13,11 +13,12 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 | 传输实现 | 构造函数 | 适用平台与场景 |
 | --- | --- | --- |
 | `WebTransportServer` / `WebTransportTransport` | `ListenWebTransport`、`ListenWebTransportFiles`、`DialWebTransport` | 原生 + 浏览器（`js/wasm`）；用 QUIC 数据报发送 `ChannelUnreliable` 与 `ChannelUnreliableSequenced`（无 TCP 队头阻塞），用一条双向 QUIC 流发送可靠通道，全程 TLS 1.3 加密。 |
-| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`、`ListenWebSocketTLS`、`DialWebSocket` | 原生 + 浏览器（`js/wasm`），适合 Web 构建、仅允许 TCP 的网络及旧版浏览器。所有通道共用同一条有序 TCP 流（`ChannelUnreliableSequenced` 按发送顺序到达，但在收/发件队列承压时仍可丢弃）。客户端用令牌认证，ID 由服务端分配（见下文）。 |
-| `UDPServer` / `UDPClient` | `ListenUDPServer`、`DialUDP`、`DialUDPWith` | 原生平台（桌面/移动）与服务端之间的低延迟加密数据报通信，使用校验地址的 cookie 往返、Noise NK 密钥交换（第 3 版握手）、ChaCha20-Poly1305 AEAD、端到端可靠有序传输（支持选择性确认与独立可靠车道）、按序丢旧交付以及低于路径 MTU 的分片重组。 |
+| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`、`ListenWebSocketTLS`、`ServeWebSocket`、`ServeWebSocketWith`、`DialWebSocket` | 原生 + 浏览器（`js/wasm`），适合 Web 构建、仅允许 TCP 的网络及旧版浏览器。所有通道共用同一条有序 TCP 流（`ChannelUnreliableSequenced` 按发送顺序到达，但在收/发件队列承压时仍可丢弃）。客户端用令牌认证，ID 由服务端分配（见下文）。 |
+| `UDPServer` / `UDPClient` | `ListenUDPServer`、`NewUDPServer`、`DialUDP`、`DialUDPWith` | 原生平台（桌面/移动）与服务端之间的低延迟加密数据报通信，使用校验地址的 cookie 往返、Noise NK 密钥交换（第 3 版握手）、ChaCha20-Poly1305 AEAD、端到端可靠有序传输（支持选择性确认与独立可靠车道）、按序丢旧交付以及低于路径 MTU 的分片重组。 |
 | `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | 原生平台点对点不可靠与按序丢旧数据报，双方事先知道彼此地址：`AddPeerKey` 使用预共享密钥做认证加密，普通 `AddPeer` 不加密、不认证，仅用于局域网与测试。以 `ErrUnsupportedChannel` 拒绝可靠通道。 |
 | `Relay` / `RelayTransport` | `NewRelay`、`NewRelayTransport` | 彼此无法直连的玩家之间的点对点会话：每人通过 WebTransport、WebSocket 或 UDP 连接中继，中继只在同一会话的成员之间转发（见[服务端指南](gameserver.md#点对点中继)）。 |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate`、`DuplicateRate`、`Channels` 与 `Seed`。 |
+| `ListenHost` / `ListenServerTransport` / `ListenLocalTransport` | `NewListenHost` | 包装任意服务端 `Transport`（`UDPServer`、`WebSocketServer`、`WebTransportServer` 或回环），在进程内加入本地房主对等端，让房主直接在自己的服务端上游玩且无本地套接字开销。 |
 
 `UDPServer` 与 `UDPClient` 已在 UDP 上原生实现端到端可靠有序通道（`ChannelReliableOrdered` 及额外可靠车道），采用累计确认 + 64 位选择性确认（SACK）与 RFC 6298 重传超时，因此 `LockstepSession` 与 `RollbackSession` 可以直接运行在 `UDPServer`/`UDPClient` 上而无需经过中继。原始点对点 `UDPTransport` 不做重传，仍会以 `ErrUnsupportedChannel` 拒绝可靠通道。UDP 会话和 relay 的可靠层目前都不做节流或合并：每个数据报都会立即发出，只受可靠窗口、MTU 分片与收件箱上限约束。[`Pacer`](#拥塞节流与捎带确认) 是这项工作的基础组件。
 
@@ -165,6 +166,38 @@ srv.SetOutboxLimits(netplay.OutboxLimits{Frames: 512, Bytes: 8 << 20})
 st := srv.OutboxStats()
 log.Printf("%d frames (%d bytes) queued, %d sessions ended for overflow", st.Frames, st.Bytes, st.Overflows)
 ```
+
+### 压缩
+
+负载压缩默认关闭、按需启用，完全基于标准库 `compress/flate` 实现，并对压缩器、解压器及有界临时缓冲区做了池化复用：
+
+- **WebSocket（`permessage-deflate`，RFC 7692）**：在 `Auth.Compression`（`WebSocketServer`）与 `DialOptions.Compression`（原生 `WebSocketTransport`）上设置 `CompressionConfig{Enabled: true}`，或调用 `SetCompression`。服务端协商 `permessage-deflate; server_no_context_takeover; client_no_context_takeover` 以限制单连接内存占用；当对端未提供或未接受该扩展时自动回退到未压缩帧。浏览器 WebAssembly 构建（`ws_js.go`）在服务端开启后，会通过浏览器内置 WebSocket 栈自动完成 `permessage-deflate` 协商与编解码。
+- **UDP 与中继（按包可选 deflate）**：在 `Auth.Compression`（`UDPServer`）、`DialOptions.Compression`（`UDPClient`）、`RelayTransportConfig.Compression`（`RelayTransport`）或通过 `SetCompression`（`UDPServer`、`UDPClient`、`UDPTransport`、`RelayTransport`）设置 `CompressionConfig{Enabled: true}`。小于 `MinSize`（零值默认 `DefaultCompressionMinSize` = 256 字节）或压缩后体积未严格变小的负载直接原文发送，绝不膨胀。
+  - 在 `UDPServer`、`UDPClient` 与 `UDPTransport` 上，通道字节的第 7 位（`0x80`）标记原始 deflate 压缩负载（在加密数据报中作为 AEAD 关联数据受完整性认证；先压缩再按 MTU 分片，重组后再解压）。
+  - 在 `RelayTransport` 上，`RelayBody` 判别字节的第 7 位（`0x80`）标记原始 deflate 压缩负载（`0x81` 不可靠、`0x82` 可靠）。
+  - 由于压缩标志逐包携带，即使接收方未开启 `Enabled`，也能透明解压来自已开启压缩对端的数据包。
+- **解压炸弹防护**：每个解码器都通过上限为 `MaxInflated + 1` 的流式 `io.LimitReader` 读取解压字节（默认使用传输层上限：WebSocket 4 MiB、UDP 65000 字节、中继 64000 字节），绝不在解压前信任对端长度预分配缓冲。畸形流或超出上限的包会被拒收（`ErrDecompressionLimit`）并计入 `InboxStats().DecompressionRefused`。
+
+```go
+comp := netplay.CompressionConfig{
+	Enabled:     true,
+	MinSize:     256,
+	MaxInflated: 64 << 10,
+	Level:       1, // flate.BestSpeed
+}
+wsSrv, _ := netplay.ListenWebSocket(":8080", 1, netplay.Auth{Compression: comp})
+udpSrv, _ := netplay.ListenUDPServer(":7777", 1, netplay.Auth{Compression: comp})
+_ = wsSrv
+_ = udpSrv
+```
+
+在 64 个实体的 `ServerWorld` 全量快照上的实测数据（`go tool nsgo test -bench BenchmarkNetplaySnapshotCompression ./pkg/online/netplay`，Apple Silicon）：
+
+| 模式 | 线路字节 / 快照 | 压缩比 | 往返 CPU / 包（压缩 + 解压） | 1200 B MTU 下 UDP 分片数 |
+| --- | --- | --- | --- | --- |
+| 不压缩 | 2595 B | 1.00x | ~2.1 µs（拷贝） | 3 |
+| Deflate 级别 1（`BestSpeed`） | 463 B | 5.60x | ~49 µs | 1 |
+| Deflate 默认（级别 6） | 449 B | 5.78x | ~115 µs | 1 |
 
 ## 连接握手与重连
 
@@ -440,7 +473,41 @@ if client.Owns(id) {
 
 默认情况下 `Step` 每个 tick 都给每个对等端发一份快照，还没有确认的对等端每次都会收到整个世界。`server.SetPeerBudget(bytesPerSecond, ticksPerSecond)` 限制每个对等端平均收到的字节数：每个对等端有一个桶，每次 `Step` 补充 `bytesPerSecond/ticksPerSecond`，最多存一秒的量。桶里的量够时快照整份发出，不够时这一份不发，下一次 `Step` 发更新的一份，所以客户端收到的快照变少，但每份仍然完整。大于一秒额度的快照在桶满时发出，桶随之欠账，因此再大的世界也能送到新加入的对等端；新对等端从满桶开始，第一份快照立即发出。`Stats().SnapshotsDeferred` 和 `Stats().BytesDeferred` 统计被压下的快照，每个 tick 计一次。`ticksPerSecond` 为 0 时按 60 计，`bytesPerSecond` 为 0 时取消限制。
 
-预算按整份快照计算，还不会挑选先发哪些实体，所以预算紧张的对等端是所有实体都更新得更少，而不是远处的实体比近处的更新得少。
+预算按整份快照计算，不会挑选先发哪些实体，所以预算紧张的对等端是所有实体都更新得更少，而不是远处的实体比近处的更新得少。若要彻底避免发送远处或不可见的实体，请配合下面的兴趣管理使用。
+
+### 兴趣管理
+
+默认情况下，`ServerWorld.Step` 会把所有实体同步给每个对等端，并在需要完整快照的对等端之间共享同一份编码结果。对于开放世界、大型竞技场或战争迷雾类游戏，可以挂接兴趣过滤器，让每个对等端只接收它被允许看到的实体：
+
+```go
+avatarOf := map[netplay.PeerID]netplay.EntityID{}
+grid := &netplay.GridInterest{
+	CellSize: 200, // 世界单位下的均匀网格单元宽高
+	Radius:   2,   // 对等端可见 Focus 周围 (2*Radius+1)x(2*Radius+1) 个网格单元
+	Focus: func(peer netplay.PeerID) (float32, float32, bool) {
+		id, ok := avatarOf[peer]
+		if !ok {
+			return 0, 0, false
+		}
+		e, ok := server.Entity(id)
+		return e.X, e.Y, ok
+	},
+	Always: func(e netplay.EntityState) bool {
+		return e.Kind == 999 // 全局实体，例如记分板或对局状态
+	},
+}
+server.SetInterestProvider(grid)
+
+// 或使用自定义谓词（传入 nil 恢复未过滤复制）：
+server.SetInterest(func(peer netplay.PeerID, e netplay.EntityState) bool {
+	return grid.Visible(peer, e)
+})
+```
+
+- **无需改动协议的按对等端增量基线**：启用过滤后，`ServerWorld` 会在快照历史窗口内为每个对等端记录每个 tick 实际发送给它的有序实体 ID 集合（随世界历史同步裁剪，并在对等端断开或调用 `SetEpoch` 时立即释放）。对等端在已确认 tick 上的增量基线等于该 tick 的权威世界快照裁剪到其已发送 ID 集合：离开视野的实体仅对该对等端生成销毁（despawn），进入或重新进入视野的实体则携带完整状态（所有非零字段相对零值求差）到达。`ReplicationVersion` 与线路字节格式完全不变，`ClientWorld` 无需任何协议改动。
+- **按对等端构建完整快照与基线裁剪回退**：启用过滤时，完整快照（包含受 `SetMaxSnapshotSize` 拆分的多分片快照）按对等端单独编码，不再跨对等端共享。当对等端已确认的基线滑出历史窗口或从未发送给该对等端时，`Step` 会自动为该对等端回退到过滤后的完整快照。
+- **每步一次空间分桶（`GridInterest`）**：将 `*GridInterest` 传给 `SetInterestProvider` 后，每次 `Step` 仅以 `O(entities)` 将实体分桶进均匀的 `X`/`Y` 网格一次，随后每个对等端只需查询 `(2*Radius+1)^2` 个邻近单元加上 `Always` 实体，避免 `O(peers * entities)` 全量扫描。`GridInterest.Visible` 使用完全相同的网格规则，可直接独立调用或在 `SetInterest` 中组合自定义逻辑。负坐标采用向下取整（`int64` 单元键），非有限坐标、无效 `CellSize`（`<= 0`、`NaN`、`Inf`）或负 `Radius` 都会安全回退为仅可见 `Always` 实体，`Focus` 返回 `ok == false` 的对等端也只接收 `Always` 实体。
+- **未过滤快速路径**：传入 `SetInterest(nil)` 或 `SetInterestProvider(nil)` 会恢复默认未过滤行为（共享完整快照缓存、与原实现逐字节一致，且无按对等端 ID 历史开销）。在对局中途从已过滤切回未过滤时，`ServerWorld` 会重置对等端基线，确保各对等端先收到一份完整快照再恢复未过滤增量同步。
 
 ### 复制 epoch
 
@@ -628,7 +695,29 @@ go tool game net stats session.capture.jsonl
 
 如需在游戏运行时以零每帧分配的方式查看实时流量，可用 `gamedebug.NewNetMonitor` 包装传输并将 `mon.Snapshot` 传入 `gamedebug.Options.Net`。浮层面板会借助复用的 `wire` 编解码缓冲区展示各通道与各对等端的字节率与包率、`InboxStats` 计数器以及最近解码的若干消息类型。详见 [gamedebug](gamedebug.md#网络检查面板)。
 
-局域网发现集成可使用 `lan.Game` 广告，并通过确定性的 TXT 元数据发布名称、版本、玩家数和密码状态。
+## 监听主机（边开服边游玩）
+
+`netplay.NewListenHost(srv)` 包装任意服务端 `Transport`（`UDPServer`、`WebSocketServer`、`WebTransportServer` 或 `LoopbackTransport`），在进程内为房主玩家添加一个对等端，沿用服务端的通道配置、收件队列上限以及 `PeerJoined`/`PeerLeft` 事件。对于 `UDPServer`、`WebSocketServer` 和 `WebTransportServer`，本地玩家的 `PeerID` 会在服务端的会话表中预留，远端握手永远不会与之冲突。
+
+- 将 `host.Server()` 传入 `NewServerWorld`、`NewRouter`、`NewLockstepSession` 或 `NewRollbackSession`。其 `Peers()` 同时包含本地玩家和所有已连接的远端客户端，`Recv()` 在本地与远端队列之间交替取包，避免任一侧饿死。
+- 将 `host.Local()` 与 `host.ServerID()` 传入 `NewClientWorld` 或 `NewRouter`，房主即可走与远端客户端完全一致的客户端代码路径，且无需本地套接字和握手开销。
+- 关闭 `host`、`host.Local()` 或 `host.Server()` 会干净地结束对局：本地玩家触发 `PeerLeft`，若底层服务端支持 `Kick`，会先以 `"host left"` 断开所有已连接的远端客户端（使远端 UDP 与 WebSocket 客户端立即感知对局结束，无需等待空闲超时），随后关闭底层服务端。
+
+```go
+srv, err := netplay.ListenUDPServer(":0", 1, netplay.Auth{})
+if err != nil {
+	return
+}
+host := netplay.NewListenHost(srv)
+defer func() { _ = host.Close() }()
+
+world := netplay.NewServerWorld(host.Server())
+local := netplay.NewClientWorld(host.Local(), host.ServerID())
+_ = world.Step(1)
+local.Poll()
+```
+
+将 `NewListenHost` 与 [`pkg/online/lan`](lan.md) 配合使用，即可通过 DNS-SD 广播监听主机，让同一局域网下的玩家无需输入地址直接发现并加入对局。
 
 ## 复制实体布局文件
 
@@ -651,3 +740,43 @@ go tool game net stats session.capture.jsonl
 ## 每个对等端的复制带宽预算
 
 `ServerWorld.SetPeerBudget` 使用每个对等端的令牌桶限制平均每秒字节数，在预算可用前延迟完整快照，并通过 `ReplicationStats` 报告累计延迟字节。`PeerBudget` 可返回配置的速率供诊断使用。
+
+## 实体世界复制（worldsync）
+
+`pkg/online/netplay/worldsync` 将 `entities.World` 桥接到 `netplay` 的 `ServerWorld` / `ClientWorld`，同时保持无头包 `pkg/online/netplay` 和 `pkg/online/gameserver` 不引入任何 NSGo 平台依赖：
+
+```go
+import (
+	"github.com/nsgo-dev/game/pkg/entities"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/online/netplay/worldsync"
+)
+```
+
+- **预制体表一致性校验**：服务端（`NewWorldReplicator`）与客户端（`NewWorldMirror`）均通过 `worldsync.ReplicatorConfig` 注册非零 `uint16` 种类到 `*entities.Prefab` 的映射（或用 `netplay.ParseReplicationYAML` 与 `worldsync.PrefabsFromDocument` 加载 `net/replication.yaml`）。每个复制实体都携带 64 位 SHA-256 预制体表指纹（`netplay.PrefabTableHash`），客户端表不一致时会返回 `ErrPrefabTableMismatch` 而不是静默生成错误预制体，未注册种类则返回 `ErrUnknownKind`。
+- **生成上限与自定义生成数据**：`WorldReplicator.Spawn(kind, spawnData, opts...)` 在服务端本地生成预制体并复制给对等端，严格执行 `ReplicatorConfig.SpawnLimit`（超出时返回 `ErrSpawnLimitReached`），支持 `WithOwnerPeer(peer)` 与 `WithSetup(...)`，并通过 `ReplicatorConfig.OnSpawnData` 将 `spawnData` 传递给每个客户端（含迟到加入者）。若 `OnSpawnData` 返回错误，`WorldMirror.Poll` 会回滚销毁该实体并返回错误。
+- **按组件选择性同步与编解码**：`worldsync.Sync[T](target, mode, opts...)` 可在 `*WorldReplicator` 和 `*WorldMirror` 上注册同步组件，支持 `Always`、`OnChange`、`OnSpawn`、`Never`、发送间隔 `WithEvery[T](n)` 及插值 `Interpolate[T]()` / `WithLerp[T](fn)`。优先使用显式 `WithCodec[T]` 或匹配 `LayoutDocument` 的量化二进制布局编解码器，否则回退到 `entities.RegisterCodec[T]`。未注册同步的组件在两端保持纯本地状态。
+- **按组件所有权规则**：将组件标记为 `WithOwner[T](worldsync.OwnerClient)`（或在 `net/replication.yaml` / `LayoutDocument` 中设置 `owner: client`）后，拥有该实体的客户端可通过 `WorldMirror.Publish()` / `PublishEntity(id)` 发布本地更新。`WorldReplicator` 通过 `ReplicatorConfig.OnOwnerComponent` 校验或钳制更新，拒绝客户端覆盖 `OwnerServer` 组件，并在拒绝或钳制时向所有者发送权威纠偏快照。
+- **双向映射与生命周期清理**：两端均通过 `Entity(netID)` 与 `NetID(e)` 维护 `netplay.EntityID <-> entities.Entity` 映射。通过 `WorldReplicator.Despawn` 或直接 `world.Destroy` 销毁实体都会在客户端干净移除，服务端重启（纪元切换）也会先销毁旧实体再同步新纪元。
+- **端到端 Host 示例**：参见 `examples/squadhost`，它完整演示了 `gameserver.Host`、`worldsync` 与 `net/replication.yaml` 的迟到加入、所有者钳制与销毁流程。
+
+```go
+// 服务端
+rep, err := worldsync.NewWorldReplicator(serverWorld, ecsWorld, worldsync.ReplicatorConfig{
+	Prefabs:    map[uint16]*entities.Prefab{1: soldierPrefab, 2: cratePrefab},
+	SpawnLimit: 128,
+})
+_ = worldsync.Sync[Health](rep, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](rep, worldsync.Always, worldsync.Interpolate[Transform3D]())
+e, id, err := rep.Spawn(1, []byte("squad-alpha"))
+_ = rep.Step(tick)
+
+// 客户端
+mirror, err := worldsync.NewWorldMirror(clientWorld, clientECS, cfg)
+_ = worldsync.Sync[Health](mirror, worldsync.OnChange)
+_ = worldsync.Sync[Transform3D](mirror, worldsync.Always, worldsync.Interpolate[Transform3D]())
+if err := mirror.Poll(); err != nil {
+	// 报告 ErrPrefabTableMismatch、ErrUnknownKind 或解码错误
+}
+mirror.Interpolate(renderTick)
+```

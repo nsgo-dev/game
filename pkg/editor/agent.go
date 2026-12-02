@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -315,10 +316,64 @@ type AgentTurnContext struct {
 	ViewMode       string   `json:"viewMode,omitempty"`
 }
 
+type agentSelectionPin struct {
+	ctx       AgentTurnContext
+	primaryID string
+}
+
+func cloneAgentTurnContext(ctx AgentTurnContext) AgentTurnContext {
+	ctx.SelectionIDs = slices.Clone(ctx.SelectionIDs)
+	ctx.SelectionNames = slices.Clone(ctx.SelectionNames)
+	ctx.ViewportPNG = slices.Clone(ctx.ViewportPNG)
+	return ctx
+}
+
+func normalizeScenePathForCompare(p string) string {
+	s := strings.TrimSpace(p)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "/")
+	return path.Clean(s)
+}
+
+func (e *Editor) isOpenScenePath(scenePath string) bool {
+	if e == nil {
+		return false
+	}
+	normTarget := normalizeScenePathForCompare(scenePath)
+	if normTarget == "" {
+		return true
+	}
+	openPath := normalizeScenePathForCompare(e.effectiveScenePath())
+	if openPath != "" {
+		if normTarget == openPath {
+			return true
+		}
+		if rel, ok := e.projectRel(scenePath); ok {
+			return normalizeScenePathForCompare(rel) == openPath
+		}
+		return false
+	}
+	return e.Doc != nil && e.Doc.Name != "" && strings.TrimSpace(scenePath) == strings.TrimSpace(e.Doc.Name)
+}
+
+func (e *Editor) captureAgentSelectionPin(scenePath string) agentSelectionPin {
+	ctx := e.captureAgentTurnContext(scenePath)
+	primaryID := ""
+	if e != nil && slices.Contains(ctx.SelectionIDs, e.SelectedID) {
+		primaryID = e.SelectedID
+	}
+	return agentSelectionPin{
+		ctx:       ctx,
+		primaryID: primaryID,
+	}
+}
+
 // captureAgentTurnContext snapshots the open scene's selection, active layer and view mode for a turn about scenePath, so the turn keeps pinning what was selected when it started while the person selects other objects during foreground, background or automation work. When scenePath names a scene other than the open one, as a background task queued from another scene can, the open scene's selection is not about that scene and nothing is pinned.
 func (e *Editor) captureAgentTurnContext(scenePath string) AgentTurnContext {
 	ctx := AgentTurnContext{ScenePath: scenePath}
-	if e == nil || (scenePath != "" && scenePath != e.effectiveScenePath()) {
+	if e == nil || !e.isOpenScenePath(scenePath) {
 		return ctx
 	}
 	if e.Doc != nil {
@@ -1798,22 +1853,24 @@ type AgentTurnPin struct {
 	SelectionIDs []string
 }
 
-// OpenAgentTurnPin returns the pin of the open agent turn a tool call belongs to and true, or false when no such turn is open. A non-empty taskID selects that background task's own turn. Otherwise it is the most recent turn the person sent, skipping the turns the editor records for a terminal agent's tool calls and background tasks' turns, and it counts as open while its status is pending or running.
+// OpenAgentTurnPin returns the pin of the open agent turn a tool call belongs to and true, or false when no such turn is open. A non-empty taskID selects that background task's or automation's own turn. Otherwise it is the most recent turn the person sent, skipping the turns the editor records for a terminal agent's tool calls, background tasks' turns and automation runs, and it counts as open while its status is pending or running.
 func (e *Editor) OpenAgentTurnPin(taskID string) (AgentTurnPin, bool) {
 	if e == nil {
 		return AgentTurnPin{}, false
 	}
 	var turn *AgentTurn
 	if taskID != "" {
-		task, ok := e.Task(taskID)
-		if !ok || task.TurnID == "" {
+		if task, ok := e.Task(taskID); ok && task.TurnID != "" {
+			turn = e.findAgentTurn(task.TurnID)
+		} else if t := e.findAgentTurn(taskID); t != nil && t.Source == "automation" {
+			turn = t
+		} else {
 			return AgentTurnPin{}, false
 		}
-		turn = e.findAgentTurn(task.TurnID)
 	} else {
 		for i := len(e.agent.turns) - 1; i >= 0; i-- {
 			t := &e.agent.turns[i]
-			if t.External || t.Source == "task" {
+			if t.External || t.Source == "task" || t.Source == "automation" {
 				continue
 			}
 			turn = t
@@ -1826,7 +1883,7 @@ func (e *Editor) OpenAgentTurnPin(taskID string) (AgentTurnPin, bool) {
 	return AgentTurnPin{
 		TurnID:       turn.ID,
 		ScenePath:    turn.Context.ScenePath,
-		SceneOpen:    turn.Context.ScenePath == "" || turn.Context.ScenePath == e.effectiveScenePath(),
+		SceneOpen:    e.isOpenScenePath(turn.Context.ScenePath),
 		SelectionIDs: slices.Clone(turn.Context.SelectionIDs),
 	}, true
 }

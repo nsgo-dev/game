@@ -1,0 +1,27 @@
+version: 1
+name: upgrades
+options:
+  - id: whip
+    weight: 40
+    maxRank: 5
+  - id: hollow-heart
+    weight: 30
+    maxRank: 1
+  - id: garlic
+    weight: 30
+    maxRank: 5
+    excludes:
+      - bible
+  - id: bible
+    weight: 30
+    maxRank: 5
+    excludes:
+      - garlic
+  - id: bloody-tear
+    weight: 20
+    maxRank: 1
+    requires:
+      - id: whip
+        rank: 5
+      - id: hollow-heart
+        rank: 1

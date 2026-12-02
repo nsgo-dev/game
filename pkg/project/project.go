@@ -58,6 +58,8 @@ type File struct {
 	Audio *Audio `yaml:"audio,omitempty"`
 	// Physics holds the default 2D and 3D gravity, solver iterations and named collision layers shared by scenes; nil uses each engine's defaults.
 	Physics *Physics `yaml:"physics,omitempty"`
+	// VisibilityLayers maps human-readable visibility layer names (such as "p1", "p2", or "minimap") to bit indices in [0, 31], shared by scene objects, layers, and split-screen viewport cull masks.
+	VisibilityLayers []VisibilityLayer `yaml:"visibilityLayers,omitempty"`
 	// Autoload lists the scenes and resources loaded at startup; nil loads nothing.
 	Autoload *Autoload `yaml:"autoload,omitempty"`
 	// Export holds the build output directory and the export presets per platform, which nsgo.yaml's build section follows; nil leaves nsgo.yaml without them.
@@ -70,8 +72,41 @@ type File struct {
 	Navigation *Navigation `yaml:"navigation,omitempty"`
 	// Tags points to the project's gameplay tag registry file (see the tags package); nil looks for tags.yaml at the project root when present.
 	Tags *Tags `yaml:"tags,omitempty"`
+	// Portal configures web-portal SDK integration (Poki, CrazyGames, or automatic page-host detection); nil disables portal SDK loading.
+	Portal *Portal `yaml:"portal,omitempty"`
 	// Packs records the library packs installed into the project, in the order they were first installed: the files each wrote and the autoload entries and editor plugins each added, so that a later install of the pack can update it and a removal can undo it (see the tooling/library package). nil records none.
 	Packs []Pack `yaml:"packs,omitempty"`
+}
+
+// PortalProvider constants name the values Portal.Provider accepts in game.yaml.
+const (
+	// PortalProviderAuto detects the hosting portal from the browser page host on web builds and is a no-op elsewhere.
+	PortalProviderAuto = "auto"
+	// PortalProviderNone disables web portal SDK integration.
+	PortalProviderNone = "none"
+	// PortalProviderPoki selects the Poki HTML5 SDK on web builds.
+	PortalProviderPoki = "poki"
+	// PortalProviderCrazyGames selects the CrazyGames SDK v3 on web builds.
+	PortalProviderCrazyGames = "crazygames"
+)
+
+// Portal configures web-portal SDK integration for browser builds.
+type Portal struct {
+	// Provider selects the web portal SDK: "auto" (detect from the page host), "none" (disabled), "poki", or "crazygames". Empty defaults to "auto" when portal is present.
+	Provider string `yaml:"provider,omitempty" schema:"enum=auto|none|poki|crazygames"`
+	// ScriptURL optionally overrides the portal SDK script URL loaded on web builds (such as a local SDK stub); empty uses the provider's official CDN script.
+	ScriptURL string `yaml:"scriptURL,omitempty"`
+}
+
+// EffectiveProvider returns the portal provider string: "none" when p is nil, "auto" when p.Provider is empty, or p.Provider otherwise.
+func (p *Portal) EffectiveProvider() string {
+	if p == nil {
+		return PortalProviderNone
+	}
+	if p.Provider == "" {
+		return PortalProviderAuto
+	}
+	return p.Provider
 }
 
 // Tags configures the project's gameplay tag registry file.
@@ -181,16 +216,32 @@ type Display struct {
 	BarColor string `yaml:"barColor,omitempty"`
 }
 
-// Input is a game's input map: named actions with their physical bindings, axes over pairs of actions, device motion axes and game controller stick axes.
+// Input is a game's input map: named actions with their physical bindings, prioritized mapping contexts, axes over pairs of actions, device motion axes, game controller stick axes and 2D vector actions.
 type Input struct {
 	// Actions are the named actions in the order they are declared.
 	Actions []Action `yaml:"actions,omitempty"`
+	// Contexts are named mapping contexts with priorities; an enabled context's bindings consume their physical inputs so lower-priority contexts and top-level actions do not see them.
+	Contexts []InputContext `yaml:"contexts,omitempty"`
 	// Axes are the named axes, each reading -1 for its negative action and +1 for its positive one.
 	Axes []Axis `yaml:"axes,omitempty"`
 	// MotionAxes are the named axes read from the device's tilt and gyroscope.
 	MotionAxes []MotionAxis `yaml:"motionAxes,omitempty"`
 	// GamepadAxes are the named axes read from a connected game controller's analog sticks.
 	GamepadAxes []GamepadAxis `yaml:"gamepadAxes,omitempty"`
+	// Vectors are named 2D actions read by input.Actions.Vector, normalized to length 1 by default.
+	Vectors []Vector `yaml:"vectors,omitempty"`
+}
+
+// InputContext is a named set of action bindings with a priority for one mode of play, such as walking, driving or a menu.
+type InputContext struct {
+	// Name uniquely identifies the mapping context.
+	Name string `yaml:"name" schema:"required"`
+	// Priority orders contexts: a higher priority takes precedence, and among equal priorities the context pushed last does.
+	Priority int `yaml:"priority,omitempty"`
+	// Enabled controls whether BindInput leaves this context enabled after pushing it; omitted defaults to true.
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// Actions are the context's named actions and their bindings in declaration order.
+	Actions []Action `yaml:"actions,omitempty"`
 }
 
 // Action is one named action and the physical inputs that trigger it.
@@ -250,7 +301,16 @@ var MotionAxes = []string{"tiltX", "tiltY", "tiltZ", "gyroX", "gyroY", "gyroZ"}
 // GamepadAxes lists the W3C Standard Gamepad stick axis names accepted by GamepadAxis.Axis.
 var GamepadAxes = []string{"leftX", "leftY", "rightX", "rightY"}
 
-// Binding is one physical input bound to an action.
+// TriggerKinds lists the fixed-step trigger kinds accepted by Trigger.Kind.
+var TriggerKinds = []string{"hold", "tap", "doubleTap", "chord", "repeat"}
+
+// ModifierKinds lists the value modifier kinds accepted by Modifier.Kind.
+var ModifierKinds = []string{"negate", "swizzle", "scale"}
+
+// VectorSticks lists the gamepad stick names accepted by Vector.Stick.
+var VectorSticks = []string{"left", "right"}
+
+// Binding is one physical input bound to an action, with an optional fixed-step trigger and value modifiers.
 type Binding struct {
 	// Kind is KindTouchRegion, KindMouseButton, KindMouseRegion, KindKey, KindKeyCode or KindGamepadButton.
 	Kind string `yaml:"kind" schema:"required,enum=touchRegion|mouseButton|mouseRegion|key|keyCode|gamepadButton"`
@@ -262,6 +322,34 @@ type Binding struct {
 	Code string `yaml:"code,omitempty"`
 	// Region is the rectangle in virtual coordinates (or view coordinates without a Display) that KindTouchRegion and KindMouseRegion test; refused by other kinds.
 	Region *Rect `yaml:"region,omitempty,flow"`
+	// Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation for this binding.
+	Trigger *Trigger `yaml:"trigger,omitempty,flow"`
+	// Modifiers transform this binding's evaluated value in order (negate, swizzle, scale).
+	Modifiers []Modifier `yaml:"modifiers,omitempty"`
+}
+
+// Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation on a Binding.
+type Trigger struct {
+	// Kind is "hold", "tap", "doubleTap", "chord" or "repeat".
+	Kind string `yaml:"kind" schema:"required,enum=hold|tap|doubleTap|chord|repeat"`
+	// Time is the hold duration, maximum tap duration, or optional repeat initial delay in milliseconds; refused by "chord".
+	Time int `yaml:"time,omitempty" schema:"minimum=0"`
+	// Interval is the double-tap window or repeat interval in milliseconds; required and positive for "repeat", refused by "hold", "tap" and "chord".
+	Interval int `yaml:"interval,omitempty" schema:"minimum=0"`
+	// With names the declared action required by a "chord" trigger; refused by other trigger kinds.
+	With string `yaml:"with,omitempty"`
+}
+
+// Modifier transforms an evaluated binding or vector value.
+type Modifier struct {
+	// Kind is "negate", "swizzle" or "scale".
+	Kind string `yaml:"kind" schema:"required,enum=negate|swizzle|scale"`
+	// Scale uniformly multiplies the value when Kind is "scale" and X/Y are omitted; must be finite and positive. Refused by other kinds.
+	Scale float64 `yaml:"scale,omitempty" schema:"minimum=0"`
+	// X multiplies the X component when Kind is "scale"; must be finite and non-negative. Refused by other kinds.
+	X float64 `yaml:"x,omitempty" schema:"minimum=0"`
+	// Y multiplies the Y component when Kind is "scale"; must be finite and non-negative. Refused by other kinds.
+	Y float64 `yaml:"y,omitempty" schema:"minimum=0"`
 }
 
 // Rect is an axis-aligned rectangle with a positive size.
@@ -326,6 +414,40 @@ type GamepadAxis struct {
 	Sensitivity float64 `yaml:"sensitivity,omitempty" schema:"minimum=0"`
 	// Invert negates the resulting axis value.
 	Invert bool `yaml:"invert,omitempty"`
+}
+
+// Vector is a named 2D action read by input.Actions.Vector, driven by two axes (X and Y), four directional actions (Left, Right, Up, Down), and/or a gamepad stick ("left" or "right").
+type Vector struct {
+	// Name uniquely identifies the vector action.
+	Name string `yaml:"name" schema:"required"`
+	// X names a declared axis or action contributing to the horizontal component.
+	X string `yaml:"x,omitempty"`
+	// Y names a declared axis or action contributing to the vertical component.
+	Y string `yaml:"y,omitempty"`
+	// Left names a declared action driving X toward -1.
+	Left string `yaml:"left,omitempty"`
+	// Right names a declared action driving X toward +1.
+	Right string `yaml:"right,omitempty"`
+	// Up names a declared action driving Y toward -1.
+	Up string `yaml:"up,omitempty"`
+	// Down names a declared action driving Y toward +1.
+	Down string `yaml:"down,omitempty"`
+	// Stick names a gamepad stick ("left" or "right") driving X and Y.
+	Stick string `yaml:"stick,omitempty" schema:"enum=left|right"`
+	// DeadZone is the stick dead zone strictly less than 1 when Stick is set; 0 uses input.DefaultGamepadDeadZone and a negative value turns it off. Refused without Stick.
+	DeadZone float64 `yaml:"deadZone,omitempty" schema:"exclusiveMaximum=1"`
+	// Axial applies DeadZone per axis instead of radially when Stick is set. Refused without Stick.
+	Axial bool `yaml:"axial,omitempty"`
+	// Sensitivity multiplies stick readings when Stick is set; 0 uses 1. Refused without Stick.
+	Sensitivity float64 `yaml:"sensitivity,omitempty" schema:"minimum=0"`
+	// InvertX negates the stick's horizontal axis when Stick is set. Refused without Stick.
+	InvertX bool `yaml:"invertX,omitempty"`
+	// InvertY negates the stick's vertical axis when Stick is set. Refused without Stick.
+	InvertY bool `yaml:"invertY,omitempty"`
+	// Normalize scales vectors longer than 1 back to length 1; omitted defaults to true.
+	Normalize *bool `yaml:"normalize,omitempty"`
+	// Modifiers transform the vector value in order (negate, swizzle, scale).
+	Modifiers []Modifier `yaml:"modifiers,omitempty"`
 }
 
 // Audio is the master volume, global voice budget, buses (sound.Mixer groups), concurrency groups, and bus ducking rules a game plays through.
@@ -1140,21 +1262,31 @@ func (f *File) Clone() *File {
 	}
 	if f.Input != nil {
 		in := Input{
+			Actions:     cloneInputActions(f.Input.Actions),
 			Axes:        append([]Axis(nil), f.Input.Axes...),
 			MotionAxes:  append([]MotionAxis(nil), f.Input.MotionAxes...),
 			GamepadAxes: append([]GamepadAxis(nil), f.Input.GamepadAxes...),
 		}
-		if f.Input.Actions != nil {
-			in.Actions = make([]Action, len(f.Input.Actions))
-			for i, a := range f.Input.Actions {
-				in.Actions[i] = Action{Name: a.Name, Assist: clonePtr(a.Assist)}
-				if a.Bindings != nil {
-					in.Actions[i].Bindings = make([]Binding, len(a.Bindings))
-					for j, b := range a.Bindings {
-						b.Region = clonePtr(b.Region)
-						in.Actions[i].Bindings[j] = b
-					}
+		if f.Input.Contexts != nil {
+			in.Contexts = make([]InputContext, len(f.Input.Contexts))
+			for i, ctx := range f.Input.Contexts {
+				in.Contexts[i] = InputContext{
+					Name:     ctx.Name,
+					Priority: ctx.Priority,
+					Enabled:  clonePtr(ctx.Enabled),
+					Actions:  cloneInputActions(ctx.Actions),
 				}
+			}
+		}
+		if f.Input.Vectors != nil {
+			in.Vectors = make([]Vector, len(f.Input.Vectors))
+			for i, v := range f.Input.Vectors {
+				nv := v
+				nv.Normalize = clonePtr(v.Normalize)
+				if v.Modifiers != nil {
+					nv.Modifiers = append([]Modifier(nil), v.Modifiers...)
+				}
+				in.Vectors[i] = nv
 			}
 		}
 		c.Input = &in
@@ -1212,6 +1344,9 @@ func (f *File) Clone() *File {
 		c.Audio = &a
 	}
 	c.Physics = clonePhysics(f.Physics)
+	if f.VisibilityLayers != nil {
+		c.VisibilityLayers = append([]VisibilityLayer(nil), f.VisibilityLayers...)
+	}
 	if f.Autoload != nil {
 		c.Autoload = &Autoload{
 			MainScene: f.Autoload.MainScene,
@@ -1245,6 +1380,10 @@ func (f *File) Clone() *File {
 	if f.Tags != nil {
 		t := *f.Tags
 		c.Tags = &t
+	}
+	if f.Portal != nil {
+		p := *f.Portal
+		c.Portal = &p
 	}
 	if f.Packs != nil {
 		c.Packs = make([]Pack, len(f.Packs))
@@ -1328,6 +1467,9 @@ func Validate(f *File) error {
 			return err
 		}
 	}
+	if err := validateVisibilityLayers(f.VisibilityLayers); err != nil {
+		return err
+	}
 	if f.Autoload != nil {
 		if err := validateAutoload(f.Autoload); err != nil {
 			return err
@@ -1356,7 +1498,58 @@ func Validate(f *File) error {
 			return err
 		}
 	}
+	if f.Portal != nil {
+		if err := validatePortal(f.Portal); err != nil {
+			return err
+		}
+	}
 	return validatePacks(f)
+}
+
+func validatePortal(p *Portal) error {
+	switch p.Provider {
+	case "", PortalProviderAuto, PortalProviderNone, PortalProviderPoki, PortalProviderCrazyGames:
+	default:
+		return loaderr.Errorf("portal.provider", `set portal.provider to "auto", "none", "poki" or "crazygames"`, "project: unknown portal.provider %q", p.Provider)
+	}
+	if p.ScriptURL != "" {
+		if p.Provider == PortalProviderNone {
+			return loaderr.Errorf("portal.scriptURL", `remove portal.scriptURL or set portal.provider to "poki", "crazygames" or "auto"`, "project: portal.scriptURL cannot be set when portal.provider is %q", PortalProviderNone)
+		}
+		if err := validatePortalScriptURL(p.ScriptURL); err != nil {
+			return loaderr.Errorf("portal.scriptURL", "set portal.scriptURL to an https://, http://, or relative script path without spaces", "project: portal.scriptURL %q: %w", p.ScriptURL, err)
+		}
+	}
+	return nil
+}
+
+func validatePortalScriptURL(raw string) error {
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("must not contain whitespace or control characters")
+	}
+	if strings.HasPrefix(raw, "//") {
+		return errors.New("protocol-relative URLs are not allowed")
+	}
+	if strings.Contains(raw, ":") {
+		rest := ""
+		switch {
+		case strings.HasPrefix(raw, "https://"):
+			rest = strings.TrimPrefix(raw, "https://")
+		case strings.HasPrefix(raw, "http://"):
+			rest = strings.TrimPrefix(raw, "http://")
+		default:
+			return errors.New("scheme must be https or http")
+		}
+		host, _, _ := strings.Cut(rest, "/")
+		if host == "" {
+			return errors.New("missing host")
+		}
+		return nil
+	}
+	if strings.Contains(raw, `\`) {
+		return errors.New("must use forward slashes")
+	}
+	return nil
 }
 
 func validateTags(t *Tags) error {
@@ -1527,31 +1720,121 @@ func validateDisplay(d *Display) error {
 	return nil
 }
 
-func validateInput(in *Input) error {
-	actions := make(map[string]struct{}, len(in.Actions))
-	for i, a := range in.Actions {
-		prefix := fmt.Sprintf("input.actions[%d]", i)
-		if err := validateNameAt(prefix+".name", fmt.Sprintf("input action %d", i), a.Name); err != nil {
-			return err
-		}
-		if _, dup := actions[a.Name]; dup {
-			return loaderr.Errorf(prefix+".name", "give each input action a unique name", "project: duplicate input action %q", a.Name)
-		}
-		actions[a.Name] = struct{}{}
-		for j, b := range a.Bindings {
-			if err := validateBindingAt(fmt.Sprintf("%s.bindings[%d]", prefix, j), a.Name, j, b); err != nil {
-				return err
-			}
-		}
-		if a.Assist != nil {
-			if !isFinite64(a.Assist.MashRate) || a.Assist.MashRate < 0 {
-				return loaderr.Errorf(prefix+".assist.mashRate", "set assist.mashRate to a finite number >= 0", "project: input action %q assist mashRate %v must be finite and non-negative", a.Name, a.Assist.MashRate)
-			}
-			if a.Assist.MashRate > 0 && !a.Assist.Mash {
-				return loaderr.Errorf(prefix+".assist.mashRate", "set assist.mash to true or omit mashRate", "project: input action %q assist mashRate requires mash: true", a.Name)
+type chordEdge struct {
+	from  string
+	to    string
+	field string
+}
+
+func cloneInputActions(src []Action) []Action {
+	if src == nil {
+		return nil
+	}
+	out := make([]Action, len(src))
+	for i, a := range src {
+		out[i] = Action{Name: a.Name, Assist: clonePtr(a.Assist)}
+		if a.Bindings != nil {
+			out[i].Bindings = make([]Binding, len(a.Bindings))
+			for j, b := range a.Bindings {
+				b.Region = clonePtr(b.Region)
+				b.Trigger = clonePtr(b.Trigger)
+				if b.Modifiers != nil {
+					b.Modifiers = append([]Modifier(nil), b.Modifiers...)
+				}
+				out[i].Bindings[j] = b
 			}
 		}
 	}
+	return out
+}
+
+func validateInput(in *Input) error {
+	actions := make(map[string]struct{}, len(in.Actions))
+	var chords []chordEdge
+	validateActionList := func(list []Action, pathBase string, seen map[string]struct{}, allActions map[string]struct{}) error {
+		for i, a := range list {
+			prefix := fmt.Sprintf("%s[%d]", pathBase, i)
+			if err := validateNameAt(prefix+".name", fmt.Sprintf("input action %d", i), a.Name); err != nil {
+				return err
+			}
+			if _, dup := seen[a.Name]; dup {
+				return loaderr.Errorf(prefix+".name", "give each input action a unique name", "project: duplicate input action %q", a.Name)
+			}
+			seen[a.Name] = struct{}{}
+			allActions[a.Name] = struct{}{}
+			for j, b := range a.Bindings {
+				bPath := fmt.Sprintf("%s.bindings[%d]", prefix, j)
+				if err := validateBindingAt(bPath, a.Name, j, b); err != nil {
+					return err
+				}
+				if b.Trigger != nil && b.Trigger.Kind == "chord" {
+					chords = append(chords, chordEdge{from: a.Name, to: b.Trigger.With, field: bPath + ".trigger.with"})
+				}
+			}
+			if a.Assist != nil {
+				if !isFinite64(a.Assist.MashRate) || a.Assist.MashRate < 0 {
+					return loaderr.Errorf(prefix+".assist.mashRate", "set assist.mashRate to a finite number >= 0", "project: input action %q assist mashRate %v must be finite and non-negative", a.Name, a.Assist.MashRate)
+				}
+				if a.Assist.MashRate > 0 && !a.Assist.Mash {
+					return loaderr.Errorf(prefix+".assist.mashRate", "set assist.mash to true or omit mashRate", "project: input action %q assist mashRate requires mash: true", a.Name)
+				}
+			}
+		}
+		return nil
+	}
+
+	topSeen := make(map[string]struct{}, len(in.Actions))
+	if err := validateActionList(in.Actions, "input.actions", topSeen, actions); err != nil {
+		return err
+	}
+	contexts := make(map[string]struct{}, len(in.Contexts))
+	for i, c := range in.Contexts {
+		prefix := fmt.Sprintf("input.contexts[%d]", i)
+		if err := validateNameAt(prefix+".name", fmt.Sprintf("input context %d", i), c.Name); err != nil {
+			return err
+		}
+		if _, dup := contexts[c.Name]; dup {
+			return loaderr.Errorf(prefix+".name", "give each input context a unique name", "project: duplicate input context %q", c.Name)
+		}
+		contexts[c.Name] = struct{}{}
+		ctxSeen := make(map[string]struct{}, len(c.Actions))
+		if err := validateActionList(c.Actions, prefix+".actions", ctxSeen, actions); err != nil {
+			return err
+		}
+	}
+
+	// Validate chord targets exist, do not self-reference, and form no cycles.
+	if len(chords) > 0 {
+		adj := make(map[string][]chordEdge, len(chords))
+		for _, e := range chords {
+			if e.to == e.from {
+				return loaderr.Errorf(e.field, "name a different declared action in trigger.with", "project: input action %q chord trigger cannot reference itself", e.from)
+			}
+			if _, ok := actions[e.to]; !ok {
+				return loaderr.Errorf(e.field, "reference a declared action name from input.actions or input.contexts", "project: input action %q chord trigger references undeclared action %q", e.from, e.to)
+			}
+			adj[e.from] = append(adj[e.from], e)
+		}
+		for _, e := range chords {
+			seen := make(map[string]bool)
+			stack := []string{e.to}
+			for len(stack) > 0 {
+				cur := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				if cur == e.from {
+					return loaderr.Errorf(e.field, "remove the cycle between chord triggers", "project: input action %q chord trigger forms a cycle with %q", e.from, e.to)
+				}
+				if seen[cur] {
+					continue
+				}
+				seen[cur] = true
+				for _, next := range adj[cur] {
+					stack = append(stack, next.to)
+				}
+			}
+		}
+	}
+
 	axes := make(map[string]struct{}, len(in.Axes))
 	for i, ax := range in.Axes {
 		prefix := fmt.Sprintf("input.axes[%d]", i)
@@ -1619,6 +1902,71 @@ func validateInput(in *Input) error {
 			return loaderr.Errorf(prefix+".sensitivity", "set sensitivity to a finite number >= 0", "project: input gamepad axis %q sensitivity %v must be finite and non-negative", g.Name, g.Sensitivity)
 		}
 	}
+	vectors := make(map[string]struct{}, len(in.Vectors))
+	hasAxisOrAction := func(name string) bool {
+		if _, ok := axes[name]; ok {
+			return true
+		}
+		if _, ok := motion[name]; ok {
+			return true
+		}
+		if _, ok := gpAxes[name]; ok {
+			return true
+		}
+		_, ok := actions[name]
+		return ok
+	}
+	for i, v := range in.Vectors {
+		prefix := fmt.Sprintf("input.vectors[%d]", i)
+		if err := validateNameAt(prefix+".name", fmt.Sprintf("input vector %d", i), v.Name); err != nil {
+			return err
+		}
+		if _, dup := vectors[v.Name]; dup {
+			return loaderr.Errorf(prefix+".name", "give each input vector a unique name", "project: duplicate input vector %q", v.Name)
+		}
+		vectors[v.Name] = struct{}{}
+		if v.X == "" && v.Y == "" && v.Left == "" && v.Right == "" && v.Up == "" && v.Down == "" && v.Stick == "" {
+			return loaderr.Errorf(prefix, "set x/y axes, left/right/up/down actions, or stick on the vector", "project: input vector %q needs at least one axis, directional action, or stick", v.Name)
+		}
+		for _, ref := range []struct {
+			field string
+			name  string
+		}{{"x", v.X}, {"y", v.Y}} {
+			if ref.name != "" && !hasAxisOrAction(ref.name) {
+				return loaderr.Errorf(prefix+"."+ref.field, "reference a declared axis or action", "project: input vector %q reads undeclared axis %q", v.Name, ref.name)
+			}
+		}
+		for _, ref := range []struct {
+			field string
+			name  string
+		}{{"left", v.Left}, {"right", v.Right}, {"up", v.Up}, {"down", v.Down}} {
+			if ref.name != "" {
+				if _, ok := actions[ref.name]; !ok {
+					return loaderr.Errorf(prefix+"."+ref.field, "reference a declared action name from input.actions or input.contexts", "project: input vector %q reads undeclared action %q", v.Name, ref.name)
+				}
+			}
+		}
+		if v.Stick == "" {
+			if v.DeadZone != 0 || math.IsNaN(v.DeadZone) || v.Axial || v.Sensitivity != 0 || math.IsNaN(v.Sensitivity) || v.InvertX || v.InvertY {
+				return loaderr.Errorf(prefix, "set stick to left or right, or remove stick options (deadZone, axial, sensitivity, invertX, invertY)", "project: input vector %q stick options require stick", v.Name)
+			}
+		} else {
+			if !slices.Contains(VectorSticks, v.Stick) {
+				return loaderr.Errorf(prefix+".stick", "set stick to one of "+strings.Join(VectorSticks, ", "), "project: input vector %q stick %q must be one of %s", v.Name, v.Stick, strings.Join(VectorSticks, ", "))
+			}
+			if !isFinite64(v.DeadZone) || v.DeadZone >= 1 {
+				return loaderr.Errorf(prefix+".deadZone", "set deadZone to a finite number less than 1", "project: input vector %q deadZone %v must be finite and less than 1", v.Name, v.DeadZone)
+			}
+			if !isFinite64(v.Sensitivity) || v.Sensitivity < 0 {
+				return loaderr.Errorf(prefix+".sensitivity", "set sensitivity to a finite number >= 0", "project: input vector %q sensitivity %v must be finite and non-negative", v.Name, v.Sensitivity)
+			}
+		}
+		for j, m := range v.Modifiers {
+			if err := validateModifierAt(fmt.Sprintf("%s.modifiers[%d]", prefix, j), fmt.Sprintf("input vector %q", v.Name), j, m); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -1638,12 +1986,16 @@ func validateBindingAt(pathField, action string, index int, b Binding) error {
 		if b.Button != "" || b.Key != "" || b.Code != "" {
 			return wrap("", "remove button, key, and code from touchRegion bindings", errors.New("touchRegion takes only region"))
 		}
-		return wrap("region", "set region with positive width and height", validateRegion(b.Region))
+		if err := wrap("region", "set region with positive width and height", validateRegion(b.Region)); err != nil {
+			return err
+		}
 	case KindMouseButton:
 		if b.Region != nil || b.Key != "" || b.Code != "" {
 			return wrap("", "remove region, key, and code from mouseButton bindings", errors.New("mouseButton takes only button"))
 		}
-		return wrap("button", "set button to one of "+strings.Join(MouseButtons, ", "), validateButton(b.Button))
+		if err := wrap("button", "set button to one of "+strings.Join(MouseButtons, ", "), validateButton(b.Button)); err != nil {
+			return err
+		}
 	case KindMouseRegion:
 		if b.Key != "" || b.Code != "" {
 			return wrap("", "remove key and code from mouseRegion bindings", errors.New("mouseRegion takes only button and region"))
@@ -1651,24 +2003,112 @@ func validateBindingAt(pathField, action string, index int, b Binding) error {
 		if err := validateButton(b.Button); err != nil {
 			return wrap("button", "set button to one of "+strings.Join(MouseButtons, ", "), err)
 		}
-		return wrap("region", "set region with positive width and height", validateRegion(b.Region))
+		if err := wrap("region", "set region with positive width and height", validateRegion(b.Region)); err != nil {
+			return err
+		}
 	case KindKey:
 		if b.Button != "" || b.Code != "" || b.Region != nil {
 			return wrap("", "remove button, code, and region from key bindings", errors.New("key takes only key"))
 		}
-		return wrap("key", "set key to a non-empty key name without spaces", validateKeyToken("key", b.Key))
+		if err := wrap("key", "set key to a non-empty key name without spaces", validateKeyToken("key", b.Key)); err != nil {
+			return err
+		}
 	case KindKeyCode:
 		if b.Button != "" || b.Key != "" || b.Region != nil {
 			return wrap("", "remove button, key, and region from keyCode bindings", errors.New("keyCode takes only code"))
 		}
-		return wrap("code", "set code to a non-empty key code without spaces", validateKeyToken("code", b.Code))
+		if err := wrap("code", "set code to a non-empty key code without spaces", validateKeyToken("code", b.Code)); err != nil {
+			return err
+		}
 	case KindGamepadButton:
 		if b.Key != "" || b.Code != "" || b.Region != nil {
 			return wrap("", "remove key, code, and region from gamepadButton bindings", errors.New("gamepadButton takes only button"))
 		}
-		return wrap("button", "set button to one of "+strings.Join(GamepadButtons, ", "), validateGamepadButton(b.Button))
+		if err := wrap("button", "set button to one of "+strings.Join(GamepadButtons, ", "), validateGamepadButton(b.Button)); err != nil {
+			return err
+		}
 	default:
 		return wrap("kind", "set kind to one of "+strings.Join(BindingKinds, ", "), fmt.Errorf("kind %q must be one of %s", b.Kind, strings.Join(BindingKinds, ", ")))
+	}
+	if b.Trigger != nil {
+		if err := validateTriggerAt(pathField+".trigger", action, index, *b.Trigger); err != nil {
+			return err
+		}
+	}
+	for j, m := range b.Modifiers {
+		if err := validateModifierAt(fmt.Sprintf("%s.modifiers[%d]", pathField, j), fmt.Sprintf("input action %q binding %d", action, index), j, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateTriggerAt(pathField, action string, index int, t Trigger) error {
+	if !slices.Contains(TriggerKinds, t.Kind) {
+		return loaderr.Errorf(pathField+".kind", "set trigger.kind to one of "+strings.Join(TriggerKinds, ", "), "project: input action %q binding %d: trigger kind %q must be one of %s", action, index, t.Kind, strings.Join(TriggerKinds, ", "))
+	}
+	if t.Time < 0 {
+		return loaderr.Errorf(pathField+".time", "set trigger.time to 0 or a positive number of milliseconds", "project: input action %q binding %d: trigger time %d must not be negative", action, index, t.Time)
+	}
+	if t.Interval < 0 {
+		return loaderr.Errorf(pathField+".interval", "set trigger.interval to 0 or a positive number of milliseconds", "project: input action %q binding %d: trigger interval %d must not be negative", action, index, t.Interval)
+	}
+	switch t.Kind {
+	case "hold", "tap":
+		if t.Interval != 0 {
+			return loaderr.Errorf(pathField+".interval", "remove interval from "+t.Kind+" triggers", "project: input action %q binding %d: %s trigger does not take interval", action, index, t.Kind)
+		}
+		if t.With != "" {
+			return loaderr.Errorf(pathField+".with", "remove with from "+t.Kind+" triggers", "project: input action %q binding %d: %s trigger does not take with", action, index, t.Kind)
+		}
+	case "doubleTap":
+		if t.With != "" {
+			return loaderr.Errorf(pathField+".with", "remove with from doubleTap triggers", "project: input action %q binding %d: doubleTap trigger does not take with", action, index)
+		}
+	case "chord":
+		if t.With == "" {
+			return loaderr.Errorf(pathField+".with", "set trigger.with to a declared action name", "project: input action %q binding %d: chord trigger requires with", action, index)
+		}
+		if t.Time != 0 || t.Interval != 0 {
+			return loaderr.Errorf(pathField, "remove time and interval from chord triggers", "project: input action %q binding %d: chord trigger takes only with", action, index)
+		}
+	case "repeat":
+		if t.Interval <= 0 {
+			return loaderr.Errorf(pathField+".interval", "set trigger.interval to a positive number of milliseconds", "project: input action %q binding %d: repeat trigger requires a positive interval", action, index)
+		}
+		if t.With != "" {
+			return loaderr.Errorf(pathField+".with", "remove with from repeat triggers", "project: input action %q binding %d: repeat trigger does not take with", action, index)
+		}
+	}
+	return nil
+}
+
+func validateModifierAt(pathField, owner string, index int, m Modifier) error {
+	switch m.Kind {
+	case "negate", "swizzle":
+		if m.Scale != 0 || m.X != 0 || m.Y != 0 || math.IsNaN(m.Scale) || math.IsNaN(m.X) || math.IsNaN(m.Y) {
+			return loaderr.Errorf(pathField, "remove scale, x, and y from "+m.Kind+" modifiers", "project: %s modifier %d: %s takes no parameters", owner, index, m.Kind)
+		}
+		return nil
+	case "scale":
+		if !isFinite64(m.Scale) || m.Scale < 0 {
+			return loaderr.Errorf(pathField+".scale", "set scale to a finite non-negative number", "project: %s modifier %d: scale %v must be finite and non-negative", owner, index, m.Scale)
+		}
+		if !isFinite64(m.X) || m.X < 0 {
+			return loaderr.Errorf(pathField+".x", "set x to a finite non-negative number", "project: %s modifier %d: x %v must be finite and non-negative", owner, index, m.X)
+		}
+		if !isFinite64(m.Y) || m.Y < 0 {
+			return loaderr.Errorf(pathField+".y", "set y to a finite non-negative number", "project: %s modifier %d: y %v must be finite and non-negative", owner, index, m.Y)
+		}
+		if m.Scale > 0 && (m.X > 0 || m.Y > 0) {
+			return loaderr.Errorf(pathField, "set either scale or x/y, not both", "project: %s modifier %d: scale cannot be combined with x or y", owner, index)
+		}
+		if m.Scale == 0 && m.X == 0 && m.Y == 0 {
+			return loaderr.Errorf(pathField, "set scale, x, or y to a positive number", "project: %s modifier %d: scale modifier requires a positive scale, x, or y", owner, index)
+		}
+		return nil
+	default:
+		return loaderr.Errorf(pathField+".kind", "set modifier.kind to one of "+strings.Join(ModifierKinds, ", "), "project: %s modifier %d: kind %q must be one of %s", owner, index, m.Kind, strings.Join(ModifierKinds, ", "))
 	}
 }
 

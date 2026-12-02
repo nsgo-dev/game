@@ -1,0 +1,4 @@
+name: Go System Eval
+id: dev.nsgo.agenteval.gosystem
+version: 0.1.0
+game: true

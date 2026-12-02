@@ -1,15 +1,25 @@
 # Playground
 
-The playground starts each built example in an iframe. Its reload contract is deterministic: the first Run uses run 1, Restart increments the run key so the iframe is recreated, and a source-file fragment such as `#game.go` selects that tab. The page keeps the fragment in a shareable URL without changing browser history. Editing an example still happens through the local `go tool nsgo dev -target web` workflow described below.
-
-The [playground](https://nsgo.games/playground/) runs this repository's examples in the browser, built for NSGo's web target, with each example's source beside it. To change an example, run it on your machine with the dev server, which rebuilds and reloads it each time you save.
+The [playground](https://nsgo.games/playground/) runs this repository's examples in the browser, built for NSGo's web target, beside their YAML data files and Go source. You can edit an example's YAML data files directly in the page, press **Run** to reload the game with your changes, and share a link that carries your edits—without compiling Go or sending anything to a server. Editing Go code still uses the local `go tool nsgo dev -target web` workflow described below.
 
 ## In the browser
 
 Each example has a page of its own, such as `/playground/caverun/`, so its address is the link to share. The page shows:
 
-- **The game**, which loads when you press **Run**: its WebAssembly is about 15 MB, so nothing is downloaded before then. Click the game to give it the keyboard. **Restart** loads it again from the start, and **Open in a new tab** runs the build on a page of its own.
-- **The source**, a tab per file: the example's main package without its tests, then its `nsgo.yaml`. The tab shown is the address's fragment, so `/playground/caverun/#level.go` opens on `level.go`. Each file links to it on GitHub.
+- **The game**, which loads when you press **Run**: its WebAssembly is about 15–25 MB, so nothing is downloaded before then. Its reload contract is deterministic: the first **Run** uses run 1, and each **Apply & Run** or **Restart** increments the run key so the iframe is recreated cleanly. Click the game to give it the keyboard, or use **Open in a new tab** to run the build (including your active YAML edits) in its own tab.
+- **Editable YAML files and read-only Go source**, one tab per file: editable YAML data files first (`vars.yaml`, `game.yaml`, `controls.touch.yaml`), followed by the example's main package without tests and `nsgo.yaml`. Each file links to its copy on GitHub.
+
+### Editing YAML data files
+
+Every playground example stores its gameplay tuning values in a version-1 `vars.yaml` (`https://nsgo.games/schemas/vars.v1.json`) alongside `game.yaml` (`game.v1.json`) and, where present, `controls.touch.yaml` (`touchlayout.v1.json`):
+
+- **Live validation**: Pressing **Run** (or **Apply & Run**, or `Cmd/Ctrl+Enter` in the editor) validates every editable YAML file against its published JSON Schema and `vars.yaml` semantic rules before restarting the frame.
+- **Inline `file:line` errors**: If a file has a YAML syntax error, duplicate key, unknown field, wrong version, type mismatch, or out-of-range default, an inline banner shows the file, line, column, problem, and fix in `loaderr` format—and **leaves the last good run active** in the stage until the error is fixed.
+- **Reset**: **Reset** restores all editable YAML tabs to the example's defaults.
+
+### Shareable links
+
+Pressing **Share link** (or **Run** with modified files) compresses only the changed editable YAML files with raw deflate (`deflate-raw`), encodes them as base64url inside the URL fragment (`#file=vars.yaml&edit=v1.<payload>`), and updates the address bar without creating a history entry or contacting a server. Opening that link on a fresh load restores the edited files automatically. Plain file fragments such as `#game.go` continue to select a read-only tab. Oversized or malformed fragments fail gracefully with a notice and fall back to the default files.
 
 ### On a phone
 
@@ -19,11 +29,17 @@ On touch screens (`pointer: coarse`), the stage shows **Play fullscreen** and a 
 - **No accidental scrolling**: While mobile play mode is active, page scroll is locked (`overflow: hidden` and `overscroll-behavior: none`) and the stage sets `touch-action: none` so thumb drags on virtual controls or the board neither scroll the page nor cancel the touch.
 - **Orientation prompt**: Each playground entry declares its preferred orientation (`landscape`, `portrait`, or `any`) in `website/src/content/playground.ts`. When the screen does not match and orientation lock is unavailable, a prompt asks you to rotate your phone (with an option to continue anyway).
 
-The site is static, hosted on GitHub Pages, so it compiles nothing: a page runs the build the site was deployed with, from the same commit as the source it shows.
+## Overlay contract
 
-## Edit on your machine
+The site is static, hosted on GitHub Pages, so it compiles no Go code in the browser. Instead, the page passes edited YAML files into each prebuilt same-origin iframe (`/play/<id>/`) through a versioned overlay contract before the Go WebAssembly reads its configuration:
 
-With Go 1.27 or later, clone the repository and start an example with the dev server for the web target:
+1. Before mounting `<iframe src="/play/<id>/?overlay=<token>">`, the playground page registers `{ version: 1, example: "<id>", files: { ... } }` on the same-origin parent registry (`window.__nsgoPlaygroundOverlays[token]`) and mirrors it to `sessionStorage` under `nsgo-playground-overlay:<token>` (so **Open in a new tab** receives the same edits).
+2. On startup, the example calls `assets.WebOverlay("<id>")` (`pkg/assets`), which synchronously reads the overlay for the validated `?overlay=<token>` parameter (enforcing safe relative paths and file-size bounds), overrides `vars.yaml`, `game.yaml`, and `controls.touch.yaml` via `assets.ReadOverlayFile`, and passes the overlay to `assets.WithOverlay` on `assets.Manager` so resource files check the overlay first.
+3. After loading, the example reports `{ type: "nsgo:playground-status", version: 1, example, token, applied, error }` back to the parent page via `assets.ReportWebOverlay` (`window.__nsgoPlaygroundStatus` and same-origin `postMessage`). Any Go-side `*loaderr.Error` is surfaced inline while the build falls back to embedded defaults.
+
+## Edit Go code on your machine
+
+Changing Go code needs a Go compiler and NSGo's dev server. With Go 1.27 or later, clone the repository and start an example with the dev server for the web target:
 
 ```sh
 git clone https://github.com/nsgo-dev/game.git
@@ -41,6 +57,6 @@ The website's workflow sets up Go and runs it before building the site, on every
 
 ## Add an example
 
-1. Put the example under `examples/<id>/` with an `nsgo.yaml`, a main package that builds for the web target, and an entry for it in `go.work`.
+1. Put the example under `examples/<id>/` with an `nsgo.yaml`, a `game.yaml`, an editable `vars.yaml`, a main package that reads its YAML through `assets.WebOverlay("<id>")` and builds for the web target, and an entry for it in `go.work`.
 2. Add `<id>` to `PLAYGROUND_IDS` and its preferred phone `orientation` to `PLAYGROUND_ENTRIES` in `website/src/content/playground.ts`.
 3. Give it an entry in `website/src/content/showcase.ts`, whose title and description the playground shows, in English and Chinese.

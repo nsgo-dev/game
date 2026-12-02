@@ -19,4 +19,4 @@ This change keeps the existing `Store` interface and service schema stable while
 
 ## Consequences
 
-Games can claim and batch-read public profiles without exposing email or identities. The current core is in-memory, so deployments that need restart persistence must provide an adapter and migrate storage before enabling it in production.
+Games can claim and batch-read public profiles without exposing email or identities. Durable SQLite/Postgres persistence and `DeleteAccount` username release were later added via `PublicProfileStore` and `NewPublicDirectoryWithStore` in [Durable PublicDirectory storage and DeleteAccount username release](2026-12-02-accounts-durable-public-directory-2928.md).

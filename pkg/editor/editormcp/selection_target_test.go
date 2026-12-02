@@ -13,6 +13,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/editor/editormcp"
+	"github.com/nsgo-dev/game/pkg/project"
 )
 
 // pinTurn sends an in-place request about ids, so the turn pins them as its selection, the way ⌘L does.
@@ -394,4 +395,509 @@ func TestQueuedTaskPinsTheSceneAndSelectionItWasSentWith(t *testing.T) {
 			t.Fatalf("wrote %q (slime_01.x=%v, slime_02.x=%v), want slime_01 only", out.Object, a.X, b.X)
 		}
 	})
+}
+
+func TestAgentPanelTurnMultiSelectionPinAndEmptySelectionRefusal(t *testing.T) {
+	ed := newSlimesEditor(t)
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	cs := connect(t, s, nil)
+
+	// Multi-select pin on an Agent panel turn stays immutable after live selection changes.
+	ed.SelectObjects([]string{"slime_01", "slime_02"})
+	ed.StartAgentRequest("group these two slimes")
+	ed.SelectObject("slime_03")
+
+	pin, ok := ed.OpenAgentTurnPin("")
+	if !ok || !slices.Equal(pin.SelectionIDs, []string{"slime_01", "slime_02"}) {
+		t.Fatalf("OpenAgentTurnPin = %+v, %v; want [slime_01 slime_02]", pin, ok)
+	}
+	// Single-object edit tool without id refuses a multi-object pin.
+	if res := call(t, cs, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 99}); !res.IsError {
+		t.Fatalf("id-less single-object edit on multi-selection pin succeeded: %s", text(res))
+	}
+	// Multi-object group tool without ids groups the pinned objects, not the new live selection.
+	res := call(t, cs, editormcp.ToolObjectGroup, map[string]any{"name": "SlimePair"})
+	mustOK(t, res)
+	var grouped map[string]any
+	structured(t, res, &grouped)
+	children, _ := grouped["children"].([]any)
+	if len(children) != 2 || children[0] != "slime_01" || children[1] != "slime_02" {
+		t.Fatalf("object_group children = %v, want [slime_01 slime_02]", children)
+	}
+
+	// An Agent panel turn started with nothing selected pins nothing, even if the person selects an object afterward.
+	ed.ClearSelection()
+	ed.StartAgentRequest("check the level")
+	ed.SelectObject("slime_03")
+	emptyPin, ok := ed.OpenAgentTurnPin("")
+	if !ok || len(emptyPin.SelectionIDs) != 0 {
+		t.Fatalf("empty panel turn pin = %+v, %v; want open turn with no pinned selection", emptyPin, ok)
+	}
+	if res := call(t, cs, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 12}); !res.IsError {
+		t.Fatalf("id-less edit on empty-pin panel turn succeeded: %s", text(res))
+	}
+	c, _, _ := ed.FindObject("slime_03")
+	if c.X == 12 {
+		t.Fatalf("refused call mutated live-selected slime_03: %+v", c)
+	}
+}
+
+func TestBackgroundTaskWithEmptySelectionRefusesIDLessEdit(t *testing.T) {
+	ed := newSlimesEditor(t)
+	ed.AgentTaskRunner = nil
+	started := make(chan editor.AgentRequest, 1)
+	ed.AgentRunner = editor.AgentRunnerFunc(func(ctx context.Context, req editor.AgentRequest, _ func(editor.AgentEvent)) error {
+		started <- req
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = s.Close() }) })
+	connect(t, s, nil)
+
+	ed.RunHeadless(func() {
+		ed.ScenePath = "scenes/slimes.scene.yaml"
+		ed.ClearSelection()
+		if _, err := ed.SubmitTask(editor.TaskRequest{ID: "empty-task", Title: "Audit level"}); err != nil {
+			t.Fatalf("SubmitTask: %v", err)
+		}
+		ed.SelectObject("slime_01")
+	})
+	select {
+	case req := <-started:
+		if req.SelectedID != "" {
+			t.Fatalf("empty-selection task request SelectedID = %q, want empty", req.SelectedID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("background task did not start")
+	}
+
+	cs := connectTaskClient(t, s, "empty-task")
+	res := call(t, cs, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 55})
+	if !res.IsError {
+		t.Fatalf("id-less edit in empty-pin background task succeeded: %s", text(res))
+	}
+	ed.RunHeadless(func() {
+		a, _, _ := ed.FindObject("slime_01")
+		if a.X == 55 {
+			t.Fatalf("refused background task edit mutated slime_01: %+v", a)
+		}
+	})
+}
+
+func TestAutomationTurnPinsSelectionAndIsolatesFromForegroundAndLiveSelection(t *testing.T) {
+	dir := t.TempDir()
+	scenesDir := filepath.Join(dir, "scenes")
+	if err := os.MkdirAll(scenesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pf := &project.File{
+		Version:    project.CurrentVersion,
+		Name:       "AutoPinTest",
+		ID:         "dev.nsgo.autopintest",
+		AppVersion: "0.1.0",
+		Window:     project.Window{Width: 640, Height: 360},
+		Autoload: &project.Autoload{
+			Scenes: []project.Entry{
+				{Name: "level_01", Path: "scenes/level_01.scene.yaml"},
+				{Name: "level_02", Path: "scenes/level_02.scene.yaml"},
+			},
+			MainScene: "level_01",
+		},
+	}
+	gameYAML, err := project.Encode(pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, project.FileName), gameYAML, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	level1YAML := "version: 1\nname: Level 01\nlayers:\n  - name: Actors\n    space: world\n    order: 0\n    objects:\n      - id: slime_01\n        name: Slime A\n        x: 100\n        y: 200\n      - id: slime_02\n        name: Slime B\n        x: 292\n        y: 200\n"
+	level2YAML := "version: 1\nname: Level 02\nlayers:\n  - name: Actors\n    space: world\n    order: 0\n    objects:\n      - id: slime_01\n        name: Other Slime\n        x: 50\n        y: 50\n"
+	if err := os.WriteFile(filepath.Join(scenesDir, "level_01.scene.yaml"), []byte(level1YAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scenesDir, "level_02.scene.yaml"), []byte(level2YAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	autoDir := filepath.Join(dir, ".nsgo")
+	if err := os.MkdirAll(autoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	automationsYAML := "version: 1\nautomations:\n  - id: level-check\n    name: Check level\n    enabled: true\n    trigger:\n      event: file_changed\n      glob: scenes/*.scene.yaml\n    instruction: Tune the active object.\n"
+	if err := os.WriteFile(filepath.Join(autoDir, "automations.yaml"), []byte(automationsYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ed, err := editor.New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = ed.Close() }) })
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.AllowProjectAutomations(); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan editor.AgentRequest, 4)
+	releaseMu := sync.Mutex{}
+	var releaseCh chan struct{}
+	nextRelease := func() {
+		releaseMu.Lock()
+		releaseCh = make(chan struct{})
+		releaseMu.Unlock()
+	}
+	unblock := func() {
+		releaseMu.Lock()
+		ch := releaseCh
+		releaseMu.Unlock()
+		if ch != nil {
+			select {
+			case <-ch:
+			default:
+				close(ch)
+			}
+		}
+	}
+	ed.AgentRunner = editor.AgentRunnerFunc(func(ctx context.Context, req editor.AgentRequest, _ func(editor.AgentEvent)) error {
+		started <- req
+		releaseMu.Lock()
+		ch := releaseCh
+		releaseMu.Unlock()
+		select {
+		case <-ch:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() {
+		unblock()
+		ed.RunHeadless(func() { _ = s.Close() })
+	})
+	fgClient := connect(t, s, nil)
+
+	// 1. Fire automation while slime_01 is selected, then select slime_02 and start a foreground panel turn pinning slime_02.
+	nextRelease()
+	ed.RunHeadless(func() {
+		ed.SelectObject("slime_01")
+		if n := ed.NotifyAutomationFileChanged("scenes/level_01.scene.yaml"); n != 1 {
+			t.Fatalf("NotifyAutomationFileChanged = %d, want 1", n)
+		}
+		ed.SelectObject("slime_02")
+		ed.StartAgentRequest("move foreground slime")
+	})
+
+	var autoReq editor.AgentRequest
+	select {
+	case autoReq = <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("automation did not start")
+	}
+	if autoReq.TaskID == "" || autoReq.SelectedID != "slime_01" || autoReq.ScenePath != "scenes/level_01.scene.yaml" {
+		t.Fatalf("automation req = (task=%q, selected=%q, scene=%q), want non-empty task, slime_01, scenes/level_01.scene.yaml", autoReq.TaskID, autoReq.SelectedID, autoReq.ScenePath)
+	}
+
+	// Automation MCP session targets its own pinned slime_01, not live-selected slime_02.
+	autoClient := connectTaskClient(t, s, autoReq.TaskID)
+	res := call(t, autoClient, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 150})
+	mustOK(t, res)
+	var autoOut editormcp.ObjectFieldResult
+	structured(t, res, &autoOut)
+
+	// Foreground untethered session targets the foreground panel turn's pinned slime_02, not hijacked by the running automation.
+	fgRes := call(t, fgClient, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 333})
+	mustOK(t, fgRes)
+	var fgOut editormcp.ObjectFieldResult
+	structured(t, fgRes, &fgOut)
+
+	ed.RunHeadless(func() {
+		a, _, _ := ed.FindObject("slime_01")
+		b, _, _ := ed.FindObject("slime_02")
+		if autoOut.Object != "slime_01" || a.X != 150 {
+			t.Fatalf("automation edit = %q (slime_01.x=%v), want slime_01=150", autoOut.Object, a.X)
+		}
+		if fgOut.Object != "slime_02" || b.X != 333 {
+			t.Fatalf("foreground edit = %q (slime_02.x=%v), want slime_02=333", fgOut.Object, b.X)
+		}
+	})
+	unblock()
+	if !ed.WaitAutomations(3 * time.Second) {
+		t.Fatal("first automation did not finish")
+	}
+
+	// 2. Automation fired for a DIFFERENT scene file while slime_01 is selected in level_01 pins nothing and refuses id-less edits.
+	nextRelease()
+	ed.RunHeadless(func() {
+		ed.SelectObject("slime_01")
+		if n := ed.NotifyAutomationFileChanged("scenes/level_02.scene.yaml"); n != 1 {
+			t.Fatalf("other-scene NotifyAutomationFileChanged = %d, want 1", n)
+		}
+	})
+	var otherReq editor.AgentRequest
+	select {
+	case otherReq = <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("other-scene automation did not start")
+	}
+	if otherReq.SelectedID != "" || otherReq.ScenePath != "scenes/level_02.scene.yaml" {
+		t.Fatalf("other-scene automation req = (selected=%q, scene=%q), want empty selection for scenes/level_02.scene.yaml", otherReq.SelectedID, otherReq.ScenePath)
+	}
+	otherClient := connectTaskClient(t, s, otherReq.TaskID)
+	if res := call(t, otherClient, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 444}); !res.IsError {
+		t.Fatalf("id-less edit in other-scene automation succeeded: %s", text(res))
+	}
+	unblock()
+	if !ed.WaitAutomations(3 * time.Second) {
+		t.Fatal("second automation did not finish")
+	}
+
+	// 3. Automation fired with NO selection pins nothing and refuses id-less edits even after live selection changes.
+	nextRelease()
+	ed.RunHeadless(func() {
+		ed.ClearSelection()
+		if n := ed.NotifyAutomationFileChanged("scenes/level_01.scene.yaml"); n != 1 {
+			t.Fatalf("empty-selection NotifyAutomationFileChanged = %d, want 1", n)
+		}
+		ed.SelectObject("slime_01")
+	})
+	var emptyReq editor.AgentRequest
+	select {
+	case emptyReq = <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("empty-selection automation did not start")
+	}
+	if emptyReq.SelectedID != "" {
+		t.Fatalf("empty-selection automation req SelectedID = %q, want empty", emptyReq.SelectedID)
+	}
+	emptyClient := connectTaskClient(t, s, emptyReq.TaskID)
+	if res := call(t, emptyClient, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 555}); !res.IsError {
+		t.Fatalf("id-less edit in empty-selection automation succeeded: %s", text(res))
+	}
+	unblock()
+	if !ed.WaitAutomations(3 * time.Second) {
+		t.Fatal("third automation did not finish")
+	}
+}
+
+func TestQueuedAgentRequestPreservesSelectionPinAtQueueTime(t *testing.T) {
+	ed := newSlimesEditor(t)
+	started := make(chan editor.AgentRequest, 2)
+	ed.AgentRunner = editor.AgentRunnerFunc(func(ctx context.Context, req editor.AgentRequest, _ func(editor.AgentEvent)) error {
+		started <- req
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = s.Close() }) })
+	cs := connect(t, s, nil)
+
+	var q1, q2 editor.AgentQueuedRequest
+	ed.RunHeadless(func() {
+		ed.ScenePath = "scenes/slimes.scene.yaml"
+		ed.SetAgentOffline(true)
+		ed.SelectObject("slime_01")
+		q1 = ed.QueueAgentRequest("speed up this slime")
+		ed.ClearSelection()
+		q2 = ed.QueueAgentRequest("audit level")
+
+		// Switch selection before going back online and sending.
+		ed.SelectObject("slime_02")
+		ed.SetAgentOffline(false)
+		if err := ed.SendQueuedAgentRequest(q1.ID); err != nil {
+			t.Fatalf("SendQueuedAgentRequest(q1): %v", err)
+		}
+	})
+	if !slices.Equal(q1.SelectionIDs, []string{"slime_01"}) || q1.PrimarySelectionID != "slime_01" {
+		t.Fatalf("q1 pin = (%v, %q), want ([slime_01], slime_01)", q1.SelectionIDs, q1.PrimarySelectionID)
+	}
+	if len(q2.SelectionIDs) != 0 || q2.PrimarySelectionID != "" {
+		t.Fatalf("q2 pin = (%v, %q), want empty", q2.SelectionIDs, q2.PrimarySelectionID)
+	}
+
+	select {
+	case req := <-started:
+		if req.SelectedID != "slime_01" {
+			t.Fatalf("sent q1 req.SelectedID = %q, want slime_01", req.SelectedID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued request q1 did not start")
+	}
+
+	res := call(t, cs, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 88})
+	mustOK(t, res)
+	var out editormcp.ObjectFieldResult
+	structured(t, res, &out)
+	ed.RunHeadless(func() {
+		a, _, _ := ed.FindObject("slime_01")
+		b, _, _ := ed.FindObject("slime_02")
+		if out.Object != "slime_01" || a.X != 88 || b.X != 292 {
+			t.Fatalf("q1 edit wrote %q (slime_01.x=%v, slime_02.x=%v), want slime_01=88 only", out.Object, a.X, b.X)
+		}
+		ed.StopAgent()
+		// Keep slime_02 selected when sending q2 (which was queued with no selection).
+		ed.SelectObject("slime_02")
+		if err := ed.SendQueuedAgentRequest(q2.ID); err != nil {
+			t.Fatalf("SendQueuedAgentRequest(q2): %v", err)
+		}
+	})
+
+	select {
+	case req := <-started:
+		if req.SelectedID != "" {
+			t.Fatalf("sent q2 req.SelectedID = %q, want empty", req.SelectedID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queued request q2 did not start")
+	}
+
+	if res := call(t, cs, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 99}); !res.IsError {
+		t.Fatalf("id-less edit for empty-selection queued request succeeded: %s", text(res))
+	}
+	ed.RunHeadless(func() {
+		b, _, _ := ed.FindObject("slime_02")
+		if b.X != 292 {
+			t.Fatalf("refused q2 edit mutated slime_02: %+v", b)
+		}
+	})
+}
+
+func TestConcurrentAutomationsIsolatePinsFromEachOtherAndForeground(t *testing.T) {
+	dir := t.TempDir()
+	scenesDir := filepath.Join(dir, "scenes")
+	if err := os.MkdirAll(scenesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pf := &project.File{
+		Version:    project.CurrentVersion,
+		Name:       "ConcurrentAutoPinTest",
+		ID:         "dev.nsgo.concurrentautopintest",
+		AppVersion: "0.1.0",
+		Window:     project.Window{Width: 640, Height: 360},
+		Autoload: &project.Autoload{
+			Scenes:    []project.Entry{{Name: "level_01", Path: "scenes/level_01.scene.yaml"}},
+			MainScene: "level_01",
+		},
+	}
+	gameYAML, err := project.Encode(pf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, project.FileName), gameYAML, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	levelYAML := "version: 1\nname: Level 01\nlayers:\n  - name: Actors\n    space: world\n    order: 0\n    objects:\n      - id: slime_01\n        name: Slime A\n        x: 100\n        y: 200\n      - id: slime_02\n        name: Slime B\n        x: 200\n        y: 200\n      - id: slime_03\n        name: Slime C\n        x: 300\n        y: 200\n"
+	if err := os.WriteFile(filepath.Join(scenesDir, "level_01.scene.yaml"), []byte(levelYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	autoDir := filepath.Join(dir, ".nsgo")
+	if err := os.MkdirAll(autoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	automationsYAML := "version: 1\nautomations:\n  - id: tune-slime\n    name: Tune slime\n    enabled: true\n    trigger:\n      event: file_changed\n      glob: scenes/*.scene.yaml\n    instruction: Tune the selected slime.\n"
+	if err := os.WriteFile(filepath.Join(autoDir, "automations.yaml"), []byte(automationsYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ed, err := editor.New(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ed.RunHeadless(func() { _ = ed.Close() }) })
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.AllowProjectAutomations(); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan editor.AgentRequest, 4)
+	release := make(chan struct{})
+	ed.AgentRunner = editor.AgentRunnerFunc(func(ctx context.Context, req editor.AgentRequest, _ func(editor.AgentEvent)) error {
+		started <- req
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+
+	s := editormcp.New(ed, editormcp.Options{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		ed.RunHeadless(func() { _ = s.Close() })
+	})
+	fgClient := connect(t, s, nil)
+
+	// Launch two concurrent automations pinning slime_01 and slime_02, plus a foreground panel turn pinning slime_03,
+	// then clear the live selection before any MCP edit fires.
+	ed.RunHeadless(func() {
+		ed.SelectObject("slime_01")
+		if n := ed.NotifyAutomationFileChanged("scenes/level_01.scene.yaml"); n != 1 {
+			t.Fatalf("first NotifyAutomationFileChanged = %d, want 1", n)
+		}
+		ed.SelectObject("slime_02")
+		if n := ed.NotifyAutomationFileChanged("scenes/level_01.scene.yaml"); n != 1 {
+			t.Fatalf("second NotifyAutomationFileChanged = %d, want 1", n)
+		}
+		ed.SelectObject("slime_03")
+		ed.StartAgentRequest("move slime 03")
+		ed.ClearSelection()
+	})
+
+	var reqA, reqB editor.AgentRequest
+	select {
+	case reqA = <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first concurrent automation did not start")
+	}
+	select {
+	case reqB = <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second concurrent automation did not start")
+	}
+	if reqA.TaskID == "" || reqB.TaskID == "" || reqA.TaskID == reqB.TaskID {
+		t.Fatalf("concurrent automations need distinct TaskIDs: %q vs %q", reqA.TaskID, reqB.TaskID)
+	}
+	taskFor := map[string]string{
+		reqA.SelectedID: reqA.TaskID,
+		reqB.SelectedID: reqB.TaskID,
+	}
+	if taskFor["slime_01"] == "" || taskFor["slime_02"] == "" {
+		t.Fatalf("unexpected concurrent automation pins: %+v", taskFor)
+	}
+
+	auto1Client := connectTaskClient(t, s, taskFor["slime_01"])
+	auto2Client := connectTaskClient(t, s, taskFor["slime_02"])
+
+	res1 := call(t, auto1Client, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 111})
+	mustOK(t, res1)
+	res2 := call(t, auto2Client, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 222})
+	mustOK(t, res2)
+	resFG := call(t, fgClient, editormcp.ToolObjectSetField, map[string]any{"field": "x", "value": 333})
+	mustOK(t, resFG)
+
+	ed.RunHeadless(func() {
+		a, _, _ := ed.FindObject("slime_01")
+		b, _, _ := ed.FindObject("slime_02")
+		c, _, _ := ed.FindObject("slime_03")
+		if a.X != 111 || b.X != 222 || c.X != 333 {
+			t.Fatalf("concurrent pins crossed: slime_01.x=%v, slime_02.x=%v, slime_03.x=%v (want 111, 222, 333)", a.X, b.X, c.X)
+		}
+	})
+
+	close(release)
+	if !ed.WaitAutomations(3 * time.Second) {
+		t.Fatal("concurrent automations did not finish")
+	}
 }

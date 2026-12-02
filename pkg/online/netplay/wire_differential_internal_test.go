@@ -238,20 +238,32 @@ func FuzzWireRelay(f *testing.F) {
 			}
 		}
 
-		// RelayBody: Unreliable, Reliable, Ack.
-		for _, kind := range []byte{relayBodyUnreliable, relayBodyReliable} {
+		// RelayBody: Unreliable, Reliable, compressed variants, Ack.
+		for _, kind := range []byte{
+			relayBodyUnreliable,
+			relayBodyReliable,
+			relayBodyUnreliable | relayBodyFlagCompressed,
+			relayBodyReliable | relayBodyFlagCompressed,
+		} {
 			wantData := encodeRelayData(kind, seq, payload)
 			var body wire.RelayBody
-			if kind == relayBodyUnreliable {
+			switch kind {
+			case relayBodyUnreliable:
 				body.Tag = wire.RelayBodyTagUnreliable
 				body.Unreliable = wire.RelayUnreliable{Seq: seq, Payload: payload}
-			} else {
+			case relayBodyReliable:
 				body.Tag = wire.RelayBodyTagReliable
 				body.Reliable = wire.RelayReliable{Seq: seq, Payload: payload}
+			case relayBodyUnreliable | relayBodyFlagCompressed:
+				body.Tag = wire.RelayBodyTagUnreliableCompressed
+				body.UnreliableCompressed = wire.RelayUnreliable{Seq: seq, Payload: payload}
+			case relayBodyReliable | relayBodyFlagCompressed:
+				body.Tag = wire.RelayBodyTagReliableCompressed
+				body.ReliableCompressed = wire.RelayReliable{Seq: seq, Payload: payload}
 			}
 			gotData := wire.AppendRelayBody(nil, &body)
 			if !bytes.Equal(gotData, wantData) {
-				t.Fatalf("RelayData(kind=%d) encode mismatch", kind)
+				t.Fatalf("RelayData(kind=0x%02x) encode mismatch", kind)
 			}
 			var decBody wire.RelayBody
 			n, err := wire.DecodeRelayBody(wantData, &decBody)

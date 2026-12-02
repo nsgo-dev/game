@@ -78,6 +78,13 @@
         }
       ]
     },
+    "visibilityLayers": {
+      "description": "VisibilityLayers maps human-readable visibility layer names (such as \"p1\", \"p2\", or \"minimap\") to bit indices in [0, 31], shared by scene objects, layers, and split-screen viewport cull masks.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/VisibilityLayer"
+      }
+    },
     "autoload": {
       "description": "Autoload lists the scenes and resources loaded at startup; nil loads nothing.",
       "allOf": [
@@ -123,6 +130,14 @@
       "allOf": [
         {
           "$ref": "#/definitions/Tags"
+        }
+      ]
+    },
+    "portal": {
+      "description": "Portal configures web-portal SDK integration (Poki, CrazyGames, or automatic page-host detection); nil disables portal SDK loading.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Portal"
         }
       ]
     },
@@ -257,7 +272,7 @@
       "additionalProperties": false
     },
     "Assets": {
-      "description": "Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.",
+      "description": "Assets declares the targets game assets builds: the sprite atlases to pack, the textures to encode, the audio to convert, the fonts to bake, the models to pack, the data tables to filter by side and the asset manifest to generate. Paths in it are slash-separated and relative to the project root, and may not leave it.",
       "type": "object",
       "properties": {
         "cache": {
@@ -297,6 +312,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/ModelTarget"
+          }
+        },
+        "dataTables": {
+          "description": "DataTables are the folders of canonical YAML data tables to strip to the columns read by a side (client or server).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DataTableTarget"
           }
         },
         "manifest": {
@@ -554,7 +576,7 @@
       "additionalProperties": false
     },
     "Binding": {
-      "description": "Binding is one physical input bound to an action.",
+      "description": "Binding is one physical input bound to an action, with an optional fixed-step trigger and value modifiers.",
       "type": "object",
       "properties": {
         "kind": {
@@ -588,6 +610,21 @@
               "$ref": "#/definitions/Rect"
             }
           ]
+        },
+        "trigger": {
+          "description": "Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation for this binding.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Trigger"
+            }
+          ]
+        },
+        "modifiers": {
+          "description": "Modifiers transform this binding's evaluated value in order (negate, swizzle, scale).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
         }
       },
       "required": [
@@ -843,6 +880,34 @@
       },
       "required": [
         "type"
+      ],
+      "additionalProperties": false
+    },
+    "DataTableTarget": {
+      "description": "DataTableTarget filters every YAML data table under In through its registered Go row type and writes canonical version 1 YAML containing only the columns read by Side under Out.",
+      "type": "object",
+      "properties": {
+        "in": {
+          "description": "In is the folder of canonical YAML data tables, searched recursively.",
+          "type": "string"
+        },
+        "out": {
+          "description": "Out is the folder the filtered YAML data tables are written to.",
+          "type": "string"
+        },
+        "side": {
+          "description": "Side is which side reads the written tables: \"client\" or \"server\".",
+          "type": "string",
+          "enum": [
+            "client",
+            "server"
+          ]
+        }
+      },
+      "required": [
+        "in",
+        "out",
+        "side"
       ],
       "additionalProperties": false
     },
@@ -1411,7 +1476,7 @@
       "additionalProperties": false
     },
     "Input": {
-      "description": "Input is a game's input map: named actions with their physical bindings, axes over pairs of actions, device motion axes and game controller stick axes.",
+      "description": "Input is a game's input map: named actions with their physical bindings, prioritized mapping contexts, axes over pairs of actions, device motion axes, game controller stick axes and 2D vector actions.",
       "type": "object",
       "properties": {
         "actions": {
@@ -1419,6 +1484,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/Action"
+          }
+        },
+        "contexts": {
+          "description": "Contexts are named mapping contexts with priorities; an enabled context's bindings consume their physical inputs so lower-priority contexts and top-level actions do not see them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InputContext"
           }
         },
         "axes": {
@@ -1441,8 +1513,46 @@
           "items": {
             "$ref": "#/definitions/GamepadAxis"
           }
+        },
+        "vectors": {
+          "description": "Vectors are named 2D actions read by input.Actions.Vector, normalized to length 1 by default.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Vector"
+          }
         }
       },
+      "additionalProperties": false
+    },
+    "InputContext": {
+      "description": "InputContext is a named set of action bindings with a priority for one mode of play, such as walking, driving or a menu.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the mapping context.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Priority orders contexts: a higher priority takes precedence, and among equal priorities the context pushed last does.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "enabled": {
+          "description": "Enabled controls whether BindInput leaves this context enabled after pushing it; omitted defaults to true.",
+          "type": "boolean"
+        },
+        "actions": {
+          "description": "Actions are the context's named actions and their bindings in declaration order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Action"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     },
     "LDtkIntGridRule": {
@@ -1545,8 +1655,49 @@
         "animations": {
           "description": "Animations keeps the model's animations when true and leaves them out when false; nil is true.",
           "type": "boolean"
+        },
+        "textureFormat": {
+          "description": "TextureFormat, when set (one of ModelTextureFormats, such as \"uastc\"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB. Empty keeps the model's images as written.",
+          "type": "string",
+          "enum": [
+            "uastc"
+          ]
         }
       },
+      "additionalProperties": false
+    },
+    "Modifier": {
+      "description": "Modifier transforms an evaluated binding or vector value.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is \"negate\", \"swizzle\" or \"scale\".",
+          "type": "string",
+          "enum": [
+            "negate",
+            "swizzle",
+            "scale"
+          ]
+        },
+        "scale": {
+          "description": "Scale uniformly multiplies the value when Kind is \"scale\" and X/Y are omitted; must be finite and positive. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "x": {
+          "description": "X multiplies the X component when Kind is \"scale\"; must be finite and non-negative. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        },
+        "y": {
+          "description": "Y multiplies the Y component when Kind is \"scale\"; must be finite and non-negative. Refused by other kinds.",
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind"
+      ],
       "additionalProperties": false
     },
     "MotionAxis": {
@@ -1924,6 +2075,27 @@
       ],
       "additionalProperties": false
     },
+    "Portal": {
+      "description": "Portal configures web-portal SDK integration for browser builds.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "description": "Provider selects the web portal SDK: \"auto\" (detect from the page host), \"none\" (disabled), \"poki\", or \"crazygames\". Empty defaults to \"auto\" when portal is present.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "none",
+            "poki",
+            "crazygames"
+          ]
+        },
+        "scriptURL": {
+          "description": "ScriptURL optionally overrides the portal SDK script URL loaded on web builds (such as a local SDK stub); empty uses the provider's official CDN script.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "Preset": {
       "description": "Preset is the export preset of one platform.",
       "type": "object",
@@ -2183,6 +2355,43 @@
       },
       "additionalProperties": false
     },
+    "Trigger": {
+      "description": "Trigger configures fixed-step hold, tap, doubleTap, chord or repeat evaluation on a Binding.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind is \"hold\", \"tap\", \"doubleTap\", \"chord\" or \"repeat\".",
+          "type": "string",
+          "enum": [
+            "hold",
+            "tap",
+            "doubleTap",
+            "chord",
+            "repeat"
+          ]
+        },
+        "time": {
+          "description": "Time is the hold duration, maximum tap duration, or optional repeat initial delay in milliseconds; refused by \"chord\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "interval": {
+          "description": "Interval is the double-tap window or repeat interval in milliseconds; required and positive for \"repeat\", refused by \"hold\", \"tap\" and \"chord\".",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "with": {
+          "description": "With names the declared action required by a \"chord\" trigger; refused by other trigger kinds.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
     "Vec2": {
       "description": "Vec2 is a two-dimensional vector in game.yaml, such as 2D gravity.",
       "type": "object",
@@ -2225,6 +2434,105 @@
           "maximum": 3.4028234663852886e+38
         }
       },
+      "additionalProperties": false
+    },
+    "Vector": {
+      "description": "Vector is a named 2D action read by input.Actions.Vector, driven by two axes (X and Y), four directional actions (Left, Right, Up, Down), and/or a gamepad stick (\"left\" or \"right\").",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the vector action.",
+          "type": "string"
+        },
+        "x": {
+          "description": "X names a declared axis or action contributing to the horizontal component.",
+          "type": "string"
+        },
+        "y": {
+          "description": "Y names a declared axis or action contributing to the vertical component.",
+          "type": "string"
+        },
+        "left": {
+          "description": "Left names a declared action driving X toward -1.",
+          "type": "string"
+        },
+        "right": {
+          "description": "Right names a declared action driving X toward +1.",
+          "type": "string"
+        },
+        "up": {
+          "description": "Up names a declared action driving Y toward -1.",
+          "type": "string"
+        },
+        "down": {
+          "description": "Down names a declared action driving Y toward +1.",
+          "type": "string"
+        },
+        "stick": {
+          "description": "Stick names a gamepad stick (\"left\" or \"right\") driving X and Y.",
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ]
+        },
+        "deadZone": {
+          "description": "DeadZone is the stick dead zone strictly less than 1 when Stick is set; 0 uses input.DefaultGamepadDeadZone and a negative value turns it off. Refused without Stick.",
+          "type": "number",
+          "exclusiveMaximum": 1
+        },
+        "axial": {
+          "description": "Axial applies DeadZone per axis instead of radially when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "description": "Sensitivity multiplies stick readings when Stick is set; 0 uses 1. Refused without Stick.",
+          "type": "number",
+          "minimum": 0
+        },
+        "invertX": {
+          "description": "InvertX negates the stick's horizontal axis when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "invertY": {
+          "description": "InvertY negates the stick's vertical axis when Stick is set. Refused without Stick.",
+          "type": "boolean"
+        },
+        "normalize": {
+          "description": "Normalize scales vectors longer than 1 back to length 1; omitted defaults to true.",
+          "type": "boolean"
+        },
+        "modifiers": {
+          "description": "Modifiers transform the vector value in order (negate, swizzle, scale).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "VisibilityLayer": {
+      "description": "VisibilityLayer assigns a human-readable visibility layer name (such as \"p1\", \"p2\", or \"minimap\") to a bit index in [0, 31], referenced by scene objects and layers and matched against viewport cull masks.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the visibility layer.",
+          "type": "string"
+        },
+        "bit": {
+          "description": "Bit is the visibility bit index in [0, 31], matching 1 << Bit.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 31
+        }
+      },
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     },
     "Window": {

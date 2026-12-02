@@ -240,3 +240,231 @@ tracks:
 		t.Fatalf("PlanMove did not rewrite screens/reward.screen.yaml; writes=%+v", plan.Writes)
 	}
 }
+
+func TestScanMoveScreenFragmentAndRenameOverrideTextKey(t *testing.T) {
+	const bigButtonYAML = `# Reusable button fragment
+version: 1
+name: big_button
+designWidth: 200
+designHeight: 48
+nodes:
+  - id: frame
+    type: image
+    anchor: fill
+    width: 180
+    height: 44
+    sprite: art/ui/btn.png
+  - id: label
+    type: label
+    anchor: center
+    textKey: ui.ok
+`
+	const menuYAML = `# Main menu screen
+version: 2
+name: menu
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: play
+    screen: screens/parts/big_button.screen.yaml
+    anchor: bottom_center
+    offset:
+      "y": 24
+    overrides:
+      label: {textKey: menu.play} # Keep inline comment
+      frame:
+        width: 220
+        sprite: art/ui/btn_gold.png
+`
+	const enYAML = `version: 1
+locale: en
+strings:
+  ui.ok: OK
+  menu.play: Play
+`
+	dir := t.TempDir()
+	files := map[string]string{
+		"game.yaml":                            "version: 1\nname: Test\nid: dev.nsgo.test\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\n",
+		"screens/parts/big_button.screen.yaml": bigButtonYAML,
+		"screens/menu.screen.yaml":             menuYAML,
+		"art/ui/btn.png":                       "png",
+		"art/ui/btn_gold.png":                  "png",
+		"locales/en.yaml":                      enYAML,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proj, err := refs.Scan(os.DirFS(dir))
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(proj.Problems) != 0 {
+		t.Fatalf("Problems: %v", proj.Problems)
+	}
+
+	var foundScreenRef, foundOverrideSpriteRef bool
+	for _, r := range proj.Refs {
+		if r.File == "screens/menu.screen.yaml" && r.Field == refs.FieldScreen && r.Target == "screens/parts/big_button.screen.yaml" {
+			foundScreenRef = true
+		}
+		if r.File == "screens/menu.screen.yaml" && r.Field == refs.FieldScreenSprite && r.Target == "art/ui/btn_gold.png" {
+			foundOverrideSpriteRef = true
+		}
+	}
+	if !foundScreenRef {
+		t.Fatalf("missing FieldScreen ref in %+v", proj.Refs)
+	}
+	if !foundOverrideSpriteRef {
+		t.Fatalf("missing override FieldScreenSprite ref in %+v", proj.Refs)
+	}
+
+	usages := proj.TextKeyUsages("menu.play")
+	if len(usages) != 2 {
+		t.Fatalf("TextKeyUsages(menu.play) = %+v, want 2 (en + menu override)", usages)
+	}
+	var foundOverrideNodeID bool
+	for _, u := range usages {
+		if u.File == "screens/menu.screen.yaml" && u.NodeID == "play/label" {
+			foundOverrideNodeID = true
+		}
+	}
+	if !foundOverrideNodeID {
+		t.Fatalf("expected override textKey NodeID play/label in %+v", usages)
+	}
+
+	// Move fragment file and verify screens/menu.screen.yaml is rewritten in place preserving comments.
+	movePlan, err := refs.PlanMove(os.DirFS(dir), "screens/parts/big_button.screen.yaml", "screens/components/primary_button.screen.yaml")
+	if err != nil {
+		t.Fatalf("PlanMove fragment: %v", err)
+	}
+	if err := movePlan.Apply(dir); err != nil {
+		t.Fatalf("Apply fragment move: %v", err)
+	}
+	gotMenu, err := os.ReadFile(filepath.Join(dir, "screens", "menu.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(gotMenu), "# Main menu screen\n") || !strings.Contains(string(gotMenu), "screen: screens/components/primary_button.screen.yaml\n") {
+		t.Fatalf("unexpected rewritten menu.screen.yaml after move:\n%s", gotMenu)
+	}
+
+	// Move overridden sprite and verify override sprite path is rewritten in place.
+	moveSpritePlan, err := refs.PlanMove(os.DirFS(dir), "art/ui/btn_gold.png", "art/ui/buttons/gold.png")
+	if err != nil {
+		t.Fatalf("PlanMove override sprite: %v", err)
+	}
+	if err := moveSpritePlan.Apply(dir); err != nil {
+		t.Fatalf("Apply override sprite move: %v", err)
+	}
+	gotMenu, err = os.ReadFile(filepath.Join(dir, "screens", "menu.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotMenu), "sprite: art/ui/buttons/gold.png\n") {
+		t.Fatalf("override sprite not updated:\n%s", gotMenu)
+	}
+
+	// Rename overridden text key and verify both menu.screen.yaml and locales/en.yaml update in place.
+	renamePlan, err := refs.PlanRenameTextKey(os.DirFS(dir), "menu.play", "menu.start")
+	if err != nil {
+		t.Fatalf("PlanRenameTextKey: %v", err)
+	}
+	if len(renamePlan.UpdatedTextKeys) != 2 {
+		t.Fatalf("UpdatedTextKeys = %d, want 2", len(renamePlan.UpdatedTextKeys))
+	}
+	if err := renamePlan.Apply(dir); err != nil {
+		t.Fatalf("Apply text key rename: %v", err)
+	}
+	gotMenu, err = os.ReadFile(filepath.Join(dir, "screens", "menu.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotMenu), "label: {textKey: menu.start} # Keep inline comment\n") {
+		t.Fatalf("override textKey not renamed cleanly:\n%s", gotMenu)
+	}
+	gotEn, err := os.ReadFile(filepath.Join(dir, "locales", "en.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotEn), "menu.start: Play\n") {
+		t.Fatalf("locales/en.yaml not updated:\n%s", gotEn)
+	}
+}
+
+func TestScreenListItemFragmentRefsAndMove(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"game.yaml": "version: 1\nname: ListDemo\nid: dev.nsgo.listdemo\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 480\n",
+		"screens/parts/mail_item.screen.yaml": `version: 1
+name: mail_item
+designWidth: 380
+designHeight: 64
+nodes:
+  - id: subject
+    type: label
+    textKey: mail.subject
+`,
+		"screens/mailbox.screen.yaml": `# Mailbox screen
+version: 2
+name: mailbox
+designWidth: 640
+designHeight: 480
+nodes:
+  - id: mail
+    type: list
+    direction: vertical
+    item: screens/parts/mail_item.screen.yaml
+    itemHeight: 64
+    width: 380
+    height: 400
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proj, err := refs.Scan(os.DirFS(dir))
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(proj.Problems) != 0 {
+		t.Fatalf("Problems: %v", proj.Problems)
+	}
+	var foundItemRef bool
+	for _, r := range proj.Refs {
+		if r.File == "screens/mailbox.screen.yaml" && r.Field == refs.FieldScreen && r.Target == "screens/parts/mail_item.screen.yaml" {
+			foundItemRef = true
+		}
+	}
+	if !foundItemRef {
+		t.Fatalf("missing list item FieldScreen ref in %+v", proj.Refs)
+	}
+
+	movePlan, err := refs.PlanMove(os.DirFS(dir), "screens/parts/mail_item.screen.yaml", "screens/rows/inbox_row.screen.yaml")
+	if err != nil {
+		t.Fatalf("PlanMove list item: %v", err)
+	}
+	if err := movePlan.Apply(dir); err != nil {
+		t.Fatalf("Apply list item move: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "screens", "mailbox.screen.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), "# Mailbox screen\n") || !strings.Contains(string(got), "item: screens/rows/inbox_row.screen.yaml\n") {
+		t.Fatalf("unexpected rewritten mailbox.screen.yaml:\n%s", got)
+	}
+}

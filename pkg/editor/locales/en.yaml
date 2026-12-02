@@ -105,6 +105,8 @@ strings:
   agent.treeNew: NEW
   agent.treeRemoved: DEL
   agent.workingHere: agent working here
+  agentDraft.fallbackFailed: Agent request failed; using rule-based fallback instead.
+  agentDraft.fallbackMalformed: Agent's answer was malformed; using rule-based fallback instead.
   agentPanel.emptyHint: Press {askKey} in the viewport to ask about the selection in place, or type a request below.
   agentPanel.emptyTitle: Ask the agent
   agentPanel.inputLabel: Ask the agent
@@ -1109,6 +1111,7 @@ strings:
   changes.copyPRTitle: Copy as PR description
   changes.descriptionLabel: Description
   changes.draftedFromFiles: Drafted from {count} changed files
+  changes.draftedFromFilesRule: Drafted from files
   changes.includeFileLabel: Include {file} in the commit
   changes.includedFilesMany: '{included} of {total} files included'
   changes.includedFilesOne: '{included} of 1 file included'
@@ -1335,8 +1338,14 @@ strings:
   cmd.navMeshPanel.label: 3D NavMesh Bake Panel
   cmd.newAgentThread.desc: Start a new empty agent thread for the open scene
   cmd.newAgentThread.label: New Agent Thread
+  cmd.newGridMap.desc: Create a new 3D GridMap (*.gridmap.yaml) and open it for 3D painting
+  cmd.newGridMap.label: New GridMap…
   cmd.newProject.desc: Open the Start Screen to create a new project from a template
   cmd.newProject.label: New Project...
+  cmd.newRig.desc: Create a new 2D skeletal rig (*.skel.yaml) and open it in the Rig Editor
+  cmd.newRig.label: New Rig…
+  cmd.newTileset.desc: Create a new YAML tileset (*.tileset.yaml) and open it in the Tileset Editor
+  cmd.newTileset.label: New Tileset…
   cmd.nextTab.desc: Switch to the next open scene tab
   cmd.nextTab.label: Next Scene Tab
   cmd.occludersOverlay.desc: Toggle occluder volume wireframes in the 3D viewport
@@ -1769,6 +1778,8 @@ strings:
   datatable.clearFilterLabel: Clear row filter
   datatable.closeTable: Close Data Table
   datatable.colRow: ROW
+  datatable.copyTSV: Copy TSV
+  datatable.copyTSVTooltip: Copy the selected cell, range, or table as tab-separated text
   datatable.deleteRow: Delete row {row}
   datatable.dismissError: Dismiss error
   datatable.dismissErrorLabel: Dismiss data table error
@@ -1785,6 +1796,16 @@ strings:
   datatable.missingTextKey: (missing)
   datatable.moveRowDown: Move row {row} down
   datatable.moveRowUp: Move row {row} up
+  datatable.pasteApply: Apply Paste
+  datatable.pasteCancel: Cancel
+  datatable.pastePreviewAdded: Paste {rows}×{cols} at row {row} ({col}) · +{added} new row(s)
+  datatable.pastePreviewCol: col {col}
+  datatable.pastePreviewInvalid: '{count} invalid cell(s) — fix before applying'
+  datatable.pastePreviewNewRow: new
+  datatable.pastePreviewRow: row {row}
+  datatable.pastePreviewSummary: Paste {rows}×{cols} at row {row} ({col})
+  datatable.pasteTSV: Paste TSV
+  datatable.pasteTSVTooltip: Preview and paste tab-separated spreadsheet cells at the selected cell
   datatable.pickRefPlaceholder: Select {table}…
   datatable.pickTextKeyLabel: Complete {col} text key
   datatable.pickTextKeyPlaceholder: Keys…
@@ -2027,6 +2048,9 @@ strings:
   exportPanel.toastExporting: Exporting {project}
   exportPanel.toastExportingFor: Exporting {project} for {targets}
   exportPanel.toastFailed: 'Couldn''t export {project}: {error}'
+  fieldDrawer.colorPicker: '{field} color picker'
+  fieldDrawer.colorPlaceholder: '#rrggbb'
+  fieldDrawer.invalidColor: Invalid color {value}
   files.editMaterial: Edit Material
   files.editMaterialLabel: Open the selected material file in the Material Editor
   files.findRefs: Find Refs
@@ -2052,6 +2076,8 @@ strings:
   filesExtra.editTilesetLabel: Open the selected tileset file in the Tileset Editor
   filesExtra.openEmitter: Open Emitter
   filesExtra.openEmitterLabel: Open the selected YAML file in the Particle Emitter editor
+  filesExtra.openGridMap: Open GridMap
+  filesExtra.openGridMapLabel: Open the selected .gridmap.yaml file in the 3D GridMap editor
   filesExtra.openRig: Open Rig
   filesExtra.openRigLabel: Open the selected .skel.yaml file in the 2D Skeletal Rig editor
   filesExtra.terrain: Terrain
@@ -2159,9 +2185,11 @@ strings:
   gridmap.gridLabel: GridMap items of {library}
   gridmap.noMeshLibrary: GridMap has no mesh library
   gridmap.orientLabel: 'Orient: {orient}/24'
+  gridmap.placeInScene: Place in Scene
   gridmap.rotXLabel: Rotate item around X (X)
   gridmap.rotYLabel: Rotate item around Y (Y)
   gridmap.rotZLabel: Rotate item around Z (Z)
+  gridmap.save: Save
   gridmap.title: GridMap
   history.back: Back
   history.checkpoint: Checkpoint
@@ -2215,11 +2243,18 @@ strings:
   hudLayout.emptyTitle: No HUD or menu screens yet
   hudLayout.errorTitle: Could not open {file}
   hudLayout.fill: Fill
+  hudLayout.fragmentHeading: FRAGMENT
+  hudLayout.fragmentNoOverrides: No overrides yet. Select any child node below to customize it for this instance.
+  hudLayout.fragmentOpen: Open fragment
+  hudLayout.fragmentType: Fragment · {file}
   hudLayout.gameCheckHeading: GAME CHECK · {screen}
   hudLayout.headerLabel: HUD layout header
+  hudLayout.height: Height
   hudLayout.increaseSpacing: Increase spacing
   hudLayout.inspectorEmptyHint: Select or open a screen file to inspect anchors, localized text width, and GAME CHECK diagnostics.
   hudLayout.inspectorRegionLabel: HUD node inspector
+  hudLayout.instancedBanner: Instanced from {file}. Structure is read-only here; edit per-use overrides below.
+  hudLayout.instancedTag: instanced (read-only)
   hudLayout.keepInSafeArea: Keep inside the safe area
   hudLayout.language: Language
   hudLayout.languageItemLabel: Language {language}
@@ -2240,6 +2275,18 @@ strings:
   hudLayout.overlay.focusOrder: Focus order
   hudLayout.overlay.safeAreas: Safe areas
   hudLayout.overlay.touchAreas: Touch areas
+  hudLayout.override.background: Background
+  hudLayout.override.decreaseHeight: Decrease height override
+  hudLayout.override.decreaseWidth: Decrease width override
+  hudLayout.override.increaseHeight: Increase height override
+  hudLayout.override.increaseWidth: Increase width override
+  hudLayout.override.reset: Reset
+  hudLayout.override.resetLabel: Reset overrides for {id}
+  hudLayout.override.sprite: Sprite
+  hudLayout.override.spriteFrame: Frame
+  hudLayout.override.textColor: Text color
+  hudLayout.override.textKey: Text key
+  hudLayout.overridesHeading: OVERRIDES
   hudLayout.play: Play
   hudLayout.railFooterHint: 'By hand: order inside a container, spacing, and dragging touch controls. The agent builds the rest.'
   hudLayout.screenError: error
@@ -2281,6 +2328,8 @@ strings:
   inputMap.addAxisLabel: Add Axis
   inputMap.addBinding: Add Binding
   inputMap.addBindingLabel: Add input binding
+  inputMap.addContext: Add Context
+  inputMap.addContextLabel: Add Mapping Context
   inputMap.addGamepadLabel: Add Gamepad Axis
   inputMap.addMotionLabel: Add Motion Axis
   inputMap.axial: Axial
@@ -2298,15 +2347,23 @@ strings:
   inputMap.cancelKeyCaptureLabel: Cancel key capture
   inputMap.close: Close
   inputMap.closeLabel: Close Input map
+  inputMap.contextActionCount: '{count} action(s)'
+  inputMap.contextEnabled: Enabled
+  inputMap.contextEnabledLabel: Enable Context {context}
+  inputMap.contextPriority: Priority
+  inputMap.contextPriorityLabel: Context {context} Priority
+  inputMap.contextsHeading: MAPPING CONTEXTS
   inputMap.deadZone: DeadZone
   inputMap.deleteActionLabel: Delete Action {action}
   inputMap.deleteAxisLabel: Delete Axis {axis}
+  inputMap.deleteContextLabel: Delete Context {context}
   inputMap.deleteGamepadLabel: Delete Gamepad Axis {axis}
   inputMap.deleteMotionLabel: Delete Motion Axis {axis}
   inputMap.editTriggersLabel: Edit triggers for {action}
   inputMap.emptyActions: No actions yet. Add an action to bind keys, gamepad or regions.
   inputMap.emptyAxes: No action axes.
   inputMap.emptyBindings: No bindings yet. Press "Press a key" or add a binding.
+  inputMap.emptyContexts: No mapping contexts yet. Add a context to layer prioritized bindings.
   inputMap.emptyGamepadAxes: No gamepad stick axes.
   inputMap.emptyMotion: No motion axes.
   inputMap.gamepadFieldLabel: Gamepad Axis {index} {field}
@@ -2333,6 +2390,8 @@ strings:
   inputMap.newAxisNamePlaceholder: Axis
   inputMap.newAxisNegLabel: New Axis Negative Action
   inputMap.newAxisPosLabel: New Axis Positive Action
+  inputMap.newContextNameLabel: New Context Name
+  inputMap.newContextNamePlaceholder: Context name
   inputMap.newGamepadNameLabel: New Gamepad Axis Name
   inputMap.newGamepadNamePlaceholder: Stick
   inputMap.newGamepadStickLabel: New Gamepad Stick Axis
@@ -2369,11 +2428,13 @@ strings:
   inputMap.statusCapturePrompt: Press a key to bind to "{action}"...
   inputMap.tab.actions: Actions
   inputMap.tab.axes: Axes
+  inputMap.tab.contexts: Contexts
   inputMap.triggerMouseButton: mouse {button}
   inputMap.triggerMouseRegion: mouse region
   inputMap.triggerTouchRegion: touch region
   inputMap.triggersHelp: Keyboard · gamepad · touch
   inspector.addComponent: Add component
+  inspector.addGroup: Add group
   inspector.addProperty: Add property
   inspector.alpha: Alpha
   inspector.askAddComponent: Ask to add a component…
@@ -2419,6 +2480,7 @@ strings:
   inspector.group.audioVisual: AUDIO AND VISUAL
   inspector.group.gameplay: GAMEPLAY
   inspector.group.physics: PHYSICS
+  inspector.groups: Groups
   inspector.height: Height
   inspector.inReviewCount: '{count} in review'
   inspector.incoming: Incoming ({count})
@@ -2436,11 +2498,14 @@ strings:
   inspector.multiNoteShared: 'Shared by these {count} objects: {sections}. Editing a Mixed field sets it on all of them.'
   inspector.name: Name
   inspector.navRegionResetPolygon: Reset to Default Polygon
+  inspector.newGroup: New group
+  inspector.newGroupName: New group name
   inspector.newMaterial: New Material
   inspector.newProperty: New property
   inspector.newPropertyKey: New property key
   inspector.newPropertyKind: New property kind
   inspector.noConnections: No connections
+  inspector.noGroups: No groups
   inspector.none: None
   inspector.objectName: Object Name
   inspector.once: once
@@ -2455,6 +2520,7 @@ strings:
   inspector.remoteTitle: Remote Inspector
   inspector.removeComponent: Remove component {name}
   inspector.removeConnection: Remove connection
+  inspector.removeGroup: Remove group {name}
   inspector.rotX: Rot X
   inspector.rotY: Rot Y
   inspector.rotZ: Rot Z
@@ -2472,6 +2538,7 @@ strings:
   inspector.section.collider: COLLIDER
   inspector.section.components: COMPONENTS
   inspector.section.connections: CONNECTIONS
+  inspector.section.groups: GROUPS
   inspector.section.material: MATERIAL
   inspector.section.model: MODEL
   inspector.section.properties: PROPERTIES
@@ -2481,6 +2548,9 @@ strings:
   inspector.section.transform3d: TRANSFORM 3D
   inspector.selectAssetFirst: Select a frame in the asset browser first
   inspector.selectedCount: '{count} selected'
+  inspector.smartObjectAddSlot: Add Slot
+  inspector.smartObjectSlotsCount: '{count} slots: {list}'
+  inspector.smartObjectSlotsEmpty: No slots
   inspector.sprite: Sprite
   inspector.title: Inspector
   inspector.useAsset: Use {key}
@@ -2527,6 +2597,7 @@ strings:
   inspectorExtra.cmdDeleteProperty: Delete property {key}
   inspectorExtra.cmdRevertLayerField: Revert {field} on layer {layer}
   inspectorExtra.cmdSetComponentField: Set {component}.{field}
+  inspectorExtra.cmdSetGroups: Set groups on {id}
   inspectorExtra.cmdSetProperty: Set property {key}
   inspectorExtra.convertToPolygon: Convert to Polygon
   inspectorExtra.doubleSidedOccluder: Double-Sided Occluder
@@ -2568,6 +2639,7 @@ strings:
   inspectorExtra.section.repeat: REPEAT
   inspectorExtra.statusDeletedProperty: Deleted property {key}
   inspectorExtra.statusUpdated: Updated {name}
+  inspectorExtra.statusUpdatedGroups: Updated groups on {id}
   inspectorExtra.stringListPlaceholder: layer1, layer2
   inspectorExtra.tooltipDefault: ', default {value}'
   inspectorExtra.tooltipRange: ' in [{min}, {max}]'
@@ -2789,7 +2861,11 @@ strings:
   menu.navMeshOverlay: Show 3D NavMesh
   menu.navMeshPanel: 3D NavMesh Bake...
   menu.navTestPath: Test Nav Path
+  menu.new: New
+  menu.newGridMap: New GridMap…
   menu.newProject: New Project...
+  menu.newRig: New Rig…
+  menu.newTileset: New Tileset…
   menu.occludersOverlay: Show 3D Occluders
   menu.openBaseScene: Open Base Scene
   menu.openInstancedScene: Open Instanced Scene
@@ -2860,6 +2936,7 @@ strings:
   mergeConflict.chip.agent: Agent
   mergeConflict.chip.custom: Custom
   mergeConflict.chip.mine: Mine
+  mergeConflict.chip.rule: Rule
   mergeConflict.chip.unresolved: Unresolved
   mergeConflict.conflictRowLabel: 'Conflict {name} ({status}): {summary}'
   mergeConflict.customTag: custom
@@ -2879,6 +2956,8 @@ strings:
   mergeConflict.sectionResult: RESULT
   mergeConflict.sidePreviewLabel: '{title} scene preview'
   mergeConflict.takeAllAgent: Take the agent's suggestion for all {count}
+  mergeConflict.takeAllMixed: Take all {count} suggestions
+  mergeConflict.takeAllRule: Take the rule's suggestion for all {count}
   mergeConflict.unresolvedLegend: unresolved, both positions shown
   mergeConflict.verifyFailed: Merge verification failed
   mergeDriver.bannerMessage: Scene merge driver is not configured in this Git clone — Git will merge .scene.yaml files line by line.
@@ -2927,6 +3006,37 @@ strings:
   navmesh3d.summary: '{agent}: {polygons} polygons, {vertices} vertices'
   navmesh3d.summaryWithPath: '{agent}: {polygons} polygons, {vertices} vertices ({path})'
   navmesh3d.title: 3D NavMesh
+  newAsset.atlasLabel: Atlas
+  newAsset.atlasPlaceholder: Choose or enter an atlas name
+  newAsset.cellSizeLabel: Cell Size (m)
+  newAsset.cellX: Cell Width (X)
+  newAsset.cellY: Cell Height (Y)
+  newAsset.cellZ: Cell Depth (Z)
+  newAsset.columnsLabel: Columns (0 = auto)
+  newAsset.columnsShort: Cols
+  newAsset.descGridMap: Create a canonical *.gridmap.yaml file inside this project and open it in the 3D GridMap editor.
+  newAsset.descRig: Create a canonical *.skel.yaml skeletal rig inside this project and open it in the Rig Editor.
+  newAsset.descTileset: Create a canonical *.tileset.yaml tileset inside this project and open it in the Tileset Editor.
+  newAsset.gridCountsLabel: Grid (0 = auto from image)
+  newAsset.imageLabel: Image
+  newAsset.imagePlaceholder: tiles/ground.png
+  newAsset.meshLibraryLabel: Mesh Library
+  newAsset.meshLibraryPlaceholder: models/kit.glb (optional)
+  newAsset.nameLabel: Name
+  newAsset.nameOptional: Optional display name
+  newAsset.noneOption: None (empty library)
+  newAsset.pathLabel: Project Path
+  newAsset.placeInScene: Place in scene
+  newAsset.savedGridMapPrompt: Saved {file}. Place it in the open scene?
+  newAsset.savedRigPrompt: Saved {file}. Place it in the open scene?
+  newAsset.sourceAtlas: Sprite Atlas
+  newAsset.sourceImage: Grid Image
+  newAsset.tileCountLabel: Tile Count (0 = auto)
+  newAsset.tileCountShort: Count
+  newAsset.tilesetSourceLabel: Source
+  newAsset.titleGridMap: New GridMap
+  newAsset.titleRig: New Skeletal Rig
+  newAsset.titleTileset: New YAML Tileset
   output.clear: Clear
   output.clearLabel: Clear all messages from the Output panel
   output.empty: No output
@@ -3003,6 +3113,11 @@ strings:
   palette.pluginToolDesc: Plugin tool ({plugin})
   palette.projectFile: Project file
   palette.searchLabel: Search commands, nodes, and files
+  parameters.boundChip: Bound to parameter {name}; editing updates its default
+  parameters.inheritedSection: BASE PARAMETERS
+  parameters.promote: Promote to parameter
+  parameters.reset: Reset {name} to default
+  parameters.section: PARAMETERS
   particles.addBurst: + Add Burst
   particles.addStop: + Stop
   particles.addSubEmitter: + Add Sub-Emitter
@@ -3400,6 +3515,30 @@ strings:
   profiler.errorPrefix: 'err: {error}'
   profiler.exportTrace: Export Trace
   profiler.exportTraceLabel: Export recorded frames as Chrome/Perfetto trace JSON
+  profiler.frame.capture: Capture Frame
+  profiler.frame.captureLabel: Capture one 3D frame pass by pass and draw by draw
+  profiler.frame.col.format: FORMAT
+  profiler.frame.col.owner: OWNER
+  profiler.frame.col.resource: RESOURCE
+  profiler.frame.col.size: SIZE
+  profiler.frame.empty: Press Capture Frame to inspect passes, draws, target previews and GPU resources
+  profiler.frame.noTargetImage: No pass target preview captured
+  profiler.frame.passMeta: '{draws} draws · {tris}△'
+  profiler.frame.passesTitle: PASSES & DRAWS · {passes}p / {draws}d
+  profiler.frame.regionLabel: 3D frame debugger
+  profiler.frame.resourcesSummary: Tex {tex} · Buf {buf}
+  profiler.frame.resourcesTitle: GPU RESOURCES · {count}
+  profiler.frame.scrubAll: All {total} draws
+  profiler.frame.scrubAllBtn: All
+  profiler.frame.scrubAllLabel: Draw the full captured frame
+  profiler.frame.scrubCount: Draw {current} / {total}
+  profiler.frame.scrubNextLabel: Step forward one draw call
+  profiler.frame.scrubPrevLabel: Step back one draw call
+  profiler.frame.selectDrawHint: Select a draw to inspect its shader, pipeline, blend and depth state
+  profiler.frame.selectDrawLabel: 'Draw up to #{index} {object}'
+  profiler.frame.selectPassLabel: Inspect pass {pass}
+  profiler.frame.targetImageLabel: Render target preview for pass {pass}
+  profiler.frame.targetTitle: PASS TARGET
   profiler.gpu.boundCPU: CPU bound
   profiler.gpu.boundGPU: GPU bound
   profiler.gpu.disconnected: Connect a running game or press Play to inspect GPU passes
@@ -3436,6 +3575,7 @@ strings:
   profiler.metric.allocsGC: Allocs & GC
   profiler.metric.fps: FPS
   profiler.metric.frame: Frame
+  profiler.metric.frameDebug: Frame Debug
   profiler.metric.gpu: GPU
   profiler.metric.memory: Memory
   profiler.metric.monitors: Monitors
@@ -4768,6 +4908,8 @@ strings:
   tilemapSetup.axisH: H
   tilemapSetup.axisW: W
   tilemapSetup.chooseAtlas: Choose atlas
+  tilemapSetup.chooseTilesetFile: Choose tileset file
+  tilemapSetup.convertToTilesetFile: Use Tileset File
   tilemapSetup.edgeB: B
   tilemapSetup.edgeL: L
   tilemapSetup.edgeR: R
@@ -4777,6 +4919,8 @@ strings:
   tilemapSetup.gridWidth: Grid Width
   tilemapSetup.heading: TILEMAP
   tilemapSetup.leftRight: L / R
+  tilemapSetup.modeAtlas: Atlas
+  tilemapSetup.modeTilesetFile: Tileset File
   tilemapSetup.moveInline: Move Inline
   tilemapSetup.moveToTopLevel: Move to Top-Level
   tilemapSetup.noTilemap: No tilemap
@@ -4793,6 +4937,7 @@ strings:
   tilemapSetup.resizeLeftLabel: Resize Left Edge
   tilemapSetup.resizeRightLabel: Resize Right Edge
   tilemapSetup.resizeTopLabel: Resize Top Edge
+  tilemapSetup.source: Source
   tilemapSetup.summaryExternal: '{prefix} · {source}'
   tilemapSetup.summaryLayered: '{prefix} · layered {width}x{height} ({tileW}x{tileH})'
   tilemapSetup.summaryOffset: ' · offset ({x}, {y})'
@@ -4803,6 +4948,9 @@ strings:
   tilemapSetup.tilesPlaceholder: tiles
   tilemapSetup.tileset: Tileset
   tilemapSetup.tilesetAtlasLabel: Tileset Atlas
+  tilemapSetup.tilesetFile: Tileset File
+  tilemapSetup.tilesetFileLabel: YAML Tileset File
+  tilemapSetup.tilesetFilePlaceholder: tilesets/ground.tileset.yaml
   tilemapSetup.topBottom: T / B
   tilesetEditor.addTerrain: + Add
   tilesetEditor.animAddFrame: + Frame

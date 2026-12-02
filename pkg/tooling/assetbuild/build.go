@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
 	"github.com/nsgo-dev/game/pkg/loaderr"
@@ -40,6 +41,8 @@ const (
 	KindFont Kind = "font"
 	// KindModel packs a glTF model into one GLB file.
 	KindModel Kind = "model"
+	// KindDataTable filters canonical YAML data tables to the columns read by a target side.
+	KindDataTable Kind = "datatable"
 	// KindManifest generates the Go asset manifest.
 	KindManifest Kind = "manifest"
 	// KindRemote copies loose assets to content-hashed files and writes remote.yaml.
@@ -102,6 +105,8 @@ type Builder struct {
 	Check bool
 	// ResourcesDir, when non-empty (such as "resources"), redirects every asset target's output path and the manifest's input directory into that directory (replacing a leading "assets" directory prefix when present) and turns off //go:embed on the manifest so outputs ship as app resources loaded by "asset:" URI rather than embedded in the binary.
 	ResourcesDir string
+	// DataTables binds YAML file patterns to Go row types for Assets.DataTables targets. Required when Assets.DataTables is non-empty.
+	DataTables *datatable.Registry
 
 	// tools memoizes Audio's Tool for each format during a build.
 	tools map[audioconv.Format]string
@@ -161,6 +166,8 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 		prepare func() (prepared, error)
 		// pages names the pages a KindAtlas or KindFont step writes, whose folder may hold pages of an earlier build; nil for the other kinds.
 		pages *pageSet
+		// dataTableOut is the output folder of a KindDataTable step, whose stray YAML files are checked or removed.
+		dataTableOut string
 	}
 	var steps []step
 	for _, at := range a.Atlases {
@@ -178,6 +185,9 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 	}
 	for _, m := range a.Models {
 		steps = append(steps, step{id: "model " + m.Out, kind: KindModel, prepare: func() (prepared, error) { return b.model(m) }})
+	}
+	for _, dt := range a.DataTables {
+		steps = append(steps, step{id: "datatable " + dt.Out, kind: KindDataTable, prepare: func() (prepared, error) { return b.dataTables(dt) }, dataTableOut: dt.Out})
 	}
 
 	var runErr error
@@ -260,6 +270,26 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 		if s.pages != nil && t.Status != Stale {
 			// Pages of this atlas's or font's name that it does not write, such as ui-1.png left by a build that needed more pages and committed without the cache, would be listed by the manifest as current.
 			extra, err := b.extraPages(*s.pages, t.Outputs)
+			if err != nil {
+				runErr = fmt.Errorf("assetbuild: %s: %w", s.id, err)
+				break
+			}
+			if len(extra) > 0 && b.Check {
+				t.Status = Stale
+				t.Outputs = nil
+				if old != nil {
+					t.Outputs = old.paths()
+				}
+			}
+			if len(extra) > 0 && !b.Check {
+				if err := b.remove(extra, written); err != nil {
+					runErr = fmt.Errorf("assetbuild: %s: %w", s.id, err)
+					break
+				}
+			}
+		}
+		if s.dataTableOut != "" && t.Status != Stale {
+			extra, err := b.extraDataTables(s.dataTableOut, t.Outputs)
 			if err != nil {
 				runErr = fmt.Errorf("assetbuild: %s: %w", s.id, err)
 				break
@@ -459,7 +489,7 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 			return prepared{}, err
 		}
 		if im != nil {
-			if set := textureSettings(im); len(set) > 0 && b.readers[rel]&readByTexture == 0 {
+			if set := textureSettings(im); len(set) > 0 && b.readers[rel]&(readByTexture|readByModel) == 0 {
 				return prepared{}, fmt.Errorf("%s: %s %s for a texture target, and none reads %s; an atlas packs it into its pages, so only slice, nineSlice, pivot, collision and points apply", importsettings.Path(rel), strings.Join(set, ", "), are(len(set)), rel)
 			}
 			images[i] = im
@@ -535,20 +565,8 @@ func (b *Builder) texture(t project.TextureTarget) (prepared, error) {
 	var filter string
 	if im != nil {
 		if b.readers[path.Clean(t.In)]&readByAtlas == 0 {
-			if im.Slice != nil {
-				return prepared{}, fmt.Errorf("%s: slice cuts a sprite sheet into an atlas's frames, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if im.NineSlice != nil {
-				return prepared{}, fmt.Errorf("%s: nineSlice sets an atlas frame's nine-slice insets, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if im.Pivot != nil {
-				return prepared{}, fmt.Errorf("%s: pivot sets an atlas frame's pivot, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if im.Collision != nil {
-				return prepared{}, fmt.Errorf("%s: collision sets an atlas frame's collision shapes, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
-			}
-			if len(im.Points) > 0 || len(im.CellPoints) > 0 {
-				return prepared{}, fmt.Errorf("%s: points set an atlas frame's named points, and no atlas reads %s; a texture target encodes the whole image", importsettings.Path(t.In), t.In)
+			if err := rejectAtlasImageSettings(t.In, im, "a texture target encodes the whole image"); err != nil {
+				return prepared{}, err
 			}
 		}
 		if im.Format != "" {
@@ -771,6 +789,23 @@ func (b *Builder) inputs(a *project.Assets) map[string]reader {
 	}
 	for _, mo := range a.Models {
 		m[path.Clean(mo.In)] |= readByModel
+		texFmt := mo.TextureFormat
+		if texFmt == "" {
+			if settings, _, err := b.sidecar(mo.In); err == nil && settings != nil && settings.Model != nil {
+				texFmt = settings.Model.TextureFormat
+			}
+		}
+		if texFmt != "" {
+			if data, err := os.ReadFile(b.abs(mo.In)); err == nil {
+				if doc, _, err := decodeModel(data); err == nil {
+					for _, uri := range externalImageURIs(doc) {
+						if rel, err := resolveModelURI(mo.In, uri); err == nil {
+							m[path.Clean(rel)] |= readByModel
+						}
+					}
+				}
+			}
+		}
 	}
 	return m
 }
@@ -889,6 +924,26 @@ func (b *Builder) imageSettings(rel string) (*importsettings.Image, []byte, erro
 		return nil, nil, err
 	}
 	return f.Image, data, nil
+}
+
+// rejectAtlasImageSettings refuses atlas-only settings in im when no atlas reads rel.
+func rejectAtlasImageSettings(rel string, im *importsettings.Image, reason string) error {
+	if im.Slice != nil {
+		return fmt.Errorf("%s: slice cuts a sprite sheet into an atlas's frames, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if im.NineSlice != nil {
+		return fmt.Errorf("%s: nineSlice sets an atlas frame's nine-slice insets, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if im.Pivot != nil {
+		return fmt.Errorf("%s: pivot sets an atlas frame's pivot, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if im.Collision != nil {
+		return fmt.Errorf("%s: collision sets an atlas frame's collision shapes, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	if len(im.Points) > 0 || len(im.CellPoints) > 0 {
+		return fmt.Errorf("%s: points set an atlas frame's named points, and no atlas reads %s; %s", importsettings.Path(rel), rel, reason)
+	}
+	return nil
 }
 
 // textureSettings returns the keys of the settings im sets that only a texture target reads.
@@ -1178,12 +1233,13 @@ func redirectAssets(a *project.Assets, dir string) (*project.Assets, error) {
 		return nil, fmt.Errorf("assetbuild: resources dir %q must be a relative directory inside the project", dir)
 	}
 	out := &project.Assets{
-		Cache:    a.Cache,
-		Atlases:  slices.Clone(a.Atlases),
-		Textures: slices.Clone(a.Textures),
-		Audio:    slices.Clone(a.Audio),
-		Fonts:    slices.Clone(a.Fonts),
-		Models:   slices.Clone(a.Models),
+		Cache:      a.Cache,
+		Atlases:    slices.Clone(a.Atlases),
+		Textures:   slices.Clone(a.Textures),
+		Audio:      slices.Clone(a.Audio),
+		Fonts:      slices.Clone(a.Fonts),
+		Models:     slices.Clone(a.Models),
+		DataTables: slices.Clone(a.DataTables),
 	}
 	for i := range out.Atlases {
 		out.Atlases[i].Out = redirectOutputPath(out.Atlases[i].Out, dir)
@@ -1199,6 +1255,9 @@ func redirectAssets(a *project.Assets, dir string) (*project.Assets, error) {
 	}
 	for i := range out.Models {
 		out.Models[i].Out = redirectOutputPath(out.Models[i].Out, dir)
+	}
+	for i := range out.DataTables {
+		out.DataTables[i].Out = redirectOutputPath(out.DataTables[i].Out, dir)
 	}
 	if a.Manifest != nil {
 		m := *a.Manifest

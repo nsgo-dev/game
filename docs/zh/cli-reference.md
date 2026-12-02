@@ -292,6 +292,7 @@ go tool game new [flags] <dir>
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-ci string` | `github` | continuous integration workflow to write: github (writes .github/workflows/ci.yml) or none |
 | `-from string` |  | copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out |
 | `-json` |  | with -list, print the template manifests as a JSON array instead |
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |
@@ -335,10 +336,10 @@ go tool game dev [flags] [dir] [nsgo dev flags]
 
 ## game check
 
-Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to.
+Check the scenes, Tiled and LDtk maps and sprite atlases under a directory, and the files they refer to, or check recorded frames and replays for photosensitive flashes and stripe patterns.
 
 ```sh
-go tool game check [flags] [dir]
+go tool game check [flags] [dir] | flashes [flags] <recording>
 ```
 
 | 参数 | 默认值 | 说明 |
@@ -372,7 +373,7 @@ go tool game doctor [flags] [dir]
 
 ## game assets
 
-Pack atlases, encode textures, convert audio, bake fonts, pack models and generate the manifest from game.yaml, rebuilding only what changed.
+Pack atlases, encode textures, convert audio, bake fonts, pack models, filter data tables and generate the manifest from game.yaml, rebuilding only what changed.
 
 ```sh
 go tool game assets [flags]
@@ -384,6 +385,19 @@ go tool game assets [flags]
 | `-force` |  | rebuild every target, even those the cache says are up to date |
 | `-in string` | `game.yaml` | project file whose assets section declares the targets |
 | `-resources` |  | write asset outputs into resources/ and emit "asset:" URIs in the manifest instead of //go:embed |
+
+## game datatable
+
+Import a CSV or XLSX spreadsheet into a canonical version 1 YAML data table.
+
+```sh
+go tool game datatable [flags] import [flags] <input> <output.yaml>
+```
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-header-rows string` | `name` | comma-separated header row kinds in order (name is required; comment, type, and side are optional) |
+| `-sheet string` |  | worksheet name to read from an .xlsx workbook (defaults to the first sheet) |
 
 ## game generate
 
@@ -489,16 +503,26 @@ go tool game navmesh [flags] <scene.yaml>
 
 ## game bake
 
-Bake a scene CSG subtree into a .glb model and replace the CSG subtree with a model object.
+Bake a scene's CSG subtree into a .glb model or bake scene lightmaps and light probes.
 
 ```sh
-go tool game bake [flags] csg <scene.yaml> <object>
+go tool game bake [flags] <csg|lightmaps> <scene.yaml> [object]
 ```
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
+| `-bounces int` | `2` | indirect light bounces (lightmaps) |
+| `-denoise string` | `atrous` | post-bake denoise filter: atrous, bilateral, or none (lightmaps) |
+| `-directional` |  | bake companion L1 SH directional lightmap atlases (lightmaps) |
+| `-format string` | `rgbm` | lightmap atlas format: rgbm or hdr (lightmaps) |
 | `-in string` |  | project directory from which the scene's paths start (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
-| `-out file` |  | output .glb file to write (defaults to \<object>.glb beside the scene) |
+| `-no-probes` |  | skip baking a LightProbeGrid for dynamic objects (lightmaps) |
+| `-out file` |  | output .glb file for csg or output .lightmaps.yaml sidecar \`file\` for lightmaps (defaults beside the scene) |
+| `-padding int` | `2` | chart gutter padding in texels (lightmaps) |
+| `-res int` | `512` | lightmap atlas resolution in texels (lightmaps) |
+| `-samples int` | `64` | path-tracing samples per texel (lightmaps) |
+| `-seed uint` | `1` | deterministic path-tracer RNG seed (lightmaps) |
+| `-texels-per-unit float` | `8` | lightmap texels per world unit (lightmaps) |
 
 ## game merge
 

@@ -198,7 +198,7 @@ Stages on `Effect` compose in a fixed order:
 1. **`PaletteSwap`**: remaps straight 8-bit sRGB colors matching `Entries` (within `Tolerance`, first match wins) while scaling pixel alpha by `To`'s alpha.
 2. **`Sprite.Tint`**: multiplies base sprite color when `Tint` is also set (so hit flashes and outlines are not darkened by the sprite's base tint).
 3. **`Dissolve`**: discards pixels whose noise value is below `Threshold` (`[0, 1]`), optionally coloring surviving pixels in `[Threshold, Threshold+EdgeWidth)` with `EdgeColor`. Uses deterministic hash/value noise seeded by `Seed` and cell size `Scale`, or samples a custom grayscale `Noise` image.
-4. **`Flash`**: lerps non-transparent RGB toward `Flash.Color` by `Strength` (`[0, 1]`) while preserving each pixel's alpha. `Silhouette(color)` is shorthand for `Strength: 1`.
+4. **`Flash`**: lerps non-transparent RGB toward `Flash.Color` by `Strength` (`[0, 1]`) while preserving each pixel's alpha. `Silhouette(color)` is shorthand for `Strength: 1`. Set `Effect.ReduceFlashes` or `Batch.ReduceFlashes` (passing `assist.ReduceFlashes`) to cap flash strength at `ReducedFlashStrength` (`0.2`) and desaturate saturated-red flash colors (`R/(R+G+B) >= 0.8`) into a low-contrast tint when the player enables Reduce Flashes.
 5. **`Outline`**: draws a rounded solid-color border of `Thickness` source pixels around pixels whose alpha is at least `AlphaThreshold` (default: any non-zero alpha). The sprite buffer expands by `ceil(Thickness)` transparent pixels on every side so tightly cropped frames are never clipped and adjacent frames in the atlas never bleed into the border.
 6. **`Custom`**: optional per-pixel hook `func(x, y, w, h int, r, g, b, a float32) (nr, ng, nb, na float32)` over premultiplied RGBA after the built-in stages.
 
@@ -325,6 +325,73 @@ Readings from 2026-11-23 on a shared 24-core x86-64 Linux machine; the times mov
 Recording is the smaller part of a frame: the platform still draws every sprite. The largest sprite count this repository's `Batch` holds at 60 frames per second on a device, before and after, has not been measured yet ([#28](https://github.com/nsgo-dev/game/issues/28)).
 
 NSGo's own [many-sprite comparison](https://github.com/nsgo-dev/nsgo/blob/main/docs/architecture/performance.md#canvas-atlas-batching) of `DrawAtlas` against one `DrawImageFrom` per sprite, with its own fixture of 32 × 32 crops rather than this `Batch`, measured frame rates at a fixed sprite count: 5,000 sprites rose from 29.3 to 39.9 frames per second on a Pixel 3 XL, from 55.5 to 60.0 in headless Chromium and from 6.6 to 7.8 on macOS, with 1,000 sprites already at 60 frames per second on Android and Chromium. On Linux it has no reliable reading yet: in a shared Ubuntu VM the isolated Cairo replay of 5,000 sprites fell from 20.86 to 15.81 ms, but the end-to-end rates, which moved with the host's load, were lower in the first atlas run (25.54 to 10.83 at 1,000 sprites and 10.37 to 1.98 at 5,000), and NSGo calls for a paired run on a dedicated machine.
+
+## Textured polylines and polygons
+
+`sprite.Line` and `sprite.Polygon` build cached 2D triangle meshes and draw them in one NSGo `Drawing.DrawVertices` call. Both cache their triangulated `[]core.CanvasVertex` buffer and rebuild it lazily only when points or styling fields change (including in-place slice mutations); when nothing changes, `Vertices()` and `Bounds()` allocate nothing and `Draw(d)` submits the cached mesh directly.
+
+Captures rendered with `gametest.RenderOps`: [textured rope](../screenshots/sprite-meshes/textured-rope.png), [textured terrain fill](../screenshots/sprite-meshes/textured-terrain.png). macOS captures of the same features before and after the change: [rope before](../screenshots/sprite-meshes/rope-before.png), [rope after](../screenshots/sprite-meshes/rope-after.png), [terrain before](../screenshots/sprite-meshes/terrain-before.png), [terrain after](../screenshots/sprite-meshes/terrain-after.png).
+
+### Textured polylines (`Line`)
+
+`Line` turns a sequence of `math2d.Vec2` points into a thick ribbon with optional width modulation (`WidthCurve []CurveStop`), arc-length color gradients (`Gradient []ColorStop`), textures (`LineTextureNone`, `LineTextureTile`, `LineTextureStretch`), corner joints (`LineJointSharp` with `MiterLimit` bevel fallback, `LineJointBevel`, `LineJointRound`), open-line caps (`LineCapNone`, `LineCapBox`, `LineCapRound`), and closed loops (`Closed: true`).
+
+```go
+rope := &sprite.Line{
+	Points:      []math2d.Vec2{{X: 20, Y: 80}, {X: 120, Y: 130}, {X: 220, Y: 80}},
+	Width:       16,
+	Texture:     ropeTex,
+	TextureMode: sprite.LineTextureTile,
+	Joint:       sprite.LineJointRound,
+	BeginCap:    sprite.LineCapRound,
+	EndCap:      sprite.LineCapRound,
+}
+rope.Draw(d)
+```
+
+- **Tiling across platforms**: `LineTextureTile` subdivides segments at every texture tile boundary (keeping every vertex's `TexCoord` inside `[0, texW] × [0, texH]`), and also subdivides at `WidthCurve` and `Gradient` stop positions so even a two-point line renders multi-stop curves and gradients smoothly on every target.
+- **Untextured lines**: when `TextureMode == LineTextureNone` or `Texture` is empty, `Line` draws through an internal 1×1 white texture so `Color` and `Gradient` interpolate cleanly through `DrawVertices`.
+
+### Textured polygons (`Polygon`)
+
+`Polygon` triangulates arbitrary convex, concave, and self-touching outlines using bounded ear clipping and draws them with a solid `Color`, per-vertex `VertexColors`, or a `Texture`:
+
+```go
+terrain := &sprite.Polygon{
+	Points: []math2d.Vec2{
+		{X: 0, Y: 48}, {X: 64, Y: 24}, {X: 128, Y: 44},
+		{X: 128, Y: 120}, {X: 0, Y: 120},
+	},
+	Texture:      stoneTex,
+	TextureScale: 1,
+}
+terrain.Draw(d)
+```
+
+- **UV mapping and tiling**: set `UV` (in texture points) for explicit per-vertex coordinates, or leave `UV` nil to derive coordinates from `Points` transformed by `TextureOffset`, `TextureRotation` (clockwise radians), and `TextureScale` (`2` draws the texture twice as large; `0` defaults to `1`). Triangles whose UVs cross texture boundaries are clipped per tile cell in `float64` with canonicalized edge endpoints so repeating terrain textures tile seamlessly and watertightly on every NSGo backend.
+- **Inverted fills**: set `Invert: true` (and optional `InvertBorder`, defaulting to `100`) to fill the region outside `Points` up to its expanded bounding box, leaving the polygon interior as a cutout hole.
+
+### Scene components (`line2d` and `polygon2d`)
+
+In `*.scene.yaml` files, attach the built-in `line2d` and `polygon2d` components (`version: 1`) to any object. Both store their vertices in a `points` (`FieldPointList`, compact `[[x, y], ...]` flow YAML) field, so the 2D editor exposes draggable vertex handles, edge-midpoint insertion handles, right-click vertex removal, and undo/redo automatically.
+
+```yaml
+- id: rope
+  x: 40
+  y: 80
+  components:
+    line2d:
+      version: 1
+      points: [[0, 0], [80, 24], [160, 0]]
+      width: 14
+      texture: textures/rope.png
+      textureMode: tile
+      joint: round
+      beginCap: round
+      endCap: round
+```
+
+`sceneformat.Build` resolves `texture` through `ImageResolver` (or as a URI), constructs `BuiltObject.Line` and `BuiltObject.Polygon`, interleaves them in exact layer Z order inside `BuiltScene.Draw` under the object's composed `World` transform and `WorldAlpha`, and reports texture paths as `image` dependencies in `sceneformat.Dependencies`.
 
 ## Testing with nsgotest
 

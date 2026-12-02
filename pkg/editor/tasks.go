@@ -1265,6 +1265,10 @@ func (e *Editor) validateTaskAgentRouteLocked(taskKind AgentTaskKind) error {
 //     kept or reverted.
 //   - TaskStartParallel starts immediately as a separate session with its own numbered overlay.
 func (e *Editor) SubmitTask(req TaskRequest) (AgentTask, error) {
+	return e.submitTask(req, nil)
+}
+
+func (e *Editor) submitTask(req TaskRequest, pinned *agentSelectionPin) (AgentTask, error) {
 	if e == nil {
 		return AgentTask{}, errors.New("editor: nil editor")
 	}
@@ -1309,20 +1313,29 @@ func (e *Editor) SubmitTask(req TaskRequest) (AgentTask, error) {
 	}
 
 	scenePath := req.ScenePath
-	if scenePath == "" {
-		if e.ScenePath != "" {
-			scenePath = e.ScenePath
+	captureScenePath := scenePath
+	if scenePath == "" && pinned == nil {
+		if open := e.effectiveScenePath(); open != "" {
+			captureScenePath = open
+			if norm := normalizeScenePathForCompare(open); validTaskScenePath(norm) {
+				scenePath = norm
+			}
 		} else if e.Doc != nil && e.Doc.Name != "" {
-			scenePath = e.Doc.Name
+			captureScenePath = e.Doc.Name
+			if validTaskScenePath(e.Doc.Name) {
+				scenePath = e.Doc.Name
+			}
 		}
 	}
 	var pin AgentTurnContext
 	var primarySelectionID string
-	if req.InitialState == "" || (source == TaskSourceAutomation && req.InitialState == TaskRunning) {
-		pin = e.captureAgentTurnContext(scenePath)
-		if slices.Contains(pin.SelectionIDs, e.SelectedID) {
-			primarySelectionID = e.SelectedID
-		}
+	if pinned != nil {
+		pin = cloneAgentTurnContext(pinned.ctx)
+		primarySelectionID = pinned.primaryID
+	} else if req.InitialState == "" || (source == TaskSourceAutomation && req.InitialState == TaskRunning) {
+		captured := e.captureAgentSelectionPin(captureScenePath)
+		pin = captured.ctx
+		primarySelectionID = captured.primaryID
 	}
 	now := e.nowTime()
 
@@ -1427,6 +1440,9 @@ func (e *Editor) SubmitTask(req TaskRequest) (AgentTask, error) {
 		if task.State == TaskRunning {
 			task.StartedAt = now.UTC().Format(time.RFC3339)
 			task.SessionID = "session-" + id
+			if source == TaskSourceAutomation {
+				task.TurnID = id
+			}
 		}
 	} else if mode == TaskStartParallel {
 		task.State = TaskRunning
@@ -1721,7 +1737,7 @@ func (e *Editor) launchDefaultTaskRunner(task AgentTask) {
 	taskThreadID := "task-" + task.ID
 	scenePath := task.ScenePath
 	if scenePath == "" {
-		scenePath = e.ScenePath
+		scenePath = e.effectiveScenePath()
 	}
 	agentKind := ExternalAgentAuto
 	if !route.IsBuiltIn() {

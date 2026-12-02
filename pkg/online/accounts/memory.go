@@ -3,30 +3,48 @@ package accounts
 import (
 	"cmp"
 	"context"
+	"crypto/subtle"
+	"math"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// MemoryStore is a Store held in memory, for tests and single-process prototypes. Its records are lost when the process ends.
+// MemoryStore is a Store and PublicProfileStore held in memory, for tests and single-process prototypes. Its records are lost when the process ends.
 type MemoryStore struct {
 	mu         sync.Mutex
 	accounts   map[string]memoryAccount
 	emails     map[string]string   // email -> account ID
 	identities map[Identity]string // identity -> account ID
 	sessions   map[string]Session
+	codes      map[string]Code
+	profiles   map[string]memoryPublicProfile // account ID -> profile and last username change
+	usernames  map[string]string              // lowercased username -> account ID
+	spend      map[string]map[string]int64    // account ID -> month -> total fen
 }
+
+var (
+	_ Store              = (*MemoryStore)(nil)
+	_ PublicProfileStore = (*MemoryStore)(nil)
+	_ RealNameStore      = (*MemoryStore)(nil)
+)
 
 type memoryAccount struct {
 	a            Account
 	passwordHash string
 }
 
+type memoryPublicProfile struct {
+	profile         PublicProfile
+	usernameChanged time.Time
+}
+
 // account returns a copy of the account that shares nothing with the store.
 func (r memoryAccount) account() Account {
 	a := r.a
 	a.Suspension = cloneSuspension(a.Suspension)
+	a.RealName = cloneRealName(a.RealName)
 	return a
 }
 
@@ -45,6 +63,10 @@ func NewMemoryStore() *MemoryStore {
 		emails:     map[string]string{},
 		identities: map[Identity]string{},
 		sessions:   map[string]Session{},
+		codes:      map[string]Code{},
+		profiles:   map[string]memoryPublicProfile{},
+		usernames:  map[string]string{},
+		spend:      map[string]map[string]int64{},
 	}
 }
 
@@ -71,6 +93,7 @@ func (m *MemoryStore) CreateAccount(_ context.Context, a Account, passwordHash s
 		providers[id.Provider] = true
 	}
 	a.Suspension = cloneSuspension(a.Suspension)
+	a.RealName = cloneRealName(a.RealName)
 	m.accounts[a.ID] = memoryAccount{a: a, passwordHash: passwordHash}
 	if a.Email != "" {
 		m.emails[a.Email] = a.ID
@@ -301,6 +324,16 @@ func (m *MemoryStore) DeleteAccount(_ context.Context, id string) error {
 			delete(m.sessions, session)
 		}
 	}
+	for cid, value := range m.codes {
+		if value.AccountID == id {
+			delete(m.codes, cid)
+		}
+	}
+	if prof, ok := m.profiles[id]; ok {
+		delete(m.usernames, strings.ToLower(prof.profile.Username))
+		delete(m.profiles, id)
+	}
+	delete(m.spend, id)
 	return nil
 }
 
@@ -408,4 +441,270 @@ func (m *MemoryStore) DeleteSessions(_ context.Context, id string) (int, error) 
 		}
 	}
 	return n, nil
+}
+
+// CreateCode implements Store.
+func (m *MemoryStore) CreateCode(_ context.Context, c Code) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accounts[c.AccountID]
+	if !ok || rec.a.Email == "" || rec.a.Email != c.Email {
+		return ErrNotFound
+	}
+	if _, ok := m.codes[c.ID]; ok {
+		return ErrTaken
+	}
+	for cid, existing := range m.codes {
+		if existing.AccountID == c.AccountID && !c.Created.Before(existing.Expires) {
+			delete(m.codes, cid)
+		}
+	}
+	m.codes[c.ID] = c
+	return nil
+}
+
+// Code implements Store.
+func (m *MemoryStore) Code(_ context.Context, id string) (Code, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[id]
+	if !ok {
+		return Code{}, ErrNotFound
+	}
+	return c, nil
+}
+
+// DeleteCode implements Store.
+func (m *MemoryStore) DeleteCode(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.codes[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.codes, id)
+	return nil
+}
+
+// VerifyEmailCode implements Store.
+func (m *MemoryStore) VerifyEmailCode(_ context.Context, id, secretHash string, at time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[id]
+	if !ok || c.Kind != CodeVerifyEmail {
+		return "", ErrInvalidCode
+	}
+	if subtle.ConstantTimeCompare([]byte(secretHash), []byte(c.SecretHash)) != 1 {
+		return "", ErrInvalidCode
+	}
+	if !at.Before(c.Expires) {
+		return "", ErrInvalidCode
+	}
+	rec, ok := m.accounts[c.AccountID]
+	if !ok || rec.a.Email == "" || rec.a.Email != c.Email {
+		return "", ErrInvalidCode
+	}
+	if rec.a.Suspension.ActiveAt(at) {
+		return rec.a.ID, ErrSuspended
+	}
+	rec.a.EmailVerified = true
+	m.accounts[rec.a.ID] = rec
+	for cid, existing := range m.codes {
+		if existing.AccountID == rec.a.ID && existing.Kind == CodeVerifyEmail {
+			delete(m.codes, cid)
+		}
+	}
+	return rec.a.ID, nil
+}
+
+// ResetPasswordCode implements Store.
+func (m *MemoryStore) ResetPasswordCode(_ context.Context, id, secretHash, passwordHash string, at time.Time) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.codes[id]
+	if !ok || c.Kind != CodePasswordReset {
+		return "", ErrInvalidCode
+	}
+	if subtle.ConstantTimeCompare([]byte(secretHash), []byte(c.SecretHash)) != 1 {
+		return "", ErrInvalidCode
+	}
+	if !at.Before(c.Expires) {
+		return "", ErrInvalidCode
+	}
+	rec, ok := m.accounts[c.AccountID]
+	if !ok || rec.a.Email == "" || rec.a.Email != c.Email {
+		return "", ErrInvalidCode
+	}
+	if rec.a.Suspension.ActiveAt(at) {
+		return rec.a.ID, ErrSuspended
+	}
+	rec.passwordHash = passwordHash
+	m.accounts[rec.a.ID] = rec
+	for sid, sess := range m.sessions {
+		if sess.AccountID == rec.a.ID {
+			delete(m.sessions, sid)
+		}
+	}
+	for cid, existing := range m.codes {
+		if existing.AccountID == rec.a.ID && existing.Kind == CodePasswordReset {
+			delete(m.codes, cid)
+		}
+	}
+	return rec.a.ID, nil
+}
+
+// SetPublicProfile implements PublicProfileStore.
+func (m *MemoryStore) SetPublicProfile(ctx context.Context, p PublicProfile, cooldown time.Duration) (PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return PublicProfile{}, err
+		}
+	}
+	if p.AccountID == "" {
+		return PublicProfile{}, ErrNotFound
+	}
+	if strings.TrimSpace(p.Username) == "" {
+		return PublicProfile{}, ErrInvalidUsername
+	}
+	updated := p.Updated.UTC().Truncate(time.Millisecond)
+	nameKey := strings.ToLower(p.Username)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.profiles == nil {
+		m.profiles = map[string]memoryPublicProfile{}
+	}
+	if m.usernames == nil {
+		m.usernames = map[string]string{}
+	}
+	old, existed := m.profiles[p.AccountID]
+	oldKey := strings.ToLower(old.profile.Username)
+	if existed && oldKey != nameKey && cooldown > 0 && updated.Sub(old.usernameChanged) < cooldown {
+		return PublicProfile{}, ErrUsernameCooldown
+	}
+	if owner := m.usernames[nameKey]; owner != "" && owner != p.AccountID {
+		return PublicProfile{}, ErrTaken
+	}
+	if existed && oldKey != nameKey {
+		delete(m.usernames, oldKey)
+	}
+	m.usernames[nameKey] = p.AccountID
+	changedAt := updated
+	if existed && oldKey == nameKey {
+		changedAt = old.usernameChanged
+	}
+	cp := copyPublic(p)
+	cp.Updated = updated
+	m.profiles[p.AccountID] = memoryPublicProfile{profile: cp, usernameChanged: changedAt}
+	return copyPublic(cp), nil
+}
+
+// PublicProfiles implements PublicProfileStore.
+func (m *MemoryStore) PublicProfiles(ctx context.Context, ids []string, usernames []string) ([]PublicProfile, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := map[string]bool{}
+	for _, id := range ids {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	for _, name := range usernames {
+		if name == "" {
+			continue
+		}
+		if id := m.usernames[strings.ToLower(name)]; id != "" {
+			want[id] = true
+		}
+	}
+	out := make([]PublicProfile, 0, len(want))
+	for id := range want {
+		if rec, ok := m.profiles[id]; ok {
+			out = append(out, copyPublic(rec.profile))
+		}
+	}
+	slices.SortFunc(out, func(a, b PublicProfile) int { return strings.Compare(a.AccountID, b.AccountID) })
+	return out, nil
+}
+
+// DeletePublicProfile implements PublicProfileStore.
+func (m *MemoryStore) DeletePublicProfile(ctx context.Context, accountID string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if accountID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.profiles[accountID]; ok {
+		delete(m.usernames, strings.ToLower(rec.profile.Username))
+		delete(m.profiles, accountID)
+	}
+	return nil
+}
+
+// SetRealName implements RealNameStore.
+func (m *MemoryStore) SetRealName(_ context.Context, id string, rn *RealName) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.accounts[id]
+	if !ok {
+		return ErrNotFound
+	}
+	rec.a.RealName = cloneRealName(rn)
+	m.accounts[id] = rec
+	return nil
+}
+
+// CheckAndRecordSpend implements RealNameStore.
+func (m *MemoryStore) CheckAndRecordSpend(_ context.Context, id, month string, amountFen, perPaymentCapFen, perMonthCapFen int64) (int64, error) {
+	if amountFen <= 0 {
+		return 0, ErrInvalidSpendAmount
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[id]; !ok {
+		return 0, ErrNotFound
+	}
+	var current int64
+	if byMonth := m.spend[id]; byMonth != nil {
+		current = byMonth[month]
+	}
+	if perPaymentCapFen > 0 && amountFen > perPaymentCapFen {
+		return current, ErrSpendCapExceeded
+	}
+	if perMonthCapFen > 0 && current > perMonthCapFen-amountFen {
+		return current, ErrSpendCapExceeded
+	}
+	if amountFen > math.MaxInt64-current {
+		return current, ErrSpendCapExceeded
+	}
+	byMonth := m.spend[id]
+	if byMonth == nil {
+		byMonth = make(map[string]int64)
+		m.spend[id] = byMonth
+	}
+	next := current + amountFen
+	byMonth[month] = next
+	return next, nil
+}
+
+// MonthlySpend implements RealNameStore.
+func (m *MemoryStore) MonthlySpend(_ context.Context, id, month string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.accounts[id]; !ok {
+		return 0, ErrNotFound
+	}
+	if byMonth := m.spend[id]; byMonth != nil {
+		return byMonth[month], nil
+	}
+	return 0, nil
 }

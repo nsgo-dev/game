@@ -4,7 +4,9 @@ import (
 	"bytes"
 	_ "embed"
 	"testing"
+	"time"
 
+	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
@@ -58,8 +60,17 @@ func TestTownSceneMatchesTheWorld(t *testing.T) {
 		want["exit-"+e.To.Map] = at(e.At)
 	}
 	seen := map[string]bool{}
+	smartBenchCount := 0
 	for _, l := range doc.Layers {
 		for _, o := range l.Objects {
+			if kind, _ := o.Properties["kind"].(string); kind == "bench" {
+				smartBenchCount++
+				cell := Cell{int(o.X / ts), int(o.Y / ts)}
+				if !c.world.inside(&town, cell) || c.world.solidAt(&town, cell) {
+					t.Errorf("smart object %q at tile %v is not on a walkable town tile", o.ID, cell)
+				}
+				continue
+			}
 			pos, ok := want[o.ID]
 			if !ok {
 				t.Errorf("scene object %q has no counterpart in the town of data/world.yaml", o.ID)
@@ -71,9 +82,63 @@ func TestTownSceneMatchesTheWorld(t *testing.T) {
 			}
 		}
 	}
+	if smartBenchCount < 2 {
+		t.Errorf("town scene has %d smart_object benches, want at least 2", smartBenchCount)
+	}
 	for id := range want {
 		if !seen[id] {
 			t.Errorf("scene has no object %q for the town in data/world.yaml", id)
 		}
+	}
+}
+
+func TestTownBenchesSmartObjects(t *testing.T) {
+	g := newTestGame(t)
+	if g.smartObjects == nil {
+		t.Fatal("town smartObjects registry was not initialized")
+	}
+	// Step one tick: both town bench agents find and claim distinct seats.
+	g.update(16*time.Millisecond, intent{})
+	claimsOf := func(agent string) []ai.SmartClaim {
+		var out []ai.SmartClaim
+		for _, o := range g.smartObjects.Snapshot().Objects {
+			if !o.Enabled {
+				continue
+			}
+			for _, sl := range o.Slots {
+				if sl.Agent == agent {
+					out = append(out, ai.SmartClaim{ObjectID: o.ID, SlotID: sl.ID, Agent: agent})
+				}
+			}
+		}
+		return out
+	}
+	c1 := claimsOf("townfolk-1")
+	c2 := claimsOf("townfolk-2")
+	if len(c1) != 1 || len(c2) != 1 {
+		t.Fatalf("claims after tick: townfolk-1=%v townfolk-2=%v", c1, c2)
+	}
+	if c1[0].ObjectID == c2[0].ObjectID && c1[0].SlotID == c2[0].SlotID {
+		t.Fatalf("two agents claimed the same seat: %v", c1[0])
+	}
+
+	// Disabling the claimed bench releases held claims via the callback.
+	var released []ai.SmartClaim
+	g.smartObjects.SetOnReleased(func(c ai.SmartClaim) { released = append(released, c) })
+	claimedBench := c1[0].ObjectID
+	g.smartObjects.Disable(claimedBench)
+	if len(released) != 2 {
+		t.Fatalf("Disable(%s) released %d claims, want 2", claimedBench, len(released))
+	}
+	g.smartObjects.Enable(claimedBench)
+
+	// Injured hero facing the pond bench rests and recovers HP.
+	g.hp = 10
+	g.pos = Cell{15, 8}
+	g.from = g.pos
+	g.facing = dirUp
+	g.interact()
+	if g.hp != maxHP(&g.progress) {
+		t.Fatalf("HP after resting on bench = %d, want %d", g.hp, maxHP(&g.progress))
 	}
 }

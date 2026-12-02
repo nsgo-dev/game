@@ -251,3 +251,78 @@ func TestBroadphaseScalesWithContactsNotBodyPairs(t *testing.T) {
 		t.Fatalf("broadphase reported %d pairs, want the 25 floor contacts", got)
 	}
 }
+
+func verifyAABBTree2D(t *testing.T, name string, tree *aabbTree2D, wantLeaves int) {
+	t.Helper()
+	if wantLeaves == 0 {
+		if tree.root != aabbNullNode2D {
+			t.Fatalf("%s: want empty tree, got root=%d", name, tree.root)
+		}
+		return
+	}
+	if tree.root == aabbNullNode2D {
+		t.Fatalf("%s: empty root with %d expected leaves", name, wantLeaves)
+	}
+	leaves := 0
+	var walk func(id, parent int32) int32
+	walk = func(id, parent int32) int32 {
+		n := &tree.nodes[id]
+		if n.parent != parent {
+			t.Fatalf("%s: node %d parent=%d, want %d", name, id, n.parent, parent)
+		}
+		if n.child1 == aabbNullNode2D {
+			if n.child2 != aabbNullNode2D || n.height != 0 || n.payload < 0 {
+				t.Fatalf("%s: corrupt leaf %d: %+v", name, id, *n)
+			}
+			leaves++
+			return 0
+		}
+		h1 := walk(n.child1, id)
+		h2 := walk(n.child2, id)
+		wantH := 1 + max(h1, h2)
+		if n.height != wantH {
+			t.Fatalf("%s: node %d height=%d, want %d", name, id, n.height, wantH)
+		}
+		if !n.bounds.contains(tree.nodes[n.child1].bounds) || !n.bounds.contains(tree.nodes[n.child2].bounds) {
+			t.Fatalf("%s: node %d bounds %+v do not contain children", name, id, n.bounds)
+		}
+		return wantH
+	}
+	walk(tree.root, aabbNullNode2D)
+	if leaves != wantLeaves {
+		t.Fatalf("%s: walked %d leaves, want %d", name, leaves, wantLeaves)
+	}
+}
+
+func TestRigidBroadphaseTreeInvariantsAndSleepMigration(t *testing.T) {
+	w := &RigidWorld{GravityY: 600}
+	w.AddBody(NewStaticRigidBox(300, 410, 800, 20))
+	for i := range 60 {
+		w.AddBody(NewRigidBox(float32(50+(i%10)*40), float32(390-(i/10)*20), 20, 20, 1))
+	}
+	w.Step(time.Second / 60)
+	verifyAABBTree2D(t, "activeTree-awake", &w.bp.activeTree, 60)
+	w.bp.ensureStaticTree()
+	verifyAABBTree2D(t, "staticTree-awake", &w.bp.staticTree, 1)
+
+	// Step until all 60 boxes fall asleep and migrate to staticTree.
+	for range 120 {
+		w.Step(time.Second / 60)
+	}
+	verifyAABBTree2D(t, "activeTree-asleep", &w.bp.activeTree, 0)
+	w.bp.ensureStaticTree()
+	verifyAABBTree2D(t, "staticTree-asleep", &w.bp.staticTree, 61)
+	if len(w.bp.fatPairs) != 0 {
+		t.Fatalf("sleeping world kept %d fat pairs, want 0", len(w.bp.fatPairs))
+	}
+
+	// Wake one column via impulse and verify only that column returns to activeTree.
+	w.Bodies[1].ApplyImpulse(0, -100)
+	w.Step(time.Second / 60)
+	if len(w.bp.activeList) != 6 {
+		t.Fatalf("waking one 6-box column activated %d bodies, want 6", len(w.bp.activeList))
+	}
+	verifyAABBTree2D(t, "activeTree-partial", &w.bp.activeTree, 6)
+	w.bp.ensureStaticTree()
+	verifyAABBTree2D(t, "staticTree-partial", &w.bp.staticTree, 55)
+}

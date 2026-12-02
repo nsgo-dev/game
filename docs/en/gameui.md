@@ -12,7 +12,7 @@ import (
 
 ## Layout containers, widgets, and `Root`
 
-Compose a widget tree from layout containers (`Panel`, `VBox`, `HBox`) and widgets (`Label`, `Button`, `Toggle`, `Slider`, `List`, `ProgressBar`, `ImageProgress`, `Spacer`), then wrap it in a `Root`:
+Compose a widget tree from layout containers (`Panel`, `VBox`, `HBox`) and widgets (`Label`, `Button`, `Toggle`, `Slider`, `List`, `ScrollList`, `ProgressBar`, `ImageProgress`, `Spacer`), then wrap it in a `Root`:
 
 ```go
 theme := gameui.DefaultTheme()
@@ -40,7 +40,7 @@ uiRoot := gameui.NewRoot(menu)
 uiRoot.Theme = &theme
 ```
 
-Inside your `Canvas.Draw`, call `uiRoot.Draw(d, bounds)` (which runs `Layout` and draws inside `Save`/`Restore` so caller canvas state stays untouched). Route pointer and keyboard events with `OnPointerMove`, `OnPointerDown`, `OnPointerUp`, `OnPress`, and `OnKeyDown`.
+Inside your `Canvas.Draw`, call `uiRoot.Draw(d, bounds)` (which runs `Layout` and draws inside `Save`/`Restore` so caller canvas state stays untouched). Route pointer, wheel, and keyboard events with `OnPointerMove`, `OnPointerDown`, `OnPointerUp`, `OnPress`, `OnWheel`, and `OnKeyDown`, and call `uiRoot.Update(dt)` each frame for touch long-presses and `ScrollList` inertia/edge bounce.
 
 Customize visuals with `Theme` fields, `NineSlice` frames (`NineSlice.FrameDrawer()`, `NineSliceStateFrame`, with optional `TileCenter: true` to tile the center region at its natural size instead of stretching it), or custom `TextDrawer` and `TextMeasurer` hooks for bitmap fonts.
 
@@ -68,6 +68,31 @@ bossBar := &gameui.ImageProgress{
 	Value:      bossHP,
 }
 ```
+
+### Virtualized scrolling lists (`ScrollList`)
+
+`List` keeps its non-scrolling string-list behavior for short fixed menus. For long lists (inventories, mail, shops, leaderboards, chat logs), multi-column grids, looping carousels, or multi-widget rows, use `ScrollList`. Only rows inside the clipped viewport plus a small `Overscan` margin (1 line on each side by default) are constructed with `NewItem` and populated with `BindItem`; off-screen row widgets are recycled cleanly as the list scrolls.
+
+```go
+mailList := &gameui.ScrollList{
+	Direction:  gameui.Vertical, // or gameui.Horizontal
+	Columns:    1,               // > 1 for multi-column grids
+	ItemCount:  len(mail),
+	ItemHeight: 64,
+	Spacing:    6,
+	NewItem:    func() gameui.Widget { return screen.Instance("mail_item") },
+	BindItem:   func(w gameui.Widget, i int) { bindMail(w, mail[i]) },
+	OnSelect:   func(i int) { openMail(mail[i]) },
+	Loop:       false, // true for seamless looping carousels
+}
+mailList.ScrollTo(499, gameui.ScrollCenter) // ScrollStart, ScrollCenter, ScrollEnd, ScrollNearest
+```
+
+- **Drag, inertia, bounce, and wheel:** pointer and touch drags scroll with smooth exponential inertia and rubber-band edge bounce when `Loop` is false (drive physics each frame with `Root.Update(dt)` or `BuiltScreen.Update(dt)`). Forward mouse wheel and touchpad scroll events through `Root.OnWheel` or `Layers.OnWheel`.
+- **Gamepad and keyboard focus:** `SpatialNavigator` moves focus into visible rows, automatically scrolls newly focused rows into view, invokes `OnSelect(index)` on `NavConfirm`, and steps cleanly out to surrounding buttons at the list's edges when `Loop` is false.
+- **Data updates:** call `Refresh()` or `Invalidate()` after mutating backing data to rebind visible rows without allocating new widgets.
+
+Captured on macOS (60 mail entries in a 270 pt viewport): [before (`List`)](../screenshots/scroll-list/before.png), [after (`ScrollList`)](../screenshots/scroll-list/after.png).
 
 ## Virtual-resolution scaling (`Viewport`)
 
@@ -272,19 +297,21 @@ Mount `overlay.View(cx)` above your `Canvas` inside a `core.Stack`. Anchors that
 
 ## Screen files (`*.screen.yaml`)
 
-Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schema `https://nsgo.games/schemas/screen.v1.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
+Author HUDs and menus as plain-text versioned YAML files (`*.screen.yaml`, published schemas `https://nsgo.games/schemas/screen.v1.json` and `https://nsgo.games/schemas/screen.v2.json`) rather than hand-coding every widget in Go. `ParseScreen`, `LoadScreenFS`, and `EncodeScreen` refuse unknown fields, duplicate node IDs or focus orders, YAML anchors/aliases, and unsupported versions, and round-trip losslessly in canonical 2-space YAML.
 
-A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `prompt`, `action_bar`, `text_field`):
+A screen defines a `designWidth` × `designHeight` reference canvas (such as `640 × 360`), an optional `scaleMode` (`fit`, `fill`, `stretch`, or `integer`), and a tree of nodes (`vbox`, `hbox`, `label`, `button`, `sprite_row`, `image`, `color_rect`, `touch_stick`, `touch_button`, `container`, `image_progress`, `progress_bar`, `slider`, `toggle`, `prompt`, `action_bar`, `text_field`, `list`):
 
 - **Anchors and safe areas:** set `anchor` to one of nine points (`top_left`, `top_center`, `top_right`, `center_left`, `center`, `center_right`, `bottom_left`, `bottom_center`, `bottom_right`) or `fill`, `offset` (`x`, `y` inset inward from right/bottom edges), and `safeArea` (defaults to `true` for non-fill anchors and `false` for `fill`).
 - **Sizing and localized text:** store localization keys in `textKey` (never literal strings), use `sizeMode: fixed` with `width` or `sizeMode: fit_text` to grow with localized text on `label` and `button` nodes, and style nodes with the fields their type supports (listed below).
-- **Focus order, touch areas, and device classes:** declare explicit 1-based `focusOrder` for keyboard/gamepad traversal (`button`, `touch_button`, `text_field`), `touchHitSize` for expanded touch targets (`button`, `touch_stick`, `touch_button`), and `deviceClasses` (`phone`, `tablet`, `desktop`, `ultrawide`) to show controls only on matching devices. Nested `deviceClasses` intersect with their parent's allowed classes and must share at least one class with the parent; `ParseScreen` and `ValidateScreen` refuse disjoint combinations and unsupported fields per node type.
+- **Focus order, touch areas, and device classes:** declare explicit 1-based `focusOrder` for keyboard/gamepad traversal (`button`, `touch_button`, `text_field`, `slider`, `toggle`, `list`), `touchHitSize` for expanded touch targets (`button`, `touch_stick`, `touch_button`, `slider`, `toggle`), and `deviceClasses` (`phone`, `tablet`, `desktop`, `ultrawide`) to show controls only on matching devices. Nested `deviceClasses` intersect with their parent's allowed classes and must share at least one class with the parent; `ParseScreen` and `ValidateScreen` refuse disjoint combinations and unsupported fields per node type.
 - **Images, nine-slice panels, and tiled frames:** an `image` node renders a `sprite` (and optional atlas `spriteFrame`) with `scale: simple` (the default stretch), `scale: nine_slice` (keeping corners unscaled from `ScreenBuildOptions.SpriteInsets`, typically fed from `sprite.Atlas.Slices`), or `scale: tile` (repeating the frame at its natural size and clipping the trailing row and column). Author nine-slice insets beside a source PNG in its `*.import.yaml` sidecar (`image.nineSlice`, see [Assets](assets.md#nine-slice-images)) or as Aseprite `meta.slices`; both load into `sprite.Atlas.Slices` the same way. Captured on macOS (48×48 ornate panel resized to 460×210 over a tiled background): [before (`scale: simple`)](../screenshots/nine-slice/before.png), [after (`scale: nine_slice`)](../screenshots/nine-slice/after.png).
-- **Image-filled progress:** an `image_progress` node layers `under`, `progress`, and `over` image paths into an `ImageProgress`, with `fill` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `center_h`, `center_v`, `clockwise`, `counter_clockwise`), `startAngle` and `span` for the radial fills, and `min`/`max`/`value` as the starting range. Game code updates the widget's `Value` at runtime.
+- **Image-filled progress:** an `image_progress` node layers `under`, `progress`, and `over` image paths into an `ImageProgress`, with `fill` (`left_to_right`, `right_to_left`, `top_to_bottom`, `bottom_to_top`, `center_h`, `center_v`, `clockwise`, `counter_clockwise`), `startAngle` and `span` for the radial fills, and `min`/`max`/`value` as the starting range. Game code updates the widget's value at runtime via `screen.SetValue(id, v)` or the widget's `Value` field.
+- **Value controls (progress bars, sliders, and toggles):** declare HUD bars and options controls directly in YAML with `progress_bar` (`min`, `max`, `value`, `background` for track, `fillColor`, optional `textKey`), `slider` (`textKey`, `min`, `max`, `step`, `value`, `focusOrder`, `touchHitSize`), and `toggle` (`textKey`, `style: checkbox` default or `switch`, `checked`, optional radio `group`, `focusOrder`, `touchHitSize`). `ParseScreen` refuses out-of-range `value`, invalid bounds (`min >= max`), negative or non-finite `step`, unknown `style`, multiple `checked: true` toggles in the same radio `group`, and fields on types that do not support them. Turning one toggle in a radio `group` on automatically turns off other checked toggles in that group. Bind callbacks through `ScreenBuildOptions.OnChange` (`slider`) and `ScreenBuildOptions.OnToggle` (`toggle`), and update or query state at runtime with `screen.SetValue`, `screen.Value`, `screen.SetChecked`, and `screen.Checked`. Captured on macOS (HUD progress bars and options screen built from YAML before and after runtime updates): [before](../screenshots/gameui-value-nodes/before.png), [after](../screenshots/gameui-value-nodes/after.png).
+- **Virtualized scroll lists:** a `list` node builds a `ScrollList` whose row template is a required `*.screen.yaml` fragment named in `item` (plus optional `direction: vertical|horizontal`, `columns`, `itemHeight`, `itemWidth`, `loop`, `padding`, `spacing`, `cornerRadius`, and `focusOrder`). Resolve screens containing `list` nodes with `ResolveScreen(doc, fsys)` before `BuildScreen`; `BuildScreen` pre-wires `ScrollList.NewItem` from the item fragment, exposes `BuiltScreen.Instance(name)` for manual instancing, and lets `BindItem` look up row children via `w.(*gameui.ScreenCanvas).Widget(id)`. `refs`/`game mv` track and rewrite `item:` paths automatically, and `game check` validates that the referenced fragment exists and parses cleanly.
 
 #### Supported fields by node type
 
-Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `height`, and `deviceClasses`. Canvas nodes other than `image_progress` also support `background`, which fills boxes, containers, labels, buttons, color rects, fallback sprite icons or images, or the touch stick ring. Each type accepts the additional fields listed below.
+Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `height`, and `deviceClasses`. Canvas nodes other than `image_progress` also support `background`, which sets the track color on `progress_bar`, fills boxes, containers, labels, buttons, sliders, toggles, color rects, fallback sprite icons or images, or tints the touch stick ring. Each type accepts the additional fields listed below.
 
 | Node type | Additional supported fields |
 | --- | --- |
@@ -298,9 +325,13 @@ Canvas nodes support `id`, `type`, `anchor`, `offset`, `safeArea`, `width`, `hei
 | `touch_stick` | `touchHitSize`, `textColor` (knob color) |
 | `touch_button` | `textKey`, `fontSize`, `textColor`, `focusOrder`, `touchHitSize` |
 | `image_progress` | `under`, `progress`, `over`, `fill`, `startAngle`, `span`, `min`, `max`, `value` |
+| `progress_bar` | `min`, `max`, `value`, `fillColor`, `textKey`, `fontSize`, `textColor` |
+| `slider` | `textKey`, `min`, `max`, `step`, `value`, `fontSize`, `textColor`, `focusOrder`, `touchHitSize` |
+| `toggle` | `textKey`, `style`, `checked`, `group`, `fontSize`, `textColor`, `focusOrder`, `touchHitSize` |
 | `prompt` | `action`, `label`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
 | `action_bar` | `actions`, `padding`, `spacing`, `fontSize`, `textColor`, `cornerRadius` |
 | `text_field` | `placeholderKey`, `maxLength`, `keyboard`, `secret`, `onSubmit`, `padding`, `fontSize`, `textColor`, `cornerRadius`, `focusOrder` |
+| `list` | `item` (required), `direction`, `columns`, `itemHeight`, `itemWidth`, `loop`, `padding`, `spacing`, `cornerRadius`, `focusOrder` |
 
 Build a parsed screen into a `gameui.Root` and `SpatialNavigator` at runtime with `BuildScreen`:
 
@@ -405,6 +436,61 @@ screen.Update(dt)
 
 Track properties on screen nodes are `x`, `y`, `scaleX`, `scaleY`, `rotation`, `alpha`, and `visible`, and keys can use any named ease on `resource.Interp` (`sine`, `quad`, `cubic`, `expo`, `back`, `bounce`, `elastic` with `_in`, `_out`, or `_in_out`). Animated reward screen captured mid-entrance and after settling: [before](../screenshots/screen-animations/before.png), [after](../screenshots/screen-animations/after.png).
 
+### Reusable screen fragments (version 2)
+
+A `version: 2` screen file (`https://nsgo.games/schemas/screen.v2.json`) can instance any other `*.screen.yaml` file on a node via `screen:` instead of `type:`, and customize visual, sizing, text, sprite, color, transform, or `deviceClasses` fields on nodes inside that fragment via `overrides:`. Structural fields (`id`, `type`, `screen`, `overrides`, `children`) are not allowed inside `overrides:`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/screen.v2.json
+version: 2
+name: title
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: menu
+    type: vbox
+    anchor: center
+    spacing: 12
+    children:
+      - id: play
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          frame:
+            width: 180
+          label:
+            textKey: menu.play
+            background: '#2d6a4f'
+      - id: quit
+        screen: screens/parts/big_button.screen.yaml
+        overrides:
+          label:
+            textKey: menu.quit
+            focusOrder: 2
+```
+
+Authored node IDs may not contain `/`. When `ResolveScreen(doc, fsys)` expands a fragment instance with ID `play`, every node inside the fragment receives a prefixed ID (`play/frame`, `play/label`, and recursively `<outer>/<inner>/<leaf>` for nested fragments), and any fragment-internal toggle radio `group` is likewise prefixed per instance unless explicitly overridden. `BuildScreen` and `CheckScreen` run on the resolved copy, and `BuiltScreen.Nodes`, `BuiltScreen.Widget`, `BuiltScreen.SetValue`/`SetChecked`, `ScreenBuildOptions.OnClick`/`OnChange`/`OnToggle`, and `animations:` tracks address instanced nodes by their full prefixed IDs. Calling `BuildScreen` on a screen that still references fragments returns `ErrUnresolvedScreen`. `EncodeScreen` writes references and overrides back verbatim without flattening.
+
+```go
+raw, err := gameui.LoadScreenFS(assetsFS, "screens/title.screen.yaml")
+if err != nil {
+	return err
+}
+resolved, err := gameui.ResolveScreen(raw, assetsFS)
+if err != nil {
+	return err
+}
+menuScreen, err := gameui.BuildScreen(resolved, gameui.ScreenBuildOptions{
+	Catalog: catalog,
+	Locale:  "en",
+	OnClick: map[string]func(){
+		"play/label": startGame,
+		"quit/label": quitGame,
+	},
+})
+```
+
+In the editor's HUD Layout view, instanced nodes appear read-only with a lock indicator while their per-use overrides stay editable and update all four device frames live without modifying the shared fragment file: [before editing overrides](../screenshots/screen-fragments/before.png), [after editing overrides](../screenshots/screen-fragments/after.png).
+
 ### Validation (`game check`) and safe refactoring (`tooling/refs`, `game mv`)
 
 `game check` (and `gameui.CheckScreen`) checks every `*.screen.yaml` file in a project and reports the file, line, and node for:
@@ -417,15 +503,16 @@ Track properties on screen nodes are `x`, `y`, `scaleX`, `scaleY`, `rotation`, `
 - `image` nodes with `scale: nine_slice` whose atlas frame has no entry in `meta.slices` (or whose plain PNG lacks a valid `image.nineSlice` sidecar);
 - actions on `prompt` or `action_bar` nodes missing from `input.actions` in the project's `game.yaml`;
 - missing `under`, `progress`, or `over` images on `image_progress` nodes;
-- missing `animations` clip files, tracks targeting unknown or empty screen node IDs, unknown screen properties, or out-of-range key values.
+- missing `animations` clip files, tracks targeting unknown or empty screen node IDs, unknown screen properties, or out-of-range key values;
+- fragment `screen:` cycles, missing fragment files, `overrides:` targeting unknown node IDs, or override fields unsupported by the target node's type.
 
-`tooling/refs` and `game mv` follow `animations` clip paths, `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files. `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files and YAML string tables.
+`tooling/refs` and `game mv` follow `screen:` fragment paths, `animations` clip paths, `sprite` paths, `image_progress` layer paths, and localization keys (`textKey`, `placeholderKey`, `titleKey`, `messageKey`, and `prompt.label`) in `*.screen.yaml` files—including inside `overrides:`. `game mv screens/parts/big_button.screen.yaml screens/ui/big_button.screen.yaml` rewrites `screen:` references in place, `game mv anims/reward_in.animation.yaml anims/ui/reward_in.animation.yaml` rewrites `animations:` in place, `game mv art/heart.png art/ui/heart.png` rewrites `sprite:` in place, and `game mv -text-key hud.hint.lever hud.tip.lever` renames a localization key across both `*.screen.yaml` files (including fragment overrides) and YAML string tables.
 
 ## Text effects
 
 `Label`, `Button`, `Toggle`, `Slider`, `ProgressBar`, `List`, `TouchButton`, `TextField` and `TextArea` accept `Effects` (`text.TextEffects`), and `Theme.TextEffects` provides a default inherited by every text-bearing widget. `TextDrawParams.Effects` forwards the resolved effects to custom `TextDrawer` hooks, while the default renderer draws outlines, drop shadows (with optional blur), underlines and strikethroughs through `text.DrawPlatform`.
 
-In `*.screen.yaml`, text-bearing nodes (`label`, `button`, `touch_button`, `prompt`, `action_bar`, `text_field`) accept `outline`, `outlineColor`, `shadow` (`x`, `y`), `shadowColor`, `shadowBlur`, `underline` and `strike`. Share one reusable font, size, color and effect look across many labels with a `type: labelStyle` resource ([resource](resources.md#labelstyle)).
+In `*.screen.yaml`, text-bearing nodes (`label`, `button`, `touch_button`, `progress_bar`, `slider`, `toggle`, `prompt`, `action_bar`, `text_field`) accept `outline`, `outlineColor`, `shadow` (`x`, `y`), `shadowColor`, `shadowBlur`, `underline` and `strike`. Share one reusable font, size, color and effect look across many labels with a `type: labelStyle` resource ([resource](resources.md#labelstyle)).
 
 HUD over a bright background without and with text outlines and drop shadows: [before](../screenshots/text-effects/before.png), [after](../screenshots/text-effects/after.png).
 
@@ -436,6 +523,8 @@ HUD over a bright background without and with text outlines and drop shadows: [b
 `ScreenCheckOptions.TextScale` names the largest scale the game supports. `CheckScreen` then lays the screen out at that scale as well as the theme's own and reports a `text_overflow` that appears only at the larger one with the scale in its message (`at text scale 200%`).
 
 When a game uses readable fallback text for prompt bindings, pass `ScreenCheckOptions.PromptFallback` with the binding prefix for each action, such as `"[Space] "`. The checker includes that prefix when measuring a prompt without an icon. Return an empty string when the runtime always resolves an icon for that action.
+
+For localized templates with `{placeholder}` tokens (plain `{name}`, styled `{gold, number}`, CLDR `Plurals`, inline ICU `plural`/`select`, and `{@key}` references), `CheckScreen` expands placeholders before measuring text width so a short placeholder does not hide runtime overflow and a long placeholder name alone does not trigger a false `text_overflow`. Supply realistic worst-case values through `ScreenCheckOptions.Samples` (checked as `"<key>.<placeholder>"` first for per-key overrides that preserve each locale's surrounding text, then `"<placeholder>"` globally); any unsampled placeholder falls back to `ScreenCheckOptions.PlaceholderSample` (or `DefaultPlaceholderSample`, `"WWWWWW"`, when empty), while escaped `{{` / `}}` braces remain literal. When a template overflows, the `text_overflow` diagnostic names the expanded placeholder(s) and sample value(s).
 
 The settings menu applies the player's `TextScale` setting to its own theme font across the complete validated `save.MinCaptionScale`–`save.MaxCaptionScale` range (`0.5`–`3.0`), including the 200% and 300% choices. Other roots still need their `Root.TextScale` or `Theme.TextScale` wired to the same setting, and `ScreenCheckOptions.TextScale` should match the largest scale those roots support.
 

@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/authentication/check",
+  "appId": "app-demo-01",
+  "bizId": "1101999999",
+  "timestamps": "1796126400000",
+  "sign": "fdf5b637e948aa5ff7ae1f34c9a6c716b8a96b93e8ef3dd51d33b5b87d50d438",
+  "body": "{\"data\":\"QkJCQkJCQkJCQkJCmA5vOn1SIi2FcrvG7/82aroo/2CTL38bCeacLU2gAaReU/mOnBBDy3CHTGxLsTm92obbZV7KZXExxwDIWPSIZ7GhyOloLdUlbhzTWKs=\"}"
+}

@@ -5,10 +5,15 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"image"
+	"image/color"
 	"math"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 )
 
 // triangleGLTF returns a glTF model in JSON form with one triangle held in a data URI: node "Body" draws mesh "BodyMesh", and its child node "Hat" draws it too.
@@ -141,6 +146,70 @@ func TestModelBufferIsAReference(t *testing.T) {
 	if !found {
 		t.Fatalf("no problem for the missing buffer file:\n%s", problems(r))
 	}
+}
+
+func TestCheckKTX2MaterialAndGLTFBasisU(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 200, G: 100, B: 50, A: 255})
+	goodKTX2, err := ktx2.Encode(img, ktx2.Options{
+		Format:  ktx2.FormatUASTC,
+		SRGB:    true,
+		Mipmaps: true,
+		KVD:     map[string]string{"game.filter": "nearest"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badFilterKTX2, err := ktx2.Encode(img, ktx2.Options{
+		Format: ktx2.FormatRGBA8,
+		KVD:    map[string]string{"game.filter": "cubic"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gltfJSON := []byte(`{
+		"asset":{"version":"2.0"},
+		"extensionsUsed":["KHR_texture_basisu"],
+		"extensionsRequired":["KHR_texture_basisu"],
+		"images":[{"uri":"albedo.ktx2","mimeType":"image/ktx2"}],
+		"textures":[{"extensions":{"KHR_texture_basisu":{"source":0}}}]
+	}`)
+
+	t.Run("valid ktx2 material and basisu gltf pass cleanly", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"scenes/level.scene.yaml":       {Data: []byte("version: 2\nlayers:\n  - name: world\n    objects:\n      - id: floor\n        mesh: plane\n        material: materials/stone.material.yaml\n      - id: prop\n        model: models/prop.gltf\n")},
+			"materials/stone.material.yaml": {Data: []byte("type: material\nversion: 1\ntexture: textures/stone.ktx2\nnormalMap:\n  texture: textures/stone.ktx2\n")},
+			"textures/stone.ktx2":           {Data: goodKTX2},
+			"models/prop.gltf":              {Data: gltfJSON},
+			"models/albedo.ktx2":            {Data: goodKTX2},
+		}
+		r, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !r.OK() {
+			t.Fatalf("unexpected problems for valid KTX2 assets:\n%s", problems(r))
+		}
+	})
+
+	t.Run("corrupt ktx2 and bad game.filter are reported", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"scenes/level.scene.yaml":           {Data: []byte("version: 2\nlayers:\n  - name: world\n    objects:\n      - id: a\n        mesh: box\n        material: materials/corrupt.material.yaml\n      - id: b\n        mesh: box\n        material: materials/badfilter.material.yaml\n")},
+			"materials/corrupt.material.yaml":   {Data: []byte("type: material\nversion: 1\ntexture: textures/corrupt.ktx2\n")},
+			"materials/badfilter.material.yaml": {Data: []byte("type: material\nversion: 1\ntexture: textures/badfilter.ktx2\n")},
+			"textures/corrupt.ktx2":             {Data: []byte("not a ktx2")},
+			"textures/badfilter.ktx2":           {Data: badFilterKTX2},
+		}
+		r, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := problems(r)
+		if !strings.Contains(got, "corrupt.ktx2") || !strings.Contains(got, "badfilter.ktx2") {
+			t.Fatalf("expected problems for corrupt.ktx2 and badfilter.ktx2, got:\n%s", got)
+		}
+	})
 }
 
 // replace replaces the first old in fsys's file name with new, failing when it is not there.

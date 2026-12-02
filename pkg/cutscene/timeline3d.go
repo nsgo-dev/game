@@ -1,0 +1,1001 @@
+package cutscene
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/anim3d"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/game/pkg/scenemodel"
+)
+
+const (
+	defaultAspect3D = 16.0 / 9.0
+	defaultNear3D   = 0.1
+	defaultFar3D    = 1000.0
+	defaultFOVDeg3D = 60.0
+)
+
+// Scene3DTarget connects a TimelinePlayer to a 3D scene: a built scenemodel scene and/or renderer, node lookup, anim3d state machines or animation graphs, gameplay camera for blendOut, and default projection parameters.
+type Scene3DTarget struct {
+	// Built, when non-nil, supplies the built 3D scene's node tree (Built.Objects), camera objects (Built.Cameras), and Path3D objects (via each node's *sceneformat.ObjectDoc UserData).
+	Built *scenemodel.Built
+	// Renderer, when non-nil, names the scenemodel.Renderer associated with Built; Built's nodes are updated in place before the caller runs Prepare/Draw.
+	Renderer *scenemodel.Renderer
+	// Doc, when non-nil, supplies the source SceneDoc for Path3D curves, 3D cameras and initial 3D transforms when Built is nil or omits an object.
+	Doc *sceneformat.SceneDoc
+	// Node, when non-nil, resolves a scene object ID to its *scene3d.Node (taking precedence over Built.Objects when both are provided).
+	Node func(id string) *scene3d.Node
+	// StateMachine, when non-nil, resolves an actor ID to its *anim3d.StateMachine so actor "state" and "move3d" clips call SetState(state, crossfade).
+	StateMachine func(actorID string) *anim3d.StateMachine
+	// Graph, when non-nil, resolves an actor ID to its *anim3d.Graph so actor "state" and "move3d" clips drive the graph's state machine when StateMachine returns nil.
+	Graph func(actorID string) *anim3d.Graph
+	// GameplayCamera, when non-nil, returns the gameplay camera that Cutscene.BlendOut blends into with scene3d.Camera.Lerp over the final BlendOut window. When nil, BlendOut blends back to the scene's initial 3D camera.
+	GameplayCamera func() scene3d.Camera
+	// Aspect is the viewport width/height ratio used for 3D camera clips; defaults to GameplayCamera's aspect, or 16/9 when <= 0.
+	Aspect float32
+	// Near is the default near clip plane distance for synthesized 3D cameras; defaults to 0.1 when <= 0.
+	Near float32
+	// Far is the default far clip plane distance for synthesized 3D cameras; defaults to 1000 when <= Near.
+	Far float32
+	// OnActorPose3D, when non-nil, is called whenever a 3D actor's position or yaw is applied (pos in world/local meters, yaw in radians around +Y where 0 faces -Z).
+	OnActorPose3D func(actorID string, pos math3d.Vec3, yaw float32)
+}
+
+type actorPose3D struct {
+	pos   math3d.Vec3
+	yaw   float32
+	moved bool
+}
+
+type docPose3D struct {
+	x, y, z float32
+	rotY    float32
+}
+
+// SceneIs3D reports whether doc is a version 4+ scene using 3D features (environment, 3D camera, 3D light, mesh, model, gridMap, csg, path3d, decal, particles3d, sprite3d, label3d, probes, occluder, or 3D transform fields).
+func SceneIs3D(doc *sceneformat.SceneDoc) bool {
+	if doc == nil || doc.Version < 4 {
+		return false
+	}
+	if doc.Environment != nil {
+		return true
+	}
+	found := false
+	for li := range doc.Layers {
+		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			if objectHas3DFeatures(o) {
+				found = true
+				return false
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+func objectHas3DFeatures(o *sceneformat.ObjectDoc) bool {
+	if o == nil {
+		return false
+	}
+	return o.Camera != nil ||
+		o.Light != nil ||
+		o.Mesh != "" ||
+		o.Model != "" ||
+		o.GridMap != "" ||
+		o.Terrain != "" ||
+		o.CSG != nil ||
+		o.Lightmap != nil ||
+		o.Path3D != nil ||
+		o.Decal != nil ||
+		o.Particles3D != nil ||
+		o.Sprite3D != nil ||
+		o.Label3D != nil ||
+		o.ReflectionProbe != nil ||
+		o.LightProbeGrid != nil ||
+		o.Occluder != nil ||
+		o.PosZ != 0 ||
+		o.RotX != 0 ||
+		o.RotY != 0 ||
+		o.RotZ != 0 ||
+		o.ScaleZ != nil ||
+		o.Depth != 0
+}
+
+// path3DCurve adapts a sceneformat.Path3DDoc transformed into world space to arc-length parameterized Bezier evaluation.
+type path3DCurve struct {
+	segs   []*math3d.CubicBezier3D
+	cumLen []float32
+	total  float32
+	closed bool
+}
+
+func newPath3DCurve(doc *sceneformat.Path3DDoc, xform math3d.Mat4) (*path3DCurve, error) {
+	if doc == nil || len(doc.Points) < 2 {
+		return nil, errors.New("cutscene: Path3D requires at least 2 points")
+	}
+	n := len(doc.Points)
+	segCount := n - 1
+	if doc.Closed {
+		segCount = n
+	}
+	c := &path3DCurve{
+		segs:   make([]*math3d.CubicBezier3D, segCount),
+		cumLen: make([]float32, segCount+1),
+		closed: doc.Closed,
+	}
+	var acc float32
+	for i := range segCount {
+		a := doc.Points[i]
+		b := doc.Points[(i+1)%n]
+		p0 := xform.TransformPoint(vec3FromArr(a.P))
+		p1 := xform.TransformPoint(vec3FromArr(a.P).Add(vec3FromArr(a.Out)))
+		p2 := xform.TransformPoint(vec3FromArr(b.P).Add(vec3FromArr(b.In)))
+		p3 := xform.TransformPoint(vec3FromArr(b.P))
+		seg := math3d.NewCubicBezier3D(p0, p1, p2, p3)
+		c.segs[i] = seg
+		acc += seg.Length()
+		c.cumLen[i+1] = acc
+	}
+	c.total = acc
+	return c, nil
+}
+
+func (c *path3DCurve) locateDist(dist float32) (int, float32) {
+	if c == nil || len(c.segs) == 0 {
+		return 0, 0
+	}
+	if c.total <= 0 {
+		return 0, 0
+	}
+	d := dist
+	if c.closed {
+		d = float32(math.Mod(float64(dist), float64(c.total)))
+		if d < 0 {
+			d += c.total
+		}
+	} else {
+		if d < 0 {
+			d = 0
+		} else if d > c.total {
+			d = c.total
+		}
+	}
+	for i := range c.segs {
+		if d <= c.cumLen[i+1] || i == len(c.segs)-1 {
+			return i, d - c.cumLen[i]
+		}
+	}
+	return 0, 0
+}
+
+func (c *path3DCurve) Point(t float32) math3d.Vec3 {
+	if c == nil || len(c.segs) == 0 {
+		return math3d.Vec3{}
+	}
+	idx, local := c.locateDist(t * c.total)
+	return c.segs[idx].PointAtDistance(local)
+}
+
+func (c *path3DCurve) Tangent(t float32) math3d.Vec3 {
+	if c == nil || len(c.segs) == 0 {
+		return math3d.Vec3Forward()
+	}
+	idx, local := c.locateDist(t * c.total)
+	return c.segs[idx].TangentAtDistance(local)
+}
+
+func vec3FromArr(a [3]float32) math3d.Vec3 {
+	return math3d.Vec3{X: a[0], Y: a[1], Z: a[2]}
+}
+
+func vec3Opt(p *[3]float32) math3d.Vec3 {
+	if p == nil {
+		return math3d.Vec3{}
+	}
+	return vec3FromArr(*p)
+}
+
+func eulerDegToQuat(e [3]float32) math3d.Quat {
+	return math3d.QuatFromEuler(math3d.DegToRad(e[0]), math3d.DegToRad(e[1]), math3d.DegToRad(e[2]))
+}
+
+func yawFromQuat(q math3d.Quat) float32 {
+	fwd := q.Norm().RotateVec3(math3d.Vec3Forward())
+	if math.Hypot(float64(fwd.X), float64(fwd.Z)) < 1e-6 {
+		return 0
+	}
+	return float32(math.Atan2(float64(-fwd.X), float64(-fwd.Z)))
+}
+
+func yawFromDirXZ(dir math3d.Vec3) (float32, bool) {
+	if math.Hypot(float64(dir.X), float64(dir.Z)) < 1e-6 {
+		return 0, false
+	}
+	return float32(math.Atan2(float64(-dir.X), float64(-dir.Z))), true
+}
+
+func lerpAngleRad(from, to float32, t float64) float32 {
+	if t <= 0 {
+		return from
+	}
+	if t >= 1 {
+		return to
+	}
+	diff := math.Remainder(float64(to-from), 2*math.Pi)
+	return float32(float64(from) + diff*t)
+}
+
+func cutsceneHasDimensions(c Cutscene) (has2D, has3D bool) {
+	for ti := range c.Tracks {
+		tr := &c.Tracks[ti]
+		for ci := range tr.Clips {
+			a := tr.Clips[ci].Action
+			if a.Is2DOnly() {
+				has2D = true
+			} else if a.Is3DOnly() {
+				has3D = true
+			}
+		}
+	}
+	return has2D, has3D
+}
+
+func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
+	s3 := p.target.Scene3D
+	doc3D := p.target.Doc
+	if s3 != nil && s3.Doc != nil {
+		doc3D = s3.Doc
+	}
+
+	// Determine whether this timeline runs in 3D mode and validate 2D/3D compatibility.
+	if s3 != nil && has2D {
+		return firstDimensionMismatchError(p.c, true)
+	}
+	if p.target.Scene != nil && has3D {
+		return firstDimensionMismatchError(p.c, false)
+	}
+	if doc3D != nil {
+		is3DScene := SceneIs3D(doc3D)
+		if has3D {
+			if doc3D.Version < 4 {
+				return first3DVersionError(p.c, doc3D.Version)
+			}
+			if !is3DScene && s3 == nil {
+				return firstDimensionMismatchError(p.c, false)
+			}
+		}
+		if has2D && is3DScene {
+			return firstDimensionMismatchError(p.c, true)
+		}
+	}
+
+	p.mode3D = s3 != nil || has3D || (doc3D != nil && SceneIs3D(doc3D) && !has2D)
+	if !p.mode3D {
+		return nil
+	}
+
+	p.nodes3D = make(map[string]*scene3d.Node)
+	p.initNodes3D = make(map[string]math3d.Transform)
+	p.initDoc3D = make(map[string]docPose3D)
+	p.initActors3D = make(map[string]actorPose3D)
+	p.curActors3D = make(map[string]actorPose3D)
+	p.initAnimStates = make(map[string]string)
+	p.paths3D = make(map[string]*path3DCurve)
+	p.cameras3D = make(map[string]*scenemodel.Camera)
+	p.docParents = make(map[string]*sceneformat.ObjectDoc)
+
+	// Index SceneDoc objects (for Path3D, Camera3DDoc, and transforms when no Built node exists).
+	if doc3D != nil {
+		for li := range doc3D.Layers {
+			sceneformat.WalkObjects(doc3D.Layers[li].Objects, func(o, parent *sceneformat.ObjectDoc) bool {
+				p.docObjects[o.ID] = o
+				if parent != nil {
+					p.docParents[o.ID] = parent
+				}
+				p.initDoc3D[o.ID] = docPose3D{x: o.X, y: o.Y, z: o.PosZ, rotY: o.RotY}
+				p.initActors3D[o.ID] = actorPose3D{
+					pos: math3d.Vec3{X: o.X, Y: o.Y, Z: o.PosZ},
+					yaw: o.RotY,
+				}
+				p.curActors3D[o.ID] = p.initActors3D[o.ID]
+				return true
+			})
+		}
+	}
+
+	// Index scenemodel.Built objects and cameras.
+	if s3 != nil && s3.Built != nil {
+		for id, n := range s3.Built.Objects {
+			if n == nil {
+				continue
+			}
+			p.registerNode3D(id, n)
+		}
+		for _, cam := range s3.Built.Cameras {
+			if cam != nil && cam.Object != "" {
+				p.cameras3D[cam.Object] = cam
+			}
+		}
+	}
+
+	// Resolve any custom Node lookups for referenced IDs.
+	if s3 != nil && s3.Node != nil {
+		resolveID := func(id string) {
+			if id == "" {
+				return
+			}
+			if n := s3.Node(id); n != nil {
+				p.registerNode3D(id, n)
+			}
+		}
+		for ti := range p.c.Tracks {
+			tr := &p.c.Tracks[ti]
+			if tr.Kind == TrackActor {
+				resolveID(tr.Target)
+			}
+			for ci := range tr.Clips {
+				cl := &tr.Clips[ci]
+				resolveID(cl.Target)
+				resolveID(cl.Path)
+			}
+		}
+	}
+
+	// Configure default projection settings.
+	p.aspect3D = defaultAspect3D
+	if s3 != nil && s3.Aspect > 0 && !math.IsNaN(float64(s3.Aspect)) && !math.IsInf(float64(s3.Aspect), 0) {
+		p.aspect3D = s3.Aspect
+	} else if s3 != nil && s3.GameplayCamera != nil {
+		if a := s3.GameplayCamera().Projection.Aspect; a > 0 && !math.IsNaN(float64(a)) && !math.IsInf(float64(a), 0) {
+			p.aspect3D = a
+		}
+	}
+	p.near3D = defaultNear3D
+	if s3 != nil && s3.Near > 0 && !math.IsNaN(float64(s3.Near)) && !math.IsInf(float64(s3.Near), 0) {
+		p.near3D = s3.Near
+	}
+	p.far3D = defaultFar3D
+	if s3 != nil && s3.Far > p.near3D && !math.IsNaN(float64(s3.Far)) && !math.IsInf(float64(s3.Far), 0) {
+		p.far3D = s3.Far
+	}
+	if p.far3D <= p.near3D {
+		p.far3D = p.near3D + defaultFar3D
+	}
+
+	// Snapshot initial 3D camera.
+	p.initCam3D = *scene3d.NewPerspectiveCamera(math3d.Vec3Zero(), math3d.DegToRad(defaultFOVDeg3D), p.aspect3D, p.near3D, p.far3D)
+	if s3 != nil && s3.GameplayCamera != nil {
+		p.initCam3D = s3.GameplayCamera()
+		p.hadCam3D = true
+	} else if s3 != nil && s3.Built != nil {
+		if cam, ok := s3.Built.ActiveCamera(p.aspect3D); ok {
+			p.initCam3D = *cam
+			p.hadCam3D = true
+		}
+	} else if doc3D != nil {
+		if cam, ok := p.activeDocCamera3D(doc3D); ok {
+			p.initCam3D = cam
+			p.hadCam3D = true
+		}
+	}
+	p.curCam3D = p.initCam3D
+
+	hasScene3D := doc3D != nil || (s3 != nil && (s3.Built != nil || s3.Node != nil))
+
+	// Validate 3D targets, cameras, paths, and snapshot initial animation states.
+	for ti := range p.c.Tracks {
+		tr := &p.c.Tracks[ti]
+		switch tr.Kind {
+		case TrackActor:
+			if hasScene3D && !p.hasObject3D(tr.Target) {
+				return fmt.Errorf("cutscene: track %d: 3D scene has no actor object %q", ti, tr.Target)
+			}
+			if _, ok := p.initActors3D[tr.Target]; !ok {
+				p.initActors3D[tr.Target] = actorPose3D{}
+				p.curActors3D[tr.Target] = actorPose3D{}
+			}
+			if s3 != nil {
+				foundSM := false
+				if s3.StateMachine != nil {
+					if sm := s3.StateMachine(tr.Target); sm != nil {
+						p.initAnimStates[tr.Target] = sm.CurrentState()
+						foundSM = true
+					}
+				}
+				if !foundSM && s3.Graph != nil {
+					if g := s3.Graph(tr.Target); g != nil {
+						p.initAnimStates[tr.Target] = g.CurrentState()
+					}
+				}
+			}
+			for ci := range tr.Clips {
+				cl := &tr.Clips[ci]
+				if cl.Action == ActionMove3D && cl.Path != "" {
+					if err := p.ensurePath3D(ti, ci, cl.Path); err != nil {
+						return err
+					}
+				}
+			}
+		case TrackCamera:
+			for ci := range tr.Clips {
+				cl := &tr.Clips[ci]
+				if cl.Target != "" && hasScene3D && !p.hasObject3D(cl.Target) {
+					return fmt.Errorf("cutscene: track %d clip %d: 3D scene has no camera target %q", ti, ci, cl.Target)
+				}
+				if cl.Action == ActionUseCamera {
+					if hasScene3D && !p.hasCamera3DObject(cl.Target) {
+						return fmt.Errorf("cutscene: track %d clip %d (%s): scene object %q is not a 3D camera", ti, ci, clipLabelForErr(cl, ci), cl.Target)
+					}
+				}
+				if cl.Action == ActionDolly {
+					if err := p.ensurePath3D(ti, ci, cl.Path); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func firstDimensionMismatchError(c Cutscene, sceneIs3D bool) error {
+	for ti := range c.Tracks {
+		tr := &c.Tracks[ti]
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if sceneIs3D && cl.Action.Is2DOnly() {
+				return fmt.Errorf("cutscene: track %d clip %d (%s): 2D action %q is not valid in a 3D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action)
+			}
+			if !sceneIs3D && cl.Action.Is3DOnly() {
+				return fmt.Errorf("cutscene: track %d clip %d (%s): 3D action %q is not valid in a 2D scene", ti, ci, clipLabelForErr(cl, ci), cl.Action)
+			}
+		}
+	}
+	return errors.New("cutscene: cutscene action dimension does not match scene")
+}
+
+func first3DVersionError(c Cutscene, version int) error {
+	for ti := range c.Tracks {
+		tr := &c.Tracks[ti]
+		for ci := range tr.Clips {
+			cl := &tr.Clips[ci]
+			if cl.Action.Is3DOnly() {
+				return fmt.Errorf("cutscene: track %d clip %d (%s): 3D action %q requires a version 4+ 3D scene, got scene version %d", ti, ci, clipLabelForErr(cl, ci), cl.Action, version)
+			}
+		}
+	}
+	return fmt.Errorf("cutscene: 3D cutscene requires a version 4+ 3D scene, got version %d", version)
+}
+
+func (p *TimelinePlayer) registerNode3D(id string, n *scene3d.Node) {
+	p.nodes3D[id] = n
+	p.initNodes3D[id] = n.Local
+	var yaw float32
+	if o, ok := n.UserData.(*sceneformat.ObjectDoc); ok && o != nil {
+		if _, exists := p.docObjects[id]; !exists {
+			p.docObjects[id] = o
+			p.initDoc3D[id] = docPose3D{x: o.X, y: o.Y, z: o.PosZ, rotY: o.RotY}
+		}
+		yaw = o.RotY
+	} else {
+		yaw = yawFromQuat(n.Local.Rot)
+	}
+	pose := actorPose3D{pos: n.Local.Pos, yaw: yaw}
+	p.initActors3D[id] = pose
+	p.curActors3D[id] = pose
+}
+
+func (p *TimelinePlayer) hasObject3D(id string) bool {
+	if p.nodes3D[id] != nil || p.docObjects[id] != nil || p.cameras3D[id] != nil {
+		return true
+	}
+	return false
+}
+
+func (p *TimelinePlayer) hasCamera3DObject(id string) bool {
+	if p.cameras3D[id] != nil {
+		return true
+	}
+	if o := p.docObjects[id]; o != nil && o.Camera != nil {
+		return true
+	}
+	return false
+}
+
+func (p *TimelinePlayer) ensurePath3D(ti, ci int, pathID string) error {
+	if _, ok := p.paths3D[pathID]; ok {
+		return nil
+	}
+	var pathDoc *sceneformat.Path3DDoc
+	if o := p.docObjects[pathID]; o != nil {
+		pathDoc = o.Path3D
+	}
+	if pathDoc == nil {
+		if n := p.nodes3D[pathID]; n != nil {
+			if o, ok := n.UserData.(*sceneformat.ObjectDoc); ok && o != nil {
+				pathDoc = o.Path3D
+			}
+		}
+	}
+	if pathDoc == nil {
+		return fmt.Errorf("cutscene: track %d clip %d: scene has no Path3D object %q", ti, ci, pathID)
+	}
+	xform := p.objectWorldMatrix3D(pathID)
+	curve, err := newPath3DCurve(pathDoc, xform)
+	if err != nil {
+		return fmt.Errorf("cutscene: track %d clip %d: path %q: %w", ti, ci, pathID, err)
+	}
+	p.paths3D[pathID] = curve
+	return nil
+}
+
+func (p *TimelinePlayer) objectWorldMatrix3D(id string) math3d.Mat4 {
+	if n := p.nodes3D[id]; n != nil {
+		return n.WorldMatrix()
+	}
+	return p.docWorldTransform3D(id).ToMat4()
+}
+
+func (p *TimelinePlayer) docWorldTransform3D(id string) math3d.Transform {
+	o := p.docObjects[id]
+	if o == nil {
+		return math3d.TransformIdentity()
+	}
+	var chain []*sceneformat.ObjectDoc
+	for cur := o; cur != nil; cur = p.docParents[cur.ID] {
+		chain = append(chain, cur)
+	}
+	world := math3d.TransformIdentity()
+	for i := len(chain) - 1; i >= 0; i-- {
+		world = world.Mul(sceneformat.ObjectLocalTransform3D(chain[i]))
+	}
+	return world
+}
+
+func (p *TimelinePlayer) activeDocCamera3D(doc *sceneformat.SceneDoc) (scene3d.Camera, bool) {
+	var first *sceneformat.ObjectDoc
+	var current *sceneformat.ObjectDoc
+	for li := range doc.Layers {
+		sceneformat.WalkObjects(doc.Layers[li].Objects, func(o, _ *sceneformat.ObjectDoc) bool {
+			if o.Camera != nil {
+				if o.Camera.Current && current == nil {
+					current = o
+				}
+				if first == nil {
+					first = o
+				}
+			}
+			return true
+		})
+	}
+	chosen := current
+	if chosen == nil {
+		chosen = first
+	}
+	if chosen == nil {
+		return scene3d.Camera{}, false
+	}
+	return p.camera3DFromDoc(chosen), true
+}
+
+func (p *TimelinePlayer) camera3DFromDoc(o *sceneformat.ObjectDoc) scene3d.Camera {
+	doc := o.Camera
+	near := doc.EffectiveNear()
+	far := doc.EffectiveFar()
+	var cam *scene3d.Camera
+	if doc.EffectiveProjection() == sceneformat.ProjectionOrthographic {
+		cam = scene3d.NewOrthographicCamera(math3d.Vec3Zero(), doc.EffectiveOrthoHeight(), p.aspect3D, near, far)
+	} else {
+		cam = scene3d.NewPerspectiveCamera(math3d.Vec3Zero(), math3d.DegToRad(doc.EffectiveFOV()), p.aspect3D, near, far)
+	}
+	if n := p.nodes3D[o.ID]; n != nil {
+		cam.SyncFromNode(n)
+	} else {
+		wt := p.docWorldTransform3D(o.ID)
+		cam.Pos = wt.Pos
+		cam.Rot = wt.Rot
+	}
+	return *cam
+}
+
+// Camera3D returns the 3D camera at the current timeline position (after applying Cutscene.BlendOut when in the blend-out window) and whether the timeline has a 3D camera pose.
+func (p *TimelinePlayer) Camera3D() (scene3d.Camera, bool) {
+	if !p.mode3D {
+		return scene3d.Camera{}, false
+	}
+	return p.curCam3D, p.hasCam3DPose || p.hadCam3D
+}
+
+// ActorPose3D returns the current 3D position and yaw (radians around +Y, 0 faces -Z) of actorID and whether it is tracked in 3D.
+func (p *TimelinePlayer) ActorPose3D(actorID string) (pos math3d.Vec3, yaw float32, ok bool) {
+	if !p.mode3D {
+		return math3d.Vec3{}, 0, false
+	}
+	v, ok := p.curActors3D[actorID]
+	return v.pos, v.yaw, ok
+}
+
+func (p *TimelinePlayer) applyPose3D(at time.Duration, notify bool, gen uint64) {
+	// 1. Evaluate 3D actors first so camera tracks can target their live positions.
+	for _, id := range p.actorOrder {
+		pose, state, crossfade := p.evalActor3D(id, at)
+		p.curActors3D[id] = pose
+		p.writeActor3D(id, pose)
+		if p.target.Scene3D != nil && p.target.Scene3D.OnActorPose3D != nil {
+			p.target.Scene3D.OnActorPose3D(id, pose.pos, pose.yaw)
+			if p.poseGen != gen {
+				return
+			}
+		}
+		if prev := p.actorStates[id]; prev != state {
+			p.actorStates[id] = state
+			p.applyActorAnim3D(id, state, crossfade)
+			if notify && p.target.OnActorState != nil {
+				p.target.OnActorState(id, state)
+				if p.poseGen != gen {
+					return
+				}
+			}
+		}
+	}
+
+	// 2. Evaluate 3D camera tracks and optional BlendOut.
+	if len(p.camTracks) > 0 || (p.c.BlendOut > 0 && p.hadCam3D) {
+		cam := p.evalCamera3D(at)
+		p.curCam3D = cam
+		p.hasCam3DPose = true
+	}
+
+	// 3. Evaluate dialogue tracks.
+	dl := p.evalDialogue(at)
+	if dl != p.dialogue {
+		p.dialogue = dl
+		if notify && p.target.OnDialogue != nil {
+			p.target.OnDialogue(dl)
+		}
+	}
+}
+
+func (p *TimelinePlayer) evalActor3D(id string, at time.Duration) (actorPose3D, string, time.Duration) {
+	pose := p.initActors3D[id]
+	tr := p.actorTracks[id]
+	if tr == nil {
+		return pose, "", 0
+	}
+	activeState := ""
+	var activeCrossfade time.Duration
+	for i := range tr.Clips {
+		cl := &tr.Clips[i]
+		start := time.Duration(cl.Start)
+		dur := time.Duration(cl.Duration)
+		end := start + dur
+		if at < start {
+			break
+		}
+		u := 1.0
+		if at < end && dur > 0 {
+			u = float64(at-start) / float64(dur)
+		}
+		active := at >= start && (at < end || (at == p.length && end == p.length))
+		switch cl.Action {
+		case ActionState:
+			if active {
+				activeState = cl.State
+				activeCrossfade = time.Duration(cl.Crossfade)
+			}
+		case ActionMove3D:
+			e := cl.Easing.At(u)
+			startPos := pose.pos
+			startYaw := pose.yaw
+			var newPos math3d.Vec3
+			var autoDir math3d.Vec3
+			if cl.Path != "" {
+				curve := p.paths3D[cl.Path]
+				newPos = curve.Point(float32(e))
+				autoDir = curve.Tangent(float32(e))
+			} else {
+				from := startPos
+				if cl.FromPos != nil {
+					from = vec3FromArr(*cl.FromPos)
+				}
+				to := vec3FromArr(*cl.ToPos)
+				newPos = from.Lerp(to, float32(e))
+				autoDir = to.Sub(from)
+			}
+			newYaw := startYaw
+			if cl.ToYaw != nil {
+				fromYaw := startYaw
+				if cl.FromYaw != nil {
+					fromYaw = math3d.DegToRad(*cl.FromYaw)
+				}
+				toYaw := math3d.DegToRad(*cl.ToYaw)
+				newYaw = lerpAngleRad(fromYaw, toYaw, e)
+			} else if y, ok := yawFromDirXZ(autoDir); ok {
+				newYaw = y
+			}
+			pose = actorPose3D{pos: newPos, yaw: newYaw, moved: true}
+			if active && cl.State != "" {
+				activeState = cl.State
+				activeCrossfade = time.Duration(cl.Crossfade)
+			}
+		}
+	}
+	return pose, activeState, activeCrossfade
+}
+
+func (p *TimelinePlayer) writeActor3D(id string, pose actorPose3D) {
+	if !pose.moved {
+		if n := p.nodes3D[id]; n != nil {
+			if initTr, ok := p.initNodes3D[id]; ok {
+				n.Local = initTr
+			}
+		}
+		if o := p.docObjects[id]; o != nil {
+			if initD, ok := p.initDoc3D[id]; ok {
+				o.X, o.Y, o.PosZ, o.RotY = initD.x, initD.y, initD.z, initD.rotY
+			}
+		}
+		return
+	}
+	if n := p.nodes3D[id]; n != nil {
+		n.Local.Pos = pose.pos
+		n.Local.Rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), pose.yaw)
+	}
+	if o := p.docObjects[id]; o != nil {
+		o.X = pose.pos.X
+		o.Y = pose.pos.Y
+		o.PosZ = pose.pos.Z
+		o.RotY = pose.yaw
+	}
+}
+
+func (p *TimelinePlayer) applyActorAnim3D(id, state string, crossfade time.Duration) {
+	s3 := p.target.Scene3D
+	if s3 == nil {
+		return
+	}
+	targetState := state
+	blend := crossfade
+	if targetState == "" {
+		targetState = p.initAnimStates[id]
+		blend = 0
+	}
+	if targetState == "" {
+		return
+	}
+	if s3.StateMachine != nil {
+		if sm := s3.StateMachine(id); sm != nil {
+			sm.SetState(targetState, blend)
+			return
+		}
+	}
+	if s3.Graph != nil {
+		if g := s3.Graph(id); g != nil {
+			if res := g.Resource(); res != nil {
+				for _, layer := range res.Root.Layers {
+					if sm := g.Machine(layer.Name); sm != nil && sm.SetState(targetState, blend) {
+						return
+					}
+				}
+			}
+			g.Travel(targetState)
+		}
+	}
+}
+
+func (p *TimelinePlayer) worldPos3DAt(id string, at time.Duration) math3d.Vec3 {
+	if tr := p.actorTracks[id]; tr != nil {
+		pose, _, _ := p.evalActor3D(id, at)
+		if n := p.nodes3D[id]; n != nil && n.Parent() != nil {
+			return n.Parent().WorldTransform().TransformPoint(pose.pos)
+		}
+		if parent := p.docParents[id]; parent != nil {
+			return p.docWorldTransform3D(parent.ID).TransformPoint(pose.pos)
+		}
+		return pose.pos
+	}
+	if n := p.nodes3D[id]; n != nil {
+		return n.WorldTransform().Pos
+	}
+	if _, ok := p.docObjects[id]; ok {
+		return p.docWorldTransform3D(id).Pos
+	}
+	if pose, ok := p.curActors3D[id]; ok {
+		return pose.pos
+	}
+	return math3d.Vec3Zero()
+}
+
+func (p *TimelinePlayer) defaultProjection3D(base scene3d.Projection, fovDeg *float32) scene3d.Projection {
+	proj := base
+	proj.Kind = scene3d.ProjectionPerspective
+	if proj.Aspect <= 0 {
+		proj.Aspect = p.aspect3D
+	}
+	if proj.Near <= 0 {
+		proj.Near = p.near3D
+	}
+	if proj.Far <= proj.Near {
+		proj.Far = p.far3D
+		if proj.Far <= proj.Near {
+			proj.Far = proj.Near + defaultFar3D
+		}
+	}
+	if fovDeg != nil {
+		proj.FOVY = math3d.DegToRad(*fovDeg)
+	} else if proj.FOVY <= 0 {
+		proj.FOVY = math3d.DegToRad(defaultFOVDeg3D)
+	}
+	return proj
+}
+
+func (p *TimelinePlayer) evalCamera3D(at time.Duration) scene3d.Camera {
+	cam := p.initCam3D
+	for _, tr := range p.camTracks {
+		for i := range tr.Clips {
+			cl := &tr.Clips[i]
+			start := time.Duration(cl.Start)
+			dur := time.Duration(cl.Duration)
+			end := start + dur
+			if at < start {
+				break
+			}
+			evalT := min(at, end)
+			u := 1.0
+			if at < end && dur > 0 {
+				u = float64(at-start) / float64(dur)
+			}
+			e := cl.Easing.At(u)
+			switch cl.Action {
+			case ActionShot:
+				cam.Pos = vec3FromArr(*cl.Pos)
+				cam.Projection = p.defaultProjection3D(cam.Projection, cl.FOV)
+				switch {
+				case cl.Euler != nil:
+					cam.Rot = eulerDegToQuat(*cl.Euler)
+				case cl.LookAt != nil:
+					cam.LookAt(vec3FromArr(*cl.LookAt), math3d.Vec3Up())
+				case cl.Target != "":
+					look := p.worldPos3DAt(cl.Target, evalT).Add(vec3Opt(cl.Offset))
+					cam.LookAt(look, math3d.Vec3Up())
+				}
+			case ActionMove:
+				startCam := cam
+				startCam.Projection = p.defaultProjection3D(cam.Projection, cl.FromFOV)
+				if cl.FromPos != nil {
+					startCam.Pos = vec3FromArr(*cl.FromPos)
+				}
+				switch {
+				case cl.FromEuler != nil:
+					startCam.Rot = eulerDegToQuat(*cl.FromEuler)
+				case cl.FromLookAt != nil:
+					startCam.LookAt(vec3FromArr(*cl.FromLookAt), math3d.Vec3Up())
+				case cl.Target != "" && cl.FromPos != nil:
+					lookStart := p.worldPos3DAt(cl.Target, start).Add(vec3Opt(cl.Offset))
+					startCam.LookAt(lookStart, math3d.Vec3Up())
+				}
+
+				endCam := startCam
+				endCam.Projection = p.defaultProjection3D(startCam.Projection, cl.FOV)
+				if cl.ToPos != nil {
+					endCam.Pos = vec3FromArr(*cl.ToPos)
+				}
+				switch {
+				case cl.ToEuler != nil:
+					endCam.Rot = eulerDegToQuat(*cl.ToEuler)
+				case cl.ToLookAt != nil:
+					endCam.LookAt(vec3FromArr(*cl.ToLookAt), math3d.Vec3Up())
+				case cl.Target != "":
+					lookEnd := p.worldPos3DAt(cl.Target, evalT).Add(vec3Opt(cl.Offset))
+					endCam.LookAt(lookEnd, math3d.Vec3Up())
+				}
+				cam = startCam.Lerp(&endCam, float32(e))
+			case ActionOrbit:
+				var center math3d.Vec3
+				if cl.LookAt != nil {
+					center = vec3FromArr(*cl.LookAt)
+				} else {
+					center = p.worldPos3DAt(cl.Target, evalT).Add(vec3Opt(cl.Offset))
+				}
+				startDeg := float32(0)
+				if cl.StartAngle != nil {
+					startDeg = *cl.StartAngle
+				}
+				angleRad := math3d.DegToRad(lerpFloat32(startDeg, *cl.EndAngle, e))
+				height := float32(0)
+				if cl.Height != nil {
+					height = *cl.Height
+				}
+				sinA, cosA := math.Sincos(float64(angleRad))
+				radius := *cl.Radius
+				cam.Pos = center.Add(math3d.Vec3{
+					X: radius * float32(sinA),
+					Y: height,
+					Z: radius * float32(cosA),
+				})
+				cam.LookAt(center, math3d.Vec3Up())
+				cam.Projection = p.defaultProjection3D(cam.Projection, cl.FOV)
+			case ActionDolly:
+				curve := p.paths3D[cl.Path]
+				cam.Pos = curve.Point(float32(e))
+				switch {
+				case cl.Target != "":
+					look := p.worldPos3DAt(cl.Target, evalT).Add(vec3Opt(cl.Offset))
+					cam.LookAt(look, math3d.Vec3Up())
+				case cl.LookAt != nil:
+					cam.LookAt(vec3FromArr(*cl.LookAt), math3d.Vec3Up())
+				default:
+					if tan := curve.Tangent(float32(e)); tan.LenSq() > 1e-8 {
+						cam.Rot = math3d.LookRotation(tan, math3d.Vec3Up())
+					}
+				}
+				cam.Projection = p.defaultProjection3D(cam.Projection, cl.FOV)
+			case ActionUseCamera:
+				if sc := p.cameras3D[cl.Target]; sc != nil {
+					if built := sc.SceneCamera(p.aspect3D); built != nil {
+						cam = *built
+					}
+				} else if o := p.docObjects[cl.Target]; o != nil && o.Camera != nil {
+					cam = p.camera3DFromDoc(o)
+				}
+				if cl.FOV != nil && cam.Projection.Kind == scene3d.ProjectionPerspective {
+					cam.Projection.FOVY = math3d.DegToRad(*cl.FOV)
+				}
+			}
+		}
+	}
+
+	blendOut := time.Duration(p.c.BlendOut)
+	if blendOut > 0 && at > p.length-blendOut {
+		alpha := float32(float64(at-(p.length-blendOut)) / float64(blendOut))
+		if alpha < 0 {
+			alpha = 0
+		} else if alpha > 1 {
+			alpha = 1
+		}
+		gameplayCam := p.initCam3D
+		if p.target.Scene3D != nil && p.target.Scene3D.GameplayCamera != nil {
+			gameplayCam = p.target.Scene3D.GameplayCamera()
+		}
+		cam = cam.Lerp(&gameplayCam, alpha)
+	}
+	cam.Rot = cam.Rot.Norm()
+	return cam
+}
+
+func (p *TimelinePlayer) reset3D() {
+	for id, initTr := range p.initNodes3D {
+		if n := p.nodes3D[id]; n != nil {
+			n.Local = initTr
+		}
+	}
+	for id, initD := range p.initDoc3D {
+		if o := p.docObjects[id]; o != nil {
+			o.X, o.Y, o.PosZ, o.RotY = initD.x, initD.y, initD.z, initD.rotY
+		}
+	}
+	for _, id := range p.actorOrder {
+		initPose := p.initActors3D[id]
+		p.curActors3D[id] = initPose
+		if p.target.Scene3D != nil && p.target.Scene3D.OnActorPose3D != nil {
+			p.target.Scene3D.OnActorPose3D(id, initPose.pos, initPose.yaw)
+		}
+		if p.actorStates[id] != "" {
+			p.actorStates[id] = ""
+			p.applyActorAnim3D(id, "", 0)
+			if p.target.OnActorState != nil {
+				p.target.OnActorState(id, "")
+			}
+		}
+	}
+	p.curCam3D = p.initCam3D
+	p.hasCam3DPose = false
+}

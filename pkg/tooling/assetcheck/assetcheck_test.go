@@ -710,3 +710,49 @@ files:
 		})
 	}
 }
+
+func TestCheckReportsMalformedObjectGroupWithFileAndLine(t *testing.T) {
+	fsys := fstest.MapFS{
+		"scenes/ok.scene.yaml": &fstest.MapFile{Data: []byte(`version: 2
+layers:
+  - name: world
+    objects:
+      - id: door_a
+        groups: [doors, interactable]
+`)},
+		"scenes/bad_group.scene.yaml": &fstest.MapFile{Data: []byte(`version: 2
+layers:
+  - name: world
+    objects:
+      - id: door_a
+        groups:
+          - doors
+          - bad group
+`)},
+		"scenes/bad_override_group.scene.yaml": &fstest.MapFile{Data: []byte(`version: 2
+inherits: scenes/ok.scene.yaml
+overrides:
+  door_a:
+    groups:
+      - 1invalid
+`)},
+	}
+	r := mustCheck(t, fsys)
+	if len(r.Problems) != 2 {
+		t.Fatalf("expected 2 problems, got %d: %+v", len(r.Problems), r.Problems)
+	}
+	want := []struct {
+		file string
+		line int
+		sub  string
+	}{
+		{"scenes/bad_group.scene.yaml", 8, `group "bad group"`},
+		{"scenes/bad_override_group.scene.yaml", 6, `group "1invalid"`},
+	}
+	for i, w := range want {
+		p := r.Problems[i]
+		if p.File != w.file || p.Line != w.line || !strings.Contains(p.Message, w.sub) {
+			t.Fatalf("problem[%d] = %s:%d %q, want %s:%d containing %q", i, p.File, p.Line, p.Message, w.file, w.line, w.sub)
+		}
+	}
+}

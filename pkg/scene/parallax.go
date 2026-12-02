@@ -19,7 +19,11 @@ func NewParallaxLayer(name string, order int, parallaxX, parallaxY float32) *Lay
 		Order:       order,
 		ParallaxX:   parallaxX,
 		ParallaxY:   parallaxY,
+		Opacity:     1,
+		Scale:       1,
 		parallaxSet: true,
+		opacitySet:  true,
+		scaleSet:    true,
 	}
 }
 
@@ -94,16 +98,63 @@ func (l *Layer) repeatRanges(vb core.Bounds) (minCol, maxCol, minRow, maxRow int
 	return minCol, maxCol, minRow, maxRow, repeatX, repeatY
 }
 
-func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera, stats *sprite.DrawCounter) {
+// contentCamera adjusts pcam into the layer's rotated/scaled content space for repeat range and tilemap culling.
+func (l *Layer) contentCamera(pcam tilemap.Camera, scale float32) tilemap.Camera {
+	if l.Rotation == 0 && scale == 1 {
+		return pcam
+	}
+	cc := pcam
+	rx, ry := float64(pcam.X), float64(pcam.Y)
+	if l.Rotation != 0 {
+		sn, cs := math.Sincos(float64(-l.Rotation))
+		rx, ry = rx*cs-ry*sn, rx*sn+ry*cs
+	}
+	cc.X = float32(rx / float64(scale))
+	cc.Y = float32(ry / float64(scale))
+	zoom := pcam.Zoom
+	if zoom <= 0 {
+		zoom = 1
+	}
+	cc.Zoom = zoom * float32(math.Abs(float64(scale)))
+	cc.Rotation = pcam.Rotation - l.Rotation
+	return cc
+}
+
+func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera, stats *sprite.DrawCounter, sceneTint core.Color) {
+	scale := l.EffectiveScale()
+	if !isFinite32(scale) || scale == 0 || !isFinite32(l.Rotation) {
+		return
+	}
+	tintRGB, alpha, tinted, hidden := combineTintOpacity(sceneTint, l.Tint, l.EffectiveOpacity())
+	if hidden {
+		return
+	}
+	mod := layerModulate{
+		tintRGB: tintRGB,
+		alpha:   alpha,
+		tinted:  tinted,
+		active:  tinted || alpha < 1,
+	}
+	if restoreTM := l.pushTilemapModulate(mod); restoreTM != nil {
+		defer restoreTM()
+	}
+
 	if l.Space == SpaceWorld && cam != nil {
 		pcam := l.parallaxCamera(cam)
 		d.Save()
 		pcam.Apply(d)
+		if l.Rotation != 0 {
+			d.Rotate(l.Rotation)
+		}
+		if scale != 1 {
+			d.Scale(scale, scale)
+		}
 
-		minCol, maxCol, minRow, maxRow, rx, ry := l.repeatRanges(pcam.VisibleBounds())
+		cc := l.contentCamera(pcam, scale)
+		minCol, maxCol, minRow, maxRow, rx, ry := l.repeatRanges(cc.VisibleBounds())
 		if !rx && !ry {
-			l.entries = l.buildDrawEntries(l.entries, &pcam, true)
-			l.drawEntries(d, l.entries, &pcam, stats)
+			l.entries = l.buildDrawEntries(l.entries, &cc, true)
+			l.drawEntries(d, l.entries, &cc, stats, mod)
 			clear(l.entries)
 			clear(l.ysortTiles)
 		} else {
@@ -117,7 +168,7 @@ func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera, stats *sp
 					if rx {
 						tx = float32(col) * l.RepeatWidth
 					}
-					tileCam := pcam
+					tileCam := cc
 					tileCam.X -= tx
 					tileCam.Y -= ty
 					if tx != 0 || ty != 0 {
@@ -125,7 +176,7 @@ func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera, stats *sp
 						d.Translate(tx, ty)
 					}
 					l.entries = l.buildDrawEntries(l.entries, &tileCam, true)
-					l.drawEntries(d, l.entries, &tileCam, stats)
+					l.drawEntries(d, l.entries, &tileCam, stats, mod)
 					clear(l.entries)
 					clear(l.ysortTiles)
 					if tx != 0 || ty != 0 {
@@ -139,16 +190,24 @@ func (l *Layer) drawWithParallax(d *core.Drawing, cam *tilemap.Camera, stats *sp
 		return
 	}
 
-	hasOffset := l.OffsetX != 0 || l.OffsetY != 0
-	if hasOffset {
+	hasXform := l.OffsetX != 0 || l.OffsetY != 0 || l.Rotation != 0 || scale != 1
+	if hasXform {
 		d.Save()
-		d.Translate(l.OffsetX, l.OffsetY)
+		if l.OffsetX != 0 || l.OffsetY != 0 {
+			d.Translate(l.OffsetX, l.OffsetY)
+		}
+		if l.Rotation != 0 {
+			d.Rotate(l.Rotation)
+		}
+		if scale != 1 {
+			d.Scale(scale, scale)
+		}
 	}
 	l.entries = l.buildDrawEntries(l.entries, nil, true)
-	l.drawEntries(d, l.entries, nil, stats)
+	l.drawEntries(d, l.entries, nil, stats, mod)
 	clear(l.entries)
 	clear(l.ysortTiles)
-	if hasOffset {
+	if hasXform {
 		d.Restore()
 	}
 }

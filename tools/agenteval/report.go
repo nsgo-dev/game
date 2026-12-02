@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,7 @@ type CriterionResult struct {
 type TaskReport struct {
 	ID          string            `json:"id"`
 	Title       string            `json:"title"`
+	Family      string            `json:"family,omitempty"`
 	Score       int               `json:"score"`
 	MaxScore    int               `json:"max_score"`
 	MinScore    int               `json:"min_score"`
@@ -45,6 +47,25 @@ type TaskReport struct {
 	failingTranscript     *Transcript
 }
 
+// FamilyCriterionSummary aggregates pass/fail counts and earned points for one rubric criterion across a task family.
+type FamilyCriterionSummary struct {
+	Name        string  `json:"name"`
+	PassedTasks int     `json:"passed_tasks"`
+	TotalTasks  int     `json:"total_tasks"`
+	PassRate    float64 `json:"pass_rate"`
+	Earned      int     `json:"earned"`
+	MaxWeight   int     `json:"max_weight"`
+}
+
+// FamilyReport summarizes task outcomes and per-criterion results for one task family so regressions point at a subsystem.
+type FamilyReport struct {
+	Family       string                   `json:"family"`
+	PassedTasks  int                      `json:"passed_tasks"`
+	TotalTasks   int                      `json:"total_tasks"`
+	AverageScore float64                  `json:"average_score"`
+	Criteria     []FamilyCriterionSummary `json:"criteria"`
+}
+
 // SuiteReport aggregates scores across every evaluated task.
 type SuiteReport struct {
 	Version      int                 `json:"version"`
@@ -60,6 +81,7 @@ type SuiteReport struct {
 	AverageScore float64             `json:"average_score"`
 	Passed       bool                `json:"passed"`
 	Tasks        []TaskReport        `json:"tasks"`
+	Families     []FamilyReport      `json:"families,omitempty"`
 	CommitSHA    string              `json:"commit_sha,omitempty"`
 	ContextHash  string              `json:"context_hash,omitempty"`
 	MCPTools     map[string][]string `json:"mcp_tools,omitempty"`
@@ -151,8 +173,79 @@ func BuildSuiteReport(mode string, tasks []TaskReport) SuiteReport {
 	}
 	if len(tasks) > 0 {
 		report.AverageScore = float64(sum) / float64(len(tasks))
+		report.Families = buildFamilyReports(tasks)
 	}
 	return report
+}
+
+func buildFamilyReports(tasks []TaskReport) []FamilyReport {
+	type famAcc struct {
+		passed        int
+		total         int
+		scoreSum      int
+		criteriaOrder []string
+		criteria      map[string]*FamilyCriterionSummary
+	}
+	byFamily := map[string]*famAcc{}
+	for _, t := range tasks {
+		fam := strings.TrimSpace(t.Family)
+		if fam == "" {
+			fam = "uncategorized"
+		}
+		acc := byFamily[fam]
+		if acc == nil {
+			acc = &famAcc{criteria: map[string]*FamilyCriterionSummary{}}
+			byFamily[fam] = acc
+		}
+		acc.total++
+		acc.scoreSum += t.Score
+		if t.Passed {
+			acc.passed++
+		}
+		for _, c := range t.Criteria {
+			cs := acc.criteria[c.Name]
+			if cs == nil {
+				cs = &FamilyCriterionSummary{Name: c.Name}
+				acc.criteria[c.Name] = cs
+				acc.criteriaOrder = append(acc.criteriaOrder, c.Name)
+			}
+			cs.TotalTasks++
+			if c.Passed {
+				cs.PassedTasks++
+			}
+			cs.Earned += c.Earned
+			cs.MaxWeight += c.Weight
+		}
+	}
+	if len(byFamily) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(byFamily))
+	for name := range byFamily {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	out := make([]FamilyReport, 0, len(names))
+	for _, name := range names {
+		acc := byFamily[name]
+		criteria := make([]FamilyCriterionSummary, 0, len(acc.criteriaOrder))
+		for _, cname := range acc.criteriaOrder {
+			cs := *acc.criteria[cname]
+			if cs.TotalTasks > 0 {
+				cs.PassRate = float64(cs.PassedTasks) / float64(cs.TotalTasks)
+			}
+			criteria = append(criteria, cs)
+		}
+		out = append(out, FamilyReport{
+			Family:       name,
+			PassedTasks:  acc.passed,
+			TotalTasks:   acc.total,
+			AverageScore: float64(acc.scoreSum) / float64(acc.total),
+			Criteria:     criteria,
+		})
+	}
+	return out
 }
 
 // BuildSkippedSuiteReport constructs a passing skipped report used when live agent evaluation is not configured.
@@ -205,7 +298,7 @@ func (r SuiteReport) RenderMarkdown() string {
 	fmt.Fprintf(&b, "- **Tasks passed**: %d / %d\n", r.PassedTasks, r.TotalTasks)
 	fmt.Fprintf(&b, "- **Average score**: %.1f / 100\n", r.AverageScore)
 
-	showAgentStats := r.Mode == ModeAgent
+	showAgentStats := r.Mode == ModeAgent || r.Mode == ModeEditor
 	var totalPrompt, totalCompletion int
 	for _, t := range r.Tasks {
 		if t.AgentTurns > 0 || t.AgentToolCalls > 0 {
@@ -250,6 +343,20 @@ func (r SuiteReport) RenderMarkdown() string {
 		} else {
 			fmt.Fprintf(&b, "| `%s` (%s) | %d/%d | %d | %d/%d | %s | %dms |\n",
 				t.ID, mdCell(t.Title), t.Score, t.MaxScore, t.MinScore, passedCriteria, len(t.Criteria), status, t.DurationMS)
+		}
+	}
+
+	if len(r.Families) > 0 {
+		b.WriteString("\n### Results by Task Family\n\n")
+		b.WriteString("| Family | Passed | Average | Per-Criterion Pass Rates |\n")
+		b.WriteString("| --- | ---: | ---: | --- |\n")
+		for _, fam := range r.Families {
+			parts := make([]string, 0, len(fam.Criteria))
+			for _, c := range fam.Criteria {
+				parts = append(parts, fmt.Sprintf("`%s`: %d/%d", mdCell(c.Name), c.PassedTasks, c.TotalTasks))
+			}
+			fmt.Fprintf(&b, "| `%s` | %d/%d | %.1f | %s |\n",
+				mdCell(fam.Family), fam.PassedTasks, fam.TotalTasks, fam.AverageScore, strings.Join(parts, ", "))
 		}
 	}
 
@@ -356,6 +463,17 @@ func (r SuiteReport) CompactForHistory() SuiteReport {
 				copy(tc.Criteria, t.Criteria)
 			}
 			cp.Tasks[i] = tc
+		}
+	}
+	if len(r.Families) > 0 {
+		cp.Families = make([]FamilyReport, len(r.Families))
+		for i, f := range r.Families {
+			fc := f
+			if len(f.Criteria) > 0 {
+				fc.Criteria = make([]FamilyCriterionSummary, len(f.Criteria))
+				copy(fc.Criteria, f.Criteria)
+			}
+			cp.Families[i] = fc
 		}
 	}
 	return cp

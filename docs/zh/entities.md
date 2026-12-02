@@ -74,6 +74,7 @@ entities.Each2[Position, Velocity](world, func(e entities.Entity, p *Position, v
 - `Build()` 校验约束并通过 Kahn 算法解析顺序，无约束冲突时按注册顺序决胜；引用不存在的目标返回 `ErrUnknownSystem`，存在环路返回 `ErrSystemCycle`。
 - `Order()` 返回解析后的系统名称列表，`String()` 将其格式化为 `"a -> b -> c"`，便于调试叠层显示。已禁用的系统在 `Order()` 中保持原有位置。
 - `Mode(ProcessMode)` 选择系统的运行模式：`ProcessPausable`（默认）仅在 `Step` 中运行，`ProcessWhenPaused` 仅在 `StepPaused` 中运行，`ProcessAlways` 在两者中都运行。
+- `Slices(k)` 让系统每步运行，但只遍历匹配实体中确定的 1/k。`World.Slice()` 报告本步到期的分片以及该分片自上次运行以来累计的 dt；`Each1Slice`、`Each2Slice` 与 `Each3Slice` 只访问稳定 `SliceOf` 句柄属于当前分片的实体，并把累计 dt 传给回调。每个实体每 k 步被访问一次，销毁实体不会让其他实体换片，同一步生成的一批实体分散到 k 步而不是每 k 步一次尖峰。`k <= 1` 时每步遍历所有实体。分片累计是调度器状态而非世界状态：在世界快照写到窗口中途后，用新调度器加载会重新开始分片，因此精确续跑应在 k 步边界保存并重建相同调度，或者把节奏状态放进实体的 `LOD` 组件并用 `LODSystem.Simulate`（该状态会随快照恢复）。
 - `Step(w, dt)` 在必要时完成解析并按顺序执行所有已启用的 `ProcessPausable` 与 `ProcessAlways` 系统，会在配置了 `FlushAfter()` 的系统执行后立即调用 `w.ApplyCommands()`，并在整步结束时再次调用，稳态运行零分配。`StepPaused(w, dt)` 按同样的解析顺序执行所有已启用的 `ProcessWhenPaused` 与 `ProcessAlways` 系统，同样零分配。
 - 对于可复用插件，`game/pkg/gameplugin` 会为每个调度器一次性添加四组标准阶段锚点（`StageInput` -> `StageUpdate` -> `StagePhysics` -> `StageLate`），让插件系统无需知晓游戏内部系统名即可挂载到对应阶段；见[插件](plugins.md#标准调度阶段)。
 
@@ -135,7 +136,28 @@ _ = wt
 - 可见性会继承：实体本身或任一祖先隐藏时，`WorldTransform2D.WorldVisible` 为 false。
 - `SetParent(child, parent, keepWorld)` 与 `Detach(child, keepWorld)` 默认保留子节点的局部变换；传入 `keepWorld` 时会重新计算局部变换，让子节点在屏幕上保持原位。若保持世界变换所需的相对变换含有切变（非均匀缩放父节点下的旋转子节点），会返回 `ErrNotDecomposable` 且不做任何修改；形成环时返回 `ErrCycle`，实体已销毁时返回 `ErrDeadEntity`。
 - 销毁父节点时按层级的 `RemovePolicy`（`SetRemovePolicy`）处理子节点：`RemoveDetach`（默认）分离子节点并保留其局部变换，`RemoveDetachKeepWorld` 分离子节点并保留其世界变换，`RemoveCascade` 销毁整棵子树。`DestroyWithPolicy(e, policy)` 可为单次调用指定策略。
+- 层级导航与兄弟排序：`h.Index(e)` 返回 `e` 在父节点直接子列表中的 0-based 位置（根节点或无效实体返回 `-1`）；`h.MoveChild(child, index)` 将子节点移动到指定兄弟索引（无父节点返回 `ErrNoParent`，越界返回 `ErrIndexOutOfRange`）；`h.EachDescendant(e, fn)` 按确定性前序遍历所有严格后代且稳态零分配（支持重入及遍历期间修改）；`h.IsAncestor(a, e)` 判断 `a` 是否为 `e` 的严格祖先。
 - 快照只包含已注册的组件：调用 `RegisterCodec[entities.Transform2D](w, "transform2d")` 才会保存局部变换。`WorldTransform2D` 是派生数据，无需编解码器，层级会根据恢复后的局部变换重新建立。
+
+## 分组
+
+实体可以归属于多个命名分组，成员信息保存在 `Groups` 组件中，并由 `World` 按确定性的生成顺序建立分组索引：
+
+```go
+world.AddToGroup(enemy, "enemies")
+world.AddToGroup(enemy, "solid")
+
+world.InGroup("enemies", func(e entities.Entity) bool {
+	// 遍历期间销毁实体或移出分组均安全。
+	return true
+})
+first, ok := world.FirstInGroup("enemies")
+world.RemoveFromGroup(enemy, "solid")
+```
+
+- **按分组索引且零分配**：`World.InGroup(group, fn)` 与 `World.FirstInGroup(group)` 直接读取按分组维护的索引；索引会在 `AddToGroup`、`RemoveFromGroup`、`Set[Groups]`、`Remove[Groups]`、`Destroy`、`Clear`、`Reset` 与 `Restore` 时自动同步，无需全量扫描实体，稳态遍历零堆分配。
+- **确定性生成顺序与修改安全**：即便槽位被回收或乱序加入分组，遍历仍严格按实体生成顺序进行。在 `InGroup` 回调内销毁或移除实体完全安全（遍历期间先打墓碑标记，退出循环后原地压缩）；遍历期间新加入的实体不会被当前进行中的调用访问。
+- **世界快照**：注册 `RegisterCodec[entities.Groups](w, "groups")` 即可在快照中保存分组，`Restore` 会自动重建分组索引。
 
 ## 从 YAML 场景生成实体
 
@@ -161,7 +183,7 @@ spawned, err := sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptio
 ```
 
 - **生成前校验与默认值**：当 `SpawnOptions.Components` 非 nil 时，会在生成第一个实体之前校验每个对象上的所有组件并填充注册默认值（`ComponentRegistry.Resolve`）。仅用于校验文件的注册表可将 `ComponentType.Spawn` 留空。
-- **确定性顺序**：实体按深度优先的文档顺序生成（父对象先于子对象，写入 `Transform2D`、`ObjectRef` 并挂入 `Hierarchy2D`），同一对象内的组件按组件名升序执行 `Spawn`。隐藏图层的顶层对象会以隐藏状态生成（整棵子树在世界中不可见），但仍会正常运行 `Spawn`。
+- **确定性顺序**：实体按深度优先的文档顺序生成（父对象先于子对象，写入 `Transform2D`、`ObjectRef`，对象声明了 `groups` 时同时附加 `Groups` 并挂入 `Hierarchy2D`），同一对象内的组件按组件名升序执行 `Spawn`。隐藏图层的顶层对象会以隐藏状态生成（整棵子树在世界中不可见），但仍会正常运行 `Spawn`。
 - **出错回滚**：若任一 `ComponentType.Spawn` 返回错误，本次调用期间已创建的实体会按逆序全部销毁（不影响 `w` 中原有实体），并返回包含图层名、对象 ID 与组件名的错误。
 - **连接场景**：`sceneformat.SpawnConnected(doc, world, reg, ctx)` 会将 `reg` 传给 `SpawnEntitiesWith`，因此信号处理函数可以直接通过 `entities.Get` 读取强类型组件。
 
@@ -204,7 +226,7 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 
 ## 排除过滤器
 
-`Each1Without[A, X]` 会遍历带有 `A` 的实体，同时跳过带有排除组件 `X` 的实体，保留确定性的稠密迭代且不分配内存。系统可用它排除死亡或休眠实体，无需在每个查询回调中重复判断。
+`Each1Without[A, X]` 会遍历带有 `A` 的实体，同时跳过带有排除组件 `X` 的实体，保留确定性的稠密迭代且不分配内存。`Each2Without[A, B, X]` 与 `Each3Without[A, B, C, X]` 对更宽的查询做同样的事，仍从最小的包含存储驱动遍历。系统可用它排除死亡或休眠实体，无需在每个查询回调中重复判断。
 
 ## 可选查询组件
 
@@ -246,5 +268,57 @@ _ = sched.AddSystem("combat", func(w *entities.World, _ time.Duration) {
 每次注册都会返回一个幂等的 `remove` 取消函数。钩子按注册顺序执行：
 
 - **销毁顺序**：销毁实体时先为其每个组件运行 `OnRemove`，再运行 `OnDestroy`。在 `Hierarchy2D` 的 `RemoveCascade` 策略下，后代节点先于父节点执行 `OnRemove` 和 `OnDestroy`（同级保持子节点顺序）；在 `RemoveDetach` 和 `RemoveDetachKeepWorld` 策略下，子节点保持存活，仅被销毁的父节点触发移除与销毁钩子。
-- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`、`Each1Without`、`Each2`、`Each2Opt`、`Each3`、`Each4`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
+- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`、`Each1Without`、`Each2`、`Each2Without`、`Each2Opt`、`Each3`、`Each3Without`、`Each4`、`Each1Slice`、`Each2Slice`、`Each3Slice`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
 - **批量状态切换**：`Restore`、`Clear`、`Reset` 和 `Dispose` **不会**触发钩子；已注册在 `w` 上的钩子在 `Clear`、`Reset` 和 `Restore` 之后继续保持有效。
+
+## 模拟细节层级（LOD）
+
+成千上万的群体单位在远离所有摄像机时不需要全速模拟。`entities` 提供为每个实体选择层级的确定性工具；游戏把结果存入 `LOD` 组件，并自行决定哪些系统跳过或降频处理远处层级，因此必须看到所有实体的系统（宽相位、生命值、网络复制）不受影响。
+
+- `NearestViewerDistance(x, y, viewers)` 返回到最近 `Viewer` 的距离，没有观察者时返回 `math.MaxFloat32`。
+- `ResolveLOD(current, distance, bands, hysteresis)` 把距离映射到 `MaxDistance` 能覆盖它的最近 `LODBand` 的 `Level`，超出所有分段时取最远分段。分段可以按任意顺序给出。`hysteresis` 是实体在切换层级前必须越过边界的距离比例，站在边界上的实体不会每步来回切换。该函数不分配内存。
+- `LOD` 是承载 `Level`、`Previous`、`Steps`（自实体上次更新以来经过的固定步数）、`LastDistance` 与 `Pending`（自上次更新以来累计的 dt）的组件。
+
+`LODSystem` 为所有携带 `LOD` 的实体解析层级，并可按层级节奏运行逐实体模拟：
+
+```go
+lod := entities.NewLODSystem(entities.LODSystemOptions{
+	Bands:      []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}},
+	Hysteresis: 0.1,
+	Caps:       []int{200, 400}, // 0 层最多 200 个，1 层最多 400 个；2 层不设上限
+	Cadence:    []int{1, 2, 4},  // 0 层每步，1 层每 2 步，2 层每 4 步
+})
+_ = sched.AddSystem("lod", func(w *entities.World, _ time.Duration) {
+	lod.Update(w, viewers) // 每步只读取一次观察者列表
+})
+_ = sched.AddSystem("crowd", func(w *entities.World, dt time.Duration) {
+	lod.Simulate(w, dt, func(w *entities.World, e entities.Entity, lod *entities.LOD, dt time.Duration) {
+		// 只为本步到期的实体执行转向和移动
+	})
+}, entities.After("lod"))
+```
+
+- `Update(w, viewers)` 用最近观察者测量每个实体，按配置的滞后阈值运行 `ResolveLOD`，然后在距离之后应用上限：某一层数量超过上限时，最远的实体降一层，距离相同时较大的 `Entity` 句柄先降，因此结果与存储顺序无关。`Caps` 中为零或负的项以及超出切片长度的层级表示不设上限。可用 `Position` 覆盖测量位置；默认使用实体的 `Transform2D`，没有该组件的实体被跳过。`Update` 只访问携带 `LOD` 的实体，因此游戏在生成实体时显式接入。
+- `Simulate(w, dt, fn)` 对每个按层级到期的实体调用一次 `fn`，传入该实体自上次更新以来累计的 dt。`Steps` 与 `Pending` 保存在 `LOD` 组件里，因此层级变化时累计 dt 会恰好传递一次——实体既不会冻结也不会跳跃——进入更快节奏的实体会立即到期。低于配置节奏的 `dt` 会被累加，所以按 `dt` 积分的系统覆盖的模拟时间与全速系统相同。
+- 游戏用 `RegisterCodec[entities.LOD](w, "lod")` 注册后，`LOD` 状态会随 `WorldSnapshot` 保存，重新加载的世界按原节奏继续，而不是让每个实体重新计时。步数计数与累计 dt 都是组件数据，不依赖存储顺序或随机数。
+- `LOD` 实体的累计 dt 以纳秒计，序列化为一个 JSON 数字。生成顺序与观察者位置一致时回放结果一致。`pkg/entities` 中的 `BenchmarkCrowd5000FullRate` 与 `BenchmarkCrowd5000LOD` 对比全速更新与该路径；降频路径执行的逐实体更新更少，是在手机级帧预算下几百与几千智能体之间的差别。
+
+```go
+bands := []entities.LODBand{{MaxDistance: 30, Level: 0}, {MaxDistance: 80, Level: 1}, {MaxDistance: 200, Level: 2}}
+entities.Each2[Position, entities.LOD](world, func(e entities.Entity, p *Position, lod *entities.LOD) bool {
+	d := entities.NearestViewerDistance(float32(p.X), float32(p.Y), viewers)
+	if next := entities.ResolveLOD(lod.Level, d, bands, 0.1); next != lod.Level {
+		lod.Previous, lod.Level = lod.Level, next
+	}
+	lod.LastDistance = d
+	return true
+})
+```
+
+## 网络复制
+
+若要在服务端和客户端之间自动复制整个 `World` 而无需手写实体生成与组件同步胶水代码，可使用 `github.com/nsgo-dev/game/pkg/online/netplay/worldsync`（详见 [netplay](netplay.md#实体世界复制worldsync)）。在服务端与客户端注册相同的 `uint16` 种类到 `*entities.Prefab` 映射（或用 `netplay.ParseReplicationYAML` 和 `worldsync.PrefabsFromDocument` 加载 `net/replication.yaml`），用 `worldsync.Sync[T]` 声明要同步的组件，在服务端调用 `WorldReplicator.Spawn`，在客户端调用 `WorldMirror.Poll`：
+
+- 同步组件优先使用二进制 `worldsync.LayoutCodec[T]` 或匹配的 `netplay.LayoutDocument` 量化布局编解码器，没有时自动回退到世界通过 `entities.RegisterCodec[T]` 注册的组件编解码器。
+- 未用 `worldsync.Sync[T]` 注册的组件（如仅客户端使用的特效或音频句柄）始终保持本地，不会被网络快照覆盖。
+- 在服务端通过 `WorldReplicator.Despawn` 或 `world.Destroy` 销毁实体时，会自动从 `ServerWorld` 移除并在所有客户端销毁对应的镜像实体。

@@ -12,7 +12,7 @@ Add a core-free `antiaddiction` package. `Window` evaluates the Friday-to-Sunday
 
 ## Consequences
 
-Account and purchase services can apply deterministic rules without trusting a client clock. Real-name verification, NPPA request signing, holiday calendar file loading, and session kicking remain integration work.
+Account and purchase services can apply deterministic rules without trusting a client clock. Full NPPA real-name verification, YAML holiday/workday calendar loading, `accounts` schema v4 persistence and `Refresh` gating, `liveops.Purchases` pre-checks, and the `gameui` health advisory screen are documented in [China NPPA real-name compliance, holiday calendar, and PII redaction](../feature/2026-12-01-china-anti-addiction-compliance-1649.md).
 
 ## Alternatives considered
 

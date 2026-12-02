@@ -1,0 +1,6 @@
+### Added
+
+- `pkg/scene`: added whole-scene `Scene.Tint`, `Scene.CullMask`, `SplitViewport.CullMask`, and `Layer` `Tint`, `Opacity` (`SetOpacity`/`EffectiveOpacity`), `Scale` (`SetScale`/`EffectiveScale`), `Rotation`, `AutoscrollX`/`AutoscrollY` (with `Step(dt)` wrapping cleanly across `RepeatX`/`RepeatY`), and `VisibilityLayers` bitmask filtering across draw and hit testing (#1368).
+- `pkg/sceneformat`: added `SceneDoc.Modulate`, `ObjectDoc`/`ObjectOverride` `Modulate`, `SelfModulate`, `Visible`, and `VisibilityLayers`, `LayerDoc`/`LayerOverride` `Tint`, `Opacity`, `AutoscrollX`/`AutoscrollY`, `Scale`, `Rotation`, and `VisibilityLayers`, `BuiltObject.WorldModulate` and `BuiltObject.WorldVisible` (skipping hidden subtrees in both draw and `BuiltScene.HitTest`/`HitTestAll`), and `VisibilityLayerTable` validation (#1368).
+- `pkg/skeletal` and `pkg/particles`: added `Skeleton.Tint` and `Emitter.Tint` RGBA color modulation so scene and object `modulate`/`selfModulate` tint sprites, skeletons, and particle emitters consistently (#1368).
+- `pkg/project`, `pkg/tooling/assetcheck`, and `pkg/editor`: added named `visibilityLayers` in `game.yaml`, `assetcheck` validation of scene visibility layer names against `game.yaml`, and 2D editor viewport support for `WorldVisible`, layer transforms, and layer overrides (#1368).

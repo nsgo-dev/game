@@ -100,6 +100,20 @@ func (a scene3DAssets) Image(path string) (image.Image, error) {
 	return a.files.Image(path)
 }
 
+// KTX2 loads the KTX2 texture bytes at path through ModelResolver or Resolver when it is a scenemodel.KTX2Resolver, and from the project's files otherwise.
+func (a scene3DAssets) KTX2(path string) ([]byte, error) {
+	if r, ok := a.models.(scenemodel.KTX2Resolver); ok {
+		return r.KTX2(path)
+	}
+	if r, ok := a.resolver.(scenemodel.KTX2Resolver); ok {
+		return r.KTX2(path)
+	}
+	if a.files == nil {
+		return nil, errNoProjectFiles
+	}
+	return a.files.KTX2(path)
+}
+
 // GridMap loads the 3D grid map at path through ModelResolver or Resolver when it is a scenemodel.GridMapResolver, and from the project's files otherwise.
 func (a scene3DAssets) GridMap(path string) (*world3d.GridMapDoc, error) {
 	if r, ok := a.models.(scenemodel.GridMapResolver); ok {

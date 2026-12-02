@@ -78,10 +78,11 @@ type adminSession struct {
 }
 
 type adminAccount struct {
-	ID         string           `json:"id"`
-	Email      string           `json:"email,omitempty"`
-	Created    string           `json:"created"`
-	Suspension *adminSuspension `json:"suspension,omitempty"`
+	ID            string           `json:"id"`
+	Email         string           `json:"email,omitempty"`
+	EmailVerified bool             `json:"emailVerified,omitempty"`
+	Created       string           `json:"created"`
+	Suspension    *adminSuspension `json:"suspension,omitempty"`
 }
 
 // adminAccountDetail is an account with what GET /admin/v1/accounts/{id} adds to a search result.
@@ -125,7 +126,7 @@ func (s *Service) suspensionJSON(sp *Suspension) *adminSuspension {
 }
 
 func (s *Service) accountJSON(a Account) adminAccount {
-	return adminAccount{ID: a.ID, Email: a.Email, Created: formatTime(a.Created), Suspension: s.suspensionJSON(a.Suspension)}
+	return adminAccount{ID: a.ID, Email: a.Email, EmailVerified: a.EmailVerified, Created: formatTime(a.Created), Suspension: s.suspensionJSON(a.Suspension)}
 }
 
 // searchParams are the query parameters GET /admin/v1/accounts accepts.

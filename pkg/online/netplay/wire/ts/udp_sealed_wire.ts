@@ -71,7 +71,7 @@ export interface UDPSealedDatagram {
   type: UDPDatagramType;
   peer: number;
   seq: number;
-  // Channel ID (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes).
+  // Channel ID in bits 0..6 (0=reliable_ordered, 1=unreliable, 2=unreliable_sequenced, 3..66=independent reliable lanes); bit 7 (0x80) marks a raw deflate-compressed payload.
   channel: number;
   // ChaCha20-Poly1305 ciphertext followed by the 16-byte Poly1305 authentication tag.
   sealed: Uint8Array;

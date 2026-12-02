@@ -205,12 +205,25 @@ func (r *Renderer) Setup(cx *core.Scope, dev *gpu.Device, s *Scene) error {
 				continue
 			}
 			if gt := r.textures[t]; gt == nil || !gt.Valid() {
-				tex, err := render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{
-					Label:    "lantern3d " + t.Name,
-					SRGB:     true,
-					Mipmaps:  true,
-					Retained: true,
-				})
+				var (
+					tex *render3d.GPUTexture
+					err error
+				)
+				if t.KTX2 != nil && len(t.KTX2.Bytes) > 0 {
+					tex, _, err = render3d.LoadKTX2(cx, dev, t.KTX2.Bytes, render3d.KTX2Upload{
+						Label:      "lantern3d " + t.Name,
+						Retained:   true,
+						Sampler:    t.Sampler,
+						ColorSpace: render3d.KTX2ColorSpaceSRGB,
+					})
+				} else {
+					tex, err = render3d.UploadTexture(cx, dev, t.Image, render3d.TextureUpload{
+						Label:    "lantern3d " + t.Name,
+						SRGB:     true,
+						Mipmaps:  true,
+						Retained: true,
+					})
+				}
 				if err != nil {
 					return fmt.Errorf("upload texture %s: %w", t.Name, err)
 				}

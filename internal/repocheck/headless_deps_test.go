@@ -1,7 +1,9 @@
 package repocheck_test
 
 import (
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,10 +13,12 @@ var headlessPackages = []string{
 	"./internal/savefile",
 	"./pkg/online/gameserver/...",
 	"./pkg/online/admin",
+	"./pkg/online/antiaddiction/...",
 	"./pkg/online/liveops/analytics",
 	"./pkg/online/liveops/crashreport",
 	"./pkg/online/liveops/schedule",
 	"./pkg/online/storeverify/...",
+	"./pkg/cues",
 	"./pkg/datatable",
 	"./pkg/jsonschema",
 	"./pkg/spatial/index",
@@ -37,5 +41,72 @@ func TestHeadlessPackagesDoNotDependOnNSGo(t *testing.T) {
 		if len(deps) > 0 {
 			t.Errorf("%s must not depend on NSGo, but pulls in: %s", pattern, strings.Join(deps, ", "))
 		}
+	}
+}
+
+// TestRuntimePackagesDoNotDependOnExcelize verifies that github.com/xuri/excelize/v2 stays
+// scoped to the CLI import helper (internal/gamecli/internal/datatablexlsx) and is never
+// linked by games, pkg/datatable, or pkg/editor.
+func TestRuntimePackagesDoNotDependOnExcelize(t *testing.T) {
+	for _, pattern := range []string{"./pkg/datatable/...", "./pkg/editor/..."} {
+		cmd := exec.Command("go", "list", "-deps", pattern)
+		cmd.Env = append(os.Environ(), "GOFLAGS=")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -deps %s: %v\n%s", pattern, err, out)
+		}
+		var deps []string
+		for line := range strings.Lines(string(out)) {
+			line = strings.TrimSpace(line)
+			if strings.Contains(line, "github.com/xuri/excelize") {
+				deps = append(deps, line)
+			}
+		}
+		if len(deps) > 0 {
+			t.Errorf("%s must not depend on excelize, but pulls in: %s", pattern, strings.Join(deps, ", "))
+		}
+	}
+}
+
+// TestAssetsDoesNotImportNetHTTP fails if core pkg/assets transitively imports
+// net/http, crypto/tls, or net on native or WebAssembly targets (remote asset
+// fetching and DLC belong in pkg/assets/remote).
+func TestAssetsDoesNotImportNetHTTP(t *testing.T) {
+	forbidden := []string{"net/http", "crypto/tls", "net"}
+	baseEnv := make([]string, 0, len(os.Environ())+3)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GOFLAGS=") || strings.HasPrefix(kv, "GOOS=") || strings.HasPrefix(kv, "GOARCH=") {
+			continue
+		}
+		baseEnv = append(baseEnv, kv)
+	}
+	baseEnv = append(baseEnv, "GOFLAGS=")
+
+	targets := []struct {
+		name string
+		env  []string
+	}{
+		{name: "native"},
+		{name: "js/wasm", env: []string{"GOOS=js", "GOARCH=wasm"}},
+	}
+	for _, tc := range targets {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("go", "list", "-deps", "./pkg/assets")
+			cmd.Env = append(slices.Clone(baseEnv), tc.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("go list -deps ./pkg/assets (%s): %v\n%s", tc.name, err, out)
+			}
+			var found []string
+			for line := range strings.Lines(string(out)) {
+				dep := strings.TrimSpace(line)
+				if slices.Contains(forbidden, dep) {
+					found = append(found, dep)
+				}
+			}
+			if len(found) > 0 {
+				t.Errorf("./pkg/assets (%s) must not transitively import %v, but imports: %v", tc.name, forbidden, found)
+			}
+		})
 	}
 }

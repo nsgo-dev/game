@@ -10,6 +10,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/sprite"
+	"github.com/nsgo-dev/game/pkg/tilemap"
 )
 
 // maxTilemapCells matches sceneformat's per-tilemap cell cap so invalid sizes are refused cleanly before allocation.
@@ -212,19 +213,139 @@ func (e *Editor) AddLayerTilemap(layerName, tileset string, tileWidth, tileHeigh
 	}
 	e.endTileStrokeForChange()
 	e.History.Execute(&addLayerTilemapCmd{
-		ed:        e,
-		layerName: l.Name,
-		tm:        tm,
-		prevTile:  e.ActiveTileID,
+		ed:            e,
+		layerName:     l.Name,
+		tm:            tm,
+		prevTile:      e.ActiveTileID,
+		prevTileLayer: e.ActiveTileLayer,
+		prevVersion:   e.Doc.Version,
+		newVersion:    e.Doc.Version,
+	})
+	return nil
+}
+
+// validateTilesetFileForSetup validates tilesetFile as a project-relative *.tileset.yaml path and loads its TilesetDoc when a resolver, project, or open tileset is available.
+func (e *Editor) validateTilesetFileForSetup(tilesetFile string) (*tilemap.TilesetDoc, error) {
+	tilesetFile = strings.TrimSpace(tilesetFile)
+	if tilesetFile == "" {
+		return nil, errors.New("editor: tileset file path must not be empty")
+	}
+	if err := validateProjectRelPath(tilesetFile); err != nil {
+		return nil, fmt.Errorf("editor: tileset file %q must be a slash-separated path inside the project", tilesetFile)
+	}
+	if !isTilesetFile(tilesetFile) {
+		return nil, fmt.Errorf("editor: tileset file %q must end in .tileset.yaml or .tileset.yml", tilesetFile)
+	}
+	if e.TilesetOpen() && e.tileset.matchesPath(tilesetFile) {
+		return e.tileset.doc, nil
+	}
+	if e.Resolver != nil || e.ProjectPath != "" {
+		doc, err := e.loadTilesetDoc(tilesetFile)
+		if err != nil {
+			return nil, fmt.Errorf("editor: tileset %q cannot be loaded: %w", tilesetFile, err)
+		}
+		return doc, nil
+	}
+	return nil, nil
+}
+
+// AddLayerLayeredTilemap attaches a new empty inline layered tilemap backed by a YAML tileset file (*.tileset.yaml) to layerName (or ActiveLayer when empty) as one undoable command.
+// When tileLayerName is empty, it defaults to the scene layer's name (or "tiles"). When tileWidth or tileHeight is 0 and the tileset loads, it defaults to the tileset's tile size.
+// Attaching a layered tilemap on a version 1 scene raises SceneDoc.Version to 2 (restored on Undo).
+func (e *Editor) AddLayerLayeredTilemap(layerName, tilesetFile, tileLayerName string, tileWidth, tileHeight, width, height int) error {
+	if e == nil || e.Doc == nil {
+		return errors.New("editor: no open scene")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	li, err := e.resolveLayerIndex(layerName)
+	if err != nil {
+		return err
+	}
+	l := &e.Doc.Layers[li]
+	if e.inheritedLayers()[l.Name] {
+		return e.inheritedErr(l.Name, "tilemap")
+	}
+	if l.Tilemap != nil {
+		return fmt.Errorf("editor: layer %q already has a tilemap", l.Name)
+	}
+	tilesetFile = strings.TrimSpace(tilesetFile)
+	doc, err := e.validateTilesetFileForSetup(tilesetFile)
+	if err != nil {
+		return err
+	}
+	if tileWidth == 0 && doc != nil {
+		tileWidth = doc.TileWidth
+	}
+	if tileHeight == 0 && doc != nil {
+		tileHeight = doc.TileHeight
+	}
+	if tileWidth <= 0 || tileHeight <= 0 {
+		return fmt.Errorf("editor: tile size (%dx%d) must be positive", tileWidth, tileHeight)
+	}
+	if width <= 0 || height <= 0 {
+		return fmt.Errorf("editor: grid size (%dx%d) must be positive", width, height)
+	}
+	if width > maxTilemapCells || height > maxTilemapCells || width > maxTilemapCells/height {
+		return fmt.Errorf("editor: grid size %dx%d exceeds %d tiles", width, height, maxTilemapCells)
+	}
+	tileLayerName = strings.TrimSpace(tileLayerName)
+	if tileLayerName == "" {
+		tileLayerName = l.Name
+		if tileLayerName == "" {
+			tileLayerName = "tiles"
+		}
+	}
+	emptyRow := sceneformat.FormatTileRow(make([]uint32, width))
+	rows := make([]string, height)
+	for r := range rows {
+		rows[r] = emptyRow
+	}
+	tm := &sceneformat.TilemapDoc{
+		TileWidth:   tileWidth,
+		TileHeight:  tileHeight,
+		Width:       width,
+		Height:      height,
+		TilesetFile: tilesetFile,
+		TileLayers: []sceneformat.TileLayerDoc{
+			{
+				Name: tileLayerName,
+				Rows: rows,
+			},
+		},
+	}
+	candidate := e.Doc.Clone()
+	if candidate.Version < 2 {
+		candidate.Version = 2
+	}
+	candidate.Layers[li].Tilemap = cloneTilemapDoc(tm)
+	if _, err := e.checkLayerEdit(candidate); err != nil {
+		return err
+	}
+	e.endTileStrokeForChange()
+	e.History.Execute(&addLayerTilemapCmd{
+		ed:            e,
+		layerName:     l.Name,
+		tm:            tm,
+		prevTile:      e.ActiveTileID,
+		prevTileLayer: e.ActiveTileLayer,
+		newTileLayer:  tileLayerName,
+		prevVersion:   e.Doc.Version,
+		newVersion:    candidate.Version,
 	})
 	return nil
 }
 
 type addLayerTilemapCmd struct {
-	ed        *Editor
-	layerName string
-	tm        *sceneformat.TilemapDoc
-	prevTile  int
+	ed            *Editor
+	layerName     string
+	tm            *sceneformat.TilemapDoc
+	prevTile      int
+	prevTileLayer string
+	newTileLayer  string
+	prevVersion   int
+	newVersion    int
 }
 
 func (c *addLayerTilemapCmd) Label() string { return "Add tilemap to " + c.layerName }
@@ -234,8 +355,12 @@ func (c *addLayerTilemapCmd) Do() {
 	if li < 0 {
 		return
 	}
+	c.ed.Doc.Version = c.newVersion
 	c.ed.Doc.Layers[li].Tilemap = cloneTilemapDoc(c.tm)
 	if c.ed.ActiveLayer == c.layerName {
+		if c.newTileLayer != "" {
+			c.ed.ActiveTileLayer = c.newTileLayer
+		}
 		c.ed.keepTileInPalette()
 	}
 	c.ed.Status = fmt.Sprintf("Added %dx%d tilemap to layer %s", c.tm.Width, c.tm.Height, c.layerName)
@@ -246,8 +371,10 @@ func (c *addLayerTilemapCmd) Undo() {
 	if li < 0 {
 		return
 	}
+	c.ed.Doc.Version = c.prevVersion
 	c.ed.Doc.Layers[li].Tilemap = nil
 	if c.ed.ActiveLayer == c.layerName {
+		c.ed.ActiveTileLayer = c.prevTileLayer
 		c.ed.ActiveTileID = c.prevTile
 		c.ed.keepTileInPalette()
 	}
@@ -407,6 +534,185 @@ func (c *setLayerTilemapTilesetCmd) Undo() {
 	}
 	tm.Tileset = c.oldTileset
 	c.ed.ActiveTileID = c.prevTile
+	c.ed.keepTileInPalette()
+}
+
+// SetLayerTilemapTilesetFile points layerName's inline tilemap (following Ref into SceneDoc.Tilemaps when referenced) at the YAML tileset file tilesetFile as one undoable command.
+// If the layer currently uses an atlas-backed (or single-grid) inline tilemap, it converts the grid to a layered grid naming tilesetFile while preserving every painted tile, raising a version 1 scene to version 2 (restored on Undo).
+// If the layer already uses a layered grid, it switches TilesetFile to tilesetFile after checking that every painted tile ID fits within the new tileset.
+func (e *Editor) SetLayerTilemapTilesetFile(layerName, tilesetFile string) error {
+	if e == nil || e.Doc == nil {
+		return errors.New("editor: no open scene")
+	}
+	if e.playing {
+		return ErrPlaying
+	}
+	li, err := e.resolveLayerIndex(layerName)
+	if err != nil {
+		return err
+	}
+	l := &e.Doc.Layers[li]
+	if e.inheritedLayers()[l.Name] {
+		return e.inheritedErr(l.Name, "tilemap")
+	}
+	tm, refName, err := e.editableInlineTilemap(l)
+	if err != nil {
+		return err
+	}
+	tilesetFile = strings.TrimSpace(tilesetFile)
+	doc, err := e.validateTilesetFileForSetup(tilesetFile)
+	if err != nil {
+		return err
+	}
+
+	next := cloneTilemapDoc(tm)
+	newTileLayer := e.ActiveTileLayer
+	if tm.IsLayered() {
+		if tm.TilesetFile == tilesetFile {
+			return nil
+		}
+		if doc != nil {
+			count := doc.Count()
+			for i := range tm.TileLayers {
+				cells, err := tm.TileLayers[i].Cells()
+				if err != nil {
+					return err
+				}
+				for _, cell := range cells {
+					id := int(cell & tilemap.TileIDMask)
+					if id > count {
+						return fmt.Errorf("editor: tileset %q has %d tiles, missing tile %d painted in layer %q", tilesetFile, count, id-1, tm.TileLayers[i].Name)
+					}
+				}
+			}
+		}
+		next.TilesetFile = tilesetFile
+	} else {
+		// Convert single-grid tilemap (atlas-backed or flat tilesetFile) to a layered grid, preserving every painted tile.
+		tileLayerName := l.Name
+		if tileLayerName == "" {
+			tileLayerName = "tiles"
+		}
+		var frameIndex map[string]int
+		if tm.Tileset != "" && doc != nil && doc.Atlas == tm.Tileset && len(doc.Frames) > 0 {
+			frameIndex = make(map[string]int, len(doc.Frames))
+			for idx, name := range doc.Frames {
+				frameIndex[name] = idx
+			}
+		}
+		rows := make([]string, tm.Height)
+		for r := 0; r < tm.Height; r++ {
+			rowCells := make([]uint32, tm.Width)
+			for c := 0; c < tm.Width; c++ {
+				idx := r*tm.Width + c
+				if idx >= len(tm.Data) {
+					continue
+				}
+				gid := tm.Data[idx]
+				if gid <= 0 {
+					continue
+				}
+				if frameIndex != nil {
+					key := strconv.Itoa(gid)
+					fi, ok := frameIndex[key]
+					if !ok {
+						return fmt.Errorf("editor: tileset %q does not include atlas frame %q painted in layer %q", tilesetFile, key, l.Name)
+					}
+					rowCells[c] = uint32(fi + 1)
+					continue
+				}
+				if doc != nil && gid > doc.Count() {
+					return fmt.Errorf("editor: tileset %q has %d tiles, missing tile %d painted in layer %q", tilesetFile, doc.Count(), gid-1, l.Name)
+				}
+				rowCells[c] = uint32(gid)
+			}
+			rows[r] = sceneformat.FormatTileRow(rowCells)
+		}
+		next.Tileset = ""
+		next.Data = nil
+		next.TilesetFile = tilesetFile
+		next.TileLayers = []sceneformat.TileLayerDoc{
+			{
+				Name: tileLayerName,
+				Rows: rows,
+			},
+		}
+		newTileLayer = tileLayerName
+	}
+
+	candidate := e.Doc.Clone()
+	if candidate.Version < 2 {
+		candidate.Version = 2
+	}
+	if refName != "" {
+		candidate.Tilemaps[refName] = cloneTilemapDoc(next)
+	} else {
+		candidate.Layers[li].Tilemap = cloneTilemapDoc(next)
+	}
+	if _, err := e.checkLayerEdit(candidate); err != nil {
+		return err
+	}
+	e.endTileStrokeForChange()
+	e.History.Execute(&setLayerTilemapTilesetFileCmd{
+		ed:            e,
+		layerName:     l.Name,
+		refName:       refName,
+		old:           cloneTilemapDoc(tm),
+		next:          next,
+		prevVersion:   e.Doc.Version,
+		newVersion:    candidate.Version,
+		prevTile:      e.ActiveTileID,
+		prevTileLayer: e.ActiveTileLayer,
+		newTileLayer:  newTileLayer,
+	})
+	return nil
+}
+
+type setLayerTilemapTilesetFileCmd struct {
+	ed            *Editor
+	layerName     string
+	refName       string
+	old           *sceneformat.TilemapDoc
+	next          *sceneformat.TilemapDoc
+	prevVersion   int
+	newVersion    int
+	prevTile      int
+	prevTileLayer string
+	newTileLayer  string
+}
+
+func (c *setLayerTilemapTilesetFileCmd) Label() string {
+	return "Set tilemap tileset file of " + c.layerName + " to " + c.next.TilesetFile
+}
+
+func (c *setLayerTilemapTilesetFileCmd) apply(tm *sceneformat.TilemapDoc, version int) {
+	c.ed.Doc.Version = version
+	if c.refName != "" {
+		if c.ed.Doc.Tilemaps != nil {
+			c.ed.Doc.Tilemaps[c.refName] = cloneTilemapDoc(tm)
+		}
+		return
+	}
+	if li := c.ed.layerIndex(c.layerName); li >= 0 {
+		c.ed.Doc.Layers[li].Tilemap = cloneTilemapDoc(tm)
+	}
+}
+
+func (c *setLayerTilemapTilesetFileCmd) Do() {
+	c.apply(c.next, c.newVersion)
+	if c.ed.ActiveLayer == c.layerName && c.newTileLayer != "" {
+		c.ed.ActiveTileLayer = c.newTileLayer
+	}
+	c.ed.keepTileInPalette()
+	c.ed.Status = fmt.Sprintf("Set layer %s tileset file to %s", c.layerName, c.next.TilesetFile)
+}
+
+func (c *setLayerTilemapTilesetFileCmd) Undo() {
+	c.apply(c.old, c.prevVersion)
+	if c.ed.ActiveLayer == c.layerName {
+		c.ed.ActiveTileLayer = c.prevTileLayer
+		c.ed.ActiveTileID = c.prevTile
+	}
 	c.ed.keepTileInPalette()
 }
 

@@ -26,3 +26,5 @@ build:
   open: false
   # Targets every host can build; game release builds all game.yaml presets (including macOS and iOS on a Mac).
   targets: [windows_x64, linux_x64, linux_arm64, android_arm64, web]
+  # Added by nsgo build -release (and store/steam builds) to compile out pkg/mcp, gamedebug, and hotreload.
+  release_tags: [release]

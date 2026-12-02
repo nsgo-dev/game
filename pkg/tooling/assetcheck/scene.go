@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -58,6 +59,14 @@ func (c *checker) checkScene(p string) {
 	if doc.Environment != nil && doc.Environment.Sky != nil && doc.Environment.Sky.HDR != "" {
 		s.skyHDR(doc.Environment.Sky.HDR, "environment", "sky", "hdr")
 	}
+	for i := range doc.Parameters {
+		p := &doc.Parameters[i]
+		if p.Type == sceneformat.ParameterAsset {
+			if ref, ok := p.Default.(string); ok && ref != "" {
+				s.checkParameterAsset(p, ref, "parameters", strconv.Itoa(i), "default")
+			}
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Tilemaps)) {
 		s.tilemap(doc.Tilemaps[name], "tilemaps", name)
 	}
@@ -78,9 +87,37 @@ func (c *checker) checkScene(p string) {
 			registry = nil
 		}
 	}
+	if visLayers := c.projectVisibilityLayers(s.project); visLayers != nil {
+		if _, err := sceneformat.ParseWith(data, sceneformat.ParseOptions{VisibilityLayers: visLayers}); err != nil {
+			c.yamlError(p, data, err)
+		}
+	}
 	if doc.RefersToScenes() {
 		s.sceneRefs(doc, registry, ownLocalWarn, ownDirWarn)
+	} else {
+		s.checkSceneLightmapSidecar(doc)
 	}
+}
+
+func (c *checker) projectVisibilityLayers(root string) *sceneformat.VisibilityLayerTable {
+	if c.visLayersByRoot == nil {
+		c.visLayersByRoot = make(map[string]*sceneformat.VisibilityLayerTable)
+	}
+	if tbl, ok := c.visLayersByRoot[root]; ok {
+		return tbl
+	}
+	var tbl *sceneformat.VisibilityLayerTable
+	p := project.FileName
+	if root != "." {
+		p = path.Join(root, project.FileName)
+	}
+	if data, err := fs.ReadFile(c.fsys, p); err == nil {
+		if f, err := project.Parse(data); err == nil {
+			tbl = f.VisibilityLayerTable()
+		}
+	}
+	c.visLayersByRoot[root] = tbl
+	return tbl
 }
 
 // located records err, a *sceneformat.ComponentError or *sceneformat.ConnectionError that names its line and column in the scene, at that position.
@@ -189,9 +226,11 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 			}
 		})
 	}
+	s.checkSceneParameterValues(doc, files)
 	if !ownLocalWarn || !ownDirWarn {
 		s.checkResolvedSceneLights(doc, resolved, ownLocalWarn, ownDirWarn)
 	}
+	s.checkSceneLightmapSidecar(resolved)
 	missing := false
 	for i, c := range conns {
 		for _, end := range []struct{ field, id, other string }{{"from", c.From, c.To}, {"to", c.To, c.From}} {
@@ -336,7 +375,7 @@ func (s *sceneCheck) overrides(doc *sceneformat.SceneDoc) []objectOverride {
 	return out
 }
 
-// unresolved reports err, why own (doc without its connections) does not resolve, at the instance that causes it when resolving each instance alone finds one, and otherwise at the inherits line, or at line 0 for a scene that inherits nothing.
+// unresolved reports err, why own (doc without its connections) does not resolve, at the instance that causes it when resolving each instance alone finds one, and otherwise at the FieldError path or inherits line, or at line 0 for a scene that inherits nothing.
 func (s *sceneCheck) unresolved(own *sceneformat.SceneDoc, files *sceneFiles, err error) {
 	found := false
 	walkInstances(own, func(o *sceneformat.ObjectDoc, steps []string) {
@@ -348,6 +387,11 @@ func (s *sceneCheck) unresolved(own *sceneformat.SceneDoc, files *sceneFiles, er
 			return
 		}
 		found = true
+		if fe, ok := errors.AsType[*sceneformat.FieldError](ierr); ok && len(fe.Path) >= 4 && fe.Path[0] == "layers" && fe.Path[2] == "objects" {
+			line, col := s.pos(append(slices.Clip(steps), fe.Path[4:]...)...)
+			s.problemOnObject(s.path, line, col, o.ID, "%v", ierr)
+			return
+		}
 		field := "scene"
 		if len(o.Overrides) > 0 && strings.Contains(ierr.Error(), " overrides ") {
 			field = "overrides"
@@ -357,11 +401,93 @@ func (s *sceneCheck) unresolved(own *sceneformat.SceneDoc, files *sceneFiles, er
 	if found {
 		return
 	}
+	if fe, ok := errors.AsType[*sceneformat.FieldError](err); ok && len(fe.Path) > 0 {
+		ownErr := own.Inherits == ""
+		if !ownErr {
+			if baseDoc, berr := files.Scene(own.Inherits); berr == nil {
+				if _, rerr := sceneformat.Resolve(baseDoc, files); rerr == nil {
+					ownErr = true
+				}
+			}
+		}
+		if ownErr {
+			if line, col := s.pos(fe.Path...); line > 0 {
+				s.problemAt(s.path, line, col, "%v", err)
+				return
+			}
+		}
+	}
 	line := 0
 	if own.Inherits != "" {
 		line = s.line("inherits")
 	}
 	s.problem(s.path, line, "%v", err)
+}
+
+func (s *sceneCheck) checkParameterAsset(p *sceneformat.SceneParameter, ref string, steps ...string) {
+	checkedKind := false
+	for _, b := range p.Bind {
+		if b.Component != "" || b.Property != "" {
+			continue
+		}
+		switch b.Field {
+		case "material":
+			s.material(ref, steps...)
+			checkedKind = true
+		case "gridMap":
+			s.gridMap(ref, s.line(steps...))
+			checkedKind = true
+		}
+	}
+	if !checkedKind {
+		s.fileRef(s.path, s.line(steps...), s.project, ref, "parameter asset")
+	}
+}
+
+func (s *sceneCheck) checkSceneParameterValues(doc *sceneformat.SceneDoc, files *sceneFiles) {
+	checkMap := func(scenePath string, values map[string]any, objID string, baseSteps []string) {
+		if len(values) == 0 || scenePath == "" {
+			return
+		}
+		raw, err := files.Scene(scenePath)
+		if err != nil {
+			return
+		}
+		res, err := sceneformat.Resolve(raw, files)
+		if err != nil {
+			res = raw
+		}
+		byName := make(map[string]*sceneformat.SceneParameter, len(res.Parameters))
+		for i := range res.Parameters {
+			byName[res.Parameters[i].Name] = &res.Parameters[i]
+		}
+		for _, name := range slices.Sorted(maps.Keys(values)) {
+			p := byName[name]
+			if p == nil || p.Type != sceneformat.ParameterAsset {
+				continue
+			}
+			ref, ok := values[name].(string)
+			if !ok || ref == "" {
+				continue
+			}
+			steps := append(slices.Clip(baseSteps), name)
+			if objID != "" {
+				s.withObject(s.path, objID, func() {
+					s.checkParameterAsset(p, ref, steps...)
+				})
+			} else {
+				s.checkParameterAsset(p, ref, steps...)
+			}
+		}
+	}
+	if doc.Inherits != "" && len(doc.ParameterValues) > 0 {
+		checkMap(doc.Inherits, doc.ParameterValues, "", []string{"parameterValues"})
+	}
+	walkInstances(doc, func(o *sceneformat.ObjectDoc, steps []string) {
+		if len(o.Parameters) > 0 {
+			checkMap(o.Scene, o.Parameters, o.ID, append(slices.Clip(steps), "parameters"))
+		}
+	})
 }
 
 // walkInstances calls fn for every object of doc's own layers, at any depth, that instances a scene file, with the steps to it in the scene file, in document order.
@@ -540,6 +666,10 @@ func (s *sceneCheck) objectsInCSG(objs []sceneformat.ObjectDoc, inCSGCombiner bo
 			}
 			if o.CSG != nil {
 				s.csgObject(o, inCSGCombiner, op)
+			}
+			_, hasSoundComp := o.Components[sceneformat.SoundComponentName]
+			if o.Sound != nil || hasSoundComp {
+				s.soundEmitter(o, op...)
 			}
 			if o.Components != nil {
 				s.animator(o, op...)
@@ -892,18 +1022,39 @@ func (s *sceneCheck) material(ref string, steps ...string) {
 		s.yamlError(p, data, err)
 		return
 	}
-	if mat.Texture != "" {
+	if mat.Texture != "" || mat.NormalMap != nil || mat.ORMMap != "" || mat.MetallicMap != "" || mat.RoughnessMap != "" || mat.EmissiveMap != nil {
 		var root yaml.Node
 		if err := yaml.Unmarshal(data, &root); err != nil {
 			s.yamlError(p, data, err) // ParseAs read it, so this does not happen.
 			return
 		}
-		s.imageRef(p, yamlLine(&root, []string{"texture"}), s.project, mat.Texture, "texture")
+		if mat.Texture != "" {
+			s.imageRef(p, yamlLine(&root, []string{"texture"}), s.project, mat.Texture, "texture")
+		}
+		if mat.NormalMap != nil {
+			s.imageRef(p, yamlLine(&root, []string{"normalMap", "texture"}), s.project, mat.NormalMap.Texture, "normalMap texture")
+		}
+		if mat.ORMMap != "" {
+			s.imageRef(p, yamlLine(&root, []string{"ormMap"}), s.project, mat.ORMMap, "ormMap")
+		}
+		if mat.MetallicMap != "" {
+			s.imageRef(p, yamlLine(&root, []string{"metallicMap"}), s.project, mat.MetallicMap, "metallicMap")
+		}
+		if mat.RoughnessMap != "" {
+			s.imageRef(p, yamlLine(&root, []string{"roughnessMap"}), s.project, mat.RoughnessMap, "roughnessMap")
+		}
+		if mat.EmissiveMap != nil {
+			s.imageRef(p, yamlLine(&root, []string{"emissiveMap", "texture"}), s.project, mat.EmissiveMap.Texture, "emissiveMap texture")
+		}
 	}
 }
 
-// particlesRef checks that an object's particle emitter file exists and parses with particles.UnmarshalConfigYAML, and when an atlas is named, that it exists and contains every frame in the emitter's frameNames.
+// particlesRef checks that an object's particle emitter or effect file exists and parses, that an atlas named for it exists and contains every frame its emitter definitions name, and that an effect's per-object params name declared parameters of the right type.
 func (s *sceneCheck) particlesRef(ref *sceneformat.ParticlesRef, steps ...string) {
+	if ref.Effect != "" {
+		s.effectRef(ref, steps...)
+		return
+	}
 	fileLine := s.line(append(slices.Clip(steps), "file")...)
 	p, ok := s.fileRef(s.path, fileLine, s.project, ref.File, "particles")
 	if !ok {
@@ -918,18 +1069,77 @@ func (s *sceneCheck) particlesRef(ref *sceneformat.ParticlesRef, steps ...string
 	if atlas == nil || atlas.frames == nil {
 		return
 	}
+	s.checkParticleFramesOn(s.path, atlasLine, ref.File, ref.Atlas, atlas, *cfg)
+}
+
+// effectRef checks that an object's particle effect file exists and parses, that its file-backed emitters exist and that an atlas named for it holds their frames, and that the object's params match the effect's declared parameters.
+func (s *sceneCheck) effectRef(ref *sceneformat.ParticlesRef, steps ...string) {
+	effectLine := s.line(append(slices.Clip(steps), "effect")...)
+	p, ok := s.fileRef(s.path, effectLine, s.project, ref.Effect, "particles effect")
+	if !ok {
+		return
+	}
+	eff := s.loadEffect(p)
+	if eff == nil {
+		return
+	}
+	if len(ref.Params) > 0 {
+		paramsLine := s.line(append(slices.Clip(steps), "params")...)
+		check := *eff
+		check.Params = maps.Clone(eff.Params)
+		for _, name := range slices.Sorted(maps.Keys(ref.Params)) {
+			if err := check.SetParamValue(name, ref.Params[name]); err != nil {
+				s.problem(s.path, paramsLine, "%v", err)
+			}
+		}
+	}
+	if ref.Atlas == "" {
+		return
+	}
+	atlasLine := s.line(append(slices.Clip(steps), "atlas")...)
+	atlas := s.findAtlas(s.path, atlasLine, s.project, ref.Atlas, "particles atlas")
+	if atlas == nil || atlas.frames == nil {
+		return
+	}
+	for _, em := range eff.Emitters {
+		var cfg *particles.Config
+		if em.File != "" {
+			if q := s.joinEffectFile(p, em.File); q != "" {
+				cfg = s.loadParticles(q)
+			}
+		} else if em.Config != nil {
+			cfg = em.Config
+		}
+		if cfg != nil {
+			s.checkParticleFramesOn(s.path, atlasLine, ref.Effect, ref.Atlas, atlas, *cfg)
+		}
+	}
+}
+
+// joinEffectFile resolves a file-backed emitter path, written relative to the asset root, for an effect at path p.
+func (s *sceneCheck) joinEffectFile(p, file string) string {
+	root := s.projectRoot(path.Dir(p))
+	q, err := resolve(root, file)
+	if err != nil {
+		s.problem(p, 0, "particles %v", err)
+		return ""
+	}
+	return q
+}
+
+func (s *sceneCheck) checkParticleFramesOn(problemFile string, line int, ref, atlasName string, atlas *atlasInfo, cfg particles.Config) {
 	var checkFrames func(c particles.Config)
 	checkFrames = func(c particles.Config) {
 		for _, fn := range c.FrameNames {
 			if !atlas.frames[fn] {
-				s.problem(s.path, atlasLine, "frame %q of particles %q is not in atlas %q (%s)", fn, ref.File, ref.Atlas, atlas.path)
+				s.problem(problemFile, line, "frame %q of particles %q is not in atlas %q (%s)", fn, ref, atlasName, atlas.path)
 			}
 		}
 		for _, sub := range c.SubEmitters {
 			checkFrames(sub.Config)
 		}
 	}
-	checkFrames(*cfg)
+	checkFrames(cfg)
 }
 
 func (c *checker) loadParticles(p string) *particles.Config {
@@ -948,6 +1158,53 @@ func (c *checker) loadParticles(p string) *particles.Config {
 	}
 	c.particles[p] = &cfg
 	return &cfg
+}
+
+// loadEffect parses and caches an effect file, checks that its file-backed emitters exist, and reports parse errors, unknown parameter bindings and missing emitter files on the effect file itself.
+func (c *checker) loadEffect(p string) *particles.Effect {
+	if eff, ok := c.effects[p]; ok {
+		return eff
+	}
+	c.effects[p] = nil
+	data, ok := c.readFile(p)
+	if !ok {
+		return nil
+	}
+	eff, err := particles.UnmarshalEffectYAML(data)
+	if err != nil {
+		c.yamlError(p, data, err)
+		return nil
+	}
+	var rootNode yaml.Node
+	if err := yaml.Unmarshal(data, &rootNode); err != nil {
+		c.yamlError(p, data, err)
+		return nil
+	}
+	root := c.projectRoot(path.Dir(p))
+	for i, em := range eff.Emitters {
+		if em.File == "" {
+			continue
+		}
+		q, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters", strconv.Itoa(i), "file"}), root, em.File, "effect emitter")
+		if ok {
+			c.loadParticles(q)
+		}
+	}
+	for i, em := range eff.Emitters3D {
+		if em.File == "" {
+			continue
+		}
+		q, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters3d", strconv.Itoa(i), "file"}), root, em.File, "effect 3D emitter")
+		if ok {
+			if data3D, ok := c.readFile(q); ok {
+				if _, err := particles.UnmarshalConfig3DYAML(data3D); err != nil {
+					c.yamlError(q, data3D, err)
+				}
+			}
+		}
+	}
+	c.effects[p] = &eff
+	return &eff
 }
 
 // yamlConnectionsCount returns the number of items in a scene's top-level connections sequence, or 0 when data is not valid YAML or has none.

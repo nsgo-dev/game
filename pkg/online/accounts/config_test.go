@@ -18,9 +18,24 @@ func configsEqual(a, b accounts.Config) bool {
 		slices.Equal(a.Audiences, b.Audiences) &&
 		a.TokenTTL == b.TokenTTL &&
 		a.DisableGuests == b.DisableGuests &&
+		a.RequireVerifiedEmail == b.RequireVerifiedEmail &&
 		a.Password == b.Password &&
 		slices.Equal(a.AllowedOrigins, b.AllowedOrigins) &&
-		a.Metrics == b.Metrics
+		a.Metrics == b.Metrics &&
+		mailConfigEqual(a.Mail, b.Mail)
+}
+
+func mailConfigEqual(a, b *accounts.MailConfig) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.CodeTTL != b.CodeTTL || a.RateLimit != b.RateLimit || a.RateWindow != b.RateWindow || a.From != b.From || a.Templates != b.Templates || a.DefaultLocale != b.DefaultLocale {
+		return false
+	}
+	if a.SMTP == nil || b.SMTP == nil {
+		return a.SMTP == b.SMTP
+	}
+	return *a.SMTP == *b.SMTP
 }
 
 func TestConfigRoundTripIsLossless(t *testing.T) {
@@ -40,9 +55,25 @@ func TestConfigRoundTripIsLossless(t *testing.T) {
 	}
 	def := accounts.DefaultConfig("https://accounts.example.com", "my-game")
 	def.DisableGuests = true
+	def.RequireVerifiedEmail = true
 	def.TokenTTL = accounts.Duration(90*time.Minute + 30*time.Second)
 	def.AllowedOrigins = []string{"https://play.example.com", "http://localhost:8080"}
 	def.Metrics = "127.0.0.1:9101"
+	def.Mail = &accounts.MailConfig{
+		CodeTTL:    accounts.Duration(20 * time.Minute),
+		RateLimit:  5,
+		RateWindow: accounts.Duration(30 * time.Minute),
+		From:       "accounts@example.com",
+		SMTP: &accounts.SMTPConfig{
+			Host:        "smtp.example.com",
+			Port:        587,
+			Username:    "mailer",
+			PasswordEnv: "CUSTOM_SMTP_PASS",
+			TLS:         "starttls",
+		},
+		Templates:     "mail",
+		DefaultLocale: "en",
+	}
 	out, err = def.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +86,7 @@ audiences:
   - leaderboard
 tokenTTL: 1h30m30s
 disableGuests: true
+requireVerifiedEmail: true
 password:
   minLength: 10
   argon2id:
@@ -65,6 +97,19 @@ allowedOrigins:
   - https://play.example.com
   - http://localhost:8080
 metrics: 127.0.0.1:9101
+mail:
+  codeTTL: 20m
+  rateLimit: 5
+  rateWindow: 30m
+  from: accounts@example.com
+  smtp:
+    host: smtp.example.com
+    port: 587
+    username: mailer
+    passwordEnv: CUSTOM_SMTP_PASS
+    tls: starttls
+  templates: mail
+  defaultLocale: en
 `
 	if string(out) != want {
 		t.Fatalf("Marshal =\n%s\nwant\n%s", out, want)
@@ -167,6 +212,21 @@ func TestParseConfigRefuses(t *testing.T) {
 		"empty audience listed":     testConfig + "audiences: ['']\n",
 		"audience listed twice":     testConfig + "audiences: [cloudsave, cloudsave]\n",
 		"not a map":                 "- version\n",
+		"mail codeTTL too short":    testConfig + "mail:\n  codeTTL: 30s\n",
+		"mail codeTTL too long":     testConfig + "mail:\n  codeTTL: 25h\n",
+		"mail codeTTL fraction":     testConfig + "mail:\n  codeTTL: 1m500ms\n",
+		"mail rateLimit negative":   testConfig + "mail:\n  rateLimit: -1\n",
+		"mail rateLimit huge":       testConfig + "mail:\n  rateLimit: 1001\n",
+		"mail rateWindow too short": testConfig + "mail:\n  rateWindow: 10s\n",
+		"mail bad from":             testConfig + "mail:\n  from: not-an-address\n",
+		"mail from crlf":            testConfig + "mail:\n  from: \"a@example.com\\r\\nBcc: x@example.com\"\n",
+		"mail bad defaultLocale":    testConfig + "mail:\n  defaultLocale: ../etc\n",
+		"mail smtp without from":    testConfig + "mail:\n  smtp:\n    host: smtp.example.com\n",
+		"mail smtp empty host":      testConfig + "mail:\n  from: a@example.com\n  smtp:\n    host: ''\n",
+		"mail smtp bad port":        testConfig + "mail:\n  from: a@example.com\n  smtp:\n    host: smtp.example.com\n    port: 70000\n",
+		"mail smtp bad tls":         testConfig + "mail:\n  from: a@example.com\n  smtp:\n    host: smtp.example.com\n    tls: ssl\n",
+		"mail smtp bad passwordEnv": testConfig + "mail:\n  from: a@example.com\n  smtp:\n    host: smtp.example.com\n    passwordEnv: 123BAD\n",
+		"mail unknown field":        testConfig + "mail:\n  extra: true\n",
 	}
 	for name, data := range cases {
 		if _, err := accounts.ParseConfig([]byte(data)); err == nil {

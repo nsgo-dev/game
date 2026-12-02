@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/a11y"
+	"github.com/nsgo-dev/game/pkg/online/liveops"
 	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -518,6 +519,20 @@ func (g *caveRun) renderEndOverlay(cx *core.Scope) core.Node {
 									FontSize:   13,
 									FontFamily: core.FontMonospace,
 									TextAlign:  core.TextAlignCenter,
+								},
+							},
+							core.Show{
+								When: func() bool {
+									return !won && g.portal != nil && g.portal.Provider != liveops.PortalNone
+								},
+								Then: func(cx *core.Scope) core.Node {
+									return ui.Button{
+										Text:    "Watch Ad: +1 Heart",
+										Variant: ui.ButtonSecondary,
+										TestID:  "rewarded-continue-btn",
+										Style:   core.Style{Width: core.Pct(100)},
+										OnPress: g.continueWithReward,
+									}
 								},
 							},
 							ui.Button{

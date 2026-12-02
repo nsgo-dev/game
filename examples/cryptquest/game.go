@@ -28,18 +28,10 @@ const (
 	playerHitboxSize = 10
 	enemyHitboxSize  = 10
 	enemyPathRadius  = float32(enemyHitboxSize) * 0.5 * math.Sqrt2
-	playerSpeed      = 68
-	enemyPatrolSpeed = 34
-	enemyChaseSpeed  = 48
 
-	senseRadius     = 5.0 * TileSize  // 80 pts: hears footsteps around corners
-	sightRadius     = 8.0 * TileSize  // 128 pts: unobstructed line-of-sight
-	loseAggroRadius = 10.5 * TileSize // 168 pts: breaks chase when player escapes
-	interactRange   = 28.0
-	attackRange     = 28.0
-	repathInterval  = 200 * time.Millisecond
-
-	typewriterCharsPerSec = 48.0
+	interactRange  = 28.0
+	attackRange    = 28.0
+	repathInterval = 200 * time.Millisecond
 )
 
 // EnemyState identifies an enemy's current flow.Machine state.
@@ -260,8 +252,8 @@ func (g *Game) Reset() {
 	g.PlayerPrevY = g.Player.Bounds().Y
 	g.PlayerFacingX = 1
 	g.PlayerFacingY = 0
-	g.PlayerHP = 5
-	g.PlayerMaxHP = 5
+	g.PlayerHP = playerDefaultMaxHP
+	g.PlayerMaxHP = playerDefaultMaxHP
 	g.HurtCooldown = 0
 	g.AttackTimer = 0
 	g.HasRelic = false
@@ -907,7 +899,7 @@ func (g *Game) Load() error {
 	g.PlayerHP = snap.PlayerHP
 	g.PlayerMaxHP = snap.PlayerMaxHP
 	if g.PlayerMaxHP <= 0 {
-		g.PlayerMaxHP = 5
+		g.PlayerMaxHP = playerDefaultMaxHP
 	}
 	if g.PlayerHP <= 0 {
 		g.PlayerHP = g.PlayerMaxHP

@@ -24,6 +24,8 @@ The on-screen controls appear from the start on phones and tablets, stay hidden 
 
 When the active controller disconnects and no other controller is connected, the run pauses. Reconnect the original controller, press a button on another controller, or press a key to clear the alert. A manual pause stays active. Edit the alert's strings in `strings/`.
 
+The run also pauses when the window loses focus or the app goes to the background, and the pause menu stays until Resume is pressed.
+
 ## Running and testing
 
 ```sh

@@ -110,6 +110,7 @@ func (p *Project) scanTags(yamls []string) {
 
 		case keys["version"] && keys["stats"] && yamlKeysSubset(keys, "version", "stats", "effects"):
 			for _, eff := range items(field(doc, "effects")) {
+				p.recordTagRef(name, data, starts, field(eff, "cue"), FieldEffectCue)
 				for _, tn := range items(field(eff, "tags")) {
 					p.recordTagRef(name, data, starts, tn, FieldEffectTag)
 				}
@@ -141,6 +142,9 @@ func (p *Project) scanTags(yamls []string) {
 			for _, ab := range items(field(doc, "abilities")) {
 				for _, tn := range items(field(ab, "tags")) {
 					p.recordTagRef(name, data, starts, tn, FieldAbilityTag)
+				}
+				for _, tn := range items(field(ab, "cues")) {
+					p.recordTagRef(name, data, starts, tn, FieldAbilityCue)
 				}
 				for _, qKey := range []string{"requires", "blockedBy", "cancels"} {
 					if qn := derefQueryAlias(field(ab, qKey)); qn != nil {

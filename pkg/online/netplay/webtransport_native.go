@@ -1034,6 +1034,18 @@ func (s *WebTransportServer) SetChannelConfig(cfg ChannelConfig) {
 	s.channels = cfg
 }
 
+func (s *WebTransportServer) channelConfig() ChannelConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.channels
+}
+
+func (s *WebTransportServer) reserveLocalPeer() PeerID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.table.reserveID()
+}
+
 func (s *WebTransportServer) notify() {
 	select {
 	case s.changed <- struct{}{}:

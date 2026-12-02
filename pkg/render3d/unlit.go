@@ -620,7 +620,7 @@ func newGPUUnlitMaterial(cx *core.Scope, dev *gpu.Device, defaults *MaterialDefa
 //
 // opts applies as in [UploadGLTFMaterials]: Label prefixes the debug labels, Mipmaps forces mipmaps, DisableMipmaps turns them off, mipmaps are otherwise generated when the sampler's minFilter is mipmapped or unset, and MaxMipLevels, MaxAnisotropy and Retained carry over. The decoded texture and created sampler are owned by the returned material and closed with it.
 //
-// A baseColorTexture whose image comes only from an extension (such as KHR_texture_basisu or EXT_texture_webp, which glTF expresses as a texture without a source) returns an error wrapping [ErrInvalidUnlitMaterial] instead of silently drawing white.
+// A baseColorTexture whose image comes from KHR_texture_basisu (KTX2) uploads through [LoadKTX2] in sRGB. A baseColorTexture with no supported image source (for example an unsupported texture extension such as EXT_texture_webp with no core source) returns an error wrapping [ErrInvalidUnlitMaterial] instead of silently drawing white.
 func UploadGLTFUnlitMaterial(cx *core.Scope, dev *gpu.Device, defaults *MaterialDefaults, doc *gltf.Document, matIndex int, opts GLTFMaterialUpload) (*GPUUnlitMaterial, error) {
 	baseMat, err := UnlitMaterialFromGLTF(doc, matIndex, nil, nil)
 	if err != nil {
@@ -652,8 +652,9 @@ func UploadGLTFUnlitMaterial(cx *core.Scope, dev *gpu.Device, defaults *Material
 		return nil, fmt.Errorf("%w: glTF texture index %d out of range [0, %d)", ErrInvalidUnlitMaterial, texIdx, len(doc.Textures))
 	}
 	gt := doc.Textures[texIdx]
-	if gt.Source < 0 || gt.Source >= len(doc.Images) {
-		return nil, fmt.Errorf("%w: glTF texture %d has no core image source (index %d, %d images); images supplied only through a texture extension are not supported", ErrInvalidUnlitMaterial, texIdx, gt.Source, len(doc.Images))
+	imgIdx := gt.ImageIndex()
+	if imgIdx < 0 || imgIdx >= len(doc.Images) {
+		return nil, fmt.Errorf("%w: glTF texture %d has no supported image source (index %d, %d images); images supplied only through an unsupported texture extension are not supported", ErrInvalidUnlitMaterial, texIdx, imgIdx, len(doc.Images))
 	}
 	if gt.Sampler < -1 || gt.Sampler >= len(doc.Samplers) {
 		return nil, fmt.Errorf("%w: glTF texture %d sampler index %d out of range [-1, %d)", ErrInvalidUnlitMaterial, texIdx, gt.Sampler, len(doc.Samplers))
@@ -672,19 +673,36 @@ func UploadGLTFUnlitMaterial(cx *core.Scope, dev *gpu.Device, defaults *Material
 	sampOpts.Label = label + " sampler"
 	sampOpts.Retained = opts.Retained
 
-	img, err := doc.DecodeImage(gt.Source)
-	if err != nil {
-		return nil, fmt.Errorf("%w: decode baseColorTexture image %d: %w", ErrInvalidUnlitMaterial, gt.Source, err)
-	}
-	tex, err := UploadTexture(cx, dev, img, TextureUpload{
-		Label:        label + " baseColor",
-		SRGB:         true,
-		Mipmaps:      !opts.DisableMipmaps && (opts.Mipmaps || wantMipmaps),
-		MaxMipLevels: opts.MaxMipLevels,
-		Retained:     opts.Retained,
-	})
-	if err != nil {
-		return nil, err
+	var tex *GPUTexture
+	if gltfTextureUsesKTX2(doc, gt, imgIdx) {
+		raw, err := doc.ImageKTX2(imgIdx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: baseColorTexture image %d: %w", ErrInvalidUnlitMaterial, imgIdx, err)
+		}
+		tex, sampOpts, err = LoadKTX2(cx, dev, raw, KTX2Upload{
+			Label:      label + " baseColor",
+			Retained:   opts.Retained,
+			Sampler:    sampOpts,
+			ColorSpace: KTX2ColorSpaceSRGB,
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		img, err := doc.DecodeImage(imgIdx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: decode baseColorTexture image %d: %w", ErrInvalidUnlitMaterial, imgIdx, err)
+		}
+		tex, err = UploadTexture(cx, dev, img, TextureUpload{
+			Label:        label + " baseColor",
+			SRGB:         true,
+			Mipmaps:      !opts.DisableMipmaps && (opts.Mipmaps || wantMipmaps),
+			MaxMipLevels: opts.MaxMipLevels,
+			Retained:     opts.Retained,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	samp, err := NewGPUSampler(cx, dev, sampOpts)
 	if err != nil {

@@ -28,4 +28,4 @@ A full pool and stock model needs format and save-state decisions beyond this re
 
 ## Consequences
 
-Loot drafter implementations can request distinct offers from one seeded stream while staying replayable. Pool YAML, prerequisites, rank gating, finite copies and rerolls remain follow-up work under #1517.
+Loot drafter implementations can request distinct offers from one seeded stream while staying replayable. Pool YAML, prerequisites, rank gating, finite copies, rerolls, banish, lock and save state are implemented on top of this helper in [loot draft pools](2026-12-02-loot-draft-pools.md).

@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/tags"
 	"go.yaml.in/yaml/v3"
@@ -40,7 +41,7 @@ func (pt *projectTags) sourceFile() string {
 // *.tags.yaml files) and then checks every gameplay YAML file under each root that has a
 // registry, reporting undeclared tags with their loaderr field path, file/line, and
 // nearest-name suggestion.
-func (c *checker) checkTags(tagsFiles, gameYAMLs, otherYAMLs []string) {
+func (c *checker) checkTags(tagsFiles, gameYAMLs, otherYAMLs, scenes []string) {
 	isRegistryFile := make(map[string]bool, len(tagsFiles))
 	var regFiles []string
 
@@ -101,6 +102,61 @@ func (c *checker) checkTags(tagsFiles, gameYAMLs, otherYAMLs []string) {
 			continue
 		}
 		c.checkYAMLFileTags(p, pt)
+	}
+
+	for _, p := range scenes {
+		root := c.projectRoot(path.Dir(p))
+		pt := c.tagsByRoot[root]
+		if pt == nil || pt.registry == nil {
+			continue
+		}
+		c.checkSceneSmartObjectTags(p, pt)
+	}
+}
+
+func (c *checker) checkSceneSmartObjectTags(p string, pt *projectTags) {
+	data, err := fs.ReadFile(c.fsys, p)
+	if err != nil {
+		return
+	}
+	doc, err := sceneformat.Parse(data)
+	if err != nil {
+		return
+	}
+	checkTag := func(fieldPath, tagName string) {
+		if pt.registry.Has(tagName) {
+			return
+		}
+		line, col := loaderr.FindField(data, fieldPath)
+		if sug, ok := pt.registry.Nearest(tagName); ok {
+			c.problemAt(p, line, col, "%s: undeclared tag %q (not declared in %s); did you mean %q?", fieldPath, tagName, pt.sourceFile(), sug)
+		} else {
+			c.problemAt(p, line, col, "%s: undeclared tag %q (not declared in %s)", fieldPath, tagName, pt.sourceFile())
+		}
+	}
+	var walk func(objs []sceneformat.ObjectDoc, basePath string)
+	walk = func(objs []sceneformat.ObjectDoc, basePath string) {
+		for oi := range objs {
+			obj := &objs[oi]
+			objPath := loaderr.Join(basePath, oi)
+			if dbg, ok, err := sceneformat.ExtractSmartObject(obj, nil); err == nil && ok {
+				compPath := loaderr.Join(objPath, "components", sceneformat.SmartObjectComponentName)
+				for ti, tag := range dbg.Tags {
+					checkTag(loaderr.Join(compPath, "tags", ti), tag)
+				}
+				for si, sl := range dbg.Slots {
+					for ti, tag := range sl.Tags {
+						checkTag(loaderr.Join(compPath, "slots", si, "tags", ti), tag)
+					}
+				}
+			}
+			if len(obj.Children) > 0 {
+				walk(obj.Children, loaderr.Join(objPath, "children"))
+			}
+		}
+	}
+	for li := range doc.Layers {
+		walk(doc.Layers[li].Objects, loaderr.Path("layers", li, "objects"))
 	}
 }
 
@@ -203,6 +259,9 @@ func (c *checker) checkYAMLFileTags(p string, pt *projectTags) {
 		}
 		for i, eff := range sf.Effects {
 			ePath := loaderr.Path("effects", i)
+			if eff.Cue != "" {
+				checkTag(loaderr.Join(ePath, "cue"), eff.Cue)
+			}
 			for j, tag := range eff.Tags {
 				checkTag(loaderr.Join(ePath, "tags", j), tag)
 			}
@@ -241,6 +300,9 @@ func (c *checker) checkYAMLFileTags(p string, pt *projectTags) {
 			aPath := loaderr.Path("abilities", i)
 			for j, tag := range ab.Tags {
 				checkTag(loaderr.Join(aPath, "tags", j), tag)
+			}
+			for j, tag := range ab.Cues {
+				checkTag(loaderr.Join(aPath, "cues", j), tag)
 			}
 			if ab.Requires != nil {
 				ab.Requires.WalkTags(func(sub, tag string) {

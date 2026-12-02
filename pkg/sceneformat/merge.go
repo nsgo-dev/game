@@ -127,13 +127,16 @@ func (m *sceneMerger) run() *MergeResult {
 	out.Inherits = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "inherits", m.base.Inherits, m.ours.Inherits, m.theirs.Inherits)
 	out.Name = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "name", m.base.Name, m.ours.Name, m.theirs.Name)
 	out.NavMesh = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "navMesh", m.base.NavMesh, m.ours.NavMesh, m.theirs.NavMesh)
+	out.Lightmaps = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "lightmaps", m.base.Lightmaps, m.ours.Lightmaps, m.theirs.Lightmaps)
 	out.VirtualWidth = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "virtualWidth", m.base.VirtualWidth, m.ours.VirtualWidth, m.theirs.VirtualWidth)
 	out.VirtualHeight = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "virtualHeight", m.base.VirtualHeight, m.ours.VirtualHeight, m.theirs.VirtualHeight)
 	out.BackgroundColor = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "backgroundColor", m.base.BackgroundColor, m.ours.BackgroundColor, m.theirs.BackgroundColor)
 	out.AmbientColor = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "ambientColor", m.base.AmbientColor, m.ours.AmbientColor, m.theirs.AmbientColor)
+	out.Modulate = mergeScalar(m, &sceneSide, conflictCtx{scope: "scene"}, "modulate", m.base.Modulate, m.ours.Modulate, m.theirs.Modulate)
 	out.Camera = m.mergeCamera(&sceneSide, m.base.Camera, m.ours.Camera, m.theirs.Camera)
 	out.Environment = m.mergeEnvironment(&sceneSide, m.base.Environment, m.ours.Environment, m.theirs.Environment)
-	out.Parameters = mergeSceneParameters(m.base.Parameters, m.ours.Parameters, m.theirs.Parameters)
+	out.ParameterValues = m.mergeAnyMap(&sceneSide, conflictCtx{scope: "scene"}, "parameterValues", m.base.ParameterValues, m.ours.ParameterValues, m.theirs.ParameterValues)
+	out.Parameters = m.mergeSceneParameters(&sceneSide, m.base.Parameters, m.ours.Parameters, m.theirs.Parameters)
 	if side := sceneSide.side(); side != "" {
 		m.addMerged("scene", "", side, "changed")
 	}
@@ -217,14 +220,37 @@ func (s *sideTracker) side() string {
 // version across base, ours and theirs (never dropping below base) and never
 // emits a field conflict on version itself. Compatibility of the combined
 // document at that version is enforced by the post-merge Validate gate.
-func mergeSceneParameters(base, ours, theirs []SceneParameter) []SceneParameter {
-	if slices.EqualFunc(ours, theirs, func(a, b SceneParameter) bool { return reflect.DeepEqual(a, b) }) {
-		return slices.Clone(ours)
+func (m *sceneMerger) mergeSceneParameters(st *sideTracker, base, ours, theirs []SceneParameter) []SceneParameter {
+	eq := func(a, b []SceneParameter) bool {
+		return slices.EqualFunc(a, b, func(x, y SceneParameter) bool { return reflect.DeepEqual(x, y) })
 	}
-	if reflect.DeepEqual(ours, base) {
-		return slices.Clone(theirs)
+	if eq(ours, theirs) {
+		if !eq(ours, base) {
+			st.mark(true, true)
+		}
+		return cloneSceneParameters(ours)
 	}
-	return slices.Clone(ours)
+	if eq(ours, base) {
+		st.mark(false, true)
+		return cloneSceneParameters(theirs)
+	}
+	if eq(theirs, base) {
+		st.mark(true, false)
+		return cloneSceneParameters(ours)
+	}
+	var baseVal any
+	if m.hasBase {
+		baseVal = toYAMLValue(base)
+	}
+	m.addConflict(MergeConflict{
+		Kind:   ConflictField,
+		Scope:  "scene",
+		Field:  "parameters",
+		Base:   baseVal,
+		Ours:   toYAMLValue(ours),
+		Theirs: toYAMLValue(theirs),
+	})
+	return cloneSceneParameters(ours)
 }
 
 func mergeVersion(st *sideTracker, base, ours, theirs int) int {
@@ -885,16 +911,23 @@ func (m *sceneMerger) mergeLayerOverrides(base, ours, theirs map[string]LayerOve
 		case hasB && hasO && hasT:
 			st := sideTracker{}
 			out[k] = LayerOverride{
-				Space:        mergeScalar(m, &st, ctx, "space", b.Space, o.Space, t.Space),
-				Order:        mergePtr(m, &st, ctx, "order", b.Order, o.Order, t.Order),
-				Visible:      mergePtr(m, &st, ctx, "visible", b.Visible, o.Visible, t.Visible),
-				ParallaxX:    mergePtr(m, &st, ctx, "parallaxX", b.ParallaxX, o.ParallaxX, t.ParallaxX),
-				ParallaxY:    mergePtr(m, &st, ctx, "parallaxY", b.ParallaxY, o.ParallaxY, t.ParallaxY),
-				RepeatX:      mergePtr(m, &st, ctx, "repeatX", b.RepeatX, o.RepeatX, t.RepeatX),
-				RepeatY:      mergePtr(m, &st, ctx, "repeatY", b.RepeatY, o.RepeatY, t.RepeatY),
-				RepeatWidth:  mergePtr(m, &st, ctx, "repeatWidth", b.RepeatWidth, o.RepeatWidth, t.RepeatWidth),
-				RepeatHeight: mergePtr(m, &st, ctx, "repeatHeight", b.RepeatHeight, o.RepeatHeight, t.RepeatHeight),
-				Tilemap:      m.mergeTilemap(&st, ctx, "tilemap", b.Tilemap, o.Tilemap, t.Tilemap),
+				Space:            mergeScalar(m, &st, ctx, "space", b.Space, o.Space, t.Space),
+				Order:            mergePtr(m, &st, ctx, "order", b.Order, o.Order, t.Order),
+				Visible:          mergePtr(m, &st, ctx, "visible", b.Visible, o.Visible, t.Visible),
+				Tint:             mergePtr(m, &st, ctx, "tint", b.Tint, o.Tint, t.Tint),
+				Opacity:          mergePtr(m, &st, ctx, "opacity", b.Opacity, o.Opacity, t.Opacity),
+				ParallaxX:        mergePtr(m, &st, ctx, "parallaxX", b.ParallaxX, o.ParallaxX, t.ParallaxX),
+				ParallaxY:        mergePtr(m, &st, ctx, "parallaxY", b.ParallaxY, o.ParallaxY, t.ParallaxY),
+				AutoscrollX:      mergePtr(m, &st, ctx, "autoscrollX", b.AutoscrollX, o.AutoscrollX, t.AutoscrollX),
+				AutoscrollY:      mergePtr(m, &st, ctx, "autoscrollY", b.AutoscrollY, o.AutoscrollY, t.AutoscrollY),
+				Scale:            mergePtr(m, &st, ctx, "scale", b.Scale, o.Scale, t.Scale),
+				Rotation:         mergePtr(m, &st, ctx, "rotation", b.Rotation, o.Rotation, t.Rotation),
+				VisibilityLayers: mergeStringSlicePtr(m, &st, ctx, "visibilityLayers", b.VisibilityLayers, o.VisibilityLayers, t.VisibilityLayers),
+				RepeatX:          mergePtr(m, &st, ctx, "repeatX", b.RepeatX, o.RepeatX, t.RepeatX),
+				RepeatY:          mergePtr(m, &st, ctx, "repeatY", b.RepeatY, o.RepeatY, t.RepeatY),
+				RepeatWidth:      mergePtr(m, &st, ctx, "repeatWidth", b.RepeatWidth, o.RepeatWidth, t.RepeatWidth),
+				RepeatHeight:     mergePtr(m, &st, ctx, "repeatHeight", b.RepeatHeight, o.RepeatHeight, t.RepeatHeight),
+				Tilemap:          m.mergeTilemap(&st, ctx, "tilemap", b.Tilemap, o.Tilemap, t.Tilemap),
 			}
 			if side := st.side(); side != "" {
 				m.addMerged("layerOverride", k, side, "changed")
@@ -1027,52 +1060,152 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		return prefix + "." + sub
 	}
 	return ObjectOverride{
-		Name:            mergePtr(m, st, ctx, fn("name"), b.Name, o.Name, t.Name),
-		Prefab:          mergePtr(m, st, ctx, fn("prefab"), b.Prefab, o.Prefab, t.Prefab),
-		X:               mergePtr(m, st, ctx, fn("x"), b.X, o.X, t.X),
-		Y:               mergePtr(m, st, ctx, fn("y"), b.Y, o.Y, t.Y),
-		PosZ:            mergePtr(m, st, ctx, fn("posZ"), b.PosZ, o.PosZ, t.PosZ),
-		OriginX:         mergePtr(m, st, ctx, fn("originX"), b.OriginX, o.OriginX, t.OriginX),
-		OriginY:         mergePtr(m, st, ctx, fn("originY"), b.OriginY, o.OriginY, t.OriginY),
-		Rotation:        mergePtr(m, st, ctx, fn("rotation"), b.Rotation, o.Rotation, t.Rotation),
-		RotX:            mergePtr(m, st, ctx, fn("rotX"), b.RotX, o.RotX, t.RotX),
-		RotY:            mergePtr(m, st, ctx, fn("rotY"), b.RotY, o.RotY, t.RotY),
-		RotZ:            mergePtr(m, st, ctx, fn("rotZ"), b.RotZ, o.RotZ, t.RotZ),
-		ScaleX:          mergePtr(m, st, ctx, fn("scaleX"), b.ScaleX, o.ScaleX, t.ScaleX),
-		ScaleY:          mergePtr(m, st, ctx, fn("scaleY"), b.ScaleY, o.ScaleY, t.ScaleY),
-		ScaleZ:          mergePtr(m, st, ctx, fn("scaleZ"), b.ScaleZ, o.ScaleZ, t.ScaleZ),
-		Depth:           mergePtr(m, st, ctx, fn("depth"), b.Depth, o.Depth, t.Depth),
-		Mesh:            mergePtr(m, st, ctx, fn("mesh"), b.Mesh, o.Mesh, t.Mesh),
-		Model:           mergePtr(m, st, ctx, fn("model"), b.Model, o.Model, t.Model),
-		ModelNode:       mergePtr(m, st, ctx, fn("modelNode"), b.ModelNode, o.ModelNode, t.ModelNode),
-		ModelMesh:       mergePtr(m, st, ctx, fn("modelMesh"), b.ModelMesh, o.ModelMesh, t.ModelMesh),
-		GridMap:         mergePtr(m, st, ctx, fn("gridMap"), b.GridMap, o.GridMap, t.GridMap),
-		Terrain:         mergePtr(m, st, ctx, fn("terrain"), b.Terrain, o.Terrain, t.Terrain),
-		Occluder:        m.mergeOccluder(st, ctx, fn("occluder"), b.Occluder, o.Occluder, t.Occluder),
-		FlipX:           mergePtr(m, st, ctx, fn("flipX"), b.FlipX, o.FlipX, t.FlipX),
-		FlipY:           mergePtr(m, st, ctx, fn("flipY"), b.FlipY, o.FlipY, t.FlipY),
-		Alpha:           mergePtr(m, st, ctx, fn("alpha"), b.Alpha, o.Alpha, t.Alpha),
-		Z:               mergePtr(m, st, ctx, fn("z"), b.Z, o.Z, t.Z),
-		Sprite:          m.mergeSprite(st, ctx, fn("sprite"), b.Sprite, o.Sprite, t.Sprite),
-		Material:        mergePtr(m, st, ctx, fn("material"), b.Material, o.Material, t.Material),
-		Particles:       m.mergeParticles(st, ctx, fn("particles"), b.Particles, o.Particles, t.Particles),
-		Light:           m.mergeLight(st, ctx, fn("light"), b.Light, o.Light, t.Light),
-		Camera:          m.mergeCamera3D(st, ctx, fn("camera"), b.Camera, o.Camera, t.Camera),
-		ReflectionProbe: m.mergeReflectionProbe(st, ctx, fn("reflectionProbe"), b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
-		LightProbeGrid:  m.mergeLightProbeGrid(st, ctx, fn("lightProbeGrid"), b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
-		CSG:             mergeScene3DPtr(m, st, ctx, fn("csg"), b.CSG, o.CSG, t.CSG),
-		Sound:           mergePtr(m, st, ctx, fn("sound"), b.Sound, o.Sound, t.Sound),
-		SoundZone:       mergePtr(m, st, ctx, fn("soundZone"), b.SoundZone, o.SoundZone, t.SoundZone),
-		Lightmap:        mergePtr(m, st, ctx, fn("lightmap"), b.Lightmap, o.Lightmap, t.Lightmap),
-		Decal:           mergeScene3DPtr(m, st, ctx, fn("decal"), b.Decal, o.Decal, t.Decal),
-		Particles3D:     mergeScene3DPtr(m, st, ctx, fn("particles3d"), b.Particles3D, o.Particles3D, t.Particles3D),
-		Label3D:         mergeScene3DPtr(m, st, ctx, fn("label3d"), b.Label3D, o.Label3D, t.Label3D),
-		Sprite3D:        mergeScene3DPtr(m, st, ctx, fn("sprite3d"), b.Sprite3D, o.Sprite3D, t.Sprite3D),
-		Path3D:          mergeScene3DPtr(m, st, ctx, fn("path3d"), b.Path3D, o.Path3D, t.Path3D),
-		Components:      m.mergeAnyMap(st, ctx, fn("components"), b.Components, o.Components, t.Components),
-		Properties:      m.mergeAnyMap(st, ctx, fn("properties"), b.Properties, o.Properties, t.Properties),
-		Parameters:      m.mergeAnyMap(st, ctx, fn("parameters"), b.Parameters, o.Parameters, t.Parameters),
+		Name:             mergePtr(m, st, ctx, fn("name"), b.Name, o.Name, t.Name),
+		Prefab:           mergePtr(m, st, ctx, fn("prefab"), b.Prefab, o.Prefab, t.Prefab),
+		Groups:           m.mergeGroupsPtr(st, ctx, fn("groups"), b.Groups, o.Groups, t.Groups),
+		X:                mergePtr(m, st, ctx, fn("x"), b.X, o.X, t.X),
+		Y:                mergePtr(m, st, ctx, fn("y"), b.Y, o.Y, t.Y),
+		PosZ:             mergePtr(m, st, ctx, fn("posZ"), b.PosZ, o.PosZ, t.PosZ),
+		OriginX:          mergePtr(m, st, ctx, fn("originX"), b.OriginX, o.OriginX, t.OriginX),
+		OriginY:          mergePtr(m, st, ctx, fn("originY"), b.OriginY, o.OriginY, t.OriginY),
+		Rotation:         mergePtr(m, st, ctx, fn("rotation"), b.Rotation, o.Rotation, t.Rotation),
+		RotX:             mergePtr(m, st, ctx, fn("rotX"), b.RotX, o.RotX, t.RotX),
+		RotY:             mergePtr(m, st, ctx, fn("rotY"), b.RotY, o.RotY, t.RotY),
+		RotZ:             mergePtr(m, st, ctx, fn("rotZ"), b.RotZ, o.RotZ, t.RotZ),
+		ScaleX:           mergePtr(m, st, ctx, fn("scaleX"), b.ScaleX, o.ScaleX, t.ScaleX),
+		ScaleY:           mergePtr(m, st, ctx, fn("scaleY"), b.ScaleY, o.ScaleY, t.ScaleY),
+		ScaleZ:           mergePtr(m, st, ctx, fn("scaleZ"), b.ScaleZ, o.ScaleZ, t.ScaleZ),
+		Depth:            mergePtr(m, st, ctx, fn("depth"), b.Depth, o.Depth, t.Depth),
+		Mesh:             mergePtr(m, st, ctx, fn("mesh"), b.Mesh, o.Mesh, t.Mesh),
+		Model:            mergePtr(m, st, ctx, fn("model"), b.Model, o.Model, t.Model),
+		ModelNode:        mergePtr(m, st, ctx, fn("modelNode"), b.ModelNode, o.ModelNode, t.ModelNode),
+		ModelMesh:        mergePtr(m, st, ctx, fn("modelMesh"), b.ModelMesh, o.ModelMesh, t.ModelMesh),
+		GridMap:          mergePtr(m, st, ctx, fn("gridMap"), b.GridMap, o.GridMap, t.GridMap),
+		Terrain:          mergePtr(m, st, ctx, fn("terrain"), b.Terrain, o.Terrain, t.Terrain),
+		Occluder:         m.mergeOccluder(st, ctx, fn("occluder"), b.Occluder, o.Occluder, t.Occluder),
+		FlipX:            mergePtr(m, st, ctx, fn("flipX"), b.FlipX, o.FlipX, t.FlipX),
+		FlipY:            mergePtr(m, st, ctx, fn("flipY"), b.FlipY, o.FlipY, t.FlipY),
+		Alpha:            mergePtr(m, st, ctx, fn("alpha"), b.Alpha, o.Alpha, t.Alpha),
+		Modulate:         mergePtr(m, st, ctx, fn("modulate"), b.Modulate, o.Modulate, t.Modulate),
+		SelfModulate:     mergePtr(m, st, ctx, fn("selfModulate"), b.SelfModulate, o.SelfModulate, t.SelfModulate),
+		Visible:          mergePtr(m, st, ctx, fn("visible"), b.Visible, o.Visible, t.Visible),
+		VisibilityLayers: mergeStringSlicePtr(m, st, ctx, fn("visibilityLayers"), b.VisibilityLayers, o.VisibilityLayers, t.VisibilityLayers),
+		Z:                mergePtr(m, st, ctx, fn("z"), b.Z, o.Z, t.Z),
+		Sprite:           m.mergeSprite(st, ctx, fn("sprite"), b.Sprite, o.Sprite, t.Sprite),
+		Material:         mergePtr(m, st, ctx, fn("material"), b.Material, o.Material, t.Material),
+		Particles:        m.mergeParticles(st, ctx, fn("particles"), b.Particles, o.Particles, t.Particles),
+		Light:            m.mergeLight(st, ctx, fn("light"), b.Light, o.Light, t.Light),
+		Camera:           m.mergeCamera3D(st, ctx, fn("camera"), b.Camera, o.Camera, t.Camera),
+		ReflectionProbe:  m.mergeReflectionProbe(st, ctx, fn("reflectionProbe"), b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
+		LightProbeGrid:   m.mergeLightProbeGrid(st, ctx, fn("lightProbeGrid"), b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
+		CSG:              mergeScene3DPtr(m, st, ctx, fn("csg"), b.CSG, o.CSG, t.CSG),
+		Sound:            mergePtr(m, st, ctx, fn("sound"), b.Sound, o.Sound, t.Sound),
+		SoundZone:        mergePtr(m, st, ctx, fn("soundZone"), b.SoundZone, o.SoundZone, t.SoundZone),
+		Lightmap:         mergePtr(m, st, ctx, fn("lightmap"), b.Lightmap, o.Lightmap, t.Lightmap),
+		Decal:            mergeScene3DPtr(m, st, ctx, fn("decal"), b.Decal, o.Decal, t.Decal),
+		Particles3D:      mergeScene3DPtr(m, st, ctx, fn("particles3d"), b.Particles3D, o.Particles3D, t.Particles3D),
+		Label3D:          mergeScene3DPtr(m, st, ctx, fn("label3d"), b.Label3D, o.Label3D, t.Label3D),
+		Sprite3D:         mergeScene3DPtr(m, st, ctx, fn("sprite3d"), b.Sprite3D, o.Sprite3D, t.Sprite3D),
+		Path3D:           mergeScene3DPtr(m, st, ctx, fn("path3d"), b.Path3D, o.Path3D, t.Path3D),
+		Components:       m.mergeAnyMap(st, ctx, fn("components"), b.Components, o.Components, t.Components),
+		Properties:       m.mergeAnyMap(st, ctx, fn("properties"), b.Properties, o.Properties, t.Properties),
+		Parameters:       m.mergeAnyMap(st, ctx, fn("parameters"), b.Parameters, o.Parameters, t.Parameters),
 	}
+}
+
+func groupsEqual(a, b []string) bool {
+	return slices.Equal(canonicalGroupList(a), canonicalGroupList(b))
+}
+
+func groupsPtrEqual(a, b *[]string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return groupsEqual(*a, *b)
+}
+
+func (m *sceneMerger) mergeGroups(st *sideTracker, ctx conflictCtx, field string, base, ours, theirs []string) []string {
+	if groupsEqual(ours, theirs) {
+		if !groupsEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return canonicalGroupList(ours)
+	}
+	if groupsEqual(ours, base) {
+		st.mark(false, true)
+		return canonicalGroupList(theirs)
+	}
+	if groupsEqual(theirs, base) {
+		st.mark(true, false)
+		return canonicalGroupList(ours)
+	}
+	var baseVal any
+	if m.hasBase && len(base) > 0 {
+		baseVal = canonicalGroupList(base)
+	}
+	m.addConflict(MergeConflict{
+		Kind:   ConflictField,
+		Scope:  ctx.scope,
+		Layer:  ctx.layer,
+		Object: ctx.object,
+		Target: ctx.target,
+		Field:  field,
+		Base:   toYAMLValue(baseVal),
+		Ours:   toYAMLValue(canonicalGroupList(ours)),
+		Theirs: toYAMLValue(canonicalGroupList(theirs)),
+	})
+	return canonicalGroupList(ours)
+}
+
+func (m *sceneMerger) mergeGroupsPtr(st *sideTracker, ctx conflictCtx, field string, base, ours, theirs *[]string) *[]string {
+	if groupsPtrEqual(ours, theirs) {
+		if !groupsPtrEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return cloneStringSlicePtr(ours)
+	}
+	if groupsPtrEqual(ours, base) {
+		st.mark(false, true)
+		return cloneStringSlicePtr(theirs)
+	}
+	if groupsPtrEqual(theirs, base) {
+		st.mark(true, false)
+		return cloneStringSlicePtr(ours)
+	}
+	var baseVal, oursVal, theirsVal any
+	if m.hasBase && base != nil {
+		if norm := canonicalGroupList(*base); norm != nil {
+			baseVal = norm
+		} else {
+			baseVal = []string{}
+		}
+	}
+	if ours != nil {
+		if norm := canonicalGroupList(*ours); norm != nil {
+			oursVal = norm
+		} else {
+			oursVal = []string{}
+		}
+	}
+	if theirs != nil {
+		if norm := canonicalGroupList(*theirs); norm != nil {
+			theirsVal = norm
+		} else {
+			theirsVal = []string{}
+		}
+	}
+	m.addConflict(MergeConflict{
+		Kind:   ConflictField,
+		Scope:  ctx.scope,
+		Layer:  ctx.layer,
+		Object: ctx.object,
+		Target: ctx.target,
+		Field:  field,
+		Base:   toYAMLValue(baseVal),
+		Ours:   toYAMLValue(oursVal),
+		Theirs: toYAMLValue(theirsVal),
+	})
+	return cloneStringSlicePtr(ours)
 }
 
 func (m *sceneMerger) mergeSprite(st *sideTracker, ctx conflictCtx, prefix string, base, ours, theirs *SpriteRef) *SpriteRef {
@@ -1219,8 +1352,10 @@ func (m *sceneMerger) mergeParticles(st *sideTracker, ctx conflictCtx, prefix st
 		b = &ParticlesRef{}
 	}
 	return &ParticlesRef{
-		File:  mergeScalar(m, st, ctx, prefix+".file", b.File, ours.File, theirs.File),
-		Atlas: mergeScalar(m, st, ctx, prefix+".atlas", b.Atlas, ours.Atlas, theirs.Atlas),
+		File:   mergeScalar(m, st, ctx, prefix+".file", b.File, ours.File, theirs.File),
+		Effect: mergeScalar(m, st, ctx, prefix+".effect", b.Effect, ours.Effect, theirs.Effect),
+		Atlas:  mergeScalar(m, st, ctx, prefix+".atlas", b.Atlas, ours.Atlas, theirs.Atlas),
+		Params: m.mergeAnyMap(st, ctx, prefix+".params", b.Params, ours.Params, theirs.Params),
 	}
 }
 
@@ -2005,70 +2140,82 @@ func parentLocationOrNil(idx map[string]indexedObj, id string) any {
 
 func (m *sceneMerger) mergeLayerMetaFields(st *sideTracker, ctx conflictCtx, b, o, t *LayerDoc) *LayerDoc {
 	return &LayerDoc{
-		Name:         o.Name,
-		Space:        mergeScalar(m, st, ctx, "space", b.Space, o.Space, t.Space),
-		Order:        mergeScalar(m, st, ctx, "order", b.Order, o.Order, t.Order),
-		Visible:      mergePtr(m, st, ctx, "visible", b.Visible, o.Visible, t.Visible),
-		ParallaxX:    mergePtr(m, st, ctx, "parallaxX", b.ParallaxX, o.ParallaxX, t.ParallaxX),
-		ParallaxY:    mergePtr(m, st, ctx, "parallaxY", b.ParallaxY, o.ParallaxY, t.ParallaxY),
-		RepeatX:      mergeScalar(m, st, ctx, "repeatX", b.RepeatX, o.RepeatX, t.RepeatX),
-		RepeatY:      mergeScalar(m, st, ctx, "repeatY", b.RepeatY, o.RepeatY, t.RepeatY),
-		RepeatWidth:  mergeScalar(m, st, ctx, "repeatWidth", b.RepeatWidth, o.RepeatWidth, t.RepeatWidth),
-		RepeatHeight: mergeScalar(m, st, ctx, "repeatHeight", b.RepeatHeight, o.RepeatHeight, t.RepeatHeight),
-		Tilemap:      m.mergeTilemap(st, ctx, "tilemap", b.Tilemap, o.Tilemap, t.Tilemap),
+		Name:             o.Name,
+		Space:            mergeScalar(m, st, ctx, "space", b.Space, o.Space, t.Space),
+		Order:            mergeScalar(m, st, ctx, "order", b.Order, o.Order, t.Order),
+		Visible:          mergePtr(m, st, ctx, "visible", b.Visible, o.Visible, t.Visible),
+		Tint:             mergeScalar(m, st, ctx, "tint", b.Tint, o.Tint, t.Tint),
+		Opacity:          mergePtr(m, st, ctx, "opacity", b.Opacity, o.Opacity, t.Opacity),
+		ParallaxX:        mergePtr(m, st, ctx, "parallaxX", b.ParallaxX, o.ParallaxX, t.ParallaxX),
+		ParallaxY:        mergePtr(m, st, ctx, "parallaxY", b.ParallaxY, o.ParallaxY, t.ParallaxY),
+		AutoscrollX:      mergeScalar(m, st, ctx, "autoscrollX", b.AutoscrollX, o.AutoscrollX, t.AutoscrollX),
+		AutoscrollY:      mergeScalar(m, st, ctx, "autoscrollY", b.AutoscrollY, o.AutoscrollY, t.AutoscrollY),
+		Scale:            mergePtr(m, st, ctx, "scale", b.Scale, o.Scale, t.Scale),
+		Rotation:         mergeScalar(m, st, ctx, "rotation", b.Rotation, o.Rotation, t.Rotation),
+		VisibilityLayers: mergeStringSlice(m, st, ctx, "visibilityLayers", b.VisibilityLayers, o.VisibilityLayers, t.VisibilityLayers),
+		RepeatX:          mergeScalar(m, st, ctx, "repeatX", b.RepeatX, o.RepeatX, t.RepeatX),
+		RepeatY:          mergeScalar(m, st, ctx, "repeatY", b.RepeatY, o.RepeatY, t.RepeatY),
+		RepeatWidth:      mergeScalar(m, st, ctx, "repeatWidth", b.RepeatWidth, o.RepeatWidth, t.RepeatWidth),
+		RepeatHeight:     mergeScalar(m, st, ctx, "repeatHeight", b.RepeatHeight, o.RepeatHeight, t.RepeatHeight),
+		Tilemap:          m.mergeTilemap(st, ctx, "tilemap", b.Tilemap, o.Tilemap, t.Tilemap),
 	}
 }
 
 func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, t *ObjectDoc) *ObjectDoc {
 	return &ObjectDoc{
-		ID:              o.ID,
-		Name:            mergeScalar(m, st, ctx, "name", b.Name, o.Name, t.Name),
-		Prefab:          mergeScalar(m, st, ctx, "prefab", b.Prefab, o.Prefab, t.Prefab),
-		X:               mergeScalar(m, st, ctx, "x", b.X, o.X, t.X),
-		Y:               mergeScalar(m, st, ctx, "y", b.Y, o.Y, t.Y),
-		PosZ:            mergeScalar(m, st, ctx, "posZ", b.PosZ, o.PosZ, t.PosZ),
-		OriginX:         mergeScalar(m, st, ctx, "originX", b.OriginX, o.OriginX, t.OriginX),
-		OriginY:         mergeScalar(m, st, ctx, "originY", b.OriginY, o.OriginY, t.OriginY),
-		Rotation:        mergeScalar(m, st, ctx, "rotation", b.Rotation, o.Rotation, t.Rotation),
-		RotX:            mergeScalar(m, st, ctx, "rotX", b.RotX, o.RotX, t.RotX),
-		RotY:            mergeScalar(m, st, ctx, "rotY", b.RotY, o.RotY, t.RotY),
-		RotZ:            mergeScalar(m, st, ctx, "rotZ", b.RotZ, o.RotZ, t.RotZ),
-		ScaleX:          mergePtr(m, st, ctx, "scaleX", b.ScaleX, o.ScaleX, t.ScaleX),
-		ScaleY:          mergePtr(m, st, ctx, "scaleY", b.ScaleY, o.ScaleY, t.ScaleY),
-		ScaleZ:          mergePtr(m, st, ctx, "scaleZ", b.ScaleZ, o.ScaleZ, t.ScaleZ),
-		Depth:           mergeScalar(m, st, ctx, "depth", b.Depth, o.Depth, t.Depth),
-		Mesh:            mergeScalar(m, st, ctx, "mesh", b.Mesh, o.Mesh, t.Mesh),
-		Model:           mergeScalar(m, st, ctx, "model", b.Model, o.Model, t.Model),
-		ModelNode:       mergeScalar(m, st, ctx, "modelNode", b.ModelNode, o.ModelNode, t.ModelNode),
-		ModelMesh:       mergeScalar(m, st, ctx, "modelMesh", b.ModelMesh, o.ModelMesh, t.ModelMesh),
-		GridMap:         mergeScalar(m, st, ctx, "gridMap", b.GridMap, o.GridMap, t.GridMap),
-		Terrain:         mergeScalar(m, st, ctx, "terrain", b.Terrain, o.Terrain, t.Terrain),
-		Occluder:        m.mergeOccluder(st, ctx, "occluder", b.Occluder, o.Occluder, t.Occluder),
-		FlipX:           mergeScalar(m, st, ctx, "flipX", b.FlipX, o.FlipX, t.FlipX),
-		FlipY:           mergeScalar(m, st, ctx, "flipY", b.FlipY, o.FlipY, t.FlipY),
-		Alpha:           mergePtr(m, st, ctx, "alpha", b.Alpha, o.Alpha, t.Alpha),
-		Z:               mergeScalar(m, st, ctx, "z", b.Z, o.Z, t.Z),
-		Sprite:          m.mergeSprite(st, ctx, "sprite", b.Sprite, o.Sprite, t.Sprite),
-		Material:        mergeScalar(m, st, ctx, "material", b.Material, o.Material, t.Material),
-		Particles:       m.mergeParticles(st, ctx, "particles", b.Particles, o.Particles, t.Particles),
-		Light:           m.mergeLight(st, ctx, "light", b.Light, o.Light, t.Light),
-		Camera:          m.mergeCamera3D(st, ctx, "camera", b.Camera, o.Camera, t.Camera),
-		ReflectionProbe: m.mergeReflectionProbe(st, ctx, "reflectionProbe", b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
-		LightProbeGrid:  m.mergeLightProbeGrid(st, ctx, "lightProbeGrid", b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
-		CSG:             mergeScene3DPtr(m, st, ctx, "csg", b.CSG, o.CSG, t.CSG),
-		Sound:           mergePtr(m, st, ctx, "sound", b.Sound, o.Sound, t.Sound),
-		SoundZone:       mergePtr(m, st, ctx, "soundZone", b.SoundZone, o.SoundZone, t.SoundZone),
-		Lightmap:        mergePtr(m, st, ctx, "lightmap", b.Lightmap, o.Lightmap, t.Lightmap),
-		Decal:           mergeScene3DPtr(m, st, ctx, "decal", b.Decal, o.Decal, t.Decal),
-		Particles3D:     mergeScene3DPtr(m, st, ctx, "particles3d", b.Particles3D, o.Particles3D, t.Particles3D),
-		Label3D:         mergeScene3DPtr(m, st, ctx, "label3d", b.Label3D, o.Label3D, t.Label3D),
-		Sprite3D:        mergeScene3DPtr(m, st, ctx, "sprite3d", b.Sprite3D, o.Sprite3D, t.Sprite3D),
-		Path3D:          mergeScene3DPtr(m, st, ctx, "path3d", b.Path3D, o.Path3D, t.Path3D),
-		Components:      m.mergeAnyMap(st, ctx, "components", b.Components, o.Components, t.Components),
-		Properties:      m.mergeAnyMap(st, ctx, "properties", b.Properties, o.Properties, t.Properties),
-		Parameters:      m.mergeAnyMap(st, ctx, "parameters", b.Parameters, o.Parameters, t.Parameters),
-		Scene:           mergeScalar(m, st, ctx, "scene", b.Scene, o.Scene, t.Scene),
-		Overrides:       m.mergeObjectOverrides(st, ctx, "overrides", b.Overrides, o.Overrides, t.Overrides),
+		ID:               o.ID,
+		Name:             mergeScalar(m, st, ctx, "name", b.Name, o.Name, t.Name),
+		Prefab:           mergeScalar(m, st, ctx, "prefab", b.Prefab, o.Prefab, t.Prefab),
+		Groups:           m.mergeGroups(st, ctx, "groups", b.Groups, o.Groups, t.Groups),
+		X:                mergeScalar(m, st, ctx, "x", b.X, o.X, t.X),
+		Y:                mergeScalar(m, st, ctx, "y", b.Y, o.Y, t.Y),
+		PosZ:             mergeScalar(m, st, ctx, "posZ", b.PosZ, o.PosZ, t.PosZ),
+		OriginX:          mergeScalar(m, st, ctx, "originX", b.OriginX, o.OriginX, t.OriginX),
+		OriginY:          mergeScalar(m, st, ctx, "originY", b.OriginY, o.OriginY, t.OriginY),
+		Rotation:         mergeScalar(m, st, ctx, "rotation", b.Rotation, o.Rotation, t.Rotation),
+		RotX:             mergeScalar(m, st, ctx, "rotX", b.RotX, o.RotX, t.RotX),
+		RotY:             mergeScalar(m, st, ctx, "rotY", b.RotY, o.RotY, t.RotY),
+		RotZ:             mergeScalar(m, st, ctx, "rotZ", b.RotZ, o.RotZ, t.RotZ),
+		ScaleX:           mergePtr(m, st, ctx, "scaleX", b.ScaleX, o.ScaleX, t.ScaleX),
+		ScaleY:           mergePtr(m, st, ctx, "scaleY", b.ScaleY, o.ScaleY, t.ScaleY),
+		ScaleZ:           mergePtr(m, st, ctx, "scaleZ", b.ScaleZ, o.ScaleZ, t.ScaleZ),
+		Depth:            mergeScalar(m, st, ctx, "depth", b.Depth, o.Depth, t.Depth),
+		Mesh:             mergeScalar(m, st, ctx, "mesh", b.Mesh, o.Mesh, t.Mesh),
+		Model:            mergeScalar(m, st, ctx, "model", b.Model, o.Model, t.Model),
+		ModelNode:        mergeScalar(m, st, ctx, "modelNode", b.ModelNode, o.ModelNode, t.ModelNode),
+		ModelMesh:        mergeScalar(m, st, ctx, "modelMesh", b.ModelMesh, o.ModelMesh, t.ModelMesh),
+		GridMap:          mergeScalar(m, st, ctx, "gridMap", b.GridMap, o.GridMap, t.GridMap),
+		Terrain:          mergeScalar(m, st, ctx, "terrain", b.Terrain, o.Terrain, t.Terrain),
+		Occluder:         m.mergeOccluder(st, ctx, "occluder", b.Occluder, o.Occluder, t.Occluder),
+		FlipX:            mergeScalar(m, st, ctx, "flipX", b.FlipX, o.FlipX, t.FlipX),
+		FlipY:            mergeScalar(m, st, ctx, "flipY", b.FlipY, o.FlipY, t.FlipY),
+		Alpha:            mergePtr(m, st, ctx, "alpha", b.Alpha, o.Alpha, t.Alpha),
+		Modulate:         mergeScalar(m, st, ctx, "modulate", b.Modulate, o.Modulate, t.Modulate),
+		SelfModulate:     mergeScalar(m, st, ctx, "selfModulate", b.SelfModulate, o.SelfModulate, t.SelfModulate),
+		Visible:          mergePtr(m, st, ctx, "visible", b.Visible, o.Visible, t.Visible),
+		VisibilityLayers: mergeStringSlice(m, st, ctx, "visibilityLayers", b.VisibilityLayers, o.VisibilityLayers, t.VisibilityLayers),
+		Z:                mergeScalar(m, st, ctx, "z", b.Z, o.Z, t.Z),
+		Sprite:           m.mergeSprite(st, ctx, "sprite", b.Sprite, o.Sprite, t.Sprite),
+		Material:         mergeScalar(m, st, ctx, "material", b.Material, o.Material, t.Material),
+		Particles:        m.mergeParticles(st, ctx, "particles", b.Particles, o.Particles, t.Particles),
+		Light:            m.mergeLight(st, ctx, "light", b.Light, o.Light, t.Light),
+		Camera:           m.mergeCamera3D(st, ctx, "camera", b.Camera, o.Camera, t.Camera),
+		ReflectionProbe:  m.mergeReflectionProbe(st, ctx, "reflectionProbe", b.ReflectionProbe, o.ReflectionProbe, t.ReflectionProbe),
+		LightProbeGrid:   m.mergeLightProbeGrid(st, ctx, "lightProbeGrid", b.LightProbeGrid, o.LightProbeGrid, t.LightProbeGrid),
+		CSG:              mergeScene3DPtr(m, st, ctx, "csg", b.CSG, o.CSG, t.CSG),
+		Sound:            mergePtr(m, st, ctx, "sound", b.Sound, o.Sound, t.Sound),
+		SoundZone:        mergePtr(m, st, ctx, "soundZone", b.SoundZone, o.SoundZone, t.SoundZone),
+		Lightmap:         mergePtr(m, st, ctx, "lightmap", b.Lightmap, o.Lightmap, t.Lightmap),
+		Decal:            mergeScene3DPtr(m, st, ctx, "decal", b.Decal, o.Decal, t.Decal),
+		Particles3D:      mergeScene3DPtr(m, st, ctx, "particles3d", b.Particles3D, o.Particles3D, t.Particles3D),
+		Label3D:          mergeScene3DPtr(m, st, ctx, "label3d", b.Label3D, o.Label3D, t.Label3D),
+		Sprite3D:         mergeScene3DPtr(m, st, ctx, "sprite3d", b.Sprite3D, o.Sprite3D, t.Sprite3D),
+		Path3D:           mergeScene3DPtr(m, st, ctx, "path3d", b.Path3D, o.Path3D, t.Path3D),
+		Components:       m.mergeAnyMap(st, ctx, "components", b.Components, o.Components, t.Components),
+		Properties:       m.mergeAnyMap(st, ctx, "properties", b.Properties, o.Properties, t.Properties),
+		Parameters:       m.mergeAnyMap(st, ctx, "parameters", b.Parameters, o.Parameters, t.Parameters),
+		Scene:            mergeScalar(m, st, ctx, "scene", b.Scene, o.Scene, t.Scene),
+		Overrides:        m.mergeObjectOverrides(st, ctx, "overrides", b.Overrides, o.Overrides, t.Overrides),
 	}
 }
 
@@ -2513,7 +2660,7 @@ func particlesEqual(a, b *ParticlesRef) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return *a == *b
+	return a.File == b.File && a.Effect == b.Effect && a.Atlas == b.Atlas && reflect.DeepEqual(a.Params, b.Params)
 }
 
 func layerMetaEqual(a, b *LayerDoc) bool {
@@ -2522,7 +2669,11 @@ func layerMetaEqual(a, b *LayerDoc) bool {
 	}
 	return a.Name == b.Name && a.Space == b.Space && a.Order == b.Order &&
 		ptrEqual(a.Visible, b.Visible) &&
+		a.Tint == b.Tint && ptrEqual(a.Opacity, b.Opacity) &&
 		ptrEqual(a.ParallaxX, b.ParallaxX) && ptrEqual(a.ParallaxY, b.ParallaxY) &&
+		a.AutoscrollX == b.AutoscrollX && a.AutoscrollY == b.AutoscrollY &&
+		ptrEqual(a.Scale, b.Scale) && a.Rotation == b.Rotation &&
+		slices.Equal(a.VisibilityLayers, b.VisibilityLayers) &&
 		a.RepeatX == b.RepeatX && a.RepeatY == b.RepeatY &&
 		a.RepeatWidth == b.RepeatWidth && a.RepeatHeight == b.RepeatHeight &&
 		tilemapEqual(a.Tilemap, b.Tilemap)
@@ -2531,7 +2682,11 @@ func layerMetaEqual(a, b *LayerDoc) bool {
 func layerOverrideEqual(a, b LayerOverride) bool {
 	return a.Space == b.Space && ptrEqual(a.Order, b.Order) &&
 		ptrEqual(a.Visible, b.Visible) &&
+		ptrEqual(a.Tint, b.Tint) && ptrEqual(a.Opacity, b.Opacity) &&
 		ptrEqual(a.ParallaxX, b.ParallaxX) && ptrEqual(a.ParallaxY, b.ParallaxY) &&
+		ptrEqual(a.AutoscrollX, b.AutoscrollX) && ptrEqual(a.AutoscrollY, b.AutoscrollY) &&
+		ptrEqual(a.Scale, b.Scale) && ptrEqual(a.Rotation, b.Rotation) &&
+		stringSlicePtrEqual(a.VisibilityLayers, b.VisibilityLayers) &&
 		ptrEqual(a.RepeatX, b.RepeatX) && ptrEqual(a.RepeatY, b.RepeatY) &&
 		ptrEqual(a.RepeatWidth, b.RepeatWidth) && ptrEqual(a.RepeatHeight, b.RepeatHeight) &&
 		tilemapEqual(a.Tilemap, b.Tilemap)
@@ -2540,6 +2695,7 @@ func layerOverrideEqual(a, b LayerOverride) bool {
 func objectOverrideEqual(a, b ObjectOverride) bool {
 	return ptrEqual(a.Name, b.Name) &&
 		ptrEqual(a.Prefab, b.Prefab) &&
+		groupsPtrEqual(a.Groups, b.Groups) &&
 		ptrEqual(a.X, b.X) &&
 		ptrEqual(a.Y, b.Y) &&
 		ptrEqual(a.PosZ, b.PosZ) &&
@@ -2563,6 +2719,10 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		ptrEqual(a.FlipX, b.FlipX) &&
 		ptrEqual(a.FlipY, b.FlipY) &&
 		ptrEqual(a.Alpha, b.Alpha) &&
+		ptrEqual(a.Modulate, b.Modulate) &&
+		ptrEqual(a.SelfModulate, b.SelfModulate) &&
+		ptrEqual(a.Visible, b.Visible) &&
+		stringSlicePtrEqual(a.VisibilityLayers, b.VisibilityLayers) &&
 		ptrEqual(a.Z, b.Z) &&
 		spriteEqual(a.Sprite, b.Sprite) &&
 		ptrEqual(a.Material, b.Material) &&
@@ -2591,6 +2751,7 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 	return a.ID == b.ID &&
 		a.Name == b.Name &&
 		a.Prefab == b.Prefab &&
+		groupsEqual(a.Groups, b.Groups) &&
 		a.X == b.X &&
 		a.Y == b.Y &&
 		a.PosZ == b.PosZ &&
@@ -2614,6 +2775,10 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		a.FlipX == b.FlipX &&
 		a.FlipY == b.FlipY &&
 		ptrEqual(a.Alpha, b.Alpha) &&
+		a.Modulate == b.Modulate &&
+		a.SelfModulate == b.SelfModulate &&
+		ptrEqual(a.Visible, b.Visible) &&
+		slices.Equal(a.VisibilityLayers, b.VisibilityLayers) &&
 		a.Z == b.Z &&
 		spriteEqual(a.Sprite, b.Sprite) &&
 		a.Material == b.Material &&
@@ -2691,88 +2856,112 @@ func occluderEqual(a, b *OccluderDoc) bool {
 }
 
 func cloneParticles(p *ParticlesRef) *ParticlesRef {
-	return clonePtr(p)
+	if p == nil {
+		return nil
+	}
+	out := *p
+	out.Params = cloneAnyMap(p.Params)
+	return &out
 }
 func cloneLayerMeta(l *LayerDoc) *LayerDoc {
 	if l == nil {
 		return nil
 	}
 	return &LayerDoc{
-		Name:         l.Name,
-		Space:        l.Space,
-		Order:        l.Order,
-		Visible:      clonePtr(l.Visible),
-		ParallaxX:    clonePtr(l.ParallaxX),
-		ParallaxY:    clonePtr(l.ParallaxY),
-		RepeatX:      l.RepeatX,
-		RepeatY:      l.RepeatY,
-		RepeatWidth:  l.RepeatWidth,
-		RepeatHeight: l.RepeatHeight,
-		Tilemap:      cloneTilemap(l.Tilemap),
+		Name:             l.Name,
+		Space:            l.Space,
+		Order:            l.Order,
+		Visible:          clonePtr(l.Visible),
+		Tint:             l.Tint,
+		Opacity:          clonePtr(l.Opacity),
+		ParallaxX:        clonePtr(l.ParallaxX),
+		ParallaxY:        clonePtr(l.ParallaxY),
+		AutoscrollX:      l.AutoscrollX,
+		AutoscrollY:      l.AutoscrollY,
+		Scale:            clonePtr(l.Scale),
+		Rotation:         l.Rotation,
+		VisibilityLayers: slices.Clone(l.VisibilityLayers),
+		RepeatX:          l.RepeatX,
+		RepeatY:          l.RepeatY,
+		RepeatWidth:      l.RepeatWidth,
+		RepeatHeight:     l.RepeatHeight,
+		Tilemap:          cloneTilemap(l.Tilemap),
 	}
 }
 
 func cloneLayerOverride(o LayerOverride) LayerOverride {
 	return LayerOverride{
-		Space:        o.Space,
-		Order:        clonePtr(o.Order),
-		Visible:      clonePtr(o.Visible),
-		ParallaxX:    clonePtr(o.ParallaxX),
-		ParallaxY:    clonePtr(o.ParallaxY),
-		RepeatX:      clonePtr(o.RepeatX),
-		RepeatY:      clonePtr(o.RepeatY),
-		RepeatWidth:  clonePtr(o.RepeatWidth),
-		RepeatHeight: clonePtr(o.RepeatHeight),
-		Tilemap:      cloneTilemap(o.Tilemap),
+		Space:            o.Space,
+		Order:            clonePtr(o.Order),
+		Visible:          clonePtr(o.Visible),
+		Tint:             clonePtr(o.Tint),
+		Opacity:          clonePtr(o.Opacity),
+		ParallaxX:        clonePtr(o.ParallaxX),
+		ParallaxY:        clonePtr(o.ParallaxY),
+		AutoscrollX:      clonePtr(o.AutoscrollX),
+		AutoscrollY:      clonePtr(o.AutoscrollY),
+		Scale:            clonePtr(o.Scale),
+		Rotation:         clonePtr(o.Rotation),
+		VisibilityLayers: cloneStringSlicePtr(o.VisibilityLayers),
+		RepeatX:          clonePtr(o.RepeatX),
+		RepeatY:          clonePtr(o.RepeatY),
+		RepeatWidth:      clonePtr(o.RepeatWidth),
+		RepeatHeight:     clonePtr(o.RepeatHeight),
+		Tilemap:          cloneTilemap(o.Tilemap),
 	}
 }
 
 func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 	return ObjectOverride{
-		Name:            clonePtr(o.Name),
-		Prefab:          clonePtr(o.Prefab),
-		X:               clonePtr(o.X),
-		Y:               clonePtr(o.Y),
-		PosZ:            clonePtr(o.PosZ),
-		OriginX:         clonePtr(o.OriginX),
-		OriginY:         clonePtr(o.OriginY),
-		Rotation:        clonePtr(o.Rotation),
-		RotX:            clonePtr(o.RotX),
-		RotY:            clonePtr(o.RotY),
-		RotZ:            clonePtr(o.RotZ),
-		ScaleX:          clonePtr(o.ScaleX),
-		ScaleY:          clonePtr(o.ScaleY),
-		ScaleZ:          clonePtr(o.ScaleZ),
-		Depth:           clonePtr(o.Depth),
-		Mesh:            clonePtr(o.Mesh),
-		Model:           clonePtr(o.Model),
-		ModelNode:       clonePtr(o.ModelNode),
-		ModelMesh:       clonePtr(o.ModelMesh),
-		GridMap:         clonePtr(o.GridMap),
-		Terrain:         clonePtr(o.Terrain),
-		Occluder:        cloneOccluder(o.Occluder),
-		FlipX:           clonePtr(o.FlipX),
-		FlipY:           clonePtr(o.FlipY),
-		Alpha:           clonePtr(o.Alpha),
-		Z:               clonePtr(o.Z),
-		Sprite:          cloneSprite(o.Sprite),
-		Material:        clonePtr(o.Material),
-		Particles:       cloneParticles(o.Particles),
-		Light:           o.Light.Clone(),
-		Camera:          o.Camera.Clone(),
-		ReflectionProbe: o.ReflectionProbe.Clone(),
-		LightProbeGrid:  o.LightProbeGrid.Clone(),
-		CSG:             cloneScene3D(o.CSG),
-		Sound:           clonePtr(o.Sound),
-		SoundZone:       clonePtr(o.SoundZone),
-		Lightmap:        clonePtr(o.Lightmap),
-		Decal:           cloneScene3D(o.Decal),
-		Particles3D:     cloneScene3D(o.Particles3D),
-		Label3D:         cloneScene3D(o.Label3D),
-		Sprite3D:        cloneScene3D(o.Sprite3D),
-		Path3D:          cloneScene3D(o.Path3D),
-		Components:      cloneAnyMap(o.Components),
-		Properties:      cloneAnyMap(o.Properties),
+		Name:             clonePtr(o.Name),
+		Prefab:           clonePtr(o.Prefab),
+		Groups:           cloneStringSlicePtr(o.Groups),
+		X:                clonePtr(o.X),
+		Y:                clonePtr(o.Y),
+		PosZ:             clonePtr(o.PosZ),
+		OriginX:          clonePtr(o.OriginX),
+		OriginY:          clonePtr(o.OriginY),
+		Rotation:         clonePtr(o.Rotation),
+		RotX:             clonePtr(o.RotX),
+		RotY:             clonePtr(o.RotY),
+		RotZ:             clonePtr(o.RotZ),
+		ScaleX:           clonePtr(o.ScaleX),
+		ScaleY:           clonePtr(o.ScaleY),
+		ScaleZ:           clonePtr(o.ScaleZ),
+		Depth:            clonePtr(o.Depth),
+		Mesh:             clonePtr(o.Mesh),
+		Model:            clonePtr(o.Model),
+		ModelNode:        clonePtr(o.ModelNode),
+		ModelMesh:        clonePtr(o.ModelMesh),
+		GridMap:          clonePtr(o.GridMap),
+		Terrain:          clonePtr(o.Terrain),
+		Occluder:         cloneOccluder(o.Occluder),
+		FlipX:            clonePtr(o.FlipX),
+		FlipY:            clonePtr(o.FlipY),
+		Alpha:            clonePtr(o.Alpha),
+		Modulate:         clonePtr(o.Modulate),
+		SelfModulate:     clonePtr(o.SelfModulate),
+		Visible:          clonePtr(o.Visible),
+		VisibilityLayers: cloneStringSlicePtr(o.VisibilityLayers),
+		Z:                clonePtr(o.Z),
+		Sprite:           cloneSprite(o.Sprite),
+		Material:         clonePtr(o.Material),
+		Particles:        cloneParticles(o.Particles),
+		Light:            o.Light.Clone(),
+		Camera:           o.Camera.Clone(),
+		ReflectionProbe:  o.ReflectionProbe.Clone(),
+		LightProbeGrid:   o.LightProbeGrid.Clone(),
+		CSG:              cloneScene3D(o.CSG),
+		Sound:            clonePtr(o.Sound),
+		SoundZone:        clonePtr(o.SoundZone),
+		Lightmap:         clonePtr(o.Lightmap),
+		Decal:            cloneScene3D(o.Decal),
+		Particles3D:      cloneScene3D(o.Particles3D),
+		Label3D:          cloneScene3D(o.Label3D),
+		Sprite3D:         cloneScene3D(o.Sprite3D),
+		Path3D:           cloneScene3D(o.Path3D),
+		Components:       cloneAnyMap(o.Components),
+		Properties:       cloneAnyMap(o.Properties),
 	}
 }
 
@@ -2796,10 +2985,13 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 		return nil
 	}
 	cp := *o
+	cp.Groups = slices.Clone(o.Groups)
 	cp.ScaleX = clonePtr(o.ScaleX)
 	cp.ScaleY = clonePtr(o.ScaleY)
 	cp.ScaleZ = clonePtr(o.ScaleZ)
 	cp.Alpha = clonePtr(o.Alpha)
+	cp.Visible = clonePtr(o.Visible)
+	cp.VisibilityLayers = slices.Clone(o.VisibilityLayers)
 	cp.Sprite = cloneSprite(o.Sprite)
 	cp.Occluder = cloneOccluder(o.Occluder)
 	cp.Particles = cloneParticles(o.Particles)
@@ -2834,6 +3026,69 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 func cloneConnection(c ConnectionDoc) ConnectionDoc {
 	c.Args = cloneAnyMap(c.Args)
 	return c
+}
+
+func stringSlicePtrEqual(a, b *[]string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return slices.Equal(*a, *b)
+}
+
+func mergeStringSlice(m *sceneMerger, st *sideTracker, ctx conflictCtx, field string, base, ours, theirs []string) []string {
+	if slices.Equal(ours, theirs) {
+		if !slices.Equal(ours, base) {
+			st.mark(true, true)
+		}
+		return slices.Clone(ours)
+	}
+	if slices.Equal(ours, base) {
+		st.mark(false, true)
+		return slices.Clone(theirs)
+	}
+	if slices.Equal(theirs, base) {
+		st.mark(true, false)
+		return slices.Clone(ours)
+	}
+	m.addConflict(MergeConflict{
+		Kind:    ConflictField,
+		Scope:   ctx.scope,
+		Target:  ctx.target,
+		Field:   field,
+		Message: "both sides changed " + field,
+		Base:    toYAMLValue(base),
+		Ours:    toYAMLValue(ours),
+		Theirs:  toYAMLValue(theirs),
+	})
+	return slices.Clone(ours)
+}
+
+func mergeStringSlicePtr(m *sceneMerger, st *sideTracker, ctx conflictCtx, field string, base, ours, theirs *[]string) *[]string {
+	if stringSlicePtrEqual(ours, theirs) {
+		if !stringSlicePtrEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return cloneStringSlicePtr(ours)
+	}
+	if stringSlicePtrEqual(ours, base) {
+		st.mark(false, true)
+		return cloneStringSlicePtr(theirs)
+	}
+	if stringSlicePtrEqual(theirs, base) {
+		st.mark(true, false)
+		return cloneStringSlicePtr(ours)
+	}
+	m.addConflict(MergeConflict{
+		Kind:    ConflictField,
+		Scope:   ctx.scope,
+		Target:  ctx.target,
+		Field:   field,
+		Message: "both sides changed " + field,
+		Base:    toYAMLValue(base),
+		Ours:    toYAMLValue(ours),
+		Theirs:  toYAMLValue(theirs),
+	})
+	return cloneStringSlicePtr(ours)
 }
 
 // toYAMLValue converts a Go value (including SceneDoc sub-structs and typed

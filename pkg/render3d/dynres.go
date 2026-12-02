@@ -1343,6 +1343,8 @@ func (t *DynamicResolutionTarget) Upscale(rec RenderPassRecorder, dst *gpu.Textu
 	if err := t.prepareUpscale(nativeW, nativeH); err != nil {
 		return err
 	}
+	pushDebugGroup(rec, "render3d.post.upscale")
+	defer popDebugGroup(rec)
 	pass := rec.BeginRenderPass(gpu.RenderPassDesc{
 		Label: t.label + ".upscale",
 		ColorAttachments: []gpu.ColorAttachment{{

@@ -8,11 +8,7 @@ import (
 )
 
 func ExampleWindow() {
-	loc, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
+	loc := antiaddiction.BeijingLocation()
 	holidays := map[string]bool{"2026-11-26": true}
 	for _, now := range []time.Time{
 		time.Date(2026, 11, 27, 19, 0, 0, 0, loc),  // Friday, before the window
@@ -32,6 +28,25 @@ func ExampleWindow() {
 	// Thu 20:30 true 2026-11-26 21:00
 	// Mon 20:30 false 2026-12-01 00:00
 	// adult: true true
+}
+
+func ExampleCalendar() {
+	cal, err := antiaddiction.ParseCalendar([]byte("version: 1\nholidays:\n  - \"2026-10-01\"\nworkdays:\n  - \"2026-10-10\"\n"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	loc := antiaddiction.BeijingLocation()
+	for _, now := range []time.Time{
+		time.Date(2026, 10, 1, 20, 30, 0, 0, loc),  // Thursday holiday
+		time.Date(2026, 10, 10, 20, 30, 0, 0, loc), // Saturday make-up workday
+	} {
+		ok, _ := cal.Allowed(14, now)
+		fmt.Println(now.Format("2006-01-02"), ok)
+	}
+	// Output:
+	// 2026-10-01 true
+	// 2026-10-10 false
 }
 
 func ExampleSpendAllowed() {

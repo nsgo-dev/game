@@ -68,3 +68,25 @@ func TestSoundCaptionValidation(t *testing.T) {
 		t.Fatalf("SoundCaption() = %+v, want kind=sfx key=sfx.hit", got)
 	}
 }
+
+func TestSoundDopplerAndFarCutoffRoundTrip(t *testing.T) {
+	src := "type: sound\nversion: 1\nbus: ambient\npitch:\n  - 0.9\n  - 1.1\nvolume:\n  - 0.8\n  - 1\ndoppler: true\nvariants:\n  - source: sfx/water.wav\nspatial:\n  near: 10\n  far: 300\n  rolloff: inverse\n  farCutoffHz: 800\n"
+	s, err := resource.ParseAs[*resource.Sound]([]byte(src))
+	if err != nil {
+		t.Fatalf("ParseAs: %v", err)
+	}
+	if !s.Doppler || s.Spatial == nil || s.Spatial.FarCutoffHz != 800 {
+		t.Fatalf("decoded doppler=%v spatial=%+v", s.Doppler, s.Spatial)
+	}
+	out, err := resource.Encode(s)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if string(out) != src {
+		t.Fatalf("round-trip mismatch:\ngot:\n%s\nwant:\n%s", out, src)
+	}
+	bad := "type: sound\nversion: 1\nvariants:\n  - source: sfx/water.wav\nspatial:\n  near: 10\n  far: 300\n  farCutoffHz: -100\n"
+	if _, err := resource.ParseAs[*resource.Sound]([]byte(bad)); err == nil || !strings.Contains(err.Error(), "farCutoffHz") {
+		t.Fatalf("expected farCutoffHz validation error, got %v", err)
+	}
+}

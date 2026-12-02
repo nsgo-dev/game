@@ -4,7 +4,7 @@
 import "github.com/nsgo-dev/game/pkg/online/steamworks"
 ```
 
-`steamworks` 管理一个进程内唯一的 Steamworks 客户端。它通过 `purego` 加载 Steamworks 共享库（无需 cgo 或手写 C），只初始化一次 Steamworks，在引擎 goroutine 上每个显示帧泵送一次 Steam 回调，并在最后一个打开它的 scope 销毁时关闭 Steamworks。[`presence.Steam`](presence.md#steam-丰富状态) 和 [`modding.SteamWorkshop`](modding.md#steam-创意工坊workshop) 挂接到同一个客户端，不再各自初始化 Steamworks。成就、统计和排行榜走 [`steam`](steam-stats.md)，它的 `Driver` 可以基于这个客户端实现。
+`steamworks` 管理一个进程内唯一的 Steamworks 客户端。它通过 `purego` 加载 Steamworks 共享库（无需 cgo 或手写 C），只初始化一次 Steamworks，在引擎 goroutine 上每个显示帧泵送一次 Steam 回调，并在最后一个打开它的 scope 销毁时关闭 Steamworks。[`presence.Steam`](presence.md#steam-丰富状态)、[`modding.SteamWorkshop`](modding.md#steam-创意工坊workshop)、[`achievements`](achievements.md#steamworks-成就与统计)、[`leaderboard`](leaderboard.md#steam-排行榜) 和 [`steam.NewClientDriver`](steam-stats.md) 都挂接到同一个客户端，不再各自初始化 Steamworks。
 
 ## 打开客户端
 
@@ -58,8 +58,14 @@ defer stop()
 - `OpenOverlay(dialog)` 和 `OpenOverlayURL(url)` 将 Overlay 打开到指定对话框（`"friends"`、`"achievements"` 等）或网页。
 - `SetRichPresence` 和 `ClearRichPresence` 写入 `ISteamFriends` 富状态；设置了 `SteamConfig.Client` 的 `presence.Steam` 会替你调用它们。
 - `AuthTicketForWebAPI(ctx, identity)` 用 `GetAuthTicketForWebApi` 请求会话票据并等待 `GetTicketForWebApiResponse_t`；把 `AuthTicket.Hex()` 发给服务器，由服务器用相同的 identity 调用 `ISteamUserAuth/AuthenticateUserTicket` Web API 校验。取消 `ctx` 会取消该票据。
-- `AwaitCall(ctx, call, callbackID)` 等待泵送来的 `SteamAPICall_t` 结果；`ResolveSymbol` 和 `CallbackPack` 让其他包从同一个库绑定更多 flat API 函数。
+- `AwaitCall(ctx, call, callbackID)` 和 `OnAPICall(call, callbackID, fn)` 等待或监听泵送来的 `SteamAPICall_t` 结果；`ResolveSymbol` 和 `CallbackPack` 让其他包从同一个库绑定更多 flat API 函数。
+
+## 统计、成就与排行榜
+
+- **普通统计**（`client.Stats()`）：`GetInt`、`SetInt`、`GetFloat`、`SetFloat`、`UpdateAvgRate(name, countThisSession, sessionLength)` 通过 `ISteamUserStats` 读写 INT、FLOAT 和 AVGRATE 统计项；`Store(ctx)` 或 `StoreAsync(done)` 提交修改并等待 `UserStatsStored_t`。
+- **成就**：`GetAchievement`、`SetAchievement`、`ClearAchievement`、`IndicateAchievementProgress` 以及 `StoreStats` / `StoreStatsAsync`。对于用 YAML 声明、带统计映射、阈值提示和批量 `StoreStats` 的成就，优先使用 [`achievements`](achievements.md#steamworks-成就与统计)。
+- **排行榜**：`FindOrCreateLeaderboard`、`FindLeaderboard`、`UploadLeaderboardScore`（保留最佳或强制覆盖，可选附带最多 64 个 `int32` 详情）、`DownloadLeaderboardEntries`（全球、玩家周围、好友）与 `FriendPersonaName`（`ISteamFriends::GetFriendPersonaName`），均同时提供上下文阻塞与回调（`*Async`）形式。对于用 YAML 声明的排行榜，优先使用 [`leaderboard`](leaderboard.md#steam-排行榜)。
 
 ## 测试
 
-`NewFakeDriver` 返回进程内的 `*FakeDriver`。将它传入 `Options.Driver`，用 `EmitOverlay`、`EmitJoin`、`EmitLobbyJoin`、`EmitShutdown`、`EmitGamepadTextInput`、`EmitAuthTicket`、`CompleteAPICall` 或 `EmitCallback` 排队回调，运行一个显示帧，再检查 `InitCount`、`ShutdownCount`、`RichPresence` 等计数。
+`NewFakeDriver` 返回同时实现 `Driver` 和 `UserStatsDriver` 的进程内 `*FakeDriver`。将它传入 `Options.Driver`，用 `EmitOverlay`、`EmitJoin`、`EmitLobbyJoin`、`EmitShutdown`、`EmitGamepadTextInput`、`EmitAuthTicket`、`EmitUserStatsStored`、`CompleteAPICall` 或 `EmitCallback` 排队回调，用 `SeedLeaderboard` 和 `SeedLeaderboardScore` 写入测试排行榜数据，运行一个显示帧，再检查 `InitCount`、`ShutdownCount`、`RichPresence`、`Achievements`、`IntStats`、`FloatStats`、`AvgRateUpdates`、`ProgressToasts`、`StoreStatsCount`、`UploadedScores` 和 `DownloadRequests`。

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"math"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/editor/theme"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/mcp"
+	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/tooling/gamedebug"
 	"github.com/nsgo-dev/nsgo/automation"
 	"github.com/nsgo-dev/nsgo/core"
@@ -81,6 +83,8 @@ const (
 	MetricProfiles
 	// MetricGPU charts stacked per-pass GPU execution times and lists the per-pass table.
 	MetricGPU
+	// MetricFrameDebug displays the 3D frame debugger: pass/draw tree, pass target thumbnail, draw-up-to-here scrubber, and GPU resources.
+	MetricFrameDebug
 )
 
 // String returns the human-readable label for m.
@@ -100,6 +104,8 @@ func (m Metric) String() string {
 		return "Profiles"
 	case MetricGPU:
 		return "GPU"
+	case MetricFrameDebug:
+		return "Frame Debug"
 	default:
 		return "Unknown"
 	}
@@ -197,6 +203,12 @@ type Snapshot struct {
 	ProfileError       string
 	ProfileSortColumn  ProfileSortColumn
 	ProfileSortDesc    bool
+	FrameCapture       *render3d.CapturedFrame
+	FrameCaptureSeq    uint64
+	FrameCaptureError  string
+	FrameSelectedPass  int
+	FrameSelectedDraw  int
+	FrameMaxDraws      int
 }
 
 type scopeBoundClient interface {
@@ -422,6 +434,8 @@ type Host struct {
 	T func(key string, args ...l10n.Arg) string
 	// PollInterval returns how often to poll a connected running game; zero or less means 250 ms. It is read each time polling starts.
 	PollInterval func() time.Duration
+	// CaptureFrame captures one 3D frame (stopping after maxDraws draws when > 0) for the Frame Debug tab and game_frame_capture MCP tool.
+	CaptureFrame func(ctx context.Context, maxDraws int) (*render3d.CapturedFrame, error)
 }
 
 type monitorTrack struct {
@@ -471,6 +485,14 @@ type State struct {
 	profileErr       string
 	profileSortCol   ProfileSortColumn
 	profileSortDesc  bool
+
+	frameCapture      *render3d.CapturedFrame
+	frameCaptureSeq   uint64
+	frameCaptureErr   string
+	frameSelectedPass int
+	frameSelectedDraw int
+	frameMaxDraws     int
+	framePassRGBA     []*image.RGBA
 }
 
 // New returns a disconnected profiler that calls back into host.
@@ -564,7 +586,7 @@ func (s *State) SetMetric(metric Metric) {
 	if s == nil {
 		return
 	}
-	if metric < MetricFrame || metric > MetricGPU {
+	if metric < MetricFrame || metric > MetricFrameDebug {
 		metric = MetricFrame
 	}
 	s.mu.Lock()
@@ -1515,6 +1537,12 @@ func (s *State) Snapshot() Snapshot {
 		ProfileError:       s.profileErr,
 		ProfileSortColumn:  s.profileSortCol,
 		ProfileSortDesc:    s.profileSortDesc,
+		FrameCapture:       s.frameCapture.Clone(),
+		FrameCaptureSeq:    s.frameCaptureSeq,
+		FrameCaptureError:  s.frameCaptureErr,
+		FrameSelectedPass:  s.frameSelectedPass,
+		FrameSelectedDraw:  s.frameSelectedDraw,
+		FrameMaxDraws:      s.frameMaxDraws,
 	}
 }
 

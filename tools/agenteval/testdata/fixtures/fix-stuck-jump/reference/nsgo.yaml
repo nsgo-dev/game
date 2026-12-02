@@ -1,0 +1,4 @@
+name: Stuck Jump Eval
+id: dev.nsgo.agenteval.fixstuckjump
+version: 0.1.0
+game: true

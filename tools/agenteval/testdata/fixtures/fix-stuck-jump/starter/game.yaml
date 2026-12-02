@@ -1,0 +1,12 @@
+version: 1
+name: Stuck Jump Eval
+id: dev.nsgo.agenteval.fixstuckjump
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+autoload:
+  mainScene: gap
+  scenes:
+    - name: gap
+      path: scenes/gap.scene.yaml

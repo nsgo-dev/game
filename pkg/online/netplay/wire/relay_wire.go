@@ -258,14 +258,20 @@ const (
 	RelayBodyTagReliable uint8 = 2
 	// Cumulative + 64-bit SACK acknowledgment (0x03).
 	RelayBodyTagAck uint8 = 3
+	// Raw deflate-compressed unreliable peer datagram (0x81).
+	RelayBodyTagUnreliableCompressed uint8 = 129
+	// Raw deflate-compressed reliable ordered peer segment (0x82).
+	RelayBodyTagReliableCompressed uint8 = 130
 )
 
 // RelayBody is the tag-discriminated end-to-end body carried inside a peer-addressed RelayFrame.
 type RelayBody struct {
-	Tag        uint8
-	Unreliable RelayUnreliable
-	Reliable   RelayReliable
-	Ack        RelayAck
+	Tag                  uint8
+	Unreliable           RelayUnreliable
+	Reliable             RelayReliable
+	Ack                  RelayAck
+	UnreliableCompressed RelayUnreliable
+	ReliableCompressed   RelayReliable
 }
 
 // AppendRelayBody encodes the active case of m onto dst in wire format without allocating when dst has capacity.
@@ -278,6 +284,10 @@ func AppendRelayBody(dst []byte, m *RelayBody) []byte {
 		dst = AppendRelayReliable(dst, &m.Reliable)
 	case RelayBodyTagAck:
 		dst = AppendRelayAck(dst, &m.Ack)
+	case RelayBodyTagUnreliableCompressed:
+		dst = AppendRelayUnreliable(dst, &m.UnreliableCompressed)
+	case RelayBodyTagReliableCompressed:
+		dst = AppendRelayReliable(dst, &m.ReliableCompressed)
 	}
 	return dst
 }
@@ -307,6 +317,18 @@ func DecodeRelayBody(src []byte, m *RelayBody) (int, error) {
 		return off + n, nil
 	case RelayBodyTagAck:
 		n, err := DecodeRelayAck(src[off:], &m.Ack)
+		if err != nil {
+			return 0, err
+		}
+		return off + n, nil
+	case RelayBodyTagUnreliableCompressed:
+		n, err := DecodeRelayUnreliable(src[off:], &m.UnreliableCompressed)
+		if err != nil {
+			return 0, err
+		}
+		return off + n, nil
+	case RelayBodyTagReliableCompressed:
+		n, err := DecodeRelayReliable(src[off:], &m.ReliableCompressed)
 		if err != nil {
 			return 0, err
 		}

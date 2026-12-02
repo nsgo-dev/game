@@ -6,9 +6,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/pgstore"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/sqlstore"
+	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost/storetest"
 )
 
 // dsnEnv names the environment variable holding a Postgres URL the tests may create and drop schemas in. Without it the Postgres tests skip.
@@ -49,6 +53,209 @@ func schemaDSN(t *testing.T) string {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+func TestPostgresRankerContract(t *testing.T) {
+	storetest.Run(t, func(t *testing.T) selfhost.Ranker {
+		dsn := schemaDSN(t)
+		s, err := pgstore.Open(context.Background(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	})
+}
+
+const workerDSNEnv = "LEADERBOARD_TEST_WORKER_DSN"
+const workerIDEnv = "LEADERBOARD_TEST_WORKER_ID"
+
+// TestTwoProcessWorker is the subprocess entry point for TestTwoProcessesShareBoardWithoutLosingBestScore.
+func TestTwoProcessWorker(t *testing.T) {
+	dsn := os.Getenv(workerDSNEnv)
+	if dsn == "" {
+		return
+	}
+	id, err := strconv.Atoi(os.Getenv(workerIDEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	descB := selfhost.Board{Name: "high-score", Order: selfhost.Descending, Reset: selfhost.AllTime}
+	ascB := selfhost.Board{Name: "race", Order: selfhost.Ascending, Reset: selfhost.AllTime}
+	incB := selfhost.Board{Name: "points", Order: selfhost.Descending, Operator: selfhost.OperatorIncrement, Reset: selfhost.AllTime}
+	base := time.Date(2026, 11, 25, 15, 30, 0, 0, time.UTC)
+
+	// Submit interleaved scores in both ascending and descending sequences so
+	// worse scores arrive after better ones from the peer process.
+	for i := 1; i <= 100; i++ {
+		sc := int64(i*2 - id) // worker 1: odd 1..199, worker 2: even 0..198
+		if sc < 1 {
+			sc = 200
+		}
+		if _, err := s.Submit(ctx, selfhost.RankSubmission{
+			Board: descB, Period: selfhost.AllTimePeriod, Account: "ada", Score: sc, Achieved: base.Add(time.Duration(i) * time.Millisecond),
+		}); err != nil {
+			t.Fatalf("worker %d desc submit %d: %v", id, sc, err)
+		}
+		if _, err := s.Submit(ctx, selfhost.RankSubmission{
+			Board: ascB, Period: selfhost.AllTimePeriod, Account: "ada", Score: sc, Achieved: base.Add(time.Duration(i) * time.Millisecond),
+		}); err != nil {
+			t.Fatalf("worker %d asc submit %d: %v", id, sc, err)
+		}
+		if _, err := s.Submit(ctx, selfhost.RankSubmission{
+			Board: incB, Period: selfhost.AllTimePeriod, Account: "ada", Score: 3, Achieved: base.Add(time.Duration(i) * time.Millisecond),
+		}); err != nil {
+			t.Fatalf("worker %d inc submit %d: %v", id, i, err)
+		}
+	}
+	// Follow up with deliberately worse scores from both processes.
+	for _, worse := range []int64{50, 10, 1} {
+		if _, err := s.Submit(ctx, selfhost.RankSubmission{
+			Board: descB, Period: selfhost.AllTimePeriod, Account: "ada", Score: worse, Achieved: base.Add(time.Second),
+		}); err != nil {
+			t.Fatalf("worker %d worse desc: %v", id, err)
+		}
+	}
+	for _, worse := range []int64{500, 1000} {
+		if _, err := s.Submit(ctx, selfhost.RankSubmission{
+			Board: ascB, Period: selfhost.AllTimePeriod, Account: "ada", Score: worse, Achieved: base.Add(time.Second),
+		}); err != nil {
+			t.Fatalf("worker %d worse asc: %v", id, err)
+		}
+	}
+}
+
+func TestTwoProcessesShareBoardWithoutLosingBestScore(t *testing.T) {
+	dsn := schemaDSN(t)
+	ctx := context.Background()
+
+	// Ensure schema is migrated before spawning both OS processes concurrently.
+	initStore, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = initStore.Close()
+
+	cmds := make([]*exec.Cmd, 2)
+	for i := range cmds {
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTwoProcessWorker$")
+		cmd.Env = append(os.Environ(),
+			workerDSNEnv+"="+dsn,
+			fmt.Sprintf("%s=%d", workerIDEnv, i),
+		)
+		cmds[i] = cmd
+	}
+	type result struct {
+		out []byte
+		err error
+	}
+	done := make(chan result, len(cmds))
+	for _, cmd := range cmds {
+		go func(c *exec.Cmd) {
+			out, err := c.CombinedOutput()
+			done <- result{out: out, err: err}
+		}(cmd)
+	}
+	for range cmds {
+		res := <-done
+		if res.err != nil {
+			t.Fatalf("worker failed: %v\n%s", res.err, res.out)
+		}
+	}
+
+	s, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	descB := selfhost.Board{Name: "high-score", Order: selfhost.Descending, Reset: selfhost.AllTime}
+	ascB := selfhost.Board{Name: "race", Order: selfhost.Ascending, Reset: selfhost.AllTime}
+	incB := selfhost.Board{Name: "points", Order: selfhost.Descending, Operator: selfhost.OperatorIncrement, Reset: selfhost.AllTime}
+
+	if got, err := s.Rank(ctx, descB, selfhost.AllTimePeriod, "ada", selfhost.RankFilter{}); err != nil || got.Score != 200 {
+		t.Fatalf("desc best after two processes = %+v, %v; want 200", got, err)
+	}
+	if got, err := s.Rank(ctx, ascB, selfhost.AllTimePeriod, "ada", selfhost.RankFilter{}); err != nil || got.Score != 1 {
+		t.Fatalf("asc best after two processes = %+v, %v; want 1", got, err)
+	}
+	if got, err := s.Rank(ctx, incB, selfhost.AllTimePeriod, "ada", selfhost.RankFilter{}); err != nil || got.Score != 600 {
+		t.Fatalf("inc sum after two processes = %+v, %v; want 600", got, err)
+	}
+
+	// Verify two independent Service instances see each other's scores, hides, deletes and resets immediately without restart.
+	cfg, err := selfhost.ParseConfig([]byte("version: 1\nboards:\n  - name: high-score\n    order: descending\n    reset: allTime\n  - name: weekly\n    order: descending\n    reset: weekly\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 25, 15, 30, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	s2, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	svc1, err := selfhost.New(ctx, cfg, selfhost.Options{Store: s, Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc2, err := selfhost.New(ctx, cfg, selfhost.Options{Store: s2, Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc1.Submit(ctx, selfhost.Submission{Board: "high-score", Account: "bob", Score: 150}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc2.Top(ctx, "high-score", "", 0, 10)
+	if err != nil || page.Total != 2 || page.Entries[0].Account != "ada" || page.Entries[1].Account != "bob" {
+		t.Fatalf("svc2.Top = %+v, %v", page, err)
+	}
+	if _, err := svc1.Hide(ctx, selfhost.Hidden{Board: "high-score", Account: "ada", Reason: "review"}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = svc2.Top(ctx, "high-score", "", 0, 10)
+	if err != nil || page.Total != 1 || page.Entries[0].Account != "bob" || page.Entries[0].Rank != 1 {
+		t.Fatalf("svc2.Top after hide = %+v, %v", page, err)
+	}
+	if _, err := svc1.Submit(ctx, selfhost.Submission{Board: "weekly", Account: "ada", Score: 77}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	resetRes, err := svc1.ResetBoard(ctx, "weekly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := svc2.Boards(ctx)[1].Current; got.ID != resetRes.Current.ID {
+		t.Fatalf("svc2 current period after svc1.ResetBoard = %+v, want %+v", got, resetRes.Current)
+	}
+	prevPage, err := svc2.Top(ctx, "weekly", "previous", 0, 10)
+	if err != nil || prevPage.Total != 1 || prevPage.Entries[0].Account != "ada" {
+		t.Fatalf("svc2 previous period after svc1.ResetBoard = %+v, %v", prevPage, err)
+	}
+	for _, acct := range []string{"ab", "a-b", "B", "09"} {
+		if _, err := svc1.Hide(ctx, selfhost.Hidden{Board: "weekly", Account: acct, Reason: "sort"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hidden, err := svc2.HiddenAccounts(ctx, "weekly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hiddenNames []string
+	for _, h := range hidden {
+		hiddenNames = append(hiddenNames, h.Account)
+	}
+	if !slices.Equal(hiddenNames, []string{"09", "B", "a-b", "ab"}) {
+		t.Fatalf("HiddenAccounts order = %v, want [09 B a-b ab]", hiddenNames)
+	}
 }
 
 func TestOperatorChangesSurviveARestart(t *testing.T) {
