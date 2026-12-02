@@ -48,12 +48,18 @@ jobs:
         run: |
           set -euo pipefail
           # The issues endpoint returns both issues and pull requests; pull requests carry a pull_request key.
-          earlier=$(gh api --paginate "repos/$REPO/issues?creator=$AUTHOR&state=all&per_page=100" \
-            --jq ".[] | select(.number < $NUMBER and ((.pull_request != null) == $IS_PR)) | .number" | wc -l)
+          if ! earlier=$(gh api --paginate "repos/$REPO/issues?creator=$AUTHOR&state=all&per_page=100" \
+            --jq ".[] | select(.number < $NUMBER and ((.pull_request != null) == $IS_PR)) | .number" | wc -l); then
+            echo "GitHub API unavailable; skip the optional greeting."
+            exit 0
+          fi
           if [ "$earlier" -gt 0 ]; then
             echo "$AUTHOR has $earlier earlier $([ "$IS_PR" = true ] && echo 'pull requests' || echo issues); not greeting."
             exit 0
           fi
           if [ "$IS_PR" = true ]; then body=$PR_MESSAGE; else body=$ISSUE_MESSAGE; fi
-          gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$body" >/dev/null
+          if ! gh api "repos/$REPO/issues/$NUMBER/comments" -f body="$body" >/dev/null; then
+            echo "GitHub API unavailable; skip the optional greeting."
+            exit 0
+          fi
           echo "Greeted #$NUMBER."

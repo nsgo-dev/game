@@ -75,5 +75,9 @@ jobs:
           done
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        # Uploading results uses the shared installation API quota. A quota
+        # outage must not turn an otherwise valid pull request red. Pushes to
+        # main remain strict so the default branch still records failures.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           category: '/language:${{ matrix.language }}'
