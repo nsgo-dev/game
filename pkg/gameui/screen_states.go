@@ -961,5 +961,8 @@ func setWidgetSize(w Widget, width, height float32) {
 	case *ScrollList:
 		v.Width = width
 		v.Height = height
+	case *Custom:
+		v.Width = width
+		v.Height = height
 	}
 }

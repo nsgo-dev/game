@@ -1620,3 +1620,106 @@ nodes:
 		t.Fatalf("reverted mute = %+v", mute)
 	}
 }
+
+type dummyStateCustomWidget struct{}
+
+func (dummyStateCustomWidget) Measure(gameui.MeasureContext) core.Size {
+	return core.Size{Width: 48, Height: 48}
+}
+
+func (dummyStateCustomWidget) Draw(*core.Drawing, core.Bounds, gameui.WidgetState, *gameui.Theme) {}
+
+func TestBuiltScreenAndCheckScreenNamedStatesCustomNode(t *testing.T) {
+	doc, err := gameui.ParseScreen([]byte(`version: 1
+name: hud
+designWidth: 640
+designHeight: 360
+nodes:
+  - id: hud
+    type: container
+    anchor: fill
+    states:
+      zoom:
+        default: compact
+        values:
+          compact: {}
+          expanded:
+            radar:
+              width: 120
+              height: 120
+              offset:
+                x: -40
+                "y": 0
+          hidden:
+            radar:
+              visible: false
+    children:
+      - id: radar
+        type: custom
+        kind: minimap
+        anchor: top_left
+        width: 48
+        height: 48
+`))
+	if err != nil {
+		t.Fatalf("ParseScreen: %v", err)
+	}
+
+	built, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
+		Custom: map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget{
+			"minimap": func(gameui.ScreenNodeDoc) gameui.CustomWidget { return dummyStateCustomWidget{} },
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildScreen: %v", err)
+	}
+	radar := built.Widget("radar").(*gameui.Custom)
+	if radar.Hidden || radar.Width != 48 || radar.Height != 48 {
+		t.Fatalf("compact radar = %+v", radar)
+	}
+
+	if err := built.SetState("hud", "zoom", "expanded"); err != nil {
+		t.Fatalf("SetState expanded: %v", err)
+	}
+	if radar.Hidden || radar.Width != 120 || radar.Height != 120 {
+		t.Fatalf("expanded radar = %+v", radar)
+	}
+
+	if err := built.SetState("hud", "zoom", "hidden"); err != nil {
+		t.Fatalf("SetState hidden: %v", err)
+	}
+	if !radar.Hidden {
+		t.Fatal("hidden state should hide custom widget")
+	}
+
+	if err := built.SetState("hud", "zoom", "compact"); err != nil {
+		t.Fatalf("SetState compact: %v", err)
+	}
+	if radar.Hidden || radar.Width != 48 || radar.Height != 48 {
+		t.Fatalf("reverted radar = %+v", radar)
+	}
+
+	// CheckScreen reports IssueUnknownCustomKind once (not per state pass) and catches non-default safe-area violations on custom nodes.
+	issues := gameui.CheckScreen(doc, gameui.ScreenCheckOptions{
+		Custom: map[string]func(gameui.ScreenNodeDoc) gameui.CustomWidget{},
+	})
+	unknownCount := 0
+	expandedSafeArea := false
+	for _, iss := range issues {
+		if iss.Code == gameui.IssueUnknownCustomKind {
+			unknownCount++
+			if iss.State != "" {
+				t.Errorf("IssueUnknownCustomKind should have empty State, got %q", iss.State)
+			}
+		}
+		if iss.Code == gameui.IssueOutsideSafeArea && iss.NodeID == "radar" && iss.State == "hud.zoom=expanded" {
+			expandedSafeArea = true
+		}
+	}
+	if unknownCount != 1 {
+		t.Fatalf("unknown custom kind count = %d, want 1; issues = %+v", unknownCount, issues)
+	}
+	if !expandedSafeArea {
+		t.Fatalf("expected outside_safe_area for radar in state hud.zoom=expanded, got: %+v", issues)
+	}
+}
