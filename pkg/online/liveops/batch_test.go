@@ -497,17 +497,15 @@ func TestBatchProviderTrackNeverBlocksOnIOAndLowAllocs(t *testing.T) {
 		t.Fatalf("64 Track calls took %v while upload stalled; expected non-blocking", elapsed)
 	}
 
-	// Verify Send has no allocation-heavy path per event.
-	b2, err := NewBatchProviderWithOptions(BatchOptions{
-		Path:          filepath.Join(dir, "allocs.jsonl"),
-		FlushInterval: -1,
-		QueueBuffer:   1024,
-		Sink:          func([]byte) error { return nil },
-	})
-	if err != nil {
-		t.Fatal(err)
+	// Verify Send has no allocation-heavy path per event. testing.AllocsPerRun counts the whole process's allocations, so a running worker that encodes and persists the events as they arrive would count against Send, depending on when the scheduler runs it. This provider has no worker: its inbox holds every event sent here, and Send's own allocations are all that is counted.
+	b2 := &BatchProvider{
+		async:          true,
+		sessionTimeout: DefaultSessionTimeout,
+		now:            time.Now,
+		rand:           strings.NewReader(strings.Repeat("0123456789abcdef", 4)),
+		inbox:          make(chan queuedEvent, 64),
+		done:           make(chan struct{}),
 	}
-	defer func() { _ = b2.Close() }()
 	// Warm up install and session IDs once.
 	ev := Event{Name: "tick_ev", Time: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
 	if err := b2.Send(ev); err != nil {
@@ -518,6 +516,10 @@ func TestBatchProviderTrackNeverBlocksOnIOAndLowAllocs(t *testing.T) {
 	})
 	if allocs > 1 {
 		t.Fatalf("BatchProvider.Send allocated %.2f times per event, want <= 1", allocs)
+	}
+	// The warm-up and AllocsPerRun's 51 calls were all queued, not dropped as a full queue.
+	if n := len(b2.inbox); n != 52 {
+		t.Fatalf("inbox holds %d events, want 52", n)
 	}
 }
 
