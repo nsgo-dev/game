@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -77,7 +78,7 @@ func runInit(args []string) error {
 	return nil
 }
 
-// runServeCommand reads -config and serves until interrupted. The first SIGINT/SIGTERM starts an ordered drain; a second skips straight to canceling the runner and disconnecting remaining peers.
+// runServeCommand reads -config and serves until interrupted. The first SIGINT/SIGTERM starts an ordered drain; a second skips straight to canceling the runner and disconnecting remaining peers. On Unix, SIGUSR2 starts a replacement process on the inherited listeners, stops accepting once the replacement is ready, and drains active rooms before exiting.
 func runServeCommand(args []string) error {
 	fs := flag.NewFlagSet("dedicatedserver serve", flag.ContinueOnError)
 	path := fs.String("config", "server.yaml", "where to read the configuration")
@@ -96,31 +97,50 @@ func runServeCommand(args []string) error {
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
+	upgradeSigCh, stopUpgrade := notifyUpgrade()
+	defer stopUpgrade()
 
 	serveCtx, cancelServe := context.WithCancel(context.Background())
 	defer cancelServe()
 	drainCtx, cancelDrain := context.WithCancel(context.Background())
 	defer cancelDrain()
 
+	upgradeCh := make(chan struct{}, 1)
+	var inDrain atomic.Bool
+
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		select {
-		case sig := <-sigCh:
-			logger.Printf("received %s, draining (send again to stop immediately)", sig)
-			cancelServe()
-		case <-done:
-			return
-		}
-		select {
-		case sig := <-sigCh:
-			logger.Printf("received second %s, skipping drain wait", sig)
-			cancelDrain()
-		case <-done:
+		for {
+			select {
+			case sig := <-sigCh:
+				if inDrain.Swap(true) {
+					logger.Printf("received second %s, skipping drain wait", sig)
+					cancelDrain()
+					return
+				}
+				logger.Printf("received %s, draining (send again to stop immediately)", sig)
+				cancelServe()
+			case <-upgradeSigCh:
+				if inDrain.Load() {
+					continue
+				}
+				select {
+				case upgradeCh <- struct{}{}:
+				default:
+				}
+			case <-done:
+				return
+			}
 		}
 	}()
 
-	return serveWithOptions(serveCtx, drainCtx, cfg, serveOptions{logger: logger, configBase: filepath.Dir(*path)})
+	return serveWithOptions(serveCtx, drainCtx, cfg, serveOptions{
+		logger:       logger,
+		configBase:   filepath.Dir(*path),
+		upgradeCh:    upgradeCh,
+		onDrainStart: func() { inDrain.Store(true) },
+	})
 }
 
 // peerTransport is the part of netplay's server transports this command drives.
@@ -133,12 +153,19 @@ type peerTransport interface {
 }
 
 type serveOptions struct {
-	logger        *log.Logger
-	configBase    string
-	drainDeadline time.Duration
-	onListen      func(wsAddr, udpAddr, healthAddr string)
-	onAdminListen func(adminAddr string)
-	onDrainStep   func(step gameserver.DrainStep, took time.Duration, err error)
+	logger            *log.Logger
+	configBase        string
+	drainDeadline     time.Duration
+	upgradeCh         <-chan struct{}
+	upgradeTimeout    time.Duration
+	upgradeExecutable string
+	upgradeArgs       []string
+	upgradeEnv        []string
+	onListen          func(wsAddr, udpAddr, healthAddr string)
+	onAdminListen     func(adminAddr string)
+	onDrainStart      func()
+	onDrainStep       func(step gameserver.DrainStep, took time.Duration, err error)
+	onUpgradeResult   func(err error)
 }
 
 // listener is one transport with its own peers, admission guard and room seats: the WebSocket and UDP servers assign PeerIDs independently, so their guards and room maps cannot be shared.
@@ -187,22 +214,42 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		MaxPeers:    cfg.Auth.MaxPeers,
 	}
 	var wsAddr, udpAddr, healthAddr string
+	var wsSrv *netplay.WebSocketServer
+	handoffListeners := map[string]net.Listener{}
 	defer func() {
 		for _, t := range transports {
 			_ = t.srv.Close()
 		}
 	}()
 	if addr := cfg.Listen.WebSocket.Addr; addr != "" {
-		var srv *netplay.WebSocketServer
-		var err error
+		wsLn, inherited := gameserver.Inherited("ws")
+		if !inherited {
+			wsLn, inherited = gameserver.Inherited("")
+		}
+		if !inherited {
+			var err error
+			wsLn, err = net.Listen("tcp", addr)
+			if err != nil {
+				return fmt.Errorf("listen websocket on %s: %w", addr, err)
+			}
+		}
+		var wsOpt netplay.WebSocketOptions
 		if cfg.TLS != nil {
-			srv, err = netplay.ListenWebSocketTLSFiles(addr, 1, auth, cfg.TLS.CertFile, cfg.TLS.KeyFile, cfg.Listen.WebSocket.Origins)
-		} else {
-			srv, err = netplay.ListenWebSocket(addr, 1, auth)
+			cert, err := tls.LoadX509KeyPair(cfg.TLS.CertFile, cfg.TLS.KeyFile)
+			if err != nil {
+				_ = wsLn.Close()
+				return fmt.Errorf("load tls certificate: %w", err)
+			}
+			wsOpt.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+			wsOpt.AllowedOrigins = cfg.Listen.WebSocket.Origins
 		}
+		srv, err := netplay.ServeWebSocketWith(wsLn, 1, auth, wsOpt)
 		if err != nil {
-			return fmt.Errorf("listen websocket on %s: %w", addr, err)
+			_ = wsLn.Close()
+			return fmt.Errorf("serve websocket on %s: %w", addr, err)
 		}
+		wsSrv = srv
+		handoffListeners["ws"] = wsLn
 		wsAddr = srv.Addr().String()
 		transports = append(transports, &listener{name: "websocket", srv: srv, guard: guardFor(cfg, policy), rooms: map[netplay.PeerID]*gameserver.Room{}})
 	}
@@ -218,10 +265,15 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 	var healthHandler *gameserver.Health
 	var healthServer *http.Server
 	if addr := cfg.Health.Addr; addr != "" {
-		healthLn, err := net.Listen("tcp", addr)
-		if err != nil {
-			return fmt.Errorf("listen health on %s: %w", addr, err)
+		healthLn, inherited := gameserver.Inherited("health")
+		if !inherited {
+			var err error
+			healthLn, err = net.Listen("tcp", addr)
+			if err != nil {
+				return fmt.Errorf("listen health on %s: %w", addr, err)
+			}
 		}
+		handoffListeners["health"] = healthLn
 		healthAddr = healthLn.Addr().String()
 		healthHandler = gameserver.NewHealthWith(nil, func() gameserver.Metrics {
 			return gameserver.Metrics{Peers: peerCount(transports), Rooms: len(rooms.List())}
@@ -304,10 +356,59 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		runDone <- runner.Run(runCtx)
 	}()
 
+	handoff := &gameserver.Handoff{
+		Listeners:  handoffListeners,
+		Executable: opts.upgradeExecutable,
+		Args:       opts.upgradeArgs,
+		Env:        opts.upgradeEnv,
+	}
+	if err := handoff.SignalReady(serveCtx); err != nil {
+		cancelRun()
+		<-runDone
+		return fmt.Errorf("signal handoff ready: %w", err)
+	}
+
 	var runErr, drainErr error
-	select {
-	case runErr = <-runDone:
-	case <-serveCtx.Done():
+	var startDrain bool
+	for !startDrain {
+		select {
+		case runErr = <-runDone:
+			goto done
+		case <-serveCtx.Done():
+			startDrain = true
+		case <-opts.upgradeCh:
+			logger.Printf("received upgrade signal, starting replacement process")
+			timeout := opts.upgradeTimeout
+			if timeout <= 0 {
+				timeout = 30 * time.Second
+			}
+			upCtx, cancelUp := context.WithTimeout(serveCtx, timeout)
+			err := handoff.Upgrade(upCtx)
+			cancelUp()
+			if opts.onUpgradeResult != nil {
+				opts.onUpgradeResult(err)
+			}
+			if err != nil {
+				logger.Printf("upgrade failed, keeping current process serving: %v", err)
+				continue
+			}
+			logger.Printf("replacement process ready, stopping acceptance and draining")
+			if wsSrv != nil {
+				if err := wsSrv.StopAccepting(); err != nil {
+					logger.Printf("stop accepting websocket: %v", err)
+				}
+			}
+			if healthServer != nil {
+				_ = healthServer.Close()
+			}
+			startDrain = true
+		}
+	}
+
+	if opts.onDrainStart != nil {
+		opts.onDrainStart()
+	}
+	{
 		drainTransports := make([]gameserver.DrainTransport, 0, len(transports))
 		for _, t := range transports {
 			drainTransports = append(drainTransports, t.srv)
@@ -337,6 +438,7 @@ func serveWithOptions(ctx, drainCtx context.Context, cfg *gameserver.Config, opt
 		})
 	}
 
+done:
 	logger.Printf("stopped after %d ticks and %d relayed packets", ticks.Load(), relayed.Load())
 	if runErr != nil {
 		return runErr

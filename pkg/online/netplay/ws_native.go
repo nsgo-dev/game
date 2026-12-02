@@ -663,20 +663,40 @@ type WebSocketServer struct {
 	outCounters outboxCounters
 }
 
+// WebSocketOptions configures ServeWebSocketWith when serving WebSocket clients on a caller-owned listener.
+type WebSocketOptions struct {
+	// TLS, when non-nil, wraps the listener with tls.NewListener for wss://.
+	TLS *tls.Config
+	// AllowedOrigins lists the browser Origins allowed to upgrade; empty allows any, "*" allows all, and an Origin outside the list is refused before the handshake.
+	AllowedOrigins []string
+}
+
 // ListenWebSocket starts a pure-Go RFC 6455 WebSocket server on addr. serverID is the server's own PeerID (1 when zero); clients get the IDs after it. auth decides who may connect and how long a dropped client keeps its ID.
 func ListenWebSocket(addr string, serverID PeerID, auth Auth) (*WebSocketServer, error) {
 	return listenWebSocket(addr, serverID, auth, nil, nil, serverKeepAlive(auth))
 }
 
-// ServeWebSocket is ListenWebSocket on a listener the caller already opened, such as one inherited from a parent process or from systemd socket activation, so a replacement process can take over a port without a gap in which new players are refused. The server takes ownership of ln: StopAccepting and Close both close it. Wrap ln with tls.NewListener for wss://.
+// ServeWebSocket is ListenWebSocket on a listener the caller already opened, such as one inherited from a parent process or from systemd socket activation, so a replacement process can take over a port without a gap in which new players are refused. The server takes ownership of ln: StopAccepting and Close both close it. Wrap ln with tls.NewListener for wss://, or use ServeWebSocketWith to configure TLS and browser Origins while keeping the raw listener for descriptor handoff.
 func ServeWebSocket(ln stdnet.Listener, serverID PeerID, auth Auth) (*WebSocketServer, error) {
+	return ServeWebSocketWith(ln, serverID, auth, WebSocketOptions{})
+}
+
+// ServeWebSocketWith is ServeWebSocket taking optional TLS configuration and a browser Origin allow-list. The server takes ownership of ln: StopAccepting and Close both close it. Passing opt.TLS here lets callers keep the underlying *net.TCPListener for descriptor handoff while serving wss://.
+func ServeWebSocketWith(ln stdnet.Listener, serverID PeerID, auth Auth, opt WebSocketOptions) (*WebSocketServer, error) {
 	if ln == nil {
 		return nil, errors.New("net: websocket listener is nil")
 	}
 	if err := validateAuth(auth); err != nil {
 		return nil, err
 	}
-	return newWebSocketServer(ln, serverID, auth, nil, serverKeepAlive(auth)), nil
+	origins, err := normalizeOrigins(opt.AllowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	if opt.TLS != nil {
+		ln = tls.NewListener(ln, opt.TLS)
+	}
+	return newWebSocketServer(ln, serverID, auth, origins, serverKeepAlive(auth)), nil
 }
 
 // ListenWebSocketTLS starts the server with TLS, so a browser on an HTTPS page can connect with wss:// without a reverse proxy. auth is as for ListenWebSocket. allowedOrigins lists the browser Origins allowed to upgrade; empty allows any, "*" allows all, and an Origin outside the list is refused before the handshake.

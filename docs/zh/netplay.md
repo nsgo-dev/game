@@ -13,8 +13,8 @@ import "github.com/nsgo-dev/game/pkg/online/netplay"
 | 传输实现 | 构造函数 | 适用平台与场景 |
 | --- | --- | --- |
 | `WebTransportServer` / `WebTransportTransport` | `ListenWebTransport`、`ListenWebTransportFiles`、`DialWebTransport` | 原生 + 浏览器（`js/wasm`）；用 QUIC 数据报发送 `ChannelUnreliable` 与 `ChannelUnreliableSequenced`（无 TCP 队头阻塞），用一条双向 QUIC 流发送可靠通道，全程 TLS 1.3 加密。 |
-| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`、`ListenWebSocketTLS`、`DialWebSocket` | 原生 + 浏览器（`js/wasm`），适合 Web 构建、仅允许 TCP 的网络及旧版浏览器。所有通道共用同一条有序 TCP 流（`ChannelUnreliableSequenced` 按发送顺序到达，但在收/发件队列承压时仍可丢弃）。客户端用令牌认证，ID 由服务端分配（见下文）。 |
-| `UDPServer` / `UDPClient` | `ListenUDPServer`、`DialUDP`、`DialUDPWith` | 原生平台（桌面/移动）与服务端之间的低延迟加密数据报通信，使用校验地址的 cookie 往返、Noise NK 密钥交换（第 3 版握手）、ChaCha20-Poly1305 AEAD、端到端可靠有序传输（支持选择性确认与独立可靠车道）、按序丢旧交付以及低于路径 MTU 的分片重组。 |
+| `WebSocketServer` / `WebSocketTransport` | `ListenWebSocket`、`ListenWebSocketTLS`、`ServeWebSocket`、`ServeWebSocketWith`、`DialWebSocket` | 原生 + 浏览器（`js/wasm`），适合 Web 构建、仅允许 TCP 的网络及旧版浏览器。所有通道共用同一条有序 TCP 流（`ChannelUnreliableSequenced` 按发送顺序到达，但在收/发件队列承压时仍可丢弃）。客户端用令牌认证，ID 由服务端分配（见下文）。 |
+| `UDPServer` / `UDPClient` | `ListenUDPServer`、`NewUDPServer`、`DialUDP`、`DialUDPWith` | 原生平台（桌面/移动）与服务端之间的低延迟加密数据报通信，使用校验地址的 cookie 往返、Noise NK 密钥交换（第 3 版握手）、ChaCha20-Poly1305 AEAD、端到端可靠有序传输（支持选择性确认与独立可靠车道）、按序丢旧交付以及低于路径 MTU 的分片重组。 |
 | `UDPTransport` | `ListenUDP` + `AddPeerKey` / `AddPeer` | 原生平台点对点不可靠与按序丢旧数据报，双方事先知道彼此地址：`AddPeerKey` 使用预共享密钥做认证加密，普通 `AddPeer` 不加密、不认证，仅用于局域网与测试。以 `ErrUnsupportedChannel` 拒绝可靠通道。 |
 | `Relay` / `RelayTransport` | `NewRelay`、`NewRelayTransport` | 彼此无法直连的玩家之间的点对点会话：每人通过 WebTransport、WebSocket 或 UDP 连接中继，中继只在同一会话的成员之间转发（见[服务端指南](gameserver.md#点对点中继)）。 |
 | `LoopbackHub` / `LoopbackTransport` | `NewLoopbackHub` + `AddPeer` | 内存内确定性测试，可配置 `Latency`、`Jitter`、`LossRate`、`DuplicateRate`、`Channels` 与 `Seed`。 |

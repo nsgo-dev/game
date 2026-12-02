@@ -10,7 +10,7 @@ Dedicated servers could only bind WebSockets by address, so a replacement proces
 
 `netplay.ServeWebSocket` takes a caller-opened `net.Listener` and starts the same session machinery as `ListenWebSocket`; the server takes ownership of the listener, and wss:// is the caller wrapping it with `tls.NewListener`. `WebSocketServer.StopAccepting` closes only the listener, leaving connected sessions, their inbox and their outboxes alive until `Close`. The listener is closed once through a `sync.Once`, so `Close` after `StopAccepting` does not report the second close's "use of closed network connection". UDP stays address-owned because two readers cannot safely share one datagram socket.
 
-This is the transport slice of #1698. Inheriting descriptors (parent fd passing, systemd `LISTEN_FDS`), the child's ready signal, `SIGUSR2` handling in `examples/dedicatedserver` and a caller-supplied `net.PacketConn` for UDP are left to follow-up changes.
+This is the transport slice of #1698. Inheriting descriptors (parent fd passing, systemd `LISTEN_FDS`), the child's ready signal, `SIGUSR2` handling in `examples/dedicatedserver`, `ServeWebSocketWith`, and caller-supplied `net.PacketConn` via `NewUDPServer` are implemented in [Zero-downtime dedicated server restarts via inherited listeners and ready pipe](2026-12-02-server-graceful-upgrade-1698.md).
 
 ## Alternatives considered
 

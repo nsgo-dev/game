@@ -79,14 +79,28 @@ func ListenUDPServer(addr string, serverID PeerID, auth Auth) (*UDPServer, error
 	if err := validateAuth(auth); err != nil {
 		return nil, err
 	}
-	if serverID == 0 {
-		serverID = 1
-	}
 	staticKey, err := resolveUDPServerKey(auth.StaticKey)
 	if err != nil {
 		return nil, err
 	}
 	conn, err := stdnet.ListenPacket("udp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return newUDPServerWithKey(conn, serverID, auth, staticKey), nil
+}
+
+// NewUDPServer starts a UDPServer on a PacketConn the caller already opened, such as one bound with a custom net.ListenConfig. The server takes ownership of conn: Close closes it. serverID defaults to 1 when zero, and auth is validated as in ListenUDPServer.
+//
+// Unlike TCP WebSocket listeners, a UDP PacketConn cannot be shared across two processes during a zero-downtime restart because two readers on one datagram socket split incoming packets at random. For UDP restarts, bind the replacement process on a fresh port and route new rooms there.
+func NewUDPServer(conn stdnet.PacketConn, serverID PeerID, auth Auth) (*UDPServer, error) {
+	if conn == nil {
+		return nil, errors.New("net: udp packet conn is nil")
+	}
+	if err := validateAuth(auth); err != nil {
+		return nil, err
+	}
+	staticKey, err := resolveUDPServerKey(auth.StaticKey)
 	if err != nil {
 		return nil, err
 	}
@@ -104,17 +118,17 @@ func resolveUDPServerKey(k *ecdh.PrivateKey) (*ecdh.PrivateKey, error) {
 }
 
 func newUDPServer(conn stdnet.PacketConn, serverID PeerID, auth Auth) *UDPServer {
-	if err := validateAuth(auth); err != nil {
-		panic(err)
-	}
-	staticKey, err := resolveUDPServerKey(auth.StaticKey)
+	s, err := NewUDPServer(conn, serverID, auth)
 	if err != nil {
 		panic(err)
 	}
-	return newUDPServerWithKey(conn, serverID, auth, staticKey)
+	return s
 }
 
 func newUDPServerWithKey(conn stdnet.PacketConn, serverID PeerID, auth Auth, staticKey *ecdh.PrivateKey) *UDPServer {
+	if serverID == 0 {
+		serverID = 1
+	}
 	s := &UDPServer{
 		conn:      conn,
 		serverID:  serverID,
