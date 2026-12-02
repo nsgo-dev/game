@@ -28,7 +28,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/scene` | Stable | World/screen layers, parallax, layer tint/opacity/scale/rotation/autoscroll, whole-scene tint, visibility layer cull masks, hit testing, `DispatchPress`, scene stacks and transitions |
 | `game/pkg/sceneformat` | Experimental | Plain-text YAML `.scene.yaml` documents (including modulate, visibility, layer tint/transform/autoscroll, visibility layers, object `groups`, `BuiltScene.InGroup`/`BuiltObject.Find`), validation, prefab resolution and `SpawnEntities` |
 | `game/pkg/motion` | Experimental | Deterministic, rate-independent 2D motion helpers (`Bullet`, `Sine`, `Rotate`, `Orbit`, `MoveTo`, `Wrap`, `Bound`, `DestroyOutside`, `Fade`, `Flash`) |
-| `game/pkg/entities` | Experimental | Generational ECS `World`, typed component stores, indexed `Groups` (`InGroup`/`FirstInGroup`), `Transform2D`/`Hierarchy2D` navigation, `Prefab`, codecs |
+| `game/pkg/entities` | Experimental | Generational ECS `World`, typed component stores, indexed `Groups` (`InGroup`/`FirstInGroup`), wide/optional/exclusion queries, typed world resources, `Transform2D`/`Hierarchy2D` navigation, `Prefab`, codecs |
 | `game/pkg/expr` | Stable | Deterministic expression language with typed game functions, parse-time type checking and node and depth cost limits |
 | `game/pkg/assets` | Experimental | Async per-scene asset groups, `Manager`, reactive loading progress, `LoadingScreen`, subpackage hooks (no `net/http` dependency) |
 | `game/pkg/assets/remote` | Experimental | Remote loose assets (`remote.yaml`, quota-bounded `DirCache`/`MemoryCache`, `With`) and signed DLC packs (`DLCManager`, `Catalog`, HTTP Range resume) |

@@ -59,7 +59,7 @@ const (
 	slotDestroying uint8 = 3
 )
 
-// World owns entities, their typed component stores, and registered serialization codecs.
+// World owns entities, their typed component stores, typed world resources, and registered serialization codecs.
 //
 // The zero value of World is ready to use; NewWorld returns a freshly allocated one.
 type World struct {
@@ -77,9 +77,15 @@ type World struct {
 	stores []anyStore
 	byType map[typeKey]anyStore
 
+	resources map[typeKey]anyResource
+
 	codecs     map[string]componentCodec
 	codecOrder []string
 	codecByKey map[typeKey]string
+
+	resourceCodecs     map[string]resourceCodec
+	resourceCodecOrder []string
+	resourceCodecByKey map[typeKey]string
 
 	hierarchy *Hierarchy2D
 	commands  Commands
@@ -573,7 +579,7 @@ func (w *World) Each(fn func(Entity) bool) {
 	}
 }
 
-// Clear removes all live entities and their components while preserving slot generations, allocated capacities, registered codecs and registered hooks for zero-allocation reuse.
+// Clear removes all live entities and their components while preserving slot generations, allocated capacities, typed world resources, registered codecs and registered hooks for zero-allocation reuse.
 // All entity handles (including reserved command handles) issued before Clear become stale, pending commands are discarded, and Clear does not run hooks.
 func (w *World) Clear() {
 	if w == nil || w.forbidParallelMutation("World.Clear") || w.disposed {
@@ -606,7 +612,7 @@ func (w *World) Clear() {
 	w.changes = w.changes[:0]
 }
 
-// Reset removes all entities and releases component and active entity backing storage while keeping bumped slot generations (so stale handles never alias newly spawned entities), registered codecs and registered hooks intact.
+// Reset removes all entities and typed world resources and releases component and active entity backing storage while keeping bumped slot generations (so stale handles never alias newly spawned entities), registered codecs and registered hooks intact.
 // Pending commands are discarded and Reset does not run hooks.
 func (w *World) Reset() {
 	if w == nil || w.forbidParallelMutation("World.Reset") || w.disposed {
@@ -623,6 +629,7 @@ func (w *World) Reset() {
 	for _, s := range w.stores {
 		s.reset()
 	}
+	w.resources = nil
 	if len(w.gens) > 0 {
 		for i := 0; i < len(w.states); i++ {
 			if w.states[i] != slotDead {

@@ -17,7 +17,7 @@ Add `Each2Opt[A, B, C]`, driving the smaller required store and passing a nil op
 
 ## Consequences
 
-Common optional-component systems avoid repeated lookups while preserving existing pointer lifetime and structural-change rules. Wider optional query arities remain follow-up work.
+Common optional-component systems avoid repeated lookups while preserving existing pointer lifetime and structural-change rules. `Each2Opt` is now generated in `pkg/entities/query_gen.go` alongside `Each1Opt`, `Each3Opt`, and exclusion-filtered variants; see [wide entity queries, optional filters, and typed world resources in snapshots](2026-12-02-entities-wide-queries-and-resources-1707.md).
 
 ## Verification
 

@@ -7,9 +7,9 @@ import (
 )
 
 // SavePart returns a save.Part (implementing save.StagedPart and save.Resetter) that saves and
-// restores w through save.Game. Loading decodes and validates every entity, component codec and
-// hierarchy link into staging state before committing to w, and clears w when loading an older
-// save slot that omits this part.
+// restores w through save.Game. Loading decodes and validates every entity, component codec,
+// resource codec and hierarchy link into staging state before committing to w, and clears w
+// when loading an older save slot that omits this part.
 func (w *World) SavePart() save.Part {
 	return save.StagedFuncPart(
 		func() (WorldSnapshot, error) {

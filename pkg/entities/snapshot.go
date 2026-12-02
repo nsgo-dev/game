@@ -36,9 +36,16 @@ type componentCodec struct {
 	remove       func(w *World, e Entity) bool
 }
 
-// WorldSnapshot is a deterministic, JSON-serializable snapshot of a World's live entities and registered components.
+// WorldSnapshot is a deterministic, JSON-serializable snapshot of a World's live entities, registered components and registered world resources.
 type WorldSnapshot struct {
-	Entities []EntitySnapshot `json:"entities"`
+	Entities  []EntitySnapshot   `json:"entities"`
+	Resources []ResourceSnapshot `json:"resources,omitempty"`
+}
+
+// ResourceSnapshot holds a single JSON-encoded world resource tagged by its registered resource codec name.
+type ResourceSnapshot struct {
+	Name string          `json:"name"`
+	Data json.RawMessage `json:"data"`
 }
 
 // EntitySnapshot captures one live entity's generational handle and its serialized components in sorted type-name order.
@@ -281,8 +288,8 @@ func (w *World) EntityComponents(e Entity) ([]ComponentSnapshot, error) {
 	return out, nil
 }
 
-// Snapshot encodes all live entities and their codec-registered components into a deterministic WorldSnapshot.
-// Entities are emitted in ascending slot-index order and each entity's components in ascending codec-name order.
+// Snapshot encodes all live entities, their codec-registered components and all codec-registered world resources into a deterministic WorldSnapshot.
+// Entities are emitted in ascending slot-index order, each entity's components in ascending codec-name order, and resources in ascending resource-codec-name order.
 func (w *World) Snapshot() (WorldSnapshot, error) {
 	if w == nil {
 		return WorldSnapshot{}, errors.New("entities: nil world")
@@ -324,10 +331,23 @@ func (w *World) Snapshot() (WorldSnapshot, error) {
 		}
 		snap.Entities = append(snap.Entities, es)
 	}
+	for _, name := range w.resourceCodecOrder {
+		codec := w.resourceCodecs[name]
+		raw, ok, err := codec.encode(w)
+		if err != nil {
+			return WorldSnapshot{}, fmt.Errorf("entities: encode resource %s: %w", name, err)
+		}
+		if ok {
+			snap.Resources = append(snap.Resources, ResourceSnapshot{
+				Name: name,
+				Data: raw,
+			})
+		}
+	}
 	return snap, nil
 }
 
-// Restore atomically replaces w's entities and components with snap using w's registered codecs.
+// Restore atomically replaces w's entities, components and typed world resources with snap using w's registered codecs.
 //
 // Entity indices and generations are preserved verbatim so cross-entity references stored inside components remain valid, while slots omitted from snap keep bumped generations so stale handles from before Restore never alias newly spawned entities. If decoding fails (for example due to an unknown codec or invalid JSON), w is left completely unchanged.
 //
@@ -483,6 +503,26 @@ func (w *World) prepareRestore(snap WorldSnapshot) (*restored, error) {
 			}
 		}
 	}
+	if len(snap.Resources) > 0 {
+		seenResources := make(map[string]struct{}, len(snap.Resources))
+		for i, rs := range snap.Resources {
+			at := loaderr.Path("resources", i)
+			if rs.Name == "" {
+				return nil, loaderr.Errorf(loaderr.Join(at, "name"), fixSnapshot, "empty resource name: %w", ErrInvalidSnapshot)
+			}
+			if _, dup := seenResources[rs.Name]; dup {
+				return nil, loaderr.Errorf(loaderr.Join(at, "name"), fixSnapshot, "duplicate resource %q: %w", rs.Name, ErrInvalidSnapshot)
+			}
+			seenResources[rs.Name] = struct{}{}
+			codec, ok := w.resourceCodecs[rs.Name]
+			if !ok {
+				return nil, loaderr.Errorf(loaderr.Join(at, "name"), "register the resource's codec with RegisterResourceCodec before loading, or remove the resource", "resource %q: %w", rs.Name, ErrUnknownCodec)
+			}
+			if err := codec.decode(tmp, rs.Data); err != nil {
+				return nil, loaderr.Errorf(loaderr.Join(at, "data"), "write the data as the resource type's JSON, as SaveWorld does", "decode resource %q: %w", rs.Name, err)
+			}
+		}
+	}
 	return &restored{tmp: tmp, links: links}, nil
 }
 
@@ -531,6 +571,7 @@ func (w *World) commitRestore(r *restored) error {
 			w.stores = append(w.stores, next)
 		}
 	}
+	w.resources = tmp.resources
 	h := w.hierarchy
 	if h != nil {
 		h.onWorldRestore()

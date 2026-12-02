@@ -33,7 +33,7 @@ It would cover any width in one function, but reflection allocates on the hot pa
 
 ## Consequences
 
-This covers only `Each4`. `Each5`, `Each6`, the optional-component queries and typed world resources from #1707 remain open; the resources change the `WorldSnapshot` format and get their own note.
+`Each4` has since been moved into generated `pkg/entities/query_gen.go` alongside `Each5`, `Each6`, exclusion filters, optional queries, and typed world resources; see [wide entity queries, optional filters, and typed world resources in snapshots](2026-12-02-entities-wide-queries-and-resources-1707.md).
 
 ## Verification
 

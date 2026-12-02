@@ -30,7 +30,7 @@ import "github.com/nsgo-dev/game/pkg/entities"
 
 - `NewWorld()` 返回一个新的空世界（`World` 的零值也立即可用）。
 - `Spawn()`、`Destroy(e)`、`Alive(e)` 和 `Count()` 管理实体生命周期并复用已释放槽位。
-- `Clear()` 清除所有实体和组件，递增代数使旧句柄失效，同时保留切片容量以实现零分配复用；`Reset()` 释放组件和活跃实体的底层存储，同时保留递增后的槽位代数，因此 `Reset()` 之前的旧句柄即便在重新生成实体后仍保持失效。
+- `Clear()` 清除所有实体和组件，递增代数使旧句柄失效，同时保留切片容量与强类型世界资源以实现零分配复用；`Reset()` 清除所有实体与强类型世界资源并释放组件和活跃实体的底层存储，同时保留递增后的槽位代数和已注册的编解码器，因此 `Reset()` 之前的旧句柄即便在重新生成实体后仍保持失效。
 - `Attach(cx)` 将世界绑定到 NSGo 的 `*core.Scope`，在作用域销毁时自动调用 `Dispose()`。
 
 ```go
@@ -48,7 +48,7 @@ world.Alive(hero) // false，即使槽位被复用后仍为 false
 每种组件类型 `T` 保存在独立的强类型稀疏集合 `*Store[T]` 中。顶层泛型函数直接操作 `*World`，也可以通过 `Component[T](w)` 获取 `*Store[T]` 在紧密循环中直接访问。
 
 - `Set[T](w, e, v)`、`Get[T](w, e)`、`Has[T](w, e)` 和 `Remove[T](w, e)` 以 O(1) 复杂度添加、读取、判断和移除组件。
-- `Each1[A]`、`Each2[A, B]`、`Each3[A, B, C]` 和 `Each4[A, B, C, D]` 从最小的稀疏集合出发，在其余集合中做 O(1) 成员检查，按确定顺序访问精确匹配的实体，零反射且零堆分配。回调返回 `false` 即可提前结束遍历。组件指针只在回调内有效，并且在回调为被遍历的组件类型新增组件后失效：新增可能让存储扩容并移动数据，因此建议改用 `w.Commands()`（或先收集实体，遍历结束后再处理）。回调可以销毁传入的实体，但不能增删被遍历存储中的其他实体，请改用 `w.Commands()` 记录延迟操作。
+- `Each1[A]`、`Each2[A, B]`、`Each3[A, B, C]`、`Each4[A, B, C, D]`、`Each5[A, B, C, D, E]` 和 `Each6[A, B, C, D, E, F]` 从最小的稀疏集合出发（大小相同时取靠前的参数），在其余集合中做 O(1) 成员检查，按确定顺序访问精确匹配的实体，零反射且零堆分配。回调返回 `false` 即可提前结束遍历。组件指针只在回调内有效，并且在回调为被遍历的组件类型新增组件后失效：新增可能让存储扩容并移动数据，因此建议改用 `w.Commands()`（或先收集实体，遍历结束后再处理）。回调可以销毁传入的实体，但不能增删被遍历存储中的其他实体，请改用 `w.Commands()` 记录延迟操作。
 
 ```go
 type Position struct{ X, Y float64 }
@@ -187,14 +187,35 @@ spawned, err := sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptio
 - **出错回滚**：若任一 `ComponentType.Spawn` 返回错误，本次调用期间已创建的实体会按逆序全部销毁（不影响 `w` 中原有实体），并返回包含图层名、对象 ID 与组件名的错误。
 - **连接场景**：`sceneformat.SpawnConnected(doc, world, reg, ctx)` 会将 `reg` 传给 `SpawnEntitiesWith`，因此信号处理函数可以直接通过 `entities.Get` 读取强类型组件。
 
+## 强类型世界资源
+
+跨系统共享的世界级状态（分数、波次编号、随机数流、关卡边界）可以作为强类型资源保存在 `World` 上，每种 Go 类型至多保存一个值，零反射：
+
+- `SetResource[T](w, v)` 在 `w` 上写入或覆盖类型 `T` 的世界资源（稳态覆盖零堆分配）。
+- `Resource[T](w)` 返回指向已存值的 `(*T, bool)`，可直接原地读写。
+- `RemoveResource[T](w)` 移除类型 `T` 的世界资源（若存在）。
+- 世界资源在 `Clear()` 后保留（便于清空关卡实体时保留局内状态），在 `Reset()` 与 `Dispose()` 时清除。
+
+```go
+type Score struct {
+	Points int `json:"points"`
+}
+
+entities.SetResource(world, Score{Points: 0})
+if s, ok := entities.Resource[Score](world); ok {
+	s.Points += 100
+}
+```
+
 ## 世界存档与加载
 
 世界可序列化为确定性的 `WorldSnapshot` JSON 结构，并直接与 `game/save` 协同工作。
 
 - `RegisterCodec[T](w, typeName)` 为组件类型 `T` 注册 JSON 编解码器；未注册的组件不会写入快照。
-- `w.Snapshot()` 按槽位索引升序输出存活实体、按编解码器名称升序输出组件，完整保留索引与代数，使组件中保存的 `Entity` 引用在恢复后依然有效。
-- `w.Restore(snap)` 先解码到临时世界再原子提交；若缺少编解码器或数据损坏，原世界保持完好。快照未包含的槽位（包括空快照）会保留递增后的代数，使 `Restore` 之前的旧句柄即便在重新生成实体后仍保持失效；回滚到更早代数时也会保留代数下限，避免销毁恢复后的实体时复用到回滚前已发出的代数。
-- `SaveWorld(store, slot, w)` 与 `LoadWorld(store, slot, w)` 通过 `save.Store`（同时支持 `save.NewStorageStore` 和 `save.NewFileStore`，以及存档版本和迁移）保存和恢复世界。`LoadWorld` 在解码槽位时就检查快照，因此无法恢复的快照（未知的编解码器、错误的父实体、无法解码的组件）会回退到备份副本，其错误给出槽位名、行号和字段，例如 `data.entities[2].parent`。
+- `RegisterResourceCodec[T](w, name)` 为世界资源类型 `T` 注册 JSON 编解码器；未注册的资源不会写入快照，资源编解码器名称空间与组件编解码器相互独立。
+- `w.Snapshot()` 按槽位索引升序输出存活实体、按编解码器名称升序输出组件，并按资源编解码器名称升序把已注册资源写入 `WorldSnapshot.Resources`（带 `omitempty`，无已注册资源时保持原有 `{"entities":[...]}` 结构）。索引与代数完整保留，使组件中保存的 `Entity` 引用在恢复后依然有效。
+- `w.Restore(snap)` 先把实体、组件与资源全部解码到临时世界再原子提交；若缺少任意组件或资源编解码器（`ErrUnknownCodec`）、资源名为空或重复（`ErrInvalidSnapshot`）或解码失败，原有实体与原有资源均保持完好。快照未包含的槽位（包括空快照）会保留递增后的代数，使 `Restore` 之前的旧句柄即便在重新生成实体后仍保持失效；回滚到更早代数时也会保留代数下限，避免销毁恢复后的实体时复用到回滚前已发出的代数。快照中未出现的资源会在提交时清除，确保回滚与旧版存档不会遗留过期世界状态。
+- `SaveWorld(store, slot, w)` 与 `LoadWorld(store, slot, w)` 通过 `save.Store`（同时支持 `save.NewStorageStore` 和 `save.NewFileStore`，以及存档版本和迁移）保存和恢复世界。`LoadWorld` 在解码槽位时就检查快照，因此无法恢复的快照（未知的组件或资源编解码器、错误的父实体、无法解码的组件或资源）会回退到备份副本，其错误给出槽位名、行号和字段，例如 `data.entities[2].parent` 或 `data.resources[0].name`。
 
 ```go
 _ = entities.RegisterCodec[Position](world, "position")
@@ -226,11 +247,11 @@ if err := entities.LoadWorld(store, "slot1", fresh); err != nil {
 
 ## 排除过滤器
 
-`Each1Without[A, X]` 会遍历带有 `A` 的实体，同时跳过带有排除组件 `X` 的实体，保留确定性的稠密迭代且不分配内存。`Each2Without[A, B, X]` 与 `Each3Without[A, B, C, X]` 对更宽的查询做同样的事，仍从最小的包含存储驱动遍历。系统可用它排除死亡或休眠实体，无需在每个查询回调中重复判断。
+`Each1Without[A, X]` 会遍历带有 `A` 的实体，同时跳过带有排除组件 `X` 的实体，保留确定性的稠密迭代且不分配内存。`Each2Without[A, B, X]`、`Each3Without[A, B, C, X]`、`Each4Without[A, B, C, D, X]`、`Each5Without[A, B, C, D, E, X]` 与 `Each6Without[A, B, C, D, E, F, X]` 对更宽的查询做同样的事，仍从最小的包含存储驱动遍历。系统可用它排除死亡或休眠实体，无需在每个查询回调中重复判断。
 
 ## 可选查询组件
 
-`Each2Opt[A, B, C]` 只遍历必需的 `A`/`B` 存储，并在可选组件缺失时传入 nil 的 `C` 指针，保留最小存储驱动的确定性遍历，避免逐实体 `Get` 查询。
+`Each1Opt[A, Opt]`、`Each2Opt[A, B, Opt]` 与 `Each3Opt[A, B, C, Opt]` 只遍历必需组件存储（从最小的必需存储驱动），在可选组件 `Opt` 存在时传入有效指针、缺失时传入 `nil`，避免逐实体 `Get` 查询且零堆分配。`Each1OptWithout[A, Opt, X]`、`Each2OptWithout[A, B, Opt, X]` 与 `Each3OptWithout[A, B, C, Opt, X]` 将可选组件与排除过滤器 `X` 组合使用。
 
 ## 并行查询与有序归约
 
@@ -316,7 +337,7 @@ _ = sched.AddSystem("combat", func(w *entities.World, _ time.Duration) {
 每次注册都会返回一个幂等的 `remove` 取消函数。钩子按注册顺序执行：
 
 - **销毁顺序**：销毁实体时先为其每个组件运行 `OnRemove`，再运行 `OnDestroy`。在 `Hierarchy2D` 的 `RemoveCascade` 策略下，后代节点先于父节点执行 `OnRemove` 和 `OnDestroy`（同级保持子节点顺序）；在 `RemoveDetach` 和 `RemoveDetachKeepWorld` 策略下，子节点保持存活，仅被销毁的父节点触发移除与销毁钩子。
-- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`、`Each1Without`、`Each2`、`Each2Without`、`Each2Opt`、`Each3`、`Each3Without`、`Each4`、`Each1Slice`、`Each2Slice`、`Each3Slice`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
+- **查询安全**：钩子绝不会在同一种组件的存储正在被查询时运行（`Store.Each`、`Each1`–`Each6`、`Each1Without`–`Each6Without`、`Each1Opt`–`Each3Opt`、`Each1OptWithout`–`Each3OptWithout`、`Each1Slice`–`Each3Slice`）。若回调直接修改了正在遍历的存储，相关钩子会延后到该查询退出时按因果顺序执行。
 - **批量状态切换**：`Restore`、`Clear`、`Reset` 和 `Dispose` **不会**触发钩子；已注册在 `w` 上的钩子在 `Clear`、`Reset` 和 `Restore` 之后继续保持有效。
 
 ## 模拟细节层级（LOD）

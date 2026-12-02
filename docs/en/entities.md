@@ -30,7 +30,7 @@ An `Entity` is a `uint64` carrying a 32-bit slot index and a 32-bit generation (
 
 - `NewWorld()` returns a fresh world (the zero value of `World` is also ready to use).
 - `Spawn()`, `Destroy(e)`, `Alive(e)` and `Count()` manage entity lifetimes with free-list recycling.
-- `Clear()` removes all entities and components while bumping generations and keeping slice capacities for zero-allocation reuse. `Reset()` releases component and active entity backing storage while keeping bumped slot generations, so handles from before `Reset()` stay dead even after new entities are spawned.
+- `Clear()` removes all entities and components while bumping generations and keeping slice capacities and typed world resources for zero-allocation reuse. `Reset()` removes all entities and typed world resources and releases component and active entity backing storage while keeping bumped slot generations and registered codecs, so handles from before `Reset()` stay dead even after new entities are spawned.
 - `Attach(cx)` binds the world to an NSGo `*core.Scope` so `Dispose()` runs automatically when the scope is disposed.
 
 ```go
@@ -48,7 +48,7 @@ world.Alive(hero) // false, even after the slot is recycled
 Each component type `T` is stored in a typed sparse set (`*Store[T]`). Top-level generic functions operate directly on a `*World`, and `Component[T](w)` returns the underlying `*Store[T]` for direct inner-loop access.
 
 - `Set[T](w, e, v)`, `Get[T](w, e)`, `Has[T](w, e)` and `Remove[T](w, e)` attach, read, check and detach components in O(1) time.
-- `Each1[A]`, `Each2[A, B]`, `Each3[A, B, C]` and `Each4[A, B, C, D]` iterate over the smallest sparse set and check O(1) membership in the others, visiting exact matches in deterministic order with zero reflection and zero heap allocations. Returning `false` stops iteration early. The component pointers are valid only inside the callback and only until it adds a component of an iterated type: adding can grow the store and move its values, so prefer `w.Commands()` (or collect entities and act after the loop). A callback may destroy the entity it was handed, but not add or remove other entities of the iterated stores; record those on `w.Commands()` instead.
+- `Each1[A]`, `Each2[A, B]`, `Each3[A, B, C]`, `Each4[A, B, C, D]`, `Each5[A, B, C, D, E]` and `Each6[A, B, C, D, E, F]` iterate over the smallest sparse set (first on ties) and check O(1) membership in the others, visiting exact matches in deterministic order with zero reflection and zero heap allocations. Returning `false` stops iteration early. The component pointers are valid only inside the callback and only until it adds a component of an iterated type: adding can grow the store and move its values, so prefer `w.Commands()` (or collect entities and act after the loop). A callback may destroy the entity it was handed, but not add or remove other entities of the iterated stores; record those on `w.Commands()` instead.
 
 ```go
 type Position struct{ X, Y float64 }
@@ -187,14 +187,35 @@ spawned, err := sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptio
 - **Rollback on error**: if any `ComponentType.Spawn` returns an error, every entity created during the call is destroyed in reverse order (leaving pre-existing entities in `w` untouched) and the error names the layer, object ID and component.
 - **Connected scenes**: `sceneformat.SpawnConnected(doc, world, reg, ctx)` passes `reg` through `SpawnEntitiesWith`, so connection handlers can immediately read typed components with `entities.Get`.
 
+## Typed world resources
+
+World-level state shared across systems (score, wave number, RNG stream, level bounds) can live on the `World` as typed resources, one value per Go type, with zero reflection:
+
+- `SetResource[T](w, v)` stores or replaces the resource of type `T` on `w` (steady-state overwrites perform zero heap allocations).
+- `Resource[T](w)` returns `(*T, bool)` pointing directly to the stored value for in-place reads and writes.
+- `RemoveResource[T](w)` deletes the resource of type `T` if present.
+- Resources survive `Clear()` (so resetting a level's entities preserves run-level state) and are cleared by `Reset()` and `Dispose()`.
+
+```go
+type Score struct {
+	Points int `json:"points"`
+}
+
+entities.SetResource(world, Score{Points: 0})
+if s, ok := entities.Resource[Score](world); ok {
+	s.Points += 100
+}
+```
+
 ## Saving and loading a world
 
 Worlds serialize to deterministic `WorldSnapshot` JSON values and integrate directly with `game/save`.
 
 - `RegisterCodec[T](w, typeName)` registers a JSON codec for component type `T`. Unregistered components are omitted from snapshots.
-- `w.Snapshot()` emits live entities in ascending slot-index order and components in ascending codec-name order, preserving exact indices and generations so cross-entity `Entity` references stay valid after restore.
-- `w.Restore(snap)` decodes into a temporary world first and commits atomically, leaving `w` untouched if any codec is missing or decoding fails. Slots omitted from `snap` (including an empty snapshot) keep bumped generations so stale handles from before `Restore` stay dead even after new entities are spawned, and rolling a slot back to an earlier generation keeps a generation floor so destroying the restored entity never re-issues a generation already used before the restore.
-- `SaveWorld(store, slot, w)` and `LoadWorld(store, slot, w)` persist and restore worlds through `save.Store` (both `save.NewStorageStore` and `save.NewFileStore`, including schema versions and migrations). `LoadWorld` checks the snapshot while the slot decodes, so a snapshot it cannot restore (an unknown codec, a bad parent, a component that does not decode) falls back to the backup copy, and its error names the slot, the line and the field, such as `data.entities[2].parent`.
+- `RegisterResourceCodec[T](w, name)` registers a JSON codec for world resource type `T`. Unregistered resources are omitted from snapshots; resource codec names are independent of component codec names.
+- `w.Snapshot()` emits live entities in ascending slot-index order, components in ascending codec-name order, and registered resources in `WorldSnapshot.Resources` in ascending resource-codec-name order (`omitempty`, so snapshots without registered resources keep the exact `{"entities":[...]}` layout). Exact entity indices and generations are preserved so cross-entity `Entity` references stay valid after restore.
+- `w.Restore(snap)` decodes entities, components and resources into a temporary world first and commits them atomically, leaving both existing entities and existing resources untouched if any codec is missing (`ErrUnknownCodec`), a resource name is empty or duplicated (`ErrInvalidSnapshot`), or decoding fails. Slots omitted from `snap` (including an empty snapshot) keep bumped generations so stale handles from before `Restore` stay dead even after new entities are spawned, and rolling a slot back to an earlier generation keeps a generation floor so destroying the restored entity never re-issues a generation already used before the restore. Resources omitted from `snap` are cleared on commit so rollback and legacy saves never leave stale world state behind.
+- `SaveWorld(store, slot, w)` and `LoadWorld(store, slot, w)` persist and restore worlds through `save.Store` (both `save.NewStorageStore` and `save.NewFileStore`, including schema versions and migrations). `LoadWorld` checks the snapshot while the slot decodes, so a snapshot it cannot restore (an unknown component or resource codec, a bad parent, a component or resource that does not decode) falls back to the backup copy, and its error names the slot, the line and the field, such as `data.entities[2].parent` or `data.resources[0].name`.
 
 ```go
 _ = entities.RegisterCodec[Position](world, "position")
@@ -226,11 +247,11 @@ Compose predicates with `Not`, `And` and `Or`. Each condition runs immediately b
 
 ## Exclusion filters
 
-`Each1Without[A, X]` visits entities carrying `A` while skipping entities carrying exclusion component `X`, preserving deterministic dense iteration without allocations. `Each2Without[A, B, X]` and `Each3Without[A, B, C, X]` do the same for the wider queries, still driving iteration from the smallest included store. This is useful for systems that omit dead or sleeping entities without adding a branch to every caller's query loop.
+`Each1Without[A, X]` visits entities carrying `A` while skipping entities carrying exclusion component `X`, preserving deterministic dense iteration without allocations. `Each2Without[A, B, X]`, `Each3Without[A, B, C, X]`, `Each4Without[A, B, C, D, X]`, `Each5Without[A, B, C, D, E, X]` and `Each6Without[A, B, C, D, E, F, X]` do the same for wider queries, still driving iteration from the smallest included store. This is useful for systems that omit dead or sleeping entities without adding a branch to every caller's query loop.
 
 ## Optional query components
 
-`Each2Opt[A, B, C]` iterates required `A`/`B` stores while passing a nil `C` pointer when the optional component is absent, preserving smallest-store deterministic traversal without per-entity `Get` lookups.
+`Each1Opt[A, Opt]`, `Each2Opt[A, B, Opt]` and `Each3Opt[A, B, C, Opt]` iterate only the required stores (driving from the smallest required store) and pass a live `*Opt` pointer when `Opt` is present or `nil` when absent, avoiding per-entity `Get` lookups with zero heap allocations. `Each1OptWithout[A, Opt, X]`, `Each2OptWithout[A, B, Opt, X]` and `Each3OptWithout[A, B, C, Opt, X]` compose optional components with an exclusion filter `X`.
 
 ## Parallel queries and ordered reductions
 
@@ -316,7 +337,7 @@ Register hooks to release engine resources (sprites, audio voices, physics bodie
 Every registration returns an idempotent `remove` function. Hooks execute in registration order:
 
 - **Destroy order**: `OnRemove` runs for each of the entity's components before `OnDestroy`. Under `Hierarchy2D`'s `RemoveCascade` policy, descendants run their `OnRemove` and `OnDestroy` hooks before their parents (children in sibling order); under `RemoveDetach` and `RemoveDetachKeepWorld`, children stay alive and only the destroyed parent runs its removal and destroy hooks.
-- **Query safety**: hooks never run while the same component's store is being queried (`Store.Each`, `Each1`, `Each1Without`, `Each2`, `Each2Without`, `Each2Opt`, `Each3`, `Each3Without`, `Each4`, `Each1Slice`, `Each2Slice`, `Each3Slice`). If a callback mutates a queried store directly, its hooks wait and run in causal order as soon as the query exits.
+- **Query safety**: hooks never run while the same component's store is being queried (`Store.Each`, `Each1`–`Each6`, `Each1Without`–`Each6Without`, `Each1Opt`–`Each3Opt`, `Each1OptWithout`–`Each3OptWithout`, `Each1Slice`–`Each3Slice`). If a callback mutates a queried store directly, its hooks wait and run in causal order as soon as the query exits.
 - **Bulk state transitions**: `Restore`, `Clear`, `Reset` and `Dispose` do **not** run hooks. Hooks registered on `w` remain registered across `Clear`, `Reset` and `Restore`.
 
 ## Simulation level of detail
