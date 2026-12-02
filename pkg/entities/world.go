@@ -91,6 +91,7 @@ type World struct {
 	deferredHead      int
 	flushingHooks     bool
 	queryDepth        int
+	slice             Slice
 	suppressHooks     bool
 	clearEpoch        uint64
 	destroyRemoves    []destroyRemove

@@ -15,7 +15,7 @@ func TestParseScreenLoadErrors(t *testing.T) {
 	})
 
 	t.Run("unsupported version", func(t *testing.T) {
-		data := []byte("version: 2\n")
+		data := []byte("version: 3\n")
 		_, err := gameui.ParseScreen(data)
 		loaderrtest.ExpectField(t, err, "", data, "version")
 	})

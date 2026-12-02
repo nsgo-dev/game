@@ -168,7 +168,22 @@ func (w *World) hasSleepingDynamic() bool {
 // wakeIslands wakes every sleeping dynamic body connected to an awake dynamic
 // body through solid active contacts or joints.
 func (w *World) wakeIslands() {
-	if !w.hasSleepingDynamic() {
+	hasSleeping := false
+	hasAwake := false
+	for _, b := range w.bodies {
+		if b == nil || b.Static || b.Kinematic {
+			continue
+		}
+		if b.Sleeping {
+			hasSleeping = true
+		} else if !b.IsTrigger {
+			hasAwake = true
+		}
+		if hasSleeping && hasAwake {
+			break
+		}
+	}
+	if !hasSleeping || !hasAwake {
 		return
 	}
 	w.stampBodies()
@@ -326,9 +341,9 @@ func (w *World) wakeDisturbed(dtSec float32) {
 // across islands until no more bodies wake. Because this runs before velocity
 // integration and narrowphase contact collection, an awake body is never solved
 // against a sleeping one.
-func (w *World) wakeTouched(pairs []bpBodyPair, jointIgnored map[pairKey]struct{}) {
+func (w *World) wakeTouched(pairs []bpBodyPair, jointIgnored map[pairKey]struct{}) []bpBodyPair {
 	if !w.hasSleepingDynamic() {
-		return
+		return pairs
 	}
 	for {
 		woke := false
@@ -447,7 +462,9 @@ func (w *World) wakeTouched(pairs []bpBodyPair, jointIgnored map[pairKey]struct{
 			break
 		}
 		w.wakeIslands()
+		pairs = w.bp.findBodyPairs()
 	}
+	return pairs
 }
 
 func isDrivenJoint(j Joint3D) bool {

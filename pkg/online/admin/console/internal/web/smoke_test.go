@@ -227,6 +227,8 @@ func TestSmokeSignInSuspendAuditRestore(t *testing.T) {
 		return auditHolds(b.accountAudit, `"accounts.revoke"`, `"reason":"lost device, ticket 9"`)
 	})
 	app.WaitForGone("id:confirm-reason", wait)
+	// The audit record lands before the console hears the response; the page then reloads the account and rebuilds its buttons, which drops a press on the suspend button rendered before the reload. The revoke button goes once the reloaded account shows no sessions.
+	app.WaitForGone("id:revoke", wait)
 
 	// Suspend it. A reason longer than the listeners accept is refused in the dialog rather than sent.
 	app.WaitFor("id:suspend", wait)

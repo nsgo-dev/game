@@ -52,12 +52,14 @@ saves, _ := svc.RefreshFor(ctx, again.Session, "cloudsave")       // 云存档�
 | `SignInIdentity` | 用身份提供方的凭据登录，身份是新的时会新建账号 |
 | `LinkIdentity` | 把身份提供方的身份绑定到账号 |
 | `ChangePassword` | 校验旧密码后替换邮箱账号的密码，并让其他所有设备退出登录 |
+| `RequestEmailVerification` / `VerifyEmail` | 通过 `Options.Mailer` 发送一次性验证码 / 核销验证码并设置 `Profile.EmailVerified` |
+| `RequestPasswordReset` / `ResetPassword` | 发送一次性密码重置码（不存在的邮箱应答相同）/ 核销重置码、设置新密码并撤销所有会话 |
 | `UnlinkIdentity` | 移除身份提供方，但不会移除账号最后一种登录方式 |
 | `Refresh` / `SignOut` | 为会话签发新的游戏服务器令牌 / 吊销会话 |
 | `RefreshFor` | 为会话签发给其他受众的新令牌：`ServiceAudience` 或 `audiences` 中的一项 |
-| `Profile` | 账号、邮箱及已绑定的身份；`Profile.Guest` 表示是否为游客 |
+| `Profile` | 账号、邮箱、`EmailVerified` 及已绑定的身份；`Profile.Guest` 表示是否为游客 |
 
-错误有 `ErrNotFound`、`ErrTaken`（邮箱或身份属于另一个账号）、`ErrAlreadyLinked`、`ErrInvalidCredentials`（从不说明错的是邮箱、密码还是会话）、`ErrInvalidEmail`、`ErrWeakPassword`、`ErrUnknownProvider` 和 `ErrUnknownAudience`（`RefreshFor` 请求了配置没有提供的受众）。
+错误有 `ErrNotFound`、`ErrTaken`（邮箱或身份属于另一个账号）、`ErrAlreadyLinked`、`ErrLastCredential`、`ErrInvalidCredentials`（从不说明错的是邮箱、密码还是会话）、`ErrInvalidEmail`、`ErrInvalidCode`（从不说明验证码是不存在、已过期、已使用还是用途不符）、`ErrEmailUnverified`、`ErrRateLimited`、`ErrMailDisabled`、`ErrWeakPassword`、`ErrUnknownProvider` 和 `ErrUnknownAudience`（`RefreshFor` 请求了配置没有提供的受众）。
 
 ## 身份
 
@@ -149,27 +151,30 @@ metrics: 127.0.0.1:9101
 | `audiences` | 设备可以用 `RefreshFor` 为之换取令牌的其他服务，例如 `cloudsave` 和 `leaderboard`；不能是游戏的受众，也不能是始终可用的 `accounts`；为空时省略 |
 | `tokenTTL` | 令牌有效期，`1s` 到 `24h` 之间的整秒数 |
 | `disableGuests` | 拒绝 `CreateGuest`，每个账号都必须从邮箱或身份开始 |
+| `requireVerifiedEmail` | 在账号邮箱验证前，以 `ErrEmailUnverified`（`403 email_unverified`）拒绝 `SignInEmail` |
 | `password.minLength` | 密码最少字符数，至少 8；密码最长 1024 字节 |
 | `password.argon2id` | argon2id 成本：迭代次数、以 KiB 计的内存和并行度 |
 | `allowedOrigins` | 允许其页面调用服务的网页 origin；为空时省略 |
 | `metrics` | `accountsd serve` 在这个地址上提供 `/healthz`、`/readyz` 和 `/metrics`，例如 `127.0.0.1:9101`，使用独立的监听器（见[健康检查与指标](backend-deploy.md#健康检查与指标)）；未设置时省略，此时这些端点都不存在 |
+| `mail` | 邮箱验证和密码重置码的可选配置（`codeTTL`、`rateLimit`、`rateWindow`，默认 `15m` / `3` / `15m`）以及 `accountsd` 的 SMTP 投递配置（`from`、`smtp.host`、`smtp.port`、`smtp.username`、`smtp.passwordEnv`、`smtp.tls`、`templates`、`defaultLocale`）；未设置时省略 |
 
-`ParseConfig` 拒绝未知字段、多余的文档、越界的值、不带端口的 `metrics` 地址，以及重复或带路径、查询、片段、用户信息、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。`Config.Marshal` 写出规范形式：按上表顺序写出字段，时长用最短写法（`15m` 而不是 `15m0s`），`disableGuests` 只在为 true 时写出，`audiences` 和 `allowedOrigins` 只在有条目时写出，`metrics` 只在设置时写出。规范形式的文件（例如 `Marshal` 或 `accountsd init` 写出的文件）读入再写出不会变化；手写的文件若顺序或写法不同，会被规范化。`DefaultConfig` 返回上面展示的设置，不含 origin。没有 `audiences` 的版本 1 文件仍可读入，但这样的服务只为游戏服务器和它自己签发令牌，所以要加上它所服务的云存档和排行榜服务的受众。
+`ParseConfig` 拒绝未知字段、多余的文档、越界的值、不带端口的 `metrics` 地址，以及重复或带路径、查询、片段、用户信息、通配符、1 到 65535 以外端口或 `http`、`https` 以外协议的 origin。`Config.Marshal` 写出规范形式：按上表顺序写出字段，时长用最短写法（`15m` 而不是 `15m0s`），`disableGuests` 和 `requireVerifiedEmail` 只在为 true 时写出，`audiences` 和 `allowedOrigins` 只在有条目时写出，`metrics`、`mail` 和 `admin` 只在设置时写出。规范形式的文件（例如 `Marshal` 或 `accountsd init` 写出的文件）读入再写出不会变化；手写的文件若顺序或写法不同，会被规范化。`DefaultConfig` 返回上面展示的设置，不含 origin。没有 `audiences` 的版本 1 文件仍可读入，但这样的服务只为游戏服务器和它自己签发令牌，所以要加上它所服务的云存档和排行榜服务的受众。
 
 ## 密码与密钥
 
 - 密码只以 PHC 格式的 argon2id 哈希保存（`$argon2id$v=19$m=19456,t=2,p=1$salt$hash`），默认使用 OWASP 推荐的成本。用旧成本哈希的密码在登录时会按当前配置重新哈希。`Options.MaxConcurrentHashes` 限制同时运行的哈希数量，避免一波登录耗尽服务器内存。
 - 拒绝一个不存在的邮箱所花的时间与拒绝错误密码相同，所以登录不会暴露某个邮箱是否有账号。`Register` 和 `LinkEmail` 则会暴露：邮箱已属于某个账号时它们返回 `ErrTaken`（`409 taken`），任何人不需要密码就能在这里试探一个邮箱。请按客户端对这些请求限流。
-- `Register`、`LinkEmail` 与 `ChangePassword` 拒绝字符数少于 `password.minLength` 或字节数超过 `MaxPasswordBytes` 的密码，返回 `ErrWeakPassword`。`accounts.ValidatePassword` 不做哈希、按同一规则检查，客户端表单可以在提交前先校验密码。
-- 会话密钥是 256 位随机数，存储里只保存其 SHA-256。
+- `Register`、`LinkEmail`、`ChangePassword` 与 `ResetPassword` 拒绝字符数少于 `password.minLength` 或字节数超过 `MaxPasswordBytes` 的密码，返回 `ErrWeakPassword`。`accounts.ValidatePassword` 不做哈希、按同一规则检查，客户端表单可以在提交前先校验密码。
+- 会话密钥和邮箱验证 / 密码重置码都是 256 位随机数；存储里只保存其 SHA-256，并在常量时间内比对。
 - `ChangePassword(ctx, account, keep, old, new)` 会结束账号除 `keep`（发起修改的设备的会话）之外的所有会话，用泄露的密码登录过的设备从此无法再刷新。`keep` 为零值时所有会话都会结束，包括调用方自己的；`keep` 属于其他账号时返回 `ErrInvalidCredentials`。在修改前一刻刚校验过旧密码的登录会得到 `ErrInvalidCredentials`，而不是一个在修改后仍然有效的会话；按新成本重新哈希旧密码也无法撤销修改。已签发的令牌在过期前仍然有效。
+- `RequestEmailVerification` 与 `RequestPasswordReset` 签发短时效、一次性验证码（`mail.codeTTL`，默认 `15m`），按邮箱地址限流（每 `mail.rateWindow` 内最多 `mail.rateLimit` 次，默认每 `15m` 3 次），并通过 `Options.Mailer` 发送（`MailVerifyEmail` / `MailPasswordReset`，支持通过 `WithMailLocale` 传入语言区域）。`RequestPasswordReset` 对不存在（或被封禁）的邮箱返回与已知邮箱相同的应答并消耗同等时间，对两者施加相同的限流，并在记录日志后吞掉投递失败错误，防止枚举账号。`ResetPassword` 核销重置码、设置新密码并原子地撤销该账号的所有会话。开启 `requireVerifiedEmail: true` 时，`SignInEmail` 仅在密码校验通过后才返回 `ErrEmailUnverified`（`403 email_unverified`）。
 - `UnlinkIdentity` 拒绝移除最后一种登录方式（`ErrLastCredential`）：存储在同一步里完成检查和移除，两台设备同时解绑账号的两个身份时不会都成功。
-- `Credentials.Session` 与 `Credentials.Token` 是 `Secret` 值，打印、写日志和序列化时都显示为 `[redacted]`；只有真正要发送它的地方才调用 `Reveal` 取值。服务只记录账号事件（创建、登录、绑定）及账号 ID 和提供方名称，从不记录密码、会话密钥、令牌或身份凭据。
+- `Credentials.Session` 与 `Credentials.Token` 是 `Secret` 值，打印、写日志和序列化时都显示为 `[redacted]`；只有真正要发送它的地方才调用 `Reveal` 取值。服务只记录账号事件（创建、登录、绑定、验证、重置）及账号 ID 和提供方名称，从不记录密码、会话密钥、令牌、验证码或身份凭据。
 - 签名密钥是以 `0600` 权限写入的 PKCS #8 PEM 文件；Postgres DSN 从环境变量读取，不放在命令行上。
 
 ## 存储
 
-`Store` 是服务保存记录的接口。实现必须以原子方式保证唯一性，两台设备抢同一个邮箱或身份时不会都成功。实现还要让 `UnlinkIdentity` 的最后凭据检查、`ChangePasswordHash` 对其他会话的撤销以及 `CreateSession` 的密码和封禁检查，分别与它们所保护的修改原子地完成。
+`Store` 是服务保存记录的接口。实现必须以原子方式保证唯一性，两台设备抢同一个邮箱或身份时不会都成功。实现还要让 `UnlinkIdentity` 的最后凭据检查、`ChangePasswordHash` 对其他会话的撤销、`VerifyEmailCode` 与 `ResetPasswordCode` 的一次性验证码核销及会话撤销，以及 `CreateSession` 的密码和封禁检查，分别与它们所保护的修改原子地完成。
 
 为运维人员，存储还要能搜索账号（`SearchAccounts`，按 ID 或邮箱前缀、身份和创建时间，按 ID 排序分页）、设置和解除封禁（`SetSuspension`）、不做最后凭据检查地移除身份（`RemoveIdentity`），以及列出和删除账号的会话（`Sessions`、`DeleteSessions`）。`Account`、`AccountByEmail`、`AccountByIdentity` 和 `SearchAccounts` 会返回账号的 `Suspension`，账号的 JSON 和数据导出都不包含它。
 
@@ -178,7 +183,7 @@ store, err := sqlitestore.Open(ctx, "accounts.db")                  // 开发、
 store, err := pgstore.Open(ctx, os.Getenv("ACCOUNTS_POSTGRES_DSN")) // 生产环境（多个进程）
 ```
 
-`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 2，这一版给 `accounts` 加了封禁相关的列；打开版本 1 的数据库时，会在记录新版本的同一个事务里加上这些列。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
+`sqlitestore` 使用纯 Go 的 `modernc.org/sqlite` 驱动，启用预写日志并只用一个连接；`pgstore` 使用 `github.com/jackc/pgx/v5`，建表时持有咨询锁，在修改账号凭据或为账号创建会话时锁住该账号的行（`Dialect.RowLock`）。两者都会在表缺失时创建，并拒绝结构版本比自己新的数据库。表结构版本为 3：版本 2 给 `accounts` 加了封禁相关的列，版本 3 加了 `email_verified` 列和 `account_codes` 表；打开版本 1 或 2 的数据库时，会在记录新版本的同一个事务里完成升级。`NewMemoryStore` 把一切保存在内存中，用于测试和原型。
 
 自己实现的存储要通过 `storetest.Run`：
 
@@ -203,13 +208,17 @@ func TestContract(t *testing.T) {
 | `POST /v1/link/email` | `{"email", "password"}`，带 `accounts` bearer 令牌 | 204 |
 | `POST /v1/link/identity` | `{"provider", "credential"}`，带 `accounts` bearer 令牌 | 204 |
 | `POST /v1/password` | `{"oldPassword", "newPassword", "session"}`，带 `accounts` bearer 令牌；结束账号的其他所有会话 | 204 |
+| `POST /v1/password/reset/request` | `{"email", "locale"}`，`locale` 可选；若邮箱属于有效账号则发送重置码 | 204 |
+| `POST /v1/password/reset` | `{"code", "newPassword"}`；替换密码并结束账号的全部会话 | 204 |
 | `POST /v1/unlink/identity` | `{"provider"}`，带 `accounts` bearer 令牌 | 204 |
-| `GET /v1/me` | `accounts` bearer 令牌 | 账号资料 |
+| `GET /v1/me` | `accounts` bearer 令牌 | 账号资料（含 `emailVerified`） |
+| `POST /v1/me/email/verify/request` | 可选 `{"locale"}`，带 `accounts` bearer 令牌 | 204 |
+| `POST /v1/me/email/verify` | `{"code"}`；把账号的邮箱标记为已验证 | 204 |
 | `GET /v1/me/export` | `accounts` bearer 令牌 | 账号数据导出 |
 | `DELETE /v1/me` | `accounts` bearer 令牌 | 204 |
 | `GET /v1/keys` | | YAML 格式的密钥集 |
 
-凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled` 为 403，`suspended` 为 403（见[封禁](#封禁)），`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`bad_request`、`invalid_email`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，`internal` 为 500。`POST /v1/password` 只保留请求中的 `session`，它必须属于 bearer 令牌对应的账号（否则返回 `invalid_credentials`）；不带 `session` 时账号的所有会话都会结束，包括调用方自己的。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。处理器本身不限制请求速率：请放在 TLS 和限流器之后运行。
+凭据为 `{"account", "session", "token", "expires", "created"}`，新建账号时状态码为 201。登录返回的令牌给游戏服务器用；带 `audience` 的 `refresh` 则返回该受众的令牌。需要 bearer 令牌的接口只接受 `accounts` 令牌，其他令牌一律返回 `invalid_token`。错误为 `{"error": code}`：`invalid_credentials` 和 `invalid_token` 为 401，`guests_disabled`、`email_unverified` 和 `suspended` 为 403（见[封禁](#封禁)），`not_found` 为 404，`taken`、`already_linked` 和 `last_credential` 为 409，`request_too_large` 为 413，`rate_limited` 为 429，`bad_request`、`invalid_email`、`invalid_code`、`weak_password`、`unknown_provider` 和 `unknown_audience` 为 400，请求被取消或超时（例如高负载下等待密码哈希槽位）时 `unavailable` 为 503，未配置邮件投递器时 `mail_disabled` 为 503，`internal` 为 500。`POST /v1/password` 只保留请求中的 `session`，它必须属于 bearer 令牌对应的账号（否则返回 `invalid_credentials`）；不带 `session` 时账号的所有会话都会结束，包括调用方自己的。请求体限制为 32 KiB，未知字段会被拒绝。对 `allowedOrigins` 中的 origin，处理器会应答 CORS 预检请求并允许 `Authorization` 和 `Content-Type`；其他 origin 不会收到 CORS 响应头。除按邮箱地址的邮件限流外，处理器本身不限制整体请求速率：请放在 TLS 和限流器之后运行。
 
 `GET /v1/me/export` 以 `{"account": {"id", "email", "created"}, "identities": [{"provider", "subject"}]}`（`accounts.Export`）返回账号数据，不含密码、密码哈希、会话密钥或令牌。`DELETE /v1/me` 永久删除账号及其邮箱、身份和全部会话，此后任何设备都无法再刷新或登录该账号；已签发的令牌在过期前仍然有效。删除账号不会擦除玩家的云存档和排行榜成绩：部署方必须先在其他服务中删除这些数据，才能对外提供完整的账号删除。
 
@@ -225,6 +234,12 @@ ACCOUNTS_POSTGRES_DSN=postgres://... accountsd serve -config accounts.yaml -key 
 ```
 
 `init` 从不覆盖已有配置，且不写入 `allowedOrigins`；如果网页构建需要从其他 origin 调用该服务，请在 `serve` 之前把游戏页面的 origin 加入 `accounts.yaml` 的 `allowedOrigins`。`genkey` 从不覆盖已有密钥，并把新公钥加进密钥集文件，这是轮换的第一步；它先写临时文件再改名替换，游戏服务器读取时不会读到写了一半的文件，密钥集写入失败时还会删掉刚生成的密钥。`serve -keyset` 接受并提供密钥集中的所有公钥，所以轮换后用旧密钥签名的令牌在服务上依然有效。`serve` 把 JSON 日志写到 stderr，收到 SIGINT 或 SIGTERM 时停止。设置了 `metrics` 时，`serve` 还会在该地址上响应 `/healthz`、`/readyz` 和 `/metrics`，导出请求、登录及其失败次数、账号数和未结束的会话数（见[健康检查与指标](backend-deploy.md#健康检查与指标)）。需要绑定平台身份的游戏，用自己的校验器围绕 `accounts.New` 构建自己的命令。
+
+### 邮件投递与模板
+
+在 `accounts.yaml` 中加入包含 `from` 和 `smtp:` 的 `mail:` 块即可在 `accountsd serve` 中启用邮箱验证与密码重置。`mail.smtp.tls` 可设为 `starttls`（默认，端口 587）、`tls`（隐式 TLS，如端口 465）或 `none`（仅限本地开发；非回环地址会在启动时打印警告）。设置了 `mail.smtp.username` 时，`serve` 从 `mail.smtp.passwordEnv` 指定的环境变量（默认 `ACCOUNTS_SMTP_PASSWORD`）读取 SMTP 密码，从不保存在 `accounts.yaml` 中。
+
+邮件模板是位于 `mail.templates` 目录（相对配置文件目录解析；未设置时默认读取 `accounts.yaml` 同级的 `mail/`，不存在时回退到内置的 `en` 和 `zh` 模板）下的纯文本文件。将翻译文件放在 `<templates>/<locale>/verify_email.txt` 与 `<templates>/<locale>/password_reset.txt`（例如 `mail/en/verify_email.txt`、`mail/zh/verify_email.txt`）。每个文件以 `Subject: <模板>` 开头，空一行后接纯文本正文，可使用 Go `text/template` 字段 `{{.code}}`、`{{.ttl}}`、`{{.expires}}`、`{{.issuer}}`（`verify_email` 另提供 `{{.account}}`）。非 ASCII 主题会按 RFC 2047 Q 编码，请求的语言区域依次按完整标签（`zh-CN`）、语言代码（`zh`）回退到 `mail.defaultLocale`（`en`）。
 
 ### 运维人员访问
 

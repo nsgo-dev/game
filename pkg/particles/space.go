@@ -376,8 +376,11 @@ func (e *Emitter) triggerSubEmitters(trigger SubEmitterTrigger, wx, wy, wvx, wvy
 			continue
 		}
 		ch := e.ensureChildEmitter(i, rule)
+		if ch.ReduceFlashes == nil && e.ReduceFlashes != nil {
+			ch.ReduceFlashes = e.ReduceFlashes
+		}
 		ch.X, ch.Y = wx, wy
-		ch.burstWithInheritedVel(rule.burstCount(), wvx*rule.InheritVelocity, wvy*rule.InheritVelocity)
+		ch.burst(rule.burstCount(), wvx*rule.InheritVelocity, wvy*rule.InheritVelocity, true)
 	}
 }
 

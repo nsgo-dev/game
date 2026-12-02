@@ -792,20 +792,25 @@ const (
 )
 
 type bpProxy struct {
-	body        *Body
-	triMesh     *TriMeshCollider
-	heightfield *HeightfieldCollider
-	cachedPos   Vec3
-	cachedRot   Quat
-	nodeID      int32
-	order       int32
-	kind        bpKind
-	inDynamic   bool
-	cachedShape Shape
-	worldShape  Shape
-	worldBounds Box
-	prevPos     Vec3
-	prevRot     Quat
+	body            *Body
+	triMesh         *TriMeshCollider
+	heightfield     *HeightfieldCollider
+	cachedPos       Vec3
+	cachedRot       Quat
+	cachedLayer     LayerMask
+	cachedMask      LayerMask
+	nodeID          int32
+	order           int32
+	kind            bpKind
+	inDynamic       bool
+	cachedTrigger   bool
+	hasTriggerChild bool
+	changedThisStep bool
+	cachedShape     Shape
+	worldShape      Shape
+	worldBounds     Box
+	prevPos         Vec3
+	prevRot         Quat
 }
 
 type bpBodyPair struct {
@@ -842,6 +847,8 @@ type broadphase3D struct {
 
 	// Reusable per-step scratch buffers.
 	pairBuf        []bpBodyPair
+	movedStatics   []int32
+	changedProxies []int32
 	dynPrevPos     []Vec3
 	tmOrderHits    []bpOrderedProxy
 	hfOrderHits    []bpOrderedProxy
@@ -947,6 +954,7 @@ func (bp *broadphase3D) rebuild(w *World) {
 	bp.initialized = true
 	bp.staticDirty = true
 	bp.staticEdits = 0
+	bp.changedProxies = bp.changedProxies[:0]
 
 	for i, b := range w.bodies {
 		bp.insertBodyEntry(b, i)
@@ -1026,20 +1034,53 @@ func (bp *broadphase3D) insertBodyEntry(b *Body, order int) {
 		}
 	}
 	bp.proxies[pid] = bpProxy{
-		body:        b,
-		cachedPos:   b.Pos,
-		cachedRot:   b.Rot,
-		nodeID:      nodeID,
-		order:       int32(order),
-		kind:        bpKindBody,
-		inDynamic:   isDyn,
-		cachedShape: cloneShape(b.Shape),
-		worldShape:  ws,
-		worldBounds: wb,
+		body:            b,
+		cachedPos:       b.Pos,
+		cachedRot:       b.Rot,
+		cachedLayer:     b.Layer,
+		cachedMask:      b.Mask,
+		nodeID:          nodeID,
+		order:           int32(order),
+		kind:            bpKindBody,
+		inDynamic:       isDyn,
+		cachedTrigger:   b.IsTrigger,
+		hasTriggerChild: shapeHasTriggerChild(b.Shape),
+		cachedShape:     cloneShape(b.Shape),
+		worldShape:      ws,
+		worldBounds:     wb,
 	}
 	bp.bodyProxies = append(bp.bodyProxies, pid)
 	if isDyn {
 		bp.dynamicList = append(bp.dynamicList, pid)
+	}
+}
+
+func (bp *broadphase3D) markChanged(pid int32) {
+	p := &bp.proxies[pid]
+	if !p.changedThisStep {
+		p.changedThisStep = true
+		bp.changedProxies = append(bp.changedProxies, pid)
+	}
+}
+
+func (bp *broadphase3D) clearChanged() {
+	for _, pid := range bp.changedProxies {
+		if int(pid) < len(bp.proxies) {
+			bp.proxies[pid].changedThisStep = false
+		}
+	}
+	bp.changedProxies = bp.changedProxies[:0]
+}
+
+func (bp *broadphase3D) markBodyChanged(w *World, b *Body) {
+	if b == nil || !bp.initialized {
+		return
+	}
+	for i, wb := range w.bodies {
+		if wb == b && i < len(bp.bodyProxies) {
+			bp.markChanged(bp.bodyProxies[i])
+			return
+		}
 	}
 }
 
@@ -1159,6 +1200,10 @@ func (bp *broadphase3D) updateBodyProxy(pid int32, disp Vec3) {
 	wb := ws.Bounds()
 	p.cachedPos = b.Pos
 	p.cachedRot = b.Rot
+	p.cachedLayer = b.Layer
+	p.cachedMask = b.Mask
+	p.cachedTrigger = b.IsTrigger
+	p.hasTriggerChild = shapeHasTriggerChild(b.Shape)
 	p.cachedShape = cloneShape(b.Shape)
 	p.worldShape = ws
 	p.worldBounds = wb
@@ -1197,14 +1242,28 @@ func (bp *broadphase3D) updateBodyProxy(pid int32, disp Vec3) {
 // bodies perform only a cheap equality check and zero tree updates.
 func (bp *broadphase3D) syncAllBodies(w *World) {
 	bp.ensureInit(w)
+	bp.movedStatics = bp.movedStatics[:0]
 	for i, b := range w.bodies {
 		pid := bp.bodyProxies[i]
 		p := &bp.proxies[pid]
 		wantDyn := bodyIsBroadphaseDynamic(b)
-		if p.inDynamic == wantDyn && b.Pos == p.cachedPos && b.Rot == p.cachedRot && shapesEqual(b.Shape, p.cachedShape) {
+		if p.inDynamic == wantDyn &&
+			b.Pos == p.cachedPos &&
+			b.Rot == p.cachedRot &&
+			b.Layer == p.cachedLayer &&
+			b.Mask == p.cachedMask &&
+			b.IsTrigger == p.cachedTrigger &&
+			shapesEqual(b.Shape, p.cachedShape) {
+			if !p.inDynamic && (b.movedSinceStep() || !b.havePose || p.changedThisStep) {
+				bp.movedStatics = append(bp.movedStatics, pid)
+			}
 			continue
 		}
+		bp.markChanged(pid)
 		bp.updateBodyProxy(pid, Vec3{})
+		if !p.inDynamic {
+			bp.movedStatics = append(bp.movedStatics, pid)
+		}
 	}
 }
 
@@ -1248,9 +1307,21 @@ func (bp *broadphase3D) syncDynamicBodies(w *World, prevPos []Vec3) {
 	}
 }
 
-// findBodyPairs queries dynamic-vs-dynamic and dynamic-vs-static overlaps and
-// returns candidate body index pairs in strictly ascending (i, j) order with
-// i < j, matching the exact iteration order of a brute-force double loop.
+// proxyNeedsQuery reports whether a dynamic-tree proxy must be queried for
+// candidate pairs this substep. Resting sleeping non-trigger bodies whose pose
+// and shape have not changed since the last step skip tree queries; any awake,
+// kinematic, trigger, or moved static body still finds them when querying
+// dynamicTree, and their existing sleeping-vs-sleeping/static activeContacts
+// entries are carried forward without rerunning narrowphase.
+func proxyNeedsQuery(p *bpProxy) bool {
+	b := p.body
+	return !b.Sleeping || !b.havePose || b.IsTrigger || p.hasTriggerChild || b.Static || b.Kinematic || b.movedSinceStep() || p.changedThisStep
+}
+
+// findBodyPairs queries active dynamic-vs-dynamic and dynamic-vs-static
+// overlaps and returns candidate body index pairs in strictly ascending (i, j)
+// order with i < j, matching the exact iteration order of a brute-force double
+// loop for all active pairs.
 func (bp *broadphase3D) findBodyPairs() []bpBodyPair {
 	bp.pairBuf = bp.pairBuf[:0]
 	if bp.bruteForce {
@@ -1270,13 +1341,29 @@ func (bp *broadphase3D) findBodyPairs() []bpBodyPair {
 	bp.ensureStaticTree()
 	for _, pid := range bp.dynamicList {
 		p := &bp.proxies[pid]
+		if !proxyNeedsQuery(p) {
+			continue
+		}
 		idxA := p.order
 		queryBounds := aabbBoundsFromBox(p.worldBounds, 0)
 
 		bp.dynamicTree.queryAABB(queryBounds, func(otherPID int32) bool {
-			idxB := bp.proxies[otherPID].order
-			if idxA < idxB {
-				bp.pairBuf = append(bp.pairBuf, bpBodyPair{i: idxA, j: idxB})
+			q := &bp.proxies[otherPID]
+			idxB := q.order
+			if idxA == idxB {
+				return true
+			}
+			if proxyNeedsQuery(q) {
+				if idxA < idxB {
+					bp.pairBuf = append(bp.pairBuf, bpBodyPair{i: idxA, j: idxB})
+				}
+			} else {
+				// q is a skipped sleeping body; emit the pair once from the active side.
+				if idxA < idxB {
+					bp.pairBuf = append(bp.pairBuf, bpBodyPair{i: idxA, j: idxB})
+				} else {
+					bp.pairBuf = append(bp.pairBuf, bpBodyPair{i: idxB, j: idxA})
+				}
 			}
 			return true
 		})
@@ -1284,6 +1371,26 @@ func (bp *broadphase3D) findBodyPairs() []bpBodyPair {
 		bp.staticTree.queryAABB(queryBounds, func(staticPID int32) bool {
 			q := &bp.proxies[staticPID]
 			if q.kind != bpKindBody {
+				return true
+			}
+			idxB := q.order
+			if idxA < idxB {
+				bp.pairBuf = append(bp.pairBuf, bpBodyPair{i: idxA, j: idxB})
+			} else {
+				bp.pairBuf = append(bp.pairBuf, bpBodyPair{i: idxB, j: idxA})
+			}
+			return true
+		})
+	}
+
+	// Moved static bodies can overlap sleeping bodies that did not query this step.
+	for _, spid := range bp.movedStatics {
+		p := &bp.proxies[spid]
+		idxA := p.order
+		queryBounds := aabbBoundsFromBox(p.worldBounds, 0)
+		bp.dynamicTree.queryAABB(queryBounds, func(otherPID int32) bool {
+			q := &bp.proxies[otherPID]
+			if proxyNeedsQuery(q) {
 				return true
 			}
 			idxB := q.order

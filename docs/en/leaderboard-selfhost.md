@@ -10,13 +10,14 @@ It is server-side code. It needs only the standard library, the YAML package, `a
 
 | Package | What it holds |
 | --- | --- |
-| `leaderboard/selfhost` | `Service`, `Config`, the `Store` interface with `MemoryStore` and `FileStore`, `ProofSigner` and the HTTP `Handler` |
-| `leaderboard/selfhost/sqlitestore` | A `Store` in a SQLite file (pure Go, no cgo); local development, tests, or a single durable node |
-| `leaderboard/selfhost/pgstore` | A `Store` in Postgres (production) |
-| `leaderboard/selfhost/sqlstore` | The SQL schema and queries both stores share |
+| `leaderboard/selfhost` | `Service`, `Config`, the `Store` interface (`MemoryStore`, `FileStore`), the `Ranker` interface (`MemoryRanker`), `ProofSigner` and the HTTP `Handler` |
+| `leaderboard/selfhost/sqlitestore` | A `Store` and `Ranker` in a SQLite file (pure Go, no cgo); local development, tests, or a single durable node |
+| `leaderboard/selfhost/pgstore` | A `Store` and `Ranker` in Postgres (production, multi-process) |
+| `leaderboard/selfhost/sqlstore` | The SQL schema, migrations and ranking queries both SQL stores share |
+| `leaderboard/selfhost/storetest` | The `Ranker` contract test suite, for any `Ranker` implementation |
 | `cmd/leaderboardd` | A standalone HTTP server with Postgres, SQLite or directory persistence |
 
-Production: Postgres (`leaderboard/selfhost/pgstore`), with one `leaderboardd` process per board because ranking stays in memory. Use `sqlitestore` or `FileStore` for local development, tests, or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
+Production: Postgres (`leaderboard/selfhost/pgstore`), where ranking runs in SQL so several `leaderboardd` processes can serve the same board behind a load balancer. Use `sqlitestore` or `FileStore` for local development, tests, or a single node you back up yourself, and `MemoryStore` for tests only; see [Deploying backend services](backend-deploy.md).
 
 ## Declaring boards
 
@@ -99,7 +100,7 @@ pals, err := svc.Friends(ctx, "high-score", "", friendIDs)              // these
 
 Errors are `ErrUnknownBoard`, `ErrUnknownPeriod` (no such period, or no longer kept), `ErrNotRanked`, `ErrInvalidAccount`, `ErrScoreOutOfRange`, `ErrProofRequired`, `ErrInvalidProof`, `ErrProofExpired` and `ErrInvalidQuery`.
 
-Each period is an order-statistic skip list in memory, so every query costs O(log n) plus the entries it returns. On a board of a million accounts the benchmarks take about 7 µs for the top 100, 60 µs for 100 entries deep in the board, 40 µs around an account and 10 µs to submit (`go tool nsgo test ./pkg/online/leaderboard/selfhost -run '^$' -bench .`); a benchmark fails when a query takes more than 50 ms, and CI runs the query benchmarks on every pull request.
+Ranking is behind the `Ranker` interface (`Submit`, `Top`, `Around`, `Rank`, `Friends`, `Total`, `DropPeriod`). For `MemoryStore`, `FileStore` and custom `Store` implementations, `Service` wraps the store in `MemoryRanker`, where each period is an order-statistic skip list in memory (`O(log n)` plus the entries returned). On a board of a million accounts the in-process benchmarks take about 7 µs for the top 100, 60 µs for 100 entries deep in the board, 40 µs around an account and 10 µs to submit (`go tool nsgo test ./pkg/online/leaderboard/selfhost -- -run '^$' -bench .`); a benchmark fails when an in-process query takes more than 50 ms, and CI runs the query benchmarks on every pull request. When the store also implements `Ranker` (as `sqlstore.Store` does), `Service` delegates ranking directly to SQL without loading entries into memory.
 
 ## Server-validated scores
 
@@ -145,9 +146,35 @@ The service keeps its records in a `Store`. `NewMemoryStore` is for tests. `Open
 
 `New` loads the files. It cuts off a last line a crash left half written, rewrites a file whose lines are mostly superseded scores with one line per account, and deletes the periods that are older than the ones a board keeps; a reset deletes them as it happens. A failed write is taken back, so the file never holds a score the client was told was lost. `New` deletes only what it can place: scores of a board removed from the configuration, and of periods stored under a board's earlier `reset` or `weekStart`, stay on disk, are not served, and are logged as a warning. A period later than the current one, as a machine whose clock is behind at boot sees it, is kept and served once the clock reaches it. `FileStoreOptions.Sync` flushes every write to the disk, for a machine that may lose power. Operators' changes besides scores, the hidden accounts and the manual resets, live in `<dir>/_admin.yaml`, a versioned YAML file (see [File formats](formats.md)) rewritten through a temporary file and a rename; deleting an account's entry rewrites its period file the same way. A `Store` of your own implements `Load`, `Save`, `Drop`, `DeleteAccount`, `LoadAdmin`, `SaveHidden`, `DeleteHidden` and `SaveReset`.
 
-## SQL persistence
+## SQL stores and ranking
 
-`selfhost/sqlitestore.Open` opens a pure-Go SQLite database and `selfhost/pgstore.Open` opens Postgres; pass either store to `selfhost.New`. Both create three tables, `leaderboard_records` with one row per board, period and account holding the score, achievement time, subscore and metadata, `leaderboard_hidden` with one row per hidden account and `leaderboard_resets` with one row per manual reset, and record the schema version in `leaderboard_schema` (3); a version 1 database gains the subscore and metadata columns, its rows reading as subscore 0 and no metadata, a version 2 database gains the two new tables, and a newer version is refused. Each write is a transaction: on a best board it keeps the better score, then the higher subscore, so retries and concurrent writers cannot replace a best score with a worse one; on a set, increment or decrement board it stores the result the service computed. The service still ranks from memory, so only one process may serve a board. SQLite uses a single writer connection and WAL mode; Postgres takes transaction advisory locks for the migration and each record's write.
+`selfhost/sqlitestore.Open` opens a pure-Go SQLite database and `selfhost/pgstore.Open` opens Postgres; pass either `*sqlstore.Store` to `selfhost.New` via `Options.Store` (or `Options.Ranker`). Because `sqlstore.Store` implements both `Store` and `Ranker`, `Service` ranks directly in SQL without loading board entries into memory at startup, so several `leaderboardd` processes sharing one Postgres database can serve the same board simultaneously.
+
+Both backends migrate to schema version 4 (`leaderboard_schema`) under a transaction lock (a Postgres transaction advisory lock, or SQLite's immediate writer transaction):
+
+- `leaderboard_records` holds one row per `(board, period, account)` with `score`, `achieved`, `subscore` and `metadata`, indexed by two directional covering indexes — `leaderboard_rank_desc` `(board, period, score DESC, subscore DESC, achieved ASC, account ASC)` and `leaderboard_rank_asc` `(board, period, score ASC, subscore DESC, achieved ASC, account ASC)` (with `COLLATE "C"` on `account` in Postgres so tie-breaking matches Go's UTF-8 byte order in every locale).
+- `leaderboard_period_counts` tracks exact entry counts per `(board, period)` via `AFTER INSERT` and `AFTER DELETE` triggers, making `Total`, `Top` totals and startup period discovery `O(1)`.
+- `leaderboard_hidden` and `leaderboard_resets` store operator hidings and manual resets; version 1, 2 and 3 databases migrate forward automatically, and a newer schema version is refused.
+
+Every `Submit` runs as one atomic SQL upsert (`INSERT ... ON CONFLICT DO UPDATE`): on a `best` board the `WHERE` clause updates only when the new score is better (or equal with a higher `subscore`), on `set` it replaces the row, and on `increment` / `decrement` it updates `score` with a `MaxSafeScore` bounds check and `RETURNING score`, so concurrent writers across processes never lose a better score or an increment. `Top` reads the directional index directly; `Rank` counts strictly better rows with four pure index-only range scans; `Around` combines `Rank` with keyset neighbor seeks before and after the target; `Friends` sums disjoint intervals between sorted friends so the total scan stays bounded by one pass. SQLite uses a single writer connection in WAL mode (plus a read-only handle via `sqlitestore.OpenReader` for health probes); Postgres uses `github.com/jackc/pgx/v5`.
+
+A `Ranker` of your own passes `storetest.Run`:
+
+```go
+storetest.Run(t, func(t *testing.T) selfhost.Ranker { return openEmptyRanker(t) })
+```
+
+### Million-entry SQL benchmarks
+
+On a 1,000,000-entry `descending` all-time board (random scores in `[0, 10_000_000)`):
+
+| Backend | `Top` (top 100) | `Around` (random rank, radius 10) | `Submit` (top-range improvement) | Command |
+| --- | --- | --- | --- | --- |
+| In-process (`MemoryRanker`) | ~0.007 ms | ~0.04 ms | ~0.01 ms | `go tool nsgo test ./pkg/online/leaderboard/selfhost -- -run '^$' -bench .` |
+| SQLite (`modernc.org/sqlite`, WAL, Apple M-series) | ~0.24 ms | ~80 ms | ~0.84 ms | `go tool nsgo test ./pkg/online/leaderboard/selfhost/sqlitestore -- -run '^$' -bench BenchmarkSQLite` |
+| Postgres (`pgx/v5`) | Sub-ms index scan | Index-only rank count + keyset seek | Sub-ms upsert + rank count | `LEADERBOARD_POSTGRES_DSN=... go tool nsgo test ./pkg/online/leaderboard/selfhost/pgstore -- -run '^$' -bench BenchmarkPostgres` |
+
+`Top` and top-range `Submit` stay sub-millisecond on a million entries because `leaderboard_period_counts` answers `Total` in `O(1)` and the directional index serves the top rows without sorting. `Around` at an arbitrary mid-board rank is dominated by the exact covering-index range count of ~500,000 rows ahead of the player (~80 ms in pure-Go transpiled SQLite; run `BenchmarkPostgres` against your target Postgres instance to measure native C index-only scan latency on your hardware).
 
 ## leaderboardd
 
@@ -178,7 +205,7 @@ An optional `admin:` block at the end of `leaderboards.yaml` makes `serve` run a
 
 Every change goes through the ranking in memory, so it shows on the next query, and through the store, so it survives a restart. A deleted entry is gone from `top`, `around` and `friends`, and the ranks below it close up. A hidden account is left out of every other player's pages, with the ranks below it closing up for them, while its own `top`, `around`, `friends` and submissions still show it at the rank it holds among the accounts not hidden; `until`, an RFC 3339 time in the future, ends the hiding, and without it the account stays hidden until unhidden. `reason` (up to 256 bytes) and the operator are kept for operators and never shown to players. A reset of a daily, weekly or monthly board ends the current period at the present second and begins one whose ID is that UTC time (`20261125T163000Z`), running to the end of the period it cut short; the ended period becomes `previous`, the board keeps as many earlier periods as its `keep` says, and its own reset still comes on schedule. An all-time board keeps no earlier period, so its reset removes every entry. A second reset within the same second, or one at a time before the board's last reset because the clock stepped back, is `reset_too_soon` (409). The audit record of a delete lists each removed entry's period, score, subscore and achievement time, and that of a reset the number of entries it removed, so an operator's mistake can be seen and repaired by hand. Errors are `{"error": code}`: `bad_request` and `invalid_account` 400, `unauthorized` 401, `forbidden` and `csrf` 403, `unknown_board`, `unknown_period`, `not_ranked` and `not_hidden` 404, `request_too_large` 413, `unavailable` 503, `internal` 500. The routes are in the [OpenAPI description](https://nsgo.games/schemas/leaderboard-selfhost-openapi.v1.yaml) beside the player routes.
 
-From Go, `Service.DeleteAccount`, `Hide`, `Unhide`, `HiddenAccounts` and `ResetBoard` do the same; `DeleteAccount(ctx, board, selfhost.AllPeriods, account)` erases an account's data from the board: it also forgets the account in periods the service does not serve and removes its hiding, with the reason and operator, and it succeeds even when no served period held an entry. `Top` and `Friends` show what any player sees; `TopAs` and `FriendsAs` take the viewing account, which the HTTP handler passes from the token. Changes made through one process show in another process sharing a Postgres store only after it restarts, as scores do.
+From Go, `Service.DeleteAccount`, `Hide`, `Unhide`, `HiddenAccounts` and `ResetBoard` do the same; `DeleteAccount(ctx, board, selfhost.AllPeriods, account)` erases an account's data from the board: it also forgets the account in periods the service does not serve and removes its hiding, with the reason and operator, and it succeeds even when no served period held an entry. `Top` and `Friends` show what any player sees; `TopAs` and `FriendsAs` take the viewing account, which the HTTP handler passes from the token. When several processes share a Postgres store, scores, deletions, hidings and manual resets made through one process are immediately visible to every other process without restarting.
 
 ## Tournament lifecycle core
 

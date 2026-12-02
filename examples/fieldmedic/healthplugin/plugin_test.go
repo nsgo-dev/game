@@ -103,25 +103,32 @@ func TestPluginAddsTheWardPanelTheInspectorAndTheAdmitTool(t *testing.T) {
 		t.Fatalf("Ward panel = %q, want %q", got, want)
 	}
 
-	// The plugin's inspector draws the health component instead of the generic fields.
-	if !app.Exists("id:inspector-plugin-health-health") || app.Exists("id:inspector-comp-health-hp") {
-		t.Fatal("the health component is not drawn by the plugin's inspector alone")
+	// The plugin's health.bar field drawer draws hp inside the generic health section while max keeps the generic numeric row.
+	if app.Exists("id:inspector-plugin-health-health") {
+		t.Fatal("health component unexpectedly replaced by a whole-component plugin inspector")
+	}
+	if !app.Exists("id:health-hp") || !app.Exists("id:health-bar") || !app.Exists("id:inspector-comp-health-max") {
+		t.Fatal("the health component does not combine the health.bar drawer for hp with the generic row for max")
 	}
 	if got := fieldText(app.Find("id:health-hp")); got != "5" {
 		t.Fatalf("hp field = %q, want 5", got)
 	}
-	if got := fieldText(app.Find("id:health-max")); got != "12" {
+	if got := fieldText(app.Find("id:inspector-comp-health-max")); got != "12" {
 		t.Fatalf("max field = %q, want 12", got)
 	}
 	if got := app.Find("id:health-bar").Text; got != "█████░░░░░ 5 of 12" {
 		t.Fatalf("bar = %q", got)
 	}
+	stepsBefore := ed.History.Index()
 	app.Clear("id:health-hp")
 	app.Type("id:health-hp", "9")
 	app.Submit("id:health-hp")
 	app.Settle()
 	if got := hp(ed, "bram"); got != 9 {
 		t.Fatalf("bram after typing = %d hp, want 9", got)
+	}
+	if ed.History.Index() != stepsBefore+1 {
+		t.Fatalf("health.bar edit pushed %d undo steps, want 1", ed.History.Index()-stepsBefore)
 	}
 	if got := app.Find("id:health-ward").Text; !strings.Contains(got, "bram 9/12") {
 		t.Fatalf("Ward panel after the edit = %q", got)
@@ -298,8 +305,8 @@ func TestInspectorFieldsHoldTypedValuesToTheComponentsBounds(t *testing.T) {
 		id, field, typed string
 		want             int
 	}{
-		{"id:health-max", health.FieldMax, "150", health.Limit},
-		{"id:health-max", health.FieldMax, "0", 1},
+		{"id:inspector-comp-health-max", health.FieldMax, "150", health.Limit},
+		{"id:inspector-comp-health-max", health.FieldMax, "0", 1},
 		{"id:health-hp", health.FieldHP, "-3", 0},
 	} {
 		app.Clear(c.id)

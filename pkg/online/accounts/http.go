@@ -31,15 +31,19 @@ const maxRequestBytes = 32 << 10
 //	POST /v1/signout           {"session"}                 -> 204
 //	POST /v1/link/email        {"email", "password"}       -> 204, with a bearer token for "accounts"
 //	POST /v1/link/identity     {"provider", "credential"}  -> 204, with a bearer token for "accounts"
-//	POST /v1/password          {"oldPassword", "newPassword", "session"} -> 204, with a bearer token for "accounts"
-//	POST /v1/unlink/identity   {"provider"}                 -> 204, with a bearer token for "accounts"
-//	GET  /v1/me                                            -> profile, with a bearer token for "accounts"
-//	GET  /v1/me/export                                     -> the account's data export, with a bearer token for "accounts"
-//	DELETE /v1/me                                          -> 204, deletes the account, with a bearer token for "accounts"
-//	GET  /v1/keys                                          -> the key set as YAML
-//	GET  /v1/openapi.yaml                                  -> this service's OpenAPI 3.1 description as YAML
+//	POST /v1/password                  {"oldPassword", "newPassword", "session"} -> 204, with a bearer token for "accounts"
+//	POST /v1/password/reset/request    {"email", "locale"}                       -> 204
+//	POST /v1/password/reset            {"code", "newPassword"}                   -> 204
+//	POST /v1/unlink/identity           {"provider"}                              -> 204, with a bearer token for "accounts"
+//	GET  /v1/me                                                                  -> profile, with a bearer token for "accounts"
+//	POST /v1/me/email/verify/request   {"locale"}                                -> 204, with a bearer token for "accounts"
+//	POST /v1/me/email/verify           {"code"}                                  -> 204
+//	GET  /v1/me/export                                                           -> the account's data export, with a bearer token for "accounts"
+//	DELETE /v1/me                                                                -> 204, deletes the account, with a bearer token for "accounts"
+//	GET  /v1/keys                                                                -> the key set as YAML
+//	GET  /v1/openapi.yaml                                                        -> this service's OpenAPI 3.1 description as YAML
 //
-// Credentials are {"account", "session", "token", "expires", "created"}, expires in RFC 3339. The token of a sign-in is for the game's servers (Config.Audience); refresh's optional "audience" asks for one for another audience instead, ServiceAudience ("accounts") or one of Config.Audiences. A bearer token goes in "Authorization: Bearer <token>"; the endpoints that take one accept only a token for ServiceAudience, so the token a game server receives cannot read or change the account. Errors are {"error": code} with the status the code implies: invalid_credentials and invalid_token 401, guests_disabled 403, suspended 403 for a sign-in, refresh or change of a suspended account (with "until" in RFC 3339, absent when the suspension has no end, and "reason", absent for none), not_found 404, taken, already_linked and last_credential 409, request_too_large 413, bad_request, invalid_email, weak_password, unknown_provider and unknown_audience 400, unavailable 503 when the request was cancelled or timed out (for example waiting for a password hash slot under load), and internal 500.
+// Credentials are {"account", "session", "token", "expires", "created"}, expires in RFC 3339. The token of a sign-in is for the game's servers (Config.Audience); refresh's optional "audience" asks for one for another audience instead, ServiceAudience ("accounts") or one of Config.Audiences. A bearer token goes in "Authorization: Bearer <token>"; the endpoints that take one accept only a token for ServiceAudience, so the token a game server receives cannot read or change the account. Errors are {"error": code} with the status the code implies: invalid_credentials and invalid_token 401, guests_disabled, email_unverified and suspended 403 (suspended carries "until" in RFC 3339, absent when the suspension has no end, and "reason", absent for none), not_found 404, taken, already_linked and last_credential 409, request_too_large 413, rate_limited 429, bad_request, invalid_email, invalid_code, weak_password, unknown_provider and unknown_audience 400, unavailable 503 when the request was cancelled or timed out (for example waiting for a password hash slot under load), mail_disabled 503 when no Mailer is configured, and internal 500.
 //
 // A suspended account's token still reads it (GET /v1/me and /v1/me/export), but its changes (linking, unlinking, a password change and DELETE /v1/me) are refused with 403 suspended until the suspension ends or is lifted, so a suspended player cannot free their identities or email address to sign up again unsuspended; an operator can still delete the account.
 //
@@ -143,6 +147,24 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 		}
 		writeDone(w, s.ChangePassword(r.Context(), claims.Subject, NewSecret(req.Session), req.OldPassword, req.NewPassword))
 	})
+	handle("POST /v1/password/reset/request", func(w http.ResponseWriter, r *http.Request) {
+		var req passwordResetRequest
+		if !readBody(w, r, &req) {
+			return
+		}
+		ctx := r.Context()
+		if req.Locale != "" {
+			ctx = WithMailLocale(ctx, req.Locale)
+		}
+		writeDone(w, s.RequestPasswordReset(ctx, req.Email))
+	})
+	handle("POST /v1/password/reset", func(w http.ResponseWriter, r *http.Request) {
+		var req passwordResetCompleteRequest
+		if !readBody(w, r, &req) {
+			return
+		}
+		writeDone(w, s.ResetPassword(r.Context(), req.Code, req.NewPassword))
+	})
 	handle("POST /v1/unlink/identity", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.activeBearer(w, r)
 		if !ok {
@@ -164,11 +186,33 @@ func (s *Service) newMux() (*http.ServeMux, []string) {
 			writeError(w, err)
 			return
 		}
-		resp := profileResponse{Account: p.ID, Email: p.Email, Created: p.Created.Format(time.RFC3339Nano), Guest: p.Guest(), Identities: []identityResponse{}}
+		resp := profileResponse{Account: p.ID, Email: p.Email, EmailVerified: p.EmailVerified, Created: p.Created.Format(time.RFC3339Nano), Guest: p.Guest(), Identities: []identityResponse{}}
 		for _, id := range p.Identities {
 			resp.Identities = append(resp.Identities, identityResponse(id))
 		}
 		writeJSON(w, http.StatusOK, resp)
+	})
+	handle("POST /v1/me/email/verify/request", func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := s.activeBearer(w, r)
+		if !ok {
+			return
+		}
+		var req localeRequest
+		if !readBody(w, r, &req) {
+			return
+		}
+		ctx := r.Context()
+		if req.Locale != "" {
+			ctx = WithMailLocale(ctx, req.Locale)
+		}
+		writeDone(w, s.RequestEmailVerification(ctx, claims.Subject))
+	})
+	handle("POST /v1/me/email/verify", func(w http.ResponseWriter, r *http.Request) {
+		var req codeRequest
+		if !readBody(w, r, &req) {
+			return
+		}
+		writeDone(w, s.VerifyEmail(r.Context(), req.Code))
 	})
 	handle("GET /v1/me/export", func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := s.bearer(w, r)
@@ -228,6 +272,24 @@ type passwordChangeRequest struct {
 	Session     string `json:"session"`
 }
 
+type passwordResetRequest struct {
+	Email  string `json:"email"`
+	Locale string `json:"locale"`
+}
+
+type passwordResetCompleteRequest struct {
+	Code        string `json:"code"`
+	NewPassword string `json:"newPassword"`
+}
+
+type localeRequest struct {
+	Locale string `json:"locale"`
+}
+
+type codeRequest struct {
+	Code string `json:"code"`
+}
+
 type sessionRequest struct {
 	Session string `json:"session"`
 }
@@ -251,11 +313,12 @@ type identityResponse struct {
 }
 
 type profileResponse struct {
-	Account    string             `json:"account"`
-	Email      string             `json:"email,omitempty"`
-	Created    string             `json:"created"`
-	Guest      bool               `json:"guest"`
-	Identities []identityResponse `json:"identities"`
+	Account       string             `json:"account"`
+	Email         string             `json:"email,omitempty"`
+	EmailVerified bool               `json:"emailVerified"`
+	Created       string             `json:"created"`
+	Guest         bool               `json:"guest"`
+	Identities    []identityResponse `json:"identities"`
 }
 
 type errorResponse struct {
@@ -367,12 +430,16 @@ var errorMappings = []struct {
 	{ErrTaken, http.StatusConflict, "taken"},
 	{ErrAlreadyLinked, http.StatusConflict, "already_linked"},
 	{ErrInvalidEmail, http.StatusBadRequest, "invalid_email"},
+	{ErrInvalidCode, http.StatusBadRequest, "invalid_code"},
 	{ErrWeakPassword, http.StatusBadRequest, "weak_password"},
 	{ErrUnknownProvider, http.StatusBadRequest, "unknown_provider"},
 	{ErrUnknownAudience, http.StatusBadRequest, "unknown_audience"},
 	{errInvalidSuspension, http.StatusBadRequest, "invalid_suspension"},
 	{ErrInvalidSearchLimit, http.StatusBadRequest, "bad_request"},
 	{ErrSuspended, http.StatusForbidden, "suspended"},
+	{ErrEmailUnverified, http.StatusForbidden, "email_unverified"},
+	{ErrRateLimited, http.StatusTooManyRequests, "rate_limited"},
+	{ErrMailDisabled, http.StatusServiceUnavailable, "mail_disabled"},
 	{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable"},
 	{context.Canceled, http.StatusServiceUnavailable, "unavailable"},
 }

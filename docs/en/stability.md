@@ -173,6 +173,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/online/leaderboard/selfhost/pgstore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlitestore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/leaderboard/selfhost/sqlstore` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
+| `game/pkg/online/leaderboard/selfhost/storetest` | Experimental | [leaderboard/selfhost](leaderboard-selfhost.md) |
 | `game/pkg/online/liveops` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics` | Experimental | [liveops](liveops.md) |
 | `game/pkg/online/liveops/analytics/pgstore` | Experimental | [liveops](liveops.md) |

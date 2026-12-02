@@ -24,6 +24,8 @@ const (
 	FieldFontCharsFile    = "assets font charsFile"
 	FieldModelIn          = "assets model in"
 	FieldModelOut         = "assets model out"
+	FieldDataTableIn      = "assets dataTables in"
+	FieldDataTableOut     = "assets dataTables out"
 	FieldManifestIn       = "assets manifest in"
 	FieldManifestOut      = "assets manifest out"
 	FieldRemoteIn         = "assets remote in"
@@ -93,6 +95,10 @@ func pathFields(f *File) []pathField {
 		for i := range a.Models {
 			add(FieldModelIn, false, false, &a.Models[i].In, "assets", "models", strconv.Itoa(i), "in")
 			add(FieldModelOut, false, true, &a.Models[i].Out, "assets", "models", strconv.Itoa(i), "out")
+		}
+		for i := range a.DataTables {
+			add(FieldDataTableIn, true, false, &a.DataTables[i].In, "assets", "dataTables", strconv.Itoa(i), "in")
+			add(FieldDataTableOut, true, true, &a.DataTables[i].Out, "assets", "dataTables", strconv.Itoa(i), "out")
 		}
 		if m := a.Manifest; m != nil {
 			add(FieldManifestIn, true, true, &m.In, "assets", "manifest", "in")

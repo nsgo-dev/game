@@ -14,11 +14,11 @@
 //
 // # Queries
 //
-// Top pages through a period from the first rank, Around returns the entries around an account, and Friends ranks a set of accounts the game supplies. Each reads the current period, the previous one, or an earlier period the board keeps by its ID. Every board period is an order-statistic skip list in memory, so each query costs O(log n + entries returned): a few microseconds on a board of a million accounts.
+// Top pages through a period from the first rank, Around returns the entries around an account, and Friends ranks a set of accounts the game supplies. Each reads the current period, the previous one, or an earlier period the board keeps by its ID. Ranking is behind the Ranker interface: MemoryRanker ranks in memory with an order-statistic skip list per board period (O(log n + entries returned)), and selfhost/sqlstore ranks in SQLite or Postgres so several service processes can share one board without loading entries into memory.
 //
 // # Storage
 //
-// The service keeps its records in a Store: NewMemoryStore for tests, or OpenFileStore, which writes one JSON Lines file per board period. New loads them and drops the periods boards no longer keep; a reset drops them as it happens.
+// The service keeps its records in a Store or Ranker: NewMemoryStore for tests, OpenFileStore for one JSON Lines file per board period (ranked in memory by MemoryRanker), or selfhost/sqlitestore and selfhost/pgstore (backed by selfhost/sqlstore, which implements both Store and Ranker). New drops the periods boards no longer keep; a reset drops them as it happens.
 //
 // # Operators
 //

@@ -568,9 +568,9 @@ if err != nil {
 _ = found
 ```
 
-`Load` 按名称合并动作、反向动作轴、运动轴、指针轴与手柄摇杆轴：存档中出现的名称会替换当前对应绑定，未出现的名称则保留当前（默认）绑定。这样新版本新增的键位在加载旧版本存档时仍保持默认绑定。
+`Load` 按名称合并动作（包括触发器与修饰器）、映射上下文、反向动作轴、运动轴、指针轴、手柄摇杆轴与二维向量：存档中出现的名称会替换当前对应绑定，未出现的名称则保留当前（默认）绑定。对于已经推入 `Actions` 的上下文，`Load` 会合并其已保存的动作绑定，同时保留运行时的优先级与启用状态。这样新版本新增的键位在加载旧版本存档时仍保持默认绑定。
 
-通过 `Unbind`、`UnbindAxis`、`UnbindMotionAxis`、`UnbindPointerAxis`、`UnbindGamepadAxis`（或不带输入调用 `Bind`）显式解绑的条目也会由 `Save` 记录下来（动作写为 `[{"kind":"none"}]`，反向动作轴写为 `{}`，运动轴、指针轴与手柄轴写为 `{"axis":"none"}`），因此 `Load` 会保持它们未绑定，而不会恢复默认键位。如果需要按存档快照完整替换所有绑定、丢弃存档中未出现的默认绑定，请改用 `LoadReplace`。
+通过 `Unbind`、`UnbindInContext`、`UnbindAxis`、`UnbindMotionAxis`、`UnbindPointerAxis`、`UnbindGamepadAxis` 或 `UnbindVector`（或不带输入调用 `Bind`）显式解绑的条目也会由 `Save` 记录下来（动作写为 `[{"kind":"none"}]`，反向动作轴与向量写为 `{}`，运动轴、指针轴与手柄轴写为 `{"axis":"none"}`），因此 `Load` 会保持它们未绑定，而不会恢复默认键位。如果需要按存档快照完整替换所有绑定与上下文、丢弃存档中未出现的默认绑定，请改用 `LoadReplace`。
 
 当 `key` 不存在时，`Load` 和 `LoadReplace` 都返回 `(false, nil)` 并保留现有默认绑定；若存储内容不是有效 JSON、包含未知字段或格式版本未知，则返回 `(false, err)` 且不改动当前绑定。
 
@@ -593,23 +593,57 @@ actions.PushContext(input.InputContext{
 actions.PopContext("menu")
 ```
 
-已启用上下文的绑定与 `Bind` 建立的绑定一起参与求值。上下文中绑定的物理输入会被消费：优先级更低的上下文以及 `Bind` 建立的绑定都看不到它，因此绑定同一按键的两种模式不会同时触发。`Priority` 越高越优先，优先级相同时后推入的上下文优先。以已推入的名称再次推入会替换原上下文。`SetContextEnabled(name, false)` 关闭某个上下文但保留其位置，`Contexts()` 按优先顺序（最高在前）列出已启用的上下文。输入按整体比较，因此两个触摸区域只有在边界完全相同时才会互相消费。
+已启用上下文的绑定与 `Bind` / `BindAction` 建立的绑定一起参与求值。上下文中绑定的物理输入会被消费：优先级更低的上下文以及 `Bind` 建立的绑定都看不到它，因此绑定同一按键的两种模式不会同时触发。`Priority` 越高越优先，优先级相同时后推入的上下文优先。以已推入的名称再次推入会替换原上下文。`SetContextEnabled(name, false)` 关闭某个上下文但保留其位置，`Contexts()` 按优先顺序（最高在前）列出已启用的上下文，`AllContexts()` 列出所有已推入的上下文（包含已禁用的）。输入按整体比较，因此两个触摸区域只有在边界完全相同时才会互相消费。
 
-`ActionNames` 包含上下文中绑定的动作，而 `Bindings`、`Save` 和 `Load` 只涉及 `Bind` 建立的绑定。`Reset` 会保留已推入的上下文。每个 `Player` 都有自己的 `Actions`，因此每位玩家各自推入自己的上下文。
+使用 `BindInContext`、`BindActionInContext` 和 `UnbindInContext` 可在已推入的上下文内改键或解绑，使用 `ContextBindings` 与 `ContextActionBindings` 可检查上下文绑定。`ActionNames` 包含上下文中绑定的动作，而 `Bindings` 仅覆盖顶层 `Bind` 建立的绑定；`Save` 与 `Load` 会按上下文持久化绑定。`Reset` 会保留已推入的上下文。每个 `Player` 都在自身 `Actions` 上提供了 `PushContext`、`PopContext`、`SetContextEnabled`、`Contexts`、`Vector` 与 `Phase` 便捷方法。
 
 ## 向量动作
 
-`BindVector` 从两条轴读取一个二维动作，例如基于四个移动动作的轴，或用 `BindGamepadAxis` 绑定的摇杆；`Vector` 以 `math2d.Vec2` 返回当前步的值：
+`BindVector` 从两条轴读取一个二维动作，`BindVectorSpec` 则支持从两条轴（`X`、`Y`）、四个方向动作（`Left`、`Right`、`Up`、`Down`）和/或手柄摇杆（`GamepadStickLeft`、`GamepadStickRight`）组合读取二维动作，并可附加 `Modifiers`。`Vector` 以 `math2d.Vec2` 返回当前步的值：
 
 ```go
-actions.BindAxis("move_x", "left", "right")
-actions.BindAxis("move_y", "up", "down")
-actions.BindVector("move", input.VectorBinding{X: "move_x", Y: "move_y"})
+actions.BindVectorSpec("move", input.VectorSpec{
+	Left:  "left",
+	Right: "right",
+	Up:    "up",
+	Down:  "down",
+	Stick: input.GamepadStickLeft,
+})
 
 v := actions.Vector("move")
 ```
 
-长度大于 1 的向量（例如同时按住两个数字轴）会缩放回长度 1，使斜向移动不会比直线更快；较短的向量（例如摇杆只推了一部分）按原值返回。设置 `Raw: true` 可得到两条轴的原始值。以空的 `X` 和 `Y` 调用 `BindVector` 会解除该向量的绑定，`VectorBinding(name)` 返回其绑定。
+长度大于 1 的向量（例如同时按住两个数字轴）会缩放回长度 1，使斜向移动不会比直线更快；较短的向量（例如摇杆只推了一部分）按原值返回。设置 `Raw: true` 可跳过长度规范化。`SetVectorModifiers` 为向量附加有序 `Modifier` 变换（`ModifierNegate`、`ModifierSwizzle`、`ModifierScale`），`UnbindVector`（或以空轴调用 `BindVector`）解除绑定，`VectorBinding`、`VectorSpec` 与 `VectorNames` 用于查询已绑定的向量。
+
+## 固定步长触发器、阶段与修饰器
+
+通过 `BindAction`、`BindActionInContext`、`InputContext.ActionBindings` 或 `game.yaml`（任意绑定上的 `trigger` 与 `modifiers`）为物理输入附加固定步长 `TriggerSpec` 与 `Modifier` 列表：
+
+```go
+actions.SetStepRate(60)
+actions.BindAction("charge", input.ActionBinding{
+	Input:   input.Key("e"),
+	Trigger: &input.TriggerSpec{Kind: input.TriggerHold, TimeMillis: 500},
+})
+actions.BindAction("heavyAttack", input.ActionBinding{
+	Input:   input.MouseButton(core.MouseButtonLeft),
+	Trigger: &input.TriggerSpec{Kind: input.TriggerChord, With: "shift"},
+})
+```
+
+五种触发器全部严格在固定步长 `Actions.Step()` 中按 `StepRate()` 求值，确保实时游玩与 [`replay`](replay.md) 回放逐位一致：
+
+| `TriggerKind` | 行为 |
+| --- | --- |
+| `TriggerHold`（`hold`） | 持续按住达到 `TimeMillis`（默认 `DefaultHoldTimeMillis`，500 ms）后触发；提前松开报告 `PhaseCanceled`。 |
+| `TriggerTap`（`tap`） | 在 `TimeMillis`（默认 `DefaultTapTimeMillis`，200 ms）内松开时触发；按住超过阈值报告 `PhaseCanceled`。 |
+| `TriggerDoubleTap`（`doubleTap`） | 在首次轻击后的 `IntervalMillis`（默认 `DefaultDoubleTapIntervalMillis`，300 ms）窗口内完成第二次轻击时触发。 |
+| `TriggerChord`（`chord`） | 在按住本绑定的同时 `With` 指定的动作也处于按下状态时触发；自引用与循环依赖会安全拒绝触发。 |
+| `TriggerRepeat`（`repeat`） | 按下时立即触发，之后在按住期间每隔 `IntervalMillis` 触发一次（可选 `TimeMillis` 初始延迟），并在脉冲之间保持释放步长，使 `JustPressed` 与回放捕获每一次重复触发。 |
+
+每步调用 `Actions.Phase(name)`（或 `Player.Phase(name)`）查询生命周期阶段：`PhaseNone`、`PhaseStarted`、`PhaseOngoing`、`PhaseTriggered`、`PhaseCompleted` 或 `PhaseCanceled`。无触发器的普通动作在按下时返回 `PhaseTriggered`，在 `JustReleased` 时返回 `PhaseCompleted`。
+
+绑定级 `Modifiers`（`ModifierNegate`、`ModifierSwizzle`、`ModifierScale`）按顺序通过 `ApplyModifiers` 变换求值结果，可用于缩放或反转 `Axis` 标量贡献，或在 `Vector` 中组装二维向量。非有限值或负数缩放因子会被 `Modifier.Validate` 拒绝，并在运行时安全忽略。
 
 ## 字形集与提示
 
@@ -623,9 +657,9 @@ v := actions.Vector("move")
 
 `Actions.Pointer` 通过区域绑定使用的同一个 `MapPoint` 变换返回最新指针位置。`Actions.Touches` 按稳定顺序返回当前触摸 ID，游戏逻辑可以从一个输入所有者读取它们，不必重复视图回调。滚轮累计和回放字段仍是独立扩展。
 
-## 上下文、向量与触发器描述
+## 在 game.yaml 中配置上下文、向量与触发器
 
-`Actions.PushContext` 安装带优先级的绑定层，并消费已被高层绑定的物理输入；`Vector` 默认规范化成对轴。`TriggerSpec` 是 hold、tap、double-tap、chord 和 repeat 触发器的可序列化描述，`TriggerSpec.Validate` 校验其种类和时长。`Actions` 目前还不会求值触发器，游戏需要先校验描述，再运行自己的固定步长适配器。
+可在 [`game.yaml`](project.md#文件内容) 中直接声明 `input.contexts`、`input.vectors` 以及绑定级 `trigger` 和 `modifiers`，并通过 `project.File.BindInput` 一次性应用。编辑器的输入映射页面会展示并编辑已声明的上下文，并支持完整的撤销/重做。
 
 ## 手柄重连面板
 

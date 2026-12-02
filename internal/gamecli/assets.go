@@ -2,21 +2,25 @@ package gamecli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
 )
 
-// assetsCommand builds every asset target game.yaml's assets section declares, reading game.yaml through package project, rebuilding only those whose inputs or settings changed.
+// assetsCommand builds every asset target game.yaml's assets section declares, reading game.yaml through package project, rebuilding only those whose inputs or settings changed. When game.yaml declares dataTables targets, it delegates to the project's own editor command so registered Go row types filter each table by side.
 var assetsCommand = &command{
 	name:    "assets",
-	summary: "Pack atlases, encode textures, convert audio, bake fonts, pack models and generate the manifest from game.yaml, rebuilding only what changed",
+	summary: "Pack atlases, encode textures, convert audio, bake fonts, pack models, filter data tables and generate the manifest from game.yaml, rebuilding only what changed",
 	define:  defineAssets,
 }
 
@@ -46,6 +50,20 @@ func defineAssets(a *app, fs *flag.FlagSet) func() error {
 		}
 		if f.Assets == nil {
 			return fmt.Errorf("%s has no assets section", *inPath)
+		}
+		if len(f.Assets.DataTables) > 0 {
+			root := filepath.Dir(*inPath)
+			run, ok, err := projectEditor(root)
+			if err != nil {
+				return err
+			}
+			if ok {
+				return runOwnEditorAssets(a, root, run, *inPath, *force, *check, *resources)
+			}
+			if p, err := build.ImportDir(filepath.Join(root, "cmd", "editor"), 0); err == nil && p.Name == "main" {
+				return fmt.Errorf("assets: %s does not use package editorcmd, so it cannot build dataTables targets", filepath.Join(root, "cmd", "editor"))
+			}
+			return errors.New("assets: dataTables targets require a project editor command with registered row types; run `game generate editor` and register row types in editorcmd.Options.DataTables")
 		}
 		b := &assetbuild.Builder{
 			Root:    filepath.Dir(*inPath),
@@ -81,6 +99,28 @@ func defineAssets(a *app, fs *flag.FlagSet) func() error {
 		fmt.Fprintf(a.stdout, "%d built, %d up to date\n", r.Count(assetbuild.Built), r.Count(assetbuild.UpToDate))
 		return nil
 	}
+}
+
+// runOwnEditorAssets runs the project in root's own editor command with -assets on inPath so registered data table row types build dataTables targets alongside the other asset targets.
+func runOwnEditorAssets(a *app, root string, run []string, inPath string, force, check, resources bool) error {
+	absIn, err := filepath.Abs(inPath)
+	if err != nil {
+		return err
+	}
+	cmd := append(slices.Clone(run), "-assets", absIn)
+	if force {
+		cmd = append(cmd, "-force")
+	}
+	if check {
+		cmd = append(cmd, "-assets-check")
+	}
+	if resources {
+		cmd = append(cmd, "-resources")
+	}
+	if err := a.goRun(root, cmd, a.stdout, a.stderr); err != nil {
+		return fmt.Errorf("the project's editor (go %s in %s): %w", strings.Join(run, " "), root, err)
+	}
+	return nil
 }
 
 // assetsToolVersion returns the version of the game layer this command was built from, so upgrading it rebuilds every asset target; it is "(devel)" in a build of the module itself and names the replacement when the module is replaced, unlike toolVersion, which gives the version a new project can require.

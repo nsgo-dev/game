@@ -1159,6 +1159,61 @@ func (d *Document) Marshal() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// FilterSide validates d against rt and returns a new canonical Document containing only
+// the columns read by side, in rt's struct declaration order under their canonical column
+// names. Comments and columns not read by side are omitted, and optional columns absent
+// from a row stay omitted.
+func (d *Document) FilterSide(rt *RowType, side Side) (*Document, error) {
+	if d == nil {
+		return nil, errors.New("datatable: nil document")
+	}
+	if rt == nil {
+		return nil, errors.New("datatable: nil row type")
+	}
+	if !side.valid() {
+		return nil, fmt.Errorf("datatable: invalid side %v", side)
+	}
+	if err := rt.ValidateDocument("", d); err != nil {
+		return nil, err
+	}
+	out := NewDocument()
+	for _, r := range d.rows {
+		byPos := make(map[int]Value, len(r.Cells))
+		for _, c := range r.Cells {
+			fb, ok := rt.plan.lookup(c.Key)
+			if !ok {
+				continue
+			}
+			byPos[fb.pos] = c.Value
+		}
+		cells := make([]Cell, 0, len(rt.plan.fields))
+		for _, fb := range rt.plan.fields {
+			if !side.Includes(fb.side) {
+				continue
+			}
+			val, present := byPos[fb.pos]
+			if !present {
+				continue
+			}
+			cells = append(cells, Cell{Key: fb.name, Value: val.Clone()})
+		}
+		if _, err := out.AppendRow(cells...); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// MarshalSide filters d for side through rt and encodes the result as canonical,
+// deterministic `version: 1` YAML with columns in rt's struct declaration order.
+func (d *Document) MarshalSide(rt *RowType, side Side) ([]byte, error) {
+	filtered, err := d.FilterSide(rt, side)
+	if err != nil {
+		return nil, err
+	}
+	return filtered.Marshal()
+}
+
 // Save marshals d and writes it to path.
 func (d *Document) Save(path string) error {
 	data, err := d.Marshal()

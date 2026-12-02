@@ -28,7 +28,7 @@ For this repository's CI gates, tighter baseline files (each set to a fresh meas
 
 - [`benchmarks/web-budget.json`](../../benchmarks/web-budget.json): 7.82 MiB raw / 2.09 MiB gzipped `.wasm` for the four-package `./internal/sizeprobe` probe
 - [`benchmarks/caverun-web-budget.json`](../../benchmarks/caverun-web-budget.json): 27.15 MiB raw / 6.51 MiB gzipped Cave Run `.wasm`
-- [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json): 8.55 MiB total / 7.30 MiB per ABI Cave Run `.aab`
+- [`benchmarks/caverun-android-aab-budget.json`](../../benchmarks/caverun-android-aab-budget.json): 8.97 MiB total / 7.72 MiB per ABI Cave Run `.aab`
 - [`benchmarks/android-aab-budget.json`](../../benchmarks/android-aab-budget.json): 3.10 MiB total `.aab` / 2.21 MiB per ABI for `./internal/sizeprobe`
 - [`benchmarks/ios-ipa-budget.json`](../../benchmarks/ios-ipa-budget.json): 1.78 MiB total `.ipa` / 1.77 MiB executable for `./internal/sizeprobe`
 

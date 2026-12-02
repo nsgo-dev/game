@@ -2,7 +2,6 @@ package physics
 
 import (
 	"math"
-	"slices"
 )
 
 // Sleep defaults for RigidWorld, in NSGo's pixel units.
@@ -46,16 +45,8 @@ type rigidCachedManifold struct {
 	points [2]rigidCachedPoint
 }
 
-// rigidProxy is a body's bounding box in the broadphase.
-type rigidProxy struct {
-	minX, minY, maxX, maxY float64
-	index                  int
-}
-
 // rigidScratch holds buffers Step reuses so a world in steady state allocates nothing per step. None of it is simulation state.
 type rigidScratch struct {
-	proxies       []rigidProxy
-	wild          []int
 	pairs         []uint64
 	manifolds     []rigidManifold
 	pairManifolds []rigidManifold
@@ -65,6 +56,7 @@ type rigidScratch struct {
 	pinchSecond   []int
 	pinchPairs    [][3]int // {m0, m1, sharedBodyIndex}
 	jointTree     jointTree2D
+	parallel      rigidParallelScratch
 	jointIgnored  map[[2]*RigidBody]struct{}
 	statics       []int
 	movers        []int
@@ -150,82 +142,10 @@ func (w *RigidWorld) inWorld(b *RigidBody) bool {
 	return b != nil && b.stamp == w.stamp && b.index < len(w.Bodies) && w.Bodies[b.index] == b
 }
 
-// broadphase returns, as i<<32 | j sorted ascending, every pair i < j of w.Bodies whose bounding boxes overlap and which may collide or be sensed (rigidPairCandidate) with layers that interact, neither shape empty. This is the set and order of pairs the brute-force double loop over the bodies would test, found by sorting the boxes along X and sweeping. A body whose box has a NaN coordinate cannot be sorted, so it is tested against every other body with the double loop's box test.
+// broadphase returns, as i<<32 | j sorted ascending, every pair i < j of w.Bodies whose bounding boxes overlap, with at least one active (awake dynamic, kinematic, or sensor) body, and which may collide or be sensed (rigidPairCandidate) with layers that interact, neither shape empty. Static and sleeping non-sensor bodies reside in a separate persistent AABB tree and are never tested against each other. A body whose box has a NaN coordinate is tested against every other body with the double loop's box test.
 func (w *RigidWorld) broadphase() []uint64 {
-	proxies := w.scratch.proxies[:0]
-	wild := w.scratch.wild[:0]
-	for i, b := range w.Bodies {
-		if b == nil || b.Shape.Empty() {
-			continue
-		}
-		minX, minY, maxX, maxY := b.worldAABB()
-		if math.IsNaN(minX) || math.IsNaN(minY) || math.IsNaN(maxX) || math.IsNaN(maxY) {
-			wild = append(wild, i)
-			continue
-		}
-		proxies = append(proxies, rigidProxy{minX: minX, minY: minY, maxX: maxX, maxY: maxY, index: i})
-	}
-	// Ties on minX fall back to the body index, so the order is total and the sort gives the same result on every run.
-	// Bodies added in X order, such as a row of tiles or a field laid out left to right, keep their proxies sorted between steps, so the comparison sort runs only when the order is not already sorted.
-	proxyCompare := func(p, q rigidProxy) int {
-		switch {
-		case p.minX < q.minX:
-			return -1
-		case p.minX > q.minX:
-			return 1
-		}
-		return p.index - q.index
-	}
-	if !slices.IsSortedFunc(proxies, proxyCompare) {
-		slices.SortFunc(proxies, proxyCompare)
-	}
-
-	pairs := w.scratch.pairs[:0]
-	addPair := func(i, j int) {
-		if i > j {
-			i, j = j, i
-		}
-		a, b := w.Bodies[i], w.Bodies[j]
-		if !rigidPairCandidate(a, b) || !CanCollideRigid(a, b) {
-			return
-		}
-		pairs = append(pairs, uint64(i)<<32|uint64(j))
-	}
-	for k := range proxies {
-		p := &proxies[k]
-		for m := k + 1; m < len(proxies); m++ {
-			q := &proxies[m]
-			if !(q.minX < p.maxX) {
-				break
-			}
-			// The same test the double loop makes, so boxes that only touch are culled alike.
-			if p.maxX <= q.minX || q.maxX <= p.minX || p.maxY <= q.minY || q.maxY <= p.minY {
-				continue
-			}
-			addPair(p.index, q.index)
-		}
-	}
-	// A box with a NaN coordinate fails every comparison along that axis, so the test culls it only along the other one.
-	culled := func(i, j int) bool {
-		aMinX, aMinY, aMaxX, aMaxY := w.Bodies[i].worldAABB()
-		bMinX, bMinY, bMaxX, bMaxY := w.Bodies[j].worldAABB()
-		return aMaxX <= bMinX || bMaxX <= aMinX || aMaxY <= bMinY || bMaxY <= aMinY
-	}
-	for wi, i := range wild {
-		for _, p := range proxies {
-			if !culled(i, p.index) {
-				addPair(i, p.index)
-			}
-		}
-		for _, j := range wild[wi+1:] {
-			if !culled(i, j) {
-				addPair(i, j)
-			}
-		}
-	}
-	slices.Sort(pairs)
-	w.scratch.proxies, w.scratch.wild, w.scratch.pairs = proxies, wild, pairs
-	return pairs
+	w.scratch.pairs = w.bp.collectPairs(w, w.scratch.pairs)
+	return w.scratch.pairs
 }
 
 // rigidPairCandidate reports whether a and b may touch: a sensor and a body that is not one, which the sensor may detect whatever the kinds, or two bodies that are not sensors and not both static or kinematic.
@@ -379,8 +299,11 @@ func (w *RigidWorld) wakeIslands() {
 	}
 }
 
-// wakeTouched wakes every sleeping body that an awake dynamic body, a moving kinematic one or a kinematic one moved since the last step (by a teleport, or by the target that last step landed it on) touches among the candidate pairs, and the islands of those bodies, repeating until no more wake. Sensors wake nothing.
-func (w *RigidWorld) wakeTouched(pairs []uint64) {
+// wakeTouched wakes every sleeping body that an awake dynamic body, a moving kinematic one or a kinematic one moved since the last step (by a teleport, or by the target that last step landed it on) touches among the candidate pairs, and the islands of those bodies, refreshing candidate pairs when newly woken bodies migrate into the active broadphase tree, repeating until no more wake. Sensors wake nothing.
+func (w *RigidWorld) wakeTouched(pairs []uint64) []uint64 {
+	if !w.bp.anySleeping {
+		return pairs
+	}
 	buf := w.scratch.pairManifolds[:0]
 	for {
 		woke := false
@@ -408,8 +331,10 @@ func (w *RigidWorld) wakeTouched(pairs []uint64) {
 			break
 		}
 		w.wakeIslands()
+		pairs = w.broadphase()
 	}
 	w.scratch.pairManifolds = buf
+	return pairs
 }
 
 // jointPair returns the bodies joint j connects; a joint holding one body, like a MouseJoint, returns nil for the other.
@@ -517,42 +442,87 @@ func (w *RigidWorld) storeContacts(manifolds []rigidManifold, h float64) {
 
 // wakePostStep wakes any sleeping body overlapped at the end of a step by an awake dynamic body or a kinematic body that moved during the step, then wakes their islands.
 func (w *RigidWorld) wakePostStep(starts []rigidPose, ignoredPairs map[[2]*RigidBody]struct{}) {
-	anySleeping := false
-	for _, b := range w.Bodies {
-		if b != nil && b.sleeping {
-			anySleeping = true
-			break
-		}
-	}
-	if !anySleeping {
+	if !w.bp.anySleeping || len(w.bp.movableList) == 0 {
 		return
 	}
+	w.bp.sync(w)
+	if !w.bp.anySleeping || len(w.bp.movableList) == 0 {
+		return
+	}
+	w.bp.ensureStaticTree()
 	buf := w.scratch.pairManifolds[:0]
 	woke := false
-	for _, key := range w.broadphase() {
-		ia, ib := int(key>>32), int(uint32(key))
-		a, b := w.Bodies[ia], w.Bodies[ib]
-		if a.Sensor || b.Sensor {
-			continue
+	entries := w.bp.entries
+	bodies := w.Bodies
+	checkPair := func(ia, ib int) {
+		a, b := bodies[ia], bodies[ib]
+		if a.Sensor || b.Sensor || !CanCollideRigid(a, b) {
+			return
 		}
 		var sleeper *RigidBody
-		switch {
-		case a.sleeping && (b.awakeDynamic() || kinematicMovedFrom(b, starts[ib])):
+		if a.sleeping {
 			sleeper = a
-		case b.sleeping && (a.awakeDynamic() || kinematicMovedFrom(a, starts[ia])):
+		} else if b.sleeping {
 			sleeper = b
-		default:
-			continue
+		} else {
+			return
+		}
+		if ia > ib {
+			a, b = b, a
 		}
 		if ignoredPairs != nil {
 			if _, skip := ignoredPairs[[2]*RigidBody{a, b}]; skip {
-				continue
+				return
 			}
 		}
 		buf = collideRigidPair(a, b, buf[:0])
 		if len(buf) > 0 {
 			sleeper.Wake()
 			woke = true
+		}
+	}
+	for _, mi := range w.bp.movableList {
+		mb := bodies[mi]
+		if mb.Sensor || (!mb.awakeDynamic() && !kinematicMovedFrom(mb, starts[mi])) {
+			continue
+		}
+		em := &entries[mi]
+		if em.tree == bpTreeWild {
+			mMinX, mMinY, mMaxX, mMaxY := mb.worldAABB()
+			for j, sb := range bodies {
+				if sb == nil || !sb.sleeping || sb.Sensor || sb.Shape.Empty() {
+					continue
+				}
+				sMinX, sMinY, sMaxX, sMaxY := sb.worldAABB()
+				if !(mMaxX <= sMinX || sMaxX <= mMinX || mMaxY <= sMinY || sMaxY <= mMinY) {
+					checkPair(mi, j)
+				}
+			}
+			continue
+		}
+		if em.tree != bpTreeActive {
+			continue
+		}
+		w.bp.staticTree.query(em.tight, &w.bp.queryStack, func(other int32) {
+			si := int(other)
+			if !bodies[si].sleeping {
+				return
+			}
+			if aabbOverlapStrict2D(em.tight, entries[si].tight) {
+				checkPair(mi, si)
+			}
+		})
+		if len(w.bp.wildList) > 0 {
+			for _, wi := range w.bp.wildList {
+				sb := bodies[wi]
+				if !sb.sleeping || sb.Sensor {
+					continue
+				}
+				sMinX, sMinY, sMaxX, sMaxY := sb.worldAABB()
+				if !(em.tight.maxX <= sMinX || sMaxX <= em.tight.minX || em.tight.maxY <= sMinY || sMaxY <= em.tight.minY) {
+					checkPair(mi, wi)
+				}
+			}
 		}
 	}
 	w.scratch.pairManifolds = buf

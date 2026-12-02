@@ -31,6 +31,14 @@ var (
 	ErrSuspended = errors.New("accounts: account suspended")
 	// ErrInvalidSearchLimit reports a SearchAccounts limit outside 1 to MaxSearchLimit.
 	ErrInvalidSearchLimit = errors.New("accounts: search limit must be from 1 to 1000")
+	// ErrInvalidCode reports an unknown, expired, already-used or malformed verification or password-reset code. It never says which.
+	ErrInvalidCode = errors.New("accounts: invalid or expired code")
+	// ErrEmailUnverified reports SignInEmail on an account whose email address has not been verified when Config.RequireVerifiedEmail is set.
+	ErrEmailUnverified = errors.New("accounts: email address not verified")
+	// ErrRateLimited reports too many verification or password-reset requests for an address within the configured window.
+	ErrRateLimited = errors.New("accounts: too many requests")
+	// ErrMailDisabled reports a verification or password-reset request on a service configured without a Mailer.
+	ErrMailDisabled = errors.New("accounts: email delivery is not configured")
 )
 
 // MaxSearchLimit is the largest page SearchAccounts returns, so one call cannot read a whole table into memory.
@@ -42,6 +50,8 @@ type Account struct {
 	ID string `json:"id"`
 	// Email is the account's normalized email address, empty for none.
 	Email string `json:"email,omitempty"`
+	// EmailVerified reports whether the account's email address has been verified.
+	EmailVerified bool `json:"emailVerified,omitempty"`
 	// Created is when the account was created, to the millisecond.
 	Created time.Time `json:"created"`
 	// Suspension is the account's suspension, nil for none. It is left out of the account's JSON, and so out of the player's data export.
@@ -111,6 +121,32 @@ type Session struct {
 	PasswordHash string
 }
 
+// Code kinds for single-use email verification and password reset codes.
+const (
+	// CodeVerifyEmail marks an account's email address as verified.
+	CodeVerifyEmail = "verify_email"
+	// CodePasswordReset replaces an account's password and revokes every session.
+	CodePasswordReset = "password_reset"
+)
+
+// Code is a single-use, expiring verification or password-reset code. The store keeps only a hash of the code's secret.
+type Code struct {
+	// ID is the code's random ID, the part before the dot.
+	ID string
+	// AccountID is the account the code belongs to.
+	AccountID string
+	// Kind is CodeVerifyEmail or CodePasswordReset.
+	Kind string
+	// Email is the normalized email address the code was issued for.
+	Email string
+	// SecretHash is the SHA-256 of the code's secret, in hex.
+	SecretHash string
+	// Created is when the code was created, to the millisecond.
+	Created time.Time
+	// Expires is when the code stops working, to the millisecond.
+	Expires time.Time
+}
+
 // Store keeps the service's accounts, identities and sessions. Implementations must be safe for concurrent use and enforce the uniqueness the methods state atomically, so that two devices racing to claim one email address or identity cannot both succeed. Package storetest checks a Store against this contract.
 type Store interface {
 	// CreateAccount stores a new account with the password hash (empty for none; only with an Email) and links the identities to it, all or nothing. It returns ErrTaken when the ID, email address or an identity already exists, or when two identities share a provider.
@@ -151,4 +187,14 @@ type Store interface {
 	Sessions(ctx context.Context, id string) ([]Session, error)
 	// DeleteSessions deletes every session of an account and returns how many there were. It returns ErrNotFound for no such account.
 	DeleteSessions(ctx context.Context, id string) (int, error)
+	// CreateCode stores a single-use code for an existing account whose Email matches c.Email, cleaning up any expired codes of that account. It returns ErrNotFound for no such account or a mismatched email, and ErrTaken when c.ID already exists.
+	CreateCode(ctx context.Context, c Code) error
+	// Code returns the code with id, or ErrNotFound.
+	Code(ctx context.Context, id string) (Code, error)
+	// DeleteCode deletes the code with id, or returns ErrNotFound.
+	DeleteCode(ctx context.Context, id string) error
+	// VerifyEmailCode atomically validates a CodeVerifyEmail code (constant-time SecretHash match, at before Expires, account exists with matching email, and not suspended at at), marks the account's email verified, deletes all CodeVerifyEmail codes of the account, and returns the account ID. It returns ErrInvalidCode for an unknown, mismatched, wrong-kind or expired code, and (accountID, ErrSuspended) without consuming the code when the account is suspended at at.
+	VerifyEmailCode(ctx context.Context, id, secretHash string, at time.Time) (string, error)
+	// ResetPasswordCode atomically validates a CodePasswordReset code (constant-time SecretHash match, at before Expires, account exists with matching email, and not suspended at at), replaces the account's password hash, deletes every session and every CodePasswordReset code of the account, and returns the account ID. It is atomic with CreateSession: a session of the account is either created before the reset and deleted by it, or created after it. It returns ErrInvalidCode for an unknown, mismatched, wrong-kind or expired code, and (accountID, ErrSuspended) without consuming the code when the account is suspended at at.
+	ResetPasswordCode(ctx context.Context, id, secretHash, passwordHash string, at time.Time) (string, error)
 }

@@ -613,3 +613,130 @@ func TestRunCheckAndRenameTextKeyWithDataTables(t *testing.T) {
 		}
 	}
 }
+
+func TestRunAssetsDataTablesAndCheckSkipsOutputDir(t *testing.T) {
+	type drop struct {
+		ID     string  `table:"id,key" schema:"required"`
+		Item   string  `table:"item" schema:"required"`
+		Weight float64 `table:"weight,server" schema:"required,minimum=0"`
+		Note   string  `table:"note,client"`
+	}
+	reg := datatable.NewRegistry()
+	// Register with a basename pattern so we also verify -check skips build/client/data!
+	if err := datatable.RegisterRowType[drop](reg, "drops.yaml"); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	files := map[string]string{
+		"game.yaml": `version: 1
+name: Drops
+id: dev.example.drops
+appVersion: 0.1.0
+window:
+  width: 640
+  height: 360
+assets:
+  dataTables:
+    - in: data
+      out: build/client/data
+      side: client
+`,
+		"data/drops.yaml": `version: 1
+rows:
+  - id: d1
+    item: sword
+    weight: 0.25
+    note: Rare blade
+`,
+	}
+	for rel, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gameYAML := filepath.Join(dir, "game.yaml")
+	var stdout, stderr bytes.Buffer
+	opts := editorcmd.Options{DataTables: reg, Stdout: &stdout}
+
+	// Build via -assets.
+	if err := editorcmd.Run([]string{"-assets", gameYAML}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -assets")
+	}); err != nil {
+		t.Fatalf("Run(-assets): %v (stderr: %s)", err, stderr.String())
+	}
+	if want := "built datatable build/client/data\n1 built, 0 up to date\n"; stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+
+	// Verify stripped output has no server column and loads with full row type.
+	clientBytes, err := os.ReadFile(filepath.Join(dir, "build", "client", "data", "drops.yaml"))
+	if err != nil {
+		t.Fatalf("read stripped drops.yaml: %v", err)
+	}
+	if strings.Contains(string(clientBytes), "weight") {
+		t.Fatalf("stripped drops.yaml leaked server column weight:\n%s", clientBytes)
+	}
+	loaded, err := datatable.LoadYAML[drop]("drops.yaml", clientBytes)
+	if err != nil || len(loaded) != 1 || loaded[0].Weight != 0 || loaded[0].Note != "Rare blade" {
+		t.Fatalf("LoadYAML[drop] = (%+v, %v)", loaded, err)
+	}
+
+	// -assets-check reports up to date.
+	stdout.Reset()
+	stderr.Reset()
+	if err := editorcmd.Run([]string{"-assets", gameYAML, "-assets-check"}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -assets -assets-check")
+	}); err != nil {
+		t.Fatalf("Run(-assets -assets-check): %v (stderr: %s)", err, stderr.String())
+	}
+	if want := "1 up to date\n"; stdout.String() != want {
+		t.Fatalf("-assets-check stdout = %q, want %q", stdout.String(), want)
+	}
+
+	// -check skips generated build/client/data even with basename pattern "drops.yaml"
+	// (otherwise required server column `weight` would fail on the stripped file!).
+	stdout.Reset()
+	stderr.Reset()
+	if err := editorcmd.Run([]string{"-check", dir}, opts, &stderr, func(*editor.Editor) {
+		t.Error("launch called on -check")
+	}); err != nil {
+		t.Fatalf("Run(-check) after -assets failed: %v (stderr: %s)", err, stderr.String())
+	}
+
+	// Unregistered table under data/ causes -assets to fail.
+	if err := os.WriteFile(filepath.Join(dir, "data", "unknown.yaml"), []byte("version: 1\nrows: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if err := editorcmd.Run([]string{"-assets", gameYAML}, opts, &stderr, nil); err == nil || !strings.Contains(err.Error(), "matches no registered data table row type") {
+		t.Fatalf("Run(-assets) with unregistered table = %v, want unregistered table error", err)
+	}
+
+	// Flag validation errors for -assets.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-force"}, "-force, -assets-check, and -resources require -assets"},
+		{[]string{"-assets-check"}, "-force, -assets-check, and -resources require -assets"},
+		{[]string{"-resources"}, "-force, -assets-check, and -resources require -assets"},
+		{[]string{"-assets", gameYAML, "-force", "-assets-check"}, "-force and -assets-check cannot be used together"},
+		{[]string{"-assets", gameYAML, "-check", dir}, "cannot be used together"},
+		{[]string{"-assets", gameYAML, "extra"}, "-assets takes no extra arguments"},
+	} {
+		stderr.Reset()
+		err := editorcmd.Run(tc.args, opts, &stderr, func(*editor.Editor) {
+			t.Error("launch called")
+		})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Run(%q) = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}

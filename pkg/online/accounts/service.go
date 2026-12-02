@@ -51,6 +51,8 @@ type Options struct {
 	KeySet *authtoken.KeySet
 	// Identities are the identity providers by name, such as "gamecenter" or "steam". A name is 1 to 32 characters of a-z, 0-9, '.', '_' and '-', starting with a letter or digit.
 	Identities map[string]IdentityVerifier
+	// Mailer sends email verification and password reset codes; nil disables RequestEmailVerification and RequestPasswordReset (returning ErrMailDisabled).
+	Mailer Mailer
 	// Logger receives account events and store errors, never secrets; nil discards them.
 	Logger *slog.Logger
 	// Now is the service's clock; nil uses time.Now.
@@ -63,20 +65,25 @@ type Options struct {
 
 // Service is the account service. It is safe for concurrent use.
 type Service struct {
-	cfg       Config
-	store     Store
-	signer    *authtoken.Signer
-	keySet    *authtoken.KeySet
-	verifier  *authtoken.Verifier
-	self      *authtoken.Verifier
-	providers map[string]IdentityVerifier
-	log       *slog.Logger
-	now       func() time.Time
-	rand      io.Reader
-	hashes    chan struct{}
+	cfg         Config
+	store       Store
+	signer      *authtoken.Signer
+	keySet      *authtoken.KeySet
+	verifier    *authtoken.Verifier
+	self        *authtoken.Verifier
+	providers   map[string]IdentityVerifier
+	mailer      Mailer
+	mailLimiter *mailRateLimiter
+	log         *slog.Logger
+	now         func() time.Time
+	rand        io.Reader
+	hashes      chan struct{}
 
 	dummyOnce sync.Once
 	dummy     string
+
+	resetDelayMu sync.Mutex
+	resetDelay   time.Duration
 }
 
 // Credentials are what a sign-in gives a device.
@@ -144,7 +151,10 @@ func New(cfg Config, opts Options) (*Service, error) {
 	}
 	cfg.Audiences = slices.Clone(cfg.Audiences)
 	cfg.AllowedOrigins = slices.Clone(cfg.AllowedOrigins)
-	s := &Service{cfg: cfg, store: opts.Store, signer: signer, providers: map[string]IdentityVerifier{}, log: opts.Logger, now: opts.Now, rand: opts.Rand}
+	cfg.Mail = cfg.Mail.clone()
+	s := &Service{cfg: cfg, store: opts.Store, signer: signer, providers: map[string]IdentityVerifier{}, mailer: opts.Mailer, log: opts.Logger, now: opts.Now, rand: opts.Rand}
+	limit, window := s.mailRateConfig()
+	s.mailLimiter = newMailRateLimiter(limit, window)
 	for name, v := range opts.Identities {
 		if !validProvider(name) {
 			return nil, fmt.Errorf("accounts: invalid provider name %q", name)
@@ -196,6 +206,7 @@ func (s *Service) Config() Config {
 	c := s.cfg
 	c.Audiences = slices.Clone(s.cfg.Audiences)
 	c.AllowedOrigins = slices.Clone(s.cfg.AllowedOrigins)
+	c.Mail = s.cfg.Mail.clone()
 	return c
 }
 
@@ -285,6 +296,10 @@ func (s *Service) SignInEmail(ctx context.Context, email, password string) (Cred
 		}
 		if err := s.checkSuspension(ctx, a, "email"); err != nil {
 			return Credentials{}, err
+		}
+		if s.cfg.RequireVerifiedEmail && !a.EmailVerified {
+			s.log.InfoContext(ctx, "accounts: unverified email sign-in refused", "account", a.ID)
+			return Credentials{}, ErrEmailUnverified
 		}
 		creds, err := s.openSession(ctx, a.ID, hash, false)
 		if errors.Is(err, ErrInvalidCredentials) && attempt == 0 {
@@ -691,7 +706,7 @@ func (s *Service) timestamp() time.Time { return s.now().UTC().Truncate(time.Mil
 
 // storeError passes the store's contract errors through and logs any other error before returning it wrapped.
 func (s *Service) storeError(op string, err error) error {
-	for _, known := range []error{ErrNotFound, ErrTaken, ErrAlreadyLinked, ErrLastCredential, ErrInvalidSearchLimit} {
+	for _, known := range []error{ErrNotFound, ErrTaken, ErrAlreadyLinked, ErrLastCredential, ErrInvalidSearchLimit, ErrInvalidCode} {
 		if errors.Is(err, known) {
 			return known
 		}

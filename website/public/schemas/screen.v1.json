@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must equal ScreenFormatVersion (1).",
+      "description": "Version is the schema version (ScreenMinVersion 1, or ScreenFormatVersion 2 for reusable screen fragments and overrides).",
       "type": "integer",
       "const": 1
     },
@@ -88,12 +88,12 @@
       "type": "object",
       "properties": {
         "id": {
-          "description": "ID uniquely identifies this node within the screen.",
+          "description": "ID uniquely identifies this node within the screen. Authored IDs must not contain \"/\"; ResolveScreen prefixes instanced node IDs with \"<instanceID>/\".",
           "type": "string",
           "minLength": 1
         },
         "type": {
-          "description": "Type selects the widget or container kind.",
+          "description": "Type selects the widget or container kind. Required unless Screen names a reusable screen fragment (version 2).",
           "type": "string",
           "enum": [
             "vbox",
@@ -432,7 +432,7 @@
           ]
         },
         "children": {
-          "description": "Children are nested child nodes for container types (vbox, hbox, container).",
+          "description": "Children are nested child nodes for container types (vbox, hbox, container) or extra children appended to an instanced screen fragment.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/ScreenNodeDoc"

@@ -12,7 +12,7 @@ Add a driver-agnostic `selfhost/sqlstore` backed by `database/sql`, with SQLite 
 
 ## Consequences
 
-The same store contract can be used by the current service and the daemon can select file, SQLite or Postgres persistence. SQL writes preserve the best score under concurrent retries. Ranking queries still use the service's in-process index and remain a follow-up for the full Ranker split described by issue #1680.
+The same store contract can be used by the current service and the daemon can select file, SQLite or Postgres persistence. SQL writes preserve the best score under concurrent retries. The follow-up `Ranker` split and SQL-side ranking (schema version 4) landed in [SQL Ranker contract and schema v4](2026-12-01-leaderboard-ranker-sql-1680.md).
 
 ## Alternatives considered
 

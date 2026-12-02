@@ -183,3 +183,40 @@ func TestServeRefusesGameServerToken(t *testing.T) {
 		t.Fatalf("service with the game servers' audience = %v", err)
 	}
 }
+
+func TestServeRefusesConflictingStoreFlags(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "leaderboards.yaml")
+	ctx := context.Background()
+	if err := run(ctx, []string{"init", "-config", cfgPath}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"serve", "-config", cfgPath, "-keyset", filepath.Join(dir, "keys.yaml")}
+
+	// Clear env for flag-only checks.
+	t.Setenv("LEADERBOARD_POSTGRES_DSN", "")
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"none", base},
+		{"data-and-sqlite", append(append([]string(nil), base...), "-data", filepath.Join(dir, "d"), "-sqlite", filepath.Join(dir, "s.db"))},
+		{"data-and-postgres", append(append([]string(nil), base...), "-data", filepath.Join(dir, "d"), "-postgres", "postgres://localhost/lb")},
+		{"sqlite-and-postgres", append(append([]string(nil), base...), "-sqlite", filepath.Join(dir, "s.db"), "-postgres", "postgres://localhost/lb")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := run(ctx, tc.args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "choose exactly one of -data, -sqlite or -postgres") {
+				t.Fatalf("run(%v) = %v, want mutually exclusive store error", tc.args, err)
+			}
+		})
+	}
+
+	// LEADERBOARD_POSTGRES_DSN combined with -data or -sqlite is also refused.
+	t.Setenv("LEADERBOARD_POSTGRES_DSN", "postgres://localhost/lb")
+	for _, flag := range []string{"-data", "-sqlite"} {
+		args := append(append([]string(nil), base...), flag, filepath.Join(dir, "x"))
+		if err := run(ctx, args, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "choose exactly one of -data, -sqlite or -postgres") {
+			t.Fatalf("run(%v) with env = %v, want mutually exclusive store error", args, err)
+		}
+	}
+}

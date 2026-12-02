@@ -86,7 +86,7 @@ func (f *File) Viewport() (screen.Viewport, bool) {
 	return v, true
 }
 
-// BindInput binds every action with bindings, axis, motion axis and gamepad axis of the input map into a, replacing a's bindings of the same names and leaving others, such as ones the game binds in code, as they are.
+// BindInput binds every action with bindings, mapping context, axis, motion axis, gamepad axis and 2D vector of the input map into a, replacing a's bindings of the same names and leaving others, such as ones the game binds in code, as they are.
 // When any action declares an Assist block, BindInput also registers each declared action's input.ActionAssist on a so undeclared actions (such as menu controls) are never latched by player assists.
 func (f *File) BindInput(a *input.Actions) {
 	if f.Input == nil {
@@ -100,16 +100,58 @@ func (f *File) BindInput(a *input.Actions) {
 		if len(act.Bindings) == 0 {
 			continue
 		}
-		inputs := make([]input.Input, len(act.Bindings))
-		for i, b := range act.Bindings {
-			inputs[i] = b.Input()
+		if actionHasBindingMeta(act.Bindings) {
+			a.BindAction(act.Name, actionBindingsFromProject(act.Bindings)...)
+		} else {
+			inputs := make([]input.Input, len(act.Bindings))
+			for i, b := range act.Bindings {
+				inputs[i] = b.Input()
+			}
+			a.Bind(act.Name, inputs...)
 		}
-		a.Bind(act.Name, inputs...)
+	}
+	for _, ctx := range f.Input.Contexts {
+		ic := input.InputContext{
+			Name:     ctx.Name,
+			Priority: ctx.Priority,
+		}
+		for _, act := range ctx.Actions {
+			if act.Assist != nil {
+				hasAssistDecls = true
+			}
+			if len(act.Bindings) == 0 {
+				continue
+			}
+			if actionHasBindingMeta(act.Bindings) {
+				if ic.ActionBindings == nil {
+					ic.ActionBindings = make(map[string][]input.ActionBinding)
+				}
+				ic.ActionBindings[act.Name] = actionBindingsFromProject(act.Bindings)
+			} else {
+				if ic.Bindings == nil {
+					ic.Bindings = make(map[string][]input.Input)
+				}
+				inputs := make([]input.Input, len(act.Bindings))
+				for i, b := range act.Bindings {
+					inputs[i] = b.Input()
+				}
+				ic.Bindings[act.Name] = inputs
+			}
+		}
+		a.PushContext(ic)
+		if ctx.Enabled != nil && !*ctx.Enabled {
+			a.SetContextEnabled(ctx.Name, false)
+		}
 	}
 	if hasAssistDecls {
-		for _, act := range f.Input.Actions {
+		hasExplicitAssist := make(map[string]bool)
+		applyAssist := func(act Action) {
+			if act.Assist == nil && hasExplicitAssist[act.Name] {
+				return
+			}
 			var spec input.ActionAssist
 			if act.Assist != nil {
+				hasExplicitAssist[act.Name] = true
 				spec = input.ActionAssist{
 					Toggle:   act.Assist.Toggle,
 					Mash:     act.Assist.Mash,
@@ -117,6 +159,14 @@ func (f *File) BindInput(a *input.Actions) {
 				}
 			}
 			a.SetActionAssist(act.Name, spec)
+		}
+		for _, act := range f.Input.Actions {
+			applyAssist(act)
+		}
+		for _, ctx := range f.Input.Contexts {
+			for _, act := range ctx.Actions {
+				applyAssist(act)
+			}
 		}
 	}
 	for _, ax := range f.Input.Axes {
@@ -138,6 +188,104 @@ func (f *File) BindInput(a *input.Actions) {
 			Sensitivity: g.Sensitivity,
 			Invert:      g.Invert,
 		})
+	}
+	for _, v := range f.Input.Vectors {
+		raw := v.Normalize != nil && !*v.Normalize
+		if v.Left == "" && v.Right == "" && v.Up == "" && v.Down == "" && v.Stick == "" && len(v.Modifiers) == 0 {
+			a.BindVector(v.Name, input.VectorBinding{X: v.X, Y: v.Y, Raw: raw})
+		} else {
+			a.BindVectorSpec(v.Name, v.Spec())
+		}
+	}
+}
+
+func actionHasBindingMeta(list []Binding) bool {
+	for _, b := range list {
+		if b.Trigger != nil || len(b.Modifiers) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func actionBindingsFromProject(list []Binding) []input.ActionBinding {
+	out := make([]input.ActionBinding, len(list))
+	for i, b := range list {
+		out[i] = b.ActionBinding()
+	}
+	return out
+}
+
+// ActionBinding returns b as an input.ActionBinding including any Trigger and Modifiers.
+func (b Binding) ActionBinding() input.ActionBinding {
+	ab := input.ActionBinding{Input: b.Input()}
+	if b.Trigger != nil {
+		t := b.Trigger.Spec()
+		ab.Trigger = &t
+	}
+	if len(b.Modifiers) > 0 {
+		ab.Modifiers = modifiersToInput(b.Modifiers)
+	}
+	return ab
+}
+
+// Spec returns t as an input.TriggerSpec.
+func (t Trigger) Spec() input.TriggerSpec {
+	return input.TriggerSpec{
+		Kind:           input.TriggerKind(t.Kind),
+		TimeMillis:     t.Time,
+		IntervalMillis: t.Interval,
+		With:           t.With,
+	}
+}
+
+// InputModifier returns m as an input.Modifier.
+func (m Modifier) InputModifier() input.Modifier {
+	return input.Modifier{
+		Kind:  input.ModifierKind(m.Kind),
+		Scale: m.Scale,
+		X:     m.X,
+		Y:     m.Y,
+	}
+}
+
+func modifiersToInput(list []Modifier) []input.Modifier {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]input.Modifier, len(list))
+	for i, m := range list {
+		out[i] = m.InputModifier()
+	}
+	return out
+}
+
+// Spec returns v as an input.VectorSpec.
+func (v Vector) Spec() input.VectorSpec {
+	var stick input.GamepadStick
+	switch v.Stick {
+	case "left":
+		stick = input.GamepadStickLeft
+	case "right":
+		stick = input.GamepadStickRight
+	}
+	return input.VectorSpec{
+		X:     v.X,
+		Y:     v.Y,
+		Left:  v.Left,
+		Right: v.Right,
+		Up:    v.Up,
+		Down:  v.Down,
+		Stick: stick,
+		StickOptions: input.GamepadAxisOptions{
+			DeadZone:    v.DeadZone,
+			Axial:       v.Axial,
+			Sensitivity: v.Sensitivity,
+		},
+		InvertX:   v.InvertX,
+		InvertY:   v.InvertY,
+		Raw:       v.Normalize != nil && !*v.Normalize,
+		Modifiers: modifiersToInput(v.Modifiers),
 	}
 }
 
@@ -187,6 +335,18 @@ func (f *File) Region(action string) (core.Bounds, bool) {
 		for _, b := range act.Bindings {
 			if b.Region != nil {
 				return b.Region.Bounds(), true
+			}
+		}
+	}
+	for _, ctx := range f.Input.Contexts {
+		for _, act := range ctx.Actions {
+			if act.Name != action {
+				continue
+			}
+			for _, b := range act.Bindings {
+				if b.Region != nil {
+					return b.Region.Bounds(), true
+				}
 			}
 		}
 	}

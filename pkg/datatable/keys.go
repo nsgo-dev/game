@@ -20,6 +20,8 @@ type tableOptions struct {
 	textKey  bool
 	isExpr   bool
 	exprVars map[string]expr.Kind
+	side     Side
+	sideSet  bool
 }
 
 func parseTableOptions(f reflect.StructField) (tableOptions, error) {
@@ -77,9 +79,30 @@ func parseTableOptions(f reflect.StructField) (tableOptions, error) {
 				return options, err
 			}
 			options.exprVars = parsed
+		case option == "server":
+			if options.sideSet {
+				if options.side == Server {
+					return options, errors.New("repeated server option")
+				}
+				return options, errors.New("server and client options cannot both be set")
+			}
+			options.side = Server
+			options.sideSet = true
+		case option == "client":
+			if options.sideSet {
+				if options.side == Client {
+					return options, errors.New("repeated client option")
+				}
+				return options, errors.New("server and client options cannot both be set")
+			}
+			options.side = Client
+			options.sideSet = true
 		default:
 			return options, fmt.Errorf("unknown table tag options %q", option)
 		}
+	}
+	if options.key && options.side != Both {
+		return options, errors.New("primary key column cannot be restricted to server or client")
 	}
 	return options, nil
 }

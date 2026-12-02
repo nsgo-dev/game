@@ -2,16 +2,18 @@
 //
 // Package sqlstore is an accounts.Store over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores. Open a store with one of those; use this package directly only to add another SQL database through a Dialect.
 //
-// The schema is three tables, created by New when missing and versioned in accounts_schema:
-//   - accounts: id, email (unique, null for none), password_hash, created_at, and the suspension: suspended_at (null for none), suspended_until (null for no end), suspension_reason, suspended_by
+// The schema is four tables, created by New when missing and versioned in accounts_schema:
+//   - accounts: id, email (unique, null for none), email_verified, password_hash, created_at, and the suspension: suspended_at (null for none), suspended_until (null for no end), suspension_reason, suspended_by
 //   - account_identities: provider and subject (the key), account_id (unique per provider), created_at
 //   - account_sessions: id, account_id, secret_hash, created_at
+//   - account_codes: id, account_id, kind, email, secret_hash, created_at, expires_at
 //
 // Times are Unix milliseconds. Uniqueness is enforced by the database's constraints, so concurrent services sharing one database cannot give one email address or identity to two accounts.
 package sqlstore
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,8 +25,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/accounts"
 )
 
-// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; New adds them to a version 1 database.
-const SchemaVersion = 2
+// SchemaVersion is the schema version New creates and accepts. Version 2 added the suspension columns of accounts; version 3 added email_verified and account_codes. New upgrades version 1 and 2 databases in place.
+const SchemaVersion = 3
 
 // Dialect is what differs between SQL databases.
 type Dialect struct {
@@ -81,10 +83,23 @@ var upgrades = [][]string{
 		`ALTER TABLE accounts ADD COLUMN suspension_reason TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE accounts ADD COLUMN suspended_by TEXT NOT NULL DEFAULT ''`,
 	},
+	{
+		`ALTER TABLE accounts ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE IF NOT EXISTS account_codes (
+			id TEXT PRIMARY KEY,
+			account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL,
+			email TEXT NOT NULL,
+			secret_hash TEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			expires_at BIGINT NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS account_codes_account ON account_codes (account_id)`,
+	},
 }
 
 // accountColumns are the columns scanAccount reads, in its order.
-const accountColumns = `id, email, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by`
+const accountColumns = `id, email, email_verified, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by`
 
 // New returns a store on db, creating the schema when it is missing. It refuses a database whose schema is newer than SchemaVersion.
 func New(ctx context.Context, db *sql.DB, d Dialect) (*Store, error) {
@@ -217,6 +232,13 @@ func millis(t time.Time) int64 { return t.UnixMilli() }
 
 func fromMillis(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
 
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // CreateAccount implements accounts.Store.
 func (s *Store) CreateAccount(ctx context.Context, a accounts.Account, passwordHash string, identities ...accounts.Identity) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -225,8 +247,8 @@ func (s *Store) CreateAccount(ctx context.Context, a accounts.Account, passwordH
 	}
 	defer func() { _ = tx.Rollback() }()
 	since, until, reason, by := suspensionColumns(a.Suspension)
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts (id, email, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-		a.ID, nullable(a.Email), passwordHash, millis(a.Created), since, until, reason, by); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO accounts (id, email, email_verified, password_hash, created_at, suspended_at, suspended_until, suspension_reason, suspended_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		a.ID, nullable(a.Email), boolInt(a.EmailVerified), passwordHash, millis(a.Created), since, until, reason, by); err != nil {
 		if s.d.IsUnique(err) {
 			return accounts.ErrTaken
 		}
@@ -262,13 +284,15 @@ type scanner interface{ Scan(dest ...any) error }
 func scanAccountRow(row scanner) (accounts.Account, string, error) {
 	var a accounts.Account
 	var email, reason, by sql.NullString
+	var emailVerified int
 	var hash string
 	var created int64
 	var since, until sql.NullInt64
-	if err := row.Scan(&a.ID, &email, &hash, &created, &since, &until, &reason, &by); err != nil {
+	if err := row.Scan(&a.ID, &email, &emailVerified, &hash, &created, &since, &until, &reason, &by); err != nil {
 		return accounts.Account{}, "", err
 	}
 	a.Email = email.String
+	a.EmailVerified = emailVerified != 0
 	a.Created = fromMillis(created)
 	if since.Valid {
 		a.Suspension = &accounts.Suspension{Since: fromMillis(since.Int64), Reason: reason.String, Actor: by.String}
@@ -663,4 +687,173 @@ func (s *Store) DeleteSessions(ctx context.Context, id string) (int, error) {
 		return 0, s.wrap("delete sessions", err)
 	}
 	return int(n), s.wrap("delete sessions", tx.Commit())
+}
+
+// CreateCode implements accounts.Store.
+func (s *Store) CreateCode(ctx context.Context, c accounts.Code) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return s.wrap("create code", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	a, _, err := s.lockAccount(ctx, tx, "create code", c.AccountID)
+	if err != nil {
+		return err
+	}
+	if a.Email == "" || a.Email != c.Email {
+		return accounts.ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_codes WHERE account_id = ? AND expires_at <= ?`), c.AccountID, millis(c.Created)); err != nil {
+		return s.wrap("create code", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO account_codes (id, account_id, kind, email, secret_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`),
+		c.ID, c.AccountID, c.Kind, c.Email, c.SecretHash, millis(c.Created), millis(c.Expires)); err != nil {
+		if s.d.IsUnique(err) {
+			return accounts.ErrTaken
+		}
+		return s.wrap("create code", err)
+	}
+	return s.wrap("create code", tx.Commit())
+}
+
+// Code implements accounts.Store.
+func (s *Store) Code(ctx context.Context, id string) (accounts.Code, error) {
+	var c accounts.Code
+	var created, expires int64
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT id, account_id, kind, email, secret_hash, created_at, expires_at FROM account_codes WHERE id = ?`), id).
+		Scan(&c.ID, &c.AccountID, &c.Kind, &c.Email, &c.SecretHash, &created, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return accounts.Code{}, accounts.ErrNotFound
+	}
+	if err != nil {
+		return accounts.Code{}, s.wrap("code", err)
+	}
+	c.Created = fromMillis(created)
+	c.Expires = fromMillis(expires)
+	return c, nil
+}
+
+// DeleteCode implements accounts.Store.
+func (s *Store) DeleteCode(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, s.q(`DELETE FROM account_codes WHERE id = ?`), id)
+	if err != nil {
+		return s.wrap("delete code", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return s.wrap("delete code", err)
+	}
+	if n == 0 {
+		return accounts.ErrNotFound
+	}
+	return nil
+}
+
+// VerifyEmailCode implements accounts.Store. It locks the account's row before re-checking and consuming the code, so concurrent verifications with the same code run one at a time and only the first succeeds.
+func (s *Store) VerifyEmailCode(ctx context.Context, id, secretHash string, at time.Time) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", s.wrap("verify email code", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var accountID string
+	err = tx.QueryRowContext(ctx, s.q(`SELECT account_id FROM account_codes WHERE id = ? AND kind = ?`), id, accounts.CodeVerifyEmail).Scan(&accountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", accounts.ErrInvalidCode
+	}
+	if err != nil {
+		return "", s.wrap("verify email code", err)
+	}
+	a, _, err := s.lockAccount(ctx, tx, "verify email code", accountID)
+	if errors.Is(err, accounts.ErrNotFound) {
+		return "", accounts.ErrInvalidCode
+	}
+	if err != nil {
+		return "", err
+	}
+	var email, storedHash string
+	var expires int64
+	err = tx.QueryRowContext(ctx, s.q(`SELECT email, secret_hash, expires_at FROM account_codes WHERE id = ? AND kind = ? AND account_id = ?`),
+		id, accounts.CodeVerifyEmail, accountID).Scan(&email, &storedHash, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", accounts.ErrInvalidCode
+	}
+	if err != nil {
+		return "", s.wrap("verify email code", err)
+	}
+	if subtle.ConstantTimeCompare([]byte(secretHash), []byte(storedHash)) != 1 {
+		return "", accounts.ErrInvalidCode
+	}
+	if !at.Before(fromMillis(expires)) || a.Email == "" || a.Email != email {
+		return "", accounts.ErrInvalidCode
+	}
+	if a.Suspension.ActiveAt(at) {
+		return a.ID, accounts.ErrSuspended
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE accounts SET email_verified = 1 WHERE id = ?`), a.ID); err != nil {
+		return "", s.wrap("verify email code", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_codes WHERE account_id = ? AND kind = ?`), a.ID, accounts.CodeVerifyEmail); err != nil {
+		return "", s.wrap("verify email code", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", s.wrap("verify email code", err)
+	}
+	return a.ID, nil
+}
+
+// ResetPasswordCode implements accounts.Store. It locks the account's row before re-checking the code, replacing the password hash and deleting every session, so a CreateSession or concurrent ResetPasswordCode of the account waits for it or runs before it.
+func (s *Store) ResetPasswordCode(ctx context.Context, id, secretHash, passwordHash string, at time.Time) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var accountID string
+	err = tx.QueryRowContext(ctx, s.q(`SELECT account_id FROM account_codes WHERE id = ? AND kind = ?`), id, accounts.CodePasswordReset).Scan(&accountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", accounts.ErrInvalidCode
+	}
+	if err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	a, _, err := s.lockAccount(ctx, tx, "reset password code", accountID)
+	if errors.Is(err, accounts.ErrNotFound) {
+		return "", accounts.ErrInvalidCode
+	}
+	if err != nil {
+		return "", err
+	}
+	var email, storedHash string
+	var expires int64
+	err = tx.QueryRowContext(ctx, s.q(`SELECT email, secret_hash, expires_at FROM account_codes WHERE id = ? AND kind = ? AND account_id = ?`),
+		id, accounts.CodePasswordReset, accountID).Scan(&email, &storedHash, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", accounts.ErrInvalidCode
+	}
+	if err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	if subtle.ConstantTimeCompare([]byte(secretHash), []byte(storedHash)) != 1 {
+		return "", accounts.ErrInvalidCode
+	}
+	if !at.Before(fromMillis(expires)) || a.Email == "" || a.Email != email {
+		return "", accounts.ErrInvalidCode
+	}
+	if a.Suspension.ActiveAt(at) {
+		return a.ID, accounts.ErrSuspended
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE accounts SET password_hash = ? WHERE id = ?`), passwordHash, a.ID); err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_sessions WHERE account_id = ?`), a.ID); err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM account_codes WHERE account_id = ? AND kind = ?`), a.ID, accounts.CodePasswordReset); err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", s.wrap("reset password code", err)
+	}
+	return a.ID, nil
 }
