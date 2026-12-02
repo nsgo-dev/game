@@ -313,6 +313,110 @@ func TestLookupReturnsNormalizedCopies(t *testing.T) {
 	}
 }
 
+func TestFieldEditorHintValidation(t *testing.T) {
+	reg := sceneformat.NewComponentRegistry()
+	err := reg.Register(sceneformat.ComponentType{
+		Name: "card",
+		Fields: []sceneformat.Field{
+			{Name: "plain", Kind: sceneformat.FieldString},
+			{Name: "bio", Kind: sceneformat.FieldString, Editor: "multiline"},
+			{Name: "tint", Kind: sceneformat.FieldString, Editor: "color"},
+			{Name: "heading", Kind: sceneformat.FieldFloat, Editor: "angle"},
+			{Name: "rad", Kind: sceneformat.FieldFloat, Editor: "angle:rad"},
+			{Name: "icon", Kind: sceneformat.FieldString, Editor: "asset:.png,.atlas.yaml"},
+			{Name: "target", Kind: sceneformat.FieldString, Editor: "object"},
+			{Name: "hp", Kind: sceneformat.FieldInt, Editor: "health.bar"},
+		},
+		Handlers: []sceneformat.Handler{{
+			Name: "set_tint",
+			Params: []sceneformat.Field{
+				{Name: "color", Kind: sceneformat.FieldString, Editor: "color"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Register valid editor hints: %v", err)
+	}
+
+	// Lookup and Merge preserve Editor hints intact.
+	ct, ok := reg.Lookup("card")
+	if !ok {
+		t.Fatal("Lookup(card) failed")
+	}
+	if f, _ := ct.Field("icon"); f.Editor != "asset:.png,.atlas.yaml" {
+		t.Fatalf("icon.Editor = %q, want asset:.png,.atlas.yaml", f.Editor)
+	}
+	if h, _ := ct.Handler("set_tint"); len(h.Params) != 1 || h.Params[0].Editor != "color" {
+		t.Fatalf("handler param Editor = %+v, want color", h.Params)
+	}
+	merged := sceneformat.NewComponentRegistry()
+	if err := merged.Merge(reg); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if mct, ok := merged.Lookup("card"); !ok {
+		t.Fatal("merged Lookup(card) failed")
+	} else if f, _ := mct.Field("hp"); f.Editor != "health.bar" {
+		t.Fatalf("merged hp.Editor = %q, want health.bar", f.Editor)
+	}
+
+	// Editor is presentation-only: values on disk and validation are unaffected.
+	src := `version: 1
+layers:
+  - name: main
+    objects:
+      - id: c1
+        components:
+          card:
+            bio: "line 1\nline 2"
+            tint: "not-a-color-still-valid-string"
+            heading: 45
+            icon: art/card.png
+            target: hero
+            hp: 7
+`
+	doc, err := sceneformat.ParseWith([]byte(src), sceneformat.ParseOptions{File: "card.scene.yaml", Components: reg})
+	if err != nil {
+		t.Fatalf("ParseWith presentation-only editor hint: %v", err)
+	}
+	resolved, err := reg.Resolve("card", doc.Layers[0].Objects[0].Components["card"].(map[string]any))
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if resolved["tint"] != "not-a-color-still-valid-string" || resolved["hp"] != 7 {
+		t.Fatalf("Resolve altered values: %#v", resolved)
+	}
+
+	// Invalid hints (spaces, control characters, empty drawer name before ':') are refused on fields and handler params.
+	badHints := []string{
+		"color picker",
+		"asset: .png",
+		"multi\tline",
+		"multi\nline",
+		"bad\x00hint",
+		"bad\x7fhint",
+		":.png",
+		":",
+	}
+	for _, hint := range badHints {
+		r := sceneformat.NewComponentRegistry()
+		if err := r.Register(sceneformat.ComponentType{
+			Name:   "bad",
+			Fields: []sceneformat.Field{{Name: "f", Kind: sceneformat.FieldString, Editor: hint}},
+		}); err == nil {
+			t.Errorf("Register accepted invalid field Editor hint %q", hint)
+		}
+		if err := r.Register(sceneformat.ComponentType{
+			Name: "bad_handler",
+			Handlers: []sceneformat.Handler{{
+				Name:   "run",
+				Params: []sceneformat.Field{{Name: "p", Kind: sceneformat.FieldString, Editor: hint}},
+			}},
+		}); err == nil {
+			t.Errorf("Register accepted invalid handler param Editor hint %q", hint)
+		}
+	}
+}
+
 func FuzzParseWithComponents(f *testing.F) {
 	f.Add([]byte(componentScene))
 	f.Add([]byte(strings.Replace(componentScene, "speed", "sped", 1)))

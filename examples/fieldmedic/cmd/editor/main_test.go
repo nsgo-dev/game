@@ -31,7 +31,7 @@ func TestNewOpensTheWardWithTheHealthPlugin(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		return editor.EditorView(cx, ed)
 	}, nsgotest.Size(1400, 900))
-	for _, id := range []string{"id:plugin-panel-health-ward", "id:inspector-plugin-health-health", "id:tool-health-admit"} {
+	for _, id := range []string{"id:plugin-panel-health-ward", "id:health-hp", "id:health-bar", "id:inspector-comp-health-max", "id:tool-health-admit"} {
 		if !app.Exists(id) {
 			t.Errorf("the editor shows no %s", id)
 		}

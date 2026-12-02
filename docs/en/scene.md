@@ -341,6 +341,8 @@ components:
 
 A `sceneformat.ComponentType` can declare an optional `Spawn func(w *entities.World, e entities.Entity, fields map[string]any) error` factory that turns a YAML component into typed ECS state in `game/entities` ([Entities](entities.md#spawning-from-yaml-scenes)). Pass the registry to `sceneformat.SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{Components: reg})` (or to `sceneformat.SpawnConnected`, which forwards its registry automatically). Every component is validated and resolved with its registered defaults before the first entity is spawned; entities spawn in depth-first document order and each object's components run in sorted component-name order. If any `Spawn` returns an error, all entities created so far are destroyed and the error names the layer, object ID and component. `SpawnEntities(doc, world)` remains equivalent to `SpawnEntitiesWith(doc, world, sceneformat.SpawnOptions{})`.
 
+Each registered `sceneformat.Field` (and handler parameter) may also carry a presentation-only `Editor` hint (`"name"` or `"name:arg"`, such as `"multiline"`, `"color"`, `"angle"`, `"asset:.png,.atlas.yaml"`, `"object"`, or a plugin drawer like `"health.bar"`). `ComponentRegistry.Register` refuses spaces, control characters, and an empty drawer name before `:`, while leaving the YAML value on disk, runtime validation, `Spawn`, and generated schemas unchanged ([Editor](editor.md#component-types)).
+
 ## Runtime scene instancing
 
 `BuiltScene.Instantiate(doc, resolver, opts)` instances a saved YAML scene file into a running `BuiltScene` at run time under `opts.Layer` (and optionally parented under `opts.Parent`) at local position `(opts.X, opts.Y)`, and `BuiltScene.Free(id)` removes an object and all of its descendants again:
