@@ -171,14 +171,15 @@ type fakeNATPMPServer struct {
 	conn *net.UDPConn
 	port uint16
 
-	mu           sync.Mutex
-	calls        []natpmpCall
-	extResult    uint16
-	mapResult    uint16
-	externalIP   netip.Addr
-	assignedPort uint16
-	grantedSecs  uint32
-	respondPCPv0 bool // if true, reply to PCP v2 packets with NAT-PMP v0 UNSUPP_VERSION
+	mu                  sync.Mutex
+	calls               []natpmpCall
+	extResult           uint16
+	mapResult           uint16
+	externalIP          netip.Addr
+	assignedPort        uint16
+	grantedSecs         uint32
+	respondPCPv0        bool // if true, reply to PCP v2 packets with NAT-PMP v0 UNSUPP_VERSION
+	shortErrorResponses bool // if true, emit RFC 6886 §3.5 8-byte error packets
 }
 
 func startFakeNATPMPServer(t *testing.T, extIP netip.Addr, configure func(*fakeNATPMPServer)) *fakeNATPMPServer {
@@ -210,12 +211,23 @@ func startFakeNATPMPServer(t *testing.T, extIP netip.Addr, configure func(*fakeN
 			}
 			s.mu.Lock()
 			if buf[0] == pcpVersion && s.respondPCPv0 {
+				shortErr := s.shortErrorResponses
 				s.mu.Unlock()
-				resp := make([]byte, pcpHeaderLen)
-				resp[0] = 0
-				resp[1] = pcpResponseFlag | (buf[1] & 0x7f)
-				resp[3] = pcpResultUnsuppVersion
-				_, _ = conn.WriteToUDP(resp, raddr)
+				if shortErr {
+					// RFC 6886 §3.5 8-byte NAT-PMP version-0 UNSUPP_VERSION response.
+					resp := make([]byte, natpmpMinRespLen)
+					resp[0] = 0
+					resp[1] = natpmpResponseFlag
+					binary.BigEndian.PutUint16(resp[2:4], natpmpResultUnsuppVersion)
+					binary.BigEndian.PutUint32(resp[4:8], 100)
+					_, _ = conn.WriteToUDP(resp, raddr)
+				} else {
+					resp := make([]byte, pcpHeaderLen)
+					resp[0] = 0
+					resp[1] = pcpResponseFlag | (buf[1] & 0x7f)
+					resp[3] = pcpResultUnsuppVersion
+					_, _ = conn.WriteToUDP(resp, raddr)
+				}
 				continue
 			}
 			if buf[0] != natpmpVersion {
@@ -228,8 +240,18 @@ func startFakeNATPMPServer(t *testing.T, extIP netip.Addr, configure func(*fakeN
 				s.calls = append(s.calls, natpmpCall{opcode: opcode})
 				res := s.extResult
 				ip4 := s.externalIP.As4()
+				shortErr := s.shortErrorResponses
 				s.mu.Unlock()
 
+				if res != natpmpResultSuccess && shortErr {
+					resp := make([]byte, natpmpMinRespLen)
+					resp[0] = natpmpVersion
+					resp[1] = natpmpResponseFlag | natpmpOpcodeExternal
+					binary.BigEndian.PutUint16(resp[2:4], res)
+					binary.BigEndian.PutUint32(resp[4:8], 100)
+					_, _ = conn.WriteToUDP(resp, raddr)
+					continue
+				}
 				resp := make([]byte, natpmpExternalRespLen)
 				resp[0] = natpmpVersion
 				resp[1] = natpmpResponseFlag | natpmpOpcodeExternal
@@ -264,7 +286,18 @@ func startFakeNATPMPServer(t *testing.T, extIP netip.Addr, configure func(*fakeN
 					granted = 0
 					extPort = 0
 				}
+				shortErr := s.shortErrorResponses
 				s.mu.Unlock()
+
+				if res != natpmpResultSuccess && shortErr {
+					resp := make([]byte, natpmpMinRespLen)
+					resp[0] = natpmpVersion
+					resp[1] = natpmpResponseFlag | opcode
+					binary.BigEndian.PutUint16(resp[2:4], res)
+					binary.BigEndian.PutUint32(resp[4:8], 100)
+					_, _ = conn.WriteToUDP(resp, raddr)
+					continue
+				}
 
 				resp := make([]byte, natpmpMapRespLen)
 				resp[0] = natpmpVersion
@@ -308,6 +341,7 @@ type fakeIGDServer struct {
 	soapErrCode         int
 	soapErrDesc         string
 	onlyPermanentLeases bool
+	addAnyReturnsZero   bool
 	actions             []string
 	leases              []uint32
 	deletedPorts        []uint16
@@ -384,6 +418,7 @@ func (f *fakeIGDServer) handle(w http.ResponseWriter, r *http.Request) {
 		errCode := f.soapErrCode
 		errDesc := f.soapErrDesc
 		onlyPerm := f.onlyPermanentLeases
+		addAnyZero := f.addAnyReturnsZero
 		svc := f.serviceType
 		f.mu.Unlock()
 
@@ -432,7 +467,9 @@ func (f *fakeIGDServer) handle(w http.ResponseWriter, r *http.Request) {
 				writeFault(upnpErrOnlyPermanentLeases, "OnlyPermanentLeasesSupported")
 				return
 			}
-			if resPort == 0 {
+			if addAnyZero {
+				resPort = 0
+			} else if resPort == 0 {
 				resPort = uint16(extractXMLUint32(body, "NewExternalPort"))
 			}
 			w.Header().Set("Content-Type", "text/xml; charset=utf-8")
@@ -1086,10 +1123,11 @@ func TestCloseAllRemovesActiveMappings(t *testing.T) {
 }
 
 func TestParseProcNetRoute(t *testing.T) {
-	// Little-endian host order: 192.168.1.1 = 0x0101A8C0, 10.0.0.1 = 0x0100000A.
+	// Little-endian host order: 192.168.1.1 = 0x0101A8C0, 10.0.0.1 = 0x0100000A, reject 10.0.0.2 = 0x0200000A.
 	table := strings.Join([]string{
 		"Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT",
 		"eth0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0",
+		"eth1\t00000000\t0200000A\t0203\t0\t0\t5\t00000000\t0\t0\t0",
 		"wlan0\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0",
 		"lo\t00000000\t0100007F\t0003\t0\t0\t1\t00000000\t0\t0\t0",
 		"eth0\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0",
@@ -1116,6 +1154,271 @@ func TestParseProcNetRoute(t *testing.T) {
 
 	if _, err := parseProcNetRoute(bytes.NewBufferString("Iface\tDestination\n"), binary.LittleEndian); !errors.Is(err, ErrNoGateway) {
 		t.Fatalf("empty route table err = %v, want ErrNoGateway", err)
+	}
+}
+
+func TestFallbackOrderPCPToNATPMPShortV0Error(t *testing.T) {
+	// RFC 6886 §3.5: real NAT-PMP gateways reply to PCP v2 with an 8-byte v0 UNSUPP_VERSION packet.
+	natpmp := startFakeNATPMPServer(t, netip.MustParseAddr("203.0.113.22"), func(s *fakeNATPMPServer) {
+		s.respondPCPv0 = true
+		s.shortErrorResponses = true
+		s.assignedPort = 32345
+	})
+
+	p := newNativeProvider(nativeConfig{
+		discoverGateway: loopbackGateway,
+		localAddr:       loopbackLocal,
+		pcpPort:         natpmp.port,
+		natpmpPort:      natpmp.port,
+		disableUPnP:     true,
+		defaultTimeout:  2 * time.Second,
+	})
+	start := time.Now()
+	m, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer m.Close()
+
+	if got, want := m.External(), netip.MustParseAddrPort("203.0.113.22:32345"); got != want {
+		t.Fatalf("External() = %v, want %v", got, want)
+	}
+	// Must fail fast instead of waiting out the PCP step timeout.
+	if elapsed > 400*time.Millisecond {
+		t.Fatalf("fallback from 8-byte v0 response took %v, want fast fallback", elapsed)
+	}
+}
+
+func TestNATPMPShortErrorResponses(t *testing.T) {
+	t.Run("external_refused_8bytes", func(t *testing.T) {
+		srv := startFakeNATPMPServer(t, netip.MustParseAddr("203.0.113.10"), func(s *fakeNATPMPServer) {
+			s.extResult = natpmpResultNotAuthorized
+			s.shortErrorResponses = true
+		})
+		p := newNativeProvider(nativeConfig{
+			discoverGateway: loopbackGateway,
+			localAddr:       loopbackLocal,
+			natpmpPort:      srv.port,
+			disablePCP:      true,
+			disableUPnP:     true,
+		})
+		start := time.Now()
+		_, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
+		if !errors.Is(err, ErrRefused) {
+			t.Fatalf("Open err = %v, want ErrRefused", err)
+		}
+		if time.Since(start) > 400*time.Millisecond {
+			t.Fatalf("short error response timed out instead of failing fast")
+		}
+	})
+
+	t.Run("map_refused_8bytes", func(t *testing.T) {
+		srv := startFakeNATPMPServer(t, netip.MustParseAddr("203.0.113.10"), func(s *fakeNATPMPServer) {
+			s.mapResult = natpmpResultOutOfResources
+			s.shortErrorResponses = true
+		})
+		p := newNativeProvider(nativeConfig{
+			discoverGateway: loopbackGateway,
+			localAddr:       loopbackLocal,
+			natpmpPort:      srv.port,
+			disablePCP:      true,
+			disableUPnP:     true,
+		})
+		start := time.Now()
+		_, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
+		if !errors.Is(err, ErrRefused) {
+			t.Fatalf("Open err = %v, want ErrRefused", err)
+		}
+		if time.Since(start) > 400*time.Millisecond {
+			t.Fatalf("short map error response timed out instead of failing fast")
+		}
+	})
+}
+
+func TestPCPAndNATPMPRejectZeroLifetimeOrZeroPort(t *testing.T) {
+	t.Run("pcp_zero_lifetime_on_open", func(t *testing.T) {
+		srv := startFakePCPServer(t, netip.MustParseAddr("203.0.113.7"), func(s *fakePCPServer) {
+			s.assignedPort = 47777
+			s.grantedSecs = 0
+		})
+		p := newNativeProvider(nativeConfig{
+			discoverGateway: loopbackGateway,
+			localAddr:       loopbackLocal,
+			pcpPort:         srv.port,
+			disableNATPMP:   true,
+			disableUPnP:     true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrRefused) {
+			t.Fatalf("Open err = %v, want ErrRefused", err)
+		}
+	})
+
+	t.Run("pcp_zero_port_on_renew", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := startFakePCPServer(t, netip.MustParseAddr("203.0.113.7"), func(s *fakePCPServer) {
+			s.onCall = func(call pcpCall) (byte, netip.Addr, uint16, uint32) {
+				if call.lifetime == 0 {
+					return pcpResultSuccess, netip.MustParseAddr("203.0.113.7"), 0, 0
+				}
+				if calls.Add(1) == 1 {
+					return pcpResultSuccess, netip.MustParseAddr("203.0.113.7"), 47777, 3600
+				}
+				return pcpResultSuccess, netip.MustParseAddr("203.0.113.7"), 0, 3600
+			}
+		})
+		p := newNativeProvider(nativeConfig{
+			discoverGateway: loopbackGateway,
+			localAddr:       loopbackLocal,
+			pcpPort:         srv.port,
+			disableNATPMP:   true,
+			disableUPnP:     true,
+		})
+		m, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer m.Close()
+		if err := m.Renew(context.Background()); !errors.Is(err, ErrRefused) {
+			t.Fatalf("Renew err = %v, want ErrRefused", err)
+		}
+		if got, want := m.External(), netip.MustParseAddrPort("203.0.113.7:47777"); got != want {
+			t.Fatalf("External() mutated on failed renew: got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("natpmp_zero_lifetime_on_open", func(t *testing.T) {
+		srv := startFakeNATPMPServer(t, netip.MustParseAddr("203.0.113.10"), func(s *fakeNATPMPServer) {
+			s.assignedPort = 37777
+			s.grantedSecs = 0
+		})
+		p := newNativeProvider(nativeConfig{
+			discoverGateway: loopbackGateway,
+			localAddr:       loopbackLocal,
+			natpmpPort:      srv.port,
+			disablePCP:      true,
+			disableUPnP:     true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrRefused) {
+			t.Fatalf("Open err = %v, want ErrRefused", err)
+		}
+	})
+}
+
+func TestUPnPAddAnyPortMappingZeroPortFallsBackToAddPortMapping(t *testing.T) {
+	igd := startFakeIGDServer(t, "urn:schemas-upnp-org:service:WANIPConnection:2", "203.0.113.55", func(f *fakeIGDServer) {
+		f.addAnyReturnsZero = true
+	})
+	p := newNativeProvider(nativeConfig{
+		localAddr:     loopbackLocal,
+		igdURLs:       []*url.URL{igd.url},
+		disablePCP:    true,
+		disableNATPMP: true,
+	})
+	m, err := p.Open(context.Background(), Request{
+		Protocol:     UDP,
+		InternalPort: 7777,
+		Lifetime:     time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer m.Close()
+
+	if got, want := m.External(), netip.MustParseAddrPort("203.0.113.55:7777"); got != want {
+		t.Fatalf("External() = %v, want %v", got, want)
+	}
+	actions := igd.snapshotActions()
+	if !containsString(actions, "AddAnyPortMapping") || !containsString(actions, "AddPortMapping") {
+		t.Fatalf("expected AddAnyPortMapping fallback to AddPortMapping, got %v", actions)
+	}
+}
+
+func TestUDPExchangeImmediateCancel(t *testing.T) {
+	blackhole, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blackhole.Close()
+	bhPort := uint16(blackhole.LocalAddr().(*net.UDPAddr).Port)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	err = udpExchange(ctx, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), bhPort), []byte{0, 0}, func([]byte) (bool, error) {
+		return false, nil
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("udpExchange err = %v, want context.Canceled", err)
+	}
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("udpExchange took %v to cancel, want immediate unblock", elapsed)
+	}
+}
+
+func TestStepTimeoutBudgetReservesTimeForUPnP(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+	defer cancel()
+
+	cfg := nativeConfig{}
+	pcpCtx, pcpCancel := stepTimeout(ctx, remainingSteps(cfg, true, true), maxStepUDPTimeout)
+	defer pcpCancel()
+	pcpDL, _ := pcpCtx.Deadline()
+	pcpBudget := time.Until(pcpDL)
+
+	natCtx, natCancel := stepTimeout(ctx, remainingSteps(cfg, false, true), maxStepUDPTimeout)
+	defer natCancel()
+	natDL, _ := natCtx.Deadline()
+	natBudget := time.Until(natDL)
+
+	// PCP + NAT-PMP together must leave > 2.5s for UPnP IGD (2s SSDP + HTTP/SOAP).
+	if remainingForUPnP := DefaultTimeout - pcpBudget - natBudget; remainingForUPnP < 3*time.Second {
+		t.Fatalf("UPnP budget = %v (pcp=%v, natpmp=%v), want >= 3s", remainingForUPnP, pcpBudget, natBudget)
+	}
+}
+
+func TestParseWindowsIPForwardTable(t *testing.T) {
+	buildRow := func(dest, mask [4]byte, nextHop [4]byte, routeType, metric uint32) []byte {
+		row := make([]byte, mibIPForwardRowSize)
+		copy(row[0:4], dest[:])
+		copy(row[4:8], mask[:])
+		copy(row[12:16], nextHop[:])
+		binary.LittleEndian.PutUint32(row[20:24], routeType)
+		binary.LittleEndian.PutUint32(row[36:40], metric)
+		return row
+	}
+
+	var buf bytes.Buffer
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(5))
+	// Non-default route (ignored).
+	buf.Write(buildRow([4]byte{192, 168, 1, 0}, [4]byte{255, 255, 255, 0}, [4]byte{192, 168, 1, 1}, 4, 1))
+	// Invalid default route with lowest metric (must be skipped).
+	buf.Write(buildRow([4]byte{}, [4]byte{}, [4]byte{10, 0, 0, 254}, windowsRouteTypeInvalid, 1))
+	// Loopback default route (must be skipped).
+	buf.Write(buildRow([4]byte{}, [4]byte{}, [4]byte{127, 0, 0, 1}, 4, 2))
+	// Valid default route with higher metric.
+	buf.Write(buildRow([4]byte{}, [4]byte{}, [4]byte{192, 168, 1, 1}, 4, 50))
+	// Valid default route with lower metric (must win).
+	buf.Write(buildRow([4]byte{}, [4]byte{}, [4]byte{10, 0, 0, 1}, 4, 20))
+
+	gw, err := parseWindowsIPForwardTable(buf.Bytes())
+	if err != nil {
+		t.Fatalf("parseWindowsIPForwardTable: %v", err)
+	}
+	if want := netip.MustParseAddr("10.0.0.1"); gw != want {
+		t.Fatalf("gateway = %v, want %v", gw, want)
+	}
+
+	// Malformed header claiming more entries than bytes available must not panic.
+	var hugeCount [4]byte
+	binary.LittleEndian.PutUint32(hugeCount[:], 0xffffffff)
+	if _, err := parseWindowsIPForwardTable(hugeCount[:]); !errors.Is(err, ErrNoGateway) {
+		t.Fatalf("oversized count err = %v, want ErrNoGateway", err)
 	}
 }
 

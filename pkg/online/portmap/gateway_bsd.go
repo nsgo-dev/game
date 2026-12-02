@@ -30,6 +30,9 @@ func discoverDefaultGateway(ctx context.Context) (netip.Addr, error) {
 		if rm.Flags&(syscall.RTF_UP|syscall.RTF_GATEWAY) != (syscall.RTF_UP | syscall.RTF_GATEWAY) {
 			continue
 		}
+		if rm.Flags&(syscall.RTF_HOST|syscall.RTF_REJECT|syscall.RTF_BLACKHOLE) != 0 {
+			continue
+		}
 		if len(rm.Addrs) < 2 {
 			continue
 		}

@@ -15,7 +15,10 @@ const (
 	defaultPCPPort      = 5351
 	defaultNATPMPPort   = 5351
 	defaultCloseTimeout = 2 * time.Second
-	maxStepUDPTimeout   = 1500 * time.Millisecond
+	// maxStepUDPTimeout bounds each single-hop LAN UDP protocol probe (PCP and NAT-PMP)
+	// so both together consume at most 1.5s of DefaultTimeout (5s), leaving 3.5s for
+	// UPnP IGD (whose SSDP search window alone takes up to 2s before HTTP/SOAP calls).
+	maxStepUDPTimeout = 750 * time.Millisecond
 )
 
 func defaultTargetProvider() Provider {
@@ -152,12 +155,14 @@ func (p *nativeProvider) Open(ctx context.Context, req Request) (Mapping, error)
 }
 
 func remainingSteps(cfg nativeConfig, includeNATPMP, includeUPnP bool) int {
+	// Weight UPnP higher (4 units vs 1 unit per single-hop UDP probe) because
+	// goupnp's SSDP search waits up to 2s before HTTP description fetch and SOAP RPCs.
 	n := 1
 	if includeNATPMP && !cfg.disableNATPMP {
 		n++
 	}
 	if includeUPnP && !cfg.disableUPnP {
-		n++
+		n += 4
 	}
 	return n
 }

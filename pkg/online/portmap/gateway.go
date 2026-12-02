@@ -48,6 +48,7 @@ func parseProcNetRoute(r io.Reader, byteOrder binary.ByteOrder) (netip.Addr, err
 	const (
 		rtfUp      = 0x0001
 		rtfGateway = 0x0002
+		rtfReject  = 0x0200
 	)
 	sc := bufio.NewScanner(r)
 	// Skip header line.
@@ -73,7 +74,7 @@ func parseProcNetRoute(r io.Reader, byteOrder binary.ByteOrder) (netip.Addr, err
 			continue
 		}
 		flags, err := strconv.ParseUint(fields[3], 16, 32)
-		if err != nil || flags&(rtfUp|rtfGateway) != (rtfUp|rtfGateway) {
+		if err != nil || flags&(rtfUp|rtfGateway) != (rtfUp|rtfGateway) || flags&rtfReject != 0 {
 			continue
 		}
 		metric, err := strconv.ParseUint(fields[6], 10, 64)
@@ -114,4 +115,56 @@ func parseHexIPv4(s string, byteOrder binary.ByteOrder) (netip.Addr, bool) {
 	var ip [4]byte
 	byteOrder.PutUint32(ip[:], v)
 	return netip.AddrFrom4(ip), true
+}
+
+const (
+	mibIPForwardRowSize     = 56 // sizeof(MIB_IPFORWARDROW): 14 x uint32
+	windowsRouteTypeInvalid = 2  // MIB_IPROUTE_TYPE_INVALID
+)
+
+// parseWindowsIPForwardTable extracts the lowest-metric default IPv4 gateway from
+// a raw MIB_IPFORWARDTABLE returned by Windows iphlpapi.dll GetIpForwardTable.
+func parseWindowsIPForwardTable(buf []byte) (netip.Addr, error) {
+	if len(buf) < 4 {
+		return netip.Addr{}, ErrNoGateway
+	}
+	numEntries := uint64(binary.LittleEndian.Uint32(buf[0:4]))
+	maxEntries := uint64((len(buf) - 4) / mibIPForwardRowSize)
+	if numEntries > maxEntries {
+		numEntries = maxEntries
+	}
+	var (
+		bestAddr   netip.Addr
+		bestMetric = uint32(math.MaxUint32)
+		found      bool
+	)
+	for i := range int(numEntries) {
+		off := 4 + i*mibIPForwardRowSize
+		row := buf[off : off+mibIPForwardRowSize]
+		dest := binary.LittleEndian.Uint32(row[0:4])
+		mask := binary.LittleEndian.Uint32(row[4:8])
+		if dest != 0 || mask != 0 {
+			continue
+		}
+		// dwForwardType is at offset 20.
+		if binary.LittleEndian.Uint32(row[20:24]) == windowsRouteTypeInvalid {
+			continue
+		}
+		// dwForwardNextHop is at offset 12 (4 bytes in network byte order).
+		gw := netip.AddrFrom4([4]byte{row[12], row[13], row[14], row[15]})
+		if gw.IsUnspecified() || gw.IsLoopback() {
+			continue
+		}
+		// dwForwardMetric1 is at offset 36.
+		metric := binary.LittleEndian.Uint32(row[36:40])
+		if !found || metric < bestMetric {
+			bestAddr = gw
+			bestMetric = metric
+			found = true
+		}
+	}
+	if !found {
+		return netip.Addr{}, ErrNoGateway
+	}
+	return bestAddr, nil
 }

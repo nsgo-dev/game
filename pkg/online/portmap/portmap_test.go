@@ -108,6 +108,8 @@ func TestIsPublicExternalAddr(t *testing.T) {
 		{"fc00::1", false},
 		{"fd12:3456::1", false},
 		{"fe80::1", false},
+		{"fe80::1%eth0", false},
+		{"2001:db8::1%eth0", false},
 		{"ff02::1", false},
 	}
 	for _, tc := range tests {

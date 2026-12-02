@@ -75,6 +75,9 @@ func (p *nativeProvider) openPCP(ctx context.Context, gateway netip.Addr, req Re
 	if resp.externalIP.IsUnspecified() || !resp.externalIP.IsValid() || resp.externalPort == 0 {
 		return nil, ErrNoGateway
 	}
+	if resp.lifetime == 0 {
+		return nil, ErrRefused
+	}
 	if !isPublicExternalAddr(resp.externalIP) {
 		// Remove the useless mapping before reporting Double NAT.
 		delCtx, cancel := context.WithTimeout(context.Background(), p.cfg.closeTimeout)
@@ -94,6 +97,9 @@ func (p *nativeProvider) openPCP(ctx context.Context, gateway netip.Addr, req Re
 		r, err := pcpMapExchange(rctx, gwAddr, localIP, nonce, ianaProto, req.InternalPort, prev.Port(), prev.Addr().As16(), reqSecs)
 		if err != nil {
 			return renewResult{}, err
+		}
+		if r.externalPort == 0 || r.lifetime == 0 {
+			return renewResult{}, ErrRefused
 		}
 		if !isPublicExternalAddr(r.externalIP) {
 			return renewResult{}, fmt.Errorf("%w: pcp external address %s", ErrDoubleNAT, r.externalIP)
@@ -159,15 +165,16 @@ func encodePCPMapRequest(localIP netip.Addr, nonce [pcpNonceLen]byte, ianaProto 
 }
 
 func decodePCPMapResponse(pkt []byte, expectedNonce [pcpNonceLen]byte, expectedProto byte, expectedInternal uint16) (pcpMapResponse, bool, error) {
+	// RFC 6886 §3.5 / RFC 6887 §9: a NAT-PMP-only gateway replies to PCP v2 with
+	// an 8-byte (or 24-byte) version-0 UNSUPP_VERSION response. Detect this before
+	// requiring the 24-byte PCP header so fallback to NAT-PMP fails fast.
+	if len(pkt) >= 8 && pkt[0] == 0 && pkt[1]&pcpResponseFlag != 0 {
+		return pcpMapResponse{}, true, fmt.Errorf("%w: gateway spoke nat-pmp instead of pcp", ErrNoGateway)
+	}
 	if len(pkt) < pcpHeaderLen || len(pkt)%4 != 0 {
 		return pcpMapResponse{}, false, nil
 	}
-	version := pkt[0]
-	if version == 0 {
-		// Gateway replied with NAT-PMP version 0 (unsupported PCP version).
-		return pcpMapResponse{}, true, fmt.Errorf("%w: gateway spoke nat-pmp instead of pcp", ErrNoGateway)
-	}
-	if version != pcpVersion {
+	if pkt[0] != pcpVersion {
 		return pcpMapResponse{}, false, nil
 	}
 	if pkt[1]&pcpResponseFlag == 0 {
@@ -178,8 +185,11 @@ func decodePCPMapResponse(pkt []byte, expectedNonce [pcpNonceLen]byte, expectedP
 
 	// RFC 6887 §8.3: error responses for unsupported version/opcode may contain only the 24-byte header.
 	if resultCode != pcpResultSuccess {
-		if len(pkt) >= pcpMapPacketLen && opcode == pcpOpcodeMap {
-			if !bytes.Equal(pkt[24:36], expectedNonce[:]) {
+		if resultCode != pcpResultUnsuppVersion && resultCode != pcpResultUnsuppOpcode {
+			if opcode != pcpOpcodeMap {
+				return pcpMapResponse{}, false, nil
+			}
+			if len(pkt) >= pcpHeaderLen+pcpNonceLen && !bytes.Equal(pkt[24:36], expectedNonce[:]) {
 				return pcpMapResponse{}, false, nil
 			}
 		}
@@ -259,11 +269,17 @@ func udpExchange(ctx context.Context, dst netip.AddrPort, payload []byte, handle
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNoGateway, err)
 	}
-	defer conn.Close()
+	var closeOnce sync.Once
+	closeConn := func() {
+		closeOnce.Do(func() {
+			_ = conn.Close()
+		})
+	}
+	defer closeConn()
 
-	stopCancel := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Now())
-	})
+	// Closing conn on ctx cancellation permanently unblocks Read/Write/SetReadDeadline
+	// with no race window where SetReadDeadline could overwrite a cancellation deadline.
+	stopCancel := context.AfterFunc(ctx, closeConn)
 	defer stopCancel()
 
 	buf := make([]byte, 1280)
@@ -287,6 +303,9 @@ func udpExchange(ctx context.Context, dst netip.AddrPort, payload []byte, handle
 
 		for {
 			if err := conn.SetReadDeadline(attemptDeadline); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return err
 			}
 			n, err := conn.Read(buf)

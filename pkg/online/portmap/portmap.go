@@ -137,7 +137,7 @@ var (
 
 // isPublicExternalAddr reports whether addr is a globally routable external address suitable for inbound internet connections. Private (RFC 1918 / ULA), carrier-grade NAT (100.64.0.0/10), loopback, link-local, multicast, unspecified, and reserved addresses return false.
 func isPublicExternalAddr(addr netip.Addr) bool {
-	if !addr.IsValid() {
+	if !addr.IsValid() || addr.Zone() != "" {
 		return false
 	}
 	addr = addr.Unmap()

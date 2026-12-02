@@ -112,6 +112,9 @@ func (p *nativeProvider) openUPnP(ctx context.Context, req Request) (*managedMap
 			}
 			continue
 		}
+		if extPort == 0 {
+			continue
+		}
 
 		curExt := netip.AddrPortFrom(extIP, extPort)
 		var stateMu sync.Mutex
@@ -278,19 +281,23 @@ func upnpAddMapping(ctx context.Context, client igdClient, req Request, protoStr
 	if wantPort == 0 {
 		wantPort = req.InternalPort
 		if port, supported, err := client.addAnyPortMapping(ctx, "", wantPort, protoStr, req.InternalPort, internalClient, true, req.Description, leaseSecs); supported {
-			if err == nil && port != 0 {
+			switch {
+			case err == nil && port != 0:
 				return port, leaseSecs, nil
-			}
-			if isUPnPErrorCode(err, upnpErrOnlyPermanentLeases) {
-				if port, _, retryErr := client.addAnyPortMapping(ctx, "", wantPort, protoStr, req.InternalPort, internalClient, true, req.Description, 0); retryErr == nil && port != 0 {
-					return port, 0, nil
-				} else if retryErr != nil {
+			case err == nil:
+				// Gateway reported port 0 from AddAnyPortMapping; fall through to AddPortMapping.
+			case isUPnPErrorCode(err, upnpErrOnlyPermanentLeases):
+				retryPort, _, retryErr := client.addAnyPortMapping(ctx, "", wantPort, protoStr, req.InternalPort, internalClient, true, req.Description, 0)
+				if retryErr == nil && retryPort != 0 {
+					return retryPort, 0, nil
+				}
+				if retryErr != nil {
 					return 0, 0, classifyUPnPError(retryErr)
 				}
-			}
-			// If the device does not implement AddAnyPortMapping, fall back to AddPortMapping;
-			// otherwise return the refusal/error directly.
-			if !isUPnPErrorCode(err, upnpErrInvalidAction) && !isUPnPErrorCode(err, upnpErrNotImplemented) {
+				return 0, 0, ErrRefused
+			case isUPnPErrorCode(err, upnpErrInvalidAction) || isUPnPErrorCode(err, upnpErrNotImplemented):
+				// Device does not implement AddAnyPortMapping; fall through to AddPortMapping.
+			default:
 				return 0, 0, classifyUPnPError(err)
 			}
 		}

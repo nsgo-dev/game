@@ -24,6 +24,7 @@ const (
 	natpmpResultNetworkFailure = 3
 	natpmpResultOutOfResources = 4
 	natpmpResultUnsuppOpcode   = 5
+	natpmpMinRespLen           = 8 // RFC 6886 §3.5 error response length
 	natpmpExternalRespLen      = 12
 	natpmpMapReqLen            = 12
 	natpmpMapRespLen           = 16
@@ -53,7 +54,7 @@ func (p *nativeProvider) openNATPMP(ctx context.Context, gateway netip.Addr, req
 	if err != nil {
 		return nil, err
 	}
-	if resp.externalPort == 0 {
+	if resp.externalPort == 0 || resp.lifetime == 0 {
 		return nil, ErrRefused
 	}
 
@@ -76,6 +77,9 @@ func (p *nativeProvider) openNATPMP(ctx context.Context, gateway netip.Addr, req
 		r, err := natpmpMapExchange(rctx, gwAddr, req.Protocol, req.InternalPort, prev.Port(), reqSecs)
 		if err != nil {
 			return renewResult{}, err
+		}
+		if r.externalPort == 0 || r.lifetime == 0 {
+			return renewResult{}, ErrRefused
 		}
 		nextExt := netip.AddrPortFrom(newIP, r.externalPort)
 		stateMu.Lock()
@@ -135,7 +139,7 @@ func natpmpExternalAddr(ctx context.Context, gwAddr netip.AddrPort) (netip.Addr,
 	reqPkt := []byte{natpmpVersion, natpmpOpcodeExternal}
 	var out netip.Addr
 	err := udpExchange(ctx, gwAddr, reqPkt, func(resp []byte) (bool, error) {
-		if len(resp) < natpmpExternalRespLen {
+		if len(resp) < natpmpMinRespLen {
 			return false, nil
 		}
 		if resp[0] != natpmpVersion || resp[1] != natpmpResponseFlag|natpmpOpcodeExternal {
@@ -144,6 +148,9 @@ func natpmpExternalAddr(ctx context.Context, gwAddr netip.AddrPort) (netip.Addr,
 		code := binary.BigEndian.Uint16(resp[2:4])
 		if code != natpmpResultSuccess {
 			return true, classifyNATPMPResult(code)
+		}
+		if len(resp) < natpmpExternalRespLen {
+			return false, nil
 		}
 		out = netip.AddrFrom4([4]byte{resp[8], resp[9], resp[10], resp[11]})
 		return true, nil
@@ -162,15 +169,25 @@ func natpmpMapExchange(ctx context.Context, gwAddr netip.AddrPort, proto Protoco
 
 	var out natpmpMapResponse
 	err := udpExchange(ctx, gwAddr, reqPkt, func(resp []byte) (bool, error) {
-		if len(resp) < natpmpMapRespLen {
+		if len(resp) < natpmpMinRespLen {
 			return false, nil
 		}
-		if resp[0] != natpmpVersion || resp[1] != natpmpResponseFlag|opcode {
+		if resp[0] != natpmpVersion {
 			return false, nil
 		}
 		code := binary.BigEndian.Uint16(resp[2:4])
+		// RFC 6886 §3.5: error responses may be 8 bytes and UNSUPP_VERSION may carry opcode 128.
+		if resp[1] != natpmpResponseFlag|opcode {
+			if code == natpmpResultUnsuppVersion && resp[1] == natpmpResponseFlag {
+				return true, classifyNATPMPResult(code)
+			}
+			return false, nil
+		}
 		if code != natpmpResultSuccess {
 			return true, classifyNATPMPResult(code)
+		}
+		if len(resp) < natpmpMapRespLen {
+			return false, nil
 		}
 		respInternal := binary.BigEndian.Uint16(resp[8:10])
 		if respInternal != internalPort {
