@@ -6,5 +6,5 @@
 
 ### Changed
 
-- `game/particles`: `EffectEmitter` and `EffectEmitter3D` gained `Bindings`, so they are no longer comparable; compare them with `reflect.DeepEqual` and their binding lists field by field (#1730).
-- `game/sceneformat`: `ParticlesRef` gained an `Effect` path and a `Params` map, so it is no longer comparable; compare `File`, `Effect` and `Atlas` and use `reflect.DeepEqual` for `Params` (#1730).
+- `game/particles`: added `Bindings []EffectBinding` and `Events EffectEvents` to `EffectEmitter`, and `Bindings` to `EffectEmitter3D`, making them no longer comparable with `==`; compare them field by field or with `reflect.DeepEqual` (#1730).
+- `game/sceneformat`: added `Effect string` and `Params map[string]any` to `ParticlesRef`, making `ParticlesRef` no longer comparable with `==`; compare its strings and use `reflect.DeepEqual` for `Params` (#1730).

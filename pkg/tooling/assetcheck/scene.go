@@ -957,7 +957,9 @@ func (s *sceneCheck) effectRef(ref *sceneformat.ParticlesRef, steps ...string) {
 	for _, em := range eff.Emitters {
 		var cfg *particles.Config
 		if em.File != "" {
-			cfg = s.loadParticles(s.joinEffectFile(p, em.File))
+			if q := s.joinEffectFile(p, em.File); q != "" {
+				cfg = s.loadParticles(q)
+			}
 		} else if em.Config != nil {
 			cfg = em.Config
 		}
@@ -1036,16 +1038,22 @@ func (c *checker) loadEffect(p string) *particles.Effect {
 		if em.File == "" {
 			continue
 		}
-		if _, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters", strconv.Itoa(i), "file"}), root, em.File, "effect emitter"); !ok {
-			return nil
+		q, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters", strconv.Itoa(i), "file"}), root, em.File, "effect emitter")
+		if ok {
+			c.loadParticles(q)
 		}
 	}
 	for i, em := range eff.Emitters3D {
 		if em.File == "" {
 			continue
 		}
-		if _, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters3d", strconv.Itoa(i), "file"}), root, em.File, "effect 3D emitter"); !ok {
-			return nil
+		q, ok := c.fileRef(p, yamlLine(&rootNode, []string{"emitters3d", strconv.Itoa(i), "file"}), root, em.File, "effect 3D emitter")
+		if ok {
+			if data3D, ok := c.readFile(q); ok {
+				if _, err := particles.UnmarshalConfig3DYAML(data3D); err != nil {
+					c.yamlError(q, data3D, err)
+				}
+			}
 		}
 	}
 	c.effects[p] = &eff

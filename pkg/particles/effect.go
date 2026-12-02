@@ -407,6 +407,9 @@ func effectParamsFromRoot(root *yaml.Node) (map[string]EffectParam, error) {
 		}
 		out = make(map[string]EffectParam, len(pm.Content)/2)
 		for j := 0; j+1 < len(pm.Content); j += 2 {
+			if pm.Content[j].Kind != yaml.ScalarNode || pm.Content[j].Tag == "!!null" || pm.Content[j].Value == "" {
+				return nil, loaderr.Errorf("params", "give every parameter a non-empty name", "particles: parameter name must be a non-empty string")
+			}
 			name := pm.Content[j].Value
 			var d effectParamDoc
 			if err := pm.Content[j+1].Decode(&d); err != nil {
@@ -474,7 +477,7 @@ func (e Effect) Validate() error {
 	}
 	for i, em := range e.Emitters {
 		at := loaderr.Path("emitters", i)
-		if err := validateEffectEmitter(at, "", em.File, em.Config != nil, []float32{em.OffsetX, em.OffsetY}, em.Delay, em.Duration, em.MinQuality, configBindSpec, em.Bindings, false, i); err != nil {
+		if err := validateEffectEmitter(at, "", em.File, em.Config != nil, []float32{em.OffsetX, em.OffsetY}, em.Delay, em.Duration, em.MinQuality, em.Bindings, i); err != nil {
 			return err
 		}
 		if em.Events.MaxPerSecond < 0 {
@@ -485,22 +488,26 @@ func (e Effect) Validate() error {
 				return err
 			}
 		}
-		if err := validateEffectBindings(at, configBindSpec, em.Bindings, e.Params, false); err != nil {
-			return err
+		if len(em.Bindings) > 0 {
+			if err := validateEffectBindings(at, getConfigBindSpec(), em.Bindings, e.Params, false); err != nil {
+				return err
+			}
 		}
 	}
 	for i, em := range e.Emitters3D {
 		at := loaderr.Path("emitters3d", i)
-		if err := validateEffectEmitter(at, "", em.File, em.Config != nil, []float32{em.OffsetX, em.OffsetY, em.OffsetZ}, em.Delay, em.Duration, em.MinQuality, config3DBindSpec, em.Bindings, true, i); err != nil {
+		if err := validateEffectEmitter(at, "", em.File, em.Config != nil, []float32{em.OffsetX, em.OffsetY, em.OffsetZ}, em.Delay, em.Duration, em.MinQuality, em.Bindings, i); err != nil {
 			return err
 		}
-		if em.Config != nil {
-			if err := validateShapeBindings3D(at, em.Bindings, em.Config); err != nil {
+		if len(em.Bindings) > 0 {
+			if em.Config != nil {
+				if err := validateShapeBindings3D(at, em.Bindings, em.Config); err != nil {
+					return err
+				}
+			}
+			if err := validateEffectBindings(at, getConfig3DBindSpec(), em.Bindings, e.Params, true); err != nil {
 				return err
 			}
-		}
-		if err := validateEffectBindings(at, config3DBindSpec, em.Bindings, e.Params, true); err != nil {
-			return err
 		}
 	}
 	names := make([]string, 0, len(e.Params))
@@ -509,6 +516,9 @@ func (e Effect) Validate() error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if name == "" {
+			return loaderr.Errorf("params", "give every parameter a non-empty name", "particles: parameter name must not be empty")
+		}
 		if err := e.Params[name].validate(); err != nil {
 			return loaderr.Errorf(loaderr.Join("params", name), "give the parameter a finite value of its type", "particles: param %q: %v", name, err)
 		}
@@ -517,11 +527,11 @@ func (e Effect) Validate() error {
 }
 
 // validateEffectEmitter checks one emitter of either dimensionality. index is its position in its list, for the problem text.
-func validateEffectEmitter(at, _ string, file string, hasConfig bool, offsets []float32, delay, duration time.Duration, minQuality string, spec *bindSpec, bindings []EffectBinding, threeD bool, index int) error {
+func validateEffectEmitter(at, _ string, file string, hasConfig bool, offsets []float32, delay, duration time.Duration, minQuality string, bindings []EffectBinding, index int) error {
 	switch {
 	case (file == "") == !hasConfig:
 		return loaderr.Errorf(at, "give the emitter either file or config", "particles: effect emitter %d needs exactly one of file and config", index)
-	case file != "" && !fs.ValidPath(file):
+	case file != "" && (!fs.ValidPath(file) || file == "."):
 		return loaderr.Errorf(loaderr.Join(at, "file"), "write a slash-separated path relative to the asset root, without . or .. elements", "particles: effect emitter %d: invalid file path %q", index, file)
 	case delay < 0 || duration < 0:
 		return loaderr.Errorf(at, "use a delay and duration of zero or more", "particles: effect emitter %d: negative delay or duration", index)
@@ -602,6 +612,9 @@ func finite32(v float32) bool {
 
 // SetParam sets the declared parameter name to value, which must be of the parameter's type: a float64 or float32 for float, an int for int, a core.Color for color, and a [2]float32 for vec2. It refuses an undeclared name, a value of another type, and a value that is not finite, leaving the parameter unchanged.
 func (e *Effect) SetParam(name string, value any) error {
+	if e == nil {
+		return errors.New("particles: nil effect")
+	}
 	p, ok := e.Params[name]
 	if !ok {
 		return fmt.Errorf("particles: unknown param %q", name)
@@ -649,10 +662,18 @@ func (e *Effect) SetParam(name string, value any) error {
 }
 
 // Revision returns a counter that starts at 0 and increments on every successful SetParam or SetParamValue that changes a parameter. An EffectPlayer compares it to know when to resolve bindings again.
-func (e *Effect) Revision() uint64 { return e.revision }
+func (e *Effect) Revision() uint64 {
+	if e == nil {
+		return 0
+	}
+	return e.revision
+}
 
 // SetParamValue sets a declared parameter from a YAML-decoded value, as a scene's particles params mapping gives them: a whole number or float for float and int params, a quoted color string such as "#rrggbb" or "#rrggbbaa" for color params, and a list of two numbers for vec2 params. A float param also accepts whole numbers. It refuses an undeclared name, a value of another type, a fractional int, and a color it cannot parse, leaving the parameter unchanged.
 func (e *Effect) SetParamValue(name string, value any) error {
+	if e == nil {
+		return errors.New("particles: nil effect")
+	}
 	p, ok := e.Params[name]
 	if !ok {
 		return fmt.Errorf("particles: unknown param %q", name)
@@ -669,37 +690,70 @@ func (e *Effect) SetParamValue(name string, value any) error {
 		case int:
 			p.Int = n
 		case int64:
+			if n < math.MinInt || n > math.MaxInt {
+				return fmt.Errorf("particles: int param %q overflows int: %d", name, n)
+			}
 			p.Int = int(n)
 		case float64:
-			if n != math.Trunc(n) {
+			if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < float64(math.MinInt) || n >= -float64(math.MinInt) {
 				return fmt.Errorf("particles: int param %q needs a whole number, got %v", name, value)
 			}
 			p.Int = int(n)
+		case float32:
+			f := float64(n)
+			if math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) || f < float64(math.MinInt) || f >= -float64(math.MinInt) {
+				return fmt.Errorf("particles: int param %q needs a whole number, got %v", name, value)
+			}
+			p.Int = int(f)
 		default:
 			return fmt.Errorf("particles: int param %q needs a whole number, got %T", name, value)
 		}
 	case EffectParamColor:
-		s, ok := value.(string)
-		if !ok {
+		switch c := value.(type) {
+		case string:
+			parsed, err := core.ParseColor(c)
+			if err != nil {
+				return fmt.Errorf("particles: color param %q: %w", name, err)
+			}
+			p.Color = parsed
+		case core.Color:
+			p.Color = c
+		default:
 			return fmt.Errorf("particles: color param %q needs a quoted color string, got %T", name, value)
 		}
-		c, err := core.ParseColor(s)
-		if err != nil {
-			return fmt.Errorf("particles: color param %q: %w", name, err)
-		}
-		p.Color = c
 	case EffectParamVec2:
-		v, ok := value.([]any)
-		if !ok || len(v) != 2 {
-			return fmt.Errorf("particles: vec2 param %q needs a list of two numbers, got %v", name, value)
-		}
 		var out [2]float32
-		for i := range out {
-			f, err := yamlNumber(v[i])
-			if err != nil {
-				return fmt.Errorf("particles: vec2 param %q: %w", name, err)
+		switch v := value.(type) {
+		case []any:
+			if len(v) != 2 {
+				return fmt.Errorf("particles: vec2 param %q needs a list of two numbers, got %v", name, value)
 			}
-			out[i] = float32(f)
+			for i := range out {
+				f, err := yamlNumber(v[i])
+				if err != nil {
+					return fmt.Errorf("particles: vec2 param %q: %w", name, err)
+				}
+				out[i] = float32(f)
+			}
+		case [2]float32:
+			out = v
+		case []float32:
+			if len(v) != 2 {
+				return fmt.Errorf("particles: vec2 param %q needs a list of two numbers, got %v", name, value)
+			}
+			out = [2]float32{v[0], v[1]}
+		case []float64:
+			if len(v) != 2 {
+				return fmt.Errorf("particles: vec2 param %q needs a list of two numbers, got %v", name, value)
+			}
+			out = [2]float32{float32(v[0]), float32(v[1])}
+		case []int:
+			if len(v) != 2 {
+				return fmt.Errorf("particles: vec2 param %q needs a list of two numbers, got %v", name, value)
+			}
+			out = [2]float32{float32(v[0]), float32(v[1])}
+		default:
+			return fmt.Errorf("particles: vec2 param %q needs a list of two numbers, got %v", name, value)
 		}
 		p.Vec2 = out
 	default:

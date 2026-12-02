@@ -1749,10 +1749,35 @@ func cloneParticlesRef(p *sceneformat.ParticlesRef) *sceneformat.ParticlesRef {
 	if p.Params != nil {
 		cp.Params = make(map[string]any, len(p.Params))
 		for k, v := range p.Params {
-			cp.Params[k] = v
+			cp.Params[k] = cloneParticlesParamValue(v)
 		}
 	}
 	return &cp
+}
+
+func cloneParticlesParamValue(v any) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = cloneParticlesParamValue(x[i])
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = cloneParticlesParamValue(val)
+		}
+		return out
+	case []float32:
+		return append([]float32(nil), x...)
+	case []float64:
+		return append([]float64(nil), x...)
+	case []int:
+		return append([]int(nil), x...)
+	default:
+		return v
+	}
 }
 
 func (e *Editor) followParticlesMove(moveFile func(*string)) {

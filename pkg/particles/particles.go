@@ -213,8 +213,15 @@ func (e *Emitter) update(dt time.Duration, emit bool) {
 
 	collideActive := e.Collision.Enabled && e.Collision.Mode != CollideNone && e.Collision.Collider != nil
 	hasSubs := len(e.SubEmitters) > 0 && e.subDepth < maxSubEmitterDepth
+	hasEvents := e.OnParticleEvent != nil
 	hasTrails := e.Trail != nil || len(e.particleTrails) > 0
 	isLocal := e.Space == SpaceLocal
+
+	var eventBuf [16]ParticleEvent
+	var events []ParticleEvent
+	if hasEvents {
+		events = eventBuf[:0]
+	}
 
 	write := 0
 	for i := range e.particles {
@@ -234,11 +241,15 @@ func (e *Emitter) update(dt time.Duration, emit bool) {
 					e.releaseTrail(tr)
 				}
 			}
-			wx, wy := e.particleLocalToWorld(p, p.X, p.Y)
-			wvx, wvy := e.localVelToWorld(p.VX, p.VY)
-			e.reportParticleEvent(ParticleEventDeath, wx, wy, wvx, wvy)
-			if hasSubs {
-				e.triggerSubEmitters(TriggerOnDeath, wx, wy, wvx, wvy)
+			if hasEvents || hasSubs {
+				wx, wy := e.particleLocalToWorld(p, p.X, p.Y)
+				wvx, wvy := e.localVelToWorld(p.VX, p.VY)
+				if hasEvents {
+					events = append(events, ParticleEvent{Kind: ParticleEventDeath, X: wx, Y: wy, VX: wvx, VY: wvy})
+				}
+				if hasSubs {
+					e.triggerSubEmitters(TriggerOnDeath, wx, wy, wvx, wvy)
+				}
 			}
 			continue
 		}
@@ -278,10 +289,15 @@ func (e *Emitter) update(dt time.Duration, emit bool) {
 			}
 			hit, hitX, hitY, nx, ny := e.Collision.Collider.ResolveParticle(wPrevX, wPrevY, wx, wy, e.Collision.Radius)
 			if hit {
-				wvx, wvy := e.localVelToWorld(p.VX, p.VY)
-				e.reportParticleEvent(ParticleEventCollision, hitX, hitY, wvx, wvy)
-				if hasSubs {
-					e.triggerSubEmitters(TriggerOnCollision, hitX, hitY, wvx, wvy)
+				var wvx, wvy float32
+				if hasEvents || hasSubs {
+					wvx, wvy = e.localVelToWorld(p.VX, p.VY)
+					if hasEvents {
+						events = append(events, ParticleEvent{Kind: ParticleEventCollision, X: hitX, Y: hitY, VX: wvx, VY: wvy})
+					}
+					if hasSubs {
+						e.triggerSubEmitters(TriggerOnCollision, hitX, hitY, wvx, wvy)
+					}
 				}
 				switch e.Collision.Mode {
 				case CollideKill:
@@ -293,7 +309,9 @@ func (e *Emitter) update(dt time.Duration, emit bool) {
 							e.releaseTrail(tr)
 						}
 					}
-					e.reportParticleEvent(ParticleEventDeath, hitX, hitY, wvx, wvy)
+					if hasEvents {
+						events = append(events, ParticleEvent{Kind: ParticleEventDeath, X: hitX, Y: hitY, VX: wvx, VY: wvy})
+					}
 					if hasSubs {
 						e.triggerSubEmitters(TriggerOnDeath, hitX, hitY, wvx, wvy)
 					}
@@ -403,6 +421,14 @@ func (e *Emitter) update(dt time.Duration, emit bool) {
 
 	e.prevX, e.prevY = e.X, e.Y
 	e.hasPrevPos = true
+
+	for _, ev := range events {
+		fn := e.OnParticleEvent
+		if fn == nil {
+			break
+		}
+		fn(ev)
+	}
 }
 
 func (e *Emitter) fireScheduledBursts() {
@@ -798,12 +824,6 @@ func (e *Emitter) randFloat(lo, hi float32) float32 {
 		return lo
 	}
 	return lo + e.rng.Float32()*(hi-lo)
-}
-
-func (e *Emitter) reportParticleEvent(kind ParticleEventKind, x, y, vx, vy float32) {
-	if e.OnParticleEvent != nil {
-		e.OnParticleEvent(ParticleEvent{Kind: kind, X: x, Y: y, VX: vx, VY: vy})
-	}
 }
 
 func (e *Emitter) evalCurves(p *Particle) {

@@ -591,14 +591,14 @@ func buildObject(built *BuiltScene, bl *BuiltLayer, parent *BuiltObject, od *Obj
 		// Each object gets its own parameter values; the loaded effect is shared by every object that names it.
 		objectEffect := *eff
 		objectEffect.Params = maps.Clone(eff.Params)
-		player, err := particles.NewEffectPlayer(&objectEffect, particles.EffectFiles{Particle2D: getParticles, Particle3D: getParticles3D})
-		if err != nil {
-			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
-		}
 		for _, name := range slices.Sorted(maps.Keys(od.Particles.Params)) {
 			if err := objectEffect.SetParamValue(name, od.Particles.Params[name]); err != nil {
 				return nil, fmt.Errorf("sceneformat: layer %q object %q: particles params: %w", bl.Name, od.ID, err)
 			}
+		}
+		player, err := particles.NewEffectPlayer(&objectEffect, particles.EffectFiles{Particle2D: getParticles, Particle3D: getParticles3D})
+		if err != nil {
+			return nil, fmt.Errorf("sceneformat: layer %q object %q: %w", bl.Name, od.ID, err)
 		}
 		if od.Particles.Atlas != "" {
 			atlas, err := getAtlas(od.Particles.Atlas)

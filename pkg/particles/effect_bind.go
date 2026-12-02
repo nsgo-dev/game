@@ -6,8 +6,10 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"go.yaml.in/yaml/v3"
 )
@@ -55,21 +57,39 @@ func addScalars(s *bindSpec, kind EffectParamType, names ...string) {
 	}
 }
 
+const maxBindWalkDepth = 16
+
 var (
-	// floatCurveBindSpec binds t and value of a float curve stop.
-	floatCurveBindSpec = bindList(scalarSpec(EffectParamFloat, "t", "value"))
-	// colorCurveBindSpec binds t (float) and color of a color curve stop.
-	colorCurveBindSpec = bindList(bindGroup(map[string]*bindSpec{
+	configBindOnce   sync.Once
+	configBindSpecV  *bindSpec
+	config3DBindOnce sync.Once
+	config3DBindV    *bindSpec
+)
+
+func getConfigBindSpec() *bindSpec {
+	configBindOnce.Do(func() { configBindSpecV = buildConfigBindSpec() })
+	return configBindSpecV
+}
+
+func getConfig3DBindSpec() *bindSpec {
+	config3DBindOnce.Do(func() { config3DBindV = buildConfig3DBindSpec() })
+	return config3DBindV
+}
+
+func buildFloatCurveBindSpec() *bindSpec {
+	return bindList(scalarSpec(EffectParamFloat, "t", "value"))
+}
+
+func buildColorCurveBindSpec() *bindSpec {
+	return bindList(bindGroup(map[string]*bindSpec{
 		"t":     bindScalar(EffectParamFloat),
 		"color": bindScalar(EffectParamColor),
 	}))
-	// configBindSpec is the 2D inline emitter config's bindable fields.
-	configBindSpec = buildConfigBindSpec()
-	// config3DBindSpec is the 3D inline emitter config's bindable fields.
-	config3DBindSpec = buildConfig3DBindSpec()
-)
+}
 
 func buildConfigBindSpec() *bindSpec {
+	floatCurve := buildFloatCurveBindSpec()
+	colorCurve := buildColorCurveBindSpec()
 	root := scalarSpec(EffectParamFloat,
 		"x", "y", "rotation", "rate",
 		"speedMin", "speedMax", "angleMin", "angleMax",
@@ -84,23 +104,25 @@ func buildConfigBindSpec() *bindSpec {
 	trail := scalarSpec(EffectParamFloat, "lifetime", "minDistance", "width")
 	addScalars(trail, EffectParamInt, "maxPoints")
 	trail.fields["color"] = bindScalar(EffectParamColor)
-	trail.fields["widthCurve"] = floatCurveBindSpec
-	trail.fields["colorGradient"] = colorCurveBindSpec
+	trail.fields["widthCurve"] = floatCurve
+	trail.fields["colorGradient"] = colorCurve
 	burst := scalarSpec(EffectParamInt, "count", "cycles")
 	collision := scalarSpec(EffectParamFloat, "bounce", "friction", "radius")
 	root.fields["shape"] = scalarSpec(EffectParamFloat, "radius", "width", "height")
 	root.fields["bursts"] = bindList(burst)
 	root.fields["collision"] = collision
 	root.fields["trail"] = trail
-	root.fields["sizeCurve"] = floatCurveBindSpec
-	root.fields["alphaCurve"] = floatCurveBindSpec
-	root.fields["rotationCurve"] = floatCurveBindSpec
-	root.fields["colorCurve"] = colorCurveBindSpec
+	root.fields["sizeCurve"] = floatCurve
+	root.fields["alphaCurve"] = floatCurve
+	root.fields["rotationCurve"] = floatCurve
+	root.fields["colorCurve"] = colorCurve
 	root.fields["subEmitters"] = bindList(sub)
 	return root
 }
 
 func buildConfig3DBindSpec() *bindSpec {
+	floatCurve := buildFloatCurveBindSpec()
+	colorCurve := buildColorCurveBindSpec()
 	root := scalarSpec(EffectParamFloat,
 		"rate", "speedMin", "speedMax", "spread", "drag", "stretchFactor",
 		"sizeMin", "sizeMax", "initialRotationMin", "initialRotationMax",
@@ -116,10 +138,10 @@ func buildConfig3DBindSpec() *bindSpec {
 	root.fields["gravity"] = vec3
 	root.fields["rotation"] = scalarSpec(EffectParamFloat, "x", "y", "z", "w")
 	root.fields["shape"] = scalarSpec(EffectParamFloat, "radius", "angle", "width", "height", "depth")
-	root.fields["sizeCurve"] = floatCurveBindSpec
-	root.fields["alphaCurve"] = floatCurveBindSpec
-	root.fields["rotationCurve"] = floatCurveBindSpec
-	root.fields["colorCurve"] = colorCurveBindSpec
+	root.fields["sizeCurve"] = floatCurve
+	root.fields["alphaCurve"] = floatCurve
+	root.fields["rotationCurve"] = floatCurve
+	root.fields["colorCurve"] = colorCurve
 	return root
 }
 
@@ -138,9 +160,9 @@ func substituteEffectBindings(root *yaml.Node, params map[string]EffectParam) (t
 	for i := 0; i+1 < len(doc.Content); i += 2 {
 		switch doc.Content[i].Value {
 		case "emitters":
-			twoD, err = substituteEmitterList(doc.Content[i+1], configBindSpec, params, "", "emitters")
+			twoD, err = substituteEmitterList(doc.Content[i+1], getConfigBindSpec(), params, "", "emitters")
 		case "emitters3d":
-			threeD, err = substituteEmitterList(doc.Content[i+1], config3DBindSpec, params, "3d", "emitters3d")
+			threeD, err = substituteEmitterList(doc.Content[i+1], getConfig3DBindSpec(), params, "3d", "emitters3d")
 		}
 		if err != nil {
 			return nil, nil, err
@@ -176,7 +198,7 @@ func substituteEmitterMapping(em *yaml.Node, spec *bindSpec, params map[string]E
 		key, val := em.Content[i].Value, em.Content[i+1]
 		switch {
 		case key == "config" && val.Kind == yaml.MappingNode:
-			b, err := substituteMapping(val, spec, params, "", at+".config")
+			b, err := substituteMapping(val, spec, params, "", at+".config", 0)
 			if err != nil {
 				return nil, err
 			}
@@ -208,7 +230,10 @@ func isOffsetKey(key, offsets string) bool {
 }
 
 // substituteMapping rewrites the bindings under one mapping whose spec is s and returns the bindings it recorded. field is the binding path assembled so far, and at is the mapping's path for error fields.
-func substituteMapping(m *yaml.Node, s *bindSpec, params map[string]EffectParam, field, at string) ([]EffectBinding, error) {
+func substituteMapping(m *yaml.Node, s *bindSpec, params map[string]EffectParam, field, at string, depth int) ([]EffectBinding, error) {
+	if depth > maxBindWalkDepth {
+		return nil, loaderr.Errorf(at, "reduce sub-emitter nesting depth", "particles: nesting depth exceeds maximum %d", maxBindWalkDepth)
+	}
 	var out []EffectBinding
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		key, val := m.Content[i].Value, m.Content[i+1]
@@ -245,14 +270,14 @@ func substituteMapping(m *yaml.Node, s *bindSpec, params map[string]EffectParam,
 				}
 				itemField := childField + "[" + strconv.Itoa(j) + "]"
 				itemAt := childAt + "[" + strconv.Itoa(j) + "]"
-				b, err := substituteMapping(item, fs.items, params, itemField, itemAt)
+				b, err := substituteMapping(item, fs.items, params, itemField, itemAt, depth+1)
 				if err != nil {
 					return nil, err
 				}
 				out = append(out, b...)
 			}
 		case fs.items == nil && val.Kind == yaml.MappingNode:
-			b, err := substituteMapping(val, fs, params, childField, childAt)
+			b, err := substituteMapping(val, fs, params, childField, childAt, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -414,7 +439,7 @@ func parseFieldPath(field string) ([]fieldPathPart, error) {
 	out := make([]fieldPathPart, len(parts))
 	for i, part := range parts {
 		name, index, ok := cutIndex(part)
-		if name == "" {
+		if name == "" || (ok && index < 0) {
 			return nil, fmt.Errorf("particles: invalid binding field %q", field)
 		}
 		out[i] = fieldPathPart{name: name, index: index, hasIndex: ok}
@@ -461,21 +486,119 @@ func checkBindingField(root *bindSpec, field string, kind EffectParamType) error
 	return nil
 }
 
+// clampBoundFloat clamps a scaled float value for fields with domain bounds (non-negative sizes/rates or [0, 1] fractions).
+func clampBoundFloat(field string, v float64) float64 {
+	if field == "collision.friction" || strings.HasSuffix(field, ".collision.friction") {
+		if v < 0 {
+			return 0
+		}
+		if v > 1 {
+			return 1
+		}
+		return v
+	}
+	if field == "t" || strings.HasSuffix(field, ".t") {
+		if v < 0 {
+			return 0
+		}
+		if v > 1 {
+			return 1
+		}
+		return v
+	}
+	last := field
+	if dot := strings.LastIndexByte(field, '.'); dot >= 0 {
+		last = field[dot+1:]
+	}
+	switch last {
+	case "rate", "dampingMin", "dampingMax", "drag", "spread",
+		"sizeMin", "sizeMax", "radius", "width", "height", "depth", "angle",
+		"bounce", "lifetime", "minDistance":
+		if v < 0 {
+			return 0
+		}
+	}
+	return v
+}
+
+// clampBoundInt clamps a scaled int value for inherently non-negative integer fields.
+func clampBoundInt(field string, v int) int {
+	last := field
+	if dot := strings.LastIndexByte(field, '.'); dot >= 0 {
+		last = field[dot+1:]
+	}
+	switch last {
+	case "maxParticles", "fallbackMaxParticles", "count", "burstCount", "maxPoints":
+		if v < 0 {
+			return 0
+		}
+	}
+	return v
+}
+
+func scaleFloat32Param(b EffectBinding, p EffectParam) (float64, error) {
+	if p.Type != EffectParamFloat {
+		return 0, fmt.Errorf("particles: param %q is %s and cannot drive a float field", b.Param, p.Type)
+	}
+	if err := p.validate(); err != nil {
+		return 0, fmt.Errorf("particles: param %q: %w", b.Param, err)
+	}
+	scaled := p.Float * b.Scale
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) || math.Abs(scaled) > math.MaxFloat32 {
+		return 0, fmt.Errorf("particles: binding %q: scaled value is not a finite float32", b.Field)
+	}
+	return scaled, nil
+}
+
+func scaleIntParam(b EffectBinding, p EffectParam) (int, error) {
+	if p.Type != EffectParamInt {
+		return 0, fmt.Errorf("particles: param %q is %s and cannot drive an int field", b.Param, p.Type)
+	}
+	scaled := math.Round(float64(p.Int) * b.Scale)
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) || scaled < float64(math.MinInt) || scaled >= -float64(math.MinInt) {
+		return 0, fmt.Errorf("particles: binding %q: scaled value overflows int", b.Field)
+	}
+	return clampBoundInt(b.Field, int(scaled)), nil
+}
+
 // applyBindingValue writes one parameter value into cfg, the emitter's inline config (or the emitted document's resolved config).
 func applyBindingValue(cfg *Config, b EffectBinding, p EffectParam) error {
+	return applyBindingToRoot(reflect.ValueOf(cfg), b, p)
+}
+
+// applyBindingValue3D writes one parameter value into a 3D emitter's inline config.
+func applyBindingValue3D(cfg *Emitter3DConfig, b EffectBinding, p EffectParam) error {
+	return applyBindingToRoot(reflect.ValueOf(cfg), b, p)
+}
+
+func applyBindingToRoot(root reflect.Value, b EffectBinding, p EffectParam) error {
+	if p.Type != b.Kind {
+		return fmt.Errorf("particles: param %q is %s and cannot drive a %s field", b.Param, p.Type, b.Kind)
+	}
+	if err := p.validate(); err != nil {
+		return fmt.Errorf("particles: param %q: %w", b.Param, err)
+	}
 	switch b.Kind {
 	case EffectParamFloat:
-		return setPathValue(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
+		scaled, err := scaleFloat32Param(b, p)
+		if err != nil {
+			return err
+		}
+		scaled = clampBoundFloat(b.Field, scaled)
+		return setPathValue(root, b.Field, func(v reflect.Value) error {
 			switch v.Kind() {
 			case reflect.Float32, reflect.Float64:
-				v.SetFloat(p.Float * b.Scale)
+				v.SetFloat(scaled)
 				return nil
 			}
 			return fmt.Errorf("particles: %q does not hold a float", b.Field)
 		})
 	case EffectParamInt:
-		n := int(math.Round(float64(p.Int) * b.Scale))
-		return setPathValue(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
+		n, err := scaleIntParam(b, p)
+		if err != nil {
+			return err
+		}
+		return setPathValue(root, b.Field, func(v reflect.Value) error {
 			if v.Kind() != reflect.Int {
 				return fmt.Errorf("particles: %q does not hold an int", b.Field)
 			}
@@ -483,7 +606,7 @@ func applyBindingValue(cfg *Config, b EffectBinding, p EffectParam) error {
 			return nil
 		})
 	default:
-		return setPathValue(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
+		return setPathValue(root, b.Field, func(v reflect.Value) error {
 			if v.Type() != reflect.TypeOf(core.Color(0)) {
 				return fmt.Errorf("particles: %q does not hold a color", b.Field)
 			}
@@ -493,7 +616,7 @@ func applyBindingValue(cfg *Config, b EffectBinding, p EffectParam) error {
 	}
 }
 
-// setPathValue walks a Config value to the field path and calls set on it. Shapes are rewritten through their kind because their sizes are unexported.
+// setPathValue walks a Config or Emitter3DConfig value to the field path and calls set on it. Shapes are rewritten through their kind because their sizes are unexported.
 func setPathValue(root reflect.Value, field string, set func(reflect.Value) error) error {
 	parts, err := parseFieldPath(field)
 	if err != nil {
@@ -504,35 +627,6 @@ func setPathValue(root reflect.Value, field string, set func(reflect.Value) erro
 			return fmt.Errorf("particles: %q reaches a nil %s", field, root.Type().Elem())
 		}
 		root = root.Elem()
-	}
-	if root.Kind() == reflect.Struct && root.Type() == reflect.TypeOf(Config{}) {
-		if cfg, ok := root.Addr().Interface().(*Config); ok {
-			if name, ok := splitShapePath(parts); ok {
-				return setShapeSize(cfg, name, set)
-			}
-		}
-	}
-	return setStructPathValue(root, parts, field, set)
-}
-
-// setPathValue3D walks an Emitter3DConfig value to the field path and calls set on it, rewriting its shape through its kind as setPathValue does for 2D.
-func setPathValue3D(root reflect.Value, field string, set func(reflect.Value) error) error {
-	parts, err := parseFieldPath(field)
-	if err != nil {
-		return err
-	}
-	if root.Kind() == reflect.Pointer {
-		if root.IsNil() {
-			return fmt.Errorf("particles: %q reaches a nil %s", field, root.Type().Elem())
-		}
-		root = root.Elem()
-	}
-	if root.Kind() == reflect.Struct && root.Type() == reflect.TypeOf(Emitter3DConfig{}) {
-		if cfg, ok := root.Addr().Interface().(*Emitter3DConfig); ok {
-			if name, ok := splitShape3DPath(parts); ok {
-				return setShape3DSize(cfg, name, set)
-			}
-		}
 	}
 	return setStructPathValue(root, parts, field, set)
 }
@@ -548,6 +642,20 @@ func setStructPathValue(root reflect.Value, parts []fieldPathPart, field string,
 		}
 		if cur.Kind() != reflect.Struct {
 			return fmt.Errorf("particles: %q reaches %s, not a struct", field, cur.Kind())
+		}
+		if cur.Type() == reflect.TypeOf(Shape{}) && i == len(parts)-1 && !part.hasIndex {
+			sh, ok := cur.Addr().Interface().(*Shape)
+			if !ok {
+				return fmt.Errorf("particles: %q cannot address shape", field)
+			}
+			return setShapeField(sh, part.name, field, set)
+		}
+		if cur.Type() == reflect.TypeOf(Shape3D{}) && i == len(parts)-1 && !part.hasIndex {
+			sh, ok := cur.Addr().Interface().(*Shape3D)
+			if !ok {
+				return fmt.Errorf("particles: %q cannot address 3D shape", field)
+			}
+			return setShape3DField(sh, part.name, field, set)
 		}
 		fv, ok := structField(cur, part.name)
 		if !ok {
@@ -581,28 +689,57 @@ func structField(v reflect.Value, name string) (reflect.Value, bool) {
 	return reflect.Value{}, false
 }
 
-func splitShapePath(parts []fieldPathPart) (name string, ok bool) {
-	if len(parts) != 2 || parts[0].name != "shape" || parts[0].hasIndex || parts[1].hasIndex {
-		return "", false
-	}
-	switch parts[1].name {
-	case "radius", "width", "height":
-		return parts[1].name, true
-	}
-	return "", false
-}
-
-// setShapeSize replaces one size of cfg's shape, keeping the shape's kind: a bound radius on a ring stays a ring, so saving the effect keeps its file and playback samples the same geometry. Validation refuses a size the kind does not take.
-func setShapeSize(cfg *Config, name string, set func(reflect.Value) error) error {
-	sh := cfg.Shape
+func setShapeField(sh *Shape, name, field string, set func(reflect.Value) error) error {
 	v := reflect.New(reflect.TypeOf(float32(0))).Elem()
 	switch name {
 	case "radius":
-		v.SetFloat(float64(sh.Radius()))
+		if sh.kind != shapeCircle && sh.kind != shapeRing {
+			return fmt.Errorf("particles: %q does not apply to shape kind %s", field, sh.Kind())
+		}
+		v.SetFloat(float64(sh.radius))
+		if err := set(v); err != nil {
+			return err
+		}
+		sh.radius = float32(v.Float())
 	case "width":
-		v.SetFloat(float64(sh.Width()))
+		if sh.kind != shapeRect {
+			return fmt.Errorf("particles: %q does not apply to shape kind %s", field, sh.Kind())
+		}
+		v.SetFloat(float64(sh.width))
+		if err := set(v); err != nil {
+			return err
+		}
+		sh.width = float32(v.Float())
 	case "height":
-		v.SetFloat(float64(sh.Height()))
+		if sh.kind != shapeRect {
+			return fmt.Errorf("particles: %q does not apply to shape kind %s", field, sh.Kind())
+		}
+		v.SetFloat(float64(sh.height))
+		if err := set(v); err != nil {
+			return err
+		}
+		sh.height = float32(v.Float())
+	default:
+		return fmt.Errorf("particles: %q names no shape field %q", field, name)
+	}
+	return nil
+}
+
+func setShape3DField(sh *Shape3D, name, field string, set func(reflect.Value) error) error {
+	v := reflect.New(reflect.TypeOf(float32(0))).Elem()
+	switch name {
+	case "radius":
+		v.SetFloat(float64(sh.radius))
+	case "angle":
+		v.SetFloat(float64(sh.angle))
+	case "width":
+		v.SetFloat(float64(sh.width))
+	case "height":
+		v.SetFloat(float64(sh.height))
+	case "depth":
+		v.SetFloat(float64(sh.depth))
+	default:
+		return fmt.Errorf("particles: %q names no 3D shape field %q", field, name)
 	}
 	if err := set(v); err != nil {
 		return err
@@ -610,12 +747,15 @@ func setShapeSize(cfg *Config, name string, set func(reflect.Value) error) error
 	switch name {
 	case "radius":
 		sh.radius = float32(v.Float())
+	case "angle":
+		sh.angle = float32(v.Float())
 	case "width":
 		sh.width = float32(v.Float())
 	case "height":
 		sh.height = float32(v.Float())
+	case "depth":
+		sh.depth = float32(v.Float())
 	}
-	cfg.Shape = sh
 	return nil
 }
 
@@ -687,7 +827,7 @@ func shapeTakesSize3D(kind, size string) bool {
 	}
 }
 
-// validateShapeBindings2D refuses a binding that writes a shape size the emitter's declared shape kind does not take, which would otherwise change the kind on save or write a size playback ignores.
+// validateShapeBindings2D refuses a binding that writes a shape size the emitter's declared shape kind does not take, which would otherwise fail only when the effect is saved or played.
 func validateShapeBindings2D(at string, bindings []EffectBinding, cfg *Config) error {
 	for _, b := range bindings {
 		sh, size, ok := shapeAtBinding2D(cfg, b.Field)
@@ -713,22 +853,41 @@ func validateShapeBindings3D(at string, bindings []EffectBinding, cfg *Emitter3D
 	return nil
 }
 
-// placeholderBindingValue writes a nonzero value of the binding's kind so the marshalled document carries the field, which replaceNodeValue then swaps for the binding.
+// placeholderBindingValue writes a nonzero value of the binding's kind when currently zero so the marshalled document carries the field, which replaceNodeValue then swaps for the binding.
 func placeholderBindingValue(cfg *Config, b EffectBinding) error {
+	return placeholderBindingOnRoot(reflect.ValueOf(cfg), b)
+}
+
+func placeholderBindingValue3D(cfg *Emitter3DConfig, b EffectBinding) error {
+	if b.Field == "rotation.w" && (cfg.Rotation == (math3d.Quat{}) || cfg.Rotation == math3d.QuatIdentity()) {
+		// quatToDoc omits identity {0,0,0,1}; use 2 so the rotation mapping is emitted for node replacement.
+		cfg.Rotation.W = 2
+		return nil
+	}
+	return placeholderBindingOnRoot(reflect.ValueOf(cfg), b)
+}
+
+func placeholderBindingOnRoot(root reflect.Value, b EffectBinding) error {
 	switch b.Kind {
 	case EffectParamFloat:
-		return setPathValue(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			v.SetFloat(1)
+		return setPathValue(root, b.Field, func(v reflect.Value) error {
+			if v.Float() == 0 {
+				v.SetFloat(1)
+			}
 			return nil
 		})
 	case EffectParamInt:
-		return setPathValue(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			v.SetInt(1)
+		return setPathValue(root, b.Field, func(v reflect.Value) error {
+			if v.Int() == 0 {
+				v.SetInt(1)
+			}
 			return nil
 		})
 	default:
-		return setPathValue(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			v.SetUint(0xffffffff)
+		return setPathValue(root, b.Field, func(v reflect.Value) error {
+			if v.Uint() == 0 {
+				v.SetUint(0xffffffff)
+			}
 			return nil
 		})
 	}
@@ -757,102 +916,5 @@ func placeholderBindings3D(cfg *Emitter3DConfig, bindings []EffectBinding) error
 			return err
 		}
 	}
-	return nil
-}
-
-func placeholderBindingValue3D(cfg *Emitter3DConfig, b EffectBinding) error {
-	switch b.Kind {
-	case EffectParamFloat:
-		return setPathValue3D(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			v.SetFloat(1)
-			return nil
-		})
-	case EffectParamInt:
-		return setPathValue3D(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			v.SetInt(1)
-			return nil
-		})
-	default:
-		return setPathValue3D(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			v.SetUint(0xffffffff)
-			return nil
-		})
-	}
-}
-
-// applyBindingValue3D writes one parameter value into a 3D emitter's inline config.
-func applyBindingValue3D(cfg *Emitter3DConfig, b EffectBinding, p EffectParam) error {
-	switch b.Kind {
-	case EffectParamFloat:
-		return setPathValue3D(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			switch v.Kind() {
-			case reflect.Float32, reflect.Float64:
-				v.SetFloat(p.Float * b.Scale)
-				return nil
-			}
-			return fmt.Errorf("particles: %q does not hold a float", b.Field)
-		})
-	case EffectParamInt:
-		n := int(math.Round(float64(p.Int) * b.Scale))
-		return setPathValue3D(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			if v.Kind() != reflect.Int {
-				return fmt.Errorf("particles: %q does not hold an int", b.Field)
-			}
-			v.SetInt(int64(n))
-			return nil
-		})
-	default:
-		return setPathValue3D(reflect.ValueOf(cfg), b.Field, func(v reflect.Value) error {
-			if v.Type() != reflect.TypeOf(core.Color(0)) {
-				return fmt.Errorf("particles: %q does not hold a color", b.Field)
-			}
-			v.SetUint(uint64(p.Color))
-			return nil
-		})
-	}
-}
-
-func splitShape3DPath(parts []fieldPathPart) (name string, ok bool) {
-	if len(parts) != 2 || parts[0].name != "shape" || parts[0].hasIndex || parts[1].hasIndex {
-		return "", false
-	}
-	switch parts[1].name {
-	case "radius", "angle", "width", "height", "depth":
-		return parts[1].name, true
-	}
-	return "", false
-}
-
-func setShape3DSize(cfg *Emitter3DConfig, name string, set func(reflect.Value) error) error {
-	sh := cfg.Shape
-	v := reflect.New(reflect.TypeOf(float32(0))).Elem()
-	switch name {
-	case "radius":
-		v.SetFloat(float64(sh.radius))
-	case "angle":
-		v.SetFloat(float64(sh.angle))
-	case "width":
-		v.SetFloat(float64(sh.width))
-	case "height":
-		v.SetFloat(float64(sh.height))
-	case "depth":
-		v.SetFloat(float64(sh.depth))
-	}
-	if err := set(v); err != nil {
-		return err
-	}
-	switch name {
-	case "radius":
-		sh.radius = float32(v.Float())
-	case "angle":
-		sh.angle = float32(v.Float())
-	case "width":
-		sh.width = float32(v.Float())
-	case "height":
-		sh.height = float32(v.Float())
-	case "depth":
-		sh.depth = float32(v.Float())
-	}
-	cfg.Shape = sh
 	return nil
 }

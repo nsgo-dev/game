@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/quality"
+	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -706,5 +707,322 @@ params:
 	p.Update(time.Millisecond)
 	if got := p.Emitters3D()[0].Rate; got != 200 {
 		t.Fatalf("3D bound rate after SetParam = %v, want 200", got)
+	}
+}
+
+func TestEffectPlayerPlayingStateSetZAndAtlasAtomicity(t *testing.T) {
+	const data = `version: 1
+emitters:
+  - config:
+      rate: 100
+      lifetimeMin: 100ms
+      lifetimeMax: 100ms
+      z: 3
+      frameNames:
+        - spark
+  - config:
+      rate: 100
+      lifetimeMin: 100ms
+      lifetimeMax: 100ms
+      z: 7
+      frameNames:
+        - smoke
+`
+	e, err := particles.UnmarshalEffectYAML([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := particles.NewEffectPlayer(&e, particles.EffectFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Playing() {
+		t.Fatal("Playing() true before Play")
+	}
+	p.Play(0, 0)
+	if !p.Playing() {
+		t.Fatal("Playing() false after Play")
+	}
+	// SetZ and ClearZ apply immediately even after Play.
+	p.SetZ(42)
+	if p.Emitters()[0].Z != 42 || p.Emitters()[1].Z != 42 {
+		t.Fatalf("SetZ did not apply immediately: got %d, %d", p.Emitters()[0].Z, p.Emitters()[1].Z)
+	}
+	p.ClearZ()
+	if p.Emitters()[0].Z != 3 || p.Emitters()[1].Z != 7 {
+		t.Fatalf("ClearZ did not restore config Z: got %d, %d", p.Emitters()[0].Z, p.Emitters()[1].Z)
+	}
+	// SetAtlas fails atomically without mutating slot 0 when slot 1 misses a frame.
+	goodAtlas := &sprite.Atlas{Frames: map[string]sprite.Frame{
+		"spark": {Name: "spark", W: 4, H: 4},
+		"smoke": {Name: "smoke", W: 8, H: 8},
+	}}
+	if err := p.SetAtlas(goodAtlas); err != nil {
+		t.Fatalf("SetAtlas(good): %v", err)
+	}
+	badAtlas := &sprite.Atlas{Frames: map[string]sprite.Frame{
+		"spark": {Name: "spark", W: 16, H: 16},
+	}}
+	if err := p.SetAtlas(badAtlas); err == nil {
+		t.Fatal("SetAtlas(bad) succeeded despite missing smoke frame")
+	}
+	if p.Emitters()[0].Atlas != goodAtlas || len(p.Emitters()[0].Frames) != 1 || p.Emitters()[0].Frames[0].W != 4 {
+		t.Fatalf("failed SetAtlas mutated slot 0: atlas=%v frames=%+v", p.Emitters()[0].Atlas, p.Emitters()[0].Frames)
+	}
+	if err := p.SetAtlas(nil); err != nil {
+		t.Fatalf("SetAtlas(nil): %v", err)
+	}
+	if p.Emitters()[0].Atlas != nil || len(p.Emitters()[0].Frames) != 0 {
+		t.Fatalf("SetAtlas(nil) did not clear frames: %+v", p.Emitters()[0].Frames)
+	}
+	// Stop marks Playing() false while trailing particles still age out.
+	p.Update(50 * time.Millisecond)
+	if p.TotalCount() == 0 {
+		t.Fatal("expected particles before Stop")
+	}
+	p.Stop()
+	if p.Playing() {
+		t.Fatal("Playing() still true after Stop")
+	}
+	p.Update(150 * time.Millisecond)
+	if p.TotalCount() != 0 {
+		t.Fatalf("trailing particles did not expire after Stop: %d", p.TotalCount())
+	}
+}
+
+func TestEffectPlayerReentrantOnEventCallbacks(t *testing.T) {
+	const data = `version: 1
+emitters:
+  - config:
+      rate: 200
+      lifetimeMin: 10ms
+      lifetimeMax: 10ms
+    events:
+      death: true
+`
+	e, err := particles.UnmarshalEffectYAML([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := particles.NewEffectPlayer(&e, particles.EffectFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1) Re-entrant Play() inside OnEvent must not panic or overwrite Elapsed() back to the old step time.
+	restarted := false
+	p.OnEvent(func(particles.Event) {
+		if !restarted {
+			restarted = true
+			p.Play(10, 20)
+		}
+	})
+	p.Play(0, 0)
+	p.Update(20 * time.Millisecond)
+	p.Update(20 * time.Millisecond)
+	if !restarted {
+		t.Fatal("expected death event to trigger re-entrant Play")
+	}
+	if p.Elapsed() != 0 {
+		t.Fatalf("Elapsed() after re-entrant Play = %v, want 0", p.Elapsed())
+	}
+	// 2) Re-entrant Stop() and OnEvent(nil) inside OnEvent must stop cleanly and suppress further events in the batch.
+	calls := 0
+	p.OnEvent(func(particles.Event) {
+		calls++
+		p.Stop()
+		p.OnEvent(nil)
+	})
+	p.Update(20 * time.Millisecond)
+	p.Update(20 * time.Millisecond)
+	if calls != 1 {
+		t.Fatalf("expected exactly 1 callback before OnEvent(nil), got %d", calls)
+	}
+	if p.Playing() {
+		t.Fatal("expected Playing() false after re-entrant Stop()")
+	}
+}
+
+func TestEffectPlayerEdgeCasesValidationBoundsAndOverflow(t *testing.T) {
+	// 1) Path traversal and "." refused directly by NewEffectPlayer without YAML parsing.
+	for _, badPath := range []string{"../secret.yaml", ".", "/etc/passwd"} {
+		bad := particles.Effect{Emitters: []particles.EffectEmitter{{File: badPath}}}
+		if _, err := particles.NewEffectPlayer(&bad, particles.EffectFiles{
+			Particle2D: func(string) (particles.Config, error) {
+				t.Fatalf("loader must not be called for invalid path %q", badPath)
+				return particles.Config{}, nil
+			},
+		}); err == nil {
+			t.Errorf("NewEffectPlayer accepted invalid file path %q", badPath)
+		}
+	}
+
+	// 2) Ring shape and nested sub-emitter shape bindings preserve shape kind on round-trip and runtime.
+	const ringYAML = `version: 1
+emitters:
+  - config:
+      space: world
+      shape:
+        kind: ring
+        radius: {param: r}
+      rate: 10
+      subEmitters:
+        - trigger: death
+          burstCount: 2
+          config:
+            space: world
+            shape:
+              kind: ring
+              radius: {param: r, scale: 0.5}
+params:
+  r:
+    type: float
+    float: 8
+`
+	ringEff, err := particles.UnmarshalEffectYAML([]byte(ringYAML))
+	if err != nil {
+		t.Fatalf("unmarshal ring effect: %v", err)
+	}
+	ringOut, err := particles.MarshalEffectYAML(ringEff)
+	if err != nil {
+		t.Fatalf("marshal ring effect: %v", err)
+	}
+	if string(ringOut) != ringYAML {
+		t.Fatalf("ring effect round trip changed:\n%s", ringOut)
+	}
+	ringPlayer, err := particles.NewEffectPlayer(&ringEff, particles.EffectFiles{})
+	if err != nil {
+		t.Fatalf("NewEffectPlayer(ring): %v", err)
+	}
+	if got := ringPlayer.Emitters()[0].Shape.Kind(); got != "ring" {
+		t.Fatalf("ring shape mutated to %q", got)
+	}
+	if err := ringEff.SetParam("r", -5.0); err != nil {
+		t.Fatal(err)
+	}
+	ringPlayer.Play(0, 0)
+	ringPlayer.Update(10 * time.Millisecond)
+	if ringPlayer.Emitters()[0].Shape.Kind() != "ring" || ringPlayer.Emitters()[0].Shape.Radius() != 0 {
+		t.Fatalf("negative ring radius not clamped or kind lost: kind=%q r=%v", ringPlayer.Emitters()[0].Shape.Kind(), ringPlayer.Emitters()[0].Shape.Radius())
+	}
+	// Overflowing float32 scale sets Err() instead of injecting +Inf.
+	if err := ringEff.SetParam("r", float64(math.MaxFloat32)*2); err != nil {
+		t.Fatal(err)
+	}
+	ringPlayer.Update(10 * time.Millisecond)
+	if ringPlayer.Err() == nil {
+		t.Fatal("expected Err() on float32 overflow binding")
+	}
+
+	// 3) 3D-only effect culls against its actual world position (not (0,0)), and NaN/Inf cull bounds never spuriously cull.
+	const only3D = `version: 1
+emitters3d:
+  - config:
+      space: world
+      shape:
+        kind: point
+      billboard: spherical
+      blend: alpha
+      rate: 10
+      rotation:
+        w: {param: rw}
+params:
+  rw:
+    type: float
+    float: 1
+`
+	e3d, err := particles.UnmarshalEffectYAML([]byte(only3D))
+	if err != nil {
+		t.Fatalf("unmarshal 3D rotation.w effect: %v", err)
+	}
+	out3d, err := particles.MarshalEffectYAML(e3d)
+	if err != nil {
+		t.Fatalf("marshal 3D rotation.w effect: %v", err)
+	}
+	if !strings.Contains(string(out3d), "w: {param: rw}") {
+		t.Fatalf("3D rotation.w binding lost on marshal:\n%s", out3d)
+	}
+	p3d, err := particles.NewEffectPlayer(&e3d, particles.EffectFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p3d.Play(500, 500)
+	p3d.SetCull(particles.EffectCull{View: core.Bounds{Origin: core.Point{X: 450, Y: 450}, Size: core.Size{Width: 100, Height: 100}}})
+	if p3d.Culled() {
+		t.Fatal("on-screen 3D-only effect was culled")
+	}
+	p3d.SetCull(particles.EffectCull{View: core.Bounds{Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 100, Height: 100}}})
+	if !p3d.Culled() {
+		t.Fatal("off-screen 3D-only effect was not culled")
+	}
+	p3d.SetCull(particles.EffectCull{
+		View:        core.Bounds{Origin: core.Point{X: core.Points(math.NaN()), Y: 0}, Size: core.Size{Width: 100, Height: 100}},
+		MaxDistance: float32(math.NaN()),
+	})
+	if p3d.Culled() {
+		t.Fatal("NaN cull parameters must not cull effect")
+	}
+
+	// 4) Offscreen-to-onscreen wake via bound offsetX parameter.
+	eWake, err := particles.UnmarshalEffectYAML([]byte(boundEffect))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eWake.SetParam("origin", 500.0); err != nil {
+		t.Fatal(err)
+	}
+	pWake, err := particles.NewEffectPlayer(&eWake, particles.EffectFiles{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pWake.Play(0, 0)
+	pWake.SetCull(particles.EffectCull{View: core.Bounds{Origin: core.Point{X: 0, Y: 0}, Size: core.Size{Width: 100, Height: 100}}})
+	if !pWake.Culled() {
+		t.Fatal("expected effect at offset 1000 to be culled")
+	}
+	if err := eWake.SetParam("origin", 10.0); err != nil {
+		t.Fatal(err)
+	}
+	pWake.Update(50 * time.Millisecond)
+	if pWake.Culled() || pWake.Elapsed() == 0 {
+		t.Fatalf("moving bound offset back on-screen did not wake player: culled=%v elapsed=%v", pWake.Culled(), pWake.Elapsed())
+	}
+
+	// 5) Retyped param after load reports Err(), and SetParamValue refuses Inf for int params.
+	if err := eWake.SetParamValue("cap", math.Inf(1)); err == nil {
+		t.Fatal("SetParamValue accepted +Inf for int param")
+	}
+	eWake.Params["rate"] = particles.EffectParam{Type: particles.EffectParamInt, Int: 5}
+	if err := eWake.SetParam("origin", 11.0); err != nil {
+		t.Fatal(err)
+	}
+	pWake.Update(10 * time.Millisecond)
+	if pWake.Err() == nil {
+		t.Fatal("expected Err() when bound param was retyped after load")
+	}
+
+	// 6) Deeply nested subEmitters YAML is refused cleanly without stack overflow.
+	var sb strings.Builder
+	sb.WriteString("version: 1\nemitters:\n  - config:\n")
+	indent := "      "
+	for range 32 {
+		sb.WriteString(indent + "subEmitters:\n")
+		sb.WriteString(indent + "  - trigger: death\n")
+		sb.WriteString(indent + "    config:\n")
+		indent += "      "
+	}
+	sb.WriteString(indent + "rate: 1\n")
+	if _, err := particles.UnmarshalEffectYAML([]byte(sb.String())); err == nil {
+		t.Fatal("expected deeply nested subEmitters effect to be refused")
+	}
+
+	// 7) Nil receiver safety.
+	var nilPlayer *particles.EffectPlayer
+	nilPlayer.Play(0, 0)
+	nilPlayer.Stop()
+	nilPlayer.SetTransform(1, 2, 3)
+	nilPlayer.Update(time.Second)
+	nilPlayer.Draw(nil)
+	if nilPlayer.Playing() || nilPlayer.Culled() || nilPlayer.TotalCount() != 0 {
+		t.Fatal("nil EffectPlayer returned unexpected non-zero state")
 	}
 }

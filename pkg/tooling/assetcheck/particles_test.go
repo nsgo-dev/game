@@ -184,4 +184,40 @@ layers:
 	if rep.OK() || rep.Problems[0].File != "fx/explosion.effect.yaml" || !strings.Contains(rep.Problems[0].Message, "sparks") {
 		t.Fatalf("expected a missing emitter problem on the effect file, got: %v", rep.Problems)
 	}
+
+	// A file-backed 2D or 3D emitter with broken YAML is reported even when the scene sets no atlas.
+	brokenBackedFS := fstest.MapFS{
+		"fx/broken2d.particles.yaml": &fstest.MapFile{Data: []byte("version: 99\n")},
+		"fx/broken3d.particles.yaml": &fstest.MapFile{Data: []byte("version: 99\n")},
+		"fx/explosion.effect.yaml": &fstest.MapFile{Data: []byte(`version: 1
+emitters:
+  - file: fx/broken2d.particles.yaml
+emitters3d:
+  - file: fx/broken3d.particles.yaml
+`)},
+		"scenes/level.scene.yaml": &fstest.MapFile{Data: []byte(`version: 2
+layers:
+  - name: fx
+    objects:
+      - id: blast
+        particles:
+          effect: fx/explosion.effect.yaml
+`)},
+	}
+	rep, err = assetcheck.Check(brokenBackedFS)
+	if err != nil {
+		t.Fatalf("Check(broken backed): %v", err)
+	}
+	var saw2D, saw3D bool
+	for _, pr := range rep.Problems {
+		if pr.File == "fx/broken2d.particles.yaml" {
+			saw2D = true
+		}
+		if pr.File == "fx/broken3d.particles.yaml" {
+			saw3D = true
+		}
+	}
+	if !saw2D || !saw3D {
+		t.Fatalf("expected problems on both broken2d and broken3d files, got: %v", rep.Problems)
+	}
 }

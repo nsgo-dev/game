@@ -2105,11 +2105,28 @@ func applyParticlesFieldFrom(dst **sceneformat.ParticlesRef, src *sceneformat.Pa
 		*dst = cloneParticlesRef(src)
 		return
 	}
-	switch sub {
-	case "file":
+	switch {
+	case sub == "file":
 		(*dst).File = src.File
-	case "atlas":
+	case sub == "effect":
+		(*dst).Effect = src.Effect
+	case sub == "atlas":
 		(*dst).Atlas = src.Atlas
+	case sub == "params":
+		(*dst).Params = cloneParticlesRef(src).Params
+	case strings.HasPrefix(sub, "params."):
+		key := strings.TrimPrefix(sub, "params.")
+		if v, ok := src.Params[key]; ok {
+			if (*dst).Params == nil {
+				(*dst).Params = make(map[string]any)
+			}
+			(*dst).Params[key] = cloneParticlesParamValue(v)
+		} else {
+			delete((*dst).Params, key)
+			if len((*dst).Params) == 0 {
+				(*dst).Params = nil
+			}
+		}
 	}
 }
 
