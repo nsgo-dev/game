@@ -67,12 +67,23 @@ function formatTag(tag: string): string {
     .join(' ')
 }
 
+function normalizeLocaleKey(lang: string): string {
+  return lang.trim().toLowerCase().replaceAll('_', '-')
+}
+
 function localizeRecord(values: Record<string, string>): Record<Lang, string> {
-  const en = values.en?.trim() ?? ''
-  const zh = values.zh?.trim() ?? ''
+  const normalized = new Map<string, string>()
+  for (const key of Object.keys(values).sort()) {
+    const trimmed = values[key]?.trim()
+    if (!trimmed) continue
+    const norm = normalizeLocaleKey(key)
+    if (!normalized.has(norm)) normalized.set(norm, trimmed)
+  }
+  const en = values.en?.trim() || normalized.get('en') || ''
+  const zh = values.zh?.trim() || normalized.get('zh') || ''
   const out = {} as Record<Lang, string>
   for (const lang of LANGS) {
-    const exact = values[lang]?.trim()
+    const exact = values[lang]?.trim() || normalized.get(lang)
     if (exact) {
       out[lang] = exact
     } else if (lang === 'zh-tw' && zh) {
@@ -189,8 +200,12 @@ export async function collectTemplateManifests(repoRoot: string): Promise<Array<
 
   // Starter template lives directly in template/template/ and always appears first.
   const starterFile = path.join(templateRoot, 'template', 'template.yaml')
+  const starterManifest = parseTemplateManifest(await readFile(starterFile, 'utf8'), starterFile)
+  if (starterManifest.id !== 'starter') {
+    throw new Error(`${starterFile}: id is ${JSON.stringify(starterManifest.id)}, want "starter"`)
+  }
   items.push({
-    manifest: parseTemplateManifest(await readFile(starterFile, 'utf8'), starterFile),
+    manifest: starterManifest,
     sourcePath: 'template',
   })
 

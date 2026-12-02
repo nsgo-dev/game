@@ -101,18 +101,41 @@ func lookupLocalizedTemplateText(values map[string]string, lang string) string {
 	if v := strings.TrimSpace(values[lang]); v != "" {
 		return v
 	}
-	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
-	if norm != "" {
-		if v := strings.TrimSpace(values[norm]); v != "" {
+	norm := normalizeTemplateLocale(lang)
+	for candidate := norm; candidate != ""; {
+		if v := lookupNormalizedTemplateLocale(values, candidate); v != "" {
 			return v
 		}
-		if primary, _, ok := strings.Cut(norm, "-"); ok {
-			if v := strings.TrimSpace(values[primary]); v != "" {
-				return v
-			}
+		idx := strings.LastIndexByte(candidate, '-')
+		if idx < 0 {
+			break
+		}
+		candidate = candidate[:idx]
+	}
+	return lookupNormalizedTemplateLocale(values, "en")
+}
+
+func normalizeTemplateLocale(lang string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
+}
+
+func lookupNormalizedTemplateLocale(values map[string]string, norm string) string {
+	if v := strings.TrimSpace(values[norm]); v != "" {
+		return v
+	}
+	bestKey := ""
+	bestVal := ""
+	for k, v := range values {
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" || normalizeTemplateLocale(k) != norm {
+			continue
+		}
+		if bestKey == "" || k < bestKey {
+			bestKey = k
+			bestVal = trimmed
 		}
 	}
-	return strings.TrimSpace(values["en"])
+	return bestVal
 }
 
 // EffectiveDimension returns "3d" or "2d" for Start Screen template filtering: Dimension when it is one of them, otherwise "2d".

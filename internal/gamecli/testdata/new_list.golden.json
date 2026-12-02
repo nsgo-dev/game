@@ -104,7 +104,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键盘、手柄、触屏或鼠标操作。"
     },
     "tags": [
@@ -216,7 +216,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键鼠、手柄或触屏操作。"
     },
     "tags": [
@@ -254,7 +254,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键盘、手柄、触屏或鼠标操作。"
     },
     "tags": [
@@ -369,7 +369,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键盘、手柄、触屏或鼠标操作。"
     },
     "tags": [
@@ -444,7 +444,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键盘、手柄、触屏或鼠标操作。"
     },
     "tags": [
@@ -556,7 +556,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键鼠、手柄或触屏操作。"
     },
     "tags": [
@@ -594,7 +594,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键鼠、手柄或触屏操作。"
     },
     "tags": [
@@ -669,7 +669,7 @@
       "mobile"
     ],
     "controls": {
-      "en": "Keyboard, gamepad, or touch controls.",
+      "en": "Keyboard, mouse, gamepad, or touch controls.",
       "zh": "支持键鼠、手柄或触屏操作。"
     },
     "tags": [

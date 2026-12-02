@@ -17,6 +17,6 @@ players:
 inputs: [keyboard, gamepad, touch, mouse]
 platforms: [desktop, web, mobile]
 controls:
-  en: Keyboard, gamepad, or touch controls.
+  en: Keyboard, mouse, gamepad, or touch controls.
   zh: 支持键鼠、手柄或触屏操作。
 tags: [fps]

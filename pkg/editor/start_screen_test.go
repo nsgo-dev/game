@@ -833,4 +833,20 @@ func TestStartScreenFacetFiltersAndLocalizedTitles(t *testing.T) {
 	if got := app.Find("id:start-template-summary-block3d-flat").Text; got != "名字含 3d 的平面 2D 解谜" {
 		t.Fatalf("ZH template summary = %q, want 名字含 3d 的平面 2D 解谜", got)
 	}
+
+	// Verify BCP-47 progressive subtag and case-insensitive key matching directly on ProjectTemplate.
+	bcpTmpl := editor.ProjectTemplate{
+		Name:           "puzzle2d",
+		Title:          "Puzzle",
+		LocalizedTitle: map[string]string{"en": "Puzzle", "zh": "解谜", "zh-Hant": "解謎", "zh-TW": "台灣解謎"},
+	}
+	if got := bcpTmpl.DisplayTitleFor("zh_TW"); got != "台灣解謎" {
+		t.Fatalf("DisplayTitleFor(zh_TW) = %q, want 台灣解謎", got)
+	}
+	if got := bcpTmpl.DisplayTitleFor("zh-Hant-HK"); got != "解謎" {
+		t.Fatalf("DisplayTitleFor(zh-Hant-HK) = %q, want 解謎", got)
+	}
+	if got := bcpTmpl.DisplayTitleFor("zh-Hans-CN"); got != "解谜" {
+		t.Fatalf("DisplayTitleFor(zh-Hans-CN) = %q, want 解谜", got)
+	}
 }

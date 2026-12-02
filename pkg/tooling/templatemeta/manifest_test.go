@@ -85,3 +85,42 @@ func TestEncodeRefusesAnInvalidManifest(t *testing.T) {
 		t.Fatalf("Encode error = %v, want one naming orientation", err)
 	}
 }
+
+func TestLocalizedBCP47Matching(t *testing.T) {
+	m := templatemeta.Manifest{
+		Title: map[string]string{
+			"en":      "Puzzle",
+			"zh":      "解谜",
+			"zh-Hant": "解謎",
+			"zh-TW":   "台灣解謎",
+			"ja":      "   ",
+		},
+		Summary: map[string]string{
+			"en":    "Grid puzzle",
+			"pt-BR": "Quebra-cabeça",
+		},
+		Controls: map[string]string{
+			"en":    "Arrow keys.",
+			"zh-CN": "方向键。",
+		},
+	}
+	cases := []struct {
+		got, want string
+	}{
+		{m.TitleFor("zh-TW"), "台灣解謎"},
+		{m.TitleFor("zh-tw"), "台灣解謎"},
+		{m.TitleFor("zh_TW"), "台灣解謎"},
+		{m.TitleFor("zh-Hant-HK"), "解謎"},
+		{m.TitleFor("zh-Hans-CN"), "解谜"},
+		{m.TitleFor("ja"), "Puzzle"},
+		{m.TitleFor("fr-FR"), "Puzzle"},
+		{m.SummaryFor("pt_br"), "Quebra-cabeça"},
+		{m.ControlsFor("zh-cn"), "方向键。"},
+		{m.ControlsFor("zh"), "Arrow keys."},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}

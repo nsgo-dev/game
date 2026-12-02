@@ -49,6 +49,30 @@ cover: /gallery/templates/puzzle2d.png
     assert.ok(rendered.includes('repoTreeUrl("template/puzzle2d/template")'))
   })
 
+  test('preserves explicit mixed-case BCP-47 locale entries like zh-TW over OpenCC fallback', () => {
+    const raw = `version: 1
+id: custom
+title:
+  en: Custom
+  zh: 网格解谜
+  zh-TW: 自訂繁體標題
+summary:
+  en: Custom summary
+  zh: 简体简介
+  zh-TW: 自訂繁體簡介
+genre: puzzle
+dimension: 2d
+orientation: any
+players:
+  min: 1
+  max: 1
+`
+    const manifest = parseTemplateManifest(raw, 'custom/template.yaml')
+    const entry = manifestToShowcaseEntry(manifest, 'template/custom/template')
+    assert.equal(entry.title['zh-tw'], '自訂繁體標題')
+    assert.equal(entry.description['zh-tw'], '自訂繁體簡介')
+  })
+
   test('rejects manifests missing required fields', () => {
     assert.throws(() => parseTemplateManifest('version: 2\nid: x\n', 'bad.yaml'), /version is 2/)
     assert.throws(() => parseTemplateManifest('version: 1\nid: x\ntitle: {}\nsummary: {en: ok}\ndimension: 2d\norientation: any\n', 'bad.yaml'), /title\.en is required/)

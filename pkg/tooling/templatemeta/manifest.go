@@ -189,19 +189,41 @@ func localizedValue(values map[string]string, lang string) string {
 	if len(values) == 0 {
 		return ""
 	}
-	if v := values[lang]; v != "" {
+	if v := values[lang]; strings.TrimSpace(v) != "" {
 		return v
 	}
-	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
-	if norm != "" {
-		if v := values[norm]; v != "" {
+	norm := normalizeLocaleTag(lang)
+	for candidate := norm; candidate != ""; {
+		if v := lookupNormalizedLocale(values, candidate); v != "" {
 			return v
 		}
-		if primary, _, ok := strings.Cut(norm, "-"); ok {
-			if v := values[primary]; v != "" {
-				return v
-			}
+		idx := strings.LastIndexByte(candidate, '-')
+		if idx < 0 {
+			break
+		}
+		candidate = candidate[:idx]
+	}
+	return lookupNormalizedLocale(values, "en")
+}
+
+func normalizeLocaleTag(lang string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(lang), "_", "-"))
+}
+
+func lookupNormalizedLocale(values map[string]string, norm string) string {
+	if v := values[norm]; strings.TrimSpace(v) != "" {
+		return v
+	}
+	bestKey := ""
+	bestVal := ""
+	for k, v := range values {
+		if strings.TrimSpace(v) == "" || normalizeLocaleTag(k) != norm {
+			continue
+		}
+		if bestKey == "" || k < bestKey {
+			bestKey = k
+			bestVal = v
 		}
 	}
-	return values["en"]
+	return bestVal
 }
