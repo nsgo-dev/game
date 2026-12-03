@@ -4,7 +4,34 @@
 
 ## 队伍
 
-`social.Parties` 管理开放队伍、成员上限、确定性的队长交接和匹配前的排队状态。创建时人数上限小于 1 的队伍可容纳 4 人；队长离开时由最早加入的成员接任，最后一名成员离开时队伍解散。任何成员加入或离开都会清除排队状态，队长需要用新的成员重新排队。
+`social.PartyService` 通过 `online/realtime` 管理临时队伍，让好友在赛前组队、赛后继续保持同一队伍，并将整支队伍合并为一张匹配票据排队：
+
+- **开放与封闭队伍**：`Create(ctx, leader, maxSize, open, label)` 创建队伍（`maxSize < 1` 时默认 `DefaultPartyMaxSize = 4`，上限由 `MaxPartySize` / `64` 控制；`label` 须为不超过 `MaxPartyLabelBytes = 128` 的合法 UTF-8）。`Join(ctx, partyID, member)` 在队伍开放或 `member` 持有有效邀请时直接加入（`PartyJoined`），在队伍封闭时记录入队申请并向队长推送 `CodePartyJoinRequest`（`PartyRequested`）。`Accept` 允许队长批准申请（向申请者推送 `CodePartyJoinAccepted`）或被邀请者接受自己的邀请。
+- **邀请与屏蔽**：`Invite(ctx, partyID, inviter, invitee)` 通过 `online/realtime` 发送 `CodePartyInvite` 通知（受 `InviteTTL`、`InviteRateLimit` 与 `PartyOptions.Friends` 的 `Blocked` 屏蔽检查及可选 `RequireFriendToInvite` 约束）。`Kick`、`Promote`、`SetOpen`、`SetLabel`、`Decline` 与 `CloseParty` 均校验队长权限。
+- **确定性队长交接与断线宽限**：队长调用 `Leave` 或在 `online/realtime` 上断线超过 `LeaderGracePeriod`（默认 `15s`，多设备在线不会误触发）后，断线成员被移出队伍并确定性地由最早加入的剩余成员（`Members[0]`）接任队长；最后一名成员离开时队伍解散。
+- **匹配与座位预留**：队长调用 `Queue(ctx, partyID, leader, mode, region, properties)` 会为全部当前成员生成一张带 `QueueProperties`（`Rating`、`Deadline`、`Strings`、`Numbers`、`Query`、`MinCount`、`MaxCount`、`CountMultiple`）的 `gameserver.Ticket`，已有等待票据时返回 `ErrPartyPending`。任何成员变动（`Join`、`Accept`、`Leave`、`Kick`、`CloseParty` 或断线超时）都会自动向 `PartyMatchmaker` 取消当前票据。调用 `DeliverMatch` 会向每位成员推送 `CodePartyMatchFound`（包含 `Matchup` 及各自对应的 `gameserver.SignedReservation`），同时保留队伍供下一局继续排队。
+- **队内小消息**：`SendData(ctx, partyID, sender, opcode, payload)` 以 `CodePartyData` 将不超过 `MaxPartyDataBytes = 2048` 字节的消息中继给其他成员，并受 `DataRateLimit` 限流。
+- **跨进程路由与实时套接字**：队伍状态保存在创建它的副本内存中，队伍 ID 内嵌所属节点标识，来自任意副本的操作都会经 `realtime.Bus` 自动路由到拥有该队伍的节点。`NewPartyService` 会在 `PartyOptions.Realtime` 上注册 `"party"` 消息处理器，供 `online/realtime/client` 通过 `Client.Request` 调用 `create`、`get`、`join`、`accept`、`decline`、`invite`、`leave`、`kick`、`promote`、`close`、`set_open`、`set_label`、`queue`、`cancel_queue` 与 `data`。
+
+```go
+rt, _ := realtime.NewService(realtime.Config{})
+defer rt.Close()
+mm := gameserver.NewMatchmaker(4)
+parties, _ := social.NewPartyService(social.PartyOptions{
+	Realtime:   rt,
+	Matchmaker: mm,
+})
+defer parties.Close()
+
+p, _ := parties.Create(context.Background(), "ana", 4, true, "coop")
+_, _, _ = parties.Join(context.Background(), p.ID, "ben")
+_, _ = parties.Queue(context.Background(), p.ID, "ana", "coop", "eu", social.QueueProperties{
+	Rating:  1200,
+	Strings: map[string]string{"version": "1.0"},
+})
+```
+
+对于不需要实时通知、限流或跨副本路由的单进程轻量调用方，`social.NewParties()` 保留同步内存版 `Parties`（`Create`、`Get`、`Join`、`RequestJoin`、`Accept`、`Leave`、`Kick`、`Promote`、`Close`、`SetOpen`、`SetLabel`、`SetPending`）。
 
 ## 好友与屏蔽
 
@@ -78,7 +105,7 @@ allowedOrigins:
 所有消息均以 UTF-8 JSON 文本帧传输，采用严格校验的版本化信封 `{v, type, id, body}`（`v: 1`）：
 
 - 服务端到客户端：`welcome`、`notification`、`status`、`ack`、`error`。
-- 客户端到服务端：`follow`、`unfollow`、`status`、`ping`。
+- 客户端到服务端：`follow`、`unfollow`、`status`、`ping`、`party`。
 
 ### 在线状态与好友自动关注
 
@@ -88,7 +115,7 @@ allowedOrigins:
 
 服务端代码通过 `Service.Notify(ctx, realtime.Notification{To, Code, Subject, Content, Sender, Persistent})` 发送通知：
 
-- 小于 `0` 的事件码保留给内置事件（`CodeFriendRequest = -1`、`CodeFriendAccepted = -2`、`CodeGroupJoinRequest = -3`、`CodeGroupJoinAccepted = -4`、`CodeTournamentRoundEnd = -5`、`CodeReward = -6`）；游戏自定义通知使用 `>= 0` 的事件码。
+- 小于 `0` 的事件码保留给内置事件（`CodeFriendRequest = -1`、`CodeFriendAccepted = -2`、`CodeGroupJoinRequest = -3`、`CodeGroupJoinAccepted = -4`、`CodeTournamentRoundEnd = -5`、`CodeReward = -6`、`CodePartyInvite = -7`、`CodePartyJoinRequest = -8`、`CodePartyJoinAccepted = -9`、`CodePartyUpdated = -10`、`CodePartyClosed = -11`、`CodePartyMatchFound = -12`、`CodePartyData = -13`）；游戏自定义通知使用 `>= 0` 的事件码。
 - 当 `Persistent` 为 `true` 时，通知先写入 `Config.Store` 再实时推送，离线玩家之后可通过 `GET /v1/notifications?cursor=&limit=` 分页拉取，并仅能由收件人通过 `DELETE /v1/notifications/{id}` 删除。
 - 当 `Persistent` 为 `false` 时，通知仅推送给当前在线会话，收件人离线时直接丢弃。
 
@@ -96,8 +123,8 @@ allowedOrigins:
 
 ### 跨进程总线
 
-在多副本部署中，`Service` 通过 `realtime.Bus` 分发实时通知、在线状态变更和重复会话踢出事件。默认使用进程内 `MemoryBus`；`pgstore.OpenBus(ctx, dsn, channel)` 基于已有 `pgx/v5` 依赖使用 PostgreSQL `LISTEN/NOTIFY`。超过 `MaxBusPayloadBytes` 的持久通知会以紧凑 ID 引用经总线广播，由接收副本从共享 SQL 存储加载完整内容后推送给本地连接。
+在多副本部署中，`Service` 通过 `realtime.Bus` 分发实时通知、在线状态变更、重复会话踢出和跨副本队伍路由事件。默认使用进程内 `MemoryBus`；`pgstore.OpenBus(ctx, dsn, channel)` 基于已有 `pgx/v5` 依赖使用 PostgreSQL `LISTEN/NOTIFY`。超过 `MaxBusPayloadBytes` 的持久通知会以紧凑 ID 引用经总线广播，由接收副本从共享 SQL 存储加载完整内容后推送给本地连接。
 
 ### 游戏客户端
 
-`online/realtime/client` 为原生与浏览器（`GOOS=js GOARCH=wasm`）上的 NSGo 游戏提供实时客户端。调用 `client.New` 与 `Start(ctx)` 在后台以指数退避维持连接；在游戏主循环的 `Update` 中非阻塞调用 `Poll()` 或 `Drain(fn)` 即可消费 `EventConnected`、`EventDisconnected`、`EventNotification`、`EventStatus` 和 `EventError`。`Follow`、`Unfollow` 与 `SetStatus` 会在重连后自动重放，`ListNotifications` 与 `DeleteNotification` 用于访问 HTTP 收件箱。
+`online/realtime/client` 为原生与浏览器（`GOOS=js GOARCH=wasm`）上的 NSGo 游戏提供实时客户端。调用 `client.New` 与 `Start(ctx)` 在后台以指数退避维持连接；在游戏主循环的 `Update` 中非阻塞调用 `Poll()` 或 `Drain(fn)` 即可消费 `EventConnected`、`EventDisconnected`、`EventNotification`、`EventStatus` 和 `EventError`。`Follow`、`Unfollow` 与 `SetStatus` 会在重连后自动重放，`Request` / `Send` 用于收发 `realtime.TypeParty` 等应用信封并等待服务端 `ack` 或 `error`，`ListNotifications` 与 `DeleteNotification` 用于访问 HTTP 收件箱。

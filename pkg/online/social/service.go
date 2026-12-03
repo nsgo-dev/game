@@ -290,6 +290,21 @@ func (s *Service) Blocked(ctx context.Context, a, b string) (bool, error) {
 	return s.store.Blocked(ctx, a, b)
 }
 
+// AreFriends reports whether a and b are mutual friends (StateFriend).
+func (s *Service) AreFriends(ctx context.Context, a, b string) (bool, error) {
+	if !validAccount(a) || !validAccount(b) {
+		return false, ErrInvalidAccount
+	}
+	if a == b {
+		return false, nil
+	}
+	edge, ok, err := s.store.Edge(ctx, a, b)
+	if err != nil {
+		return false, err
+	}
+	return ok && edge.State == StateFriend, nil
+}
+
 // FriendIDs returns up to limit of account's mutual friend IDs (all of them when limit <= 0),
 // ordered ascending. It satisfies the selfhost leaderboard FriendGraph interface directly.
 func (s *Service) FriendIDs(ctx context.Context, account string, limit int) ([]string, error) {

@@ -16,4 +16,4 @@ Embedding party fields into matchmaking tickets loses pre-match invites and make
 
 ## Consequences
 
-Realtime transports can route party operations and queue one ticket for all members. Cross-process routing and friend notifications remain adapter integrations.
+Realtime transports can route party operations and queue one ticket for all members. Cross-process routing, realtime WebSocket transport, join requests, friend invites, disconnect grace handover, rate-limited `SendData`, and `gameserver.Matchmaker` integration are implemented in [social party service](../../implemented/architecture/2026-12-03-social-party-service-1688.md).

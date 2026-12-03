@@ -231,6 +231,10 @@ Set `Rule` to replace the matching function; it receives a group of tickets with
 
 `MinCount`, `MaxCount` and `CountMultiple` let a queue start with fewer players and fill only valid party-preserving sizes. Zero values retain the previous exact `RoomSize` behavior. Matchmaker queue operations are safe for concurrent enqueue, cancel, listing and matching.
 
+### Parties
+
+Instead of assembling `Ticket.Party` manually before each queue, wire `Matchmaker` into [`social.PartyService`](social.md#parties) (`PartyOptions{Matchmaker: mm, Realtime: rt}`). The party leader's `Queue` builds one `Ticket` with all current members and `QueueProperties`, refuses duplicate queues while one is pending, cancels the ticket automatically on any membership change or disconnect timeout, and pushes match results or signed seat reservations (`DeliverMatch`) to every member while keeping the party together between matches.
+
 ## Rooms
 
 `Rooms` groups peers into independent rooms with a per-match lifecycle and its own packet inboxes. `JoinOrCreate(capacity, peer)` admits a peer to the lowest-numbered public waiting room without a password that has a free seat, or opens a room when none is available. The select-and-admit operation is serialized for concurrent callers, and a room that fills between selection and admission is retried. It ignores room modes; a server that configures `Rooms.Modes` uses `QuickJoin` below.

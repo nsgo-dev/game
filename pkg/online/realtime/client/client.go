@@ -128,6 +128,26 @@ const (
 	defaultMaxEvents      = 256
 )
 
+// ServerError is returned by Client.Request when the server replies with an
+// error envelope for that request ID.
+type ServerError struct {
+	Code    string
+	Message string
+}
+
+// Error implements the error interface.
+func (e *ServerError) Error() string {
+	if e.Message != "" {
+		return "realtime/client: " + e.Code + ": " + e.Message
+	}
+	return "realtime/client: " + e.Code
+}
+
+type requestResult struct {
+	data json.RawMessage
+	err  error
+}
+
 // Client maintains one reconnecting realtime WebSocket connection and exposes
 // non-blocking event polling for a game loop, plus HTTP inbox helpers. It is
 // safe for concurrent use.
@@ -150,6 +170,7 @@ type Client struct {
 	following map[string]struct{}
 	status    string
 	hasStatus bool
+	pending   map[string]chan requestResult
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -200,6 +221,7 @@ func New(opts Options) (*Client, error) {
 		httpCli:   httpCli,
 		state:     StateDisconnected,
 		following: make(map[string]struct{}),
+		pending:   make(map[string]chan requestResult),
 	}, nil
 }
 
@@ -281,8 +303,13 @@ func (c *Client) Close() error {
 	cancel := c.cancel
 	sock := c.sock
 	c.sock = nil
+	pending := c.pending
+	c.pending = nil
 	c.mu.Unlock()
 
+	for _, ch := range pending {
+		ch <- requestResult{err: realtime.ErrClosed}
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -426,6 +453,101 @@ func (c *Client) SetStatus(status string) error {
 		return c.sendEnvelope(sock, realtime.TypeStatus, realtime.SetStatusBody{Status: status})
 	}
 	return nil
+}
+
+// Send transmits an application-level envelope (such as realtime.TypeParty) over
+// the active WebSocket without waiting for an acknowledgement.
+func (c *Client) Send(msgType string, body any) error {
+	if msgType == "" {
+		return errors.New("realtime/client: empty message type")
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return realtime.ErrClosed
+	}
+	sock := c.sock
+	connected := c.state == StateConnected
+	c.mu.Unlock()
+	if !connected || sock == nil {
+		return errors.New("realtime/client: not connected")
+	}
+	return c.sendEnvelope(sock, msgType, body)
+}
+
+// Request transmits an application-level envelope (such as realtime.TypeParty)
+// over the active WebSocket and waits for the matching server ack (returning
+// AckBody.Data) or error envelope.
+func (c *Client) Request(ctx context.Context, msgType string, body any) (json.RawMessage, error) {
+	if msgType == "" {
+		return nil, errors.New("realtime/client: empty message type")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	id := "c-" + strconv.FormatUint(c.reqSeq.Add(1), 10)
+	frame, err := realtime.EncodeEnvelope(msgType, id, body)
+	if err != nil {
+		return nil, err
+	}
+
+	ch := make(chan requestResult, 1)
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, realtime.ErrClosed
+	}
+	sock := c.sock
+	if c.state != StateConnected || sock == nil {
+		c.mu.Unlock()
+		return nil, errors.New("realtime/client: not connected")
+	}
+	if c.pending == nil {
+		c.pending = make(map[string]chan requestResult)
+	}
+	c.pending[id] = ch
+	c.mu.Unlock()
+
+	if err := sock.SendText(string(frame)); err != nil {
+		c.takePending(id)
+		return nil, err
+	}
+
+	select {
+	case res := <-ch:
+		return res.data, res.err
+	case <-ctx.Done():
+		c.takePending(id)
+		return nil, ctx.Err()
+	}
+}
+
+func (c *Client) takePending(id string) chan requestResult {
+	if id == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch, ok := c.pending[id]
+	if ok {
+		delete(c.pending, id)
+	}
+	return ch
+}
+
+func (c *Client) failAllPending(err error) {
+	c.mu.Lock()
+	pending := c.pending
+	if len(pending) > 0 {
+		c.pending = make(map[string]chan requestResult)
+	}
+	c.mu.Unlock()
+	for _, ch := range pending {
+		ch <- requestResult{err: err}
+	}
 }
 
 // ListNotifications fetches one cursor-paginated page of persistent
@@ -610,10 +732,12 @@ func (c *Client) runLoop(ctx context.Context) {
 			c.closed = true
 			c.state = StateClosed
 			c.mu.Unlock()
+			c.failAllPending(realtime.ErrClosed)
 			return
 		}
 		c.state = StateDisconnected
 		c.mu.Unlock()
+		c.failAllPending(errors.New("realtime/client: disconnected"))
 
 		if welcomed {
 			backoff = c.opts.InitialBackoff
@@ -747,10 +871,27 @@ func (c *Client) handleEnvelope(sock Socket, env realtime.Envelope) bool {
 			c.pushEvent(Event{Kind: EventError, Err: err})
 			return false
 		}
+		if ch := c.takePending(env.ID); ch != nil {
+			ch <- requestResult{err: &ServerError{Code: eb.Code, Message: eb.Message}}
+			return false
+		}
 		c.pushEvent(Event{Kind: EventError, Code: eb.Code, Message: eb.Message})
 
 	case realtime.TypeAck:
-		// Request acknowledgement requires no game-loop event.
+		if ch := c.takePending(env.ID); ch != nil {
+			var ack realtime.AckBody
+			if len(env.Body) > 0 {
+				if err := realtime.DecodeBody(env.Body, &ack); err != nil {
+					ch <- requestResult{err: err}
+					return false
+				}
+				if !ack.OK {
+					ch <- requestResult{err: errors.New("realtime/client: server rejected request")}
+					return false
+				}
+			}
+			ch <- requestResult{data: ack.Data}
+		}
 	}
 	return false
 }

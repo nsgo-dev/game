@@ -231,6 +231,10 @@ rooms := mm.Match()       // []gameserver.Matchup，含 TicketIDs 与 Players
 
 `MinCount`、`MaxCount` 和 `CountMultiple` 允许队列在较少玩家时开局，并且只形成保持队伍完整的合法人数。零值保持之前严格使用 `RoomSize` 的行为。Matchmaker 的入队、取消、列表和匹配操作支持并发调用。
 
+### 队伍
+
+不必在每次排队前手动拼装 `Ticket.Party`，只需把 `Matchmaker` 接入 [`social.PartyService`](social.md#队伍)（`PartyOptions{Matchmaker: mm, Realtime: rt}`）。队长调用 `Queue` 会为当前全部成员与 `QueueProperties` 生成一张 `Ticket`，排队期间拒绝重复排队，成员变动或断线超时时自动取消待匹配票据，并在匹配完成时通过 `DeliverMatch` 将匹配结果或签名座位预留推送给每位成员，同时保留队伍以便赛后继续一起排队。
+
 ## 房间
 
 `Rooms` 把 peer 分成相互独立的房间，每场比赛有独立生命周期与各自的收件箱。`JoinOrCreate(capacity, peer)` 会把 peer 加入编号最低、没有密码且有空位的公开等待房间，没有可用房间时创建新房间。并发调用会串行执行选择与入场，如果选择后房间已满则重试。它不区分房间 mode；配置了 `Rooms.Modes` 的服务器使用下文的 `QuickJoin`。

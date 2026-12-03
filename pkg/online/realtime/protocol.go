@@ -79,6 +79,7 @@ const (
 	TypeFollow       = "follow"
 	TypeUnfollow     = "unfollow"
 	TypePing         = "ping"
+	TypeParty        = "party"
 	TypeAck          = "ack"
 	TypeError        = "error"
 )
@@ -98,6 +99,20 @@ const (
 	CodeTournamentRoundEnd = -5
 	// CodeReward notifies an account of a newly granted reward in the reward inbox.
 	CodeReward = -6
+	// CodePartyInvite notifies an account of an invitation to join a party.
+	CodePartyInvite = -7
+	// CodePartyJoinRequest notifies a party leader of a pending join request.
+	CodePartyJoinRequest = -8
+	// CodePartyJoinAccepted notifies an account that its party join request was approved.
+	CodePartyJoinAccepted = -9
+	// CodePartyUpdated notifies party members of membership, leader, label, or queue state changes.
+	CodePartyUpdated = -10
+	// CodePartyClosed notifies party members that the party closed or they were removed.
+	CodePartyClosed = -11
+	// CodePartyMatchFound notifies party members of a match result or seat reservation.
+	CodePartyMatchFound = -12
+	// CodePartyData carries a relayed party data message between party members.
+	CodePartyData = -13
 )
 
 // IsReservedCode reports whether code is in the reserved built-in range (code < 0).
@@ -142,13 +157,23 @@ type StatusEvent struct {
 
 // AckBody is the body of a server-to-client "ack" envelope.
 type AckBody struct {
-	OK bool `json:"ok"`
+	OK   bool            `json:"ok"`
+	Data json.RawMessage `json:"data,omitempty"`
 }
 
 // ErrorBody is the body of a server-to-client "error" envelope.
 type ErrorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
+}
+
+// Error implements error so MessageHandler implementations can return
+// structured WebSocket error codes.
+func (e ErrorBody) Error() string {
+	if e.Message != "" {
+		return e.Code + ": " + e.Message
+	}
+	return e.Code
 }
 
 // EncodeEnvelope serializes a version-1 Envelope with body marshaled as JSON.

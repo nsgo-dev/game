@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -648,5 +649,92 @@ func TestHandshakeOriginAndCredentialValidation(t *testing.T) {
 	t.Cleanup(func() { _ = ws.Close(wsclient.CloseNormal, "") })
 	if proto := ws.Protocol(); proto != "" {
 		t.Fatalf("server echoed protocol %q when only auth subprotocol was offered, want empty", proto)
+	}
+}
+
+func TestRegisterHandlerAndStatusListener(t *testing.T) {
+	svc, err := realtime.NewService(realtime.Config{Verify: testVerifier, PingInterval: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	// Built-in types cannot be overridden.
+	if _, err := svc.RegisterHandler(realtime.TypePing, func(context.Context, string, realtime.Envelope) (any, error) {
+		return nil, nil
+	}); err == nil {
+		t.Fatal("expected built-in handler registration to fail")
+	}
+
+	unreg, err := svc.RegisterHandler(realtime.TypeParty, func(_ context.Context, account string, env realtime.Envelope) (any, error) {
+		var body struct {
+			Echo string `json:"echo"`
+		}
+		if err := realtime.DecodeBody(env.Body, &body); err != nil {
+			return nil, realtime.ErrorBody{Code: "bad_echo", Message: err.Error()}
+		}
+		return map[string]string{"account": account, "echo": body.Echo}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var statusMu sync.Mutex
+	var transitions []realtime.StatusEvent
+	cancelStatus := svc.AddStatusListener(func(ev realtime.StatusEvent) {
+		statusMu.Lock()
+		transitions = append(transitions, ev)
+		statusMu.Unlock()
+	})
+	defer cancelStatus()
+
+	srv := httptest.NewServer(svc.Handler())
+	t.Cleanup(srv.Close)
+
+	ws := dialRealtime(t, srv.URL, "tok:alice", "pc", false)
+	_ = recvEnvelope(t, ws, 2*time.Second) // welcome
+
+	sendEnvelope(t, ws, realtime.TypeParty, "p-1", map[string]string{"echo": "hi"})
+	ack := recvEnvelope(t, ws, 2*time.Second)
+	if ack.Type != realtime.TypeAck || ack.ID != "p-1" {
+		t.Fatalf("ack = %+v", ack)
+	}
+	var ab realtime.AckBody
+	if err := realtime.DecodeBody(ack.Body, &ab); err != nil || !ab.OK || !strings.Contains(string(ab.Data), `"echo":"hi"`) {
+		t.Fatalf("ack body = %+v (%v)", ab, err)
+	}
+
+	sendEnvelope(t, ws, realtime.TypeParty, "p-2", map[string]string{"wrong": "field"})
+	errEnv := recvEnvelope(t, ws, 2*time.Second)
+	if errEnv.Type != realtime.TypeError || errEnv.ID != "p-2" {
+		t.Fatalf("errEnv = %+v", errEnv)
+	}
+	var eb realtime.ErrorBody
+	if err := realtime.DecodeBody(errEnv.Body, &eb); err != nil || eb.Code != "bad_echo" {
+		t.Fatalf("eb = %+v (%v)", eb, err)
+	}
+
+	unreg()
+	sendEnvelope(t, ws, realtime.TypeParty, "p-3", map[string]string{"echo": "after"})
+	errEnv2 := recvEnvelope(t, ws, 2*time.Second)
+	if errEnv2.Type != realtime.TypeError {
+		t.Fatalf("expected error after unregister, got %+v", errEnv2)
+	}
+
+	_ = ws.Close(wsclient.CloseNormal, "")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		statusMu.Lock()
+		n := len(transitions)
+		statusMu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	statusMu.Lock()
+	defer statusMu.Unlock()
+	if len(transitions) != 2 || !transitions[0].Online || transitions[1].Online || transitions[0].Account != "alice" {
+		t.Fatalf("transitions = %+v", transitions)
 	}
 }

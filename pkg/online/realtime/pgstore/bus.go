@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -275,6 +276,9 @@ func cloneBusEvent(ev realtime.BusEvent) realtime.BusEvent {
 	if ev.Status != nil {
 		cp := *ev.Status
 		ev.Status = &cp
+	}
+	if ev.Payload != nil {
+		ev.Payload = slices.Clone(ev.Payload)
 	}
 	return ev
 }

@@ -59,6 +59,13 @@ func TestReservedCodesAndValidation(t *testing.T) {
 		realtime.CodeGroupJoinAccepted,
 		realtime.CodeTournamentRoundEnd,
 		realtime.CodeReward,
+		realtime.CodePartyInvite,
+		realtime.CodePartyJoinRequest,
+		realtime.CodePartyJoinAccepted,
+		realtime.CodePartyUpdated,
+		realtime.CodePartyClosed,
+		realtime.CodePartyMatchFound,
+		realtime.CodePartyData,
 	} {
 		if !realtime.IsReservedCode(code) {
 			t.Errorf("IsReservedCode(%d) = false, want true", code)

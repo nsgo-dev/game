@@ -2,7 +2,9 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -21,15 +23,16 @@ const (
 
 // BusEvent is one event broadcast between realtime service replicas over a Bus.
 type BusEvent struct {
-	V              int           `json:"v"`
-	Kind           string        `json:"kind"`
-	Origin         string        `json:"origin"`
-	To             string        `json:"to,omitempty"`
-	Device         string        `json:"device,omitempty"`
-	SessionID      string        `json:"sessionId,omitempty"`
-	Notification   *Notification `json:"notification,omitempty"`
-	NotificationID uint64        `json:"notificationId,omitempty"`
-	Status         *StatusEvent  `json:"status,omitempty"`
+	V              int             `json:"v"`
+	Kind           string          `json:"kind"`
+	Origin         string          `json:"origin"`
+	To             string          `json:"to,omitempty"`
+	Device         string          `json:"device,omitempty"`
+	SessionID      string          `json:"sessionId,omitempty"`
+	Notification   *Notification   `json:"notification,omitempty"`
+	NotificationID uint64          `json:"notificationId,omitempty"`
+	Status         *StatusEvent    `json:"status,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
 }
 
 // Bus distributes realtime events across service processes. Implementations
@@ -127,6 +130,9 @@ func cloneBusEvent(ev BusEvent) BusEvent {
 	if ev.Status != nil {
 		cp := *ev.Status
 		ev.Status = &cp
+	}
+	if ev.Payload != nil {
+		ev.Payload = slices.Clone(ev.Payload)
 	}
 	return ev
 }

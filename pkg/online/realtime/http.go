@@ -384,6 +384,10 @@ func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
 
 	if emitOnline {
 		s.pushStatusToSessions(followers, onlineEv)
+		s.mu.RLock()
+		listeners := s.statusListenersLocked()
+		s.mu.RUnlock()
+		notifyStatusListeners(listeners, onlineEv)
 	}
 	if publishOnline {
 		pubCtx, pubCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
@@ -427,6 +431,10 @@ func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
 	publishOffline, emitOffline, offlineEv, offFollowers := s.unregisterSession(sess)
 	if emitOffline {
 		s.pushStatusToSessions(offFollowers, offlineEv)
+		s.mu.RLock()
+		listeners := s.statusListenersLocked()
+		s.mu.RUnlock()
+		notifyStatusListeners(listeners, offlineEv)
 	}
 	if publishOffline {
 		pubCtx, pubCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
@@ -615,7 +623,24 @@ func (s *Service) handleClientText(sess *wsSession, payload []byte) {
 		}
 		s.sendSessionAck(sess, env.ID)
 	default:
-		s.sendSessionError(sess, env.ID, "unknown_type", "unsupported message type")
+		h := s.getMessageHandler(env.Type)
+		if h == nil {
+			s.sendSessionError(sess, env.ID, "unknown_type", "unsupported message type")
+			return
+		}
+		hCtx, hCancel := context.WithTimeout(s.baseCtx, 5*time.Second)
+		reply, err := h(hCtx, sess.account, env)
+		hCancel()
+		if err != nil {
+			var eb ErrorBody
+			if errors.As(err, &eb) && eb.Code != "" {
+				s.sendSessionError(sess, env.ID, eb.Code, eb.Message)
+			} else {
+				s.sendSessionError(sess, env.ID, "bad_request", err.Error())
+			}
+			return
+		}
+		s.sendSessionAckData(sess, env.ID, reply)
 	}
 }
 
@@ -624,6 +649,24 @@ func (s *Service) sendSessionAck(sess *wsSession, id string) {
 		return
 	}
 	if frame, err := EncodeEnvelope(TypeAck, id, AckBody{OK: true}); err == nil {
+		sess.enqueueText(frame)
+	}
+}
+
+func (s *Service) sendSessionAckData(sess *wsSession, id string, data any) {
+	if id == "" {
+		return
+	}
+	if data == nil {
+		s.sendSessionAck(sess, id)
+		return
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		s.sendSessionError(sess, id, "internal", "failed to encode reply")
+		return
+	}
+	if frame, err := EncodeEnvelope(TypeAck, id, AckBody{OK: true, Data: raw}); err == nil {
 		sess.enqueueText(frame)
 	}
 }

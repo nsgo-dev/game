@@ -49,6 +49,13 @@ func (f FriendListerFunc) Friends(ctx context.Context, account string) ([]string
 	return f(ctx, account)
 }
 
+// MessageHandler handles a custom client-to-server Envelope type on an
+// authenticated WebSocket session. When err is non-nil, an ErrorBody (if err
+// unwraps to ErrorBody) or generic error envelope is sent back to the session;
+// otherwise, if env.ID is non-empty, an ack envelope is sent carrying reply as
+// optional JSON data.
+type MessageHandler func(ctx context.Context, account string, env Envelope) (reply any, err error)
+
 // Config configures a realtime Service.
 type Config struct {
 	// Verify authenticates bearer tokens on WebSocket handshakes and HTTP
@@ -125,14 +132,17 @@ type Service struct {
 	ephemeralID atomic.Uint64
 	sessionSeq  atomic.Uint64
 
-	mu        sync.RWMutex
-	closed    bool
-	byDevice  map[sessionKey]*wsSession
-	byAccount map[string]map[*wsSession]struct{}
-	byID      map[string]*wsSession
-	followers map[string]map[*wsSession]struct{}
-	presence  map[string]presenceEntry
-	remote    map[string]map[string]presenceEntry
+	mu           sync.RWMutex
+	closed       bool
+	byDevice     map[sessionKey]*wsSession
+	byAccount    map[string]map[*wsSession]struct{}
+	byID         map[string]*wsSession
+	followers    map[string]map[*wsSession]struct{}
+	presence     map[string]presenceEntry
+	remote       map[string]map[string]presenceEntry
+	handlers     map[string]MessageHandler
+	statusSubSeq uint64
+	statusSubs   map[uint64]func(StatusEvent)
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -201,6 +211,8 @@ func NewService(cfg Config) (*Service, error) {
 		followers:      make(map[string]map[*wsSession]struct{}),
 		presence:       make(map[string]presenceEntry),
 		remote:         make(map[string]map[string]presenceEntry),
+		handlers:       make(map[string]MessageHandler),
+		statusSubs:     make(map[uint64]func(StatusEvent)),
 		baseCtx:        baseCtx,
 		baseCancel:     baseCancel,
 	}
@@ -216,6 +228,94 @@ func NewService(cfg Config) (*Service, error) {
 
 // Store returns the persistent notification Store configured for the service.
 func (s *Service) Store() Store { return s.store }
+
+// Bus returns the cross-process Bus configured for the service.
+func (s *Service) Bus() Bus { return s.bus }
+
+// NodeID returns this service instance's unique replica identifier.
+func (s *Service) NodeID() string { return s.nodeID }
+
+// RegisterHandler registers fn to handle custom client-to-server Envelope
+// messages of msgType (such as TypeParty). Built-in types (ping, follow,
+// unfollow, status, welcome, notification, ack, error) cannot be overridden.
+// The returned function unregisters the handler.
+func (s *Service) RegisterHandler(msgType string, fn MessageHandler) (func(), error) {
+	if msgType == "" || fn == nil {
+		return nil, errors.New("realtime: invalid message handler")
+	}
+	switch msgType {
+	case TypeWelcome, TypeNotification, TypeStatus, TypeFollow, TypeUnfollow, TypePing, TypeAck, TypeError:
+		return nil, fmt.Errorf("realtime: cannot override built-in message type %q", msgType)
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil, ErrClosed
+	}
+	if s.handlers == nil {
+		s.handlers = make(map[string]MessageHandler)
+	}
+	s.handlers[msgType] = fn
+	s.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			delete(s.handlers, msgType)
+			s.mu.Unlock()
+		})
+	}, nil
+}
+
+// AddStatusListener registers fn to be invoked whenever any account transitions
+// online or offline across local and remote replica sessions. The returned
+// function unregisters the listener.
+func (s *Service) AddStatusListener(fn func(StatusEvent)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.mu.Lock()
+	if s.statusSubs == nil {
+		s.statusSubs = make(map[uint64]func(StatusEvent))
+	}
+	s.statusSubSeq++
+	id := s.statusSubSeq
+	s.statusSubs[id] = fn
+	s.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			delete(s.statusSubs, id)
+			s.mu.Unlock()
+		})
+	}
+}
+
+func (s *Service) statusListenersLocked() []func(StatusEvent) {
+	if len(s.statusSubs) == 0 {
+		return nil
+	}
+	out := make([]func(StatusEvent), 0, len(s.statusSubs))
+	for _, fn := range s.statusSubs {
+		out = append(out, fn)
+	}
+	return out
+}
+
+func notifyStatusListeners(listeners []func(StatusEvent), ev StatusEvent) {
+	for _, fn := range listeners {
+		fn(ev)
+	}
+}
+
+func (s *Service) getMessageHandler(msgType string) MessageHandler {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.handlers[msgType]
+}
 
 // Close unsubscribes from the Bus, closes all active WebSocket connections
 // with close code 1001 (Going Away), and waits for session goroutines to exit.
@@ -710,6 +810,7 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 		}
 		s.mu.Lock()
 		prev, wasOnline := s.statusLocked(st.Account)
+		var transition *StatusEvent
 		if st.Online {
 			origins := s.remote[st.Account]
 			if origins == nil {
@@ -720,6 +821,10 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 				online:  true,
 				status:  st.Status,
 				updated: st.Updated,
+			}
+			if !wasOnline {
+				evCopy := st
+				transition = &evCopy
 			}
 			if wasOnline && st.Status == prev.Status {
 				s.mu.Unlock()
@@ -738,10 +843,21 @@ func (s *Service) handleBusEvent(ev BusEvent) {
 				s.mu.Unlock()
 				return
 			}
+			if wasOnline {
+				evCopy := st
+				transition = &evCopy
+			}
 		}
 		followers := s.followerSnapshotLocked(st.Account)
+		var listeners []func(StatusEvent)
+		if transition != nil {
+			listeners = s.statusListenersLocked()
+		}
 		s.mu.Unlock()
 		s.pushStatusToSessions(followers, st)
+		if transition != nil {
+			notifyStatusListeners(listeners, *transition)
+		}
 	case BusEventKick:
 		if ev.To == "" || s.cfg.DuplicatePolicy != DuplicateReplaceOld {
 			return

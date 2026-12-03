@@ -3,6 +3,7 @@ package client_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -285,5 +286,66 @@ func TestClientBoundedQueueAndContextCancelState(t *testing.T) {
 	}
 	if cli.State() != client.StateClosed {
 		t.Fatalf("state after ctx cancel = %v, want StateClosed", cli.State())
+	}
+}
+
+func TestClientRequestResponseAndServerError(t *testing.T) {
+	var sock *loopbackSocket
+	sock = newLoopbackSocket(func(text string) {
+		env, err := realtime.DecodeEnvelope([]byte(text))
+		if err != nil {
+			return
+		}
+		var req map[string]string
+		_ = realtime.DecodeBody(env.Body, &req)
+		if req["fail"] == "yes" {
+			frame, _ := realtime.EncodeEnvelope(realtime.TypeError, env.ID, realtime.ErrorBody{
+				Code:    "party_full",
+				Message: "full",
+			})
+			sock.pushText(string(frame))
+			return
+		}
+		frame, _ := realtime.EncodeEnvelope(realtime.TypeAck, env.ID, realtime.AckBody{
+			OK:   true,
+			Data: json.RawMessage(`{"id":"p1"}`),
+		})
+		sock.pushText(string(frame))
+	})
+	welcome, _ := realtime.EncodeEnvelope(realtime.TypeWelcome, "", realtime.WelcomeBody{
+		Account:   "alice",
+		Session:   "s-1",
+		MaxFollow: 200,
+	})
+	sock.pushText(string(welcome))
+
+	cli, err := client.New(client.Options{
+		URL:            "https://api.example.com",
+		Token:          "tok:alice",
+		InitialBackoff: 10 * time.Millisecond,
+		PollInterval:   5 * time.Millisecond,
+		Dial: func(_ context.Context, _ string, _ wsclient.Options) (client.Socket, error) {
+			return sock, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cli.Start(ctx)
+	_ = waitEvent(t, cli, client.EventConnected, 2*time.Second)
+
+	data, err := cli.Request(ctx, realtime.TypeParty, map[string]string{"action": "create"})
+	if err != nil || string(data) != `{"id":"p1"}` {
+		t.Fatalf("Request = (%s, %v)", data, err)
+	}
+
+	_, err = cli.Request(ctx, realtime.TypeParty, map[string]string{"fail": "yes"})
+	var se *client.ServerError
+	if !errors.As(err, &se) || se.Code != "party_full" {
+		t.Fatalf("expected ServerError(party_full), got %v", err)
 	}
 }

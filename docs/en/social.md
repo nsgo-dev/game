@@ -4,7 +4,34 @@
 
 ## Parties
 
-`social.Parties` manages open parties, member limits, deterministic leader handover and pending queue state before matchmaking. A party created with a size below 1 holds 4 players; when the leader leaves, the member who joined earliest leads, and the last member to leave disbands the party. Any member joining or leaving clears the pending queue state, so the leader queues again with the new members.
+`social.PartyService` manages ephemeral parties over `online/realtime` so friends can group up before a match, stay together across matches, and queue as a single matchmaking ticket:
+
+- **Open and closed parties**: `Create(ctx, leader, maxSize, open, label)` opens a party (`maxSize < 1` defaults to `DefaultPartyMaxSize = 4`, capped at `MaxPartySize` / `64`; `label` is validated UTF-8 up to `MaxPartyLabelBytes = 128`). `Join(ctx, partyID, member)` admits `member` directly when `Open` is true or when `member` holds a valid invitation (`PartyJoined`), or records a join request and pushes `CodePartyJoinRequest` to the leader when closed (`PartyRequested`). `Accept` admits a pending join request when called by the leader (pushing `CodePartyJoinAccepted`) or accepts an invitation when called by the invitee.
+- **Invites and blocks**: `Invite(ctx, partyID, inviter, invitee)` sends `CodePartyInvite` via `online/realtime` (honoring `InviteTTL`, `InviteRateLimit`, and `PartyOptions.Friends` blocks via `Blocked` and optional `RequireFriendToInvite`). `Kick`, `Promote`, `SetOpen`, `SetLabel`, `Decline`, and `CloseParty` enforce leader authorization.
+- **Deterministic leader handover and disconnect grace**: when the leader calls `Leave` or stays offline on `online/realtime` past `LeaderGracePeriod` (default `15s`, multi-device safe), the disconnected member is removed and leadership passes deterministically to the earliest remaining member (`Members[0]`). When the last member leaves, the party closes.
+- **Matchmaking and seat reservations**: `Queue(ctx, partyID, leader, mode, region, properties)` submits one `gameserver.Ticket` containing every member and `QueueProperties` (`Rating`, `Deadline`, `Strings`, `Numbers`, `Query`, `MinCount`, `MaxCount`, `CountMultiple`), refusing duplicate queues with `ErrPartyPending`. Any membership change (`Join`, `Accept`, `Leave`, `Kick`, `CloseParty`, or disconnect timeout) atomically cancels the pending ticket in `PartyMatchmaker`. Calling `DeliverMatch` pushes `CodePartyMatchFound` (with the `Matchup` and each member's own `gameserver.SignedReservation`) to every member while keeping the party intact for the next match.
+- **Party data relay**: `SendData(ctx, partyID, sender, opcode, payload)` relays small messages (up to `MaxPartyDataBytes = 2048`) as `CodePartyData` to all other members, protected by `DataRateLimit`.
+- **Cross-process routing and realtime socket**: party state lives in memory on the replica that created it, and party IDs encode the owning node so operations from any replica route over `realtime.Bus`. `NewPartyService` registers the `"party"` WebSocket message handler on `PartyOptions.Realtime`, allowing clients using `online/realtime/client` to invoke `create`, `get`, `join`, `accept`, `decline`, `invite`, `leave`, `kick`, `promote`, `close`, `set_open`, `set_label`, `queue`, `cancel_queue`, and `data` via `Client.Request`.
+
+```go
+rt, _ := realtime.NewService(realtime.Config{})
+defer rt.Close()
+mm := gameserver.NewMatchmaker(4)
+parties, _ := social.NewPartyService(social.PartyOptions{
+	Realtime:   rt,
+	Matchmaker: mm,
+})
+defer parties.Close()
+
+p, _ := parties.Create(context.Background(), "ana", 4, true, "coop")
+_, _, _ = parties.Join(context.Background(), p.ID, "ben")
+_, _ = parties.Queue(context.Background(), p.ID, "ana", "coop", "eu", social.QueueProperties{
+	Rating:  1200,
+	Strings: map[string]string{"version": "1.0"},
+})
+```
+
+For lightweight single-process callers that do not need realtime notifications, rate limits, or cross-replica routing, `social.NewParties()` provides the synchronous in-memory `Parties` core (`Create`, `Get`, `Join`, `RequestJoin`, `Accept`, `Leave`, `Kick`, `Promote`, `Close`, `SetOpen`, `SetLabel`, `SetPending`).
 
 ## Friends and blocks
 
@@ -78,7 +105,7 @@ Clients authenticate during the opening handshake with an account token verified
 All messages travel as UTF-8 JSON text frames carrying a strict versioned envelope `{v, type, id, body}` (`v: 1`):
 
 - Server to client: `welcome`, `notification`, `status`, `ack`, `error`.
-- Client to server: `follow`, `unfollow`, `status`, `ping`.
+- Client to server: `follow`, `unfollow`, `status`, `ping`, `party`.
 
 ### Online status and auto-follow
 
@@ -88,7 +115,7 @@ Clients send `follow` and `unfollow` envelopes (subject to `Config.MaxFollow`, d
 
 Server code sends notifications with `Service.Notify(ctx, realtime.Notification{To, Code, Subject, Content, Sender, Persistent})`:
 
-- Codes below `0` are reserved for built-in events (`CodeFriendRequest = -1`, `CodeFriendAccepted = -2`, `CodeGroupJoinRequest = -3`, `CodeGroupJoinAccepted = -4`, `CodeTournamentRoundEnd = -5`, `CodeReward = -6`). Game-defined notifications use codes `>= 0`.
+- Codes below `0` are reserved for built-in events (`CodeFriendRequest = -1`, `CodeFriendAccepted = -2`, `CodeGroupJoinRequest = -3`, `CodeGroupJoinAccepted = -4`, `CodeTournamentRoundEnd = -5`, `CodeReward = -6`, `CodePartyInvite = -7`, `CodePartyJoinRequest = -8`, `CodePartyJoinAccepted = -9`, `CodePartyUpdated = -10`, `CodePartyClosed = -11`, `CodePartyMatchFound = -12`, `CodePartyData = -13`). Game-defined notifications use codes `>= 0`.
 - When `Persistent` is true, the notification is saved in `Config.Store` before live delivery so offline recipients can retrieve it later with cursor pagination (`GET /v1/notifications?cursor=&limit=`) and delete it (`DELETE /v1/notifications/{id}`, recipient-only).
 - When `Persistent` is false, the notification is pushed only to currently connected sessions and dropped if the recipient is offline.
 
@@ -96,8 +123,8 @@ Server code sends notifications with `Service.Notify(ctx, realtime.Notification{
 
 ### Cross-process bus
 
-Across multiple backend replicas, `Service` distributes live notifications, online status transitions, and duplicate-session kicks through `realtime.Bus`. `MemoryBus` runs in-process by default; `pgstore.OpenBus(ctx, dsn, channel)` uses PostgreSQL `LISTEN/NOTIFY` with `pgx/v5` and no extra dependencies. Persistent notifications whose JSON exceeds `MaxBusPayloadBytes` are sent across the bus as compact ID references and loaded from the shared SQL store by receiving replicas.
+Across multiple backend replicas, `Service` distributes live notifications, online status transitions, duplicate-session kicks, and party routing messages through `realtime.Bus`. `MemoryBus` runs in-process by default; `pgstore.OpenBus(ctx, dsn, channel)` uses PostgreSQL `LISTEN/NOTIFY` with `pgx/v5` and no extra dependencies. Persistent notifications whose JSON exceeds `MaxBusPayloadBytes` are sent across the bus as compact ID references and loaded from the shared SQL store by receiving replicas.
 
 ### Game client
 
-`online/realtime/client` connects NSGo games to `realtime.Service` on native targets and in the browser (`GOOS=js GOARCH=wasm`). Call `client.New` and `Start(ctx)` to maintain the socket with exponential reconnect backoff; inside the game loop's `Update`, call `Poll()` or `Drain(fn)` without blocking to consume `EventConnected`, `EventDisconnected`, `EventNotification`, `EventStatus`, and `EventError`. `Follow`, `Unfollow`, and `SetStatus` automatically replay after reconnects, and `ListNotifications` / `DeleteNotification` access the HTTP inbox.
+`online/realtime/client` connects NSGo games to `realtime.Service` on native targets and in the browser (`GOOS=js GOARCH=wasm`). Call `client.New` and `Start(ctx)` to maintain the socket with exponential reconnect backoff; inside the game loop's `Update`, call `Poll()` or `Drain(fn)` without blocking to consume `EventConnected`, `EventDisconnected`, `EventNotification`, `EventStatus`, and `EventError`. `Follow`, `Unfollow`, and `SetStatus` automatically replay after reconnects, `Request` / `Send` exchange application envelopes such as `realtime.TypeParty` with server acks/errors, and `ListNotifications` / `DeleteNotification` access the HTTP inbox.
