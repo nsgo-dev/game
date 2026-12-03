@@ -288,7 +288,7 @@
           "type": "string"
         },
         "a11yName": {
-          "description": "AccessibleName is the spoken name for this node.",
+          "description": "AccessibleName is the spoken name for this node. When empty, hosts may use the localized TextKey value.",
           "type": "string"
         },
         "a11yDescription": {
