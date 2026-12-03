@@ -215,6 +215,21 @@ func TestSoundsAreCaptioned(t *testing.T) {
 	}
 }
 
+// TestCaptionsRunOutOnTheEndScreen checks that a caption shown as a run ends, such as a power-up caught in its last moments, runs out on the end screen instead of staying there.
+func TestCaptionsRunOutOnTheEndScreen(t *testing.T) {
+	app, g := startPlaying(t)
+	g.captions.ShowSFX("Power-up chimes", captionTime)
+	g.end()
+	app.Advance(2 * step)
+	if !app.Exists("id:end-menu") || !app.Exists("text:Power-up chimes") {
+		t.Fatal("the run did not end with its last caption on screen")
+	}
+	app.Advance(captionTime + step)
+	if app.Exists("text:Power-up chimes") {
+		t.Fatal("a caption shown as the run ended stayed on the end screen")
+	}
+}
+
 // TestReduceFlashesDimsTheBombFlash checks that the bomb's white-out stays a faint tint with Reduce Flashes on.
 func TestReduceFlashesDimsTheBombFlash(t *testing.T) {
 	app, g := startPlaying(t)

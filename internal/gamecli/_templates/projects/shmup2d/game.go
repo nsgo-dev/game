@@ -220,7 +220,8 @@ func (g *shooter) update(dt time.Duration) {
 		return
 	}
 	g.scenes.Update(dt)
-	if g.phase.GetUntracked() == phasePlaying && !g.paused.GetUntracked() {
+	// Captions run out on the end screen too, so one shown in a run's last moments does not stay there; they wait only while the run is paused.
+	if !g.paused.GetUntracked() {
 		g.captions.Update(dt)
 	}
 }
