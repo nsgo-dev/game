@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/battle-rules.v1.json",
+  "title": "NSGo game battle rules (version 1)",
+  "description": "Rules are the battle-wide tuning values and optional YAML-authored battle configuration.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version (RulesVersion = 1) when stored in YAML; zero in Go code defaults cleanly.",
+      "type": "integer",
+      "const": 1
+    },
+    "turnMode": {
+      "description": "TurnMode selects \"turn\" (round-based agility order, default) or \"gauge\" (time progress stepped on the fixed loop).",
+      "type": "string",
+      "enum": [
+        "",
+        "turn",
+        "gauge"
+      ]
+    },
+    "gaugeMax": {
+      "description": "GaugeMax is the gauge threshold at which a battler is ready to act in \"gauge\" mode; 0 defaults to 100.",
+      "type": "number",
+      "minimum": 0
+    },
+    "gaugeBaseSpeed": {
+      "description": "GaugeBaseSpeed is added to agility when computing gauge fill rate per second in \"gauge\" mode; 0 defaults to 10.",
+      "type": "number",
+      "minimum": 0
+    },
+    "gaugeSpeedScale": {
+      "description": "GaugeSpeedScale scales (agility + GaugeBaseSpeed) per second in \"gauge\" mode; 0 defaults to 1.",
+      "type": "number",
+      "minimum": 0
+    },
+    "criticalChance": {
+      "description": "CriticalChance is the chance in [0, 1] that a hit is critical.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "criticalMultiplier": {
+      "description": "CriticalMultiplier scales damage on a critical hit; 0 defaults to 2.",
+      "type": "number",
+      "minimum": 0
+    },
+    "hitFormula": {
+      "description": "HitFormula is an optional pkg/expr bool or probability [0, 1] formula over a.* and b.* for physical/magical hits.",
+      "type": "string"
+    },
+    "evasionFormula": {
+      "description": "EvasionFormula is an optional pkg/expr bool or probability [0, 1] formula over a.* and b.* for target evasion.",
+      "type": "string"
+    },
+    "critFormula": {
+      "description": "CritFormula is an optional pkg/expr bool or probability [0, 1] formula over a.* and b.* for critical hits.",
+      "type": "string"
+    },
+    "disableEscape": {
+      "description": "DisableEscape forbids fleeing from battle when true.",
+      "type": "boolean"
+    },
+    "escapeChance": {
+      "description": "EscapeChance is the probability in [0, 1] that an escape attempt succeeds when EscapeFormula is empty; 0 defaults to 0.5.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "escapeFormula": {
+      "description": "EscapeFormula is an optional pkg/expr bool or probability [0, 1] formula using party.agility, troop.agility, party.hp, troop.hp, party.count, troop.count, and turn.",
+      "type": "string"
+    },
+    "elementChart": {
+      "description": "ElementChart maps attacker element -> target element -> damage multiplier (for example fire -> ice -> 1.5).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "number"
+        }
+      }
+    },
+    "emitActionEvents": {
+      "description": "EmitActionEvents, when true, emits Acted and Hit lifecycle events in addition to Damaged/Healed/Missed.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

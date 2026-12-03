@@ -2885,6 +2885,71 @@ troops:
         "y": 0
 ```
 
+<!-- format: battle#rules -->
+### 战斗规则
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏嵌入的任意 `.yaml` 文件，如 `battle.yaml` | `version: 1` | `battle.ParseRules`、`battle.EncodeRules` | [battle](battle.md)；模式 `https://nsgo.games/schemas/battle-rules.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/battle-rules.v1.json
+version: 1
+turnMode: turn
+criticalChance: 0.1
+criticalMultiplier: 2
+escapeChance: 0.6
+elementChart:
+  fire:
+    ice: 1.5
+    water: 0.5
+  ice:
+    fire: 0.5
+emitActionEvents: true
+```
+
+<!-- format: battle#states -->
+### 战斗状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏嵌入的任意 `.yaml` 文件，如 `states.yaml` | `version: 1` | `battle.ParseStates`、`battle.EncodeStates` | [battle](battle.md)；模式 `https://nsgo.games/schemas/battle-states.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/battle-states.v1.json
+version: 1
+states:
+  - id: poison
+    name: Poison
+    turns: 3
+    maxStacks: 2
+    hpRatioTick: -0.1
+    removeAtBattleEnd: true
+  - id: sleep
+    name: Sleep
+    restriction: cannot_act
+    priority: 10
+    turns: 2
+    removeOnDamageChance: 0.5
+    removeAtBattleEnd: true
+  - id: confuse
+    name: Confuse
+    restriction: attack_anyone
+    priority: 5
+    turns: 2
+    removeAtBattleEnd: true
+  - id: rage
+    name: Rage
+    restriction: attack_enemy
+    priority: 4
+    turns: 3
+    removeAtBattleEnd: true
+    modifiers:
+      - stat: attack
+        op: add
+        value: 4
+```
+
 <!-- format: online/achievements -->
 ### 成就
 

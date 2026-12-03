@@ -144,7 +144,7 @@ func (g *Game) battleMenu() menuView {
 	b := g.battle
 	potions := g.bag.Count(itemPotion)
 	return menuView{
-		title:  fmt.Sprintf("%s · HP %d/%d", b.foe.kind.Name, b.hp, b.foe.kind.HP),
+		title:  fmt.Sprintf("%s · HP %d/%d", b.foe.kind.Name, b.hp(), b.foe.kind.HP),
 		lines:  b.log,
 		bottom: true,
 		items: []menuItem{

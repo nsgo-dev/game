@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/battle-rules.v1.json
+version: 1
+turnMode: turn
+criticalChance: 0.1
+criticalMultiplier: 2
+escapeChance: 0.6
+elementChart:
+  fire:
+    ice: 1.5
+    water: 0.5
+  ice:
+    fire: 0.5
+emitActionEvents: true

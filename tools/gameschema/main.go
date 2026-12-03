@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/battle"
 	"github.com/nsgo-dev/game/pkg/cards/deck"
 	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/cutscene"
@@ -851,6 +852,20 @@ var formats = []format{
 		typ:     reflect.TypeFor[social.Config](),
 		pkg:     "online/social",
 		version: social.ConfigVersion,
+	},
+	{
+		url:     battle.RulesSchemaURL,
+		title:   "NSGo game battle rules (version 1)",
+		typ:     reflect.TypeFor[battle.Rules](),
+		pkg:     "battle",
+		version: battle.RulesVersion,
+	},
+	{
+		url:     battle.StatesSchemaURL,
+		title:   "NSGo game battle states (version 1)",
+		typ:     reflect.TypeFor[battle.StatesFile](),
+		pkg:     "battle",
+		version: battle.StatesVersion,
 	},
 	{
 		url:     gametime.CalendarSchemaURL,

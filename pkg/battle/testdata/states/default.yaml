@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/battle-states.v1.json
+version: 1
+states:
+  - id: poison
+    name: Poison
+    turns: 3
+    maxStacks: 2
+    hpRatioTick: -0.1
+    removeAtBattleEnd: true
+  - id: sleep
+    name: Sleep
+    restriction: cannot_act
+    priority: 10
+    turns: 2
+    removeOnDamageChance: 0.5
+    removeAtBattleEnd: true
+  - id: confuse
+    name: Confuse
+    restriction: attack_anyone
+    priority: 5
+    turns: 2
+    removeAtBattleEnd: true
+  - id: rage
+    name: Rage
+    restriction: attack_enemy
+    priority: 4
+    turns: 3
+    removeAtBattleEnd: true
+    modifiers:
+      - stat: attack
+        op: add
+        value: 4

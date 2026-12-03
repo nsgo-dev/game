@@ -1,15 +1,15 @@
 # battle
 
-`github.com/nsgo-dev/game/pkg/battle` resolves turn-based battles between a party and a troop. It holds no presentation: each turn returns a list of events for the game to animate in its own time, and every roll draws from a [`random.Stream`](determinism.md), so a seed and the same commands replay the same battle on every platform.
+`github.com/nsgo-dev/game/pkg/battle` resolves deterministic, presentation-independent turn-based and ATB gauge battles between a party and a troop. Each step or turn returns a slice of events for the game to animate in its own time, and every roll draws from a [`random.Stream`](determinism.md), so a seed and the same commands replay the same battle on every platform.
 
-## A turn
+## Turn mode and ATB gauge mode
 
 ```go
 r := battle.New(
 	[]battle.Fighter{{ID: "hero", HP: 30, MaxHP: 30, MP: 6, Attack: 5, Agility: 7}},
-	[]battle.Fighter{{ID: "slime", HP: 12, Defense: 1, Attack: 3, Agility: 4}},
+	[]battle.Fighter{{ID: "slime", HP: 12, MaxHP: 12, Defense: 1, Attack: 3, Agility: 4}},
 	battle.Rules{CriticalChance: 0.1},
-	random.New(seed),
+	random.New(42),
 )
 slash := battle.Action{ID: "slash", Scope: battle.OneEnemy, Power: 4, Accuracy: 0.9}
 bite := battle.Action{ID: "bite", Scope: battle.OneEnemy, Power: 2}
@@ -19,36 +19,49 @@ events := r.Resolve([]battle.Command{
 })
 ```
 
-The game chooses every fighter's command, the troop's included. `Resolve` runs them by `Agility`, highest first; ties go to the party before the troop and then to the lower index, whatever the order of the slice. A command for a fighter that does not exist is dropped, and a fighter defeated earlier in the turn does not act.
+In `ModeTurn` (the default), `Resolve` orders commands by priority (`Command.Priority + Action.Priority`), then effective `Agility` (highest first), breaking ties by side (`PartySide` before `TroopSide`) and then fighter index. Commands for missing or already-defeated fighters are skipped.
 
-## Actions and scopes
+In time-progress mode (`Rules.TurnMode == battle.ModeGauge`), call `Runner.Step(dt)` on the fixed loop to advance each living fighter's `Gauge` toward `Rules.GaugeMax` (default `100`) at `(Agility + GaugeBaseSpeed) * GaugeSpeedScale` per second, inspect `Runner.Ready()`, and execute ready fighters one turn at a time with `Runner.Act(cmd)` (or `Runner.Resolve` / `Runner.ResolveParty`).
+
+## Actions, scopes and formulas
 
 | Scope | Targets | Effect |
 | --- | --- | --- |
-| `Self` | the actor | heals `Power` |
-| `OneAlly` | the living ally at `Target` | heals `Power` |
-| `AllAllies` | every living ally | heals `Power` |
-| `OneEnemy` | the living opponent at `Target` | damages |
-| `AllEnemies` | every living opponent | damages |
+| `Self` | the actor | heals / buffs actor |
+| `OneAlly` | living ally at `Target` | heals / buffs target |
+| `AllAllies` | every living ally | heals / buffs allies |
+| `OneDeadAlly` | defeated ally at `Target` | revives / cleanses target |
+| `AllDeadAllies` | every defeated ally | revives / cleanses allies |
+| `OneEnemy` | living opponent at `Target` | hostile action |
+| `AllEnemies` | every living opponent | hostile action |
+| `RandomEnemies` | `TargetCount` random living opponents | hostile action |
 
-Damage is `Power + Attack - Defense`, at least 1. Each target of a hostile action rolls to hit against `Accuracy` (0 and 1 mean a sure hit and draw no roll), then for a critical against `Rules.CriticalChance`, which doubles the damage. Healing never raises HP above `MaxHP` when `MaxHP` is set. An action with a `Cost` spends that much MP first; an actor short of MP produces a `NoMP` event and nothing else.
+`Runner.ValidateCommand` checks that the actor is alive and `Target` matches the scope.
 
-## Events and outcome
+- **Formulas**: `Action.Formula` evaluates a deterministic [`pkg/expr`](expr.md) numeric expression over `a.*` (attacker) and `b.*` (defender) fields (`hp`, `maxhp`/`max_hp`, `mp`, `maxmp`/`max_mp`, `tp`, `attack`, `defense`, `agility`, `hit_rate`, `evasion`, `crit_rate`, `Fighter.Stats`, and `Fighter.Sheet`). When `Formula` is empty, hostile actions deal `Power + Attack - Defense` (at least 1) and friendly actions heal `Power`.
+- **Hit, evasion, elements, variance and criticals**: `HitType` (`certain`, `physical`, `magical`), `Accuracy`, `HitFormula`, `Rules.HitFormula`, `Evasion` / `Rules.EvasionFormula`, `Element` multipliers from `Fighter.Elements` and `Rules.ElementChart`, `Variance`, `NoCrit`, `CritFormula`, `Rules.CriticalChance`, and `Rules.CriticalMultiplier` all draw from `Runner.RNG`.
+- **Damage types and effects**: `DamageType` supports `none`, `hp_damage`, `mp_damage`, `hp_recover`, `mp_recover`, `hp_drain`, and `mp_drain`. `Action.Effects` runs `rpgdata.SkillEffect` entries (`heal`, `add_state`, `remove_state`, `stat_change`).
+- **Costs, items, guard and escape**: `Action.Costs` (`ability.Cost` for `mp`, `tp`, `hp`, or custom stats) and `Action.Cost` (MP) emit `NoMP` when unaffordable; `Action.ItemID` consumes 1 unit from `Runner.Bag` or emits `NoItem`; `battle.GuardAction()` halves incoming HP damage for one turn; `battle.EscapeAction()` / `Runner.TryEscape()` rolls `Rules.EscapeFormula` or `Rules.EscapeChance` unless `Rules.DisableEscape` is set. Only party fighters escape: `ValidateCommand` refuses a troop fighter's escape command and `Resolve` / `Act` skip it.
 
-`Resolve` returns `Missed`, `Damaged`, `Healed`, `Defeated` and `NoMP` events, and the state events below, with the acting and the affected fighter, and `Amount` as the HP actually lost or gained. When the last troop member falls it appends `Won` and stops; when the last party member falls it appends `Lost` and stops. After that, `Resolve` returns nil.
+## Rules and states in YAML
+
+`ParseRules` / `EncodeRules` (`RulesVersion = 1`) and `ParseStates` / `EncodeStates` (`StatesVersion = 1`) read and write versioned YAML files validated against published JSON Schemas (`battle-rules.v1.json` and `battle-states.v1.json`), returning `*loaderr.Error` diagnostics on invalid fields. `StatesFile.ValidateRefs` checks `StateDef.Effect` references against a `stats.File`.
+
+States support:
+
+- **Restrictions**: `none`, `cannot_act` (`StateBlocked`), `attack_enemy`, `attack_anyone`, and `attack_ally`, resolved by `State.Priority` (ties favor `cannot_act`).
+- **Per-turn ticks and stacking**: `HPTick`, `MPTick`, `HPRatioTick`, `MPRatioTick`, and `MaxStacks`.
+- **Stat modifiers and removal**: inline `stats.Modifier`s or named `stats.Effect`s on `Fighter.Sheet`, `Turns` expiry (`StateExpired`), `RemoveOnDamageChance`, and `RemoveAtBattleEnd` (`StateRemoved`).
+
+## Enemy AI, troop events, rpgdata and rewards
+
+- **Helpers**: `ActionFromSkill`, `ActionFromItem`, `FighterFromEnemy`, `FighterFromActor`, and `TroopFromRecord` connect [`pkg/rpgdata`](rpgdata.md) and [`pkg/inventory`](inventory.md) directly to `Runner`.
+- **Enemy AI**: `PlanEnemyCommand`, `PlanTroopCommands`, and `ResolveParty` evaluate `rpgdata.EnemyAction` weights and conditions (`always`, `turn`, `hp_ratio`, `state`), filter unaffordable skills, and choose targets deterministically on `Runner.RNG`.
+- **Troop events**: `CheckTroopEvents` evaluates `Runner.TroopEvents` conditions during combat, emits `TroopEventTriggered`, invokes `OnTroopEvent`, and runs named command lists via `Runner.FlowCommands.StartList(ev.Script)` from [`pkg/flow`](flow.md). One list runs at a time: while a list is running or paused on a say or a choice, a matching event with a script stays unfired and is checked again later. A script that cannot start, such as an unknown list name, emits `TroopEventFailed` with `Event.Error` instead of `TroopEventTriggered`.
+- **Rewards**: once `Runner.Won` is true, `Runner.ClaimRewards` totals `Experience` and `Gold`, rolls defeated enemies' `Drops` tables via `Runner.LootRoller` or `Runner.LootLibrary` ([`pkg/loot`](loot.md)), awards XP to living party members' `rpgdata.Progression` (updating `stats.Sheet` and `Fighter.SkillIDs`), and returns `Rewards`. The call is all or nothing: an unknown drop table or a failed experience award returns an error with nothing granted, rolled or claimed, so it can be retried.
 
 ## Saving and replay
 
-`Runner.Snapshot` copies the fighters, the turn counter, the outcome and the stream's state, and marshals to JSON for a save slot. `Runner.Restore` puts a snapshot back, after which the same commands produce the same events as the original battle did.
+`Runner.Snapshot` (`SnapshotVersion = 1`) copies fighters, turn state, ATB gauges, active states and stat buffs, fired troop events, active `FlowCommands` state, `LootRoller` pity counters, `stats.Sheet` and `rpgdata.Progression` snapshots, and `random.State`, and marshals to JSON for save slots. `Runner.Restore` restores all of them so the battle resumes and replays identically.
 
-## Not covered yet
-
-The runner is the first part of #1757. It has no time-progress (gauge) mode, element rates, items, escape, enemy AI, troop events or rewards, and the rpg2d template does not use it yet.
-
-## States
-
-`battle.State` adds a deterministic status effect to a fighter. An action can carry `AddState`, which applies after a successful hostile hit. A state's `Damage` is applied at the start of each turn, `CannotAct` emits `StateBlocked`, and `Turns` decrements until `StateExpired`. Each state event names the state in `Event.State`. A fighter that state damage defeats gets a `Defeated` event and takes no further state damage that turn, and when the last fighter of a side falls this way the turn ends with `Won` or `Lost` before any command runs. State changes are included in `Fighter` and `Snapshot`, so seeded replays and restored battles retain the same effects.
-
-## Damage formulas
-
-`battle.EvaluateFormula` evaluates the deterministic formula vocabulary used by `Action.Formula`. It accepts numeric literals, `a.attack`, `a.defense`, `b.attack`, `b.defense`, arithmetic operators and parentheses. When a formula is set, its result, truncated toward zero, is the whole base damage: `Attack` and `Defense` are not added again, and the minimum-one rule and criticals still apply. The evaluator refuses unknown values, syntax errors, division by zero and results that are not finite numbers in the int32 range, because converting those to an integer differs between architectures. An action whose formula fails to evaluate deals its ordinary `Power + Attack - Defense` damage, so check each formula with `EvaluateFormula` when the game loads its actions.
+The [`rpg2d`](template-rpg2d.md) template runs its turn-based fights through `pkg/battle`.

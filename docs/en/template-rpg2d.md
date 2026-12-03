@@ -24,7 +24,7 @@ The shrine lamp of Hollowbrook has gone out. Mira the healer needs three glowcap
 | Dialogue | A Yarn Spinner script with branching options, conditions on what the player has, and commands that give and take items, start the quest and heal, played with portraits and a typewriter | [vn](vn.md), [dialogue](dialogue.md) |
 | Items and equipment | A bag of slots, and weapon, armor and charm slots whose bonuses come from named effects | [inventory](inventory.md), [stats](stats.md) |
 | Quest | One quest with objectives to gather, defeat and report, and rewards granted when it completes | [quest](quest.md) |
-| Battles | Turn-based fights with Attack, Potion and Flee, where a boss cannot be fled from | |
+| Battles | Turn-based fights with Attack, Potion and Flee, where a boss cannot be fled from | [battle](battle.md) |
 | Saves | Three slots in the app's storage holding the bag, equipment, quest, dialogue state and the map | [save](save.md) |
 | Screens | Title, map, battle, defeat and victory scenes with fades between them | [scene](scene.md) |
 

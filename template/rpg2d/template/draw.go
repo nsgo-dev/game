@@ -122,7 +122,7 @@ func (g *Game) drawBattle(d *core.Drawing) {
 	}
 	g.drawFrame(d, b.foe.kind.Art, (w-size)/2, 24, size, false)
 	d.Restore()
-	drawBar(d, (w-160)/2, 128, 160, b.hp, b.foe.kind.HP, core.RGB(0xe85d5d))
+	drawBar(d, (w-160)/2, 128, 160, b.hp(), b.foe.kind.HP, core.RGB(0xe85d5d))
 	if b.hurt > 0 {
 		d.SetFillColor(core.RGBA(0xe85d5d, 0.25)).FillRect(0, 0, w, h)
 	}

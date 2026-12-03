@@ -20,7 +20,7 @@ The only turn-based battle in the repository is written into the rpg2d template:
 
 ## Scope of this slice
 
-This package delivers the turn runner only. Not yet built from #1757: the `gauge` (time progress) turn mode, states and their YAML format, element rates and damage formulas, items, escape, enemy action patterns and troop events, rewards through `Progression` and `loot`, and moving the rpg2d template onto the runner. Those layer on top of `Command`, `Event` and `Snapshot` without changing how events are delivered.
+This note records the initial turn-based `Runner` slice; the remaining #1757 capabilities (`gauge` mode, YAML rules and states, `pkg/expr` formulas, enemy AI, troop events, rewards, and `rpg2d` integration) are documented in [the follow-up battle runner note](2026-12-03-battle-rules-states-ai-rewards-1757.md).
 
 ## Alternatives considered
 

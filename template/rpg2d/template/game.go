@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/ai"
+	"github.com/nsgo-dev/game/pkg/battle"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/game/pkg/random"
 	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"github.com/nsgo-dev/game/pkg/tilemap"
@@ -144,14 +146,18 @@ type foeState struct {
 	stop int
 }
 
-// battle is a fight in progress.
-type battle struct {
-	foe *foeState
-	hp  int
+// battleState is a fight in progress backed by pkg/battle.
+type battleState struct {
+	foe    *foeState
+	runner *battle.Runner
 	// log holds the last few things that happened, the newest last.
 	log []string
 	// hit and hurt count down the flashes of the foe and the player after a blow.
 	hit, hurt time.Duration
+}
+
+func (b *battleState) hp() int {
+	return b.runner.Troop[0].HP
 }
 
 // benchAgent is an ambient town visitor that discovers, claims, and rests on town benches through ai.SmartObjects.
@@ -194,7 +200,7 @@ type Game struct {
 	// arriving is set when a foe started a battle while the player was stepping onto a tile, so the step finishes, picking up what lies there or taking the exit, once the battle is won or fled.
 	arriving bool
 
-	battle *battle
+	battle *battleState
 	grace  time.Duration
 	// choice is the selected option of the conversation.
 	choice int
@@ -831,17 +837,17 @@ func (g *Game) equip(i int) {
 // drinkPotion restores HP from a potion, which in battle takes the player's turn.
 func (g *Game) drinkPotion() {
 	def, _ := g.c.items.Item(itemPotion)
-	if err := g.bag.Remove(itemPotion, 1); err != nil {
+	if g.bag.Count(itemPotion) == 0 {
 		g.say("You have no potions.")
 		return
 	}
+	check(g.bag.Remove(itemPotion, 1))
 	heal := int(def.Stats["heal"])
-	g.hp = min(g.hp+heal, maxHP(&g.progress))
-	if b := g.battle; b != nil {
-		b.say(fmt.Sprintf("You drink a potion and recover %d HP.", heal))
-		g.foeTurn()
+	if g.battle != nil {
+		g.runBattleTurn(battle.Action{ID: itemPotion, Scope: battle.Self, Power: heal})
 		return
 	}
+	g.hp = min(g.hp+heal, maxHP(&g.progress))
 	g.say(fmt.Sprintf("Recovered %d HP.", heal))
 }
 
@@ -852,48 +858,85 @@ func (g *Game) startBattle(f *foeState) {
 	if g.walk > 0 {
 		g.walk, g.arriving = 0, true
 	}
-	g.battle = &battle{foe: f, hp: f.kind.HP}
+	party := []battle.Fighter{{
+		ID:      "hero",
+		Name:    "Hero",
+		HP:      g.hp,
+		MaxHP:   maxHP(&g.progress),
+		Attack:  attack(&g.progress),
+		Defense: defense(&g.progress),
+		Agility: 10,
+	}}
+	troop := []battle.Fighter{{
+		ID:      f.kind.ID,
+		Name:    f.kind.Name,
+		HP:      f.kind.HP,
+		MaxHP:   f.kind.HP,
+		Attack:  f.kind.Attack,
+		Defense: f.kind.Defense,
+		Agility: 5,
+	}}
+	runner := battle.New(party, troop, battle.Rules{}, random.New(1))
+	g.battle = &battleState{foe: f, runner: runner}
 	g.battle.say(fmt.Sprintf("%s blocks your way!", f.kind.Name))
 	g.showMenu(modeBattle, pageBattle)
 }
 
 // say adds a line to the battle's log.
-func (b *battle) say(line string) {
+func (b *battleState) say(line string) {
 	b.log = append(b.log, line)
 	if len(b.log) > 3 {
 		b.log = b.log[len(b.log)-3:]
 	}
 }
 
-// damage is what a blow deals: the attacker's attack less the defender's defense, at least 1.
-func damage(attack, defense int) int {
-	return max(1, attack-defense)
-}
-
 // attackFoe strikes the foe, which strikes back if it still stands.
 func (g *Game) attackFoe() {
+	g.runBattleTurn(battle.Action{ID: "attack", Scope: battle.OneEnemy})
+}
+
+func (g *Game) runBattleTurn(partyAction battle.Action) {
 	b := g.battle
-	kind := b.foe.kind
-	n := damage(attack(&g.progress), kind.Defense)
-	b.hp = max(b.hp-n, 0)
-	b.hit = flashTime
-	b.say(fmt.Sprintf("You hit %s for %d.", kind.Name, n))
-	if b.hp > 0 {
-		g.foeTurn()
-		return
+	b.runner.Party[0].HP = g.hp
+	events := b.runner.Resolve([]battle.Command{
+		{Actor: battle.Ref{Side: battle.PartySide, Index: 0}, Action: partyAction, Target: 0},
+		{Actor: battle.Ref{Side: battle.TroopSide, Index: 0}, Action: battle.Action{ID: "attack", Scope: battle.OneEnemy}, Target: 0},
+	})
+	g.hp = b.runner.Party[0].HP
+	for _, ev := range events {
+		switch ev.Kind {
+		case battle.Damaged:
+			if ev.Target.Side == battle.TroopSide {
+				b.hit = flashTime
+				b.say(fmt.Sprintf("You hit %s for %d.", b.foe.kind.Name, ev.Amount))
+			} else if ev.Target.Side == battle.PartySide {
+				b.hurt = flashTime
+				b.say(fmt.Sprintf("%s hits you for %d.", b.foe.kind.Name, ev.Amount))
+			}
+		case battle.Healed:
+			if ev.Target.Side == battle.PartySide {
+				b.say(fmt.Sprintf("You drink a potion and recover %d HP.", ev.Amount))
+			}
+		case battle.Won:
+			g.defeated[b.foe.ID] = true
+			g.foes = slices.DeleteFunc(g.foes, func(f *foeState) bool { return f == b.foe })
+			won := b.foe.kind.Name + " is defeated!"
+			if b.foe.kind.Coins > 0 {
+				check(g.bag.AddAll(itemCoin, b.foe.kind.Coins))
+				won += fmt.Sprintf(" You find %d coins.", b.foe.kind.Coins)
+			}
+			g.battle = nil
+			g.mode = modeField
+			g.say(won)
+			g.quests.Handle(quest.Defeated{Enemy: b.foe.kind.ID, Amount: 1}.Event())
+			g.finishStep()
+			return
+		case battle.Lost:
+			g.battle, g.arriving = nil, false
+			g.showMenu(modeLost, pageLost)
+			return
+		}
 	}
-	g.defeated[b.foe.ID] = true
-	g.foes = slices.DeleteFunc(g.foes, func(f *foeState) bool { return f == b.foe })
-	won := kind.Name + " is defeated!"
-	if kind.Coins > 0 {
-		check(g.bag.AddAll(itemCoin, kind.Coins))
-		won += fmt.Sprintf(" You find %d coins.", kind.Coins)
-	}
-	g.battle = nil
-	g.mode = modeField
-	g.say(won)
-	g.quests.Handle(quest.Defeated{Enemy: kind.ID, Amount: 1}.Event())
-	g.finishStep()
 }
 
 // finishStep completes the step a battle cut short, once the player is back on the map.
@@ -901,19 +944,6 @@ func (g *Game) finishStep() {
 	if g.arriving {
 		g.arriving = false
 		g.arrive()
-	}
-}
-
-// foeTurn lets the foe strike, ending the game when the player's HP runs out.
-func (g *Game) foeTurn() {
-	b := g.battle
-	n := damage(b.foe.kind.Attack, defense(&g.progress))
-	g.hp = max(g.hp-n, 0)
-	b.hurt = flashTime
-	b.say(fmt.Sprintf("%s hits you for %d.", b.foe.kind.Name, n))
-	if g.hp == 0 {
-		g.battle, g.arriving = nil, false
-		g.showMenu(modeLost, pageLost)
 	}
 }
 

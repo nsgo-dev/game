@@ -1,0 +1,145 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/battle-states.v1.json",
+  "title": "NSGo game battle states (version 1)",
+  "description": "StatesFile is a versioned YAML catalog of status effect definitions read by ParseStates and written by EncodeStates.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal StatesVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "states": {
+      "description": "States are the defined status effects.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/StateDef"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Modifier": {
+      "type": "object",
+      "properties": {
+        "stat": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "stat",
+        "op",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "StateDef": {
+      "description": "StateDef defines one status effect in YAML: its action restriction, duration, stacking limit, per-turn HP/MP ticks, removal rules and stats effects.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies this state within the catalog.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the display name or localization key.",
+          "type": "string"
+        },
+        "restriction": {
+          "description": "Restriction constrains or overrides what an affected battler does on its turn.",
+          "type": "string",
+          "enum": [
+            "",
+            "none",
+            "cannot_act",
+            "attack_enemy",
+            "attack_anyone",
+            "attack_ally"
+          ]
+        },
+        "priority": {
+          "description": "Priority resolves which active state's restriction wins when several apply (higher wins).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "turns": {
+          "description": "Turns is the default duration in turns when applied; 0 means permanent until explicitly removed.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "maxStacks": {
+          "description": "MaxStacks is the maximum stack count on one battler; 0 or 1 means non-stacking (reapplying refreshes duration).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "hpTick": {
+          "description": "HPTick is the flat HP change per turn (negative deals damage, positive heals).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "mpTick": {
+          "description": "MPTick is the flat MP change per turn (negative drains MP, positive restores MP).",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "hpRatioTick": {
+          "description": "HPRatioTick is a fractional change of MaxHP per turn (in [-1, 1], negative deals damage).",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "mpRatioTick": {
+          "description": "MPRatioTick is a fractional change of MaxMP per turn (in [-1, 1], negative drains MP).",
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "removeOnDamageChance": {
+          "description": "RemoveOnDamageChance is the probability in [0, 1] that taking HP damage removes this state.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "removeAtBattleEnd": {
+          "description": "RemoveAtBattleEnd removes this state when the battle finishes.",
+          "type": "boolean"
+        },
+        "effect": {
+          "description": "Effect names a gameplay effect in a stats.File applied to the battler's stats.Sheet while active.",
+          "type": "string"
+        },
+        "modifiers": {
+          "description": "Modifiers are inline stat modifiers applied to the battler's stats.Sheet while this state is active.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Modifier"
+          }
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -13,6 +13,8 @@ var schemaDocs = map[string][]string{
 	"project#brief":               {"https://nsgo.games/schemas/brief.v1.json"},
 	"project#assets-plan":         {"https://nsgo.games/schemas/assets-plan.v1.json"},
 	"tooling/templatemeta":        {"https://nsgo.games/schemas/template.v1.json"},
+	"battle#rules":                {"https://nsgo.games/schemas/battle-rules.v1.json"},
+	"battle#states":               {"https://nsgo.games/schemas/battle-states.v1.json"},
 	"editor#settings":             {"https://nsgo.games/schemas/editor-settings.v1.json"},
 	"editor#permissions":          {"https://nsgo.games/schemas/permissions.v1.json"},
 	"editor#automations":          {"https://nsgo.games/schemas/automations.v1.json"},

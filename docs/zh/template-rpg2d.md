@@ -24,7 +24,7 @@ Hollowbrook 神龛里的灯熄灭了。治疗师 Mira 需要从 Whisper Meadow �
 | 对话 | Yarn Spinner 脚本：带分支选项、根据玩家所持物品的条件，以及给予和收回物品、开始任务、治疗的命令，配合立绘和打字机效果播放 | [vn](vn.md)、[dialogue](dialogue.md) |
 | 物品与装备 | 由格子组成的背包，以及武器、护甲和护符槽，其加成来自具名效果 | [inventory](inventory.md)、[stats](stats.md) |
 | 任务 | 一个任务，目标为采集、击败和回报，完成时发放奖励 | [quest](quest.md) |
-| 战斗 | 回合制战斗，可以攻击、喝药和逃跑，首领战无法逃跑 | |
+| 战斗 | 回合制战斗，可以攻击、喝药和逃跑，首领战无法逃跑 | [battle](battle.md) |
 | 存档 | 应用存储中的三个槽位，保存背包、装备、任务、对话状态和所在地图 | [save](save.md) |
 | 画面 | 标题、地图、战斗、失败和胜利场景，之间以淡入淡出切换 | [scene](scene.md) |
 
