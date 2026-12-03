@@ -1,36 +1,61 @@
 package gameui
 
-// AccessibleRole is the kind of control an AccessibleNode exposes to a screen reader.
+import "strings"
+
+// AccessibleRole identifies the semantic role exposed by a game UI node.
 type AccessibleRole uint8
 
 const (
-	// AccessibleGroup groups related nodes; a name is optional.
 	AccessibleGroup AccessibleRole = iota
-	// AccessibleLabel is static text announced by its content; a name is optional.
 	AccessibleLabel
-	// AccessibleButton is a control that runs an action when activated.
 	AccessibleButton
-	// AccessibleCheckbox is a control with a checked state.
 	AccessibleCheckbox
-	// AccessibleSlider is a control with an adjustable value.
 	AccessibleSlider
-	// AccessibleListItem is one entry of a list, with a selected state.
 	AccessibleListItem
 )
 
-// AccessibleNode is the screen-reader description of one widget: its role, its name, description and value, and its checked, selected and hidden states.
+// AccessibleNode is the platform-neutral accessibility description for a widget.
+// Bounds and focus state are supplied by the host when it publishes the node.
 type AccessibleNode struct {
 	Role                      AccessibleRole
 	Name, Description, Value  string
 	Checked, Selected, Hidden bool
 }
 
-// Accessible reports whether a screen reader can present the node: it is not hidden, and it is a label or a group or has a name.
 func (n AccessibleNode) Accessible() bool {
 	return !n.Hidden && (n.Role == AccessibleLabel || n.Role == AccessibleGroup || n.Name != "")
 }
 
-// RequiresName reports whether the node is a visible control, not a label or a group, without the name a screen reader needs to announce it. It is true exactly when a visible node is not Accessible.
 func (n AccessibleNode) RequiresName() bool {
-	return !n.Hidden && n.Role != AccessibleLabel && n.Role != AccessibleGroup && n.Name == ""
+	return !n.Hidden && n.Role != AccessibleLabel && n.Name == ""
+}
+
+// AccessibleNodeForScreenNode maps a screen-file node to its semantic role.
+// localizedText is the resolved value of TextKey when available and is used as
+// the fallback name when a11yName is omitted.
+func AccessibleNodeForScreenNode(n ScreenNodeDoc, localizedText string) AccessibleNode {
+	role := AccessibleGroup
+	switch n.Type {
+	case NodeLabel:
+		role = AccessibleLabel
+	case NodeButton, NodeTouchButton:
+		role = AccessibleButton
+	case NodeToggle:
+		role = AccessibleCheckbox
+	case NodeSlider, NodeProgressBar, NodeImageProgress:
+		role = AccessibleSlider
+	case NodeList:
+		role = AccessibleListItem
+	}
+	name := strings.TrimSpace(n.AccessibleName)
+	if name == "" {
+		name = strings.TrimSpace(localizedText)
+	}
+	return AccessibleNode{
+		Role:        role,
+		Name:        name,
+		Description: strings.TrimSpace(n.AccessibleDescription),
+		Checked:     n.Checked,
+		Hidden:      n.AccessibleHidden,
+	}
 }

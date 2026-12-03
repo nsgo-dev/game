@@ -684,6 +684,8 @@ canvas := core.Canvas{
 }
 ```
 
+Screen nodes may set `a11yName`, `a11yDescription`, and `a11yHidden` in `*.screen.yaml`. `a11yName` is spoken in preference to the resolved `textKey`; `a11yDescription` adds help text, and `a11yHidden` removes decorative content from traversal. `AccessibleNodeForScreenNode` applies the same role mapping used by canvas nodes and keeps metadata available to custom screen hosts.
+
 ## Canvas quit confirmation
 
 Canvas games can use `NewCanvasQuitConfirmation` instead of mounting the native `QuitConfirmation`. It builds a centered modal `Root` and `SpatialNavigator` using the same gameui focus, pointer, touch, keyboard, and gamepad input-action behavior without enabling native focus navigation. Cancel is focused every time the confirmation opens, `CanSave` dynamically controls whether **Save and quit** is shown, and `NavBack`, `Back()`, Escape, or Back cancels. Draw it from the game canvas with `Draw` and route canvas inputs to `StepActions`, `HandleAction`, `OnKeyDown`, `OnPress`, `OnPointerMove`, `OnPointerDown`, and `OnPointerUp`.

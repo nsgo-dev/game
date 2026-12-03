@@ -670,6 +670,8 @@ macOS 上角色命名界面关闭与打开手柄屏幕键盘的对比截图：[�
 
 在游戏画布中绘制的屏幕可以直接把 gameui 控件提供给屏幕阅读器，无需游戏再次遍历控件树。在 `Layout` 或 `Draw` 之后调用 `BuiltScreen.CanvasNodes`，并用 `d.Node(node)` 把返回的节点加入绘图。节点按从上到下、再从左到右排序，带有标签、按钮、切换、滑块和进度条的角色、边界、名称、值、勾选状态与禁用状态。将画布的 `OnAccessibilityAction` 事件转发给 `BuiltScreen.HandleCanvasAccessibilityAction`，即可让激活和滑块调整使用与指针、键盘相同的控件回调。
 
+屏幕节点可以在 `*.screen.yaml` 中设置 `a11yName`、`a11yDescription` 和 `a11yHidden`。`a11yName` 优先于解析后的 `textKey` 作为朗读名称，`a11yDescription` 提供补充说明，`a11yHidden` 将装饰性内容从遍历中移除。`AccessibleNodeForScreenNode` 使用与画布节点相同的角色映射，并把这些元数据提供给自定义屏幕宿主。
+
 ```go
 canvas := core.Canvas{
     Draw: func(d *core.Drawing, size core.Size) {

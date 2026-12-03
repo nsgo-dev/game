@@ -452,6 +452,12 @@ type ScreenNodeDoc struct {
 	Selected int `yaml:"selected,omitempty" schema:"minimum=0"`
 	// TextKey names a localized string in the project's l10n tables (such as "hud.hint.lever") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.
 	TextKey string `yaml:"textKey,omitempty"`
+	// AccessibleName is the spoken name for this node. When empty, hosts may use the localized TextKey value.
+	AccessibleName string `yaml:"a11yName,omitempty"`
+	// AccessibleDescription is supplementary spoken help for this node.
+	AccessibleDescription string `yaml:"a11yDescription,omitempty"`
+	// AccessibleHidden omits decorative nodes from accessibility traversal.
+	AccessibleHidden bool `yaml:"a11yHidden,omitempty"`
 	// PlaceholderKey names a localized placeholder string in the project's l10n tables for text_field nodes.
 	PlaceholderKey string `yaml:"placeholderKey,omitempty"`
 	// MaxLength caps the number of runes a text_field accepts (0 means unlimited).
@@ -1605,6 +1611,16 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		}
 		if strings.TrimSpace(n.TextKey) != n.TextKey || strings.IndexFunc(n.TextKey, unicode.IsControl) >= 0 {
 			return fail(loaderr.Errorf(fieldPath("textKey"), "set textKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid textKey %q", n.ID, n.TextKey))
+		}
+	}
+	if n.AccessibleName != "" {
+		if strings.TrimSpace(n.AccessibleName) != n.AccessibleName || strings.IndexFunc(n.AccessibleName, unicode.IsControl) >= 0 {
+			return fail(loaderr.Errorf(fieldPath("a11yName"), "set a11yName without surrounding spaces or control characters", "gameui: node %q has invalid a11yName %q", n.ID, n.AccessibleName))
+		}
+	}
+	if n.AccessibleDescription != "" {
+		if strings.TrimSpace(n.AccessibleDescription) != n.AccessibleDescription || strings.IndexFunc(n.AccessibleDescription, unicode.IsControl) >= 0 {
+			return fail(loaderr.Errorf(fieldPath("a11yDescription"), "set a11yDescription without surrounding spaces or control characters", "gameui: node %q has invalid a11yDescription", n.ID))
 		}
 	}
 	if n.PlaceholderKey != "" {

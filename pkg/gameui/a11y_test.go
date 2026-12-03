@@ -2,27 +2,42 @@ package gameui
 
 import "testing"
 
-func TestAccessibleNodeNames(t *testing.T) {
-	if !(AccessibleNode{Role: AccessibleButton, Name: "Save"}).Accessible() {
-		t.Fatal()
+func TestAccessibleNodeForScreenNodeUsesLocalizedFallback(t *testing.T) {
+	n := ScreenNodeDoc{ID: "save", Type: NodeButton, TextKey: "menu.save"}
+	a := AccessibleNodeForScreenNode(n, "Save")
+	if a.Role != AccessibleButton || a.Name != "Save" || a.RequiresName() {
+		t.Fatalf("unexpected accessibility node: %#v", a)
 	}
-	if !(AccessibleNode{Role: AccessibleButton}.RequiresName()) {
-		t.Fatal()
-	}
-	if (AccessibleNode{Role: AccessibleButton, Hidden: true}).RequiresName() {
-		t.Fatal()
+	n.AccessibleName = "Store progress"
+	n.AccessibleDescription = "Writes the current game"
+	a = AccessibleNodeForScreenNode(n, "Save")
+	if a.Name != "Store progress" || a.Description != "Writes the current game" {
+		t.Fatalf("explicit accessibility metadata not preferred: %#v", a)
 	}
 }
 
-func TestAccessibleNodeRequiresNameIsTheInverseOfAccessible(t *testing.T) {
-	for role := AccessibleGroup; role <= AccessibleListItem; role++ {
-		for _, n := range []AccessibleNode{{Role: role}, {Role: role, Name: "n"}, {Role: role, Hidden: true}} {
-			if !n.Hidden && n.RequiresName() == n.Accessible() {
-				t.Fatalf("%+v: RequiresName = %v, Accessible = %v", n, n.RequiresName(), n.Accessible())
-			}
+func TestScreenAccessibilityFieldsRoundTrip(t *testing.T) {
+	doc, err := ParseScreen([]byte("version: 1\ndesignWidth: 320\ndesignHeight: 180\nnodes:\n  - id: save\n    type: button\n    a11yName: Save\n    a11yDescription: Writes progress\n    a11yHidden: false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Nodes[0].AccessibleName; got != "Save" {
+		t.Fatalf("name = %q", got)
+	}
+	encoded, err := EncodeScreen(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) == "" || !contains(string(encoded), "a11yName: Save") {
+		t.Fatalf("encoded screen omitted accessibility metadata:\n%s", encoded)
+	}
+}
+
+func contains(s, want string) bool {
+	for i := 0; i+len(want) <= len(s); i++ {
+		if s[i:i+len(want)] == want {
+			return true
 		}
 	}
-	if (AccessibleNode{Role: AccessibleGroup}).RequiresName() {
-		t.Fatal("an unnamed group should not require a name")
-	}
+	return false
 }

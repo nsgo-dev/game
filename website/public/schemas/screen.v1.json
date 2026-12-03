@@ -287,6 +287,18 @@
           "description": "TextKey names a localized string in the project's l10n tables (such as \"hud.hint.lever\") for label, button, touch_button, progress_bar, slider, and toggle nodes. Screen files store localization keys rather than literal text.",
           "type": "string"
         },
+        "a11yName": {
+          "description": "AccessibleName is the spoken name for this node.",
+          "type": "string"
+        },
+        "a11yDescription": {
+          "description": "AccessibleDescription is supplementary spoken help for this node.",
+          "type": "string"
+        },
+        "a11yHidden": {
+          "description": "AccessibleHidden omits decorative nodes from accessibility traversal.",
+          "type": "boolean"
+        },
         "placeholderKey": {
           "description": "PlaceholderKey names a localized placeholder string in the project's l10n tables for text_field nodes.",
           "type": "string"
