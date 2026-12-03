@@ -584,7 +584,7 @@ func buildLights2DTracked(scene *BuiltScene) (*lights2d.Scene, map[string]*light
 	var walk func(layer *BuiltLayer, objs []*BuiltObject) error
 	walk = func(layer *BuiltLayer, objs []*BuiltObject) error {
 		for _, bo := range objs {
-			if bo == nil || bo.Doc == nil {
+			if !bo.Active() || bo.Doc == nil {
 				continue
 			}
 			if _, hasLight := bo.Doc.Components[Light2DComponentName]; hasLight {

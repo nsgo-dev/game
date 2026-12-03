@@ -2199,6 +2199,33 @@ func (ps *PhysicsScene) addSubtree(root *BuiltObject, parentWorld3D math3d.Trans
 	return nil
 }
 
+// addSingleObject registers only bo's own 2D and 3D physics components (without recursing into children).
+func (ps *PhysicsScene) addSingleObject(bo *BuiltObject, parentWorld3D math3d.Transform, resolver AssetResolver) error {
+	if ps == nil || bo == nil || bo.Doc == nil {
+		return nil
+	}
+	effResolver := resolver
+	assetCache := ps.assetCache
+	if effResolver == nil {
+		effResolver = ps.resolver
+	} else {
+		assetCache = newPhysics3DAssetCache(effResolver)
+	}
+	if assetCache == nil {
+		assetCache = newPhysics3DAssetCache(effResolver)
+	}
+	getPhysicsMat := ps.physicsMaterialGetter(effResolver)
+	world3D := composeTransform3D(parentWorld3D, ObjectLocalTransform3D(bo.Doc))
+	if err := ps.buildObject2D(bo, ps.layers, getPhysicsMat); err != nil {
+		return err
+	}
+	if err := ps.buildObject3D(bo, world3D, ps.layers, getPhysicsMat, assetCache); err != nil {
+		ps.removeObject2D(bo.ID)
+		return err
+	}
+	return nil
+}
+
 // addPooled2D re-registers a pre-built 2D physicsBinding2D in ps with zero heap allocations.
 func (ps *PhysicsScene) addPooled2D(b2 *physicsBinding2D) {
 	if ps == nil || b2 == nil || b2.bo == nil {

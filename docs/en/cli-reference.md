@@ -550,6 +550,19 @@ go tool game navmesh [flags] <scene.yaml>
 | `-in string` |  | project directory, whose game.yaml holds the navigation settings and from which the scene's paths start (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
 | `-out file` |  | navigation mesh file to write (defaults to the file the scene's navMesh names) |
 
+## game partition
+
+Partition a scene with a partition section into deterministic per-cell YAML fragments and a manifest under .game/partition.
+
+```sh
+go tool game partition [flags] <scene.yaml>
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-in string` |  | project directory from which the scene's paths start (defaults to the nearest directory at or above the working directory holding game.yaml, nsgo.yaml or go.mod) |
+| `-out directory` |  | output directory for generated partition manifest and cell fragments (defaults to .game/partition/\<scene>) |
+
 ## game bake
 
 Bake a scene's CSG subtree into a .glb model or bake scene lightmaps and light probes.

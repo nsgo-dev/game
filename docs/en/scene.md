@@ -391,11 +391,50 @@ Each registered `sceneformat.Field` (and handler parameter) may also carry a pre
 - **Clean & deferred teardown**: `BuiltScene.Free(id)` detaches the object and its descendants from every system above in the same step (calling `Signals.Remove` and destroying spawned ECS entities bottom-up) and is idempotent on double-free. Calling `Free` during `BuiltScene.Update`, `BuiltScene.Step`, or `PhysicsScene.Step` marks the subtree dead immediately and defers structural teardown to the end of the step; outside those loops, `QueueFree` and `FlushFree` provide explicit deferred teardown.
 - **Zero-allocation pooling**: for high-rate spawning (such as bullets or enemies at 1000+ instances/sec), `BuiltScene.NewInstancePool(doc, resolver, opts)` pre-compiles the prefab once (`Prewarm`, `Spawn(x, y)`, `Free(inst)`) so steady-state spawning and freeing across sprites, 2D physics, 2D lights, ECS entities, and internal signal connections allocates nothing per step after warm-up.
 
-## Partitioning a large scene into cells
+## Partitioning a large scene into cells and data layers
 
-`sceneformat.Partition` is the grid math for streaming a large scene in cells: `CellSize` world units per square cell, `LoadRadius` and `UnloadRadius` in cells, and `Validate` requiring a positive finite cell size and `0 <= LoadRadius <= UnloadRadius` so a source on a cell boundary does not load and unload the same cell every frame. `Cells(sceneformat.CellObject{...})` assigns an object to every cell its bounds touch, not only the cell of its origin, so a long bridge belongs to each cell it crosses; an edge exactly on a boundary does not reach the next cell, and an `AlwaysLoaded` object belongs to no cell. `Needed(sources)` returns the cells within `LoadRadius` of any `StreamingSource` (each source's `RadiusScale` multiplies the radius), and `Retained(sources)` the cells within `UnloadRadius`; a loaded cell missing from `Retained` can be unloaded. All three return cells sorted by Y, then X, whatever the order of their input.
+Large open-area scenes can stay one editable source YAML file while streaming into memory in spatial cells and toggling story or environment groups at run time:
 
-This is the cell math only: scene files have no `partition:` section yet, and loading, instancing and unloading cells is up to the game.
+```yaml
+partition:
+  cellSize: 256
+  loadRadius: 1
+  unloadRadius: 2
+  maxObjectsPerCell: 64
+  grids:
+    - name: far
+      cellSize: 1024
+      loadRadius: 2
+      unloadRadius: 3
+dataLayers:
+  - name: quest_act2
+    state: unloaded
+  - name: night_props
+    state: active
+    parent: quest_act2
+  - name: editor_notes
+    editorOnly: true
+layers:
+  - name: world
+    objects:
+      - id: player_spawn
+        x: 120
+        y: 120
+        alwaysLoaded: true
+      - id: long_bridge
+        x: 512
+        y: 256
+        grid: far
+      - id: lantern_1
+        x: 180
+        y: 140
+        dataLayers: [night_props]
+```
+
+- **Schema and bounds-based assignment**: `partition:` declares square cells (`cellSize > 0`, `unloadRadius >= loadRadius > 0`, optional `plane: xy | xz` defaulting to `xy`, optional extra coarse `grids`, and optional `maxObjectsPerCell` budget). Objects are assigned by the combined world bounds of each top-level object and its children (keeping children in their parent's cell): an object larger than its grid's `cellSize` automatically promotes to the finest coarser grid that fits it, or to `alwaysLoaded` if larger than every grid. `editorOnly: true` data layers (and child layers under them) are stripped from build output.
+- **Deterministic build output**: `go tool game partition <scene.yaml>` (also run automatically by `go tool game release` for scenes that declare `partition:`) runs `sceneformat.PartitionScene` and writes deterministic per-cell scene fragments and `partition.manifest.yaml` into `.game/partition/<scene>` (build output, never committed). `game release` does not copy that directory into the shipped game: a game that streams from files writes the fragments where its build embeds them (`go tool game partition -out assets/partition/world scenes/world.scene.yaml`, then `StreamerConfig.FS` and `ManifestPath`), or partitions at run time with `sceneformat.PartitionScene` and passes the result as `StreamerConfig.Result`. `go tool game check` reports objects referencing undeclared data layers, cells exceeding `maxObjectsPerCell`, and `connections` crossing cells unless their target is `alwaysLoaded` with exact file and line diagnostics.
+- **Runtime `sceneformat.Streamer`**: streams cells around any number of `sceneformat.StreamingSource`s (`X`, `Y`, `Z`, `RadiusScale`, `Priority`, `Wait`), reusing `world3d.ChunkStreamer` for background reads (2D `xy` or 3D `xz`). Load order is deterministic: highest `Priority`, then shortest distance to the nearest covering source, then grid and cell coordinate. Unloading uses `unloadRadius >= loadRadius` hysteresis so boundary sources never thrash. Separate `MaxReadsPerFrame` and `MaxInstancesPerFrame` budgets cap background reads and game-thread instancing; a large cell stages across frames and commits atomically when ready. When a `Wait: true` source sits in a cell still loading, `Streamer.Waiting()` and `Streamer.PendingWaitCells()` report it so the game can pause motion. A cell that fails to read or instance is reported through `OnError` and does not keep `Waiting()` true; a failed read is retried on the next `Update`, a failed instancing after the cell unloads and loads again. Cross-cell connections whose target is unloaded skip cleanly and report a warning via `OnWarning`.
+- **Runtime data layers and persistent state**: `BuiltScene.SetDataLayer(name, state)` switches any declared layer between `unloaded` (not instanced), `loaded` (instanced in `BuiltScene.Objects` with `BuiltObject.Active() == false`, neither simulated nor drawn), and `active` (live). A layer's effective state is the lower of its own state and its parent's, and an object exists only when its cell and all of its layers allow. Changed object state (moved positions, modified component fields such as an opened chest, switches, or destroyed objects) is tracked by stable object ID, re-applied on cell reload, and exported/restored as plain-text YAML or JSON via `Streamer.Snapshot`, `Streamer.Restore`, `EncodeStreamStateYAML`, and `EncodeStreamStateJSON`. See `examples/streamworld` for a runnable 2D example streaming an 8×8 world within an active object budget.
 
 ## Input behavior components
 

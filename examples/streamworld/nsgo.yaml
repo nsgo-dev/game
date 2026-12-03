@@ -1,0 +1,10 @@
+name: Streamworld
+id: dev.nsgo.game.examples.streamworld
+version: 0.1.0
+
+dev:
+  target: native
+
+build:
+  output: dist
+  targets: [macos, windows, linux, android, web, ios]

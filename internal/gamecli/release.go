@@ -527,6 +527,9 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 			releaseplan.WriteDryRun(a.stdout, plan)
 			return nil
 		}
+		if err := partitionProjectScenes(dir, a.stdout); err != nil {
+			return fmt.Errorf("partition scenes: %w", err)
+		}
 		builds := plan.Builds
 		if len(builds) == 0 {
 			builds = []releaseplan.PresetBuild{{

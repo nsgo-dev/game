@@ -187,6 +187,8 @@ if rebased, shift := origin.Update(playerLocalPos); rebased {
 streamer.Update(origin.LocalToWorld(playerLocalPos))
 ```
 
+For multiple focal points (such as a player plus a teleport destination), call `ChunkStreamer.UpdateSources([]world3d.ChunkSource{{Pos: playerPos, Priority: 10}, {Pos: portalPos, Priority: 5, RadiusScale: 0.5}})` (or `UpdateSourcesWithBudget` with a per-call read cap and optional `Filter` predicate). Chunks load in deterministic order (source priority, then distance to nearest source, then chunk coordinate) and stay retained while inside `UnloadRadius` of any source. `sceneformat.Streamer` reuses `ChunkStreamer` per partition grid to stream partitioned 2D (`plane: xy`) and 3D (`plane: xz`) scenes.
+
 ## CSG blockouts (`world3d/csg`)
 
 `github.com/nsgo-dev/game/pkg/world3d/csg` implements pure-Go BSP constructive solid geometry (`OpUnion`, `OpIntersection`, `OpSubtract`) on closed manifold meshes in `float64`, with T-junction healing for watertight output, per-face material IDs, generated normals and UVs, `physics3d.TriMeshCollider` baking, and deterministic `.glb` export (`EncodeGLB`):

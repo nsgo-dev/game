@@ -115,6 +115,10 @@ type SceneDoc struct {
 	ParameterValues map[string]any `yaml:"parameterValues,omitempty"`
 	// Parameters declares the typed values exposed by this reusable scene.
 	Parameters []SceneParameter `yaml:"parameters,omitempty"`
+	// Partition optionally declares how a large scene is split into streamed spatial cells.
+	Partition *Partition `yaml:"partition,omitempty"`
+	// DataLayers optionally declares named data layers that group objects to load, pause, and activate at run time, or marks editor-only layers stripped from build output.
+	DataLayers []DataLayerDoc `yaml:"dataLayers,omitempty"`
 	// Layers are the scene's layers, drawn lowest Order first and in slice order for equal Order. In a scene that inherits another, a layer named like one of the base's adds its objects to that layer and may set nothing else (LayerOverrides changes the layer itself), and any other layer is added after the base's layers.
 	Layers []LayerDoc `yaml:"layers,omitempty"`
 	// Connections connect events of the scene's objects to handlers of its objects, so a button can open a door with no Go code that wires the two. Connect binds them to the handlers a ComponentRegistry declares, and Resolve carries the connections of instanced and inherited scenes into the scene that uses them.
@@ -1055,6 +1059,12 @@ type ObjectDoc struct {
 	Properties map[string]any `yaml:"properties,omitempty"`
 	// Parameters supplies values for the reusable scene's declarations.
 	Parameters map[string]any `yaml:"parameters,omitempty"`
+	// AlwaysLoaded keeps this object loaded regardless of streaming source positions when the scene is partitioned. Cannot be combined with Grid.
+	AlwaysLoaded bool `yaml:"alwaysLoaded,omitempty"`
+	// Grid optionally pins this object to a named extra grid in SceneDoc.Partition.Grids (for example "far"). Cannot be combined with AlwaysLoaded.
+	Grid string `yaml:"grid,omitempty"`
+	// DataLayers optionally lists the SceneDoc.DataLayers this object belongs to; the object exists only when its cell and all of its layers allow.
+	DataLayers []string `yaml:"dataLayers,omitempty"`
 	// Scene optionally instances another scene file, named by its slash-separated path from the project root such as "scenes/enemy.scene.yaml". Resolve makes the top-level objects of every layer of that scene, in document order, this object's first children, ahead of the ones in Children, with each instanced object's ID prefixed by this object's ID and a slash ("enemy_1/body"). The instanced scene's layer settings, camera, background and virtual size do not carry over, and a scene whose layers hold a tilemap cannot be instanced. Version 2.
 	Scene string `yaml:"scene,omitempty"`
 	// Overrides changes objects of the instanced Scene, keyed by their IDs inside that scene ("body", or "gun/barrel" for an object of a scene it instances in turn); it requires Scene. Version 2.
@@ -1181,6 +1191,12 @@ type ObjectOverride struct {
 	Properties map[string]any `yaml:"properties,omitempty"`
 	// Parameters replaces per-instance values for an object's nested scene.
 	Parameters map[string]any `yaml:"parameters,omitempty"`
+	// AlwaysLoaded replaces whether the object stays always loaded in a partitioned scene.
+	AlwaysLoaded *bool `yaml:"alwaysLoaded,omitempty"`
+	// Grid replaces the named partition grid the object belongs to.
+	Grid *string `yaml:"grid,omitempty"`
+	// DataLayers replaces the data layers the object belongs to when non-nil.
+	DataLayers []string `yaml:"dataLayers,omitempty"`
 }
 
 // EffectiveScaleX returns ScaleX, defaulting to 1 when nil.
@@ -1757,6 +1773,14 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 			return err
 		}
 	}
+	if err := validatePartitionDoc(doc.Partition); err != nil {
+		return err
+	}
+	dataLayerNames, err := validateDataLayersDoc(doc.DataLayers, doc.Inherits == "")
+	if err != nil {
+		return err
+	}
+	gridNames := partitionGridNames(doc.Partition)
 
 	layerNames := make(map[string]struct{}, len(doc.Layers))
 	objectIDs := make(map[string]struct{})
@@ -1789,7 +1813,7 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 				return err
 			}
 		}
-		if err := validateObjects(doc.Version, at(lp, "objects"), l.Name, "", nil, l.Objects, 1, objectIDs, &currentCameraID); err != nil {
+		if err := validateObjects(doc.Version, at(lp, "objects"), l.Name, "", nil, l.Objects, 1, objectIDs, &currentCameraID, doc.Inherits == "", doc.Partition != nil, gridNames, dataLayerNames); err != nil {
 			return err
 		}
 	}
@@ -1797,7 +1821,7 @@ func validateDoc(doc *SceneDoc, reg *ComponentRegistry) error {
 }
 
 // validateObjects checks objs, found at path in the document (the top-level objects of layer when parent is empty, or the children of the object parent, whose world transform is parentWorld), at nesting depth and their descendants, recording every ID in ids and tracking any camera marked current.
-func validateObjects(version int, path []string, layer, parent string, parentWorld *math2d.Affine, objs []ObjectDoc, depth int, ids map[string]struct{}, currentCameraID *string) error {
+func validateObjects(version int, path []string, layer, parent string, parentWorld *math2d.Affine, objs []ObjectDoc, depth int, ids map[string]struct{}, currentCameraID *string, checkRefs, hasPartition bool, gridNames, dataLayerNames map[string]struct{}) error {
 	if len(objs) > 0 && depth > MaxObjectDepth {
 		return fieldErr(path, "sceneformat: layer %q object %q nests children deeper than %d levels", layer, parent, MaxObjectDepth)
 	}
@@ -1843,6 +1867,11 @@ func validateObjects(version int, path []string, layer, parent string, parentWor
 		if err := validateObject(version, op, where, o); err != nil {
 			return err
 		}
+		if checkRefs {
+			if err := validateObjectPartitionRefs(op, where, o, hasPartition, gridNames, dataLayerNames); err != nil {
+				return err
+			}
+		}
 		if err := validateCSGChildren(op, where, o); err != nil {
 			return err
 		}
@@ -1865,7 +1894,7 @@ func validateObjects(version int, path []string, layer, parent string, parentWor
 		if !ok {
 			return fieldErr(op, "sceneformat: layer %q object %q: %w", layer, o.ID, errShearedSprite)
 		}
-		if err := validateObjects(version, at(op, "children"), layer, o.ID, &world, o.Children, depth+1, ids, currentCameraID); err != nil {
+		if err := validateObjects(version, at(op, "children"), layer, o.ID, &world, o.Children, depth+1, ids, currentCameraID, checkRefs, hasPartition, gridNames, dataLayerNames); err != nil {
 			return err
 		}
 	}
@@ -2271,6 +2300,9 @@ func validateObject(version int, path []string, where string, o *ObjectDoc) erro
 	}
 	if lm := o.Lightmap; lm != nil && (!isFinite(lm.TexelScale) || lm.TexelScale < 0) {
 		return fieldErr(at(path, "lightmap", "texelScale"), "sceneformat: %s lightmap texelScale %v must be finite and non-negative", where, lm.TexelScale)
+	}
+	if err := validateObjectPartitionFields(path, where, o); err != nil {
+		return err
 	}
 	return validateModel(path, where, o)
 }

@@ -110,6 +110,9 @@ func (c *checker) checkScene(p string) {
 	} else {
 		s.checkSceneLightmapSidecar(doc)
 	}
+	if !doc.RefersToScenes() && doc.Partition != nil {
+		s.checkPartition(doc, 0)
+	}
 }
 
 func (c *checker) projectVisibilityLayers(root string) *sceneformat.VisibilityLayerTable {
@@ -264,7 +267,16 @@ func (s *sceneCheck) sceneRefs(doc *sceneformat.SceneDoc, reg *sceneformat.Compo
 			}
 		}
 	}
-	if missing || (reg == nil && varsDoc == nil) {
+	if missing {
+		return
+	}
+	if resolved.Partition != nil {
+		checkDoc := resolved.Clone()
+		mergedCount := len(checkDoc.Connections)
+		checkDoc.Connections = append(checkDoc.Connections, conns...)
+		s.checkPartition(checkDoc, mergedCount)
+	}
+	if reg == nil && varsDoc == nil {
 		return
 	}
 	if reg != nil {
@@ -1582,4 +1594,73 @@ func yamlFieldErrorObject(root *yaml.Node, steps []string) string {
 		}
 	}
 	return ""
+}
+
+// checkPartition validates partition budgets (maxObjectsPerCell) and refuses cross-cell connections whose target is not alwaysLoaded, reporting exact file and line diagnostics in s.path.
+func (s *sceneCheck) checkPartition(doc *sceneformat.SceneDoc, ownConnOffset int) {
+	report, err := sceneformat.CheckPartition(doc, sceneformat.PartitionOptions{Source: s.path})
+	if err != nil {
+		line, col := s.pos("partition")
+		s.problemAt(s.path, line, col, "%v", err)
+		return
+	}
+	for _, cell := range report.OverBudgetCells {
+		var line, col int
+		gridLabel := cell.Grid
+		if gridLabel == "" {
+			gridLabel = "default"
+			line, col = s.pos("partition", "maxObjectsPerCell")
+		} else if s.doc != nil && s.doc.Partition != nil {
+			idx := slices.IndexFunc(s.doc.Partition.Grids, func(g sceneformat.PartitionGrid) bool { return g.Name == cell.Grid })
+			if idx >= 0 {
+				line, col = s.pos("partition", "grids", strconv.Itoa(idx), "maxObjectsPerCell")
+				if line == 0 {
+					line, col = s.pos("partition", "grids", strconv.Itoa(idx))
+				}
+			}
+		}
+		if line == 0 {
+			line, col = s.pos("partition", "maxObjectsPerCell")
+		}
+		if line == 0 {
+			line, col = s.pos("partition")
+		}
+		s.problemAt(s.path, line, col, "sceneformat: partition grid %q cell (%d, %d) has %d objects, exceeding maxObjectsPerCell budget of %d", gridLabel, cell.Coord.X, cell.Coord.Y, cell.ObjectCount, cell.Budget)
+	}
+	for _, cc := range report.CrossCellConnections {
+		ownIdx := cc.Index - ownConnOffset
+		if ownIdx < 0 {
+			continue // The connection came from an instanced or inherited scene, which is checked on its own file.
+		}
+		line, col := s.pos("connections", strconv.Itoa(ownIdx), "to")
+		if line == 0 {
+			line, col = s.pos("connections", strconv.Itoa(ownIdx))
+		}
+		s.problemOnObject(
+			s.path,
+			line,
+			col,
+			cc.Connection.From,
+			"sceneformat: connection %d (%q %s -> %q %s) crosses partition cells (%s -> %s); mark target %q alwaysLoaded or place both objects in the same cell",
+			ownIdx,
+			cc.Connection.From,
+			cc.Connection.Event,
+			cc.Connection.To,
+			cc.Connection.Handler,
+			formatCellAssignment(cc.From),
+			formatCellAssignment(cc.To),
+			cc.Connection.To,
+		)
+	}
+}
+
+func formatCellAssignment(a sceneformat.CellAssignment) string {
+	if a.AlwaysLoaded {
+		return "alwaysLoaded"
+	}
+	grid := a.Grid
+	if grid == "" {
+		grid = "default"
+	}
+	return fmt.Sprintf("%s(%d,%d)", grid, a.Coord.X, a.Coord.Y)
 }

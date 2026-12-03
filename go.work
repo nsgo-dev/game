@@ -16,6 +16,7 @@ use (
 	./examples/slidegem
 	./examples/squadhost
 	./examples/starburst
+	./examples/streamworld
 	./examples/tutorial
 	./template
 	./template/action3d

@@ -16,7 +16,7 @@ Origin-only assignment is cheaper but breaks long bridges and large objects. A s
 
 ## Consequences
 
-Build and runtime streamers can share the same cell math and produce reproducible generated output. Scene-file partition declarations, background instancing and data-layer state remain follow-up layers.
+Build and runtime streamers can share the same cell math and produce reproducible generated output. Scene-file `partition:` / `dataLayers:` declarations, deterministic `PartitionScene`, runtime `sceneformat.Streamer`, data-layer state, and `game partition` / `game check` integration are documented in [scene-partition-streaming-datalayers](../feature/2026-12-02-scene-partition-streaming-datalayers.md).
 
 ## Verification
 

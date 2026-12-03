@@ -118,10 +118,10 @@ type completionCase struct {
 
 // gameCompletionCases run in a directory holding a.png, scene.yaml and the directory sub.
 var gameCompletionCases = []completionCase{
-	{"game ", []string{"admin", "assets", "audio", "bake", "bench", "capture", "check", "completion", "credits", "datatable", "deps", "dev", "diff", "dlc", "doctor", "editor", "generate", "help", "index", "l10n", "library", "loadtest", "manifest", "mcp", "merge", "migrate", "mod", "mv", "navmesh", "net", "new", "pack", "pixelfx", "playtest", "plugin", "project", "release", "remoteconfig", "replay", "schema", "size", "sprite", "tex", "version", "wire"}},
+	{"game ", []string{"admin", "assets", "audio", "bake", "bench", "capture", "check", "completion", "credits", "datatable", "deps", "dev", "diff", "dlc", "doctor", "editor", "generate", "help", "index", "l10n", "library", "loadtest", "manifest", "mcp", "merge", "migrate", "mod", "mv", "navmesh", "net", "new", "pack", "partition", "pixelfx", "playtest", "plugin", "project", "release", "remoteconfig", "replay", "schema", "size", "sprite", "tex", "version", "wire"}},
 	{"game mod ", []string{"check", "new", "pack", "run", "sdk", "test"}},
 	{"game loadtest ", []string{"check", "run"}},
-	{"game pa", []string{"pack"}},
+	{"game pa", []string{"pack", "partition"}},
 	{"game pack -", []string{"-extrude", "-in", "-max-height", "-max-width", "-name", "-out", "-padding", "-scale", "-trim"}},
 	{"game pack -m", []string{"-max-height", "-max-width"}},
 	{"game pack -in ", []string{"a.png", "scene.yaml", "sub/"}},
@@ -352,7 +352,7 @@ func TestZshCompletionKeepsOwnNsgo(t *testing.T) {
 			t.Errorf("%s: nsgo and game complete with %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	cases := []completionCase{{"nsgo ", []string{"own"}}, {"nsgo game pa", []string{"pack"}}}
+	cases := []completionCase{{"nsgo ", []string{"own"}}, {"nsgo game pa", []string{"pack", "partition"}}}
 	dump := filepath.Join(t.TempDir(), "zcompdump")
 	out := runShell(t, dir, "zsh", append([]string{"-f", "-c", zshCapture, "zsh", script, "fpath " + ownDir, dump}, completionLines(cases)...)...)
 	checkCompletions(t, "zsh fpath after", out, cases)

@@ -1,6 +1,7 @@
 .DS_Store
 # The nsgo tool's caches and build output
 .nsgo/
+.game/
 /examples/*/dist/
 /examples/tutorial/*/dist/
 # The operator console's web build is committed: package console embeds it (go generate ./pkg/online/admin/console). The negation keeps it tracked when a contributor's global excludes list dist/.

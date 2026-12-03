@@ -103,6 +103,21 @@
         "$ref": "#/definitions/SceneParameter"
       }
     },
+    "partition": {
+      "description": "Partition optionally declares how a large scene is split into streamed spatial cells.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Partition"
+        }
+      ]
+    },
+    "dataLayers": {
+      "description": "DataLayers optionally declares named data layers that group objects to load, pause, and activate at run time, or marks editor-only layers stripped from build output.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DataLayerDoc"
+      }
+    },
     "layers": {
       "description": "Layers are the scene's layers, drawn lowest Order first and in slice order for equal Order. In a scene that inherits another, a layer named like one of the base's adds its objects to that layer and may set nothing else (LayerOverrides changes the layer itself), and any other layer is added after the base's layers.",
       "type": "array",
@@ -834,6 +849,38 @@
           "maximum": 3.4028234663852886e+38
         }
       },
+      "additionalProperties": false
+    },
+    "DataLayerDoc": {
+      "description": "DataLayerDoc declares a named data layer in SceneDoc.DataLayers that groups objects to load, pause, and activate together at run time (for example night props, a quest stage, or a destroyed town), or marks editor-only layers that are excluded from partitioned build output.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies the data layer within the scene.",
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "description": "State is the layer's initial runtime state: \"unloaded\", \"loaded\", or \"active\". Empty defaults to \"active\".",
+          "type": "string",
+          "enum": [
+            "unloaded",
+            "loaded",
+            "active"
+          ]
+        },
+        "parent": {
+          "description": "Parent optionally names another data layer in this scene; the layer's effective state is the lower of its own state and its parent's effective state.",
+          "type": "string"
+        },
+        "editorOnly": {
+          "description": "EditorOnly marks objects belonging to this layer as editor-only; PartitionScene omits them from build output.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     },
     "DecalDoc": {
@@ -2997,6 +3044,21 @@
           "type": "object",
           "additionalProperties": {}
         },
+        "alwaysLoaded": {
+          "description": "AlwaysLoaded keeps this object loaded regardless of streaming source positions when the scene is partitioned. Cannot be combined with Grid.",
+          "type": "boolean"
+        },
+        "grid": {
+          "description": "Grid optionally pins this object to a named extra grid in SceneDoc.Partition.Grids (for example \"far\"). Cannot be combined with AlwaysLoaded.",
+          "type": "string"
+        },
+        "dataLayers": {
+          "description": "DataLayers optionally lists the SceneDoc.DataLayers this object belongs to; the object exists only when its cell and all of its layers allow.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "scene": {
           "description": "Scene optionally instances another scene file, named by its slash-separated path from the project root such as \"scenes/enemy.scene.yaml\". Resolve makes the top-level objects of every layer of that scene, in document order, this object's first children, ahead of the ones in Children, with each instanced object's ID prefixed by this object's ID and a slash (\"enemy_1/body\"). The instanced scene's layer settings, camera, background and virtual size do not carry over, and a scene whose layers hold a tilemap cannot be instanced. Version 2.",
           "type": "string"
@@ -3386,6 +3448,21 @@
           "description": "Parameters replaces per-instance values for an object's nested scene.",
           "type": "object",
           "additionalProperties": {}
+        },
+        "alwaysLoaded": {
+          "description": "AlwaysLoaded replaces whether the object stays always loaded in a partitioned scene.",
+          "type": "boolean"
+        },
+        "grid": {
+          "description": "Grid replaces the named partition grid the object belongs to.",
+          "type": "string"
+        },
+        "dataLayers": {
+          "description": "DataLayers replaces the data layers the object belongs to when non-nil.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
@@ -3545,6 +3622,97 @@
           "additionalProperties": {}
         }
       },
+      "additionalProperties": false
+    },
+    "Partition": {
+      "description": "Partition describes the deterministic grid used to stream a large scene: square cells of CellSize world units, loaded within LoadRadius cells of a streaming source and kept until a source is more than UnloadRadius cells away.",
+      "type": "object",
+      "properties": {
+        "cellSize": {
+          "description": "CellSize is the width and height of each square default-grid cell in world units; must be a positive finite number.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "loadRadius": {
+          "description": "LoadRadius is the Chebyshev cell radius around a streaming source to load; must be positive.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "unloadRadius": {
+          "description": "UnloadRadius is the Chebyshev cell radius beyond which loaded cells unload; must be at least LoadRadius.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "plane": {
+          "description": "Plane optionally selects the partitioning plane: \"xy\" (default for 2D scenes) or \"xz\" (3D ground plane).",
+          "type": "string",
+          "enum": [
+            "xy",
+            "xz"
+          ]
+        },
+        "grids": {
+          "description": "Grids optionally defines extra named grid levels (for example a coarse \"far\" grid for landmarks). Objects whose bounds exceed a grid's CellSize automatically promote to the finest coarser grid that fits them, or stay alwaysLoaded.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PartitionGrid"
+          }
+        },
+        "maxObjectsPerCell": {
+          "description": "MaxObjectsPerCell optionally sets the per-cell object budget reported by `game check`; 0 disables the budget check.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "cellSize",
+        "loadRadius",
+        "unloadRadius"
+      ],
+      "additionalProperties": false
+    },
+    "PartitionGrid": {
+      "description": "PartitionGrid describes an extra spatial grid level in a Partition, such as a coarse \"far\" grid for landmarks or large bridges with a larger cell size and streaming radius.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name uniquely identifies this extra grid within the partition (for example \"far\"). Cannot be empty or \"default\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "cellSize": {
+          "description": "CellSize is the width and height of each square cell in world units; must be a positive finite number.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "loadRadius": {
+          "description": "LoadRadius is the Chebyshev cell radius around each streaming source to load; must be positive.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "unloadRadius": {
+          "description": "UnloadRadius is the Chebyshev cell radius beyond which cells unload; must be at least LoadRadius.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "maxObjectsPerCell": {
+          "description": "MaxObjectsPerCell optionally caps the recommended number of objects per cell in this grid; 0 falls back to Partition.MaxObjectsPerCell.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "name",
+        "cellSize",
+        "loadRadius",
+        "unloadRadius"
+      ],
       "additionalProperties": false
     },
     "Path2DComponent": {

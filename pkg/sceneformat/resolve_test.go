@@ -587,11 +587,11 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 
 	// Setting every override field changes every overridable field of a zero object. The 3D look fields exclude each other (a primitive, a model narrowed to a node or to a mesh, or a grid map), so each variant sets one valid combination of them, and together they set them all.
 	variants := []map[string]string{
-		{"mesh": "box", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": ""},
-		{"mesh": "", "model": "m.glb", "modelNode": "n", "modelMesh": "", "gridMap": "", "terrain": ""},
-		{"mesh": "", "model": "m.glb", "modelNode": "", "modelMesh": "m", "gridMap": "", "terrain": ""},
-		{"mesh": "", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "levels/keep.gridmap.yaml", "terrain": ""},
-		{"mesh": "", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": "terrain/island.terrain.yaml"},
+		{"mesh": "box", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
+		{"mesh": "", "model": "m.glb", "modelNode": "n", "modelMesh": "", "gridMap": "", "terrain": "", "grid": ""},
+		{"mesh": "", "model": "m.glb", "modelNode": "", "modelMesh": "m", "gridMap": "", "terrain": "", "grid": ""},
+		{"mesh": "", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "levels/keep.gridmap.yaml", "terrain": "", "grid": ""},
+		{"mesh": "", "model": "", "modelNode": "", "modelMesh": "", "gridMap": "", "terrain": "terrain/island.terrain.yaml", "grid": "far", "alwaysLoaded": "false"},
 	}
 	set := make(map[string]bool)
 	for _, look := range variants {
@@ -631,6 +631,9 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 				case reflect.Uint32:
 					e.SetUint(2)
 				case reflect.Bool:
+					if look[key] == "false" {
+						continue
+					}
 					e.SetBool(true)
 				case reflect.Struct:
 					switch e.Type() {
@@ -686,13 +689,15 @@ func TestObjectOverrideCoversEveryObjectField(t *testing.T) {
 					continue
 				}
 				f.Set(reflect.ValueOf(map[string]any{"k": 1}))
+			case reflect.Slice:
+				f.Set(reflect.ValueOf([]string{"v"}))
 			}
 		}
 		doc, err := sceneformat.Resolve(&sceneformat.SceneDoc{
 			Version:   sceneformat.CurrentVersion,
 			Inherits:  "base.yaml",
 			Overrides: map[string]sceneformat.ObjectOverride{"o": ov},
-		}, newMemScenes(map[string]string{"base.yaml": "version: 4\nlayers:\n  - name: a\n    objects:\n      - id: o\n"}))
+		}, newMemScenes(map[string]string{"base.yaml": "version: 4\npartition:\n  cellSize: 100\n  loadRadius: 1\n  unloadRadius: 2\n  grids:\n    - name: far\n      cellSize: 400\n      loadRadius: 1\n      unloadRadius: 2\ndataLayers:\n  - name: v\nlayers:\n  - name: a\n    objects:\n      - id: o\n"}))
 		if err != nil {
 			t.Fatalf("Resolve with look %v: %v", look, err)
 		}

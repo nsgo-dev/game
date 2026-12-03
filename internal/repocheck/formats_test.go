@@ -351,6 +351,8 @@ var formatVersions = map[string]string{
 	"vehicle3d.GhostVersion":                        "vehicle3d#ghost",
 	"render3d.FrameCaptureVersion":                  "",
 	"vehicle3d.SnapshotVersion":                     "",
+	"sceneformat.PartitionManifestVersion":          "",
+	"sceneformat.StreamStateVersion":                "",
 	"vn.CastVersion":                                "vn",
 	"voxel.FormatVersion":                           "voxel",
 	"world3d.FoliageFormatVersion":                  "world3d#foliage",
@@ -395,6 +397,8 @@ var notFormatVersions = map[string]string{
 	"vehicle3d.SnapshotVersion":                     "the version of in-memory/JSON vehicle simulation snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/determinism.md documents it",
 	"match3.SnapshotVersion":                        "the version of in-memory/JSON match-3 board snapshots saved inside game save slots rather than a standalone file format; docs/en/match3.md documents it",
 	"sceneformat.ControllerSnapshotVersion":         "the version of in-memory/YAML/JSON controller snapshots saved inside game save slots rather than a standalone file format; docs/en/scene.md documents it",
+	"sceneformat.PartitionManifestVersion":          "the version of the generated partition.manifest.yaml build output written under .game/partition/ rather than a hand-authored file format; docs/en/scene.md documents it",
+	"sceneformat.StreamStateVersion":                "the version of streamed-scene data-layer and object-override save snapshots written by Streamer.Snapshot rather than a hand-authored file format; docs/en/scene.md documents it",
 
 	// Store schemas, versioned in the database rather than in a file.
 	"online/leaderboard/selfhost/sqlstore.SchemaVersion": "the version of the leaderboard's SQLite or PostgreSQL schema, which lives in the database",

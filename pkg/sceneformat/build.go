@@ -22,6 +22,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/physics"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/resource"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/skeletal"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/game/pkg/sprite"
@@ -192,6 +193,13 @@ type BuiltScene struct {
 	entityByObj      map[string]entities.Entity
 	// resolver is the AssetResolver Build received; scene rules' built-in handlers resolve assets through it.
 	resolver AssetResolver
+	// Runtime data layer state and standalone blueprints.
+	dataLayerDecls      map[string]DataLayerDoc
+	dataLayerStates     map[string]DataLayerState
+	dataLayerOrder      []string
+	dataLayerBlueprints []dataLayerBlueprint
+	dataLayerOverrides  map[string]save.ObjectState
+	dataLayerHooks      []func() error
 
 	// Scene tile runtime instancing and SetTile synchronization state.
 	sceneTileResolver  AssetResolver
@@ -358,6 +366,7 @@ type BuiltObject struct {
 	freed             bool
 	pendingFree       bool
 	freeing           bool
+	inactive          bool
 	world             *entities.World
 	entity            entities.Entity
 	signals           *Signals
@@ -406,6 +415,16 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 			return nil, fmt.Errorf("sceneformat: modulate %w", err)
 		}
 		built.Modulate = c
+	}
+	built.initDataLayers(doc, resolver)
+	if len(doc.DataLayers) > 0 {
+		// Clone doc so unloaded data-layer objects can be kept in blueprints without mutating the caller's SceneDoc.
+		doc = doc.Clone()
+		built.Doc = doc
+		for i := range doc.Layers {
+			ld := &doc.Layers[i]
+			ld.Objects = built.prepareLayerDataLayerObjects(ld.Name, "", ld.Objects, DataLayerActive)
+		}
 	}
 	if doc.BackgroundColor != "" {
 		c, err := core.ParseColor(doc.BackgroundColor)
@@ -616,6 +635,11 @@ func Build(doc *SceneDoc, resolver AssetResolver) (*BuiltScene, error) {
 				return nil, err
 			}
 			bl.Objects = append(bl.Objects, bo)
+		}
+		if len(doc.DataLayers) > 0 {
+			for _, bo := range bl.Objects {
+				built.applyInitialDataLayerActivity(bo, DataLayerActive)
+			}
 		}
 
 		bl.Batches, bl.Skeletons, bl.Lines, bl.Polygons, bl.drawItems = groupLayerDrawables(drawables)
@@ -1186,6 +1210,9 @@ func groupLayerDrawables(drawables []layerDrawable) ([]*sprite.Batch, []*BuiltOb
 	var polygons []*BuiltObject
 	var items []layerDrawItem
 	for _, dr := range drawables {
+		if owner := dr.owner(); !owner.Active() {
+			continue
+		}
 		if dr.emitter != nil {
 			items = append(items, layerDrawItem{emitter: dr.emitter})
 			continue
@@ -1235,18 +1262,18 @@ func (bo *BuiltObject) computeAppearance(parent *BuiltObject, od *ObjectDoc, vis
 		}
 		parentVisible = parent.WorldVisible
 	}
-	bo.worldHidden = bo.Hidden || (parent != nil && parent.worldHidden)
-	if bo.worldHidden {
-		bo.WorldAlpha = 0
-	} else {
-		bo.WorldAlpha = parentAlpha * od.EffectiveAlpha()
-	}
+	bo.WorldAlpha = parentAlpha * od.EffectiveAlpha()
 	ownMod := parseColorOrWhite(od.Modulate)
 	ownSelf := parseColorOrWhite(od.SelfModulate)
 	bo.inheritedModulate = multiplyColor(parentMod, ownMod)
 	bo.hasInheritedMod = true
 	bo.WorldModulate = multiplyColor(bo.inheritedModulate, ownSelf)
-	bo.WorldVisible = parentVisible && od.IsVisible() && !bo.worldHidden
+	bo.WorldVisible = parentVisible && od.IsVisible()
+	if bo.Hidden {
+		// A runtime hide suppresses rendering while preserving the document alpha so scene.show can restore the exact authored appearance.
+		bo.WorldAlpha = 0
+		bo.WorldVisible = false
+	}
 	if visTable != nil {
 		if len(od.VisibilityLayers) > 0 {
 			mask, err := visTable.Mask(od.VisibilityLayers...)
@@ -1597,7 +1624,7 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 	defer s.endStep()
 	if dt > 0 {
 		for _, pf := range s.PathFollowers {
-			if pf == nil || pf.Object.isDead() || pf.Follower == nil || pf.Follower.Done() {
+			if pf == nil || !pf.Object.Active() || pf.Follower == nil || pf.Follower.Done() {
 				continue
 			}
 			pf.syncedInComplete = false
@@ -1610,7 +1637,7 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 	if len(s.Notifiers) > 0 {
 		vs := s.notifierViews(views)
 		for _, n := range s.Notifiers {
-			if n.Object.isDead() {
+			if !n.Object.Active() {
 				continue
 			}
 			n.syncRect()
@@ -1623,7 +1650,7 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 			l.Map.Update(dt)
 		}
 		for _, bo := range l.Emitters {
-			if bo.isDead() {
+			if !bo.Active() {
 				continue
 			}
 			if bo.Emitter != nil && !s.paused(s.notifierByObject, bo, onScreenPauseParticles) {
@@ -1631,12 +1658,15 @@ func (s *BuiltScene) UpdateWithViews(dt time.Duration, views ...*tilemap.Camera)
 			}
 		}
 		for _, bo := range l.Effects {
+			if !bo.Active() {
+				continue
+			}
 			if bo.Effect != nil && !s.paused(s.notifierByObject, bo, onScreenPauseParticles) {
 				bo.Effect.Update(dt)
 			}
 		}
 		for _, bo := range l.Skeletons {
-			if bo.isDead() {
+			if !bo.Active() {
 				continue
 			}
 			if bo.Skeleton != nil && !s.paused(s.notifierByObject, bo, onScreenPauseSkeleton) {

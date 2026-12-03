@@ -44,7 +44,7 @@ func (p WorldPos64) Dist(b WorldPos64) float64 {
 // ChunkCoord returns the 2D XZ streaming chunk coordinate containing p for a
 // world partitioned into square chunks of size chunkSize.
 func (p WorldPos64) ChunkCoord(chunkSize float64) ChunkCoord {
-	if chunkSize <= 0 {
+	if !(chunkSize > 0) || math.IsInf(chunkSize, 0) {
 		chunkSize = 64
 	}
 	return ChunkCoord{
@@ -134,6 +134,18 @@ func RebaseMat4(m math3d.Mat4, shift math3d.Vec3) math3d.Mat4 {
 	return m
 }
 
+// ChunkSource is a streaming focal point (such as a player or teleport
+// destination) passed to ChunkStreamer.UpdateSources.
+type ChunkSource struct {
+	// Pos is the source's double-precision world position (XZ plane).
+	Pos WorldPos64
+	// RadiusScale multiplies the streamer's LoadRadius and UnloadRadius for
+	// this source; non-positive or non-finite values default to 1.
+	RadiusScale float64
+	// Priority determines load ordering across sources; higher values load first.
+	Priority int
+}
+
 // ChunkStreamerConfig configures a ChunkStreamer.
 type ChunkStreamerConfig[T any] struct {
 	// ChunkSize is the width/depth of each square XZ chunk in world units.
@@ -145,6 +157,10 @@ type ChunkStreamerConfig[T any] struct {
 	// in-flight chunks are unloaded/canceled. Defaults to LoadRadius + 1 if
 	// smaller than LoadRadius.
 	UnloadRadius int
+	// MaxLoadsPerFrame caps how many new chunk loads are enqueued (or started
+	// synchronously when Workers == 0) per Update/UpdateSources call.
+	// Values <= 0 allow unlimited new loads per frame.
+	MaxLoadsPerFrame int
 	// MaxIntegrationsPerFrame caps how many completed chunks are integrated
 	// into the active map per Update call to prevent frame-time hitches.
 	// Values <= 0 allow unlimited integrations per frame.
@@ -152,6 +168,10 @@ type ChunkStreamerConfig[T any] struct {
 	// Workers sets the number of background loader goroutines. When 0, Loader
 	// executes synchronously inside Update (useful for deterministic tests).
 	Workers int
+	// Filter optionally restricts which chunk coordinates may be loaded. When
+	// non-nil, coordinates for which Filter returns false are skipped and do
+	// not consume MaxLoadsPerFrame budget.
+	Filter func(coord ChunkCoord) bool
 	// Loader loads chunk data for coord. It must respect ctx cancellation.
 	Loader func(ctx context.Context, coord ChunkCoord) (T, error)
 	// OnLoad is called on the Update goroutine after a chunk is integrated.
@@ -230,7 +250,7 @@ func NewChunkStreamer[T any](cfg ChunkStreamerConfig[T]) *ChunkStreamer[T] {
 // setup normalizes the config and allocates the streamer's state; it runs once, from NewChunkStreamer or from the first method called on a zero ChunkStreamer.
 func (s *ChunkStreamer[T]) setup() {
 	cfg := &s.cfg
-	if cfg.ChunkSize <= 0 {
+	if !(cfg.ChunkSize > 0) || math.IsInf(cfg.ChunkSize, 0) {
 		cfg.ChunkSize = 64
 	}
 	if cfg.LoadRadius < 0 {
@@ -320,10 +340,124 @@ func chunkChebyshevDist(a, b ChunkCoord) int {
 	return int(dz)
 }
 
-func chunkDistSq(a, b ChunkCoord) int64 {
-	dx := int64(a.X) - int64(b.X)
-	dz := int64(a.Z) - int64(b.Z)
-	return dx*dx + dz*dz
+type resolvedChunkSource struct {
+	pos      WorldPos64
+	center   ChunkCoord
+	loadR    int
+	unloadR  int
+	priority int
+}
+
+type chunkRank struct {
+	hasPriority bool
+	priority    int
+	ownCell     bool
+	distSq      float64
+}
+
+func isFinite64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func resolveChunkSources(sources []ChunkSource, chunkSize float64, loadRadius, unloadRadius int) []resolvedChunkSource {
+	if len(sources) == 0 {
+		return nil
+	}
+	out := make([]resolvedChunkSource, 0, len(sources))
+	for _, src := range sources {
+		if !isFinite64(src.Pos.X) || !isFinite64(src.Pos.Z) {
+			continue
+		}
+		scale := src.RadiusScale
+		if !(scale > 0) || math.IsInf(scale, 0) {
+			scale = 1
+		}
+		loadR := int(math.Ceil(float64(loadRadius) * scale))
+		unloadR := int(math.Ceil(float64(unloadRadius) * scale))
+		if unloadR < loadR {
+			unloadR = loadR
+		}
+		out = append(out, resolvedChunkSource{
+			pos:      src.Pos,
+			center:   src.Pos.ChunkCoord(chunkSize),
+			loadR:    loadR,
+			unloadR:  unloadR,
+			priority: src.Priority,
+		})
+	}
+	return out
+}
+
+func chunkRetainedByAny(coord ChunkCoord, sources []resolvedChunkSource) bool {
+	for i := range sources {
+		if chunkChebyshevDist(coord, sources[i].center) <= sources[i].unloadR {
+			return true
+		}
+	}
+	return false
+}
+
+func rankChunkForSources(coord ChunkCoord, chunkSize float64, sources []resolvedChunkSource) chunkRank {
+	if len(sources) == 0 {
+		return chunkRank{distSq: math.Inf(1)}
+	}
+	cx := (float64(coord.X) + 0.5) * chunkSize
+	cz := (float64(coord.Z) + 0.5) * chunkSize
+
+	bestCovered := chunkRank{distSq: math.Inf(1)}
+	bestAny := chunkRank{distSq: math.Inf(1)}
+	for i := range sources {
+		src := &sources[i]
+		dx := cx - src.pos.X
+		dz := cz - src.pos.Z
+		d2 := dx*dx + dz*dz
+		cand := chunkRank{
+			hasPriority: true,
+			priority:    src.priority,
+			ownCell:     coord == src.center,
+			distSq:      d2,
+		}
+		if chunkChebyshevDist(coord, src.center) <= src.loadR {
+			if !bestCovered.hasPriority || compareChunkRank(cand, bestCovered) < 0 {
+				bestCovered = cand
+			}
+		}
+		if !bestAny.hasPriority || compareChunkRank(cand, bestAny) < 0 {
+			bestAny = cand
+		}
+	}
+	if bestCovered.hasPriority {
+		return bestCovered
+	}
+	return bestAny
+}
+
+func compareChunkRank(a, b chunkRank) int {
+	if a.hasPriority != b.hasPriority {
+		if a.hasPriority {
+			return -1
+		}
+		return 1
+	}
+	if a.priority != b.priority {
+		if a.priority > b.priority {
+			return -1
+		}
+		return 1
+	}
+	if a.ownCell != b.ownCell {
+		if a.ownCell {
+			return -1
+		}
+		return 1
+	}
+	if a.distSq < b.distSq {
+		return -1
+	}
+	if a.distSq > b.distSq {
+		return 1
+	}
+	return 0
 }
 
 // Update advances streaming for worldPos:
@@ -334,35 +468,75 @@ func chunkDistSq(a, b ChunkCoord) int64 {
 // When Workers == 0, missing chunks are loaded synchronously up to the
 // remaining per-frame integration budget.
 func (s *ChunkStreamer[T]) Update(worldPos WorldPos64) {
+	s.UpdateSources([]ChunkSource{{Pos: worldPos}})
+}
+
+// UpdateSources advances streaming around any number of ChunkSources with
+// deterministic load ordering (source priority, then distance to nearest
+// source, then chunk coordinate) and hysteresis unloading across all sources.
+func (s *ChunkStreamer[T]) UpdateSources(sources []ChunkSource) {
 	if s == nil {
 		return
 	}
 	s.initOnce.Do(s.setup)
-	center := worldPos.ChunkCoord(s.cfg.ChunkSize)
+	maxLoads := s.cfg.MaxLoadsPerFrame
+	if maxLoads <= 0 {
+		maxLoads = -1
+	}
+	s.UpdateSourcesWithBudget(sources, maxLoads)
+}
+
+// UpdateSourcesWithBudget is UpdateSources with an explicit per-call cap on how
+// many new chunk loads may be dispatched: < 0 allows unlimited loads, 0
+// dispatches no new loads (while still unloading stale chunks and integrating
+// already-ready chunks), and > 0 caps new loads to maxLoads. It returns the
+// number of new chunk loads dispatched (or executed synchronously when
+// Workers == 0) during this call.
+func (s *ChunkStreamer[T]) UpdateSourcesWithBudget(sources []ChunkSource, maxLoads int) int {
+	if s == nil {
+		return 0
+	}
+	s.initOnce.Do(s.setup)
+	resolved := resolveChunkSources(sources, s.cfg.ChunkSize, s.cfg.LoadRadius, s.cfg.UnloadRadius)
+	rankOf := func(c ChunkCoord) chunkRank {
+		return rankChunkForSources(c, s.cfg.ChunkSize, resolved)
+	}
+	compareCoords := func(a, b ChunkCoord) int {
+		if cmp := compareChunkRank(rankOf(a), rankOf(b)); cmp != 0 {
+			return cmp
+		}
+		return compareChunkCoord(a, b)
+	}
 
 	var unloaded []chunkEntry[T]
 	var integrated []chunkEntry[T]
 	var loadErrors []chunkErrEntry
 	var syncQueue []ChunkCoord
+	loadsStarted := 0
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return
+		return 0
 	}
 
-	// 1. Unload loaded chunks outside UnloadRadius.
+	// 1. Unload loaded chunks outside UnloadRadius of every source.
 	for coord, data := range s.loaded {
-		if chunkChebyshevDist(coord, center) > s.cfg.UnloadRadius {
+		if !chunkRetainedByAny(coord, resolved) {
 			unloaded = append(unloaded, chunkEntry[T]{coord: coord, data: data})
 			delete(s.loaded, coord)
 		}
 	}
+	if len(unloaded) > 1 {
+		slices.SortFunc(unloaded, func(a, b chunkEntry[T]) int {
+			return compareChunkCoord(a.coord, b.coord)
+		})
+	}
 
-	// Cancel stale in-flight loads outside UnloadRadius.
+	// Cancel stale in-flight loads outside UnloadRadius of every source.
 	canceledAny := false
 	for coord, inflight := range s.inFlight {
-		if chunkChebyshevDist(coord, center) > s.cfg.UnloadRadius {
+		if !chunkRetainedByAny(coord, resolved) {
 			inflight.cancel()
 			delete(s.inFlight, coord)
 			canceledAny = true
@@ -386,7 +560,7 @@ func (s *ChunkStreamer[T]) Update(worldPos WorldPos64) {
 			if !ok || cur.gen != res.gen {
 				continue
 			}
-			if chunkChebyshevDist(res.coord, center) > s.cfg.UnloadRadius {
+			if !chunkRetainedByAny(res.coord, resolved) {
 				cur.cancel()
 				delete(s.inFlight, res.coord)
 				continue
@@ -396,22 +570,14 @@ func (s *ChunkStreamer[T]) Update(worldPos WorldPos64) {
 		s.ready = kept
 	}
 
-	// 2. Integrate completed chunks up to MaxIntegrationsPerFrame (closest first).
+	// 2. Integrate completed chunks up to MaxIntegrationsPerFrame (highest priority / closest first).
 	budget := s.cfg.MaxIntegrationsPerFrame
 	unlimited := budget <= 0
 	integratedCount := 0
 
 	if len(s.ready) > 0 {
 		slices.SortFunc(s.ready, func(a, b chunkLoadResult[T]) int {
-			da := chunkDistSq(a.coord, center)
-			db := chunkDistSq(b.coord, center)
-			if da < db {
-				return -1
-			}
-			if da > db {
-				return 1
-			}
-			return compareChunkCoord(a.coord, b.coord)
+			return compareCoords(a.coord, b.coord)
 		})
 
 		take := len(s.ready)
@@ -437,60 +603,67 @@ func (s *ChunkStreamer[T]) Update(worldPos WorldPos64) {
 		s.ready = s.ready[:remaining]
 	}
 
-	// 3. Enqueue missing chunks inside LoadRadius.
-	r := s.cfg.LoadRadius
-	enqueued := false
-	for dz := -r; dz <= r; dz++ {
-		for dx := -r; dx <= r; dx++ {
-			coord := ChunkCoord{X: center.X + int32(dx), Z: center.Z + int32(dz)}
-			if _, ok := s.loaded[coord]; ok {
-				continue
+	// 3. Collect missing chunks inside LoadRadius of any source, ordered deterministically.
+	neededSet := make(map[ChunkCoord]struct{})
+	var missing []ChunkCoord
+	for i := range resolved {
+		src := &resolved[i]
+		r := src.loadR
+		for dz := -r; dz <= r; dz++ {
+			for dx := -r; dx <= r; dx++ {
+				coord := ChunkCoord{X: src.center.X + int32(dx), Z: src.center.Z + int32(dz)}
+				if _, seen := neededSet[coord]; seen {
+					continue
+				}
+				neededSet[coord] = struct{}{}
+				if s.cfg.Filter != nil && !s.cfg.Filter(coord) {
+					continue
+				}
+				if _, ok := s.loaded[coord]; ok {
+					continue
+				}
+				if _, ok := s.inFlight[coord]; ok {
+					continue
+				}
+				missing = append(missing, coord)
 			}
-			if _, ok := s.inFlight[coord]; ok {
-				continue
-			}
-			if s.cfg.Workers == 0 {
-				syncQueue = append(syncQueue, coord)
-				continue
-			}
-			s.nextGen++
-			gen := s.nextGen
-			ctx, cancel := context.WithCancel(s.rootCtx)
-			s.inFlight[coord] = chunkInFlight{gen: gen, cancel: cancel}
-			s.pending = append(s.pending, chunkJob{coord: coord, gen: gen, ctx: ctx})
-			enqueued = true
 		}
 	}
 
-	if enqueued {
+	if len(missing) > 1 {
+		slices.SortFunc(missing, compareCoords)
+	}
+	if maxLoads >= 0 && len(missing) > maxLoads {
+		missing = missing[:maxLoads]
+	}
+
+	enqueued := false
+	for _, coord := range missing {
+		if s.cfg.Workers == 0 {
+			syncQueue = append(syncQueue, coord)
+			continue
+		}
+		s.nextGen++
+		gen := s.nextGen
+		ctx, cancel := context.WithCancel(s.rootCtx)
+		s.inFlight[coord] = chunkInFlight{gen: gen, cancel: cancel}
+		s.pending = append(s.pending, chunkJob{coord: coord, gen: gen, ctx: ctx})
+		loadsStarted++
+		enqueued = true
+	}
+
+	if len(s.pending) > 1 {
 		slices.SortFunc(s.pending, func(a, b chunkJob) int {
-			da := chunkDistSq(a.coord, center)
-			db := chunkDistSq(b.coord, center)
-			if da < db {
-				return -1
-			}
-			if da > db {
-				return 1
-			}
-			return compareChunkCoord(a.coord, b.coord)
+			return compareCoords(a.coord, b.coord)
 		})
+	}
+	if enqueued {
 		s.cond.Broadcast()
 	}
 	s.mu.Unlock()
 
 	// Synchronous loading path (Workers == 0), respecting remaining integration budget.
 	if len(syncQueue) > 0 {
-		slices.SortFunc(syncQueue, func(a, b ChunkCoord) int {
-			da := chunkDistSq(a, center)
-			db := chunkDistSq(b, center)
-			if da < db {
-				return -1
-			}
-			if da > db {
-				return 1
-			}
-			return compareChunkCoord(a, b)
-		})
 		limit := len(syncQueue)
 		if !unlimited {
 			remBudget := max(0, budget-integratedCount)
@@ -500,6 +673,7 @@ func (s *ChunkStreamer[T]) Update(worldPos WorldPos64) {
 		}
 		for i := range limit {
 			coord := syncQueue[i]
+			loadsStarted++
 			var data T
 			var err error
 			if s.cfg.Loader != nil {
@@ -534,6 +708,7 @@ func (s *ChunkStreamer[T]) Update(worldPos WorldPos64) {
 			s.cfg.OnError(item.coord, item.err)
 		}
 	}
+	return loadsStarted
 }
 
 // Get returns the loaded chunk data for coord, or (zero, false) if not loaded.
@@ -617,6 +792,11 @@ func (s *ChunkStreamer[T]) Close() {
 		unloaded = make([]chunkEntry[T], 0, len(s.loaded))
 		for coord, data := range s.loaded {
 			unloaded = append(unloaded, chunkEntry[T]{coord: coord, data: data})
+		}
+		if len(unloaded) > 1 {
+			slices.SortFunc(unloaded, func(a, b chunkEntry[T]) int {
+				return compareChunkCoord(a.coord, b.coord)
+			})
 		}
 	}
 	clear(s.loaded)

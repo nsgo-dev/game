@@ -780,7 +780,7 @@ func (s *BuiltScene) StepWithViews(dt time.Duration, views ...*tilemap.Camera) {
 
 	for _, ob := range s.behaviors {
 		bo := ob.bo
-		if bo.isDead() || bo.Doc == nil {
+		if !bo.Active() || bo.Doc == nil {
 			continue
 		}
 		od := bo.Doc

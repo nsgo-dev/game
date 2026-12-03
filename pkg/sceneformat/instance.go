@@ -1021,6 +1021,9 @@ func (l *BuiltLayer) insertDrawable(dr layerDrawable) {
 	n := len(l.drawables)
 	if n == 0 || dr.z >= l.drawables[n-1].z {
 		l.drawables = append(l.drawables, dr)
+		if !dr.owner().Active() {
+			return
+		}
 		if dr.emitter != nil {
 			l.drawItems = append(l.drawItems, layerDrawItem{emitter: dr.emitter})
 			return
@@ -1063,7 +1066,9 @@ func (l *BuiltLayer) insertDrawable(dr layerDrawable) {
 	l.drawables = append(l.drawables, layerDrawable{})
 	copy(l.drawables[idx+1:], l.drawables[idx:])
 	l.drawables[idx] = dr
-	l.rebuildDrawablesFromSlice()
+	if dr.owner().Active() {
+		l.rebuildDrawablesFromSlice()
+	}
 }
 
 func (l *BuiltLayer) rebuildDrawablesFromSlice() {
@@ -1082,8 +1087,15 @@ func (l *BuiltLayer) rebuildDrawablesFromSlice() {
 	l.drawItems = l.drawItems[:0]
 
 	for _, dr := range l.drawables {
+		if !dr.owner().Active() {
+			continue
+		}
 		if dr.emitter != nil {
 			l.drawItems = append(l.drawItems, layerDrawItem{emitter: dr.emitter})
+			continue
+		}
+		if dr.effect != nil {
+			l.drawItems = append(l.drawItems, layerDrawItem{effect: dr.effect})
 			continue
 		}
 		if dr.skel != nil {

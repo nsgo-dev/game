@@ -391,11 +391,50 @@ components:
 - **完整与延迟释放**：`BuiltScene.Free(id)` 在同一步内把对象及其子节点从上述所有系统卸载（调用 `Signals.Remove` 并自底向上销毁 ECS 实体），重复调用幂等返回 `false`。在 `BuiltScene.Update`、`BuiltScene.Step` 或 `PhysicsScene.Step` 期间调用 `Free` 会立即标记待释放并延后到步末执行结构清理；在这些循环之外也可使用 `QueueFree` 与 `FlushFree` 显式延迟释放。
 - **零分配实例池**：对于高频生成场景（例如每秒生成并销毁 1000 个以上的子弹或敌人），`BuiltScene.NewInstancePool(doc, resolver, opts)` 会预先编译预制体模板（`Prewarm`、`Spawn(x, y)`、`Free(inst)`），预热后稳态生成与销毁（含精灵、2D 物理、2D 光照、ECS 实体与内部信号连接）每步零堆分配。
 
-## 将大型场景划分为网格单元
+## 将大型场景划分为流式网格单元与数据层
 
-`sceneformat.Partition` 是按网格单元流式加载大型场景所用的单元计算：`CellSize` 为每个正方形单元的世界单位边长，`LoadRadius` 与 `UnloadRadius` 以单元数计；`Validate` 要求单元边长为有限正数且 `0 <= LoadRadius <= UnloadRadius`，使位于单元边界上的来源不会每帧反复加载、卸载同一单元。`Cells(sceneformat.CellObject{...})` 把对象分配到其边界触及的每个单元，而不只是原点所在单元，因此一座长桥属于它跨越的每个单元；恰好落在边界上的边不会延伸到下一个单元，`AlwaysLoaded` 对象不属于任何单元。`Needed(sources)` 返回距任一 `StreamingSource` 不超过 `LoadRadius` 的单元（每个来源的 `RadiusScale` 会乘到半径上），`Retained(sources)` 返回不超过 `UnloadRadius` 的单元；已加载但不在 `Retained` 中的单元即可卸载。三者返回的单元都按 Y、再按 X 排序，与输入顺序无关。
+大型开放区域关卡可以继续作为单一 YAML 源文件编辑，在运行时按空间单元流式加载，并动态开关剧情或环境数据层：
 
-这里只提供单元计算：场景文件目前还没有 `partition:` 段，单元的加载、实例化与卸载由游戏自行完成。
+```yaml
+partition:
+  cellSize: 256
+  loadRadius: 1
+  unloadRadius: 2
+  maxObjectsPerCell: 64
+  grids:
+    - name: far
+      cellSize: 1024
+      loadRadius: 2
+      unloadRadius: 3
+dataLayers:
+  - name: quest_act2
+    state: unloaded
+  - name: night_props
+    state: active
+    parent: quest_act2
+  - name: editor_notes
+    editorOnly: true
+layers:
+  - name: world
+    objects:
+      - id: player_spawn
+        x: 120
+        y: 120
+        alwaysLoaded: true
+      - id: long_bridge
+        x: 512
+        y: 256
+        grid: far
+      - id: lantern_1
+        x: 180
+        y: 140
+        dataLayers: [night_props]
+```
+
+- **模式校验与按边界分格**：`partition:` 定义正方形网格单元（要求 `cellSize > 0`、`unloadRadius >= loadRadius > 0`，可选 `plane: xy | xz`，默认 `xy`；可选更粗粒度的额外 `grids` 与 `maxObjectsPerCell` 预算）。分区按顶层对象及其全部子节点的合并世界边界归格（子节点始终跟随父节点所在单元）：若对象尺寸大于所在网格的 `cellSize`，会自动提升到能容纳它的最细更粗网格，若大于所有网格则提升为 `alwaysLoaded`。`editorOnly: true` 数据层（及其子层）会在构建输出中完全剔除。
+- **确定性构建输出**：`go tool game partition <scene.yaml>`（`go tool game release` 也会为声明了 `partition:` 的场景自动执行）调用 `sceneformat.PartitionScene`，把确定性的单元场景片段与 `partition.manifest.yaml` 写入 `.game/partition/<scene>`（属于构建产物，不提交到仓库）。`game release` 不会把该目录复制进发布的游戏：从文件流式加载的游戏需要把片段写到构建会嵌入的位置（`go tool game partition -out assets/partition/world scenes/world.scene.yaml`，再设置 `StreamerConfig.FS` 与 `ManifestPath`），或在运行时调用 `sceneformat.PartitionScene` 并把结果传给 `StreamerConfig.Result`。`go tool game check` 会按精确的文件与行号报告引用未声明数据层的对象、超出 `maxObjectsPerCell` 预算的单元，以及目标未标记 `alwaysLoaded` 的跨单元 `connections`。
+- **运行时 `sceneformat.Streamer`**：围绕任意数量的 `sceneformat.StreamingSource`（`X`、`Y`、`Z`、`RadiusScale`、`Priority`、`Wait`）流式加载单元，复用 `world3d.ChunkStreamer` 在后台线程读取（同时支持 2D `xy` 与 3D `xz`）。加载顺序严格确定：先按来源 `Priority`（高优先），再按到最近覆盖来源的距离，最后按网格名与单元坐标。卸载采用 `unloadRadius >= loadRadius` 滞后半径，防止边界来回抖动。`MaxReadsPerFrame` 与 `MaxInstancesPerFrame` 分别限制每帧后台读取与主线程实例化预算；大型单元可跨多帧分批准备并在完成后原子出现。当 `Wait: true` 来源所在单元仍在加载时，`Streamer.Waiting()` 与 `Streamer.PendingWaitCells()` 会上报状态，供游戏暂停角色移动以免掉落。读取或实例化失败的单元通过 `OnError` 上报，不会让 `Waiting()` 一直为真；读取失败会在下一次 `Update` 重试，实例化失败则在该单元卸载并重新加载后重试。目标未加载的跨单元连接在运行时会安全跳过并通过 `OnWarning` 输出警告。
+- **运行时数据层与状态持久化**：`BuiltScene.SetDataLayer(name, state)` 可在 `unloaded`（未实例化）、`loaded`（已实例化在 `BuiltScene.Objects` 中但 `BuiltObject.Active() == false`，不模拟也不绘制）与 `active`（活跃运行）之间切换。数据层的生效状态取自身与父层状态中的较低者，对象仅在其所在单元与所有所属数据层均允许时存在。运行时变更的状态（移动后的位置、已打开的宝箱等组件字段、开关或已销毁标记）会按稳定对象 ID 保留，在单元卸载重加载后自动恢复，并通过 `Streamer.Snapshot`、`Streamer.Restore`、`EncodeStreamStateYAML` 与 `EncodeStreamStateJSON` 以纯文本 YAML 或 JSON 存档。完整 2D 示例见 `examples/streamworld`。
 
 ## 输入行为组件
 

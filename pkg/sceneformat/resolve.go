@@ -139,6 +139,8 @@ func (r *sceneResolver) resolve(doc *SceneDoc, path string) (*SceneDoc, error) {
 		Environment:     doc.Environment.Clone(),
 		Tilemaps:        cloneTilemaps(doc.Tilemaps),
 		Parameters:      cloneSceneParameters(doc.Parameters),
+		Partition:       doc.Partition.Clone(),
+		DataLayers:      cloneDataLayers(doc.DataLayers),
 	}
 	if doc.Layers != nil {
 		own.Layers = make([]LayerDoc, len(doc.Layers))
@@ -228,6 +230,12 @@ func (r *sceneResolver) inherit(doc, own *SceneDoc) (*SceneDoc, error) {
 			out.Tilemaps = make(map[string]*TilemapDoc, len(own.Tilemaps))
 		}
 		maps.Copy(out.Tilemaps, own.Tilemaps)
+	}
+	if own.Partition != nil {
+		out.Partition = own.Partition.Clone()
+	}
+	if len(own.DataLayers) > 0 {
+		out.DataLayers = mergeInheritedDataLayers(out.DataLayers, own.DataLayers)
 	}
 
 	if len(base.Parameters) > 0 || len(doc.ParameterValues) > 0 {
@@ -657,6 +665,11 @@ func (ov *ObjectOverride) applyTo(o *ObjectDoc) {
 	o.Components = mergeAnyMap(o.Components, ov.Components)
 	o.Properties = mergeAnyMap(o.Properties, ov.Properties)
 	o.Parameters = mergeAnyMap(o.Parameters, ov.Parameters)
+	setValue(&o.AlwaysLoaded, ov.AlwaysLoaded)
+	setValue(&o.Grid, ov.Grid)
+	if ov.DataLayers != nil {
+		o.DataLayers = slices.Clone(ov.DataLayers)
+	}
 }
 
 // validateLayerOverrideParallax checks the parallax and repeat fields version 3 added on a LayerOverride at path.
@@ -788,6 +801,8 @@ func (doc *SceneDoc) Clone() *SceneDoc {
 	out.Camera = cloneCamera(doc.Camera)
 	out.Environment = doc.Environment.Clone()
 	out.Tilemaps = cloneTilemaps(doc.Tilemaps)
+	out.Partition = doc.Partition.Clone()
+	out.DataLayers = cloneDataLayers(doc.DataLayers)
 	if doc.LayerOverrides != nil {
 		out.LayerOverrides = make(map[string]LayerOverride, len(doc.LayerOverrides))
 		for k, lo := range doc.LayerOverrides {
@@ -874,6 +889,7 @@ func cloneObjectFields(o *ObjectDoc) ObjectDoc {
 	out.Components = cloneAnyMap(o.Components)
 	out.Properties = cloneAnyMap(o.Properties)
 	out.Parameters = cloneAnyMap(o.Parameters)
+	out.DataLayers = slices.Clone(o.DataLayers)
 	out.Overrides = cloneOverrides(o.Overrides)
 	out.Children = nil
 	return out
@@ -944,6 +960,9 @@ func cloneOverrides(ovs map[string]ObjectOverride) map[string]ObjectOverride {
 		c.Components = cloneAnyMap(ov.Components)
 		c.Properties = cloneAnyMap(ov.Properties)
 		c.Parameters = cloneAnyMap(ov.Parameters)
+		c.AlwaysLoaded = clonePtr(ov.AlwaysLoaded)
+		c.Grid = clonePtr(ov.Grid)
+		c.DataLayers = slices.Clone(ov.DataLayers)
 		out[k] = c
 	}
 	return out

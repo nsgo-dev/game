@@ -137,6 +137,8 @@ func (m *sceneMerger) run() *MergeResult {
 	out.Environment = m.mergeEnvironment(&sceneSide, m.base.Environment, m.ours.Environment, m.theirs.Environment)
 	out.ParameterValues = m.mergeAnyMap(&sceneSide, conflictCtx{scope: "scene"}, "parameterValues", m.base.ParameterValues, m.ours.ParameterValues, m.theirs.ParameterValues)
 	out.Parameters = m.mergeSceneParameters(&sceneSide, m.base.Parameters, m.ours.Parameters, m.theirs.Parameters)
+	out.Partition = m.mergePartition(&sceneSide, m.base.Partition, m.ours.Partition, m.theirs.Partition)
+	out.DataLayers = m.mergeDataLayers(&sceneSide, m.base.DataLayers, m.ours.DataLayers, m.theirs.DataLayers)
 	if side := sceneSide.side(); side != "" {
 		m.addMerged("scene", "", side, "changed")
 	}
@@ -1396,6 +1398,9 @@ func (m *sceneMerger) mergeObjectOverrideFields(st *sideTracker, ctx conflictCtx
 		Components:       m.mergeAnyMap(st, ctx, fn("components"), b.Components, o.Components, t.Components),
 		Properties:       m.mergeAnyMap(st, ctx, fn("properties"), b.Properties, o.Properties, t.Properties),
 		Parameters:       m.mergeAnyMap(st, ctx, fn("parameters"), b.Parameters, o.Parameters, t.Parameters),
+		AlwaysLoaded:     mergePtr(m, st, ctx, fn("alwaysLoaded"), b.AlwaysLoaded, o.AlwaysLoaded, t.AlwaysLoaded),
+		Grid:             mergePtr(m, st, ctx, fn("grid"), b.Grid, o.Grid, t.Grid),
+		DataLayers:       m.mergeStringSlice(st, ctx, fn("dataLayers"), b.DataLayers, o.DataLayers, t.DataLayers),
 	}
 }
 
@@ -2601,6 +2606,9 @@ func (m *sceneMerger) mergeObjectFields(st *sideTracker, ctx conflictCtx, b, o, 
 		Components:       m.mergeAnyMap(st, ctx, "components", b.Components, o.Components, t.Components),
 		Properties:       m.mergeAnyMap(st, ctx, "properties", b.Properties, o.Properties, t.Properties),
 		Parameters:       m.mergeAnyMap(st, ctx, "parameters", b.Parameters, o.Parameters, t.Parameters),
+		AlwaysLoaded:     mergeScalar(m, st, ctx, "alwaysLoaded", b.AlwaysLoaded, o.AlwaysLoaded, t.AlwaysLoaded),
+		Grid:             mergeScalar(m, st, ctx, "grid", b.Grid, o.Grid, t.Grid),
+		DataLayers:       m.mergeStringSlice(st, ctx, "dataLayers", b.DataLayers, o.DataLayers, t.DataLayers),
 		Scene:            mergeScalar(m, st, ctx, "scene", b.Scene, o.Scene, t.Scene),
 		Overrides:        m.mergeObjectOverrides(st, ctx, "overrides", b.Overrides, o.Overrides, t.Overrides),
 	}
@@ -3220,7 +3228,10 @@ func objectOverrideEqual(a, b ObjectOverride) bool {
 		reflect.DeepEqual(a.Sprite3D, b.Sprite3D) &&
 		reflect.DeepEqual(a.Path3D, b.Path3D) &&
 		anyMapEqual(a.Components, b.Components) &&
-		anyMapEqual(a.Properties, b.Properties)
+		anyMapEqual(a.Properties, b.Properties) &&
+		ptrEqual(a.AlwaysLoaded, b.AlwaysLoaded) &&
+		ptrEqual(a.Grid, b.Grid) &&
+		slices.Equal(a.DataLayers, b.DataLayers)
 }
 
 func objectOwnEqual(a, b *ObjectDoc) bool {
@@ -3285,6 +3296,9 @@ func objectOwnEqual(a, b *ObjectDoc) bool {
 		reflect.DeepEqual(a.Path3D, b.Path3D) &&
 		anyMapEqual(a.Components, b.Components) &&
 		anyMapEqual(a.Properties, b.Properties) &&
+		a.AlwaysLoaded == b.AlwaysLoaded &&
+		a.Grid == b.Grid &&
+		slices.Equal(a.DataLayers, b.DataLayers) &&
 		a.Scene == b.Scene &&
 		objectOverrideMapEqual(a.Overrides, b.Overrides)
 }
@@ -3457,6 +3471,9 @@ func cloneObjectOverride(o ObjectOverride) ObjectOverride {
 		Path3D:           cloneScene3D(o.Path3D),
 		Components:       cloneAnyMap(o.Components),
 		Properties:       cloneAnyMap(o.Properties),
+		AlwaysLoaded:     clonePtr(o.AlwaysLoaded),
+		Grid:             clonePtr(o.Grid),
+		DataLayers:       slices.Clone(o.DataLayers),
 	}
 }
 
@@ -3508,6 +3525,7 @@ func cloneObjectOwn(o *ObjectDoc) *ObjectDoc {
 	cp.Components = cloneAnyMap(o.Components)
 	cp.Properties = cloneAnyMap(o.Properties)
 	cp.Parameters = cloneAnyMap(o.Parameters)
+	cp.DataLayers = slices.Clone(o.DataLayers)
 	if len(o.Overrides) > 0 {
 		cp.Overrides = make(map[string]ObjectOverride, len(o.Overrides))
 		for k, ov := range o.Overrides {
@@ -3636,4 +3654,171 @@ func toYAMLValue(v any) any {
 		return fmt.Sprint(v)
 	}
 	return out
+}
+
+func (m *sceneMerger) mergePartition(st *sideTracker, base, ours, theirs *Partition) *Partition {
+	if reflect.DeepEqual(ours, theirs) {
+		if !reflect.DeepEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if reflect.DeepEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if reflect.DeepEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	m.addConflict(MergeConflict{
+		Kind:    ConflictField,
+		Scope:   "scene",
+		Field:   "partition",
+		Base:    toYAMLValue(base),
+		Ours:    toYAMLValue(ours),
+		Theirs:  toYAMLValue(theirs),
+		Message: "both sides changed scene partition differently",
+	})
+	return ours.Clone()
+}
+
+func (m *sceneMerger) mergeDataLayers(st *sideTracker, base, ours, theirs []DataLayerDoc) []DataLayerDoc {
+	if slices.Equal(ours, theirs) {
+		if !slices.Equal(ours, base) {
+			st.mark(true, true)
+		}
+		return cloneDataLayers(ours)
+	}
+	if slices.Equal(ours, base) {
+		st.mark(false, true)
+		return cloneDataLayers(theirs)
+	}
+	if slices.Equal(theirs, base) {
+		st.mark(true, false)
+		return cloneDataLayers(ours)
+	}
+	// Merge data layers by Name so independent layer additions combine cleanly.
+	bMap := make(map[string]DataLayerDoc, len(base))
+	for _, dl := range base {
+		bMap[dl.Name] = dl
+	}
+	oMap := make(map[string]DataLayerDoc, len(ours))
+	for _, dl := range ours {
+		oMap[dl.Name] = dl
+	}
+	tMap := make(map[string]DataLayerDoc, len(theirs))
+	for _, dl := range theirs {
+		tMap[dl.Name] = dl
+	}
+	var order []string
+	seen := make(map[string]struct{})
+	addOrder := func(list []DataLayerDoc) {
+		for _, dl := range list {
+			if _, ok := seen[dl.Name]; !ok {
+				seen[dl.Name] = struct{}{}
+				order = append(order, dl.Name)
+			}
+		}
+	}
+	addOrder(ours)
+	addOrder(theirs)
+
+	var out []DataLayerDoc
+	for _, name := range order {
+		bv, inB := bMap[name]
+		ov, inO := oMap[name]
+		tv, inT := tMap[name]
+		switch {
+		case inO && inT:
+			if ov == tv {
+				out = append(out, ov)
+				if !inB || ov != bv {
+					st.mark(true, true)
+				}
+			} else if inB && ov == bv {
+				out = append(out, tv)
+				st.mark(false, true)
+			} else if inB && tv == bv {
+				out = append(out, ov)
+				st.mark(true, false)
+			} else {
+				m.addConflict(MergeConflict{
+					Kind:    ConflictField,
+					Scope:   "scene",
+					Field:   "dataLayers." + name,
+					Base:    toYAMLValue(bv),
+					Ours:    toYAMLValue(ov),
+					Theirs:  toYAMLValue(tv),
+					Message: fmt.Sprintf("both sides changed data layer %q differently", name),
+				})
+				out = append(out, ov)
+			}
+		case inO && !inT:
+			if !inB {
+				out = append(out, ov)
+				st.mark(true, false)
+			} else if ov != bv {
+				m.addConflict(MergeConflict{
+					Kind:    ConflictDeleteModify,
+					Scope:   "scene",
+					Field:   "dataLayers." + name,
+					Base:    toYAMLValue(bv),
+					Ours:    toYAMLValue(ov),
+					Theirs:  nil,
+					Message: fmt.Sprintf("ours changed data layer %q while theirs deleted it", name),
+				})
+				out = append(out, ov)
+			} else {
+				st.mark(false, true)
+			}
+		case !inO && inT:
+			if !inB {
+				out = append(out, tv)
+				st.mark(false, true)
+			} else if tv != bv {
+				m.addConflict(MergeConflict{
+					Kind:    ConflictDeleteModify,
+					Scope:   "scene",
+					Field:   "dataLayers." + name,
+					Base:    toYAMLValue(bv),
+					Ours:    nil,
+					Theirs:  toYAMLValue(tv),
+					Message: fmt.Sprintf("theirs changed data layer %q while ours deleted it", name),
+				})
+			} else {
+				st.mark(true, false)
+			}
+		}
+	}
+	return out
+}
+
+func (m *sceneMerger) mergeStringSlice(st *sideTracker, ctx conflictCtx, field string, base, ours, theirs []string) []string {
+	if slices.Equal(ours, theirs) {
+		if !slices.Equal(ours, base) {
+			st.mark(true, true)
+		}
+		return slices.Clone(ours)
+	}
+	if slices.Equal(ours, base) {
+		st.mark(false, true)
+		return slices.Clone(theirs)
+	}
+	if slices.Equal(theirs, base) {
+		st.mark(true, false)
+		return slices.Clone(ours)
+	}
+	m.addConflict(MergeConflict{
+		Kind:    ConflictField,
+		Scope:   ctx.scope,
+		Target:  ctx.target,
+		Layer:   ctx.layer,
+		Field:   field,
+		Base:    toYAMLValue(base),
+		Ours:    toYAMLValue(ours),
+		Theirs:  toYAMLValue(theirs),
+		Message: fmt.Sprintf("both sides changed %s differently", field),
+	})
+	return slices.Clone(ours)
 }
