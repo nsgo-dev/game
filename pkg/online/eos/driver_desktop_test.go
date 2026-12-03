@@ -196,3 +196,14 @@ func TestCallbackRegistryWraparoundAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCompletionTrampolineNonZeroAndSingleton(t *testing.T) {
+	p1 := completionTrampoline()
+	p2 := completionTrampoline()
+	if p1 == 0 {
+		t.Fatal("completionTrampoline returned 0")
+	}
+	if p1 != p2 {
+		t.Fatalf("completionTrampoline not singleton: %#x != %#x", p1, p2)
+	}
+}
