@@ -32,6 +32,23 @@ func mcpTestHotCPUWork(n int) uint64 {
 
 var mcpHotSink uint64
 
+// runMCPTestHotWorker burns CPU in mcpTestHotCPUWork until stop closes, yielding cooperatively every 2ms so sysmon never async-preempts it. An async preemption suspends the thread and injects a call to runtime.asyncPreempt; on a loaded Windows runner the resumed thread then waits for a CPU at that injected PC, and the Windows profiler samples every non-blocked thread wherever it is, so the samples land on asyncPreempt with mcpTestHotCPUWork below the leaf (Cum > 0, Flat = 0). A voluntary runtime.Gosched happens outside mcpTestHotCPUWork, so samples taken there never count against it. The caller runs it with GOMAXPROCS 1 so Gosched finds no idle P to wake and costs no syscall.
+func runMCPTestHotWorker(stop <-chan struct{}) {
+	lastYield := time.Now()
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+			mcpHotSink ^= mcpTestHotCPUWork(150_000)
+			if time.Since(lastYield) >= 2*time.Millisecond {
+				runtime.Gosched()
+				lastYield = time.Now()
+			}
+		}
+	}
+}
+
 //go:noinline
 func mcpTestHeapBurst(chunks int) [][]byte {
 	out := make([][]byte, chunks)
@@ -54,19 +71,13 @@ func TestProfileCPUMCPHotFunctionAndConfinedFile(t *testing.T) {
 	profileDir := t.TempDir()
 	bridge := mcp.New(mcp.Config{ProfileDir: profileDir})
 
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	stopHot := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for {
-			select {
-			case <-stopHot:
-				return
-			default:
-				mcpHotSink ^= mcpTestHotCPUWork(150_000)
-			}
-		}
+		runMCPTestHotWorker(stopHot)
 	}()
 
 	raw, err := bridge.CallTool(context.Background(), mcp.ToolProfileCPU, json.RawMessage(`{"seconds":0.25,"top":15,"path":"runs/hot.pprof"}`))
