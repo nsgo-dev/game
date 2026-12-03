@@ -1082,6 +1082,12 @@
             "type": "string"
           }
         },
+        "lightMask": {
+          "description": "LightMask is an optional 32-bit 2D light mask bitmask matched against Light.ItemMask; nil defaults to 1 (bit 0) and 0 marks an unlit layer that keeps its place in the draw order but is never lit. Version 4.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "repeatX": {
           "description": "RepeatX tiles a world-space layer horizontally across the camera's visible region using RepeatWidth (or, when RepeatWidth is 0, the layer's tilemap pixel width or the scene's virtualWidth). Version 3.",
           "type": "boolean"
@@ -1198,6 +1204,12 @@
             "type": "string"
           }
         },
+        "lightMask": {
+          "description": "LightMask replaces the layer's 32-bit 2D light mask when set; 0 marks an unlit layer. Version 4.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "repeatX": {
           "description": "RepeatX replaces whether a world-space layer tiles horizontally across the camera's visible region when set. Version 3.",
           "type": "boolean"
@@ -1225,6 +1237,149 @@
               "$ref": "#/definitions/TilemapDoc"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Light2DComponent": {
+      "description": "2D point, spotlight, textured cookie, or directional light rendered by lights2d.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1 or 2; version 2 adds directional lights, textures, blend modes, shadow color/softness, height, and masks).",
+          "type": "integer",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 2
+        },
+        "kind": {
+          "description": "Light type: \"point\" (omnidirectional), \"spot\" (directional cone), or \"directional\" (parallel sun/moonlight; version 2).",
+          "type": "string",
+          "default": "point",
+          "enum": [
+            "point",
+            "spot",
+            "directional"
+          ]
+        },
+        "color": {
+          "description": "CSS color string parsed by core.ParseColor (alpha further scales brightness).",
+          "type": "string",
+          "default": "#ffffff"
+        },
+        "radius": {
+          "description": "Maximum reach of a point or spot light in local points.",
+          "type": "number",
+          "default": 128,
+          "minimum": 0
+        },
+        "intensity": {
+          "description": "Brightness multiplier (>= 0).",
+          "type": "number",
+          "default": 1,
+          "minimum": 0
+        },
+        "energy": {
+          "description": "Brightness multiplier for directional lights (version 2; 0 falls back to intensity).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "maxDistance": {
+          "description": "Maximum shadow extrusion distance in world points for directional lights (version 2; 0 extends across the viewport).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "falloff": {
+          "description": "Distance attenuation exponent in (1 - d/radius)^falloff (0 defaults to 2).",
+          "type": "number",
+          "default": 2,
+          "minimum": 0
+        },
+        "direction": {
+          "description": "Local aim or travel angle in radians (0 = +X, pi/2 = +Y), added to the object's rotation.",
+          "type": "number",
+          "default": 0
+        },
+        "angle": {
+          "description": "Total angular width of a spotlight cone in radians (ignored for point and directional lights).",
+          "type": "number",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 6.283185307179586
+        },
+        "texture": {
+          "description": "Optional cookie texture asset path shaping a point/spot light (version 2).",
+          "type": "string",
+          "default": ""
+        },
+        "textureScale": {
+          "description": "Uniform scale applied to texture around the light center (version 2; 0 defaults to 1).",
+          "type": "number",
+          "default": 1,
+          "minimum": 0
+        },
+        "blend": {
+          "description": "Light buffer blend mode: \"add\", \"subtract\", or \"mix\" (version 2).",
+          "type": "string",
+          "default": "add",
+          "enum": [
+            "add",
+            "subtract",
+            "mix"
+          ]
+        },
+        "castShadows": {
+          "description": "Clips or shadows the light against scene occluders when true.",
+          "type": "boolean",
+          "default": true
+        },
+        "shadowColor": {
+          "description": "Optional CSS color string tinting shadowed regions inside this light's reach (version 2; empty leaves shadows untinted).",
+          "type": "string",
+          "default": ""
+        },
+        "shadowSoftness": {
+          "description": "Shadow penumbra softness (emitter radius in world points for point/spot, angular spread in radians for directional; version 2).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "height": {
+          "description": "Virtual elevation above the 2D plane for normal-map shading (version 2; 0 uses default).",
+          "type": "number",
+          "default": 0,
+          "minimum": 0
+        },
+        "itemMask": {
+          "description": "32-bit bitmask of layers/objects this light illuminates (version 2; 0 illuminates all lit layers).",
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "shadowMask": {
+          "description": "32-bit bitmask of occluders that cast shadows from this light (version 2; 0 tests all occluders).",
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "enabled": {
+          "description": "Turns the light on or off.",
+          "type": "boolean",
+          "default": true
+        },
+        "offsetX": {
+          "description": "Local horizontal offset from the object origin.",
+          "type": "number",
+          "default": 0
+        },
+        "offsetY": {
+          "description": "Local vertical offset from the object origin.",
+          "type": "number",
+          "default": 0
         }
       },
       "additionalProperties": false
@@ -2055,6 +2210,12 @@
           "description": "Tint is an optional CSS color string parsed with core.ParseColor (such as \"#ff4040\" or \"rgba(255, 64, 64, 1)\") that multiplies the object's sprite channels; empty leaves the sprite untinted.",
           "type": "string"
         },
+        "lightMask": {
+          "description": "LightMask is an optional 32-bit 2D light mask bitmask matched against Light.ItemMask; nil inherits the containing layer's LightMask and 0 marks an unlit object, drawn right after its layer's light pass. Version 4.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "z": {
           "description": "Z orders objects within the layer, children included; lower Z draws first, and ties keep document order with each parent before its children.",
           "type": "integer",
@@ -2161,6 +2322,22 @@
           "description": "Components holds structured component data keyed by component type name.",
           "type": "object",
           "properties": {
+            "light2d": {
+              "description": "2D point, spotlight, textured cookie, or directional light rendered by lights2d.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Light2DComponent"
+                }
+              ]
+            },
+            "occluder2d": {
+              "description": "2D shadow-casting occluder: a local rectangle, closed polygon, or tilemap collision geometry.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Occluder2DComponent"
+                }
+              ]
+            },
             "navregion2d": {
               "description": "2D navigation region polygon (walkable area or obstacle cutout) baked into BuiltScene.NavMesh2D via navbake.",
               "allOf": [
@@ -2599,6 +2776,12 @@
           "description": "Tint replaces the object's sprite tint color.",
           "type": "string"
         },
+        "lightMask": {
+          "description": "LightMask replaces the object's 32-bit 2D light mask; 0 marks an unlit object. Version 4.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
         "z": {
           "description": "Z replaces the object's draw order within its layer.",
           "type": "integer",
@@ -2737,6 +2920,88 @@
     "ObjectRef": {
       "description": "Object ID in the same scene (relative ID inside an instanced scene), used by FieldObject component fields.",
       "type": "string"
+    },
+    "Occluder2DComponent": {
+      "description": "2D shadow-casting occluder: a local rectangle, closed polygon, or tilemap collision geometry.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "description": "Component schema version (1 or 2).",
+          "type": "integer",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 2
+        },
+        "shape": {
+          "description": "Occluder geometry: \"rect\", \"polygon\", or \"tilemap\" (taken from tile collision via tileshape).",
+          "type": "string",
+          "default": "rect",
+          "enum": [
+            "rect",
+            "polygon",
+            "tilemap"
+          ]
+        },
+        "width": {
+          "description": "Local rectangle width in points (shape: rect).",
+          "type": "number",
+          "default": 32,
+          "minimum": 0
+        },
+        "height": {
+          "description": "Local rectangle height in points (shape: rect).",
+          "type": "number",
+          "default": 32,
+          "minimum": 0
+        },
+        "offsetX": {
+          "description": "Local horizontal offset from the object origin (rect and polygon).",
+          "type": "number",
+          "default": 0
+        },
+        "offsetY": {
+          "description": "Local vertical offset from the object origin (rect and polygon).",
+          "type": "number",
+          "default": 0
+        },
+        "points": {
+          "description": "Local [x, y] vertices of a closed polygon (shape: polygon).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "layer": {
+          "description": "Scene layer whose tilemap provides collision occluders (shape: tilemap; empty uses this object's layer or all visible tilemap layers).",
+          "type": "string",
+          "default": ""
+        },
+        "tileLayers": {
+          "description": "Optional tile layer names inside the tilemap (shape: tilemap; empty uses all tile layers).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "lightMask": {
+          "description": "32-bit light mask bitmask matched against Light.ShadowMask (default 1; 0 casts no shadows).",
+          "type": "integer",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "enabled": {
+          "description": "Turns shadow casting for this occluder on or off.",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
     },
     "OccluderDoc": {
       "description": "OccluderDoc marks a 3D object as an occluder that hides objects behind it in render3d.OcclusionBuffer (ObjectDoc.Occluder). Version 2.",

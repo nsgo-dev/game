@@ -2778,6 +2778,51 @@ stops:
     intensity: 1.35
     ambientIntensity: 0.45
 ```
+<!-- format: placement -->
+### 建造足迹
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `buildings.yaml` | `version: 1` | `placement.Parse`、`placement.Encode` | [placement](placement.md#足迹)；schema `https://nsgo.games/schemas/placement.v1.json` |
+
+```yaml
+version: 1
+lattice: square
+footprints:
+  - name: farmhouse
+    mask:
+      - xx
+      - x.
+    rotations: [0, 1, 2, 3]
+    requires: [soil]
+    forbids: [water]
+    adjacent: [road]
+  - name: fence
+    mask:
+      - xxx
+    pivot: {x: 1, "y": 0}
+    rotations: [0, 1]
+```
+
+<!-- format: placement#layout -->
+### 建造布局
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 存档或关卡里已放置的物体，如 `town.layout.yaml` | `version: 1` | `placement.ParseLayout`、`placement.EncodeLayout` | [placement](placement.md#保存) |
+
+```yaml
+version: 1
+objects:
+  - id: fence-1
+    footprint: fence
+    at: {x: 6, "y": 1}
+  - id: house-1
+    footprint: farmhouse
+    at: {x: 3, "y": 2}
+    rotation: 1
+```
+
 <!-- format: rpgdata -->
 ### RPG 数据库
 
