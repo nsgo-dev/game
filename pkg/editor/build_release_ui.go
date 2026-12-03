@@ -3643,7 +3643,7 @@ func buildMiniProgramRowExtras(cx *core.Scope, p theme.Palette, ed *Editor, it R
 					Height:       core.Pt(148),
 					FlexShrink:   core.NoShrink,
 					CornerRadius: 6,
-					Background:   core.RGB(0xFFFFFF),
+					Background:   theme.Light().Raised, // A QR code scans only on a light ground, in either appearance.
 				},
 			},
 		}
