@@ -136,7 +136,7 @@ tracks:
 | --- | --- | --- |
 | `camera`（2D） | `id`、`name`、`kind`、`clips` | `action: hold`（`target` 或 `toX`/`toY`，可选 `offsetX`/`offsetY`、`zoom`）、`action: pan`（`target` 或 `toX`/`toY`，可选 `fromX`/`fromY`、`offsetX`/`offsetY`、`zoom`、`easing`）、`action: follow`（`target`，可选 `offsetX`/`offsetY`、`zoom`）。 |
 | `camera`（3D，场景 v4+） | `id`、`name`、`kind`、`clips` | `action: shot`（`pos` 加带可选 `offset` 的 `target`、`lookAt` 或 `euler` 角度，可选 `fov`）、`action: move`（`fromPos`/`toPos`、`fromLookAt`/`toLookAt`、`fromEuler`/`toEuler` 或 `target`+`offset`，可选 `fromFov`/`fov`、`easing`）、`action: orbit`（`target`+`offset` 或 `lookAt`、`radius`、`endAngle`，可选 `startAngle`、`height`、`fov`、`easing`）、`action: dolly`（指向 `Path3D` 对象的 `path`，可选 `target`+`offset` 或 `lookAt`、`fov`、`easing`）、`action: useCamera`（指向 3D 相机对象的 `target`，可选 `fov`）。顶层 `blendOut` 在 `[length - blendOut, length]` 区间内通过 `scene3d.Camera.Lerp` 平滑过渡回游戏相机。 |
-| `actor`（2D 与 3D） | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 2D：`action: walk`（`toX`/`toY`，可选 `fromX`/`fromY`、`state`、`easing`）、`action: drop`（`toY`，可选 `fromY`/`fromX`/`toX`、`state`、`easing`）、`action: patrol`（`toX`/`toY`，可选 `fromX`/`fromY`、`speed`、`state`、`easing`）。3D（场景 v4+）：`action: move3d`（`toPos` 及可选 `fromPos`，或指向 `Path3D` 对象的 `path`；可选角度 `fromYaw`/`toYaw`、`state`、`crossfade`、`easing`）。2D 与 3D 通用：`action: state`（`state`，可选用于 `anim3d` 的 `crossfade` 过渡时长）。 |
+| `actor`（2D 与 3D） | `id`、`name`、`kind`、`target`（场景对象 ID）、`clips` | 2D：`action: walk`（`toX`/`toY`，可选 `fromX`/`fromY`、`state`、`easing`）、`action: drop`（`toY`，可选 `fromY`/`fromX`/`toX`、`state`、`easing`）、`action: patrol`（`toX`/`toY`，可选 `fromX`/`fromY`、`speed`、`state`、`easing`）。3D（场景 v4+）：`action: move3d`（`toPos` 及可选 `fromPos`，或指向 `Path3D` 对象的 `path`；可选角度 `fromYaw`/`toYaw`，或 `toRot` 及可选 `fromRot`，即以度为单位的 `[x, y, z]`，按场景 `rotX`/`rotY`/`rotZ` 的方式应用并做球面插值；可选 `toScale` 及可选 `fromScale`，即 `[x, y, z]`；`state`、`crossfade`、`easing`；`toPos`、`path`、`toYaw`、`toRot`、`toScale` 至少设置一项）。2D 与 3D 通用：`action: state`（`state`，可选用于 `anim3d` 的 `crossfade` 过渡时长）。 |
 | `dialogue` | `id`、`name`、`kind`、`clips` | `line`（必填的本地化键——文本只存放在 l10n 表中，不内联），可选 `speaker`。 |
 | `sound` | `id`、`name`、`kind`，可选 `group`（默认 `sfx`）、`clips` | `source`（音频路径或 URI），可选 `group`、`volume`（`[0, 1]`）。 |
 | `music` | `id`、`name`、`kind`，可选 `group`（默认 `music`）、`clips` | `source`，可选 `group`、`volume`（`[0, 1]`）、`fadeIn`、`fadeOut`、`loop`。 |
@@ -313,6 +313,8 @@ if cam, ok := tl.Camera3D(); ok {
 ```
 
 `tl.Seek(at)` 可直接拖动到 `[0, Length]` 内任意时间点，纯粹计算角色、相机（含 `blendOut`）和对白状态而不触发音效、音乐或结束回调，结果与按步 `Update` 完全一致。`tl.Skip()` 将角色和相机确定性地推进到 `Length` 处的最终姿态（完成 `blendOut`），同时在 `Result.Position` 中报告玩家跳过时的播放位置。`tl.Reset()` 回到 0 时刻并恢复角色变换、动画状态与相机的初始姿态。
+
+`move3d` 片段写入 3D 角色的位置、旋转和缩放。它的偏航（`fromYaw`/`toYaw`，或朝向移动方向）是在角色当前旋转的基础上绕 +Y 转动，因此用 `rotX`/`rotZ` 设定的俯仰和翻滚在片段中保持不变。`toRot` 则为完整旋转设置关键帧：从 `fromRot`（或角色当前旋转）做球面插值，之后未设置旋转的片段会保持该旋转。`toScale` 从 `fromScale`（或当前缩放）按轴插值。每个片段都从同一轨道上前一个片段结束时的姿态开始，因此拖动到某一时刻与按步推进得到的变换相同。目标为场景文档时，`rotY` 写入偏航，`rotX` 与 `rotZ` 保持原值；设置了旋转或缩放关键帧时则写入 `rotX`/`rotY`/`rotZ` 或 `scaleX`/`scaleY`/`scaleZ`，使 `sceneformat.ObjectLocalTransform3D` 得到相同的变换。
 
 如需复用与视频过场动画一致的跳过键、点按跳过、返回拦截、`CanSkip()`、响应式 `Dialogue()` 与场景间切换（`TimelineScene`），通过 `Player` 播放：
 

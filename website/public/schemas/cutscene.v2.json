@@ -316,6 +316,42 @@
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
+        "fromRot": {
+          "description": "FromRot is the optional starting rotation [x, y, z] in degrees for a 3D actor \"move3d\" clip, applied like a scene object's rotX, rotY and rotZ (about fixed X, then Y, then Z axes); defaults to the actor's current rotation when omitted.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "toRot": {
+          "description": "ToRot is the optional ending rotation [x, y, z] in degrees for a 3D actor \"move3d\" clip, applied like a scene object's rotX, rotY and rotZ; the rotation is interpolated with slerp, and it replaces fromYaw, toYaw and facing the direction of motion.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "fromScale": {
+          "description": "FromScale is the optional starting scale [x, y, z] for a 3D actor \"move3d\" clip; defaults to the actor's current scale when omitted.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
+        "toScale": {
+          "description": "ToScale is the optional ending scale [x, y, z] for a 3D actor \"move3d\" clip, interpolated per axis.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028234663852886e+38,
+            "maximum": 3.4028234663852886e+38
+          }
+        },
         "state": {
           "description": "State is the animation state name played by an actor clip (required for \"state\" clips, optional for \"walk\", \"drop\", \"patrol\" and \"move3d\").",
           "type": "string"

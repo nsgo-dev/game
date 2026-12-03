@@ -320,6 +320,14 @@ type Clip struct {
 	FromYaw *float32 `yaml:"fromYaw,omitempty"`
 	// ToYaw is the optional ending yaw angle in degrees around +Y for a 3D actor "move3d" clip; when omitted, the actor faces its direction of motion.
 	ToYaw *float32 `yaml:"toYaw,omitempty"`
+	// FromRot is the optional starting rotation [x, y, z] in degrees for a 3D actor "move3d" clip, applied like a scene object's rotX, rotY and rotZ (about fixed X, then Y, then Z axes); defaults to the actor's current rotation when omitted.
+	FromRot *[3]float32 `yaml:"fromRot,omitempty,flow"`
+	// ToRot is the optional ending rotation [x, y, z] in degrees for a 3D actor "move3d" clip, applied like a scene object's rotX, rotY and rotZ; the rotation is interpolated with slerp, and it replaces fromYaw, toYaw and facing the direction of motion.
+	ToRot *[3]float32 `yaml:"toRot,omitempty,flow"`
+	// FromScale is the optional starting scale [x, y, z] for a 3D actor "move3d" clip; defaults to the actor's current scale when omitted.
+	FromScale *[3]float32 `yaml:"fromScale,omitempty,flow"`
+	// ToScale is the optional ending scale [x, y, z] for a 3D actor "move3d" clip, interpolated per axis.
+	ToScale *[3]float32 `yaml:"toScale,omitempty,flow"`
 	// State is the animation state name played by an actor clip (required for "state" clips, optional for "walk", "drop", "patrol" and "move3d").
 	State string `yaml:"state,omitempty"`
 	// Crossfade is the optional anim3d crossfade duration for an actor "state" or "move3d" clip, written as a Go duration string such as "200ms".
@@ -881,6 +889,8 @@ func checkClip(ti, ci int, tr *Track, cl *Clip, length time.Duration, clipIDs ma
 		{"fromLookAt", cl.FromLookAt}, {"toLookAt", cl.ToLookAt},
 		{"fromEuler", cl.FromEuler}, {"toEuler", cl.ToEuler},
 		{"offset", cl.Offset},
+		{"fromRot", cl.FromRot}, {"toRot", cl.ToRot},
+		{"fromScale", cl.FromScale}, {"toScale", cl.ToScale},
 	} {
 		if err := checkFiniteVec3Ptr(cPath, prefix, vp.name, vp.v); err != nil {
 			return err
@@ -935,11 +945,15 @@ func has3DCameraFields(cl *Clip) bool {
 }
 
 func has3DActorFields(cl *Clip) bool {
-	return cl.FromPos != nil || cl.ToPos != nil || cl.Path != "" || cl.FromYaw != nil || cl.ToYaw != nil
+	return cl.FromPos != nil || cl.ToPos != nil || cl.Path != "" || cl.FromYaw != nil || cl.ToYaw != nil || has3DActorTransformFields(cl)
+}
+
+func has3DActorTransformFields(cl *Clip) bool {
+	return cl.FromRot != nil || cl.ToRot != nil || cl.FromScale != nil || cl.ToScale != nil
 }
 
 func hasAny3DFields(cl *Clip) bool {
-	return has3DCameraFields(cl) || cl.FromYaw != nil || cl.ToYaw != nil || cl.Crossfade != 0
+	return has3DCameraFields(cl) || cl.FromYaw != nil || cl.ToYaw != nil || has3DActorTransformFields(cl) || cl.Crossfade != 0
 }
 
 func hasExtendedClipFields(cl *Clip) bool {
@@ -947,7 +961,7 @@ func hasExtendedClipFields(cl *Clip) bool {
 }
 
 func checkCameraClip(cPath, prefix string, cl *Clip) error {
-	if cl.State != "" || cl.Crossfade != 0 || cl.Speed != nil || cl.FromYaw != nil || cl.ToYaw != nil || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || hasExtendedClipFields(cl) {
+	if cl.State != "" || cl.Crossfade != 0 || cl.Speed != nil || cl.FromYaw != nil || cl.ToYaw != nil || has3DActorTransformFields(cl) || cl.Line != "" || cl.Speaker != "" || cl.Source != "" || cl.Group != "" || cl.Volume != nil || cl.FadeIn != 0 || cl.FadeOut != 0 || cl.Loop || hasExtendedClipFields(cl) {
 		return loaderr.Errorf(cPath, "remove fields that do not belong on a camera clip", "%s (camera): uses fields belonging to another track kind", prefix)
 	}
 	if cl.Zoom != nil && *cl.Zoom <= 0 {
@@ -1171,10 +1185,24 @@ func checkActorClip(cPath, prefix string, cl *Clip) error {
 				return loaderr.Errorf(cPath, "remove fromPos and toPos when path is set on a move3d clip", "%s (actor move3d): cannot combine path with fromPos or toPos", prefix)
 			}
 		} else if cl.ToPos == nil {
-			return loaderr.Errorf(cPath, "set toPos or path on the actor move3d clip", "%s (actor move3d): requires toPos or path", prefix)
+			if cl.FromPos != nil {
+				return loaderr.Errorf(loaderr.Join(cPath, "toPos"), "set toPos when fromPos is set on a move3d clip", "%s (actor move3d): fromPos requires toPos", prefix)
+			}
+			if cl.ToYaw == nil && cl.ToRot == nil && cl.ToScale == nil {
+				return loaderr.Errorf(cPath, "set toPos, path, toYaw, toRot or toScale on the actor move3d clip", "%s (actor move3d): requires toPos, path, toYaw, toRot or toScale", prefix)
+			}
 		}
 		if cl.FromYaw != nil && cl.ToYaw == nil {
 			return loaderr.Errorf(loaderr.Join(cPath, "toYaw"), "set toYaw when fromYaw is set on a move3d clip", "%s (actor move3d): fromYaw requires toYaw", prefix)
+		}
+		if cl.FromRot != nil && cl.ToRot == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "toRot"), "set toRot when fromRot is set on a move3d clip", "%s (actor move3d): fromRot requires toRot", prefix)
+		}
+		if cl.ToRot != nil && (cl.FromYaw != nil || cl.ToYaw != nil) {
+			return loaderr.Errorf(loaderr.Join(cPath, "toRot"), "key the yaw inside toRot, or remove toRot and keep fromYaw/toYaw", "%s (actor move3d): cannot combine toRot with fromYaw or toYaw", prefix)
+		}
+		if cl.FromScale != nil && cl.ToScale == nil {
+			return loaderr.Errorf(loaderr.Join(cPath, "toScale"), "set toScale when fromScale is set on a move3d clip", "%s (actor move3d): fromScale requires toScale", prefix)
 		}
 	default:
 		return loaderr.Errorf(loaderr.Join(cPath, "action"), "set action to walk, state, drop, patrol or move3d", "%s (actor): unknown action %q (want walk, state, drop, patrol or move3d)", prefix, cl.Action)

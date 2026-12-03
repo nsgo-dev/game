@@ -46,15 +46,35 @@ type Scene3DTarget struct {
 	OnActorPose3D func(actorID string, pos math3d.Vec3, yaw float32)
 }
 
+// actorPose3D is a 3D actor's evaluated transform. rot is the full rotation written to a built node; yaw is the heading move3d clips turn, applied on top of rot around +Y so pitch and roll survive a yaw-only clip. rotKeyed and scaleKeyed record that a clip keyed toRot or toScale, so the doc writes its full rotation or scale rather than only rotY.
 type actorPose3D struct {
-	pos   math3d.Vec3
-	yaw   float32
-	moved bool
+	pos        math3d.Vec3
+	yaw        float32
+	rot        math3d.Quat
+	scale      math3d.Vec3
+	moved      bool
+	rotKeyed   bool
+	scaleKeyed bool
 }
 
 type docPose3D struct {
-	x, y, z float32
-	rotY    float32
+	x, y, z                float32
+	rotX, rotY, rotZ       float32
+	scaleX, scaleY, scaleZ *float32
+}
+
+func newDocPose3D(o *sceneformat.ObjectDoc) docPose3D {
+	return docPose3D{x: o.X, y: o.Y, z: o.PosZ, rotX: o.RotX, rotY: o.RotY, rotZ: o.RotZ, scaleX: o.ScaleX, scaleY: o.ScaleY, scaleZ: o.ScaleZ}
+}
+
+func (d docPose3D) restore(o *sceneformat.ObjectDoc) {
+	o.X, o.Y, o.PosZ = d.x, d.y, d.z
+	o.RotX, o.RotY, o.RotZ = d.rotX, d.rotY, d.rotZ
+	o.ScaleX, o.ScaleY, o.ScaleZ = d.scaleX, d.scaleY, d.scaleZ
+}
+
+func untrackedActorPose3D() actorPose3D {
+	return actorPose3D{rot: math3d.QuatIdentity(), scale: math3d.Vec3{X: 1, Y: 1, Z: 1}}
 }
 
 // SceneIs3D reports whether doc is a version 4+ scene using 3D features (environment, 3D camera, 3D light, mesh, model, gridMap, csg, path3d, decal, particles3d, sprite3d, label3d, probes, occluder, or 3D transform fields).
@@ -207,6 +227,20 @@ func eulerDegToQuat(e [3]float32) math3d.Quat {
 	return math3d.QuatFromEuler(math3d.DegToRad(e[0]), math3d.DegToRad(e[1]), math3d.DegToRad(e[2]))
 }
 
+// sceneRotDegToQuat converts [x, y, z] degrees to a rotation the way sceneformat.ObjectLocalTransform3D reads rotX, rotY and rotZ (the quaternion Rz * Ry * Rx).
+func sceneRotDegToQuat(e [3]float32) math3d.Quat {
+	rx := math3d.QuatFromAxisAngle(math3d.Vec3{X: 1}, math3d.DegToRad(e[0]))
+	ry := math3d.QuatFromAxisAngle(math3d.Vec3{Y: 1}, math3d.DegToRad(e[1]))
+	rz := math3d.QuatFromAxisAngle(math3d.Vec3{Z: 1}, math3d.DegToRad(e[2]))
+	return rz.Mul(ry).Mul(rx)
+}
+
+// sceneRotFromQuat returns rotX, rotY and rotZ in radians such that sceneformat.ObjectLocalTransform3D reproduces q. The conjugate of Rz * Ry * Rx is Rx(-x) * Ry(-y) * Rz(-z), which ToEulerXYZ decomposes.
+func sceneRotFromQuat(q math3d.Quat) (x, y, z float32) {
+	nx, ny, nz := q.Norm().Conj().ToEulerXYZ()
+	return -nx, -ny, -nz
+}
+
 func yawFromQuat(q math3d.Quat) float32 {
 	fwd := q.Norm().RotateVec3(math3d.Vec3Forward())
 	if math.Hypot(float64(fwd.X), float64(fwd.Z)) < 1e-6 {
@@ -300,11 +334,9 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				if parent != nil {
 					p.docParents[o.ID] = parent
 				}
-				p.initDoc3D[o.ID] = docPose3D{x: o.X, y: o.Y, z: o.PosZ, rotY: o.RotY}
-				p.initActors3D[o.ID] = actorPose3D{
-					pos: math3d.Vec3{X: o.X, Y: o.Y, Z: o.PosZ},
-					yaw: o.RotY,
-				}
+				p.initDoc3D[o.ID] = newDocPose3D(o)
+				tr := sceneformat.ObjectLocalTransform3D(o)
+				p.initActors3D[o.ID] = actorPose3D{pos: tr.Pos, yaw: o.RotY, rot: tr.Rot, scale: tr.Scale}
 				p.curActors3D[o.ID] = p.initActors3D[o.ID]
 				return true
 			})
@@ -399,8 +431,8 @@ func (p *TimelinePlayer) init3D(has2D, has3D bool) error {
 				return fmt.Errorf("cutscene: track %d: 3D scene has no actor object %q", ti, tr.Target)
 			}
 			if _, ok := p.initActors3D[tr.Target]; !ok {
-				p.initActors3D[tr.Target] = actorPose3D{}
-				p.curActors3D[tr.Target] = actorPose3D{}
+				p.initActors3D[tr.Target] = untrackedActorPose3D()
+				p.curActors3D[tr.Target] = untrackedActorPose3D()
 			}
 			if s3 != nil {
 				foundSM := false
@@ -482,13 +514,13 @@ func (p *TimelinePlayer) registerNode3D(id string, n *scene3d.Node) {
 	if o, ok := n.UserData.(*sceneformat.ObjectDoc); ok && o != nil {
 		if _, exists := p.docObjects[id]; !exists {
 			p.docObjects[id] = o
-			p.initDoc3D[id] = docPose3D{x: o.X, y: o.Y, z: o.PosZ, rotY: o.RotY}
+			p.initDoc3D[id] = newDocPose3D(o)
 		}
 		yaw = o.RotY
 	} else {
 		yaw = yawFromQuat(n.Local.Rot)
 	}
-	pose := actorPose3D{pos: n.Local.Pos, yaw: yaw}
+	pose := actorPose3D{pos: n.Local.Pos, yaw: yaw, rot: n.Local.Rot, scale: n.Local.Scale}
 	p.initActors3D[id] = pose
 	p.curActors3D[id] = pose
 }
@@ -695,13 +727,13 @@ func (p *TimelinePlayer) evalActor3D(id string, at time.Duration) (actorPose3D, 
 			e := cl.Easing.At(u)
 			startPos := pose.pos
 			startYaw := pose.yaw
-			var newPos math3d.Vec3
+			newPos := startPos
 			var autoDir math3d.Vec3
 			if cl.Path != "" {
 				curve := p.paths3D[cl.Path]
 				newPos = curve.Point(float32(e))
 				autoDir = curve.Tangent(float32(e))
-			} else {
+			} else if cl.ToPos != nil {
 				from := startPos
 				if cl.FromPos != nil {
 					from = vec3FromArr(*cl.FromPos)
@@ -710,18 +742,42 @@ func (p *TimelinePlayer) evalActor3D(id string, at time.Duration) (actorPose3D, 
 				newPos = from.Lerp(to, float32(e))
 				autoDir = to.Sub(from)
 			}
-			newYaw := startYaw
-			if cl.ToYaw != nil {
-				fromYaw := startYaw
-				if cl.FromYaw != nil {
-					fromYaw = math3d.DegToRad(*cl.FromYaw)
+			next := pose
+			next.pos = newPos
+			next.moved = true
+			if cl.ToRot != nil {
+				from := pose.rot
+				if cl.FromRot != nil {
+					from = sceneRotDegToQuat(*cl.FromRot)
 				}
-				toYaw := math3d.DegToRad(*cl.ToYaw)
-				newYaw = lerpAngleRad(fromYaw, toYaw, e)
-			} else if y, ok := yawFromDirXZ(autoDir); ok {
-				newYaw = y
+				next.rot = from.Slerp(sceneRotDegToQuat(*cl.ToRot), float32(e))
+				next.yaw = yawFromQuat(next.rot)
+				next.rotKeyed = true
+			} else {
+				newYaw := startYaw
+				if cl.ToYaw != nil {
+					fromYaw := startYaw
+					if cl.FromYaw != nil {
+						fromYaw = math3d.DegToRad(*cl.FromYaw)
+					}
+					toYaw := math3d.DegToRad(*cl.ToYaw)
+					newYaw = lerpAngleRad(fromYaw, toYaw, e)
+				} else if y, ok := yawFromDirXZ(autoDir); ok {
+					newYaw = y
+				}
+				// Turn the current rotation around +Y by the yaw change instead of replacing it, so authored pitch and roll survive.
+				next.rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), newYaw-startYaw).Mul(pose.rot).Norm()
+				next.yaw = newYaw
 			}
-			pose = actorPose3D{pos: newPos, yaw: newYaw, moved: true}
+			if cl.ToScale != nil {
+				from := pose.scale
+				if cl.FromScale != nil {
+					from = vec3FromArr(*cl.FromScale)
+				}
+				next.scale = from.Lerp(vec3FromArr(*cl.ToScale), float32(e))
+				next.scaleKeyed = true
+			}
+			pose = next
 			if active && cl.State != "" {
 				activeState = cl.State
 				activeCrossfade = time.Duration(cl.Crossfade)
@@ -740,20 +796,36 @@ func (p *TimelinePlayer) writeActor3D(id string, pose actorPose3D) {
 		}
 		if o := p.docObjects[id]; o != nil {
 			if initD, ok := p.initDoc3D[id]; ok {
-				o.X, o.Y, o.PosZ, o.RotY = initD.x, initD.y, initD.z, initD.rotY
+				initD.restore(o)
 			}
 		}
 		return
 	}
 	if n := p.nodes3D[id]; n != nil {
 		n.Local.Pos = pose.pos
-		n.Local.Rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), pose.yaw)
+		n.Local.Rot = pose.rot
+		n.Local.Scale = pose.scale
 	}
 	if o := p.docObjects[id]; o != nil {
+		initD, hasInit := p.initDoc3D[id]
 		o.X = pose.pos.X
 		o.Y = pose.pos.Y
 		o.PosZ = pose.pos.Z
-		o.RotY = pose.yaw
+		if pose.rotKeyed {
+			o.RotX, o.RotY, o.RotZ = sceneRotFromQuat(pose.rot)
+		} else {
+			// Only the heading changed: keep the authored rotX and rotZ and write the yaw, as before toRot existed.
+			if hasInit {
+				o.RotX, o.RotZ = initD.rotX, initD.rotZ
+			}
+			o.RotY = pose.yaw
+		}
+		if pose.scaleKeyed {
+			sx, sy, sz := pose.scale.X, pose.scale.Y, pose.scale.Z
+			o.ScaleX, o.ScaleY, o.ScaleZ = &sx, &sy, &sz
+		} else if hasInit {
+			o.ScaleX, o.ScaleY, o.ScaleZ = initD.scaleX, initD.scaleY, initD.scaleZ
+		}
 	}
 }
 
@@ -983,7 +1055,7 @@ func (p *TimelinePlayer) reset3D() {
 	}
 	for id, initD := range p.initDoc3D {
 		if o := p.docObjects[id]; o != nil {
-			o.X, o.Y, o.PosZ, o.RotY = initD.x, initD.y, initD.z, initD.rotY
+			initD.restore(o)
 		}
 	}
 	for _, id := range p.actorOrder {
