@@ -127,6 +127,7 @@ func TestGenerateAllNodeTypesMatchBuildScreenRuntimeTypes(t *testing.T) {
 			{ID: "n_vbox", Type: gameui.NodeVBox, Children: []gameui.ScreenNodeDoc{
 				{ID: "n_label", Type: gameui.NodeLabel, TextKey: "a"},
 				{ID: "n_button", Type: gameui.NodeButton, TextKey: "b"},
+				{ID: "n_rich_label", Type: gameui.NodeRichLabel, TextKey: "c"},
 			}},
 			{ID: "n_hbox", Type: gameui.NodeHBox},
 			{ID: "n_container", Type: gameui.NodeContainer},
@@ -195,6 +196,7 @@ func TestGenerateAllNodeTypesMatchBuildScreenRuntimeTypes(t *testing.T) {
 		"NTextFieldDefault func(string)",
 		"NSlider           func(float32)",
 		"NToggle           func(bool)",
+		"NRichLabel        func(string)",
 	} {
 		if !strings.Contains(code, wantField) {
 			t.Errorf("callback field %q missing from Callbacks struct:\n%s", wantField, code)

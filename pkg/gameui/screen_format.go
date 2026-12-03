@@ -70,6 +70,8 @@ const (
 	NodeLabel ScreenNodeType = "label"
 	// NodeButton displays a focusable, clickable button.
 	NodeButton ScreenNodeType = "button"
+	// NodeRichLabel displays localized rich-text markup whose [link=id]...[/link] spans report their link ID when activated.
+	NodeRichLabel ScreenNodeType = "rich_label"
 	// NodeSpriteRow displays a horizontal row of repeated sprite icons (such as health hearts).
 	NodeSpriteRow ScreenNodeType = "sprite_row"
 	// NodeColorRect draws a filled rectangle (such as a modal dim backdrop or HUD plate).
@@ -403,7 +405,7 @@ type ScreenNodeDoc struct {
 	// ID uniquely identifies this node within the screen. Authored IDs must not contain "/"; ResolveScreen prefixes instanced node IDs with "<instanceID>/".
 	ID string `yaml:"id" schema:"required,minLength=1"`
 	// Type selects the widget or container kind. Required unless Screen names a reusable screen fragment (version 2).
-	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|grid|flow|aspect_box|scroll|tabs|label|button|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list|custom"`
+	Type ScreenNodeType `yaml:"type,omitempty" schema:"enum=vbox|hbox|grid|flow|aspect_box|scroll|tabs|label|button|rich_label|sprite_row|color_rect|touch_stick|touch_button|container|image_progress|controller_reconnect|prompt|action_bar|text_field|image|progress_bar|slider|toggle|list|custom"`
 	// Kind names the game-registered custom widget builder in ScreenBuildOptions.Custom for custom nodes.
 	Kind string `yaml:"kind,omitempty" schema:"minLength=1"`
 	// Screen optionally names another *.screen.yaml file to instance at this node (slash-separated project-relative path, version 2). Instanced nodes receive IDs prefixed with "<id>/". Mutually exclusive with Type.
@@ -1609,7 +1611,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	}
 	if n.TextKey != "" {
 		if !nodeSupportsText(effType) {
-			return fail(loaderr.Errorf(fieldPath("textKey"), "remove textKey; only label, button, touch_button, progress_bar, slider, and toggle nodes support textKey", "gameui: node %q of type %q does not support textKey", n.ID, effType))
+			return fail(loaderr.Errorf(fieldPath("textKey"), "remove textKey; only label, button, rich_label, touch_button, progress_bar, slider, and toggle nodes support textKey", "gameui: node %q of type %q does not support textKey", n.ID, effType))
 		}
 		if strings.TrimSpace(n.TextKey) != n.TextKey || strings.IndexFunc(n.TextKey, unicode.IsControl) >= 0 {
 			return fail(loaderr.Errorf(fieldPath("textKey"), "set textKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid textKey %q", n.ID, n.TextKey))
@@ -1916,7 +1918,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 			seenGroupChecked[n.Group] = n.ID
 		}
 	}
-	if n.FontSize != 0 && !nodeSupportsTextStyle(effType) {
+	if n.FontSize != 0 && !nodeSupportsFontSize(effType) {
 		return fail(loaderr.Errorf(fieldPath("fontSize"), "remove fontSize; this node does not display styled text", "gameui: node %q of type %q does not support fontSize", n.ID, effType))
 	}
 	if !isNonNegFinite32(n.FontSize) {
@@ -2001,7 +2003,7 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 	}
 	if n.Background != "" {
 		if !nodeSupportsBackground(effType) {
-			return fail(loaderr.Errorf(fieldPath("background"), "remove background; image_progress uses under, progress, and over image layers instead of background", "gameui: node %q of type %q does not support background", n.ID, effType))
+			return fail(loaderr.Errorf(fieldPath("background"), "remove background; image_progress draws its under, progress, and over layers and rich_label draws only its text", "gameui: node %q of type %q does not support background", n.ID, effType))
 		}
 		if _, err := core.ParseColor(n.Background); err != nil {
 			return fail(loaderr.Errorf(fieldPath("background"), "write background as a CSS color such as #101216 or rgba(16,18,22,0.78)", "gameui: node %q invalid background %q: %v", n.ID, n.Background, err))
@@ -2070,11 +2072,16 @@ func nodeSupportsSingleChild(t ScreenNodeType) bool {
 }
 
 func nodeSupportsText(t ScreenNodeType) bool {
-	return t == NodeLabel || t == NodeButton || t == NodeTouchButton || t == NodeProgressBar || t == NodeSlider || t == NodeToggle
+	return t == NodeLabel || t == NodeButton || t == NodeTouchButton || t == NodeProgressBar || t == NodeSlider || t == NodeToggle || t == NodeRichLabel
 }
 
 func nodeSupportsTextStyle(t ScreenNodeType) bool {
-	return nodeSupportsText(t) || t == NodePrompt || t == NodeActionBar || t == NodeTextField
+	return (nodeSupportsText(t) && t != NodeRichLabel) || t == NodePrompt || t == NodeActionBar || t == NodeTextField
+}
+
+// nodeSupportsFontSize also covers rich_label, which sizes its markup from fontSize but does not draw outline, shadow, underline or strike effects.
+func nodeSupportsFontSize(t ScreenNodeType) bool {
+	return nodeSupportsTextStyle(t) || t == NodeRichLabel
 }
 
 func nodeSupportsTextWrap(t ScreenNodeType) bool {
@@ -2101,7 +2108,7 @@ func parseScreenOverrun(s string) text.Overrun {
 }
 
 func nodeSupportsTextColor(t ScreenNodeType) bool {
-	return nodeSupportsTextStyle(t) || t == NodeTouchStick
+	return nodeSupportsTextStyle(t) || t == NodeTouchStick || t == NodeRichLabel
 }
 
 func nodeSupportsFocusOrder(t ScreenNodeType) bool {
@@ -2125,7 +2132,7 @@ func nodeSupportsRange(t ScreenNodeType) bool {
 }
 
 func nodeSupportsBackground(t ScreenNodeType) bool {
-	return t != NodeImageProgress
+	return t != NodeImageProgress && t != NodeRichLabel
 }
 
 func nodeSupportsCornerRadius(t ScreenNodeType) bool {
@@ -2147,7 +2154,7 @@ func (t ScreenNodeType) IsContainer() bool {
 
 func isValidNodeType(t ScreenNodeType) bool {
 	switch t {
-	case NodeVBox, NodeHBox, NodeGrid, NodeFlow, NodeAspectBox, NodeScroll, NodeTabs, NodeLabel, NodeButton, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList, NodeCustom:
+	case NodeVBox, NodeHBox, NodeGrid, NodeFlow, NodeAspectBox, NodeScroll, NodeTabs, NodeLabel, NodeButton, NodeRichLabel, NodeSpriteRow, NodeColorRect, NodeTouchStick, NodeTouchButton, NodeContainer, NodeImageProgress, NodeControllerReconnect, NodePrompt, NodeActionBar, NodeTextField, NodeImage, NodeProgressBar, NodeSlider, NodeToggle, NodeList, NodeCustom:
 		return true
 	default:
 		return false

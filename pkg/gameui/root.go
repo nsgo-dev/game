@@ -1213,6 +1213,12 @@ func activateWidget(w Widget) bool {
 			v.OnClick()
 		}
 		return true
+	case *RichLabel:
+		if len(v.Links) == 0 {
+			return false
+		}
+		v.Activate(0)
+		return true
 	case *TouchButton:
 		if v.Disabled {
 			return false

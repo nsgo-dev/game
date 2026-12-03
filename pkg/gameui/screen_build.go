@@ -288,6 +288,9 @@ type ScreenBuildOptions struct {
 	// OnSubmit optionally binds submit callbacks by callback ID (ScreenNodeDoc.OnSubmit, or node ID when OnSubmit is omitted) for text_field nodes.
 	// BuildScreen returns a *loaderr.Error if a key names no text_field callback or a node of another type, unless IgnoreUnknownCallbacks is true.
 	OnSubmit map[string]func(string)
+	// OnLink optionally binds link callbacks by node ID for rich_label nodes; the callback receives the activated span's link ID.
+	// BuildScreen returns a *loaderr.Error if a key names no node or a node that does not accept link callbacks, unless IgnoreUnknownCallbacks is true.
+	OnLink map[string]func(string)
 	// IgnoreUnknownCallbacks disables callback key validation in BuildScreen so one callback map can be shared across several screens.
 	IgnoreUnknownCallbacks bool
 	// Custom maps custom node kind strings (ScreenNodeDoc.Kind) to constructors returning a CustomWidget.
@@ -671,6 +674,9 @@ func (s *BuiltScreen) SetTextLookup(fn func(key string) string) {
 		switch w := rec.widget.(type) {
 		case *Label:
 			w.Text = txt
+		case *RichLabel:
+			w.Markup = txt
+			w.Parse()
 		case *Button:
 			w.Text = txt
 		case *TouchButton:
@@ -1202,6 +1208,20 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 				Hidden:       hidden,
 			}
 
+		case NodeRichLabel:
+			rich := &RichLabel{
+				Markup:     textFor(n.TextKey),
+				Color:      textColor,
+				Font:       font,
+				Width:      width,
+				Height:     n.Height,
+				FocusOrder: n.FocusOrder,
+				Hidden:     hidden,
+				OnLink:     opts.OnLink[n.ID],
+			}
+			rich.Parse()
+			w = rich
+
 		case NodeButton:
 			btn := &Button{
 				Text:         textFor(n.TextKey),
@@ -1662,13 +1682,14 @@ func isPassThroughContainer(n ScreenNodeDoc) bool {
 }
 
 func validateScreenCallbacks(doc *ScreenDoc, opts ScreenBuildOptions) error {
-	if opts.IgnoreUnknownCallbacks || (len(opts.OnClick) == 0 && len(opts.OnChange) == 0 && len(opts.OnToggle) == 0 && len(opts.OnSubmit) == 0) {
+	if opts.IgnoreUnknownCallbacks || (len(opts.OnClick) == 0 && len(opts.OnChange) == 0 && len(opts.OnToggle) == 0 && len(opts.OnSubmit) == 0 && len(opts.OnLink) == 0) {
 		return nil
 	}
 	nodeTypes := make(map[string]ScreenNodeType)
 	clickIDs := make(map[string]bool)
 	changeIDs := make(map[string]bool)
 	toggleIDs := make(map[string]bool)
+	linkIDs := make(map[string]bool)
 	submitIDs := make(map[string]bool)
 	submitFallback := make(map[string]string)
 
@@ -1683,6 +1704,8 @@ func validateScreenCallbacks(doc *ScreenDoc, opts ScreenBuildOptions) error {
 				changeIDs[n.ID] = true
 			case NodeToggle:
 				toggleIDs[n.ID] = true
+			case NodeRichLabel:
+				linkIDs[n.ID] = true
 			case NodeTextField:
 				if n.OnSubmit != "" {
 					submitIDs[n.OnSubmit] = true
@@ -1741,6 +1764,11 @@ func validateScreenCallbacks(doc *ScreenDoc, opts ScreenBuildOptions) error {
 	}
 	if len(opts.OnToggle) > 0 {
 		if err := checkSimpleMap("OnToggle", slices.Sorted(maps.Keys(opts.OnToggle)), toggleIDs, "toggle", "toggle"); err != nil {
+			return err
+		}
+	}
+	if len(opts.OnLink) > 0 {
+		if err := checkSimpleMap("OnLink", slices.Sorted(maps.Keys(opts.OnLink)), linkIDs, "link", "rich_label"); err != nil {
 			return err
 		}
 	}
@@ -1888,7 +1916,7 @@ func makeAnchoredItem(n ScreenNodeDoc, w Widget) AnchoredItem {
 }
 
 func isFocusableKind(t ScreenNodeType) bool {
-	return t == NodeButton || t == NodeTouchButton || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList || t == NodeScroll || t == NodeTabs || t == NodeCustom
+	return t == NodeButton || t == NodeTouchButton || t == NodeRichLabel || t == NodeTextField || t == NodeSlider || t == NodeToggle || t == NodeList || t == NodeScroll || t == NodeTabs || t == NodeCustom
 }
 
 // deviceClassFilter distinguishes an unrestricted node (restricted == false, shown on all devices)
@@ -1944,6 +1972,8 @@ func setWidgetHidden(w Widget, hidden bool) {
 	case *Panel:
 		v.Hidden = hidden
 	case *Label:
+		v.Hidden = hidden
+	case *RichLabel:
 		v.Hidden = hidden
 	case *Button:
 		v.Hidden = hidden
@@ -2003,6 +2033,8 @@ func widgetHidden(w Widget) bool {
 	case *Panel:
 		return v.Hidden
 	case *Label:
+		return v.Hidden
+	case *RichLabel:
 		return v.Hidden
 	case *Button:
 		return v.Hidden

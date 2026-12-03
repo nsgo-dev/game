@@ -280,18 +280,18 @@ overlay.Sync(proj)
 
 可将 HUD 与菜单编写为带版本号的纯文本 YAML 文件（`*.screen.yaml`，已发布 Schema 为 `https://nsgo.games/schemas/screen.v1.json` 与 `https://nsgo.games/schemas/screen.v2.json`），而不必在 Go 代码中手写所有控件。`ParseScreen`、`LoadScreenFS` 与 `EncodeScreen` 会拒绝未知字段、重复的节点 ID 或焦点顺序、YAML 锚点/别名以及不支持的版本号，并以规范的 2 空格缩进 YAML 无损往返。
 
-屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）、可选的 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）以及节点树（`vbox`、`hbox`、`grid`、`flow`、`aspect_box`、`scroll`、`tabs`、`label`、`button`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`、`progress_bar`、`slider`、`toggle`、`list`、`custom`）：
+屏幕文件声明 `designWidth` × `designHeight` 设计画布尺寸（例如 `640 × 360`）、可选的 `scaleMode`（`fit`、`fill`、`stretch`、`integer`）、可选的 `orientation`（默认为 `any`，也可设为 `landscape` 或 `portrait`）以及节点树（`vbox`、`hbox`、`grid`、`flow`、`aspect_box`、`scroll`、`tabs`、`label`、`button`、`rich_label`、`sprite_row`、`image`、`color_rect`、`touch_stick`、`touch_button`、`container`、`image_progress`、`prompt`、`action_bar`、`text_field`、`progress_bar`、`slider`、`toggle`、`list`、`custom`）：
 
 - **锚点与安全区**：通过 `anchor` 指定九宫格锚点（`top_left`、`top_center`、`top_right`、`center_left`、`center`、`center_right`、`bottom_left`、`bottom_center`、`bottom_right`）或 `fill`，通过 `offset`（右侧/底部锚点的正值向内缩进）设置偏移，并用 `safeArea` 控制是否保持在安全区内（非 `fill` 默认为 `true`，`fill` 默认为 `false`）。
 - **尺寸与本地化文本**：在 `textKey` 中存放本地化键而非字面文本，在 `label` 与 `button` 节点上使用 `sizeMode: fixed` 搭配 `width` 或 `sizeMode: fit_text` 随翻译文本自适应宽度，并按节点类型支持的属性（见下表）设置样式。
-- **焦点顺序、触控热区与设备类别**：在 `button`、`touch_button`、`text_field`、`slider`、`toggle`、`scroll` 与 `tabs` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick`、`touch_button`、`slider` 与 `toggle` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
+- **焦点顺序、触控热区与设备类别**：在 `button`、`rich_label`、`touch_button`、`text_field`、`slider`、`toggle`、`scroll` 与 `tabs` 上使用从 1 开始的 `focusOrder` 声明键盘/手柄焦点遍历顺序，在 `button`、`touch_stick`、`touch_button`、`slider` 与 `toggle` 上使用 `touchHitSize` 设置扩展触控热区，并使用 `deviceClasses`（`phone`、`tablet`、`desktop`、`ultrawide`）按设备类别条件显示控件。嵌套节点的 `deviceClasses` 会与父节点取交集，且必须与父节点至少有一个重叠的设备类别；`ParseScreen` 与 `ValidateScreen` 会拒绝无交集的嵌套设备类别以及各节点类型不支持的字段。
 - **容器、滚动裁剪与选项卡**：`grid` 按 `columns` 与 `hSpacing`/`vSpacing`（或 `spacing`）排布 `children`；`flow` 沿 `direction`（`horizontal` 或 `vertical`）按 `spacing`、`lineSpacing` 和 `justify`（`start`、`center`、`end`、`space_between`）自动换行/换列排布 `children`；`aspect_box` 按 `stretch`（`fit`、`cover`、`width_controls_height`、`height_controls_width`）为单个 `child` 保持宽高比 `ratio`；`scroll` 沿 `vertical`/`horizontal` 方向裁剪并滚动单个 `child`，支持 `inertia` 与 `scrollbarVisible`（`auto`、`always`、`never`）；`tabs` 使用 `tabHeight`、`tabSpacing`、`spacing` 与初始 `selected` 排布带标签的 `tabs`（`textKey` + `child`）。macOS 实机截图：[包含 `aspect_box`、`scroll` 与 `grid` 的装备选项卡](../screenshots/gameui-containers/before.png)、[切换至自动换行 `flow` 标签的构建选项卡](../screenshots/gameui-containers/after.png)。
 - **图像、九宫格面板与平铺帧**：`image` 节点绘制 `sprite`（及可选的图集帧 `spriteFrame`），支持 `scale: simple`（默认拉伸）、`scale: nine_slice`（按 `ScreenBuildOptions.SpriteInsets` 提供的边距保持四角不缩放，通常来自 `sprite.Atlas.Slices`）以及 `scale: tile`（按原始尺寸平铺并裁切末尾行列）。源 PNG 可在旁的 `*.import.yaml` 伴随文件中声明 `image.nineSlice`（见[资源文档](assets.md#九宫格图像)），或直接由 Aseprite 导出 `meta.slices`，两者以相同方式加载到 `sprite.Atlas.Slices`。以下 macOS 截图展示了将 48×48 装饰面板在平铺背景上缩放至 460×210 的对比：[修改前（`scale: simple`）](../screenshots/nine-slice/before.png)、[修改后（`scale: nine_slice`）](../screenshots/nine-slice/after.png)。
 - **图像填充进度条**：`image_progress` 节点将 `under`、`progress`、`over` 三个图像路径叠加为 `ImageProgress`，支持 `fill`（`left_to_right`、`right_to_left`、`top_to_bottom`、`bottom_to_top`、`center_h`、`center_v`、`clockwise`、`counter_clockwise`）、径向填充的 `startAngle` 与 `span`，以及初始量程 `min`/`max`/`value`。游戏代码在运行时更新控件的 `Value`。
 
 #### 各节点类型支持的字段
 
-画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 外，画布节点也支持 `background`，用于填充盒容器、容器、标签、按钮、纯色矩形、回退图标/图像或摇杆底环。下表列出各类型额外支持的字段。
+画布节点均支持 `id`、`type`、`anchor`、`offset`、`safeArea`、`width`、`height` 与 `deviceClasses`。除 `image_progress` 与 `rich_label` 外，画布节点也支持 `background`，用于填充盒容器、容器、标签、按钮、纯色矩形、回退图标/图像或摇杆底环。下表列出各类型额外支持的字段。
 
 | 节点类型 | 额外支持的字段 |
 | --- | --- |
@@ -304,6 +304,7 @@ overlay.Sync(proj)
 | `container` | `children`、`cornerRadius` |
 | `label` | `sizeMode`、`padding`、`textKey`、`fontSize`、`textColor`、`cornerRadius` |
 | `button` | `sizeMode`、`padding`、`textKey`、`fontSize`、`textColor`、`cornerRadius`、`focusOrder`、`touchHitSize` |
+| `rich_label` | `textKey`、`fontSize`、`textColor`、`focusOrder` |
 | `sprite_row` | `spacing`、`sprite`、`spriteFrame`、`spriteCount` |
 | `image` | `sprite`、`spriteFrame`、`scale` |
 | `color_rect` | `cornerRadius` |
@@ -340,7 +341,7 @@ screen, err := gameui.BuildScreen(doc, gameui.ScreenBuildOptions{
 
 在 `Canvas.Draw` 中调用 `screen.Draw(d, bounds)`，并可通过 `screen.ApplyCatalog(catalog, locale)` 动态切换语言、通过 `screen.SetSafeArea(insets)` 更新安全区边距、通过 `screen.SetDeviceClass(class)` 切换设备类别过滤。使用 `screen.SetHidden(id, hidden)` 记录应用控制的可见性，即使节点当前被 `deviceClasses` 过滤也会保留。设备类别过滤与控件的 `Hidden` 字段分开保存，因此应用控制的可见性不会在切换设备类别时丢失。直接写入受限控件的 `Hidden` 字段会在节点匹配当前设备类别时被记录。节点被过滤时请使用 `SetHidden` 写入可见性。
 
-`BuildScreen` 会校验 `ScreenBuildOptions.OnClick`（`button` 与 `touch_button` 节点 ID）、`OnChange`（`slider` 节点 ID）、`OnToggle`（`toggle` 节点 ID）和 `OnSubmit`（`text_field` 的 `onSubmit` 回调 ID 或节点 ID）中的每个键。若键未匹配任何节点，或指向不支持该回调的节点类型，`BuildScreen` 会返回列出合法 ID 的 `*loaderr.Error`，而不再静默忽略。需要在多个屏幕间刻意共用同一张回调映射时，可将 `ScreenBuildOptions.IgnoreUnknownCallbacks` 设为 `true`。对于 `type: custom` 节点，请通过 `ScreenBuildOptions.Custom` 按 `kind` 传入构造函数；`BuildScreen` 会以 `*loaderr.Error` 拒绝未注册的 `kind`（同时 `CheckScreen` / `game check` 在传入 `ScreenCheckOptions.Custom`、`assetcheck.Options.Custom` 或 `editorcmd.Options.Custom` 时也会报告 `IssueUnknownCustomKind`）。
+`BuildScreen` 会校验 `ScreenBuildOptions.OnClick`（`button` 与 `touch_button` 节点 ID）、`OnChange`（`slider` 节点 ID）、`OnToggle`（`toggle` 节点 ID）、`OnLink`（`rich_label` 节点 ID）和 `OnSubmit`（`text_field` 的 `onSubmit` 回调 ID 或节点 ID）中的每个键。若键未匹配任何节点，或指向不支持该回调的节点类型，`BuildScreen` 会返回列出合法 ID 的 `*loaderr.Error`，而不再静默忽略。需要在多个屏幕间刻意共用同一张回调映射时，可将 `ScreenBuildOptions.IgnoreUnknownCallbacks` 设为 `true`。对于 `type: custom` 节点，请通过 `ScreenBuildOptions.Custom` 按 `kind` 传入构造函数；`BuildScreen` 会以 `*loaderr.Error` 拒绝未注册的 `kind`（同时 `CheckScreen` / `game check` 在传入 `ScreenCheckOptions.Custom`、`assetcheck.Options.Custom` 或 `editorcmd.Options.Custom` 时也会报告 `IssueUnknownCustomKind`）。
 
 ### 带类型的屏幕绑定（`game generate screen`）
 
@@ -701,7 +702,7 @@ macOS 上角色命名界面关闭与打开手柄屏幕键盘的对比截图：[�
 
 ## 富文本标签与链接
 
-`text.ParseRich` 识别 `[link=id]...[/link]`：链接标签本身不产生文字，每个区间以 `PlainText` 中的字符（rune）偏移记录在 `RichText.Links` 里。`text.ParseRichLinks` 返回同样的区间，因此对同一段标记，偏移总是与 `ParseRich` 生成的纯文本一致，链接与颜色、字号、图标、停顿标签混用时也一样。链接嵌套在另一个链接里时，两个区间都会丢弃，文字保留。`RichLabel` 从自身的 `Markup` 解析这些链接，激活时以链接 ID 调用 `OnLink`。
+`text.ParseRich` 识别 `[link=id]...[/link]`：链接标签本身不产生文字，每个区间以 `PlainText` 中的字符（rune）偏移记录在 `RichText.Links` 里。`text.ParseRichLinks` 返回同样的区间，因此对同一段标记，偏移总是与 `ParseRich` 生成的纯文本一致，链接与颜色、字号、图标、停顿标签混用时也一样。链接嵌套在另一个链接里时，两个区间都会丢弃，文字保留。`RichLabel` 从自身的 `Markup` 解析这些链接，激活时以链接 ID 调用 `OnLink`。在屏幕文件中，`rich_label` 节点显示其 `textKey` 解析出的标记（`SetTextLookup` 会重新解析），`ScreenBuildOptions.OnLink` 按节点 ID 绑定 `func(linkID string)`。只有当标记中含有链接时该节点才可获得焦点；激活获得焦点的节点（Enter、空格或手柄确认键）会上报第一个链接的 ID，游戏代码可调用 `RichLabel.Activate(index)` 上报后面的链接。
 
 ## 无障碍语义
 

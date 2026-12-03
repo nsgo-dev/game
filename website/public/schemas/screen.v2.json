@@ -114,6 +114,7 @@
             "tabs",
             "label",
             "button",
+            "rich_label",
             "sprite_row",
             "color_rect",
             "touch_stick",

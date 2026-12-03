@@ -178,7 +178,7 @@ type nodeField struct {
 type callbackField struct {
 	key       string
 	fieldName string
-	kind      string // "click", "change", "toggle", or "submit"
+	kind      string // "click", "change", "toggle", "submit", or "link"
 	sig       string // "func()", "func(float32)", "func(bool)", or "func(string)"
 }
 
@@ -207,6 +207,7 @@ func Generate(doc *gameui.ScreenDoc, opts Options) ([]byte, error) {
 		changeCallbacks []callbackField
 		toggleCallbacks []callbackField
 		submitCallbacks []callbackField
+		linkCallbacks   []callbackField
 		seenCallbacks   = make(map[string]callbackField)
 		seenSubmitKeys  = make(map[string]bool)
 	)
@@ -279,6 +280,16 @@ func Generate(doc *gameui.ScreenDoc, opts Options) ([]byte, error) {
 					return err
 				}
 
+			case gameui.NodeRichLabel:
+				if err := addCallback(callbackField{
+					key:       n.ID,
+					fieldName: fieldName,
+					kind:      "link",
+					sig:       "func(string)",
+				}, &linkCallbacks); err != nil {
+					return err
+				}
+
 			case gameui.NodeTextField:
 				cbKey := n.OnSubmit
 				if cbKey == "" {
@@ -330,7 +341,7 @@ func Generate(doc *gameui.ScreenDoc, opts Options) ([]byte, error) {
 	buildFunc := "Build" + goName + "Screen"
 
 	needFmt := len(fields) > 0
-	needMaps := len(clickCallbacks) > 0 || len(changeCallbacks) > 0 || len(toggleCallbacks) > 0 || len(submitCallbacks) > 0
+	needMaps := len(clickCallbacks) > 0 || len(changeCallbacks) > 0 || len(toggleCallbacks) > 0 || len(submitCallbacks) > 0 || len(linkCallbacks) > 0
 
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%s\n", Header)
@@ -374,6 +385,7 @@ func Generate(doc *gameui.ScreenDoc, opts Options) ([]byte, error) {
 	emitCallbackMerge(&b, "OnChange", "onChange", "func(float32)", changeCallbacks)
 	emitCallbackMerge(&b, "OnToggle", "onToggle", "func(bool)", toggleCallbacks)
 	emitCallbackMerge(&b, "OnSubmit", "onSubmit", "func(string)", submitCallbacks)
+	emitCallbackMerge(&b, "OnLink", "onLink", "func(string)", linkCallbacks)
 
 	fmt.Fprintf(&b, "\tbuilt, err := gameui.BuildScreen(doc, opts)\n")
 	fmt.Fprintf(&b, "\tif err != nil {\n")
@@ -432,6 +444,8 @@ func widgetGoType(t gameui.ScreenNodeType) (string, bool) {
 		return "*gameui.Label", true
 	case gameui.NodeButton:
 		return "*gameui.Button", true
+	case gameui.NodeRichLabel:
+		return "*gameui.RichLabel", true
 	case gameui.NodeSpriteRow:
 		return "*gameui.SpriteRow", true
 	case gameui.NodeImage:

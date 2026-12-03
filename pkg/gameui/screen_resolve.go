@@ -379,7 +379,7 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		{"underline", ov.Underline != nil},
 		{"strike", ov.Strike != nil},
 	} {
-		if ts.set && !nodeSupportsTextStyle(effType) {
+		if ts.set && !nodeSupportsTextStyle(effType) && (ts.name != "fontSize" || !nodeSupportsFontSize(effType)) {
 			return loaderr.Errorf(ovPath(ts.name), fmt.Sprintf("remove %s; this node does not display styled text", ts.name), "gameui: node %q override %q of type %q does not support %s", nodeID, targetID, effType, ts.name)
 		}
 	}
@@ -399,7 +399,7 @@ func validateScreenOverrideForType(nodeID, targetID string, effType ScreenNodeTy
 		return loaderr.Errorf(ovPath("textColor"), "remove textColor; this node does not display styled text or a thumbstick", "gameui: node %q override %q of type %q does not support textColor", nodeID, targetID, effType)
 	}
 	if ov.Background != nil && !nodeSupportsBackground(effType) {
-		return loaderr.Errorf(ovPath("background"), "remove background; image_progress uses under, progress, and over image layers instead of background", "gameui: node %q override %q of type %q does not support background", nodeID, targetID, effType)
+		return loaderr.Errorf(ovPath("background"), "remove background; image_progress draws its under, progress, and over layers and rich_label draws only its text", "gameui: node %q override %q of type %q does not support background", nodeID, targetID, effType)
 	}
 	if ov.CornerRadius != nil && !nodeSupportsCornerRadius(effType) {
 		return loaderr.Errorf(ovPath("cornerRadius"), "remove cornerRadius; this node does not draw a rounded background", "gameui: node %q override %q of type %q does not support cornerRadius", nodeID, targetID, effType)
