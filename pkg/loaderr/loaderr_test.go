@@ -260,6 +260,50 @@ func TestLocateDecodeErrors(t *testing.T) {
 	}
 }
 
+func TestLocateYAMLFieldsOnDiagnosticLine(t *testing.T) {
+	type spin struct {
+		Axis []float64 `yaml:"axis"`
+	}
+	type ik struct {
+		Name   string    `yaml:"name"`
+		Target []float64 `yaml:"target"`
+		Pole   []float64 `yaml:"pole"`
+	}
+	type doc struct {
+		Spin []spin `yaml:"spin"`
+		IK   []ik   `yaml:"ik"`
+	}
+	decode := func(data string) error {
+		var got doc
+		dec := yaml.NewDecoder(strings.NewReader(data))
+		dec.KnownFields(true)
+		return dec.Decode(&got)
+	}
+	cases := []struct {
+		name, data, field string
+		line, column      int
+	}{
+		{"unknown block key", "spin:\n  - axs: [0, 0, 1]\n", "spin[0].axs", 2, 5},
+		{"wrong flow value", "ik:\n  - {name: a, target: {x: 1}, pole: [0, 1, 0]}\n", "ik[0].target", 2, 15},
+		{"unknown flow key", "ik:\n  - {name: a, nam: b, pole: [0, 1, 0]}\n", "ik[0].nam", 2, 15},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			derr := decode(tc.data)
+			if derr == nil {
+				t.Fatal("decode succeeded")
+			}
+			got, ok := loaderr.As(loaderr.Locate(derr, "f", []byte(tc.data), ""))
+			if !ok {
+				t.Fatalf("Locate(%v) is not a *loaderr.Error", derr)
+			}
+			if got.Field != tc.field || got.Line != tc.line || got.Column != tc.column {
+				t.Fatalf("Locate(%v) = %+v, want field %q at %d:%d", derr, got, tc.field, tc.line, tc.column)
+			}
+		})
+	}
+}
+
 func TestErrorfKeepsEveryWrapped(t *testing.T) {
 	a, b := errors.New("a"), errors.New("b")
 	e := loaderr.Errorf("f", "fix", "%w: %w", a, b)

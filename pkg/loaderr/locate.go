@@ -137,6 +137,75 @@ func fieldAt(data []byte, line int) string {
 	return formatPath(found)
 }
 
+// fieldAtKey returns the path of a mapping value whose key is key and that
+// starts on line. Mapping values are reported at their key's position, so this
+// selects the key named by YAML's unknown-field and duplicate-key diagnostics
+// instead of the deepest scalar nested in its value.
+func fieldAtKey(data []byte, line int, key string) string {
+	var found string
+	walk(data, func(path []segment, l, _ int) bool {
+		if l == line && len(path) > 0 {
+			last := path[len(path)-1]
+			if !last.isIndex && last.key == key {
+				found = formatPath(path)
+				return false
+			}
+		}
+		return l <= line || found == ""
+	})
+	return found
+}
+
+// fieldAtYAMLKind returns the shallowest YAML value of kind that starts on
+// line. Type errors in flow mappings put every key on one line, so matching the
+// reported YAML kind avoids selecting an unrelated earlier key.
+func fieldAtYAMLKind(data []byte, line int, kind string) string {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil {
+		return ""
+	}
+	bestDepth := -1
+	var best string
+	var path []segment
+	var node func(*yaml.Node, int, int) bool
+	node = func(n *yaml.Node, l, c int) bool {
+		if n.Kind != yaml.DocumentNode && l == line && len(path) > 0 && !path[len(path)-1].isIndex && n.ShortTag() == kind {
+			if bestDepth < 0 || len(path) < bestDepth {
+				bestDepth = len(path)
+				best = formatPath(path)
+			}
+		}
+		switch n.Kind {
+		case yaml.DocumentNode:
+			for _, child := range n.Content {
+				if !node(child, child.Line, child.Column) {
+					return false
+				}
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				k, v := n.Content[i], n.Content[i+1]
+				path = append(path, segment{key: k.Value})
+				if !node(v, k.Line, k.Column) {
+					return false
+				}
+				path = path[:len(path)-1]
+			}
+		case yaml.SequenceNode:
+			for i, v := range n.Content {
+				path = append(path, segment{index: i, isIndex: true})
+				if !node(v, v.Line, v.Column) {
+					return false
+				}
+				path = path[:len(path)-1]
+			}
+		}
+		return true
+	}
+	node(&doc, doc.Line, doc.Column)
+	return best
+}
+
 // findKey returns the position of the mapping key named key in data when data has exactly one key of that name. When it has none, or several and so the one meant is not known, it returns 0, 0 and "".
 func findKey(data []byte, key string) (line, column int, field string) {
 	return findKeyWith(data, key, walk)
@@ -385,9 +454,20 @@ func matchYAMLNotFound(problem string) (string, bool) {
 	return s[:i], true
 }
 
-func matchYAMLDuplicate(problem string) bool {
+func matchYAMLDuplicate(problem string) (string, bool) {
 	s, ok := strings.CutPrefix(problem, "mapping key ")
-	return ok && strings.Contains(s, " already defined")
+	if !ok {
+		return "", false
+	}
+	if i := strings.Index(s, " already defined"); i >= 0 {
+		s = s[:i]
+	} else {
+		return "", false
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		return s[1 : len(s)-1], true
+	}
+	return s, s != ""
 }
 
 func matchYAMLCannot(problem string) (kind, val, target string, ok bool) {
@@ -544,11 +624,11 @@ func fromYAMLMessage(msg string, data []byte, err error) *Error {
 	if name, ok := matchYAMLNotFound(problem); ok {
 		e.Problem = fmt.Sprintf("unknown field %q", name)
 		e.Fix = FixUnknownField
-		e.Field = fieldAt(data, line)
-	} else if matchYAMLDuplicate(problem) {
+		e.Field = fieldAtKey(data, line, name)
+	} else if name, ok := matchYAMLDuplicate(problem); ok {
 		e.Problem = problem
 		e.Fix = FixDuplicateKey
-		e.Field = fieldAt(data, line)
+		e.Field = fieldAtKey(data, line, name)
 	} else if kind, val, target, ok := matchYAMLCannot(problem); ok {
 		if val != "" {
 			e.Problem = fmt.Sprintf("cannot use %s `%s` here", kind, val)
@@ -557,7 +637,10 @@ func fromYAMLMessage(msg string, data []byte, err error) *Error {
 		}
 		e.Expected = target
 		e.Fix = FixType
-		e.Field = fieldAt(data, line)
+		e.Field = fieldAtYAMLKind(data, line, kind)
+		if e.Field == "" {
+			e.Field = fieldAt(data, line)
+		}
 	} else {
 		e.Problem = "invalid YAML: " + problem
 		e.Fix = FixSyntax
