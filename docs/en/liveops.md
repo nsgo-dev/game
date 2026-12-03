@@ -795,7 +795,7 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowBanner` shows a banner placement with the same lifecycle and overlap check as the other kinds; `Disabled` suppresses it with `AdCapped`, and it does not count against the interstitial cap.
 - `Pause(true)`, `Mute(true)` and `ResetInput` run before the ad shows and `Pause(false)` and `Mute(false)` before the result is reported, so the loop and the mixer stay paused and no key stays held while the ad covers the game.
 
-Declare the placements, their platform unit IDs and the interstitial interval and cap in a versioned `ads.yaml` ([File formats](formats.md#mini-game-ads), schema `https://nsgo.games/schemas/ads.v1.json`), read it with `ParseAds`, and pass it to `NewAds`:
+Declare the placements, their platform unit IDs and the interstitial interval and cap in a versioned `ads.yaml` ([File formats](formats.md#mini-game-ads), schema `https://nsgo.games/schemas/ads.v1.json`), read it with `ParseAds` or `LoadAdsConfigFS`, and pass it to `NewAds`:
 
 ```go
 cfg, err := liveops.ParseAds(adsYAML)

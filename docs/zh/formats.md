@@ -2442,7 +2442,7 @@ reminders:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 游戏嵌入的任意 `.yaml` 文件，如 `ads.yaml` | `version: 1` | `liveops.ParseAds`、`liveops.EncodeAds` | [liveops](liveops.md#小游戏广告) |
+| 游戏嵌入的任意 `.yaml` 文件，如 `ads.yaml` | `version: 1` | `liveops.ParseAds`、`liveops.LoadAdsConfigFS`、`liveops.EncodeAds` | [liveops](liveops.md#小游戏广告) |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/ads.v1.json

@@ -2442,7 +2442,7 @@ reminders:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| Any `.yaml` file the game embeds, such as `ads.yaml` | `version: 1` | `liveops.ParseAds`, `liveops.EncodeAds` | [liveops](liveops.md#mini-game-ads) |
+| Any `.yaml` file the game embeds, such as `ads.yaml` | `version: 1` | `liveops.ParseAds`, `liveops.LoadAdsConfigFS`, `liveops.EncodeAds` | [liveops](liveops.md#mini-game-ads) |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/ads.v1.json

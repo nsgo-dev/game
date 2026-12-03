@@ -2,6 +2,7 @@ package liveops
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -64,13 +65,20 @@ func ParseAds(data []byte) (*AdsConfig, error) {
 	return cfg, nil
 }
 
-// LoadAdsConfigFS reads name from fsys and parses it as a versioned ads.yaml file.
+// LoadAdsConfigFS reads name from fsys and parses it as a versioned ads.yaml file, attaching name to parse and validation errors.
 func LoadAdsConfigFS(fsys fs.FS, name string) (*AdsConfig, error) {
+	if fsys == nil {
+		return nil, loaderr.Locate(errors.New("liveops: nil ads config filesystem"), name, nil, "pass a non-nil fs.FS containing ads.yaml")
+	}
 	data, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, fmt.Errorf("liveops: read ads config %s: %w", name, err)
 	}
-	return ParseAds(data)
+	cfg, err := parseAds(data)
+	if err != nil {
+		return nil, loaderr.Locate(err, name, data, fixAds)
+	}
+	return cfg, nil
 }
 
 func parseAds(data []byte) (*AdsConfig, error) {

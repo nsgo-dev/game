@@ -793,7 +793,7 @@ ads.ShowRewarded("revive", func(r liveops.AdResult) {
 - `ShowBanner` 展示横幅广告位，生命周期与重叠检查和其他类型相同；`Disabled` 会以 `AdCapped` 抑制它，它也不计入插屏次数上限。
 - 广告展示前调用 `Pause(true)`、`Mute(true)` 与 `ResetInput`，报告结果前调用 `Pause(false)` 与 `Mute(false)`，因此广告遮住游戏期间循环与混音器保持暂停，也不会有按键一直处于按下状态。
 
-把广告位、它们的平台广告单元 ID 以及插屏间隔与次数上限写入版本化的 `ads.yaml`（[文件格式](formats.md#小游戏广告)，Schema 为 `https://nsgo.games/schemas/ads.v1.json`），用 `ParseAds` 读取后传给 `NewAds`：
+把广告位、它们的平台广告单元 ID 以及插屏间隔与次数上限写入版本化的 `ads.yaml`（[文件格式](formats.md#小游戏广告)，Schema 为 `https://nsgo.games/schemas/ads.v1.json`），用 `ParseAds` 或 `LoadAdsConfigFS` 读取后传给 `NewAds`：
 
 ```go
 cfg, err := liveops.ParseAds(adsYAML)
