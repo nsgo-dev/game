@@ -1585,7 +1585,7 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 
 ## 场景后处理设置
 
-环境文档可设置 `glow`、`ssao` 与 `antialiasing`（`none`、`fxaa`、`msaa2x`、`msaa4x`），相机文档可设置 `dof.focusDistance`、`focusRange` 与 `maxBlur`。解析时会拒绝负数、非有限值和未知的抗锯齿模式。场景格式记录这些设置；`scenemodel` 目前尚未据此构建 `PostStack3D`。
+环境文档可设置 `glow`、`ssao` 与 `antialiasing`（`none`、`fxaa`、`msaa2x`、`msaa4x`），相机文档可设置 `dof.focusDistance`、`focusRange` 与 `maxBlur`。解析时会拒绝负数、非有限值和未知的抗锯齿模式。场景格式记录这些设置；`scenemodel` 目前尚未据此构建 `PostStack3D`。`scenemodel` 会把 `antialiasing` 解析为 `Built.Environment.Antialiasing`，由调用方创建相应的渲染目标，并把它的采样数传给 `RendererOptions.SampleCount`（[场景模型](scenemodel.md)）。
 
 ## 色彩分级、LUT、自动曝光与 SSR
 

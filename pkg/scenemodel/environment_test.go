@@ -20,10 +20,16 @@ import (
 
 func renderSceneWithCamera(t *testing.T, built *scenemodel.Built, w, h int, cam *scene3d.Camera) *image.RGBA {
 	t.Helper()
-	sr := gpu.NewSoftwareRenderer(w, h, gpu.FormatDepth24Plus)
+	return renderSceneSampled(t, built, w, h, cam, 1)
+}
+
+// renderSceneSampled is renderSceneWithCamera on a software GPU whose swapchain has samples samples per pixel, drawn by a Renderer created with the same RendererOptions.SampleCount.
+func renderSceneSampled(t *testing.T, built *scenemodel.Built, w, h int, cam *scene3d.Camera, samples int) *image.RGBA {
+	t.Helper()
+	sr := gpu.NewSoftwareRendererWithConfig(w, h, gpu.FormatUndefined, gpu.FormatDepth24Plus, samples)
 	t.Cleanup(sr.Close)
 	dev := sr.Device()
-	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{Label: "env-test"})
+	r, err := scenemodel.NewRenderer(nil, dev, built, scenemodel.RendererOptions{Label: "env-test", SampleCount: samples})
 	if err != nil {
 		t.Fatalf("NewRenderer: %v", err)
 	}
@@ -434,5 +440,60 @@ func TestBuildEnvironmentAutoExposureDefaultsEVRange(t *testing.T) {
 	ae := built.Environment.AutoExposure
 	if !built.Environment.HasAutoExposure || ae.MinEV != -4 || ae.MaxEV != 4 || ae.Speed != 3 {
 		t.Fatalf("AutoExposure = %+v (has=%v), want default EV range [-4, 4] and speed 3", ae, built.Environment.HasAutoExposure)
+	}
+}
+
+// TestEnvironmentAntialiasingSelectsSampleCount builds environment.antialiasing into Environment.Antialiasing and renders an msaa4x scene, sky included, with RendererOptions.SampleCount taken from it (#3083).
+func TestEnvironmentAntialiasingSelectsSampleCount(t *testing.T) {
+	for _, tc := range []struct {
+		doc  string
+		want render3d.AAMode
+	}{
+		{"", render3d.AANone},
+		{"none", render3d.AANone},
+		{"fxaa", render3d.AAFXAA},
+		{"msaa2x", render3d.AAMSAA2x},
+		{"msaa4x", render3d.AAMSAA4x},
+	} {
+		doc := &sceneformat.SceneDoc{
+			Version:     sceneformat.CurrentVersion,
+			Environment: &sceneformat.EnvironmentDoc{Antialiasing: tc.doc},
+		}
+		built, err := scenemodel.Build(doc, scene3d.NewScene().Root(), nil)
+		if err != nil {
+			t.Fatalf("Build(antialiasing %q): %v", tc.doc, err)
+		}
+		if got := built.Environment.Antialiasing; got != tc.want {
+			t.Errorf("antialiasing %q: Environment.Antialiasing = %v, want %v", tc.doc, got, tc.want)
+		}
+	}
+
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Environment: &sceneformat.EnvironmentDoc{
+			Sky:          &sceneformat.SkyDoc{Kind: sceneformat.SkyGradient, Zenith: "#1a4fa0", Horizon: "#b8cde0", Ground: "#2b2622"},
+			Antialiasing: "msaa4x",
+		},
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "sun", RotX: -0.9, Light: &sceneformat.LightDoc{Kind: sceneformat.LightDirectional, Intensity: sceneformat.Float32(3)}},
+				{ID: "box", Mesh: sceneformat.MeshBox},
+				{ID: "cam", Y: 1, PosZ: 3, RotX: -0.3, Camera: &sceneformat.Camera3DDoc{Current: true}},
+			},
+		}},
+	}
+	built, err := scenemodel.Build(doc, scene3d.NewScene().Root(), nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	const w, h = 64, 48
+	cam, _ := built.ActiveCamera(float32(w) / h)
+	img := renderSceneSampled(t, built, w, h, cam, built.Environment.Antialiasing.SampleCount())
+	if top := img.RGBAAt(w/2, 1); top.B <= top.R {
+		t.Errorf("top pixel %v should show the blue sky", top)
+	}
+	if mid := img.RGBAAt(w/2, h/2); mid == img.RGBAAt(w/2, 1) {
+		t.Errorf("center pixel %v shows the sky, want the box", mid)
 	}
 }

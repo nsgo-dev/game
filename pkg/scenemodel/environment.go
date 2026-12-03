@@ -102,6 +102,8 @@ type Environment struct {
 	SSR render3d.SSRConfig
 	// HasSSR reports whether screen-space reflections are enabled for this environment.
 	HasSSR bool
+	// Antialiasing is the anti-aliasing mode Doc.Antialiasing asks for, render3d.AANone when it is empty or "none". Renderer does not apply it by itself, because the caller owns the render target: for an MSAA mode, create the target with Antialiasing.SampleCount() (render3d.NewMSAATarget) and pass the same count as RendererOptions.SampleCount; for render3d.AAFXAA, draw into a single-sampled texture and run render3d.FXAAPass over it.
+	Antialiasing render3d.AAMode
 }
 
 // ForQuality returns a copy of e adjusted for preset: when preset disables SSR or auto exposure (such as quality.DefaultPreset(quality.Low)), HasSSR and HasAutoExposure / AutoExposure.Enabled are turned off while color adjustments and tone mapping stay intact.
@@ -575,6 +577,19 @@ var (
 	errNoLUTResolver = errors.New("naming an environment LUT requires a LUTResolver")
 )
 
+// antialiasingMode maps a validated sceneformat.EnvironmentDoc.Antialiasing value to its render3d.AAMode; empty and "none" are render3d.AANone.
+func antialiasingMode(s string) render3d.AAMode {
+	switch s {
+	case "fxaa":
+		return render3d.AAFXAA
+	case "msaa2x":
+		return render3d.AAMSAA2x
+	case "msaa4x":
+		return render3d.AAMSAA4x
+	}
+	return render3d.AANone
+}
+
 // buildEnvironment converts a validated sceneformat.EnvironmentDoc into a runtime Environment, loading any HDR sky panorama through resolver when it implements HDRResolver and any color-grading LUT through resolver when it implements LUTResolver (or ImageResolver for strip images).
 func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (Environment, error) {
 	if doc == nil {
@@ -648,6 +663,7 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 		env.SSR = ssr
 		env.HasSSR = doc.SSR.EffectiveEnabled()
 	}
+	env.Antialiasing = antialiasingMode(doc.Antialiasing)
 
 	if doc.Fog != nil {
 		f := render3d.Fog{

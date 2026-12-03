@@ -511,3 +511,30 @@ layers:
 		t.Fatalf("expected blue fog stronger when in front of glass: front=%v behind=%v", glassInFront, glassBehind)
 	}
 }
+
+// TestRendererRefusesMultisampledFogVolumes checks NewRenderer reports an error instead of drawing nothing when a Built with local fog volumes asks for a multisampled renderer, whose scene depth the fog volume pass cannot sample (#3083).
+func TestRendererRefusesMultisampledFogVolumes(t *testing.T) {
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Layers: []sceneformat.LayerDoc{{
+			Name: "world",
+			Objects: []sceneformat.ObjectDoc{
+				{ID: "mist", ScaleX: sceneformat.Float32(2), ScaleY: sceneformat.Float32(2), ScaleZ: sceneformat.Float32(2), FogVolume: &sceneformat.FogVolumeDoc{}},
+			},
+		}},
+	}
+	built, err := scenemodel.Build(doc, scene3d.NewScene().Root(), nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if len(built.FogVolumes) == 0 {
+		t.Fatal("Build made no fog volume")
+	}
+	sr := gpu.NewSoftwareRendererWithConfig(32, 32, gpu.FormatUndefined, gpu.FormatDepth24Plus, 4)
+	t.Cleanup(sr.Close)
+	r, err := scenemodel.NewRenderer(nil, sr.Device(), built, scenemodel.RendererOptions{SampleCount: 4})
+	if err == nil {
+		_ = r.Close()
+		t.Fatal("NewRenderer with SampleCount 4 and fog volumes succeeded, want an error")
+	}
+}

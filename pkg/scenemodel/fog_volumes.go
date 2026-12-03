@@ -135,6 +135,9 @@ func (r *Renderer) setupFogVolumes(cx *core.Scope, label string, opts RendererOp
 	if len(r.built.FogVolumes) == 0 {
 		return nil
 	}
+	if opts.SampleCount > 1 {
+		return fmt.Errorf("scenemodel: fog volumes need a single-sampled renderer (SampleCount %d), because the fog volume pass samples the scene depth", opts.SampleCount)
+	}
 	colorFormat := opts.ColorFormat
 	if colorFormat == gpu.FormatUndefined {
 		colorFormat = r.dev.SurfaceFormat()

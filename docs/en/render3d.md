@@ -1585,7 +1585,7 @@ Scene lights can carry `shadow.bias`, `normalBias`, `opacity` (in `[0, 1]`), `so
 
 ## Scene post-processing settings
 
-Environment documents can set `glow`, `ssao` and `antialiasing` (`none`, `fxaa`, `msaa2x`, `msaa4x`), and camera documents `dof.focusDistance`, `focusRange` and `maxBlur`. Parsing refuses negative and non-finite values and an unknown antialiasing mode. The scene format records these settings; `scenemodel` does not build a `PostStack3D` from them yet.
+Environment documents can set `glow`, `ssao` and `antialiasing` (`none`, `fxaa`, `msaa2x`, `msaa4x`), and camera documents `dof.focusDistance`, `focusRange` and `maxBlur`. Parsing refuses negative and non-finite values and an unknown antialiasing mode. The scene format records these settings; `scenemodel` does not build a `PostStack3D` from them yet. `scenemodel` resolves `antialiasing` into `Built.Environment.Antialiasing`, and the caller creates the matching target and passes its sample count as `RendererOptions.SampleCount` ([Scene model](scenemodel.md)).
 
 ## Color grading, LUTs, auto exposure and SSR
 

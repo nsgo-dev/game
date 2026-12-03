@@ -716,6 +716,8 @@ type PBRLightmapPipelineOptions struct {
 	LinearOutput bool
 	// Retained keeps the compiled pipeline across a GPU device loss.
 	Retained bool
+	// SampleCount is the MSAA sample count of the pass the pipeline draws in: 0 or 1 for a single-sampled target, 4 for a 4x multisampled one (see [ClampSampleCount]).
+	SampleCount int
 }
 
 // NewPBRLightmapPipeline compiles [PBRLightmapWGSL] (or [PBRLightmapLinearWGSL] when LinearOutput is true or ColorFormat is sRGB) and creates a render pipeline taking [LightmapVertexLayout] vertices at slot 0 with:
@@ -796,8 +798,9 @@ func NewPBRLightmapPipeline(
 			FrontFace: gpu.FrontCCW,
 			CullMode:  cull,
 		},
-		Targets:  []gpu.ColorTargetState{target},
-		Retained: opts.Retained,
+		Targets:     []gpu.ColorTargetState{target},
+		SampleCount: max(opts.SampleCount, 1),
+		Retained:    opts.Retained,
 	}
 	if opts.DepthFormat != gpu.FormatUndefined {
 		desc.DepthStencil = &gpu.DepthStencilState{

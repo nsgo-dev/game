@@ -387,6 +387,8 @@ type RendererOptions struct {
 	ColorFormat gpu.TextureFormat
 	// DepthFormat is the depth attachment's format, which every pass the renderer draws in must have; gpu.FormatUndefined is gpu.FormatDepth24Plus.
 	DepthFormat gpu.TextureFormat
+	// SampleCount is the MSAA sample count of the color and depth attachments every pass the renderer draws in has, such as a render3d.MSAATarget's SampleCount or the sample count given to gpu.NewSoftwareRendererWithConfig. 0 and 1 mean single-sampled; 2 and above go through render3d.ClampSampleCount, which gives 4 on a device with Features.MSAA4x and 1 otherwise, as render3d.NewMSAATarget does. Renderer.SampleCount reports the resolved count. NSGo skips a draw whose pipeline's sample count differs from the pass's, so a pass with another sample count draws nothing. Built.Environment.Antialiasing.SampleCount() is the count the scene's environment asks for. A Built with local fog volumes needs a single-sampled renderer, because the fog volume pass samples the scene depth.
+	SampleCount int
 	// Retained keeps CPU copies of the buffers and textures so NSGo recreates them after a device loss (gpu.BufferDesc.Retained).
 	Retained bool
 	// DisableOcclusion disables CPU software occlusion culling even when Built holds occluders.
@@ -629,6 +631,11 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 	if b == nil {
 		return nil, errors.New("scenemodel: nil Built")
 	}
+	if opts.SampleCount > 1 {
+		opts.SampleCount = render3d.ClampSampleCount(dev, opts.SampleCount)
+	} else {
+		opts.SampleCount = 1
+	}
 	r := &Renderer{built: b, dev: dev, cx: cx, opts: opts, uploader: opts.Uploader}
 	// Keep a cache the game attached (render3d.AttachPipelineCache or its own), so several renderers share one cache instead of each reloading the directory and replacing the last.
 	cache := dev.PipelineCache()
@@ -656,6 +663,14 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, b *Built, opts RendererOptions
 		})
 	}
 	return r, nil
+}
+
+// SampleCount returns the MSAA sample count the renderer's pipelines were created with (1 or 4), RendererOptions.SampleCount after render3d.ClampSampleCount, or 0 for a nil renderer. Every pass given to DrawSky, Draw, DrawOpaque and DrawTransparent, and the desc given to RecordScene, must have attachments with this sample count.
+func (r *Renderer) SampleCount() int {
+	if r == nil {
+		return 0
+	}
+	return r.opts.SampleCount
 }
 
 // PipelineCacheStats reports the hits, misses and compilations of the pipeline cache the renderer compiles through, which every other user of the device shares.
@@ -794,6 +809,7 @@ func (r *Renderer) ensureLightmapPipelines() error {
 			DoubleSided:  doubleSided,
 			LinearOutput: r.opts.LinearOutput,
 			Retained:     retained,
+			SampleCount:  r.opts.SampleCount,
 		})
 		if err != nil {
 			return fmt.Errorf("scenemodel: lightmap pipeline %d: %w", id, err)
@@ -1347,8 +1363,9 @@ func (r *Renderer) setupSkybox(cx *core.Scope, label string, opts RendererOption
 			DepthWrite:   false,
 			DepthCompare: gpu.CompareLessEqual,
 		},
-		Targets:  []gpu.ColorTargetState{{Format: colorFormat, WriteMask: gpu.ColorWriteAll}},
-		Retained: opts.Retained,
+		Targets:     []gpu.ColorTargetState{{Format: colorFormat, WriteMask: gpu.ColorWriteAll}},
+		SampleCount: opts.SampleCount,
+		Retained:    opts.Retained,
 	}); err != nil {
 		return fmt.Errorf("scenemodel: sky pipeline: %w", err)
 	}
@@ -1459,6 +1476,7 @@ func (r *Renderer) createPipelines(s Shading) error {
 			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: cull},
 			DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: !blend, DepthCompare: gpu.CompareLess},
 			Targets:       []gpu.ColorTargetState{target},
+			SampleCount:   opts.SampleCount,
 			Retained:      opts.Retained,
 		})
 		if err != nil {
@@ -2517,7 +2535,7 @@ func (r *Renderer) RecordScene(target render3d.ShadowPassTarget, desc gpu.Render
 			Height:      int(vpH),
 			ColorFormat: colorFmt,
 			DepthFormat: depthFmt,
-			SampleCount: 1,
+			SampleCount: r.opts.SampleCount,
 			LoadColor:   loadC,
 			LoadDepth:   loadC,
 		}
@@ -2669,7 +2687,7 @@ func (r *Renderer) CaptureFrame(desc gpu.RenderPassDesc, width, height int, opts
 			Height:      height,
 			ColorFormat: colorFmt,
 			DepthFormat: depthFmt,
-			SampleCount: 1,
+			SampleCount: r.opts.SampleCount,
 			LoadColor:   loadC,
 			LoadDepth:   loadC,
 		}, readTex, false)

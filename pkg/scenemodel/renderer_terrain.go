@@ -414,6 +414,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
 		DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: true, DepthCompare: gpu.CompareLess},
 		Targets:       []gpu.ColorTargetState{{Format: colorFormat, WriteMask: gpu.ColorWriteAll}},
+		SampleCount:   opts.SampleCount,
 		Retained:      opts.Retained,
 	})
 	if err != nil {
@@ -469,6 +470,7 @@ func (r *Renderer) createTerrainPipelines(s Shading) error {
 			Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: cull},
 			DepthStencil:  &gpu.DepthStencilState{Format: depthFormat, DepthWrite: !blend, DepthCompare: gpu.CompareLess},
 			Targets:       []gpu.ColorTargetState{target},
+			SampleCount:   opts.SampleCount,
 			Retained:      opts.Retained,
 		})
 		if err != nil {
