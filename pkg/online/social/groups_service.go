@@ -139,7 +139,7 @@ func (s *Service) CreateGroup(ctx context.Context, owner string, spec GroupSpec)
 	if err != nil {
 		return Group{}, err
 	}
-	s.chat.Join(groupChannel(created.ID), owner)
+	s.syncGroupChat(ctx, created.ID, owner, Owner)
 	return created, nil
 }
 
@@ -181,6 +181,8 @@ func (s *Service) DeleteGroup(ctx context.Context, actor, id string) error {
 		return err
 	}
 	if s.chat != nil {
+		s.chatMu.Lock()
+		defer s.chatMu.Unlock()
 		ch := groupChannel(id)
 		for _, m := range s.chat.Members(ch) {
 			s.chat.Leave(ch, m)
@@ -254,15 +256,31 @@ func (s *Service) changeMember(ctx context.Context, id string, op MemberOp, acto
 	if err != nil {
 		return "", err
 	}
-	if role.Belongs() {
-		s.chat.Join(groupChannel(id), target)
-	} else {
-		s.chat.Leave(groupChannel(id), target)
-	}
+	s.syncGroupChat(ctx, id, target, role)
 	if role != before {
 		s.notifyGroup(ctx, id, op, actor, target, role, now)
 	}
 	return role, nil
+}
+
+// syncGroupChat sets account's place in group id's chat channel from its role in the store, read after the call that changed it committed. Syncs run one at a time, so the last one reads the last committed role, and concurrent calls, such as a join and a kick of the same account, cannot leave a removed account in the channel by applying their changes in the opposite order. A failed read falls back to role, the role the call itself left.
+func (s *Service) syncGroupChat(ctx context.Context, id, account string, role Role) {
+	if s.chat == nil {
+		return
+	}
+	s.chatMu.Lock()
+	defer s.chatMu.Unlock()
+	if m, ok, err := s.groups.Member(context.WithoutCancel(ctx), id, account); err == nil {
+		role = ""
+		if ok {
+			role = m.Role
+		}
+	}
+	if role.Belongs() {
+		s.chat.Join(groupChannel(id), account)
+	} else {
+		s.chat.Leave(groupChannel(id), account)
+	}
 }
 
 func (s *Service) notifyGroup(ctx context.Context, id string, op MemberOp, actor, target string, role Role, now time.Time) {

@@ -220,6 +220,51 @@ func TestServiceGroupLimitsNotificationsAndChat(t *testing.T) {
 	}
 }
 
+// interleavedGroups runs after once, the first time a join commits, before the Service syncs the join to the chat channel.
+type interleavedGroups struct {
+	*social.MemoryGroupStore
+	after func()
+}
+
+func (g *interleavedGroups) ChangeMember(ctx context.Context, ch social.MemberChange, maxGroupsPerAccount int, now time.Time) (social.Role, social.Role, error) {
+	before, after, err := g.MemoryGroupStore.ChangeMember(ctx, ch, maxGroupsPerAccount, now)
+	if hook := g.after; ch.Op == social.OpJoin && hook != nil {
+		g.after = nil
+		hook()
+	}
+	return before, after, err
+}
+
+// TestServiceGroupChatFollowsLastCommit checks that a kick committed after a join, but synced to the chat before it, leaves the kicked account out of the group channel.
+func TestServiceGroupChatFollowsLastCommit(t *testing.T) {
+	ctx := context.Background()
+	groups := &interleavedGroups{MemoryGroupStore: social.NewMemoryGroupStore()}
+	chat := social.NewChat()
+	svc := newGroupService(t, social.DefaultConfig(), social.Options{Groups: groups, Chat: chat})
+	g, err := svc.CreateGroup(ctx, "own", social.GroupSpec{Name: "Open Club", Open: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups.after = func() {
+		if _, err := svc.Kick(ctx, g.ID, "own", "cid"); err != nil {
+			t.Error(err)
+		}
+	}
+	if r, err := svc.Join(ctx, g.ID, "cid"); err != nil || r != social.Member {
+		t.Fatalf("join = (%q, %v)", r, err)
+	}
+	if _, ok, _ := svc.Member(ctx, g.ID, "cid"); ok {
+		t.Fatal("kick did not remove cid")
+	}
+	ch := social.ChannelID(social.GroupChannel, g.ID, "")
+	if got := chat.Members(ch); !slices.Equal(got, []string{"own"}) {
+		t.Fatalf("channel members = %v, want [own]", got)
+	}
+	if _, err := chat.Send(ch, "cid", json.RawMessage(`"hi"`)); err == nil {
+		t.Fatal("a kicked account can still send to the group channel")
+	}
+}
+
 // TestServiceUsesStoreAsGroupStore checks that a Store that is also a GroupStore holds the groups.
 func TestServiceUsesStoreAsGroupStore(t *testing.T) {
 	type both struct {

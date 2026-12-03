@@ -118,6 +118,8 @@ type Service struct {
 	groups        GroupStore
 	nameFilter    func(string) error
 	chat          *Chat
+	// chatMu serializes syncGroupChat, so the group channels follow the store's last committed roles.
+	chatMu sync.Mutex
 }
 
 // New constructs a Service from cfg and opts, validating cfg and the token verifier audience.
