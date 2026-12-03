@@ -36,6 +36,16 @@ func TestConfigParseValidateAndRoundTrip(t *testing.T) {
 	if minimal.EffectiveMaxFriends() != social.DefaultMaxFriends || minimal.EffectiveMaxPendingInvites() != social.DefaultMaxPendingInvites || minimal.TokenAudience() != social.DefaultAudience {
 		t.Fatalf("unexpected defaults: %+v", minimal)
 	}
+	if lo, hi := minimal.GroupNameLengths(); minimal.EffectiveMaxGroupsPerAccount() != social.DefaultMaxGroupsPerAccount || minimal.EffectiveDefaultMaxMembers() != social.DefaultGroupMaxMembers || lo != social.DefaultGroupNameMinLength || hi != social.DefaultGroupNameMaxLength {
+		t.Fatalf("unexpected group defaults: %+v", minimal)
+	}
+	groups, err := social.ParseConfig([]byte("version: 1\nmaxGroupsPerAccount: 3\ndefaultMaxMembers: 20\ngroupNameMinLength: 2\ngroupNameMaxLength: 12\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lo, hi := groups.GroupNameLengths(); groups.EffectiveMaxGroupsPerAccount() != 3 || groups.EffectiveDefaultMaxMembers() != 20 || lo != 2 || hi != 12 {
+		t.Fatalf("unexpected group limits: %+v", groups)
+	}
 }
 
 func TestConfigRejectsInvalid(t *testing.T) {
@@ -57,6 +67,12 @@ func TestConfigRejectsInvalid(t *testing.T) {
 		{"rate limit sub-second window", "version: 1\ninviteRateLimit:\n  limit: 10\n  window: 500ms\n"},
 		{"rate limit huge window", "version: 1\ninviteRateLimit:\n  limit: 10\n  window: 48h\n"},
 		{"rate limit bad duration type", "version: 1\ninviteRateLimit:\n  limit: 10\n  window: 60\n"},
+		{"negative maxGroupsPerAccount", "version: 1\nmaxGroupsPerAccount: -1\n"},
+		{"negative defaultMaxMembers", "version: 1\ndefaultMaxMembers: -1\n"},
+		{"negative groupNameMinLength", "version: 1\ngroupNameMinLength: -1\n"},
+		{"groupNameMaxLength above the ceiling", "version: 1\ngroupNameMaxLength: 65\n"},
+		{"groupNameMinLength above groupNameMaxLength", "version: 1\ngroupNameMinLength: 10\ngroupNameMaxLength: 5\n"},
+		{"groupNameMinLength above the default maximum", "version: 1\ngroupNameMinLength: 40\n"},
 		{"invalid origin", "version: 1\nallowedOrigins:\n  - https://play.example.com/path\n"},
 	}
 	for _, tc := range cases {

@@ -1,6 +1,6 @@
 # 社交
 
-`online/social` 提供游戏服务端的社交层：好友与屏蔽关系图（内存版 `Graph`、SQLite 与 Postgres 持久化 `Store` 以及带配置与 HTTP 接口的 `Service`）、带角色的群组（`Groups`）、一起排队的队伍（`Parties`）以及带审核的聊天频道（`Chat`）。`online/realtime` 提供经过鉴权的实时 WebSocket、在线状态广播和持久通知收件箱，`online/realtime/client` 则供原生端与 Web 端的 NSGo 游戏连接该服务。
+`online/social` 提供游戏服务端的社交层：好友与屏蔽关系图（内存版 `Graph`、SQLite 与 Postgres 持久化 `Store` 以及带配置与 HTTP 接口的 `Service`）、持久化、带角色的群组与公会（`Service.CreateGroup` 等）、一起排队的队伍（`Parties`）以及带审核的聊天频道（`Chat`）。`online/realtime` 提供经过鉴权的实时 WebSocket、在线状态广播和持久通知收件箱，`online/realtime/client` 则供原生端与 Web 端的 NSGo 游戏连接该服务。
 
 ## 队伍
 
@@ -54,6 +54,10 @@ maxPendingInvites: 50
 inviteRateLimit:
   limit: 20
   window: 1h
+maxGroupsPerAccount: 10
+defaultMaxMembers: 50
+groupNameMinLength: 3
+groupNameMaxLength: 32
 allowedOrigins:
   - https://play.example.com
 ```
@@ -61,8 +65,8 @@ allowedOrigins:
 - **邀请限流**：`inviteRateLimit` 按滚动时间窗口限制单个账号发送新好友邀请的频率（超限时返回 `ErrRateLimited` / HTTP 429）。接受收到的邀请、重复添加已有好友或已邀请对象，以及命中屏蔽均不消耗配额。
 - **好友码**：`FriendCode` 确定性地生成并持久化唯一的 8 位好友码（`XXXX-XXXX`，发生碰撞时自动重试）。`AccountByFriendCode` 与 `AddFriendByCode` 会规范化大小写和空格，并严格走相同的邀请、接受、屏蔽、上限与限流规则。配置 `disableFriendCodes: true` 可关闭好友码功能。
 - **平台好友导入**：`ImportFriends(ctx, account, provider, subjects)` 通过 `Options.Identities`（即 `accounts.Store.AccountByIdentity`）把 Steam 或 Game Center 等平台好友 ID 映射到账号，并逐个调用 `AddFriend`，遵守屏蔽、上限与限流规则。
-- **通知回调**：`Options.Notifier` 接收 `EventInviteReceived` 和 `EventInviteAccepted` 事件（`Event{Kind, To, From, At}`），可直接转发给 `pkg/online/realtime.Service.Notify`。
-- **HTTP 路由**：`Service.Handler()` 在 `/v1/friends` 下提供基于 `Config.TokenAudience()`（默认 `"social"`）Bearer 令牌认证的接口；可通过 `backend.Backend.MountSocial(svc.Handler())` 直接挂载到可嵌入的 `pkg/online/backend.Backend`：
+- **通知回调**：`Options.Notifier` 接收 `EventInviteReceived`、`EventInviteAccepted` 以及[群组](#群组)一节列出的群组事件（`Event{Kind, To, From, Group, Role, At}`），可直接转发给 `pkg/online/realtime.Service.Notify`。
+- **HTTP 路由**：`Service.Handler()` 在 `/v1/friends` 以及 `/v1/groups` 下的[群组路由](#群组路由)提供基于 `Config.TokenAudience()`（默认 `"social"`）Bearer 令牌认证的接口；可通过 `backend.Backend.MountSocial(svc.Handler())` 把两者直接挂载到可嵌入的 `pkg/online/backend.Backend`：
 
 | 请求 | 响应 |
 | --- | --- |
@@ -84,7 +88,46 @@ allowedOrigins:
 
 ## 群组
 
-`social.Groups` 管理带有所有者、管理员、成员、申请中和已封禁角色的群组。开放群组直接接纳加入的账号为成员，封闭群组把它记为申请中，再次加入不会改变账号已有的角色。`MaxMembers` 限制所有者、管理员和成员的人数，不计申请。只有所有者或管理员可以 `Promote`，且只能把成员提升为管理员；所有者不能离开自己的群组，已封禁的账号不能通过离开来解除封禁，`Search` 按不区分大小写的名称前缀查找群组。
+群组是跨会话存在的公会、战队或团队：`Group{ID, Name, Description, AvatarURL, Lang, Open, MaxMembers, Members, Metadata, Created}`。名称在去除首尾空白、NFKC 规范化并做大小写折叠（`GroupNameKey`）后唯一，因此 `Raiders` 和 `RAIDERS` 不能同时存在；`Lang` 以规范的 BCP 47 标签保存；`Metadata` 是只有服务端代码能写入的 JSON。
+
+每个账号在一个群组中只有一个角色：属于群组的 `Owner`、`Admin`、`Member`，待处理申请 `Requested`，或 `Banned`。规则集中在 `social.DecideMember`，每个存储在每次调用中用一个事务执行它，该事务与同一群组的所有变更以及目标账号的每次加入或创建互相串行：
+
+| 调用 | 谁可以 | 规则 |
+| --- | --- | --- |
+| `Join` | 账号本人 | 开放群组直接成为成员，封闭群组记为申请；已在群组中的账号保持原角色，已封禁的账号返回 `ErrGroupBanned` |
+| `Leave` | 账号本人 | 离开或撤回申请；已封禁的账号仍保持封禁，最后一个所有者返回 `ErrLastOwner` |
+| `Accept` | 所有者、管理员 | 把申请变为成员 |
+| `Kick`、`Ban` | 所有者可处理管理员、成员和申请；管理员可处理成员和申请 | `Kick` 移除账号（或拒绝申请）；`Ban` 封禁账号，也可封禁群组外的账号；只有服务端代码能踢出或封禁所有者，且不能是最后一个 |
+| `Unban` | 所有者、管理员 | 解除封禁 |
+| `Promote` | 所有者和管理员可把成员提升为管理员；只有所有者能把管理员提升为所有者 | |
+| `Demote` | 只有所有者能降级所有者（不能是最后一个）；所有者或管理员本人可降级管理员 | |
+| `UpdateGroup`、`DeleteGroup` | 所有者和管理员可修改；只有所有者能删除 | 删除会移除所有成员、申请和封禁 |
+
+`MaxMembers` 统计所有者、管理员和成员，从不计入申请，因此封闭群组的申请可以超过上限，此时 `Accept` 返回 `ErrGroupFull`。`maxGroupsPerAccount` 限制一个账号所属或已申请的群组数量，防止滥发申请。未指定 `MaxMembers` 创建的群组使用 `defaultMaxMembers`，它也是玩家能设置的最大上限；群组名称长度为 `groupNameMinLength` 到 `groupNameMaxLength` 个字符（最多 64），不能含控制字符，并且可以被 `Options.GroupNameFilter` 拒绝——它与 `accounts.PublicDirectory.NameFilter` 类型相同，一个敏感词过滤器即可同时用于用户名和群组名。
+
+服务端代码通过传入 `social.AsServer(ctx)` 跳过角色检查：可以把账号直接加入封闭群组、在仍有其他所有者时踢出某个所有者、把 `MaxMembers` 设得高于 `defaultMaxMembers`，以及写入 `Metadata`。不变量对它同样有效：最后一个所有者、封禁、`MaxMembers` 和 `maxGroupsPerAccount`。
+
+`Members(ctx, id, role, cursor, limit)` 按字节序分页列出群组中的账号，`role` 为空时列出所有者、管理员和成员；`GroupsOf(account)` 列出账号所属和已申请的群组及其角色；`ListGroups(ctx, filter, cursor, limit)` 按大小写折叠后的名称前缀、语言、开放或封闭以及成员人数搜索，按 `GroupNameKey` 排序。
+
+`Options.Notifier` 接收 `EventGroupJoinRequested`（发给每个所有者和管理员）、`EventGroupJoinAccepted`、`EventGroupKicked`、`EventGroupBanned` 和 `EventGroupRoleChanged`，并带有 `Event.Group` 和接收者的新角色 `Event.Role`。设置 `Options.Chat` 后，随着通过服务发生的成员变更，群组频道（`ChannelID(GroupChannel, id, "")`）的成员始终恰好是其所有者、管理员和成员；`Chat` 把频道成员保存在内存中，因此重启后游戏需根据 `Members` 重新加入他们。
+
+群组与好友使用同一套存储：`sqlstore`（架构版本 2，打开版本 1 的数据库时会添加 `social_groups` 和 `social_group_members`）、`sqlitestore` 和 `pgstore` 实现 `GroupStore`，`NewMemoryGroupStore` 把群组保存在内存中，`storetest.RunGroups` 校验存储是否满足这些规则、并发离开时的最后所有者规则、上限、封禁和搜索分页。`social.New` 使用 `Options.Groups`，或在 `Options.Store` 同时实现 `GroupStore` 时使用它。
+
+### 群组路由
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET /v1/groups?prefix=&lang=&open=&minMembers=&maxMembers=&cursor=&limit=` | `{"groups": [...], "next": "..."}` |
+| `POST /v1/groups` `{"name", "description", "avatarUrl", "lang", "open", "maxMembers"}` | `201` 和该群组 |
+| `GET /v1/groups/mine` | `{"groups": [{"group", "role"}]}` |
+| `GET /v1/groups/{id}` | 该群组 |
+| `PATCH /v1/groups/{id}`，带要修改的字段 | 该群组 |
+| `DELETE /v1/groups/{id}` | `{"deleted": true}` |
+| `POST /v1/groups/{id}/join`、`POST /v1/groups/{id}/leave` | `{"role": "member"\|"requested"\|""}` |
+| `GET /v1/groups/{id}/members?role=&cursor=&limit=` | `{"members": [...], "next": "..."}`；`requested` 和 `banned` 仅限所有者和管理员 |
+| `POST /v1/groups/{id}/members/{account}/{accept\|kick\|ban\|unban\|promote\|demote}` | `{"role": ...}`，即该账号变更后的角色 |
+
+请求以令牌对应的账号身份执行，从不以服务端代码身份执行，带 `metadata` 的请求体会被拒绝。错误映射为 `403 forbidden`、`403 banned`、`404 group_not_found`、`409 group_full`、`409 last_owner`、`409 not_member`、`409 name_taken`、`409 limit_reached` 和 `400 invalid_group`。
 
 ## 聊天
 

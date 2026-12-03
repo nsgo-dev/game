@@ -46,25 +46,31 @@ func ExampleGraph() {
 	// true
 }
 
-// Groups keeps open groups capped at MaxMembers and puts accounts joining a closed group on Requested.
-func ExampleGroups() {
-	groups := social.NewGroups()
-	raiders, _ := groups.Create("ana", "Raiders", 2, true)
-	rangers, _ := groups.Create("ana", "Rangers", 0, false)
-	fmt.Println(groups.Join(raiders.ID, "ben"))
-	fmt.Println(groups.Join(raiders.ID, "cid"))
-	fmt.Println(groups.Join(rangers.ID, "cid"))
-	fmt.Println(groups.Promote(raiders.ID, "ana", "ben"))
-	for _, g := range groups.Search("ra") {
-		fmt.Println(g.ID, g.Name, len(g.Members), g.Members["ben"] == social.Admin, g.Members["cid"] == social.Requested)
-	}
+// A closed group turns joins into requests that an owner or admin accepts, MaxMembers counts members only, and the last owner cannot leave.
+func ExampleService_CreateGroup() {
+	ctx := context.Background()
+	svc, _ := social.New(social.DefaultConfig(), social.Options{})
+	g, _ := svc.CreateGroup(ctx, "ana", social.GroupSpec{Name: "Raiders", MaxMembers: 2})
+	fmt.Println(svc.Join(ctx, g.ID, "ben"))
+	fmt.Println(svc.Join(ctx, g.ID, "cid"))
+	fmt.Println(svc.Accept(ctx, g.ID, "ana", "ben"))
+	_, err := svc.Accept(ctx, g.ID, "ana", "cid")
+	fmt.Println(err)
+	fmt.Println(svc.Promote(ctx, g.ID, "ana", "ben"))
+	_, err = svc.Kick(ctx, g.ID, "ben", "ana")
+	fmt.Println(err)
+	fmt.Println(svc.Leave(ctx, g.ID, "ana"))
+	page, _ := svc.ListGroups(ctx, social.GroupFilter{NamePrefix: "RAI"}, "", 0)
+	fmt.Println(page.Groups[0].Name, page.Groups[0].Members)
 	// Output:
-	// <nil>
+	// requested <nil>
+	// requested <nil>
+	// member <nil>
 	// social: group full
-	// <nil>
-	// <nil>
-	// 1 Raiders 2 true false
-	// 2 Rangers 2 false true
+	// admin <nil>
+	// social: permission denied
+	// social: last owner
+	// Raiders 2
 }
 
 // Parties passes the lead to the earliest remaining member and disbands a party when its last member leaves.

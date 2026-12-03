@@ -8,7 +8,7 @@ Online services had no persistent group model with centralized role, ban, owner,
 
 ## Decision
 
-`social.Groups` provides an in-memory group store with owner/admin/member/requested/banned roles, open and approval-only joins, member caps, last-owner protection, and deterministic case-insensitive prefix search.
+`social.DecideMember` holds the group role rules (owner/admin/member/requested/banned roles, open and approval-only joins, member caps, last-owner protection) for every group store, and searches order by a case-folded name key so results are deterministic; [persistent groups](../architecture/2026-12-03-social-groups-store-and-roles-1685.md) records the stores and HTTP API built on it.
 
 ## Alternatives considered
 
@@ -18,4 +18,4 @@ Online services had no persistent group model with centralized role, ban, owner,
 
 ## Consequences
 
-The role model is available to server code before SQL and HTTP adapters land. Group state is process-local and should be replaced by a transactional store for multi-process deployments.
+Memory, SQLite and Postgres stores apply the same rules, and server code and HTTP handlers reach them through the same Service calls.

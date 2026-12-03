@@ -1,6 +1,6 @@
 # Social
 
-`online/social` provides the server-side social layer for a game: the friend and block graph (`Graph`, persistent `Store` backends in SQLite and Postgres, and the configured HTTP `Service`), groups with roles (`Groups`), parties that queue together (`Parties`), and moderated chat channels (`Chat`). `online/realtime` serves the authenticated realtime WebSocket, online status fan-out, and persistent notification inbox, and `online/realtime/client` connects NSGo games to it on native targets and the web.
+`online/social` provides the server-side social layer for a game: the friend and block graph (`Graph`, persistent `Store` backends in SQLite and Postgres, and the configured HTTP `Service`), persistent groups and clans with roles (`Service.CreateGroup` and friends), parties that queue together (`Parties`), and moderated chat channels (`Chat`). `online/realtime` serves the authenticated realtime WebSocket, online status fan-out, and persistent notification inbox, and `online/realtime/client` connects NSGo games to it on native targets and the web.
 
 ## Parties
 
@@ -54,6 +54,10 @@ maxPendingInvites: 50
 inviteRateLimit:
   limit: 20
   window: 1h
+maxGroupsPerAccount: 10
+defaultMaxMembers: 50
+groupNameMinLength: 3
+groupNameMaxLength: 32
 allowedOrigins:
   - https://play.example.com
 ```
@@ -61,8 +65,8 @@ allowedOrigins:
 - **Invite rate limiting**: `inviteRateLimit` caps new outgoing invitations per account over a rolling window (`ErrRateLimited` / HTTP 429). Accepting an incoming invite, re-adding an existing friend/invitee, or hitting a block does not consume quota.
 - **Friend codes**: `FriendCode` deterministically derives and stores a unique 8-character code (`XXXX-XXXX`, retrying on collision). `AccountByFriendCode` and `AddFriendByCode` normalize casing/spacing and enforce the exact same invite, accept, block, limit, and rate-limit rules. Set `disableFriendCodes: true` in config to disable friend codes.
 - **Identity import**: `ImportFriends(ctx, account, provider, subjects)` resolves platform friend IDs (such as Steam or Game Center subjects) through `Options.Identities` (`accounts.Store.AccountByIdentity`) and passes each matched account through `AddFriend`, respecting blocks, limits, and rate limits.
-- **Notifications**: `Options.Notifier` receives `Event{Kind, To, From, At}` for `EventInviteReceived` and `EventInviteAccepted`, which can be forwarded directly to `pkg/online/realtime.Service.Notify`.
-- **HTTP routes**: `Service.Handler()` serves `/v1/friends` authenticated with a Bearer account token for `Config.TokenAudience()` (default `"social"`), and `backend.Backend.MountSocial(svc.Handler())` mounts it directly on an embeddable `pkg/online/backend.Backend`:
+- **Notifications**: `Options.Notifier` receives `Event{Kind, To, From, Group, Role, At}` for `EventInviteReceived` and `EventInviteAccepted`, and for the group events listed under [Groups](#groups), which can be forwarded directly to `pkg/online/realtime.Service.Notify`.
+- **HTTP routes**: `Service.Handler()` serves `/v1/friends` and the [group routes](#group-routes) under `/v1/groups`, authenticated with a Bearer account token for `Config.TokenAudience()` (default `"social"`), and `backend.Backend.MountSocial(svc.Handler())` mounts both directly on an embeddable `pkg/online/backend.Backend`:
 
 | Request | Response |
 | --- | --- |
@@ -84,7 +88,46 @@ For lightweight tests or embedded callers that do not need SQL persistence or HT
 
 ## Groups
 
-`social.Groups` holds groups with owner, admin, member, requested and banned roles. An open group admits an account that joins as a member, a closed one records it as requested, and joining again keeps an account's role. `MaxMembers` caps the owners, admins and members, not the requests. Only an owner or admin may `Promote`, and only a member to admin; the owner cannot leave its own group, a banned account cannot leave to lift its ban, and `Search` finds groups by a case-insensitive name prefix.
+A group is a clan, guild or team that outlives a session: `Group{ID, Name, Description, AvatarURL, Lang, Open, MaxMembers, Members, Metadata, Created}`. Names are unique once trimmed, NFKC-normalized and case-folded (`GroupNameKey`), so `Raiders` and `RAIDERS` cannot both exist; `Lang` is stored as a canonical BCP 47 tag; `Metadata` is JSON that only server code writes.
+
+Each account holds one role in a group: `Owner`, `Admin` or `Member`, which belong to it, `Requested`, a pending request, or `Banned`. `social.DecideMember` holds the rules, and every store applies them in one transaction per call that serializes all changes to the group and every join or create by the target account:
+
+| Call | Who | Rule |
+| --- | --- | --- |
+| `Join` | the account | A member of an open group, a request in a closed one; an account already in the group keeps its role, a banned one gets `ErrGroupBanned` |
+| `Leave` | the account | Leaves or withdraws its request; a banned account stays banned, and the last owner gets `ErrLastOwner` |
+| `Accept` | owners, admins | Turns a request into a member |
+| `Kick`, `Ban` | owners over admins, members and requests; admins over members and requests | `Kick` removes (or declines a request); `Ban` bans, also accounts outside the group; owners are kicked or banned only by server code, never the last one |
+| `Unban` | owners, admins | Lifts a ban |
+| `Promote` | owners and admins make members admins; only owners make admins owners | |
+| `Demote` | only owners demote owners (never the last one); owners, or the admin itself, demote admins | |
+| `UpdateGroup`, `DeleteGroup` | owners and admins update; only owners delete | Deleting removes every member, request and ban |
+
+`MaxMembers` counts owners, admins and members, never requests, so a closed group may hold requests past its limit and `Accept` refuses with `ErrGroupFull`. `maxGroupsPerAccount` caps the groups an account belongs to or has requested, so requests cannot be spammed. A group created without `MaxMembers` gets `defaultMaxMembers`, which is also the highest limit a player may set; group names are `groupNameMinLength` to `groupNameMaxLength` characters (at most 64) with no control characters, and `Options.GroupNameFilter`, which has the type of `accounts.PublicDirectory.NameFilter` so one word filter can serve usernames and group names, may refuse them.
+
+Server code bypasses the role checks by passing `social.AsServer(ctx)`: it can add an account to a closed group directly, kick an owner while another remains, raise `MaxMembers` above `defaultMaxMembers` and write `Metadata`. The invariants still hold for it: the last owner, bans, `MaxMembers` and `maxGroupsPerAccount`.
+
+`Members(ctx, id, role, cursor, limit)` pages through a group's accounts in byte order, its owners, admins and members when `role` is empty; `GroupsOf(account)` lists an account's groups and requests with its role in each; `ListGroups(ctx, filter, cursor, limit)` searches by case-folded name prefix, language, open or closed, and member count, ordered by `GroupNameKey`.
+
+`Options.Notifier` receives `EventGroupJoinRequested` (sent to every owner and admin), `EventGroupJoinAccepted`, `EventGroupKicked`, `EventGroupBanned` and `EventGroupRoleChanged` with `Event.Group` and the recipient's new `Event.Role`. With `Options.Chat` set, the group's channel (`ChannelID(GroupChannel, id, "")`) holds exactly its owners, admins and members as membership changes through the service; `Chat` keeps channel members in memory, so after a restart a game rejoins them from `Members`.
+
+Groups live in the same stores as friends: `sqlstore` (schema version 2, which adds `social_groups` and `social_group_members` to a version 1 database on open), `sqlitestore` and `pgstore` implement `GroupStore`, `NewMemoryGroupStore` keeps groups in memory, and `storetest.RunGroups` checks a store against the rules, the last-owner rule under concurrent leaves, limits, bans and search paging. `social.New` uses `Options.Groups`, or `Options.Store` when it is also a `GroupStore`.
+
+### Group routes
+
+| Request | Response |
+| --- | --- |
+| `GET /v1/groups?prefix=&lang=&open=&minMembers=&maxMembers=&cursor=&limit=` | `{"groups": [...], "next": "..."}` |
+| `POST /v1/groups` `{"name", "description", "avatarUrl", "lang", "open", "maxMembers"}` | `201` and the group |
+| `GET /v1/groups/mine` | `{"groups": [{"group", "role"}]}` |
+| `GET /v1/groups/{id}` | the group |
+| `PATCH /v1/groups/{id}` with the fields to change | the group |
+| `DELETE /v1/groups/{id}` | `{"deleted": true}` |
+| `POST /v1/groups/{id}/join`, `POST /v1/groups/{id}/leave` | `{"role": "member"\|"requested"\|""}` |
+| `GET /v1/groups/{id}/members?role=&cursor=&limit=` | `{"members": [...], "next": "..."}`; `requested` and `banned` for owners and admins only |
+| `POST /v1/groups/{id}/members/{account}/{accept\|kick\|ban\|unban\|promote\|demote}` | `{"role": ...}`, the account's role afterwards |
+
+Requests act as the token's account and never as server code, and a request body with `metadata` is refused. Errors map to `403 forbidden`, `403 banned`, `404 group_not_found`, `409 group_full`, `409 last_owner`, `409 not_member`, `409 name_taken`, `409 limit_reached` and `400 invalid_group`.
 
 ## Chat
 

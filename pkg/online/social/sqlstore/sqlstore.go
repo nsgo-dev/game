@@ -3,13 +3,15 @@
 // Package sqlstore persists social friend/invite/block edges and friend codes in a SQL database
 // over database/sql, shared by the SQLite (package sqlitestore) and Postgres (package pgstore) stores.
 //
-// The schema is three tables, created by New when missing and versioned in social_schema:
+// The schema is five tables, created by New when missing and versioned in social_schema:
 //   - social_schema: version
 //   - social_edges: (account, other) primary key, state, updated_at (Unix ms UTC), indexed on (account, state, other)
 //   - social_friend_codes: account primary key, code (unique), created_at (Unix ms UTC)
+//   - social_groups (version 2): id primary key, name, name_key (unique, social.GroupNameKey), description, avatar_url, lang, is_open (0 or 1), max_members, member_count, metadata (JSON text), created_at (Unix ms UTC)
+//   - social_group_members (version 2): (group_id, account) primary key, role, updated_at (Unix ms UTC), indexed on (account, group_id) and (group_id, role, account)
 //
 // Each relationship pair is stored as two directed rows (account->other and other->account) and
-// updated atomically inside one database transaction.
+// updated atomically inside one database transaction. Each group call runs in one transaction too, and New upgrades a version 1 database by adding the group tables.
 package sqlstore
 
 import (
@@ -29,7 +31,7 @@ import (
 )
 
 // SchemaVersion is the schema version New creates and accepts. Databases with a newer schema version are refused.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // Dialect describes what differs between SQL databases supported by Store.
 type Dialect struct {
@@ -55,8 +57,12 @@ type Store struct {
 	d  Dialect
 }
 
-var _ social.Store = (*Store)(nil)
+var (
+	_ social.Store      = (*Store)(nil)
+	_ social.GroupStore = (*Store)(nil)
+)
 
+// schema holds version 1's statements, after the social_schema table.
 var schema = []string{
 	`CREATE TABLE IF NOT EXISTS social_schema (version INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS social_edges (
@@ -72,6 +78,32 @@ var schema = []string{
 		code TEXT NOT NULL UNIQUE,
 		created_at BIGINT NOT NULL
 	)`,
+}
+
+// groupSchema holds the statements version 2 adds.
+var groupSchema = []string{
+	`CREATE TABLE IF NOT EXISTS social_groups (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		name_key TEXT NOT NULL UNIQUE,
+		description TEXT NOT NULL,
+		avatar_url TEXT NOT NULL,
+		lang TEXT NOT NULL,
+		is_open INTEGER NOT NULL,
+		max_members INTEGER NOT NULL,
+		member_count INTEGER NOT NULL,
+		metadata TEXT NOT NULL,
+		created_at BIGINT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS social_group_members (
+		group_id TEXT NOT NULL REFERENCES social_groups (id) ON DELETE CASCADE,
+		account TEXT NOT NULL,
+		role TEXT NOT NULL,
+		updated_at BIGINT NOT NULL,
+		PRIMARY KEY (group_id, account)
+	)`,
+	`CREATE INDEX IF NOT EXISTS social_group_members_account ON social_group_members (account, group_id)`,
+	`CREATE INDEX IF NOT EXISTS social_group_members_role ON social_group_members (group_id, role, account)`,
 }
 
 // New migrates db to SchemaVersion under dialect d and returns a Store over it.
@@ -111,7 +143,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	err = tx.QueryRowContext(ctx, `SELECT version FROM social_schema LIMIT 1`).Scan(&version)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		for _, stmt := range schema[1:] {
+		for _, stmt := range slices.Concat(schema[1:], groupSchema) {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return s.wrap("migrate", err)
 			}
@@ -125,6 +157,15 @@ func (s *Store) migrate(ctx context.Context) error {
 		return fmt.Errorf("social sqlstore (%s): schema version %d is newer than supported version %d", s.d.Name, version, SchemaVersion)
 	case version < 1:
 		return fmt.Errorf("social sqlstore (%s): invalid schema version %d", s.d.Name, version)
+	case version == 1:
+		for _, stmt := range groupSchema {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return s.wrap("migrate", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`UPDATE social_schema SET version = ?`), SchemaVersion); err != nil {
+			return s.wrap("migrate", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return s.wrap("migrate", err)
@@ -517,12 +558,17 @@ func (s *Store) upsertEdgeTx(ctx context.Context, tx *sql.Tx, account, other str
 }
 
 func (s *Store) lockAccounts(ctx context.Context, tx *sql.Tx, accounts ...string) error {
-	if s.d.LockKey == "" || len(accounts) == 0 {
-		return nil
-	}
 	keys := make([]int64, len(accounts))
 	for i, a := range accounts {
 		keys[i] = accountLockKey(a)
+	}
+	return s.lockKeys(ctx, tx, keys)
+}
+
+// lockKeys takes the dialect's lock on each key in ascending order, so transactions locking overlapping keys never deadlock.
+func (s *Store) lockKeys(ctx context.Context, tx *sql.Tx, keys []int64) error {
+	if s.d.LockKey == "" || len(keys) == 0 {
+		return nil
 	}
 	slices.Sort(keys)
 	keys = slices.Compact(keys)

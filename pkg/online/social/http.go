@@ -16,7 +16,7 @@ import (
 // maxRequestBytes bounds JSON request bodies accepted by Handler.
 const maxRequestBytes = 64 << 10
 
-// Handler serves the social friend and block service over HTTP under /v1/friends.
+// Handler serves the social friend and block service over HTTP under /v1/friends, and groups under /v1/groups.
 // Every request carries "Authorization: Bearer <token>" with a token from the account service for
 // Config.TokenAudience, verified offline with Options.Tokens; its subject is the authenticated account.
 // Responses are JSON and carry Cache-Control: no-store.
@@ -28,6 +28,18 @@ const maxRequestBytes = 64 << 10
 //	DELETE /v1/friends/blocks/{account}               -> {"unblocked": true|false}
 //	GET    /v1/friends/code                           -> {"code": "XXXX-XXXX"}
 //	POST   /v1/friends/import    {"provider","subjects"} -> ImportResult
+//	GET    /v1/groups?prefix=&lang=&open=&minMembers=&maxMembers=&cursor=&limit= -> GroupPage
+//	POST   /v1/groups            GroupSpec            -> 201 Group
+//	GET    /v1/groups/mine                            -> {"groups": [Membership]}
+//	GET    /v1/groups/{id}                            -> Group
+//	PATCH  /v1/groups/{id}       GroupUpdate          -> Group
+//	DELETE /v1/groups/{id}                            -> {"deleted": true}
+//	POST   /v1/groups/{id}/join                       -> {"role": "member"|"requested"|...}
+//	POST   /v1/groups/{id}/leave                      -> {"role": ""}
+//	GET    /v1/groups/{id}/members?role=&cursor=&limit= -> MemberPage (requests and bans for owners and admins only)
+//	POST   /v1/groups/{id}/members/{account}/{accept|kick|ban|unban|promote|demote} -> {"role": ...}
+//
+// Group calls act as the token's account and never as server code; metadata and member limits above Config.DefaultMaxMembers are for server code only.
 //
 // Handler panics when the service has no Options.Tokens.
 func (s *Service) Handler() http.Handler {
@@ -42,10 +54,11 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/friends/blocks/{account}", s.handleUnblock)
 	mux.HandleFunc("GET /v1/friends/code", s.handleFriendCode)
 	mux.HandleFunc("POST /v1/friends/import", s.handleImportFriends)
+	s.mountGroups(mux)
 
 	return cors.Wrap(mux, cors.Policy{
 		Origins: s.cfg.AllowedOrigins,
-		Methods: []string{http.MethodGet, http.MethodPost, http.MethodDelete},
+		Methods: []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete},
 		Headers: []string{"Authorization", "Content-Type"},
 	})
 }
@@ -270,6 +283,14 @@ var errorMappings = []errorMapping{
 	{ErrImportDisabled, http.StatusForbidden, "import_disabled"},
 	{ErrNotFound, http.StatusNotFound, "not_found"},
 	{ErrLimit, http.StatusConflict, "limit_reached"},
+	{ErrInvalidGroup, http.StatusBadRequest, "invalid_group"},
+	{ErrGroupNotFound, http.StatusNotFound, "group_not_found"},
+	{ErrGroupPermission, http.StatusForbidden, "forbidden"},
+	{ErrGroupBanned, http.StatusForbidden, "banned"},
+	{ErrGroupFull, http.StatusConflict, "group_full"},
+	{ErrLastOwner, http.StatusConflict, "last_owner"},
+	{ErrNotMember, http.StatusConflict, "not_member"},
+	{ErrGroupNameTaken, http.StatusConflict, "name_taken"},
 	{ErrRateLimited, http.StatusTooManyRequests, "rate_limited"},
 	{context.DeadlineExceeded, http.StatusServiceUnavailable, "unavailable"},
 	{context.Canceled, http.StatusServiceUnavailable, "unavailable"},

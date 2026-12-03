@@ -22,6 +22,12 @@ func TestMemoryStoreContract(t *testing.T) {
 	})
 }
 
+func TestMemoryGroupStoreContract(t *testing.T) {
+	storetest.RunGroups(t, func(t *testing.T) social.GroupStore {
+		return social.NewMemoryGroupStore()
+	})
+}
+
 func TestServiceInviteRateLimitAndNotifications(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)

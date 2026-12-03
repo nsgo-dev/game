@@ -17,3 +17,12 @@ func TestEndToEndTwoClientsSocialAndLeaderboardFriendsSQLite(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	runEndToEndSocialAndLeaderboard(t, store)
 }
+
+func TestHTTPGroupsSQLite(t *testing.T) {
+	store, err := sqlitestore.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	runHTTPGroups(t, store)
+}

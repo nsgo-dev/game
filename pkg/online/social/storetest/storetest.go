@@ -1,8 +1,6 @@
 // Package storetest is experimental: its API and documented formats may change in a minor release; see https://nsgo.games/docs/stability/.
 //
-// Package storetest checks a social.Store implementation against the full friend, invite, block,
-// pagination, concurrency and friend-code contract. Every store backend (MemoryStore, sqlitestore,
-// pgstore) calls Run from its own tests.
+// Package storetest checks a social.Store implementation against the full friend, invite, block, pagination, concurrency and friend-code contract with Run, and a social.GroupStore against the group role, limit, ban, search and concurrency contract with RunGroups. Every store backend (MemoryStore and MemoryGroupStore, sqlitestore, pgstore) calls them from its own tests.
 package storetest
 
 import (

@@ -15,3 +15,11 @@ func ExampleRun() {
 	}
 	_ = testMemoryStore
 }
+
+// GroupStore implementations call RunGroups the same way, with a factory returning an empty social.GroupStore.
+func ExampleRunGroups() {
+	testMemoryGroupStore := func(t *testing.T) {
+		storetest.RunGroups(t, func(t *testing.T) social.GroupStore { return social.NewMemoryGroupStore() })
+	}
+	_ = testMemoryGroupStore
+}

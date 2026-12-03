@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nsgo.games/schemas/social.v1.json",
   "title": "NSGo game social service configuration (version 1)",
-  "description": "Config is the social service's configuration, kept in a YAML file:\n\nversion: 1 audience: social maxFriends: 100 maxPendingInvites: 50 inviteRateLimit: limit: 20 window: 1h allowedOrigins: - https://play.example.com\n\nUnknown fields, duplicate keys and trailing documents are refused. Optional fields keep what the file says, so a parsed file marshals back to the same fields in fixed key order with 2-space indentation, and a file in that form round-trips byte for byte.",
+  "description": "Config is the social service's configuration, kept in a YAML file:\n\nversion: 1 audience: social maxFriends: 100 maxPendingInvites: 50 inviteRateLimit: limit: 20 window: 1h maxGroupsPerAccount: 10 defaultMaxMembers: 50 groupNameMinLength: 3 groupNameMaxLength: 32 allowedOrigins: - https://play.example.com\n\nUnknown fields, duplicate keys and trailing documents are refused. Optional fields keep what the file says, so a parsed file marshals back to the same fields in fixed key order with 2-space indentation, and a file in that form round-trips byte for byte.",
   "type": "object",
   "properties": {
     "version": {
@@ -37,6 +37,30 @@
     "disableFriendCodes": {
       "description": "DisableFriendCodes disables friend code lookup and generation when true.",
       "type": "boolean"
+    },
+    "maxGroupsPerAccount": {
+      "description": "MaxGroupsPerAccount caps the groups one account belongs to or has requested; 0 uses DefaultMaxGroupsPerAccount.",
+      "type": "integer",
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000
+    },
+    "defaultMaxMembers": {
+      "description": "DefaultMaxMembers is the member limit of a group created without one, and the highest a player may set; only server code sets more. 0 uses DefaultGroupMaxMembers.",
+      "type": "integer",
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000
+    },
+    "groupNameMinLength": {
+      "description": "GroupNameMinLength is the fewest characters a group name holds; 0 uses DefaultGroupNameMinLength.",
+      "type": "integer",
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000
+    },
+    "groupNameMaxLength": {
+      "description": "GroupNameMaxLength is the most characters a group name holds, at most MaxGroupNameLength; 0 uses DefaultGroupNameMaxLength.",
+      "type": "integer",
+      "minimum": -9223372036854776000,
+      "maximum": 9223372036854776000
     },
     "allowedOrigins": {
       "description": "AllowedOrigins lists browser origins allowed to call Handler via CORS.",

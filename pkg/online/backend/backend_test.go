@@ -308,6 +308,9 @@ func TestMountSocialRoutesAndRejectsDuplicates(t *testing.T) {
 	if err := b.Mount("/v1/friends", h); err == nil {
 		t.Fatal("conflicting Mount(/v1/friends) after MountSocial was accepted")
 	}
+	if err := b.Mount("/v1/groups", h); err == nil {
+		t.Fatal("conflicting Mount(/v1/groups) after MountSocial was accepted")
+	}
 	for _, tc := range []struct {
 		method, target string
 	}{
@@ -317,6 +320,9 @@ func TestMountSocialRoutesAndRejectsDuplicates(t *testing.T) {
 		{"GET", "/v1/friends/code"},
 		{"POST", "/v1/friends/blocks"},
 		{"POST", "/v1/friends/import"},
+		{"GET", "/v1/groups"},
+		{"PATCH", "/v1/groups/abc"},
+		{"POST", "/v1/groups/abc/members/ben/kick"},
 	} {
 		rec := serve(b, tc.method, tc.target, "", "")
 		if rec.Code != http.StatusNoContent || gotMethod != tc.method || gotPath != tc.target {

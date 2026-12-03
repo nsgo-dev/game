@@ -28,19 +28,23 @@ const (
 	EventInviteAccepted EventKind = "friend_invite_accepted"
 )
 
-// Event describes a friend lifecycle event delivered to an account via Options.Notifier.
+// Event describes a friend or group event delivered to an account via Options.Notifier.
 type Event struct {
-	// Kind is EventInviteReceived or EventInviteAccepted.
+	// Kind is one of the Event kinds, such as EventInviteReceived or EventGroupJoinRequested.
 	Kind EventKind `json:"kind"`
 	// To is the account receiving the notification.
 	To string `json:"to"`
-	// From is the account whose action produced the event.
+	// From is the account whose action produced the event, empty for server code.
 	From string `json:"from"`
+	// Group is the group a group event is about.
+	Group string `json:"group,omitempty"`
+	// Role is the recipient's role after a group event, empty when it left the group.
+	Role Role `json:"role,omitempty"`
 	// At is when the event occurred, in UTC.
 	At time.Time `json:"at"`
 }
 
-// Notifier receives friend lifecycle events (invite received, invite accepted).
+// Notifier receives friend and group events.
 // Implementations may forward events to pkg/online/realtime.Store or another push layer.
 type Notifier interface {
 	// NotifySocialEvent handles one social event.
@@ -86,10 +90,16 @@ type Options struct {
 	// Identities resolves external provider identities for ImportFriends (for example an accounts.Store).
 	// Nil disables ImportFriends.
 	Identities IdentityLookup
-	// Notifier receives invite-received and invite-accepted events; nil disables notifications.
+	// Notifier receives friend invitation and group membership events; nil disables notifications.
 	Notifier Notifier
 	// FriendCodeKey is an optional secret key mixed into deterministic friend-code derivation.
 	FriendCodeKey []byte
+	// Groups persists groups and their members; nil uses Store when it is also a GroupStore (as sqlstore.Store is), else a new MemoryGroupStore.
+	Groups GroupStore
+	// GroupNameFilter, when set, may refuse a group name with an error, such as a word filter; it receives the trimmed name. accounts.PublicDirectory.NameFilter has the same type, so one filter can serve usernames and group names.
+	GroupNameFilter func(name string) error
+	// Chat, when set, gets a group channel (ChannelID(GroupChannel, id, "")) per group whose members are the group's owners, admins and members, kept in step as membership changes through the Service.
+	Chat *Chat
 	// Now is the service's clock; nil uses time.Now.
 	Now func() time.Time
 }
@@ -105,6 +115,9 @@ type Service struct {
 	friendCodeKey []byte
 	now           func() time.Time
 	limiter       *inviteLimiter
+	groups        GroupStore
+	nameFilter    func(string) error
+	chat          *Chat
 }
 
 // New constructs a Service from cfg and opts, validating cfg and the token verifier audience.
@@ -124,6 +137,14 @@ func New(cfg Config, opts Options) (*Service, error) {
 	if store == nil {
 		store = NewMemoryStore()
 	}
+	groups := opts.Groups
+	if groups == nil {
+		if gs, ok := store.(GroupStore); ok {
+			groups = gs
+		} else {
+			groups = NewMemoryGroupStore()
+		}
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -142,6 +163,9 @@ func New(cfg Config, opts Options) (*Service, error) {
 		friendCodeKey: slices.Clone(opts.FriendCodeKey),
 		now:           nowFn,
 		limiter:       lim,
+		groups:        groups,
+		nameFilter:    opts.GroupNameFilter,
+		chat:          opts.Chat,
 	}, nil
 }
 

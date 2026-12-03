@@ -29,6 +29,13 @@ const (
 	DefaultMaxFriends = 100
 	// DefaultMaxPendingInvites is the default cap on outgoing pending invites per account.
 	DefaultMaxPendingInvites = 50
+	// DefaultMaxGroupsPerAccount is the default cap on the groups an account belongs to or has requested.
+	DefaultMaxGroupsPerAccount = 10
+	// DefaultGroupMaxMembers is the default member limit of a new group, and the highest one players may set.
+	DefaultGroupMaxMembers = 50
+	// DefaultGroupNameMinLength and DefaultGroupNameMaxLength bound group names, in characters, by default.
+	DefaultGroupNameMinLength = 3
+	DefaultGroupNameMaxLength = 32
 )
 
 // RateLimitConfig caps how many outgoing friend invitations one account may send within Window.
@@ -52,6 +59,10 @@ func (r RateLimitConfig) IsZero() bool { return r.Limit == 0 && r.Window == 0 }
 //	inviteRateLimit:
 //	  limit: 20
 //	  window: 1h
+//	maxGroupsPerAccount: 10
+//	defaultMaxMembers: 50
+//	groupNameMinLength: 3
+//	groupNameMaxLength: 32
 //	allowedOrigins:
 //	  - https://play.example.com
 //
@@ -72,6 +83,14 @@ type Config struct {
 	InviteRateLimit RateLimitConfig `yaml:"inviteRateLimit,omitempty"`
 	// DisableFriendCodes disables friend code lookup and generation when true.
 	DisableFriendCodes bool `yaml:"disableFriendCodes,omitempty"`
+	// MaxGroupsPerAccount caps the groups one account belongs to or has requested; 0 uses DefaultMaxGroupsPerAccount.
+	MaxGroupsPerAccount int `yaml:"maxGroupsPerAccount,omitempty"`
+	// DefaultMaxMembers is the member limit of a group created without one, and the highest a player may set; only server code sets more. 0 uses DefaultGroupMaxMembers.
+	DefaultMaxMembers int `yaml:"defaultMaxMembers,omitempty"`
+	// GroupNameMinLength is the fewest characters a group name holds; 0 uses DefaultGroupNameMinLength.
+	GroupNameMinLength int `yaml:"groupNameMinLength,omitempty"`
+	// GroupNameMaxLength is the most characters a group name holds, at most MaxGroupNameLength; 0 uses DefaultGroupNameMaxLength.
+	GroupNameMaxLength int `yaml:"groupNameMaxLength,omitempty"`
 	// AllowedOrigins lists browser origins allowed to call Handler via CORS.
 	AllowedOrigins []string `yaml:"allowedOrigins,omitempty"`
 }
@@ -109,6 +128,34 @@ func (c Config) EffectiveMaxPendingInvites() int {
 	return c.MaxPendingInvites
 }
 
+// EffectiveMaxGroupsPerAccount returns MaxGroupsPerAccount, or DefaultMaxGroupsPerAccount when zero.
+func (c Config) EffectiveMaxGroupsPerAccount() int {
+	if c.MaxGroupsPerAccount == 0 {
+		return DefaultMaxGroupsPerAccount
+	}
+	return c.MaxGroupsPerAccount
+}
+
+// EffectiveDefaultMaxMembers returns DefaultMaxMembers, or DefaultGroupMaxMembers when zero.
+func (c Config) EffectiveDefaultMaxMembers() int {
+	if c.DefaultMaxMembers == 0 {
+		return DefaultGroupMaxMembers
+	}
+	return c.DefaultMaxMembers
+}
+
+// GroupNameLengths returns the shortest and longest group names allowed, in characters, with the defaults for zero fields.
+func (c Config) GroupNameLengths() (shortest, longest int) {
+	shortest, longest = c.GroupNameMinLength, c.GroupNameMaxLength
+	if shortest == 0 {
+		shortest = DefaultGroupNameMinLength
+	}
+	if longest == 0 {
+		longest = DefaultGroupNameMaxLength
+	}
+	return shortest, longest
+}
+
 // Validate checks that c is a valid version 1 social service configuration.
 func (c Config) Validate() error {
 	if c.Version != ConfigVersion {
@@ -125,6 +172,21 @@ func (c Config) Validate() error {
 	}
 	if c.MaxPendingInvites < 0 {
 		return loaderr.Errorf("maxPendingInvites", "set maxPendingInvites to a positive integer, or omit it for the default", "social: maxPendingInvites %d must not be negative", c.MaxPendingInvites)
+	}
+	if c.MaxGroupsPerAccount < 0 {
+		return loaderr.Errorf("maxGroupsPerAccount", "set maxGroupsPerAccount to a positive integer, or omit it for the default", "social: maxGroupsPerAccount %d must not be negative", c.MaxGroupsPerAccount)
+	}
+	if c.DefaultMaxMembers < 0 {
+		return loaderr.Errorf("defaultMaxMembers", "set defaultMaxMembers to a positive integer, or omit it for the default", "social: defaultMaxMembers %d must not be negative", c.DefaultMaxMembers)
+	}
+	if c.GroupNameMinLength < 0 {
+		return loaderr.Errorf("groupNameMinLength", "set groupNameMinLength to a positive integer, or omit it for the default", "social: groupNameMinLength %d must not be negative", c.GroupNameMinLength)
+	}
+	if c.GroupNameMaxLength < 0 || c.GroupNameMaxLength > MaxGroupNameLength {
+		return loaderr.Errorf("groupNameMaxLength", fmt.Sprintf("set groupNameMaxLength from 1 to %d, or omit it for the default", MaxGroupNameLength), "social: groupNameMaxLength %d must be from 1 to %d", c.GroupNameMaxLength, MaxGroupNameLength)
+	}
+	if shortest, longest := c.GroupNameLengths(); shortest > longest {
+		return loaderr.Errorf("groupNameMinLength", "set groupNameMinLength no higher than groupNameMaxLength", "social: groupNameMinLength %d is above groupNameMaxLength %d", shortest, longest)
 	}
 	if !c.InviteRateLimit.IsZero() {
 		if c.InviteRateLimit.Limit <= 0 {
