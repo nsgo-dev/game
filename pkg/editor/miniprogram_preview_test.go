@@ -377,6 +377,35 @@ func TestMiniProgramKeyRejectionMarksTheKeyUntilANewerOne(t *testing.T) {
 	}
 }
 
+// TestMiniProgramKeySavedDuringATaskIsNotMarked: a refusal of the key a preview read leaves a newer key saved while the tool ran unmarked, and Review uploads cannot start while the preview drives the developer tool.
+func TestMiniProgramKeySavedDuringATaskIsNotMarked(t *testing.T) {
+	ed, _ := openWeChatMiniGame(t, testMiniUploadKey)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	ed.ReleaseUploader = editor.ReleaseUploaderFunc(func(ctx context.Context, req editor.ReleaseUploadRequest, _ func(editor.ReleaseUploadProgress)) (editor.ReleaseUploadResult, error) {
+		close(started)
+		<-release
+		return editor.ReleaseUploadResult{}, errors.New("invalid signature")
+	})
+	if err := ed.PreviewMiniProgram(editor.PublishDestWeChat); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := ed.ConfirmReleaseUploads(ed.BuildReleaseSnapshot().UploadReview.SessionID); !errors.Is(err, editor.ErrMiniProgramTaskRunning) {
+		t.Errorf("upload during a preview = %v, want ErrMiniProgramTaskRunning", err)
+	}
+	if err := ed.StorePublishCredential(editor.PublishDestWeChat, "", "wechat-upload-key-newer-987654321"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := ed.WaitMiniProgramTask(); err == nil {
+		t.Fatal("a refused preview reported no error")
+	}
+	if ed.MiniProgramKeyRejected(editor.PublishDestWeChat) {
+		t.Fatal("the refusal of the older key marked the newer one")
+	}
+}
+
 // TestMiniProgramPreviewAndUploadArePersonOnly: an agent can start neither a preview, an IP check nor an upload, whatever the permission profile, and the tool never runs.
 func TestMiniProgramPreviewAndUploadArePersonOnly(t *testing.T) {
 	ed, _ := openWeChatMiniGame(t, testMiniUploadKey)

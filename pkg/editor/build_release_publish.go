@@ -1049,7 +1049,7 @@ func (e *Editor) StorePublishCredential(dest PublishDestination, account, secret
 	e.buildRelease.rev++
 	e.buildRelease.mu.Unlock()
 	// A newer key has not been refused yet.
-	e.clearMiniProgramKeyRejected(dest)
+	e.replaceMiniProgramKey(dest)
 	e.Status = fmt.Sprintf("Saved %s credential to system keychain", dest.DisplayName())
 	e.notify()
 	return nil
@@ -1102,7 +1102,7 @@ func (e *Editor) DeletePublishCredential(dest PublishDestination) error {
 	}
 	e.buildRelease.rev++
 	e.buildRelease.mu.Unlock()
-	e.clearMiniProgramKeyRejected(dest)
+	e.replaceMiniProgramKey(dest)
 	e.notify()
 	return nil
 }
@@ -1500,6 +1500,11 @@ func (e *Editor) ConfirmReleaseUploads(sessionID uint64) error {
 		e.buildRelease.mu.Unlock()
 		return ErrReleaseUploadRunning
 	}
+	if e.buildRelease.miniPrograms.run != nil {
+		// A preview or IP check is driving the same developer tool with the same key.
+		e.buildRelease.mu.Unlock()
+		return ErrMiniProgramTaskRunning
+	}
 	if !rev.open || sessionID == 0 || rev.sessionID != sessionID {
 		e.buildRelease.mu.Unlock()
 		return ErrUploadRequiresConfirmation
@@ -1631,6 +1636,7 @@ func (e *Editor) executeConfirmedReleaseUploads(
 		})
 		notifyUI()
 
+		keyGen := e.miniProgramKeyGen(item.Destination)
 		secret, kerr := kc.Get(PublishKeychainService, job.kcAccount)
 		if kerr != nil {
 			errMsg := fmt.Sprintf("missing %s credential in system keychain", item.DestinationLabel)
@@ -1716,7 +1722,7 @@ func (e *Editor) executeConfirmedReleaseUploads(
 			} else {
 				if mini {
 					uerr = errors.New(scrubMiniProgramText(uerr.Error(), []string{secret}))
-					e.noteMiniProgramUploadFailure(item.Destination, uerr.Error())
+					e.noteMiniProgramUploadFailure(item.Destination, keyGen, uerr.Error())
 				}
 				if firstErr == nil {
 					firstErr = uerr

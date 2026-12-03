@@ -84,7 +84,9 @@ type miniProgramDestState struct {
 	reportedIP  string
 	ipAllowed   bool
 	keyRejected bool
-	err         string
+	// keyGen counts the keys saved or deleted for dest, so a refusal of a key read before a newer one was saved does not mark the newer one.
+	keyGen uint64
+	err    string
 }
 
 type miniProgramState struct {
@@ -164,7 +166,7 @@ func (e *Editor) MiniProgramKeyRejected(dest PublishDestination) bool {
 	return e.MiniProgramStatus(dest).KeyRejected
 }
 
-// clearMiniProgramKeyRejected drops dest's key-rejected mark, as saving or deleting its key does.
+// clearMiniProgramKeyRejected drops dest's key-rejected mark after a run that the vendor accepted.
 func (e *Editor) clearMiniProgramKeyRejected(dest PublishDestination) {
 	e.buildRelease.mu.Lock()
 	if d := e.buildRelease.miniPrograms.dests[dest]; d != nil && d.keyRejected {
@@ -172,6 +174,31 @@ func (e *Editor) clearMiniProgramKeyRejected(dest PublishDestination) {
 		e.buildRelease.rev++
 	}
 	e.buildRelease.mu.Unlock()
+}
+
+// replaceMiniProgramKey records that dest's key was saved or deleted: it drops the key-rejected mark and makes refusals of the key a running task or upload read earlier leave the mark alone.
+func (e *Editor) replaceMiniProgramKey(dest PublishDestination) {
+	if _, mini := miniProgramProvider(dest); !mini {
+		return
+	}
+	e.buildRelease.mu.Lock()
+	d := e.buildRelease.miniPrograms.destLocked(dest)
+	d.keyGen++
+	if d.keyRejected {
+		d.keyRejected = false
+		e.buildRelease.rev++
+	}
+	e.buildRelease.mu.Unlock()
+}
+
+// miniProgramKeyGen returns dest's key generation. Read it before reading the key from the keychain, so a key saved in between is never marked by the refusal of the one read.
+func (e *Editor) miniProgramKeyGen(dest PublishDestination) uint64 {
+	e.buildRelease.mu.Lock()
+	defer e.buildRelease.mu.Unlock()
+	if d := e.buildRelease.miniPrograms.dests[dest]; d != nil {
+		return d.keyGen
+	}
+	return 0
 }
 
 // SetReleaseUploadDescription sets the version description a WeChat or Douyin row of Review uploads uploads with, at most MaxMiniProgramDescriptionLen characters on one line.
@@ -414,6 +441,7 @@ func (e *Editor) runMiniProgramTask(ctx context.Context, scope *core.Scope, run 
 		allowed  bool
 		rejected bool
 	)
+	keyGen := e.miniProgramKeyGen(job.dest)
 	secret, kerr := kc.Get(PublishKeychainService, job.kcAccount)
 	switch {
 	case kerr != nil && errors.Is(kerr, keychain.ErrNotFound):
@@ -450,7 +478,7 @@ func (e *Editor) runMiniProgramTask(ctx context.Context, scope *core.Scope, run 
 		d.running = false
 		d.reportedIP = ipResult
 		d.ipAllowed = allowed
-		if rejected {
+		if rejected && d.keyGen == keyGen {
 			d.keyRejected = true
 		}
 		switch {
@@ -580,8 +608,8 @@ func readMiniProgramQR(path string) (*image.RGBA, error) {
 	return imageToRGBA(img), nil
 }
 
-// noteMiniProgramUploadFailure records what msg, the scrubbed error of a failed Review uploads upload to dest, says about the address and the key.
-func (e *Editor) noteMiniProgramUploadFailure(dest PublishDestination, msg string) {
+// noteMiniProgramUploadFailure records what msg, the scrubbed error of a failed Review uploads upload to dest with the key of generation keyGen, says about the address and the key.
+func (e *Editor) noteMiniProgramUploadFailure(dest PublishDestination, keyGen uint64, msg string) {
 	addr, refused := ParseMiniProgramRefusedIP(msg)
 	rejected := IsMiniProgramKeyRejection(msg)
 	if !refused && !rejected {
@@ -593,7 +621,7 @@ func (e *Editor) noteMiniProgramUploadFailure(dest PublishDestination, msg strin
 		d.reportedIP = addr.String()
 		d.ipAllowed = false
 	}
-	if rejected {
+	if rejected && d.keyGen == keyGen {
 		d.keyRejected = true
 	}
 	e.buildRelease.rev++
