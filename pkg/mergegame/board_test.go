@@ -260,6 +260,22 @@ func TestFillTakesItemsOrChangesNothing(t *testing.T) {
 	}
 }
 
+func TestFillCountsAnItemListedTwiceOnce(t *testing.T) {
+	b := newBoard(t, 2, 1)
+	place(t, b, tree, mergegame.Cell{X: 0, Y: 0})
+	o := mergegame.Order{ID: "twice", Level: 1, Items: []mergegame.Request{{Item: tree, Count: 1}, {Item: tree, Count: 1}}}
+	before := b.State()
+	if b.CanFill(o) {
+		t.Fatal("CanFill with one tree for two")
+	}
+	if _, err := b.Fill(o); !errors.Is(err, mergegame.ErrMissingItems) {
+		t.Fatalf("Fill = %v", err)
+	}
+	if !reflect.DeepEqual(b.State(), before) {
+		t.Fatal("a refused fill changed the board")
+	}
+}
+
 // TestEnergyRunsOutAndRefillsWhileClosed taps a generator until energy runs out, saves the board and meters, and restores them after a simulated absence.
 func TestEnergyRunsOutAndRefillsWhileClosed(t *testing.T) {
 	chains, gens, _ := garden(t)

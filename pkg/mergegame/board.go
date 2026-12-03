@@ -364,10 +364,8 @@ func (b *Board) UndoSell() (Sale, error) {
 
 // Fill takes the items order o asks for off the board, choosing cells row by row from the top left, and returns the cells it emptied. When the board lacks any of them it changes nothing and returns an error wrapping ErrMissingItems. The caller pays o.Coins and o.XP.
 func (b *Board) Fill(o Order) ([]Cell, error) {
-	for _, req := range o.Items {
-		if have := b.Count(req.Item); have < req.Count {
-			return nil, fmt.Errorf("%w: order %q needs %d of %s, board holds %d", ErrMissingItems, o.ID, req.Count, req.Item, have)
-		}
+	if err := b.lacks(o); err != nil {
+		return nil, err
 	}
 	var taken []Cell
 	for _, req := range o.Items {
@@ -384,13 +382,20 @@ func (b *Board) Fill(o Order) ([]Cell, error) {
 }
 
 // CanFill reports whether the board holds every item order o asks for.
-func (b *Board) CanFill(o Order) bool {
+func (b *Board) CanFill(o Order) bool { return b.lacks(o) == nil }
+
+// lacks reports, as an error wrapping ErrMissingItems, the first item of o the board holds fewer of than o asks for in all its requests together, so an order that lists an item twice cannot take more than the board holds.
+func (b *Board) lacks(o Order) error {
+	need := map[Item]int{}
 	for _, req := range o.Items {
-		if b.Count(req.Item) < req.Count {
-			return false
+		need[req.Item] += req.Count
+	}
+	for _, req := range o.Items {
+		if have := b.Count(req.Item); have < need[req.Item] {
+			return fmt.Errorf("%w: order %q needs %d of %s, board holds %d", ErrMissingItems, o.ID, need[req.Item], req.Item, have)
 		}
 	}
-	return true
+	return nil
 }
 
 // Tap taps the generator gen on cell at at time now: it spends gen.Energy from energy and one charge from charges, picks one of gen's outputs by weight with rng, and places it on the free cell nearest to at, which it returns with the item. It spends nothing and returns an error wrapping ErrNotGenerator, ErrBoardFull, ErrNoEnergy or ErrNoCharge when the tap cannot happen. energy may be nil when gen.Energy is 0; charges is the generator's meter, as [Generator.Meter] makes it.
