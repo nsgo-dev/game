@@ -22,10 +22,12 @@ type AccessibleNode struct {
 	Checked, Selected, Hidden bool
 }
 
+// Accessible reports whether the node should be exposed to accessibility clients.
 func (n AccessibleNode) Accessible() bool {
 	return !n.Hidden && (n.Role == AccessibleLabel || n.Role == AccessibleGroup || n.Name != "")
 }
 
+// RequiresName reports whether the node is exposed but has no accessible name.
 func (n AccessibleNode) RequiresName() bool {
 	return !n.Hidden && n.Role != AccessibleLabel && n.Name == ""
 }
