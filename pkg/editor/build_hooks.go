@@ -221,7 +221,7 @@ func (e *Editor) BuildHookPlugins(phase BuildHookPhase) []string {
 	return buildHookNames(e.activeBuildHooks(), phase)
 }
 
-// RunBuildHooks runs phase's build hook of every plugin that is on, in plugins: order, around the build info describes, and returns the names of the plugins whose hooks ran. BuildHookAfter hooks receive the entries of info.OutputDir. It stops at the first hook that fails, returning a *BuildHookError naming its plugin, and at ctx's cancellation. Call it on the editor goroutine; the hooks run on it too.
+// RunBuildHooks runs phase's build hook of every plugin that is on, in plugins: order, around the build info describes, and returns the names of the plugins whose hooks ran. BuildHookAfter hooks receive the entries of info.OutputDir. It stops at the first hook that fails, returning a *BuildHookError naming its plugin, and at ctx's cancellation. The hooks run on the calling goroutine, so call it on an editor that is not shown, as editorcmd's -build-hook mode does; the Build and Release screen runs them on its build goroutine instead, off the editor goroutine.
 func (e *Editor) RunBuildHooks(ctx context.Context, phase BuildHookPhase, info BuildInfo) ([]string, error) {
 	if !phase.Valid() {
 		return nil, fmt.Errorf("editor: unknown build hook phase %q", phase)
