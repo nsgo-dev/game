@@ -1,0 +1,21 @@
+version: 1
+lives:
+  max: 5
+  refill: 20m
+coins:
+  start: 200
+  perStar: 20
+continue:
+  price: 100
+  moves: 5
+boosters:
+  - id: line
+    name: Line gem
+    price: 60
+  - id: area
+    name: Bomb gem
+    price: 90
+  - id: moves
+    name: +3 moves
+    price: 50
+    moves: 3

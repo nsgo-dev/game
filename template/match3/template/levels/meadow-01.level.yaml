@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: meadow-01
+name: First Bloom
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 101
+moves: 15
+goals:
+  - kind: score
+    target: 3800

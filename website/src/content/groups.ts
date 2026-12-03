@@ -24,6 +24,7 @@ const SIDEBAR_GROUPS: readonly { key: Exclude<GroupKey, 'other'>; slugs: readonl
       'template-cards2d',
       'template-coop2d',
       'template-idle',
+      'template-match3',
       'template-rts2d',
       'template-action3d',
       'template-fps3d',

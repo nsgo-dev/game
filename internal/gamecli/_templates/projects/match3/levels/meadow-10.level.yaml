@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: meadow-10
+name: Garden Gate
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 110
+moves: 11
+blockers:
+  - x: 2
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 4
+    kind: jelly
+    hp: 1
+goals:
+  - kind: collect
+    target: 20
+    color: sapphire
+  - kind: clear_jelly

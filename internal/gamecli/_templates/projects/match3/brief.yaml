@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/brief.v1.json
+version: 1
+basis: assumption
+pitch: 'A match-3 puzzle: swap gems in lines of three or more across two packs of levels on a map, with goals, special gems, blockers, lives that refill and boosters bought with coins'
+genre: [match-3, puzzle]
+platforms: [desktop, web, mobile]
+artDirection: Placeholder art that is easy to replace with the game's own.
+toneAndAudio: Clear, readable feedback for every action, with room for the game's own sound direction.
+feel:
+  basis: assumption
+  summary: No measured targets yet; the bot test checks that every level can be won within its moves.

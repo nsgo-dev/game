@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-07
+name: Three Colors
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 207
+moves: 11
+goals:
+  - kind: collect
+    target: 15
+    color: ruby
+  - kind: collect
+    target: 15
+    color: amber
+  - kind: collect
+    target: 15
+    color: emerald

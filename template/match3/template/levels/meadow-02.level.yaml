@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: meadow-02
+name: Five Petals
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 102
+moves: 20
+goals:
+  - kind: score
+    target: 5800

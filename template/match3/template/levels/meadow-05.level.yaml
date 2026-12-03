@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: meadow-05
+name: Thin Ice
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 105
+moves: 18
+blockers:
+  - x: 1
+    "y": 5
+    kind: ice
+    hp: 1
+  - x: 2
+    "y": 5
+    kind: ice
+    hp: 1
+  - x: 3
+    "y": 5
+    kind: ice
+    hp: 1
+  - x: 4
+    "y": 5
+    kind: ice
+    hp: 1
+  - x: 5
+    "y": 5
+    kind: ice
+    hp: 1
+goals:
+  - kind: clear_blocker
+    target: 5
+    blocker: ice

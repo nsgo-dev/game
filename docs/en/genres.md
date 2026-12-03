@@ -32,7 +32,7 @@ Start with [rts2d](template-rts2d.md). [`rts`](rts.md) supplies flow fields, cro
 
 ## Puzzle and match-3
 
-Start with [puzzle2d](template-puzzle2d.md) or [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem). Combine [`undo`](undo.md), [`tween`](tween.md), [`input`](input.md), [`gameui`](gameui.md), [`save`](save.md) and [`datatable`](datatable.md). A match-3 board, solver and level authoring rules still belong in the project.
+Start with [puzzle2d](template-puzzle2d.md), [match3](template-match3.md) or [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem). Combine [`undo`](undo.md), [`tween`](tween.md), [`input`](input.md), [`gameui`](gameui.md), [`save`](save.md) and [`datatable`](datatable.md). For match-3, [`match3`](match3.md) holds the board rules, specials, blockers, goals and a solver bot, with levels in its [level format](match3-levels.md), and [`progression`](progression.md) the packs, stars and unlocks.
 
 ## Cards and deckbuilders
 

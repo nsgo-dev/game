@@ -32,7 +32,7 @@
 
 ## 益智与消除
 
-从 [puzzle2d](template-puzzle2d.md) 或 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。组合 [`undo`](undo.md)、[`tween`](tween.md)、[`input`](input.md)、[`gameui`](gameui.md)、[`save`](save.md) 和 [`datatable`](datatable.md)。消除棋盘、求解器和关卡规则仍属于项目。
+从 [puzzle2d](template-puzzle2d.md)、[match3](template-match3.md) 或 [Slide Gem](https://github.com/nsgo-dev/game/tree/main/examples/slidegem) 开始。组合 [`undo`](undo.md)、[`tween`](tween.md)、[`input`](input.md)、[`gameui`](gameui.md)、[`save`](save.md) 和 [`datatable`](datatable.md)。三消游戏用 [`match3`](match3.md) 处理棋盘规则、特殊宝石、障碍、目标和求解机器人，关卡采用它的[关卡格式](match3-levels.md)，[`progression`](progression.md) 负责关卡包、星级和解锁。
 
 ## 卡牌与构筑
 

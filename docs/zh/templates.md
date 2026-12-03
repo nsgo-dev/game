@@ -19,6 +19,7 @@
 | `fighting2d` | 一对一的 2D 格斗游戏：两名原创角色，有搓招触发的必杀技、连段、上下段防御、回合和计时，可对战电脑或第二名玩家，用键盘、手柄或触屏操作。详见[格斗游戏模板](template-fighting2d.md)。 | `github.com/nsgo-dev/game/template/fighting2d` |
 | `fps3d` | 一个 3D 第一人称射击竞技场：即时命中和弹体两种武器，用 `ai` 和 `physics3d` 实现会巡逻、搜寻和射击的敌人，生命和弹药拾取物，以及三波要清除的敌人，可用键盘鼠标、游戏手柄或触屏游玩。详见 [fps3d 模板](template-fps3d.md)。 | `github.com/nsgo-dev/game/template/fps3d` |
 | `idle` | 一个放置游戏：生产器、升级、大数、回来时结算离线进度和转生，有胜有负。模板包含中英文 HUD 和提示卡片字符串表；详见[放置游戏模板](template-idle.md)。 | `github.com/nsgo-dev/game/template/idle` |
+| `match3` | Gem Garden，一个三消解谜游戏：关卡地图上两个关卡包共二十关，有分数、收集颜色和清除果冻目标，直线与炸弹宝石及其组合，木箱和冰块，每关三颗星，随时间恢复的五条生命，以及用游戏中赚到的金币购买的道具和步数用完时的续关。可用触屏、鼠标、键盘和手柄游玩（[说明](template-match3.md)）。 | `github.com/nsgo-dev/game/template/match3` |
 | `tap2d` | 面向手机和网页的一触式无尽游戏：确定性的难度曲线、即时重试、保存的最高分和竖屏画布。[tap2d 模板](template-tap2d.md)提供本地化的存档失败提示。 | `github.com/nsgo-dev/game/template/tap2d` |
 | `platformer2d` | 一个横版平台跳跃游戏（[说明](template-platformer2d.md)）：带土狼时间和跳跃缓冲的控制器、三个各有相机边界的房间、尖刺、深坑、可收集的火花、一个检查点和一个终点，可用键盘、手柄或触屏操作。 | `github.com/nsgo-dev/game/template/platformer2d` |
 | `puzzle2d` | Spark Slide，一个 2D 网格解谜游戏：让火花在棋盘上滑行、点亮每一盏灯，关卡用 YAML 定义，支持撤销和重做、步数上限、每关星级，以及保存进度的选关界面。可用键盘、手柄、触屏和鼠标游玩，并提供本地化的[存档提示](template-puzzle2d.md#保存进度)。 | `github.com/nsgo-dev/game/template/puzzle2d` |

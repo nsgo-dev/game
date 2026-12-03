@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/template.v1.json
+version: 1
+id: match3
+title:
+  en: Match-3
+  zh: 三消
+summary:
+  en: 'A match-3 puzzle: 20 levels in two packs on a level map, score, color and jelly goals, line and bomb gems, crates and ice, five lives that refill over time, and boosters bought with coins'
+  zh: 三消解谜：关卡地图上两个关卡包共 20 关，含分数、收集颜色与清除果冻目标、直线与炸弹宝石、木箱与冰块、随时间恢复的五条生命，以及用金币购买的道具
+genre: puzzle
+dimension: 2d
+orientation: portrait
+players:
+  min: 1
+  max: 1
+  local: true
+inputs: [keyboard, gamepad, touch, mouse]
+platforms: [desktop, web, mobile]
+controls:
+  en: Keyboard, mouse, gamepad, or touch controls.
+  zh: 支持键盘、手柄、触屏或鼠标操作。
+tags: [puzzle, match-3]

@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: meadow-06
+name: Two Colors
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 106
+moves: 14
+goals:
+  - kind: collect
+    target: 15
+    color: amber
+  - kind: collect
+    target: 15
+    color: emerald

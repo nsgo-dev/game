@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-02
+name: Iron Ice
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 202
+moves: 28
+blockers:
+  - x: 0
+    "y": 4
+    kind: ice
+    hp: 2
+  - x: 1
+    "y": 4
+    kind: ice
+    hp: 2
+  - x: 2
+    "y": 4
+    kind: ice
+    hp: 2
+  - x: 4
+    "y": 4
+    kind: ice
+    hp: 2
+  - x: 5
+    "y": 4
+    kind: ice
+    hp: 2
+  - x: 6
+    "y": 4
+    kind: ice
+    hp: 2
+goals:
+  - kind: clear_blocker
+    target: 6
+    blocker: ice

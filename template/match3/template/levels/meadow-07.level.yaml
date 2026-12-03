@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: meadow-07
+name: Hollow
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 107
+moves: 10
+mask:
+  - X.....X
+  - '.......'
+  - '.......'
+  - '.......'
+  - '.......'
+  - '.......'
+  - '.......'
+  - X.....X
+blockers:
+  - x: 2
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 5
+    kind: jelly
+    hp: 1
+goals:
+  - kind: clear_jelly

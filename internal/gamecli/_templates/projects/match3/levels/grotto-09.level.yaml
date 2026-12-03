@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-09
+name: Glacier
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 209
+moves: 28
+blockers:
+  - x: 0
+    "y": 5
+    kind: ice
+    hp: 2
+  - x: 1
+    "y": 5
+    kind: ice
+    hp: 2
+  - x: 2
+    "y": 5
+    kind: ice
+    hp: 2
+  - x: 3
+    "y": 5
+    kind: ice
+    hp: 2
+  - x: 3
+    "y": 6
+    kind: ice
+    hp: 2
+  - x: 4
+    "y": 6
+    kind: ice
+    hp: 2
+  - x: 5
+    "y": 6
+    kind: ice
+    hp: 2
+  - x: 6
+    "y": 6
+    kind: ice
+    hp: 2
+goals:
+  - kind: clear_blocker
+    target: 8
+    blocker: ice

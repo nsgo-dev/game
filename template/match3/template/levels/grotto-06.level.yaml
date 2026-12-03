@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-06
+name: Locked Jelly
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 206
+moves: 14
+blockers:
+  - x: 1
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 5
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 1
+    "y": 6
+    kind: ice
+    hp: 1
+  - x: 1
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 6
+    kind: ice
+    hp: 1
+  - x: 2
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 6
+    kind: ice
+    hp: 1
+  - x: 3
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 6
+    kind: ice
+    hp: 1
+  - x: 4
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 5
+    "y": 6
+    kind: ice
+    hp: 1
+  - x: 5
+    "y": 6
+    kind: jelly
+    hp: 1
+goals:
+  - kind: clear_jelly

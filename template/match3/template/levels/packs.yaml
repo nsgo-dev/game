@@ -1,0 +1,230 @@
+version: 1
+packs:
+  - id: meadow
+    name:
+      en: Meadow
+      zh: 草地
+    levels:
+      - id: meadow-01
+        name:
+          en: First Bloom
+          zh: 初绽
+        file: levels/meadow-01.level.yaml
+        stars:
+          metric: score
+          two: 6300
+          three: 7600
+      - id: meadow-02
+        name:
+          en: Five Petals
+          zh: 五瓣
+        file: levels/meadow-02.level.yaml
+        stars:
+          metric: score
+          two: 8600
+          three: 10000
+        unlock:
+          after: [meadow-01]
+      - id: meadow-03
+        name:
+          en: Ruby Harvest
+          zh: 红宝石丰收
+        file: levels/meadow-03.level.yaml
+        stars:
+          metric: score
+          two: 6500
+          three: 8800
+        unlock:
+          after: [meadow-02]
+      - id: meadow-04
+        name:
+          en: Jelly Path
+          zh: 果冻小径
+        file: levels/meadow-04.level.yaml
+        stars:
+          metric: score
+          two: 7200
+          three: 10600
+        unlock:
+          after: [meadow-03]
+      - id: meadow-05
+        name:
+          en: Thin Ice
+          zh: 薄冰
+        file: levels/meadow-05.level.yaml
+        stars:
+          metric: score
+          two: 8800
+          three: 10400
+        unlock:
+          after: [meadow-04]
+      - id: meadow-06
+        name:
+          en: Two Colors
+          zh: 双色
+        file: levels/meadow-06.level.yaml
+        stars:
+          metric: score
+          two: 6800
+          three: 9200
+        unlock:
+          after: [meadow-05]
+      - id: meadow-07
+        name:
+          en: Hollow
+          zh: 空心
+        file: levels/meadow-07.level.yaml
+        stars:
+          metric: score
+          two: 5800
+          three: 9300
+        unlock:
+          after: [meadow-06]
+      - id: meadow-08
+        name:
+          en: Crates
+          zh: 木箱
+        file: levels/meadow-08.level.yaml
+        stars:
+          metric: score
+          two: 13300
+          three: 17300
+        unlock:
+          after: [meadow-07]
+      - id: meadow-09
+        name:
+          en: Frozen Jelly
+          zh: 冰封果冻
+        file: levels/meadow-09.level.yaml
+        stars:
+          metric: score
+          two: 13400
+          three: 19400
+        unlock:
+          after: [meadow-08]
+      - id: meadow-10
+        name:
+          en: Garden Gate
+          zh: 花园之门
+        file: levels/meadow-10.level.yaml
+        stars:
+          metric: score
+          two: 6700
+          three: 9200
+        unlock:
+          after: [meadow-09]
+  - id: grotto
+    name:
+      en: Grotto
+      zh: 洞穴
+    unlock:
+      after: [meadow]
+    levels:
+      - id: grotto-01
+        name:
+          en: Cave Mouth
+          zh: 洞口
+        file: levels/grotto-01.level.yaml
+        stars:
+          metric: score
+          two: 12600
+          three: 14100
+      - id: grotto-02
+        name:
+          en: Iron Ice
+          zh: 坚冰
+        file: levels/grotto-02.level.yaml
+        stars:
+          metric: score
+          two: 11800
+          three: 18400
+        unlock:
+          after: [grotto-01]
+      - id: grotto-03
+        name:
+          en: Crate Stack
+          zh: 箱堆
+        file: levels/grotto-03.level.yaml
+        stars:
+          metric: score
+          two: 18400
+          three: 22000
+        unlock:
+          after: [grotto-02]
+      - id: grotto-04
+        name:
+          en: Pillars
+          zh: 石柱
+        file: levels/grotto-04.level.yaml
+        stars:
+          metric: score
+          two: 5700
+          three: 7900
+        unlock:
+          after: [grotto-03]
+      - id: grotto-05
+        name:
+          en: Amethyst Vein
+          zh: 紫晶矿脉
+        file: levels/grotto-05.level.yaml
+        stars:
+          metric: score
+          two: 8200
+          three: 10200
+        unlock:
+          after: [grotto-04]
+      - id: grotto-06
+        name:
+          en: Locked Jelly
+          zh: 锁住的果冻
+        file: levels/grotto-06.level.yaml
+        stars:
+          metric: score
+          two: 8400
+          three: 9700
+        unlock:
+          after: [grotto-05]
+      - id: grotto-07
+        name:
+          en: Three Colors
+          zh: 三色
+        file: levels/grotto-07.level.yaml
+        stars:
+          metric: score
+          two: 6800
+          three: 9100
+        unlock:
+          after: [grotto-06]
+      - id: grotto-08
+        name:
+          en: Deep Crates
+          zh: 深处木箱
+        file: levels/grotto-08.level.yaml
+        stars:
+          metric: score
+          two: 13700
+          three: 18100
+        unlock:
+          after: [grotto-07]
+      - id: grotto-09
+        name:
+          en: Glacier
+          zh: 冰川
+        file: levels/grotto-09.level.yaml
+        stars:
+          metric: score
+          two: 17300
+          three: 22200
+        unlock:
+          after: [grotto-08]
+      - id: grotto-10
+        name:
+          en: Crystal Heart
+          zh: 水晶之心
+        file: levels/grotto-10.level.yaml
+        stars:
+          metric: score
+          two: 6900
+          three: 12000
+        unlock:
+          after: [grotto-09]

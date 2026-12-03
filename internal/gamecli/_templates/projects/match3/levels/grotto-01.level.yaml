@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-01
+name: Cave Mouth
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 201
+moves: 22
+goals:
+  - kind: score
+    target: 10200

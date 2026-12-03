@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-10
+name: Crystal Heart
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 210
+moves: 10
+blockers:
+  - x: 2
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 3
+    kind: jelly
+    hp: 1
+  - x: 1
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 5
+    "y": 4
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 5
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 7
+    kind: crate
+    hp: 2
+  - x: 4
+    "y": 7
+    kind: crate
+    hp: 2
+goals:
+  - kind: clear_jelly
+  - kind: collect
+    target: 20
+    color: sapphire

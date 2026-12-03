@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/match3.v1.json
+version: 1
+id: grotto-04
+name: Pillars
+width: 7
+height: 8
+colors:
+  - ruby
+  - amber
+  - emerald
+  - sapphire
+  - amethyst
+seed: 204
+moves: 15
+mask:
+  - '.......'
+  - '.......'
+  - .X...X.
+  - .X...X.
+  - .X...X.
+  - '.......'
+  - '.......'
+  - '.......'
+blockers:
+  - x: 2
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 2
+    kind: jelly
+    hp: 1
+  - x: 1
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 2
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 3
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 4
+    "y": 6
+    kind: jelly
+    hp: 1
+  - x: 5
+    "y": 6
+    kind: jelly
+    hp: 1
+goals:
+  - kind: clear_jelly
