@@ -1422,6 +1422,174 @@ func TestParseWindowsIPForwardTable(t *testing.T) {
 	}
 }
 
+func TestUPnPRejectsUnsafeLocationsAndPivots(t *testing.T) {
+	urlCases := []struct {
+		raw           string
+		allowLoopback bool
+		wantOK        bool
+	}{
+		{"http://192.168.1.1:5000/rootDesc.xml", false, true},
+		{"http://10.0.0.1/desc.xml", false, true},
+		{"http://[fe80::1%25en0]:5000/desc.xml", false, true},
+		{"http://127.0.0.1:5000/desc.xml", false, false},
+		{"http://127.0.0.1:5000/desc.xml", true, true},
+		{"http://[::1]:5000/desc.xml", false, false},
+		{"http://169.254.169.254/latest/meta-data/", false, false},
+		{"http://169.254.169.254/latest/meta-data/", true, false},
+		{"http://[fd00:ec2::254]/latest/meta-data/", false, false},
+		{"http://8.8.8.8/desc.xml", false, false},
+		{"http://8.8.8.8/desc.xml", true, false},
+		{"https://192.168.1.1/desc.xml", false, false},
+		{"file:///etc/passwd", false, false},
+		{"http://user@192.168.1.1/desc.xml", false, false},
+	}
+	for _, tc := range urlCases {
+		u, err := url.Parse(tc.raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.raw, err)
+		}
+		got := validateIGDURL(u, tc.allowLoopback) == nil
+		if got != tc.wantOK {
+			t.Errorf("validateIGDURL(%q, allowLoopback=%v) = %v, want %v", tc.raw, tc.allowLoopback, got, tc.wantOK)
+		}
+	}
+
+	t.Run("rejects_urlbase_pivot", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+			_, _ = io.WriteString(w, `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <URLBase>http://169.254.169.254/</URLBase>
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:2</deviceType>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:WANIPConnection:2</serviceType>
+        <controlURL>/ctl/IPConn</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>`)
+		}))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL + "/rootDesc.xml")
+		p := newNativeProvider(nativeConfig{
+			localAddr:     loopbackLocal,
+			igdURLs:       []*url.URL{u},
+			disablePCP:    true,
+			disableNATPMP: true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrNoGateway) {
+			t.Fatalf("Open err = %v, want ErrNoGateway", err)
+		}
+	})
+
+	t.Run("rejects_controlurl_pivot", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+			_, _ = io.WriteString(w, `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
+        <controlURL>http://169.254.169.254/latest/meta-data/</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>`)
+		}))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL + "/rootDesc.xml")
+		p := newNativeProvider(nativeConfig{
+			localAddr:     loopbackLocal,
+			igdURLs:       []*url.URL{u},
+			disablePCP:    true,
+			disableNATPMP: true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrNoGateway) {
+			t.Fatalf("Open err = %v, want ErrNoGateway", err)
+		}
+	})
+
+	t.Run("rejects_http_redirect", func(t *testing.T) {
+		target := startFakeIGDServer(t, "urn:schemas-upnp-org:service:WANIPConnection:1", "203.0.113.55", nil)
+		redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.url.String(), http.StatusFound)
+		}))
+		defer redir.Close()
+		u, _ := url.Parse(redir.URL + "/rootDesc.xml")
+		p := newNativeProvider(nativeConfig{
+			localAddr:     loopbackLocal,
+			igdURLs:       []*url.URL{u},
+			disablePCP:    true,
+			disableNATPMP: true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrNoGateway) {
+			t.Fatalf("Open err = %v, want ErrNoGateway", err)
+		}
+	})
+}
+
+func TestUPnPRejectsOversizedXMLAndSOAPResponses(t *testing.T) {
+	t.Run("oversized_root_desc", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device><friendlyName>`)
+			_, _ = w.Write(bytes.Repeat([]byte("A"), maxUPnPResponseBytes+1024))
+			_, _ = io.WriteString(w, `</friendlyName></device></root>`)
+		}))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL + "/rootDesc.xml")
+		p := newNativeProvider(nativeConfig{
+			localAddr:     loopbackLocal,
+			igdURLs:       []*url.URL{u},
+			disablePCP:    true,
+			disableNATPMP: true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrNoGateway) {
+			t.Fatalf("Open err = %v, want ErrNoGateway", err)
+		}
+	})
+
+	t.Run("oversized_soap_response", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/rootDesc.xml" {
+				w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+				_, _ = io.WriteString(w, `<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
+        <controlURL>/ctl/IPConn</controlURL>
+      </service>
+    </serviceList>
+  </device>
+</root>`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+			_, _ = io.WriteString(w, `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetExternalIPAddressResponse xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"><NewExternalIPAddress>`)
+			_, _ = w.Write(bytes.Repeat([]byte("1"), maxUPnPResponseBytes+1024))
+			_, _ = io.WriteString(w, `</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>`)
+		}))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL + "/rootDesc.xml")
+		p := newNativeProvider(nativeConfig{
+			localAddr:     loopbackLocal,
+			igdURLs:       []*url.URL{u},
+			disablePCP:    true,
+			disableNATPMP: true,
+		})
+		if _, err := p.Open(context.Background(), Request{Protocol: UDP, InternalPort: 7777, Lifetime: time.Hour}); !errors.Is(err, ErrNoGateway) {
+			t.Fatalf("Open err = %v, want ErrNoGateway", err)
+		}
+	})
+}
+
 func containsString(list []string, target string) bool {
 	for _, s := range list {
 		if s == target {

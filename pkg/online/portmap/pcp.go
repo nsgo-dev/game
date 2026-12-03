@@ -297,8 +297,10 @@ func udpExchange(ctx context.Context, dst netip.AddrPort, payload []byte, handle
 		}
 
 		attemptDeadline := time.Now().Add(retryWait)
-		if dl, ok := ctx.Deadline(); ok && dl.Before(attemptDeadline) {
+		atCtxDeadline := false
+		if dl, ok := ctx.Deadline(); ok && !dl.After(attemptDeadline) {
 			attemptDeadline = dl
+			atCtxDeadline = true
 		}
 
 		for {
@@ -315,6 +317,12 @@ func udpExchange(ctx context.Context, dst netip.AddrPort, payload []byte, handle
 				}
 				var netErr net.Error
 				if errors.As(err, &netErr) && netErr.Timeout() {
+					if atCtxDeadline {
+						if ctx.Err() != nil {
+							return ctx.Err()
+						}
+						return context.DeadlineExceeded
+					}
 					break // retransmit
 				}
 				// E.g. ICMP port unreachable (connection refused): gateway does not listen on this UDP port.
