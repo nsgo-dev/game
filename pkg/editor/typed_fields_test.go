@@ -396,9 +396,12 @@ layers:
 		if err := ed.SetComponentRegistry(reg); err != nil {
 			t.Fatalf("SetComponentRegistry: %v", err)
 		}
-		if err := ed.Play(); err != nil {
-			t.Fatalf("Play: %v", err)
-		}
+		nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			if err := ed.PlayIn(cx); err != nil {
+				t.Fatalf("PlayIn: %v", err)
+			}
+			return core.View{}
+		})
 		t.Cleanup(func() { _ = ed.Stop() })
 		return ed
 	}
