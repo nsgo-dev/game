@@ -252,10 +252,8 @@ func (s *Signals) flushPendingDestroys() {
 	for _, pd := range pending {
 		if pd.bs != nil {
 			pd.bs.FlushFree()
-			if pd.bs.stepping > 0 {
-				continue
-			}
-			if pd.bs.Signals != s && pd.bs.ScreenSignals != s {
+			ownedByScene := pd.bs.Signals == s || pd.bs.ScreenSignals == s || slices.Contains(pd.bs.boundSignals, s)
+			if !ownedByScene {
 				s.destroyObjectsNow(pd.ids)
 			}
 			continue

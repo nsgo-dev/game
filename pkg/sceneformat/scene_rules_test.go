@@ -1289,3 +1289,126 @@ connections:
 		t.Fatalf("score mutated to %d after failed numeric edges, want 17", sc)
 	}
 }
+
+func TestSceneRulesReviewRegressions(t *testing.T) {
+	// 1. ParseWith with Vars and nil Components accepts string literals containing '-' or '/' on component fields.
+	varsYAML := `version: 1
+vars:
+  - name: score
+    kind: int
+    default: 0
+`
+	varsDoc, _ := testVarsDoc(t, varsYAML)
+	strSetYAML := `version: 1
+layers:
+  - name: world
+    objects:
+      - id: btn
+        components:
+          button: {}
+      - id: banner
+        visible: false
+        components:
+          label:
+            text: ""
+connections:
+  - from: btn
+    event: pressed
+    to: banner
+    handler: scene.set
+    args:
+      property: label.text
+      value: "Hello-World / sfx/coin.wav"
+  - from: btn
+    event: pressed
+    to: banner
+    handler: scene.show
+`
+	if _, err := sceneformat.ParseWith([]byte(strSetYAML), sceneformat.ParseOptions{Vars: varsDoc}); err != nil {
+		t.Fatalf("ParseWith without registry rejected string literal in scene.set: %v", err)
+	}
+
+	// 2. scene.show reveals an object that started with visible: false.
+	reg := sceneformat.NewComponentRegistry()
+	reg.MustRegister(sceneformat.ComponentType{
+		Name:   "button",
+		Events: []sceneformat.Event{{Name: "pressed"}},
+	})
+	reg.MustRegister(sceneformat.ComponentType{
+		Name:   "label",
+		Fields: []sceneformat.Field{{Name: "text", Kind: sceneformat.FieldString}},
+	})
+	doc, err := sceneformat.ParseWith([]byte(strSetYAML), sceneformat.ParseOptions{Components: reg, Vars: varsDoc})
+	if err != nil {
+		t.Fatalf("ParseWith with registry: %v", err)
+	}
+	built, err := sceneformat.Build(doc, nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if built.Object("banner").WorldVisible {
+		t.Fatal("banner should start hidden (visible: false)")
+	}
+	sig, err := sceneformat.ConnectWith(built.Doc, reg, built, sceneformat.ConnectOptions{})
+	if err != nil {
+		t.Fatalf("ConnectWith: %v", err)
+	}
+	if err := sig.Emit("btn", "pressed", nil); err != nil {
+		t.Fatalf("Emit: %v", err)
+	}
+	if !built.Object("banner").WorldVisible {
+		t.Fatal("banner WorldVisible = false after scene.show, want true")
+	}
+
+	// 3. scene.destroy from an external Signals while BuiltScene is stepping still removes the object from that Signals.
+	stepYAML := `version: 1
+layers:
+  - name: world
+    objects:
+      - id: btn
+        components:
+          flash:
+            duration: 0.01
+            version: 1
+      - id: victim
+connections:
+  - from: btn
+    event: flash.finished
+    to: victim
+    handler: scene.destroy
+`
+	stepReg := sceneformat.BehaviorComponentRegistry()
+	stepDoc, err := sceneformat.ParseWith([]byte(stepYAML), sceneformat.ParseOptions{Components: stepReg})
+	if err != nil {
+		t.Fatalf("ParseWith stepYAML: %v", err)
+	}
+	stepBuilt, err := sceneformat.Build(stepDoc, nil)
+	if err != nil {
+		t.Fatalf("Build stepYAML: %v", err)
+	}
+	// External Signals connected to stepBuilt (distinct from stepBuilt.Signals).
+	extSig, err := sceneformat.Connect(stepBuilt.Doc, stepReg, stepBuilt)
+	if err != nil {
+		t.Fatalf("Connect extSig: %v", err)
+	}
+	// Drive extSig from stepBuilt.Signals during Step using a connection-free doc on stepBuilt.Signals.
+	hostDoc := stepBuilt.Doc.Clone()
+	hostDoc.Connections = nil
+	stepBuilt.Signals, err = sceneformat.Connect(hostDoc, stepReg, stepBuilt)
+	if err != nil {
+		t.Fatalf("Connect stepBuilt.Signals: %v", err)
+	}
+	stepBuilt.Signals.Listen("btn", "flash.finished", func(c sceneformat.Call) {
+		if emitErr := extSig.Emit("btn", "flash.finished", nil); emitErr != nil {
+			t.Errorf("extSig.Emit during Step: %v", emitErr)
+		}
+	}, sceneformat.ListenOptions{})
+	stepBuilt.Step(20 * time.Millisecond)
+	if stepBuilt.Object("victim") != nil {
+		t.Fatal("victim still in stepBuilt after Step")
+	}
+	// extSig must also have unwired victim (attempting to emit on victim must fail as missing object).
+	if err := extSig.Emit("victim", "scene.ping", nil); err == nil {
+		t.Fatal("extSig still had victim after Step finished")
+	}
+}

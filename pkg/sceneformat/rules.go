@@ -406,19 +406,6 @@ func EvaluateWhen(expression string, ctx RuleContext) (bool, error) {
 	return w.eval(ctx, ruleEventContext{})
 }
 
-// looksLikeExpr reports whether s has expression syntax beyond a single bare word (contains an
-// operator, call parentheses, ternary, or dotted path) and passes expr.CheckSyntax.
-func looksLikeExpr(s string) bool {
-	trimmed := strings.TrimSpace(s)
-	if trimmed == "" {
-		return false
-	}
-	if !strings.ContainsAny(trimmed, "+-*/%()!<>?=&|:.") {
-		return false
-	}
-	return expr.CheckSyntax(trimmed) == nil
-}
-
 // parseArgExpr checks whether raw string s is a valid expression for expectedKind (FieldBool,
 // FieldInt, or FieldFloat). When vs != nil, s is type-checked strictly against vs and funcs.
 // When vs == nil, s is accepted as a deferred expression when it contains expression structure
@@ -1010,20 +997,9 @@ func checkBuiltinArgs(
 			args["value"] = norm
 			return args, argExprs, "", ""
 		}
-		// Unregistered component field: allow scalar or expression.
-		if s, isStr := valRaw.(string); isStr && looksLikeExpr(s) {
-			if vs != nil {
-				e, err := expr.ParseVars(strings.TrimSpace(s), vs.kinds, funcs)
-				if err != nil {
-					return nil, nil, "value", fmt.Sprintf("invalid expression %q: %v", s, err)
-				}
-				addArgExpr("value", &argExpr{src: strings.TrimSpace(s), compiled: e})
-			} else {
-				addArgExpr("value", &argExpr{src: strings.TrimSpace(s)})
-			}
-		}
+		// Without a component registry, the target component field's kind (e.g. string vs numeric) is unknown until runtime.
 		args["value"] = valRaw
-		return args, argExprs, "", ""
+		return args, nil, "", ""
 
 	case &sceneHandlerEmit:
 		evRaw, ok := rawArgs["event"]
@@ -1330,7 +1306,7 @@ func execSceneDestroy(c Call) error {
 	}
 	if bs != nil {
 		bs.Free(id)
-		if c.Signals != nil && bs.stepping == 0 && bs.Signals != c.Signals && bs.ScreenSignals != c.Signals {
+		if c.Signals != nil && bs.Signals != c.Signals && bs.ScreenSignals != c.Signals && !slices.Contains(bs.boundSignals, c.Signals) {
 			c.Signals.destroyObjectsNow(ids)
 		}
 		return nil
@@ -1644,6 +1620,9 @@ func setObjectHidden(c Call, hidden bool) error {
 		return errors.New("scene.show/hide: nil target object")
 	}
 	id := c.Target.ID
+	if !hidden && c.Target.Visible != nil && !*c.Target.Visible {
+		c.Target.Visible = Bool(true)
+	}
 	if c.Signals != nil {
 		if hidden {
 			if c.Signals.hidden == nil {
