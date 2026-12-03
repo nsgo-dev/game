@@ -60,7 +60,8 @@ type caveRun struct {
 	env      *core.Env
 	assets   *gameAssets
 	viewport screen.Viewport
-	viewSize core.Size
+	// viewSize is the game view's laid-out size, which the game canvas's resolution follows.
+	viewSize *core.Signal[core.Size]
 	gameRef  core.Ref
 
 	loop game.Loop
@@ -149,6 +150,7 @@ func newCaveRun(cx *core.Scope) (*caveRun, error) {
 		totalGems:    core.NewSignal(cx, 0),
 		score:        core.NewSignal(cx, 0),
 		frameTick:    core.NewSignal(cx, 0),
+		viewSize:     core.NewSignal(cx, core.Size{}),
 		Session:      sessionstats.New(time.Second / 60),
 		swarm:        core.NewSignal(cx, false),
 		sprites:      core.NewSignal(cx, 0),
@@ -288,8 +290,8 @@ func (g *caveRun) playerWorldPos() math2d.Vec2 {
 }
 
 func (g *caveRun) currentViewSize() core.Size {
-	if g.viewSize.Width > 0 && g.viewSize.Height > 0 {
-		return g.viewSize
+	if size := g.viewSize.Get(); size.Width > 0 && size.Height > 0 {
+		return size
 	}
 	if g.env != nil {
 		return g.env.Window()
@@ -601,7 +603,27 @@ func (g *caveRun) drawCanvas(d *core.Drawing, size core.Size) {
 		d.SetFillColor(core.RGB(0x131628)).FillRect(0, 0, float32(vsize.Width), float32(vsize.Height))
 		g.scenes.Draw(d, vsize, g.alpha)
 	})
-	// The touch controls sit in the view's points, over the letterbox, and show only while the game is played.
+}
+
+// canvasPixelsPerGamePixel is how many canvas pixels per side the game canvas draws each virtual pixel with. One would do for the tiles and sprites, which snap to whole virtual pixels; two keeps what does not, such as particles, and evens out the uneven pixels a phone's fractional scale stretches them to.
+const canvasPixelsPerGamePixel = 2
+
+// canvasResolution is the game canvas's ResolutionScale: the fraction of the screen's density that draws canvasPixelsPerGamePixel canvas pixels per virtual pixel at the viewport's scale, or 1 where the screen has no more pixels than that. The scene is pixel art sampled to the nearest pixel, so drawing fewer pixels and stretching them to the screen with nearest sampling shows the same picture while filling a fraction of the pixels; filling them is what costs the most on NSGo's Apple backends, which draw the canvas on the CPU.
+func (g *caveRun) canvasResolution() float32 {
+	ratio := g.env.PixelRatio()
+	size := g.currentViewSize()
+	pl := g.effectiveViewport(size).Layout(size)
+	pixels := max(pl.ScaleX, pl.ScaleY) * ratio
+	if pixels <= canvasPixelsPerGamePixel {
+		return 1
+	}
+	return canvasPixelsPerGamePixel / pixels
+}
+
+// drawTouchControls draws the on-screen controls in the view's points, over the letterbox, while the game is played. They have a canvas of their own at the screen's density, as they are vector shapes that the game canvas's reduced resolution would make blocky.
+func (g *caveRun) drawTouchControls(d *core.Drawing, size core.Size) {
+	// Redraw with the game loop's frames, which fade and press the controls.
+	_ = g.frameTick.Get()
 	g.touch.Resize(size, g.env.SafeArea())
 	if g.phase.Get() == phasePlaying && !g.paused.Get() {
 		g.touch.Draw(d)

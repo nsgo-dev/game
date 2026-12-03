@@ -132,6 +132,8 @@ go tool nsgo test -run '^$' -bench BenchmarkLevel1000Sprites ./
 
 Both stay far below the 16.7 ms a 60 Hz frame allows, and the 8.3 ms of a 120 Hz one. Using `physics.MoveAndSlideInto` with a reused `MoveResult`, a fixed step allocates nothing (`0 allocs/op`), and `TestSwarmAddsNoAllocations` enforces that. The drawing's allocations come from NSGo v0.3.0's `Drawing`, which copies the image of every tile it draws onto the heap; the swarm adds the copies for its own `DrawAtlas` and for the second run it splits the level's sprites into (it sits between the gems and the slimes and explorer), and `TestSwarmAddsNoAllocations` holds it to that.
 
+The game canvas draws each virtual pixel with two canvas pixels per side and stretches them to the screen with nearest sampling (`Canvas.ResolutionScaleFunc` and `Sampling`), so a 2× Mac at 960×540 fills a third of the pixels per side and a 3× phone about a third too, for the same picture; the touch controls keep a canvas of their own at the screen's density. Filling pixels is what costs the most where NSGo draws a canvas on the CPU, as its Apple backends do. `TestGameCanvasDrawsTwoPixelsPerGamePixel` holds the canvas to that scale.
+
 The frame rate on each platform comes from NSGo's performance monitor: run the game with `go tool nsgo dev -fps` (or start a build with `--nsgo-fps`, or open the web build with `?nsgo-fps`), start a run, turn the swarm on, and read the monitor after the level has played for a minute.
 
 | Target | Device | Display rate | With 1000 sprites |

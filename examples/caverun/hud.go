@@ -21,7 +21,7 @@ func (g *caveRun) render(cx *core.Scope) core.Node {
 		},
 		Focusable: func() bool { return true },
 		OnLayout: func(b core.Bounds) {
-			g.viewSize = b.Size
+			g.viewSize.Set(b.Size)
 		},
 		Children: []core.Node{
 			core.Canvas{
@@ -31,7 +31,23 @@ func (g *caveRun) render(cx *core.Scope) core.Node {
 					Width:  core.Pct(100),
 					Height: core.Pct(100),
 				},
-				Draw: g.drawCanvas,
+				ResolutionScaleFunc: g.canvasResolution,
+				Sampling:            core.ImageSamplingNearest,
+				Draw:                g.drawCanvas,
+			},
+			core.Canvas{
+				TestID: "touch-canvas",
+				Label:  "Touch controls",
+				Style: core.Style{
+					Position: core.Absolute,
+					Top:      core.Pt(0),
+					Left:     core.Pt(0),
+					Width:    core.Pct(100),
+					Height:   core.Pct(100),
+					// Touches go to the game view's handlers through it, as they do through the game canvas.
+					PointerEvents: core.PointerEventsNone,
+				},
+				Draw: g.drawTouchControls,
 			},
 		},
 	}
