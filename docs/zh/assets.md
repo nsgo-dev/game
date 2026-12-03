@@ -339,6 +339,22 @@ image:
 
 边距必须非负、至少有一侧大于 0，且对边不能重叠（`left + right < width` 且 `top + bottom < height`）；未知字段以及负数或重叠的边距都会被拒绝，并附带文件、行号与修复提示。`go tool game assets` 打包图集时，带 `image.nineSlice` 的图片会保持不裁边，使图集帧尺寸与源边距一致，并将其中心矩形写入打包 JSON 的 `meta.slices`，让 `sprite.LoadAtlas` 以与 Aseprite 导出完全相同的方式加载到 `Atlas.Slices`。界面屏幕文件通过 `type: image` 与 `scale: nine_slice` 引用它们（见 [gameui](gameui.md#界面屏幕文件screenyaml)）。
 
+## 插件资源导入器
+
+编辑器插件可以为内置图像、音频、字体与 glTF 管线之外的源格式注册自定义的 `editor.AssetImporter` 和 `editor.AssetPreview`（见[编辑器](editor.md)）。由插件负责导入的源文件将其设置保存在旁边的 `*.import.yaml` 伴随文件的可选 `plugin` 小节中，使用第 2 版 Schema（`https://nsgo.games/schemas/import.v2.json`）；不含 `plugin` 的第 1 版伴随文件按字节保持不变：
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v2.json
+version: 2
+plugin:
+  importer: skelkit.skeleton
+  settings:
+    premultiplied: true
+    scale: 0.5
+```
+
+插件导入器不能占用内置图像、音频、字体或模型的扩展名（例如 `.png` 或 `.gltf`），其设置也只能是 bool、int、float、string 和字符串列表字段，否则 `RegisterPlugin` 会拒绝注册。插件导入器在项目的编辑器中运行（`ReimportAsset` 在 UI goroutine 之外运行导入器，可用 `CancelAssetsBuild` 取消；`RunAssetImporter` 在调用方的 goroutine 上运行），且只能向项目根目录内写出纯文本或二进制媒体输出，以便像其他项目文件一样审查和提交。由于 `go tool game assets` 不链接项目插件，它会跳过插件拥有的源文件并在报告中列出（`assetbuild.Report.PluginSources`，输出 `plugin <importer> <path>`），而不会报错失败。
+
 ## 远程资源
 
 对于托管在 CDN 上的散装资源文件（例如为了留在小游戏或 Web 包体上限内而移出主包的音乐或关卡美术），可在 `game.yaml` 中配置 [`assets.remote`](cli.md#assets)，让 `go tool game assets` 将文件复制为内容哈希路径（`<name>.<hash8>.<ext>`）并写出带版本号且按 URI 排序的 `remote.yaml` 清单，然后导入 `github.com/nsgo-dev/game/pkg/assets/remote` 并在创建 `Manager` 时传入 `remote.With`（不导入 `pkg/assets/remote` 的游戏不会链接 `net/http` 与 `crypto/tls`）：

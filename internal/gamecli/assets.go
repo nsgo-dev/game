@@ -94,6 +94,9 @@ func defineAssets(a *app, fs *flag.FlagSet) func() error {
 					fmt.Fprintf(a.stderr, "warning: %s: %s\n", t.ID, w)
 				}
 			}
+			for _, ps := range r.PluginSources {
+				fmt.Fprintf(a.stdout, "plugin %s %s\n", ps.Importer, ps.Path)
+			}
 		}
 		if err != nil {
 			return err

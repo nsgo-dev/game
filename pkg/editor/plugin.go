@@ -75,6 +75,8 @@ const (
 	PluginProblemAPIMismatch PluginProblemKind = "api_mismatch"
 	// PluginProblemEngineUnsatisfied reports a plugin whose Engine constraint is not satisfied by the linked github.com/nsgo-dev/game version.
 	PluginProblemEngineUnsatisfied PluginProblemKind = "engine_unsatisfied"
+	// PluginProblemExtensionConflict reports a plugin whose asset importer or preview claims an extension already claimed by an earlier enabled plugin.
+	PluginProblemExtensionConflict PluginProblemKind = "extension_conflict"
 )
 
 // String returns the problem kind's canonical name.
@@ -86,7 +88,7 @@ type PluginProblem struct {
 	Name string
 	// Module is the plugin's Go module path, when known.
 	Module string
-	// Kind classifies the problem: PluginProblemMissing, PluginProblemAPIMismatch, or PluginProblemEngineUnsatisfied.
+	// Kind classifies the problem: PluginProblemMissing, PluginProblemAPIMismatch, PluginProblemEngineUnsatisfied, or PluginProblemExtensionConflict.
 	Kind PluginProblemKind
 	// Detail is a human-readable explanation of the problem.
 	Detail string
@@ -98,6 +100,10 @@ type PluginProblem struct {
 	EngineConstraint string
 	// EngineVersion is the linked github.com/nsgo-dev/game version when Kind is PluginProblemEngineUnsatisfied.
 	EngineVersion string
+	// ConflictExtension is the file extension claimed by two enabled plugins when Kind is PluginProblemExtensionConflict.
+	ConflictExtension string
+	// ConflictWith is the earlier enabled plugin that already claimed ConflictExtension when Kind is PluginProblemExtensionConflict.
+	ConflictWith string
 }
 
 // String formats p as a readable diagnostic naming the plugin and why it cannot run.
@@ -136,6 +142,10 @@ type Plugin struct {
 	Overlays []ViewportOverlay
 	// Commands are added to the editor's command registry, desktop menu bar, command palette, and keyboard shortcuts while the plugin is on.
 	Commands []PluginCommand
+	// Importers add custom asset importers (with typed import inspector settings) while the plugin is on.
+	Importers []AssetImporter
+	// Previews add custom asset thumbnail renderers while the plugin is on.
+	Previews []AssetPreview
 	// ContextActions are added to object, component, file, and layer context menus and exposed as MCP tools ("plugin.<plugin>.<id>") while the plugin is on.
 	ContextActions []ContextAction
 	// AgentTools are added to the editor's MCP server (and automation registry) while the plugin is on, served as "plugin.<plugin>.<name>".
@@ -601,6 +611,17 @@ func (e *Editor) RegisterPlugin(p Plugin) error {
 		}
 	}
 	p.ContextActions = slices.Clone(p.ContextActions)
+	where := "editor: plugin " + p.Name
+	preparedImporters, err := validateAndPreparePluginImporters(&p, where)
+	if err != nil {
+		return err
+	}
+	clonedPreviews, err := validateAndClonePluginPreviews(&p, where)
+	if err != nil {
+		return err
+	}
+	p.Importers = preparedImporters
+	p.Previews = clonedPreviews
 	cat, err := buildPluginCatalog(&p)
 	if err != nil {
 		return err
@@ -911,7 +932,16 @@ func validatePluginName(name string) error {
 		return errors.New("editor: plugin has no name")
 	}
 	if err := manifest.ValidateName(name); err != nil {
-		return fmt.Errorf("editor: %w", err)
+		for i, r := range name {
+			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || (r == '-' && i > 0) {
+				continue
+			}
+			if r == '/' || r == '\\' {
+				return fmt.Errorf("editor: plugin name %q is not a valid plugin name: %w", name, err)
+			}
+			return fmt.Errorf("editor: %w", err)
+		}
+		return nil
 	}
 	return nil
 }
@@ -963,6 +993,10 @@ func (e *Editor) PluginProblems() []PluginProblem {
 	}
 	var problems []PluginProblem
 	for _, name := range e.projectPlugins() {
+		if prob, ok := e.pluginConflictProblems[name]; ok {
+			problems = append(problems, prob)
+			continue
+		}
 		if e.plugin(name) != nil {
 			continue
 		}
@@ -1472,11 +1506,19 @@ func (e *Editor) isPluginSessionDisabled(name string) bool {
 	return ok
 }
 
+func (e *Editor) isPluginConflicted(name string) bool {
+	if e == nil || len(e.pluginConflictProblems) == 0 {
+		return false
+	}
+	_, ok := e.pluginConflictProblems[name]
+	return ok
+}
+
 // activePlugins returns the plugins that are on, in the project's order.
 func (e *Editor) activePlugins() []*Plugin {
 	var out []*Plugin
 	for _, name := range e.projectPlugins() {
-		if e.isPluginSessionDisabled(name) {
+		if e.isPluginSessionDisabled(name) || e.isPluginConflicted(name) {
 			continue
 		}
 		if p := e.plugin(name); p != nil {
@@ -1487,7 +1529,7 @@ func (e *Editor) activePlugins() []*Plugin {
 }
 
 func (e *Editor) activePlugin(name string) *Plugin {
-	if e.isPluginSessionDisabled(name) {
+	if e.isPluginSessionDisabled(name) || e.isPluginConflicted(name) {
 		return nil
 	}
 	if !slices.Contains(e.projectPlugins(), name) {
@@ -1850,6 +1892,18 @@ func (e *Editor) syncPluginLifecycle() []string {
 			}
 		}
 	}
+	// Recompute extension claims from plugins that remain enabled so conflicts clear cleanly if an earlier plugin turned off.
+	e.pluginConflictProblems = nil
+	claimedImporters := make(map[string]string)
+	claimedPreviews := make(map[string]string)
+	for _, name := range desiredOrder {
+		if _, on := e.enabledPluginSet[name]; !on {
+			continue
+		}
+		if p := e.plugin(name); p != nil {
+			claimPluginExtensions(p, claimedImporters, claimedPreviews)
+		}
+	}
 	// Enable plugins entering the on-set, in project order.
 	var errs []string
 	var newlyEnabled []string
@@ -1865,6 +1919,14 @@ func (e *Editor) syncPluginLifecycle() []string {
 		}
 		p := e.plugin(name)
 		if p == nil {
+			continue
+		}
+		if prob, clash := firstPluginExtensionConflict(p, claimedImporters, claimedPreviews); clash {
+			if e.pluginConflictProblems == nil {
+				e.pluginConflictProblems = make(map[string]PluginProblem)
+			}
+			e.pluginConflictProblems[name] = prob
+			errs = append(errs, prob.String())
 			continue
 		}
 		if p.OnEnable != nil {
@@ -1887,6 +1949,7 @@ func (e *Editor) syncPluginLifecycle() []string {
 			e.enabledPluginSet = make(map[string]struct{})
 		}
 		e.enabledPluginSet[name] = struct{}{}
+		claimPluginExtensions(p, claimedImporters, claimedPreviews)
 		newlyEnabled = append(newlyEnabled, name)
 	}
 	// Keep enabledPlugins ordered to match the project's current plugin order.
@@ -1896,7 +1959,12 @@ func (e *Editor) syncPluginLifecycle() []string {
 			nextOrder = append(nextOrder, name)
 		}
 	}
+	prevEnabled := slices.Clone(e.enabledPlugins)
 	e.enabledPlugins = nextOrder
+	if !slices.Equal(prevEnabled, nextOrder) {
+		e.assetDrawer.drawerRev++
+		e.importRev++
+	}
 	e.pruneResolvedDrawerProblems()
 	for _, name := range newlyEnabled {
 		e.notifyPluginLifecycle(name, true)
@@ -1916,6 +1984,11 @@ func (e *Editor) disableAllPlugins() {
 	e.enabledPlugins = nil
 	e.enabledPluginSet = nil
 	e.sessionDisabledPlugins = nil
+	e.pluginConflictProblems = nil
+	if len(toDisable) > 0 {
+		e.assetDrawer.drawerRev++
+		e.importRev++
+	}
 	for _, name := range toDisable {
 		e.notifyPluginLifecycle(name, false)
 		if p := e.plugin(name); p != nil && p.OnDisable != nil {

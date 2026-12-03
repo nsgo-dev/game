@@ -52,7 +52,7 @@ type Options struct {
 	Library string
 	// WindowWidth and WindowHeight are the size, in points, of the window Run shows the editor in; zero for either means the default, 1120 by 680.
 	WindowWidth, WindowHeight core.Points
-	// RequirePlugins makes Run refuse a project with any editor plugin problem reported by editor.Editor.PluginProblems (missing plugins, API mismatches, or unsatisfied engine constraints), for a command that should not edit the project's scenes without them.
+	// RequirePlugins makes Run refuse a project with any editor plugin problem reported by editor.Editor.PluginProblems (missing plugins, API mismatches, unsatisfied engine constraints, or extension conflicts), for a command that should not edit the project's scenes without them.
 	RequirePlugins bool
 	// Stdout is where -schema, -check, -rename-text-key, and -assets write their standard output; nil uses os.Stdout.
 	Stdout io.Writer
@@ -505,6 +505,9 @@ func buildAssets(inPath string, force, check, resources bool, opts Options, stdo
 			for _, w := range t.Warnings {
 				fmt.Fprintf(stderr, "warning: %s: %s\n", t.ID, w)
 			}
+		}
+		for _, ps := range r.PluginSources {
+			fmt.Fprintf(stdout, "plugin %s %s\n", ps.Importer, ps.Path)
 		}
 	}
 	if err != nil {

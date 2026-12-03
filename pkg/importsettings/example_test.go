@@ -27,7 +27,7 @@ image:
 // Encode writes a sound's sidecar in the canonical form, with the schema comment editors read.
 func ExampleEncode() {
 	data, err := importsettings.Encode(&importsettings.File{
-		Version: importsettings.CurrentVersion,
+		Version: importsettings.MinVersion,
 		Audio:   &importsettings.Audio{Rate: 22050, Loop: &importsettings.Loop{Start: 4410}},
 	})
 	if err != nil {

@@ -77,9 +77,21 @@ type Target struct {
 	Warnings []string
 }
 
-// Report lists every target of a build in the order it ran: atlases, textures, audio, fonts and models in their game.yaml order, the manifest last.
+// PluginSource describes a source asset whose *.import.yaml sidecar delegates importing to an editor plugin.
+// Builder does not link project plugins, so it leaves these sources untouched and lists them in Report.PluginSources.
+type PluginSource struct {
+	// Path is the slash-separated path of the source asset relative to Builder.Root.
+	Path string
+	// Sidecar is the slash-separated path of the asset's *.import.yaml sidecar relative to Builder.Root.
+	Sidecar string
+	// Importer is the plugin importer identifier named by the sidecar ("<plugin>.<id>").
+	Importer string
+}
+
+// Report lists every target of a build in the order it ran: atlases, textures, audio, fonts and models in their game.yaml order, the manifest last, together with any plugin-owned source assets left untouched.
 type Report struct {
-	Targets []Target
+	Targets       []Target
+	PluginSources []PluginSource
 }
 
 // Count returns how many targets in r have status s.
@@ -118,6 +130,8 @@ type Builder struct {
 	tools map[audioconv.Format]string
 	// readers maps each input file of a build, slash-separated and relative to Root, to the kinds of target that read it.
 	readers map[string]reader
+	// pluginOwned maps each plugin-owned source asset (whose sidecar has a plugin section and whose exact-case source file exists) to its PluginSource entry.
+	pluginOwned map[string]PluginSource
 }
 
 // reader is a set of the kinds of target that read one input file.
@@ -169,6 +183,11 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 		a = filterAssets(a, b.Include, b.Exclude)
 	}
 	b.tools = nil
+	pluginOwned, pluginList, err := b.scanPluginSources()
+	if err != nil {
+		return nil, err
+	}
+	b.pluginOwned = pluginOwned
 	b.readers = b.inputs(a)
 	if err := b.checkSidecars(a); err != nil {
 		return nil, err
@@ -176,7 +195,7 @@ func (b *Builder) Build(ctx context.Context, a *project.Assets) (*Report, error)
 	cachePath := b.abs(a.CachePath())
 	prev := loadCache(cachePath)
 	next := &cache{Version: cacheVersion}
-	r := &Report{}
+	r := &Report{PluginSources: pluginList}
 
 	type step struct {
 		id   string
@@ -509,9 +528,16 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 		return prepared{}, err
 	}
 	inDir := b.abs(a.In)
-	names, err := atlaspack.ScanDir(inDir)
+	rawNames, err := atlaspack.ScanDir(inDir)
 	if err != nil {
 		return prepared{}, err
+	}
+	names := make([]string, 0, len(rawNames))
+	for _, name := range rawNames {
+		if _, owned := b.pluginOwned[path.Join(a.In, name)]; owned {
+			continue
+		}
+		names = append(names, name)
 	}
 	files := make([][]byte, len(names))
 	images := make([]*importsettings.Image, len(names))
@@ -842,7 +868,11 @@ func (b *Builder) inputs(a *project.Assets) map[string]reader {
 			continue
 		}
 		for _, name := range names {
-			m[path.Join(at.In, name)] |= readByAtlas
+			rel := path.Join(at.In, name)
+			if _, owned := b.pluginOwned[rel]; owned {
+				continue
+			}
+			m[rel] |= readByAtlas
 		}
 	}
 	for _, t := range a.Textures {
@@ -936,6 +966,9 @@ func (b *Builder) checkSidecars(a *project.Assets) error {
 			seen[rel] = true
 			asset := strings.TrimSuffix(rel, importsettings.Suffix)
 			if b.readers[asset] == 0 {
+				if _, owned := b.pluginOwned[asset]; owned {
+					return nil
+				}
 				// A sidecar holding only a credit says nothing about how the asset is built, so it may sit beside any file, such as an image a model embeds, as long as that file is there under exactly its name.
 				creditOnly, err := b.creditOnly(rel)
 				if err != nil {
@@ -979,6 +1012,81 @@ func (b *Builder) creditOnly(rel string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// scanPluginSources walks b.Root (skipping hidden, vendor, and node_modules directories) and finds every valid *.import.yaml sidecar carrying a plugin section whose exact-case source file exists beside it.
+// Builder does not link project plugins, so it leaves those source assets untouched and reports them in Report.PluginSources.
+func (b *Builder) scanPluginSources() (map[string]PluginSource, []PluginSource, error) {
+	if b.Root == "" {
+		return nil, nil, nil
+	}
+	byAsset := map[string]PluginSource{}
+	var list []PluginSource
+	err := filepath.WalkDir(b.Root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == b.Root && errors.Is(err, fs.ErrNotExist) {
+				return fs.SkipAll
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if p == b.Root {
+				return nil
+			}
+			name := d.Name()
+			if strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") || !importsettings.IsSidecar(d.Name()) {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		f, err := importsettings.Parse(data)
+		if err != nil || f.Plugin == nil {
+			return nil
+		}
+		rel, err := filepath.Rel(b.Root, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		asset := strings.TrimSuffix(rel, importsettings.Suffix)
+		entries, err := os.ReadDir(filepath.Dir(p))
+		if err != nil {
+			return nil
+		}
+		wantBase := path.Base(asset)
+		found := false
+		for _, e := range entries {
+			if e.Name() == wantBase && !e.IsDir() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+		ps := PluginSource{
+			Path:     asset,
+			Sidecar:  rel,
+			Importer: f.Plugin.Importer,
+		}
+		byAsset[asset] = ps
+		list = append(list, ps)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.SortFunc(list, func(a, b PluginSource) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return byAsset, list, nil
 }
 
 // imageSettings reads the import settings beside the image at rel, as sidecar does, and returns its image section, nil when it holds only a credit, and the bytes its targets' keys take, or nil and nil when the image has no sidecar.

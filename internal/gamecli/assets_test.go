@@ -492,3 +492,48 @@ assets:
 		t.Fatalf("unexpected filtered manifest:\n%s", src)
 	}
 }
+
+func TestAssetsReportsPluginOwnedSources(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "art/sprites"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Minimal valid PNG in atlas input so the atlas target builds cleanly.
+	writeDot(t, filepath.Join(root, "art/sprites/hero.png"), color.NRGBA{R: 255, A: 255})
+	// Plugin-owned source inside the atlas folder AND in a separate folder.
+	if err := os.WriteFile(filepath.Join(root, "art/sprites/hero.skel.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "art/sprites/hero.skel.json.import.yaml"), []byte("version: 2\nplugin:\n  importer: skelkit.skeleton\n  settings:\n    scale: 0.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts/intro.ink"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts/intro.ink.import.yaml"), []byte("version: 2\nplugin:\n  importer: inky.script\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	projectPath := filepath.Join(root, "game.yaml")
+	cfg := assetsProjectHead + "assets:\n  atlases:\n    - name: sprites\n      in: art/sprites\n      out: assets/atlases\n"
+	if err := os.WriteFile(projectPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"assets", "-in", projectPath}, a); code != 0 {
+		t.Fatalf("exit %d (stderr: %s)", code, stderr)
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"built atlas assets/atlases/sprites\n",
+		"plugin skelkit.skeleton art/sprites/hero.skel.json\n",
+		"plugin inky.script scripts/intro.ink\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("stdout =\n%s\nwant %q", out, want)
+		}
+	}
+}

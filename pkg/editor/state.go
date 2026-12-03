@@ -785,6 +785,7 @@ type Editor struct {
 	// plugins are the registered plugins in registration order, and pluginTool the plugin tool chosen while Tool is ToolPlugin.
 	plugins                []*Plugin
 	pluginRegProblems      map[string]PluginProblem
+	pluginConflictProblems map[string]PluginProblem
 	enabledPlugins         []string
 	enabledPluginSet       map[string]struct{}
 	enablingPlugins        map[string]struct{}

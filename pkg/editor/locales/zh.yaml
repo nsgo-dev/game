@@ -748,6 +748,7 @@ strings:
   assetImport.kind.font: 字体
   assetImport.kind.image: 图像
   assetImport.kind.model: 模型
+  assetImport.kind.plugin: 插件
   assetImport.model.animations: 动画
   assetImport.model.animationsLabel: 保留动画
   assetImport.model.animationsReset: 将模型动画重置为目标默认值
@@ -790,6 +791,13 @@ strings:
   assetImport.pivot.presetTip: 常用默认轴心预设
   assetImport.pivot.resetCell: 将所选单元的轴心重置为默认值
   assetImport.pivot.resetDefault: 重置默认轴心
+  assetImport.plugin.importer: 导入器
+  assetImport.plugin.missingNotice: 需要插件 {plugin}（{importer}）
+  assetImport.plugin.missingPreserved: 启用或链接此插件后才能编辑或重新导入；现有设置已原样保留。
+  assetImport.plugin.missingShort: 需要 {plugin}
+  assetImport.plugin.noSettings: 此导入器没有可配置的设置项。
+  assetImport.plugin.resetField: 将 {field} 重置为导入器默认值
+  assetImport.plugin.status: 状态
   assetImport.reimport: 重新导入
   assetImport.reimportLabel: 使用 go tool game assets 重新构建此资源并重新加载变更的图集与纹理
   assetImport.section.audio: 音频导入
@@ -798,6 +806,7 @@ strings:
   assetImport.section.image: 图像导入
   assetImport.section.model: 模型导入
   assetImport.section.pivot: 轴心
+  assetImport.section.plugin: 插件导入
   assetImport.traceUnavailable: 无法追踪轮廓
   assetImportModel.animOption: '{name} ({sec}s)'
   assetImportModel.animPreviewHeader: 动画预览
@@ -5502,10 +5511,14 @@ plurals:
     other: '{count} 项实时修改'
   playMarks.panicRuntimeFrames:
     other: 游戏运行时中的 {count} 个栈帧
+  projectSettings.plugins.importerCount:
+    other: '{count} 个导入器'
   projectSettings.plugins.inspectorCount:
     other: '{count} 个检查器'
   projectSettings.plugins.panelCount:
     other: '{count} 个面板'
+  projectSettings.plugins.previewCount:
+    other: '{count} 个预览'
   projectSettings.plugins.toolCount:
     other: '{count} 个工具'
   tileReview.cellCount:

@@ -1,0 +1,752 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/import.v2.json",
+  "title": "NSGo game import settings (version 2)",
+  "description": "File is one asset's import settings and credit. It holds at least one section: at most one of Image, Audio, Font, Model, and Plugin, for how the asset is imported, and Credit for who made it and under what license.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version, from MinVersion (1) to CurrentVersion (2). Version 1 sidecars encode byte-for-byte unchanged; version 2 adds Plugin.",
+      "type": "integer",
+      "const": 2
+    },
+    "image": {
+      "description": "Image holds the settings of an image (PNG or JPEG).",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Image"
+        }
+      ]
+    },
+    "audio": {
+      "description": "Audio holds the settings of a sound (WAV).",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Audio"
+        }
+      ]
+    },
+    "font": {
+      "description": "Font holds the settings of a font (TrueType or OpenType) that a font target bakes into a bitmap font.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Font"
+        }
+      ]
+    },
+    "model": {
+      "description": "Model holds the settings of a model (glTF or GLB) that a model target packs into one GLB file.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Model"
+        }
+      ]
+    },
+    "plugin": {
+      "description": "Plugin holds the importer identifier and settings for an asset handled by an editor plugin (version 2).",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Plugin"
+        }
+      ]
+    },
+    "credit": {
+      "description": "Credit records who made the asset and its license, which game release and game credits list in the credits file; any kind of asset may carry one.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Credit"
+        }
+      ]
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Audio": {
+      "description": "Audio holds how a sound is converted by an audio target. Each field left out keeps the target's setting in game.yaml.",
+      "type": "object",
+      "properties": {
+        "format": {
+          "description": "Format is the output format: \"wav\", \"aac\" or \"mp3\".",
+          "type": "string",
+          "enum": [
+            "wav",
+            "aac",
+            "mp3"
+          ]
+        },
+        "rate": {
+          "description": "Rate is the output sample rate in Hz.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "channels": {
+          "description": "Channels is 1 for mono or 2 for stereo.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "peakDB": {
+          "description": "PeakDB normalizes the peak to this level in dBFS; it may not be set with RMSDB. Setting either replaces the target's normalization.",
+          "type": "number"
+        },
+        "rmsDB": {
+          "description": "RMSDB normalizes the loudness to this level in dBFS with soft clipping; it may not be set with PeakDB.",
+          "type": "number"
+        },
+        "bitrate": {
+          "description": "Bitrate is the AAC or MP3 bitrate in kbps.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "loop": {
+          "description": "Loop is the region a player repeats, written into a WAV output's smpl chunk; AAC and MP3 carry no loop points, so a sound with a loop must be converted to WAV.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Loop"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "CellCollision": {
+      "description": "CellCollision overrides collision settings for one 0-based cell of a sliced sprite sheet.",
+      "type": "object",
+      "properties": {
+        "cell": {
+          "description": "Cell is the 0-based cell index (row by row from the top left), matching the frame suffix _<cell>.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "mode": {
+          "description": "Mode selects how collision shapes are generated for this cell: \"alpha\", \"box\", \"ellipse\", \"polygon\", or \"none\".",
+          "type": "string",
+          "enum": [
+            "alpha",
+            "box",
+            "ellipse",
+            "polygon",
+            "none"
+          ]
+        },
+        "tolerance": {
+          "description": "Tolerance is the alpha cutoff in [0, 255] for \"alpha\", \"box\", and \"ellipse\" modes.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "maxVertices": {
+          "description": "MaxVertices limits how many vertices each baked convex polygon may have (3 to 8; 0 uses 8).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "points": {
+          "description": "Points lists explicit polygon vertices in untrimmed frame pixels when Mode is \"polygon\".",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "required": [
+        "cell",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "CellPivot": {
+      "description": "CellPivot overrides the normalized pivot for one 0-based cell of a sliced sprite sheet.",
+      "type": "object",
+      "properties": {
+        "cell": {
+          "description": "Cell is the 0-based cell index (row by row from the top left), matching the frame suffix _<cell>.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "pivot": {
+          "description": "Pivot is the normalized [x, y] pivot for this cell.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "cell",
+        "pivot"
+      ],
+      "additionalProperties": false
+    },
+    "CellPoints": {
+      "description": "CellPoints overrides or adds named image points for one 0-based cell of a sliced sprite sheet.",
+      "type": "object",
+      "properties": {
+        "cell": {
+          "description": "Cell is the 0-based cell index (row by row from the top left), matching the frame suffix _<cell>.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "points": {
+          "description": "Points maps point names (such as \"muzzle\" or \"feet\") to [x, y] pixel coordinates in the untrimmed cell, overriding any default point of the same name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "required": [
+        "cell",
+        "points"
+      ],
+      "additionalProperties": false
+    },
+    "Collision": {
+      "description": "Collision configures 2D collision shapes baked into packed atlas metadata when an atlas packs the image, as a default for every frame and optional per-cell overrides for a sliced sheet.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "Mode selects how collision shapes are generated: \"alpha\" (traced from pixel alpha), \"box\", \"ellipse\", \"polygon\" (using Points), or \"none\".",
+          "type": "string",
+          "enum": [
+            "alpha",
+            "box",
+            "ellipse",
+            "polygon",
+            "none"
+          ]
+        },
+        "tolerance": {
+          "description": "Tolerance is the alpha cutoff in [0, 255] for \"alpha\", \"box\", and \"ellipse\" modes: pixels with alpha > Tolerance are treated as solid (0 treats any non-transparent pixel as solid).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "maxVertices": {
+          "description": "MaxVertices limits how many vertices each baked convex polygon may have (3 to 8; 0 uses 8).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "points": {
+          "description": "Points lists explicit polygon vertices in untrimmed frame pixels when Mode is \"polygon\" (at least 3 points; concave outlines are split into convex parts).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "cells": {
+          "description": "Cells overrides collision settings for individual 0-based cells of a sliced sprite sheet, in ascending cell index order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CellCollision"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Credit": {
+      "description": "Credit records where an asset comes from, for the credits file a release ships with.",
+      "type": "object",
+      "properties": {
+        "author": {
+          "description": "Author is who made the asset, a person, a group or a company, as its license asks it to be attributed.",
+          "type": "string",
+          "minLength": 1
+        },
+        "license": {
+          "description": "License is the asset's license as an SPDX license expression, such as \"CC0-1.0\", \"CC-BY-4.0\" or \"MIT OR Apache-2.0\"; a license with no SPDX identifier is named \"LicenseRef-\" followed by a name of its own, with its terms in Notice.",
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "description": "Source is where the asset was obtained, usually a URL; empty for an asset made for the game.",
+          "type": "string"
+        },
+        "notice": {
+          "description": "Notice is text the license requires to be shipped with the asset, such as a copyright line or a license's terms; it may span several lines.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "author",
+        "license"
+      ],
+      "additionalProperties": false
+    },
+    "Font": {
+      "description": "Font holds how a font target bakes a TrueType or OpenType font into an AngelCode BMFont. Each field left out keeps the target's setting in game.yaml.",
+      "type": "object",
+      "properties": {
+        "size": {
+          "description": "Size is the font size in pixels the glyphs are drawn at; 0 keeps the target's.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2048
+        },
+        "chars": {
+          "description": "Chars are the characters baked into the font, each once, in any order, such as \" 0123456789\"; empty keeps the target's.",
+          "type": "string"
+        },
+        "charsFrom": {
+          "description": "CharsFrom lists slash-separated project-relative source files whose text characters are collected and merged into the baked set; empty keeps the target's.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "charsFile": {
+          "description": "CharsFile is a slash-separated project-relative UTF-8 plain-text file whose characters are merged into the baked set; empty keeps the target's.",
+          "type": "string"
+        },
+        "padding": {
+          "description": "Padding is the transparent gap around each glyph on the font's pages, in pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Image": {
+      "description": "Image holds how an image is imported. A texture target reads Filter, Format, Mipmaps and SRGB; an atlas target reads Slice, NineSlice, Pivot, Collision, Points and CellPoints. MaxSize and Targets are recorded and checked but not applied by game assets yet. Each field left out keeps the target's setting in game.yaml.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Filter is the sampling filter written into the texture's KTX2 key/value data under FilterKey, which render3d.LoadKTX2 sets the sampler's filters from: \"linear\" or \"nearest\".",
+          "type": "string",
+          "enum": [
+            "linear",
+            "nearest"
+          ]
+        },
+        "format": {
+          "description": "Format is the KTX2 compression format, one of project.TextureFormats: \"rgba8\", \"bc1\", \"bc3\", \"bc7\", \"etc2\", \"etc2-rgba\", \"astc4x4\" or \"uastc\".",
+          "type": "string",
+          "enum": [
+            "rgba8",
+            "bc1",
+            "bc3",
+            "bc7",
+            "etc2",
+            "etc2-rgba",
+            "astc4x4",
+            "uastc"
+          ]
+        },
+        "mipmaps": {
+          "description": "Mipmaps writes the whole mipmap chain down to 1x1 when true and only the full-size image when false.",
+          "type": "boolean"
+        },
+        "srgb": {
+          "description": "SRGB marks the texture sRGB and filters its mipmaps in linear light when true.",
+          "type": "boolean"
+        },
+        "maxSize": {
+          "description": "MaxSize is the longest side in pixels, from 1 to MaxImageSize, the image is to be downscaled to before encoding; 0 keeps its size.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384
+        },
+        "targets": {
+          "description": "Targets maps an export platform name of project.Platforms, such as ios or web, to the settings that replace these on that platform.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ImageOverride"
+          }
+        },
+        "slice": {
+          "description": "Slice cuts a sprite sheet into frames on a grid before an atlas packs them; nil packs the image as one frame.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Slice"
+            }
+          ]
+        },
+        "nineSlice": {
+          "description": "NineSlice sets the unscaled pixel insets around the edges of a nine-slice image (or each sliced cell), written to packed atlas meta.slices entries so sprite.LoadAtlas loads them into Atlas.Slices.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NineSlice"
+            }
+          ]
+        },
+        "pivot": {
+          "description": "Pivot sets the normalized pivot point(s) written to TexturePacker JSON when an atlas packs the image, as a default for every frame and optional per-cell overrides for a sliced sheet.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Pivot"
+            }
+          ]
+        },
+        "collision": {
+          "description": "Collision configures per-frame 2D collision shapes baked into packed atlas metadata when an atlas packs the image, as a default for every frame and optional per-cell overrides for a sliced sheet.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Collision"
+            }
+          ]
+        },
+        "points": {
+          "description": "Points maps named image points (such as \"muzzle\" or \"feet\") to [x, y] pixel coordinates in the untrimmed frame, applied to an unsliced image and as defaults for every cell of a sliced sheet.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "cellPoints": {
+          "description": "CellPoints overrides or adds named image points for individual 0-based cells of a sliced sprite sheet, in ascending cell index order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CellPoints"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ImageOverride": {
+      "description": "ImageOverride changes image import settings for one export platform. Each field left out keeps the image's setting.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Filter replaces Image.Filter: \"linear\" or \"nearest\".",
+          "type": "string",
+          "enum": [
+            "linear",
+            "nearest"
+          ]
+        },
+        "format": {
+          "description": "Format replaces Image.Format, one of project.TextureFormats.",
+          "type": "string",
+          "enum": [
+            "rgba8",
+            "bc1",
+            "bc3",
+            "bc7",
+            "etc2",
+            "etc2-rgba",
+            "astc4x4",
+            "uastc"
+          ]
+        },
+        "maxSize": {
+          "description": "MaxSize replaces Image.MaxSize.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384
+        },
+        "mipmaps": {
+          "description": "Mipmaps replaces Image.Mipmaps.",
+          "type": "boolean"
+        },
+        "srgb": {
+          "description": "SRGB replaces Image.SRGB.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Loop": {
+      "description": "Loop is a region of a sound in sample frames of the source file, from Start up to, but not including, End. A target that resamples the sound scales it to the new rate.",
+      "type": "object",
+      "properties": {
+        "start": {
+          "description": "Start is the first frame of the loop.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "end": {
+          "description": "End is the frame after the loop's last one; 0 is the end of the sound.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Model": {
+      "description": "Model holds how a model target packs a glTF model into one GLB file and how scenemodel builds its levels of detail. Each field left out keeps the target's setting in game.yaml.",
+      "type": "object",
+      "properties": {
+        "scale": {
+          "description": "Scale multiplies the size of every scene of the model, such as 0.01 for a model exported in centimeters; 0 keeps the target's.",
+          "type": "number",
+          "minimum": 0
+        },
+        "animations": {
+          "description": "Animations keeps the model's animations when true and leaves them out of the GLB when false.",
+          "type": "boolean"
+        },
+        "textureFormat": {
+          "description": "TextureFormat, when set (one of project.ModelTextureFormats, such as \"uastc\"), converts the model's PNG and JPEG textures into KTX2 containers using KHR_texture_basisu while packing the GLB; empty keeps the target's setting.",
+          "type": "string",
+          "enum": [
+            "uastc"
+          ]
+        },
+        "lods": {
+          "description": "LODs declares the model's levels of detail from finest (index 0) to coarsest, with screen-ratio (and optional distance) thresholds. When omitted, scenemodel.Build pairs glTF nodes following the _LOD1, _LOD2 naming convention with default screen-ratio thresholds.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelLOD"
+          }
+        },
+        "lodHysteresis": {
+          "description": "LODHysteresis is the optional relative deadband in [0, 0.5] used by render3d.Queue to prevent LOD popping near thresholds.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.5
+        },
+        "fps": {
+          "description": "FPS is the frame rate that ModelSlice.Start and End count frames at; 0 leaves it unset. Clips, Materials, SkipNodes and FPS are recorded and checked but not applied by game assets or scenemodel yet.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        },
+        "clips": {
+          "description": "Clips renames, sets the loop mode of, or slices the model's animations, each naming its source animation once.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelClip"
+          }
+        },
+        "materials": {
+          "description": "Materials maps a glTF material name to the slash-separated path, relative to the project root, of the material file that replaces it.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "skipNodes": {
+          "description": "SkipNodes names the glTF nodes to leave out, each once.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelClip": {
+      "description": "ModelClip describes a named source animation and optional frame slices.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "From names the source animation in the glTF file.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name renames the animation; empty keeps From. A clip with Slices produces the slices' clips instead and may not set Name or Loop.",
+          "type": "string"
+        },
+        "loop": {
+          "description": "Loop sets whether the clip loops; nil keeps the player's default.",
+          "type": "boolean"
+        },
+        "slices": {
+          "description": "Slices cuts the source animation into clips by frame range, in ascending, non-overlapping order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelSlice"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelLOD": {
+      "description": "ModelLOD describes one level of detail of a glTF model (Model.LODs), ordered from finest (LOD 0) to coarsest.",
+      "type": "object",
+      "properties": {
+        "model": {
+          "description": "Model optionally names a separate glTF or GLB model file (slash-separated path from the project root) providing this level's geometry; empty uses this model file.",
+          "type": "string"
+        },
+        "node": {
+          "description": "Node optionally names a node inside the model (this file, or Model when set) providing this level's geometry; cannot be combined with Mesh.",
+          "type": "string"
+        },
+        "mesh": {
+          "description": "Mesh optionally names a mesh inside the model (this file, or Model when set) providing this level's geometry; cannot be combined with Node.",
+          "type": "string"
+        },
+        "minScreenRatio": {
+          "description": "MinScreenRatio is the minimum projected viewport-height fraction in [0, 1] at which this level is drawn (render3d.LODLevel.MinScreenRatio). Levels must strictly decrease in MinScreenRatio; 0 marks an unbounded coarsest fallback.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxDistance": {
+          "description": "MaxDistance is an optional maximum camera distance in world units at which this level is drawn (render3d.LODLevel.MaxDistance); 0 disables distance-based switching for this level.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelSlice": {
+      "description": "ModelSlice cuts a named clip from the frames Start to End (both included) of a source animation, looping when Loop is true.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name names the clip the slice produces.",
+          "type": "string"
+        },
+        "start": {
+          "description": "Start is the first frame of the slice, 0 or more.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "end": {
+          "description": "End is the last frame of the slice, after Start.",
+          "type": "integer",
+          "minimum": -9223372036854776000,
+          "maximum": 9223372036854776000
+        },
+        "loop": {
+          "description": "Loop sets whether the slice loops; nil keeps the player's default.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NineSlice": {
+      "description": "NineSlice holds the unscaled edge insets of a nine-slice image in source image pixels. Opposite sides must not overlap (left + right < image width and top + bottom < image height).",
+      "type": "object",
+      "properties": {
+        "left": {
+          "description": "Left is the unscaled left edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "top": {
+          "description": "Top is the unscaled top edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "right": {
+          "description": "Right is the unscaled right edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "bottom": {
+          "description": "Bottom is the unscaled bottom edge inset in source image pixels.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "Pivot": {
+      "description": "Pivot sets the normalized pivot points written into a packed atlas's TexturePacker frame metadata. Default applies to an unsliced image and to every cell of a sliced sheet without an entry in Cells.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "Default is the normalized [x, y] pivot applied to an unsliced image and to every cell of a sliced sheet not listed in Cells.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "cells": {
+          "description": "Cells overrides the normalized [x, y] pivot for individual 0-based cells of a sliced sprite sheet, in ascending cell index order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CellPivot"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Plugin": {
+      "description": "Plugin holds the importer identifier and typed settings for an asset handled by an editor plugin. A sidecar with a Plugin section requires Version == CurrentVersion (2) and may not also set Image, Audio, Font, or Model.",
+      "type": "object",
+      "properties": {
+        "importer": {
+          "description": "Importer names the plugin and importer ID in \"<plugin>.<id>\" form, such as \"skelkit.skeleton\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "settings": {
+          "description": "Settings holds the importer's key/value settings, encoded deterministically with sorted keys and lossless YAML scalar, list, and mapping values.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "importer"
+      ],
+      "additionalProperties": false
+    },
+    "Slice": {
+      "description": "Slice is the grid a sprite sheet is cut into, in pixels. Its cells are taken row by row from the top left, and frame i of the image name.png is packed as name_i.png.",
+      "type": "object",
+      "properties": {
+        "width": {
+          "description": "Width and Height are each cell's size; both must be positive.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "height": {
+          "description": "Width and Height are each cell's size; both must be positive.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "margin": {
+          "description": "Margin is the gap between the image's top and left edges and the first row and column of cells.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "spacing": {
+          "description": "Spacing is the gap between neighboring cells.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "count": {
+          "description": "Count is how many cells are frames, counted from the first; 0 takes every cell that fits.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

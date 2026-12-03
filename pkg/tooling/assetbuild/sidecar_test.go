@@ -412,3 +412,33 @@ func TestAtlasNineSliceSidecar(t *testing.T) {
 		t.Fatalf("texture-only nineSlice error = %v, want atlas refusal", err)
 	}
 }
+
+func TestBuildLeavesPluginSourcesAloneAndReportsThem(t *testing.T) {
+	root := newProject(t)
+
+	// Plugin-owned source inside a folder scanned by an atlas target AND outside any target folder.
+	writeFile(t, filepath.Join(root, "art/hero/rig.skel.json"), []byte(`{"bones":[]}`))
+	writeFile(t, filepath.Join(root, "art/hero/rig.skel.json.import.yaml"), []byte("version: 2\nplugin:\n  importer: skelkit.skeleton\n  settings:\n    scale: 0.5\n"))
+	writeFile(t, filepath.Join(root, "dialogue/intro.ink"), []byte("Hello!\n"))
+	writeFile(t, filepath.Join(root, "dialogue/intro.ink.import.yaml"), []byte("version: 2\nplugin:\n  importer: inky.script\n"))
+
+	r := build(t, root, assetbuild.Builder{})
+	want := []assetbuild.PluginSource{
+		{Path: "art/hero/rig.skel.json", Sidecar: "art/hero/rig.skel.json.import.yaml", Importer: "skelkit.skeleton"},
+		{Path: "dialogue/intro.ink", Sidecar: "dialogue/intro.ink.import.yaml", Importer: "inky.script"},
+	}
+	if !reflect.DeepEqual(r.PluginSources, want) {
+		t.Fatalf("PluginSources = %+v, want %+v", r.PluginSources, want)
+	}
+	// Source files remain untouched.
+	got, err := os.ReadFile(filepath.Join(root, "art/hero/rig.skel.json"))
+	if err != nil || string(got) != `{"bones":[]}` {
+		t.Fatalf("plugin source modified: %q, err=%v", got, err)
+	}
+
+	// A dangling plugin sidecar in a target folder (whose source file does not exist) is still refused.
+	writeFile(t, filepath.Join(root, "art/hero/missing.skel.json.import.yaml"), []byte("version: 2\nplugin:\n  importer: skelkit.skeleton\n"))
+	if _, err := tryBuild(root, assetbuild.Builder{}); err == nil || !strings.Contains(err.Error(), "missing.skel.json") {
+		t.Fatalf("dangling plugin sidecar error = %v, want refusal naming missing.skel.json", err)
+	}
+}

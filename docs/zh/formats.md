@@ -425,7 +425,7 @@ turns:
 
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
-| 图片、声音、字体或模型旁边的 `<资源>.import.yaml`，如 `hero.png.import.yaml` | `version: 1` | `importsettings.Parse`、`importsettings.Encode` | [命令行](cli.md#assets)；Schema 为 `https://nsgo.games/schemas/import.v1.json` |
+| 图片、声音、字体、模型或插件源文件旁边的 `<资源>.import.yaml`，如 `hero.png.import.yaml` | `version: 1` 或 `2` | `importsettings.Parse`、`importsettings.Encode` | [命令行](cli.md#assets)；Schema 为 `https://nsgo.games/schemas/import.v1.json`、`https://nsgo.games/schemas/import.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
@@ -447,7 +447,17 @@ credit:
   source: https://kenney.nl/assets/kenney-fonts
 ```
 
-图像的 `format` 可以是 `project.TextureFormats` 中的任意格式（`rgba8`、`bc1`、`bc3`、`bc7`、`etc2`、`etc2-rgba`、`astc4x4`、`uastc`），`maxSize` 是 1 到 16384 像素的最长边（0 保持原尺寸），`targets` 把导出平台名映射到在该平台上替换图像设置的 `filter`、`format`、`maxSize`、`mipmaps` 和 `srgb`。模型可以列出 `clips`（每个源动画列一次，可以重命名，或按帧切成多个命名且互不重叠的 `slices`，并设置 `loop`）、`fps`、把 glTF 材质名映射到材质文件的 `materials`，以及 `skipNodes`。`Parse` 会拒绝未知平台或格式、超出范围的尺寸、为空或重叠的切片、重复使用的动画名，以及指向项目之外的材质路径。这些图像和模型字段目前只做记录和校验：`game assets` 与 `scenemodel` 尚不会应用它们。
+图像的 `format` 可以是 `project.TextureFormats` 中的任意格式（`rgba8`、`bc1`、`bc3`、`bc7`、`etc2`、`etc2-rgba`、`astc4x4`、`uastc`），`maxSize` 是 1 到 16384 像素的最长边（0 保持原尺寸），`targets` 把导出平台名映射到在该平台上替换图像设置的 `filter`、`format`、`maxSize`、`mipmaps` 和 `srgb`。模型可以列出 `clips`（每个源动画列一次，可以重命名，或按帧切成多个命名且互不重叠的 `slices`，并设置 `loop`）、`fps`、把 glTF 材质名映射到材质文件的 `materials`，以及 `skipNodes`。`Parse` 会拒绝未知平台或格式、超出范围的尺寸、为空或重叠的切片、重复使用的动画名，以及指向项目之外的材质路径。这些图像和模型字段目前只做记录和校验：`game assets` 与 `scenemodel` 尚不会应用它们。第 2 版为编辑器插件资源导入器新增了可选的 `plugin` 小节（`importer: "<plugin>.<id>"` 与按 key 排序的 `settings`）；第 1 版旁注文件保持不变并拒绝 `plugin`：
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v2.json
+version: 2
+plugin:
+  importer: skelkit.skeleton
+  settings:
+    premultiplied: true
+    scale: 0.5
+```
 
 <!-- format: importsettings#source -->
 ### 生成资源来源旁注文件

@@ -42,7 +42,8 @@ func TestImportSchemaRefusesWhatParseRefuses(t *testing.T) {
 	s := schemaAt(t, importsettings.SchemaURL)
 	for name, tc := range map[string]struct{ yaml, issue string }{
 		"missing version":            {"image: {}\n", `/: missing required key "version"`},
-		"future version":             {"version: 2\nimage: {}\n", "/version: 2 is not the allowed value 1"},
+		"future version":             {"version: 3\nimage: {}\n", "/version: 3 is not the allowed value 1"},
+		"v1 plugin section":          {"version: 1\nplugin: {importer: skelkit.skeleton}\n", `/plugin: unknown key "plugin"`},
 		"unknown section":            {"version: 1\nshader: {}\n", `/shader: unknown key "shader"`},
 		"negative font size":         {"version: 1\nfont: {size: -1}\n", "/font/size: -1 is less than the minimum 0"},
 		"unknown font key":           {"version: 1\nfont: {sizes: 3}\n", `/font/sizes: unknown key "sizes"`},
@@ -77,6 +78,44 @@ func TestImportSchemaRefusesWhatParseRefuses(t *testing.T) {
 			var verr *jsonschema.ValidationError
 			if !errors.As(err, &verr) {
 				t.Fatalf("ValidateYAML = %v, want a *ValidationError", err)
+			}
+			if !strings.Contains(verr.Error(), tc.issue) {
+				t.Fatalf("issues %q do not include %q", verr.Issues, tc.issue)
+			}
+		})
+	}
+}
+
+func TestImportV2SchemaAcceptsPluginAndRefusesBadPlugin(t *testing.T) {
+	s := schemaAt(t, importsettings.SchemaURLV2)
+	f := &importsettings.File{
+		Version: importsettings.CurrentVersion,
+		Plugin: &importsettings.Plugin{
+			Importer: "skelkit.skeleton",
+			Settings: map[string]any{"scale": 0.5, "premultiplied": true},
+		},
+		Credit: &importsettings.Credit{Author: "Kenney", License: "CC0-1.0"},
+	}
+	data, err := importsettings.Encode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("v2 schema refuses what Encode wrote: %v\n%s", err, data)
+	}
+	for name, tc := range map[string]struct{ yaml, issue string }{
+		"missing importer":   {"version: 2\nplugin: {settings: {scale: 0.5}}\n", `/plugin: missing required key "importer"`},
+		"unknown plugin key": {"version: 2\nplugin: {importer: a.b, extra: 1}\n", `/plugin/extra: unknown key "extra"`},
+		"version 1 on v2":    {"version: 1\nplugin: {importer: a.b}\n", "/version: 1 is not the allowed value 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := importsettings.Parse([]byte(tc.yaml)); err == nil {
+				t.Fatalf("Parse accepted %q", tc.yaml)
+			}
+			err := s.ValidateYAML([]byte(tc.yaml))
+			var verr *jsonschema.ValidationError
+			if !errors.As(err, &verr) {
+				t.Fatalf("ValidateYAML = %v, want *ValidationError", err)
 			}
 			if !strings.Contains(verr.Error(), tc.issue) {
 				t.Fatalf("issues %q do not include %q", verr.Issues, tc.issue)

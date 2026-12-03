@@ -15,6 +15,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
 // AssetImportKind identifies which importsettings section applies to an asset file.
@@ -31,6 +32,8 @@ const (
 	AssetImportFont AssetImportKind = "font"
 	// AssetImportModel identifies a 3D model asset (.gltf, .glb).
 	AssetImportModel AssetImportKind = "model"
+	// AssetImportPlugin identifies an asset handled by an enabled editor plugin importer (or whose sidecar names a plugin importer).
+	AssetImportPlugin AssetImportKind = "plugin"
 )
 
 // AssetImportKindFor classifies a project-relative file path by its extension, returning AssetImportNone for sidecars and non-asset files.
@@ -52,7 +55,7 @@ func AssetImportKindFor(relPath string) AssetImportKind {
 	}
 }
 
-// AssetImportKind returns the import asset kind of relPath in the open project, or AssetImportNone when no project is open, relPath is a directory, missing, a sidecar, a generated target output, or not an importable asset.
+// AssetImportKind returns the import asset kind of relPath in the open project, consulting enabled plugin importers before the built-in extension switch (and recognizing sidecars that name a plugin importer even while that plugin is off or missing). It returns AssetImportNone when no project is open, relPath is a directory, missing, a sidecar, a generated target output, or not an importable asset.
 func (e *Editor) AssetImportKind(relPath string) AssetImportKind {
 	if e == nil || e.Project == nil || e.ProjectPath == "" || relPath == "" {
 		return AssetImportNone
@@ -61,8 +64,7 @@ func (e *Editor) AssetImportKind(relPath string) AssetImportKind {
 	if !fs.ValidPath(clean) || clean == "." {
 		return AssetImportNone
 	}
-	kind := AssetImportKindFor(clean)
-	if kind == AssetImportNone {
+	if importsettings.IsSidecar(clean) || importsettings.IsAssetSource(clean) {
 		return AssetImportNone
 	}
 	if e.Project.Assets != nil && e.Project.Assets.IsOutput(clean) {
@@ -73,7 +75,13 @@ func (e *Editor) AssetImportKind(relPath string) AssetImportKind {
 	if err != nil || info.IsDir() {
 		return AssetImportNone
 	}
-	return kind
+	if _, _, ok := e.matchPluginImporter(clean); ok {
+		return AssetImportPlugin
+	}
+	if e.hasPluginSidecarOnDisk(clean) {
+		return AssetImportPlugin
+	}
+	return AssetImportKindFor(clean)
 }
 
 // inspectedImportAsset returns the project-relative path and kind of the asset currently targeted by InspectorView,
@@ -140,10 +148,50 @@ type AssetImportInfo struct {
 
 	DefaultModelScale      float64
 	DefaultModelAnimations bool
+
+	// Plugin importer fields populated when Kind is AssetImportPlugin.
+	// PluginImporter is the "<plugin>.<id>" identifier from the active importer or preserved sidecar.
+	PluginImporter string
+	// PluginName is the owning plugin's name.
+	PluginName string
+	// PluginLabel is the active importer's localized display label (empty when PluginMissing is true).
+	PluginLabel string
+	// PluginMissing reports that the sidecar names a plugin importer that is not currently enabled (missing from the editor or turned off).
+	PluginMissing bool
+	// PluginSettingsSchema holds the active importer's declared Settings fields (nil when PluginMissing is true).
+	PluginSettingsSchema []sceneformat.Field
+	// PluginSettingsErr holds any schema validation error for the sidecar's plugin.settings against the active importer's Settings.
+	PluginSettingsErr error
+}
+
+// EffectivePluginSetting returns the effective value of field for a plugin-owned asset and whether the sidecar explicitly overrides it.
+func (info AssetImportInfo) EffectivePluginSetting(field string) (any, bool) {
+	if info.Sidecar != nil && info.Sidecar.Plugin != nil && info.Sidecar.Plugin.Settings != nil {
+		if v, ok := info.Sidecar.Plugin.Settings[field]; ok {
+			return v, true
+		}
+	}
+	for _, f := range info.PluginSettingsSchema {
+		if f.Name == field {
+			return f.Default, false
+		}
+	}
+	return nil, false
 }
 
 // TargetSummary returns a short human-readable summary of the game.yaml target(s) reading this asset.
 func (info AssetImportInfo) TargetSummary() string {
+	if info.Kind == AssetImportPlugin {
+		if info.PluginMissing {
+			if info.PluginName != "" {
+				return fmt.Sprintf("Requires plugin: %s (%s)", info.PluginName, info.PluginImporter)
+			}
+			return "Requires plugin: " + info.PluginImporter
+		}
+		if info.PluginImporter != "" {
+			return "Plugin: " + info.PluginImporter
+		}
+	}
 	var parts []string
 	if info.AtlasTarget != nil {
 		parts = append(parts, "Atlas: "+info.AtlasTarget.Name)
@@ -589,6 +637,29 @@ func (e *Editor) InspectAssetImport(relPath string) (AssetImportInfo, error) {
 	info.SidecarExists = exists
 	info.Sidecar = sidecar
 	info.SidecarErr = sidecarErr
+	if kind == AssetImportPlugin {
+		if plug, imp, ok := e.matchPluginImporter(clean); ok {
+			fullID := plug.Name + "." + imp.ID
+			info.PluginName = plug.Name
+			info.PluginImporter = fullID
+			info.PluginLabel = e.translatePluginText(plug, imp.LabelKey, imp.Label)
+			info.PluginSettingsSchema = cloneSceneFields(imp.Settings)
+			if sidecar != nil && sidecar.Plugin != nil {
+				if sidecar.Plugin.Importer != fullID {
+					info.PluginSettingsErr = fmt.Errorf("sidecar names importer %q, but active plugin importer is %q", sidecar.Plugin.Importer, fullID)
+				} else if sidecar.Plugin.Settings != nil {
+					if err := imp.reg.CheckComponent(fullID, sidecar.Plugin.Settings); err != nil {
+						info.PluginSettingsErr = err
+					}
+				}
+			}
+		} else if sidecar != nil && sidecar.Plugin != nil {
+			info.PluginImporter = sidecar.Plugin.Importer
+			plugName, _, _ := importsettings.SplitImporter(sidecar.Plugin.Importer)
+			info.PluginName = plugName
+			info.PluginMissing = true
+		}
+	}
 	if kind == AssetImportImage {
 		if _, w, h, err := e.loadImportPreviewImage(clean); err == nil {
 			info.ImageWidth = w
@@ -634,15 +705,22 @@ func (e *Editor) EditAssetImportSettings(relPath, label string, edit func(f *imp
 			return fmt.Errorf("%s: %w", sidecarRel, err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		cur = &importsettings.File{Version: importsettings.CurrentVersion}
+		cur = &importsettings.File{Version: importsettings.MinVersion}
 	default:
 		return err
 	}
 
 	next := cloneImportFile(cur)
-	next.Version = importsettings.CurrentVersion
+	if next.Version < importsettings.MinVersion {
+		next.Version = importsettings.MinVersion
+	}
 	edit(next)
 	pruneEmptyImportSections(next)
+	if next.Plugin != nil {
+		next.Version = importsettings.CurrentVersion
+	} else if cur.Version <= importsettings.MinVersion {
+		next.Version = importsettings.MinVersion
+	}
 
 	var afterExists bool
 	var afterBytes []byte
@@ -1425,6 +1503,8 @@ func (e *Editor) ResetAssetImportField(relPath, field string) error {
 		case "lodHysteresis":
 			return e.SetModelImportLODHysteresis(relPath, 0)
 		}
+	case AssetImportPlugin:
+		return e.ResetPluginImportSetting(relPath, field)
 	}
 	return fmt.Errorf("editor: unknown %s import field %q", kind, field)
 }
@@ -1508,7 +1588,7 @@ func ensureImportModel(f *importsettings.File) *importsettings.Model {
 
 func cloneImportFile(src *importsettings.File) *importsettings.File {
 	if src == nil {
-		return &importsettings.File{Version: importsettings.CurrentVersion}
+		return &importsettings.File{Version: importsettings.MinVersion}
 	}
 	out := &importsettings.File{Version: src.Version}
 	if src.Image != nil {
@@ -1571,6 +1651,12 @@ func cloneImportFile(src *importsettings.File) *importsettings.File {
 		}
 		m.LODs = slices.Clone(src.Model.LODs)
 		out.Model = &m
+	}
+	if src.Plugin != nil {
+		out.Plugin = &importsettings.Plugin{
+			Importer: src.Plugin.Importer,
+			Settings: clonePluginSettingsMap(src.Plugin.Settings),
+		}
 	}
 	if src.Credit != nil {
 		c := *src.Credit
@@ -1689,6 +1775,9 @@ func pruneEmptyImportSections(f *importsettings.File) {
 		len(f.Model.LODs) == 0 &&
 		f.Model.LODHysteresis == 0 {
 		f.Model = nil
+	}
+	if f.Plugin != nil && f.Plugin.Importer == "" && len(f.Plugin.Settings) == 0 {
+		f.Plugin = nil
 	}
 	if f.Credit != nil &&
 		f.Credit.Author == "" &&

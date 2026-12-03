@@ -748,6 +748,7 @@ strings:
   assetImport.kind.font: font
   assetImport.kind.image: image
   assetImport.kind.model: model
+  assetImport.kind.plugin: plugin
   assetImport.model.animations: Animations
   assetImport.model.animationsLabel: Keep Animations
   assetImport.model.animationsReset: Reset model animations to target default
@@ -790,6 +791,13 @@ strings:
   assetImport.pivot.presetTip: Quick default pivot presets
   assetImport.pivot.resetCell: Reset selected cell pivot to default
   assetImport.pivot.resetDefault: Reset default pivot
+  assetImport.plugin.importer: Importer
+  assetImport.plugin.missingNotice: Requires plugin {plugin} ({importer})
+  assetImport.plugin.missingPreserved: Enable or link this plugin to edit or reimport; existing settings are preserved.
+  assetImport.plugin.missingShort: needs {plugin}
+  assetImport.plugin.noSettings: This importer declares no configurable settings.
+  assetImport.plugin.resetField: Reset {field} to importer default
+  assetImport.plugin.status: Status
   assetImport.reimport: Reimport
   assetImport.reimportLabel: Rebuild this asset with go tool game assets and reload changed atlases and textures
   assetImport.section.audio: AUDIO IMPORT
@@ -798,6 +806,7 @@ strings:
   assetImport.section.image: IMAGE IMPORT
   assetImport.section.model: MODEL IMPORT
   assetImport.section.pivot: PIVOT
+  assetImport.section.plugin: PLUGIN IMPORT
   assetImport.traceUnavailable: Trace unavailable
   assetImportModel.animOption: '{name} ({sec}s)'
   assetImportModel.animPreviewHeader: ANIMATION PREVIEW
@@ -5518,12 +5527,18 @@ plurals:
   playMarks.panicRuntimeFrames:
     one: 1 frame in the game runtime
     other: '{count} frames in the game runtime'
+  projectSettings.plugins.importerCount:
+    one: '{count} importer'
+    other: '{count} importers'
   projectSettings.plugins.inspectorCount:
     one: '{count} inspector'
     other: '{count} inspectors'
   projectSettings.plugins.panelCount:
     one: '{count} panel'
     other: '{count} panels'
+  projectSettings.plugins.previewCount:
+    one: '{count} preview'
+    other: '{count} previews'
   projectSettings.plugins.toolCount:
     one: '{count} tool'
     other: '{count} tools'

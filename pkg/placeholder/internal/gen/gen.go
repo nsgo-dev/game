@@ -48,7 +48,7 @@ func Paths(files map[string][]byte) []string {
 
 // addSidecar encodes f as the import settings sidecar of the asset at path.
 func addSidecar(files map[string][]byte, path string, f *importsettings.File) error {
-	f.Version = importsettings.CurrentVersion
+	f.Version = importsettings.MinVersion
 	data, err := importsettings.Encode(f)
 	if err != nil {
 		return fmt.Errorf("%s: %w", importsettings.Path(path), err)

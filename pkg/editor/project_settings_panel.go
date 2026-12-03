@@ -2184,6 +2184,12 @@ func pluginSummary(ed *Editor, p *Plugin) string {
 	if n := len(p.Tools); n > 0 {
 		parts = append(parts, ed.Plural("projectSettings.plugins.toolCount", n))
 	}
+	if n := len(p.Importers); n > 0 {
+		parts = append(parts, ed.Plural("projectSettings.plugins.importerCount", n))
+	}
+	if n := len(p.Previews); n > 0 {
+		parts = append(parts, ed.Plural("projectSettings.plugins.previewCount", n))
+	}
 	if len(parts) == 0 {
 		return ed.T("projectSettings.plugins.noExtensions")
 	}

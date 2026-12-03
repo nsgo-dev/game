@@ -2,11 +2,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://nsgo.games/schemas/import.v1.json",
   "title": "NSGo game import settings (version 1)",
-  "description": "File is one asset's import settings and credit. It holds at least one section: at most one of Image, Audio, Font and Model, for how game assets imports the asset, and Credit for who made it and under what license.",
+  "description": "File is one asset's import settings and credit. It holds at least one section: at most one of Image, Audio, Font, Model, and Plugin, for how the asset is imported, and Credit for who made it and under what license.",
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must equal CurrentVersion (1).",
+      "description": "Version is the schema version, from MinVersion (1) to CurrentVersion (2). Version 1 sidecars encode byte-for-byte unchanged; version 2 adds Plugin.",
       "type": "integer",
       "const": 1
     },

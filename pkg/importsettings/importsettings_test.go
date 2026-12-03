@@ -102,11 +102,11 @@ image:
 func TestParseRefuses(t *testing.T) {
 	for _, tc := range []struct{ name, yaml, want string }{
 		{"empty", "  \n", "empty sidecar"},
-		{"version", "version: 2\nimage: {}\n", "version 2"},
+		{"version", "version: 3\nimage: {}\n", "version 3"},
 		{"no version", "image: {}\n", "version 0"},
 		{"unknown field", "version: 1\nimage: {filtre: nearest}\n", "filtre"},
 		{"unknown section", "version: 1\nshader: {}\n", "shader"},
-		{"no section", "version: 1\n", "an image, an audio, a font, a model or a credit section"},
+		{"no section", "version: 1\n", "an image, an audio, a font, a model, a plugin or a credit section"},
 		{"both sections", "version: 1\nimage: {}\naudio: {}\n", "not image and audio"},
 		{"font and model", "version: 1\nfont: {}\nmodel: {}\n", "not font and model"},
 		{"font size", "version: 1\nfont: {size: -1}\n", "size -1"},

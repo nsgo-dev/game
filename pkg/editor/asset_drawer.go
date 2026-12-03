@@ -773,7 +773,7 @@ func (e *Editor) AssetDrawerSnapshot() AssetDrawerSnapshot {
 }
 
 func (e *Editor) ensureAssetDrawerCatalog() ([]AssetDrawerItem, []string) {
-	key := fmt.Sprintf("%s\x00%d\x00%d\x00%d\x00%d\x00%s", e.ProjectPath, e.filesRev, e.assetsRev, e.assetDrawer.drawerRev, e.scenesRev, e.ResolvedLanguage())
+	key := fmt.Sprintf("%s\x00%d\x00%d\x00%d\x00%d\x00%s\x00%s", e.ProjectPath, e.filesRev, e.assetsRev, e.assetDrawer.drawerRev, e.scenesRev, e.ResolvedLanguage(), strings.Join(e.enabledPlugins, ","))
 	if e.Project == nil || e.ProjectPath == "" {
 		// Standalone mode without a project directory: list resolver atlas frames.
 		return e.buildResolverOnlyAssets(), nil
@@ -856,7 +856,7 @@ func (e *Editor) ensureAssetDrawerCatalog() ([]AssetDrawerItem, []string) {
 			sourceSidecars[p[:len(p)-len(".source.yml")]] = true
 			return nil
 		}
-		if !scan.IsAsset(p) {
+		if !scan.IsAsset(p) && !e.isPluginAssetPath(p) {
 			return nil
 		}
 		if outputRoot || outputSet[p] {
@@ -1306,6 +1306,9 @@ func formatAssetMeta(e *Editor, prefix string, useCount int, unused, generated b
 }
 
 func (e *Editor) classifyAssetPath(rel string, isTilesetImage bool) (AssetDrawerKind, string) {
+	if plug, imp, ok := e.matchPluginImporter(rel); ok {
+		return AssetKindAll, e.translatePluginText(plug, imp.LabelKey, imp.Label)
+	}
 	lower := strings.ToLower(rel)
 	if strings.HasSuffix(lower, ".tileset.yaml") || strings.HasSuffix(lower, ".tileset.yml") {
 		return AssetKindTiles, e.T("assetDrawer.kindLabelTileset")

@@ -227,6 +227,7 @@ var formatVersions = map[string]string{
 	"importsettings.AssetSourceCurrentVersion":      "importsettings#source",
 	"importsettings.AssetSourceVersion":             "importsettings#source",
 	"importsettings.CurrentVersion":                 "importsettings",
+	"importsettings.MinVersion":                     "importsettings",
 	"input.GlyphSetVersion":                         "input#glyphs",
 	"input.TouchLayoutVersion":                      "input#touch",
 	"placeholder/internal/samplegltf.GLBVersion":    "",

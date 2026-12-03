@@ -165,10 +165,13 @@ func (e *Editor) BuildAssetsWith(opts AssetsBuildOptions) error {
 	return e.startAssetsBuild("", opts)
 }
 
-// ReimportAsset runs `go tool game assets` for relPath (or Editor.SelectedFile when relPath is empty) off the UI goroutine, streaming output into the Output panel, and reloads changed atlases and textures once the build succeeds.
+// ReimportAsset runs `go tool game assets` (or the active plugin AssetImporter for a plugin-owned asset) for relPath (or Editor.SelectedFile when relPath is empty) off the UI goroutine, streaming output into the Output panel, and reloads changed atlases and textures once the build succeeds.
 func (e *Editor) ReimportAsset(relPath string) error {
 	if e == nil || e.Project == nil || e.ProjectPath == "" {
 		return ErrNoProject
+	}
+	if e.playing {
+		return ErrPlaying
 	}
 	if relPath == "" {
 		relPath = e.SelectedFile
@@ -177,10 +180,100 @@ func (e *Editor) ReimportAsset(relPath string) error {
 	if err != nil {
 		return err
 	}
-	if e.AssetImportKind(clean) == AssetImportNone {
+	kind := e.AssetImportKind(clean)
+	if kind == AssetImportNone {
 		return fmt.Errorf("editor: %q is not an importable asset", relPath)
 	}
+	if kind == AssetImportPlugin {
+		return e.reimportPluginAsset(clean)
+	}
 	return e.startAssetsBuild(clean, AssetsBuildOptions{})
+}
+
+// reimportPluginAsset runs the active plugin AssetImporter for clean off the UI goroutine under the same run state as startAssetsBuild, so a second Reimport or Build Assets returns ErrAssetsBuilding and CancelAssetsBuild cancels the importer's context.
+func (e *Editor) reimportPluginAsset(clean string) error {
+	if e.AssetsBuilding() {
+		return ErrAssetsBuilding
+	}
+	job, err := e.preparePluginImport(clean)
+	if err != nil {
+		e.reportStatusError("Reimport failed: " + err.Error())
+		return err
+	}
+	e.assetBuild.mu.Lock()
+	if e.assetBuild.run != nil {
+		e.assetBuild.mu.Unlock()
+		_ = job.root.Close()
+		return ErrAssetsBuilding
+	}
+	projectPath := e.ProjectPath
+	projectDir := filepath.Dir(projectPath)
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &assetBuildRun{
+		project: projectPath,
+		cancel:  cancel,
+		done:    make(chan struct{}),
+	}
+	e.assetBuild.run = run
+	e.assetBuild.lastErr = nil
+	e.assetBuild.mu.Unlock()
+
+	e.output.mu.Lock()
+	e.output.open = true
+	e.output.mu.Unlock()
+	e.appendOutputEntry(OutputEditor, OutputInfo, fmt.Sprintf("Reimporting %s: plugin importer %s", clean, job.fullID), projectDir)
+	e.setStatusWithoutLogging("Reimporting " + clean + "…")
+	e.notify()
+
+	go func() {
+		defer cancel()
+		outputs, runErr := job.run(ctx)
+		e.postAssetBuildUI(func() {
+			e.assetBuild.mu.Lock()
+			active := e.assetBuild.run == run
+			if !active {
+				e.assetBuild.mu.Unlock()
+				run.finish()
+				return
+			}
+			e.assetBuild.run = nil
+			e.assetBuild.mu.Unlock()
+
+			fail := func(msg string, err error) {
+				e.assetBuild.mu.Lock()
+				e.assetBuild.lastErr = err
+				e.assetBuild.mu.Unlock()
+				e.reportStatusError(msg + err.Error())
+				run.finish()
+			}
+			if runErr != nil {
+				fail("Reimport failed: ", runErr)
+				return
+			}
+			e.afterPluginImport()
+			for _, out := range outputs {
+				e.appendOutputEntry(OutputEditor, OutputInfo, "wrote "+out, projectDir)
+			}
+			reloaded, reloadErr := e.ReloadAssets()
+			if reloadErr != nil {
+				fail("Assets reload failed: ", reloadErr)
+				return
+			}
+			doneMsg := formatAssetBuildDoneStatus(clean, reloaded)
+			if len(outputs) > 0 {
+				word := "outputs"
+				if len(outputs) == 1 {
+					word = "output"
+				}
+				doneMsg = fmt.Sprintf("%s (%d %s)", doneMsg, len(outputs), word)
+			}
+			e.appendOutputEntry(OutputEditor, OutputInfo, doneMsg, projectDir)
+			e.setStatusWithoutLogging(doneMsg)
+			e.notify()
+			run.finish()
+		})
+	}()
+	return nil
 }
 
 func (e *Editor) startAssetsBuild(assetRel string, opts AssetsBuildOptions) error {

@@ -339,6 +339,22 @@ image:
 
 Insets must be non-negative, at least one side must be positive, and opposite sides must not overlap (`left + right < width` and `top + bottom < height`); unknown fields and invalid or overlapping insets are refused with file, line, and fix guidance. When `go tool game assets` packs an atlas, inputs with `image.nineSlice` stay untrimmed so the packed frame matches the authored insets, and their center rectangles are written to `meta.slices` in the packed JSON so `sprite.LoadAtlas` loads them into `Atlas.Slices` identically to an Aseprite export. Screen files reference them with `type: image` and `scale: nine_slice` (see [gameui](gameui.md#screen-files-screenyaml)).
 
+## Plugin asset importers
+
+Editor plugins can register custom `editor.AssetImporter` and `editor.AssetPreview` extensions (see [Editor](editor.md)) for source formats outside the built-in image, audio, font, and glTF pipeline. Settings for a plugin-owned source file live in its `*.import.yaml` sidecar under the optional `plugin` section, which uses schema version 2 (`https://nsgo.games/schemas/import.v2.json`); version 1 sidecars without `plugin` remain byte-for-byte unchanged:
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v2.json
+version: 2
+plugin:
+  importer: skelkit.skeleton
+  settings:
+    premultiplied: true
+    scale: 0.5
+```
+
+Plugin importers cannot claim a built-in image, audio, font, or model extension (such as `.png` or `.gltf`), and their settings are limited to bool, int, float, string, and string-list fields; `RegisterPlugin` refuses anything else. They run inside the project's editor (`ReimportAsset` runs the importer off the UI goroutine and `CancelAssetsBuild` cancels it; `RunAssetImporter` runs it on the caller's goroutine) and write only plain-text or binary media outputs confined inside the project root so the generated files can be reviewed and committed. Because `go tool game assets` does not link project plugins, it leaves plugin-owned sources untouched and lists each one in its report (`plugin <importer> <path>` in `assetbuild.Report.PluginSources`) instead of failing.
+
 ## Remote assets
 
 For loose files hosted on a CDN (such as music tracks or per-level art kept out of mini-game or web bundles), configure [`assets.remote`](cli.md#assets) in `game.yaml` so `go tool game assets` copies them to content-hashed paths (`<name>.<hash8>.<ext>`) and writes a sorted, versioned `remote.yaml` manifest, then import `github.com/nsgo-dev/game/pkg/assets/remote` and pass `remote.With` when creating the `Manager` (games that do not import `pkg/assets/remote` never link `net/http` or `crypto/tls`):

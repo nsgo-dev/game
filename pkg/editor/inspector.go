@@ -447,6 +447,12 @@ func inspectorSchemaKey(ed *Editor) string {
 		return "remote"
 	}
 	if rel, kind := ed.inspectedImportAsset(); rel != "" {
+		if kind == AssetImportPlugin {
+			if plug, imp, ok := ed.matchPluginImporter(rel); ok {
+				return "asset:plugin:" + plug.Name + "." + imp.ID + ":" + rel
+			}
+			return "asset:plugin:missing:" + rel
+		}
 		return "asset:" + string(kind) + ":" + rel
 	}
 	tabPrefix := fmt.Sprintf("T%d:", ed.activeTabID())

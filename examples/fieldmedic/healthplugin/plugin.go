@@ -2,9 +2,13 @@
 package healthplugin
 
 import (
+	"bytes"
+	"context"
+	"encoding/csv"
 	"fmt"
 	"maps"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/game/examples/fieldmedic/health"
@@ -13,6 +17,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
+	"go.yaml.in/yaml/v3"
 )
 
 // Name is the plugin's name, which game.yaml lists under plugins: to turn it on.
@@ -70,6 +75,33 @@ func Plugin() editor.Plugin {
 			Run: func(ed *editor.Editor, t editor.ContextRef) error {
 				return Heal(ed, t.ObjectID)
 			},
+		}},
+		Importers: []editor.AssetImporter{{
+			ID:         "roster",
+			Extensions: []string{".ward.csv"},
+			Label:      "Ward Roster",
+			Settings: []sceneformat.Field{
+				{
+					Name:    "defaultMax",
+					Kind:    sceneformat.FieldInt,
+					Default: health.DefaultMax,
+					Min:     sceneformat.Float64(1),
+					Max:     sceneformat.Float64(health.Limit),
+					Step:    1,
+					Doc:     "Default maximum hit points when a roster row omits max.",
+				},
+				{
+					Name:    "includeHealthy",
+					Kind:    sceneformat.FieldBool,
+					Default: true,
+					Doc:     "Include full-health patients in the imported ward roster.",
+				},
+			},
+			Import: importWardRoster,
+		}},
+		Previews: []editor.AssetPreview{{
+			Extensions: []string{".ward.csv"},
+			Draw:       drawWardRosterPreview,
 		}},
 	}
 }
@@ -318,4 +350,94 @@ func (c *healAll) Undo() {
 			o.Components[health.Name] = c.before[i]
 		}
 	}
+}
+
+// wardRoster is the plain-text YAML document importWardRoster writes beside a .ward.csv roster as <name>.roster.yaml.
+type wardRoster struct {
+	Version  int             `yaml:"version"`
+	Patients []rosterPatient `yaml:"patients"`
+}
+
+// rosterPatient is one imported roster row, with hp clamped to [0, max].
+type rosterPatient struct {
+	ID  string `yaml:"id"`
+	HP  int    `yaml:"hp"`
+	Max int    `yaml:"max"`
+}
+
+// importWardRoster imports a CSV patient roster ("id,hp[,max]") into a plain-text YAML summary beside it.
+func importWardRoster(_ context.Context, in editor.ImportInput) (editor.ImportResult, error) {
+	raw, err := in.Root.ReadFile(in.Path)
+	if err != nil {
+		return editor.ImportResult{}, err
+	}
+	defaultMax, _ := in.Settings["defaultMax"].(int)
+	if defaultMax <= 0 {
+		defaultMax = health.DefaultMax
+	}
+	includeHealthy, ok := in.Settings["includeHealthy"].(bool)
+	if !ok {
+		includeHealthy = true
+	}
+	r := csv.NewReader(bytes.NewReader(raw))
+	r.FieldsPerRecord = -1
+	rows, err := r.ReadAll()
+	if err != nil {
+		return editor.ImportResult{}, fmt.Errorf("health.roster: parse %s: %w", in.Path, err)
+	}
+	roster := wardRoster{Version: 1, Patients: []rosterPatient{}}
+	for i, row := range rows {
+		if len(row) < 2 {
+			continue
+		}
+		id := strings.TrimSpace(row[0])
+		if id == "" || (i == 0 && strings.EqualFold(id, "id")) {
+			continue
+		}
+		hp, err := strconv.Atoi(strings.TrimSpace(row[1]))
+		if err != nil {
+			return editor.ImportResult{}, fmt.Errorf("health.roster: row %d hp: %w", i+1, err)
+		}
+		maxHP := defaultMax
+		if len(row) >= 3 && strings.TrimSpace(row[2]) != "" {
+			maxHP, err = strconv.Atoi(strings.TrimSpace(row[2]))
+			if err != nil {
+				return editor.ImportResult{}, fmt.Errorf("health.roster: row %d max: %w", i+1, err)
+			}
+		}
+		maxHP = max(maxHP, 1)
+		hp = min(max(hp, 0), maxHP)
+		if !includeHealthy && hp == maxHP {
+			continue
+		}
+		roster.Patients = append(roster.Patients, rosterPatient{ID: id, HP: hp, Max: maxHP})
+	}
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(roster); err != nil {
+		return editor.ImportResult{}, fmt.Errorf("health.roster: encode %s: %w", in.Path, err)
+	}
+	if err := enc.Close(); err != nil {
+		return editor.ImportResult{}, fmt.Errorf("health.roster: encode %s: %w", in.Path, err)
+	}
+	outRel := strings.TrimSuffix(in.Path, ".ward.csv") + ".roster.yaml"
+	if err := in.Root.WriteFile(outRel, b.Bytes(), 0o644); err != nil {
+		return editor.ImportResult{}, err
+	}
+	return editor.ImportResult{Outputs: []string{outRel}}, nil
+}
+
+// drawWardRosterPreview draws a medical cross badge for .ward.csv assets in the asset drawer.
+func drawWardRosterPreview(_ *editor.Editor, d *core.Drawing, _ string, w, h float32) bool {
+	if w < 8 || h < 8 {
+		return false
+	}
+	side := min(w, h) * 0.56
+	arm := side * 0.34
+	cx, cy := w/2, h/2
+	d.SetFillColor(core.RGBA(0xEF4444, 1))
+	d.FillRect(cx-arm/2, cy-side/2, arm, side)
+	d.FillRect(cx-side/2, cy-arm/2, side, arm)
+	return true
 }

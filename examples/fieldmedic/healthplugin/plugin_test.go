@@ -588,3 +588,49 @@ func TestHealObjectContextMenuAndMCPTool(t *testing.T) {
 		}
 	})
 }
+
+func TestWardRosterImporterAndPreview(t *testing.T) {
+	ed := newEditor(t)
+	root := filepath.Dir(ed.ProjectPath)
+	if err := os.MkdirAll(filepath.Join(root, "rosters"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	csvPath := filepath.Join(root, "rosters", "night.ward.csv")
+	if err := os.WriteFile(csvPath, []byte("id,hp,max\nada,10,10\nbram,5,\n\"c: #1\",3,4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if kind := ed.AssetImportKind("rosters/night.ward.csv"); kind != editor.AssetImportPlugin {
+		t.Fatalf("AssetImportKind = %q, want %q", kind, editor.AssetImportPlugin)
+	}
+	if err := ed.SetPluginImportSetting("rosters/night.ward.csv", "defaultMax", 14); err != nil {
+		t.Fatalf("SetPluginImportSetting defaultMax: %v", err)
+	}
+	if err := ed.SetPluginImportSetting("rosters/night.ward.csv", "includeHealthy", false); err != nil {
+		t.Fatalf("SetPluginImportSetting includeHealthy: %v", err)
+	}
+
+	res, err := ed.RunAssetImporter(context.Background(), "rosters/night.ward.csv")
+	if err != nil {
+		t.Fatalf("RunAssetImporter: %v", err)
+	}
+	if !reflect.DeepEqual(res.Outputs, []string{"rosters/night.roster.yaml"}) {
+		t.Fatalf("Outputs = %v", res.Outputs)
+	}
+	outBytes, err := os.ReadFile(filepath.Join(root, "rosters", "night.roster.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "version: 1\npatients:\n  - id: bram\n    hp: 5\n    max: 14\n  - id: 'c: #1'\n    hp: 3\n    max: 4\n"
+	if string(outBytes) != want {
+		t.Fatalf("roster output =\n%s\nwant\n%s", outBytes, want)
+	}
+
+	d := &core.Drawing{}
+	if !ed.DrawAssetPreview(d, "rosters/night.ward.csv", 64, 64) || len(d.Ops) == 0 {
+		t.Fatalf("DrawAssetPreview did not draw medical cross (ops=%d)", len(d.Ops))
+	}
+	if ed.DrawAssetPreview(&core.Drawing{}, "rosters/night.ward.csv", 4, 4) {
+		t.Fatal("DrawAssetPreview should return false for tiny preview to trigger fallback")
+	}
+}

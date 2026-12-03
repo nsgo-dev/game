@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/project"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -105,6 +107,18 @@ func assetImportInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 		}
 	}
 
+	initInfo := core.Untracked(cx, readInfo)
+	kindBadgeText := localizedImportKind(ed, kind)
+	if kind == AssetImportPlugin && initInfo.PluginLabel != "" {
+		kindBadgeText = initInfo.PluginLabel
+	}
+	reimportDisabled := func() bool {
+		if buildDisabled() {
+			return true
+		}
+		return readInfo().PluginMissing
+	}
+
 	nodes := []core.Node{
 		core.View{
 			Style: core.Style{Gap: 4},
@@ -125,7 +139,7 @@ func assetImportInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 							TestID: "import-asset-kind",
 							Children: []core.Node{
 								ui.Badge{
-									Text:    localizedImportKind(ed, kind),
+									Text:    kindBadgeText,
 									Variant: ui.BadgeNeutral,
 								},
 							},
@@ -154,7 +168,7 @@ func assetImportInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 					Label:    ed.T("assetImport.reimportLabel"),
 					Size:     ui.SizeSmall,
 					Variant:  ui.ButtonPrimary,
-					Disabled: buildDisabled,
+					Disabled: reimportDisabled,
 					OnPress: func() {
 						ed.report(ed.ReimportAsset(relPath))
 					},
@@ -202,6 +216,9 @@ func assetImportInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint6
 	case AssetImportModel:
 		nodes = append(nodes, sectionHeader(ed.T("assetImport.section.model")))
 		nodes = append(nodes, modelImportFields(cx, ed, rev, relPath, readInfo, disabled, fieldRow, resetBtn)...)
+	case AssetImportPlugin:
+		nodes = append(nodes, sectionHeader(ed.T("assetImport.section.plugin")))
+		nodes = append(nodes, pluginImportFields(cx, ed, relPath, initInfo, readInfo, disabled, fieldRow, resetBtn)...)
 	}
 
 	nodes = append(nodes, creditImportSection(cx, ed, rev, relPath, readInfo, disabled, colors))
@@ -2033,8 +2050,252 @@ func localizedImportKind(ed *Editor, kind AssetImportKind) string {
 		return ed.T("assetImport.kind.font")
 	case AssetImportModel:
 		return ed.T("assetImport.kind.model")
+	case AssetImportPlugin:
+		return ed.T("assetImport.kind.plugin")
 	default:
 		return string(kind)
+	}
+}
+
+func pluginImportFields(
+	cx *core.Scope,
+	ed *Editor,
+	relPath string,
+	initInfo AssetImportInfo,
+	readInfo func() AssetImportInfo,
+	disabled func() bool,
+	fieldRow func(string, func() string, core.Node, core.Node) core.Node,
+	resetBtn func(string, string, func() bool, func()) core.Node,
+) []core.Node {
+	colors := ui.ColorsOf(cx)
+	pal := ed.Palette(cx)
+
+	if initInfo.PluginMissing {
+		plugName := cmp.Or(initInfo.PluginName, initInfo.PluginImporter)
+		nodes := []core.Node{
+			core.View{
+				TestID: "import-plugin-missing",
+				Style: core.Style{
+					Padding:      core.Symmetric(8, 10),
+					Gap:          4,
+					CornerRadius: 6,
+					Background:   pal.Warning.Fill,
+					Borders:      core.Edges{Top: 1, Right: 1, Bottom: 1, Left: 2},
+					BorderColor:  pal.Warning.Edge,
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: ed.T("assetImport.plugin.missingNotice",
+							l10n.Param("plugin", plugName),
+							l10n.Param("importer", initInfo.PluginImporter),
+						),
+						Style: core.Style{FontSize: 11.5, FontWeight: 600, Color: pal.Warning.Fg},
+					},
+					core.Text{
+						Content: ed.T("assetImport.plugin.missingPreserved"),
+						Style:   core.Style{FontSize: 11, Color: pal.TextMuted},
+					},
+				},
+			},
+		}
+		if initInfo.Sidecar != nil && initInfo.Sidecar.Plugin != nil && len(initInfo.Sidecar.Plugin.Settings) > 0 {
+			keys := slices.Sorted(maps.Keys(initInfo.Sidecar.Plugin.Settings))
+			for _, k := range keys {
+				keyName := k
+				nodes = append(nodes, fieldRow(
+					keyName,
+					nil,
+					core.Text{
+						TestID: "import-plugin-preserved-" + keyName,
+						ContentFunc: func() string {
+							info := readInfo()
+							if info.Sidecar != nil && info.Sidecar.Plugin != nil {
+								if v, ok := info.Sidecar.Plugin.Settings[keyName]; ok {
+									return formatPluginSettingValue(v)
+								}
+							}
+							return ""
+						},
+						Style: core.Style{FontSize: 11.5, Color: colors.Muted()},
+					},
+					nil,
+				))
+			}
+		}
+		return nodes
+	}
+
+	nodes := []core.Node{
+		core.Show{
+			When: func() bool { return readInfo().PluginSettingsErr != nil },
+			Then: func(cx *core.Scope) core.Node {
+				return core.Text{
+					TestID: "import-plugin-settings-error",
+					ContentFunc: func() string {
+						if err := readInfo().PluginSettingsErr; err != nil {
+							return err.Error()
+						}
+						return ""
+					},
+					Style: core.Style{FontSize: 11, Color: colors.Danger()},
+				}
+			},
+		},
+	}
+
+	if len(initInfo.PluginSettingsSchema) == 0 {
+		nodes = append(nodes, core.Text{
+			TestID:  "import-plugin-no-settings",
+			Content: ed.T("assetImport.plugin.noSettings"),
+			Style:   core.Style{FontSize: 11.5, Color: colors.Muted()},
+		})
+		return nodes
+	}
+
+	for _, f := range initInfo.PluginSettingsSchema {
+		field := f
+		testID := "import-plugin-field-" + field.Name
+		get := func() any {
+			v, _ := readInfo().EffectivePluginSetting(field.Name)
+			return v
+		}
+		overridden := func() bool {
+			_, ov := readInfo().EffectivePluginSetting(field.Name)
+			return ov
+		}
+		set := func(v any) {
+			ed.report(ed.SetPluginImportSetting(relPath, field.Name, v))
+		}
+		tip := func() string {
+			return field.Doc
+		}
+		ctrl := pluginImportFieldControl(ed, field, testID, disabled, get, set)
+		reset := resetBtn(
+			testID+"-reset",
+			ed.T("assetImport.plugin.resetField", l10n.Param("field", field.Name)),
+			overridden,
+			func() {
+				ed.report(ed.ResetPluginImportSetting(relPath, field.Name))
+			},
+		)
+		nodes = append(nodes, fieldRow(field.Name, tip, ctrl, reset))
+	}
+
+	return nodes
+}
+
+func pluginImportFieldControl(
+	ed *Editor,
+	f sceneformat.Field,
+	testID string,
+	disabled func() bool,
+	get func() any,
+	set func(any),
+) core.Node {
+	lo, hi := math.Inf(-1), math.Inf(1)
+	if f.Min != nil {
+		lo = *f.Min
+	}
+	if f.Max != nil {
+		hi = *f.Max
+	}
+	clamp := func(v float64) float64 {
+		if f.Min != nil && v < *f.Min {
+			v = *f.Min
+		}
+		if f.Max != nil && v > *f.Max {
+			v = *f.Max
+		}
+		return v
+	}
+	number := func() float64 {
+		switch n := get().(type) {
+		case int:
+			return float64(n)
+		case int64:
+			return float64(n)
+		case float64:
+			return n
+		case float32:
+			return float64(n)
+		default:
+			return 0
+		}
+	}
+	switch f.Kind {
+	case sceneformat.FieldBool:
+		return ui.Checkbox{
+			TestID:   testID,
+			Label:    f.Name,
+			Disabled: disabled,
+			Checked: func() bool {
+				b, _ := get().(bool)
+				return b
+			},
+			OnChange: func(checked bool) { set(checked) },
+		}
+	case sceneformat.FieldInt:
+		return ui.NumberInput{
+			TestID:   testID,
+			Label:    f.Name,
+			Min:      lo,
+			Max:      hi,
+			Step:     cmp.Or(f.Step, 1),
+			Disabled: disabled,
+			Value:    number,
+			OnChange: func(v float64) { set(int(math.Round(clamp(v)))) },
+		}
+	case sceneformat.FieldFloat:
+		return ui.NumberInput{
+			TestID:   testID,
+			Label:    f.Name,
+			Min:      lo,
+			Max:      hi,
+			Step:     cmp.Or(f.Step, 0.1),
+			Format:   func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) },
+			Disabled: disabled,
+			Value:    number,
+			OnChange: func(v float64) { set(clamp(v)) },
+		}
+	case sceneformat.FieldStringList:
+		return ui.Input{
+			TestID:      testID,
+			Label:       f.Name,
+			Placeholder: ed.T("inspectorExtra.stringListPlaceholder"),
+			Disabled:    disabled,
+			Value: func() string {
+				return strings.Join(stringSliceFromAny(get()), ", ")
+			},
+			OnSubmit: func(text string) { set(parseStringListInput(text)) },
+		}
+	default:
+		if len(f.Enum) > 0 {
+			opts := make([]ui.Option[string], len(f.Enum))
+			for i, v := range f.Enum {
+				opts[i] = ui.Option[string]{Value: v, Label: v}
+			}
+			return ui.Select[string]{
+				TestID:   testID,
+				Label:    f.Name,
+				Options:  opts,
+				Disabled: disabled,
+				Value: func() string {
+					s, _ := get().(string)
+					return s
+				},
+				OnChange: func(v string) { set(v) },
+			}
+		}
+		return ui.Input{
+			TestID:   testID,
+			Label:    f.Name,
+			Disabled: disabled,
+			Value: func() string {
+				s, _ := get().(string)
+				return s
+			},
+			OnSubmit: func(text string) { set(text) },
+		}
 	}
 }
 

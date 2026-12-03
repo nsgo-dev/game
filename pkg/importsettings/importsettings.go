@@ -20,14 +20,33 @@ import (
 // Suffix is appended to an asset's file name to name its sidecar, such as hero.png.import.yaml beside hero.png.
 const Suffix = ".import.yaml"
 
-// CurrentVersion is the sidecar schema version this package reads and writes.
-const CurrentVersion = 1
+// MinVersion is the oldest sidecar schema version this package reads and writes.
+// Version 1 sidecars hold image, audio, font, model, and credit sections and encode unchanged.
+const MinVersion = 1
 
-// SchemaURL is where the JSON Schema of version 1 sidecars is published. Encode names it in a yaml-language-server comment on a sidecar's first line, so editors that run the YAML language server validate and complete the file as it is written.
+// CurrentVersion is the newest sidecar schema version this package reads and writes.
+// Version 2 adds the optional plugin section for editor plugin asset importers.
+const CurrentVersion = 2
+
+// SchemaURL is where the JSON Schema of version 1 sidecars is published. Encode names it in a yaml-language-server comment on a version 1 sidecar's first line, so editors that run the YAML language server validate and complete the file as it is written.
 const SchemaURL = "https://nsgo.games/schemas/import.v1.json"
 
-// SchemaComment is the first line Encode writes: a YAML comment that points a YAML language server at SchemaURL. Parse ignores it like any other comment.
+// SchemaComment is the first line Encode writes for version 1 sidecars: a YAML comment that points a YAML language server at SchemaURL. Parse ignores it like any other comment.
 const SchemaComment = "# yaml-language-server: $schema=" + SchemaURL
+
+// SchemaURLV2 is where the JSON Schema of version 2 sidecars (adding the plugin section) is published.
+const SchemaURLV2 = "https://nsgo.games/schemas/import.v2.json"
+
+// SchemaCommentV2 is the first line Encode writes for version 2 sidecars: a YAML comment that points a YAML language server at SchemaURLV2.
+const SchemaCommentV2 = "# yaml-language-server: $schema=" + SchemaURLV2
+
+// SchemaCommentFor returns the first line Encode writes for a sidecar of version: SchemaComment for version 1 and SchemaCommentV2 for version 2.
+func SchemaCommentFor(version int) string {
+	if version >= CurrentVersion {
+		return SchemaCommentV2
+	}
+	return SchemaComment
+}
 
 // FilterKey is the key of a KTX2 texture's key/value data that game assets and game tex write Image.Filter under and render3d.LoadKTX2 reads.
 const FilterKey = "game.filter"
@@ -45,9 +64,9 @@ func IsSidecar(name string) bool {
 	return strings.HasSuffix(name, Suffix)
 }
 
-// File is one asset's import settings and credit. It holds at least one section: at most one of Image, Audio, Font and Model, for how game assets imports the asset, and Credit for who made it and under what license.
+// File is one asset's import settings and credit. It holds at least one section: at most one of Image, Audio, Font, Model, and Plugin, for how the asset is imported, and Credit for who made it and under what license.
 type File struct {
-	// Version is the schema version; it must equal CurrentVersion (1).
+	// Version is the schema version, from MinVersion (1) to CurrentVersion (2). Version 1 sidecars encode byte-for-byte unchanged; version 2 adds Plugin.
 	Version int `yaml:"version" schema:"required"`
 	// Image holds the settings of an image (PNG or JPEG).
 	Image *Image `yaml:"image,omitempty"`
@@ -57,6 +76,8 @@ type File struct {
 	Font *Font `yaml:"font,omitempty"`
 	// Model holds the settings of a model (glTF or GLB) that a model target packs into one GLB file.
 	Model *Model `yaml:"model,omitempty"`
+	// Plugin holds the importer identifier and settings for an asset handled by an editor plugin (version 2).
+	Plugin *Plugin `yaml:"plugin,omitempty"`
 	// Credit records who made the asset and its license, which game release and game credits list in the credits file; any kind of asset may carry one.
 	Credit *Credit `yaml:"credit,omitempty"`
 }
@@ -614,13 +635,19 @@ type ModelSlice struct {
 	Loop *bool `yaml:"loop,omitempty"`
 }
 
-// Sections returns the names of the import sections f holds, of "image", "audio", "font" and "model" in that order; Validate allows at most one.
+// Sections returns the names of the import sections f holds, of "image", "audio", "font", "model", and "plugin" in that order; Validate allows at most one.
 func (f *File) Sections() []string {
 	var names []string
 	for _, s := range []struct {
 		name string
 		set  bool
-	}{{"image", f.Image != nil}, {"audio", f.Audio != nil}, {"font", f.Font != nil}, {"model", f.Model != nil}} {
+	}{
+		{"image", f.Image != nil},
+		{"audio", f.Audio != nil},
+		{"font", f.Font != nil},
+		{"model", f.Model != nil},
+		{"plugin", f.Plugin != nil},
+	} {
 		if s.set {
 			names = append(names, s.name)
 		}
@@ -631,7 +658,7 @@ func (f *File) Sections() []string {
 // Parse decodes a sidecar and validates it.
 func Parse(data []byte) (*File, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, loaderr.Locate(loaderr.Errorf("", fmt.Sprintf("add an import sidecar starting with version: %d and at least one section", CurrentVersion), "importsettings: empty sidecar"), "", data, "")
+		return nil, loaderr.Locate(loaderr.Errorf("", fmt.Sprintf("add an import sidecar starting with version: %d (or %d for plugin importers) and at least one section", MinVersion, CurrentVersion), "importsettings: empty sidecar"), "", data, "")
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -661,10 +688,13 @@ func Parse(data []byte) (*File, error) {
 	if f.Model != nil {
 		f.Model.normalize()
 	}
+	if f.Plugin != nil {
+		f.Plugin.normalize()
+	}
 	return &f, nil
 }
 
-// Encode validates f and writes it as deterministic 2-space YAML, SchemaComment on its first line, that Parse reads back unchanged.
+// Encode validates f and writes it as deterministic 2-space YAML, starting with SchemaCommentFor(f.Version), that Parse reads back unchanged.
 func Encode(f *File) ([]byte, error) {
 	if err := f.Validate(); err != nil {
 		return nil, err
@@ -715,8 +745,14 @@ func Encode(f *File) ([]byte, error) {
 		c.Model = &m
 		f = &c
 	}
+	if f.Plugin != nil {
+		c, p := *f, *f.Plugin
+		p.Settings = encodePluginSettings(p.Settings)
+		c.Plugin = &p
+		f = &c
+	}
 	var buf bytes.Buffer
-	buf.WriteString(SchemaComment + "\n")
+	buf.WriteString(SchemaCommentFor(f.Version) + "\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(f); err != nil {
@@ -729,13 +765,16 @@ func Encode(f *File) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Validate checks f: the version, at least one section and at most one of image, audio, font and model, known formats and filters, values in range, and a credit with an author and a valid SPDX license expression.
+// Validate checks f: the version, at least one section and at most one of image, audio, font, model, and plugin, known formats and filters, values in range, and a credit with an author and a valid SPDX license expression.
 func (f *File) Validate() error {
 	if f == nil {
 		return loaderr.Errorf("", "pass a non-nil *importsettings.File to Validate", "importsettings: nil sidecar")
 	}
-	if f.Version != CurrentVersion {
-		return loaderr.Errorf("version", fmt.Sprintf("set version: %d at the top of the import sidecar", CurrentVersion), "importsettings: version %d is not supported; want %d", f.Version, CurrentVersion)
+	if f.Version < MinVersion || f.Version > CurrentVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d (or %d for plugin importers) at the top of the import sidecar", MinVersion, CurrentVersion), "importsettings: version %d is not supported; want %d or %d", f.Version, MinVersion, CurrentVersion)
+	}
+	if f.Plugin != nil && f.Version < CurrentVersion {
+		return loaderr.Errorf("plugin", fmt.Sprintf("set version: %d at the top of the import sidecar to use the plugin section", CurrentVersion), "importsettings: plugin section requires version %d (got %d)", CurrentVersion, f.Version)
 	}
 	if f.Credit != nil {
 		if err := f.Credit.validate(); err != nil {
@@ -745,10 +784,10 @@ func (f *File) Validate() error {
 	switch sections := f.Sections(); {
 	case len(sections) == 0:
 		if f.Credit == nil {
-			return loaderr.Errorf("", "add an image, audio, font, model, or credit section to the sidecar", "importsettings: a sidecar needs an image, an audio, a font, a model or a credit section")
+			return loaderr.Errorf("", "add an image, audio, font, model, plugin, or credit section to the sidecar", "importsettings: a sidecar needs an image, an audio, a font, a model, a plugin or a credit section")
 		}
 	case len(sections) > 1:
-		return loaderr.Errorf(sections[1], fmt.Sprintf("keep only one import section (image, audio, font, or model) per sidecar and remove %s", sections[1]), "importsettings: a sidecar holds one of the image, audio, font and model sections, not %s", strings.Join(sections, " and "))
+		return loaderr.Errorf(sections[1], fmt.Sprintf("keep only one import section (image, audio, font, model, or plugin) per sidecar and remove %s", sections[1]), "importsettings: a sidecar holds one of the image, audio, font, model and plugin sections, not %s", strings.Join(sections, " and "))
 	case f.Image != nil:
 		if err := f.Image.validate(); err != nil {
 			return err
@@ -761,8 +800,12 @@ func (f *File) Validate() error {
 		if err := f.Font.validate(); err != nil {
 			return err
 		}
-	default:
+	case f.Model != nil:
 		if err := f.Model.validate(); err != nil {
+			return err
+		}
+	default:
+		if err := f.Plugin.validate(); err != nil {
 			return err
 		}
 	}

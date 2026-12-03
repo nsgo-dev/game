@@ -425,7 +425,7 @@ turns:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `<asset>.import.yaml` beside an image, sound, font or model, such as `hero.png.import.yaml` | `version: 1` | `importsettings.Parse`, `importsettings.Encode` | [Command Line](cli.md#assets); schema `https://nsgo.games/schemas/import.v1.json` |
+| `<asset>.import.yaml` beside an image, sound, font, model or plugin-owned source, such as `hero.png.import.yaml` | `version: 1` or `2` | `importsettings.Parse`, `importsettings.Encode` | [Command Line](cli.md#assets); schemas `https://nsgo.games/schemas/import.v1.json`, `https://nsgo.games/schemas/import.v2.json` |
 
 ```yaml
 # yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
@@ -447,7 +447,17 @@ credit:
   source: https://kenney.nl/assets/kenney-fonts
 ```
 
-An image's `format` is any of `project.TextureFormats` (`rgba8`, `bc1`, `bc3`, `bc7`, `etc2`, `etc2-rgba`, `astc4x4`, `uastc`), `maxSize` is a longest side from 1 to 16384 pixels (0 keeps the size), and `targets` maps an export platform name to the `filter`, `format`, `maxSize`, `mipmaps` and `srgb` that replace the image's on that platform. A model may list `clips` (each source animation once, renamed or cut into named, non-overlapping frame `slices`, with a `loop` mode), an `fps`, `materials` mapping glTF material names to material files, and `skipNodes`. `Parse` refuses an unknown platform or format, an out-of-range size, an empty or overlapping slice, a clip name used twice and a material path outside the project. These image and model fields are recorded and checked only: `game assets` and `scenemodel` do not apply them yet.
+An image's `format` is any of `project.TextureFormats` (`rgba8`, `bc1`, `bc3`, `bc7`, `etc2`, `etc2-rgba`, `astc4x4`, `uastc`), `maxSize` is a longest side from 1 to 16384 pixels (0 keeps the size), and `targets` maps an export platform name to the `filter`, `format`, `maxSize`, `mipmaps` and `srgb` that replace the image's on that platform. A model may list `clips` (each source animation once, renamed or cut into named, non-overlapping frame `slices`, with a `loop` mode), an `fps`, `materials` mapping glTF material names to material files, and `skipNodes`. `Parse` refuses an unknown platform or format, an out-of-range size, an empty or overlapping slice, a clip name used twice and a material path outside the project. These image and model fields are recorded and checked only: `game assets` and `scenemodel` do not apply them yet. Version 2 adds an optional `plugin` section (`importer: "<plugin>.<id>"` and sorted `settings`) for editor plugin asset importers; version 1 sidecars remain unchanged and refuse `plugin`:
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v2.json
+version: 2
+plugin:
+  importer: skelkit.skeleton
+  settings:
+    premultiplied: true
+    scale: 0.5
+```
 
 <!-- format: importsettings#source -->
 ### Generated asset source sidecar

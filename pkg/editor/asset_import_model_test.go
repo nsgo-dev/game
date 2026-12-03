@@ -596,7 +596,7 @@ layers:
 		t.Fatalf("read sidecar: %v", err)
 	}
 	wantEncoded, err := importsettings.Encode(&importsettings.File{
-		Version: importsettings.CurrentVersion,
+		Version: importsettings.MinVersion,
 		Model:   &importsettings.Model{Scale: 0.25},
 		Credit:  &importsettings.Credit{Author: "Shipwright", License: "CC0-1.0"},
 	})

@@ -218,6 +218,17 @@ func screenV1Field(f reflect.StructField) jsonschema.Field {
 	return jsonschema.YAMLField(f)
 }
 
+// importV2Fields names the Go fields of importsettings.File that version 2 added; the version 1 schema leaves them out, since Validate refuses them in a version 1 sidecar.
+var importV2Fields = map[string]bool{"Plugin": true}
+
+// importV1Field maps an importsettings.File field as jsonschema.YAMLField does, skipping the plugin section added in version 2.
+func importV1Field(f reflect.StructField) jsonschema.Field {
+	if importV2Fields[f.Name] {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
 // editorSettingsV1Field maps an EditorSettings field as jsonschema.YAMLField does, skipping agent.generators added in version 2.
 func editorSettingsV1Field(f reflect.StructField) jsonschema.Field {
 	if f.Name == "Generators" {
@@ -279,8 +290,16 @@ var formats = []format{
 		types:   durationStringTypes,
 	},
 	{
-		url:     importsettings.SchemaURL,
-		title:   "NSGo game import settings (version 1)",
+		url:       importsettings.SchemaURL,
+		title:     "NSGo game import settings (version 1)",
+		typ:       reflect.TypeFor[importsettings.File](),
+		pkg:       "importsettings",
+		version:   importsettings.MinVersion,
+		fieldName: importV1Field,
+	},
+	{
+		url:     importsettings.SchemaURLV2,
+		title:   "NSGo game import settings (version 2)",
 		typ:     reflect.TypeFor[importsettings.File](),
 		pkg:     "importsettings",
 		version: importsettings.CurrentVersion,

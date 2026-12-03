@@ -1045,7 +1045,7 @@ func assetDrawerCard(ed *Editor, it AssetDrawerItem, selected bool, p theme.Pale
 	}
 
 	thumbChildren := []core.Node{
-		assetThumbnailCanvas(it, 112, 72, false, p),
+		assetThumbnailCanvas(ed, it, 112, 72, false, p),
 	}
 	if it.Missing {
 		thumbChildren = append(thumbChildren, core.View{
@@ -1242,7 +1242,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 			audioPlaying := isAudio && ed.AssetAudioPlayingPath() == sel.Path
 
 			previewChildren := []core.Node{
-				assetThumbnailCanvas(previewItem, 348, 168, audioPlaying, cur),
+				assetThumbnailCanvas(ed, previewItem, 348, 168, audioPlaying, cur),
 			}
 			if sel.Missing {
 				previewChildren = append(previewChildren, core.View{
@@ -1436,7 +1436,7 @@ func AssetInspectorView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64]) co
 							ed.SetAssetPreviewFrame(idx)
 						},
 						Children: []core.Node{
-							assetThumbnailCanvas(frItem, 36, 40, false, cur),
+							assetThumbnailCanvas(ed, frItem, 36, 40, false, cur),
 						},
 					})
 				}
@@ -1781,6 +1781,13 @@ func assetImportSummarySection(ed *Editor, info AssetImportInfo, p theme.Palette
 		size, _ := info.EffectiveFontSize()
 		pad, _ := info.EffectiveFontPadding()
 		rows = append(rows, row(ed.T("assetDrawer.importSize"), fmt.Sprintf("%d px", size)), row(ed.T("assetDrawer.importPadding"), fmt.Sprintf("%d px", pad)))
+	case AssetImportPlugin:
+		if info.PluginImporter != "" {
+			rows = append(rows, row(ed.T("assetImport.plugin.importer"), info.PluginImporter))
+		}
+		if info.PluginMissing {
+			rows = append(rows, row(ed.T("assetImport.plugin.status"), ed.T("assetImport.plugin.missingShort", l10n.Param("plugin", info.PluginName))))
+		}
 	}
 	return core.View{
 		TestID:   "asset-import-summary",
@@ -1789,7 +1796,7 @@ func assetImportSummarySection(ed *Editor, info AssetImportInfo, p theme.Palette
 	}
 }
 
-func assetThumbnailCanvas(it AssetDrawerItem, w, h float32, audioPlaying bool, p theme.Palette) core.Node {
+func assetThumbnailCanvas(ed *Editor, it AssetDrawerItem, w, h float32, audioPlaying bool, p theme.Palette) core.Node {
 	checkerAlt := ui.Alpha(p.LineRaised, 0.36)
 	return core.Canvas{
 		Style: core.Style{
@@ -1814,7 +1821,13 @@ func assetThumbnailCanvas(it AssetDrawerItem, w, h float32, audioPlaying bool, p
 				}
 			}
 
-			if it.Missing || it.Kind == AssetKindFonts {
+			if it.Missing {
+				return
+			}
+			if ed != nil && ed.drawPluginAssetPreview(d, it.Path, sw, sh) {
+				return
+			}
+			if it.Kind == AssetKindFonts {
 				return
 			}
 
