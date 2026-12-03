@@ -1803,7 +1803,7 @@ func (r *Renderer) PrepareScene(cam *scene3d.Camera) (render3d.RenderStats, erro
 	return r.prepareScene(cam, true)
 }
 
-// ShadowInfo returns the shadow maps used by the most recent prepared frame. A zero value is returned for a nil renderer or before the first successful Prepare call.
+// ShadowInfo returns the shadow maps used by the most recent prepared frame. It returns a zero value for a nil renderer. Before the first successful Prepare call every Active, Extent and TexelSize field is zero, while Resolution already reports each map's configured size.
 func (r *Renderer) ShadowInfo() ShadowInfo {
 	if r == nil {
 		return ShadowInfo{}
