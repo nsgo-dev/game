@@ -463,7 +463,7 @@ func psPluginSettingText(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], t
 		s, _ := get().(string)
 		return s
 	}
-	draft := core.NewSignal(cx, read())
+	draft := core.NewSignal(cx, core.Untracked(cx, read))
 	dirty := core.NewSignal(cx, false)
 	commit := func(text string) {
 		dirty.Set(false)
