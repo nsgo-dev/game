@@ -2223,6 +2223,40 @@ slots:
         sag: 14
 ```
 
+<!-- format: cards/deck -->
+### Card set
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` card-definition file the game loads, such as `cards/starter.yaml` | `version: 1` | `deck.ParseCardSet`, `deck.EncodeCardSet` | [cards](cards.md#deck-piles); schema `https://nsgo.games/schemas/cardset.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cardset.v1.json
+version: 1
+cards:
+  - id: strike
+    name: card.strike
+    cost: 1
+    type: attack
+    rarity: starter
+    target: one_enemy
+    upgrade: strike_plus
+    effects:
+      - op: damage
+        args:
+          amount: 6
+  - id: strike_plus
+    name: card.strike_plus
+    cost: 1
+    type: attack
+    rarity: starter
+    target: one_enemy
+    effects:
+      - op: damage
+        args:
+          amount: 9
+```
+
 ## Game data
 
 <!-- format: datatable -->

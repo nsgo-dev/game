@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/game/internal/formattest"
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/cards/deck"
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/editor"
@@ -1599,6 +1600,35 @@ func TestLootRangeSchemaAcceptsItsTwoForms(t *testing.T) {
 	bad := "version: 1\ntables:\n  - name: t\n    rolls: {min: 1}\n    entries:\n      - item: sword\n        weight: 1\n"
 	if err := s.ValidateYAML([]byte(bad)); err == nil {
 		t.Fatalf("loot schema accepted a partial range:\n%s", bad)
+	}
+}
+
+func TestCardSetSchemaShapeAndValidation(t *testing.T) {
+	s := schemaAt(t, deck.CardSetSchemaURL)
+	if s.Schema != jsonschema.Draft07 || s.ID != deck.CardSetSchemaURL {
+		t.Fatalf("$schema %q, $id %q", s.Schema, s.ID)
+	}
+	if version := s.Property("version"); version == nil || version.Const != int64(deck.CardSetFormatVersion) {
+		t.Fatalf("version property = %+v", version)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "pkg", "cards", "deck", "testdata", "starter.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ValidateYAML(data); err != nil {
+		t.Fatalf("card-set schema refused starter.yaml: %v", err)
+	}
+	for _, bad := range []string{
+		"version: 1\ncards: []\nextra: true\n",
+		"version: 2\ncards: []\n",
+		"version: 1\ncards:\n  - name: card.strike\n",
+		"version: 1\ncards:\n  - id: strike\n    cost: -1\n",
+		"version: 1\ncards:\n  - id: strike\n    target: everyone\n",
+		"version: 1\ncards:\n  - id: strike\n    effects: [{op: vanish}]\n",
+	} {
+		if err := s.ValidateYAML([]byte(bad)); err == nil {
+			t.Fatalf("card-set schema accepted invalid YAML:\n%s", bad)
+		}
 	}
 }
 

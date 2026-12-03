@@ -2223,6 +2223,40 @@ slots:
         sag: 14
 ```
 
+<!-- format: cards/deck -->
+### 卡牌定义集
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 卡牌定义文件，如 `cards/starter.yaml` | `version: 1` | `deck.ParseCardSet`、`deck.EncodeCardSet` | [cards](cards.md#牌堆)；Schema `https://nsgo.games/schemas/cardset.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/cardset.v1.json
+version: 1
+cards:
+  - id: strike
+    name: card.strike
+    cost: 1
+    type: attack
+    rarity: starter
+    target: one_enemy
+    upgrade: strike_plus
+    effects:
+      - op: damage
+        args:
+          amount: 6
+  - id: strike_plus
+    name: card.strike_plus
+    cost: 1
+    type: attack
+    rarity: starter
+    target: one_enemy
+    effects:
+      - op: damage
+        args:
+          amount: 9
+```
+
 ## 游戏数据
 
 <!-- format: datatable -->

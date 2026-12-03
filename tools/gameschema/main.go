@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/ai"
 	"github.com/nsgo-dev/game/pkg/animclip"
+	"github.com/nsgo-dev/game/pkg/cards/deck"
 	"github.com/nsgo-dev/game/pkg/cues"
 	"github.com/nsgo-dev/game/pkg/cutscene"
 	"github.com/nsgo-dev/game/pkg/datatable"
@@ -770,6 +771,13 @@ var formats = []format{
 		types: durationStringTypes,
 	},
 	{
+		url:     deck.CardSetSchemaURL,
+		title:   "NSGo game card set (version 1)",
+		typ:     reflect.TypeFor[deck.CardSet](),
+		pkg:     "cards/deck",
+		version: deck.CardSetFormatVersion,
+	},
+	{
 		url:     cues.SchemaURL,
 		title:   "NSGo game gameplay cue mappings (version 1)",
 		typ:     reflect.TypeFor[cues.Set](),
@@ -1167,6 +1175,29 @@ func generate(root string) ([]schemaFile, error) {
 				if params := nodeDef.Property("params"); params != nil {
 					params.AdditionalProperties = btValSchema("")
 				}
+			}
+		}
+		if f.url == deck.CardSetSchemaURL {
+			def := s.Definitions["Definition"]
+			if def == nil || def.Property("target") == nil || s.Definitions["Effect"] == nil || s.Definitions["Effect"].Property("op") == nil {
+				return nil, fmt.Errorf("%s: the target or op field is missing", f.url)
+			}
+			targets := []any{""}
+			for _, t := range deck.Targets() {
+				targets = append(targets, t)
+			}
+			def.Property("target").Enum = targets
+			var ops []any
+			for _, op := range deck.Operations() {
+				ops = append(ops, op)
+			}
+			s.Definitions["Effect"].Property("op").Enum = ops
+			if cost := def.Property("cost"); cost != nil {
+				zero := 0.0
+				cost.Minimum = &zero
+			}
+			if !slices.Contains(def.Required, "id") {
+				def.Required = append(def.Required, "id")
 			}
 		}
 		if f.url == stats.SchemaURLV1 || f.url == stats.SchemaURLV2 {

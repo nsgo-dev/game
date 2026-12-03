@@ -60,6 +60,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 节拍图，版本 1 | `https://nsgo.games/schemas/beatmap.v1.json` | 曲目旁的节拍图，由 `rhythm.ParseBeatMap` 读取（见 [rhythm](rhythm.md)） |
 | 刷怪计划表，版本 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`，由 `spawn.Parse` 和 `spawn.LoadFS` 读取，并由 `game check` 检查（见 [spawn](spawn.md)） |
 | 三消关卡，版本 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` 关卡文件，由 `match3.ParseLevel` 和 `match3.LoadLevelFS` 读取（见 [match3](match3-levels.md)） |
+| 卡牌定义集，版本 1 | `https://nsgo.games/schemas/cardset.v1.json` | 卡牌定义 `*.yaml` 文件，由 `deck.ParseCardSet` 读取（见 [cards](cards.md#牌堆)） |
 | 游戏日历，版本 1 | `https://nsgo.games/schemas/calendar.v1.json` | `calendar.yaml`，由 `gametime.ParseCalendar` 和 `gametime.LoadCalendarFS` 读取（见 [gametime](gametime.md)） |
 | 每日日程，版本 1 | `https://nsgo.games/schemas/schedules.v1.json` | `schedules.yaml`，由 `gametime.ParseSchedules` 和 `gametime.LoadSchedulesFS` 读取（见 [gametime](gametime.md)） |
 | 昼夜光照，版本 1 | `https://nsgo.games/schemas/daynight.v1.json` | `daynight.yaml`，由 `gametime.ParseDayNight` 和 `gametime.LoadDayNightFS` 读取（见 [gametime](gametime.md)） |

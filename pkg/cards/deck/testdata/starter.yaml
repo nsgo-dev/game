@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/cardset.v1.json
+version: 1
+cards:
+  - id: strike
+    name: card.strike
+    cost: 1
+    type: attack
+    rarity: starter
+    target: one_enemy
+    upgrade: strike_plus
+    effects:
+      - op: damage
+        args:
+          amount: 6
+  - id: strike_plus
+    name: card.strike_plus
+    cost: 1
+    type: attack
+    rarity: starter
+    target: one_enemy
+    effects:
+      - op: damage
+        args:
+          amount: 9
+  - id: defend
+    name: card.defend
+    cost: 1
+    type: skill
+    rarity: starter
+    target: self
+    keywords:
+      - retain
+    effects:
+      - op: block
+        args:
+          amount: 5
+  - id: prepare
+    name: card.prepare
+    cost: 0
+    type: skill
+    rarity: common
+    target: self
+    keywords:
+      - exhaust
+    effects:
+      - op: draw
+        args:
+          count: 2
+      - op: apply
+        args:
+          stacks: 1
+          status: weak

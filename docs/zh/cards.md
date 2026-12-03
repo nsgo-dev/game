@@ -134,3 +134,7 @@ slots:
 ## 牌堆
 
 `pkg/cards/deck` 提供确定性的抽牌、手牌、弃牌和消耗牌堆。抽牌堆为空时会洗回弃牌堆，回合结束时保留带 `retain` 的牌，并消耗带 `ethereal` 的牌。
+
+牌定义写在带版本号的卡牌定义集 YAML 文档中，格式见[文件格式](formats.md)页面，Schema 为 `https://nsgo.games/schemas/cardset.v1.json`。`deck.ParseCardSet` 会拒绝未知字段、重复的 id、负的费用、不支持的目标、未注册的效果操作、`upgrade` 指向集合中不存在的牌，以及尾随文档。`EncodeCardSet` 输出稳定格式，便于审阅并保持字节级往返不变。定义可以声明 `damage`、`block`、`draw` 或 `apply` 效果，由游戏分发处理。
+
+使用 `Deck.StartTurn` 刷新能量并抽取手牌，使用 `Deck.Play` 支付牌的费用，使用 `Deck.Snapshot`/`Restore` 保存并重放确定性状态。`StartTurn` 和 `SetEnergy` 会启用能量，此后 `Play` 拒绝费用超过剩余能量的牌，因此获得 0 点能量的回合只能打出 0 费牌；从未启用能量的牌堆打出任何牌都不花费能量。`DeckSnapshot` 是内存中的值（版本为 `deck.SnapshotVersion`），由游戏存入自己的存档槽，包含各牌堆、手牌上限、能量及能量是否启用，以及随机数流状态。恢复前会验证完整状态，失败时不会修改牌堆。

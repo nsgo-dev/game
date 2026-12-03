@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/cardset.v1.json",
+  "title": "NSGo game card set (version 1)",
+  "description": "CardSet is a versioned collection of card definitions.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the card-set format version; only 1 is supported.",
+      "type": "integer",
+      "const": 1
+    },
+    "cards": {
+      "description": "Cards are the card definitions, each with an id unique in the set.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Definition"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "Definition": {
+      "description": "Definition describes a card independently of a running deck.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID identifies the card, unique within the set; upgrade and the game's decks name cards by it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is the card's display name or the localization key of it, such as card.strike.",
+          "type": "string"
+        },
+        "cost": {
+          "description": "Cost is the energy Deck.Play pays for the card once energy is on; 0 or more.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "type": {
+          "description": "Type is the game's card type, such as attack, skill or power.",
+          "type": "string"
+        },
+        "rarity": {
+          "description": "Rarity is the game's rarity tier, such as common, uncommon or rare.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Target is who the card's effects aim at: self, one_enemy, all_enemies or random; empty leaves it to the game.",
+          "type": "string",
+          "enum": [
+            "",
+            "self",
+            "one_enemy",
+            "all_enemies",
+            "random"
+          ]
+        },
+        "keywords": {
+          "description": "Keywords are the card's keywords, such as exhaust, retain or ethereal.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "upgrade": {
+          "description": "Upgrade is the id of the card in the same set this card becomes when upgraded.",
+          "type": "string"
+        },
+        "effects": {
+          "description": "Effects are the operations playing the card performs, in order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Effect"
+          }
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "Effect": {
+      "description": "Effect is a registered card operation and its named arguments.",
+      "type": "object",
+      "properties": {
+        "op": {
+          "description": "Op is the operation: damage, block, draw or apply.",
+          "type": "string",
+          "enum": [
+            "damage",
+            "block",
+            "draw",
+            "apply"
+          ]
+        },
+        "args": {
+          "description": "Args are the operation's named arguments, such as amount, which the game's handler reads.",
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

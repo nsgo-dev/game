@@ -134,3 +134,7 @@ Each slot names exactly one of `fan`, `stack` or `grid`; `grab` is `top` or `non
 ## Deck piles
 
 `pkg/cards/deck` provides deterministic draw, hand, discard, and exhaust piles. Draw refills from a shuffled discard pile, while end-turn handling retains cards with `retain` and exhausts cards with `ethereal`.
+
+Card definitions live in a versioned card-set YAML document, described on the [file formats page](formats.md) with the schema `https://nsgo.games/schemas/cardset.v1.json`. `deck.ParseCardSet` rejects unknown fields, duplicate ids, negative costs, unsupported targets, unregistered effect operations, an `upgrade` that names no card in the set, and trailing documents. `EncodeCardSet` preserves a deterministic format for review and byte-stable round trips. A definition can name `damage`, `block`, `draw` or `apply` effects for the game to dispatch.
+
+Use `Deck.StartTurn` to refresh energy and draw a hand, `Deck.Play` to pay a card's cost, and `Deck.Snapshot`/`Restore` for saves and deterministic replays. `StartTurn` and `SetEnergy` turn energy on, after which `Play` refuses any card that costs more than the energy left, so a turn that grants 0 energy plays only free cards; a deck that never turns energy on plays every card for free. A `DeckSnapshot` is an in-memory value (version `deck.SnapshotVersion`) that a game stores inside its own save slot; it carries the piles, the hand limit, the energy and whether energy is on, and the random stream. Restores validate the complete state before changing the deck.

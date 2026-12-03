@@ -60,6 +60,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Beat map, version 1 | `https://nsgo.games/schemas/beatmap.v1.json` | a beat map beside its track, read by `rhythm.ParseBeatMap` ([rhythm](rhythm.md)) |
 | Spawn schedule, version 1 | `https://nsgo.games/schemas/spawn.v1.json` | `*.spawn.yaml`, read by `spawn.Parse` and `spawn.LoadFS`, checked by `game check` ([spawn](spawn.md)) |
 | Match-3 level, version 1 | `https://nsgo.games/schemas/match3.v1.json` | `*.yaml` level files, read by `match3.ParseLevel` and `match3.LoadLevelFS` ([match3](match3-levels.md)) |
+| Card set, version 1 | `https://nsgo.games/schemas/cardset.v1.json` | card-definition `*.yaml` files, read by `deck.ParseCardSet` ([cards](cards.md#deck-piles)) |
 | Game calendar, version 1 | `https://nsgo.games/schemas/calendar.v1.json` | `calendar.yaml`, read by `gametime.ParseCalendar` and `gametime.LoadCalendarFS` ([gametime](gametime.md)) |
 | Daily schedules, version 1 | `https://nsgo.games/schemas/schedules.v1.json` | `schedules.yaml`, read by `gametime.ParseSchedules` and `gametime.LoadSchedulesFS` ([gametime](gametime.md)) |
 | Day-night lighting, version 1 | `https://nsgo.games/schemas/daynight.v1.json` | `daynight.yaml`, read by `gametime.ParseDayNight` and `gametime.LoadDayNightFS` ([gametime](gametime.md)) |

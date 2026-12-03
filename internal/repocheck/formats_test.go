@@ -181,6 +181,8 @@ var formatVersions = map[string]string{
 	"assets/remote.ManifestVersion":                 "assets/remote#manifest",
 	"bullets.FormatVersion":                         "bullets",
 	"cards.FormatVersion":                           "cards",
+	"cards/deck.CardSetFormatVersion":               "cards/deck",
+	"cards/deck.SnapshotVersion":                    "",
 	"online/cloudsave.ConfigVersion":                "online/cloudsave",
 	"online/cloudsave/sqlstore.SchemaVersion":       "",
 	"online/economy.ConfigVersion":                  "online/economy",
@@ -393,6 +395,7 @@ var notFormatVersions = map[string]string{
 	"render3d.FrameCaptureVersion":                  "the version of in-memory/JSON 3D frame debugger captures returned by render3d.FrameCapture and game_frame_capture rather than a standalone file format; docs/en/render3d.md and docs/en/gamedebug.md document it",
 	"gameplugin.APIVersion":                         "the Go API contract version of runtime and editor plugins rather than a standalone file format; docs/en/plugins.md documents it",
 	"vehicle3d.SnapshotVersion":                     "the version of in-memory/JSON vehicle simulation snapshots used by Save/Restore and rollback netcode rather than a standalone file format; docs/en/determinism.md documents it",
+	"cards/deck.SnapshotVersion":                    "the version of in-memory deck snapshots (piles, energy and random stream) a game stores inside its own save slot rather than a standalone file format; docs/en/cards.md documents it",
 	"match3.SnapshotVersion":                        "the version of in-memory/JSON match-3 board snapshots saved inside game save slots rather than a standalone file format; docs/en/match3.md documents it",
 	"sceneformat.ControllerSnapshotVersion":         "the version of in-memory/YAML/JSON controller snapshots saved inside game save slots rather than a standalone file format; docs/en/scene.md documents it",
 
