@@ -111,6 +111,26 @@ type Preset struct {
 	Shadows bool `yaml:"shadows"`
 	// Sampling is how a reduced-resolution canvas is enlarged. It is "smooth" (also the default when omitted) or "nearest" for pixel art.
 	Sampling string `yaml:"sampling,omitempty"`
+	// SSR optionally overrides whether 3D screen-space reflections are allowed at this tier; when nil, AllowSSR follows Effects (disabled on Low, enabled on Medium and High).
+	SSR *bool `yaml:"ssr,omitempty"`
+	// AutoExposure optionally overrides whether 3D auto exposure is allowed at this tier; when nil, AllowAutoExposure follows Effects (disabled on Low, enabled on Medium and High).
+	AutoExposure *bool `yaml:"auto_exposure,omitempty"`
+}
+
+// AllowSSR reports whether 3D screen-space reflections are allowed under p: *p.SSR when explicitly configured, otherwise p.Effects (false for DefaultPreset(Low), true for Medium and High).
+func (p Preset) AllowSSR() bool {
+	if p.SSR != nil {
+		return *p.SSR
+	}
+	return p.Effects
+}
+
+// AllowAutoExposure reports whether 3D auto exposure is allowed under p: *p.AutoExposure when explicitly configured, otherwise p.Effects (false for DefaultPreset(Low), true for Medium and High).
+func (p Preset) AllowAutoExposure() bool {
+	if p.AutoExposure != nil {
+		return *p.AutoExposure
+	}
+	return p.Effects
 }
 
 // DefaultPreset returns the built-in preset for l: Low renders at half resolution with a quarter of the particles, half-scale atlases and no effects or shadows, Medium at three quarters with 60% of the particles, full-scale atlases and effects, and High at full resolution with everything on. It returns the Medium preset for an invalid level.

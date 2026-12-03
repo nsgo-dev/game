@@ -4,10 +4,14 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"image"
 	"math"
+	pathpkg "path"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -82,8 +86,34 @@ type Environment struct {
 	Fog render3d.Fog
 	// HasFog reports whether distance or height fog is active.
 	HasFog bool
-	// ToneMap holds the tone mapping operator and exposure.
+	// ToneMap holds the tone mapping operator, exposure, and resolved color adjustments (upload LUTImage to populate ToneMap.Adjust.LUT).
 	ToneMap render3d.ToneMapOptions
+	// ColorAdjust holds the resolved post-tone-map brightness, contrast, saturation and LUT strength.
+	ColorAdjust render3d.ColorAdjust
+	// LUTPath is the project-relative LUT path from Doc.Adjustments.LUT, or empty.
+	LUTPath string
+	// LUTImage is the decoded N*N × N RGBA8 2D strip LUT image loaded from LUTPath, ready for render3d.UploadLUTImage.
+	LUTImage *image.NRGBA
+	// AutoExposure holds the resolved render3d.AutoExposure configuration from Doc.AutoExposure.
+	AutoExposure render3d.AutoExposure
+	// HasAutoExposure reports whether auto exposure is enabled for this environment.
+	HasAutoExposure bool
+	// SSR holds the resolved render3d.SSRConfig from Doc.SSR.
+	SSR render3d.SSRConfig
+	// HasSSR reports whether screen-space reflections are enabled for this environment.
+	HasSSR bool
+}
+
+// ForQuality returns a copy of e adjusted for preset: when preset disables SSR or auto exposure (such as quality.DefaultPreset(quality.Low)), HasSSR and HasAutoExposure / AutoExposure.Enabled are turned off while color adjustments and tone mapping stay intact.
+func (e Environment) ForQuality(preset quality.Preset) Environment {
+	if !preset.AllowSSR() {
+		e.HasSSR = false
+	}
+	if !preset.AllowAutoExposure() {
+		e.HasAutoExposure = false
+		e.AutoExposure.Enabled = false
+	}
+	return e
 }
 
 // HasSceneLighting reports whether the built scene declares any 3D lights, an environment section, baked reflection/light probes, or baked lightmaps.
@@ -540,9 +570,12 @@ func (b *Built) WorldBounds() (math3d.AABB, bool) {
 	return bounds, any
 }
 
-var errNoHDRResolver = errors.New("naming an HDR sky requires an HDRResolver")
+var (
+	errNoHDRResolver = errors.New("naming an HDR sky requires an HDRResolver")
+	errNoLUTResolver = errors.New("naming an environment LUT requires a LUTResolver")
+)
 
-// buildEnvironment converts a validated sceneformat.EnvironmentDoc into a runtime Environment, loading any HDR sky panorama through resolver when it implements HDRResolver.
+// buildEnvironment converts a validated sceneformat.EnvironmentDoc into a runtime Environment, loading any HDR sky panorama through resolver when it implements HDRResolver and any color-grading LUT through resolver when it implements LUTResolver (or ImageResolver for strip images).
 func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (Environment, error) {
 	if doc == nil {
 		return Environment{
@@ -564,6 +597,56 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 			Operator: tonemapOperator(doc.EffectiveTonemapping()),
 			Exposure: doc.EffectiveExposure(),
 		},
+	}
+
+	if doc.Adjustments != nil {
+		adj := render3d.ColorAdjust{
+			Enabled:     true,
+			Brightness:  doc.Adjustments.EffectiveBrightness(),
+			Contrast:    doc.Adjustments.EffectiveContrast(),
+			Saturation:  doc.Adjustments.EffectiveSaturation(),
+			LUTStrength: doc.Adjustments.EffectiveLUTStrength(),
+		}
+		env.ColorAdjust = adj
+		env.ToneMap.Adjust = adj
+		env.LUTPath = doc.Adjustments.LUT
+		if doc.Adjustments.LUT != "" {
+			strip, err := resolveEnvironmentLUT(doc.Adjustments.LUT, resolver)
+			if err != nil {
+				return Environment{}, err
+			}
+			env.LUTImage = strip
+		}
+	}
+
+	if doc.AutoExposure != nil {
+		minEV, maxEV := doc.AutoExposure.EffectiveEVRange()
+		ae := render3d.AutoExposure{
+			Enabled: doc.AutoExposure.EffectiveEnabled(),
+			MinEV:   minEV,
+			MaxEV:   maxEV,
+			Speed:   doc.AutoExposure.EffectiveSpeed(),
+			Scale:   doc.AutoExposure.EffectiveScale(),
+		}
+		if err := ae.Validate(); err != nil {
+			return Environment{}, fmt.Errorf("scenemodel: environment autoExposure: %w", err)
+		}
+		env.AutoExposure = ae
+		env.HasAutoExposure = ae.Enabled
+	}
+
+	if doc.SSR != nil {
+		ssr := render3d.DefaultSSRConfig()
+		ssr.MaxSteps = doc.SSR.EffectiveMaxSteps()
+		ssr.FadeIn = doc.SSR.FadeIn
+		ssr.FadeOut = doc.SSR.FadeOut
+		ssr.DepthTolerance = doc.SSR.EffectiveDepthTolerance()
+		ssr.RoughnessCutoff = doc.SSR.EffectiveRoughnessCutoff()
+		if err := ssr.Validate(); err != nil {
+			return Environment{}, fmt.Errorf("scenemodel: environment ssr: %w", err)
+		}
+		env.SSR = ssr
+		env.HasSSR = doc.SSR.EffectiveEnabled()
 	}
 
 	if doc.Fog != nil {
@@ -592,7 +675,10 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 		case sceneformat.SkyColor:
 			lin := parseCSSLinearRGB(doc.Sky.EffectiveColor())
 			env.SkyColor = lin
-			mapped := render3d.ApplyToneMap(lin, env.ToneMap)
+			// Renderer applies only exposure and the operator to geometry, so the clear color leaves out ColorAdjust to keep the background and meshes graded alike.
+			skyTone := env.ToneMap
+			skyTone.Adjust = render3d.ColorAdjust{}
+			mapped := render3d.ApplyToneMap(lin, skyTone)
 			env.SkyClearColor = srgbColorFromVec3(mapped)
 			if env.IBLIntensity > 0 {
 				cube, err := solidHDRCubemap(lin, 4)
@@ -643,6 +729,36 @@ func buildEnvironment(doc *sceneformat.EnvironmentDoc, resolver ModelResolver) (
 	}
 
 	return env, nil
+}
+
+func resolveEnvironmentLUT(lutPath string, resolver ModelResolver) (*image.NRGBA, error) {
+	if lr, ok := resolver.(LUTResolver); ok {
+		strip, err := lr.LUT(lutPath)
+		if err != nil {
+			return nil, fmt.Errorf("scenemodel: environment adjustments lut %q: %w", lutPath, err)
+		}
+		if strip == nil {
+			return nil, fmt.Errorf("scenemodel: environment adjustments lut %q: LUTResolver returned nil", lutPath)
+		}
+		if _, err := render3d.ValidateLUTStripDimensions(strip.Bounds().Dx(), strip.Bounds().Dy()); err != nil {
+			return nil, fmt.Errorf("scenemodel: environment adjustments lut %q: %w", lutPath, err)
+		}
+		return strip, nil
+	}
+	if !strings.EqualFold(pathpkg.Ext(lutPath), ".cube") {
+		if ir, ok := resolver.(ImageResolver); ok {
+			img, err := ir.Image(lutPath)
+			if err != nil {
+				return nil, fmt.Errorf("scenemodel: environment adjustments lut %q: %w", lutPath, err)
+			}
+			strip, err := lutStripFromImage(img)
+			if err != nil {
+				return nil, fmt.Errorf("scenemodel: environment adjustments lut %q: %w", lutPath, err)
+			}
+			return strip, nil
+		}
+	}
+	return nil, fmt.Errorf("scenemodel: environment adjustments lut %q: %w", lutPath, errNoLUTResolver)
 }
 
 func computeEnvIBL(env *Environment, cube *render3d.HDRCubemap) error {

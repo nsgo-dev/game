@@ -15,6 +15,8 @@ import (
 const (
 	smokeMinNonBlankRatio = 0.02
 	smokeMinFrameDiff     = 0.001
+	// smokeMaxMoveHolds bounds how many d-pad holds the smoke test gives a slow (software-emulated) device to move the player.
+	smokeMaxMoveHolds = 5
 )
 
 // TestMobileSmoke runs Cave Run on a real platform target (such as ios_simulator
@@ -93,19 +95,23 @@ func TestMobileSmoke(t *testing.T) {
 	beforeImg := decodeSmokePNG(t, "before", app.CapturePNG())
 	beforeRatio := assertSmokeFrameNonBlank(t, "before", beforeImg)
 
-	// Hold a native touch on the right side of the d-pad while advancing the
-	// simulation (~700ms hold inside LongPressAt + 300ms follow-through ≈ 1s).
-	app.LongPressAt("id:game-view", rightPoint)
-	app.Advance(300 * time.Millisecond)
-
+	// Hold a native touch on the right side of the d-pad while advancing the simulation (~700ms hold inside LongPressAt + 300ms follow-through ≈ 1s). A software-emulated Android device (TCG) can run only a frame or two of the game in that wall-clock window, so hold again, up to smokeMaxMoveHolds times, until the player has moved or the phase changes.
 	var movedX float32
-	app.Post(func() {
-		phase = g.phase.GetUntracked()
-		if g.level != nil && g.level.playerBody != nil {
-			movedX = g.level.playerBody.Bounds().X
+	for range smokeMaxMoveHolds {
+		app.LongPressAt("id:game-view", rightPoint)
+		app.Advance(300 * time.Millisecond)
+
+		app.Post(func() {
+			phase = g.phase.GetUntracked()
+			if g.level != nil && g.level.playerBody != nil {
+				movedX = g.level.playerBody.Bounds().X
+			}
+		})
+		app.Settle()
+		if phase != phasePlaying || movedX > startX+2 {
+			break
 		}
-	})
-	app.Settle()
+	}
 
 	if phase != phasePlaying {
 		t.Fatalf("phase after touch input = %v, want phasePlaying", phase)

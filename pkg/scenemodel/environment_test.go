@@ -3,11 +3,14 @@ package scenemodel_test
 import (
 	"bytes"
 	"image"
+	"image/png"
 	"math"
 	"testing"
 	"testing/fstest"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/quality"
+	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
@@ -288,5 +291,148 @@ func TestActiveCameraObjectSkipsHiddenAndDisabled(t *testing.T) {
 	built.Objects["cam2"].SetEnabled(false)
 	if c, ok = built.ActiveCameraObject(); ok || c != nil {
 		t.Fatalf("after disabling cam2, ActiveCameraObject = (%v, %v), want (nil, false)", c, ok)
+	}
+}
+
+func TestBuildEnvironmentGradingAutoExposureSSRAndQuality(t *testing.T) {
+	cubeData := []byte("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n")
+	id4, err := render3d.IdentityLUT(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip4, err := id4.StripImage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, strip4); err != nil {
+		t.Fatal(err)
+	}
+
+	fsys := fstest.MapFS{
+		"luts/look.cube": {Data: cubeData},
+		"luts/look.png":  {Data: pngBuf.Bytes()},
+	}
+	assets := scenemodel.NewAssets(fsys)
+
+	doc := &sceneformat.SceneDoc{
+		Version: sceneformat.CurrentVersion,
+		Name:    "Graded SSR",
+		Environment: &sceneformat.EnvironmentDoc{
+			Tonemapping: sceneformat.TonemapACES,
+			Exposure:    sceneformat.Float32(1.0),
+			Adjustments: &sceneformat.ColorAdjustDoc{
+				Brightness:  1.1,
+				Contrast:    1.15,
+				Saturation:  0.95,
+				LUT:         "luts/look.cube",
+				LUTStrength: sceneformat.Float32(0.8),
+			},
+			AutoExposure: &sceneformat.AutoExposureDoc{
+				MinEV: -3,
+				MaxEV: 3,
+				Speed: 2.5,
+				Scale: 1.1,
+			},
+			SSR: &sceneformat.SSRDoc{
+				MaxSteps:        48,
+				FadeIn:          0.05,
+				FadeOut:         0.25,
+				DepthTolerance:  0.12,
+				RoughnessCutoff: sceneformat.Float32(0.45),
+			},
+		},
+		Layers: []sceneformat.LayerDoc{{Name: "world"}},
+	}
+
+	world := scene3d.NewScene()
+	built, err := scenemodel.Build(doc, world.Root(), assets)
+	if err != nil {
+		t.Fatalf("Build(.cube LUT): %v", err)
+	}
+	env := built.Environment
+	if env.LUTPath != "luts/look.cube" || env.LUTImage == nil || env.LUTImage.Bounds().Dx() != 4 || env.LUTImage.Bounds().Dy() != 2 {
+		t.Fatalf("unexpected cube LUT strip: path=%q img=%v", env.LUTPath, env.LUTImage)
+	}
+	if env.ColorAdjust.Brightness != 1.1 || env.ColorAdjust.Contrast != 1.15 || env.ColorAdjust.Saturation != 0.95 || env.ColorAdjust.LUTStrength != 0.8 {
+		t.Fatalf("unexpected ColorAdjust: %+v", env.ColorAdjust)
+	}
+	if !env.HasAutoExposure || !env.AutoExposure.Enabled || env.AutoExposure.MinEV != -3 || env.AutoExposure.MaxEV != 3 || env.AutoExposure.Speed != 2.5 || env.AutoExposure.Scale != 1.1 {
+		t.Fatalf("unexpected AutoExposure: has=%v cfg=%+v", env.HasAutoExposure, env.AutoExposure)
+	}
+	if !env.HasSSR || env.SSR.MaxSteps != 48 || env.SSR.RoughnessCutoff != 0.45 || env.SSR.DepthTolerance != 0.12 {
+		t.Fatalf("unexpected SSR: has=%v cfg=%+v", env.HasSSR, env.SSR)
+	}
+
+	// Quality presets disable SSR and auto exposure on Low, keep them on Medium/High.
+	lowEnv := env.ForQuality(quality.DefaultPreset(quality.Low))
+	if lowEnv.HasSSR || lowEnv.HasAutoExposure || lowEnv.AutoExposure.Enabled {
+		t.Fatalf("Low quality preset did not disable SSR and auto exposure: ssr=%v ae=%v/%v", lowEnv.HasSSR, lowEnv.HasAutoExposure, lowEnv.AutoExposure.Enabled)
+	}
+	highEnv := env.ForQuality(quality.DefaultPreset(quality.High))
+	if !highEnv.HasSSR || !highEnv.HasAutoExposure || !highEnv.AutoExposure.Enabled {
+		t.Fatalf("High quality preset should keep SSR and auto exposure enabled: ssr=%v ae=%v/%v", highEnv.HasSSR, highEnv.HasAutoExposure, highEnv.AutoExposure.Enabled)
+	}
+
+	// PNG strip LUT also loads and validates cleanly.
+	docPNG := doc.Clone()
+	docPNG.Environment.Adjustments.LUT = "luts/look.png"
+	builtPNG, err := scenemodel.Build(docPNG, scene3d.NewScene().Root(), assets)
+	if err != nil {
+		t.Fatalf("Build(PNG LUT): %v", err)
+	}
+	if builtPNG.Environment.LUTImage == nil || builtPNG.Environment.LUTImage.Bounds().Dx() != 16 || builtPNG.Environment.LUTImage.Bounds().Dy() != 4 {
+		t.Fatalf("unexpected PNG LUT strip: %v", builtPNG.Environment.LUTImage)
+	}
+
+	// Missing resolver when LUT is specified fails clearly.
+	if _, err := scenemodel.Build(doc, scene3d.NewScene().Root(), nil); err == nil {
+		t.Fatal("Build with LUT and nil resolver succeeded, want error")
+	}
+}
+
+func TestBuildEnvironmentSkyClearColorIgnoresColorAdjust(t *testing.T) {
+	build := func(adj *sceneformat.ColorAdjustDoc) scenemodel.Environment {
+		t.Helper()
+		doc := &sceneformat.SceneDoc{
+			Version: sceneformat.CurrentVersion,
+			Name:    "Sky",
+			Environment: &sceneformat.EnvironmentDoc{
+				Tonemapping: sceneformat.TonemapACES,
+				Adjustments: adj,
+				Sky:         &sceneformat.SkyDoc{Kind: sceneformat.SkyColor, Color: "#3366ff"},
+			},
+			Layers: []sceneformat.LayerDoc{{Name: "world"}},
+		}
+		built, err := scenemodel.Build(doc, scene3d.NewScene().Root(), nil)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		return built.Environment
+	}
+	plain := build(nil)
+	graded := build(&sceneformat.ColorAdjustDoc{Saturation: 0.2, Brightness: 1.5})
+	if graded.SkyClearColor != plain.SkyClearColor {
+		t.Fatalf("SkyClearColor with adjustments = %v, want ungraded %v (Renderer does not grade geometry)", graded.SkyClearColor, plain.SkyClearColor)
+	}
+	if !graded.ToneMap.Adjust.Enabled || graded.ToneMap.Adjust.Saturation != 0.2 {
+		t.Fatalf("ToneMap.Adjust = %+v, want the resolved adjustments for callers driving their own ToneMapPass", graded.ToneMap.Adjust)
+	}
+}
+
+func TestBuildEnvironmentAutoExposureDefaultsEVRange(t *testing.T) {
+	doc := &sceneformat.SceneDoc{
+		Version:     sceneformat.CurrentVersion,
+		Name:        "AE",
+		Environment: &sceneformat.EnvironmentDoc{AutoExposure: &sceneformat.AutoExposureDoc{Speed: 3}},
+		Layers:      []sceneformat.LayerDoc{{Name: "world"}},
+	}
+	built, err := scenemodel.Build(doc, scene3d.NewScene().Root(), nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	ae := built.Environment.AutoExposure
+	if !built.Environment.HasAutoExposure || ae.MinEV != -4 || ae.MaxEV != 4 || ae.Speed != 3 {
+		t.Fatalf("AutoExposure = %+v (has=%v), want default EV range [-4, 4] and speed 3", ae, built.Environment.HasAutoExposure)
 	}
 }

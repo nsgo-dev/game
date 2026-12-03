@@ -285,7 +285,7 @@ func TestAppendToneMapUniformsLayoutAndZeroAlloc(t *testing.T) {
 		Gamma:    2.2,
 	}
 	got := render3d.AppendToneMapUniforms(prefix, opts)
-	if len(got) != len(prefix)+render3d.ToneMapUniformSize || render3d.ToneMapUniformSize != 48 {
+	if len(got) != len(prefix)+render3d.ToneMapUniformSize || render3d.ToneMapUniformSize != 80 {
 		t.Fatalf("len = %d, ToneMapUniformSize = %d", len(got), render3d.ToneMapUniformSize)
 	}
 	if got[0] != 0xDE || got[1] != 0xAD {

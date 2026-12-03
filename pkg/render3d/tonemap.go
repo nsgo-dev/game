@@ -12,13 +12,13 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
-// Tone mapping uniform layout and bind-group constants (#250).
+// Tone mapping uniform layout and bind-group constants (#250, #1389).
 const (
-	// ToneMapGroup is the @group index that [ToneMapWGSL] binds the HDR texture, sampler, and uniform parameters at.
+	// ToneMapGroup is the @group index that [ToneMapWGSL] binds the HDR texture, sampler, uniform parameters, LUT texture, LUT sampler, and auto-exposure texture at.
 	ToneMapGroup = 0
 
-	// ToneMapUniformSize is the byte size of the uniform block written by [AppendToneMapUniforms] and declared by [ToneMapWGSL]: twelve little-endian float32 values (exposure, inv_gamma, operator_id, padding, then the source region's uv_scale, uv_min and uv_max as vec2 pairs, and two padding floats).
-	ToneMapUniformSize = 48
+	// ToneMapUniformSize is the byte size of the uniform block written by [AppendToneMapUniforms] and declared by [ToneMapWGSL]: twenty little-endian float32 values (exposure, inv_gamma, operator_id, use_auto_exposure; uv_scale, uv_min, uv_max, and two padding floats; brightness, contrast, saturation, has_bcs; lut_strength, lut_size, inv_lut_size, inv_lut_size2).
+	ToneMapUniformSize = 80
 )
 
 // ErrInvalidHDRTarget is wrapped by errors returned when an [HDRTargetDesc] has invalid dimensions or parameters.
@@ -63,7 +63,7 @@ func (op ToneMapOperator) String() string {
 	}
 }
 
-// ToneMapOptions configures exposure, tone mapping, and display gamma encoding for [ApplyToneMap], [AppendToneMapUniforms], and [ToneMapPass] (#250).
+// ToneMapOptions configures exposure, tone mapping, display gamma encoding, color grading, and optional GPU auto exposure for [ApplyToneMap], [AppendToneMapUniforms], and [ToneMapPass] (#250, #1389).
 type ToneMapOptions struct {
 	// Operator selects the tone mapping curve. The zero value is [ToneMapNone]; use [DefaultToneMapOptions] for the recommended [ToneMapACES] preset.
 	Operator ToneMapOperator
@@ -73,6 +73,10 @@ type ToneMapOptions struct {
 	Gamma float32
 	// LinearOutput skips display OETF encoding and emits tone-mapped linear RGB in [0, 1]. [ToneMapPass] automatically enables linear output when its target format is sRGB (TargetFormat.IsSRGB()) so GPU hardware encodes linear-to-sRGB exactly once without double gamma.
 	LinearOutput bool
+	// Adjust optionally applies post-tone-map brightness, contrast, saturation, and a 2D horizontal strip LUT. The zero value leaves colors unchanged.
+	Adjust ColorAdjust
+	// AutoExposure optionally multiplies Exposure on the GPU using the 1×1 adapted exposure target produced by [AutoExposurePass.Apply]. Nil uses fixed Exposure.
+	AutoExposure *AutoExposurePass
 }
 
 // DefaultToneMapOptions returns the recommended HDR tone-mapping defaults: [ToneMapACES], exposure 1.0 (0 EV), and exact sRGB encoding (Gamma 0).
@@ -83,7 +87,7 @@ func DefaultToneMapOptions() ToneMapOptions {
 	}
 }
 
-// Normalized returns a copy of o with invalid fields canonicalized identically for CPU and GPU evaluation: a negative, NaN or infinite Exposure becomes 1.0 (zero stays black), a non-positive or non-finite Gamma becomes 0 (exact sRGB), and unknown Operator values become [ToneMapNone].
+// Normalized returns a copy of o with invalid fields canonicalized identically for CPU and GPU evaluation: a negative, NaN or infinite Exposure becomes 1.0 (zero stays black), a non-positive or non-finite Gamma becomes 0 (exact sRGB), unknown Operator values become [ToneMapNone], and Adjust is normalized via [ColorAdjust.Normalized].
 func (o ToneMapOptions) Normalized() ToneMapOptions {
 	if !o.Operator.Valid() {
 		o.Operator = ToneMapNone
@@ -93,6 +97,10 @@ func (o ToneMapOptions) Normalized() ToneMapOptions {
 	}
 	if !(o.Gamma > 0) || isInf32(o.Gamma) {
 		o.Gamma = 0
+	}
+	o.Adjust = o.Adjust.Normalized()
+	if o.AutoExposure != nil && !o.AutoExposure.Valid() {
+		o.AutoExposure = nil
 	}
 	return o
 }
@@ -111,11 +119,16 @@ func ExposureFromEV(ev float32) float32 {
 	return float32(math.Exp2(float64(ev)))
 }
 
-// ApplyToneMap evaluates the CPU reference tone-mapping and display-encoding pipeline matching [ToneMapWGSL]:
+// ApplyToneMap evaluates the CPU reference tone-mapping, color-adjustment, and display-encoding pipeline matching [ToneMapWGSL]:
 //  1. Scale linear HDR rgb by normalized Exposure and clamp it to [0, 65504], mapping NaN to 0 (sanitize_hdr in the shader).
 //  2. Apply opts.Operator (None, Reinhard, ACES, Khronos PBR Neutral, or AgX).
-//  3. Unless opts.LinearOutput is true, encode to display space using exact sRGB (Gamma <= 0) or power-law pow(c, 1/Gamma) (Gamma > 0).
+//  3. Apply display encoding (exact sRGB or power-law pow(c, 1/Gamma)) and any active brightness/contrast/saturation adjustments in opts.Adjust. For CPU evaluation with a 3D LUT, use [ApplyToneMapWithLUT].
 func ApplyToneMap(rgb math3d.Vec3, opts ToneMapOptions) math3d.Vec3 {
+	return ApplyToneMapWithLUT(rgb, opts, nil, 0)
+}
+
+// ApplyToneMapWithLUT evaluates [ApplyToneMap] and additionally applies a CPU [CubeLUT] blended by lutStrength in [0, 1] after brightness, contrast, and saturation adjustments, matching [ToneMapPass] on the GPU.
+func ApplyToneMapWithLUT(rgb math3d.Vec3, opts ToneMapOptions, lut *CubeLUT, lutStrength float32) math3d.Vec3 {
 	n := opts.Normalized()
 	exposed := math3d.Vec3{
 		X: sanitizeHDRChannel(rgb.X, n.Exposure),
@@ -141,18 +154,43 @@ func ApplyToneMap(rgb math3d.Vec3, opts ToneMapOptions) math3d.Vec3 {
 		}
 	}
 
-	if n.LinearOutput {
+	hasBCS := n.Adjust.hasBCSAdjust()
+	useLUT := lut != nil && lut.Size >= MinLUTSize && lut.Size <= MaxLUTSize && len(lut.Entries) == lut.Size*lut.Size*lut.Size && finite(lutStrength) && lutStrength > 0
+	if useLUT && lutStrength > 1 {
+		lutStrength = 1
+	}
+
+	if n.LinearOutput && !hasBCS && !useLUT {
 		return mapped
 	}
-	if n.Gamma > 0 {
+
+	var display math3d.Vec3
+	if !n.LinearOutput && n.Gamma > 0 {
 		invGamma := 1.0 / float64(n.Gamma)
-		return math3d.Vec3{
+		display = math3d.Vec3{
 			X: safePow01(mapped.X, invGamma),
 			Y: safePow01(mapped.Y, invGamma),
 			Z: safePow01(mapped.Z, invGamma),
 		}
+	} else {
+		display = LinearToSRGB(mapped)
 	}
-	return LinearToSRGB(mapped)
+
+	if hasBCS {
+		display = n.Adjust.Apply(display)
+	}
+	if useLUT {
+		graded := lut.Sample(display)
+		display = math3d.Vec3{
+			X: display.X + (graded.X-display.X)*lutStrength,
+			Y: display.Y + (graded.Y-display.Y)*lutStrength,
+			Z: display.Z + (graded.Z-display.Z)*lutStrength,
+		}
+	}
+	if n.LinearOutput {
+		return SRGBToLinear(display)
+	}
+	return display
 }
 
 // maxHDRChannel is the largest finite half-float value; [ToneMapWGSL] and [ApplyToneMap] clamp exposed radiance to it so overflowed RGBA16Float highlights and extreme exposures stay finite.
@@ -349,11 +387,34 @@ func appendToneMapUniforms(dst []byte, opts ToneMapOptions, region toneMapRegion
 		invGamma = 0.0
 	}
 
+	var useAutoExp float32
+	if n.AutoExposure != nil && n.AutoExposure.Valid() && n.AutoExposure.hasState {
+		useAutoExp = 1.0
+	}
+
+	var hasBCS float32
+	if n.Adjust.hasBCSAdjust() {
+		hasBCS = 1.0
+	}
+
+	var lutStrength, lutSize, invN, invN2 float32
+	if n.Adjust.LUT != nil && n.Adjust.LUTStrength > 0 {
+		sz := float32(n.Adjust.LUT.Height())
+		lutStrength = n.Adjust.LUTStrength
+		lutSize = sz
+		invN = 1.0 / sz
+		invN2 = 1.0 / (sz * sz)
+	}
+
 	binary.LittleEndian.PutUint32(out[0:], math.Float32bits(n.Exposure))
 	binary.LittleEndian.PutUint32(out[4:], math.Float32bits(invGamma))
 	binary.LittleEndian.PutUint32(out[8:], math.Float32bits(float32(n.Operator)))
-	binary.LittleEndian.PutUint32(out[12:], 0)
-	for i, v := range [...]float32{region.scaleX, region.scaleY, region.minX, region.minY, region.maxX, region.maxY, 0, 0} {
+	binary.LittleEndian.PutUint32(out[12:], math.Float32bits(useAutoExp))
+	for i, v := range [...]float32{
+		region.scaleX, region.scaleY, region.minX, region.minY, region.maxX, region.maxY, 0, 0,
+		n.Adjust.Brightness, n.Adjust.Contrast, n.Adjust.Saturation, hasBCS,
+		lutStrength, lutSize, invN, invN2,
+	} {
 		binary.LittleEndian.PutUint32(out[16+4*i:], math.Float32bits(v))
 	}
 	return dst
@@ -361,25 +422,30 @@ func appendToneMapUniforms(dst []byte, opts ToneMapOptions, region toneMapRegion
 
 // ToneMapWGSL is the full-screen triangle WGSL shader used by [ToneMapPass].
 //
-// It binds the HDR source texture at @group(0) @binding(0), its sampler at @group(0) @binding(1), and the [ToneMapUniformSize]-byte uniform block written by [AppendToneMapUniforms] at @group(0) @binding(2).
+// It binds the HDR source texture at @group(0) @binding(0), its sampler at @group(0) @binding(1), the [ToneMapUniformSize]-byte uniform block written by [AppendToneMapUniforms] at @group(0) @binding(2), the 2D horizontal strip LUT texture at @group(0) @binding(3), the LUT/exposure clamp sampler at @group(0) @binding(4), and the 1×1 auto-exposure state texture at @group(0) @binding(5).
 //
-// Entry points: vs_main (vertexless full-screen triangle via @builtin(vertex_index), drawn with pass.Draw(3, 0)) and fs_main (exposure, operator dispatch across None/Reinhard/ACES/Neutral/AgX, and exact sRGB or power-law gamma encoding).
+// Entry points: vs_main (vertexless full-screen triangle via @builtin(vertex_index), drawn with pass.Draw(3, 0)) and fs_main (optional GPU auto exposure, operator dispatch across None/Reinhard/ACES/Neutral/AgX, exact sRGB or power-law gamma encoding, brightness/contrast/saturation adjustments, and manual-trilinear 2D strip LUT grading).
 //
-// All math uses only operations supported across WebGPU, Metal, D3D11, OpenGL 3.3, WebGL 2, OpenGL ES 3.0, and NSGo's software GPU VM (no exp or log2 builtins) (nsgo-dev/nsgo#2334).
+// All math uses only operations supported across WebGPU, Metal, D3D11, OpenGL 3.3, WebGL 2, OpenGL ES 3.0, and NSGo's software GPU VM (no exp, exp2, log, or log2 builtins) (nsgo-dev/nsgo#2334).
 const ToneMapWGSL = `struct ToneMapParams {
 	exposure: f32,
 	inv_gamma: f32,
 	operator_id: f32,
-	_pad: f32,
+	use_auto_exposure: f32,
 	uv_scale: vec2<f32>,
 	uv_min: vec2<f32>,
 	uv_max: vec2<f32>,
 	_pad2: vec2<f32>,
+	adjust: vec4<f32>,     // x=brightness, y=contrast, z=saturation, w=has_bcs
+	lut_params: vec4<f32>, // x=lut_strength, y=lut_size, z=1/N, w=1/(N*N)
 }
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
 @group(0) @binding(1) var hdr_samp: sampler;
 @group(0) @binding(2) var<uniform> params: ToneMapParams;
+@group(0) @binding(3) var lut_tex: texture_2d<f32>;
+@group(0) @binding(4) var lut_samp: sampler;
+@group(0) @binding(5) var exp_tex: texture_2d<f32>;
 
 struct VertexOut {
 	@builtin(position) pos: vec4<f32>,
@@ -414,6 +480,69 @@ fn linear_to_srgb_scalar(x: f32) -> f32 {
 		return c * 12.92;
 	}
 	return 1.055 * pow(c, 0.41666667) - 0.055;
+}
+
+fn srgb_to_linear_scalar(x: f32) -> f32 {
+	let c = clamp(x, 0.0, 1.0);
+	if (c <= 0.04045) {
+		return c / 12.92;
+	}
+	return pow((c + 0.055) / 1.055, 2.4);
+}
+
+// Portable 2^ev over [-16, 16] with no exp/exp2 builtins (nsgo-dev/nsgo#2334).
+fn fast_exp2_ev(ev_in: f32) -> f32 {
+	let ev = clamp(ev_in, -16.0, 16.0);
+	let k = floor(ev + 0.5);
+	let f = ev - k;
+	let x = f * 0.69314718;
+	var p = 1.0 + x * (1.0 + x * (0.5 + x * (0.16666667 + x * (0.041666668 + x * 0.008333334))));
+	var ki = i32(k);
+	if (ki >= 16) { p = p * 65536.0; ki = ki - 16; }
+	if (ki >= 8)  { p = p * 256.0;   ki = ki - 8; }
+	if (ki >= 4)  { p = p * 16.0;    ki = ki - 4; }
+	if (ki >= 2)  { p = p * 4.0;     ki = ki - 2; }
+	if (ki >= 1)  { p = p * 2.0;     ki = ki - 1; }
+	if (ki <= -16) { p = p * 0.000015258789; ki = ki + 16; }
+	if (ki <= -8)  { p = p * 0.00390625;     ki = ki + 8; }
+	if (ki <= -4)  { p = p * 0.0625;         ki = ki + 4; }
+	if (ki <= -2)  { p = p * 0.25;           ki = ki + 2; }
+	if (ki <= -1)  { p = p * 0.5;            ki = ki + 1; }
+	return p;
+}
+
+fn decode_auto_exposure() -> f32 {
+	let s = textureSampleLevel(exp_tex, lut_samp, vec2<f32>(0.5, 0.5), 0.0);
+	let hi = floor(clamp(s.r, 0.0, 1.0) * 255.0 + 0.5);
+	let lo = floor(clamp(s.g, 0.0, 1.0) * 255.0 + 0.5);
+	let norm = clamp((hi * 256.0 + lo) / 65534.0, 0.0, 1.0);
+	let ev = norm * 32.0 - 16.0;
+	return fast_exp2_ev(ev);
+}
+
+fn apply_color_adjust(c_in: vec3<f32>, bcs: vec3<f32>) -> vec3<f32> {
+	var c = clamp(c_in, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+	c = c * bcs.x;
+	c = (c - vec3<f32>(0.5, 0.5, 0.5)) * bcs.y + vec3<f32>(0.5, 0.5, 0.5);
+	let luma = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+	c = mix(vec3<f32>(luma, luma, luma), c, bcs.z);
+	return clamp(c, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+}
+
+fn sample_lut_2d(color: vec3<f32>, lut_size: f32, inv_n: f32, inv_n2: f32) -> vec3<f32> {
+	let c = clamp(color, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+	let max_idx = lut_size - 1.0;
+	let b_scaled = c.z * max_idx;
+	let slice0 = floor(b_scaled);
+	let slice1 = min(slice0 + 1.0, max_idx);
+	let b_frac = b_scaled - slice0;
+	let r_offset = 0.5 + c.x * max_idx;
+	let v = (0.5 + c.y * max_idx) * inv_n;
+	let u0 = (slice0 * lut_size + r_offset) * inv_n2;
+	let u1 = (slice1 * lut_size + r_offset) * inv_n2;
+	let col0 = textureSampleLevel(lut_tex, lut_samp, vec2<f32>(u0, v), 0.0).xyz;
+	let col1 = textureSampleLevel(lut_tex, lut_samp, vec2<f32>(u1, v), 0.0).xyz;
+	return mix(col0, col1, b_frac);
 }
 
 fn tonemap_reinhard(c: vec3<f32>) -> vec3<f32> {
@@ -540,7 +669,11 @@ fn sanitize_hdr(x: f32) -> f32 {
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let src = textureSample(hdr_tex, hdr_samp, clamp(in.uv * params.uv_scale, params.uv_min, params.uv_max));
-	let raw = src.xyz * params.exposure;
+	var eff_exposure = params.exposure;
+	if (params.use_auto_exposure > 0.5) {
+		eff_exposure = eff_exposure * decode_auto_exposure();
+	}
+	let raw = src.xyz * eff_exposure;
 	let exposed = vec3<f32>(sanitize_hdr(raw.x), sanitize_hdr(raw.y), sanitize_hdr(raw.z));
 	var mapped: vec3<f32>;
 	if (params.operator_id < 0.5) {
@@ -554,7 +687,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	} else {
 		mapped = tonemap_agx(exposed);
 	}
-	if (params.inv_gamma < 0.0) {
+	let has_bcs = params.adjust.w > 0.5;
+	let has_lut = params.lut_params.x > 0.0 && params.lut_params.y >= 2.0;
+	if (params.inv_gamma < 0.0 && !has_bcs && !has_lut) {
 		return vec4<f32>(mapped, src.w);
 	}
 	var display: vec3<f32>;
@@ -569,6 +704,21 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 			linear_to_srgb_scalar(mapped.x),
 			linear_to_srgb_scalar(mapped.y),
 			linear_to_srgb_scalar(mapped.z),
+		);
+	}
+	if (has_bcs) {
+		display = apply_color_adjust(display, params.adjust.xyz);
+	}
+	if (has_lut) {
+		let lut_col = sample_lut_2d(display, params.lut_params.y, params.lut_params.z, params.lut_params.w);
+		display = mix(display, lut_col, params.lut_params.x);
+	}
+	if (params.inv_gamma < 0.0) {
+		return vec4<f32>(
+			srgb_to_linear_scalar(display.x),
+			srgb_to_linear_scalar(display.y),
+			srgb_to_linear_scalar(display.z),
+			src.w,
 		);
 	}
 	return vec4<f32>(display, src.w);
@@ -894,11 +1044,18 @@ type ToneMapPassDesc struct {
 	Retained bool
 }
 
-// ToneMapPass draws a full-screen triangle that samples a linear HDR texture, applies exposure and a configurable [ToneMapOperator], and encodes to sRGB or power-law gamma for display (#250).
+type toneMapBGEntry struct {
+	src *gpu.Texture
+	lut *gpu.Texture
+	exp *gpu.Texture
+	bg  *gpu.BindGroup
+}
+
+// ToneMapPass draws a full-screen triangle that samples a linear HDR texture, applies fixed or automatic exposure and a configurable [ToneMapOperator], optionally grades colors with [ColorAdjust] (brightness, contrast, saturation and a 2D strip LUT), and encodes to sRGB or power-law gamma for display (#250, #1389).
 //
 // A pass holds one uniform block, and NSGo applies [gpu.Device.WriteBuffer] ahead of the commands of the submission it belongs to, so every draw one ToneMapPass records into a submission uses the options of its last [ToneMapPass.Draw]. To tone-map several views with different options in one frame (split screen, a picture-in-picture camera, a photo-mode preview), create one ToneMapPass per view.
 //
-// [AppendToneMapUniforms] encodes the options without allocating, and the pass reuses its bind group while the source texture stays the same; each draw still uploads the [ToneMapUniformSize]-byte block with WriteBuffer, which copies it. When created with Retained: true (along with a retained [HDRTarget]), the pass's GPU resources survive a device loss as [ToneMapPassDesc].Retained describes.
+// [AppendToneMapUniforms] encodes the options without allocating, and the pass caches two bind groups so steady-state draws (including with a ping-ponging [AutoExposurePass]) allocate nothing; each draw still uploads the [ToneMapUniformSize]-byte block with WriteBuffer, which copies it. When created with Retained: true (along with a retained [HDRTarget]), the pass's GPU resources survive a device loss as [ToneMapPassDesc].Retained describes.
 type ToneMapPass struct {
 	cx           *core.Scope
 	dev          *gpu.Device
@@ -906,17 +1063,24 @@ type ToneMapPass struct {
 	label        string
 	retained     bool
 
-	uniformBuf *gpu.Buffer
-	sampler    *gpu.Sampler
-	layout     *gpu.BindGroupLayout
-	pipeline   *gpu.Pipeline
+	uniformBuf  *gpu.Buffer
+	sampler     *gpu.Sampler
+	lutSampler  *gpu.Sampler
+	fallbackLUT *gpu.Texture
+	fallbackExp *gpu.Texture
+	layout      *gpu.BindGroupLayout
+	pipeline    *gpu.Pipeline
 
-	boundTex   *gpu.Texture
-	boundGroup *gpu.BindGroup
-	scratch    [ToneMapUniformSize]byte
+	bgCache         [2]toneMapBGEntry
+	bgNext          int
+	scratch         [ToneMapUniformSize]byte
+	lastUniform     [ToneMapUniformSize]byte
+	lastDev         *gpu.Device
+	lastEpoch       uint32
+	uniformUploaded bool
 }
 
-// NewToneMapPass compiles [ToneMapWGSL] (cached process-wide) and creates the uniform buffer, sampler, bind group layout, and render pipeline on dev scoped to cx (nil for manual closing in headless tests).
+// NewToneMapPass compiles [ToneMapWGSL] (cached process-wide) and creates the uniform buffer, samplers, fallback LUT/exposure textures, bind group layout, and render pipeline on dev scoped to cx (nil for manual closing in headless tests).
 func NewToneMapPass(cx *core.Scope, dev *gpu.Device, desc ToneMapPassDesc) (*ToneMapPass, error) {
 	if dev == nil {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
@@ -939,14 +1103,22 @@ func NewToneMapPass(cx *core.Scope, dev *gpu.Device, desc ToneMapPassDesc) (*Ton
 		label = "render3d.tonemap"
 	}
 
+	p := &ToneMapPass{
+		cx:           cx,
+		dev:          dev,
+		targetFormat: targetFmt,
+		label:        label,
+		retained:     desc.Retained,
+	}
+
 	initUniforms := AppendToneMapUniforms(make([]byte, 0, ToneMapUniformSize), DefaultToneMapOptions())
-	uniformBuf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+	if p.uniformBuf, err = dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + " uniforms",
 		Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
 		Data:     initUniforms,
 		Retained: desc.Retained,
-	})
-	if err != nil {
+	}); err != nil {
+		_ = p.Close()
 		return nil, err
 	}
 
@@ -954,30 +1126,83 @@ func NewToneMapPass(cx *core.Scope, dev *gpu.Device, desc ToneMapPassDesc) (*Ton
 	if desc.NearestFilter {
 		filter = gpu.FilterNearest
 	}
-	sampler, err := dev.CreateSampler(cx, gpu.SamplerDesc{
+	if p.sampler, err = dev.CreateSampler(cx, gpu.SamplerDesc{
 		Label:     label + " sampler",
 		MinFilter: filter,
 		MagFilter: filter,
 		AddressU:  gpu.AddressClampToEdge,
 		AddressV:  gpu.AddressClampToEdge,
 		Retained:  desc.Retained,
-	})
-	if err != nil {
-		_ = uniformBuf.Close()
+	}); err != nil {
+		_ = p.Close()
 		return nil, err
 	}
 
-	layout, err := dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
+	if p.lutSampler, err = dev.CreateSampler(cx, gpu.SamplerDesc{
+		Label:     label + " lut sampler",
+		MinFilter: gpu.FilterLinear,
+		MagFilter: gpu.FilterLinear,
+		AddressU:  gpu.AddressClampToEdge,
+		AddressV:  gpu.AddressClampToEdge,
+		Retained:  desc.Retained,
+	}); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+
+	// 4x2 identity 2x2x2 LUT fallback (never blended when lut_strength == 0).
+	id2, err := IdentityLUT(MinLUTSize)
+	if err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	id2Img, err := id2.StripImage()
+	if err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	if p.fallbackLUT, err = dev.CreateTexture(cx, gpu.TextureDesc{
+		Label:     label + " fallback lut",
+		Width:     uint32(id2Img.Bounds().Dx()),
+		Height:    uint32(id2Img.Bounds().Dy()),
+		MipLevels: 1,
+		Format:    gpu.FormatRGBA8Unorm,
+		Usage:     gpu.TextureSampled | gpu.TextureCopyDst,
+		Retained:  desc.Retained,
+	}); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	dev.WriteTextureMip(p.fallbackLUT, 0, 0, id2Img.Pix, uint32(id2Img.Stride))
+
+	// 1x1 neutral (0 EV = 1.0 multiplier) fallback auto-exposure texture.
+	if p.fallbackExp, err = dev.CreateTexture(cx, gpu.TextureDesc{
+		Label:     label + " fallback exp",
+		Width:     1,
+		Height:    1,
+		MipLevels: 1,
+		Format:    gpu.FormatRGBA8Unorm,
+		Usage:     gpu.TextureSampled | gpu.TextureCopyDst,
+		Retained:  desc.Retained,
+	}); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	neutralExp := encodeAutoExpBytes(0)
+	dev.WriteTextureMip(p.fallbackExp, 0, 0, neutralExp[:], 4)
+
+	if p.layout, err = dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
 		Label: label + " layout",
 		Entries: []gpu.BindGroupLayoutEntry{
 			{Binding: 0, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
 			{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
 			{Binding: 2, Visibility: gpu.StageFragment, Type: gpu.BindingUniform},
+			{Binding: 3, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+			{Binding: 4, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+			{Binding: 5, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
 		},
-	})
-	if err != nil {
-		_ = sampler.Close()
-		_ = uniformBuf.Close()
+	}); err != nil {
+		_ = p.Close()
 		return nil, err
 	}
 
@@ -985,7 +1210,7 @@ func NewToneMapPass(cx *core.Scope, dev *gpu.Device, desc ToneMapPassDesc) (*Ton
 		Label:    label + " pipeline",
 		Vertex:   gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
 		Fragment: gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
-		Layouts:  []*gpu.BindGroupLayout{ToneMapGroup: layout},
+		Layouts:  []*gpu.BindGroupLayout{ToneMapGroup: p.layout},
 		Primitive: gpu.PrimitiveState{
 			Topology:  gpu.TopologyTriangleList,
 			FrontFace: gpu.FrontCCW,
@@ -1001,25 +1226,12 @@ func NewToneMapPass(cx *core.Scope, dev *gpu.Device, desc ToneMapPassDesc) (*Ton
 			DepthCompare: gpu.CompareAlways,
 		}
 	}
-	pipeline, err := dev.CreatePipeline(cx, pipeDesc)
-	if err != nil {
-		_ = layout.Close()
-		_ = sampler.Close()
-		_ = uniformBuf.Close()
+	if p.pipeline, err = dev.CreatePipeline(cx, pipeDesc); err != nil {
+		_ = p.Close()
 		return nil, err
 	}
 
-	return &ToneMapPass{
-		cx:           cx,
-		dev:          dev,
-		targetFormat: targetFmt,
-		label:        label,
-		retained:     desc.Retained,
-		uniformBuf:   uniformBuf,
-		sampler:      sampler,
-		layout:       layout,
-		pipeline:     pipeline,
-	}, nil
+	return p, nil
 }
 
 // Pipeline returns the pass's tone-mapping render pipeline.
@@ -1064,7 +1276,8 @@ func (p *ToneMapPass) TargetFormat() gpu.TextureFormat {
 
 // Valid reports whether the pass's GPU resources are open and live.
 func (p *ToneMapPass) Valid() bool {
-	return p != nil && p.pipeline.Valid() && p.uniformBuf.Valid() && p.sampler.Valid() && p.layout.Valid()
+	return p != nil && p.pipeline.Valid() && p.uniformBuf.Valid() && p.sampler.Valid() &&
+		p.lutSampler.Valid() && p.fallbackLUT.Valid() && p.fallbackExp.Valid() && p.layout.Valid()
 }
 
 // SetDevice updates the device reference used when a nil device is passed to [ToneMapPass.Write], [ToneMapPass.BindGroupFor], or [ToneMapPass.Draw] (for example from OnReady after a retained device restoration).
@@ -1099,11 +1312,23 @@ func (p *ToneMapPass) Write(dev *gpu.Device, opts ToneMapOptions) {
 
 func (p *ToneMapPass) write(opts ToneMapOptions, region toneMapRegion) {
 	data := appendToneMapUniforms(p.scratch[:0], p.effectiveOptions(opts), region)
+	epoch := p.dev.Epoch()
+	if p.uniformUploaded && p.lastDev == p.dev && p.lastEpoch == epoch && p.lastUniform == p.scratch {
+		return
+	}
 	p.dev.WriteBuffer(p.uniformBuf, 0, data)
+	p.lastUniform = p.scratch
+	p.lastDev = p.dev
+	p.lastEpoch = epoch
+	p.uniformUploaded = true
 }
 
-// BindGroupFor returns a bind group pairing src with the pass's sampler and uniform buffer, caching it for steady-state reuse when src has not changed.
+// BindGroupFor returns a bind group pairing src with the pass's sampler, uniform buffer, and default fallback LUT and exposure textures, caching it for steady-state reuse when src has not changed.
 func (p *ToneMapPass) BindGroupFor(dev *gpu.Device, src *gpu.Texture) (*gpu.BindGroup, error) {
+	return p.bindGroupFor(dev, src, nil, nil)
+}
+
+func (p *ToneMapPass) bindGroupFor(dev *gpu.Device, src, lutTex, expTex *gpu.Texture) (*gpu.BindGroup, error) {
 	if !p.Valid() {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: tone map pass is not valid"}
 	}
@@ -1116,8 +1341,17 @@ func (p *ToneMapPass) BindGroupFor(dev *gpu.Device, src *gpu.Texture) (*gpu.Bind
 	if p.dev == nil {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
 	}
-	if p.boundTex == src && p.boundGroup != nil && p.boundGroup.Valid() {
-		return p.boundGroup, nil
+	if lutTex == nil || !lutTex.Valid() {
+		lutTex = p.fallbackLUT
+	}
+	if expTex == nil || !expTex.Valid() {
+		expTex = p.fallbackExp
+	}
+	for i := range p.bgCache {
+		e := &p.bgCache[i]
+		if e.src == src && e.lut == lutTex && e.exp == expTex && e.bg != nil && e.bg.Valid() {
+			return e.bg, nil
+		}
 	}
 	bg, err := p.dev.CreateBindGroupDesc(p.cx, gpu.BindGroupDesc{
 		Label:  p.label + " bind group",
@@ -1126,20 +1360,24 @@ func (p *ToneMapPass) BindGroupFor(dev *gpu.Device, src *gpu.Texture) (*gpu.Bind
 			{Binding: 0, Texture: src},
 			{Binding: 1, Sampler: p.sampler},
 			{Binding: 2, Buffer: p.uniformBuf, Size: ToneMapUniformSize},
+			{Binding: 3, Texture: lutTex},
+			{Binding: 4, Sampler: p.lutSampler},
+			{Binding: 5, Texture: expTex},
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	if p.boundGroup != nil {
-		_ = p.boundGroup.Close()
+	slot := p.bgNext
+	p.bgNext = 1 - p.bgNext
+	if p.bgCache[slot].bg != nil {
+		_ = p.bgCache[slot].bg.Close()
 	}
-	p.boundTex = src
-	p.boundGroup = bg
+	p.bgCache[slot] = toneMapBGEntry{src: src, lut: lutTex, exp: expTex, bg: bg}
 	return bg, nil
 }
 
-// Draw uploads opts, binds src (reusing the cached bind group in steady state), and records the full-screen tone-mapping triangle into pass. The options apply to every draw of this pass in the same submission (see [ToneMapPass]).
+// Draw uploads opts, binds src (plus any configured LUT and auto-exposure target, reusing cached bind groups in steady state), and records the full-screen tone-mapping triangle into pass. The options apply to every draw of this pass in the same submission (see [ToneMapPass]).
 func (p *ToneMapPass) Draw(pass *gpu.RenderPass, dev *gpu.Device, src *gpu.Texture, opts ToneMapOptions) error {
 	return p.drawRegion(pass, dev, src, opts, fullToneMapRegion)
 }
@@ -1148,11 +1386,19 @@ func (p *ToneMapPass) drawRegion(pass *gpu.RenderPass, dev *gpu.Device, src *gpu
 	if pass == nil {
 		return gpu.Error{Code: gpu.ErrInvalidDescriptor, Message: "render3d: nil render pass"}
 	}
-	bg, err := p.BindGroupFor(dev, src)
+	norm := opts.Normalized()
+	var lutTex, expTex *gpu.Texture
+	if norm.Adjust.LUT != nil && norm.Adjust.LUTStrength > 0 {
+		lutTex = norm.Adjust.LUT.Texture()
+	}
+	if norm.AutoExposure != nil && norm.AutoExposure.hasState {
+		expTex = norm.AutoExposure.ExposureTexture()
+	}
+	bg, err := p.bindGroupFor(dev, src, lutTex, expTex)
 	if err != nil {
 		return err
 	}
-	p.write(opts, region)
+	p.write(norm, region)
 	pushPassDebugGroup(pass, "render3d.post.tonemap")
 	defer popPassDebugGroup(pass)
 	pass.SetPipeline(p.pipeline)
@@ -1198,16 +1444,26 @@ func (p *ToneMapPass) Close() error {
 		return nil
 	}
 	var err error
-	if p.boundGroup != nil {
-		err = errors.Join(err, p.boundGroup.Close())
-		p.boundGroup = nil
-		p.boundTex = nil
+	for i := range p.bgCache {
+		if p.bgCache[i].bg != nil {
+			err = errors.Join(err, p.bgCache[i].bg.Close())
+		}
+		p.bgCache[i] = toneMapBGEntry{}
 	}
 	if p.pipeline != nil {
 		err = errors.Join(err, p.pipeline.Close())
 	}
 	if p.layout != nil {
 		err = errors.Join(err, p.layout.Close())
+	}
+	if p.fallbackExp != nil {
+		err = errors.Join(err, p.fallbackExp.Close())
+	}
+	if p.fallbackLUT != nil {
+		err = errors.Join(err, p.fallbackLUT.Close())
+	}
+	if p.lutSampler != nil {
+		err = errors.Join(err, p.lutSampler.Close())
 	}
 	if p.sampler != nil {
 		err = errors.Join(err, p.sampler.Close())

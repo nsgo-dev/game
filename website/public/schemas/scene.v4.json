@@ -124,29 +124,33 @@
   "additionalProperties": false,
   "definitions": {
     "AutoExposureDoc": {
-      "description": "AutoExposureDoc configures adapted exposure limits and response speed (EnvironmentDoc.AutoExposure). The scene format records it for the renderer, which does not read it yet.",
+      "description": "AutoExposureDoc configures adapted exposure limits and response speed (EnvironmentDoc.AutoExposure).",
       "type": "object",
       "properties": {
+        "enabled": {
+          "description": "Enabled turns automatic exposure on or off; nil defaults to true when AutoExposure is present.",
+          "type": "boolean"
+        },
         "minEV": {
-          "description": "MinEV is the lowest exposure value the adaptation reaches; must be finite and at most MaxEV.",
+          "description": "MinEV is the lowest exposure value the adaptation reaches; must be finite and at most MaxEV. When MinEV and MaxEV are both 0 (or omitted), the range defaults to [-4, 4].",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "maxEV": {
-          "description": "MaxEV is the highest exposure value the adaptation reaches; must be finite and at least MinEV.",
+          "description": "MaxEV is the highest exposure value the adaptation reaches; must be finite and at least MinEV. When MinEV and MaxEV are both 0 (or omitted), the range defaults to [-4, 4].",
           "type": "number",
           "minimum": -3.4028234663852886e+38,
           "maximum": 3.4028234663852886e+38
         },
         "speed": {
-          "description": "Speed is how fast exposure adapts to a change in brightness; must be finite and non-negative.",
+          "description": "Speed is how fast exposure adapts to a change in brightness; must be finite and non-negative. 0 defaults to 2.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "scale": {
-          "description": "Scale multiplies the adapted exposure; must be finite and non-negative.",
+          "description": "Scale multiplies the adapted exposure target; must be finite and non-negative. 0 defaults to 1.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -721,30 +725,36 @@
       "additionalProperties": false
     },
     "ColorAdjustDoc": {
-      "description": "ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path (EnvironmentDoc.Adjustments). The scene format records it for the renderer, which does not read it yet.",
+      "description": "ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path (EnvironmentDoc.Adjustments).",
       "type": "object",
       "properties": {
         "brightness": {
-          "description": "Brightness scales the image's brightness; must be finite and non-negative.",
+          "description": "Brightness scales the image's brightness; must be finite and non-negative. 0 defaults to 1.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "contrast": {
-          "description": "Contrast scales the image's contrast; must be finite and non-negative.",
+          "description": "Contrast scales the image's contrast; must be finite and non-negative. 0 defaults to 1.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "saturation": {
-          "description": "Saturation scales the image's color saturation; must be finite and non-negative.",
+          "description": "Saturation scales the image's color saturation; must be finite and non-negative. 0 defaults to 1.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "lut": {
-          "description": "LUT is the slash-separated path from the project root to a color lookup table image; empty applies none.",
+          "description": "LUT is the slash-separated path from the project root to a color lookup table (.cube text file or 2D horizontal strip image); empty applies none.",
           "type": "string"
+        },
+        "lutStrength": {
+          "description": "LUTStrength blends between the adjusted color (0) and the LUT output (1) in [0, 1]; nil defaults to 1 when LUT is set.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": false
@@ -3983,23 +3993,27 @@
       "additionalProperties": false
     },
     "SSRDoc": {
-      "description": "SSRDoc configures screen-space reflection ray marching (EnvironmentDoc.SSR). The scene format records it for the renderer, which does not read it yet.",
+      "description": "SSRDoc configures screen-space reflection ray marching (EnvironmentDoc.SSR).",
       "type": "object",
       "properties": {
+        "enabled": {
+          "description": "Enabled turns screen-space reflections on or off; nil defaults to true when SSR is present.",
+          "type": "boolean"
+        },
         "maxSteps": {
-          "description": "MaxSteps is the most ray-march steps per pixel; must be non-negative, and 0 leaves it to the renderer.",
+          "description": "MaxSteps is the most ray-march steps per pixel; must be 0 or in [4, 128], and 0 leaves it to the renderer (default 32).",
           "type": "integer",
           "minimum": 0,
-          "maximum": 9223372036854776000
+          "maximum": 128
         },
         "fadeIn": {
-          "description": "FadeIn fades reflections in over this distance from the surface; must be finite and non-negative.",
+          "description": "FadeIn fades reflections in near the ray origin; must be finite and non-negative.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
         },
         "fadeOut": {
-          "description": "FadeOut fades reflections out over this distance toward the ray's end; must be finite and non-negative.",
+          "description": "FadeOut fades reflections out toward the ray's end and screen edges; must be finite and non-negative.",
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
@@ -4009,6 +4023,12 @@
           "type": "number",
           "minimum": 0,
           "maximum": 3.4028234663852886e+38
+        },
+        "roughnessCutoff": {
+          "description": "RoughnessCutoff is the maximum surface roughness in [0, 1] that receives SSR; nil defaults to 0.5.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": false

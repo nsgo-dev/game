@@ -164,6 +164,7 @@ func CheckWith(fsys fs.FS, opts Options) (*Report, error) {
 		particles:       make(map[string]*particles.Config),
 		effects:         make(map[string]*particles.Effect),
 		hdrs:            make(map[string]bool),
+		luts:            make(map[string]bool),
 		reflProbes:      make(map[string]bool),
 		probeGrids:      make(map[string]bool),
 		lightmaps:       make(map[string]bool),
@@ -386,6 +387,8 @@ type checker struct {
 	effects map[string]*particles.Effect
 	// hdrs marks the Radiance HDR sky files already checked.
 	hdrs map[string]bool
+	// luts marks the color lookup table files already checked.
+	luts map[string]bool
 	// reflProbes marks the baked reflection probe HDR cubemap files already checked.
 	reflProbes map[string]bool
 	// probeGrids marks the baked light probe grid YAML files already checked.

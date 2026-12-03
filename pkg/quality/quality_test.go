@@ -94,8 +94,59 @@ func TestDefaultPresetsGrowFromLowToHigh(t *testing.T) {
 	if low.Effects || low.Shadows || !med.Effects || med.Shadows || !high.Effects || !high.Shadows {
 		t.Fatalf("effects and shadows: low %+v, medium %+v, high %+v", low, med, high)
 	}
+	if low.AllowSSR() || low.AllowAutoExposure() {
+		t.Fatalf("low preset must disable SSR and auto exposure: low=%+v", low)
+	}
+	if !med.AllowSSR() || !med.AllowAutoExposure() || !high.AllowSSR() || !high.AllowAutoExposure() {
+		t.Fatalf("medium/high presets should allow SSR and auto exposure by default: med=%+v high=%+v", med, high)
+	}
 	if quality.DefaultPreset(quality.Level(9)) != med {
 		t.Fatal("an invalid level does not fall back to medium")
+	}
+}
+
+func TestPresetSSRAndAutoExposureOverridesRoundTrip(t *testing.T) {
+	raw := `version: 2
+presets:
+  low:
+    resolution_scale: 0.5
+    particle_scale: 0.25
+    effects: false
+    shadows: false
+  medium:
+    resolution_scale: 0.75
+    particle_scale: 0.6
+    effects: true
+    shadows: false
+    ssr: false
+    auto_exposure: true
+  high:
+    resolution_scale: 1
+    particle_scale: 1
+    effects: true
+    shadows: true
+    ssr: true
+    auto_exposure: true
+`
+	cfg, err := quality.ParseConfig([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if cfg.Presets.Low.AllowSSR() || cfg.Presets.Low.AllowAutoExposure() {
+		t.Fatal("low preset allowed SSR or auto exposure")
+	}
+	if cfg.Presets.Medium.AllowSSR() || !cfg.Presets.Medium.AllowAutoExposure() {
+		t.Fatalf("medium override not honored: ssr=%v ae=%v", cfg.Presets.Medium.AllowSSR(), cfg.Presets.Medium.AllowAutoExposure())
+	}
+	if !cfg.Presets.High.AllowSSR() || !cfg.Presets.High.AllowAutoExposure() {
+		t.Fatalf("high override not honored: ssr=%v ae=%v", cfg.Presets.High.AllowSSR(), cfg.Presets.High.AllowAutoExposure())
+	}
+	enc, err := quality.EncodeConfig(cfg)
+	if err != nil {
+		t.Fatalf("EncodeConfig: %v", err)
+	}
+	if string(enc) != raw {
+		t.Fatalf("round-trip mismatch:\n%s\nwant:\n%s", enc, raw)
 	}
 }
 

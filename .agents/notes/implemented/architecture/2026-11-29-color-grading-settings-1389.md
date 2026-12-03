@@ -8,7 +8,7 @@ Scene environments had no text representation for color grading, LUT selection, 
 
 ## Decision
 
-`EnvironmentDoc` carries nested `ColorAdjustDoc`, `AutoExposureDoc` and `SSRDoc` values. LUTs must use project-relative paths. Validation checks ordering, non-negative controls and finite-compatible ranges before renderer setup.
+`EnvironmentDoc` carries nested `ColorAdjustDoc` (including `lutStrength`), `AutoExposureDoc` (including `enabled`) and `SSRDoc` (including `enabled` and `roughnessCutoff`) values. LUTs must use project-relative paths. Validation checks ordering, non-negative controls and finite-compatible ranges before renderer setup.
 
 ## Alternatives considered
 
@@ -17,4 +17,4 @@ Scene environments had no text representation for color grading, LUT selection, 
 
 ## Consequences
 
-Scene files can carry color, exposure and SSR intent for future post-stack integration. LUT decoding, luminance adaptation and SSR passes remain follow-up work.
+Scene files carry validated color, exposure and SSR intent that `scenemodel`, `refs`, `assetcheck`, `quality`, and `render3d` now consume directly; see [Render 3D color grading, 2D strip LUTs, auto exposure, and SSR](../../implemented/feature/2026-12-02-render3d-color-lut-autoexp-ssr.md).

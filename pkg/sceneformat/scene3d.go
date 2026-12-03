@@ -493,40 +493,184 @@ const (
 	TonemapAgX TonemapMode = "agx"
 )
 
-// ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path (EnvironmentDoc.Adjustments). The scene format records it for the renderer, which does not read it yet.
+// ColorAdjustDoc configures post-tone-map brightness, contrast, saturation and an optional LUT path (EnvironmentDoc.Adjustments).
 type ColorAdjustDoc struct {
-	// Brightness scales the image's brightness; must be finite and non-negative.
+	// Brightness scales the image's brightness; must be finite and non-negative. 0 defaults to 1.
 	Brightness float32 `yaml:"brightness,omitempty" schema:"minimum=0"`
-	// Contrast scales the image's contrast; must be finite and non-negative.
+	// Contrast scales the image's contrast; must be finite and non-negative. 0 defaults to 1.
 	Contrast float32 `yaml:"contrast,omitempty" schema:"minimum=0"`
-	// Saturation scales the image's color saturation; must be finite and non-negative.
+	// Saturation scales the image's color saturation; must be finite and non-negative. 0 defaults to 1.
 	Saturation float32 `yaml:"saturation,omitempty" schema:"minimum=0"`
-	// LUT is the slash-separated path from the project root to a color lookup table image; empty applies none.
+	// LUT is the slash-separated path from the project root to a color lookup table (.cube text file or 2D horizontal strip image); empty applies none.
 	LUT string `yaml:"lut,omitempty"`
+	// LUTStrength blends between the adjusted color (0) and the LUT output (1) in [0, 1]; nil defaults to 1 when LUT is set.
+	LUTStrength *float32 `yaml:"lutStrength,omitempty" schema:"minimum=0,maximum=1"`
 }
 
-// AutoExposureDoc configures adapted exposure limits and response speed (EnvironmentDoc.AutoExposure). The scene format records it for the renderer, which does not read it yet.
+// EffectiveBrightness returns c.Brightness, defaulting to 1 when zero or nil.
+func (c *ColorAdjustDoc) EffectiveBrightness() float32 {
+	if c == nil || c.Brightness == 0 {
+		return 1
+	}
+	return c.Brightness
+}
+
+// EffectiveContrast returns c.Contrast, defaulting to 1 when zero or nil.
+func (c *ColorAdjustDoc) EffectiveContrast() float32 {
+	if c == nil || c.Contrast == 0 {
+		return 1
+	}
+	return c.Contrast
+}
+
+// EffectiveSaturation returns c.Saturation, defaulting to 1 when zero or nil.
+func (c *ColorAdjustDoc) EffectiveSaturation() float32 {
+	if c == nil || c.Saturation == 0 {
+		return 1
+	}
+	return c.Saturation
+}
+
+// EffectiveLUTStrength returns c.LUTStrength when set, 1 when LUT is non-empty and LUTStrength is nil, and 0 otherwise.
+func (c *ColorAdjustDoc) EffectiveLUTStrength() float32 {
+	if c == nil || c.LUT == "" {
+		return 0
+	}
+	if c.LUTStrength == nil {
+		return 1
+	}
+	return *c.LUTStrength
+}
+
+// Clone returns a deep copy of c, or nil when c is nil.
+func (c *ColorAdjustDoc) Clone() *ColorAdjustDoc {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.LUTStrength = clonePtr(c.LUTStrength)
+	return &out
+}
+
+// AutoExposureDoc configures adapted exposure limits and response speed (EnvironmentDoc.AutoExposure).
 type AutoExposureDoc struct {
-	// MinEV is the lowest exposure value the adaptation reaches; must be finite and at most MaxEV.
+	// Enabled turns automatic exposure on or off; nil defaults to true when AutoExposure is present.
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// MinEV is the lowest exposure value the adaptation reaches; must be finite and at most MaxEV. When MinEV and MaxEV are both 0 (or omitted), the range defaults to [-4, 4].
 	MinEV float32 `yaml:"minEV,omitempty"`
-	// MaxEV is the highest exposure value the adaptation reaches; must be finite and at least MinEV.
+	// MaxEV is the highest exposure value the adaptation reaches; must be finite and at least MinEV. When MinEV and MaxEV are both 0 (or omitted), the range defaults to [-4, 4].
 	MaxEV float32 `yaml:"maxEV,omitempty"`
-	// Speed is how fast exposure adapts to a change in brightness; must be finite and non-negative.
+	// Speed is how fast exposure adapts to a change in brightness; must be finite and non-negative. 0 defaults to 2.
 	Speed float32 `yaml:"speed,omitempty" schema:"minimum=0"`
-	// Scale multiplies the adapted exposure; must be finite and non-negative.
+	// Scale multiplies the adapted exposure target; must be finite and non-negative. 0 defaults to 1.
 	Scale float32 `yaml:"scale,omitempty" schema:"minimum=0"`
 }
 
-// SSRDoc configures screen-space reflection ray marching (EnvironmentDoc.SSR). The scene format records it for the renderer, which does not read it yet.
+// EffectiveEnabled reports whether auto exposure is active (true when a is non-nil and Enabled is nil or true).
+func (a *AutoExposureDoc) EffectiveEnabled() bool {
+	if a == nil {
+		return false
+	}
+	if a.Enabled == nil {
+		return true
+	}
+	return *a.Enabled
+}
+
+// EffectiveEVRange returns a.MinEV and a.MaxEV, defaulting to [-4, 4] when a is nil or both are zero, since a [0, 0] range would pin exposure at 0 EV and never adapt.
+func (a *AutoExposureDoc) EffectiveEVRange() (minEV, maxEV float32) {
+	if a == nil || (a.MinEV == 0 && a.MaxEV == 0) {
+		return -4, 4
+	}
+	return a.MinEV, a.MaxEV
+}
+
+// EffectiveSpeed returns a.Speed, defaulting to 2 when zero or nil.
+func (a *AutoExposureDoc) EffectiveSpeed() float32 {
+	if a == nil || a.Speed == 0 {
+		return 2
+	}
+	return a.Speed
+}
+
+// EffectiveScale returns a.Scale, defaulting to 1 when zero or nil.
+func (a *AutoExposureDoc) EffectiveScale() float32 {
+	if a == nil || a.Scale == 0 {
+		return 1
+	}
+	return a.Scale
+}
+
+// Clone returns a deep copy of a, or nil when a is nil.
+func (a *AutoExposureDoc) Clone() *AutoExposureDoc {
+	if a == nil {
+		return nil
+	}
+	out := *a
+	out.Enabled = clonePtr(a.Enabled)
+	return &out
+}
+
+// SSRDoc configures screen-space reflection ray marching (EnvironmentDoc.SSR).
 type SSRDoc struct {
-	// MaxSteps is the most ray-march steps per pixel; must be non-negative, and 0 leaves it to the renderer.
-	MaxSteps int `yaml:"maxSteps,omitempty" schema:"minimum=0"`
-	// FadeIn fades reflections in over this distance from the surface; must be finite and non-negative.
+	// Enabled turns screen-space reflections on or off; nil defaults to true when SSR is present.
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// MaxSteps is the most ray-march steps per pixel; must be 0 or in [4, 128], and 0 leaves it to the renderer (default 32).
+	MaxSteps int `yaml:"maxSteps,omitempty" schema:"minimum=0,maximum=128"`
+	// FadeIn fades reflections in near the ray origin; must be finite and non-negative.
 	FadeIn float32 `yaml:"fadeIn,omitempty" schema:"minimum=0"`
-	// FadeOut fades reflections out over this distance toward the ray's end; must be finite and non-negative.
+	// FadeOut fades reflections out toward the ray's end and screen edges; must be finite and non-negative.
 	FadeOut float32 `yaml:"fadeOut,omitempty" schema:"minimum=0"`
 	// DepthTolerance is how far behind a surface a ray may pass and still hit it; must be finite and non-negative.
 	DepthTolerance float32 `yaml:"depthTolerance,omitempty" schema:"minimum=0"`
+	// RoughnessCutoff is the maximum surface roughness in [0, 1] that receives SSR; nil defaults to 0.5.
+	RoughnessCutoff *float32 `yaml:"roughnessCutoff,omitempty" schema:"minimum=0,maximum=1"`
+}
+
+// EffectiveEnabled reports whether SSR is active (true when s is non-nil and Enabled is nil or true).
+func (s *SSRDoc) EffectiveEnabled() bool {
+	if s == nil {
+		return false
+	}
+	if s.Enabled == nil {
+		return true
+	}
+	return *s.Enabled
+}
+
+// EffectiveMaxSteps returns s.MaxSteps, defaulting to 32 when zero or nil.
+func (s *SSRDoc) EffectiveMaxSteps() int {
+	if s == nil || s.MaxSteps == 0 {
+		return 32
+	}
+	return s.MaxSteps
+}
+
+// EffectiveDepthTolerance returns s.DepthTolerance, defaulting to 0.15 when zero or nil.
+func (s *SSRDoc) EffectiveDepthTolerance() float32 {
+	if s == nil || s.DepthTolerance == 0 {
+		return 0.15
+	}
+	return s.DepthTolerance
+}
+
+// EffectiveRoughnessCutoff returns s.RoughnessCutoff, defaulting to 0.5 when nil.
+func (s *SSRDoc) EffectiveRoughnessCutoff() float32 {
+	if s == nil || s.RoughnessCutoff == nil {
+		return 0.5
+	}
+	return *s.RoughnessCutoff
+}
+
+// Clone returns a deep copy of s, or nil when s is nil.
+func (s *SSRDoc) Clone() *SSRDoc {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	out.Enabled = clonePtr(s.Enabled)
+	out.RoughnessCutoff = clonePtr(s.RoughnessCutoff)
+	return &out
 }
 
 // EnvironmentDoc configures a 3D scene's sky, ambient fill, image-based lighting, fog, tone mapping and exposure (SceneDoc.Environment). Version 4.
@@ -616,18 +760,9 @@ func (e *EnvironmentDoc) Clone() *EnvironmentDoc {
 	out.IBLIntensity = clonePtr(e.IBLIntensity)
 	out.Fog = e.Fog.Clone()
 	out.Exposure = clonePtr(e.Exposure)
-	if e.Adjustments != nil {
-		adjustments := *e.Adjustments
-		out.Adjustments = &adjustments
-	}
-	if e.AutoExposure != nil {
-		autoExposure := *e.AutoExposure
-		out.AutoExposure = &autoExposure
-	}
-	if e.SSR != nil {
-		ssr := *e.SSR
-		out.SSR = &ssr
-	}
+	out.Adjustments = e.Adjustments.Clone()
+	out.AutoExposure = e.AutoExposure.Clone()
+	out.SSR = e.SSR.Clone()
 
 	if e.Glow != nil {
 		glow := *e.Glow
@@ -688,6 +823,9 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		if env.Adjustments.LUT != "" && !validFilePath(env.Adjustments.LUT) {
 			return fieldErr(at(ep, "adjustments", "lut"), "sceneformat: environment adjustment lut %q must be a slash-separated project-relative path", env.Adjustments.LUT)
 		}
+		if env.Adjustments.LUTStrength != nil && (!isFinite(*env.Adjustments.LUTStrength) || *env.Adjustments.LUTStrength < 0 || *env.Adjustments.LUTStrength > 1) {
+			return fieldErr(at(ep, "adjustments", "lutStrength"), "sceneformat: environment adjustment lutStrength %v must be finite and in [0, 1]", *env.Adjustments.LUTStrength)
+		}
 	}
 	if env.AutoExposure != nil {
 		for _, nv := range []namedFloat{{"minEV", env.AutoExposure.MinEV}, {"maxEV", env.AutoExposure.MaxEV}} {
@@ -707,14 +845,17 @@ func validateEnvironment(version int, env *EnvironmentDoc) error {
 		}
 	}
 	if env.SSR != nil {
-		if env.SSR.MaxSteps < 0 {
-			return fieldErr(at(ep, "ssr", "maxSteps"), "sceneformat: environment SSR maxSteps must be non-negative")
+		if env.SSR.MaxSteps != 0 && (env.SSR.MaxSteps < 4 || env.SSR.MaxSteps > 128) {
+			return fieldErr(at(ep, "ssr", "maxSteps"), "sceneformat: environment SSR maxSteps %d must be 0 or in [4, 128]", env.SSR.MaxSteps)
 		}
 		for _, nv := range []namedFloat{{"fadeIn", env.SSR.FadeIn}, {"fadeOut", env.SSR.FadeOut}, {"depthTolerance", env.SSR.DepthTolerance}} {
 			name, value := nv.name, nv.value
 			if !isFinite(value) || value < 0 {
 				return fieldErr(at(ep, "ssr", name), "sceneformat: environment SSR %s %v must be finite and non-negative", name, value)
 			}
+		}
+		if env.SSR.RoughnessCutoff != nil && (!isFinite(*env.SSR.RoughnessCutoff) || *env.SSR.RoughnessCutoff < 0 || *env.SSR.RoughnessCutoff > 1) {
+			return fieldErr(at(ep, "ssr", "roughnessCutoff"), "sceneformat: environment SSR roughnessCutoff %v must be finite and in [0, 1]", *env.SSR.RoughnessCutoff)
 		}
 	}
 

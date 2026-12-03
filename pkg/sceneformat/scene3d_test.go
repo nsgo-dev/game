@@ -359,7 +359,7 @@ func TestProceduralAndPhysicalSkySettings(t *testing.T) {
 }
 
 func TestColorGradingAndSSRSettings(t *testing.T) {
-	data := []byte("version: 4\nenvironment: {adjustments: {brightness: 1, contrast: 1.1, saturation: 0.9, lut: textures/look.png}, autoExposure: {minEV: -2, maxEV: 4, speed: 2, scale: 1}, ssr: {maxSteps: 32, fadeIn: 0.1, fadeOut: 0.8, depthTolerance: 0.02}}\n")
+	data := []byte("version: 4\nenvironment: {adjustments: {brightness: 1, contrast: 1.1, saturation: 0.9, lut: textures/look.cube, lutStrength: 0.75}, autoExposure: {enabled: true, minEV: -2, maxEV: 4, speed: 2, scale: 1}, ssr: {enabled: true, maxSteps: 32, fadeIn: 0.1, fadeOut: 0.8, depthTolerance: 0.02, roughnessCutoff: 0.4}}\n")
 	doc, err := sceneformat.Parse(data)
 	if err != nil {
 		t.Fatal(err)
@@ -367,13 +367,78 @@ func TestColorGradingAndSSRSettings(t *testing.T) {
 	if doc.Environment.Adjustments == nil || doc.Environment.SSR.MaxSteps != 32 {
 		t.Fatal("settings not decoded")
 	}
+	if doc.Environment.Adjustments.EffectiveLUTStrength() != 0.75 || !doc.Environment.AutoExposure.EffectiveEnabled() || !doc.Environment.SSR.EffectiveEnabled() || doc.Environment.SSR.EffectiveRoughnessCutoff() != 0.4 {
+		t.Fatalf("unexpected effective values: adj=%+v ae=%+v ssr=%+v", doc.Environment.Adjustments, doc.Environment.AutoExposure, doc.Environment.SSR)
+	}
+
+	// Deterministic YAML round-trip.
+	enc1, err := sceneformat.Encode(doc)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	doc2, err := sceneformat.Parse(enc1)
+	if err != nil {
+		t.Fatalf("Parse(Encode): %v", err)
+	}
+	enc2, err := sceneformat.Encode(doc2)
+	if err != nil {
+		t.Fatalf("Encode2: %v", err)
+	}
+	if string(enc1) != string(enc2) {
+		t.Fatalf("round-trip mismatch:\n%s\nvs\n%s", enc1, enc2)
+	}
+
+	// Omitting enabled defaults EffectiveEnabled() to true; explicit false disables.
+	minDoc, err := sceneformat.Parse([]byte("version: 4\nenvironment: {adjustments: {lut: textures/look.png}, autoExposure: {minEV: -2, maxEV: 2}, ssr: {maxSteps: 16}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if minDoc.Environment.Adjustments.EffectiveLUTStrength() != 1 || !minDoc.Environment.AutoExposure.EffectiveEnabled() || !minDoc.Environment.SSR.EffectiveEnabled() || minDoc.Environment.SSR.EffectiveRoughnessCutoff() != 0.5 {
+		t.Fatalf("unexpected default effective values: adj=%+v ae=%+v ssr=%+v", minDoc.Environment.Adjustments, minDoc.Environment.AutoExposure, minDoc.Environment.SSR)
+	}
+	if lo, hi := minDoc.Environment.AutoExposure.EffectiveEVRange(); lo != -2 || hi != 2 {
+		t.Fatalf("EffectiveEVRange = [%v, %v], want [-2, 2]", lo, hi)
+	}
+	speedOnly, err := sceneformat.Parse([]byte("version: 4\nenvironment: {autoExposure: {speed: 3}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lo, hi := speedOnly.Environment.AutoExposure.EffectiveEVRange(); lo != -4 || hi != 4 {
+		t.Fatalf("omitted EV range = [%v, %v], want default [-4, 4]", lo, hi)
+	}
+	offDoc, err := sceneformat.Parse([]byte("version: 4\nenvironment: {autoExposure: {enabled: false, minEV: -2, maxEV: 2}, ssr: {enabled: false, maxSteps: 16}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offDoc.Environment.AutoExposure.EffectiveEnabled() || offDoc.Environment.SSR.EffectiveEnabled() {
+		t.Fatal("explicit enabled: false was not honored")
+	}
+
+	// v1..v3 must refuse environment fields.
+	for _, ver := range []int{1, 2, 3} {
+		raw := fmt.Sprintf("version: %d\nenvironment: {adjustments: {brightness: 1.2}}\n", ver)
+		if _, err := sceneformat.Parse([]byte(raw)); err == nil {
+			t.Errorf("version %d accepted environment adjustments", ver)
+		}
+	}
+
 	if _, err := sceneformat.Parse([]byte("version: 4\nenvironment: {adjustments: {lut: ../bad.png}}\n")); err == nil {
 		t.Fatal("expected invalid LUT path")
 	}
 	for name, data := range map[string]string{
 		"non-finite brightness":     "version: 4\nenvironment: {adjustments: {brightness: .nan}}\n",
+		"lutStrength > 1":           "version: 4\nenvironment: {adjustments: {lutStrength: 1.5}}\n",
+		"lutStrength < 0":           "version: 4\nenvironment: {adjustments: {lutStrength: -0.1}}\n",
+		"lutStrength nan":           "version: 4\nenvironment: {adjustments: {lutStrength: .nan}}\n",
 		"non-finite exposure speed": "version: 4\nenvironment: {autoExposure: {speed: .inf}}\n",
+		"minEV > maxEV":             "version: 4\nenvironment: {autoExposure: {minEV: 4, maxEV: -2}}\n",
 		"negative ssr tolerance":    "version: 4\nenvironment: {ssr: {depthTolerance: -0.1}}\n",
+		"ssr maxSteps below 4":      "version: 4\nenvironment: {ssr: {maxSteps: 2}}\n",
+		"ssr maxSteps above 128":    "version: 4\nenvironment: {ssr: {maxSteps: 500}}\n",
+		"roughnessCutoff > 1":       "version: 4\nenvironment: {ssr: {roughnessCutoff: 1.2}}\n",
+		"roughnessCutoff < 0":       "version: 4\nenvironment: {ssr: {roughnessCutoff: -0.2}}\n",
+		"roughnessCutoff nan":       "version: 4\nenvironment: {ssr: {roughnessCutoff: .nan}}\n",
+		"unknown field in ssr":      "version: 4\nenvironment: {ssr: {unknownFlag: true}}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := sceneformat.Parse([]byte(data)); err == nil {
@@ -384,10 +449,39 @@ func TestColorGradingAndSSRSettings(t *testing.T) {
 
 	clone := doc.Clone()
 	clone.Environment.Adjustments.Brightness = 2
+	*clone.Environment.Adjustments.LUTStrength = 0.2
+	*clone.Environment.AutoExposure.Enabled = false
 	clone.Environment.AutoExposure.Speed = 3
+	*clone.Environment.SSR.Enabled = false
+	*clone.Environment.SSR.RoughnessCutoff = 0.9
 	clone.Environment.SSR.MaxSteps = 64
-	if doc.Environment.Adjustments.Brightness == 2 || doc.Environment.AutoExposure.Speed == 3 || doc.Environment.SSR.MaxSteps == 64 {
+	if doc.Environment.Adjustments.Brightness == 2 || *doc.Environment.Adjustments.LUTStrength == 0.2 ||
+		!*doc.Environment.AutoExposure.Enabled || doc.Environment.AutoExposure.Speed == 3 ||
+		!*doc.Environment.SSR.Enabled || *doc.Environment.SSR.RoughnessCutoff == 0.9 || doc.Environment.SSR.MaxSteps == 64 {
 		t.Fatal("environment clone shares post-processing pointers")
+	}
+
+	// 3-way merge of independent fields in adjustments/autoExposure/ssr must merge cleanly.
+	base := doc.Clone()
+	ours := doc.Clone()
+	theirs := doc.Clone()
+	ours.Environment.Adjustments.Brightness = 1.25
+	theirs.Environment.Adjustments.LUT = "textures/warm.cube"
+	ours.Environment.AutoExposure.Speed = 3.5
+	theirs.Environment.AutoExposure.MaxEV = 5.0
+	ours.Environment.SSR.MaxSteps = 48
+	theirs.Environment.SSR.RoughnessCutoff = sceneformat.Float32(0.35)
+	res, err := sceneformat.Merge(base, ours, theirs)
+	if err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if len(res.Conflicts) != 0 {
+		t.Fatalf("unexpected merge conflicts: %+v", res.Conflicts)
+	}
+	if res.Doc.Environment.Adjustments.Brightness != 1.25 || res.Doc.Environment.Adjustments.LUT != "textures/warm.cube" ||
+		res.Doc.Environment.AutoExposure.Speed != 3.5 || res.Doc.Environment.AutoExposure.MaxEV != 5.0 ||
+		res.Doc.Environment.SSR.MaxSteps != 48 || res.Doc.Environment.SSR.EffectiveRoughnessCutoff() != 0.35 {
+		t.Fatalf("merged environment lost fields: adj=%+v ae=%+v ssr=%+v", res.Doc.Environment.Adjustments, res.Doc.Environment.AutoExposure, res.Doc.Environment.SSR)
 	}
 }
 

@@ -663,9 +663,9 @@ func (m *sceneMerger) mergeEnvironment(st *sideTracker, base, ours, theirs *Envi
 		Fog:              m.mergeFog(st, b.Fog, ours.Fog, theirs.Fog),
 		Tonemapping:      mergeScalar(m, st, ctx, "environment.tonemapping", b.Tonemapping, ours.Tonemapping, theirs.Tonemapping),
 		Exposure:         mergePtr(m, st, ctx, "environment.exposure", b.Exposure, ours.Exposure, theirs.Exposure),
-		Adjustments:      mergePtr(m, st, ctx, "environment.adjustments", b.Adjustments, ours.Adjustments, theirs.Adjustments),
-		AutoExposure:     mergePtr(m, st, ctx, "environment.autoExposure", b.AutoExposure, ours.AutoExposure, theirs.AutoExposure),
-		SSR:              mergePtr(m, st, ctx, "environment.ssr", b.SSR, ours.SSR, theirs.SSR),
+		Adjustments:      m.mergeColorAdjust(st, b.Adjustments, ours.Adjustments, theirs.Adjustments),
+		AutoExposure:     m.mergeAutoExposure(st, b.AutoExposure, ours.AutoExposure, theirs.AutoExposure),
+		SSR:              m.mergeSSR(st, b.SSR, ours.SSR, theirs.SSR),
 		Glow:             mergePtr(m, st, ctx, "environment.glow", b.Glow, ours.Glow, theirs.Glow),
 		SSAO:             mergePtr(m, st, ctx, "environment.ssao", b.SSAO, ours.SSAO, theirs.SSAO),
 		Antialiasing:     mergeScalar(m, st, ctx, "environment.antialiasing", b.Antialiasing, ours.Antialiasing, theirs.Antialiasing),
@@ -783,6 +783,142 @@ func (m *sceneMerger) mergeFog(st *sideTracker, base, ours, theirs *FogDoc) *Fog
 		HeightBase:    mergeScalar(m, st, ctx, "environment.fog.heightBase", b.HeightBase, ours.HeightBase, theirs.HeightBase),
 		HeightFalloff: mergeScalar(m, st, ctx, "environment.fog.heightFalloff", b.HeightFalloff, ours.HeightFalloff, theirs.HeightFalloff),
 		HeightDensity: mergeScalar(m, st, ctx, "environment.fog.heightDensity", b.HeightDensity, ours.HeightDensity, theirs.HeightDensity),
+	}
+}
+
+func (m *sceneMerger) mergeColorAdjust(st *sideTracker, base, ours, theirs *ColorAdjustDoc) *ColorAdjustDoc {
+	if colorAdjustEqual(ours, theirs) {
+		if !colorAdjustEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if colorAdjustEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if colorAdjustEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "environment.adjustments",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &ColorAdjustDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &ColorAdjustDoc{
+		Brightness:  mergeScalar(m, st, ctx, "environment.adjustments.brightness", b.Brightness, ours.Brightness, theirs.Brightness),
+		Contrast:    mergeScalar(m, st, ctx, "environment.adjustments.contrast", b.Contrast, ours.Contrast, theirs.Contrast),
+		Saturation:  mergeScalar(m, st, ctx, "environment.adjustments.saturation", b.Saturation, ours.Saturation, theirs.Saturation),
+		LUT:         mergeScalar(m, st, ctx, "environment.adjustments.lut", b.LUT, ours.LUT, theirs.LUT),
+		LUTStrength: mergePtr(m, st, ctx, "environment.adjustments.lutStrength", b.LUTStrength, ours.LUTStrength, theirs.LUTStrength),
+	}
+}
+
+func (m *sceneMerger) mergeAutoExposure(st *sideTracker, base, ours, theirs *AutoExposureDoc) *AutoExposureDoc {
+	if autoExposureEqual(ours, theirs) {
+		if !autoExposureEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if autoExposureEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if autoExposureEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "environment.autoExposure",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &AutoExposureDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &AutoExposureDoc{
+		Enabled: mergePtr(m, st, ctx, "environment.autoExposure.enabled", b.Enabled, ours.Enabled, theirs.Enabled),
+		MinEV:   mergeScalar(m, st, ctx, "environment.autoExposure.minEV", b.MinEV, ours.MinEV, theirs.MinEV),
+		MaxEV:   mergeScalar(m, st, ctx, "environment.autoExposure.maxEV", b.MaxEV, ours.MaxEV, theirs.MaxEV),
+		Speed:   mergeScalar(m, st, ctx, "environment.autoExposure.speed", b.Speed, ours.Speed, theirs.Speed),
+		Scale:   mergeScalar(m, st, ctx, "environment.autoExposure.scale", b.Scale, ours.Scale, theirs.Scale),
+	}
+}
+
+func (m *sceneMerger) mergeSSR(st *sideTracker, base, ours, theirs *SSRDoc) *SSRDoc {
+	if ssrEqual(ours, theirs) {
+		if !ssrEqual(ours, base) {
+			st.mark(true, true)
+		}
+		return ours.Clone()
+	}
+	if ssrEqual(ours, base) {
+		st.mark(false, true)
+		return theirs.Clone()
+	}
+	if ssrEqual(theirs, base) {
+		st.mark(true, false)
+		return ours.Clone()
+	}
+	if base != nil && (ours == nil || theirs == nil) {
+		msg := "deleted on ours, modified on theirs"
+		if theirs == nil {
+			msg = "modified on ours, deleted on theirs"
+		}
+		m.addConflict(MergeConflict{
+			Kind:    ConflictDeleteModify,
+			Scope:   "scene",
+			Field:   "environment.ssr",
+			Message: msg,
+			Base:    toYAMLValue(base),
+			Ours:    toYAMLValue(ours),
+			Theirs:  toYAMLValue(theirs),
+		})
+		return ours.Clone()
+	}
+	b := base
+	if b == nil {
+		b = &SSRDoc{}
+	}
+	ctx := conflictCtx{scope: "scene"}
+	return &SSRDoc{
+		Enabled:         mergePtr(m, st, ctx, "environment.ssr.enabled", b.Enabled, ours.Enabled, theirs.Enabled),
+		MaxSteps:        mergeScalar(m, st, ctx, "environment.ssr.maxSteps", b.MaxSteps, ours.MaxSteps, theirs.MaxSteps),
+		FadeIn:          mergeScalar(m, st, ctx, "environment.ssr.fadeIn", b.FadeIn, ours.FadeIn, theirs.FadeIn),
+		FadeOut:         mergeScalar(m, st, ctx, "environment.ssr.fadeOut", b.FadeOut, ours.FadeOut, theirs.FadeOut),
+		DepthTolerance:  mergeScalar(m, st, ctx, "environment.ssr.depthTolerance", b.DepthTolerance, ours.DepthTolerance, theirs.DepthTolerance),
+		RoughnessCutoff: mergePtr(m, st, ctx, "environment.ssr.roughnessCutoff", b.RoughnessCutoff, ours.RoughnessCutoff, theirs.RoughnessCutoff),
 	}
 }
 
@@ -2799,12 +2935,46 @@ func environmentEqual(a, b *EnvironmentDoc) bool {
 		fogEqual(a.Fog, b.Fog) &&
 		a.Tonemapping == b.Tonemapping &&
 		ptrEqual(a.Exposure, b.Exposure) &&
-		ptrEqual(a.Adjustments, b.Adjustments) &&
-		ptrEqual(a.AutoExposure, b.AutoExposure) &&
-		ptrEqual(a.SSR, b.SSR) &&
+		colorAdjustEqual(a.Adjustments, b.Adjustments) &&
+		autoExposureEqual(a.AutoExposure, b.AutoExposure) &&
+		ssrEqual(a.SSR, b.SSR) &&
 		ptrEqual(a.Glow, b.Glow) &&
 		ptrEqual(a.SSAO, b.SSAO) &&
 		a.Antialiasing == b.Antialiasing
+}
+
+func colorAdjustEqual(a, b *ColorAdjustDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Brightness == b.Brightness &&
+		a.Contrast == b.Contrast &&
+		a.Saturation == b.Saturation &&
+		a.LUT == b.LUT &&
+		ptrEqual(a.LUTStrength, b.LUTStrength)
+}
+
+func autoExposureEqual(a, b *AutoExposureDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return ptrEqual(a.Enabled, b.Enabled) &&
+		a.MinEV == b.MinEV &&
+		a.MaxEV == b.MaxEV &&
+		a.Speed == b.Speed &&
+		a.Scale == b.Scale
+}
+
+func ssrEqual(a, b *SSRDoc) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return ptrEqual(a.Enabled, b.Enabled) &&
+		a.MaxSteps == b.MaxSteps &&
+		a.FadeIn == b.FadeIn &&
+		a.FadeOut == b.FadeOut &&
+		a.DepthTolerance == b.DepthTolerance &&
+		ptrEqual(a.RoughnessCutoff, b.RoughnessCutoff)
 }
 
 func skyEqual(a, b *SkyDoc) bool {

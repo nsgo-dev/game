@@ -73,6 +73,9 @@ func (c *checker) checkScene(p string) {
 			}
 		}
 	}
+	if doc.Environment != nil && doc.Environment.Adjustments != nil && doc.Environment.Adjustments.LUT != "" {
+		s.colorLUT(doc.Environment.Adjustments.LUT, "environment", "adjustments", "lut")
+	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Tilemaps)) {
 		s.tilemap(doc.Tilemaps[name], "tilemaps", name)
 	}
@@ -1067,6 +1070,38 @@ func (s *sceneCheck) skyHDR(ref string, steps ...string) {
 		return
 	}
 	if _, err := render3d.DecodeHDR(bytes.NewReader(data)); err != nil {
+		s.problem(p, 0, "%v", err)
+	}
+}
+
+// colorLUT checks that an environment color lookup table exists in the project and either parses as an Adobe .cube 3D LUT or decodes as an N*N × N 2D horizontal strip image.
+func (s *sceneCheck) colorLUT(ref string, steps ...string) {
+	line := s.line(steps...)
+	if strings.EqualFold(path.Ext(ref), ".cube") {
+		p, ok := s.fileRef(s.path, line, s.project, ref, "color lut")
+		if !ok || s.luts[p] {
+			return
+		}
+		s.luts[p] = true
+		data, ok := s.readFile(p)
+		if !ok {
+			return
+		}
+		if _, err := render3d.ParseCubeLUT(data); err != nil {
+			s.problem(p, 0, "%v", err)
+		}
+		return
+	}
+	img := s.imageRef(s.path, line, s.project, ref, "color lut")
+	if img == nil || !img.sized {
+		return
+	}
+	p, err := resolve(s.project, ref)
+	if err != nil || s.luts[p] {
+		return
+	}
+	s.luts[p] = true
+	if _, err := render3d.ValidateLUTStripDimensions(img.width, img.height); err != nil {
 		s.problem(p, 0, "%v", err)
 	}
 }

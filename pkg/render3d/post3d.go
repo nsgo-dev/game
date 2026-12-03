@@ -497,13 +497,19 @@ func createPostPipeline(
 }
 
 func drawPostFullscreen(rec RenderPassRecorder, label string, dst *gpu.Texture, pipe *gpu.Pipeline, bg *gpu.BindGroup, vb *gpu.Buffer) {
+	var att [1]gpu.ColorAttachment
+	drawPostFullscreenScratch(rec, label, dst, pipe, bg, vb, &att)
+}
+
+func drawPostFullscreenScratch(rec RenderPassRecorder, label string, dst *gpu.Texture, pipe *gpu.Pipeline, bg *gpu.BindGroup, vb *gpu.Buffer, att *[1]gpu.ColorAttachment) {
+	att[0] = gpu.ColorAttachment{
+		Texture: dst,
+		LoadOp:  gpu.LoadClear,
+		StoreOp: gpu.StoreStore,
+	}
 	pass := rec.BeginRenderPass(gpu.RenderPassDesc{
-		Label: label,
-		ColorAttachments: []gpu.ColorAttachment{{
-			Texture: dst,
-			LoadOp:  gpu.LoadClear,
-			StoreOp: gpu.StoreStore,
-		}},
+		Label:            label,
+		ColorAttachments: att[:],
 	})
 	pass.SetPipeline(pipe)
 	pass.SetBindGroup(0, bg)
@@ -619,6 +625,10 @@ func postCloseAll(closers ...interface{ Close() error }) error {
 			if v == nil {
 				continue
 			}
+		case *gpu.Texture:
+			if v == nil {
+				continue
+			}
 		case *gpu.RenderTarget:
 			if v == nil {
 				continue
@@ -640,6 +650,10 @@ func postCloseAll(closers ...interface{ Close() error }) error {
 				continue
 			}
 		case *SSAOPass:
+			if v == nil {
+				continue
+			}
+		case *SSRPass:
 			if v == nil {
 				continue
 			}
@@ -2509,17 +2523,20 @@ type PostStack3DOptions struct {
 	// EnableSSAO enables the SSAO pass (stage 1). When false and SSAO is zero, DefaultSSAOConfig is prepared for later enabling.
 	EnableSSAO bool
 	SSAO       SSAOConfig
-	// EnableDoF enables the Depth of Field pass (stage 2).
+	// EnableSSR enables the Screen-Space Reflections pass (stage 2). When false and SSR is zero, DefaultSSRConfig is prepared for later enabling.
+	EnableSSR bool
+	SSR       SSRConfig
+	// EnableDoF enables the Depth of Field pass (stage 3).
 	EnableDoF bool
 	DoF       DepthOfFieldConfig
-	// EnableBloom enables the Bloom pass (stage 3).
+	// EnableBloom enables the Bloom pass (stage 4).
 	EnableBloom bool
 	Bloom       BloomConfig
 }
 
-// PostStack3D composes SSAO, Depth of Field, and Bloom over an offscreen 3D color+depth render target, routing enabled passes cleanly through ping-pong offscreen targets and writing the final result to the swapchain or a chosen destination texture.
+// PostStack3D composes SSAO, Screen-Space Reflections (SSR), Depth of Field, and Bloom over an offscreen 3D color+depth render target, routing enabled passes cleanly through ping-pong offscreen targets and writing the final result to the swapchain or a chosen destination texture.
 //
-// Execution order is fixed to SSAO -> Depth of Field -> Bloom so ambient occlusion darkens crevices before bokeh blurring and highlights bloom after optical blur. All passes use portable WGSL compatible with both full and compute-free (WebGL 2 / OpenGL ES 3.0) NSGo GPU profiles.
+// Execution order is fixed to SSAO -> SSR -> Depth of Field -> Bloom so ambient occlusion darkens crevices before screen-space reflections march against the sharp scene and depth buffers, bokeh blurs direct and reflected geometry together, and highlights bloom after optical blur. All passes use portable fragment-only WGSL compatible with both full and compute-free (WebGL 2 / OpenGL ES 3.0) NSGo GPU profiles.
 type PostStack3D struct {
 	cx           *core.Scope
 	label        string
@@ -2531,12 +2548,15 @@ type PostStack3D struct {
 	retained     bool
 
 	enableSSAO  bool
+	enableSSR   bool
 	enableDoF   bool
 	enableBloom bool
 
-	ssao  *SSAOPass
-	dof   *DepthOfFieldPass
-	bloom *BloomPass
+	ssao         *SSAOPass
+	ssr          *SSRPass
+	ssrNormalTex *gpu.Texture
+	dof          *DepthOfFieldPass
+	bloom        *BloomPass
 
 	sceneRT *gpu.RenderTarget
 	pingRT  *gpu.RenderTarget
@@ -2560,9 +2580,7 @@ type PostStack3D struct {
 	closed bool
 }
 
-// SetFrameCapture attaches an optional [FrameCapture] so [PostStack3D.Apply] and
-// [PostStack3D.ApplyScene] record each active post-processing pass ("post.ssao",
-// "post.dof", "post.bloom", or "post.blit") and its full-screen draw into fc when armed.
+// SetFrameCapture attaches an optional [FrameCapture] so [PostStack3D.Apply] and [PostStack3D.ApplyScene] record each active post-processing pass ("post.ssao", "post.ssr", "post.dof", "post.bloom", or "post.blit") and its full-screen draw into fc when armed.
 func (s *PostStack3D) SetFrameCapture(fc *FrameCapture) {
 	if s == nil {
 		return
@@ -2578,10 +2596,7 @@ func (s *PostStack3D) FrameCapture() *FrameCapture {
 	return s.capture
 }
 
-// SetGPUTimer attaches an optional [GPUTimer] so [PostStack3D.Apply] and
-// [PostStack3D.ApplyScene] automatically label each enabled post-processing
-// pass ("post.ssao", "post.dof", "post.bloom", or "post.blit"). Passing nil
-// disables GPU timing on the stack.
+// SetGPUTimer attaches an optional [GPUTimer] so [PostStack3D.Apply] and [PostStack3D.ApplyScene] automatically label each enabled post-processing pass ("post.ssao", "post.ssr", "post.dof", "post.bloom", or "post.blit"). Passing nil disables GPU timing on the stack.
 func (s *PostStack3D) SetGPUTimer(t *GPUTimer) {
 	if s == nil {
 		return
@@ -2622,6 +2637,13 @@ func NewPostStack3D(cx *core.Scope, dev *gpu.Device, opts PostStack3DOptions) (*
 	if err := ssaoCfg.Validate(); err != nil {
 		return nil, err
 	}
+	ssrCfg := opts.SSR
+	if !opts.EnableSSR && ssrCfg == (SSRConfig{}) {
+		ssrCfg = DefaultSSRConfig()
+	}
+	if err := ssrCfg.Validate(); err != nil {
+		return nil, err
+	}
 	dofCfg := opts.DoF
 	if !opts.EnableDoF && dofCfg == (DepthOfFieldConfig{}) {
 		dofCfg = DefaultDepthOfFieldConfig()
@@ -2660,6 +2682,7 @@ func NewPostStack3D(cx *core.Scope, dev *gpu.Device, opts PostStack3DOptions) (*
 		outputFormat: outFmt,
 		retained:     opts.Retained,
 		enableSSAO:   opts.EnableSSAO,
+		enableSSR:    opts.EnableSSR,
 		enableDoF:    opts.EnableDoF,
 		enableBloom:  opts.EnableBloom,
 	}
@@ -2672,6 +2695,18 @@ func NewPostStack3D(cx *core.Scope, dev *gpu.Device, opts PostStack3DOptions) (*
 		OutputFormat: outFmt,
 		Retained:     opts.Retained,
 		Config:       ssaoCfg,
+	}); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	if s.ssr, err = NewSSRPass(cx, dev, SSRPassOptions{
+		Label:        label + ".ssr",
+		Width:        opts.Width,
+		Height:       opts.Height,
+		ColorFormat:  colorFmt,
+		OutputFormat: outFmt,
+		Retained:     opts.Retained,
+		Config:       ssrCfg,
 	}); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -2849,6 +2884,14 @@ func (s *PostStack3D) SSAO() *SSAOPass {
 	return s.ssao
 }
 
+// SSR returns the underlying [SSRPass].
+func (s *PostStack3D) SSR() *SSRPass {
+	if s == nil {
+		return nil
+	}
+	return s.ssr
+}
+
 // DepthOfField returns the underlying [DepthOfFieldPass].
 func (s *PostStack3D) DepthOfField() *DepthOfFieldPass {
 	if s == nil {
@@ -2879,6 +2922,28 @@ func (s *PostStack3D) SetSSAO(enabled bool, cfg SSAOConfig) error {
 	return nil
 }
 
+// SetSSR enables or disables Screen-Space Reflections and updates its configuration. A zero cfg keeps the current configuration, so SetSSR(false, SSRConfig{}) only turns the stage off.
+func (s *PostStack3D) SetSSR(enabled bool, cfg SSRConfig) error {
+	if s == nil || s.closed {
+		return fmt.Errorf("%w: post stack is not valid", ErrInvalidPostProcess)
+	}
+	if cfg != (SSRConfig{}) {
+		if err := s.ssr.SetConfig(cfg); err != nil {
+			return err
+		}
+	}
+	s.enableSSR = enabled
+	return nil
+}
+
+// SetSSRNormalTexture attaches an optional view-space normal+roughness texture for the stack's [SSRPass] (nil reconstructs normals from the depth buffer).
+func (s *PostStack3D) SetSSRNormalTexture(tex *gpu.Texture) {
+	if s == nil || s.closed {
+		return
+	}
+	s.ssrNormalTex = tex
+}
+
 // SetDepthOfField enables or disables Depth of Field and updates its configuration. A zero cfg keeps the current configuration, so SetDepthOfField(false, DepthOfFieldConfig{}) only turns the stage off.
 func (s *PostStack3D) SetDepthOfField(enabled bool, cfg DepthOfFieldConfig) error {
 	if s == nil || s.closed {
@@ -2907,7 +2972,7 @@ func (s *PostStack3D) SetBloom(enabled bool, cfg BloomConfig) error {
 	return nil
 }
 
-// SetCamera refreshes the projection SSAO reconstructs view-space positions with and the clip planes Depth of Field linearizes depth with from cam's projection matrix, keeping every other setting. Call it whenever the camera's projection changes, such as after a resize changes its aspect ratio or a zoom changes its field of view.
+// SetCamera refreshes the projection SSAO and SSR reconstruct view-space positions with and the clip planes Depth of Field linearizes depth with from cam's projection matrix, keeping every other setting. Call it whenever the camera's projection changes, such as after a resize changes its aspect ratio or a zoom changes its field of view.
 func (s *PostStack3D) SetCamera(cam *scene3d.Camera) error {
 	if s == nil || s.closed {
 		return fmt.Errorf("%w: post stack is not valid", ErrInvalidPostProcess)
@@ -2919,15 +2984,22 @@ func (s *PostStack3D) SetCamera(cam *scene3d.Camera) error {
 	ssao := s.ssao.Config()
 	ssao.ProjMatrix = proj
 	ssao.InvProjMatrix = math3d.Mat4{}
+	ssr := s.ssr.Config()
+	ssr.ProjMatrix = proj
+	ssr.InvProjMatrix = math3d.Mat4{}
 	dof := s.dof.Config()
 	dof.Near, dof.Far, dof.Orthographic = postClipPlanes(proj)
 	if err := ssao.Validate(); err != nil {
+		return err
+	}
+	if err := ssr.Validate(); err != nil {
 		return err
 	}
 	if err := dof.Validate(); err != nil {
 		return err
 	}
 	s.ssao.cfg = ssao.normalized()
+	s.ssr.cfg = ssr.normalized()
 	s.dof.cfg = dof
 	return nil
 }
@@ -2977,7 +3049,7 @@ func (s *PostStack3D) Valid() bool {
 	return s != nil && !s.closed &&
 		s.sceneRT.Valid() && s.pingRT.Valid() && s.pongRT.Valid() &&
 		s.vb.Valid() && s.blitPipe.Valid() && (s.blitOutPipe == nil || s.blitOutPipe.Valid()) &&
-		s.ssao.Valid() && s.dof.Valid() && s.bloom.Valid()
+		s.ssao.Valid() && s.ssr.Valid() && s.dof.Valid() && s.bloom.Valid()
 }
 
 func (s *PostStack3D) ensureLive(dev *gpu.Device) error {
@@ -3000,6 +3072,9 @@ func (s *PostStack3D) ensureLive(dev *gpu.Device) error {
 		}
 	}
 	if err := s.ssao.ensureLive(dev); err != nil {
+		return err
+	}
+	if err := s.ssr.ensureLive(dev); err != nil {
 		return err
 	}
 	if err := s.dof.ensureLive(dev); err != nil {
@@ -3029,6 +3104,9 @@ func (s *PostStack3D) Resize(dev *gpu.Device, width, height uint32) error {
 	if err := s.ssao.Resize(dev, width, height); err != nil {
 		return err
 	}
+	if err := s.ssr.Resize(dev, width, height); err != nil {
+		return err
+	}
 	if err := s.dof.Resize(dev, width, height); err != nil {
 		return err
 	}
@@ -3049,7 +3127,7 @@ func (s *PostStack3D) ApplyScene(dev *gpu.Device, rec RenderPassRecorder, dstCol
 	return s.Apply(dev, rec, s.sceneRT.Color, s.sceneRT.Depth, dstColor)
 }
 
-// Apply executes all enabled passes in order (SSAO -> Depth of Field -> Bloom) on caller-provided srcColor and depthTex textures, writing the final result into dstColor. A nil dstColor writes to the swapchain in OutputFormat; a texture must have the stack size and either ColorFormat or OutputFormat. srcColor and depthTex must have the stack size too, and dstColor cannot be one of them; a mismatch returns an error wrapping [ErrInvalidPostProcess]. If depthTex is nil, depth-dependent passes (SSAO and Depth of Field) are skipped; if no pass runs, srcColor is blitted to dstColor.
+// Apply executes all enabled passes in order (SSAO -> SSR -> Depth of Field -> Bloom) on caller-provided srcColor and depthTex textures, writing the final result into dstColor. A nil dstColor writes to the swapchain in OutputFormat; a texture must have the stack size and either ColorFormat or OutputFormat. srcColor and depthTex must have the stack size too, and dstColor cannot be one of them; a mismatch returns an error wrapping [ErrInvalidPostProcess]. If depthTex is nil, depth-dependent passes (SSAO, SSR, and Depth of Field) are skipped; if no pass runs, srcColor is blitted to dstColor.
 func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, depthTex, dstColor *gpu.Texture) error {
 	if dev == nil {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "render3d: nil device"}
@@ -3072,6 +3150,17 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 	if err := postCheckInputs(s.width, s.height, srcColor, depthTex, dstColor); err != nil {
 		return err
 	}
+	if s.enableSSR && depthTex != nil && s.ssrNormalTex != nil {
+		if !s.ssrNormalTex.Valid() {
+			return fmt.Errorf("%w: invalid normal/roughness texture", ErrInvalidPostProcess)
+		}
+		if d := s.ssrNormalTex.Desc(); d.Width != s.width || d.Height != s.height {
+			return fmt.Errorf("%w: normal/roughness texture is %dx%d, pass is %dx%d", ErrInvalidPostProcess, d.Width, d.Height, s.width, s.height)
+		}
+		if dstColor != nil && dstColor == s.ssrNormalTex {
+			return fmt.Errorf("%w: destination texture is also an input", ErrInvalidPostProcess)
+		}
+	}
 	dstFmt, err := postDestFormat(dstColor, s.colorFormat, s.outputFormat)
 	if err != nil {
 		return err
@@ -3080,13 +3169,18 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 	type stage uint8
 	const (
 		stageSSAO stage = iota + 1
+		stageSSR
 		stageDoF
 		stageBloom
 	)
-	var active [3]stage
+	var active [4]stage
 	n := 0
 	if s.enableSSAO && depthTex != nil {
 		active[n] = stageSSAO
+		n++
+	}
+	if s.enableSSR && depthTex != nil {
+		active[n] = stageSSR
 		n++
 	}
 	if s.enableDoF && depthTex != nil {
@@ -3211,6 +3305,40 @@ func (s *PostStack3D) Apply(dev *gpu.Device, rec RenderPassRecorder, srcColor, d
 			if s.capture != nil && s.capture.Active() {
 				s.capture.EndPass()
 			}
+		case stageSSR:
+			if s.gpuTimer != nil {
+				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.ssr"}
+				passRec = &s.timedRec
+			}
+			shouldDraw := true
+			if s.capture != nil && s.capture.Active() {
+				s.capture.BeginPass("post.ssr", "post", CapturedTarget{
+					Label:       s.label + ".ssr",
+					Width:       int(s.width),
+					Height:      int(s.height),
+					ColorFormat: targetFmt.String(),
+					SampleCount: 1,
+					LoadColor:   "clear",
+				}, target, false)
+				shouldDraw = s.capture.RecordDraw(CapturedDraw{
+					ObjectName:    "post.ssr",
+					Mesh:          "fullscreen_triangle",
+					Material:      "post.ssr",
+					Shader:        "post.ssr",
+					PipelineKey:   "post.ssr:" + targetFmt.String(),
+					BlendState:    "opaque",
+					DepthState:    "disabled",
+					InstanceCount: 1,
+					Triangles:     1,
+					Vertices:      3,
+				})
+			}
+			if shouldDraw {
+				err = s.ssr.applyTo(dev, passRec, cur, depthTex, s.ssrNormalTex, target, targetFmt)
+			}
+			if s.capture != nil && s.capture.Active() {
+				s.capture.EndPass()
+			}
 		case stageDoF:
 			if s.gpuTimer != nil {
 				s.timedRec = timedPassRecorder{rec: rec, timer: s.gpuTimer, label: "post.dof"}
@@ -3297,10 +3425,11 @@ func (s *PostStack3D) Close() error {
 	s.trackedTargets.release()
 	s.trackedBuffers.release()
 	s.cachedBlitSrc = nil
+	s.ssrNormalTex = nil
 	return postCloseAll(
 		s.cachedBlitBG,
 		s.sceneRT, s.pingRT, s.pongRT,
-		s.ssao, s.dof, s.bloom,
+		s.ssao, s.ssr, s.dof, s.bloom,
 		s.blitPipe, s.blitOutPipe, s.blitLayout,
 		s.linearSamp, s.vb,
 	)

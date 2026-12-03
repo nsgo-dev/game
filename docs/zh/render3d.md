@@ -1587,9 +1587,19 @@ if _, err := fvPass.Prepare(dev, cam, float32(w), float32(h), lights, dirShadow,
 
 环境文档可设置 `glow`、`ssao` 与 `antialiasing`（`none`、`fxaa`、`msaa2x`、`msaa4x`），相机文档可设置 `dof.focusDistance`、`focusRange` 与 `maxBlur`。解析时会拒绝负数、非有限值和未知的抗锯齿模式。场景格式记录这些设置；`scenemodel` 目前尚未据此构建 `PostStack3D`。
 
-## 色彩分级、曝光与 SSR 设置
+## 色彩分级、LUT、自动曝光与 SSR
 
-环境文档可设置 `adjustments`（亮度、对比度、饱和度与项目相对的 `lut`）、`autoExposure`（`minEV` 不大于 `maxEV`、`speed`、`scale`）以及 `ssr`（`maxSteps`、`fadeIn`、`fadeOut`、`depthTolerance`）。解析时会拒绝负数与非有限值，使编辑器与未来的渲染器读取同一份经过校验的数据；`scenemodel` 目前尚未应用它们。
+`ToneMapPass` 与 `ApplyToneMap` 在色调映射算子之后应用可选的 `ColorAdjust` 调整（`Brightness`、`Contrast`、`Saturation`、`LUT` 与 `LUTStrength`）。零值 `ColorAdjust` 不改变颜色；若需显式传入 `0`（例如用 `Saturation: 0` 输出灰度），可设置 `Enabled: true` 或从 `DefaultColorAdjust()` 出发。由于 NSGo 尚未提供 3D 纹理（nsgo-dev/nsgo#2655），LUT 以水平 2D 条带形式上传（`N` 张 `N×N` 切片横向拼排，总宽 `N×N`、高 `N`，通过 `UploadLUTImage` 或 `UploadCubeLUT` 以无 mipmap 的线性 `FormatRGBA8Unorm` 上传），并在 `ToneMapWGSL` 中手动做三线性切片插值。`ParseCubeLUT` 与 `LoadCubeLUT` 直接解析 Adobe `.cube` 文本 3D LUT（`LUT_3D_SIZE` 位于 `[2, 65]`，支持 `DOMAIN_MIN`、`DOMAIN_MAX`、`TITLE` 与 `#` 注释），严格拒绝 1D LUT 与格式错误的行，并通过 `CubeLUT.StripImage` 转换为 2D 条带：边长超过 `MaxLUTStripSize`（64）的立方体会被重采样到 64 点，使条带宽度不超过 WebGL 2 与 OpenGL ES 3.0 上的 4096 像素，高度超过 64 的条带图像会被拒绝（`IdentityLUT(size)` 保持输出与原图误差在 `1/255` 以内）。
+
+`AutoExposurePass` 通过纯片元的 `64×64 -> 1×1` 二次幂 mip 链计算场景对数平均亮度（不使用计算着色器或 WGSL `log2`/`exp2` 内建函数，可在 WebGL 2、OpenGL ES 3.0 与 `nsgotest.NoGPUCompute` 上一致运行），并在驻留 GPU 的 `1×1` 乒乓 `FormatRGBA8Unorm` 目标上随时间平滑适应曝光（`MinEV`、`MaxEV`、`Speed`、`Scale`，由 `AutoExposurePass.Apply` 驱动）。将其传入 `ToneMapOptions.AutoExposure` 即可在 GPU 上直接应用自适应曝光，稳态零堆分配且无 CPU 回读卡顿；需要数值 EV 时可用 `ReadState` / `ReadStateAsync` 读取 `1×1` 状态，场景切换时可用 `Reset` / `ResetToEV` 重置或指定初始 EV。
+
+`SSRPass`（同时集成在 `PostStack3D` 的第 2 阶段，位于 `SSAO` 之后、`DepthOfField` 之前，`GPUTimer` 标签为 `"post.ssr"`）在视图空间沿反射方向对深度缓冲执行纯片元步进光线行进与二分细化（`MaxSteps`、`BinarySteps`、`Stride`、`MaxDistance`、`DepthTolerance`、`FadeIn`、`FadeOut`、`RoughnessCutoff`、`Intensity`）。默认从深度缓冲重建视图空间法线，也可绑定可选的视图空间法线+粗糙度贴图（`ApplyWithNormals` / `PostStack3D.SetSSRNormalTexture`），自动跳过粗糙度不低于 `RoughnessCutoff` 的表面，并在未命中或屏幕边缘平滑回退到场景颜色与反射探针。
+
+环境文档（`version: 4`）支持声明 `adjustments`（`brightness`、`contrast`、`saturation`、`lut`、`lutStrength`）、`autoExposure`（`enabled`、`minEV`、`maxEV`、`speed`、`scale`）与 `ssr`（`enabled`、`maxSteps`、`fadeIn`、`fadeOut`、`depthTolerance`、`roughnessCutoff`）。`scenemodel.Build` 会将它们解析到 `Environment`（通过 `LUTResolver` / `Assets` 加载 `.cube` 与条带图像 LUT），`refs` 追踪并重写 `environment.adjustments.lut`，`assetcheck` 校验引用的 `.cube` 与条带 LUT 文件，而 `Environment.ForQuality(preset)` 会在 `quality.Low` 下关闭 SSR 与自动曝光（对应 `quality.Preset.AllowSSR` 与 `AllowAutoExposure`）。`autoExposure` 同时省略 `minEV` 与 `maxEV` 时在 `[-4, 4]` 范围内自适应，`ssr.maxSteps` 必须为 `0` 或位于 `[4, 128]`。`scenemodel.Renderer` 本身只应用曝光与色调映射算子；要让调色、LUT、自动曝光与 SSR 生效，需要根据解析出的 `Environment` 自行驱动 `ToneMapPass`、`AutoExposurePass` 或 `PostStack3D`（天空清屏色同样不做调色，与几何体保持一致）。
+
+| 前（固定 ACES 色调映射，无 SSR 与调色） | 后（光滑地面 SSR 反射、自动曝光与 `.cube` LUT 调色） |
+| --- | --- |
+| ![使用固定 ACES 色调映射的光滑地面场景](../screenshots/render3d-grading-ssr/before.png) | ![同一场景加上屏幕空间反射、自动曝光与 LUT 调色](../screenshots/render3d-grading-ssr/after.png) |
 
 ## 程序化与物理天空
 

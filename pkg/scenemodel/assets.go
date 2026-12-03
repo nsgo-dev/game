@@ -9,6 +9,8 @@ import (
 	_ "image/png"  // decode the PNG textures material files name
 	"io"
 	"io/fs"
+	pathpkg "path"
+	"strings"
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
@@ -26,7 +28,7 @@ const maxTextureFileBytes = 128 << 20
 
 // ModelResolver loads the glTF models objects name in sceneformat.ObjectDoc.Model, as sceneformat.MaterialResolver loads their material files. path is the slash-separated path from the project root that the scene file writes, such as "models/crate.glb". A resolver that returns the same document for the same path lets every object that names it share its decoded textures.
 //
-// The ModelResolver given to Build, BuildObject or BuildPrefab may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, TerrainResolver, to load the 3D terrains objects name in ObjectDoc.Terrain, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, LightProbeGridResolver, to load baked light probe grids, and sceneformat.SceneResolver, to load prefab or instanced scene files. Assets implements all of them, as well as sceneformat.TerrainResolver so heightfield colliders share the same decoded heightmap.
+// The ModelResolver given to Build, BuildObject or BuildPrefab may also implement sceneformat.MaterialResolver, to resolve the material files objects name in ObjectDoc.Material, ImageResolver, to load the PNG or JPEG textures those material files name, KTX2Resolver, to load the KTX2 textures those material files name, GridMapResolver, to load the 3D grid maps objects name in ObjectDoc.GridMap, TerrainResolver, to load the 3D terrains objects name in ObjectDoc.Terrain, ImportSettingsResolver, to read a model's *.import.yaml sidecar for LOD definitions, HDRResolver, to load Radiance .hdr sky panoramas named in EnvironmentDoc.Sky.HDR, LUTResolver, to load color LUTs named in EnvironmentDoc.Adjustments.LUT, LightProbeGridResolver, to load baked light probe grids, LightmapSidecarResolver, to load baked *.lightmaps.yaml sidecars, BytesResolver, to read raw UV2 buffer files, and sceneformat.SceneResolver, to load prefab or instanced scene files. Assets implements all of them, as well as sceneformat.TerrainResolver so heightfield colliders share the same decoded heightmap.
 type ModelResolver interface {
 	Model(path string) (*gltf.Document, error)
 }
@@ -77,6 +79,11 @@ type LightProbeGridResolver interface {
 	LightProbeGrid(path string) (*render3d.LightProbeGrid, error)
 }
 
+// LUTResolver loads a color lookup table (.cube text file or 2D horizontal strip image) at path, a slash-separated path from the project root, for sceneformat.ColorAdjustDoc.LUT, returning a validated N*N × N RGBA8 strip image ready for render3d.UploadLUTImage.
+type LUTResolver interface {
+	LUT(path string) (*image.NRGBA, error)
+}
+
 // LightmapSidecarResolver loads a baked scene lightmap sidecar YAML file at path (*.lightmaps.yaml), a slash-separated path from the project root.
 type LightmapSidecarResolver interface {
 	LightmapSidecar(path string) (*render3d.LightmapSidecarDoc, error)
@@ -87,7 +94,7 @@ type BytesResolver interface {
 	Bytes(path string) ([]byte, error)
 }
 
-// Assets loads models, scenes and prefabs, grid maps, terrains, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded (along with decoded glTF and material textures), so it serves Build, BuildObject and BuildPrefab as a ModelResolver, a sceneformat.SceneResolver, a GridMapResolver, a TerrainResolver, a sceneformat.TerrainResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; scenes and prefabs parse with sceneformat.ParseWith; grid maps parse with world3d.ParseGridMapWith; terrains load with world3d.LoadTerrainFS and render3d.TerrainMaterialFromDoc; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
+// Assets loads models, scenes and prefabs, grid maps, terrains, material files, images, KTX2 textures, model import sidecars, Radiance HDR panoramas/cubemaps, color LUTs, baked light probe grids, baked lightmap sidecars and binary buffers from a project's files, such as os.DirFS(projectRoot) or an embed.FS, and keeps each one it loaded (along with decoded glTF and material textures), so it serves Build, BuildObject and BuildPrefab as a ModelResolver, a sceneformat.SceneResolver, a GridMapResolver, a TerrainResolver, a sceneformat.TerrainResolver, a sceneformat.MaterialResolver, an ImageResolver, a KTX2Resolver, an ImportSettingsResolver, an HDRResolver, a LUTResolver, a LightProbeGridResolver, a LightmapSidecarResolver and a BytesResolver. Models load with gltf.LoadFS, so a .gltf file's separate buffers and images are read from beside it; scenes and prefabs parse with sceneformat.ParseWith; grid maps parse with world3d.ParseGridMapWith; terrains load with world3d.LoadTerrainFS and render3d.TerrainMaterialFromDoc; material files load through a resource.Library, which shares one value per path; images decode as PNG or JPEG while KTX2 textures are validated and kept encoded for render3d.LoadKTX2; sidecars load through importsettings.Parse; HDR skies and reflection probes decode with render3d.DecodeHDR; .cube and strip LUTs decode via render3d.LoadCubeLUT or image.Decode; light probe grids load with render3d.LoadLightProbeGridFS; lightmap sidecars load with render3d.LoadLightmapSidecarFS.
 //
 // Its methods are safe to call from any goroutine.
 type Assets struct {
@@ -104,6 +111,7 @@ type Assets struct {
 	sidecars         map[string]*importsettings.File
 	sidecarLoaded    map[string]bool
 	hdrs             map[string]*render3d.HDRImage
+	luts             map[string]*image.NRGBA
 	lightProbes      map[string]*render3d.LightProbeGrid
 	lightmapSidecars map[string]*render3d.LightmapSidecarDoc
 	rawBytes         map[string][]byte
@@ -125,6 +133,7 @@ func NewAssets(fsys fs.FS) *Assets {
 		sidecars:         make(map[string]*importsettings.File),
 		sidecarLoaded:    make(map[string]bool),
 		hdrs:             make(map[string]*render3d.HDRImage),
+		luts:             make(map[string]*image.NRGBA),
 		lightProbes:      make(map[string]*render3d.LightProbeGrid),
 		lightmapSidecars: make(map[string]*render3d.LightmapSidecarDoc),
 		rawBytes:         make(map[string][]byte),
@@ -463,6 +472,64 @@ func (a *Assets) LightProbeGrid(path string) (*render3d.LightProbeGrid, error) {
 	}
 	a.lightProbes[path] = g
 	return g, nil
+}
+
+// LUT loads the color lookup table at path (.cube text file or 2D horizontal strip image) on first use, validates its dimensions, and returns the cached N*N × N RGBA8 strip image.
+func (a *Assets) LUT(path string) (*image.NRGBA, error) {
+	if err := a.check(path); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if img, ok := a.luts[path]; ok {
+		return img, nil
+	}
+	f, err := a.fsys.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("scenemodel: lut %s: %w", path, err)
+	}
+	defer f.Close()
+	var strip *image.NRGBA
+	if strings.EqualFold(pathpkg.Ext(path), ".cube") {
+		cube, err := render3d.LoadCubeLUT(f)
+		if err != nil {
+			return nil, fmt.Errorf("scenemodel: lut %s: %w", path, err)
+		}
+		strip, err = cube.StripImage()
+		if err != nil {
+			return nil, fmt.Errorf("scenemodel: lut %s: %w", path, err)
+		}
+	} else {
+		decoded, _, err := image.Decode(f)
+		if err != nil {
+			return nil, fmt.Errorf("scenemodel: lut %s: %w", path, err)
+		}
+		strip, err = lutStripFromImage(decoded)
+		if err != nil {
+			return nil, fmt.Errorf("scenemodel: lut %s: %w", path, err)
+		}
+	}
+	a.luts[path] = strip
+	return strip, nil
+}
+
+func lutStripFromImage(img image.Image) (*image.NRGBA, error) {
+	if img == nil {
+		return nil, fmt.Errorf("%w: nil image", render3d.ErrInvalidLUT)
+	}
+	b := img.Bounds()
+	if _, err := render3d.ValidateLUTStripDimensions(b.Dx(), b.Dy()); err != nil {
+		return nil, err
+	}
+	pb, err := render3d.PixelBufferFromImage(img)
+	if err != nil {
+		return nil, err
+	}
+	return &image.NRGBA{
+		Pix:    pb.Pixels,
+		Stride: pb.Stride,
+		Rect:   image.Rect(0, 0, pb.Width, pb.Height),
+	}, nil
 }
 
 // LightmapSidecar parses the baked lightmap sidecar YAML file at path on first use and returns the same document after that.

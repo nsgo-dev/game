@@ -86,6 +86,7 @@ const (
 	FieldClip                = "clip"
 	FieldParticles           = "particles"
 	FieldSkyHDR              = "sky hdr"
+	FieldColorLUT            = "color lut"
 	FieldReflectionProbe     = "reflection probe cubemap"
 	FieldLightProbeGrid      = "light probe grid"
 	FieldTilemapSource       = "tilemap source"
@@ -1417,6 +1418,9 @@ func (p *Project) sceneRefs(f *File, doc *yaml.Node) {
 	if env := field(doc, "environment"); env != nil {
 		if sky := field(env, "sky"); sky != nil {
 			p.ref(f, field(sky, "hdr"), FieldSkyHDR)
+		}
+		if adj := field(env, "adjustments"); adj != nil {
+			p.ref(f, field(adj, "lut"), FieldColorLUT)
 		}
 	}
 	for _, kv := range pairs(field(doc, "tilemaps")) {
