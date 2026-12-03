@@ -25,6 +25,7 @@ The fields stay flat on the step, as `spacing` and `count` already were, and `Va
 - `poisson` is Bridson's algorithm over `[0, width) × [0, height)` with 30 candidates per active point. `shape` throws darts over the shapes' bounding box, up to 30 per requested point, and returns fewer than `count` points when the shapes are full; it is not clipped to the area.
 - `distanceTo` keeps a point when its nearest point in `to` is at least `minDistance` away and, with a `maxDistance`, at most that far (inclusive). With an empty `to` set, `minDistance` alone keeps every point and any `maxDistance` keeps none.
 - Shapes are circles (edge inside) and polygons by the even-odd rule.
+- `Points` runs `Validate` first and panics with its error, because a `Placement` built in code skips `ParsePlacement` and an invalid step such as a poisson sampler with no `minDistance` would otherwise add points until memory runs out. `Validate` also refuses spawn weights whose sum overflows, which `random.Stream.WeightedIndex` would panic on.
 
 ## Alternatives considered
 

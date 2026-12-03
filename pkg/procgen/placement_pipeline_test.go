@@ -345,6 +345,7 @@ func TestParsePlacementPipelineErrors(t *testing.T) {
 		{"prefab and spawn", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    prefab: p\n    spawn:\n      - prefab: q\n", "steps[0].spawn"},
 		{"spawn without prefab", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spawn:\n      - weight: 2\n", "steps[0].spawn[0].prefab"},
 		{"negative weight", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spawn:\n      - prefab: q\n        weight: -1\n", "steps[0].spawn[0].weight"},
+		{"weights overflow", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n    spawn:\n      - prefab: q\n        weight: 1e308\n      - prefab: r\n        weight: 1e308\n", "steps[0].spawn[1].weight"},
 		{"nothing spawns", "version: 1\nsteps:\n  - id: a\n    sampler: grid\n", "steps"},
 	}
 	for _, c := range cases {
@@ -354,4 +355,15 @@ func TestParsePlacementPipelineErrors(t *testing.T) {
 			loaderrtest.ExpectField(t, err, "", data, c.field)
 		})
 	}
+}
+
+func TestPlacementPointsPanicsOnInvalidPlacement(t *testing.T) {
+	// A poisson step without a minDistance would add points forever; Points refuses it instead.
+	p := &procgen.Placement{Version: 1, Steps: []procgen.PlacementStep{{ID: "s", Sampler: procgen.SamplerPoisson, Prefab: "p"}}}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Points on a poisson step without minDistance did not panic")
+		}
+	}()
+	p.Points(10, 10)
 }

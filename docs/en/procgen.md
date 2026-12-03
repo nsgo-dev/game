@@ -259,7 +259,7 @@ steps:
 - `version` must be 1 (`PlacementVersion`). Unknown fields, a field the step's sampler or filter does not read, and an `input` or `to` that is not an earlier step are refused.
 - A shape is a `circle` (`x`, `y`, `radius`) or a `polygon` of at least three `[x, y]` vertices, inside by the even-odd rule. Coordinates and distances are in cells. Grid and poisson steps sample the area passed to `Points`; shape steps sample their shapes wherever they lie.
 - `rotation` and `scale` are `[min, max]` ranges drawn per point (degrees, and positive factors), and `jitter` moves each point by a random offset inside a circle of that radius. A `spawn` entry's `weight` defaults to 1.
-- Each step forks its own `random.Stream` from `seed` by its `id`, and forks that stream again for sampling, density, transform and spawn, so adding, removing or reordering steps does not move the points of the others, adding a transform or a spawn list does not move a step's points, and the same file and area give bit-identical points on every machine, amd64 and arm64 alike.
+- Each step forks its own `random.Stream` from `seed` by its `id`, samples from that stream and forks children of it for density, noise, transform and spawn, so adding, removing or reordering steps does not move the points of the others, adding a transform or a spawn list does not move a step's points, and the same file and area give bit-identical points on every machine, amd64 and arm64 alike.
 
 ```go
 p, err := procgen.ParsePlacement(data)

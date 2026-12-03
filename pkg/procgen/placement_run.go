@@ -24,10 +24,15 @@ type placed struct {
 
 // Points runs p's steps over an area of width by height cells and returns the points of the steps that spawn (those with a prefab or a spawn list): the steps' points in step order, and each step's points ordered by Y and then X.
 //
-// Every step draws its randomness from a random.Stream forked from Seed by the step's ID, and from children of that stream forked by purpose (sampling, density, transform, spawn), so the same file and area give the same points on every machine, and adding a transform or a spawn list to a step does not move its points. Grid and poisson steps sample the area; shape steps sample their shapes wherever they lie, so their points may fall outside the area. An area with no cells gives no grid or poisson points.
+// Every step samples from a random.Stream forked from Seed by the step's ID and draws the rest of its randomness from children of that stream forked by purpose (density, noise, transform, spawn), so the same file and area give the same points on every machine, and adding a transform or a spawn list to a step does not move its points. Grid and poisson steps sample the area; shape steps sample their shapes wherever they lie, so their points may fall outside the area. An area with no cells gives no grid or poisson points.
 //
 // Points follows the steps' arithmetic without fused multiply-add, so a file gives bit-identical points on amd64 and arm64.
+//
+// p must pass Validate, as every Placement ParsePlacement returns does; Points panics with Validate's error otherwise, since a step such as a poisson sampler without a minDistance would never finish.
 func (p *Placement) Points(width, height int) []PlacementPoint {
+	if err := p.Validate(); err != nil {
+		panic(err)
+	}
 	var out []PlacementPoint
 	sets := make(map[string][]placed, len(p.Steps))
 	root := random.New(p.Seed)

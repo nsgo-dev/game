@@ -346,12 +346,17 @@ func (s *PlacementStep) validate(sPath string, earlier map[string]bool) error {
 	if s.Prefab != "" && len(s.Spawn) > 0 {
 		return errf(at("spawn"), "keep either prefab or spawn, not both", "has both a prefab and a spawn list")
 	}
+	var total float64
 	for j, e := range s.Spawn {
 		if e.Prefab == "" {
 			return errf(at("spawn", j, "prefab"), "name the prefab to spawn", "spawn entry %d has no prefab", j)
 		}
 		if math.IsNaN(e.Weight) || math.IsInf(e.Weight, 0) || e.Weight < 0 {
 			return errf(at("spawn", j, "weight"), "set weight to a positive number, or leave it out for 1", "spawn entry %d weight %v is negative or not finite", j, e.Weight)
+		}
+		// random.Stream.WeightedIndex panics when the weights add up to infinity.
+		if total += e.Weight; math.IsInf(total, 0) {
+			return errf(at("spawn", j, "weight"), "use smaller weights; only their ratios matter", "spawn weights add up to more than a float64 holds")
 		}
 	}
 	return nil
