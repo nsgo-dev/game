@@ -496,12 +496,12 @@ rain.Draw(pass)
 `Step`、`Advance`、`Burst`、`Count`、`Active`、`Clear` 与 `Reset` 在两种模拟器上的行为都与 `Emitter3D` 相同。GPU 路径 `GPUEmitter3D`：
 
 - 在 CPU 上用与 `Emitter3D` 相同的带种子 PCG 序列发射，粒子的出生位置、速度、寿命、尺寸与旋转都与 CPU 路径一致，且只上传新粒子；GPU 负责每个槽位的老化、积分、过期与打包，CPU 从不回读粒子数据。
-- 支持 3D 定义的全部字段，包括各条曲线、`space: local`、所有公告板模式与 `ReduceFlashes`。
+- 支持 3D 定义中发射、运动、大小、颜色、透明度与旋转的字段及其曲线，以及 `space: local`、所有公告板模式与 `ReduceFlashes`。
 - 不提供逐粒子读取（`Particle`、`Particles`）和 `SortByDepth`：`CPU()` 返回 nil，透明混合的特效不排序绘制，大型特效宜用 `blend: additive`。
 - 由于 NSGo 尚无间接绘制，每次以单次调用绘制 `maxParticles` 个实例，死亡槽位尺寸为零。
 - 每次 `Step` 都排入队列，直到 `Prepare` 把它录制下来，因此发射器步进的每一帧都要调用 `Prepare`，即使它在屏幕外、跳过了 `Draw`。
 - 仅用于视觉：不同厂商的 GPU 结果末几位不同，不要把它纳入回放状态校验。
-- 设备容纳不下的 `maxParticles` 会被拒绝并指出该字段（`ValidateGPUConfig3D`），而不是回退。
+- 以下情况会被拒绝并指出该字段（`ValidateGPUConfig3D`），而不是回退：设备容纳不下的 `maxParticles`，以及只有 CPU 模拟器支持的字段 `maxTotalParticles`、`orbitVelocity`、`radialAccel`、`tangentialAccel`、`damping`、`angularVelocityMin`、`angularVelocityMax`、`alignToVelocity`、`flipbook`、`colliders`、`attractors`、`turbulence`、`trail`、`subEmitters` 与 `drawPasses`；用到这些字段的效果请设 `simulation: cpu`。
 
 ```sh
 go tool nsgo test ./pkg/particles -- -run '^$' -bench 200k

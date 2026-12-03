@@ -146,6 +146,10 @@ func ValidateGPUConfig3D(dev *gpu.Device, cfg Emitter3DConfig) error {
 	if !dev.SupportsCompute() {
 		return gpu.Error{Code: gpu.ErrUnsupported, Message: "particles: GPU simulation needs compute shaders, which this device lacks"}
 	}
+	if field := gpuUnsupportedField3D(cfg); field != "" {
+		return loaderr.Errorf(field, fmt.Sprintf("remove %s or set simulation: cpu", field),
+			"particles: GPU simulation does not run %s; the CPU simulator does", field)
+	}
 	capacity := cfg.MaxParticles
 	if capacity <= 0 {
 		capacity = defaultMaxParticles
@@ -161,6 +165,43 @@ func ValidateGPUConfig3D(dev *gpu.Device, cfg Emitter3DConfig) error {
 			"particles: maxParticles %d needs %d compute workgroups, over this device's limit of %d", capacity, gpuSimGroups(capacity), limit)
 	}
 	return nil
+}
+
+// gpuUnsupportedField3D returns the definition key of the first field cfg sets that the compute shaders do not simulate, or "" when the GPU path runs all of cfg.
+func gpuUnsupportedField3D(cfg Emitter3DConfig) string {
+	switch {
+	case cfg.MaxTotalParticles > 0:
+		return "maxTotalParticles"
+	case len(cfg.OrbitVelocity) > 0:
+		return "orbitVelocity"
+	case len(cfg.RadialAccel) > 0:
+		return "radialAccel"
+	case len(cfg.TangentialAccel) > 0:
+		return "tangentialAccel"
+	case len(cfg.Damping) > 0:
+		return "damping"
+	case cfg.AngularVelocityMin != (math3d.Vec3{}):
+		return "angularVelocityMin"
+	case cfg.AngularVelocityMax != (math3d.Vec3{}):
+		return "angularVelocityMax"
+	case cfg.AlignToVelocity:
+		return "alignToVelocity"
+	case cfg.Flipbook.Active():
+		return "flipbook"
+	case len(cfg.Colliders) > 0:
+		return "colliders"
+	case len(cfg.Attractors) > 0:
+		return "attractors"
+	case cfg.Turbulence.active():
+		return "turbulence"
+	case cfg.Trail != nil:
+		return "trail"
+	case len(cfg.SubEmitters) > 0:
+		return "subEmitters"
+	case len(cfg.DrawPasses) > 0:
+		return "drawPasses"
+	}
+	return ""
 }
 
 // NewGPUEmitter3D creates the compute pipelines and buffers that simulate cfg on dev, scoped to cx. It returns the error of [ValidateGPUConfig3D] when dev cannot simulate cfg.
@@ -461,7 +502,7 @@ func (g *GPUEmitter3D) emit(n int) {
 	}
 	s := g.spawner
 	s.count = 0
-	s.emitBatch(n)
+	s.emitBatchWithBudget(n, math3d.Vec3{}, false, math3d.Vec3{}, nil)
 	for i := range n {
 		slot := g.free[len(g.free)-1]
 		g.free = g.free[:len(g.free)-1]

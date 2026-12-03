@@ -340,6 +340,50 @@ func TestGPUEmitter3DRefusesWhatTheDeviceCannotRun(t *testing.T) {
 	}
 }
 
+func TestGPUEmitter3DRefusesFieldsOnlyTheCPURuns(t *testing.T) {
+	dev := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined).Device()
+	noCompute := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, gpu.Features{StorageBuffers: true}).Device()
+	cases := []struct {
+		field string
+		set   func(*particles.Emitter3DConfig)
+	}{
+		{"maxTotalParticles", func(c *particles.Emitter3DConfig) { c.MaxTotalParticles = 100 }},
+		{"orbitVelocity", func(c *particles.Emitter3DConfig) { c.OrbitVelocity = particles.FloatCurve{{T: 0, Value: 1}} }},
+		{"radialAccel", func(c *particles.Emitter3DConfig) { c.RadialAccel = particles.FloatCurve{{T: 0, Value: 1}} }},
+		{"tangentialAccel", func(c *particles.Emitter3DConfig) { c.TangentialAccel = particles.FloatCurve{{T: 0, Value: 1}} }},
+		{"damping", func(c *particles.Emitter3DConfig) { c.Damping = particles.FloatCurve{{T: 0, Value: 1}} }},
+		{"angularVelocityMin", func(c *particles.Emitter3DConfig) { c.AngularVelocityMin = math3d.Vec3{X: 1} }},
+		{"angularVelocityMax", func(c *particles.Emitter3DConfig) { c.AngularVelocityMax = math3d.Vec3{Y: 1} }},
+		{"alignToVelocity", func(c *particles.Emitter3DConfig) { c.AlignToVelocity = true }},
+		{"flipbook", func(c *particles.Emitter3DConfig) { c.Flipbook = particles.Flipbook3D{Columns: 4} }},
+		{"colliders", func(c *particles.Emitter3DConfig) { c.Colliders = []particles.Collider3D{{}} }},
+		{"attractors", func(c *particles.Emitter3DConfig) { c.Attractors = []particles.Attractor3D{{Strength: 1}} }},
+		{"turbulence", func(c *particles.Emitter3DConfig) { c.Turbulence = particles.Turbulence3D{Strength: 1} }},
+		{"trail", func(c *particles.Emitter3DConfig) { c.Trail = &particles.Trail3DConfig{} }},
+		{"subEmitters", func(c *particles.Emitter3DConfig) { c.SubEmitters = []particles.SubEmitterRule3D{{}} }},
+		{"drawPasses", func(c *particles.Emitter3DConfig) { c.DrawPasses = []particles.DrawPass3D{{}} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			cfg := particles.Emitter3DConfig{Simulation: particles.SimulationGPU, MaxParticles: 64, Rate: 10, LifetimeMin: time.Second, LifetimeMax: time.Second}
+			tc.set(&cfg)
+			_, err := particles.NewSimulatedEmitter3D(nil, dev, cfg, particles.SimulatedEmitter3DOptions{})
+			var le *loaderr.Error
+			if !errors.As(err, &le) || le.Field != tc.field {
+				t.Fatalf("err = %v, want a loaderr naming %s", err, tc.field)
+			}
+			// Without compute the definition falls back to the CPU, which runs the field.
+			s, err := particles.NewSimulatedEmitter3D(nil, noCompute, cfg, particles.SimulatedEmitter3DOptions{})
+			if err != nil {
+				t.Fatalf("CPU fallback: %v", err)
+			}
+			if s.OnGPU() {
+				t.Fatal("CPU fallback ran on the GPU")
+			}
+		})
+	}
+}
+
 func TestSimulatedEmitter3DProfiles(t *testing.T) {
 	profiles := []struct {
 		name     string

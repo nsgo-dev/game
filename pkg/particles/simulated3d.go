@@ -27,7 +27,7 @@ func NewSimulatedEmitter3D(cx *core.Scope, dev *gpu.Device, cfg Emitter3DConfig,
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: nil device"}
 	}
 	if cfg.Simulation == SimulationGPU && dev.SupportsCompute() {
-		g, err := NewGPUEmitter3D(cx, dev, cfg, GPUEmitter3DOptions{Label: opts.Label})
+		g, err := NewGPUEmitter3D(cx, dev, cfg, GPUEmitter3DOptions(opts))
 		if err != nil {
 			return nil, err
 		}

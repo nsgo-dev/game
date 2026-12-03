@@ -496,12 +496,12 @@ rain.Draw(pass)
 `Step`, `Advance`, `Burst`, `Count`, `Active`, `Clear` and `Reset` behave on both simulators as on `Emitter3D`. The GPU path, `GPUEmitter3D`:
 
 - Emits on the CPU from the same seeded PCG stream as `Emitter3D`, so a particle's spawn position, velocity, lifetime, size and rotation match the CPU path, and uploads only the new particles; the GPU ages, integrates, expires and packs every slot, and the CPU never reads particle data back.
-- Runs every field of the 3D definition, curves, `space: local`, all billboard modes and `ReduceFlashes` included.
+- Runs the 3D definition's emission, motion, size, color, alpha and rotation fields, their curves, `space: local`, all billboard modes and `ReduceFlashes`.
 - Has no per-particle reads (`Particle`, `Particles`) and no `SortByDepth`: `CPU()` returns nil, and alpha-blended effects draw unsorted, so prefer `blend: additive` for large effects.
 - Draws `maxParticles` instances in one call, dead slots zero-sized, because NSGo has no indirect draw yet.
 - Queues each `Step` until `Prepare` records it, so call `Prepare` every frame the emitter steps, also while it is off screen and `Draw` is skipped.
 - Is visual only: GPU results differ in the last bits between vendors, so keep it out of replay state checks.
-- Refuses a `maxParticles` the device cannot hold, naming the field (`ValidateGPUConfig3D`), instead of falling back.
+- Refuses, naming the field (`ValidateGPUConfig3D`), instead of falling back: a `maxParticles` the device cannot hold, and the fields only the CPU simulator runs, `maxTotalParticles`, `orbitVelocity`, `radialAccel`, `tangentialAccel`, `damping`, `angularVelocityMin`, `angularVelocityMax`, `alignToVelocity`, `flipbook`, `colliders`, `attractors`, `turbulence`, `trail`, `subEmitters` and `drawPasses`; set `simulation: cpu` for effects that use them.
 
 ```sh
 go tool nsgo test ./pkg/particles -- -run '^$' -bench 200k
