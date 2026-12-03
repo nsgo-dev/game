@@ -43,6 +43,37 @@ func buildTestAssets(t *testing.T, root string) {
 	}
 }
 
+// TestCheckFontsReportsUnfetchedLFSPointer checks that a font target's TTF whose Git LFS content was not fetched is reported as an unfetched pointer, not left out as a font that does not parse.
+func TestCheckFontsReportsUnfetchedLFSPointer(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, "fonts/go.ttf"), []byte("version https://git-lfs.github.com/spec/v1\noid sha256:"+strings.Repeat("1", 64)+"\nsize 64\n"))
+	writeTestFile(t, filepath.Join(root, "l10n/en.yaml"), []byte("version: 1\nlocale: en\nstrings:\n  menu.play: \"Play\"\n"))
+	writeTestFile(t, filepath.Join(root, "game.yaml"), []byte(fontCheckProjectHead+`assets:
+  fonts:
+    - in: fonts/go.ttf
+      out: assets/fonts/ui.fnt
+      size: 16
+      charsFrom:
+        - l10n/en.yaml
+`))
+	rep, err := assetcheck.Check(os.DirFS(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Problems) != 1 {
+		t.Fatalf("got %d problems (%v), want 1", len(rep.Problems), rep.Problems)
+	}
+	p := rep.Problems[0]
+	if p.File != "fonts/go.ttf" {
+		t.Errorf("problem file = %q, want fonts/go.ttf", p.File)
+	}
+	for _, want := range []string{"Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+		if !strings.Contains(p.Message, want) {
+			t.Errorf("problem %q does not contain %q", p.Message, want)
+		}
+	}
+}
+
 func TestCheckFontsReportsMissingCharactersFromBakedFont(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "fonts/go.ttf"), goregular.TTF)

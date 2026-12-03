@@ -1150,6 +1150,9 @@ strings:
   changes.legendAdded: added · {names}
   changes.legendChanged: changed · {names}
   changes.legendRemoved: removed · {names}
+  changes.lock: Lock
+  changes.lockedBy: Locked by {owner}
+  changes.lockedByYou: Locked by you
   changes.milestoneCommit: Commit {sha}
   changes.milestoneDesc: A milestone in History. Restore to it any time, or compare any later step with it.
   changes.noFileSelected: No file selected
@@ -1186,6 +1189,7 @@ strings:
   changes.testNotRun: nsgo test · not run
   changes.testPassed: nsgo test · passed
   changes.testPassedCount: nsgo test · {count} passed
+  changes.unlock: Unlock
   changes.viewHead: HEAD
   changes.viewNow: Now
   changes.viewSideBySide: Side by side

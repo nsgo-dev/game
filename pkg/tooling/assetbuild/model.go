@@ -20,6 +20,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/project"
 )
 
@@ -64,6 +65,9 @@ func (b *Builder) model(t project.ModelTarget) (prepared, error) {
 	if err != nil {
 		return prepared{}, err
 	}
+	if err := lfs.ContentError(data); err != nil {
+		return prepared{}, fmt.Errorf("%s: %w", t.In, err)
+	}
 	k.input(t.In, data)
 	// The buffers and images the model names by relative path are inputs too, so editing a texture beside a .gltf rebuilds its GLB.
 	doc, _, err := decodeModel(data)
@@ -83,6 +87,9 @@ func (b *Builder) model(t project.ModelTarget) (prepared, error) {
 		fd, err := os.ReadFile(b.abs(rel))
 		if err != nil {
 			return prepared{}, fmt.Errorf("%s: %w", t.In, err)
+		}
+		if err := lfs.ContentError(fd); err != nil {
+			return prepared{}, fmt.Errorf("%s: %w", rel, err)
 		}
 		files[uri] = fd
 		k.input(rel, fd)

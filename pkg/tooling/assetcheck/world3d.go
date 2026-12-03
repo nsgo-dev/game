@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/world3d"
 	"go.yaml.in/yaml/v3"
@@ -25,6 +26,11 @@ func (c *checker) meshLibrary(p string) *meshLibInfo {
 	c.meshLibs[p] = info
 	data, ok := c.readFile(p)
 	if !ok {
+		return info
+	}
+	// A Git LFS pointer is not a broken mesh library: its content was not fetched, and the fix names the command that fetches it.
+	if err := lfs.ContentError(data); err != nil {
+		c.problem(p, 0, "%v", err)
 		return info
 	}
 	lib, err := world3d.LoadMeshLibraryFromGLTF(data)

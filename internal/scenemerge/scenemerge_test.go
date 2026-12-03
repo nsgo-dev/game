@@ -254,6 +254,32 @@ func TestCheckAttributesEdgeCases(t *testing.T) {
 	})
 }
 
+func TestEnableGitAttributesLFS(t *testing.T) {
+	t.Run("enables_the_default_block", func(t *testing.T) {
+		got, changed := EnableGitAttributesLFS([]byte(GitAttributesContent))
+		if !changed {
+			t.Fatal("EnableGitAttributesLFS reported no change for the commented default block")
+		}
+		if string(got) != LFSEnabledGitAttributesContent() {
+			t.Errorf("enabled content:\n%s\nwant:\n%s", got, LFSEnabledGitAttributesContent())
+		}
+		if again, changed := EnableGitAttributesLFS(got); changed || string(again) != string(got) {
+			t.Errorf("second EnableGitAttributesLFS changed=%v, content differs: %q", changed, again)
+		}
+	})
+
+	t.Run("appends_to_content_without_rules", func(t *testing.T) {
+		got, changed := EnableGitAttributesLFS([]byte("*.bat text eol=crlf\n"))
+		if !changed {
+			t.Fatal("EnableGitAttributesLFS reported no change")
+		}
+		s := string(got)
+		if !strings.HasPrefix(s, "*.bat text eol=crlf\n\n") || !strings.Contains(s, "\n*.png filter=lfs diff=lfs merge=lfs -text\n") {
+			t.Errorf("content without LFS rules:\n%s", s)
+		}
+	})
+}
+
 func TestEnsureGitAttributes(t *testing.T) {
 	t.Run("creates_full_default_idempotently", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), ".gitattributes")
@@ -296,6 +322,14 @@ func TestEnsureGitAttributes(t *testing.T) {
 		}
 		if !strings.Contains(s, "*.scene.yml merge=nsgo-scene\n") {
 			t.Errorf("missing *.scene.yml rule in:\n%s", s)
+		}
+		for _, rule := range []string{"# Git LFS:", "#*.png filter=lfs diff=lfs merge=lfs -text\n", "#*.psd filter=lfs diff=lfs merge=lfs -text lockable\n"} {
+			if !strings.Contains(s, rule) {
+				t.Errorf("missing %q in:\n%s", rule, s)
+			}
+		}
+		if strings.Contains(s, "\n*.png filter=lfs") {
+			t.Errorf("LFS rules are enabled by default in:\n%s", s)
 		}
 		if changed, err := EnsureGitAttributes(p); err != nil || changed {
 			t.Fatalf("second EnsureGitAttributes: changed=%v err=%v, want false, nil", changed, err)

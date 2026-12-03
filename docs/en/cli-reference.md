@@ -296,6 +296,7 @@ go tool game new [flags] <dir>
 | `-ci string` | `github` | continuous integration workflow to write: github (writes .github/workflows/ci.yml) or none |
 | `-from string` |  | copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out |
 | `-json` |  | with -list, print the template manifests as a JSON array instead |
+| `-lfs` |  | enable the Git LFS rules in the new project's .gitattributes, which templates carry commented out, so large media and source art are tracked by Git LFS, and make the generated CI workflow check out with LFS content |
 | `-list` |  | list the templates, each with a line describing it, instead of creating a project |
 | `-module string` |  | the module path in go.mod (default: the name in lower case with its words joined by -) |
 | `-name string` |  | the game's display name in game.yaml and nsgo.yaml: letters, digits, spaces, - and \_ (default: the directory's name) |

@@ -12,30 +12,33 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
 )
 
+// TestRunnerStepsMatchesAtTheirOwnRates runs in a synctest bubble: on a loaded CI runner the wall clock let a 40Hz match step 9 times in 150ms, so the counts are measured against the bubble's fake clock instead.
 func TestRunnerStepsMatchesAtTheirOwnRates(t *testing.T) {
-	var fast, slow atomic.Int64
-	var fastDT, slowDT atomic.Int64
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	r := &gameserver.Runner{Matches: []*gameserver.Match{
-		{Rate: 40, Update: func(dt time.Duration) { fastDT.Store(int64(dt)); fast.Add(1) }},
-		{Rate: 20, Update: func(dt time.Duration) { slowDT.Store(int64(dt)); slow.Add(1) }},
-	}}
-	if err := r.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if fast.Load() < 3 || fast.Load() > 8 {
-		t.Fatalf("fast updates = %d, want about 6 in 150ms at 40Hz", fast.Load())
-	}
-	if slow.Load() < 1 || slow.Load() > 4 {
-		t.Fatalf("slow updates = %d, want about 3 in 150ms at 20Hz", slow.Load())
-	}
-	if fastDT.Load() != int64(25*time.Millisecond) {
-		t.Fatalf("40Hz dt = %v, want 25ms", time.Duration(fastDT.Load()))
-	}
-	if slowDT.Load() != int64(50*time.Millisecond) {
-		t.Fatalf("20Hz dt = %v, want 50ms", time.Duration(slowDT.Load()))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var fast, slow atomic.Int64
+		var fastDT, slowDT atomic.Int64
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		r := &gameserver.Runner{Matches: []*gameserver.Match{
+			{Rate: 40, Update: func(dt time.Duration) { fastDT.Store(int64(dt)); fast.Add(1) }},
+			{Rate: 20, Update: func(dt time.Duration) { slowDT.Store(int64(dt)); slow.Add(1) }},
+		}}
+		if err := r.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if fast.Load() < 3 || fast.Load() > 8 {
+			t.Fatalf("fast updates = %d, want about 6 in 150ms at 40Hz", fast.Load())
+		}
+		if slow.Load() < 1 || slow.Load() > 4 {
+			t.Fatalf("slow updates = %d, want about 3 in 150ms at 20Hz", slow.Load())
+		}
+		if fastDT.Load() != int64(25*time.Millisecond) {
+			t.Fatalf("40Hz dt = %v, want 25ms", time.Duration(fastDT.Load()))
+		}
+		if slowDT.Load() != int64(50*time.Millisecond) {
+			t.Fatalf("20Hz dt = %v, want 50ms", time.Duration(slowDT.Load()))
+		}
+	})
 }
 
 func TestRunnerReportsOverrunsWithoutCatchUp(t *testing.T) {

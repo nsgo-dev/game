@@ -180,6 +180,22 @@ func stripCIWorkflow(files []projectFile) []projectFile {
 	return out
 }
 
+// ciCheckoutStep is the checkout step every job of defaultCIWorkflowContent starts with, which enableCIWorkflowLFS extends to fetch Git LFS content.
+const ciCheckoutStep = "        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n"
+
+// enableCIWorkflowLFS makes every checkout step of the project's ci.yml fetch Git LFS content, as a project created with game new -lfs needs: actions/checkout leaves LFS files as pointers by default, so the workflow's checks, tests and release would read pointers instead of media. It reports whether the workflow has a checkout step it does not recognize and left unchanged.
+func enableCIWorkflowLFS(files []projectFile) (unchanged bool) {
+	i := slices.IndexFunc(files, func(f projectFile) bool { return !f.dir && f.name == ciWorkflowPath })
+	if i < 0 {
+		return false
+	}
+	s := string(files[i].content)
+	known := strings.Count(s, ciCheckoutStep)
+	s = strings.ReplaceAll(s, ciCheckoutStep, ciCheckoutStep+"          lfs: true\n")
+	files[i].content = []byte(s)
+	return strings.Count(s, "actions/checkout@") > known
+}
+
 // ensureCIWorkflow appends ciWorkflowPath (and any missing .github / .github/workflows directory entries) to files when ciWorkflowPath is not already present.
 func ensureCIWorkflow(files []projectFile) []projectFile {
 	if slices.ContainsFunc(files, func(f projectFile) bool { return !f.dir && f.name == ciWorkflowPath }) {

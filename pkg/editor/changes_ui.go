@@ -335,6 +335,27 @@ func changesCategoryLabel(ed *Editor, cat ChangesCategory) string {
 	}
 }
 
+// changesLockIcon marks a changed file that Git LFS has locked in the sidebar, with the holder's name read by assistive technology.
+func changesLockIcon(ed *Editor, p theme.Palette, f ChangedFile, idx int) core.Node {
+	if f.Lock == nil {
+		return core.View{}
+	}
+	label := ed.T("changes.lockedBy", l10n.Param("owner", f.Lock.Owner))
+	if f.LockedByMe {
+		label = ed.T("changes.lockedByYou")
+	}
+	return core.Icon{
+		TestID: fmt.Sprintf("changes-lock-%d", idx),
+		Label:  label,
+		SVG:    lucide.Lock(),
+		Style: core.Style{
+			Width:  core.Pt(12),
+			Height: core.Pt(12),
+			Color:  p.Changed.Fg,
+		},
+	}
+}
+
 func changesSidebarView(cx *core.Scope, ed *Editor, changesRev *core.Memo[uint64]) core.Node {
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		_ = changesRev.Get()
@@ -513,6 +534,7 @@ func changesSidebarView(cx *core.Scope, ed *Editor, changesRev *core.Memo[uint64
 												},
 											},
 										},
+										changesLockIcon(ed, p, f, idx),
 									},
 								},
 								core.Text{
@@ -773,6 +795,78 @@ func changesCenterView(cx *core.Scope, ed *Editor, rev *core.Signal[uint64], cha
 						ed.report(ed.OpenChangedFileInEditor(filePath))
 					},
 				})
+			}
+			if cur.Lockable || cur.Lock != nil {
+				filePath := cur.Path
+				if cur.Lock != nil {
+					label := ed.T("changes.lockedBy", l10n.Param("owner", cur.Lock.Owner))
+					if cur.LockedByMe {
+						label = ed.T("changes.lockedByYou")
+					}
+					subRight = append(subRight, core.View{
+						TestID: "changes-lfs-locked",
+						Style: core.Style{
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          6,
+							Height:       core.Pt(30),
+							Padding:      core.Symmetric(0, 10),
+							CornerRadius: 8,
+							Background:   p.Raised,
+							BorderWidth:  1,
+							BorderColor:  p.LineRaised,
+						},
+						Children: []core.Node{
+							core.Icon{
+								SVG:   lucide.Lock(),
+								Style: core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: p.Changed.Fg},
+							},
+							core.Text{
+								Content: label,
+								Style:   core.Style{FontSize: 11.5, Color: p.TextSecondary},
+							},
+						},
+					})
+					if cur.LockedByMe {
+						subRight = append(subRight, ui.Button{
+							TestID:    "changes-lfs-unlock",
+							Text:      ed.T("changes.unlock"),
+							Icon:      lucide.LockOpen,
+							Variant:   ui.ButtonGhost,
+							Size:      ui.SizeSmall,
+							Color:     func() core.Color { return p.LineRaised },
+							Tint:      func() core.Color { return p.TextSecondary },
+							TextStyle: core.Style{FontSize: 12, FontWeight: 500, Color: p.TextSecondary},
+							Style: core.Style{
+								Height:       core.Pt(30),
+								CornerRadius: 8,
+								Padding:      core.Symmetric(0, 12),
+							},
+							OnPress: func() {
+								ed.report(ed.UnlockChangedFile(filePath))
+							},
+						})
+					}
+				} else {
+					subRight = append(subRight, ui.Button{
+						TestID:    "changes-lfs-lock",
+						Text:      ed.T("changes.lock"),
+						Icon:      lucide.Lock,
+						Variant:   ui.ButtonGhost,
+						Size:      ui.SizeSmall,
+						Color:     func() core.Color { return p.LineRaised },
+						Tint:      func() core.Color { return p.TextSecondary },
+						TextStyle: core.Style{FontSize: 12, FontWeight: 500, Color: p.TextSecondary},
+						Style: core.Style{
+							Height:       core.Pt(30),
+							CornerRadius: 8,
+							Padding:      core.Symmetric(0, 12),
+						},
+						OnPress: func() {
+							ed.report(ed.LockChangedFile(filePath))
+						},
+					})
+				}
 			}
 		} else {
 			subLeft = append(subLeft, core.Text{

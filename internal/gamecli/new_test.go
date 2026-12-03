@@ -16,6 +16,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/internal/scenemerge"
 	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
 )
@@ -146,6 +147,91 @@ func TestNewCreatesStarter(t *testing.T) {
 	}
 	if !slices.EqualFunc(*calls, wantCalls, slices.Equal) {
 		t.Errorf("go calls = %q, want %q", *calls, wantCalls)
+	}
+}
+
+func TestNewLFS(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		lfs  bool
+	}{
+		{"without -lfs", []string{"new"}, false},
+		{"with -lfs", []string{"new", "-lfs"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubGo(t, nil)
+			dir := filepath.Join(t.TempDir(), "mygame")
+			a, _, stderr := newTestApp(t)
+			if code := run(append(tc.args, dir), a); code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr)
+			}
+			attrs, err := os.ReadFile(filepath.Join(dir, ".gitattributes"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := string(attrs)
+			if got := strings.Contains(s, "\n*.png filter=lfs diff=lfs merge=lfs -text\n") || strings.HasPrefix(s, "*.png filter=lfs"); got != tc.lfs {
+				t.Errorf("-lfs = %v, but *.png LFS rule enabled = %v:\n%s", tc.lfs, got, s)
+			}
+			if got := strings.Contains(s, "#*.png filter=lfs diff=lfs merge=lfs -text\n"); got == tc.lfs {
+				t.Errorf("-lfs = %v, but *.png LFS rule commented = %v:\n%s", tc.lfs, got, s)
+			}
+			if want := tc.lfs; strings.Contains(s, "# game new -lfs enabled the rules below") != want {
+				t.Errorf("-lfs = %v, but the header does not say the rules are enabled:\n%s", tc.lfs, s)
+			}
+			if tc.lfs && s != scenemerge.LFSEnabledGitAttributesContent() {
+				t.Errorf(".gitattributes with -lfs:\n%s\nwant:\n%s", s, scenemerge.LFSEnabledGitAttributesContent())
+			}
+			if !tc.lfs && s != scenemerge.GitAttributesContent {
+				t.Errorf(".gitattributes without -lfs:\n%s\nwant:\n%s", s, scenemerge.GitAttributesContent)
+			}
+			if bytes.ContainsRune(attrs, '\r') {
+				t.Error(".gitattributes contains CR bytes; use LF line endings")
+			}
+			ci, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(ciWorkflowPath)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkouts, lfsCheckouts := strings.Count(string(ci), "actions/checkout@"), strings.Count(string(ci), ciCheckoutStep+"          lfs: true\n")
+			if checkouts == 0 {
+				t.Fatalf("%s has no checkout step:\n%s", ciWorkflowPath, ci)
+			}
+			if want := map[bool]int{true: checkouts, false: 0}[tc.lfs]; lfsCheckouts != want {
+				t.Errorf("-lfs = %v, but %d of %d checkout steps fetch LFS content, want %d:\n%s", tc.lfs, lfsCheckouts, checkouts, want, ci)
+			}
+			if strings.Contains(stderr.String(), "lfs: true") {
+				t.Errorf("stderr warns about an unrecognized checkout step:\n%s", stderr)
+			}
+		})
+	}
+}
+
+// TestEnableCIWorkflowLFSUnknownCheckout checks that enableCIWorkflowLFS reports a checkout step it does not recognize, such as one in a workflow copied with -from, instead of leaving it fetching pointers silently.
+func TestEnableCIWorkflowLFSUnknownCheckout(t *testing.T) {
+	custom := "jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n"
+	files := []projectFile{{name: ciWorkflowPath, content: []byte(defaultCIWorkflowContent() + custom)}}
+	if !enableCIWorkflowLFS(files) {
+		t.Error("enableCIWorkflowLFS did not report the unrecognized checkout step")
+	}
+	if got := strings.Count(string(files[0].content), "lfs: true"); got != strings.Count(defaultCIWorkflowContent(), ciCheckoutStep) {
+		t.Errorf("enableCIWorkflowLFS enabled LFS on %d checkout steps:\n%s", got, files[0].content)
+	}
+	if enableCIWorkflowLFS([]projectFile{{name: project.FileName, content: []byte("version: 1\n")}}) {
+		t.Error("enableCIWorkflowLFS reported a checkout step in a project without a workflow")
+	}
+}
+
+// TestEnableProjectLFSAddsDefaultFile checks that -lfs still enables Git LFS in a copied project that has no .gitattributes, by adding the default one with the rules active.
+func TestEnableProjectLFSAddsDefaultFile(t *testing.T) {
+	files := []projectFile{{name: project.FileName, content: []byte("version: 1\n")}}
+	enableProjectLFS(&files)
+	i := slices.IndexFunc(files, func(f projectFile) bool { return !f.dir && f.name == ".gitattributes" })
+	if i < 0 {
+		t.Fatal("enableProjectLFS added no .gitattributes")
+	}
+	if got, want := string(files[i].content), scenemerge.LFSEnabledGitAttributesContent(); got != want {
+		t.Errorf(".gitattributes:\n%s\nwant:\n%s", got, want)
 	}
 }
 

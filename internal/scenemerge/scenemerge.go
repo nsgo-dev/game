@@ -50,6 +50,12 @@ const (
 	defaultYAMLMergeHeader = "# Merge NSGo keyed YAML files structurally instead of line by line.\n"
 	// defaultSceneDiffHeader introduces the object-level diff driver rules in .gitattributes.
 	defaultSceneDiffHeader = "# Show scene, prefab and data table changes object by object in git diff and git log -p.\n# Enable the drivers once per clone with: go tool game merge -setup\n"
+	// defaultLFSHeader introduces the commented Git LFS rules in .gitattributes.
+	defaultLFSHeader = "# Git LFS: large binary media and source art live outside Git's own history.\n# Run git lfs install, then remove the leading '#' from the rules below to track them.\n# Rules marked lockable can be locked with git lfs lock <path> before editing.\n"
+	// lfsCommentInstruction is replaced when game new -lfs enables the rules.
+	lfsCommentInstruction   = "# Run git lfs install, then remove the leading '#' from the rules below to track them."
+	lfsEnabledInstruction   = "# game new -lfs enabled the rules below; run git lfs install once per clone to fetch and store them."
+	defaultLFSHeaderEnabled = "# Git LFS: large binary media and source art live outside Git's own history.\n" + lfsEnabledInstruction + "\n# Rules marked lockable can be locked with git lfs lock <path> before editing.\n"
 )
 
 // DriverSpec describes one NSGo Git merge driver configured by game merge -setup.
@@ -134,10 +140,35 @@ var KeyedYAMLPatterns = []string{
 	"strings/**/*.yml",
 }
 
-// GitAttributesContent is the default .gitattributes written by templates and game merge -setup.
-var GitAttributesContent = buildDefaultGitAttributes()
+// LockableSourcePatterns are the source-art and long-audio extensions the LFS block marks lockable: files two artists cannot edit at once, such as layered art, 3D authoring files, and long audio.
+var LockableSourcePatterns = []string{
+	"*.psd",
+	"*.psb",
+	"*.aseprite",
+	"*.ase",
+	"*.blend",
+	"*.blend1",
+	"*.fbx",
+	"*.obj",
+	"*.max",
+	"*.ma",
+	"*.mb",
+	"*.c4d",
+	"*.kra",
+	"*.xcf",
+	"*.clip",
+	"*.fla",
+	"*.aup3",
+	"*.wav",
+}
 
-func buildDefaultGitAttributes() string {
+// GitAttributesContent is the default .gitattributes written by templates and game merge -setup.
+var GitAttributesContent = buildDefaultGitAttributes(false)
+
+// LFSEnabledGitAttributesContent is GitAttributesContent with its Git LFS rules enabled.
+func LFSEnabledGitAttributesContent() string { return buildDefaultGitAttributes(true) }
+
+func buildDefaultGitAttributes(lfsEnabled bool) string {
 	var b strings.Builder
 	b.WriteString(defaultLineEndingHeader)
 	b.WriteByte('\n')
@@ -145,6 +176,14 @@ func buildDefaultGitAttributes() string {
 	for _, pat := range BinaryMediaPatterns {
 		b.WriteString(pat)
 		b.WriteString(" binary\n")
+	}
+	b.WriteByte('\n')
+	if lfsEnabled {
+		b.WriteString(defaultLFSHeaderEnabled)
+		b.WriteString(lfsRules(false))
+	} else {
+		b.WriteString(defaultLFSHeader)
+		b.WriteString(lfsRules(true))
 	}
 	b.WriteByte('\n')
 	b.WriteString(defaultSceneMergeHeader)
@@ -166,6 +205,69 @@ func buildDefaultGitAttributes() string {
 		b.WriteString(" diff=" + DriverName + "\n")
 	}
 	return b.String()
+}
+
+// lfsRules returns the Git LFS rules for BinaryMediaPatterns and LockableSourcePatterns, the source-art ones marked lockable, each commented out when commented is set so a project records the rules without moving its media until its team enables LFS.
+func lfsRules(commented bool) string {
+	var b strings.Builder
+	for _, pat := range BinaryMediaPatterns {
+		b.WriteString(lfsRuleWithComment(pat, slices.Contains(LockableSourcePatterns, pat), commented))
+	}
+	for _, pat := range LockableSourcePatterns {
+		if !slices.Contains(BinaryMediaPatterns, pat) {
+			b.WriteString(lfsRuleWithComment(pat, true, commented))
+		}
+	}
+	return b.String()
+}
+
+func lfsRuleWithComment(pat string, lockable, commented bool) string {
+	rule := pat + " filter=lfs diff=lfs merge=lfs -text"
+	if lockable {
+		rule += " lockable"
+	}
+	if commented {
+		rule = "#" + rule
+	}
+	return rule + "\n"
+}
+
+// EnableGitAttributesLFS enables the commented Git LFS block in content.
+func EnableGitAttributesLFS(content []byte) ([]byte, bool) {
+	var out bytes.Buffer
+	changed, haveLFS := false, false
+	for _, line := range strings.SplitAfter(string(content), "\n") {
+		body := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		trimmed := strings.TrimSpace(body)
+		switch {
+		case trimmed == lfsCommentInstruction:
+			body, changed = lfsEnabledInstruction, true
+		case strings.HasPrefix(trimmed, "#") && slices.Contains(strings.Fields(strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))), "filter=lfs"):
+			if i := strings.Index(body, "#"); i >= 0 {
+				body = body[:i] + body[i+1:]
+			}
+			changed, haveLFS = true, true
+		case trimmed != "" && slices.Contains(strings.Fields(trimmed), "filter=lfs"):
+			haveLFS = true
+		}
+		out.WriteString(body)
+		if strings.HasSuffix(line, "\n") {
+			out.WriteByte('\n')
+		}
+	}
+	if haveLFS {
+		return out.Bytes(), changed
+	}
+	buf := out.Bytes()
+	if len(bytes.TrimSpace(buf)) > 0 && !bytes.HasSuffix(buf, []byte("\n\n")) {
+		if !bytes.HasSuffix(buf, []byte("\n")) {
+			buf = append(buf, '\n')
+		}
+		buf = append(buf, '\n')
+	}
+	buf = append(buf, defaultLFSHeaderEnabled...)
+	buf = append(buf, lfsRules(false)...)
+	return buf, true
 }
 
 // GitRunner executes git with args in dir and returns its trimmed combined output.
@@ -328,10 +430,11 @@ func ConfigureDriver(dir string, runGit GitRunner) error {
 }
 
 // EnsureGitAttributes ensures path contains * text=auto eol=lf (before any
-// pattern-specific rules), binary rules for media extensions, merge=nsgo-scene
-// rules for scene files, merge=nsgo-index for game.index.yaml, merge=nsgo-yaml
-// rules for keyed YAML files, and diff=nsgo-scene rules for scenes, prefab
-// documents and data tables without duplicating existing entries.
+// pattern-specific rules), binary rules for media extensions, a commented Git
+// LFS block, merge=nsgo-scene rules for scene files, merge=nsgo-index for
+// game.index.yaml, merge=nsgo-yaml rules for keyed YAML files, and
+// diff=nsgo-scene rules for scenes, prefab documents and data tables without
+// duplicating existing entries.
 func EnsureGitAttributes(path string) (bool, error) {
 	existing, err := os.ReadFile(path)
 	if err != nil {
@@ -345,18 +448,30 @@ func EnsureGitAttributes(path string) (bool, error) {
 	}
 
 	haveLF := false
+	haveLFS := false
 	haveBinary := make(map[string]bool, len(BinaryMediaPatterns))
 	haveSceneYAML, haveSceneYML := false, false
 	haveIndex := false
 	haveYAML := make(map[string]bool, len(KeyedYAMLPatterns))
 	haveDiff := make(map[string]bool, len(DiffPatterns))
-	for _, line := range strings.Split(string(existing), "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 2 || strings.HasPrefix(fields[0], "#") {
+	for _, raw := range strings.Split(string(existing), "\n") {
+		line := strings.TrimSpace(raw)
+		commented := strings.HasPrefix(line, "#")
+		if commented {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
 			continue
 		}
 		pat := fields[0]
 		attrs := fields[1:]
+		if slices.Contains(attrs, "filter=lfs") {
+			haveLFS = true
+		}
+		if commented {
+			continue
+		}
 		if pat == "*" && slices.Contains(attrs, "eol=lf") {
 			haveLF = true
 		}
@@ -400,7 +515,7 @@ func EnsureGitAttributes(path string) (bool, error) {
 			missingDiff = append(missingDiff, pat)
 		}
 	}
-	if haveLF && len(missingBinary) == 0 && haveSceneYAML && haveSceneYML && haveIndex && len(missingYAML) == 0 && len(missingDiff) == 0 {
+	if haveLF && haveLFS && len(missingBinary) == 0 && haveSceneYAML && haveSceneYML && haveIndex && len(missingYAML) == 0 && len(missingDiff) == 0 {
 		return false, nil
 	}
 
@@ -426,6 +541,13 @@ func EnsureGitAttributes(path string) (bool, error) {
 			buf.WriteString(pat)
 			buf.WriteString(" binary\n")
 		}
+	}
+	if !haveLFS {
+		if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n\n")) {
+			buf.WriteByte('\n')
+		}
+		buf.WriteString(defaultLFSHeader)
+		buf.WriteString(lfsRules(true))
 	}
 	if !haveSceneYAML || !haveSceneYML {
 		if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n\n")) {

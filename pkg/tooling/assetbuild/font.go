@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/atlaspack"
 	"golang.org/x/image/font"
@@ -84,6 +85,9 @@ func (b *Builder) font(t project.FontTarget) (prepared, error) {
 	data, err := os.ReadFile(b.abs(t.In))
 	if err != nil {
 		return prepared{}, err
+	}
+	if err := lfs.ContentError(data); err != nil {
+		return prepared{}, fmt.Errorf("%s: %w", t.In, err)
 	}
 	k.input(t.In, data)
 	if sc != nil {
@@ -160,6 +164,9 @@ func (b *Builder) glyphFont(t project.FontTarget) (prepared, error) {
 		data, err := os.ReadFile(b.abs(path.Join(t.In, name)))
 		if err != nil {
 			return prepared{}, err
+		}
+		if err := lfs.ContentError(data); err != nil {
+			return prepared{}, fmt.Errorf("%s: %w", path.Join(t.In, name), err)
 		}
 		k.input(path.Join(t.In, name), data)
 		byChar[r] = name

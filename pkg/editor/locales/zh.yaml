@@ -1150,6 +1150,9 @@ strings:
   changes.legendAdded: 新增 · {names}
   changes.legendChanged: 已修改 · {names}
   changes.legendRemoved: 已移除 · {names}
+  changes.lock: 锁定
+  changes.lockedBy: 由 {owner} 锁定
+  changes.lockedByYou: 由你锁定
   changes.milestoneCommit: 提交 {sha}
   changes.milestoneDesc: 历史记录中的一个里程碑。可随时恢复至此，或与之后的任意步骤对比。
   changes.noFileSelected: 未选择文件
@@ -1186,6 +1189,7 @@ strings:
   changes.testNotRun: nsgo test · 未运行
   changes.testPassed: nsgo test · 已通过
   changes.testPassedCount: nsgo test · {count} 项通过
+  changes.unlock: 解锁
   changes.viewHead: HEAD
   changes.viewNow: 当前
   changes.viewSideBySide: 并排对比

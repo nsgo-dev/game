@@ -24,6 +24,7 @@
 package assetcheck
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -31,6 +32,7 @@ import (
 	_ "image/gif"  // decode GIF images' headers
 	_ "image/jpeg" // decode JPEG images' headers
 	_ "image/png"  // decode PNG images' headers
+	"io"
 	"io/fs"
 	"path"
 	"slices"
@@ -42,6 +44,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/resource"
@@ -558,7 +561,21 @@ func (c *checker) imageRef(file string, line int, dir, ref, what string) *imageI
 	return img
 }
 
-// image reads the image at p once and returns what it is.
+// lfsPointerPrefix returns the first lfs.PointerPrefixSize bytes of the file at p, or nil when it cannot be read, which the load that follows reports in its own terms.
+func (c *checker) lfsPointerPrefix(p string) []byte {
+	f, err := c.fsys.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	prefix, err := io.ReadAll(io.LimitReader(f, lfs.PointerPrefixSize))
+	if err != nil {
+		return nil
+	}
+	return prefix
+}
+
+// image reads the image at p once and returns what it is. Only a small prefix is read into memory: enough to recognize a Git LFS pointer, whose file is small, while the rest streams into image.DecodeConfig, so a check's I/O and memory follow the headers rather than the total image bytes.
 func (c *checker) image(p string) *imageInfo {
 	if img, ok := c.images[p]; ok {
 		return img
@@ -608,7 +625,17 @@ func (c *checker) image(p string) *imageInfo {
 		return img
 	}
 	defer f.Close()
-	cfg, _, err := image.DecodeConfig(f)
+	prefix, err := io.ReadAll(io.LimitReader(f, lfs.PointerPrefixSize))
+	if err != nil {
+		img.err = unwrapPathError(err)
+		return img
+	}
+	// A Git LFS pointer is not a broken image: its content was not fetched, and the fix names the command that fetches it.
+	if err := lfs.ContentError(prefix); err != nil {
+		img.err = err
+		return img
+	}
+	cfg, _, err := image.DecodeConfig(io.MultiReader(bytes.NewReader(prefix), f))
 	if err != nil {
 		img.err = fmt.Errorf("does not decode: %w", err)
 		return img
@@ -673,6 +700,13 @@ func (c *checker) checkRefs() {
 				hint = "; " + h
 			}
 			c.problem(r.File, r.Line, "%s %q: %v%s", r.Field, r.Value, err, hint)
+			continue
+		}
+		// A buffer or image file a .gltf names is an input the model loader reads, so a pointer there reports the content the model needs, at the line that names it.
+		if r.Field == refs.FieldModelBuffer || r.Field == refs.FieldModelImage {
+			if err := lfs.ContentError(c.lfsPointerPrefix(r.Target)); err != nil {
+				c.problem(r.File, r.Line, "%s %q: %v", r.Field, r.Value, err)
+			}
 		}
 	}
 }

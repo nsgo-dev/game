@@ -39,6 +39,7 @@ game 是用纯 Go 编写的 [NSGo](https://nsgo.dev/zh/) 应用 2D 与 3D 游戏
 | `importsettings` | `github.com/nsgo-dev/game/pkg/importsettings` | [导入设置旁注文件](formats.md#导入设置旁注文件) | 图片、声音、字体或模型旁边的 `.import.yaml` 旁注文件，说明 `game assets` 如何导入它，并覆盖目标的设置 |
 | `ktx2` | `github.com/nsgo-dev/game/pkg/ktx2` | [tex](cli.md#tex) | KTX2 纹理容器的编码与解码、mipmap 链、Basis Universal ETC1S 与 UASTC 编解码，以及转码为 BC、ETC2 和 ASTC 块 |
 | `loaderr` | `github.com/nsgo-dev/game/pkg/loaderr` | [可据以行动的错误](errors.md) | 每个加载器在文件无法使用时返回的错误：文件、行、列、字段、期望的内容以及修复方法 |
+| `lfs` | `github.com/nsgo-dev/game/pkg/lfs` | [Git LFS 指针](assets.md#git-lfs-指针) | 严格的 Git LFS 指针解析，以及加载器和索引对未获取内容报告的错误 |
 | `text` | `github.com/nsgo-dev/game/pkg/text` | [text](text.md) | AngelCode BMFont 位图字体、2D 与 3D 世界空间中的有向距离场字体，以及 `DrawPlatform` 平台矢量文本 |
 | `placeholder` | `github.com/nsgo-dev/game/pkg/placeholder` | [占位素材](placeholder.md) | 用于原型制作的 CC0 素材包：精灵表、图块集与关卡、像素字体、声音和 glTF 模型，附带导入设置旁车文件 |
 | `particles` | `github.com/nsgo-dev/game/pkg/particles` | [particles](particles.md) | 确定性 2D 粒子发射器 `Emitter`、发射形状、爆发与生命周期曲线 |

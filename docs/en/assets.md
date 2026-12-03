@@ -347,9 +347,21 @@ At run time, pass `assets.WithSubpackages(assets.SubpackageOptions{Host: host, S
 - Calling `Manager.Prefetch(group)` forwards to `SubpackageHost.PreDownloadSubpackage` off the engine goroutine and is a no-op for main-package or already-loaded groups.
 - When `SubpackageOptions.Host` is `nil` (on web, desktop, and mobile targets without subpackages), all subpackage mappings collapse to the main package so one codebase serves every export preset.
 
-`tooling/refs.ParseLFSPointer` recognizes Git LFS pointers and exposes the underlying SHA-256 and declared size so index and loader tooling can report unfetched content clearly.
+`lfs.ParsePointer` recognizes Git LFS pointers and exposes the underlying SHA-256 and declared size so index and loader tooling can report unfetched content clearly.
 
 `Group.BytesLoaded()` and `Group.BytesTotal()` expose reactive expected byte progress when sizes are registered via `WithSizes` or `remote.Manifest`. `Group.ByteProgress()` returns a non-reactive snapshot of decoded asset bytes from `Group.Stats()`, which grows as assets finish decoding. `Group.LoadDuration()` (and `GroupStats.LoadDuration`) returns how long the group's most recent completed load took (0 while unloaded, loading, or failed); in development builds, the first group to finish loading also reports its name and duration to `gamedebug.StartupTimings()`.
+
+## Git LFS pointers
+
+Git LFS keeps large media and source art out of Git's object store. Every template's `.gitattributes` carries a commented LFS block for the media extensions the engine loads and for unmergeable source art (`*.psd`, `*.blend`, `*.aseprite`, 3D authoring files and long audio), where those rules are `lockable`; `go tool game merge -setup` adds the same block to an existing project. `game new -lfs` enables the block as it writes a project, and otherwise run `git lfs install`, then uncomment the rules to track a project's files.
+
+The engine reads a pointer rather than the missing content everywhere it matters:
+
+- `go tool game index` records a pointer's `oid` as the file's `sha256`, the SHA-256 of the content, so `game.index.yaml` is byte-identical whether or not the content was fetched, and `refs.Moved` still finds a moved image.
+- `go tool game assets` and `go tool game check` report a pointer image, sound, font or model, and a pointer buffer or image a `.gltf` model names, as `Git LFS pointer, content not fetched; fix: run "git lfs pull" to fetch the content` instead of as a broken file.
+- The editor's Changes panel lists `git lfs locks`, marks a changed file locked by another artist, and offers Lock and Unlock on files `.gitattributes` marks `lockable`.
+
+`lfs.ParsePointer` is the strict parser behind these checks, and `lfs.ContentError` is the error a loader reports for unfetched content.
 
 ## Seamless tiles and derived maps
 

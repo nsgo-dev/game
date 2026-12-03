@@ -18,6 +18,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/tween` | Stable | Fixed-step `Tween`, `Timeline`, easing functions, multi-segment `BezierPath` curves, `PathFollower` and camera choreography |
 | `game/pkg/animclip` | Experimental | Property-keyed animation clips played on scene objects through `tween.Timeline` |
 | `game/pkg/loaderr` | Stable | Structured load errors with file, line, field and actionable fix hints |
+| `game/pkg/lfs` | Experimental | Strict Git LFS pointer parsing and the unfetched-content error loaders and the index report |
 
 ## 2D rendering, scenes, ECS and assets
 

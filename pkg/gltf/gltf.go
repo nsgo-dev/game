@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 )
@@ -377,6 +378,22 @@ func LoadFS(fsys fs.FS, path string) (*Document, error) {
 	return doc, loaderr.WithFile(err, path)
 }
 
+// pointerError returns the error for data that is an unfetched Git LFS pointer, naming the glTF field that resolved the URI and the URI itself, and nil when data is not a pointer. A buffer or image file replaced by a pointer is missing content, not a broken external file, so the load reports the fetch the model needs instead of a length or decode error.
+func pointerError(data []byte, field, uri string) error {
+	lfsErr := lfs.ContentError(data)
+	if lfsErr == nil {
+		return nil
+	}
+	e, ok := loaderr.As(lfsErr)
+	if !ok {
+		return fmt.Errorf("%s: %w", uri, lfsErr)
+	}
+	c := *e
+	c.Field = field
+	c.Problem = uri + ": " + c.Problem
+	return &c
+}
+
 // itemError reports err, from loading the item at index of a document's top-level array section, as a *loaderr.Error about that item, so Load can give its line. index is -1 when the error is about the section rather than one item.
 func itemError(err error, section string, index int) error {
 	if err == nil {
@@ -521,6 +538,9 @@ func (d *Document) loadBuffers(raws []rawBuffer, binChunk []byte, resolver Buffe
 			data, err = resolver(rb.URI)
 			if err != nil {
 				return nil, fmt.Errorf("gltf: resolve buffer %d (%q): %w", i, rb.URI, err)
+			}
+			if lfsErr := pointerError(data, loaderr.Path("buffers", i), rb.URI); lfsErr != nil {
+				return nil, lfsErr
 			}
 		}
 		if len(data) < rb.ByteLength {

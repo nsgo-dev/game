@@ -1,6 +1,7 @@
 package editor_test
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"os"
@@ -140,4 +141,69 @@ func TestChangesPanelMacOSScreenshots(t *testing.T) {
 
 	app.Press("id:changes-commit")
 	app.Screenshot("changes-committed")
+}
+
+// TestChangesPanelLFSLockScreenshots renders the Changes panel before a Git LFS
+// lock exists and after another artist holds one, for the before/after review
+// images of the lock controls.
+func TestChangesPanelLFSLockScreenshots(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repoDir, _ := initChangesFixtureRepo(t)
+	writeMacOSFixtureFile(t, filepath.Join(repoDir, ".gitattributes"), "*.wav lockable\n")
+	runMacOSTestGit(t, repoDir, "add", ".gitattributes")
+	runMacOSTestGit(t, repoDir, "commit", "-m", "Track WAV locks")
+
+	lockState := "none"
+	ed, err := editor.New(editor.DefaultSceneDoc(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realGit := func(dir string, args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		// Standard output only, as runGitExecCtx returns: Git for Windows writes its "LF will be replaced by CRLF" warnings to standard error even when git diff succeeds, and merged into the output they read as an unmerged path.
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return strings.TrimSpace(string(out) + "\n" + stderr.String()), err
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	ed.GitRunner = func(dir string, args ...string) (string, error) {
+		if len(args) >= 2 && args[0] == "lfs" && args[1] == "locks" {
+			if lockState == "other" {
+				return `{"ours":[],"theirs":[{"id":"lock-1","path":"audio/door_creak.wav","owner":{"name":"mika"},"locked_at":"2026-01-01T00:00:00Z"}]}`, nil
+			}
+			return `{"ours":[],"theirs":[]}`, nil
+		}
+		return realGit(dir, args...)
+	}
+	if err := ed.OpenProject(filepath.Join(repoDir, "game.yaml")); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenChangesPanel(); err != nil {
+		t.Fatalf("OpenChangesPanel: %v", err)
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return editor.EditorView(cx, ed)
+	}, nsgotest.Size(1440, 900))
+
+	app.Press("id:changes-pick-3")
+	app.Settle()
+	app.Screenshot("changes-lfs-locks/before")
+
+	lockState = "other"
+	var refreshErr error
+	app.Post(func() { refreshErr = ed.RefreshChanges() })
+	app.Settle()
+	if refreshErr != nil {
+		t.Fatalf("RefreshChanges: %v", refreshErr)
+	}
+	app.Settle()
+	app.Screenshot("changes-lfs-locks/after")
 }

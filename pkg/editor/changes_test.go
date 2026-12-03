@@ -1,6 +1,7 @@
 package editor_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1310,5 +1311,158 @@ func TestChangesPanelAsyncOpsAndCancelUnderRace(t *testing.T) {
 	app.Settle()
 	if ed.ChangesSession() != nil && ed.ChangesSession().Checks.TestCount == 999 {
 		t.Fatal("stale cancelled async check overwrote editor state after Close")
+	}
+}
+
+// TestChangesPanelLFSLockQueries checks that a refresh asks the LFS server for locks only when a changed file is lockable, so a repository that does not lock files makes no blocking round trip to its remote, and that a lock query the server fails is not repeated without --verify, which would wait out a second timeout.
+func TestChangesPanelLFSLockQueries(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not available")
+	}
+	for _, tc := range []struct {
+		name       string
+		attributes string
+		wantCalls  int
+	}{
+		{"no lockable change", "*.psd lockable\n", 0},
+		{"server unreachable", "*.wav lockable\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repoDir, _ := initChangesFixtureRepo(t)
+			mustWriteFile(t, filepath.Join(repoDir, ".gitattributes"), tc.attributes)
+			runTestGit(t, repoDir, "add", ".gitattributes")
+			runTestGit(t, repoDir, "commit", "-m", "Mark lockable files")
+			ed, err := editor.New(editor.DefaultSceneDoc(), nil)
+			if err != nil {
+				t.Fatalf("editor.New: %v", err)
+			}
+			var lockCalls [][]string
+			ed.GitRunner = func(dir string, args ...string) (string, error) {
+				if len(args) >= 2 && args[0] == "lfs" && args[1] == "locks" {
+					lockCalls = append(lockCalls, args)
+					return `batch request: dial tcp: connect: connection refused`, errors.New("exit status 2")
+				}
+				cmd := exec.Command("git", args...)
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(), "LC_ALL=C")
+				out, err := cmd.Output()
+				return strings.TrimSpace(string(out)), err
+			}
+			if err := ed.OpenProject(filepath.Join(repoDir, "game.yaml")); err != nil {
+				t.Fatalf("OpenProject: %v", err)
+			}
+			if err := ed.OpenChangesPanel(); err != nil {
+				t.Fatalf("OpenChangesPanel: %v", err)
+			}
+			if len(lockCalls) != tc.wantCalls {
+				t.Fatalf("git lfs locks calls = %q, want %d", lockCalls, tc.wantCalls)
+			}
+			for _, f := range ed.ChangesSession().Files {
+				if f.Lock != nil {
+					t.Errorf("%s has lock %+v after a failed lock query", f.Path, f.Lock)
+				}
+			}
+		})
+	}
+}
+
+// TestChangesPanelLFSLocks lists Git LFS locks from a fake server, marks the file locked by someone else, and locks and unlocks a lockable asset.
+func TestChangesPanelLFSLocks(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not available")
+	}
+	repoDir, _ := initChangesFixtureRepo(t)
+	mustWriteFile(t, filepath.Join(repoDir, ".gitattributes"), "*.wav lockable\n")
+	runTestGit(t, repoDir, "add", ".gitattributes")
+	runTestGit(t, repoDir, "commit", "-m", "Track WAV locks")
+
+	lockState := "other" // other, own or none
+	ed, err := editor.New(editor.DefaultSceneDoc(), nil)
+	if err != nil {
+		t.Fatalf("editor.New: %v", err)
+	}
+	realGit := func(dir string, args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		// Standard output only, as runGitExecCtx returns: Git for Windows writes its "LF will be replaced by CRLF" warnings to standard error even when git diff succeeds, and merged into the output they read as an unmerged path.
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return strings.TrimSpace(string(out) + "\n" + stderr.String()), err
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	ed.GitRunner = func(dir string, args ...string) (string, error) {
+		if len(args) >= 2 && args[0] == "lfs" {
+			switch args[1] {
+			case "locks":
+				switch lockState {
+				case "other":
+					return `{"ours":[],"theirs":[{"id":"lock-1","path":"audio/door_creak.wav","owner":{"name":"mika"},"locked_at":"2026-01-01T00:00:00Z"}]}`, nil
+				case "own":
+					return `{"ours":[{"id":"lock-1","path":"audio/door_creak.wav","owner":{"name":"you"},"locked_at":"2026-01-01T00:00:00Z"}],"theirs":[]}`, nil
+				default:
+					return `{"ours":[],"theirs":[]}`, nil
+				}
+			case "lock":
+				lockState = "own"
+				return "Locked audio/door_creak.wav", nil
+			case "unlock":
+				lockState = "none"
+				return "Unlocked audio/door_creak.wav", nil
+			}
+		}
+		return realGit(dir, args...)
+	}
+	if err := ed.OpenProject(filepath.Join(repoDir, "game.yaml")); err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	if err := ed.OpenChangesPanel(); err != nil {
+		t.Fatalf("OpenChangesPanel: %v", err)
+	}
+	findFile := func() *editor.ChangedFile {
+		for i := range ed.ChangesSession().Files {
+			if ed.ChangesSession().Files[i].Path == "audio/door_creak.wav" {
+				return &ed.ChangesSession().Files[i]
+			}
+		}
+		t.Fatal("audio/door_creak.wav is not in Changes")
+		return nil
+	}
+	f := findFile()
+	if !f.Lockable {
+		t.Fatal("audio/door_creak.wav is not lockable; .gitattributes marks *.wav lockable")
+	}
+	if f.Lock == nil || f.Lock.Owner != "mika" || f.LockedByMe {
+		t.Fatalf("lock = %+v, want one held by mika and not by us", f.Lock)
+	}
+
+	// Locking a lockable file asks the server, and an own lock can be released.
+	lockState = "none"
+	if err := ed.RefreshChanges(); err != nil {
+		t.Fatalf("RefreshChanges: %v", err)
+	}
+	if f = findFile(); f.Lock != nil {
+		t.Fatalf("lock after the server released it = %+v, want none", f.Lock)
+	}
+	if err := ed.LockChangedFile("audio/door_creak.wav"); err != nil {
+		t.Fatalf("LockChangedFile: %v", err)
+	}
+	f = findFile()
+	if f.Lock == nil || !f.LockedByMe {
+		t.Fatalf("lock after LockChangedFile = %+v, want an own lock", f.Lock)
+	}
+	if err := ed.UnlockChangedFile("audio/door_creak.wav"); err != nil {
+		t.Fatalf("UnlockChangedFile: %v", err)
+	}
+	if f = findFile(); f.Lock != nil {
+		t.Fatalf("lock after UnlockChangedFile = %+v, want none", f.Lock)
+	}
+
+	// A file .gitattributes does not mark lockable cannot be locked.
+	if err := ed.LockChangedFile("scripts/slime.go"); err == nil || !strings.Contains(err.Error(), "not lockable") {
+		t.Fatalf("LockChangedFile of a non-lockable file = %v, want a not lockable error", err)
 	}
 }

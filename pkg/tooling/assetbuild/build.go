@@ -21,6 +21,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/datatable"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/atlaspack"
@@ -539,6 +540,9 @@ func (b *Builder) atlas(a project.AtlasTarget) (prepared, error) {
 	return prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
 		inputs := make([]atlaspack.Input, 0, len(names))
 		for i, name := range names {
+			if err := lfs.ContentError(files[i]); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", path.Join(a.In, name), err)
+			}
 			img, err := png.Decode(bytes.NewReader(files[i]))
 			if err != nil {
 				return nil, nil, fmt.Errorf("decode %s: %w", path.Join(a.In, name), err)
@@ -658,6 +662,9 @@ func (b *Builder) texture(t project.TextureTarget) (prepared, error) {
 		k.input(importsettings.Path(t.In), sc)
 	}
 	return prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
+		if err := lfs.ContentError(data); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", t.In, err)
+		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, nil, fmt.Errorf("decode %s: %w", t.In, err)
@@ -765,6 +772,9 @@ func (b *Builder) audio(ctx context.Context, au project.AudioTarget) (prepared, 
 		k.input(importsettings.Path(au.In), sc)
 	}
 	p := prepared{key: k.key(), build: func(root string) ([]string, []string, error) {
+		if err := lfs.ContentError(data); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", au.In, err)
+		}
 		buf, err := audioconv.DecodeWAV(bytes.NewReader(data))
 		if err != nil {
 			return nil, nil, fmt.Errorf("decode %s: %w", au.In, err)

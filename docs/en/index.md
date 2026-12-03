@@ -39,6 +39,7 @@ The loop, input actions, sound, assets and scene switching are shared by both 2D
 | `importsettings` | `github.com/nsgo-dev/game/pkg/importsettings` | [Import settings sidecar](formats.md#import-settings-sidecar) | `.import.yaml` sidecars beside an image, sound, font or model that say how `game assets` imports it, overriding the target's settings |
 | `ktx2` | `github.com/nsgo-dev/game/pkg/ktx2` | [tex](cli.md#tex) | KTX2 texture container encoding and decoding, mipmap chains, Basis Universal ETC1S and UASTC codecs and transcoding to BC, ETC2 and ASTC blocks |
 | `loaderr` | `github.com/nsgo-dev/game/pkg/loaderr` | [Errors](errors.md) | The error every loader returns for a file it cannot use: file, line, column, field, what was expected and how to fix it |
+| `lfs` | `github.com/nsgo-dev/game/pkg/lfs` | [Git LFS pointers](assets.md#git-lfs-pointers) | Strict Git LFS pointer parsing and the unfetched-content error loaders and the index report |
 | `text` | `github.com/nsgo-dev/game/pkg/text` | [text](text.md) | AngelCode BMFont bitmap fonts, signed-distance-field fonts in 2D and 3D world space, and platform text via `DrawPlatform` |
 | `placeholder` | `github.com/nsgo-dev/game/pkg/placeholder` | [Placeholder Assets](placeholder.md) | A CC0 pack of sprite sheets, a tileset and level, a pixel font, sounds and glTF models, with their import settings sidecars, to prototype with |
 | `particles` | `github.com/nsgo-dev/game/pkg/particles` | [particles](particles.md) | Seeded deterministic 2D `Emitter`, spawn shapes, bursts and lifetime curves |

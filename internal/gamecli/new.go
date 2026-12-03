@@ -18,6 +18,7 @@ import (
 	"text/template"
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
+	"github.com/nsgo-dev/game/internal/scenemerge"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
@@ -94,6 +95,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 	module := fs.String("module", "", "the module path in go.mod (default: the name in lower case with its words joined by -)")
 	tmpl := fs.String("template", projectTemplates[0].name, "the template to start from: "+strings.Join(names, ", ")+"; -list describes each")
 	from := fs.String("from", "", "copy the game project in this directory, such as an example, an existing project or a template pack, instead of starting from -template; machine-local files are left out")
+	lfs := fs.Bool("lfs", false, "enable the Git LFS rules in the new project's .gitattributes, which templates carry commented out, so large media and source art are tracked by Git LFS, and make the generated CI workflow check out with LFS content")
 	version := fs.String("version", "", "the version of "+gameModule+" to require, such as v0.4.0, a commit or latest (default: this command's own version, or main for a development build)")
 	ci := fs.String("ci", "github", "continuous integration workflow to write: github (writes .github/workflows/ci.yml) or none")
 
@@ -126,6 +128,7 @@ func defineNew(a *app, fs *flag.FlagSet) func() error {
 			module:   *module,
 			template: *tmpl,
 			from:     *from,
+			lfs:      *lfs,
 			version:  *version,
 			ci:       *ci,
 		}, a.stdout, a.stderr)
@@ -138,6 +141,7 @@ type createProjectOptions struct {
 	module   string
 	template string
 	from     string
+	lfs      bool
 	version  string
 	ci       string
 }
@@ -193,6 +197,12 @@ func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
 	if err := setOrigin(files, origin); err != nil {
 		return err
 	}
+	if opts.lfs {
+		enableProjectLFS(&files)
+		if enableCIWorkflowLFS(files) {
+			fmt.Fprintf(stderr, "game new: warning: %s has a checkout step game new does not recognize; add `lfs: true` to it so CI fetches Git LFS content\n", ciWorkflowPath)
+		}
+	}
 	if err := writeProject(opts.dir, files); err != nil {
 		return err
 	}
@@ -225,6 +235,16 @@ func createProject(opts createProjectOptions, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, "After git init, run: go tool game merge -setup")
 	}
 	return nil
+}
+
+// enableProjectLFS enables the Git LFS rules of the new project's .gitattributes, as game new -lfs asks, and writes the default .gitattributes with the rules enabled when the project has none.
+func enableProjectLFS(files *[]projectFile) {
+	i := slices.IndexFunc(*files, func(f projectFile) bool { return !f.dir && f.name == ".gitattributes" })
+	if i < 0 {
+		*files = append(*files, projectFile{name: ".gitattributes", content: []byte(scenemerge.LFSEnabledGitAttributesContent())})
+		return
+	}
+	(*files)[i].content, _ = scenemerge.EnableGitAttributesLFS((*files)[i].content)
 }
 
 // copySource returns the files of the project directory from, rendered for data as copySourceFiles describes, and the origin that records it: kind pack for a directory with a pack.yaml, example for a module under this repository's examples, and directory otherwise, with the source's module path (its directory's name when its go.mod has none) as the source. The path as given is not recorded, since it is specific to this machine.

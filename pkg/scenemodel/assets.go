@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
@@ -142,6 +143,9 @@ func (a *Assets) Model(path string) (*gltf.Document, error) {
 	if doc, ok := a.models[path]; ok {
 		return doc, nil
 	}
+	if err := a.lfsContentError(path); err != nil {
+		return nil, fmt.Errorf("scenemodel: model %s: %w", path, err)
+	}
 	doc, err := gltf.LoadFS(a.fsys, path)
 	if err != nil {
 		return nil, err
@@ -260,6 +264,9 @@ func (a *Assets) Image(path string) (image.Image, error) {
 	if img, ok := a.images[path]; ok {
 		return img, nil
 	}
+	if err := a.lfsContentError(path); err != nil {
+		return nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
+	}
 	f, err := a.fsys.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
@@ -291,6 +298,9 @@ func (a *Assets) KTX2(path string) ([]byte, error) {
 	if raw, ok := a.ktx2s[path]; ok {
 		return raw, nil
 	}
+	if err := a.lfsContentError(path); err != nil {
+		return nil, fmt.Errorf("scenemodel: ktx2 %s: %w", path, err)
+	}
 	raw, err := readBoundedFS(a.fsys, path, maxTextureFileBytes)
 	if err != nil {
 		return nil, fmt.Errorf("scenemodel: ktx2 %s: %w", path, err)
@@ -318,6 +328,9 @@ func (a *Assets) loadTextureData(path string) (image.Image, []byte, error) {
 	}
 	if img, ok := a.images[path]; ok {
 		return img, nil, nil
+	}
+	if err := a.lfsContentError(path); err != nil {
+		return nil, nil, fmt.Errorf("scenemodel: image %s: %w", path, err)
 	}
 	f, err := a.fsys.Open(path)
 	if err != nil {
@@ -417,6 +430,9 @@ func (a *Assets) HDR(path string) (*render3d.HDRImage, error) {
 	defer a.mu.Unlock()
 	if img, ok := a.hdrs[path]; ok {
 		return img, nil
+	}
+	if err := a.lfsContentError(path); err != nil {
+		return nil, fmt.Errorf("scenemodel: hdr %s: %w", path, err)
 	}
 	f, err := a.fsys.Open(path)
 	if err != nil {
@@ -552,4 +568,19 @@ func (a *Assets) check(path string) error {
 		return fmt.Errorf("scenemodel: %q is not a slash-separated path relative to the project root", path)
 	}
 	return nil
+}
+
+// lfsContentError returns the error for a Git LFS pointer at path whose content was not fetched, and nil for any other file: only a prefix is read, so the whole media file never enters memory.
+func (a *Assets) lfsContentError(path string) error {
+	f, err := a.fsys.Open(path)
+	if err != nil {
+		// The load that follows reports a file that cannot be read in its own terms.
+		return nil
+	}
+	defer f.Close()
+	prefix, err := io.ReadAll(io.LimitReader(f, lfs.PointerPrefixSize))
+	if err != nil {
+		return nil
+	}
+	return lfs.ContentError(prefix)
 }

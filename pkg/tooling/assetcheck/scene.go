@@ -14,6 +14,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/flow"
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/particles"
 	"github.com/nsgo-dev/game/pkg/project"
@@ -827,9 +828,15 @@ func (c *checker) loadModel(p string) *gltf.Document {
 	if doc, ok := c.models[p]; ok {
 		return doc
 	}
+	// A Git LFS pointer is not a broken model: its content was not fetched, and the fix names the command that fetches it.
+	if err := lfs.ContentError(c.lfsPointerPrefix(p)); err != nil {
+		c.problem(p, 0, "%v", err)
+		c.models[p] = nil
+		return nil
+	}
 	doc, err := gltf.LoadFS(c.fsys, p)
-	if err != nil && c.modelFileMissing(p) {
-		// checkRefs reports the missing buffer or image at the line of the .gltf file that names it, which says more than the load error.
+	if err != nil && c.modelFileUnusable(p) {
+		// checkRefs reports the missing or unfetched buffer or image at the line of the .gltf file that names it, which says more than the load error.
 		err = nil
 		doc = nil
 	}
@@ -849,10 +856,13 @@ func (c *checker) loadModel(p string) *gltf.Document {
 	return doc
 }
 
-// modelFileMissing reports whether a buffer or image file the glTF model at p names (refs.FieldModelBuffer, refs.FieldModelImage) cannot be read.
-func (c *checker) modelFileMissing(p string) bool {
+// modelFileUnusable reports whether a buffer or image file the glTF model at p names (refs.FieldModelBuffer, refs.FieldModelImage) cannot be used: it cannot be read, or it is a Git LFS pointer whose content was not fetched.
+func (c *checker) modelFileUnusable(p string) bool {
 	for _, r := range c.refs.Refs {
-		if r.File == p && r.Target != "" && (r.Field == refs.FieldModelBuffer || r.Field == refs.FieldModelImage) && c.fileMissing(r.Target) != nil {
+		if r.File != p || r.Target == "" || (r.Field != refs.FieldModelBuffer && r.Field != refs.FieldModelImage) {
+			continue
+		}
+		if c.fileMissing(r.Target) != nil || lfs.ContentError(c.lfsPointerPrefix(r.Target)) != nil {
 			return true
 		}
 	}
@@ -1051,6 +1061,11 @@ func (s *sceneCheck) skyHDR(ref string, steps ...string) {
 	if !ok {
 		return
 	}
+	// A Git LFS pointer is not a broken image: its content was not fetched, and the fix names the command that fetches it.
+	if err := lfs.ContentError(data); err != nil {
+		s.problem(p, 0, "%v", err)
+		return
+	}
 	if _, err := render3d.DecodeHDR(bytes.NewReader(data)); err != nil {
 		s.problem(p, 0, "%v", err)
 	}
@@ -1066,6 +1081,11 @@ func (s *sceneCheck) reflectionProbeCubemap(ref string, steps ...string) {
 	s.reflProbes[p] = true
 	data, ok := s.readFile(p)
 	if !ok {
+		return
+	}
+	// A Git LFS pointer is not a broken image: its content was not fetched, and the fix names the command that fetches it.
+	if err := lfs.ContentError(data); err != nil {
+		s.problem(p, 0, "%v", err)
 		return
 	}
 	if _, err := render3d.DecodeCubemapHDR(bytes.NewReader(data)); err != nil {

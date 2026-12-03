@@ -347,9 +347,21 @@ mgr := assets.NewManager(cx, remote.With(remote.Options{
 - `Manager.Prefetch(group)` 在引擎 goroutine 之外转发给 `SubpackageHost.PreDownloadSubpackage`，对主包资源组或已加载分包自动空操作。
 - 当 `SubpackageOptions.Host` 为 `nil`（Web、桌面端与移动端等没有分包机制的目标）时，所有分包映射自动折叠到主包，一套游戏代码即可服务全部导出预设。
 
-`tooling/refs.ParseLFSPointer` 识别 Git LFS 指针并提供真实内容 SHA-256 与声明大小，使索引和加载工具能明确报告尚未获取的内容。
+`lfs.ParsePointer` 识别 Git LFS 指针并提供真实内容 SHA-256 与声明大小，使索引和加载工具能明确报告尚未获取的内容。
 
 通过 `WithSizes` 或 `remote.Manifest` 登记预期大小后，`Group.BytesLoaded()` 与 `Group.BytesTotal()` 会提供响应式的预期字节进度。`Group.ByteProgress()` 返回来自 `Group.Stats()` 的非响应式已解码字节快照，随资源解码完成而增长。`Group.LoadDuration()`（以及 `GroupStats.LoadDuration`）返回最近一次完整加载的耗时（未加载、加载中或失败时为 0）；在开发构建中，首个完成加载的资源组还会将组名与耗时上报给 `gamedebug.StartupTimings()`。
+
+## Git LFS 指针
+
+Git LFS 把大型媒体和源美术放在 Git 对象库之外。每个模板的 `.gitattributes` 都带有一段注释掉的 LFS 规则，覆盖引擎加载的媒体扩展名以及无法合并的源美术（`*.psd`、`*.blend`、`*.aseprite`、3D 制作文件和长音频），其中源美术规则带有 `lockable`；`go tool game merge -setup` 会为已有项目补上同一段规则。`game new -lfs` 会在写入项目时启用这段规则；否则先运行 `git lfs install`，再取消注释这些规则即可跟踪项目文件。
+
+引擎在所有关键位置都会读取指针而不是缺失的内容：
+
+- `go tool game index` 把指针的 `oid` 记为文件的 `sha256`，即真实内容的 SHA-256，因此无论内容是否已获取，`game.index.yaml` 都逐字节相同，`refs.Moved` 也仍能找到被移动的图片。
+- `go tool game assets` 与 `go tool game check` 会把指针图片、声音、字体或模型，以及 `.gltf` 模型引用的指针缓冲区或图片，报告为 `Git LFS pointer, content not fetched; fix: run "git lfs pull" to fetch the content`，而不是当作损坏文件。
+- 编辑器的更改面板会列出 `git lfs locks`，标记被其他美术锁定文件，并为 `.gitattributes` 标记为 `lockable` 的文件提供锁定与解锁。
+
+`lfs.ParsePointer` 是这些检查背后的严格解析器，`lfs.ContentError` 是加载器对未获取内容报告的错误。
 
 ## 无缝瓦片与派生贴图
 

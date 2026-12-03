@@ -48,6 +48,8 @@ git lfs lock assets/hero.blend
 git lfs unlock assets/hero.blend
 ```
 
+The template's `.gitattributes` already carries the same LFS rules commented out, with `lockable` on unmergeable source art, and `go tool game merge -setup` adds that block to an older project. `game new -lfs` enables the rules as it creates a project and makes its CI workflow check out with `lfs: true`; otherwise uncomment the rules you need after `git lfs install`, and add `lfs: true` to the workflow's `actions/checkout` steps so CI sees the media rather than pointers. The engine understands pointers: `game index` records the pointer's content hash, so a checkout that has not fetched the content keeps one byte-identical index and can still find moved images; `game assets` and `game check` report `Git LFS pointer, content not fetched` with the `git lfs pull` fix instead of a decode error. The editor's Changes panel lists `git lfs locks`, marks files locked by another artist, and offers Lock and Unlock on `lockable` files, so lock before editing and unlock after the change is merged.
+
 Generated atlases, KTX2 textures and release packages should be reproducible from the text project settings and source art. Store them only when the project explicitly ships them as source or a platform requires a checked-in artifact.
 
 ## Work without stepping on each other

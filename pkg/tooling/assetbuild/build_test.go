@@ -3,6 +3,7 @@ package assetbuild_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/ktx2"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
@@ -448,6 +450,84 @@ func TestRemovesPagesAnAtlasNoLongerWrites(t *testing.T) {
 	}
 	if bytes.Contains(src, []byte("ui-0")) {
 		t.Errorf("manifest still lists the removed pages:\n%s", src)
+	}
+}
+
+// lfsPointer returns the Git LFS pointer of content, as a checkout whose LFS content was not fetched has it.
+func lfsPointer(content []byte) []byte {
+	return fmt.Appendf(nil, "version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", lfs.ContentSHA256(content), len(content))
+}
+
+func TestLFSPointerReportsUnfetchedContent(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, path string
+	}{
+		{"texture", "texture assets/albedo.ktx2", "art/albedo.png"},
+		{"audio", "audio assets/jump.wav", "sfx/jump.wav"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newProject(t)
+			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.path)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(root, filepath.FromSlash(tc.path)), lfsPointer(content))
+			_, err = tryBuild(root, assetbuild.Builder{})
+			if err == nil {
+				t.Fatal("build succeeded with an unfetched Git LFS pointer")
+			}
+			for _, want := range []string{tc.target, tc.path, "Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("build error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestLFSPointerFontAndModelReportsUnfetchedContent checks that a font target's TTF, its PNG glyph images, a model target's GLB and the buffers and images a model names by relative path report an unfetched Git LFS pointer instead of a font or glTF decode error.
+func TestLFSPointerFontAndModelReportsUnfetchedContent(t *testing.T) {
+	glyphProject := strings.Replace(fontAndModelProject, "    - in: fonts/go.ttf\n      out: assets/fonts/hud.fnt\n      size: 16\n      chars: \"AVa \"\n", "    - in: fonts/glyphs\n      out: assets/fonts/hud.fnt\n", 1)
+	for _, tc := range []struct {
+		name, target, gameYAML, path string
+		// missing is true when the fixture holds no file at path, so the pointer is written without reading a content to replace.
+		missing bool
+		// write, when set, adds the asset the case points at before it is replaced by its pointer.
+		write func(t *testing.T, root string)
+	}{
+		{"font", fontID, fontAndModelProject, "fonts/go.ttf", false, nil},
+		{"glyph image", fontID, glyphProject, "fonts/glyphs/a.png", false, func(t *testing.T, root string) {
+			writePNG(t, filepath.Join(root, "fonts/glyphs/a.png"), 8, 8, color.NRGBA{R: 255, A: 255})
+		}},
+		{"model", modelID, strings.Replace(fontAndModelProject, "models/tri.gltf", "models/tri.glb", 1), "models/tri.glb", true, nil},
+		{"model buffer", modelID, fontAndModelProject, "models/tri.bin", false, nil},
+		{"model image", modelID, fontAndModelProject, "models/tri skin.png", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newFontAndModelProject(t)
+			writeFile(t, filepath.Join(root, "game.yaml"), []byte(tc.gameYAML))
+			if tc.write != nil {
+				tc.write(t, root)
+			}
+			content := []byte("unfetched model content")
+			if !tc.missing {
+				var err error
+				content, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(tc.path)))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, filepath.Join(root, filepath.FromSlash(tc.path)), lfsPointer(content))
+			_, err := tryBuild(root, assetbuild.Builder{})
+			if err == nil {
+				t.Fatal("build succeeded with an unfetched Git LFS pointer")
+			}
+			for _, want := range []string{tc.target, tc.path, "Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("build error %q does not contain %q", err, want)
+				}
+			}
+		})
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/resource"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 	"github.com/nsgo-dev/game/pkg/tooling/refs"
@@ -436,6 +437,60 @@ func TestIndexPreservesBinaryBytes(t *testing.T) {
 				t.Errorf("%s: binary bytes with CRLF and LF hashed identically", tc.path)
 			}
 		})
+	}
+}
+
+// lfsPointer returns the Git LFS pointer Git writes for content.
+func lfsPointer(t testing.TB, content []byte) []byte {
+	t.Helper()
+	return []byte(fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", lfs.ContentSHA256(content), len(content)))
+}
+
+func TestIndexHashesLFSPointerAsContent(t *testing.T) {
+	content := []byte("\x89PNG\r\n\x1a\nunfetched content")
+	indexFor := func(data []byte) []byte {
+		t.Helper()
+		fsys := fstest.MapFS{
+			"game.yaml":    {Data: []byte(gameHead + "autoload:\n  resources:\n    - name: hero\n      path: art/hero.png\n")},
+			"art/hero.png": {Data: data},
+		}
+		pl, err := refs.PlanIndex(fsys, refs.IndexOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pl.Writes) != 1 || pl.Writes[0].Path != refs.IndexFileName {
+			t.Fatalf("plan wrote %+v, want only %s", pl.Writes, refs.IndexFileName)
+		}
+		return pl.Writes[0].Data
+	}
+	contentIndex, pointerIndex := indexFor(content), indexFor(lfsPointer(t, content))
+	if !bytes.Equal(contentIndex, pointerIndex) {
+		t.Fatalf("index differs between real content and its Git LFS pointer:\ncontent:\n%s\npointer:\n%s", contentIndex, pointerIndex)
+	}
+}
+
+func TestMovedFindsLFSPointerContent(t *testing.T) {
+	content := []byte("\x89PNG\r\n\x1a\nunfetched content")
+	fsys := fstest.MapFS{
+		"game.yaml":    {Data: []byte(gameHead + "autoload:\n  resources:\n    - name: hero\n      path: art/hero.png\n")},
+		"art/hero.png": {Data: content},
+	}
+	pl, err := refs.PlanIndex(fsys, refs.IndexOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys[refs.IndexFileName] = &fstest.MapFile{Data: pl.Writes[0].Data}
+	// A clone without LFS content has the file moved and replaced by its pointer.
+	rename(fsys, "art/hero.png", "art/characters/hero.png")
+	fsys["art/characters/hero.png"] = &fstest.MapFile{Data: lfsPointer(t, content)}
+	p := scan(t, fsys)
+	var got []string
+	for _, prob := range p.Check() {
+		got = append(got, prob.String())
+	}
+	want := `game.yaml:9: autoload resource "art/hero.png": not found; it moved to "art/characters/hero.png"; run game index to update the reference`
+	if !slices.Equal(got, []string{want}) {
+		t.Fatalf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), want)
 	}
 }
 

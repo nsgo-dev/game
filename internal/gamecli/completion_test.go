@@ -150,7 +150,7 @@ var gameCompletionCases = []completionCase{
 	{"game pixelfx -f", []string{"-flip", "-fps"}},
 	{"game merge -", []string{"-check", "-conflict-out", "-driver", "-out", "-setup"}},
 	{"game help t", []string{"tex"}},
-	{"game new -", []string{"-ci", "-from", "-json", "-list", "-module", "-name", "-template", "-version"}},
+	{"game new -", []string{"-ci", "-from", "-json", "-lfs", "-list", "-module", "-name", "-template", "-version"}},
 	{"game new -ci ", []string{"github", "none"}},
 }
 

@@ -66,6 +66,58 @@ func modelProject(t testing.TB) fstest.MapFS {
 	return fsys
 }
 
+// TestCheckReportsUnfetchedLFSModelPointer checks that a .glb model whose Git LFS content was not fetched is reported as an unfetched pointer, not as a broken glTF file.
+func TestCheckReportsUnfetchedLFSModelPointer(t *testing.T) {
+	fsys := modelProject(t)
+	fsys["scenes/yard.scene.yaml"] = &fstest.MapFile{Data: []byte(strings.ReplaceAll(modelScene, "models/robot.gltf", "models/robot.glb"))}
+	fsys["models/robot.glb"] = &fstest.MapFile{Data: []byte(lfsPointerText(64))}
+	r := mustCheck(t, fsys)
+	if len(r.Problems) != 1 {
+		t.Fatalf("%d problems, want 1:\n%s", len(r.Problems), problems(r))
+	}
+	p := r.Problems[0]
+	if p.File != "models/robot.glb" || p.Line != 0 {
+		t.Fatalf("problem %q, want it at models/robot.glb", p)
+	}
+	for _, want := range []string{"Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+		if !strings.Contains(p.Message, want) {
+			t.Fatalf("problem %q does not contain %q", p.Message, want)
+		}
+	}
+}
+
+// TestCheckReportsUnfetchedLFSModelFiles checks that a .gltf whose external .bin buffer and image are unfetched Git LFS pointers reports each pointer at the line that names it, instead of the glTF loader's buffer length error.
+func TestCheckReportsUnfetchedLFSModelFiles(t *testing.T) {
+	fsys := modelProject(t)
+	model := string(fsys["models/robot.gltf"].Data)
+	start := strings.Index(model, `"data:`)
+	end := strings.Index(model[start+1:], `"`) + start + 2
+	model = model[:start] + `"robot.bin"` + model[end:]
+	model = strings.Replace(model, `"buffers":`, `"images": [{"uri": "robot.png"}], "buffers":`, 1)
+	fsys["models/robot.gltf"] = &fstest.MapFile{Data: []byte(model)}
+	fsys["models/robot.bin"] = &fstest.MapFile{Data: []byte(lfsPointerText(4096))}
+	fsys["models/robot.png"] = &fstest.MapFile{Data: []byte(lfsPointerText(1024))}
+	r := mustCheck(t, fsys)
+	if len(r.Problems) != 2 {
+		t.Fatalf("%d problems, want 2:\n%s", len(r.Problems), problems(r))
+	}
+	for _, tc := range []struct{ field, name string }{
+		{"model buffer", "robot.bin"},
+		{"model image", "robot.png"},
+	} {
+		want := lineOf(t, string(fsys["models/robot.gltf"].Data), `"`+tc.name+`"`)
+		var found bool
+		for _, p := range r.Problems {
+			if p.File == "models/robot.gltf" && p.Line == want && strings.Contains(p.Message, tc.field+` "`+tc.name+`": Git LFS pointer, content not fetched`) && strings.Contains(p.Message, `run "git lfs pull" to fetch the content`) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("no unfetched-pointer problem for %s %q at models/robot.gltf:%d:\n%s", tc.field, tc.name, want, problems(r))
+		}
+	}
+}
+
 func TestModelsInScenes(t *testing.T) {
 	r := mustCheck(t, modelProject(t))
 	if !r.OK() {

@@ -1242,3 +1242,39 @@ func TestOptionalExtensionPayloadsArePreserved(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadFSReportsUnfetchedLFSFiles checks that an external .bin buffer, or an image, that a .gltf names and that is an unfetched Git LFS pointer reports the pointer and its fetch command, not the loader's buffer length or image decode error.
+func TestLoadFSReportsUnfetchedLFSFiles(t *testing.T) {
+	pointer := []byte("version https://git-lfs.github.com/spec/v1\noid sha256:1111111111111111111111111111111111111111111111111111111111111111\nsize 4096\n")
+	fsys := fstest.MapFS{
+		"models/bin.gltf": {Data: []byte(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4096,"uri":"box.bin"}]}`)},
+		"models/box.bin":  {Data: pointer},
+	}
+	if _, err := gltf.LoadFS(fsys, "models/bin.gltf"); err == nil {
+		t.Fatal("LoadFS succeeded with an unfetched Git LFS buffer")
+	} else {
+		for _, want := range []string{"buffers[0]", "box.bin", "Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("LoadFS error %q does not contain %q", err, want)
+			}
+		}
+	}
+
+	images := fstest.MapFS{
+		"models/img.gltf": {Data: []byte(`{"asset":{"version":"2.0"},"images":[{"uri":"tex.png"}]}`)},
+		"models/tex.png":  {Data: pointer},
+	}
+	doc, err := gltf.LoadFS(images, "models/img.gltf")
+	if err != nil {
+		t.Fatalf("LoadFS images-only model: %v", err)
+	}
+	if _, err := doc.DecodeImage(0); err == nil {
+		t.Fatal("DecodeImage succeeded with an unfetched Git LFS image")
+	} else {
+		for _, want := range []string{"images[0]", "tex.png", "Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("DecodeImage error %q does not contain %q", err, want)
+			}
+		}
+	}
+}

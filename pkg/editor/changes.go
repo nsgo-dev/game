@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -152,6 +153,18 @@ type AudioChangeInfo struct {
 	UsedBy     []string      `json:"usedBy,omitempty"`
 }
 
+// LFSLock is one file lock that `git lfs locks` reports.
+type LFSLock struct {
+	// Path is the locked file's path relative to the repository root.
+	Path string `json:"path"`
+	// Owner is the name the LFS server reports for the lock holder.
+	Owner string `json:"owner"`
+	// ID is the server's lock ID.
+	ID string `json:"id,omitempty"`
+	// Ours reports whether the LFS server says the lock belongs to this clone's user, when `git lfs locks --verify` could tell.
+	Ours *bool `json:"ours,omitempty"`
+}
+
 // ChangedFile represents one modified, added, deleted, renamed, or untracked file compared with HEAD.
 type ChangedFile struct {
 	Path        string                    `json:"path"`
@@ -171,6 +184,12 @@ type ChangedFile struct {
 	Fields      []sceneformat.FieldChange `json:"fields,omitempty"`
 	Table       *TableComparison          `json:"table,omitempty"`
 	Audio       *AudioChangeInfo          `json:"audio,omitempty"`
+	// Lock is the Git LFS lock on the file, or nil when it is not locked.
+	Lock *LFSLock `json:"lock,omitempty"`
+	// Lockable reports whether .gitattributes marks the file lockable.
+	Lockable bool `json:"lockable,omitempty"`
+	// LockedByMe reports whether the LFS server says the lock belongs to the current user.
+	LockedByMe bool `json:"lockedByMe,omitempty"`
 }
 
 // ChangesCheckStatus records the latest nsgo check and nsgo test outcomes shown in the Changes panel.
@@ -836,6 +855,7 @@ func (e *Editor) refreshChangesSession(keepCommitted bool) error {
 
 	sess.Files = files
 	e.changes.count = len(files)
+	e.attachLFSLocks(repoRoot, files)
 
 	// Maintain selected file if still present, otherwise pick the first changed file.
 	foundSel := false
@@ -1978,6 +1998,183 @@ func (e *Editor) ToggleChangeIncluded(filePath string) error {
 		}
 	}
 	return fmt.Errorf("editor: changed file %q not found", filePath)
+}
+
+// attachLFSLocks fills each changed file's lockable attribute from .gitattributes and, when any changed file is lockable, its Git LFS lock state from `git lfs locks`. The lock query is a blocking round trip to the remote's LFS server on every refresh, so a refresh whose changes include no lockable file, as in every repository that does not use LFS locking, makes none. A repository without Git LFS, or without an LFS server, simply reports no locks.
+func (e *Editor) attachLFSLocks(repoRoot string, files []ChangedFile) {
+	lockable := e.lockablePaths(repoRoot, files)
+	for i := range files {
+		files[i].Lockable = lockable[files[i].Path]
+	}
+	if len(lockable) == 0 {
+		return
+	}
+	locks := e.lfsLocks(repoRoot)
+	if len(locks) == 0 {
+		return
+	}
+	userName, _ := e.runGit(repoRoot, "config", "user.name")
+	userName = strings.TrimSpace(userName)
+	for i := range files {
+		f := &files[i]
+		lock, ok := locks[f.Path]
+		if !ok {
+			continue
+		}
+		f.Lock = &lock
+		if lock.Ours != nil {
+			f.LockedByMe = *lock.Ours
+		} else {
+			f.LockedByMe = userName != "" && strings.EqualFold(lock.Owner, userName)
+		}
+	}
+}
+
+// lfsLockJSON is one lock as `git lfs locks --json` writes it.
+type lfsLockJSON struct {
+	ID    string `json:"id"`
+	Path  string `json:"path"`
+	Owner struct {
+		Name string `json:"name"`
+	} `json:"owner"`
+}
+
+// parseLFSLocks returns the locks in `git lfs locks --json` output. Output from --verify is an object with ours and theirs arrays, and output without it is one array; --verify output marks which locks belong to this user.
+func parseLFSLocks(out []byte) map[string]LFSLock {
+	var verifiable struct {
+		Ours   []lfsLockJSON `json:"ours"`
+		Theirs []lfsLockJSON `json:"theirs"`
+	}
+	if json.Unmarshal(out, &verifiable) == nil {
+		locks := make(map[string]LFSLock, len(verifiable.Ours)+len(verifiable.Theirs))
+		ours, theirs := true, false
+		for _, l := range verifiable.Ours {
+			addLFSLock(locks, l, &ours)
+		}
+		for _, l := range verifiable.Theirs {
+			addLFSLock(locks, l, &theirs)
+		}
+		return locks
+	}
+	var list []lfsLockJSON
+	if json.Unmarshal(out, &list) != nil {
+		return nil
+	}
+	locks := make(map[string]LFSLock, len(list))
+	for _, l := range list {
+		addLFSLock(locks, l, nil)
+	}
+	return locks
+}
+
+// addLFSLock adds parsed lock l to locks when it names a path; ours is nil when the output does not say whether the lock belongs to this user.
+func addLFSLock(locks map[string]LFSLock, l lfsLockJSON, ours *bool) {
+	if l.Path == "" {
+		return
+	}
+	locks[l.Path] = LFSLock{ID: l.ID, Path: l.Path, Owner: l.Owner.Name, Ours: ours}
+}
+
+// lfsLocks returns the Git LFS locks the server reports, keyed by repository-relative path, or nil when Git LFS is unavailable or the repository has no LFS server.
+// Only a Git LFS too old to know --verify is asked again without it: any other failure, such as an unreachable server or one refusing the credentials, would fail the second query the same way after another full timeout.
+func (e *Editor) lfsLocks(repoRoot string) map[string]LFSLock {
+	out, err := e.runGit(repoRoot, "lfs", "locks", "--json", "--verify")
+	if err != nil && strings.Contains(out, "unknown flag") {
+		out, err = e.runGit(repoRoot, "lfs", "locks", "--json")
+	}
+	if err != nil {
+		return nil
+	}
+	return parseLFSLocks([]byte(out))
+}
+
+// lockablePaths returns the changed files `git check-attr` marks lockable, keyed by repository-relative path.
+func (e *Editor) lockablePaths(repoRoot string, files []ChangedFile) map[string]bool {
+	args := []string{"check-attr", "-z", "lockable", "--"}
+	for _, f := range files {
+		args = append(args, f.Path)
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	out, err := e.runGitRaw(repoRoot, args...)
+	if err != nil {
+		return nil
+	}
+	fields := bytes.Split(out, []byte{0})
+	lockable := make(map[string]bool, len(files))
+	for i := 0; i+2 < len(fields); i += 3 {
+		if value := string(fields[i+2]); value == "set" || value == "true" {
+			lockable[string(fields[i])] = true
+		}
+	}
+	return lockable
+}
+
+// LockChangedFile asks the Git LFS server to lock the changed file at path, so other clones cannot change it until it is unlocked.
+func (e *Editor) LockChangedFile(filePath string) error {
+	return e.setChangedFileLock(filePath, true)
+}
+
+// UnlockChangedFile asks the Git LFS server to release the lock on the changed file at path.
+func (e *Editor) UnlockChangedFile(filePath string) error {
+	return e.setChangedFileLock(filePath, false)
+}
+
+// setChangedFileLock locks or unlocks the changed file at path with the Git LFS server.
+func (e *Editor) setChangedFileLock(filePath string, lock bool) error {
+	if !e.ChangesOpen() {
+		return ErrNoChangesSession
+	}
+	if e.Playing() {
+		return ErrPlaying
+	}
+	sess := e.changes.session
+	var file *ChangedFile
+	for i := range sess.Files {
+		if sess.Files[i].Path == filePath {
+			file = &sess.Files[i]
+			break
+		}
+	}
+	if file == nil {
+		return fmt.Errorf("editor: changed file %q not found", filePath)
+	}
+	if !file.Lockable {
+		err := fmt.Errorf("editor: %s is not lockable; mark it with the lockable attribute in .gitattributes", filePath)
+		sess.LastErr = err.Error()
+		e.changes.rev++
+		e.notify()
+		return err
+	}
+	if lock == (file.Lock != nil) {
+		return nil
+	}
+	if _, err := resolveRepoFilePath(sess.RepoDir, sess.ProjectPrefix, filePath); err != nil {
+		sess.LastErr = err.Error()
+		e.changes.rev++
+		e.notify()
+		return err
+	}
+	verb := "lock"
+	if !lock {
+		verb = "unlock"
+	}
+	out, err := e.runGit(sess.RepoDir, "lfs", verb, "--", filePath)
+	if err != nil {
+		msg := nonEmpty(out, err.Error())
+		sess.LastErr = strings.ToUpper(verb[:1]) + verb[1:] + " failed: " + msg
+		e.changes.rev++
+		e.notify()
+		return fmt.Errorf("editor: git lfs %s %s: %w (%s)", verb, filePath, err, out)
+	}
+	sess.LastErr = ""
+	if lock {
+		sess.LastNotice = "Locked " + filePath
+	} else {
+		sess.LastNotice = "Unlocked " + filePath
+	}
+	return e.refreshChangesSession(false)
 }
 
 // SetChangesSceneView switches the scene diff preview mode between side-by-side, HEAD, and Now.

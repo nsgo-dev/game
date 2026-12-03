@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io/fs"
 	"os"
 	"path"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -213,6 +215,86 @@ func lineOf(t *testing.T, text, marker string) int {
 	}
 	t.Fatalf("marker %q not in text", marker)
 	return 0
+}
+
+// lfsPointerText is a strict Git LFS pointer for a file of size bytes.
+func lfsPointerText(size int) string {
+	return fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", strings.Repeat("1", 64), size)
+}
+
+func TestCheckReportsUnfetchedLFSPointer(t *testing.T) {
+	fsys := project(t)
+	fsys["art/stone.png"] = &fstest.MapFile{Data: []byte(lfsPointerText(64))}
+	r := mustCheck(t, fsys)
+	if len(r.Problems) != 1 {
+		t.Fatalf("%d problems, want 1:\n%s", len(r.Problems), problems(r))
+	}
+	p := r.Problems[0]
+	if p.File != "materials/stone.material.yaml" {
+		t.Fatalf("problem file = %q, want materials/stone.material.yaml", p.File)
+	}
+	for _, want := range []string{"Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+		if !strings.Contains(p.Message, want) {
+			t.Fatalf("problem %q does not contain %q", p.Message, want)
+		}
+	}
+}
+
+// countingFS records how many bytes each file's readers returned, so a test can prove a check streams a file's header instead of reading the whole file.
+type countingFS struct {
+	fstest.MapFS
+	read map[string]int64
+}
+
+func (c *countingFS) Open(name string) (fs.File, error) {
+	f, err := c.MapFS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &countingFile{File: f, name: name, read: c.read}, nil
+}
+
+type countingFile struct {
+	fs.File
+	name string
+	read map[string]int64
+}
+
+func (f *countingFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	f.read[f.name] += int64(n)
+	return n, err
+}
+
+// TestCheckStreamsImageHeaders checks that an image check reads only the file's header, so game check's I/O does not scale with the total image bytes.
+func TestCheckStreamsImageHeaders(t *testing.T) {
+	fsys := &countingFS{MapFS: project(t), read: map[string]int64{}}
+	// A noisy 512x512 PNG compresses poorly, so its file is far larger than the prefix and header the check reads.
+	noise := image.NewNRGBA(image.Rect(0, 0, 512, 512))
+	seed := uint32(1)
+	for i := 0; i < len(noise.Pix); i += 4 {
+		seed = seed*1664525 + 1013904223
+		v := uint8(seed >> 24)
+		noise.Pix[i], noise.Pix[i+1], noise.Pix[i+2], noise.Pix[i+3] = v, v/2, v/3, 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, noise); err != nil {
+		t.Fatal(err)
+	}
+	fsys.MapFS["art/stone.png"] = &fstest.MapFile{Data: buf.Bytes()}
+	if len(buf.Bytes()) <= lfs.PointerPrefixSize*8 {
+		t.Fatalf("test image is only %d bytes; it must dwarf the prefix the check reads", len(buf.Bytes()))
+	}
+	r, err := assetcheck.Check(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() {
+		t.Fatalf("problems with a large image:\n%s", problems(r))
+	}
+	if got := fsys.read["art/stone.png"]; got >= int64(len(buf.Bytes())/4) {
+		t.Fatalf("check read %d of art/stone.png's %d bytes; it should stream the header, not load the file", got, len(buf.Bytes()))
+	}
 }
 
 func TestBrokenReferencesNameFileAndLine(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/l10n"
+	"github.com/nsgo-dev/game/pkg/lfs"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/text"
 	"github.com/nsgo-dev/game/pkg/tooling/assetbuild"
@@ -186,6 +187,12 @@ func (c *checker) fontDrawableRunes(projRoot string, projFS fs.FS, ft project.Fo
 	fontData, err := fs.ReadFile(projFS, path.Clean(ft.In))
 	if err != nil {
 		// Missing ft.In is already reported by checkRefs.
+		return nil, false
+	}
+	// A Git LFS pointer is not a broken font: its content was not fetched, and the fix names the command that fetches it.
+	if err := lfs.ContentError(fontData); err != nil {
+		inPath := path.Join(projRoot, path.Clean(ft.In))
+		c.problem(inPath, 0, "%v", err)
 		return nil, false
 	}
 	otf, err := opentype.Parse(fontData)

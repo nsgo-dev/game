@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/nsgo-dev/game/pkg/lfs"
 )
 
 // syntax is how a reference's value is written in its file, which decides how a new value is written in its place.
@@ -248,12 +250,11 @@ func isBinaryExt(name string) bool {
 	}
 }
 
-// hashContent returns the lower-case hexadecimal SHA-256 of data for the file at
-// name. For text files (not a binary extension, containing no NUL byte, and
-// valid UTF-8), CRLF line endings are normalized to LF before hashing so
-// game.index.yaml agrees across operating systems regardless of Git's
-// core.autocrlf setting.
+// hashContent returns the lower-case hexadecimal SHA-256 of data for the file at name. A Git LFS pointer hashes as the SHA-256 its oid names, the content's digest, so the index is the same whether or not the content was fetched. For text files (not a binary extension, containing no NUL byte, and valid UTF-8), CRLF line endings are normalized to LF before hashing so game.index.yaml agrees across operating systems regardless of Git's core.autocrlf setting.
 func hashContent(name string, data []byte) string {
+	if p, ok := lfs.ParsePointer(data); ok {
+		return p.OID
+	}
 	if !isBinaryExt(name) && bytes.Contains(data, []byte("\r\n")) && bytes.IndexByte(data, 0) < 0 && utf8.Valid(data) {
 		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	}

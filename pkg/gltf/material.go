@@ -11,6 +11,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/math3d"
 )
 
@@ -387,7 +388,14 @@ func (d *Document) ImageBytes(index int) ([]byte, error) {
 		if d.resolver == nil {
 			return nil, fmt.Errorf("gltf: image %d external URI %q requires a BufferResolver", index, img.URI)
 		}
-		return d.resolver(img.URI)
+		raw, err := d.resolver(img.URI)
+		if err != nil {
+			return nil, err
+		}
+		if lfsErr := pointerError(raw, loaderr.Path("images", index), img.URI); lfsErr != nil {
+			return nil, lfsErr
+		}
+		return raw, nil
 	}
 	return nil, errors.New("gltf: image has neither bufferView nor URI")
 }

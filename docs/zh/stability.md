@@ -133,6 +133,7 @@
 | `game/pkg/jsonschema/sourcedocs` | 实验性 | [YAML 文件的 Schema](schemas.md) |
 | `game/pkg/ktx2` | 实验性 | [render3d](render3d.md) |
 | `game/pkg/l10n` | 实验性 | [l10n](l10n.md) |
+| `game/pkg/lfs` | 实验性 | [assets](assets.md) |
 | `game/pkg/lights2d` | 实验性 | [lights2d](lights2d.md) |
 | `game/pkg/loaderr` | 稳定 | [Errors](errors.md) |
 | `game/pkg/loot` | 实验性 | [loot](loot.md) |

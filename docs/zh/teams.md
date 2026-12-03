@@ -48,6 +48,8 @@ git lfs lock assets/hero.blend
 git lfs unlock assets/hero.blend
 ```
 
+模板的 `.gitattributes` 已经带有一段注释掉的同样的 LFS 规则，并在无法合并的源美术上标有 `lockable`；`go tool game merge -setup` 会为旧项目补上这段规则。`game new -lfs` 会在创建项目时启用这些规则，并让其 CI 工作流以 `lfs: true` 检出；否则在运行 `git lfs install` 后按需取消注释，并给工作流的 `actions/checkout` 步骤加上 `lfs: true`，使 CI 读到的是媒体而不是指针。引擎能识别指针：`game index` 记录指针里的内容哈希，因此未获取内容的检出仍会得到逐字节一致的索引，也仍能找到被移动的图片；`game assets` 与 `game check` 会报告 `Git LFS pointer, content not fetched` 并给出 `git lfs pull` 修复方法，而不是解码错误。编辑器的更改面板会列出 `git lfs locks`，标记被其他美术锁定的文件，并为 `lockable` 文件提供锁定与解锁，因此编辑前先锁定，合并后再解锁。
+
 图集、KTX2 纹理和发布包应能从文本项目设置和源美术可重复生成。除非项目把它们作为源文件发布，或平台要求提交产物，否则只在构建工件中保存它们。
 
 ## 避免同时修改同一内容

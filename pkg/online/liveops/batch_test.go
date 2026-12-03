@@ -451,7 +451,7 @@ func TestBatchProviderAgeCapDropsExpiredEvents(t *testing.T) {
 	}
 }
 
-func TestBatchProviderTrackNeverBlocksOnIOAndLowAllocs(t *testing.T) {
+func TestBatchProviderTrackNeverBlocksOnIO(t *testing.T) {
 	dir := t.TempDir()
 	unblock := make(chan struct{})
 	inUpload := make(chan struct{}, 1)
@@ -496,8 +496,11 @@ func TestBatchProviderTrackNeverBlocksOnIOAndLowAllocs(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 50*time.Millisecond {
 		t.Fatalf("64 Track calls took %v while upload stalled; expected non-blocking", elapsed)
 	}
+}
 
-	// Verify Send has no allocation-heavy path per event. testing.AllocsPerRun counts the whole process's allocations, so a running worker that encodes and persists the events as they arrive would count against Send, depending on when the scheduler runs it. This provider has no worker: its inbox holds every event sent here, and Send's own allocations are all that is counted.
+// TestBatchProviderSendLowAllocs checks that Send has no allocation-heavy path per event. testing.AllocsPerRun counts the whole process's allocations, so it runs in a test of its own: measured beside a live provider, that provider's worker encoding and persisting its queued events counted against Send whenever the scheduler ran it during the measurement (12 allocations per event on a CI runner).
+func TestBatchProviderSendLowAllocs(t *testing.T) {
+	// A running worker that encodes and persists the events as they arrive would count against Send in the same way. This provider has no worker: its inbox holds every event sent here, and Send's own allocations are all that is counted.
 	b2 := &BatchProvider{
 		async:          true,
 		sessionTimeout: DefaultSessionTimeout,

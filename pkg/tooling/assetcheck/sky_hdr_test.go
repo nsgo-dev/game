@@ -55,6 +55,25 @@ func TestCheckSceneSkyHDR(t *testing.T) {
 		}
 	})
 
+	t.Run("pointer", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"scenes/sky.scene.yaml": {Data: []byte(scene)},
+			"env/sky.hdr":           {Data: []byte(lfsPointerText(64))},
+		}
+		rep, err := assetcheck.Check(fsys)
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if len(rep.Problems) != 1 || rep.Problems[0].File != "env/sky.hdr" {
+			t.Fatalf("problems = %v, want 1 problem at env/sky.hdr", rep.Problems)
+		}
+		for _, want := range []string{"Git LFS pointer, content not fetched", `run "git lfs pull" to fetch the content`} {
+			if !strings.Contains(rep.Problems[0].Message, want) {
+				t.Fatalf("problem %q does not contain %q", rep.Problems[0].Message, want)
+			}
+		}
+	})
+
 	t.Run("corrupt", func(t *testing.T) {
 		fsys := fstest.MapFS{
 			"scenes/sky.scene.yaml": {Data: []byte(scene)},
