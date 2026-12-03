@@ -62,7 +62,7 @@ Attach from VS Code with the `Attach to game` configuration in `.vscode/launch.j
 - Tune the fight in `data/actors.yaml`: slower enemy swings (`attackSpeed`), more health or a longer `reach` change the difficulty without touching code.
 - Add an animation by adding a clip to `data/actors.yaml` and a state to `newAnimator` in `rig.go`.
 - Add a component type in `levelComponents` (`level.go`), such as a moving platform, and read it in `buildLevel`.
-- Replace the boxes with glTF models: load them with package `gltf`, upload their meshes with `render3d.UploadMesh` and draw them in `renderer.draw`.
+- Replace the boxes with glTF models: install the `cc0-adventurers` library pack (`go run github.com/nsgo-dev/game/cmd/game library install cc0-adventurers`) for two CC0 rigged characters (`knight.gltf`, `mage.gltf`) sharing twelve clips (`Attack`, `AttackHeavy`, `Block`, `Death`, `Defeat`, `Dodge`, `Hit`, `Idle`, `Jump`, `Run`, `Victory`, `Walk`) and an `adventurer.animgraph.yaml` locomotion graph; verify with `game check` and `game credits`, add `packs` to the `//go:embed` directive in `project.go`, load with `gltf.LoadFS` and `anim3d.LoadGraph`, and draw skinned meshes with `render3d.UploadMesh` in `renderer.draw`.
 
 After editing `game.yaml`, write the name and id it shares with `nsgo.yaml` and check the project:
 

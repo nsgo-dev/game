@@ -135,6 +135,7 @@ Every template ships a `template.yaml` beside `game.yaml`, which describes it to
 | `players` | `min` and `max` (at least 1, `max` not below `min`), and `local` and `online` |
 | `inputs` | any of `keyboard`, `gamepad`, `touch` and `mouse` |
 | `platforms`, `tags` | free-form lists, such as `[desktop, web, mobile]` |
+| `compatiblePacks` | optional: library pack names compatible with projects created from the template, such as `[cc0-adventurers]` |
 | `controls` | a description of the controls, keyed by locale code |
 | `cover`, `playtest` | optional: the gallery cover image and the playtest bot profile |
 

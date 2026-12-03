@@ -71,6 +71,9 @@
     },
     "tags": [
       "action"
+    ],
+    "compatiblePacks": [
+      "cc0-adventurers"
     ]
   },
   {

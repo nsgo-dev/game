@@ -105,6 +105,13 @@
         "type": "string"
       }
     },
+    "compatiblePacks": {
+      "description": "CompatiblePacks lists library pack names compatible with projects created from this template, such as cc0-adventurers.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "cover": {
       "description": "Cover is the path of the gallery cover image, relative to the template's directory.",
       "type": "string"

@@ -39,13 +39,13 @@ go tool game library remove dungeon-tiles
 
 ```text
 PACK             KIND   VERSION  INSTALLED  DESCRIPTION
-cc0-adventurers  asset  1.0.0    -          Two placeholder one-joint rigged glTF characters sharing a twelve-clip animation inventory.
+cc0-adventurers  asset  1.1.0    -          Two CC0 rigged low-poly glTF characters sharing a 12-clip animation inventory and locomotion graph.
 dungeon-tiles    asset  1.0.0    -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
 ```
 
-`install` 获取每个指定的包，按索引校验后安装到项目中；`-dir` 把包的文件放到项目里另一个目录，而不是包清单指定的目录；之后再次安装该包以更新它时，除非 `-dir` 指定了别的目录，否则仍保留在这个目录中。`remove` 把已安装的包移除。除非 `-index` 指定了其他库，否则使用本仓库 [`library`](https://github.com/nsgo-dev/game/tree/main/library) 目录中的共享库：`-index` 可以是索引文件的 https URL、索引文件，或包含 `index.yaml` 的目录。
+`install` 获取每个指定的包，按索引校验后安装到项目中；`-dir` 把包的文件放到项目里另一个目录，而不是包清单指定的目录；之后再次安装该包以更新它时，除非 `-dir` 指定了别的目录，否则仍保留在这个目录中。动画图以项目根目录起的路径指定模型，所以当包里的 `*.animgraph.yaml` 指向包自带的模型、而 `-dir` 把包放到别处时，安装会把这个 `model:` 路径改写到新目录。`remove` 把已安装的包移除。除非 `-index` 指定了其他库，否则使用本仓库 [`library`](https://github.com/nsgo-dev/game/tree/main/library) 目录中的共享库：`-index` 可以是索引文件的 https URL、索引文件，或包含 `index.yaml` 的目录。
 
-共享库中有两个包。`dungeon-tiles` 是一套 2D 图块。`cc0-adventurers` 为 3D 模板提供两个占位角色 `mage.gltf` 和 `knight.gltf`：各是一个蒙皮到单个关节的三角形，带有 `Attack`、`AttackHeavy`、`Block`、`Death`、`Defeat`、`Dodge`、`Hit`、`Idle`、`Jump`、`Run`、`Victory` 和 `Walk` 十二个片段，游戏可以先按这些名称接好动画，之后再由 KayKit Adventurers 模型（CC0）替换占位模型。包内的 [`README.md`](https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers/README.md) 列出每个模型的网格、皮肤、骨骼数和片段时长；它由 `go run ./tools/clipinventory` 从模型生成，过期时 tools 模块的测试会失败。
+共享库中有两个包。`dungeon-tiles` 是一套 2D 图块。`cc0-adventurers` 为 3D 模板提供两个 CC0-1.0 蒙皮低模角色 `knight.gltf` 和 `mage.gltf`，共用一副 12 块骨骼的人形骨架（`Hips`、`Spine`、`Chest`、`Head`、`LeftUpperArm`、`LeftLowerArm`、`RightUpperArm`、`RightLowerArm`、`LeftUpperLeg`、`LeftLowerLeg`、`RightUpperLeg`、`RightLowerLeg`）以及 `Attack`、`AttackHeavy`、`Block`、`Death`、`Defeat`、`Dodge`、`Hit`、`Idle`、`Jump`、`Run`、`Victory` 和 `Walk` 十二个片段。每个模型都配有 `*.gltf.import.yaml` 附属文件记录 CC0-1.0 署名和逐片段导入设置，`adventurer.animgraph.yaml` 把这十二个片段接成带 `Spine` 遮罩单次攻击层的移动状态机。包内的 [`README.md`](https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers/README.md) 列出每个模型的网格、皮肤、骨骼数、三角形数和片段时长；它由 `go run ./tools/clipinventory` 从模型生成，过期时 CI（`-check`）和 tools 模块的测试会失败。
 
 ## 安装做了什么
 

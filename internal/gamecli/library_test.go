@@ -3,12 +3,14 @@ package gamecli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
+	"github.com/nsgo-dev/game/pkg/tooling/templatemeta"
 )
 
 // repoLibrary is the shared library in this repository's library directory.
@@ -140,5 +142,58 @@ func TestEditorShowsTheLibrary(t *testing.T) {
 	a, _, stderr = newTestApp(t)
 	if code := run([]string{"editor", "-library", filepath.Join(t.TempDir(), "none")}, a); code != 1 {
 		t.Fatalf("a missing library: exit %d (stderr: %s)", code, stderr)
+	}
+}
+
+func TestLibraryInstallCharacterPackIntoAction3D(t *testing.T) {
+	stubGo(t, nil)
+	savedStd := isStdPackage
+	isStdPackage = func(string) (bool, error) { return false, nil }
+	t.Cleanup(func() { isStdPackage = savedStd })
+
+	dir := filepath.Join(t.TempDir(), "myaction")
+	a, _, stderr := newTestApp(t)
+	if code := run([]string{"new", "-template", "action3d", "-module", "example.com/myaction", "-ci", "none", dir}, a); code != 0 {
+		t.Fatalf("game new action3d exit %d (stderr: %s)", code, stderr)
+	}
+
+	rawMeta, err := os.ReadFile(filepath.Join(dir, templatemeta.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := templatemeta.Parse(rawMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(meta.CompatiblePacks, "cc0-adventurers") {
+		t.Fatalf("action3d template.yaml compatiblePacks = %v, want cc0-adventurers", meta.CompatiblePacks)
+	}
+
+	a, stdout, stderr := newTestApp(t)
+	if code := run([]string{"library", "-index", repoLibrary, "-project", dir, "install", "cc0-adventurers"}, a); code != 0 {
+		t.Fatalf("game library install cc0-adventurers exit %d (stderr: %s)", code, stderr)
+	}
+	if !strings.Contains(stdout.String(), "installed cc0-adventurers") {
+		t.Fatalf("install stdout = %q", stdout.String())
+	}
+
+	a, _, stderr = newTestApp(t)
+	if code := run([]string{"check", dir}, a); code != 0 {
+		t.Fatalf("game check after install exit %d (stderr: %s)", code, stderr)
+	}
+
+	a, stdout, stderr = newTestApp(t)
+	if code := run([]string{"credits", "-in", filepath.Join(dir, project.FileName)}, a); code != 0 {
+		t.Fatalf("game credits after install exit %d (stderr: %s)", code, stderr)
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"| `packs/cc0-adventurers/knight.gltf` | nsgo-dev/game contributors | CC0-1.0 |",
+		"| `packs/cc0-adventurers/mage.gltf` | nsgo-dev/game contributors | CC0-1.0 |",
+		"[CC0-1.0](https://spdx.org/licenses/CC0-1.0.html) | 2 |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("game credits output missing %q:\n%s", want, out)
+		}
 	}
 }

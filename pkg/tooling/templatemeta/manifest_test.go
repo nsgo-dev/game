@@ -57,6 +57,8 @@ func TestManifestRefusesInvalidFieldsWithTheirLine(t *testing.T) {
 		{"genre outside the enum", "genre: puzzle\n", "genre: sandbox\n", "genre", 9},
 		{"missing en title", "  en: Puzzle\n", "", "title.en", 4},
 		{"unknown input", "inputs: [keyboard, touch]\n", "inputs: [keyboard, wheel]\n", "inputs[1]", 16},
+		{"invalid compatible pack", "tags: [puzzle, grid]\n", "tags: [puzzle, grid]\ncompatiblePacks: [BadName]\n", "compatiblePacks[0]", 21},
+		{"duplicate compatible pack", "tags: [puzzle, grid]\n", "tags: [puzzle, grid]\ncompatiblePacks: [cc0-adventurers, cc0-adventurers]\n", "compatiblePacks[1]", 21},
 		{"max below min", "  max: 1\n", "  max: 0\n", "players.max", 14},
 		{"wrong version", "version: 1\n", "version: 2\n", "version", 2},
 	}

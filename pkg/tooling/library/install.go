@@ -96,15 +96,16 @@ func PlanInstall(fsys fs.FS, f *project.File, p *Pack, dir string) (*Change, err
 		if owner, ok := others[strings.ToLower(dest)]; ok {
 			return nil, fmt.Errorf("library: pack %s would write %s, which pack %s wrote", m.Name, dest, owner)
 		}
+		content := relocate(p, name, homeDir(m), dir)
 		existing, err := fs.ReadFile(fsys, dest)
 		switch {
-		case err == nil && bytes.Equal(existing, p.Files[name]):
+		case err == nil && bytes.Equal(existing, content):
 		case err == nil && oldPaths[dest]:
-			c.Write[dest] = p.Files[name]
+			c.Write[dest] = content
 		case err == nil:
 			return nil, fmt.Errorf("library: pack %s would overwrite %s, which the project already has; move it away to install the pack", m.Name, dest)
 		case errors.Is(err, fs.ErrNotExist):
-			c.Write[dest] = p.Files[name]
+			c.Write[dest] = content
 		default:
 			blocked, berr := blockedByOld(fsys, dest, oldPaths)
 			if berr != nil {
@@ -114,7 +115,7 @@ func PlanInstall(fsys fs.FS, f *project.File, p *Pack, dir string) (*Change, err
 				return nil, fmt.Errorf("library: pack %s: %w", m.Name, err)
 			}
 			// The old version's file is where the new one has a directory, or the other way round; ApplyFiles removes the old before it writes the new.
-			c.Write[dest] = p.Files[name]
+			c.Write[dest] = content
 		}
 	}
 	for _, p := range old.Paths() {
@@ -185,6 +186,38 @@ func PlanRemove(fsys fs.FS, f *project.File, name string) (*Change, error) {
 		return nil, fmt.Errorf("library: pack %s: %w", name, err)
 	}
 	return c, c.finish(before)
+}
+
+// homeDir is the project directory a pack's own files name each other by: the manifest's into, or DefaultDir(Name).
+func homeDir(m *Manifest) string {
+	if m.Into != "" {
+		return m.Into
+	}
+	return DefaultDir(m.Name)
+}
+
+// relocate returns the content the pack file name gets when it is installed into dir. An animation graph names its model by a path from the project root, so when a graph's top-level model: names one of the pack's own files in home, the directory the pack is written for, and dir is another directory, the path is moved to dir; every other file, and a graph installed into home, is written as the pack has it.
+func relocate(p *Pack, name, home, dir string) []byte {
+	data := p.Files[name]
+	if dir == home || !(strings.HasSuffix(name, ".animgraph.yaml") || strings.HasSuffix(name, ".animgraph.yml")) {
+		return data
+	}
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	for i, line := range lines {
+		rest, ok := bytes.CutPrefix(line, []byte("model:"))
+		if !ok {
+			continue
+		}
+		body := bytes.TrimRight(rest, "\r\n")
+		rel, ok := strings.CutPrefix(strings.TrimSpace(string(body)), home+"/")
+		if _, own := p.Files[rel]; !ok || !own {
+			return data
+		}
+		out := slices.Clone(lines)
+		out[i] = slices.Concat([]byte("model: "+path.Join(dir, rel)), rest[len(body):])
+		return bytes.Join(out, nil)
+	}
+	return data
 }
 
 // blockedByOld reports whether dest, which cannot be read as a file, is blocked only by files of the old version of the pack, recorded in oldPaths, that the update removes: one of its ancestors is such a file, or it is a directory holding only such files.

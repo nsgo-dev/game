@@ -135,6 +135,7 @@ internal/gamecli/
 | `players` | `min` 和 `max`（至少为 1，`max` 不小于 `min`），以及 `local` 和 `online` |
 | `inputs` | `keyboard`、`gamepad`、`touch` 和 `mouse` 中的任意几项 |
 | `platforms`、`tags` | 自由填写的列表，例如 `[desktop, web, mobile]` |
+| `compatiblePacks` | 可选：与该模板创建的项目兼容的库包名称列表，例如 `[cc0-adventurers]` |
 | `controls` | 操作说明，以语言代码为键 |
 | `cover`、`playtest` | 可选：图库封面图和试玩机器人配置 |
 

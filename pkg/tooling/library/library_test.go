@@ -6,17 +6,25 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/nsgo-dev/game/pkg/anim3d"
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/importsettings"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/assetcheck"
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
@@ -159,6 +167,7 @@ func TestInstallCharacterPack(t *testing.T) {
 	wantResources := []project.Entry{
 		{Name: "cc0-adventurers-mage", Path: "packs/cc0-adventurers/mage.gltf"},
 		{Name: "cc0-adventurers-knight", Path: "packs/cc0-adventurers/knight.gltf"},
+		{Name: "cc0-adventurers-animgraph", Path: "packs/cc0-adventurers/adventurer.animgraph.yaml"},
 	}
 	if f.Autoload == nil || !reflect.DeepEqual(f.Autoload.Resources, wantResources) {
 		t.Fatalf("autoload = %+v, want %+v", f.Autoload, wantResources)
@@ -170,8 +179,8 @@ func TestInstallCharacterPack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.OK() {
-		t.Fatalf("assetcheck found %v", report.Problems)
+	if !report.OK() || report.AnimGraphs != 1 {
+		t.Fatalf("assetcheck found %d animgraphs and %v", report.AnimGraphs, report.Problems)
 	}
 
 	assets := &project.Assets{Models: []project.ModelTarget{
@@ -189,6 +198,206 @@ func TestInstallCharacterPack(t *testing.T) {
 	want := []string{"packs/cc0-adventurers/knight.gltf CC0-1.0", "packs/cc0-adventurers/mage.gltf CC0-1.0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("credits = %q, want %q", got, want)
+	}
+}
+
+// TestInstallCharacterPackIntoAnotherDir installs cc0-adventurers with a directory other than its default: the animation graph's model, a path from the project root, follows the pack so the project still checks clean, and the pack's other files are written unchanged.
+func TestInstallCharacterPackIntoAnotherDir(t *testing.T) {
+	ctx := context.Background()
+	lib, err := library.Open(ctx, repoLibrary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := lib.Fetch(ctx, "cc0-adventurers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := newProject(t, minimalProject)
+	if _, err := library.Install(dir, pack, "assets/heroes"); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := os.ReadFile(filepath.Join(dir, "assets", "heroes", "adventurer.animgraph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(graph, []byte("\nmodel: assets/heroes/knight.gltf\n")) {
+		t.Fatalf("installed graph does not name its model under assets/heroes:\n%s", graph)
+	}
+	if want := bytes.Replace(pack.Files["adventurer.animgraph.yaml"], []byte("model: packs/cc0-adventurers/knight.gltf"), []byte("model: assets/heroes/knight.gltf"), 1); !bytes.Equal(graph, want) {
+		t.Fatalf("installed graph differs from the pack's beyond its model path:\n%s", graph)
+	}
+	readme, err := os.ReadFile(filepath.Join(dir, "assets", "heroes", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readme, pack.Files["README.md"]) {
+		t.Fatal("README.md was not written as the pack has it")
+	}
+	report, err := assetcheck.Check(os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.OK() || report.AnimGraphs != 1 {
+		t.Fatalf("assetcheck found %d animgraphs and %v", report.AnimGraphs, report.Problems)
+	}
+	// Installing again changes nothing: the relocated graph is what the pack would write there.
+	ch, err := library.PlanInstall(os.DirFS(dir), readProjectFile(t, dir), pack, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ch.NoOp() {
+		t.Fatalf("reinstall into assets/heroes writes %v and removes %v", slices.Sorted(maps.Keys(ch.Write)), ch.Remove)
+	}
+}
+
+// TestCharacterPackModelsREADMEAndAnimGraph loads each model of cc0-adventurers, checks its meshes, skins, bones, triangles, import sidecar and every clip duration against the generated README, and drives every state and one-shot layer of adventurer.animgraph.yaml on both characters.
+func TestCharacterPackModelsREADMEAndAnimGraph(t *testing.T) {
+	packDir := filepath.Join(repoLibrary, "packs", "cc0-adventurers")
+	readmeBytes, err := os.ReadFile(filepath.Join(packDir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type readmeModel struct {
+		metrics map[string]int
+		clips   map[string]float64
+	}
+	parsed := map[string]*readmeModel{}
+	var cur *readmeModel
+	metricRe := regexp.MustCompile(`^\| (Meshes|Skins|Bones|Triangles) \| ([0-9]+) \|$`)
+	clipRe := regexp.MustCompile("^\\| `([^`]+)` \\| ([0-9]+\\.[0-9]+) \\|$")
+	for line := range strings.SplitSeq(string(readmeBytes), "\n") {
+		if name, ok := strings.CutPrefix(line, "## "); ok && name != "Inspecting and installing" {
+			cur = &readmeModel{metrics: map[string]int{}, clips: map[string]float64{}}
+			parsed[name] = cur
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		if m := metricRe.FindStringSubmatch(line); m != nil {
+			n, _ := strconv.Atoi(m[2])
+			cur.metrics[m[1]] = n
+		} else if m := clipRe.FindStringSubmatch(line); m != nil {
+			d, _ := strconv.ParseFloat(m[2], 64)
+			cur.clips[m[1]] = d
+		}
+	}
+
+	graphBytes, err := os.ReadFile(filepath.Join(packDir, "adventurer.animgraph.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := os.DirFS(packDir)
+	for _, name := range []string{"knight", "mage"} {
+		inv := parsed[name]
+		if inv == nil {
+			t.Fatalf("README.md has no section for %s", name)
+		}
+		doc, err := gltf.LoadFS(fsys, name+".gltf")
+		if err != nil {
+			t.Fatalf("LoadFS(%s.gltf): %v", name, err)
+		}
+		var bones, tris int
+		for _, s := range doc.Skins {
+			bones += len(s.Joints)
+		}
+		for _, mesh := range doc.Meshes {
+			for _, prim := range mesh.Primitives {
+				n := len(prim.Indices)
+				if n == 0 {
+					n = len(prim.Positions)
+				}
+				if prim.Mode == gltf.ModeTriangles {
+					tris += n / 3
+				}
+			}
+		}
+		if len(doc.Meshes) != inv.metrics["Meshes"] || len(doc.Skins) != inv.metrics["Skins"] || bones != inv.metrics["Bones"] || tris != inv.metrics["Triangles"] {
+			t.Fatalf("%s metrics = (meshes=%d skins=%d bones=%d tris=%d), README = %+v", name, len(doc.Meshes), len(doc.Skins), bones, tris, inv.metrics)
+		}
+		if len(doc.Animations) != len(inv.clips) || len(doc.Animations) != 12 {
+			t.Fatalf("%s has %d animations, README lists %d", name, len(doc.Animations), len(inv.clips))
+		}
+		gotClips := map[string]float64{}
+		for _, a := range doc.Animations {
+			gotClips[a.Name] = float64(a.Duration)
+		}
+		for clipName, wantDur := range inv.clips {
+			gotDur, ok := gotClips[clipName]
+			if !ok {
+				t.Fatalf("%s missing clip %q listed in README.md", name, clipName)
+			}
+			if math.Abs(gotDur-wantDur) > 1e-3 {
+				t.Fatalf("%s clip %q duration = %.4f, README = %.3f", name, clipName, gotDur, wantDur)
+			}
+		}
+
+		// Verify the import sidecar carries CC0-1.0 credits and per-clip settings for all 12 clips.
+		sidecarRaw, err := os.ReadFile(filepath.Join(packDir, name+".gltf.import.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sf, err := importsettings.Parse(sidecarRaw)
+		if err != nil {
+			t.Fatalf("%s sidecar Parse: %v", name, err)
+		}
+		enc, err := importsettings.Encode(sf)
+		if err != nil || !bytes.Equal(enc, sidecarRaw) {
+			t.Fatalf("%s sidecar is not canonical (%v):\n%s", name, err, enc)
+		}
+		if sf.Credit == nil || sf.Credit.License != "CC0-1.0" {
+			t.Fatalf("%s credit = %+v, want CC0-1.0", name, sf.Credit)
+		}
+		if sf.Model == nil || len(sf.Model.Clips) != 12 {
+			t.Fatalf("%s model.clips = %d, want 12", name, len(sf.Model.Clips))
+		}
+
+		// Parse and play every state and one-shot layer of adventurer.animgraph.yaml on this character.
+		g, err := anim3d.ParseGraph(graphBytes, doc)
+		if err != nil {
+			t.Fatalf("%s ParseGraph: %v", name, err)
+		}
+		step := func(d time.Duration) anim3d.Pose {
+			pose := g.Update(d)
+			if len(pose.Joints) != len(doc.Nodes) {
+				t.Fatalf("%s pose has %d joints, want %d", name, len(pose.Joints), len(doc.Nodes))
+			}
+			return pose
+		}
+		if st := g.LayerState("base"); st != "locomotion" {
+			t.Fatalf("%s initial state = %q, want locomotion", name, st)
+		}
+		for _, spd := range []float32{0, 2, 5} {
+			g.SetFloat("speed", spd)
+			step(50 * time.Millisecond)
+		}
+		for _, tc := range []struct {
+			param string
+			state string
+		}{
+			{"airborne", "jump"},
+			{"blocking", "block"},
+			{"dodging", "dodge"},
+			{"hit", "hit"},
+			{"dead", "death"},
+			{"defeated", "defeat"},
+			{"victorious", "victory"},
+		} {
+			g.SetBool(tc.param, true)
+			step(150 * time.Millisecond)
+			if got := g.LayerState("base"); got != tc.state {
+				t.Fatalf("%s state with %s=true = %q, want %q", name, tc.param, got, tc.state)
+			}
+			g.SetBool(tc.param, false)
+			step(200 * time.Millisecond)
+			if got := g.LayerState("base"); got != "locomotion" {
+				t.Fatalf("%s state after %s=false = %q, want locomotion", name, tc.param, got)
+			}
+		}
+		g.Trigger("attack")
+		step(100 * time.Millisecond)
+		g.Trigger("heavyAttack")
+		step(150 * time.Millisecond)
 	}
 }
 

@@ -1,8 +1,35 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
 version: 1
 model:
   animations: true
+  fps: 30
+  clips:
+    - from: Attack
+      loop: false
+    - from: AttackHeavy
+      loop: false
+    - from: Block
+      loop: true
+    - from: Death
+      loop: false
+    - from: Defeat
+      loop: false
+    - from: Dodge
+      loop: false
+    - from: Hit
+      loop: false
+    - from: Idle
+      loop: true
+    - from: Jump
+      loop: false
+    - from: Run
+      loop: true
+    - from: Victory
+      loop: false
+    - from: Walk
+      loop: true
 credit:
   author: nsgo-dev/game contributors
   license: CC0-1.0
   source: https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers
-  notice: Placeholder one-joint fixture that holds the pack's clip names until KayKit Adventurers models replace it.
+  notice: Original low-poly rigged character created for nsgo-dev/game; shares the 12-clip adventurer contract so KayKit Adventurers or other CC0 models can swap in under the same names.

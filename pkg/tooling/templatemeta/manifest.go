@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -79,6 +80,8 @@ type Manifest struct {
 	Controls map[string]string `yaml:"controls,omitempty" json:"controls,omitempty"`
 	// Tags are free-form search terms.
 	Tags []string `yaml:"tags,omitempty,flow" json:"tags,omitempty"`
+	// CompatiblePacks lists library pack names compatible with projects created from this template, such as cc0-adventurers.
+	CompatiblePacks []string `yaml:"compatiblePacks,omitempty,flow" json:"compatiblePacks,omitempty"`
 	// Cover is the path of the gallery cover image, relative to the template's directory.
 	Cover string `yaml:"cover,omitempty" json:"cover,omitempty"`
 	// Playtest names the playtest bot profile that plays the template.
@@ -147,6 +150,16 @@ func Validate(m Manifest) error {
 		if !slices.Contains(Inputs, in) {
 			return loaderr.Errorf(loaderr.Path("inputs", i), "use keyboard, gamepad, touch or mouse", "templatemeta: unknown input %q", in)
 		}
+	}
+	seenPacks := make(map[string]struct{}, len(m.CompatiblePacks))
+	for i, pk := range m.CompatiblePacks {
+		if err := project.ValidatePackName(pk); err != nil {
+			return loaderr.Errorf(loaderr.Path("compatiblePacks", i), "name a lowercase library pack such as cc0-adventurers", "templatemeta: compatiblePacks[%d]: %w", i, err)
+		}
+		if _, dup := seenPacks[pk]; dup {
+			return loaderr.Errorf(loaderr.Path("compatiblePacks", i), "list each compatible pack once", "templatemeta: compatiblePacks[%d]: duplicate pack %q", i, pk)
+		}
+		seenPacks[pk] = struct{}{}
 	}
 	return nil
 }

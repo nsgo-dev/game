@@ -1,0 +1,138 @@
+type: animgraph
+version: 1
+name: Adventurer
+model: packs/cc0-adventurers/knight.gltf
+params:
+  - name: speed
+    type: float
+  - name: airborne
+    type: bool
+  - name: blocking
+    type: bool
+  - name: dodging
+    type: bool
+  - name: hit
+    type: bool
+  - name: dead
+    type: bool
+  - name: defeated
+    type: bool
+  - name: victorious
+    type: bool
+  - name: attack
+    type: trigger
+  - name: heavyAttack
+    type: trigger
+root:
+  layers:
+    - name: base
+      machine:
+        entry: locomotion
+        states:
+          - name: locomotion
+            blend1d:
+              param: speed
+              samples:
+                - at: 0
+                  clip: Idle
+                - at: 2
+                  clip: Walk
+                - at: 5
+                  clip: Run
+          - name: jump
+            clip: Jump
+            loop: false
+          - name: block
+            clip: Block
+          - name: dodge
+            clip: Dodge
+            loop: false
+          - name: hit
+            clip: Hit
+            loop: false
+          - name: death
+            clip: Death
+            loop: false
+          - name: defeat
+            clip: Defeat
+            loop: false
+          - name: victory
+            clip: Victory
+            loop: false
+        transitions:
+          - from: locomotion
+            to: jump
+            when: airborne
+            xfade: 0.12
+          - from: jump
+            to: locomotion
+            when: '!airborne'
+            xfade: 0.15
+          - from: locomotion
+            to: block
+            when: blocking
+            xfade: 0.1
+          - from: block
+            to: locomotion
+            when: '!blocking'
+            xfade: 0.12
+          - from: locomotion
+            to: dodge
+            when: dodging
+            xfade: 0.08
+          - from: dodge
+            to: locomotion
+            when: '!dodging'
+            xfade: 0.12
+          - from: '*'
+            to: hit
+            when: hit
+            xfade: 0.06
+          - from: hit
+            to: locomotion
+            when: '!hit'
+            xfade: 0.12
+          - from: '*'
+            to: death
+            when: dead
+            xfade: 0.1
+          - from: death
+            to: locomotion
+            when: '!dead'
+            xfade: 0.15
+          - from: '*'
+            to: defeat
+            when: defeated
+            xfade: 0.15
+          - from: defeat
+            to: locomotion
+            when: '!defeated'
+            xfade: 0.15
+          - from: '*'
+            to: victory
+            when: victorious
+            xfade: 0.15
+          - from: victory
+            to: locomotion
+            when: '!victorious'
+            xfade: 0.15
+    - name: upper
+      oneShot:
+        clip: Attack
+        fire: attack
+        fadeIn: 0.08
+        fadeOut: 0.15
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override
+    - name: heavy
+      oneShot:
+        clip: AttackHeavy
+        fire: heavyAttack
+        fadeIn: 0.1
+        fadeOut: 0.2
+      mask:
+        branch: Spine
+        weight: 1
+      mode: override

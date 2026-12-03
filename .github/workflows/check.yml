@@ -98,6 +98,9 @@ jobs:
       - name: Check the published JSON Schemas match the Go types
         if: needs.scope.outputs.full == 'true'
         run: go run ./tools/gameschema -check
+      - name: Check the CC0 Adventurers clip inventory README matches the models
+        if: needs.scope.outputs.full == 'true'
+        run: go run ./tools/clipinventory -check -out library/packs/cc0-adventurers/README.md library/packs/cc0-adventurers/knight.gltf library/packs/cc0-adventurers/mage.gltf
       - name: Check the generated netplay wire codecs match their YAML schemas
         if: needs.scope.outputs.full == 'true'
         run: |
