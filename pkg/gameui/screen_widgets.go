@@ -532,6 +532,9 @@ type ScreenCanvas struct {
 	Align        Align
 	Hidden       bool
 	Transform    Transform
+	// PointerFilter controls whether the canvas consumes a pointer hit.
+	PointerFilter    PointerFilter
+	pointerFilterSet bool
 
 	bounds       core.Bounds
 	beforeLayout func()
@@ -539,8 +542,12 @@ type ScreenCanvas struct {
 }
 
 // Bounds returns the canvas's laid-out rectangle.
-func (c *ScreenCanvas) Bounds() core.Bounds         { return c.bounds }
-func (c *ScreenCanvas) widgetTransform() *Transform { return &c.Transform }
+func (c *ScreenCanvas) Bounds() core.Bounds          { return c.bounds }
+func (c *ScreenCanvas) widgetTransform() *Transform  { return &c.Transform }
+func (c *ScreenCanvas) pointerFilter() PointerFilter { return c.PointerFilter }
+func (c *ScreenCanvas) pointerFilterEnabled() bool {
+	return c.pointerFilterSet || c.PointerFilter != PointerStop
+}
 
 // Widget returns the descendant widget with id built into this canvas (for example,
 // a child inside a list item fragment instance), or nil if none has that ID.

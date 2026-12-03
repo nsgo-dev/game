@@ -106,7 +106,15 @@ type Custom struct {
 	Transform Transform
 	// OnContextMenu runs on right-click or touch long-press over this widget.
 	OnContextMenu func(core.Point)
-	bounds        core.Bounds
+	// PointerFilter controls whether a hit claims the pointer. The zero value stops propagation.
+	PointerFilter PointerFilter
+	// Tooltip supplies delayed hover/focus help for this widget.
+	Tooltip *Tooltip
+	// Drag and Drop opt this widget into the shared drag-and-drop state machine.
+	Drag             *DragSource
+	Drop             *DropTarget
+	pointerFilterSet bool
+	bounds           core.Bounds
 }
 
 // Bounds returns the rectangle assigned by the last layout pass.
@@ -141,6 +149,10 @@ func (c *Custom) setBounds(b core.Bounds)           { c.bounds = b }
 func (c *Custom) focusOrder() int                   { return c.FocusOrder }
 func (c *Custom) widgetTransform() *Transform       { return &c.Transform }
 func (c *Custom) contextMenuFunc() func(core.Point) { return c.OnContextMenu }
+func (c *Custom) pointerFilter() PointerFilter      { return c.PointerFilter }
+func (c *Custom) pointerFilterEnabled() bool {
+	return c.pointerFilterSet || c.PointerFilter != PointerStop
+}
 func (c *Custom) localPoint(p core.Point) core.Point {
 	return core.Point{X: p.X - c.bounds.Origin.X, Y: p.Y - c.bounds.Origin.Y}
 }

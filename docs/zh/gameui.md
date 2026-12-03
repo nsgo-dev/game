@@ -656,7 +656,9 @@ macOS 上角色命名界面关闭与打开手柄屏幕键盘的对比截图：[�
 
 ## 指针过滤器
 
-`PointerFilter` 区分停止指针事件（`PointerStop`）、报告事件并继续传播（`PointerPass`）以及完全忽略事件（`PointerIgnore`）的控件。`ResolvePointerFilter` 集中处理未来提示和拖放控件使用的命中结果，`ShouldConsume` 报告过滤器是否停止传播，只有 `PointerStop` 会停止。
+`PointerFilter` 区分停止指针事件（`PointerStop`）、报告事件并继续传播（`PointerPass`）以及完全忽略事件（`PointerIgnore`）的控件。`container` 和 `custom` 屏幕节点可设置 `pointerFilter: pass` 或 `pointerFilter: ignore`，未知值会在解析屏幕时拒绝，`BuildScreen` 会报告节点路径。`ResolvePointerFilter` 同时返回命中和传播状态，`ShouldConsume` 报告过滤器是否停止传播。
+
+`DragState` 提供确定性的拖放状态机。按下时对 `DragSource` 调用 `Begin`，把指针位置传给 `Move`，用 `SetTarget` 选择 `DropTarget`，释放时调用 `End`。只有超过拖动阈值才创建源预览，被拒绝的目标不会收到 `OnDrop`，`Cancel` 会清除等待中或进行中的拖动。`TooltipState` 提供对应的延迟悬停原语：调用 `Set`，用 `Tick` 推进时间，读取 `Visible`，在焦点或悬停离开控件时调用 `Reset`。`Custom` 和 `Panel` 暴露 `Drag`、`Drop`、`Tooltip` 钩子供游戏控制器使用。
 
 ## 富文本标签与链接
 

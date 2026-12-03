@@ -24,3 +24,23 @@ func TestPointerFilterShouldConsumeMatchesResolve(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePointerFilter(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  gameui.PointerFilter
+	}{
+		{"", gameui.PointerStop},
+		{"stop", gameui.PointerStop},
+		{"pass", gameui.PointerPass},
+		{"ignore", gameui.PointerIgnore},
+	} {
+		got, ok := gameui.ParsePointerFilter(test.value)
+		if !ok || got != test.want {
+			t.Fatalf("ParsePointerFilter(%q) = %v, %v, want %v, true", test.value, got, ok, test.want)
+		}
+	}
+	if _, ok := gameui.ParsePointerFilter("bubble"); ok {
+		t.Fatal("unknown pointer filter accepted")
+	}
+}

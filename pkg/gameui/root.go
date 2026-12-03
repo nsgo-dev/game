@@ -1619,7 +1619,7 @@ func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
 			}
 		}
 	}
-	if w.focusable() || isPointerCustom(w) {
+	if w.focusable() || isPointerCustom(w) || isPointerFilterWidget(w) {
 		if ht, ok := w.(customHitTestWidget); ok {
 			if ht.hitTestPoint(local) {
 				return w, local
@@ -1627,10 +1627,18 @@ func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
 			return nil, core.Point{}
 		}
 		if w.Bounds().Contains(local) {
+			if pf, ok := w.(pointerFilterWidget); ok && pf.pointerFilter() == PointerIgnore {
+				return nil, core.Point{}
+			}
 			return w, local
 		}
 	}
 	return nil, core.Point{}
+}
+
+func isPointerFilterWidget(w Widget) bool {
+	p, ok := w.(pointerFilterWidget)
+	return ok && p.pointerFilterEnabled()
 }
 
 func mapPointToWidget(root, target Widget, p core.Point) (core.Point, bool) {

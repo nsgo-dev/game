@@ -54,6 +54,14 @@ type Panel struct {
 	NineSlice      *NineSlice
 	Transform      Transform
 	OnContextMenu  func(core.Point)
+	// PointerFilter controls whether a hit claims the pointer. The zero value stops propagation.
+	PointerFilter PointerFilter
+	// Tooltip supplies delayed hover/focus help for this panel.
+	Tooltip *Tooltip
+	// Drag and Drop opt this panel into the shared drag-and-drop state machine.
+	Drag             *DragSource
+	Drop             *DropTarget
+	pointerFilterSet bool
 
 	bounds core.Bounds
 }
@@ -62,6 +70,10 @@ type Panel struct {
 func (p *Panel) Bounds() core.Bounds               { return p.bounds }
 func (p *Panel) widgetTransform() *Transform       { return &p.Transform }
 func (p *Panel) contextMenuFunc() func(core.Point) { return p.OnContextMenu }
+func (p *Panel) pointerFilter() PointerFilter      { return p.PointerFilter }
+func (p *Panel) pointerFilterEnabled() bool {
+	return p.pointerFilterSet || p.PointerFilter != PointerStop
+}
 
 // ChildWidgets returns the panel's child if non-nil.
 func (p *Panel) ChildWidgets() []Widget {

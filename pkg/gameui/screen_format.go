@@ -476,6 +476,11 @@ type ScreenNodeDoc struct {
 	Actions []string `yaml:"actions,omitempty" schema:"minItems=1"`
 	// FocusOrder sets the explicit keyboard/gamepad focus traversal order (1-based; 0 means not explicitly ordered) on button, touch_button, text_field, slider, and toggle nodes.
 	FocusOrder int `yaml:"focusOrder,omitempty" schema:"minimum=0"`
+	// PointerFilter controls pointer propagation for pointer-aware custom and panel nodes.
+	// stop (the default) consumes a hit, pass reports it without consuming it, and ignore skips the node.
+	PointerFilter string `yaml:"pointerFilter,omitempty" schema:"enum=stop|pass|ignore"`
+	// TooltipKey names a localized tooltip for a game's tooltip controller.
+	TooltipKey string `yaml:"tooltipKey,omitempty"`
 	// TouchHitSize is the touch target diameter in virtual points for touch_stick, touch_button, or touch-interactive button, slider, and toggle nodes.
 	TouchHitSize float32 `yaml:"touchHitSize,omitempty" schema:"minimum=0"`
 	// DeviceClasses optionally restricts the node and its subtree to the listed device classes (for example [phone, tablet]). Empty shows on all devices; nested nodes must overlap their parent's allowed classes.
@@ -1676,6 +1681,17 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		}
 	} else if n.Kind != "" {
 		return fail(loaderr.Errorf(fieldPath("kind"), "remove kind; only custom nodes support kind", "gameui: node %q of type %q does not support kind", n.ID, effType))
+	}
+	if n.PointerFilter != "" {
+		if effType != NodeCustom && effType != NodeContainer {
+			return fail(loaderr.Errorf(fieldPath("pointerFilter"), "remove pointerFilter; only custom and container nodes support it", "gameui: node %q of type %q does not support pointerFilter", n.ID, effType))
+		}
+		if _, ok := ParsePointerFilter(n.PointerFilter); !ok {
+			return fail(loaderr.Errorf(fieldPath("pointerFilter"), "use stop, pass, or ignore", "gameui: node %q has unknown pointerFilter %q", n.ID, n.PointerFilter))
+		}
+	}
+	if n.TooltipKey != "" && (strings.TrimSpace(n.TooltipKey) != n.TooltipKey || strings.IndexFunc(n.TooltipKey, unicode.IsControl) >= 0) {
+		return fail(loaderr.Errorf(fieldPath("tooltipKey"), "set tooltipKey to a localization key without surrounding spaces or control characters", "gameui: node %q has invalid tooltipKey %q", n.ID, n.TooltipKey))
 	}
 	if n.FocusOrder != 0 && !nodeSupportsFocusOrder(effType) {
 		return fail(loaderr.Errorf(fieldPath("focusOrder"), "remove focusOrder; only button, touch_button, text_field, slider, toggle, list, scroll, tabs, and custom nodes support focusOrder", "gameui: node %q of type %q does not support focusOrder", n.ID, effType))

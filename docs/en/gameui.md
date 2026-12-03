@@ -656,7 +656,9 @@ MacOS captures of a name entry screen without and with the gamepad on-screen key
 
 ## Pointer filters
 
-`PointerFilter` distinguishes widgets that stop a pointer (`PointerStop`), report it while letting it propagate (`PointerPass`), or ignore it entirely (`PointerIgnore`). `ResolvePointerFilter` centralizes the hit result used by future tooltips and drag-and-drop controls, and `ShouldConsume` reports whether a filter stops propagation, which only `PointerStop` does.
+`PointerFilter` distinguishes widgets that stop a pointer (`PointerStop`), report it while letting it propagate (`PointerPass`), or ignore it entirely (`PointerIgnore`). Set `pointerFilter: pass` or `pointerFilter: ignore` on `container` and `custom` screen nodes. Invalid values fail screen parsing and `BuildScreen` reports the node path. `ResolvePointerFilter` returns both hit and propagation state, while `ShouldConsume` reports whether a filter stops propagation.
+
+`DragState` provides deterministic pointer-independent drag and drop. Call `Begin` on a `DragSource`, feed pointer positions to `Move`, select a `DropTarget` with `SetTarget`, and call `End` on release. The source preview is created only after the configured slop is crossed, rejected targets never receive `OnDrop`, and `Cancel` clears pending and active drags. `TooltipState` provides the matching delayed-hover primitive: call `Set`, advance it with `Tick`, read `Visible`, and call `Reset` when focus or hover leaves the widget. `Custom` and `Panel` expose `Drag`, `Drop`, and `Tooltip` hooks for game-specific controllers.
 
 ## Rich labels and links
 

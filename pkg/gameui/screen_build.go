@@ -1140,13 +1140,19 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			w = tb
 
 		case NodeContainer:
+			pointerFilter, ok := ParsePointerFilter(n.PointerFilter)
+			if !ok {
+				return nil, loaderr.Errorf("nodes.%s.pointerFilter", "use stop, pass, or ignore", "gameui: node %q has unknown pointerFilter %q", n.ID, n.PointerFilter)
+			}
 			sub := &ScreenCanvas{
-				Background:   bgColor,
-				CornerRadius: n.CornerRadius,
-				Width:        width,
-				Height:       n.Height,
-				Hidden:       hidden,
-				Items:        make([]AnchoredItem, 0, len(n.Children)),
+				Background:       bgColor,
+				CornerRadius:     n.CornerRadius,
+				Width:            width,
+				Height:           n.Height,
+				Hidden:           hidden,
+				Items:            make([]AnchoredItem, 0, len(n.Children)),
+				PointerFilter:    pointerFilter,
+				pointerFilterSet: n.PointerFilter != "",
 			}
 			for _, ch := range n.Children {
 				cw, err := buildNode(ch, effClasses, true)
@@ -1507,16 +1513,22 @@ func buildScreen(doc *ScreenDoc, opts ScreenBuildOptions) (*BuiltScreen, error) 
 			w = sl
 
 		case NodeCustom:
+			pointerFilter, ok := ParsePointerFilter(n.PointerFilter)
+			if !ok {
+				return nil, loaderr.Errorf("nodes.%s.pointerFilter", "use stop, pass, or ignore", "gameui: node %q has unknown pointerFilter %q", n.ID, n.PointerFilter)
+			}
 			var impl CustomWidget
 			if fn := opts.Custom[n.Kind]; fn != nil {
 				impl = fn(n)
 			}
 			w = &Custom{
-				Impl:       impl,
-				Width:      width,
-				Height:     n.Height,
-				Hidden:     hidden,
-				FocusOrder: n.FocusOrder,
+				Impl:             impl,
+				Width:            width,
+				Height:           n.Height,
+				Hidden:           hidden,
+				FocusOrder:       n.FocusOrder,
+				PointerFilter:    pointerFilter,
+				pointerFilterSet: n.PointerFilter != "",
 			}
 		}
 
