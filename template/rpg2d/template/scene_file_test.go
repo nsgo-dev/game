@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
+	"io/fs"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/ai"
+	"github.com/nsgo-dev/game/pkg/assets"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 // townSceneYAML is the town's entry scene, the file the editor opens as the project's main scene.
@@ -140,5 +145,56 @@ func TestTownBenchesSmartObjects(t *testing.T) {
 	g.interact()
 	if g.hp != maxHP(&g.progress) {
 		t.Fatalf("HP after resting on bench = %d, want %d", g.hp, maxHP(&g.progress))
+	}
+}
+
+// TestFieldSwitchLoadsSceneWithLoadingScreen checks that starting a new game switches to the field via Manager.SwitchWhenLoaded, displays assets.LoadingScreen while the town scene loads, and finishes with the built scene cached in the field group.
+func TestFieldSwitchLoadsSceneWithLoadingScreen(t *testing.T) {
+	gate := make(chan struct{})
+	var a *app
+	testApp := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var err error
+		if a, err = start(cx); err != nil {
+			t.Fatal(err)
+		}
+		a.assets.ReadAsset = func(ctx context.Context, uri string) ([]byte, error) {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return fs.ReadFile(sceneFS, uri)
+		}
+		return a.node()
+	})
+
+	// Pick "New game" on the title menu to move into modeField.
+	testApp.Press("id:menu-new")
+	testApp.Advance(assets.DefaultLoadingShowDelay + 50*time.Millisecond)
+	testApp.Settle()
+
+	if !a.scenes.Loading() || a.scenes.LoadingGroup() != a.fieldGroup {
+		t.Fatalf("expected SwitchWhenLoaded to be waiting on fieldGroup (Loading=%v)", a.scenes.Loading())
+	}
+	if !testApp.Exists("id:loading-screen") {
+		t.Fatal("expected assets.LoadingScreen to appear while town scene is loading")
+	}
+
+	// Unblock scene read; SwitchWhenLoaded finishes and builds scenes/town.scene.yaml.
+	close(gate)
+	testApp.WaitUntil(2*time.Second, func() bool {
+		return !a.scenes.Loading() && a.fieldGroup.Done()
+	})
+	testApp.Settle()
+
+	if testApp.Exists("id:loading-screen") {
+		t.Fatal("loading screen stayed visible after field scene loaded")
+	}
+	built, ok := a.fieldGroup.Scene("town")
+	if !ok || built == nil {
+		t.Fatal("fieldGroup.Scene(town) missing after SwitchWhenLoaded")
+	}
+	if built.Object("mira") == nil {
+		t.Fatal("built town scene missing object mira")
 	}
 }

@@ -20,6 +20,11 @@ import (
 //go:embed data/*.yaml data/*.yarn scenes/town.scene.yaml
 var dataFS embed.FS
 
+// sceneFS holds the project's YAML scene files loaded in the background when entering an area.
+//
+//go:embed scenes/*.scene.yaml
+var sceneFS embed.FS
+
 // The data files under data/.
 const (
 	worldFile     = "data/world.yaml"
