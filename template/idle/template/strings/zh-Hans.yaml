@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: zh-Hans
+strings:
+  hud.embers: '{embers} 余烬'
+  hud.rate: '+{rate}/秒'
+  hud.ash: '{ash} 灰烬 · +{bonus}%'
+  hud.notation: 数字格式
+  overlay.away: '离开 {elapsed}：+{embers} 余烬。'
+  overlay.away.capped: '炉火最多计算离开 {elapsed}。'
+  overlay.bellows: '风箱补充了 +{count}。'
+  overlay.cold: 火炉燃料耗尽，本轮已失败。灰烬已保留。
+  overlay.cold.away: 你离开时火炉燃料耗尽。本轮已失败，灰烬已保留。
+  overlay.cold.title: 火炉熄灭了
+  overlay.cold.button: 重新点燃
+  overlay.won.title: '{goal} 已点燃'
+  overlay.won.detail: '经过 {elapsed}、完成 {runs} 轮后点燃。火炉会继续燃烧。'
+  overlay.won.button: 继续
+  overlay.welcome.title: 欢迎回来
+  overlay.welcome.button: 继续

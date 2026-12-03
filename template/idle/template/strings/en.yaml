@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/l10n.v1.json
+version: 1
+locale: en
+strings:
+  hud.embers: '{embers} embers'
+  hud.rate: '+{rate}/s'
+  hud.ash: '{ash} ash · +{bonus}%'
+  hud.notation: Number notation
+  overlay.away: 'Away {elapsed}: +{embers} embers.'
+  overlay.away.capped: 'The hearth counts up to {elapsed} away.'
+  overlay.bellows: 'Bellows refilled +{count}.'
+  overlay.cold: The fire ran out of fuel and this run is lost. Ash is kept.
+  overlay.cold.away: The fire ran out of fuel while you were away. Ash is kept.
+  overlay.cold.title: The hearth went cold
+  overlay.cold.button: Rekindle
+  overlay.won.title: 'The {goal} burns'
+  overlay.won.detail: 'Lit after {elapsed} and {runs} runs. The hearth keeps burning.'
+  overlay.won.button: Play on
+  overlay.welcome.title: Welcome back
+  overlay.welcome.button: Continue
