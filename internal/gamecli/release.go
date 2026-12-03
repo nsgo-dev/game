@@ -19,6 +19,7 @@ import (
 
 	"github.com/nsgo-dev/game/internal/gotoolchain"
 	"github.com/nsgo-dev/game/internal/releaseplan"
+	"github.com/nsgo-dev/game/pkg/editor"
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/credits"
 )
@@ -465,7 +466,7 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 	fs.StringVar(&opts.Notes, "release-notes", "", "a Markdown `file` of the release's notes for the update prompts")
 	fs.IntVar(&opts.Jobs, "jobs", 0, "how many targets build at once (default: nsgo's)")
 	fs.BoolVar(&opts.Strict, "strict", false, "fail with an error instead of warning when building an experimental target platform")
-	dryRun := fs.Bool("dry-run", false, "print the nsgo build command instead of running it")
+	dryRun := fs.Bool("dry-run", false, "print the nsgo build command instead of running it, and run the plugin build hooks as a dry run")
 
 	return func() error {
 		if fs.NArg() > 1 {
@@ -523,13 +524,6 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 			// Without an assets section the command knows of no asset, so it says so rather than leave the credits out silently.
 			fmt.Fprintln(a.stderr, noCreditsNote)
 		}
-		if *dryRun {
-			releaseplan.WriteDryRun(a.stdout, plan)
-			return nil
-		}
-		if err := partitionProjectScenes(dir, a.stdout); err != nil {
-			return fmt.Errorf("partition scenes: %w", err)
-		}
 		builds := plan.Builds
 		if len(builds) == 0 {
 			builds = []releaseplan.PresetBuild{{
@@ -541,7 +535,38 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 				Deliveries:  plan.Deliveries,
 			}}
 		}
+		channel := strings.TrimSpace(opts.Channel)
+		if channel == "" {
+			if nsgo, err := releaseplan.ReadNSGoSettings(dir); err == nil {
+				channel = strings.TrimSpace(nsgo.Channel)
+			}
+		}
+		hooks, err := newReleaseHooks(a, dir, channel, *dryRun)
+		if err != nil {
+			return err
+		}
+		if *dryRun {
+			// A dry run still runs the hooks, with BuildInfo.DryRun set, so they are listed and can check what they would do.
+			for _, pb := range builds {
+				if err := hooks.runPhase(editor.BuildHookBefore, pb); err != nil {
+					return err
+				}
+			}
+			releaseplan.WriteDryRun(a.stdout, plan)
+			for _, pb := range builds {
+				if err := hooks.runPhase(editor.BuildHookAfter, pb); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := partitionProjectScenes(dir, a.stdout); err != nil {
+			return fmt.Errorf("partition scenes: %w", err)
+		}
 		for _, pb := range builds {
+			if err := hooks.runPhase(editor.BuildHookBefore, pb); err != nil {
+				return err
+			}
 			cleanup, err := releaseplan.PreparePresetBuild(dir, settings.Assets, pb)
 			if err != nil {
 				return err
@@ -586,6 +611,11 @@ func defineRelease(a *app, fs *flag.FlagSet) func() error {
 					return err
 				}
 				fmt.Fprintf(a.stdout, "wrote the generated-content summary of %d assets to %s\n", len(plan.GeneratedAssets), name)
+			}
+		}
+		for _, pb := range builds {
+			if err := hooks.runPhase(editor.BuildHookAfter, pb); err != nil {
+				return err
 			}
 		}
 		return nil

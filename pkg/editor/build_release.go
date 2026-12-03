@@ -69,6 +69,10 @@ const (
 	BuildStepSign          BuildStepID = "sign"
 	BuildStepSmokePlaytest BuildStepID = "smoke_playtest"
 	BuildStepMeasure       BuildStepID = "measure"
+	// BuildStepPluginsBefore runs the BuildHooks.Before of the plugins that are on, between Check and Compile; a preset has it only while some plugin sets the hook.
+	BuildStepPluginsBefore BuildStepID = "plugins_before"
+	// BuildStepPluginsAfter runs the BuildHooks.After of the plugins that are on, after Measure; a preset has it only while some plugin sets the hook.
+	BuildStepPluginsAfter BuildStepID = "plugins_after"
 )
 
 // BuildStepStatus reports the state of one step within a preset build.
@@ -1015,7 +1019,7 @@ func (e *Editor) SetBuildPresetSigning(platform string, cfg BuildPresetSigningCo
 	for i := range e.buildRelease.presets {
 		if e.buildRelease.presets[i].Platform == platform {
 			e.buildRelease.presets[i].Signing = cfg
-			e.buildRelease.presets[i].Steps = defaultStepsForPreset(e.buildRelease.presets[i].Platform, e.buildRelease.presets[i].Targets, cfg)
+			e.buildRelease.presets[i].Steps = defaultStepsForPreset(e.buildRelease.presets[i].Platform, e.buildRelease.presets[i].Targets, cfg, e.activeBuildHooks())
 			break
 		}
 	}
@@ -1170,7 +1174,7 @@ func (e *Editor) ApplyBuildPresetFixAndRebuild(platform string) error {
 			e.buildRelease.presets[i].NextStepIdx = 0
 			e.buildRelease.presets[i].StoppedAt = false
 			e.buildRelease.presets[i].LogLines = nil
-			e.buildRelease.presets[i].Steps = defaultStepsForPreset(platform, e.buildRelease.presets[i].Targets, e.buildRelease.presets[i].Signing)
+			e.buildRelease.presets[i].Steps = defaultStepsForPreset(platform, e.buildRelease.presets[i].Targets, e.buildRelease.presets[i].Signing, e.activeBuildHooks())
 			e.buildRelease.selectedPlatform = platform
 			break
 		}
@@ -1873,6 +1877,8 @@ func (e *Editor) startReleaseBuildInternal(platforms []string, opt BuildReleaseO
 	if effectiveChannel == "" {
 		effectiveChannel = strings.TrimSpace(nsgoCfg.Channel)
 	}
+	// The plugins that are on are read here, on the editor goroutine; their hooks run on the build goroutine.
+	buildHooks := e.activeBuildHooks()
 
 	e.buildRelease.mu.Lock()
 	e.buildRelease.run = run
@@ -1903,7 +1909,7 @@ func (e *Editor) startReleaseBuildInternal(platforms []string, opt BuildReleaseO
 		p.LogLines = nil
 		p.NextStepIdx = 0
 		p.StoppedAt = false
-		p.Steps = defaultStepsForPreset(p.Platform, p.Targets, p.Signing)
+		p.Steps = defaultStepsForPreset(p.Platform, p.Targets, p.Signing, buildHooks)
 	}
 	if e.buildRelease.selectedPlatform == "" && len(platforms) > 0 {
 		e.buildRelease.selectedPlatform = platforms[0]
@@ -1951,6 +1957,7 @@ func (e *Editor) startReleaseBuildInternal(platforms []string, opt BuildReleaseO
 		resolver:     resolver,
 		comps:        comps,
 		physSettings: physSettings,
+		hooks:        buildHooks,
 	}
 
 	remaining := make(map[string]bool, len(platforms))
@@ -2072,6 +2079,7 @@ type releaseBuildRunners struct {
 	resolver     sceneformat.AssetResolver
 	comps        *sceneformat.ComponentRegistry
 	physSettings *sceneformat.PhysicsSettings
+	hooks        []pluginBuildHooks
 }
 
 func (e *Editor) nextBuildPlatform(remaining map[string]bool, fallbackOrder []string) string {
@@ -2227,7 +2235,42 @@ func (e *Editor) executePresetBuild(
 			Signing:  preset.Signing,
 		}
 
-		if runners.step != nil {
+		if phase, ok := pluginStepPhase(step.ID); ok {
+			// Plugin hooks run as they are, also under a ReleaseStepRunner, which overrides only the built-in steps.
+			info := BuildInfo{
+				ProjectDir: dir,
+				Platform:   platform,
+				Targets:    slices.Clone(plan.Targets),
+				OutputDir:  plan.OutputDir,
+				Channel:    preset.Channel,
+				DryRun:     dryRun,
+			}
+			ran, hookErr := runBuildHooks(ctx, runners.hooks, phase, info, func(plugin string) {
+				line := fmt.Sprintf("plugin %s: build hook %s", plugin, phase)
+				if dryRun {
+					line += " (dry run)"
+				}
+				stepCommands = append(stepCommands, line)
+				logLine(line)
+			})
+			if hookErr != nil && ctx.Err() == nil {
+				stepErr = hookErr
+				failureHeadline = "Plugin build hook failed"
+				var he *BuildHookError
+				if errors.As(hookErr, &he) {
+					failureHeadline = fmt.Sprintf("Plugin %s failed its %s-build hook", he.Plugin, he.Phase)
+				}
+				failureErrorLine = "error: " + hookErr.Error()
+				logLine(failureErrorLine)
+			} else if hookErr == nil {
+				if len(ran) == 0 {
+					stepDetail = "no plugin hooks"
+					logLine(fmt.Sprintf("build hooks %s: none", phase))
+				} else {
+					stepDetail = strings.Join(ran, ", ")
+				}
+			}
+		} else if runners.step != nil {
 			if step.ID == BuildStepCompile {
 				stepCommands = append(stepCommands, plan.CommandLine)
 			}
@@ -2822,7 +2865,7 @@ func (e *Editor) syncBuildReleasePresets() {
 			StatusText:   statusText,
 			SizeText:     "—",
 			DeltaText:    deltaText,
-			Steps:        defaultStepsForPreset(sp.Platform, sp.Targets, signing),
+			Steps:        defaultStepsForPreset(sp.Platform, sp.Targets, signing, e.activeBuildHooks()),
 			LogFile:      fmt.Sprintf("build/%s.log", sp.Platform),
 			Signing:      signing,
 			Readiness:    readiness,
@@ -2858,7 +2901,8 @@ func (e *Editor) findBuildPresetLocked(platform string) int {
 
 // --- Pure helpers ---
 
-func defaultStepsForPreset(platform string, targets []string, signing BuildPresetSigningConfig) []BuildStep {
+// defaultStepsForPreset returns a preset's ordered steps, with the plugin hook steps for each phase some of hooks sets.
+func defaultStepsForPreset(platform string, targets []string, signing BuildPresetSigningConfig, hooks []pluginBuildHooks) []BuildStep {
 	targetDesc := strings.Join(targets, ", ")
 	if targetDesc == "" {
 		targetDesc = platform
@@ -2880,7 +2924,7 @@ func defaultStepsForPreset(platform string, targets []string, signing BuildPrese
 	if platform == hostBuildPlatform() {
 		smokeDetail = "headless main scene"
 	}
-	return []BuildStep{
+	steps := []BuildStep{
 		{ID: BuildStepCheck, Label: "Check project", Detail: "nsgo check", Status: BuildStepPending},
 		{ID: BuildStepCompile, Label: "Compile Go", Detail: targetDesc, Status: BuildStepPending},
 		{ID: BuildStepPack, Label: "Pack assets", Detail: packAssetsDetail(platform), Status: BuildStepPending},
@@ -2888,6 +2932,13 @@ func defaultStepsForPreset(platform string, targets []string, signing BuildPrese
 		{ID: BuildStepSmokePlaytest, Label: "Smoke playtest", Detail: smokeDetail, Status: BuildStepPending},
 		{ID: BuildStepMeasure, Label: "Measure", Detail: "size and frame time", Status: BuildStepPending},
 	}
+	if names := buildHookNames(hooks, BuildHookBefore); len(names) > 0 {
+		steps = slices.Insert(steps, 1, BuildStep{ID: BuildStepPluginsBefore, Label: "Plugins before build", Detail: strings.Join(names, ", "), Status: BuildStepPending})
+	}
+	if names := buildHookNames(hooks, BuildHookAfter); len(names) > 0 {
+		steps = append(steps, BuildStep{ID: BuildStepPluginsAfter, Label: "Plugins after build", Detail: strings.Join(names, ", "), Status: BuildStepPending})
+	}
+	return steps
 }
 
 func packAssetsDetail(platform string) string {
@@ -3437,6 +3488,8 @@ func shortStepFailureTag(id BuildStepID) string {
 		return "playtest"
 	case BuildStepMeasure:
 		return "measure"
+	case BuildStepPluginsBefore, BuildStepPluginsAfter:
+		return "plugins"
 	default:
 		return "failed"
 	}

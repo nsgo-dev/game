@@ -160,6 +160,8 @@ type Plugin struct {
 	OnDisable func(ed *Editor)
 	// Events is called on the editor goroutine after an editor lifecycle event occurs while the plugin is on. It must not block.
 	Events func(ed *Editor, ev Event)
+	// BuildHooks run before and after release builds while the plugin is on: on the Build and Release screen and in game release, which runs them through the project's editor command.
+	BuildHooks BuildHooks
 
 	catalog *l10n.Catalog
 }

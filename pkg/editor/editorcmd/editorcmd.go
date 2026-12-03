@@ -527,12 +527,12 @@ func buildAssets(inPath string, force, check, resources bool, opts Options, stdo
 // errUsage marks an error in an editor command's command line.
 var errUsage = errors.New("usage")
 
-// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema, -check, -rename-text-key, -dry-run, -assets, -force, -assets-check, and -resources flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. With -rename-text-key dir [-dry-run] from to it plans renaming a localization text key across screens, YAML string tables, and `textkey` columns of tables matching opts.DataTables, printing the plan to opts.Stdout (or os.Stdout) and applying it unless -dry-run is set, without opening a window. With -assets game.yaml [-force | -assets-check] [-resources] it builds (or checks) the asset targets declared in game.yaml using opts.DataTables for dataTables targets, without opening a window. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
+// Run is an editor command run with args, its command line after the program's name: it parses the -library, -schema, -check, -rename-text-key, -dry-run, -assets, -force, -assets-check, -resources, -build-hook and -build-info flags and the arguments Usage gives. With -schema it writes the project's scene JSON Schema (using opts.Components after adding built-in physics and skeletal components) to opts.Stdout (or os.Stdout) and returns without opening a window. With -check dir it checks the scenes and assets under dir with assetcheck.CheckWith using opts.Components (after adding built-in physics and skeletal components) and checks tables matching opts.DataTables, printing problems to stderr and the summary to opts.Stdout (or os.Stdout) without opening a window. With -rename-text-key dir [-dry-run] from to it plans renaming a localization text key across screens, YAML string tables, and `textkey` columns of tables matching opts.DataTables, printing the plan to opts.Stdout (or os.Stdout) and applying it unless -dry-run is set, without opening a window. With -assets game.yaml [-force | -assets-check] [-resources] it builds (or checks) the asset targets declared in game.yaml using opts.DataTables for dataTables targets, without opening a window. With -build-hook before|after -build-info file it opens the project the JSON build info file (ParseBuildInfo) names, lists the plugins that are on and set that build hook on opts.Stdout (or os.Stdout), and runs them in plugins: order (editor.Editor.RunBuildHooks), as game release does around nsgo build, without opening a window; a hook's error names its plugin. Otherwise it builds the editor with New, opens the arguments with Open, or the project in the working directory without any, refuses a project listing plugins the editor lacks when opts.RequirePlugins is set, and shows the editor with launch, or when launch is nil as Show does, in a window of opts.WindowWidth by opts.WindowHeight. Usage and flag errors are reported on stderr and wrap a usage error that Main exits 2 for.
 func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Editor)) error {
 	fs := flag.NewFlagSet("editor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: editor [-library index] [-schema] [-check dir] [-rename-text-key dir [-dry-run] from to] [-assets game.yaml [-force | -assets-check] [-resources]] %s\n", Usage)
+		fmt.Fprintf(stderr, "usage: editor [-library index] [-schema] [-check dir] [-rename-text-key dir [-dry-run] from to] [-assets game.yaml [-force | -assets-check] [-resources]] [-build-hook before|after -build-info file.json] %s\n", Usage)
 		fs.PrintDefaults()
 	}
 	lib := fs.String("library", opts.Library, "show the library panel, which installs packs into the open project, for this library index: an https URL such as "+library.DefaultIndex+", an index file, or a directory holding index.yaml")
@@ -544,6 +544,8 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 	forceFlag := fs.Bool("force", false, "rebuild every asset target when -assets is set, even those the cache says are up to date")
 	assetsCheckFlag := fs.Bool("assets-check", false, "check whether asset targets are up to date when -assets is set without writing anything")
 	resourcesFlag := fs.Bool("resources", false, "write asset outputs into resources/ when -assets is set")
+	buildHookFlag := fs.String("build-hook", "", "run the open project's plugin build hooks of `phase`, before or after, for the build -build-info describes, and exit without opening a window")
+	buildInfoFlag := fs.String("build-info", "", "the JSON `file` describing the build -build-hook runs around, as game release writes it")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: %w", errUsage, err)
 	}
@@ -560,8 +562,11 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 	if *assetsPath != "" {
 		modeCount++
 	}
+	if *buildHookFlag != "" {
+		modeCount++
+	}
 	if modeCount > 1 {
-		err := errors.New("-schema, -check, -rename-text-key, and -assets cannot be used together")
+		err := errors.New("-schema, -check, -rename-text-key, -assets, and -build-hook cannot be used together")
 		fmt.Fprintf(stderr, "editor: %v\n", err)
 		fs.Usage()
 		return fmt.Errorf("%w: %w", errUsage, err)
@@ -583,6 +588,32 @@ func Run(args []string, opts Options, stderr io.Writer, launch func(*editor.Edit
 		fmt.Fprintf(stderr, "editor: %v\n", err)
 		fs.Usage()
 		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if (*buildHookFlag == "") != (*buildInfoFlag == "") {
+		err := errors.New("-build-hook and -build-info must be used together")
+		fmt.Fprintf(stderr, "editor: %v\n", err)
+		fs.Usage()
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if *buildHookFlag != "" {
+		phase := editor.BuildHookPhase(*buildHookFlag)
+		var err error
+		switch {
+		case !phase.Valid():
+			err = fmt.Errorf("-build-hook %q must be before or after", *buildHookFlag)
+		case fs.NArg() > 0:
+			err = fmt.Errorf("-build-hook takes no arguments, got %d", fs.NArg())
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "editor: %v\n", err)
+			fs.Usage()
+			return fmt.Errorf("%w: %w", errUsage, err)
+		}
+		out := opts.Stdout
+		if out == nil {
+			out = os.Stdout
+		}
+		return runBuildHooks(phase, *buildInfoFlag, opts, out, stderr)
 	}
 	if *schemaFlag {
 		if fs.NArg() > 0 {

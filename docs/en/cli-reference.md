@@ -167,7 +167,7 @@ go tool game release [flags] [dir]
 | --- | --- | --- |
 | `-build-number number` |  | the build number, CFBundleVersion and Android versionCode (default: nsgo.yaml's build\_number) |
 | `-channel channel` |  | the channel the packages are handed out through: direct, store, steam or none (default: nsgo.yaml's updates.channel) |
-| `-dry-run` |  | print the nsgo build command instead of running it |
+| `-dry-run` |  | print the nsgo build command instead of running it, and run the plugin build hooks as a dry run |
 | `-jobs int` |  | how many targets build at once (default: nsgo's) |
 | `-key-alias alias` |  | the alias of the Android keystore key (default: nsgo.yaml's sign.key\_alias, else its only key) |
 | `-keystore keystore` |  | the Android keystore, PKCS#12 or JKS; NSGO\_KEYSTORE\_PASSWORD and NSGO\_KEY\_PASSWORD give its passwords (default: nsgo.yaml's sign.keystore) |

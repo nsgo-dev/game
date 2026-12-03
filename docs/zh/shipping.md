@@ -240,6 +240,17 @@ go tool game assets -preset steam-demo
 - 列入 `remote` 的资源组会从构建包中移除，并连同内容哈希文件名和规范 `remote.yaml` 清单导出到 `<output>/remote/<target>/`，供 CDN 分发与运行时 `pkg/assets/remote` 的 `remote.With` 加载。
 - 若主包或总包体积超过 `caps.main` 或 `caps.total`，`game release` 会失败并输出超限字节数以及每个包中最大的文件列表。YAML 格式与运行时 `SubpackageHost` 加载见[资源交付](project.md#资源交付)与[资源](assets.md#按导出预设交付)。
 
+### 插件构建钩子
+
+设置了[构建钩子](editor.md#构建钩子1281)（`editor.Plugin.BuildHooks`）的编辑器插件，在 `go tool game release` 前后的运行方式与在编辑器的构建与发布界面上相同。`game release` 不链接项目的插件，所以当 `game.yaml` 的 `plugins:` 列出了插件时，它会运行项目自己的编辑器命令（查找方式与 [`game editor`](cli.md#editor) 相同）：在每次 `nsgo build` 之前带上 `-build-hook before -build-info <file.json>`，在包校验完毕、致谢文件写好之后带上 `-build-hook after`，每个预设构建各运行一次。JSON 文件描述这次构建：项目目录、预设的平台、构建目标、输出目录、发布通道以及是否为演练。该命令不打开窗口地打开项目，打印要运行的钩子（`build hooks before: levels`），并按 `plugins:` 的顺序运行它们；钩子返回的错误会注明插件，并在后续步骤运行前终止发布。
+
+```sh
+# 列出钩子并让它们检查将要做的事，不构建也不写入任何内容
+go tool game release -dry-run
+```
+
+`-dry-run` 会在打印的 `nsgo build` 命令前后以 `BuildInfo.DryRun` 运行钩子，因此它们会被列出、可以检查各自的输入，而 `BuildInfo.WriteFile` 不写入任何内容。列出了插件但没有自己的编辑器命令的项目会跳过钩子并给出提示；运行 `go tool game generate editor` 添加一个即可。没有列出插件的项目完全不会运行编辑器命令。
+
 ## 示例游戏下载
 
 每次发布都会在 [GitHub Releases](https://github.com/nsgo-dev/game/releases) 上随版本附带由 `go tool game release` 构建的可游玩示例游戏 Cave Run（`examples/caverun`），详见[最新发布页](https://github.com/nsgo-dev/game/releases/latest)中的 **Sample game (Cave Run)** 表格：

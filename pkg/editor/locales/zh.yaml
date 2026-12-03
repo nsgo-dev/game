@@ -1080,12 +1080,15 @@ strings:
   buildRelease.stepCheckProject: 检查项目
   buildRelease.stepCompileGo: 编译 Go 代码
   buildRelease.stepDetailMeasure: 体积与帧时间
+  buildRelease.stepDetailNoPluginHooks: 没有插件钩子
   buildRelease.stepDetailPackAssets: 图集、音频与场景
   buildRelease.stepDetailSignMacOS: Developer ID · 已公证
   buildRelease.stepDetailSmokeHeadless: 无头运行主场景
   buildRelease.stepDetailSmokeRunner: 需要试玩运行器
   buildRelease.stepMeasure: 性能测量
   buildRelease.stepPackAssets: 打包资源
+  buildRelease.stepPluginsAfter: 构建后插件钩子
+  buildRelease.stepPluginsBefore: 构建前插件钩子
   buildRelease.stepSign: 签名
   buildRelease.stepSmokePlaytest: 冒烟试玩
   buildRelease.stopServing: 停止服务

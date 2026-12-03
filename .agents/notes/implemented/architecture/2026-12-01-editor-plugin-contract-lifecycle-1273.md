@@ -30,3 +30,4 @@ Extend `editor.Plugin` with module identity, compatibility checks, lifecycle tra
 
 - **Benefits**: Incompatible editor plugins fail loudly with structured `PluginProblems()` diagnostics instead of misbehaving silently; plugins can reliably own caches, watchers, and background bridges with deterministic startup/shutdown ordering; `examples/fieldmedic/healthplugin` declares `Module` and `API` in sync with `health.Plugin()`.
 - **Costs**: Every `editor.Plugin` literal must now set `API: gameplugin.APIVersion`; plugins implementing `Events` must avoid blocking the editor goroutine.
+- **Related**: build hooks run for the plugins this lifecycle turns on, in the same `plugins:` order ([plugin-build-hooks-1281](2026-12-03-plugin-build-hooks-1281.md)).

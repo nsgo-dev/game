@@ -240,6 +240,17 @@ When an export preset in `game.yaml` declares `delivery` (`main`, `subpackages`,
 - Groups listed under `remote` are removed from the built package and written to `<output>/remote/<target>/` with content-hashed filenames and a canonical `remote.yaml` manifest for CDN hosting (`remote.With` in `pkg/assets/remote`).
 - If either `caps.main` or `caps.total` is exceeded, `game release` fails and prints the exceeded byte counts alongside the largest files per package. See [Asset delivery](project.md#asset-delivery) and [Assets](assets.md#delivery-per-export-preset) for the YAML format and runtime `SubpackageHost` loading.
 
+### Plugin build hooks
+
+Editor plugins that set [build hooks](editor.md#build-hooks-1281) (`editor.Plugin.BuildHooks`) run around `go tool game release` as they do on the editor's Build and Release screen. `game release` does not link a project's plugins, so when `game.yaml` lists any under `plugins:` it runs the project's own editor command, found as [`game editor`](cli.md#editor) finds it, with `-build-hook before -build-info <file.json>` before each `nsgo build` and `-build-hook after` once the packages are verified and the credits file is written, once per preset build. The JSON file describes that build: the project directory, the preset's platform, its targets, the output directory, the channel and whether it is a dry run. The command opens the project without a window, prints the hooks it runs (`build hooks before: levels`), and runs them in `plugins:` order; a hook's error names its plugin and stops the release before anything later runs.
+
+```sh
+# List the hooks and let them check what they would do, without building or writing anything
+go tool game release -dry-run
+```
+
+`-dry-run` runs the hooks with `BuildInfo.DryRun` set, around the printed `nsgo build` command, so they are listed and can check their inputs while `BuildInfo.WriteFile` writes nothing. A project that lists plugins but has no editor command of its own skips the hooks with a note; run `go tool game generate editor` to add one. A project that lists no plugins runs no editor command at all.
+
 ## Sample game builds
 
 Prebuilt playable packages of Cave Run (`examples/caverun`), built with `go tool game release`, are attached to every release on [GitHub Releases](https://github.com/nsgo-dev/game/releases) (see the **Sample game (Cave Run)** section of the [latest release](https://github.com/nsgo-dev/game/releases/latest)):

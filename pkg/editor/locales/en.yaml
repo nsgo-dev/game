@@ -1080,12 +1080,15 @@ strings:
   buildRelease.stepCheckProject: Check project
   buildRelease.stepCompileGo: Compile Go
   buildRelease.stepDetailMeasure: size and frame time
+  buildRelease.stepDetailNoPluginHooks: no plugin hooks
   buildRelease.stepDetailPackAssets: atlases, audio, and scenes
   buildRelease.stepDetailSignMacOS: Developer ID · notarized
   buildRelease.stepDetailSmokeHeadless: headless main scene
   buildRelease.stepDetailSmokeRunner: requires playtest runner
   buildRelease.stepMeasure: Measure
   buildRelease.stepPackAssets: Pack assets
+  buildRelease.stepPluginsAfter: Plugins after build
+  buildRelease.stepPluginsBefore: Plugins before build
   buildRelease.stepSign: Sign
   buildRelease.stepSmokePlaytest: Smoke playtest
   buildRelease.stopServing: Stop serving

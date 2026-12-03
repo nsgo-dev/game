@@ -3441,6 +3441,10 @@ func localizedBuildStepLabel(ed *Editor, label string) string {
 		return ed.T("buildRelease.stepSmokePlaytest")
 	case "Measure":
 		return ed.T("buildRelease.stepMeasure")
+	case "Plugins before build":
+		return ed.T("buildRelease.stepPluginsBefore")
+	case "Plugins after build":
+		return ed.T("buildRelease.stepPluginsAfter")
 	default:
 		return label
 	}
@@ -3462,6 +3466,8 @@ func localizedBuildStepDetail(ed *Editor, detail string) string {
 		return ed.T("buildRelease.deltaNotMeasured")
 	case "size and frame time":
 		return ed.T("buildRelease.stepDetailMeasure")
+	case "no plugin hooks":
+		return ed.T("buildRelease.stepDetailNoPluginHooks")
 	default:
 		return detail
 	}

@@ -1128,6 +1128,30 @@ func main() {
 
 [Field Medic](https://github.com/nsgo-dev/game/tree/main/examples/fieldmedic)（`examples/fieldmedic`）就是按这种方式组织的可运行游戏。它的病人带有 `health` 组件（`health` 包，其中 `hp` 字段设置了 `Editor: "health.bar"`），它的 `cmd/editor` 注册了 `health` 插件（`healthplugin` 包，声明了 `Module: health.Module` 与 `API: gameplugin.APIVersion`）：一个停靠在检查器右侧的 Ward 面板，列出每个病人的生命值，其中的 Heal All 按钮（同时注册为命令及 `AgentEdit` 类型的 MCP 工具 `plugin.health.heal_all`）在 `Editor.History` 上执行一个可撤销步骤，一次治好所有病人；为带 `health` 组件的对象提供的 `"Heal"` 对象上下文操作（`plugin.health.heal`）；一个用于 `hp` 的 `health.bar` 逐字段绘制器，展示数值输入框与剩余生命值条形图，同时让 `max` 继续使用通用检查器行；一个 Admit 工具，在视口按下处放置一个病人，并在工具启用时为每个病人画出轮廓；以及一个 `.ward.csv` 病房名单导入器（`health.roster`，带类型化设置，会在名单旁写出 `.roster.yaml`）和红十字资源预览。它的测试在编辑器中打开游戏自己的项目，操作面板、绘制器、上下文菜单、工具、MCP 服务器、导入器和预览。编辑器自身的测试中也有一个更小的 `health` 插件（`pkg/editor/plugin_test.go`）。
 
+### 构建钩子（#1281）
+
+`Plugin.BuildHooks` 在发布构建前后运行插件的代码，让生成数据、校验内容、剔除调试资源、对导出结果做后处理等步骤放在编辑器命令里，而不会随游戏发布；构建与发布界面和 `game release` 以同样的方式运行它们：
+
+```go
+editor.Plugin{
+	Name: "levels", Module: "example.com/levels", API: gameplugin.APIVersion,
+	BuildHooks: editor.BuildHooks{
+		Before: func(ctx context.Context, b editor.BuildInfo) error {
+			return b.WriteFile("data/levels.yaml", levelsYAML()) // 项目目录和 b.OutputDir 之外的路径会被拒绝
+		},
+		After: func(ctx context.Context, b editor.BuildInfo, artifacts []editor.BuildArtifact) error {
+			return checkNoDebugAssets(artifacts)
+		},
+	},
+}
+```
+
+- **何时运行、按什么顺序**：`Before` 在编译 Go 之前运行，`After` 在包构建完成之后运行；每个平台预设各运行一次，按 `plugins:` 的顺序，只运行已启用插件的钩子（`BuildHookPlugins`、`RunBuildHooks`）。在构建与发布界面上，它们是 `Check project` 与 `Compile Go` 之间的 `Plugins before build` 步骤和 `Measure` 之后的 `Plugins after build` 步骤（`BuildStepPluginsBefore`、`BuildStepPluginsAfter`）；只有当某个插件设置了对应的钩子时，预设才有该步骤。`game release` 在每次 `nsgo build` 之前、以及写完致谢文件之后运行它们（[构建与发布](shipping.md#插件构建钩子)）。
+- **收到什么**：`BuildInfo` 包含项目目录、预设的平台（一次构建多个平台时为空）、它的 `nsgo build` 目标、输出目录的绝对路径、发布通道以及 `DryRun`。`After` 还会收到输出目录中的各个条目（`BuildArtifact`，按名称排序）。钩子不在编辑器协程上运行，也拿不到 `*Editor`。
+- **可以写什么**：只能通过 `BuildInfo.WriteFile` 写文件。它拒绝项目目录和输出目录之外的路径，包括经由符号链接指向外部的路径（`ErrBuildHookPath`），也拒绝既不是不含 NUL 字节的 UTF-8 文本、扩展名又不属于媒体文件（如 `.png`、`.ogg`、`.ttf`）的数据（`ErrBuildHookBinary`）。演练（dry run）时它照常检查，但不写入任何内容。
+- **失败**：钩子返回错误时，该预设的构建在这一步失败，其后的钩子不再运行；错误是一个注明插件和阶段的 `*BuildHookError`（`plugin levels: build hook before: …`）。
+- **无窗口运行**：基于 `editorcmd` 的编辑器命令可通过 `-build-hook before|after -build-info <file.json>` 在不打开窗口的情况下运行它们，其中 JSON 文件（`editorcmd.MarshalBuildInfo`、`ParseBuildInfo`，`version: 1`，拒绝未知字段）描述这次构建。它会打开项目，在标准输出上列出要运行的钩子（`build hooks before: levels`，没有时为 `none`），对已列出但未启用的插件给出警告，并在设置了 `RequirePlugins` 时拒绝运行。
+
 ## 库面板（#493）
 
 当 `Editor.Library` 设为一个包库（`library.Open`）时（`go tool game editor -library <索引>` 就会这样设置），资源浏览器旁会出现一个面板，列出库中每个包的类型、版本、描述以及打开的项目已安装的版本。面板上的 Install、Update 和 Remove 按钮调用 `InstallPack` 和 `RemovePack`：把包的文件写到 `game.yaml` 旁边，在项目中记录包及其新增的自动加载条目和插件，然后保存项目；插件包列出的已注册插件会立即启用。正在运行、没有打开项目或项目有未保存修改（`ErrProjectDirty`）时它们会拒绝执行；由于写入的文件无法撤销，它们会清空撤销历史。从 https 库获取包时不会阻塞事件循环，包到达之前按钮显示为忙碌状态（`FetchingPack`）。库的格式以及安装会写入什么，见[资源与插件库](library.md)。
@@ -1243,7 +1267,7 @@ func main() {
 如需完整的发布前准备与对比，可通过 **Project > 构建与发布…**（`CmdBuildRelease`，快捷键 `mod+shift+r`，或调用 `OpenBuildReleaseScreen` / `CloseBuildReleaseScreen` / `BuildReleaseScreenOpen`）打开采用 Spec 设计令牌渲染的全窗口 `BuildReleaseScreenView`：
 
 - **顶部栏与构建前检查**：显示 `"Release · Version <版本> from <提交> on <分支> · last release <上一版本>"`，提供可编辑版本号（`SetReleaseVersion`）、Dry Run 开关（`SetReleaseDryRun`）以及 **Build** / **Stop** / **Resume** 控制（`StartReleaseBuild`、`StopReleaseBuild`、`ResumeReleaseBuild`）。**BEFORE EVERY BUILD** 汇总 `nsgo check`（问题数与耗时，`RefreshBuildPreflight`）、冒烟试玩摘要以及 `game.yaml` 中 `export.budgets` 声明的预算阈值（`qualityProfile`、`downloadSizeMB`、`frameTimeP95Ms`，默认 Low 档 / 80 MB / 16.7 ms）。
-- **导出预设、有序步骤与日志流**：列出每个平台的勾选复选框（`SetBuildPresetIncluded`）、平台摘要、实时状态（`Queued`、`Building`、`Notarizing`、`Done`、`Failed`、`Set up`）、产物大小及相对上一版本的增量（`SetLastReleaseBaseline`）。选中运行中的预设会展示 6 个按序执行的步骤（`Check project`、`Compile Go`、`Pack assets`、`Sign`、`Smoke playtest`、`Measure`）、与 `game release -dry-run` 一致的 `releaseplan` 命令以及持续跟随的日志（`build/<platform>.log`）。多个预设逐一串行构建；**Stop** 会保留已完成步骤，**Resume** 从中断步骤继续执行。
+- **导出预设、有序步骤与日志流**：列出每个平台的勾选复选框（`SetBuildPresetIncluded`）、平台摘要、实时状态（`Queued`、`Building`、`Notarizing`、`Done`、`Failed`、`Set up`）、产物大小及相对上一版本的增量（`SetLastReleaseBaseline`）。选中运行中的预设会展示其按序执行的步骤（`Check project`、`Compile Go`、`Pack assets`、`Sign`、`Smoke playtest`、`Measure`；当某个已启用的插件设置了[构建钩子](#构建钩子1281)时，`Check project` 之后多出 `Plugins before build`，`Measure` 之后多出 `Plugins after build`）、与 `game release -dry-run` 一致的 `releaseplan` 命令以及持续跟随的日志（`build/<platform>.log`）。多个预设逐一串行构建；**Stop** 会保留已完成步骤，**Resume** 从中断步骤继续执行。
 - **失败隔离与代理预设修复**：当某个预设失败（例如在 `Sign` 步骤缺少签名密钥）时，界面会展示错误标题、失败步骤与耗时、失败命令以及 `"Other platforms keep building. Nothing was uploaded."`，同时继续完成其余已勾选预设的构建。代理提出的预设修复差异（`SetBuildPresetFixProposal`）支持一键应用并重新构建（`ApplyBuildPresetFixAndRebuild`）。
 - **构建结果、真实测量与平台就绪检查**：构建完成后会通过共享的 `pkg/tooling/sizecheck` 包，按 NSGo 的 `<name>-<version>-<target>` 与 `releases/<slug>-<version>-<target><ext>` 命名规则在发布计划的输出目录中查找并测量 `nsgo build` 实际写出的产物（Web `.wasm` 使用 `MeasureWasm`，Android `.aab`/`.apk` 与 iOS `.ipa` 使用 `InspectMobilePackage`，桌面产物检查真实归档或打包目录）。找到真实产物时，界面展示产物路径、真实体积与相对上一版本的增减量、`code` / `textures` / `audio` / `other` 分类占比与增长原因、**Show in Finder**（`ShowBuildArtifactInFinder`）、**Edit preset** 以及 Web 构建的本地测试链接二维码卡片。**Smoke playtest** 步骤优先执行注入的 `Editor.ReleasePlaytestRunner`；未注入时，仅在当前宿主机桌面目标已生成真实产物且 `game.yaml` 配置了 `autoload.mainScene` 的情况下运行主场景无头模拟并回报实测 p95 帧耗时；在演练模式、缺少试玩运行器的非宿主目标或未产出构建包时，该步骤明确报告 `"not run"`，结果卡片显示 **Smoke playtest · not run**，帧耗时预算徽章显示 **Not measured**（`FrameTimeBudgetMet == false`）。同样地，当输出目录中没有真实构建产物（例如演练模式）时，绝不按源码目录估算体积：下载体积预算徽章显示 **Not measured**（`DownloadBudgetMet == false`），不渲染伪造的体积分解条，也不写入 `build/last-release.yaml` 基线。尚未具备构建条件的平台（例如 iOS）会展示 **READINESS** 清单（`EvaluateBuildReadiness`，基于与 CLI 共享的 `nsgo.yaml` 检查：`id`、`icon.apple` / `icon.png` 或默认 `assets/AppIcon.icon` / `assets/Icon.png`、`sign.identity`、`sign.profile`、与 NSGo 内置隐私清单合并的 `apple.privacy` 与 `resources/PrivacyInfo.xcprivacy`，以及 `*.touch.yaml` 布局或 `game.yaml` 的 `touchRegion` 绑定），明确区分代理可直接代办的事项（`RunBuildReadinessAction` / `RunBuildReadinessAgentSetup`，如同步 `nsgo.yaml`、生成 `resources/PrivacyInfo.xcprivacy`，或根据 `game.yaml` 现有动作生成 `controls.touch.yaml`）与需要开发者本人完成的步骤（描述文件与 Apple 签名凭据）。
 - **基于提交与已保留审查自动起草发布说明（#1050）**：**RELEASE NOTES** 会读取自上一发布标签（无标签时自初始提交）以来的 git 提交记录、已保留的审查摘要（`SetReleaseKeptReviews` / `AddReleaseKeptReview`）以及 `changelog.d/*.md` 片段，生成面向玩家的 Markdown 发布说明（`DraftReleaseNotes`、`RedraftReleaseNotes`、`DefaultReleaseNotesDraft`，支持通过 `Editor.ReleaseNotesDrafter` 接入智能体起草，并在 `editormcp` 中提供 `release_notes_draft` 工具），并显示 `"Drafted from N commits since <标签/引用>"` 徽章。在界面中就地编辑发布说明（`SetReleaseNotesText` / `SaveReleaseNotes`）会直接原子写入 `game release -release-notes` 读取的同一个 Markdown 文件（`ReleaseNotesFile` / `SetReleaseNotesFile`，默认为 `release-notes.md`），且仅修改该文件本身。
