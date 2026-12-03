@@ -335,6 +335,8 @@ if err := mcpui.Attach(bridge, mcpui.Config{
 | `game3d_bodies_list` | `tag`、`kind`（`"dynamic"`、`"static"`、`"kinematic"`、`"trigger"`）、`sleeping`、`offset`、`limit`（均可选） | `physics3d` 刚体与触发器列表（`id`、`tag`、`kind`、`position`、`rotation`、`velocity`、`angularVelocity`、`mass`、`sleeping`、`isTrigger`、`layer`、`mask`、`shape` 以及活跃接触 `contacts`），以及 `total`、`returned` 和 `active_contacts`。 |
 | `game3d_screenshot` | `width`/`height`（可选成对指定）、`path`（可选，经 `os.Root` 限制在 `ScreenshotDir` 内的相对 `.png` 路径）、`bounds`、`colliders`/`physics`、`frusta`/`cameras`、`grid`、`axes`、`wireframe`（支持顶层或嵌套在 `overlays` 中） | 若配置了 `Config.CaptureFrame` 则先抓取画面，否则通过 `render3d.DebugDraw` 与 `mcp.RenderRGBA` 渲染确定性的软件线框视图，并在其上合成请求的包围盒、碰撞体、相机视锥体、网格与坐标轴线框叠加层；返回 `width`、`height`、`format`、`bytes`、`path` 或 `png_base64` 以及 `overlays_drawn`。 |
 
+这些工具背后的序列化逻辑已导出，并在包括 `-tags release` 在内的所有构建中编译，因此无头工具（例如用 `scenemodel.Build` 加载场景、没有运行中的游戏也没有桥接器的工具）报告的节点和相机与工具完全一致：`mcp3d.Nodes(scene, built)` 返回与 `game3d_nodes_list` 相同路径的节点，`mcp3d.NodePaths(scene)` 返回每个 `*scene3d.Node` 的路径，`mcp3d.NodeFromScene3D(node, paths, built)` 返回一条 `game3d_node_inspect` 记录，`mcp3d.CameraFromScene3D(camera)` 返回 `game3d_camera` 的报告，相机为 nil 或位置不是有限值时返回错误。
+
 ### `game/mcp/mcpui` 工具
 
 `mcpui.Attach` 可检查并驱动运行中的 `*gameui.Root`、`*gameui.BuiltScreen`、`*gameui.SettingsMenu`、可选的 `*gameui.SpatialNavigator` 或自定义 `mcpui.Provider`：

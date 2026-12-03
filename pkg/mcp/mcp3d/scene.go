@@ -11,7 +11,7 @@
 //   - game3d_bodies_list: list [physics3d.World] bodies with motion kind, pose, shape, velocities, sleep state, and active contacts.
 //   - game3d_screenshot: capture or software-project a 3D frame with optional wireframe overlays (node bounds, physics colliders, camera frusta, grid, axes) as a PNG.
 //
-// Keeping this package separate from pkg/mcp lets 2D games avoid linking render3d and scenemodel. Under -tags release, [Attach] is a zero-cost no-op.
+// Keeping this package separate from pkg/mcp lets 2D games avoid linking render3d and scenemodel. Under -tags release, [Attach] is a zero-cost no-op. [Nodes], [NodePaths], [NodeFromScene3D] and [CameraFromScene3D] produce the same reports as the tools without a bridge and stay available under -tags release.
 package mcp3d
 
 import (
