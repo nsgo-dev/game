@@ -560,10 +560,11 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 35
     env:
-      ANDROID_API: "35"
+      ANDROID_API: "30"
+      ANDROID_SYSTEM_IMAGE: default
       ANDROID_ABI: x86_64
       ANDROID_NDK_VERSION: 27.2.12479018
-      AVD_NAME: nsgo-smoke-api35
+      AVD_NAME: nsgo-smoke-api30
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -625,9 +626,9 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/android-emulator
-            ${{ env.ANDROID_HOME }}/system-images/android-35/google_apis/x86_64
+            ${{ env.ANDROID_HOME }}/system-images/android-30/default/x86_64
             ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
-          key: android-smoke-v1-${{ runner.os }}-${{ runner.arch }}-api35-x86_64-ndk27.2.12479018
+          key: android-smoke-v2-${{ runner.os }}-${{ runner.arch }}-api30-default-x86_64-ndk27.2.12479018
       - name: Install Android SDK components and create AVD
         run: |
           set -euo pipefail
@@ -648,7 +649,7 @@ jobs:
           [ -x "$ANDROID_HOME/platform-tools/adb" ] || packages+=("platform-tools")
           [ -x "$ANDROID_HOME/emulator/emulator" ] || packages+=("emulator")
           [ -d "$ANDROID_HOME/platforms/android-$ANDROID_API" ] || packages+=("platforms;android-$ANDROID_API")
-          [ -d "$ANDROID_HOME/system-images/android-$ANDROID_API/google_apis/$ANDROID_ABI" ] || packages+=("system-images;android-$ANDROID_API;google_apis;$ANDROID_ABI")
+          [ -d "$ANDROID_HOME/system-images/android-$ANDROID_API/$ANDROID_SYSTEM_IMAGE/$ANDROID_ABI" ] || packages+=("system-images;android-$ANDROID_API;$ANDROID_SYSTEM_IMAGE;$ANDROID_ABI")
           [ -d "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" ] || packages+=("ndk;$ANDROID_NDK_VERSION")
           if [ "${#packages[@]}" -gt 0 ]; then
             sdkmanager --install "${packages[@]}"
@@ -656,15 +657,23 @@ jobs:
           if [ ! -f "$ANDROID_AVD_HOME/${AVD_NAME}.ini" ]; then
             echo no | avdmanager create avd --force \
               --name "$AVD_NAME" \
-              --package "system-images;android-$ANDROID_API;google_apis;$ANDROID_ABI" \
+              --package "system-images;android-$ANDROID_API;$ANDROID_SYSTEM_IMAGE;$ANDROID_ABI" \
               --device pixel_6
           fi
+      - name: Pre-warm Android x86_64 Go build cache
+        run: |
+          set -euo pipefail
+          for dir in examples/caverun examples/tutorial/ch09-ship; do
+            (cd "$dir" && go tool nsgo check -target android_x64)
+          done
       - name: Start Android emulator and wait for boot
         run: |
           set -euo pipefail
           accel_flags=(-accel on)
+          emu_cores=4
           if [ "${ANDROID_KVM:-false}" != true ]; then
             accel_flags=(-accel off)
+            emu_cores=2
           fi
           adb start-server
           "$ANDROID_HOME/emulator/emulator" \
@@ -677,9 +686,9 @@ jobs:
             -no-boot-anim \
             -camera-back none \
             -camera-front none \
-            -no-snapshot-save \
-            -memory 2048 \
-            -cores 4 \
+            -no-snapshot \
+            -memory 3072 \
+            -cores "$emu_cores" \
             >"$RUNNER_TEMP/android-emulator.log" 2>&1 &
           emu_pid=$!
           echo "$emu_pid" > "$RUNNER_TEMP/android-emulator.pid"
@@ -715,12 +724,18 @@ jobs:
           done
           if [ "$booted" -ne 1 ] || [ "$screen_ready" -ne 1 ]; then
             echo "::error::Android emulator did not finish booting and exposing screen/keyguard state within timeout (booted=$booted screen_ready=$screen_ready)"
-            adb -s emulator-5554 shell dumpsys power 2>/dev/null | head -n 40 || true
-            adb -s emulator-5554 shell dumpsys window policy 2>/dev/null || true
-            adb -s emulator-5554 shell dumpsys trust 2>/dev/null || true
+            adb -s emulator-5554 shell dumpsys power 2>&1 | head -n 40 || true
+            adb -s emulator-5554 shell dumpsys window policy 2>&1 || true
+            adb -s emulator-5554 shell dumpsys trust 2>&1 || true
             tail -n 200 "$RUNNER_TEMP/android-emulator.log" || true
             exit 1
           fi
+          adb -s emulator-5554 shell svc bluetooth disable || true
+          adb -s emulator-5554 shell settings put global bluetooth_on 0 || true
+          adb -s emulator-5554 shell settings put global stay_on_while_plugged_in 3 || true
+          adb -s emulator-5554 shell settings put system screen_off_timeout 1800000 || true
+          adb -s emulator-5554 shell settings put global verifier_verify_adb_installs 0 || true
+          adb -s emulator-5554 shell settings put global package_verifier_enable 0 || true
           adb -s emulator-5554 shell settings put global window_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global transition_animation_scale 0 || true
           adb -s emulator-5554 shell settings put global animator_duration_scale 0 || true
@@ -729,21 +744,27 @@ jobs:
       - name: Smoke-run Cave Run on Android emulator
         working-directory: examples/caverun
         run: |
+          if [ "${ANDROID_KVM:-false}" != true ]; then
+            export GOMAXPROCS=2
+          fi
           go tool nsgo test -target android -device "$AVD_NAME" -timeout 5m -run Smoke ./ || {
-            adb -s emulator-5554 shell dumpsys power 2>/dev/null | head -n 40 || true
-            adb -s emulator-5554 shell dumpsys window policy 2>/dev/null || true
-            adb -s emulator-5554 shell dumpsys trust 2>/dev/null || true
-            adb -s emulator-5554 logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F || true
+            adb -s emulator-5554 shell dumpsys power 2>&1 | head -n 40 || true
+            adb -s emulator-5554 shell dumpsys window policy 2>&1 || true
+            adb -s emulator-5554 shell dumpsys trust 2>&1 || true
+            adb -s emulator-5554 logcat -d -v brief -s nsgo:V AndroidRuntime:E SystemServer:W ActivityManager:E Watchdog:E libc:F DEBUG:F || true
             exit 1
           }
       - name: Smoke-run Star Catcher (ch09-ship) on Android emulator
         working-directory: examples/tutorial/ch09-ship
         run: |
+          if [ "${ANDROID_KVM:-false}" != true ]; then
+            export GOMAXPROCS=2
+          fi
           go tool nsgo test -target android -device "$AVD_NAME" -timeout 5m -run Smoke ./ || {
-            adb -s emulator-5554 shell dumpsys power 2>/dev/null | head -n 40 || true
-            adb -s emulator-5554 shell dumpsys window policy 2>/dev/null || true
-            adb -s emulator-5554 shell dumpsys trust 2>/dev/null || true
-            adb -s emulator-5554 logcat -d -v brief -s nsgo:V AndroidRuntime:E libc:F DEBUG:F || true
+            adb -s emulator-5554 shell dumpsys power 2>&1 | head -n 40 || true
+            adb -s emulator-5554 shell dumpsys window policy 2>&1 || true
+            adb -s emulator-5554 shell dumpsys trust 2>&1 || true
+            adb -s emulator-5554 logcat -d -v brief -s nsgo:V AndroidRuntime:E SystemServer:W ActivityManager:E Watchdog:E libc:F DEBUG:F || true
             exit 1
           }
       - name: Verify Android emulator screenshots exist
