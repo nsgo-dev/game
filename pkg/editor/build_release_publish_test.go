@@ -1066,7 +1066,7 @@ func main() {
 			for _, line := range strings.Split(key, "\n") {
 				fmt.Fprintln(os.Stderr, line)
 			}
-			fmt.Fprintln(os.Stderr, "using key file /home/dev/.cache/minigame/private."+os.Getenv("NSGO_MINIPROGRAM_APP_ID")+".key")
+			fmt.Fprintln(os.Stderr, "using key file private."+os.Getenv("NSGO_MINIPROGRAM_APP_ID")+".key")
 			fmt.Fprintln(os.Stderr, failMsg)
 			os.Exit(1)
 		}
