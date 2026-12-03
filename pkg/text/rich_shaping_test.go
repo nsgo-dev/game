@@ -119,7 +119,8 @@ func TestRichPlatformWaveKeepsClustersWhole(t *testing.T) {
 func TestRichPlatformArabicEffectsKeepJoinedForms(t *testing.T) {
 	d := &core.Drawing{}
 	text.DrawRichPlatform(d, text.ParseRich("[wave]سلام[/wave]"), core.Point{}, shapingStyle, text.RichOptions{})
-	want := []string{rlm + "س" + zwj + rlm, rlm + zwj + "ل" + zwj + rlm, rlm + zwj + "ا" + zwj + rlm, rlm + zwj + "م" + rlm}
+	// Alef joins only the letter before it, so meem after it stays in its isolated form and takes no joiner.
+	want := []string{rlm + "س" + zwj + rlm, rlm + zwj + "ل" + zwj + rlm, rlm + zwj + "ا" + rlm, rlm + "م" + rlm}
 	got := fillTexts(d)
 	if len(got) != len(want) {
 		t.Fatalf("FillText = %+v, want %q", got, want)
@@ -141,6 +142,20 @@ func TestRichPlatformArabicEffectsKeepJoinedForms(t *testing.T) {
 	}
 	if !nearPt(got[0].X, 18) || !nearPt(got[1].X, 0) {
 		t.Fatalf("spans at %v and %v, want the logical first letter rightmost at 18 and the rest at 0", got[0].X, got[1].X)
+	}
+
+	// Neither a right-joining letter (dal) before a boundary nor a non-joining one (hamza) on either side of it takes a joiner.
+	for _, c := range []struct{ markup, first, second string }{
+		{"[color=#ff0000]بد[/color]ب", "بد", "ب"},
+		{"[color=#ff0000]ب[/color]ءب", "ب", "ءب"},
+		{"[color=#ff0000]بء[/color]ب", "بء", "ب"},
+	} {
+		d = &core.Drawing{}
+		text.DrawRichPlatform(d, text.ParseRich(c.markup), core.Point{}, shapingStyle, text.RichOptions{})
+		got = fillTexts(d)
+		if len(got) != 2 || got[0].Text != rlm+c.first+rlm || got[1].Text != rlm+c.second+rlm {
+			t.Fatalf("FillText for %q = %+v, want %q and %q with no joiners", c.markup, got, c.first, c.second)
+		}
 	}
 }
 
