@@ -1,0 +1,463 @@
+package particles_test
+
+import (
+	"encoding/binary"
+	"errors"
+	"image/color"
+	"math"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/particles"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+type packedInstance struct {
+	f   [9]float32
+	rgb [3]uint8
+	a   uint8
+}
+
+func decodeSlots(t *testing.T, data []byte, skipDead bool) []packedInstance {
+	t.Helper()
+	if len(data)%particles.ParticleInstanceStride != 0 {
+		t.Fatalf("instance bytes = %d, not a multiple of %d", len(data), particles.ParticleInstanceStride)
+	}
+	var out []packedInstance
+	for off := 0; off < len(data); off += particles.ParticleInstanceStride {
+		slot := data[off : off+particles.ParticleInstanceStride]
+		if skipDead && slices.Equal(slot, make([]byte, particles.ParticleInstanceStride)) {
+			continue
+		}
+		var in packedInstance
+		for i := range in.f {
+			in.f[i] = math.Float32frombits(binary.LittleEndian.Uint32(slot[4*i:]))
+		}
+		in.rgb = [3]uint8{slot[36], slot[37], slot[38]}
+		in.a = slot[39]
+		out = append(out, in)
+	}
+	return out
+}
+
+func sortInstances(s []packedInstance) {
+	slices.SortFunc(s, func(a, b packedInstance) int {
+		for i := range 3 {
+			if a.f[i] != b.f[i] {
+				if a.f[i] < b.f[i] {
+					return -1
+				}
+				return 1
+			}
+		}
+		return 0
+	})
+}
+
+func readInstances(t *testing.T, sr *gpu.SoftwareRenderer, g *particles.GPUEmitter3D) []byte {
+	t.Helper()
+	sr.WaitIdle()
+	if err := sr.LastError(); err != nil {
+		t.Fatalf("software renderer: %v", err)
+	}
+	var got []byte
+	called := false
+	sr.Device().ReadBuffer(g.InstanceBuffer(), 0, 0, func(data []byte, err error) {
+		called = true
+		if err != nil {
+			t.Fatalf("ReadBuffer: %v", err)
+		}
+		got = slices.Clone(data)
+	})
+	if !called {
+		t.Fatal("ReadBuffer did not call back")
+	}
+	return got
+}
+
+func simulateOnce(t *testing.T, sr *gpu.SoftwareRenderer, g *particles.GPUEmitter3D, camRight, camUp math3d.Vec3) {
+	t.Helper()
+	dev := sr.Device()
+	enc := dev.BeginEncoder()
+	cp := enc.BeginComputePass()
+	if err := g.Simulate(cp, camRight, camUp); err != nil {
+		t.Fatalf("Simulate: %v", err)
+	}
+	cp.End()
+	dev.Submit(enc.Finish())
+}
+
+func closeF(a, b float32) bool {
+	d := math.Abs(float64(a - b))
+	return d <= 1e-4 || d <= 1e-4*math.Abs(float64(b))
+}
+
+func closeU8(a, b uint8) bool { return max(a, b)-min(a, b) <= 1 }
+
+func compareInstances(t *testing.T, gpuBytes, cpuBytes []byte) {
+	t.Helper()
+	got := decodeSlots(t, gpuBytes, true)
+	want := decodeSlots(t, cpuBytes, false)
+	if len(got) != len(want) {
+		t.Fatalf("GPU packed %d live instances, CPU %d", len(got), len(want))
+	}
+	sortInstances(got)
+	sortInstances(want)
+	for i := range want {
+		g, w := got[i], want[i]
+		for k := range w.f {
+			if !closeF(g.f[k], w.f[k]) {
+				t.Fatalf("instance %d float %d = %v, CPU %v\nGPU %+v\nCPU %+v", i, k, g.f[k], w.f[k], g, w)
+			}
+		}
+		if !closeU8(g.rgb[0], w.rgb[0]) || !closeU8(g.rgb[1], w.rgb[1]) || !closeU8(g.rgb[2], w.rgb[2]) || !closeU8(g.a, w.a) {
+			t.Fatalf("instance %d color = %v/%d, CPU %v/%d", i, g.rgb, g.a, w.rgb, w.a)
+		}
+	}
+}
+
+func TestGPUEmitter3DMatchesCPU(t *testing.T) {
+	curves := particles.Emitter3DConfig{
+		SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.5}, {T: 0.6, Value: 1.5}, {T: 1, Value: 0}},
+		AlphaCurve:    particles.FloatCurve{{T: 0, Value: 1}, {T: 1, Value: 0.2}},
+		RotationCurve: particles.FloatCurve{{T: 0, Value: 0}, {T: 1, Value: 2}},
+		ColorCurve:    particles.ColorCurve{{T: 0, Color: core.RGBA(0xffcc33, 1)}, {T: 0.5, Color: core.RGBA(0xff3300, 0.8)}, {T: 1, Color: core.RGBA(0x202020, 0.4)}},
+	}
+	cases := []struct {
+		name   string
+		cfg    particles.Emitter3DConfig
+		reduce bool
+	}{
+		{"world-sphere-spin-curves", particles.Emitter3DConfig{
+			Position: math3d.Vec3{X: 0.5, Y: -1}, Shape: particles.Sphere(1.5), Spread: 0.6,
+			Gravity: math3d.Vec3{Y: -9.8}, Drag: 0.7,
+			InitialRotationMin: -1, InitialRotationMax: 1, RotationSpeedMin: -3, RotationSpeedMax: 3,
+			SizeCurve: curves.SizeCurve, AlphaCurve: curves.AlphaCurve, RotationCurve: curves.RotationCurve, ColorCurve: curves.ColorCurve,
+		}, false},
+		{"local-rotated-stretched", particles.Emitter3DConfig{
+			Position: math3d.Vec3{X: -1, Z: 2}, Rotation: math3d.QuatFromAxisAngle(math3d.Vec3{X: 1, Y: 1}.Norm(), 0.8),
+			Space: particles.SpaceLocal, Shape: particles.Cone(0.5, 0.4), Billboard: particles.BillboardStretched, StretchFactor: 0.2,
+			Gravity: math3d.Vec3{X: 1, Y: -2}, Color: core.RGBA(0x33aaff, 0.9),
+		}, false},
+		{"cylindrical-box", particles.Emitter3DConfig{
+			Shape: particles.Box(2, 1, 3), Billboard: particles.BillboardCylindrical, Axis: math3d.Vec3{X: 0.2, Y: 1},
+			Spread: math.Pi, AlphaCurve: curves.AlphaCurve,
+		}, false},
+		{"reduce-flashes-red", particles.Emitter3DConfig{
+			Shape: particles.Ring3D(1), ColorCurve: particles.ColorCurve{{T: 0, Color: core.RGBA(0xff0000, 1)}, {T: 1, Color: core.RGBA(0xff2010, 0.5)}},
+		}, true},
+	}
+	camRight := math3d.Vec3{X: 0.9, Z: -0.1}
+	camUp := math3d.Vec3{X: 0.1, Y: 1}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := tc.cfg
+			cfg.Simulation = particles.SimulationGPU
+			cfg.MaxParticles = 96
+			cfg.Rate = 120
+			cfg.LifetimeMin = 150 * time.Millisecond
+			cfg.LifetimeMax = 450 * time.Millisecond
+			cfg.SpeedMin, cfg.SpeedMax = 1, 4
+			cfg.SizeMin, cfg.SizeMax = 0.1, 0.4
+			cfg.Seed = 1639
+
+			sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+			g, err := particles.NewGPUEmitter3D(nil, sr.Device(), cfg, particles.GPUEmitter3DOptions{Label: tc.name})
+			if err != nil {
+				t.Fatalf("NewGPUEmitter3D: %v", err)
+			}
+			defer g.Close()
+			cpu := particles.NewEmitter3D(cfg)
+			if tc.reduce {
+				on := func() bool { return true }
+				g.ReduceFlashes, cpu.ReduceFlashes = on, on
+			}
+
+			g.Burst(20)
+			cpu.Burst(20)
+			// Several steps per Simulate exercise queued ops; a stride of 3 then 1 covers both.
+			for frame := range 8 {
+				steps := 1
+				if frame%2 == 0 {
+					steps = 3
+				}
+				for range steps {
+					g.Step(40 * time.Millisecond)
+					cpu.Step(40 * time.Millisecond)
+				}
+				if g.Count() != cpu.Count() {
+					t.Fatalf("frame %d: GPU Count = %d, CPU %d", frame, g.Count(), cpu.Count())
+				}
+				simulateOnce(t, sr, g, camRight, camUp)
+				compareInstances(t, readInstances(t, sr, g), cpu.AppendInstances(nil, camRight, camUp))
+			}
+		})
+	}
+}
+
+func TestGPUEmitter3DCountFollowsLifetimes(t *testing.T) {
+	cfg := particles.Emitter3DConfig{
+		Simulation:   particles.SimulationGPU,
+		MaxParticles: 300,
+		Rate:         900,
+		LifetimeMin:  100 * time.Millisecond,
+		LifetimeMax:  700 * time.Millisecond,
+		Seed:         7,
+	}
+	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+	g, err := particles.NewGPUEmitter3D(nil, sr.Device(), cfg, particles.GPUEmitter3DOptions{})
+	if err != nil {
+		t.Fatalf("NewGPUEmitter3D: %v", err)
+	}
+	defer g.Close()
+	cpu := particles.NewEmitter3D(cfg)
+	for i := range 240 {
+		dt := time.Duration(10+i%9) * time.Millisecond
+		g.Step(dt)
+		cpu.Step(dt)
+		if i%60 == 59 {
+			g.Burst(50)
+			cpu.Burst(50)
+		}
+		if d := g.Count() - cpu.Count(); d < -1 || d > 1 {
+			t.Fatalf("step %d: GPU Count = %d, CPU %d", i, g.Count(), cpu.Count())
+		}
+	}
+	if g.Count() == 0 || g.Count() > cfg.MaxParticles {
+		t.Fatalf("Count = %d, want within (0, %d]", g.Count(), cfg.MaxParticles)
+	}
+	g.Advance(time.Second)
+	if g.Count() != 0 || g.Active() {
+		t.Fatalf("after outliving every lifetime: Count = %d, Active = %v", g.Count(), g.Active())
+	}
+}
+
+func TestGPUEmitter3DClearAndReset(t *testing.T) {
+	cfg := particles.Emitter3DConfig{
+		Simulation:   particles.SimulationGPU,
+		MaxParticles: 32,
+		LifetimeMin:  time.Hour,
+		Shape:        particles.Sphere(2),
+		SpeedMin:     1,
+		SpeedMax:     2,
+		Seed:         99,
+	}
+	camRight, camUp := math3d.Vec3Right(), math3d.Vec3Up()
+	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+	g, err := particles.NewGPUEmitter3D(nil, sr.Device(), cfg, particles.GPUEmitter3DOptions{})
+	if err != nil {
+		t.Fatalf("NewGPUEmitter3D: %v", err)
+	}
+	defer g.Close()
+
+	g.Burst(64)
+	if g.Count() != 32 {
+		t.Fatalf("Burst past MaxParticles: Count = %d, want 32", g.Count())
+	}
+	simulateOnce(t, sr, g, camRight, camUp)
+	first := readInstances(t, sr, g)
+	if live := decodeSlots(t, first, true); len(live) != 32 {
+		t.Fatalf("after Burst the GPU packs %d live instances, want 32", len(live))
+	}
+
+	g.Clear()
+	if g.Count() != 0 {
+		t.Fatalf("Clear: Count = %d", g.Count())
+	}
+	simulateOnce(t, sr, g, camRight, camUp)
+	if live := decodeSlots(t, readInstances(t, sr, g), true); len(live) != 0 {
+		t.Fatalf("after Clear the GPU still packs %d live instances", len(live))
+	}
+
+	g.Reset()
+	g.Burst(32)
+	simulateOnce(t, sr, g, camRight, camUp)
+	if again := readInstances(t, sr, g); !slices.Equal(first, again) {
+		t.Fatal("Reset then the same Burst packs different instances")
+	}
+}
+
+func TestGPUEmitter3DRefusesWhatTheDeviceCannotRun(t *testing.T) {
+	sr := gpu.NewSoftwareRenderer(16, 16, gpu.FormatUndefined)
+	dev := sr.Device()
+	limit := dev.Limits().MaxStorageBufferBindingSize
+	cfg := particles.Emitter3DConfig{Simulation: particles.SimulationGPU, MaxParticles: int(limit/48) + 1}
+	_, err := particles.NewGPUEmitter3D(nil, dev, cfg, particles.GPUEmitter3DOptions{})
+	var le *loaderr.Error
+	if !errors.As(err, &le) || le.Field != "maxParticles" {
+		t.Fatalf("maxParticles over the storage limit: err = %v, want a loaderr naming maxParticles", err)
+	}
+	if _, err := particles.NewSimulatedEmitter3D(nil, dev, cfg, particles.SimulatedEmitter3DOptions{}); !errors.As(err, &le) {
+		t.Fatalf("NewSimulatedEmitter3D fell back instead of refusing: %v", err)
+	}
+
+	noCompute := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, gpu.Features{StorageBuffers: true})
+	err = particles.ValidateGPUConfig3D(noCompute.Device(), particles.Emitter3DConfig{Simulation: particles.SimulationGPU})
+	var ge gpu.Error
+	if !errors.As(err, &ge) || ge.Code != gpu.ErrUnsupported {
+		t.Fatalf("device without compute: err = %v, want ErrUnsupported", err)
+	}
+}
+
+func TestSimulatedEmitter3DProfiles(t *testing.T) {
+	profiles := []struct {
+		name     string
+		opts     []nsgotest.Option
+		wantGPU  bool
+		wantLive int
+	}{
+		{"compute", nil, true, 40},
+		{"webgl2-gles3", []nsgotest.Option{nsgotest.NoGPUCompute()}, false, 6},
+	}
+	view, proj, eyePos, camRight, camUp, camPos, camFwd := orthoTestCamera()
+	eye := eyePos.Vec4(1)
+	cfg := particles.Emitter3DConfig{
+		Simulation:           particles.SimulationGPU,
+		FallbackMaxParticles: 6,
+		MaxParticles:         40,
+		LifetimeMin:          time.Hour,
+		SizeMin:              3,
+		SizeMax:              3,
+		Color:                core.RGBA(0x00ff00, 1),
+		Blend:                particles.BlendAdditive,
+	}
+	for _, prof := range profiles {
+		t.Run(prof.name, func(t *testing.T) {
+			const size = 32
+			var (
+				cam  *testCameraGPU
+				pipe *gpu.Pipeline
+				sim  *particles.SimulatedEmitter3D
+			)
+			opts := append([]nsgotest.Option{nsgotest.Size(size, size), nsgotest.ManualFrames()}, prof.opts...)
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				return gpu.View(cx, gpu.ViewProps{
+					TestID: "sim3d",
+					Style:  core.Style{Width: core.Pt(size), Height: core.Pt(size)},
+					OnReady: func(dev *gpu.Device) {
+						cam = newTestCameraGPU(t, cx, dev, view, proj, eye, false)
+						var err error
+						pipe, err = particles.NewParticlePipeline(cx, dev, particles.ParticlePipelineOptions{
+							Label:        "sim3d",
+							CameraLayout: cam.layout,
+							Blend:        cfg.Blend,
+						})
+						if err != nil {
+							t.Fatalf("NewParticlePipeline: %v", err)
+						}
+						sim, err = particles.NewSimulatedEmitter3D(cx, dev, cfg, particles.SimulatedEmitter3DOptions{Label: "sim3d"})
+						if err != nil {
+							t.Fatalf("NewSimulatedEmitter3D: %v", err)
+						}
+						sim.Burst(100)
+						sim.Step(16 * time.Millisecond)
+					},
+					OnFrame: func(frame *gpu.Frame) {
+						var cp *gpu.ComputePass
+						if sim.OnGPU() {
+							cp = frame.BeginComputePass()
+						}
+						if err := sim.Prepare(cp, camPos, camFwd, camRight, camUp); err != nil {
+							t.Fatalf("Prepare: %v", err)
+						}
+						if cp != nil {
+							cp.End()
+						}
+						pass := frame.BeginRenderPass(gpu.RenderPassDesc{})
+						pass.ClearColor(core.RGB(0x000000))
+						pass.SetPipeline(pipe)
+						pass.SetBindGroup(0, cam.group)
+						sim.Draw(pass)
+						pass.End()
+						frame.Submit()
+					},
+				})
+			}, opts...)
+
+			app.Advance(16 * time.Millisecond)
+
+			if sim.OnGPU() != prof.wantGPU {
+				t.Fatalf("OnGPU = %v, want %v", sim.OnGPU(), prof.wantGPU)
+			}
+			if (sim.CPU() == nil) != prof.wantGPU || (sim.GPU() == nil) == prof.wantGPU {
+				t.Fatalf("CPU() = %v, GPU() = %v for OnGPU %v", sim.CPU(), sim.GPU(), sim.OnGPU())
+			}
+			if sim.Count() != prof.wantLive {
+				t.Fatalf("Count = %d, want %d", sim.Count(), prof.wantLive)
+			}
+			if got := sim.Config().MaxParticles; got != prof.wantLive {
+				t.Fatalf("Config().MaxParticles = %d, want %d", got, prof.wantLive)
+			}
+			img, err := app.GPUReadPixels("id:sim3d")
+			if err != nil {
+				t.Fatalf("GPUReadPixels: %v", err)
+			}
+			wantRGBA(t, img, size/2, size/2, color.RGBA{R: 0, G: 255, B: 0, A: 255}, 3)
+			wantRGBA(t, img, 1, 1, color.RGBA{R: 0, G: 0, B: 0, A: 255}, 3)
+		})
+	}
+}
+
+func TestGPUDefinitionRunsOnBothSimulators(t *testing.T) {
+	src := []byte(`version: 1
+simulation: gpu
+maxParticles: 200000
+fallbackMaxParticles: 8000
+rate: 100000
+lifetimeMin: 1.5s
+lifetimeMax: 2.5s
+shape:
+  kind: box
+  width: 40
+  height: 1
+  depth: 40
+gravity:
+  y: -9.8
+blend: additive
+`)
+	cfg, err := particles.UnmarshalConfig3DYAML(src)
+	if err != nil {
+		t.Fatalf("UnmarshalConfig3DYAML: %v", err)
+	}
+	if cfg.Simulation != particles.SimulationGPU || cfg.FallbackMaxParticles != 8000 || cfg.MaxParticles != 200000 {
+		t.Fatalf("decoded %+v", cfg)
+	}
+	saved, err := particles.MarshalConfig3DYAML(cfg)
+	if err != nil {
+		t.Fatalf("MarshalConfig3DYAML: %v", err)
+	}
+	if again, err := particles.UnmarshalConfig3DYAML(saved); err != nil || again.Simulation != cfg.Simulation || again.FallbackMaxParticles != cfg.FallbackMaxParticles {
+		t.Fatalf("round trip: %+v, %v", again, err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		features gpu.Features
+		onGPU    bool
+		max      int
+	}{
+		{"compute", gpu.Features{StorageBuffers: true, StorageTextures: true, Compute: true}, true, 200000},
+		{"no-compute", gpu.Features{}, false, 8000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sr := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, tc.features)
+			sim, err := particles.NewSimulatedEmitter3D(nil, sr.Device(), cfg, particles.SimulatedEmitter3DOptions{})
+			if err != nil {
+				t.Fatalf("NewSimulatedEmitter3D: %v", err)
+			}
+			defer sim.Close()
+			if sim.OnGPU() != tc.onGPU || sim.Config().MaxParticles != tc.max {
+				t.Fatalf("OnGPU = %v, MaxParticles = %d; want %v, %d", sim.OnGPU(), sim.Config().MaxParticles, tc.onGPU, tc.max)
+			}
+			sim.Step(50 * time.Millisecond)
+			if want := min(5000, tc.max); sim.Count() < want-1 || sim.Count() > want {
+				t.Fatalf("Count after 50 ms at 100000/s = %d, want %d", sim.Count(), want)
+			}
+		})
+	}
+}

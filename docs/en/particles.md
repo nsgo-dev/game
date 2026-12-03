@@ -448,7 +448,65 @@ On Apple Silicon (10,000 active particles, `0 B/op`, `0 allocs/op` across every 
 
 Every 10k feature path fits well within a 16.6 ms (60 fps) desktop frame budget with zero steady-state allocations.
 
-3D particle definitions accept `simulation: cpu|gpu` and `fallbackMaxParticles` metadata for future compute simulators, while CPU remains the compatible runtime path.
+### GPU simulation for large 3D effects
+
+A 3D definition with `simulation: gpu` steps and packs its particles in compute shaders, so an effect of hundreds of thousands of particles costs the engine goroutine little more than emitting the new ones. On a device without compute (WebGL 2, OpenGL ES 3.0) the same file runs on the CPU, with `fallbackMaxParticles`, when set, in place of `maxParticles`:
+
+```yaml
+version: 1
+simulation: gpu
+maxParticles: 200000
+fallbackMaxParticles: 8000
+rate: 100000
+lifetimeMin: 1.5s
+lifetimeMax: 2.5s
+shape:
+  kind: box
+  width: 40
+  height: 1
+  depth: 40
+gravity:
+  y: -9.8
+blend: additive
+```
+
+`NewSimulatedEmitter3D` picks the simulator from the definition and the device, so games switch by data:
+
+```go
+// In gpu.View OnReady:
+rain, err := particles.NewSimulatedEmitter3D(cx, dev, cfg, particles.SimulatedEmitter3DOptions{})
+
+// In fixed Update:
+rain.Step(dt)
+
+// In gpu.View OnFrame, before the render pass that draws it:
+var cp *gpu.ComputePass
+if rain.OnGPU() {
+	cp = frame.BeginComputePass()
+}
+_ = rain.Prepare(cp, cam.Pos, cam.Forward(), cam.Right(), cam.Up())
+if cp != nil {
+	cp.End()
+}
+pass.SetPipeline(pipe) // from NewParticlePipeline, as above
+pass.SetBindGroup(0, camBuf.BindGroup())
+rain.Draw(pass)
+```
+
+`Step`, `Advance`, `Burst`, `Count`, `Active`, `Clear` and `Reset` behave on both simulators as on `Emitter3D`. The GPU path, `GPUEmitter3D`:
+
+- Emits on the CPU from the same seeded PCG stream as `Emitter3D`, so a particle's spawn position, velocity, lifetime, size and rotation match the CPU path, and uploads only the new particles; the GPU ages, integrates, expires and packs every slot, and the CPU never reads particle data back.
+- Runs every field of the 3D definition, curves, `space: local`, all billboard modes and `ReduceFlashes` included.
+- Has no per-particle reads (`Particle`, `Particles`) and no `SortByDepth`: `CPU()` returns nil, and alpha-blended effects draw unsorted, so prefer `blend: additive` for large effects.
+- Draws `maxParticles` instances in one call, dead slots zero-sized, because NSGo has no indirect draw yet.
+- Is visual only: GPU results differ in the last bits between vendors, so keep it out of replay state checks.
+- Refuses a `maxParticles` the device cannot hold, naming the field (`ValidateGPUConfig3D`), instead of falling back.
+
+```sh
+go tool nsgo test ./pkg/particles -- -run '^$' -bench 200k
+```
+
+For the 200,000-particle effect above, stepping and packing on the CPU (`BenchmarkEmitter3D200kStepAndPack`) takes about 35 ms a frame on a Ryzen 9 3900X, while the CPU's share of the GPU path (`BenchmarkGPUEmitter3D200kStep`) takes about 0.8 ms, with no allocations.
 
 ## Damping, radial and tangential forces
 

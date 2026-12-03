@@ -1,0 +1,41 @@
+# Agent Note: 3D particles simulate in compute shaders with CPU emission
+
+Status: implemented
+
+## Problem
+
+`Emitter3D` steps every live particle in Go and uploads every packed instance each frame, so a 200,000-particle effect costs the engine goroutine about 35 ms a frame and uploads 8 MB. A definition with `simulation: gpu` (added in [particle simulation metadata](2026-11-29-particle-simulation-1639.md)) had no simulator behind it.
+
+## Decision
+
+`GPUEmitter3D` (`pkg/particles/gpusim3d.go`) runs the per-frame work in compute shaders and keeps emission on the CPU:
+
+- `Step` and `Burst` draw each new particle from an internal `Emitter3D` used only as a spawner (`emitBatch`, capped at one particle so its arrays stay one batch long), so spawn position, velocity, lifetime, size and rotation come from the same PCG stream, in the same order, as the CPU path. Only the new particles are uploaded, as 64-byte spawn records naming their slot.
+- The CPU owns slot allocation: a free list and a typed min-heap of expiry times. `Count` is the heap's length, so it needs no readback and matches `Emitter3D.Count` within one step. The GPU decides expiry itself from its float32 age (`simulate`); a slot the heap frees a step early is overwritten by the next spawn, never read.
+- `Simulate(pass, camRight, camUp)` records, into the caller's compute pass, a `clear_particles` dispatch after `Clear`, then per queued op a `simulate` and a `spawn` dispatch, then one `pack` that writes every slot's 40-byte instance, zero-sized when dead, in the `GPUParticles3D` layout, so `NewParticlePipeline`'s pipelines draw it unchanged. Each dispatch reads its own uniform buffer and bind group from a pool, because several `Step` calls may queue before one `Simulate`.
+- Curves upload as their stops, and `pack` evaluates them exactly as `FloatCurve.At` and `ColorCurve.At` do, including byte rounding of colors; `ReduceFlashes` desaturation is ported to WGSL.
+- `Draw` draws `MaxParticles` instances in one call.
+- `NewSimulatedEmitter3D` chooses: `gpu` with compute runs `GPUEmitter3D`; otherwise an `Emitter3D` drawn through `GPUParticles3D`, with `FallbackMaxParticles` replacing `MaxParticles` when a `gpu` definition falls back. `ValidateGPUConfig3D` refuses, naming `maxParticles`, a capacity over the device's storage binding size or dispatch limit, and `NewSimulatedEmitter3D` returns that error instead of falling back, since the author asked for an effect that size.
+
+## Constraints from NSGo
+
+- NSGo's WGSL compiler lowers only a module's first `@compute` entry point (`internal/shader/wgsl/pipeline.go` in v0.4.1), so a pipeline naming a later entry silently runs the first. Each entry point is compiled as its own module: `gpuSimCommonWGSL` plus one entry (`gpusim3d_wgsl.go`).
+- `gpu.RenderPass` has no indirect draw, so alive-list compaction would not save the vertex work; dead slots are drawn zero-sized instead.
+
+## Alternatives considered
+
+- Emitting on the GPU from a per-particle hash of seed and spawn index: keeps the CPU out entirely, but the CPU then cannot know lifetimes, so `Count` needs an async readback and spawns no longer match the CPU path, which the parity tests rely on. CPU emission costs about 0.8 ms a frame at 100,000 spawns a second.
+- A GPU dead list with atomics and indirect draw: the standard design, blocked on indirect draw in NSGo and on readback for `Count`.
+- Curves baked into small lookup textures, as the issue suggested: cheaper per particle for long curves, but approximate; definitions have a handful of stops, and exact evaluation lets tests compare against `Emitter3D` within float rounding.
+- A dynamic-offset uniform ring for per-op parameters: one buffer instead of a pool, but its growth and alignment handling were more code than a pool of small buffers.
+
+## Testing
+
+`pkg/particles/gpusim3d_test.go` runs the shaders on NSGo's software renderer and compares the packed instances with `Emitter3D.AppendInstances` for world and local space, every billboard mode, curves, drag, gravity and `ReduceFlashes`; it checks counts against `Emitter3D` over lifetimes and bursts, `Clear` and `Reset`, refusal of an oversized `maxParticles`, and the same definition under `nsgotest` with and without compute. `gpusim3d_bench_test.go` compares the engine goroutine's cost for a 200,000-particle effect on both paths.
+
+## Consequences
+
+- Large 3D effects cost the engine goroutine the spawn rate, not the particle count, on devices with compute, and the same file still runs on WebGL 2.
+- GPU emitters are visual only and stay out of replay state checks; they have no per-particle reads and no depth sorting, so alpha-blended effects draw unsorted.
+- The vertex stage runs for every slot, live or not, until NSGo has indirect draw.
+- Remaining work under #1639: a `RenderStats` field for GPU particle counts, optional bitonic sorting, compaction with indirect draw, and refusing at load the #1377 fields the GPU path does not run once they exist.

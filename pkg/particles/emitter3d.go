@@ -160,10 +160,9 @@ type Particle3D struct {
 
 // Emitter3DConfig is a serializable, reloadable snapshot of an [Emitter3D]'s configuration.
 type Emitter3DConfig struct {
-	// Simulation selects the intended simulator. Empty and "cpu" select the
-	// compatible CPU path. "gpu" is metadata until a compute simulator exists.
+	// Simulation selects the simulator [NewSimulatedEmitter3D] runs: empty and "cpu" an [Emitter3D], "gpu" a [GPUEmitter3D] on devices with compute shaders.
 	Simulation string
-	// FallbackMaxParticles caps a future CPU fallback when Simulation is "gpu".
+	// FallbackMaxParticles, when positive, replaces MaxParticles on the CPU emitter a "gpu" definition falls back to on devices without compute shaders.
 	FallbackMaxParticles int
 	Position             math3d.Vec3
 	Direction            math3d.Vec3
@@ -282,10 +281,9 @@ func (c Emitter3DConfig) cloneWithDepth(depth int) Emitter3DConfig {
 //
 // Two emitters configured with the same fields and Seed and stepped identically produce bit-for-bit identical particles and packed GPU instance bytes.
 type Emitter3D struct {
-	// Simulation records the intended simulator metadata. Empty and "cpu" select
-	// the compatible CPU path.
+	// Simulation records which simulator the definition asks for; an Emitter3D always simulates on the CPU, and [NewSimulatedEmitter3D] reads it to choose.
 	Simulation string
-	// FallbackMaxParticles caps a future CPU fallback when Simulation is "gpu".
+	// FallbackMaxParticles records the definition's CPU fallback cap; see [Emitter3DConfig.FallbackMaxParticles].
 	FallbackMaxParticles int
 	// Position is the emitter's world-space origin.
 	Position math3d.Vec3

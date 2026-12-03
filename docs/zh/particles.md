@@ -448,7 +448,65 @@ go tool nsgo test ./pkg/particles -- -run '^$' -bench BenchmarkEmitter3D10k
 
 全部 10,000 粒子特性路径均稳态零分配并远低于 16.6 ms（60 fps）桌面帧预算。
 
-3D 粒子定义支持 `simulation: cpu|gpu` 与 `fallbackMaxParticles` 元数据，供未来计算着色器模拟器使用，CPU 仍是兼容运行路径。
+### 大型 3D 特效的 GPU 模拟
+
+写有 `simulation: gpu` 的 3D 定义在计算着色器中步进并打包粒子，因此数十万粒子的特效在引擎 goroutine 上几乎只剩发射新粒子的开销。在没有计算着色器的设备上（WebGL 2、OpenGL ES 3.0），同一文件改在 CPU 上运行，设置了 `fallbackMaxParticles` 时以它代替 `maxParticles`：
+
+```yaml
+version: 1
+simulation: gpu
+maxParticles: 200000
+fallbackMaxParticles: 8000
+rate: 100000
+lifetimeMin: 1.5s
+lifetimeMax: 2.5s
+shape:
+  kind: box
+  width: 40
+  height: 1
+  depth: 40
+gravity:
+  y: -9.8
+blend: additive
+```
+
+`NewSimulatedEmitter3D` 根据定义与设备选择模拟器，游戏只改数据即可切换：
+
+```go
+// 在 gpu.View 的 OnReady 中：
+rain, err := particles.NewSimulatedEmitter3D(cx, dev, cfg, particles.SimulatedEmitter3DOptions{})
+
+// 在固定步 Update 中：
+rain.Step(dt)
+
+// 在 gpu.View 的 OnFrame 中、绘制它的渲染通道之前：
+var cp *gpu.ComputePass
+if rain.OnGPU() {
+	cp = frame.BeginComputePass()
+}
+_ = rain.Prepare(cp, cam.Pos, cam.Forward(), cam.Right(), cam.Up())
+if cp != nil {
+	cp.End()
+}
+pass.SetPipeline(pipe) // 来自上文的 NewParticlePipeline
+pass.SetBindGroup(0, camBuf.BindGroup())
+rain.Draw(pass)
+```
+
+`Step`、`Advance`、`Burst`、`Count`、`Active`、`Clear` 与 `Reset` 在两种模拟器上的行为都与 `Emitter3D` 相同。GPU 路径 `GPUEmitter3D`：
+
+- 在 CPU 上用与 `Emitter3D` 相同的带种子 PCG 序列发射，粒子的出生位置、速度、寿命、尺寸与旋转都与 CPU 路径一致，且只上传新粒子；GPU 负责每个槽位的老化、积分、过期与打包，CPU 从不回读粒子数据。
+- 支持 3D 定义的全部字段，包括各条曲线、`space: local`、所有公告板模式与 `ReduceFlashes`。
+- 不提供逐粒子读取（`Particle`、`Particles`）和 `SortByDepth`：`CPU()` 返回 nil，透明混合的特效不排序绘制，大型特效宜用 `blend: additive`。
+- 由于 NSGo 尚无间接绘制，每次以单次调用绘制 `maxParticles` 个实例，死亡槽位尺寸为零。
+- 仅用于视觉：不同厂商的 GPU 结果末几位不同，不要把它纳入回放状态校验。
+- 设备容纳不下的 `maxParticles` 会被拒绝并指出该字段（`ValidateGPUConfig3D`），而不是回退。
+
+```sh
+go tool nsgo test ./pkg/particles -- -run '^$' -bench 200k
+```
+
+对上面的 20 万粒子特效，在 Ryzen 9 3900X 上 CPU 步进与打包（`BenchmarkEmitter3D200kStepAndPack`）每帧约 35 ms，而 GPU 路径中 CPU 承担的部分（`BenchmarkGPUEmitter3D200kStep`）每帧约 0.8 ms，且无内存分配。
 
 ## 阻尼、径向与切向力
 

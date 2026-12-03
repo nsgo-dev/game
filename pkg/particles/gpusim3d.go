@@ -1,0 +1,684 @@
+package particles
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/loaderr"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+const (
+	// SimulationCPU, like an empty Emitter3DConfig.Simulation, runs a definition on an [Emitter3D].
+	SimulationCPU = "cpu"
+	// SimulationGPU runs a definition on a [GPUEmitter3D] where the device has compute shaders.
+	SimulationGPU = "gpu"
+)
+
+const (
+	gpuSimStateStride = 48  // pos_age, vel_life, attrs: three vec4<f32>
+	gpuSimSpawnStride = 64  // a particle's state and its slot
+	gpuSimParamsSize  = 256 // the Params uniform in gpuSimWGSL
+	gpuSimWorkgroup   = 64
+)
+
+// GPUEmitter3DOptions configures [NewGPUEmitter3D].
+type GPUEmitter3DOptions struct {
+	// Label names the GPU buffers and pipelines in capture tools.
+	Label string
+}
+
+// GPUEmitter3D simulates an [Emitter3DConfig]'s particles in compute shaders, so the per-frame cost of stepping and packing every live particle lands on the GPU instead of the engine goroutine.
+//
+// Emission stays on the CPU: Step and Burst draw each new particle's shape position, velocity, lifetime, size and rotation from the same seeded PCG stream, in the same order, as an [Emitter3D] with the same config, and upload only those new particles. The GPU ages, integrates, expires and packs every slot, and the CPU never reads particle data back. Count comes from lifetimes the CPU already knows, so it matches an Emitter3D's count within one step.
+//
+// GPU results are not bit-identical across vendors: treat a GPUEmitter3D as visual only and keep it out of replay state checks. Per-particle reads ([Emitter3D.Particle], SortByDepth) do not exist here; slots are packed in slot order, so alpha-blended effects draw unsorted.
+//
+// Use it on the engine goroutine, like the [gpu.Device] it came from. Its buffers and pipelines belong to the scope passed to [NewGPUEmitter3D].
+type GPUEmitter3D struct {
+	// ReduceFlashes, when set, is asked during Burst and Simulate; while it reports true, bursts are rate-limited to MaxReducedBurstsPerSecond per simulated second, opacity is capped at ReducedFlashAlpha and saturated reds are desaturated, as on [Emitter3D].
+	ReduceFlashes func() bool
+
+	cfg      Emitter3DConfig
+	spawner  *Emitter3D
+	capacity int
+
+	free       []int32
+	deaths     deathHeap
+	now        float64
+	emitAcc    float64
+	elapsed    time.Duration
+	burstTimes []time.Duration
+
+	ops          []gpuSimOp
+	spawnBytes   []byte
+	clearPending bool
+
+	cx        *core.Scope
+	dev       *gpu.Device
+	label     string
+	layout    *gpu.BindGroupLayout
+	pipeClear *gpu.ComputePipeline
+	pipeSim   *gpu.ComputePipeline
+	pipeSpawn *gpu.ComputePipeline
+	pipePack  *gpu.ComputePipeline
+	state     *gpu.Buffer
+	instances *gpu.Buffer
+	spawns    *gpu.Buffer
+	stops     *gpu.Buffer
+	quadVB    *gpu.Buffer
+	quadIB    *gpu.Buffer
+	params    []*gpu.Buffer
+	groups    []*gpu.BindGroup
+	spawnCap  int
+	curveOff  [4]uint32
+	curveLen  [4]uint32
+	paramData [gpuSimParamsSize]byte
+}
+
+type gpuSimOp struct {
+	dt         float32
+	spawnOff   uint32
+	spawnCount uint32
+}
+
+type particleDeath struct {
+	at   float64
+	slot int32
+}
+
+// deathHeap is a min-heap of live slots by the simulated time they expire, typed so pushing and popping allocate nothing.
+type deathHeap []particleDeath
+
+func (h *deathHeap) push(d particleDeath) {
+	*h = append(*h, d)
+	s := *h
+	for i := len(s) - 1; i > 0; {
+		parent := (i - 1) / 2
+		if s[parent].at <= s[i].at {
+			break
+		}
+		s[parent], s[i] = s[i], s[parent]
+		i = parent
+	}
+}
+
+func (h *deathHeap) pop() particleDeath {
+	s := *h
+	top := s[0]
+	n := len(s) - 1
+	s[0] = s[n]
+	s = s[:n]
+	for i := 0; ; {
+		least, l, r := i, 2*i+1, 2*i+2
+		if l < n && s[l].at < s[least].at {
+			least = l
+		}
+		if r < n && s[r].at < s[least].at {
+			least = r
+		}
+		if least == i {
+			break
+		}
+		s[i], s[least] = s[least], s[i]
+		i = least
+	}
+	*h = s
+	return top
+}
+
+// ValidateGPUConfig3D reports whether dev can simulate cfg with [NewGPUEmitter3D], naming the field to change when it cannot.
+func ValidateGPUConfig3D(dev *gpu.Device, cfg Emitter3DConfig) error {
+	if dev == nil {
+		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: nil device"}
+	}
+	if !dev.SupportsCompute() {
+		return gpu.Error{Code: gpu.ErrUnsupported, Message: "particles: GPU simulation needs compute shaders, which this device lacks"}
+	}
+	capacity := cfg.MaxParticles
+	if capacity <= 0 {
+		capacity = defaultMaxParticles
+	}
+	lim := dev.Limits()
+	if limit := lim.MaxStorageBufferBindingSize; limit > 0 && uint64(capacity)*gpuSimStateStride > limit {
+		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", limit/gpuSimStateStride),
+			"particles: maxParticles %d needs %d bytes of particle state, over this device's %d-byte storage binding limit", capacity, uint64(capacity)*gpuSimStateStride, limit)
+	}
+	if limit := lim.MaxComputeWorkgroupsPerDim; limit > 0 && gpuSimGroups(capacity) > limit {
+		return loaderr.Errorf("maxParticles", fmt.Sprintf("lower maxParticles to %d or less for this device", uint64(limit)*gpuSimWorkgroup),
+			"particles: maxParticles %d needs %d compute workgroups, over this device's limit of %d", capacity, gpuSimGroups(capacity), limit)
+	}
+	return nil
+}
+
+// NewGPUEmitter3D creates the compute pipelines and buffers that simulate cfg on dev, scoped to cx. It returns the error of [ValidateGPUConfig3D] when dev cannot simulate cfg.
+func NewGPUEmitter3D(cx *core.Scope, dev *gpu.Device, cfg Emitter3DConfig, opts GPUEmitter3DOptions) (*GPUEmitter3D, error) {
+	if err := ValidateGPUConfig3D(dev, cfg); err != nil {
+		return nil, err
+	}
+	label := opts.Label
+	if label == "" {
+		label = "particles3d gpu"
+	}
+	g := &GPUEmitter3D{
+		cfg:   cfg.clone(),
+		cx:    cx,
+		dev:   dev,
+		label: label,
+	}
+	g.capacity = cfg.MaxParticles
+	if g.capacity <= 0 {
+		g.capacity = defaultMaxParticles
+	}
+	// The spawner keeps the config and the PRNG; capping it at one particle keeps its arrays sized to one batch of spawns rather than to the whole effect.
+	g.spawner = NewEmitter3D(cfg)
+	g.spawner.MaxParticles = 1
+	g.resetSlots()
+
+	if err := g.createResources(); err != nil {
+		_ = g.Close()
+		return nil, err
+	}
+	return g, nil
+}
+
+func (g *GPUEmitter3D) createResources() error {
+	dev, cx := g.dev, g.cx
+	var err error
+	if g.layout, err = dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
+		Label: g.label + " layout",
+		Entries: []gpu.BindGroupLayoutEntry{
+			{Binding: 0, Visibility: gpu.StageCompute, Type: gpu.BindingUniform},
+			{Binding: 1, Visibility: gpu.StageCompute, Type: gpu.BindingStorage},
+			{Binding: 2, Visibility: gpu.StageCompute, Type: gpu.BindingStorage},
+			{Binding: 3, Visibility: gpu.StageCompute, Type: gpu.BindingStorageRead},
+			{Binding: 4, Visibility: gpu.StageCompute, Type: gpu.BindingStorageRead},
+		},
+	}); err != nil {
+		return err
+	}
+	for _, p := range []struct {
+		dst   **gpu.ComputePipeline
+		entry string
+		src   string
+	}{
+		{&g.pipeClear, "clear_particles", gpuSimClearWGSL},
+		{&g.pipeSim, "simulate", gpuSimStepWGSL},
+		{&g.pipeSpawn, "spawn", gpuSimSpawnWGSL},
+		{&g.pipePack, "pack", gpuSimPackWGSL},
+	} {
+		mod, err := gpu.CompileWGSL(gpuSimCommonWGSL + "\n" + p.src)
+		if err != nil {
+			return fmt.Errorf("particles: compile GPU simulation shader %s: %w", p.entry, err)
+		}
+		if *p.dst, err = dev.CreateComputePipeline(cx, gpu.ComputePipelineDesc{
+			Label:   g.label + " " + p.entry,
+			Compute: gpu.ShaderStage{Module: mod, EntryPoint: p.entry},
+			Layouts: []*gpu.BindGroupLayout{g.layout},
+		}); err != nil {
+			return err
+		}
+	}
+	if g.state, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label: g.label + " state",
+		Size:  uint64(g.capacity) * gpuSimStateStride,
+		Usage: gpu.UsageStorage | gpu.UsageCopyDst,
+	}); err != nil {
+		return err
+	}
+	if g.instances, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label: g.label + " instances",
+		Size:  uint64(g.capacity) * ParticleInstanceStride,
+		Usage: gpu.UsageStorage | gpu.UsageVertex | gpu.UsageCopySrc,
+	}); err != nil {
+		return err
+	}
+	if g.stops, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label: g.label + " curves",
+		Usage: gpu.UsageStorage | gpu.UsageCopyDst,
+		Data:  g.curveBytes(),
+	}); err != nil {
+		return err
+	}
+	if g.quadVB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label: g.label + " quad vertices",
+		Usage: gpu.UsageVertex | gpu.UsageCopyDst,
+		Data:  unitQuadVertexBytes(),
+	}); err != nil {
+		return err
+	}
+	if g.quadIB, err = dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label: g.label + " quad indices",
+		Usage: gpu.UsageIndex | gpu.UsageCopyDst,
+		Data:  unitQuadIndexBytes(),
+	}); err != nil {
+		return err
+	}
+	return g.ensureSpawnCapacity(gpuSimWorkgroup)
+}
+
+// curveBytes lays the size, alpha, rotation and color curves out as pairs of vec4<f32>: (t, value, 0, 0) then (r, g, b, a) in bytes.
+func (g *GPUEmitter3D) curveBytes() []byte {
+	var out []byte
+	put := func(vals ...float32) {
+		for _, v := range vals {
+			out = binary.LittleEndian.AppendUint32(out, math.Float32bits(v))
+		}
+	}
+	var n uint32
+	for i, c := range []FloatCurve{g.cfg.SizeCurve, g.cfg.AlphaCurve, g.cfg.RotationCurve} {
+		g.curveOff[i], g.curveLen[i] = n, uint32(len(c))
+		for _, s := range c {
+			put(s.T, s.Value, 0, 0, 0, 0, 0, 0)
+			n++
+		}
+	}
+	g.curveOff[3], g.curveLen[3] = n, uint32(len(g.cfg.ColorCurve))
+	for _, s := range g.cfg.ColorCurve {
+		r, gr, b, a := unpackColor(s.Color)
+		put(s.T, 0, 0, 0, r, gr, b, a)
+	}
+	if len(out) == 0 {
+		put(0, 0, 0, 0, 0, 0, 0, 0)
+	}
+	return out
+}
+
+func (g *GPUEmitter3D) ensureSpawnCapacity(n int) error {
+	if g.spawns != nil && n <= g.spawnCap {
+		return nil
+	}
+	next := max(n, 2*g.spawnCap, gpuSimWorkgroup)
+	buf, err := g.dev.CreateBuffer(g.cx, gpu.BufferDesc{
+		Label: g.label + " spawns",
+		Size:  uint64(next) * gpuSimSpawnStride,
+		Usage: gpu.UsageStorage | gpu.UsageCopyDst,
+	})
+	if err != nil {
+		return err
+	}
+	if g.spawns != nil {
+		_ = g.spawns.Close()
+	}
+	g.spawns, g.spawnCap = buf, next
+	// Every bind group names the spawn buffer, so they are rebuilt around the new one.
+	for _, bg := range g.groups {
+		_ = bg.Close()
+	}
+	g.groups = g.groups[:0]
+	for i := range g.params {
+		bg, err := g.bindGroup(g.params[i])
+		if err != nil {
+			return err
+		}
+		g.groups = append(g.groups, bg)
+	}
+	return nil
+}
+
+func (g *GPUEmitter3D) bindGroup(params *gpu.Buffer) (*gpu.BindGroup, error) {
+	return g.dev.CreateBindGroupDesc(g.cx, gpu.BindGroupDesc{
+		Label:  g.label + " group",
+		Layout: g.layout,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Buffer: params, Size: gpuSimParamsSize},
+			{Binding: 1, Buffer: g.state},
+			{Binding: 2, Buffer: g.instances},
+			{Binding: 3, Buffer: g.spawns},
+			{Binding: 4, Buffer: g.stops},
+		},
+	})
+}
+
+// ensureParamSlots keeps n uniform buffers, each with its bind group, so every dispatch recorded in one Simulate reads its own parameters.
+func (g *GPUEmitter3D) ensureParamSlots(n int) error {
+	for len(g.params) < n {
+		buf, err := g.dev.CreateBuffer(g.cx, gpu.BufferDesc{
+			Label: g.label + " params",
+			Size:  gpuSimParamsSize,
+			Usage: gpu.UsageUniform | gpu.UsageCopyDst,
+		})
+		if err != nil {
+			return err
+		}
+		bg, err := g.bindGroup(buf)
+		if err != nil {
+			_ = buf.Close()
+			return err
+		}
+		g.params = append(g.params, buf)
+		g.groups = append(g.groups, bg)
+	}
+	return nil
+}
+
+func (g *GPUEmitter3D) resetSlots() {
+	if cap(g.free) < g.capacity {
+		g.free = make([]int32, g.capacity)
+	}
+	g.free = g.free[:g.capacity]
+	// Slots pop from the end, so slot 0 is used first.
+	for i := range g.free {
+		g.free[i] = int32(g.capacity - 1 - i)
+	}
+	g.deaths = g.deaths[:0]
+}
+
+// Config returns a deep copy of the emitter's configuration, with its current Position and Rotation.
+func (g *GPUEmitter3D) Config() Emitter3DConfig {
+	cfg := g.cfg.clone()
+	cfg.Position = g.spawner.Position
+	cfg.Rotation = g.spawner.Rotation
+	return cfg
+}
+
+// SetTransform moves the emitter: new particles spawn from position and rotation, and in SpaceLocal every live particle follows them.
+func (g *GPUEmitter3D) SetTransform(position math3d.Vec3, rotation math3d.Quat) {
+	g.spawner.Position = position
+	g.spawner.Rotation = rotation
+}
+
+// Update advances live particles by dt and emits new ones at Rate; it is [GPUEmitter3D.Step].
+func (g *GPUEmitter3D) Update(dt time.Duration) { g.Step(dt) }
+
+// Step queues a simulation step of dt and the particles emitted at Rate during it; the next [GPUEmitter3D.Simulate] runs them. Non-positive dt does nothing.
+func (g *GPUEmitter3D) Step(dt time.Duration) { g.step(dt, true) }
+
+// Advance queues a simulation step of dt that emits nothing, so a stopped effect's particles age out.
+func (g *GPUEmitter3D) Advance(dt time.Duration) { g.step(dt, false) }
+
+func (g *GPUEmitter3D) step(dt time.Duration, emit bool) {
+	if dt <= 0 {
+		return
+	}
+	dtSec := float32(dt.Seconds())
+	g.now += float64(dtSec)
+	for len(g.deaths) > 0 && g.deaths[0].at <= g.now {
+		g.free = append(g.free, g.deaths.pop().slot)
+	}
+	g.ops = append(g.ops, gpuSimOp{dt: dtSec, spawnOff: uint32(len(g.spawnBytes) / gpuSimSpawnStride)})
+
+	if emit && g.cfg.Rate > 0 {
+		g.emitAcc += float64(g.cfg.Rate) * dt.Seconds()
+		if g.emitAcc >= 1 {
+			n := int(g.emitAcc)
+			g.emitAcc -= float64(n)
+			g.emit(min(n, len(g.free)))
+		}
+	}
+	if math.MaxInt64-g.elapsed < dt {
+		g.elapsed = math.MaxInt64
+	} else {
+		g.elapsed += dt
+	}
+}
+
+// Burst queues up to count new particles, stopping at MaxParticles, without stepping. While ReduceFlashes reports true, bursts are rate-limited to MaxReducedBurstsPerSecond per simulated second.
+func (g *GPUEmitter3D) Burst(count int) {
+	count = min(count, len(g.free))
+	if count <= 0 {
+		return
+	}
+	if g.ReduceFlashes != nil && g.ReduceFlashes() && !allowReducedBurst(&g.burstTimes, g.elapsed) {
+		return
+	}
+	g.ops = append(g.ops, gpuSimOp{spawnOff: uint32(len(g.spawnBytes) / gpuSimSpawnStride)})
+	g.emit(count)
+}
+
+// emit draws n particles from the spawner's PRNG into free slots and appends them to the last queued op.
+func (g *GPUEmitter3D) emit(n int) {
+	if n <= 0 {
+		return
+	}
+	s := g.spawner
+	s.count = 0
+	s.emitBatch(n)
+	for i := range n {
+		slot := g.free[len(g.free)-1]
+		g.free = g.free[:len(g.free)-1]
+		g.deaths.push(particleDeath{at: g.now + float64(s.life[i]), slot: slot})
+		g.spawnBytes = appendSpawn(g.spawnBytes, s.pos[i], s.vel[i], s.life[i], s.baseSize[i], s.initRot[i], s.rotSpeed[i], s.invLife[i], uint32(slot))
+	}
+	s.count = 0
+	g.ops[len(g.ops)-1].spawnCount += uint32(n)
+}
+
+func appendSpawn(dst []byte, pos, vel math3d.Vec3, life, baseSize, initRot, rotSpeed, invLife float32, slot uint32) []byte {
+	for _, v := range [...]float32{pos.X, pos.Y, pos.Z, 0, vel.X, vel.Y, vel.Z, life, baseSize, initRot, rotSpeed, invLife} {
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(v))
+	}
+	dst = binary.LittleEndian.AppendUint32(dst, slot)
+	return append(dst, make([]byte, 12)...)
+}
+
+// Count returns the number of live particles.
+func (g *GPUEmitter3D) Count() int { return len(g.deaths) }
+
+// Active reports whether the emitter has at least one live particle.
+func (g *GPUEmitter3D) Active() bool { return len(g.deaths) > 0 }
+
+// Capacity returns MaxParticles, the number of slots Draw draws.
+func (g *GPUEmitter3D) Capacity() int { return g.capacity }
+
+// Clear removes every live particle and resets the emission accumulator without reseeding the PRNG; the next Simulate clears the GPU state.
+func (g *GPUEmitter3D) Clear() {
+	g.resetSlots()
+	g.now = 0
+	g.emitAcc = 0
+	g.elapsed = 0
+	g.burstTimes = g.burstTimes[:0]
+	g.ops = g.ops[:0]
+	g.spawnBytes = g.spawnBytes[:0]
+	g.clearPending = true
+}
+
+// Reset clears every particle and reseeds the PRNG from Seed, so later steps replay the same emission.
+func (g *GPUEmitter3D) Reset() {
+	g.Clear()
+	g.spawner.Reset()
+}
+
+// Simulate records every step and burst queued since the last call into pass, then packs every slot into the instance buffer facing (camRight, camUp) for [GPUEmitter3D.Draw]. Record it before the render pass that draws the emitter.
+func (g *GPUEmitter3D) Simulate(pass *gpu.ComputePass, camRight, camUp math3d.Vec3) error {
+	if !g.Valid() {
+		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: GPUEmitter3D is not valid"}
+	}
+	if pass == nil {
+		return gpu.Error{Code: gpu.ErrInvalidDescriptor, Message: "particles: nil compute pass"}
+	}
+	slots := len(g.ops) + 1
+	if g.clearPending {
+		slots++
+	}
+	if err := g.ensureParamSlots(slots); err != nil {
+		return err
+	}
+	if err := g.ensureSpawnCapacity(len(g.spawnBytes) / gpuSimSpawnStride); err != nil {
+		return err
+	}
+	if len(g.spawnBytes) > 0 {
+		g.dev.WriteBuffer(g.spawns, 0, g.spawnBytes)
+	}
+	g.fillStaticParams(camRight, camUp)
+	groups := gpuSimGroups(g.capacity)
+
+	slot := 0
+	if g.clearPending {
+		g.writeParams(slot, gpuSimOp{})
+		pass.SetPipeline(g.pipeClear)
+		pass.SetBindGroup(0, g.groups[slot])
+		if err := pass.Dispatch(groups, 1, 1); err != nil {
+			return err
+		}
+		slot++
+	}
+	for _, op := range g.ops {
+		g.writeParams(slot, op)
+		if op.dt > 0 {
+			pass.SetPipeline(g.pipeSim)
+			pass.SetBindGroup(0, g.groups[slot])
+			if err := pass.Dispatch(groups, 1, 1); err != nil {
+				return err
+			}
+		}
+		if op.spawnCount > 0 {
+			pass.SetPipeline(g.pipeSpawn)
+			pass.SetBindGroup(0, g.groups[slot])
+			if err := pass.Dispatch(gpuSimGroups(int(op.spawnCount)), 1, 1); err != nil {
+				return err
+			}
+		}
+		slot++
+	}
+	g.writeParams(slot, gpuSimOp{})
+	pass.SetPipeline(g.pipePack)
+	pass.SetBindGroup(0, g.groups[slot])
+	if err := pass.Dispatch(groups, 1, 1); err != nil {
+		return err
+	}
+
+	g.clearPending = false
+	g.ops = g.ops[:0]
+	g.spawnBytes = g.spawnBytes[:0]
+	return nil
+}
+
+// fillStaticParams writes the parameters every dispatch of one Simulate shares: curves, color, billboard, camera and emitter transform.
+func (g *GPUEmitter3D) fillStaticParams(camRight, camUp math3d.Vec3) {
+	b := g.paramData[:]
+	clear(b)
+	putF := func(off int, vals ...float32) {
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(b[off+4*i:], math.Float32bits(v))
+		}
+	}
+	putU := func(off int, vals ...uint32) {
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(b[off+4*i:], v)
+		}
+	}
+	reduce := g.ReduceFlashes != nil && g.ReduceFlashes()
+	alphaCap := float32(1)
+	var reduceFlag uint32
+	if reduce {
+		alphaCap, reduceFlag = ReducedFlashAlpha, 1
+	}
+	stretch := g.cfg.StretchFactor
+	if stretch <= 0 {
+		stretch = defaultStretchFactor
+	}
+	putF(16, 1, alphaCap, stretch, 0)
+	putU(32, uint32(g.capacity), 0, 0, uint32(g.cfg.Billboard))
+
+	local := g.cfg.Space == SpaceLocal
+	var localFlag, rotFlag uint32
+	var rotM math3d.Mat3
+	if local {
+		localFlag = 1
+		if m, ok := quatRotationMatrix(g.spawner.Rotation); ok {
+			rotM, rotFlag = m, 1
+		}
+	}
+	putU(48, localFlag, rotFlag, reduceFlag, 0)
+	putU(64, g.curveOff[:]...)
+	putU(80, g.curveLen[:]...)
+	r, gr, bl, a := unpackColor(g.spawner.baseColor())
+	putF(96, r, gr, bl, a)
+
+	cRight, cUp, cBack := orthonormalCameraAxes(camRight, camUp)
+	putF(112, cRight.X, cRight.Y, cRight.Z, 0)
+	putF(128, cUp.X, cUp.Y, cUp.Z, 0)
+	putF(144, cBack.X, cBack.Y, cBack.Z, 0)
+	if g.cfg.Billboard == BillboardCylindrical {
+		cylRight, cylUp := cylindricalAxes(g.cfg.Axis, cRight, cBack)
+		putF(160, cylRight.X, cylRight.Y, cylRight.Z, 0)
+		putF(176, cylUp.X, cylUp.Y, cylUp.Z, 0)
+	}
+	putF(192, rotM[0], rotM[1], rotM[2], 0)
+	putF(208, rotM[3], rotM[4], rotM[5], 0)
+	putF(224, rotM[6], rotM[7], rotM[8], 0)
+	p := g.spawner.Position
+	putF(240, p.X, p.Y, p.Z, 0)
+}
+
+// writeParams fills op's step fields into the shared parameters and uploads them to uniform slot.
+func (g *GPUEmitter3D) writeParams(slot int, op gpuSimOp) {
+	b := g.paramData[:]
+	damp := float32(1)
+	if g.cfg.Drag > 0 {
+		damp = float32(math.Exp(float64(-g.cfg.Drag * op.dt)))
+	}
+	grav := g.cfg.Gravity
+	for i, v := range [...]float32{grav.X * op.dt, grav.Y * op.dt, grav.Z * op.dt, op.dt} {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(v))
+	}
+	binary.LittleEndian.PutUint32(b[16:], math.Float32bits(damp))
+	binary.LittleEndian.PutUint32(b[36:], op.spawnOff)
+	binary.LittleEndian.PutUint32(b[40:], op.spawnCount)
+	g.dev.WriteBuffer(g.params[slot], 0, b)
+}
+
+// Draw binds the unit quad and the instance buffer Simulate packed, then records one [gpu.RenderPass.DrawIndexedInstanced] over every slot; dead slots are zero-sized and cover no pixels. The pass needs a pipeline built with [ParticleVertexLayouts], such as [NewParticlePipeline]'s, and its bind groups set.
+func (g *GPUEmitter3D) Draw(pass *gpu.RenderPass) {
+	if pass == nil || !g.Valid() {
+		return
+	}
+	pass.SetVertexBuffer(0, g.quadVB, 0)
+	pass.SetVertexBuffer(1, g.instances, 0)
+	pass.SetIndexBuffer(g.quadIB, gpu.IndexUint16, 0)
+	pass.DrawIndexedInstanced(6, uint32(g.capacity), 0, 0, 0)
+}
+
+// InstanceBuffer returns the storage and vertex buffer Simulate packs, one [ParticleInstanceStride] instance per slot.
+func (g *GPUEmitter3D) InstanceBuffer() *gpu.Buffer { return g.instances }
+
+// Valid reports whether the emitter's buffers and pipelines are open on a live device.
+func (g *GPUEmitter3D) Valid() bool {
+	return g != nil && g.state.Valid() && g.instances.Valid() && g.spawns.Valid() && g.stops.Valid() &&
+		g.quadVB.Valid() && g.quadIB.Valid() && g.pipeClear.Valid() && g.pipeSim.Valid() && g.pipeSpawn.Valid() && g.pipePack.Valid()
+}
+
+// ByteSize returns the GPU memory the emitter's buffers hold.
+func (g *GPUEmitter3D) ByteSize() uint64 {
+	if g == nil {
+		return 0
+	}
+	n := g.state.Size() + g.instances.Size() + g.spawns.Size() + g.stops.Size() + g.quadVB.Size() + g.quadIB.Size()
+	for _, p := range g.params {
+		n += p.Size()
+	}
+	return n
+}
+
+// Close releases the emitter's GPU resources now rather than when its scope is disposed. It is safe to call more than once.
+func (g *GPUEmitter3D) Close() error {
+	if g == nil {
+		return nil
+	}
+	var errs []error
+	for _, bg := range g.groups {
+		errs = append(errs, bg.Close())
+	}
+	for _, p := range g.params {
+		errs = append(errs, p.Close())
+	}
+	g.groups, g.params = nil, nil
+	for _, b := range []*gpu.Buffer{g.state, g.instances, g.spawns, g.stops, g.quadVB, g.quadIB} {
+		errs = append(errs, b.Close())
+	}
+	for _, p := range []*gpu.ComputePipeline{g.pipeClear, g.pipeSim, g.pipeSpawn, g.pipePack} {
+		errs = append(errs, p.Close())
+	}
+	errs = append(errs, g.layout.Close())
+	return errors.Join(errs...)
+}
+
+func gpuSimGroups(n int) uint32 {
+	return uint32((n + gpuSimWorkgroup - 1) / gpuSimWorkgroup)
+}

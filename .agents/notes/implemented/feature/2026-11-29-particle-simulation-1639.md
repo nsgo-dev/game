@@ -17,4 +17,4 @@ Add validated `simulation` and `fallbackMaxParticles` fields to 3D particle conf
 
 ## Consequences
 
-Compute simulators can select explicit metadata without changing existing emitters. GPU simulation and capability dispatch remain follow-up work.
+Compute simulators can select explicit metadata without changing existing emitters. The compute simulator and capability dispatch are described in [GPU particle simulator](2026-12-03-gpu-particle-simulator-1639.md).

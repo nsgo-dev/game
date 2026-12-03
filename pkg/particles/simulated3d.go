@@ -1,0 +1,168 @@
+package particles
+
+import (
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+// SimulatedEmitter3DOptions configures [NewSimulatedEmitter3D].
+type SimulatedEmitter3DOptions struct {
+	// Label names the GPU resources in capture tools.
+	Label string
+}
+
+// SimulatedEmitter3D runs one 3D emitter definition on the simulator it asks for: a [GPUEmitter3D] when Simulation is "gpu" and the device has compute shaders, and otherwise an [Emitter3D] drawn through [GPUParticles3D], with FallbackMaxParticles, when set, in place of MaxParticles when a "gpu" definition falls back. Games switch simulators by editing the definition, not their code.
+type SimulatedEmitter3D struct {
+	cpu     *Emitter3D
+	cpuDraw *GPUParticles3D
+	gpuEmit *GPUEmitter3D
+}
+
+// NewSimulatedEmitter3D creates the simulator cfg selects on dev, scoped to cx. A "gpu" definition that dev cannot simulate for a reason other than missing compute, such as a maxParticles over its limits, returns that error rather than falling back.
+func NewSimulatedEmitter3D(cx *core.Scope, dev *gpu.Device, cfg Emitter3DConfig, opts SimulatedEmitter3DOptions) (*SimulatedEmitter3D, error) {
+	if dev == nil {
+		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "particles: nil device"}
+	}
+	if cfg.Simulation == SimulationGPU && dev.SupportsCompute() {
+		g, err := NewGPUEmitter3D(cx, dev, cfg, GPUEmitter3DOptions{Label: opts.Label})
+		if err != nil {
+			return nil, err
+		}
+		return &SimulatedEmitter3D{gpuEmit: g}, nil
+	}
+	cpuCfg := cfg
+	if cfg.Simulation == SimulationGPU && cfg.FallbackMaxParticles > 0 {
+		cpuCfg.MaxParticles = cfg.FallbackMaxParticles
+	}
+	e := NewEmitter3D(cpuCfg)
+	draw, err := NewGPUParticles3D(cx, dev, GPUParticles3DOptions{Label: opts.Label, Capacity: e.maxParticles()})
+	if err != nil {
+		return nil, err
+	}
+	return &SimulatedEmitter3D{cpu: e, cpuDraw: draw}, nil
+}
+
+// OnGPU reports whether the particles simulate in compute shaders.
+func (s *SimulatedEmitter3D) OnGPU() bool { return s.gpuEmit != nil }
+
+// CPU returns the CPU emitter, with its per-particle reads and depth sorting, or nil when the particles simulate on the GPU.
+func (s *SimulatedEmitter3D) CPU() *Emitter3D { return s.cpu }
+
+// GPU returns the GPU emitter, or nil when the particles simulate on the CPU.
+func (s *SimulatedEmitter3D) GPU() *GPUEmitter3D { return s.gpuEmit }
+
+// Config returns the configuration the running simulator uses; a fallback's MaxParticles is its FallbackMaxParticles.
+func (s *SimulatedEmitter3D) Config() Emitter3DConfig {
+	if s.gpuEmit != nil {
+		return s.gpuEmit.Config()
+	}
+	return s.cpu.Config()
+}
+
+// SetTransform moves the emitter's Position and Rotation.
+func (s *SimulatedEmitter3D) SetTransform(position math3d.Vec3, rotation math3d.Quat) {
+	if s.gpuEmit != nil {
+		s.gpuEmit.SetTransform(position, rotation)
+		return
+	}
+	s.cpu.Position, s.cpu.Rotation = position, rotation
+}
+
+// SetReduceFlashes sets the ReduceFlashes check of the running simulator.
+func (s *SimulatedEmitter3D) SetReduceFlashes(fn func() bool) {
+	if s.gpuEmit != nil {
+		s.gpuEmit.ReduceFlashes = fn
+		return
+	}
+	s.cpu.ReduceFlashes = fn
+}
+
+// Update advances the particles by dt and emits new ones at Rate.
+func (s *SimulatedEmitter3D) Update(dt time.Duration) { s.Step(dt) }
+
+// Step advances the particles by dt and emits new ones at Rate.
+func (s *SimulatedEmitter3D) Step(dt time.Duration) {
+	if s.gpuEmit != nil {
+		s.gpuEmit.Step(dt)
+		return
+	}
+	s.cpu.Step(dt)
+}
+
+// Advance advances the particles by dt without emitting.
+func (s *SimulatedEmitter3D) Advance(dt time.Duration) {
+	if s.gpuEmit != nil {
+		s.gpuEmit.Advance(dt)
+		return
+	}
+	s.cpu.Advance(dt)
+}
+
+// Burst emits up to count particles at once, stopping at the simulator's MaxParticles.
+func (s *SimulatedEmitter3D) Burst(count int) {
+	if s.gpuEmit != nil {
+		s.gpuEmit.Burst(count)
+		return
+	}
+	s.cpu.Burst(count)
+}
+
+// Count returns the number of live particles.
+func (s *SimulatedEmitter3D) Count() int {
+	if s.gpuEmit != nil {
+		return s.gpuEmit.Count()
+	}
+	return s.cpu.Count()
+}
+
+// Active reports whether at least one particle is live.
+func (s *SimulatedEmitter3D) Active() bool { return s.Count() > 0 }
+
+// Clear removes every particle without reseeding the PRNG.
+func (s *SimulatedEmitter3D) Clear() {
+	if s.gpuEmit != nil {
+		s.gpuEmit.Clear()
+		return
+	}
+	s.cpu.Clear()
+}
+
+// Reset removes every particle and reseeds the PRNG from Seed.
+func (s *SimulatedEmitter3D) Reset() {
+	if s.gpuEmit != nil {
+		s.gpuEmit.Reset()
+		return
+	}
+	s.cpu.Reset()
+}
+
+// Prepare makes the particles ready to draw facing (camRight, camUp): on the GPU it records the queued simulation into pass, which may then be nil only on the CPU; on the CPU it packs and uploads the live particles, sorted back to front from camPos along camForward unless the blend is additive.
+func (s *SimulatedEmitter3D) Prepare(pass *gpu.ComputePass, camPos, camForward, camRight, camUp math3d.Vec3) error {
+	if s.gpuEmit != nil {
+		return s.gpuEmit.Simulate(pass, camRight, camUp)
+	}
+	if s.cpu.Blend != BlendAdditive {
+		s.cpu.SortByDepth(camPos, camForward)
+	}
+	return s.cpuDraw.Upload(s.cpu, camRight, camUp)
+}
+
+// Draw records one instanced draw of the particles Prepare made ready into pass, which needs a pipeline built with [ParticleVertexLayouts] and its bind groups set.
+func (s *SimulatedEmitter3D) Draw(pass *gpu.RenderPass) {
+	if s.gpuEmit != nil {
+		s.gpuEmit.Draw(pass)
+		return
+	}
+	s.cpuDraw.Draw(pass)
+}
+
+// Close releases the GPU resources now rather than when the scope is disposed.
+func (s *SimulatedEmitter3D) Close() error {
+	if s.gpuEmit != nil {
+		return s.gpuEmit.Close()
+	}
+	return s.cpuDraw.Close()
+}
