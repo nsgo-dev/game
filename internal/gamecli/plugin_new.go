@@ -5,8 +5,11 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path"
@@ -14,6 +17,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -90,8 +94,8 @@ var pluginTemplateFiles = []pluginTemplateFile{
 	{src: "testdata/main.scene.yaml.tmpl", dst: "testdata/project/scenes/main.scene.yaml", editor: true},
 }
 
-// pluginPackageClashes are the names the templates import or declare at package level, which a plugin's package name must not shadow.
-var pluginPackageClashes = []string{"core", "editor", "entities", "errors", "fmt", "gameplugin", "manifest", "math", "os", "reflect", "sceneformat", "slices", "strings", "testing"}
+// pluginReservedPackages are the package names the go command treats specially, which a plugin's packages cannot take: main is a command, and testdata and vendor directories are left out of builds.
+var pluginReservedPackages = []string{"main", "testdata", "vendor"}
 
 // pluginNameStart is what a plugin's name must start with for its packages to be named after it: a Go package name starts with a letter.
 var pluginNameStart = regexp.MustCompile(`^[a-z]`)
@@ -177,8 +181,8 @@ func refuseNonEmptyDir(dir string) error {
 // pluginData returns what the templates render for a plugin called name in module, of kind, or a usage error when its packages cannot be named after it.
 func pluginData(name, module, kind string) (pluginNewData, error) {
 	pkg := strings.ReplaceAll(name, "-", "")
-	if !pluginNameStart.MatchString(name) || token.IsKeyword(pkg) || slices.Contains(pluginPackageClashes, pkg) {
-		return pluginNewData{}, usagef("plugin name %q cannot name a Go package; start it with a letter and avoid Go keywords and %s", name, strings.Join(pluginPackageClashes, ", "))
+	if !pluginNameStart.MatchString(name) || token.IsKeyword(pkg) || types.Universe.Lookup(pkg) != nil || slices.Contains(pluginReservedPackages, pkg) {
+		return pluginNewData{}, usagef("plugin name %q cannot name a Go package; start it with a letter and avoid Go keywords, predeclared identifiers and %s", name, strings.Join(pluginReservedPackages, ", "))
 	}
 	d := pluginNewData{
 		Name:          name,
@@ -257,6 +261,13 @@ func renderPluginModule(data pluginNewData, version string) ([]projectFile, erro
 			if content, err = format.Source(content); err != nil {
 				return nil, fmt.Errorf("%s: %w", f.src, err)
 			}
+			clash, err := pluginPackageClash(content, data)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f.src, err)
+			}
+			if clash != "" {
+				return nil, usagef("plugin name %q makes a package named %s, which the scaffold's code also uses for another name; choose another name", data.Name, clash)
+			}
 		}
 		dst, err := renderPluginText(f.src+" path", []byte(f.dst), data, "{%", "%}")
 		if err != nil {
@@ -265,6 +276,88 @@ func renderPluginModule(data pluginNewData, version string) ([]projectFile, erro
 		files = append(files, projectFile{name: string(dst), content: content})
 	}
 	return withParentDirs(files), nil
+}
+
+// pluginPackageClash returns the name of a plugin package that the Go source src imports and also imports or declares under that name in some other way, or "" when there is none. The packages are named after the plugin, so a name such as host or scene would otherwise make code that does not build: a local variable or another import would shadow or redeclare the package. Any declaration in the file counts, even in a function that does not use the package, which refuses a few names that would build but keeps the rule simple and safe.
+func pluginPackageClash(src []byte, data pluginNewData) (string, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return "", err
+	}
+	plugin := map[string]string{}
+	if data.RuntimePath != "" {
+		plugin[data.RuntimePath] = data.Package
+	}
+	if data.EditorPath != "" {
+		plugin[data.EditorPath] = data.EditorPackage
+	}
+	imported := map[string]bool{}
+	var others []string
+	addIdents := func(ids []*ast.Ident) {
+		for _, id := range ids {
+			others = append(others, id.Name)
+		}
+	}
+	for _, spec := range f.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			return "", err
+		}
+		switch name, ok := plugin[p]; {
+		case ok:
+			imported[name] = true
+		case spec.Name != nil:
+			others = append(others, spec.Name.Name)
+		default:
+			others = append(others, path.Base(p))
+		}
+	}
+	if len(imported) == 0 {
+		return "", nil
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncDecl:
+			if n.Recv == nil {
+				others = append(others, n.Name.Name)
+			}
+		case *ast.FuncType:
+			for _, list := range []*ast.FieldList{n.TypeParams, n.Params, n.Results} {
+				if list != nil {
+					for _, field := range list.List {
+						addIdents(field.Names)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			addIdents(n.Names)
+		case *ast.TypeSpec:
+			others = append(others, n.Name.Name)
+		case *ast.AssignStmt:
+			if n.Tok == token.DEFINE {
+				for _, e := range n.Lhs {
+					if id, ok := e.(*ast.Ident); ok {
+						others = append(others, id.Name)
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			if n.Tok == token.DEFINE {
+				for _, e := range []ast.Expr{n.Key, n.Value} {
+					if id, ok := e.(*ast.Ident); ok {
+						others = append(others, id.Name)
+					}
+				}
+			}
+		}
+		return true
+	})
+	for _, name := range others {
+		if imported[name] {
+			return name, nil
+		}
+	}
+	return "", nil
 }
 
 // renderPluginText renders src, called name, with data, failing on a missing key. The plugin's Go templates use {% %} as delimiters, since Go composite literals are full of {{.
