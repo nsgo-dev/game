@@ -2679,6 +2679,19 @@ func validateModel(p []string, where string, o *ObjectDoc) error {
 			return fieldErr(at(p, "terrain"), "sceneformat: %s names terrain with another 3D geometry source; keep one", where)
 		}
 	}
+	if o.CSG != nil {
+		// scenemodel builds the CSG node and nothing else, so another geometry source on the same object would be dropped without a word.
+		switch {
+		case o.Mesh != "":
+			return fieldErr(at(p, "csg"), "sceneformat: %s names both csg and mesh %q; keep one", where, o.Mesh)
+		case o.Model != "":
+			return fieldErr(at(p, "csg"), "sceneformat: %s names both csg and model %q; keep one", where, o.Model)
+		case o.GridMap != "":
+			return fieldErr(at(p, "csg"), "sceneformat: %s names both csg and gridMap %q; keep one", where, o.GridMap)
+		case o.Terrain != "":
+			return fieldErr(at(p, "csg"), "sceneformat: %s names both csg and terrain %q; keep one", where, o.Terrain)
+		}
+	}
 	if o.ModelNode != "" && o.ModelMesh != "" {
 		return fieldErr(at(p, "modelMesh"), "sceneformat: %s names both modelNode %q and modelMesh %q; keep one", where, o.ModelNode, o.ModelMesh)
 	}
@@ -2724,7 +2737,7 @@ func validateOccluder(p []string, where string, occ *OccluderDoc) error {
 	return nil
 }
 
-// CheckObjectModel checks the fields of o that say what it draws in 3D and how it occludes, as Validate checks them in a version 2 scene: Mesh is "" or one of MeshPrimitives, Model is "" or a slash-separated path to a .gltf or .glb file, Mesh and Model are not both set, nor ModelNode and ModelMesh, ModelNode and ModelMesh require Model, and Occluder (when set) is valid with mode "model" requiring Mesh or Model. It does not check o's descendants, and lets a caller such as an editor refuse an object before it reaches a document.
+// CheckObjectModel checks the fields of o that say what it draws in 3D and how it occludes, as Validate checks them in a version 2 scene: Mesh is "" or one of MeshPrimitives, Model is "" or a slash-separated path to a .gltf or .glb file, Mesh and Model are not both set, nor CSG with Mesh, Model, GridMap or Terrain, nor ModelNode and ModelMesh, ModelNode and ModelMesh require Model, and Occluder (when set) is valid with mode "model" requiring Mesh or Model. It does not check o's descendants, and lets a caller such as an editor refuse an object before it reaches a document.
 func CheckObjectModel(o *ObjectDoc) error {
 	where := fmt.Sprintf("object %q", o.ID)
 	if err := validateModel(nil, where, o); err != nil {

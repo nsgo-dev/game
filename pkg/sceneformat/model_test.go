@@ -33,6 +33,10 @@ func TestModelFieldsAreValidated(t *testing.T) {
 		{"v1_mesh_not_primitive", objectScene("1", "mesh: models/tree.glb"), "mesh", "mesh: models/tree.glb", "move the scene to version 2 and name the file in model"},
 		{"mesh_not_primitive", objectScene("2", "mesh: cube"), "mesh", "mesh: cube", "name a glTF file in model instead"},
 		{"mesh_and_model", objectScene("2", "mesh: box", "model: m.glb"), "mesh", "mesh: box", `names both mesh "box" and model "m.glb"`},
+		{"csg_and_mesh", objectScene("4", "mesh: box", "csg: {shape: box, size: [1, 1, 1]}"), "csg", "csg: {", `names both csg and mesh "box"`},
+		{"csg_and_model", objectScene("4", "model: m.glb", "csg: {shape: box, size: [1, 1, 1]}"), "csg", "csg: {", `names both csg and model "m.glb"`},
+		{"csg_and_grid_map", objectScene("4", "gridMap: g.gridmap.yaml", "csg: {shape: box, size: [1, 1, 1]}"), "csg", "csg: {", `names both csg and gridMap "g.gridmap.yaml"`},
+		{"csg_and_terrain", objectScene("4", "terrain: t.terrain.yaml", "csg: {shape: box, size: [1, 1, 1]}"), "csg", "csg: {", `names both csg and terrain "t.terrain.yaml"`},
 		{"node_and_mesh", objectScene("2", "model: m.glb", "modelNode: Lid", "modelMesh: LidMesh"), "modelMesh", "modelMesh: LidMesh", "names both modelNode"},
 		{"node_without_model", objectScene("2", "modelNode: Lid"), "modelNode", "modelNode: Lid", `modelNode "Lid" requires model`},
 		{"mesh_without_model", objectScene("2", "modelMesh: LidMesh"), "modelMesh", "modelMesh: LidMesh", `modelMesh "LidMesh" requires model`},
@@ -95,6 +99,28 @@ func TestOverrideSwapsPrimitiveForModel(t *testing.T) {
 	}
 	if _, err := sceneformat.Resolve(kept, scenes); err == nil || !strings.Contains(err.Error(), "names both mesh") {
 		t.Fatalf("Resolve of an override that keeps the primitive = %v, want it refused", err)
+	}
+}
+
+func TestCSGWithOtherGeometryIsRefused(t *testing.T) {
+	// A combiner with a mesh of its own: Build would keep the CSG result and drop the box.
+	combiner := "version: 4\nlayers:\n  - name: world\n    objects:\n      - id: both\n        mesh: box\n        csg: {op: union}\n        children:\n          - {id: a, csg: {shape: box, size: [1, 1, 1]}}\n"
+	_, err := sceneformat.Parse([]byte(combiner))
+	fe, ok := errors.AsType[*sceneformat.FieldError](err)
+	if want := []string{"layers", "0", "objects", "0", "csg"}; !ok || !slices.Equal(fe.Path, want) || !strings.Contains(err.Error(), `names both csg and mesh "box"`) {
+		t.Fatalf("Parse of a combiner with a mesh = %v, want a *FieldError at %q", err, want)
+	}
+
+	// An override that gives a CSG object of another file a model is refused on the merged object.
+	scenes := newMemScenes(map[string]string{
+		"yard.scene.yaml": objectScene("4", "csg: {shape: box, size: [1, 1, 1]}"),
+	})
+	doc, err := sceneformat.Parse([]byte("version: 4\ninherits: yard.scene.yaml\noverrides:\n  o:\n    model: models/crate.glb\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := sceneformat.Resolve(doc, scenes); err == nil || !strings.Contains(err.Error(), `names both csg and model "models/crate.glb"`) {
+		t.Fatalf("Resolve of an override that adds a model to a CSG object = %v, want it refused", err)
 	}
 }
 
