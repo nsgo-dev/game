@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/idle"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/quality"
 	"github.com/nsgo-dev/game/pkg/save"
@@ -78,6 +79,7 @@ type hearthGame struct {
 	problem        *core.Signal[string]
 	canvasScale    *core.Signal[float32]
 	canvasSampling *core.Signal[core.ImageSampling]
+	locale         *core.Signal[string]
 }
 
 // Root is the game's root NSGo component: a native HUD over a canvas that draws the hearth and its shop, driven by a fixed-step game.Loop.
@@ -118,6 +120,7 @@ func newHearthGame(cx *core.Scope, data *hearthData) *hearthGame {
 		problem:        core.NewSignal(cx, ""),
 		canvasScale:    core.NewSignal(cx, qual.CanvasScale()),
 		canvasSampling: core.NewSignal(cx, qual.CanvasSampling()),
+		locale:         core.NewSignal(cx, idleLocale(cx.Env().Locale())),
 	}
 	qual.OnCanvasChange = func(scale float32, sampling core.ImageSampling) {
 		g.canvasScale.Set(scale)
@@ -301,6 +304,10 @@ func (g *hearthGame) cycleNotation() {
 // num writes n in the player's notation.
 func (g *hearthGame) num(n idle.Number) string { return g.format.Format(n) }
 
+func (g *hearthGame) t(key string, args ...l10n.Arg) string {
+	return idleCatalog.T(g.locale.Get(), key, args...)
+}
+
 // render builds the views: the HUD, the canvas and the overlay.
 func (g *hearthGame) render() core.Node {
 	return core.View{
@@ -350,14 +357,14 @@ func (g *hearthGame) renderHUD() core.Node {
 			core.View{
 				Style: core.Style{FlexGrow: 1, Gap: 2},
 				Children: []core.Node{
-					text("embers", 26, colorText, func() string { return g.num(g.h.embers) + " embers" }),
-					text("rate", 14, colorEmber, func() string { return "+" + g.num(g.h.rate()) + "/s" }),
+					text("embers", 26, colorText, func() string { return g.t("hud.embers", l10n.Param("embers", g.num(g.h.embers))) }),
+					text("rate", 14, colorEmber, func() string { return g.t("hud.rate", l10n.Param("rate", g.num(g.h.rate()))) }),
 					core.Show{
 						When: func() bool { _ = g.tick.Get(); return !g.h.ash.IsZero() },
 						Then: func(*core.Scope) core.Node {
 							return text("ash", 13, colorMuted, func() string {
 								bonus := g.h.ash.Scale(g.h.data.Prestige.Bonus * 100)
-								return fmt.Sprintf("%s ash · +%s%%", g.num(g.h.ash), g.num(bonus))
+								return g.t("hud.ash", l10n.Param("ash", g.num(g.h.ash)), l10n.Param("bonus", g.num(bonus)))
 							})
 						},
 					},
@@ -414,28 +421,28 @@ func (g *hearthGame) renderOverlay() core.Node {
 func (g *hearthGame) overlayText() (title, detail, button string) {
 	away := ""
 	if g.away.Away.Credited > 0 {
-		away = fmt.Sprintf("Away %s: +%s embers.", formatDuration(g.away.Away.Elapsed), g.num(g.away.Earned))
+		away = g.t("overlay.away", l10n.Param("elapsed", formatDuration(g.away.Away.Elapsed)), l10n.Param("embers", g.num(g.away.Earned)))
 		if g.away.Away.Capped {
-			away += fmt.Sprintf(" The hearth counts up to %s away.", formatDuration(g.away.Away.Credited))
+			away += " " + g.t("overlay.away.capped", l10n.Param("elapsed", formatDuration(g.away.Away.Credited)))
 		}
 	}
 	if g.away.Refilled > 0 {
 		if away != "" {
 			away += " "
 		}
-		away += fmt.Sprintf("Bellows refilled +%d.", g.away.Refilled)
+		away += g.t("overlay.bellows", l10n.Param("count", g.away.Refilled))
 	}
 	switch g.shown.Get() {
 	case overlayCold:
-		detail = "The fire ran out of fuel and this run is lost. Ash is kept."
+		detail = g.t("overlay.cold")
 		if g.away.WentCold {
-			detail = away + " The fire ran out of fuel while you were away. Ash is kept."
+			detail = away + " " + g.t("overlay.cold.away")
 		}
-		return "The hearth went cold", detail, "Rekindle"
+		return g.t("overlay.cold.title"), detail, g.t("overlay.cold.button")
 	case overlayWon:
-		return "The " + g.h.data.Goal.Name + " burns", fmt.Sprintf("Lit after %s and %d runs. The hearth keeps burning.", formatDuration(g.h.played), g.h.runs+1), "Play on"
+		return g.t("overlay.won.title", l10n.Param("goal", g.h.data.Goal.Name)), g.t("overlay.won.detail", l10n.Param("elapsed", formatDuration(g.h.played)), l10n.Param("runs", g.h.runs+1)), g.t("overlay.won.button")
 	default:
-		return "Welcome back", away, "Continue"
+		return g.t("overlay.welcome.title"), away, g.t("overlay.welcome.button")
 	}
 }
 
