@@ -172,3 +172,50 @@ func TestMigrateDropsEmptyEditorSectionAndRefusesBadV1(t *testing.T) {
 		}
 	})
 }
+
+func TestMigrateDryRunPreviewsRealMigrationWithoutWriting(t *testing.T) {
+	const v1 = "version: 1\nname: Bare\nid: dev.example.bare\nappVersion: 0.1.0\nwindow:\n  width: 640\n  height: 360\neditor: {}\n"
+	dir := t.TempDir()
+	path := filepath.Join(dir, project.FileName)
+	if err := os.WriteFile(path, []byte(v1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Directory and game.yaml targets, with -dry-run before or after the positional argument.
+	for _, args := range [][]string{{"migrate", "-dry-run", dir}, {"migrate", dir, "-dry-run"}, {"migrate", "-dry-run", path}, {"migrate", path, "-dry-run"}} {
+		a, stdout, stderr := newTestApp(t)
+		if code := run(args, a); code != 0 {
+			t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "would migrate "+path+" to version 2") {
+			t.Fatalf("game %v: stdout = %q", args, stdout.String())
+		}
+		if got := readFile(t, dir, project.FileName); got != v1 {
+			t.Fatalf("game %v modified game.yaml:\n%s", args, got)
+		}
+	}
+
+	// A valid version 2 file with a comment and non-canonical key order is left alone by both the real run and the dry run.
+	const v2 = "# kept\nname: Demo\nversion: 2\nid: dev.example.demo\nappVersion: 1.0.0\nwindow: {height: 360, width: 640}\n"
+	if err := os.WriteFile(path, []byte(v2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"migrate", "-dry-run", dir}, {"migrate", dir}} {
+		a, stdout, stderr := newTestApp(t)
+		if code := run(args, a); code != 0 {
+			t.Fatalf("game %v: exit %d, stderr=%q", args, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "already at version 2") {
+			t.Fatalf("game %v: stdout = %q", args, stdout.String())
+		}
+		if got := readFile(t, dir, project.FileName); got != v2 {
+			t.Fatalf("game %v modified game.yaml:\n%s", args, got)
+		}
+	}
+}
+
+func TestMigrateRejectsConflictingFlags(t *testing.T) {
+	a, _, _ := newTestApp(t)
+	if code := run([]string{"migrate", "-check", "-dry-run"}, a); code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+}

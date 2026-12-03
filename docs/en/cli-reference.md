@@ -326,6 +326,7 @@ go tool game migrate [flags] [dir | game.yaml]
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-check` |  | exit 1 if game.yaml needs migration without modifying it |
+| `-dry-run` |  | print whether a version 1 game.yaml would be migrated without modifying it |
 | `-in string` |  | project directory or game.yaml path (alternative to the positional argument; defaults to the current directory) |
 
 ## game plugin

@@ -286,9 +286,10 @@ go tool game project targets
 ```sh
 go tool game migrate
 go tool game migrate -check path/to/game
+go tool game migrate -dry-run path/to/game/game.yaml
 ```
 
-把版本 1 的 `game.yaml` 升级为版本 2（见[从版本 1 迁移到版本 2](project.md#从版本-1-迁移到版本-2)）。`editor.plugins` 中的每项都会移入顶层 `plugins:` 并补全 Go 模块路径——若已导入模块中的某个 `plugin.yaml` 声明了同名插件，就取其模块路径，否则取项目自身 `go.mod` 的模块路径（手写接入的插件）；变空的 `editor` 节会被移除，文件以规范的版本 2 YAML 写出。对已是版本 2 的文件重复运行保持幂等。加 `-check` 时不改动文件，若版本 1 文件需要迁移则以 1 退出，供 CI 使用。
+把版本 1 的 `game.yaml` 升级为版本 2（见[从版本 1 迁移到版本 2](project.md#从版本-1-迁移到版本-2)）。`editor.plugins` 中的每项都会移入顶层 `plugins:` 并补全 Go 模块路径——若已导入模块中的某个 `plugin.yaml` 声明了同名插件，就取其模块路径，否则取项目自身 `go.mod` 的模块路径（手写接入的插件）；变空的 `editor` 节会被移除，文件以规范的版本 2 YAML 写出。对已是版本 2 的文件重复运行保持幂等。加 `-check` 时不改动文件，若版本 1 文件需要迁移则以 1 退出，供 CI 使用。加 `-dry-run` 时同样不改动文件，对版本 1 文件打印 `would migrate <路径> to version 2` 并以 0 退出；`-check` 与 `-dry-run` 不能同时使用。`game migrate` 不会重新格式化已是版本 2 的文件，那是 `game project fmt` 的职责。
 
 ### plugin
 

@@ -22,7 +22,7 @@ var migrateCommand = &command{
 	args:        "[dir | game.yaml]",
 	summary:     "Upgrade a version 1 game.yaml to version 2, moving editor.plugins into top-level plugins:",
 	define:      defineMigrate,
-	prepareArgs: hoistFlags(map[string]bool{"check": false, "in": true}),
+	prepareArgs: hoistFlags(map[string]bool{"check": false, "dry-run": false, "in": true}),
 	complete: map[string]completion{
 		"": filePaths,
 	},
@@ -31,8 +31,12 @@ var migrateCommand = &command{
 func defineMigrate(a *app, fs *flag.FlagSet) func() error {
 	inArg := inFlag(fs, "", "project directory or game.yaml path (alternative to the positional argument; defaults to the current directory)")
 	check := fs.Bool("check", false, "exit 1 if game.yaml needs migration without modifying it")
+	dryRun := fs.Bool("dry-run", false, "print whether a version 1 game.yaml would be migrated without modifying it")
 
 	return func() error {
+		if *check && *dryRun {
+			return usagef("-check and -dry-run cannot be combined")
+		}
 		target := strings.TrimSpace(*inArg)
 		switch {
 		case target != "" && fs.NArg() > 0:
@@ -44,11 +48,20 @@ func defineMigrate(a *app, fs *flag.FlagSet) func() error {
 		case target == "":
 			target = "."
 		}
-		changed, filePath, err := migrateGameYAML(a, target, *check)
+		mode := migrateWrite
+		switch {
+		case *check:
+			mode = migrateCheck
+		case *dryRun:
+			mode = migrateDryRun
+		}
+		changed, filePath, err := migrateGameYAML(a, target, mode)
 		if err != nil {
 			return err
 		}
-		if changed {
+		if changed && mode == migrateDryRun {
+			fmt.Fprintf(a.stdout, "would migrate %s to version %d\n", filePath, project.CurrentVersion)
+		} else if changed {
 			fmt.Fprintf(a.stdout, "migrated %s to version %d\n", filePath, project.CurrentVersion)
 		} else if !*check {
 			fmt.Fprintf(a.stdout, "%s is already at version %d\n", filePath, project.CurrentVersion)
@@ -88,10 +101,19 @@ func hoistFlags(takesValue map[string]bool) func([]string) []string {
 	}
 }
 
+// migrateMode selects whether migrateGameYAML writes the upgraded file, fails on a version 1 file, or only reports that it would change.
+type migrateMode int
+
+const (
+	migrateWrite migrateMode = iota
+	migrateCheck
+	migrateDryRun
+)
+
 // migrateGameYAML upgrades target (a project directory or game.yaml file) from version 1 to version 2.
 // When already at version 2 and valid, it is a no-op and returns changed=false.
-// When checkOnly is true, a version 1 file is never modified and an error is returned.
-func migrateGameYAML(a *app, target string, checkOnly bool) (bool, string, error) {
+// In migrateCheck mode a version 1 file is never modified and an error is returned; in migrateDryRun mode it is never modified and changed=true is returned.
+func migrateGameYAML(a *app, target string, mode migrateMode) (bool, string, error) {
 	filePath := target
 	dir := filepath.Dir(target)
 	info, err := os.Stat(target)
@@ -115,7 +137,10 @@ func migrateGameYAML(a *app, target string, checkOnly bool) (bool, string, error
 	if !changed {
 		return false, filePath, nil
 	}
-	if checkOnly {
+	switch mode {
+	case migrateDryRun:
+		return true, filePath, nil
+	case migrateCheck:
 		return true, filePath, fmt.Errorf("%s is version 1 and needs migration to version %d (run 'game migrate')", filePath, project.CurrentVersion)
 	}
 	if err := replaceFile(filePath, out); err != nil {

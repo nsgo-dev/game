@@ -286,9 +286,10 @@ Works on the [project file](project.md), `game.yaml`, of the project in the dire
 ```sh
 go tool game migrate
 go tool game migrate -check path/to/game
+go tool game migrate -dry-run path/to/game/game.yaml
 ```
 
-Upgrades a version 1 `game.yaml` to version 2 ([Migrating from version 1 to version 2](project.md#migrating-from-version-1-to-version-2)). Each entry in `editor.plugins` moves into top-level `plugins:` with its Go module path—read from the imported module's `plugin.yaml` when one declares that name, or else the project's own module path from `go.mod` for a hand-wired plugin—the emptied `editor` section is dropped, and the file is written in canonical version 2 YAML. Running `game migrate` on a file already at version 2 is an idempotent no-op. With `-check`, it writes nothing and exits 1 when a version 1 file needs migration, for CI.
+Upgrades a version 1 `game.yaml` to version 2 ([Migrating from version 1 to version 2](project.md#migrating-from-version-1-to-version-2)). Each entry in `editor.plugins` moves into top-level `plugins:` with its Go module path—read from the imported module's `plugin.yaml` when one declares that name, or else the project's own module path from `go.mod` for a hand-wired plugin—the emptied `editor` section is dropped, and the file is written in canonical version 2 YAML. Running `game migrate` on a file already at version 2 is an idempotent no-op. With `-check`, it writes nothing and exits 1 when a version 1 file needs migration, for CI. With `-dry-run`, it writes nothing and prints `would migrate <path> to version 2` for a version 1 file, exiting 0; `-check` and `-dry-run` cannot be combined. `game migrate` does not reformat a file already at version 2; `game project fmt` does that.
 
 ### plugin
 
