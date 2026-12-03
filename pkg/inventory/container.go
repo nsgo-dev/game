@@ -24,16 +24,35 @@ var (
 	ErrCatalogMismatch = errors.New("inventory: different catalogs")
 )
 
-// Stack is a count of one item in a slot. The zero Stack is an empty slot.
+// Stack is a count of one item in a slot, with optional per-stack Data. The zero Stack is an empty slot.
 type Stack struct {
 	// Item is the item's ID in the catalog; empty for an empty slot.
-	Item string
+	Item string `json:"item" yaml:"item"`
 	// Count is how many of the item the slot holds; 0 for an empty slot.
-	Count int
+	Count int `json:"count,omitempty" yaml:"count,omitempty"`
+	// Data holds optional per-stack instance fields declared on the item's ItemDef, such as durability, quality or a custom name.
+	Data StackData `json:"data,omitempty" yaml:"data,omitempty"`
 }
 
 // Empty reports whether the stack holds nothing.
 func (s Stack) Empty() bool { return s.Item == "" || s.Count <= 0 }
+
+// Clone returns an independent copy of s, including a copy of s.Data.
+func (s Stack) Clone() Stack {
+	if s.Empty() {
+		return Stack{}
+	}
+	return Stack{Item: s.Item, Count: s.Count, Data: s.Data.Clone()}
+}
+
+// Equal reports whether s and other represent the same item, count and per-stack data.
+// Any two empty stacks are equal.
+func (s Stack) Equal(other Stack) bool {
+	if s.Empty() && other.Empty() {
+		return true
+	}
+	return s.Item == other.Item && s.Count == other.Count && s.Data.Equal(other.Data)
+}
 
 // Container is a fixed number of slots holding item stacks from one Catalog. The zero Container is not usable; create one with NewContainer.
 type Container struct {
@@ -58,26 +77,45 @@ func (c *Container) Catalog() *Catalog { return c.catalog }
 // Len returns the number of slots.
 func (c *Container) Len() int { return len(c.slots) }
 
-// Slot returns the stack in slot i, or an empty Stack when i is out of range.
+// Slot returns a copy of the stack in slot i, or an empty Stack when i is out of range.
 func (c *Container) Slot(i int) Stack {
 	if i < 0 || i >= len(c.slots) {
 		return Stack{}
 	}
-	return c.slots[i]
+	return c.slots[i].Clone()
 }
 
 // Slots returns a copy of every slot in order.
 func (c *Container) Slots() []Stack {
 	out := make([]Stack, len(c.slots))
-	copy(out, c.slots)
+	for i, s := range c.slots {
+		out[i] = s.Clone()
+	}
 	return out
 }
 
-// Count returns how many of item the container holds across all slots.
+// Count returns how many of item the container holds across all slots, regardless of per-stack data.
 func (c *Container) Count(item string) int {
 	n := 0
 	for _, s := range c.slots {
 		if s.Item == item {
+			n += s.Count
+		}
+	}
+	return n
+}
+
+// CountTag returns how many items carrying tag (or a child tag under it) the container holds across all slots.
+func (c *Container) CountTag(tag string) int {
+	if tag == "" {
+		return 0
+	}
+	n := 0
+	for _, s := range c.slots {
+		if s.Empty() {
+			continue
+		}
+		if def, ok := c.catalog.def(s.Item); ok && def.HasTag(tag) {
 			n += s.Count
 		}
 	}
@@ -94,31 +132,49 @@ func (c *Container) IsEmpty() bool {
 	return true
 }
 
-// Room returns how many more of item the container can hold: the free space in its stacks of item plus a full stack per empty slot. It returns 0 for an item the catalog does not define.
+// Room returns how many more of item (with its default per-stack data) the container can hold: the free space in its stacks of item with matching data plus a full stack per empty slot. It returns 0 for an item the catalog does not define.
 func (c *Container) Room(item string) int {
+	return c.RoomWithData(item, nil)
+}
+
+// RoomWithData returns how many more of item carrying data (with declared defaults applied) the container can hold. It returns 0 for an unknown item or invalid data.
+func (c *Container) RoomWithData(item string, data StackData) int {
 	def, ok := c.catalog.def(item)
 	if !ok {
 		return 0
 	}
-	return c.room(item, def.EffectiveMaxStack())
+	resolved, err := def.resolveData(data)
+	if err != nil {
+		return 0
+	}
+	return c.room(item, def.EffectiveMaxStack(), resolved)
 }
 
-func (c *Container) room(item string, max int) int {
+func (c *Container) room(item string, max int, data StackData) int {
 	n := 0
 	for _, s := range c.slots {
 		switch {
 		case s.Empty():
 			n += max
-		case s.Item == item && s.Count < max:
+		case s.Item == item && s.Data.Equal(data) && s.Count < max:
 			n += max - s.Count
 		}
 	}
 	return n
 }
 
-// Add puts up to count of item into the container and returns how many did not fit. It first tops up existing stacks of item in slot order, then fills empty slots in slot order. It returns ErrUnknownItem or ErrInvalidCount, adding nothing, when item is not in the catalog or count is not positive.
+// Add puts up to count of item (with any declared default data) into the container and returns how many did not fit. It first tops up existing stacks of item with matching data in slot order, then fills empty slots in slot order. It returns ErrUnknownItem or ErrInvalidCount, adding nothing, when item is not in the catalog or count is not positive.
 func (c *Container) Add(item string, count int) (remaining int, err error) {
+	return c.AddWithData(item, count, nil)
+}
+
+// AddWithData puts up to count of item carrying data (validated against ItemDef.Data with defaults applied) into the container and returns how many did not fit. Stacks only merge when their items and data are equal.
+func (c *Container) AddWithData(item string, count int, data StackData) (remaining int, err error) {
 	def, err := c.lookup(item, count)
+	if err != nil {
+		return count, err
+	}
+	resolved, err := def.resolveData(data)
 	if err != nil {
 		return count, err
 	}
@@ -129,7 +185,7 @@ func (c *Container) Add(item string, count int) (remaining int, err error) {
 			return 0, nil
 		}
 		s := &c.slots[i]
-		if s.Item == item && s.Count < max {
+		if s.Item == item && s.Data.Equal(resolved) && s.Count < max {
 			n := min(remaining, max-s.Count)
 			s.Count += n
 			remaining -= n
@@ -142,7 +198,7 @@ func (c *Container) Add(item string, count int) (remaining int, err error) {
 		s := &c.slots[i]
 		if s.Empty() {
 			n := min(remaining, max)
-			*s = Stack{Item: item, Count: n}
+			*s = Stack{Item: item, Count: n, Data: resolved.Clone()}
 			remaining -= n
 		}
 	}
@@ -151,15 +207,71 @@ func (c *Container) Add(item string, count int) (remaining int, err error) {
 
 // AddAll puts all count of item into the container the way Add does, or returns ErrFull and adds nothing when they do not all fit.
 func (c *Container) AddAll(item string, count int) error {
+	return c.AddAllWithData(item, count, nil)
+}
+
+// AddAllWithData puts all count of item carrying data into the container the way AddWithData does, or returns ErrFull and adds nothing when they do not all fit.
+func (c *Container) AddAllWithData(item string, count int, data StackData) error {
 	def, err := c.lookup(item, count)
 	if err != nil {
 		return err
 	}
-	if c.room(item, def.EffectiveMaxStack()) < count {
+	resolved, err := def.resolveData(data)
+	if err != nil {
+		return err
+	}
+	if c.room(item, def.EffectiveMaxStack(), resolved) < count {
 		return fmt.Errorf("%w: no room for %d %q", ErrFull, count, item)
 	}
-	_, err = c.Add(item, count)
+	_, err = c.AddWithData(item, count, resolved)
 	return err
+}
+
+// SetData replaces the per-stack data of slot i after validating data against the item's declared ItemDef.Data fields (applying declared defaults for omitted fields). On any error the slot is left unchanged.
+func (c *Container) SetData(i int, data StackData) error {
+	if err := c.checkSlot(i); err != nil {
+		return err
+	}
+	s := &c.slots[i]
+	if s.Empty() {
+		return fmt.Errorf("%w: slot %d", ErrEmptySlot, i)
+	}
+	def, ok := c.catalog.def(s.Item)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownItem, s.Item)
+	}
+	resolved, err := def.resolveData(data)
+	if err != nil {
+		return err
+	}
+	s.Data = resolved
+	return nil
+}
+
+// SetDataField updates one declared per-stack data field on slot i, keeping the stack's other fields intact. On any error the slot is left unchanged.
+func (c *Container) SetDataField(i int, field string, value DataValue) error {
+	if err := c.checkSlot(i); err != nil {
+		return err
+	}
+	s := &c.slots[i]
+	if s.Empty() {
+		return fmt.Errorf("%w: slot %d", ErrEmptySlot, i)
+	}
+	def, ok := c.catalog.def(s.Item)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownItem, s.Item)
+	}
+	next := s.Data.Clone()
+	if next == nil {
+		next = make(StackData, 1)
+	}
+	next[field] = value
+	resolved, err := def.resolveData(next)
+	if err != nil {
+		return err
+	}
+	s.Data = resolved
+	return nil
 }
 
 // Remove takes count of item out of the container, from the last slot holding it backwards, or returns ErrNotEnough and removes nothing when the container holds fewer.
@@ -197,7 +309,7 @@ func (c *Container) RemoveAt(i, count int) (Stack, error) {
 	if count < 1 || count > s.Count {
 		return Stack{}, fmt.Errorf("%w: %d from a stack of %d", ErrInvalidCount, count, s.Count)
 	}
-	out := Stack{Item: s.Item, Count: count}
+	out := Stack{Item: s.Item, Count: count, Data: s.Data.Clone()}
 	s.Count -= count
 	if s.Count == 0 {
 		*s = Stack{}
@@ -216,9 +328,9 @@ func (c *Container) Move(from, to int) error {
 }
 
 // MoveTo moves the whole stack in slot from into slot to of dst, which may be c itself:
-//   - into an empty slot, the stack moves there;
-//   - onto a stack of the same item, as many as that stack has room for merge into it and the rest stay in from;
-//   - onto a different item, the two stacks swap.
+//   - into an empty slot, the stack moves there, keeping its per-stack data;
+//   - onto a stack of the same item with equal per-stack data, as many as that stack has room for merge into it and the rest stay in from;
+//   - onto a different item, or onto the same item with different per-stack data, the two stacks swap.
 //
 // Moving a slot onto itself does nothing. It returns ErrEmptySlot when slot from is empty and ErrCatalogMismatch when dst uses a different catalog.
 func (c *Container) MoveTo(from int, dst *Container, to int) error {
@@ -236,7 +348,7 @@ func (c *Container) MoveTo(from int, dst *Container, to int) error {
 	switch {
 	case d.Empty():
 		*d, *src = *src, Stack{}
-	case d.Item == src.Item:
+	case d.Item == src.Item && d.Data.Equal(src.Data):
 		def, _ := c.catalog.def(src.Item)
 		n := min(src.Count, def.EffectiveMaxStack()-d.Count)
 		if n <= 0 {
@@ -258,7 +370,7 @@ func (c *Container) Split(from, to, count int) error {
 	return c.SplitTo(from, c, to, count)
 }
 
-// SplitTo moves count items, in [1, the stack's count], from slot from into slot to of dst, which must be empty or hold the same item with room for all count. It returns ErrSlotOccupied, moving nothing, when slot to holds a different item or lacks the room, and does nothing when from and to are the same slot.
+// SplitTo moves count items, in [1, the stack's count], from slot from into slot to of dst, which must be empty or hold the same item with equal per-stack data and room for all count. Splitting into an empty slot copies per-stack data. It returns ErrSlotOccupied, moving nothing, when slot to holds a different item, different data, or lacks the room, and does nothing when from and to are the same slot.
 func (c *Container) SplitTo(from int, dst *Container, to int, count int) error {
 	if err := c.checkPair(from, dst, to); err != nil {
 		return err
@@ -276,12 +388,12 @@ func (c *Container) SplitTo(from int, dst *Container, to int, count int) error {
 	d := &dst.slots[to]
 	if !d.Empty() {
 		def, _ := c.catalog.def(src.Item)
-		if d.Item != src.Item || d.Count+count > def.EffectiveMaxStack() {
+		if d.Item != src.Item || !d.Data.Equal(src.Data) || d.Count+count > def.EffectiveMaxStack() {
 			return fmt.Errorf("%w: slot %d cannot take %d %q", ErrSlotOccupied, to, count, src.Item)
 		}
 		d.Count += count
 	} else {
-		*d = Stack{Item: src.Item, Count: count}
+		*d = Stack{Item: src.Item, Count: count, Data: src.Data.Clone()}
 	}
 	src.Count -= count
 	if src.Count == 0 {
@@ -290,7 +402,7 @@ func (c *Container) SplitTo(from int, dst *Container, to int, count int) error {
 	return nil
 }
 
-// Transfer quick-moves the stack in slot from into dst the way Add does (topping up dst's stacks of the item, then filling its empty slots) and returns how many moved; what does not fit stays in slot from. dst must be a different container from the same catalog.
+// Transfer quick-moves the stack in slot from into dst the way AddWithData does (topping up dst's stacks of the item with equal data, then filling its empty slots) and returns how many moved; what does not fit stays in slot from. dst must be a different container from the same catalog.
 func (c *Container) Transfer(from int, dst *Container) (moved int, err error) {
 	if err := c.checkSlot(from); err != nil {
 		return 0, err
@@ -308,7 +420,7 @@ func (c *Container) Transfer(from int, dst *Container) (moved int, err error) {
 	if src.Empty() {
 		return 0, fmt.Errorf("%w: slot %d", ErrEmptySlot, from)
 	}
-	remaining, err := dst.Add(src.Item, src.Count)
+	remaining, err := dst.AddWithData(src.Item, src.Count, src.Data)
 	if err != nil {
 		return 0, err
 	}
@@ -365,6 +477,8 @@ type SlotState struct {
 	Item string `json:"item"`
 	// Count is how many of the item the slot holds.
 	Count int `json:"count"`
+	// Data holds optional per-stack instance fields declared on the item's ItemDef.
+	Data StackData `json:"data,omitempty"`
 }
 
 // Snapshot returns the container's non-empty slots in ascending order.
@@ -372,13 +486,13 @@ func (c *Container) Snapshot() ContainerState {
 	st := ContainerState{Slots: []SlotState{}}
 	for i, s := range c.slots {
 		if !s.Empty() {
-			st.Slots = append(st.Slots, SlotState{Slot: i, Item: s.Item, Count: s.Count})
+			st.Slots = append(st.Slots, SlotState{Slot: i, Item: s.Item, Count: s.Count, Data: s.Data.Clone()})
 		}
 	}
 	return st
 }
 
-// Restore replaces the container's contents with st after checking every entry: the slot must be in range and listed once, the item defined by the catalog, and the count in [1, the item's maximum stack]. On error the container is left unchanged. Use RestoreContent to apply the catalog's declared renames and retirements instead.
+// Restore replaces the container's contents with st after checking every entry: the slot must be in range and listed once, the item defined by the catalog, the count in [1, the item's maximum stack], and any per-stack data valid for the item's declared fields. On error the container is left unchanged. Use RestoreContent to apply the catalog's declared renames and retirements instead.
 func (c *Container) Restore(st ContainerState) error {
 	slots, err := c.prepareRestore(st)
 	if err != nil {
@@ -406,7 +520,11 @@ func (c *Container) prepareRestore(st ContainerState) ([]Stack, error) {
 		if e.Count < 1 || e.Count > def.EffectiveMaxStack() {
 			return nil, fmt.Errorf("%w: %d %q in slot %d (max stack %d)", ErrInvalidCount, e.Count, e.Item, e.Slot, def.EffectiveMaxStack())
 		}
-		slots[e.Slot] = Stack{Item: e.Item, Count: e.Count}
+		resolved, err := def.resolveData(e.Data)
+		if err != nil {
+			return nil, fmt.Errorf("%w in slot %d", err, e.Slot)
+		}
+		slots[e.Slot] = Stack{Item: e.Item, Count: e.Count, Data: resolved}
 	}
 	return slots, nil
 }
@@ -475,13 +593,17 @@ func (c *Container) prepareMigrated(st ContainerState, renamed map[string]string
 		}
 		def, ok := c.catalog.def(item)
 		if !ok {
-			migrated.Slots = append(migrated.Slots, SlotState{Slot: slot.Slot, Item: item, Count: slot.Count})
+			migrated.Slots = append(migrated.Slots, SlotState{Slot: slot.Slot, Item: item, Count: slot.Count, Data: slot.Data.Clone()})
 			continue
+		}
+		slotData := slot.Data.Clone()
+		if item != slot.Item {
+			slotData = filterMigratedData(item, def.Data, slotData)
 		}
 		remaining, target := slot.Count, slot.Slot
 		for remaining > 0 {
 			count := min(remaining, def.EffectiveMaxStack())
-			migrated.Slots = append(migrated.Slots, SlotState{Slot: target, Item: item, Count: count})
+			migrated.Slots = append(migrated.Slots, SlotState{Slot: target, Item: item, Count: count, Data: slotData.Clone()})
 			used[target] = struct{}{}
 			remaining -= count
 			if remaining == 0 {

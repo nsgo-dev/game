@@ -48,6 +48,8 @@ type ItemDef struct {
 	Tags []string `yaml:"tags,omitempty,flow"`
 	// Stats holds finite numeric values such as damage, armor, weight or price, keyed by non-empty names.
 	Stats map[string]float64 `yaml:"stats,omitempty"`
+	// Data declares optional per-stack instance fields (such as durability, quality or a custom name) stored on Stack.Data.
+	Data map[string]DataField `yaml:"data,omitempty"`
 }
 
 // EffectiveMaxStack returns MaxStack, or 1 when MaxStack is 0.
@@ -104,7 +106,19 @@ func (d ItemDef) clone() ItemDef {
 		}
 		d.Stats = stats
 	}
+	if d.Data != nil {
+		data := make(map[string]DataField, len(d.Data))
+		for k, v := range d.Data {
+			data[k] = v.clone()
+		}
+		d.Data = data
+	}
 	return d
+}
+
+// resolveData checks data against d.Data and returns a normalized copy with defaults applied.
+func (d *ItemDef) resolveData(data StackData) (StackData, error) {
+	return validateStackData(d.ID, d.Data, data, true)
 }
 
 // Grant is an item and how many of it someone is granted; Count 0 means 1 and is written by omitting the field.
@@ -535,6 +549,20 @@ func validateDef(index int, d *ItemDef) error {
 		}
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return loaderr.Errorf(loaderr.Join(base, "stats", name), "set the stat to a finite number", "inventory: item %q stat %q is not finite", d.ID, name)
+		}
+	}
+	dataNames := make([]string, 0, len(d.Data))
+	for name := range d.Data {
+		dataNames = append(dataNames, name)
+	}
+	slices.Sort(dataNames)
+	for _, name := range dataNames {
+		fieldPath := loaderr.Join(base, "data", name)
+		if !validName(name) {
+			return loaderr.Errorf(fieldPath, "give the data field a non-empty identifier without whitespace or control characters", "inventory: item %q has invalid data field name %q", d.ID, name)
+		}
+		if err := d.Data[name].validate(fieldPath, d.ID, name); err != nil {
+			return err
 		}
 	}
 	return nil

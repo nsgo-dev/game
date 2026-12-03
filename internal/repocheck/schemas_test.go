@@ -48,6 +48,7 @@ var schemaDocs = map[string][]string{
 	"datatable":                   {"https://nsgo.games/schemas/datatable.v1.json"},
 	"stats":                       {"https://nsgo.games/schemas/stats.v1.json", "https://nsgo.games/schemas/stats.v2.json"},
 	"inventory":                   {"https://nsgo.games/schemas/inventory.v1.json", "https://nsgo.games/schemas/inventory.v2.json"},
+	"inventory#recipes":           {"https://nsgo.games/schemas/recipes.v1.json"},
 	"quest":                       {"https://nsgo.games/schemas/quest.v1.json", "https://nsgo.games/schemas/quest.v2.json"},
 	"loot":                        {"https://nsgo.games/schemas/loot.v1.json"},
 	"match3":                      {"https://nsgo.games/schemas/match3.v1.json"},

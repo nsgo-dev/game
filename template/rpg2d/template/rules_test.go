@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/save"
 )
@@ -265,6 +266,33 @@ func TestBattlePotionWaitsForAWound(t *testing.T) {
 	g.hp--
 	if g.pick("potion"); g.bag.Count(itemPotion) != 0 {
 		t.Fatal("no potion was drunk when wounded")
+	}
+}
+
+func TestBramCraftsIronSwordAtomically(t *testing.T) {
+	g := newTestGame(t)
+	if err := g.bag.AddAll(itemCoin, 20); err != nil {
+		t.Fatal(err)
+	}
+	// Fill every remaining slot with unstackable swords so the crafted iron-sword cannot fit.
+	for g.bag.Room("wooden-sword") > 0 {
+		if err := g.bag.AddAll("wooden-sword", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	coinsBefore := g.bag.Count(itemCoin)
+	g.onCommand(dialogue.Event{Command: "craft", Args: []string{"iron-sword"}})
+	if g.bag.Count("iron-sword") != 0 || g.bag.Count(itemCoin) != coinsBefore {
+		t.Fatalf("full-bag craft lost coins or added sword: coins=%d (want %d), swords=%d", g.bag.Count(itemCoin), coinsBefore, g.bag.Count("iron-sword"))
+	}
+
+	// Free one slot and craft again: 20 coins turn into 1 iron-sword atomically.
+	if err := g.bag.Remove("wooden-sword", 1); err != nil {
+		t.Fatal(err)
+	}
+	g.onCommand(dialogue.Event{Command: "craft", Args: []string{"iron-sword"}})
+	if g.bag.Count("iron-sword") != 1 || g.bag.Count(itemCoin) != coinsBefore-20 {
+		t.Fatalf("after craft: coins=%d (want %d), swords=%d", g.bag.Count(itemCoin), coinsBefore-20, g.bag.Count("iron-sword"))
 	}
 }
 

@@ -131,7 +131,7 @@ Every non-internal package under `github.com/nsgo-dev` (shown relative to that p
 | `game/pkg/framedata` | Experimental | Fighting game per-frame hitboxes, hurtboxes, hitstun and cancel windows in YAML |
 | `game/pkg/stats` | Experimental | Base stats with sourced add/mul/override modifiers, timed modifiers and YAML configs |
 | `game/pkg/tags` | Experimental | Gameplay tags: versioned YAML `Registry` (`Parse`/`Encode`) with implied parents and interned `Tag` IDs, reference-counted sorted `Container` (`Has`/`HasExact`/`HasAny`/`HasAll`), nestable zero-alloc all/any/none `Query` |
-| `game/pkg/inventory` | Experimental | YAML item catalogs, stacking containers, typed equipment slots and snapshots |
+| `game/pkg/inventory` | Experimental | YAML item catalogs with per-stack data, stacking containers, typed equipment slots, atomic multi-container exchanges, YAML crafting recipes, timed/offline crafting queues and snapshots |
 | `game/pkg/ability` | Experimental | YAML ability sets and per-step `Caster` (costs, cooldowns, charges, cast/channel times) |
 | `game/pkg/cues` | Experimental | YAML cue mappings from gameplay tags to particles, sounds, shake, flash and animation, and a rollback-safe client `Player` |
 | `game/pkg/cues/cuefx` | Experimental | Client-side cue runner subscribing to `ability.Caster` and `stats.Sheet`, pooling `particles.Emitter` instances, and managing looping sounds, shake and flash |

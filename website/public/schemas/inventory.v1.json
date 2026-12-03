@@ -59,17 +59,88 @@
             "additionalProperties": {
               "type": "number"
             }
+          },
+          "data": {
+            "description": "Data declares optional per-stack instance fields (such as durability, quality or a custom name) stored on Stack.Data.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/definitions/DataField"
+            }
           }
         },
         "required": [
           "id"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "definitions": {
+          "DataField": {
+            "description": "DataField declares one per-stack data field on an ItemDef, such as durability, quality or a custom name. When Type is omitted, the field holds a finite number (\"number\").",
+            "type": "object",
+            "properties": {
+              "type": {
+                "description": "Type is \"number\" (default when omitted) or \"string\".",
+                "type": "string",
+                "enum": [
+                  "number",
+                  "string"
+                ]
+              },
+              "min": {
+                "description": "Min is an optional finite lower bound for numeric fields.",
+                "type": "number"
+              },
+              "max": {
+                "description": "Max is an optional finite upper bound for numeric fields.",
+                "type": "number"
+              },
+              "default": {
+                "description": "Default is an optional default value applied when a stack is created without an explicit value for this field.",
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       }
     }
   },
   "required": [
     "version"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "definitions": {
+    "DataField": {
+      "description": "DataField declares one per-stack data field on an ItemDef, such as durability, quality or a custom name. When Type is omitted, the field holds a finite number (\"number\").",
+      "type": "object",
+      "properties": {
+        "type": {
+          "description": "Type is \"number\" (default when omitted) or \"string\".",
+          "type": "string",
+          "enum": [
+            "number",
+            "string"
+          ]
+        },
+        "min": {
+          "description": "Min is an optional finite lower bound for numeric fields.",
+          "type": "number"
+        },
+        "max": {
+          "description": "Max is an optional finite upper bound for numeric fields.",
+          "type": "number"
+        },
+        "default": {
+          "description": "Default is an optional default value applied when a stack is created without an explicit value for this field.",
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
 }

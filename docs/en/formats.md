@@ -2274,6 +2274,57 @@ items:
     name: items.lantern.name
 ```
 
+<!-- format: inventory#recipes -->
+### Crafting recipe book
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Any `.yaml` file the game loads, such as `recipes.yaml` | `version: 1` | `inventory.ParseRecipes`, `inventory.Book.Encode` | [inventory](inventory.md#crafting-recipes); schema `https://nsgo.games/schemas/recipes.v1.json` |
+
+```yaml
+version: 1
+recipes:
+  - id: iron-bar
+    station: station.forge
+    time: 5s
+    unlock: blueprint.smelting
+    inputs:
+      - item: iron-ore
+        count: 3
+      - tag: item.fuel
+    outputs:
+      - item: iron-bar
+```
+
+<!-- format: inventory#queue -->
+### Crafting queue state
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Inside a `save.Store` slot (JSON) or a YAML save file | `version: 1` | `inventory.Queue.Snapshot`, `inventory.Queue.Restore`, `inventory.QueueState.UnmarshalJSON`, `inventory.QueueState.UnmarshalYAML` | [inventory](inventory.md#crafting-queue) |
+
+```json
+{
+  "version": 1,
+  "nextId": 2,
+  "pending": [
+    {
+      "id": "craft-1",
+      "recipe": "iron-bar",
+      "duration": "5s",
+      "remaining": "3s",
+      "refund": [
+        {"item": "iron-ore", "count": 3},
+        {"item": "coal", "count": 1}
+      ],
+      "outputs": [
+        {"item": "iron-bar", "count": 1}
+      ]
+    }
+  ]
+}
+```
+
 <!-- format: quest -->
 ### Quest book
 

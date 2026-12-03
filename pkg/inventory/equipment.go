@@ -20,12 +20,13 @@ type EquipSlot struct {
 	Kind string
 }
 
-// Equipment is a set of typed slots, each holding at most one item. The zero Equipment is not usable; create one with NewEquipment.
+// Equipment is a set of typed slots, each holding at most one item (with its optional per-stack data). The zero Equipment is not usable; create one with NewEquipment.
 type Equipment struct {
 	catalog *Catalog
 	slots   []EquipSlot
 	index   map[string]int
 	items   []string
+	data    []StackData
 }
 
 // NewEquipment returns empty equipment with the given slots, in order, holding items from catalog. Slot names must be unique and, like kinds, non-empty without whitespace or control characters.
@@ -38,6 +39,7 @@ func NewEquipment(catalog *Catalog, slots ...EquipSlot) (*Equipment, error) {
 		slots:   append([]EquipSlot(nil), slots...),
 		index:   make(map[string]int, len(slots)),
 		items:   make([]string, len(slots)),
+		data:    make([]StackData, len(slots)),
 	}
 	for i, s := range slots {
 		if !validName(s.Name) {
@@ -71,6 +73,62 @@ func (e *Equipment) Equipped(slot string) (string, bool) {
 	return e.items[i], true
 }
 
+// EquippedStack returns a copy of the equipped item as a Stack (Count 1, including its per-stack Data), and false when slot is empty or unknown.
+func (e *Equipment) EquippedStack(slot string) (Stack, bool) {
+	i, ok := e.index[slot]
+	if !ok || e.items[i] == "" {
+		return Stack{}, false
+	}
+	return Stack{Item: e.items[i], Count: 1, Data: e.data[i].Clone()}, true
+}
+
+// SetData replaces the per-stack data of the item in equipment slot after validating it against the item's declared ItemDef.Data fields.
+func (e *Equipment) SetData(slot string, data StackData) error {
+	i, ok := e.index[slot]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownEquipSlot, slot)
+	}
+	if e.items[i] == "" {
+		return fmt.Errorf("%w: equipment slot %q", ErrEmptySlot, slot)
+	}
+	def, ok := e.catalog.def(e.items[i])
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownItem, e.items[i])
+	}
+	resolved, err := def.resolveData(data)
+	if err != nil {
+		return err
+	}
+	e.data[i] = resolved
+	return nil
+}
+
+// SetDataField updates one declared per-stack data field on the item in equipment slot.
+func (e *Equipment) SetDataField(slot, field string, value DataValue) error {
+	i, ok := e.index[slot]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownEquipSlot, slot)
+	}
+	if e.items[i] == "" {
+		return fmt.Errorf("%w: equipment slot %q", ErrEmptySlot, slot)
+	}
+	def, ok := e.catalog.def(e.items[i])
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownItem, e.items[i])
+	}
+	next := e.data[i].Clone()
+	if next == nil {
+		next = make(StackData, 1)
+	}
+	next[field] = value
+	resolved, err := def.resolveData(next)
+	if err != nil {
+		return err
+	}
+	e.data[i] = resolved
+	return nil
+}
+
 // CanEquip reports whether item is in the catalog and fits slot's kind.
 func (e *Equipment) CanEquip(slot, item string) bool {
 	i, ok := e.index[slot]
@@ -81,7 +139,7 @@ func (e *Equipment) CanEquip(slot, item string) bool {
 	return ok && def.Equip == e.slots[i].Kind
 }
 
-// Equip takes one item from slot from of src and puts it in the equipment slot. An item already in the slot goes back to src: into slot from when taking the item emptied it, otherwise wherever src.AddAll would put it. It returns ErrNotEquippable when the item's kind does not match the slot, ErrFull when src has no room for the replaced item, and ErrCatalogMismatch when src uses a different catalog; on any error nothing changes. Equipping the item that is already in the slot does nothing.
+// Equip takes one item (with its per-stack data) from slot from of src and puts it in the equipment slot. An item already in the slot goes back to src with its data: into slot from when taking the item emptied it, otherwise wherever src.AddAllWithData would put it. It returns ErrNotEquippable when the item's kind does not match the slot, ErrFull when src has no room for the replaced item, and ErrCatalogMismatch when src uses a different catalog; on any error nothing changes. Equipping the same item with equal data that is already in the slot does nothing.
 func (e *Equipment) Equip(slot string, src *Container, from int) error {
 	i, ok := e.index[slot]
 	if !ok {
@@ -104,31 +162,34 @@ func (e *Equipment) Equip(slot string, src *Container, from int) error {
 		return fmt.Errorf("%w: %q in %q (kind %q)", ErrNotEquippable, stack.Item, slot, e.slots[i].Kind)
 	}
 	old := e.items[i]
-	if old == stack.Item {
+	oldData := e.data[i]
+	if old == stack.Item && oldData.Equal(stack.Data) {
 		return nil
 	}
-	if old != "" && stack.Count > 1 && src.Room(old) < 1 {
+	if old != "" && stack.Count > 1 && src.RoomWithData(old, oldData) < 1 {
 		return fmt.Errorf("%w: no room to unequip %q", ErrFull, old)
 	}
-	if _, err := src.RemoveAt(from, 1); err != nil {
+	taken, err := src.RemoveAt(from, 1)
+	if err != nil {
 		return err
 	}
-	e.items[i] = stack.Item
+	e.items[i] = taken.Item
+	e.data[i] = taken.Data
 	if old == "" {
 		return nil
 	}
 	if src.slots[from].Empty() {
-		src.slots[from] = Stack{Item: old, Count: 1}
+		src.slots[from] = Stack{Item: old, Count: 1, Data: oldData}
 		return nil
 	}
-	// The Room check above guarantees old fits; anything else would lose the unequipped item, so treat it as a broken invariant.
-	if rem, err := src.Add(old, 1); err != nil || rem != 0 {
+	// The RoomWithData check above guarantees old fits; anything else would lose the unequipped item, so treat it as a broken invariant.
+	if rem, err := src.AddWithData(old, 1, oldData); err != nil || rem != 0 {
 		panic(fmt.Sprintf("inventory: Equip lost unequipped %q (remaining %d, err %v)", old, rem, err))
 	}
 	return nil
 }
 
-// Unequip moves the item in slot into dst the way dst.AddAll does. It returns ErrEmptySlot when slot holds nothing and ErrFull, leaving the item equipped, when dst has no room.
+// Unequip moves the item in slot (with its per-stack data) into dst the way dst.AddAllWithData does. It returns ErrEmptySlot when slot holds nothing and ErrFull, leaving the item equipped, when dst has no room.
 func (e *Equipment) Unequip(slot string, dst *Container) error {
 	i, ok := e.index[slot]
 	if !ok {
@@ -143,16 +204,18 @@ func (e *Equipment) Unequip(slot string, dst *Container) error {
 	if e.items[i] == "" {
 		return fmt.Errorf("%w: equipment slot %q", ErrEmptySlot, slot)
 	}
-	if err := dst.AddAll(e.items[i], 1); err != nil {
+	if err := dst.AddAllWithData(e.items[i], 1, e.data[i]); err != nil {
 		return err
 	}
 	e.items[i] = ""
+	e.data[i] = nil
 	return nil
 }
 
 // Clear empties every equipment slot.
 func (e *Equipment) Clear() {
 	clear(e.items)
+	clear(e.data)
 }
 
 // EquipmentState is the equipped items in a form encoding/json writes deterministically, for storing in a save slot.
@@ -167,6 +230,8 @@ type EquippedState struct {
 	Slot string `json:"slot"`
 	// Item is the equipped item's ID.
 	Item string `json:"item"`
+	// Data holds optional per-stack instance fields declared on the item's ItemDef.
+	Data StackData `json:"data,omitempty"`
 }
 
 // Snapshot returns the occupied slots in slot order.
@@ -174,50 +239,59 @@ func (e *Equipment) Snapshot() EquipmentState {
 	st := EquipmentState{Slots: []EquippedState{}}
 	for i, item := range e.items {
 		if item != "" {
-			st.Slots = append(st.Slots, EquippedState{Slot: e.slots[i].Name, Item: item})
+			st.Slots = append(st.Slots, EquippedState{Slot: e.slots[i].Name, Item: item, Data: e.data[i].Clone()})
 		}
 	}
 	return st
 }
 
-// Restore replaces the equipped items with st after checking every entry: the slot must exist and be listed once, and the item must be in the catalog and fit the slot's kind. On error the equipment is left unchanged. Use RestoreContent to apply the catalog's declared renames and retirements instead.
+// Restore replaces the equipped items with st after checking every entry: the slot must exist and be listed once, the item must be in the catalog and fit the slot's kind, and any per-stack data must be valid for the item's declared fields. On error the equipment is left unchanged. Use RestoreContent to apply the catalog's declared renames and retirements instead.
 func (e *Equipment) Restore(st EquipmentState) error {
-	items, err := e.prepareRestore(st)
+	items, data, err := e.prepareRestore(st)
 	if err != nil {
 		return err
 	}
 	e.items = items
+	e.data = data
 	return nil
 }
 
-func (e *Equipment) prepareRestore(st EquipmentState) ([]string, error) {
+func (e *Equipment) prepareRestore(st EquipmentState) ([]string, []StackData, error) {
 	items := make([]string, len(e.slots))
+	data := make([]StackData, len(e.slots))
 	for _, s := range st.Slots {
 		i, ok := e.index[s.Slot]
 		if !ok {
-			return nil, fmt.Errorf("%w: %q", ErrUnknownEquipSlot, s.Slot)
+			return nil, nil, fmt.Errorf("%w: %q", ErrUnknownEquipSlot, s.Slot)
 		}
 		if items[i] != "" {
-			return nil, fmt.Errorf("inventory: restore lists equipment slot %q twice", s.Slot)
+			return nil, nil, fmt.Errorf("inventory: restore lists equipment slot %q twice", s.Slot)
 		}
-		if !e.catalog.Has(s.Item) {
-			return nil, fmt.Errorf("%w: %q in equipment slot %q", ErrUnknownItem, s.Item, s.Slot)
+		def, ok := e.catalog.def(s.Item)
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: %q in equipment slot %q", ErrUnknownItem, s.Item, s.Slot)
 		}
 		if !e.CanEquip(s.Slot, s.Item) {
-			return nil, fmt.Errorf("%w: %q in %q (kind %q)", ErrNotEquippable, s.Item, s.Slot, e.slots[i].Kind)
+			return nil, nil, fmt.Errorf("%w: %q in %q (kind %q)", ErrNotEquippable, s.Item, s.Slot, e.slots[i].Kind)
+		}
+		resolved, err := def.resolveData(s.Data)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w in equipment slot %q", err, s.Slot)
 		}
 		items[i] = s.Item
+		data[i] = resolved
 	}
-	return items, nil
+	return items, data, nil
 }
 
 // RestoreMigrated restores an equipment snapshot while applying declared ID changes. A rename maps an old ID to a current ID. A retired ID is dropped. It returns the changes it applied.
 func (e *Equipment) RestoreMigrated(st EquipmentState, renamed map[string]string, retired map[string]struct{}) (RestoreReport, error) {
-	items, report, err := e.prepareMigrated(st, renamed, retired)
+	items, data, report, err := e.prepareMigrated(st, renamed, retired)
 	if err != nil {
 		return RestoreReport{}, err
 	}
 	e.items = items
+	e.data = data
 	return report, nil
 }
 
@@ -226,7 +300,7 @@ func (e *Equipment) RestoreContent(st EquipmentState) (RestoreReport, error) {
 	return e.RestoreMigrated(st, e.catalog.rename, e.catalog.drops)
 }
 
-func (e *Equipment) prepareMigrated(st EquipmentState, renamed map[string]string, retired map[string]struct{}) ([]string, RestoreReport, error) {
+func (e *Equipment) prepareMigrated(st EquipmentState, renamed map[string]string, retired map[string]struct{}) ([]string, []StackData, RestoreReport, error) {
 	var report RestoreReport
 	migrated := EquipmentState{Slots: make([]EquippedState, 0, len(st.Slots))}
 	for _, s := range st.Slots {
@@ -234,7 +308,7 @@ func (e *Equipment) prepareMigrated(st EquipmentState, renamed map[string]string
 		seen := map[string]struct{}{}
 		for renamed[item] != "" {
 			if _, cycle := seen[item]; cycle {
-				return nil, RestoreReport{}, fmt.Errorf("inventory: rename cycle at %q", item)
+				return nil, nil, RestoreReport{}, fmt.Errorf("inventory: rename cycle at %q", item)
 			}
 			seen[item] = struct{}{}
 			item = renamed[item]
@@ -243,14 +317,18 @@ func (e *Equipment) prepareMigrated(st EquipmentState, renamed map[string]string
 			report.Changes = append(report.Changes, RestoreChange{Slot: s.Slot, From: s.Item})
 			continue
 		}
+		slotData := s.Data.Clone()
 		if item != s.Item {
 			report.Changes = append(report.Changes, RestoreChange{Slot: s.Slot, From: s.Item, To: item})
+			if def, ok := e.catalog.def(item); ok {
+				slotData = filterMigratedData(item, def.Data, slotData)
+			}
 		}
-		migrated.Slots = append(migrated.Slots, EquippedState{Slot: s.Slot, Item: item})
+		migrated.Slots = append(migrated.Slots, EquippedState{Slot: s.Slot, Item: item, Data: slotData})
 	}
-	items, err := e.prepareRestore(migrated)
+	items, data, err := e.prepareRestore(migrated)
 	if err != nil {
-		return nil, RestoreReport{}, err
+		return nil, nil, RestoreReport{}, err
 	}
-	return items, report, nil
+	return items, data, report, nil
 }

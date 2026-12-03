@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/recipes.v1.json",
+  "title": "NSGo game crafting recipe book (version 1)",
+  "description": "RecipeBookDoc is the versioned YAML document layout of a crafting recipe Book.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is RecipeFormatVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "recipes": {
+      "description": "Recipes lists the crafting recipes in file order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RecipeDef"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Ingredient": {
+      "description": "Ingredient describes one required input for an Exchange or RecipeDef, matching either one specific item ID or any catalog item carrying Tag (or a child tag under it). Exactly one of Item or Tag must be non-empty. Count 0 means 1 (and is written by omitting count in YAML).",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "Item matches one specific item ID in the catalog; mutually exclusive with Tag.",
+          "type": "string"
+        },
+        "tag": {
+          "description": "Tag matches any catalog item carrying this tag or a child tag under it; mutually exclusive with Item.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Count is how many matching items are required; 0 means 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        }
+      },
+      "additionalProperties": false
+    },
+    "RecipeDef": {
+      "description": "RecipeDef defines one crafting recipe in a versioned Book.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID uniquely identifies the recipe within its Book.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name is an optional display name or localization key.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Description is optional longer display text or a localization key.",
+          "type": "string"
+        },
+        "station": {
+          "description": "Station is an optional station tag the game checks (such as \"station.forge\" or \"campfire\"); empty means craftable without a station.",
+          "type": "string"
+        },
+        "time": {
+          "description": "Time is how long the craft takes; 0 (omitted) means instant.",
+          "type": "string"
+        },
+        "unlock": {
+          "description": "Unlock is an optional unlock key the game checks (such as a blueprint or progression flag); empty means always unlocked.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Inputs are the item or tag requirements consumed by the recipe; at least one is required.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/Ingredient"
+          }
+        },
+        "outputs": {
+          "description": "Outputs are the item stacks produced by the recipe; at least one is required.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/RecipeOutput"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "inputs",
+        "outputs"
+      ],
+      "additionalProperties": false
+    },
+    "RecipeOutput": {
+      "description": "RecipeOutput is one output stack produced by a RecipeDef. Count 0 means 1 and is written by omitting count in YAML; ParseRecipes refuses an explicit \"count: 0\".",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "Item is the produced item's ID in the catalog.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Count is how many of the item are produced; 0 means 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "data": {
+          "description": "Data holds optional per-stack instance fields applied on top of the item's declared defaults.",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "string"
+            ]
+          }
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

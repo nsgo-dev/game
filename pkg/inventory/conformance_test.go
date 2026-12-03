@@ -16,3 +16,13 @@ func TestFormatConformance(t *testing.T) {
 		Doc:        "inventory",
 	})
 }
+
+func TestRecipeFormatConformance(t *testing.T) {
+	formattest.Run(t, formattest.Format[*inventory.Book]{
+		Decode:     inventory.ParseRecipes,
+		Encode:     (*inventory.Book).Encode,
+		Files:      []string{"testdata/recipes/*.yaml"},
+		MaxVersion: inventory.RecipeFormatVersion,
+		Doc:        "inventory#recipes",
+	})
+}

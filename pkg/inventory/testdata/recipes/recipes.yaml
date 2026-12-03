@@ -1,0 +1,26 @@
+version: 1
+recipes:
+  - id: iron-bar
+    name: Iron Bar
+    station: station.forge
+    time: 5s
+    unlock: recipe.iron-smelting
+    inputs:
+      - item: iron-ore
+        count: 3
+      - tag: item.fuel
+    outputs:
+      - item: iron-bar
+  - id: bronze-pickaxe
+    station: station.anvil
+    time: 12s
+    inputs:
+      - item: iron-bar
+        count: 2
+      - tag: item.wood
+        count: 2
+    outputs:
+      - item: pickaxe
+        data:
+          durability: 100
+          quality: 2

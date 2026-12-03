@@ -2,7 +2,7 @@
 //
 // The game sets these variables before each conversation: $coins and $potions (how many the bag holds), $quest (the state of the glowcaps quest: inactive, active or completed), $ready (the glowcaps are gathered and Thornhide is beaten), $hasSword (the iron sword is in the bag or equipped) and $hurt (HP is below its maximum).
 //
-// Commands change the game: <<give item count>> and <<take item count>> add and remove items, <<start quest>> starts a quest, <<talked person>> counts toward a quest's talk objective, and <<heal>> restores every HP.
+// Commands change the game: <<give item count>> and <<take item count>> add and remove items, <<craft recipe>> exchanges inputs for outputs atomically with inventory.Craft, <<start quest>> starts a quest, <<talked person>> counts toward a quest's talk objective, and <<heal>> restores every HP.
 
 title: Mira
 ---
@@ -42,8 +42,7 @@ title: Bram
 <<endif>>
 Bram: An iron sword, fresh from the anvil. Twenty coins.
 -> Buy it for 20 coins. <<if $coins >= 20>>
-    <<take coin 20>>
-    <<give iron-sword 1>>
+    <<craft iron-sword>>
     Bram: A fair trade. Equip it from your pack before you go hunting. #expr:smile
 -> I can't afford it. <<if $coins < 20>>
     Bram: The moss slimes in the meadow carry coins, if you're quick with that stick.

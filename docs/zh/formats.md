@@ -2274,6 +2274,57 @@ items:
     name: items.lantern.name
 ```
 
+<!-- format: inventory#recipes -->
+### 合成配方书
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 游戏加载的任意 `.yaml` 文件，如 `recipes.yaml` | `version: 1` | `inventory.ParseRecipes`、`inventory.Book.Encode` | [inventory](inventory.md#合成配方)；Schema `https://nsgo.games/schemas/recipes.v1.json` |
+
+```yaml
+version: 1
+recipes:
+  - id: iron-bar
+    station: station.forge
+    time: 5s
+    unlock: blueprint.smelting
+    inputs:
+      - item: iron-ore
+        count: 3
+      - tag: item.fuel
+    outputs:
+      - item: iron-bar
+```
+
+<!-- format: inventory#queue -->
+### 合成队列状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 嵌入在 `save.Store` 存档槽（JSON）或 YAML 存档文件中 | `version: 1` | `inventory.Queue.Snapshot`、`inventory.Queue.Restore`、`inventory.QueueState.UnmarshalJSON`、`inventory.QueueState.UnmarshalYAML` | [inventory](inventory.md#合成队列) |
+
+```json
+{
+  "version": 1,
+  "nextId": 2,
+  "pending": [
+    {
+      "id": "craft-1",
+      "recipe": "iron-bar",
+      "duration": "5s",
+      "remaining": "3s",
+      "refund": [
+        {"item": "iron-ore", "count": 3},
+        {"item": "coal", "count": 1}
+      ],
+      "outputs": [
+        {"item": "iron-bar", "count": 1}
+      ]
+    }
+  ]
+}
+```
+
 <!-- format: quest -->
 ### 任务书
 

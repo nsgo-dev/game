@@ -26,3 +26,23 @@ func TestParseLoadErrors(t *testing.T) {
 		loaderrtest.ExpectField(t, err, "", data, "items[0].stack")
 	})
 }
+
+func TestParseRecipesLoadErrors(t *testing.T) {
+	t.Run("unknown field", func(t *testing.T) {
+		data := []byte("version: 1\nrecipes:\n  - id: smelt\n    tier: 2\n    inputs:\n      - item: ore\n    outputs:\n      - item: bar\n")
+		_, err := inventory.ParseRecipes(data)
+		loaderrtest.Expect(t, err, "", 4)
+	})
+
+	t.Run("duplicate recipe id", func(t *testing.T) {
+		data := []byte("version: 1\nrecipes:\n  - id: smelt\n    inputs:\n      - item: ore\n    outputs:\n      - item: bar\n  - id: smelt\n    inputs:\n      - item: ore\n    outputs:\n      - item: bar\n")
+		_, err := inventory.ParseRecipes(data)
+		loaderrtest.ExpectField(t, err, "", data, "recipes[1].id")
+	})
+
+	t.Run("explicit zero count", func(t *testing.T) {
+		data := []byte("version: 1\nrecipes:\n  - id: smelt\n    inputs:\n      - item: ore\n        count: 0\n    outputs:\n      - item: bar\n")
+		_, err := inventory.ParseRecipes(data)
+		loaderrtest.ExpectField(t, err, "", data, "recipes[0].inputs[0].count")
+	})
+}

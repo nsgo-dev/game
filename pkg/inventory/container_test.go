@@ -14,6 +14,8 @@ import (
 
 type S = inventory.Stack
 
+func stk(item string, count int) S { return S{Item: item, Count: count} }
+
 func newBag(t testing.TB, cat *inventory.Catalog, size int) *inventory.Container {
 	t.Helper()
 	c, err := inventory.NewContainer(cat, size)
@@ -35,7 +37,7 @@ func fill(t *testing.T, c *inventory.Container, stacks ...S) {
 	st := inventory.ContainerState{}
 	for i, s := range stacks {
 		if !s.Empty() {
-			st.Slots = append(st.Slots, inventory.SlotState{Slot: i, Item: s.Item, Count: s.Count})
+			st.Slots = append(st.Slots, inventory.SlotState{Slot: i, Item: s.Item, Count: s.Count, Data: s.Data})
 		}
 	}
 	if err := c.Restore(st); err != nil {
@@ -46,20 +48,20 @@ func fill(t *testing.T, c *inventory.Container, stacks ...S) {
 func TestAddTopsUpStacksThenFillsEmptySlots(t *testing.T) {
 	cat := testCatalog(t)
 	bag := newBag(t, cat, 4)
-	fill(t, bag, S{}, S{"potion", 15}, S{"arrow", 3}, S{"potion", 19})
+	fill(t, bag, S{}, stk("potion", 15), stk("arrow", 3), stk("potion", 19))
 
 	rem, err := bag.Add("potion", 12)
 	if err != nil || rem != 0 {
 		t.Fatalf("Add = %d, %v", rem, err)
 	}
 	// 5 top up slot 1, 1 tops up slot 3, the remaining 6 go to the first empty slot.
-	wantSlots(t, bag, S{"potion", 6}, S{"potion", 20}, S{"arrow", 3}, S{"potion", 20})
+	wantSlots(t, bag, stk("potion", 6), stk("potion", 20), stk("arrow", 3), stk("potion", 20))
 
 	rem, err = bag.Add("potion", 30)
 	if err != nil || rem != 16 {
 		t.Fatalf("Add overflow = %d, %v; want 16 remaining", rem, err)
 	}
-	wantSlots(t, bag, S{"potion", 20}, S{"potion", 20}, S{"arrow", 3}, S{"potion", 20})
+	wantSlots(t, bag, stk("potion", 20), stk("potion", 20), stk("arrow", 3), stk("potion", 20))
 	if bag.Count("potion") != 60 || bag.Room("potion") != 0 || bag.Room("arrow") != 96 {
 		t.Fatalf("Count/Room = %d/%d/%d", bag.Count("potion"), bag.Room("potion"), bag.Room("arrow"))
 	}
@@ -73,24 +75,24 @@ func TestAddSplitsLargeCountsAcrossEmptySlots(t *testing.T) {
 	if rem, err := bag.Add("iron-helm", 2); err != nil || rem != 0 {
 		t.Fatalf("Add helm = %d, %v", rem, err)
 	}
-	wantSlots(t, bag, S{"iron-helm", 1}, S{"iron-helm", 1}, S{})
+	wantSlots(t, bag, stk("iron-helm", 1), stk("iron-helm", 1), S{})
 	if rem, err := bag.Add("arrow", 150); err != nil || rem != 51 {
 		t.Fatalf("Add arrows = %d, %v; want 51 remaining", rem, err)
 	}
-	wantSlots(t, bag, S{"iron-helm", 1}, S{"iron-helm", 1}, S{"arrow", 99})
+	wantSlots(t, bag, stk("iron-helm", 1), stk("iron-helm", 1), stk("arrow", 99))
 }
 
 func TestAddAllIsAllOrNothing(t *testing.T) {
 	bag := newBag(t, testCatalog(t), 2)
-	fill(t, bag, S{"potion", 10}, S{"old-key", 1})
+	fill(t, bag, stk("potion", 10), stk("old-key", 1))
 	if err := bag.AddAll("potion", 11); !errors.Is(err, inventory.ErrFull) {
 		t.Fatalf("AddAll over room = %v, want ErrFull", err)
 	}
-	wantSlots(t, bag, S{"potion", 10}, S{"old-key", 1})
+	wantSlots(t, bag, stk("potion", 10), stk("old-key", 1))
 	if err := bag.AddAll("potion", 10); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"potion", 20}, S{"old-key", 1})
+	wantSlots(t, bag, stk("potion", 20), stk("old-key", 1))
 	if err := bag.AddAll("sword", 1); !errors.Is(err, inventory.ErrUnknownItem) {
 		t.Fatalf("AddAll unknown = %v", err)
 	}
@@ -98,15 +100,15 @@ func TestAddAllIsAllOrNothing(t *testing.T) {
 
 func TestRemoveTakesFromLastSlotBackwards(t *testing.T) {
 	bag := newBag(t, testCatalog(t), 4)
-	fill(t, bag, S{"arrow", 50}, S{"potion", 2}, S{"arrow", 10}, S{"arrow", 5})
+	fill(t, bag, stk("arrow", 50), stk("potion", 2), stk("arrow", 10), stk("arrow", 5))
 	if err := bag.Remove("arrow", 20); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"arrow", 45}, S{"potion", 2}, S{}, S{})
+	wantSlots(t, bag, stk("arrow", 45), stk("potion", 2), S{}, S{})
 	if err := bag.Remove("arrow", 46); !errors.Is(err, inventory.ErrNotEnough) {
 		t.Fatalf("Remove too many = %v", err)
 	}
-	wantSlots(t, bag, S{"arrow", 45}, S{"potion", 2}, S{}, S{})
+	wantSlots(t, bag, stk("arrow", 45), stk("potion", 2), S{}, S{})
 	if err := bag.Remove("arrow", -1); !errors.Is(err, inventory.ErrInvalidCount) {
 		t.Fatalf("Remove -1 = %v", err)
 	}
@@ -114,9 +116,9 @@ func TestRemoveTakesFromLastSlotBackwards(t *testing.T) {
 
 func TestRemoveAt(t *testing.T) {
 	bag := newBag(t, testCatalog(t), 2)
-	fill(t, bag, S{"arrow", 10})
+	fill(t, bag, stk("arrow", 10))
 	got, err := bag.RemoveAt(0, 4)
-	if err != nil || got != (S{"arrow", 4}) {
+	if err != nil || !got.Equal(stk("arrow", 4)) {
 		t.Fatalf("RemoveAt = %v, %v", got, err)
 	}
 	if _, err := bag.RemoveAt(0, 7); !errors.Is(err, inventory.ErrInvalidCount) {
@@ -136,40 +138,40 @@ func TestRemoveAt(t *testing.T) {
 
 func TestMoveToEmptyMergeSwap(t *testing.T) {
 	bag := newBag(t, testCatalog(t), 4)
-	fill(t, bag, S{"potion", 15}, S{}, S{"potion", 12}, S{"arrow", 7})
+	fill(t, bag, stk("potion", 15), S{}, stk("potion", 12), stk("arrow", 7))
 
 	if err := bag.Move(0, 1); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"potion", 15}, S{"potion", 12}, S{"arrow", 7})
+	wantSlots(t, bag, S{}, stk("potion", 15), stk("potion", 12), stk("arrow", 7))
 
 	// Merge: slot 1 has room for 5 of the 12, the other 7 stay.
 	if err := bag.Move(2, 1); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"potion", 20}, S{"potion", 7}, S{"arrow", 7})
+	wantSlots(t, bag, S{}, stk("potion", 20), stk("potion", 7), stk("arrow", 7))
 
 	// Onto a full stack of the same item: nothing changes.
 	if err := bag.Move(2, 1); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"potion", 20}, S{"potion", 7}, S{"arrow", 7})
+	wantSlots(t, bag, S{}, stk("potion", 20), stk("potion", 7), stk("arrow", 7))
 
 	// Different item: swap.
 	if err := bag.Move(3, 1); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"arrow", 7}, S{"potion", 7}, S{"potion", 20})
+	wantSlots(t, bag, S{}, stk("arrow", 7), stk("potion", 7), stk("potion", 20))
 
 	// Onto a full stack nothing moves; the other way round fills the partial stack.
 	if err := bag.Move(2, 3); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"arrow", 7}, S{"potion", 7}, S{"potion", 20})
+	wantSlots(t, bag, S{}, stk("arrow", 7), stk("potion", 7), stk("potion", 20))
 	if err := bag.Move(3, 2); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"arrow", 7}, S{"potion", 20}, S{"potion", 7})
+	wantSlots(t, bag, S{}, stk("arrow", 7), stk("potion", 20), stk("potion", 7))
 
 	if err := bag.Move(1, 1); err != nil {
 		t.Fatal(err)
@@ -186,18 +188,18 @@ func TestMoveAcrossContainers(t *testing.T) {
 	cat := testCatalog(t)
 	bag := newBag(t, cat, 2)
 	chest := newBag(t, cat, 2)
-	fill(t, bag, S{"arrow", 90}, S{"old-key", 1})
-	fill(t, chest, S{"arrow", 20})
+	fill(t, bag, stk("arrow", 90), stk("old-key", 1))
+	fill(t, chest, stk("arrow", 20))
 	if err := bag.MoveTo(0, chest, 0); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"arrow", 11}, S{"old-key", 1})
-	wantSlots(t, chest, S{"arrow", 99}, S{})
+	wantSlots(t, bag, stk("arrow", 11), stk("old-key", 1))
+	wantSlots(t, chest, stk("arrow", 99), S{})
 	if err := bag.MoveTo(1, chest, 0); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"arrow", 11}, S{"arrow", 99})
-	wantSlots(t, chest, S{"old-key", 1}, S{})
+	wantSlots(t, bag, stk("arrow", 11), stk("arrow", 99))
+	wantSlots(t, chest, stk("old-key", 1), S{})
 
 	other := newBag(t, testCatalog(t), 2)
 	if err := bag.MoveTo(0, other, 0); !errors.Is(err, inventory.ErrCatalogMismatch) {
@@ -207,11 +209,11 @@ func TestMoveAcrossContainers(t *testing.T) {
 
 func TestSplit(t *testing.T) {
 	bag := newBag(t, testCatalog(t), 4)
-	fill(t, bag, S{"arrow", 40}, S{}, S{"arrow", 90}, S{"potion", 1})
+	fill(t, bag, stk("arrow", 40), S{}, stk("arrow", 90), stk("potion", 1))
 	if err := bag.Split(0, 1, 15); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"arrow", 25}, S{"arrow", 15}, S{"arrow", 90}, S{"potion", 1})
+	wantSlots(t, bag, stk("arrow", 25), stk("arrow", 15), stk("arrow", 90), stk("potion", 1))
 	if err := bag.Split(0, 2, 10); !errors.Is(err, inventory.ErrSlotOccupied) {
 		t.Fatalf("Split over max = %v", err)
 	}
@@ -221,7 +223,7 @@ func TestSplit(t *testing.T) {
 	if err := bag.Split(0, 2, 9); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"arrow", 16}, S{"arrow", 15}, S{"arrow", 99}, S{"potion", 1})
+	wantSlots(t, bag, stk("arrow", 16), stk("arrow", 15), stk("arrow", 99), stk("potion", 1))
 	if err := bag.Split(0, 1, 17); !errors.Is(err, inventory.ErrInvalidCount) {
 		t.Fatalf("Split too many = %v", err)
 	}
@@ -231,33 +233,33 @@ func TestSplit(t *testing.T) {
 	if err := bag.Split(0, 1, 16); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{}, S{"arrow", 31}, S{"arrow", 99}, S{"potion", 1})
+	wantSlots(t, bag, S{}, stk("arrow", 31), stk("arrow", 99), stk("potion", 1))
 }
 
 func TestTransferQuickMovesWhatFits(t *testing.T) {
 	cat := testCatalog(t)
 	bag := newBag(t, cat, 1)
 	chest := newBag(t, cat, 2)
-	fill(t, bag, S{"arrow", 80})
-	fill(t, chest, S{"potion", 1}, S{"arrow", 50})
+	fill(t, bag, stk("arrow", 80))
+	fill(t, chest, stk("potion", 1), stk("arrow", 50))
 	moved, err := bag.Transfer(0, chest)
 	if err != nil || moved != 49 {
 		t.Fatalf("Transfer = %d, %v; want 49", moved, err)
 	}
-	wantSlots(t, bag, S{"arrow", 31})
-	wantSlots(t, chest, S{"potion", 1}, S{"arrow", 99})
+	wantSlots(t, bag, stk("arrow", 31))
+	wantSlots(t, chest, stk("potion", 1), stk("arrow", 99))
 	if _, err := bag.Transfer(0, bag); err == nil {
 		t.Fatal("Transfer into itself accepted")
 	}
 	if _, err := chest.Transfer(0, bag); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, chest, S{"potion", 1}, S{"arrow", 99})
+	wantSlots(t, chest, stk("potion", 1), stk("arrow", 99))
 }
 
 func TestContainerRestoreRejectsBadStateUnchanged(t *testing.T) {
 	bag := newBag(t, testCatalog(t), 3)
-	fill(t, bag, S{"arrow", 5})
+	fill(t, bag, stk("arrow", 5))
 	bad := []inventory.ContainerState{
 		{Slots: []inventory.SlotState{{Slot: 3, Item: "arrow", Count: 1}}},
 		{Slots: []inventory.SlotState{{Slot: -1, Item: "arrow", Count: 1}}},
@@ -270,7 +272,7 @@ func TestContainerRestoreRejectsBadStateUnchanged(t *testing.T) {
 		if err := bag.Restore(st); err == nil {
 			t.Fatalf("Restore %d accepted %+v", i, st)
 		}
-		wantSlots(t, bag, S{"arrow", 5}, S{}, S{})
+		wantSlots(t, bag, stk("arrow", 5), S{}, S{})
 	}
 	if err := bag.Restore(inventory.ContainerState{}); err != nil {
 		t.Fatal(err)
@@ -326,7 +328,7 @@ func TestRandomOperationsKeepInvariants(t *testing.T) {
 		}
 		for _, c := range []*inventory.Container{a, b} {
 			for k, s := range c.Slots() {
-				if s == (S{}) {
+				if s.Empty() {
 					continue
 				}
 				def, ok := cat.Item(s.Item)
@@ -370,8 +372,8 @@ func ExampleContainer_Add() {
 	cat, _ := inventory.Parse([]byte("version: 1\nitems:\n  - id: arrow\n    maxStack: 99\n"))
 	quiver, _ := inventory.NewContainer(cat, 2)
 	left, _ := quiver.Add("arrow", 250)
-	fmt.Println(quiver.Slots(), left)
-	// Output: [{arrow 99} {arrow 99}] 52
+	fmt.Println(quiver.Slot(0).Item, quiver.Slot(0).Count, quiver.Slot(1).Count, left)
+	// Output: arrow 99 99 52
 }
 
 func TestRestoreMigratedRenamesAndRetiresItems(t *testing.T) {
@@ -442,7 +444,7 @@ func TestRestoreMigratedSplitSkipsSlotsLaterEntriesHold(t *testing.T) {
 	if _, err := c.RestoreMigrated(st, map[string]string{"old": "new"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if c.Slot(0) != (inventory.Stack{Item: "new", Count: 2}) || c.Slot(1) != (inventory.Stack{Item: "sword", Count: 1}) || c.Slot(2) != (inventory.Stack{Item: "new", Count: 1}) {
+	if !c.Slot(0).Equal(stk("new", 2)) || !c.Slot(1).Equal(stk("sword", 1)) || !c.Slot(2).Equal(stk("new", 1)) {
 		t.Fatalf("slots = %+v", c.Slots())
 	}
 }
@@ -485,7 +487,7 @@ func TestRestoreContentAppliesCatalogDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSlots(t, bag,
-		S{"sword", 2}, S{"lantern", 1}, S{"sword", 1}, S{"potion", 1}, S{},
+		stk("sword", 2), stk("lantern", 1), stk("sword", 1), stk("potion", 1), S{},
 	)
 	want := []inventory.RestoreChange{
 		{Slot: "0", From: "rusty", To: "sword", Count: 3},
@@ -522,7 +524,7 @@ items:
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"stack", 2}, S{"stack", 2}, S{"stack", 1})
+	wantSlots(t, bag, stk("stack", 2), stk("stack", 2), stk("stack", 1))
 	want := []inventory.RestoreChange{{Slot: "0", From: "old-stack", To: "stack", Count: 5}}
 	if !reflect.DeepEqual(report.Changes, want) {
 		t.Fatalf("report = %+v, want %+v", report.Changes, want)
@@ -550,7 +552,7 @@ func TestSavePartContentAppliesCatalogOnLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply()
-	wantSlots(t, bag, S{"sword", 2}, S{"sword", 1}, S{})
+	wantSlots(t, bag, stk("sword", 2), stk("sword", 1), S{})
 	if len(reports) != 1 {
 		t.Fatalf("reports = %d, want 1", len(reports))
 	}

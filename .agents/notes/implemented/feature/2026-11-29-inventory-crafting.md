@@ -16,4 +16,4 @@ Removing inputs before checking output capacity can destroy player items on a fu
 
 ## Consequences
 
-Games can layer stations and craft times over an atomic inventory exchange. Recipe YAML catalogs and asynchronous job timing remain follow-up work.
+Games can use `inventory.Recipe` and `inventory.Craft` for lightweight single-container atomic crafts. Full YAML recipe books, multi-container exchanges, per-stack data and timed/offline crafting queues are implemented in [2026-12-01-inventory-crafting-recipes-and-stack-data-1520.md](2026-12-01-inventory-crafting-recipes-and-stack-data-1520.md).

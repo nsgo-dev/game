@@ -82,15 +82,19 @@ func (e *Equipment) SavePart() save.Part {
 			if e == nil {
 				return nil, errors.New("inventory: nil equipment")
 			}
-			items, err := e.prepareRestore(st)
+			items, data, err := e.prepareRestore(st)
 			if err != nil {
 				return nil, err
 			}
-			return func() { e.items = items }, nil
+			return func() {
+				e.items = items
+				e.data = data
+			}, nil
 		},
 		func() {
 			if e != nil {
 				e.items = make([]string, len(e.slots))
+				e.data = make([]StackData, len(e.slots))
 			}
 		},
 	)
@@ -109,12 +113,13 @@ func (e *Equipment) SavePartContent(onRestore func(RestoreReport)) save.Part {
 			if e == nil {
 				return nil, errors.New("inventory: nil equipment")
 			}
-			items, report, err := e.prepareMigrated(st, e.catalog.rename, e.catalog.drops)
+			items, data, report, err := e.prepareMigrated(st, e.catalog.rename, e.catalog.drops)
 			if err != nil {
 				return nil, err
 			}
 			return func() {
 				e.items = items
+				e.data = data
 				if onRestore != nil {
 					onRestore(report)
 				}
@@ -123,6 +128,7 @@ func (e *Equipment) SavePartContent(onRestore func(RestoreReport)) save.Part {
 		func() {
 			if e != nil {
 				e.items = make([]string, len(e.slots))
+				e.data = make([]StackData, len(e.slots))
 			}
 		},
 	)

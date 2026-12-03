@@ -638,6 +638,15 @@ func (g *Game) endTalk() {
 	}
 }
 
+// forgeRecipes defines the crafting recipes Bram's forge supports via <<craft recipe>>.
+var forgeRecipes = map[string]inventory.Recipe{
+	"iron-sword": {
+		ID:      "iron-sword",
+		Inputs:  []inventory.Stack{{Item: itemCoin, Count: 20}},
+		Outputs: []inventory.Stack{{Item: "iron-sword", Count: 1}},
+	},
+}
+
 // onCommand runs a command of the dialogue script; dialogue.yarn lists them.
 func (g *Game) onCommand(ev dialogue.Event) {
 	arg := func(i int) string {
@@ -665,6 +674,19 @@ func (g *Game) onCommand(ev dialogue.Event) {
 		if err := g.bag.Remove(arg(0), count()); err != nil {
 			g.say(fmt.Sprintf("Could not hand over %s: %v", arg(0), err))
 		}
+	case "craft":
+		r, ok := forgeRecipes[arg(0)]
+		if !ok {
+			g.say(fmt.Sprintf("Unknown recipe %q.", arg(0)))
+			return
+		}
+		if err := inventory.Craft(g.bag, r); err != nil {
+			g.say(fmt.Sprintf("Could not craft %s: %v", r.ID, err))
+			return
+		}
+		out := r.Outputs[0]
+		def, _ := g.c.items.Item(out.Item)
+		g.say("Crafted " + amount(def.Name, out.Count) + ".")
 	case "start":
 		if err := g.quests.Start(arg(0)); err != nil {
 			g.say(err.Error())

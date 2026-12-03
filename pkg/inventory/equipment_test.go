@@ -61,7 +61,7 @@ func TestEquipChecksKindAndSwaps(t *testing.T) {
 	cat := testCatalog(t)
 	bag := newBag(t, cat, 3)
 	gear := newGear(t, cat)
-	fill(t, bag, S{"gold-ring", 1}, S{"silver-ring", 1}, S{"potion", 3})
+	fill(t, bag, stk("gold-ring", 1), stk("silver-ring", 1), stk("potion", 3))
 
 	if err := gear.Equip("head", bag, 0); !errors.Is(err, inventory.ErrNotEquippable) {
 		t.Fatalf("ring on head = %v", err)
@@ -80,14 +80,14 @@ func TestEquipChecksKindAndSwaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEquipped(t, gear, "ring-left", "gold-ring")
-	wantSlots(t, bag, S{}, S{"silver-ring", 1}, S{"potion", 3})
+	wantSlots(t, bag, S{}, stk("silver-ring", 1), stk("potion", 3))
 
 	// Equipping the silver ring into the same slot puts the gold ring where the silver one was.
 	if err := gear.Equip("ring-left", bag, 1); err != nil {
 		t.Fatal(err)
 	}
 	wantEquipped(t, gear, "ring-left", "silver-ring")
-	wantSlots(t, bag, S{}, S{"gold-ring", 1}, S{"potion", 3})
+	wantSlots(t, bag, S{}, stk("gold-ring", 1), stk("potion", 3))
 
 	// Two slots share the ring kind.
 	if err := gear.Equip("ring-right", bag, 1); err != nil {
@@ -114,35 +114,35 @@ func TestEquipFromStackReturnsOldItemElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fill(t, bag, S{"torch", 3}, S{"lantern", 1})
+	fill(t, bag, stk("torch", 3), stk("lantern", 1))
 	if err := gear.Equip("hand", bag, 1); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"torch", 3}, S{})
+	wantSlots(t, bag, stk("torch", 3), S{})
 
 	// One torch comes off a stack of three; the lantern goes to the empty slot.
 	if err := gear.Equip("hand", bag, 0); err != nil {
 		t.Fatal(err)
 	}
 	wantEquipped(t, gear, "hand", "torch")
-	wantSlots(t, bag, S{"torch", 2}, S{"lantern", 1})
+	wantSlots(t, bag, stk("torch", 2), stk("lantern", 1))
 
 	// Equipping the same item again changes nothing.
 	if err := gear.Equip("hand", bag, 0); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"torch", 2}, S{"lantern", 1})
+	wantSlots(t, bag, stk("torch", 2), stk("lantern", 1))
 
 	// The lantern's slot empties as it is equipped, so the torch goes back into that slot.
 	if err := gear.Equip("hand", bag, 1); err != nil {
 		t.Fatal(err)
 	}
 	wantEquipped(t, gear, "hand", "lantern")
-	wantSlots(t, bag, S{"torch", 2}, S{"torch", 1})
+	wantSlots(t, bag, stk("torch", 2), stk("torch", 1))
 	if err := bag.Move(1, 0); err != nil {
 		t.Fatal(err)
 	}
-	wantSlots(t, bag, S{"torch", 3}, S{})
+	wantSlots(t, bag, stk("torch", 3), S{})
 
 	// No room for the lantern to come back while the torch stack stays: refused, nothing changes.
 	if _, err := bag.Add("rock", 1); err != nil {
@@ -152,7 +152,7 @@ func TestEquipFromStackReturnsOldItemElsewhere(t *testing.T) {
 		t.Fatalf("Equip without room = %v, want ErrFull", err)
 	}
 	wantEquipped(t, gear, "hand", "lantern")
-	wantSlots(t, bag, S{"torch", 3}, S{"rock", 1})
+	wantSlots(t, bag, stk("torch", 3), stk("rock", 1))
 
 	if err := gear.Unequip("hand", bag); !errors.Is(err, inventory.ErrFull) {
 		t.Fatalf("Unequip without room = %v, want ErrFull", err)
@@ -165,7 +165,7 @@ func TestEquipFromStackReturnsOldItemElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEquipped(t, gear, "hand", "")
-	wantSlots(t, bag, S{"torch", 3}, S{"lantern", 1})
+	wantSlots(t, bag, stk("torch", 3), stk("lantern", 1))
 	if err := gear.Unequip("hand", bag); !errors.Is(err, inventory.ErrEmptySlot) {
 		t.Fatalf("Unequip empty = %v", err)
 	}
@@ -224,7 +224,7 @@ func TestInventoryRoundTripsThroughSave(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wantSlots(t, bag, S{"potion", 20}, S{"arrow", 40}, S{"potion", 2}, S{}, S{})
+	wantSlots(t, bag, stk("potion", 20), stk("arrow", 40), stk("potion", 2), S{}, S{})
 	wantEquipped(t, gear, "head", "iron-helm")
 	wantEquipped(t, gear, "ring-right", "gold-ring")
 
@@ -268,7 +268,7 @@ func TestInventoryRoundTripsThroughSave(t *testing.T) {
 	if rem, err := bag2.Add("potion", 18); err != nil || rem != 0 {
 		t.Fatalf("Add after restore = %d, %v", rem, err)
 	}
-	wantSlots(t, bag2, S{"potion", 20}, S{"arrow", 40}, S{"potion", 20}, S{"iron-helm", 1}, S{})
+	wantSlots(t, bag2, stk("potion", 20), stk("arrow", 40), stk("potion", 20), stk("iron-helm", 1), S{})
 
 	// An empty inventory saves as empty lists, not null, and restores to empty.
 	empty, err := json.Marshal(playerSave{Bag: newBag(t, cat, 1).Snapshot(), Gear: newGear(t, cat).Snapshot()})

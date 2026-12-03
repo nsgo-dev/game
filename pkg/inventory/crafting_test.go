@@ -19,7 +19,7 @@ func TestCraftAtomic(t *testing.T) {
 	if err := inventory.Craft(bag, inventory.Recipe{ID: "bad", Inputs: []inventory.Stack{{Item: "bar", Count: 1}}, Outputs: []inventory.Stack{{Item: "ore", Count: 99}}}); err == nil {
 		t.Fatal("overflow accepted")
 	}
-	if got := bag.Slots(); len(got) != len(before) || got[0] != before[0] || got[1] != before[1] {
+	if got := bag.Slots(); len(got) != len(before) || !got[0].Equal(before[0]) || !got[1].Equal(before[1]) {
 		t.Fatal("failed craft changed inventory")
 	}
 }

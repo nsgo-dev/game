@@ -782,6 +782,14 @@ var formats = []format{
 		pkg:     "gametime",
 		version: gametime.DayNightFormatVersion,
 	},
+	{
+		url:     inventory.RecipeSchemaURL,
+		title:   "NSGo game crafting recipe book (version 1)",
+		typ:     reflect.TypeFor[inventory.RecipeBookDoc](),
+		pkg:     "inventory",
+		version: inventory.RecipeFormatVersion,
+		types:   recipeBookTypes,
+	},
 }
 
 // lootSchemaTypes maps loot.Range to the two forms its loader reads: a single integer, or a mapping with both min and max.
@@ -848,6 +856,16 @@ var durationTypes = map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[cutscene.Duration](): {Types: []jsonschema.Type{jsonschema.TypeString}},
 	reflect.TypeFor[cues.Duration]():     {Types: []jsonschema.Type{jsonschema.TypeString}},
 	reflect.TypeFor[social.Duration]():   {Types: []jsonschema.Type{jsonschema.TypeString}},
+}
+
+// recipeBookTypes maps duration and per-stack data value types for inventory.RecipeBookDoc.
+var recipeBookTypes = map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[time.Duration]():       {Types: []jsonschema.Type{jsonschema.TypeString}},
+	reflect.TypeFor[inventory.DataValue](): {Types: []jsonschema.Type{jsonschema.TypeNumber, jsonschema.TypeString}},
+	reflect.TypeFor[inventory.DataKind](): {
+		Types: []jsonschema.Type{jsonschema.TypeString},
+		Enum:  []any{string(inventory.DataNumber), string(inventory.DataString)},
+	},
 }
 
 // durationStringTypes allows a time.Duration written only as a Go duration string such as "250ms", for formats whose loader decodes it with no integer fallback.

@@ -2,7 +2,8 @@ package inventory
 
 import "errors"
 
-// Recipe exchanges input stacks for output stacks atomically.
+// Recipe exchanges input stacks for output stacks atomically in a single container.
+// For versioned YAML recipes with tag inputs, stations, craft times, unlock keys, multi-container exchanges and crafting queues, use RecipeDef, Book, Exchange and Queue.
 type Recipe struct {
 	// ID is the stable recipe identifier.
 	ID string `yaml:"id"`
@@ -12,8 +13,7 @@ type Recipe struct {
 	Outputs []Stack `yaml:"outputs"`
 }
 
-// Craft validates and applies one recipe. On any error the container remains
-// unchanged, including when outputs do not fit after inputs are removed.
+// Craft validates and applies one recipe to c atomically. On any error the container remains unchanged, including when outputs do not fit after inputs are removed.
 func Craft(c *Container, r Recipe) error {
 	if c == nil || c.catalog == nil {
 		return errors.New("inventory: nil container")
@@ -21,26 +21,22 @@ func Craft(c *Container, r Recipe) error {
 	if r.ID == "" || len(r.Inputs) == 0 || len(r.Outputs) == 0 {
 		return errors.New("inventory: recipe needs an id, inputs, and outputs")
 	}
-	copy := *c
-	copy.slots = append([]Stack(nil), c.slots...)
-	for _, in := range r.Inputs {
-		if in.Empty() || !copy.catalog.Has(in.Item) {
+	take := make([]Ingredient, len(r.Inputs))
+	for i, in := range r.Inputs {
+		if in.Empty() || !c.catalog.Has(in.Item) {
 			return ErrUnknownItem
 		}
-		if err := copy.Remove(in.Item, in.Count); err != nil {
-			return err
-		}
+		take[i] = Ingredient{Item: in.Item, Count: in.Count}
 	}
 	for _, out := range r.Outputs {
-		if out.Empty() || !copy.catalog.Has(out.Item) {
+		if out.Empty() || !c.catalog.Has(out.Item) {
 			return ErrUnknownItem
 		}
-		if remaining, err := copy.Add(out.Item, out.Count); err != nil {
-			return err
-		} else if remaining != 0 {
-			return ErrFull
-		}
 	}
-	c.slots = copy.slots
-	return nil
+	_, err := Exchange{
+		From: []*Container{c},
+		Take: take,
+		Give: r.Outputs,
+	}.Apply()
+	return err
 }

@@ -2,7 +2,9 @@ package inventory
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/jsonschema"
 )
@@ -28,8 +30,30 @@ func SchemaComment(version int) string {
 
 func reflectItemType() reflect.Type { return reflect.TypeOf(ItemDef{}) }
 
+func schemaTypeOverrides(existing map[reflect.Type]*jsonschema.Schema) map[reflect.Type]*jsonschema.Schema {
+	out := make(map[reflect.Type]*jsonschema.Schema, len(existing)+3)
+	maps.Copy(out, existing)
+	if _, ok := out[reflect.TypeFor[DataValue]()]; !ok {
+		out[reflect.TypeFor[DataValue]()] = &jsonschema.Schema{
+			Types: []jsonschema.Type{jsonschema.TypeNumber, jsonschema.TypeString},
+		}
+	}
+	if _, ok := out[reflect.TypeFor[DataKind]()]; !ok {
+		out[reflect.TypeFor[DataKind]()] = &jsonschema.Schema{
+			Types: []jsonschema.Type{jsonschema.TypeString},
+			Enum:  []any{string(DataNumber), string(DataString)},
+		}
+	}
+	if _, ok := out[reflect.TypeFor[time.Duration]()]; !ok {
+		out[reflect.TypeFor[time.Duration]()] = &jsonschema.Schema{
+			Types: []jsonschema.Type{jsonschema.TypeString},
+		}
+	}
+	return out
+}
+
 // Schema returns the draft-07 JSON Schema for an item catalog. The schema
-// requires version 1 or 2 and rejects unknown top-level, item, retired and refund fields.
+// requires version 1 or 2 and rejects unknown top-level, item, data field, retired and refund fields.
 func Schema(opts jsonschema.Options) (*jsonschema.Schema, error) {
 	return catalogSchema(opts, &jsonschema.Schema{Types: []jsonschema.Type{jsonschema.TypeInteger}, Enum: []any{MinVersion, CurrentVersion}}, true, reflectItemType())
 }
@@ -44,7 +68,9 @@ func SchemaForVersion(version int, opts jsonschema.Options) (*jsonschema.Schema,
 
 // catalogSchema builds a catalog schema whose version property is versionSchema, with the renamed and retired sections when updates is set.
 func catalogSchema(opts jsonschema.Options, versionSchema *jsonschema.Schema, updates bool, itemType reflect.Type) (*jsonschema.Schema, error) {
-	items, err := jsonschema.Reflect(itemType, opts)
+	itemOpts := opts
+	itemOpts.Types = schemaTypeOverrides(opts.Types)
+	items, err := jsonschema.Reflect(itemType, itemOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -84,4 +110,24 @@ func catalogSchema(opts jsonschema.Options, versionSchema *jsonschema.Schema, up
 		Properties: props,
 		Required:   []string{"version"}, AdditionalProperties: jsonschema.False(), Definitions: items.Definitions,
 	}, nil
+}
+
+// RecipeSchema returns the draft-07 JSON Schema for a version 1 crafting recipe book (RecipeBookDoc).
+// The schema requires version 1 and rejects unknown top-level, recipe, input and output fields.
+func RecipeSchema(opts jsonschema.Options) (*jsonschema.Schema, error) {
+	recipeOpts := opts
+	recipeOpts.Types = schemaTypeOverrides(opts.Types)
+	s, err := jsonschema.Reflect(reflect.TypeFor[RecipeBookDoc](), recipeOpts)
+	if err != nil {
+		return nil, err
+	}
+	if s.Definitions != nil {
+		if in := s.Definitions["Ingredient"]; in != nil {
+			one := 1.0
+			if countProp := in.Property("count"); countProp != nil {
+				countProp.Minimum = &one
+			}
+		}
+	}
+	return s, nil
 }

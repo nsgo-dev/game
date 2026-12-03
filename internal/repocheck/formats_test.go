@@ -27,6 +27,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/fog"
 	"github.com/nsgo-dev/game/pkg/idle"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/online/audit"
 	"github.com/nsgo-dev/game/pkg/online/leaderboard/selfhost"
@@ -111,6 +112,7 @@ var codeFormats = map[string]codeFormat{
 	"save#settings":                       {decl: "SettingsStore.Load", lang: "json", read: readSettings},
 	"idle#meter":                          {decl: "MeterState.UnmarshalJSON", lang: "json", read: readStrict[idle.MeterState]},
 	"idle#jobs":                           {decl: "JobsState.UnmarshalJSON", lang: "json", read: readStrict[idle.JobsState]},
+	"inventory#queue":                     {decl: "QueueState.UnmarshalJSON", lang: "json", read: readStrict[inventory.QueueState]},
 	"worldmap#state":                      {decl: "State.UnmarshalJSON", lang: "json", read: readStrict[worldmap.State]},
 	"fog":                                 {decl: "Fog.UnmarshalJSON", lang: "json", read: readStrict[fog.Fog]},
 	"entities":                            {decl: "World.Restore", lang: "json", read: readWorldSnapshot},
@@ -227,6 +229,8 @@ var formatVersions = map[string]string{
 	"placeholder/internal/samplegltf.GLBVersion":    "",
 	"inventory.CurrentVersion":                      "inventory",
 	"inventory.MinVersion":                          "inventory",
+	"inventory.QueueStateVersion":                   "inventory#queue",
+	"inventory.RecipeFormatVersion":                 "inventory#recipes",
 	"l10n.AssetManifestVersion":                     "l10n",
 	"l10n.StringTableVersion":                       "l10n#strings",
 	"online/leaderboard.CurrentVersion":             "online/leaderboard",
