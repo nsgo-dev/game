@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/credits.v1.json
+version: 1
+title: Cave Run
+appVersion: 1.2.3
+build: "42"
+team:
+  - name: Ada
+    role: Design
+  - name: Lin
+    role: Programming
+entries:
+  - name: Kenney Pixel Font
+    author: Kenney
+    license: CC0-1.0
+    url: https://kenney.nl/assets/kenney-fonts
+  - name: go.yaml.in/yaml/v3
+    license: MIT

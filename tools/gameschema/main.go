@@ -430,6 +430,13 @@ var formats = []format{
 		version: gameui.ScreenFormatVersion,
 	},
 	{
+		url:     gameui.CreditsSchemaURL,
+		title:   "NSGo game credits (version 1)",
+		typ:     reflect.TypeFor[gameui.CreditsFile](),
+		pkg:     "gameui",
+		version: gameui.CreditsFileVersion,
+	},
+	{
 		url:     animclip.StateMachineSchemaURL,
 		title:   "NSGo game sprite animation state machine (version 1)",
 		typ:     reflect.TypeFor[animclip.StateMachineDoc](),

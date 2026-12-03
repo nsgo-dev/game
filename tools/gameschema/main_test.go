@@ -1417,6 +1417,7 @@ func TestAuthoredFormatSchemasValidateFixtures(t *testing.T) {
 		{quest.SchemaURLV2, "pkg/quest/testdata/content-updates.yaml"},
 		{loot.SchemaURL, "pkg/loot/testdata/chest.yaml"},
 		{rhythm.SchemaURL, "pkg/rhythm/testdata/opening.beatmap.yaml"},
+		{gameui.CreditsSchemaURL, "pkg/gameui/testdata/caverun.credits.yaml"},
 	}
 	for _, c := range cases {
 		t.Run(filepath.Base(c.file), func(t *testing.T) {
@@ -1449,6 +1450,7 @@ func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
 		"quest":                 quest.SchemaURLV2,
 		"loot":                  loot.SchemaURL,
 		"rhythm":                rhythm.SchemaURL,
+		"gameui#credits":        gameui.CreditsSchemaURL,
 	}
 	for _, lang := range []string{"en", "zh"} {
 		data, err := os.ReadFile(filepath.Join(root, "docs", lang, "formats.md"))

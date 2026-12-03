@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/credits.v1.json",
+  "title": "NSGo game credits (version 1)",
+  "description": "CreditsFile is the root of a versioned credits.yaml resource a game ships beside its assets. Team and Entries keep the order they are written in, so loading and saving a file changes nothing; Credits.Sorted gives the entries in name order for display.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version; it must equal CreditsFileVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "title": {
+      "description": "Title is the displayed game title.",
+      "type": "string",
+      "minLength": 1
+    },
+    "appVersion": {
+      "description": "AppVersion is the displayed app version, such as \"1.2.3\".",
+      "type": "string",
+      "minLength": 1
+    },
+    "build": {
+      "description": "Build is an optional build identifier.",
+      "type": "string"
+    },
+    "team": {
+      "description": "Team lists the game's team in presentation order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CreditPerson"
+      }
+    },
+    "entries": {
+      "description": "Entries lists third-party assets and notices in the order they are written.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CreditEntry"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "title",
+    "appVersion"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "CreditEntry": {
+      "description": "CreditEntry is one credited asset or third-party notice.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the credited asset, library or notice, such as \"Kenney Pixel Font\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "author": {
+          "description": "Author is the optional creator or copyright holder.",
+          "type": "string"
+        },
+        "license": {
+          "description": "License is the optional license name or SPDX identifier, such as \"CC0-1.0\" or \"MIT\".",
+          "type": "string"
+        },
+        "url": {
+          "description": "URL is the optional address of the asset's source or license text.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "CreditPerson": {
+      "description": "CreditPerson identifies a member of the game's team.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the person's displayed name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "description": "Role is the optional role shown beside the name, such as \"Design\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

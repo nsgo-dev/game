@@ -16,3 +16,13 @@ func TestFormatConformance(t *testing.T) {
 		MaxVersion: gameui.ScreenFormatVersion,
 	})
 }
+
+func TestCreditsFormatConformance(t *testing.T) {
+	formattest.Run(t, formattest.Format[gameui.CreditsFile]{
+		Decode:     gameui.ParseCreditsFile,
+		Encode:     gameui.MarshalCreditsFile,
+		Files:      []string{"testdata/*.credits.yaml"},
+		Doc:        "gameui#credits",
+		MaxVersion: gameui.CreditsFileVersion,
+	})
+}

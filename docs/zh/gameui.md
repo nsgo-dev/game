@@ -736,3 +736,13 @@ canvas := core.Canvas{
 ## 关卡选择
 
 `LevelSelect` 基于 `ScrollList` 提供虚拟化滚动关卡网格或地图控件。既可直接填充 `Items`，也可通过 `SetPack` 或 `LevelSelectItems` 从 `progression.Manifest` 与 `progression.Progress` 生成，展示 `LevelLocked`（锁定）、`LevelCurrent`（当前可玩）和 `LevelDone`（已通关）状态卡片、矢量星级与可选的最佳成绩标签。调用 `JumpToCurrent` 会直接滚动到下一个尚未通关的已解锁关卡，点击或激活 `LevelLocked` 项不会触发 `OnSelect`（见[关卡进度](progression.md)）。
+
+## Credits 资源
+
+`CreditsFile` 描述游戏可以与资源一起发布的版本化 `credits.yaml` 文件。`ParseCreditsFile` 会拒绝未知字段、不支持的版本、缺少标题或应用版本以及多余的 YAML 文档。`MarshalCreditsFile` 写入当前版本，输出带编辑器 Schema 注释（`https://nsgo.games/schemas/credits.v1.json`）的 2 空格缩进 YAML，并保持团队成员与条目的书写顺序，因此加载后再保存不会改动文件；显示时可用 `Credits.Sorted` 按名称取得条目。格式说明见[文件格式](formats.md#制作人员名单)页面。
+
+```go
+credits, err := gameui.ParseCreditsFile(data)
+if err != nil { return err }
+view := credits.Credits()
+```

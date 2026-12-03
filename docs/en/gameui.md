@@ -736,3 +736,13 @@ A hidden desktop title bar reports its control area through `desktop.TitleBar(cx
 ## Level select
 
 `LevelSelect` builds a virtualized scrolling level grid or map on top of `ScrollList`. Populate `Items` manually or from a `progression.Manifest` and `progression.Progress` via `SetPack` or `LevelSelectItems` to display `LevelLocked`, `LevelCurrent`, and `LevelDone` tiles with vector star ratings and optional best-result labels. `JumpToCurrent` scrolls straight to the next unplayed unlocked level, and tapping or activating a `LevelLocked` tile never fires `OnSelect` ([Level progression](progression.md)).
+
+## Credits resources
+
+`CreditsFile` describes a versioned `credits.yaml` resource that a game can ship beside its assets. `ParseCreditsFile` rejects unknown fields, unsupported versions, missing title or app version, and trailing YAML documents. `MarshalCreditsFile` writes the current version as 2-space YAML with a schema comment for editors (`https://nsgo.games/schemas/credits.v1.json`) and keeps team members and entries in the order they are written, so loading and saving a file changes nothing; `Credits.Sorted` gives the entries by name for display. The format is listed on the [File Formats](formats.md#credits) page.
+
+```go
+credits, err := gameui.ParseCreditsFile(data)
+if err != nil { return err }
+view := credits.Credits()
+```

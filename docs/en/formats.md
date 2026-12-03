@@ -1176,6 +1176,35 @@ nodes:
         textKey: mail.claimed
 ```
 
+<!-- format: gameui#credits -->
+### Credits
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `credits.yaml`, embedded beside the game's assets | `version: 1` | `gameui.ParseCreditsFile`, `gameui.MarshalCreditsFile` | [gameui](gameui.md#credits-resources); schema `https://nsgo.games/schemas/credits.v1.json` |
+
+`team` and `entries` keep the order they are written in; `Credits.Sorted` returns the entries by name for display.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/credits.v1.json
+version: 1
+title: Cave Run
+appVersion: 1.2.3
+build: "42"
+team:
+  - name: Ada
+    role: Design
+  - name: Lin
+    role: Programming
+entries:
+  - name: Kenney Pixel Font
+    author: Kenney
+    license: CC0-1.0
+    url: https://kenney.nl/assets/kenney-fonts
+  - name: go.yaml.in/yaml/v3
+    license: MIT
+```
+
 <!-- format: input#touch -->
 ### Touch control layout
 

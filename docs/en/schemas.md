@@ -35,6 +35,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Touch control layout, version 1 | `https://nsgo.games/schemas/touchlayout.v1.json` | `*.touch.yaml`, read by `input.ParseTouchLayout` and `input.TouchControls.Load` ([input](input.md#on-screen-touch-controls)) |
 | Game UI screen, version 1 | `https://nsgo.games/schemas/screen.v1.json` | `*.screen.yaml`, read by `gameui.ParseScreen` and `gameui.LoadScreenFS` |
 | Game UI screen, version 2 | `https://nsgo.games/schemas/screen.v2.json` | `*.screen.yaml` (version 2 with reusable fragment `screen:` instances and per-use `overrides:`), read by `gameui.ParseScreen`, `gameui.LoadScreenFS`, and `gameui.ResolveScreen` |
+| Game UI credits, version 1 | `https://nsgo.games/schemas/credits.v1.json` | `credits.yaml`, read by `gameui.ParseCreditsFile` |
 | Sprite state machine, version 1 | `https://nsgo.games/schemas/states.v1.json` | `*.states.yaml`, read by `animclip.ParseStateMachine` and `animclip.FSStates` |
 | Particle emitter (2D), version 1 | `https://nsgo.games/schemas/particles.v1.json` | `*.particles.yaml` / `*.emitter.yaml`, read by `particles.UnmarshalConfigYAML` and `particles.LoadConfigFS` |
 | Netplay wire message schema, version 1 | `https://nsgo.games/schemas/wire.v1.json` | `*.wire.yaml`, read by `wire.Parse` and `game wire` ([netplay/wire](netplay-wire.md)) |
