@@ -609,3 +609,93 @@ func TestPartyServiceCloseRaceWithGraceAndBus(t *testing.T) {
 		_ = bus.Close()
 	}
 }
+
+func TestPartyServiceRemoteCallRacesOwnClose(t *testing.T) {
+	ctx := context.Background()
+	for i := 0; i < 20; i++ {
+		bus := realtime.NewMemoryBus()
+		owner, err := social.NewPartyService(social.PartyOptions{Bus: bus})
+		if err != nil {
+			t.Fatal(err)
+		}
+		caller, err := social.NewPartyService(social.PartyOptions{Bus: bus})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := owner.Create(ctx, "alice", 4, true, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = caller.Get(ctx, p.ID)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = caller.Close()
+		}()
+		wg.Wait()
+		if _, err := caller.Get(ctx, p.ID); !errors.Is(err, social.ErrPartyUnavailable) {
+			t.Fatalf("Get after Close = %v, want ErrPartyUnavailable", err)
+		}
+		_ = owner.Close()
+		_ = bus.Close()
+	}
+}
+
+func TestPartyServiceCreateCapsPartiesPerAccount(t *testing.T) {
+	ctx := context.Background()
+	if _, err := social.NewPartyService(social.PartyOptions{MaxPartiesPerAccount: -1}); !errors.Is(err, social.ErrPartyInvalid) {
+		t.Fatalf("negative MaxPartiesPerAccount = %v, want ErrPartyInvalid", err)
+	}
+
+	svc, err := social.NewPartyService(social.PartyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	var first *social.Party
+	for i := 0; i < social.DefaultMaxPartiesPerAccount; i++ {
+		p, err := svc.Create(ctx, "spammer", 4, true, "")
+		if err != nil {
+			t.Fatalf("create %d = %v", i, err)
+		}
+		if first == nil {
+			first = p
+		}
+	}
+	if _, err := svc.Create(ctx, "spammer", 4, true, ""); !errors.Is(err, social.ErrPartyFull) {
+		t.Fatalf("create past cap = %v, want ErrPartyFull", err)
+	}
+	// Other accounts are unaffected.
+	if _, err := svc.Create(ctx, "bob", 4, true, ""); err != nil {
+		t.Fatalf("other account create = %v", err)
+	}
+	// Leaving a party frees a slot.
+	if _, err := svc.Leave(ctx, first.ID, "spammer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Create(ctx, "spammer", 4, true, ""); err != nil {
+		t.Fatalf("create after leave = %v", err)
+	}
+
+	// Memberships gained by joining count toward the cap too.
+	small, err := social.NewPartyService(social.PartyOptions{MaxPartiesPerAccount: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = small.Close() }()
+	p, err := small.Create(ctx, "alice", 4, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := small.Join(ctx, p.ID, "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := small.Create(ctx, "carol", 4, true, ""); !errors.Is(err, social.ErrPartyFull) {
+		t.Fatalf("create while member at cap = %v, want ErrPartyFull", err)
+	}
+}

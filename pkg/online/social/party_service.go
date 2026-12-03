@@ -40,6 +40,8 @@ const (
 	DefaultLeaderGracePeriod = 15 * time.Second
 	// DefaultPartyRPCTimeout bounds cross-replica Bus requests when ctx has no earlier deadline.
 	DefaultPartyRPCTimeout = 5 * time.Second
+	// DefaultMaxPartiesPerAccount caps how many parties on one replica an account may belong to when it calls Create.
+	DefaultMaxPartiesPerAccount = 8
 )
 
 const (
@@ -232,6 +234,9 @@ type PartyOptions struct {
 	// MaxPendingInvites caps pending invites per party (0 uses DefaultMaxPartyInvites).
 	MaxPendingInvites int
 
+	// MaxPartiesPerAccount caps how many of this replica's parties an account may already belong to when it calls Create, so one account cannot fill the replica's party table (0 uses DefaultMaxPartiesPerAccount).
+	MaxPartiesPerAccount int
+
 	// InviteTTL sets how long party invites stay valid (0 uses DefaultPartyInviteTTL; < 0 disables expiry).
 	InviteTTL time.Duration
 
@@ -302,6 +307,7 @@ type PartyService struct {
 	maxPartySize          int
 	maxRequests           int
 	maxInvites            int
+	maxPerAccount         int
 	inviteTTL             time.Duration
 	maxDataBytes          int
 	leaderGrace           time.Duration
@@ -327,6 +333,7 @@ type PartyService struct {
 	graceTimers   map[graceKey]*graceTimerEntry
 
 	pendingMu  sync.Mutex
+	rpcClosed  bool // guarded by pendingMu; set by Close before it drains pendingRPC
 	pendingRPC map[string]chan partyBusReply
 
 	busCancel     func()
@@ -342,7 +349,7 @@ type PartyService struct {
 // NewPartyService constructs a PartyService from opts and wires any configured
 // realtime.Service socket handler, status listener, and cross-replica Bus.
 func NewPartyService(opts PartyOptions) (*PartyService, error) {
-	if opts.MaxPartySize < 0 || opts.MaxPendingRequests < 0 || opts.MaxPendingInvites < 0 || opts.MaxDataBytes < 0 || opts.RPCTimeout < 0 {
+	if opts.MaxPartySize < 0 || opts.MaxPendingRequests < 0 || opts.MaxPendingInvites < 0 || opts.MaxPartiesPerAccount < 0 || opts.MaxDataBytes < 0 || opts.RPCTimeout < 0 {
 		return nil, ErrPartyInvalid
 	}
 	maxPartySize := opts.MaxPartySize
@@ -356,6 +363,10 @@ func NewPartyService(opts PartyOptions) (*PartyService, error) {
 	maxInvites := opts.MaxPendingInvites
 	if maxInvites == 0 {
 		maxInvites = DefaultMaxPartyInvites
+	}
+	maxPerAccount := opts.MaxPartiesPerAccount
+	if maxPerAccount == 0 {
+		maxPerAccount = DefaultMaxPartiesPerAccount
 	}
 	inviteTTL := opts.InviteTTL
 	if inviteTTL == 0 {
@@ -425,6 +436,7 @@ func NewPartyService(opts PartyOptions) (*PartyService, error) {
 		maxPartySize:          maxPartySize,
 		maxRequests:           maxRequests,
 		maxInvites:            maxInvites,
+		maxPerAccount:         maxPerAccount,
 		inviteTTL:             inviteTTL,
 		maxDataBytes:          maxDataBytes,
 		leaderGrace:           leaderGrace,
@@ -507,6 +519,7 @@ func (s *PartyService) Close() error {
 		s.mu.Unlock()
 
 		s.pendingMu.Lock()
+		s.rpcClosed = true
 		for id, ch := range s.pendingRPC {
 			ch <- partyBusReply{RequestID: id, ErrorCode: "unavailable", ErrorMsg: ErrPartyUnavailable.Error()}
 			delete(s.pendingRPC, id)
@@ -542,7 +555,7 @@ func (s *PartyService) Create(ctx context.Context, leader string, maxSize int, o
 	if s.closed {
 		return nil, ErrPartyUnavailable
 	}
-	if len(s.parties) >= maxPartiesPerNode {
+	if len(s.parties) >= maxPartiesPerNode || len(s.memberParties[leader]) >= s.maxPerAccount {
 		return nil, ErrPartyFull
 	}
 	seq := s.partySeq.Add(1)
@@ -2075,7 +2088,7 @@ func (s *PartyService) callRemote(ctx context.Context, owner string, req partyBu
 
 	ch := make(chan partyBusReply, 1)
 	s.pendingMu.Lock()
-	if s.closed {
+	if s.rpcClosed {
 		s.pendingMu.Unlock()
 		return partyBusReply{}, ErrPartyUnavailable
 	}
