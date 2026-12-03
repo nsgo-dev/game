@@ -54,7 +54,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **远程推送**（[#1310](https://github.com/nsgo-dev/game/issues/1310)） | 等待上游 | 等待 NSGo 落地远程推送（[nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)）并确定开放设计决策（[nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)）。在此之前，远程推送在所有平台上均不可用。 |
 | **小游戏广告**（[#1739](https://github.com/nsgo-dev/game/issues/1739)） | 纳入 | 基于宿主 `AdHost` 的 `Ads`：仅在视频完整播放时发放奖励且每次展示至多一次，区分无填充与失败结果，同一时间只展示一个广告，插屏广告遵守会话上限、最小间隔与 `Disabled` 条件，并提供暂停与输入重置钩子。小游戏宿主实现等待 [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672)。 |
 | **Web 门户 SDK**（[#1766](https://github.com/nsgo-dev/game/issues/1766)） | 纳入范围 | 基于 `hostbridge.Bridge`（#1486）和 `input.Actions` 的 `Portal` 与 `NewPortal`：在 `js/wasm` 上绑定 Poki（`PokiSDK`）和 CrazyGames SDK v3（`CrazyGames.SDK`），支持脚本加载、`game.yaml` 或宿主检测、`muteAudio`、防重叠且带超时恢复的插屏/激励广告间隔，以及非 Web 目标的空操作 `PortalNone`。 |
-| **墙上时钟计划**（[#1333](https://github.com/nsgo-dev/game/issues/1333)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/schedule`：基于 IANA 时区（内置 `time/tzdata`）与调用方提供的服务端时间计算日/周/月重置周期和半开区间 `[start, end)` 活动窗口。 |
+| **墙上时钟计划**（[#1333](https://github.com/nsgo-dev/game/issues/1333)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/schedule`：基于 IANA 时区（除 Android 外内置 `time/tzdata`，Android 读取系统时区数据）与调用方提供的服务端时间计算日/周/月重置周期和半开区间 `[start, end)` 活动窗口。 |
 | **签名远程配置与 A/B 实验**（[#1645](https://github.com/nsgo-dev/game/issues/1645)） | 纳入范围 | 不依赖 NSGo 的 `pkg/online/liveops/remoteconfig`（`remoteconfig.yaml`、Ed25519 签名与验签、确定性分桶求值器、支持热重载的 `GET /v1/config` 服务），配合客户端 `liveops.RemoteConfig`（ETag 缓存、`Activate` 隔离、强制更新 `minAppVersion`、受同意门控的曝光事件）和 `game remoteconfig check\|sign\|diff\|keygen`。 |
 | **原生广告 SDK**（[#199](https://github.com/nsgo-dev/game/issues/199)） | 不纳入核心层 | 广告网络（AdMob、AppLovin 等）依赖专有原生 SDK，并伴随繁重的商店政策与隐私合规义务，不放入核心 `game` 模块；需要的游戏可直接通过 NSGo 嵌入原生 SDK 视图。 |
 
@@ -814,7 +814,7 @@ ads := liveops.NewAds(liveops.AdsOptions{Host: host, Config: cfg, Disabled: noAd
 import "github.com/nsgo-dev/game/pkg/online/liveops/schedule"
 ```
 
-`pkg/online/liveops/schedule` 从带版本号的 `schedule.yaml` 文件（[文件格式](formats.md#线上运营定时计划)）计算墙上时钟的周期重置（`day`、`week`、`month`）以及限时活动窗口。它不导入任何 NSGo 包，并内置 Go 标准库的 `time/tzdata`，因此无头专用服务器、后端守护进程和精简容器无需宿主系统的时区文件即可解析 IANA 时区。
+`pkg/online/liveops/schedule` 从带版本号的 `schedule.yaml` 文件（[文件格式](formats.md#线上运营定时计划)）计算墙上时钟的周期重置（`day`、`week`、`month`）以及限时活动窗口。它不导入任何 NSGo 包，并在除 Android 外的所有平台内置 Go 标准库的 `time/tzdata`，因此无头专用服务器、后端守护进程和精简容器无需宿主系统的时区文件即可解析 IANA 时区；Android 构建改为读取系统时区数据（Go 的 time 包在 Android 上支持这一点），从而节省约 450 KB。
 
 ```yaml
 version: 1
@@ -939,6 +939,8 @@ Apple App Store 审核指南（第 3.1.1 条）与 Google Play 支付政策严�
 - **允许的用途**：免费赠送的宣传礼包、媒体/KOL 体验码、停服维护补偿、预约奖励以及未在商店外售卖的免费活动福利，以及通过商店原生机制核销的官方促销码。
 - **禁止的用途**：在外部网站出售礼包码、货币包或付费 DLC 解锁码，并让 iOS/Android 玩家在移动端应用内输入以绕过应用内购或 Google Play 结算（除非明确获得商店所在地区的外部购买资质）。若移动端可能被审核判定为绕过内购，请在 iOS/Android 客户端隐藏兑换码输入框、改为在网页端核销后发放到玩家服务端收件箱，或确保活动仅用于免费运营福利。
 
+服务端持有的余额见[经济系统](economy.md)。钱包核心支持并发和幂等，持久化 records、授权与购买通知集成由经济服务负责。
+
 ## 签名远程配置与 A/B 实验
 
 ```go
@@ -972,7 +974,6 @@ import (
 ### 服务端（`remoteconfig.Service`）与 CLI（`game remoteconfig`）
 
 - `remoteconfig.NewService` 在 Go 侧提供 `Evaluate(ctx, identity)`，并通过 HTTP 提供 `GET /v1/config`（按玩家求值的 JSON 响应，带 `ETag` / `If-None-Match` -> `304`、可选 `Authorization: Bearer` 鉴权、`X-Install-ID`、分析 `ProfileProvider` 画像补全和可选 Ed25519 `SigningKey` 签名）以及 `GET /v1/config/document`（带 `ETag` 的规范签名 YAML）。
-- `Reload()` 与 `AutoReload: true` 支持无需重启原子热重载 `remoteconfig.yaml`（及可选 `schedule.yaml`）；若新文件校验或验签失败，则保留上一份有效配置继续提供服务。
+- `Reload()` 与 `AutoReload: true` 支持无需重启原子热重载 `remoteconfig.yaml` 及可选的 `schedule.yaml`。两个文件各自独立加载：某个文件校验或验签失败时，它保留上一份有效版本，另一个文件照常更新；`AutoReload` 对一个损坏的文件只向 `OnReloadError` 报告一次，在文件再次改动之前不会重新读取。
+- 签名的 `GET /v1/config` 响应只证明它由服务端生成，不证明它是为哪位玩家生成的：签名覆盖 `version`、`serial`、`values`、`exposures` 与 `update`，不含账号、安装 ID 或签发时间。它防止 CDN 或缓存篡改按玩家求值的结果，而响应与请求之间的对应关系由 HTTPS 保证。不要把按玩家求值的响应放进共享缓存，也不要在远程配置值里放机密或权益；这类内容应通过[经济系统](economy.md)等权威服务发放。
 - `game remoteconfig keygen|check|sign|diff` 用于生成 Ed25519 密钥、校验配置文件（支持 `-verify -key` 与 `-schedule` 交叉校验）、签名并可选更新 `-serial`，以及输出两个版本间的语义差异（见 [CLI](cli.md#remoteconfig)）。
-
-服务端持有的余额见[经济系统](economy.md)。钱包核心支持并发和幂等，持久化 records、授权与购买通知集成由经济服务负责。

@@ -54,7 +54,7 @@ import "github.com/nsgo-dev/game/pkg/online/liveops"
 | **Remote push** ([#1310](https://github.com/nsgo-dev/game/issues/1310)) | Pending upstream | Waiting on NSGo remote push ([nsgo#59](https://github.com/nsgo-dev/nsgo/issues/59)) and its design decisions ([nsgo#1323](https://github.com/nsgo-dev/nsgo/issues/1323)). Remote push is currently unavailable everywhere. |
 | **Mini-game ads** ([#1739](https://github.com/nsgo-dev/game/issues/1739)) | In scope | `Ads` over a host `AdHost`: rewards only for a video watched to the end and at most once per show, no-fill and failure results, one ad at a time, interstitial cap, interval and `Disabled` predicate, and pause and input-reset hooks. The mini-game host waits on [nsgo#2672](https://github.com/nsgo-dev/nsgo/issues/2672). |
 | **Web portal SDKs** ([#1766](https://github.com/nsgo-dev/game/issues/1766)) | In scope | `Portal` and `NewPortal` over `hostbridge.Bridge` (#1486) and `input.Actions`: Poki (`PokiSDK`) and CrazyGames SDK v3 (`CrazyGames.SDK`) bindings on `js/wasm` with script loading, `game.yaml` or host detection, `muteAudio`, non-overlapping commercial/rewarded breaks with timeout fallback, and no-op `PortalNone` off the web. |
-| **Wall-clock schedules** ([#1333](https://github.com/nsgo-dev/game/issues/1333)) | In scope | NSGo-free `pkg/online/liveops/schedule` for daily, weekly and monthly resets and half-open `[start, end)` event windows in IANA time zones (embedded `time/tzdata`), driven by caller-supplied server time. |
+| **Wall-clock schedules** ([#1333](https://github.com/nsgo-dev/game/issues/1333)) | In scope | NSGo-free `pkg/online/liveops/schedule` for daily, weekly and monthly resets and half-open `[start, end)` event windows in IANA time zones (embedded `time/tzdata` on every platform except Android, which reads the system tzdata), driven by caller-supplied server time. |
 | **Signed remote config & A/B experiments** ([#1645](https://github.com/nsgo-dev/game/issues/1645)) | In scope | NSGo-free `pkg/online/liveops/remoteconfig` (`remoteconfig.yaml`, Ed25519 signing/verification, deterministic bucketing evaluator, `GET /v1/config` hot-reloading service) paired with client `liveops.RemoteConfig` (ETag caching, `Activate` isolation, forced-update `minAppVersion`, consent-gated exposure events) and `game remoteconfig check\|sign\|diff\|keygen`. |
 | **Native ad SDKs** ([#199](https://github.com/nsgo-dev/game/issues/199)) | Out of scope | Ad networks (AdMob, AppLovin and similar) require proprietary native SDKs with heavy store-policy and privacy obligations. Keep them out of the core `game` module; games that need them embed native SDK views directly via NSGo. |
 
@@ -816,7 +816,7 @@ Not yet available: the mini-game `AdHost`, which waits on NSGo's mini-game ad AP
 import "github.com/nsgo-dev/game/pkg/online/liveops/schedule"
 ```
 
-`pkg/online/liveops/schedule` evaluates wall-clock recurring resets (`day`, `week` and `month`) and limited-time event windows from a versioned `schedule.yaml` file ([File formats](formats.md#liveops-schedules)). It imports no NSGo packages and embeds Go's `time/tzdata`, so headless dedicated servers, backend daemons and minimal containers resolve IANA time zones without host zoneinfo files.
+`pkg/online/liveops/schedule` evaluates wall-clock recurring resets (`day`, `week` and `month`) and limited-time event windows from a versioned `schedule.yaml` file ([File formats](formats.md#liveops-schedules)). It imports no NSGo packages and embeds Go's `time/tzdata` on every platform except Android, so headless dedicated servers, backend daemons and minimal containers resolve IANA time zones without host zoneinfo files; Android builds read the system tzdata instead, which Go's time package supports there, and save about 450 KB.
 
 ```yaml
 version: 1
@@ -941,6 +941,8 @@ Apple App Store Review Guidelines (Section 3.1.1) and Google Play's Payments pol
 - **Allowed**: promotional gifts, press or creator giveaways, downtime compensation, pre-registration rewards, and free event bonuses that are not sold for money outside the store, as well as platform-native offer or promo codes redeemed through the store itself.
 - **Not allowed**: selling gift codes, currency bundles, or paid DLC unlocks on an external website and having iOS or Android players type those codes inside the mobile app to bypass In-App Purchase / Google Play Billing (unless explicitly permitted by a store's regional external-purchase entitlement). On mobile builds where codes could look like an external payment bypass, either hide the in-app code box on iOS/Android and redeem codes through the game's web portal into the player's server inbox, or restrict campaigns strictly to free promotional rewards.
 
+For server-owned balances, see [Economy](economy.md). The wallet core is concurrency-safe and idempotent, while durable records, authorization and purchase notification integration belong to the economy service.
+
 ## Signed remote config and A/B experiments
 
 ```go
@@ -974,7 +976,6 @@ import (
 ### Server (`remoteconfig.Service`) and CLI (`game remoteconfig`)
 
 - `remoteconfig.NewService` exposes `Evaluate(ctx, identity)` in Go and serves `GET /v1/config` (per-player resolved JSON with `ETag` / `If-None-Match` -> `304`, optional `Authorization: Bearer` verification, `X-Install-ID`, analytics `ProfileProvider` enrichment, and optional Ed25519 `SigningKey`) plus `GET /v1/config/document` (the canonical signed YAML with `ETag`).
-- `Reload()` and `AutoReload: true` reload `remoteconfig.yaml` (and optional `schedule.yaml`) atomically without restarting; invalid or failed-signature files keep the last good document active.
+- `Reload()` and `AutoReload: true` reload `remoteconfig.yaml` and the optional `schedule.yaml` atomically without restarting. The two files load independently: an invalid or failed-signature file keeps its last good version active while the other one still updates, and `AutoReload` reports a broken file to `OnReloadError` once and does not read it again until it changes.
+- A signed `GET /v1/config` response proves the server produced it, not which player it was produced for: the signature covers `version`, `serial`, `values`, `exposures` and `update`, with no account, install ID or issue time. It protects per-player values from tampering by a CDN or cache, while HTTPS ties a response to the request that asked for it. Do not cache per-player responses in a shared cache, and do not put secrets or entitlements in remote config values; grant those through an authoritative service such as [Economy](economy.md).
 - `game remoteconfig keygen|check|sign|diff` generates Ed25519 keys, validates files (with optional `-verify -key` and `-schedule` cross-checks), signs canonical documents with optional `-serial`, and prints semantic diffs between revisions ([CLI](cli.md#remoteconfig)).
-
-For server-owned balances, see [Economy](economy.md). The wallet core is concurrency-safe and idempotent, while durable records, authorization and purchase notification integration belong to the economy service.

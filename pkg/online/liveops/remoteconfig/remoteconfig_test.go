@@ -743,6 +743,10 @@ rules:
 	if docResp304.StatusCode != http.StatusNotModified {
 		t.Fatalf("conditional GET /v1/config/document status = %d, want 304", docResp304.StatusCode)
 	}
+	// The broken file was reported once; later requests do not re-read it until it changes again.
+	if len(reloadErrs) != 1 {
+		t.Errorf("OnReloadError called %d times for one bad edit, want 1", len(reloadErrs))
+	}
 
 	// 7. Concurrent Evaluate + Reload race test.
 	_ = os.WriteFile(cfgPath, v2Signed, 0o644)
@@ -761,4 +765,79 @@ rules:
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestServiceReloadLoadsDocumentAndScheduleIndependently(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "remoteconfig.yaml")
+	schedPath := filepath.Join(dir, "schedule.yaml")
+	writeCfg := func(coins int) {
+		t.Helper()
+		data := fmt.Sprintf("version: 1\nserial: %d\nkeys:\n  - name: reward_coins\n    type: int\n    default: %d\n", coins, coins)
+		if err := os.WriteFile(cfgPath, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCfg(100)
+	if err := os.WriteFile(schedPath, []byte("version: 1\nevents:\n  - id: launch\n    start: 2026-10-24T04:00:00+09:00\n    end: 2026-11-01T04:00:00+09:00\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var reloadErrs int
+	svc, err := remoteconfig.NewService(remoteconfig.ServiceOptions{
+		Path:          cfgPath,
+		SchedulePath:  schedPath,
+		AutoReload:    true,
+		OnReloadError: func(error) { reloadErrs++ },
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	bump := func(path string, d time.Duration) {
+		t.Helper()
+		ts := time.Now().Add(d)
+		if err := os.Chtimes(path, ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	coins := func() int64 {
+		t.Helper()
+		res, err := svc.Evaluate(context.Background(), remoteconfig.Identity{InstallID: "i"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Int("reward_coins", 0)
+	}
+
+	// A broken schedule does not hold back a valid document edited at the same time.
+	if err := os.WriteFile(schedPath, []byte("version: 1\nevents: [\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bump(schedPath, 2*time.Second)
+	writeCfg(200)
+	bump(cfgPath, 2*time.Second)
+	if err := svc.Reload(); err == nil {
+		t.Fatal("Reload with a broken schedule returned nil")
+	}
+	if got := coins(); got != 200 {
+		t.Errorf("reward_coins = %d after reload with a broken schedule, want 200", got)
+	}
+
+	// AutoReload reports the broken schedule once, not on every request.
+	if err := os.WriteFile(schedPath, []byte("version: 1\nevents: [[\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bump(schedPath, 4*time.Second)
+	for range 5 {
+		coins()
+		_ = svc.Document()
+	}
+	if reloadErrs != 1 {
+		t.Errorf("OnReloadError called %d times for one broken schedule edit, want 1", reloadErrs)
+	}
+	// A later edit is picked up again.
+	writeCfg(300)
+	bump(cfgPath, 6*time.Second)
+	if got := coins(); got != 300 {
+		t.Errorf("reward_coins = %d after fixing the document, want 300", got)
+	}
 }

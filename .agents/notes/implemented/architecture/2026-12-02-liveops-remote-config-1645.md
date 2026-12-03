@@ -26,6 +26,7 @@ Related notes:
 - `CanonicalBytes(doc)` validates `doc` and encodes its deterministic 2-space YAML with `signature` omitted.
 - Document signatures sign `"nsgo-remoteconfig-v1\x00" || CanonicalBytes(doc)` with Ed25519 and format as `"v1.<keyID>.<base64url-nopad>"`, where `keyID` is `authtoken.KeyID(pub)` (first 8 bytes of SHA-256 in hex) and strict alphabet validation rejects whitespace or non-canonical encodings before base64 decoding.
 - Server-evaluated `GET /v1/config` responses (`ServerResponse`) sign canonical unsigned JSON under a distinct domain separator (`"nsgo-remoteconfig-eval-v1\x00"`) so a resolved per-player payload can never be replayed as a raw document or vice versa.
+- A signed `ServerResponse` is deliberately not bound to a player: it carries no account, install ID or issue time, so a captured response for one player verifies for another while the document `serial` is unchanged. The signature defends against CDN and cache tampering; HTTPS ties a response to its request, `GET /v1/config` answers with `Cache-Control: private`, and the docs tell games not to put secrets or entitlements in remote config values. Binding (signing the subject plus an expiry and checking it on the client) was left out because it changes the wire format and the threat model it addresses, a client replaying another player's values to itself, gains it nothing the same client could not already get by editing its own memory.
 - `liveops.RemoteConfig` requires at least one pinned Ed25519 public key (`RemoteConfigOptions.PublicKeys`), re-verifies signatures both on HTTP fetch and when reloading the local cache on startup (failing closed to embedded `Defaults` if the cache is tampered with), refuses any fetched payload whose `serial < highestSerial` (`remoteconfig.ErrRollback`), and in document mode also refuses same-serial equivocation when a fetched document carries `serial == highestSerial` with different canonical unsigned bytes.
 
 ### Deterministic bucketing and evaluation order
@@ -38,6 +39,15 @@ Related notes:
   1. First active experiment (in declaration order) whose assigned variant overrides the key. Control variants may omit `values` so they fall through to rules/defaults while still recording exposure.
   2. First matching rule (in declaration order) that overrides the key.
   3. The key's declared default value.
+
+### Service hot reload
+
+- `Service.Reload` loads `remoteconfig.yaml` and `schedule.yaml` independently: a file that fails to read, parse, validate or verify keeps its last good version while the other file still swaps in, and the errors come back joined.
+- Every load attempt records the file's size and modification time, even a failed one. `AutoReload` compares against that record, so a broken file is read and reported to `OnReloadError` once per change rather than on every request, and requests that saw the same change queue on the reload lock and re-check the metadata, so only the first of them reads the file.
+
+### Schedule time zone data on Android
+
+- `pkg/online/liveops/schedule` imports `time/tzdata` through `tzdata_embed.go` (`//go:build !android`). Android builds use the system tzdata, which Go's time package reads there (`time/zoneinfo_android.go`), and save about 450 KB. Because `liveops.RemoteConfig` imports `schedule`, every client that links `pkg/online/liveops` now embeds tzdata (about 450 KB) on iOS, desktop and the web.
 
 ### Client isolation, transport caps and consent-gated exposures
 

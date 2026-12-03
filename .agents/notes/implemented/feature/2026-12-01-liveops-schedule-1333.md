@@ -10,7 +10,7 @@ Live games need wall-clock recurring resets (such as daily 04:00 JST quests or w
 
 Add a standalone, NSGo-free package `pkg/online/liveops/schedule` that parses versioned `schedule.yaml` files, evaluates wall-clock periods and active event windows against a caller-supplied `time.Time`, embeds Go's `time/tzdata`, and drives `pkg/online/leaderboard/selfhost`'s resetting board periods:
 
-- **Package isolation**: `pkg/online/liveops/schedule` imports only the Go standard library (including `_ "time/tzdata"`), `go.yaml.in/yaml/v3`, and `pkg/loaderr`. It is registered in `internal/repocheck/headless_deps_test.go` so CI prevents NSGo imports from creeping in.
+- **Package isolation**: `pkg/online/liveops/schedule` imports only the Go standard library (including `_ "time/tzdata"` on every platform except Android, where `tzdata_embed.go`'s build constraint leaves it out because Go reads the system tzdata there), `go.yaml.in/yaml/v3`, and `pkg/loaderr`. It is registered in `internal/repocheck/headless_deps_test.go` so CI prevents NSGo imports from creeping in.
 - **`schedule.yaml` format (`version: 1`)**:
   - Strict decoding (`KnownFields(true)`, duplicate-key refusal, single YAML document, `*loaderr.Error` with line/column/field/fix) and deterministic 2-space YAML `Marshal` that preserves omitted optional fields (`on`, `at`, `tz`) so load/save round-trips byte for byte.
   - `resets`: unique `name`, `every` (`day`, `week`, or `month`), optional lowercase weekday `on` (only for `week`, defaulting to `monday`), optional 24-hour `"HH:MM"` `at` (defaulting to `"00:00"`), and optional IANA `tz` (defaulting to `"UTC"`). `"Local"` is explicitly refused so schedules never depend on the host machine's timezone.

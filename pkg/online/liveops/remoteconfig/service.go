@@ -36,7 +36,7 @@ type ProfileProvider interface {
 	Profile(ctx context.Context, account string) (analytics.AccountProfile, error)
 }
 
-// ServerResponse is the JSON payload returned by GET /v1/config.
+// ServerResponse is the JSON payload returned by GET /v1/config. Its signature proves the server produced it but does not bind it to a player: it covers no account, install ID or issue time, so HTTPS, not the signature, ties a response to the request that asked for it.
 type ServerResponse struct {
 	Version   int                      `json:"version"`
 	Serial    int64                    `json:"serial,omitempty"`
@@ -165,9 +165,7 @@ type ServiceOptions struct {
 	// VerifyKeys optionally requires every document loaded from Path or passed via
 	// Document to carry a valid Ed25519 signature from one of these public keys.
 	VerifyKeys []ed25519.PublicKey
-	// AutoReload checks Path's file metadata before serving and reloads whenever
-	// size or modification time changes. On reload error the last good document
-	// stays active and OnReloadError is invoked.
+	// AutoReload checks the metadata of Path and SchedulePath before serving and reloads a file whenever its size or modification time changes. When a file fails to load, its last good version stays active and OnReloadError is invoked once for that change; the file is not read again until it changes.
 	AutoReload bool
 	// OnReloadError optionally receives errors encountered during AutoReload.
 	OnReloadError func(error)
@@ -196,6 +194,10 @@ type ServiceOptions struct {
 type fileMeta struct {
 	modTime time.Time
 	size    int64
+}
+
+func (m fileMeta) equal(o fileMeta) bool {
+	return m.size == o.size && m.modTime.Equal(o.modTime)
 }
 
 // Service evaluates a live remoteconfig.yaml document for players behind
@@ -277,7 +279,7 @@ func NewService(opts ServiceOptions) (*Service, error) {
 		s.rawDoc = raw
 		s.docETag = strongETag(raw)
 		if s.schedulePath != "" {
-			if err := s.reloadScheduleOnly(); err != nil {
+			if err := s.reloadSchedule(true); err != nil {
 				return nil, err
 			}
 		}
@@ -285,83 +287,84 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	return s, nil
 }
 
-// Reload atomically reloads the document from ServiceOptions.Path (and schedule
-// from ServiceOptions.SchedulePath when set) without restarting the server.
-// If reading, parsing, validation or signature verification fails, the previous
-// good document remains active and the error is returned.
+// Reload atomically reloads the document from ServiceOptions.Path and the schedule from ServiceOptions.SchedulePath when set, without restarting the server. The two files load independently: whichever one fails to read, parse, validate or verify keeps its previous good version active while the other is still swapped in, and the errors are returned joined.
 func (s *Service) Reload() error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
+	return s.reloadLocked(true)
+}
 
-	var newDoc *Document
-	var newRaw []byte
-	var newMeta fileMeta
+// reloadLocked reloads the document and schedule files; s.reloadMu must be held. When force is false a file whose size and modification time match the last attempt is skipped. Every attempt records the file's metadata, even a failed one, so a broken file is re-read only after it changes again instead of on every request.
+func (s *Service) reloadLocked(force bool) error {
+	var errs []error
 	if s.path != "" {
-		info, err := os.Stat(s.path)
-		if err != nil {
-			return fmt.Errorf("remoteconfig: stat %s: %w", s.path, err)
+		if err := s.reloadDocument(force); err != nil {
+			errs = append(errs, err)
 		}
-		data, err := os.ReadFile(s.path)
-		if err != nil {
-			return fmt.Errorf("remoteconfig: read %s: %w", s.path, err)
-		}
-		var doc *Document
-		if len(s.verifyKeys) > 0 {
-			doc, err = VerifyBytes(data, s.verifyKeys...)
-		} else {
-			doc, err = Parse(data)
-		}
-		if err != nil {
-			return err
-		}
-		raw, err := Marshal(doc)
-		if err != nil {
-			return err
-		}
-		newDoc = doc
-		newRaw = raw
-		newMeta = fileMeta{modTime: info.ModTime(), size: info.Size()}
 	}
-
-	var newSched *schedule.Schedule
-	var newSchedMeta fileMeta
 	if s.schedulePath != "" {
-		info, err := os.Stat(s.schedulePath)
-		if err != nil {
-			return fmt.Errorf("remoteconfig: stat schedule %s: %w", s.schedulePath, err)
+		if err := s.reloadSchedule(force); err != nil {
+			errs = append(errs, err)
 		}
-		data, err := os.ReadFile(s.schedulePath)
-		if err != nil {
-			return fmt.Errorf("remoteconfig: read schedule %s: %w", s.schedulePath, err)
-		}
-		sc, err := schedule.Load(data)
-		if err != nil {
-			return err
-		}
-		newSched = sc
-		newSchedMeta = fileMeta{modTime: info.ModTime(), size: info.Size()}
 	}
+	return errors.Join(errs...)
+}
 
+func (s *Service) reloadDocument(force bool) error {
+	info, err := os.Stat(s.path)
+	if err != nil {
+		return fmt.Errorf("remoteconfig: stat %s: %w", s.path, err)
+	}
+	meta := fileMeta{modTime: info.ModTime(), size: info.Size()}
+	s.mu.RLock()
+	unchanged := meta.equal(s.docMeta)
+	s.mu.RUnlock()
+	if !force && unchanged {
+		return nil
+	}
 	s.mu.Lock()
-	if newDoc != nil {
-		s.doc = newDoc
-		s.rawDoc = newRaw
-		s.docETag = strongETag(newRaw)
-		s.docMeta = newMeta
+	s.docMeta = meta
+	s.mu.Unlock()
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return fmt.Errorf("remoteconfig: read %s: %w", s.path, err)
 	}
-	if newSched != nil {
-		s.sched = newSched
-		s.scheduleMeta = newSchedMeta
+	var doc *Document
+	if len(s.verifyKeys) > 0 {
+		doc, err = VerifyBytes(data, s.verifyKeys...)
+	} else {
+		doc, err = Parse(data)
 	}
+	if err != nil {
+		return err
+	}
+	raw, err := Marshal(doc)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.doc = doc
+	s.rawDoc = raw
+	s.docETag = strongETag(raw)
 	s.mu.Unlock()
 	return nil
 }
 
-func (s *Service) reloadScheduleOnly() error {
+func (s *Service) reloadSchedule(force bool) error {
 	info, err := os.Stat(s.schedulePath)
 	if err != nil {
 		return fmt.Errorf("remoteconfig: stat schedule %s: %w", s.schedulePath, err)
 	}
+	meta := fileMeta{modTime: info.ModTime(), size: info.Size()}
+	s.mu.RLock()
+	unchanged := meta.equal(s.scheduleMeta)
+	s.mu.RUnlock()
+	if !force && unchanged {
+		return nil
+	}
+	s.mu.Lock()
+	s.scheduleMeta = meta
+	s.mu.Unlock()
 	data, err := os.ReadFile(s.schedulePath)
 	if err != nil {
 		return fmt.Errorf("remoteconfig: read schedule %s: %w", s.schedulePath, err)
@@ -372,7 +375,6 @@ func (s *Service) reloadScheduleOnly() error {
 	}
 	s.mu.Lock()
 	s.sched = sc
-	s.scheduleMeta = fileMeta{modTime: info.ModTime(), size: info.Size()}
 	s.mu.Unlock()
 	return nil
 }
@@ -381,32 +383,32 @@ func (s *Service) maybeAutoReload() {
 	if !s.autoReload || (s.path == "" && s.schedulePath == "") {
 		return
 	}
-	changed := false
 	s.mu.RLock()
 	docMeta := s.docMeta
 	schedMeta := s.scheduleMeta
 	s.mu.RUnlock()
-
-	if s.path != "" {
-		if info, err := os.Stat(s.path); err == nil {
-			if !info.ModTime().Equal(docMeta.modTime) || info.Size() != docMeta.size {
-				changed = true
-			}
-		}
-	}
-	if !changed && s.schedulePath != "" {
-		if info, err := os.Stat(s.schedulePath); err == nil {
-			if !info.ModTime().Equal(schedMeta.modTime) || info.Size() != schedMeta.size {
-				changed = true
-			}
-		}
-	}
-	if !changed {
+	if !fileChanged(s.path, docMeta) && !fileChanged(s.schedulePath, schedMeta) {
 		return
 	}
-	if err := s.Reload(); err != nil && s.onReloadError != nil {
+	// Requests that saw the same change queue on reloadMu; reloadLocked(false) re-checks the metadata so only the first of them reads and parses the files.
+	s.reloadMu.Lock()
+	err := s.reloadLocked(false)
+	s.reloadMu.Unlock()
+	if err != nil && s.onReloadError != nil {
 		s.onReloadError(err)
 	}
+}
+
+// fileChanged reports whether path exists and its size or modification time differs from meta.
+func fileChanged(path string, meta fileMeta) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return !meta.equal(fileMeta{modTime: info.ModTime(), size: info.Size()})
 }
 
 // Document returns a defensive copy of the currently active Document.

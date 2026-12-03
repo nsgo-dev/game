@@ -2,7 +2,5 @@
 
 package schedule
 
-// Embed IANA time zone data so minimal server containers, iOS, and WebAssembly
-// resolve zones without host zoneinfo. Android reads the system tzdata directly
-// via stdlib time/zoneinfo_android.go without paying the ~450 KiB binary cost.
+// Embed IANA time zone data so minimal server containers, iOS, desktop and WebAssembly resolve zones without host zoneinfo. Android is excluded because Go's time package reads the system tzdata there (time/zoneinfo_android.go), so embedding would only add about 450 KB to every APK and AAB.
 import _ "time/tzdata"
