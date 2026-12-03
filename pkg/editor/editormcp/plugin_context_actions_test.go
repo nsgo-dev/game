@@ -398,6 +398,8 @@ func TestPluginContextActionsAutomationSync(t *testing.T) {
 
 func TestPluginContextActionsPathTraversalLayerHoldAndDeleteReview(t *testing.T) {
 	f := openFixture(t)
+	// Keep t1 and t2 running for the whole test: the fixture's default runner finishes a task's turn at once, and finishing a turn releases the task's holds and drops its recorded changes, racing the checks below.
+	f.ed.AgentTaskRunner = holdTaskUntilCanceled
 	var fileRuns int
 	var layerRenamed string
 	if err := f.ed.RegisterPlugin(editor.Plugin{
