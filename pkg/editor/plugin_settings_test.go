@@ -190,6 +190,43 @@ func TestPluginSettingsDefaultsSetResetUndoAndSave(t *testing.T) {
 	}
 }
 
+func TestSetPluginSettingToAWholeFloatGameYAMLHoldsAddsNoStep(t *testing.T) {
+	dir := writeSettingsProject(t, `plugins:
+  - name: speedkit
+    module: example.com/speedkit
+    settings:
+      speed: 2
+      tags: [boss]
+`)
+	ed, err := editor.New(nil, testResolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.RegisterPlugin(editor.Plugin{
+		Name: "speedkit",
+		API:  gameplugin.APIVersion,
+		Settings: &editor.PluginSettings{Fields: []sceneformat.Field{
+			{Name: "speed", Kind: sceneformat.FieldFloat, Default: 1.0},
+			{Name: "tags", Kind: sceneformat.FieldStringList},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.OpenProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	// game.yaml decodes speed: 2 as an int; setting the float 2 is the same value.
+	if err := ed.SetPluginSetting("speedkit", "speed", 2.0); err != nil {
+		t.Fatal(err)
+	}
+	if err := ed.SetPluginSetting("speedkit", "tags", []string{"boss"}); err != nil {
+		t.Fatal(err)
+	}
+	if ed.History.CanUndo() {
+		t.Fatalf("setting values game.yaml already holds added the undo step %q", ed.History.UndoLabel())
+	}
+}
+
 func TestPluginSettingsAreRefusedWhilePlayingOrWithoutAProject(t *testing.T) {
 	ed := newTestEditor(t)
 	if err := ed.RegisterPlugin(settingsPlugin()); err != nil {

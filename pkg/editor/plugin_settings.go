@@ -153,10 +153,13 @@ func (e *Editor) SetPluginSetting(name, key string, value any) error {
 	if err != nil {
 		return fmt.Errorf("editor: plugin %s setting %s: %s", name, key, componentErrorMessage(err))
 	}
-	stored := pluginSettingYAMLValue(norm)
-	if old, set := entry.Settings[key]; set && reflect.DeepEqual(old, stored) {
-		return nil
+	// Compare normalized values: game.yaml decodes a whole float such as 2 as an int, and a list as []any.
+	if old, set := entry.Settings[key]; set {
+		if oldNorm, err := p.settingsTypes.CheckField(name, key, old); err == nil && reflect.DeepEqual(oldNorm, norm) {
+			return nil
+		}
 	}
+	stored := pluginSettingYAMLValue(norm)
 	return e.EditProject("Set "+name+" setting "+key, func(f *project.File) {
 		pe := f.FindPlugin(name)
 		if pe.Settings == nil {
