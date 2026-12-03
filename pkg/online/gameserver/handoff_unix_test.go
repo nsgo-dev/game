@@ -217,7 +217,7 @@ func dialAndRoundTrip(wsURL string, msg []byte, timeout time.Duration) ([]byte, 
 			return pkt.Payload, nil
 		}
 		if cli.State() == netplay.ConnDisconnected {
-			return nil, fmt.Errorf("disconnected: %v", cli.Err())
+			return nil, fmt.Errorf("disconnected: %w", cli.Err())
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -324,6 +324,14 @@ func TestHandoffUpgradeContinuousWebSocketAndOldRoomFinishes(t *testing.T) {
 			default:
 			}
 			reply, err := dialAndRoundTrip(wsURL, []byte("probe"), 2*time.Second)
+			// A connection the parent accepted just before StopAccepting can reach its netplay handshake after Drain has set the transport draining, and the parent then refuses it with RejectMaintenance, as SetDraining documents. A client honors that by dialing again, which can only reach the child once the parent's listener is closed, so the retry must succeed on the child for the upgrade to count as seamless.
+			var reject *netplay.RejectError
+			if errors.As(err, &reject) && reject.Code == netplay.RejectMaintenance {
+				reply, err = dialAndRoundTrip(wsURL, []byte("probe"), 2*time.Second)
+				if err == nil && !bytes.HasPrefix(reply, []byte("child:")) {
+					err = fmt.Errorf("retry after a draining refusal reached the parent: %q", reply)
+				}
+			}
 			totalDials.Add(1)
 			if err != nil {
 				dialErrMu.Lock()
