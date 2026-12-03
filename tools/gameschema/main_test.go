@@ -22,6 +22,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/match3"
+	"github.com/nsgo-dev/game/pkg/mergegame"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/modding/modtest"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
@@ -1700,6 +1701,61 @@ func TestRemoteConfigSchemaShapeAndValidation(t *testing.T) {
 	} {
 		if err := s.ValidateYAML([]byte(bad)); err == nil {
 			t.Fatalf("remoteconfig schema accepted invalid YAML:\n%s", bad)
+		}
+	}
+}
+
+func TestMergegameSchemasAcceptTestdataAndRefuseBadValues(t *testing.T) {
+	cases := []struct {
+		url, file string
+		bad       []string
+	}{
+		{mergegame.SchemaURL, "chains", []string{
+			"version: 1\nchains:\n  - id: plants\n    tiers:\n      - {id: seed, value: 1}\n",
+			"version: 1\nchains:\n  - id: plants\n    tiers:\n      - {id: seed, value: -1}\n      - {id: tree, value: 2}\n",
+		}},
+		{mergegame.GeneratorsSchemaURL, "generators", []string{
+			"version: 1\ngenerators:\n  - {chain: tools, tier: pouch, energy: 1, charges: 0, recharge: 1m0s, outputs: [{chain: plants, tier: seed, weight: 1}]}\n",
+			"version: 1\ngenerators:\n  - {chain: tools, tier: pouch, energy: 1, charges: 1, recharge: 60, outputs: [{chain: plants, tier: seed, weight: 1}]}\n",
+		}},
+		{mergegame.OrdersSchemaURL, "orders", []string{
+			"version: 1\norders:\n  - {id: a, level: 1, items: [{chain: plants, tier: seed, count: 0}], coins: 1, xp: 1}\n",
+			"version: 2\norders:\n  - {id: a, level: 1, items: [{chain: plants, tier: seed, count: 1}], coins: 1, xp: 1}\n",
+		}},
+	}
+	// Generate once: each generation parses every package's doc comments.
+	files, err := generate(root)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	byURL := map[string]*jsonschema.Schema{}
+	for _, f := range files {
+		byURL[f.schema.ID] = f.schema
+	}
+	for _, c := range cases {
+		s := byURL[c.url]
+		if s == nil {
+			t.Fatalf("no schema for %s", c.url)
+		}
+		if version := s.Property("version"); version == nil || version.Const != int64(1) {
+			t.Fatalf("%s version property = %+v", c.file, version)
+		}
+		for _, p := range s.Properties {
+			if p.Schema.Description == "" {
+				t.Errorf("%s property %s has no description", c.file, p.Name)
+			}
+		}
+		data, err := os.ReadFile(filepath.Join(root, "pkg", "mergegame", "testdata", c.file, "garden.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ValidateYAML(data); err != nil {
+			t.Fatalf("%s schema refused its testdata: %v", c.file, err)
+		}
+		for _, bad := range c.bad {
+			if err := s.ValidateYAML([]byte(bad)); err == nil {
+				t.Errorf("%s schema accepted invalid YAML:\n%s", c.file, bad)
+			}
 		}
 	}
 }

@@ -75,6 +75,9 @@ var schemaDocs = map[string][]string{
 	"tooling/library#index":       {"https://nsgo.games/schemas/library.v1.json"},
 	"ai#bt":                       {"https://nsgo.games/schemas/bt.v1.json"},
 	"ai#statetree":                {"https://nsgo.games/schemas/statetree.v1.json"},
+	"mergegame":                   {"https://nsgo.games/schemas/mergechains.v1.json"},
+	"mergegame#generators":        {"https://nsgo.games/schemas/mergegenerators.v1.json"},
+	"mergegame#orders":            {"https://nsgo.games/schemas/mergeorders.v1.json"},
 }
 
 // programWrittenDocs maps each formattest format whose files a program writes for itself to what writes it. Such a file has no schema because no person edits it, so there is nothing for an editor to complete or validate.
@@ -108,6 +111,7 @@ var programWrittenDocs = map[string]string{
 	"tooling/storecapture":              programWrittenFile,
 	"undo":                              programWrittenFile,
 	"assets/remote#cache":               programWrittenFile,
+	"mergegame#board":                   programWrittenFile,
 }
 
 // authoredSchemaDebt is the explicit allowlist of authored formats that still have no published schema. Every entry predates this guard, and the list only shrinks: a format is removed when its schema is published, and a new authored format must publish its schema in the same change that adds it, so it is never added here. An entry is a checked-in name, not a free-form reason a change can write for itself.

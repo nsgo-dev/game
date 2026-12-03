@@ -36,6 +36,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/l10n"
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/match3"
+	"github.com/nsgo-dev/game/pkg/mergegame"
 	"github.com/nsgo-dev/game/pkg/modding"
 	"github.com/nsgo-dev/game/pkg/modding/modtest"
 	"github.com/nsgo-dev/game/pkg/online/liveops"
@@ -815,6 +816,29 @@ var formats = []format{
 		typ:     reflect.TypeFor[deck.CardSet](),
 		pkg:     "cards/deck",
 		version: deck.CardSetFormatVersion,
+	},
+	{
+		url:     mergegame.SchemaURL,
+		title:   "NSGo game merge chains (version 1)",
+		typ:     reflect.TypeFor[mergegame.Document](),
+		pkg:     "mergegame",
+		version: mergegame.FormatVersion,
+	},
+	{
+		url:     mergegame.GeneratorsSchemaURL,
+		title:   "NSGo game merge generators (version 1)",
+		typ:     reflect.TypeFor[mergegame.Generators](),
+		pkg:     "mergegame",
+		version: mergegame.GeneratorsVersion,
+		// ParseGenerators decodes recharge directly into time.Duration, which go.yaml.in/yaml/v3 reads only from a string.
+		types: durationStringTypes,
+	},
+	{
+		url:     mergegame.OrdersSchemaURL,
+		title:   "NSGo game merge orders (version 1)",
+		typ:     reflect.TypeFor[mergegame.Orders](),
+		pkg:     "mergegame",
+		version: mergegame.OrdersVersion,
 	},
 	{
 		url:     cues.SchemaURL,

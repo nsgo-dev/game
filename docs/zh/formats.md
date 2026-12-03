@@ -494,8 +494,6 @@ derivedFrom:
 <!-- format: tooling/refs -->
 ### 项目索引
 
-合并游戏的链数据可以使用 `pkg/mergegame` 的版本化 YAML 文档。它以规范形式保存每条链的有序层级和数值，并拒绝未知字段，使模板能在工具和运行时之间共享格式。
-
 | 文件 | 版本 | 读写函数 | 字段 |
 | --- | --- | --- | --- |
 | `game.yaml` 旁边的 `game.index.yaml`，由 `game index`、`game mv` 和编辑器维护（由 `nsgo-index` 按路径无冲突合并，冲突时可用 `game index -rebuild` 重建） | `version: 1` | `refs.ParseIndex`、`refs.EncodeIndex`、`refs.ResolveIndexMerge` | [稳定引用](project.md#稳定引用) |
@@ -3803,6 +3801,131 @@ goals:
     color: ruby
   - kind: score
     target: 1500
+```
+
+<!-- format: mergegame -->
+### 合成链
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `data/chains.yaml` 或游戏加载的任意 `.yaml` 文件 | `version: 1` | `mergegame.Parse`、`mergegame.Encode` | [合并游戏](mergegame.md)；schema `https://nsgo.games/schemas/mergechains.v1.json` |
+
+每条链从低到高列出两个以上层级；同一层级的两个相同物品合成下一层级，`value` 是出售该层级所得。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergechains.v1.json
+version: 1
+chains:
+  - id: plants
+    tiers:
+      - id: seed
+        value: 1
+      - id: sprout
+        value: 2
+      - id: sapling
+        value: 5
+      - id: tree
+        value: 12
+  - id: tools
+    tiers:
+      - id: pouch
+        value: 0
+      - id: toolbox
+        value: 0
+```
+
+<!-- format: mergegame#generators -->
+### 合并生成器
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `data/generators.yaml` 或游戏加载的任意 `.yaml` 文件 | `version: 1` | `mergegame.ParseGenerators`、`mergegame.EncodeGenerators`、`Generators.Check` | [合并游戏](mergegame.md#生成器与体力)；schema `https://nsgo.games/schemas/mergegenerators.v1.json` |
+
+`chain` 与 `tier` 指定充当生成器的棋盘物品。每次点击消耗 `energy` 和一次 `charges`，充能每隔 `recharge`（整秒）恢复一次，并按 `weight` 从 `outputs` 中掉落一个物品。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergegenerators.v1.json
+version: 1
+generators:
+  - chain: tools
+    tier: pouch
+    energy: 1
+    charges: 12
+    recharge: 10m0s
+    outputs:
+      - chain: plants
+        tier: seed
+        weight: 3
+      - chain: plants
+        tier: sprout
+        weight: 1
+```
+
+<!-- format: mergegame#orders -->
+### 合并订单
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `data/orders.yaml` 或游戏加载的任意 `.yaml` 文件 | `version: 1` | `mergegame.ParseOrders`、`mergegame.EncodeOrders`、`Orders.Check` | [合并游戏](mergegame.md#棋盘)；schema `https://nsgo.games/schemas/mergeorders.v1.json` |
+
+订单从玩家等级 `level` 起提供，取走所列每种物品各 `count` 个，支付 `coins` 和 `xp`。
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergeorders.v1.json
+version: 1
+orders:
+  - id: first-sapling
+    level: 1
+    items:
+      - chain: plants
+        tier: sapling
+        count: 1
+    coins: 10
+    xp: 5
+  - id: orchard
+    level: 3
+    items:
+      - chain: plants
+        tier: tree
+        count: 2
+      - chain: plants
+        tier: sprout
+        count: 1
+    coins: 60
+    xp: 25
+```
+
+<!-- format: mergegame#board -->
+### 合并棋盘状态
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| 存档槽内，或游戏写出的任意 `.yaml` 文件 | `version: 1` | `mergegame.ParseBoard`、`mergegame.EncodeBoard`、`Board.State`、`mergegame.RestoreBoard` | [合并游戏](mergegame.md#保存) |
+
+格子从左上角起逐行列出。锁定的格子不放物品，`sale` 是最后一次出售，可被撤销。
+
+```yaml
+version: 1
+width: 3
+height: 2
+locked:
+  - x: 2
+    "y": 1
+items:
+  - x: 0
+    "y": 0
+    chain: tools
+    tier: pouch
+  - x: 1
+    "y": 0
+    chain: plants
+    tier: seed
+sale:
+  x: 0
+  "y": 1
+  chain: plants
+  tier: sprout
+  value: 2
 ```
 
 <!-- format: rhythm -->

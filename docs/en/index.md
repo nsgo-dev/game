@@ -157,7 +157,7 @@ For a single-page summary of the core APIs, see [Packages](packages.md). [Workin
 
 | `match3` | `github.com/nsgo-dev/game/pkg/match3` | [match3](match3.md) | Deterministic match-3 board and level rules |
 
-| `mergegame` | `github.com/nsgo-dev/game/pkg/mergegame` | [formats](formats.md) | Versioned merge-game chain format |
+| `mergegame` | `github.com/nsgo-dev/game/pkg/mergegame` | [mergegame](mergegame.md) | Merge chains, generators, orders and a savable merge board |
 
 | `placement` | `github.com/nsgo-dev/game/pkg/placement` | [placement](placement.md) | Grid building: footprints with rotations, occupancy on square and hex cells, tag rules, undo and saved layouts |
 

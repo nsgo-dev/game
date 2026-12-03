@@ -190,7 +190,10 @@ var formatVersions = map[string]string{
 	"cutscene.CurrentVersion":                       "cutscene",
 	"cutscene.MinVersion":                           "cutscene",
 	"datatable.FormatVersion":                       "datatable",
-	"mergegame.FormatVersion":                       "",
+	"mergegame.FormatVersion":                       "mergegame",
+	"mergegame.GeneratorsVersion":                   "mergegame#generators",
+	"mergegame.OrdersVersion":                       "mergegame#orders",
+	"mergegame.BoardVersion":                        "mergegame#board",
 	"progression.FormatVersion":                     "progression#pack",
 	"progression.ManifestVersion":                   "progression",
 	"progression.ProgressVersion":                   "progression#progress",
@@ -379,7 +382,6 @@ var formatVersions = map[string]string{
 
 // notFormatVersions are the version constants formatVersions maps to no entry, each with the reason.
 var notFormatVersions = map[string]string{
-	"mergegame.FormatVersion":                       "the version of the merge-game YAML format, documented with the package API",
 	"online/accounts/sqlstore.SchemaVersion":        "the version of a PostgreSQL schema, which lives in the database",
 	"ai.BTSnapshotVersion":                          "the version of in-memory/JSON behavior tree snapshots saved inside game save slots rather than a standalone file format; docs/en/ai.md documents it",
 	"online/cloudsave/sqlstore.SchemaVersion":       "the version of a PostgreSQL schema, which lives in the database",

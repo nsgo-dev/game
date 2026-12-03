@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/mergechains.v1.json",
+  "title": "NSGo game merge chains (version 1)",
+  "description": "Document is a versioned collection of merge chains.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the format version and must be FormatVersion.",
+      "type": "integer",
+      "const": 1
+    },
+    "chains": {
+      "description": "Chains lists at least one chain, each with a unique ID.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/Chain"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "chains"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Chain": {
+      "description": "Chain describes the ordered tiers in one progression path.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID is the chain's non-empty identifier without surrounding spaces, unique within the document.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tiers": {
+          "description": "Tiers lists at least two tiers from lowest to highest, each with an ID unique within the chain.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/definitions/Tier"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "tiers"
+      ],
+      "additionalProperties": false
+    },
+    "Tier": {
+      "description": "Tier is one merge progression level and its value.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "ID is the tier's non-empty identifier without surrounding spaces.",
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "description": "Value is the tier's non-negative sell value.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "id",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

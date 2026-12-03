@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergeorders.v1.json
+version: 1
+orders:
+  - id: first-sapling
+    level: 1
+    items:
+      - chain: plants
+        tier: sapling
+        count: 1
+    coins: 10
+    xp: 5
+  - id: orchard
+    level: 3
+    items:
+      - chain: plants
+        tier: tree
+        count: 2
+      - chain: plants
+        tier: sprout
+        count: 1
+    coins: 60
+    xp: 25

@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergegenerators.v1.json
+version: 1
+generators:
+  - chain: tools
+    tier: pouch
+    energy: 1
+    charges: 12
+    recharge: 10m0s
+    outputs:
+      - chain: plants
+        tier: seed
+        weight: 3
+      - chain: plants
+        tier: sprout
+        weight: 1

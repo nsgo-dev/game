@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergechains.v1.json
+version: 1
+chains:
+  - id: plants
+    tiers:
+      - id: seed
+        value: 1
+      - id: sprout
+        value: 2
+      - id: sapling
+        value: 5
+      - id: tree
+        value: 12
+  - id: tools
+    tiers:
+      - id: pouch
+        value: 0
+      - id: toolbox
+        value: 0

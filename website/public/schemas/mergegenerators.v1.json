@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/mergegenerators.v1.json",
+  "title": "NSGo game merge generators (version 1)",
+  "description": "Generators is a versioned list of the board items that produce other items when tapped, as a game's data/generators.yaml holds it.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the format version and must be GeneratorsVersion.",
+      "type": "integer",
+      "const": 1
+    },
+    "generators": {
+      "description": "Generators lists at least one generator, each for a different item.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/Generator"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "generators"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Generator": {
+      "description": "Generator is a board item that, when tapped, spends energy and one of its charges to drop one item picked by weight from its outputs.",
+      "type": "object",
+      "properties": {
+        "chain": {
+          "description": "Chain is the ID of the item's chain.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tier": {
+          "description": "Tier is the ID of the item's tier in Chain.",
+          "type": "string",
+          "minLength": 1
+        },
+        "energy": {
+          "description": "Energy is how much of the player's energy one tap spends, 0 or more.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        },
+        "charges": {
+          "description": "Charges is how many taps the generator holds when full, at least 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        },
+        "recharge": {
+          "description": "Recharge is how long the generator takes to regain one charge, positive and a whole number of seconds; it keeps running while the game is closed.",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Outputs lists at least one item the generator may drop, each with a positive weight and a different item.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/Output"
+          }
+        }
+      },
+      "required": [
+        "chain",
+        "tier",
+        "energy",
+        "charges",
+        "recharge",
+        "outputs"
+      ],
+      "additionalProperties": false
+    },
+    "Output": {
+      "description": "Output is one item a generator may drop and its weight relative to the generator's other outputs.",
+      "type": "object",
+      "properties": {
+        "chain": {
+          "description": "Chain is the ID of the item's chain.",
+          "type": "string",
+          "minLength": 1
+        },
+        "tier": {
+          "description": "Tier is the ID of the item's tier in Chain.",
+          "type": "string",
+          "minLength": 1
+        },
+        "weight": {
+          "description": "Weight is the output's relative chance, at least 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "chain",
+        "tier",
+        "weight"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

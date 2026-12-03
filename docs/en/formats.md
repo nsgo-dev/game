@@ -494,8 +494,6 @@ Version 2 validates `kind` against the six generator families (`images`, `sound`
 <!-- format: tooling/refs -->
 ### Project index
 
-Merge-game chain data can use `pkg/mergegame`'s versioned YAML document. It keeps each chain's ordered tiers and values canonical and rejects unknown fields, so a template can share the format across tools and runtime.
-
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
 | `game.index.yaml` beside `game.yaml`, kept by `game index`, `game mv` and the editor (merged by `nsgo-index` without line conflicts; recoverable via `game index -rebuild`) | `version: 1` | `refs.ParseIndex`, `refs.EncodeIndex`, `refs.ResolveIndexMerge` | [Stable references](project.md#stable-references) |
@@ -3803,6 +3801,131 @@ goals:
     color: ruby
   - kind: score
     target: 1500
+```
+
+<!-- format: mergegame -->
+### Merge chains
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `data/chains.yaml` or any `.yaml` file the game loads | `version: 1` | `mergegame.Parse`, `mergegame.Encode` | [Merge games](mergegame.md); schema `https://nsgo.games/schemas/mergechains.v1.json` |
+
+Each chain lists two or more tiers from lowest to highest; two equal items of a tier merge into the next one, and `value` is what selling a tier pays.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergechains.v1.json
+version: 1
+chains:
+  - id: plants
+    tiers:
+      - id: seed
+        value: 1
+      - id: sprout
+        value: 2
+      - id: sapling
+        value: 5
+      - id: tree
+        value: 12
+  - id: tools
+    tiers:
+      - id: pouch
+        value: 0
+      - id: toolbox
+        value: 0
+```
+
+<!-- format: mergegame#generators -->
+### Merge generators
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `data/generators.yaml` or any `.yaml` file the game loads | `version: 1` | `mergegame.ParseGenerators`, `mergegame.EncodeGenerators`, `Generators.Check` | [Merge games](mergegame.md#generators-and-energy); schema `https://nsgo.games/schemas/mergegenerators.v1.json` |
+
+`chain` and `tier` name the board item that acts as the generator. A tap spends `energy` and one of its `charges`, which come back one per `recharge` (whole seconds), and drops one of `outputs`, picked by `weight`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergegenerators.v1.json
+version: 1
+generators:
+  - chain: tools
+    tier: pouch
+    energy: 1
+    charges: 12
+    recharge: 10m0s
+    outputs:
+      - chain: plants
+        tier: seed
+        weight: 3
+      - chain: plants
+        tier: sprout
+        weight: 1
+```
+
+<!-- format: mergegame#orders -->
+### Merge orders
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| `data/orders.yaml` or any `.yaml` file the game loads | `version: 1` | `mergegame.ParseOrders`, `mergegame.EncodeOrders`, `Orders.Check` | [Merge games](mergegame.md#the-board); schema `https://nsgo.games/schemas/mergeorders.v1.json` |
+
+An order is offered from player `level`, takes `count` of each item it lists, and pays `coins` and `xp`.
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/mergeorders.v1.json
+version: 1
+orders:
+  - id: first-sapling
+    level: 1
+    items:
+      - chain: plants
+        tier: sapling
+        count: 1
+    coins: 10
+    xp: 5
+  - id: orchard
+    level: 3
+    items:
+      - chain: plants
+        tier: tree
+        count: 2
+      - chain: plants
+        tier: sprout
+        count: 1
+    coins: 60
+    xp: 25
+```
+
+<!-- format: mergegame#board -->
+### Merge board state
+
+| Files | Version | Read and written by | Fields |
+| --- | --- | --- | --- |
+| Inside a save slot, or any `.yaml` file the game writes | `version: 1` | `mergegame.ParseBoard`, `mergegame.EncodeBoard`, `Board.State`, `mergegame.RestoreBoard` | [Merge games](mergegame.md#saving) |
+
+Cells are listed row by row from the top left. A locked cell holds no item, and `sale` is the last sale, which an undo takes back.
+
+```yaml
+version: 1
+width: 3
+height: 2
+locked:
+  - x: 2
+    "y": 1
+items:
+  - x: 0
+    "y": 0
+    chain: tools
+    tier: pouch
+  - x: 1
+    "y": 0
+    chain: plants
+    tier: seed
+sale:
+  x: 0
+  "y": 1
+  chain: plants
+  tier: sprout
+  value: 2
 ```
 
 <!-- format: rhythm -->

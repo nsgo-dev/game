@@ -144,7 +144,7 @@ Every package starts experimental. An experimental row means its exported API, d
 | `game/pkg/mcp/mcp3d` | Experimental | [mcp](mcp.md) |
 | `game/pkg/mcp/mcpui` | Experimental | [mcp](mcp.md) |
 | `game/pkg/mempool` | Experimental | [mempool](mempool.md) |
-| `game/pkg/mergegame` | Experimental | [formats](formats.md) |
+| `game/pkg/mergegame` | Experimental | [mergegame](mergegame.md) |
 | `game/pkg/modding` | Experimental | [modding](modding.md) |
 | `game/pkg/modding/modtest` | Experimental | [modding](modding.md) |
 | `game/pkg/motion` | Experimental | [scene](scene.md) |
