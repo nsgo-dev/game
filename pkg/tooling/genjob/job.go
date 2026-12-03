@@ -18,11 +18,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Version is the newest job record schema version: the one new records are written in. Version 2 adds the secondary files of a candidate.
-const Version = 2
+// Version is the oldest job record schema version Parse reads (1). Encode writes a record in the version it holds.
+const Version = 1
 
-// MinVersion is the oldest job record schema version Parse reads. Encode writes a record in the version it holds.
-const MinVersion = 1
+// CurrentVersion is the newest job record schema version (2), the one new records are written in. Version 2 adds the secondary files of a candidate.
+const CurrentVersion = 2
 
 // State is the lifecycle state of a generation job.
 type State string
@@ -165,8 +165,8 @@ func Validate(job *Job) error {
 	if job == nil {
 		return loaderr.Errorf("", fixJob, "genjob: nil job")
 	}
-	if job.Version < MinVersion || job.Version > Version {
-		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", Version), "genjob: unsupported version %d (want %d..%d)", job.Version, MinVersion, Version)
+	if job.Version < Version || job.Version > CurrentVersion {
+		return loaderr.Errorf("version", fmt.Sprintf("set version: %d", CurrentVersion), "genjob: unsupported version %d (want %d..%d)", job.Version, Version, CurrentVersion)
 	}
 	if !idPattern.MatchString(job.RequestID) {
 		return loaderr.Errorf("requestId", "use 1 to 128 ASCII letters, digits, '-' or '_'", "genjob: requestId %q must be 1..128 ASCII letters, digits, '-' or '_'", job.RequestID)

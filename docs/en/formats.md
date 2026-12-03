@@ -4419,7 +4419,7 @@ agents:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `.game/generated/<request-id>/job.yaml` | `version: 2` (`genjob.Version`); version 1 (`genjob.MinVersion`) is still read | `genjob.Parse`, `genjob.Encode` | [Editor](editor.md) |
+| `.game/generated/<request-id>/job.yaml` | `version: 2` (`genjob.CurrentVersion`); version 1 (`genjob.Version`) is still read | `genjob.Parse`, `genjob.Encode` | [Editor](editor.md) |
 
 The record of one accepted generation request: its `requestId`, the `generator` and `tool` that serve it, the `kind` of asset and its `target` path, the canonical `parameters` sorted by name, the `fingerprint` of its inputs, its lifecycle `state` (`queued`, `running`, `completed`, `cancelled` or `failed`) and `phase`, and the `candidates` stored beside it, sorted by `file`, each with its media type, size and SHA-256. Version 2 adds a candidate's secondary outputs under `files`, sorted by `file`: each is stored beside `job.yaml` and records the clean project-relative `path` it is written to on Pick (a normal or roughness map, a `.material.yaml`, sprite atlas JSON or `.tileset.yaml` draft) with its media type, size and SHA-256; a version 1 record with `files` is refused. Unknown or duplicate fields, a second YAML document and any version other than 1 or 2 are refused.
 

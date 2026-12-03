@@ -13,6 +13,6 @@ func TestFormatConformance(t *testing.T) {
 		Encode:     genjob.Encode,
 		Files:      []string{"testdata/*.yaml"},
 		Doc:        "tooling/genjob",
-		MaxVersion: genjob.Version,
+		MaxVersion: genjob.CurrentVersion,
 	})
 }

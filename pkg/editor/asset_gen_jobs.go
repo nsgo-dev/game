@@ -80,7 +80,7 @@ func persistAssetGenJob(root string, req *AssetGenerationRequest, state genjob.S
 		fingerprint = reqFingerprint(req)
 	}
 	job := &genjob.Job{
-		Version: genjob.Version, RequestID: req.ID, Generator: req.Generator, Tool: "generate_asset",
+		Version: genjob.CurrentVersion, RequestID: req.ID, Generator: req.Generator, Tool: "generate_asset",
 		Kind: string(req.Kind), Target: req.TargetPath, Parameters: map[string]string{
 			"model": req.Model, "prompt": req.Prompt, "references": strings.Join(req.References, "\n"),
 		}, Fingerprint: fingerprint, State: state, Phase: phase, RemoteTask: req.RemoteTask, Error: failure,

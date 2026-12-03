@@ -8,7 +8,7 @@ import (
 
 func validJob() *Job {
 	return &Job{
-		Version: Version, RequestID: "req_123", Generator: "pixel-gen", Tool: "generate", Kind: "images", Target: "art/slime.png",
+		Version: CurrentVersion, RequestID: "req_123", Generator: "pixel-gen", Tool: "generate", Kind: "images", Target: "art/slime.png",
 		Parameters: map[string]string{"prompt": "a slime", "count": "2"}, Fingerprint: strings.Repeat("a", 64), State: StateCompleted, Phase: "downloaded",
 		Candidates: []Candidate{{FileName: "candidate-02.png", MediaType: "image/png", Bytes: 12, SHA256: strings.Repeat("b", 64)}, {FileName: "candidate-01.png", MediaType: "image/png", Bytes: 10, SHA256: strings.Repeat("c", 64)}},
 	}

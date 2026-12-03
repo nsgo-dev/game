@@ -177,8 +177,8 @@ func TestAssetGenJobRecoversTextureSecondaryFiles(t *testing.T) {
 	}
 	req := &AssetGenerationRequest{ID: "gen-tex", TargetPath: "art/stone.png", Kind: AssetGenTextures, Generator: "tex-gen", Prompt: "stone", Candidates: []GeneratedCandidate{{ID: "A", MimeType: "image/png", CleanBytes: tex.albedo.cleanPNG, ExtraFiles: tex.extraFiles}}}
 	job, loaded := persistAndRecover(t, root, req)
-	if job.Version != genjob.Version || len(job.Candidates[0].Files) != 3 {
-		t.Fatalf("job version %d with %d secondary files, want version %d with 3", job.Version, len(job.Candidates[0].Files), genjob.Version)
+	if job.Version != genjob.CurrentVersion || len(job.Candidates[0].Files) != 3 {
+		t.Fatalf("job version %d with %d secondary files, want version %d with 3", job.Version, len(job.Candidates[0].Files), genjob.CurrentVersion)
 	}
 	assertSameExtraFiles(t, loaded.Candidates[0].ExtraFiles, tex.extraFiles)
 
