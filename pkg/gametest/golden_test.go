@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/gametest"
@@ -683,5 +684,116 @@ func TestAssertGoldenTolerantPersistsFailureImages(t *testing.T) {
 	}
 	if _, err := os.Stat(m[2]); err != nil {
 		t.Fatalf("diff artifact missing after sub-test: %v", err)
+	}
+}
+
+// tolerantFixture writes a 10x10 opaque golden at dir/frame.png and returns its path and a copy with the first n pixels pushed beyond a channel tolerance of 3.
+func tolerantFixture(t *testing.T, n int) (string, *image.RGBA) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "frame.png")
+	want := image.NewRGBA(image.Rect(0, 0, 10, 10))
+	for i := range want.Pix {
+		want.Pix[i] = 100
+	}
+	for i := 3; i < len(want.Pix); i += 4 {
+		want.Pix[i] = 255
+	}
+	if err := gametest.WritePNG(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got := image.NewRGBA(want.Rect)
+	copy(got.Pix, want.Pix)
+	for i := 0; i < n; i++ {
+		got.Pix[i*4] = 120
+	}
+	return path, got
+}
+
+func TestAssertGoldenTolerantAllowance(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "")
+	t.Setenv("GOLDEN_DIFF_DIR", "")
+	cases := []struct {
+		name       string
+		mismatched int
+		tol        gametest.GoldenTolerance
+		wantFail   bool
+	}{
+		{"within MaxPixels", 3, gametest.GoldenTolerance{Channel: 3, MaxPixels: 3}, false},
+		{"beyond MaxPixels", 4, gametest.GoldenTolerance{Channel: 3, MaxPixels: 3}, true},
+		{"within MaxRatio", 5, gametest.GoldenTolerance{Channel: 3, MaxRatio: 0.05}, false},
+		{"beyond MaxRatio", 6, gametest.GoldenTolerance{Channel: 3, MaxRatio: 0.05}, true},
+		{"ratio larger than pixels", 5, gametest.GoldenTolerance{Channel: 3, MaxPixels: 2, MaxRatio: 0.05}, false},
+		{"pixels larger than ratio", 7, gametest.GoldenTolerance{Channel: 3, MaxPixels: 7, MaxRatio: 0.05}, false},
+		{"beyond both limits", 8, gametest.GoldenTolerance{Channel: 3, MaxPixels: 7, MaxRatio: 0.05}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path, got := tolerantFixture(t, tc.mismatched)
+			failed, msg := runFailingSubtest(t, func(tb testing.TB) {
+				gametest.AssertGoldenTolerant(tb, path, got, tc.tol)
+			})
+			if failed != tc.wantFail {
+				t.Fatalf("failed = %v, want %v (%s)", failed, tc.wantFail, msg)
+			}
+		})
+	}
+}
+
+func TestAssertGoldenTolerantRemovesStaleFailureImages(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "")
+	t.Setenv("GOLDEN_DIFF_DIR", "")
+	path, got := tolerantFixture(t, 1)
+	base := strings.TrimSuffix(path, ".png")
+	stale := []string{base + ".got.png", base + ".diff.png"}
+	for _, p := range stale {
+		if err := os.WriteFile(p, []byte("stale"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failed, msg := runFailingSubtest(t, func(tb testing.TB) {
+		gametest.AssertGoldenTolerant(tb, path, got, gametest.GoldenTolerance{Channel: 3, MaxPixels: 1})
+	})
+	if failed {
+		t.Fatalf("expected a pass, got failure: %s", msg)
+	}
+	for _, p := range stale {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("stale artifact %s not removed (err=%v)", p, err)
+		}
+	}
+}
+
+func TestAssertGoldenTolerantFailsOnSizeMismatch(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "")
+	t.Setenv("GOLDEN_DIFF_DIR", "")
+	path, full := tolerantFixture(t, 0)
+	// One row short: 10 pixels outside the golden, well within a 50% ratio allowance.
+	got := full.SubImage(image.Rect(0, 0, 10, 9))
+	failed, msg := runFailingSubtest(t, func(tb testing.TB) {
+		gametest.AssertGoldenTolerant(tb, path, got, gametest.GoldenTolerance{Channel: 3, MaxRatio: 0.5})
+	})
+	if !failed {
+		t.Fatal("expected AssertGoldenTolerant to fail on a size mismatch")
+	}
+	if !strings.Contains(msg, "size mismatch") || !strings.Contains(msg, "got 10x9, want 10x10") {
+		t.Fatalf("failure message does not report the sizes: %q", msg)
+	}
+	m := failurePathsRe.FindStringSubmatch(msg)
+	if len(m) != 3 {
+		t.Fatalf("failure message missing artifact paths: %q", msg)
+	}
+	if _, err := os.Stat(m[1]); err != nil {
+		t.Fatalf("got artifact missing: %v", err)
+	}
+}
+
+func TestAssertGoldenTolerantMissingGoldenHint(t *testing.T) {
+	t.Setenv("UPDATE_GOLDEN", "")
+	path := filepath.Join(t.TempDir(), "absent.png")
+	failed, msg := runFailingSubtest(t, func(tb testing.TB) {
+		gametest.AssertGoldenTolerant(tb, path, image.NewRGBA(image.Rect(0, 0, 1, 1)), gametest.GoldenTolerance{})
+	})
+	if !failed || !strings.Contains(msg, "UPDATE_GOLDEN=1") {
+		t.Fatalf("failed=%v msg=%q, want a failure that mentions UPDATE_GOLDEN=1", failed, msg)
 	}
 }

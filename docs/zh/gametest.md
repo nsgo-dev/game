@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/gametest"
 
 `AssertGolden(t, name, got)` 将 `got` 与 `testdata/golden/<name>.png` 比对（`AssertOpsGolden` 将 `RenderOps` 与 `AssertGolden` 合二为一）。`AssertGoldenAt(t, goldenPath, got)` 支持任意黄金图路径，`CompareGolden(got, goldenPath, update)` 则直接返回差异图和失配像素数。
 
-对于不同架构因舍入产生少量差异的 3D 帧，可使用 `AssertGoldenTolerant(t, goldenPath, got, GoldenTolerance{Channel: 3, MaxRatio: 0.005})`。它允许每通道不超过 `Channel` 的差异，并允许超过阈值的像素数达到 `MaxPixels` 与 `MaxRatio` 所计算数量中的较大值。`DiffImageTolerant` 使用相同的通道规则，差异图只标记超出容差的像素。
+对于不同架构因舍入产生少量差异的 3D 帧，可使用 `AssertGoldenTolerant(t, goldenPath, got, GoldenTolerance{Channel: 3, MaxRatio: 0.005})`。它允许每通道不超过 `Channel` 的差异，并允许超过阈值的像素数达到 `MaxPixels` 与 `MaxRatio` 所计算数量中的较大值。帧的尺寸与 golden 不同时总是失败。`DiffImageTolerant` 使用相同的通道规则，差异图只标记超出容差的像素。
 
 在逐像素比对之前，`CompareGolden` 会先将 `got` 经由 PNG 编解码往返一次，使比对在磁盘文件所存储的非预乘色彩空间中进行。因此，带透明背景或半透明像素的预乘 `*image.RGBA` 画面在写入黄金图后立即比对时不会产生误报失配。
 

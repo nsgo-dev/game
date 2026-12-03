@@ -12,7 +12,7 @@ import "github.com/nsgo-dev/game/pkg/gametest"
 
 `AssertGolden(t, name, got)` compares `got` against `testdata/golden/<name>.png` (and `AssertOpsGolden` combines `RenderOps` with `AssertGolden`). `AssertGoldenAt(t, goldenPath, got)` compares against any path, and `CompareGolden(got, goldenPath, update)` returns the diff image and mismatch count directly.
 
-For rendered 3D frames that differ by a few rounding levels across architectures, `AssertGoldenTolerant(t, goldenPath, got, GoldenTolerance{Channel: 3, MaxRatio: 0.005})` accepts per-channel differences up to `Channel` and permits the larger of `MaxPixels` or `MaxRatio` of the image beyond that threshold. `DiffImageTolerant` applies the same channel rule and marks only pixels beyond the tolerance in its diff image.
+For rendered 3D frames that differ by a few rounding levels across architectures, `AssertGoldenTolerant(t, goldenPath, got, GoldenTolerance{Channel: 3, MaxRatio: 0.005})` accepts per-channel differences up to `Channel` and permits the larger of `MaxPixels` or `MaxRatio` of the image beyond that threshold. A frame whose size differs from the golden's always fails. `DiffImageTolerant` applies the same channel rule and marks only pixels beyond the tolerance in its diff image.
 
 Before pixel-by-pixel comparison, `CompareGolden` round-trips `got` through PNG encoding and decoding so comparison runs in the non-premultiplied color space stored on disk. Premultiplied `*image.RGBA` frames with transparent backgrounds or partial alpha therefore match a freshly written golden with zero mismatches.
 
