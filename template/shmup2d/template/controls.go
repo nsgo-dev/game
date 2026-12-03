@@ -12,8 +12,10 @@ const (
 	actionBomb    = "bomb"
 	actionPause   = "pause"
 	actionConfirm = "confirm"
-	axisMoveX     = "moveX"
-	axisMoveY     = "moveY"
+	// actionSettings opens the settings from the title and pause screens.
+	actionSettings = "settings"
+	axisMoveX      = "moveX"
+	axisMoveY      = "moveY"
 )
 
 // bombRegion is where the touch bomb button is, in playfield points, at the bottom right. It is not a touchRegion of game.yaml's input map, because a touchRegion is held by any finger inside it, and the finger that steers the ship would set off a bomb as it slid over the button.

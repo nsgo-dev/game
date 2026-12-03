@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/a11y"
 	"github.com/nsgo-dev/game/pkg/placeholder"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
@@ -18,23 +19,27 @@ const (
 // musicFade is how long the music takes to fade in or out.
 const musicFade = 400 * time.Millisecond
 
-// cue is how one event sounds: the placeholder sound it plays, at what volume and rate, and how many of it may overlap.
+// captionTime is how long a sound's caption stays on screen.
+const captionTime = 2 * time.Second
+
+// cue is how one event sounds: the placeholder sound it plays, at what volume and rate, how many of it may overlap, and the caption that tells a player who cannot hear it what it was. Sounds heard many times a second, such as shots and hits, have no caption, which would flood the screen.
 type cue struct {
-	sound  string
-	volume float32
-	rate   float32
-	limit  int
+	sound   string
+	volume  float32
+	rate    float32
+	limit   int
+	caption string
 }
 
 // cues are the sounds of the world's events, from the placeholder pack. Put your own WAV files under resources/ and load them by "asset:" URI to replace them.
 var cues = map[event]cue{
-	eventShot:      {"shoot", 0.25, 1.3, 2},
-	eventHit:       {"hit", 0.35, 1.4, 3},
-	eventExplosion: {"explosion", 0.6, 1, 4},
-	eventPowerUp:   {"powerup", 0.8, 1, 1},
-	eventBomb:      {"explosion", 1, 0.6, 1},
-	eventLifeLost:  {"hit", 1, 0.6, 1},
-	eventBossPhase: {"select", 0.8, 0.8, 1},
+	eventShot:      {"shoot", 0.25, 1.3, 2, ""},
+	eventHit:       {"hit", 0.35, 1.4, 3, ""},
+	eventExplosion: {"explosion", 0.6, 1, 4, ""},
+	eventPowerUp:   {"powerup", 0.8, 1, 1, "Power-up chimes"},
+	eventBomb:      {"explosion", 1, 0.6, 1, "Bomb blast"},
+	eventLifeLost:  {"hit", 1, 0.6, 1, "Ship destroyed"},
+	eventBossPhase: {"select", 0.8, 0.8, 1, "Boss changes attack"},
 }
 
 // sounds plays the world's events and the stage music through a mixer whose volumes persist and whose buses game.yaml sets.
@@ -43,6 +48,8 @@ type sounds struct {
 	music   *sound.Music
 	track   audio.Source
 	effects map[event]*sound.Effect
+	// captions shows the caption of each sound played that has one, when the player turned captions on.
+	captions *a11y.CaptionTrack
 	// shots counts the ship's volleys, of which every other one is heard, so the guns do not drown out the rest.
 	shots int
 }
@@ -68,7 +75,7 @@ func newSounds(cx *core.Scope) *sounds {
 	return s
 }
 
-// play plays the sound of each event.
+// play plays the sound of each event and shows its caption.
 func (s *sounds) play(events []event) {
 	for _, ev := range events {
 		if ev == eventShot {
@@ -77,9 +84,12 @@ func (s *sounds) play(events []event) {
 				continue
 			}
 		}
+		c := cues[ev]
 		if fx := s.effects[ev]; fx != nil {
-			c := cues[ev]
 			fx.Play(audio.Voice{Volume: c.volume, Rate: c.rate})
+		}
+		if c.caption != "" && s.captions != nil {
+			s.captions.ShowSFX(c.caption, captionTime)
 		}
 	}
 }

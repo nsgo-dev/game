@@ -5,10 +5,14 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/a11y"
+	"github.com/nsgo-dev/game/pkg/gameui"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/mcp"
 	"github.com/nsgo-dev/game/pkg/quality"
+	"github.com/nsgo-dev/game/pkg/save"
 	"github.com/nsgo-dev/game/pkg/scene"
+	"github.com/nsgo-dev/game/pkg/screen"
 	"github.com/nsgo-dev/game/pkg/sprite"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -50,7 +54,7 @@ func root(cx *core.Scope, ready func(*shooter)) core.Node {
 	if ready != nil {
 		ready(g)
 	}
-	return g.view()
+	return g.view(cx)
 }
 
 // shooter is the running game: its data, the current run, the screens and the controls that feed it.
@@ -85,6 +89,17 @@ type shooter struct {
 	quality           *quality.Selector
 	canvasScale       *core.Signal[float32]
 	canvasSampling    *core.Signal[core.ImageSampling]
+
+	// The player's settings (settings.go): one store that the settings menu, the first-launch prompt and the assists share, and the captions they drive.
+	settingsStore   *save.DefaultSettingsStore
+	settingsMenu    *gameui.SettingsMenu
+	settingsOpen    *core.Signal[bool]
+	settingsTick    *core.Signal[uint64]
+	firstLaunch     *gameui.FirstLaunchSettings
+	firstLaunchOpen *core.Signal[bool]
+	assist          *a11y.Assist
+	captions        *a11y.CaptionTrack
+	video           *screen.Video
 }
 
 // newShooter loads the game's data, binds its controls and starts its loop on the title screen.
@@ -156,6 +171,8 @@ func newShooter(cx *core.Scope) (*shooter, error) {
 			g.frame.Update(func(n uint64) uint64 { return n + 1 })
 		},
 	}
+	// The settings apply to the loop's frame cap, so they load once the loop is set up and before it runs.
+	g.initSettings(cx)
 	g.scenes.Switch(g.titleScene(), nil)
 	g.loop.Run(cx)
 	return g, nil
@@ -180,7 +197,7 @@ func (g *shooter) newRun() error {
 	return nil
 }
 
-// update runs one fixed step: it samples the controls once and moves the current screen on.
+// update runs one fixed step: it samples the controls once and moves the current screen on, or steps the settings menu with the controllers while it is open over the screen.
 func (g *shooter) update(dt time.Duration) {
 	wasWaiting := g.controllerWaiting.GetUntracked()
 	g.actions.Step()
@@ -189,11 +206,23 @@ func (g *shooter) update(dt time.Duration) {
 		g.controllerWaiting.Set(waiting)
 		g.sounds.pause(waiting || g.paused.GetUntracked())
 	}
-	// The input that clears the reconnect alert also ends this step.
+	// The input that clears the reconnect alert also ends this step, and the settings menu open under the alert never sees that button as a press.
 	if waiting || wasWaiting {
+		if g.settingsOpen.GetUntracked() {
+			g.settingsMenu.SyncGamepad(g.actions.Gamepads())
+		}
+		return
+	}
+	if g.settingsOpen.GetUntracked() {
+		if g.settingsMenu.StepGamepad(g.actions.Gamepads()) {
+			g.bumpSettings()
+		}
 		return
 	}
 	g.scenes.Update(dt)
+	if g.phase.GetUntracked() == phasePlaying && !g.paused.GetUntracked() {
+		g.captions.Update(dt)
+	}
 }
 
 // syncHUD copies the run's score, lives, bombs and boss health into the signals the HUD shows.
@@ -242,6 +271,7 @@ func (g *shooter) start() {
 	// A restart from the pause menu ends the pause the way setPaused would, so the new run is heard.
 	g.paused.Set(false)
 	g.sounds.pause(false)
+	g.captions.Clear()
 	g.result.Set(running)
 	g.phase.Set(phasePlaying)
 	g.scenes.Switch(g.playScene(), scene.Fade(fadeTime, core.RGB(0x02040c)))
@@ -267,12 +297,23 @@ func (g *shooter) end() {
 	g.scenes.Switch(g.endScene(), scene.Fade(fadeTime, core.RGB(0x02040c)))
 }
 
-// titleScene scrolls the starfield behind the title menu and starts a run on confirm or fire.
+// titleScene scrolls the starfield behind the title menu, starts a run on confirm or fire and opens the settings on settings. On the first launch, confirm or fire closes the accessibility prompt over it instead, and settings opens its More options.
 func (g *shooter) titleScene() *scene.Controller {
 	return &scene.Controller{
 		Update: func(dt time.Duration) {
 			g.run.scroll += g.data.stage.ScrollSpeed * float32(dt.Seconds())
-			if g.actions.JustPressed(actionConfirm) || g.actions.JustPressed(actionFire) {
+			confirm := g.actions.JustPressed(actionConfirm) || g.actions.JustPressed(actionFire)
+			switch {
+			case g.firstLaunchOpen.GetUntracked() && confirm:
+				g.completeFirstLaunch()
+			case g.firstLaunchOpen.GetUntracked() && g.actions.JustPressed(actionSettings):
+				if g.completeFirstLaunch() {
+					g.openSettingsTab(gameui.SettingsTabAccessibility)
+				}
+			case g.firstLaunchOpen.GetUntracked():
+			case g.actions.JustPressed(actionSettings):
+				g.openSettings()
+			case confirm:
 				g.start()
 			}
 		},
@@ -291,6 +332,9 @@ func (g *shooter) playScene() *scene.Controller {
 				g.setPaused(!g.paused.GetUntracked())
 			}
 			if g.paused.GetUntracked() {
+				if g.actions.JustPressed(actionSettings) {
+					g.openSettings()
+				}
 				return
 			}
 			g.run.step(dt, sample(g.actions, &g.drag))
@@ -301,6 +345,7 @@ func (g *shooter) playScene() *scene.Controller {
 			}
 		},
 		Draw: func(d *core.Drawing, alpha float64) {
+			g.run.reduceFlashes = g.assist.ReduceFlashes()
 			g.run.draw(d, float32(alpha))
 			if g.sawTouch || g.cx.Env().Pointer() == core.PointerCoarse {
 				g.drawBombButton(d)
@@ -318,7 +363,10 @@ func (g *shooter) endScene() *scene.Controller {
 				g.start()
 			}
 		},
-		Draw: func(d *core.Drawing, alpha float64) { g.run.draw(d, float32(alpha)) },
+		Draw: func(d *core.Drawing, alpha float64) {
+			g.run.reduceFlashes = g.assist.ReduceFlashes()
+			g.run.draw(d, float32(alpha))
+		},
 	}
 }
 
@@ -335,8 +383,8 @@ func (g *shooter) drawBombButton(d *core.Drawing) {
 	g.bombIcon.Draw(d)
 }
 
-// view is the game's view tree: the playfield canvas, which hears touches, the mouse and keys, and the HUD and menus over it.
-func (g *shooter) view() core.Node {
+// view is the game's view tree: the playfield canvas, which hears touches, the mouse and keys, the HUD, captions and menus over it, and the settings menu and first-launch prompt over everything.
+func (g *shooter) view(cx *core.Scope) core.Node {
 	gameView := core.View{
 		TestID: "game-view",
 		Style:  core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(firstFrameBackground)},
@@ -373,7 +421,10 @@ func (g *shooter) view() core.Node {
 		Children: []core.Node{
 			gameView,
 			g.hud(),
+			g.captionsView(cx),
 			g.menus(),
+			g.settingsView(),
+			g.firstLaunch.View(cx),
 			reconnectPanel(g.cx, g.controllerWaiting, g.resumeFromControllerLoss),
 		},
 	}

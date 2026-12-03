@@ -62,9 +62,17 @@ func (w *world) draw(d *core.Drawing, alpha float32) {
 		d.SetFillColor(core.RGB(0xffffff)).BeginPath().Arc(s.sprite.X, s.sprite.Y, w.stage.Ship.Radius, 0, 2*math.Pi, false).Fill()
 	}
 	if w.bombFlash > 0 {
-		d.SetFillColor(core.RGBA(0xffffff, float32(w.bombFlash.Seconds())*1.5)).FillRect(0, 0, w.width, w.height)
+		flash := float32(w.bombFlash.Seconds()) * 1.5
+		// With Reduce Flashes on, the bomb tints the playfield instead of whiting it out.
+		if w.reduceFlashes {
+			flash = min(flash, reducedFlash)
+		}
+		d.SetFillColor(core.RGBA(0xffffff, flash)).FillRect(0, 0, w.width, w.height)
 	}
 }
+
+// reducedFlash is the strongest the bomb's white flash gets with Reduce Flashes on.
+const reducedFlash = 0.2
 
 // drawStars draws the starfield scrolling down past the ship, each star placed by a hash of its index so the field needs no state.
 func (w *world) drawStars(d *core.Drawing) {

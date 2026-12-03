@@ -73,20 +73,22 @@ func (g *shooter) hud() core.Node {
 	})
 }
 
-// menus are the title, pause and end screens, each over a dimmed playfield.
+// menus are the title, pause and end screens, each over a dimmed playfield. The title and pause screens open the settings; the title screen waits behind the first-launch prompt.
 func (g *shooter) menus() core.Node {
 	return core.View{
 		PointerEvents: core.PointerEventsBoxNone,
 		Style:         fill(),
 		Children: []core.Node{
-			when(func() bool { return g.phase.Get() == phaseTitle }, menu("title-menu",
+			when(func() bool { return g.phase.Get() == phaseTitle && !g.firstLaunchOpen.Get() }, menu("title-menu",
 				heading(Project.Title()),
 				core.Text{Content: "Drag or arrows to fly · Z fire · X bomb", Style: core.Style{Color: mutedColor, FontSize: 12, TextAlign: core.TextAlignCenter}},
 				button("start", "Start", g.start),
+				button("title-settings", "Settings", g.openSettings),
 			)),
 			when(func() bool { return g.phase.Get() == phasePlaying && g.paused.Get() }, menu("pause-menu",
 				heading("Paused"),
 				button("resume", "Resume", func() { g.setPaused(false) }),
+				button("pause-settings", "Settings", g.openSettings),
 				button("restart", "Restart", g.start),
 			)),
 			when(func() bool { return g.phase.Get() == phaseEnded }, menu("end-menu",

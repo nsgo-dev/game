@@ -16,8 +16,8 @@ func TestMain(m *testing.M) { nsgotest.Main(m) }
 // stageLimit bounds how long a playthrough may take before the test gives up on it.
 const stageLimit = 3 * time.Minute
 
-// startGame starts the game on its title screen and returns the app and the game.
-func startGame(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *shooter) {
+// launch starts the game as a player opens it, with opts such as the storage a past session kept, and returns the app and the game.
+func launch(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *shooter) {
 	t.Helper()
 	var g *shooter
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -26,6 +26,15 @@ func startGame(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *shooter) 
 	if g == nil {
 		t.Fatal("the game did not start")
 	}
+	return app, g
+}
+
+// startGame starts the game with opts, continues past the first-launch accessibility prompt, and returns the app and the game on the title screen.
+func startGame(t *testing.T, opts ...nsgotest.Option) (*nsgotest.App, *shooter) {
+	t.Helper()
+	app, g := launch(t, opts...)
+	app.Press("id:first-launch-continue")
+	app.Advance(2 * step)
 	app.Find("id:title-menu")
 	return app, g
 }

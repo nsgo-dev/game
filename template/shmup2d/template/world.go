@@ -148,6 +148,8 @@ type world struct {
 	ending time.Duration
 	// bombFlash counts down the screen flash of a bomb.
 	bombFlash time.Duration
+	// reduceFlashes dims the bomb's flash, as the player's Reduce Flashes setting asks; it changes only how the run is drawn.
+	reduceFlashes bool
 	// events are what happened in the last step.
 	events []event
 
