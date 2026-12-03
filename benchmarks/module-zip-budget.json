@@ -1,5 +1,5 @@
 {
-  "max_zip_bytes": 36000000,
-  "max_files": 8300,
-  "note": "Root module zip budget for github.com/nsgo-dev/game, built with golang.org/x/mod/zip from the repository root. Baseline measured at 34,398,875 bytes in 7,901 files after game.yaml version 2 (with the version 1 schema still published) merged onto main; the file limit keeps about 5% headroom and the byte limit keeps about 4.5%."
+  "max_zip_bytes": 37359432,
+  "max_files": 7100,
+  "note": "Root module zip budget for github.com/nsgo-dev/game, built with golang.org/x/mod/zip from the repository root, so nested modules (website, design, template, tools, the examples and the testdata stubs) stay out of every download. Baseline measured 35,580,411 bytes (about 33.95 MiB) in 7,025 files on 2026-12-02; the budget adds 5% headroom."
 }
