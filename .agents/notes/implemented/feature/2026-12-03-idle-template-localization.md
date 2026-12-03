@@ -8,7 +8,7 @@ The idle template hard-coded player-facing HUD and overlay text, so a copied pro
 
 ## Decision
 
-Embed strict versioned `l10n` YAML tables for English and Simplified Chinese. Select Chinese for `zh`, `zh-Hans`, `zh-CN`, and `zh-SG` device locales and use English as the fallback. Route the idle HUD and all overlays through the catalog with named parameters.
+Embed strict versioned `l10n` YAML tables for English and Simplified Chinese. Select Chinese for `zh`, `zh-Hans`, any `zh-Hans-<region>` tag (Apple platforms report `zh-Hans-CN`), `zh-CN`, `zh-SG` and `zh-MY` device locales and use English as the fallback, including for Traditional Chinese. The notation button's accessibility label comes from the `hud.notation` key. Route the idle HUD and all overlays through the catalog with named parameters.
 
 ## Alternatives considered
 

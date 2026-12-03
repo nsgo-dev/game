@@ -12,6 +12,11 @@ func TestIdleLocaleMatchesDeviceLanguage(t *testing.T) {
 	}{
 		{"zh-CN", "zh-Hans"},
 		{"zh-Hans", "zh-Hans"},
+		{"zh-Hans-CN", "zh-Hans"},
+		{"zh_Hans_SG", "zh-Hans"},
+		{"zh", "zh-Hans"},
+		{"zh-Hant-TW", "en"},
+		{"zh-TW", "en"},
 		{"en-US", "en"},
 		{"ja-JP", "en"},
 	} {

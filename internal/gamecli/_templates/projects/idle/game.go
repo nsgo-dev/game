@@ -377,11 +377,11 @@ func (g *hearthGame) renderHUD() core.Node {
 				},
 			},
 			ui.Button{
-				TestID:   "notation",
-				Variant:  ui.ButtonSecondary,
-				TextFunc: func() string { _ = g.tick.Get(); return g.format.Notation.String() },
-				Label:    "Number notation",
-				OnPress:  g.cycleNotation,
+				TestID:    "notation",
+				Variant:   ui.ButtonSecondary,
+				TextFunc:  func() string { _ = g.tick.Get(); return g.format.Notation.String() },
+				LabelFunc: func() string { return g.t("hud.notation") },
+				OnPress:   g.cycleNotation,
 			},
 		},
 	}
