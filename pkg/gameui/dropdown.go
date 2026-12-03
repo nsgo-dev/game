@@ -801,6 +801,9 @@ func (r *Root) findContextMenuHandler(w Widget, p core.Point) func(core.Point) {
 			}
 		}
 	}
+	if pf, ok := w.(pointerFilterWidget); ok && pf.pointerFilter() == PointerIgnore {
+		return nil
+	}
 	hit := false
 	if ht, ok := w.(customHitTestWidget); ok {
 		hit = ht.hitTestPoint(local)

@@ -1581,9 +1581,20 @@ func (r *Root) HitTest(p core.Point) Widget {
 	return r.hitTest(vp)
 }
 
+type passHit struct {
+	widget Widget
+	local  core.Point
+}
+
 func (r *Root) hitTest(p core.Point) Widget {
-	w, _ := r.hitTestAt(p)
-	return w
+	w, _, pass := r.hitTestWithPass(p)
+	if w != nil {
+		return w
+	}
+	if len(pass) > 0 {
+		return pass[0].widget
+	}
+	return nil
 }
 
 func (r *Root) hitTestAt(p core.Point) (Widget, core.Point) {
@@ -1593,8 +1604,21 @@ func (r *Root) hitTestAt(p core.Point) (Widget, core.Point) {
 	return hitTestWidget(r.Child, p)
 }
 
+func (r *Root) hitTestWithPass(p core.Point) (Widget, core.Point, []passHit) {
+	if r.Child == nil {
+		return nil, core.Point{}, nil
+	}
+	var pass []passHit
+	hit, pt := hitTestCollect(r.Child, p, &pass)
+	return hit, pt, pass
+}
+
 func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
-	if w == nil || w.spec().Hidden {
+	return hitTestCollect(w, p, nil)
+}
+
+func hitTestCollect(w Widget, p core.Point, pass *[]passHit) (Widget, core.Point) {
+	if w == nil || w.spec().Hidden || !isFinitePoint(p) {
 		return nil, core.Point{}
 	}
 	local := p
@@ -1614,26 +1638,43 @@ func hitTestWidget(w Widget, p core.Point) (Widget, core.Point) {
 	}
 	if !skipChildren {
 		for i := len(children) - 1; i >= 0; i-- {
-			if hit, pt := hitTestWidget(children[i], local); hit != nil {
+			if hit, pt := hitTestCollect(children[i], local, pass); hit != nil {
 				return hit, pt
 			}
 		}
 	}
 	if w.focusable() || isPointerCustom(w) || isPointerFilterWidget(w) {
+		if pf, ok := w.(pointerFilterWidget); ok && pf.pointerFilter() == PointerIgnore {
+			return nil, core.Point{}
+		}
+		matched := false
 		if ht, ok := w.(customHitTestWidget); ok {
-			if ht.hitTestPoint(local) {
-				return w, local
+			matched = ht.hitTestPoint(local)
+		} else {
+			matched = w.Bounds().Contains(local)
+		}
+		if !matched {
+			return nil, core.Point{}
+		}
+		if pf, ok := w.(pointerFilterWidget); ok && pf.pointerFilter() == PointerPass {
+			if pass != nil {
+				*pass = append(*pass, passHit{widget: w, local: local})
 			}
 			return nil, core.Point{}
 		}
-		if w.Bounds().Contains(local) {
-			if pf, ok := w.(pointerFilterWidget); ok && pf.pointerFilter() == PointerIgnore {
-				return nil, core.Point{}
-			}
-			return w, local
-		}
+		return w, local
 	}
 	return nil, core.Point{}
+}
+
+func dispatchPassPointer(pass []passHit, kind PointerKind) {
+	for _, ph := range pass {
+		if c, ok := ph.widget.(*Custom); ok && !c.Disabled && c.Impl != nil {
+			if handler, isPH := c.Impl.(PointerHandler); isPH {
+				handler.OnPointer(PointerEvent{Kind: kind, Position: c.localPoint(ph.local)})
+			}
+		}
+	}
 }
 
 func isPointerFilterWidget(w Widget) bool {
@@ -1719,11 +1760,19 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 		r.hovered = nil
 		return false
 	}
-	hit, localPt := r.hitTestAt(vp)
-	if r.hovered != hit {
+	hit, localPt, pass := r.hitTestWithPass(vp)
+	dispatchPassPointer(pass, PointerMove)
+	hovered := hit
+	if hovered == nil && len(pass) > 0 {
+		hovered = pass[0].widget
+	}
+	if r.hovered != hovered {
 		clearListHover(r.hovered)
 	}
-	r.hovered = hit
+	r.hovered = hovered
+	if hit == nil {
+		return false
+	}
 	if l, isList := hit.(*List); isList {
 		if idx := l.ItemAt(localPt); idx >= 0 {
 			l.hoveredOne = idx + 1
@@ -1738,7 +1787,7 @@ func (r *Root) OnPointerMove(p core.Point) bool {
 			ph.OnPointer(PointerEvent{Kind: PointerMove, Position: local})
 		}
 	}
-	return hit != nil
+	return true
 }
 
 // OnPointerDown focuses and presses the interactive widget under p, beginning a drag if it is a Slider.
@@ -1779,7 +1828,8 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 		}
 		return false
 	}
-	hit, localPt := r.hitTestAt(vp)
+	hit, localPt, pass := r.hitTestWithPass(vp)
+	dispatchPassPointer(pass, PointerDown)
 	var sl *ScrollList
 	var slLocal core.Point
 	var sc *Scroll
@@ -1823,10 +1873,14 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 			localPt = scLocal
 		}
 	}
-	if r.hovered != hit {
+	hovered := hit
+	if hovered == nil && len(pass) > 0 {
+		hovered = pass[0].widget
+	}
+	if r.hovered != hovered {
 		clearListHover(r.hovered)
 	}
-	r.hovered = hit
+	r.hovered = hovered
 	r.pressed = hit
 	r.dragging = nil
 	if hit == nil {
@@ -1849,7 +1903,7 @@ func (r *Root) OnPointerDown(p core.Point) bool {
 					r.scrollBoxDrag.cancelDrag()
 					r.scrollBoxDrag = nil
 				}
-			} else if !c.focusable() && sl == nil && sc == nil {
+			} else if !c.focusable() && !(c.pointerFilterSet && c.PointerFilter == PointerStop) && sl == nil && sc == nil {
 				r.hovered = nil
 				r.pressed = nil
 				return false
@@ -2028,11 +2082,16 @@ func (r *Root) OnPointerUp(p core.Point) bool {
 		return wasPressed != nil
 	}
 
-	hit, localPt := r.hitTestAt(vp)
-	if r.hovered != hit {
+	hit, localPt, pass := r.hitTestWithPass(vp)
+	dispatchPassPointer(pass, PointerUp)
+	hovered := hit
+	if hovered == nil && len(pass) > 0 {
+		hovered = pass[0].widget
+	}
+	if r.hovered != hovered {
 		clearListHover(r.hovered)
 	}
-	r.hovered = hit
+	r.hovered = hovered
 	if l, isList := hit.(*List); isList {
 		if idx := l.ItemAt(localPt); idx >= 0 {
 			l.hoveredOne = idx + 1
@@ -2098,7 +2157,9 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 		}
 		return false
 	}
-	hit, localPt := r.hitTestAt(vp)
+	hit, localPt, pass := r.hitTestWithPass(vp)
+	dispatchPassPointer(pass, PointerDown)
+	dispatchPassPointer(pass, PointerUp)
 	var sl *ScrollList
 	var slLocal core.Point
 	var sc *Scroll
@@ -2134,6 +2195,9 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 		if _, isText := r.focused.(textInputWidget); isText {
 			r.ClearFocus()
 		}
+		if len(pass) > 0 {
+			r.hovered = pass[0].widget
+		}
 		return false
 	}
 	r.SetFocus(hit)
@@ -2168,14 +2232,14 @@ func (r *Root) OnPress(ev core.PressEvent) bool {
 				r.lastCustomLocal = local
 				down := ph.OnPointer(PointerEvent{Kind: PointerDown, Position: local})
 				up := ph.OnPointer(PointerEvent{Kind: PointerUp, Position: local})
-				if down || up || w.focusable() {
+				if down || up || w.focusable() || (w.pointerFilterSet && w.PointerFilter == PointerStop) {
 					return true
 				}
 				r.hovered = nil
 				return false
 			}
 		}
-		if w.focusable() {
+		if w.focusable() || (w.pointerFilterSet && w.PointerFilter == PointerStop) {
 			return true
 		}
 		r.hovered = nil

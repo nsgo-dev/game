@@ -1686,7 +1686,9 @@ func validateScreenNodeFields(n *ScreenNodeDoc, effType ScreenNodeType, fieldPat
 		if effType != NodeCustom && effType != NodeContainer {
 			return fail(loaderr.Errorf(fieldPath("pointerFilter"), "remove pointerFilter; only custom and container nodes support it", "gameui: node %q of type %q does not support pointerFilter", n.ID, effType))
 		}
-		if _, ok := ParsePointerFilter(n.PointerFilter); !ok {
+		switch n.PointerFilter {
+		case "stop", "pass", "ignore":
+		default:
 			return fail(loaderr.Errorf(fieldPath("pointerFilter"), "use stop, pass, or ignore", "gameui: node %q has unknown pointerFilter %q", n.ID, n.PointerFilter))
 		}
 	}

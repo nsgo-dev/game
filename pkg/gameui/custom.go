@@ -151,7 +151,7 @@ func (c *Custom) widgetTransform() *Transform       { return &c.Transform }
 func (c *Custom) contextMenuFunc() func(core.Point) { return c.OnContextMenu }
 func (c *Custom) pointerFilter() PointerFilter      { return c.PointerFilter }
 func (c *Custom) pointerFilterEnabled() bool {
-	return c.pointerFilterSet || c.PointerFilter != PointerStop
+	return !c.Disabled && (c.pointerFilterSet || c.PointerFilter != PointerStop)
 }
 func (c *Custom) localPoint(p core.Point) core.Point {
 	return core.Point{X: p.X - c.bounds.Origin.X, Y: p.Y - c.bounds.Origin.Y}

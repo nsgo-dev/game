@@ -36,6 +36,13 @@ type DragState struct {
 
 // Begin records a press. The drag remains pending until Move crosses Slop.
 func (d *DragState) Begin(source *DragSource, position core.Point) {
+	if d == nil {
+		return
+	}
+	if !isFinitePoint(position) {
+		*d = DragState{}
+		return
+	}
 	*d = DragState{source: source, start: position, position: position}
 }
 
@@ -44,9 +51,12 @@ func (d *DragState) Move(position core.Point) bool {
 	if d == nil || d.source == nil {
 		return false
 	}
+	if !isFinitePoint(position) {
+		return d.active
+	}
 	d.position = position
 	slop := d.source.Slop
-	if slop <= 0 {
+	if !isPositiveFinite32(slop) {
 		slop = 6
 	}
 	if !d.active && math.Hypot(float64(position.X-d.start.X), float64(position.Y-d.start.Y)) >= float64(slop) {
@@ -113,7 +123,13 @@ type TooltipState struct {
 }
 
 // Set starts tracking a tooltip. A nil tooltip clears the state.
-func (s *TooltipState) Set(tip *Tooltip) { s.Reset(); s.tip = tip }
+func (s *TooltipState) Set(tip *Tooltip) {
+	if s == nil {
+		return
+	}
+	s.Reset()
+	s.tip = tip
+}
 
 // Tick advances the hover timer and returns the visible content, if any.
 func (s *TooltipState) Tick(dt time.Duration) Widget {
