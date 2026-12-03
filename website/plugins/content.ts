@@ -1,4 +1,4 @@
-// Build-time content: the docs from the repository's Markdown in each language, the API reference from the Go packages' doc comments, the home page's Go snippets, and the playground's example sources. Each is a virtual module the routes import, so the pages carry the result and nothing is read from the repository in the browser.
+// Build-time content: the docs from the repository's Markdown in each language, the API reference from the Go packages' doc comments, the home page's Go snippets, the playground's example sources, and the library's index. Each is a virtual module the routes import, so the pages carry the result and nothing is read from the repository in the browser.
 
 import { execFile } from 'node:child_process'
 import { readdir, readFile, stat } from 'node:fs/promises'
@@ -15,6 +15,7 @@ import type { Plugin } from 'vite'
 import { PLAYGROUND_BUILDS, PLAYGROUND_IDS, type PlaygroundId, isPlaygroundId } from '../src/content/playground.ts'
 import type { ApiPackage, ApiReference, ApiSummary, DocHeading, DocPackage, DocPage, DocSummary, PackageStatus, PlaygroundExample, PlaygroundFile, PlaygroundSchemaId, PlaygroundSource, Snippet } from '../src/content/types'
 import { LANGS, type Lang, NON_DEFAULT_LANGS } from '../src/locales.ts'
+import { LIBRARY_INDEX, loadLibraryIndex } from './library.ts'
 import { gitTags, injectDocVersion, resolveContentRoot, resolveSiteVersion } from './release.ts'
 import { loadSite, toTraditional } from './site.ts'
 
@@ -26,6 +27,7 @@ const modules = {
   'virtual:snippets': loadSnippetsModule,
   'virtual:playground': loadPlaygroundModule,
   'virtual:site': loadSiteModule,
+  'virtual:library': loadLibraryModule,
 } as const
 // Each playground example's sources are a module of their own, virtual:playground/<id>, so a page loads only its example's.
 const PLAYGROUND_SOURCE = 'virtual:playground/'
@@ -166,6 +168,7 @@ export function siteContent(): Plugin {
           for (const file of await optionalMarkdownFiles(dir)) this.addWatchFile(path.join(dir, file))
         }
       }
+      if (moduleId === 'virtual:library') this.addWatchFile(path.join(ctx.toolsRoot, LIBRARY_INDEX))
       if (moduleId === 'virtual:snippets') {
         for (const snippet of SNIPPETS) this.addWatchFile(path.join(ctx.snippetsDir, `${snippet}.go.txt`))
       }
@@ -472,6 +475,13 @@ export async function loadApiPackage(page) {
 
 async function loadSiteModule(ctx: Context): Promise<string> {
   return `export const site = ${JSON.stringify(await loadSite({ docsDir: ctx.docsDir, examplesDir: ctx.examplesDir, repoDir: ctx.goModule }))}`
+}
+
+// ---- The library ----
+
+// The plugins page lists the index of the checkout being built, which is the one game library reads from main, rather than a release tag's (contentRoot): a pack or plugin is listed as soon as it is added. An index that does not parse or check fails the build.
+async function loadLibraryModule(ctx: Context): Promise<string> {
+  return `export const library = ${JSON.stringify(await loadLibraryIndex(ctx.toolsRoot))}`
 }
 
 // ---- Snippets ----

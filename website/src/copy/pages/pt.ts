@@ -4,6 +4,7 @@ export const ptPages: PagesCopy = {
   "nav": {
     "tutorial": "Tutorial",
     "packages": "Pacotes",
+    "plugins": "Plugins",
     "examples": "Exemplos",
     "getStarted": "Começar",
     "search": "Buscar"
@@ -135,6 +136,27 @@ export const ptPages: PagesCopy = {
     "all": "Todos",
     "guide": "Guia",
     "noMatch": "Nenhum pacote encontrado"
+  },
+  "plugins": {
+    "title": "Plugins e pacotes",
+    "lead": "Plugins Go e pacotes de recursos, plugins e modelos da biblioteca compartilhada, cada um com o comando que o adiciona ao seu projeto.",
+    "search": "Buscar plugins e pacotes",
+    "all": "Todos",
+    "kinds": {
+      "plugin": "Plugins",
+      "asset": "Recursos",
+      "template": "Modelos"
+    },
+    "kind": {
+      "plugin": "Plugin",
+      "asset": "Recurso",
+      "template": "Modelo"
+    },
+    "authors": "Por {names}",
+    "screenshots": "Capturas de tela",
+    "homepage": "Página",
+    "source": "Código-fonte",
+    "noMatch": "Nenhum plugin ou pacote encontrado"
   },
   "examples": {
     "title": "Jogos de exemplo",

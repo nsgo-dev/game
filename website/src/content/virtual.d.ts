@@ -28,3 +28,8 @@ declare module 'virtual:site' {
   // The content of the site's own pages: the package catalog, the tutorial and the featured examples' packages.
   export const site: import('./types').SiteContent
 }
+
+declare module 'virtual:library' {
+  // The library's index, checked at build time.
+  export const library: import('./types').LibraryIndex
+}

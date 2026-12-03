@@ -4,6 +4,7 @@ export const zhPages: PagesCopy = {
   "nav": {
     "tutorial": "教程",
     "packages": "包",
+    "plugins": "插件",
     "examples": "示例",
     "getStarted": "快速开始",
     "search": "搜索"
@@ -135,6 +136,27 @@ export const zhPages: PagesCopy = {
     "all": "全部",
     "guide": "指南",
     "noMatch": "没有匹配的包"
+  },
+  "plugins": {
+    "title": "插件与包",
+    "lead": "共享库中的 Go 插件以及资源包、插件包和模板包，每一项都附有把它加入项目的命令。",
+    "search": "搜索插件和包",
+    "all": "全部",
+    "kinds": {
+      "plugin": "插件",
+      "asset": "资源",
+      "template": "模板"
+    },
+    "kind": {
+      "plugin": "插件",
+      "asset": "资源",
+      "template": "模板"
+    },
+    "authors": "作者：{names}",
+    "screenshots": "截图",
+    "homepage": "主页",
+    "source": "源码",
+    "noMatch": "没有匹配的插件或包"
   },
   "examples": {
     "title": "示例游戏",

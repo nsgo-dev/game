@@ -27,6 +27,8 @@ Go 插件编译进程序而不是在运行时加载，是因为 Go 没有跨平�
 
 ## 查找与安装包
 
+网站的[插件页](https://nsgo.games/plugins/)列出共享库中的包和插件，可以搜索，并给出安装每一项的命令。
+
 ```sh
 go tool game library list
 go tool game library list tiles

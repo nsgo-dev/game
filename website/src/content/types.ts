@@ -198,3 +198,44 @@ export interface SiteContent {
   // featured are the packages each featured example imports, in the catalog's order.
   featured: Record<import('./featured').FeaturedId, string[]>
 }
+
+// The library's index, library/index.yaml, as plugins/library.ts reads and checks it (pkg/tooling/library's Index, whose doc comments say more of each field). A version 1 index has no plugins and none of the optional metadata.
+export interface LibraryIndex {
+  version: 1 | 2
+  packs: LibraryPack[]
+  plugins: LibraryPlugin[]
+}
+
+export type PackKind = 'asset' | 'plugin' | 'template'
+
+// What packs and plugins share for a listing. Image URLs are https.
+export interface LibraryMetadata {
+  tags: string[]
+  authors: string[]
+  homepage?: string
+  icon?: string
+  screenshots: string[]
+}
+
+export interface LibraryPack extends LibraryMetadata {
+  name: string
+  kind: PackKind
+  packVersion: string
+  description: string
+  license: string
+  // source is the pack's directory relative to library/, or an https URL.
+  source: string
+  sha256: string
+}
+
+// A Go plugin of the index: its code stays in its own module, which game plugin add fetches.
+export interface LibraryPlugin extends LibraryMetadata {
+  name: string
+  module: string
+  version: string
+  // engine is the constraint on github.com/nsgo-dev/game the plugin's plugin.yaml states.
+  engine: string
+  description: string
+  license: string
+  manifestSHA256: string
+}

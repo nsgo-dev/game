@@ -4,6 +4,7 @@ export const koPages: PagesCopy = {
   "nav": {
     "tutorial": "튜토리얼",
     "packages": "패키지",
+    "plugins": "플러그인",
     "examples": "예제",
     "getStarted": "시작하기",
     "search": "검색"
@@ -135,6 +136,27 @@ export const koPages: PagesCopy = {
     "all": "전체",
     "guide": "가이드",
     "noMatch": "일치하는 패키지가 없습니다"
+  },
+  "plugins": {
+    "title": "플러그인과 팩",
+    "lead": "공유 라이브러리의 Go 플러그인과 에셋·플러그인·템플릿 팩을 프로젝트에 추가하는 명령과 함께 보여 줍니다.",
+    "search": "플러그인과 팩 검색",
+    "all": "전체",
+    "kinds": {
+      "plugin": "플러그인",
+      "asset": "에셋",
+      "template": "템플릿"
+    },
+    "kind": {
+      "plugin": "플러그인",
+      "asset": "에셋",
+      "template": "템플릿"
+    },
+    "authors": "만든 이: {names}",
+    "screenshots": "스크린샷",
+    "homepage": "홈페이지",
+    "source": "소스",
+    "noMatch": "일치하는 플러그인이나 팩이 없습니다"
   },
   "examples": {
     "title": "예제 게임",

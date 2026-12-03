@@ -4,6 +4,7 @@ export const zhTwPages: PagesCopy = {
   "nav": {
     "tutorial": "教學",
     "packages": "套件",
+    "plugins": "外掛",
     "examples": "範例",
     "getStarted": "快速開始",
     "search": "搜尋"
@@ -135,6 +136,27 @@ export const zhTwPages: PagesCopy = {
     "all": "全部",
     "guide": "指南",
     "noMatch": "沒有符合的套件"
+  },
+  "plugins": {
+    "title": "外掛與套件包",
+    "lead": "共享程式庫中的 Go 外掛，以及資源包、外掛包和範本包，每一項都附有將它加入專案的指令。",
+    "search": "搜尋外掛與套件包",
+    "all": "全部",
+    "kinds": {
+      "plugin": "外掛",
+      "asset": "資源",
+      "template": "範本"
+    },
+    "kind": {
+      "plugin": "外掛",
+      "asset": "資源",
+      "template": "範本"
+    },
+    "authors": "作者：{names}",
+    "screenshots": "螢幕截圖",
+    "homepage": "首頁",
+    "source": "原始碼",
+    "noMatch": "沒有符合的外掛或套件包"
   },
   "examples": {
     "title": "範例遊戲",

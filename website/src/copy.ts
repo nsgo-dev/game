@@ -20,7 +20,7 @@ import { zh } from './copy/zh.ts'
 import { zhTw } from './copy/zh-tw.ts'
 import type { Lang } from './locales.ts'
 
-// The site's words, one module per language under src/copy/ and one for the header, footer, home, tutorial, packages and examples pages under src/copy/pages/. Names of packages, types and code stay in English.
+// The site's words, one module per language under src/copy/ and one for the header, footer, home, tutorial, packages, plugins and examples pages under src/copy/pages/. Names of packages, types and code stay in English.
 export type Copy = Omit<BaseCopy, 'nav'> & Omit<PagesCopy, 'nav'> & { nav: BaseCopy['nav'] & PagesCopy['nav'] }
 
 const merge = (base: BaseCopy, pages: PagesCopy): Copy => ({ ...base, ...pages, nav: { ...base.nav, ...pages.nav } })

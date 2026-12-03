@@ -1,9 +1,10 @@
-// The words of the header, the footer and the home, tutorial, packages and examples pages in English, the canonical shape every other language under src/copy/pages/ matches. {n} in a title is the number of packages, and {version} in the home page's eyebrow and final title is the latest release's tag.
+// The words of the header, the footer and the home, tutorial, packages, plugins and examples pages in English, the canonical shape every other language under src/copy/pages/ matches. {n} in a title is the number of packages, and {version} in the home page's eyebrow and final title is the latest release's tag.
 
 export const enPages = {
   "nav": {
     "tutorial": "Tutorial",
     "packages": "Packages",
+    "plugins": "Plugins",
     "examples": "Examples",
     "getStarted": "Get started",
     "search": "Search"
@@ -135,6 +136,27 @@ export const enPages = {
     "all": "All",
     "guide": "Guide",
     "noMatch": "No matching packages"
+  },
+  "plugins": {
+    "title": "Plugins and packs",
+    "lead": "Go plugins and asset, plugin and template packs from the shared library, each with the command that adds it to your project.",
+    "search": "Search plugins and packs",
+    "all": "All",
+    "kinds": {
+      "plugin": "Plugins",
+      "asset": "Assets",
+      "template": "Templates"
+    },
+    "kind": {
+      "plugin": "Plugin",
+      "asset": "Asset",
+      "template": "Template"
+    },
+    "authors": "By {names}",
+    "screenshots": "Screenshots",
+    "homepage": "Homepage",
+    "source": "Source",
+    "noMatch": "No matching plugins or packs"
   },
   "examples": {
     "title": "Example games",

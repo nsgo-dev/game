@@ -22,6 +22,9 @@ export function Header() {
       <LocaleLink page="packages" lang={lang} activeProps={current}>
         {copy.packages}
       </LocaleLink>
+      <LocaleLink page="plugins" lang={lang} activeProps={current}>
+        {copy.plugins}
+      </LocaleLink>
       <LocaleLink page="examples" lang={lang} activeProps={current}>
         {copy.examples}
       </LocaleLink>

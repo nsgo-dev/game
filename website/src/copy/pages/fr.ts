@@ -4,6 +4,7 @@ export const frPages: PagesCopy = {
   "nav": {
     "tutorial": "Tutoriel",
     "packages": "Paquets",
+    "plugins": "Plugins",
     "examples": "Exemples",
     "getStarted": "Commencer",
     "search": "Rechercher"
@@ -135,6 +136,27 @@ export const frPages: PagesCopy = {
     "all": "Tous",
     "guide": "Guide",
     "noMatch": "Aucun paquet ne correspond"
+  },
+  "plugins": {
+    "title": "Plugins et paquets",
+    "lead": "Les plugins Go et les paquets de ressources, de plugins et de modèles de la bibliothèque partagée, chacun avec la commande qui l’ajoute à votre projet.",
+    "search": "Rechercher des plugins et des paquets",
+    "all": "Tous",
+    "kinds": {
+      "plugin": "Plugins",
+      "asset": "Ressources",
+      "template": "Modèles"
+    },
+    "kind": {
+      "plugin": "Plugin",
+      "asset": "Ressource",
+      "template": "Modèle"
+    },
+    "authors": "Par {names}",
+    "screenshots": "Captures d’écran",
+    "homepage": "Site web",
+    "source": "Source",
+    "noMatch": "Aucun plugin ni paquet ne correspond"
   },
   "examples": {
     "title": "Jeux d’exemple",

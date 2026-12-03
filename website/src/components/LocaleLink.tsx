@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import type { MouseEventHandler, ReactNode } from 'react'
 import { type Lang, useLang } from '../i18n'
 
-export type SimplePage = 'home' | 'docs' | 'api' | 'playground' | 'showcase' | 'tutorial' | 'packages' | 'examples'
+export type SimplePage = 'home' | 'docs' | 'api' | 'playground' | 'showcase' | 'tutorial' | 'packages' | 'plugins' | 'examples'
 
 export type LocaleTarget =
   | { page: SimplePage }
@@ -136,6 +136,16 @@ export function LocaleLink(props: LocaleLinkProps) {
         </Link>
       ) : (
         <Link to="/$lang/packages/" params={{ lang }} {...common}>
+          {props.children}
+        </Link>
+      )
+    case 'plugins':
+      return lang === 'en' ? (
+        <Link to="/plugins/" {...common}>
+          {props.children}
+        </Link>
+      ) : (
+        <Link to="/$lang/plugins/" params={{ lang }} {...common}>
           {props.children}
         </Link>
       )

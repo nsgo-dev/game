@@ -4,6 +4,7 @@ export const dePages: PagesCopy = {
   "nav": {
     "tutorial": "Tutorial",
     "packages": "Pakete",
+    "plugins": "Plugins",
     "examples": "Beispiele",
     "getStarted": "Loslegen",
     "search": "Suchen"
@@ -135,6 +136,27 @@ export const dePages: PagesCopy = {
     "all": "Alle",
     "guide": "Anleitung",
     "noMatch": "Keine passenden Pakete"
+  },
+  "plugins": {
+    "title": "Plugins und Pakete",
+    "lead": "Go-Plugins sowie Asset-, Plugin- und Vorlagenpakete aus der gemeinsamen Bibliothek, jeweils mit dem Befehl, der sie deinem Projekt hinzufügt.",
+    "search": "Plugins und Pakete durchsuchen",
+    "all": "Alle",
+    "kinds": {
+      "plugin": "Plugins",
+      "asset": "Assets",
+      "template": "Vorlagen"
+    },
+    "kind": {
+      "plugin": "Plugin",
+      "asset": "Asset",
+      "template": "Vorlage"
+    },
+    "authors": "Von {names}",
+    "screenshots": "Screenshots",
+    "homepage": "Website",
+    "source": "Quelltext",
+    "noMatch": "Keine passenden Plugins oder Pakete"
   },
   "examples": {
     "title": "Beispielspiele",

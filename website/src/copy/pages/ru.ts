@@ -4,6 +4,7 @@ export const ruPages: PagesCopy = {
   "nav": {
     "tutorial": "Учебник",
     "packages": "Пакеты",
+    "plugins": "Плагины",
     "examples": "Примеры",
     "getStarted": "Начать",
     "search": "Поиск"
@@ -134,6 +135,27 @@ export const ruPages: PagesCopy = {
     "search": "Поиск пакетов",
     "all": "Все",
     "guide": "Руководство",
+    "noMatch": "Ничего не найдено"
+  },
+  "plugins": {
+    "title": "Плагины и пакеты",
+    "lead": "Go-плагины и пакеты ресурсов, плагинов и шаблонов из общей библиотеки, каждый с командой, которая добавляет его в ваш проект.",
+    "search": "Искать плагины и пакеты",
+    "all": "Все",
+    "kinds": {
+      "plugin": "Плагины",
+      "asset": "Ресурсы",
+      "template": "Шаблоны"
+    },
+    "kind": {
+      "plugin": "Плагин",
+      "asset": "Ресурс",
+      "template": "Шаблон"
+    },
+    "authors": "Авторы: {names}",
+    "screenshots": "Скриншоты",
+    "homepage": "Сайт",
+    "source": "Исходный код",
     "noMatch": "Ничего не найдено"
   },
   "examples": {

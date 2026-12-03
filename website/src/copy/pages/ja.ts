@@ -4,6 +4,7 @@ export const jaPages: PagesCopy = {
   "nav": {
     "tutorial": "チュートリアル",
     "packages": "パッケージ",
+    "plugins": "プラグイン",
     "examples": "サンプル",
     "getStarted": "はじめる",
     "search": "検索"
@@ -135,6 +136,27 @@ export const jaPages: PagesCopy = {
     "all": "すべて",
     "guide": "ガイド",
     "noMatch": "一致するパッケージはありません"
+  },
+  "plugins": {
+    "title": "プラグインとパック",
+    "lead": "共有ライブラリの Go プラグインと、アセット・プラグイン・テンプレートの各パック。それぞれをプロジェクトに追加するコマンド付きです。",
+    "search": "プラグインとパックを検索",
+    "all": "すべて",
+    "kinds": {
+      "plugin": "プラグイン",
+      "asset": "アセット",
+      "template": "テンプレート"
+    },
+    "kind": {
+      "plugin": "プラグイン",
+      "asset": "アセット",
+      "template": "テンプレート"
+    },
+    "authors": "作者: {names}",
+    "screenshots": "スクリーンショット",
+    "homepage": "ホームページ",
+    "source": "ソース",
+    "noMatch": "一致するプラグインやパックはありません"
   },
   "examples": {
     "title": "サンプルゲーム",

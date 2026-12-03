@@ -27,6 +27,8 @@ A Go plugin is compiled into the binary rather than loaded at run time because G
 
 ## Finding and installing packs
 
+The site's [plugins page](https://nsgo.games/plugins/) lists the shared library's packs and plugins, with a search and the command that installs each one.
+
 ```sh
 go tool game library list
 go tool game library list tiles
