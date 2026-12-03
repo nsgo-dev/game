@@ -1711,6 +1711,28 @@ func (p *Project) screenNodeRef(f *File, n *yaml.Node, depth int) {
 		p.textKeyRef(f, field(ov, "messageKey"), FieldTextKey, fullID)
 		p.textKeyRef(f, field(ov, "label"), FieldTextKey, fullID)
 	}
+	// State values use the same per-node override shape as instanced-node
+	// overrides, nested under states.<set>.values.<value>. Walk those
+	// mappings so their sprite and localization references participate in
+	// scans and rewrites as ordinary screen references.
+	for _, setKV := range pairs(field(n, "states")) {
+		set := setKV[1]
+		for _, valueKV := range pairs(field(set, "values")) {
+			for _, targetKV := range pairs(valueKV[1]) {
+				targetID := targetKV[0].Value
+				ov := targetKV[1]
+				p.ref(f, field(ov, "sprite"), FieldScreenSprite)
+				p.ref(f, field(ov, "under"), FieldScreenSprite)
+				p.ref(f, field(ov, "progress"), FieldScreenSprite)
+				p.ref(f, field(ov, "over"), FieldScreenSprite)
+				p.textKeyRef(f, field(ov, "textKey"), FieldTextKey, targetID)
+				p.textKeyRef(f, field(ov, "placeholderKey"), FieldTextKey, targetID)
+				p.textKeyRef(f, field(ov, "titleKey"), FieldTextKey, targetID)
+				p.textKeyRef(f, field(ov, "messageKey"), FieldTextKey, targetID)
+				p.textKeyRef(f, field(ov, "label"), FieldTextKey, targetID)
+			}
+		}
+	}
 	if child := field(n, "child"); child != nil {
 		p.screenNodeRef(f, child, depth+1)
 	}
