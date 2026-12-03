@@ -192,6 +192,38 @@ func TestMouseLosesLevelOne(t *testing.T) {
 	}
 }
 
+// TestGiveUpMidCascadeStaysLost pauses while a swap that spends the last move is still animating and gives up, checking the cascade never settles into the out-of-moves offer over the lost dialog.
+func TestGiveUpMidCascadeStaysLost(t *testing.T) {
+	app, g := startGame(t)
+	openFirstLevel(t, app, g)
+	b := g.play.board
+	app.Post(func() {
+		s := b.Snapshot()
+		s.MovesLeft = 1
+		if err := b.Restore(s); err != nil {
+			t.Error(err)
+		}
+		mv, _ := b.Hint()
+		g.trySwap(mv.A, mv.B)
+	})
+	app.Advance(stepTime)
+	if g.anim == nil {
+		t.Fatal("the swap did not start an animation")
+	}
+	app.Press("pause")
+	app.Advance(stepTime)
+	app.Press("give-up")
+	app.Advance(stepTime)
+	app.Advance(2 * time.Second)
+	if g.anim != nil || g.dialog.Get() != dialogLost {
+		t.Fatalf("after giving up mid-cascade: animating %v, dialog %d, want the lost dialog", g.anim != nil, g.dialog.Get())
+	}
+	expectText(t, app, "dialog-title", "Level failed")
+	if g.player.progress.Stars(firstLevel) != 0 {
+		t.Fatal("giving up recorded a win")
+	}
+}
+
 // TestBoostersAndTheOfferSpendCoins buys the moves booster, runs out of moves and buys more, checking the coins each costs and that the offer is disabled once coins run short.
 func TestBoostersAndTheOfferSpendCoins(t *testing.T) {
 	app, g := startGame(t)

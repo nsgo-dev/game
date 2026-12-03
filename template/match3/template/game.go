@@ -602,8 +602,9 @@ func (g *gemGame) win() {
 	before := p.progress.Stars(id)
 	bestBefore, hadBest := p.progress.Best(id)
 	score := g.play.finalScore()
-	p.progress.RecordWith(g.data.Manifest, id, progression.Result{Value: progression.Metric(float64(score))})
+	// Record the stars the dialog shows, so the coins paid for new stars and the stars saved agree even when the manifest gives a level a one-star threshold.
 	stars := g.play.stars()
+	p.progress.RecordWith(g.data.Manifest, id, progression.Result{Value: progression.Metric(float64(score)), Stars: stars})
 	earned := max(stars-before, 0) * g.data.Economy.Coins.PerStar
 	p.coins += earned
 	p.lives.Add(1, g.cx.WallTime())
@@ -626,8 +627,10 @@ func (g *gemGame) buyMoves() {
 	g.syncHUD()
 }
 
-// giveUp ends the attempt as lost; its life is already spent.
+// giveUp ends the attempt as lost; its life is already spent. It stops the board's animation, so a swap still cascading when the player gave up from the pause dialog never settles into a win or the out-of-moves offer.
 func (g *gemGame) giveUp() {
+	g.tweens.Clear()
+	g.anim = nil
 	g.outcome.Set(result{Score: g.play.board.Score()})
 	g.openDialog(dialogLost)
 }
