@@ -352,6 +352,7 @@ var formatVersions = map[string]string{
 	"internal/apiref.Version":                       "internal/apiref",
 	"tooling/bench.FormatVersion":                   "tooling/bench",
 	"tooling/hotreload.MaterialVersion":             "tooling/hotreload",
+	"tooling/library.IndexMinVersion":               "tooling/library#index",
 	"tooling/library.IndexVersion":                  "tooling/library#index",
 	"tooling/library.ManifestVersion":               "tooling/library",
 	"undo.LogVersion":                               "undo",

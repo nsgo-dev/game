@@ -45,6 +45,15 @@ cc0-adventurers  asset  1.1.0    -          Two CC0 rigged low-poly glTF charact
 dungeon-tiles    asset  1.0.0    -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
 ```
 
+Without `-kind`, `list` then shows the Go plugins the index lists whose name, module, description or tags hold every word, with the version the project's `go.mod` requires of each one `game.yaml` lists under `plugins:`:
+
+```text
+PLUGIN     MODULE                 VERSION  INSTALLED  DESCRIPTION
+healthkit  example.com/healthkit  1.2.0    -          Health component, ward panel and admit tool.
+```
+
+A plugin's code stays in its Go module: `go tool game plugin add example.com/healthkit` adds it (see [Plugins](plugins.md)), and the index only helps you find it.
+
 `install` fetches each pack named, checks it against the index and installs it into the project; `-dir` puts a pack's files in another directory of the project than the one its manifest names; installing the pack again later, to update it, keeps it in that directory unless `-dir` names another. An animation graph names its model by a path from the project root, so when a pack's `*.animgraph.yaml` names one of the pack's own models and `-dir` moves the pack, the install rewrites that `model:` path to the new directory. `remove` takes an installed pack out again. The library is the shared one in this repository's [`library`](https://github.com/nsgo-dev/game/tree/main/library) directory unless `-index` names another: an https URL of an index file, an index file, or a directory holding `index.yaml`.
 
 The shared library holds two packs. `dungeon-tiles` is a 2D tile set. `cc0-adventurers` holds two CC0-1.0 rigged low-poly characters for the 3D templates, `knight.gltf` and `mage.gltf`, sharing a 12-bone humanoid skeleton (`Hips`, `Spine`, `Chest`, `Head`, `LeftUpperArm`, `LeftLowerArm`, `RightUpperArm`, `RightLowerArm`, `LeftUpperLeg`, `LeftLowerLeg`, `RightUpperLeg`, `RightLowerLeg`) and the twelve clips `Attack`, `AttackHeavy`, `Block`, `Death`, `Defeat`, `Dodge`, `Hit`, `Idle`, `Jump`, `Run`, `Victory` and `Walk`. Each model ships with a `*.gltf.import.yaml` sidecar holding its CC0-1.0 credit and per-clip import settings, and `adventurer.animgraph.yaml` wires all twelve clips into a locomotion state machine with `Spine`-masked one-shot attacks. The pack's [`README.md`](https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers/README.md) lists each model's meshes, skins, bones, triangles and clip durations; `go run ./tools/clipinventory` generates it from the models, and CI (`-check`) and the tools module's tests fail when it is stale.
@@ -88,7 +97,7 @@ Installing a pack the project already has updates it, in the directory the insta
 ## The index
 
 ```yaml
-version: 1
+version: 2
 packs:
   - name: dungeon-tiles
     kind: asset
@@ -98,19 +107,50 @@ packs:
     license: CC0-1.0
     source: packs/dungeon-tiles
     sha256: aaa9271d22c54e124f688fba0a77ca40c277f590af2d2d539ad5a58e3cca1493
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+    version: 1.2.0
+    engine: '>=0.4.0 <0.5.0'
+    description: Health component, ward panel and admit tool.
+    tags: [gameplay, editor]
+    license: MIT
+    authors: [Jane Doe]
+    homepage: https://github.com/example/healthkit
+    icon: https://example.com/healthkit/icon.png
+    screenshots:
+      - https://example.com/healthkit/ward.png
+    manifestSHA256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
+
+`version` is `1` or `2`. Version 2 adds the `plugins` list and the optional `authors`, `homepage`, `icon` and `screenshots` of a pack; a version 1 index that uses them is refused. `library.ParseIndex` reads both, and `EncodeIndex` writes an index back in the version it was read with.
+
+Each entry of `packs`:
 
 | Field | What it holds |
 | --- | --- |
-| `version` | The index schema version, `1`. |
-| `name` | The pack's name: 1 to 64 lower-case ASCII letters, digits and `-`, starting with a letter or digit; unique in the index. |
+| `name` | The pack's name: 1 to 64 lower-case ASCII letters, digits and `-`, starting with a letter or digit; unique among the packs. |
 | `kind` | `asset`, `plugin` or `template`. |
 | `packVersion` | The version of the pack the index offers: a strict semantic version (`MAJOR.MINOR.PATCH[-prerelease][+build]`) without a leading `v`, such as `1.0.0`. |
 | `description` | One line saying what the pack holds. |
 | `tags` | Lower-case words a search also matches. |
 | `license` | The license of the pack's files, as an SPDX expression such as `CC0-1.0` or `MIT OR Apache-2.0`. |
+| `authors` | Version 2, optional: the people or organizations who made it, each named once. |
+| `homepage` | Version 2, optional: an http or https URL of a page about it. |
+| `icon` | Version 2, optional: an https URL of a square image (plain http only to a loopback host). |
+| `screenshots` | Version 2, optional: https URLs of images that show it, each listed once. |
 | `source` | The pack's directory: a slash-separated path relative to the index that stays inside the library, or an https URL (plain http only to a loopback host). |
 | `sha256` | The pack's digest (below). |
+
+Each entry of `plugins` describes a Go plugin whose code stays in its author's module, so the rule that a pack carries no code is unchanged. Its `description`, `tags`, `license`, `authors`, `homepage`, `icon` and `screenshots` are as for a pack, and:
+
+| Field | What it holds |
+| --- | --- |
+| `name` | The plugin's name in its `plugin.yaml`; unique among the plugins. A pack may share it, as a plugin pack that turns the plugin on often does. |
+| `module` | The plugin's Go module path, which its `plugin.yaml` names; unique among the plugins. |
+| `version` | The latest version of the module the index offers, without the leading `v`, such as `1.2.0`. The version a project builds with stays the one its `go.mod` requires. |
+| `engine` | The constraint on `github.com/nsgo-dev/game` that the plugin's `plugin.yaml` states at `version`, such as `>=0.4.0 <0.5.0`. |
+| `manifestSHA256` | The SHA-256 of the plugin's `plugin.yaml` at `version`, in lower-case hexadecimal. |
 
 `library.ParseIndex` refuses unknown fields, other versions and duplicate names, and `EncodeIndex` writes the form `ParseIndex` reads back unchanged. A fetched pack whose manifest's name, kind or version differs from its entry, or whose digest differs from `sha256`, is refused.
 
@@ -155,4 +195,4 @@ A team can keep a library of its own anywhere it can serve files over https, or 
 
 ## In Go
 
-`library.Open(ctx, location)` reads an index and `Library.Fetch(ctx, name)` fetches and checks a pack; `Index.Search(kind, query)` finds packs. `library.Install(projectDir, pack, dir)` and `library.Remove(projectDir, name)` change a project directory. `PlanInstall` and `PlanRemove` work out the same change without writing, from an `fs.FS` and a `project.File`, and `Change.Apply` writes it.
+`library.Open(ctx, location)` reads an index and `Library.Fetch(ctx, name)` fetches and checks a pack; `Index.Search(kind, query)` finds packs and `Index.SearchPlugins(query)` plugins, and `Index.Find` and `Index.FindPlugin` look one up by name. `library.Install(projectDir, pack, dir)` and `library.Remove(projectDir, name)` change a project directory. `PlanInstall` and `PlanRemove` work out the same change without writing, from an `fs.FS` and a `project.File`, and `Change.Apply` writes it.

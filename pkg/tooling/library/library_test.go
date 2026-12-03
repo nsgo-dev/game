@@ -854,7 +854,7 @@ func TestParseIndexRefusesInvalidIndexes(t *testing.T) {
 	}
 	cases := map[string]string{
 		"empty":              "",
-		"version":            "version: 2\n",
+		"version":            "version: 3\n",
 		"unknown field":      "version: 1\nowner: me\n",
 		"unknown entry":      entry(", url: x"),
 		"trailing":           entry("") + "---\nversion: 1\n",

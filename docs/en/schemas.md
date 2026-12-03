@@ -51,6 +51,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | Skeletal rig, version 1 | `https://nsgo.games/schemas/skeletal.v1.json` | `*.skel.yaml`, read by `skeletal.Load` ([skeletal](skeletal.md)) |
 | Library pack manifest, version 1 | `https://nsgo.games/schemas/pack.v1.json` | `pack.yaml` at the root of an asset or plugin pack, read by `library.ParseManifest` ([library](library.md)) |
 | Library index, version 1 | `https://nsgo.games/schemas/library.v1.json` | `index.yaml` at the root of a pack library, read by `library.ParseIndex` ([library](library.md)) |
+| Library index, version 2 | `https://nsgo.games/schemas/library.v2.json` | `index.yaml` with a `plugins` list of Go plugins and optional authors, homepage, icon and screenshots on packs, read by `library.ParseIndex` ([library](library.md)) |
 | Stats file, version 1 | `https://nsgo.games/schemas/stats.v1.json` | a game's stats YAML with a flat `immuneTo` tag list, read by `stats.Parse` ([stats](stats.md)) |
 | Stats file, version 2 | `https://nsgo.games/schemas/stats.v2.json` | a stats YAML with gameplay effect fields such as `tags`, `require`, `ongoing` and `stacking`, read by `stats.Parse` ([stats](stats.md)) |
 | Item catalog, version 1 | `https://nsgo.games/schemas/inventory.v1.json` | an items-only catalog, read by `inventory.Parse` ([inventory](inventory.md)) |

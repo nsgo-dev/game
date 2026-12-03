@@ -1472,6 +1472,7 @@ func TestAuthoredFormatSchemasValidateFixtures(t *testing.T) {
 		{skeletal.SchemaURL, "pkg/skeletal/testdata/runner.skel.yaml"},
 		{library.SchemaURL, "pkg/tooling/library/testdata/pack.yaml"},
 		{library.IndexSchemaURL, "pkg/tooling/library/testdata/index.yaml"},
+		{library.IndexSchemaURLV2, "pkg/tooling/library/testdata/index.v2.yaml"},
 		{datatable.SchemaURL, "pkg/datatable/testdata/weapons.yaml"},
 		{stats.SchemaURLV1, "pkg/stats/testdata/hero.yaml"},
 		{stats.SchemaURLV2, "pkg/stats/testdata/effects_v2.yaml"},
@@ -1509,7 +1510,7 @@ func TestAuthoredSchemaDocsExamplesValidate(t *testing.T) {
 		"resource":              resource.SchemaURL,
 		"skeletal":              skeletal.SchemaURL,
 		"tooling/library":       library.SchemaURL,
-		"tooling/library#index": library.IndexSchemaURL,
+		"tooling/library#index": library.IndexSchemaURLV2,
 		"datatable":             datatable.SchemaURL,
 		"stats":                 stats.SchemaURLV2,
 		"inventory":             inventory.SchemaURLV2,
@@ -1576,6 +1577,13 @@ func TestVersionedSchemasRefuseOlderAndNewerSections(t *testing.T) {
 	if inventoryV1.Property("renamed") != nil || inventoryV1.Property("retired") != nil {
 		t.Fatal("inventory v1 schema has the version 2 sections")
 	}
+	libraryV1 := schemaAt(t, library.IndexSchemaURL)
+	if libraryV1.Property("plugins") != nil {
+		t.Fatal("library index v1 schema has the version 2 plugins list")
+	}
+	if err := libraryV1.ValidateYAML([]byte("version: 1\npacks:\n  - {name: a, kind: asset, packVersion: 1.0.0, description: A., license: MIT, source: a, sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08, authors: [Jane]}\n")); err == nil {
+		t.Fatal("library index v1 schema accepted a version 2 pack field")
+	}
 	for _, tc := range []struct {
 		url  string
 		text string
@@ -1583,6 +1591,8 @@ func TestVersionedSchemasRefuseOlderAndNewerSections(t *testing.T) {
 		{quest.SchemaURL, "version: 2\nquests: []\n"},
 		{inventory.SchemaURLV1, "version: 2\nitems: []\n"},
 		{inventory.SchemaURLV2, "version: 1\nitems: []\n"},
+		{library.IndexSchemaURL, "version: 2\npacks: []\n"},
+		{library.IndexSchemaURLV2, "version: 1\npacks: []\n"},
 	} {
 		if err := schemaAt(t, tc.url).ValidateYAML([]byte(tc.text)); err == nil {
 			t.Fatalf("%s accepted the other version:\n%s", tc.url, tc.text)

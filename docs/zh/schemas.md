@@ -51,6 +51,7 @@ import "github.com/nsgo-dev/game/pkg/jsonschema"
 | 骨骼绑定，版本 1 | `https://nsgo.games/schemas/skeletal.v1.json` | `*.skel.yaml`，由 `skeletal.Load` 读取（见 [skeletal](skeletal.md)） |
 | 资源包清单，版本 1 | `https://nsgo.games/schemas/pack.v1.json` | 资源包或插件包根目录的 `pack.yaml`，由 `library.ParseManifest` 读取（见 [library](library.md)） |
 | 包库索引，版本 1 | `https://nsgo.games/schemas/library.v1.json` | 包库根目录的 `index.yaml`，由 `library.ParseIndex` 读取（见 [library](library.md)） |
+| 包库索引，版本 2 | `https://nsgo.games/schemas/library.v2.json` | 带 Go 插件 `plugins` 列表、包可带作者、主页、图标和截图的 `index.yaml`，由 `library.ParseIndex` 读取（见 [library](library.md)） |
 | 属性文件，版本 1 | `https://nsgo.games/schemas/stats.v1.json` | 带扁平 `immuneTo` 标签列表的游戏属性 YAML，由 `stats.Parse` 读取（见 [stats](stats.md)） |
 | 属性文件，版本 2 | `https://nsgo.games/schemas/stats.v2.json` | 带 `tags`、`require`、`ongoing`、`stacking` 等玩法效果字段的属性 YAML，由 `stats.Parse` 读取（见 [stats](stats.md)） |
 | 物品目录，版本 1 | `https://nsgo.games/schemas/inventory.v1.json` | 仅含物品的目录，由 `inventory.Parse` 读取（见 [inventory](inventory.md)） |

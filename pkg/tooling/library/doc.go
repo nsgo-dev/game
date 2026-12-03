@@ -4,7 +4,7 @@
 //
 // # The Index
 //
-// A library is a text index anyone can add a pack to with a pull request: a versioned YAML file (index.yaml, IndexFileName) listing each pack's name, kind, version, description, tags, license, source and digest. ParseIndex refuses unknown fields, other versions, duplicate names and sources that leave the library, and EncodeIndex writes the deterministic form ParseIndex reads back unchanged. Index.Search finds packs by kind and by words in their names, descriptions and tags.
+// A library is a text index anyone can add a pack or a Go plugin to with a pull request: a versioned YAML file (index.yaml, IndexFileName) listing each pack's name, kind, version, description, tags, license, source and digest and, from version 2 on, its optional authors, homepage, icon and screenshots, and each Go plugin's name, module, latest version, engine constraint, the same metadata and the digest of its plugin.yaml. A plugin entry holds metadata only, as its code stays in its Go module. ParseIndex reads versions 1 and 2 and refuses unknown fields, fields a version 1 index cannot hold, other versions, duplicate names and sources that leave the library, and EncodeIndex writes the deterministic form ParseIndex reads back unchanged, in the index's own version. Index.Search finds packs by kind and by words in their names, descriptions and tags, and Index.SearchPlugins finds plugins by words in their names, modules, descriptions and tags.
 //
 // # Packs
 //

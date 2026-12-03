@@ -45,6 +45,15 @@ cc0-adventurers  asset  1.1.0    -          Two CC0 rigged low-poly glTF charact
 dungeon-tiles    asset  1.0.0    -          A 16x16 stone floor tile and brick wall tile with a TexturePacker atlas.
 ```
 
+不带 `-kind` 时，`list` 接着列出索引中名称、模块、描述或标签包含所有给定词的 Go 插件，并对 `game.yaml` 的 `plugins:` 中列出的插件显示项目 `go.mod` 要求的版本：
+
+```text
+PLUGIN     MODULE                 VERSION  INSTALLED  DESCRIPTION
+healthkit  example.com/healthkit  1.2.0    -          Health component, ward panel and admit tool.
+```
+
+插件的代码留在它自己的 Go 模块中：用 `go tool game plugin add example.com/healthkit` 添加（见[插件](plugins.md)），索引只负责让人找到它。
+
 `install` 获取每个指定的包，按索引校验后安装到项目中；`-dir` 把包的文件放到项目里另一个目录，而不是包清单指定的目录；之后再次安装该包以更新它时，除非 `-dir` 指定了别的目录，否则仍保留在这个目录中。动画图以项目根目录起的路径指定模型，所以当包里的 `*.animgraph.yaml` 指向包自带的模型、而 `-dir` 把包放到别处时，安装会把这个 `model:` 路径改写到新目录。`remove` 把已安装的包移除。除非 `-index` 指定了其他库，否则使用本仓库 [`library`](https://github.com/nsgo-dev/game/tree/main/library) 目录中的共享库：`-index` 可以是索引文件的 https URL、索引文件，或包含 `index.yaml` 的目录。
 
 共享库中有两个包。`dungeon-tiles` 是一套 2D 图块。`cc0-adventurers` 为 3D 模板提供两个 CC0-1.0 蒙皮低模角色 `knight.gltf` 和 `mage.gltf`，共用一副 12 块骨骼的人形骨架（`Hips`、`Spine`、`Chest`、`Head`、`LeftUpperArm`、`LeftLowerArm`、`RightUpperArm`、`RightLowerArm`、`LeftUpperLeg`、`LeftLowerLeg`、`RightUpperLeg`、`RightLowerLeg`）以及 `Attack`、`AttackHeavy`、`Block`、`Death`、`Defeat`、`Dodge`、`Hit`、`Idle`、`Jump`、`Run`、`Victory` 和 `Walk` 十二个片段。每个模型都配有 `*.gltf.import.yaml` 附属文件记录 CC0-1.0 署名和逐片段导入设置，`adventurer.animgraph.yaml` 把这十二个片段接成带 `Spine` 遮罩单次攻击层的移动状态机。包内的 [`README.md`](https://github.com/nsgo-dev/game/tree/main/library/packs/cc0-adventurers/README.md) 列出每个模型的网格、皮肤、骨骼数、三角形数和片段时长；它由 `go run ./tools/clipinventory` 从模型生成，过期时 CI（`-check`）和 tools 模块的测试会失败。
@@ -88,7 +97,7 @@ packs:
 ## 索引
 
 ```yaml
-version: 1
+version: 2
 packs:
   - name: dungeon-tiles
     kind: asset
@@ -98,19 +107,50 @@ packs:
     license: CC0-1.0
     source: packs/dungeon-tiles
     sha256: aaa9271d22c54e124f688fba0a77ca40c277f590af2d2d539ad5a58e3cca1493
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+    version: 1.2.0
+    engine: '>=0.4.0 <0.5.0'
+    description: Health component, ward panel and admit tool.
+    tags: [gameplay, editor]
+    license: MIT
+    authors: [Jane Doe]
+    homepage: https://github.com/example/healthkit
+    icon: https://example.com/healthkit/icon.png
+    screenshots:
+      - https://example.com/healthkit/ward.png
+    manifestSHA256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
+
+`version` 为 `1` 或 `2`。版本 2 增加了 `plugins` 列表，以及包可选的 `authors`、`homepage`、`icon` 和 `screenshots`；版本 1 的索引使用它们会被拒绝。`library.ParseIndex` 两个版本都能读取，`EncodeIndex` 按读入时的版本写回索引。
+
+`packs` 的每一项：
 
 | 字段 | 内容 |
 | --- | --- |
-| `version` | 索引 schema 版本，`1`。 |
-| `name` | 包名：1 到 64 个小写 ASCII 字母、数字和 `-`，以字母或数字开头；在索引中唯一。 |
+| `name` | 包名：1 到 64 个小写 ASCII 字母、数字和 `-`，以字母或数字开头；在所有包中唯一。 |
 | `kind` | `asset`、`plugin` 或 `template`。 |
 | `packVersion` | 索引提供的包版本：不带前导 `v` 的严格语义化版本（`MAJOR.MINOR.PATCH[-prerelease][+build]`），例如 `1.0.0`。 |
 | `description` | 一行文字说明包的内容。 |
 | `tags` | 搜索也会匹配的小写词。 |
 | `license` | 包中文件的许可证，以 SPDX 表达式书写，如 `CC0-1.0` 或 `MIT OR Apache-2.0`。 |
+| `authors` | 版本 2，可选：制作者（个人或组织），每个只列一次。 |
+| `homepage` | 版本 2，可选：介绍页面的 http 或 https URL。 |
+| `icon` | 版本 2，可选：方形图片的 https URL（纯 http 只接受回环地址）。 |
+| `screenshots` | 版本 2，可选：展示截图的 https URL，每个只列一次。 |
 | `source` | 包的目录：相对于索引、不离开库的斜杠分隔路径，或 https URL（纯 http 只接受回环地址）。 |
 | `sha256` | 包的摘要（见下文）。 |
+
+`plugins` 的每一项描述一个 Go 插件，其代码留在作者的模块中，因此"包不携带代码"的规则不变。其 `description`、`tags`、`license`、`authors`、`homepage`、`icon` 和 `screenshots` 与包相同，另有：
+
+| 字段 | 内容 |
+| --- | --- |
+| `name` | 插件 `plugin.yaml` 中的名称；在所有插件中唯一。包可以与它同名，启用该插件的插件包常常如此。 |
+| `module` | 插件的 Go 模块路径，即其 `plugin.yaml` 中写的模块；在所有插件中唯一。 |
+| `version` | 索引提供的模块最新版本，不带前导 `v`，例如 `1.2.0`。项目构建时使用的版本仍以其 `go.mod` 要求的为准。 |
+| `engine` | 插件在 `version` 版本的 `plugin.yaml` 中对 `github.com/nsgo-dev/game` 的版本约束，例如 `>=0.4.0 <0.5.0`。 |
+| `manifestSHA256` | 插件在 `version` 版本的 `plugin.yaml` 的 SHA-256，小写十六进制。 |
 
 `library.ParseIndex` 拒绝未知字段、其他版本和重复名称，`EncodeIndex` 写出 `ParseIndex` 读回后不变的格式。获取到的包如果清单中的名称、类型或版本与索引条目不同，或摘要与 `sha256` 不同，会被拒绝。
 
@@ -155,4 +195,4 @@ autoload:
 
 ## 在 Go 中使用
 
-`library.Open(ctx, location)` 读取索引，`Library.Fetch(ctx, name)` 获取并校验包；`Index.Search(kind, query)` 查找包。`library.Install(projectDir, pack, dir)` 和 `library.Remove(projectDir, name)` 修改项目目录。`PlanInstall` 和 `PlanRemove` 根据 `fs.FS` 和 `project.File` 计算同样的改动而不写入，`Change.Apply` 负责写入。
+`library.Open(ctx, location)` 读取索引，`Library.Fetch(ctx, name)` 获取并校验包；`Index.Search(kind, query)` 查找包，`Index.SearchPlugins(query)` 查找插件，`Index.Find` 和 `Index.FindPlugin` 按名称查找一项。`library.Install(projectDir, pack, dir)` 和 `library.Remove(projectDir, name)` 修改项目目录。`PlanInstall` 和 `PlanRemove` 根据 `fs.FS` 和 `project.File` 计算同样的改动而不写入，`Change.Apply` 负责写入。

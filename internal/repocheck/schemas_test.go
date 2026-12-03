@@ -73,7 +73,7 @@ var schemaDocs = map[string][]string{
 	"gametime#schedules":          {"https://nsgo.games/schemas/schedules.v1.json"},
 	"gametime#daynight":           {"https://nsgo.games/schemas/daynight.v1.json"},
 	"tooling/library":             {"https://nsgo.games/schemas/pack.v1.json"},
-	"tooling/library#index":       {"https://nsgo.games/schemas/library.v1.json"},
+	"tooling/library#index":       {"https://nsgo.games/schemas/library.v1.json", "https://nsgo.games/schemas/library.v2.json"},
 	"ai#bt":                       {"https://nsgo.games/schemas/bt.v1.json"},
 	"ai#statetree":                {"https://nsgo.games/schemas/statetree.v1.json"},
 }

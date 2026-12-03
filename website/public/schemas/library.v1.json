@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "version": {
-      "description": "Version is the schema version; it must equal IndexVersion (1).",
+      "description": "Version is the schema version: IndexMinVersion (1) or IndexVersion (2).",
       "type": "integer",
       "const": 1
     },

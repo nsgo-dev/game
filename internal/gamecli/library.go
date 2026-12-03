@@ -14,6 +14,7 @@ import (
 
 	"github.com/nsgo-dev/game/pkg/project"
 	"github.com/nsgo-dev/game/pkg/tooling/library"
+	"golang.org/x/mod/modfile"
 )
 
 // libraryVerbs are what follows game library's flags.
@@ -23,7 +24,7 @@ var libraryVerbs = []string{"list", "install", "remove", "digest"}
 var libraryCommand = &command{
 	name:    "library",
 	args:    "list [words] | install <pack>... | remove <pack>... | digest <pack-dir>",
-	summary: "Find asset, editor plugin and template packs in a library and install them into a project, remove them, or print a pack's digest for the library's index",
+	summary: "Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, or print a pack's digest for the library's index",
 	define:  defineLibrary,
 	complete: map[string]completion{
 		"index":   filePaths,
@@ -37,7 +38,7 @@ var libraryCommand = &command{
 func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 	index := fs.String("index", library.DefaultIndex, "the library's index: an https URL, an index file, or a directory holding index.yaml")
 	dir := fs.String("project", ".", "the project directory holding game.yaml, which install and remove change and list marks installed packs from")
-	kind := fs.String("kind", "", "list only packs of this kind: "+strings.Join(project.PackKinds, ", "))
+	kind := fs.String("kind", "", "list only packs of this kind, without Go plugins: "+strings.Join(project.PackKinds, ", "))
 	into := fs.String("dir", "", "install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time)")
 
 	return func() error {
@@ -94,7 +95,7 @@ func defineLibrary(a *app, fs *flag.FlagSet) func() error {
 	}
 }
 
-// libraryList prints the packs of the library at index that are of kind and match query, one per line, with the version installed in the project in dir, or - when it has none installed or there is no project there.
+// libraryList prints the packs of the library at index that are of kind and match query, one per line, with the version installed in the project in dir, or - when it has none installed or there is no project there; then, when kind is empty, the Go plugins that match, with the version the project's go.mod requires of those game.yaml lists.
 func libraryList(ctx context.Context, a *app, index, dir, kind, query string) error {
 	lib, err := library.Open(ctx, index)
 	if err != nil {
@@ -105,22 +106,74 @@ func libraryList(ctx context.Context, a *app, index, dir, kind, query string) er
 		return err
 	}
 	entries := lib.Index.Search(kind, query)
-	if len(entries) == 0 {
-		fmt.Fprintln(a.stderr, "no packs match")
+	var plugins []library.PluginEntry
+	if kind == "" {
+		plugins = lib.Index.SearchPlugins(query)
+	}
+	if len(entries) == 0 && len(plugins) == 0 {
+		fmt.Fprintln(a.stderr, "no packs or plugins match")
 		return nil
 	}
 	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PACK\tKIND\tVERSION\tINSTALLED\tDESCRIPTION")
-	for _, e := range entries {
+	if len(entries) > 0 {
+		fmt.Fprintln(tw, "PACK\tKIND\tVERSION\tINSTALLED\tDESCRIPTION")
+		for _, e := range entries {
+			installed := "-"
+			if proj != nil {
+				if p := proj.FindPack(e.Name); p != nil {
+					installed = p.PackVersion
+				}
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.PackVersion, installed, e.Description)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(plugins) == 0 {
+		return nil
+	}
+	if len(entries) > 0 {
+		fmt.Fprintln(a.stdout)
+	}
+	required, err := goModRequires(dir)
+	if err != nil {
+		return err
+	}
+	tw = tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "PLUGIN\tMODULE\tVERSION\tINSTALLED\tDESCRIPTION")
+	for _, e := range plugins {
 		installed := "-"
-		if proj != nil {
-			if p := proj.FindPack(e.Name); p != nil {
-				installed = p.PackVersion
+		if proj != nil && slices.ContainsFunc(proj.Plugins, func(p project.Plugin) bool { return p.Module == e.Module }) {
+			installed = "yes"
+			if v, ok := required[e.Module]; ok {
+				installed = strings.TrimPrefix(v, "v")
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Kind, e.PackVersion, installed, e.Description)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", e.Name, e.Module, e.Version, installed, e.Description)
 	}
 	return tw.Flush()
+}
+
+// goModRequires maps each module the go.mod in dir requires to its version, and returns an empty map when dir has no go.mod.
+func goModRequires(dir string) (map[string]string, error) {
+	file := filepath.Join(dir, "go.mod")
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	mod, err := modfile.ParseLax(file, data, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(mod.Require))
+	for _, r := range mod.Require {
+		out[r.Mod.Path] = r.Mod.Version
+	}
+	return out, nil
 }
 
 // libraryInstall fetches each named pack from the library at index and installs it into the project in dir, under into when it is set.

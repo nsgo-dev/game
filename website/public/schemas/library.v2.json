@@ -1,0 +1,180 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/library.v2.json",
+  "title": "NSGo game library index (version 2)",
+  "description": "Index is a library's versioned index file.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema version: IndexMinVersion (1) or IndexVersion (2).",
+      "type": "integer",
+      "const": 2
+    },
+    "packs": {
+      "description": "Packs are the library's packs, in the order the index lists them.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Entry"
+      }
+    },
+    "plugins": {
+      "description": "Plugins are the Go plugins the library lists, in the order the index lists them (version 2). An entry holds a plugin's metadata only: its code stays in the author's Go module, which game plugin add fetches.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PluginEntry"
+      }
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "Entry": {
+      "description": "Entry is one pack of a library.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name identifies the pack, as project.ValidatePackName accepts it; it is unique in the index and equals the name in the pack's manifest.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Kind is one of project.PackKinds and equals the manifest's.",
+          "type": "string"
+        },
+        "packVersion": {
+          "description": "PackVersion is the version the index offers, which equals the manifest's.",
+          "type": "string"
+        },
+        "description": {
+          "description": "Description says in one line what the pack holds.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Tags are lower-case words a search also matches, such as 2d or tiles.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "description": "License is the license of the pack's files, as an SPDX identifier such as CC0-1.0 or MIT.",
+          "type": "string"
+        },
+        "authors": {
+          "description": "Authors name the people or organizations who made the pack (version 2).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "homepage": {
+          "description": "Homepage is an http or https URL of a page about the pack (version 2).",
+          "type": "string"
+        },
+        "icon": {
+          "description": "Icon is an https URL of a square image that represents the pack (version 2).",
+          "type": "string"
+        },
+        "screenshots": {
+          "description": "Screenshots are https URLs of images that show the pack (version 2).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "description": "Source is the directory holding the pack's pack.yaml: a slash-separated path relative to the index's directory that stays inside it, or an absolute https URL.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA256 is the pack's digest (Digest), 64 lower-case hexadecimal digits; a fetched pack whose digest differs is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "packVersion",
+        "description",
+        "license",
+        "source",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "PluginEntry": {
+      "description": "PluginEntry is one Go plugin of a library (version 2): what a search shows of it, the module to fetch it from and the digest of the plugin.yaml that module must hold.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the plugin's name, as manifest.ValidateName accepts it; it is unique among the index's plugins and equals the name in the plugin's plugin.yaml.",
+          "type": "string"
+        },
+        "module": {
+          "description": "Module is the plugin's Go module path, which equals the module in its plugin.yaml; it is unique among the index's plugins.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Version is the latest version of the module the index offers, a semantic version without a leading v, such as 1.2.0; the version a project builds with stays the one its go.mod requires.",
+          "type": "string"
+        },
+        "engine": {
+          "description": "Engine is the semantic version constraint on github.com/nsgo-dev/game that the plugin's plugin.yaml states at Version, such as \">=0.4.0 <0.5.0\".",
+          "type": "string"
+        },
+        "description": {
+          "description": "Description says in one line what the plugin does.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "Tags are lower-case words a search also matches, such as gameplay or editor.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "description": "License is the plugin's license, as an SPDX expression such as MIT.",
+          "type": "string"
+        },
+        "authors": {
+          "description": "Authors name the people or organizations who maintain the plugin.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "homepage": {
+          "description": "Homepage is an http or https URL of a page about the plugin.",
+          "type": "string"
+        },
+        "icon": {
+          "description": "Icon is an https URL of a square image that represents the plugin.",
+          "type": "string"
+        },
+        "screenshots": {
+          "description": "Screenshots are https URLs of images that show the plugin.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "manifestSHA256": {
+          "description": "ManifestSHA256 is the SHA-256 of the plugin's plugin.yaml at Version, 64 lower-case hexadecimal digits, so a fetched module whose manifest differs is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "module",
+        "version",
+        "engine",
+        "description",
+        "license",
+        "manifestSHA256"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

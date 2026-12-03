@@ -538,11 +538,11 @@ autoload:
 
 | Files | Version | Read and written by | Fields |
 | --- | --- | --- | --- |
-| `index.yaml` at the root of a pack library | `version: 1` | `library.ParseIndex`, `library.EncodeIndex` | [Asset and Plugin Library](library.md); schema `https://nsgo.games/schemas/library.v1.json` |
+| `index.yaml` at the root of a pack library | `version: 1` or `2` | `library.ParseIndex`, `library.EncodeIndex` | [Asset and Plugin Library](library.md); schemas `https://nsgo.games/schemas/library.v1.json` and `https://nsgo.games/schemas/library.v2.json` |
 
 ```yaml
-# yaml-language-server: $schema=https://nsgo.games/schemas/library.v1.json
-version: 1
+# yaml-language-server: $schema=https://nsgo.games/schemas/library.v2.json
+version: 2
 packs:
   - name: dungeon-tiles
     kind: asset
@@ -550,8 +550,19 @@ packs:
     description: Stone tiles.
     tags: [2d, tiles]
     license: CC0-1.0
+    authors: [Jane Doe]
     source: b
     sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+plugins:
+  - name: healthkit
+    module: example.com/healthkit
+    version: 1.2.0
+    engine: '>=0.4.0 <0.5.0'
+    description: Health component, ward panel and admit tool.
+    tags: [gameplay, editor]
+    license: MIT
+    homepage: https://github.com/example/healthkit
+    manifestSHA256: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
 ```
 
 <!-- format: l10n -->

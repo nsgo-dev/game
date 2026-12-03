@@ -116,7 +116,7 @@ func TestLibraryRefusesWrongCalls(t *testing.T) {
 		{[]string{"library", "-dir", "x", "list"}, 2, "-dir is for install"},
 		{[]string{"library", "-dir", "x", "install", "a", "b"}, 2, "one pack, not 2"},
 		{[]string{"library", "-index", repoLibrary, "-project", dir, "install", "dungeon-tiles"}, 1, "no game.yaml"},
-		{[]string{"library", "-index", repoLibrary, "-project", dir, "list", "nothing-like-this"}, 0, "no packs match"},
+		{[]string{"library", "-index", repoLibrary, "-project", dir, "list", "nothing-like-this"}, 0, "no packs or plugins match"},
 		{[]string{"library", "-project", dir, "remove", "dungeon-tiles"}, 1, "game.yaml"},
 	} {
 		a, _, stderr := newTestApp(t)
@@ -195,5 +195,46 @@ func TestLibraryInstallCharacterPackIntoAction3D(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("game credits output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestLibraryListsGoPlugins(t *testing.T) {
+	const sum = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	libDir, dir := t.TempDir(), t.TempDir()
+	writeFiles(t, libDir, map[string]string{library.IndexFileName: `version: 2
+packs:
+  - {name: ward-art, kind: asset, packVersion: 1.0.0, description: Ward sprites., license: CC0-1.0, source: a, sha256: ` + sum + `}
+plugins:
+  - {name: healthkit, module: example.com/healthkit, version: 1.3.0, engine: '^0.4', description: Health component and ward panel., license: MIT, manifestSHA256: ` + sum + `}
+  - {name: navkit, module: example.com/navkit, version: 0.2.0, engine: '^0.4', description: Crowd pathfinding., license: MIT, manifestSHA256: ` + sum + `}
+`})
+	writeFiles(t, dir, map[string]string{
+		project.FileName: libraryProject + "plugins:\n  - name: healthkit\n    module: example.com/healthkit\n",
+		"go.mod":         "module example.com/caverun\n\ngo 1.27\n\nrequire example.com/healthkit v1.2.0\n",
+	})
+	list := func(args ...string) string {
+		t.Helper()
+		a, stdout, stderr := newTestApp(t)
+		args = append([]string{"library", "-index", libDir, "-project", dir}, args...)
+		if code := run(args, a); code != 0 {
+			t.Fatalf("%q exit %d (stderr: %s)", args, code, stderr)
+		}
+		return stdout.String()
+	}
+	want := "PACK      KIND   VERSION  INSTALLED  DESCRIPTION\n" +
+		"ward-art  asset  1.0.0    -          Ward sprites.\n" +
+		"\n" +
+		"PLUGIN     MODULE                 VERSION  INSTALLED  DESCRIPTION\n" +
+		"healthkit  example.com/healthkit  1.3.0    1.2.0      Health component and ward panel.\n"
+	if got := list("list", "ward"); got != want {
+		t.Fatalf("list ward =\n%s\nwant\n%s", got, want)
+	}
+	want = "PLUGIN  MODULE              VERSION  INSTALLED  DESCRIPTION\n" +
+		"navkit  example.com/navkit  0.2.0    -          Crowd pathfinding.\n"
+	if got := list("list", "crowd"); got != want {
+		t.Fatalf("list crowd =\n%s\nwant\n%s", got, want)
+	}
+	if got := list("-kind", "asset", "list", "ward"); strings.Contains(got, "PLUGIN") {
+		t.Fatalf("-kind listed plugins:\n%s", got)
 	}
 }

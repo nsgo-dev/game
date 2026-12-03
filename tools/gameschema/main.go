@@ -170,6 +170,17 @@ func cutsceneV1Field(f reflect.StructField) jsonschema.Field {
 	return jsonschema.YAMLField(f)
 }
 
+// libraryIndexV2Fields names the Go fields of library.Index and library.Entry that index version 2 added; the version 1 schema leaves them out, since ValidateIndex refuses them in a version 1 index.
+var libraryIndexV2Fields = map[string]bool{"Plugins": true, "Authors": true, "Homepage": true, "Icon": true, "Screenshots": true}
+
+// libraryIndexV1Field maps a library index field as jsonschema.YAMLField does, skipping the fields version 2 added.
+func libraryIndexV1Field(f reflect.StructField) jsonschema.Field {
+	if libraryIndexV2Fields[f.Name] {
+		return jsonschema.Field{Skip: true}
+	}
+	return jsonschema.YAMLField(f)
+}
+
 // tilesetV2Fields names the Go fields of TilesetDoc and TileDoc that tileset format version 2 added; the version 1 schema leaves them out, since ValidateTileset refuses them in a version 1 document.
 var tilesetV2Fields = map[string]bool{
 	"PhysicsLayers":    true,
@@ -543,8 +554,16 @@ var formats = []format{
 		version: library.ManifestVersion,
 	},
 	{
-		url:     library.IndexSchemaURL,
-		title:   "NSGo game library index (version 1)",
+		url:       library.IndexSchemaURL,
+		title:     "NSGo game library index (version 1)",
+		typ:       reflect.TypeFor[library.Index](),
+		pkg:       "tooling/library",
+		version:   library.IndexMinVersion,
+		fieldName: libraryIndexV1Field,
+	},
+	{
+		url:     library.IndexSchemaURLV2,
+		title:   "NSGo game library index (version 2)",
 		typ:     reflect.TypeFor[library.Index](),
 		pkg:     "tooling/library",
 		version: library.IndexVersion,

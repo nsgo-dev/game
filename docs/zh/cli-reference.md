@@ -496,7 +496,7 @@ go tool game index [flags] [dir]
 
 ## game library
 
-Find asset, editor plugin and template packs in a library and install them into a project, remove them, or print a pack's digest for the library's index.
+Find asset, editor plugin and template packs and Go plugins in a library, install packs into a project, remove them, or print a pack's digest for the library's index.
 
 ```sh
 go tool game library [flags] list [words] | install <pack>... | remove <pack>... | digest <pack-dir>
@@ -506,7 +506,7 @@ go tool game library [flags] list [words] | install <pack>... | remove <pack>...
 | --- | --- | --- |
 | `-dir string` |  | install the pack into this directory of the project instead of the one it is installed in or its manifest names (one pack at a time) |
 | `-index string` | `https://raw.githubusercontent.com/nsgo-dev/game/main/library/index.yaml` | the library's index: an https URL, an index file, or a directory holding index.yaml |
-| `-kind string` |  | list only packs of this kind: asset, plugin, template |
+| `-kind string` |  | list only packs of this kind, without Go plugins: asset, plugin, template |
 | `-project string` | `.` | the project directory holding game.yaml, which install and remove change and list marks installed packs from |
 
 ## game credits

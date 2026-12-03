@@ -18,10 +18,11 @@ func TestFormatConformance(t *testing.T) {
 	})
 	t.Run("index", func(t *testing.T) {
 		formattest.Run(t, formattest.Format[*library.Index]{
-			Decode: library.ParseIndex,
-			Encode: library.EncodeIndex,
-			Files:  []string{"testdata/index.yaml"},
-			Doc:    "tooling/library#index",
+			Decode:     library.ParseIndex,
+			Encode:     library.EncodeIndex,
+			Files:      []string{"testdata/index.yaml", "testdata/index.v2.yaml"},
+			MaxVersion: library.IndexVersion,
+			Doc:        "tooling/library#index",
 		})
 	})
 }

@@ -15,7 +15,7 @@ func TestParseLoadErrors(t *testing.T) {
 	})
 
 	t.Run("index unsupported version", func(t *testing.T) {
-		data := []byte("version: 2\npacks: []\n")
+		data := []byte("version: 3\npacks: []\n")
 		_, err := library.ParseIndex(data)
 		loaderrtest.ExpectField(t, err, "", data, "version")
 	})
