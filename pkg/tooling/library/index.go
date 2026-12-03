@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/loaderr"
 	"github.com/nsgo-dev/game/pkg/project"
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/mod/module"
 )
 
 // IndexFileName is the index's file name, which Open reads from a directory.
@@ -231,6 +232,12 @@ func validatePluginEntry(pPath string, idx int, e *PluginEntry) error {
 	}
 	if _, err := semver.Parse(e.Version); err != nil || strings.HasPrefix(e.Version, "v") {
 		return loaderr.Errorf(pPath+".version", "set version to the module version without its leading v, such as 1.2.0", "library: index: plugin %d: %s: version %q must be a semantic version without a leading \"v\", such as 1.2.0", idx, e.Name, e.Version)
+	}
+	// Go ties a module's major version to its path: v0 and v1 for a path without a /vN suffix, N for a path ending in /vN, so an entry whose version its module cannot have is refused before go get fails on it.
+	if _, pathMajor, ok := module.SplitPathVersion(e.Module); ok {
+		if err := module.CheckPathMajor("v"+e.Version, pathMajor); err != nil {
+			return loaderr.Errorf(pPath+".version", "set version to a version of the module's major version, or module to the path of that major version (such as example.com/healthkit/v2 for 2.x)", "library: index: plugin %d: %s: version %s does not belong to module %s: %w", idx, e.Name, e.Version, e.Module, err)
+		}
 	}
 	if err := validateLine("engine", e.Engine, true); err != nil {
 		return loaderr.Errorf(pPath+".engine", "set engine to the constraint in the plugin's plugin.yaml, such as \">=0.4.0 <0.5.0\"", "library: index: plugin %d: %s: %w", idx, e.Name, err)

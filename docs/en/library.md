@@ -148,7 +148,7 @@ Each entry of `plugins` describes a Go plugin whose code stays in its author's m
 | --- | --- |
 | `name` | The plugin's name in its `plugin.yaml`; unique among the plugins. A pack may share it, as a plugin pack that turns the plugin on often does. |
 | `module` | The plugin's Go module path, which its `plugin.yaml` names; unique among the plugins. |
-| `version` | The latest version of the module the index offers, without the leading `v`, such as `1.2.0`. The version a project builds with stays the one its `go.mod` requires. |
+| `version` | The latest version of the module the index offers, without the leading `v`, such as `1.2.0`, of the major version its path names (`0.x` or `1.x` without a `/vN` suffix, `2.x` for `/v2`). The version a project builds with stays the one its `go.mod` requires. |
 | `engine` | The constraint on `github.com/nsgo-dev/game` that the plugin's `plugin.yaml` states at `version`, such as `>=0.4.0 <0.5.0`. |
 | `manifestSHA256` | The SHA-256 of the plugin's `plugin.yaml` at `version`, in lower-case hexadecimal. |
 

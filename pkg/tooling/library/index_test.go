@@ -117,6 +117,8 @@ func TestParseIndexRefusesInvalidPlugins(t *testing.T) {
 		"version leading v":   {replace("version: 1.2.0", "version: v1.2.0"), "plugins[0].version"},
 		"version partial":     {replace("version: 1.2.0", "version: '1.2'"), "plugins[0].version"},
 		"version latest":      {replace("version: 1.2.0", "version: latest"), "plugins[0].version"},
+		"version major 2":     {replace("version: 1.2.0", "version: 2.0.0"), "plugins[0].version"},
+		"version under /v2":   {replace("module: example.com/healthkit", "module: example.com/healthkit/v2"), "plugins[0].version"},
 		"engine":              {replace("engine: '>=0.4.0 <0.5.0'", "engine: '>=banana'"), "plugins[0].engine"},
 		"engine empty":        {replace("engine: '>=0.4.0 <0.5.0'", "engine: ''"), "plugins[0].engine"},
 		"description":         {replace("description: Health component.", "description: ''"), "plugins[0].description"},
@@ -146,6 +148,9 @@ func TestParseIndexRefusesInvalidPlugins(t *testing.T) {
 				t.Fatalf("ParseIndex = %+v, %v; want a load error at %s", idx, err, c.field)
 			}
 		})
+	}
+	if _, err := library.ParseIndex([]byte(strings.Replace(replace("module: example.com/healthkit", "module: example.com/healthkit/v2"), "version: 1.2.0", "version: 2.0.0", 1) + "  - {name: tools, module: example.com/tools, version: 2.1.0+incompatible, engine: '*', description: D., license: MIT, manifestSHA256: " + testSum + "}\n")); err != nil {
+		t.Fatalf("ParseIndex refused a module version matching its path: %v", err)
 	}
 	if _, err := library.ParseIndex([]byte(v2Index("    source: x\n"))); err == nil {
 		t.Fatal("ParseIndex accepted an unknown plugin field")

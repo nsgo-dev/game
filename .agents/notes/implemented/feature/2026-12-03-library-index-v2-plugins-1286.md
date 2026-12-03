@@ -15,7 +15,7 @@ The library index (`pkg/tooling/library/index.go`) was `{version: 1, packs}`. On
 A `library.PluginEntry` holds metadata only; the plugin's code stays in its author's Go module, and the rule that a pack carries no code is unchanged.
 
 - `name` follows `manifest.ValidateName` and `module` follows `manifest.ValidateModulePath`, the same rules `plugin.yaml` uses, so an entry can be compared with the manifest it points at.
-- `version` is the latest module version the index offers, written without the leading `v`, like `packVersion`; a tool that runs `go get` adds the `v`. The version a project builds with stays the one its `go.mod` requires; the index never pins it.
+- `version` is the latest module version the index offers, written without the leading `v`, like `packVersion`, and of the major version the module path names (`module.CheckPathMajor`), as `go get` would refuse any other; a tool that runs `go get` adds the `v`. The version a project builds with stays the one its `go.mod` requires; the index never pins it.
 - `engine` is required and must parse with `semver.ParseConstraint`: it repeats the manifest's constraint at `version`, so a search can show compatibility without fetching the module.
 - `manifestSHA256` is the SHA-256 of `plugin.yaml` at `version`, the pin a later `game plugin add <name>` checks the fetched manifest against.
 - Names and modules are each unique among plugins. A plugin and a pack may share a name, because a plugin pack is often named after the plugin it turns on; packs and plugins are separate namespaces, looked up with `Index.Find` and `Index.FindPlugin`.
