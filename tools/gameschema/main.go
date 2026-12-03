@@ -42,6 +42,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/liveops/inbox"
 	"github.com/nsgo-dev/game/pkg/online/liveops/remoteconfig"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/online/netplay/roomstate"
 	"github.com/nsgo-dev/game/pkg/online/netplay/wire"
 	"github.com/nsgo-dev/game/pkg/online/social"
 	"github.com/nsgo-dev/game/pkg/particles"
@@ -685,6 +686,13 @@ var formats = []format{
 		typ:     reflect.TypeFor[wire.Schema](),
 		pkg:     "online/netplay/wire",
 		version: wire.CurrentVersion,
+	},
+	{
+		url:     roomstate.SchemaURL,
+		title:   "NSGo game netplay room state schema (version 1)",
+		typ:     reflect.TypeFor[roomstate.Schema](),
+		pkg:     "online/netplay/roomstate",
+		version: roomstate.CurrentVersion,
 	},
 	{
 		url:     netplay.ReplicationSchemaURL,

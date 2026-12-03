@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/roomstate.v1.json
+version: 1
+package: main
+root: CardTable
+order: le
+enums:
+  - name: TablePhase
+    doc: TablePhase tracks the lifecycle of a card round.
+    type: u8
+    values:
+      - name: dealing
+        value: 0
+      - name: playing
+        value: 1
+      - name: showdown
+        value: 2
+structs:
+  - name: Seat
+    doc: Seat stores one seated player's public info, private hand, and team signal.
+    teamField: team
+    fields:
+      - name: name
+        type: string
+        view: all
+      - name: team
+        type: string
+        view: all
+      - name: score
+        type: i32
+        view: all
+      - name: hand
+        doc: Cards held by this player; visible only to the seat's owner.
+        type: list
+        of: string
+        view: owner
+      - name: signal
+        doc: Secret team signal visible only to teammates.
+        type: string
+        view: team
+  - name: CardTable
+    doc: CardTable is the replicated room state for a card-game table.
+    fields:
+      - name: phase
+        type: TablePhase
+        view: all
+      - name: round
+        type: u32
+        view: all
+      - name: active_seat
+        type: string
+        view: all
+      - name: table_cards
+        doc: Face-up cards on the shared table, visible to everyone.
+        type: list
+        of: string
+        view: all
+      - name: seats
+        doc: Players keyed by owner ID so each player sees only their own hand.
+        type: map
+        of: Seat
+        view: all
+        ownerFromKey: true
+      - name: draw_pile
+        doc: Remaining undealt deck; kept on the server and never sent to any client.
+        type: list
+        of: string
+        view: server

@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/roomstate.v1.json
+version: 1
+package: roomstate_test
+root: TableState
+order: le
+enums:
+  - name: MatchPhase
+    type: u8
+    values:
+      - name: waiting
+        value: 0
+      - name: playing
+        value: 1
+      - name: finished
+        value: 2
+structs:
+  - name: DealerInfo
+    ownerField: owner_id
+    fields:
+      - name: owner_id
+        type: string
+        view: all
+      - name: label
+        type: string
+        view: all
+      - name: secret_token
+        type: string
+        view: owner
+  - name: Player
+    teamField: team
+    fields:
+      - name: name
+        type: string
+        view: all
+      - name: team
+        type: string
+        view: all
+      - name: ready
+        type: bool
+        view: all
+      - name: score
+        type: i32
+        view: all
+      - name: hand
+        type: list
+        of: string
+        view: owner
+      - name: team_hint
+        type: string
+        view: team
+      - name: secret_seed
+        type: u64
+        view: server
+  - name: TableState
+    fields:
+      - name: phase
+        type: MatchPhase
+        view: all
+      - name: round
+        type: u32
+        view: all
+      - name: timer
+        type: f32
+        view: all
+      - name: turn_owner
+        type: string
+        view: all
+      - name: table_cards
+        type: list
+        of: string
+        view: all
+      - name: players
+        type: map
+        of: Player
+        view: all
+        ownerFromKey: true
+      - name: team_plans
+        type: map
+        of: string
+        view: team
+        teamFromKey: true
+      - name: dealer
+        type: DealerInfo
+        view: all
+      - name: deck
+        type: list
+        of: string
+        view: server
+      - name: meta
+        type: bytes
+        view: all
+        maxLength: 256

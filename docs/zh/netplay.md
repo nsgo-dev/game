@@ -688,7 +688,70 @@ leaveTick, err := session.RemovePeer(oldPeer)
 
 ## 房间状态（`roomstate`）
 
-实体复制负责空间实体，加入状态传输则把完整模拟交给迟到的对等端。计分板、回合计时、每个玩家的名字、准备状态和手牌这类不是移动实体的状态，放在 `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`：一组具名字段，每个字段带一个可见范围，并按某个版本之后变化的字段生成 JSON 增量，在编码时按观察者过滤。
+实体复制负责空间实体，加入状态传输则把完整模拟交给迟到的对等端。计分板、回合计时、玩家姓名、分队、准备状态、手牌、行动顺序或商店库存这类非移动实体状态，放在 `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`。
+
+### 基于 Schema 的房间状态与自动二进制增量
+
+在带版本的 `*.roomstate.yaml` 文件中声明房间状态树（`version: 1`，JSON Schema 为 `https://nsgo.games/schemas/roomstate.v1.json`，拒绝未知字段），支持枚举、嵌套结构体、有序 `list`、字符串键 `map` 以及按字段配置的 `view`（`all`、`owner`、`team` 或 `server`）：
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/roomstate.v1.json
+version: 1
+package: cardtable
+root: CardTable
+order: le
+structs:
+  - name: Seat
+    teamField: team
+    fields:
+      - name: name
+        type: string
+        view: all
+      - name: team
+        type: string
+        view: all
+      - name: hand
+        type: list
+        of: string
+        view: owner
+      - name: signal
+        type: string
+        view: team
+  - name: CardTable
+    fields:
+      - name: round
+        type: u32
+        view: all
+      - name: table_cards
+        type: list
+        of: string
+        view: all
+      - name: seats
+        type: map
+        of: Seat
+        view: all
+        ownerFromKey: true
+      - name: draw_pile
+        type: list
+        of: string
+        view: server
+```
+
+使用 `go tool game roomstate`（或 `roomstate.GenerateGo`）生成 Go 类型：
+
+```sh
+go tool game roomstate -in table.roomstate.yaml -out table_roomstate.go
+go tool game roomstate -in . -out . -check
+```
+
+- **服务端同步（`roomstate.Server`）**：`NewServer(transport, state)` 包装生成的根状态（共享连接时可通过 `router.Sub(netplay.KindRoomState)` 在 `netplay.Router` 上复用）。通过生成的 setter 和集合方法（`SetRound`、`TableCards().Append`、`Seats().Ensure`）修改状态，用 `SetViewer(peer, roomstate.Viewer{Owner: id, Team: team})` 为每个对等端设置观察者身份，并按 tick 调用 `Sync(tick)`。`Sync` 沿用 `ServerWorld` 的 epoch、确认与重同步机制，只向已确认的对等端发送其可见脏字段的二进制增量（无可见变化时不发包），向新加入或需要重同步的对等端发送完整快照（超过 `DefaultMaxSnapshotSize` 时自动分片传输）。
+- **按玩家视图过滤与撤回**：视图过滤发生在编码阶段，因此 `view: server` 字段以及其他玩家的 `view: owner`/`view: team` 字段绝不会出现在网络字节中。当某个字段因归属、分队或 `SetViewer` 变更而移出观察者视图时，下一次增量会向该观察者显式发送撤回/移除标记，而从未见过该字段的观察者不会收到任何信息。
+- **客户端回调（`roomstate.Client`）**：`NewClient(transport, serverID, state)` 在游戏主循环调用 `Poll` 接收快照与增量，修改状态前先完成原子校验（截断、超长、Schema 哈希不匹配或伪造数据包均会被拒绝，不会留下半破坏状态），并在确认延迟时基于本地历史自动变基，按确定顺序（先 Schema 声明顺序，再按字典序键名或递增下标）触发 `OnChange(field)`、带类型的 `On<Field>Change`、集合的 `OnAdd`/`OnRemove`/`OnChange` 以及 `OnAnyChange`。
+- **迟到加入（`gameserver.Rooms.Snapshot`）**：将 `rooms.Snapshot = func(r *gameserver.Room) []byte { return srv.Snapshot(uint32(r.Tick()), roomstate.Viewer{}) }` 接入房间管理器，即可在首次 `Sync` 前把公开状态交给迟到加入者；客户端通过 `Client.ApplySnapshot(join.Snapshot)` 立即应用，再配合 `Server.RecordSnapshot(peer, tick, viewer)` 直接平滑过渡到个性化增量，不会为未变化的公开字段重复触发回调。某个 tick 的状态在 `Snapshot` 或 `Sync` 第一次记录它时就固定下来：对 `Sync` 已经发送过的 tick 取快照，得到的是当时发送的状态，之后的修改随下一个 tick 发出。完整暗牌桌示例见 `examples/cardtable`。
+
+### 传输无关的 JSON 增量（`roomstate.State`）
+
+对于自行管理传输与解码、无需 YAML Schema 的轻量房间，`roomstate.New()` 保留了扁平键值增量核心：
 
 ```go
 state := roomstate.New()
@@ -703,7 +766,7 @@ payload, version, err := state.Delta(peer.acked, peer.id, peer.team)
 - `ViewAll` 字段发给所有观察者，`ViewOwner` 字段只发给所有者 ID 等于字段 `Owner` 的观察者，`ViewTeam` 字段只发给属于字段 `Team` 的观察者，`ViewServer` 字段不发给任何人。空的 `Owner` 或 `Team` 不匹配任何观察者，因此没有 ID 或队伍的旁观者两者都看不到。
 - 每次 `Set` 和 `Delete` 都会让状态的版本加一。`Delta(after, owner, team)` 返回 `{"version":V,"fields":{...}}`，其中是 `after` 之后变化、且该观察者可以看到的字段，键按排序输出，因此每次运行的字节都相同；`V` 留作下一次的 `after`。`after` 为 0 即完整状态，用于新的对等端、迟到加入者或丢失了增量的对等端。
 - 观察者原本能看到、现在不能再看到的字段（被删除，或其可见范围、所有者、队伍发生了变化）以 `null` 出现。观察者从未能看到的字段会被省略，因此它的值和名字都不会到达该观察者。
-- 本包不负责发送：传输、版本确认以及客户端解码都由调用方负责。值必须能被 JSON 编码，否则 `Delta` 返回 `encoding/json` 的错误。`Set` 之后再修改的切片或映射，在再次 `Set` 之前不会被标记为已变化。
+- 传给 `State.Set` 的值必须能被 JSON 编码；`Set` 之后再修改的切片或映射，在再次 `Set` 之前不会被标记为已变化。
 
 ## 抓包与协议检查
 

@@ -1,0 +1,221 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nsgo.games/schemas/roomstate.v1.json",
+  "title": "NSGo game netplay room state schema (version 1)",
+  "description": "Schema is the root of a versioned *.roomstate.yaml document describing replicated room state structs, collections, enums, and per-field visibility views.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "description": "Version is the schema format version; it must equal CurrentVersion (1).",
+      "type": "integer",
+      "const": 1
+    },
+    "package": {
+      "description": "Package is the Go package name emitted by GenerateGo when GenerateOptions.Package is empty.",
+      "type": "string",
+      "minLength": 1
+    },
+    "root": {
+      "description": "Root names the top-level StructDef that represents the room's replicated state tree.",
+      "type": "string",
+      "minLength": 1
+    },
+    "order": {
+      "description": "Order is the byte order for multi-byte integer and float wire fields (\"be\" or \"le\"; defaults to \"be\" when omitted).",
+      "type": "string",
+      "enum": [
+        "be",
+        "le"
+      ]
+    },
+    "enums": {
+      "description": "Enums declares named integer enumerations validated on decode.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/EnumDef"
+      }
+    },
+    "structs": {
+      "description": "Structs declares the root and nested replicated state structs.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/StructDef"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "package",
+    "root",
+    "structs"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "EnumDef": {
+      "description": "EnumDef declares a named integer enumeration validated on wire decode.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the exported Go type name of the enum, in PascalCase.",
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "description": "Doc is an optional comment emitted on the generated Go enum type.",
+          "type": "string"
+        },
+        "type": {
+          "description": "Type is the underlying unsigned integer wire type (\"u8\", \"u16\", \"u32\", \"u64\", or \"uvarint\").",
+          "type": "string",
+          "enum": [
+            "u8",
+            "u16",
+            "u32",
+            "u64",
+            "uvarint"
+          ]
+        },
+        "values": {
+          "description": "Values lists the enum's named members and their wire integer values.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/EnumValueDef"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "EnumValueDef": {
+      "description": "EnumValueDef is one named member of an EnumDef.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the member name, appended to the enum type name to form the Go constant.",
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "description": "Value is the unsigned wire integer value of the member.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709552000
+        },
+        "doc": {
+          "description": "Doc is an optional comment emitted on the generated Go constant.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "FieldDef": {
+      "description": "FieldDef declares one typed, view-scoped field of a StructDef.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the field name (snake_case or lowerCamelCase); codegen converts it to an exported Go identifier.",
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "description": "Doc is an optional comment emitted on the generated Go accessors.",
+          "type": "string"
+        },
+        "type": {
+          "description": "Type is a wire primitive (\"u8\", \"u16\", \"u32\", \"u64\", \"i8\", \"i16\", \"i32\", \"i64\", \"uvarint\", \"svarint\", \"bool\", \"f32\", \"f64\", \"bytes\", \"string\"), a collection (\"list\", \"map\"), or the name of a declared EnumDef or StructDef.",
+          "type": "string",
+          "minLength": 1
+        },
+        "of": {
+          "description": "Of is the element type when Type is \"list\" or the value type when Type is \"map\" (map keys are always strings). It must be a primitive, declared EnumDef, or declared StructDef.",
+          "type": "string",
+          "minLength": 1
+        },
+        "view": {
+          "description": "View controls which viewers may receive this field (\"all\", \"owner\", \"team\", or \"server\"; defaults to \"all\" when omitted).",
+          "type": "string",
+          "enum": [
+            "all",
+            "owner",
+            "team",
+            "server"
+          ]
+        },
+        "owner": {
+          "description": "Owner sets an optional static owner ID for view: owner fields, overriding any inherited owner context.",
+          "type": "string"
+        },
+        "team": {
+          "description": "Team sets an optional static team ID for view: team fields, overriding any inherited team context.",
+          "type": "string"
+        },
+        "ownerFromKey": {
+          "description": "OwnerFromKey, valid only on type: map, uses each entry's map key as the dynamic owner context for view: owner filtering on the entry and its nested fields.",
+          "type": "boolean"
+        },
+        "teamFromKey": {
+          "description": "TeamFromKey, valid only on type: map, uses each entry's map key as the dynamic team context for view: team filtering on the entry and its nested fields.",
+          "type": "boolean"
+        },
+        "maxLength": {
+          "description": "MaxLength caps the decoded byte length (for string/bytes) or entry count (for list/map) on the wire; 0 uses the package safety default.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854776000
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "StructDef": {
+      "description": "StructDef declares a replicated state struct and its ordered fields.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name is the exported Go struct name, in PascalCase.",
+          "type": "string",
+          "minLength": 1
+        },
+        "doc": {
+          "description": "Doc is an optional comment emitted on the generated Go struct.",
+          "type": "string"
+        },
+        "ownerField": {
+          "description": "OwnerField optionally names a string field on this struct whose runtime value sets the dynamic owner context for view: owner fields inside this struct.",
+          "type": "string",
+          "minLength": 1
+        },
+        "teamField": {
+          "description": "TeamField optionally names a string field on this struct whose runtime value sets the dynamic team context for view: team fields inside this struct.",
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "description": "Fields lists the struct's replicated fields in deterministic schema order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/FieldDef"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "fields"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

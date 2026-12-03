@@ -1,0 +1,3 @@
+### Added
+
+- `game/pkg/online/netplay/roomstate`: version 1 YAML room state schemas (`*.roomstate.yaml`, JSON Schema `roomstate.v1.json`) with Go code generation (`roomstate.GenerateGo` and `game roomstate`), dirty-tracking structs/lists/maps, per-player encode-time view filtering and redactions (`all`, `owner`, `team`, `server`), epoch/ack/resync `Server`/`Client` binary delta synchronization compatible with `gameserver.Rooms.Snapshot`, atomic malformed-packet rejection, deterministic client change callbacks (`OnChange`, `OnAdd`, `OnRemove`, `OnAnyChange`), reserved `netplay.KindRoomState` router message ID, and the `examples/cardtable` hidden-hand card-game example (#1693).

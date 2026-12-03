@@ -667,6 +667,22 @@ go tool game l10n [flags] export|import|keys [flags] [file|dir]
 | `-out file` |  | output file for export (stdout when empty or -) |
 | `-source locale` | `en` | source BCP-47 locale for PO msgid text, CSV column order, and import placeholder validation |
 
+## game roomstate
+
+Generate Go room state types and delta codecs from \*.roomstate.yaml schemas, or check that the committed ones are current.
+
+```sh
+go tool game roomstate [flags] [schema.roomstate.yaml ...]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-check` |  | verify that generated files in -out are up to date without writing |
+| `-in file` | `.` | input \*.roomstate.yaml file or directory containing \*.roomstate.yaml files |
+| `-out directory` |  | output directory (or .go file for a single input); defaults to the input directory |
+| `-pkg name` |  | override the Go package name (defaults to each schema's package field) |
+| `-self` |  | omit the pkg/online/netplay/roomstate runtime import (used when generating Go inside pkg/online/netplay/roomstate) |
+
 ## game admin
 
 Add an operator to an operators file, set its password, enroll it for TOTP sign-in, or revoke its bearer tokens.

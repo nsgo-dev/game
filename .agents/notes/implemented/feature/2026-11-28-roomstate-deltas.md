@@ -21,7 +21,7 @@ Views filter at encode time. `ViewOwner` and `ViewTeam` need a non-empty owner o
 
 ## Consequences
 
-Games get a small transport-neutral delta core that a schema generator can target later. Callers keep control of transports, epochs, acknowledgements and decoding. The lost-visibility records grow with the number of distinct visibilities a field has had, which is bounded by the players and teams of a room. Values are stored as given, so a slice or map mutated after `Set` is not dirty until it is set again; the docs say so.
+Games get a small transport-neutral delta core that remains supported alongside the schema-driven generator, binary delta sync, and client callbacks introduced in [2026-12-02-roomstate-schema-and-sync-1693.md](2026-12-02-roomstate-schema-and-sync-1693.md). Callers of `State` keep control of transports, epochs, acknowledgements and decoding. The lost-visibility records grow with the number of distinct visibilities a field has had, which is bounded by the players and teams of a room. Values are stored as given, so a slice or map mutated after `Set` is not dirty until it is set again; the docs say so.
 
 ## Verification
 

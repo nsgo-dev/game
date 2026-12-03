@@ -4202,6 +4202,67 @@ messages:
               type: string
 ```
 
+<!-- format: online/netplay/roomstate -->
+### 网络房间状态 Schema
+
+| 文件 | 版本 | 读写函数 | 字段 |
+| --- | --- | --- | --- |
+| `*.roomstate.yaml`（位于游戏包或示例目录下） | `version: 1` | `roomstate.Parse`、`roomstate.Encode` | [netplay](netplay.md#房间状态roomstate)；schema `https://nsgo.games/schemas/roomstate.v1.json` |
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/roomstate.v1.json
+version: 1
+package: cardtable
+root: CardTable
+order: le
+enums:
+  - name: TablePhase
+    type: u8
+    values:
+      - name: dealing
+        value: 0
+      - name: playing
+        value: 1
+structs:
+  - name: Seat
+    teamField: team
+    fields:
+      - name: name
+        type: string
+        view: all
+      - name: team
+        type: string
+        view: all
+      - name: hand
+        type: list
+        of: string
+        view: owner
+      - name: signal
+        type: string
+        view: team
+  - name: CardTable
+    fields:
+      - name: phase
+        type: TablePhase
+        view: all
+      - name: round
+        type: u32
+        view: all
+      - name: table_cards
+        type: list
+        of: string
+        view: all
+      - name: seats
+        type: map
+        of: Seat
+        view: all
+        ownerFromKey: true
+      - name: draw_pile
+        type: list
+        of: string
+        view: server
+```
+
 <!-- format: online/gameserver -->
 ### 游戏服务器
 

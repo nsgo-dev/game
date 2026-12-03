@@ -33,6 +33,8 @@ const (
 	KindRPCRequest MessageID = 6
 	// KindRPCResponse is the reserved message ID for request/response RPC responses.
 	KindRPCResponse MessageID = 7
+	// KindRoomState is the reserved message ID for roomstate.Server and roomstate.Client traffic.
+	KindRoomState MessageID = 8
 
 	// ReservedMessageIDMax is the highest message ID reserved for pkg/online/netplay's built-in consumers.
 	// Application messages must use explicit IDs strictly greater than ReservedMessageIDMax (>= 16).

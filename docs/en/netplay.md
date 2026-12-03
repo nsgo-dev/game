@@ -688,7 +688,70 @@ leaveTick, err := session.RemovePeer(oldPeer)
 
 ## Room state (`roomstate`)
 
-Entity replication carries spatial entities, and join-state transfer gives a late peer the whole simulation. State that is not a moving entity, such as the scoreboard, the round timer, each player's name, ready flag and hand of cards, has its own home in `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`: named fields, each with a view, and JSON deltas of the fields changed since a version, filtered for one viewer when they are encoded.
+Entity replication carries spatial entities, and join-state transfer gives a late peer the whole simulation. State that is not a moving entity—the scoreboard, round timer, player names, team assignments, ready flags, hands of cards, turn order, or shop stock—lives in `github.com/nsgo-dev/game/pkg/online/netplay/roomstate`.
+
+### Schema-driven room state and automatic binary deltas
+
+Declare the room's state tree in a versioned `*.roomstate.yaml` file (`version: 1`, JSON Schema `https://nsgo.games/schemas/roomstate.v1.json`, unknown fields refused) with enums, nested structs, ordered `list`s, `map`s keyed by string, and a per-field `view` (`all`, `owner`, `team`, or `server`):
+
+```yaml
+# yaml-language-server: $schema=https://nsgo.games/schemas/roomstate.v1.json
+version: 1
+package: cardtable
+root: CardTable
+order: le
+structs:
+  - name: Seat
+    teamField: team
+    fields:
+      - name: name
+        type: string
+        view: all
+      - name: team
+        type: string
+        view: all
+      - name: hand
+        type: list
+        of: string
+        view: owner
+      - name: signal
+        type: string
+        view: team
+  - name: CardTable
+    fields:
+      - name: round
+        type: u32
+        view: all
+      - name: table_cards
+        type: list
+        of: string
+        view: all
+      - name: seats
+        type: map
+        of: Seat
+        view: all
+        ownerFromKey: true
+      - name: draw_pile
+        type: list
+        of: string
+        view: server
+```
+
+Generate Go types with `go tool game roomstate` (or `roomstate.GenerateGo`):
+
+```sh
+go tool game roomstate -in table.roomstate.yaml -out table_roomstate.go
+go tool game roomstate -in . -out . -check
+```
+
+- **Server sync (`roomstate.Server`)**: `NewServer(transport, state)` wraps the generated root state (multiplex over a `netplay.Router` with `router.Sub(netplay.KindRoomState)` when sharing a connection). Mutate state with the generated setters and collection methods (`SetRound`, `TableCards().Append`, `Seats().Ensure`), assign each peer's visibility with `SetViewer(peer, roomstate.Viewer{Owner: id, Team: team})`, and call `Sync(tick)` each tick. `Sync` sends each acknowledged peer a binary delta carrying only dirty fields visible to that peer (or nothing when no visible field changed), and sends a full snapshot (automatically split into parts above `DefaultMaxSnapshotSize`) to new or resynchronizing peers using the same epoch, acknowledgement, and resync scheme as `ServerWorld`.
+- **Per-player views and redaction**: Views filter at encode time so `view: server` fields and other players' `view: owner`/`view: team` fields never appear in wire bytes. When a field moves out of a viewer's visibility (because ownership, team, or `SetViewer` changed), the next delta carries an explicit redaction/removal for that viewer while viewers who never saw the field receive nothing.
+- **Client callbacks (`roomstate.Client`)**: `NewClient(transport, serverID, state)` receives snapshots and deltas in `Poll`, validates every packet atomically before mutating state (rejecting truncated, oversized, mismatched-schema, or forged packets without partial corruption), rebases deltas across delayed acknowledgements, and dispatches `OnChange(field)`, typed `On<Field>Change`, collection `OnAdd`/`OnRemove`/`OnChange`, and `OnAnyChange` on the game loop in deterministic order (schema declaration order, then sorted map key or ascending list index order).
+- **Late join (`gameserver.Rooms.Snapshot`)**: Wire `rooms.Snapshot = func(r *gameserver.Room) []byte { return srv.Snapshot(uint32(r.Tick()), roomstate.Viewer{}) }` to hand late joiners the public room state before their first `Sync`; the client applies it immediately with `Client.ApplySnapshot(join.Snapshot)`, and `Server.RecordSnapshot(peer, tick, viewer)` transitions the peer directly into personalized deltas without firing duplicate callbacks for unchanged public fields. A tick's state is captured the first time `Snapshot` or `Sync` records it, so a snapshot of a tick that `Sync` already sent carries the state that was sent, and mutations made since then ship with the next tick. See `examples/cardtable` for a runnable hidden-hand card table example.
+
+### Transport-neutral JSON deltas (`roomstate.State`)
+
+For lightweight ad-hoc rooms that manage their own transport and decoding without a YAML schema, `roomstate.New()` provides a flat key/value delta core:
 
 ```go
 state := roomstate.New()
@@ -703,7 +766,7 @@ payload, version, err := state.Delta(peer.acked, peer.id, peer.team)
 - `ViewAll` fields reach every viewer, `ViewOwner` fields only the viewer whose owner ID equals the field's `Owner`, `ViewTeam` fields only viewers of the field's `Team`, and `ViewServer` fields nobody. An empty `Owner` or `Team` matches no viewer, so a spectator without an ID or team sees neither.
 - Every `Set` and `Delete` increments the state's version. `Delta(after, owner, team)` returns `{"version":V,"fields":{...}}` with the fields changed after `after` that the viewer may see, keys in sorted order so the bytes are the same on every run, and `V` to pass as `after` next time. `after` 0 is the full state, for a new peer, a late joiner, or a peer that lost a delta.
 - A field the viewer could see and no longer can, because it was deleted or its view, owner or team changed, appears as `null`. A field the viewer has never been able to see is left out, so neither its value nor its name reaches that viewer.
-- The package does not send anything: the transport, the acknowledgement of versions, and decoding on the client are the caller's. Values must be JSON-marshalable; `Delta` returns the `encoding/json` error otherwise. A slice or map changed after `Set` is not marked dirty until it is set again.
+- Values passed to `State.Set` must be JSON-marshalable; a slice or map mutated after `Set` is not marked dirty until it is set again.
 
 ## Packet capture and inspection
 
