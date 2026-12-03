@@ -24,6 +24,8 @@ type BuildOptions struct {
 	// LightmapSidecar explicitly names the *.lightmaps.yaml sidecar path to load, overriding
 	// SceneDoc.Lightmaps and ScenePath auto-discovery.
 	LightmapSidecar string
+	// PickColliders makes BuildWith call Built.AttachMeshColliders, so scene3d's raycasts and picks hit the triangles each drawing node draws. Off by default: without it, a built node has no collider and picking falls back to its LocalBounds box, which hits the empty corners of round or concave geometry and reports axis-aligned normals and TriangleIndex -1.
+	PickColliders bool
 }
 
 // LightmapTexture is a decoded baked lightmap image (an 8-bit PNG image for RGBM/RGBD/sRGB/linear

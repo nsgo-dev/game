@@ -297,7 +297,7 @@ func (e *Editor) build3D(s *scene3DState) {
 	}
 	s.world, s.built = world, built
 	s.bounds = make(map[string]math3d.AABB)
-	soups := make(map[uint32][]math3d.Vec3)
+	built.AttachMeshColliders()
 	for _, d := range built.Drawables {
 		obj := built.Objects[d.Object]
 		if obj == nil {
@@ -313,7 +313,6 @@ func (e *Editor) build3D(s *scene3DState) {
 			b = math3d.AABBEmpty()
 		}
 		s.bounds[d.Object] = b.Union(d.Node.LocalBounds.Transform(rel))
-		d.Node.SetCollider(&scene3d.MeshCollider{Triangles: drawableTriangles(d, soups)})
 	}
 	for _, t := range built.TerrainList {
 		if t == nil || t.Node == nil || t.Heightmap == nil {
@@ -400,35 +399,6 @@ func (c *terrainCollider) IntersectRay(worldRay math3d.Ray, worldMat math3d.Mat4
 		return 0, math3d.Vec3{}, -1, false
 	}
 	return t, worldN, -1, true
-}
-
-// drawableTriangles returns the triangles of every part of d as a triangle soup in its node's space, sharing the soup of a one-part drawable's mesh through soups.
-func drawableTriangles(d *scenemodel.Drawable, soups map[uint32][]math3d.Vec3) []math3d.Vec3 {
-	if len(d.Parts) == 1 {
-		p := &d.Parts[0]
-		if soup, ok := soups[p.MeshID]; ok {
-			return soup
-		}
-		soup := appendTriangles(nil, p.Mesh)
-		soups[p.MeshID] = soup
-		return soup
-	}
-	var soup []math3d.Vec3
-	for i := range d.Parts {
-		soup = appendTriangles(soup, d.Parts[i].Mesh)
-	}
-	return soup
-}
-
-// appendTriangles appends the triangles of m, three positions each, to dst.
-func appendTriangles(dst []math3d.Vec3, m render3d.Mesh) []math3d.Vec3 {
-	if len(m.Indices) == 0 {
-		return append(dst, m.Positions[:len(m.Positions)/3*3]...)
-	}
-	for _, i := range m.Indices[:len(m.Indices)/3*3] {
-		dst = append(dst, m.Positions[i])
-	}
-	return dst
 }
 
 // sync3D poses the built nodes as the viewport shows the scene: each object's transform as the open clip or the running game poses it, the objects hidden in the editor invisible with their descendants, and each layer visible when it is visible and in world space. It touches a node only when that changes something.

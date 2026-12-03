@@ -163,7 +163,7 @@ type Built struct {
 //   - ObjectDoc.Model, a glTF model loaded through models: with ModelMesh, that mesh drawn on the object's node; with ModelNode, that node's mesh drawn on the object's node and each of its descendants as a child node with its own transform; and with neither, a child node for each root node of the model's default scene (or of its first scene, or every parentless node when it has none) and their descendants. The model's materials are used unless the object names a material file, which replaces them all.
 //   - ObjectDoc.GridMap, a 3D grid map loaded through a GridMapResolver and its glTF mesh library through models, instanced with world3d.GridMap.BuildInstances as child nodes of the object's node sharing the tile meshes and materials, with the built *world3d.GridMap recorded in Built.GridMaps.
 //
-// A node Build makes for a glTF node is named after it, and is added after the object's child objects. Every node that draws gets its geometry's bounds as its LocalBounds and its *Drawable as the attachment AttachmentKey. A model draws in its bind pose with its meshes' default morph weights applied; skins, cameras, lights, animations and vertex colors are not used, nor are points and lines. A primitive without normals draws flat-shaded, and the base color texture's UV set and KHR_texture_transform are applied to the UVs.
+// A node Build makes for a glTF node is named after it, and is added after the object's child objects. Every node that draws gets its geometry's bounds as its LocalBounds and its *Drawable as the attachment AttachmentKey. Build attaches no collider, so scene3d picking hits a drawing node's LocalBounds box; BuildWith with BuildOptions.PickColliders, or Built.AttachMeshColliders, makes picks hit its triangles. A model draws in its bind pose with its meshes' default morph weights applied; skins, cameras, lights, animations and vertex colors are not used, nor are points and lines. A primitive without normals draws flat-shaded, and the base color texture's UV set and KHR_texture_transform are applied to the UVs.
 //
 // models may be nil when no object names a model or grid map. It must implement sceneformat.MaterialResolver when an object names a material file, ImageResolver when such a file names a texture, and GridMapResolver when an object names a grid map; Assets does all four. A material file is read when Build runs: build again to see it edited.
 //
@@ -172,7 +172,7 @@ func Build(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver
 	return BuildWith(doc, parent, models, BuildOptions{})
 }
 
-// BuildWith is [Build] with additional options such as a scene path or explicit lightmap sidecar path for loading baked *.lightmaps.yaml lightmaps.
+// BuildWith is [Build] with additional options such as a scene path or explicit lightmap sidecar path for loading baked *.lightmaps.yaml lightmaps, or triangle-exact pick colliders.
 func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelResolver, opts BuildOptions) (*Built, error) {
 	if parent == nil {
 		return nil, scene3d.ErrNilNode
@@ -217,6 +217,9 @@ func BuildWith(doc *sceneformat.SceneDoc, parent *scene3d.Node, models ModelReso
 	}
 	b.finalizeCSGColliders()
 	b.built.Meshes, b.built.Materials = int(b.nextMeshID), len(b.matIDs)
+	if opts.PickColliders {
+		b.built.AttachMeshColliders()
+	}
 	return b.built, nil
 }
 
