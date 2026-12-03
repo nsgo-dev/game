@@ -645,6 +645,7 @@ func TestParQueryPanicPropagationAndCleanup(t *testing.T) {
 
 func TestParQueryReadOnlyAndNestedSafe(t *testing.T) {
 	w, _ := makeParWorld(300)
+	entities.SetResource(w, parObstacle{X: 3, Y: 4, R: 1.5})
 	for i := 0; i < 16; i++ {
 		o := w.Spawn()
 		entities.Set(w, o, parObstacle{X: float64(i * 10), Y: float64(i * 5), R: 2.5})
@@ -673,11 +674,20 @@ func TestParQueryReadOnlyAndNestedSafe(t *testing.T) {
 			if groupCount != 16 {
 				t.Errorf("InGroup(obstacles) visited %d entities, want 16", groupCount)
 			}
+			if r, ok := entities.Resource[parObstacle](w); !ok || r.R != 1.5 {
+				t.Errorf("Resource(parObstacle) inside ParEach2 = (%v, %v), want R=1.5", r, ok)
+			}
 			var pushX float64
 			entities.Each1(w, func(_ entities.Entity, ob *parObstacle) bool {
 				dx := p.X - ob.X
 				if dx*dx < ob.R*ob.R {
 					pushX += 0.1
+				}
+				return true
+			})
+			entities.Each1Opt[parObstacle, parPos](w, func(_ entities.Entity, ob *parObstacle, opt *parPos) bool {
+				if opt != nil {
+					pushX += 0.01 * ob.R
 				}
 				return true
 			})

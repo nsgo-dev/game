@@ -69,6 +69,9 @@ func TestParQueryRefusesStructuralMutationsDev(t *testing.T) {
 			{"Hierarchy2D.DestroyWithPolicy", func(ctx guardCtx) { ctx.h.DestroyWithPolicy(ctx.e, entities.RemoveDetach) }},
 			{"World.AddToGroup", func(ctx guardCtx) { ctx.w.AddToGroup(ctx.e, "enemies") }},
 			{"World.RemoveFromGroup", func(ctx guardCtx) { ctx.w.RemoveFromGroup(ctx.e, "allies") }},
+			{"SetResource", func(ctx guardCtx) { entities.SetResource(ctx.w, parPos{X: 1, Y: 2}) }},
+			{"RemoveResource", func(ctx guardCtx) { entities.RemoveResource[parPos](ctx.w) }},
+			{"RegisterResourceCodec", func(ctx guardCtx) { _ = entities.RegisterResourceCodec[extraComp](ctx.w, "extra") }},
 		}
 
 		for _, tc := range cases {

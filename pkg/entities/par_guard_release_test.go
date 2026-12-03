@@ -21,6 +21,7 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 			w, all := makeParWorld(128)
 			target := all[64]
 			w.AddToGroup(target, "allies")
+			entities.SetResource(w, parPos{X: 5, Y: 6})
 			_ = entities.RegisterCodec[parPos](w, "pos")
 			h := w.Hierarchy2D()
 			cmds := w.Commands()
@@ -102,6 +103,11 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 					h.DestroyWithPolicy(e, entities.RemoveDetach)
 					w.AddToGroup(e, "enemies")
 					w.RemoveFromGroup(e, "allies")
+					entities.SetResource(w, extraComp{V: 9})
+					entities.RemoveResource[parPos](w)
+					if !errors.Is(entities.RegisterResourceCodec[extraComp](w, "extra"), entities.ErrParallelMutation) {
+						errs.Add(1)
+					}
 				}
 				p.X += 1.0
 			})
@@ -118,6 +124,12 @@ func TestParQueryRefusesStructuralMutationsRelease(t *testing.T) {
 			}
 			if g, ok := entities.Get[entities.Groups](w, target); !ok || !g.Has("allies") || g.Has("enemies") {
 				t.Fatalf("group membership mutated despite release refusal: %+v (ok=%v)", g, ok)
+			}
+			if _, ok := entities.Resource[extraComp](w); ok {
+				t.Fatal("extraComp resource was set despite release refusal")
+			}
+			if r, ok := entities.Resource[parPos](w); !ok || *r != (parPos{X: 5, Y: 6}) {
+				t.Fatalf("parPos resource mutated despite release refusal: %+v (ok=%v)", r, ok)
 			}
 			if applied := w.ApplyCommands(); applied != 0 {
 				t.Fatalf("ApplyCommands ran %d refused commands, want 0", applied)
